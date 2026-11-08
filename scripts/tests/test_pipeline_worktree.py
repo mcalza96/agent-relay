@@ -20,6 +20,8 @@ class PipelineTest(unittest.TestCase):
     setUp = fixtures.DevWorktreeTest.setUp
     tearDown = fixtures.DevWorktreeTest.tearDown
     git = fixtures.DevWorktreeTest.git
+    gh = fixtures.DevWorktreeTest.gh
+    register_pr = fixtures.DevWorktreeTest.register_pr
     commit = fixtures.DevWorktreeTest.commit
     launch = fixtures.DevWorktreeTest.launch
     deliver = fixtures.DevWorktreeTest.deliver
