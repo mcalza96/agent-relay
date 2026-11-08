@@ -12,6 +12,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import dev_worktree as dw
 import install
+import pr_watch
 
 
 class DevWorktreeTest(unittest.TestCase):
@@ -23,6 +24,12 @@ class DevWorktreeTest(unittest.TestCase):
         self.root = self.base / 'gestion/inbox'
         (self.root / '.lanzar').mkdir(parents=True)
         self.git('init', '-q', '-b', 'main')
+        self.git('remote', 'add', 'origin', 'https://github.com/owner/app.git')
+        self.pr_number = 1
+        self.pr_branch = None
+        self.pr_sha = None
+        self.gh_mock = patch.object(pr_watch, '_gh', side_effect=self.gh)
+        self.gh_mock.start()
         self.git('config', 'user.email', 'fixture@example.test')
         self.git('config', 'user.name', 'Fixture')
         self.git('config', 'core.hooksPath', '/dev/null')
@@ -41,8 +48,22 @@ class DevWorktreeTest(unittest.TestCase):
         self.env.start()
 
     def tearDown(self):
+        self.gh_mock.stop()
         self.env.stop()
         self.temp.cleanup()
+
+    def gh(self, repo, *args):
+        if args == ('repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner'):
+            return 'owner/app'
+        self.assertEqual(args, ('api', f'repos/owner/app/pulls/{self.pr_number}'))
+        return json.dumps({'number': self.pr_number,
+            'html_url': f'https://github.com/owner/app/pull/{self.pr_number}',
+            'base': {'ref': 'main', 'repo': {'full_name': 'owner/app'}},
+            'head': {'ref': self.pr_branch, 'sha': self.pr_sha, 'repo': {'full_name': 'owner/app'}}})
+
+    def register_pr(self, entry, sha, pr=1, branch=None):
+        self.pr_number, self.pr_sha, self.pr_branch = pr, sha, branch or entry['branch']
+        return dw.register_pr(str(self.root), entry['id'], pr, sha)
 
     def git(self, *args, repo=None):
         result = subprocess.run(['git','-C',str(repo or self.project),*args], capture_output=True,text=True,check=True)
@@ -64,6 +85,7 @@ class DevWorktreeTest(unittest.TestCase):
 
     def deliver(self, entry, sha):
         data = dw.deliver(str(self.root),entry['id'],sha,entry['directory'])
+        self.register_pr(entry, sha)
         dw.register_preview(str(self.root),entry['id'],1,None,None,None,None)
         return json.loads(dw.receipt(str(self.root),entry['id']).read_text())
 
@@ -220,6 +242,7 @@ class DevWorktreeTest(unittest.TestCase):
             while preview_process.listeners(port)!={proc.pid}:
                 if time.monotonic()>deadline:self.fail('fixture HTTP no escucha')
                 time.sleep(.02)
+            self.register_pr(e, sha, pr=6)
             dw.register_preview(str(self.root),e['id'],6,proc.pid,port,str(extra),sha)
             try:
                 result=self.close(e)
@@ -290,3 +313,121 @@ class DevWorktreeTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'main local diverge'):dw.sync_main(str(self.project),sha)
         self.assertEqual(self.git('rev-parse','main'),old)
         self.assertEqual(self.git('rev-parse','HEAD'),old)
+
+
+class PRRegistrationTest(unittest.TestCase):
+    setUp = DevWorktreeTest.setUp
+    tearDown = DevWorktreeTest.tearDown
+    git = DevWorktreeTest.git
+    gh = DevWorktreeTest.gh
+    launch = DevWorktreeTest.launch
+    commit = DevWorktreeTest.commit
+    deliver = DevWorktreeTest.deliver
+    register_pr = DevWorktreeTest.register_pr
+    def test_rama_transplantada_preserva_entrega_y_es_idempotente(self):
+        e = self.launch(); sha = self.commit(e)
+        dw.deliver(str(self.root), e['id'], sha, e['directory'])
+        (self.project/'otro.txt').write_text('otro cambio en main')
+        self.git('add', 'otro.txt'); self.git('commit', '-qm', 'Otra entrega')
+        self.git('cherry-pick', sha)
+        head = self.git('rev-parse', 'HEAD')
+        self.git('branch', 'revision-pm', head)
+        self.assertNotEqual(head, sha)
+        data = self.register_pr(e, head, branch='revision-pm')
+        self.assertEqual(data['commit'], sha)
+        self.assertEqual(data['branch'], e['branch'])
+        self.assertEqual(data['pr_branch'], 'revision-pm')
+        self.assertEqual(data['pr_repo'], 'owner/app')
+        self.assertEqual(data['pr_head'], head)
+        path = dw.receipt(str(self.root), e['id']); before = path.read_bytes()
+        self.assertEqual(data, self.register_pr(e, head, branch='revision-pm'))
+        self.assertEqual(before, path.read_bytes())
+        dw.register_preview(str(self.root), e['id'], None, None, None, None, None)
+        self.assertEqual(json.loads(path.read_text())['pr_branch'], 'revision-pm')
+
+    def test_avance_head_conserva_preview_su_sha_y_rechaza_preview_obsoleto(self):
+        e = self.launch(); sha = self.commit(e); self.deliver(e, sha)
+        path = dw.receipt(str(self.root), e['id']); data = json.loads(path.read_text())
+        preview = {'pid': 123, 'started': 'original', 'cwd': e['directory'], 'port': 3106, 'sha': sha}
+        data.update(preview=preview, preview_current=True); path.write_text(json.dumps(data))
+        newer = self.commit(e, 'revisión PM'); self.pr_sha = newer
+        before = path.read_bytes()
+        with self.assertRaisesRegex(ValueError, 'PM debe registrar-pr'):
+            dw.register_preview(str(self.root), e['id'], None, None, None, None, None)
+        self.assertEqual(before, path.read_bytes())
+        result = self.register_pr(e, newer)
+        self.assertEqual(result['commit'], sha)
+        self.assertEqual(result['pr_head'], newer)
+        self.assertEqual(result['preview'], preview)
+        self.assertFalse(result['preview_current'])
+        before = path.read_bytes()
+        with self.assertRaisesRegex(ValueError, 'preview obsoleto'):
+            dw.register_preview(str(self.root), e['id'], None, 123, 3106, e['directory'], sha)
+        self.assertEqual(before, path.read_bytes())
+        with self.assertRaisesRegex(ValueError, 'no se sobrescribe'):
+            dw.register_preview(str(self.root), e['id'], None, None, None, None, None)
+        self.assertEqual(before, path.read_bytes())
+
+    def test_pr_repo_base_sha_incorrectos_no_mutan_recibo(self):
+        e = self.launch(); sha = self.commit(e); self.deliver(e, sha)
+        path = dw.receipt(str(self.root), e['id']); before = path.read_bytes()
+        with self.assertRaisesRegex(ValueError, 'PR distinto'):
+            dw.register_pr(str(self.root), e['id'], 2, sha)
+        original = json.loads(self.gh(str(self.project), 'api', 'repos/owner/app/pulls/1'))
+        for field, bad in [('number', 2), ('number', 1.0), ('base', 'invalid'),
+                           ('head', {'sha': 'invalid', 'ref': 'branch', 'repo': {'full_name': 'owner/app'}}),
+                           ('head', {'sha': sha, 'ref': '', 'repo': {'full_name': 'owner/app'}}), ('base', {'ref': 'dev', 'repo': {'full_name': 'owner/app'}}),
+                           ('base', {'ref': 'main', 'repo': {'full_name': 'other/app'}}),
+                           ('head', {'sha': sha, 'ref': 'other', 'repo': {'full_name': 'other/app'}})]:
+            with self.subTest(field=field, bad=bad):
+                answer = dict(original); answer[field] = bad
+                with patch.object(pr_watch, '_gh', side_effect=lambda repo, *args: 'owner/app' if args[0] == 'repo' else json.dumps(answer)):
+                    with self.assertRaises(ValueError):dw.register_pr(str(self.root), e['id'], 1, sha)
+                self.assertEqual(before, path.read_bytes())
+        with patch.object(pr_watch, '_gh', return_value='other/app'):
+            with self.assertRaisesRegex(ValueError, 'distinto de origin'):
+                dw.register_pr(str(self.root), e['id'], 1, sha)
+        self.assertEqual(before, path.read_bytes())
+        data = json.loads(path.read_text()); data['pr_repo'] = 'other/app'
+        path.write_text(json.dumps(data)); wrong_repo = path.read_bytes()
+        with self.assertRaisesRegex(ValueError, 'otro repositorio'):
+            dw.register_pr(str(self.root), e['id'], 1, sha)
+        self.assertEqual(wrong_repo, path.read_bytes())
+        path.write_bytes(before)
+        self.pr_sha = e['base']
+        with self.assertRaisesRegex(ValueError, 'head real'):
+            dw.register_pr(str(self.root), e['id'], 1, sha)
+        with self.assertRaisesRegex(ValueError, 'no está integrado'):
+            dw.register_pr(str(self.root), e['id'], 1, e['base'])
+        self.assertEqual(before, path.read_bytes())
+
+    def test_legacy_repara_rama_solo_desde_github_y_preserva_identidad_preview(self):
+        e = self.launch(); sha = self.commit(e); self.deliver(e, sha)
+        path = dw.receipt(str(self.root), e['id']); data = json.loads(path.read_text())
+        preview = {'pid': 123, 'started': 'original', 'cwd': e['directory'], 'port': 3106, 'sha': sha}
+        for key in ('pr_head', 'pr_repo', 'preview_current'):data.pop(key)
+        data.update(preview=preview); path.write_text(json.dumps(data))
+        self.pr_branch = 'rama-real-pm'
+        before = path.read_bytes()
+        with self.assertRaisesRegex(ValueError, 'rama indicada'):
+            dw.register_preview(str(self.root), e['id'], 1, None, None, None, None, 'inventada')
+        self.assertEqual(before, path.read_bytes())
+        result = dw.register_pr(str(self.root), e['id'], 1, sha)
+        self.assertEqual(result['pr_branch'], 'rama-real-pm')
+        self.assertEqual(result['preview'], preview)
+        self.assertTrue(result['preview_current'])
+        self.assertEqual(result['session'], e['session'])
+        self.assertEqual(result['directory'], e['directory'])
+
+    def test_legacy_preview_vincula_pr_observado_y_sin_registro_no_infiere(self):
+        e = self.launch(); sha = self.commit(e)
+        dw.deliver(str(self.root), e['id'], sha, e['directory'])
+        with self.assertRaisesRegex(ValueError, 'PM debe registrar-pr'):
+            dw.register_preview(str(self.root), e['id'], 1, None, None, None, None)
+        path = dw.receipt(str(self.root), e['id']); data = json.loads(path.read_text())
+        data.update(pr=1, pr_branch=e['branch']); path.write_text(json.dumps(data))
+        self.pr_sha, self.pr_branch = sha, 'rama-real'
+        result = dw.register_preview(str(self.root), e['id'], None, None, None, None, None)
+        self.assertEqual(result['pr_branch'], 'rama-real')
+        self.assertEqual(result['pr_head'], sha)
+        self.assertIsNone(result['preview'])
