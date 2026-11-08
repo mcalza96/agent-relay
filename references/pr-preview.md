@@ -1,6 +1,7 @@
 # Revisión de PR en localhost y cierre a cargo del PO
 
-El PM entrega al PO el PR, el SHA revisado, reporte y evidencia técnica. El PO es responsable
+El PM registra el PR con `registrar-pr` después de revisarlo y antes de avisar al PO
+(ver `file-mode.md`). Entrega al PO el PR, el SHA revisado, reporte y evidencia técnica. El PO es responsable
 de la vista previa para el dueño y de su cierre después del merge, incluido worktree y rama.
 El PM conserva la revisión técnica y la escritura de closed en el tablero. El aviso del PR
 se envía al buzón del PO; el barrido de 5 minutos cubre omisiones y HEAD nuevos (ver `inbox.md`).
@@ -8,8 +9,8 @@ se envía al buzón del PO; el barrido de 5 minutos cubre omisiones y HEAD nuevo
 ## Antes de pedir revisión al dueño
 
 1. El PO consulta si el PR ya tiene preview. Reutiliza el que corresponda al HEAD actual;
-   no levanta otro servidor para el mismo PR/SHA. El registro vive en el review del ticket,
-   que enlaza el PR. Si el PM ya lo inició, entrega también su identidad y cómo detenerlo.
+   no levanta otro servidor para el mismo PR/SHA. El registro canónico vive en el recibo `.delivery` del pedido; el review lo enlaza.
+   Comprueba `pr_head`, `preview.sha` y `preview_current` contra el head actual de GitHub. Si el PM ya lo inició, entrega también su identidad y cómo detenerlo.
 2. Usa un worktree del SHA exacto del PR. Comprueba HEAD y que no hay cambios de aplicación
    pendientes que alteren lo mostrado. El servidor no corre sobre el checkout compartido.
    Usa el comando de desarrollo/preview del proyecto y un puerto libre, limitado a loopback.
@@ -65,15 +66,21 @@ pertinente; no levanta un servidor vacío para simular una revisión.
 El PO registra el preview antes del merge con el helper canónico:
 
 ```sh
-python3 <skill>/scripts/dev_worktree.py registrar-preview <gestion/inbox> --pedido <ID> --pr <N> --pid <PID-listener> --puerto <puerto> --directorio <worktree-preview> --sha <SHA-revisado>
+python3 <skill>/scripts/dev_worktree.py registrar-preview <gestion/inbox> --pedido <ID> --pid <PID-listener> --puerto <puerto> --directorio <worktree-preview> --sha <SHA-revisado>
 # Solo para cambios sin revisión en navegador:
-python3 <skill>/scripts/dev_worktree.py registrar-preview <gestion/inbox> --pedido <ID> --pr <N> --sin-preview
+python3 <skill>/scripts/dev_worktree.py registrar-preview <gestion/inbox> --pedido <ID> --sin-preview
 ```
 
-Si el PM transplantó el commit a otra rama para el PR, el PO añade `--rama-pr <rama-real>`
-al registro; el recibo conserva tanto la rama dev como la rama real del PR.
-El registro liga PID, inicio del proceso, cwd, puerto y commit. No acepta sustituir un preview
-registrado. El PO conserva la evidencia del PR/SHA y no registra procesos de otro encargo.
+El PO reutiliza número, repositorio y rama real del PR registrados por el PM; no infiere la
+rama desde el lanzamiento. `--pr` es opcional y, si se usa, debe coincidir con el recibo.
+`--rama-pr` solo comprueba la rama observada en GitHub; nunca la impone. Un recibo histórico
+del mismo PR puede corregir su rama equivocada con esa consulta verificada.
+El SHA del preview debe coincidir con el head real del PR. Si cambió, el PM revisa el nuevo
+head y repite `registrar-pr`. El recibo conserva el commit original y el preview previo con
+su identidad y SHA; `preview_current=false` impide confundirlo con el head nuevo. No acepta
+sustituir ese proceso ni usar `--sin-preview` para borrar su registro. Si el preview quedó
+obsoleto, comunica el bloqueo y conserva la entrega; ese registro no autoriza iniciar,
+reiniciar ni detener otro proceso. El PO conserva la evidencia del PR/SHA.
 Después del merge ejecuta el comando completo indicado en el aviso, con **inbox**, no gestión:
 
 ```sh

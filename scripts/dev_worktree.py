@@ -193,22 +193,54 @@ def close_command(root: str, request_id: str, sha: str = "<SHA-main>") -> str:
                        "--pedido", request_id, "--integrado", sha, "--sincronizar"])
 
 
-def register_preview(root: str, request_id: str, pr: int, pid: int | None, port: int | None,
-                     directory: str | None, sha: str | None, pr_branch: str | None = None) -> dict:
+def _pr_registration(entry: dict, data: dict, pr: int, sha: str | None = None,
+                     branch: str | None = None) -> dict:
+    import pr_watch
+    if any(data.get(key) != entry.get(key) for key in
+           ("id", "project", "branch", "base", "gestion", "directory", "session")):
+        raise ValueError("la entrega no corresponde al lanzamiento")
+    if data.get("status") != "delivered":
+        raise ValueError("solo una entrega pendiente admite registrar PR o preview")
+    if "pr" in data and data["pr"] != pr:
+        raise ValueError("ya existe un PR distinto registrado; no se sobrescribe")
+    observed = pr_watch.pull_identity(entry["project"], pr)
+    if data.get("pr_repo", observed["pr_repo"]).lower() != observed["pr_repo"].lower():
+        raise ValueError("ya existe otro repositorio registrado; no se sobrescribe")
+    git(entry["project"], "check-ref-format", "--branch", observed["pr_branch"])
+    if branch is not None and branch != observed["pr_branch"]:
+        raise ValueError("la rama indicada no corresponde al PR real")
+    if sha is not None and _commit(entry["project"], sha) != observed["pr_head"]:
+        raise ValueError("el SHA revisado no corresponde al head real del PR")
+    _integrated(entry, _commit(entry["project"], observed["pr_head"]), data["commit"])
+    return observed
+
+
+def register_pr(root: str, request_id: str, pr: int, sha: str) -> dict:
     import inbox
-    import preview_process
-    if pr < 1:
-        raise ValueError("PR inválido")
     with inbox.launch_lock(root):
         entry = _entry(root, request_id)
         path = receipt(root, request_id)
         data = json.loads(path.read_text())
-        branch = pr_branch or entry["branch"]
-        git(entry["project"], "check-ref-format", "--branch", branch)
-        if data.get("status") != "delivered":
-            raise ValueError("solo una entrega pendiente admite registrar preview")
-        if "pr" in data and (data["pr"] != pr or data.get("pr_branch", entry["branch"]) != branch):
-            raise ValueError("ya existe un PR distinto registrado; no se sobrescribe")
+        data.update(_pr_registration(entry, data, pr, sha))
+        data["preview_current"] = bool(data.get("preview") and data["preview"].get("sha") == data["pr_head"])
+        inbox.write_request(str(path), data)
+        return data
+
+
+def register_preview(root: str, request_id: str, pr: int | None, pid: int | None, port: int | None,
+                     directory: str | None, sha: str | None, pr_branch: str | None = None) -> dict:
+    import inbox
+    import preview_process
+    with inbox.launch_lock(root):
+        entry = _entry(root, request_id)
+        path = receipt(root, request_id)
+        data = json.loads(path.read_text())
+        number = pr if pr is not None else data.get("pr")
+        if "pr" not in data:
+            raise ValueError("el PM debe registrar-pr antes del preview")
+        observed_pr = _pr_registration(entry, data, number, branch=pr_branch)
+        if data.get("pr_head", observed_pr["pr_head"]) != observed_pr["pr_head"]:
+            raise ValueError("el head del PR cambió; el PM debe registrar-pr tras revisarlo")
         preview = None
         if pid is not None:
             if directory is None or port is None or sha is None:
@@ -216,6 +248,8 @@ def register_preview(root: str, request_id: str, pr: int, pid: int | None, port:
             observed = preview_process.identity(pid)
             cwd = str(Path(directory).resolve())
             commit = _commit(entry["project"], sha)
+            if commit != observed_pr["pr_head"]:
+                raise ValueError("preview obsoleto: SHA distinto del head real del PR")
             if not observed or observed["cwd"] != cwd or preview_process.listeners(port) != {pid}:
                 raise ValueError("PID, cwd y listener no corresponden al preview")
             common = lambda repo: str((Path(repo) / git(repo, "rev-parse", "--git-common-dir")).resolve())
@@ -228,7 +262,7 @@ def register_preview(root: str, request_id: str, pr: int, pid: int | None, port:
             preview = dict(observed, port=port, sha=commit)
         if "preview" in data and data["preview"] != preview:
             raise ValueError("ya existe un registro de preview distinto; no se sobrescribe")
-        data.update(pr=pr, pr_branch=branch, preview=preview)
+        data.update(observed_pr, preview=preview, preview_current=bool(preview))
         inbox.write_request(str(path), data)
         return data
 
@@ -341,12 +375,15 @@ def close(root: str, request_id: str, integrated_sha: str, db_path: str, synchro
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     sub = ap.add_subparsers(dest="action", required=True)
-    for action in ("entregar", "cerrar", "registrar-preview"):
+    for action in ("entregar", "cerrar", "registrar-pr", "registrar-preview"):
         parser = sub.add_parser(action)
         parser.add_argument("root", help="directorio inbox, no su carpeta padre")
         parser.add_argument("--pedido", required=True)
-        if action == "registrar-preview":
+        if action == "registrar-pr":
             parser.add_argument("--pr", type=int, required=True)
+            parser.add_argument("--sha", required=True, help="head revisado por el PM")
+        elif action == "registrar-preview":
+            parser.add_argument("--pr", type=int, help="opcional; debe coincidir con el registro del PM")
             mode = parser.add_mutually_exclusive_group(required=True)
             mode.add_argument("--pid", type=int)
             mode.add_argument("--sin-preview", action="store_true")
@@ -362,6 +399,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.action == "entregar":
             result = deliver(args.root, args.pedido, args.commit, os.getcwd())
+        elif args.action == "registrar-pr":
+            result = register_pr(args.root, args.pedido, args.pr, args.sha)
         elif args.action == "registrar-preview":
             result = register_preview(args.root, args.pedido, args.pr, args.pid, args.puerto, args.directorio, args.sha, args.rama_pr)
         else:

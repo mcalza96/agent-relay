@@ -144,12 +144,13 @@ pending → in progress → reported → closed
     y avisa al PO por PR/HEAD aunque el PM haya omitido el aviso. Read `references/inbox.md`.
 12. **Un worktree temporal por encargo.** El lanzador crea cada dev desde `main` y registra
     repositorio, base, rama y directorio. El dev entrega un commit con `dev_worktree.py entregar`.
-    El PM verifica, hace push de la rama y abre el PR; el PO autoriza y ejecuta el merge a main.
+    El PM verifica, hace push de la rama, abre el PR y registra su identidad/head real con
+    `registrar-pr` antes de avisar al PO; el PO autoriza y ejecuta el merge a main.
     El PO presenta una vista previa localhost del SHA del PR con los cambios a revisar
     (`references/pr-preview.md`). Tras el merge apaga su preview, sincroniza main y ejecuta
     `dev_worktree.py cerrar <gestion/inbox> --pedido <ID> --integrado <SHA> --sincronizar`:
     exige sesión idle, entrega integrada y gate verde del SHA actual antes de eliminar worktree
-    y rama. El PO registra antes el PR y preview con `registrar-preview` (o `--sin-preview`
+    y rama. El PO reutiliza ese PR y registra el preview con `registrar-preview` (o `--sin-preview`
     explícito); el cierre verifica identidad del proceso, apagado y puerto libre. Si falla,
     conserva la entrega. No se sustituye por unlock/remove/branch manuales. El barrido genérico conserva estas entregas. Los stashes son globales: no se mutan
     tampoco desde un worktree.

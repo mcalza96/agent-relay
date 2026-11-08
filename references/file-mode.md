@@ -118,8 +118,15 @@ o conflictos que requieren cambiar código, devuelve el trabajo a una nueva sesi
 no implementa lo que después revisará. Una vez verificado, hace push únicamente de la rama del
 encargo al remoto acordado, sin force-push ni push a main, y abre el PR contra main.
 El PR explica problema, comportamiento resultante, alcance, dependencias y evidencia de pruebas;
-registra ticket, pedido, SHA revisado y reporte. El PM avisa al PO por buzón con el enlace del PR.
-Un commit nuevo invalida la verificación anterior: el PM revisa el nuevo SHA antes de entregarlo al PO.
+registra ticket, pedido, SHA revisado y reporte. Antes de avisar al PO, el PM registra el PR:
+
+```sh
+python3 <skill>/scripts/dev_worktree.py registrar-pr <gestion/inbox> --pedido <ID> --pr <N> --sha <HEAD-revisado>
+```
+
+El helper verifica origin, repositorio GitHub, PR contra main, rama y head reales; conserva el
+commit entregado separado del head revisado. El PM avisa al PO por buzón con el enlace del PR.
+Un commit nuevo invalida la verificación anterior: el PM revisa el nuevo SHA y repite `registrar-pr` antes de entregarlo al PO.
 
 ### PO: vista previa, merge y cierre operativo
 

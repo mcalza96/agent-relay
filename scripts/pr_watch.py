@@ -36,6 +36,39 @@ def _origin_name(url: str) -> str:
     return name
 
 
+def pull_identity(repo: str, number: int) -> dict:
+    """Identidad observada del PR contra main en el repositorio de origin."""
+    if not isinstance(number, int) or isinstance(number, bool) or number < 1:
+        raise ValueError('PR inválido')
+    origin = subprocess.run(['git', '-C', repo, 'config', '--get', 'remote.origin.url'],
+                            capture_output=True, text=True)
+    if origin.returncode:
+        raise ValueError('no se pudo verificar origin')
+    expected = _origin_name(origin.stdout.strip())
+    name = _gh(repo, 'repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner').strip()
+    if not REPOSITORY.fullmatch(name) or name.lower() != expected.lower():
+        raise ValueError('GitHub devolvió un repositorio distinto de origin')
+    pr = json.loads(_gh(repo, 'api', f'repos/{name}/pulls/{number}'))
+    if not isinstance(pr, dict):
+        raise ValueError('respuesta de PR inválida')
+    base, head = pr.get('base') or {}, pr.get('head') or {}
+    if any(not isinstance(value, dict) for value in (base, head)):
+        raise ValueError('PR sin base/head verificable')
+    if any(not isinstance(value.get('repo'), dict) for value in (base, head)):
+        raise ValueError('PR sin repositorio verificable')
+    url = urlsplit(pr.get('html_url') or '')
+    if (pr.get('number') != number or not isinstance(pr.get('number'), int)
+            or isinstance(pr.get('number'), bool)
+            or base.get('ref') != 'main' or (base.get('repo') or {}).get('full_name') != name
+            or (head.get('repo') or {}).get('full_name') != name
+            or not isinstance(head.get('ref'), str) or not head['ref']
+            or not isinstance(head.get('sha'), str) or not SHA.fullmatch(head['sha'])
+            or url.scheme != 'https' or not url.netloc
+            or url.path.rstrip('/') != f'/{name}/pull/{number}'):
+        raise ValueError('PR no corresponde al número/repositorio/main o carece de head verificable')
+    return dict(pr=number, pr_repo=name, pr_branch=head['ref'], pr_head=head['sha'])
+
+
 def _pulls(repo: str, expected: str) -> tuple[str, list[dict]]:
     name = _gh(repo, 'repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner').strip()
     if not REPOSITORY.fullmatch(name) or name.lower() != expected.lower():
