@@ -109,7 +109,7 @@ para épicas que siguen creciendo. Las referencias detallan cuándo aplicarlos.
 Clona una sola vez donde tu agente pueda descubrir la skill. Por ejemplo:
 
 ```sh
-git clone https://github.com/mcalza96/scrum-kanban-agents \
+git clone https://github.com/mcalza96/agent-relay \
   "$HOME/.agents/skills/scrum-kanban-agents"
 ```
 
