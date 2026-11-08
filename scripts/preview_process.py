@@ -1,12 +1,14 @@
 """Identidad de un preview local; nunca mata por nombre ni por puerto solamente."""
+from datetime import datetime
 import os
 from pathlib import Path
+import re
 import signal
 import subprocess
 
 
 def _run(*args):
-    r = subprocess.run(args, capture_output=True, text=True)
+    r = subprocess.run(args, capture_output=True, text=True, env=dict(os.environ, LC_ALL="C"))
     if r.returncode not in (0, 1):
         raise ValueError(f'no se pudo observar {args[0]}: {r.stderr.strip()}')
     return r.stdout.strip()
@@ -34,15 +36,48 @@ def listeners(port):
     return {int(p) for p in _run('lsof', '-nP', '-tiTCP:' + str(port), '-sTCP:LISTEN').splitlines()}
 
 
+def _started(value):
+    """Interpreta lstart inglés/español como fecha civil, sin zona horaria."""
+    if not isinstance(value, str):
+        return None
+    match = re.fullmatch(r"(\S+)\s+(\d{1,2}|[A-Za-z]+\.?)\s+(\d{1,2}|[A-Za-z]+\.?)\s+(\d{2}):(\d{2}):(\d{2})\s+(\d{4})", value.strip())
+    if not match:
+        return None
+    weekday, first, second, hour, minute, second_time, year = match.groups()
+    weekdays = ("mon lun", "tue mar", "wed mié mie", "thu jue", "fri vie", "sat sáb sab", "sun dom")
+    months = ("jan ene", "feb", "mar", "apr abr", "may", "jun", "jul", "aug ago", "sep sept", "oct", "nov", "dec dic")
+    # ps C usa mes/día; ps español usa día/mes. No acepta fechas numéricas ambiguas.
+    month, day = (second, first) if first.isdigit() else (first, second)
+    month_number = next((i for i, names in enumerate(months, 1) if month.lower().rstrip(".") in names.split()), None)
+    if month_number is None or not day.isdigit():
+        return None
+    try:
+        civil = datetime(int(year), month_number, int(day), int(hour), int(minute), int(second_time))
+    except ValueError:
+        return None
+    return civil if weekday.lower().rstrip(".") in weekdays[civil.weekday()].split() else None
+
+
+def same_identity(observed, expected):
+    """Exige PID, cwd y una fecha reconocida; desconocidos nunca coinciden."""
+    if not observed or not expected:
+        return False
+    started = _started(observed.get('started'))
+    return (isinstance(observed.get('pid'), int) and not isinstance(observed['pid'], bool)
+            and observed['pid'] > 1 and isinstance(observed.get('cwd'), str) and bool(observed['cwd'])
+            and observed['pid'] == expected.get('pid')
+            and observed.get('cwd') == expected.get('cwd')
+            and started is not None and started == _started(expected.get('started')))
+
+
 def alive(preview):
     observed = identity(preview['pid'])
-    return observed == {k: preview[k] for k in ('pid', 'started', 'cwd')}
+    return same_identity(observed, preview)
 
 
 def stop(preview):
     observed = identity(preview['pid'])
-    expected = {k: preview[k] for k in ('pid', 'started', 'cwd')}
-    if observed is not None and observed != expected:
+    if observed is not None and not same_identity(observed, preview):
         raise ValueError('PID reutilizado o identidad distinta; no se envió señal')
     owners = listeners(preview['port'])
     if owners - {preview['pid']}:
@@ -51,5 +86,5 @@ def stop(preview):
         os.kill(preview['pid'], signal.SIGTERM)
     # Sin espera oculta ni escalamiento a SIGKILL. Un proceso que aún termina deja
     # el cierre pendiente y el mismo comando se puede repetir con seguridad.
-    if identity(preview['pid']) == expected or listeners(preview['port']):
+    if same_identity(identity(preview['pid']), preview) or listeners(preview['port']):
         raise ValueError('preview aún activo; repite el cierre cuando termine')

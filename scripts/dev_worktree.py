@@ -260,6 +260,8 @@ def register_preview(root: str, request_id: str, pr: int | None, pid: int | None
                     raise ValueError("preview adicional debe ser un worktree detached dedicado")
             _clean(cwd)
             preview = dict(observed, port=port, sha=commit)
+        if preview_process.same_identity(data.get("preview"), preview):
+            preview["started"] = data["preview"]["started"]
         if "preview" in data and data["preview"] != preview:
             raise ValueError("ya existe un registro de preview distinto; no se sobrescribe")
         data.update(observed_pr, preview=preview, preview_current=bool(preview))

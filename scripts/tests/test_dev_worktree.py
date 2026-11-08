@@ -225,6 +225,24 @@ class DevWorktreeTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'main está en uso'):dw.sync_main(str(self.project),sha)
         self.assertEqual(self.git('rev-parse','main'),e['base'])
 
+    def test_registrar_preview_reutiliza_inicio_legacy_sin_sobrescribir_otros_campos(self):
+        e = self.launch(); sha = self.commit(e)
+        dw.deliver(str(self.root), e['id'], sha, e['directory'])
+        self.register_pr(e, sha)
+        legacy = {'pid': 1234, 'started': 'sáb.  7 nov 23:42:58 2026', 'cwd': e['directory'], 'port': 3106, 'sha': sha}
+        path = dw.receipt(str(self.root), e['id']); data = json.loads(path.read_text())
+        data['preview'] = legacy; path.write_text(json.dumps(data))
+        observed = {k: legacy[k] for k in ('pid', 'started', 'cwd')}
+        observed['started'] = 'Sat Nov  7 23:42:58 2026'
+        with patch('preview_process.identity', return_value=observed), patch('preview_process.listeners', return_value={1234}):
+            result = dw.register_preview(str(self.root), e['id'], 1, 1234, 3106, e['directory'], sha)
+            self.assertEqual(result['preview'], legacy)
+            self.assertEqual(json.loads(path.read_text())['preview'], legacy)
+            before = path.read_bytes()
+            with self.assertRaisesRegex(ValueError, 'no se sobrescribe'):
+                dw.register_preview(str(self.root), e['id'], 1, 1234, 3107, e['directory'], sha)
+            self.assertEqual(path.read_bytes(), before)
+
     def test_preview_real_se_apaga_y_retira_worktree_adicional(self):
         import socket
         import time
