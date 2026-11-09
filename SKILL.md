@@ -144,8 +144,9 @@ pending → in progress → reported → closed
     y avisa al PO por PR/HEAD aunque el PM haya omitido el aviso. Read `references/inbox.md`.
 12. **Un worktree temporal por encargo.** El lanzador crea cada dev desde `main` y registra
     repositorio, base, rama y directorio. El dev entrega un commit con `dev_worktree.py entregar`.
-    El PM verifica, hace push de la rama, abre el PR y registra su identidad/head real con
-    `registrar-pr` antes de avisar al PO; el PO autoriza y ejecuta el merge a main.
+    El PM verifica; si main avanzó, la reubica en su worktree con `dev_worktree.py reubicar`
+    (resuelve allí los conflictos, nunca en una rama paralela). Luego hace push de la rama, abre el
+    PR y registra su identidad/head real con `registrar-pr` antes de avisar al PO; el PO autoriza y ejecuta el merge a main.
     El PO presenta una vista previa localhost del SHA del PR con los cambios a revisar
     (`references/pr-preview.md`). Tras el merge apaga su preview, sincroniza main y ejecuta
     `dev_worktree.py cerrar <gestion/inbox> --pedido <ID> --integrado <SHA> --sincronizar`:
@@ -252,7 +253,7 @@ A `completed` status without an artifact is a **delivery failure**, not a succes
 | `scripts/focus.py` | Prints a PM's anchors for a session-start hook, flags what lets an objective drift |
 | `scripts/inbox.py` | Sends, reads, acks and checks the PM mailboxes; `pending` for a per-turn hook |
 | `scripts/opencode_inbox_smoke.sh` | One real model call proving the opencode inbox plugin still works |
-| `scripts/dev_worktree.py` | Entrega por SHA y retiro de worktree/rama tras integración y gate del commit exacto |
+| `scripts/dev_worktree.py` | Entrega por SHA, reubicación sobre main en el worktree del pedido y retiro de worktree/rama tras integración y gate del commit exacto |
 | `scripts/stale_worktrees.py` | Lists worktrees a closed ticket left behind (removable, dirty, ahead, in use); `--reap` removes the stale ones, saving their work as `conserva/wt-<name>`, and stops idle agent postgres |
 | `adapters/opencode/inbox.js` | Plugin: unread mail in every PM turn; wakes idle PMs on new mail; runs the launcher and the dev-finished check every minute |
 | `adapters/opencode/wake.py` | Wakes a PM for its mail as soon as its session stops, with everything unread in one turn; `--reap` tells a PM its dev finished; `--sweep <repo>` (launchd, 5 min) nudges idle PMs, reaps stale worktrees, runs `archivar.py`; `--activos <repo>` lists sessions with real activity, the only evidence that someone is working |

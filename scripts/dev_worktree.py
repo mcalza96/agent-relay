@@ -211,7 +211,13 @@ def _pr_registration(entry: dict, data: dict, pr: int, sha: str | None = None,
         raise ValueError("la rama indicada no corresponde al PR real")
     if sha is not None and _commit(entry["project"], sha) != observed["pr_head"]:
         raise ValueError("el SHA revisado no corresponde al head real del PR")
-    _integrated(entry, _commit(entry["project"], observed["pr_head"]), data["commit"])
+    if data.get("reubicando"):
+        raise ValueError("reubicación en curso; termina con reubicar --continuar o --abortar")
+    try:
+        _integrated(entry, _commit(entry["project"], observed["pr_head"]), data["commit"])
+    except ValueError as exc:
+        raise ValueError("el head del PR no contiene la entrega; reubícala con dev_worktree.py reubicar "
+                         "y abre el PR desde la rama del pedido") from exc
     return observed
 
 
@@ -265,6 +271,75 @@ def register_preview(root: str, request_id: str, pr: int | None, pid: int | None
         if "preview" in data and data["preview"] != preview:
             raise ValueError("ya existe un registro de preview distinto; no se sobrescribe")
         data.update(observed_pr, preview=preview, preview_current=bool(preview))
+        inbox.write_request(str(path), data)
+        return data
+
+
+def _rebasing(directory: str) -> bool:
+    return any((Path(directory) / git(directory, "rev-parse", "--git-path", name)).exists()
+               for name in ("rebase-merge", "rebase-apply"))
+
+
+def rebase(root: str, request_id: str, db_path: str, mode: str | None = None) -> dict:
+    """Lleva la entrega al main actual dentro de su worktree; el PM resuelve los conflictos allí."""
+    import inbox
+    with inbox.launch_lock(root):
+        entry = _entry(root, request_id)
+        path = receipt(root, request_id)
+        if not path.exists():
+            raise ValueError("falta una entrega con commit")
+        data = json.loads(path.read_text())
+        if any(data.get(key) != entry.get(key) for key in ("id", "project", "branch", "base", "gestion", "directory", "session")):
+            raise ValueError("la entrega no corresponde al lanzamiento")
+        if data.get("status") != "delivered":
+            raise ValueError("solo una entrega pendiente admite reubicar")
+        _idle(entry, db_path)
+        directory, project = entry["directory"], entry["project"]
+        if metadata(directory) != {key: entry[key] for key in ("id", "project", "branch", "base", "gestion", "directory")}:
+            raise ValueError("metadata no coincide")
+        pending = data.get("reubicando")
+        if mode is None:
+            if pending:
+                raise ValueError("reubicación en curso; usa --continuar o --abortar")
+            if git(directory, "rev-parse", "HEAD") != data["commit"]:
+                raise ValueError("el worktree avanzó después de entregar")
+            _clean(directory)
+            onto = git(project, "rev-parse", "refs/heads/main")
+            if subprocess.run(["git", "-C", project, "merge-base", "--is-ancestor", onto, data["commit"]]).returncode == 0:
+                return data
+            pending = data["reubicando"] = {"desde": data["commit"], "sobre": onto}
+            inbox.write_request(str(path), data)
+            if subprocess.run(["git", "-C", directory, "rebase", onto], capture_output=True).returncode:
+                raise ValueError(f"conflicto al reubicar sobre main {onto[:12]}: resuélvelo en {directory}, "
+                                 "haz git add y repite con --continuar (o --abortar)")
+        elif not pending:
+            raise ValueError("no hay reubicación en curso")
+        elif mode == "abortar":
+            if _rebasing(directory):
+                git(directory, "rebase", "--abort")
+            if git(directory, "rev-parse", "HEAD") != pending["desde"]:
+                raise ValueError("el worktree no volvió a la entrega original; requiere revisión")
+            del data["reubicando"]
+            inbox.write_request(str(path), data)
+            return data
+        else:
+            unresolved = git(directory, "diff", "--name-only", "--diff-filter=U")
+            if unresolved:
+                raise ValueError("conflictos sin resolver: " + ", ".join(unresolved.splitlines()))
+            if _rebasing(directory):
+                done = subprocess.run(["git", "-C", directory, "-c", "core.editor=true", "rebase", "--continue"],
+                                      capture_output=True, text=True)
+                if done.returncode:
+                    raise ValueError(f"git rebase --continue: {(done.stderr or done.stdout).strip()}")
+        head = git(directory, "rev-parse", "HEAD")
+        if git(directory, "symbolic-ref", "HEAD") != f"refs/heads/{entry['branch']}":
+            raise ValueError("el worktree no quedó en la rama del pedido")
+        git(project, "merge-base", "--is-ancestor", pending["sobre"], head)
+        _clean(directory)
+        del data["reubicando"]
+        data.update(commit=head, reubicada=data.get("reubicada", []) + [pending])
+        if "preview_current" in data:
+            data["preview_current"] = False
         inbox.write_request(str(path), data)
         return data
 
@@ -377,13 +452,17 @@ def close(root: str, request_id: str, integrated_sha: str, db_path: str, synchro
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     sub = ap.add_subparsers(dest="action", required=True)
-    for action in ("entregar", "cerrar", "registrar-pr", "registrar-preview"):
+    for action in ("entregar", "reubicar", "cerrar", "registrar-pr", "registrar-preview"):
         parser = sub.add_parser(action)
         parser.add_argument("root", help="directorio inbox, no su carpeta padre")
         parser.add_argument("--pedido", required=True)
         if action == "registrar-pr":
             parser.add_argument("--pr", type=int, required=True)
             parser.add_argument("--sha", required=True, help="head revisado por el PM")
+        elif action == "reubicar":
+            mode = parser.add_mutually_exclusive_group()
+            mode.add_argument("--continuar", action="store_true", help="tras resolver conflictos y git add")
+            mode.add_argument("--abortar", action="store_true", help="vuelve a la entrega original")
         elif action == "registrar-preview":
             parser.add_argument("--pr", type=int, help="opcional; debe coincidir con el registro del PM")
             mode = parser.add_mutually_exclusive_group(required=True)
@@ -401,6 +480,10 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.action == "entregar":
             result = deliver(args.root, args.pedido, args.commit, os.getcwd())
+        elif args.action == "reubicar":
+            result = rebase(args.root, args.pedido,
+                os.environ.get("OPENCODE_DB", os.path.expanduser("~/.local/share/opencode/opencode.db")),
+                "continuar" if args.continuar else "abortar" if args.abortar else None)
         elif args.action == "registrar-pr":
             result = register_pr(args.root, args.pedido, args.pr, args.sha)
         elif args.action == "registrar-preview":
