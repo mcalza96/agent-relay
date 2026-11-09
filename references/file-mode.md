@@ -114,9 +114,30 @@ El recibo `.delivery` no cambia el estado a closed.
 ### PM: verificación, push de rama y PR
 
 El PM comprueba el recibo, el diff, las pruebas y los candados del SHA entregado. Si hay errores
-o conflictos que requieren cambiar código, devuelve el trabajo a una nueva sesión de dev;
-no implementa lo que después revisará. Una vez verificado, hace push únicamente de la rama del
-encargo al remoto acordado, sin force-push ni push a main, y abre el PR contra main.
+que requieren cambiar código, devuelve el trabajo a una nueva sesión de dev; no implementa lo que
+después revisará.
+
+Si main avanzó y la entrega quedó atrás o choca con otro PR, el PM la reubica **en el worktree
+del pedido**, nunca en una rama o worktree paralelo (`/tmp/wt-*-pr`, cherry-pick a mano):
+
+```sh
+python3 <skill>/scripts/dev_worktree.py reubicar <gestion/inbox> --pedido <ID>
+# si informa conflicto: resuélvelo en el worktree del pedido, git add <archivos>, y
+python3 <skill>/scripts/dev_worktree.py reubicar <gestion/inbox> --pedido <ID> --continuar
+# o vuelve a la entrega original:
+python3 <skill>/scripts/dev_worktree.py reubicar <gestion/inbox> --pedido <ID> --abortar
+```
+
+Exige la sesión del dev idle y el worktree limpio en el commit entregado. Rebasa sobre el main
+local actual (sincronízalo antes), y el recibo pasa a apuntar al commit reubicado y guarda
+`reubicada: [{desde, sobre}]` como historia. Resolver un conflicto de integración es la única
+edición que el PM hace en una entrega. Un cherry-pick con conflicto resuelto en otra rama cambia
+el patch: `registrar-pr` y `cerrar` no pueden reconocerlo y la entrega queda viva para siempre
+(22 de 49 entregas del 6 al 9 de noviembre de 2026).
+
+Una vez verificado, hace push únicamente de la rama del encargo al remoto acordado, sin push a
+main, y abre el PR contra main. Si ya había subido la rama antes de reubicar, la actualiza con
+`git push --force-with-lease` solo sobre esa rama.
 El PR explica problema, comportamiento resultante, alcance, dependencias y evidencia de pruebas;
 registra ticket, pedido, SHA revisado y reporte. Antes de avisar al PO, el PM registra el PR:
 

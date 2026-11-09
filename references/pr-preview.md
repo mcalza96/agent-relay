@@ -1,7 +1,8 @@
 # Revisión de PR en localhost y cierre a cargo del PO
 
 El PM registra el PR con `registrar-pr` después de revisarlo y antes de avisar al PO
-(ver `file-mode.md`). Entrega al PO el PR, el SHA revisado, reporte y evidencia técnica. El PO es responsable
+(ver `file-mode.md`). El PR sale de la rama del pedido; si hubo que traerla al main actual, el PM
+usó `reubicar` y repite `registrar-pr` con el head nuevo. Entrega al PO el PR, el SHA revisado, reporte y evidencia técnica. El PO es responsable
 de la vista previa para el dueño y de su cierre después del merge, incluido worktree y rama.
 El PM conserva la revisión técnica y la escritura de closed en el tablero. El aviso del PR
 se envía al buzón del PO; el barrido de 5 minutos cubre omisiones y HEAD nuevos (ver `inbox.md`).

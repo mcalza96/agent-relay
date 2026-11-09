@@ -183,6 +183,61 @@ class DevWorktreeTest(unittest.TestCase):
         self.assertNotEqual(integrated,sha)
         self.assertEqual(self.close(e)['verified'],integrated)
 
+    def reubicar(self, entry, modo=None):
+        return dw.rebase(str(self.root), entry['id'], str(self.database), modo)
+
+    def test_reubicar_con_conflicto_lo_resuelve_el_pm_y_cierra_sin_rama_paralela(self):
+        """Candado: dos entregas paralelas chocan; la segunda se reubica en su worktree administrado."""
+        a=self.launch('T-1--PM-test--001');b=self.launch('T-2--PM-test--002')
+        sha_a=self.commit(a,'versión A');self.deliver(a,sha_a);self.integrate(a);self.close(a)
+        sha_b=self.commit(b,'versión B');dw.deliver(str(self.root),b['id'],sha_b,b['directory'])
+        path=dw.receipt(str(self.root),b['id'])
+        with self.assertRaisesRegex(ValueError,'conflicto'):self.reubicar(b)
+        pendiente=json.loads(path.read_text())
+        self.assertEqual(pendiente['commit'],sha_b)
+        self.assertEqual(pendiente['reubicando']['desde'],sha_b)
+        with self.assertRaisesRegex(ValueError,'reubicar'):self.register_pr(b,sha_b)
+        with self.assertRaisesRegex(ValueError,'conflictos sin resolver'):self.reubicar(b,'continuar')
+        (Path(b['directory'])/'resultado.txt').write_text('versión A\nversión B\n')
+        self.git('add','resultado.txt',repo=b['directory'])
+        data=self.reubicar(b,'continuar')
+        nuevo=self.git('rev-parse','HEAD',repo=b['directory'])
+        self.assertNotEqual(nuevo,sha_b)
+        self.assertEqual(data['commit'],nuevo)
+        self.assertEqual(data['base'],b['base'])
+        self.assertNotIn('reubicando',data)
+        self.assertEqual(data['reubicada'],[{'desde':sha_b,'sobre':self.git('rev-parse','main')}])
+        self.git('merge-base','--is-ancestor','main',nuevo)
+        self.register_pr(b,nuevo)
+        dw.register_preview(str(self.root),b['id'],1,None,None,None,None)
+        self.integrate(b)
+        self.assertEqual(self.close(b)['status'],'closed')
+        self.assertFalse(Path(b['directory']).exists())
+
+    def test_reubicar_sin_conflicto_y_abortar_restaura_la_entrega(self):
+        a=self.launch('T-1--PM-test--001');b=self.launch('T-2--PM-test--002');c=self.launch('T-3--PM-test--003')
+        sha_a=self.commit(a,'versión A');self.deliver(a,sha_a);self.integrate(a)
+        path=Path(b['directory'])/'otro.txt';path.write_text('B\n')
+        self.git('add','otro.txt',repo=b['directory']);self.git('commit','-qm','B',repo=b['directory'])
+        sha_b=self.git('rev-parse','HEAD',repo=b['directory'])
+        dw.deliver(str(self.root),b['id'],sha_b,b['directory'])
+        data=self.reubicar(b)
+        self.assertEqual(self.git('rev-parse','HEAD~1',repo=b['directory']),self.git('rev-parse','main'))
+        self.assertEqual(data['reubicada'][0]['desde'],sha_b)
+        self.assertEqual(self.reubicar(b),data)
+        sha_c=self.commit(c,'versión C')
+        dw.deliver(str(self.root),c['id'],sha_c,c['directory'])
+        with self.assertRaisesRegex(ValueError,'conflicto'):self.reubicar(c)
+        restaurado=self.reubicar(c,'abortar')
+        self.assertEqual(self.git('rev-parse','HEAD',repo=c['directory']),sha_c)
+        self.assertEqual(restaurado['commit'],sha_c)
+        self.assertNotIn('reubicando',restaurado)
+
+    def test_reubicar_exige_dev_terminado(self):
+        a=self.launch();sha=self.commit(a);dw.deliver(str(self.root),a['id'],sha,a['directory'])
+        with closing(sqlite3.connect(self.database)) as db, db:db.execute('update session_v2 set time_busy=3')
+        with self.assertRaisesRegex(ValueError,'idle'):self.reubicar(a)
+
     def test_avance_main_durante_gate_impide_retiro(self):
         e=self.launch();sha=self.commit(e);self.deliver(e,sha);self.integrate(e)
         gate=self.project/'scripts/verificar-commit.sh'
@@ -415,7 +470,7 @@ class PRRegistrationTest(unittest.TestCase):
         self.pr_sha = e['base']
         with self.assertRaisesRegex(ValueError, 'head real'):
             dw.register_pr(str(self.root), e['id'], 1, sha)
-        with self.assertRaisesRegex(ValueError, 'no está integrado'):
+        with self.assertRaisesRegex(ValueError, 'head del PR no contiene la entrega'):
             dw.register_pr(str(self.root), e['id'], 1, e['base'])
         self.assertEqual(before, path.read_bytes())
 
