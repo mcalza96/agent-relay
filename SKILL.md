@@ -63,6 +63,7 @@ pending → in progress → reported → closed
 - Only the PM sets `closed` or `returned`. Para entregas de código, un PR abierto o aprobado
   sigue en `reported`: el PM marca closed después de recibir del PO evidencia del merge,
   gate integrado, localhost apagado y retiro verificado. El flujo Git y sus evidencias están en `references/file-mode.md`.
+  Varios tickets relacionados del mismo PM pueden ir en una línea (`pm/<línea>`, tope 5) con un solo PR: `references/file-mode.md`, «Línea».
 - Each dev edits only its own row on the board.
 - A return goes to a **new dev session**, with a self-contained prompt that lists only what must be
   fixed (`references/prompts.md`).

@@ -337,7 +337,7 @@ def _review_pending(root: str, entry: dict, db_path: str) -> bool:
     return False
 
 
-def lanzar(root: str, pm: str, ticket: str, prompt: str, sender: str | None = None, *, retry: bool = False, project: str | None = None) -> str:
+def lanzar(root: str, pm: str, ticket: str, prompt: str, sender: str | None = None, *, retry: bool = False, project: str | None = None, linea: str | None = None) -> str:
     """Encola un pedido en inbox/.lanzar/. Vuelve al instante con el id del pedido."""
     sender = sender or pm
     if not NAME.match(pm):
@@ -374,6 +374,11 @@ def lanzar(root: str, pm: str, ticket: str, prompt: str, sender: str | None = No
     project = os.path.realpath(project) if project else ""
     if not project or not gestion or os.path.realpath(gestion.inbox_root(project)) != os.path.realpath(root):
         raise ValueError("indica --repo con el repositorio de aplicación cuyo .scrum.toml apunta a este buzón")
+    if linea:
+        import dev_worktree
+        ln = dev_worktree.line(root, linea)
+        if ln["pm"] != pm or os.path.realpath(ln["project"]) != project:
+            raise ValueError(f"la línea {linea} es de {ln['pm']} en {ln['project']}")
     qdir = os.path.join(root, ".lanzar")
     os.makedirs(qdir, exist_ok=True)
     # un ticket no se encola dos veces mientras haya uno en cola,
@@ -434,6 +439,8 @@ def lanzar(root: str, pm: str, ticket: str, prompt: str, sender: str | None = No
                 "created": now(), "status": "pending", "retry": retry, "project": project}
         if expected:
             data["expected"] = expected
+        if linea:
+            data["linea"] = linea
         write_request(path, data)
         # Un relanzamiento reemplaza la entrega anterior del ticket: sin esto el recibo viejo queda
         # en `delivered` para siempre (2026-11-10: 9 de 37 entregas abiertas eran intentos superados).
@@ -499,6 +506,7 @@ def main(argv: list[str] | None = None) -> int:
     lz.add_argument("--prompt", required=True, help="ruta al prompt del dev")
     lz.add_argument("--from", dest="sender", default=None, help="quien pide el lanzamiento (por defecto, el PM)")
     lz.add_argument("--repo", dest="project", help="repositorio de aplicación (por defecto, repo del directorio actual)")
+    lz.add_argument("--linea", help="parte de la rama pm/<línea> abierta con dev_worktree.py linea abrir")
     lz.add_argument("--retry", action="store_true", help="devolución explícita del PM tras revisar una entrega; no salta pedidos activos o inciertos")
     args = ap.parse_args(argv)
 
@@ -506,7 +514,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.cmd not in ("lanzar", "hook"):  # lanzar has its own check; a hook never fails
             args.root = mailbox_arg(args.root, create=args.cmd == "send")
         if args.cmd == "lanzar":
-            print(lanzar(args.root, args.pm, args.ticket, args.prompt, args.sender, retry=args.retry, project=args.project))
+            print(lanzar(args.root, args.pm, args.ticket, args.prompt, args.sender, retry=args.retry, project=args.project, linea=args.linea))
             return 0
         elif args.cmd == "send":
             print(send(args.root, args.to, args.sender, args.text))

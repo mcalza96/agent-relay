@@ -167,6 +167,34 @@ El plugin pasa `--repo` explícito al lanzador para los pedidos anteriores; un f
 previo al CLI deja `.json.blocked`, libera cupo y avisa: se corrige y se encola un pedido nuevo.
 Los inicios inciertos después de intentar el CLI conservan su reserva y no se relanzan.
 
+## Línea: varios tickets relacionados en un solo PR (opcional)
+
+Cuando varios tickets del mismo PM tocan los mismos archivos, el PM abre una línea en vez de un PR por
+ticket. Por qué (2026-11-10): repost fueron 5 PR de PM-nucleo en un día; `MuroFeed.tsx` y
+`TarjetaTransaccion.tsx` aparecen en 4 de ellos, y cada PR costó una revisión del dueño y un deploy.
+
+```bash
+dev_worktree.py linea abrir inbox/ --linea repost --pm PM-x --repo <aplicación>   # rama pm/repost desde main
+inbox.py lanzar inbox/ --pm PM-x --ticket SIM-n --prompt <ruta> --repo <aplicación> --linea repost
+dev_worktree.py integrar inbox/ --pedido <id>          # tras verificar la entrega: merge --no-ff a pm/repost
+dev_worktree.py linea sincronizar inbox/ --linea repost # trae origin/main con merge, nunca rebase
+dev_worktree.py registrar-pr inbox/ --linea repost --pr <n> --sha <head de pm/repost>
+dev_worktree.py registrar-preview inbox/ --linea repost --pid ... | --sin-preview
+dev_worktree.py cerrar inbox/ --linea repost --integrado <SHA-main> --sincronizar
+```
+
+- El dev parte del head de `pm/<línea>`, no de main, y trabaja igual que siempre en su worktree.
+- `integrar` hace el merge en el worktree de la línea (`.scrum-worktrees/<app>/linea-<nombre>`),
+  nunca en el checkout principal. Si hay conflicto, el PM lo resuelve ahí, hace `git add` y
+  `git commit`, y repite `integrar`.
+- **Tope: 5 pedidos.** El PR de la línea se abre al cerrarla o al llegar a 5, lo que ocurra primero;
+  `integrar` rechaza el sexto hasta que la línea se cierre (dueño, 2026-11-10).
+- Antes de abrir el PR, `linea sincronizar`. El PR se mergea con **merge commit**: con squash o
+  rebase los SHA de los devs dejan de estar en main y `cerrar --linea` se niega a cerrar.
+- `cerrar --linea` cierra cada pedido integrado con el gate de siempre y retira el worktree y la
+  rama de la línea. Una entrega no integrada queda abierta y se informa en `sin_integrar`.
+- Sin `--linea`, nada cambia: un PR por pedido desde main.
+
 ## Sync
 
 If agents write to a different copy of the tree (another machine, a desktop folder), sync it in
