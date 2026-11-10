@@ -198,19 +198,25 @@ function gitPaths(dir) {
 }
 
 // El árbol compartido es el checkout principal del repo del proyecto: un worktree propio o un repo
-// de prueba en /tmp no lo son. Devuelve una función dir -> bool, con caché por directorio.
-export function sharedCheckout(projectDir) {
-  let main; // se calcula solo cuando una regla de git calza: el resto de los comandos no paga git
+// de prueba en /tmp no lo son. Con `gestion`, también el checkout principal del repo de gestión
+// (.scrum.toml): ahí escriben a la vez PO y PMs. 2026-11-10: tras separar costos-gestion, un
+// `git add -A` del PM de cotizaciones se llevó una épica ajena (39 add -A/commit -a en 3 sesiones).
+// Devuelve una función dir -> bool, con caché por directorio.
+export function sharedCheckout(projectDir, gestion = false) {
+  let mains; // se calcula solo cuando una regla de git calza: el resto de los comandos no paga git
   const memo = new Map();
+  const mainOf = (dir) => { try { return dirname(gitPaths(dir)[1]); } catch { return null; } };
   return (dir) => {
-    if (main === undefined) {
-      try { main = dirname(gitPaths(projectDir)[1]); } catch { main = null; }
+    if (mains === undefined) {
+      mains = new Set([mainOf(projectDir)]);
+      if (gestion) mains.add(mainOf(raizGestion(projectDir)));
+      mains.delete(null);
     }
-    if (!main) return false;
+    if (!mains.size) return false;
     if (!memo.has(dir)) {
       let top = null;
       try { top = gitPaths(dir)[0]; } catch {}
-      memo.set(dir, top === main);
+      memo.set(dir, mains.has(top));
     }
     return memo.get(dir);
   };
@@ -312,6 +318,8 @@ return {
     const inboxRoot = inboxRootFrom(ctx, project);
     const projectDir = (ctx.location && ctx.location.directory) || project;
     const isShared = sharedCheckout(projectDir);
+    // Escribir en la gestión es legítimo para los devs (reportes); solo el git que pisa todo se bloquea allí.
+    const isSharedGit = sharedCheckout(projectDir, true);
 
     // hook antes de ejecutar herramienta
     await ctx.tool.hook("execute.before", async (event) => {
@@ -344,7 +352,7 @@ return {
         }
 
         // --- git en el checkout compartido ---
-        const gitRes = isGitBlocked(cmd, projectDir, isShared);
+        const gitRes = isGitBlocked(cmd, projectDir, isSharedGit);
         if (gitRes.blocked) {
           logBloqueo(inboxRoot, sessionID, cmd, gitRes.regla, gitRes.detalle);
           if (gitRes.regla === "git-cierre-administrado") {
