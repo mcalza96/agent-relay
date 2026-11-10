@@ -55,6 +55,10 @@ class DevWorktreeTest(unittest.TestCase):
     def gh(self, repo, *args):
         if args == ('repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner'):
             return 'owner/app'
+        if len(args) == 2 and args[0] == 'api' and args[1].endswith('/statuses'):
+            return json.dumps(getattr(self, 'statuses', []))
+        if args == ('api', 'repos/owner/app/deployments?per_page=100'):
+            return json.dumps(getattr(self, 'deployments', []))
         self.assertEqual(args, ('api', f'repos/owner/app/pulls/{self.pr_number}'))
         return json.dumps({'number': self.pr_number,
             'html_url': f'https://github.com/owner/app/pull/{self.pr_number}',
@@ -164,6 +168,18 @@ class DevWorktreeTest(unittest.TestCase):
         self.assertNotIn(e['branch'],self.git('branch','--list'))
         self.assertEqual(result,self.close(e))
         self.assertEqual((self.base/'gate.log').read_text().splitlines(),[sha])
+        self.assertEqual(result['despliegue']['estado'],'sin_estado')
+
+    def test_cierre_registra_integrado_sin_desplegar_por_cupo(self):
+        # Candado 2026-11-10: Vercel rechazó #84/#85/#81 por cupo y el cierre no lo vio.
+        e=self.launch();sha=self.commit(e);self.deliver(e,sha);self.integrate(e)
+        self.statuses=[{'context':'Vercel','state':'failure',
+                        'description':'Deployment rate limited — retry in 24 hours.'}]
+        result=self.close(e)
+        self.assertEqual(result['status'],'closed')
+        self.assertEqual(result['despliegue']['estado'],'bloqueado_cupo')
+        guardado=json.loads(dw.receipt(str(self.root),e['id']).read_text())
+        self.assertEqual(guardado['despliegue']['estado'],'bloqueado_cupo')
 
     def test_runtime_desconocido_o_timestamps_iguales_no_autorizan_retiro(self):
         e=self.launch();sha=self.commit(e);self.deliver(e,sha);self.integrate(e)

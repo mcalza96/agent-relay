@@ -138,6 +138,13 @@ edición que el PM hace en una entrega. Un cherry-pick con conflicto resuelto en
 el patch: `registrar-pr` y `cerrar` no pueden reconocerlo y la entrega queda viva para siempre
 (22 de 49 entregas del 6 al 9 de noviembre de 2026).
 
+Antes del push, si el proyecto despliega en un hosting con cupo diario, el PM consulta
+`python3 <skill>/scripts/despliegue.py cupo <repo>` (tope en `AGENT_RELAY_TOPE_DESPLIEGUES`).
+Con `cerca: true` (80 % o más) junta las entregas en la línea en vez de un push y un PR por
+pedido; `registrar-pr` repite la medición en el recibo y la avisa por stderr. El proyecto debe
+además no construir previews alojados de las ramas de agente: la revisión es en localhost y
+cada push intermedio gasta cupo (ver README, «Requisitos del proyecto»).
+
 Una vez verificado, hace push únicamente de la rama del encargo al remoto acordado, sin push a
 main, y abre el PR contra main. Si ya había subido la rama antes de reubicar, la actualiza con
 `git push --force-with-lease` solo sobre esa rama.
