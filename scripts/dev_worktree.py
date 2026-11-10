@@ -415,7 +415,12 @@ def register_pr(root: str, request_id: str, pr: int, sha: str) -> dict:
         data = json.loads(path.read_text())
         data.update(_pr_registration(entry, data, pr, sha))
         data["preview_current"] = bool(data.get("preview") and data["preview"].get("sha") == data["pr_head"])
+        import despliegue
+        data["cupo_despliegues"] = despliegue.cupo(entry["project"])
         inbox.write_request(str(path), data)
+        texto = despliegue.aviso(data["cupo_despliegues"])
+        if texto:
+            print(texto, file=sys.stderr)
         return data
 
 
@@ -631,8 +636,14 @@ def close(root: str, request_id: str, integrated_sha: str, db_path: str, synchro
                 raise
         if present.returncode == 0:
             git(project, "update-ref", "-d", branch_ref, tip)
-        data.update(status="closed")
+        # El cierre libera recursos igual; lo que no puede pasar es que un
+        # «integrado sin desplegar» (p. ej. cupo del hosting) quede invisible.
+        import despliegue
+        data.update(status="closed", despliegue=despliegue.estado(project, sha))
         inbox.write_request(str(path), data)
+        texto = despliegue.aviso(data["despliegue"])
+        if texto:
+            print(texto, file=sys.stderr)
         return data
 
 

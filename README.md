@@ -164,6 +164,7 @@ para recargarlo. Después de actualizar OpenCode, ejecuta `scripts/opencode_inbo
 | `adapters/opencode/lanzar.py` | Admitir y lanzar encargos en worktrees propios, con registro recuperable del arranque. |
 | `adapters/opencode/wake.py` | Despertar responsables idle y ejecutar el barrido existente. |
 | `scripts/dev_worktree.py` | Registrar entrega y preview; cerrar el worktree administrado tras las verificaciones. |
+| `scripts/despliegue.py` | Ver si el SHA integrado llegó a desplegarse y cuánto cupo diario de despliegues queda. |
 | `scripts/check_report.py` | Extraer comandos de un reporte y contrastar sus salidas. |
 | `scripts/candados.py` / `scripts/trinquete.py` | Detectar aserciones retiradas y ampliaciones de fallos conocidos. |
 | `scripts/focus.py` | Cargar objetivos y decisiones vigentes y detectar problemas en sus registros. |
@@ -196,6 +197,16 @@ python3 -m unittest discover -s scripts/tests
 Los scripts Python usan la biblioteca estándar. Las pruebas del guard y del preview requieren
 Node; la observación de previews utiliza `ps` y `lsof`. La suite verifica el flujo de la skill;
 los tests, builds y gates de cada aplicación siguen siendo responsabilidad del proyecto.
+
+### Requisitos del proyecto: hosting con cupo
+
+Si la aplicación despliega en un hosting con cupo diario (Vercel Hobby, por ejemplo), el
+proyecto configura que **solo main y las ramas con PR abierto** construyan; los pushes
+intermedios de las ramas de agente no generan preview alojado, porque la revisión del dueño es
+en localhost. En Vercel se hace con el *Ignored Build Step* (`ignoreCommand` en `vercel.json`
+o `vercel.ts`), con un test del proyecto que falle si la regla desaparece. Además, define
+`AGENT_RELAY_TOPE_DESPLIEGUES` con el cupo del plan para que `despliegue.py cupo` avise al 80 %.
+Sin esto, varios agentes en paralelo agotan el cupo y main queda integrado sin desplegar.
 
 ## Estructura
 

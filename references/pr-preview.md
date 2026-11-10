@@ -55,6 +55,14 @@ pertinente; no levanta un servidor vacío para simular una revisión.
    sesión idle, árbol limpio o integración. No se borra worktree/rama al hacer commit, abrir PR
    ni dar OK visual. Para worktrees anteriores sin metadata administrada, exige las mismas
    verificaciones y usa `git worktree remove` sin force y borrado local seguro de rama.
+
+   `cerrar` deja en el recibo `despliegue.estado` del SHA integrado, leído de los statuses de
+   GitHub. Integrado no es publicado: con `bloqueado_cupo` (p. ej. «Deployment rate limited»)
+   o `fallido`, el PO avisa al dueño que el merge está en main pero no en el sitio, y no anuncia
+   el cambio como entregado. Con `pendiente`, lo confirma antes de anunciarlo:
+   `python3 <skill>/scripts/despliegue.py estado <repo> <SHA>` (sale 1 si está bloqueado o falló).
+   Incidente que lo originó: el 2026-11-10 tres merges quedaron sin desplegar por el cupo diario
+   y se cerraron sin que nadie lo notara.
 4. Si hubo un worktree extra exclusivo para preview, lo retira también, después de comprobar
    árbol limpio e integración. No elimina directorios compartidos, ramas remotas ni datos/DB.
 5. Registra localhost apagado, gate y ausencia de worktree/rama local, y envía la evidencia al PM.
