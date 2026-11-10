@@ -435,6 +435,19 @@ def lanzar(root: str, pm: str, ticket: str, prompt: str, sender: str | None = No
         if expected:
             data["expected"] = expected
         write_request(path, data)
+        # Un relanzamiento reemplaza la entrega anterior del ticket: sin esto el recibo viejo queda
+        # en `delivered` para siempre (2026-11-10: 9 de 37 entregas abiertas eran intentos superados).
+        if retry:
+            for e in previous:
+                old = os.path.join(qdir, f"{e.get('id')}.delivery")
+                try:
+                    with open(old, encoding="utf-8") as f:
+                        receipt = json.load(f)
+                except (OSError, ValueError):
+                    continue
+                if receipt.get("status") == "delivered":
+                    receipt.update(status="superseded", superseded_by=uniq)
+                    write_request(old, receipt)
         return uniq
 
 
