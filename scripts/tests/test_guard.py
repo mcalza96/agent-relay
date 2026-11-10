@@ -147,6 +147,33 @@ class GuardGitTest(unittest.TestCase):
                                            json.dumps([("git branch -D codex/dev/T-1", project)])], text=True)
             self.assertTrue(json.loads(out)[0]["blocked"])
 
+    def test_subagente_no_hace_de_pm_ni_de_dev(self):
+        # 2026-11-10: un PO de costos creó 78 subagentes «PM-*» y 37 «Dev COT-*» que saltaron buzón y worktree.
+        with tempfile.TemporaryDirectory() as temp:
+            project = os.path.realpath(temp)
+            subprocess.run(["git", "init", "-q", project], check=True)
+            hook = (f"const {{createGuard}}=await import({json.dumps(os.path.abspath(GUARD))});"
+                    "let before;await createGuard(process.argv[1]).setup({location:{directory:process.argv[1]},"
+                    "tool:{hook:async(name,fn)=>{if(name==='execute.before')before=fn;}}});"
+                    "const out=[];for(const [tool,d] of JSON.parse(process.argv[2])){try{await before({tool,"
+                    "input:{agent:'general',description:d,prompt:'x'}});out.push('permitido');}"
+                    "catch(e){out.push(e.message.split(' ')[1]);}}console.log(JSON.stringify(out));")
+            cases = [("subagent", "PM-app escribe COT-A3", "subagente-rol."),
+                     ("subagent", "Dev COT-D1 tablas + seed", "subagente-rol."),
+                     ("task", "dev one-shot LEGAL-8", "subagente-rol."),
+                     ("subagent", "pm verifica", "subagente-rol."),
+                     ("subagent", "Atacante cifras y gates", "permitido"),
+                     ("subagent", "relaunch PM-ui", "permitido"),
+                     ("subagent", "devolver por D-190", "permitido"),
+                     ("read", "PM-app", "permitido")]
+            out = subprocess.run(["node", "--input-type=module", "-e", hook, project,
+                                  json.dumps([[t, d] for t, d, _ in cases])],
+                                 capture_output=True, text=True, timeout=30)
+            self.assertEqual(out.returncode, 0, out.stderr)
+            for (tool, d, esperado), res in zip(cases, json.loads(out.stdout)):
+                with self.subTest(tool=tool, description=d):
+                    self.assertEqual(res, esperado)
+
     def test_add_todo_bloqueado_tambien_en_el_repo_de_gestion(self):
         # 2026-11-10: costos-gestion es otro repo; un `git add -A` de un PM se llevó una épica ajena.
         with tempfile.TemporaryDirectory() as temp:

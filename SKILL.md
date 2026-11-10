@@ -163,6 +163,12 @@ pending → in progress → reported → closed
     (`guard.js`). Why: in the project this skill comes from, 20 sessions stashed in the shared
     checkout in three days, and one wiped every mailbox.
 
+    **A subagent is never a PM or a dev.** A PM is a top-level session with a mailbox; a dev comes
+    from `inbox.py lanzar` in its own worktree. Subagents are for side analysis only. `guard.js`
+    blocks a subagent whose description starts with `PM` or `dev`. Why (2026-11-10): one PO made
+    78 «PM-*» and 37 «Dev» subagents; their mailboxes stayed empty and 100 of 152 «dev» subagents
+    committed in the shared checkout.
+
 ## Definition of Done
 
 A ticket is not closed without all of these. The PM checks them one by one, not from memory:
@@ -258,6 +264,6 @@ A `completed` status without an artifact is a **delivery failure**, not a succes
 | `adapters/opencode/inbox.js` | Plugin: unread mail in every PM turn; wakes idle PMs on new mail; runs the launcher and the dev-finished check every minute |
 | `adapters/opencode/wake.py` | Wakes a PM for its mail as soon as its session stops, with everything unread in one turn; `--reap` tells a PM its dev finished; `--sweep <repo>` (launchd, 5 min) nudges idle PMs, reaps stale worktrees, runs `archivar.py`; `--activos <repo>` lists sessions with real activity, the only evidence that someone is working |
 | `adapters/opencode/lanzar.py` | The launcher: starts queued dev sessions with `opencode run`, up to 10 per machine (no per-PM cap), and tells the PM when one fails |
-| `adapters/opencode/guard.js` | Plugin: blocks sleep loops, `kill` of processes the session did not start, and git that touches others' work in the shared checkout (rule 12) |
+| `adapters/opencode/guard.js` | Plugin: blocks sleep loops, `kill` of processes the session did not start, and git that touches others' work in the shared checkout (rule 12), and subagents posing as PM or dev |
 | `adapters/codex/`, `adapters/codex.md` | Waking a Codex session from its mailbox |
 | `adapters/hermes-kanban/` | Board mode with Hermes kanban |

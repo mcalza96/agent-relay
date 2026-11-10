@@ -311,6 +311,15 @@ export function isGitBlocked(cmd, cwd, isShared) {
 // memoria de PIDs lanzados por sesión (via tool.execute.after)
 const launchedBySession = new Map(); // sessionID -> Set(pid)
 
+// 2026-11-10: un PO de costos creó 78 subagentes «PM-*» y 37 «Dev COT-*»: sin buzón ni worktree, y
+// 100 de 152 «dev» subagentes commitearon en el checkout principal. Un PM es una sesión principal con
+// buzón y un dev sale de `inbox.py lanzar`; el subagente queda para análisis auxiliar.
+const ROL_SUBAGENTE = /^\s*(pm|dev)\b/i;
+export function isSubagentRolBlocked(tool, input) {
+  if (tool !== "subagent" && tool !== "task") return false;
+  return ROL_SUBAGENTE.test((input && input.description) || "");
+}
+
 export function createGuard(project) {
 return {
   id: "scrum-kanban-agents.guard",
@@ -333,6 +342,13 @@ return {
             throw new Error("bloqueado: escritura-principal. Este dev trabaja en su worktree; usa la ruta de su encargo.");
           }
           return;
+        }
+        if (isSubagentRolBlocked(event.tool, event.input)) {
+          logBloqueo(inboxRoot, event.sessionID || "unknown", event.input.description, "subagente-rol");
+          throw new Error("bloqueado: subagente-rol. Un PM es una sesión principal con buzón: " +
+            "`inbox.py send <inbox> --to PM-x --from <tú> \"<encargo>\"`. Un dev se lanza con " +
+            "`inbox.py lanzar <inbox> --pm PM-x --ticket <id> --prompt <ruta> --repo <app>`. " +
+            "Los subagentes son solo para análisis auxiliar.");
         }
         if (event.tool !== "shell" && event.tool !== "bash") return;
         const cmd = (event.input && event.input.command) || "";
