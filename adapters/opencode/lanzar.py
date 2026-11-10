@@ -139,7 +139,7 @@ def _record_session_locked(root: str, entry: dict, sid: str) -> None:
     if prior and prior["session"] != sid:
         raise ValueError(f"pedido {entry['id']} asociado a dos sesiones; requiere revisión")
     if not prior:
-        record = {k: entry[k] for k in ("pm", "ticket", "prompt", "from", "id", "expected", "retry", "title", "project", "directory", "branch", "base", "gestion", "isolation") if k in entry}
+        record = {k: entry[k] for k in ("pm", "ticket", "prompt", "from", "id", "expected", "retry", "title", "project", "directory", "branch", "base", "gestion", "isolation", "linea") if k in entry}
         record.update(ts=datetime.datetime.now().astimezone().isoformat(), session=sid)
         _append_log(root, record)
     try:

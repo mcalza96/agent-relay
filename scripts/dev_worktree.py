@@ -57,6 +57,189 @@ def _location(project: str, request_id: str) -> tuple[str, str]:
     return str(parent / _id(request_id)), f"codex/dev/{request_id}"
 
 
+TOPE_LINEA = 5  # dueño, 2026-11-10: el PR de la línea se abre al cerrarla o con 5 pedidos
+
+
+def _line_path(root: str, name: str) -> Path:
+    return Path(root) / ".lineas" / f"{_id(name)}.json"
+
+
+def line(root: str, name: str) -> dict:
+    """Rama de integración de un PM (pm/<línea>): sus devs parten de ella y sale en un solo PR."""
+    path = _line_path(root, name)
+    if not path.is_file():
+        raise ValueError(f"la línea {name} no existe; ábrela con dev_worktree.py linea abrir")
+    data = json.loads(path.read_text())
+    if data.get("status") != "open":
+        raise ValueError(f"la línea {name} está cerrada; ábrela de nuevo con linea abrir")
+    return data
+
+
+def _line_requests(root: str, name: str) -> list[dict]:
+    found = []
+    for path in sorted((Path(root) / ".lanzar").glob("*.delivery")):
+        try:
+            data = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        if data.get("linea") == name and data.get("status") not in ("closed", "superseded"):
+            found.append(data)
+    return found
+
+
+def _link_modules(project: str, directory: str) -> None:
+    modules = Path(project) / "node_modules"
+    if modules.is_dir() and not (Path(directory) / "node_modules").exists():
+        ignored = subprocess.run(["git", "-C", directory, "check-ignore", "-q", "node_modules/"],
+                                 capture_output=True)
+        if ignored.returncode == 0:
+            (Path(directory) / "node_modules").symlink_to(modules, target_is_directory=True)
+
+
+def _ancestor(project: str, older: str, newer: str) -> bool:
+    result = subprocess.run(["git", "-C", project, "merge-base", "--is-ancestor", older, newer], capture_output=True)
+    if result.returncode > 1:
+        raise ValueError("no se pudo comprobar la ascendencia")
+    return result.returncode == 0
+
+
+def _on_line(ln: dict) -> str:
+    directory = ln["directory"]
+    if metadata(directory) != {key: ln[key] for key in ("id", "linea", "pm", "project", "branch", "base", "gestion", "directory")}:
+        raise ValueError("metadata de la línea no coincide")
+    if git(directory, "symbolic-ref", "HEAD") != f"refs/heads/{ln['branch']}":
+        raise ValueError(f"el worktree de la línea no está en {ln['branch']}")
+    if subprocess.run(["git", "-C", directory, "rev-parse", "-q", "--verify", "MERGE_HEAD"],
+                      capture_output=True).returncode == 0:
+        raise ValueError(f"merge en curso en {directory}: resuelve, haz git add y git commit, y repite")
+    _clean(directory)
+    return git(directory, "rev-parse", "HEAD")
+
+
+def open_line(root: str, name: str, pm: str, project: str) -> dict:
+    import inbox
+    with inbox.launch_lock(root):
+        project = _binding(root, project)
+        path = _line_path(root, name)
+        if path.is_file() and json.loads(path.read_text()).get("status") == "open":
+            current = json.loads(path.read_text())
+            if current["pm"] != pm or current["project"] != project:
+                raise ValueError(f"la línea {name} ya es de {current['pm']}")
+            return current
+        directory = str(Path(project).parent / ".scrum-worktrees" / Path(project).name / f"linea-{name}")
+        branch = f"pm/{name}"
+        if Path(directory).exists():
+            raise ValueError(f"ya existe {directory}")
+        if subprocess.run(["git", "-C", project, "rev-parse", "-q", "--verify", f"refs/heads/{branch}"],
+                          capture_output=True).returncode == 0:
+            raise ValueError(f"la rama {branch} ya existe; ciérrala con cerrar --linea o elige otro nombre")
+        base = git(project, "rev-parse", "refs/heads/main^{commit}")
+        Path(directory).parent.mkdir(parents=True, exist_ok=True)
+        git(project, "worktree", "add", "-b", branch, directory, base)
+        git(project, "worktree", "lock", "--reason", "línea abierta pendiente de su PR", directory)
+        data = {"id": f"linea-{name}", "linea": name, "pm": pm, "project": project, "branch": branch,
+                "base": base, "gestion": str(Path(root).resolve().parent), "directory": directory}
+        gd = _gitdir(directory)
+        assert gd is not None
+        (gd / MARKER).write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n")
+        _link_modules(project, directory)
+        path.parent.mkdir(exist_ok=True)
+        inbox.write_request(str(path), dict(data, status="open"))
+        return dict(data, status="open")
+
+
+def integrate(root: str, request_id: str, db_path: str) -> dict:
+    """El PM integra una entrega verificada a su línea con merge --no-ff, en el worktree de la línea."""
+    import inbox
+    with inbox.launch_lock(root):
+        entry = _entry(root, request_id)
+        path = receipt(root, request_id)
+        if not path.exists():
+            raise ValueError("falta una entrega con commit")
+        data = json.loads(path.read_text())
+        if any(data.get(key) != entry.get(key) for key in ("id", "project", "branch", "base", "gestion", "directory", "session")):
+            raise ValueError("la entrega no corresponde al lanzamiento")
+        if data.get("status") != "delivered":
+            raise ValueError("solo una entrega pendiente se integra a la línea")
+        if not entry.get("linea"):
+            raise ValueError("el pedido no se lanzó en una línea; sigue el flujo de un PR por pedido")
+        _idle(entry, db_path)
+        ln = line(root, entry["linea"])
+        tip = _commit(entry["project"], data["commit"])
+        directory = ln["directory"]
+        head = git(directory, "rev-parse", "HEAD")
+        if not _ancestor(entry["project"], tip, head):
+            head = _on_line(ln)
+            busy = [d["id"] for d in _line_requests(root, ln["linea"]) if d.get("linea_integrada")]
+            if len(busy) >= TOPE_LINEA:
+                raise ValueError(f"la línea {ln['linea']} llegó al tope de {TOPE_LINEA} pedidos: abre su PR, "
+                                 "mergéalo y ciérrala con cerrar --linea antes de integrar más")
+            done = subprocess.run(["git", "-C", directory, "merge", "--no-ff", "-m",
+                                   f"Integra {entry.get('ticket', request_id)} ({request_id}) en {ln['branch']}", tip],
+                                  capture_output=True, text=True)
+            if done.returncode:
+                raise ValueError(f"conflicto al integrar en {ln['branch']}: resuélvelo en {directory}, "
+                                 "haz git add y git commit, y repite integrar")
+            head = git(directory, "rev-parse", "HEAD")
+        data["linea_integrada"] = head
+        inbox.write_request(str(path), data)
+        return data
+
+
+def sync_line(root: str, name: str) -> dict:
+    """Trae origin/main a la línea con merge: nunca reescribe los SHA ya integrados."""
+    import inbox
+    with inbox.launch_lock(root):
+        ln = line(root, name)
+        _on_line(ln)
+        git(ln["project"], "fetch", "origin", "main")
+        main = git(ln["project"], "rev-parse", "refs/remotes/origin/main")
+        directory = ln["directory"]
+        if not _ancestor(ln["project"], main, git(directory, "rev-parse", "HEAD")):
+            done = subprocess.run(["git", "-C", directory, "merge", "--no-ff", "-m",
+                                   f"Sincroniza {ln['branch']} con main {main[:12]}", main],
+                                  capture_output=True, text=True)
+            if done.returncode:
+                raise ValueError(f"conflicto al sincronizar {ln['branch']} con main: resuélvelo en {directory}, "
+                                 "haz git add y git commit, y repite linea sincronizar")
+        return {"linea": name, "head": git(directory, "rev-parse", "HEAD"), "main": main}
+
+
+def close_line(root: str, name: str, integrated_sha: str, db_path: str, synchronize: bool = False) -> dict:
+    """Tras el merge del PR de la línea: cierra cada pedido integrado y retira la línea."""
+    import inbox
+    path = _line_path(root, name)
+    if not path.is_file():
+        raise ValueError(f"la línea {name} no existe")
+    ln = json.loads(path.read_text())
+    if ln.get("status") == "closed":
+        return ln
+    project = ln["project"]
+    sha = _commit(project, integrated_sha)
+    if synchronize:
+        sync_main(project, sha)
+    if git(project, "rev-parse", "refs/heads/main") != sha:
+        raise ValueError("--integrado debe ser el HEAD actual de main")
+    head = git(project, "rev-parse", f"refs/heads/{ln['branch']}")
+    if not _ancestor(project, head, sha):
+        raise ValueError(f"{ln['branch']} no está contenida en main por ascendencia: mergea su PR con "
+                         "merge commit (no squash ni rebase) y repite")
+    pending = _line_requests(root, name)
+    closed = [close(root, d["id"], sha, db_path)["id"] for d in pending if d.get("linea_integrada")]
+    left = [d["id"] for d in pending if not d.get("linea_integrada")]
+    with inbox.launch_lock(root):
+        directory = ln["directory"]
+        if Path(directory).exists():
+            if _on_line(ln) != head:
+                raise ValueError("la línea avanzó durante el cierre")
+            git(project, "worktree", "unlock", directory)
+            git(project, "worktree", "remove", directory)
+        git(project, "update-ref", "-d", f"refs/heads/{ln['branch']}", head)
+        ln.update(status="closed", closed=sha, cerrados=closed, sin_integrar=left)
+        inbox.write_request(str(path), ln)
+        return ln
+
+
 def _binding(root: str, project: str) -> str:
     import gestion
     project = str(Path(project).resolve())
@@ -92,7 +275,13 @@ def prepare(root: str, entry: dict) -> dict:
         return current
     if Path(directory).exists():
         raise ValueError("el directorio del pedido ya existe sin metadata válida")
-    base = git(project, "rev-parse", "refs/heads/main^{commit}")
+    if entry.get("linea"):
+        ln = line(root, entry["linea"])
+        if ln["project"] != project or ln["pm"] != entry.get("pm"):
+            raise ValueError(f"la línea {entry['linea']} es de otro PM o proyecto")
+        base = git(project, "rev-parse", f"refs/heads/{ln['branch']}^{{commit}}")
+    else:
+        base = git(project, "rev-parse", "refs/heads/main^{commit}")
     Path(directory).parent.mkdir(parents=True, exist_ok=True)
     git(project, "worktree", "add", "-b", branch, directory, base)
     # El lock de Git añade protección aun frente a limpiadores que no conocen la metadata.
@@ -102,12 +291,7 @@ def prepare(root: str, entry: dict) -> dict:
     gd = _gitdir(directory)
     assert gd is not None
     (gd / MARKER).write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n")
-    modules = Path(project) / "node_modules"
-    if modules.is_dir() and not (Path(directory) / "node_modules").exists():
-        ignored = subprocess.run(["git", "-C", directory, "check-ignore", "-q", "node_modules/"],
-                                 capture_output=True)
-        if ignored.returncode == 0:
-            (Path(directory) / "node_modules").symlink_to(modules, target_is_directory=True)
+    _link_modules(project, directory)
     return data
 
 
@@ -162,6 +346,8 @@ def deliver(root: str, request_id: str, commit: str, cwd: str) -> dict:
             return old
         data = {key: entry[key] for key in ("id", "project", "branch", "base", "gestion", "directory", "session")}
         data.update(commit=sha, status="delivered")
+        if entry.get("linea"):
+            data["linea"] = entry["linea"]
         inbox.write_request(str(path), data)
         return data
 
@@ -304,13 +490,14 @@ def rebase(root: str, request_id: str, db_path: str, mode: str | None = None) ->
             if git(directory, "rev-parse", "HEAD") != data["commit"]:
                 raise ValueError("el worktree avanzó después de entregar")
             _clean(directory)
-            onto = git(project, "rev-parse", "refs/heads/main")
+            target = f"refs/heads/{line(root, entry['linea'])['branch']}" if entry.get("linea") else "refs/heads/main"
+            onto = git(project, "rev-parse", target)
             if subprocess.run(["git", "-C", project, "merge-base", "--is-ancestor", onto, data["commit"]]).returncode == 0:
                 return data
             pending = data["reubicando"] = {"desde": data["commit"], "sobre": onto}
             inbox.write_request(str(path), data)
             if subprocess.run(["git", "-C", directory, "rebase", onto], capture_output=True).returncode:
-                raise ValueError(f"conflicto al reubicar sobre main {onto[:12]}: resuélvelo en {directory}, "
+                raise ValueError(f"conflicto al reubicar sobre {target[11:]} {onto[:12]}: resuélvelo en {directory}, "
                                  "haz git add y repite con --continuar (o --abortar)")
         elif not pending:
             raise ValueError("no hay reubicación en curso")
@@ -452,10 +639,16 @@ def close(root: str, request_id: str, integrated_sha: str, db_path: str, synchro
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     sub = ap.add_subparsers(dest="action", required=True)
-    for action in ("entregar", "reubicar", "cerrar", "registrar-pr", "registrar-preview"):
+    db = os.environ.get("OPENCODE_DB", os.path.expanduser("~/.local/share/opencode/opencode.db"))
+    for action in ("entregar", "reubicar", "cerrar", "registrar-pr", "registrar-preview", "integrar"):
         parser = sub.add_parser(action)
         parser.add_argument("root", help="directorio inbox, no su carpeta padre")
-        parser.add_argument("--pedido", required=True)
+        if action in ("cerrar", "registrar-pr", "registrar-preview"):
+            who = parser.add_mutually_exclusive_group(required=True)
+            who.add_argument("--pedido")
+            who.add_argument("--linea", help="todos los pedidos integrados a la línea")
+        else:
+            parser.add_argument("--pedido", required=True)
         if action == "registrar-pr":
             parser.add_argument("--pr", type=int, required=True)
             parser.add_argument("--sha", required=True, help="head revisado por el PM")
@@ -472,25 +665,44 @@ def main(argv: list[str] | None = None) -> int:
             parser.add_argument("--directorio")
             parser.add_argument("--sha")
             parser.add_argument("--rama-pr", help="rama real del PR si el PM transplantó el commit")
-        else:
+        elif action in ("entregar", "cerrar"):
             parser.add_argument("--commit" if action == "entregar" else "--integrado", required=True)
             if action == "cerrar":
                 parser.add_argument("--sincronizar", action="store_true")
+    parser = sub.add_parser("linea", help="rama de integración del PM: un PR por lote")
+    parser.add_argument("op", choices=("abrir", "sincronizar"))
+    parser.add_argument("root", help="directorio inbox, no su carpeta padre")
+    parser.add_argument("--linea", required=True)
+    parser.add_argument("--pm", help="abrir: PM dueño de la línea")
+    parser.add_argument("--repo", help="abrir: checkout principal de la aplicación")
     args = ap.parse_args(argv)
+    each = lambda fn: [fn(d["id"]) for d in _line_requests(args.root, args.linea) if d.get("linea_integrada")]
     try:
         if args.action == "entregar":
             result = deliver(args.root, args.pedido, args.commit, os.getcwd())
         elif args.action == "reubicar":
-            result = rebase(args.root, args.pedido,
-                os.environ.get("OPENCODE_DB", os.path.expanduser("~/.local/share/opencode/opencode.db")),
+            result = rebase(args.root, args.pedido, db,
                 "continuar" if args.continuar else "abortar" if args.abortar else None)
+        elif args.action == "integrar":
+            result = integrate(args.root, args.pedido, db)
+        elif args.action == "linea":
+            if args.op == "abrir":
+                if not args.pm or not args.repo:
+                    raise ValueError("linea abrir requiere --pm y --repo")
+                result = open_line(args.root, args.linea, args.pm, args.repo)
+            else:
+                result = sync_line(args.root, args.linea)
         elif args.action == "registrar-pr":
-            result = register_pr(args.root, args.pedido, args.pr, args.sha)
+            fn = lambda pedido: register_pr(args.root, pedido, args.pr, args.sha)
+            result = each(fn) if args.linea else fn(args.pedido)
         elif args.action == "registrar-preview":
-            result = register_preview(args.root, args.pedido, args.pr, args.pid, args.puerto, args.directorio, args.sha, args.rama_pr)
+            fn = lambda pedido: register_preview(args.root, pedido, args.pr, args.pid, args.puerto,
+                                                 args.directorio, args.sha, args.rama_pr)
+            result = each(fn) if args.linea else fn(args.pedido)
+        elif args.linea:
+            result = close_line(args.root, args.linea, args.integrado, db, args.sincronizar)
         else:
-            result = close(args.root, args.pedido, args.integrado,
-                os.environ.get("OPENCODE_DB", os.path.expanduser("~/.local/share/opencode/opencode.db")), args.sincronizar)
+            result = close(args.root, args.pedido, args.integrado, db, args.sincronizar)
     except (ValueError, OSError, KeyError) as exc:
         ap.exit(2, f"error: {exc}\nNo retires manualmente la entrega. "
                    f"Usa el inbox registrado y conserva el error completo (sin ocultarlo con tail).\n")

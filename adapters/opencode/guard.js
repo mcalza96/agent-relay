@@ -270,7 +270,7 @@ function managedCloseBlocked(words, target) {
       { encoding: "utf8", timeout: 2000, stdio: ["ignore", "pipe", "ignore"] }).trim(); break; } catch {}
   }
   return { blocked: true, regla: "git-cierre-administrado", detalle: data.id,
-    command: `python3 ${shellQuote(helper)} cerrar ${shellQuote(join(data.gestion, "inbox"))} --pedido ${shellQuote(data.id)} --integrado ${sha} --sincronizar` };
+    command: `python3 ${shellQuote(helper)} cerrar ${shellQuote(join(data.gestion, "inbox"))} ${data.linea ? "--linea " + shellQuote(data.linea) : "--pedido " + shellQuote(data.id)} --integrado ${sha} --sincronizar` };
 }
 
 // Devuelve { blocked, regla, detalle }. cwd es el directorio de la sesión; `cd X` y `git -C X`

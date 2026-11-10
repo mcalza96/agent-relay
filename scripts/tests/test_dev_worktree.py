@@ -69,8 +69,10 @@ class DevWorktreeTest(unittest.TestCase):
         result = subprocess.run(['git','-C',str(repo or self.project),*args], capture_output=True,text=True,check=True)
         return result.stdout.strip()
 
-    def launch(self, request='T-1--PM-test--001'):
+    def launch(self, request='T-1--PM-test--001', linea=None):
         entry={'id':request,'project':str(self.project),'ticket':'T-1','pm':'PM-test','session':'ses_'+request}
+        if linea:
+            entry['linea']=linea
         entry.update(dw.prepare(str(self.root),entry))
         with (self.root/'.lanzar/log').open('a') as f:f.write(json.dumps(entry)+'\n')
         with closing(sqlite3.connect(self.database)) as db, db:db.execute('insert into session_v2 values(?,1,2)',(entry['session'],))
@@ -386,6 +388,105 @@ class DevWorktreeTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'main local diverge'):dw.sync_main(str(self.project),sha)
         self.assertEqual(self.git('rev-parse','main'),old)
         self.assertEqual(self.git('rev-parse','HEAD'),old)
+
+
+    # Rama por línea (dueño, 2026-11-10): repost fueron 5 PR en un día sobre los mismos archivos.
+    def abrir_linea(self, name='repost'):
+        return dw.open_line(str(self.root), name, 'PM-test', str(self.project))
+
+    def entregar_en_linea(self, request, name='repost', text=None):
+        e = self.launch(request, linea=name)
+        sha = self.commit(e, text or request)
+        dw.deliver(str(self.root), e['id'], sha, e['directory'])
+        return e, sha
+
+    def origin_local(self):
+        bare = self.base/'origin.git'
+        subprocess.run(['git','init','-q','--bare',str(bare)],check=True)
+        self.git('config', f'url.{bare}.insteadOf', 'https://github.com/owner/app.git')
+        self.git('push','-q','origin','main')
+
+    def test_linea_completa_un_pr_y_cierre_por_ascendencia(self):
+        self.origin_local()
+        ln = self.abrir_linea()
+        self.assertEqual(self.git('rev-parse', 'pm/repost'), self.git('rev-parse', 'main'))
+        e1, t1 = self.entregar_en_linea('T-1--PM-test--001')
+        self.assertEqual(dw.integrate(str(self.root), e1['id'], str(self.database))['linea_integrada'],
+                         self.git('rev-parse', 'pm/repost'))
+        # El siguiente dev parte de la línea, con el trabajo del anterior ya integrado.
+        e2 = self.launch('T-2--PM-test--002', linea='repost')
+        self.assertEqual(e2['base'], self.git('rev-parse', 'pm/repost'))
+        Path(e2['directory'], 'otro.txt').write_text('dos\n')
+        self.git('add', 'otro.txt', repo=e2['directory'])
+        self.git('commit', '-qm', 'segundo', repo=e2['directory'])
+        t2 = self.git('rev-parse', 'HEAD', repo=e2['directory'])
+        dw.deliver(str(self.root), e2['id'], t2, e2['directory'])
+        dw.integrate(str(self.root), e2['id'], str(self.database))
+        # Otro PM avanza main; la línea lo trae con merge sin reescribir los SHA entregados.
+        (self.project/'ajeno.txt').write_text('ajeno\n')
+        self.git('add', 'ajeno.txt'); self.git('commit', '-qm', 'ajeno'); self.git('push', '-q', 'origin', 'main')
+        synced = dw.sync_line(str(self.root), 'repost')
+        for sha in (t1, t2, self.git('rev-parse', 'main')):
+            self.git('merge-base', '--is-ancestor', sha, synced['head'])
+        # Un solo PR: su head es la línea y contiene ambas entregas.
+        head = self.git('rev-parse', 'pm/repost')
+        for e in (e1, e2):
+            self.register_pr(e, head, branch='pm/repost')
+            dw.register_preview(str(self.root), e['id'], 1, None, None, None, None)
+        self.git('merge', '-q', '--no-ff', '-m', 'Merge PR línea', 'pm/repost')
+        result = dw.close_line(str(self.root), 'repost', self.git('rev-parse', 'main'), str(self.database))
+        self.assertEqual(result['cerrados'], [e1['id'], e2['id']])
+        self.assertEqual(result['status'], 'closed')
+        self.assertFalse(Path(ln['directory']).exists())
+        self.assertEqual(self.git('branch', '--list', 'pm/repost'), '')
+        for e in (e1, e2):
+            self.assertEqual(json.loads(dw.receipt(str(self.root), e['id']).read_text())['status'], 'closed')
+            self.assertFalse(Path(e['directory']).exists())
+        # Cerrada, la línea no admite más devs hasta reabrirla.
+        with self.assertRaisesRegex(ValueError, 'cerrada'):
+            self.launch('T-3--PM-test--003', linea='repost')
+
+    def test_integrar_exige_pedido_de_linea(self):
+        e = self.launch()
+        dw.deliver(str(self.root), e['id'], self.commit(e), e['directory'])
+        with self.assertRaisesRegex(ValueError, 'no se lanzó en una línea'):
+            dw.integrate(str(self.root), e['id'], str(self.database))
+
+    def test_tope_de_la_linea(self):
+        self.abrir_linea()
+        e1, _ = self.entregar_en_linea('T-1--PM-test--001')
+        e2, _ = self.entregar_en_linea('T-2--PM-test--002', text='otro')
+        with patch.object(dw, 'TOPE_LINEA', 1):
+            dw.integrate(str(self.root), e1['id'], str(self.database))
+            with self.assertRaisesRegex(ValueError, 'tope de 1'):
+                dw.integrate(str(self.root), e2['id'], str(self.database))
+
+    def test_squash_de_la_linea_no_cierra_en_falso(self):
+        self.abrir_linea()
+        e, _ = self.entregar_en_linea('T-1--PM-test--001')
+        dw.integrate(str(self.root), e['id'], str(self.database))
+        self.git('merge', '-q', '--squash', 'pm/repost'); self.git('commit', '-qm', 'squash')
+        with self.assertRaisesRegex(ValueError, 'merge commit'):
+            dw.close_line(str(self.root), 'repost', self.git('rev-parse', 'main'), str(self.database))
+        self.assertEqual(json.loads(dw.receipt(str(self.root), e['id']).read_text())['status'], 'delivered')
+
+    def test_linea_de_otro_pm_se_rechaza(self):
+        dw.open_line(str(self.root), 'repost', 'PM-otro', str(self.project))
+        with self.assertRaisesRegex(ValueError, 'otro PM'):
+            self.launch('T-1--PM-test--001', linea='repost')
+        with self.assertRaisesRegex(ValueError, 'ya es de PM-otro'):
+            self.abrir_linea()
+
+    def test_lanzar_con_linea_valida_dueno_y_la_guarda(self):
+        import inbox
+        prompt = self.base/'prompt.md'; prompt.write_text('haz T-1\n')
+        with self.assertRaisesRegex(ValueError, 'no existe'):
+            inbox.lanzar(str(self.root), 'PM-test', 'T-1', str(prompt), project=str(self.project), linea='repost')
+        self.abrir_linea()
+        with self.assertRaisesRegex(ValueError, 'es de PM-test'):
+            inbox.lanzar(str(self.root), 'PM-otro', 'T-1', str(prompt), project=str(self.project), linea='repost')
+        uniq = inbox.lanzar(str(self.root), 'PM-test', 'T-1', str(prompt), project=str(self.project), linea='repost')
+        self.assertEqual(json.loads((self.root/'.lanzar'/f'{uniq}.json').read_text())['linea'], 'repost')
 
 
 class PRRegistrationTest(unittest.TestCase):
