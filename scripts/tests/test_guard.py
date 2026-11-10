@@ -147,6 +147,41 @@ class GuardGitTest(unittest.TestCase):
                                            json.dumps([("git branch -D codex/dev/T-1", project)])], text=True)
             self.assertTrue(json.loads(out)[0]["blocked"])
 
+    def test_add_todo_bloqueado_tambien_en_el_repo_de_gestion(self):
+        # 2026-11-10: costos-gestion es otro repo; un `git add -A` de un PM se llevó una épica ajena.
+        with tempfile.TemporaryDirectory() as temp:
+            temp = os.path.realpath(temp)
+            project, gestion = os.path.join(temp, "app"), os.path.join(temp, "app-gestion")
+            for repo in (project, gestion):
+                subprocess.run(["git", "init", "-q", repo], check=True)
+            with open(os.path.join(project, ".scrum.toml"), "w") as f:
+                f.write(f'[project]\ngestion = "{gestion}"\n')
+            hook = (f"const {{createGuard}}=await import({json.dumps(os.path.abspath(GUARD))});"
+                    "let before;await createGuard(process.argv[1]).setup({location:{directory:process.argv[1]},"
+                    "tool:{hook:async(name,fn)=>{if(name==='execute.before')before=fn;}}});"
+                    "const out=[];for(const c of JSON.parse(process.argv[2])){try{await before({tool:'shell',"
+                    "input:{command:c}});out.push('permitido');}catch(e){out.push(e.message.split(' ')[1]);}}"
+                    "console.log(JSON.stringify(out));")
+            cases = [(f"cd '{gestion}' && git add -A && git commit -m x", "git-add-todo"),
+                     (f"git -C '{gestion}' commit -am x", "git-commit-todo"),
+                     (f"git -C '{gestion}' add epic/EPIC.md", "permitido"),
+                     (f"git -C '{gestion}' commit --only epic/EPIC.md -m x", "permitido"),
+                     ("git add -A", "git-add-todo")]
+            env = {k: v for k, v in os.environ.items() if k not in ("SCRUM_GESTION", "GESTION")}
+            out = subprocess.run(["node", "--input-type=module", "-e", hook, project,
+                                  json.dumps([c for c, _ in cases])],
+                                 capture_output=True, text=True, timeout=30, env=env)
+            self.assertEqual(out.returncode, 0, out.stderr)
+            for (cmd, esperado), res in zip(cases, json.loads(out.stdout)):
+                with self.subTest(cmd=cmd):
+                    self.assertEqual(res, esperado)
+            # Escribir en la gestión (reportes de los devs) no se vuelve "escritura-principal".
+            script = (f"const g=await import({json.dumps(os.path.abspath(GUARD))});"
+                      "console.log(g.sharedCheckout(process.argv[1])(process.argv[2]));")
+            res = subprocess.run(["node", "--input-type=module", "-e", script, project, gestion],
+                                 capture_output=True, text=True, env=env, check=True)
+            self.assertEqual(res.stdout.strip(), "false")
+
     def test_el_barrido_no_se_apaga(self):
         # 2026-11-05: el plan de pausa de ORDEN-5 hizo bootout del barrido y nadie vio al dueño parado.
         cases = [("launchctl bootout gui/501/cl.jitdata.portafolio.sweep", True),
