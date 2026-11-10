@@ -83,6 +83,9 @@ no se adjudican a una sesión por parecido de título.
 Una entrega existente o una sesión terminada con éxito bloquea otro encargo del mismo ticket.
 Después de revisar y devolver el trabajo, el PM usa `inbox.py lanzar ... --retry` con el prompt
 de devolución. El indicador queda registrado; no permite saltar un pedido activo o incierto.
+Al relanzar, el recibo `delivered` del intento anterior pasa a `superseded` con
+`superseded_by` apuntando al pedido nuevo: deja de contar como entrega abierta. Su worktree
+queda en disco hasta que se retire; si su PR ya se mergeó, se cierra con `cerrar` como cualquier otra entrega.
 
 El PM encola devs con `inbox.py lanzar inbox/ --pm PM-x --ticket CAL-n --prompt <ruta> --repo <aplicación>` en
 `inbox/.lanzar/`; el plugin del servicio los lanza con `opencode run --title "dev <ticket>"`.

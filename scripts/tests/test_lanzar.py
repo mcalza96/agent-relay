@@ -365,6 +365,30 @@ class LanzarTest(unittest.TestCase):
         self.assertTrue(json.loads(request.read_text())["retry"])
         self.assertNotEqual(retry, inbox.launch_records(self.root)[0]["id"])
 
+    def test_relanzar_marca_superada_la_entrega_anterior(self):
+        pr = self._prompt()
+        self.enqueue(self.root, "PM-calidad", "CAL-99", pr)
+        lanzar.try_launch_one(self.root, runner=self._runner_once("ses_ok"), db_path=self.db)
+        with sqlite3.connect(self.db) as db:
+            db.execute("insert into session_v2 values ('ses_ok', 'dev CAL-99', 1, 2)")
+        first = inbox.launch_records(self.root)[0]["id"]
+        old = Path(self.root, ".lanzar", first + ".delivery")
+        old.write_text(json.dumps({"id": first, "status": "delivered", "commit": "a" * 40}))
+        closed = Path(self.root, ".lanzar", "otro-cerrado.delivery")
+        closed.write_text(json.dumps({"id": "otro-cerrado", "status": "closed"}))
+        with mock.patch.dict(os.environ, {"OPENCODE_DB": self.db}):
+            retry = self.enqueue(self.root, "PM-calidad", "CAL-99", pr, retry=True)
+        data = json.loads(old.read_text())
+        self.assertEqual((data["status"], data["superseded_by"], data["commit"]), ("superseded", retry, "a" * 40))
+        self.assertEqual(json.loads(closed.read_text())["status"], "closed")
+
+    def test_lanzar_sin_retry_no_toca_recibos(self):
+        Path(self.root, ".lanzar").mkdir()
+        rec = Path(self.root, ".lanzar", "x.delivery")
+        rec.write_text(json.dumps({"id": "x", "status": "delivered"}))
+        self.enqueue(self.root, "PM-calidad", "CAL-99", self._prompt())
+        self.assertEqual(json.loads(rec.read_text())["status"], "delivered")
+
     def test_estatico_inbox_js_lanza_solo_desde_servicio_y_no_hay_sleep_en_loop(self):
         p = os.path.join(HERE, "../../adapters/opencode/inbox.js")
         txt = open(p, encoding="utf-8").read()
