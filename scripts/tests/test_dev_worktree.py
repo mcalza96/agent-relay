@@ -672,6 +672,17 @@ class GateDescartarTest(DevWorktreeTest):
             dw.descartar(str(self.root), e['id'], 'ya entró', str(self.database))
         self.assertTrue(Path(e['directory']).exists())
 
+    def test_descartar_retira_entrega_superada_aunque_su_commit_este_en_main(self):
+        e = self.launch(); sha = self.commit(e); self.deliver(e, sha); self.integrate(e)
+        path = dw.receipt(str(self.root), e['id'])
+        path.write_text(json.dumps(dict(json.loads(path.read_text()), status='superseded', superseded_by='T-1--PM-test--002')))
+        with self.assertRaisesRegex(ValueError, 'superada por T-1--PM-test--002.*descartar'):
+            self.close(e)
+        result = dw.descartar(str(self.root), e['id'], 'superada por el reintento', str(self.database))
+        self.assertEqual((result['status'], result['superseded_by']), ('descartado', 'T-1--PM-test--002'))
+        self.assertFalse(Path(e['directory']).exists())
+        self.assertNotIn(e['branch'], self.git('branch', '--list'))
+
     def test_descartar_apaga_preview_registrado(self):
         e = self.launch(); sha = self.commit(e); self.deliver(e, sha)
         path = dw.receipt(str(self.root), e['id']); data = json.loads(path.read_text())

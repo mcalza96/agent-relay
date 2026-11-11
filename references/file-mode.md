@@ -52,7 +52,7 @@ overwrite each other, and the board never notices.
 
 - Para worktrees administrados: el PO usa `dev_worktree.py cerrar` después de su merge, de apagar la vista previa y del gate integrado. El helper retira worktree y rama local; no se borran a mano al hacer commit ni al abrir el PR.
 - El gate sale de `gate = "<comando>"` en `.scrum.toml` (p. ej. `gate = "npx tsc --noEmit && npx vitest run"` en un proyecto Node): corre con `sh -c` en un worktree temporal limpio del SHA, bajo un candado global de máquina. Sin `gate` se usa `scripts/verificar-commit.sh <sha>` en el checkout principal.
-- Una entrega que no se va a integrar no se cierra: se retira con `dev_worktree.py descartar <buzón> --pedido <ID> --motivo "<texto>"` (apaga el preview, borra worktree y rama, marca el recibo `descartado`).
+- Una entrega que no se va a integrar, o que un relanzamiento marcó `superseded`, no se cierra: se retira con `dev_worktree.py descartar <buzón> --pedido <ID> --motivo "<texto>"` (apaga el preview, borra worktree y rama, marca el recibo `descartado`).
 - Para ramas no administradas, solo tras integración y DoD verde: `git branch -d <rama>`, local y sin borrar la rama remota.
 - `conserva/*` creado después de `v1` queda como deuda con expiración (fecha en la fila o en el nombre).
 
