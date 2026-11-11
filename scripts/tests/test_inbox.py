@@ -4,6 +4,7 @@ import io
 import json
 import os
 import re
+import sqlite3
 import sys
 import tempfile
 import threading
@@ -14,6 +15,25 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import inbox  # noqa: E402
 
 T0 = "2026-10-30 00:40 -0300"
+
+
+def make_opencode_db(path, sessions):
+    """Base sqlite mínima de opencode: sessions es [(sid, root, pm, t, parent)] donde cada
+    sesión top-level corrió `inbox.py read <root> <pm>` (misma forma que wake espera)."""
+    db = sqlite3.connect(path)
+    db.executescript(
+        "create table session_v2 (id text, parent_id text, directory text, time_archived int,"
+        " time_busy int, time_idle int);"
+        "create table session_message (session_id text, type text, time_created int, data text);")
+    for sid, root, pm, t, parent in sessions:
+        db.execute("insert into session_v2 values (?,?,?,null,1,2)",
+                   (sid, parent, os.path.dirname(root)))
+        tool = {"type": "tool", "state": {"input": {"command": f"inbox.py read {root} {pm}"},
+                                          "content": [{"type": "text", "text": "ok"}]}}
+        db.execute("insert into session_message values (?,'assistant',?,?)",
+                   (sid, t, json.dumps({"content": [tool]})))
+    db.commit()
+    db.close()
 
 
 def run(argv, stdin=""):
@@ -85,16 +105,86 @@ class InboxTest(unittest.TestCase):
         self.assertEqual(inbox.pending(self.root, ""), "")
         self.assertEqual(inbox.pending(self.root, "NoExiste"), "")
 
-    def test_buzon_propio_orden_env_titulo_nada(self):
+    def test_buzon_propio_orden_env_sesion_titulo_nada(self):
         inbox.send(self.root, "PM-a", "PO", "one", T0)
-        with mock.patch.dict(os.environ, {"AGENT_RELAY_BUZON": "PM-a"}):
-            self.assertEqual(inbox.buzon_propio(self.root, "PM-b"), "PM-a")
+        inbox.send(self.root, "PM-b", "PO", "x", T0)
+        db_path = os.path.join(self.tmp.name, "opencode.db")
+        make_opencode_db(db_path, [("ses-A", self.root, "PM-a", 1, None)])
+        with mock.patch.dict(os.environ, {"AGENT_RELAY_BUZON": "PM-b"}):
+            # la variable gana al --titulo y a la sesión
+            self.assertEqual(inbox.buzon_propio(self.root, "PM-a", sesion="ses-A",
+                                                db_path=db_path), "PM-b")
         with mock.patch.dict(os.environ, {}, clear=False):
             os.environ.pop("AGENT_RELAY_BUZON", None)
+            # la sesión gana al título
+            self.assertEqual(inbox.buzon_propio(self.root, titulo="PM-b", sesion="ses-A",
+                                                db_path=db_path), "PM-a")
             self.assertEqual(inbox.buzon_propio(self.root, "PM-a"), "PM-a")
             self.assertIsNone(inbox.buzon_propio(self.root, "dev CAL-1 [x]"))
             self.assertIsNone(inbox.buzon_propio(self.root, None))
             self.assertIsNone(inbox.buzon_propio(self.root, ""))
+
+    # Candado sesión: con dos sesiones top-level (A leyó PM-a, B leyó PM-b), la sesión A
+    # recibe solo la línea de PM-a y B solo la de PM-b (misma regla que wake.find_session).
+    def test_buzon_por_sesion_aisla_buzones(self):
+        inbox.send(self.root, "PM-a", "PO", "one", T0)
+        inbox.send(self.root, "PM-b", "PO", "x", T0)
+        db_path = os.path.join(self.tmp.name, "opencode.db")
+        make_opencode_db(db_path, [("ses-A", self.root, "PM-a", 1, None),
+                                   ("ses-B", self.root, "PM-b", 2, None)])
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("AGENT_RELAY_BUZON", None)
+            self.assertEqual(inbox.buzon_propio(self.root, sesion="ses-A", db_path=db_path), "PM-a")
+            self.assertEqual(inbox.buzon_propio(self.root, sesion="ses-B", db_path=db_path), "PM-b")
+            out_a = inbox.pending(self.root, inbox.buzon_propio(self.root, sesion="ses-A",
+                                                                  db_path=db_path))
+            self.assertIn("PM-a: 1 sin leer", out_a)
+            self.assertNotIn("PM-b", out_a)
+            out_b = inbox.pending(self.root, inbox.buzon_propio(self.root, sesion="ses-B",
+                                                                  db_path=db_path))
+            self.assertIn("PM-b: 1 sin leer", out_b)
+            self.assertNotIn("PM-a", out_b)
+            with mock.patch.dict(os.environ, {"OPENCODE_DB": db_path}):
+                code, out = run(["pending", self.root, "--sesion", "ses-A"])
+                self.assertEqual(code, 0)
+                self.assertIn("PM-a: 1 sin leer", out)
+                self.assertNotIn("PM-b", out)
+
+    # Candado relevo: si otra sesión más nueva leyó PM-a, A ya no recibe su línea.
+    def test_relevo_mas_nuevo_quita_el_aviso_de_la_sesion_anterior(self):
+        inbox.send(self.root, "PM-a", "PO", "one", T0)
+        db_path = os.path.join(self.tmp.name, "opencode.db")
+        make_opencode_db(db_path, [("ses-A", self.root, "PM-a", 1, None),
+                                   ("ses-C", self.root, "PM-a", 2, None)])
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("AGENT_RELAY_BUZON", None)
+            self.assertIsNone(inbox.buzon_propio(self.root, sesion="ses-A", db_path=db_path))
+            self.assertEqual(inbox.buzon_propio(self.root, sesion="ses-C", db_path=db_path), "PM-a")
+            self.assertEqual(inbox.pending(self.root, inbox.buzon_propio(
+                self.root, sesion="ses-A", db_path=db_path)), "")
+
+    def test_sin_db_sin_env_sin_titulo_vacio_y_exit_0(self):
+        inbox.send(self.root, "PM-a", "PO", "one", T0)
+        missing = os.path.join(self.tmp.name, "no-existe.db")
+        with mock.patch.dict(os.environ, {"OPENCODE_DB": missing}, clear=False):
+            os.environ.pop("AGENT_RELAY_BUZON", None)
+            self.assertIsNone(inbox.buzon_propio(self.root))
+            self.assertIsNone(inbox.buzon_propio(self.root, titulo="NoExiste", sesion="ses-X"))
+            self.assertEqual(inbox.pending(self.root, inbox.buzon_propio(self.root)), "")
+            self.assertEqual(run(["pending", self.root]), (0, ""))
+            # sin base la sesión se salta y el título válido sigue valiendo
+            self.assertEqual(inbox.buzon_propio(self.root, titulo="PM-a"), "PM-a")
+            code, out = run(["pending", self.root, "--titulo", "PM-a"])
+            self.assertEqual(code, 0)
+            self.assertIn("PM-a: 1 sin leer", out)
+        # base corrupta: cae a título y luego a nada, nunca rompe el turno
+        roto = os.path.join(self.tmp.name, "roto.db")
+        with open(roto, "w", encoding="utf-8") as f:
+            f.write("esto no es sqlite")
+        with mock.patch.dict(os.environ, {"OPENCODE_DB": roto}, clear=False):
+            os.environ.pop("AGENT_RELAY_BUZON", None)
+            self.assertIsNone(inbox.buzon_propio(self.root, sesion="ses-X"))
+            self.assertEqual(run(["pending", self.root, "--sesion", "ses-X"]), (0, ""))
 
     def test_check_flags_old_unread_only(self):
         inbox.send(self.root, "PM-ui", "PO", "old", T0)
@@ -145,21 +235,34 @@ class InboxTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {"AGENT_RELAY_BUZON": "PM-a"}):
             self.assertEqual(run(["ack", self.root, "PM-a", "M-1"]), (0, "ok\n"))
             self.assertEqual(run(["pending", self.root]), (0, ""))
-            code, out = run(["pending", self.root, "--buzon", "PM-b"])
+            # la variable gana al --titulo: aunque pida PM-b, avisa PM-a
+            inbox.send(self.root, "PM-a", "PO", "otro")
+            code, out = run(["pending", self.root, "--titulo", "PM-b"])
+            self.assertEqual(code, 0)
+            self.assertIn("PM-a: 1 sin leer", out)
+            self.assertNotIn("PM-b", out)
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("AGENT_RELAY_BUZON", None)
+            code, out = run(["pending", self.root, "--titulo", "PM-b"])
             self.assertEqual(code, 0)
             self.assertIn("[inbox] PM-b: 1 sin leer (M-1)", out)
             self.assertIn("Léelos antes que nada: inbox.py read " + self.root + " PM-b", out)
+            # --buzon sigue valiendo como alias de --titulo
+            code, out = run(["pending", self.root, "--buzon", "PM-b"])
+            self.assertEqual(code, 0)
+            self.assertIn("[inbox] PM-b: 1 sin leer (M-1)", out)
         self.assertEqual(run(["ack", self.root, "PM-a", "M-1"])[0], 2)
         self.assertEqual(run(["check", self.root]), (0, "ok\n"))
 
-    def test_inbox_js_pasa_el_titulo_a_pending(self):
-        # Candado de superficie: si inbox.js vuelve a llamar pending sin el título, la sesión
-        # pierde su identidad y el aviso general sobra; este test lo delata.
+    def test_inbox_js_pasa_titulo_y_sesion_a_pending(self):
+        # Candado de superficie: si inbox.js vuelve a llamar pending sin el título o sin el
+        # sessionID, la sesión pierde su identidad y el aviso general sobra; este test lo delata.
         js = os.path.join(os.path.dirname(__file__), "..", "..", "adapters", "opencode", "inbox.js")
         with open(os.path.abspath(js), encoding="utf-8") as f:
             src = f.read()
-        self.assertIn("--buzon", src)
-        self.assertRegex(src, r"pending\(session\?\.title\)")
+        self.assertIn("--titulo", src)
+        self.assertIn("--sesion", src)
+        self.assertRegex(src, r"pending\(session\?\.title,\s*req\.sessionID\)")
         self.assertNotRegex(src, r"pending\(\s*\)")
 
     def test_aviso_con_imperativo_advierte_CAL28(self):

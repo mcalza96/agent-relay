@@ -67,21 +67,23 @@ and nearly all of them were status echoes (D-282).
 ## Reading is enforced, not hoped for
 
 1. **Every PM turn starts with its own pending line, never other mailboxes'.** A hook prints
-   `inbox.py pending inbox/ --buzon <PM>` (o `hook`, que lee `AGENT_RELAY_BUZON`), una línea
+   `inbox.py pending inbox/ --titulo <PM> --sesion <id>` (o `hook`, que lee `AGENT_RELAY_BUZON`), una línea
    en segunda persona para el buzón propio cuando tiene no leídos y nada en cualquier otro
    caso: sin identidad conocida, con el buzón al día o con un buzón que no existe, no imprime
    nada. Los buzones ajenos atrasados ya los vigilan `wake.py` y el barrido con avisos
    dirigidos al PO; el aviso general sobra.
    - **opencode:** run `python3 <skill>/scripts/install.py <project>`. This writes minimal plugin and Python entrypoints, never copies implementations. They load `~/.agents/skills/scrum-kanban-agents` (or `SCRUM_SKILL`). Keep one skill installation; other agent directories link to it. Use `--replace` only after comparing old copies; use `--check` as the regression gate. Management repositories hold tickets and evidence, not adapter copies.
      It appends the line to the message right before the model call, passing the
-     session title as `--buzon`; Python only prints when that title names a real mailbox.
+     session title as `--titulo` and the session id as `--sesion`; Python resuelve la
+     identidad en `buzon_propio()`: `AGENT_RELAY_BUZON`, la sesión según
+     `wake.find_session`, o el título si nombra un buzón exacto.
      The line is not
      stored in the session, and sessions with a parent (one-shot devs) never get it. After every
      `opencode upgrade`, run `scripts/opencode_inbox_smoke.sh`: the plugin API it relies on is not
      documented, and the script makes one real model call to prove the line still arrives.
    - **Claude Code:** `AGENT_RELAY_BUZON=<PM> python3 <skill>/scripts/inbox.py hook "$CLAUDE_PROJECT_DIR/inbox"` on
      `UserPromptSubmit`.
-   - **Any other runtime:** the PM's system prompt orders running `inbox.py pending --buzon <PM>`
+   - **Any other runtime:** the PM's system prompt orders running `inbox.py pending --titulo <PM>`
      at the start
      of every turn.
 2. **La línea te habla a ti: lee antes que nada:** `inbox.py read inbox/ <PM>`.

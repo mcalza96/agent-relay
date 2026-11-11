@@ -4,7 +4,7 @@
     inbox.py send inbox/ --to PM-ui --from PM-ui-2 "SIM-26 closed in 53577e73: SIM-29 is unblocked"
     inbox.py read inbox/ PM-ui           the unread messages of PM-ui, in full
     inbox.py ack inbox/ PM-ui M-3 M-4    mark them read, after acting on them
-    inbox.py pending inbox/ --buzon PM-ui  la línea de ese buzón si tiene no leídos, o nada
+    inbox.py pending inbox/ --titulo PM-ui --sesion <id>  la línea de ese buzón si tiene no leídos, o nada
     inbox.py check inbox/ --max-hours 4  flag messages unread for longer than that
     inbox.py hook inbox/ < event.json    for a Claude Code hook: `pending`, never fails
 
@@ -260,13 +260,87 @@ def read(root: str, pm: str) -> str:
     return "\n".join(lines) + f"\nAfter acting on them: inbox.py ack {root} {pm} {ids}"
 
 
-def buzon_propio(root: str, titulo: str | None = None) -> str | None:
-    """AGENT_RELAY_BUZON, o el título si nombra un buzón exacto; sin identidad, None."""
+def buzon_propio(root: str, titulo: str | None = None, sesion: str | None = None,
+                 db_path: str | None = None) -> str | None:
+    """AGENT_RELAY_BUZON, la sesión según wake, o el título si nombra un buzón exacto.
+
+    El aviso usa la misma definición que wake.py: la sesión de un buzón es la sesión
+    top-level más nueva que corrió `inbox.py read` en él (wake.find_session). Sin
+    identidad conocida, None: el aviso no imprime nada y ninguna sesión ve buzones ajenos.
+    Si la base de opencode no existe o falla, cae al título y luego a nada; nunca falla.
+    """
     env = (os.environ.get("AGENT_RELAY_BUZON") or "").strip()
     if env:
         return env
+    if sesion:
+        try:
+            cand = _buzon_por_sesion(root, sesion, db_path)
+        except Exception:
+            cand = None
+        if cand:
+            return cand
     titulo = (titulo or "").strip()
     return titulo if titulo in mailboxes(root) else None
+
+
+def _opencode_db(db_path: str | None = None) -> str | None:
+    """La base de opencode, o None si no existe: sin base no hay identidad por sesión."""
+    p = db_path or os.environ.get("OPENCODE_DB") or os.path.expanduser("~/.local/share/opencode/opencode.db")
+    return p if p and os.path.exists(p) else None
+
+
+def _wake():
+    """adapters/opencode/wake.py sin import circular: wake ya importa inbox, así que inbox
+    nunca lo importa al inicio; se carga perezoso solo cuando hay una sesión que resolver,
+    y se reusa wake.find_session sin duplicar su definición."""
+    mod = sys.modules.get("wake") or sys.modules.get("agent_relay_wake")
+    if mod is not None:
+        return mod
+    import importlib.util
+    path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "adapters", "opencode", "wake.py"))
+    spec = importlib.util.spec_from_file_location("agent_relay_wake", path)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["agent_relay_wake"] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+_READ_PM = re.compile(r"inbox\.py\s+read\s+\S+\s+([\w.-]+)(?![\w.-])")
+
+
+def _buzon_por_sesion(root: str, sesion: str, db_path: str | None = None) -> str | None:
+    """El buzón de esta sesión según la regla de wake: solo los buzones que ESA sesión leyó
+    con `inbox.py read` (consulta acotada por session_id, normalmente un candidato) y, de
+    esos, el que cumple wake.find_session(db, root, candidato) == sesion."""
+    sesion = (sesion or "").strip()
+    if not sesion:
+        return None
+    db_file = _opencode_db(db_path)
+    if not db_file:
+        return None
+    import sqlite3
+    wake = _wake()
+    with closing(sqlite3.connect(f"file:{db_file}?mode=ro", uri=True)) as db:
+        try:
+            cmds = [cmd for cmd, _ in wake._shell_calls(db, sesion)]
+        except sqlite3.Error:
+            return None
+        candidatos = []
+        for cmd in cmds:
+            for pm in _READ_PM.findall(cmd):
+                pm = wake.plain(pm)
+                if pm not in candidatos:
+                    candidatos.append(pm)
+        cajas = set(mailboxes(root))
+        for pm in candidatos:
+            if pm not in cajas:
+                continue
+            try:
+                if wake.find_session(db, root, pm) == sesion:
+                    return pm
+            except sqlite3.Error:
+                return None
+    return None
 
 
 def pending(root: str, buzon: str | None = None) -> str:
@@ -502,7 +576,10 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("ids", nargs="+")
     p = sub.add_parser("pending", help="la línea del buzón propio con no leídos, o nada")
     p.add_argument("root")
-    p.add_argument("--buzon", default=None, help="buzón del aviso (por defecto, AGENT_RELAY_BUZON)")
+    p.add_argument("--titulo", "--buzon", dest="titulo", default=None,
+                   help="título de la sesión (el buzón solo si lo nombra exacto)")
+    p.add_argument("--sesion", default=None,
+                   help="id de sesión de opencode (identidad por la regla de wake)")
     c = sub.add_parser("check", help="flag messages unread for too long")
     c.add_argument("root")
     c.add_argument("--max-hours", type=float, default=4)
@@ -543,7 +620,7 @@ def main(argv: list[str] | None = None) -> int:
                 print("ok")
             return 1 if flags else 0
         elif args.cmd == "pending":
-            out = pending(args.root, args.buzon or buzon_propio(args.root))
+            out = pending(args.root, buzon_propio(args.root, titulo=args.titulo, sesion=args.sesion))
             if out:
                 print(out)
         else:

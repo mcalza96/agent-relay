@@ -137,7 +137,7 @@ pending → in progress → reported → closed
 11. **PMs talk through mailboxes.** Each PM has `inbox/<PM>.md`. A PM writes to another when it
     closes a ticket that unblocks that lane, before it touches that lane's files, and when it needs
     an answer to go on (`scripts/inbox.py send`). A hook puts that PM's own unread messages in front of every
-    PM turn (`pending --buzon <PM>` o `hook` con `AGENT_RELAY_BUZON`); sin identidad conocida no imprime
+    PM turn (`pending --titulo <PM> --sesion <id>` o `hook` con `AGENT_RELAY_BUZON`); sin identidad conocida no imprime
     nada y ninguna sesión ve buzones ajenos. The PM reads them first and acks them after acting, and `inbox.py check` flags the
     ones left unread. A message to an idle PM wakes it (at most 40 times per PM per hour; past that
     it waits for the human). The PM never waits on a dev: when a dev it launched finishes without
@@ -259,7 +259,7 @@ A `completed` status without an artifact is a **delivery failure**, not a succes
 | `adapters/opencode/control.sh` | The auditor's read-only check of the last N minutes (references/lessons.md, «Supervision») |
 | `scripts/archivar.py` | Archiva mensajes leídos y logs en el barrido. STATUS/focus solo con `--tableros` manual, sin editores activos |
 | `scripts/focus.py` | Prints a PM's anchors for a session-start hook, flags what lets an objective drift |
-| `scripts/inbox.py` | Sends, reads, acks and checks the PM mailboxes; `pending --buzon` for a per-turn hook (own mailbox only) |
+| `scripts/inbox.py` | Sends, reads, acks and checks the PM mailboxes; `pending --titulo/--sesion` for a per-turn hook (own mailbox only) |
 | `scripts/opencode_inbox_smoke.sh` | One real model call proving the opencode inbox plugin still works |
 | `scripts/dev_worktree.py` | Entrega por SHA, reubicación sobre main en el worktree del pedido y retiro de worktree/rama tras integración y gate del commit exacto |
 | `scripts/stale_worktrees.py` | Lists worktrees a closed ticket left behind (removable, dirty, ahead, in use); `--reap` removes the stale ones, saving their work as `conserva/wt-<name>`, and stops idle agent postgres |

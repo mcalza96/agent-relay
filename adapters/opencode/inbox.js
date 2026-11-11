@@ -1,8 +1,9 @@
 // opencode (v2) plugin: every PM turn starts with its own unread messages from inbox/.
 // Install: scripts/install.py creates an entrypoint; this implementation stays in the skill.
 //
-// It appends `inbox.py pending --buzon <título>` to the user's message right before the model
-// call. Python solo imprime la línea si el título nombra un buzón exacto; sin identidad
+// It appends `inbox.py pending --titulo <título> --sesion <id>` to the user's message right
+// before the model call. Python resuelve la identidad en buzon_propio(): AGENT_RELAY_BUZON,
+// la sesión según wake.find_session, o el título si nombra un buzón exacto; sin identidad
 // conocida no imprime nada, así ninguna sesión ve buzones ajenos. The line is
 // not stored in the session, so it neither grows the history nor shows up after it was acked.
 // Dev sessions (subagents, with a parentID) never get it. Any failure is ignored: a plugin must
@@ -60,10 +61,11 @@ function lanzarKick() {
   }, 800);
 }
 
-function pending(title) {
+function pending(title, sessionID) {
   try {
     const args = [SCRIPT, "pending", root()];
-    if (title) args.push("--buzon", title); // la regla «existe un buzón con ese nombre» vive en Python
+    if (title) args.push("--titulo", title); // la regla «existe un buzón con ese nombre» vive en Python
+    if (sessionID) args.push("--sesion", sessionID); // la identidad por sesión vive en Python (buzon_propio)
     return execFileSync("python3", args, { encoding: "utf8", timeout: 3000 }).trim();
   } catch {
     return "";
@@ -100,7 +102,7 @@ return {
         if (last?.role !== "user" || !Array.isArray(last.content)) return; // once per turn
         const session = await api.session.get({ sessionID: req.sessionID });
         if (session?.parentID) return; // a one-shot dev
-        const text = pending(session?.title);
+        const text = pending(session?.title, req.sessionID);
         if (text) last.content.push({ type: "text", text });
       } catch {}
     });
