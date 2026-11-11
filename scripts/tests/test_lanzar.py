@@ -201,6 +201,16 @@ class LanzarTest(unittest.TestCase):
         prompt_enviado = self.calls[0][1]
         self.assertEqual(prompt_enviado.count("inbox.py send"), 1)
 
+    def test_sesion_borrada_tras_procesar_no_ocupa_cupo(self):
+        """Candado 2026-11-11: el reap borra la sesión de un dev ya procesado; sin fila en la base,
+        ese dev no puede seguir contando como activo (costos llegó a 23 "activos" y la cola paró)."""
+        for sid in ("ses_borrada", "ses_naciendo"):
+            lanzar._append_log(self.root, {"pm": "PM-calidad", "ticket": "CAL-99", "id": sid,
+                                           "session": sid, "title": f"dev CAL-99 [{sid}]"})
+        Path(self.root, ".lanzar", ".aviso-dev").write_text("ses_borrada\n")
+        activos = lanzar._active_counts(self.root, self.db)[2]
+        self.assertEqual([e["session"] for e in activos], ["ses_naciendo"])
+
     def test_sin_id_no_reencola_ni_repite_y_conserva_reserva(self):
         self.enqueue(self.root, "PM-calidad", "CAL-99", self._prompt())
         runner = mock.Mock(return_value=("", "fallo simulado", 1))
