@@ -464,7 +464,8 @@ return {
             logBloqueo(inboxRoot, sessionID, cmd, "kill-protegido", `pid ${pid} ${targetCmd.slice(0,40)}`);
             throw new Error(
               `bloqueado: kill sobre PID protegido (verificar-commit.sh, tsx --test o next dev ajeno) pid ${pid}. ` +
-              `El candado huérfano de verificar-commit se recupera solo. Qué hacer: espera el turno de la cola o avisa al PM.`
+              `El candado huérfano de verificar-commit se recupera solo. Qué hacer: espera el turno de la cola o avisa al PM. ` +
+              `Si es un preview ya usado (next dev en worktree detached): python3 <skill>/scripts/dev_worktree.py detener-preview <inbox> --pid <PID-listener> --puerto <puerto>.`
             );
           }
           const descendant = isDescendantDouble(pid, launchedSet, tree1, tree2);

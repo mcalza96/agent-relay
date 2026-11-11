@@ -479,6 +479,32 @@ def register_preview(root: str, request_id: str, pr: int | None, pid: int | None
         return data
 
 
+def stop_preview(root: str, pid: int, port: int) -> dict:
+    """Apaga un preview ya usado que ningún cierre va a apagar: un next dev cuyo cwd es un worktree
+    detached de un proyecto de esta gestión, nunca un checkout ni el worktree de un pedido. El guard
+    bloquea kill sobre next dev, así que esta es la única vía del PO para liberar el puerto."""
+    import inbox
+    import preview_process
+    observed = preview_process.identity(pid)
+    if not observed:
+        raise ValueError("el PID ya no existe; no hay nada que apagar")
+    if preview_process.listeners(port) != {pid}:
+        raise ValueError("el PID no es el único listener del puerto")
+    cwd = observed["cwd"]
+    gd = _gitdir(cwd)
+    projects = {str(Path(e["project"]).resolve()) for e in inbox.launch_records(root) if e.get("project")}
+    if (not gd or metadata(cwd) or git(cwd, "rev-parse", "--abbrev-ref", "HEAD") != "HEAD"
+            or str(Path(git(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir")).parent)
+            not in projects):
+        raise ValueError("solo se apaga un preview en worktree detached de un proyecto de esta gestión")
+    for path in Path(root, ".lanzar").glob("*.delivery"):
+        data = json.loads(path.read_text())
+        if (data.get("preview") or {}).get("pid") == pid and data.get("status") in ("delivered", "verified"):
+            raise ValueError(f"preview registrado en la entrega abierta {data.get('id')}; se apaga con cerrar")
+    preview_process.stop(dict(observed, port=port))
+    return {"detenido": pid, "puerto": port, "cwd": cwd}
+
+
 def _rebasing(directory: str) -> bool:
     return any((Path(directory) / git(directory, "rev-parse", "--git-path", name)).exists()
                for name in ("rebase-merge", "rebase-apply"))
@@ -872,6 +898,10 @@ def main(argv: list[str] | None = None) -> int:
                 parser.add_argument("--sincronizar", action="store_true")
         elif action == "descartar":
             parser.add_argument("--motivo", required=True)
+    parser = sub.add_parser("detener-preview", help="apaga un preview ya usado sin entrega abierta")
+    parser.add_argument("root", help="directorio inbox, no su carpeta padre")
+    parser.add_argument("--pid", type=int, required=True, help="PID del listener")
+    parser.add_argument("--puerto", type=int, required=True)
     parser = sub.add_parser("linea", help="rama de integración del PM: un PR por lote")
     parser.add_argument("op", choices=("abrir", "sincronizar"))
     parser.add_argument("root", help="directorio inbox, no su carpeta padre")
@@ -902,6 +932,8 @@ def main(argv: list[str] | None = None) -> int:
             fn = lambda pedido: register_preview(args.root, pedido, args.pr, args.pid, args.puerto,
                                                  args.directorio, args.sha, args.rama_pr)
             result = each(fn) if args.linea else fn(args.pedido)
+        elif args.action == "detener-preview":
+            result = stop_preview(args.root, args.pid, args.puerto)
         elif args.action == "descartar":
             result = descartar(args.root, args.pedido, args.motivo, db)
         elif args.linea:
