@@ -4,7 +4,7 @@
     inbox.py send inbox/ --to PM-ui --from PM-ui-2 "SIM-26 closed in 53577e73: SIM-29 is unblocked"
     inbox.py read inbox/ PM-ui           the unread messages of PM-ui, in full
     inbox.py ack inbox/ PM-ui M-3 M-4    mark them read, after acting on them
-    inbox.py pending inbox/              one line per mailbox with unread messages, or nothing
+    inbox.py pending inbox/ --titulo PM-ui --sesion <id>  la línea de ese buzón si tiene no leídos, o nada
     inbox.py check inbox/ --max-hours 4  flag messages unread for longer than that
     inbox.py hook inbox/ < event.json    for a Claude Code hook: `pending`, never fails
 
@@ -31,6 +31,7 @@ import os
 import re
 import sys
 import subprocess
+import unicodedata
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 
@@ -260,16 +261,144 @@ def read(root: str, pm: str) -> str:
     return "\n".join(lines) + f"\nAfter acting on them: inbox.py ack {root} {pm} {ids}"
 
 
-def pending(root: str) -> str:
-    out = []
-    for pm in mailboxes(root):
-        unread = [m for m in messages(root, pm) if m.unread]
-        if unread:
-            ids = ", ".join(m.id for m in unread)
-            out.append(f"[inbox] {pm}: {len(unread)} unread ({ids}), oldest {unread[0].sent}. "
-                       f"If you are {pm}, read them before anything else: "
-                       f"inbox.py read {root} {pm}")
-    return "\n".join(out)
+def buzon_propio(root: str, titulo: str | None = None, sesion: str | None = None,
+                 db_path: str | None = None) -> str | None:
+    """AGENT_RELAY_BUZON, el buzón propio de esta sesión, o el título si nombra un buzón
+    exacto. Con identidad conocida (destinatario o firmantes) el candidato tiene que estar
+    entre ellos y el título no vale como respaldo: una sesión firmada PO que leyó PM-a
+    para revisarlo recibe el aviso de PO si alguna vez lo leyó, o nada; nunca PM-a. Sin
+    identidad conocida, la última lectura de la sesión y luego el título. Sin base o con
+    falla, cae al título y luego a nada."""
+    env = (os.environ.get("AGENT_RELAY_BUZON") or "").strip()
+    if env:
+        return env
+    if sesion:
+        try:
+            cand, con_identidad = _buzon_por_sesion(root, sesion, db_path)
+        except Exception:
+            cand, con_identidad = None, False
+        if cand:
+            return cand
+        if con_identidad:
+            return None
+    titulo = (titulo or "").strip()
+    return titulo if titulo in mailboxes(root) else None
+
+
+def commands(data: str) -> list[str]:
+    """Los comandos shell que corrió un mensaje guardado: solo la entrada, nunca la salida."""
+    try:
+        content = json.loads(data).get("content") or []
+    except (ValueError, AttributeError):
+        return []
+    found = []
+    for c in content if isinstance(content, list) else []:
+        cmd = ((c.get("state") or {}).get("input") or {}).get("command") if isinstance(c, dict) else None
+        if isinstance(cmd, str):
+            found.append(cmd)
+    return found
+
+
+def plain(name: str) -> str:
+    """`PM-auditoría` y `PM-auditoria` son el mismo buzón: los prompts traen tilde, los archivos no."""
+    return "".join(c for c in unicodedata.normalize("NFD", name) if unicodedata.category(c) != "Mn")
+
+
+def texto_usuario(fila) -> str:
+    """El texto que la persona escribió, donde sea que opencode lo haya guardado: `text`
+    o las partes de `content`."""
+    try:
+        datos = json.loads(fila[0]) if fila else {}
+    except ValueError:
+        return fila[0]
+    if not isinstance(datos, dict):
+        return ""
+    partes = datos.get("content") if isinstance(datos.get("content"), list) else []
+    return datos.get("text") or "".join(c.get("text", "") for c in partes if isinstance(c, dict))
+
+
+def destinatario(db, sid: str) -> str | None:
+    """Identidad explícita al abrir el primer prompt: TO: <buzón> o Eres PM-<línea>."""
+    fila = db.execute("select data from session_message where session_id = ? and type = 'user'"
+                      " order by time_created limit 1", (sid,)).fetchone()
+    texto = texto_usuario(fila)
+    token = r"[\w-]+(?:\.[\w-]+)*"
+    m = (re.match(r"[\s\"'`]*TO:\s*(" + token + r")", texto)
+         or re.match(r"[\s\"'`]*[Ee]res\s+(?:(?:el|la)\s+)?((?:PM|Director)-" + token + r"|PO)(?![\w-]|\.[\w-])", texto))
+    return plain(m.group(1)) if m else None
+
+
+def firmantes(db, sid: str) -> set[str]:
+    """Los nombres con que la sesión firma sus envíos (`--from <nombre>`): quién es cuando
+    ningún `TO:` lo dice. Por qué (2026-11-03): el PO, abierto a mano, leyó el buzón de
+    PM-ui y se llevó sus avisos."""
+    firma = re.compile(r"inbox\.py\s+send\b[^\n;&|]*?--from[=\s]+[\"']?([\w.-]+)")
+    filas = db.execute("select data from session_message where session_id = ? and type = 'assistant'"
+                       " and data like '%--from%'", (sid,))
+    return {plain(n) for (datos,) in filas for cmd in commands(datos) for n in firma.findall(cmd)}
+
+
+_READ = re.compile(r"inbox\.py\s+read\s+(?P<root>\"[^\"]+\"|'[^']+'|\S+)\s+(?P<pm>[\w.-]+)(?![\w.-])")
+
+
+def _buzon_por_sesion(root: str, sesion: str, db_path: str | None = None) -> tuple[str | None, bool]:
+    """(Último buzón propio de esta raíz que la sesión leyó, identidad conocida).
+
+    Solo mensajes `assistant` de esa sesión; la ruta debe resolver a esta raíz; si leyó
+    varios, el más reciente entre los que su identidad permite. Con identidad
+    (destinatario o firmantes, la misma lectura que usa el barrido para no llevarse
+    avisos ajenos), una lectura de revisión no cuenta: se salta y se sigue hacia atrás.
+    Sin identidad, la última lectura gana. Sin base o con falla, (None, False); nunca
+    falla."""
+    sesion = (sesion or "").strip()
+    if not sesion:
+        return None, False
+    import sqlite3
+    db_file = db_path or os.environ.get("OPENCODE_DB") or os.path.expanduser("~/.local/share/opencode/opencode.db")
+    if not db_file or not os.path.exists(db_file):
+        return None, False
+    real = os.path.realpath(root)
+    cajas = set(mailboxes(root))
+    with closing(sqlite3.connect(f"file:{db_file}?mode=ro", uri=True)) as db:
+        try:
+            a = destinatario(db, sesion)
+            firmas = firmantes(db, sesion)
+            rows = db.execute(
+                "select m.data, s.directory from session_message m"
+                " join session_v2 s on s.id = m.session_id"
+                " where m.session_id = ? and m.type = 'assistant'"
+                " order by m.time_created desc limit 500", (sesion,)).fetchall()
+        except sqlite3.Error:
+            return None, False
+    permitidos = ({a} if a else set()) | set(firmas or ())
+    for data, cwd in rows:
+        for cmd in reversed(commands(data)):
+            m = _READ.search(cmd)
+            if not m:
+                continue
+            pm = plain(m.group("pm"))
+            if pm not in cajas:
+                continue
+            if permitidos and pm not in permitidos:
+                continue  # leyó un buzón ajeno para revisarlo: no es el suyo
+            path = os.path.join(cwd or "", os.path.expanduser(m.group("root").strip("'\"")))
+            if real == os.path.realpath(path):
+                return pm, bool(permitidos)
+            named = named_mailbox(path)
+            if named and real == os.path.realpath(named):
+                return pm, bool(permitidos)
+    return None, bool(permitidos)
+
+
+def pending(root: str, buzon: str | None = None) -> str:
+    if buzon not in mailboxes(root):
+        return ""
+    unread = [m for m in messages(root, buzon) if m.unread]
+    if not unread:
+        return ""
+    ids = ", ".join(m.id for m in unread)
+    return (f"[inbox] {buzon}: {len(unread)} sin leer ({ids}), el más antiguo {unread[0].sent}. "
+            f"Léelos antes que nada: inbox.py read {root} {buzon}")
 
 
 def age_hours(sent: str, today: datetime.datetime) -> float | None:
@@ -492,8 +621,12 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("root")
     a.add_argument("pm")
     a.add_argument("ids", nargs="+")
-    p = sub.add_parser("pending", help="one line per mailbox with unread messages")
+    p = sub.add_parser("pending", help="la línea del buzón propio con no leídos, o nada")
     p.add_argument("root")
+    p.add_argument("--titulo", "--buzon", dest="titulo", default=None,
+                   help="título de la sesión (el buzón solo si lo nombra exacto)")
+    p.add_argument("--sesion", default=None,
+                   help="id de sesión de opencode (el último buzón que esa sesión leyó)")
     c = sub.add_parser("check", help="flag messages unread for too long")
     c.add_argument("root")
     c.add_argument("--max-hours", type=float, default=4)
@@ -534,7 +667,7 @@ def main(argv: list[str] | None = None) -> int:
                 print("ok")
             return 1 if flags else 0
         elif args.cmd == "pending":
-            out = pending(args.root)
+            out = pending(args.root, buzon_propio(args.root, titulo=args.titulo, sesion=args.sesion))
             if out:
                 print(out)
         else:
@@ -543,7 +676,8 @@ def main(argv: list[str] | None = None) -> int:
             except ValueError:
                 pass
             try:
-                out = pending(mailbox_arg(args.root))  # a stale path shows up as an error line
+                buzon = buzon_propio(args.root)  # hook de Claude Code: solo la variable de entorno
+                out = pending(mailbox_arg(args.root), buzon) if buzon else ""
             except Exception as e:  # a hook must never block the session
                 out = f"[inbox] error: {e}"
             if out:
