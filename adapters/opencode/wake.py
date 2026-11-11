@@ -66,7 +66,6 @@ import sqlite3
 import subprocess
 import sys
 import time
-import unicodedata
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../scripts"))
 import archivar  # noqa: E402
@@ -147,19 +146,7 @@ def _stale_bloqueos(root: str, pm: str, msgs: list) -> None:
         _notify_po_bloqueo(root, pm, stale, f"sin leer >{BLOQUEO_STALE_MIN}min")
 
 
-def commands(data: str) -> list[str]:
-    """The shell commands a stored message ran: tool inputs only, never their output, since
-    `inbox.py pending` prints a read command for every mailbox."""
-    try:
-        content = json.loads(data).get("content") or []
-    except (ValueError, AttributeError):
-        return []
-    found = []
-    for c in content if isinstance(content, list) else []:
-        cmd = ((c.get("state") or {}).get("input") or {}).get("command") if isinstance(c, dict) else None
-        if isinstance(cmd, str):
-            found.append(cmd)
-    return found
+commands = inbox.commands  # el parseo vive en inbox.py; wake lo reusa sin duplicarlo
 
 
 def woken_ids(root: str, pm: str, sid: str) -> set[str]:
@@ -217,9 +204,7 @@ def signers(db: sqlite3.Connection, sid: str) -> set[str]:
     return {plain(n) for (data,) in rows for cmd in commands(data) for n in sign.findall(cmd)}
 
 
-def plain(name: str) -> str:
-    """`PM-auditoría` and `PM-auditoria` are the same PM: prompts carry the accent, mailboxes don't."""
-    return "".join(c for c in unicodedata.normalize("NFD", name) if unicodedata.category(c) != "Mn")
+plain = inbox.plain  # la normalización vive en inbox.py; wake la reusa sin duplicarla
 
 
 def find_session(db: sqlite3.Connection, root: str, pm: str) -> str | None:

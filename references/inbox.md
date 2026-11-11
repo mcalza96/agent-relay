@@ -75,8 +75,8 @@ and nearly all of them were status echoes (D-282).
    - **opencode:** run `python3 <skill>/scripts/install.py <project>`. This writes minimal plugin and Python entrypoints, never copies implementations. They load `~/.agents/skills/scrum-kanban-agents` (or `SCRUM_SKILL`). Keep one skill installation; other agent directories link to it. Use `--replace` only after comparing old copies; use `--check` as the regression gate. Management repositories hold tickets and evidence, not adapter copies.
      It appends the line to the message right before the model call, passing the
      session title as `--titulo` and the session id as `--sesion`; Python resuelve la
-     identidad en `buzon_propio()`: `AGENT_RELAY_BUZON`, la sesión según
-     `wake.find_session`, o el título si nombra un buzón exacto.
+     identidad en `buzon_propio()`: `AGENT_RELAY_BUZON`, el último buzón que esa sesión
+     leyó con `inbox.py read`, o el título si nombra un buzón exacto.
      The line is not
      stored in the session, and sessions with a parent (one-shot devs) never get it. After every
      `opencode upgrade`, run `scripts/opencode_inbox_smoke.sh`: the plugin API it relies on is not

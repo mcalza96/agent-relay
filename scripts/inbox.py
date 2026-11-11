@@ -31,6 +31,7 @@ import os
 import re
 import sys
 import subprocess
+import unicodedata
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 
@@ -262,13 +263,9 @@ def read(root: str, pm: str) -> str:
 
 def buzon_propio(root: str, titulo: str | None = None, sesion: str | None = None,
                  db_path: str | None = None) -> str | None:
-    """AGENT_RELAY_BUZON, la sesión según wake, o el título si nombra un buzón exacto.
-
-    El aviso usa la misma definición que wake.py: la sesión de un buzón es la sesión
-    top-level más nueva que corrió `inbox.py read` en él (wake.find_session). Sin
-    identidad conocida, None: el aviso no imprime nada y ninguna sesión ve buzones ajenos.
-    Si la base de opencode no existe o falla, cae al título y luego a nada; nunca falla.
-    """
+    """AGENT_RELAY_BUZON, el último buzón que esta sesión leyó con `inbox.py read`,
+    o el título si nombra un buzón exacto. Sin identidad conocida, None: ninguna
+    sesión ve buzones ajenos. Sin base o con falla, cae al título y luego a nada."""
     env = (os.environ.get("AGENT_RELAY_BUZON") or "").strip()
     if env:
         return env
@@ -283,63 +280,64 @@ def buzon_propio(root: str, titulo: str | None = None, sesion: str | None = None
     return titulo if titulo in mailboxes(root) else None
 
 
-def _opencode_db(db_path: str | None = None) -> str | None:
-    """La base de opencode, o None si no existe: sin base no hay identidad por sesión."""
-    p = db_path or os.environ.get("OPENCODE_DB") or os.path.expanduser("~/.local/share/opencode/opencode.db")
-    return p if p and os.path.exists(p) else None
+def commands(data: str) -> list[str]:
+    """Los comandos shell que corrió un mensaje guardado: solo la entrada, nunca la salida."""
+    try:
+        content = json.loads(data).get("content") or []
+    except (ValueError, AttributeError):
+        return []
+    found = []
+    for c in content if isinstance(content, list) else []:
+        cmd = ((c.get("state") or {}).get("input") or {}).get("command") if isinstance(c, dict) else None
+        if isinstance(cmd, str):
+            found.append(cmd)
+    return found
 
 
-def _wake():
-    """adapters/opencode/wake.py sin import circular: wake ya importa inbox, así que inbox
-    nunca lo importa al inicio; se carga perezoso solo cuando hay una sesión que resolver,
-    y se reusa wake.find_session sin duplicar su definición."""
-    mod = sys.modules.get("wake") or sys.modules.get("agent_relay_wake")
-    if mod is not None:
-        return mod
-    import importlib.util
-    path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "adapters", "opencode", "wake.py"))
-    spec = importlib.util.spec_from_file_location("agent_relay_wake", path)
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules["agent_relay_wake"] = mod
-    spec.loader.exec_module(mod)
-    return mod
+def plain(name: str) -> str:
+    """`PM-auditoría` y `PM-auditoria` son el mismo buzón: los prompts traen tilde, los archivos no."""
+    return "".join(c for c in unicodedata.normalize("NFD", name) if unicodedata.category(c) != "Mn")
 
 
-_READ_PM = re.compile(r"inbox\.py\s+read\s+\S+\s+([\w.-]+)(?![\w.-])")
+_READ = re.compile(r"inbox\.py\s+read\s+(?P<root>\"[^\"]+\"|'[^']+'|\S+)\s+(?P<pm>[\w.-]+)(?![\w.-])")
 
 
 def _buzon_por_sesion(root: str, sesion: str, db_path: str | None = None) -> str | None:
-    """El buzón de esta sesión según la regla de wake: solo los buzones que ESA sesión leyó
-    con `inbox.py read` (consulta acotada por session_id, normalmente un candidato) y, de
-    esos, el que cumple wake.find_session(db, root, candidato) == sesion."""
+    """El último buzón de esta raíz que la sesión leyó con `inbox.py read` (solo mensajes
+    `assistant` de esa sesión; la ruta debe resolver a esta raíz; si leyó varios, el más
+    reciente). Sin base o con falla, None; nunca falla."""
     sesion = (sesion or "").strip()
     if not sesion:
         return None
-    db_file = _opencode_db(db_path)
-    if not db_file:
-        return None
     import sqlite3
-    wake = _wake()
+    db_file = db_path or os.environ.get("OPENCODE_DB") or os.path.expanduser("~/.local/share/opencode/opencode.db")
+    if not db_file or not os.path.exists(db_file):
+        return None
+    real = os.path.realpath(root)
+    cajas = set(mailboxes(root))
     with closing(sqlite3.connect(f"file:{db_file}?mode=ro", uri=True)) as db:
         try:
-            cmds = [cmd for cmd, _ in wake._shell_calls(db, sesion)]
+            rows = db.execute(
+                "select m.data, s.directory from session_message m"
+                " join session_v2 s on s.id = m.session_id"
+                " where m.session_id = ? and m.type = 'assistant'"
+                " order by m.time_created desc limit 500", (sesion,)).fetchall()
         except sqlite3.Error:
             return None
-        candidatos = []
-        for cmd in cmds:
-            for pm in _READ_PM.findall(cmd):
-                pm = wake.plain(pm)
-                if pm not in candidatos:
-                    candidatos.append(pm)
-        cajas = set(mailboxes(root))
-        for pm in candidatos:
+    for data, cwd in rows:
+        for cmd in reversed(commands(data)):
+            m = _READ.search(cmd)
+            if not m:
+                continue
+            pm = plain(m.group("pm"))
             if pm not in cajas:
                 continue
-            try:
-                if wake.find_session(db, root, pm) == sesion:
-                    return pm
-            except sqlite3.Error:
-                return None
+            path = os.path.join(cwd or "", os.path.expanduser(m.group("root").strip("'\"")))
+            if real == os.path.realpath(path):
+                return pm
+            named = named_mailbox(path)
+            if named and real == os.path.realpath(named):
+                return pm
     return None
 
 
@@ -579,7 +577,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--titulo", "--buzon", dest="titulo", default=None,
                    help="título de la sesión (el buzón solo si lo nombra exacto)")
     p.add_argument("--sesion", default=None,
-                   help="id de sesión de opencode (identidad por la regla de wake)")
+                   help="id de sesión de opencode (el último buzón que esa sesión leyó)")
     c = sub.add_parser("check", help="flag messages unread for too long")
     c.add_argument("root")
     c.add_argument("--max-hours", type=float, default=4)

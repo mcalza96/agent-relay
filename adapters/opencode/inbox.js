@@ -3,8 +3,8 @@
 //
 // It appends `inbox.py pending --titulo <título> --sesion <id>` to the user's message right
 // before the model call. Python resuelve la identidad en buzon_propio(): AGENT_RELAY_BUZON,
-// la sesión según wake.find_session, o el título si nombra un buzón exacto; sin identidad
-// conocida no imprime nada, así ninguna sesión ve buzones ajenos. The line is
+// el último buzón que esa sesión leyó con `inbox.py read`, o el título si nombra un buzón
+// exacto; sin identidad conocida no imprime nada, así ninguna sesión ve buzones ajenos. The line is
 // not stored in the session, so it neither grows the history nor shows up after it was acked.
 // Dev sessions (subagents, with a parentID) never get it. Any failure is ignored: a plugin must
 // never block a turn. After every `opencode upgrade`, run scripts/opencode_inbox_smoke.sh.

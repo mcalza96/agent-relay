@@ -36,6 +36,17 @@ def make_opencode_db(path, sessions):
     db.close()
 
 
+def add_read(db_path, sid, cmd_root, pm, t):
+    """Otra lectura `inbox.py read <cmd_root> <pm>` de una sesión que ya existe en la base."""
+    db = sqlite3.connect(db_path)
+    tool = {"type": "tool", "state": {"input": {"command": f"inbox.py read {cmd_root} {pm}"},
+                                      "content": [{"type": "text", "text": "ok"}]}}
+    db.execute("insert into session_message values (?,?,?,?)",
+               (sid, "assistant", t, json.dumps({"content": [tool]})))
+    db.commit()
+    db.close()
+
+
 def run(argv, stdin=""):
     out, err, old = io.StringIO(), io.StringIO(), sys.stdin
     sys.stdin = io.StringIO(stdin)
@@ -125,7 +136,7 @@ class InboxTest(unittest.TestCase):
             self.assertIsNone(inbox.buzon_propio(self.root, ""))
 
     # Candado sesión: con dos sesiones top-level (A leyó PM-a, B leyó PM-b), la sesión A
-    # recibe solo la línea de PM-a y B solo la de PM-b (misma regla que wake.find_session).
+    # recibe solo la línea de PM-a y B solo la de PM-b (cada sesión ve lo que ELLA leyó).
     def test_buzon_por_sesion_aisla_buzones(self):
         inbox.send(self.root, "PM-a", "PO", "one", T0)
         inbox.send(self.root, "PM-b", "PO", "x", T0)
@@ -150,18 +161,40 @@ class InboxTest(unittest.TestCase):
                 self.assertIn("PM-a: 1 sin leer", out)
                 self.assertNotIn("PM-b", out)
 
-    # Candado relevo: si otra sesión más nueva leyó PM-a, A ya no recibe su línea.
-    def test_relevo_mas_nuevo_quita_el_aviso_de_la_sesion_anterior(self):
+    # Candado: una sesión que leyó PM-a y después PM-b ve PM-b (gana la lectura más reciente).
+    def test_ultima_lectura_gana(self):
         inbox.send(self.root, "PM-a", "PO", "one", T0)
+        inbox.send(self.root, "PM-b", "PO", "x", T0)
         db_path = os.path.join(self.tmp.name, "opencode.db")
-        make_opencode_db(db_path, [("ses-A", self.root, "PM-a", 1, None),
-                                   ("ses-C", self.root, "PM-a", 2, None)])
+        make_opencode_db(db_path, [("ses-A", self.root, "PM-a", 1, None)])
+        self.assertEqual(inbox.buzon_propio(self.root, sesion="ses-A", db_path=db_path), "PM-a")
+        add_read(db_path, "ses-A", self.root, "PM-b", 2)
+        self.assertEqual(inbox.buzon_propio(self.root, sesion="ses-A", db_path=db_path), "PM-b")
+        # con comillas también resuelve, y con ruta relativa al directorio de la sesión
+        add_read(db_path, "ses-A", '"%s"' % self.root, "PM-a", 3)
+        self.assertEqual(inbox.buzon_propio(self.root, sesion="ses-A", db_path=db_path), "PM-a")
+        add_read(db_path, "ses-A", "inbox", "PM-b", 4)
+        self.assertEqual(inbox.buzon_propio(self.root, sesion="ses-A", db_path=db_path), "PM-b")
+
+    # Candado: una lectura de un buzón de OTRA raíz no cuenta para esta.
+    def test_lectura_de_otra_raiz_no_cuenta(self):
+        inbox.send(self.root, "PM-a", "PO", "one", T0)
+        otro = os.path.join(self.tmp.name, "otro")
+        os.makedirs(otro)
+        inbox.send(otro, "PM-a", "PO", "otra", T0)
+        db_path = os.path.join(self.tmp.name, "opencode.db")
+        make_opencode_db(db_path, [("ses-A", otro, "PM-a", 1, None)])
         with mock.patch.dict(os.environ, {}, clear=False):
             os.environ.pop("AGENT_RELAY_BUZON", None)
             self.assertIsNone(inbox.buzon_propio(self.root, sesion="ses-A", db_path=db_path))
-            self.assertEqual(inbox.buzon_propio(self.root, sesion="ses-C", db_path=db_path), "PM-a")
-            self.assertEqual(inbox.pending(self.root, inbox.buzon_propio(
-                self.root, sesion="ses-A", db_path=db_path)), "")
+            self.assertEqual(inbox.buzon_propio(otro, sesion="ses-A", db_path=db_path), "PM-a")
+
+    # Candado de superficie: inbox.py no depende de wake (sin import ni find_session);
+    # la identidad por sesión vive en _buzon_por_sesion con consulta acotada por session_id.
+    def test_inbox_no_importa_wake(self):
+        with open(os.path.abspath(inbox.__file__), encoding="utf-8") as f:
+            src = f.read()
+        self.assertNotRegex(src, r"wake|find_session")
 
     def test_sin_db_sin_env_sin_titulo_vacio_y_exit_0(self):
         inbox.send(self.root, "PM-a", "PO", "one", T0)
