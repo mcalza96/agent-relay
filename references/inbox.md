@@ -131,6 +131,12 @@ Never pause by stopping the sweep or the Director (`launchctl bootout`): `guard.
 (2026-11-05): the ORDEN-5 plan did exactly that; its owner went idle with the pause on, four PMs
 failed to wake and were never reported, and the owner had to notice it by hand an hour later.
 
+The same reap deletes what already served its purpose (`opencode session delete`): the one-shot dev
+that `reap_finished` already processed (in `.aviso-dev`, idle, with a parent or launched by
+`lanzar.py`) and the PM session replaced by a newer one of the same mailbox (idle, with no
+unprocessed children, and current in no other mailbox). Each deletion is a line in `.wakes.log`;
+`wake.py --reap <repo> --en-seco` shows what it would delete without deleting.
+
 ## The PM never waits on its dev
 
 A PM launches a dev and goes on with other work. It does not poll. Every minute `inbox.js` runs
