@@ -749,6 +749,9 @@ def close(root: str, request_id: str, integrated_sha: str, db_path: str, synchro
     data = json.loads(path.read_text())
     if any(data.get(key) != entry.get(key) for key in ("id", "project", "branch", "base", "gestion", "directory", "session")):
         raise ValueError("la entrega no corresponde al lanzamiento")
+    if data.get("status") == "superseded":
+        raise ValueError(f"entrega superada por {data.get('superseded_by')}; no se cierra: "
+                         f"retírala con descartar --pedido {request_id} --motivo \"<texto>\"")
     if data.get("status") == "closed":
         if data.get("preview"):
             import preview_process
@@ -815,7 +818,7 @@ def close(root: str, request_id: str, integrated_sha: str, db_path: str, synchro
 
 
 def descartar(root: str, request_id: str, motivo: str, db_path: str) -> dict:
-    """Retira una entrega que no se va a integrar: apaga su preview, retira el
+    """Retira una entrega que no se va a integrar o que un relanzamiento superó: apaga su preview, retira el
     worktree y la rama local (forzado, porque no está integrada) y marca el
     recibo como descartado. Idempotente: sobre un recibo descartado no hace nada."""
     import inbox
@@ -834,11 +837,13 @@ def descartar(root: str, request_id: str, motivo: str, db_path: str) -> dict:
             return data
         if data.get("status") == "closed":
             raise ValueError("la entrega ya está cerrada; no se descarta")
-        if data.get("status") != "delivered":
-            raise ValueError("solo una entrega pendiente se descarta")
+        # Una entrega superada por un relanzamiento (inbox.py) no se cierra nunca: su worktree solo
+        # sale por aquí, aunque el reintento haya llevado su commit a main.
+        if data.get("status") not in ("delivered", "superseded"):
+            raise ValueError("solo una entrega pendiente o superada se descarta")
         project = entry["project"]
         tip = _commit(project, data["commit"])
-        if _ancestor(project, tip, git(project, "rev-parse", "refs/heads/main")):
+        if data["status"] == "delivered" and _ancestor(project, tip, git(project, "rev-parse", "refs/heads/main")):
             raise ValueError("el commit entregado ya está integrado en main: usa cerrar")
         _idle(root, entry, db_path)
         directory = entry["directory"]
