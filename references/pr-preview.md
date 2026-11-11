@@ -107,3 +107,15 @@ Un preview adicional debe usar un worktree detached dedicado, limpio y del mismo
 El helper comprueba nuevamente su SHA y limpieza antes de retirarlo sin force, junto con el
 worktree del encargo. El PM marca closed solo con recibo `status=closed`. Un recibo cuyo worktree ya desapareció
 antes del gate exige revisión explícita: el barrido avisa, nunca fabrica un cierre.
+
+Un preview ya usado que ningún cierre apaga (no quedó registrado, o su entrega ya cerró) se
+detiene con el helper; el guard bloquea `kill` sobre `next dev`:
+
+```sh
+python3 <skill>/scripts/dev_worktree.py detener-preview <gestion/inbox> --pid <PID-listener> --puerto <puerto>
+```
+
+Solo apaga un listener único del puerto cuyo cwd es un worktree detached de un proyecto de
+esa gestión; rechaza el checkout principal, el worktree de un pedido y el preview registrado
+en una entrega abierta, que se apaga con `cerrar`. Envía SIGTERM con la misma verificación
+de identidad; si sigue terminando, se repite.
