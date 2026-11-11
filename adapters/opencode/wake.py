@@ -744,15 +744,6 @@ def reap_finished(repo: str, db_path: str = DB) -> list[str]:
     return done
 
 
-def _aviso_dev_sids(root: str) -> set[str]:
-    """Devs que reap_finished ya procesó: el mismo registro que evita avisar dos veces."""
-    try:
-        with open(os.path.join(root, ".lanzar", ".aviso-dev"), encoding="utf-8") as f:
-            return {line.strip() for line in f if line.strip()}
-    except FileNotFoundError:
-        return set()
-
-
 def _lanzar_sids(root: str) -> set[str]:
     """Sesiones que lanzar.py registró en inbox/.lanzar/log."""
     try:
@@ -790,7 +781,7 @@ def _dev_delete_candidates(db: sqlite3.Connection, root: str,
     """
     if ahora_ms is None:
         ahora_ms = time.time() * 1000
-    aviso = _aviso_dev_sids(root)
+    aviso = inbox.devs_procesados(root)
     if not aviso:
         return []
     lanzar = _lanzar_sids(root)
@@ -879,7 +870,7 @@ def _pm_delete_candidates(db: sqlite3.Connection, root: str,
         todas[pm] = find_all_sessions(db, root, pm, _rows=rows, _ident=ident)
     vigentes = {pm: sids[0] for pm, sids in todas.items() if sids}
     en_uso = set(vigentes.values())
-    aviso = _aviso_dev_sids(root)
+    aviso = inbox.devs_procesados(root)
     lanzar = _lanzar_sids(root)
     out: list[tuple[str, str, str]] = []
     for pm, sids in todas.items():

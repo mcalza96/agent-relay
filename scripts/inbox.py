@@ -435,6 +435,16 @@ def write_request(path: str, data: dict) -> None:
     os.replace(tmp, path)
 
 
+def devs_procesados(root: str) -> set[str]:
+    """Devs que reap_finished ya procesó (inbox/.lanzar/.aviso-dev): el registro que evita avisar
+    dos veces y el único que autoriza borrar su sesión, así que también dice que ya no corren."""
+    try:
+        with open(os.path.join(root, ".lanzar", ".aviso-dev"), encoding="utf-8") as f:
+            return {line.strip() for line in f if line.strip()}
+    except FileNotFoundError:
+        return set()
+
+
 def launch_records(root: str) -> list[dict]:
     try:
         with open(os.path.join(root, ".lanzar", "log"), encoding="utf-8") as f:

@@ -81,11 +81,15 @@ def _active_counts(root: str, db_path: str = DB) -> tuple[int, dict[str, int], l
     if not os.path.exists(db_path):
         active = entries  # sin runtime observable, no inventar cupos libres
     else:
+        # Sin fila: o la sesión todavía no aparece (cuenta) o el reap la borró tras procesarla
+        # (2026-11-11: contarla dejó 23 "activos" en costos y la cola parada).
+        procesados = inbox.devs_procesados(root)
         db = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
         try:
             for e in entries:
                 row = db.execute("select time_busy, time_idle from session_v2 where id = ?", (e.get("session"),)).fetchone()
-                if (row and (row[0] or 0) > (row[1] or 0)) or (row is None and e.get("title")):
+                if (row and (row[0] or 0) > (row[1] or 0)) or (
+                        row is None and e.get("title") and e.get("session") not in procesados):
                     active.append(e)
         finally:
             db.close()
