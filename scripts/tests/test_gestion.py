@@ -121,6 +121,20 @@ class EstaticoTest(unittest.TestCase):
         self.assertIn("SCRUM_GESTION", txt)
 
 
+class GateConfigTest(unittest.TestCase):
+    """La clave gate se lee de .scrum.toml en la raíz y bajo [project]."""
+
+    def test_gate_raiz_y_project(self):
+        with tempfile.TemporaryDirectory() as td:
+            self.assertIsNone(gestion.gate(td))
+            with open(os.path.join(td, ".scrum.toml"), "w", encoding="utf-8") as f:
+                f.write('gestion = "gestion"\ngate = "npx tsc --noEmit && npx vitest run"\n')
+            self.assertEqual(gestion.gate(td), "npx tsc --noEmit && npx vitest run")
+            with open(os.path.join(td, ".scrum.toml"), "w", encoding="utf-8") as f:
+                f.write('[project]\napp = "/x"\ngestion = "/y"\ngate = "make gate"\n')
+            self.assertEqual(gestion.gate(td), "make gate")
+
+
 class CompatibilidadSinConfigTest(unittest.TestCase):
     """Sin config, los 5 scripts operan sobre la raíz."""
 

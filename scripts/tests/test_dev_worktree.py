@@ -505,6 +505,83 @@ class DevWorktreeTest(unittest.TestCase):
         self.assertEqual(json.loads((self.root/'.lanzar'/f'{uniq}.json').read_text())['linea'], 'repost')
 
 
+class GateDescartarTest(DevWorktreeTest):
+    """Candados 2026-11-11: gate configurable por proyecto y descarte de no integradas."""
+
+    def worktrees(self):
+        return [line[9:] for line in self.git('worktree', 'list', '--porcelain').splitlines()
+                if line.startswith('worktree ')]
+
+    def con_gate(self, comando):
+        with open(self.project/'.scrum.toml', 'a', encoding='utf-8') as f:
+            f.write(f"gate = '{comando}'\n")
+
+    def test_gate_declarado_verde_cierra_sin_dejar_temporal(self):
+        e = self.launch(); sha = self.commit(e); self.deliver(e, sha); self.integrate(e)
+        self.con_gate(f'test "$(git rev-parse HEAD)" = {sha}')
+        with patch.dict(os.environ, {'VERIFICAR_COMMIT_LOCK_DIR': str(self.base/'candado')}):
+            result = self.close(e)
+        self.assertEqual(result['status'], 'closed')
+        self.assertEqual(self.worktrees(), [str(self.project)])
+        self.assertFalse((self.base/'candado').exists())
+        self.assertFalse((self.base/'gate.log').exists())
+
+    def test_gate_declarado_rojo_conserva_worktree_y_no_deja_temporal(self):
+        e = self.launch(); sha = self.commit(e); self.deliver(e, sha); self.integrate(e)
+        self.con_gate('exit 3')
+        with patch.dict(os.environ, {'VERIFICAR_COMMIT_LOCK_DIR': str(self.base/'candado')}):
+            with self.assertRaisesRegex(ValueError, 'gate rechazado'):
+                self.close(e)
+        self.assertTrue(Path(e['directory']).exists())
+        self.assertIn(e['branch'], self.git('branch', '--list'))
+        self.assertEqual(sorted(self.worktrees()), sorted([str(self.project), e['directory']]))
+        self.assertFalse((self.base/'candado').exists())
+
+    def test_sin_gate_ni_script_el_error_dice_que_declarar(self):
+        e = self.launch(); sha = self.commit(e); self.deliver(e, sha); self.integrate(e)
+        (self.project/'scripts/verificar-commit.sh').unlink()
+        with self.assertRaisesRegex(ValueError, r'declara gate = "<comando>" en \.scrum\.toml'):
+            self.close(e)
+        self.assertTrue(Path(e['directory']).exists())
+
+    def test_descartar_retira_y_marca_recibo_idempotente(self):
+        e = self.launch(); sha = self.commit(e); self.deliver(e, sha)
+        result = dw.descartar(str(self.root), e['id'], 'reemplazada por D-2', str(self.database))
+        self.assertEqual(result['status'], 'descartado')
+        self.assertEqual(result['motivo'], 'reemplazada por D-2')
+        self.assertTrue(result['fecha'])
+        self.assertFalse(Path(e['directory']).exists())
+        self.assertNotIn(e['branch'], self.git('branch', '--list'))
+        guardado = json.loads(dw.receipt(str(self.root), e['id']).read_text())
+        self.assertEqual(guardado['status'], 'descartado')
+        segundo = dw.descartar(str(self.root), e['id'], 'otro motivo', str(self.database))
+        self.assertEqual(segundo, guardado)
+        self.assertEqual(segundo['motivo'], 'reemplazada por D-2')
+
+    def test_descartar_exige_motivo(self):
+        e = self.launch(); sha = self.commit(e); self.deliver(e, sha)
+        with self.assertRaisesRegex(ValueError, 'motivo'):
+            dw.descartar(str(self.root), e['id'], '   ', str(self.database))
+        self.assertTrue(Path(e['directory']).exists())
+
+    def test_descartar_integrada_pide_cerrar(self):
+        e = self.launch(); sha = self.commit(e); self.deliver(e, sha); self.integrate(e)
+        with self.assertRaisesRegex(ValueError, 'usa cerrar'):
+            dw.descartar(str(self.root), e['id'], 'ya entró', str(self.database))
+        self.assertTrue(Path(e['directory']).exists())
+
+    def test_descartar_apaga_preview_registrado(self):
+        e = self.launch(); sha = self.commit(e); self.deliver(e, sha)
+        path = dw.receipt(str(self.root), e['id']); data = json.loads(path.read_text())
+        data['preview'] = {'pid': 999999, 'started': 'x', 'cwd': e['directory'], 'port': 3106, 'sha': sha}
+        path.write_text(json.dumps(data))
+        with patch('preview_process.stop') as stop:
+            result = dw.descartar(str(self.root), e['id'], 'no va', str(self.database))
+            stop.assert_called_once_with(data['preview'])
+        self.assertEqual(result['status'], 'descartado')
+        self.assertFalse(Path(e['directory']).exists())
+
+
 class PRRegistrationTest(unittest.TestCase):
     setUp = DevWorktreeTest.setUp
     tearDown = DevWorktreeTest.tearDown
