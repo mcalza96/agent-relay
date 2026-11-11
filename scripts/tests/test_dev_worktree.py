@@ -192,6 +192,14 @@ class DevWorktreeTest(unittest.TestCase):
         self.assertTrue(Path(e['directory']).exists())
         self.assertFalse((self.base/'gate.log').exists())
 
+    def test_sesion_borrada_por_el_reap_no_bloquea_el_cierre(self):
+        e=self.launch();sha=self.commit(e);self.deliver(e,sha);self.integrate(e)
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute('delete from session_v2')
+        (self.root/'.lanzar'/'.aviso-dev').write_text(e['session']+'\n')
+        self.close(e)
+        self.assertFalse(Path(e['directory']).exists())
+
     def test_cherry_pick_integrado_es_valido(self):
         e=self.launch();sha=self.commit(e);self.deliver(e,sha)
         (self.project/'otro.txt').write_text('otra entrega')
