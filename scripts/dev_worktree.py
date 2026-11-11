@@ -166,7 +166,7 @@ def integrate(root: str, request_id: str, db_path: str) -> dict:
             raise ValueError("solo una entrega pendiente se integra a la línea")
         if not entry.get("linea"):
             raise ValueError("el pedido no se lanzó en una línea; sigue el flujo de un PR por pedido")
-        _idle(entry, db_path)
+        _idle(root, entry, db_path)
         ln = line(root, entry["linea"])
         tip = _commit(entry["project"], data["commit"])
         directory = ln["directory"]
@@ -360,12 +360,17 @@ def deliver(root: str, request_id: str, commit: str, cwd: str) -> dict:
         return data
 
 
-def _idle(entry: dict, db_path: str) -> None:
+def _idle(root: str, entry: dict, db_path: str) -> None:
+    """La sesión del dev terminó: idle en el runtime, o ya procesada por el reap, que es el único que
+    la borra; una sesión que falta sin ese registro no prueba nada y sigue bloqueando."""
+    import inbox
     try:
         with closing(sqlite3.connect(f"file:{Path(db_path).resolve()}?mode=ro", uri=True)) as db:
             row = db.execute("select time_busy,time_idle from session_v2 where id=?", (entry["session"],)).fetchone()
     except sqlite3.Error as exc:
         raise ValueError(f"runtime no observable: {exc}") from exc
+    if row is None and entry.get("session") in inbox.devs_procesados(root):
+        return
     if not row or not row[1] or (row[0] or 0) >= row[1]:
         raise ValueError("la sesión no está observada como terminada/idle")
 
@@ -492,7 +497,7 @@ def rebase(root: str, request_id: str, db_path: str, mode: str | None = None) ->
             raise ValueError("la entrega no corresponde al lanzamiento")
         if data.get("status") != "delivered":
             raise ValueError("solo una entrega pendiente admite reubicar")
-        _idle(entry, db_path)
+        _idle(root, entry, db_path)
         directory, project = entry["directory"], entry["project"]
         if metadata(directory) != {key: entry[key] for key in ("id", "project", "branch", "base", "gestion", "directory")}:
             raise ValueError("metadata no coincide")
@@ -723,7 +728,7 @@ def close(root: str, request_id: str, integrated_sha: str, db_path: str, synchro
             import preview_process
             preview_process.stop(data["preview"])
         return data
-    _idle(entry, db_path)
+    _idle(root, entry, db_path)
     project = entry["project"]
     sha = _commit(project, integrated_sha)
     if synchronize:
@@ -746,7 +751,7 @@ def close(root: str, request_id: str, integrated_sha: str, db_path: str, synchro
         raise ValueError("el worktree desapareció antes del gate; requiere revisión")
     gate(project, sha)
     with inbox.launch_lock(root):
-        _idle(entry, db_path)
+        _idle(root, entry, db_path)
         if git(project, "rev-parse", "refs/heads/main") != sha:
             raise ValueError("main cambió durante el gate; verifica el nuevo commit")
         branch_ref = f"refs/heads/{entry['branch']}"
@@ -809,7 +814,7 @@ def descartar(root: str, request_id: str, motivo: str, db_path: str) -> dict:
         tip = _commit(project, data["commit"])
         if _ancestor(project, tip, git(project, "rev-parse", "refs/heads/main")):
             raise ValueError("el commit entregado ya está integrado en main: usa cerrar")
-        _idle(entry, db_path)
+        _idle(root, entry, db_path)
         directory = entry["directory"]
         if Path(directory).exists():
             if metadata(directory) != {key: entry[key] for key in ("id", "project", "branch", "base", "gestion", "directory")}:
