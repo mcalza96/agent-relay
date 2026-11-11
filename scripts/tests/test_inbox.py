@@ -189,6 +189,76 @@ class InboxTest(unittest.TestCase):
             self.assertIsNone(inbox.buzon_propio(self.root, sesion="ses-A", db_path=db_path))
             self.assertEqual(inbox.buzon_propio(otro, sesion="ses-A", db_path=db_path), "PM-a")
 
+    # Candado 2026-11-11: la sesión del PO lee PM-nucleo para revisarlo; si esa fue su
+    # última lectura, el aviso mostraba PM-nucleo. Con firmas o destinatario, el candidato
+    # tiene que estar entre ellos: PO si lo leyó alguna vez, o nada; nunca PM-a. Sin
+    # identidad, sigue ganando la última lectura.
+    def test_buzon_propio_respeta_firmas_y_destinatario(self):
+        inbox.send(self.root, "PO", "X", "one", T0)
+        inbox.send(self.root, "PM-a", "X", "x", T0)
+        inbox.send(self.root, "PM-b", "X", "y", T0)
+        db_path = os.path.join(self.tmp.name, "opencode.db")
+        db = sqlite3.connect(db_path)
+        db.executescript(
+            "create table session_v2 (id text, parent_id text, directory text, time_archived int,"
+            " time_busy int, time_idle int);"
+            "create table session_message (session_id text, type text, time_created int, data text);")
+        db.execute("insert into session_v2 values ('ses-PO',null,?,null,1,2)",
+                   (os.path.dirname(self.root),))
+        db.execute("insert into session_message values ('ses-PO','user',0,?)",
+                   (json.dumps({"text": "TO: PO"}),))
+        db.execute("insert into session_v2 values ('ses-PM',null,?,null,1,2)",
+                   (os.path.dirname(self.root),))
+        db.commit()
+        db.close()
+        add_read(db_path, "ses-PO", self.root, "PO", 1)
+        add_read(db_path, "ses-PO", self.root, "PM-a", 2)  # última lectura: revisión ajena
+        db = sqlite3.connect(db_path)
+        firma = {"type": "tool", "state": {"input": {"command": "inbox.py send --to PM-a --from PO 'rev'"}}}
+        db.execute("insert into session_message values ('ses-PO','assistant',3,?)",
+                   (json.dumps({"content": [firma]}),))
+        db.commit()
+        db.close()
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("AGENT_RELAY_BUZON", None)
+            # firmada PO y con destinatario PO: salta PM-a y muestra PO
+            self.assertEqual(inbox.buzon_propio(self.root, sesion="ses-PO", db_path=db_path), "PO")
+            # ni el título la devuelve a PM-a: la identidad manda
+            self.assertEqual(inbox.buzon_propio(self.root, titulo="PM-a", sesion="ses-PO",
+                                                db_path=db_path), "PO")
+            # solo destinatario (sin --from) vale igual
+            add_read(db_path, "ses-PM", self.root, "PM-a", 1)
+            add_read(db_path, "ses-PM", self.root, "PM-b", 2)
+            db = sqlite3.connect(db_path)
+            db.execute("insert into session_message values ('ses-PM','user',0,?)",
+                       (json.dumps({"text": "TO: PM-a"}),))
+            db.commit()
+            db.close()
+            self.assertEqual(inbox.buzon_propio(self.root, sesion="ses-PM", db_path=db_path), "PM-a")
+        # firmada PO sin haber leído PO nunca: nada, nunca PM-a
+        db_path2 = os.path.join(self.tmp.name, "opencode2.db")
+        db = sqlite3.connect(db_path2)
+        db.executescript(
+            "create table session_v2 (id text, parent_id text, directory text, time_archived int,"
+            " time_busy int, time_idle int);"
+            "create table session_message (session_id text, type text, time_created int, data text);")
+        db.execute("insert into session_v2 values ('ses-PO2',null,?,null,1,2)",
+                   (os.path.dirname(self.root),))
+        db.commit()
+        db.close()
+        add_read(db_path2, "ses-PO2", self.root, "PM-a", 1)
+        db = sqlite3.connect(db_path2)
+        db.execute("insert into session_message values ('ses-PO2','assistant',2,?)",
+                   (json.dumps({"content": [firma]}),))
+        db.commit()
+        db.close()
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("AGENT_RELAY_BUZON", None)
+            self.assertIsNone(inbox.buzon_propio(self.root, sesion="ses-PO2", db_path=db_path2))
+            # con identidad conocida el título no vale como respaldo: nada, nunca PM-a
+            self.assertIsNone(inbox.buzon_propio(self.root, titulo="PM-a", sesion="ses-PO2",
+                                                 db_path=db_path2))
+
     # Candado de superficie: inbox.py no depende de wake (sin import ni find_session);
     # la identidad por sesión vive en _buzon_por_sesion con consulta acotada por session_id.
     def test_inbox_no_importa_wake(self):

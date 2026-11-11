@@ -83,6 +83,9 @@ STALE = 12 * 3600
 # A dev that delivered without telling its PM is news only while fresh. The plugin checks every
 # minute and the launchd sweep every 15, so 30 min covers both without replaying old sessions.
 RECENT_MS = 30 * 60 * 1000
+# El borrado nunca toca una sesión con actividad más reciente: el dueño (2026-11-11) pidió
+# cuidado con sesiones que llevan trabajo actualmente. Sin variable de entorno.
+INACTIVIDAD_MIN = 60
 NUDGE_MARK = "Barrido automático"
 PAUSE_IDLE = 5 * 60     # the pause owner is nudged after 5 min idle: a pause nobody works on is the costliest state
 PAUSE_ALERT = 15 * 60   # and the PO is told when it is still idle 15 min in, already nudged
@@ -147,6 +150,10 @@ def _stale_bloqueos(root: str, pm: str, msgs: list) -> None:
 
 
 commands = inbox.commands  # el parseo vive en inbox.py; wake lo reusa sin duplicarlo
+addressee = inbox.destinatario  # la identidad vive en inbox.py; wake la reusa sin duplicarla
+signers = inbox.firmantes
+message_text = inbox.texto_usuario
+plain = inbox.plain  # la normalización vive en inbox.py; wake la reusa sin duplicarla
 
 
 def woken_ids(root: str, pm: str, sid: str) -> set[str]:
@@ -182,29 +189,6 @@ def mailbox_root(arg: str) -> str:
     if not os.path.isdir(root):  # a stale path (an old plugin, a moved mailbox): stop, create nothing
         raise SystemExit(f"no existe el buzón {root}")
     return root
-
-
-def addressee(db: sqlite3.Connection, sid: str) -> str | None:
-    """Identidad explícita al abrir el primer prompt: TO: <pm> o Eres PM-<lane>."""
-    row = db.execute("select data from session_message where session_id = ? and type = 'user'"
-                     " order by time_created limit 1", (sid,)).fetchone()
-    text = message_text(row)
-    token = r"[\w-]+(?:\.[\w-]+)*"
-    m = (re.match(r"[\s\"'`]*TO:\s*(" + token + r")", text)
-         or re.match(r"[\s\"'`]*[Ee]res\s+(?:(?:el|la)\s+)?((?:PM|Director)-" + token + r"|PO)(?![\w-]|\.[\w-])", text))
-    return plain(m.group(1)) if m else None
-
-
-def signers(db: sqlite3.Connection, sid: str) -> set[str]:
-    """The names a session signs its sends with (`--from <name>`): who it is when no `TO:` says so.
-    Why (2026-11-03): the PO, opened by hand, read PM-ui's mailbox and took PM-ui's wakes."""
-    sign = re.compile(r"inbox\.py\s+send\b[^\n;&|]*?--from[=\s]+[\"']?([\w.-]+)")
-    rows = db.execute("select data from session_message where session_id = ? and type = 'assistant'"
-                      " and data like '%--from%'", (sid,))
-    return {plain(n) for (data,) in rows for cmd in commands(data) for n in sign.findall(cmd)}
-
-
-plain = inbox.plain  # la normalización vive en inbox.py; wake la reusa sin duplicarla
 
 
 def _read_rows(db: sqlite3.Connection):
@@ -337,18 +321,6 @@ def alert_failed(db: sqlite3.Connection, root: str, pm: str, sid: str) -> str | 
 
 def opencode() -> str:
     return shutil.which("opencode") or os.path.expanduser("~/.opencode/bin/opencode")
-
-
-def message_text(row) -> str:
-    """The text a user typed, wherever opencode stored it: `text`, or the parts of `content`."""
-    try:
-        data = json.loads(row[0]) if row else {}
-    except ValueError:
-        return row[0]
-    if not isinstance(data, dict):
-        return ""
-    parts = data.get("content") if isinstance(data.get("content"), list) else []
-    return data.get("text") or "".join(c.get("text", "") for c in parts if isinstance(c, dict))
 
 
 def prompt_text(row) -> str:
@@ -788,12 +760,34 @@ def _lanzar_sids(root: str) -> set[str]:
         return set()
 
 
-def _dev_delete_candidates(db: sqlite3.Connection, root: str) -> list[tuple[str, str]]:
-    """(sid, pm) de devs ya procesados por reap_finished, idle y lanzados como devs.
+def _ultima_actividad(db: sqlite3.Connection, sid: str):
+    """max(time_created) de session_message en ms, o None si la sesión no tiene mensajes.
+
+    session_v2.time_updated no sirve: se mueve sin mensajes (el 2026-11-11 una sesión
+    figuraba actualizada en junio con su último mensaje de marzo)."""
+    row = db.execute("select max(time_created) from session_message where session_id = ?",
+                     (sid,)).fetchone()
+    return row[0] if row and row[0] is not None else None
+
+
+def _activa_recientemente(db: sqlite3.Connection, sid: str, ahora_ms: float) -> bool:
+    """Si la sesión tuvo actividad en los últimos INACTIVIDAD_MIN minutos: ante la duda
+    no se borra. Único lugar donde el borrado mira inactividad; lo usan devs, PMs
+    reemplazados y sus hijos."""
+    ultima = _ultima_actividad(db, sid)
+    return ultima is not None and ahora_ms - ultima < INACTIVIDAD_MIN * 60 * 1000
+
+
+def _dev_delete_candidates(db: sqlite3.Connection, root: str,
+                           ahora_ms: float | None = None) -> list[tuple[str, str]]:
+    """(sid, pm) de devs ya procesados por reap_finished, idle, lanzados como devs y sin
+    actividad reciente.
 
     Solo devs con parent_id o registrados por lanzar.py: una sesión interactiva del dueño
     que nunca lanzó nada no se toca aunque comparta el registro.
     """
+    if ahora_ms is None:
+        ahora_ms = time.time() * 1000
     aviso = _aviso_dev_sids(root)
     if not aviso:
         return []
@@ -814,6 +808,8 @@ def _dev_delete_candidates(db: sqlite3.Connection, root: str) -> list[tuple[str,
             continue
         if (b or 0) > (i or 0):
             continue  # busy: alguien trabaja en ella
+        if _activa_recientemente(db, sid, ahora_ms):
+            continue  # terminó y se procesó, pero lleva trabajo actualmente
         try:
             pm = _resolve_pm(db, root, sid, title, parent)
         except Exception:
@@ -822,12 +818,16 @@ def _dev_delete_candidates(db: sqlite3.Connection, root: str) -> list[tuple[str,
     return out
 
 
-def _has_live_dev_child(db: sqlite3.Connection, old: str, aviso: set[str], lanzar: set[str]) -> bool:
-    """Si un dev hijo del PM viejo sigue corriendo o reap_finished aún no lo procesa.
+def _has_live_dev_child(db: sqlite3.Connection, old: str, aviso: set[str], lanzar: set[str],
+                        ahora_ms: float | None = None) -> bool:
+    """Si un dev hijo del PM viejo sigue corriendo, reap_finished aún no lo procesa o tuvo
+    actividad en la ventana de INACTIVIDAD_MIN.
 
     Borrar al padre arrastra a sus hijas (`opencode session delete` borra en cascada),
     así que ante la duda no se borra.
     """
+    if ahora_ms is None:
+        ahora_ms = time.time() * 1000
     try:
         kids = db.execute("select id, parent_id, title from session_v2 where parent_id = ?",
                           (old,)).fetchall()
@@ -840,6 +840,11 @@ def _has_live_dev_child(db: sqlite3.Connection, old: str, aviso: set[str], lanza
                 return True
         except Exception:
             return True
+        try:
+            if _activa_recientemente(db, cid, ahora_ms):
+                return True
+        except Exception:
+            return True
         if cid in aviso:
             continue  # reap_finished ya lo procesó
         if _is_dev(cparent, ctitle) or cid in lanzar:
@@ -848,14 +853,20 @@ def _has_live_dev_child(db: sqlite3.Connection, old: str, aviso: set[str], lanza
 
 
 def _pm_delete_candidates(db: sqlite3.Connection, root: str,
-                          deadline: float | None = None) -> tuple[list[tuple[str, str, str]], bool]:
+                          deadline: float | None = None,
+                          ahora_ms: float | None = None) -> tuple[list[tuple[str, str, str]], bool]:
     """[(buzón, vieja, vigente)] de PMs reemplazados. Si no alcanzó a revisar todos los
     buzones retorna ([], False): sin el barrido completo no se prueba que una vieja no sea
     la vigente de otro buzón, y no se borra nada.
 
     Solo buzones de PM y PO: los buzones de dev o de otros runtimes no tienen PM vigente y
-    sus lectores (revisiones ajenas) no son reemplazados de nada.
+    sus lectores (revisiones ajenas) no son reemplazados de nada. Ninguna vieja se borra
+    con actividad en la ventana de INACTIVIDAD_MIN, ni si alguno de sus devs la tuvo. La
+    vigente de cada buzón (incluido PO) nunca entra en la lista: se excluye por ser la
+    vigente de su propio buzón y, por en_uso, de cualquier otro.
     """
+    if ahora_ms is None:
+        ahora_ms = time.time() * 1000
     boxes = [pm for pm in inbox.mailboxes(root) if pm == "PO" or pm.startswith("PM-")]
     rows = _read_rows(db)
     ident: dict = {}
@@ -875,13 +886,18 @@ def _pm_delete_candidates(db: sqlite3.Connection, root: str,
             continue
         for vieja in sids[1:]:
             if vieja in en_uso:
-                continue  # es la vigente de otro buzón
+                continue  # es la vigente de otro buzón (incluido PO)
             try:
                 if busy(db, vieja):
                     continue
             except Exception:
                 continue
-            if _has_live_dev_child(db, vieja, aviso, lanzar):
+            try:
+                if _activa_recientemente(db, vieja, ahora_ms):
+                    continue  # reemplazada, pero lleva trabajo actualmente
+            except Exception:
+                continue
+            if _has_live_dev_child(db, vieja, aviso, lanzar, ahora_ms):
                 continue
             out.append((pm, vieja, nueva))
     return out, True
@@ -904,7 +920,9 @@ def reap_borrados(repo: str, db_path: str = DB, en_seco: bool = False, delete=No
     - Devs one-shot ya procesados por reap_finished (están en .aviso-dev), idle y con
       parent_id o lanzados por lanzar.py.
     - PMs reemplazados: leyeron un buzón pero ya no son su vigente, sin devs hijos
-      corriendo o sin procesar, y sin ser vigentes de otro buzón.
+      corriendo o sin procesar, y sin ser vigentes de otro buzón (incluido PO).
+    - Nada con actividad en los últimos INACTIVIDAD_MIN minutos (la sesión misma o, para
+      un PM, alguno de sus devs hijos): el borrado no toca sesiones en uso.
     Cada borrado deja su línea en .wakes.log con id y motivo; un fallo se registra y no
     detiene el reap. Con en_seco solo imprime qué borraría, sin borrar ni registrar.
     """
@@ -912,10 +930,11 @@ def reap_borrados(repo: str, db_path: str = DB, en_seco: bool = False, delete=No
     if not os.path.exists(db_path) or not os.path.isdir(root):
         return []
     deadline = time.monotonic() + budget
+    ahora_ms = time.time() * 1000  # una sola marca: devs y PMs se miden contra la misma hora
     db = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
     try:
-        devs = _dev_delete_candidates(db, root)
-        pms, completo = _pm_delete_candidates(db, root, deadline=deadline)
+        devs = _dev_delete_candidates(db, root, ahora_ms)
+        pms, completo = _pm_delete_candidates(db, root, deadline=deadline, ahora_ms=ahora_ms)
     finally:
         try:
             db.close()

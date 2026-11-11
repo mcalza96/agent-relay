@@ -7,6 +7,7 @@ import os
 import sqlite3
 import sys
 import tempfile
+import time
 import unittest
 
 HERE = os.path.dirname(__file__)
@@ -154,6 +155,76 @@ class BorradosTest(unittest.TestCase):
         self.assertEqual(wake.find_session(self.db, self.root, "PM-b"), "ses_vieja")
         self.borrados_de()
         self.assertEqual(self.borrados, [])
+
+    # -- inactividad (dueño 2026-11-11: no borrar sesiones con trabajo actual) --
+    def test_reemplazada_reciente_no_se_borra_antigua_si(self):
+        self.buzon("PM-a")
+        ahora = int(time.time() * 1000)
+        self.pm_session("ses_vieja", "PM-a", ahora - 10 * 60 * 1000, to="PM-a")
+        self.pm_session("ses_nueva", "PM-a", ahora - 5 * 60 * 1000, to="PM-a")
+        self.borrados_de()
+        self.assertEqual(self.borrados, [])  # mensaje hace 10 min: no se toca
+        self.db.execute("update session_message set time_created = ? where session_id = 'ses_vieja'",
+                        (ahora - 120 * 60 * 1000,))
+        self.db.commit()
+        self.borrados_de()
+        self.assertEqual(self.borrados, ["ses_vieja"])  # con 2 h quieta: se borra
+
+    def test_dev_procesado_con_actividad_reciente_no_se_borra(self):
+        self.buzon("PM-a")
+        ahora = int(time.time() * 1000)
+        viejo = ahora - 180 * 60 * 1000
+        self.pm_session("ses_pm", "PM-a", viejo, to="PM-a")
+        self.dev_session("ses_dev", "ses_pm", viejo)
+        self.db.execute("insert into session_message values ('ses_dev','assistant',?,?)",
+                        (ahora - 10 * 60 * 1000,
+                         json.dumps({"content": [{"type": "tool", "state": {
+                             "input": {"command": "git status"},
+                             "content": [{"type": "text", "text": "ok"}]}}]})))
+        self.db.commit()
+        self.lanzar_log(("ses_dev", "PM-a"))
+        self.aviso("ses_dev")
+        self.borrados_de()
+        self.assertEqual(self.borrados, [])  # procesado pero activo hace 10 min: no
+        self.db.execute("update session_message set time_created = ? where session_id = 'ses_dev'",
+                        (ahora - 120 * 60 * 1000,))
+        self.db.commit()
+        self.borrados_de()
+        self.assertEqual(self.borrados, ["ses_dev"])  # con 2 h quieto: se borra
+
+    def test_pm_reemplazado_con_hijo_activo_no_se_borra(self):
+        self.buzon("PM-a")
+        ahora = int(time.time() * 1000)
+        viejo = ahora - 180 * 60 * 1000
+        self.pm_session("ses_vieja", "PM-a", viejo, to="PM-a")
+        self.pm_session("ses_nueva", "PM-a", viejo + 1, to="PM-a")
+        self.dev_session("ses_hijo", "ses_vieja", viejo)
+        self.db.execute("insert into session_message values ('ses_hijo','assistant',?,?)",
+                        (ahora - 10 * 60 * 1000,
+                         json.dumps({"content": [{"type": "tool", "state": {
+                             "input": {"command": "git status"},
+                             "content": [{"type": "text", "text": "ok"}]}}]})))
+        self.db.commit()
+        self.aviso("ses_hijo")  # procesado igual: la actividad del hijo protege al padre
+        self.borrados_de()
+        self.assertEqual(self.borrados, [])
+
+    # -- la vigente del PO nunca entra en la lista ---------------------------
+    def test_po_vigente_sin_firma_tampoco_se_borra(self):
+        # Otra sesión más nueva leyó PO sin firmarse PO: ella es la vigente computada
+        # de PO y vieja de PM-a; por ser vigente (incluido PO) no entra en la lista.
+        self.buzon("PO", "PM-a")
+        self.pm_session("ses_x", "PM-a", 1)  # sin TO: pasa el filtro de identidad
+        self.db.execute("insert into session_message values ('ses_x','assistant',2,?)",
+                        (json.dumps({"content": [{"type": "tool", "state": {
+                            "input": {"command": f"inbox.py read {self.root} PO"}}}]}),))
+        self.pm_session("ses_pm", "PM-a", 3, to="PM-a")
+        self.pm_session("ses_po", "PO", 0.5, to="PO")
+        self.db.commit()
+        self.assertEqual(wake.find_session(self.db, self.root, "PO"), "ses_x")
+        self.borrados_de()
+        self.assertNotIn("ses_x", self.borrados)
+        self.assertEqual(self.borrados, ["ses_po"])  # la reemplazada del PO sí se va
 
     # -- modo y fallos ------------------------------------------------------
     def test_barrido_unico_da_lo_mismo_que_un_like_por_buzon(self):
