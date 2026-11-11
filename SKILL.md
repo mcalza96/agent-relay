@@ -269,5 +269,4 @@ A `completed` status without an artifact is a **delivery failure**, not a succes
 | `adapters/opencode/wake.py` | Wakes a PM for its mail as soon as its session stops, with everything unread in one turn; `--reap` tells a PM its dev finished; `--sweep <repo>` (launchd, 5 min) nudges idle PMs, reaps stale worktrees, runs `archivar.py`; `--activos <repo>` lists sessions with real activity, the only evidence that someone is working |
 | `adapters/opencode/lanzar.py` | The launcher: starts queued dev sessions with `opencode run`, up to 10 per machine (no per-PM cap), and tells the PM when one fails |
 | `adapters/opencode/guard.js` | Plugin: blocks sleep loops, `kill` of processes the session did not start, and git that touches others' work in the shared checkout (rule 12), and subagents posing as PM or dev |
-| `adapters/codex/`, `adapters/codex.md` | Waking a Codex session from its mailbox |
 | `adapters/hermes-kanban/` | Board mode with Hermes kanban |

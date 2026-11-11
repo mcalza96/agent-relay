@@ -119,7 +119,7 @@ class DevWorktreeTest(unittest.TestCase):
         self.git('commit','-qm','Fixture sin plugin')
         path.write_text(install.entries()['.opencode/plugin/guard.js'])
         with self.assertRaises(ValueError):self.launch()
-        self.assertNotIn('codex/dev/',self.git('branch','--list'))
+        self.assertNotIn('dev/',self.git('branch','--list'))
 
     def test_entrega_exige_commit_nuevo_limpio_y_desde_su_worktree(self):
         e=self.launch()
@@ -503,6 +503,61 @@ class DevWorktreeTest(unittest.TestCase):
             inbox.lanzar(str(self.root), 'PM-otro', 'T-1', str(prompt), project=str(self.project), linea='repost')
         uniq = inbox.lanzar(str(self.root), 'PM-test', 'T-1', str(prompt), project=str(self.project), linea='repost')
         self.assertEqual(json.loads((self.root/'.lanzar'/f'{uniq}.json').read_text())['linea'], 'repost')
+
+
+    def test_entrega_nueva_usa_rama_dev(self):
+        # Dueño 2026-11-11: Codex fuera de la skill; las entregas nuevas usan dev/<pedido>.
+        e = self.launch()
+        self.assertEqual(e['branch'], f"dev/{e['id']}")
+        self.assertNotIn('codex', e['branch'])
+
+    def launch_legacy(self, request='T-9--PM-test--legada'):
+        """Lanzamiento anterior al 2026-11-11: rama codex/dev/<pedido>, mismo directorio."""
+        entry = {'id': request, 'project': str(self.project), 'ticket': 'T-9',
+                 'pm': 'PM-test', 'session': 'ses_' + request}
+        directory, _ = dw._location(str(self.project), request)
+        branch = f"codex/dev/{request}"
+        base = self.git('rev-parse', 'refs/heads/main')
+        Path(directory).parent.mkdir(parents=True, exist_ok=True)
+        self.git('worktree', 'add', '-b', branch, directory, base)
+        self.git('worktree', 'lock', '--reason', 'pedido pendiente de integración y gate', directory)
+        entry.update(directory=directory, branch=branch, base=base,
+                     gestion=str(self.root.parent))
+        gd = dw._gitdir(directory)
+        assert gd is not None
+        (gd / dw.MARKER).write_text(json.dumps(
+            {"id": entry["id"], "project": entry["project"], "branch": branch,
+             "base": base, "gestion": entry["gestion"], "directory": directory},
+            ensure_ascii=False, indent=2) + "\n")
+        with (self.root/'.lanzar/log').open('a') as f:
+            f.write(json.dumps(entry) + '\n')
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute('insert into session_v2 values(?,1,2)', (entry['session'],))
+        return entry
+
+    def test_legada_codex_dev_registra_cierra(self):
+        """Candado 2026-11-11: una entrega viva con rama codex/dev/ se registra y se cierra."""
+        e = self.launch_legacy()
+        sha = self.commit(e)
+        data = dw.deliver(str(self.root), e['id'], sha, e['directory'])
+        self.assertEqual(data['branch'], e['branch'])
+        self.register_pr(e, sha)
+        dw.register_preview(str(self.root), e['id'], 1, None, None, None, None)
+        self.integrate(e)
+        result = self.close(e)
+        self.assertEqual(result['status'], 'closed')
+        self.assertFalse(Path(e['directory']).exists())
+        self.assertNotIn(e['branch'], self.git('branch', '--list'))
+
+    def test_legada_codex_dev_se_descarta(self):
+        """Candado 2026-11-11: una entrega viva con rama codex/dev/ se descarta."""
+        e = self.launch_legacy('T-8--PM-test--legada')
+        sha = self.commit(e)
+        dw.deliver(str(self.root), e['id'], sha, e['directory'])
+        result = dw.descartar(str(self.root), e['id'], 'reemplazada por D-2', str(self.database))
+        self.assertEqual(result['status'], 'descartado')
+        self.assertFalse(Path(e['directory']).exists())
+        self.assertNotIn(e['branch'], self.git('branch', '--list'))
 
 
 class GateDescartarTest(DevWorktreeTest):

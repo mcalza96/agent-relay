@@ -73,7 +73,7 @@ class CierreTest(unittest.TestCase):
         return ruta
 
     def recibo(self, pedido, commit):
-        datos = {"id": pedido, "project": self.proj, "branch": f"codex/dev/{pedido}",
+        datos = {"id": pedido, "project": self.proj, "branch": f"dev/{pedido}",
                  "base": self.base, "gestion": self.gestion,
                  "directory": os.path.join(self.tmp.name, pedido),
                  "session": "ses_prueba", "commit": commit, "status": "delivered"}

@@ -116,7 +116,10 @@ def _merged_pull(repo: str, name: str, delivery: dict) -> dict | None:
     """Consulta solo el PR registrado o la rama de la entrega histórica."""
     number = delivery.get('pr')
     branch = delivery.get('branch')
-    if not isinstance(branch, str) or not branch.startswith('codex/dev/'):
+    # Se valida contra la rama registrada en el recibo, no contra el prefijo:
+    # valen tanto las ramas nuevas (dev/<pedido>) como las anteriores al
+    # 2026-11-11; ambas se resuelven igual.
+    if not isinstance(branch, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._/-]*', branch):
         raise ValueError('entrega sin rama administrada')
     if number is not None:
         if not isinstance(number, int) or isinstance(number, bool) or number < 1:

@@ -57,7 +57,7 @@ def metadata(path: str) -> dict | None:
 
 def _location(project: str, request_id: str) -> tuple[str, str]:
     parent = Path(project).parent / ".scrum-worktrees" / Path(project).name
-    return str(parent / _id(request_id)), f"codex/dev/{request_id}"
+    return str(parent / _id(request_id)), f"dev/{request_id}"
 
 
 TOPE_LINEA = 5  # dueño, 2026-11-10: el PR de la línea se abre al cerrarla o con 5 pedidos
@@ -309,8 +309,13 @@ def _entry(root: str, request_id: str) -> dict:
     if len(found) != 1:
         raise ValueError("pedido sin lanzamiento único registrado")
     entry = found[0]
-    expected, branch = _location(entry.get("project", ""), request_id)
-    if entry.get("directory") != expected or entry.get("branch") != branch or not entry.get("base"):
+    expected, _ = _location(entry.get("project", ""), request_id)
+    if entry.get("directory") != expected or not entry.get("base"):
+        raise ValueError("pedido sin worktree administrado verificable")
+    # codex/dev/ solo identifica entregas anteriores al 2026-11-11 (dueño: Codex
+    # fuera de la skill); las nuevas usan dev/. Se valida contra la rama
+    # registrada en el lanzamiento, no contra el prefijo.
+    if entry.get("branch") not in (f"dev/{request_id}", f"codex/dev/{request_id}"):
         raise ValueError("pedido sin worktree administrado verificable")
     _binding(root, entry["project"])
     return entry

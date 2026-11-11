@@ -103,7 +103,7 @@ permite a `medir-agentes.py` distinguir devs de PMs. Tope: 10 devs en la máquin
 El proyecto se guarda al encolar (`--repo`, o el Git del directorio actual). Nunca se infiere de
 la carpeta del buzón. Antes de arrancar, el lanzador exige las entradas canónicas commiteadas en
 `main` y crea `.scrum-worktrees/<proyecto>/<pedido>` junto al checkout principal, con rama
-`codex/dev/<pedido>`. Usa el `main` actual al lanzar, sin copiar cambios pendientes ni `.env`.
+`dev/<pedido>`. Usa el `main` actual al lanzar, sin copiar cambios pendientes ni `.env`.
 Reescribe las rutas absolutas de la app en el prompt; conserva las rutas del buzón y de gestión.
 La metadata privada de Git mantiene el mismo buzón aunque `.scrum.toml` use una ruta relativa.
 

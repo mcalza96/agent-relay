@@ -223,7 +223,7 @@ export function sharedCheckout(projectDir, gestion = false) {
 }
 
 // La metadata privada permanece aunque alguien haya borrado el directorio del worktree.
-// No inferimos propiedad por el nombre codex/dev: las ramas ajenas siguen permitidas.
+// No inferimos propiedad por el nombre de la rama: las ramas ajenas siguen permitidas.
 function managedWorktrees(repo) {
   let common;
   try { common = gitPaths(repo)[1]; } catch { return []; }
@@ -395,12 +395,12 @@ return {
         }
 
         // --- el barrido no se apaga ---
-        // 2026-11-05: el plan de pausa de ORDEN-5 hizo bootout del barrido y de codex-po; el dueño de la
+        // 2026-11-05: el plan de pausa de ORDEN-5 hizo bootout del barrido; el dueño de la
         // pausa se detuvo y nadie lo notó en una hora. Pausar es escribir inbox/.pausa, no apagar launchd.
         if (isLaunchctlBlocked(cmd)) {
           logBloqueo(inboxRoot, sessionID, cmd, "launchctl-barrido");
           throw new Error(
-            `bloqueado: launchctl bootout/unload/disable/remove/stop. El barrido y el Director vigilan que ` +
+            `bloqueado: launchctl bootout/unload/disable/remove/stop. El barrido vigila que ` +
             `el trabajo avance, y más que nunca durante una pausa. ` +
             `Qué hacer: para pausar, escribe \`<PM dueño> <ticket>\` en la primera línea de inbox/.pausa; ` +
             `el barrido deja de empujar a los demás y de lanzar devs, y sigue vigilando al dueño. ` +

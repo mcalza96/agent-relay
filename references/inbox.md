@@ -128,7 +128,7 @@ first line of `inbox/.pausa`. While it exists:
 - The sweep reaps no worktrees: a reap creates `conserva/` branches in the middle of a rewrite.
 - An empty `.pausa` is a pause without owner: the PO is told once, and everyone stays held.
 
-Never pause by stopping the sweep or the Director (`launchctl bootout`): `guard.js` blocks it. Why
+Never pause by stopping the sweep (`launchctl bootout`): `guard.js` blocks it. Why
 (2026-11-05): the ORDEN-5 plan did exactly that; its owner went idle with the pause on, four PMs
 failed to wake and were never reported, and the owner had to notice it by hand an hour later.
 
