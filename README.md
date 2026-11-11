@@ -151,7 +151,6 @@ para recargarlo. Después de actualizar OpenCode, ejecuta `scripts/opencode_inbo
 
 | Entorno | Guía |
 |---|---|
-| Codex como PO, con PM y devs en OpenCode | [Adaptador Codex](adapters/codex.md), incluidos los límites observados del despertar. |
 | Claude Code | Hooks de focus y buzón descritos en [focus](references/focus-log.md) y [buzones](references/inbox.md). |
 | Git | [Gates y pre-push](references/gates.md); la configuración del hook es explícita por repositorio. |
 | Otros agentes o tableros | Usa roles, tickets, reportes y criterios de cierre desde `SKILL.md`; conecta el transporte disponible. |

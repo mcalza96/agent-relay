@@ -223,7 +223,7 @@ export function sharedCheckout(projectDir, gestion = false) {
 }
 
 // La metadata privada permanece aunque alguien haya borrado el directorio del worktree.
-// No inferimos propiedad por el nombre codex/dev: las ramas ajenas siguen permitidas.
+// No inferimos propiedad por el nombre de la rama: las ramas ajenas siguen permitidas.
 function managedWorktrees(repo) {
   let common;
   try { common = gitPaths(repo)[1]; } catch { return []; }
@@ -269,8 +269,18 @@ function managedCloseBlocked(words, target) {
     try { sha = execFileSync("git", ["-C", data.project, "rev-parse", "--verify", ref],
       { encoding: "utf8", timeout: 2000, stdio: ["ignore", "pipe", "ignore"] }).trim(); break; } catch {}
   }
+  const inbox = join(data.gestion, "inbox");
+  const cerrar = `python3 ${shellQuote(helper)} cerrar ${shellQuote(inbox)} ${data.linea ? "--linea " + shellQuote(data.linea) : "--pedido " + shellQuote(data.id)} --integrado ${sha} --sincronizar`;
+  // Una entrega reemplazada nunca entra a main: no se cierra, se descarta.
+  let integrada = true;
+  try {
+    execFileSync("git", ["-C", data.project, "merge-base", "--is-ancestor", data.branch, sha],
+      { timeout: 2000, stdio: ["ignore", "pipe", "ignore"] });
+  } catch { integrada = false; }
+  const alternativa = integrada ? null :
+    `python3 ${shellQuote(helper)} descartar ${shellQuote(inbox)} --pedido ${shellQuote(data.id)} --motivo "<texto>"`;
   return { blocked: true, regla: "git-cierre-administrado", detalle: data.id,
-    command: `python3 ${shellQuote(helper)} cerrar ${shellQuote(join(data.gestion, "inbox"))} ${data.linea ? "--linea " + shellQuote(data.linea) : "--pedido " + shellQuote(data.id)} --integrado ${sha} --sincronizar` };
+    command: cerrar, alternativa };
 }
 
 // Devuelve { blocked, regla, detalle }. cwd es el directorio de la sesión; `cd X` y `git -C X`
@@ -372,7 +382,7 @@ return {
         if (gitRes.blocked) {
           logBloqueo(inboxRoot, sessionID, cmd, gitRes.regla, gitRes.detalle);
           if (gitRes.regla === "git-cierre-administrado") {
-            throw new Error(`bloqueado: ${gitRes.regla} (${gitRes.detalle}). El PO debe cerrar con preview apagado e integración verificada. Ejecuta: ${gitRes.command}. Si falla, conserva el worktree y reporta el error; no uses force ni borres la rama a mano.`);
+            throw new Error(`bloqueado: ${gitRes.regla} (${gitRes.detalle}). El PO debe cerrar con preview apagado e integración verificada. Ejecuta: ${gitRes.command}.${gitRes.alternativa ? ` Si la entrega no se va a integrar, descártala con: ${gitRes.alternativa}.` : ""} Si falla, conserva el worktree y reporta el error; no uses force ni borres la rama a mano.`);
           }
           throw new Error(
             `bloqueado: ${gitRes.regla} (${gitRes.detalle}) en el checkout compartido. Otros agentes tienen ` +
@@ -385,12 +395,12 @@ return {
         }
 
         // --- el barrido no se apaga ---
-        // 2026-11-05: el plan de pausa de ORDEN-5 hizo bootout del barrido y de codex-po; el dueño de la
+        // 2026-11-05: el plan de pausa de ORDEN-5 hizo bootout del barrido; el dueño de la
         // pausa se detuvo y nadie lo notó en una hora. Pausar es escribir inbox/.pausa, no apagar launchd.
         if (isLaunchctlBlocked(cmd)) {
           logBloqueo(inboxRoot, sessionID, cmd, "launchctl-barrido");
           throw new Error(
-            `bloqueado: launchctl bootout/unload/disable/remove/stop. El barrido y el Director vigilan que ` +
+            `bloqueado: launchctl bootout/unload/disable/remove/stop. El barrido vigila que ` +
             `el trabajo avance, y más que nunca durante una pausa. ` +
             `Qué hacer: para pausar, escribe \`<PM dueño> <ticket>\` en la primera línea de inbox/.pausa; ` +
             `el barrido deja de empujar a los demás y de lanzar devs, y sigue vigilando al dueño. ` +

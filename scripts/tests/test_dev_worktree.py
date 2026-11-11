@@ -119,7 +119,7 @@ class DevWorktreeTest(unittest.TestCase):
         self.git('commit','-qm','Fixture sin plugin')
         path.write_text(install.entries()['.opencode/plugin/guard.js'])
         with self.assertRaises(ValueError):self.launch()
-        self.assertNotIn('codex/dev/',self.git('branch','--list'))
+        self.assertNotIn('dev/',self.git('branch','--list'))
 
     def test_entrega_exige_commit_nuevo_limpio_y_desde_su_worktree(self):
         e=self.launch()
@@ -503,6 +503,138 @@ class DevWorktreeTest(unittest.TestCase):
             inbox.lanzar(str(self.root), 'PM-otro', 'T-1', str(prompt), project=str(self.project), linea='repost')
         uniq = inbox.lanzar(str(self.root), 'PM-test', 'T-1', str(prompt), project=str(self.project), linea='repost')
         self.assertEqual(json.loads((self.root/'.lanzar'/f'{uniq}.json').read_text())['linea'], 'repost')
+
+
+    def test_entrega_nueva_usa_rama_dev(self):
+        # Dueño 2026-11-11: Codex fuera de la skill; las entregas nuevas usan dev/<pedido>.
+        e = self.launch()
+        self.assertEqual(e['branch'], f"dev/{e['id']}")
+        self.assertNotIn('codex', e['branch'])
+
+    def launch_legacy(self, request='T-9--PM-test--legada'):
+        """Lanzamiento anterior al 2026-11-11: rama codex/dev/<pedido>, mismo directorio."""
+        entry = {'id': request, 'project': str(self.project), 'ticket': 'T-9',
+                 'pm': 'PM-test', 'session': 'ses_' + request}
+        directory, _ = dw._location(str(self.project), request)
+        branch = f"codex/dev/{request}"
+        base = self.git('rev-parse', 'refs/heads/main')
+        Path(directory).parent.mkdir(parents=True, exist_ok=True)
+        self.git('worktree', 'add', '-b', branch, directory, base)
+        self.git('worktree', 'lock', '--reason', 'pedido pendiente de integración y gate', directory)
+        entry.update(directory=directory, branch=branch, base=base,
+                     gestion=str(self.root.parent))
+        gd = dw._gitdir(directory)
+        assert gd is not None
+        (gd / dw.MARKER).write_text(json.dumps(
+            {"id": entry["id"], "project": entry["project"], "branch": branch,
+             "base": base, "gestion": entry["gestion"], "directory": directory},
+            ensure_ascii=False, indent=2) + "\n")
+        with (self.root/'.lanzar/log').open('a') as f:
+            f.write(json.dumps(entry) + '\n')
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute('insert into session_v2 values(?,1,2)', (entry['session'],))
+        return entry
+
+    def test_legada_codex_dev_registra_cierra(self):
+        """Candado 2026-11-11: una entrega viva con rama codex/dev/ se registra y se cierra."""
+        e = self.launch_legacy()
+        sha = self.commit(e)
+        data = dw.deliver(str(self.root), e['id'], sha, e['directory'])
+        self.assertEqual(data['branch'], e['branch'])
+        self.register_pr(e, sha)
+        dw.register_preview(str(self.root), e['id'], 1, None, None, None, None)
+        self.integrate(e)
+        result = self.close(e)
+        self.assertEqual(result['status'], 'closed')
+        self.assertFalse(Path(e['directory']).exists())
+        self.assertNotIn(e['branch'], self.git('branch', '--list'))
+
+    def test_legada_codex_dev_se_descarta(self):
+        """Candado 2026-11-11: una entrega viva con rama codex/dev/ se descarta."""
+        e = self.launch_legacy('T-8--PM-test--legada')
+        sha = self.commit(e)
+        dw.deliver(str(self.root), e['id'], sha, e['directory'])
+        result = dw.descartar(str(self.root), e['id'], 'reemplazada por D-2', str(self.database))
+        self.assertEqual(result['status'], 'descartado')
+        self.assertFalse(Path(e['directory']).exists())
+        self.assertNotIn(e['branch'], self.git('branch', '--list'))
+
+
+class GateDescartarTest(DevWorktreeTest):
+    """Candados 2026-11-11: gate configurable por proyecto y descarte de no integradas."""
+
+    def worktrees(self):
+        return [line[9:] for line in self.git('worktree', 'list', '--porcelain').splitlines()
+                if line.startswith('worktree ')]
+
+    def con_gate(self, comando):
+        with open(self.project/'.scrum.toml', 'a', encoding='utf-8') as f:
+            f.write(f"gate = '{comando}'\n")
+
+    def test_gate_declarado_verde_cierra_sin_dejar_temporal(self):
+        e = self.launch(); sha = self.commit(e); self.deliver(e, sha); self.integrate(e)
+        self.con_gate(f'test "$(git rev-parse HEAD)" = {sha}')
+        with patch.dict(os.environ, {'VERIFICAR_COMMIT_LOCK_DIR': str(self.base/'candado')}):
+            result = self.close(e)
+        self.assertEqual(result['status'], 'closed')
+        self.assertEqual(self.worktrees(), [str(self.project)])
+        self.assertFalse((self.base/'candado').exists())
+        self.assertFalse((self.base/'gate.log').exists())
+
+    def test_gate_declarado_rojo_conserva_worktree_y_no_deja_temporal(self):
+        e = self.launch(); sha = self.commit(e); self.deliver(e, sha); self.integrate(e)
+        self.con_gate('exit 3')
+        with patch.dict(os.environ, {'VERIFICAR_COMMIT_LOCK_DIR': str(self.base/'candado')}):
+            with self.assertRaisesRegex(ValueError, 'gate rechazado'):
+                self.close(e)
+        self.assertTrue(Path(e['directory']).exists())
+        self.assertIn(e['branch'], self.git('branch', '--list'))
+        self.assertEqual(sorted(self.worktrees()), sorted([str(self.project), e['directory']]))
+        self.assertFalse((self.base/'candado').exists())
+
+    def test_sin_gate_ni_script_el_error_dice_que_declarar(self):
+        e = self.launch(); sha = self.commit(e); self.deliver(e, sha); self.integrate(e)
+        (self.project/'scripts/verificar-commit.sh').unlink()
+        with self.assertRaisesRegex(ValueError, r'declara gate = "<comando>" en \.scrum\.toml'):
+            self.close(e)
+        self.assertTrue(Path(e['directory']).exists())
+
+    def test_descartar_retira_y_marca_recibo_idempotente(self):
+        e = self.launch(); sha = self.commit(e); self.deliver(e, sha)
+        result = dw.descartar(str(self.root), e['id'], 'reemplazada por D-2', str(self.database))
+        self.assertEqual(result['status'], 'descartado')
+        self.assertEqual(result['motivo'], 'reemplazada por D-2')
+        self.assertTrue(result['fecha'])
+        self.assertFalse(Path(e['directory']).exists())
+        self.assertNotIn(e['branch'], self.git('branch', '--list'))
+        guardado = json.loads(dw.receipt(str(self.root), e['id']).read_text())
+        self.assertEqual(guardado['status'], 'descartado')
+        segundo = dw.descartar(str(self.root), e['id'], 'otro motivo', str(self.database))
+        self.assertEqual(segundo, guardado)
+        self.assertEqual(segundo['motivo'], 'reemplazada por D-2')
+
+    def test_descartar_exige_motivo(self):
+        e = self.launch(); sha = self.commit(e); self.deliver(e, sha)
+        with self.assertRaisesRegex(ValueError, 'motivo'):
+            dw.descartar(str(self.root), e['id'], '   ', str(self.database))
+        self.assertTrue(Path(e['directory']).exists())
+
+    def test_descartar_integrada_pide_cerrar(self):
+        e = self.launch(); sha = self.commit(e); self.deliver(e, sha); self.integrate(e)
+        with self.assertRaisesRegex(ValueError, 'usa cerrar'):
+            dw.descartar(str(self.root), e['id'], 'ya entró', str(self.database))
+        self.assertTrue(Path(e['directory']).exists())
+
+    def test_descartar_apaga_preview_registrado(self):
+        e = self.launch(); sha = self.commit(e); self.deliver(e, sha)
+        path = dw.receipt(str(self.root), e['id']); data = json.loads(path.read_text())
+        data['preview'] = {'pid': 999999, 'started': 'x', 'cwd': e['directory'], 'port': 3106, 'sha': sha}
+        path.write_text(json.dumps(data))
+        with patch('preview_process.stop') as stop:
+            result = dw.descartar(str(self.root), e['id'], 'no va', str(self.database))
+            stop.assert_called_once_with(data['preview'])
+        self.assertEqual(result['status'], 'descartado')
+        self.assertFalse(Path(e['directory']).exists())
 
 
 class PRRegistrationTest(unittest.TestCase):

@@ -25,7 +25,10 @@ lines of work; `references/focus-log.md`).
 - One row per ticket, with these columns: ticket, lane, depends on, state, agent, report, updated.
 - Each agent edits **only its own row**.
 - States are `pending → in progress → reported → (returned → in progress →) closed`.
-- Only the PM writes `closed`, `closed (with notes)`, `returned`, or `deferred`.
+- Only the PM writes `closed`, `closed (with notes)`, `returned`, or `deferred`. Excepción
+  (dueño 2026-11-11): el barrido escribe `closed (auto: <sha8> en origin/main <fecha>)` en la fila
+  `reported` cuyo commit entregado ya es ancestro de `origin/main`; el retiro de worktree/rama
+  sigue siendo `dev_worktree.py cerrar`, esto solo mueve la fila.
 - The `updated` time comes from `date`, never from memory.
 - One row change to `in progress` corresponds to one dev session. A session never moves two rows.
 - Deferred tickets stay visible in the table, marked `deferred (<why>)`, so nobody picks them up.
@@ -48,6 +51,8 @@ overwrite each other, and the board never notices.
 ## Cierre de rama
 
 - Para worktrees administrados: el PO usa `dev_worktree.py cerrar` después de su merge, de apagar la vista previa y del gate integrado. El helper retira worktree y rama local; no se borran a mano al hacer commit ni al abrir el PR.
+- El gate sale de `gate = "<comando>"` en `.scrum.toml` (p. ej. `gate = "npx tsc --noEmit && npx vitest run"` en un proyecto Node): corre con `sh -c` en un worktree temporal limpio del SHA, bajo un candado global de máquina. Sin `gate` se usa `scripts/verificar-commit.sh <sha>` en el checkout principal.
+- Una entrega que no se va a integrar no se cierra: se retira con `dev_worktree.py descartar <buzón> --pedido <ID> --motivo "<texto>"` (apaga el preview, borra worktree y rama, marca el recibo `descartado`).
 - Para ramas no administradas, solo tras integración y DoD verde: `git branch -d <rama>`, local y sin borrar la rama remota.
 - `conserva/*` creado después de `v1` queda como deuda con expiración (fecha en la fila o en el nombre).
 
@@ -98,7 +103,7 @@ permite a `medir-agentes.py` distinguir devs de PMs. Tope: 10 devs en la máquin
 El proyecto se guarda al encolar (`--repo`, o el Git del directorio actual). Nunca se infiere de
 la carpeta del buzón. Antes de arrancar, el lanzador exige las entradas canónicas commiteadas en
 `main` y crea `.scrum-worktrees/<proyecto>/<pedido>` junto al checkout principal, con rama
-`codex/dev/<pedido>`. Usa el `main` actual al lanzar, sin copiar cambios pendientes ni `.env`.
+`dev/<pedido>`. Usa el `main` actual al lanzar, sin copiar cambios pendientes ni `.env`.
 Reescribe las rutas absolutas de la app en el prompt; conserva las rutas del buzón y de gestión.
 La metadata privada de Git mantiene el mismo buzón aunque `.scrum.toml` use una ruta relativa.
 

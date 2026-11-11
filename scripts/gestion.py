@@ -29,6 +29,7 @@ import re
 ENV_VAR = "SCRUM_GESTION"
 CONFIG_NAMES = (".scrum.toml", "scrum.toml")  # .scrum.toml es el canónico
 _KEY_RE = re.compile(r'^\s*gestion\s*=\s*["\']([^"\']+)["\']\s*(?:#.*)?$')
+_GATE_RE = re.compile(r"""^\s*gate\s*=\s*(?:"([^"]+)"|'([^']+)')\s*(?:#.*)?$""")
 
 
 def _from_env() -> str | None:
@@ -86,3 +87,30 @@ def inbox_root(repo: str) -> str:
 
 def focus_root(repo: str) -> str:
     return os.path.join(raiz_gestion(repo), "focus")
+
+
+def gate(repo: str) -> str | None:
+    """Comando del gate del proyecto (`gate = "..."` en .scrum.toml) o None.
+
+    Acepta la clave en la raíz y bajo `[project]`, como gestion: el lector
+    ignora las secciones y solo exige `gate = "<comando>"` entre comillas.
+    """
+    for name in CONFIG_NAMES:
+        path = os.path.join(repo, name)
+        try:
+            with open(path, encoding="utf-8") as f:
+                for line in f:
+                    m = _GATE_RE.match(line)
+                    if m:
+                        comando = (m.group(1) or m.group(2)).strip()
+                        if comando:
+                            return comando
+                    # también soporta gate = comando sin comillas (tolerante)
+                    m2 = re.match(r'^\s*gate\s*=\s*([A-Za-z0-9._/-]+)\s*(?:#.*)?$', line)
+                    if m2:
+                        return m2.group(1).strip()
+        except FileNotFoundError:
+            continue
+        except OSError:
+            continue
+    return None

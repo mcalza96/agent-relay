@@ -8,9 +8,12 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import sqlite3
 import subprocess
 import sys
+import tempfile
+import time
 import shlex
 
 NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
@@ -54,7 +57,7 @@ def metadata(path: str) -> dict | None:
 
 def _location(project: str, request_id: str) -> tuple[str, str]:
     parent = Path(project).parent / ".scrum-worktrees" / Path(project).name
-    return str(parent / _id(request_id)), f"codex/dev/{request_id}"
+    return str(parent / _id(request_id)), f"dev/{request_id}"
 
 
 TOPE_LINEA = 5  # dueño, 2026-11-10: el PR de la línea se abre al cerrarla o con 5 pedidos
@@ -306,8 +309,13 @@ def _entry(root: str, request_id: str) -> dict:
     if len(found) != 1:
         raise ValueError("pedido sin lanzamiento único registrado")
     entry = found[0]
-    expected, branch = _location(entry.get("project", ""), request_id)
-    if entry.get("directory") != expected or entry.get("branch") != branch or not entry.get("base"):
+    expected, _ = _location(entry.get("project", ""), request_id)
+    if entry.get("directory") != expected or not entry.get("base"):
+        raise ValueError("pedido sin worktree administrado verificable")
+    # codex/dev/ solo identifica entregas anteriores al 2026-11-11 (dueño: Codex
+    # fuera de la skill); las nuevas usan dev/. Se valida contra la rama
+    # registrada en el lanzamiento, no contra el prefijo.
+    if entry.get("branch") not in (f"dev/{request_id}", f"codex/dev/{request_id}"):
         raise ValueError("pedido sin worktree administrado verificable")
     _binding(root, entry["project"])
     return entry
@@ -556,6 +564,150 @@ def sync_main(project: str, expected: str) -> None:
     git(project, "update-ref", "refs/heads/main", remote, old)
 
 
+GATE_LOCK = "/private/tmp/verificar-commit.lock"
+
+
+def _candado_ruta() -> str:
+    return os.environ.get("VERIFICAR_COMMIT_LOCK_DIR", GATE_LOCK)
+
+
+def _tomar_candado() -> None:
+    """Candado global de máquina (mkdir atómico), el mismo de verificar-commit.sh."""
+    lock = _candado_ruta()
+    pid_path = os.path.join(lock, "pid")
+    while True:
+        try:
+            os.mkdir(lock)
+            try:
+                with open(pid_path, "w", encoding="utf-8") as f:
+                    f.write(str(os.getpid()))
+            except OSError:
+                pass
+            return
+        except FileExistsError:
+            pass
+        try:
+            with open(pid_path, encoding="utf-8") as f:
+                dueno = int(f.read().strip())
+        except (OSError, ValueError):
+            dueno = 0
+        if dueno == os.getpid():
+            return
+        if not dueno:
+            # Candado ajeno recién nacido (aún sin PID): se espera sin borrarlo.
+            time.sleep(2)
+            continue
+        try:
+            os.kill(dueno, 0)
+            vivo = True
+        except ProcessLookupError:
+            vivo = False
+        except PermissionError:
+            vivo = True
+        if not vivo:
+            # Huérfano: se recupera solo, como verificar-commit.sh.
+            try:
+                os.remove(pid_path)
+            except OSError:
+                pass
+            try:
+                os.rmdir(lock)
+            except OSError:
+                pass
+            continue
+        time.sleep(5)
+
+
+def _soltar_candado() -> None:
+    lock = _candado_ruta()
+    pid_path = os.path.join(lock, "pid")
+    try:
+        with open(pid_path, encoding="utf-8") as f:
+            propio = f.read().strip() == str(os.getpid())
+    except (OSError, ValueError):
+        propio = False
+    if propio:
+        try:
+            os.remove(pid_path)
+        except OSError:
+            pass
+    try:
+        os.rmdir(lock)
+    except OSError:
+        pass
+
+
+def gate(project: str, sha: str) -> str:
+    """Veredicto del gate sobre el SHA exacto; verde retorna el SHA, rojo es ValueError.
+
+    Con `gate = "<comando>"` en .scrum.toml corre el comando con `sh -c` en un
+    worktree temporal limpio de ese SHA (con node_modules enlazados) bajo el
+    candado global, y lo retira siempre. Sin `gate` corre
+    `scripts/verificar-commit.sh <sha>` en el checkout principal, igual que hoy.
+    """
+    import gestion
+    tip = _commit(project, sha)
+    comando = gestion.gate(project)
+    if comando is None:
+        verifier = Path(project) / "scripts/verificar-commit.sh"
+        if not verifier.is_file():
+            raise ValueError('sin gate para el proyecto: declara gate = "<comando>" en .scrum.toml '
+                             "o agrega scripts/verificar-commit.sh")
+        result = subprocess.run(["bash", str(verifier), tip], cwd=project)
+        if result.returncode:
+            raise ValueError(f"gate rechazado ({result.returncode}); se conserva el worktree")
+        return tip
+    _tomar_candado()
+    base = tempfile.mkdtemp(prefix="gate-")
+    temporal = os.path.join(base, "wt")
+    try:
+        git(project, "worktree", "add", "--detach", temporal, tip)
+        _link_modules(project, temporal)
+        result = subprocess.run(["sh", "-c", comando], cwd=temporal)
+        if result.returncode:
+            raise ValueError(f"gate rechazado ({result.returncode}); se conserva el worktree")
+        return tip
+    finally:
+        subprocess.run(["git", "-C", project, "worktree", "unlock", temporal], capture_output=True)
+        try:
+            git(project, "worktree", "remove", "--force", temporal)
+        except ValueError:
+            pass
+        shutil.rmtree(base, ignore_errors=True)
+        _soltar_candado()
+
+
+def _retirar_worktree(project: str, directory: str, forzado: bool = False) -> None:
+    """Retira el worktree si existe; forzado borra aunque no esté integrado."""
+    if not Path(directory).exists():
+        return
+    if forzado:
+        subprocess.run(["git", "-C", project, "worktree", "unlock", directory], capture_output=True)
+        git(project, "worktree", "remove", "--force", directory)
+        return
+    git(project, "worktree", "unlock", directory)
+    try:
+        git(project, "worktree", "remove", directory)
+    except ValueError:
+        git(project, "worktree", "lock", "--reason", "cierre incompleto", directory)
+        raise
+
+
+def _preview_extra(entry: dict, data: dict) -> str | None:
+    """Cwd del preview cuando es un worktree detached adicional, validado."""
+    preview = data.get("preview")
+    if not preview or preview.get("cwd") == entry["directory"]:
+        return None
+    cwd = preview["cwd"]
+    if not Path(cwd).exists():
+        return None
+    if (not _gitdir(cwd) or metadata(cwd)
+            or git(cwd, "rev-parse", "--abbrev-ref", "HEAD") != "HEAD"
+            or git(cwd, "rev-parse", "HEAD") != preview["sha"]):
+        raise ValueError("el worktree de preview cambió; se conserva")
+    return cwd
+
+
 def close(root: str, request_id: str, integrated_sha: str, db_path: str, synchronize: bool = False) -> dict:
     import inbox
     # No se retiene el candado de admisión mientras compila el gate.
@@ -592,12 +744,7 @@ def close(root: str, request_id: str, integrated_sha: str, db_path: str, synchro
         _clean(directory)
     elif data.get("verified") != sha:
         raise ValueError("el worktree desapareció antes del gate; requiere revisión")
-    verifier = Path(project) / "scripts/verificar-commit.sh"
-    if not verifier.is_file():
-        raise ValueError("falta scripts/verificar-commit.sh en el checkout principal")
-    result = subprocess.run(["bash", str(verifier), sha], cwd=project)
-    if result.returncode:
-        raise ValueError(f"gate rechazado ({result.returncode}); se conserva el worktree")
+    gate(project, sha)
     with inbox.launch_lock(root):
         _idle(entry, db_path)
         if git(project, "rev-parse", "refs/heads/main") != sha:
@@ -611,29 +758,18 @@ def close(root: str, request_id: str, integrated_sha: str, db_path: str, synchro
                 raise ValueError("el worktree avanzó durante el gate")
             _clean(directory)
         preview = data["preview"]
-        extra = preview and preview["cwd"] != directory
-        if extra and Path(preview["cwd"]).exists():
-            cwd = preview["cwd"]
-            if (not _gitdir(cwd) or metadata(cwd)
-                    or git(cwd, "rev-parse", "--abbrev-ref", "HEAD") != "HEAD"
-                    or git(cwd, "rev-parse", "HEAD") != preview["sha"]):
-                raise ValueError("el worktree de preview cambió; se conserva")
+        extra = _preview_extra(entry, data)
+        if extra is not None:
             _integrated(entry, sha, preview["sha"])
-            _clean(cwd)
+            _clean(extra)
         if preview:
             import preview_process
             preview_process.stop(preview)
         data.update(verified=sha, status="verified")
         inbox.write_request(str(path), data)
-        if extra and Path(preview["cwd"]).exists():
-            git(project, "worktree", "remove", preview["cwd"])
-        if Path(directory).exists():
-            git(project, "worktree", "unlock", directory)
-            try:
-                git(project, "worktree", "remove", directory)
-            except ValueError:
-                git(project, "worktree", "lock", "--reason", "cierre incompleto", directory)
-                raise
+        if extra is not None and Path(extra).exists():
+            git(project, "worktree", "remove", extra)
+        _retirar_worktree(project, directory)
         if present.returncode == 0:
             git(project, "update-ref", "-d", branch_ref, tip)
         # El cierre libera recursos igual; lo que no puede pasar es que un
@@ -647,11 +783,60 @@ def close(root: str, request_id: str, integrated_sha: str, db_path: str, synchro
         return data
 
 
+def descartar(root: str, request_id: str, motivo: str, db_path: str) -> dict:
+    """Retira una entrega que no se va a integrar: apaga su preview, retira el
+    worktree y la rama local (forzado, porque no está integrada) y marca el
+    recibo como descartado. Idempotente: sobre un recibo descartado no hace nada."""
+    import inbox
+    from datetime import datetime
+    if not motivo or not motivo.strip():
+        raise ValueError("descartar exige --motivo no vacío")
+    with inbox.launch_lock(root):
+        entry = _entry(root, request_id)
+        path = receipt(root, request_id)
+        if not path.exists():
+            raise ValueError("falta una entrega con commit")
+        data = json.loads(path.read_text())
+        if any(data.get(key) != entry.get(key) for key in ("id", "project", "branch", "base", "gestion", "directory", "session")):
+            raise ValueError("la entrega no corresponde al lanzamiento")
+        if data.get("status") == "descartado":
+            return data
+        if data.get("status") == "closed":
+            raise ValueError("la entrega ya está cerrada; no se descarta")
+        if data.get("status") != "delivered":
+            raise ValueError("solo una entrega pendiente se descarta")
+        project = entry["project"]
+        tip = _commit(project, data["commit"])
+        if _ancestor(project, tip, git(project, "rev-parse", "refs/heads/main")):
+            raise ValueError("el commit entregado ya está integrado en main: usa cerrar")
+        _idle(entry, db_path)
+        directory = entry["directory"]
+        if Path(directory).exists():
+            if metadata(directory) != {key: entry[key] for key in ("id", "project", "branch", "base", "gestion", "directory")}:
+                raise ValueError("metadata no coincide")
+        extra = _preview_extra(entry, data)
+        if data.get("preview"):
+            import preview_process
+            preview_process.stop(data["preview"])
+        _retirar_worktree(project, directory, forzado=True)
+        if extra is not None:
+            _retirar_worktree(project, extra, forzado=True)
+        branch_ref = f"refs/heads/{entry['branch']}"
+        present = subprocess.run(["git", "-C", project, "rev-parse", "--verify", branch_ref],
+                                 capture_output=True, text=True)
+        if present.returncode == 0:
+            git(project, "update-ref", "-d", branch_ref, tip)
+        data.update(status="descartado", motivo=motivo.strip(),
+                    fecha=datetime.now().astimezone().isoformat(timespec="seconds"))
+        inbox.write_request(str(path), data)
+        return data
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     sub = ap.add_subparsers(dest="action", required=True)
     db = os.environ.get("OPENCODE_DB", os.path.expanduser("~/.local/share/opencode/opencode.db"))
-    for action in ("entregar", "reubicar", "cerrar", "registrar-pr", "registrar-preview", "integrar"):
+    for action in ("entregar", "reubicar", "cerrar", "descartar", "registrar-pr", "registrar-preview", "integrar"):
         parser = sub.add_parser(action)
         parser.add_argument("root", help="directorio inbox, no su carpeta padre")
         if action in ("cerrar", "registrar-pr", "registrar-preview"):
@@ -680,6 +865,8 @@ def main(argv: list[str] | None = None) -> int:
             parser.add_argument("--commit" if action == "entregar" else "--integrado", required=True)
             if action == "cerrar":
                 parser.add_argument("--sincronizar", action="store_true")
+        elif action == "descartar":
+            parser.add_argument("--motivo", required=True)
     parser = sub.add_parser("linea", help="rama de integración del PM: un PR por lote")
     parser.add_argument("op", choices=("abrir", "sincronizar"))
     parser.add_argument("root", help="directorio inbox, no su carpeta padre")
@@ -710,6 +897,8 @@ def main(argv: list[str] | None = None) -> int:
             fn = lambda pedido: register_preview(args.root, pedido, args.pr, args.pid, args.puerto,
                                                  args.directorio, args.sha, args.rama_pr)
             result = each(fn) if args.linea else fn(args.pedido)
+        elif args.action == "descartar":
+            result = descartar(args.root, args.pedido, args.motivo, db)
         elif args.linea:
             result = close_line(args.root, args.linea, args.integrado, db, args.sincronizar)
         else:

@@ -62,7 +62,9 @@ pending → in progress → reported → closed
 
 - Only the PM sets `closed` or `returned`. Para entregas de código, un PR abierto o aprobado
   sigue en `reported`: el PM marca closed después de recibir del PO evidencia del merge,
-  gate integrado, localhost apagado y retiro verificado. El flujo Git y sus evidencias están en `references/file-mode.md`.
+  gate integrado, localhost apagado y retiro verificado. Excepción (dueño 2026-11-11): el barrido
+  también cierra la fila `reported` cuyo commit entregado ya está en `origin/main`
+  (`closed (auto: …)`), sin esperar el mensaje del PO. El flujo Git y sus evidencias están en `references/file-mode.md`.
   Varios tickets relacionados del mismo PM pueden ir en una línea (`pm/<línea>`, tope 5) con un solo PR: `references/file-mode.md`, «Línea».
 - Each dev edits only its own row on the board.
 - A return goes to a **new dev session**, with a self-contained prompt that lists only what must be
@@ -153,7 +155,7 @@ pending → in progress → reported → closed
     (`references/pr-preview.md`). Tras el merge apaga su preview, sincroniza main y ejecuta
     `dev_worktree.py cerrar <gestion/inbox> --pedido <ID> --integrado <SHA> --sincronizar`:
     exige sesión idle, entrega integrada y gate verde del SHA actual antes de eliminar worktree
-    y rama. El PO reutiliza ese PR y registra el preview con `registrar-preview` (o `--sin-preview`
+    y rama. El gate sale de `gate = "<comando>"` en `.scrum.toml` (p. ej. `gate = "npx tsc --noEmit && npx vitest run"`); una entrega que no se integra se retira con `descartar --motivo` en vez de cerrarse. El PO reutiliza ese PR y registra el preview con `registrar-preview` (o `--sin-preview`
     explícito); el cierre verifica identidad del proceso, apagado y puerto libre. Si falla,
     conserva la entrega. No se sustituye por unlock/remove/branch manuales. El barrido genérico conserva estas entregas. Los stashes son globales: no se mutan
     tampoco desde un worktree.
@@ -267,5 +269,4 @@ A `completed` status without an artifact is a **delivery failure**, not a succes
 | `adapters/opencode/wake.py` | Wakes a PM for its mail as soon as its session stops, with everything unread in one turn; `--reap` tells a PM its dev finished; `--sweep <repo>` (launchd, 5 min) nudges idle PMs, reaps stale worktrees, runs `archivar.py`; `--activos <repo>` lists sessions with real activity, the only evidence that someone is working |
 | `adapters/opencode/lanzar.py` | The launcher: starts queued dev sessions with `opencode run`, up to 10 per machine (no per-PM cap), and tells the PM when one fails |
 | `adapters/opencode/guard.js` | Plugin: blocks sleep loops, `kill` of processes the session did not start, and git that touches others' work in the shared checkout (rule 12), and subagents posing as PM or dev |
-| `adapters/codex/`, `adapters/codex.md` | Waking a Codex session from its mailbox |
 | `adapters/hermes-kanban/` | Board mode with Hermes kanban |

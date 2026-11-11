@@ -92,31 +92,32 @@ class GuardGitTest(unittest.TestCase):
                 return subprocess.check_output(["git", "-C", project, *args], text=True).strip()
             subprocess.run(["git", "init", "-qb", "main", project], check=True)
             git("-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "--allow-empty", "-qm", "base")
-            git("worktree", "add", "-qb", "codex/dev/T-1", managed)
+            git("worktree", "add", "-qb", "dev/T-1", managed)
             git("worktree", "add", "-qb", "ordinary", ordinary)
             from pathlib import Path
             gd = Path(Path(managed, ".git").read_text().strip()[8:])
             data = {"id": "T-1", "directory": managed, "project": project,
-                    "branch": "codex/dev/T-1", "gestion": os.path.join(temp, "gestion")}
+                    "branch": "dev/T-1", "gestion": os.path.join(temp, "gestion")}
             (gd / "scrum-dev.json").write_text(json.dumps(data))
             cases = [
                 (f"git worktree unlock '{managed}'", project, True),
                 (f"git worktree remove --force --force '{managed}'", project, True),
                 (f"git -C '{project}' worktree remove '{managed}' --force", ordinary, True),
                 (f"cd '{project}' && git worktree unlock 'dev administrado'", ordinary, True),
-                ("git branch -D codex/dev/T-1", ordinary, True),
-                (f"cd '{project}' && git branch --delete --force codex/dev/T-1", ordinary, True),
-                ("git update-ref -d refs/heads/codex/dev/T-1", project, True),
-                ("git update-ref --delete refs/heads/codex/dev/T-1", project, True),
-                ("git branch -df codex/dev/T-1", project, True),
+                ("git branch -D dev/T-1", ordinary, True),
+                (f"cd '{project}' && git branch --delete --force dev/T-1", ordinary, True),
+                ("git update-ref -d refs/heads/dev/T-1", project, True),
+                ("git update-ref --delete refs/heads/dev/T-1", project, True),
+                ("git branch -df dev/T-1", project, True),
                 (f"git worktree unlock '{ordinary}'", project, False),
                 (f"git worktree remove --force '{ordinary}'", project, False),
                 ("git branch -D ordinary", project, False),
-                ("git branch -rd origin/codex/dev/T-1", project, False),
+                ("git branch -rd origin/dev/T-1", project, False),
                 ("git update-ref -d refs/heads/ordinary", project, False),
                 ("git worktree list --porcelain", managed, False),
-                ("echo 'git branch -D codex/dev/T-1'", project, False),
+                ("echo 'git branch -D dev/T-1'", project, False),
                 ("python3 scripts/dev_worktree.py cerrar inbox --pedido T-1 --integrado HEAD", project, False),
+                ("python3 scripts/dev_worktree.py descartar inbox --pedido T-1 --motivo x", project, False),
             ]
             script = (f"const g=await import({json.dumps(os.path.abspath(GUARD))});"
                       "console.log(JSON.stringify(JSON.parse(process.argv[1]).map(([cmd,cwd])=>g.isGitBlocked(cmd,cwd,()=>false))));")
@@ -132,7 +133,7 @@ class GuardGitTest(unittest.TestCase):
             hook = (f"const {{createGuard}}=await import({json.dumps(os.path.abspath(GUARD))});"
                     "let before;await createGuard(process.argv[1]).setup({location:{directory:process.argv[1]},"
                     "tool:{hook:async(name,fn)=>{if(name==='execute.before')before=fn;}}});"
-                    "try{await before({tool:'shell',input:{command:'git branch -D codex/dev/T-1'}});"
+                    "try{await before({tool:'shell',input:{command:'git branch -D dev/T-1'}});"
                     "console.log('permitido');}catch(e){console.log(e.message);}")
             out = subprocess.check_output(["node", "--input-type=module", "-e", hook, project], text=True)
             self.assertIn("bloqueado: git-cierre-administrado", out)
@@ -140,12 +141,39 @@ class GuardGitTest(unittest.TestCase):
             self.assertIn("--pedido 'T-1'", out)
             # No se perdió trabajo ni se modificaron refs al inspeccionar los comandos.
             self.assertTrue(Path(managed).is_dir())
-            self.assertEqual(git("rev-parse", "codex/dev/T-1"), git("rev-parse", "main"))
+            self.assertEqual(git("rev-parse", "dev/T-1"), git("rev-parse", "main"))
             # Incluso un directorio borrado por fuera de Git conserva la protección de su rama.
             shutil.rmtree(managed)
             out = subprocess.check_output(["node", "--input-type=module", "-e", script,
-                                           json.dumps([("git branch -D codex/dev/T-1", project)])], text=True)
+                                           json.dumps([("git branch -D dev/T-1", project)])], text=True)
             self.assertTrue(json.loads(out)[0]["blocked"])
+
+    def test_cierre_no_integrado_nombra_descartar(self):
+        with tempfile.TemporaryDirectory() as temp:
+            project = os.path.realpath(os.path.join(temp, "principal"))
+            managed = os.path.realpath(os.path.join(temp, "dev propio"))
+            def git(*args):
+                return subprocess.check_output(["git", "-C", project, *args], text=True).strip()
+            subprocess.run(["git", "init", "-qb", "main", project], check=True)
+            git("-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "--allow-empty", "-qm", "base")
+            git("worktree", "add", "-qb", "dev/T-9", managed)
+            subprocess.run(["git", "-C", managed, "-c", "user.name=Test", "-c", "user.email=test@example.test",
+                            "commit", "--allow-empty", "-qm", "entrega"], check=True)
+            from pathlib import Path
+            gd = Path(Path(managed, ".git").read_text().strip()[8:])
+            data = {"id": "T-9", "directory": managed, "project": project,
+                    "branch": "dev/T-9", "gestion": os.path.join(temp, "gestion")}
+            (gd / "scrum-dev.json").write_text(json.dumps(data))
+            script = (f"const g=await import({json.dumps(os.path.abspath(GUARD))});"
+                      "console.log(JSON.stringify(JSON.parse(process.argv[1]).map(([cmd,cwd])=>g.isGitBlocked(cmd,cwd,()=>false))));")
+            out = subprocess.check_output(["node", "--input-type=module", "-e", script, json.dumps(
+                [("git branch -D dev/T-9", project),
+                 ("python3 scripts/dev_worktree.py descartar inbox --pedido T-9 --motivo x", project)])], text=True)
+            bloqueado, descartar = json.loads(out)
+            self.assertTrue(bloqueado["blocked"])
+            self.assertIn("descartar", bloqueado.get("alternativa") or "")
+            self.assertIn("--motivo", bloqueado["alternativa"])
+            self.assertFalse(descartar["blocked"])
 
     def test_subagente_no_hace_de_pm_ni_de_dev(self):
         # 2026-11-10: un PO de costos creó 78 subagentes «PM-*» y 37 «Dev COT-*» que saltaron buzón y worktree.

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The delivery director's check of the last N minutes, read-only (references/lessons.md,
+# The auditor's check of the last N minutes, read-only (references/lessons.md,
 # "Supervision"). It reads git and opencode's own database, never the agents' accounts.
 #
 #     control.sh <repo> [minutes]     e.g. control.sh ~/proj 10
