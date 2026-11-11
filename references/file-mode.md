@@ -25,7 +25,10 @@ lines of work; `references/focus-log.md`).
 - One row per ticket, with these columns: ticket, lane, depends on, state, agent, report, updated.
 - Each agent edits **only its own row**.
 - States are `pending → in progress → reported → (returned → in progress →) closed`.
-- Only the PM writes `closed`, `closed (with notes)`, `returned`, or `deferred`.
+- Only the PM writes `closed`, `closed (with notes)`, `returned`, or `deferred`. Excepción
+  (dueño 2026-11-11): el barrido escribe `closed (auto: <sha8> en origin/main <fecha>)` en la fila
+  `reported` cuyo commit entregado ya es ancestro de `origin/main`; el retiro de worktree/rama
+  sigue siendo `dev_worktree.py cerrar`, esto solo mueve la fila.
 - The `updated` time comes from `date`, never from memory.
 - One row change to `in progress` corresponds to one dev session. A session never moves two rows.
 - Deferred tickets stay visible in the table, marked `deferred (<why>)`, so nobody picks them up.
