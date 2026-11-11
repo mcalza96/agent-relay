@@ -3,10 +3,12 @@ import datetime
 import io
 import json
 import os
+import re
 import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import inbox  # noqa: E402
@@ -66,14 +68,33 @@ class InboxTest(unittest.TestCase):
         self.assertEqual([m.read for m in ms], ["2026-10-30 01:00 -0300", "unread"])
         self.assertEqual(inbox.ack(self.root, "PM-ui", ["M-1"]), ["M-1"])  # already read
 
-    def test_pending_names_only_mailboxes_with_unread(self):
-        self.assertEqual(inbox.pending(self.root), "")
-        inbox.send(self.root, "PM-ui", "PO", "one", T0)
-        inbox.send(self.root, "PM-ui-2", "PO", "x", T0)
-        inbox.ack(self.root, "PM-ui-2", ["M-1"])
-        out = inbox.pending(self.root)
-        self.assertIn("[inbox] PM-ui: 1 unread (M-1)", out)
-        self.assertNotIn("PM-ui-2", out)
+    # Candado buzon-propio: cada sesión ve solo su propio buzón. Con no leídos en PM-a y
+    # PM-b, pending(root, "PM-a") menciona PM-a y nunca PM-b.
+    def test_pending_solo_el_buzon_propio(self):
+        self.assertEqual(inbox.pending(self.root, "PM-a"), "")
+        inbox.send(self.root, "PM-a", "PO", "one", T0)
+        inbox.send(self.root, "PM-b", "PO", "x", T0)
+        out = inbox.pending(self.root, "PM-a")
+        self.assertIn("[inbox] PM-a: 1 sin leer (M-1)", out)
+        self.assertNotIn("PM-b", out)
+        self.assertNotIn("If you are", out)
+
+    def test_pending_sin_identidad_o_buzon_ajeno_no_imprime_nada(self):
+        inbox.send(self.root, "PM-a", "PO", "one", T0)
+        self.assertEqual(inbox.pending(self.root, None), "")
+        self.assertEqual(inbox.pending(self.root, ""), "")
+        self.assertEqual(inbox.pending(self.root, "NoExiste"), "")
+
+    def test_buzon_propio_orden_env_titulo_nada(self):
+        inbox.send(self.root, "PM-a", "PO", "one", T0)
+        with mock.patch.dict(os.environ, {"AGENT_RELAY_BUZON": "PM-a"}):
+            self.assertEqual(inbox.buzon_propio(self.root, "PM-b"), "PM-a")
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("AGENT_RELAY_BUZON", None)
+            self.assertEqual(inbox.buzon_propio(self.root, "PM-a"), "PM-a")
+            self.assertIsNone(inbox.buzon_propio(self.root, "dev CAL-1 [x]"))
+            self.assertIsNone(inbox.buzon_propio(self.root, None))
+            self.assertIsNone(inbox.buzon_propio(self.root, ""))
 
     def test_check_flags_old_unread_only(self):
         inbox.send(self.root, "PM-ui", "PO", "old", T0)
@@ -100,16 +121,46 @@ class InboxTest(unittest.TestCase):
         self.assertEqual(sorted(ids, key=lambda i: int(i[2:])), [f"M-{i}" for i in range(1, 21)])
 
     def test_cli_round_trip_and_hook(self):
-        self.assertEqual(run(["send", self.root, "--to", "PM-ui", "--from", "PO", "hi"]),
+        self.assertEqual(run(["send", self.root, "--to", "PM-a", "--from", "PO", "hi"]),
                          (0, "M-1\n"))
-        code, out = run(["hook", self.root], json.dumps({"hook_event_name": "UserPromptSubmit"}))
-        self.assertEqual(code, 0)
-        self.assertIn("PM-ui: 1 unread", out)
+        self.assertEqual(run(["send", self.root, "--to", "PM-b", "--from", "PO", "hey"]),
+                         (0, "M-1\n"))
+        # sin identidad el hook no imprime nada, pero no falla
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("AGENT_RELAY_BUZON", None)
+            code, out = run(["hook", self.root], json.dumps({"hook_event_name": "UserPromptSubmit"}))
+            self.assertEqual(code, 0)
+            self.assertEqual(out, "")
+        # con identidad imprime solo su buzón
+        with mock.patch.dict(os.environ, {"AGENT_RELAY_BUZON": "PM-a"}):
+            code, out = run(["hook", self.root], json.dumps({"hook_event_name": "UserPromptSubmit"}))
+            self.assertEqual(code, 0)
+            self.assertIn("PM-a: 1 sin leer", out)
+            self.assertNotIn("PM-b", out)
         self.assertEqual(run(["hook", self.root], "not json")[0], 0)
-        self.assertEqual(run(["ack", self.root, "PM-ui", "M-1"]), (0, "ok\n"))
-        self.assertEqual(run(["pending", self.root]), (0, ""))
-        self.assertEqual(run(["ack", self.root, "PM-ui", "M-1"])[0], 2)
+        # el hook nunca falla, aunque la raíz no exista
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("AGENT_RELAY_BUZON", None)
+            self.assertEqual(run(["hook", os.path.join(self.tmp.name, "no-existe")])[0], 0)
+        with mock.patch.dict(os.environ, {"AGENT_RELAY_BUZON": "PM-a"}):
+            self.assertEqual(run(["ack", self.root, "PM-a", "M-1"]), (0, "ok\n"))
+            self.assertEqual(run(["pending", self.root]), (0, ""))
+            code, out = run(["pending", self.root, "--buzon", "PM-b"])
+            self.assertEqual(code, 0)
+            self.assertIn("[inbox] PM-b: 1 sin leer (M-1)", out)
+            self.assertIn("Léelos antes que nada: inbox.py read " + self.root + " PM-b", out)
+        self.assertEqual(run(["ack", self.root, "PM-a", "M-1"])[0], 2)
         self.assertEqual(run(["check", self.root]), (0, "ok\n"))
+
+    def test_inbox_js_pasa_el_titulo_a_pending(self):
+        # Candado de superficie: si inbox.js vuelve a llamar pending sin el título, la sesión
+        # pierde su identidad y el aviso general sobra; este test lo delata.
+        js = os.path.join(os.path.dirname(__file__), "..", "..", "adapters", "opencode", "inbox.js")
+        with open(os.path.abspath(js), encoding="utf-8") as f:
+            src = f.read()
+        self.assertIn("--buzon", src)
+        self.assertRegex(src, r"pending\(session\?\.title\)")
+        self.assertNotRegex(src, r"pending\(\s*\)")
 
     def test_aviso_con_imperativo_advierte_CAL28(self):
         # CAL-28: [aviso] con imperativo en primeras palabras advierte en stderr y no bloquea

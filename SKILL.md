@@ -136,8 +136,9 @@ pending → in progress → reported → closed
       compaction. Read `references/focus-log.md`.
 11. **PMs talk through mailboxes.** Each PM has `inbox/<PM>.md`. A PM writes to another when it
     closes a ticket that unblocks that lane, before it touches that lane's files, and when it needs
-    an answer to go on (`scripts/inbox.py send`). A hook puts the unread messages in front of every
-    PM turn; the PM reads them first and acks them after acting, and `inbox.py check` flags the
+    an answer to go on (`scripts/inbox.py send`). A hook puts that PM's own unread messages in front of every
+    PM turn (`pending --buzon <PM>` o `hook` con `AGENT_RELAY_BUZON`); sin identidad conocida no imprime
+    nada y ninguna sesión ve buzones ajenos. The PM reads them first and acks them after acting, and `inbox.py check` flags the
     ones left unread. A message to an idle PM wakes it (at most 40 times per PM per hour; past that
     it waits for the human). The PM never waits on a dev: when a dev it launched finishes without
     writing to it, the runtime tells the PM within a minute. `inbox/` is live state, not history:
@@ -258,11 +259,11 @@ A `completed` status without an artifact is a **delivery failure**, not a succes
 | `adapters/opencode/control.sh` | The auditor's read-only check of the last N minutes (references/lessons.md, «Supervision») |
 | `scripts/archivar.py` | Archiva mensajes leídos y logs en el barrido. STATUS/focus solo con `--tableros` manual, sin editores activos |
 | `scripts/focus.py` | Prints a PM's anchors for a session-start hook, flags what lets an objective drift |
-| `scripts/inbox.py` | Sends, reads, acks and checks the PM mailboxes; `pending` for a per-turn hook |
+| `scripts/inbox.py` | Sends, reads, acks and checks the PM mailboxes; `pending --buzon` for a per-turn hook (own mailbox only) |
 | `scripts/opencode_inbox_smoke.sh` | One real model call proving the opencode inbox plugin still works |
 | `scripts/dev_worktree.py` | Entrega por SHA, reubicación sobre main en el worktree del pedido y retiro de worktree/rama tras integración y gate del commit exacto |
 | `scripts/stale_worktrees.py` | Lists worktrees a closed ticket left behind (removable, dirty, ahead, in use); `--reap` removes the stale ones, saving their work as `conserva/wt-<name>`, and stops idle agent postgres |
-| `adapters/opencode/inbox.js` | Plugin: unread mail in every PM turn; wakes idle PMs on new mail; runs the launcher and the dev-finished check every minute |
+| `adapters/opencode/inbox.js` | Plugin: own unread mail in every PM turn; wakes idle PMs on new mail; runs the launcher and the dev-finished check every minute |
 | `adapters/opencode/wake.py` | Wakes a PM for its mail as soon as its session stops, with everything unread in one turn; `--reap` tells a PM its dev finished; `--sweep <repo>` (launchd, 5 min) nudges idle PMs, reaps stale worktrees, runs `archivar.py`; `--activos <repo>` lists sessions with real activity, the only evidence that someone is working |
 | `adapters/opencode/lanzar.py` | The launcher: starts queued dev sessions with `opencode run`, up to 10 per machine (no per-PM cap), and tells the PM when one fails |
 | `adapters/opencode/guard.js` | Plugin: blocks sleep loops, `kill` of processes the session did not start, and git that touches others' work in the shared checkout (rule 12), and subagents posing as PM or dev |

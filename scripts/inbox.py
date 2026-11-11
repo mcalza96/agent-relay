@@ -4,7 +4,7 @@
     inbox.py send inbox/ --to PM-ui --from PM-ui-2 "SIM-26 closed in 53577e73: SIM-29 is unblocked"
     inbox.py read inbox/ PM-ui           the unread messages of PM-ui, in full
     inbox.py ack inbox/ PM-ui M-3 M-4    mark them read, after acting on them
-    inbox.py pending inbox/              one line per mailbox with unread messages, or nothing
+    inbox.py pending inbox/ --buzon PM-ui  la línea de ese buzón si tiene no leídos, o nada
     inbox.py check inbox/ --max-hours 4  flag messages unread for longer than that
     inbox.py hook inbox/ < event.json    for a Claude Code hook: `pending`, never fails
 
@@ -260,16 +260,24 @@ def read(root: str, pm: str) -> str:
     return "\n".join(lines) + f"\nAfter acting on them: inbox.py ack {root} {pm} {ids}"
 
 
-def pending(root: str) -> str:
-    out = []
-    for pm in mailboxes(root):
-        unread = [m for m in messages(root, pm) if m.unread]
-        if unread:
-            ids = ", ".join(m.id for m in unread)
-            out.append(f"[inbox] {pm}: {len(unread)} unread ({ids}), oldest {unread[0].sent}. "
-                       f"If you are {pm}, read them before anything else: "
-                       f"inbox.py read {root} {pm}")
-    return "\n".join(out)
+def buzon_propio(root: str, titulo: str | None = None) -> str | None:
+    """AGENT_RELAY_BUZON, o el título si nombra un buzón exacto; sin identidad, None."""
+    env = (os.environ.get("AGENT_RELAY_BUZON") or "").strip()
+    if env:
+        return env
+    titulo = (titulo or "").strip()
+    return titulo if titulo in mailboxes(root) else None
+
+
+def pending(root: str, buzon: str | None = None) -> str:
+    if buzon not in mailboxes(root):
+        return ""
+    unread = [m for m in messages(root, buzon) if m.unread]
+    if not unread:
+        return ""
+    ids = ", ".join(m.id for m in unread)
+    return (f"[inbox] {buzon}: {len(unread)} sin leer ({ids}), el más antiguo {unread[0].sent}. "
+            f"Léelos antes que nada: inbox.py read {root} {buzon}")
 
 
 def age_hours(sent: str, today: datetime.datetime) -> float | None:
@@ -492,8 +500,9 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("root")
     a.add_argument("pm")
     a.add_argument("ids", nargs="+")
-    p = sub.add_parser("pending", help="one line per mailbox with unread messages")
+    p = sub.add_parser("pending", help="la línea del buzón propio con no leídos, o nada")
     p.add_argument("root")
+    p.add_argument("--buzon", default=None, help="buzón del aviso (por defecto, AGENT_RELAY_BUZON)")
     c = sub.add_parser("check", help="flag messages unread for too long")
     c.add_argument("root")
     c.add_argument("--max-hours", type=float, default=4)
@@ -534,7 +543,7 @@ def main(argv: list[str] | None = None) -> int:
                 print("ok")
             return 1 if flags else 0
         elif args.cmd == "pending":
-            out = pending(args.root)
+            out = pending(args.root, args.buzon or buzon_propio(args.root))
             if out:
                 print(out)
         else:
@@ -543,7 +552,8 @@ def main(argv: list[str] | None = None) -> int:
             except ValueError:
                 pass
             try:
-                out = pending(mailbox_arg(args.root))  # a stale path shows up as an error line
+                buzon = buzon_propio(args.root)  # hook de Claude Code: solo la variable de entorno
+                out = pending(mailbox_arg(args.root), buzon) if buzon else ""
             except Exception as e:  # a hook must never block the session
                 out = f"[inbox] error: {e}"
             if out:
