@@ -606,6 +606,32 @@ class DevWorktreeTest(unittest.TestCase):
         self.assertFalse(Path(e['directory']).exists())
         self.assertNotIn(e['branch'], self.git('branch', '--list'))
 
+    def test_line_requests_descartado_no_bloquea_cierre(self):
+        """D-319: un recibo descartado con linea_integrada no cuenta como pendiente y no bloquea busy ni close_line."""
+        ln = self.abrir_linea('repost')
+        e1, _ = self.entregar_en_linea('T-1--PM-test--001')
+        dw.integrate(str(self.root), e1['id'], str(self.database))
+        e2 = self.launch('T-2--PM-test--002', linea='repost')
+        sha2 = self.commit(e2, 'descartado')
+        dw.deliver(str(self.root), e2['id'], sha2, e2['directory'])
+        path2 = dw.receipt(str(self.root), e2['id'])
+        data2 = json.loads(path2.read_text())
+        data2.update(status='descartado', linea_integrada=sha2, motivo='test D-319', linea='repost')
+        path2.write_text(json.dumps(data2))
+        pendientes = dw._line_requests(str(self.root), 'repost')
+        self.assertEqual([d['id'] for d in pendientes], [e1['id']])
+        busy = [d['id'] for d in dw._line_requests(str(self.root), 'repost') if d.get('linea_integrada')]
+        self.assertEqual(busy, [e1['id']])
+        import shutil
+        shutil.rmtree(e2['directory'])
+        self.register_pr(e1, self.git('rev-parse', 'pm/repost'), branch='pm/repost')
+        dw.register_preview(str(self.root), e1['id'], 1, None, None, None, None)
+        self.git('checkout', 'main')
+        self.git('merge', '--no-ff', '-m', 'Merge PM line repost', 'pm/repost')
+        result = dw.close_line(str(self.root), 'repost', self.git('rev-parse', 'main'), str(self.database))
+        self.assertEqual(result['cerrados'], [e1['id']])
+        self.assertEqual(json.loads(dw.receipt(str(self.root), e2['id']).read_text())['status'], 'descartado')
+
 
 class GateDescartarTest(DevWorktreeTest):
     """Candados 2026-11-11: gate configurable por proyecto y descarte de no integradas."""
