@@ -325,6 +325,30 @@ const launchedBySession = new Map(); // sessionID -> Set(pid)
 // 100 de 152 «dev» subagentes commitearon en el checkout principal. Un PM es una sesión principal con
 // buzón y un dev sale de `inbox.py lanzar`; el subagente queda para análisis auxiliar.
 const ROL_SUBAGENTE = /^\s*(pm|dev)\b/i;
+// --- comandos largos en segundo plano ---
+// Medido 2026-11-09..11: los devs pasaban el 47 % del tiempo activo esperando la shell, y 3,8 de
+// esas 4,2 h eran 76 comandos de más de 30 s (gate, tests, tsc). En segundo plano el agente sigue
+// trabajando y opencode lo despierta con la salida al terminar.
+const LARGO = [
+  /verificar-commit|scripts\/suite\.sh|dev_worktree\.py\s+(cerrar|integrar|reubicar|descartar)\b/,
+  // La herramienta es el comando del segmento (directo, por npx/pnpm exec o node_modules/.bin).
+  /^(npx\s+|bunx\s+|(pnpm|yarn)\s+(exec\s+|dlx\s+)?)?(\S*\/)?(vitest|jest|pytest|tsc|eslint|next\s+(build|typegen|dev))\b/,
+  /^(npm|pnpm|yarn)\s+(run\s+)?(test|build|lint|typecheck|dev)\b|^(npx\s+)?(tsx|node)\s+--test\b|^python3?\s+-m\s+(unittest|pytest)\b/,
+  /^gh\s+(pr\s+checks|run\s+watch)\b|^git\s+(-\S+\s+|--git-dir=\S+\s+)*push\b/,
+];
+const SOLO_LEE = /^(grep|rg|echo|printf|cat|sed|awk|head|tail|less|wc|ls|find)$/;
+export function isLongCommand(cmd) {
+  // Mencionarlo (grep, echo, heredoc) no es correrlo: se mira cada segmento por su comando.
+  return shellSegments(cmd.split("<<")[0]).some(words => {
+    const args = words.filter(word => !/^\w+=/.test(word));
+    while (/^(time|nohup|env|command|exec)$/.test(args[0] || "")) args.shift();
+    if (/^(ba|z)?sh$/.test(args[0] || "") && args[1] === "-c") return isLongCommand(args[2] || "");
+    if (!args.length || SOLO_LEE.test(args[0].split("/").pop())) return false;
+    const segment = args.join(" ");
+    return !/(^|\s)--(help|version)\b/.test(segment) && LARGO.some(re => re.test(segment));
+  });
+}
+
 export function isSubagentRolBlocked(tool, input) {
   if (tool !== "subagent" && tool !== "task") return false;
   return ROL_SUBAGENTE.test((input && input.description) || "");
@@ -364,6 +388,11 @@ return {
         const cmd = (event.input && event.input.command) || "";
         if (!cmd) return;
         const sessionID = event.sessionID || "unknown";
+        // Si otra regla lo bloquea, el throw de abajo gana; si no, corre sin bloquear al agente.
+        if (!event.input.background && isLongCommand(cmd)) {
+          event.input = { ...event.input, background: true };
+          logBloqueo(inboxRoot, sessionID, cmd, "segundo-plano");
+        }
 
         // --- sleep ---
         const sleepRes = isSleepBlocked(cmd);

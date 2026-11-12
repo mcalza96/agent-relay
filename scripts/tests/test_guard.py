@@ -254,3 +254,23 @@ class GuardGitTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(shutil.which("node"), "node no está instalado")
+class SegundoPlanoTest(unittest.TestCase):
+    """Los comandos largos corren en segundo plano: el agente no espera bloqueado (medido 2026-11-12)."""
+
+    def test_hook_manda_a_segundo_plano_solo_los_comandos_largos(self):
+        with tempfile.TemporaryDirectory() as project:
+            hook = (f"const {{createGuard}}=await import({json.dumps(os.path.abspath(GUARD))});"
+                    "let before;await createGuard(process.argv[1]).setup({location:{directory:process.argv[1]},"
+                    "tool:{hook:async(name,fn)=>{if(name==='execute.before')before=fn;}}});"
+                    "const out={};for(const command of JSON.parse(process.argv[2])){"
+                    "const e={tool:'shell',input:{command}};await before(e);out[command]=e.input.background===true;}"
+                    "console.log(JSON.stringify(out));")
+            casos = {"npx vitest run lib/a.test.ts": True, "bash scripts/verificar-commit.sh abc": True,
+                     "cd x && npx tsc --noEmit 2>&1 | tail": True, "git status": False,
+                     "grep vitest package.json": False, "npx tsc --version": False}
+            out = subprocess.check_output(["node", "--input-type=module", "-e", hook, project,
+                                           json.dumps(list(casos))], text=True)
+            self.assertEqual(json.loads(out), casos)
