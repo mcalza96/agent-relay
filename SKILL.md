@@ -65,7 +65,7 @@ pending → in progress → reported → closed
   gate integrado, localhost apagado y retiro verificado. Excepción (dueño 2026-11-11): el barrido
   también cierra la fila `reported` cuyo commit entregado ya está en `origin/main`
   (`closed (auto: …)`), sin esperar el mensaje del PO. El flujo Git y sus evidencias están en `references/file-mode.md`.
-  Varios tickets relacionados del mismo PM pueden ir en una línea (`pm/<línea>`, tope 5) con un solo PR: `references/file-mode.md`, «Línea».
+  Cada PM trabaja en su línea (`pm/<línea>`, tope 5, un solo PR y un solo localhost): `lanzar` la usa por defecto y la abre si falta. Ver `references/file-mode.md`, «Línea».
 - Each dev edits only its own row on the board.
 - A return goes to a **new dev session**, with a self-contained prompt that lists only what must be
   fixed (`references/prompts.md`).

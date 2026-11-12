@@ -304,3 +304,32 @@ class SondeoSleepTest(unittest.TestCase):
             out = subprocess.check_output(["node", "--input-type=module", "-e", hook, project,
                                            json.dumps(list(casos))], text=True)
             self.assertEqual(json.loads(out), casos)
+
+
+class ServidorPorWorktreeTest(unittest.TestCase):
+    """Un worktree, un localhost: un dev dejó 4 next dev vivos en el mismo worktree (2026-11-12)."""
+
+    def test_bloquea_segundo_servidor_en_el_mismo_worktree(self):
+        with tempfile.TemporaryDirectory() as wt, tempfile.TemporaryDirectory() as otro:
+            srv = subprocess.Popen(["node", "-e", "require('http').createServer().listen(0,'127.0.0.1',()=>console.log('ok'))"],
+                                   cwd=wt, stdout=subprocess.PIPE, text=True)
+            try:
+                srv.stdout.readline()
+                hook = (f"const {{createGuard}}=await import({json.dumps(os.path.abspath(GUARD))});"
+                        "let before;await createGuard(process.argv[1]).setup({location:{directory:process.argv[1]},"
+                        "tool:{hook:async(name,fn)=>{if(name==='execute.before')before=fn;}}});"
+                        "const out={};for(const [command,workdir] of JSON.parse(process.argv[2])){"
+                        "try{await before({tool:'shell',input:{command,workdir}});out[command+'@'+workdir]=false;}"
+                        "catch(e){out[command+'@'+workdir]=/servidor-duplicado/.test(e.message);}}"
+                        "console.log(JSON.stringify(out));")
+                casos = [(f"cd {wt} && npx next dev -p 3999", otro, True),
+                         ("npm run dev", wt, True),
+                         ("PORT=3999 pnpm dev &", wt, True),
+                         ("npx next dev -p 3999", otro, False),
+                         ("npm test", wt, False),
+                         ("grep 'next dev' package.json", wt, False)]
+                out = subprocess.check_output(["node", "--input-type=module", "-e", hook, otro,
+                                               json.dumps([[c, w] for c, w, _ in casos])], text=True)
+                self.assertEqual(json.loads(out), {f"{c}@{w}": e for c, w, e in casos})
+            finally:
+                srv.kill(); srv.wait()

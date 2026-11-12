@@ -9,6 +9,8 @@ se envía al buzón del PO; el barrido de 5 minutos cubre omisiones y HEAD nuevo
 
 ## Antes de pedir revisión al dueño
 
+0. Con línea, el localhost es el del worktree de la línea del PM: se revisa ahí, no se levanta otro.
+   Un worktree admite un solo servidor (el guard bloquea el segundo, regla `servidor-duplicado`).
 1. El PO consulta si el PR ya tiene preview. Reutiliza el que corresponda al HEAD actual;
    no levanta otro servidor para el mismo PR/SHA. El registro canónico vive en el recibo `.delivery` del pedido; el review lo enlaza.
    Comprueba `pr_head`, `preview.sha` y `preview_current` contra el head actual de GitHub. Si el PM ya lo inició, entrega también su identidad y cómo detenerlo.
