@@ -47,6 +47,13 @@ def _files_to_check():
     return sorted(out)
 
 
+def _git_main(repo):
+    # lanzar abre la línea del PM (pm/<nombre>) desde main: el proyecto es un repo git real.
+    run = lambda *a: subprocess.run(["git", "-C", repo, *a], check=True, capture_output=True)
+    run("init", "-q", "-b", "main"); run("add", "-A")
+    run("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base", "--allow-empty")
+
+
 class EstaticoTest(unittest.TestCase):
     """Fuera de gestion.*, nadie arma epic-*/focus/inbox desde raíz (repo)."""
 
@@ -178,6 +185,7 @@ class CompatibilidadSinConfigTest(unittest.TestCase):
             os.makedirs(os.path.dirname(prompt), exist_ok=True)
             with open(prompt, "w", encoding="utf-8") as f:
                 f.write("TO: dev T-1\ntarea")
+            _git_main(repo)
             qid = inbox.lanzar(os.path.join(repo, "inbox"), "PM-a", "T-1", prompt, project=repo)
             self.assertTrue(qid.startswith("T-1"))
             # archivar sobre raíz mueve 1 fila (STATUS)
@@ -243,6 +251,7 @@ class CompatibilidadConGestionTest(unittest.TestCase):
             os.makedirs(os.path.dirname(prompt), exist_ok=True)
             with open(prompt, "w", encoding="utf-8") as f:
                 f.write("TO: dev T-99\ntarea")
+            _git_main(repo)
             qid = inbox.lanzar(inbox_root, "PM-a", "T-99", prompt, project=repo)
             self.assertTrue(qid.startswith("T-99"))
             # verifica que queue file está en gestion/inbox/.lanzar

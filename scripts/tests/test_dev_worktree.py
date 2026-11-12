@@ -515,6 +515,15 @@ class DevWorktreeTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'no se lanzó en una línea'):
             dw.integrate(str(self.root), e['id'], str(self.database))
 
+    def test_pm_line_una_linea_por_pm(self):
+        # Sin --linea, lanzar usa la línea del PM: la abre la primera vez y la reusa después.
+        self.assertEqual(dw.pm_line(str(self.root), 'PM-test', str(self.project)), 'test')
+        self.assertEqual(self.git('rev-parse', '--abbrev-ref', 'pm/test'), 'pm/test')
+        self.assertEqual(dw.pm_line(str(self.root), 'PM-test', str(self.project)), 'test')
+        self.abrir_linea('repost')
+        with self.assertRaisesRegex(ValueError, 'varias líneas abiertas'):
+            dw.pm_line(str(self.root), 'PM-test', str(self.project))
+
     def test_tope_de_la_linea(self):
         self.abrir_linea()
         e1, _ = self.entregar_en_linea('T-1--PM-test--001')

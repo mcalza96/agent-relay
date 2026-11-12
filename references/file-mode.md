@@ -179,10 +179,14 @@ El plugin pasa `--repo` explícito al lanzador para los pedidos anteriores; un f
 previo al CLI deja `.json.blocked`, libera cupo y avisa: se corrige y se encola un pedido nuevo.
 Los inicios inciertos después de intentar el CLI conservan su reserva y no se relanzan.
 
-## Línea: varios tickets relacionados en un solo PR (opcional)
+## Línea: una rama y un localhost por PM
 
-Cuando varios tickets del mismo PM tocan los mismos archivos, el PM abre una línea en vez de un PR por
-ticket. Por qué (2026-11-10): repost fueron 5 PR de PM-nucleo en un día; `MuroFeed.tsx` y
+Cada PM trabaja en su línea (`pm/<línea>`): `lanzar` sin `--linea` usa la línea abierta del PM en ese
+proyecto y, si no tiene, abre `pm/<nombre sin PM->`. Si el PM tiene varias abiertas, `--linea` elige.
+El PM muestra lo integrado en un solo localhost, el `next dev` del worktree de la línea, que recarga
+solo con cada `integrar`; no levanta uno por entrega. Por qué (dueño, 2026-11-12): un PM tenía 8
+localhost encendidos y 73 de 92 entregas de 3 días salieron sueltas, cada una con su preview.
+Antes (2026-11-10): Por qué (2026-11-10): repost fueron 5 PR de PM-nucleo en un día; `MuroFeed.tsx` y
 `TarjetaTransaccion.tsx` aparecen en 4 de ellos, y cada PR costó una revisión del dueño y un deploy.
 
 ```bash
@@ -205,7 +209,8 @@ dev_worktree.py cerrar inbox/ --linea repost --integrado <SHA-main> --sincroniza
   rebase los SHA de los devs dejan de estar en main y `cerrar --linea` se niega a cerrar.
 - `cerrar --linea` cierra cada pedido integrado con el gate de siempre y retira el worktree y la
   rama de la línea. Una entrega no integrada queda abierta y se informa en `sin_integrar`.
-- Sin `--linea`, nada cambia: un PR por pedido desde main.
+- Un worktree tiene un solo localhost: el guard bloquea un segundo `next dev`/`npm run dev` donde ya
+  escucha uno (regla `servidor-duplicado`) y dice el puerto que ya está arriba.
 
 ## Sync
 

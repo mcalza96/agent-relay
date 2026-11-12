@@ -423,6 +423,7 @@ def _infer_expected(ticket: str, prompt: str) -> str | None:
 @contextmanager
 def launch_lock(root: str):
     """El mismo candado protege encolado, reserva de cupo y registro de sesión."""
+    os.makedirs(os.path.join(root, ".lanzar"), exist_ok=True)
     with open(os.path.join(root, ".lanzar", ".lanzar.lock"), "a+") as f:
         fcntl.flock(f, fcntl.LOCK_EX)
         yield
@@ -513,8 +514,9 @@ def lanzar(root: str, pm: str, ticket: str, prompt: str, sender: str | None = No
     project = os.path.realpath(project) if project else ""
     if not project or not gestion or os.path.realpath(gestion.inbox_root(project)) != os.path.realpath(root):
         raise ValueError("indica --repo con el repositorio de aplicación cuyo .scrum.toml apunta a este buzón")
+    import dev_worktree
+    linea = linea or dev_worktree.pm_line(root, pm, project)
     if linea:
-        import dev_worktree
         ln = dev_worktree.line(root, linea)
         if ln["pm"] != pm or os.path.realpath(ln["project"]) != project:
             raise ValueError(f"la línea {linea} es de {ln['pm']} en {ln['project']}")
@@ -649,7 +651,7 @@ def main(argv: list[str] | None = None) -> int:
     lz.add_argument("--prompt", required=True, help="ruta al prompt del dev")
     lz.add_argument("--from", dest="sender", default=None, help="quien pide el lanzamiento (por defecto, el PM)")
     lz.add_argument("--repo", dest="project", help="repositorio de aplicación (por defecto, repo del directorio actual)")
-    lz.add_argument("--linea", help="parte de la rama pm/<línea> abierta con dev_worktree.py linea abrir")
+    lz.add_argument("--linea", help="rama pm/<línea>; por defecto, la línea abierta del PM (se abre si no tiene)")
     lz.add_argument("--retry", action="store_true", help="devolución explícita del PM tras revisar una entrega; no salta pedidos activos o inciertos")
     args = ap.parse_args(argv)
 

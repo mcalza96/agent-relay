@@ -5,7 +5,7 @@
 // y git que toca archivos o índice ajenos en el checkout principal (isGitBlocked).
 // Cada rechazo deja línea en inbox/.bloqueos.log (fecha, sesión, comando recortado, regla).
 // Errores del plugin dejan pasar el comando y lo anotan. Umbral configurable.
-import { execSync, execFileSync } from "node:child_process";
+import { execSync, execFileSync, spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync, readdirSync, realpathSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -342,22 +342,58 @@ const LARGO = [
   /^find\s+(~|\$HOME|(\/[^/\s]+){0,2})\/?(\s|$)/,
 ];
 const SOLO_LEE = /^(grep|rg|echo|printf|cat|sed|awk|head|tail|less|wc|ls)$/;
-export function isLongCommand(cmd) {
-  // Mencionarlo (grep, echo, heredoc) no es correrlo: se mira cada segmento por su comando.
-  return shellSegments(cmd.split("<<")[0]).some(words => {
-    // X=1, /usr/bin/time -p, env -i Y=2, nohup: el prefijo no es el comando. Solo al inicio: el
-    // argumento de bash -c 'X=1 npx tsx --test' también empieza con X=.
+// Cada comando que corre de verdad, con el directorio del último `cd` antes de él. Mencionarlo (grep,
+// echo, heredoc) no es correrlo. X=1, /usr/bin/time -p, env -i Y=2, nohup: el prefijo no es el
+// comando, solo al inicio (el argumento de bash -c 'X=1 npx tsx --test' también empieza con X=).
+function commandsOf(cmd, dir = null) {
+  const out = [];
+  for (const words of shellSegments(cmd.split("<<")[0])) {
     const args = [...words];
     const prefijo = w => /^\w+=/.test(w) || /^(time|nohup|env|command|exec)$/.test(w.split("/").pop());
     while (args.length && prefijo(args[0])) {
       args.shift();
       while (/^-/.test(args[0] || "")) args.shift();
     }
-    if (/^(ba|z)?sh$/.test(args[0] || "") && args[1] === "-c") return isLongCommand(args[2] || "");
-    if (!args.length || SOLO_LEE.test(args[0].split("/").pop())) return false;
-    const segment = args.join(" ");
-    return !/(^|\s)--(help|version)\b/.test(segment) && LARGO.some(re => re.test(segment));
-  });
+    if (args[0] === "cd") dir = args[1] || dir;
+    else if (/^(ba|z)?sh$/.test(args[0] || "") && args[1] === "-c") out.push(...commandsOf(args[2] || "", dir));
+    else if (args.length) out.push({ segment: args.join(" "), dir });
+  }
+  return out;
+}
+
+export function isLongCommand(cmd) {
+  return commandsOf(cmd).some(({ segment }) =>
+    !SOLO_LEE.test(segment.split(" ")[0].split("/").pop()) &&
+    !/(^|\s)--(help|version)\b/.test(segment) && LARGO.some(re => re.test(segment)));
+}
+
+// Un servidor por worktree (dueño, 2026-11-12): un dev dejó 4 next dev vivos en el mismo worktree
+// en 6 minutos, cada uno en otro puerto. next dev recarga solo; el que ya está sirve.
+const SERVIDOR = /^(npx\s+|bunx\s+|(pnpm|yarn)\s+(exec\s+)?)?(\S*\/)?next\s+(dev|start)\b|^(npm|pnpm|yarn|bun)\s+(run\s+)?(dev|start)\b/;
+export function serverDir(cmd, base) {
+  const hit = commandsOf(cmd).find(({ segment }) => SERVIDOR.test(segment) && !/(^|\s)--(help|version)\b/.test(segment));
+  if (!hit) return null;
+  return resolve(base, (hit.dir || ".").replace(/^~(?=\/|$)/, process.env.HOME || "~"));
+}
+
+export function serversIn(dir) {
+  const real = p => { try { return realpathSync(p); } catch { return p; } };
+  const lsof = args => spawnSync("lsof", args, { encoding: "utf8", timeout: 3000 }).stdout || "";
+  const root = real(dir), ports = new Map(), found = [];
+  let pid = null;
+  for (const l of lsof(["-nP", "-iTCP", "-sTCP:LISTEN", "-Fpn"]).split("\n")) {
+    if (l[0] === "p") pid = l.slice(1);
+    else if (l[0] === "n" && pid && !ports.has(pid)) ports.set(pid, l.slice(1).split(":").pop());
+  }
+  if (!ports.size) return found;
+  for (const l of lsof(["-a", "-d", "cwd", "-Fpn", "-p", [...ports.keys()].join(",")]).split("\n")) {
+    if (l[0] === "p") pid = l.slice(1);
+    else if (l[0] === "n" && pid) {
+      const cwd = real(l.slice(1));
+      if (cwd === root || cwd.startsWith(root + "/")) found.push({ pid, port: ports.get(pid) });
+    }
+  }
+  return found;
 }
 
 export function isSubagentRolBlocked(tool, input) {
@@ -399,6 +435,15 @@ return {
         const cmd = (event.input && event.input.command) || "";
         if (!cmd) return;
         const sessionID = event.sessionID || "unknown";
+        const dirServidor = serverDir(cmd, (event.input && event.input.workdir) || projectDir);
+        const vivos = dirServidor ? serversIn(dirServidor) : [];
+        if (vivos.length) {
+          const lista = vivos.map(v => `puerto ${v.port} (pid ${v.pid})`).join(", ");
+          logBloqueo(inboxRoot, sessionID, cmd, "servidor-duplicado", lista);
+          throw new Error(`bloqueado: servidor-duplicado. Ya hay un servidor en ${dirServidor}: ${lista}. ` +
+            "Úsalo: next dev recarga solo con tus cambios. Un worktree tiene un solo localhost; el PM muestra " +
+            "lo integrado en el de su línea.");
+        }
         // Si otra regla lo bloquea, el throw de abajo gana; si no, corre sin bloquear al agente.
         if (!event.input.background && isLongCommand(cmd)) {
           event.input = { ...event.input, background: true };

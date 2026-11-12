@@ -119,6 +119,27 @@ def _on_line(ln: dict) -> str:
     return git(directory, "rev-parse", "HEAD")
 
 
+def pm_line(root: str, pm: str, project: str) -> str:
+    """Una línea por PM (dueño, 2026-11-12): sin --linea, el pedido va a la línea abierta del PM en
+    ese proyecto, y si no tiene, se abre `pm/<pm sin PM->`. Por qué: cada entrega suelta pedía su
+    propio localhost (8 encendidos de un solo PM, 73 de 92 entregas sueltas en 3 días); con la
+    línea, el PM muestra todo en un solo preview, el de su worktree de línea."""
+    project = os.path.realpath(project)
+    mine = []
+    for path in sorted((Path(root) / ".lineas").glob("*.json")):
+        try:
+            data = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        if data.get("status") == "open" and data.get("pm") == pm and os.path.realpath(data.get("project", "")) == project:
+            mine.append(data["linea"])
+    if len(mine) > 1:
+        raise ValueError(f"{pm} tiene varias líneas abiertas ({', '.join(mine)}); indica --linea")
+    if mine:
+        return mine[0]
+    return open_line(root, re.sub(r"^pm-", "", pm.lower()), pm, project)["linea"]
+
+
 def open_line(root: str, name: str, pm: str, project: str) -> dict:
     import inbox
     with inbox.launch_lock(root):
