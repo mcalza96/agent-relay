@@ -85,7 +85,7 @@ def _line_requests(root: str, name: str) -> list[dict]:
             data = json.loads(path.read_text())
         except (OSError, ValueError):
             continue
-        if data.get("linea") == name and data.get("status") not in ("closed", "superseded"):
+        if data.get("linea") == name and data.get("status") not in ("closed", "superseded", "descartado"):
             found.append(data)
     return found
 
