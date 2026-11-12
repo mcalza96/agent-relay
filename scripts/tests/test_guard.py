@@ -270,7 +270,13 @@ class SegundoPlanoTest(unittest.TestCase):
                     "console.log(JSON.stringify(out));")
             casos = {"npx vitest run lib/a.test.ts": True, "bash scripts/verificar-commit.sh abc": True,
                      "cd x && npx tsc --noEmit 2>&1 | tail": True, "git status": False,
-                     "grep vitest package.json": False, "npx tsc --version": False}
+                     "grep vitest package.json": False, "npx tsc --version": False,
+                     # Fugas medidas tras activarlo (2026-11-12): 15-59 s cada una sin segundo plano.
+                     "cd w\n/usr/bin/time -p bash -c 'X=1 npx tsx --test lib/a.test.ts 2>&1 | tail' 2>&1 | cat": True,
+                     "git -C /tmp/m push origin HEAD:main 2>&1 | tail -n 2": True,
+                     "find /Users/yo -name a.md 2>/dev/null | head": True,
+                     "find ~ -name a.md": True, "find lib -name '*.test.ts'": False,
+                     "git -C /tmp/m status": False}
             out = subprocess.check_output(["node", "--input-type=module", "-e", hook, project,
                                            json.dumps(list(casos))], text=True)
             self.assertEqual(json.loads(out), casos)
