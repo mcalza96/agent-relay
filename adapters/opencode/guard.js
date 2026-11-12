@@ -334,14 +334,22 @@ const LARGO = [
   // La herramienta es el comando del segmento (directo, por npx/pnpm exec o node_modules/.bin).
   /^(npx\s+|bunx\s+|(pnpm|yarn)\s+(exec\s+|dlx\s+)?)?(\S*\/)?(vitest|jest|pytest|tsc|eslint|next\s+(build|typegen|dev))\b/,
   /^(npm|pnpm|yarn)\s+(run\s+)?(test|build|lint|typecheck|dev)\b|^(npx\s+)?(tsx|node)\s+--test\b|^python3?\s+-m\s+(unittest|pytest)\b/,
-  /^gh\s+(pr\s+checks|run\s+watch)\b|^git\s+(-\S+\s+|--git-dir=\S+\s+)*push\b/,
+  /^gh\s+(pr\s+checks|run\s+watch)\b|^git\s+(-[Cc]\s+\S+\s+|-\S+\s+)*push\b/,
+  // Recorrer el home entero tarda (44 s medido); un directorio del proyecto, no.
+  /^find\s+(\/|~|\$HOME|\/Users\/[^/\s]+)\/?(\s|$)/,
 ];
-const SOLO_LEE = /^(grep|rg|echo|printf|cat|sed|awk|head|tail|less|wc|ls|find)$/;
+const SOLO_LEE = /^(grep|rg|echo|printf|cat|sed|awk|head|tail|less|wc|ls)$/;
 export function isLongCommand(cmd) {
   // Mencionarlo (grep, echo, heredoc) no es correrlo: se mira cada segmento por su comando.
   return shellSegments(cmd.split("<<")[0]).some(words => {
-    const args = words.filter(word => !/^\w+=/.test(word));
-    while (/^(time|nohup|env|command|exec)$/.test(args[0] || "")) args.shift();
+    // X=1, /usr/bin/time -p, env -i Y=2, nohup: el prefijo no es el comando. Solo al inicio: el
+    // argumento de bash -c 'X=1 npx tsx --test' también empieza con X=.
+    const args = [...words];
+    const prefijo = w => /^\w+=/.test(w) || /^(time|nohup|env|command|exec)$/.test(w.split("/").pop());
+    while (args.length && prefijo(args[0])) {
+      args.shift();
+      while (/^-/.test(args[0] || "")) args.shift();
+    }
     if (/^(ba|z)?sh$/.test(args[0] || "") && args[1] === "-c") return isLongCommand(args[2] || "");
     if (!args.length || SOLO_LEE.test(args[0].split("/").pop())) return false;
     const segment = args.join(" ");
