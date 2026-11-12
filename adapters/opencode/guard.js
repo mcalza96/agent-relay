@@ -80,7 +80,9 @@ function isSleepBlocked(cmd) {
   const lower = stripped;
   // si el comando ya es en segundo plano (contiene &), el sleep no bloquea el turno: se permite el umbral
   // pero el loop con sleep sigue bloqueado (aunque en segundo plano, sigue siendo 1,7h desperdiciada)
-  const isBackground = lower.includes("&");
+  // Solo un & suelto: 2>&1, &>, >& y && no mandan nada a segundo plano (2026-11-12: `sleep 30;
+  // cat <salida> 2>&1` pasaba como si lo fuera y el agente sondeaba bloqueado).
+  const isBackground = /(^|[^&>])&(?![&>])/.test(lower);
   // loop: detecta sleep dentro de un bloque do ... done
   const bodyRe = /\bdo\b([\s\S]*?)\bdone\b/g;
   let mBody;
@@ -333,10 +335,11 @@ const LARGO = [
   /verificar-commit|scripts\/suite\.sh|dev_worktree\.py\s+(cerrar|integrar|reubicar|descartar)\b/,
   // La herramienta es el comando del segmento (directo, por npx/pnpm exec o node_modules/.bin).
   /^(npx\s+|bunx\s+|(pnpm|yarn)\s+(exec\s+|dlx\s+)?)?(\S*\/)?(vitest|jest|pytest|tsc|eslint|next\s+(build|typegen|dev))\b/,
-  /^(npm|pnpm|yarn)\s+(run\s+)?(test|build|lint|typecheck|dev)\b|^(npx\s+)?(tsx|node)\s+--test\b|^python3?\s+-m\s+(unittest|pytest)\b/,
+  /^(npm|pnpm|yarn)\s+(run\s+)?(test|build|lint|typecheck|dev)\b|^(npx\s+)?(\S*\/)?(tsx|node)\s+--test\b|^python3?\s+-m\s+(unittest|pytest)\b/,
   /^gh\s+(pr\s+checks|run\s+watch)\b|^git\s+(-[Cc]\s+\S+\s+|-\S+\s+)*push\b/,
-  // Recorrer el home entero tarda (44 s medido); un directorio del proyecto, no.
-  /^find\s+(\/|~|\$HOME|\/Users\/[^/\s]+)\/?(\s|$)/,
+  // Recorrer una raíz del sistema tarda (44 s el home, /var/folders, /opt/homebrew); un directorio
+  // del proyecto, no. Raíz = ~, $HOME o ruta absoluta de hasta dos niveles.
+  /^find\s+(~|\$HOME|(\/[^/\s]+){0,2})\/?(\s|$)/,
 ];
 const SOLO_LEE = /^(grep|rg|echo|printf|cat|sed|awk|head|tail|less|wc|ls)$/;
 export function isLongCommand(cmd) {
@@ -409,7 +412,7 @@ return {
           throw new Error(
             `bloqueado: ${sleepRes.regla} (${sleepRes.detalle}). ` +
             `No se permite sleep en loop (while/until/for con sleep) ni sleep N con N>${SLEEP_UMBRAL} (umbral ${SLEEP_UMBRAL}s configurable). ` +
-            `Alternativa: corre el comando en segundo plano (usa & , background: true o timeout acotado) y lee su salida al terminar, ` +
+            `Alternativa: corre el comando en segundo plano (background: true) y sigue con otra cosa o termina el turno: opencode te despierta con la salida al terminar, no la sondees; ` +
             `o usa \`bash scripts/suite.sh --resultado\` si ya existe. Motivo: sleep en loop bloquea el turno y desperdicia 1,7 h-agente.`
           );
         }

@@ -276,7 +276,31 @@ class SegundoPlanoTest(unittest.TestCase):
                      "git -C /tmp/m push origin HEAD:main 2>&1 | tail -n 2": True,
                      "find /Users/yo -name a.md 2>/dev/null | head": True,
                      "find ~ -name a.md": True, "find lib -name '*.test.ts'": False,
-                     "git -C /tmp/m status": False}
+                     "git -C /tmp/m status": False,
+                     "./node_modules/.bin/tsx --test lib/a.test.ts 2>&1 | tail -n 30": True,
+                     "find /var/folders -name x.log 2>&1 | head": True, "find / -name x": True,
+                     "find /Users/yo/proyecto/lib -name x": False, "find . -name x": False}
+            out = subprocess.check_output(["node", "--input-type=module", "-e", hook, project,
+                                           json.dumps(list(casos))], text=True)
+            self.assertEqual(json.loads(out), casos)
+
+
+class SondeoSleepTest(unittest.TestCase):
+    """2>&1 no es segundo plano: `sleep 30; cat <salida> 2>&1` sondeaba el comando que el candado ya
+    había mandado a segundo plano y bloqueaba al agente igual (visto 2026-11-12)."""
+
+    def test_redireccion_no_cuenta_como_segundo_plano(self):
+        with tempfile.TemporaryDirectory() as project:
+            hook = (f"const {{createGuard}}=await import({json.dumps(os.path.abspath(GUARD))});"
+                    "let before;await createGuard(process.argv[1]).setup({location:{directory:process.argv[1]},"
+                    "tool:{hook:async(name,fn)=>{if(name==='execute.before')before=fn;}}});"
+                    "const out={};for(const command of JSON.parse(process.argv[2])){"
+                    "try{await before({tool:'shell',input:{command}});out[command]=false;}"
+                    "catch(e){out[command]=/sleep/.test(e.message);}}"
+                    "console.log(JSON.stringify(out));")
+            casos = {"sleep 30; cat ~/.local/share/opencode/shell/x/sh_1.out 2>&1 | tail": True,
+                     "sleep 10 &>/dev/null; cat x": True, "sleep 10 && cat x": True,
+                     "sleep 30 & echo ok": False, "sleep 3; cat x 2>&1": False}
             out = subprocess.check_output(["node", "--input-type=module", "-e", hook, project,
                                            json.dumps(list(casos))], text=True)
             self.assertEqual(json.loads(out), casos)
