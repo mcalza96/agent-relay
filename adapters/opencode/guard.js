@@ -376,24 +376,37 @@ export function serverDir(cmd, base) {
   return resolve(base, (hit.dir || ".").replace(/^~(?=\/|$)/, process.env.HOME || "~"));
 }
 
-export function serversIn(dir) {
+// Tope de la máquina (dueño, 2026-11-12): 18 next dev en 35 min, cada uno en otro worktree o en
+// /tmp/prevNNN, saturaron el equipo hasta reiniciarlo. El duplicado por directorio no los veía.
+export const TOPE_SERVIDORES = 5;
+const DETENER = "python3 <skill>/scripts/dev_worktree.py detener-preview <inbox> --pid <PID> --puerto <PUERTO> " +
+  "--por <tu buzón> --motivo \"<por qué lo bajas>\"";
+
+// Servidores next escuchando en la máquina: { pid, port, cwd }.
+export function nextServers() {
   const real = p => { try { return realpathSync(p); } catch { return p; } };
-  const lsof = args => spawnSync("lsof", args, { encoding: "utf8", timeout: 3000 }).stdout || "";
-  const root = real(dir), ports = new Map(), found = [];
+  const run = args => spawnSync(args[0], args.slice(1), { encoding: "utf8", timeout: 3000 }).stdout || "";
+  const ports = new Map();
   let pid = null;
-  for (const l of lsof(["-nP", "-iTCP", "-sTCP:LISTEN", "-Fpn"]).split("\n")) {
+  for (const l of run(["lsof", "-nP", "-iTCP", "-sTCP:LISTEN", "-Fpn"]).split("\n")) {
     if (l[0] === "p") pid = l.slice(1);
     else if (l[0] === "n" && pid && !ports.has(pid)) ports.set(pid, l.slice(1).split(":").pop());
   }
-  if (!ports.size) return found;
-  for (const l of lsof(["-a", "-d", "cwd", "-Fpn", "-p", [...ports.keys()].join(",")]).split("\n")) {
+  if (!ports.size) return [];
+  const next = new Set(run(["ps", "-o", "pid=,command=", "-p", [...ports.keys()].join(",")]).split("\n")
+    .map(l => l.trim().match(/^(\d+)\s+(.*)$/)).filter(m => m && /next/.test(m[2])).map(m => m[1]));
+  if (!next.size) return [];
+  const found = [];
+  for (const l of run(["lsof", "-a", "-d", "cwd", "-Fpn", "-p", [...next].join(",")]).split("\n")) {
     if (l[0] === "p") pid = l.slice(1);
-    else if (l[0] === "n" && pid) {
-      const cwd = real(l.slice(1));
-      if (cwd === root || cwd.startsWith(root + "/")) found.push({ pid, port: ports.get(pid) });
-    }
+    else if (l[0] === "n" && pid) found.push({ pid, port: ports.get(pid), cwd: real(l.slice(1)) });
   }
   return found;
+}
+
+export function serversIn(dir, all = nextServers()) {
+  const root = (() => { try { return realpathSync(dir); } catch { return dir; } })();
+  return all.filter(s => s.cwd === root || s.cwd.startsWith(root + "/"));
 }
 
 export function isSubagentRolBlocked(tool, input) {
@@ -436,13 +449,21 @@ return {
         if (!cmd) return;
         const sessionID = event.sessionID || "unknown";
         const dirServidor = serverDir(cmd, (event.input && event.input.workdir) || projectDir);
-        const vivos = dirServidor ? serversIn(dirServidor) : [];
+        const todos = dirServidor ? nextServers() : [];
+        const vivos = dirServidor ? serversIn(dirServidor, todos) : [];
         if (vivos.length) {
           const lista = vivos.map(v => `puerto ${v.port} (pid ${v.pid})`).join(", ");
           logBloqueo(inboxRoot, sessionID, cmd, "servidor-duplicado", lista);
           throw new Error(`bloqueado: servidor-duplicado. Ya hay un servidor en ${dirServidor}: ${lista}. ` +
             "Úsalo: next dev recarga solo con tus cambios. Un worktree tiene un solo localhost; el PM muestra " +
             "lo integrado en el de su línea.");
+        }
+        if (todos.length >= TOPE_SERVIDORES) {
+          const lista = todos.map(v => `puerto ${v.port} pid ${v.pid} en ${v.cwd}`).join("; ");
+          logBloqueo(inboxRoot, sessionID, cmd, "tope-servidores", lista);
+          throw new Error(`bloqueado: tope-servidores. Ya hay ${todos.length} servidores next en la máquina ` +
+            `(tope ${TOPE_SERVIDORES}): ${lista}. Reutiliza uno de tu worktree o baja uno que ya no se use con ` +
+            `${DETENER}. Queda registrado quién lo bajó y por qué.`);
         }
         // Si otra regla lo bloquea, el throw de abajo gana; si no, corre sin bloquear al agente.
         if (!event.input.background && isLongCommand(cmd)) {
@@ -550,7 +571,7 @@ return {
             throw new Error(
               `bloqueado: kill sobre PID protegido (verificar-commit.sh, tsx --test o next dev ajeno) pid ${pid}. ` +
               `El candado huérfano de verificar-commit se recupera solo. Qué hacer: espera el turno de la cola o avisa al PM. ` +
-              `Si es un preview ya usado (next dev en worktree detached): python3 <skill>/scripts/dev_worktree.py detener-preview <inbox> --pid <PID-listener> --puerto <puerto>.`
+              `Si es un servidor next que sobra (de cualquier sesión): ${DETENER}.`
             );
           }
           const descendant = isDescendantDouble(pid, launchedSet, tree1, tree2);

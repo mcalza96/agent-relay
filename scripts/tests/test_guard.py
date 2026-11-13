@@ -311,7 +311,7 @@ class ServidorPorWorktreeTest(unittest.TestCase):
 
     def test_bloquea_segundo_servidor_en_el_mismo_worktree(self):
         with tempfile.TemporaryDirectory() as wt, tempfile.TemporaryDirectory() as otro:
-            srv = subprocess.Popen(["node", "-e", "require('http').createServer().listen(0,'127.0.0.1',()=>console.log('ok'))"],
+            srv = subprocess.Popen(["node", "-e", "/* next dev */ require('http').createServer().listen(0,'127.0.0.1',()=>console.log('ok'))"],
                                    cwd=wt, stdout=subprocess.PIPE, text=True)
             try:
                 srv.stdout.readline()
@@ -333,3 +333,32 @@ class ServidorPorWorktreeTest(unittest.TestCase):
                 self.assertEqual(json.loads(out), {f"{c}@{w}": e for c, w, e in casos})
             finally:
                 srv.kill(); srv.wait()
+
+    def test_tope_de_servidores_en_la_maquina(self):
+        """18 next dev en 35 min, cada uno en otro directorio, obligaron a reiniciar (2026-11-12)."""
+        g = json.dumps(os.path.abspath(GUARD))
+        cuenta = lambda: int(subprocess.check_output(["node", "--input-type=module", "-e",
+            f"const m=await import({g});console.log(m.nextServers().length+' '+m.TOPE_SERVIDORES)"], text=True).split()[0])
+        tope = int(subprocess.check_output(["node", "--input-type=module", "-e",
+            f"console.log((await import({g})).TOPE_SERVIDORES)"], text=True))
+        self.assertEqual(tope, 5)
+        dirs, procs = [], []
+        try:
+            for _ in range(max(0, tope - cuenta())):
+                d = tempfile.TemporaryDirectory(); dirs.append(d)
+                p = subprocess.Popen(["node", "-e", "/* next dev */ require('http').createServer().listen(0,'127.0.0.1',()=>console.log('ok'))"],
+                                     cwd=d.name, stdout=subprocess.PIPE, text=True)
+                procs.append(p); p.stdout.readline()
+            with tempfile.TemporaryDirectory() as nuevo:
+                hook = (f"const {{createGuard}}=await import({g});"
+                        "let before;await createGuard(process.argv[1]).setup({location:{directory:process.argv[1]},"
+                        "tool:{hook:async(name,fn)=>{if(name==='execute.before')before=fn;}}});"
+                        "const out=[];for(const command of ['npx next dev -p 3998','npm test']){"
+                        "try{await before({tool:'shell',input:{command,workdir:process.argv[1]}});out.push('pasa');}"
+                        "catch(e){out.push(e.message.match(/tope-servidores|detener-preview|--motivo/g).join(','));}}"
+                        "console.log(JSON.stringify(out));")
+                out = json.loads(subprocess.check_output(["node", "--input-type=module", "-e", hook, nuevo], text=True))
+            self.assertEqual(out, ["tope-servidores,detener-preview,--motivo", "pasa"])
+        finally:
+            for p in procs: p.kill(); p.wait()
+            for d in dirs: d.cleanup()

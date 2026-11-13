@@ -110,14 +110,15 @@ El helper comprueba nuevamente su SHA y limpieza antes de retirarlo sin force, j
 worktree del encargo. El PM marca closed solo con recibo `status=closed`. Un recibo cuyo worktree ya desapareció
 antes del gate exige revisión explícita: el barrido avisa, nunca fabrica un cierre.
 
-Un preview ya usado que ningún cierre apaga (no quedó registrado, o su entrega ya cerró) se
-detiene con el helper; el guard bloquea `kill` sobre `next dev`:
+La máquina admite como máximo 5 servidores `next` a la vez (guard, regla `tope-servidores`).
+El guard bloquea `kill` sobre `next dev`, así que dev, PM o PO liberan un cupo, también de otra
+sesión, con el helper. El motivo y quién lo bajó quedan en `<inbox>/.servidores.log`:
 
 ```sh
-python3 <skill>/scripts/dev_worktree.py detener-preview <gestion/inbox> --pid <PID-listener> --puerto <puerto>
+python3 <skill>/scripts/dev_worktree.py detener-preview <gestion/inbox> --pid <PID-listener> --puerto <puerto> --por <tu buzón> --motivo "<por qué>"
 ```
 
-Solo apaga un listener único del puerto cuyo cwd es un worktree detached de un proyecto de
-esa gestión; rechaza el checkout principal, el worktree de un pedido y el preview registrado
-en una entrega abierta, que se apaga con `cerrar`. Envía SIGTERM con la misma verificación
+Solo apaga un servidor `next` que sea el único listener del puerto. Rechaza el del checkout
+principal (el localhost del dueño) y el preview registrado en una entrega abierta, que se
+apaga con `cerrar`. Envía SIGTERM con la misma verificación
 de identidad; si sigue terminando, se repite.
