@@ -53,6 +53,8 @@ In `reports/<ID>.md`:
 - the changed tests, before and after;
 - the answer to T3;
 - the suites, with their command;
+- `## Decisiones fuera del ticket`: cada dependencia, compatibilidad o cambio de alcance que el
+  ticket no pidió, o «Ninguna». Sin esta sección `entregar` rechaza la entrega;
 - `## Qué mirar con sesión`: rutas, viewport, tema y qué debe verse. No captures: el PO lo
   muestra al dueño en su localhost (`references/evidence.md`).
 

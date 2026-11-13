@@ -385,17 +385,26 @@ def _reporte_cita(entry: dict, sha: str) -> None:
         return
     if not reporte.is_file():
         raise ValueError(f"falta el reporte {reporte}: escríbelo con el SHA {sha[:8]} antes de entregar")
-    if sha[:8] not in reporte.read_text(encoding="utf-8", errors="replace"):
+    texto = reporte.read_text(encoding="utf-8", errors="replace")
+    if sha[:8] not in texto:
         raise ValueError(f"el reporte {reporte} no cita el SHA entregado {sha[:8]}")
+    if _seccion(reporte, DECISIONES) is None:
+        raise ValueError(f"el reporte {reporte} no trae `## {DECISIONES}`: lista lo que decidiste sin que "
+                         "el ticket lo pidiera (dependencias, compatibilidad, alcance) o escribe «Ninguna».")
 
 
-def _que_mirar(reporte: Path | None) -> str:
-    """La sección `## Qué mirar con sesión` del reporte, en una línea, o vacío."""
+# Las devoluciones de C2-E1 (jszip) y C2-D3b (compatibilidad 2-arg) salieron de decisiones del dev
+# que el ticket no pedía; con esta sección el PM las ve antes de registrar-pr (dueño, 2026-11-13).
+DECISIONES = "Decisiones fuera del ticket"
+
+
+def _seccion(reporte: Path | None, titulo: str) -> str | None:
+    """La sección `## <titulo>` del reporte en una línea; None si no está."""
     if reporte is None or not reporte.is_file():
-        return ""
-    m = re.search(r"^##\s*Qué mirar con sesión\s*\n(.*?)(?=^##\s|\Z)",
+        return None
+    m = re.search(rf"^##\s*{re.escape(titulo)}\s*\n(.*?)(?=^##\s|\Z)",
                   reporte.read_text(encoding="utf-8", errors="replace"), re.M | re.S)
-    return " ".join(m.group(1).split())[:600] if m else ""
+    return " ".join(m.group(1).split())[:600] if m else None
 
 
 def _avisar_pr_al_po(root: str, entry: dict, data: dict) -> str | None:
@@ -410,10 +419,14 @@ def _avisar_pr_al_po(root: str, entry: dict, data: dict) -> str | None:
     if pr_watch._already_delivered(Path(root), token):
         return None
     reporte = _reporte(entry)
-    mirar = _que_mirar(reporte)
+    mirar = _seccion(reporte, "Qué mirar con sesión")
+    decisiones = _seccion(reporte, DECISIONES)
+    if decisiones and re.fullmatch(r"(?i)ningun[ao]\.?", decisiones):
+        decisiones = None
     texto = (f"[encargo] PR listo para revisión: https://github.com/{data['pr_repo']}/pull/{data['pr']} "
              f"(pedido {entry['id']}, head {data['pr_head'][:12]}, revisado por {entry.get('pm') or 'el PM'}). "
              f"Reporte: {reporte or 'sin ticket en gestión'}. "
+             + (f"Decisiones fuera del ticket: {decisiones} " if decisiones else "")
              + (f"Qué mirar con sesión: {mirar} " if mirar else "")
              + f"Preview: python3 {Path(__file__).resolve()} preview {root} --pr {data['pr']}. "
              f"Este aviso no autoriza el merge. {token}")

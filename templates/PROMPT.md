@@ -34,7 +34,9 @@ ticket, or a measurement and not code:**
 1. The deliverable is at `<exact path>`. Say that path in the report.
 2. Haz `git commit --only <tus archivos> -m ...` en el worktree asignado.
 3. Write `<path>/reports/<ID>.md` with that SHA (`git rev-parse HEAD`). Paste every output literally,
-   with its `$ command`. Include `## Qué mirar con sesión` when there is something to see. End the
+   with its `$ command`. Include `## Decisiones fuera del ticket` (always; «Ninguna» if none: every
+   dependency, compatibility shim or scope choice the ticket did not ask for; `entregar` rejects a
+   report without it) and `## Qué mirar con sesión` when there is something to see. End the
    report with `## Logbook`: at most 10 lines, no times. Cover the phases you followed, what you
    repeated and why, where you got stuck, and what would have saved you time.
    Then register the SHA with the `dev_worktree.py entregar` command the launcher gave you: it
