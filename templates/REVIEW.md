@@ -20,7 +20,8 @@
 
 ## Qué mirar con sesión (para el aviso al PO)
 
-- Copia aquí la sección del reporte. Nunca es motivo de devolución que falten capturas.
+- `registrar-pr` copia al aviso del PO la sección del reporte; corrígela en el reporte si falta algo.
+  Nunca es motivo de devolución que falten capturas.
 
 ## Notes (closed with notes: form problems, no false data)
 

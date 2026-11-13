@@ -125,7 +125,10 @@ BLOQUEO_LOG = ".wake-bloqueos.log"
 
 def _notify_po_bloqueo(root: str, pm: str, msgs: list, reason: str) -> None:
     """Una alerta por PM/mensaje. El lock cubre comprobar, entregar y marcar."""
-    if pm == "PO":  # una alerta al PO no genera otra alerta sobre sí misma
+    # Solo se escala lo que el PO puede resolver: el buzón de un PM sin sesión o atrasado. Ni el PO
+    # (una alerta no genera otra sobre sí misma) ni buzones sin sesión opencode por diseño
+    # (claude-code, pr-watch, devs ya cerrados): 2026-11-09..13 fueron 56 alertas de ruido.
+    if pm == "PO" or not pm_sessions.managed(pm):
         return
     with open(os.path.join(root, BLOQUEO_LOG), "a+", encoding="utf-8") as f:
         fcntl.flock(f, fcntl.LOCK_EX)

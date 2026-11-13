@@ -371,16 +371,53 @@ def _sin_copias_de_gestion(entry: dict, sha: str) -> None:
                          ". Los reportes y capturas viven solo en gestión; sácalos de la rama con git rm.")
 
 
-def _reporte_cita(entry: dict, sha: str) -> None:
+def _reporte(entry: dict) -> Path | None:
+    """Ruta del reporte del ticket si el ticket existe en gestión; None si no hay ticket."""
     ticket = entry["id"].split("--")[0]
-    gestion = Path(entry["gestion"])
-    for tk in sorted(gestion.glob(f"*/tickets/{ticket}.md")):
-        reporte = tk.parent.parent / "reports" / f"{ticket}.md"
-        if not reporte.is_file():
-            raise ValueError(f"falta el reporte {reporte}: escríbelo con el SHA {sha[:8]} antes de entregar")
-        if sha[:8] not in reporte.read_text(encoding="utf-8", errors="replace"):
-            raise ValueError(f"el reporte {reporte} no cita el SHA entregado {sha[:8]}")
+    for tk in sorted(Path(entry["gestion"]).glob(f"*/tickets/{ticket}.md")):
+        return tk.parent.parent / "reports" / f"{ticket}.md"
+    return None
+
+
+def _reporte_cita(entry: dict, sha: str) -> None:
+    reporte = _reporte(entry)
+    if reporte is None:
         return
+    if not reporte.is_file():
+        raise ValueError(f"falta el reporte {reporte}: escríbelo con el SHA {sha[:8]} antes de entregar")
+    if sha[:8] not in reporte.read_text(encoding="utf-8", errors="replace"):
+        raise ValueError(f"el reporte {reporte} no cita el SHA entregado {sha[:8]}")
+
+
+def _que_mirar(reporte: Path | None) -> str:
+    """La sección `## Qué mirar con sesión` del reporte, en una línea, o vacío."""
+    if reporte is None or not reporte.is_file():
+        return ""
+    m = re.search(r"^##\s*Qué mirar con sesión\s*\n(.*?)(?=^##\s|\Z)",
+                  reporte.read_text(encoding="utf-8", errors="replace"), re.M | re.S)
+    return " ".join(m.group(1).split())[:600] if m else ""
+
+
+def _avisar_pr_al_po(root: str, entry: dict, data: dict) -> str | None:
+    """El aviso «PR listo» al PO lo emite registrar-pr, no el PM a mano (dueño, 2026-11-13).
+
+    Usa el mismo token que pr_watch, que así lo reconoce como entregado y no lo duplica.
+    Idempotente: un segundo registrar-pr del mismo head no vuelve a avisar.
+    """
+    import inbox
+    import pr_watch
+    token = f"[pr:{data['pr_repo']}#{data['pr']}@{data['pr_head']}]"
+    if pr_watch._already_delivered(Path(root), token):
+        return None
+    reporte = _reporte(entry)
+    mirar = _que_mirar(reporte)
+    texto = (f"[encargo] PR listo para revisión: https://github.com/{data['pr_repo']}/pull/{data['pr']} "
+             f"(pedido {entry['id']}, head {data['pr_head'][:12]}, revisado por {entry.get('pm') or 'el PM'}). "
+             f"Reporte: {reporte or 'sin ticket en gestión'}. "
+             + (f"Qué mirar con sesión: {mirar} " if mirar else "")
+             + f"Preview: python3 {Path(__file__).resolve()} preview {root} --pr {data['pr']}. "
+             f"Este aviso no autoriza el merge. {token}")
+    return inbox.send(root, "PO", "registrar-pr", texto)
 
 
 def _avisar_base_vieja(root: str, entry: dict, sha: str) -> None:
@@ -579,6 +616,9 @@ def register_pr(root: str, request_id: str, pr: int, sha: str) -> dict:
         texto = despliegue.aviso(data["cupo_despliegues"])
         if texto:
             print(texto, file=sys.stderr)
+        mid = _avisar_pr_al_po(root, entry, data)
+        if mid:
+            print(f"aviso «PR listo» al PO: {mid}", file=sys.stderr)
         return data
 
 
@@ -1151,6 +1191,49 @@ def close(root: str, request_id: str, integrated_sha: str, db_path: str, synchro
         return data
 
 
+def mergear(root: str, request_id: str | None, pr: int | None, db_path: str) -> dict:
+    """Merge del head revisado + cierre + aviso al PM, en un comando (dueño, 2026-11-13).
+
+    Reemplaza gh pr merge, fetch, cerrar y el aviso «mergeado» a mano. Solo mergea el head que
+    el PM registró (--match-head-commit). Si el PR ya está mergeado (un cierre anterior falló),
+    no vuelve a mergear: retoma el cierre. Un cierre fallido deja el merge hecho y lo dice.
+    """
+    import inbox
+    import pr_watch
+    if request_id is None:
+        if pr is None:
+            raise ValueError("indica --pedido o --pr")
+        request_id = _pedido_de_pr(root, pr)
+    entry = _entry(root, request_id)
+    data = json.loads(receipt(root, request_id).read_text())
+    if "pr" not in data:
+        raise ValueError("el PM debe registrar-pr antes del merge")
+    if "preview" not in data:
+        raise ValueError("registra el preview (dev_worktree.py preview) o --sin-preview antes del merge")
+    number, project = data["pr"], entry["project"]
+    estado = json.loads(pr_watch._gh(project, "pr", "view", str(number), "--json", "state,mergeCommit"))
+    if estado.get("state") != "MERGED":
+        head = _preview_pr(entry, data, pr, None, require_open=True)["pr_head"]
+        pr_watch._gh(project, "pr", "merge", str(number), "--merge", "--match-head-commit", head)
+        estado = json.loads(pr_watch._gh(project, "pr", "view", str(number), "--json", "state,mergeCommit"))
+    sha = (estado.get("mergeCommit") or {}).get("oid")
+    if estado.get("state") != "MERGED" or not sha:
+        raise ValueError(f"PR #{number} no quedó mergeado: {estado}")
+    try:
+        result = close(root, request_id, sha, db_path, synchronize=True)
+    except ValueError as exc:
+        raise ValueError(f"merge hecho ({sha[:12]}) pero el cierre quedó pendiente: {exc}. "
+                         f"Cuando se resuelva: {close_command(root, request_id, sha)}") from exc
+    if data.get("status") == "closed":  # reintento de algo ya cerrado: el PM ya fue avisado
+        return result
+    despliegue = (result.get("despliegue") or {}).get("estado", "desconocido")
+    inbox.send(root, entry["pm"], "mergear",
+               f"[encargo] {entry['id'].split('--')[0]} integrado: PR #{number} mergeado en main {sha[:12]} "
+               f"(pedido {request_id}); preview apagado, worktree y rama retirados, despliegue {despliegue}. "
+               "Marca closed en STATUS.md.")
+    return result
+
+
 def descartar(root: str, request_id: str, motivo: str, db_path: str) -> dict:
     """Retira una entrega que no se va a integrar o que un relanzamiento superó: apaga su preview, retira el
     worktree y la rama local (forzado, porque no está integrada) y marca el
@@ -1239,6 +1322,11 @@ def main(argv: list[str] | None = None) -> int:
                 parser.add_argument("--sincronizar", action="store_true")
         elif action == "descartar":
             parser.add_argument("--motivo", required=True)
+    parser = sub.add_parser("mergear", help="PO: merge del head revisado, cierre y aviso al PM en un comando")
+    parser.add_argument("root", help="directorio inbox, no su carpeta padre")
+    who = parser.add_mutually_exclusive_group(required=True)
+    who.add_argument("--pedido")
+    who.add_argument("--pr", type=int, help="busca la entrega pendiente que registró este PR")
     parser = sub.add_parser("preview", help="PO: levanta y registra el preview de una entrega en un comando")
     parser.add_argument("root", help="directorio inbox, no su carpeta padre")
     who = parser.add_mutually_exclusive_group(required=True)
@@ -1285,6 +1373,8 @@ def main(argv: list[str] | None = None) -> int:
                 fn = lambda pedido: register_preview(args.root, pedido, args.pr, args.pid, args.puerto,
                                                      args.directorio, args.sha, args.rama_pr)
             result = each(fn) if args.linea else fn(args.pedido)
+        elif args.action == "mergear":
+            result = mergear(args.root, args.pedido, args.pr, db)
         elif args.action == "preview":
             result = preview(args.root, args.pedido, args.pr, args.espera)
         elif args.action == "detener-preview":

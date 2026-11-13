@@ -168,7 +168,9 @@ python3 <skill>/scripts/dev_worktree.py registrar-pr <gestion/inbox> --pedido <I
 ```
 
 El helper verifica origin, repositorio GitHub, PR contra main, rama y head reales; conserva el
-commit entregado separado del head revisado. El PM avisa al PO por buzón con el enlace del PR.
+commit entregado separado del head revisado. `registrar-pr` le manda al PO el aviso «PR listo» con PR,
+pedido, head, reporte, su sección «Qué mirar con sesión» y el comando de preview; el PM no lo escribe a
+mano. Usa el token de `pr-watch`, que así no lo duplica, y no se repite para el mismo head.
 Un commit nuevo invalida la verificación anterior: el PM revisa el nuevo SHA y repite `registrar-pr` antes de entregarlo al PO.
 
 ### PO: vista previa, merge y cierre operativo
