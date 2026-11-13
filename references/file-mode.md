@@ -111,13 +111,16 @@ la carpeta del buzón. Antes de arrancar, el lanzador exige las entradas canóni
 Reescribe las rutas absolutas de la app en el prompt; conserva las rutas del buzón y de gestión.
 La metadata privada de Git mantiene el mismo buzón aunque `.scrum.toml` use una ruta relativa.
 
-El dev hace commit de lo suyo y ejecuta, desde su worktree:
+El dev hace commit de lo suyo, escribe su reporte en gestión citando ese SHA y ejecuta, desde su worktree:
 
 ```sh
 python3 <skill>/scripts/dev_worktree.py entregar <buzón> --pedido <id> --commit <SHA>
 ```
 
 Esto registra `.lanzar/<id>.delivery`; un reporte sin commit no acredita una entrega de código.
+`entregar` rechaza una rama con copias de archivos de gestión y, si el ticket existe en
+`<gestión>/*/tickets/<ID>.md`, un reporte `reports/<ID>.md` que falte o no cite el SHA. Si main (o la
+línea) cambió los mismos archivos desde la base, avisa por stderr para que el PM reubique.
 ### Dev: commit y entrega
 
 El dev entrega el SHA y reporte en su worktree; no hace push, abre PR ni integra a main.

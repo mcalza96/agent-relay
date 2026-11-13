@@ -136,6 +136,31 @@ class DevWorktreeTest(unittest.TestCase):
         self.assertEqual(result,self.deliver(e,sha))
         self.assertEqual(dw.receipt(str(self.root),e['id']).suffix,'.delivery')
 
+    def test_entrega_rechaza_lo_que_se_devolvia_a_mano(self):
+        # 2026-11-13: SIM-280 llevó su reporte dentro de la rama; SIM-274/276/277 entregaron
+        # reportes sin el SHA real. entregar lo comprueba para todos.
+        import contextlib, io
+        gestion=self.root.parent
+        (gestion/'epic-x/tickets').mkdir(parents=True)
+        (gestion/'epic-x/tickets/T-1.md').write_text('# T-1\n')
+        e=self.launch()
+        copia=Path(e['directory'])/'epic-x/tickets/T-1.md'
+        copia.parent.mkdir(parents=True);copia.write_text('# T-1\n')
+        self.git('add','epic-x',repo=e['directory'])
+        sha=self.commit(e)
+        with self.assertRaisesRegex(ValueError,'copias de archivos de gestión'):dw.deliver(str(self.root),e['id'],sha,e['directory'])
+        self.git('rm','-rq','epic-x',repo=e['directory']);self.git('commit','-qm','sin copia',repo=e['directory'])
+        sha=self.git('rev-parse','HEAD',repo=e['directory'])
+        with self.assertRaisesRegex(ValueError,'falta el reporte'):dw.deliver(str(self.root),e['id'],sha,e['directory'])
+        reporte=gestion/'epic-x/reports/T-1.md';reporte.parent.mkdir();reporte.write_text('SHA: ejemplo\n')
+        with self.assertRaisesRegex(ValueError,'no cita el SHA'):dw.deliver(str(self.root),e['id'],sha,e['directory'])
+        (self.project/'resultado.txt').write_text('main avanzó\n')
+        self.git('add','resultado.txt');self.git('commit','-qm','main toca lo mismo')
+        reporte.write_text(f'SHA: {sha}\n')
+        err=io.StringIO()
+        with contextlib.redirect_stderr(err):self.assertEqual(dw.deliver(str(self.root),e['id'],sha,e['directory'])['commit'],sha)
+        self.assertIn('main cambió resultado.txt',err.getvalue())
+
     def test_sin_entrega_o_integracion_no_se_retira(self):
         e=self.launch();sha=self.commit(e)
         with self.assertRaisesRegex(ValueError,'falta una entrega'):self.close(e)
