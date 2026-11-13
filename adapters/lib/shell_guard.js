@@ -1,5 +1,6 @@
-import { appendFileSync, existsSync } from "node:fs";
-import { basename, join } from "node:path";
+import { appendFileSync, existsSync, readFileSync, statSync } from "node:fs";
+import { basename, join, resolve } from "node:path";
+import { devWorktree, sesionTokens } from "./gestion.js";
 
 export function logBloqueo(root, sessionID, cmd, regla, extra = "") {
   try {
@@ -85,4 +86,37 @@ export function enforceSkillInstalada(root, event) {
   throw new Error("bloqueado: skill-instalada. La copia instalada de la skill se actualiza solo con " +
     "`git -C ~/.claude/skills/scrum-kanban-agents pull --ff-only`. Si falla por cambios locales, son " +
     "trabajo de otra sesión: no los borres, muevas ni resetees; avisa al dueño.");
+}
+
+
+// 2026-11-13: el dev de SIM-289 firmó una cookie de sesión del dueño con el secreto de auth y
+// sacó capturas contra producción; otros cinco scripts captura-*.ts hacían lo mismo. Un dev no
+// verifica con login: se lo pasa al PO, que levanta un localhost para el dueño. Se mira el
+// comando y cada archivo que nombra, porque `npx tsx scripts/captura.ts` no dice la cookie.
+export function sesionToken(cmd, workdir, tokens) {
+  if (!tokens.length) return null;
+  const textos = [cmd];
+  for (const words of shellSegments(cmd.split("<<")[0])) {
+    for (const word of words) {
+      try {
+        const path = resolve(workdir, word);
+        const st = statSync(path);
+        if (st.isFile() && st.size < 1_000_000) textos.push(readFileSync(path, "utf8"));
+      } catch {}
+    }
+  }
+  return tokens.find(token => textos.some(texto => texto.includes(token))) || null;
+}
+
+export function enforceSesionSoloPo(root, event, projectDir) {
+  if (event.tool !== "shell" && event.tool !== "bash") return;
+  const dev = devWorktree(projectDir);
+  if (!dev) return;
+  const command = event.input?.command || "";
+  const token = sesionToken(command, event.input?.workdir || projectDir, sesionTokens(dev.project));
+  if (!token) return;
+  logBloqueo(root, event.sessionID || "unknown", command, "sesion-solo-po", token);
+  throw new Error(`bloqueado: sesion-solo-po (${token}). Un dev no verifica con login ni con ` +
+    "cookies firmadas o cuentas de prueba. Entrega código, tsc y tests, y lista en tu reporte qué hay " +
+    "que mirar con sesión: tu PM se lo pasa al PO, que levanta un localhost para el dueño.");
 }

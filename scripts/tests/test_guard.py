@@ -119,6 +119,46 @@ class GuardGitTest(unittest.TestCase):
         )
         self.assertEqual(json.loads(actual), [b for _, _, b in cases])
 
+    def test_sesion_solo_po(self):
+        # 2026-11-13: el dev de SIM-289 firmó la cookie del dueño con el secreto de auth vía un
+        # script; el comando (`npx tsx scripts/captura.ts`) no nombraba la cookie.
+        with tempfile.TemporaryDirectory() as temp:
+            app, wt = os.path.join(temp, "app"), os.path.join(temp, "wt")
+            gitdir = os.path.join(app, ".git", "worktrees", "wt")
+            os.makedirs(gitdir)
+            os.makedirs(os.path.join(wt, "scripts"))
+            with open(os.path.join(app, ".scrum.toml"), "w") as f:
+                f.write('gestion = "."\nsesion = ["better-auth.session_token"]  # cookie de login\n')
+            with open(os.path.join(wt, ".git"), "w") as f:
+                f.write(f"gitdir: {gitdir}\n")
+            with open(os.path.join(gitdir, "scrum-dev.json"), "w") as f:
+                json.dump({"id": "x", "project": app, "gestion": app}, f)
+            with open(os.path.join(wt, "scripts", "captura.ts"), "w") as f:
+                f.write('await page.context().addCookies([{ name: "better-auth.session_token" }]);\n')
+            with open(os.path.join(wt, "scripts", "limpio.ts"), "w") as f:
+                f.write('process.env.BETTER_AUTH_SECRET ??= "secreto-de-prueba";\n')
+            cases = [
+                ("npx tsx scripts/captura.ts", wt, True),
+                (f"cd /tmp && node {wt}/scripts/captura.ts", wt, True),
+                ("node -e 'document.cookie=\"better-auth.session_token=x\"'", wt, True),
+                ("node <<EOF\nconst c = 'better-auth.session_token'\nEOF", wt, True),
+                ("npx tsx --test scripts/limpio.ts", wt, False),
+                ("npx tsc --noEmit && git status", wt, False),
+                ("npx tsx scripts/captura.ts", app, False),  # el PO, en el checkout principal
+            ]
+            script = (
+                f"const g = await import({json.dumps(os.path.abspath(os.path.join(os.path.dirname(GUARD), '../lib/shell_guard.js')))});"
+                "const r = []; for (const [c, dir] of JSON.parse(process.argv[1])) {"
+                " try { g.enforceSesionSoloPo(process.argv[2], {tool: 'bash', input: {command: c}}, dir); r.push(false); }"
+                " catch (e) { r.push(e.message.startsWith('bloqueado: sesion-solo-po')); } }"
+                "console.log(JSON.stringify(r));"
+            )
+            actual = subprocess.check_output(
+                ["node", "--input-type=module", "-e", script, json.dumps([[c, d] for c, d, _ in cases]), temp],
+                text=True,
+            )
+            self.assertEqual(json.loads(actual), [b for _, _, b in cases])
+
     def test_ruta_git_es_dato_no_codigo_shell(self):
         with tempfile.TemporaryDirectory() as temp:
             project = os.path.join(temp, "$(touch marcador_inyeccion)")
