@@ -35,6 +35,8 @@ import unicodedata
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 
+import pm_sessions
+
 try:
     import gestion  # type: ignore
 except ImportError:
@@ -272,16 +274,23 @@ def buzon_propio(root: str, titulo: str | None = None, sesion: str | None = None
     env = (os.environ.get("AGENT_RELAY_BUZON") or "").strip()
     if env:
         return env
+    records = pm_sessions.registry(root) if sesion else None
+    if records is not None:
+        for pm, entry in records.items():
+            if entry["id"] == sesion and not entry.get("creating"):
+                return pm
     if sesion:
         try:
             cand, con_identidad = _buzon_por_sesion(root, sesion, db_path)
         except Exception:
             cand, con_identidad = None, False
         if cand:
-            return cand
+            return None if records is not None and pm_sessions.managed(cand) else cand
         if con_identidad:
             return None
     titulo = (titulo or "").strip()
+    if records is not None and pm_sessions.managed(plain(titulo)):
+        return None
     return titulo if titulo in mailboxes(root) else None
 
 
@@ -477,6 +486,15 @@ def _review_pending(root: str, entry: dict, db_path: str) -> bool:
     return False
 
 
+def read_dev_prompt(path: str) -> str:
+    with open(path, encoding="utf-8-sig") as file:
+        text = file.read()
+    first = text.partition("\n")[0]
+    if not re.fullmatch(r"TO:[ \t]+\S.*", first):
+        raise ValueError(f"{path}: el prompt del dev debe comenzar con `TO: <agente>`")
+    return text
+
+
 def lanzar(root: str, pm: str, ticket: str, prompt: str, sender: str | None = None, *, retry: bool = False, project: str | None = None, linea: str | None = None) -> str:
     """Encola un pedido en inbox/.lanzar/. Vuelve al instante con el id del pedido."""
     sender = sender or pm
@@ -487,6 +505,7 @@ def lanzar(root: str, pm: str, ticket: str, prompt: str, sender: str | None = No
     prompt = os.path.abspath(os.path.expanduser(prompt))
     if not os.path.isfile(prompt):
         raise ValueError(f"prompt not found: {prompt}")
+    read_dev_prompt(prompt)
     # El lanzador solo observa <buzón>/.lanzar/: un pedido encolado en otra carpeta queda varado
     # sin error (2026-11-04: 6 pedidos en <proyecto>/.lanzar/ porque el PM pasó la raíz del
     # proyecto). Una raíz que no existe o que contiene un inbox/ no es el buzón.

@@ -34,12 +34,31 @@ human decision at every step.
 | Stakeholder | The human | Prioritizes, decides, accepts | Edit the board rows of others |
 | Auditor | One agent session, optional, outside the flow and without a mailbox | Measures the runtime's records when the human asks (or every few hours) and reports to the human with evidence | Receive progress reports, prioritize, assign, launch devs, kill processes, edit code |
 | PO | Agente responsable del producto, bajo las decisiones del dueño | Revisa alcance, prioridad y dependencias; presenta localhost al dueño, ejecuta merge y cierre de preview/worktree con gate integrado | Sustituir la verificación técnica del PM |
-| PM | One agent session (or the human) | Escribe tickets, verifica commits y reportes, sube la rama revisada y abre el PR; actualiza closed con evidencia del cierre del PO | Implementar lo que revisa o hacer merge a main |
+| PM | Sesión principal persistente e independiente (o el humano) | Escribe tickets, verifica commits y reportes, sube la rama revisada y abre el PR; actualiza closed con evidencia del cierre del PO | Implementar lo que revisa o hacer merge a main |
 | Dev | A fresh agent session for **one** task (one-shot) | Implementa, prueba, hace commits en su worktree y entrega SHA, reporte y bitácora | Hacer push, abrir PR, hacer merge o cerrar su ticket |
 | Gate | Tests, scripts, hidden evaluation sets | Mechanical verdict | Get changed by the dev it judges |
 
 A PM that edits the artifact under review is reviewing its own work. The human decides; the PM
 recommends with evidence and does not decide for the human.
+
+### PO: establecer los PM antes de delegar
+
+Cada PM conserva su sesión durante la línea de trabajo: recibe varios encargos y retornos,
+mantiene su buzón y focus, y puede reanudarse cuando el PO termina su turno. El PO reutiliza
+esa sesión; no crea un PM nuevo por ticket ni usa subagentes para ejercer el rol de PM.
+La regla one-shot corresponde a los devs, no a los PM.
+
+Antes de asignar una línea, el PO comprueba y registra en su focus: rol, línea, ID de sesión,
+buzón y archivo focus del PM. Un título «PM» o una respuesta de subagente no acredita el rol:
+debe ser una sesión principal independiente, con identidad verificada en el runtime y una
+lectura de su buzón mediante `inbox.py read` para que el wake pueda encontrarla. En OpenCode,
+ver [adapters/opencode.md](adapters/opencode.md), «Sesiones persistentes de PM».
+
+En OpenCode, usa `wake.py --pm` para consultar, adoptar, crear o reemplazar el ID registrado
+por buzón. El guard y el wake comparten el registro. La sesión vive siempre en el checkout
+principal de la app, nunca en la carpeta de gestión: ahí el dueño la monitorea. Ver [adapters/opencode.md](adapters/opencode.md).
+Antes de un relevo, verifica encargos activos y conserva su focus. Si no puedes reanudar la
+sesión o hay una identidad ambigua, informa el bloqueo al dueño.
 
 ## Two ways to run the board
 
@@ -151,8 +170,9 @@ pending → in progress → reported → closed
     El PM verifica; si main avanzó, la reubica en su worktree con `dev_worktree.py reubicar`
     (resuelve allí los conflictos, nunca en una rama paralela). Luego hace push de la rama, abre el
     PR y registra su identidad/head real con `registrar-pr` antes de avisar al PO; el PO autoriza y ejecuta el merge a main.
-    El PO presenta una vista previa localhost del SHA del PR con los cambios a revisar
-    (`references/pr-preview.md`). Tras el merge apaga su preview, sincroniza main y ejecuta
+    El PO ejecuta `registrar-preview --preparar` para el pedido que el dueño quiere revisar antes de
+    iniciar o reutilizar su vista previa localhost del SHA del PR (`references/pr-preview.md`).
+    Tras el merge apaga su preview, sincroniza main y ejecuta
     `dev_worktree.py cerrar <gestion/inbox> --pedido <ID> --integrado <SHA> --sincronizar`:
     exige sesión idle, entrega integrada y gate verde del SHA actual antes de eliminar worktree
     y rama. El gate sale de `gate = "<comando>"` en `.scrum.toml` (p. ej. `gate = "npx tsc --noEmit && npx vitest run"`); una entrega que no se integra, o que un relanzamiento dejó `superseded`, se retira con `descartar --motivo` en vez de cerrarse. El PO reutiliza ese PR y registra el preview con `registrar-preview` (o `--sin-preview`

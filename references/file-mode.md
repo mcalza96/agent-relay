@@ -37,6 +37,10 @@ lines of work; `references/focus-log.md`).
 
 ## Lanes
 
+Antes de delegar una lane, el PO aplica «PO: establecer los PM antes de delegar» de `SKILL.md`:
+reutiliza una sesión principal persistente por PM y registra su identidad, buzón y focus.
+Los encargos sucesivos van a ese buzón; los devs de cada encargo siguen siendo one-shot.
+
 A lane is a set of files that only one agent may touch at a time. Two agents writing the same file
 overwrite each other, and the board never notices.
 

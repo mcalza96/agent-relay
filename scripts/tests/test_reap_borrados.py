@@ -23,6 +23,10 @@ class BorradosTest(unittest.TestCase):
         self.project = os.path.join(self.tmp.name, "proj")
         self.root = os.path.join(self.project, "inbox")
         os.makedirs(self.root, exist_ok=True)
+        # El checkout principal: las sesiones de PO/PM solo valen ahí (pm_sessions.home).
+        os.makedirs(os.path.join(self.project, ".git"), exist_ok=True)
+        with open(os.path.join(self.project, ".scrum.toml"), "w") as f:
+            f.write('gestion = "."\n')
         self.db_path = os.path.join(self.tmp.name, "opencode.db")
         wake.DB = self.db_path
         self.db = sqlite3.connect(self.db_path)
@@ -54,6 +58,11 @@ class BorradosTest(unittest.TestCase):
             self.db.execute("insert into session_message values (?,?,?,?)",
                             (sid, "assistant", t + i, json.dumps({"content": [tool]})))
         self.db.commit()
+        if to == box:
+            self.register(box, sid)
+
+    def register(self, box, sid):
+        wake.pm_sessions.save(self.root, {**wake.pm_sessions.registry(self.root), box: {"id": sid}})
 
     def dev_session(self, sid, parent, t, busy=False, ticket="CAL-1"):
         self.db.execute(
@@ -132,6 +141,18 @@ class BorradosTest(unittest.TestCase):
         self.borrados_de()
         self.assertEqual(self.borrados, [])
 
+    def test_lectora_de_dos_buzones_se_borra_una_vez(self):
+        self.buzon("PM-a", "PM-b")
+        self.pm_session("ses_x", "PM-a", 1)
+        tool = {"type": "tool", "state": {"input": {
+            "command": f"inbox.py read {self.root} PM-b"}}}
+        self.db.execute("insert into session_message values (?,?,?,?)",
+                        ("ses_x", "assistant", 2, json.dumps({"content": [tool]})))
+        self.pm_session("ses_a", "PM-a", 3, to="PM-a")
+        self.pm_session("ses_b", "PM-b", 4, to="PM-b")
+        self.borrados_de()
+        self.assertEqual(self.borrados, ["ses_x"])
+
     def test_vieja_con_hijo_sin_procesar_no_se_borra(self):
         self.buzon("PM-a")
         self.pm_session("ses_vieja", "PM-a", 1, to="PM-a")
@@ -152,6 +173,7 @@ class BorradosTest(unittest.TestCase):
                             "input": {"command": f"inbox.py read {self.root} PM-b"}}}]}),))
         self.db.commit()
         self.pm_session("ses_nueva", "PM-a", 2, to="PM-a")
+        self.register("PM-b", "ses_vieja")
         self.assertEqual(wake.find_session(self.db, self.root, "PM-b"), "ses_vieja")
         self.borrados_de()
         self.assertEqual(self.borrados, [])
@@ -211,8 +233,7 @@ class BorradosTest(unittest.TestCase):
 
     # -- la vigente del PO nunca entra en la lista ---------------------------
     def test_po_vigente_sin_firma_tampoco_se_borra(self):
-        # Otra sesión más nueva leyó PO sin firmarse PO: ella es la vigente computada
-        # de PO y vieja de PM-a; por ser vigente (incluido PO) no entra en la lista.
+        # La sesión registrada para PO también leyó PM-a. El reap debe conservarla.
         self.buzon("PO", "PM-a")
         self.pm_session("ses_x", "PM-a", 1)  # sin TO: pasa el filtro de identidad
         self.db.execute("insert into session_message values ('ses_x','assistant',2,?)",
@@ -221,6 +242,7 @@ class BorradosTest(unittest.TestCase):
         self.pm_session("ses_pm", "PM-a", 3, to="PM-a")
         self.pm_session("ses_po", "PO", 0.5, to="PO")
         self.db.commit()
+        self.register("PO", "ses_x")
         self.assertEqual(wake.find_session(self.db, self.root, "PO"), "ses_x")
         self.borrados_de()
         self.assertNotIn("ses_x", self.borrados)

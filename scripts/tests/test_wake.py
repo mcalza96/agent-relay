@@ -19,6 +19,10 @@ class WakeTest(unittest.TestCase):
         self.project = os.path.join(self.tmp.name, "proj")
         self.root = os.path.join(self.project, "inbox")
         os.makedirs(self.root)
+        # El checkout principal: las sesiones de PO/PM solo valen ahí (pm_sessions.home).
+        os.makedirs(os.path.join(self.project, ".git"), exist_ok=True)
+        with open(os.path.join(self.project, ".scrum.toml"), "w") as f:
+            f.write('gestion = "."\n')
         wake.DB = os.path.join(self.tmp.name, "opencode.db")
         self.db = sqlite3.connect(wake.DB)
         self.db.executescript(
@@ -42,6 +46,14 @@ class WakeTest(unittest.TestCase):
         self.db.execute("insert into session_message values (?,'assistant',?,?)",
                         (sid, t, json.dumps({"content": [tool]})))
         self.db.commit()
+        if parent is None:
+            for pm in ("PO", "PM-ui", "PM-calidad", "PM-auditoria"):
+                if sid in wake.find_all_sessions(self.db, self.root, pm):
+                    self.register(self.root, pm, sid)
+                    break
+
+    def register(self, root, pm, sid):
+        wake.pm_sessions.save(root, {**wake.pm_sessions.registry(root), pm: {"id": sid}})
 
     def send(self, sid, text):
         self.sent.append((sid, text))
@@ -100,11 +112,11 @@ class WakeTest(unittest.TestCase):
                         (json.dumps({"text": '\"Eres PM-auditoría. Ejecuta: inbox.py read inbox PM-auditoria\"'}),))
         self.db.commit()
         self.assertEqual(wake.addressee(self.db, "ses_aud"), "PM-auditoria")
-        self.assertEqual(wake.find_session(self.db, self.root, "PM-ui"), "ses_ui")
+        self.assertEqual(wake.find_all_sessions(self.db, self.root, "PM-ui"), ["ses_ui"])
         self.db.execute("insert into session_message values ('ses_aud','assistant',3,?)",
                         (json.dumps({"content": [{"type":"tool", "state":{"input":{"command":f"inbox.py read {self.root} PM-auditoria"}}}]}),))
         self.db.commit()
-        self.assertEqual(wake.find_session(self.db, self.root, "PM-auditoria"), "ses_aud")
+        self.assertEqual(wake.find_all_sessions(self.db, self.root, "PM-auditoria"), ["ses_aud"])
 
     def test_a_session_that_signs_as_another_pm_does_not_take_it(self):
         # 2026-11-03: the owner opened the PO by hand («toma el papel de PO…», no TO:). It read
@@ -116,6 +128,7 @@ class WakeTest(unittest.TestCase):
         self.db.execute("insert into session_message values ('ses_po','assistant',3,?)",
                         (json.dumps({"content": [tool]}),))
         self.db.commit()
+        self.register(self.root, "PM-ui", "ses_ui")
         inbox.send(self.root, "PM-ui", "PO", "R-9")
         self.wake()
         self.assertEqual([s for s, _ in self.sent], ["ses_ui"])
@@ -135,7 +148,7 @@ class WakeTest(unittest.TestCase):
     def test_a_read_from_before_the_move_still_finds_the_pm(self):
         # 2026-11-05 13:13: after gestion/ moved to a sibling repo, PM-calidad had only read
         # proj/gestion/inbox (gone); every wake said «no opencode session» and it never woke.
-        os.makedirs(os.path.join(self.project, ".git"))
+        os.makedirs(os.path.join(self.project, ".git"), exist_ok=True)
         nuevo = os.path.join(self.tmp.name, "proj-gestion", "inbox")
         os.makedirs(nuevo)
         with open(os.path.join(self.project, ".scrum.toml"), "w") as f:
@@ -143,9 +156,9 @@ class WakeTest(unittest.TestCase):
         viejo = os.path.join(self.project, "gestion", "inbox")
         self.session("ses_ui", f"inbox.py read {viejo} PM-ui", 1)
         self.session("ses_otro", f"inbox.py read {self.tmp.name}/otro/inbox PM-ui", 2)  # other project
-        self.assertEqual(wake.find_session(self.db, nuevo, "PM-ui"), "ses_ui")
+        self.assertEqual(wake.find_all_sessions(self.db, nuevo, "PM-ui"), ["ses_ui"])
         self.session("ses_repo", f"inbox.py read {self.project} PM-ui", 3)  # the repo as argument
-        self.assertEqual(wake.find_session(self.db, nuevo, "PM-ui"), "ses_repo")
+        self.assertEqual(wake.find_all_sessions(self.db, nuevo, "PM-ui"), ["ses_repo", "ses_ui"])
 
     def test_to_counts_only_when_it_opens_the_prompt(self):
         # 2026-11-02: a PM's relaunch prompt said "launch devs with `TO: dev R-<n>`"; read anywhere,
@@ -164,6 +177,40 @@ class WakeTest(unittest.TestCase):
         inbox.send(self.root, "PM-auditoria", "PO", "MON-2")
         wake.run(self.root, "PM-auditoria", send=self.send, wait=0, poll=0)
         self.assertEqual([s for s, _ in self.sent], ["ses_aud"])
+
+    def test_duplicate_reader_does_not_take_registered_mailbox(self):
+        self.session("ses_original", f"inbox.py read {self.root} PM-ui", 1)
+        self.session("ses_duplicate", f"inbox.py read {self.root} PM-ui", 2)
+        self.register(self.root, "PM-ui", "ses_original")
+        inbox.send(self.root, "PM-ui", "PO", "encargo")
+        self.wake()
+        self.assertEqual([sid for sid, _ in self.sent], ["ses_original"])
+
+    def test_missing_registered_session_leaves_mail_unread(self):
+        self.session("ses_duplicate", f"inbox.py read {self.root} PM-ui", 1)
+        self.register(self.root, "PM-ui", "ses_missing")
+        inbox.send(self.root, "PM-ui", "PO", "encargo")
+        self.assertIn("no opencode session registered", self.wake())
+        self.assertTrue(inbox.messages(self.root, "PM-ui")[0].unread)
+        self.assertEqual(self.sent, [])
+
+    def test_duplicate_does_not_get_registered_mail_in_context(self):
+        self.session("ses_original", f"inbox.py read {self.root} PM-ui", 1)
+        self.session("ses_duplicate", f"inbox.py read {self.root} PM-ui", 2)
+        self.register(self.root, "PM-ui", "ses_original")
+        self.assertEqual(inbox.buzon_propio(self.root, "PM-ui", "ses_original", wake.DB), "PM-ui")
+        self.assertIsNone(inbox.buzon_propio(self.root, "PM-ui", "ses_duplicate", wake.DB))
+
+    def test_failed_dispatch_can_retry(self):
+        self.session("ses_ui", f"inbox.py read {self.root} PM-ui", 1)
+        inbox.send(self.root, "PM-ui", "PO", "encargo")
+
+        def fail(sid, text):
+            raise RuntimeError("servicio no disponible")
+
+        self.assertIn("wake not sent", wake.run(self.root, "PM-ui", wait=0, send=fail))
+        self.wake()
+        self.assertEqual([sid for sid, _ in self.sent], ["ses_ui"])
 
     def test_wakes_again_only_for_new_ids(self):
         self.session("ses_ui", f"inbox.py read {self.root} PM-ui", 1)
@@ -211,7 +258,8 @@ class WakeTest(unittest.TestCase):
 
     def test_cap_busy_missing_and_lock(self):
         inbox.send(self.root, "PM-ui", "PO", "one")
-        self.assertTrue(self.wake().startswith("skipped: no opencode session"))
+        wake.pm_sessions.save(self.root, {})
+        self.assertTrue(self.wake().startswith("skipped: no opencode session registered"))
         self.session("ses_ui", f"inbox.py read {self.root} PM-ui", 1, busy=True)
         self.assertTrue(self.wake().startswith("skipped: ses_ui busy"))
         self.db.execute("update session_v2 set time_busy = 1, time_idle = 2")

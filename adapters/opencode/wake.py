@@ -6,6 +6,7 @@
                                  the repo's stale worktrees and idle agent postgres; reports open PR HEADs to PO
     wake.py --reap <repo>        run every minute by inbox.js: tells each PM that a dev of theirs
                                  finished, unless the dev already wrote to them (reap_finished)
+    wake.py --pm <inbox> [buzón [--adoptar ID | --repo REPO] [--reemplazar ID]]
     wake.py --activos <repo> [min]  the sessions with real activity in the last min minutes
                                  (default 10): the only evidence that someone is working
     wake.py --cerrar-en-seco <repo>  qué filas reported cerraría el barrido y por qué, sin escribir
@@ -16,9 +17,8 @@ is found with gestion.inbox_root, so a launchd job never hard-codes where the ma
 (2026-11-05): ORDEN-4 moved inbox/ to gestion/inbox/ and the sweep, still pointing at the old
 path, recreated inbox/ at the root: nobody woke for an hour and its alarms went unread.
 
-It finds the PM's session in opencode's database: the newest top-level session that ran
-`inbox.py read <root> PM-ui`. It waits until that session is idle, then sends it one turn with
-`opencode run --session` through the running service, so the turn shows live in the PM's window.
+PO and PM mailboxes use their registered OpenCode session. Earlier mailbox reads provide
+candidates for adoption. The running service accepts a prompt only for the registered ID.
 
 - No cap on wakes (owner, 2026-11-04: «quita el límite de despertares»). The busy check is what keeps a
   session from being flooded: a busy session gets nothing; when it stops, one turn carries every
@@ -55,6 +55,7 @@ manual `scripts/archivar.py <repo> --tableros`, without concurrent editors.
 """
 from __future__ import annotations
 
+import argparse
 import datetime
 from contextlib import closing
 import fcntl
@@ -75,6 +76,7 @@ import cierre_auto  # noqa: E402
 import gestion  # noqa: E402
 import inbox  # noqa: E402
 import pr_watch  # noqa: E402
+import pm_sessions  # noqa: E402
 import stale_worktrees  # noqa: E402
 
 WAIT = 30 * 60   # seconds to wait for a busy session before giving up
@@ -252,7 +254,8 @@ def find_all_sessions(db: sqlite3.Connection, root: str, pm: str, _rows=None,
 
 
 def find_session(db: sqlite3.Connection, root: str, pm: str) -> str | None:
-    """Newest top-level, unarchived session that ran `inbox.py read` on this mailbox."""
+    if pm_sessions.managed(pm):
+        return pm_sessions.current(db, root, plain(pm))
     sids = find_all_sessions(db, root, pm)
     return sids[0] if sids else None
 
@@ -317,7 +320,7 @@ def alert_failed(db: sqlite3.Connection, root: str, pm: str, sid: str) -> str | 
     inbox.send(root, "PO", "barrido",
                f"{pm} no responde: su sesión {sid} terminó su último turno con error ({failed[1]}). "
                f"Tiene {len(unread)} sin leer. Despertarla de nuevo falla igual: relánzalo en una "
-               f"sesión nueva que lea su buzón.")
+               f"sesión registrada con wake.py --pm y --reemplazar {sid}.")
     return mark
 
 
@@ -868,8 +871,8 @@ def _pm_delete_candidates(db: sqlite3.Connection, root: str,
         if deadline is not None and time.monotonic() > deadline:
             return [], False
         todas[pm] = find_all_sessions(db, root, pm, _rows=rows, _ident=ident)
-    vigentes = {pm: sids[0] for pm, sids in todas.items() if sids}
-    en_uso = set(vigentes.values())
+    vigentes = {pm: pm_sessions.current(db, root, plain(pm)) for pm in boxes}
+    protegidas_o_programadas = set(vigentes.values())
     aviso = inbox.devs_procesados(root)
     lanzar = _lanzar_sids(root)
     out: list[tuple[str, str, str]] = []
@@ -877,9 +880,9 @@ def _pm_delete_candidates(db: sqlite3.Connection, root: str,
         nueva = vigentes.get(pm)
         if not nueva:
             continue
-        for vieja in sids[1:]:
-            if vieja in en_uso:
-                continue  # es la vigente de otro buzón (incluido PO)
+        for vieja in sids:
+            if vieja in protegidas_o_programadas:
+                continue  # está registrada en otro buzón o ya se programó su borrado
             try:
                 if busy(db, vieja):
                     continue
@@ -893,6 +896,7 @@ def _pm_delete_candidates(db: sqlite3.Connection, root: str,
             if _has_live_dev_child(db, vieja, aviso, lanzar, ahora_ms):
                 continue
             out.append((pm, vieja, nueva))
+            protegidas_o_programadas.add(vieja)
     return out, True
 
 
@@ -965,7 +969,12 @@ def reap_borrados(repo: str, db_path: str = DB, en_seco: bool = False, delete=No
                 lines.append(f"borraría PM {vieja} (buzón {pm}): PM reemplazado por {nueva}")
                 continue
             try:
-                _borrar_sesion(vieja, runner=delete)
+                with pm_sessions.locked(root):
+                    records = pm_sessions.registry(root)
+                    if (records.get(plain(pm), {}).get("id") != nueva
+                            or any(record["id"] == vieja for record in records.values())):
+                        continue
+                    _borrar_sesion(vieja, runner=delete)
             except Exception as e:
                 log(root, pm, f"borrado falló {vieja} (PM reemplazado por {nueva}): {e}")
                 lines.append(f"borrado falló {vieja}: {e}")
@@ -982,9 +991,8 @@ def sweep(repo: str, now: float | None = None, idle: float = IDLE, stale: float 
           send=None) -> list[str]:
     """Nudge every idle PM once per idle stretch. Returns one decision per PM with a session."""
     root = gestion.inbox_root(repo)
-    send = send or (lambda sid, text: subprocess.Popen(
-        [opencode(), "run", "--session", sid, text],
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True))
+    if send is None:
+        send = send_prompt
     now = time.time() if now is None else now
     done: list[str] = []
     # aviso de dev terminado, un solo punto que cubre 100% (barrido).
@@ -1025,15 +1033,18 @@ def sweep(repo: str, now: float | None = None, idle: float = IDLE, stale: float 
                     inbox.send(root, "PO", "barrido",
                                f"[bloqueo] Pausa activa ({paused['ticket']}) y su dueño {pm} lleva "
                                f"{idle_for / 60:.0f} min idle tras el empujón: nadie más puede "
-                               f"trabajar. Despiértalo o relanza un {pm} nuevo.")
+                               f"trabajar. Revisa su sesión registrada {sid}.")
                     log(root, pm, f"pause owner idle {idle_for / 60:.0f} min, PO told")
                     done.append(f"{pm} {sid}: pause owner idle, the PO was told")
                     continue
                 done.append(f"{pm} {sid}: already nudged, waiting for news")
                 continue
-            log(root, pm, f"nudged {sid} after {idle_for / 60:.0f} min idle")
             text = PAUSE_NUDGE if owner else NUDGE
-            send(sid, text.format(pm=pm, minutes=round(idle_for / 60), ticket=(paused or {}).get("ticket")))
+            if not dispatch(db, root, pm, sid,
+                            text.format(pm=pm, minutes=round(idle_for / 60), ticket=(paused or {}).get("ticket")),
+                            send):
+                continue
+            log(root, pm, f"nudged {sid} after {idle_for / 60:.0f} min idle")
             done.append(f"{pm} {sid}: nudged after {idle_for / 60:.0f} min idle")
     finally:
         db.close()
@@ -1064,11 +1075,30 @@ def reap(repo: str, older: float = 24.0) -> list[str]:
     return lines or ["nothing to reap"]
 
 
+def send_prompt(sid: str, text: str):
+    # El endpoint exige un ID existente. La CLI run --session puede crearlo si desapareció.
+    return pm_sessions.api(opencode(), "session.prompt", sid, {"text": text, "delivery": "queue"})
+
+
+def dispatch(db, root, pm, sid, text, send) -> bool:
+    try:
+        with pm_sessions.locked(root):
+            if find_session(db, root, pm) != sid or busy(db, sid):
+                return False
+            if not last_prompt(db, sid):
+                text = (f"TO: {pm}\nEres la sesión principal registrada de Agent Relay para {pm}. "
+                        f"Lee la skill scrum-kanban-agents y usa tu buzón en {root}.\n\n" + text)
+            send(sid, text)
+            return True
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+        log(root, pm, f"wake failed for {sid}: {exc}")
+        return False
+
+
 def run(root: str, pm: str, wait: float = WAIT, poll: float = POLL, send=None) -> str:
     """Wake pm's session while new unread ids arrive. Returns the last decision logged."""
-    send = send or (lambda sid, text: subprocess.run([opencode(), "run", "--session", sid, text],
-                                                     stdout=subprocess.DEVNULL,
-                                                     stderr=subprocess.DEVNULL))
+    if send is None:
+        send = send_prompt
     with open(os.path.join(root, f".wake-{pm}.lock"), "w") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -1098,7 +1128,9 @@ def _loop(db, root, pm, wait, poll, send) -> str:
                 _notify_po_bloqueo(root, pm, msgs, "skipped sin sesión")
             except Exception:
                 pass
-            what = "skipped: no opencode session has run `inbox.py read` on this mailbox"
+            what = ("skipped: no opencode session registered for this mailbox"
+                    if pm_sessions.managed(pm) else
+                    "skipped: no opencode session has run `inbox.py read` on this mailbox")
             log(root, pm, what)
             break
         woken = woken_ids(root, pm, sid)
@@ -1115,9 +1147,13 @@ def _loop(db, root, pm, wait, poll, send) -> str:
             break
         unread = [m.id for m in inbox.messages(root, pm) if m.unread]  # what came during the turn too
         what = f"woke {sid} for {' '.join(unread)}"
-        log(root, pm, what)
+        if not unread:
+            break
         script = os.path.abspath(inbox.__file__)
-        send(sid, TEXT.format(pm=pm, ids=", ".join(unread), script=script, root=root))
+        text = TEXT.format(pm=pm, ids=", ".join(unread), script=script, root=root)
+        if not dispatch(db, root, pm, sid, text, send):
+            return "wake not sent; mail remains unread"
+        log(root, pm, what)
         if alert_failed(db, root, pm, sid):
             what = f"{what}; the turn failed, the PO was told"
             break
@@ -1165,7 +1201,63 @@ def activos(repo: str, minutes: float = 10, db_path: str = DB, at: float | None 
         db.close()
 
 
+def manage_pm(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="wake.py --pm")
+    parser.add_argument("inbox")
+    parser.add_argument("buzon", nargs="?")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--adoptar", metavar="ID")
+    mode.add_argument("--repo", help="checkout principal para crear una sesión")
+    parser.add_argument("--reemplazar", metavar="ID_ACTUAL")
+    args = parser.parse_args(argv)
+    root = mailbox_root(args.inbox)
+    with closing(sqlite3.connect(f"file:{DB}?mode=ro", uri=True)) as db:
+        if not args.buzon:
+            if args.adoptar or args.repo or args.reemplazar:
+                parser.error("indica el buzón")
+            for pm, entry in sorted(pm_sessions.registry(root).items()):
+                print(pm, entry["id"], "vigente" if find_session(db, root, pm) else "bloqueado")
+            return 0
+        pm = inbox.plain(args.buzon)
+        inbox.path_of(root, pm)
+        if not args.adoptar and not args.repo:
+            if args.reemplazar:
+                parser.error("--reemplazar requiere --adoptar o --repo")
+            entry = pm_sessions.registry(root).get(pm, {})
+            print(pm, entry.get("id", "sin registro"),
+                  "vigente" if find_session(db, root, pm) else "bloqueado")
+            for sid in find_all_sessions(db, root, pm):
+                print("candidata", sid)
+            return 0
+
+        def create(sid, title):
+            session = pm_sessions.api(opencode(), "session.create", data={
+                "id": sid, "title": title, "location": {"directory": repo},
+            })
+            if session["id"] != sid:
+                raise RuntimeError(f"OpenCode devolvió un ID inesperado: {session['id']}")
+
+        if args.repo:
+            repo = os.path.realpath(repo_arg(args.repo))
+            if not pm_sessions.home(repo, root):
+                parser.error("--repo debe ser el checkout principal de la app, que declara su "
+                             "gestión en .scrum.toml y usa el inbox indicado")
+        def active(_db, sid):
+            return sid in pm_sessions.api(opencode(), "session.active")
+
+        sid = pm_sessions.configure(db, root, pm, adopt=args.adoptar, replace=args.reemplazar,
+                                    create=create, candidates=find_all_sessions, busy=active)
+        print(pm, sid)
+        return 0
+
+
 def main(argv: list[str]) -> int:
+    if argv[:1] == ["--pm"]:
+        try:
+            return manage_pm(argv[1:])
+        except (ValueError, OSError, RuntimeError, subprocess.SubprocessError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
     if len(argv) in (2, 3) and argv[0] == "--activos":
         repo = os.path.abspath(argv[1])
         mins = float(argv[2]) if len(argv) == 3 else 10
@@ -1192,9 +1284,10 @@ def main(argv: list[str]) -> int:
             return 2
         root = mailbox_root(repo)
         t0 = time.monotonic()
-        for line in reap_finished(repo):
-            log(root, "aviso-dev", line)
-            print(line)
+        if not en_seco:
+            for line in reap_finished(repo):
+                log(root, "aviso-dev", line)
+                print(line)
         for line in reap_borrados(repo, en_seco=en_seco):
             print(line)
         if en_seco:

@@ -71,6 +71,54 @@ class GuardGitTest(unittest.TestCase):
                     self.assertEqual(res["regla"], regla)
 
 
+    def test_alta_directa_de_pm_por_shell(self):
+        cases = [
+            ('opencode run --title "PM-nucleo" "lee tu buzón"', True),
+            ('cd /tmp && /opt/bin/opencode run --title=PM-ranking x', True),
+            ('opencode run --title PM-PO265 x', True),
+            ("opencode api session.create --data '{\"title\":\"PM-ranking\"}'", True),
+            ('opencode run --title "dev SIM-270" x', False),
+            ("echo 'opencode run --title PM-ranking x'", False),
+            ('python3 wake.py --pm inbox PM-ranking --repo .', False),
+        ]
+        script = (
+            f"const g = await import({json.dumps(os.path.abspath(GUARD))});"
+            "console.log(JSON.stringify(JSON.parse(process.argv[1]).map(g.isDirectPmLaunch)));"
+        )
+        actual = subprocess.check_output(
+            ["node", "--input-type=module", "-e", script, json.dumps([cmd for cmd, _ in cases])],
+            text=True,
+        )
+        self.assertEqual(json.loads(actual), [blocked for _, blocked in cases])
+
+    def test_skill_instalada_solo_avanza(self):
+        # 2026-11-13: el PO de costos «actualizó» la skill con reset --hard y mv a un respaldo.
+        S = "/Users/u/.claude/skills/scrum-kanban-agents"
+        cases = [
+            (f"git -C {S} reset --hard origin/main", "", True),
+            (f"cd {S} && git checkout -- .", "", True),
+            (f"git -C {S} clean -fd", "", True),
+            (f"git -C {S} stash", "", True),
+            (f"mv {S}/scripts/pm_sessions.py /tmp/x/", "", True),
+            ("git reset --hard origin/main", S, True),
+            ("rm adapters/lib/shell_guard.js", S, True),
+            (f"git -C {S} pull --ff-only", "", False),
+            (f"git -C {S} fetch origin && git -C {S} status --short", "", False),
+            (f"cd {S} && python3 -m unittest discover -s scripts/tests", "", False),
+            (f"python3 {S}/scripts/inbox.py read inbox PO", "", False),
+            ("git reset --hard origin/main", "/Users/u/.scrum-worktrees/agent-relay/x", False),
+        ]
+        script = (
+            f"const g = await import({json.dumps(os.path.abspath(GUARD))});"
+            "console.log(JSON.stringify(JSON.parse(process.argv[1]).map(([c, w]) =>"
+            " g.isSkillInstaladaDestructiva(c, w))));"
+        )
+        actual = subprocess.check_output(
+            ["node", "--input-type=module", "-e", script, json.dumps([[c, w] for c, w, _ in cases])],
+            text=True,
+        )
+        self.assertEqual(json.loads(actual), [b for _, _, b in cases])
+
     def test_ruta_git_es_dato_no_codigo_shell(self):
         with tempfile.TemporaryDirectory() as temp:
             project = os.path.join(temp, "$(touch marcador_inyeccion)")
@@ -297,7 +345,7 @@ class SegundoPlanoTest(unittest.TestCase):
                      # `opencode run --session` espera la respuesta (2026-11-13); --format es instantáneo.
                      "cd /tmp/w && /Users/u/.opencode/bin/opencode run --session ses_abc123 \"Tienes un encargo\" 2>&1 | tail": True,
                      "opencode run --session ses_x \"msg\"": True,
-                     "opencode run --format json --title \"PM-x\" 2>&1 | head": False,
+                     "opencode run --format json --title \"dev-x\" 2>&1 | head": False,
                      "opencode run --help 2>&1 | head": False,
                      # `npx tsx scripts/<x>.ts` (compila+ejecuta) bloquea igual que --test.
                      "npx tsx scripts/tarea-larga.ts 2>&1 | tail -n 20": True,

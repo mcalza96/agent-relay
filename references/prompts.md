@@ -57,8 +57,9 @@ En su lugar:
    fila en `reported` y avisa al PM por buzón: `inbox.py send --to PM-x` citando ticket y ruta del reporte.
    `wake.py` despierta al PM.
 
-`subagent` para devs queda **reemplazado** por este flujo; no usarlo para lanzar devs (sigue disponible
-para otras herramientas si hiciera falta).
+`subagent` para devs queda **reemplazado** por este flujo. Tampoco se usa para crear PM:
+el PO aplica «PO: establecer los PM antes de delegar» de `SKILL.md` y reutiliza sus sesiones
+principales persistentes. Un análisis auxiliar acotado no asume el rol ni el buzón de un PM.
 
 ## Return prompts
 

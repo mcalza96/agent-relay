@@ -74,10 +74,9 @@ and nearly all of them were status echoes (D-282).
    dirigidos al PO; el aviso general sobra.
    - **opencode:** run `python3 <skill>/scripts/install.py <project>`. This writes minimal plugin and Python entrypoints, never copies implementations. They load `~/.agents/skills/scrum-kanban-agents` (or `SCRUM_SKILL`). Keep one skill installation; other agent directories link to it. Use `--replace` only after comparing old copies; use `--check` as the regression gate. Management repositories hold tickets and evidence, not adapter copies.
      It appends the line to the message right before the model call, passing the
-     session title as `--titulo` and the session id as `--sesion`; Python resuelve la
-     identidad en `buzon_propio()`: `AGENT_RELAY_BUZON`, el último buzón propio que esa sesión
-     leyó con `inbox.py read` (si la sesión firmó o declaró quién es, solo uno de los suyos:
-     una lectura ajena de revisión no cuenta), o el título si nombra un buzón exacto.
+     session title as `--titulo` and the session id as `--sesion`. En proyectos migrados,
+     PO y PM reciben la línea solo en el ID registrado para ese buzón. Para migrar, consultar
+     o reemplazar sesiones, ver [el adaptador OpenCode](../adapters/opencode.md).
      The line is not
      stored in the session, and sessions with a parent (one-shot devs) never get it. After every
      `opencode upgrade`, run `scripts/opencode_inbox_smoke.sh`: the plugin API it relies on is not

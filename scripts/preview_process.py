@@ -1,5 +1,6 @@
 """Identidad de un preview local; nunca mata por nombre ni por puerto solamente."""
 from datetime import datetime
+from ipaddress import ip_address
 import os
 from pathlib import Path
 import re
@@ -34,6 +35,16 @@ def listeners(port):
     if not isinstance(port, int) or isinstance(port, bool) or not 1 <= port <= 65535:
         raise ValueError('puerto inválido')
     return {int(p) for p in _run('lsof', '-nP', '-tiTCP:' + str(port), '-sTCP:LISTEN').splitlines()}
+
+
+def loopback_listener(pid: int, port: int) -> bool:
+    rows = _run('lsof', '-nP', '-a', '-p', str(pid), f'-iTCP:{port}', '-sTCP:LISTEN', '-Fn')
+    addresses = [line[1:].rpartition(':')[0].strip('[]') for line in rows.splitlines()
+                 if line.startswith('n')]
+    try:
+        return bool(addresses) and all(ip_address(host).is_loopback for host in addresses)
+    except ValueError:
+        return False
 
 
 def _started(value):

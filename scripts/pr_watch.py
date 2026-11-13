@@ -36,7 +36,7 @@ def _origin_name(url: str) -> str:
     return name
 
 
-def pull_identity(repo: str, number: int) -> dict:
+def pull_identity(repo: str, number: int, *, require_open: bool = False) -> dict:
     """Identidad observada del PR contra main en el repositorio de origin."""
     if not isinstance(number, int) or isinstance(number, bool) or number < 1:
         raise ValueError('PR inválido')
@@ -51,6 +51,8 @@ def pull_identity(repo: str, number: int) -> dict:
     pr = json.loads(_gh(repo, 'api', f'repos/{name}/pulls/{number}'))
     if not isinstance(pr, dict):
         raise ValueError('respuesta de PR inválida')
+    if require_open and (pr.get('state') != 'open' or pr.get('merged') is True):
+        raise ValueError('el PR ya no está abierto para revisión')
     base, head = pr.get('base') or {}, pr.get('head') or {}
     if any(not isinstance(value, dict) for value in (base, head)):
         raise ValueError('PR sin base/head verificable')
