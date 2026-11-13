@@ -35,6 +35,22 @@ Hard rules:
 - **Declare what you could not really run.** If something was only tested with mocks, say so in
   the summary.
 
+## Evidencia visual: el dev no inicia sesión (dueño, 2026-11-13)
+
+El dev no saca capturas ni hace verificaciones que necesiten login. No usa la cuenta del dueño, ni
+cookies firmadas, ni cuentas de prueba, ni previews con sesión. Su evidencia es código, tsc, tests y
+cualquier comprobación sin sesión. En el reporte deja la sección `## Qué mirar con sesión`: rutas,
+viewport, tema y qué debe verse. El PM la copia al aviso que manda al PO, y el PO levanta un
+localhost para que el dueño lo mire. El guard bloquea los intentos (regla `sesion-solo-po`).
+
+Por qué: en una semana, 9 de 31 devoluciones fueron por capturas con el código ya aceptado. Para
+conseguirlas, los devs forjaron la cookie del dueño contra producción.
+
+- El PM **no devuelve** un ticket por falta de capturas. Si `Qué mirar con sesión` falta o es
+  vaga, es una nota, salvo que el cambio no se pueda revisar sin ella.
+- Un ticket o prompt no pide capturas al dev. Si la vista no necesita sesión (una página pública),
+  la mira el PO en su localhost igual.
+
 ## Verification procedure (the PM)
 
 1. **Open the artifact** at the declared path. Never review only the description.

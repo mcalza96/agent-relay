@@ -22,6 +22,8 @@ that run in the container use `<exec prefix>`.
 - touching files outside lane `<LANE>`;
 - mutating stashes (shared across worktrees) or writing application code in the principal checkout;
 - overrides;
+- capturas, previews con sesión, cookies firmadas o cuentas de prueba: lo que necesite login va en
+  `## Qué mirar con sesión` del reporte, y el PO lo muestra al dueño;
 - changing the model, the effort, or the config;
 - hacer push, abrir PR, hacer merge a main o publicar. El PM sube la rama y abre el PR; el PO hace el merge.
 
@@ -30,14 +32,17 @@ If a gate seems to need a change: STOP and report.
 **Close, in this order. It is the same for every task, also when the deliverable is a plan, a
 ticket, or a measurement and not code:**
 1. The deliverable is at `<exact path>`. Say that path in the report.
-2. Haz `git commit --only <tus archivos> -m ...` en el worktree asignado. Registra el SHA con el comando
-   `dev_worktree.py entregar` indicado por el lanzador y ponlo en el reporte. Conserva el worktree:
-   el PM verifica, sube la rama y abre el PR. El PO presenta localhost al dueño y hace el merge;
-   después apaga el preview y retira el worktree con `dev_worktree.py cerrar`, sujeto al gate
-   del SHA integrado. El dev no borra su worktree ni inicia un preview adicional por su cuenta.
-3. Write `<path>/reports/<ID>.md`. Paste every output literally, with its `$ command`. End the
+2. Haz `git commit --only <tus archivos> -m ...` en el worktree asignado.
+3. Write `<path>/reports/<ID>.md` with that SHA (`git rev-parse HEAD`). Paste every output literally,
+   with its `$ command`. Include `## Qué mirar con sesión` when there is something to see. End the
    report with `## Logbook`: at most 10 lines, no times. Cover the phases you followed, what you
    repeated and why, where you got stuck, and what would have saved you time.
+   Then register the SHA with the `dev_worktree.py entregar` command the launcher gave you: it
+   rejects a report that is missing or does not cite the SHA, and a branch with copies of gestion
+   files. Conserva el worktree: el PM verifica, sube la rama y abre el PR. El PO presenta localhost
+   al dueño y hace el merge; después apaga el preview y retira el worktree con
+   `dev_worktree.py cerrar`, sujeto al gate del SHA integrado. El dev no borra su worktree ni inicia
+   un preview adicional por su cuenta.
 4. Set your row in `STATUS.md` to `reported`, with the time from `date` and the report path.
 5. Tell the PM: `inbox.py send --to <PM> --from dev-<ID> <inbox root> "[aviso] <ID> reported: <report path>"`.
 

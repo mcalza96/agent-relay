@@ -52,7 +52,9 @@ In `reports/<ID>.md`:
 - the tests with `-v`;
 - the changed tests, before and after;
 - the answer to T3;
-- the suites, with their command.
+- the suites, with their command;
+- `## Qué mirar con sesión`: rutas, viewport, tema y qué debe verse. No captures: el PO lo
+  muestra al dueño en su localhost (`references/evidence.md`).
 
 Then add, as its last section, `## Logbook`: at most 10 lines, **no times**. Cover the phases you
 followed, what you repeated and why, where you got stuck, and what would have saved time.

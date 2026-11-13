@@ -18,6 +18,10 @@
 - The evidence: what the report says, and what reality says.
 - What must be pasted instead.
 
+## Qué mirar con sesión (para el aviso al PO)
+
+- Copia aquí la sección del reporte. Nunca es motivo de devolución que falten capturas.
+
 ## Notes (closed with notes: form problems, no false data)
 
 1. ...

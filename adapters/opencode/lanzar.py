@@ -297,9 +297,11 @@ def _launch_entry(root: str, entry: dict, opencode_bin: str | None, runner, db_p
         helper = os.path.abspath(dev_worktree.__file__)
         prompt_text += (f"\n\nEntrega aislada obligatoria ({entry['id']}): trabaja en {entry['directory']} "
                         f"sobre {entry['branch']}, base {entry['base']}. El checkout principal es compartido. "
-                        "Haz commit de los archivos de tu ticket y registra el SHA real antes de declarar reported:\n"
+                        "Haz commit de los archivos de tu ticket, escribe el reporte en gestión citando ese SHA y regístralo "
+                        "antes de declarar reported (entregar rechaza un reporte que falte o no cite el SHA):\n"
                         f"python3 {helper} entregar {root} --pedido {entry['id']} --commit <SHA>\n"
-                        "No hagas push, PR ni merge. El PM verifica, sube la rama y abre el PR; "
+                        "No saques capturas ni verifiques con login: lo que necesite sesión va en `## Qué mirar con sesión` "
+                        "del reporte y el PO lo muestra al dueño. No hagas push, PR ni merge. El PM verifica, sube la rama y abre el PR; "
                         "el PO presenta localhost con los cambios al dueño y autoriza/ejecuta el merge. "
                         "El PO registra PR/preview mediante dev_worktree.py registrar-preview (references/pr-preview.md). "
                         "Después ejecuta el cierre único que apaga el preview y retira worktree/rama con gate integrado verde; "

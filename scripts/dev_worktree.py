@@ -354,6 +354,50 @@ def _commit(project: str, value: str) -> str:
     return git(project, "rev-parse", f"{value}^{{commit}}")
 
 
+# 2026-11-13: de 31 devoluciones de una semana, varias fueron de forma y se revisaban a mano: el
+# reporte copiado dentro de la rama, el reporte sin el SHA entregado, la base vieja. entregar lo
+# comprueba una vez para todos.
+def _cambiados(entry: dict, sha: str) -> list:
+    return git(entry["project"], "diff", "--name-only", entry["base"], sha).splitlines()
+
+
+def _sin_copias_de_gestion(entry: dict, sha: str) -> None:
+    gestion = Path(entry["gestion"]).resolve()
+    if gestion == Path(entry["project"]).resolve():
+        return
+    copias = [p for p in _cambiados(entry, sha) if (gestion / p).is_file()]
+    if copias:
+        raise ValueError("la rama trae copias de archivos de gestión: " + ", ".join(copias[:5]) +
+                         ". Los reportes y capturas viven solo en gestión; sácalos de la rama con git rm.")
+
+
+def _reporte_cita(entry: dict, sha: str) -> None:
+    ticket = entry["id"].split("--")[0]
+    gestion = Path(entry["gestion"])
+    for tk in sorted(gestion.glob(f"*/tickets/{ticket}.md")):
+        reporte = tk.parent.parent / "reports" / f"{ticket}.md"
+        if not reporte.is_file():
+            raise ValueError(f"falta el reporte {reporte}: escríbelo con el SHA {sha[:8]} antes de entregar")
+        if sha[:8] not in reporte.read_text(encoding="utf-8", errors="replace"):
+            raise ValueError(f"el reporte {reporte} no cita el SHA entregado {sha[:8]}")
+        return
+
+
+def _avisar_base_vieja(root: str, entry: dict, sha: str) -> None:
+    target = f"refs/heads/{line(root, entry['linea'])['branch']}" if entry.get("linea") else "refs/heads/main"
+    try:
+        tip = git(entry["project"], "rev-parse", target)
+    except Exception:
+        return
+    if tip == entry["base"]:
+        return
+    otros = set(git(entry["project"], "diff", "--name-only", entry["base"], tip).splitlines())
+    choques = sorted(otros & set(_cambiados(entry, sha)))
+    if choques:
+        print(f"aviso: {target[11:]} cambió {', '.join(choques[:5])} desde tu base {entry['base'][:8]}. "
+              "Revisa si tu cambio sigue vigente; el PM reubica con `dev_worktree.py reubicar`.", file=sys.stderr)
+
+
 def deliver(root: str, request_id: str, commit: str, cwd: str) -> dict:
     import inbox
     with inbox.launch_lock(root):
@@ -368,6 +412,9 @@ def deliver(root: str, request_id: str, commit: str, cwd: str) -> dict:
             raise ValueError("el commit entregado debe ser el HEAD nuevo del worktree")
         git(entry["project"], "merge-base", "--is-ancestor", entry["base"], sha)
         _clean(entry["directory"])
+        _sin_copias_de_gestion(entry, sha)
+        _reporte_cita(entry, sha)
+        _avisar_base_vieja(root, entry, sha)
         path = receipt(root, request_id)
         if path.exists():
             old = json.loads(path.read_text())
