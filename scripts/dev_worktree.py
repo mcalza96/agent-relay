@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from datetime import datetime
 from contextlib import closing
 import json
 import os
@@ -500,29 +501,38 @@ def register_preview(root: str, request_id: str, pr: int | None, pid: int | None
         return data
 
 
-def stop_preview(root: str, pid: int, port: int) -> dict:
-    """Apaga un preview ya usado que ningún cierre va a apagar: un next dev cuyo cwd es un worktree
-    detached de un proyecto de esta gestión, nunca un checkout ni el worktree de un pedido. El guard
-    bloquea kill sobre next dev, así que esta es la única vía del PO para liberar el puerto."""
+def stop_preview(root: str, pid: int, port: int, motivo: str, por: str) -> dict:
+    """Baja un servidor next de cualquier sesión (dueño, 2026-11-12: «permite que entre devs puedan
+    botarlos, pero debe haber un registro de porqué»; también PM y PO). El guard pone un tope de
+    servidores en la máquina y bloquea kill sobre next dev: esta es la vía para liberar un cupo.
+    Nunca baja el del checkout principal (el localhost del dueño) ni el preview de una entrega
+    abierta (ese lo apaga cerrar). Cada detención queda en <inbox>/.servidores.log."""
     import inbox
     import preview_process
+    if not (motivo or "").strip() or not (por or "").strip():
+        raise ValueError("detener-preview exige --motivo y --por no vacíos")
     observed = preview_process.identity(pid)
     if not observed:
         raise ValueError("el PID ya no existe; no hay nada que apagar")
     if preview_process.listeners(port) != {pid}:
         raise ValueError("el PID no es el único listener del puerto")
+    command = subprocess.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True).stdout
+    if "next" not in command:
+        raise ValueError("solo se baja un servidor next")
     cwd = observed["cwd"]
-    gd = _gitdir(cwd)
-    projects = {str(Path(e["project"]).resolve()) for e in inbox.launch_records(root) if e.get("project")}
-    if (not gd or metadata(cwd) or git(cwd, "rev-parse", "--abbrev-ref", "HEAD") != "HEAD"
-            or str(Path(git(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir")).parent)
-            not in projects):
-        raise ValueError("solo se apaga un preview en worktree detached de un proyecto de esta gestión")
+    principal = subprocess.run(["git", "-C", cwd, "rev-parse", "--path-format=absolute", "--git-dir",
+                                "--git-common-dir"], capture_output=True, text=True).stdout.split()
+    if len(principal) == 2 and principal[0] == principal[1]:
+        raise ValueError("es el checkout principal: ese localhost es del dueño")
     for path in Path(root, ".lanzar").glob("*.delivery"):
         data = json.loads(path.read_text())
         if (data.get("preview") or {}).get("pid") == pid and data.get("status") in ("delivered", "verified"):
             raise ValueError(f"preview registrado en la entrega abierta {data.get('id')}; se apaga con cerrar")
     preview_process.stop(dict(observed, port=port))
+    row = {"fecha": datetime.now().astimezone().isoformat(timespec="seconds"), "por": por.strip(),
+           "pid": pid, "puerto": port, "cwd": cwd, "comando": command.strip()[:200], "motivo": motivo.strip()}
+    with open(Path(root, ".servidores.log"), "a", encoding="utf-8") as log:
+        log.write(json.dumps(row, ensure_ascii=False) + "\n")
     return {"detenido": pid, "puerto": port, "cwd": cwd}
 
 
@@ -924,10 +934,12 @@ def main(argv: list[str] | None = None) -> int:
                 parser.add_argument("--sincronizar", action="store_true")
         elif action == "descartar":
             parser.add_argument("--motivo", required=True)
-    parser = sub.add_parser("detener-preview", help="apaga un preview ya usado sin entrega abierta")
+    parser = sub.add_parser("detener-preview", help="baja un servidor next de cualquier sesión, con motivo")
     parser.add_argument("root", help="directorio inbox, no su carpeta padre")
     parser.add_argument("--pid", type=int, required=True, help="PID del listener")
     parser.add_argument("--puerto", type=int, required=True)
+    parser.add_argument("--por", required=True, help="tu buzón: quién lo baja")
+    parser.add_argument("--motivo", required=True, help="por qué lo bajas")
     parser = sub.add_parser("linea", help="rama de integración del PM: un PR por lote")
     parser.add_argument("op", choices=("abrir", "sincronizar"))
     parser.add_argument("root", help="directorio inbox, no su carpeta padre")
@@ -959,7 +971,7 @@ def main(argv: list[str] | None = None) -> int:
                                                  args.directorio, args.sha, args.rama_pr)
             result = each(fn) if args.linea else fn(args.pedido)
         elif args.action == "detener-preview":
-            result = stop_preview(args.root, args.pid, args.puerto)
+            result = stop_preview(args.root, args.pid, args.puerto, args.motivo, args.por)
         elif args.action == "descartar":
             result = descartar(args.root, args.pedido, args.motivo, db)
         elif args.linea:

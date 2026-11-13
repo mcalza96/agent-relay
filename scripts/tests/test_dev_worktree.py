@@ -357,13 +357,13 @@ class DevWorktreeTest(unittest.TestCase):
         finally:
             if proc.poll() is None:proc.terminate();proc.wait(timeout=5)
 
-    def listener(self, cwd):
+    def listener(self, cwd, marca="next dev fixture"):
         import socket
         import time
         import preview_process
         with socket.socket() as sock:
             sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
-        proc=subprocess.Popen(['node','-e',f"require('http').createServer((q,r)=>r.end('ok')).listen({port},'127.0.0.1')"],
+        proc=subprocess.Popen(['node','-e',f"/* {marca} */ require('http').createServer((q,r)=>r.end('ok')).listen({port},'127.0.0.1')"],
                               cwd=cwd,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         self.addCleanup(lambda: proc.poll() is None and (proc.terminate(), proc.wait(timeout=5)))
         deadline=time.monotonic()+5
@@ -372,29 +372,36 @@ class DevWorktreeTest(unittest.TestCase):
             time.sleep(.02)
         return proc,port
 
-    def test_detener_preview_usado_solo_en_worktree_detached_del_proyecto(self):
+    def test_detener_preview_de_otra_sesion_con_motivo_y_registro(self):
+        """Dueño, 2026-11-12: dev, PM y PO pueden bajar servidores de otras sesiones con motivo;
+        nunca el del checkout principal ni el preview de una entrega abierta."""
         import preview_process
         e=self.launch()
         extra=self.base/'prevPO'
         self.git('worktree','add','--detach',str(extra),'main')
-        for cwd in (self.project, e['directory']):
-            proc,port=self.listener(cwd)
-            with self.assertRaisesRegex(ValueError,'worktree detached'):
-                dw.stop_preview(str(self.root),proc.pid,port)
-            self.assertIsNone(proc.poll())
+        stop=lambda proc,port,motivo='libera cupo',por='dev-X': dw.stop_preview(str(self.root),proc.pid,port,motivo,por)
+        proc,port=self.listener(self.project)
+        with self.assertRaisesRegex(ValueError,'checkout principal'):stop(proc,port)
+        proc,port=self.listener(extra,marca='otro servidor')
+        with self.assertRaisesRegex(ValueError,'servidor next'):stop(proc,port)
         proc,port=self.listener(extra)
+        with self.assertRaisesRegex(ValueError,'--motivo'):stop(proc,port,motivo=' ')
         abierta=self.root/'.lanzar'/'X.delivery'
         abierta.write_text(json.dumps({'id':'X','status':'delivered','preview':{'pid':proc.pid}}))
-        with self.assertRaisesRegex(ValueError,'se apaga con cerrar'):
-            dw.stop_preview(str(self.root),proc.pid,port)
+        with self.assertRaisesRegex(ValueError,'se apaga con cerrar'):stop(proc,port)
         self.assertIsNone(proc.poll())
         abierta.unlink()
-        try:
-            dw.stop_preview(str(self.root),proc.pid,port)
-        except ValueError as exc:
-            if 'preview aún activo' not in str(exc):raise
-        proc.wait(timeout=5)
-        self.assertEqual(preview_process.listeners(port),set())
+        for cwd in (extra, e['directory']):
+            proc,port=self.listener(cwd)
+            try:
+                stop(proc,port,motivo=f'captura terminada en {Path(cwd).name}',por='PM-feed')
+            except ValueError as exc:
+                if 'preview aún activo' not in str(exc):raise
+            proc.wait(timeout=5)
+            self.assertEqual(preview_process.listeners(port),set())
+        rows=[json.loads(l) for l in (self.root/'.servidores.log').read_text().splitlines()]
+        self.assertEqual([r['por'] for r in rows],['PM-feed','PM-feed'])
+        self.assertTrue(all(r['motivo'].startswith('captura terminada') and r['puerto'] for r in rows))
 
     def test_preview_con_commit_unico_no_se_retira(self):
         e=self.launch();sha=self.commit(e);self.deliver(e,sha);self.integrate(e)
