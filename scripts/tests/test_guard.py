@@ -279,7 +279,29 @@ class SegundoPlanoTest(unittest.TestCase):
                      "git -C /tmp/m status": False,
                      "./node_modules/.bin/tsx --test lib/a.test.ts 2>&1 | tail -n 30": True,
                      "find /var/folders -name x.log 2>&1 | head": True, "find / -name x": True,
-                     "find /Users/yo/proyecto/lib -name x": False, "find . -name x": False}
+                     "find /Users/yo/proyecto/lib -name x": False, "find . -name x": False,
+                     # Fugas medidas desde el gate 2026-11-12 (nombres inventados, misma forma).
+                     "/Users/u/.nvm/versions/node/v24/bin/npx tsc --noEmit 2>&1 | head": True,
+                     "npx --prefix /tmp/w tsc --noEmit 2>&1 | tail -n 5": True,
+                     "bash /tmp/w/scripts/salud.sh 2>&1 | head -n 20": True,
+                     "bash /tmp/w/scripts/limpiar-builds.sh 2>&1 | head": True,
+                     "curl -s http://localhost:3000/x 2>&1 | head": True,
+                     "curl -s https://api.github.com/x 2>&1 | head": False,
+                     "node -e \"x=setTimeout(()=>{},1000)\" 2>&1": True,
+                     "node -e \"console.log(1)\"": False,
+                     "\"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome\" --headless --screenshot=/tmp/t.png http://localhost:3000/x 2>&1 | head": True,
+                     "python3 -c \"print(1)\" 2>&1 | head": True,
+                     "python3 scripts/medir.py 2>&1 | tail": True,
+                     "TMPWT=x; python3 << 'PY'": True,
+                     "echo 'python3 << PY'": False,
+                     # `opencode run --session` espera la respuesta (2026-11-13); --format es instantáneo.
+                     "cd /tmp/w && /Users/u/.opencode/bin/opencode run --session ses_abc123 \"Tienes un encargo\" 2>&1 | tail": True,
+                     "opencode run --session ses_x \"msg\"": True,
+                     "opencode run --format json --title \"PM-x\" 2>&1 | head": False,
+                     "opencode run --help 2>&1 | head": False,
+                     # `npx tsx scripts/<x>.ts` (compila+ejecuta) bloquea igual que --test.
+                     "npx tsx scripts/tarea-larga.ts 2>&1 | tail -n 20": True,
+                     "cd /tmp/w && npx tsx scripts/tarea-larga.ts 2>&1; echo \"EXIT:$?\"": True}
             out = subprocess.check_output(["node", "--input-type=module", "-e", hook, project,
                                            json.dumps(list(casos))], text=True)
             self.assertEqual(json.loads(out), casos)

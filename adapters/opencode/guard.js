@@ -334,12 +334,27 @@ const ROL_SUBAGENTE = /^\s*(pm|dev)\b/i;
 const LARGO = [
   /verificar-commit|scripts\/suite\.sh|dev_worktree\.py\s+(cerrar|integrar|reubicar|descartar)\b/,
   // La herramienta es el comando del segmento (directo, por npx/pnpm exec o node_modules/.bin).
-  /^(npx\s+|bunx\s+|(pnpm|yarn)\s+(exec\s+|dlx\s+)?)?(\S*\/)?(vitest|jest|pytest|tsc|eslint|next\s+(build|typegen|dev))\b/,
-  /^(npm|pnpm|yarn)\s+(run\s+)?(test|build|lint|typecheck|dev)\b|^(npx\s+)?(\S*\/)?(tsx|node)\s+--test\b|^python3?\s+-m\s+(unittest|pytest)\b/,
+  // tsx siempre corre un script (compila+ejecuta, p. ej. un puppeteer de minutos): va a segundo
+  // plano con o sin --test (2026-11-12); node sigue exigiendo --test para no mandar `node -v`.
+  // 2026-11-12: el runner admite ruta absoluta antes (`.../bin/npx tsc`, nvm) y `npx --prefix DIR`.
+  /^((\S*\/)?(npx|bunx)\s+|(pnpm|yarn)\s+(exec\s+|dlx\s+)?)?(\S*\/)?(vitest|jest|pytest|tsc|eslint|next\s+(build|typegen|dev))\b/,
+  /^npx\s+--prefix\s+\S+\s+(\S*\/)?(vitest|jest|pytest|tsc|eslint|next\s+(build|typegen|dev))\b/,
+  /^(npm|pnpm|yarn)\s+(run\s+)?(test|build|lint|typecheck|dev)\b|^(npx\s+)?(\S*\/)?tsx\b|^(npx\s+)?(\S*\/)?node\s+--test\b|^python3?\s+-m\s+(unittest|pytest)\b/,
   /^gh\s+(pr\s+checks|run\s+watch)\b|^git\s+(-[Cc]\s+\S+\s+|-\S+\s+)*push\b/,
   // Recorrer una raíz del sistema tarda (44 s el home, /var/folders, /opt/homebrew); un directorio
   // del proyecto, no. Raíz = ~, $HOME o ruta absoluta de hasta dos niveles.
   /^find\s+(~|\$HOME|(\/[^/\s]+){0,2})\/?(\s|$)/,
+  // 2026-11-12: fugas medidas desde el gate (4,7 h, 36 comandos >=30 s sin background, ~45 min
+  // de turno bloqueado). `scripts/*.sh` (salud, limpiar-builds), curl a localhost colgado,
+  // `node -e` con sondeo (setTimeout), chrome headless screenshot y python script/heredoc/-c.
+  /^bash\s+\S*scripts\/\S*\.sh\b/,
+  /^curl\b.*(localhost|127\.0\.0\.1)/,
+  /^node\s+-e\b[\s\S]*setTimeout/,
+  /--headless[\s\S]*--screenshot|--screenshot[\s\S]*--headless/,
+  /^python3?\s+(<<|-c\b|\S+\.py\b)/,
+  // 2026-11-13: `opencode run --session` le habla a otra sesión y espera su respuesta (100 s
+  // en 7 llamadas desde el gate; las `--format json` son instantáneas y quedan fuera).
+  /^(\S*\/)?opencode\s+run\b[\s\S]*--session\b/,
 ];
 const SOLO_LEE = /^(grep|rg|echo|printf|cat|sed|awk|head|tail|less|wc|ls)$/;
 // Cada comando que corre de verdad, con el directorio del último `cd` antes de él. Mencionarlo (grep,
@@ -347,7 +362,12 @@ const SOLO_LEE = /^(grep|rg|echo|printf|cat|sed|awk|head|tail|less|wc|ls)$/;
 // comando, solo al inicio (el argumento de bash -c 'X=1 npx tsx --test' también empieza con X=).
 function commandsOf(cmd, dir = null) {
   const out = [];
-  for (const words of shellSegments(cmd.split("<<")[0])) {
+  // "<<..." es heredoc: el contenido no se ejecuta, pero el `<<` sí dice que el comando alimenta
+  // un script (p. ej. `python3 << 'PY'`). Se marca para que el gate lo vea; el contenido sigue
+  // cortado (2026-11-12). Mencionarlo (`echo 'a << b'`) no lo marca como largo: echo es SOLO_LEE.
+  const head = cmd.split("<<")[0];
+  const marked = head + (head.length < cmd.length ? " <<HEREDOC" : "");
+  for (const words of shellSegments(marked)) {
     const args = [...words];
     const prefijo = w => /^\w+=/.test(w) || /^(time|nohup|env|command|exec)$/.test(w.split("/").pop());
     while (args.length && prefijo(args[0])) {
