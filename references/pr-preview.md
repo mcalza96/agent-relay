@@ -1,6 +1,6 @@
 # Revisión de PR en localhost y cierre a cargo del PO
 
-El PM registra el PR con `registrar-pr` después de revisarlo y antes de avisar al PO
+El PM registra el PR con `registrar-pr` después de revisarlo; ese comando avisa al PO
 (ver `file-mode.md`). El PR sale de la rama del pedido; si hubo que traerla al main actual, el PM
 usó `reubicar` y repite `registrar-pr` con el head nuevo. Entrega al PO el PR, el SHA revisado, reporte y evidencia técnica. El PO es responsable
 de la vista previa para el dueño y de su cierre después del merge, incluido worktree y rama.
@@ -47,6 +47,14 @@ no produce una aplicación revisable en navegador, explica esa limitación y pre
 pertinente; no levanta un servidor vacío para simular una revisión.
 
 ## Después del merge
+
+Vía normal, con el OK visual del dueño: `dev_worktree.py mergear <gestion/inbox> --pr <N>` (o
+`--pedido <ID>`). Mergea con `--match-head-commit` el head que el PM registró (si cambió, rechaza sin
+mergear), toma el merge commit, ejecuta `cerrar --sincronizar` (gate, preview, worktree, rama,
+despliegue) y le manda al PM el encargo de marcar closed con la evidencia. Si el cierre falla, el merge
+queda hecho y el error trae el comando `cerrar` para repetirlo; si el PR ya estaba mergeado, retoma el
+cierre sin volver a mergear. `pr-watch` no recuerda cierres de merges con menos de 30 minutos. Los pasos
+de abajo describen lo que hace, y sirven de respaldo a mano.
 
 1. El PO revisa alcance, prioridad, dependencias y checks vigentes, obtiene el OK visual del
    dueño y hace merge con la estrategia configurada del repositorio. Confirma PR merged y SHA integrado. En esa misma gestión, detiene el preview oficial

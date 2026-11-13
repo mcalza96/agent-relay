@@ -155,6 +155,20 @@ def _merged_pull(repo: str, name: str, delivery: dict) -> dict | None:
     return merged[0] if merged else None
 
 
+GRACIA_CIERRE_MIN = 30
+
+
+def _reciente(merged_at) -> bool:
+    """Un merge de hace menos de GRACIA_CIERRE_MIN no es un cierre pendiente: `mergear` (o el PO
+    a mano) lo está cerrando. Del 9 al 13 nov fueron 61 recordatorios al mismo PO que mergeaba."""
+    from datetime import datetime, timezone
+    try:
+        cuando = datetime.fromisoformat(str(merged_at).replace('Z', '+00:00'))
+    except ValueError:
+        return False
+    return (datetime.now(timezone.utc) - cuando).total_seconds() < GRACIA_CIERRE_MIN * 60
+
+
 def _pending_closures(repo: str, root: Path, name: str):
     """Produce avisos o errores por entrega; nunca muta procesos, ramas ni worktrees."""
     for path in sorted((root/'.lanzar').glob('*.delivery')):
@@ -173,7 +187,7 @@ def _pending_closures(repo: str, root: Path, name: str):
                 if not preview_process.alive(preview):
                     continue
             pr = _merged_pull(repo, name, data)
-            if pr is None:
+            if pr is None or _reciente(pr.get('merged_at')):
                 continue
             main = subprocess.run(['git', '-C', repo, 'rev-parse', '--verify', 'refs/remotes/origin/main'],
                                   capture_output=True, text=True)

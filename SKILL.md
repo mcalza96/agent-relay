@@ -169,11 +169,13 @@ pending → in progress → reported → closed
     repositorio, base, rama y directorio. El dev entrega un commit con `dev_worktree.py entregar`.
     El PM verifica; si main avanzó, la reubica en su worktree con `dev_worktree.py reubicar`
     (resuelve allí los conflictos, nunca en una rama paralela). Luego hace push de la rama, abre el
-    PR y registra su identidad/head real con `registrar-pr` antes de avisar al PO; el PO autoriza y ejecuta el merge a main.
+    PR y registra su identidad/head real con `registrar-pr`, que avisa al PO (el PM no escribe ese aviso); el PO autoriza y ejecuta el merge a main.
     El PO levanta la vista previa localhost del SHA del PR con un comando,
     `dev_worktree.py preview <gestion/inbox> --pr <N>`: reutiliza la registrada o arranca, espera y
     registra una nueva (`references/pr-preview.md`).
-    Tras el merge apaga su preview, sincroniza main y ejecuta
+    Con el OK del dueño hace merge y cierre en un comando, `dev_worktree.py mergear <gestion/inbox> --pr <N>`
+    (mergea solo el head revisado, cierra y avisa al PM para marcar closed). A mano, tras el merge, apaga su
+    preview, sincroniza main y ejecuta
     `dev_worktree.py cerrar <gestion/inbox> --pedido <ID> --integrado <SHA> --sincronizar`:
     exige sesión idle, entrega integrada y gate verde del SHA actual antes de eliminar worktree
     y rama. El gate sale de `gate = "<comando>"` en `.scrum.toml` (p. ej. `gate = "npx tsc --noEmit && npx vitest run"`); una entrega que no se integra, o que un relanzamiento dejó `superseded`, se retira con `descartar --motivo` en vez de cerrarse. El PO reutiliza ese PR y registra el preview con `registrar-preview` (o `--sin-preview`

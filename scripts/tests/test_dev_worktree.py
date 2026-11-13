@@ -12,6 +12,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import dev_worktree as dw
 import install
+import inbox
 import pr_watch
 
 
@@ -53,6 +54,8 @@ class DevWorktreeTest(unittest.TestCase):
         self.temp.cleanup()
 
     def gh(self, repo, *args):
+        if getattr(self, 'gh_extra', None) and args[:2] in (('pr', 'view'), ('pr', 'merge')):
+            return self.gh_extra(*args)
         if args == ('repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner'):
             return 'owner/app'
         if len(args) == 2 and args[0] == 'api' and args[1].endswith('/statuses'):
@@ -330,6 +333,57 @@ class DevWorktreeTest(unittest.TestCase):
             run.side_effect=call
             with self.assertRaisesRegex(ValueError,'main está en uso'):dw.sync_main(str(self.project),sha)
         self.assertEqual(self.git('rev-parse','main'),e['base'])
+
+    def test_registrar_pr_avisa_al_po_una_vez_con_reporte_y_que_mirar(self):
+        tickets = self.root.parent / 'epic-x/tickets'; tickets.mkdir(parents=True)
+        (tickets / 'T-1.md').write_text('ticket\n')
+        e = self.launch(); sha = self.commit(e)
+        reports = self.root.parent / 'epic-x/reports'; reports.mkdir()
+        (reports / 'T-1.md').write_text(f'SHA {sha}\n## Qué mirar con sesión\n- el feed en /simulador\n## Logbook\n- x\n')
+        dw.deliver(str(self.root), e['id'], sha, e['directory'])
+        self.register_pr(e, sha)
+        avisos = inbox.messages(str(self.root), 'PO')
+        self.assertEqual(len(avisos), 1)
+        texto = avisos[0].text
+        for parte in ('PR listo para revisión', e['id'], 'Qué mirar con sesión: - el feed en /simulador',
+                      f'preview {self.root} --pr 1', f'[pr:owner/app#1@{sha}]'):
+            self.assertIn(parte, texto)
+        self.assertNotIn('Logbook', texto)
+        self.assertTrue(pr_watch._already_delivered(self.root, f'[pr:owner/app#1@{sha}]'))
+        self.register_pr(e, sha)
+        self.assertEqual(len(inbox.messages(str(self.root), 'PO')), 1)
+
+    def test_mergear_mergea_el_head_revisado_cierra_y_avisa_al_pm_una_vez(self):
+        e = self.launch(); sha = self.commit(e)
+        dw.deliver(str(self.root), e['id'], sha, e['directory'])
+        self.register_pr(e, sha)
+        merges = []
+        def gh_extra(*args):
+            if args[:2] == ('pr', 'merge'):
+                self.assertEqual(args[-2:], ('--match-head-commit', self.pr_sha))
+                self.git('merge', '--ff-only', e['branch']); merges.append(args)
+                return ''
+            return json.dumps({'state': 'MERGED' if merges else 'OPEN',
+                               'mergeCommit': {'oid': self.git('rev-parse', 'main')} if merges else None})
+        self.gh_extra = gh_extra
+        with self.assertRaisesRegex(ValueError, 'registra el preview'):
+            dw.mergear(str(self.root), None, 1, str(self.database))
+        dw.register_preview(str(self.root), e['id'], 1, None, None, None, None)
+        self.pr_sha = e['base']  # alguien empujó otro head después de la revisión del PM
+        with self.assertRaisesRegex(ValueError, 'head del PR cambió'):
+            dw.mergear(str(self.root), None, 1, str(self.database))
+        self.assertEqual(merges, [])
+        self.pr_sha = sha
+        with patch.object(dw, 'sync_main'):
+            result = dw.mergear(str(self.root), None, 1, str(self.database))
+            self.assertEqual(result['status'], 'closed')
+            self.assertEqual(len(merges), 1)
+            avisos = inbox.messages(str(self.root), 'PM-test')
+            self.assertEqual(len(avisos), 1)
+            self.assertIn('T-1 integrado: PR #1 mergeado', avisos[0].text)
+            dw.mergear(str(self.root), e['id'], None, str(self.database))  # reintento idempotente
+        self.assertEqual((len(merges), len(inbox.messages(str(self.root), 'PM-test'))), (1, 1))
+        self.assertFalse(Path(e['directory']).exists())
 
     def test_preparar_preview_valida_recibo_head_directorio_y_puerto(self):
         e = self.launch(); sha = self.commit(e)

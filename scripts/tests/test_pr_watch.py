@@ -172,6 +172,16 @@ class ClosureWatchTest(unittest.TestCase):
         self.assertEqual(self.scan(),[])
         self.assertEqual(json.loads(self.path.read_text()),self.delivery)
 
+    def test_merge_reciente_no_es_cierre_pendiente(self):
+        from datetime import datetime, timedelta, timezone
+        hace = lambda m: (datetime.now(timezone.utc) - timedelta(minutes=m)).strftime('%Y-%m-%dT%H:%M:%SZ')
+        self.closed['merged_at'] = hace(5)  # mergear lo está cerrando
+        self.assertEqual(self.scan(), [])
+        self.assertEqual(self.messages(), [])
+        self.closed['merged_at'] = hace(pr_watch.GRACIA_CIERRE_MIN + 1)
+        self.scan()
+        self.assertEqual(len(self.messages()), 1)
+
     def test_legacy_busca_solo_rama_y_no_avisa_cerrado_sin_merge(self):
         del self.delivery['pr'];self.save()
         self.closed['merged_at']=None

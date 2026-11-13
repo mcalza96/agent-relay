@@ -31,6 +31,11 @@ class BloqueosTest(unittest.TestCase):
             self.assertEqual(len(Path(root, wake.BLOQUEO_LOG).read_text().splitlines()), 2)
             wake._notify_po_bloqueo(root, "PO", inbox.messages(root, "PO"), "sin sesión")
             self.assertEqual(len(inbox.messages(root, "PO")), 2)
+            # Buzones sin sesión opencode por diseño no escalan: era ruido para el PO.
+            for buzon in ("claude-code", "pr-watch", "dev-T-1"):
+                inbox.send(root, buzon, "PM-a", "x")
+                wake._notify_po_bloqueo(root, buzon, inbox.messages(root, buzon), "skipped sin sesión")
+            self.assertEqual(len(inbox.messages(root, "PO")), 2)
 
     def test_umbral_no_alerta_reciente_si_alerta_antiguo(self):
         with tempfile.TemporaryDirectory() as root:
