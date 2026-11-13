@@ -94,6 +94,25 @@ def focus_root(repo: str) -> str:
     return os.path.join(raiz_gestion(repo), "focus")
 
 
+def preview_env(repo: str) -> list[str]:
+    """Archivos que el preview enlaza desde el checkout principal (`preview_env = [".env"]`).
+
+    Sin la clave no se enlaza nada: la configuración del preview queda explícita por
+    proyecto (dueño, 2026-11-13), porque localhost no implica DB local.
+    """
+    rx = re.compile(r"""^\s*preview_env\s*=\s*\[([^\]]*)\]\s*(?:#.*)?$""")
+    for name in CONFIG_NAMES:
+        try:
+            with open(os.path.join(repo, name), encoding="utf-8") as f:
+                for line in f:
+                    m = rx.match(line)
+                    if m:
+                        return re.findall(r"""["']([^"']+)["']""", m.group(1))
+        except OSError:
+            continue
+    return []
+
+
 def gate(repo: str) -> str | None:
     """Comando del gate del proyecto (`gate = "..."` en .scrum.toml) o None.
 

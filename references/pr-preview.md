@@ -11,7 +11,15 @@ se envía al buzón del PO; el barrido de 5 minutos cubre omisiones y HEAD nuevo
 
 0. Con línea, el localhost es el del worktree de la línea del PM: se revisa ahí, no se levanta otro.
    Un worktree admite un solo servidor (el guard bloquea el segundo, regla `servidor-duplicado`).
-1. El PO ejecuta `registrar-preview --preparar` para el pedido que el dueño quiere revisar.
+1. El PO ejecuta `dev_worktree.py preview <gestion/inbox> --pr <N>` (o `--pedido <ID>`). En un solo
+   paso hace lo que sigue en 2 a 5: reutiliza el preview registrado si sigue vivo; si no, usa el
+   worktree del pedido en el head del PR (o crea uno detached `<worktree>--preview`), enlaza los
+   archivos de `preview_env = [".env"]` de `.scrum.toml` (sin la clave no enlaza nada), arranca
+   `next dev` en un puerto libre de loopback (3100–3199) respetando el tope de 5 servidores next,
+   espera hasta 120 s (`--espera`) a que la portada responda sin 5xx ni redirección a login y lo
+   registra. Si no queda listo, baja lo que arrancó, no registra nada y muestra el final del log.
+   Responde `url`, `estado_portada` y `log`. Sigue con el paso 5 (rutas afectadas) y el 6.
+   A mano, como respaldo: `registrar-preview --preparar` para el pedido que el dueño quiere revisar.
    El helper consulta el recibo y el HEAD del PR abierto. Si responde `reutilizar`, usa la URL
    registrada. Si responde `arrancar`, usa el directorio, SHA, puerto libre y host indicados.
    Un bloqueo del helper se informa al dueño. El PM envía el PR y SHA revisados al PO.
@@ -75,9 +83,12 @@ pertinente; no levanta un servidor vacío para simular una revisión.
 
 ## Cierre único verificable
 
-El PO comprueba el preview antes de arrancar y registra el listener antes del merge:
+El PO comprueba el preview antes de arrancar y registra el listener antes del merge. La vía
+normal hace las tres cosas en un comando:
 
 ```sh
+python3 <skill>/scripts/dev_worktree.py preview <gestion/inbox> --pr <N>
+# Respaldo a mano:
 python3 <skill>/scripts/dev_worktree.py registrar-preview <gestion/inbox> --pedido <ID> --preparar --puerto <puerto>
 # Si hace falta un worktree detached, agrega --directorio <ruta> a la comprobación.
 python3 <skill>/scripts/dev_worktree.py registrar-preview <gestion/inbox> --pedido <ID> --pid <PID-listener> --puerto <puerto> --directorio <worktree-preview> --sha <SHA-revisado>

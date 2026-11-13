@@ -170,8 +170,9 @@ pending → in progress → reported → closed
     El PM verifica; si main avanzó, la reubica en su worktree con `dev_worktree.py reubicar`
     (resuelve allí los conflictos, nunca en una rama paralela). Luego hace push de la rama, abre el
     PR y registra su identidad/head real con `registrar-pr` antes de avisar al PO; el PO autoriza y ejecuta el merge a main.
-    El PO ejecuta `registrar-preview --preparar` para el pedido que el dueño quiere revisar antes de
-    iniciar o reutilizar su vista previa localhost del SHA del PR (`references/pr-preview.md`).
+    El PO levanta la vista previa localhost del SHA del PR con un comando,
+    `dev_worktree.py preview <gestion/inbox> --pr <N>`: reutiliza la registrada o arranca, espera y
+    registra una nueva (`references/pr-preview.md`).
     Tras el merge apaga su preview, sincroniza main y ejecuta
     `dev_worktree.py cerrar <gestion/inbox> --pedido <ID> --integrado <SHA> --sincronizar`:
     exige sesión idle, entrega integrada y gate verde del SHA actual antes de eliminar worktree
