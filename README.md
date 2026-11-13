@@ -145,6 +145,10 @@ python3 adapters/opencode/wake.py --sweep /ruta/al/proyecto
 El instalador de entradas y la configuración del timer son pasos distintos. Comprueba los
 plugins en el runtime; al cambiar su código JavaScript puede hacer falta reiniciar OpenCode
 para recargarlo. Después de actualizar OpenCode, ejecuta `scripts/opencode_inbox_smoke.sh`.
+
+Para actualizar la skill instalada: `git -C ~/.claude/skills/scrum-kanban-agents pull --ff-only`
+y reinicia OpenCode. Si falla por cambios locales, son trabajo de otra sesión: no los resetees ni
+los muevas (el guard lo bloquea, regla `skill-instalada`); avisa al dueño.
 [Configuración y diagnóstico del adaptador](adapters/opencode.md).
 
 ### Otros entornos

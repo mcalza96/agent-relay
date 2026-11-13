@@ -1,0 +1,138 @@
+"""Identidad persistente de las sesiones principales de Agent Relay."""
+from contextlib import contextmanager
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+import uuid
+
+import gestion
+
+
+REGISTRY = ".pm-sessions.json"
+
+
+def managed(pm: str) -> bool:
+    return pm == "PO" or pm.startswith("PM-")
+
+
+def registry(root: str) -> dict:
+    try:
+        return json.loads(Path(root, REGISTRY).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+
+
+@contextmanager
+def locked(root: str):
+    with open(Path(root, ".pm-sessions.lock"), "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def save(root: str, records: dict) -> None:
+    with tempfile.NamedTemporaryFile(mode="w", dir=root, delete=False, encoding="utf-8") as file:
+        try:
+            json.dump(records, file, ensure_ascii=False, indent=2, sort_keys=True)
+            file.write("\n")
+            file.flush()
+            os.fsync(file.fileno())
+            os.replace(file.name, Path(root, REGISTRY))
+        finally:
+            Path(file.name).unlink(missing_ok=True)
+
+
+def home(directory, root: str) -> bool:
+    """La sesión de un PM vive en el checkout principal de la app, donde el dueño la ve.
+
+    El checkout principal tiene una carpeta .git y declara su gestión (.scrum.toml o
+    SCRUM_GESTION) apuntando a este buzón. La carpeta de gestión no declara nada: un PM
+    nacido ahí (PM-nucleo en portafolio-gestion, 2026-11-13) no aparece en la lista de
+    sesiones del proyecto, y sus subagentes heredan el mismo directorio.
+    """
+    if not directory or not os.path.isdir(os.path.join(directory, ".git")):
+        return False
+    if gestion.declarada(directory) is None:
+        return False
+    return os.path.realpath(gestion.inbox_root(directory)) == os.path.realpath(root)
+
+
+def exists(db, sid: str) -> bool:
+    return db.execute("select 1 from session_v2 where id = ? and parent_id is null "
+                      "and time_archived is null", (sid,)).fetchone() is not None
+
+
+def eligible(db, root: str, sid: str) -> bool:
+    row = db.execute("select directory from session_v2 where id = ? and parent_id is null "
+                     "and time_archived is null", (sid,)).fetchone()
+    return row is not None and home(row[0], root)
+
+
+def current(db, root: str, pm: str) -> str | None:
+    entry = registry(root).get(pm, {})
+    sid = entry.get("id")
+    return sid if sid and not entry.get("creating") and eligible(db, root, sid) else None
+
+
+def api(binary, operation, sid=None, data=None):
+    args = [binary, "api", operation]
+    if sid is not None:
+        args += ["--param", f"sessionID={sid}"]
+    if data is not None:
+        args += ["--data", json.dumps(data, ensure_ascii=False)]
+    result = subprocess.run(args, capture_output=True, text=True, timeout=30)
+    if result.returncode:
+        raise RuntimeError(f"{operation}: {result.stderr.strip() or result.returncode}")
+    return json.loads(result.stdout)["data"]
+
+
+def configure(db, root, pm, *, create, candidates, busy, adopt=None, replace=None):
+    if not managed(pm):
+        raise ValueError("usa el buzón PO o PM-<línea>")
+    with locked(root):
+        records = registry(root)
+        entry = records.get(pm, {})
+        previous = entry.get("id")
+        if replace is not None:
+            if replace not in (previous, entry.get("replaces")):
+                raise ValueError(f"el ID actual es {previous or 'ninguno'}, no {replace}")
+            if exists(db, replace) and busy(db, replace):
+                raise ValueError(f"la sesión {replace} todavía está ocupada")
+        elif previous and not entry.get("creating"):
+            if adopt is not None and adopt != previous:
+                raise ValueError(f"{pm} ya tiene {previous}. Para cambiarlo usa --reemplazar {previous}")
+            if not eligible(db, root, previous):
+                raise ValueError(f"{pm} apunta a {previous}, que ya no está disponible o no vive en el "
+                                 f"checkout principal. "
+                                 f"Usa --reemplazar {previous} con el nuevo ID")
+            return previous
+
+        if adopt is not None:
+            if not re.fullmatch(r"ses[\w-]+", adopt) or adopt not in candidates(db, root, pm):
+                raise ValueError(f"{adopt} no acredita una lectura del buzón {pm}")
+            if not eligible(db, root, adopt):
+                raise ValueError(f"{adopt} no vive en el checkout principal de la app (o está "
+                                 f"archivada): crea una nueva con --repo <checkout principal>")
+            if any(box != pm and record["id"] == adopt for box, record in records.items()):
+                raise ValueError(f"{adopt} ya está registrado para otro buzón")
+            if entry.get("creating") and previous != adopt and replace is None:
+                raise ValueError(f"hay un alta pendiente para {previous}. Usa --reemplazar {previous}")
+            sid = adopt
+        else:
+            if not previous and (readers := [s for s in candidates(db, root, pm) if eligible(db, root, s)]):
+                raise ValueError("hay sesiones existentes. Usa --adoptar con el ID verificado: "
+                                 + " ".join(readers))
+            retry = entry.get("creating") and (replace is None or entry.get("replaces") == replace)
+            sid = previous if retry else "ses_" + uuid.uuid4().hex
+            records[pm] = {"id": sid, "creating": True, "replaces": replace or entry.get("replaces")}
+            save(root, records)
+            if not eligible(db, root, sid):
+                create(sid, pm)
+            if not eligible(db, root, sid):
+                raise RuntimeError(f"alta pendiente para {sid}. Repite el mismo comando para verificarla")
+        records[pm] = {"id": sid}
+        save(root, records)
+        return sid

@@ -194,6 +194,15 @@ def try_launch_one(root: str, opencode_bin: str | None = None, runner=None, db_p
                 continue
             candidate["project"] = candidate.get("project") or project
             if candidate["project"]:
+                try:
+                    candidate["_prompt_text"] = inbox.read_dev_prompt(candidate["prompt"])
+                except (KeyError, OSError, ValueError) as exc:
+                    error = str(exc)
+                    if candidate.get("status") != "blocked" or candidate.get("error") != error:
+                        candidate.update(status="blocked", error=error)
+                        inbox.write_request(candidate["_path"], candidate)
+                        _notify_launch_error(root, candidate, error)
+                    continue
                 entry = candidate
                 break
             if candidate.get("status") != "blocked":
@@ -276,8 +285,8 @@ def _launch_entry(root: str, entry: dict, opencode_bin: str | None, runner, db_p
             raise ValueError("el CLI devolvió dos sesiones para el mismo pedido")
 
     try:
-        with open(entry["prompt"], encoding="utf-8") as f:
-            prompt_text = _ensure_close_block(f.read(), entry.get("pm", ""), root, entry["ticket"])
+        raw_prompt = entry.pop("_prompt_text")
+        prompt_text = _ensure_close_block(raw_prompt, entry.get("pm", ""), root, entry["ticket"])
         entry.update(dev_worktree.prepare(root, entry), isolation=1)
         with inbox.launch_lock(root):
             inbox.write_request(entry["_path"], entry)

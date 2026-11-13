@@ -10,9 +10,10 @@ import { appendFileSync, existsSync, readFileSync, readdirSync, realpathSync } f
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { raizGestion } from "../lib/gestion.js";
+import { enforcePmSession, enforceSkillInstalada, logBloqueo, shellSegments } from "../lib/shell_guard.js";
+export { isDirectPmLaunch, isSkillInstaladaDestructiva } from "../lib/shell_guard.js";
 
 const SLEEP_UMBRAL = 5; // segundos, configurable por dueño
-const MAX_CMD_LOG = 120;
 
 // Mencionarlo (echo, heredoc, comillas) no es correrlo.
 export function isLaunchctlBlocked(cmd) {
@@ -50,23 +51,12 @@ function inboxRootFrom(ctx, project) {
   }
 }
 
-function logBloqueo(root, sessionID, cmd, regla, extra = "") {
-  try {
-    if (!existsSync(root)) return; // never create a mailbox folder
-    const logPath = join(root, ".bloqueos.log");
-    const fecha = new Date().toISOString();
-    const recortado = cmd.replace(/\s+/g, " ").slice(0, MAX_CMD_LOG).replace(/\n/g, " ");
-    const linea = `${fecha} ${sessionID} "${recortado}" ${regla}${extra ? " " + extra : ""}\n`;
-    appendFileSync(logPath, linea, "utf8");
-  } catch {}
-}
-
 function logError(root, sessionID, cmd, err) {
   try {
     if (!existsSync(root)) return; // never create a mailbox folder
     const logPath = join(root, ".bloqueos.log");
     const fecha = new Date().toISOString();
-    const recortado = String(cmd).slice(0, MAX_CMD_LOG).replace(/\n/g, " ");
+    const recortado = String(cmd).slice(0, 120).replace(/\n/g, " ");
     const msg = String(err).slice(0, 80).replace(/\n/g, " ");
     appendFileSync(logPath, `${fecha} ${sessionID} "${recortado}" error-plugin ${msg}\n`, "utf8");
   } catch {}
@@ -171,28 +161,6 @@ const GIT_RULES = [
   [/^add\b.*(\s-A\b|\s--all\b|\s\.(\s|$)|\s-u\b|\s--update\b)/, "git-add-todo"],
   [/^commit\b.*(\s-[a-zA-Z]*a[a-zA-Z]*\b|\s--all\b|\s--amend\b)/, "git-commit-todo"],
 ];
-
-function shellSegments(cmd) {
-  const segments = [], words = [];
-  let word = "", quote = null, started = false;
-  const flush = () => { if (started) words.push(word); word = ""; started = false; };
-  for (let i = 0; i < cmd.length; i++) {
-    const c = cmd[i];
-    if (c === "\\" && quote !== "'") {
-      word += cmd[++i] || ""; started = true;
-    } else if (quote) {
-      if (c === quote) quote = null;
-      else word += c;
-    } else if (c === '"' || c === "'") {
-      quote = c; started = true;
-    } else if (/[;&|\n]/.test(c)) {
-      flush(); segments.push(words.splice(0));
-    } else if (/\s/.test(c)) flush();
-    else { word += c; started = true; }
-  }
-  flush(); segments.push(words);
-  return segments;
-}
 
 function gitPaths(dir) {
   return execFileSync("git", ["-C", dir, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir"],
@@ -468,6 +436,8 @@ return {
         const cmd = (event.input && event.input.command) || "";
         if (!cmd) return;
         const sessionID = event.sessionID || "unknown";
+        enforcePmSession(inboxRoot, event);
+        enforceSkillInstalada(inboxRoot, event);
         const dirServidor = serverDir(cmd, (event.input && event.input.workdir) || projectDir);
         const todos = dirServidor ? nextServers() : [];
         const vivos = dirServidor ? serversIn(dirServidor, todos) : [];

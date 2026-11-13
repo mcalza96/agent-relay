@@ -1,5 +1,32 @@
 # Adapter: opencode as the dev agent
 
+## Sesiones persistentes de PO y PM
+
+El registro en `inbox/.pm-sessions.json` vincula cada buzón con su sesión principal. El wake
+y el contexto de OpenCode usan el mismo ID. Un buzón sin registro o con una sesión desaparecida
+conserva el correo pendiente.
+
+Desde el checkout principal, usa `python3 <skill>/adapters/opencode/wake.py --pm <inbox>`
+para listar el registro y agrega `<buzón>` para consultar sus candidatas. Para migrar, verifica
+el rol y los encargos activos de cada candidata y adopta el ID con `<buzón> --adoptar <ID>`.
+El registro rige en todo inbox, sin interruptor por proyecto: la skill compartida se actualiza
+igual en todos.
+
+La sesión de PO y de cada PM vive en el checkout principal de la app (la carpeta con `.git` que
+declara su gestión en `.scrum.toml`), porque ahí el dueño la ve y la monitorea. Una sesión nacida
+en la carpeta de gestión, en un worktree o en otro directorio no se puede adoptar ni crear, y
+si ya estaba registrada queda bloqueada hasta el relevo: el wake no la despierta y avisa al PO.
+Sus subagentes heredan el directorio del padre, así que tampoco aparecerían en la lista.
+
+- Para crear un PM nuevo, usa `<buzón> --repo <checkout-principal>`. Altas repetidas devuelven
+  el mismo ID. Envía el encargo por `inbox.py send` y el primer wake inicializa el rol.
+- Para relevar al PM, agrega `--reemplazar <ID-actual>` al alta o a la adopción. Comprueba antes
+  sus encargos abiertos. Si la sesión sigue ocupada, el comando rechaza el relevo.
+- El guard bloquea la creación de PM por título desde el shell de OpenCode; las altas pasan
+  por `wake.py --pm`.
+- Para relevar una sesión que vive fuera del checkout principal: `<buzón> --repo <checkout-principal>
+  --reemplazar <ID-actual>`. La nueva retoma el trabajo desde su buzón y su línea.
+
 ## Checking what a session really did (evidence rule 2)
 
 opencode stores sessions in a SQLite database, usually at `~/.local/share/opencode/opencode.db`.
@@ -87,9 +114,9 @@ of a call from `$.state.content`. Tested on opencode 2.2.5 (2026-11-04): on SIM-
   () => ({ "chat.message": ... })`) does not load: the log says «Plugin must export a default
   definition with an id and an effect or setup function». `adapters/opencode/inbox.js` is a working
   v2 plugin; `scripts/opencode_inbox_smoke.sh` proves it still works after an upgrade.
-- `opencode run --session <id> "<text>"` without `--standalone` sends a turn through the running
-  service: it shows live in the window that has that session open. `adapters/opencode/wake.py`
-  uses it to wake idle PMs; idle means `session_v2.time_busy <= time_idle` in the database.
+- En un inbox migrado, `wake.py` usa la operación `session.prompt` del servicio para encolar
+  el turno en el ID registrado. La CLI `opencode run --session` puede crear un ID ausente.
+  Idle significa `session_v2.time_busy <= time_idle` en la base.
 - A detached process started from a session's shell tool did not survive the command in a real
   run (2026-10-30: two sends, no line in the log; the cause was not isolated). Work that must
   outlive a turn starts from a plugin, which runs in the service (`inbox.js` starts `wake.py`).

@@ -1,6 +1,7 @@
 import json
 import os
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import threading
@@ -85,6 +86,18 @@ class Cal29VerificaDoneTest(unittest.TestCase):
             entry["expected"] = expected
         with open(lp, "a", encoding="utf-8") as f:
             f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+
+    def test_reap_en_seco_no_avisa_ni_escribe_aunque_haya_dev_terminado(self):
+        self.add_dev("ses_done", ticket="CAL-90")
+        self.write_log("ses_done", ticket="CAL-90")
+        script = os.path.join(HERE, "../../adapters/opencode/wake.py")
+        result = subprocess.run([sys.executable, script, "--reap", self.project, "--en-seco"],
+                                env={**os.environ, "OPENCODE_DB": self.db_path},
+                                capture_output=True, text=True, check=True)
+        self.assertIn("reap en seco", result.stdout)
+        self.assertEqual(inbox.messages(self.root, "PM-calidad"), [])
+        self.assertFalse(os.path.exists(os.path.join(self.root, ".lanzar", ".aviso-dev")))
+        self.assertFalse(os.path.exists(os.path.join(self.root, ".wakes.log")))
 
     # CAL-29 candado 1: succeeded sin reporte ni artefacto no cierra fila (no cuenta)
     def test_succeeded_sin_evidencia_no_cierra_fila(self):

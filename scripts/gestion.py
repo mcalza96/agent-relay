@@ -60,6 +60,11 @@ def _from_file(repo: str) -> str | None:
     return None
 
 
+def declarada(repo: str) -> str | None:
+    """La gestión que el repo declara (SCRUM_GESTION o .scrum.toml), o None si no declara."""
+    return _from_env() or _from_file(os.path.abspath(repo))
+
+
 def raiz_gestion(repo: str) -> str:
     """Carpeta que contiene epic-*, focus/ e inbox/. Por defecto es repo."""
     # repo debe ser directorio; si se pasa un archivo, usa su dirname

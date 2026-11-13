@@ -116,21 +116,23 @@ class InboxTest(unittest.TestCase):
         self.assertEqual(inbox.pending(self.root, ""), "")
         self.assertEqual(inbox.pending(self.root, "NoExiste"), "")
 
+    # Los buzones PO y PM-* se resuelven solo por el registro (.pm-sessions.json, siempre
+    # activo); estos candados prueban la heurística, que sigue rigiendo para los demás buzones.
     def test_buzon_propio_orden_env_sesion_titulo_nada(self):
-        inbox.send(self.root, "PM-a", "PO", "one", T0)
-        inbox.send(self.root, "PM-b", "PO", "x", T0)
+        inbox.send(self.root, "rev-a", "PO", "one", T0)
+        inbox.send(self.root, "rev-b", "PO", "x", T0)
         db_path = os.path.join(self.tmp.name, "opencode.db")
-        make_opencode_db(db_path, [("ses-A", self.root, "PM-a", 1, None)])
-        with mock.patch.dict(os.environ, {"AGENT_RELAY_BUZON": "PM-b"}):
+        make_opencode_db(db_path, [("ses-A", self.root, "rev-a", 1, None)])
+        with mock.patch.dict(os.environ, {"AGENT_RELAY_BUZON": "rev-b"}):
             # la variable gana al --titulo y a la sesión
-            self.assertEqual(inbox.buzon_propio(self.root, "PM-a", sesion="ses-A",
-                                                db_path=db_path), "PM-b")
+            self.assertEqual(inbox.buzon_propio(self.root, "rev-a", sesion="ses-A",
+                                                db_path=db_path), "rev-b")
         with mock.patch.dict(os.environ, {}, clear=False):
             os.environ.pop("AGENT_RELAY_BUZON", None)
             # la sesión gana al título
-            self.assertEqual(inbox.buzon_propio(self.root, titulo="PM-b", sesion="ses-A",
-                                                db_path=db_path), "PM-a")
-            self.assertEqual(inbox.buzon_propio(self.root, "PM-a"), "PM-a")
+            self.assertEqual(inbox.buzon_propio(self.root, titulo="rev-b", sesion="ses-A",
+                                                db_path=db_path), "rev-a")
+            self.assertEqual(inbox.buzon_propio(self.root, "rev-a"), "rev-a")
             self.assertIsNone(inbox.buzon_propio(self.root, "dev CAL-1 [x]"))
             self.assertIsNone(inbox.buzon_propio(self.root, None))
             self.assertIsNone(inbox.buzon_propio(self.root, ""))
@@ -138,104 +140,104 @@ class InboxTest(unittest.TestCase):
     # Candado sesión: con dos sesiones top-level (A leyó PM-a, B leyó PM-b), la sesión A
     # recibe solo la línea de PM-a y B solo la de PM-b (cada sesión ve lo que ELLA leyó).
     def test_buzon_por_sesion_aisla_buzones(self):
-        inbox.send(self.root, "PM-a", "PO", "one", T0)
-        inbox.send(self.root, "PM-b", "PO", "x", T0)
+        inbox.send(self.root, "rev-a", "PO", "one", T0)
+        inbox.send(self.root, "rev-b", "PO", "x", T0)
         db_path = os.path.join(self.tmp.name, "opencode.db")
-        make_opencode_db(db_path, [("ses-A", self.root, "PM-a", 1, None),
-                                   ("ses-B", self.root, "PM-b", 2, None)])
+        make_opencode_db(db_path, [("ses-A", self.root, "rev-a", 1, None),
+                                   ("ses-B", self.root, "rev-b", 2, None)])
         with mock.patch.dict(os.environ, {}, clear=False):
             os.environ.pop("AGENT_RELAY_BUZON", None)
-            self.assertEqual(inbox.buzon_propio(self.root, sesion="ses-A", db_path=db_path), "PM-a")
-            self.assertEqual(inbox.buzon_propio(self.root, sesion="ses-B", db_path=db_path), "PM-b")
+            self.assertEqual(inbox.buzon_propio(self.root, sesion="ses-A", db_path=db_path), "rev-a")
+            self.assertEqual(inbox.buzon_propio(self.root, sesion="ses-B", db_path=db_path), "rev-b")
             out_a = inbox.pending(self.root, inbox.buzon_propio(self.root, sesion="ses-A",
                                                                   db_path=db_path))
-            self.assertIn("PM-a: 1 sin leer", out_a)
-            self.assertNotIn("PM-b", out_a)
+            self.assertIn("rev-a: 1 sin leer", out_a)
+            self.assertNotIn("rev-b", out_a)
             out_b = inbox.pending(self.root, inbox.buzon_propio(self.root, sesion="ses-B",
                                                                   db_path=db_path))
-            self.assertIn("PM-b: 1 sin leer", out_b)
-            self.assertNotIn("PM-a", out_b)
+            self.assertIn("rev-b: 1 sin leer", out_b)
+            self.assertNotIn("rev-a", out_b)
             with mock.patch.dict(os.environ, {"OPENCODE_DB": db_path}):
                 code, out = run(["pending", self.root, "--sesion", "ses-A"])
                 self.assertEqual(code, 0)
-                self.assertIn("PM-a: 1 sin leer", out)
-                self.assertNotIn("PM-b", out)
+                self.assertIn("rev-a: 1 sin leer", out)
+                self.assertNotIn("rev-b", out)
 
     # Candado: una sesión que leyó PM-a y después PM-b ve PM-b (gana la lectura más reciente).
     def test_ultima_lectura_gana(self):
-        inbox.send(self.root, "PM-a", "PO", "one", T0)
-        inbox.send(self.root, "PM-b", "PO", "x", T0)
+        inbox.send(self.root, "rev-a", "PO", "one", T0)
+        inbox.send(self.root, "rev-b", "PO", "x", T0)
         db_path = os.path.join(self.tmp.name, "opencode.db")
-        make_opencode_db(db_path, [("ses-A", self.root, "PM-a", 1, None)])
-        self.assertEqual(inbox.buzon_propio(self.root, sesion="ses-A", db_path=db_path), "PM-a")
-        add_read(db_path, "ses-A", self.root, "PM-b", 2)
-        self.assertEqual(inbox.buzon_propio(self.root, sesion="ses-A", db_path=db_path), "PM-b")
+        make_opencode_db(db_path, [("ses-A", self.root, "rev-a", 1, None)])
+        self.assertEqual(inbox.buzon_propio(self.root, sesion="ses-A", db_path=db_path), "rev-a")
+        add_read(db_path, "ses-A", self.root, "rev-b", 2)
+        self.assertEqual(inbox.buzon_propio(self.root, sesion="ses-A", db_path=db_path), "rev-b")
         # con comillas también resuelve, y con ruta relativa al directorio de la sesión
-        add_read(db_path, "ses-A", '"%s"' % self.root, "PM-a", 3)
-        self.assertEqual(inbox.buzon_propio(self.root, sesion="ses-A", db_path=db_path), "PM-a")
-        add_read(db_path, "ses-A", "inbox", "PM-b", 4)
-        self.assertEqual(inbox.buzon_propio(self.root, sesion="ses-A", db_path=db_path), "PM-b")
+        add_read(db_path, "ses-A", '"%s"' % self.root, "rev-a", 3)
+        self.assertEqual(inbox.buzon_propio(self.root, sesion="ses-A", db_path=db_path), "rev-a")
+        add_read(db_path, "ses-A", "inbox", "rev-b", 4)
+        self.assertEqual(inbox.buzon_propio(self.root, sesion="ses-A", db_path=db_path), "rev-b")
 
     # Candado: una lectura de un buzón de OTRA raíz no cuenta para esta.
     def test_lectura_de_otra_raiz_no_cuenta(self):
-        inbox.send(self.root, "PM-a", "PO", "one", T0)
+        inbox.send(self.root, "rev-a", "PO", "one", T0)
         otro = os.path.join(self.tmp.name, "otro")
         os.makedirs(otro)
-        inbox.send(otro, "PM-a", "PO", "otra", T0)
+        inbox.send(otro, "rev-a", "PO", "otra", T0)
         db_path = os.path.join(self.tmp.name, "opencode.db")
-        make_opencode_db(db_path, [("ses-A", otro, "PM-a", 1, None)])
+        make_opencode_db(db_path, [("ses-A", otro, "rev-a", 1, None)])
         with mock.patch.dict(os.environ, {}, clear=False):
             os.environ.pop("AGENT_RELAY_BUZON", None)
             self.assertIsNone(inbox.buzon_propio(self.root, sesion="ses-A", db_path=db_path))
-            self.assertEqual(inbox.buzon_propio(otro, sesion="ses-A", db_path=db_path), "PM-a")
+            self.assertEqual(inbox.buzon_propio(otro, sesion="ses-A", db_path=db_path), "rev-a")
 
     # Candado 2026-11-11: la sesión del PO lee PM-nucleo para revisarlo; si esa fue su
     # última lectura, el aviso mostraba PM-nucleo. Con firmas o destinatario, el candidato
     # tiene que estar entre ellos: PO si lo leyó alguna vez, o nada; nunca PM-a. Sin
     # identidad, sigue ganando la última lectura.
     def test_buzon_propio_respeta_firmas_y_destinatario(self):
-        inbox.send(self.root, "PO", "X", "one", T0)
-        inbox.send(self.root, "PM-a", "X", "x", T0)
-        inbox.send(self.root, "PM-b", "X", "y", T0)
+        inbox.send(self.root, "rev-po", "X", "one", T0)
+        inbox.send(self.root, "rev-a", "X", "x", T0)
+        inbox.send(self.root, "rev-b", "X", "y", T0)
         db_path = os.path.join(self.tmp.name, "opencode.db")
         db = sqlite3.connect(db_path)
         db.executescript(
             "create table session_v2 (id text, parent_id text, directory text, time_archived int,"
             " time_busy int, time_idle int);"
             "create table session_message (session_id text, type text, time_created int, data text);")
-        db.execute("insert into session_v2 values ('ses-PO',null,?,null,1,2)",
+        db.execute("insert into session_v2 values ('ses-rev-po',null,?,null,1,2)",
                    (os.path.dirname(self.root),))
-        db.execute("insert into session_message values ('ses-PO','user',0,?)",
-                   (json.dumps({"text": "TO: PO"}),))
+        db.execute("insert into session_message values ('ses-rev-po','user',0,?)",
+                   (json.dumps({"text": "TO: rev-po"}),))
         db.execute("insert into session_v2 values ('ses-PM',null,?,null,1,2)",
                    (os.path.dirname(self.root),))
         db.commit()
         db.close()
-        add_read(db_path, "ses-PO", self.root, "PO", 1)
-        add_read(db_path, "ses-PO", self.root, "PM-a", 2)  # última lectura: revisión ajena
+        add_read(db_path, "ses-rev-po", self.root, "rev-po", 1)
+        add_read(db_path, "ses-rev-po", self.root, "rev-a", 2)  # última lectura: revisión ajena
         db = sqlite3.connect(db_path)
-        firma = {"type": "tool", "state": {"input": {"command": "inbox.py send --to PM-a --from PO 'rev'"}}}
-        db.execute("insert into session_message values ('ses-PO','assistant',3,?)",
+        firma = {"type": "tool", "state": {"input": {"command": "inbox.py send --to rev-a --from rev-po 'rev'"}}}
+        db.execute("insert into session_message values ('ses-rev-po','assistant',3,?)",
                    (json.dumps({"content": [firma]}),))
         db.commit()
         db.close()
         with mock.patch.dict(os.environ, {}, clear=False):
             os.environ.pop("AGENT_RELAY_BUZON", None)
-            # firmada PO y con destinatario PO: salta PM-a y muestra PO
-            self.assertEqual(inbox.buzon_propio(self.root, sesion="ses-PO", db_path=db_path), "PO")
-            # ni el título la devuelve a PM-a: la identidad manda
-            self.assertEqual(inbox.buzon_propio(self.root, titulo="PM-a", sesion="ses-PO",
-                                                db_path=db_path), "PO")
+            # firmada rev-po y con destinatario rev-po: salta rev-a y muestra rev-po
+            self.assertEqual(inbox.buzon_propio(self.root, sesion="ses-rev-po", db_path=db_path), "rev-po")
+            # ni el título la devuelve a rev-a: la identidad manda
+            self.assertEqual(inbox.buzon_propio(self.root, titulo="rev-a", sesion="ses-rev-po",
+                                                db_path=db_path), "rev-po")
             # solo destinatario (sin --from) vale igual
-            add_read(db_path, "ses-PM", self.root, "PM-a", 1)
-            add_read(db_path, "ses-PM", self.root, "PM-b", 2)
+            add_read(db_path, "ses-PM", self.root, "rev-a", 1)
+            add_read(db_path, "ses-PM", self.root, "rev-b", 2)
             db = sqlite3.connect(db_path)
             db.execute("insert into session_message values ('ses-PM','user',0,?)",
-                       (json.dumps({"text": "TO: PM-a"}),))
+                       (json.dumps({"text": "TO: rev-a"}),))
             db.commit()
             db.close()
-            self.assertEqual(inbox.buzon_propio(self.root, sesion="ses-PM", db_path=db_path), "PM-a")
-        # firmada PO sin haber leído PO nunca: nada, nunca PM-a
+            self.assertEqual(inbox.buzon_propio(self.root, sesion="ses-PM", db_path=db_path), "rev-a")
+        # firmada rev-po sin haber leído rev-po nunca: nada, nunca rev-a
         db_path2 = os.path.join(self.tmp.name, "opencode2.db")
         db = sqlite3.connect(db_path2)
         db.executescript(
@@ -246,7 +248,7 @@ class InboxTest(unittest.TestCase):
                    (os.path.dirname(self.root),))
         db.commit()
         db.close()
-        add_read(db_path2, "ses-PO2", self.root, "PM-a", 1)
+        add_read(db_path2, "ses-PO2", self.root, "rev-a", 1)
         db = sqlite3.connect(db_path2)
         db.execute("insert into session_message values ('ses-PO2','assistant',2,?)",
                    (json.dumps({"content": [firma]}),))
@@ -255,8 +257,8 @@ class InboxTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {}, clear=False):
             os.environ.pop("AGENT_RELAY_BUZON", None)
             self.assertIsNone(inbox.buzon_propio(self.root, sesion="ses-PO2", db_path=db_path2))
-            # con identidad conocida el título no vale como respaldo: nada, nunca PM-a
-            self.assertIsNone(inbox.buzon_propio(self.root, titulo="PM-a", sesion="ses-PO2",
+            # con identidad conocida el título no vale como respaldo: nada, nunca rev-a
+            self.assertIsNone(inbox.buzon_propio(self.root, titulo="rev-a", sesion="ses-PO2",
                                                  db_path=db_path2))
 
     # Candado de superficie: inbox.py no depende de wake (sin import ni find_session);

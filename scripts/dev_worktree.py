@@ -409,13 +409,78 @@ def _integrated(entry: dict, sha: str, tip: str) -> None:
         raise ValueError("el commit entregado todavía no está integrado en main")
 
 
+def _transplante_gate_y_diff(entry: dict, pr_head: str, tip: str) -> None:
+    """Opción A (dueño 2026-11-08): acepta cabeza transplantada con conflictos resueltos.
+    Verifica gate en pr_head y que el diff del transplante reproduzca el original:
+    cada línea añadida por tip (base..tip) aparece en pr_head, salvo que ya estuviera
+    integrada en el padre del PR. Así el helper no exige ancestro ni patch-idéntico,
+    solo gate verde + diff equivalente."""
+    project = entry["project"]
+    base = entry["base"]
+    verifier = Path(project) / "scripts/verificar-commit.sh"
+    if not verifier.is_file():
+        raise ValueError("falta scripts/verificar-commit.sh en el checkout principal")
+    result = subprocess.run(["bash", str(verifier), pr_head], cwd=project)
+    if result.returncode:
+        raise ValueError(f"gate rechazado para transplante {pr_head[:12]} ({result.returncode})")
+    try:
+        files = [f for f in git(project, "diff", "--name-only", base, tip).splitlines() if f]
+    except ValueError:
+        files = []
+    if not files:
+        raise ValueError("transplante sin archivos: diff vacío")
+    try:
+        parent = git(project, "rev-parse", f"{pr_head}^")
+    except ValueError:
+        raise ValueError("transplante sin padre verificable")
+
+    def _blob_text(ref: str, path: str) -> str | None:
+        r = subprocess.run(["git", "-C", project, "show", f"{ref}:{path}"], capture_output=True, text=True)
+        if r.returncode:
+            return None
+        return r.stdout
+
+    def _added_lines(base_ref: str, tip_ref: str, path: str) -> list[str]:
+        diff = git(project, "diff", "-U0", base_ref, tip_ref, "--", path)
+        added = []
+        for line in diff.splitlines():
+            if line.startswith("+++") or line.startswith("---") or line.startswith("@@"):
+                continue
+            if line.startswith("+"):
+                content = line[1:].strip()
+                if content:
+                    added.append(content)
+        return added
+
+    for f in files:
+        added = _added_lines(base, tip, f)
+        if not added:
+            # archivo renombrado o solo borrado: exige que pr_head tenga mismo contenido que tip o ya en padre
+            tip_blob = _blob_text(tip, f)
+            pr_blob = _blob_text(pr_head, f)
+            parent_blob = _blob_text(parent, f)
+            if tip_blob == pr_blob or tip_blob == parent_blob:
+                continue
+            raise ValueError(f"transplante incompleto: {f} difiere del original y no estaba ya integrado en {parent[:12]}")
+        pr_text = _blob_text(pr_head, f)
+        if pr_text is None:
+            raise ValueError(f"transplante incompleto: {f} falta en {pr_head[:12]}")
+        parent_text = _blob_text(parent, f)
+        for token in added:
+            if token in pr_text:
+                continue
+            if parent_text is not None and token in parent_text:
+                continue
+            raise ValueError(f"transplante incompleto: {f} no contiene '{token[:60]}' y no estaba ya integrado en {parent[:12]}")
+
+
 def close_command(root: str, request_id: str, sha: str = "<SHA-main>") -> str:
     return shlex.join(["python3", str(Path(__file__).resolve()), "cerrar", str(Path(root).resolve()),
                        "--pedido", request_id, "--integrado", sha, "--sincronizar"])
 
 
 def _pr_registration(entry: dict, data: dict, pr: int, sha: str | None = None,
-                     branch: str | None = None) -> dict:
+                     branch: str | None = None, *, require_open: bool = False) -> dict:
     import pr_watch
     if any(data.get(key) != entry.get(key) for key in
            ("id", "project", "branch", "base", "gestion", "directory", "session")):
@@ -424,7 +489,8 @@ def _pr_registration(entry: dict, data: dict, pr: int, sha: str | None = None,
         raise ValueError("solo una entrega pendiente admite registrar PR o preview")
     if "pr" in data and data["pr"] != pr:
         raise ValueError("ya existe un PR distinto registrado; no se sobrescribe")
-    observed = pr_watch.pull_identity(entry["project"], pr)
+    observed = (pr_watch.pull_identity(entry["project"], pr, require_open=True)
+                if require_open else pr_watch.pull_identity(entry["project"], pr))
     if data.get("pr_repo", observed["pr_repo"]).lower() != observed["pr_repo"].lower():
         raise ValueError("ya existe otro repositorio registrado; no se sobrescribe")
     git(entry["project"], "check-ref-format", "--branch", observed["pr_branch"])
@@ -434,11 +500,21 @@ def _pr_registration(entry: dict, data: dict, pr: int, sha: str | None = None,
         raise ValueError("el SHA revisado no corresponde al head real del PR")
     if data.get("reubicando"):
         raise ValueError("reubicación en curso; termina con reubicar --continuar o --abortar")
+    if require_open:
+        # El PM verificó la entrega al registrar este HEAD. Aquí se comprueba su vigencia.
+        if data.get("pr_head") != observed["pr_head"]:
+            raise ValueError("el head del PR cambió o falta; el PM debe registrar-pr tras revisarlo")
+        return observed
+    pr_head = _commit(entry["project"], observed["pr_head"])
     try:
-        _integrated(entry, _commit(entry["project"], observed["pr_head"]), data["commit"])
+        _integrated(entry, pr_head, data["commit"])
     except ValueError as exc:
-        raise ValueError("el head del PR no contiene la entrega; reubícala con dev_worktree.py reubicar "
-                         "y abre el PR desde la rama del pedido") from exc
+        try:
+            _transplante_gate_y_diff(entry, pr_head, data["commit"])
+        except ValueError as exc2:
+            raise ValueError("el head del PR no contiene la entrega; reubícala con dev_worktree.py reubicar "
+                             "y abre el PR desde la rama del pedido"
+                             f" (transplante rechazado: {exc2})") from exc
     return observed
 
 
@@ -459,6 +535,60 @@ def register_pr(root: str, request_id: str, pr: int, sha: str) -> dict:
         return data
 
 
+def _preview_pr(entry, data, pr, pr_branch, *, require_open=False):
+    if "pr" not in data:
+        raise ValueError("el PM debe registrar-pr antes del preview")
+    number = data["pr"] if pr is None else pr
+    observed = _pr_registration(entry, data, number, branch=pr_branch, require_open=require_open)
+    if data.get("pr_head", observed["pr_head"]) != observed["pr_head"]:
+        raise ValueError("el head del PR cambió; el PM debe registrar-pr tras revisarlo")
+    return observed
+
+
+def _preview_directory(entry, directory, commit):
+    cwd = str(Path(directory).resolve())
+    if not Path(cwd).is_dir():
+        raise ValueError("no existe el worktree para el preview")
+    def common(repo):
+        return (Path(repo) / git(repo, "rev-parse", "--git-common-dir")).resolve()
+    if common(cwd) != common(entry["project"]) or git(cwd, "rev-parse", "HEAD") != commit:
+        raise ValueError("preview no corresponde al repositorio y SHA revisado")
+    if cwd != entry["directory"]:
+        if not _gitdir(cwd) or metadata(cwd) or git(cwd, "rev-parse", "--abbrev-ref", "HEAD") != "HEAD":
+            raise ValueError("preview adicional debe ser un worktree detached dedicado")
+    _clean(cwd)
+    return cwd
+
+
+def prepare_preview(root, request_id, pr, port, directory, sha, pr_branch=None):
+    """Decide si se reutiliza un preview o si el PO puede arrancarlo, sin mutar el recibo."""
+    import preview_process
+    entry = _entry(root, request_id)
+    data = json.loads(receipt(root, request_id).read_text())
+    observed = _preview_pr(entry, data, pr, pr_branch, require_open=True)
+    commit = observed["pr_head"]
+    if sha is not None and _commit(entry["project"], sha) != commit:
+        raise ValueError("preview obsoleto: SHA distinto del head real del PR")
+    preview = data.get("preview")
+    if preview:
+        if (preview.get("sha") != commit or not preview_process.alive(preview)
+                or preview_process.listeners(preview["port"]) != {preview["pid"]}
+                or not preview_process.loopback_listener(preview["pid"], preview["port"])):
+            raise ValueError("preview registrado obsoleto o no disponible; coordina su cierre con el PO")
+        _preview_directory(entry, preview["cwd"], commit)
+        return {"accion": "reutilizar", **observed, **preview,
+                "url": f"http://localhost:{preview['port']}"}
+    if "preview" in data:
+        raise ValueError("el PO ya registró --sin-preview para este pedido")
+    cwd = _preview_directory(entry, directory or entry["directory"], commit)
+    if port is None:
+        raise ValueError("indica --puerto para comprobar que está libre antes de arrancar")
+    if preview_process.listeners(port):
+        raise ValueError("el puerto solicitado ya tiene un listener")
+    return {"accion": "arrancar", **observed, "cwd": cwd, "sha": commit,
+            "port": port, "host": "127.0.0.1", "url": f"http://127.0.0.1:{port}"}
+
+
 def register_preview(root: str, request_id: str, pr: int | None, pid: int | None, port: int | None,
                      directory: str | None, sha: str | None, pr_branch: str | None = None) -> dict:
     import inbox
@@ -467,12 +597,8 @@ def register_preview(root: str, request_id: str, pr: int | None, pid: int | None
         entry = _entry(root, request_id)
         path = receipt(root, request_id)
         data = json.loads(path.read_text())
-        number = pr if pr is not None else data.get("pr")
-        if "pr" not in data:
-            raise ValueError("el PM debe registrar-pr antes del preview")
-        observed_pr = _pr_registration(entry, data, number, branch=pr_branch)
-        if data.get("pr_head", observed_pr["pr_head"]) != observed_pr["pr_head"]:
-            raise ValueError("el head del PR cambió; el PM debe registrar-pr tras revisarlo")
+        observed_pr = _preview_pr(entry, data, pr, pr_branch,
+                                  require_open=pid is not None and "preview" not in data)
         preview = None
         if pid is not None:
             if directory is None or port is None or sha is None:
@@ -484,18 +610,14 @@ def register_preview(root: str, request_id: str, pr: int | None, pid: int | None
                 raise ValueError("preview obsoleto: SHA distinto del head real del PR")
             if not observed or observed["cwd"] != cwd or preview_process.listeners(port) != {pid}:
                 raise ValueError("PID, cwd y listener no corresponden al preview")
-            common = lambda repo: str((Path(repo) / git(repo, "rev-parse", "--git-common-dir")).resolve())
-            if common(cwd) != common(entry["project"]) or git(cwd, "rev-parse", "HEAD") != commit:
-                raise ValueError("preview no corresponde al repositorio y SHA revisado")
-            if cwd != entry["directory"]:
-                if not _gitdir(cwd) or metadata(cwd) or git(cwd, "rev-parse", "--abbrev-ref", "HEAD") != "HEAD":
-                    raise ValueError("preview adicional debe ser un worktree detached dedicado")
-            _clean(cwd)
+            _preview_directory(entry, cwd, commit)
             preview = dict(observed, port=port, sha=commit)
-        if preview_process.same_identity(data.get("preview"), preview):
-            preview["started"] = data["preview"]["started"]
+            if preview_process.same_identity(data.get("preview"), preview):
+                preview["started"] = data["preview"]["started"]
         if "preview" in data and data["preview"] != preview:
             raise ValueError("ya existe un registro de preview distinto; no se sobrescribe")
+        if preview and "preview" not in data and not preview_process.loopback_listener(pid, port):
+            raise ValueError("el preview debe escuchar solo en loopback")
         data.update(observed_pr, preview=preview, preview_current=bool(preview))
         inbox.write_request(str(path), data)
         return data
@@ -924,6 +1046,8 @@ def main(argv: list[str] | None = None) -> int:
             mode = parser.add_mutually_exclusive_group(required=True)
             mode.add_argument("--pid", type=int)
             mode.add_argument("--sin-preview", action="store_true")
+            mode.add_argument("--preparar", action="store_true",
+                              help="comprueba el preview antes de arrancar; no escribe ni inicia procesos")
             parser.add_argument("--puerto", type=int)
             parser.add_argument("--directorio")
             parser.add_argument("--sha")
@@ -967,8 +1091,12 @@ def main(argv: list[str] | None = None) -> int:
             fn = lambda pedido: register_pr(args.root, pedido, args.pr, args.sha)
             result = each(fn) if args.linea else fn(args.pedido)
         elif args.action == "registrar-preview":
-            fn = lambda pedido: register_preview(args.root, pedido, args.pr, args.pid, args.puerto,
-                                                 args.directorio, args.sha, args.rama_pr)
+            if args.preparar:
+                fn = lambda pedido: prepare_preview(args.root, pedido, args.pr, args.puerto,
+                                                     args.directorio, args.sha, args.rama_pr)
+            else:
+                fn = lambda pedido: register_preview(args.root, pedido, args.pr, args.pid, args.puerto,
+                                                     args.directorio, args.sha, args.rama_pr)
             result = each(fn) if args.linea else fn(args.pedido)
         elif args.action == "detener-preview":
             result = stop_preview(args.root, args.pid, args.puerto, args.motivo, args.por)

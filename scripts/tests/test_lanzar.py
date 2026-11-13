@@ -58,6 +58,27 @@ class LanzarTest(unittest.TestCase):
 
         return runner
 
+    def test_ticket_sin_destinatario_no_se_encola(self):
+        prompt = self._prompt("# SIM-271 — Ranking\nContenido")
+        with self.assertRaisesRegex(ValueError, "TO: <agente>"):
+            self.enqueue(self.root, "PM-ranking", "SIM-271", prompt)
+        self.assertFalse(Path(self.root, ".lanzar").exists())
+
+    def test_prompt_modificado_despues_de_encolar_no_reserva_ni_crea_worktree(self):
+        prompt = Path(self._prompt())
+        qid = self.enqueue(self.root, "PM-calidad", "CAL-99", str(prompt))
+        prompt.write_text("# Ticket sin destinatario\n")
+        runner = self._runner_once()
+        for _ in range(2):
+            self.assertIsNone(lanzar.try_launch_one(self.root, runner=runner, db_path=self.db))
+        queue = Path(self.root, ".lanzar")
+        record = json.loads((queue / f"{qid}.json").read_text())
+        self.assertEqual(record["status"], "blocked")
+        self.assertFalse(list(queue.glob("*.claim")))
+        self.assertFalse((queue / "log").exists())
+        self.assertEqual(self.calls, [])
+        self.assertEqual(len(inbox.messages(self.root, "PM-calidad")), 1)
+
     def test_raiz_que_no_es_el_buzon_se_rechaza_sin_encolar(self):
         pr = self._prompt()
         project = self.tmp.name  # contiene inbox/: es el proyecto
@@ -193,7 +214,7 @@ class LanzarTest(unittest.TestCase):
         self.assertIn("inbox.py send --to PM-calidad", injected)
 
     def test_prompt_con_bloque_no_se_duplica(self):
-        pr = self._prompt(f"hola\npython3 inbox.py send --to PM-calidad --from dev-CAL-99 {self.root} aviso")
+        pr = self._prompt(f"TO: dev CAL-99\nhola\npython3 inbox.py send --to PM-calidad --from dev-CAL-99 {self.root} aviso")
         self.enqueue(self.root, "PM-calidad", "CAL-99", pr)
         runner = self._runner_once("ses_ok")
         sid = lanzar.try_launch_one(self.root, opencode_bin="/fake/opencode", runner=runner, db_path=self.db)

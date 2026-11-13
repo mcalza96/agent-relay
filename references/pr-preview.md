@@ -11,9 +11,10 @@ se envía al buzón del PO; el barrido de 5 minutos cubre omisiones y HEAD nuevo
 
 0. Con línea, el localhost es el del worktree de la línea del PM: se revisa ahí, no se levanta otro.
    Un worktree admite un solo servidor (el guard bloquea el segundo, regla `servidor-duplicado`).
-1. El PO consulta si el PR ya tiene preview. Reutiliza el que corresponda al HEAD actual;
-   no levanta otro servidor para el mismo PR/SHA. El registro canónico vive en el recibo `.delivery` del pedido; el review lo enlaza.
-   Comprueba `pr_head`, `preview.sha` y `preview_current` contra el head actual de GitHub. Si el PM ya lo inició, entrega también su identidad y cómo detenerlo.
+1. El PO ejecuta `registrar-preview --preparar` para el pedido que el dueño quiere revisar.
+   El helper consulta el recibo y el HEAD del PR abierto. Si responde `reutilizar`, usa la URL
+   registrada. Si responde `arrancar`, usa el directorio, SHA, puerto libre y host indicados.
+   Un bloqueo del helper se informa al dueño. El PM envía el PR y SHA revisados al PO.
 2. Usa un worktree del SHA exacto del PR. Comprueba HEAD y que no hay cambios de aplicación
    pendientes que alteren lo mostrado. El servidor no corre sobre el checkout compartido.
    Usa el comando de desarrollo/preview del proyecto y un puerto libre, limitado a loopback.
@@ -74,9 +75,11 @@ pertinente; no levanta un servidor vacío para simular una revisión.
 
 ## Cierre único verificable
 
-El PO registra el preview antes del merge con el helper canónico:
+El PO comprueba el preview antes de arrancar y registra el listener antes del merge:
 
 ```sh
+python3 <skill>/scripts/dev_worktree.py registrar-preview <gestion/inbox> --pedido <ID> --preparar --puerto <puerto>
+# Si hace falta un worktree detached, agrega --directorio <ruta> a la comprobación.
 python3 <skill>/scripts/dev_worktree.py registrar-preview <gestion/inbox> --pedido <ID> --pid <PID-listener> --puerto <puerto> --directorio <worktree-preview> --sha <SHA-revisado>
 # Solo para cambios sin revisión en navegador:
 python3 <skill>/scripts/dev_worktree.py registrar-preview <gestion/inbox> --pedido <ID> --sin-preview

@@ -60,7 +60,7 @@ class DevWorktreeTest(unittest.TestCase):
         if args == ('api', 'repos/owner/app/deployments?per_page=100'):
             return json.dumps(getattr(self, 'deployments', []))
         self.assertEqual(args, ('api', f'repos/owner/app/pulls/{self.pr_number}'))
-        return json.dumps({'number': self.pr_number,
+        return json.dumps({'number': self.pr_number, 'state': getattr(self, 'pr_state', 'open'),
             'html_url': f'https://github.com/owner/app/pull/{self.pr_number}',
             'base': {'ref': 'main', 'repo': {'full_name': 'owner/app'}},
             'head': {'ref': self.pr_branch, 'sha': self.pr_sha, 'repo': {'full_name': 'owner/app'}}})
@@ -305,6 +305,55 @@ class DevWorktreeTest(unittest.TestCase):
             run.side_effect=call
             with self.assertRaisesRegex(ValueError,'main está en uso'):dw.sync_main(str(self.project),sha)
         self.assertEqual(self.git('rev-parse','main'),e['base'])
+
+    def test_preparar_preview_valida_recibo_head_directorio_y_puerto(self):
+        e = self.launch(); sha = self.commit(e)
+        dw.deliver(str(self.root), e['id'], sha, e['directory'])
+        self.register_pr(e, sha)
+        path = dw.receipt(str(self.root), e['id'])
+        before = path.read_bytes()
+        with patch('preview_process.listeners', return_value=set()):
+            result = dw.prepare_preview(str(self.root), e['id'], 1, 3148, None, sha)
+            self.assertEqual((result['accion'], result['sha'], result['host']), ('arrancar', sha, '127.0.0.1'))
+            with self.assertRaisesRegex(ValueError, 'SHA distinto'):
+                dw.prepare_preview(str(self.root), e['id'], 1, 3148, None, e['base'])
+            with self.assertRaisesRegex(ValueError, 'repositorio y SHA'):
+                dw.prepare_preview(str(self.root), e['id'], 1, 3148, self.project, sha)
+        with patch('preview_process.listeners', return_value={12799}):
+            with self.assertRaisesRegex(ValueError, 'puerto solicitado'):
+                dw.prepare_preview(str(self.root), e['id'], 1, 3148, None, sha)
+        self.pr_state = 'closed'
+        with self.assertRaisesRegex(ValueError, 'ya no está abierto'):
+            dw.prepare_preview(str(self.root), e['id'], 1, 3148, None, sha)
+        self.assertEqual(path.read_bytes(), before)
+
+    def test_preparar_preview_reutiliza_proceso_registrado_sin_abrir_otro_puerto(self):
+        e = self.launch(); sha = self.commit(e)
+        dw.deliver(str(self.root), e['id'], sha, e['directory'])
+        self.register_pr(e, sha)
+        path = dw.receipt(str(self.root), e['id'])
+        data = json.loads(path.read_text())
+        data['preview'] = {'pid': 12799, 'cwd': e['directory'], 'port': 3148, 'sha': sha}
+        path.write_text(json.dumps(data))
+        with patch('preview_process.alive', return_value=True), patch(
+            'preview_process.listeners', return_value={12799}
+        ), patch('preview_process.loopback_listener', return_value=True):
+            result = dw.prepare_preview(str(self.root), e['id'], 1, 3150, None, None)
+        self.assertEqual((result['accion'], result['port']), ('reutilizar', 3148))
+        with patch('preview_process.alive', return_value=False):
+            with self.assertRaisesRegex(ValueError, 'registrado obsoleto'):
+                dw.prepare_preview(str(self.root), e['id'], 1, 3150, None, None)
+
+    def test_registrar_preview_rechaza_un_listener_publico(self):
+        e = self.launch(); sha = self.commit(e)
+        dw.deliver(str(self.root), e['id'], sha, e['directory'])
+        self.register_pr(e, sha)
+        observed = {'pid': 12799, 'cwd': e['directory']}
+        with patch('preview_process.identity', return_value=observed), patch(
+            'preview_process.listeners', return_value={12799}
+        ), patch('preview_process.loopback_listener', return_value=False):
+            with self.assertRaisesRegex(ValueError, 'solo en loopback'):
+                dw.register_preview(str(self.root), e['id'], 1, 12799, 3148, e['directory'], sha)
 
     def test_registrar_preview_reutiliza_inicio_legacy_sin_sobrescribir_otros_campos(self):
         e = self.launch(); sha = self.commit(e)
@@ -558,7 +607,7 @@ class DevWorktreeTest(unittest.TestCase):
 
     def test_lanzar_con_linea_valida_dueno_y_la_guarda(self):
         import inbox
-        prompt = self.base/'prompt.md'; prompt.write_text('haz T-1\n')
+        prompt = self.base/'prompt.md'; prompt.write_text('TO: dev T-1\nhaz T-1\n')
         with self.assertRaisesRegex(ValueError, 'no existe'):
             inbox.lanzar(str(self.root), 'PM-test', 'T-1', str(prompt), project=str(self.project), linea='repost')
         self.abrir_linea()
