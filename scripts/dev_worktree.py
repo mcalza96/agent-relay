@@ -670,6 +670,140 @@ def register_preview(root: str, request_id: str, pr: int | None, pid: int | None
         return data
 
 
+def _pedido_de_pr(root: str, pr: int) -> str:
+    found = [d.get("id") for d in (json.loads(p.read_text()) for p in Path(root, ".lanzar").glob("*.delivery"))
+             if d.get("pr") == pr and d.get("status") == "delivered"]
+    if len(found) != 1:
+        raise ValueError(f"PR #{pr}: {len(found)} entregas pendientes lo registran; usa --pedido")
+    return found[0]
+
+
+def _puerto_libre(desde: int = 3100, hasta: int = 3199) -> int:
+    import socket
+    import preview_process
+    for port in range(desde, hasta + 1):
+        if preview_process.listeners(port):
+            continue
+        with socket.socket() as s:
+            try:
+                s.bind(("127.0.0.1", port))
+            except OSError:
+                continue
+        return port
+    raise ValueError(f"sin puerto libre entre {desde} y {hasta}")
+
+
+TOPE_SERVIDORES = 5  # el mismo tope que TOPE_SERVIDORES de adapters/opencode/guard.js
+
+
+def _servidores_next() -> list[str]:
+    """Listeners TCP cuyo proceso es next; el guard no ve este arranque porque no es `next dev`."""
+    pids, pid = set(), None
+    for line in subprocess.run(["lsof", "-nP", "-iTCP", "-sTCP:LISTEN", "-Fp"],
+                               capture_output=True, text=True).stdout.splitlines():
+        if line.startswith("p"):
+            pids.add(line[1:])
+    vivos = []
+    for pid in sorted(pids):
+        command = subprocess.run(["ps", "-o", "command=", "-p", pid], capture_output=True, text=True).stdout
+        if re.search(r"\bnext\b", command):
+            vivos.append(pid)
+    return vivos
+
+
+def _directorio_preview(entry: dict, commit: str) -> str:
+    """El worktree del pedido si está en el head del PR; si no, uno detached dedicado."""
+    import gestion
+    directory = entry["directory"]
+    if git(directory, "rev-parse", "HEAD") != commit:
+        directory = entry["directory"] + "--preview"
+        if not Path(directory).exists():
+            git(entry["project"], "worktree", "add", "--detach", directory, commit)
+            _link_modules(entry["project"], directory)
+    for name in gestion.preview_env(entry["project"]):
+        source, target = Path(entry["project"], name), Path(directory, name)
+        if source.is_file() and not target.exists() and not target.is_symlink():
+            target.symlink_to(source)
+    return directory
+
+
+def _responde(url: str) -> tuple[int, str] | None:
+    import urllib.error
+    import urllib.request
+    class SinRedireccion(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args, **kwargs):
+            return None
+    try:
+        r = urllib.request.build_opener(SinRedireccion).open(url, timeout=10)
+        return r.status, ""
+    except urllib.error.HTTPError as exc:
+        return exc.code, exc.headers.get("Location") or ""
+    except (urllib.error.URLError, OSError):
+        return None
+
+
+def preview(root: str, request_id: str | None, pr: int | None, espera: float = 120) -> dict:
+    """Levanta y registra el preview de una entrega en un comando (dueño, 2026-11-13).
+
+    Reemplaza la secuencia a mano del PO (worktree, .env, next dev, sleep, curl, lsof,
+    registrar-preview): reutiliza el registrado si sigue vivo; si no, arranca en el head del
+    PR en un puerto libre de loopback, espera hasta `espera` s a que la portada responda sin
+    5xx ni redirección a login, y lo registra. Si no queda listo, baja lo que arrancó.
+    """
+    import signal
+    import preview_process
+    if request_id is None:
+        if pr is None:
+            raise ValueError("indica --pedido o --pr")
+        request_id = _pedido_de_pr(root, pr)
+    entry = _entry(root, request_id)
+    data = json.loads(receipt(root, request_id).read_text())
+    if data.get("preview"):
+        return prepare_preview(root, request_id, pr, None, None, None)
+    commit = _preview_pr(entry, data, pr, None, require_open=True)["pr_head"]
+    vivos = _servidores_next()
+    if len(vivos) >= TOPE_SERVIDORES:
+        raise ValueError(f"tope-servidores: ya hay {len(vivos)} servidores next (pids {', '.join(vivos)}); "
+                         "baja uno que sobre con detener-preview")
+    directory = _directorio_preview(entry, commit)
+    port = _puerto_libre()
+    plan = prepare_preview(root, request_id, pr, port, directory, commit)
+    log = receipt(root, request_id).with_suffix(".preview.log")
+    with open(log, "ab") as out:
+        proc = subprocess.Popen(["npx", "next", "dev", "--hostname", "127.0.0.1", "--port", str(port)],
+                                cwd=directory, stdout=out, stderr=subprocess.STDOUT,
+                                stdin=subprocess.DEVNULL, start_new_session=True)
+    url = f"http://127.0.0.1:{port}/"
+    deadline, motivo = time.monotonic() + espera, f"no respondió en {espera:.0f} s"
+    try:
+        while time.monotonic() < deadline:
+            if proc.poll() is not None:
+                motivo = f"next terminó con código {proc.returncode}"
+                break
+            owners = preview_process.listeners(port)
+            answer = _responde(url) if len(owners) == 1 else None
+            if answer and answer[0] >= 500:
+                motivo = f"la portada respondió {answer[0]}"
+                break
+            if answer and re.search(r"login|sign-?in|ingresar", answer[1], re.I):
+                motivo = f"la portada redirige a login ({answer[1]})"
+                break
+            if answer:
+                result = register_preview(root, request_id, pr, owners.pop(), port, directory, commit)
+                return {**result, "accion": "arrancado", "url": f"http://localhost:{port}",
+                        "estado_portada": answer[0], "log": str(log)}
+            time.sleep(1)
+    except ValueError as exc:
+        motivo = str(exc)
+    try:
+        os.killpg(proc.pid, signal.SIGTERM)
+        proc.wait(timeout=10)
+    except (ProcessLookupError, subprocess.TimeoutExpired):
+        pass
+    tail = log.read_text(errors="replace").splitlines()[-8:]
+    raise ValueError(f"preview no quedó listo: {motivo}; proceso bajado. Log {log}:\n" + "\n".join(tail))
+
+
 def stop_preview(root: str, pid: int, port: int, motivo: str, por: str) -> dict:
     """Baja un servidor next de cualquier sesión (dueño, 2026-11-12: «permite que entre devs puedan
     botarlos, pero debe haber un registro de porqué»; también PM y PO). El guard pone un tope de
@@ -1105,6 +1239,12 @@ def main(argv: list[str] | None = None) -> int:
                 parser.add_argument("--sincronizar", action="store_true")
         elif action == "descartar":
             parser.add_argument("--motivo", required=True)
+    parser = sub.add_parser("preview", help="PO: levanta y registra el preview de una entrega en un comando")
+    parser.add_argument("root", help="directorio inbox, no su carpeta padre")
+    who = parser.add_mutually_exclusive_group(required=True)
+    who.add_argument("--pedido")
+    who.add_argument("--pr", type=int, help="busca la entrega pendiente que registró este PR")
+    parser.add_argument("--espera", type=float, default=120, help="segundos máximos hasta que responda")
     parser = sub.add_parser("detener-preview", help="baja un servidor next de cualquier sesión, con motivo")
     parser.add_argument("root", help="directorio inbox, no su carpeta padre")
     parser.add_argument("--pid", type=int, required=True, help="PID del listener")
@@ -1145,6 +1285,8 @@ def main(argv: list[str] | None = None) -> int:
                 fn = lambda pedido: register_preview(args.root, pedido, args.pr, args.pid, args.puerto,
                                                      args.directorio, args.sha, args.rama_pr)
             result = each(fn) if args.linea else fn(args.pedido)
+        elif args.action == "preview":
+            result = preview(args.root, args.pedido, args.pr, args.espera)
         elif args.action == "detener-preview":
             result = stop_preview(args.root, args.pid, args.puerto, args.motivo, args.por)
         elif args.action == "descartar":

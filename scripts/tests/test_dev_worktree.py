@@ -369,6 +369,52 @@ class DevWorktreeTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'registrado obsoleto'):
                 dw.prepare_preview(str(self.root), e['id'], 1, 3150, None, None)
 
+    def _npx_falso(self, estado):
+        """npx que sirve la portada con `estado` en el puerto pedido, como next dev."""
+        bin_dir = self.base / 'bin'; bin_dir.mkdir(exist_ok=True)
+        npx = bin_dir / 'npx'
+        npx.write_text('#!/bin/sh\nwhile [ "$1" != "--port" ]; do shift; done\n'
+            f'exec {sys.executable} -c "import http.server as h,sys\n'
+            'class R(h.BaseHTTPRequestHandler):\n'
+            f'  def do_GET(s): s.send_response({estado}); s.end_headers()\n'
+            '  def log_message(s,*a): pass\n'
+            'h.HTTPServer((\'127.0.0.1\',int(sys.argv[1])),R).serve_forever()" "$2"\n')
+        npx.chmod(0o755)
+        return patch.dict(os.environ, {'PATH': f'{bin_dir}:{os.environ["PATH"]}'})
+
+    def test_preview_en_un_comando_arranca_registra_y_reutiliza(self):
+        with open(self.project / '.gitignore', 'a') as f: f.write('.env\n')
+        self.git('commit', '-qam', '.env ignorado')
+        (self.project / '.env').write_text('X=1\n')
+        with open(self.project / '.scrum.toml', 'a') as f: f.write('preview_env = [".env"]\n')
+        e = self.launch(); sha = self.commit(e)
+        dw.deliver(str(self.root), e['id'], sha, e['directory'])
+        self.register_pr(e, sha)
+        with self._npx_falso(200):
+            result = dw.preview(str(self.root), None, 1, espera=20)
+        try:
+            self.assertEqual(result['accion'], 'arrancado')
+            self.assertEqual(result['preview']['cwd'], e['directory'])
+            self.assertTrue((Path(e['directory']) / '.env').is_symlink())
+            again = dw.preview(str(self.root), e['id'], None)
+            self.assertEqual((again['accion'], again['port']), ('reutilizar', result['preview']['port']))
+        finally:
+            os.kill(result['preview']['pid'], 15)
+
+    def test_preview_que_no_queda_listo_se_baja_y_no_registra(self):
+        e = self.launch(); sha = self.commit(e)
+        dw.deliver(str(self.root), e['id'], sha, e['directory'])
+        self.register_pr(e, sha)
+        with self._npx_falso(500):
+            with self.assertRaisesRegex(ValueError, 'respondió 500; proceso bajado'):
+                dw.preview(str(self.root), None, 1, espera=20)
+        self.assertNotIn('preview', json.loads(dw.receipt(str(self.root), e['id']).read_text()))
+        with patch.object(dw, '_servidores_next', return_value=['1', '2', '3', '4', '5']):
+            with self.assertRaisesRegex(ValueError, 'tope-servidores'):
+                dw.preview(str(self.root), e['id'], None)
+        with self.assertRaisesRegex(ValueError, 'PR #9: 0 entregas'):
+            dw.preview(str(self.root), None, 9)
+
     def test_registrar_preview_rechaza_un_listener_publico(self):
         e = self.launch(); sha = self.commit(e)
         dw.deliver(str(self.root), e['id'], sha, e['directory'])
