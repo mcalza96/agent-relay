@@ -33,7 +33,7 @@ human decision at every step.
 |---|---|---|---|
 | Stakeholder | The human | Prioritizes, decides, accepts | Edit the board rows of others |
 | Auditor | One agent session, optional, outside the flow and without a mailbox | Measures the runtime's records when the human asks (or every few hours) and reports to the human with evidence | Receive progress reports, prioritize, assign, launch devs, kill processes, edit code |
-| PO | Agente responsable del producto, bajo las decisiones del dueño | Revisa alcance, prioridad y dependencias; presenta localhost al dueño, ejecuta merge y cierre de preview/worktree con gate integrado | Sustituir la verificación técnica del PM |
+| PO | Agente responsable del producto, bajo las decisiones del dueño | Revisa alcance, prioridad y dependencias; presenta localhost al dueño (también lo que un dev no pudo verificar sin login: `sesion-solo-po`), ejecuta merge y cierre de preview/worktree con gate integrado | Sustituir la verificación técnica del PM |
 | PM | Sesión principal persistente e independiente (o el humano) | Escribe tickets, verifica commits y reportes, sube la rama revisada y abre el PR; actualiza closed con evidencia del cierre del PO | Implementar lo que revisa o hacer merge a main |
 | Dev | A fresh agent session for **one** task (one-shot) | Implementa, prueba, hace commits en su worktree y entrega SHA, reporte y bitácora | Hacer push, abrir PR, hacer merge o cerrar su ticket |
 | Gate | Tests, scripts, hidden evaluation sets | Mechanical verdict | Get changed by the dev it judges |

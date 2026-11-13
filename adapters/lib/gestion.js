@@ -32,13 +32,27 @@ function fromFile(repo) {
   return null;
 }
 
-function managedGestion(base) {
+// Ficha que dev_worktree.py deja en el gitdir de cada worktree de dev; null si no es uno.
+export function devWorktree(base) {
   try {
     const pointer = readFileSync(join(base, ".git"), "utf8").trim();
     if (!pointer.startsWith("gitdir: ")) return null;
     const gitdir = resolve(base, pointer.slice(8));
-    return JSON.parse(readFileSync(join(gitdir, "scrum-dev.json"), "utf8")).gestion || null;
+    return JSON.parse(readFileSync(join(gitdir, "scrum-dev.json"), "utf8"));
   } catch { return null; }
+}
+
+const managedGestion = base => devWorktree(base)?.gestion || null;
+
+// `sesion = ["cookie", ...]` en .scrum.toml: lo que solo aparece al iniciar sesión a mano.
+export function sesionTokens(repo) {
+  for (const name of CONFIG_NAMES) {
+    try {
+      const m = readFileSync(join(repo, name), "utf8").match(/^\s*sesion\s*=\s*\[([^\]]*)\]/m);
+      if (m) return [...m[1].matchAll(/["']([^"']+)["']/g)].map(x => x[1]);
+    } catch {}
+  }
+  return [];
 }
 
 export function raizGestion(repo) {
