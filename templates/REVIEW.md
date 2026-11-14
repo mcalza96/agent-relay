@@ -18,6 +18,12 @@
 - The evidence: what the report says, and what reality says.
 - What must be pasted instead.
 
+## Decisiones fuera del ticket
+
+- Cada decisión del reporte: aceptada, revertida por el dev o elevada al PO **antes** de `registrar-pr`.
+  Una dependencia nueva o un cambio de alcance se resuelve con el PO ahora, no tras el preview.
+  `registrar-pr` copia la sección al aviso del PO.
+
 ## Qué mirar con sesión (para el aviso al PO)
 
 - `registrar-pr` copia al aviso del PO la sección del reporte; corrígela en el reporte si falta algo.

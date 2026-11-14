@@ -160,6 +160,8 @@ class DevWorktreeTest(unittest.TestCase):
         (self.project/'resultado.txt').write_text('main avanzó\n')
         self.git('add','resultado.txt');self.git('commit','-qm','main toca lo mismo')
         reporte.write_text(f'SHA: {sha}\n')
+        with self.assertRaisesRegex(ValueError,'Decisiones fuera del ticket'):dw.deliver(str(self.root),e['id'],sha,e['directory'])
+        reporte.write_text(f'SHA: {sha}\n## Decisiones fuera del ticket\nNinguna.\n')
         err=io.StringIO()
         with contextlib.redirect_stderr(err):self.assertEqual(dw.deliver(str(self.root),e['id'],sha,e['directory'])['commit'],sha)
         self.assertIn('main cambió resultado.txt',err.getvalue())
@@ -334,18 +336,20 @@ class DevWorktreeTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'main está en uso'):dw.sync_main(str(self.project),sha)
         self.assertEqual(self.git('rev-parse','main'),e['base'])
 
-    def test_registrar_pr_avisa_al_po_una_vez_con_reporte_y_que_mirar(self):
+    def test_registrar_pr_avisa_al_po_una_vez_con_reporte_decisiones_y_que_mirar(self):
         tickets = self.root.parent / 'epic-x/tickets'; tickets.mkdir(parents=True)
         (tickets / 'T-1.md').write_text('ticket\n')
         e = self.launch(); sha = self.commit(e)
         reports = self.root.parent / 'epic-x/reports'; reports.mkdir()
-        (reports / 'T-1.md').write_text(f'SHA {sha}\n## Qué mirar con sesión\n- el feed en /simulador\n## Logbook\n- x\n')
+        (reports / 'T-1.md').write_text(f'SHA {sha}\n## Decisiones fuera del ticket\n- jszip pasa a dependencia directa\n'
+                                      f'## Qué mirar con sesión\n- el feed en /simulador\n## Logbook\n- x\n')
         dw.deliver(str(self.root), e['id'], sha, e['directory'])
         self.register_pr(e, sha)
         avisos = inbox.messages(str(self.root), 'PO')
         self.assertEqual(len(avisos), 1)
         texto = avisos[0].text
         for parte in ('PR listo para revisión', e['id'], 'Qué mirar con sesión: - el feed en /simulador',
+                      'Decisiones fuera del ticket: - jszip pasa a dependencia directa',
                       f'preview {self.root} --pr 1', f'[pr:owner/app#1@{sha}]'):
             self.assertIn(parte, texto)
         self.assertNotIn('Logbook', texto)
