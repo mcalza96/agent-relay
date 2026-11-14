@@ -1,6 +1,7 @@
 from contextlib import closing
 import json
 import os
+import shutil
 from pathlib import Path
 import sqlite3
 import subprocess
@@ -439,6 +440,21 @@ class DevWorktreeTest(unittest.TestCase):
             'h.HTTPServer((\'127.0.0.1\',int(sys.argv[1])),R).serve_forever()" "$2"\n')
         npx.chmod(0o755)
         return patch.dict(os.environ, {'PATH': f'{bin_dir}:{os.environ["PATH"]}'})
+
+    def test_node_modules_es_clon_propio_y_reemplaza_el_symlink(self):
+        # Turbopack no compila fuera de la raíz: con symlink `next dev` da 500 (2026-11-13).
+        modules = self.project / 'node_modules/next'; modules.mkdir(parents=True)
+        (modules / 'package.json').write_text('{"name":"next"}')
+        e = self.launch(); nm = Path(e['directory']) / 'node_modules'
+        self.assertTrue((nm / 'next/package.json').is_file())
+        if sys.platform == 'darwin':
+            self.assertFalse(nm.is_symlink())
+            shutil.rmtree(nm); nm.symlink_to(self.project / 'node_modules', target_is_directory=True)
+            dw._link_modules(str(self.project), e['directory'])
+            self.assertFalse(nm.is_symlink())
+            self.assertTrue((nm / 'next/package.json').is_file())
+            (nm / 'next/package.json').write_text('cambiado en el worktree')
+            self.assertEqual((modules / 'package.json').read_text(), '{"name":"next"}')
 
     def test_preview_en_un_comando_arranca_registra_y_reutiliza(self):
         with open(self.project / '.gitignore', 'a') as f: f.write('.env\n')
