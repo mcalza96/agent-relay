@@ -92,12 +92,27 @@ def _line_requests(root: str, name: str) -> list[dict]:
 
 
 def _link_modules(project: str, directory: str) -> None:
-    modules = Path(project) / "node_modules"
-    if modules.is_dir() and not (Path(directory) / "node_modules").exists():
-        ignored = subprocess.run(["git", "-C", directory, "check-ignore", "-q", "node_modules/"],
-                                 capture_output=True)
-        if ignored.returncode == 0:
-            (Path(directory) / "node_modules").symlink_to(modules, target_is_directory=True)
+    """Da al worktree un node_modules propio: clon copy-on-write del checkout principal.
+
+    Un symlink fuera de la raíz no sirve: Turbopack no compila fuera del worktree y `next dev`
+    responde 500 («Could not find the Next.js package»; medido 2026-11-13: symlink 500, clon 200).
+    El clon APFS (`cp -c`) tarda ~3 s y no ocupa disco hasta que algo cambia. Si el sistema de
+    archivos no clona, queda el symlink, que basta para tsc y tests. Un symlink previo al
+    node_modules del proyecto se reemplaza por el clon.
+    """
+    modules, target = Path(project) / "node_modules", Path(directory) / "node_modules"
+    if not modules.is_dir():
+        return
+    if target.is_symlink() and target.resolve() == modules.resolve():
+        target.unlink()
+    if target.exists() or target.is_symlink():
+        return
+    if subprocess.run(["git", "-C", directory, "check-ignore", "-q", "node_modules/"],
+                      capture_output=True).returncode != 0:
+        return
+    if subprocess.run(["cp", "-cR", str(modules), str(target)], capture_output=True).returncode != 0:
+        shutil.rmtree(target, ignore_errors=True)
+        target.symlink_to(modules, target_is_directory=True)
 
 
 def _ancestor(project: str, older: str, newer: str) -> bool:
@@ -772,7 +787,7 @@ def _directorio_preview(entry: dict, commit: str) -> str:
         directory = entry["directory"] + "--preview"
         if not Path(directory).exists():
             git(entry["project"], "worktree", "add", "--detach", directory, commit)
-            _link_modules(entry["project"], directory)
+    _link_modules(entry["project"], directory)
     for name in gestion.preview_env(entry["project"]):
         source, target = Path(entry["project"], name), Path(directory, name)
         if source.is_file() and not target.exists() and not target.is_symlink():
