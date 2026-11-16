@@ -46,6 +46,16 @@ CASES = [
     ("cd /main && cd ../wt && git stash", "/x", True, "git-stash"),
     ("git stash list", "/wt", False, None),
     ("git stash show", "/wt", False, None),
+    # A main de la app solo por mergear (dueño 2026-11-16); el repo de gestión empuja su main.
+    ("gh pr merge 156 --squash", "/wt", True, "integrar-a-main"),
+    ("cd /tmp/x && GH_TOKEN=1 gh pr merge 3", "/x", True, "integrar-a-main"),
+    ("git push origin main", "/wt", True, "integrar-a-main"),
+    ("git -C /main push -u origin HEAD:main", "/x", True, "integrar-a-main"),
+    ("git push origin +fix:refs/heads/main", "/wt", True, "integrar-a-main"),
+    ("git push origin main", "/gestion", False, None),
+    ("git push -u origin fix-scroll", "/wt", False, None),
+    ("git push origin --delete no-3pt-col", "/main", False, None),
+    ("gh pr view 156 --json additions", "/wt", False, None),
     # mencionarlo no es correrlo
     ("echo 'git stash'", "/main", False, None),
     ("cat <<EOF\ngit reset --hard\nEOF", "/main", False, None),
@@ -59,7 +69,8 @@ class GuardGitTest(unittest.TestCase):
             f"const g = await import({json.dumps(os.path.abspath(GUARD))});"
             "const cases = JSON.parse(process.argv[1]);"
             "const isShared = (d) => d === '/main';"
-            "console.log(JSON.stringify(cases.map(([c, cwd]) => g.isGitBlocked(c, cwd, isShared))));"
+            "const isApp = (d) => ['/main', '/wt'].includes(d);"
+            "console.log(JSON.stringify(cases.map(([c, cwd]) => g.isGitBlocked(c, cwd, isShared, isApp))));"
         )
         out = subprocess.run(["node", "--input-type=module", "-e", script, json.dumps(CASES)],
                              capture_output=True, text=True, timeout=30)

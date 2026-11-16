@@ -390,6 +390,35 @@ class DevWorktreeTest(unittest.TestCase):
         self.assertEqual((len(merges), len(inbox.messages(str(self.root), 'PM-test'))), (1, 1))
         self.assertFalse(Path(e['directory']).exists())
 
+    def test_mergear_sin_pedido_es_retoque_con_tope_y_gate_sobre_el_head(self):
+        # Dueño 2026-11-16 (P2): el PO mergeaba sus retoques con gh pr merge, sin gate. Un PR sin
+        # pedido entra por mergear solo si agrega hasta TOPE_RETOQUE líneas y su head pasa el gate.
+        e = self.launch(); head = self.commit(e)       # rama del PO; nadie la registró como pedido
+        merges, self.agrega = [], dw.TOPE_RETOQUE + 1
+        def gh_extra(*args):
+            if args[:2] == ('pr', 'merge'):
+                self.assertEqual(args[-2:], ('--match-head-commit', head))
+                self.git('merge', '--ff-only', e['branch']); merges.append(args)
+                return ''
+            if 'state,mergeCommit' in args:
+                return json.dumps({'state': 'MERGED' if merges else 'OPEN',
+                                   'mergeCommit': {'oid': self.git('rev-parse', 'main')} if merges else None})
+            return json.dumps({'state': 'OPEN', 'baseRefName': 'main', 'headRefOid': head, 'additions': self.agrega})
+        self.gh_extra = gh_extra
+        with self.assertRaisesRegex(ValueError, f'agrega {dw.TOPE_RETOQUE + 1} líneas'):
+            dw.mergear(str(self.root), None, 7, str(self.database))
+        self.assertFalse((self.base/'gate.log').exists())   # sobre el tope ni se compila
+        self.agrega = dw.TOPE_RETOQUE
+        (self.base/'gate-red').touch()
+        with self.assertRaisesRegex(ValueError, 'gate rechazado'):
+            dw.mergear(str(self.root), None, 7, str(self.database))
+        self.assertEqual(merges, [])                          # gate rojo: main intacto
+        (self.base/'gate-red').unlink()
+        with patch.object(dw, 'sync_main'):
+            result = dw.mergear(str(self.root), None, 7, str(self.database))
+        self.assertEqual((result['retoque'], result['head'], len(merges)), (True, head, 1))
+        self.assertEqual((self.base/'gate.log').read_text().split(), [head, head])
+
     def test_preparar_preview_valida_recibo_head_directorio_y_puerto(self):
         e = self.launch(); sha = self.commit(e)
         dw.deliver(str(self.root), e['id'], sha, e['directory'])
@@ -697,8 +726,23 @@ class DevWorktreeTest(unittest.TestCase):
         for e in (e1, e2):
             self.register_pr(e, head, branch='pm/repost')
             dw.register_preview(str(self.root), e['id'], 1, None, None, None, None)
-        self.git('merge', '-q', '--no-ff', '-m', 'Merge PR línea', 'pm/repost')
-        result = dw.close_line(str(self.root), 'repost', self.git('rev-parse', 'main'), str(self.database))
+        # Dueño 2026-11-16: el PR de la línea entra por mergear, como todo lo demás (gh pr merge
+        # queda bloqueado en la guarda).
+        merges = []
+        def gh_extra(*args):
+            if args[:2] == ('pr', 'merge'):
+                self.assertEqual(args[-3:], ('--merge', '--match-head-commit', head))
+                self.git('merge', '-q', '--no-ff', '-m', 'Merge PR línea', 'pm/repost'); merges.append(args)
+                return ''
+            return json.dumps({'state': 'MERGED' if merges else 'OPEN',
+                               'mergeCommit': {'oid': self.git('rev-parse', 'main')} if merges else None})
+        self.gh_extra = gh_extra
+        with patch.object(dw, 'sync_main'):
+            result = dw.mergear(str(self.root), None, 1, str(self.database))
+        self.assertEqual(len(merges), 1)
+        avisos = inbox.messages(str(self.root), 'PM-test')
+        self.assertEqual(len(avisos), 1)
+        self.assertIn('línea repost integrada: PR #1', avisos[0].text)
         self.assertEqual(result['cerrados'], [e1['id'], e2['id']])
         self.assertEqual(result['status'], 'closed')
         self.assertFalse(Path(ln['directory']).exists())

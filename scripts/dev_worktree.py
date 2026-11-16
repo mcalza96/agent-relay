@@ -738,9 +738,13 @@ def register_preview(root: str, request_id: str, pr: int | None, pid: int | None
         return data
 
 
+def _pedidos_de_pr(root: str, pr: int) -> list:
+    return [d.get("id") for d in (json.loads(p.read_text()) for p in Path(root, ".lanzar").glob("*.delivery"))
+            if d.get("pr") == pr and d.get("status") == "delivered"]
+
+
 def _pedido_de_pr(root: str, pr: int) -> str:
-    found = [d.get("id") for d in (json.loads(p.read_text()) for p in Path(root, ".lanzar").glob("*.delivery"))
-             if d.get("pr") == pr and d.get("status") == "delivered"]
+    found = _pedidos_de_pr(root, pr)
     if len(found) != 1:
         raise ValueError(f"PR #{pr}: {len(found)} entregas pendientes lo registran; usa --pedido")
     return found[0]
@@ -1219,6 +1223,42 @@ def close(root: str, request_id: str, integrated_sha: str, db_path: str, synchro
         return data
 
 
+def _merge_pr(project: str, number: int, head) -> str:
+    """Mergea (con merge commit) solo el head dado y devuelve el SHA en main; si ya está mergeado,
+    no vuelve a mergear. `head` es una función: solo se evalúa si falta el merge."""
+    import pr_watch
+    estado = json.loads(pr_watch._gh(project, "pr", "view", str(number), "--json", "state,mergeCommit"))
+    if estado.get("state") != "MERGED":
+        pr_watch._gh(project, "pr", "merge", str(number), "--merge", "--match-head-commit", head())
+        estado = json.loads(pr_watch._gh(project, "pr", "view", str(number), "--json", "state,mergeCommit"))
+    sha = (estado.get("mergeCommit") or {}).get("oid")
+    if estado.get("state") != "MERGED" or not sha:
+        raise ValueError(f"PR #{number} no quedó mergeado: {estado}")
+    return sha
+
+
+def _mergear_linea(root: str, name: str, pedidos: list, pr: int, db_path: str) -> dict:
+    """El PR de una línea: merge del head que el PM registró, cierre de la línea y un aviso al PM."""
+    import inbox
+    entradas = [(_entry(root, i), json.loads(receipt(root, i).read_text())) for i in pedidos]
+    if any("preview" not in data for _, data in entradas):
+        raise ValueError(f"registra el preview de la línea (registrar-preview --linea {name}) antes del merge")
+    entry, data = entradas[0]
+    sha = _merge_pr(entry["project"], pr, lambda: _preview_pr(entry, data, pr, None, require_open=True)["pr_head"])
+    try:
+        result = close_line(root, name, sha, db_path, synchronize=True)
+    except ValueError as exc:
+        raise ValueError(f"merge hecho ({sha[:12]}) pero el cierre de la línea quedó pendiente: {exc}. "
+                         f"Cuando se resuelva: dev_worktree.py cerrar {root} --linea {name} --integrado {sha} "
+                         "--sincronizar") from exc
+    inbox.send(root, entry["pm"], "mergear",
+               f"[encargo] línea {name} integrada: PR #{pr} mergeado en main {sha[:12]}; cerrados "
+               f"{', '.join(i.split('--')[0] for i in result['cerrados'])}"
+               f"{'; sin integrar: ' + ', '.join(result['sin_integrar']) if result['sin_integrar'] else ''}. "
+               "Marca closed en STATUS.md.")
+    return result
+
+
 def mergear(root: str, request_id: str | None, pr: int | None, db_path: str) -> dict:
     """Merge del head revisado + cierre + aviso al PM, en un comando (dueño, 2026-11-13).
 
@@ -1231,6 +1271,12 @@ def mergear(root: str, request_id: str | None, pr: int | None, db_path: str) -> 
     if request_id is None:
         if pr is None:
             raise ValueError("indica --pedido o --pr")
+        found = _pedidos_de_pr(root, pr)
+        if not found:
+            return retoque(root, pr)
+        lineas = {_entry(root, i).get("linea") for i in found}
+        if len(lineas) == 1 and None not in lineas:
+            return _mergear_linea(root, lineas.pop(), found, pr, db_path)
         request_id = _pedido_de_pr(root, pr)
     entry = _entry(root, request_id)
     data = json.loads(receipt(root, request_id).read_text())
@@ -1238,15 +1284,8 @@ def mergear(root: str, request_id: str | None, pr: int | None, db_path: str) -> 
         raise ValueError("el PM debe registrar-pr antes del merge")
     if "preview" not in data:
         raise ValueError("registra el preview (dev_worktree.py preview) o --sin-preview antes del merge")
-    number, project = data["pr"], entry["project"]
-    estado = json.loads(pr_watch._gh(project, "pr", "view", str(number), "--json", "state,mergeCommit"))
-    if estado.get("state") != "MERGED":
-        head = _preview_pr(entry, data, pr, None, require_open=True)["pr_head"]
-        pr_watch._gh(project, "pr", "merge", str(number), "--merge", "--match-head-commit", head)
-        estado = json.loads(pr_watch._gh(project, "pr", "view", str(number), "--json", "state,mergeCommit"))
-    sha = (estado.get("mergeCommit") or {}).get("oid")
-    if estado.get("state") != "MERGED" or not sha:
-        raise ValueError(f"PR #{number} no quedó mergeado: {estado}")
+    number = data["pr"]
+    sha = _merge_pr(entry["project"], number, lambda: _preview_pr(entry, data, pr, None, require_open=True)["pr_head"])
     try:
         result = close(root, request_id, sha, db_path, synchronize=True)
     except ValueError as exc:
@@ -1260,6 +1299,45 @@ def mergear(root: str, request_id: str | None, pr: int | None, db_path: str) -> 
                f"(pedido {request_id}); preview apagado, worktree y rama retirados, despliegue {despliegue}. "
                "Marca closed en STATUS.md.")
     return result
+
+
+# Dueño 2026-11-16 (P2, opción B): del 13 al 16/11 el PO hizo 13 de 28 PR con retoques propios y los
+# mergeó con gh pr merge, sin gate. Se legaliza el carril con candado: un PR sin pedido entra por
+# mergear si agrega hasta TOPE_RETOQUE líneas (las borradas no cuentan) y su head pasa el gate.
+TOPE_RETOQUE = 150
+
+
+def retoque(root: str, pr: int) -> dict:
+    """Retoque del PO: tope de líneas, gate sobre el head y merge de ese mismo head."""
+    import inbox
+    import pr_watch
+    import despliegue
+    proyectos = {e["project"] for e in inbox.launch_records(root) if e.get("project")}
+    if len(proyectos) != 1:
+        raise ValueError(f"retoque: el buzón no apunta a un único proyecto ({len(proyectos)})")
+    project = _binding(root, proyectos.pop())
+    datos = json.loads(pr_watch._gh(project, "pr", "view", str(pr), "--json", "state,baseRefName,headRefOid,additions"))
+    if datos.get("state") == "MERGED":
+        raise ValueError(f"PR #{pr} ya está mergeado y no tiene entrega pendiente: nada que cerrar")
+    if datos.get("state") != "OPEN" or datos.get("baseRefName") != "main":
+        raise ValueError(f"PR #{pr} sin pedido: solo se integra abierto y contra main ({datos.get('state')}, "
+                         f"{datos.get('baseRefName')})")
+    if datos.get("additions", 0) > TOPE_RETOQUE:
+        raise ValueError(f"PR #{pr} agrega {datos['additions']} líneas: un retoque llega hasta {TOPE_RETOQUE}. "
+                         "Encárgalo a un PM como pedido")
+    head = datos["headRefOid"]
+    try:
+        _commit(project, head)
+    except ValueError:
+        git(project, "fetch", "origin", f"pull/{pr}/head")
+    gate(project, head)
+    sha = _merge_pr(project, pr, lambda: head)
+    try:
+        sync_main(project, sha)
+    except ValueError as exc:
+        raise ValueError(f"retoque mergeado ({sha[:12]}) pero main local no se sincronizó: {exc}") from exc
+    return {"pr": pr, "retoque": True, "head": head, "integrado": sha,
+            "despliegue": despliegue.estado(project, sha)}
 
 
 def descartar(root: str, request_id: str, motivo: str, db_path: str) -> dict:
@@ -1354,7 +1432,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("root", help="directorio inbox, no su carpeta padre")
     who = parser.add_mutually_exclusive_group(required=True)
     who.add_argument("--pedido")
-    who.add_argument("--pr", type=int, help="busca la entrega pendiente que registró este PR")
+    who.add_argument("--pr", type=int, help="busca la entrega pendiente que registró este PR; "
+                     f"sin entrega, es un retoque del PO (hasta +{TOPE_RETOQUE} líneas, gate sobre el head)")
     parser = sub.add_parser("preview", help="PO: levanta y registra el preview de una entrega en un comando")
     parser.add_argument("root", help="directorio inbox, no su carpeta padre")
     who = parser.add_mutually_exclusive_group(required=True)
