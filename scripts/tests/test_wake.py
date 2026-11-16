@@ -354,6 +354,17 @@ class WakeTest(unittest.TestCase):
         self.nudge(30)
         self.assertEqual(len(self.po()), 2)
 
+    def test_a_failing_po_is_logged_but_never_alerts_itself(self):
+        # 2026-11-13..16: each «PO no responde» woke the PO, its turn failed again and the next
+        # alert followed: 673 in its mailbox. A PO that fails is logged; its inbox stays empty.
+        self.session("ses_po", f"inbox.py read {self.root} PO", 1, to="PO")
+        for t in (2, 3, 4):
+            self.fail_turn("ses_po", t)
+            self.assertEqual(wake.alert_failed(self.db, self.root, "PO", "ses_po"), f"failed ses_po {t}")
+        self.assertEqual(self.po(), [])
+        with open(wake.log_path(self.root), encoding="utf-8") as f:
+            self.assertEqual(sum("failed ses_po" in line for line in f), 3)
+
     def test_a_turn_that_ends_well_raises_no_alarm(self):
         self.session("ses_ui", f"inbox.py read {self.root} PM-ui", 1, to="PM-ui")
         self.fail_turn("ses_ui", 2)
