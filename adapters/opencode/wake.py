@@ -319,6 +319,10 @@ def alert_failed(db: sqlite3.Connection, root: str, pm: str, sid: str) -> str | 
     except FileNotFoundError:
         pass
     log(root, pm, f"{mark}: {failed[1]}")
+    if pm == "PO":
+        # 2026-11-13..16: el PO caído se avisaba a sí mismo; cada aviso lo despertaba, el turno
+        # volvía a fallar y dejó 673 «PO no responde» en su buzón. Queda en el log, nada más.
+        return mark
     unread = [m.id for m in inbox.messages(root, pm) if m.unread]
     inbox.send(root, "PO", "barrido",
                f"{pm} no responde: su sesión {sid} terminó su último turno con error ({failed[1]}). "
