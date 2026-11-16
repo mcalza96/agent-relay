@@ -174,7 +174,11 @@ pending → in progress → reported → closed
     `dev_worktree.py preview <gestion/inbox> --pr <N>`: reutiliza la registrada o arranca, espera y
     registra una nueva (`references/pr-preview.md`).
     Con el OK del dueño hace merge y cierre en un comando, `dev_worktree.py mergear <gestion/inbox> --pr <N>`
-    (mergea solo el head revisado, cierra y avisa al PM para marcar closed). A mano, tras el merge, apaga su
+    (mergea solo el head revisado, cierra y avisa al PM para marcar closed; con el PR de una línea
+    cierra la línea entera). Es la única entrada a main: la guarda bloquea `gh pr merge` y `git push`
+    a main de la aplicación. Un retoque propio del PO es un PR contra main sin pedido: `mergear --pr <N>`
+    lo integra si agrega hasta 150 líneas y su head pasa el gate; más grande, va a un PM como pedido
+    (dueño, 2026-11-16). A mano, tras el merge, apaga su
     preview, sincroniza main y ejecuta
     `dev_worktree.py cerrar <gestion/inbox> --pedido <ID> --integrado <SHA> --sincronizar`:
     exige sesión idle, entrega integrada y gate verde del SHA actual antes de eliminar worktree

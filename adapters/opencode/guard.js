@@ -253,9 +253,16 @@ function managedCloseBlocked(words, target) {
     command: cerrar, alternativa };
 }
 
+// Dueño 2026-11-16 (P2): a main de la aplicación se entra solo por `dev_worktree.py mergear`
+// (pedido, línea o retoque del PO con tope y gate). Del 10 al 12/11 hubo 28 commits directos en main
+// y del 13 al 16/11 el PO mergeó 13 PR propios con gh pr merge, sin gate.
+const pushesMain = (args) => args.filter(word => !word.startsWith("-")).slice(1)
+  .some(spec => ["main", "refs/heads/main"].includes(spec.replace(/^\+/, "").split(":").pop()));
+
 // Devuelve { blocked, regla, detalle }. cwd es el directorio de la sesión; `cd X` y `git -C X`
-// mueven el destino. isShared dice si un directorio es el árbol compartido (sharedCheckout).
-export function isGitBlocked(cmd, cwd, isShared) {
+// mueven el destino. isShared dice si un directorio es el árbol compartido (sharedCheckout);
+// isApp, si es un árbol (principal o worktree) del repositorio de la aplicación.
+export function isGitBlocked(cmd, cwd, isShared, isApp = () => false) {
   let dir = cwd;
   for (const words of shellSegments(cmd.split("<<")[0])) {
     if (words[0] === "cd" && words[1]) {
@@ -264,6 +271,8 @@ export function isGitBlocked(cmd, cwd, isShared) {
       continue;
     }
     while (/^\w+=/.test(words[0] || "")) words.shift();
+    if (words[0] === "gh" && words[1] === "pr" && words[2] === "merge")
+      return { blocked: true, regla: "integrar-a-main", detalle: "gh pr merge" };
     if (words.shift() !== "git") continue;
     let target = dir;
     while (words[0]?.startsWith("-")) {
@@ -274,6 +283,8 @@ export function isGitBlocked(cmd, cwd, isShared) {
         if (option === "-C") target = value.startsWith("/") ? value : join(target, value);
       } else if (!["--no-pager", "--paginate", "--no-optional-locks"].includes(option)) break;
     }
+    if (words[0] === "push" && pushesMain(words.slice(1)) && isApp(target))
+      return { blocked: true, regla: "integrar-a-main", detalle: `git ${words.join(" ").slice(0, 40)}` };
     const managed = managedCloseBlocked(words, target);
     if (managed) return managed;
     if (words[0] === "commit") {
@@ -411,6 +422,8 @@ return {
     const isShared = sharedCheckout(projectDir);
     // Escribir en la gestión es legítimo para los devs (reportes); solo el git que pisa todo se bloquea allí.
     const isSharedGit = sharedCheckout(projectDir, true);
+    const repoDe = (dir) => { try { return gitPaths(dir)[1]; } catch { return null; } };
+    const isApp = (dir) => { const repo = repoDe(dir); return repo !== null && repo === repoDe(projectDir); };
 
     // hook antes de ejecutar herramienta
     await ctx.tool.hook("execute.before", async (event) => {
@@ -475,9 +488,15 @@ return {
         }
 
         // --- git en el checkout compartido ---
-        const gitRes = isGitBlocked(cmd, projectDir, isSharedGit);
+        const gitRes = isGitBlocked(cmd, projectDir, isSharedGit, isApp);
         if (gitRes.blocked) {
           logBloqueo(inboxRoot, sessionID, cmd, gitRes.regla, gitRes.detalle);
+          if (gitRes.regla === "integrar-a-main") {
+            throw new Error(`bloqueado: ${gitRes.regla} (${gitRes.detalle}). A main de la aplicación se entra solo con ` +
+              `\`python3 ${fileURLToPath(new URL("../../scripts/dev_worktree.py", import.meta.url))} mergear ${inboxRoot} --pr <N>\`: ` +
+              `un pedido o una línea con su PR registrado, o un retoque tuyo (PR contra main de hasta +150 líneas, ` +
+              `gate sobre el head). Más grande, encárgalo a un PM.`);
+          }
           if (gitRes.regla === "git-cierre-administrado") {
             throw new Error(`bloqueado: ${gitRes.regla} (${gitRes.detalle}). El PO debe cerrar con preview apagado e integración verificada. Ejecuta: ${gitRes.command}.${gitRes.alternativa ? ` Si la entrega no se va a integrar, descártala con: ${gitRes.alternativa}.` : ""} Si falla, conserva el worktree y reporta el error; no uses force ni borres la rama a mano.`);
           }
