@@ -359,6 +359,7 @@ class DevWorktreeTest(unittest.TestCase):
         self.assertEqual(len(inbox.messages(str(self.root), 'PO')), 1)
 
     def test_mergear_mergea_el_head_revisado_cierra_y_avisa_al_pm_una_vez(self):
+        self.origin_local()
         e = self.launch(); sha = self.commit(e)
         dw.deliver(str(self.root), e['id'], sha, e['directory'])
         self.register_pr(e, sha)
@@ -393,6 +394,7 @@ class DevWorktreeTest(unittest.TestCase):
     def test_mergear_sin_pedido_es_retoque_con_tope_y_gate_sobre_el_head(self):
         # Dueño 2026-11-16 (P2): el PO mergeaba sus retoques con gh pr merge, sin gate. Un PR sin
         # pedido entra por mergear solo si agrega hasta TOPE_RETOQUE líneas y su head pasa el gate.
+        self.origin_local()
         e = self.launch(); head = self.commit(e)       # rama del PO; nadie la registró como pedido
         merges, self.agrega = [], dw.TOPE_RETOQUE + 1
         def gh_extra(*args):
@@ -418,6 +420,35 @@ class DevWorktreeTest(unittest.TestCase):
             result = dw.mergear(str(self.root), None, 7, str(self.database))
         self.assertEqual((result['retoque'], result['head'], len(merges)), (True, head, 1))
         self.assertEqual((self.base/'gate.log').read_text().split(), [head, head])
+
+    def test_mergear_rechaza_un_head_atrasado_y_no_recompila_un_arbol_verde(self):
+        # Dueño 2026-11-17: PR 118 (base vieja) perdió trabajo de main y 121 + 122 dejaron main roja.
+        self.origin_local()
+        e = self.launch(); viejo = self.commit(e)
+        (self.project/'ajeno.txt').write_text('ajeno\n')
+        self.git('add', 'ajeno.txt'); self.git('commit', '-qm', 'ajeno'); self.git('push', '-q', 'origin', 'main')
+        self.head, merges = viejo, []
+        def gh_extra(*args):
+            if args[:2] == ('pr', 'merge'):
+                self.git('merge', '--ff-only', e['branch']); merges.append(args)
+                return ''
+            if 'state,mergeCommit' in args:
+                return json.dumps({'state': 'MERGED' if merges else 'OPEN',
+                                   'mergeCommit': {'oid': self.git('rev-parse', 'main')} if merges else None})
+            return json.dumps({'state': 'OPEN', 'baseRefName': 'main', 'headRefOid': self.head, 'additions': 3})
+        self.gh_extra = gh_extra
+        with self.assertRaisesRegex(ValueError, 'no está al día con main'):
+            dw.mergear(str(self.root), None, 7, str(self.database))
+        self.assertEqual(merges, [])
+        self.assertFalse((self.base/'gate.log').exists())     # atrasado: ni se compila
+        self.git('merge', '-q', '--no-edit', 'main', repo=e['directory'])
+        self.head = self.git('rev-parse', 'HEAD', repo=e['directory'])
+        with patch.object(dw, 'sync_main'):
+            dw.mergear(str(self.root), None, 7, str(self.database))
+        self.assertEqual(len(merges), 1)
+        self.assertEqual(self.git('rev-parse', 'main'), self.head)
+        dw.gate(str(self.project), self.git('rev-parse', 'main'))  # el cierre: mismo árbol, no recompila
+        self.assertEqual((self.base/'gate.log').read_text().split(), [self.head])
 
     def test_preparar_preview_valida_recibo_head_directorio_y_puerto(self):
         e = self.launch(); sha = self.commit(e)
