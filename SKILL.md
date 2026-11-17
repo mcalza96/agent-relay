@@ -79,7 +79,8 @@ pending → in progress → reported → closed
                        returned → in progress (new session)
 ```
 
-- Only the PM sets `closed` or `returned`. Para entregas de código, un PR abierto o aprobado
+- Only the PM sets `closed`, `returned`, or `dropped` (abandoned without delivery: final, reached from
+  pending, in progress, deferred or reported, always with `status.py marcar … dropped --nota "<why>"`). Para entregas de código, un PR abierto o aprobado
   sigue en `reported`: el PM marca closed después de recibir del PO evidencia del merge,
   gate integrado, localhost apagado y retiro verificado. Excepción (dueño 2026-11-11): el barrido
   también cierra la fila `reported` cuyo commit entregado ya está en `origin/main`

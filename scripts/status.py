@@ -23,14 +23,18 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cierre_auto  # noqa: E402
 import gestion  # noqa: E402
 
+# `dropped` (dueño 2026-11-17, «Sí, agrégalo»): el ticket se abandona sin entrega. Es final como
+# closed y exige --nota con el porqué; «superseded» y «descartado» se corrigen a mano a dropped.
 FLUJO = {
-    "pending": ("in progress", "deferred"),
-    "in progress": ("reported", "deferred"),
-    "reported": ("closed", "returned"),
+    "pending": ("in progress", "deferred", "dropped"),
+    "in progress": ("reported", "deferred", "dropped"),
+    "reported": ("closed", "returned", "dropped"),
     "returned": ("in progress",),
-    "deferred": ("pending",),
+    "deferred": ("pending", "dropped"),
     "closed": (),
+    "dropped": (),
 }
+CON_NOTA = {"dropped"}
 
 
 def estado_de(celda: str) -> str | None:
@@ -45,6 +49,8 @@ def estado_de(celda: str) -> str | None:
 def marcar(raiz: str, ticket: str, nuevo: str, nota: str | None = None, hoy: str | None = None) -> str:
     if nuevo not in FLUJO:
         raise ValueError(f"«{nuevo}» no es un estado del flujo; usa uno de: {', '.join(FLUJO)}")
+    if nuevo in CON_NOTA and not (nota or "").strip():
+        raise ValueError(f"{ticket}: {nuevo} exige --nota con el porqué")
     filas = cierre_auto._filas(gestion.raiz_gestion(raiz), ticket)
     if not filas:
         raise ValueError(f"{ticket}: sin fila en los epic-*/STATUS.md")
