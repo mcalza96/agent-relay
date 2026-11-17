@@ -60,6 +60,21 @@ class MarcarTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "es final"):
             status.marcar(self.tmp.name, "TMP-2", "in progress")
 
+    def test_dropped_desde_los_cuatro_estados_vivos_con_nota_y_es_final(self):
+        self.tablero("pending", "in progress", "deferred (sin cupo)", "reported", "closed 2026-11-01")
+        for n in (1, 2, 3, 4):
+            with self.assertRaisesRegex(ValueError, "exige --nota"):
+                status.marcar(self.tmp.name, f"TMP-{n}", "dropped", "  ")
+            status.marcar(self.tmp.name, f"TMP-{n}", "dropped", "lo cubre TMP-9", hoy="2026-11-17")
+            self.assertEqual(self.estado(n), ("dropped 2026-11-17 (lo cubre TMP-9)", "2026-11-17"))
+        with self.assertRaisesRegex(ValueError, "closed → dropped no está en el flujo"):
+            status.marcar(self.tmp.name, "TMP-5", "dropped", "tarde")
+        with self.assertRaisesRegex(ValueError, "es final"):
+            status.marcar(self.tmp.name, "TMP-1", "pending")
+        for malo in ("superseded", "descartado"):
+            with self.assertRaisesRegex(ValueError, "no es un estado del flujo"):
+                status.marcar(self.tmp.name, "TMP-1", malo, "x")
+
     def test_fila_ya_fuera_del_flujo_no_se_mueve(self):
         self.tablero("done 2026-11-17 (PM: 6 filas)")
         with self.assertRaisesRegex(ValueError, "fuera del flujo; corrígela a mano"):
