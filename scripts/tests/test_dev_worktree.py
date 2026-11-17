@@ -42,6 +42,7 @@ class DevWorktreeTest(unittest.TestCase):
         gate.write_text('#!/bin/sh\nprintf "%s\\n" "$1" >> "$SCRUM_TEST_GATE_LOG"\ntest ! -e "$SCRUM_TEST_RED"\n')
         self.git('add', '.')
         self.git('commit', '-qm', 'Base del fixture')
+        DevWorktreeTest.origin_local(self)  # los worktrees nacen de origin/main recién traído
         self.database = self.base/'runtime.db'
         with closing(sqlite3.connect(self.database)) as db, db:
             db.execute('create table session_v2(id text,time_busy int,time_idle int)')
@@ -121,6 +122,7 @@ class DevWorktreeTest(unittest.TestCase):
         path=self.project/'.opencode/plugin/guard.js'
         self.git('rm','.opencode/plugin/guard.js')
         self.git('commit','-qm','Fixture sin plugin')
+        self.git('push','-q','origin','main')  # la base es origin/main: ahí falta el plugin
         path.write_text(install.entries()['.opencode/plugin/guard.js'])
         with self.assertRaises(ValueError):self.launch()
         self.assertNotIn('dev/',self.git('branch','--list'))
@@ -359,7 +361,6 @@ class DevWorktreeTest(unittest.TestCase):
         self.assertEqual(len(inbox.messages(str(self.root), 'PO')), 1)
 
     def test_mergear_mergea_el_head_revisado_cierra_y_avisa_al_pm_una_vez(self):
-        self.origin_local()
         e = self.launch(); sha = self.commit(e)
         dw.deliver(str(self.root), e['id'], sha, e['directory'])
         self.register_pr(e, sha)
@@ -394,7 +395,6 @@ class DevWorktreeTest(unittest.TestCase):
     def test_mergear_sin_pedido_es_retoque_con_tope_y_gate_sobre_el_head(self):
         # Dueño 2026-11-16 (P2): el PO mergeaba sus retoques con gh pr merge, sin gate. Un PR sin
         # pedido entra por mergear solo si agrega hasta TOPE_RETOQUE líneas y su head pasa el gate.
-        self.origin_local()
         e = self.launch(); head = self.commit(e)       # rama del PO; nadie la registró como pedido
         merges, self.agrega = [], dw.TOPE_RETOQUE + 1
         def gh_extra(*args):
@@ -423,7 +423,6 @@ class DevWorktreeTest(unittest.TestCase):
 
     def test_mergear_rechaza_un_head_atrasado_y_no_recompila_un_arbol_verde(self):
         # Dueño 2026-11-17: PR 118 (base vieja) perdió trabajo de main y 121 + 122 dejaron main roja.
-        self.origin_local()
         e = self.launch(); viejo = self.commit(e)
         (self.project/'ajeno.txt').write_text('ajeno\n')
         self.git('add', 'ajeno.txt'); self.git('commit', '-qm', 'ajeno'); self.git('push', '-q', 'origin', 'main')
@@ -518,7 +517,7 @@ class DevWorktreeTest(unittest.TestCase):
 
     def test_preview_en_un_comando_arranca_registra_y_reutiliza(self):
         with open(self.project / '.gitignore', 'a') as f: f.write('.env\n')
-        self.git('commit', '-qam', '.env ignorado')
+        self.git('commit', '-qam', '.env ignorado'); self.git('push', '-q', 'origin', 'main')
         (self.project / '.env').write_text('X=1\n')
         with open(self.project / '.scrum.toml', 'a') as f: f.write('preview_env = [".env"]\n')
         e = self.launch(); sha = self.commit(e)
@@ -715,6 +714,20 @@ class DevWorktreeTest(unittest.TestCase):
 
 
     # Rama por línea (dueño, 2026-11-10): repost fueron 5 PR en un día sobre los mismos archivos.
+    def test_pedido_y_linea_nacen_de_origin_main_aunque_main_local_este_atrasado(self):
+        # Costos 2026-11-17: los worktrees nacieron sobre c308302 con main ya en 3d5dd08.
+        local = self.git('rev-parse', 'main')
+        otro = self.base / 'otro'
+        subprocess.run(['git', 'clone', '-q', str(self.base / 'origin.git'), str(otro)], check=True)
+        (otro / 'nuevo.txt').write_text('avance de otro PM\n')
+        for args in (['add', 'nuevo.txt'], ['-c', 'user.name=x', '-c', 'user.email=x@x', 'commit', '-qm', 'avance'],
+                     ['push', '-q', 'origin', 'main']):
+            subprocess.run(['git', '-C', str(otro), *args], check=True)
+        remoto = self.git('rev-parse', 'HEAD', repo=str(otro))
+        self.assertEqual(self.launch()['base'], remoto)
+        self.assertEqual(self.abrir_linea()['base'], remoto)
+        self.assertEqual(self.git('rev-parse', 'main'), local)  # main local no se toca
+
     def abrir_linea(self, name='repost'):
         return dw.open_line(str(self.root), name, 'PM-test', str(self.project))
 
@@ -731,7 +744,6 @@ class DevWorktreeTest(unittest.TestCase):
         self.git('push','-q','origin','main')
 
     def test_linea_completa_un_pr_y_cierre_por_ascendencia(self):
-        self.origin_local()
         ln = self.abrir_linea()
         self.assertEqual(self.git('rev-parse', 'pm/repost'), self.git('rev-parse', 'main'))
         e1, t1 = self.entregar_en_linea('T-1--PM-test--001')

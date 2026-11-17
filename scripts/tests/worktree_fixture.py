@@ -17,6 +17,11 @@ def init(project):
     if (project/'.scrum.toml').exists():
         subprocess.run(['git','-C',str(project),'add','.scrum.toml'],check=True,capture_output=True)
     subprocess.run(['git','-C',str(project),'-c','user.name=Fixture','-c','user.email=fixture@example.invalid','commit','-qm','Base'],check=True,capture_output=True)
+    # Los worktrees nacen de origin/main recién traído: el fixture trae su origin bare local.
+    origin=project.parent/f'{project.name}-origin.git'
+    subprocess.run(['git','init','-q','--bare',str(origin)],check=True,capture_output=True)
+    subprocess.run(['git','-C',str(project),'remote','add','origin',str(origin)],check=True,capture_output=True)
+    subprocess.run(['git','-C',str(project),'push','-q','origin','main'],check=True,capture_output=True)
 
 
 def cleanup(project):

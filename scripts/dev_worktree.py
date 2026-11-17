@@ -156,6 +156,12 @@ def pm_line(root: str, pm: str, project: str) -> str:
     return open_line(root, re.sub(r"^pm-", "", pm.lower()), pm, project)["linea"]
 
 
+def _main_fresco(project: str) -> str:
+    """SHA de origin/main recién traído: todo worktree nace de ahí, nunca de un main local atrasado."""
+    git(project, "fetch", "origin", "main")
+    return git(project, "rev-parse", "refs/remotes/origin/main^{commit}")
+
+
 def open_line(root: str, name: str, pm: str, project: str) -> dict:
     import inbox
     with inbox.launch_lock(root):
@@ -173,7 +179,7 @@ def open_line(root: str, name: str, pm: str, project: str) -> dict:
         if subprocess.run(["git", "-C", project, "rev-parse", "-q", "--verify", f"refs/heads/{branch}"],
                           capture_output=True).returncode == 0:
             raise ValueError(f"la rama {branch} ya existe; ciérrala con cerrar --linea o elige otro nombre")
-        base = git(project, "rev-parse", "refs/heads/main^{commit}")
+        base = _main_fresco(project)
         Path(directory).parent.mkdir(parents=True, exist_ok=True)
         git(project, "worktree", "add", "-b", branch, directory, base)
         git(project, "worktree", "lock", "--reason", "línea abierta pendiente de su PR", directory)
@@ -302,8 +308,9 @@ def prepare(root: str, entry: dict) -> dict:
     errors = install.install(Path(project), check=True)
     if errors:
         raise ValueError("instala las entradas canónicas antes de lanzar: " + ", ".join(errors))
+    main = _main_fresco(project)
     for relative, expected in install.entries().items():
-        if git(project, "show", f"refs/heads/main:{relative}").strip() != expected.strip():
+        if git(project, "show", f"{main}:{relative}").strip() != expected.strip():
             raise ValueError(f"la entrada canónica debe estar commiteada en main: {relative}")
     directory, branch = _location(project, entry["id"])
     current = metadata(directory) if Path(directory).exists() else None
@@ -321,7 +328,7 @@ def prepare(root: str, entry: dict) -> dict:
             raise ValueError(f"la línea {entry['linea']} es de otro PM o proyecto")
         base = git(project, "rev-parse", f"refs/heads/{ln['branch']}^{{commit}}")
     else:
-        base = git(project, "rev-parse", "refs/heads/main^{commit}")
+        base = main
     Path(directory).parent.mkdir(parents=True, exist_ok=True)
     git(project, "worktree", "add", "-b", branch, directory, base)
     # El lock de Git añade protección aun frente a limpiadores que no conocen la metadata.
