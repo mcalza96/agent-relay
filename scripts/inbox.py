@@ -564,6 +564,9 @@ def lanzar(root: str, pm: str, ticket: str, prompt: str, sender: str | None = No
         db_path = os.environ.get("OPENCODE_DB", os.path.expanduser("~/.local/share/opencode/opencode.db"))
         if related:
             import sqlite3
+            # El reap borra la sesión del dev ya procesado (.aviso-dev): que falte en la DB no es incierto
+            # (2026-11-17, M-525 y M-542).
+            reaped = devs_procesados(root)
             if not os.path.exists(db_path):
                 if any(e.get("title") for e in related):
                     raise ValueError(f"{ticket}: runtime no observable; reconcilia el pedido antes de reintentar")
@@ -574,7 +577,7 @@ def lanzar(root: str, pm: str, ticket: str, prompt: str, sender: str | None = No
                             row = db.execute("select time_busy, time_idle from session_v2 where id = ?", (e.get("session"),)).fetchone()
                             if row and (row[0] or 0) > (row[1] or 0):
                                 raise ValueError(f"en cola, no reintentes, mira inbox/.lanzar/log (ticket {ticket} con dev vivo {e['session']})")
-                            if row is None and e.get("title"):
+                            if row is None and e.get("title") and e.get("session") not in reaped:
                                 raise ValueError(f"{ticket}: sesión {e['session']} no observable; requiere reconciliación")
                 except sqlite3.Error as e:
                     raise ValueError(f"{ticket}: no se pudo verificar el runtime; no se reintenta: {e}") from e

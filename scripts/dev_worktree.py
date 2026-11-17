@@ -529,12 +529,9 @@ def _transplante_gate_y_diff(entry: dict, pr_head: str, tip: str) -> None:
     solo gate verde + diff equivalente."""
     project = entry["project"]
     base = entry["base"]
-    verifier = Path(project) / "scripts/verificar-commit.sh"
-    if not verifier.is_file():
-        raise ValueError("falta scripts/verificar-commit.sh en el checkout principal")
-    result = subprocess.run(["bash", str(verifier), pr_head], cwd=project)
-    if result.returncode:
-        raise ValueError(f"gate rechazado para transplante {pr_head[:12]} ({result.returncode})")
+    # 2026-11-17 (M-508): llamaba a verificar-commit.sh a mano y costos, que declara `gate` en
+    # .scrum.toml, no podía transplantar. El gate del proyecto es uno solo.
+    gate(project, pr_head)
     try:
         files = [f for f in git(project, "diff", "--name-only", base, tip).splitlines() if f]
     except ValueError:
@@ -636,6 +633,12 @@ def register_pr(root: str, request_id: str, pr: int, sha: str) -> dict:
         entry = _entry(root, request_id)
         path = receipt(root, request_id)
         data = json.loads(path.read_text())
+        ajenos = [i for i in _pedidos_de_pr(root, pr) if i != request_id
+                  and (entry.get("linea") is None or _entry(root, i).get("linea") != entry.get("linea"))]
+        if ajenos:
+            # 2026-11-17 (M-49): MULTI-01 y MULTI-02 registraron el PR 121 y mergear quedó trabado.
+            raise ValueError(f"PR #{pr} ya lo registra el pedido {ajenos[0]}; descarta uno de los dos "
+                             "o junta los pedidos en una línea")
         data.update(_pr_registration(entry, data, pr, sha))
         data["preview_current"] = bool(data.get("preview") and data["preview"].get("sha") == data["pr_head"])
         import despliegue
@@ -704,6 +707,18 @@ def prepare_preview(root, request_id, pr, port, directory, sha, pr_branch=None):
             "port": port, "host": "127.0.0.1", "url": f"http://127.0.0.1:{port}"}
 
 
+def _preview_vigente(previo: dict | None, pr_head: str) -> bool:
+    """Vigente = sirve el head actual del PR y su proceso sigue vivo. Solo ese no se pisa;
+    uno obsoleto bloqueaba el preview nuevo sin forma de limpiarlo (2026-11-17, M-538)."""
+    import preview_process
+    if not previo or previo.get("sha") != pr_head:
+        return False
+    try:
+        return preview_process.same_identity(preview_process.identity(previo.get("pid")), previo)
+    except ValueError:
+        return True  # proceso no observable: ante la duda, vigente
+
+
 def register_preview(root: str, request_id: str, pr: int | None, pid: int | None, port: int | None,
                      directory: str | None, sha: str | None, pr_branch: str | None = None) -> dict:
     import inbox
@@ -729,9 +744,9 @@ def register_preview(root: str, request_id: str, pr: int | None, pid: int | None
             preview = dict(observed, port=port, sha=commit)
             if preview_process.same_identity(data.get("preview"), preview):
                 preview["started"] = data["preview"]["started"]
-        if "preview" in data and data["preview"] != preview:
-            raise ValueError("ya existe un registro de preview distinto; no se sobrescribe")
-        if preview and "preview" not in data and not preview_process.loopback_listener(pid, port):
+        if "preview" in data and data["preview"] != preview and _preview_vigente(data["preview"], observed_pr["pr_head"]):
+            raise ValueError("ya existe un registro de preview vigente distinto; no se sobrescribe")
+        if preview and data.get("preview") != preview and not preview_process.loopback_listener(pid, port):
             raise ValueError("el preview debe escuchar solo en loopback")
         data.update(observed_pr, preview=preview, preview_current=bool(preview))
         inbox.write_request(str(path), data)
