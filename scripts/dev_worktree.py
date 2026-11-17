@@ -595,6 +595,66 @@ def close_command(root: str, request_id: str, sha: str = "<SHA-main>") -> str:
                        "--pedido", request_id, "--integrado", sha, "--sincronizar"])
 
 
+# Dueño 2026-11-17 (TEMPORIZADORES en costos): una auditoría de solo lectura no deja commit ni PR,
+# y su cierre quedaba a mano (worktree y rama ancla vivos, fila editada sin flujo). La Lane se lee
+# de STATUS.md, nunca de un flag: sin fila única o con otra Lane, el cierre sin merge falla.
+SOLO_LECTURA = "solo lectura"
+
+
+def lane(gestion: str, ticket: str) -> str | None:
+    """Lane normalizada de la única fila del ticket en los epic-*/STATUS.md; None si no hay una sola."""
+    import cierre_auto
+    filas = cierre_auto._filas(gestion, ticket)
+    if len(filas) != 1 or len(filas[0][2]) < 2:
+        return None
+    return " ".join(filas[0][2][1].strip("* ").lower().replace("-", " ").split())
+
+
+def close_sin_merge_command(root: str, request_id: str, reporte: str = "<ruta-del-reporte>") -> str:
+    return shlex.join(["python3", str(Path(__file__).resolve()), "cerrar", str(Path(root).resolve()),
+                       "--pedido", request_id, "--sin-merge", "--reporte", reporte])
+
+
+def close_sin_merge(root: str, request_id: str, reporte: str, db_path: str) -> dict:
+    """Cierra un pedido de solo lectura: retira worktree y rama ancla sin merge. La fila la mueve status.py."""
+    import inbox
+    entry = _entry(root, request_id)
+    path = receipt(root, request_id)
+    keys = ("id", "project", "branch", "base", "gestion", "directory", "session")
+    data = json.loads(path.read_text()) if path.exists() else {key: entry.get(key) for key in keys}
+    if any(data.get(key) != entry.get(key) for key in keys):
+        raise ValueError("el recibo no corresponde al lanzamiento")
+    if data.get("status") == "closed":
+        return data
+    found = lane(entry["gestion"], entry.get("ticket", ""))
+    if found != SOLO_LECTURA:
+        raise ValueError(f"{entry.get('ticket')}: Lane «{found or 'sin fila única en epic-*/STATUS.md'}»; "
+                         f"--sin-merge solo cierra tickets con Lane «{SOLO_LECTURA}» y no adivina")
+    report = Path(reporte).resolve()
+    if (not report.is_file() or not report.read_text(encoding="utf-8").strip()
+            or Path(entry["gestion"]).resolve() not in report.parents):
+        raise ValueError("--reporte debe ser un archivo no vacío dentro de la carpeta de gestión")
+    project, directory = entry["project"], entry["directory"]
+    branch_ref = f"refs/heads/{entry['branch']}"
+    with inbox.launch_lock(root):
+        _idle(root, entry, db_path)
+        if Path(directory).exists():
+            if metadata(directory) != {key: entry[key] for key in keys if key != "session"}:
+                raise ValueError("metadata no coincide")
+            _clean(directory)
+        present = subprocess.run(["git", "-C", project, "rev-parse", "--verify", branch_ref],
+                                 capture_output=True, text=True)
+        tip = present.stdout.strip() if present.returncode == 0 else None
+        if tip and subprocess.run(["git", "-C", project, "diff", "--quiet", entry["base"], tip]).returncode:
+            raise ValueError("la rama trae cambios; un ticket de solo lectura no deja commits (usa el cierre con merge)")
+        _retirar_worktree(project, directory, forzado=True)
+        if tip:
+            git(project, "update-ref", "-d", branch_ref, tip)
+        data.update(status="closed", sin_merge=True, reporte=str(report))
+        inbox.write_request(str(path), data)
+        return data
+
+
 def _pr_registration(entry: dict, data: dict, pr: int, sha: str | None = None,
                      branch: str | None = None, *, require_open: bool = False) -> dict:
     import pr_watch
@@ -1471,9 +1531,12 @@ def main(argv: list[str] | None = None) -> int:
             parser.add_argument("--sha")
             parser.add_argument("--rama-pr", help="rama real del PR si el PM transplantó el commit")
         elif action in ("entregar", "cerrar"):
-            parser.add_argument("--commit" if action == "entregar" else "--integrado", required=True)
+            parser.add_argument("--commit" if action == "entregar" else "--integrado", required=action == "entregar")
             if action == "cerrar":
                 parser.add_argument("--sincronizar", action="store_true")
+                parser.add_argument("--sin-merge", action="store_true",
+                                    help="ticket con Lane «solo lectura»: retira worktree y rama sin merge")
+                parser.add_argument("--reporte", help="con --sin-merge: el reporte en gestión")
         elif action == "descartar":
             parser.add_argument("--motivo", required=True)
     parser = sub.add_parser("mergear", help="PO: merge del head revisado, cierre y aviso al PM en un comando")
@@ -1536,6 +1599,12 @@ def main(argv: list[str] | None = None) -> int:
             result = stop_preview(args.root, args.pid, args.puerto, args.motivo, args.por)
         elif args.action == "descartar":
             result = descartar(args.root, args.pedido, args.motivo, db)
+        elif args.sin_merge:
+            if not args.pedido or not args.reporte or args.integrado:
+                raise ValueError("--sin-merge exige --pedido y --reporte, y no lleva --integrado")
+            result = close_sin_merge(args.root, args.pedido, args.reporte, db)
+        elif not args.integrado:
+            raise ValueError("cerrar exige --integrado (o --sin-merge para Lane «solo lectura»)")
         elif args.linea:
             result = close_line(args.root, args.linea, args.integrado, db, args.sincronizar)
         else:

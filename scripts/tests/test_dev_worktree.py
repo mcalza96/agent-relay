@@ -1163,3 +1163,71 @@ class PRRegistrationTest(unittest.TestCase):
         self.assertEqual(result['pr_branch'], 'rama-real')
         self.assertEqual(result['pr_head'], sha)
         self.assertIsNone(result['preview'])
+
+
+class SoloLecturaTest(unittest.TestCase):
+    """`cerrar --sin-merge`: la Lane sale de STATUS.md; sin fila única o con otra Lane, falla y no toca nada."""
+    setUp, tearDown = DevWorktreeTest.setUp, DevWorktreeTest.tearDown
+    gh, git, launch, commit = DevWorktreeTest.gh, DevWorktreeTest.git, DevWorktreeTest.launch, DevWorktreeTest.commit
+
+    def status(self, lane):
+        epic = self.root.parent / 'epic-x'
+        epic.mkdir(exist_ok=True)
+        (epic / 'STATUS.md').write_text('| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n|---|---|---|---|---|---|---|\n'
+                                        + (f'| T-1 mapeo | {lane} | — | in progress | dev | — | 2026-11-17 |\n' if lane else ''))
+
+    def reporte(self):
+        path = self.root.parent / 'epic-x' / 'T-1-reporte.md'
+        path.write_text('# T-1\n\n| archivo | fila |\n')
+        return str(path)
+
+    def cerrar(self, entry):
+        return dw.close_sin_merge(str(self.root), entry['id'], self.reporte(), str(self.database))
+
+    def vivo(self, entry):
+        return Path(entry['directory']).exists() and entry['branch'] in self.git('branch', '--list')
+
+    def test_retira_worktree_y_rama_sin_merge_y_es_idempotente(self):
+        self.status('solo lectura')
+        e = self.launch()
+        main = self.git('rev-parse', 'main')
+        data = self.cerrar(e)
+        self.assertEqual((data['status'], data['sin_merge']), ('closed', True))
+        self.assertFalse(Path(e['directory']).exists())
+        self.assertNotIn(e['branch'], self.git('branch', '--list'))
+        self.assertEqual(self.git('rev-parse', 'main'), main)
+        self.assertEqual(self.cerrar(e), data)
+        self.assertEqual(json.loads(dw.receipt(str(self.root), e['id']).read_text())['status'], 'closed')
+
+    def test_sin_fila_o_con_otra_lane_falla_explicito_y_no_toca_nada(self):
+        e = self.launch()
+        for lane in (None, 'dev', 'solo lectura extendida'):
+            self.status(lane)
+            with self.assertRaisesRegex(ValueError, 'no adivina'):
+                self.cerrar(e)
+            self.assertTrue(self.vivo(e))
+        self.assertFalse(dw.receipt(str(self.root), e['id']).exists())
+
+    def test_rama_con_cambios_o_reporte_fuera_de_gestion_no_se_cierra(self):
+        self.status('Solo-lectura')
+        e = self.launch()
+        afuera = self.base / 'reporte.md'
+        afuera.write_text('x\n')
+        with self.assertRaisesRegex(ValueError, 'dentro de la carpeta de gestión'):
+            dw.close_sin_merge(str(self.root), e['id'], str(afuera), str(self.database))
+        self.commit(e)
+        with self.assertRaisesRegex(ValueError, 'no deja commits'):
+            self.cerrar(e)
+        self.assertTrue(self.vivo(e))
+
+    def test_cli_cerrar_exige_integrado_o_sin_merge_con_reporte(self):
+        self.status('solo lectura')
+        e = self.launch()
+        base = ['cerrar', str(self.root), '--pedido', e['id']]
+        with patch.object(dw, 'close_sin_merge', return_value={}) as sin_merge:
+            for args in ([], ['--sin-merge'], ['--sin-merge', '--reporte', 'r.md', '--integrado', 'x']):
+                with self.assertRaises(SystemExit) as salida:
+                    dw.main(base + args)
+                self.assertEqual(salida.exception.code, 2)
+            self.assertEqual(dw.main(base + ['--sin-merge', '--reporte', 'r.md']), 0)
+            sin_merge.assert_called_once()
