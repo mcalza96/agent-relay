@@ -97,7 +97,16 @@ class InboxTest(unittest.TestCase):
                          ["M-9"])
         ms = inbox.messages(self.root, "PM-ui")
         self.assertEqual([m.read for m in ms], ["2026-10-30 01:00 -0300", "unread"])
-        self.assertEqual(inbox.ack(self.root, "PM-ui", ["M-1"]), ["M-1"])  # already read
+        # Idempotente: repetir el ack (p. ej. tras compactar) no es error ni re-sella la fila.
+        self.assertEqual(inbox.ack(self.root, "PM-ui", ["M-1"], "2026-10-30 02:00 -0300"), [])
+        self.assertEqual(inbox.messages(self.root, "PM-ui")[0].read, "2026-10-30 01:00 -0300")
+
+    def test_ack_de_un_mensaje_archivado_no_es_error(self):
+        os.makedirs(os.path.join(self.root, "archivo"))
+        with open(os.path.join(self.root, "archivo", "PM-ui-2026-10.md"), "w", encoding="utf-8") as f:
+            f.write(inbox.Message("M-7", "PO", T0, "viejo", "2026-10-30 01:00 -0300").row() + "\n")
+        inbox.send(self.root, "PM-ui", "PO", "nuevo", T0)
+        self.assertEqual(inbox.ack(self.root, "PM-ui", ["M-7", "M-8", "M-99"]), ["M-99"])
 
     # Candado buzon-propio: cada sesión ve solo su propio buzón. Con no leídos en PM-a y
     # PM-b, pending(root, "PM-a") menciona PM-a y nunca PM-b.
@@ -356,7 +365,8 @@ class InboxTest(unittest.TestCase):
             code, out = run(["pending", self.root, "--buzon", "PM-b"])
             self.assertEqual(code, 0)
             self.assertIn("[inbox] PM-b: 1 sin leer (M-1)", out)
-        self.assertEqual(run(["ack", self.root, "PM-a", "M-1"])[0], 2)
+        self.assertEqual(run(["ack", self.root, "PM-a", "M-1"]), (0, "ok\n"))  # repetir el ack no falla
+        self.assertEqual(run(["ack", self.root, "PM-a", "M-9"])[0], 2)  # un id que nunca existió sí
         self.assertEqual(run(["check", self.root]), (0, "ok\n"))
 
     def test_inbox_js_pasa_titulo_y_sesion_a_pending(self):

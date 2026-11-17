@@ -195,7 +195,7 @@ def try_launch_one(root: str, opencode_bin: str | None = None, runner=None, db_p
             candidate["project"] = candidate.get("project") or project
             if candidate["project"]:
                 try:
-                    candidate["_prompt_text"] = inbox.read_dev_prompt(candidate["prompt"])
+                    candidate["_prompt_text"] = inbox.read_dev_prompt(candidate["prompt"], candidate["ticket"])
                 except (KeyError, OSError, ValueError) as exc:
                     error = str(exc)
                     if candidate.get("status") != "blocked" or candidate.get("error") != error:
