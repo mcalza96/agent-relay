@@ -48,21 +48,40 @@ def _span(texto: str) -> str:
     return f"`` {texto} ``" if "`" in texto else f"`{texto}`"
 
 
+# `git grep -O<prog>` / `--open-files-in-pager=<prog>` ejecuta un programa: el comando viene de un
+# archivo de gestión que cualquier agente edita, así que solo pasan estas opciones; el resto son
+# patrones, la revisión y pathspecs.
+OPCIONES = "nEPiwclI"
+
+
+def _solo_opciones_permitidas(args: list[str]) -> None:
+    resto = iter(args)
+    for a in resto:
+        if a == "--":
+            return  # lo que sigue son pathspecs
+        if a == "-e":
+            next(resto, None)  # el patrón puede empezar con «-»
+        elif a.startswith("-") and (a.startswith("--") or not set(a[1:]) <= set(OPCIONES)):
+            raise ValueError(f"opción «{a}» no permitida en el comando de la épica; "
+                             f"solo -n -E -P -i -w -c -l -I -e -- y pathspecs")
+
+
 def comando_de(epic: str) -> list[str]:
     """El primer `git grep …` entre comillas invertidas de la épica; nada más se ejecuta."""
     m = re.search(r"`(git grep [^`]+)`", Path(epic).read_text(encoding="utf-8"))
     if not m:
         raise ValueError(f"{epic}: sin comando `git grep …` de medición")
     argv = shlex.split(m.group(1))
+    _solo_opciones_permitidas(argv[2:])
     if "-n" not in argv and not any(a.startswith("-") and not a.startswith("--") and "n" in a for a in argv[2:]):
         argv.insert(2, "-n")
     return argv
 
 
 def fase0(repo: str, epic: str, alcance: list[str] | None = None) -> str:
+    argv = comando_de(epic)
     git(repo, "fetch", "-q", "origin", "main")
     sha = git(repo, "rev-parse", "refs/remotes/origin/main^{commit}").strip()
-    argv = comando_de(epic)
     corrido = [sha if a == "origin/main" else a for a in argv]
     if sha not in corrido:
         raise ValueError("el comando de la épica debe buscar en origin/main")

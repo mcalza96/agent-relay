@@ -5,6 +5,7 @@ Por qué (2026-11-17, TEMPORIZADORES en costos): tres conteos corregidos a mano 
 (TMP-1, `cotizacionTab.test.tsx:474` en vez de 473) que nadie vio.
 """
 import os
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -56,6 +57,16 @@ class AuditoriaTest(unittest.TestCase):
         self.assertIn("| 1 | `components/a.tsx:2` | `const t = setTimeout(() => {` |  |  |", salida)
         self.assertIn("**Criticidad:** ? Crítica", salida)
         self.assertIn("**Piso:** 1 líneas en 1 archivos.", auditoria.fase0(self.repo, str(self.epic), ["scripts"]))
+
+    def test_fase0_rechaza_opciones_que_ejecutan_programas(self):
+        marca = Path(self.tmp.name, "ejecutado")
+        for opcion in (f"-Otouch {marca}", f"--open-files-in-pager=touch {marca}", "-nO", "--no-index"):
+            self.epic.write_text(f"`git grep -n {shlex.quote(opcion)} -e setTimeout origin/main`\n")
+            with self.assertRaisesRegex(ValueError, "no permitida"):
+                auditoria.fase0(self.repo, str(self.epic))
+        self.assertFalse(marca.exists())
+        self.epic.write_text("`git grep -nEiw -e -x origin/main -- . ':(exclude)vendor'`\n")
+        self.assertIn("**Piso:**", auditoria.fase0(self.repo, str(self.epic)))
 
     def test_validar_acepta_un_reporte_que_cuadra(self):
         r = self.reporte(["`components/a.tsx:2` | `const t = setTimeout(() => {…}, 500)` | P | Media",
