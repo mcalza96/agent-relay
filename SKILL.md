@@ -147,7 +147,9 @@ pending → in progress → reported → closed
     - Each PM re-reads its anchors (project and its line) at the start of every session, right
       after every compaction, and before every ticket or verdict. Its own summary of the
       conversation is not the anchor. Where the runtime has a session-start hook,
-      `scripts/focus.py hook` injects them.
+      `scripts/focus.py hook` injects them. On opencode, `wake.py` prepends them to the first wake
+      of a new session and to the first wake after each compaction, PO included. A line belongs
+      to the PM its `**PM:** PM-x` header names, else to the PM named like the file.
     - A line file has one writer, its PM. Devs and subagents never read or write focus files.
     - The anchor grows by splitting, never by summarizing: one directive per row, each in the file
       of what it governs, and executed one-shot authorizations and superseded directives move,

@@ -201,6 +201,51 @@ class WakeTest(unittest.TestCase):
         self.assertEqual(inbox.buzon_propio(self.root, "PM-ui", "ses_original", wake.DB), "PM-ui")
         self.assertIsNone(inbox.buzon_propio(self.root, "PM-ui", "ses_duplicate", wake.DB))
 
+    def foco(self):
+        lines = os.path.join(self.project, "focus", "lines")
+        os.makedirs(lines)
+        with open(os.path.join(self.project, "focus", "PROJECT.md"), "w") as f:
+            f.write("# Focus of project P\n\nobjetivo del proyecto\n")
+        with open(os.path.join(lines, "ui.md"), "w") as f:
+            f.write("# Focus of line ui\n\n**State:** active\n\nmandato de ui\n")
+        with open(os.path.join(lines, "calidad-x.md"), "w") as f:
+            f.write("# Focus of line calidad-x\n\n**PM:** PM-calidad\n**State:** active\n\nmandato de calidad\n")
+
+    def test_sesion_nueva_recibe_proyecto_y_su_linea(self):
+        self.foco()
+        self.session("ses_ui", f"inbox.py read {self.root} PM-ui", 1)
+        inbox.send(self.root, "PM-ui", "PO", "encargo")
+        self.wake()
+        texto = self.sent[0][1]
+        self.assertIn(wake.FOCO_MARK, texto)
+        self.assertIn("objetivo del proyecto", texto)
+        self.assertIn("mandato de ui", texto)
+        self.assertNotIn("mandato de calidad", texto)
+
+    def test_foco_solo_tras_compactar_y_una_vez(self):
+        self.foco()
+        self.session("ses_ui", f"inbox.py read {self.root} PM-ui", 1, to="PM-ui")
+        inbox.send(self.root, "PM-ui", "PO", "uno")
+        self.wake()
+        self.assertNotIn(wake.FOCO_MARK, self.sent[-1][1])  # sesión con historia, sin compactar
+        self.db.execute("insert into session_message values ('ses_ui','compaction',5,'{}')"); self.db.commit()
+        inbox.send(self.root, "PM-ui", "PO", "dos")
+        self.wake()
+        self.assertIn("mandato de ui", self.sent[-1][1])
+        self.db.execute("insert into session_message values ('ses_ui','user',6,?)",
+                        (json.dumps({"text": self.sent[-1][1]}),)); self.db.commit()
+        inbox.send(self.root, "PM-ui", "PO", "tres")
+        self.wake()
+        self.assertNotIn(wake.FOCO_MARK, self.sent[-1][1])  # ya la recibió después de compactar
+
+    def test_po_recibe_el_proyecto_y_un_pm_sin_linea_el_aviso(self):
+        self.foco()
+        self.assertIn("objetivo del proyecto", wake.focus.anchor_pm(os.path.join(self.project, "focus"), "PO"))
+        self.assertNotIn("no tiene línea", wake.focus.anchor_pm(os.path.join(self.project, "focus"), "PO"))
+        sin = wake.focus.anchor_pm(os.path.join(self.project, "focus"), "PM-auditoria")
+        self.assertIn("PM-auditoria no tiene línea", sin)
+        self.assertIn("mandato de calidad", wake.focus.anchor_pm(os.path.join(self.project, "focus"), "PM-calidad"))
+
     def test_failed_dispatch_can_retry(self):
         self.session("ses_ui", f"inbox.py read {self.root} PM-ui", 1)
         inbox.send(self.root, "PM-ui", "PO", "encargo")

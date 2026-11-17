@@ -116,8 +116,35 @@ def focus_dir(path: str) -> str:
     return found if os.path.isdir(found) else path
 
 
-def anchor(root: str, line: str | None = None) -> str:
-    """Anchors a PM of `line` must hold: the project, and the line if one is given.
+def pm_lines(root: str, pm: str) -> list[str]:
+    """Las líneas de pm: las que declaran `**PM:** pm`; si ninguna, la que se llama como pm sin
+    «PM-» y no declara otro dueño (dueño, 2026-11-17)."""
+    declared, by_name = [], []
+    for f in sorted(glob.glob(os.path.join(focus_dir(root), "lines", "*.md"))):
+        name = os.path.basename(f)[:-3]
+        m = re.search(r"^\*\*PM:\*\*\s*(PM-[\w-]+)", read(f) or "", re.M)
+        if m and m.group(1) == pm:
+            declared.append(name)
+        elif not m and f"PM-{name}" == pm:
+            by_name.append(name)
+    return declared or by_name
+
+
+def anchor_pm(root: str, pm: str) -> str:
+    """Las anclas de un buzón: el proyecto y sus líneas. El PO no tiene línea; un PM sin línea
+    recibe el proyecto y el aviso para declararla."""
+    lines = pm_lines(root, pm) if pm.startswith("PM-") else []
+    if not lines:
+        out = anchor(root)
+        if pm.startswith("PM-"):
+            out = (f"[focus] {pm} no tiene línea: agrega `**PM:** {pm}` a su archivo en "
+                   "focus/lines/ o pide al PO que la cree.\n\n" + out)
+        return out
+    return anchor(root, lines)
+
+
+def anchor(root: str, line: str | list[str] | None = None) -> str:
+    """Anchors a PM of `line` must hold: the project, and the line(s) if given.
 
     root is a folder with PROJECT.md and lines/*.md, or a single focus file. Never raises: problems
     come back as "[focus]" warnings, so a hook never blocks a session.
@@ -135,7 +162,7 @@ def anchor(root: str, line: str | None = None) -> str:
         warn.append(f"no {project}: the project objective is not written down. Ask the PO for it.")
     else:
         parts.append(anchor_text(project, text))
-    if line:
+    for line in ([line] if isinstance(line, str) else line or []):
         f = os.path.join(root, "lines", f"{line}.md")
         t = read(f)
         if t is None:
