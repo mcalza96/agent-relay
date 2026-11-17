@@ -709,13 +709,19 @@ def reap_finished(repo: str, db_path: str = DB) -> list[str]:
                 gate = (f" Candados tocados: {candados.summary(touched)} ({' '.join(sorted({c for c, _, _ in touched}))});"
                         " justifícalo en el reporte o pide el OK del dueño antes de cerrar (regla 4)."
                         ) if touched else ""
-                if isolated:
+                dw = __import__('dev_worktree')
+                if isolated and dw.lane(entry.get("gestion", ""), entry.get("ticket", "")) == dw.SOLO_LECTURA:
+                    msg = (f"[encargo] {ticket} terminó (solo lectura): worktree: {entry.get('directory')} | "
+                           f"pedido: {entry.get('id')} | session {sid}. Verifica el reporte en gestión y ciérralo sin merge: "
+                           f"{dw.close_sin_merge_command(root, entry['id'])}. Luego mueve la fila con "
+                           f"status.py marcar.{gate}")
+                elif isolated:
                     what = "terminó con commit entregado" if shas else "terminó sin commit entregado"
                     msg = (f"[encargo] {ticket} {what}: commits {' '.join(shas) or '—'} | "
                            f"worktree: {entry.get('directory')} | pedido: {entry.get('id')} | session {sid}. "
                            f"Verifica la entrega, sube la rama y abre el PR para el PO. "
                            f"El PO presenta localhost y cambios al dueño; tras su merge apaga el preview "
-                           f"y ejecuta: {__import__('dev_worktree').close_command(root, entry['id'])}. Registra su evidencia "
+                           f"y ejecuta: {dw.close_command(root, entry['id'])}. Registra su evidencia "
                            f"antes de marcar closed (references/pr-preview.md).{gate}")
                 elif _has_inbox_send(db2, sid, pm):  # the dev told its PM itself
                     msg = f"[encargo] {ticket}: session {sid}.{gate}" if touched else None

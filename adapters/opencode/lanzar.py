@@ -295,18 +295,25 @@ def _launch_entry(root: str, entry: dict, opencode_bin: str | None, runner, db_p
         prompt_text = re.sub("(" + re.escape(root) + r")(?=/|[\s\"'`]|$)|" + re.escape(entry["project"]) + r"(?=/|[\s\"'`]|$)",
                              lambda match: match.group(0) if match.group(1) else entry["directory"], prompt_text)
         helper = os.path.abspath(dev_worktree.__file__)
-        prompt_text += (f"\n\nEntrega aislada obligatoria ({entry['id']}): trabaja en {entry['directory']} "
-                        f"sobre {entry['branch']}, base {entry['base']}. El checkout principal es compartido. "
-                        "Haz commit de los archivos de tu ticket, escribe el reporte en gestión citando ese SHA y regístralo "
-                        "antes de declarar reported (entregar rechaza un reporte que falte o no cite el SHA):\n"
-                        f"python3 {helper} entregar {root} --pedido {entry['id']} --commit <SHA>\n"
-                        "No saques capturas ni verifiques con login: lo que necesite sesión va en `## Qué mirar con sesión` "
-                        "del reporte y el PO lo muestra al dueño. No hagas push, PR ni merge. El PM verifica, sube la rama y abre el PR; "
-                        "el PO presenta localhost con los cambios al dueño y autoriza/ejecuta el merge. "
-                        "El PO registra PR/preview mediante dev_worktree.py registrar-preview (references/pr-preview.md). "
-                        "Después ejecuta el cierre único que apaga el preview y retira worktree/rama con gate integrado verde; "
-                        "el dev conserva su worktree hasta ese cierre y no crea previews duplicados. "
-                        "Los stashes se comparten entre worktrees: no los uses.\n")
+        if dev_worktree.lane(entry["gestion"], entry["ticket"]) == dev_worktree.SOLO_LECTURA:
+            prompt_text += (f"\n\nTicket de solo lectura ({entry['id']}): lee en {entry['directory']}, base {entry['base']}. "
+                            "No hagas commit, push, PR, merge ni preview, y no edites el código. Escribe el reporte en gestión "
+                            "y avísale a tu PM con su ruta; el PM lo verifica y cierra con:\n"
+                            f"{dev_worktree.close_sin_merge_command(root, entry['id'])}\n"
+                            "Los stashes se comparten entre worktrees: no los uses.\n")
+        else:
+            prompt_text += (f"\n\nEntrega aislada obligatoria ({entry['id']}): trabaja en {entry['directory']} "
+                            f"sobre {entry['branch']}, base {entry['base']}. El checkout principal es compartido. "
+                            "Haz commit de los archivos de tu ticket, escribe el reporte en gestión citando ese SHA y regístralo "
+                            "antes de declarar reported (entregar rechaza un reporte que falte o no cite el SHA):\n"
+                            f"python3 {helper} entregar {root} --pedido {entry['id']} --commit <SHA>\n"
+                            "No saques capturas ni verifiques con login: lo que necesite sesión va en `## Qué mirar con sesión` "
+                            "del reporte y el PO lo muestra al dueño. No hagas push, PR ni merge. El PM verifica, sube la rama y abre el PR; "
+                            "el PO presenta localhost con los cambios al dueño y autoriza/ejecuta el merge. "
+                            "El PO registra PR/preview mediante dev_worktree.py registrar-preview (references/pr-preview.md). "
+                            "Después ejecuta el cierre único que apaga el preview y retira worktree/rama con gate integrado verde; "
+                            "el dev conserva su worktree hasta ese cierre y no crea previews duplicados. "
+                            "Los stashes se comparten entre worktrees: no los uses.\n")
         opencode = opencode_bin or shutil.which("opencode") or os.path.expanduser("~/.opencode/bin/opencode")
         cmd = [opencode, "run", "--title", entry["title"], "--format", "json"]
         cli_attempted = True

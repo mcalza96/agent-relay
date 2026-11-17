@@ -54,6 +54,19 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual(other.read_text(),'no tocar')
         self.assertFalse((Path(repo)/'ajeno.txt').exists())
 
+    def test_ticket_solo_lectura_recibe_cierre_sin_merge_y_no_entregar(self):
+        fixtures.SoloLecturaTest.status(self,'solo lectura')
+        request=self.queue()
+        seen=[]
+        def run(cmd,text,repo,observed):
+            seen.append(text); observed('ses_lectura'); return '', '', 0
+        with patch.object(lanzar,'_stream_run',side_effect=run):
+            lanzar.try_launch_one(str(self.root),db_path=str(self.database))
+        self.assertIn('--sin-merge --reporte',seen[0])
+        self.assertIn('No hagas commit',seen[0])
+        self.assertNotIn(' entregar ',seen[0])
+        self.assertIn('--pedido '+request,seen[0])
+
     def test_legacy_sin_project_no_bloquea_pedido_valido_y_no_se_adivina(self):
         old=self.queue('T-old')
         path=self.root/'.lanzar'/(old+'.json')
