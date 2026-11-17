@@ -231,8 +231,10 @@ def send(root: str, to: str, sender: str, text: str, when: str | None = None) ->
 
 
 def ack(root: str, pm: str, ids: list[str], when: str | None = None) -> list[str]:
-    """Mark ids read; returns the ids that were not found or already read."""
+    """Mark ids read; returns only the ids this mailbox never had. Idempotent: an id already read,
+    here or archived (archivar only moves read rows), keeps its first stamp and is not an error."""
     stamp = when or now()
+    archived = _archived_max(root, pm)
 
     def change(old: str):
         wanted, out = set(ids), []
@@ -243,9 +245,10 @@ def ack(root: str, pm: str, ids: list[str], when: str | None = None) -> list[str
                 if msg.unread:
                     msg.read = stamp
                     line = msg.row()
-                    wanted.discard(msg.id)
+                wanted.discard(msg.id)
             out.append(line)
-        return "\n".join(out) + "\n", sorted(wanted)
+        return "\n".join(out) + "\n", sorted(i for i in wanted
+                                               if not (i[2:].isdigit() and int(i[2:]) <= archived))
 
     path = path_of(root, pm)
     if not os.path.exists(path):
@@ -486,13 +489,14 @@ def _review_pending(root: str, entry: dict, db_path: str) -> bool:
     return False
 
 
-def read_dev_prompt(path: str) -> str:
+def read_dev_prompt(path: str, ticket: str) -> str:
+    """El prompt del dev; si no abre con `TO:`, se lo pone el lanzador desde el ticket
+    (`TO: dev-<ticket>`, la convención de los prompts reales) en vez de rechazarlo."""
     with open(path, encoding="utf-8-sig") as file:
         text = file.read()
-    first = text.partition("\n")[0]
-    if not re.fullmatch(r"TO:[ \t]+\S.*", first):
-        raise ValueError(f"{path}: el prompt del dev debe comenzar con `TO: <agente>`")
-    return text
+    if re.fullmatch(r"TO:[ \t]+\S.*", text.partition("\n")[0]):
+        return text
+    return f"TO: dev-{ticket}\n\n{text}"
 
 
 def lanzar(root: str, pm: str, ticket: str, prompt: str, sender: str | None = None, *, retry: bool = False, project: str | None = None, linea: str | None = None) -> str:
@@ -505,7 +509,6 @@ def lanzar(root: str, pm: str, ticket: str, prompt: str, sender: str | None = No
     prompt = os.path.abspath(os.path.expanduser(prompt))
     if not os.path.isfile(prompt):
         raise ValueError(f"prompt not found: {prompt}")
-    read_dev_prompt(prompt)
     # El lanzador solo observa <buzón>/.lanzar/: un pedido encolado en otra carpeta queda varado
     # sin error (2026-11-04: 6 pedidos en <proyecto>/.lanzar/ porque el PM pasó la raíz del
     # proyecto). Una raíz que no existe o que contiene un inbox/ no es el buzón.
@@ -690,7 +693,7 @@ def main(argv: list[str] | None = None) -> int:
         elif args.cmd == "ack":
             missing = ack(args.root, args.pm, args.ids)
             if missing:
-                print(f"not found or already read: {' '.join(missing)}", file=sys.stderr)
+                print(f"not found: {' '.join(missing)}", file=sys.stderr)
                 return 2
             print("ok")
         elif args.cmd == "check":

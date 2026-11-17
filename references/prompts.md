@@ -8,6 +8,8 @@ prompt points to, the dev does not know it.
 1. **First line: `TO: <agent>`.** With several agents and terminals open, a prompt without an
    addressee ends up with the wrong agent. This happened once, and the agent did work in another
    lane.
+   For a dev prompt queued with `inbox.py lanzar`, the launcher writes `TO: dev-<ticket>` itself
+   when the file lacks it.
 2. **Assume a brand-new session.** Don't write «as we discussed» or «continue». Give the ticket
    path and the files to read first.
 3. **Use the paths the agent sees.** If the agent runs in a container, give container paths, or

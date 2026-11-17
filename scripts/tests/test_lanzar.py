@@ -58,16 +58,18 @@ class LanzarTest(unittest.TestCase):
 
         return runner
 
-    def test_ticket_sin_destinatario_no_se_encola(self):
-        prompt = self._prompt("# SIM-271 — Ranking\nContenido")
-        with self.assertRaisesRegex(ValueError, "TO: <agente>"):
-            self.enqueue(self.root, "PM-ranking", "SIM-271", prompt)
-        self.assertFalse(Path(self.root, ".lanzar").exists())
+    def test_prompt_sin_destinatario_recibe_el_to_del_ticket(self):
+        # Antes salía con 2 y el PM reescribía el prompt a mano; el TO: sale del ticket.
+        self.enqueue(self.root, "PM-calidad", "CAL-99", self._prompt("# CAL-99 — Ranking\nContenido"))
+        self.assertIsNotNone(lanzar.try_launch_one(self.root, runner=self._runner_once(), db_path=self.db))
+        self.assertTrue(self.calls[0][1].startswith("TO: dev-CAL-99\n\n# CAL-99 — Ranking\nContenido"))
+        con_to = self._prompt("TO: rev-x\nhola")
+        self.assertEqual(inbox.read_dev_prompt(con_to, "CAL-99"), "TO: rev-x\nhola")  # el TO: propio manda
 
-    def test_prompt_modificado_despues_de_encolar_no_reserva_ni_crea_worktree(self):
+    def test_prompt_borrado_despues_de_encolar_no_reserva_ni_crea_worktree(self):
         prompt = Path(self._prompt())
         qid = self.enqueue(self.root, "PM-calidad", "CAL-99", str(prompt))
-        prompt.write_text("# Ticket sin destinatario\n")
+        prompt.unlink()
         runner = self._runner_once()
         for _ in range(2):
             self.assertIsNone(lanzar.try_launch_one(self.root, runner=runner, db_path=self.db))
