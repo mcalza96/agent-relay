@@ -100,6 +100,22 @@ def anchor_text(path: str, text: str) -> str:
     return f"<!-- {path} -->\n" + "\n".join(anchor_lines(text)).rstrip()
 
 
+def focus_dir(path: str) -> str:
+    """La carpeta focus que corresponde a path. Si path no tiene PROJECT.md, sube hasta el
+    .scrum.toml del proyecto y usa <gestión>/focus. 2026-11-17: los hooks de Claude pasaban
+    $CLAUDE_PROJECT_DIR (portafolio) o $CLAUDE_PROJECT_DIR/focus (costos) y ninguno tenía
+    PROJECT.md: el objetivo vive en la carpeta de gestión, y ninguna sesión lo recibía."""
+    if os.path.isfile(os.path.join(path, "PROJECT.md")) or gestion is None:
+        return path
+    repo = os.path.abspath(path)
+    while not os.path.isfile(os.path.join(repo, ".scrum.toml")):
+        if os.path.dirname(repo) == repo:
+            return path
+        repo = os.path.dirname(repo)
+    found = os.path.join(gestion.raiz_gestion(repo), "focus")
+    return found if os.path.isdir(found) else path
+
+
 def anchor(root: str, line: str | None = None) -> str:
     """Anchors a PM of `line` must hold: the project, and the line if one is given.
 
@@ -111,6 +127,7 @@ def anchor(root: str, line: str | None = None) -> str:
         if text is None:
             return f"[focus] {root} not found. Ask the PO for the objective before any ticket."
         return anchor_text(root, text)
+    root = focus_dir(root)
     warn, parts = [], []
     project = os.path.join(root, "PROJECT.md")
     text = read(project)
