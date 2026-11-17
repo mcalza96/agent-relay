@@ -107,10 +107,13 @@ def _buzon(root: str, celdas: list[str], pedido: str) -> str:
     return "PO"
 
 
-def _cerrar(ruta: str, ticket: str, nuevo_estado: str) -> str:
-    """Reemplaza solo la celda de estado con escritura atómica (temporal +
-    rename). Relee justo antes de escribir: si el archivo cambió, no escribe.
+def escribir_estado(ruta: str, ticket: str, nuevo_estado: str, vigente=None,
+                    actualizado: str | None = None) -> str:
+    """Reemplaza solo la celda de estado (y la de `Updated` si viene `actualizado`) con
+    escritura atómica (temporal + rename), si el estado vigente cumple `vigente` (por defecto
+    `reported`). Relee justo antes de escribir: si el archivo cambió, no escribe.
     Retorna `ok`, `cambio` o `error`."""
+    vigente = vigente or _es_reported
     try:
         with open(ruta, encoding="utf-8") as f:
             antes = f.read()
@@ -129,9 +132,11 @@ def _cerrar(ruta: str, ticket: str, nuevo_estado: str) -> str:
     if objetivo is None:
         return "cambio"
     i, celdas = objetivo
-    if not _es_reported(celdas[3]):
+    if not vigente(celdas[3]):
         return "cambio"  # otro proceso movió la fila
     celdas[3] = nuevo_estado
+    if actualizado and len(celdas) > 6:
+        celdas[6] = actualizado
     lineas[i] = "| " + " | ".join(celdas) + " |"
     nuevo = "\n".join(lineas)
     try:
@@ -259,7 +264,7 @@ def barrido(repo: str, en_seco: bool = False, hoy: str | None = None) -> list[st
             lineas.append(f"cerraría {ticket} ({sha[:8]} está en origin/main):"
                           f" fila reported en {ruta}")
             continue
-        resultado = _cerrar(ruta, ticket, estado)
+        resultado = escribir_estado(ruta, ticket, estado)
         if resultado == "ok":
             buzon = _buzon(root, celdas, pedido)
             try:

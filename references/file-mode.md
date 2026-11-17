@@ -25,6 +25,8 @@ lines of work; `references/focus-log.md`).
 - One row per ticket, with these columns: ticket, lane, depends on, state, agent, report, updated.
 - Each agent edits **only its own row**.
 - States are `pending → in progress → reported → (returned → in progress →) closed`.
+  Move a row with `scripts/status.py marcar <raíz> TICKET ESTADO [--nota …]`: it accepts only these
+  states (plus `deferred`) along these arrows, and writes the date in `Updated`.
 - Only the PM writes `closed`, `closed (with notes)`, `returned`, or `deferred`. Excepción
   (dueño 2026-11-11): el barrido escribe `closed (auto: <sha8> en origin/main <fecha>)` en la fila
   `reported` cuyo commit entregado ya es ancestro de `origin/main`; el retiro de worktree/rama
