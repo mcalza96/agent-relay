@@ -1084,6 +1084,18 @@ def gate(project: str, sha: str) -> str:
     """
     import gestion
     tip = _commit(project, sha)
+    tree = git(project, "rev-parse", f"{tip}^{{tree}}")
+    verdes = Path(git(project, "rev-parse", "--path-format=absolute", "--git-common-dir")) / "scrum-gate-verde"
+    if verdes.is_file() and tree in verdes.read_text().split():
+        return tip  # mismo árbol ya verde: el merge de un head al día no se recompila al cerrar
+    _verificar_gate(project, tip)
+    with verdes.open("a") as f:
+        f.write(tree + "\n")
+    return tip
+
+
+def _verificar_gate(project: str, tip: str) -> None:
+    import gestion
     comando = gestion.gate(project)
     if comando is None:
         verifier = Path(project) / "scripts/verificar-commit.sh"
@@ -1093,7 +1105,7 @@ def gate(project: str, sha: str) -> str:
         result = subprocess.run(["bash", str(verifier), tip], cwd=project)
         if result.returncode:
             raise ValueError(f"gate rechazado ({result.returncode}); se conserva el worktree")
-        return tip
+        return
     _tomar_candado()
     base = tempfile.mkdtemp(prefix="gate-")
     temporal = os.path.join(base, "wt")
@@ -1103,7 +1115,7 @@ def gate(project: str, sha: str) -> str:
         result = subprocess.run(["sh", "-c", comando], cwd=temporal)
         if result.returncode:
             raise ValueError(f"gate rechazado ({result.returncode}); se conserva el worktree")
-        return tip
+        return
     finally:
         subprocess.run(["git", "-C", project, "worktree", "unlock", temporal], capture_output=True)
         try:
@@ -1223,13 +1235,32 @@ def close(root: str, request_id: str, integrated_sha: str, db_path: str, synchro
         return data
 
 
+# Dueño 2026-11-17: en costos el PR 118 perdió los sub-tabs que main ya tenía (base vieja) y 121 + 122,
+# verdes cada uno por su lado, dejaron tsc rojo en main hasta el arreglo #125. Un head que contiene
+# origin/main produce un merge con su mismo árbol: el gate del head es el gate de main.
+def _al_dia(project: str, number: int, head: str) -> None:
+    """El head debe contener origin/main y pasar el gate antes del merge."""
+    git(project, "fetch", "origin", "main")
+    try:
+        _commit(project, head)
+    except ValueError:
+        git(project, "fetch", "origin", f"pull/{number}/head")
+    if not _ancestor(project, git(project, "rev-parse", "refs/remotes/origin/main"), head):
+        raise ValueError(f"PR #{number} no está al día con main: su head {head[:12]} no contiene origin/main. "
+                         "Reubícalo (dev_worktree.py reubicar, linea sincronizar o rebase del retoque), "
+                         "vuelve a registrar el PR y repite")
+    gate(project, head)
+
+
 def _merge_pr(project: str, number: int, head) -> str:
     """Mergea (con merge commit) solo el head dado y devuelve el SHA en main; si ya está mergeado,
     no vuelve a mergear. `head` es una función: solo se evalúa si falta el merge."""
     import pr_watch
     estado = json.loads(pr_watch._gh(project, "pr", "view", str(number), "--json", "state,mergeCommit"))
     if estado.get("state") != "MERGED":
-        pr_watch._gh(project, "pr", "merge", str(number), "--merge", "--match-head-commit", head())
+        revisado = head()
+        _al_dia(project, number, revisado)
+        pr_watch._gh(project, "pr", "merge", str(number), "--merge", "--match-head-commit", revisado)
         estado = json.loads(pr_watch._gh(project, "pr", "view", str(number), "--json", "state,mergeCommit"))
     sha = (estado.get("mergeCommit") or {}).get("oid")
     if estado.get("state") != "MERGED" or not sha:
@@ -1326,11 +1357,6 @@ def retoque(root: str, pr: int) -> dict:
         raise ValueError(f"PR #{pr} agrega {datos['additions']} líneas: un retoque llega hasta {TOPE_RETOQUE}. "
                          "Encárgalo a un PM como pedido")
     head = datos["headRefOid"]
-    try:
-        _commit(project, head)
-    except ValueError:
-        git(project, "fetch", "origin", f"pull/{pr}/head")
-    gate(project, head)
     sha = _merge_pr(project, pr, lambda: head)
     try:
         sync_main(project, sha)
