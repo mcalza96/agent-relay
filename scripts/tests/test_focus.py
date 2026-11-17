@@ -296,6 +296,28 @@ class HookTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("project goal", out)
 
+    def test_hook_con_el_repo_o_su_focus_vacio_lee_la_carpeta_de_gestion(self):
+        repo = os.path.join(self.root, "repo")
+        os.makedirs(os.path.join(repo, "focus"))  # costos: carpeta vacía en el repo
+        with open(os.path.join(repo, ".scrum.toml"), "w") as f:
+            f.write(f'[project]\ngestion = "{self.root}"\n')
+        os.rename(os.path.join(self.root, "lines"), os.path.join(self.root, "lines-tmp"))
+        os.makedirs(os.path.join(self.root, "focus"))
+        os.rename(os.path.join(self.root, "PROJECT.md"), os.path.join(self.root, "focus", "PROJECT.md"))
+        os.rename(os.path.join(self.root, "lines-tmp"), os.path.join(self.root, "focus", "lines"))
+        env = os.environ.pop("SCRUM_GESTION", None)
+        stdin = sys.stdin
+        try:
+            for path in (repo, os.path.join(repo, "focus")):
+                sys.stdin = io.StringIO(json.dumps({"hook_event_name": "SessionStart"}))
+                code, out = run(["hook", path])
+                self.assertEqual(code, 0)
+                self.assertIn("project goal", out, path)
+        finally:
+            sys.stdin = stdin
+            if env is not None:
+                os.environ["SCRUM_GESTION"] = env
+
 
 if __name__ == "__main__":
     unittest.main()
