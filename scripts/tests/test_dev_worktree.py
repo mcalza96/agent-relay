@@ -1055,9 +1055,38 @@ class PRRegistrationTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'preview obsoleto'):
             dw.register_preview(str(self.root), e['id'], None, 123, 3106, e['directory'], sha)
         self.assertEqual(before, path.read_bytes())
-        with self.assertRaisesRegex(ValueError, 'no se sobrescribe'):
-            dw.register_preview(str(self.root), e['id'], None, None, None, None, None)
+        # Obsoleto (sha viejo): se puede limpiar para registrar el del head nuevo (M-538).
+        self.assertIsNone(dw.register_preview(str(self.root), e['id'], None, None, None, None, None)['preview'])
+
+    def test_preview_con_proceso_muerto_se_reemplaza_y_uno_vivo_no(self):
+        e = self.launch(); sha = self.commit(e); self.deliver(e, sha); self.register_pr(e, sha)
+        path = dw.receipt(str(self.root), e['id']); data = json.loads(path.read_text())
+        data['preview'] = {'pid': 4321, 'started': 'Sat Nov  7 23:42:58 2026', 'cwd': e['directory'], 'port': 3106, 'sha': sha}
+        path.write_text(json.dumps(data))
+        vivo = {k: data['preview'][k] for k in ('pid', 'started', 'cwd')}
+        with patch('preview_process.identity', return_value=vivo):
+            with self.assertRaisesRegex(ValueError, 'vigente distinto; no se sobrescribe'):
+                dw.register_preview(str(self.root), e['id'], None, None, None, None, None)
+        with patch('preview_process.identity', return_value=None):
+            self.assertIsNone(dw.register_preview(str(self.root), e['id'], None, None, None, None, None)['preview'])
+
+    def test_un_pr_no_lo_registran_dos_pedidos_de_tickets_distintos(self):
+        a = self.launch('T-1--PM-test--001'); sa = self.commit(a); self.deliver(a, sa)
+        b = self.launch('T-2--PM-test--002'); sb = self.commit(b); dw.deliver(str(self.root), b['id'], sb, b['directory'])
+        path = dw.receipt(str(self.root), b['id']); before = path.read_bytes()
+        with self.assertRaisesRegex(ValueError, f"PR #1 ya lo registra el pedido {a['id']}"):
+            self.register_pr(b, sb)
         self.assertEqual(before, path.read_bytes())
+
+    def test_transplante_usa_el_gate_del_proyecto_y_no_exige_verificar_commit(self):
+        e = self.launch(); sha = self.commit(e)
+        (self.project/'scripts/verificar-commit.sh').unlink()
+        with patch.object(dw, 'gate', side_effect=ValueError('gate rojo')) as gate:
+            with self.assertRaisesRegex(ValueError, 'gate rojo'):
+                dw._transplante_gate_y_diff(e, sha, sha)
+        gate.assert_called_once_with(e['project'], sha)
+        with patch.object(dw, 'gate', return_value=sha):
+            dw._transplante_gate_y_diff(e, sha, sha)
 
     def test_pr_repo_base_sha_incorrectos_no_mutan_recibo(self):
         e = self.launch(); sha = self.commit(e); self.deliver(e, sha)

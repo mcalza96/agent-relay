@@ -380,6 +380,15 @@ class LanzarTest(unittest.TestCase):
                 self.enqueue(self.root, "PM-calidad", "CAL-99", pr, retry=True)
         self.assertEqual(len(list(Path(self.root, ".lanzar").glob("*.json"))), 0)
 
+    def test_sesion_borrada_por_el_reap_no_bloquea_el_retry(self):
+        pr = self._prompt()
+        self.enqueue(self.root, "PM-calidad", "CAL-99", pr)
+        lanzar.try_launch_one(self.root, runner=self._runner_once("ses_reapeada"), db_path=self.db)
+        Path(self.root, ".lanzar", ".aviso-dev").write_text("ses_reapeada\n")
+        with mock.patch.dict(os.environ, {"OPENCODE_DB": self.db}):
+            self.enqueue(self.root, "PM-calidad", "CAL-99", pr, retry=True)
+        self.assertEqual(len(list(Path(self.root, ".lanzar").glob("*.json"))), 1)
+
     def test_entrega_pendiente_exige_devolucion_explicita(self):
         pr = self._prompt()
         self.enqueue(self.root, "PM-calidad", "CAL-99", pr)
