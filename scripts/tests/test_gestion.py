@@ -48,10 +48,13 @@ def _files_to_check():
 
 
 def _git_main(repo):
-    # lanzar abre la línea del PM (pm/<nombre>) desde main: el proyecto es un repo git real.
+    # lanzar abre la línea del PM (pm/<nombre>) desde origin/main: un repo git real con su origin.
     run = lambda *a: subprocess.run(["git", "-C", repo, *a], check=True, capture_output=True)
     run("init", "-q", "-b", "main"); run("add", "-A")
     run("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base", "--allow-empty")
+    origin = repo.rstrip("/") + "-origin.git"
+    subprocess.run(["git", "init", "-q", "--bare", origin], check=True, capture_output=True)
+    run("remote", "add", "origin", origin); run("push", "-q", "origin", "main")
 
 
 class EstaticoTest(unittest.TestCase):
