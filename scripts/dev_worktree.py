@@ -172,6 +172,14 @@ def open_line(root: str, name: str, pm: str, project: str) -> dict:
             if current["pm"] != pm or current["project"] != project:
                 raise ValueError(f"la línea {name} ya es de {current['pm']}")
             return current
+        # 2026-11-18: el PO creyó que «solo puede adoptar sesiones» y le pidió al dueño abrir un PM.
+        # Toda línea nueva pasa por aquí (también la que abre lanzar sin --linea): un PM sin sesión
+        # registrada se frena con el comando que la crea, en el momento en que hace falta.
+        import pm_sessions
+        if pm not in pm_sessions.registry(root):
+            raise ValueError(
+                f"{pm} no tiene sesión registrada en {Path(root, pm_sessions.REGISTRY)}. Créala tú, "
+                f"no se le pide al dueño: python3 adapters/opencode/wake.py --pm {root} {pm} --repo {project}")
         directory = str(Path(project).parent / ".scrum-worktrees" / Path(project).name / f"linea-{name}")
         branch = f"pm/{name}"
         if Path(directory).exists():

@@ -33,3 +33,10 @@ def cleanup(project):
             subprocess.run(['git','-C',str(project),'worktree','remove','--force',line[9:]],capture_output=True)
     container=project.parent/'.scrum-worktrees'/project.name
     if container.exists(): shutil.rmtree(container)
+
+
+def registrar_pms(root, *pms):
+    """Una línea nueva exige que su PM tenga sesión registrada (dev_worktree.open_line)."""
+    import json
+    Path(root).mkdir(parents=True, exist_ok=True)
+    (Path(root)/'.pm-sessions.json').write_text(json.dumps({pm: {'id': f'ses_fixture_{pm}'} for pm in pms}))
