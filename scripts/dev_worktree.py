@@ -402,6 +402,51 @@ def _entry(root: str, request_id: str) -> dict:
     return entry
 
 
+def _proyectos_del_buzon(root: str) -> list[str]:
+    """Proyectos que este buzón ya conoce (lanzamientos, recibos, cola y líneas).
+
+    Un worktree manual no trae project en el pedido, pero vive en uno de estos
+    proyectos: el buzón solo atiende a uno normalmente. Sin tocar prepare ni gate.
+    """
+    import inbox
+    proyectos: list[str] = []
+
+    def _agrega(project: object) -> None:
+        if isinstance(project, str) and project and project not in proyectos:
+            proyectos.append(project)
+
+    for record in inbox.launch_records(root):
+        _agrega(record.get("project"))
+    lanzar = Path(root) / ".lanzar"
+    for path in sorted(lanzar.glob("*.delivery")) + sorted(lanzar.glob("*.json")):
+        try:
+            _agrega(json.loads(path.read_text()).get("project"))
+        except (OSError, ValueError):
+            continue
+    for path in sorted(Path(root, ".lineas").glob("*.json")):
+        try:
+            _agrega(json.loads(path.read_text()).get("project"))
+        except (OSError, ValueError):
+            continue
+    return proyectos
+
+
+def _manual(root: str, request_id: str) -> dict | None:
+    """Entrada reconstruida de un worktree administrado sin lanzamiento ni recibo
+    (DREAM-R1, sesiones manuales D-12): solo la metadata trae project/base/directory."""
+    for project in _proyectos_del_buzon(root):
+        directory, branch = _location(project, request_id)
+        if not Path(directory).exists():
+            continue
+        meta = metadata(directory)
+        if meta and all(meta.get(key) == value for key, value in
+                        (("id", request_id), ("project", project),
+                         ("branch", branch), ("directory", directory))) and meta.get("base"):
+            return {"id": request_id, "project": project, "branch": branch,
+                    "base": meta["base"], "gestion": meta.get("gestion"), "directory": directory}
+    return None
+
+
 def _clean(directory: str) -> None:
     if git(directory, "status", "--porcelain", "--untracked-files=all"):
         raise ValueError("el worktree tiene cambios sin commit o archivos sin seguimiento")
@@ -1276,10 +1321,65 @@ def _preview_extra(entry: dict, data: dict) -> str | None:
     return cwd
 
 
+def close_manual(root: str, request_id: str, integrated_sha: str, synchronize: bool = False) -> dict:
+    """Retiro post-merge sin recibo de lanzador (DREAM-R1, sesiones manuales D-12).
+
+    Mismo criterio que `close` (main en el SHA integrado, rama contenida en main,
+    gate verde sobre el SHA, worktree limpio) y mismo estado final (worktree y rama
+    retirados). Sin sesión que observar ni preview que apagar: no hay recibo donde
+    registrarlos, así que no se exige ninguno de los dos. No escribe recibo.
+    """
+    import inbox
+    request_id = _id(request_id)
+    entry = _manual(root, request_id)
+    if entry is None:
+        raise ValueError("pedido sin lanzamiento único registrado")
+    project = _binding(root, entry["project"])
+    sha = _commit(project, integrated_sha)
+    if synchronize:
+        sync_main(project, sha)
+    if git(project, "rev-parse", "refs/heads/main") != sha:
+        raise ValueError("--integrado debe ser el HEAD actual de main")
+    branch_ref = f"refs/heads/{entry['branch']}"
+    present = subprocess.run(["git", "-C", project, "rev-parse", "--verify", branch_ref],
+                             capture_output=True, text=True)
+    tip = present.stdout.strip() if present.returncode == 0 else None
+    if tip is None:
+        raise ValueError(f"la rama {entry['branch']} no existe; no hay entrega manual que cerrar")
+    directory = entry["directory"]
+    if Path(directory).exists():
+        if git(directory, "rev-parse", "HEAD") != tip:
+            raise ValueError("el worktree avanzó después de entregar")
+        _clean(directory)
+    _integrated(entry, sha, tip)
+    gate(project, sha)
+    with inbox.launch_lock(root):
+        if git(project, "rev-parse", "refs/heads/main") != sha:
+            raise ValueError("main cambió durante el gate; verifica el nuevo commit")
+        present = subprocess.run(["git", "-C", project, "rev-parse", "--verify", branch_ref],
+                                 capture_output=True, text=True)
+        if present.returncode != 0 or present.stdout.strip() != tip:
+            raise ValueError("la rama avanzó durante el gate")
+        if Path(directory).exists():
+            if git(directory, "rev-parse", "HEAD") != tip:
+                raise ValueError("el worktree avanzó durante el gate")
+            _clean(directory)
+        _retirar_worktree(project, directory)
+        git(project, "update-ref", "-d", branch_ref, tip)
+        return {"id": request_id, "project": project, "branch": entry["branch"],
+                "directory": directory, "base": entry["base"], "commit": tip,
+                "status": "closed", "manual": True, "verified": sha}
+
+
 def close(root: str, request_id: str, integrated_sha: str, db_path: str, synchronize: bool = False) -> dict:
     import inbox
     # No se retiene el candado de admisión mientras compila el gate.
-    entry = _entry(root, request_id)
+    try:
+        entry = _entry(root, request_id)
+    except ValueError as exc:
+        if str(exc) != "pedido sin lanzamiento único registrado":
+            raise
+        return close_manual(root, request_id, integrated_sha, synchronize)
     path = receipt(root, request_id)
     if not path.exists():
         raise ValueError("falta una entrega con commit")
