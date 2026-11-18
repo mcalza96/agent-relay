@@ -70,6 +70,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../scripts"))
+import archivo_sesiones  # noqa: E402
 import archivar  # noqa: E402
 import focus  # noqa: E402
 import candados  # noqa: E402
@@ -916,7 +917,25 @@ def _pm_delete_candidates(db: sqlite3.Connection, root: str,
     return out, True
 
 
-def _borrar_sesion(sid: str, runner=None) -> None:
+def _borrar_sesion(sid: str, runner=None, archivo=archivo_sesiones.archivar,
+                   db_path: str | None = None, root: str | None = None) -> None:
+    """Borra la sesión después de archivarla (DREAM-F1: nunca se pierde una sesión sin archivo).
+
+    Archiva primero con `archivo(db, raiz_gestion, sid)`; si archivar lanza, el
+    `delete` real no se corre y `reap_borrados` registra «borrado falló» y sigue.
+    `raiz_gestion` sale de `root` (<gestion>/inbox → <gestion>/.sesiones).
+    """
+    if root is None:
+        raise RuntimeError(f"sin buzón no se archiva ni se borra {sid}")
+    db_file = db_path or DB
+    db = sqlite3.connect(f"file:{db_file}?mode=ro", uri=True)
+    try:
+        archivo(db, os.path.dirname(root), sid)
+    finally:
+        try:
+            db.close()
+        except Exception:
+            pass
     if runner is not None:
         runner(sid)
         return
@@ -970,7 +989,7 @@ def reap_borrados(repo: str, db_path: str = DB, en_seco: bool = False, delete=No
                 lines.append(f"borraría dev {sid} ({pm}): dev terminado y procesado por reap_finished")
                 continue
             try:
-                _borrar_sesion(sid, runner=delete)
+                _borrar_sesion(sid, runner=delete, db_path=db_path, root=root)
             except Exception as e:
                 log(root, pm, f"borrado falló {sid} (dev terminado): {e}")
                 lines.append(f"borrado falló {sid}: {e}")
@@ -990,7 +1009,7 @@ def reap_borrados(repo: str, db_path: str = DB, en_seco: bool = False, delete=No
                     if (records.get(plain(pm), {}).get("id") != nueva
                             or any(record["id"] == vieja for record in records.values())):
                         continue
-                    _borrar_sesion(vieja, runner=delete)
+                    _borrar_sesion(vieja, runner=delete, db_path=db_path, root=root)
             except Exception as e:
                 log(root, pm, f"borrado falló {vieja} (PM reemplazado por {nueva}): {e}")
                 lines.append(f"borrado falló {vieja}: {e}")
