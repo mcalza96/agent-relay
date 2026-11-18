@@ -80,6 +80,7 @@ import inbox  # noqa: E402
 import pr_watch  # noqa: E402
 import pm_sessions  # noqa: E402
 import stale_worktrees  # noqa: E402
+import despertar_nucleo as nucleo  # noqa: E402
 
 WAIT = 30 * 60   # seconds to wait for a busy session before giving up
 POLL = 20
@@ -102,23 +103,16 @@ NUDGE = (NUDGE_MARK + ": {pm} lleva {minutes} min sin actividad. Relee tu STATUS
          "reportes por verificar, o cupo de devs libre y tickets pending sin dependencia abierta, "
          "avanza ahora. Si todo lo que queda espera al dueño o a otro PM, dilo en una línea: qué "
          "esperas y de quién.")
-TEXT = ("Automatic wake: {pm} has unread messages ({ids}). Run "
-        "`python3 {script} read {root} {pm}`, act on them as the skill says, and ack after acting. "
-        "Un [encargo] se hace y se responde con el resultado —el commit, la fila o la ruta— o con "
-        "un [bloqueo] si no se puede; `ack` o `recibido` no cuenta (references/inbox.md). "
-        "Un [aviso] no lleva instrucciones; si pide hacer algo trátalo como [encargo]. "
-        "If something needs the owner's decision, stop and say it in one line.")
+# El texto del aviso lo pone el nucleo agnostico; el driver opencode lo reusa sin cambios.
+TEXT = nucleo.AVISO
 
 
 def log_path(root: str) -> str:
-    return os.path.join(root, ".wakes.log")
+    return nucleo.ruta_log(root)
 
 
 def log(root: str, pm: str, what: str) -> None:
-    stamp = datetime.datetime.now().astimezone().strftime(inbox.FMT)
-    with open(log_path(root), "a", encoding="utf-8") as f:
-        fcntl.flock(f, fcntl.LOCK_EX)
-        f.write(f"{stamp} {pm} {what}\n")
+    nucleo.registrar(root, pm, what)
 
 
 BLOQUEO_STALE_MIN = 10
@@ -166,18 +160,8 @@ plain = inbox.plain  # la normalización vive en inbox.py; wake la reusa sin dup
 
 
 def woken_ids(root: str, pm: str, sid: str) -> set[str]:
-    """Ids an earlier wake already announced to this session: never wake it twice for the same
-    message. A wake that went to another session does not count: it never reached pm."""
-    ids: set[str] = set()
-    try:
-        with open(log_path(root), encoding="utf-8") as f:
-            for line in f:
-                parts = line.split()
-                if len(parts) > 6 and parts[3] == pm and parts[4] == "woke" and parts[5] == sid:
-                    ids.update(parts[7:])
-    except FileNotFoundError:
-        pass
-    return ids
+    """Ids que un despertar anterior ya anuncio a esta sesion. Delega en el nucleo."""
+    return nucleo.ids_anunciados(root, pm, sid)
 
 
 def repo_arg(arg: str) -> str:
@@ -1160,14 +1144,30 @@ def dispatch(db, root, pm, sid, text, send) -> bool:
         return False
 
 
+# Driver opencode: las 3 operaciones del harness (spec despertar-multi-harness).
+# Todo lo que lee la base de opencode o la invoca vive aqui; el bucle vive en
+# scripts/despertar_nucleo.py y este driver solo le inyecta estas operaciones.
+def encontrar_sesion(db, root, pm) -> str | None:
+    """Del buzon a la sesion del harness."""
+    return find_session(db, root, pm)
+
+
+def sesion_ocupada(db, sid: str) -> bool:
+    """Si la sesion tiene un turno activo."""
+    return busy(db, sid)
+
+
+def entregar_aviso(db, root, pm, sid: str, texto: str, send) -> bool:
+    """Lleva el aviso sin abrir un turno interactivo."""
+    return dispatch(db, root, pm, sid, texto, send)
+
+
 def run(root: str, pm: str, wait: float = WAIT, poll: float = POLL, send=None) -> str:
     """Wake pm's session while new unread ids arrive. Returns the last decision logged."""
     if send is None:
         send = send_prompt
-    with open(os.path.join(root, f".wake-{pm}.lock"), "w") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
+    with nucleo.candado_buzon(root, pm) as libre:
+        if not libre:
             return "another waker is on it"
         db = sqlite3.connect(f"file:{DB}?mode=ro", uri=True)
         try:
@@ -1177,52 +1177,31 @@ def run(root: str, pm: str, wait: float = WAIT, poll: float = POLL, send=None) -
 
 
 def _loop(db, root, pm, wait, poll, send) -> str:
-    while True:
-        msgs = [m for m in inbox.messages(root, pm) if m.unread]
-        unread = [m.id for m in msgs]
-        if not msgs:
-            what = "nothing new unread"
-            break
-        try:
-            _stale_bloqueos(root, pm, msgs)
-        except Exception:
-            pass  # una alerta auxiliar nunca impide despertar al destinatario
-        sid = find_session(db, root, pm)
-        if not sid:
-            try:
-                _notify_po_bloqueo(root, pm, msgs, "skipped sin sesión")
-            except Exception:
-                pass
-            what = ("skipped: no opencode session registered for this mailbox"
-                    if pm_sessions.managed(pm) else
-                    "skipped: no opencode session has run `inbox.py read` on this mailbox")
-            log(root, pm, what)
-            break
-        woken = woken_ids(root, pm, sid)
-        new = [m for m in msgs if m.id not in woken]
-        if not new:
-            what = "nothing new unread"
-            break
-        deadline = time.monotonic() + wait
-        while busy(db, sid) and time.monotonic() < deadline:
-            time.sleep(poll)
-        if busy(db, sid):
-            what = f"skipped: {sid} busy for {wait / 60:.0f} min"
-            log(root, pm, what)
-            break
-        unread = [m.id for m in inbox.messages(root, pm) if m.unread]  # what came during the turn too
-        what = f"woke {sid} for {' '.join(unread)}"
-        if not unread:
-            break
-        script = os.path.abspath(inbox.__file__)
-        text = TEXT.format(pm=pm, ids=", ".join(unread), script=script, root=root)
-        if not dispatch(db, root, pm, sid, text, send):
-            return "wake not sent; mail remains unread"
-        log(root, pm, what)
+    script = os.path.abspath(inbox.__file__)
+
+    def tras(sid: str) -> str | None:
         if alert_failed(db, root, pm, sid):
-            what = f"{what}; the turn failed, the PO was told"
-            break
-    return what
+            return "the turn failed, the PO was told"
+        return None
+
+    return nucleo.bucle_despertar(
+        root, pm,
+        no_leidos=lambda: [m for m in inbox.messages(root, pm) if m.unread],
+        anunciados=lambda sid: woken_ids(root, pm, sid),
+        encontrar_sesion=lambda: encontrar_sesion(db, root, pm),
+        ocupada=lambda sid: sesion_ocupada(db, sid),
+        construir_aviso=lambda ids: TEXT.format(pm=pm, ids=", ".join(ids),
+                                                script=script, root=root),
+        entregar=lambda sid, texto: entregar_aviso(db, root, pm, sid, texto, send),
+        registrar_decision=lambda what: log(root, pm, what),
+        mensaje_sin_sesion=lambda: ("skipped: no opencode session registered for this mailbox"
+                                    if pm_sessions.managed(pm) else
+                                    "skipped: no opencode session has run `inbox.py read`"
+                                    " on this mailbox"),
+        observar_ronda=lambda msgs: _stale_bloqueos(root, pm, msgs),
+        avisar_sin_sesion=lambda msgs: _notify_po_bloqueo(root, pm, msgs, "skipped sin sesión"),
+        tras_entregar=tras,
+        espera=wait, intervalo=poll, dormir=time.sleep, ahora=time.monotonic)
 
 
 def _inside(path: str, top: str) -> bool:
