@@ -2,7 +2,6 @@
 """Instala entradas mínimas; nunca copia la implementación. --check detecta réplicas."""
 import argparse
 import os
-import re
 from pathlib import Path
 
 from gestion import raiz_gestion
@@ -58,22 +57,50 @@ def skill_dir() -> Path:
     return Path(os.path.expanduser("~/.agents/skills/scrum-kanban-agents"))
 
 
+def _separar_rutas(crudo: str) -> list:
+    """Parte el valor en rutas sin romper la letra de unidad (E4, D-8).
+
+    Separa por ",", ";" o salto de línea, y por ":" salvo cuando es el
+    ":" de una unidad Windows (un token de una sola letra seguido de
+    "\" o "/", p. ej. el ":" de "C:\\Users\\equipo\\agent-relay").
+    """
+    partes, actual = [], ""
+    for i, c in enumerate(crudo):
+        if c in ",;\n":
+            partes.append(actual)
+            actual = ""
+        elif c == ":":
+            nucleo = actual.lstrip(" \t\"'")
+            if (len(nucleo) == 1 and nucleo.isalpha()
+                    and i + 1 < len(crudo) and crudo[i + 1] in "\\/"):
+                actual += c
+            else:
+                partes.append(actual)
+                actual = ""
+        else:
+            actual += c
+    partes.append(actual)
+    return partes
+
+
 def modo_auto_hospedado(project) -> bool:
     """Modo auto-hospedado (D-12): el repo lanza con sus propias fuentes.
 
     Solo lo autoriza la configuración local del lanzador: la variable de
     entorno SCRUM_SELF_HOSTED debe listar la ruta del checkout autorizado
-    (varias rutas separadas por ":" o ","). Recibe solo la ruta del
-    proyecto; nunca el ticket ni el entry, así que ningún ticket puede
-    activarlo. Ningún archivo versionado del proyecto autoriza el modo
-    (E1) y un valor global como "true" no autoriza ningún checkout (E2).
+    (una ruta única basta; varias se separan por ",", ";" o ":", sin
+    partir nunca el ":" de una letra de unidad como C:\\). Recibe solo la
+    ruta del proyecto; nunca el ticket ni el entry, así que ningún ticket
+    puede activarlo. Ningún archivo versionado del proyecto autoriza el
+    modo (E1) y un valor global como "true" no autoriza ningún checkout
+    (E2).
     """
     try:
         esperado = str(Path(project).resolve())
     except OSError:
         return False
     crudo = os.environ.get("SCRUM_SELF_HOSTED", "")
-    partes = re.split(r"[,:]", crudo)
+    partes = _separar_rutas(crudo)
     for parte in partes:
         token = parte.strip().strip("\"'")
         if not token or token.lower() in _VALORES_BOOLEANOS:

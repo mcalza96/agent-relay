@@ -165,6 +165,18 @@ class ModoAutoHospedadoTest(unittest.TestCase):
                 encoding="utf-8")
             self.assertFalse(install.modo_auto_hospedado(str(self.project)))
 
+    def test_ruta_windows_con_unidad_autoriza_checkout(self):
+        """E4: el ":" de la unidad (C:\\) no parte la ruta; ese checkout da True."""
+        proyecto = "C:\\Users\\equipo\\agent-relay"
+        os.environ["SCRUM_SELF_HOSTED"] = proyecto
+        self.assertTrue(install.modo_auto_hospedado(proyecto))
+        self.assertFalse(install.modo_auto_hospedado(str(self.project)))
+        # En lista con ";" las unidades tampoco se parten.
+        otro = "D:\\Repos\\otro"
+        os.environ["SCRUM_SELF_HOSTED"] = proyecto + ";" + otro
+        self.assertTrue(install.modo_auto_hospedado(proyecto))
+        self.assertTrue(install.modo_auto_hospedado(otro))
+
     def test_env_global_no_autoriza_fuera_del_checkout(self):
         """E2: "true" global da False; solo la ruta listada autoriza su checkout."""
         fuente = self.base / "fuente"
