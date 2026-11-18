@@ -1,0 +1,225 @@
+"""DREAM-F1: archivo + métricas antes del borrado (chokepoint _borrar_sesion).
+
+Base sqlite de prueba y `delete` simulado: nada toca la base real.
+"""
+import datetime
+import gzip
+import json
+import os
+import sqlite3
+import sys
+import tempfile
+import time
+import unittest
+
+HERE = os.path.dirname(__file__)
+sys.path.insert(0, os.path.join(HERE, ".."))
+sys.path.insert(0, os.path.join(HERE, "../../adapters/opencode"))
+import archivo_sesiones  # noqa: E402
+import wake  # noqa: E402
+
+T0 = 1795019000000  # ms fijos: el fixture es determinista en cualquier TZ
+
+
+def _msg(mid, sid, tipo, t, data):
+    return (mid, sid, tipo, 0, t, t, json.dumps(data, ensure_ascii=False))
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.gestion = os.path.join(self.tmp.name, "gestion")
+        self.root = os.path.join(self.gestion, "inbox")
+        os.makedirs(self.root, exist_ok=True)
+        self.db_path = os.path.join(self.tmp.name, "opencode.db")
+        self.db = sqlite3.connect(self.db_path)
+        self.db.executescript(
+            "create table session_v2 (id text, parent_id text, title text, directory text,"
+            " time_created int, time_updated int, model text);"
+            "create table session_message (id text, session_id text, type text, seq int,"
+            " time_created int, time_updated int, data text);")
+        self.db.commit()
+        self.seq = 0
+
+    def tearDown(self):
+        try:
+            self.db.close()
+        except Exception:
+            pass
+        self.tmp.cleanup()
+
+    def sesion(self, sid, parent, titulo, directorio, t0=T0, t1=None):
+        self.db.execute("insert into session_v2 values (?,?,?,?,?,?,?)",
+                        (sid, parent, titulo, directorio, t0, t1 if t1 is not None else t0, None))
+        self.db.commit()
+
+    def mensaje(self, sid, tipo, t, data):
+        self.seq += 1
+        self.db.execute("insert into session_message values (?,?,?,?,?,?,?)",
+                        _msg(f"m{self.seq}", sid, tipo, t, data))
+        self.db.commit()
+
+    def usuario(self, sid, texto, t=T0):
+        self.mensaje(sid, "user", t, {"text": texto, "time": {"created": t}})
+
+
+def _tool(nombre, entrada, t0, t1, meta=None, contenido="ok"):
+    return {"type": "tool", "id": f"call_{nombre}_{t0}", "name": nombre,
+            "state": {"status": "completed", "input": entrada,
+                      "content": [{"type": "text", "text": contenido}],
+                      "metadata": meta or {}},
+            "time": {"created": t0, "completed": t1}}
+
+
+def fixture_metrica(base):
+    """Dev con 2 hijas... no: dev con métricas conocidas + padre PM."""
+    base.sesion("ses_pm1", None, "PM-a",
+                "/tmp/x/.scrum-worktrees/costos/PM-a--1", t0=T0 - 1000)
+    base.usuario("ses_pm1", "TO: PM-a lee el buzón", t=T0 - 1000)
+    base.sesion("ses_dev1", "ses_pm1", "dev T1 [T1--x]",
+                "/tmp/x/.scrum-worktrees/costos/T1--PM-a--1", t0=T0, t1=T0 + 1274000)
+    base.usuario("ses_dev1", "TO: dev T1 haz esto")
+    base.mensaje("ses_dev1", "assistant", T0 + 1000, {
+        "time": {"created": T0 + 1000, "firstToken": T0 + 520000,
+                 "streamed": T0 + 600000, "completed": T0 + 600000},
+        "model": {"id": "m1", "providerID": "p"},
+        "content": [
+            {"type": "text", "text": "hola",
+             "native": {"itemId": "i1", "reasoningEncryptedContent": "cifrado"}},
+            _tool("edit", {"path": "a.py"}, T0 + 2000, T0 + 5000),
+            _tool("bash", {"command": "pytest run"}, T0 + 6000, T0 + 9000,
+                  meta={"exit": 1}, contenido="1 failed"),
+        ],
+        "tokens": {"input": 100, "output": 200, "reasoning": 50,
+                   "cache": {"read": 30, "write": 0}}})
+    base.mensaje("ses_dev1", "assistant", T0 + 20000, {
+        "time": {"created": T0 + 20000, "firstToken": T0 + 21000,
+                 "streamed": T0 + 22000, "completed": T0 + 22000},
+        "model": {"id": "m1", "providerID": "p"},
+        "content": [_tool("read", {"filePath": "a.py"}, T0 + 20500, T0 + 20500)],
+        "tokens": {"input": 10, "output": 20, "reasoning": 5,
+                   "cache": {"read": 3}}})
+    base.mensaje("ses_dev1", "compaction", T0 + 30000, {"status": "completed"})
+    base.mensaje("ses_dev1", "idle", T0 + 40000,
+                 {"time": {"created": T0 + 40000}, "outcome": "succeeded"})
+
+
+def fila_esperada():
+    mes = datetime.datetime.fromtimestamp(T0 / 1000).astimezone().strftime("%Y-%m")
+    return {
+        "gen_ai.conversation.id": "ses_dev1",
+        "titulo": "dev T1 [T1--x]",
+        "rol": "dev",
+        "ticket": "T1",
+        "buzon": "PM-a",
+        "proyecto": "costos",
+        "gen_ai.request.model": "m1",
+        "inicio": archivo_sesiones._iso(T0),
+        "duracion_s": 1274,
+        "gen_ai.usage.input_tokens": 110,
+        "gen_ai.usage.output_tokens": 220,
+        "gen_ai.usage.reasoning.output_tokens": 55,
+        "gen_ai.usage.cache_read.input_tokens": 33,
+        "espera_primer_token_s": 520.0,
+        "gen_ai.conversation.compacted": 1,
+        "gen_ai.invoke_agent.tool_calls": 3,
+        "herramientas": {"edit": {"n": 1, "s": 3.0},
+                         "bash:pytest": {"n": 1, "s": 3.0},
+                         "read": {"n": 1, "s": 0.0}},
+        "shell_exit_no_cero": 1,
+        "segundo_plano_espera_s": 0,
+        "firmas": [],
+        "archivo": f".sesiones/{mes}/ses_dev1.jsonl.gz",
+        "esquema": 1,
+        "relay_version": archivo_sesiones._version(),
+    }
+
+
+class ArchivoAntesDeBorrarTest(Base):
+    def test_si_archivar_lanza_delete_no_se_llama(self):
+        self.sesion("s1", None, "dev T9", "/tmp/x/p", t0=T0)
+        self.usuario("s1", "TO: dev T9 haz esto")
+        borrados = []
+
+        def boom(db, raiz, sid):
+            raise RuntimeError("disco lleno")
+
+        with self.assertRaises(RuntimeError):
+            wake._borrar_sesion("s1", runner=borrados.append, archivo=boom,
+                                db_path=self.db_path, root=self.root)
+        self.assertEqual(borrados, [])
+
+    def test_si_archivar_ok_delete_se_llama_y_deja_gz(self):
+        self.sesion("s1", None, "dev T9", "/tmp/x/p", t0=T0)
+        self.usuario("s1", "TO: dev T9 haz esto")
+        borrados = []
+        wake._borrar_sesion("s1", runner=borrados.append,
+                            archivo=archivo_sesiones.archivar,
+                            db_path=self.db_path, root=self.root)
+        self.assertEqual(borrados, ["s1"])
+        mes = datetime.datetime.fromtimestamp(T0 / 1000).astimezone().strftime("%Y-%m")
+        gz = os.path.join(self.gestion, ".sesiones", mes, "s1.jsonl.gz")
+        self.assertTrue(os.path.exists(gz))
+        with open(os.path.join(self.gestion, ".sesiones", "metricas.jsonl"),
+                  encoding="utf-8") as f:
+            filas = [json.loads(line) for line in f]
+        self.assertEqual(len(filas), 1)
+        self.assertEqual(filas[0]["gen_ai.conversation.id"], "s1")
+
+
+class ArchivaHijasTest(Base):
+    def test_sesion_con_2_hijas_el_gz_trae_las_3(self):
+        self.sesion("padre", None, "dev T2", "/tmp/x/p", t0=T0)
+        self.usuario("padre", "TO: dev T2 haz esto")
+        for h in ("hija1", "hija2"):
+            self.sesion(h, "padre", "sub", "/tmp/x/p", t0=T0 + 10)
+            self.usuario(h, "hola")
+        fila = archivo_sesiones.archivar(self.db, self.gestion, "padre")
+        self.assertEqual(fila["gen_ai.conversation.id"], "padre")
+        with gzip.open(os.path.join(self.gestion, fila["archivo"]), "rt",
+                       encoding="utf-8") as gz:
+            lineas = [json.loads(line) for line in gz]
+        sesiones = [l["fila"]["id"] for l in lineas if l["tabla"] == "session_v2"]
+        self.assertEqual(sorted(sesiones), ["hija1", "hija2", "padre"])
+        # sin razonamiento cifrado en el archivo
+        self.assertNotIn("reasoningEncryptedContent", "\n".join(
+            json.dumps(l) for l in lineas))
+
+
+class FilaMetricasTest(Base):
+    def test_fila_desde_fixture_es_exacta(self):
+        fixture_metrica(self)
+        fila = archivo_sesiones.metricas(self.db, "ses_dev1")
+        self.assertEqual(fila, fila_esperada())
+
+
+class EscalaTest(Base):
+    def test_archivar_a_escala_de_C2_A33_menos_de_1s(self):
+        # ~300 turnos con 2 herramientas cada uno (PLAN F1: C2-A33 trae 260 tool calls)
+        self.sesion("grande", None, "dev TC", "/tmp/x/.scrum-worktrees/costos/TC--1", t0=T0)
+        self.usuario("grande", "TO: dev TC haz esto")
+        for i in range(300):
+            t = T0 + i * 1000
+            self.mensaje("grande", "assistant", t, {
+                "time": {"created": t, "firstToken": t + 50, "streamed": t + 100,
+                         "completed": t + 100},
+                "model": {"id": "m1", "providerID": "p"},
+                "content": [
+                    {"type": "text", "text": f"turno {i}",
+                     "native": {"itemId": f"i{i}", "reasoningEncryptedContent": "x" * 200}},
+                    _tool("edit", {"path": "a.py"}, t + 10, t + 60),
+                    _tool("bash", {"command": "pytest -q"}, t + 70, t + 90,
+                          meta={"exit": 0}),
+                ],
+                "tokens": {"input": 500, "output": 300, "reasoning": 100,
+                           "cache": {"read": 200}}})
+        t0 = time.perf_counter()
+        fila = archivo_sesiones.archivar(self.db, self.gestion, "grande")
+        dt = time.perf_counter() - t0
+        print(f"\narchivar 300 turnos/600 tools: {dt:.3f} s")
+        self.assertEqual(fila["gen_ai.invoke_agent.tool_calls"], 600)
+        self.assertLess(dt, 1.0)
+
+
+if __name__ == "__main__":
+    unittest.main()
