@@ -299,6 +299,41 @@ def _binding(root: str, project: str) -> str:
     return project
 
 
+def _blob(project: str, base: str, relative: str) -> str:
+    """Contenido de una entrada en el commit base; falta equivale a no commiteada."""
+    try:
+        return git(project, "show", f"{base}:{relative}").strip()
+    except ValueError:
+        raise ValueError(f"la entrada canónica debe estar commiteada en main: {relative}") from None
+
+
+def _validar_base_consumidor(project: str, main: str) -> None:
+    """Consumidores (D-12): los stubs siguen pasando la validación sin cambios."""
+    import install
+    for relative, expected in install.entries().items():
+        if _blob(project, main, relative) != expected.strip():
+            raise ValueError(f"la entrada canónica debe estar commiteada en main: {relative}")
+
+
+def _validar_base_auto_hospedada(project: str, base: str) -> None:
+    """En modo auto-hospedado (D-12) la base trae fuentes, no stubs.
+
+    Los cuatro módulos fuente deben estar commiteados idénticos a la skill
+    instalada y los plugins de OpenCode como entradas canónicas. Solo se mira
+    el commit base del worktree y la configuración local; nunca el ticket.
+    """
+    import install
+    for relative, expected in install.entradas_plugins().items():
+        if _blob(project, base, relative) != expected.strip():
+            raise ValueError(f"la entrada canónica debe estar commiteada en main: {relative}")
+    for name in install.MODULOS_FUENTE:
+        fuente = install.contenido_fuente(name)
+        if fuente is None:
+            raise ValueError("sin skill instalada no se valida el modo auto-hospedado")
+        if _blob(project, base, f"scripts/{name}.py") != fuente.strip():
+            raise ValueError(f"el módulo fuente debe estar commiteado idéntico a la skill: scripts/{name}.py")
+
+
 def prepare(root: str, entry: dict) -> dict:
     """Crea o recupera únicamente el worktree de este pedido, sin tocar el principal."""
     import install
@@ -309,9 +344,9 @@ def prepare(root: str, entry: dict) -> dict:
     if errors:
         raise ValueError("instala las entradas canónicas antes de lanzar: " + ", ".join(errors))
     main = _main_fresco(project)
-    for relative, expected in install.entries().items():
-        if git(project, "show", f"{main}:{relative}").strip() != expected.strip():
-            raise ValueError(f"la entrada canónica debe estar commiteada en main: {relative}")
+    auto = install.modo_auto_hospedado(project)
+    if not auto:
+        _validar_base_consumidor(project, main)
     directory, branch = _location(project, entry["id"])
     current = metadata(directory) if Path(directory).exists() else None
     if current:
@@ -329,6 +364,8 @@ def prepare(root: str, entry: dict) -> dict:
         base = git(project, "rev-parse", f"refs/heads/{ln['branch']}^{{commit}}")
     else:
         base = main
+    if auto:
+        _validar_base_auto_hospedada(project, base)
     Path(directory).parent.mkdir(parents=True, exist_ok=True)
     git(project, "worktree", "add", "-b", branch, directory, base)
     # El lock de Git añade protección aun frente a limpiadores que no conocen la metadata.
