@@ -18,7 +18,14 @@ import pr_watch
 import worktree_fixture
 
 
-class DevWorktreeTest(unittest.TestCase):
+class DevWorktreeFixture:
+    """Fixture compartido sin metodos test: las clases TestCase lo mezclan.
+
+    Antes `GateDescartarTest` heredaba de `DevWorktreeTest` y discovery
+    volvia a recoger sus 48 casos con la misma preparacion. Ahora ambas
+    clases mezclan este fixture sin heredar casos entre si.
+    """
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.base = Path(self.temp.name).resolve()
@@ -108,6 +115,8 @@ class DevWorktreeTest(unittest.TestCase):
     def integrate(self, entry):
         self.git('merge','--ff-only',entry['branch'])
 
+
+class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
     def test_crea_desde_main_bloquea_y_recupera_mismo_pedido(self):
         e=self.launch()
         self.assertEqual(dw.metadata(e['directory'])['gestion'],str(self.root.parent))
@@ -944,7 +953,7 @@ class DevWorktreeTest(unittest.TestCase):
         self.assertEqual(json.loads(dw.receipt(str(self.root), e2['id']).read_text())['status'], 'descartado')
 
 
-class GateDescartarTest(DevWorktreeTest):
+class GateDescartarTest(DevWorktreeFixture, unittest.TestCase):
     """Candados 2026-11-11: gate configurable por proyecto y descarte de no integradas."""
 
     def worktrees(self):
@@ -1033,14 +1042,14 @@ class GateDescartarTest(DevWorktreeTest):
 
 
 class PRRegistrationTest(unittest.TestCase):
-    setUp = DevWorktreeTest.setUp
-    tearDown = DevWorktreeTest.tearDown
-    git = DevWorktreeTest.git
-    gh = DevWorktreeTest.gh
-    launch = DevWorktreeTest.launch
-    commit = DevWorktreeTest.commit
-    deliver = DevWorktreeTest.deliver
-    register_pr = DevWorktreeTest.register_pr
+    setUp = DevWorktreeFixture.setUp
+    tearDown = DevWorktreeFixture.tearDown
+    git = DevWorktreeFixture.git
+    gh = DevWorktreeFixture.gh
+    launch = DevWorktreeFixture.launch
+    commit = DevWorktreeFixture.commit
+    deliver = DevWorktreeFixture.deliver
+    register_pr = DevWorktreeFixture.register_pr
     def test_rama_transplantada_preserva_entrega_y_es_idempotente(self):
         e = self.launch(); sha = self.commit(e)
         dw.deliver(str(self.root), e['id'], sha, e['directory'])
@@ -1181,8 +1190,8 @@ class PRRegistrationTest(unittest.TestCase):
 
 class SoloLecturaTest(unittest.TestCase):
     """`cerrar --sin-merge`: la Lane sale de STATUS.md; sin fila única o con otra Lane, falla y no toca nada."""
-    setUp, tearDown = DevWorktreeTest.setUp, DevWorktreeTest.tearDown
-    gh, git, launch, commit = DevWorktreeTest.gh, DevWorktreeTest.git, DevWorktreeTest.launch, DevWorktreeTest.commit
+    setUp, tearDown = DevWorktreeFixture.setUp, DevWorktreeFixture.tearDown
+    gh, git, launch, commit = DevWorktreeFixture.gh, DevWorktreeFixture.git, DevWorktreeFixture.launch, DevWorktreeFixture.commit
 
     def status(self, lane):
         epic = self.root.parent / 'epic-x'

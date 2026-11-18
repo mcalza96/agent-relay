@@ -13,7 +13,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "adapters" / "openc
 import wake
 
 
-class PmSessionsTest(unittest.TestCase):
+class PmSessionsFixture:
+    """Fixture compartido sin metodos test: las clases TestCase lo mezclan.
+
+    Antes `CheckoutPrincipalTest` heredaba de `PmSessionsTest` y discovery
+    volvia a recoger sus 4 casos con la misma preparacion. Ahora ambas
+    clases mezclan este fixture sin heredar casos entre si.
+    """
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
@@ -47,6 +54,7 @@ class PmSessionsTest(unittest.TestCase):
         with closing(sqlite3.connect(self.db)) as db, db:
             return wake.pm_sessions.configure(db, self.root, "PM-ranking", **kwargs)
 
+class PmSessionsTest(PmSessionsFixture, unittest.TestCase):
     def test_simultaneous_alta_creates_one_session(self):
         both = Barrier(2)
 
@@ -98,7 +106,7 @@ class PmSessionsTest(unittest.TestCase):
                          "ses_duplicate")
 
 
-class CheckoutPrincipalTest(PmSessionsTest):
+class CheckoutPrincipalTest(PmSessionsFixture, unittest.TestCase):
     """Candado 2026-11-13: PM-nucleo vivía en portafolio-gestion y el dueño no lo veía."""
 
     def test_no_adopta_una_sesion_de_la_carpeta_de_gestion(self):

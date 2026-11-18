@@ -16,7 +16,14 @@ def sh(cwd, *args):
     subprocess.run(args, cwd=cwd, check=True, capture_output=True)
 
 
-class StaleWorktreesTest(unittest.TestCase):
+class StaleWorktreesFixture:
+    """Fixture compartido sin metodos test: las clases TestCase lo mezclan.
+
+    Antes `ReapTest` heredaba de `StaleWorktreesTest` y discovery volvia
+    a recoger sus 2 casos con la misma preparacion. Ahora ambas clases
+    mezclan este fixture sin heredar casos entre si.
+    """
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.repo = os.path.join(self.tmp.name, "repo")
@@ -41,6 +48,7 @@ class StaleWorktreesTest(unittest.TestCase):
     def state(self, path, busy=frozenset()):
         return sw.classify(self.repo, path, "main", set(busy))
 
+class StaleWorktreesTest(StaleWorktreesFixture, unittest.TestCase):
     def test_each_state(self):
         clean = self.add("clean")
         os.makedirs(os.path.join(clean, "node_modules"))  # ignored: still removable
@@ -68,7 +76,7 @@ class StaleWorktreesTest(unittest.TestCase):
             self.assertEqual(sw.main([self.repo, "--base", "nope"]), 2)
 
 
-class ReapTest(StaleWorktreesTest):
+class ReapTest(StaleWorktreesFixture, unittest.TestCase):
     """--reap: nothing that holds work is lost, and nothing recent or in use goes."""
 
     def age(self, path, hours):
