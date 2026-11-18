@@ -314,6 +314,19 @@ class InboxTest(unittest.TestCase):
             inbox.send(self.root, "../etc", "PO", "x")
         self.assertEqual(run(["send", self.root, "--to", "PM ui", "--from", "PO", "x"])[0], 2)
 
+    # Candado DREAM-F8: --msg es alias del texto posicional (los prompts DREAM lo usan);
+    # error si vienen ambos o ninguno. El posicional sigue funcionando (no-regresión).
+    def test_send_msg_es_alias_del_texto(self):
+        self.assertEqual(run(["send", self.root, "--to", "PM-a", "--from", "PO",
+                              "--msg", "hola alias"]), (0, "M-1\n"))
+        self.assertEqual([m.text for m in inbox.messages(self.root, "PM-a")], ["hola alias"])
+
+    def test_send_msg_y_texto_ambos_o_ninguno_falla(self):
+        self.assertEqual(run(["send", self.root, "--to", "PM-a", "--from", "PO",
+                              "--msg", "x", "y"])[0], 2)
+        self.assertEqual(run(["send", self.root, "--to", "PM-a", "--from", "PO"])[0], 2)
+        self.assertEqual(inbox.messages(self.root, "PM-a"), [])
+
     def test_concurrent_sends_keep_every_message(self):
         threads = [threading.Thread(target=inbox.send, args=(self.root, "PM-ui", f"PM-{i}", "x"))
                    for i in range(20)]
