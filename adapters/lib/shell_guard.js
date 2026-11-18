@@ -68,6 +68,38 @@ export function enforcePmSession(root, event) {
 }
 
 
+// 2026-11-18: «US$0,40» llegó al buzón como «US/bin/zsh,40». El shell expande $0..$9 dentro de
+// comillas dobles antes de que inbox.py vea el texto, y $1..$9 vacíos desaparecen sin rastro: solo
+// aquí, con el comando aún sin expandir, se puede frenar. Lo que va tras «<<» es un heredoc: fuera.
+export function isMensajeConDolarExpandido(cmd) {
+  const linea = cmd.split("<<")[0];
+  if (!shellSegments(linea).some(words => {
+    const i = words.findIndex(word => basename(word) === "inbox.py");
+    return i >= 0 && ["send", "reply"].includes(words[i + 1]);
+  })) return false;
+  let quote = null;
+  for (let i = 0; i < linea.length; i++) {
+    const c = linea[i];
+    if (c === "\\" && quote !== "'") i++;
+    else if (quote === "'") { if (c === "'") quote = null; }
+    else if (c === "'" && !quote) quote = "'";
+    else if (c === '"') quote = quote ? null : '"';
+    else if (c === "$" && /\d/.test(linea[i + 1] || "")) return true;
+  }
+  return false;
+}
+
+export function enforceMensajeBuzon(root, event) {
+  if (event.tool !== "shell" && event.tool !== "bash") return;
+  const command = event.input?.command || "";
+  if (!isMensajeConDolarExpandido(command)) return;
+  logBloqueo(root, event.sessionID || "unknown", command, "mensaje-dolar");
+  throw new Error("bloqueado: mensaje-dolar. El shell reemplaza $0..$9 antes de que inbox.py vea el " +
+    "mensaje («US$0,40» llegaba como «US/bin/zsh,40»). Pon el mensaje entre comillas simples " +
+    "('US$0,40') o escapa el signo (\\$).");
+}
+
+
 // 2026-11-13: dos veces un PO cumplió «actualiza la skill» con reset --hard y mv sobre la copia
 // instalada, y se llevó trabajo sin commit de otra sesión. Se actualiza solo avanzando.
 const SKILL_INSTALADA = /skills\/scrum-kanban-agents(?![\w-])/;

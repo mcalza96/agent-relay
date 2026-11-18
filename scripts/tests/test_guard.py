@@ -130,6 +130,30 @@ class GuardGitTest(unittest.TestCase):
         )
         self.assertEqual(json.loads(actual), [b for _, _, b in cases])
 
+    def test_mensaje_buzon_con_dolar_expandido(self):
+        # 2026-11-18: M-58 llegó como «US/bin/zsh,40»: el shell expandió $0 dentro de comillas dobles.
+        I = "python3 /s/scripts/inbox.py"
+        cases = [
+            (f'{I} send inbox/ --to PO --from PM-a "[aviso] costo US$0,40"', True),
+            (f'{I} reply inbox/ PM-a M-3 "[reporte] US$500 en total"', True),
+            (f"cd /g && {I} send inbox/ --to PO --from PM-a costo $1", True),
+            (f'{I} send inbox/ --to PO --from PM-a "a\'b $2"', True),
+            (f"{I} send inbox/ --to PO --from PM-a '[aviso] costo US$0,40'", False),
+            (f'{I} send inbox/ --to PO --from PM-a "[aviso] costo US\\$0,40"', False),
+            (f'{I} send inbox/ --to PO --from PM-a "[aviso] commit $SHA en ${{RAMA}}"', False),
+            (f'{I} read inbox/ PO && echo "$0"', False),
+            (f"awk '{{print $1}}' x.txt && {I} send inbox/ --to PO --from PM-a 'ok'", False),
+            (f"{I} send inbox/ --to PO --from PM-a \"$(cat <<'EOF'\nUS$0,40\nEOF\n)\"", False),
+            ('echo "US$0,40"', False),
+        ]
+        script = (
+            f"const g = await import({json.dumps(os.path.abspath(GUARD))});"
+            "console.log(JSON.stringify(JSON.parse(process.argv[1]).map(c => g.isMensajeConDolarExpandido(c))));"
+        )
+        actual = subprocess.check_output(
+            ["node", "--input-type=module", "-e", script, json.dumps([c for c, _ in cases])], text=True)
+        self.assertEqual(json.loads(actual), [b for _, b in cases])
+
     def test_sesion_solo_po(self):
         # 2026-11-13: el dev de SIM-289 firmó la cookie del dueño con el secreto de auth vía un
         # script; el comando (`npx tsx scripts/captura.ts`) no nombraba la cookie.
