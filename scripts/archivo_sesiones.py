@@ -23,7 +23,8 @@ Esquema de fila v1 (nombres OTel GenAI donde existen):
 - `shell_exit_no_cero` (tool parts shell/bash con state.metadata.exit != 0),
 - `segundo_plano_espera_s` (F1: 0; `session_message` no trae señal de espera en
   segundo plano y no se inventa un número),
-- `firmas` ([] en F1, lo llena F2), `archivo` (ruta del .gz),
+- `firmas` (F2: `scripts/firmas.py` sobre los eventos archivados; re-calculable
+  desde el .gz), `archivo` (ruta del .gz),
 - `esquema: 1`, `relay_version` (de `SKILL.md` `version:`).
 
 El razonamiento cifrado no se archiva (D-4: no es legible y no comprime): se
@@ -45,6 +46,8 @@ import json
 import os
 import re
 import sqlite3
+
+import firmas
 
 DIR = ".sesiones"
 ESQUEMA = 1
@@ -269,6 +272,57 @@ def _duracion_parte(parte: dict) -> float:
     return 0.0
 
 
+def _evento(nombre: str, parte: dict) -> dict:
+    """Evento F2 desde una parte tool: lo único que ven los detectores."""
+    estado = parte.get("state") or {}
+    entrada = estado.get("input") or {}
+    meta = estado.get("metadata") or {}
+    contenido = estado.get("content") or []
+    salida = " ".join(c.get("text", "") for c in contenido
+                      if isinstance(c, dict) and isinstance(c.get("text"), str))
+    cmd = entrada.get("command") if isinstance(entrada, dict) else None
+    if nombre.split(":")[0] in ("shell", "bash") and isinstance(cmd, str):
+        return {"comando": cmd, "salida": salida, "exit": meta.get("exit")}
+    resumen = json.dumps(entrada, sort_keys=True, ensure_ascii=False)[:120] \
+        if isinstance(entrada, dict) else ""
+    return {"comando": f"{nombre} {resumen}".strip(), "salida": salida, "exit": 0}
+
+
+def _firmas_sesion(db: sqlite3.Connection, sid: str, ticket: str | None,
+                   titulo: str | None, eventos: list[dict], compactados: int,
+                   raiz_gestion: str | None) -> list[dict]:
+    """Firmas F2 de una sesión (deterministas, re-calculables desde el .gz)."""
+    out: list[dict] = []
+    out += firmas.repeticion(eventos)
+    out += firmas.uso_cli(eventos)
+    out += firmas.compactacion(compactados)
+    if raiz_gestion:
+        try:
+            with open(os.path.join(raiz_gestion, "inbox", ".bloqueos.log"),
+                      encoding="utf-8") as fh:
+                out += firmas.bloqueo_guard(fh.read(), sid)
+        except OSError:
+            pass
+    if ticket:
+        try:
+            filas = db.execute("select id, title, parent_id, time_created from session_v2").fetchall()
+        except sqlite3.OperationalError:
+            filas = []
+        mismas = [oid for (oid, otitle, oparent, _) in filas
+                  if _ticket(db, oid, otitle) == ticket
+                  and _rol(db, oid, otitle, oparent) == "dev"]
+        out += firmas.relanzamiento(ticket, mismas)
+        texto = f"{titulo or ''}\n{_primer_usuario(db, sid)}"
+        base = re.sub(r"-fix\b", "", ticket)
+        creado = _fila_sesion(db, sid).get("time_created")
+        previas = [oid for (oid, otitle, _, ot) in filas
+                   if oid != sid and _ticket(db, oid, otitle) == base
+                   and (creado is None or ot is None or ot < creado)]
+        if previas and re.search(r"-fix\b|falla en preview", texto, re.IGNORECASE):
+            out += firmas.retrabajo_preview([{"ticket": base}], [texto])
+    return out
+
+
 def metricas(db: sqlite3.Connection, sid: str, raiz_gestion: str | None = None) -> dict:
     """Fila v1 de métricas de la sesión (sin hijas; el .gz sí las trae)."""
     ses = _fila_sesion(db, sid)
@@ -301,6 +355,7 @@ def metricas(db: sqlite3.Connection, sid: str, raiz_gestion: str | None = None) 
     llamadas = 0
     herramientas: dict[str, dict] = {}
     shell_mal = 0
+    eventos: list[dict] = []
     for d in asistentes:
         modelo = d.get("model")
         mid = modelo.get("id") if isinstance(modelo, dict) else modelo
@@ -321,8 +376,8 @@ def metricas(db: sqlite3.Connection, sid: str, raiz_gestion: str | None = None) 
             h = herramientas.setdefault(nombre, {"n": 0, "s": 0.0})
             h["n"] += 1
             h["s"] = round(h["s"] + _duracion_parte(p), 3)
-            estado = p.get("state") or {}
-            meta = estado.get("metadata") or {}
+            eventos.append(_evento(nombre, p))
+            meta = (p.get("state") or {}).get("metadata") or {}
             if nombre.split(":")[0] in ("shell", "bash") and meta.get("exit") not in (None, 0):
                 shell_mal += 1
 
@@ -361,7 +416,8 @@ def metricas(db: sqlite3.Connection, sid: str, raiz_gestion: str | None = None) 
         "herramientas": herramientas,
         "shell_exit_no_cero": shell_mal,
         "segundo_plano_espera_s": 0,
-        "firmas": [],
+        "firmas": _firmas_sesion(db, sid, ticket, titulo, eventos, compactados,
+                                 raiz_gestion),
         "archivo": f"{DIR}/{mes}/{sid}.jsonl.gz",
         "esquema": ESQUEMA,
         "relay_version": _version(),
