@@ -3,6 +3,9 @@
 (1) El repo Relay con sus cuatro fuentes versionadas puede lanzar (prepare ok).
 (2) Un repo consumidor con un stub ausente o alterado se rechaza antes del CLI,
     aunque el ticket intente activar el modo auto-hospedado.
+(E1) Ningún archivo versionado del proyecto autoriza el modo.
+(E2) Un SCRUM_SELF_HOSTED global no autoriza ningún checkout: solo la ruta
+    listada del checkout autorizado da True.
 """
 import os
 import shutil
@@ -101,10 +104,13 @@ class ModoAutoHospedadoTest(unittest.TestCase):
         container = self.project.parent / ".scrum-worktrees" / self.project.name
         shutil.rmtree(container, ignore_errors=True)
 
+    def autorizar(self, *rutas):
+        os.environ["SCRUM_SELF_HOSTED"] = os.pathsep.join(str(r) for r in rutas)
+
     def test_relay_con_fuentes_puede_lanzar(self):
-        """D-12: la configuración local autoriza; el ticket no trae ningún flag."""
-        self.init_repo(auto=True, fuentes=True)
-        self.assertNotIn("SCRUM_SELF_HOSTED", os.environ)
+        """D-12: solo la ruta listada en el entorno autoriza; el ticket no trae flag."""
+        self.init_repo(auto=False, fuentes=True)
+        self.autorizar(self.project)
         self.assertTrue(install.modo_auto_hospedado(str(self.project)))
         data = dw.prepare(str(self.root), self.entry())
         try:
@@ -142,6 +148,47 @@ class ModoAutoHospedadoTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "commiteada en main"):
             dw.prepare(str(self.root), self.entry("T-2--PM-test--002", **contrabando))
         self.assert_sin_worktree("T-2--PM-test--002")
+
+    def test_archivo_versionado_no_autoriza(self):
+        """E1: auto_hospedado/self-hosted en scrum.toml versionado da False."""
+        self.assertNotIn("SCRUM_SELF_HOSTED", os.environ)
+        for nombre in ("scrum.toml", ".scrum.toml"):
+            for clave in ("auto_hospedado", "auto-hospedado", "self-hosted", "self_hosted"):
+                with self.subTest(archivo=nombre, clave=clave):
+                    (self.project / nombre).write_text(
+                        f'gestion = "{self.root.parent}"\n{clave} = true\n',
+                        encoding="utf-8")
+                    self.assertFalse(install.modo_auto_hospedado(str(self.project)))
+        with self.subTest(archivo=".scrum.toml", clave="auto_hospedado entrecomillado"):
+            (self.project / ".scrum.toml").write_text(
+                f'gestion = "{self.root.parent}"\nauto_hospedado = "true"\n',
+                encoding="utf-8")
+            self.assertFalse(install.modo_auto_hospedado(str(self.project)))
+
+    def test_env_global_no_autoriza_fuera_del_checkout(self):
+        """E2: "true" global da False; solo la ruta listada autoriza su checkout."""
+        fuente = self.base / "fuente"
+        fuente.mkdir()
+        os.environ["SCRUM_SELF_HOSTED"] = "true"
+        self.assertFalse(install.modo_auto_hospedado(str(self.project)))
+        self.autorizar(fuente)
+        self.assertFalse(install.modo_auto_hospedado(str(self.project)))
+        self.assertTrue(install.modo_auto_hospedado(str(fuente)))
+        os.environ["SCRUM_SELF_HOSTED"] = "true" + os.pathsep + str(fuente)
+        self.assertFalse(install.modo_auto_hospedado(str(self.project)))
+        self.assertTrue(install.modo_auto_hospedado(str(fuente)))
+        # Nivel prepare: aun con "true" global el consumidor con stub ausente
+        # se rechaza por la validación de stubs, no entra al modo auto-hospedado.
+        os.environ["SCRUM_SELF_HOSTED"] = "true"
+        self.init_repo(auto=False, fuentes=False)
+        self.git("rm", "-q", "scripts/gestion.py")
+        self.git("commit", "-qm", "Fixture sin stub")
+        self.git("push", "-q", "origin", "main")
+        (self.project / "scripts" / "gestion.py").write_text(
+            install.entries()["scripts/gestion.py"], encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "commiteada en main"):
+            dw.prepare(str(self.root), self.entry())
+        self.assert_sin_worktree("T-1--PM-test--001")
 
 
 if __name__ == "__main__":

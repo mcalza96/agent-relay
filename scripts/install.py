@@ -11,11 +11,11 @@ from gestion import raiz_gestion
 # propio repo en vez de como stubs que cargan la skill.
 MODULOS_FUENTE = ("inbox", "focus", "archivar", "gestion")
 
-# Claves de configuración local que autorizan el modo auto-hospedado. Se leen
-# solo del entorno y del .scrum.toml local del lanzador; ningún ticket puede
-# activarlas (prepare nunca mira entry para esto).
-_AUTO_RE = re.compile(r"^\s*(?:auto[_-]?hospedado|self[_-]?hosted)\s*=\s*(.+?)\s*(?:#.*)?$")
-_AUTO_SI = {"1", "true", "sí", "si", "yes", "on"}
+# Rutas de checkouts autorizados por el dueño para el modo auto-hospedado.
+# Se leen solo del entorno del lanzador; ningún archivo versionado del
+# proyecto autoriza el modo (E1) y un "true" global no autoriza nada (E2).
+# Solo autoriza el checkout cuya ruta está listada (E2).
+_VALORES_BOOLEANOS = {"1", "true", "sí", "si", "yes", "on"}
 
 JS_LOADER = '''// Generado por scrum-kanban-agents/scripts/install.py. Lógica en la skill.
 import { homedir } from "node:os";
@@ -61,24 +61,29 @@ def skill_dir() -> Path:
 def modo_auto_hospedado(project) -> bool:
     """Modo auto-hospedado (D-12): el repo lanza con sus propias fuentes.
 
-    Solo lo autoriza la configuración local del lanzador: variable de entorno
-    SCRUM_SELF_HOSTED o clave auto_hospedado en el .scrum.toml local. Recibe
-    solo la ruta del proyecto; nunca el ticket ni el entry, así que ningún
-    ticket puede activarlo.
+    Solo lo autoriza la configuración local del lanzador: la variable de
+    entorno SCRUM_SELF_HOSTED debe listar la ruta del checkout autorizado
+    (varias rutas separadas por ":" o ","). Recibe solo la ruta del
+    proyecto; nunca el ticket ni el entry, así que ningún ticket puede
+    activarlo. Ningún archivo versionado del proyecto autoriza el modo
+    (E1) y un valor global como "true" no autoriza ningún checkout (E2).
     """
-    valor = os.environ.get("SCRUM_SELF_HOSTED", "").strip().lower()
-    if valor in _AUTO_SI:
-        return True
-    base = Path(project)
-    for nombre in ("scrum.toml", ".scrum.toml"):
+    try:
+        esperado = str(Path(project).resolve())
+    except OSError:
+        return False
+    crudo = os.environ.get("SCRUM_SELF_HOSTED", "")
+    partes = re.split(r"[,:]", crudo)
+    for parte in partes:
+        token = parte.strip().strip("\"'")
+        if not token or token.lower() in _VALORES_BOOLEANOS:
+            continue
         try:
-            texto = (base / nombre).read_text(encoding="utf-8")
+            candidato = str(Path(token).expanduser().resolve())
         except OSError:
             continue
-        for linea in texto.splitlines():
-            m = _AUTO_RE.match(linea)
-            if m and m.group(1).strip().strip("\"'").lower() in _AUTO_SI:
-                return True
+        if candidato == esperado:
+            return True
     return False
 
 
