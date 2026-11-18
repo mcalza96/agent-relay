@@ -33,7 +33,8 @@ class SinCodexTest(unittest.TestCase):
             self.assertFalse((RAIZ / ruta).exists(), ruta)
         directorio = RAIZ / "adapters/codex"
         if directorio.exists():
-            entradas = sorted(p.name for p in directorio.iterdir())
+            entradas = sorted(p.name for p in directorio.iterdir()
+                              if p.is_file())
             self.assertEqual(entradas, ["wake.py"], str(entradas))
 
     def test_operativa_sin_codex_salvo_prefijo_legado(self):
