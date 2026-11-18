@@ -4,10 +4,14 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import unittest
 import tempfile
 
 GUARD = os.path.join(os.path.dirname(__file__), "../../adapters/opencode/guard.js")
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import firmas  # noqa: E402
 
 CASES = [
     # (comando, cwd, bloquea, regla)
@@ -437,6 +441,44 @@ class SegundoPlanoTest(unittest.TestCase):
             out = subprocess.check_output(["node", "--input-type=module", "-e", hook, project,
                                            json.dumps(list(casos))], text=True)
             self.assertEqual(json.loads(out), casos)
+
+
+class LogBloqueoEscapeTest(unittest.TestCase):
+    """DREAM-F7: logBloqueo no deja `"` literales en el campo cmd (el lector
+    `"([^"]*)"` no entiende `\\"`); la regla sale bien leída. firmas intacto."""
+
+    REAL_VIEJA = ('2026-11-18T15:36:36.665Z ses_e10b44900ffe0ksUSybTH9Z5OZ "python3 -c " '
+                  "import sys, unittest from unittest.mock import patch sys.path.insert(0, 'scripts') "
+                  'sys.path.insert(0, \'scri" segundo-plano')
+    CMD_REAL = ('python3 -c " import sys, unittest from unittest.mock import patch '
+                'sys.path.insert(0, \'scripts\'); sys.path.insert(0, \'scripts/tests\')"')
+
+    def test_linea_real_vieja_regla_mal_leida(self):
+        # Rojo del ticket: writer sin escape -> la regla real (segundo-plano) se pierde.
+        sid, cmd, regla = firmas._linea_bloqueo(self.REAL_VIEJA)
+        self.assertEqual(sid, "ses_e10b44900ffe0ksUSybTH9Z5OZ")
+        self.assertEqual(cmd, "python3 -c ")
+        self.assertEqual(regla, "import")
+        self.assertNotEqual(regla, "segundo-plano")
+
+    @unittest.skipUnless(shutil.which("node"), "node no está instalado")
+    def test_logBloqueo_escapa_comillas_regla_bien_leida(self):
+        lib = os.path.abspath(os.path.join(os.path.dirname(GUARD), "../lib/shell_guard.js"))
+        script = (f"const g = await import({json.dumps(lib)});"
+                  "g.logBloqueo(process.argv[1], 'ses_nueva', "
+                  "JSON.parse(process.argv[2]), 'segundo-plano');")
+        with tempfile.TemporaryDirectory() as root:
+            out = subprocess.run(["node", "--input-type=module", "-e", script,
+                                  root, json.dumps(self.CMD_REAL)],
+                                 capture_output=True, text=True, timeout=30)
+            self.assertEqual(out.returncode, 0, out.stderr)
+            with open(os.path.join(root, ".bloqueos.log"), encoding="utf-8") as f:
+                linea = f.read().strip()
+        self.assertNotIn('"python3 -c "', linea)
+        sid, cmd, regla = firmas._linea_bloqueo(linea)
+        self.assertEqual(sid, "ses_nueva")
+        self.assertEqual(regla, "segundo-plano")
+        self.assertNotIn('"', cmd)
 
 
 class SondeoSleepTest(unittest.TestCase):

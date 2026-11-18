@@ -2,13 +2,18 @@ import { appendFileSync, existsSync, readFileSync, statSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { devWorktree, sesionTokens } from "./gestion.js";
 
+// Formato de `.bloqueos.log`: `fecha sid "cmd" regla [extra]`.
+// El lector es `scripts/firmas.py::_linea_bloqueo` (`"([^"]*)"`): no entiende
+// `\"`, así que el escritor no puede dejar ninguna `"` literal dentro del campo:
+// la registra como `'` y duplica `\` (`\` -> `\\`).
 export function logBloqueo(root, sessionID, cmd, regla, extra = "") {
   try {
     if (!existsSync(root)) return; // never create a mailbox folder
     const logPath = join(root, ".bloqueos.log");
     const fecha = new Date().toISOString();
     const recortado = cmd.replace(/\s+/g, " ").slice(0, 120).replace(/\n/g, " ");
-    const linea = `${fecha} ${sessionID} "${recortado}" ${regla}${extra ? " " + extra : ""}\n`;
+    const escapado = recortado.replace(/\\/g, "\\\\").replace(/"/g, "'");
+    const linea = `${fecha} ${sessionID} "${escapado}" ${regla}${extra ? " " + extra : ""}\n`;
     appendFileSync(logPath, linea, "utf8");
   } catch {}
 }
