@@ -162,12 +162,12 @@ pending → in progress → reported → closed
     closes a ticket that unblocks that lane, before it touches that lane's files, and when it needs
     an answer to go on (`scripts/inbox.py send`). A hook puts that PM's own unread messages in front of every
     PM turn (`pending --titulo <PM> --sesion <id>` o `hook` con `AGENT_RELAY_BUZON`); sin identidad conocida no imprime
-    nada y ninguna sesión ve buzones ajenos. The PM reads them first and acks them after acting, and `inbox.py check` flags the
+    nada y ninguna sesión ve buzones ajenos. Responde al remitente con `inbox.py reply <buzón> <PM> <ID> "[reporte] ..."`.
+    The PM reads them first and acks them after acting, and `inbox.py check` flags the
     ones left unread. A message to an idle PM wakes it (at most 40 times per PM per hour; past that
     it waits for the human). The PM never waits on a dev: when a dev it launched finishes without
     writing to it, the runtime tells the PM within a minute. `inbox/` is live state, not history:
-    it stays out of git. El barrido de 5 minutos también detecta PRs abiertos listos contra main
-    y avisa al PO por PR/HEAD aunque el PM haya omitido el aviso. Read `references/inbox.md`.
+    it stays out of git. El barrido avisa al PO por PR/HEAD y señala entregas pendientes de `registrar-pr` (`references/inbox.md`).
 12. **Un worktree temporal por encargo.** El lanzador crea cada dev desde `main` y registra
     repositorio, base, rama y directorio. El dev entrega un commit con `dev_worktree.py entregar`.
     El PM verifica; si main avanzó, la reubica en su worktree con `dev_worktree.py reubicar`

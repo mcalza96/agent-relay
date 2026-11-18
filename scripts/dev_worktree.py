@@ -700,7 +700,7 @@ def _pr_registration(entry: dict, data: dict, pr: int, sha: str | None = None,
         raise ValueError("la entrega no corresponde al lanzamiento")
     if data.get("status") != "delivered":
         raise ValueError("solo una entrega pendiente admite registrar PR o preview")
-    if "pr" in data and data["pr"] != pr:
+    if data.get("pr") is not None and data["pr"] != pr:
         raise ValueError("ya existe un PR distinto registrado; no se sobrescribe")
     observed = (pr_watch.pull_identity(entry["project"], pr, require_open=True)
                 if require_open else pr_watch.pull_identity(entry["project"], pr))

@@ -161,6 +161,38 @@ class ClosureWatchTest(unittest.TestCase):
             self.calls.append((repo,args));return json.dumps([[self.closed]])
         return PRWatchTest.gh(self,repo,*args)
 
+    def test_pr_abierto_sin_registro_avisa_una_vez_y_deja_el_recibo_intacto(self):
+        sha = 'a' * 40
+        self.closed['merged_at'] = None
+        self.delivery.update(commit='b' * 40, pr=None)
+        self.save()
+        self.pages = [[pull(head={'sha': sha, 'ref': self.delivery['branch'],
+                                  'repo': {'full_name': 'owner/app'}})]]
+        self.scan()
+        self.assertEqual(self.scan(), [])
+        self.assertEqual(len(self.messages()), 1)
+        message = self.messages()[0].text
+        self.assertIn('PR pendiente de registrar', message)
+        self.assertIn('registrar-pr', message)
+        self.assertIn(self.delivery['id'], message)
+        self.assertIn(sha, message)
+        self.assertEqual(json.loads(self.path.read_text()), self.delivery)
+        self.delivery.update(pr=1, pr_head=sha)
+        self.save()
+        self.scan()
+        self.assertIn('PR listo para revisión', self.messages()[1].text)
+        self.assertEqual(self.scan(), [])
+
+    def test_pr_de_un_fork_no_se_atribuye_a_entrega_aunque_coincida_rama_y_sha(self):
+        self.closed['merged_at'] = None
+        self.delivery.update(commit='a' * 40, pr=None)
+        self.save()
+        self.pages = [[pull(head={'sha': self.delivery['commit'], 'ref': self.delivery['branch'],
+                                  'repo': {'full_name': 'fork/app'}})]]
+        self.scan()
+        self.assertEqual(len(self.messages()), 1)
+        self.assertIn('PR listo para revisión', self.messages()[0].text)
+
     def test_avisa_merge_pendiente_una_vez_con_comando_y_no_borra(self):
         self.scan()
         self.assertEqual(len(self.messages()),1)

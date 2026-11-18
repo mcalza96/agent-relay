@@ -3,6 +3,7 @@
 
     inbox.py send inbox/ --to PM-ui --from PM-ui-2 "SIM-26 closed in 53577e73: SIM-29 is unblocked"
     inbox.py read inbox/ PM-ui           the unread messages of PM-ui, in full
+    inbox.py reply inbox/ PM-ui M-3 "[reporte] CI verde"  reply to M-3's sender
     inbox.py ack inbox/ PM-ui M-3 M-4    mark them read, after acting on them
     inbox.py pending inbox/ --titulo PM-ui --sesion <id>  la línea de ese buzón si tiene no leídos, o nada
     inbox.py check inbox/ --max-hours 4  flag messages unread for longer than that
@@ -124,16 +125,18 @@ def _aviso_imperativo(text: str) -> str | None:
 ARCHIVED = re.compile(r"^(?P<pm>.+)-(?:\d{4}-\d{2}|rescate-\d{4}-\d{2}-\d{2})\.md$")
 
 
-def _archived_max(root: str, pm: str) -> int:
-    """Highest id this mailbox ever had in inbox/archivo/. Archiving moves rows out of the live
-    file, so numbering from the live file alone gave out the same id twice (M-192 on 2026-11-04)."""
-    top = 0
+def archived_messages(root: str, pm: str):
     for path in glob.glob(os.path.join(root, "archivo", "*.md")):
         m = ARCHIVED.match(os.path.basename(path))
         if m and m.group("pm") == pm:
             with open(path, encoding="utf-8") as f:
-                top = max([top] + [int(x.id[2:]) for x in parse(f.read())])
-    return top
+                yield from parse(f.read())
+
+
+def _archived_max(root: str, pm: str) -> int:
+    """Highest id this mailbox ever had in inbox/archivo/. Archiving moves rows out of the live
+    file, so numbering from the live file alone gave out the same id twice (M-192 on 2026-11-04)."""
+    return max((int(m.id[2:]) for m in archived_messages(root, pm)), default=0)
 
 
 def mailbox_arg(arg: str, create: bool = False) -> str:
@@ -216,6 +219,8 @@ def send(root: str, to: str, sender: str, text: str, when: str | None = None) ->
         raise ValueError("empty message")
     if not NAME.match(sender):
         raise ValueError(f"bad sender {sender!r}")
+    if to.casefold() == sender.casefold() and re.match(r"\[(reporte|bloqueo)\]", text, re.IGNORECASE):
+        raise ValueError("no puedes enviar un reporte o bloqueo a tu propio buzón; usa reply con el ID del encargo")
     adv = _aviso_imperativo(text)
     if adv:
         print(f"advertencia: [aviso] con imperativo '{adv}' — si pide hacer algo usa [encargo] (references/inbox.md)", file=sys.stderr)
@@ -228,6 +233,18 @@ def send(root: str, to: str, sender: str, text: str, when: str | None = None) ->
         return old.rstrip("\n") + "\n" + row + "\n", mid
 
     return _locked_update(path_of(root, to), change)
+
+
+def reply(root: str, pm: str, mid: str, text: str) -> str:
+    if not text.strip():
+        raise ValueError("empty message")
+    senders = {m.sender for m in messages(root, pm) if m.id == mid}
+    senders.update(m.sender for m in archived_messages(root, pm) if m.id == mid)
+    if not senders:
+        raise ValueError(f"no existe {pm}/{mid}")
+    if len(senders) != 1:
+        raise ValueError(f"{pm}/{mid} tiene más de un remitente; revisa el buzón y su archivo")
+    return send(root, senders.pop(), pm, f"{text} (respuesta a {pm}/{mid})")
 
 
 def ack(root: str, pm: str, ids: list[str], when: str | None = None) -> list[str]:
@@ -263,6 +280,7 @@ def read(root: str, pm: str) -> str:
     lines = [f"{m.id} · from {m.sender} · {m.sent}\n  {m.text.replace(chr(92) + '|', '|')}"
              for m in unread]
     ids = " ".join(m.id for m in unread)
+    lines.append("Responde al remitente: inbox.py reply <buzón> <PM> <ID> \"[reporte] ...\"")
     return "\n".join(lines) + f"\nAfter acting on them: inbox.py ack {root} {pm} {ids}"
 
 
@@ -654,6 +672,11 @@ def main(argv: list[str] | None = None) -> int:
     r = sub.add_parser("read", help="print a PM's unread messages")
     r.add_argument("root")
     r.add_argument("pm")
+    rp = sub.add_parser("reply", help="responde al remitente del mensaje")
+    rp.add_argument("root")
+    rp.add_argument("pm")
+    rp.add_argument("id")
+    rp.add_argument("text")
     a = sub.add_parser("ack", help="mark messages read, after acting on them")
     a.add_argument("root")
     a.add_argument("pm")
@@ -690,6 +713,8 @@ def main(argv: list[str] | None = None) -> int:
             print(send(args.root, args.to, args.sender, args.text))
         elif args.cmd == "read":
             print(read(args.root, args.pm))
+        elif args.cmd == "reply":
+            print(reply(args.root, args.pm, args.id, args.text))
         elif args.cmd == "ack":
             missing = ack(args.root, args.pm, args.ids)
             if missing:

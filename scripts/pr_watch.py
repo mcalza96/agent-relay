@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""El barrido avisa al PO los PR abiertos/listos, una vez por repositorio, PR y SHA."""
+"""El barrido avisa al PO de los PR listos y los que aún requieren registro."""
 from __future__ import annotations
 
 import fcntl
@@ -104,14 +104,8 @@ def _pulls(repo: str, expected: str) -> tuple[str, list[dict]]:
 
 
 def _already_delivered(root: Path, token: str) -> bool:
-    if any(token in message.text for message in inbox.messages(str(root), 'PO')):
-        return True
-    for path in (root/'archivo').glob('*.md'):
-        match = inbox.ARCHIVED.fullmatch(path.name)
-        if match and match.group('pm') == 'PO':
-            if any(token in message.text for message in inbox.parse(path.read_text())):
-                return True
-    return False
+    return (any(token in message.text for message in inbox.messages(str(root), 'PO'))
+            or any(token in message.text for message in inbox.archived_messages(str(root), 'PO')))
 
 
 def _merged_pull(repo: str, name: str, delivery: dict) -> dict | None:
@@ -169,8 +163,7 @@ def _reciente(merged_at) -> bool:
     return (datetime.now(timezone.utc) - cuando).total_seconds() < GRACIA_CIERRE_MIN * 60
 
 
-def _pending_closures(repo: str, root: Path, name: str):
-    """Produce avisos o errores por entrega; nunca muta procesos, ramas ni worktrees."""
+def _deliveries(repo: str, root: Path):
     for path in sorted((root/'.lanzar').glob('*.delivery')):
         try:
             data = json.loads(path.read_text())
@@ -179,6 +172,27 @@ def _pending_closures(repo: str, root: Path, name: str):
                     or Path(data.get('project', '')).resolve() != Path(repo).resolve()
                     or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]*', request)):
                 raise ValueError('identidad de entrega inválida')
+            yield data, None
+        except (OSError, ValueError, TypeError, AttributeError) as exc:
+            yield None, f'Cierre {path.name}: no verificable; se conserva: {exc}'
+
+
+def _unregistered_requests(name: str, head: dict, deliveries: list[dict]) -> list[str]:
+    remote = head.get('repo')
+    if not isinstance(remote, dict) or remote.get('full_name') != name:
+        return []
+    branch, sha = head.get('ref'), head['sha']
+    return [data['id'] for data in deliveries
+            if data.get('status') == 'delivered' and data.get('pr') is None
+            and ((branch and branch == data.get('branch')) or sha == data.get('commit')
+                 or sha == data.get('linea_integrada'))]
+
+
+def _pending_closures(repo: str, root: Path, name: str, deliveries: list[dict]):
+    """Produce avisos o errores por entrega; nunca muta procesos, ramas ni worktrees."""
+    for data in deliveries:
+        request = data['id']
+        try:
             if data.get('status') == 'closed':
                 preview = data.get('preview')
                 if not preview:
@@ -202,7 +216,7 @@ def _pending_closures(repo: str, root: Path, name: str):
                     f"no uses unlock/remove/branch manuales. {token}")
             yield token, text, None
         except (OSError, ValueError, KeyError, TypeError, AttributeError, ImportError) as exc:
-            yield None, None, f'Cierre {path.name}: no verificable; se conserva: {exc}'
+            yield None, None, f'Cierre {request}.delivery: no verificable; se conserva: {exc}'
 
 
 def scan(repo: str) -> list[str]:
@@ -228,24 +242,37 @@ def scan(repo: str) -> list[str]:
             if not isinstance(keys, list) or any(not isinstance(key, str) for key in keys):
                 raise ValueError('estado de notificaciones de PR inválido; se conserva para revisión')
             seen = set(keys)
+            deliveries = []
             done = []
+            for delivery, error in _deliveries(repo, root):
+                if error:
+                    done.append(error)
+                else:
+                    deliveries.append(delivery)
             for pr in pulls:
                 sha = pr['head']['sha']
-                token = f"[pr:{name}#{pr['number']}@{sha}]"
+                pending = _unregistered_requests(name, pr['head'], deliveries)
+                kind = 'pr-sin-registro' if pending else 'pr'
+                token = f"[{kind}:{name}#{pr['number']}@{sha}]"
                 if token in seen:
                     continue
                 # Recupera el envío si el proceso cayó antes de persistir su marcador.
                 if not _already_delivered(root, token):
-                    mid = inbox.send(str(root), 'PO', 'pr-watch',
-                        f"[encargo] PR listo para revisión: {pr['html_url']} — {pr['title']}. "
-                        f"HEAD {sha}. Revisa checks y evidencia, prepara localhost y explica los cambios "
-                        f"si es revisable en navegador. Este aviso no autoriza el merge. {token}")
+                    if pending:
+                        message = (f"[encargo] PR pendiente de registrar: {pr['html_url']}. HEAD {sha}. "
+                                   f"Pedidos sin registro: {', '.join(pending)}. "
+                                   "Pide al PM que ejecute dev_worktree.py registrar-pr con el número y HEAD del PR.")
+                    else:
+                        message = (f"[encargo] PR listo para revisión: {pr['html_url']} — {pr['title']}. "
+                                   f"HEAD {sha}. Revisa checks y evidencia, prepara localhost y explica los cambios "
+                                   "si es revisable en navegador. Este aviso no autoriza el merge.")
+                    mid = inbox.send(str(root), 'PO', 'pr-watch', f"{message} {token}")
                     done.append(f"PR #{pr['number']} {sha}: PO avisado ({mid})")
                 else:
                     done.append(f"PR #{pr['number']} {sha}: aviso previo recuperado")
                 seen.add(token)
                 inbox.write_request(str(path), {'notified': sorted(seen)})
-            for token, message, error in _pending_closures(repo, root, name):
+            for token, message, error in _pending_closures(repo, root, name, deliveries):
                 if error:
                     done.append(error)
                     continue

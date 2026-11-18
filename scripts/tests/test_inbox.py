@@ -90,6 +90,32 @@ class InboxTest(unittest.TestCase):
         self.assertEqual(inbox.messages(self.root, "PM-ui")[0].text, "a \\| b c")
         self.assertIn("a | b c", inbox.read(self.root, "PM-ui"))
 
+    def test_reply_al_encargo_llega_al_remitente_sin_elegir_destinatario(self):
+        mid = inbox.send(self.root, "PM-ui", "PO", "[encargo] verifica CI", T0)
+        self.assertEqual(run(["reply", self.root, "PM-ui", mid, "[reporte] CI verde"]),
+                         (0, "M-1\n"))
+        self.assertEqual([(m.sender, m.text) for m in inbox.messages(self.root, "PO")],
+                         [("PM-ui", "[reporte] CI verde (respuesta a PM-ui/M-1)")])
+        self.assertEqual(len(inbox.messages(self.root, "PM-ui")), 1)
+        self.assertEqual(run(["reply", self.root, "PM-ui", "M-99", "sin encargo"])[0], 2)
+        self.assertEqual(len(inbox.messages(self.root, "PO")), 1)
+
+    def test_reply_encuentra_el_remitente_archivado(self):
+        mid = inbox.send(self.root, "PM-ui", "PO", "[encargo] verifica CI", T0)
+        os.makedirs(os.path.join(self.root, "archivo"))
+        os.rename(inbox.path_of(self.root, "PM-ui"),
+                  os.path.join(self.root, "archivo", "PM-ui-2026-10.md"))
+        self.assertEqual(run(["reply", self.root, "PM-ui", mid, "[bloqueo] CI caída"])[0], 0)
+        self.assertEqual(inbox.messages(self.root, "PO")[0].sender, "PM-ui")
+
+    def test_send_rechaza_reportes_y_bloqueos_al_propio_buzon(self):
+        for kind in ("[reporte]", "[BLOQUEO]"):
+            with self.subTest(kind=kind):
+                with self.assertRaisesRegex(ValueError, "propio buzón"):
+                    inbox.send(self.root, "PM-ui", "PM-ui", f"{kind} CI", T0)
+        self.assertEqual(inbox.messages(self.root, "PM-ui"), [])
+        self.assertEqual(inbox.send(self.root, "PM-ui", "PM-ui", "[aviso] nota local", T0), "M-1")
+
     def test_ack_marks_read_and_reports_unknown_ids(self):
         inbox.send(self.root, "PM-ui", "PO", "one", T0)
         inbox.send(self.root, "PM-ui", "PO", "two", T0)

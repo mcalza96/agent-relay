@@ -15,13 +15,14 @@ nothing shows whether the other PM read it.
   (`M-<n>`), the sender, the time, and `unread`. Writes are locked: PMs send at the same time.
 - A message is a pointer plus one or two sentences: the hash, the ticket, the file. Anything longer
   goes in a file the message names.
-- Only `send` and `ack` write the file. Nobody edits a row by hand.
-- **Every message starts with its kind:** `[bloqueo]`, `[encargo]` or `[aviso]`. A message without
+- `inbox.py reply inbox/ PM-ui M-3 "[reporte] CI verde"` responde al remitente de M-3.
+  `send` rechaza reportes y bloqueos dirigidos al buzón del mismo remitente.
+- **Every message starts with its kind:** `[bloqueo]`, `[encargo]`, `[reporte]` or `[aviso]`. A message without
   one is an aviso. `[decision]` se acepta como alias de `[encargo]` (mensajes viejos y agentes que
   aún no se enteran).
   - `[bloqueo]`: trabajo detenido hasta que el destinatario responda. Despierta al tiro.
   - `[encargo]` (`[decision]` es alias): el destinatario debe hacer y responder con el resultado
-    —el commit, la fila o la ruta—; si no puede, responde con un `[bloqueo]` que diga por qué.
+    —el commit, la fila o la ruta— usando `reply`; si no puede, responde con un `[bloqueo]` que diga por qué.
     `ack` o `recibido` no cuenta como respuesta. Despierta al tiro.
   - `[aviso]`: para dejar constancia (cerrado, lanzado, corregido). No lleva instrucciones; si pide
     hacer algo es un `[encargo]` aunque diga `[aviso]`, y el destinatario lo trata como encargo.
