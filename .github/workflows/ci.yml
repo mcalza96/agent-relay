@@ -1,0 +1,29 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  suite:
+    name: suite (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - name: versiones (diagnóstico EJEC-0A)
+        run: |
+          python --version
+          python -c "import platform; print(platform.system(), platform.machine())"
+          git --version
+          gh --version
+          node --version
+          npm --version
+      - name: suite
+        run: python -m unittest discover -s scripts/tests
