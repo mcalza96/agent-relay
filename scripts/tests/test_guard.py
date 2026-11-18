@@ -401,6 +401,15 @@ class SegundoPlanoTest(unittest.TestCase):
                      # `npx tsx scripts/<x>.ts` (compila+ejecuta) bloquea igual que --test.
                      "npx tsx scripts/tarea-larga.ts 2>&1 | tail -n 20": True,
                      "cd /tmp/w && npx tsx scripts/tarea-larga.ts 2>&1; echo \"EXIT:$?\"": True}
+            # 2026-11-18: los ayudantes de esta skill son de segundos; los lentos siguen afuera.
+            skill = os.path.realpath(os.path.join(os.path.dirname(GUARD), "../.."))
+            casos.update({f"python3 {skill}/scripts/inbox.py read /g/inbox --to pm": False,
+                          f"python3 {skill}/adapters/opencode/wake.py --dry-run": False,
+                          f"cd /tmp/w && python3 {skill}/scripts/dev_worktree.py entregar /g/inbox --pedido x 2>&1 | tail": False,
+                          f"python3 {skill}/scripts/dev_worktree.py cerrar /g/inbox --pedido x": True,
+                          f"python3 {skill}/scripts/tests/test_guard.py": True,
+                          "python3 /tmp/otra/scripts/inbox.py read /g/inbox": True,
+                          "python3 scripts/inbox.py read /g/inbox": True})
             out = subprocess.check_output(["node", "--input-type=module", "-e", hook, project,
                                            json.dumps(list(casos))], text=True)
             self.assertEqual(json.loads(out), casos)
