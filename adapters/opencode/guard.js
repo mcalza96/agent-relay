@@ -10,8 +10,8 @@ import { appendFileSync, existsSync, readFileSync, readdirSync, realpathSync } f
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { raizGestion } from "../lib/gestion.js";
-import { enforcePmSession, enforceSesionSoloPo, enforceSkillInstalada, logBloqueo, shellSegments } from "../lib/shell_guard.js";
-export { isDirectPmLaunch, isSkillInstaladaDestructiva, sesionToken } from "../lib/shell_guard.js";
+import { enforceMensajeBuzon, enforcePmSession, enforceSesionSoloPo, enforceSkillInstalada, logBloqueo, shellSegments } from "../lib/shell_guard.js";
+export { isDirectPmLaunch, isMensajeConDolarExpandido, isSkillInstaladaDestructiva, sesionToken } from "../lib/shell_guard.js";
 
 const SLEEP_UMBRAL = 5; // segundos, configurable por dueño
 
@@ -468,6 +468,7 @@ return {
         enforcePmSession(inboxRoot, event);
         enforceSkillInstalada(inboxRoot, event);
         enforceSesionSoloPo(inboxRoot, event, projectDir);
+        enforceMensajeBuzon(inboxRoot, event);
         const dirServidor = serverDir(cmd, (event.input && event.input.workdir) || projectDir);
         const todos = dirServidor ? nextServers() : [];
         const vivos = dirServidor ? serversIn(dirServidor, todos) : [];
