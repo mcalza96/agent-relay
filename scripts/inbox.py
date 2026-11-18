@@ -650,7 +650,9 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("root")
     s.add_argument("--to", required=True)
     s.add_argument("--from", dest="sender", required=True)
-    s.add_argument("text")
+    s.add_argument("text", nargs="?")
+    s.add_argument("--msg", default=None,
+                   help="alias del texto posicional (error si viene con texto o sin texto)")
     r = sub.add_parser("read", help="print a PM's unread messages")
     r.add_argument("root")
     r.add_argument("pm")
@@ -687,7 +689,10 @@ def main(argv: list[str] | None = None) -> int:
             print(lanzar(args.root, args.pm, args.ticket, args.prompt, args.sender, retry=args.retry, project=args.project, linea=args.linea))
             return 0
         elif args.cmd == "send":
-            print(send(args.root, args.to, args.sender, args.text))
+            if (args.msg is None) == (args.text is None):
+                raise ValueError("send necesita el texto posicional o --msg, no ambos ni ninguno")
+            print(send(args.root, args.to, args.sender,
+                       args.msg if args.msg is not None else args.text))
         elif args.cmd == "read":
             print(read(args.root, args.pm))
         elif args.cmd == "ack":
