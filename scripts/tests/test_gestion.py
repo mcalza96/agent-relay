@@ -24,6 +24,7 @@ import inbox  # noqa: E402
 import focus  # noqa: E402
 sys.path.insert(0, os.path.join(ROOT, "adapters", "opencode"))
 import wake  # noqa: E402
+import worktree_fixture  # noqa: E402
 
 
 def _files_to_check():
@@ -189,6 +190,7 @@ class CompatibilidadSinConfigTest(unittest.TestCase):
             with open(prompt, "w", encoding="utf-8") as f:
                 f.write("TO: dev T-1\ntarea")
             _git_main(repo)
+            worktree_fixture.registrar_pms(os.path.join(repo, "inbox"), "PM-a")
             qid = inbox.lanzar(os.path.join(repo, "inbox"), "PM-a", "T-1", prompt, project=repo)
             self.assertTrue(qid.startswith("T-1"))
             # archivar sobre raíz mueve 1 fila (STATUS)
@@ -255,6 +257,7 @@ class CompatibilidadConGestionTest(unittest.TestCase):
             with open(prompt, "w", encoding="utf-8") as f:
                 f.write("TO: dev T-99\ntarea")
             _git_main(repo)
+            worktree_fixture.registrar_pms(inbox_root, "PM-a")
             qid = inbox.lanzar(inbox_root, "PM-a", "T-99", prompt, project=repo)
             self.assertTrue(qid.startswith("T-99"))
             # verifica que queue file está en gestion/inbox/.lanzar
