@@ -43,7 +43,6 @@ _USO_CLI = re.compile(
     r"usage:|unrecognized arguments|unexpected (?:positional )?argument|invalid choice",
     re.IGNORECASE,
 )
-_SEGUNDO_PLANO = re.compile(r"(^|[^&>])&(?![&>])")
 _RETRABAJO = re.compile(r"-fix\b|falla en preview", re.IGNORECASE)
 _TICKET = re.compile(r"[\w-]+")
 
@@ -140,7 +139,7 @@ def _linea_bloqueo(linea: str) -> tuple[str, str, str] | None:
 
 
 def bloqueo_guard(bloqueos_log, sid: str | None = None) -> list[Firma]:
-    """Líneas del guard de esa sesión, sin las de segundo plano (`&`)."""
+    """Líneas del guard de esa sesión, sin las de regla segundo-plano."""
     if isinstance(bloqueos_log, str):
         lineas = bloqueos_log.splitlines()
     else:
@@ -153,7 +152,7 @@ def bloqueo_guard(bloqueos_log, sid: str | None = None) -> list[Firma]:
         lsid, cmd, regla = parsed
         if sid is not None and lsid != sid:
             continue
-        if _SEGUNDO_PLANO.search(cmd.split("<<")[0]):
+        if regla == "segundo-plano":
             continue
         clave = f"{regla} {normalizar_comando(cmd)}"
         grupos.setdefault(clave, []).append(linea.strip())
