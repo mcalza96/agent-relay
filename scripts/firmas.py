@@ -1,0 +1,211 @@
+#!/usr/bin/env python3
+"""Firmas de fricción deterministas (épica DREAM, F2). Sin LLM.
+
+Cada detector recibe eventos (o filas ya archivadas) y devuelve una lista de
+`Firma(clase, clave, n, evidencia)`. La clave es la forma abstracta estilo AWM
+(clase + clave normalizada: rutas de worktree -> `<wt>`, observación ->
+`sha1(salida)[:8]` para repetición), nunca la sesión: dos sesiones con la
+misma fricción producen la misma clave y se agregan.
+
+Detectores (PLAN F2):
+
+- `repeticion`: OpenHands StuckDetector escenario 1 (misma acción + misma
+  observación, umbral 3).
+- `uso_cli`: exit != 0 y salida ~ usage|unrecognized|invalid choice.
+- `bloqueo_guard`: líneas de `inbox/.bloqueos.log` de la sesión que no son de
+  segundo plano (el guard permite `&`: eso no es fricción).
+- `relanzamiento`: mismo ticket con >1 sesión dev.
+- `retrabajo_preview`: encargo `-fix` / "falla en preview" tras una entrega.
+- `compactacion`: conteo de filas type='compaction'.
+
+`archivo_sesiones.metricas()` arma los eventos desde los mensajes archivados,
+por eso las firmas son re-calculables desde el `.gz`.
+"""
+from __future__ import annotations
+
+import hashlib
+import os
+import re
+import shlex
+from typing import TypedDict
+
+
+class Firma(TypedDict):
+    clase: str
+    clave: str
+    n: int
+    evidencia: list[str]
+
+
+_WT = re.compile(r"[^\s'\"]*\.scrum-worktrees/[^\s'\"]*")
+_ABS = re.compile(r"(?:/tmp|/private/tmp|/Users|/home)[^\s'\"]*")
+_USO_CLI = re.compile(
+    r"usage:|unrecognized arguments|unexpected (?:positional )?argument|invalid choice",
+    re.IGNORECASE,
+)
+_RETRABAJO = re.compile(r"-fix\b|falla en preview", re.IGNORECASE)
+_TICKET = re.compile(r"[\w-]+")
+
+_INTERPRETES = {"python3", "python", "node", "deno", "bun", "bash", "sh"}
+
+
+def normalizar_comando(cmd: str) -> str:
+    """Forma abstracta de un comando: worktree y rutas absolutas -> `<wt>`."""
+    cmd = _WT.sub("<wt>", cmd)
+    cmd = _ABS.sub("<wt>", cmd)
+    return re.sub(r"\s+", " ", cmd).strip()[:200]
+
+
+def _obs_id(salida: str) -> str:
+    return hashlib.sha1(salida.encode("utf-8", "replace")).hexdigest()[:8]
+
+
+def _salida(e: dict) -> str:
+    sal = e.get("salida", e.get("observacion", ""))
+    if isinstance(sal, list):
+        sal = " ".join(str(x) for x in sal)
+    return str(sal or "")
+
+
+def repeticion(eventos: list[dict], umbral: int = 3) -> list[Firma]:
+    """Misma acción + misma observación >= umbral (StuckDetector esc. 1)."""
+    grupos: dict[str, list[dict]] = {}
+    for e in eventos:
+        cmd = e.get("comando", e.get("accion", ""))
+        if not cmd:
+            continue
+        clave = f"{normalizar_comando(str(cmd))} obs:{_obs_id(_salida(e))}"
+        grupos.setdefault(clave, []).append(e)
+    firmas = []
+    for clave in sorted(grupos):
+        items = grupos[clave]
+        if len(items) >= umbral:
+            firmas.append({
+                "clase": "repeticion",
+                "clave": clave,
+                "n": len(items),
+                "evidencia": [normalizar_comando(
+                    str(i.get("comando", i.get("accion", "")))) for i in items[:3]],
+            })
+    return firmas
+
+
+def _clave_cli(cmd: str) -> str:
+    try:
+        toks = shlex.split(cmd)
+    except ValueError:
+        toks = cmd.split()
+    toks = [t for t in toks if t]
+    while toks and os.path.basename(toks[0]) in _INTERPRETES:
+        toks.pop(0)
+    for i, t in enumerate(toks):
+        base = os.path.basename(t)
+        if base.endswith((".py", ".js", ".sh")):
+            sub = toks[i + 1] if i + 1 < len(toks) and not toks[i + 1].startswith("-") else None
+            return f"{base} {sub}" if sub else base
+    if not toks:
+        return ""
+    base = os.path.basename(toks[0])
+    if len(toks) > 1 and not toks[1].startswith("-"):
+        return f"{base} {toks[1]}"
+    return base
+
+
+def uso_cli(eventos: list[dict]) -> list[Firma]:
+    """Exit != 0 con salida de uso inválido; clave = binario + subcomando."""
+    grupos: dict[str, list[dict]] = {}
+    for e in eventos:
+        if e.get("exit") in (None, 0):
+            continue
+        if not _USO_CLI.search(_salida(e)):
+            continue
+        clave = _clave_cli(str(e.get("comando", e.get("accion", ""))))
+        if clave:
+            grupos.setdefault(clave, []).append(e)
+    return [{
+        "clase": "uso_cli",
+        "clave": clave,
+        "n": len(items),
+        "evidencia": [_salida(i)[:120] for i in items[:3]],
+    } for clave, items in sorted(grupos.items())]
+
+
+def _linea_bloqueo(linea: str) -> tuple[str, str, str] | None:
+    """`fecha sid "cmd" regla resto` -> (sid, cmd, regla)."""
+    m = re.match(r'(\S+)\s+(\S+)\s+"([^"]*)"\s+(\S+)(.*)$', linea.strip())
+    if not m:
+        return None
+    return m.group(2), m.group(3), m.group(4)
+
+
+def bloqueo_guard(bloqueos_log, sid: str | None = None) -> list[Firma]:
+    """Líneas del guard de esa sesión, sin las de regla segundo-plano."""
+    if isinstance(bloqueos_log, str):
+        lineas = bloqueos_log.splitlines()
+    else:
+        lineas = list(bloqueos_log or [])
+    grupos: dict[str, list[str]] = {}
+    for linea in lineas:
+        parsed = _linea_bloqueo(linea)
+        if parsed is None:
+            continue
+        lsid, cmd, regla = parsed
+        if sid is not None and lsid != sid:
+            continue
+        if regla == "segundo-plano":
+            continue
+        clave = f"{regla} {normalizar_comando(cmd)}"
+        grupos.setdefault(clave, []).append(linea.strip())
+    return [{
+        "clase": "bloqueo_guard",
+        "clave": clave,
+        "n": len(items),
+        "evidencia": items[:3],
+    } for clave, items in sorted(grupos.items())]
+
+
+def relanzamiento(ticket: str | None, sesiones: list) -> list[Firma]:
+    """Mismo ticket con >1 sesión dev: la clave es el ticket, no la sesión."""
+    if not ticket:
+        return []
+    ids = sorted({s.get("gen_ai.conversation.id", s) if isinstance(s, dict) else s
+                  for s in sesiones})
+    if len(ids) < 2:
+        return []
+    return [{"clase": "relanzamiento", "clave": ticket, "n": len(ids),
+             "evidencia": ids[:3]}]
+
+
+def retrabajo_preview(metricas: list[dict], reportes: list) -> list[Firma]:
+    """Encargo `-fix` / "falla en preview" tras una entrega del mismo ticket."""
+    entregados = {f.get("ticket") for f in metricas if f.get("ticket")}
+    grupos: dict[str, list[str]] = {}
+    for r in reportes:
+        texto = r.get("texto", r) if isinstance(r, dict) else r
+        texto = str(texto or "")
+        if not _RETRABAJO.search(texto):
+            continue
+        tickets = set(_TICKET.findall(texto)) & entregados
+        ticket = next((t for t in sorted(tickets)), None)
+        if ticket is None and len(entregados) == 1:
+            ticket = next(iter(entregados))
+        if ticket is not None:
+            grupos.setdefault(ticket, []).append(texto[:200])
+    return [{
+        "clase": "retrabajo_preview",
+        "clave": ticket,
+        "n": len(items),
+        "evidencia": items[:3],
+    } for ticket, items in sorted(grupos.items())]
+
+
+def compactacion(eventos) -> list[Firma]:
+    """Conteo de filas type='compaction' (acepta el conteo o los eventos)."""
+    if isinstance(eventos, int):
+        n = eventos
+    else:
+        n = sum(1 for e in eventos
+                if (e.get("tipo") == "compaction" if isinstance(e, dict) else e == "compaction"))
+    if n < 1:
+        return []
+    return [{"clase": "compactacion", "clave": "compaction", "n": n, "evidencia": []}]
