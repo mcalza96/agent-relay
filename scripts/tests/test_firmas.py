@@ -79,7 +79,7 @@ class BloqueoGuardTest(unittest.TestCase):
     LOG = ('2026-11-18T10:00:00 ses_a "sleep 30; cat out" sleep-umbral detalle\n'
            '2026-11-18T10:01:00 ses_a "sleep 60" sleep-umbral detalle\n'
            '2026-11-18T10:02:00 ses_b "sleep 30; cat out" sleep-umbral detalle\n'
-           '2026-11-18T10:03:00 ses_a "sleep 30 &" sleep-loop detalle\n')
+           '2026-11-18T10:03:00 ses_a "sleep 30 &" segundo-plano detalle\n')
 
     def test_positivo_lineas_de_la_sesion_sin_segundo_plano(self):
         out = firmas.bloqueo_guard(self.LOG, "ses_a")
@@ -92,7 +92,14 @@ class BloqueoGuardTest(unittest.TestCase):
         self.assertEqual(firmas.bloqueo_guard(self.LOG, "ses_z"), [])
 
     def test_negativo_solo_segundo_plano(self):
-        log = '2026-11-18T10:03:00 ses_a "sleep 30 &" sleep-loop detalle\n'
+        log = '2026-11-18T10:03:00 ses_a "sleep 30 &" segundo-plano detalle\n'
+        self.assertEqual(firmas.bloqueo_guard(log, "ses_a"), [])
+
+    def test_negativo_regla_segundo_plano_sin_ampersand(self):
+        log = ('2026-11-18T18:57:45.979Z ses_a "cd '
+               '/Users/mcalzadilla/.scrum-worktrees/agent-relay/'
+               'DREAM-F2--PM-calidad--20261118155414-44110 '
+               '&& python3 -m unittest dis" segundo-plano\n')
         self.assertEqual(firmas.bloqueo_guard(log, "ses_a"), [])
 
 
