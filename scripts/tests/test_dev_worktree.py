@@ -15,6 +15,7 @@ import dev_worktree as dw
 import install
 import inbox
 import pr_watch
+import worktree_fixture
 
 
 class DevWorktreeTest(unittest.TestCase):
@@ -25,6 +26,7 @@ class DevWorktreeTest(unittest.TestCase):
         self.project.mkdir()
         self.root = self.base / 'gestion/inbox'
         (self.root / '.lanzar').mkdir(parents=True)
+        worktree_fixture.registrar_pms(self.root, 'PM-calidad', 'PM-a', 'PM-ui', 'PM-test', 'PM-feed', 'PM-otro')
         self.git('init', '-q', '-b', 'main')
         self.git('remote', 'add', 'origin', 'https://github.com/owner/app.git')
         self.pr_number = 1
@@ -836,6 +838,18 @@ class DevWorktreeTest(unittest.TestCase):
             self.launch('T-1--PM-test--001', linea='repost')
         with self.assertRaisesRegex(ValueError, 'ya es de PM-otro'):
             self.abrir_linea()
+
+    def test_pm_sin_sesion_registrada_recibe_el_comando_que_la_crea(self):
+        # 2026-11-18: el PO creyó que solo podía adoptar sesiones y le pidió al dueño abrir un PM.
+        import inbox
+        crear = r'Créala tú, no se le pide al dueño: python3 adapters/opencode/wake\.py --pm .* PM-nuevo --repo '
+        with self.assertRaisesRegex(ValueError, crear):
+            dw.open_line(str(self.root), 'nueva', 'PM-nuevo', str(self.project))
+        prompt = self.base/'prompt.md'; prompt.write_text('TO: dev T-1\nhaz T-1\n')
+        with self.assertRaisesRegex(ValueError, crear):  # lanzar sin --linea abre la línea del PM
+            inbox.lanzar(str(self.root), 'PM-nuevo', 'T-1', str(prompt), project=str(self.project))
+        self.assertFalse((self.root/'.lineas'/'nueva.json').exists())
+        self.assertEqual(self.git('branch', '--list', 'pm/nueva', 'pm/nuevo'), '')
 
     def test_lanzar_con_linea_valida_dueno_y_la_guarda(self):
         import inbox

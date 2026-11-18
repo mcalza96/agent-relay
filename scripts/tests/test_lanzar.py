@@ -22,6 +22,7 @@ class LanzarTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = os.path.join(self.tmp.name, "inbox")
         os.makedirs(self.root, exist_ok=True)
+        worktree_fixture.registrar_pms(self.root, 'PM-test', 'PM-feed', 'PM-otro', 'PM-calidad', 'PM-a', 'PM-ui')
         self.project = self.tmp.name
         worktree_fixture.init(self.project)
         self.db = os.path.join(self.tmp.name, "opencode.db")
