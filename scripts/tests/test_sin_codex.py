@@ -1,10 +1,17 @@
 """Candados 2026-11-11 (dueño): Codex fuera de la skill.
 
-- No existe adapters/codex, su doc ni su test.
-- Ningún código operativo de scripts/*.py o adapters/ nombra a codex; la única
-  excepción es el punto de compatibilidad del prefijo legado en
+- adapters/codex/ puede existir solo con wake.py (driver de despertar,
+  permitido 2026-11-18 por el dueño, M-66, EJEC-0E); siguen prohibidos
+  adapters/codex.md y scripts/tests/test_codex_wake.py, y cualquier otro
+  archivo en adapters/codex/ falla.
+- Ningún código operativo de scripts/*.py o adapters/ nombra a codex, salvo
+  el driver permitido adapters/codex/wake.py y la única excepción del punto
+  de compatibilidad del prefijo legado en
   scripts/dev_worktree.py (ramas codex/dev/ anteriores al 2026-11-11).
 - Las entregas nuevas usan rama dev/<pedido>.
+
+2026-11-18 (dueño, M-66, EJEC-0E): el dueño permite el driver de despertar;
+Codex sigue fuera del flujo de la skill.
 
 No se rastrean scripts/tests/: sus fixtures con ramas codex/dev/ son la prueba
 exigida de que las entregas legadas se cierran, descartan y registran, no
@@ -21,15 +28,19 @@ sys.path.insert(0, str(RAIZ / "scripts"))
 
 class SinCodexTest(unittest.TestCase):
     def test_sin_adaptador_ni_test_de_codex(self):
-        for ruta in ("adapters/codex", "adapters/codex.md",
+        for ruta in ("adapters/codex.md",
                      "scripts/tests/test_codex_wake.py"):
             self.assertFalse((RAIZ / ruta).exists(), ruta)
+        directorio = RAIZ / "adapters/codex"
+        if directorio.exists():
+            entradas = sorted(p.name for p in directorio.iterdir())
+            self.assertEqual(entradas, ["wake.py"], str(entradas))
 
     def test_operativa_sin_codex_salvo_prefijo_legado(self):
         candidatos = sorted((RAIZ / "scripts").glob("*.py"))
         candidatos += [p for p in sorted((RAIZ / "adapters").rglob("*"))
                        if p.is_file() and p.suffix in (".py", ".js", ".sh", ".md")]
-        permitidos = {"scripts/dev_worktree.py"}
+        permitidos = {"scripts/dev_worktree.py", "adapters/codex/wake.py"}
         for path in candidatos:
             texto = path.read_text(encoding="utf-8", errors="replace")
             for i, linea in enumerate(texto.splitlines(), 1):
