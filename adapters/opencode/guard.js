@@ -310,8 +310,9 @@ const ROL_SUBAGENTE = /^\s*(pm|dev)\b/i;
 // Medido 2026-11-09..11: los devs pasaban el 47 % del tiempo activo esperando la shell, y 3,8 de
 // esas 4,2 h eran 76 comandos de más de 30 s (gate, tests, tsc). En segundo plano el agente sigue
 // trabajando y opencode lo despierta con la salida al terminar.
+const LENTO = /verificar-commit|scripts\/suite\.sh|dev_worktree\.py\s+(cerrar|integrar|reubicar|descartar)\b/;
 const LARGO = [
-  /verificar-commit|scripts\/suite\.sh|dev_worktree\.py\s+(cerrar|integrar|reubicar|descartar)\b/,
+  LENTO,
   // La herramienta es el comando del segmento (directo, por npx/pnpm exec o node_modules/.bin).
   // tsx siempre corre un script (compila+ejecuta, p. ej. un puppeteer de minutos): va a segundo
   // plano con o sin --test (2026-11-12); node sigue exigiendo --test para no mandar `node -v`.
@@ -360,10 +361,25 @@ function commandsOf(cmd, dir = null) {
   return out;
 }
 
+// 2026-11-18: los ayudantes de la skill (inbox.py read/send/ack, dev_worktree entregar) tardan
+// 0,2-1,5 s en primer plano; en segundo plano el resultado volvía a 0,8 s de mediana y 4,8 s p90,
+// con lectura del archivo o despertar sintético (2.418 llamadas del 13 al 17-11). Los lentos de la
+// skill siguen en LENTO. Solo cuenta la ruta absoluta (o ~/) a esta misma copia de la skill.
+const SKILL = canonicalPath(fileURLToPath(new URL("../../", import.meta.url)));
+function esAyudante(segment) {
+  const [python, script = ""] = segment.split(" ");
+  if (!/^python3?$/.test(python.split("/").pop()) || !script.endsWith(".py")) return false;
+  const ruta = script.replace(/^(~|\$HOME)(?=\/)/, process.env.HOME || "~");
+  if (!ruta.startsWith("/")) return false;
+  const dir = canonicalPath(dirname(ruta));
+  return [join(SKILL, "scripts"), join(SKILL, "adapters", "opencode")].includes(dir);
+}
+
 export function isLongCommand(cmd) {
   return commandsOf(cmd).some(({ segment }) =>
     !SOLO_LEE.test(segment.split(" ")[0].split("/").pop()) &&
-    !/(^|\s)--(help|version)\b/.test(segment) && LARGO.some(re => re.test(segment)));
+    !/(^|\s)--(help|version)\b/.test(segment) &&
+    (LENTO.test(segment) || !esAyudante(segment) && LARGO.some(re => re.test(segment))));
 }
 
 // Un servidor por worktree (dueño, 2026-11-12): un dev dejó 4 next dev vivos en el mismo worktree
