@@ -42,6 +42,7 @@ import argparse
 import ast
 import subprocess
 import sys
+from collections import Counter
 from dataclasses import dataclass, field
 
 REGLAS = ("HEREDADO-DUPLICADO", "ASERCION-TRIVIAL")
@@ -66,6 +67,7 @@ class Clase:
     ruta: str
     bases: list[str] = field(default_factory=list)
     propios: dict[str, int] = field(default_factory=dict)  # metodo -> linea
+    excluidos: set[str] = field(default_factory=set)  # test_* anulado con None
     es_test: bool = False
 
 
@@ -87,6 +89,15 @@ def clases_en(arbol: ast.AST, ruta: str) -> dict[str, Clase]:
         for item in nodo.body:
             if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 info.propios.setdefault(item.name, item.lineno)
+            elif isinstance(item, ast.Assign) and isinstance(item.value, ast.Constant) \
+                    and item.value.value is None:
+                for destino in item.targets:
+                    if isinstance(destino, ast.Name) and destino.id.startswith("test"):
+                        info.excluidos.add(destino.id)
+            elif isinstance(item, ast.AnnAssign) and isinstance(item.value, ast.Constant) \
+                    and item.value.value is None and isinstance(item.target, ast.Name) \
+                    and item.target.id.startswith("test"):
+                info.excluidos.add(item.target.id)
         clases[nodo.name] = info
     return clases
 
@@ -138,6 +149,8 @@ def tests_resueltos(clases: dict[str, Clase], nombre: str) -> dict[str, str]:
         siguientes = [b for b in info.bases if b in clases]
         actual = siguientes[0] if len(siguientes) == 1 else None
     for clase in reversed(orden):
+        for metodo in clases[clase].excluidos:
+            resueltos.pop(metodo, None)
         for metodo in clases[clase].propios:
             if metodo.startswith("test"):
                 resueltos[metodo] = clase
@@ -158,8 +171,8 @@ def heredados(clases: dict[str, Clase]) -> list[Hallazgo]:
         if prep_sub != prep_base:
             continue  # fixture distinto: control negativo
         for metodo, definida in sorted(tests_resueltos(clases, base).items()):
-            if metodo in info.propios:
-                continue  # redefinido: corre una vez
+            if metodo in info.propios or metodo in info.excluidos:
+                continue  # redefinido o anulado con None: corre una vez o cero
             linea = info.propios.get(metodo, clases[base].propios.get(metodo, 0))
             sub_info = clases[info.nombre]
             out.append(Hallazgo("HEREDADO-DUPLICADO", sub_info.ruta, linea,
@@ -286,10 +299,11 @@ def cmd_entrega(argv: argparse.Namespace) -> int:
     print(f"base {base}")
     print(f"head {head}")
     try:
-        cambiados = git(argv.repo, "diff", "--name-only", f"{base}..{head}").split()
+        crudo = git(argv.repo, "diff", "--name-only", "-z", f"{base}..{head}")
     except ValueError as exc:
         print(f"FALLO-DE-ANALISIS {exc}")
         return 2
+    cambiados = [p for p in crudo.split("\x00") if p]
     objetivos = sorted(p for p in cambiados if p.endswith(".py"))
     if not objetivos:
         print("sin hallazgos: la entrega no cambia archivos .py")
@@ -315,8 +329,19 @@ def cmd_entrega(argv: argparse.Namespace) -> int:
         return 0
     for h in sorted(ahora, key=lambda h: (h.regla, h.ruta, h.linea, h.simbolo)):
         print(h.linea_informe())
-    claves_antes = {(h.regla, h.simbolo) for h in antes}
-    nuevos = [h for h in ahora if (h.regla, h.simbolo) not in claves_antes]
+
+    def _clave(h: Hallazgo) -> tuple[str, str, str]:
+        ruta = h.ruta.rsplit("@", 1)[0] if "@" in h.ruta else h.ruta
+        return (h.regla, h.simbolo, ruta)
+
+    pendientes = Counter(_clave(h) for h in antes)
+    nuevos = []
+    for h in ahora:
+        clave = _clave(h)
+        if pendientes[clave] > 0:
+            pendientes[clave] -= 1
+        else:
+            nuevos.append(h)
     resto = len(ahora) - len(nuevos)
     print(f"aviso informativo: {len(ahora)} hallazgos en head "
           f"({len(nuevos)} nuevos, {resto} heredados de base)")

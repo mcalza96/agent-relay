@@ -162,6 +162,78 @@ class ModosTest(unittest.TestCase):
             self.assertEqual(codigo, 2)
 
 
+class RegresionDefectosTest(unittest.TestCase):
+    def test_d1_nombres_unicode_no_se_pierden_en_el_delta(self):
+        import contextlib
+        import io
+        with tempfile.TemporaryDirectory() as tmp:
+            sh = lambda *a: subprocess.run(
+                ["git", "-C", tmp, *a], check=True, capture_output=True, text=True)
+            sh("init", "-q", "-b", "main")
+            sh("config", "user.email", "t@t")
+            sh("config", "user.name", "t")
+            (Path(tmp) / "otro.py").write_text("x = 1\n", encoding="utf-8")
+            sh("add", ".")
+            sh("commit", "-qm", "base")
+            base = sh("rev-parse", "HEAD").stdout.strip()
+            f = Path(tmp) / "test_año.py"
+            f.write_text("import unittest\n\nclass T(unittest.TestCase):\n"
+                         "    def test_x(self):\n        assert True\n",
+                         encoding="utf-8")
+            sh("add", ".")
+            sh("commit", "-qm", "head")
+            head = sh("rev-parse", "HEAD").stdout.strip()
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                codigo = dr.main(["entrega", "--base", base, "--head", head,
+                                  "--repo", tmp])
+            salida = buf.getvalue()
+            self.assertEqual(codigo, 0)
+            self.assertIn("ASERCION-TRIVIAL", salida)
+
+    def test_d2_segunda_ocurrencia_nueva_no_es_heredada(self):
+        import contextlib
+        import io
+        with tempfile.TemporaryDirectory() as tmp:
+            sh = lambda *a: subprocess.run(
+                ["git", "-C", tmp, *a], check=True, capture_output=True, text=True)
+            sh("init", "-q", "-b", "main")
+            sh("config", "user.email", "t@t")
+            sh("config", "user.name", "t")
+            f = Path(tmp) / "t_test.py"
+            f.write_text("import unittest\n\nclass T(unittest.TestCase):\n"
+                         "    def test_m(self):\n        assert True\n",
+                         encoding="utf-8")
+            sh("add", ".")
+            sh("commit", "-qm", "base")
+            base = sh("rev-parse", "HEAD").stdout.strip()
+            f.write_text("import unittest\n\nclass T(unittest.TestCase):\n"
+                         "    def test_m(self):\n        assert True\n"
+                         "        assert True\n",
+                         encoding="utf-8")
+            sh("commit", "-qam", "head")
+            head = sh("rev-parse", "HEAD").stdout.strip()
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                codigo = dr.main(["entrega", "--base", base, "--head", head,
+                                  "--repo", tmp])
+            salida = buf.getvalue()
+            self.assertEqual(codigo, 0)
+            self.assertIn("(1 nuevos, 1 heredados de base)", salida)
+
+    def test_d3_override_none_excluye_el_id_como_unittest(self):
+        texto = ("import unittest\n\nclass Base(unittest.TestCase):\n"
+                 "    def test_with_fixture(self):\n"
+                 "        self.assertEqual(1, 1)\n\n"
+                 "class DisabledCase(Base):\n"
+                 "    test_with_fixture = None\n")
+        hallazgos, errores = dr.analiza_fuente(texto, "t.py")
+        self.assertEqual(errores, [])
+        dups = [h for h in hallazgos if h.regla == "HEREDADO-DUPLICADO"
+                and h.simbolo == "DisabledCase.test_with_fixture"]
+        self.assertEqual(dups, [])
+
+
 class SinRepeticionCandadoTest(unittest.TestCase):
     """Candado: las tres suites comparten fixtures sin heredar test methods."""
 
