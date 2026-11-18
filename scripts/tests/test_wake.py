@@ -4,6 +4,7 @@ import os
 import sqlite3
 import sys
 import tempfile
+import time
 import unittest
 
 HERE = os.path.dirname(__file__)
@@ -516,6 +517,101 @@ class RepoTest(unittest.TestCase):
         with self.assertRaises(SystemExit):
             wake.activos(self.repo + "-gestion", 10, db_path=db_path, at=at)
         self.assertEqual(wake.activos(self.repo, 0.01, db_path=db_path, at=at), [])  # nobody now: ok
+
+
+class ReapJobTest(unittest.TestCase):
+    """EJEC-0G: --reap no avisa con un job en segundo plano pendiente; con el job colgado
+    más allá del tope sí (con el motivo en el aviso); el dev terminado de verdad avisa igual."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.project = os.path.join(self.tmp.name, "proj")
+        self.root = os.path.join(self.project, "inbox")
+        os.makedirs(os.path.join(self.root, ".lanzar"))
+        os.makedirs(os.path.join(self.project, ".git"), exist_ok=True)
+        with open(os.path.join(self.project, ".scrum.toml"), "w") as f:
+            f.write('gestion = "."\n')
+        wake.DB = os.path.join(self.tmp.name, "opencode.db")
+        self.db = sqlite3.connect(wake.DB)
+        self.db.executescript(
+            "create table session_v2 (id text, parent_id text, directory text, time_archived int,"
+            " time_busy int, time_idle int);"
+            "create table session_message (session_id text, type text, time_created int, data text);")
+        self.now = int(time.time() * 1000)
+
+    def tearDown(self):
+        self.db.close()
+        self.tmp.cleanup()
+
+    def dev(self, sid, idle_ms_ago=30_000, outcome="succeeded", pm="PM-ejecutable", ticket="EJEC-0G"):
+        self.db.execute("insert into session_v2 values (?,?,?,null,?,?)",
+                        (sid, "ses_pm", self.project, 1, self.now - idle_ms_ago))
+        self.db.execute("insert into session_message values (?,'user',?,?)",
+                        (sid, self.now - 3_600_000, json.dumps({"text": f"TO: dev {ticket}. Haz el fix."})))
+        self.db.execute("insert into session_message values (?,'idle',?,?)",
+                        (sid, self.now - idle_ms_ago, json.dumps({"outcome": outcome})))
+        with open(os.path.join(self.root, ".lanzar", "log"), "a", encoding="utf-8") as f:
+            f.write(json.dumps({"session": sid, "pm": pm}) + "\n")
+        self.db.commit()
+
+    def launch(self, sid, job, ms_ago):
+        tool = {"type": "tool", "name": "shell",
+                "state": {"status": "running",
+                          "input": {"command": "python3 -m unittest discover -s scripts/tests"},
+                          "metadata": {"shellID": job, "pid": 123},
+                          "content": [{"type": "text",
+                                       "text": f"Command moved to the background (shell ID: {job})."}]}}
+        self.db.execute("insert into session_message values (?,'assistant',?,?)",
+                        (sid, self.now - ms_ago, json.dumps({"content": [tool]})))
+        self.db.commit()
+
+    def close(self, sid, job, ms_ago, state="completed"):
+        self.db.execute("insert into session_message values (?,'synthetic',?,?)",
+                        (sid, self.now - ms_ago,
+                         json.dumps({"metadata": {"source": "shell", "shellID": job, "jobID": job,
+                                                  "state": state}})))
+        self.db.commit()
+
+    def avisos(self, pm="PM-ejecutable"):
+        return [m.text for m in inbox.messages(self.root, pm)]
+
+    def marcado(self):
+        try:
+            with open(os.path.join(self.root, ".lanzar", ".aviso-dev"), encoding="utf-8") as f:
+                return {line.strip() for line in f if line.strip()}
+        except FileNotFoundError:
+            return set()
+
+    def reap(self):
+        # db_path se liga en el def de reap_finished a la base real: pasar la del test.
+        return wake.reap_finished(self.project, wake.DB)
+
+    def test_job_pendiente_fresco_no_avisa_ni_marca(self):
+        self.dev("ses_dev")
+        self.launch("ses_dev", "sh_aaa", 60_000)
+        self.assertEqual(self.reap(), [])
+        self.assertEqual(self.avisos(), [])
+        self.assertNotIn("ses_dev", self.marcado())
+
+    def test_job_cerrado_si_avisa(self):
+        self.dev("ses_dev")
+        self.launch("ses_dev", "sh_aaa", 120_000)
+        self.close("ses_dev", "sh_aaa", 60_000)
+        self.assertEqual(len(self.reap()), 1)
+        self.assertIn("EJEC-0G terminó sin entregar", self.avisos()[0])
+        self.assertNotIn("colgado", self.avisos()[0])
+
+    def test_job_colgado_mas_alla_del_tope_si_avisa_con_motivo(self):
+        self.dev("ses_dev")
+        self.launch("ses_dev", "sh_aaa", 31 * 60_000)
+        self.assertEqual(len(self.reap()), 1)
+        self.assertIn("sh_aaa", self.avisos()[0])
+        self.assertIn("colgado", self.avisos()[0])
+
+    def test_dev_terminado_de_verdad_sigue_avisando(self):
+        self.dev("ses_dev")
+        self.assertEqual(len(self.reap()), 1)
+        self.assertIn("EJEC-0G terminó sin entregar", self.avisos()[0])
 
 
 if __name__ == "__main__":
