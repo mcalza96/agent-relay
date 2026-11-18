@@ -1,0 +1,207 @@
+"""Regresiones D-12: modo auto-hospedado del lanzador (T0 de DREAM-F1).
+
+(1) El repo Relay con sus cuatro fuentes versionadas puede lanzar (prepare ok).
+(2) Un repo consumidor con un stub ausente o alterado se rechaza antes del CLI,
+    aunque el ticket intente activar el modo auto-hospedado.
+(E1) Ningún archivo versionado del proyecto autoriza el modo.
+(E2) Un SCRUM_SELF_HOSTED global no autoriza ningún checkout: solo la ruta
+    listada del checkout autorizado da True.
+"""
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import dev_worktree as dw
+import install
+
+REPO_SCRIPTS = Path(__file__).resolve().parents[1]
+
+
+class ModoAutoHospedadoTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.base = Path(self.temp.name).resolve()
+        self.project = self.base / "app"
+        self.project.mkdir()
+        self.root = self.base / "gestion" / "inbox"
+        (self.root / ".lanzar").mkdir(parents=True)
+        # Skill instalada aislada: congela las cuatro fuentes del repo bajo prueba.
+        self.fake_skill = self.base / "skill"
+        (self.fake_skill / "scripts").mkdir(parents=True)
+        for name in install.MODULOS_FUENTE:
+            fuente = (REPO_SCRIPTS / f"{name}.py").read_text(encoding="utf-8")
+            (self.fake_skill / "scripts" / f"{name}.py").write_text(fuente, encoding="utf-8")
+        self._old_skill = os.environ.get("SCRUM_SKILL")
+        self._old_self = os.environ.get("SCRUM_SELF_HOSTED")
+        os.environ["SCRUM_SKILL"] = str(self.fake_skill)
+        os.environ.pop("SCRUM_SELF_HOSTED", None)
+        self.git("init", "-q", "-b", "main")
+        self.git("config", "user.email", "fixture@example.test")
+        self.git("config", "user.name", "Fixture")
+        self.git("config", "core.hooksPath", "/dev/null")
+
+    def tearDown(self):
+        if self._old_skill is None:
+            os.environ.pop("SCRUM_SKILL", None)
+        else:
+            os.environ["SCRUM_SKILL"] = self._old_skill
+        if self._old_self is None:
+            os.environ.pop("SCRUM_SELF_HOSTED", None)
+        else:
+            os.environ["SCRUM_SELF_HOSTED"] = self._old_self
+        self.temp.cleanup()
+
+    def git(self, *args, repo=None):
+        result = subprocess.run(["git", "-C", str(repo or self.project), *args],
+                                capture_output=True, text=True, check=True)
+        return result.stdout.strip()
+
+    def init_repo(self, auto=False, fuentes=False):
+        """Checkout principal operativo con su origin local (sin red)."""
+        (self.project / ".scrum.toml").write_text(
+            f'gestion = "{self.root.parent}"\n' + ("auto_hospedado = true\n" if auto else ""))
+        (self.project / ".gitignore").write_text("node_modules/\n")
+        if fuentes:
+            for relative, content in install.entradas_plugins().items():
+                path = self.project / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(content, encoding="utf-8")
+            for name in install.MODULOS_FUENTE:
+                path = self.project / "scripts" / f"{name}.py"
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text((self.fake_skill / "scripts" / f"{name}.py").read_text(encoding="utf-8"),
+                                encoding="utf-8")
+        else:
+            install.install(self.project)
+        self.git("add", ".")
+        self.git("commit", "-qm", "Base del fixture")
+        origin = self.base / "origin.git"
+        subprocess.run(["git", "init", "-q", "--bare", str(origin)], check=True)
+        self.git("remote", "add", "origin", str(origin))
+        self.git("push", "-q", "origin", "main")
+
+    def entry(self, request="T-1--PM-test--001", **extra):
+        data = {"id": request, "project": str(self.project), "ticket": "T-1",
+                "pm": "PM-test", "session": "ses_" + request}
+        data.update(extra)
+        return data
+
+    def assert_sin_worktree(self, request):
+        directory, _ = dw._location(str(self.project), request)
+        self.assertFalse(Path(directory).exists())
+        self.assertEqual(self.git("branch", "--list", "dev/*"), "")
+
+    def cleanup_worktree(self, directory):
+        subprocess.run(["git", "-C", str(self.project), "worktree", "unlock", directory],
+                       capture_output=True)
+        subprocess.run(["git", "-C", str(self.project), "worktree", "remove", "--force", directory],
+                       capture_output=True)
+        container = self.project.parent / ".scrum-worktrees" / self.project.name
+        shutil.rmtree(container, ignore_errors=True)
+
+    def autorizar(self, *rutas):
+        os.environ["SCRUM_SELF_HOSTED"] = os.pathsep.join(str(r) for r in rutas)
+
+    def test_relay_con_fuentes_puede_lanzar(self):
+        """D-12: solo la ruta listada en el entorno autoriza; el ticket no trae flag."""
+        self.init_repo(auto=False, fuentes=True)
+        self.autorizar(self.project)
+        self.assertTrue(install.modo_auto_hospedado(str(self.project)))
+        data = dw.prepare(str(self.root), self.entry())
+        try:
+            self.assertTrue(Path(data["directory"]).is_dir())
+            self.assertEqual(data["base"], self.git("rev-parse", "main"))
+            self.assertEqual(dw.metadata(data["directory"])["gestion"], str(self.root.parent))
+        finally:
+            self.cleanup_worktree(data["directory"])
+
+    def test_consumidor_con_stub_ausente_o_alterado_se_rechaza_antes_del_cli(self):
+        """El ticket no puede activar el modo auto-hospedado para colar stubs malos."""
+        self.init_repo(auto=False, fuentes=False)
+        contrabando = {"auto_hospedado": True, "self-hosted": "true"}
+        self.assertFalse(install.modo_auto_hospedado(str(self.project)))
+        # Stub ausente en la base: el árbol de trabajo lo trae, origin/main no.
+        self.git("rm", "-q", "scripts/gestion.py")
+        self.git("commit", "-qm", "Fixture sin stub")
+        self.git("push", "-q", "origin", "main")
+        (self.project / "scripts" / "gestion.py").write_text(
+            install.entries()["scripts/gestion.py"], encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "commiteada en main"):
+            dw.prepare(str(self.root), self.entry(**contrabando))
+        self.assert_sin_worktree("T-1--PM-test--001")
+        # Stub restaurado en la base y luego alterado: también se rechaza.
+        self.git("add", "scripts/gestion.py")
+        self.git("commit", "-qm", "Restaura stub")
+        self.git("push", "-q", "origin", "main")
+        with open(self.project / "scripts" / "gestion.py", "a", encoding="utf-8") as f:
+            f.write("\n# toqueteo local\n")
+        self.git("add", "scripts/gestion.py")
+        self.git("commit", "-qm", "Fixture con stub alterado")
+        self.git("push", "-q", "origin", "main")
+        (self.project / "scripts" / "gestion.py").write_text(
+            install.entries()["scripts/gestion.py"], encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "commiteada en main"):
+            dw.prepare(str(self.root), self.entry("T-2--PM-test--002", **contrabando))
+        self.assert_sin_worktree("T-2--PM-test--002")
+
+    def test_archivo_versionado_no_autoriza(self):
+        """E1: auto_hospedado/self-hosted en scrum.toml versionado da False."""
+        self.assertNotIn("SCRUM_SELF_HOSTED", os.environ)
+        for nombre in ("scrum.toml", ".scrum.toml"):
+            for clave in ("auto_hospedado", "auto-hospedado", "self-hosted", "self_hosted"):
+                with self.subTest(archivo=nombre, clave=clave):
+                    (self.project / nombre).write_text(
+                        f'gestion = "{self.root.parent}"\n{clave} = true\n',
+                        encoding="utf-8")
+                    self.assertFalse(install.modo_auto_hospedado(str(self.project)))
+        with self.subTest(archivo=".scrum.toml", clave="auto_hospedado entrecomillado"):
+            (self.project / ".scrum.toml").write_text(
+                f'gestion = "{self.root.parent}"\nauto_hospedado = "true"\n',
+                encoding="utf-8")
+            self.assertFalse(install.modo_auto_hospedado(str(self.project)))
+
+    def test_ruta_windows_con_unidad_autoriza_checkout(self):
+        """E4: el ":" de la unidad (C:\\) no parte la ruta; ese checkout da True."""
+        proyecto = "C:\\Users\\equipo\\agent-relay"
+        os.environ["SCRUM_SELF_HOSTED"] = proyecto
+        self.assertTrue(install.modo_auto_hospedado(proyecto))
+        self.assertFalse(install.modo_auto_hospedado(str(self.project)))
+        # En lista con ";" las unidades tampoco se parten.
+        otro = "D:\\Repos\\otro"
+        os.environ["SCRUM_SELF_HOSTED"] = proyecto + ";" + otro
+        self.assertTrue(install.modo_auto_hospedado(proyecto))
+        self.assertTrue(install.modo_auto_hospedado(otro))
+
+    def test_env_global_no_autoriza_fuera_del_checkout(self):
+        """E2: "true" global da False; solo la ruta listada autoriza su checkout."""
+        fuente = self.base / "fuente"
+        fuente.mkdir()
+        os.environ["SCRUM_SELF_HOSTED"] = "true"
+        self.assertFalse(install.modo_auto_hospedado(str(self.project)))
+        self.autorizar(fuente)
+        self.assertFalse(install.modo_auto_hospedado(str(self.project)))
+        self.assertTrue(install.modo_auto_hospedado(str(fuente)))
+        os.environ["SCRUM_SELF_HOSTED"] = "true" + os.pathsep + str(fuente)
+        self.assertFalse(install.modo_auto_hospedado(str(self.project)))
+        self.assertTrue(install.modo_auto_hospedado(str(fuente)))
+        # Nivel prepare: aun con "true" global el consumidor con stub ausente
+        # se rechaza por la validación de stubs, no entra al modo auto-hospedado.
+        os.environ["SCRUM_SELF_HOSTED"] = "true"
+        self.init_repo(auto=False, fuentes=False)
+        self.git("rm", "-q", "scripts/gestion.py")
+        self.git("commit", "-qm", "Fixture sin stub")
+        self.git("push", "-q", "origin", "main")
+        (self.project / "scripts" / "gestion.py").write_text(
+            install.entries()["scripts/gestion.py"], encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "commiteada en main"):
+            dw.prepare(str(self.root), self.entry())
+        self.assert_sin_worktree("T-1--PM-test--001")
+
+
+if __name__ == "__main__":
+    unittest.main()
