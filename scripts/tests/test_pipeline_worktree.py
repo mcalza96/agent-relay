@@ -67,6 +67,27 @@ class PipelineTest(unittest.TestCase):
         self.assertNotIn(' entregar ',seen[0])
         self.assertIn('--pedido '+request,seen[0])
 
+    def test_rutas_relativas_de_gestion_llegan_absolutas_y_las_del_codigo_no(self):
+        gestion=self.root.parent
+        (gestion/'epic-x/tickets').mkdir(parents=True)
+        (gestion/'epic-x/tickets/T-1.md').write_text('ticket\n')
+        prompt=gestion/'T-1.md'
+        prompt.write_text(f"TO: dev-T-1\n**Ticket:** `epic-x/tickets/T-1.md`; reporte en epic-x/reports/T-1.md.\n"
+                          f"Código: `scripts/verificar-commit.sh`. Base `origin/main`. Ya absoluta: {gestion}/epic-x/EPIC.md\n")
+        inbox.lanzar(str(self.root),'PM-test','T-1',str(prompt),project=str(self.project))
+        seen=[]
+        def run(cmd,text,repo,observed):
+            seen.append(text); observed('ses_rutas'); return '', '', 0
+        with patch.object(lanzar,'_stream_run',side_effect=run):
+            lanzar.try_launch_one(str(self.root),db_path=str(self.database))
+        texto=seen[0]
+        self.assertIn(f"`{gestion}/epic-x/tickets/T-1.md`",texto)
+        self.assertIn(f"reporte en {gestion}/epic-x/reports/T-1.md.",texto)
+        self.assertIn("`scripts/verificar-commit.sh`",texto)
+        self.assertIn("`origin/main`",texto)
+        self.assertIn(f"Ya absoluta: {gestion}/epic-x/EPIC.md",texto)
+        self.assertNotIn(f"{gestion}/{gestion}",texto)
+
     def test_legacy_sin_project_no_bloquea_pedido_valido_y_no_se_adivina(self):
         old=self.queue('T-old')
         path=self.root/'.lanzar'/(old+'.json')

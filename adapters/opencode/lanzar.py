@@ -273,6 +273,22 @@ def _stream_run(cmd: list[str], text: str, repo: str, on_session) -> tuple[str, 
         return "", errors.read(), code
 
 
+# 2026-11-17 (costos, C2-A29 y C2-A30; 9 veces desde el 2026-11-09): el prompt cita
+# `epic-x/tickets/T.md` relativo al repo de gestión, el dev corre en su worktree y recibe
+# «File not found». Una ruta relativa cuya primera carpeta existe en gestión y no en el
+# worktree es de gestión: se vuelve absoluta. Las del código (`lib/…`) quedan como están.
+_RUTA_RELATIVA = re.compile(r"(?<![\w/.~:-])([A-Za-z0-9_][\w.-]*/[^\s`'\")\]]*)")
+
+
+def _rutas_de_gestion(texto: str, gestion: str, worktree: str) -> str:
+    def absoluta(m: re.Match) -> str:
+        cabeza = m.group(1).split("/", 1)[0]
+        if os.path.isdir(os.path.join(gestion, cabeza)) and not os.path.exists(os.path.join(worktree, cabeza)):
+            return os.path.join(gestion, m.group(1))
+        return m.group(0)
+    return _RUTA_RELATIVA.sub(absoluta, texto)
+
+
 def _launch_entry(root: str, entry: dict, opencode_bin: str | None, runner, db_path: str = DB) -> str | None:
     sid = None
     cli_attempted = False
@@ -294,6 +310,7 @@ def _launch_entry(root: str, entry: dict, opencode_bin: str | None, runner, db_p
         # Reescribir solo ese prefijo completo, nunca el repo hermano de gestión.
         prompt_text = re.sub("(" + re.escape(root) + r")(?=/|[\s\"'`]|$)|" + re.escape(entry["project"]) + r"(?=/|[\s\"'`]|$)",
                              lambda match: match.group(0) if match.group(1) else entry["directory"], prompt_text)
+        prompt_text = _rutas_de_gestion(prompt_text, entry["gestion"], entry["directory"])
         helper = os.path.abspath(dev_worktree.__file__)
         if dev_worktree.lane(entry["gestion"], entry["ticket"]) == dev_worktree.SOLO_LECTURA:
             prompt_text += (f"\n\nTicket de solo lectura ({entry['id']}): lee en {entry['directory']}, base {entry['base']}. "
