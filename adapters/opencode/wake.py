@@ -455,8 +455,10 @@ def _is_reported(ticket: str | None, repo: str) -> bool:
     return False
 
 
-def _load_log_sids(root: str) -> set[str] | None:
-    """sids que pasaron por lanzar/log. None si log no existe/vacío (tests)."""
+def _load_log_sids(root: str) -> set[str]:
+    """sids que pasaron por lanzar/log de este buzón. Sin log, ninguno: el reap de un proyecto
+    nunca reclama devs de otro (2026-11-18: agent-relay, recién creado y sin log, avisó por dos
+    devs de costos en su propio buzón)."""
     lp = os.path.join(root, ".lanzar", "log")
     try:
         with open(lp, encoding="utf-8") as f:
@@ -472,9 +474,9 @@ def _load_log_sids(root: str) -> set[str] | None:
                         sids.add(sid)
                 except Exception:
                     continue
-            return sids if sids else None
+            return sids
     except FileNotFoundError:
-        return None
+        return set()
 
 
 def _load_log_expected(root: str) -> dict[str, str]:
@@ -674,7 +676,7 @@ def reap_finished(repo: str, db_path: str = DB) -> list[str]:
             if not idle or now_ms - idle > RECENT_MS:  # old news: the check runs every minute
                 continue
             # solo sesiones de lanzar/log (si hay log, filtra)
-            if log_sids is not None and sid not in log_sids:
+            if sid not in log_sids:
                 continue
             candidates.append((sid, title, parent_id, idle))
     finally:
@@ -764,7 +766,7 @@ def reap_finished(repo: str, db_path: str = DB) -> list[str]:
 def _lanzar_sids(root: str) -> set[str]:
     """Sesiones que lanzar.py registró en inbox/.lanzar/log."""
     try:
-        return set(_load_log_sids(root) or set()) | {e.get("session") for e in inbox.launch_records(root)
+        return _load_log_sids(root) | {e.get("session") for e in inbox.launch_records(root)
                                                      if e.get("session")}
     except Exception:
         return set()

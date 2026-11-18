@@ -131,6 +131,9 @@ class GestionEnRepoHermanoTest(unittest.TestCase):
         db.execute("insert into session_message values (?,?,?,?)",
                    ("ses_dev", "idle", 10, json.dumps({"outcome": "succeeded"})))
         db.commit()
+        os.makedirs(os.path.join(root, ".lanzar"), exist_ok=True)  # lanzar.py anotó al dev
+        with open(os.path.join(root, ".lanzar", "log"), "w") as f:
+            f.write(json.dumps({"session": "ses_dev"}) + "\n")
         wake.reap_finished(app, db_path)
         avisos = [m.text for pm in inbox.mailboxes(root) for m in inbox.messages(root, pm)
                   if m.sender == "lanzador"]

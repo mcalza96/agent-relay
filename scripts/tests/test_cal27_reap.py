@@ -1,4 +1,5 @@
 import json
+import json
 import os
 import sqlite3
 import sys
@@ -46,8 +47,12 @@ class ReapFinishedTest(unittest.TestCase):
             pass
         self.tmp.cleanup()
 
-    def add_session(self, sid, title="dev CAL-27", parent="ses_parent", busy=None, idle=None, to="PM-calidad", outcome="succeeded", with_commit=True, with_send=False):
+    def add_session(self, sid, title="dev CAL-27", parent="ses_parent", busy=None, idle=None, to="PM-calidad", outcome="succeeded", with_commit=True, with_send=False, lanzado=True):
         # session_v2 row: a dev that just finished (real epoch ms, so RECENT_MS applies)
+        if lanzado:  # lanzar.py anota cada dev en el log de su buzón; sin esa línea no es de este proyecto
+            os.makedirs(os.path.join(self.root, ".lanzar"), exist_ok=True)
+            with open(os.path.join(self.root, ".lanzar", "log"), "a", encoding="utf-8") as f:
+                f.write(json.dumps({"session": sid}) + "\n")
         idle = int(time.time() * 1000) if idle is None else idle
         busy = idle - 60_000 if busy is None else busy
         self.db.execute(
@@ -179,6 +184,12 @@ class ReapFinishedTest(unittest.TestCase):
         msgs = inbox.messages(self.root, "PM-calidad")
         # one from lanzador plus one from PO
         self.assertTrue(any(m.sender == "lanzador" and "ses_dev_sweep" in m.text for m in msgs))
+
+    def test_sin_log_propio_no_reclama_devs_de_otro_proyecto(self):
+        # 2026-11-18: agent-relay recién creado (sin .lanzar/log) avisó por dos devs de costos.
+        self.add_session("ses_ajeno", lanzado=False)
+        self.assertEqual(wake.reap_finished(self.project, self.db_path), [])
+        self.assertFalse(os.path.exists(os.path.join(self.root, ".lanzar", ".aviso-dev")))
 
 
 if __name__ == "__main__":
