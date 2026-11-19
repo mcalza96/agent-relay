@@ -671,6 +671,12 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--max-hours", type=float, default=4)
     h = sub.add_parser("hook", help="for a Claude Code hook: prints `pending`, never fails")
     h.add_argument("root")
+    g = sub.add_parser("registrar", help="registra la sesion de este buzon en su harness")
+    g.add_argument("root")
+    g.add_argument("buzon")
+    g.add_argument("--harness", required=True,
+                   help="el de adapters/<harness>/ (opencode no vale aqui: usa su alta propia --pm)")
+    g.add_argument("--sesion", required=True, help="id de sesion en ese harness")
     lz = sub.add_parser("lanzar", help="encola un dev para el lanzador del servicio")
     lz.add_argument("root")
     lz.add_argument("--pm", required=True, help="PM dueño, ej. PM-ui")
@@ -712,6 +718,10 @@ def main(argv: list[str] | None = None) -> int:
             out = pending(args.root, buzon_propio(args.root, titulo=args.titulo, sesion=args.sesion))
             if out:
                 print(out)
+        elif args.cmd == "registrar":
+            import despertar
+            entry = despertar.registrar_sesion(args.root, args.buzon, args.harness, args.sesion)
+            print(f"{plain(args.buzon)}: {entry['harness']} {entry['id']}")
         else:
             try:
                 json.load(sys.stdin)
