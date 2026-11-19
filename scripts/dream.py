@@ -43,6 +43,11 @@ Uso:
                                         # .sesiones/dream/causas.json (cita
                                         # literal en la sesión archivada,
                                         # catálogo cerrado); sale 1 con rechazos.
+    python3 scripts/dream.py ciclo <gestion>
+                                        # lanzar → main por ticket con 4
+                                        # tramos (dev, espera, rework, merge):
+                                        # mediana y p90 por tramo + tabla.
+                                        # Solo lee.
     python3 scripts/dream.py informe-proyecto <gestion>
                                         # causas de proyecto en llano en
                                         # <gestion>/dream/informe-<fecha>.md
@@ -79,9 +84,11 @@ No toca F4–F8, `metricas()` ni su esquema, cron ni `wake.py`.
 from __future__ import annotations
 
 import datetime
+import glob
 import json
 import math
 import os
+import statistics
 import subprocess
 import sys
 
@@ -96,7 +103,7 @@ METRICAS = "metricas.jsonl"
 GATES = "gates.jsonl"
 PROPUESTOS = "umbrales-propuestos.json"
 ESQUEMA_PAQUETE = 2
-USO = ("Uso: {prog} {{estado|preparar}} <gestion>\n"
+USO = ("Uso: {prog} {{estado|preparar|ciclo}} <gestion>\n"
        "     {prog} recalcular <gestion>\n"
        "     {prog} validar <paquete> [<paquete> ...]\n"
        "     {prog} efecto <gestion> <clase|clave> <merge>\n"
@@ -1314,14 +1321,181 @@ def informe_proyecto(gestion: str,
     return resumen, destino
 
 
+# DREAM-CICLO (dueño vía claude M-673, PO M-245): lanzar → main por ticket
+# con 4 tramos, solo datos existentes (lanzar, métricas, recibos):
+# - dev: duracion_s de la primera sesión dev (metricas.jsonl).
+# - espera: suma de (ts del relanzamiento − fin de la última sesión dev
+#   previa); 0 sin relanzamientos. Las rondas intermedias son espera de
+#   revisión del PM.
+# - rework: suma de duracion_s desde la 2ª sesión dev; 0 con una sola.
+# - merge: mtime del recibo cerrado − fin de la última sesión dev
+#   (revisión final + PR + preview + mergear; el recibo no trae
+#   timestamps y mergear mergea y cierra en el mismo comando, así que su
+#   mtime ≈ momento main).
+# total: mtime del recibo − primer lanzar. Sin lanzar con ts, sin sesión
+# dev válida (inicio + duracion_s) o sin recibo cerrado: fila sin dato,
+# no se inventa nada. Recibos huérfanos (id sin entrada en lanzar/log)
+# se ignoran: el ticket no se adivina del formato del id.
+
+
+def _ciclo_lanzamientos(gestion: str) -> dict:
+    """(ts, id) por ticket desde inbox/.lanzar/log; líneas rotas se saltan."""
+    out: dict = {}
+    try:
+        with open(os.path.join(gestion, "inbox", ".lanzar", "log"),
+                  encoding="utf-8") as f:
+            lineas = f.read().splitlines()
+    except OSError:
+        return out
+    for linea in lineas:
+        if not linea.strip():
+            continue
+        try:
+            e = json.loads(linea)
+        except ValueError:
+            continue
+        if not isinstance(e, dict) or not e.get("ticket"):
+            continue
+        ts = _parse_iso(e.get("ts"))
+        rid = e.get("id") if isinstance(e.get("id"), str) else None
+        if ts is None and rid is None:
+            continue
+        out.setdefault(str(e["ticket"]), []).append(
+            (_consciente(ts) if ts is not None else None, rid))
+    return out
+
+
+def _ciclo_recibos(gestion: str) -> dict:
+    """(mtime, status) por id de lanzamiento (*.delivery); rotos se saltan."""
+    out: dict = {}
+    for path in sorted(glob.glob(os.path.join(
+            gestion, "inbox", ".lanzar", "*.delivery"))):
+        rid = os.path.basename(path)[:-len(".delivery")]
+        try:
+            with open(path, encoding="utf-8") as f:
+                datos = json.load(f)
+        except (ValueError, OSError):
+            continue
+        if not isinstance(datos, dict):
+            continue
+        try:
+            mtime = int(os.path.getmtime(path))
+        except OSError:
+            continue
+        out[rid] = (mtime, datos.get("status"))
+    return out
+
+
+def _ciclo_sesiones(filas: list[dict], ticket: str) -> list:
+    """Sesiones dev válidas del ticket: inicio parseable + duracion_s
+    numérica, ordenadas por (inicio, fila)."""
+    out = []
+    for i, fila in enumerate(filas):
+        if not isinstance(fila, dict) or fila.get("rol") != "dev":
+            continue
+        if fila.get("ticket") != ticket:
+            continue
+        ini = _parse_iso(fila.get("inicio"))
+        dur = _duracion(fila)
+        if ini is None or dur is None:
+            continue
+        out.append((_consciente(ini), dur, i))
+    out.sort(key=lambda s: (s[0], s[2]))
+    return [(ini, dur) for ini, dur, _ in out]
+
+
+def _ciclo_num(valor):
+    """Entero si es integral (la mediana de n par puede dar .5)."""
+    if isinstance(valor, float) and valor.is_integer():
+        return int(valor)
+    return valor
+
+
+def _ciclo_stat(vals: list):
+    """(mediana, p90) o (None, None) sin valores."""
+    if not vals:
+        return None, None
+    return (_ciclo_num(statistics.median(vals)),
+            _ciclo_num(_p90(vals)))
+
+
+def ciclo(gestion: str) -> str:
+    """Lanzar → main por ticket con 4 tramos + tabla. Solo lee, no muta."""
+    filas = _leer_filas(gestion)
+    lanzar = _ciclo_lanzamientos(gestion)
+    recibos = _ciclo_recibos(gestion)
+    por_id = {}
+    for ticket, ls in lanzar.items():
+        for _, rid in ls:
+            if rid is not None:
+                por_id[rid] = ticket
+    tickets = sorted(set(lanzar)
+                     | {f.get("ticket") for f in filas
+                        if isinstance(f, dict) and f.get("rol") == "dev"
+                        and f.get("ticket")})
+    devs, esperas, reworks, merges = [], [], [], []
+    tabla = []
+    for ticket in tickets:
+        ls = sorted(ts for ts, _ in lanzar.get(ticket, [])
+                    if ts is not None)
+        sesiones = _ciclo_sesiones(filas, ticket)
+        mtimes = sorted(m for rid, (m, st) in recibos.items()
+                        if por_id.get(rid) == ticket and st == "closed")
+        relanz = max(0, len(lanzar.get(ticket, [])) - 1)
+        dev = espera = rework = merge = total = None
+        if ls and sesiones and mtimes:
+            durs = [d for _, d in sesiones]
+            fines = [ini + datetime.timedelta(seconds=d)
+                     for ini, d in sesiones]
+            t_merge = max(mtimes)
+            dev = _ciclo_num(durs[0])
+            rework = _ciclo_num(sum(durs[1:]))
+            gaps = []
+            atribuible = True
+            for L in ls[1:]:
+                previas = [f for (ini, _), f in zip(sesiones, fines)
+                            if ini < L]
+                if not previas:
+                    atribuible = False
+                    break
+                gaps.append(int((L - max(previas)).total_seconds()))
+            if atribuible:
+                espera = sum(gaps)
+            merge = t_merge - int(max(fines).timestamp())
+            total = t_merge - int(ls[0].timestamp())
+        for tramo, vals in ((dev, devs), (espera, esperas),
+                            (rework, reworks), (merge, merges)):
+            if tramo is not None:
+                vals.append(tramo)
+        def celda(v):
+            return "sin dato" if v is None else str(v)
+        tabla.append(f"{ticket} | {celda(dev)} | {celda(espera)} | "
+                     f"{celda(rework)} | {celda(merge)} | {celda(total)} | "
+                     f"{relanz}")
+    lineas = [f"ciclo: {gestion} ({len(tickets)} tickets)"]
+    for nombre, vals in (("dev", devs), ("espera", esperas),
+                         ("rework", reworks), ("merge", merges)):
+        med, p90 = _ciclo_stat(vals)
+        if med is None:
+            lineas.append(f"{nombre}: sin dato")
+        else:
+            lineas.append(f"{nombre}: mediana {med} s, p90 {p90} s")
+    lineas.append("ticket | dev_s | espera_s | rework_s | merge_s | "
+                  "total_s | relanz")
+    lineas.extend(tabla)
+    return "\n".join(lineas) + "\n"
+
+
 def main(argv: list[str]) -> int:
     if (len(argv) < 3
-            or argv[1] not in ("estado", "preparar", "recalcular", "validar",
+            or argv[1] not in ("estado", "preparar", "ciclo", "recalcular",
+                               "validar",
                                "efecto", "umbrales", "validar-atipicos",
                                "informe-proyecto", "informe-mantenedor")):
         sys.stderr.write(USO.format(prog=argv[0]))
         return 2
-    if argv[1] in ("estado", "preparar", "recalcular", "validar-atipicos",
+    if argv[1] in ("estado", "preparar", "ciclo", "recalcular",
+                   "validar-atipicos",
                    "informe-proyecto") and len(argv) != 3:
         sys.stderr.write(USO.format(prog=argv[0]))
         return 2
@@ -1336,7 +1510,9 @@ def main(argv: list[str]) -> int:
             salida, rechazadas = validar(argv[2:])
             sys.stdout.write(salida)
             return 1 if rechazadas else 0
-        if argv[1] == "efecto":
+        if argv[1] == "ciclo":
+            sys.stdout.write(ciclo(argv[2]))
+        elif argv[1] == "efecto":
             salida, real = efecto(argv[2], argv[3], argv[4])
             sys.stdout.write(salida)
             return 0 if real else 1
