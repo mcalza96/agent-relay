@@ -57,12 +57,10 @@ FMT = "%Y-%m-%d %H:%M %z"
 AVISO_IMPERATIVOS = ("haz", "avanza", "pide", "corrige", "lanza", "revisa", "cierra")
 DECISION_RE = re.compile(r"\[decisi[oó]n-due[ñn]o\]", re.IGNORECASE)
 BLOQUEO_RE = re.compile(r"\[bloqueo\]", re.IGNORECASE)
-# M-629 (R4, fix 2): corte de arranque. Solo cuentan los mensajes enviados
-# desde que este codigo entra (2026-11-19): la primera corrida sobre la
-# historia previa no inunda ni `check` ni el buzon de claude. Fecha fija a
-# proposito: es un corte unico de arranque, no una ventana movil (todo
-# mensaje nuevo es posterior y nunca se excluye por esto).
-CORTE_ARRANQUE = "2026-11-19 00:00 -0300"
+# R5 (rework claude M-679, fix 2): remitentes del sistema. Sus [bloqueo]
+# (wake avisa «[bloqueo] PM-x M-N sin leer», barrido/lanzador/check también
+# emiten) nunca exigen respuesta ni responden: no se escala la escalada.
+SISTEMA = frozenset({"check", "wake", "barrido", "lanzador"})
 
 
 @dataclass
@@ -776,7 +774,9 @@ def _diagnostico_buzon(root: str, pm: str, noleidos: list[Message], lineas: list
     else:
         nl = "ninguno"
     if pendientes is None:
-        pendientes = _decisiones_pendientes(root)
+        _e = _cargar_estado(root)
+        pendientes = _decisiones_pendientes(root, _corte_arranque(_e, today))
+        _guardar_estado(root, _e)
     abiertos = sorted(f"{pm2} {m2.id}" for pm2, m2 in pendientes
                       if m2.sender == pm and BLOQUEO_RE.search(m2.text))
     repetidos = [mid for mid, n in conteos.items() if n >= u["dp_atasco_wakes"]]
@@ -1055,13 +1055,27 @@ def _lanzables(root: str, gestion: str, db, estado: dict,
     return lineas, flags
 
 
-def _desde_corte(m: Message) -> bool:
-    """M-629 (R4, fix 2): el mensaje cuenta si es posterior al corte de
-    arranque. Fecha ilegible: cuenta (no se pierde un pendiente por un
-    formato malo)."""
+def _corte_arranque(estado: dict, today: datetime.datetime) -> datetime.datetime:
+    """R5 (fix 1): el corte es el momento de la primera corrida, guardado
+    como estado (`corte_arranque` en `.check-estado.json`). Sin estado previo
+    la primera corrida lo fija a su propio momento: todo lo previo queda bajo
+    el corte y la primera no escala nada. Valor ilegible: se refija a hoy."""
+    raw = estado.get("corte_arranque") if isinstance(estado, dict) else None
+    if isinstance(raw, str):
+        try:
+            return datetime.datetime.strptime(raw, FMT)
+        except ValueError:
+            pass
+    estado["corte_arranque"] = today.strftime(FMT)
+    return today
+
+
+def _desde_corte(m: Message, corte: datetime.datetime) -> bool:
+    """R5 (fix 1): el mensaje cuenta si es posterior al corte de arranque
+    (momento de la primera corrida, en estado). Fecha ilegible: cuenta (no
+    se pierde un pendiente por un formato malo)."""
     try:
-        return (datetime.datetime.strptime(m.sent, FMT)
-                >= datetime.datetime.strptime(CORTE_ARRANQUE, FMT))
+        return datetime.datetime.strptime(m.sent, FMT) >= corte
     except ValueError:
         return True
 
@@ -1085,7 +1099,8 @@ def _posterior(pm2: str, m2: Message, pm: str, m: Message,
     return False
 
 
-def _decisiones_pendientes(root: str) -> list[tuple[str, Message]]:
+def _decisiones_pendientes(root: str,
+                          corte: datetime.datetime) -> list[tuple[str, Message]]:
     """Mensajes que exigen respuesta: [decisión-dueño] o [bloqueo] (R3).
 
     Esté LEÍDO o no: pendiente hasta respuesta con cita inequívoca (buzón+ID,
@@ -1095,19 +1110,20 @@ def _decisiones_pendientes(root: str) -> list[tuple[str, Message]]:
     mensaje. Los M-NNN se repiten entre buzones, así que un número pelado en
     otro buzón no responde (rework claude M-605).
     Cada copia escalada cuenta por su propio buzón+ID hasta que se la responda.
-    Solo cuentan los mensajes desde el corte de arranque (R4 fix 2).
-    Los avisos del sistema (remitente "check": vigilancia, enjambre,
-    lanzables, escalaciones) ni exigen ni dan respuesta: solo un humano
-    responde. Si no, la propia escalación a claude se autorrespondería y los
-    avisos periódicos llenarían `check` de pendientes ajenos al ticket.
+    Solo cuentan los mensajes desde el corte de arranque (R5 fix 1: momento
+    de la primera corrida, en estado) y solo los escritos por un PM o el PO
+    (R5 fix 2: `pm_sessions.managed`; lo del sistema nunca exige). El sistema
+    tampoco responde: un aviso de wake/check con «PM-a M-1» no levanta el
+    pendiente real (si no, la escalada se autorrespondería).
     """
     todas: list[tuple[str, Message]] = [(pm, m) for pm in mailboxes(root)
                                         for m in messages(root, pm)
-                                        if m.sender != "check"]
+                                        if m.sender not in SISTEMA]
     orden = {(pm, m.id): i for i, (pm, m) in enumerate(todas)}
     exigentes = [(pm, m) for pm, m in todas
                  if (DECISION_RE.search(m.text) or BLOQUEO_RE.search(m.text))
-                 and _desde_corte(m)]
+                 and pm_sessions.managed(m.sender)
+                 and _desde_corte(m, corte)]
     pendientes = []
     for pm, m in exigentes:
         pat_id = re.compile(r"\b" + re.escape(m.id) + r"\b")
@@ -1135,9 +1151,12 @@ def diagnostico(root: str, today: datetime.datetime | None = None,
     """Diagnostico EJEC-DP para `check`: por buzon (ultimo wake, actividad de
     sesion, sin-leer con conteo de wakes, veredicto) + vigilancia STOP/reported
     + alerta de enjambre ocioso + lanzables sin choque + mensajes que exigen
-    respuesta ([decisión-dueño] o [bloqueo], leídos o no) con antigüedad.
-    Pasados dp_po_claude_min (60, el umbral que avisa a claude) sin respuesta,
-    el pendiente llega al buzón de claude como [aviso] (sin duplicar).
+    respuesta ([decisión-dueño] o [bloqueo] de un PM o el PO, leídos o no) con
+    antigüedad. Pasados dp_po_claude_min (60, el umbral que avisa a claude) sin
+    respuesta, los pendientes van al buzón de claude en UN solo resumen por
+    corrida, con la lista (sin duplicar: cada par buzón+ID ya avisado no se
+    reenvía). El corte de arranque es el momento de la primera corrida,
+    guardado como estado: la primera no escala nada previo.
     Envía [bloqueo]/[aviso] al PO (y a claude a 60 min) sin duplicar nivel;
     retorna (lineas, flags)."""
     today = today or datetime.datetime.now().astimezone()
@@ -1145,8 +1164,10 @@ def diagnostico(root: str, today: datetime.datetime | None = None,
     flags: list[str] = []
     db = _db_lectura(db_path)
     try:
+        estado = _cargar_estado(root)
+        corte = _corte_arranque(estado, today)
         wakes = _lineas_wakes(root)
-        pendientes = _decisiones_pendientes(root)
+        pendientes = _decisiones_pendientes(root, corte)
         for pm in mailboxes(root):
             noleidos = [m for m in messages(root, pm) if m.unread]
             linea, flag = _diagnostico_buzon(root, pm, noleidos, wakes,
@@ -1156,6 +1177,7 @@ def diagnostico(root: str, today: datetime.datetime | None = None,
             if flag:
                 flags.append(flag)
         umbral_escala = umbrales.leer(root).get("dp_po_claude_min", 60)
+        nuevos: list[tuple[str, Message, str, str]] = []
         for pm, m in pendientes:
             age = age_hours(m.sent, today)
             hace = f"hace {age:.0f} h" if age is not None else "fecha ilegible"
@@ -1163,15 +1185,24 @@ def diagnostico(root: str, today: datetime.datetime | None = None,
             lineas.append(f"{etiqueta} pendiente: {pm} {m.id} de {m.sender} {hace}: {m.text}")
             flags.append(f"{pm}: {etiqueta} {m.id} pendiente {hace}")
             if age is not None and age * 60 >= umbral_escala and not _ya_escalado(root, pm, m):
-                send(root, "claude", "check",
-                     f"[aviso] escalar a claude: {etiqueta} sin respuesta "
-                     f"{pm} {m.id} de {m.sender} {hace}: {m.text}")
+                nuevos.append((pm, m, etiqueta, hace))
+        if nuevos:
+            # R5 (fix 3): UN resumen por corrida hacia claude, con la lista
+            # (cada ítem trae su par buzón+ID: `_ya_escalado` lo reconoce y la
+            # segunda corrida no duplica).
+            detalle = "; ".join(
+                f"{pm} {m.id} ({etiqueta} de {m.sender} {hace}): {m.text}"
+                for pm, m, etiqueta, hace in nuevos)
+            send(root, "claude", "check",
+                 f"[aviso] escalar a claude: {len(nuevos)} pendientes sin respuesta: "
+                 f"{detalle}")
+            flags.append(f"claude: resumen {len(nuevos)} pendientes escalados")
         gestion = _gestion_de(root)
         if not gestion:
             lineas.append("vigilancia: sin STATUS junto al buzón, solo buzón")
+            _guardar_estado(root, estado)  # R5 fix 1: persiste el corte aunque no haya STATUS
             return lineas, flags
         filas = _filas_status(gestion)
-        estado = _cargar_estado(root)
         for parte in (_vigilancia(root, gestion, today, estado, filas),
                       _enjambre(root, gestion, today, db, estado, filas),
                       _lanzables(root, gestion, db, estado, filas)):

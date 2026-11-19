@@ -18,6 +18,11 @@
    buzón del remitente (el PO responde M-597 en el buzón del PM); solo
    cuentan los mensajes desde el corte de arranque (2026-11-19): la primera
    corrida sobre historia previa no inunda.
+5. R5 (rework claude M-679): el corte es el momento de la primera corrida,
+   guardado como estado (primera escala 0 de lo previo); solo exigen
+   [bloqueo]/[decisión-dueño] escritos por un PM o el PO y el sistema
+   (wake/check/barrido/lanzador) ni exige ni responde; UN resumen por
+   corrida hacia claude, con la lista.
 """
 
 import datetime
@@ -63,6 +68,12 @@ class EscalaDuenoTest(unittest.TestCase):
         self.root = os.path.join(self.tmp.name, "inbox")
         os.makedirs(self.root)
         self.db = os.path.join(self.tmp.name, "opencode.db")
+        # R5: el corte vive en estado; los tests históricos simulan un
+        # sistema instalado antes de T0 (corte 00:00, como la fecha fija R4):
+        # lo posterior cuenta igual que antes. El test de primera corrida
+        # borra el estado para simular el nunca-corrido.
+        with open(os.path.join(self.root, inbox.ESTADO_CHECK), "w", encoding="utf-8") as f:
+            json.dump({"corte_arranque": "2026-11-19 00:00 -0300"}, f)
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -76,7 +87,7 @@ class EscalaDuenoTest(unittest.TestCase):
             f.write("\n".join(lineas) + "\n")
 
     def test_decision_escalada_visible_en_claude_y_check_hasta_responderse(self):
-        mid = inbox.send(self.root, "PM-a", "dev-X", "[decisión-dueño] subir el cupo", T0)
+        mid = inbox.send(self.root, "PM-a", "PO", "[decisión-dueño] subir el cupo", T0)
         self.assertEqual(mid, "M-1")
         # visible en el buzón pedido y SIEMPRE en el de claude, venga de quien venga
         self.assertTrue(any("[decisión-dueño]" in m.text
@@ -139,7 +150,7 @@ class EscalaDuenoTest(unittest.TestCase):
         self.assertTrue(any("ATASCO" in f for f in flags4))
 
     def test_decision_cita_otro_buzon_no_responde(self):
-        inbox.send(self.root, "PM-a", "dev-X", "[decisión-dueño] subir el cupo", T0)
+        inbox.send(self.root, "PM-a", "PO", "[decisión-dueño] subir el cupo", T0)
         # mismo número citado en otro buzón: la decisión de PM-a sigue pendiente
         inbox.send(self.root, "PM-b", "dev-X", "tomo M-1 para el informe", T0)
         lineas, _ = inbox.diagnostico(self.root, today=HOY, db_path=self.db)
@@ -262,6 +273,68 @@ class EscalaDuenoTest(unittest.TestCase):
         escalados = [m for m in inbox.messages(self.root, "claude")
                      if m.sender == "check" and "escalar a claude" in m.text]
         self.assertEqual(escalados, [])
+
+
+    def test_primera_corrida_no_escala_previos_y_segunda_maximo_un_resumen(self):
+        # R5 fix 1 (candado del ticket): buzón con N pendientes previos a la
+        # primera corrida: 0 escalados en la primera (el corte se fija a su
+        # momento, todo lo previo queda bajo el corte) y como máximo 1
+        # resumen en total después.
+        os.remove(os.path.join(self.root, inbox.ESTADO_CHECK))  # nunca corrido
+        for _ in range(3):
+            inbox.send(self.root, "PO", "PM-a", "[bloqueo] espero la base", T0)
+        lineas, _ = inbox.diagnostico(self.root, today=HOY, db_path=self.db)
+        self.assertEqual([l for l in lineas if "pendiente:" in l], [])
+        escalados = [m for m in inbox.messages(self.root, "claude")
+                     if m.sender == "check" and "escalar a claude" in m.text]
+        self.assertEqual(escalados, [])
+        # el corte quedó guardado al momento de la primera corrida
+        with open(os.path.join(self.root, inbox.ESTADO_CHECK), encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["corte_arranque"], HOY.strftime(inbox.FMT))
+        # segunda corrida: nada nuevo hacia claude (máximo 1 resumen en total)
+        inbox.diagnostico(self.root, today=HOY, db_path=self.db)
+        escalados2 = [m for m in inbox.messages(self.root, "claude")
+                      if m.sender == "check" and "escalar a claude" in m.text]
+        self.assertLessEqual(len(escalados2), 1)
+
+    def test_solo_pm_po_exigen_y_sistema_no_responde(self):
+        # R5 fix 2: lo generado por wake/check (y el resto del sistema) nunca
+        # escala: no exige aunque traiga [bloqueo], y no responde aunque cite
+        # el par buzón+ID del pendiente real.
+        inbox.send(self.root, "PO", "PM-a", "[bloqueo] espero la base", T0)
+        inbox.send(self.root, "PO", "wake",
+                   "[bloqueo] PO M-1 sin leer >10min (2026-11-19 10:00 -0300). "
+                   "Revisa su sesión o reasigna el mensaje.", T0)
+        inbox.send(self.root, "PO", "check", "[bloqueo] QQ-1 quieto hace 40 min", T0)
+        inbox.send(self.root, "PO", "barrido", "[bloqueo] pausa sin dueño", T0)
+        lineas, _ = inbox.diagnostico(self.root, today=HOY, db_path=self.db)
+        # solo el escrito por el PM exige (y el aviso de wake no lo respondió)
+        self.assertTrue(any("bloqueo pendiente: PO M-1 " in l for l in lineas))
+        for mid in ("M-2", "M-3", "M-4"):
+            self.assertEqual([l for l in lineas if f"bloqueo pendiente: PO {mid} " in l], [])
+        escalados = [m for m in inbox.messages(self.root, "claude")
+                     if m.sender == "check" and "escalar a claude" in m.text]
+        self.assertEqual(len(escalados), 1)
+        self.assertIn("PO M-1", escalados[0].text)
+        for mid in ("M-2", "M-3", "M-4"):
+            self.assertNotIn(f"PO {mid}", escalados[0].text)
+
+    def test_resumen_unico_con_lista_y_sin_duplicar(self):
+        # R5 fix 3: N pendientes que superan el umbral escalan en UN solo
+        # mensaje hacia claude, con la lista; la segunda corrida no duplica.
+        inbox.send(self.root, "PO", "PM-a", "[bloqueo] espero la base", T0)
+        inbox.send(self.root, "PM-b", "PM-a", "[bloqueo] espero la base", T0)
+        inbox.send(self.root, "PM-a", "PO", "[decisión-dueño] subir el cupo", T0)
+        inbox.diagnostico(self.root, today=HOY, db_path=self.db)
+        escalados = [m for m in inbox.messages(self.root, "claude")
+                     if m.sender == "check" and "escalar a claude" in m.text]
+        self.assertEqual(len(escalados), 1)
+        for par in ("PO M-1", "PM-b M-1", "PM-a M-1", "claude M-1"):
+            self.assertIn(par, escalados[0].text)
+        inbox.diagnostico(self.root, today=HOY, db_path=self.db)
+        escalados2 = [m for m in inbox.messages(self.root, "claude")
+                      if m.sender == "check" and "escalar a claude" in m.text]
+        self.assertEqual(len(escalados2), 1)
 
 
 if __name__ == "__main__":
