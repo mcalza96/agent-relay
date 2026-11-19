@@ -1167,9 +1167,13 @@ def sync_main(project: str, expected: str) -> None:
         raise ValueError("main local diverge de origin/main; se conserva la historia y se requiere revisión antes de sincronizar")
     if ancestry.returncode:
         raise ValueError("no se pudo comprobar el avance directo de main")
-    rows = git(project, "worktree", "list", "--porcelain").splitlines()
-    if "branch refs/heads/main" in rows:
-        raise ValueError("main está en uso por un checkout; sincronízalo allí sin descartar cambios")
+    for bloque in git(project, "worktree", "list", "--porcelain").split("\n\n"):
+        if "branch refs/heads/main" in bloque.splitlines():
+            checkout = bloque.splitlines()[0].removeprefix("worktree ")
+            if git(checkout, "status", "--porcelain"):
+                raise ValueError(f"main está en uso por un checkout con cambios ({checkout}); sincronízalo allí sin descartarlos")
+            git(checkout, "merge", "--ff-only", remote)  # limpio: avanzar es lo mismo que haría el dueño a mano
+            return
     git(project, "update-ref", "refs/heads/main", remote, old)
 
 

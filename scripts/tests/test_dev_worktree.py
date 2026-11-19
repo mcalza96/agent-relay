@@ -338,7 +338,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         self.assertEqual(command[3],str(self.root))
         self.assertIn('--sincronizar',command)
 
-    def test_sync_no_mueve_main_si_esta_en_uso(self):
+    def test_sync_avanza_checkout_limpio_y_respeta_el_sucio(self):
         e=self.launch();sha=self.commit(e)
         with patch.object(dw,'git',wraps=dw.git) as run:
             def call(repo,*args):
@@ -347,8 +347,13 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
                 return dw.git_original(repo,*args)
             dw.git_original=run._mock_wraps
             run.side_effect=call
-            with self.assertRaisesRegex(ValueError,'main está en uso'):dw.sync_main(str(self.project),sha)
-        self.assertEqual(self.git('rev-parse','main'),e['base'])
+            (self.project/'sucio.txt').write_text('sin guardar')
+            with self.assertRaisesRegex(ValueError,'main está en uso por un checkout con cambios'):dw.sync_main(str(self.project),sha)
+            self.assertEqual(self.git('rev-parse','main'),e['base'])
+            (self.project/'sucio.txt').unlink()
+            dw.sync_main(str(self.project),sha)  # limpio: avanza en el mismo checkout
+        self.assertEqual(self.git('rev-parse','main'),sha)
+        self.assertEqual(self.git('status','--porcelain'),'')
 
     def test_registrar_pr_avisa_al_po_una_vez_con_reporte_decisiones_y_que_mirar(self):
         tickets = self.root.parent / 'epic-x/tickets'; tickets.mkdir(parents=True)
@@ -423,9 +428,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
             return json.dumps({'state': 'MERGED' if merges else 'OPEN', 'mergeCommit':
                                {'oid': self.git('rev-parse', 'main', repo=remoto)} if merges else None})
         self.gh_extra = gh_extra
-        avanzar = lambda project, sha: self.git('merge', '-q', '--ff-only', sha)  # sync_main sin su guarda de checkout
-        with patch.object(dw, 'sync_main', side_effect=avanzar):
-            self.assertEqual(dw.mergear(str(self.root), None, 1, str(self.database))['status'], 'closed')
+        self.assertEqual(dw.mergear(str(self.root), None, 1, str(self.database))['status'], 'closed')
 
     def test_mergear_sin_pedido_es_retoque_con_tope_y_gate_sobre_el_head(self):
         # Dueño 2026-11-16 (P2): el PO mergeaba sus retoques con gh pr merge, sin gate. Un PR sin
