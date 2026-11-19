@@ -71,6 +71,24 @@ class GateTopeTest(DevWorktreeFixture, unittest.TestCase):
         verdes = Path(comunes) / "scrum-gate-verde"
         self.assertNotIn(tree, verdes.read_text().split() if verdes.is_file() else [])
 
+    def test_hijo_en_sesion_propia_rojo_en_tope_mas_10(self):
+        # M-174 (revisión claude M-424): un hijo en sesión propia (setsid, p. ej.
+        # un next dev o server de test) hereda el stdout y killpg no lo alcanza;
+        # el segundo communicate sin timeout esperaba su EOF (20.0 s con tope 2).
+        e = self.launch()
+        sha = self.commit(e)
+        # El comando literal lleva comillas simples: se declara con comillas
+        # dobles en TOML (gestion.gate lo soporta); con simples se truncaría.
+        with open(self.project / ".scrum.toml", "a", encoding="utf-8") as f:
+            f.write("gate = \"python3 -c 'import os,time; os.setsid(); time.sleep(20)' & sleep 60\"\n"
+                    "gate_tope = 2\n")
+        inicio = time.monotonic()
+        with self.assertRaisesRegex(
+                ValueError, r"gate excedio el tope de 2 s; probable test colgado"):
+            dw.gate(str(self.project), sha)
+        duracion = time.monotonic() - inicio
+        self.assertLess(duracion, 12, "el gate con hijo en setsid debió dar rojo en < tope+10 s")
+
     def test_gate_rapido_pasa_con_tope_configurado(self):
         e = self.launch()
         sha = self.commit(e)

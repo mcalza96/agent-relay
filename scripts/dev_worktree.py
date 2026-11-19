@@ -1264,7 +1264,12 @@ def _correr_con_tope(args: list, cwd: str, env: dict | None, tope: int) -> tuple
             os.killpg(proc.pid, signal.SIGKILL)
         except (ProcessLookupError, PermissionError):
             pass
-        salida, _ = proc.communicate()
+        try:
+            salida, _ = proc.communicate(timeout=5)
+        except subprocess.TimeoutExpired:
+            # Un hijo en sesión propia (setsid) hereda el stdout y killpg no lo
+            # alcanza: esperar el EOF colgaría el gate. Se descarta la parcial.
+            salida = ""
         cola = "\n".join((salida or "").splitlines()[-20:])
         raise TopeExcedido(f"gate excedio el tope de {tope} s; probable test colgado"
                            + (f"\n{cola}" if cola else ""))
