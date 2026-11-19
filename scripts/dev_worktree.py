@@ -343,6 +343,34 @@ def _validar_base_auto_hospedada(project: str, base: str) -> None:
             raise ValueError(f"el módulo fuente debe estar commiteado idéntico a la skill: scripts/{name}.py")
 
 
+# EJEC-LF (dueño M-396, PO M-154): ningún dev sin fila en STATUS. Todo lanzamiento
+# pasa por prepare (lanzar.py, cualquier harness): antes de crear el worktree se exige UNA
+# fila del ticket en epic-*/STATUS.md en pending/open/in progress. La búsqueda es la de
+# lane() (cierre_auto._filas, sin parseo nuevo); el estado se lee con el prefijo ya usado
+# en inbox (_estado/_empieza). Un reintento explícito (--retry de inbox.lanzar) salta el
+# estado pero no la fila única: los ~10 reintentos legítimos medidos en PASO 0 iban sobre
+# returned/reported/closed.
+LANZABLE = ("pending", "open", "in progress")
+
+
+def _exigir_fila_lanzable(gestion: str, entry: dict) -> None:
+    """Rechaza el lanzamiento sin UNA fila lanzable en epic-*/STATUS.md."""
+    import cierre_auto
+    ticket = entry.get("ticket") or cierre_auto.ticket_de_pedido(entry.get("id", ""))
+    if not ticket:
+        return
+    if not list(Path(gestion).glob("epic-*/STATUS.md")):
+        return  # sin STATUS no hay fuente que exigir (fixtures sin gestión real)
+    filas = cierre_auto._filas(gestion, ticket)
+    if len(filas) != 1:
+        raise ValueError(f"agrega la fila de {ticket} en epic-*/STATUS.md antes de lanzar")
+    if entry.get("retry"):
+        return
+    import inbox
+    if not inbox._empieza(inbox._estado(filas[0][2]), *LANZABLE):
+        raise ValueError(f"agrega la fila de {ticket} en epic-*/STATUS.md antes de lanzar")
+
+
 def prepare(root: str, entry: dict) -> dict:
     """Crea o recupera únicamente el worktree de este pedido, sin tocar el principal."""
     import install
@@ -364,6 +392,7 @@ def prepare(root: str, entry: dict) -> dict:
         if any(current.get(key) != value for key, value in expected.items()):
             raise ValueError("el directorio existente pertenece a otro pedido")
         return current
+    _exigir_fila_lanzable(str(Path(root).resolve().parent), entry)
     if Path(directory).exists():
         raise ValueError("el directorio del pedido ya existe sin metadata válida")
     if entry.get("linea"):
