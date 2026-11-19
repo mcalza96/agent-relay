@@ -1268,8 +1268,14 @@ def _correr_con_tope(args: list, cwd: str, env: dict | None, tope: int) -> tuple
             salida, _ = proc.communicate(timeout=5)
         except subprocess.TimeoutExpired:
             # Un hijo en sesión propia (setsid) hereda el stdout y killpg no lo
-            # alcanza: esperar el EOF colgaría el gate. Se descarta la parcial.
+            # alcanza: esperar el EOF colgaría el gate. Se descarta la parcial,
+            # se cosecha el sh ya muerto (poll no bloquea) y se cierra el pipe.
             salida = ""
+            proc.poll()
+            try:
+                proc.stdout.close()
+            except OSError:
+                pass
         cola = "\n".join((salida or "").splitlines()[-20:])
         raise TopeExcedido(f"gate excedio el tope de {tope} s; probable test colgado"
                            + (f"\n{cola}" if cola else ""))
