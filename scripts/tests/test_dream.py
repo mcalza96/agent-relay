@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(__file__)
 RAIZ = os.path.join(HERE, "..", "..")
@@ -528,6 +529,16 @@ class EfectoTest(Base):
         self.assertTrue(real)
         self.assertIn("efecto real", salida)
 
+    def test_merge_sin_git_cae_a_iso_o_sin_pr(self):
+        iso = "2026-11-18T10:00:00-03:00"
+        with mock.patch.object(dream.subprocess, "run",
+                               side_effect=OSError("sin git")):
+            self.assertEqual(dream._fecha_merge(iso),
+                             dream._parse_iso(iso))
+            with self.assertRaises(ValueError) as ctx:
+                dream._fecha_merge("sha-inexistente-zzz")
+        self.assertIn("sin PR vinculado", str(ctx.exception))
+
     def test_no_muta_nada(self):
         self.metricas([_fila("a1", self.A1, [USO_CLI]),
                        _fila("d1", self.D1, [self.OTRA])])
@@ -636,6 +647,13 @@ class CliTest(Base):
         r = self._cli("efecto", self.gestion)
         self.assertEqual(r.returncode, 2)
         self.assertIn("Uso:", r.stderr)
+
+    def test_cli_efecto_sin_merge_informa_uso_unico(self):
+        r = self._cli("efecto", self.gestion)
+        self.assertEqual(r.returncode, 2)
+        for linea in ("{estado|preparar}", "validar <paquete>",
+                      "efecto <gestion>"):
+            self.assertIn(linea, r.stderr)
 
 
 if __name__ == "__main__":
