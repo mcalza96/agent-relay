@@ -36,6 +36,7 @@ from contextlib import closing, contextmanager
 from dataclasses import dataclass
 
 import pm_sessions
+import umbrales
 
 try:
     import gestion  # type: ignore
@@ -626,16 +627,8 @@ def lanzar(root: str, pm: str, ticket: str, prompt: str, sender: str | None = No
 
 # --- EJEC-DP: diagnostico de PM parado + vigilancia, todo en `check` (sin comando nuevo) ---
 #
-# Umbrales configurables en UN solo lugar (minutos y conteos). Los tests los
-# ajustan con monkeypatch sobre este dict; el codigo los lee en cada llamada.
-UMBRALES = {
-    "atasco_inactivo_min": 15,  # sesion sin actividad (veredicto atasco)
-    "atasco_wakes": 3,          # mismo sin-leer en N+ wakes (veredicto atasco)
-    "stop_po_min": 30,          # STOP/reported quieto -> [bloqueo] solo al PO
-    "stop_claude_min": 60,      # ... quieto -> tambien a claude
-    "enjambre_quieto_min": 10,  # sin devs ni actividad PM + pendientes -> aviso
-}
-
+# Umbrales en UN solo lugar: scripts/umbrales.py (UMBRALES-UNICO, claves dp_*).
+# Se leen con umbrales.leer(root) en cada llamada; sin dict propio aqui.
 ESTADO_CHECK = ".check-estado.json"  # registro de enviados (sin duplicar nivel)
 DEP_RE = re.compile(r"\b[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+\b")  # IDs en Depends on
 TICKET_RE = re.compile(r"([A-Za-z0-9]+(?:-[A-Za-z0-9]+)*)")
@@ -707,13 +700,15 @@ def _ultima_actividad(db, sid: str | None):
     return fila[0] if fila and fila[0] is not None else None
 
 
-def _diagnostico_buzon(pm: str, noleidos: list[Message], lineas: list, sid: str | None,
+def _diagnostico_buzon(root: str, pm: str, noleidos: list[Message], lineas: list, sid: str | None,
                        db, today: datetime.datetime) -> tuple[str, str | None]:
     """(linea de diagnostico, flag de ATASCO o None) para un buzon.
 
     Atasco = sesion sin actividad hace mas de 15 min Y mismo sin-leer en 3+
     wakes (ambas; una sola no basta). Sin sesion registrada = sin sesion.
+    Umbrales desde UMBRALES-UNICO (umbrales.leer).
     """
+    u = umbrales.leer(root)
     ultimo = next((raw for raw, p, _, _ in reversed(lineas) if p == pm), None)
     conteos = {m.id: sum(1 for _, p, woke, ids in lineas if woke and p == pm and m.id in ids)
                for m in noleidos}
@@ -727,14 +722,14 @@ def _diagnostico_buzon(pm: str, noleidos: list[Message], lineas: list, sid: str 
             sesion_txt, inactiva, mins = f"sesion {sid}: sin actividad", True, None
         else:
             mins = (today.timestamp() * 1000 - tc) / 60000
-            estado = "inactiva" if mins > UMBRALES["atasco_inactivo_min"] else "activa"
+            estado = "inactiva" if mins > u["dp_atasco_min"] else "activa"
             sesion_txt = f"sesion {sid}: {estado} hace {mins:.0f} min"
-            inactiva = mins > UMBRALES["atasco_inactivo_min"]
+            inactiva = mins > u["dp_atasco_min"]
     if noleidos:
         nl = ", ".join(f"{mid} ({conteos[mid]} wakes)" for mid in conteos)
     else:
         nl = "ninguno"
-    repetidos = [mid for mid, n in conteos.items() if n >= UMBRALES["atasco_wakes"]]
+    repetidos = [mid for mid, n in conteos.items() if n >= u["dp_atasco_wakes"]]
     if sid is None:
         veredicto, flag = "sin sesion", None
     elif inactiva and repetidos:
@@ -807,7 +802,9 @@ def _guardar_estado(root: str, estado: dict) -> None:
 def _vigilancia(root: str, gestion: str, today: datetime.datetime, estado: dict,
                 filas: list[tuple[str, str, list[str]]]) -> tuple[list[str], list[str]]:
     """STOP/`reported` quietos: a 30 min [bloqueo] SOLO al PO, a 60 min tambien
-    a claude. Sin duplicar avisos del mismo nivel (registro en estado)."""
+    a claude. Sin duplicar avisos del mismo nivel (registro en estado).
+    Umbrales desde UMBRALES-UNICO (umbrales.leer)."""
+    u = umbrales.leer(root)
     lineas, flags = [], []
     ahora = today.timestamp()
     vistos = estado.setdefault("vigilancia", {})
@@ -826,13 +823,13 @@ def _vigilancia(root: str, gestion: str, today: datetime.datetime, estado: dict,
             vistos[ticket] = reg
         quieto = (ahora - reg["visto"]) / 60
         lineas.append(f"vigilancia: {ticket} ({epic}) quieto hace {quieto:.0f} min: {motivo}")
-        if quieto >= UMBRALES["stop_po_min"] and not reg.get("po"):
+        if quieto >= u["dp_stop_min"] and not reg.get("po"):
             send(root, "PO", "check",
                  f"[bloqueo] {ticket} ({epic}) quieto hace {quieto:.0f} min: {motivo} "
                  "Revisa su STATUS o reasígnalo.")
             reg["po"] = True
             flags.append(f"PO: [bloqueo] {ticket} ({epic}) quieto hace {quieto:.0f} min")
-        if quieto >= UMBRALES["stop_claude_min"] and not reg.get("claude"):
+        if quieto >= u["dp_po_claude_min"] and not reg.get("claude"):
             send(root, "claude", "check",
                  f"[bloqueo] {ticket} ({epic}) quieto hace {quieto:.0f} min (ya avisado al PO): "
                  f"{motivo} Revisa su STATUS o reasígnalo.")
@@ -869,7 +866,9 @@ def _devs_corriendo(root: str, db) -> dict:
 def _enjambre(root: str, gestion: str, today: datetime.datetime, db, estado: dict,
               filas: list[tuple[str, str, list[str]]]) -> tuple[list[str], list[str]]:
     """Sin dev corriendo + sin actividad PM en 10 min + tickets open/pending en
-    algun STATUS -> aviso al PO con minutos y lista; sin repetir."""
+    algun STATUS -> aviso al PO con minutos y lista; sin repetir.
+    Umbral desde UMBRALES-UNICO (umbrales.leer)."""
+    u = umbrales.leer(root)
     if db is None:
         return ["enjambre: sin base, no se evalúa"], []
     sids = []
@@ -898,7 +897,7 @@ def _enjambre(root: str, gestion: str, today: datetime.datetime, db, estado: dic
     enj = estado.setdefault("enjambre", {})
     if not isinstance(enj, dict):
         enj = estado["enjambre"] = {}
-    if corriendo or quieto <= UMBRALES["enjambre_quieto_min"] or not abiertos:
+    if corriendo or quieto <= u["dp_enjambre_min"] or not abiertos:
         enj.pop("firma", None)
         return [base + "; sin aviso"], []
     firma = "|".join(abiertos)
@@ -1007,8 +1006,8 @@ def diagnostico(root: str, today: datetime.datetime | None = None,
         wakes = _lineas_wakes(root)
         for pm in mailboxes(root):
             noleidos = [m for m in messages(root, pm) if m.unread]
-            linea, flag = _diagnostico_buzon(pm, noleidos, wakes,
-                                             _sesion_registrada(root, pm), db, today)
+            linea, flag = _diagnostico_buzon(root, pm, noleidos, wakes,
+                                               _sesion_registrada(root, pm), db, today)
             lineas.append(linea)
             if flag:
                 flags.append(flag)

@@ -16,6 +16,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import inbox  # noqa: E402
+import umbrales  # noqa: E402 (UMBRALES-UNICO: unico lugar de los dp_*)
 
 TZ = datetime.timezone(datetime.timedelta(hours=-3))
 HOY = datetime.datetime(2026, 11, 19, 12, 0, tzinfo=TZ)
@@ -158,15 +159,22 @@ class DPTest(unittest.TestCase):
         self.assertEqual([f for f in flags if "ATASCO" in f], [])
 
     def test_umbrales_configurables_en_un_solo_lugar(self):
-        self.assertEqual(set(inbox.UMBRALES),
-                         {"atasco_inactivo_min", "atasco_wakes", "stop_po_min",
-                          "stop_claude_min", "enjambre_quieto_min"})
+        # UMBRALES-UNICO: inbox.py no trae dict propio, lee umbrales.leer(root).
+        with open(os.path.abspath(inbox.__file__), encoding="utf-8") as f:
+            src = f.read()
+        self.assertNotRegex(src, r"(?m)^UMBRALES\s*=")
+        self.assertIn("umbrales.leer", src)
+        self.assertFalse(hasattr(inbox, "UMBRALES"))
         inbox.send(self.root, "PM-a", "PO", "uno", "2026-11-19 10:00 -0300")
         self.registro(**{"PM-a": "ses-A"})
         make_db(self.db, [("ses-A", tc_ago(20), 0, 1)])
         self.wakes(*(f"2026-11-19 11:{10 + i:02d} -0300 PM-a woke ses-A for M-1"
                       for i in range(3)))
-        with mock.patch.dict(inbox.UMBRALES, {"atasco_inactivo_min": 10000}):
+        _, flags = self.diagnostico()
+        self.assertEqual(len([f for f in flags if "ATASCO" in f]), 1)
+        with mock.patch.object(inbox.umbrales, "leer",
+                               return_value={**umbrales.POR_DEFECTO,
+                                             "dp_atasco_min": 10000}):
             _, flags = self.diagnostico()
         self.assertEqual([f for f in flags if "ATASCO" in f], [])
 
