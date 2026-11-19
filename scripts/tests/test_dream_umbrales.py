@@ -127,7 +127,10 @@ class GateRegistroTest(DevWorktreeFixture, unittest.TestCase):
             dw.gate(str(self.project), sha)
         (self.base / "gate-red").unlink()
         with open(self.project / ".scrum.toml", "a", encoding="utf-8") as f:
-            f.write("gate = 'sleep 60'\ngate_tope = 1\n")
+            f.write("gate = 'sleep 60'\n")
+        with open(self.root.parent / "umbrales.json", "w",
+                  encoding="utf-8") as f:
+            json.dump({"gate_tope_s": 1}, f)
         with self.assertRaises(ValueError):
             dw.gate(str(self.project), self.commit(e, "otra"))
         resultados = [fila["resultado"] for fila in self.filas()]
