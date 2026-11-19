@@ -324,12 +324,15 @@ def _validar_base_consumidor(project: str, main: str) -> None:
             raise ValueError(f"la entrada canónica debe estar commiteada en main: {relative}")
 
 
-def _validar_base_auto_hospedada(project: str, base: str) -> None:
+def _validar_base_auto_hospedada(project: str, base: str, main: str) -> None:
     """En modo auto-hospedado (D-12) la base trae fuentes, no stubs.
 
-    Los cuatro módulos fuente deben estar commiteados idénticos a la skill
-    instalada y los plugins de OpenCode como entradas canónicas. Solo se mira
-    el commit base del worktree y la configuración local; nunca el ticket.
+    Los cuatro módulos fuente se comparan contra origin/main recién traído
+    (D12-BASE), no contra la skill instalada: lo que debe rechazarse es una
+    skill desfasada de main, no que la línea cambie inbox.py en su ticket.
+    Los plugins de OpenCode se comprueban como entradas canónicas en el
+    commit base. Solo se mira la base, origin/main y la configuración local;
+    nunca el ticket.
     """
     import install
     for relative, expected in install.entradas_plugins().items():
@@ -339,8 +342,8 @@ def _validar_base_auto_hospedada(project: str, base: str) -> None:
         fuente = install.contenido_fuente(name)
         if fuente is None:
             raise ValueError("sin skill instalada no se valida el modo auto-hospedado")
-        if _blob(project, base, f"scripts/{name}.py") != fuente.strip():
-            raise ValueError(f"el módulo fuente debe estar commiteado idéntico a la skill: scripts/{name}.py")
+        if _blob(project, main, f"scripts/{name}.py") != fuente.strip():
+            raise ValueError(f"la skill está desfasada de origin/main: scripts/{name}.py")
 
 
 # EJEC-LF (dueño M-396, PO M-154): ningún dev sin fila en STATUS. Todo lanzamiento
@@ -403,7 +406,7 @@ def prepare(root: str, entry: dict) -> dict:
     else:
         base = main
     if auto:
-        _validar_base_auto_hospedada(project, base)
+        _validar_base_auto_hospedada(project, base, main)
     Path(directory).parent.mkdir(parents=True, exist_ok=True)
     git(project, "worktree", "add", "-b", branch, directory, base)
     # El lock de Git añade protección aun frente a limpiadores que no conocen la metadata.
