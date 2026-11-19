@@ -1328,11 +1328,12 @@ def informe_proyecto(gestion: str,
 #   previa); 0 sin relanzamientos. Las rondas intermedias son espera de
 #   revisión del PM.
 # - rework: suma de duracion_s desde la 2ª sesión dev; 0 con una sola.
-# - merge: mtime del recibo cerrado − fin de la última sesión dev
-#   (revisión final + PR + preview + mergear; el recibo no trae
-#   timestamps y mergear mergea y cierra en el mismo comando, así que su
-#   mtime ≈ momento main).
-# total: mtime del recibo − primer lanzar. Sin lanzar con ts, sin sesión
+# - merge: hora del commit verificado en main (`git log` en el proyecto
+#   del recibo; cae al mtime del recibo cerrado si no está disponible)
+#   − fin de la última sesión dev (revisión final + PR + preview +
+#   mergear; el recibo no trae timestamps y su mtime cambia con
+#   copia/retoque, así que el `git log` manda cuando se puede).
+# total: hora del merge − primer lanzar. Sin lanzar con ts, sin sesión
 # dev válida (inicio + duracion_s) o sin recibo cerrado: fila sin dato,
 # no se inventa nada. Recibos huérfanos (id sin entrada en lanzar/log)
 # se ignoran: el ticket no se adivina del formato del id.
@@ -1366,7 +1367,12 @@ def _ciclo_lanzamientos(gestion: str) -> dict:
 
 
 def _ciclo_recibos(gestion: str) -> dict:
-    """(mtime, status) por id de lanzamiento (*.delivery); rotos se saltan."""
+    """(mtime, status, sha-verificada, proyecto) por id de lanzamiento.
+
+    `verified` es el HEAD de main al cerrar (el commit del merge) y
+    `project` su repo: con ambos la hora del merge sale de `git log`
+    (el mtime cambia con copia/retoque del recibo). Sin alguno de los
+    dos se usa el mtime. Rotos se saltan."""
     out: dict = {}
     for path in sorted(glob.glob(os.path.join(
             gestion, "inbox", ".lanzar", "*.delivery"))):
@@ -1382,8 +1388,37 @@ def _ciclo_recibos(gestion: str) -> dict:
             mtime = int(os.path.getmtime(path))
         except OSError:
             continue
-        out[rid] = (mtime, datos.get("status"))
+        sha = datos.get("verified")
+        if not (isinstance(sha, str) and len(sha) == 40
+                and all(c in "0123456789abcdef" for c in sha)):
+            sha = None
+        proyecto = datos.get("project")
+        if not isinstance(proyecto, str) or not proyecto:
+            proyecto = None
+        out[rid] = (mtime, datos.get("status"), sha, proyecto)
     return out
+
+
+def _ciclo_hora_merge(proyecto: str | None, sha: str | None,
+                      mtime: int) -> int:
+    """Hora del merge en main, o el mtime del recibo si no se puede.
+
+    `git log` local del commit verificado (sin red); cualquier falla
+    (sin proyecto, sin sha, git ausente, sha desconocido) cae al mtime.
+    """
+    if proyecto is not None and sha is not None:
+        try:
+            r = subprocess.run(
+                ["git", "-C", proyecto, "log", "-1", "--format=%ct", sha],
+                capture_output=True, text=True, timeout=60)
+        except (OSError, subprocess.SubprocessError):
+            r = None
+        if r is not None and r.returncode == 0:
+            try:
+                return int(r.stdout.strip())
+            except ValueError:
+                pass
+    return mtime
 
 
 def _ciclo_sesiones(filas: list[dict], ticket: str) -> list:
@@ -1439,7 +1474,9 @@ def ciclo(gestion: str) -> str:
         ls = sorted(ts for ts, _ in lanzar.get(ticket, [])
                     if ts is not None)
         sesiones = _ciclo_sesiones(filas, ticket)
-        mtimes = sorted(m for rid, (m, st) in recibos.items()
+        mtimes = sorted(_ciclo_hora_merge(proyecto, sha, m)
+                        for rid, (m, st, sha, proyecto)
+                        in recibos.items()
                         if por_id.get(rid) == ticket and st == "closed")
         relanz = max(0, len(lanzar.get(ticket, [])) - 1)
         dev = espera = rework = merge = total = None
@@ -1458,7 +1495,9 @@ def ciclo(gestion: str) -> str:
                 if not previas:
                     atribuible = False
                     break
-                gaps.append(int((L - max(previas)).total_seconds()))
+                # Desde el fin real: un relanzamiento anterior al fin
+                # (solape o skew entre relojes) esperó 0, nunca negativo.
+                gaps.append(max(0, int((L - max(previas)).total_seconds())))
             if atribuible:
                 espera = sum(gaps)
             merge = t_merge - int(max(fines).timestamp())
@@ -1516,7 +1555,7 @@ def main(argv: list[str]) -> int:
             salida, real = efecto(argv[2], argv[3], argv[4])
             sys.stdout.write(salida)
             return 0 if real else 1
-        if argv[1] == "recalcular":
+        elif argv[1] == "recalcular":
             sys.stdout.write(recalcular(argv[2]))
         elif argv[1] == "umbrales":
             sys.stdout.write(umbrales(argv[2:]))
