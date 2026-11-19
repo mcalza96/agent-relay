@@ -10,6 +10,12 @@ Uso:
                                                  # .sesiones/dream/<fecha>/
                                                  # <desde_fila>-<hasta_fila>.json
                                                  # y mueve el cursor
+    python3 scripts/dream.py validar <paquete> [<paquete> ...]
+                                        # clasifica las propuestas del paquete
+                                        # (las redacta claude a mano, flujo
+                                        # manual dueño M-181): aceptadas en
+                                        # stdout; con rechazos sale 1. No muta
+                                        # los paquetes.
 
 Cursor posicional: `.sesiones/dream/cursor.json = {"filas": N}` (cantidad de
 filas de `metricas.jsonl` ya procesadas; el archivo es append-only). Las filas
@@ -256,11 +262,178 @@ def preparar(gestion: str) -> str:
             f"{len(agregadas)} firmas)\ncursor: fila {hasta_fila}\n")
 
 
+def _es_vacio(valor) -> bool:
+    """Falta o es puro espacio: para justificación y casos."""
+    return not isinstance(valor, str) or not valor.strip()
+
+
+def _firma_clave(prop) -> tuple | None:
+    """(clase, clave) si la propuesta trae firma identificable."""
+    firma = prop.get("firma") if isinstance(prop, dict) else None
+    if not isinstance(firma, dict):
+        return None
+    clase, clave = firma.get("clase"), firma.get("clave")
+    if not clase or not clave:
+        return None
+    return (str(clase), str(clave))
+
+
+def _motivo(prop, vistas: set) -> str | None:
+    """Motivo de rechazo o None si se acepta. Orden = ticket F4.
+
+    Regla 1 («firma con propuesta abierta o mergeada»): el lote recibido
+    más las firmas pre-cargadas de paquetes previos (ver `validar`): la
+    primera propuesta vista para una firma se evalúa por mérito y las
+    siguientes con la misma firma se rechazan como duplicadas (cuenten o
+    no las anteriores como aceptadas: el paquete trae la firma dos veces).
+    """
+    if not isinstance(prop, dict):
+        return "propuesta malformada (no es objeto)"
+    clave = _firma_clave(prop)
+    if clave is not None and clave in vistas:
+        return "duplicada: firma con propuesta abierta o mergeada"
+    try:
+        devs = int(prop.get("devs"))
+    except (TypeError, ValueError):
+        devs = 0
+    if devs < 2:
+        rechazo = "devs < 2: una instancia no es patrón"
+    else:
+        escalon_crudo = prop.get("escalon")
+        if isinstance(escalon_crudo, bool):
+            return "propuesta malformada (escalon ausente o inválido)"
+        try:
+            escalon = int(escalon_crudo)
+        except (TypeError, ValueError):
+            return "propuesta malformada (escalon ausente o inválido)"
+        if not 1 <= escalon <= 4:
+            rechazo = "escalon fuera de rango (1-4)"
+        elif escalon > 1 and _es_vacio(prop.get("por_que_no_mas_arriba")):
+            rechazo = "escalon > 1 sin por_que_no_mas_arriba"
+        elif escalon == 4:
+            rechazo = "escalon 4: nunca llega a los agentes"
+        elif (_es_vacio(prop.get("caso_positivo"))
+                or _es_vacio(prop.get("caso_negativo"))):
+            rechazo = "sin caso_positivo o caso_negativo"
+        else:
+            rechazo = None
+    if clave is not None:
+        vistas.add(clave)
+    return rechazo
+
+
+def _linea_validar(ruta: str, prop) -> str:
+    if isinstance(prop, dict) and isinstance(prop.get("firma"), dict):
+        base = f"{prop['firma'].get('clase')} | {prop['firma'].get('clave')}"
+    else:
+        base = "<sin firma>"
+    return f"- {ruta}: {base}"
+
+
+def _firmas_previas(ruta: str, datos: dict) -> set:
+    """Firmas ya propuestas en paquetes previos (regla 1 entre corridas).
+
+    Lee `propuestas_previas` del paquete: rutas relativas al directorio
+    del paquete, mismo formato esquema 2. Un previo que no existe, es
+    ilegible o no trae esquema 2 con lista `propuestas` se ignora: el
+    inventario puede listar paquetes movidos o borrados y `validar` no
+    debe caerse por eso (falla cerrado: esas firmas se evalúan por
+    mérito en este lote en vez de bloquear la corrida).
+    """
+    firmas: set = set()
+    previas = datos.get("propuestas_previas")
+    if not isinstance(previas, list):
+        return firmas
+    base = os.path.dirname(os.path.abspath(ruta))
+    for entrada in previas:
+        rel = entrada.get("paquete") if isinstance(entrada, dict) else entrada
+        if not isinstance(rel, str) or not rel:
+            continue
+        previo = rel if os.path.isabs(rel) else os.path.join(base, rel)
+        try:
+            with open(previo, encoding="utf-8") as f:
+                anteriores = json.load(f)
+        except (ValueError, OSError):
+            continue
+        if (not isinstance(anteriores, dict)
+                or anteriores.get("esquema") != ESQUEMA_PAQUETE):
+            continue
+        propuestas = anteriores.get("propuestas")
+        if not isinstance(propuestas, list):
+            continue
+        for prop in propuestas:
+            clave = _firma_clave(prop)
+            if clave is not None:
+                firmas.add(clave)
+    return firmas
+
+
+def validar(rutas: list[str]) -> tuple[str, int]:
+    """Clasifica las propuestas de paquetes con esquema 2.
+
+    Recibe rutas explícitas (F4 no descubre paquetes) y no muta nada.
+    Antes de evaluar cada paquete, precarga en `vistas` las firmas de
+    las propuestas contenidas en sus `propuestas_previas`, para que una
+    firma con propuesta abierta o mergeada en un paquete previo se
+    rechace como duplicada también entre corridas.
+    Devuelve (salida, rechazadas): la salida lista aceptadas, rechazadas
+    con su regla y el contador de duplicadas.
+    """
+    if not rutas:
+        raise ValueError("validar necesita al menos una ruta de paquete")
+    vistas: set = set()
+    aceptadas, rechazadas = [], []
+    duplicadas = 0
+    for ruta in rutas:
+        try:
+            with open(ruta, encoding="utf-8") as f:
+                datos = json.load(f)
+        except FileNotFoundError:
+            raise ValueError(f"paquete no encontrado: {ruta}")
+        except (ValueError, OSError) as e:
+            raise ValueError(f"paquete inválido ({ruta}): {e}")
+        if (not isinstance(datos, dict)
+                or datos.get("esquema") != ESQUEMA_PAQUETE):
+            raise ValueError(f"paquete inválido ({ruta}): "
+                             f"se espera esquema {ESQUEMA_PAQUETE}")
+        propuestas = datos.get("propuestas")
+        if not isinstance(propuestas, list):
+            raise ValueError(f"paquete inválido ({ruta}): "
+                             "sin lista 'propuestas'")
+        vistas |= _firmas_previas(ruta, datos)
+        for prop in propuestas:
+            motivo = _motivo(prop, vistas)
+            linea = _linea_validar(ruta, prop)
+            if motivo is None:
+                linea += (f" | escalon={prop.get('escalon')}"
+                          f" devs={prop.get('devs')}")
+                aceptadas.append(linea)
+            else:
+                if motivo.startswith("duplicada"):
+                    duplicadas += 1
+                rechazadas.append(f"{linea}: {motivo}")
+    lineas = [f"aceptadas: {len(aceptadas)}", *aceptadas,
+              f"rechazadas: {len(rechazadas)}", *rechazadas,
+              f"duplicadas: {duplicadas}"]
+    return "\n".join(lineas) + "\n", len(rechazadas)
+
+
 def main(argv: list[str]) -> int:
-    if len(argv) != 3 or argv[1] not in ("estado", "preparar"):
-        sys.stderr.write(f"Uso: {argv[0]} {{estado|preparar}} <gestion>\n")
+    if len(argv) < 3 or argv[1] not in ("estado", "preparar", "validar"):
+        sys.stderr.write(
+            f"Uso: {argv[0]} {{estado|preparar}} <gestion>\n"
+            f"     {argv[0]} validar <paquete> [<paquete> ...]\n")
+        return 2
+    if argv[1] in ("estado", "preparar") and len(argv) != 3:
+        sys.stderr.write(
+            f"Uso: {argv[0]} {{estado|preparar}} <gestion>\n"
+            f"     {argv[0]} validar <paquete> [<paquete> ...]\n")
         return 2
     try:
+        if argv[1] == "validar":
+            salida, rechazadas = validar(argv[2:])
+            sys.stdout.write(salida)
+            return 1 if rechazadas else 0
         sys.stdout.write(estado(argv[2]) if argv[1] == "estado"
                          else preparar(argv[2]))
     except ValueError as e:
