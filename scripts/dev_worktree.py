@@ -1266,7 +1266,8 @@ def _correr_en_temporal(project: str, tip: str, comando: str, preparar=None) -> 
         _link_modules(project, temporal)
         if preparar:
             preparar(temporal)
-        return subprocess.run(["sh", "-c", comando], cwd=temporal).returncode
+        entorno = {**os.environ, "VERIFICAR_COMMIT_LOCK_DIR": os.path.join(base, "lock")}
+        return subprocess.run(["sh", "-c", comando], cwd=temporal, env=entorno).returncode
     finally:
         subprocess.run(["git", "-C", project, "worktree", "unlock", temporal], capture_output=True)
         try:
