@@ -449,5 +449,77 @@ class LanzarTest(unittest.TestCase):
         self.assertIsNone(re.search(r"\bwhile\b.*\bsleep\b", py, re.I | re.S))
 
 
+
+FAKE_CODEX = """#!/usr/bin/env python3
+import json, os, sys, time
+modo = os.environ.get("FAKE_CODEX_MODE", "ok")
+with open(os.environ["FAKE_CODEX_ARGS"], "w") as f:
+    json.dump(sys.argv[1:], f)
+def ev(**e):
+    print(json.dumps(e), flush=True)
+ev(type="thread.started", thread_id="th-1")
+if modo == "limite":
+    ev(type="turn.failed", error={"message": "You've hit your usage limit."}); sys.exit(1)
+ev(type="item.started", item={"id": "i0"})
+time.sleep(0.3)
+if modo == "medio":
+    ev(type="turn.failed", error={"message": "You've hit your usage limit."}); sys.exit(1)
+ev(type="turn.completed")
+"""
+
+
+class LanzarCodexTest(unittest.TestCase):
+    """Dueño 2026-11-18: `lanzar --harness codex` corre el dev en Codex (gpt-6-luna) desprendido;
+    sin cupo al partir, el mismo pedido sigue con opencode; al terminar, el PM recibe aviso."""
+    setUp, tearDown = LanzarTest.setUp, LanzarTest.tearDown
+    enqueue, _prompt, _runner_once = LanzarTest.enqueue, LanzarTest._prompt, LanzarTest._runner_once
+
+    def lanzar_codex(self, modo):
+        fake = os.path.join(self.tmp.name, "codex")
+        with open(fake, "w", encoding="utf-8") as f:
+            f.write(FAKE_CODEX)
+        os.chmod(fake, 0o755)
+        self.args = os.path.join(self.tmp.name, "args.json")
+        self.enqueue(self.root, "PM-calidad", "CAL-99", self._prompt(), harness="codex")
+        with mock.patch.object(lanzar, "CODEX_BIN", fake), \
+                mock.patch.dict(os.environ, {"FAKE_CODEX_MODE": modo, "FAKE_CODEX_ARGS": self.args}):
+            return lanzar.try_launch_one(self.root, runner=self._runner_once("ses_opencode"), db_path=self.db)
+
+    def aviso(self, texto):
+        for _ in range(100):
+            msgs = [m.text for m in inbox.messages(self.root, "PM-calidad")]
+            if any(texto in m for m in msgs):
+                return
+            threading.Event().wait(0.1)
+        self.fail(f"sin aviso «{texto}»: {msgs}")
+
+    def test_dev_en_codex_queda_registrado_y_avisa_al_terminar(self):
+        self.assertEqual(self.lanzar_codex("ok"), "codex:th-1")
+        self.assertEqual(self.calls, [])  # opencode no se llamó
+        with open(self.args, encoding="utf-8") as f:
+            args = json.load(f)
+        self.assertEqual(args[:5], ["exec", "--json", "-m", "gpt-6-luna", "--dangerously-bypass-approvals-and-sandbox"])
+        self.assertIn("Entrega aislada obligatoria", args[-1])
+        with open(os.path.join(self.root, ".lanzar", "log"), encoding="utf-8") as f:
+            registro = json.loads(f.readline())
+        self.assertEqual((registro["session"], registro["harness"]), ("codex:th-1", "codex"))
+        self.assertEqual(args[args.index("-C") + 1], registro["directory"])
+        self.aviso("[aviso] CAL-99: el dev de Codex terminó")
+
+    def test_sin_cupo_al_partir_sigue_con_opencode(self):
+        self.assertEqual(self.lanzar_codex("limite"), "ses_opencode")
+        self.assertEqual(len(self.calls), 1)
+
+    def test_limite_a_mitad_avisa_relanzar_con_opencode(self):
+        self.assertEqual(self.lanzar_codex("medio"), "codex:th-1")
+        self.aviso("Codex agotó su límite de uso a mitad del dev")
+
+    def test_harness_por_defecto_no_se_registra(self):
+        self.enqueue(self.root, "PM-calidad", "CAL-98", self._prompt())
+        (cola,) = glob.glob(os.path.join(self.root, ".lanzar", "*.json"))
+        with open(cola, encoding="utf-8") as f:
+            self.assertNotIn("harness", json.load(f))
+
+
 if __name__ == "__main__":
     unittest.main()
