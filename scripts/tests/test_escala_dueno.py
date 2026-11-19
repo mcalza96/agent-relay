@@ -1,0 +1,238 @@
+"""Candados ESCALA-DUENO: escalación al dueño y atasco-bloqueo (rework claude M-605).
+
+1. `send` con `[decisión-dueño]` entrega SIEMPRE en el buzón de claude y
+   `check` (diagnóstico) lista con antigüedad los mensajes que exigen
+   respuesta (`[decisión-dueño]` o `[bloqueo]`, leídos o no) hasta responderse
+   con cita inequívoca (buzón+ID) o cita del ID en su propio buzón; un número
+   pelado en otro buzón no responde (IDs repetidos entre buzones). Pasados
+   60 min (`dp_po_claude_min`, el umbral que avisa a claude) sin respuesta,
+   el pendiente llega al buzón de claude como [aviso], sin duplicar.
+2. PM con `[bloqueo]` ENVIADO por él y sin responder en CUALQUIER buzón
+   (el suyo vive en el del PO) está «bloqueado por», no ATASCO; uno recibido
+   no exime. El ack (leído) no levanta el pendiente: solo la cita responde.
+3. M-598: pasado N reenvíos (wakes) de un mismo sin-leer sin ack, `wake`
+   entrega resumen («tienes K pendientes: M-.., haz ack») en vez del cuerpo
+   y `check` marca ATASCO aunque la sesión esté activa (N = TOPE_REENVIOS).
+"""
+
+import datetime
+import json
+import os
+import sqlite3
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import inbox  # noqa: E402
+
+TZ = datetime.timezone(datetime.timedelta(hours=-3))
+HOY = datetime.datetime(2026, 11, 19, 12, 0, tzinfo=TZ)
+T0 = "2026-11-19 10:00 -0300"
+
+
+def tc_ago(minutes):
+    return int(HOY.timestamp() * 1000 - minutes * 60000)
+
+
+def make_db(path, sessions):
+    db = sqlite3.connect(path)
+    db.executescript(
+        "create table session_v2 (id text, parent_id text, directory text, time_archived int,"
+        " time_busy int, time_idle int);"
+        "create table session_message (session_id text, type text, time_created int, data text);")
+    for sid, tc, busy, idle in sessions:
+        db.execute("insert into session_v2 values (?,?,?,null,?,?)",
+                   (sid, None, "/tmp", busy, idle))
+    for sid, tc, _, _ in sessions:
+        if tc is not None:
+            db.execute("insert into session_message values (?,'assistant',?,?)",
+                       (sid, tc, '{"a":1}'))
+    db.commit()
+    db.close()
+
+
+class EscalaDuenoTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = os.path.join(self.tmp.name, "inbox")
+        os.makedirs(self.root)
+        self.db = os.path.join(self.tmp.name, "opencode.db")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def registro(self, **pms):
+        with open(os.path.join(self.root, ".pm-sessions.json"), "w", encoding="utf-8") as f:
+            json.dump({pm: {"id": sid, "harness": "opencode"} for pm, sid in pms.items()}, f)
+
+    def wakes(self, *lineas):
+        with open(os.path.join(self.root, ".wakes.log"), "w", encoding="utf-8") as f:
+            f.write("\n".join(lineas) + "\n")
+
+    def test_decision_escalada_visible_en_claude_y_check_hasta_responderse(self):
+        mid = inbox.send(self.root, "PM-a", "dev-X", "[decisión-dueño] subir el cupo", T0)
+        self.assertEqual(mid, "M-1")
+        # visible en el buzón pedido y SIEMPRE en el de claude, venga de quien venga
+        self.assertTrue(any("[decisión-dueño]" in m.text
+                            for m in inbox.messages(self.root, "PM-a")))
+        claude = inbox.messages(self.root, "claude")
+        self.assertEqual(len(claude), 1)
+        self.assertIn("[decisión-dueño]", claude[0].text)
+        # sin etiqueta no se duplica a claude
+        inbox.send(self.root, "PM-a", "dev-X", "[aviso] todo bien", T0)
+        self.assertEqual(len(inbox.messages(self.root, "claude")), 1)
+        # check la lista con antigüedad
+        lineas, flags = inbox.diagnostico(self.root, today=HOY, db_path=self.db)
+        dec = [l for l in lineas if l.startswith("decisión pendiente:")]
+        self.assertTrue(any("claude M-1" in l and "hace 2 h" in l for l in dec))
+        self.assertTrue(any("decisión M-1 pendiente" in f for f in flags))
+        # cita pelada en OTRO buzón no responde (IDs repetidos entre buzones)
+        inbox.send(self.root, "PM-b", "dev-X", "respondo M-1: aprobado", T0)
+        lineas_b, _ = inbox.diagnostico(self.root, today=HOY, db_path=self.db)
+        self.assertTrue(any("decisión pendiente: PM-a M-1 " in l for l in lineas_b))
+        # referencia inequívoca (buzón+ID) sí responde esa copia
+        inbox.send(self.root, "PM-b", "dev-X", "respondo PM-a M-1: aprobado", T0)
+        lineas2, _ = inbox.diagnostico(self.root, today=HOY, db_path=self.db)
+        self.assertEqual([l for l in lineas2 if "decisión pendiente: PM-a" in l], [])
+        # la copia de claude sigue pendiente hasta citarse en su propio buzón
+        self.assertTrue(any("decisión pendiente: claude M-1 " in l for l in lineas2))
+        inbox.send(self.root, "claude", "PM-a", "respondo M-1: aprobado", T0)
+        lineas3, flags3 = inbox.diagnostico(self.root, today=HOY, db_path=self.db)
+        self.assertEqual([l for l in lineas3 if "decisión pendiente:" in l], [])
+        self.assertEqual([f for f in flags3 if "decisión" in f], [])
+
+    def test_bloqueo_recibido_no_exime_y_propio_si(self):
+        inbox.send(self.root, "PM-a", "PO", "uno", T0)
+        self.registro(**{"PM-a": "ses-A"})
+        make_db(self.db, [("ses-A", tc_ago(20), 0, 1)])
+        self.wakes(*(f"2026-11-19 11:{10 + i:02d} -0300 PM-a woke ses-A for M-1"
+                      for i in range(3)))
+        # [bloqueo] RECIBIDO sin leer (otro remitente) no exime: sigue ATASCO
+        inbox.send(self.root, "PM-a", "dev-X", "[bloqueo] espero la base", T0)
+        lineas, flags = inbox.diagnostico(self.root, today=HOY, db_path=self.db)
+        linea = next(l for l in lineas if l.startswith("PM-a:"))
+        self.assertIn("ATASCO", linea)
+        self.assertTrue(any("ATASCO" in f for f in flags))
+        # [bloqueo] que el PM ENVIÓ (remitente propio) y espera respuesta sí exime
+        inbox.send(self.root, "PM-a", "PM-a", "[bloqueo] espero la base de PM-b", T0)
+        lineas2, flags2 = inbox.diagnostico(self.root, today=HOY, db_path=self.db)
+        linea2 = next(l for l in lineas2 if l.startswith("PM-a:"))
+        self.assertIn("bloqueado por PM-a M-3", linea2)
+        self.assertEqual([f for f in flags2 if "ATASCO" in f], [])
+        # leído (ack) no levanta el pendiente: sigue bloqueado, no ATASCO
+        inbox.ack(self.root, "PM-a", ["M-3"])
+        lineas3, flags3 = inbox.diagnostico(self.root, today=HOY, db_path=self.db)
+        linea3 = next(l for l in lineas3 if l.startswith("PM-a:"))
+        self.assertIn("bloqueado por PM-a M-3", linea3)
+        self.assertTrue(any("bloqueo pendiente: PM-a M-3 " in l for l in lineas3))
+        self.assertEqual([f for f in flags3 if "ATASCO" in f], [])
+        # con el bloqueo respondido con cita (buzón+ID) vuelve a ser ATASCO
+        inbox.send(self.root, "PM-a", "PO", "respondo PM-a M-3: dale", T0)
+        lineas4, flags4 = inbox.diagnostico(self.root, today=HOY, db_path=self.db)
+        self.assertTrue(any("ATASCO" in l for l in lineas4 if l.startswith("PM-a:")))
+        self.assertTrue(any("ATASCO" in f for f in flags4))
+
+    def test_decision_cita_otro_buzon_no_responde(self):
+        inbox.send(self.root, "PM-a", "dev-X", "[decisión-dueño] subir el cupo", T0)
+        # mismo número citado en otro buzón: la decisión de PM-a sigue pendiente
+        inbox.send(self.root, "PM-b", "dev-X", "tomo M-1 para el informe", T0)
+        lineas, _ = inbox.diagnostico(self.root, today=HOY, db_path=self.db)
+        self.assertTrue(any("decisión pendiente: PM-a M-1 " in l for l in lineas))
+        self.assertTrue(any("decisión pendiente: claude M-1 " in l for l in lineas))
+        # referencia inequívoca responde solo esa copia
+        inbox.send(self.root, "PM-b", "dev-X", "respondo PM-a M-1: aprobado", T0)
+        lineas2, _ = inbox.diagnostico(self.root, today=HOY, db_path=self.db)
+        self.assertEqual([l for l in lineas2 if "decisión pendiente: PM-a" in l], [])
+        self.assertTrue(any("decisión pendiente: claude M-1 " in l for l in lineas2))
+
+    def test_tope_reenvios_resumen_y_atasco(self):
+        tope = inbox.TOPE_REENVIOS
+        inbox.send(self.root, "PM-a", "PO", "uno", T0)
+        self.registro(**{"PM-a": "ses-A"})
+        make_db(self.db, [("ses-A", tc_ago(2), 0, 1)])  # activa sin ack
+        self.wakes(*(f"2026-11-19 11:{10 + i:02d} -0300 PM-a woke ses-A for M-1"
+                      for i in range(tope + 1)))
+        # pasado el tope: resumen en vez del cuerpo + ATASCO aunque activa
+        self.assertEqual(inbox.resumen_wake(self.root, "PM-a"),
+                         "tienes 1 pendientes: M-1, haz ack")
+        lineas, flags = inbox.diagnostico(self.root, today=HOY, db_path=self.db)
+        linea = next(l for l in lineas if l.startswith("PM-a:"))
+        self.assertIn("ATASCO", linea)
+        self.assertIn("reenv", linea)
+        self.assertTrue(any("ATASCO" in f and "reenv" in f for f in flags))
+        # bajo el tope: sin resumen y sin ATASCO con sesión activa
+        self.wakes(*(f"2026-11-19 11:{10 + i:02d} -0300 PM-a woke ses-A for M-1"
+                      for i in range(2)))
+        self.assertIsNone(inbox.resumen_wake(self.root, "PM-a"))
+        _, flags2 = inbox.diagnostico(self.root, today=HOY, db_path=self.db)
+        self.assertEqual([f for f in flags2 if "ATASCO" in f], [])
+
+
+    def test_bloqueo_en_buzon_ajeno_bloquea_sin_atasco(self):
+        # El [bloqueo] de un PM vive en el buzón del PO: PM-a lo envía a PO
+        # y queda «bloqueado por PO M-1», no ATASCO, aunque haya inactividad
+        # + reenvíos que sin bloqueo serían ATASCO.
+        inbox.send(self.root, "PM-a", "PO", "uno", T0)
+        self.registro(**{"PM-a": "ses-A"})
+        make_db(self.db, [("ses-A", tc_ago(20), 0, 1)])
+        self.wakes(*(f"2026-11-19 11:{10 + i:02d} -0300 PM-a woke ses-A for M-1"
+                      for i in range(3)))
+        inbox.send(self.root, "PO", "PM-a", "[bloqueo] espero la base", T0)
+        lineas, flags = inbox.diagnostico(self.root, today=HOY, db_path=self.db)
+        linea = next(l for l in lineas if l.startswith("PM-a:"))
+        self.assertIn("bloqueado por PO M-1", linea)
+        self.assertEqual([f for f in flags if "ATASCO" in f], [])
+        self.assertTrue(any("bloqueo pendiente: PO M-1 " in l for l in lineas))
+
+    def test_bloqueo_leido_sigue_y_escala_a_claude_pasado_umbral(self):
+        # (1) [bloqueo] confirmado (leído) sin respuesta sigue en check y,
+        # pasado el umbral que avisa a claude, llega al buzón de claude.
+        inbox.send(self.root, "PO", "PM-a", "[bloqueo] espero la base", T0)
+        inbox.ack(self.root, "PO", ["M-1"])  # confirmado: leído, sin responder
+        lineas, _ = inbox.diagnostico(self.root, today=HOY, db_path=self.db)
+        self.assertTrue(any("bloqueo pendiente: PO M-1 " in l for l in lineas))
+        escalados = [m for m in inbox.messages(self.root, "claude")
+                     if m.sender == "check" and "escalar a claude" in m.text
+                     and "PO M-1" in m.text]
+        self.assertEqual(len(escalados), 1)
+        self.assertIn("[bloqueo]", escalados[0].text)
+        # segundo check: sin duplicar el aviso
+        inbox.diagnostico(self.root, today=HOY, db_path=self.db)
+        escalados2 = [m for m in inbox.messages(self.root, "claude")
+                      if m.sender == "check" and "escalar a claude" in m.text
+                      and "PO M-1" in m.text]
+        self.assertEqual(len(escalados2), 1)
+
+    def test_bloqueo_respondido_con_buzon_id_desaparece(self):
+        # (2) con respuesta que cita buzón+ID el pendiente desaparece y el PM
+        # deja de estar bloqueado.
+        inbox.send(self.root, "PM-a", "PO", "uno", T0)
+        self.registro(**{"PM-a": "ses-A"})
+        make_db(self.db, [("ses-A", tc_ago(20), 0, 1)])
+        self.wakes(*(f"2026-11-19 11:{10 + i:02d} -0300 PM-a woke ses-A for M-1"
+                      for i in range(3)))
+        inbox.send(self.root, "PO", "PM-a", "[bloqueo] espero la base", T0)
+        inbox.send(self.root, "PO", "PO", "respondo PO M-1: dale", T0)
+        lineas, flags = inbox.diagnostico(self.root, today=HOY, db_path=self.db)
+        self.assertEqual([l for l in lineas if "bloqueo pendiente: PO M-1 " in l], [])
+        linea = next(l for l in lineas if l.startswith("PM-a:"))
+        self.assertIn("ATASCO", linea)
+        self.assertTrue(any("ATASCO" in f for f in flags))
+
+    def test_escalacion_umbral_60_desde_umbrales(self):
+        # El umbral que avisa a claude sale de umbrales (dp_po_claude_min).
+        self.assertEqual(inbox.umbrales.POR_DEFECTO["dp_po_claude_min"], 60)
+        inbox.send(self.root, "PO", "PM-a", "[bloqueo] espero la base",
+                   "2026-11-19 11:00 -0300")  # justo 60 min antes de HOY
+        inbox.send(self.root, "PO", "PM-b", "[bloqueo] otro",
+                   "2026-11-19 11:01 -0300")  # 59 min: aún no escala
+        inbox.diagnostico(self.root, today=HOY, db_path=self.db)
+        escalados = [m.text for m in inbox.messages(self.root, "claude")
+                     if m.sender == "check" and "escalar a claude" in m.text]
+        self.assertTrue(any("PO M-1" in t for t in escalados))
+        self.assertFalse(any("PO M-2" in t for t in escalados))
+
+
+if __name__ == "__main__":
+    unittest.main()
