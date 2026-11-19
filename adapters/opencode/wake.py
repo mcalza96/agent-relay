@@ -26,7 +26,7 @@ candidates for adoption. The running service accepts a prompt only for the regis
 - One waker per PM at a time (a lock). It loops while new unread ids keep arriving, and never wakes
   for an id an earlier wake already announced (the log says which): a PM that read a message and
   is waiting on someone is left alone, and acks, which also change the mailbox, wake nobody.
-- No session found, a session busy for more than WAIT seconds, or no unread left: it logs and
+- No session found, a session busy for more than the wait (umbrales), or no unread left: it logs and
   stops. `inbox.py check` still catches what nobody read.
 
 - A session whose last turn ended in an error (`outcome: failed` in opencode) is reported to the PO's
@@ -44,7 +44,8 @@ Every decision is one line in inbox/.wakes.log.
 
 The sweep exists because a PM that ends its turn sleeps until a message arrives, even with free
 dev slots and launchable tickets. For every PM-* mailbox it nudges the PM's session once per idle
-stretch: idle for more than IDLE and less than STALE (older is a retired PM), and its last turn was
+stretch: idle for more than the idle threshold and less than the stale one
+(umbrales; older is a retired PM), and its last turn was
 not already a nudge, so a PM that answered "nothing to do" is not nudged again until something else
 happens in its session.
 
@@ -81,21 +82,12 @@ import pr_watch  # noqa: E402
 import pm_sessions  # noqa: E402
 import stale_worktrees  # noqa: E402
 import despertar_nucleo as nucleo  # noqa: E402
+import umbrales  # noqa: E402
 
-WAIT = 30 * 60   # seconds to wait for a busy session before giving up
-POLL = 20
+# Los umbrales de tiempo viven en scripts/umbrales.py (defaults globales) con
+# ajuste por proyecto en <gestion>/umbrales.json; aqui solo se leen.
 DB = os.environ.get("OPENCODE_DB", os.path.expanduser("~/.local/share/opencode/opencode.db"))
-IDLE = 20 * 60
-STALE = 12 * 3600
-# A dev that delivered without telling its PM is news only while fresh. The plugin checks every
-# minute and the launchd sweep every 15, so 30 min covers both without replaying old sessions.
-RECENT_MS = 30 * 60 * 1000
-# El borrado nunca toca una sesión con actividad más reciente: el dueño (2026-11-11) pidió
-# cuidado con sesiones que llevan trabajo actualmente. Sin variable de entorno.
-INACTIVIDAD_MIN = 60
 NUDGE_MARK = "Barrido automático"
-PAUSE_IDLE = 5 * 60     # the pause owner is nudged after 5 min idle: a pause nobody works on is the costliest state
-PAUSE_ALERT = 15 * 60   # and the PO is told when it is still idle 15 min in, already nudged
 PAUSE_NUDGE = (NUDGE_MARK + ": la pausa sigue activa ({ticket}) y {pm} es su dueño: lleva {minutes} "
                "min sin actividad. Nadie más puede trabajar hasta que la quites. Avanza el paso "
                "siguiente ahora, o di en una línea qué esperas y de quién.")
@@ -115,7 +107,6 @@ def log(root: str, pm: str, what: str) -> None:
     nucleo.registrar(root, pm, what)
 
 
-BLOQUEO_STALE_MIN = 10
 BLOQUEO_LOG = ".wake-bloqueos.log"
 
 
@@ -147,9 +138,10 @@ def _notify_po_bloqueo(root: str, pm: str, msgs: list, reason: str) -> None:
 
 def _stale_bloqueos(root: str, pm: str, msgs: list) -> None:
     now = datetime.datetime.now().astimezone()
-    stale = [m for m in msgs if (inbox.age_hours(m.sent, now) or 0) * 60 > BLOQUEO_STALE_MIN]
+    limite = umbrales.leer(root)["bloqueo_stale_min"]
+    stale = [m for m in msgs if (inbox.age_hours(m.sent, now) or 0) * umbrales.MIN_POR_HORA > limite]
     if stale:
-        _notify_po_bloqueo(root, pm, stale, f"sin leer >{BLOQUEO_STALE_MIN}min")
+        _notify_po_bloqueo(root, pm, stale, f"sin leer >{limite}min")
 
 
 commands = inbox.commands  # el parseo vive en inbox.py; wake lo reusa sin duplicarlo
@@ -415,8 +407,7 @@ def _last_idle_outcome(db: sqlite3.Connection, sid: str) -> str | None:
 # Tope aprobado por el dueño 2026-11-18 (M-52, EJEC-0G): un job en segundo plano sin
 # cierre ni actividad nueva más allá de esto se da por colgado y el aviso procede.
 # Fundamento: suites medidas 109-192 s; los falsos avisos cayeron con idle <1-4 min;
-# 30 min ≈ 9× la suite más larga y 6 ciclos del barrido.
-JOB_TOPE_MS = 30 * 60 * 1000
+# 30 min ≈ 9× la suite más larga y 6 ciclos del barrido (ver umbrales.job_tope_ms).
 
 
 def _job_pendiente(db: sqlite3.Connection, sid: str) -> tuple[str, int] | None:
@@ -679,7 +670,8 @@ def reap_finished(repo: str, db_path: str = DB) -> list[str]:
     """Le avisa al PM cuando un dev suyo termina bien (succeeded), salvo que el dev ya le haya
     escrito con `inbox.py send --to <PM>`: el PM no depende de que el dev se acuerde.
 
-    Solo sesiones de inbox/.lanzar/log que terminaron hace menos de RECENT_MS. El aviso es un
+    Solo sesiones de inbox/.lanzar/log que terminaron hace menos de la ventana
+    (umbrales.recent_ms). El aviso es un
     [encargo] firmado `lanzador` que dice «terminó y entregó sin avisarte» (hay commit, fila en
     reported o artefacto) o «terminó sin entregar»,
     con los commits que la sesión hizo y si la fila está en reported. Un solo aviso por sesión
@@ -694,7 +686,8 @@ def reap_finished(repo: str, db_path: str = DB) -> list[str]:
     done: list[str] = []
     # filtros solo lanzar/log y ventana
     log_sids = _load_log_sids(root)
-    now_ms = int(time.time() * 1000)
+    u = umbrales.leer(root)
+    now_ms = umbrales.ahora_ms()
     # 1) recolecta candidatos fuera del lock (DB)
     candidates: list[tuple[str, str | None, str | None, int | None]] = []  # (sid, title, parent_id, idle)
     try:
@@ -718,7 +711,7 @@ def reap_finished(repo: str, db_path: str = DB) -> list[str]:
             out = _last_idle_outcome(db, sid)
             if out != "succeeded":
                 continue
-            if not idle or now_ms - idle > RECENT_MS:  # old news: the check runs every minute
+            if not idle or now_ms - idle > u["recent_ms"]:  # old news: the check runs every minute
                 continue
             # solo sesiones de lanzar/log (si hay log, filtra)
             if sid not in log_sids:
@@ -750,10 +743,10 @@ def reap_finished(repo: str, db_path: str = DB) -> list[str]:
                 pend = _job_pendiente(db2, sid)
                 if pend is not None:
                     job, ultima_job = pend
-                    if now_ms - (ultima_job or 0) <= JOB_TOPE_MS:
+                    if now_ms - (ultima_job or 0) <= u["job_tope_ms"]:
                         continue  # espera su suite en segundo plano: no avisar, y no marcar visto
-                    colgado = (f" Job {job} sin cierre hace {(now_ms - ultima_job) / 60000:.0f} min"
-                               f" (tope {JOB_TOPE_MS // 60000} min): se da por colgado.")
+                    colgado = (f" Job {job} sin cierre hace {(now_ms - ultima_job) / umbrales.MS_POR_MIN:.0f} min"
+                               f" (tope {u['job_tope_ms'] // umbrales.MS_POR_MIN} min): se da por colgado.")
                 else:
                     colgado = ""
                 pm = _resolve_pm(db2, root, sid, title, parent_id)
@@ -838,12 +831,15 @@ def _ultima_actividad(db: sqlite3.Connection, sid: str):
     return row[0] if row and row[0] is not None else None
 
 
-def _activa_recientemente(db: sqlite3.Connection, sid: str, ahora_ms: float) -> bool:
-    """Si la sesión tuvo actividad en los últimos INACTIVIDAD_MIN minutos: ante la duda
+def _activa_recientemente(db: sqlite3.Connection, sid: str, ahora_ms: float,
+                         inactividad_min: float | None = None) -> bool:
+    """Si la sesión tuvo actividad en la ventana (umbrales.inactividad_min): ante la duda
     no se borra. Único lugar donde el borrado mira inactividad; lo usan devs, PMs
     reemplazados y sus hijos."""
+    if inactividad_min is None:
+        inactividad_min = umbrales.POR_DEFECTO["inactividad_min"]
     ultima = _ultima_actividad(db, sid)
-    return ultima is not None and ahora_ms - ultima < INACTIVIDAD_MIN * 60 * 1000
+    return ultima is not None and ahora_ms - ultima < inactividad_min * umbrales.MS_POR_MIN
 
 
 def _dev_delete_candidates(db: sqlite3.Connection, root: str,
@@ -855,7 +851,8 @@ def _dev_delete_candidates(db: sqlite3.Connection, root: str,
     que nunca lanzó nada no se toca aunque comparta el registro.
     """
     if ahora_ms is None:
-        ahora_ms = time.time() * 1000
+        ahora_ms = umbrales.ahora_ms()
+    inactividad = umbrales.leer(root)["inactividad_min"]
     aviso = inbox.devs_procesados(root)
     if not aviso:
         return []
@@ -876,7 +873,7 @@ def _dev_delete_candidates(db: sqlite3.Connection, root: str,
             continue
         if (b or 0) > (i or 0):
             continue  # busy: alguien trabaja en ella
-        if _activa_recientemente(db, sid, ahora_ms):
+        if _activa_recientemente(db, sid, ahora_ms, inactividad):
             continue  # terminó y se procesó, pero lleva trabajo actualmente
         try:
             pm = _resolve_pm(db, root, sid, title, parent)
@@ -887,15 +884,16 @@ def _dev_delete_candidates(db: sqlite3.Connection, root: str,
 
 
 def _has_live_dev_child(db: sqlite3.Connection, old: str, aviso: set[str], lanzar: set[str],
-                        ahora_ms: float | None = None) -> bool:
+                        ahora_ms: float | None = None,
+                        inactividad_min: float | None = None) -> bool:
     """Si un dev hijo del PM viejo sigue corriendo, reap_finished aún no lo procesa o tuvo
-    actividad en la ventana de INACTIVIDAD_MIN.
+    actividad en la ventana (umbrales.inactividad_min).
 
     Borrar al padre arrastra a sus hijas (`opencode session delete` borra en cascada),
     así que ante la duda no se borra.
     """
     if ahora_ms is None:
-        ahora_ms = time.time() * 1000
+        ahora_ms = umbrales.ahora_ms()
     try:
         kids = db.execute("select id, parent_id, title from session_v2 where parent_id = ?",
                           (old,)).fetchall()
@@ -909,7 +907,7 @@ def _has_live_dev_child(db: sqlite3.Connection, old: str, aviso: set[str], lanza
         except Exception:
             return True
         try:
-            if _activa_recientemente(db, cid, ahora_ms):
+            if _activa_recientemente(db, cid, ahora_ms, inactividad_min):
                 return True
         except Exception:
             return True
@@ -929,12 +927,13 @@ def _pm_delete_candidates(db: sqlite3.Connection, root: str,
 
     Solo buzones de PM y PO: los buzones de dev o de otros runtimes no tienen PM vigente y
     sus lectores (revisiones ajenas) no son reemplazados de nada. Ninguna vieja se borra
-    con actividad en la ventana de INACTIVIDAD_MIN, ni si alguno de sus devs la tuvo. La
+    con actividad en la ventana (umbrales.inactividad_min), ni si alguno de sus devs la tuvo. La
     vigente de cada buzón (incluido PO) nunca entra en la lista: se excluye por ser la
     vigente de su propio buzón y, por en_uso, de cualquier otro.
     """
     if ahora_ms is None:
-        ahora_ms = time.time() * 1000
+        ahora_ms = umbrales.ahora_ms()
+    inactividad = umbrales.leer(root)["inactividad_min"]
     boxes = [pm for pm in inbox.mailboxes(root) if pm == "PO" or pm.startswith("PM-")]
     rows = _read_rows(db)
     ident: dict = {}
@@ -961,11 +960,11 @@ def _pm_delete_candidates(db: sqlite3.Connection, root: str,
             except Exception:
                 continue
             try:
-                if _activa_recientemente(db, vieja, ahora_ms):
+                if _activa_recientemente(db, vieja, ahora_ms, inactividad):
                     continue  # reemplazada, pero lleva trabajo actualmente
             except Exception:
                 continue
-            if _has_live_dev_child(db, vieja, aviso, lanzar, ahora_ms):
+            if _has_live_dev_child(db, vieja, aviso, lanzar, ahora_ms, inactividad):
                 continue
             out.append((pm, vieja, nueva))
             protegidas_o_programadas.add(vieja)
@@ -1008,8 +1007,8 @@ def reap_borrados(repo: str, db_path: str = DB, en_seco: bool = False, delete=No
       parent_id o lanzados por lanzar.py.
     - PMs reemplazados: leyeron un buzón pero ya no son su vigente, sin devs hijos
       corriendo o sin procesar, y sin ser vigentes de otro buzón (incluido PO).
-    - Nada con actividad en los últimos INACTIVIDAD_MIN minutos (la sesión misma o, para
-      un PM, alguno de sus devs hijos): el borrado no toca sesiones en uso.
+    - Nada con actividad en la ventana (umbrales.inactividad_min, minutos; ni la
+      sesion misma ni, para un PM, alguno de sus devs hijos): no toca sesiones en uso.
     Cada borrado deja su línea en .wakes.log con id y motivo; un fallo se registra y no
     detiene el reap. Con en_seco solo imprime qué borraría, sin borrar ni registrar.
     """
@@ -1017,7 +1016,7 @@ def reap_borrados(repo: str, db_path: str = DB, en_seco: bool = False, delete=No
     if not os.path.exists(db_path) or not os.path.isdir(root):
         return []
     deadline = time.monotonic() + budget
-    ahora_ms = time.time() * 1000  # una sola marca: devs y PMs se miden contra la misma hora
+    ahora_ms = umbrales.ahora_ms()  # una sola marca: devs y PMs se miden contra la misma hora
     db = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
     try:
         devs = _dev_delete_candidates(db, root, ahora_ms)
@@ -1077,10 +1076,17 @@ def reap_borrados(repo: str, db_path: str = DB, en_seco: bool = False, delete=No
     return lines
 
 
-def sweep(repo: str, now: float | None = None, idle: float = IDLE, stale: float = STALE,
-          send=None) -> list[str]:
+def sweep(repo: str, now: float | None = None, idle: float | None = None,
+          stale: float | None = None, send=None) -> list[str]:
     """Nudge every idle PM once per idle stretch. Returns one decision per PM with a session."""
     root = gestion.inbox_root(repo)
+    u = umbrales.leer(root)
+    if idle is None:
+        idle = u["idle_s"]
+    if stale is None:
+        stale = u["stale_s"]
+    pausa_idle = u["pausa_idle_s"]
+    pausa_alerta = u["pausa_alerta_s"]
     if send is None:
         send = send_prompt
     now = time.time() if now is None else now
@@ -1107,9 +1113,9 @@ def sweep(repo: str, now: float | None = None, idle: float = IDLE, stale: float 
             if not sid:
                 continue
             idle_for = now - (db.execute("select time_idle from session_v2 where id = ?",
-                                         (sid,)).fetchone()[0] or 0) / 1000
+                                         (sid,)).fetchone()[0] or 0) / umbrales.MS_POR_SEG
             owner = paused and pm == paused["owner"]
-            if busy(db, sid) or not (PAUSE_IDLE if owner else idle) <= idle_for <= (
+            if busy(db, sid) or not (pausa_idle if owner else idle) <= idle_for <= (
                     float("inf") if owner else stale):
                 continue
             if alert_failed(db, root, pm, sid):  # paused or not: a PM that cannot wake needs a new one
@@ -1119,23 +1125,23 @@ def sweep(repo: str, now: float | None = None, idle: float = IDLE, stale: float 
                 done.append(f"{pm} {sid}: paused ({paused['owner'] or 'no owner'})")
                 continue
             if NUDGE_MARK in last_prompt(db, sid):
-                if owner and idle_for >= PAUSE_ALERT and _once(root, f"pausa-idle {sid} {idle_since(db, sid)}"):
+                if owner and idle_for >= pausa_alerta and _once(root, f"pausa-idle {sid} {idle_since(db, sid)}"):
                     inbox.send(root, "PO", "barrido",
                                f"[bloqueo] Pausa activa ({paused['ticket']}) y su dueño {pm} lleva "
-                               f"{idle_for / 60:.0f} min idle tras el empujón: nadie más puede "
+                               f"{idle_for / umbrales.SEG_POR_MIN:.0f} min idle tras el empujón: nadie más puede "
                                f"trabajar. Revisa su sesión registrada {sid}.")
-                    log(root, pm, f"pause owner idle {idle_for / 60:.0f} min, PO told")
+                    log(root, pm, f"pause owner idle {idle_for / umbrales.SEG_POR_MIN:.0f} min, PO told")
                     done.append(f"{pm} {sid}: pause owner idle, the PO was told")
                     continue
                 done.append(f"{pm} {sid}: already nudged, waiting for news")
                 continue
             text = PAUSE_NUDGE if owner else NUDGE
             if not dispatch(db, root, pm, sid,
-                            text.format(pm=pm, minutes=round(idle_for / 60), ticket=(paused or {}).get("ticket")),
+                            text.format(pm=pm, minutes=round(idle_for / umbrales.SEG_POR_MIN), ticket=(paused or {}).get("ticket")),
                             send):
                 continue
-            log(root, pm, f"nudged {sid} after {idle_for / 60:.0f} min idle")
-            done.append(f"{pm} {sid}: nudged after {idle_for / 60:.0f} min idle")
+            log(root, pm, f"nudged {sid} after {idle_for / umbrales.SEG_POR_MIN:.0f} min idle")
+            done.append(f"{pm} {sid}: nudged after {idle_for / umbrales.SEG_POR_MIN:.0f} min idle")
     finally:
         db.close()
     # GitHub no escribe al buzón por sí solo. El barrido de 5 min recupera el aviso
@@ -1284,8 +1290,13 @@ def entregar_aviso(db, root, pm, sid: str, texto: str, send) -> bool:
     return dispatch(db, root, pm, sid, texto, send)
 
 
-def run(root: str, pm: str, wait: float = WAIT, poll: float = POLL, send=None) -> str:
+def run(root: str, pm: str, wait: float | None = None, poll: float | None = None, send=None) -> str:
     """Wake pm's session while new unread ids arrive. Returns the last decision logged."""
+    u = umbrales.leer(root)  # seconds to wait for a busy session before giving up
+    if wait is None:
+        wait = u["opencode_wait_s"]
+    if poll is None:
+        poll = u["opencode_poll_s"]
     if send is None:
         send = send_prompt
     with nucleo.candado_buzon(root, pm) as libre:
@@ -1339,13 +1350,15 @@ def worktrees(repo: str) -> list[str]:
             if line.startswith("worktree ")][1:]
 
 
-def activos(repo: str, minutes: float = 10, db_path: str = DB, at: float | None = None) -> list[str]:
+def activos(repo: str, minutes: float | None = None, db_path: str = DB, at: float | None = None) -> list[str]:
     """One line per session of repo with activity in the last minutes, newest first.
 
     The evidence that someone is working is the session's own last activity, not a claim, a
     mailbox or a PID. Why (2026-11-05): the PO told the owner a dev was working, citing a claim in
     `pending` and a PID that did not exist, while the dev had finished an hour before.
     """
+    if minutes is None:
+        minutes = umbrales.leer(repo)["activos_min"]
     at = time.time() if at is None else at
     db = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
     try:
@@ -1358,9 +1371,9 @@ def activos(repo: str, minutes: float = 10, db_path: str = DB, at: float | None 
                              "la app, donde corren los agentes")
         rows = db.execute("select id, title, time_updated, directory from session_v2"
                           " where time_updated >= ? order by time_updated desc",
-                          ((at - minutes * 60) * 1000,)).fetchall()
-        return [f"{datetime.datetime.fromtimestamp(t / 1000).strftime('%H:%M:%S')}"
-                f"  hace {(at - t / 1000) / 60:4.1f} min  {'busy' if busy(db, sid) else 'idle'}"
+                          ((at - minutes * umbrales.SEG_POR_MIN) * umbrales.MS_POR_SEG,)).fetchall()
+        return [f"{datetime.datetime.fromtimestamp(t / umbrales.MS_POR_SEG).strftime('%H:%M:%S')}"
+                f"  hace {(at - t / umbrales.MS_POR_SEG) / umbrales.SEG_POR_MIN:4.1f} min  {'busy' if busy(db, sid) else 'idle'}"
                 f"  {title}  {sid}" for sid, title, t, d in rows
                 if any(_inside(d or "", p) for p in places)]
     finally:
@@ -1426,7 +1439,7 @@ def main(argv: list[str]) -> int:
             return 2
     if len(argv) in (2, 3) and argv[0] == "--activos":
         repo = os.path.abspath(argv[1])
-        mins = float(argv[2]) if len(argv) == 3 else 10
+        mins = float(argv[2]) if len(argv) == 3 else umbrales.leer(repo)["activos_min"]
         print("\n".join(activos(repo, mins)) or f"nadie con actividad en los últimos {mins:g} min")
         return 0
     if len(argv) == 2 and argv[0] == "--cerrar-en-seco":

@@ -13,6 +13,7 @@ sys.path.insert(0, os.path.join(HERE, ".."))
 sys.path.insert(0, os.path.join(HERE, "../../adapters/opencode"))
 import inbox  # noqa: E402
 import lanzar  # noqa: E402
+import umbrales  # noqa: E402
 import wake  # noqa: E402
 import worktree_fixture
 
@@ -161,11 +162,11 @@ class Cal29VerificaDoneTest(unittest.TestCase):
         self.assertFalse(wake._has_inbox_send(self.db, "ses_lee", "PM-calidad"))
         self.assertEqual(len(wake.reap_finished(self.project, self.db_path)), 1)
 
-    # Lo que terminó antes de RECENT_MS no se avisa como novedad (evita el aluvión del deploy).
+    # Lo que terminó antes de la ventana (umbrales.recent_ms) no se avisa como novedad (evita el aluvión del deploy).
     def test_entrega_vieja_no_se_avisa(self):
         with open(os.path.join(self.project, "epic-calidad", "STATUS.md"), "w", encoding="utf-8") as f:
             f.write("| Ticket | Estado |\n| CAL-98 | reported |\n")
-        self.add_dev("ses_vieja", ticket="CAL-98", idle=int(time.time() * 1000) - wake.RECENT_MS - 60_000)
+        self.add_dev("ses_vieja", ticket="CAL-98", idle=int(time.time() * 1000) - umbrales.POR_DEFECTO["recent_ms"] - 60_000)
         self.write_log("ses_vieja", ticket="CAL-98")
         self.assertEqual(wake.reap_finished(self.project, self.db_path), [])
         self.assertEqual(wake.reap_finished(self.project, self.db_path), [])  # y queda marcada

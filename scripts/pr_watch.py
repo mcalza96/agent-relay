@@ -12,6 +12,7 @@ from urllib.parse import quote, urlsplit
 
 import gestion
 import inbox
+import umbrales
 
 REPOSITORY = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*")
 SHA = re.compile(r"[0-9a-f]{40}")
@@ -155,22 +156,23 @@ def _merged_pull(repo: str, name: str, delivery: dict) -> dict | None:
     return merged[0] if merged else None
 
 
-GRACIA_CIERRE_MIN = 30
-
-
-def _reciente(merged_at) -> bool:
-    """Un merge de hace menos de GRACIA_CIERRE_MIN no es un cierre pendiente: `mergear` (o el PO
+def _reciente(merged_at, gracia_min: float | None = None) -> bool:
+    """Un merge de hace menos de la gracia (umbrales.gracia_cierre_min) no es un cierre pendiente: `mergear` (o el PO
     a mano) lo está cerrando. Del 9 al 13 nov fueron 61 recordatorios al mismo PO que mergeaba."""
+    if gracia_min is None:
+        gracia_min = umbrales.POR_DEFECTO["gracia_cierre_min"]
     from datetime import datetime, timezone
     try:
         cuando = datetime.fromisoformat(str(merged_at).replace('Z', '+00:00'))
     except ValueError:
         return False
-    return (datetime.now(timezone.utc) - cuando).total_seconds() < GRACIA_CIERRE_MIN * 60
+    return (datetime.now(timezone.utc) - cuando).total_seconds() < gracia_min * umbrales.SEG_POR_MIN
 
 
-def _pending_closures(repo: str, root: Path, name: str):
+def _pending_closures(repo: str, root: Path, name: str, gracia_min: float | None = None):
     """Produce avisos o errores por entrega; nunca muta procesos, ramas ni worktrees."""
+    if gracia_min is None:
+        gracia_min = umbrales.leer(repo)["gracia_cierre_min"]
     for path in sorted((root/'.lanzar').glob('*.delivery')):
         try:
             data = json.loads(path.read_text())
@@ -187,7 +189,7 @@ def _pending_closures(repo: str, root: Path, name: str):
                 if not preview_process.alive(preview):
                     continue
             pr = _merged_pull(repo, name, data)
-            if pr is None or _reciente(pr.get('merged_at')):
+            if pr is None or _reciente(pr.get('merged_at'), gracia_min):
                 continue
             main = subprocess.run(['git', '-C', repo, 'rev-parse', '--verify', 'refs/remotes/origin/main'],
                                   capture_output=True, text=True)
