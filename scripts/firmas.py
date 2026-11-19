@@ -56,6 +56,15 @@ def normalizar_comando(cmd: str) -> str:
     return re.sub(r"\s+", " ", cmd).strip()[:200]
 
 
+def normalizar_clave_bloqueo(regla: str) -> str:
+    """Punto único: la clave de `bloqueo_guard` es la regla del guard.
+
+    El comando queda como ejemplo en la evidencia (hasta 3), nunca en
+    la clave: dos comandos distintos bajo la misma regla son UNA firma.
+    """
+    return re.sub(r"\s+", " ", str(regla or "")).strip()
+
+
 def _obs_id(salida: str) -> str:
     return hashlib.sha1(salida.encode("utf-8", "replace")).hexdigest()[:8]
 
@@ -139,7 +148,13 @@ def _linea_bloqueo(linea: str) -> tuple[str, str, str] | None:
 
 
 def bloqueo_guard(bloqueos_log, sid: str | None = None) -> list[Firma]:
-    """Líneas del guard de esa sesión, sin las de regla segundo-plano."""
+    """Líneas del guard de esa sesión, sin las de regla segundo-plano.
+
+    Clave = regla del guard (punto único: `normalizar_clave_bloqueo`).
+    El comando queda como ejemplo en la evidencia (hasta 3): cada línea
+    bloqueada cuenta en `n` (instancias distintas sí cuentan), pero no
+    parte la firma (el mismo patrón relanzado no la duplica).
+    """
     if isinstance(bloqueos_log, str):
         lineas = bloqueos_log.splitlines()
     else:
@@ -154,8 +169,8 @@ def bloqueo_guard(bloqueos_log, sid: str | None = None) -> list[Firma]:
             continue
         if regla == "segundo-plano":
             continue
-        clave = f"{regla} {normalizar_comando(cmd)}"
-        grupos.setdefault(clave, []).append(linea.strip())
+        clave = normalizar_clave_bloqueo(regla)
+        grupos.setdefault(clave, []).append(normalizar_comando(cmd))
     return [{
         "clase": "bloqueo_guard",
         "clave": clave,
