@@ -55,6 +55,8 @@ ROW = re.compile(r"^\|\s*(M-\d+)\s*\|(.*)\|\s*$")
 CELL = re.compile(r"(?<!\\)\|")  # a message may hold escaped pipes
 FMT = "%Y-%m-%d %H:%M %z"
 AVISO_IMPERATIVOS = ("haz", "avanza", "pide", "corrige", "lanza", "revisa", "cierra")
+DECISION_RE = re.compile(r"\[decisi[oó]n-due[ñn]o\]", re.IGNORECASE)
+BLOQUEO_RE = re.compile(r"\[bloqueo\]", re.IGNORECASE)
 
 
 @dataclass
@@ -228,7 +230,12 @@ def send(root: str, to: str, sender: str, text: str, when: str | None = None) ->
         row = Message(mid, sender, when or now(), text, "unread").row()
         return old.rstrip("\n") + "\n" + row + "\n", mid
 
-    return _locked_update(path_of(root, to), change)
+    mid = _locked_update(path_of(root, to), change)
+    # ESCALA-DUENO: [decisión-dueño] se entrega SIEMPRE en el buzón de claude,
+    # venga de quien venga (además del destinatario pedido).
+    if DECISION_RE.search(text) and to != "claude":
+        send(root, "claude", sender, text, when)
+    return mid
 
 
 def ack(root: str, pm: str, ids: list[str], when: str | None = None) -> list[str]:
@@ -729,8 +736,14 @@ def _diagnostico_buzon(root: str, pm: str, noleidos: list[Message], lineas: list
         nl = ", ".join(f"{mid} ({conteos[mid]} wakes)" for mid in conteos)
     else:
         nl = "ninguno"
+    abiertos = [m.id for m in noleidos if m.sender == pm and BLOQUEO_RE.search(m.text)]
     repetidos = [mid for mid, n in conteos.items() if n >= u["dp_atasco_wakes"]]
-    if sid is None:
+    if abiertos:
+        # ESCALA-DUENO (rework claude M-605): solo el [bloqueo] que el PM
+        # ENVIÓ (remitente propio) y espera respuesta exime del ATASCO; uno
+        # recibido sin leer no exime.
+        veredicto, flag = f"bloqueado por {', '.join(abiertos)}", None
+    elif sid is None:
         veredicto, flag = "sin sesion", None
     elif inactiva and repetidos:
         detalle = ", ".join(f"{mid} en {conteos[mid]} wakes" for mid in repetidos)
@@ -992,11 +1005,39 @@ def _lanzables(root: str, gestion: str, db, estado: dict,
     return lineas, flags
 
 
+def _decisiones_pendientes(root: str) -> list[tuple[str, Message]]:
+    """Decisiones [decisión-dueño] aún no respondidas.
+
+    Responde una cita inequívoca (buzón+ID, ej. «PM-a M-1», como la imprime
+    `check`) en cualquier buzón, o una cita del ID en respuesta a ese mismo
+    buzón (posterior a la decisión). Los M-NNN se repiten entre buzones, así
+    que un número pelado en otro buzón no responde (rework claude M-605).
+    Cada copia escalada cuenta por su propio buzón+ID hasta que se la responda.
+    """
+    todas: list[tuple[str, Message]] = [(pm, m) for pm in mailboxes(root)
+                                        for m in messages(root, pm)]
+    orden = {(pm, m.id): i for i, (pm, m) in enumerate(todas)}
+    decisiones = [(pm, m) for pm, m in todas if DECISION_RE.search(m.text)]
+    pendientes = []
+    for pm, m in decisiones:
+        pat_id = re.compile(r"\b" + re.escape(m.id) + r"\b")
+        pat_buzon_id = re.compile(r"\b" + re.escape(pm) + r"\s+" + re.escape(m.id) + r"\b")
+        respondida = any(
+            (pm2, m2) != (pm, m) and orden[(pm2, m2.id)] > orden[(pm, m.id)]
+            and (pat_buzon_id.search(m2.text)
+                 or (pm2 == pm and pat_id.search(m2.text)))
+            for pm2, m2 in todas)
+        if not respondida:
+            pendientes.append((pm, m))
+    return pendientes
+
+
 def diagnostico(root: str, today: datetime.datetime | None = None,
                 db_path: str | None = None) -> tuple[list[str], list[str]]:
     """Diagnostico EJEC-DP para `check`: por buzon (ultimo wake, actividad de
     sesion, sin-leer con conteo de wakes, veredicto) + vigilancia STOP/reported
-    + alerta de enjambre ocioso + lanzables sin choque. Envía [bloqueo]/[aviso]
+    + alerta de enjambre ocioso + lanzables sin choque + decisiones pendientes
+    [decisión-dueño] con antigüedad. Envía [bloqueo]/[aviso]
     al PO (y a claude a 60 min) sin duplicar nivel; retorna (lineas, flags)."""
     today = today or datetime.datetime.now().astimezone()
     lineas: list[str] = []
@@ -1011,6 +1052,11 @@ def diagnostico(root: str, today: datetime.datetime | None = None,
             lineas.append(linea)
             if flag:
                 flags.append(flag)
+        for pm, m in _decisiones_pendientes(root):
+            age = age_hours(m.sent, today)
+            hace = f"hace {age:.0f} h" if age is not None else "fecha ilegible"
+            lineas.append(f"decisión pendiente: {pm} {m.id} de {m.sender} {hace}: {m.text}")
+            flags.append(f"{pm}: decisión {m.id} pendiente {hace}")
         gestion = _gestion_de(root)
         if not gestion:
             lineas.append("vigilancia: sin STATUS junto al buzón, solo buzón")
