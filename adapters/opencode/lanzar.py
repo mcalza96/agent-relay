@@ -143,7 +143,7 @@ def _record_session_locked(root: str, entry: dict, sid: str) -> None:
     if prior and prior["session"] != sid:
         raise ValueError(f"pedido {entry['id']} asociado a dos sesiones; requiere revisión")
     if not prior:
-        record = {k: entry[k] for k in ("pm", "ticket", "prompt", "from", "id", "expected", "retry", "title", "project", "directory", "branch", "base", "gestion", "isolation", "linea", "harness") if k in entry}
+        record = {k: entry[k] for k in ("pm", "ticket", "prompt", "from", "id", "expected", "retry", "title", "project", "directory", "branch", "base", "gestion", "isolation", "linea") if k in entry}
         record.update(ts=datetime.datetime.now().astimezone().isoformat(), session=sid)
         _append_log(root, record)
     try:
@@ -191,6 +191,16 @@ def try_launch_one(root: str, opencode_bin: str | None = None, runner=None, db_p
         entry = None
         for candidate in _load_queue(root):
             if paused and candidate.get("pm") != paused["owner"]:
+                continue
+            # Dueño M-429: solo queda opencode. Un pedido viejo encolado con otro
+            # harness no lanza: queda blocked y avisa al PM.
+            if candidate.get("harness") not in (None, "opencode"):
+                error = (f"harness desconocido {candidate.get('harness')!r}: camino borrado por decisión del dueño; "
+                         "reencola el pedido sin harness (opencode)")
+                if candidate.get("status") != "blocked" or candidate.get("error") != error:
+                    candidate.update(status="blocked", error=error)
+                    inbox.write_request(candidate["_path"], candidate)
+                    _notify_launch_error(root, candidate, error)
                 continue
             candidate["project"] = candidate.get("project") or project
             if candidate["project"]:
@@ -247,105 +257,6 @@ def _session_id(line: str) -> str | None:
         return sid if isinstance(sid, str) and sid.startswith("ses_") else None
     except ValueError:
         return None
-
-
-# Dueño 2026-11-18: un pedido con harness "codex" corre su dev en Codex (plan de ChatGPT) mientras
-# duren sus límites de 5 horas. `codex exec` corre en local, así que no puede morir con el lanzador:
-# lo ejecuta un proceso desprendido (`--correr-codex`) que avisa al PM cuando termina. Si Codex
-# rechaza por límite de uso al partir, el mismo pedido sigue con opencode.
-MODELO_CODEX = "gpt-6-luna"
-CODEX_BIN = None  # los tests inyectan un codex falso
-ESPERA_CODEX = 60
-_LIMITE = re.compile(r"usage limit|rate limit|quota|\b429\b", re.I)
-
-
-def _codex_bin() -> str:
-    return CODEX_BIN or shutil.which("codex") or \
-        "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex"
-
-
-def _error_codex(eventos: list[dict]) -> str | None:
-    for e in reversed(eventos):
-        if e.get("type") == "error":
-            return str(e.get("message") or "error")
-        if e.get("type") == "turn.failed":
-            err = e.get("error")
-            return str(err.get("message") if isinstance(err, dict) else err or "turn.failed")
-    return None
-
-
-def _lanzar_codex(root: str, entry: dict, prompt_text: str) -> str | None:
-    """Arranca el dev en Codex desprendido. 'codex:<thread>' si partió; None si chocó con el límite."""
-    log = os.path.join(qdir_of(root), f"codex-{entry['id']}.jsonl")
-    cmd = [_codex_bin(), "exec", "--json", "-m", MODELO_CODEX, "--dangerously-bypass-approvals-and-sandbox",
-           "-C", entry["directory"], prompt_text]
-    proc = subprocess.Popen([sys.executable, os.path.abspath(__file__), "--correr-codex", root,
-                             entry.get("pm") or "PO", entry["ticket"], log, "--", *cmd],
-                            cwd=entry["directory"], start_new_session=True, text=True,
-                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-    timer = threading.Timer(ESPERA_CODEX, proc.kill)
-    timer.start()
-    try:
-        estado = proc.stdout.readline().strip()  # el corredor informa una sola línea al saber cómo partió
-    finally:
-        timer.cancel()
-        proc.stdout.close()
-    if estado.startswith("hilo "):
-        return "codex:" + estado[5:]
-    if estado.startswith("limite "):
-        return None
-    raise RuntimeError(f"Codex no partió: {estado or f'sin respuesta en {ESPERA_CODEX} s'} (log {log})")
-
-
-def correr_codex(root: str, pm: str, ticket: str, log: str, cmd: list[str]) -> int:
-    """Proceso desprendido: corre el dev de Codex, le dice al lanzador cómo partió (una línea por
-    stdout) y, si partió, le avisa al PM cómo terminó."""
-    estado, hilo, eventos = "", None, []
-
-    def informar(texto: str) -> None:
-        nonlocal estado
-        if not estado:
-            estado = texto
-            try:
-                sys.stdout.write(texto + "\n")
-                sys.stdout.close()
-            except OSError:
-                pass  # el lanzador ya no escucha (se acabó su espera)
-
-    with open(log, "a", encoding="utf-8") as out:
-        # stdin cerrado: `codex exec` lee stdin si no es TTY («Reading additional input from stdin»)
-        proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                stderr=subprocess.STDOUT, text=True)
-        for linea in proc.stdout:
-            out.write(linea)
-            out.flush()
-            try:
-                evento = json.loads(linea)
-            except ValueError:
-                continue
-            if not isinstance(evento, dict):
-                continue
-            eventos.append(evento)
-            hilo = hilo or (evento.get("thread_id") if evento.get("type") == "thread.started" else None)
-            error = _error_codex([evento])
-            if error:
-                informar(("limite " if _LIMITE.search(error) else "error ") + error)
-            elif hilo and str(evento.get("type", "")).startswith("item."):
-                informar("hilo " + hilo)
-        code = proc.wait()
-    informar(f"hilo {hilo}" if hilo else f"error terminó con código {code} sin thread")
-    if not estado.startswith("hilo "):
-        return code  # no partió: el lanzador siguió con opencode o ya avisó el inicio fallido
-    error = _error_codex(eventos)
-    if error and _LIMITE.search(error):
-        msg = (f"[bloqueo] {ticket}: Codex agotó su límite de uso a mitad del dev ({error}). Revisa lo que "
-               f"dejó en el worktree y relanza con --retry sin --harness (opencode). Log: {log}")
-    elif code or error:
-        msg = f"[bloqueo] {ticket}: el dev de Codex terminó con código {code}: {error or 'sin detalle'}. Log: {log}"
-    else:
-        msg = f"[aviso] {ticket}: el dev de Codex terminó. Si no registró la entrega, revisa {log}"
-    inbox.send(root, pm, "lanzador", msg)
-    return code
 
 
 def _stream_run(cmd: list[str], text: str, repo: str, on_session) -> tuple[str, str, int]:
@@ -431,12 +342,6 @@ def _launch_entry(root: str, entry: dict, opencode_bin: str | None, runner, db_p
                             "el dev conserva su worktree hasta ese cierre y no crea previews duplicados. "
                             "Los stashes se comparten entre worktrees: no los uses.\n")
         cli_attempted = True
-        if entry.get("harness") == "codex":
-            hilo = _lanzar_codex(root, entry, prompt_text)
-            if hilo:
-                observed(hilo)
-                return sid
-            # Codex sin cupo al partir: el mismo pedido sigue con opencode
         opencode = opencode_bin or shutil.which("opencode") or os.path.expanduser("~/.opencode/bin/opencode")
         cmd = [opencode, "run", "--title", entry["title"], "--format", "json"]
         if runner is None:
@@ -536,9 +441,6 @@ def _reap_failed(root: str, db_path: str = DB) -> None:
 def main(argv: list[str]) -> int:
     import argparse
     parser = argparse.ArgumentParser(description=__doc__)
-    if argv[:1] == ["--correr-codex"]:
-        corte = argv.index("--")
-        return correr_codex(*argv[1:5], argv[corte + 1:]) if corte == 5 else 2
     parser.add_argument("root")
     parser.add_argument("--repo", dest="project")
     args = parser.parse_args(argv)
