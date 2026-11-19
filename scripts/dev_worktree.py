@@ -743,7 +743,19 @@ def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: boo
             # 2026-11-17 (M-49): MULTI-01 y MULTI-02 registraron el PR 121 y mergear quedó trabado.
             raise ValueError(f"PR #{pr} ya lo registra el pedido {ajenos[0]}; descarta uno de los dos "
                              "o junta los pedidos en una línea")
-        data.update(_pr_registration(entry, data, pr, sha))
+        observado = _pr_registration(entry, data, pr, sha)
+        try:
+            gate(entry["project"], observado["pr_head"])
+        except ValueError as exc:
+            # GATE-CACHE (dueño, vía claude M-266): registrar-pr corre el gate sobre el head
+            # exacto; en rojo no registra. El verde queda en la caché por árbol
+            # (scrum-gate-verde) y mergear lo reutiliza sin re-correr.
+            via = f"--linea {entry['linea']}" if entry.get("linea") else f"--pedido {request_id}"
+            raise ValueError(
+                f"registrar-pr no registra el PR #{pr}: gate en rojo sobre "
+                f"{observado['pr_head'][:12]} ({exc}). Corrige y vuelve a registrar con "
+                f"`dev_worktree.py registrar-pr {root} {via} --pr {pr} --sha <nuevo-head>`") from exc
+        data.update(observado)
         data["preview_current"] = bool(data.get("preview") and data["preview"].get("sha") == data["pr_head"])
         import despliegue
         data["cupo_despliegues"] = despliegue.cupo(entry["project"])
