@@ -150,7 +150,7 @@ class TrioTest(unittest.TestCase):
         entregados = []
         antes_e, antes_o = wake_codex.entregar_aviso, wake_codex.sesion_ocupada
         wake_codex.entregar_aviso = lambda r, p, s, t: entregados.append((s, t)) or True
-        wake_codex.sesion_ocupada = lambda sid, home=None: False
+        wake_codex.sesion_ocupada = lambda sid, home=None, frescura_s=None: False
         try:
             primera = wake_codex.run(root, "PM-humo", wait=0, poll=0)
         finally:

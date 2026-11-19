@@ -1,0 +1,136 @@
+#!/usr/bin/env python3
+"""Un solo archivo de umbrales por proyecto (UMBRALES-UNICO).
+
+Defaults globales aqui (`POR_DEFECTO`); cada proyecto puede ajustar los suyos
+con un parcial en `<gestion>/umbrales.json`. Lo leen los 3 `wake.py`
+(`adapters/*/wake.py`) y las alertas del barrido (`reap_finished`,
+bloqueos, `pr_watch`); las claves `dp_*` quedan reservadas para EJEC-DP
+(encolado: STOP 30 min solo al PO, 60 min tambien a claude, enjambre 10 min,
+atasco 15 min + 3 wakes), que las leera cuando se implemente.
+
+Solo stdlib. `leer()` nunca muta la cache: retorna una copia. Sin el archivo
+del proyecto rigen los defaults (movimiento puro: mismos valores que los
+literales anteriores).
+"""
+from __future__ import annotations
+
+import json
+import os
+import time
+
+ARCHIVO = "umbrales.json"
+
+# Segundos por minuto, ms por segundo y por minuto, minutos por hora: las
+# conversiones de unidad tambien viven aqui para que ningun lector necesite
+# literales de tiempo. No son ajustables por proyecto.
+SEG_POR_MIN = 60
+MS_POR_SEG = 1000
+MS_POR_MIN = 60 * 1000
+MIN_POR_HORA = 60
+
+# Defaults globales = valores historicos (no cambiar sin decision del dueno).
+POR_DEFECTO: dict[str, float] = {
+    # Espera ante sesion ocupada por harness (el dueno: claude 10, resto 30).
+    "claude_espera_s": 10 * 60,
+    "claude_intervalo_s": 20,
+    "codex_wait_s": 30 * 60,
+    "codex_poll_s": 20,
+    "opencode_wait_s": 30 * 60,
+    "opencode_poll_s": 20,
+    # El nucleo agnostico no trae espera propia (solo stdlib, candado EJEC-0C):
+    # cada driver pasa la suya, ya resuelta del archivo del proyecto.
+    # Frescura de un turno codex `inProgress` (rancio = sesion muerta).
+    "codex_ocupada_frescura_s": 15 * 60,
+    # Barrido: nudge tras IDLE, jubilada tras STALE.
+    "idle_s": 20 * 60,
+    "stale_s": 12 * 3600,
+    # Aviso de dev terminado: solo lo fresco (cubre reap cada minuto y
+    # barrido cada 15) y tope para un job en segundo plano sin cierre.
+    "recent_ms": 30 * 60 * 1000,
+    "job_tope_ms": 30 * 60 * 1000,
+    # Borrado: nada con actividad en la ventana; bloqueo: sin leer.
+    "inactividad_min": 60,
+    "bloqueo_stale_min": 10,
+    # Pausa con dueno: empujon y aviso al PO.
+    "pausa_idle_s": 5 * 60,
+    "pausa_alerta_s": 15 * 60,
+    # Un merge reciente no es un cierre pendiente (lo esta cerrando el PO).
+    "gracia_cierre_min": 30,
+    # Ventana por defecto de `wake.py --activos`.
+    "activos_min": 10,
+    # Reservadas para EJEC-DP (encolado): STOP sin cambio 30 min solo al PO,
+    # 60 min tambien a claude; enjambre ocioso 10 min; atasco 15 min + 3 wakes.
+    "dp_stop_min": 30,
+    "dp_po_claude_min": 60,
+    "dp_enjambre_min": 10,
+    "dp_atasco_min": 15,
+    "dp_atasco_wakes": 3,
+}
+
+_CACHE: dict[str, tuple[float, dict]] = {}
+
+
+def _gestion_de(origen: str) -> str | None:
+    """La gestion a la que pertenece `origen` (repo, gestion o buzon)."""
+    o = os.path.abspath(origen)
+    if os.path.basename(o) == "inbox":
+        return os.path.dirname(o)
+    if os.path.isdir(o) and os.path.isfile(os.path.join(o, ARCHIVO)):
+        return o
+    try:
+        import gestion  # type: ignore
+    except ImportError:
+        return None
+    try:
+        return gestion.raiz_gestion(o)
+    except Exception:
+        return None
+
+
+def ruta(origen: str | None = None) -> str | None:
+    """Ruta del `umbrales.json` del proyecto, o None si no hay."""
+    if origen is None:
+        return None
+    g = _gestion_de(origen)
+    if not g:
+        return None
+    p = os.path.join(g, ARCHIVO)
+    return p if os.path.isfile(p) else None
+
+
+def _validar(datos, path: str) -> dict:
+    if not isinstance(datos, dict):
+        raise ValueError(f"{path}: el umbral raiz debe ser un objeto JSON")
+    for clave, valor in datos.items():
+        if clave not in POR_DEFECTO:
+            raise ValueError(f"{path}: umbral desconocido {clave!r}")
+        if isinstance(valor, bool) or not isinstance(valor, (int, float)):
+            raise ValueError(f"{path}: {clave} debe ser numero, no {valor!r}")
+        if valor < 0:
+            raise ValueError(f"{path}: {clave} no puede ser negativo")
+    return datos
+
+
+def leer(origen: str | None = None) -> dict:
+    """Umbrales efectivos: defaults + parcial del proyecto (copia fresca)."""
+    path = ruta(origen)
+    if path is None:
+        return dict(POR_DEFECTO)
+    try:
+        mtime = os.path.getmtime(path)
+    except OSError:
+        return dict(POR_DEFECTO)
+    cached = _CACHE.get(path)
+    if cached is not None and cached[0] == mtime:
+        return dict(cached[1])
+    with open(path, encoding="utf-8") as f:
+        datos = _validar(json.load(f), path)
+    merged = dict(POR_DEFECTO)
+    merged.update(datos)
+    _CACHE[path] = (mtime, merged)
+    return dict(merged)
+
+
+def ahora_ms() -> int:
+    """Ahora en ms de epoch (la unidad que comparan recent/job)."""
+    return int(time.time() * MS_POR_SEG)

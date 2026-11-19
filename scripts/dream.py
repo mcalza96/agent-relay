@@ -10,6 +10,13 @@ Uso:
                                                  # .sesiones/dream/<fecha>/
                                                  # <desde_fila>-<hasta_fila>.json
                                                  # y mueve el cursor
+    python3 scripts/dream.py recalcular <gestion>
+                                        # re-deriva las firmas de cada fila de
+                                        # metricas.jsonl desde su .gz con el
+                                        # firmas.py vigente y reescribe atómico
+                                        # (temporal+rename), sin tocar cursor
+                                        # ni .gz; .gz faltante/ilegible -> la
+                                        # fila queda igual y se informa
     python3 scripts/dream.py validar <paquete> [<paquete> ...]
                                         # clasifica las propuestas del paquete
                                         # (las redacta claude a mano, flujo
@@ -59,11 +66,18 @@ import os
 import subprocess
 import sys
 
+import archivo_sesiones
+import firmas
+
 DIR = ".sesiones"
 DREAM = "dream"
 CURSOR = "cursor.json"
 METRICAS = "metricas.jsonl"
 ESQUEMA_PAQUETE = 2
+USO = ("Uso: {prog} {{estado|preparar}} <gestion>\n"
+       "     {prog} recalcular <gestion>\n"
+       "     {prog} validar <paquete> [<paquete> ...]\n"
+       "     {prog} efecto <gestion> <clase|clave> <merge>\n")
 
 
 def _rutas(gestion: str) -> tuple[str, str, str]:
@@ -456,31 +470,30 @@ def _consciente(dt: datetime.datetime) -> datetime.datetime:
 
 
 def _fecha_merge(merge: str) -> datetime.datetime:
-    """Fecha del merge: ISO directo o `git log` del SHA en el repo propio.
+    """Fecha del merge: `git log` del SHA en el repo propio, o ISO directo.
 
-    Falla con «sin PR vinculado» si el SHA no existe o la fecha no
-    es válida (el vínculo firma→PR lo entrega cada medición, F4 no
-    guarda número de PR en el paquete).
+    `git log` sale 128 si `<merge>` no es un objeto del repo (fecha o
+    SHA inexistente); en ese caso se intenta ISO. Sin `git` disponible
+    se cae a ISO igual. Si nada calza, «sin PR vinculado»
+    (el vínculo firma→PR lo entrega cada medición, F4 no guarda
+    número de PR en el paquete).
     """
-    directa = _parse_iso(merge)
-    if directa is not None:
-        return directa
     repo = _repo_dream()
     try:
         r = subprocess.run(
             ["git", "log", "-1", "--format=%cI", merge or ""],
             cwd=repo, capture_output=True, text=True, timeout=60)
     except (OSError, subprocess.SubprocessError):
-        raise _EfectoSinComparar(
-            f"sin PR vinculado: no se pudo leer el merge '{merge}'")
-    if r.returncode != 0:
-        raise _EfectoSinComparar(
-            f"sin PR vinculado: merge '{merge}' no existe en el repo")
-    fecha = _parse_iso(r.stdout.strip())
-    if fecha is None:
-        raise _EfectoSinComparar(
-            f"sin PR vinculado: fecha de merge inválida para '{merge}'")
-    return fecha
+        r = None
+    if r is not None and r.returncode == 0:
+        fecha = _parse_iso(r.stdout.strip())
+        if fecha is not None:
+            return fecha
+    directa = _parse_iso(merge)
+    if directa is not None:
+        return directa
+    raise _EfectoSinComparar(
+        f"sin PR vinculado: merge '{merge}' no existe en el repo")
 
 
 def efecto(gestion: str, firma_spec: str, merge: str) -> tuple[str, bool]:
@@ -535,23 +548,175 @@ def efecto(gestion: str, firma_spec: str, merge: str) -> tuple[str, bool]:
     return salida, real
 
 
+def _eventos_gz(path_gz: str) -> tuple[list[dict], int]:
+    """Eventos F2 + compactados desde el .gz (misma lectura que archivar).
+
+    Solo mira filas `session_message` de asistente (y cuenta las
+    `compaction`); la forma evento sale de `archivo_sesiones` (punto
+    único, sin duplicar su construcción).
+    """
+    import gzip
+    eventos: list[dict] = []
+    compactados = 0
+    try:
+        gz = gzip.open(path_gz, "rt", encoding="utf-8")
+    except OSError as e:
+        raise ValueError(f"sin .gz legible ({path_gz}): {e}")
+    try:
+        for linea in gz:
+            if not linea.strip():
+                continue
+            try:
+                obj = json.loads(linea)
+            except ValueError:
+                raise ValueError(f".gz inválido ({path_gz}): línea no JSON")
+            if (not isinstance(obj, dict)
+                    or obj.get("tabla") != "session_message"):
+                continue
+            fila = obj.get("fila")
+            if not isinstance(fila, dict):
+                continue
+            tipo = fila.get("type")
+            if tipo == "compaction":
+                compactados += 1
+                continue
+            if tipo is not None and tipo != "assistant":
+                continue
+            datos = fila.get("data")
+            if not isinstance(datos, dict):
+                continue
+            for parte in archivo_sesiones._partes_tool(datos):
+                eventos.append(archivo_sesiones._evento(
+                    archivo_sesiones._nombre_herramienta(parte), parte))
+    except OSError as e:
+        raise ValueError(f"sin .gz legible ({path_gz}): {e}")
+    finally:
+        gz.close()
+    return eventos, compactados
+
+
+def _firmas_desde_archivo(fila: dict, eventos: list[dict], compactados: int,
+                          bloqueos: str, con_bloqueos: bool) -> list[dict]:
+    """Firmas re-derivadas con el `firmas.py` vigente (punto único).
+
+    `repeticion`, `uso_cli` y `compactacion` salen del `.gz`;
+    `bloqueo_guard` sale de `inbox/.bloqueos.log` (el `.gz` no trae el
+    log del guard). Sin log se conservan las `bloqueo_guard` viejas.
+    `relanzamiento` y `retrabajo_preview` se conservan tal cual: dependen
+    de la base (sesiones hermanas con el mismo ticket) y de reportes,
+    no del `.gz` individual; re-derivarlas desde el archivo las
+    corrompería (una fila con hermana aún sin archivar perdería su
+    `relanzamiento`).
+    """
+    nuevas: list[dict] = []
+    nuevas += firmas.repeticion(eventos)
+    nuevas += firmas.uso_cli(eventos)
+    nuevas += firmas.compactacion(compactados)
+    if con_bloqueos:
+        nuevas += firmas.bloqueo_guard(
+            bloqueos, fila.get("gen_ai.conversation.id"))
+    else:
+        nuevas += [f for f in (fila.get("firmas") or [])
+                   if isinstance(f, dict) and f.get("clase") == "bloqueo_guard"]
+    for f in (fila.get("firmas") or []):
+        if (isinstance(f, dict) and f.get("clase")
+                not in ("repeticion", "uso_cli", "compactacion",
+                        "bloqueo_guard")):
+            nuevas.append(f)
+    return nuevas
+
+
+def recalcular(gestion: str) -> str:
+    """Re-deriva las firmas de cada fila desde su `.gz` (idempotente).
+
+    Reescribe `metricas.jsonl` vía temporal+rename solo si alguna fila
+    cambió; no toca cursor ni `.gz`. `.gz` faltante/ilegible o fila sin
+    `archivo`: la fila queda igual (línea original byte-idéntica) y se
+    informa en la salida, nunca se borra nada.
+    """
+    path, _, _ = _rutas(gestion)
+    try:
+        with open(path, encoding="utf-8") as f:
+            lineas = f.read().splitlines()
+    except OSError:
+        raise ValueError(f"sin {METRICAS} en {gestion}/{DIR}")
+    try:
+        with open(os.path.join(gestion, "inbox", ".bloqueos.log"),
+                  encoding="utf-8") as f:
+            bloqueos = f.read()
+        con_bloqueos = True
+    except OSError:
+        bloqueos, con_bloqueos = "", False
+    nuevas_lineas = []
+    recalculadas = omitidas = 0
+    antes = despues = 0
+    detalle: list[str] = []
+    for i, linea in enumerate(lineas, 1):
+        if not linea.strip():
+            nuevas_lineas.append(linea)
+            continue
+        try:
+            fila = json.loads(linea)
+        except ValueError:
+            raise ValueError(f"{METRICAS} línea {i}: JSON inválido")
+        if not isinstance(fila, dict):
+            nuevas_lineas.append(linea)
+            continue
+        viejas = fila.get("firmas")
+        if not isinstance(viejas, list):
+            viejas = []
+        gz_rel = fila.get("archivo")
+        gz = (os.path.join(gestion, gz_rel)
+              if isinstance(gz_rel, str) and gz_rel else "")
+        try:
+            if not gz:
+                raise ValueError("fila sin archivo")
+            eventos, compactados = _eventos_gz(gz)
+        except ValueError as e:
+            nuevas_lineas.append(linea)
+            omitidas += 1
+            detalle.append(f"- fila {i} "
+                           f"({fila.get('gen_ai.conversation.id') or '?'}): "
+                           f"igual ({e})")
+            antes += len(viejas)
+            despues += len(viejas)
+            continue
+        nuevas = _firmas_desde_archivo(fila, eventos, compactados,
+                                       bloqueos, con_bloqueos)
+        antes += len(viejas)
+        despues += len(nuevas)
+        recalculadas += 1
+        if nuevas == viejas:
+            nuevas_lineas.append(linea)
+        else:
+            fila["firmas"] = nuevas
+            nuevas_lineas.append(json.dumps(fila, ensure_ascii=False))
+    if nuevas_lineas != lineas:
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write("\n".join(nuevas_lineas) + "\n")
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    salida = [f"recalculadas: {recalculadas} de {len(lineas)} filas",
+              f"omitidas: {omitidas}", *detalle,
+              f"firmas: antes {antes} después {despues}"]
+    if not con_bloqueos:
+        salida.append("bloqueos.log ausente: bloqueo_guard se conserva")
+    return "\n".join(salida) + "\n"
+
+
 def main(argv: list[str]) -> int:
     if (len(argv) < 3
-            or argv[1] not in ("estado", "preparar", "validar", "efecto")):
-        sys.stderr.write(
-            f"Uso: {argv[0]} {{estado|preparar}} <gestion>\n"
-            f"     {argv[0]} validar <paquete> [<paquete> ...]\n"
-            f"     {argv[0]} efecto <gestion> <clase|clave> <merge>\n")
+            or argv[1] not in ("estado", "preparar", "recalcular", "validar",
+                               "efecto")):
+        sys.stderr.write(USO.format(prog=argv[0]))
         return 2
-    if argv[1] in ("estado", "preparar") and len(argv) != 3:
-        sys.stderr.write(
-            f"Uso: {argv[0]} {{estado|preparar}} <gestion>\n"
-            f"     {argv[0]} validar <paquete> [<paquete> ...]\n"
-            f"     {argv[0]} efecto <gestion> <clase|clave> <merge>\n")
+    if argv[1] in ("estado", "preparar", "recalcular") and len(argv) != 3:
+        sys.stderr.write(USO.format(prog=argv[0]))
         return 2
     if argv[1] == "efecto" and len(argv) != 5:
-        sys.stderr.write(
-            f"Uso: {argv[0]} efecto <gestion> <clase|clave> <merge>\n")
+        sys.stderr.write(USO.format(prog=argv[0]))
         return 2
     try:
         if argv[1] == "validar":
@@ -562,8 +727,11 @@ def main(argv: list[str]) -> int:
             salida, real = efecto(argv[2], argv[3], argv[4])
             sys.stdout.write(salida)
             return 0 if real else 1
-        sys.stdout.write(estado(argv[2]) if argv[1] == "estado"
-                         else preparar(argv[2]))
+        if argv[1] == "recalcular":
+            sys.stdout.write(recalcular(argv[2]))
+        else:
+            sys.stdout.write(estado(argv[2]) if argv[1] == "estado"
+                             else preparar(argv[2]))
     except _EfectoSinComparar as e:
         sys.stderr.write(f"dream.py: {e}\n")
         return 2
