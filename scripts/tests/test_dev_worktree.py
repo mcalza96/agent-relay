@@ -115,6 +115,13 @@ class DevWorktreeFixture:
     def integrate(self, entry):
         self.git('merge','--ff-only',entry['branch'])
 
+    def evict_gate_cache(self):
+        # GATE-CACHE: registrar-pr ya dejó el árbol verde en la caché (scrum-gate-verde) y
+        # cerrar lo reutiliza sin re-correr. Para probar que cerrar corre el gate ante un
+        # árbol no cacheado (caché local, no viaja con el repo), se evicta aquí.
+        comunes = self.git('rev-parse','--path-format=absolute','--git-common-dir')
+        (Path(comunes)/'scrum-gate-verde').unlink(missing_ok=True)
+
 
 class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
     def test_crea_desde_main_bloquea_y_recupera_mismo_pedido(self):
@@ -186,11 +193,13 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         self.deliver(e,sha)
         with self.assertRaisesRegex(ValueError,'no está integrado'):self.close(e)
         self.assertTrue(Path(e['directory']).exists())
-        self.assertFalse((self.base/'gate.log').exists())
+        # GATE-CACHE: registrar-pr ya corrió el gate una vez; cerrar falló antes del gate.
+        self.assertEqual((self.base/'gate.log').read_text().splitlines(),[sha])
 
     def test_gate_rojo_busy_y_dirty_preservan_worktree(self):
         e=self.launch();sha=self.commit(e);self.deliver(e,sha);self.integrate(e)
         (self.base/'gate-red').touch()
+        self.evict_gate_cache()  # GATE-CACHE: cerrar debe correr el gate, no reutilizar el de registrar-pr
         with self.assertRaisesRegex(ValueError,'gate rechazado'):self.close(e)
         self.assertTrue(Path(e['directory']).exists())
         (self.base/'gate-red').unlink()
@@ -234,7 +243,8 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
             db.execute('delete from session_v2')
         with self.assertRaisesRegex(ValueError,'idle'):self.close(e)
         self.assertTrue(Path(e['directory']).exists())
-        self.assertFalse((self.base/'gate.log').exists())
+        # GATE-CACHE: registrar-pr ya corrió el gate una vez; cerrar falló en idle, antes del gate.
+        self.assertEqual((self.base/'gate.log').read_text().splitlines(),[sha])
 
     def test_sesion_borrada_por_el_reap_no_bloquea_el_cierre(self):
         e=self.launch();sha=self.commit(e);self.deliver(e,sha);self.integrate(e)
@@ -312,6 +322,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         e=self.launch();sha=self.commit(e);self.deliver(e,sha);self.integrate(e)
         gate=self.project/'scripts/verificar-commit.sh'
         gate.write_text('#!/bin/sh\ngit -c core.hooksPath=/dev/null commit --allow-empty -qm "Avance durante gate"\n')
+        self.evict_gate_cache()  # GATE-CACHE: cerrar debe correr el gate, no reutilizar el de registrar-pr
         with self.assertRaisesRegex(ValueError,'main cambió'):self.close(e)
         self.assertTrue(Path(e['directory']).exists())
         self.assertIn('locked',self.git('worktree','list','--porcelain'))
@@ -375,6 +386,65 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         self.assertTrue(pr_watch._already_delivered(self.root, f'[pr:owner/app#1@{sha}]'))
         self.register_pr(e, sha)
         self.assertEqual(len(inbox.messages(str(self.root), 'PO')), 1)
+
+    def _gh_con_prs(self, prs):
+        """_gh falso con varios PRs: {numero: {state, merged, merged_at, head, branch}}."""
+        def gh(repo, *args):
+            if args == ('repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner'):
+                return 'owner/app'
+            if len(args) == 2 and args[0] == 'api':
+                if args[1] == 'repos/owner/app/deployments?per_page=100':
+                    return json.dumps(getattr(self, 'deployments', []))
+                for number, info in prs.items():
+                    if args[1] == f'repos/owner/app/pulls/{number}':
+                        return json.dumps({'number': number, 'state': info['state'],
+                            'merged': info.get('merged', False), 'merged_at': info.get('merged_at'),
+                            'html_url': f'https://github.com/owner/app/pull/{number}',
+                            'base': {'ref': 'main', 'repo': {'full_name': 'owner/app'}},
+                            'head': {'ref': info['branch'], 'sha': info['head'],
+                                     'repo': {'full_name': 'owner/app'}}})
+            raise AssertionError(f'gh inesperado: {args!r}')
+        return patch.object(pr_watch, '_gh', side_effect=gh)
+
+    def _entrega_con_pr1(self):
+        e = self.launch(); sha = self.commit(e)
+        dw.deliver(str(self.root), e['id'], sha, e['directory'])
+        self.register_pr(e, sha, pr=1)
+        return e, self.commit(e, 'segunda')
+
+    def test_registrar_pr_reemplaza_pr_viejo_cerrado_sin_mergear(self):
+        # EJEC-RP: CLOSED y no mergeado → reemplaza y deja pr_reemplazado=1.
+        e, sha2 = self._entrega_con_pr1()
+        prs = {1: {'state': 'closed', 'merged': False, 'merged_at': None, 'head': 'b' * 40, 'branch': e['branch']},
+               2: {'state': 'open', 'head': sha2, 'branch': e['branch']}}
+        with self._gh_con_prs(prs):
+            result = dw.register_pr(str(self.root), e['id'], 2, sha2)
+        self.assertEqual((result['pr'], result['pr_reemplazado'], result['pr_head']), (2, 1, sha2))
+        recibo = json.loads(dw.receipt(str(self.root), e['id']).read_text())
+        self.assertEqual((recibo['pr'], recibo['pr_reemplazado']), (2, 1))
+
+    def test_registrar_pr_rechaza_reemplazo_si_el_viejo_sigue_abierto(self):
+        # EJEC-RP: viejo abierto → rechaza con `cierra el PR #1 primero`, sin tocar el recibo.
+        e, sha2 = self._entrega_con_pr1()
+        prs = {1: {'state': 'open', 'head': 'b' * 40, 'branch': e['branch']},
+               2: {'state': 'open', 'head': sha2, 'branch': e['branch']}}
+        path = dw.receipt(str(self.root), e['id']); before = path.read_bytes()
+        with self._gh_con_prs(prs):
+            with self.assertRaisesRegex(ValueError, r'cierra el PR #1 primero'):
+                dw.register_pr(str(self.root), e['id'], 2, sha2)
+        self.assertEqual(path.read_bytes(), before)
+
+    def test_registrar_pr_rechaza_reemplazo_si_el_viejo_esta_mergeado(self):
+        # EJEC-RP: viejo CLOSED y mergeado → rechaza con `cierra el PR #1 primero`, sin tocar el recibo.
+        e, sha2 = self._entrega_con_pr1()
+        prs = {1: {'state': 'closed', 'merged': True, 'merged_at': '2026-11-18T10:00:00Z',
+                   'head': 'b' * 40, 'branch': e['branch']},
+               2: {'state': 'open', 'head': sha2, 'branch': e['branch']}}
+        path = dw.receipt(str(self.root), e['id']); before = path.read_bytes()
+        with self._gh_con_prs(prs):
+            with self.assertRaisesRegex(ValueError, r'cierra el PR #1 primero'):
+                dw.register_pr(str(self.root), e['id'], 2, sha2)
+        self.assertEqual(path.read_bytes(), before)
 
     def test_mergear_mergea_el_head_revisado_cierra_y_avisa_al_pm_una_vez(self):
         e = self.launch(); sha = self.commit(e)
@@ -486,6 +556,45 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         self.assertEqual(self.git('rev-parse', 'main'), self.head)
         dw.gate(str(self.project), self.git('rev-parse', 'main'))  # el cierre: mismo árbol, no recompila
         self.assertEqual((self.base/'gate.log').read_text().split(), [self.head])
+
+    def test_mergear_rechaza_pr_que_borra_assert_sin_motivo_y_lo_acepta_con_candados_ok(self):
+        # CANDADOS-GATE (dueño M-344): mergear rechaza el PR que borra aserciones sin
+        # --candados-ok; con motivo mergea y el motivo queda en el recibo y en el aviso.
+        e = self.launch()
+        tf = Path(e['directory'])/'scripts/tests/test_candado_demo.py'
+        tf.parent.mkdir(parents=True, exist_ok=True)
+        tf.write_text('import unittest\nclass Demo(unittest.TestCase):\n'
+                      '    def test_x(self):\n        self.assertEqual(1, 1)\n')
+        self.git('add', 'scripts/tests/test_candado_demo.py', repo=e['directory'])
+        self.git('commit', '-qm', 'agrega test con assert', repo=e['directory'])
+        tf.write_text('import unittest\nclass Demo(unittest.TestCase):\n'
+                      '    def test_x(self):\n        pass\n')
+        self.git('commit', '-qam', 'borra assert sin motivo', repo=e['directory'])
+        sha = self.git('rev-parse', 'HEAD', repo=e['directory'])
+        self.deliver(e, sha)
+        merges = []
+        def gh_extra(*args):
+            if args[:2] == ('pr', 'merge'):
+                self.git('merge', '--ff-only', e['branch']); merges.append(args)
+                return ''
+            return json.dumps({'state': 'MERGED' if merges else 'OPEN',
+                               'mergeCommit': {'oid': self.git('rev-parse', 'main')} if merges else None})
+        self.gh_extra = gh_extra
+        with self.assertRaisesRegex(ValueError, 'candados'):
+            dw.mergear(str(self.root), e['id'], None, str(self.database))
+        self.assertEqual(merges, [])  # rechazado: main intacto
+        with self.assertRaisesRegex(ValueError, 'candados'):
+            dw.mergear(str(self.root), e['id'], None, str(self.database), None, '   ')
+        self.assertEqual(merges, [])
+        with patch.object(dw, 'sync_main'):
+            result = dw.mergear(str(self.root), e['id'], None, str(self.database),
+                                None, 'limpieza: el test no probaba nada')
+        self.assertEqual((result['status'], len(merges)), ('closed', 1))
+        recibo = json.loads(dw.receipt(str(self.root), e['id']).read_text())
+        self.assertEqual(recibo.get('candados_ok'), 'limpieza: el test no probaba nada')
+        avisos = inbox.messages(str(self.root), 'PM-test')
+        self.assertEqual(len(avisos), 1)
+        self.assertIn('Candados-ok: limpieza: el test no probaba nada.', avisos[0].text)
 
     def test_preparar_preview_valida_recibo_head_directorio_y_puerto(self):
         e = self.launch(); sha = self.commit(e)
@@ -1012,8 +1121,9 @@ class GateDescartarTest(DevWorktreeFixture, unittest.TestCase):
             f.write(f"gate = '{comando}'\n")
 
     def test_gate_declarado_verde_cierra_sin_dejar_temporal(self):
-        e = self.launch(); sha = self.commit(e); self.deliver(e, sha); self.integrate(e)
+        e = self.launch(); sha = self.commit(e)
         self.con_gate(f'test "$(git rev-parse HEAD)" = {sha}')
+        self.deliver(e, sha); self.integrate(e)
         with patch.dict(os.environ, {'VERIFICAR_COMMIT_LOCK_DIR': str(self.base/'candado')}):
             result = self.close(e)
         self.assertEqual(result['status'], 'closed')
@@ -1024,6 +1134,7 @@ class GateDescartarTest(DevWorktreeFixture, unittest.TestCase):
     def test_gate_declarado_rojo_conserva_worktree_y_no_deja_temporal(self):
         e = self.launch(); sha = self.commit(e); self.deliver(e, sha); self.integrate(e)
         self.con_gate('exit 3')
+        self.evict_gate_cache()
         with patch.dict(os.environ, {'VERIFICAR_COMMIT_LOCK_DIR': str(self.base/'candado')}):
             with self.assertRaisesRegex(ValueError, 'gate rechazado'):
                 self.close(e)
@@ -1032,9 +1143,34 @@ class GateDescartarTest(DevWorktreeFixture, unittest.TestCase):
         self.assertEqual(sorted(self.worktrees()), sorted([str(self.project), e['directory']]))
         self.assertFalse((self.base/'candado').exists())
 
+    def test_gate_aisla_candado_global_en_suite_anidada(self):
+        # GATE-LOCK (M-377): registrar-pr corre el gate bajo el candado global y la suite
+        # trae un test que llama gate(): el hijo heredaba VERIFICAR_COMMIT_LOCK_DIR y dormía
+        # en _tomar_candado esperando a su propio padre vivo. Sin el fix este test cuelga;
+        # el join acotado lo vuelve rojo en vez de colgar la suite.
+        import threading
+        e = self.launch(); sha = self.commit(e)
+        scripts = Path(dw.__file__).resolve().parent
+        self.con_gate(f'PYTHONPATH={scripts} python3 -c "import dev_worktree as dw; dw._tomar_candado(); dw._soltar_candado()"')
+        with patch.dict(os.environ, {'VERIFICAR_COMMIT_LOCK_DIR': str(self.base/'candado')}):
+            dw._tomar_candado()
+            try:
+                resultado = {}
+                hilo = threading.Thread(
+                    target=lambda: resultado.setdefault('ret', dw.gate(str(self.project), sha)),
+                    daemon=True)
+                hilo.start()
+                hilo.join(timeout=90)
+                self.assertFalse(hilo.is_alive(), 'gate() se colgó: la suite anidada heredó el candado global')
+                self.assertIn('ret', resultado, 'gate() lanzó excepción en la suite anidada')
+                self.assertEqual(resultado['ret'], sha)
+            finally:
+                dw._soltar_candado()
+
     def test_sin_gate_ni_script_el_error_dice_que_declarar(self):
         e = self.launch(); sha = self.commit(e); self.deliver(e, sha); self.integrate(e)
         (self.project/'scripts/verificar-commit.sh').unlink()
+        self.evict_gate_cache()
         with self.assertRaisesRegex(ValueError, r'declara gate = "<comando>" en \.scrum\.toml'):
             self.close(e)
         self.assertTrue(Path(e['directory']).exists())
