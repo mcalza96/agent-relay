@@ -55,14 +55,6 @@ ROW = re.compile(r"^\|\s*(M-\d+)\s*\|(.*)\|\s*$")
 CELL = re.compile(r"(?<!\\)\|")  # a message may hold escaped pipes
 FMT = "%Y-%m-%d %H:%M %z"
 AVISO_IMPERATIVOS = ("haz", "avanza", "pide", "corrige", "lanza", "revisa", "cierra")
-DECISION_RE = re.compile(r"\[decisi[oó]n-due[ñn]o\]", re.IGNORECASE)
-BLOQUEO_RE = re.compile(r"\[bloqueo\]", re.IGNORECASE)
-# M-629 (R4, fix 2): corte de arranque. Solo cuentan los mensajes enviados
-# desde que este codigo entra (2026-11-19): la primera corrida sobre la
-# historia previa no inunda ni `check` ni el buzon de claude. Fecha fija a
-# proposito: es un corte unico de arranque, no una ventana movil (todo
-# mensaje nuevo es posterior y nunca se excluye por esto).
-CORTE_ARRANQUE = "2026-11-19 00:00 -0300"
 
 
 @dataclass
@@ -236,12 +228,7 @@ def send(root: str, to: str, sender: str, text: str, when: str | None = None) ->
         row = Message(mid, sender, when or now(), text, "unread").row()
         return old.rstrip("\n") + "\n" + row + "\n", mid
 
-    mid = _locked_update(path_of(root, to), change)
-    # ESCALA-DUENO: [decisión-dueño] se entrega SIEMPRE en el buzón de claude,
-    # venga de quien venga (además del destinatario pedido).
-    if DECISION_RE.search(text) and to != "claude":
-        send(root, "claude", sender, text, when)
-    return mid
+    return _locked_update(path_of(root, to), change)
 
 
 def ack(root: str, pm: str, ids: list[str], when: str | None = None) -> list[str]:
@@ -713,51 +700,18 @@ def _ultima_actividad(db, sid: str | None):
     return fila[0] if fila and fila[0] is not None else None
 
 
-def _conteo_wakes(root: str, pm: str, ids: list[str]) -> dict[str, int]:
-    """Reenvíos por mensaje: wakes que nombran ese id para ese buzón sin ack.
-    Lo que `wake` reenvía una y otra vez: pasado TOPE_REENVIOS, resumen + ATASCO
-    aunque la sesión esté activa (M-598)."""
-    lineas = _lineas_wakes(root)
-    return {mid: sum(1 for _, p, woke, wids in lineas if woke and p == pm and mid in wids)
-            for mid in ids}
-
-
-def _tope_reenvios(root: str) -> float:
-    """Tope M-598 desde UMBRALES-UNICO (R4 fix 4): reenvios sin ack antes del
-    resumen + ATASCO con sesion activa."""
-    return umbrales.leer(root)["dp_tope_reenvios"]
-
-
-def resumen_wake(root: str, pm: str) -> str | None:
-    """Resumen que `wake` entrega en vez del cuerpo cuando un sin-leer supera
-    el tope de reenvíos sin ack (M-598): «tienes K pendientes: M-.., haz ack».
-    None si no hay tope superado (el wake entrega normal)."""
-    noleidos = [m for m in messages(root, pm) if m.unread]
-    if not noleidos:
-        return None
-    conteos = _conteo_wakes(root, pm, [m.id for m in noleidos])
-    if not any(n > _tope_reenvios(root) for n in conteos.values()):
-        return None
-    ids = ", ".join(m.id for m in noleidos)
-    return f"tienes {len(noleidos)} pendientes: {ids}, haz ack"
-
-
 def _diagnostico_buzon(root: str, pm: str, noleidos: list[Message], lineas: list, sid: str | None,
-                       db, today: datetime.datetime,
-                       pendientes: list[tuple[str, Message]] | None = None) -> tuple[str, str | None]:
+                       db, today: datetime.datetime) -> tuple[str, str | None]:
     """(linea de diagnostico, flag de ATASCO o None) para un buzon.
 
     Atasco = sesion sin actividad hace mas de 15 min Y mismo sin-leer en 3+
-    wakes (ambas; una sola no basta), o cualquier sin-leer con mas de
-    dp_tope_reenvios wakes aunque la sesion este activa (M-598). Sin sesion
-    registrada = sin sesion. Umbrales desde UMBRALES-UNICO (umbrales.leer).
-    «Bloqueado por» = el PM tiene [bloqueo] ENVIADO por él y sin responder
-    en cualquier buzón (R3: el [bloqueo] de un PM vive en el buzón del PO,
-    no en mensajes propios).
+    wakes (ambas; una sola no basta). Sin sesion registrada = sin sesion.
+    Umbrales desde UMBRALES-UNICO (umbrales.leer).
     """
     u = umbrales.leer(root)
     ultimo = next((raw for raw, p, _, _ in reversed(lineas) if p == pm), None)
-    conteos = _conteo_wakes(root, pm, [m.id for m in noleidos])
+    conteos = {m.id: sum(1 for _, p, woke, ids in lineas if woke and p == pm and m.id in ids)
+               for m in noleidos}
     if sid is None:
         sesion_txt, inactiva, mins = "sin sesion registrada", False, None
     elif db is None:
@@ -775,25 +729,8 @@ def _diagnostico_buzon(root: str, pm: str, noleidos: list[Message], lineas: list
         nl = ", ".join(f"{mid} ({conteos[mid]} wakes)" for mid in conteos)
     else:
         nl = "ninguno"
-    if pendientes is None:
-        pendientes = _decisiones_pendientes(root)
-    abiertos = sorted(f"{pm2} {m2.id}" for pm2, m2 in pendientes
-                      if m2.sender == pm and BLOQUEO_RE.search(m2.text))
     repetidos = [mid for mid, n in conteos.items() if n >= u["dp_atasco_wakes"]]
-    topados = [mid for mid, n in conteos.items() if n > u["dp_tope_reenvios"]]
-    if abiertos:
-        # ESCALA-DUENO R3 (rework claude M-613): el [bloqueo] que el PM ENVIÓ
-        # vive en el buzón del PO, no en mensajes propios: PM bloqueado si
-        # tiene [bloqueo] enviado y sin responder en CUALQUIER buzón (leído
-        # o no; solo la respuesta con cita lo levanta). Uno recibido no exime.
-        veredicto, flag = f"bloqueado por {', '.join(abiertos)}", None
-    elif topados:
-        # M-598: pasado el tope de reenvíos sin ack, ATASCO aunque la sesión
-        # esté activa (el wake ya solo entrega resumen).
-        detalle = ", ".join(f"{mid} en {conteos[mid]} wakes" for mid in topados)
-        veredicto = f"ATASCO (reenvíos sin ack: {detalle}; supera tope {u['dp_tope_reenvios']})"
-        flag = f"{pm}: ATASCO reenvíos sin ack ({detalle})"
-    elif sid is None:
+    if sid is None:
         veredicto, flag = "sin sesion", None
     elif inactiva and repetidos:
         detalle = ", ".join(f"{mid} en {conteos[mid]} wakes" for mid in repetidos)
@@ -1055,117 +992,25 @@ def _lanzables(root: str, gestion: str, db, estado: dict,
     return lineas, flags
 
 
-def _desde_corte(m: Message) -> bool:
-    """M-629 (R4, fix 2): el mensaje cuenta si es posterior al corte de
-    arranque. Fecha ilegible: cuenta (no se pierde un pendiente por un
-    formato malo)."""
-    try:
-        return (datetime.datetime.strptime(m.sent, FMT)
-                >= datetime.datetime.strptime(CORTE_ARRANQUE, FMT))
-    except ValueError:
-        return True
-
-
-def _posterior(pm2: str, m2: Message, pm: str, m: Message,
-                 orden: dict[tuple[str, str], int]) -> bool:
-    """M-629 (R4, fix 1): `m2` es posterior a `m`. Dentro del flujo de un
-    buzon manda el orden de llegada; entre buzones (el PO responde en el
-    buzon del PM, que se enumera antes que el del PO) manda la fecha: sin
-    esto la respuesta canonica nunca seria posterior."""
-    o1, o2 = orden[(pm, m.id)], orden[(pm2, m2.id)]
-    if o2 != o1:
-        if o2 > o1:
-            return True
-        try:
-            t1 = datetime.datetime.strptime(m.sent, FMT)
-            t2 = datetime.datetime.strptime(m2.sent, FMT)
-        except ValueError:
-            return False
-        return t2 > t1
-    return False
-
-
-def _decisiones_pendientes(root: str) -> list[tuple[str, Message]]:
-    """Mensajes que exigen respuesta: [decisión-dueño] o [bloqueo] (R3).
-
-    Esté LEÍDO o no: pendiente hasta respuesta con cita inequívoca (buzón+ID,
-    ej. «PM-a M-1», como la imprime `check`), cita del ID en su propio buzón
-    o cita del ID pelado en el buzón del remitente (R4 fix 1: el PO responde
-    M-597 en el buzón del PM con el número pelado), siempre posterior al
-    mensaje. Los M-NNN se repiten entre buzones, así que un número pelado en
-    otro buzón no responde (rework claude M-605).
-    Cada copia escalada cuenta por su propio buzón+ID hasta que se la responda.
-    Solo cuentan los mensajes desde el corte de arranque (R4 fix 2).
-    Los avisos del sistema (remitente "check": vigilancia, enjambre,
-    lanzables, escalaciones) ni exigen ni dan respuesta: solo un humano
-    responde. Si no, la propia escalación a claude se autorrespondería y los
-    avisos periódicos llenarían `check` de pendientes ajenos al ticket.
-    """
-    todas: list[tuple[str, Message]] = [(pm, m) for pm in mailboxes(root)
-                                        for m in messages(root, pm)
-                                        if m.sender != "check"]
-    orden = {(pm, m.id): i for i, (pm, m) in enumerate(todas)}
-    exigentes = [(pm, m) for pm, m in todas
-                 if (DECISION_RE.search(m.text) or BLOQUEO_RE.search(m.text))
-                 and _desde_corte(m)]
-    pendientes = []
-    for pm, m in exigentes:
-        pat_id = re.compile(r"\b" + re.escape(m.id) + r"\b")
-        pat_buzon_id = re.compile(r"\b" + re.escape(pm) + r"\s+" + re.escape(m.id) + r"\b")
-        respondida = any(
-            (pm2, m2) != (pm, m)
-            and (pat_buzon_id.search(m2.text)
-                 or (pm2 in (pm, m.sender) and pat_id.search(m2.text)))
-            and _posterior(pm2, m2, pm, m, orden)
-            for pm2, m2 in todas)
-        if not respondida:
-            pendientes.append((pm, m))
-    return pendientes
-
-
-def _ya_escalado(root: str, pm: str, m: Message) -> bool:
-    """El aviso a claude por este pendiente ya se envió (sin duplicar)."""
-    pat = re.compile(r"\b" + re.escape(pm) + r"\s+" + re.escape(m.id) + r"\b")
-    return any(x.sender == "check" and "escalar a claude" in x.text and pat.search(x.text)
-               for x in messages(root, "claude"))
-
-
 def diagnostico(root: str, today: datetime.datetime | None = None,
                 db_path: str | None = None) -> tuple[list[str], list[str]]:
     """Diagnostico EJEC-DP para `check`: por buzon (ultimo wake, actividad de
     sesion, sin-leer con conteo de wakes, veredicto) + vigilancia STOP/reported
-    + alerta de enjambre ocioso + lanzables sin choque + mensajes que exigen
-    respuesta ([decisión-dueño] o [bloqueo], leídos o no) con antigüedad.
-    Pasados dp_po_claude_min (60, el umbral que avisa a claude) sin respuesta,
-    el pendiente llega al buzón de claude como [aviso] (sin duplicar).
-    Envía [bloqueo]/[aviso] al PO (y a claude a 60 min) sin duplicar nivel;
-    retorna (lineas, flags)."""
+    + alerta de enjambre ocioso + lanzables sin choque. Envía [bloqueo]/[aviso]
+    al PO (y a claude a 60 min) sin duplicar nivel; retorna (lineas, flags)."""
     today = today or datetime.datetime.now().astimezone()
     lineas: list[str] = []
     flags: list[str] = []
     db = _db_lectura(db_path)
     try:
         wakes = _lineas_wakes(root)
-        pendientes = _decisiones_pendientes(root)
         for pm in mailboxes(root):
             noleidos = [m for m in messages(root, pm) if m.unread]
             linea, flag = _diagnostico_buzon(root, pm, noleidos, wakes,
-                                             _sesion_registrada(root, pm), db, today,
-                                             pendientes)
+                                               _sesion_registrada(root, pm), db, today)
             lineas.append(linea)
             if flag:
                 flags.append(flag)
-        umbral_escala = umbrales.leer(root).get("dp_po_claude_min", 60)
-        for pm, m in pendientes:
-            age = age_hours(m.sent, today)
-            hace = f"hace {age:.0f} h" if age is not None else "fecha ilegible"
-            etiqueta = "decisión" if DECISION_RE.search(m.text) else "bloqueo"
-            lineas.append(f"{etiqueta} pendiente: {pm} {m.id} de {m.sender} {hace}: {m.text}")
-            flags.append(f"{pm}: {etiqueta} {m.id} pendiente {hace}")
-            if age is not None and age * 60 >= umbral_escala and not _ya_escalado(root, pm, m):
-                send(root, "claude", "check",
-                     f"[aviso] escalar a claude: {etiqueta} sin respuesta "
-                     f"{pm} {m.id} de {m.sender} {hace}: {m.text}")
         gestion = _gestion_de(root)
         if not gestion:
             lineas.append("vigilancia: sin STATUS junto al buzón, solo buzón")

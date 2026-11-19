@@ -1323,10 +1323,8 @@ def _loop(db, root, pm, wait, poll, send) -> str:
         anunciados=lambda sid: woken_ids(root, pm, sid),
         encontrar_sesion=lambda: encontrar_sesion(db, root, pm),
         ocupada=lambda sid: sesion_ocupada(db, sid),
-        # M-629 (R4, fix 3): pasado el tope de reenvios sin ack el aviso es
-        # el resumen, no el cuerpo (resumen_wake; None = entrega normal).
-        construir_aviso=lambda ids: inbox.resumen_wake(root, pm) or TEXT.format(
-            pm=pm, ids=", ".join(ids), script=script, root=root),
+        construir_aviso=lambda ids: TEXT.format(pm=pm, ids=", ".join(ids),
+                                                script=script, root=root),
         entregar=lambda sid, texto: entregar_aviso(db, root, pm, sid, texto, send),
         registrar_decision=lambda what: log(root, pm, what),
         mensaje_sin_sesion=lambda: ("skipped: no opencode session registered for this mailbox"
