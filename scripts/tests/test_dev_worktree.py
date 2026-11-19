@@ -403,6 +403,30 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         self.assertEqual((len(merges), len(inbox.messages(str(self.root), 'PM-test'))), (1, 1))
         self.assertFalse(Path(e['directory']).exists())
 
+    def test_mergear_trae_el_merge_commit_remoto_antes_de_cerrar(self):
+        # 2026-11-18: el merge de los PR 70 y 73 quedó hecho en GitHub, pero el cierre falló con
+        # «unknown revision»: el merge commit nace en el remoto y mergear lo buscaba sin traerlo.
+        e = self.launch(); sha = self.commit(e)
+        dw.deliver(str(self.root), e['id'], sha, e['directory'])
+        self.register_pr(e, sha)
+        dw.register_preview(str(self.root), e['id'], 1, None, None, None, None)
+        self.git('push', '-q', 'origin', e['branch'])
+        remoto = self.base/'merge-remoto'
+        self.git('clone', '-q', str(self.base/'origin.git'), str(remoto))
+        merges = []
+        def gh_extra(*args):
+            if args[:2] == ('pr', 'merge'):  # como GitHub: merge commit solo en origin
+                self.git('-c', 'user.name=t', '-c', 'user.email=t@t', 'merge', '-q', '--no-ff',
+                         '-m', 'Merge PR 1', f'origin/{e["branch"]}', repo=remoto)
+                self.git('push', '-q', 'origin', 'main', repo=remoto); merges.append(args)
+                return ''
+            return json.dumps({'state': 'MERGED' if merges else 'OPEN', 'mergeCommit':
+                               {'oid': self.git('rev-parse', 'main', repo=remoto)} if merges else None})
+        self.gh_extra = gh_extra
+        avanzar = lambda project, sha: self.git('merge', '-q', '--ff-only', sha)  # sync_main sin su guarda de checkout
+        with patch.object(dw, 'sync_main', side_effect=avanzar):
+            self.assertEqual(dw.mergear(str(self.root), None, 1, str(self.database))['status'], 'closed')
+
     def test_mergear_sin_pedido_es_retoque_con_tope_y_gate_sobre_el_head(self):
         # Dueño 2026-11-16 (P2): el PO mergeaba sus retoques con gh pr merge, sin gate. Un PR sin
         # pedido entra por mergear solo si agrega hasta TOPE_RETOQUE líneas y su head pasa el gate.
