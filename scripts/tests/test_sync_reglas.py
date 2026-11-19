@@ -6,11 +6,6 @@ una regla nueva se descartaría en silencio. Este test extrae los nombres
 emitidos por los dos JS con parseo estático (nunca ejecuta JS: solo `re` y
 un escáner de paréntesis propio) y falla si difieren del catálogo en
 cualquier dirección.
-
-Depende de DREAM-PARSER (`firmas.REGLAS_GUARD`): mientras el catálogo no
-esté en el árbol, la comparación se salta y solo corre la parte
-estructural del extractor. En cuanto el catálogo aterriza, el candado
-aplica sin tocar este archivo.
 """
 import os
 import re
@@ -175,8 +170,6 @@ class ExtraccionTest(unittest.TestCase):
             self.assertTrue(literales, "%s emite sin regla literal" % nombre)
 
 
-@unittest.skipUnless(hasattr(firmas, "REGLAS_GUARD"),
-                     "requiere DREAM-PARSER: firmas.REGLAS_GUARD")
 class SyncReglasTest(unittest.TestCase):
     """El candado: JS y catálogo coinciden en ambas direcciones."""
 
