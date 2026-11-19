@@ -61,8 +61,15 @@ def normalizar_clave_bloqueo(regla: str) -> str:
 
     El comando queda como ejemplo en la evidencia (hasta 3), nunca en
     la clave: dos comandos distintos bajo la misma regla son UNA firma.
+
+    Si no se puede extraer una regla válida (fragmento de una línea
+    vieja con comillas sin escapar, p. ej. `p` o `t`), la clave es
+    `sin-regla`: nunca un fragmento.
     """
-    return re.sub(r"\s+", " ", str(regla or "")).strip()
+    clave = re.sub(r"\s+", " ", str(regla or "")).strip()
+    if len(clave) < 2 or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", clave):
+        return "sin-regla"
+    return clave
 
 
 def _obs_id(salida: str) -> str:

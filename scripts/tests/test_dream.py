@@ -852,5 +852,114 @@ class RecalcularTest(Base):
         self.assertIn("metricas.jsonl", r.stderr)
 
 
+class RecalcularSinReglaTest(Base):
+    """DREAM-F2c-r2 (M-159): filas viejas con `"` sin escapar dejan un
+    fragmento como regla (`p` en DREAM-F2, `t` en DREAM-F4). El
+    chokepoint `normalizar_clave_bloqueo` lo lleva a `sin-regla`,
+    nunca un fragmento. Rojo verificado: sin el arreglo ambas líneas
+    dan clave de 1 caracter; verde: dan `sin-regla`. El recálculo
+    deja 0 claves de 1 caracter. (`_linea_bloqueo` no se toca:
+    DREAM-F7 fija su lectura en test_guard.py.)
+    """
+
+    P_SID = "ses_frag_p"
+    T_SID = "ses_frag_t"
+    P_LINEA = ('2026-11-18T19:08:35.557Z ses_frag_p '
+               '"cp scripts/archivo_sesiones.py /tmp/archivo_sesiones.py.orig'
+               ' && python3 -c " p = \'scripts/archivo_sesiones.py\' s = open("'
+               ' segundo-plano')
+    T_LINEA = ('2026-11-19T01:57:26.138Z ses_frag_t "python3 -c "'
+               ' t = open(\'scripts/dream.py\').read() resto('
+               ' segundo-plano')
+
+    def _tool(self, cmd):
+        return {"content": [{
+            "type": "tool", "name": "shell",
+            "state": {"input": {"command": cmd},
+                      "metadata": {"exit": 0},
+                      "content": [{"text": "sal"}]}}]}
+
+    def _gz(self, sid):
+        dest = os.path.join(self.gestion, ".sesiones", "2026-11",
+                            f"{sid}.jsonl.gz")
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        with gzip.open(dest, "wt", encoding="utf-8") as gz:
+            gz.write(json.dumps({"tabla": "session_v2",
+                                 "fila": {"id": sid}}) + "\n")
+            gz.write(json.dumps({"tabla": "session_message",
+                                 "fila": {"type": "assistant",
+                                          "data": self._tool("echo ok")}})
+                     + "\n")
+        return f".sesiones/2026-11/{sid}.jsonl.gz"
+
+    def _gestion_con_fragmentos(self):
+        base = os.path.join(self.gestion, "inbox")
+        os.makedirs(base, exist_ok=True)
+        with open(os.path.join(base, ".bloqueos.log"), "w",
+                  encoding="utf-8") as f:
+            f.write(self.P_LINEA + "\n" + self.T_LINEA + "\n")
+        for sid, clave, evidencia, ticket in (
+                (self.P_SID, "p",
+                 ["cp scripts/archivo_sesiones.py <wt> && python3 -c"],
+                 "DREAM-F2"),
+                (self.T_SID, "t", ["python3 -c"], "DREAM-F4")):
+            fila = _fila(sid, I1, [{"clase": "bloqueo_guard",
+                                    "clave": clave, "n": 1,
+                                    "evidencia": evidencia}], ticket)
+            fila["archivo"] = self._gz(sid)
+            self.metricas([fila])
+
+    def _claves_1char(self):
+        with open(os.path.join(self.gestion, ".sesiones",
+                               "metricas.jsonl"), encoding="utf-8") as f:
+            filas = [json.loads(l) for l in f if l.strip()]
+        return [f["clave"] for fila in filas for f in fila.get("firmas", [])
+                if isinstance(f, dict) and len(str(f.get("clave"))) == 1]
+
+    def test_fragmento_p_llega_a_sin_regla(self):
+        self._gestion_con_fragmentos()
+        dream.recalcular(self.gestion)
+        self.assertEqual(self._claves_1char(), [])
+        with open(os.path.join(self.gestion, ".sesiones",
+                               "metricas.jsonl"), encoding="utf-8") as f:
+            filas = [json.loads(l) for l in f if l.strip()]
+        p = next(r for r in filas
+                 if r["gen_ai.conversation.id"] == self.P_SID)
+        bloqueos = [f for f in p["firmas"]
+                    if f["clase"] == "bloqueo_guard"]
+        self.assertEqual([f["clave"] for f in bloqueos], ["sin-regla"])
+        self.assertEqual(
+            bloqueos[0]["evidencia"],
+            ["cp scripts/archivo_sesiones.py <wt> && python3 -c"])
+
+    def test_fragmento_t_llega_a_sin_regla(self):
+        self._gestion_con_fragmentos()
+        dream.recalcular(self.gestion)
+        self.assertEqual(self._claves_1char(), [])
+        with open(os.path.join(self.gestion, ".sesiones",
+                               "metricas.jsonl"), encoding="utf-8") as f:
+            filas = [json.loads(l) for l in f if l.strip()]
+        t = next(r for r in filas
+                 if r["gen_ai.conversation.id"] == self.T_SID)
+        bloqueos = [f for f in t["firmas"]
+                    if f["clase"] == "bloqueo_guard"]
+        self.assertEqual([f["clave"] for f in bloqueos], ["sin-regla"])
+        self.assertEqual(bloqueos[0]["evidencia"], ["python3 -c"])
+
+    def test_normalizar_un_caracter_es_sin_regla(self):
+        import firmas as firmas_mod
+        self.assertEqual(firmas_mod.normalizar_clave_bloqueo("p"),
+                         "sin-regla")
+        self.assertEqual(firmas_mod.normalizar_clave_bloqueo("t"),
+                         "sin-regla")
+        self.assertEqual(firmas_mod.normalizar_clave_bloqueo(""), "sin-regla")
+        self.assertEqual(firmas_mod.normalizar_clave_bloqueo('exit=$?";'),
+                         "sin-regla")
+        self.assertEqual(firmas_mod.normalizar_clave_bloqueo("import"),
+                         "import")
+        self.assertEqual(firmas_mod.normalizar_clave_bloqueo("sleep-umbral"),
+                         "sleep-umbral")
+
+
 if __name__ == "__main__":
     unittest.main()
