@@ -296,3 +296,36 @@ def compactacion(eventos) -> list[Firma]:
     if n < 1:
         return []
     return [{"clase": "compactacion", "clave": "compaction", "n": n, "evidencia": []}]
+
+
+# DREAM-ATIPICOS §2 (dueño, M-213): catálogo cerrado de causas de atípicos.
+# Punto único: se extiende aquí, no en cada informe. `origen_causa` deriva el
+# origen (el agente no lo escribe: un dato menos para equivocarse); `otra`
+# exige `descripcion` y queda sin origen (la clasifica el PM al crearla).
+CLASE_ATIPICO = "atipico"
+
+CAUSAS_RELAY = frozenset({
+    "candado",
+    "gate-lento-relay",
+    "wake",
+    "lanzador",
+    "carga-maquina",
+})
+
+CAUSAS_PROYECTO = frozenset({
+    "ticket-grande",
+    "tests-lentos",
+    "tests-fragiles",
+    "archivo-caliente",
+    "dependencia",
+})
+
+CAUSAS_ATIPICO = CAUSAS_RELAY | CAUSAS_PROYECTO | frozenset({"otra"})
+
+_ORIGEN_CAUSA = ({c: "agent-relay" for c in CAUSAS_RELAY}
+                 | {c: "proyecto" for c in CAUSAS_PROYECTO})
+
+
+def origen_causa(causa: str | None) -> str | None:
+    """Origen derivado de la causa, o None si no se puede derivar (`otra`)."""
+    return _ORIGEN_CAUSA.get(causa) if isinstance(causa, str) else None
