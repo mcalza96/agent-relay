@@ -20,6 +20,16 @@ import firmas  # noqa: E402
 T0 = 1795019000000
 
 
+def _datos_fila(datos):
+    """El `data` de una fila del gz como dict; None si la fila no es JSON válido."""
+    if isinstance(datos, str):
+        try:
+            return json.loads(datos)
+        except ValueError:
+            return None
+    return datos
+
+
 def _shell(cmd, salida="", exit=0, t0=T0, t1=None):
     return {"type": "tool", "id": f"call_{t0}", "name": "bash",
             "state": {"status": "completed", "input": {"command": cmd},
@@ -199,12 +209,9 @@ class HookMetricasTest(unittest.TestCase):
             if m["type"] == "compaction":
                 compactados += 1
             elif m["type"] == "assistant":
-                datos = m["data"]
-                if isinstance(datos, str):
-                    try:
-                        datos = json.loads(datos)
-                    except ValueError:
-                        continue
+                datos = _datos_fila(m["data"])
+                if datos is None:
+                    continue
                 if not isinstance(datos, dict):
                     continue
                 for p in archivo_sesiones._partes_tool(datos):
