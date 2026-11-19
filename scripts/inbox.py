@@ -721,7 +721,7 @@ def _diagnostico_buzon(root: str, pm: str, noleidos: list[Message], lineas: list
         if tc is None:
             sesion_txt, inactiva, mins = f"sesion {sid}: sin actividad", True, None
         else:
-            mins = (today.timestamp() * 1000 - tc) / 60000
+            mins = (today.timestamp() * 1000 - tc) / umbrales.MS_POR_MIN
             estado = "inactiva" if mins > u["dp_atasco_min"] else "activa"
             sesion_txt = f"sesion {sid}: {estado} hace {mins:.0f} min"
             inactiva = mins > u["dp_atasco_min"]
@@ -890,7 +890,7 @@ def _enjambre(root: str, gestion: str, today: datetime.datetime, db, estado: dic
     corriendo = _devs_corriendo(root, db)
     if ultima is None:
         return ["enjambre: sin actividad PM registrada, no se evalúa"], []
-    quieto = (today.timestamp() * 1000 - ultima) / 60000
+    quieto = (today.timestamp() * 1000 - ultima) / umbrales.MS_POR_MIN
     base = (f"enjambre: devs corriendo: {sum(len(v) for v in corriendo.values())}; "
             f"PM quieto hace {quieto:.0f} min; abiertos/pending: "
             f"{', '.join(abiertos) if abiertos else 'ninguno'}")
