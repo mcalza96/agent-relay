@@ -38,6 +38,17 @@ Uso:
                                         # proyecto (n >= 20) o global; escribe
                                         # .sesiones/dream/umbrales-propuestos.json
                                         # y una línea por métrica en stdout.
+    python3 scripts/dream.py validar-atipicos <gestion>
+                                        # valida las entradas `causas` de
+                                        # .sesiones/dream/causas.json (cita
+                                        # literal en la sesión archivada,
+                                        # catálogo cerrado); sale 1 con rechazos.
+    python3 scripts/dream.py informe-proyecto <gestion>
+                                        # causas de proyecto en llano en
+                                        # <gestion>/dream/informe-<fecha>.md
+    python3 scripts/dream.py informe-mantenedor <gestion> [...]
+                                        # causas relay de las gestiones en
+                                        # dream/informe-mantenedor-<fecha>.md
 
 Cursor posicional: `.sesiones/dream/cursor.json = {"filas": N}` (cantidad de
 filas de `metricas.jsonl` ya procesadas; el archivo es append-only). Las filas
@@ -89,7 +100,10 @@ USO = ("Uso: {prog} {{estado|preparar}} <gestion>\n"
        "     {prog} recalcular <gestion>\n"
        "     {prog} validar <paquete> [<paquete> ...]\n"
        "     {prog} efecto <gestion> <clase|clave> <merge>\n"
-       "     {prog} umbrales <gestion> [<gestion> ...]\n")
+       "     {prog} umbrales <gestion> [<gestion> ...]\n"
+       "     {prog} validar-atipicos <gestion>\n"
+       "     {prog} informe-proyecto <gestion>\n"
+       "     {prog} informe-mantenedor <gestion> [<gestion> ...]\n")
 
 
 def _rutas(gestion: str) -> tuple[str, str, str]:
@@ -283,9 +297,13 @@ def preparar(gestion: str) -> str:
              else datetime.datetime.now().astimezone().date().isoformat())
     nombre = f"{desde_fila}-{hasta_fila}.json"
     agregadas = _agregar(nuevas)
+    atipicos = (_atipicos_ticket(nuevas, _actual(gestion, TICKET_ACTUAL))
+                + _atipicos_gate(gestion, desde, hasta,
+                                 _actual(gestion, GATE_ACTUAL)))
     paquete = {"desde": desde, "hasta": hasta,
                "desde_fila": desde_fila, "hasta_fila": hasta_fila,
                "sesiones": len(nuevas), "firmas": agregadas,
+               "atipicos": atipicos,
                "propuestas_previas": _propuestas_previas(
                    base, f"{fecha}/{nombre}"),
                "esquema": ESQUEMA_PAQUETE}
@@ -939,16 +957,378 @@ def umbrales(gestiones: list[str]) -> str:
     return "\n".join(lineas) + "\n"
 
 
+# DREAM-ATIPICOS §2 (dueño, M-213): detección en `preparar` (ticket con
+# `duracion_s` > umbral vigente, gate con `duracion_s` > p90 vigente o
+# `resultado = tope`; campo `atipicos` del paquete, sin umbral no hay
+# atípicos), evaluación por agente con entradas `causas`, `validar-atipicos`
+# determinista (cita literal en la sesión archivada, catálogo cerrado),
+# firma `{clase: "atipico", clave: <causa>}` con caso (1 sesión) vs patrón
+# (≥2) vs sistémica (relay en ≥2 proyectos), e informes generados por código.
+CAUSAS_ARCHIVO = "causas.json"
+
+
+def _atipicos_ticket(nuevas: list[dict], umbral) -> list[dict]:
+    """Filas dev nuevas con `duracion_s` > umbral vigente. Sin umbral: [].
+
+    No se inventa referencia: umbral None (sin `umbrales.json` o sin la
+    clave) deja la lista vacía aunque haya duraciones grandes.
+    """
+    if umbral is None:
+        return []
+    out = []
+    for fila in nuevas:
+        if not isinstance(fila, dict) or fila.get("rol") != "dev":
+            continue
+        d = _duracion(fila)
+        if d is None or d <= umbral:
+            continue
+        out.append({"tipo": "ticket", "ticket": fila.get("ticket"),
+                    "sesion": fila.get("gen_ai.conversation.id"),
+                    "archivo": fila.get("archivo"), "duracion_s": d,
+                    "umbral_s": umbral})
+    return out
+
+
+def _atipicos_gate(gestion: str, desde: str | None, hasta: str | None,
+                   umbral) -> list[dict]:
+    """Filas de `gates.jsonl` en [desde, hasta] sobre el p90 vigente o tope.
+
+    El `tope` cuenta aunque la duración falte o no pase el umbral; sin
+    umbral vigente solo cuentan los topes. Sin ventana (paquete sin
+    inicios válidos) no hay dónde ubicar filas de gate: [].
+    """
+    d0 = _parse_iso(desde) if desde else None
+    h1 = _parse_iso(hasta) if hasta else None
+    if d0 is None or h1 is None:
+        return []
+    d0, h1 = _consciente(d0), _consciente(h1)
+    out = []
+    for fila in _filas_jsonl(gestion, GATES):
+        if not isinstance(fila, dict):
+            continue
+        inicio = _parse_iso(fila.get("inicio"))
+        if inicio is None:
+            continue
+        ahora = _consciente(inicio)
+        if not (d0 <= ahora <= h1):
+            continue
+        d = _duracion(fila)
+        tope = fila.get("resultado") == "tope"
+        if not tope and (umbral is None or d is None or d <= umbral):
+            continue
+        out.append({"tipo": "gate", "ticket": fila.get("ticket"),
+                    "sesion": None, "archivo": f"{DIR}/{GATES}",
+                    "duracion_s": d, "umbral_s": umbral,
+                    "resultado": fila.get("resultado")})
+    return out
+
+
+def _ruta_causas(gestion: str) -> str:
+    _, _, base = _rutas(gestion)
+    return os.path.join(base, CAUSAS_ARCHIVO)
+
+
+def _leer_causas(gestion: str) -> list:
+    """Entradas `causas` del agente (lista; archivo ausente = sin causas)."""
+    try:
+        with open(_ruta_causas(gestion), encoding="utf-8") as f:
+            datos = json.load(f)
+    except FileNotFoundError:
+        return []
+    except (ValueError, OSError) as e:
+        raise ValueError(f"{CAUSAS_ARCHIVO} inválido: {e}")
+    if not isinstance(datos, list):
+        raise ValueError(f"{CAUSAS_ARCHIVO} inválido: "
+                         "se espera una lista de causas")
+    return datos
+
+
+def _sesion_gz(gestion: str, sid: str) -> str | None:
+    """Ruta del `.jsonl.gz` de la sesión bajo `<gestion>/.sesiones`."""
+    base = os.path.join(gestion, DIR)
+    for raiz, _, archivos in os.walk(base):
+        if f"{sid}.jsonl.gz" in archivos:
+            return os.path.join(raiz, f"{sid}.jsonl.gz")
+    return None
+
+
+def _cita_literal(gz_path: str, cita: str) -> bool:
+    """La cita aparece tal cual en la sesión archivada (grep sobre el gz)."""
+    import gzip
+    try:
+        with gzip.open(gz_path, "rt", encoding="utf-8",
+                       errors="replace") as gz:
+            return cita in gz.read()
+    except OSError as e:
+        raise ValueError(f"sin .gz legible ({gz_path}): {e}")
+
+
+def motivo_causa(gestion: str, causa) -> str | None:
+    """Motivo de rechazo de una entrada `causas` o None si se acepta.
+
+    Orden = diseño §2: (1) la sesión existe en `.sesiones`, (2) la cita
+    está literal en esa sesión, (3) la causa es del catálogo (`otra`
+    exige `descripcion`). El `origen` que traiga el agente se ignora: se
+    deriva de la causa con `firmas.origen_causa`.
+    """
+    if not isinstance(causa, dict):
+        return "causa malformada (no es objeto)"
+    ev = causa.get("evidencia")
+    sid = ev.get("sesion") if isinstance(ev, dict) else None
+    cita = ev.get("cita") if isinstance(ev, dict) else None
+    gz = (_sesion_gz(gestion, sid)
+          if isinstance(sid, str) and sid else None)
+    if gz is None:
+        return f"sesion inexistente: {sid!r} no está en .sesiones"
+    if not isinstance(cita, str) or not cita.strip():
+        return "cita ausente o vacía"
+    if not _cita_literal(gz, cita):
+        return "cita ausente: no aparece literal en la sesión archivada"
+    clave = causa.get("causa")
+    if clave == "otra":
+        if _es_vacio(causa.get("descripcion")):
+            return "otra sin descripcion"
+        return None
+    if clave not in firmas.CAUSAS_ATIPICO:
+        return f"causa fuera del catálogo: {clave!r}"
+    return None
+
+
+def _linea_causa(causa) -> str:
+    if isinstance(causa, dict):
+        return f"- {causa.get('sesion')}: {causa.get('causa')}"
+    return "- <malformada>"
+
+
+def validar_atipicos(gestion: str) -> tuple[str, int]:
+    """Valida las entradas `causas` de la gestión (no muta nada).
+
+    Solo las aceptadas alimentan firmas e informes; el `origen` se deriva
+    de la causa. Devuelve (salida, rechazadas): con rechazos sale 1.
+    """
+    causas = _leer_causas(gestion)
+    if not causas:
+        return "sin causas: nada que validar.\n", 0
+    aceptadas, rechazadas = [], []
+    for causa in causas:
+        motivo = motivo_causa(gestion, causa)
+        linea = _linea_causa(causa)
+        if motivo is None:
+            origen = (firmas.origen_causa(causa.get("causa"))
+                      if isinstance(causa, dict) else None)
+            aceptadas.append(f"{linea} ({origen or 'por clasificar'})")
+        else:
+            rechazadas.append(f"{linea}: {motivo}")
+    lineas = [f"aceptadas: {len(aceptadas)}", *aceptadas,
+              f"rechazadas: {len(rechazadas)}", *rechazadas]
+    return "\n".join(lineas) + "\n", len(rechazadas)
+
+
+def firmas_atipico(causas: list[dict]) -> list[dict]:
+    """Cada causa validada es una firma `{clase: "atipico", clave: causa}`.
+
+    `n` = entradas, `devs` = sesiones distintas que tocan la causa
+    (misma regla `devs >= 2` que el resto: punto crítico = patrón).
+    `proyecto` lo pone quien junta gestiones, no el agente.
+    """
+    grupos: dict[str, dict] = {}
+    for causa in causas:
+        if not isinstance(causa, dict):
+            continue
+        clave = causa.get("causa")
+        if not clave:
+            continue
+        g = grupos.setdefault(str(clave), {
+            "n": 0, "sesiones": set(), "proyectos": set()})
+        g["n"] += 1
+        if causa.get("sesion"):
+            g["sesiones"].add(causa["sesion"])
+        if causa.get("proyecto"):
+            g["proyectos"].add(causa["proyecto"])
+    out = []
+    for clave in sorted(grupos):
+        g = grupos[clave]
+        devs = len(g["sesiones"])
+        out.append({"clase": firmas.CLASE_ATIPICO, "clave": clave,
+                    "n": g["n"], "devs": devs,
+                    "sesiones": sorted(g["sesiones"]),
+                    "proyectos": sorted(g["proyectos"]),
+                    "punto_critico": devs >= 2})
+    return out
+
+
+def _estado_causa(clave: str, sesiones: set, proyectos: set) -> str:
+    """caso (1 sesión) vs patrón (≥2) vs sistémica (relay en ≥2 proyectos)."""
+    if (clave != "otra"
+            and firmas.origen_causa(clave) == "agent-relay"
+            and len(proyectos) >= 2):
+        return "sistémica"
+    if len(sesiones) >= 2:
+        return "patrón"
+    return "caso"
+
+
+def _propuesta_atipico(estado: str, clave: str) -> str:
+    """Columna propuesta del informe: el código no redacta propuestas."""
+    if estado == "sistémica":
+        return "requiere propuesta de código (obligatoria, escalón 1)"
+    if clave == "otra" and estado == "patrón":
+        return "proponer agregar la causa al catálogo"
+    if estado == "patrón":
+        return "requiere propuesta de código (escalón 1 preferido)"
+    return "— (caso: sin propuesta)"
+
+
+def _causas_validadas(gestiones: list[str]) -> tuple[list[dict], int]:
+    """Causas aceptadas de las gestiones, con `origen` y `proyecto`.
+
+    Las rechazadas se excluyen (el informe solo usa validadas); devuelve
+    (válidas, rechazadas). No muta nada.
+    """
+    validas, rechazadas = [], 0
+    for gestion in gestiones:
+        for causa in _leer_causas(gestion):
+            if not isinstance(causa, dict):
+                rechazadas += 1
+                continue
+            if motivo_causa(gestion, causa) is not None:
+                rechazadas += 1
+                continue
+            copia = dict(causa)
+            copia["origen"] = firmas.origen_causa(causa.get("causa"))
+            copia["proyecto"] = os.path.basename(
+                os.path.abspath(gestion))
+            validas.append(copia)
+    return validas, rechazadas
+
+
+def _celda(texto) -> str:
+    """Texto de una celda markdown (sin `|` ni saltos que rompan la tabla)."""
+    return str(texto or "").replace("|", "/").replace("\n", " ")
+
+
+def informe_mantenedor(gestiones: list[str],
+                       destino: str | None = None) -> tuple[str, str]:
+    """Junta las causas relay de las gestiones en el informe del mantenedor.
+
+    Escribe `dream/informe-mantenedor-<fecha>.md` (relativo al cwd, que es
+    `agent-relay-gestion` en uso normal) o `destino`, y devuelve
+    (resumen, destino). Sin causas relay validadas escribe el informe
+    vacío igual (queda constancia de la corrida).
+    """
+    if not gestiones:
+        raise ValueError("informe-mantenedor necesita al menos una gestión")
+    validas, _ = _causas_validadas(gestiones)
+    relay = [c for c in validas if c["origen"] == "agent-relay"
+             or c.get("causa") == "otra"]
+    grupos: dict[str, dict] = {}
+    for causa in relay:
+        g = grupos.setdefault(str(causa.get("causa")), {
+            "n": 0, "proyectos": set(), "sesiones": set(),
+            "evidencia": []})
+        g["n"] += 1
+        g["proyectos"].add(causa["proyecto"])
+        if causa.get("sesion"):
+            g["sesiones"].add(causa["sesion"])
+        ev = causa.get("evidencia") or {}
+        if (len(g["evidencia"]) < 3 and isinstance(ev, dict)
+                and ev.get("sesion") and ev.get("cita")):
+            g["evidencia"].append(f"{ev['sesion']}: {ev['cita']}")
+    fecha = datetime.datetime.now().astimezone().date().isoformat()
+    if destino is None:
+        destino = os.path.join("dream", f"informe-mantenedor-{fecha}.md")
+    lineas = [f"# Informe mantenedor de atípicos — {fecha}", "",
+              ("causa | proyectos | atípicos | evidencia "
+               "(sesión + cita) | estado | propuesta"),
+              "|---|---|---|---|---|---|"]
+    for clave in sorted(grupos):
+        g = grupos[clave]
+        estado = _estado_causa(clave, g["sesiones"], g["proyectos"])
+        lineas.append(
+            f"| {_celda(clave)} | {_celda(', '.join(sorted(g['proyectos'])))}"
+            f" | {g['n']} | {_celda('; '.join(g['evidencia']))}"
+            f" | {estado} | {_celda(_propuesta_atipico(estado, clave))} |")
+    os.makedirs(os.path.dirname(destino) or ".", exist_ok=True)
+    with open(destino, "w", encoding="utf-8") as f:
+        f.write("\n".join(lineas) + "\n")
+    resumen = (f"informe: {destino} "
+               f"({len(relay)} causas relay, {len(grupos)} causas "
+               f"distintas)\n")
+    return resumen, destino
+
+
+def informe_proyecto(gestion: str,
+                     destino: str | None = None) -> tuple[str, str]:
+    """Causas de proyecto en llano para la gestión (`dream/` va en git).
+
+    Solo origen proyecto (+ `otra` por clasificar): patrón, cuántas
+    veces y la recomendación (`leccion`). Sin rutas internas por
+    construcción (nunca `archivo`, cita ni `.gz`). Devuelve
+    (resumen, destino).
+    """
+    validas, _ = _causas_validadas([gestion])
+    propias = [c for c in validas if c["origen"] == "proyecto"
+               or c.get("causa") == "otra"]
+    grupos: dict[str, dict] = {}
+    for causa in propias:
+        g = grupos.setdefault(str(causa.get("causa")), {
+            "n": 0, "sesiones": set(), "lecciones": [],
+            "descripcion": causa.get("descripcion")})
+        g["n"] += 1
+        if causa.get("sesion"):
+            g["sesiones"].add(causa["sesion"])
+        leccion = causa.get("leccion")
+        if (len(g["lecciones"]) < 3 and isinstance(leccion, str)
+                and leccion.strip()):
+            g["lecciones"].append(leccion.strip())
+    fecha = datetime.datetime.now().astimezone().date().isoformat()
+    nombre = os.path.basename(os.path.abspath(gestion))
+    if destino is None:
+        destino = os.path.join(gestion, "dream", f"informe-{fecha}.md")
+    casos = sum(1 for c, g in grupos.items()
+                if _estado_causa(c, g["sesiones"], {nombre}) == "caso")
+    lineas = [f"# Atípicos del proyecto — {nombre} — {fecha}", "",
+              f"{len(propias)} causas validadas "
+              f"({casos} casos, {len(grupos) - casos} patrones).", ""]
+    for clave in sorted(grupos):
+        g = grupos[clave]
+        estado = _estado_causa(clave, g["sesiones"], {nombre})
+        titulo = (f"## otra — {estado}" if clave == "otra"
+                  else f"## {clave} — {estado}")
+        lineas.append(titulo)
+        if clave == "otra" and g["descripcion"]:
+            lineas.append(f"- Causa propuesta: {g['descripcion']}")
+        lineas.append(f"- Veces: {g['n']} en "
+                      f"{len(g['sesiones'])} sesiones.")
+        for leccion in g["lecciones"]:
+            lineas.append(f"- Recomendación: {leccion}")
+        if estado == "patrón":
+            lineas.append(f"- Propuesta: "
+                          f"{_propuesta_atipico(estado, clave)}.")
+        lineas.append("")
+    os.makedirs(os.path.dirname(destino) or ".", exist_ok=True)
+    with open(destino, "w", encoding="utf-8") as f:
+        f.write("\n".join(lineas).rstrip() + "\n")
+    resumen = (f"informe: {destino} "
+               f"({len(propias)} causas, {len(grupos)} causas distintas)\n")
+    return resumen, destino
+
+
 def main(argv: list[str]) -> int:
     if (len(argv) < 3
             or argv[1] not in ("estado", "preparar", "recalcular", "validar",
-                               "efecto", "umbrales")):
+                               "efecto", "umbrales", "validar-atipicos",
+                               "informe-proyecto", "informe-mantenedor")):
         sys.stderr.write(USO.format(prog=argv[0]))
         return 2
-    if argv[1] in ("estado", "preparar", "recalcular") and len(argv) != 3:
+    if argv[1] in ("estado", "preparar", "recalcular", "validar-atipicos",
+                   "informe-proyecto") and len(argv) != 3:
         sys.stderr.write(USO.format(prog=argv[0]))
         return 2
     if argv[1] == "efecto" and len(argv) != 5:
+        sys.stderr.write(USO.format(prog=argv[0]))
+        return 2
+    if argv[1] == "informe-mantenedor" and len(argv) < 3:
         sys.stderr.write(USO.format(prog=argv[0]))
         return 2
     try:
@@ -964,6 +1344,16 @@ def main(argv: list[str]) -> int:
             sys.stdout.write(recalcular(argv[2]))
         elif argv[1] == "umbrales":
             sys.stdout.write(umbrales(argv[2:]))
+        elif argv[1] == "validar-atipicos":
+            salida, rechazadas = validar_atipicos(argv[2])
+            sys.stdout.write(salida)
+            return 1 if rechazadas else 0
+        elif argv[1] == "informe-proyecto":
+            salida, _ = informe_proyecto(argv[2])
+            sys.stdout.write(salida)
+        elif argv[1] == "informe-mantenedor":
+            salida, _ = informe_mantenedor(argv[2:])
+            sys.stdout.write(salida)
         else:
             sys.stdout.write(estado(argv[2]) if argv[1] == "estado"
                              else preparar(argv[2]))
