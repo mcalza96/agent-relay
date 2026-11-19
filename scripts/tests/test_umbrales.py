@@ -66,6 +66,7 @@ ESPERADOS = {
     "pausa_idle_s": 300, "pausa_alerta_s": 900,
     "gracia_cierre_min": 30, "activos_min": 10,
     "gate_tope_s": 900,
+    "ticket_p90_s": 0, "gate_p90_s": 0,
     "dp_stop_min": 30, "dp_po_claude_min": 60, "dp_enjambre_min": 10,
     "dp_atasco_min": 15, "dp_atasco_wakes": 3, "dp_tope_reenvios": 5,
 }
