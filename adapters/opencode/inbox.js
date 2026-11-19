@@ -9,12 +9,9 @@
 // Dev sessions (subagents, with a parentID) never get it. Any failure is ignored: a plugin must
 // never block a turn. After every `opencode upgrade`, run scripts/opencode_inbox_smoke.sh.
 //
-// It also wakes idle PMs: it watches inbox/ and, on any change to a mailbox, starts the
-// dispatcher for it. despertar.py reads the mailbox→driver registry and calls that harness's
-// driver; with no registered session, no driver, or a desktop-app session, it logs one line
-// and does nothing (`inbox.py check` catches the unread mail: hook+check, no new mechanisms).
+// It also wakes idle PMs: it watches inbox/ and, on any change to a mailbox, starts wake.py for it.
 // It runs here because the service outlives every turn; a waker started from a PM's shell command
-// left no trace in a real run. The dispatcher decides whether there is anything new to wake for.
+// left no trace in a real run. wake.py decides whether there is anything new to wake for.
 //
 // Lanzador: el PM deja `inbox.py lanzar --pm PM-x --ticket CAL-n --prompt <ruta>`
 // que escribe en `inbox/.lanzar/`. El plugin observa esa carpeta y arranca la sesión del dev con
@@ -34,7 +31,7 @@ export function createInbox(PROJECT) {
 const root = () => join(raizGestion(PROJECT), "inbox");
 const SCRIPT = process.env.INBOX_PY ||
   fileURLToPath(new URL("../../scripts/inbox.py", import.meta.url));
-const WAKE = join(dirname(SCRIPT), "despertar.py");
+const WAKE = join(dirname(SCRIPT), "../adapters/opencode/wake.py");
 const LANZAR = join(dirname(SCRIPT), "../adapters/opencode/lanzar.py");
 const timers = new Map();
 let lanzarTimer = null;
