@@ -6,6 +6,9 @@
    en otro buzón no responde (IDs repetidos entre buzones).
 2. Solo el `[bloqueo]` que el PM ENVIÓ (remitente propio) y espera respuesta
    exime del ATASCO; uno recibido sin leer no exime.
+3. M-598: pasado N reenvíos (wakes) de un mismo sin-leer sin ack, `wake`
+   entrega resumen («tienes K pendientes: M-.., haz ack») en vez del cuerpo
+   y `check` marca ATASCO aunque la sesión esté activa (N = TOPE_REENVIOS).
 """
 
 import datetime
@@ -131,6 +134,28 @@ class EscalaDuenoTest(unittest.TestCase):
         lineas2, _ = inbox.diagnostico(self.root, today=HOY, db_path=self.db)
         self.assertEqual([l for l in lineas2 if "decisión pendiente: PM-a" in l], [])
         self.assertTrue(any("decisión pendiente: claude M-1 " in l for l in lineas2))
+
+    def test_tope_reenvios_resumen_y_atasco(self):
+        tope = inbox.TOPE_REENVIOS
+        inbox.send(self.root, "PM-a", "PO", "uno", T0)
+        self.registro(**{"PM-a": "ses-A"})
+        make_db(self.db, [("ses-A", tc_ago(2), 0, 1)])  # activa sin ack
+        self.wakes(*(f"2026-11-19 11:{10 + i:02d} -0300 PM-a woke ses-A for M-1"
+                      for i in range(tope + 1)))
+        # pasado el tope: resumen en vez del cuerpo + ATASCO aunque activa
+        self.assertEqual(inbox.resumen_wake(self.root, "PM-a"),
+                         "tienes 1 pendientes: M-1, haz ack")
+        lineas, flags = inbox.diagnostico(self.root, today=HOY, db_path=self.db)
+        linea = next(l for l in lineas if l.startswith("PM-a:"))
+        self.assertIn("ATASCO", linea)
+        self.assertIn("reenv", linea)
+        self.assertTrue(any("ATASCO" in f and "reenv" in f for f in flags))
+        # bajo el tope: sin resumen y sin ATASCO con sesión activa
+        self.wakes(*(f"2026-11-19 11:{10 + i:02d} -0300 PM-a woke ses-A for M-1"
+                      for i in range(2)))
+        self.assertIsNone(inbox.resumen_wake(self.root, "PM-a"))
+        _, flags2 = inbox.diagnostico(self.root, today=HOY, db_path=self.db)
+        self.assertEqual([f for f in flags2 if "ATASCO" in f], [])
 
 
 if __name__ == "__main__":

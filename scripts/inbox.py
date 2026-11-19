@@ -57,6 +57,14 @@ FMT = "%Y-%m-%d %H:%M %z"
 AVISO_IMPERATIVOS = ("haz", "avanza", "pide", "corrige", "lanza", "revisa", "cierra")
 DECISION_RE = re.compile(r"\[decisi[oó]n-due[ñn]o\]", re.IGNORECASE)
 BLOQUEO_RE = re.compile(r"\[bloqueo\]", re.IGNORECASE)
+# M-598: tope de reenvíos (wakes que renombran un mismo sin-leer) sin ack.
+# Pasado el tope, `wake` entrega resumen (resumen_wake) en vez del cuerpo y
+# `check` marca ATASCO aunque la sesión esté activa. N propuesto = 5 con
+# evidencia: daño observado con 14 sin-leer reenviados 10-17 veces (sesión
+# activa sin ack, contexto llenado, check «sin atasco»); el umbral de
+# inactivo es 3 wakes (dp_atasco_wakes), así que 5 da aire a la sesión activa
+# y corta a mitad de camino del daño observado. Lo fija el dueño.
+TOPE_REENVIOS = 5
 
 
 @dataclass
@@ -707,18 +715,41 @@ def _ultima_actividad(db, sid: str | None):
     return fila[0] if fila and fila[0] is not None else None
 
 
+def _conteo_wakes(root: str, pm: str, ids: list[str]) -> dict[str, int]:
+    """Reenvíos por mensaje: wakes que nombran ese id para ese buzón sin ack.
+    Lo que `wake` reenvía una y otra vez: pasado TOPE_REENVIOS, resumen + ATASCO
+    aunque la sesión esté activa (M-598)."""
+    lineas = _lineas_wakes(root)
+    return {mid: sum(1 for _, p, woke, wids in lineas if woke and p == pm and mid in wids)
+            for mid in ids}
+
+
+def resumen_wake(root: str, pm: str) -> str | None:
+    """Resumen que `wake` entrega en vez del cuerpo cuando un sin-leer supera
+    el tope de reenvíos sin ack (M-598): «tienes K pendientes: M-.., haz ack».
+    None si no hay tope superado (el wake entrega normal)."""
+    noleidos = [m for m in messages(root, pm) if m.unread]
+    if not noleidos:
+        return None
+    conteos = _conteo_wakes(root, pm, [m.id for m in noleidos])
+    if not any(n > TOPE_REENVIOS for n in conteos.values()):
+        return None
+    ids = ", ".join(m.id for m in noleidos)
+    return f"tienes {len(noleidos)} pendientes: {ids}, haz ack"
+
+
 def _diagnostico_buzon(root: str, pm: str, noleidos: list[Message], lineas: list, sid: str | None,
                        db, today: datetime.datetime) -> tuple[str, str | None]:
     """(linea de diagnostico, flag de ATASCO o None) para un buzon.
 
     Atasco = sesion sin actividad hace mas de 15 min Y mismo sin-leer en 3+
-    wakes (ambas; una sola no basta). Sin sesion registrada = sin sesion.
-    Umbrales desde UMBRALES-UNICO (umbrales.leer).
+    wakes (ambas; una sola no basta), o cualquier sin-leer con mas de
+    TOPE_REENVIOS wakes aunque la sesion este activa (M-598). Sin sesion
+    registrada = sin sesion. Umbrales desde UMBRALES-UNICO (umbrales.leer).
     """
     u = umbrales.leer(root)
     ultimo = next((raw for raw, p, _, _ in reversed(lineas) if p == pm), None)
-    conteos = {m.id: sum(1 for _, p, woke, ids in lineas if woke and p == pm and m.id in ids)
-               for m in noleidos}
+    conteos = _conteo_wakes(root, pm, [m.id for m in noleidos])
     if sid is None:
         sesion_txt, inactiva, mins = "sin sesion registrada", False, None
     elif db is None:
@@ -738,11 +769,18 @@ def _diagnostico_buzon(root: str, pm: str, noleidos: list[Message], lineas: list
         nl = "ninguno"
     abiertos = [m.id for m in noleidos if m.sender == pm and BLOQUEO_RE.search(m.text)]
     repetidos = [mid for mid, n in conteos.items() if n >= u["dp_atasco_wakes"]]
+    topados = [mid for mid, n in conteos.items() if n > TOPE_REENVIOS]
     if abiertos:
         # ESCALA-DUENO (rework claude M-605): solo el [bloqueo] que el PM
         # ENVIÓ (remitente propio) y espera respuesta exime del ATASCO; uno
         # recibido sin leer no exime.
         veredicto, flag = f"bloqueado por {', '.join(abiertos)}", None
+    elif topados:
+        # M-598: pasado el tope de reenvíos sin ack, ATASCO aunque la sesión
+        # esté activa (el wake ya solo entrega resumen).
+        detalle = ", ".join(f"{mid} en {conteos[mid]} wakes" for mid in topados)
+        veredicto = f"ATASCO (reenvíos sin ack: {detalle}; supera tope {TOPE_REENVIOS})"
+        flag = f"{pm}: ATASCO reenvíos sin ack ({detalle})"
     elif sid is None:
         veredicto, flag = "sin sesion", None
     elif inactiva and repetidos:
