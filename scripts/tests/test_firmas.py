@@ -129,13 +129,13 @@ class ClaveReglaTest(unittest.TestCase):
         self.assertEqual(out[0]["evidencia"],
                          ["sleep 30; cat out", "sleep 60"])
 
-    def test_candado_import_misma_regla_una_firma(self):
+    def test_candado_regla_fuera_de_catalogo_no_agrega(self):
+        # DREAM-PARSER: 'import' no lo emite el guard (venía de líneas
+        # viejas cortadas en la primera comilla). Sin firma, sin agregación.
         log = ('2026-11-18T10:00:00 ses_a "import os" import d\n'
                '2026-11-18T10:01:00 ses_a "import python3 -c pass" import d\n')
-        out = firmas.bloqueo_guard(log, "ses_a")
-        self.assertEqual(len(out), 1)
-        self.assertEqual(out[0]["clave"], "import")
-        self.assertEqual(out[0]["n"], 2)
+        self.assertEqual(firmas.bloqueo_guard(log, "ses_a"), [])
+        self.assertEqual(firmas.bloqueo_no_parsean(log, "ses_a"), 2)
 
     def test_patron_vs_instancia_agregacion(self):
         """Mismo patrón relanzado no duplica firma; instancias sí cuentan.
@@ -163,6 +163,41 @@ class ClaveReglaTest(unittest.TestCase):
         self.assertEqual(f["n"], 2)
         self.assertEqual(f["devs"], 2)
         self.assertTrue(f["punto_critico"])
+
+
+class CatalogoReglasTest(unittest.TestCase):
+    """DREAM-PARSER: parser con escapes + catálogo único de reglas.
+
+    Rojo sin el cambio (verificado contra el firmas.py de la base):
+    la línea vieja da firma 'import', la escapada no parsea (corta en
+    la `\"`) y la regla inventada da firma.
+    """
+
+    LINEA_VIEJA = ('2026-11-18T15:36:36.665Z ses_e10b44900ffe0ksUSybTH9Z5OZ "python3 -c " '
+                   "import sys, unittest from unittest.mock import patch sys.path.insert(0, 'scripts') "
+                   'sys.path.insert(0, \'scri" segundo-plano')
+    LINEA_ESCAPADA = ('2026-11-19T01:00:00Z ses_nueva '
+                      '"python3 -c \'print(\\"hola\\")\'" sleep-umbral detalle')
+
+    def test_candado_linea_vieja_no_genera_import(self):
+        sid = "ses_e10b44900ffe0ksUSybTH9Z5OZ"
+        self.assertEqual(firmas.bloqueo_guard(self.LINEA_VIEJA, sid), [])
+        self.assertEqual(firmas.bloqueo_no_parsean(self.LINEA_VIEJA, sid), 1)
+
+    def test_candado_linea_escapada_actual_si_parsea(self):
+        sid, cmd, regla = firmas._linea_bloqueo(self.LINEA_ESCAPADA)
+        self.assertEqual(sid, "ses_nueva")
+        self.assertEqual(regla, "sleep-umbral")
+        self.assertEqual(cmd, "python3 -c 'print(\"hola\")'")
+        out = firmas.bloqueo_guard(self.LINEA_ESCAPADA, "ses_nueva")
+        self.assertEqual(len(out), 1)
+        self.assertEqual(out[0]["clave"], "sleep-umbral")
+        self.assertEqual(out[0]["n"], 1)
+
+    def test_candado_regla_fuera_de_catalogo_no_genera_firma(self):
+        log = ('2026-11-19T01:00:00Z ses_a "hace algo" regla-inventada d\n')
+        self.assertEqual(firmas.bloqueo_guard(log, "ses_a"), [])
+        self.assertEqual(firmas.bloqueo_no_parsean(log, "ses_a"), 1)
 
 
 class RelanzamientoTest(unittest.TestCase):
