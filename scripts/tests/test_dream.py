@@ -528,6 +528,42 @@ class EfectoTest(Base):
         self.assertTrue(real)
         self.assertIn("efecto real", salida)
 
+    def test_merge_tipo_fecha_se_resuelve_por_git_antes_que_iso(self):
+        """T1 F5b: rev ambiguo tipo fecha se resuelve por git, no como ISO."""
+        juguete = os.path.join(self.tmp.name, "juguete")
+        os.makedirs(juguete)
+        env = dict(os.environ,
+                   GIT_AUTHOR_DATE="2020-01-05T12:00:00-03:00",
+                   GIT_COMMITTER_DATE="2020-01-05T12:00:00-03:00")
+        for args in (["git", "init", "-q"],
+                     ["git", "config", "user.email", "t@t.cl"],
+                     ["git", "config", "user.name", "t"]):
+            r = subprocess.run(args, capture_output=True, text=True,
+                               cwd=juguete, timeout=60)
+            self.assertEqual(r.returncode, 0, r.stderr)
+        with open(os.path.join(juguete, "f.txt"), "w",
+                  encoding="utf-8") as f:
+            f.write("x\n")
+        for args in (["git", "add", "f.txt"],
+                     ["git", "commit", "-qm", "c"],
+                     ["git", "tag", "20261118"]):
+            r = subprocess.run(args, capture_output=True, text=True,
+                               cwd=juguete, timeout=60, env=env)
+            self.assertEqual(r.returncode, 0, r.stderr)
+        iso_git = subprocess.run(
+            ["git", "log", "-1", "--format=%cI", "20261118"],
+            capture_output=True, text=True, cwd=juguete,
+            timeout=60).stdout.strip()
+        esperado = dream._parse_iso(iso_git)
+        self.assertTrue(esperado is not None and esperado.year == 2020)
+        anterior = dream._repo_dream
+        dream._repo_dream = lambda: juguete
+        try:
+            fecha = dream._fecha_merge("20261118")
+        finally:
+            dream._repo_dream = anterior
+        self.assertEqual(fecha, esperado)
+
     def test_no_muta_nada(self):
         self.metricas([_fila("a1", self.A1, [USO_CLI]),
                        _fila("d1", self.D1, [self.OTRA])])
@@ -631,6 +667,26 @@ class CliTest(Base):
                       "2026-11-18T12:00:00-03:00")
         self.assertEqual(r.returncode, 2, r.stdout)
         self.assertIn("sin con qué comparar", r.stderr)
+
+    def test_uso_unico_mismo_texto_en_todos_los_errores(self):
+        """T2 F5b: un solo texto de uso (constante), mismos exits."""
+        import contextlib
+        import io
+
+        def _corre(argv):
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                codigo = dream.main(argv)
+            return codigo, err.getvalue()
+
+        c1, u1 = _corre(["dream.py"])
+        c2, u2 = _corre(["dream.py", "efecto", self.gestion])
+        self.assertEqual(c1, 2)
+        self.assertEqual(c2, 2)
+        self.assertIn("Uso:", u1)
+        self.assertIn("efecto <gestion> <clase|clave> <merge>", u2)
+        self.assertEqual(u1, u2)
+        self.assertEqual(u1, dream.USO.format(prog="dream.py"))
 
     def test_cli_efecto_sin_merge_falla_uso(self):
         r = self._cli("efecto", self.gestion)
