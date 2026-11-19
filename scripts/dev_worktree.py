@@ -1546,7 +1546,25 @@ def _rojo_sin_fix(project: str, base: str, head: str) -> None:
                          '--sin-rojo "<motivo>" si no cambia comportamiento')
 
 
-def _al_dia(project: str, number: int, head: str, sin_rojo: str | None = None) -> None:
+def _candados_borrados(project: str, base: str, head: str, candados_ok: str | None = None) -> str | None:
+    """El diff base..head no debe borrar aserciones sin motivo explícito (CANDADOS-GATE, dueño M-344).
+
+    Reutiliza scripts/candados.py: se conecta, no se reescribe. Devuelve el motivo
+    saneado (para el recibo) o None; sin motivo y con borrados, rechaza el merge.
+    """
+    import candados
+    motivo = (candados_ok or "").strip()
+    shas = [s for s in git(project, "rev-list", f"{_commit(project, base)}..{_commit(project, head)}").splitlines() if s]
+    borrados = candados.removed(project, shas)
+    if borrados and not motivo:
+        raise ValueError(f"candados: el PR borra {candados.summary(borrados)} sin justificación. "
+                         'Si la baja es intencional (refactor, limpieza, cambio de comportamiento), '
+                         'repite con --candados-ok "<motivo>" y el motivo queda en el recibo')
+    return motivo or None
+
+
+def _al_dia(project: str, number: int, head: str, sin_rojo: str | None = None,
+            candados_ok: str | None = None) -> None:
     """El head debe contener origin/main, pasar el gate y dar rojo sin su fix antes del merge."""
     git(project, "fetch", "origin", "main")
     try:
@@ -1557,19 +1575,21 @@ def _al_dia(project: str, number: int, head: str, sin_rojo: str | None = None) -
         raise ValueError(f"PR #{number} no está al día con main: su head {head[:12]} no contiene origin/main. "
                          "Reubícalo (dev_worktree.py reubicar, linea sincronizar o rebase del retoque), "
                          "vuelve a registrar el PR y repite")
+    _candados_borrados(project, git(project, "rev-parse", "refs/remotes/origin/main"), head, candados_ok)
     gate(project, head)
     if not sin_rojo:
         _rojo_sin_fix(project, git(project, "rev-parse", "refs/remotes/origin/main"), head)
 
 
-def _merge_pr(project: str, number: int, head, sin_rojo: str | None = None) -> str:
+def _merge_pr(project: str, number: int, head, sin_rojo: str | None = None,
+              candados_ok: str | None = None) -> str:
     """Mergea (con merge commit) solo el head dado y devuelve el SHA en main; si ya está mergeado,
     no vuelve a mergear. `head` es una función: solo se evalúa si falta el merge."""
     import pr_watch
     estado = json.loads(pr_watch._gh(project, "pr", "view", str(number), "--json", "state,mergeCommit"))
     if estado.get("state") != "MERGED":
         revisado = head()
-        _al_dia(project, number, revisado, sin_rojo)
+        _al_dia(project, number, revisado, sin_rojo, candados_ok)
         pr_watch._gh(project, "pr", "merge", str(number), "--merge", "--match-head-commit", revisado)
         estado = json.loads(pr_watch._gh(project, "pr", "view", str(number), "--json", "state,mergeCommit"))
     sha = (estado.get("mergeCommit") or {}).get("oid")
@@ -1579,15 +1599,31 @@ def _merge_pr(project: str, number: int, head, sin_rojo: str | None = None) -> s
     return sha
 
 
-def _mergear_linea(root: str, name: str, pedidos: list, pr: int, db_path: str, sin_rojo: str | None = None) -> dict:
+def _registrar_candados_ok(root: str, request_id: str, motivo: str | None) -> None:
+    """Deja el motivo de --candados-ok en el recibo antes del merge (CANDADOS-GATE)."""
+    import inbox
+    motivo = (motivo or "").strip()
+    if not motivo:
+        return
+    with inbox.launch_lock(root):
+        path = receipt(root, request_id)
+        data = json.loads(path.read_text())
+        data["candados_ok"] = motivo
+        inbox.write_request(str(path), data)
+
+
+def _mergear_linea(root: str, name: str, pedidos: list, pr: int, db_path: str, sin_rojo: str | None = None,
+                   candados_ok: str | None = None) -> dict:
     """El PR de una línea: merge del head que el PM registró, cierre de la línea y un aviso al PM."""
     import inbox
     entradas = [(_entry(root, i), json.loads(receipt(root, i).read_text())) for i in pedidos]
     if any("preview" not in data for _, data in entradas):
         raise ValueError(f"registra el preview de la línea (registrar-preview --linea {name}) antes del merge")
     entry, data = entradas[0]
+    for i in pedidos:
+        _registrar_candados_ok(root, i, candados_ok)
     sha = _merge_pr(entry["project"], pr, lambda: _preview_pr(entry, data, pr, None, require_open=True)["pr_head"],
-                    sin_rojo)
+                    sin_rojo, candados_ok)
     try:
         result = close_line(root, name, sha, db_path, synchronize=True)
     except ValueError as exc:
@@ -1598,11 +1634,14 @@ def _mergear_linea(root: str, name: str, pedidos: list, pr: int, db_path: str, s
                f"[encargo] línea {name} integrada: PR #{pr} mergeado en main {sha[:12]}; cerrados "
                f"{', '.join(i.split('--')[0] for i in result['cerrados'])}"
                f"{'; sin integrar: ' + ', '.join(result['sin_integrar']) if result['sin_integrar'] else ''}. "
-               f"{'Rojo sin el fix omitido: ' + sin_rojo + '. ' if sin_rojo else ''}Marca closed en STATUS.md.")
+               f"{'Rojo sin el fix omitido: ' + sin_rojo + '. ' if sin_rojo else ''}"
+               f"{'Candados-ok: ' + candados_ok.strip() + '. ' if (candados_ok or '').strip() else ''}"
+               "Marca closed en STATUS.md.")
     return result
 
 
-def mergear(root: str, request_id: str | None, pr: int | None, db_path: str, sin_rojo: str | None = None) -> dict:
+def mergear(root: str, request_id: str | None, pr: int | None, db_path: str, sin_rojo: str | None = None,
+            candados_ok: str | None = None) -> dict:
     """Merge del head revisado + cierre + aviso al PM, en un comando (dueño, 2026-11-13).
 
     Reemplaza gh pr merge, fetch, cerrar y el aviso «mergeado» a mano. Solo mergea el head que
@@ -1616,10 +1655,10 @@ def mergear(root: str, request_id: str | None, pr: int | None, db_path: str, sin
             raise ValueError("indica --pedido o --pr")
         found = _pedidos_de_pr(root, pr)
         if not found:
-            return retoque(root, pr, sin_rojo)
+            return retoque(root, pr, sin_rojo, candados_ok)
         lineas = {_entry(root, i).get("linea") for i in found}
         if len(lineas) == 1 and None not in lineas:
-            return _mergear_linea(root, lineas.pop(), found, pr, db_path, sin_rojo)
+            return _mergear_linea(root, lineas.pop(), found, pr, db_path, sin_rojo, candados_ok)
         request_id = _pedido_de_pr(root, pr)
     entry = _entry(root, request_id)
     data = json.loads(receipt(root, request_id).read_text())
@@ -1628,8 +1667,9 @@ def mergear(root: str, request_id: str | None, pr: int | None, db_path: str, sin
     if "preview" not in data:
         raise ValueError("registra el preview (dev_worktree.py preview) o --sin-preview antes del merge")
     number = data["pr"]
+    _registrar_candados_ok(root, request_id, candados_ok)
     sha = _merge_pr(entry["project"], number, lambda: _preview_pr(entry, data, pr, None, require_open=True)["pr_head"],
-                    sin_rojo)
+                    sin_rojo, candados_ok)
     try:
         result = close(root, request_id, sha, db_path, synchronize=True)
     except ValueError as exc:
@@ -1641,7 +1681,9 @@ def mergear(root: str, request_id: str | None, pr: int | None, db_path: str, sin
     inbox.send(root, entry["pm"], "mergear",
                f"[encargo] {entry['id'].split('--')[0]} integrado: PR #{number} mergeado en main {sha[:12]} "
                f"(pedido {request_id}); preview apagado, worktree y rama retirados, despliegue {despliegue}. "
-               f"{'Rojo sin el fix omitido: ' + sin_rojo + '. ' if sin_rojo else ''}Marca closed en STATUS.md.")
+               f"{'Rojo sin el fix omitido: ' + sin_rojo + '. ' if sin_rojo else ''}"
+               f"{'Candados-ok: ' + candados_ok.strip() + '. ' if (candados_ok or '').strip() else ''}"
+               "Marca closed en STATUS.md.")
     return result
 
 
@@ -1651,7 +1693,7 @@ def mergear(root: str, request_id: str | None, pr: int | None, db_path: str, sin
 TOPE_RETOQUE = 150
 
 
-def retoque(root: str, pr: int, sin_rojo: str | None = None) -> dict:
+def retoque(root: str, pr: int, sin_rojo: str | None = None, candados_ok: str | None = None) -> dict:
     """Retoque del PO: tope de líneas, gate sobre el head y merge de ese mismo head."""
     import inbox
     import pr_watch
@@ -1670,12 +1712,13 @@ def retoque(root: str, pr: int, sin_rojo: str | None = None) -> dict:
         raise ValueError(f"PR #{pr} agrega {datos['additions']} líneas: un retoque llega hasta {TOPE_RETOQUE}. "
                          "Encárgalo a un PM como pedido")
     head = datos["headRefOid"]
-    sha = _merge_pr(project, pr, lambda: head, sin_rojo)
+    sha = _merge_pr(project, pr, lambda: head, sin_rojo, candados_ok)
     try:
         sync_main(project, sha)
     except ValueError as exc:
         raise ValueError(f"retoque mergeado ({sha[:12]}) pero main local no se sincronizó: {exc}") from exc
     return {"pr": pr, "retoque": True, "head": head, "integrado": sha, "sin_rojo": sin_rojo,
+            "candados_ok": (candados_ok or "").strip() or None,
             "despliegue": despliegue.estado(project, sha)}
 
 
@@ -1778,6 +1821,8 @@ def main(argv: list[str] | None = None) -> int:
                      f"sin entrega, es un retoque del PO (hasta +{TOPE_RETOQUE} líneas, gate sobre el head)")
     parser.add_argument("--sin-rojo", metavar="MOTIVO", help="omite el rojo sin el fix (refactor, docs); el motivo "
                         "queda en el aviso")
+    parser.add_argument("--candados-ok", metavar="MOTIVO", help="acepta que el PR borre aserciones; el motivo "
+                        "queda en el recibo")
     parser = sub.add_parser("preview", help="PO: levanta y registra el preview de una entrega en un comando")
     parser.add_argument("root", help="directorio inbox, no su carpeta padre")
     who = parser.add_mutually_exclusive_group(required=True)
@@ -1825,7 +1870,7 @@ def main(argv: list[str] | None = None) -> int:
                                                      args.directorio, args.sha, args.rama_pr)
             result = each(fn) if args.linea else fn(args.pedido)
         elif args.action == "mergear":
-            result = mergear(args.root, args.pedido, args.pr, db, args.sin_rojo)
+            result = mergear(args.root, args.pedido, args.pr, db, args.sin_rojo, args.candados_ok)
         elif args.action == "preview":
             result = preview(args.root, args.pedido, args.pr, args.espera)
         elif args.action == "detener-preview":
