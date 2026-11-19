@@ -16,8 +16,9 @@
 2026-11-18 (dueño, M-66, EJEC-0E): el dueño permite el driver de despertar;
 Codex sigue fuera del flujo de la skill.
 
-2026-11-18 (dueño, más tarde): `inbox.py lanzar --harness codex` corre el dev en Codex
-(adapters/opencode/lanzar.py); el resto del flujo (pedido, entrega, gate) no cambia.
+2026-11-19 (dueño M-429, vía PO M-170): camino Codex de lanzar borrado
+(`--harness`, `_lanzar_codex`, caída a opencode); se recupera desde 0ef2c41
+cuando Codex tenga guard propio. adapters/codex/wake.py (despertar) sigue.
 
 No se rastrean scripts/tests/: sus fixtures con ramas codex/dev/ son la prueba
 exigida de que las entregas legadas se cierran, descartan y registran, no
@@ -47,11 +48,10 @@ class SinCodexTest(unittest.TestCase):
         candidatos = sorted((RAIZ / "scripts").glob("*.py"))
         candidatos += [p for p in sorted((RAIZ / "adapters").rglob("*"))
                        if p.is_file() and p.suffix in (".py", ".js", ".sh", ".md")]
-        # 2026-11-18 (dueño): `lanzar --harness codex` corre devs en Codex mientras duren sus límites.
-        # 2026-11-19 (dueño M-406, UMBRALES-UNICO): el archivo único de umbrales
-        # nombra cada harness solo como clave de número, sin lógica de flujo.
-        permitidos = {"scripts/dev_worktree.py", "adapters/codex/wake.py", "scripts/inbox.py",
-                      "adapters/opencode/lanzar.py", "scripts/umbrales.py"}
+        # M-429: lanzar ya no nombra a codex (inbox.py y lanzar.py fuera);
+        # 2026-11-19 (dueño M-406, UMBRALES-UNICO): umbrales.py nombra cada
+        # harness solo como clave de número, sin lógica de flujo.
+        permitidos = {"scripts/dev_worktree.py", "adapters/codex/wake.py", "scripts/umbrales.py"}
         for path in candidatos:
             texto = path.read_text(encoding="utf-8", errors="replace")
             for i, linea in enumerate(texto.splitlines(), 1):
