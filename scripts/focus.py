@@ -42,6 +42,7 @@ import datetime
 import glob
 import json
 import os
+import portable
 import re
 import sys
 from dataclasses import dataclass
@@ -370,12 +371,11 @@ def used_numbers(repo: str, prefix: str, pattern: str | None) -> set[int]:
 
 def claim(repo: str, prefix: str, by: str, pattern: str | None = None) -> str:
     """Hand out the next free number for prefix, atomically across concurrent PMs."""
-    import fcntl
     gr = gestion.raiz_gestion(repo) if gestion else repo
     ledger = os.path.join(gr, "focus", CLAIMS)
     os.makedirs(os.path.dirname(ledger), exist_ok=True)
     with open(ledger, "a+") as fh:
-        fcntl.flock(fh, fcntl.LOCK_EX)  # released when the file closes
+        portable.lock_exclusive(fh)  # released when the file closes
         n = max(used_numbers(repo, prefix, pattern), default=0) + 1
         fh.write(f"{prefix}\t{n}\t{by}\t{datetime.date.today().isoformat()}\n")
     return f"{n:03d}" if pattern else f"{prefix}-{n}"

@@ -2,9 +2,9 @@
 """El barrido avisa al PO los PR abiertos/listos, una vez por repositorio, PR y SHA."""
 from __future__ import annotations
 
-import fcntl
 import json
 from pathlib import Path
+import portable
 import re
 import shlex
 import subprocess
@@ -220,7 +220,7 @@ def scan(repo: str) -> list[str]:
         if not origin.stdout.strip():
             return []
         with (root/'.pr-watch.lock').open('a+') as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
+            portable.lock_exclusive(lock)
             name, pulls = _pulls(repo, _origin_name(origin.stdout.strip()))
             path = root/'.pr-watch.json'
             state = json.loads(path.read_text()) if path.exists() else {'notified': []}

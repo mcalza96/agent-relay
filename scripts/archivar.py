@@ -24,9 +24,9 @@ it. Why (D-283, 2026-11-03): inbox/PO.md held 107 KB with no unread row, and age
 from __future__ import annotations
 
 import datetime
-import fcntl
 import glob
 import os
+import portable
 import re
 import sys
 
@@ -99,7 +99,10 @@ def wakes(root: str, now: datetime.datetime, dry: bool) -> list[str]:
         return []
     # El mismo inode y candado que wake.log: ningún append se pierde al compactar.
     with f:
-        fcntl.flock(f, fcntl.LOCK_SH if dry else fcntl.LOCK_EX)
+        if dry:
+            portable.lock_shared(f)
+        else:
+            portable.lock_exclusive(f)
         lines = f.read().splitlines()
         def old(line: str) -> bool:
             age = inbox.age_hours(" ".join(line.split(" ")[:3]), now)

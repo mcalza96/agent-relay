@@ -1,9 +1,9 @@
 """Identidad persistente de las sesiones principales de Agent Relay."""
 from contextlib import contextmanager
-import fcntl
 import json
 import os
 from pathlib import Path
+import portable
 import re
 import subprocess
 import tempfile
@@ -29,7 +29,7 @@ def registry(root: str) -> dict:
 @contextmanager
 def locked(root: str):
     with open(Path(root, ".pm-sessions.lock"), "a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        portable.lock_exclusive(lock)
         yield
 
 

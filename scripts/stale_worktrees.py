@@ -165,8 +165,11 @@ def reap(repo: str, base: str, busy: set[str], older: float, now: float | None =
 
 
 def ps() -> list[tuple[int, int, str]]:
-    out = subprocess.run(["ps", "-axo", "pid=,ppid=,command="], capture_output=True,
-                         text=True).stdout
+    try:
+        out = subprocess.run(["ps", "-axo", "pid=,ppid=,command="], capture_output=True,
+                             text=True).stdout
+    except FileNotFoundError:
+        return []  # sin ps (Windows): no se observa nada, nada se detiene
     rows = []
     for line in out.splitlines():
         parts = line.split(None, 2)
