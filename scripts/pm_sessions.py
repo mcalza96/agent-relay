@@ -1,4 +1,13 @@
-"""Identidad persistente de las sesiones principales de Agent Relay."""
+"""Identidad persistente de las sesiones principales de Agent Relay.
+
+Registro unico (EJEC-0H): un solo archivo buzon -> {harness, id} que reemplaza
+a los tres registros heredados por harness. Las altas de opencode
+(`wake.py --pm`) escriben aqui con harness opencode; las de otros harnesses
+llegan por `inbox.py registrar`. Sin harness (legado recien migrado) se lee
+como opencode.
+"""
+
+
 from contextlib import contextmanager
 import fcntl
 import json
@@ -12,7 +21,7 @@ import uuid
 import gestion
 
 
-REGISTRY = ".pm-sessions.json"
+REGISTRY = ".sessions.json"
 
 
 def managed(pm: str) -> bool:
@@ -28,7 +37,7 @@ def registry(root: str) -> dict:
 
 @contextmanager
 def locked(root: str):
-    with open(Path(root, ".pm-sessions.lock"), "a") as lock:
+    with open(Path(root, ".sessions.lock"), "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         yield
 
@@ -75,6 +84,20 @@ def current(db, root: str, pm: str) -> str | None:
     entry = registry(root).get(pm, {})
     sid = entry.get("id")
     return sid if sid and not entry.get("creating") and eligible(db, root, sid) else None
+
+
+def sesion(root: str, pm: str, harness: str) -> str | None:
+    """Id de la sesion del buzon en ese harness, o None.
+
+    Chokepoint EJEC-0H: los drivers leen el unico por aqui y nunca su propio
+    archivo; el de otro harness lo despierta su propio driver. Sin harness
+    (legado opencode) vale opencode.
+    """
+    entry = registry(root).get(pm)
+    if (not isinstance(entry, dict) or entry.get("creating")
+            or entry.get("harness", "opencode") != harness):
+        return None
+    return entry.get("id") or None
 
 
 def api(binary, operation, sid=None, data=None):
@@ -127,12 +150,13 @@ def configure(db, root, pm, *, create, candidates, busy, adopt=None, replace=Non
                                  + " ".join(readers))
             retry = entry.get("creating") and (replace is None or entry.get("replaces") == replace)
             sid = previous if retry else "ses_" + uuid.uuid4().hex
-            records[pm] = {"id": sid, "creating": True, "replaces": replace or entry.get("replaces")}
+            records[pm] = {"id": sid, "harness": "opencode", "creating": True,
+                           "replaces": replace or entry.get("replaces")}
             save(root, records)
             if not eligible(db, root, sid):
                 create(sid, pm)
             if not eligible(db, root, sid):
                 raise RuntimeError(f"alta pendiente para {sid}. Repite el mismo comando para verificarla")
-        records[pm] = {"id": sid}
+        records[pm] = {"id": sid, "harness": "opencode"}
         save(root, records)
         return sid

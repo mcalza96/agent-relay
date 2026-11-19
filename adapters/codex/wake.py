@@ -5,7 +5,8 @@ Las 3 operaciones del harness (spec `decisiones/despertar-multi-harness-2026-11-
 todo lo propio de Codex vive aqui; la decision de cuando despertar vive en
 `scripts/despertar_nucleo.py`, que solo recibe estas operaciones inyectadas.
 
-- encontrar_sesion(root, pm): del buzon a la sesion (registro `inbox/.codex-sessions.json`).
+- encontrar_sesion(root, pm): del buzon a la sesion (registro unico
+  `inbox/.sessions.json`, EJEC-0H; solo vale el harness codex).
 - sesion_ocupada(sid): si tiene turno activo (cola pendiente o turno en curso con
   actividad reciente; `inProgress` solo va rancio: verificado 2026-11-18).
 - entregar_aviso(root, pm, sid, texto): lleva el aviso por la cola nativa
@@ -27,10 +28,10 @@ import time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../scripts"))
 import despertar_nucleo as nucleo  # noqa: E402
 import inbox  # noqa: E402
+import pm_sessions  # noqa: E402
 
 WAIT = 30 * 60  # igual que opencode hasta que el dueño diga otro (ver reporte EJEC-0E)
 POLL = 20
-REGISTRO = ".codex-sessions.json"
 # Un turno `inProgress` sin actividad reciente es de una sesion muerta (verificado
 # 2026-11-18: el unico inProgress, 019d8731-9eba-7390-8838-d519a64cf145, es del
 # 2026-04-13 con su rollout intacto desde entonces): pasado esto, cuenta libre.
@@ -56,10 +57,9 @@ def codex_home() -> str:
 
 
 def encontrar_sesion(root: str, pm: str) -> str | None:
-    """Del buzon a la sesion de Codex, por el registro local del buzon."""
+    """Del buzon a la sesion de Codex del unico; solo harness codex, nunca otro."""
     try:
-        with open(os.path.join(root, REGISTRO), encoding="utf-8") as f:
-            return (json.load(f) or {}).get(inbox.plain(pm))
+        return pm_sessions.sesion(root, inbox.plain(pm), "codex")
     except (OSError, ValueError):
         return None
 

@@ -125,7 +125,7 @@ class InboxTest(unittest.TestCase):
         self.assertEqual(inbox.pending(self.root, ""), "")
         self.assertEqual(inbox.pending(self.root, "NoExiste"), "")
 
-    # Los buzones PO y PM-* se resuelven solo por el registro (.pm-sessions.json, siempre
+    # Los buzones PO y PM-* se resuelven solo por el registro (.sessions.json, siempre
     # activo); estos candados prueban la heurística, que sigue rigiendo para los demás buzones.
     def test_buzon_propio_orden_env_sesion_titulo_nada(self):
         inbox.send(self.root, "rev-a", "PO", "one", T0)
