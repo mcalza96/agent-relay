@@ -624,6 +624,415 @@ def lanzar(root: str, pm: str, ticket: str, prompt: str, sender: str | None = No
         return uniq
 
 
+# --- EJEC-DP: diagnostico de PM parado + vigilancia, todo en `check` (sin comando nuevo) ---
+#
+# Umbrales configurables en UN solo lugar (minutos y conteos). Los tests los
+# ajustan con monkeypatch sobre este dict; el codigo los lee en cada llamada.
+UMBRALES = {
+    "atasco_inactivo_min": 15,  # sesion sin actividad (veredicto atasco)
+    "atasco_wakes": 3,          # mismo sin-leer en N+ wakes (veredicto atasco)
+    "stop_po_min": 30,          # STOP/reported quieto -> [bloqueo] solo al PO
+    "stop_claude_min": 60,      # ... quieto -> tambien a claude
+    "enjambre_quieto_min": 10,  # sin devs ni actividad PM + pendientes -> aviso
+}
+
+ESTADO_CHECK = ".check-estado.json"  # registro de enviados (sin duplicar nivel)
+DEP_RE = re.compile(r"\b[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+\b")  # IDs en Depends on
+TICKET_RE = re.compile(r"([A-Za-z0-9]+(?:-[A-Za-z0-9]+)*)")
+
+
+def _db_lectura(db_path: str | None = None):
+    """Conexion de solo lectura a la base de opencode, o None sin base."""
+    import sqlite3
+    path = (db_path or os.environ.get("OPENCODE_DB")
+            or os.path.expanduser("~/.local/share/opencode/opencode.db"))
+    if not path or not os.path.exists(path):
+        return None
+    try:
+        return sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    except Exception:
+        return None
+
+
+def _lineas_wakes(root: str) -> list[tuple[str, str, bool, list[str]]]:
+    """(linea cruda, pm, es_woke, ids) por linea bien formada de `.wakes.log`.
+
+    Formato que escribe `despertar_nucleo.registrar`: `<stamp> <pm> <what>`,
+    con stamp de 3 tokens; `woke <sid> for <ids>` anuncia no-leidos a una sesion.
+    """
+    try:
+        with open(os.path.join(root, ".wakes.log"), encoding="utf-8") as f:
+            texto = f.read()
+    except OSError:
+        return []
+    out = []
+    for raw in texto.splitlines():
+        partes = raw.split()
+        if len(partes) < 4:
+            continue
+        ids: list[str] = []
+        woke = len(partes) >= 8 and partes[4] == "woke" and partes[6] == "for"
+        if woke:
+            ids = partes[7:]
+        out.append((raw, partes[3], woke, ids))
+    return out
+
+
+def _sesion_registrada(root: str, pm: str) -> str | None:
+    """Id de sesion del buzon en `.pm-sessions.json` (cualquier harness), o None.
+
+    Sin sesion registrada = sin sesion, distinto de atasco. No exige elegibilidad
+    de checkout: el diagnostico mide actividad, no vigencia.
+    """
+    try:
+        entrada = pm_sessions.registry(root).get(pm)
+    except Exception:
+        return None
+    if isinstance(entrada, str):
+        return entrada or None
+    if isinstance(entrada, dict) and not entrada.get("creating"):
+        return entrada.get("id") or None
+    return None
+
+
+def _ultima_actividad(db, sid: str | None):
+    """max(time_created) de session_message en ms, o None sin datos."""
+    if db is None or not sid:
+        return None
+    try:
+        fila = db.execute("select max(time_created) from session_message where session_id = ?",
+                          (sid,)).fetchone()
+    except Exception:
+        return None
+    return fila[0] if fila and fila[0] is not None else None
+
+
+def _diagnostico_buzon(pm: str, noleidos: list[Message], lineas: list, sid: str | None,
+                       db, today: datetime.datetime) -> tuple[str, str | None]:
+    """(linea de diagnostico, flag de ATASCO o None) para un buzon.
+
+    Atasco = sesion sin actividad hace mas de 15 min Y mismo sin-leer en 3+
+    wakes (ambas; una sola no basta). Sin sesion registrada = sin sesion.
+    """
+    ultimo = next((raw for raw, p, _, _ in reversed(lineas) if p == pm), None)
+    conteos = {m.id: sum(1 for _, p, woke, ids in lineas if woke and p == pm and m.id in ids)
+               for m in noleidos}
+    if sid is None:
+        sesion_txt, inactiva, mins = "sin sesion registrada", False, None
+    elif db is None:
+        sesion_txt, inactiva, mins = f"sesion {sid}: sin base", False, None
+    else:
+        tc = _ultima_actividad(db, sid)
+        if tc is None:
+            sesion_txt, inactiva, mins = f"sesion {sid}: sin actividad", True, None
+        else:
+            mins = (today.timestamp() * 1000 - tc) / 60000
+            estado = "inactiva" if mins > UMBRALES["atasco_inactivo_min"] else "activa"
+            sesion_txt = f"sesion {sid}: {estado} hace {mins:.0f} min"
+            inactiva = mins > UMBRALES["atasco_inactivo_min"]
+    if noleidos:
+        nl = ", ".join(f"{mid} ({conteos[mid]} wakes)" for mid in conteos)
+    else:
+        nl = "ninguno"
+    repetidos = [mid for mid, n in conteos.items() if n >= UMBRALES["atasco_wakes"]]
+    if sid is None:
+        veredicto, flag = "sin sesion", None
+    elif inactiva and repetidos:
+        detalle = ", ".join(f"{mid} en {conteos[mid]} wakes" for mid in repetidos)
+        veredicto = f"ATASCO ({sesion_txt}; {detalle})"
+        hace = f" hace {mins:.0f} min" if mins is not None else ""
+        flag = f"{pm}: ATASCO sesion inactiva{hace} y sin leer repetido ({detalle})"
+    else:
+        veredicto, flag = "sin atasco", None
+    linea = (f"{pm}: ultimo wake: {ultimo or 'sin wakes'}; {sesion_txt}; "
+             f"sin leer: {nl}; veredicto: {veredicto}")
+    return linea, flag
+
+
+def _gestion_de(root: str) -> str | None:
+    """Carpeta de gestion si la raiz es su inbox (tiene epic-*/STATUS.md al lado)."""
+    g = os.path.dirname(os.path.abspath(root))
+    if glob.glob(os.path.join(g, "epic-*", "STATUS.md")):
+        return g
+    return None
+
+
+def _filas_status(gestion: str) -> list[tuple[str, str, list[str]]]:
+    """[(epica, ticket, celdas)] de todos los STATUS activos. Reusa el parseo de
+    cierre_auto (una sola semantica de fila); nunca STATUS-archivo."""
+    import cierre_auto  # noqa: E402  (perezoso: cierre_auto importa inbox)
+    filas = []
+    for ruta in sorted(glob.glob(os.path.join(gestion, "epic-*", "STATUS.md"))):
+        try:
+            with open(ruta, encoding="utf-8") as f:
+                texto = f.read()
+        except OSError:
+            continue
+        epic = os.path.basename(os.path.dirname(ruta))
+        for linea in texto.splitlines():
+            celdas = cierre_auto._celdas(linea)
+            if not celdas or len(celdas) < 4:
+                continue
+            if celdas[0].strip().lower() == "ticket":
+                continue
+            m = TICKET_RE.match(celdas[0].strip())
+            if not m:
+                continue
+            filas.append((epic, m.group(1), celdas))
+    return filas
+
+
+def _estado(celdas: list[str]) -> str:
+    return celdas[3].strip() if len(celdas) > 3 else ""
+
+
+def _empieza(estado: str, *prefs: str) -> bool:
+    e = estado.strip().lower()
+    return any(e.startswith(p) for p in prefs)
+
+
+def _cargar_estado(root: str) -> dict:
+    try:
+        with open(os.path.join(root, ESTADO_CHECK), encoding="utf-8") as f:
+            datos = json.load(f)
+            return datos if isinstance(datos, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _guardar_estado(root: str, estado: dict) -> None:
+    write_request(os.path.join(root, ESTADO_CHECK), estado)
+
+
+def _vigilancia(root: str, gestion: str, today: datetime.datetime, estado: dict,
+                filas: list[tuple[str, str, list[str]]]) -> tuple[list[str], list[str]]:
+    """STOP/`reported` quietos: a 30 min [bloqueo] SOLO al PO, a 60 min tambien
+    a claude. Sin duplicar avisos del mismo nivel (registro en estado)."""
+    lineas, flags = [], []
+    ahora = today.timestamp()
+    vistos = estado.setdefault("vigilancia", {})
+    if not isinstance(vistos, dict):
+        vistos = estado["vigilancia"] = {}
+    actuales = set()
+    for epic, ticket, celdas in sorted(filas):
+        motivo = _estado(celdas)
+        if not _empieza(motivo, "stop", "reported"):
+            continue
+        actuales.add(ticket)
+        huella = "|".join(celdas)
+        reg = vistos.get(ticket)
+        if not isinstance(reg, dict) or reg.get("hash") != huella:
+            reg = {"epic": epic, "hash": huella, "visto": ahora, "po": False, "claude": False}
+            vistos[ticket] = reg
+        quieto = (ahora - reg["visto"]) / 60
+        lineas.append(f"vigilancia: {ticket} ({epic}) quieto hace {quieto:.0f} min: {motivo}")
+        if quieto >= UMBRALES["stop_po_min"] and not reg.get("po"):
+            send(root, "PO", "check",
+                 f"[bloqueo] {ticket} ({epic}) quieto hace {quieto:.0f} min: {motivo} "
+                 "Revisa su STATUS o reasígnalo.")
+            reg["po"] = True
+            flags.append(f"PO: [bloqueo] {ticket} ({epic}) quieto hace {quieto:.0f} min")
+        if quieto >= UMBRALES["stop_claude_min"] and not reg.get("claude"):
+            send(root, "claude", "check",
+                 f"[bloqueo] {ticket} ({epic}) quieto hace {quieto:.0f} min (ya avisado al PO): "
+                 f"{motivo} Revisa su STATUS o reasígnalo.")
+            reg["claude"] = True
+            flags.append(f"claude: [bloqueo] {ticket} ({epic}) quieto hace {quieto:.0f} min")
+    for ticket in [t for t in vistos if t not in actuales]:
+        del vistos[ticket]
+    return lineas, flags
+
+
+def _devs_corriendo(root: str, db) -> dict:
+    """pm -> [tickets] con sesion busy en la base (registros de lanzamiento)."""
+    corriendo: dict = {}
+    if db is None:
+        return corriendo
+    try:
+        registros = launch_records(root)
+    except Exception:
+        return corriendo
+    for e in registros:
+        sid = e.get("session")
+        if not sid:
+            continue
+        try:
+            fila = db.execute("select time_busy, time_idle from session_v2 where id = ?",
+                              (sid,)).fetchone()
+        except Exception:
+            continue
+        if fila and (fila[0] or 0) > (fila[1] or 0):
+            corriendo.setdefault(e.get("pm") or "?", []).append(e.get("ticket") or "?")
+    return corriendo
+
+
+def _enjambre(root: str, gestion: str, today: datetime.datetime, db, estado: dict,
+              filas: list[tuple[str, str, list[str]]]) -> tuple[list[str], list[str]]:
+    """Sin dev corriendo + sin actividad PM en 10 min + tickets open/pending en
+    algun STATUS -> aviso al PO con minutos y lista; sin repetir."""
+    if db is None:
+        return ["enjambre: sin base, no se evalúa"], []
+    sids = []
+    try:
+        registros = pm_sessions.registry(root)
+    except Exception:
+        registros = {}
+    for pm in registros:
+        if pm_sessions.managed(pm):
+            sid = _sesion_registrada(root, pm)
+            if sid:
+                sids.append(sid)
+    ultima = None
+    for sid in sids:
+        tc = _ultima_actividad(db, sid)
+        if tc is not None and (ultima is None or tc > ultima):
+            ultima = tc
+    abiertos = sorted({t for _, t, c in filas if _empieza(_estado(c), "open", "pending")})
+    corriendo = _devs_corriendo(root, db)
+    if ultima is None:
+        return ["enjambre: sin actividad PM registrada, no se evalúa"], []
+    quieto = (today.timestamp() * 1000 - ultima) / 60000
+    base = (f"enjambre: devs corriendo: {sum(len(v) for v in corriendo.values())}; "
+            f"PM quieto hace {quieto:.0f} min; abiertos/pending: "
+            f"{', '.join(abiertos) if abiertos else 'ninguno'}")
+    enj = estado.setdefault("enjambre", {})
+    if not isinstance(enj, dict):
+        enj = estado["enjambre"] = {}
+    if corriendo or quieto <= UMBRALES["enjambre_quieto_min"] or not abiertos:
+        enj.pop("firma", None)
+        return [base + "; sin aviso"], []
+    firma = "|".join(abiertos)
+    if enj.get("firma") == firma:
+        return [base + "; ya avisado, no se repite"], []
+    send(root, "PO", "check",
+         f"[bloqueo] enjambre ocioso: sin dev corriendo y sin actividad PM hace {quieto:.0f} min; "
+         f"abiertos/pending: {', '.join(abiertos)}. Revisa lanzables sin choque o reasigna.")
+    enj["firma"] = firma
+    return [base + "; avisado al PO"], \
+        [f"PO: [bloqueo] enjambre ocioso hace {quieto:.0f} min (abiertos: {', '.join(abiertos)})"]
+
+
+def _archivos_ticket(gestion: str, ticket: str) -> tuple[bool, set[str]]:
+    """(encontrado, rutas en backticks de la seccion Files del ticket).
+
+    Sin archivos declarados = conjunto vacio (no se adivina). NO se infiere nada
+    de la prosa: solo backticks con `/` dentro de `## Files`.
+    """
+    rutas = sorted(glob.glob(os.path.join(gestion, "epic-*", "tickets", ticket + ".md")))
+    if not rutas:
+        return False, set()
+    try:
+        with open(rutas[0], encoding="utf-8") as f:
+            texto = f.read()
+    except OSError:
+        return False, set()
+    dentro, archivos = False, set()
+    for linea in texto.splitlines():
+        if re.match(r"##\s+Files\b", linea):
+            dentro = True
+            continue
+        if dentro and re.match(r"##\s+", linea):
+            break
+        if dentro:
+            for m in re.findall(r"`([^`]+)`", linea):
+                if "/" in m:
+                    archivos.add(m.strip())
+    return True, archivos
+
+
+def _lanzables(root: str, gestion: str, db, estado: dict,
+               filas: list[tuple[str, str, list[str]]]) -> tuple[list[str], list[str]]:
+    """Tickets open/pending con dependencias cerradas y sin choque de archivos
+    con tickets in progress. Avisa al PO si la lista no esta vacia y hay un PM
+    sin dev corriendo. NO infiere Depends on: solo IDs con guion en su celda."""
+    por_ticket: dict[str, list] = {}
+    for epic, ticket, celdas in filas:
+        por_ticket.setdefault(ticket, []).append((epic, celdas))
+    cerrados = {t for t, cs in por_ticket.items()
+                if all(_empieza(_estado(c), "closed") for _, c in cs)}
+    archivos_curso: set[str] = set()
+    for t, cs in por_ticket.items():
+        if any(_empieza(_estado(c), "in progress") for _, c in cs):
+            archivos_curso |= _archivos_ticket(gestion, t)[1]
+    candidatos = []
+    for t in sorted({t for t, cs in por_ticket.items()
+                     if any(_empieza(_estado(c), "open", "pending") for _, c in cs)}):
+        epic, celdas = por_ticket[t][0]
+        deps = DEP_RE.findall(celdas[2] if len(celdas) > 2 else "")
+        if any(d not in cerrados for d in deps):
+            continue
+        _, archivos = _archivos_ticket(gestion, t)
+        if archivos & archivos_curso:
+            continue
+        candidatos.append((t, epic, archivos))
+    lineas = [f"lanzable sin choque: {t} ({epic}): "
+              f"{', '.join(sorted(a)) if a else 'sin archivos declarados'}"
+              for t, epic, a in candidatos]
+    if not lineas:
+        lineas = ["lanzables sin choque: ninguno"]
+    flags: list[str] = []
+    corriendo = _devs_corriendo(root, db)
+    libres = [pm for pm in mailboxes(root)
+              if pm != "PO" and pm_sessions.managed(pm) and pm not in corriendo]
+    lan = estado.setdefault("lanzables", {})
+    if not isinstance(lan, dict):
+        lan = estado["lanzables"] = {}
+    if candidatos and libres:
+        firma = "|".join(t for t, _, _ in candidatos)
+        if lan.get("firma") != firma:
+            detalle = "; ".join(f"{t} ({', '.join(sorted(a)) if a else 'sin archivos declarados'})"
+                                for t, _, a in candidatos)
+            send(root, "PO", "check",
+                 f"[aviso] lanzables sin choque: {detalle}. "
+                 f"PM sin dev corriendo: {', '.join(sorted(libres))}.")
+            lan["firma"] = firma
+            flags.append(f"PO: [aviso] lanzables sin choque: "
+                         f"{', '.join(t for t, _, _ in candidatos)}")
+    elif not candidatos:
+        lan.pop("firma", None)
+    return lineas, flags
+
+
+def diagnostico(root: str, today: datetime.datetime | None = None,
+                db_path: str | None = None) -> tuple[list[str], list[str]]:
+    """Diagnostico EJEC-DP para `check`: por buzon (ultimo wake, actividad de
+    sesion, sin-leer con conteo de wakes, veredicto) + vigilancia STOP/reported
+    + alerta de enjambre ocioso + lanzables sin choque. Envía [bloqueo]/[aviso]
+    al PO (y a claude a 60 min) sin duplicar nivel; retorna (lineas, flags)."""
+    today = today or datetime.datetime.now().astimezone()
+    lineas: list[str] = []
+    flags: list[str] = []
+    db = _db_lectura(db_path)
+    try:
+        wakes = _lineas_wakes(root)
+        for pm in mailboxes(root):
+            noleidos = [m for m in messages(root, pm) if m.unread]
+            linea, flag = _diagnostico_buzon(pm, noleidos, wakes,
+                                             _sesion_registrada(root, pm), db, today)
+            lineas.append(linea)
+            if flag:
+                flags.append(flag)
+        gestion = _gestion_de(root)
+        if not gestion:
+            lineas.append("vigilancia: sin STATUS junto al buzón, solo buzón")
+            return lineas, flags
+        filas = _filas_status(gestion)
+        estado = _cargar_estado(root)
+        for parte in (_vigilancia(root, gestion, today, estado, filas),
+                      _enjambre(root, gestion, today, db, estado, filas),
+                      _lanzables(root, gestion, db, estado, filas)):
+            lineas.extend(parte[0])
+            flags.extend(parte[1])
+        _guardar_estado(root, estado)
+    finally:
+        try:
+            if db is not None:
+                db.close()
+        except Exception:
+            pass
+    return lineas, flags
+
+
 def check(root: str, max_hours: float, today: datetime.datetime | None = None) -> list[str]:
     today = today or datetime.datetime.now().astimezone()
     flags = []
@@ -709,11 +1118,14 @@ def main(argv: list[str] | None = None) -> int:
             print("ok")
         elif args.cmd == "check":
             flags = check(args.root, args.max_hours)
-            for f in flags:
+            lineas, mas = diagnostico(args.root)
+            for l in lineas:
+                print(l)
+            for f in flags + mas:
                 print(f"FLAG {f}")
-            if not flags:
+            if not flags and not mas:
                 print("ok")
-            return 1 if flags else 0
+            return 1 if (flags or mas) else 0
         elif args.cmd == "pending":
             out = pending(args.root, buzon_propio(args.root, titulo=args.titulo, sesion=args.sesion))
             if out:

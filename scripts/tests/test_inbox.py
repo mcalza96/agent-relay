@@ -270,12 +270,15 @@ class InboxTest(unittest.TestCase):
             self.assertIsNone(inbox.buzon_propio(self.root, titulo="rev-a", sesion="ses-PO2",
                                                  db_path=db_path2))
 
-    # Candado de superficie: inbox.py no depende de wake (sin import ni find_session);
-    # la identidad por sesión vive en _buzon_por_sesion con consulta acotada por session_id.
+    # Candado de superficie: inbox.py no depende del modulo wake (sin importarlo ni usar
+    # su heuristica find_session); los datos de `.wakes.log` se leen directo del archivo
+    # (EJEC-DP: el diagnostico cuenta wakes por buzon sin pasar por wake.py).
     def test_inbox_no_importa_wake(self):
         with open(os.path.abspath(inbox.__file__), encoding="utf-8") as f:
             src = f.read()
-        self.assertNotRegex(src, r"wake|find_session")
+        self.assertNotRegex(src, r"(?m)^\s*(import|from)\s+wake\b")
+        self.assertNotRegex(src, r"find_session")
+        self.assertIn(".wakes.log", src)
 
     def test_sin_db_sin_env_sin_titulo_vacio_y_exit_0(self):
         inbox.send(self.root, "PM-a", "PO", "one", T0)
@@ -380,7 +383,12 @@ class InboxTest(unittest.TestCase):
             self.assertIn("[inbox] PM-b: 1 sin leer (M-1)", out)
         self.assertEqual(run(["ack", self.root, "PM-a", "M-1"]), (0, "ok\n"))  # repetir el ack no falla
         self.assertEqual(run(["ack", self.root, "PM-a", "M-9"])[0], 2)  # un id que nunca existió sí
-        self.assertEqual(run(["check", self.root]), (0, "ok\n"))
+        # EJEC-DP: check muestra el diagnóstico por buzón y cierra con ok si no hay flags.
+        code, out = run(["check", self.root])
+        self.assertEqual(code, 0)
+        self.assertIn("PM-a:", out)
+        self.assertIn("ultimo wake:", out)
+        self.assertTrue(out.endswith("ok\n"))
 
     def test_inbox_js_pasa_titulo_y_sesion_a_pending(self):
         # Candado de superficie: si inbox.js vuelve a llamar pending sin el título o sin el
