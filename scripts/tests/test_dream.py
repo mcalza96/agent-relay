@@ -249,6 +249,187 @@ class PrepararTest(Base):
         self.assertEqual(self.paquetes(), [])
 
 
+class ValidarTest(Base):
+    """DREAM-F4: `validar` clasifica por las 5 reglas sin mutar el paquete.
+
+    Fixture: paquete esquema 2 con una propuesta válida y cinco
+    inválidas (una por regla). Cada test de rechazo muere si se quita su
+    regla (verificado por saboteo) y vive con ella. T1: escalón fuera de
+    1-4 se rechaza antes que justificación y escalón 4. T2: las firmas
+    de `propuestas_previas` cuentan como duplicadas entre corridas.
+    """
+
+    def _paquete(self, propuestas, nombre="0-2.json", previas=None):
+        path = os.path.join(self.tmp.name, "2026-11-18", nombre)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        datos = {"esquema": 2, "propuestas": propuestas}
+        if previas is not None:
+            datos["propuestas_previas"] = previas
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(datos, f, ensure_ascii=False)
+        return path
+
+    def _completa(self, **cambios):
+        prop = {"firma": {"clase": "uso_cli",
+                          "clave": "entregar sin --pedido"},
+                "escalon": 1, "devs": 3, "n": 7,
+                "caso_positivo": "entregar sin --pedido pasa y debe fallar",
+                "caso_negativo": "entregar con --pedido sigue pasando"}
+        prop.update(cambios)
+        return prop
+
+    def _f4(self):
+        valida = self._completa()
+        duplicada = self._completa(devs=4, n=9)
+        un_dev = {"firma": {"clase": "repeticion",
+                            "clave": "pytest <wt> obs:1"},
+                  "escalon": 1, "devs": 1, "n": 4,
+                  "caso_positivo": "pasa y debe fallar",
+                  "caso_negativo": "lo correcto sigue pasando"}
+        sin_justificar = {
+            "firma": {"clase": "repeticion", "clave": "reintento sin causa"},
+            "escalon": 2, "devs": 3, "n": 5,
+            "caso_positivo": "pasa y debe fallar",
+            "caso_negativo": "lo correcto sigue pasando"}
+        escalon4 = {"firma": {"clase": "uso_cli", "clave": "nota al dueño"},
+                    "escalon": 4,
+                    "por_que_no_mas_arriba": "solo el dueño decide",
+                    "devs": 3, "n": 6,
+                    "caso_positivo": "pasa y debe fallar",
+                    "caso_negativo": "lo correcto sigue pasando"}
+        sin_casos = {"firma": {"clase": "repeticion", "clave": "loop sin fin"},
+                     "escalon": 1, "devs": 2, "n": 3,
+                     "caso_positivo": "pasa y debe fallar"}
+        return self._paquete([valida, duplicada, un_dev, sin_justificar,
+                              escalon4, sin_casos])
+
+    def test_positivo_acepta_propuesta_completa(self):
+        salida, rechazadas = dream.validar([self._paquete([self._completa()])])
+        self.assertEqual(rechazadas, 0)
+        self.assertIn("aceptadas: 1", salida)
+        self.assertIn("uso_cli | entregar sin --pedido", salida)
+        self.assertIn("rechazadas: 0", salida)
+        self.assertIn("duplicadas: 0", salida)
+
+    def test_rechazo_duplicada_firma_con_propuesta_y_cuenta(self):
+        salida, rechazadas = dream.validar([self._f4()])
+        self.assertIn("aceptadas: 1", salida)
+        self.assertIn("rechazadas: 5", salida)
+        self.assertIn("duplicadas: 1", salida)
+        dups = [l for l in salida.splitlines()
+                if l.startswith("- ") and "duplicada" in l]
+        self.assertEqual(len(dups), 1)
+        self.assertIn("entregar sin --pedido", dups[0])
+
+    def test_rechazo_devs_menor_2(self):
+        salida, _ = dream.validar([self._f4()])
+        devs = [l for l in salida.splitlines() if "pytest <wt> obs:1" in l]
+        self.assertEqual(len(devs), 1)
+        self.assertIn("devs < 2", devs[0])
+
+    def test_rechazo_escalon_mayor_1_sin_justificacion(self):
+        salida, _ = dream.validar([self._f4()])
+        just = [l for l in salida.splitlines()
+                if "reintento sin causa" in l]
+        self.assertEqual(len(just), 1)
+        self.assertIn("por_que_no_mas_arriba", just[0])
+
+    def test_rechazo_escalon_4_aunque_justifique(self):
+        salida, _ = dream.validar([self._f4()])
+        cuatro = [l for l in salida.splitlines() if "nota al dueño" in l]
+        self.assertEqual(len(cuatro), 1)
+        self.assertIn("escalon 4", cuatro[0])
+
+    def test_rechazo_sin_casos(self):
+        salida, _ = dream.validar([self._f4()])
+        casos = [l for l in salida.splitlines() if "loop sin fin" in l]
+        self.assertEqual(len(casos), 1)
+        self.assertIn("caso_positivo", casos[0])
+
+    def test_rechazo_escalon_fuera_de_rango_aunque_justifique(self):
+        for escalon in (9, 0):
+            prop = self._completa(
+                escalon=escalon,
+                por_que_no_mas_arriba="la justificación no salva el rango",
+                firma={"clase": "repeticion",
+                       "clave": f"escalon {escalon}"})
+            salida, rechazadas = dream.validar([self._paquete([prop])])
+            self.assertEqual(rechazadas, 1, f"escalon={escalon}")
+            linea = [l for l in salida.splitlines()
+                     if f"escalon {escalon}" in l]
+            self.assertEqual(len(linea), 1)
+            self.assertIn("escalon", linea[0])
+
+    def test_positivo_escalones_1_a_3_con_justificacion_cuando_corresponde(self):
+        p1 = self._completa(firma={"clase": "uso_cli", "clave": "e1"})
+        p2 = self._completa(escalon=2, por_que_no_mas_arriba="porque sí",
+                            firma={"clase": "uso_cli", "clave": "e2"})
+        p3 = self._completa(escalon=3, por_que_no_mas_arriba="porque sí",
+                            firma={"clase": "uso_cli", "clave": "e3"})
+        salida, rechazadas = dream.validar([self._paquete([p1, p2, p3])])
+        self.assertEqual(rechazadas, 0)
+        self.assertIn("aceptadas: 3", salida)
+
+    def test_rechazo_duplicada_de_paquete_previo_y_cuenta(self):
+        firma = {"clase": "uso_cli", "clave": "entregar sin --pedido"}
+        self._paquete([self._completa(firma=firma)], nombre="previo.json")
+        nuevo = self._paquete(
+            [self._completa(firma=firma, devs=5)],
+            nombre="nuevo.json",
+            previas=[{"paquete": "previo.json"}])
+        salida, rechazadas = dream.validar([nuevo])
+        self.assertEqual(rechazadas, 1)
+        self.assertIn("aceptadas: 0", salida)
+        dups = [l for l in salida.splitlines()
+                if l.startswith("- ") and "duplicada" in l]
+        self.assertEqual(len(dups), 1)
+        self.assertIn("duplicadas: 1", salida)
+
+    def test_positivo_firma_no_listada_en_previo_se_evalua_por_merito(self):
+        self._paquete([self._completa()], nombre="previo.json")
+        otra = self._completa(firma={"clase": "repeticion",
+                                     "clave": "firma nueva"})
+        nuevo = self._paquete([otra], nombre="nuevo.json",
+                              previas=[{"paquete": "previo.json"}])
+        salida, rechazadas = dream.validar([nuevo])
+        self.assertEqual(rechazadas, 0)
+        self.assertIn("aceptadas: 1", salida)
+
+    def test_previo_inexistente_no_bloquea_la_corrida(self):
+        nuevo = self._paquete(
+            [self._completa()], nombre="nuevo.json",
+            previas=[{"paquete": "borrado.json"}])
+        salida, rechazadas = dream.validar([nuevo])
+        self.assertEqual(rechazadas, 0)
+        self.assertIn("aceptadas: 1", salida)
+
+    def test_negativo_esquema_distinto(self):
+        path = os.path.join(self.tmp.name, "viejo.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"esquema": 1, "propuestas": []}, f)
+        with self.assertRaises(ValueError):
+            dream.validar([path])
+
+    def test_negativo_sin_propuestas(self):
+        path = os.path.join(self.tmp.name, "sin.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"esquema": 2}, f)
+        with self.assertRaises(ValueError):
+            dream.validar([path])
+
+    def test_negativo_paquete_inexistente(self):
+        with self.assertRaises(ValueError):
+            dream.validar([os.path.join(self.tmp.name, "no-existe.json")])
+
+    def test_no_muta_el_paquete(self):
+        path = self._f4()
+        with open(path, "rb") as f:
+            antes = f.read()
+        dream.validar([path])
+        with open(path, "rb") as f:
+            self.assertEqual(f.read(), antes)
+
+
 class CliTest(Base):
     def _cli(self, *args):
         return subprocess.run(
@@ -280,6 +461,38 @@ class CliTest(Base):
         r = self._cli("estado", self.gestion)
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("metricas.jsonl", r.stderr)
+
+    def _paquete_cli(self, propuestas):
+        path = os.path.join(self.tmp.name, "paquete.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"esquema": 2, "propuestas": propuestas}, f)
+        return path
+
+    def _valida_cli(self):
+        return {"firma": {"clase": "uso_cli", "clave": "entregar sin --pedido"},
+                "escalon": 1, "devs": 3, "n": 7,
+                "caso_positivo": "pasa y debe fallar",
+                "caso_negativo": "lo correcto sigue pasando"}
+
+    def test_cli_validar_acepta_sale_0(self):
+        r = self._cli("validar", self._paquete_cli([self._valida_cli()]))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("aceptadas: 1", r.stdout)
+        self.assertIn("duplicadas: 0", r.stdout)
+
+    def test_cli_validar_rechaza_sale_1_con_regla(self):
+        mala = dict(self._valida_cli(), devs=1)
+        mala["firma"] = {"clase": "repeticion", "clave": "una sola vez"}
+        r = self._cli("validar", self._paquete_cli([self._valida_cli(), mala]))
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("aceptadas: 1", r.stdout)
+        self.assertIn("rechazadas: 1", r.stdout)
+        self.assertIn("devs < 2", r.stdout)
+
+    def test_cli_validar_sin_ruta_falla_uso(self):
+        r = self._cli("validar")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("Uso:", r.stderr)
 
 
 if __name__ == "__main__":
