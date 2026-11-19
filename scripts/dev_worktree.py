@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import sqlite3
 import subprocess
 import sys
@@ -1242,6 +1243,69 @@ def _soltar_candado() -> None:
         pass
 
 
+class TopeExcedido(ValueError):
+    """El gate no terminó antes del tope: ya está muerto y el gate queda rojo."""
+
+
+# GATE-TOPE (dueño, vía M-292): tope de tiempo del gate en segundos.
+TOPE_GATE = 900
+_TOPE_RE = re.compile(r"""^\s*gate_tope\s*=\s*"?(\d+)"?\s*(?:#.*)?$""")
+
+
+def _tope_gate(project: str) -> int:
+    """Tope del gate en segundos: `gate_tope = N` en .scrum.toml, 900 por defecto.
+
+    Única lectura: `_verificar_gate` y `_correr_en_temporal` pasan por aquí."""
+    for name in (".scrum.toml", "scrum.toml"):
+        try:
+            with open(os.path.join(project, name), encoding="utf-8") as f:
+                for line in f:
+                    m = _TOPE_RE.match(line)
+                    if m:
+                        try:
+                            tope = int(m.group(1))
+                        except ValueError:
+                            continue
+                        if tope > 0:
+                            return tope
+        except OSError:
+            continue
+    return TOPE_GATE
+
+
+def _correr_con_tope(args: list, cwd: str, env: dict | None, tope: int) -> tuple:
+    """Corre `args` con tope en segundos; devuelve (código, salida combinada).
+
+    Pasado el tope mata el process group completo (start_new_session + killpg, sin
+    huérfanos) y lanza TopeExcedido con la cola del log, para que el gate quede rojo."""
+    proc = subprocess.Popen(args, cwd=cwd, env=env, stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, text=True, errors="replace",
+                            start_new_session=True)
+    try:
+        salida, _ = proc.communicate(timeout=tope)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+        try:
+            salida, _ = proc.communicate(timeout=5)
+        except subprocess.TimeoutExpired:
+            # Un hijo en sesión propia (setsid) hereda el stdout y killpg no lo
+            # alcanza: esperar el EOF colgaría el gate. Se descarta la parcial,
+            # se cosecha el sh ya muerto (poll no bloquea) y se cierra el pipe.
+            salida = ""
+            proc.poll()
+            try:
+                proc.stdout.close()
+            except OSError:
+                pass
+        cola = "\n".join((salida or "").splitlines()[-20:])
+        raise TopeExcedido(f"gate excedio el tope de {tope} s; probable test colgado"
+                           + (f"\n{cola}" if cola else ""))
+    return proc.returncode, salida or ""
+
+
 def gate(project: str, sha: str) -> str:
     """Veredicto del gate sobre el SHA exacto; verde retorna el SHA, rojo es ValueError.
 
@@ -1264,24 +1328,31 @@ def gate(project: str, sha: str) -> str:
 
 def _verificar_gate(project: str, tip: str) -> None:
     import gestion
+    tope = _tope_gate(project)
     comando = gestion.gate(project)
     if comando is None:
         verifier = Path(project) / "scripts/verificar-commit.sh"
         if not verifier.is_file():
             raise ValueError('sin gate para el proyecto: declara gate = "<comando>" en .scrum.toml '
                              "o agrega scripts/verificar-commit.sh")
-        result = subprocess.run(["bash", str(verifier), tip], cwd=project)
-        if result.returncode:
-            raise ValueError(f"gate rechazado ({result.returncode}); se conserva el worktree")
+        codigo, salida = _correr_con_tope(["bash", str(verifier), tip], project, None, tope)
+        if salida:
+            sys.stdout.write(salida)
+        if codigo:
+            raise ValueError(f"gate rechazado ({codigo}); se conserva el worktree")
         return
-    codigo = _correr_en_temporal(project, tip, comando)
+    codigo = _correr_en_temporal(project, tip, comando, tope=tope)
     if codigo:
         raise ValueError(f"gate rechazado ({codigo}); se conserva el worktree")
 
 
-def _correr_en_temporal(project: str, tip: str, comando: str, preparar=None) -> int:
+def _correr_en_temporal(project: str, tip: str, comando: str, preparar=None, tope: int | None = None) -> int:
     """Corre `comando` en un worktree temporal limpio de `tip` (bajo el candado global) y lo retira.
-    `preparar(directorio)` ajusta el árbol antes de correr; devuelve el código de salida."""
+    `preparar(directorio)` ajusta el árbol antes de correr; devuelve el código de salida.
+    Pasado el tope (`tope`, o `gate_tope` de .scrum.toml) mata el process group y lanza
+    TopeExcedido: el gate queda rojo y nunca se guarda verde en la caché."""
+    if tope is None:
+        tope = _tope_gate(project)
     _tomar_candado()
     base = tempfile.mkdtemp(prefix="gate-")
     temporal = os.path.join(base, "wt")
@@ -1291,7 +1362,10 @@ def _correr_en_temporal(project: str, tip: str, comando: str, preparar=None) -> 
         if preparar:
             preparar(temporal)
         entorno = {**os.environ, "VERIFICAR_COMMIT_LOCK_DIR": os.path.join(base, "lock")}
-        return subprocess.run(["sh", "-c", comando], cwd=temporal, env=entorno).returncode
+        codigo, salida = _correr_con_tope(["sh", "-c", comando], temporal, entorno, tope)
+        if salida:
+            sys.stdout.write(salida)
+        return codigo
     finally:
         subprocess.run(["git", "-C", project, "worktree", "unlock", temporal], capture_output=True)
         try:
@@ -1496,7 +1570,11 @@ def _rojo_sin_fix(project: str, base: str, head: str) -> None:
             else:
                 Path(directorio, ruta).unlink(missing_ok=True)
 
-    if _correr_en_temporal(project, head, comando, revertir) == 0:
+    try:
+        paso = _correr_en_temporal(project, head, comando, revertir) == 0
+    except TopeExcedido:
+        return  # colgado no es verde: el gate no pasó, no hay fix que detectar
+    if paso:
         muestra = ", ".join(produccion[:3]) + (" …" if len(produccion) > 3 else "")
         raise ValueError(f"rojo sin el fix: el gate pasa con la producción de la base ({muestra}). "
                          "Ningún test detecta el cambio: agrega uno que falle sin él, o usa "
