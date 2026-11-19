@@ -57,14 +57,12 @@ FMT = "%Y-%m-%d %H:%M %z"
 AVISO_IMPERATIVOS = ("haz", "avanza", "pide", "corrige", "lanza", "revisa", "cierra")
 DECISION_RE = re.compile(r"\[decisi[oó]n-due[ñn]o\]", re.IGNORECASE)
 BLOQUEO_RE = re.compile(r"\[bloqueo\]", re.IGNORECASE)
-# M-598: tope de reenvíos (wakes que renombran un mismo sin-leer) sin ack.
-# Pasado el tope, `wake` entrega resumen (resumen_wake) en vez del cuerpo y
-# `check` marca ATASCO aunque la sesión esté activa. N propuesto = 5 con
-# evidencia: daño observado con 14 sin-leer reenviados 10-17 veces (sesión
-# activa sin ack, contexto llenado, check «sin atasco»); el umbral de
-# inactivo es 3 wakes (dp_atasco_wakes), así que 5 da aire a la sesión activa
-# y corta a mitad de camino del daño observado. Lo fija el dueño.
-TOPE_REENVIOS = 5
+# M-629 (R4, fix 2): corte de arranque. Solo cuentan los mensajes enviados
+# desde que este codigo entra (2026-11-19): la primera corrida sobre la
+# historia previa no inunda ni `check` ni el buzon de claude. Fecha fija a
+# proposito: es un corte unico de arranque, no una ventana movil (todo
+# mensaje nuevo es posterior y nunca se excluye por esto).
+CORTE_ARRANQUE = "2026-11-19 00:00 -0300"
 
 
 @dataclass
@@ -724,6 +722,12 @@ def _conteo_wakes(root: str, pm: str, ids: list[str]) -> dict[str, int]:
             for mid in ids}
 
 
+def _tope_reenvios(root: str) -> float:
+    """Tope M-598 desde UMBRALES-UNICO (R4 fix 4): reenvios sin ack antes del
+    resumen + ATASCO con sesion activa."""
+    return umbrales.leer(root)["dp_tope_reenvios"]
+
+
 def resumen_wake(root: str, pm: str) -> str | None:
     """Resumen que `wake` entrega en vez del cuerpo cuando un sin-leer supera
     el tope de reenvíos sin ack (M-598): «tienes K pendientes: M-.., haz ack».
@@ -732,7 +736,7 @@ def resumen_wake(root: str, pm: str) -> str | None:
     if not noleidos:
         return None
     conteos = _conteo_wakes(root, pm, [m.id for m in noleidos])
-    if not any(n > TOPE_REENVIOS for n in conteos.values()):
+    if not any(n > _tope_reenvios(root) for n in conteos.values()):
         return None
     ids = ", ".join(m.id for m in noleidos)
     return f"tienes {len(noleidos)} pendientes: {ids}, haz ack"
@@ -745,7 +749,7 @@ def _diagnostico_buzon(root: str, pm: str, noleidos: list[Message], lineas: list
 
     Atasco = sesion sin actividad hace mas de 15 min Y mismo sin-leer en 3+
     wakes (ambas; una sola no basta), o cualquier sin-leer con mas de
-    TOPE_REENVIOS wakes aunque la sesion este activa (M-598). Sin sesion
+    dp_tope_reenvios wakes aunque la sesion este activa (M-598). Sin sesion
     registrada = sin sesion. Umbrales desde UMBRALES-UNICO (umbrales.leer).
     «Bloqueado por» = el PM tiene [bloqueo] ENVIADO por él y sin responder
     en cualquier buzón (R3: el [bloqueo] de un PM vive en el buzón del PO,
@@ -776,7 +780,7 @@ def _diagnostico_buzon(root: str, pm: str, noleidos: list[Message], lineas: list
     abiertos = sorted(f"{pm2} {m2.id}" for pm2, m2 in pendientes
                       if m2.sender == pm and BLOQUEO_RE.search(m2.text))
     repetidos = [mid for mid, n in conteos.items() if n >= u["dp_atasco_wakes"]]
-    topados = [mid for mid, n in conteos.items() if n > TOPE_REENVIOS]
+    topados = [mid for mid, n in conteos.items() if n > u["dp_tope_reenvios"]]
     if abiertos:
         # ESCALA-DUENO R3 (rework claude M-613): el [bloqueo] que el PM ENVIÓ
         # vive en el buzón del PO, no en mensajes propios: PM bloqueado si
@@ -787,7 +791,7 @@ def _diagnostico_buzon(root: str, pm: str, noleidos: list[Message], lineas: list
         # M-598: pasado el tope de reenvíos sin ack, ATASCO aunque la sesión
         # esté activa (el wake ya solo entrega resumen).
         detalle = ", ".join(f"{mid} en {conteos[mid]} wakes" for mid in topados)
-        veredicto = f"ATASCO (reenvíos sin ack: {detalle}; supera tope {TOPE_REENVIOS})"
+        veredicto = f"ATASCO (reenvíos sin ack: {detalle}; supera tope {u['dp_tope_reenvios']})"
         flag = f"{pm}: ATASCO reenvíos sin ack ({detalle})"
     elif sid is None:
         veredicto, flag = "sin sesion", None
@@ -1051,14 +1055,47 @@ def _lanzables(root: str, gestion: str, db, estado: dict,
     return lineas, flags
 
 
+def _desde_corte(m: Message) -> bool:
+    """M-629 (R4, fix 2): el mensaje cuenta si es posterior al corte de
+    arranque. Fecha ilegible: cuenta (no se pierde un pendiente por un
+    formato malo)."""
+    try:
+        return (datetime.datetime.strptime(m.sent, FMT)
+                >= datetime.datetime.strptime(CORTE_ARRANQUE, FMT))
+    except ValueError:
+        return True
+
+
+def _posterior(pm2: str, m2: Message, pm: str, m: Message,
+                 orden: dict[tuple[str, str], int]) -> bool:
+    """M-629 (R4, fix 1): `m2` es posterior a `m`. Dentro del flujo de un
+    buzon manda el orden de llegada; entre buzones (el PO responde en el
+    buzon del PM, que se enumera antes que el del PO) manda la fecha: sin
+    esto la respuesta canonica nunca seria posterior."""
+    o1, o2 = orden[(pm, m.id)], orden[(pm2, m2.id)]
+    if o2 != o1:
+        if o2 > o1:
+            return True
+        try:
+            t1 = datetime.datetime.strptime(m.sent, FMT)
+            t2 = datetime.datetime.strptime(m2.sent, FMT)
+        except ValueError:
+            return False
+        return t2 > t1
+    return False
+
+
 def _decisiones_pendientes(root: str) -> list[tuple[str, Message]]:
     """Mensajes que exigen respuesta: [decisión-dueño] o [bloqueo] (R3).
 
     Esté LEÍDO o no: pendiente hasta respuesta con cita inequívoca (buzón+ID,
-    ej. «PM-a M-1», como la imprime `check`) o cita del ID en respuesta a ese
-    mismo buzón (posterior al mensaje). Los M-NNN se repiten entre buzones,
-    así que un número pelado en otro buzón no responde (rework claude M-605).
+    ej. «PM-a M-1», como la imprime `check`), cita del ID en su propio buzón
+    o cita del ID pelado en el buzón del remitente (R4 fix 1: el PO responde
+    M-597 en el buzón del PM con el número pelado), siempre posterior al
+    mensaje. Los M-NNN se repiten entre buzones, así que un número pelado en
+    otro buzón no responde (rework claude M-605).
     Cada copia escalada cuenta por su propio buzón+ID hasta que se la responda.
+    Solo cuentan los mensajes desde el corte de arranque (R4 fix 2).
     Los avisos del sistema (remitente "check": vigilancia, enjambre,
     lanzables, escalaciones) ni exigen ni dan respuesta: solo un humano
     responde. Si no, la propia escalación a claude se autorrespondería y los
@@ -1069,15 +1106,17 @@ def _decisiones_pendientes(root: str) -> list[tuple[str, Message]]:
                                         if m.sender != "check"]
     orden = {(pm, m.id): i for i, (pm, m) in enumerate(todas)}
     exigentes = [(pm, m) for pm, m in todas
-                 if DECISION_RE.search(m.text) or BLOQUEO_RE.search(m.text)]
+                 if (DECISION_RE.search(m.text) or BLOQUEO_RE.search(m.text))
+                 and _desde_corte(m)]
     pendientes = []
     for pm, m in exigentes:
         pat_id = re.compile(r"\b" + re.escape(m.id) + r"\b")
         pat_buzon_id = re.compile(r"\b" + re.escape(pm) + r"\s+" + re.escape(m.id) + r"\b")
         respondida = any(
-            (pm2, m2) != (pm, m) and orden[(pm2, m2.id)] > orden[(pm, m.id)]
+            (pm2, m2) != (pm, m)
             and (pat_buzon_id.search(m2.text)
-                 or (pm2 == pm and pat_id.search(m2.text)))
+                 or (pm2 in (pm, m.sender) and pat_id.search(m2.text)))
+            and _posterior(pm2, m2, pm, m, orden)
             for pm2, m2 in todas)
         if not respondida:
             pendientes.append((pm, m))
