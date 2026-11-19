@@ -28,13 +28,10 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../
 import despertar_nucleo as nucleo  # noqa: E402
 import inbox  # noqa: E402
 import pm_sessions  # noqa: E402
-
-WAIT = 30 * 60  # igual que opencode hasta que el dueño diga otro (ver reporte EJEC-0E)
-POLL = 20
+import umbrales  # noqa: E402
 # Un turno `inProgress` sin actividad reciente es de una sesion muerta (verificado
 # 2026-11-18: el unico inProgress, 019d8731-9eba-7390-8838-d519a64cf145, es del
 # 2026-04-13 con su rollout intacto desde entonces): pasado esto, cuenta libre.
-OCUPADA_FRESCURA_S = 15 * 60
 
 TEXT = nucleo.AVISO
 
@@ -98,17 +95,21 @@ def _turno_en_curso(home: str, sid: str) -> bool:
             pass
 
 
-def _rollout_reciente(home: str, sid: str, ahora: float | None = None) -> bool:
+def _rollout_reciente(home: str, sid: str, ahora: float | None = None,
+                      frescura_s: float | None = None) -> bool:
     ahora = time.time() if ahora is None else ahora
+    if frescura_s is None:
+        frescura_s = umbrales.POR_DEFECTO["codex_ocupada_frescura_s"]
     patron = os.path.join(home, "sessions", "*", "*", "*", f"rollout-*-{sid}.jsonl.zst")
     try:
         mtimes = [os.path.getmtime(p) for p in glob.glob(patron)]
     except OSError:
         return False
-    return any(ahora - m < OCUPADA_FRESCURA_S for m in mtimes)
+    return any(ahora - m < frescura_s for m in mtimes)
 
 
-def sesion_ocupada(sid: str, home: str | None = None) -> bool:
+def sesion_ocupada(sid: str, home: str | None = None,
+                   frescura_s: float | None = None) -> bool:
     """Si la sesion tiene un turno activo.
 
     Cola pendiente en `queue_1.sqlite`, o turno `inProgress` en
@@ -120,7 +121,7 @@ def sesion_ocupada(sid: str, home: str | None = None) -> bool:
     casa = home or codex_home()
     if sid in _hilos_con_cola(casa):
         return True
-    return _turno_en_curso(casa, sid) and _rollout_reciente(casa, sid)
+    return _turno_en_curso(casa, sid) and _rollout_reciente(casa, sid, frescura_s=frescura_s)
 
 
 def entregar_aviso(root: str, pm: str, sid: str, texto: str, runner=None) -> bool:
@@ -148,18 +149,24 @@ def entregar_aviso(root: str, pm: str, sid: str, texto: str, runner=None) -> boo
     return True
 
 
-def run(root: str, pm: str, wait: float = WAIT, poll: float = POLL, send=None) -> str:
+def run(root: str, pm: str, wait: float | None = None, poll: float | None = None, send=None) -> str:
     """Despierta la sesion Codex del buzon mientras lleguen ids nuevos sin leer."""
+    u = umbrales.leer(root)  # igual que opencode hasta que el dueño diga otro (reporte EJEC-0E)
+    if wait is None:
+        wait = u["codex_wait_s"]
+    if poll is None:
+        poll = u["codex_poll_s"]
     with nucleo.candado_buzon(root, pm) as libre:
         if not libre:
             return "another waker is on it"
         script = os.path.abspath(inbox.__file__)
+        ocupada = lambda sid: sesion_ocupada(sid, frescura_s=u["codex_ocupada_frescura_s"])
         return nucleo.bucle_despertar(
             root, pm,
             no_leidos=lambda: [m for m in inbox.messages(root, pm) if m.unread],
             anunciados=lambda sid: nucleo.ids_anunciados(root, pm, sid),
             encontrar_sesion=lambda: encontrar_sesion(root, pm),
-            ocupada=sesion_ocupada,
+            ocupada=ocupada,
             construir_aviso=lambda ids: TEXT.format(pm=pm, ids=", ".join(ids),
                                                    script=script, root=root),
             entregar=lambda sid, texto: entregar_aviso(root, pm, sid, texto),
