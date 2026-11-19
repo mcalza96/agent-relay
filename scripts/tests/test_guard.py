@@ -379,9 +379,6 @@ class GuardGitTest(unittest.TestCase):
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertEqual(json.loads(out.stdout), [b for _, b in cases])
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 @unittest.skipUnless(shutil.which("node"), "node no está instalado")
 class SegundoPlanoTest(unittest.TestCase):
@@ -571,3 +568,7 @@ class ServidorPorWorktreeTest(unittest.TestCase):
         finally:
             for p in procs: p.kill(); p.wait()
             for d in dirs: d.cleanup()
+
+
+if __name__ == "__main__":
+    unittest.main()
