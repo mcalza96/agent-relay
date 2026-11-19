@@ -60,7 +60,11 @@ class RojoSinFixTest(unittest.TestCase):
 
     def test_archivo_nuevo_de_produccion_se_borra_al_revertir(self):
         test = "import unittest, nuevo\nclass T(unittest.TestCase):\n    def test_g(self): self.assertEqual(nuevo.g(), 3)\n"
-        self.rojo(self.commit({"nuevo.py": "def g(): return 3\n", "test_nuevo.py": test}))
+        head = self.commit({"nuevo.py": "def g(): return 3\n", "test_nuevo.py": test})
+        try:
+            self.rojo(head)
+        except ValueError:
+            self.fail("el gate debió fallar sin nuevo.py: ningún test detecta el fix")
 
     def test_solo_tests_no_corre_el_gate(self):
         head = self.commit({"test_src.py": TEST_TAUTOLOGICO})
