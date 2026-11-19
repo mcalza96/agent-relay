@@ -498,6 +498,45 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         dw.gate(str(self.project), self.git('rev-parse', 'main'))  # el cierre: mismo árbol, no recompila
         self.assertEqual((self.base/'gate.log').read_text().split(), [self.head])
 
+    def test_mergear_rechaza_pr_que_borra_assert_sin_motivo_y_lo_acepta_con_candados_ok(self):
+        # CANDADOS-GATE (dueño M-344): mergear rechaza el PR que borra aserciones sin
+        # --candados-ok; con motivo mergea y el motivo queda en el recibo y en el aviso.
+        e = self.launch()
+        tf = Path(e['directory'])/'scripts/tests/test_candado_demo.py'
+        tf.parent.mkdir(parents=True, exist_ok=True)
+        tf.write_text('import unittest\nclass Demo(unittest.TestCase):\n'
+                      '    def test_x(self):\n        self.assertEqual(1, 1)\n')
+        self.git('add', 'scripts/tests/test_candado_demo.py', repo=e['directory'])
+        self.git('commit', '-qm', 'agrega test con assert', repo=e['directory'])
+        tf.write_text('import unittest\nclass Demo(unittest.TestCase):\n'
+                      '    def test_x(self):\n        pass\n')
+        self.git('commit', '-qam', 'borra assert sin motivo', repo=e['directory'])
+        sha = self.git('rev-parse', 'HEAD', repo=e['directory'])
+        self.deliver(e, sha)
+        merges = []
+        def gh_extra(*args):
+            if args[:2] == ('pr', 'merge'):
+                self.git('merge', '--ff-only', e['branch']); merges.append(args)
+                return ''
+            return json.dumps({'state': 'MERGED' if merges else 'OPEN',
+                               'mergeCommit': {'oid': self.git('rev-parse', 'main')} if merges else None})
+        self.gh_extra = gh_extra
+        with self.assertRaisesRegex(ValueError, 'candados'):
+            dw.mergear(str(self.root), e['id'], None, str(self.database))
+        self.assertEqual(merges, [])  # rechazado: main intacto
+        with self.assertRaisesRegex(ValueError, 'candados'):
+            dw.mergear(str(self.root), e['id'], None, str(self.database), None, '   ')
+        self.assertEqual(merges, [])
+        with patch.object(dw, 'sync_main'):
+            result = dw.mergear(str(self.root), e['id'], None, str(self.database),
+                                None, 'limpieza: el test no probaba nada')
+        self.assertEqual((result['status'], len(merges)), ('closed', 1))
+        recibo = json.loads(dw.receipt(str(self.root), e['id']).read_text())
+        self.assertEqual(recibo.get('candados_ok'), 'limpieza: el test no probaba nada')
+        avisos = inbox.messages(str(self.root), 'PM-test')
+        self.assertEqual(len(avisos), 1)
+        self.assertIn('Candados-ok: limpieza: el test no probaba nada.', avisos[0].text)
+
     def test_preparar_preview_valida_recibo_head_directorio_y_puerto(self):
         e = self.launch(); sha = self.commit(e)
         dw.deliver(str(self.root), e['id'], sha, e['directory'])
