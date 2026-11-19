@@ -1154,6 +1154,57 @@ def sweep(repo: str, now: float | None = None, idle: float = IDLE, stale: float 
     return done
 
 
+REAP_LOCK_NAME = "reap.lock"
+
+
+def _git_common_dir(repo: str) -> str:
+    """El dir git compartido por el repo y todos sus worktrees.
+
+    Si git no lo resuelve, cae a repo/.git: el reap sigue igual.
+    """
+    try:
+        r = subprocess.run(["git", "-C", repo, "rev-parse", "--git-common-dir"],
+                           capture_output=True, text=True)
+        d = (r.stdout or "").strip()
+        if r.returncode == 0 and d:
+            return d if os.path.isabs(d) else os.path.normpath(os.path.join(repo, d))
+    except Exception:
+        pass
+    return os.path.join(repo, ".git")
+
+
+def reap_lock_path(repo: str) -> str:
+    """El candado anti-solape del repo: vive en git-common-dir, así dos worktrees
+    del mismo repo resuelven al mismo archivo (realpath: /var es /private/var)."""
+    return os.path.join(os.path.realpath(_git_common_dir(repo)), REAP_LOCK_NAME)
+
+
+def _reap_try_lock(repo: str):
+    """Toma el candado anti-solape sin bloquear. Retorna el archivo con el
+    candado tomado, o None si otro --reap lo tiene (el que llega sale con 0).
+
+    Si el archivo no se abre o el flock falla por otra causa, retorna un archivo
+    sin candado real: el reap sigue (la disponibilidad manda sobre la exclusión).
+    """
+    path = reap_lock_path(repo)
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+    except OSError:
+        pass
+    try:
+        fh = open(path, "w")
+    except OSError:
+        return open(os.devnull, "w")
+    try:
+        fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        fh.close()
+        return None
+    except OSError:
+        pass  # flock no disponible: sigue sin exclusión antes que romper el reap
+    return fh
+
+
 def reap(repo: str, older: float = 24.0) -> list[str]:
     """Reap the stale worktrees and idle postgres of the app repo; log what it did in its mailbox."""
     root = gestion.inbox_root(repo)
@@ -1398,15 +1449,24 @@ def main(argv: list[str]) -> int:
             print("uso: wake.py --reap <repo> [--en-seco]", file=sys.stderr)
             return 2
         root = mailbox_root(repo)
-        t0 = time.monotonic()
-        if not en_seco:
-            for line in reap_finished(repo):
-                log(root, "aviso-dev", line)
+        candado = _reap_try_lock(repo)
+        if candado is None:
+            msg = "otro reap en curso, se omite este reap"
+            log(root, "reap", msg)
+            print(msg)
+            return 0
+        try:
+            t0 = time.monotonic()
+            if not en_seco:
+                for line in reap_finished(repo):
+                    log(root, "aviso-dev", line)
+                    print(line)
+            for line in reap_borrados(repo, en_seco=en_seco):
                 print(line)
-        for line in reap_borrados(repo, en_seco=en_seco):
-            print(line)
-        if en_seco:
-            print(f"reap en seco: {time.monotonic() - t0:.1f} s")
+            if en_seco:
+                print(f"reap en seco: {time.monotonic() - t0:.1f} s")
+        finally:
+            candado.close()
         return 0
     if len(argv) != 2:
         print(__doc__, file=sys.stderr)
