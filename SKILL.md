@@ -176,7 +176,9 @@ pending → in progress → reported → closed
     PR por pedido (`registrar-pr --pedido` los rechaza y deriva a `registrar-pr --linea`): el PM
     los integra a la línea con `integrar`, la pone al día con `linea sincronizar` y abre UN solo
     PR ya resuelto por línea. Luego hace push de la rama, abre el
-    PR y registra su identidad/head real con `registrar-pr`, que avisa al PO (el PM no escribe ese aviso); el PO autoriza y ejecuta el merge a main.
+    PR y registra su identidad/head real con `registrar-pr`: corre el gate sobre el head exacto
+    y en rojo no registra; el verde por árbol lo reutiliza `mergear` sin re-correr. `registrar-pr`
+    avisa al PO (el PM no escribe ese aviso); el PO autoriza y ejecuta el merge a main.
     El PO levanta la vista previa localhost del SHA del PR con un comando,
     `dev_worktree.py preview <gestion/inbox> --pr <N>`: reutiliza la registrada o arranca, espera y
     registra una nueva (`references/pr-preview.md`).

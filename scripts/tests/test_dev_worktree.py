@@ -115,6 +115,13 @@ class DevWorktreeFixture:
     def integrate(self, entry):
         self.git('merge','--ff-only',entry['branch'])
 
+    def evict_gate_cache(self):
+        # GATE-CACHE: registrar-pr ya dejó el árbol verde en la caché (scrum-gate-verde) y
+        # cerrar lo reutiliza sin re-correr. Para probar que cerrar corre el gate ante un
+        # árbol no cacheado (caché local, no viaja con el repo), se evicta aquí.
+        comunes = self.git('rev-parse','--path-format=absolute','--git-common-dir')
+        (Path(comunes)/'scrum-gate-verde').unlink(missing_ok=True)
+
 
 class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
     def test_crea_desde_main_bloquea_y_recupera_mismo_pedido(self):
@@ -186,11 +193,13 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         self.deliver(e,sha)
         with self.assertRaisesRegex(ValueError,'no está integrado'):self.close(e)
         self.assertTrue(Path(e['directory']).exists())
-        self.assertFalse((self.base/'gate.log').exists())
+        # GATE-CACHE: registrar-pr ya corrió el gate una vez; cerrar falló antes del gate.
+        self.assertEqual((self.base/'gate.log').read_text().splitlines(),[sha])
 
     def test_gate_rojo_busy_y_dirty_preservan_worktree(self):
         e=self.launch();sha=self.commit(e);self.deliver(e,sha);self.integrate(e)
         (self.base/'gate-red').touch()
+        self.evict_gate_cache()  # GATE-CACHE: cerrar debe correr el gate, no reutilizar el de registrar-pr
         with self.assertRaisesRegex(ValueError,'gate rechazado'):self.close(e)
         self.assertTrue(Path(e['directory']).exists())
         (self.base/'gate-red').unlink()
@@ -234,7 +243,8 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
             db.execute('delete from session_v2')
         with self.assertRaisesRegex(ValueError,'idle'):self.close(e)
         self.assertTrue(Path(e['directory']).exists())
-        self.assertFalse((self.base/'gate.log').exists())
+        # GATE-CACHE: registrar-pr ya corrió el gate una vez; cerrar falló en idle, antes del gate.
+        self.assertEqual((self.base/'gate.log').read_text().splitlines(),[sha])
 
     def test_sesion_borrada_por_el_reap_no_bloquea_el_cierre(self):
         e=self.launch();sha=self.commit(e);self.deliver(e,sha);self.integrate(e)
@@ -312,6 +322,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         e=self.launch();sha=self.commit(e);self.deliver(e,sha);self.integrate(e)
         gate=self.project/'scripts/verificar-commit.sh'
         gate.write_text('#!/bin/sh\ngit -c core.hooksPath=/dev/null commit --allow-empty -qm "Avance durante gate"\n')
+        self.evict_gate_cache()  # GATE-CACHE: cerrar debe correr el gate, no reutilizar el de registrar-pr
         with self.assertRaisesRegex(ValueError,'main cambió'):self.close(e)
         self.assertTrue(Path(e['directory']).exists())
         self.assertIn('locked',self.git('worktree','list','--porcelain'))
@@ -1012,8 +1023,9 @@ class GateDescartarTest(DevWorktreeFixture, unittest.TestCase):
             f.write(f"gate = '{comando}'\n")
 
     def test_gate_declarado_verde_cierra_sin_dejar_temporal(self):
-        e = self.launch(); sha = self.commit(e); self.deliver(e, sha); self.integrate(e)
+        e = self.launch(); sha = self.commit(e)
         self.con_gate(f'test "$(git rev-parse HEAD)" = {sha}')
+        self.deliver(e, sha); self.integrate(e)
         with patch.dict(os.environ, {'VERIFICAR_COMMIT_LOCK_DIR': str(self.base/'candado')}):
             result = self.close(e)
         self.assertEqual(result['status'], 'closed')
@@ -1024,6 +1036,7 @@ class GateDescartarTest(DevWorktreeFixture, unittest.TestCase):
     def test_gate_declarado_rojo_conserva_worktree_y_no_deja_temporal(self):
         e = self.launch(); sha = self.commit(e); self.deliver(e, sha); self.integrate(e)
         self.con_gate('exit 3')
+        self.evict_gate_cache()
         with patch.dict(os.environ, {'VERIFICAR_COMMIT_LOCK_DIR': str(self.base/'candado')}):
             with self.assertRaisesRegex(ValueError, 'gate rechazado'):
                 self.close(e)
@@ -1035,6 +1048,7 @@ class GateDescartarTest(DevWorktreeFixture, unittest.TestCase):
     def test_sin_gate_ni_script_el_error_dice_que_declarar(self):
         e = self.launch(); sha = self.commit(e); self.deliver(e, sha); self.integrate(e)
         (self.project/'scripts/verificar-commit.sh').unlink()
+        self.evict_gate_cache()
         with self.assertRaisesRegex(ValueError, r'declara gate = "<comando>" en \.scrum\.toml'):
             self.close(e)
         self.assertTrue(Path(e['directory']).exists())
