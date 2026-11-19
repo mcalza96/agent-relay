@@ -6,29 +6,19 @@ from pathlib import Path
 import portable
 import re
 import signal
-import subprocess
-
-
-def _run(*args):
-    try:
-        r = subprocess.run(args, capture_output=True, text=True, env=dict(os.environ, LC_ALL="C"))
-    except FileNotFoundError as exc:  # lsof/ps ausentes (Windows): error portable, no traceback crudo
-        raise ValueError(f'no se pudo observar {args[0]}: herramienta ausente en esta plataforma') from exc
-    if r.returncode not in (0, 1):
-        raise ValueError(f'no se pudo observar {args[0]}: {r.stderr.strip()}')
-    return r.stdout.strip()
+import subprocess  # lo usa portable.run_observe; los tests llegan vía pp.subprocess.run
 
 
 def identity(pid):
     if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 1:
         raise ValueError('PID inválido')
-    started = _run('ps', '-p', str(pid), '-o', 'lstart=')
+    started = portable.run_observe('ps', '-p', str(pid), '-o', 'lstart=')
     if not started:
         return None
-    rows = _run('lsof', '-a', '-p', str(pid), '-d', 'cwd', '-Fn').splitlines()
+    rows = portable.run_observe('lsof', '-a', '-p', str(pid), '-d', 'cwd', '-Fn').splitlines()
     paths = [row[1:] for row in rows if row.startswith('n')]
     if len(paths) != 1:
-        state = _run('ps', '-p', str(pid), '-o', 'stat=')
+        state = portable.run_observe('ps', '-p', str(pid), '-o', 'stat=')
         if not state or state.startswith('Z'):
             return None
         raise ValueError('cwd del proceso no observable')
@@ -38,11 +28,11 @@ def identity(pid):
 def listeners(port):
     if not isinstance(port, int) or isinstance(port, bool) or not 1 <= port <= 65535:
         raise ValueError('puerto inválido')
-    return {int(p) for p in _run('lsof', '-nP', '-tiTCP:' + str(port), '-sTCP:LISTEN').splitlines()}
+    return {int(p) for p in portable.run_observe('lsof', '-nP', '-tiTCP:' + str(port), '-sTCP:LISTEN').splitlines()}
 
 
 def loopback_listener(pid: int, port: int) -> bool:
-    rows = _run('lsof', '-nP', '-a', '-p', str(pid), f'-iTCP:{port}', '-sTCP:LISTEN', '-Fn')
+    rows = portable.run_observe('lsof', '-nP', '-a', '-p', str(pid), f'-iTCP:{port}', '-sTCP:LISTEN', '-Fn')
     addresses = [line[1:].rpartition(':')[0].strip('[]') for line in rows.splitlines()
                  if line.startswith('n')]
     try:

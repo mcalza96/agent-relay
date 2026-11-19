@@ -37,7 +37,9 @@ class NucleoSinHarnessTest(unittest.TestCase):
 
     def test_solo_importa_stdlib(self):
         arbol = ast.parse(self.fuente())
-        stdlib = sys.stdlib_module_names
+        # Enmienda 2 EJEC-P1: el núcleo usa el chokepoint `portable` (sin
+        # harness) para los candados; se acepta stdlib más `portable`, nada más.
+        permitidos = set(sys.stdlib_module_names) | {"portable"}
         for nodo in ast.walk(arbol):
             if isinstance(nodo, ast.Import):
                 modulos = [a.name.split(".")[0] for a in nodo.names]
@@ -46,7 +48,7 @@ class NucleoSinHarnessTest(unittest.TestCase):
             else:
                 continue
             for mod in modulos:
-                self.assertIn(mod, stdlib, f"el nucleo importa {mod}, fuera de stdlib")
+                self.assertIn(mod, permitidos, f"el nucleo importa {mod}: solo stdlib más portable")
 
     def test_driver_opencode_expone_las_tres_operaciones(self):
         sys.path.insert(0, os.path.join(HERE, ".."))

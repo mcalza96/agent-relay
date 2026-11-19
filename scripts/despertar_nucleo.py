@@ -9,7 +9,8 @@ Un driver por harness aporta tres operaciones (spec en
 
 El nucleo decide cuando despertar: no leidos, ids ya anunciados, espera por
 ocupado y registro en `.wakes.log`. No menciona ningun harness, no lee su
-base ni lo invoca: todo lo propio del harness llega inyectado. Solo stdlib.
+base ni lo invoca: todo lo propio del harness llega inyectado. Solo stdlib
+más `portable` (chokepoint de plataforma sin harness, Enmienda 2 EJEC-P1).
 
 Dueno 2026-11-18: cada harness conserva su espera actual; opencode la pone
 el driver (`adapters/opencode/wake.py`).
@@ -19,16 +20,8 @@ from __future__ import annotations
 import contextlib
 import datetime
 import os
+import portable
 import time
-
-try:
-    import fcntl
-except ImportError:  # Windows: no existe; abajo se usa msvcrt
-    fcntl = None  # type: ignore
-try:
-    import msvcrt
-except ImportError:  # POSIX: no existe; se usa fcntl
-    msvcrt = None  # type: ignore
 
 FORMATO = "%Y-%m-%d %H:%M %z"
 
@@ -44,36 +37,10 @@ def ruta_log(root: str) -> str:
     return os.path.join(root, ".wakes.log")
 
 
-def _bloquear(f, sin_espera: bool = False) -> bool:
-    """Candado exclusivo (sin_espera=True: no bloquea, dice si lo tomó).
-
-    Rama espejo de scripts/portable.py con solo stdlib: el candado EJEC-0C
-    (test_nucleo_sin_harness) exige que este módulo no importe nada fuera de
-    stdlib, así que no puede usar portable. fcntl en POSIX, msvcrt en Windows.
-    """
-    if fcntl is not None:
-        try:
-            fcntl.flock(f, fcntl.LOCK_EX | (fcntl.LOCK_NB if sin_espera else 0))
-        except BlockingIOError:
-            return False
-        return True
-    if msvcrt is not None:
-        pos = f.tell()
-        try:
-            f.seek(0)
-            msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK if sin_espera else msvcrt.LK_LOCK, 1)
-        except OSError:
-            return False
-        finally:
-            f.seek(pos)
-        return True
-    raise OSError("bloqueo de archivos no disponible en esta plataforma")
-
-
 def registrar(root: str, pm: str, what: str) -> None:
     stamp = datetime.datetime.now().astimezone().strftime(FORMATO)
     with open(ruta_log(root), "a", encoding="utf-8") as f:
-        _bloquear(f)
+        portable.lock_exclusive(f)
         f.write(f"{stamp} {pm} {what}\n")
 
 
@@ -97,7 +64,7 @@ def ids_anunciados(root: str, pm: str, sid: str) -> set[str]:
 def candado_buzon(root: str, pm: str):
     """Un despertador por buzon a la vez. Produce False si otro ya lo tiene."""
     with open(os.path.join(root, f".wake-{pm}.lock"), "w") as lock:
-        if not _bloquear(lock, sin_espera=True):
+        if not portable.try_lock_exclusive(lock):
             yield False
             return
         yield True

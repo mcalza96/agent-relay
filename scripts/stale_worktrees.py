@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import portable
 import re
 import subprocess
 import sys
@@ -67,10 +68,9 @@ def worktrees(repo: str) -> list[str]:
 def in_use() -> set[str]:
     """Directories some process has as its cwd (lsof; empty if it is missing)."""
     try:
-        out = subprocess.run(["lsof", "-a", "-d", "cwd", "-Fn"], capture_output=True,
-                             text=True, timeout=30).stdout
-    except (OSError, subprocess.TimeoutExpired):
-        return set()
+        out = portable.run_observe("lsof", "-a", "-d", "cwd", "-Fn", timeout=30)
+    except ValueError:
+        return set()  # sin lsof (Windows) o sin respuesta: nada se observa
     return {l[1:] for l in out.splitlines() if l.startswith("n")}
 
 
@@ -166,9 +166,8 @@ def reap(repo: str, base: str, busy: set[str], older: float, now: float | None =
 
 def ps() -> list[tuple[int, int, str]]:
     try:
-        out = subprocess.run(["ps", "-axo", "pid=,ppid=,command="], capture_output=True,
-                             text=True).stdout
-    except FileNotFoundError:
+        out = portable.run_observe("ps", "-axo", "pid=,ppid=,command=")
+    except ValueError:
         return []  # sin ps (Windows): no se observa nada, nada se detiene
     rows = []
     for line in out.splitlines():

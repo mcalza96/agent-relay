@@ -23,6 +23,7 @@ import shutil
 import signal
 import socket
 import subprocess
+import time
 
 try:
     import fcntl
@@ -39,6 +40,10 @@ else:
 
 ES_WINDOWS = os.name == "nt"
 
+# El loop bloqueante de Windows sondea cada tanto; `msvcrt.locking` con LK_LOCK
+# reintenta solo 10 veces (~1 s entre cada una) y se rinde con OSError.
+_MSVCRT_REINTENTO_SEG = 0.05
+
 
 # --- bloqueo de archivos -------------------------------------------------
 
@@ -47,17 +52,23 @@ def lock_exclusive(f) -> None:
     if fcntl is not None:
         fcntl.flock(f, fcntl.LOCK_EX)
     elif msvcrt is not None:
-        _msvcrt_lock(f, msvcrt.LK_LOCK)
+        _msvcrt_bloqueante(f)
     else:  # pragma: no cover - no hay plataforma sin fcntl ni msvcrt
         raise OSError("bloqueo de archivos no disponible en esta plataforma")
 
 
 def lock_shared(f) -> None:
-    """Candado compartido bloqueante (equivale a LOCK_SH). Se libera al cerrar."""
+    """Candado compartido bloqueante (equivale a LOCK_SH). Se libera al cerrar.
+
+    En Windows se usa LK_RLCK, que la CRT documenta como "de lectura" pero en
+    la práctica es EXCLUSIVO sobre la misma región: dos procesos no lo toman a
+    la vez. El caso de lectores concurrentes (test_compartido_admite_lectores)
+    solo cubre POSIX (fcntl); en Windows ese test no aplica.
+    """
     if fcntl is not None:
         fcntl.flock(f, fcntl.LOCK_SH)
     elif msvcrt is not None:
-        _msvcrt_lock(f, msvcrt.LK_RLCK)
+        _msvcrt_bloqueante(f)
     else:  # pragma: no cover - no hay plataforma sin fcntl ni msvcrt
         raise OSError("bloqueo de archivos no disponible en esta plataforma")
 
@@ -95,11 +106,32 @@ def unlock(f) -> None:
 
 
 def _msvcrt_lock(f, mode) -> None:
-    """Candado sobre 1 byte al inicio: token mutuo, no depende del contenido."""
+    """Un intento de candado sobre 1 byte al inicio: token mutuo, no espera."""
     pos = f.tell()
     try:
         f.seek(0)
         msvcrt.locking(f.fileno(), mode, 1)
+    finally:
+        f.seek(pos)
+
+
+def _msvcrt_bloqueante(f) -> None:
+    """Loop sobre LK_NBLCK hasta tomar el candado (no se rinde).
+
+    `msvcrt.locking` con LK_LOCK reintenta 10 veces y levanta OSError: un
+    candado retenido más de ~10 s se perdía y el llamador seguía sin candado
+    (eso le pasaba a despertar_nucleo). El loop sondea con LK_NBLCK hasta
+    tomarlo; ver test_bloqueo_windows_espera_retenido_mas_de_10s_simulado.
+    """
+    pos = f.tell()
+    try:
+        f.seek(0)
+        while True:
+            try:
+                msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+                return
+            except OSError:
+                time.sleep(_MSVCRT_REINTENTO_SEG)
     finally:
         f.seek(pos)
 
@@ -166,17 +198,20 @@ def have_tool(name: str) -> bool:
     return shutil.which(name) is not None
 
 
-def run_observe(*args: str) -> str:
+def run_observe(*args: str, timeout: float | None = None) -> str:
     """Ejecuta una herramienta de observación (lsof/ps) con LC_ALL=C.
 
     Levanta ValueError —igual que los llamadores esperan— si la herramienta
-    no existe en la plataforma (Windows), en vez de FileNotFoundError.
+    no existe en la plataforma (Windows), si agota la espera o si su salida
+    es distinta de 0/1, en vez de FileNotFoundError/TimeoutExpired crudos.
     """
     try:
-        r = subprocess.run(args, capture_output=True, text=True,
+        r = subprocess.run(args, capture_output=True, text=True, timeout=timeout,
                            env=dict(os.environ, LC_ALL="C"))
     except FileNotFoundError as exc:
         raise ValueError(f"no se pudo observar {args[0]}: ausente en {platform.system()}") from exc
+    except subprocess.TimeoutExpired as exc:
+        raise ValueError(f"no se pudo observar {args[0]}: agotó espera de {timeout}s") from exc
     if r.returncode not in (0, 1):
         raise ValueError(f"no se pudo observar {args[0]}: {r.stderr.strip()}")
     return r.stdout.strip()
