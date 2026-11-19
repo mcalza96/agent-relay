@@ -92,6 +92,30 @@ class StaticFlags(unittest.TestCase):
         self.assertIn("no '$ command'", flags[0])
 
 
+class GateMode(unittest.TestCase):
+    def test_gate_ignores_ellipsis_in_command_line(self):
+        text = "```\n$ ls ~/.codex/sessions/.../rollout-019d8731.jsonl.zst\n-rw-r--r-- 1 u s 34058 f.jsonl.zst\n```\n"
+        self.assertEqual(len(cr.static_flags(cr.parse(text))), 1)
+        self.assertEqual(cr.static_flags(cr.parse(text), gate=True), [])
+
+    def test_gate_ignores_block_without_command(self):
+        text = "```\ncontenido pegado...\nsin linea de comando\n```\n"
+        self.assertEqual(len(cr.static_flags(cr.parse(text))), 2)
+        self.assertEqual(cr.static_flags(cr.parse(text), gate=True), [])
+
+    def test_gate_still_flags_trimmed_output(self):
+        text = "```\n$ cat out.txt\nline1\n...\nline9\n```\n"
+        self.assertEqual(len(cr.static_flags(cr.parse(text), gate=True)), 1)
+
+    def test_gate_still_flags_unicode_ellipsis_in_output(self):
+        text = "```\n$ ls\na…\n```\n"
+        self.assertEqual(len(cr.static_flags(cr.parse(text), gate=True)), 1)
+
+    def test_gate_keeps_unittest_verbose_exception(self):
+        text = "```\n$ t -v\ntest_a (m.C.test_a) ... ok\n```\n"
+        self.assertEqual(cr.static_flags(cr.parse(text), gate=True), [])
+
+
 class Rerun(unittest.TestCase):
     def test_all_match(self):
         code, out = run_main(REPORT, "--run")
