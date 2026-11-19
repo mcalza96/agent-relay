@@ -236,9 +236,118 @@ def integrate(root: str, request_id: str, db_path: str) -> dict:
                 raise ValueError(f"conflicto al integrar en {ln['branch']}: resuélvelo en {directory}, "
                                  "haz git add y git commit, y repite integrar")
             head = git(directory, "rev-parse", "HEAD")
+        else:
+            # Retomar tras una pausa: la integra se revirtió pero el tip sigue siendo
+            # ancestro, así que el merge sería un no-op y el contenido quedaría fuera.
+            # Se restaura revirtiendo el revierte, por este mismo flujo (LINEA-REVERT).
+            objetivo, accion = _aplicado_en_linea(directory, entry["id"])
+            if objetivo is not None and accion == "restaurar":
+                head = _on_line(ln)
+                ticket = entry.get("ticket") or request_id
+                try:
+                    head = _revertir_commit(directory, objetivo,
+                                            f"Reintegra {ticket} ({request_id}) en {ln['branch']}")
+                except _ConflictoRevert as exc:
+                    _bloqueo_revert(root, entry, ln, exc.archivos, f"reintegra de {request_id}")
+                    raise ValueError(f"conflicto al reintegrar {request_id} en {ln['branch']} "
+                                     f"({', '.join(exc.archivos) if exc.archivos else 'sin archivos listados'}): "
+                                     "revert abortado, línea intacta, PM avisado con [bloqueo]") from exc
         data["linea_integrada"] = head
         inbox.write_request(str(path), data)
         return data
+
+
+class _ConflictoRevert(ValueError):
+    """El `git revert` en la línea chocó: lleva los archivos en conflicto. El que lo
+    captura aborta primero, verifica la línea intacta, avisa al PM y relanza."""
+
+    def __init__(self, archivos: list[str]):
+        super().__init__("conflicto al revertir en la línea: "
+                         + (", ".join(archivos) if archivos else "sin archivos listados"))
+        self.archivos = archivos
+
+
+def _aplicado_en_linea(line_dir: str, request_id: str) -> tuple[str | None, str]:
+    """Estado del pedido en la historia de la línea, desde la cabeza hacia atrás.
+
+    El primer commit propio manda: `Integra`/`Reintegra` ⇒ "sacar" (devuelve ese SHA
+    para revertirlo); `Revierte integra` ⇒ "restaurar" (devuelve ese SHA para revertir
+    el revierte al retomar); nada propio ⇒ (None, "fuera"). El `(pedido)` entre
+    paréntesis desambigua (T-1 no es T-10).
+    """
+    for row in git(line_dir, "log", "--format=%H %s", "HEAD").splitlines():
+        sha, _, subject = row.partition(" ")
+        if f"({request_id})" not in subject:
+            continue
+        if subject.startswith("Revierte integra "):
+            return sha, "restaurar"
+        if subject.startswith("Integra ") or subject.startswith("Reintegra "):
+            return sha, "sacar"
+    return None, "fuera"
+
+
+def _revertir_commit(line_dir: str, objetivo: str, subject: str) -> str:
+    """`git revert` del commit con el mensaje dado; devuelve el SHA nuevo.
+
+    Sin reset ni --force: el revert crea un commit nuevo (`--no-edit` + amend solo
+    renombra ese commit recién creado). Conflicto ⇒ aborta, verifica la cabeza
+    intacta y lanza `_ConflictoRevert`; nunca resuelve a mano.
+    """
+    head = git(line_dir, "rev-parse", "HEAD")
+    partes = git(line_dir, "rev-list", "--parents", "-n", "1", objetivo).split()
+    args = ["revert", "--no-edit", objetivo] if len(partes) == 2 else ["revert", "-m", "1", "--no-edit", objetivo]
+    done = subprocess.run(["git", "-C", line_dir, *args], capture_output=True, text=True)
+    if done.returncode:
+        culpables = git(line_dir, "diff", "--name-only", "--diff-filter=U").splitlines()
+        subprocess.run(["git", "-C", line_dir, "revert", "--abort"], capture_output=True)
+        if git(line_dir, "rev-parse", "HEAD") != head:
+            raise ValueError("el abort del revert dejó la línea en un estado distinto; requiere revisión")
+        raise _ConflictoRevert(culpables)
+    git(line_dir, "commit", "--amend", "-m", subject, "-m", f"Revierte {objetivo}.")
+    return git(line_dir, "rev-parse", "HEAD")
+
+
+def _bloqueo_revert(root: str, entry: dict, ln: dict, archivos: list[str], operacion: str) -> None:
+    """Avisa al PM con [bloqueo] qué archivo frenó el revert en su línea."""
+    import inbox
+    culpables = ", ".join(archivos) if archivos else "sin archivos listados"
+    inbox.send(root, entry["pm"], "dev_worktree",
+               f"[bloqueo] {operacion} de {entry['id']} en {ln['branch']} en conflicto "
+               f"({culpables}): revert abortado, línea intacta. Resuélvelo a mano en "
+               f"{ln['directory']} y repite.")
+
+
+def _revertir_integra(root: str, entry: dict, motivo: str) -> str | None:
+    """Chokepoint LINEA-REVERT: saca al pedido de su línea revirtiendo su integra.
+
+    Solo si el pedido tiene línea abierta y su `Integra` está aplicada: `git revert -m 1`
+    en el worktree de la línea con mensaje `Revierte integra <ticket> (<pedido>): <motivo>`.
+    Si ya estaba revertido (pausa anterior) no toca nada y devuelve ese revierte:
+    idempotente. Sin línea, sin línea abierta o sin integra propia ⇒ None, sin tocar nada.
+    También es el camino de pausar un pedido en línea (no hay otro); retomar es `integrate`.
+    """
+    if not entry.get("linea"):
+        return None
+    path = _line_path(root, entry["linea"])
+    if not path.is_file() or json.loads(path.read_text()).get("status") != "open":
+        return None
+    ln = line(root, entry["linea"])
+    directory = ln["directory"]
+    _on_line(ln)
+    objetivo, accion = _aplicado_en_linea(directory, entry["id"])
+    if objetivo is None:
+        return None
+    if accion == "restaurar":
+        return objetivo
+    ticket = entry.get("ticket") or entry["id"]
+    try:
+        return _revertir_commit(directory, objetivo,
+                                f"Revierte integra {ticket} ({entry['id']}): {motivo}")
+    except _ConflictoRevert as exc:
+        _bloqueo_revert(root, entry, ln, exc.archivos, f"revert de Integra {entry['id']}")
+        raise ValueError(f"conflicto al revertir Integra {entry['id']} en {ln['branch']} "
+                         f"({', '.join(exc.archivos) if exc.archivos else 'sin archivos listados'}): "
+                         "revert abortado, línea intacta, PM avisado con [bloqueo]") from exc
 
 
 def sync_line(root: str, name: str) -> dict:
@@ -324,12 +433,15 @@ def _validar_base_consumidor(project: str, main: str) -> None:
             raise ValueError(f"la entrada canónica debe estar commiteada en main: {relative}")
 
 
-def _validar_base_auto_hospedada(project: str, base: str) -> None:
+def _validar_base_auto_hospedada(project: str, base: str, main: str) -> None:
     """En modo auto-hospedado (D-12) la base trae fuentes, no stubs.
 
-    Los cuatro módulos fuente deben estar commiteados idénticos a la skill
-    instalada y los plugins de OpenCode como entradas canónicas. Solo se mira
-    el commit base del worktree y la configuración local; nunca el ticket.
+    Los cuatro módulos fuente se comparan contra origin/main recién traído
+    (D12-BASE), no contra la skill instalada: lo que debe rechazarse es una
+    skill desfasada de main, no que la línea cambie inbox.py en su ticket.
+    Los plugins de OpenCode se comprueban como entradas canónicas en el
+    commit base. Solo se mira la base, origin/main y la configuración local;
+    nunca el ticket.
     """
     import install
     for relative, expected in install.entradas_plugins().items():
@@ -339,8 +451,8 @@ def _validar_base_auto_hospedada(project: str, base: str) -> None:
         fuente = install.contenido_fuente(name)
         if fuente is None:
             raise ValueError("sin skill instalada no se valida el modo auto-hospedado")
-        if _blob(project, base, f"scripts/{name}.py") != fuente.strip():
-            raise ValueError(f"el módulo fuente debe estar commiteado idéntico a la skill: scripts/{name}.py")
+        if _blob(project, main, f"scripts/{name}.py") != fuente.strip():
+            raise ValueError(f"la skill está desfasada de origin/main: scripts/{name}.py")
 
 
 # EJEC-LF (dueño M-396, PO M-154): ningún dev sin fila en STATUS. Todo lanzamiento
@@ -403,7 +515,7 @@ def prepare(root: str, entry: dict) -> dict:
     else:
         base = main
     if auto:
-        _validar_base_auto_hospedada(project, base)
+        _validar_base_auto_hospedada(project, base, main)
     Path(directory).parent.mkdir(parents=True, exist_ok=True)
     git(project, "worktree", "add", "-b", branch, directory, base)
     # El lock de Git añade protección aun frente a limpiadores que no conocen la metadata.
@@ -699,6 +811,9 @@ def close_sin_merge(root: str, request_id: str, reporte: str, db_path: str) -> d
     branch_ref = f"refs/heads/{entry['branch']}"
     with inbox.launch_lock(root):
         _idle(root, entry, db_path)
+        # LINEA-REVERT: si el pedido está integrado en su línea, se saca revirtiendo
+        # antes de retirar nada; el revert también cubre la pausa (mismo chokepoint).
+        revertido = _revertir_integra(root, entry, "cerrado sin merge")
         if Path(directory).exists():
             if metadata(directory) != {key: entry[key] for key in keys if key != "session"}:
                 raise ValueError("metadata no coincide")
@@ -706,7 +821,7 @@ def close_sin_merge(root: str, request_id: str, reporte: str, db_path: str) -> d
         present = subprocess.run(["git", "-C", project, "rev-parse", "--verify", branch_ref],
                                  capture_output=True, text=True)
         tip = present.stdout.strip() if present.returncode == 0 else None
-        if tip and subprocess.run(["git", "-C", project, "diff", "--quiet", entry["base"], tip]).returncode:
+        if tip and not revertido and subprocess.run(["git", "-C", project, "diff", "--quiet", entry["base"], tip]).returncode:
             raise ValueError("la rama trae cambios; un ticket de solo lectura no deja commits (usa el cierre con merge)")
         _retirar_worktree(project, directory, forzado=True)
         if tip:
@@ -1946,6 +2061,9 @@ def descartar(root: str, request_id: str, motivo: str, db_path: str) -> dict:
         if data["status"] == "delivered" and _ancestor(project, tip, git(project, "rev-parse", "refs/heads/main")):
             raise ValueError("el commit entregado ya está integrado en main: usa cerrar")
         _idle(root, entry, db_path)
+        # LINEA-REVERT: si el pedido está integrado en su línea, se saca revirtiendo
+        # antes de retirar nada; conflicto ⇒ aborta, línea intacta y [bloqueo] al PM.
+        _revertir_integra(root, entry, "cerrado sin merge")
         directory = entry["directory"]
         if Path(directory).exists():
             if metadata(directory) != {key: entry[key] for key in ("id", "project", "branch", "base", "gestion", "directory")}:
