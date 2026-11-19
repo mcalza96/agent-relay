@@ -7,6 +7,7 @@ import contextlib
 import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -53,13 +54,16 @@ class Base(unittest.TestCase):
             for e in entradas:
                 f.write(json.dumps(e, ensure_ascii=False) + "\n")
 
-    def recibo(self, rid, status="closed", mtime_iso=None):
+    def recibo(self, rid, status="closed", mtime_iso=None, extras=None):
         qdir = os.path.join(self.gestion, "inbox", ".lanzar")
         os.makedirs(qdir, exist_ok=True)
         path = os.path.join(qdir, f"{rid}.delivery")
+        datos = {"id": rid, "status": status,
+                 "project": "/tmp/inexistente"}
+        if extras:
+            datos.update(extras)
         with open(path, "w", encoding="utf-8") as f:
-            json.dump({"id": rid, "status": status,
-                       "project": "/tmp/inexistente"}, f)
+            json.dump(datos, f)
         if mtime_iso is not None:
             epoch = _epoch(mtime_iso)
             os.utime(path, (epoch, epoch))
@@ -187,6 +191,139 @@ class Candado2SinRecibo(Base):
                 if l.startswith("T4 |")][0]
         celdas = [c.strip() for c in fila.split("|")]
         self.assertEqual(celdas[1:6], ["sin dato"] * 5)
+
+
+class ReworkSoloLectura(Base):
+    """Rework M-680 fix 1: `ciclo` por CLI no toca cursor ni
+    `.sesiones/dream` (solo lectura). En v1 el `if` de `ciclo` caía al
+    bloque de `preparar` y escribía el paquete + movía el cursor."""
+
+    def _arbol(self, raiz):
+        snap = {}
+        for dirpath, _, nombres in os.walk(raiz):
+            for n in nombres:
+                p = os.path.join(dirpath, n)
+                with open(p, "rb") as f:
+                    snap[os.path.relpath(p, raiz)] = f.read()
+        return snap
+
+    def test_cli_ciclo_no_muta_sesiones(self):
+        self.lanzar([{"ts": "2026-11-18T09:00:00-03:00", "ticket": "T1",
+                       "session": "s1", "id": "T1--PM-x--1"}])
+        self.metricas([_fila_dev("s1", "T1", "2026-11-18T09:05:00-03:00",
+                                  420)])
+        self.recibo("T1--PM-x--1",
+                    mtime_iso="2026-11-18T12:00:00-03:00")
+        ses = os.path.join(self.gestion, ".sesiones")
+        antes = self._arbol(ses)
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = dream.main(["dream.py", "ciclo", self.gestion])
+        self.assertEqual(rc, 0)
+        self.assertIn("T1 | 420 | 0 | 0 | 10080 | 10800 | 0",
+                      buf.getvalue())
+        self.assertEqual(self._arbol(ses), antes)
+
+
+class ReworkEsperaNoNegativa(Base):
+    """Rework M-680 fix 2: relanzamiento antes del fin del dev previo
+    (solape o skew) espera 0 desde el fin real, nunca negativo."""
+
+    def test_relanzamiento_antes_del_fin_espera_cero(self):
+        # L1 09:00, S1 09:05+3600 (fin 10:05), L2 09:30 (antes del fin),
+        # S2 09:35+300 (fin 09:40), recibo 11:00.
+        # v1: espera = 09:30-10:05 = -3300.
+        self.lanzar([{"ts": "2026-11-18T09:00:00-03:00", "ticket": "T5",
+                       "session": "s1", "id": "T5--PM-x--1"},
+                      {"ts": "2026-11-18T09:30:00-03:00", "ticket": "T5",
+                       "session": "s2", "id": "T5--PM-x--2"}])
+        self.metricas([_fila_dev("s1", "T5", "2026-11-18T09:05:00-03:00",
+                                  3600),
+                        _fila_dev("s2", "T5", "2026-11-18T09:35:00-03:00",
+                                  300)])
+        self.recibo("T5--PM-x--2",
+                    mtime_iso="2026-11-18T11:00:00-03:00")
+        salida = dream.ciclo(self.gestion)
+        fila = [l for l in salida.splitlines()
+                if l.startswith("T5 |")][0]
+        # merge = 11:00 - max(10:05, 09:40) = 3300.
+        self.assertEqual(
+            fila, "T5 | 3600 | 0 | 300 | 3300 | 7200 | 1")
+
+    def test_ningun_tramo_negativo(self):
+        self.lanzar([{"ts": "2026-11-18T09:00:00-03:00", "ticket": "T5",
+                       "session": "s1", "id": "T5--PM-x--1"},
+                      {"ts": "2026-11-18T09:30:00-03:00", "ticket": "T5",
+                       "session": "s2", "id": "T5--PM-x--2"}])
+        self.metricas([_fila_dev("s1", "T5", "2026-11-18T09:05:00-03:00",
+                                  3600),
+                        _fila_dev("s2", "T5", "2026-11-18T09:35:00-03:00",
+                                  300)])
+        self.recibo("T5--PM-x--2",
+                    mtime_iso="2026-11-18T11:00:00-03:00")
+        salida = dream.ciclo(self.gestion)
+        for linea in salida.splitlines():
+            if " | " not in linea:
+                continue
+            celdas = [c.strip() for c in linea.split("|")]
+            if len(celdas) != 7 or celdas[0] == "ticket":
+                continue
+            for celda in celdas[1:]:
+                if celda == "sin dato":
+                    continue
+                self.assertGreaterEqual(int(celda), 0, linea)
+
+
+class ReworkMergeGitLog(Base):
+    """Rework M-680 fix 3: el merge sale de la hora del merge en main
+    (`git log` del commit verificado) si está disponible; si no, del
+    mtime del recibo (que cambia con copia/retoque)."""
+
+    def _repo_con_merge(self, cuando_iso):
+        repo = os.path.join(self.tmp.name, "repo")
+        env = dict(os.environ, GIT_AUTHOR_DATE=cuando_iso,
+                   GIT_COMMITTER_DATE=cuando_iso)
+        subprocess.run(["git", "init", "-q", repo], check=True)
+        subprocess.run(["git", "-C", repo, "-c", "user.email=t@t.cl",
+                        "-c", "user.name=t", "commit", "--allow-empty",
+                        "-m", "Merge pull request #9 from t/rama"],
+                       check=True, env=env, capture_output=True)
+        sha = subprocess.run(
+            ["git", "-C", repo, "rev-parse", "HEAD"], check=True,
+            capture_output=True, text=True).stdout.strip()
+        return repo, sha
+
+    def test_merge_prefiere_git_log(self):
+        # S1 09:05+420 (fin 09:12), merge real 12:00 en main,
+        # recibo retocado con mtime 15:00.
+        # v1 (solo mtime): merge = 15:00-09:12 = 20880, total 21600.
+        repo, sha = self._repo_con_merge("2026-11-18T12:00:00-03:00")
+        self.lanzar([{"ts": "2026-11-18T09:00:00-03:00", "ticket": "T6",
+                       "session": "s1", "id": "T6--PM-x--1"}])
+        self.metricas([_fila_dev("s1", "T6", "2026-11-18T09:05:00-03:00",
+                                  420)])
+        self.recibo("T6--PM-x--1", mtime_iso="2026-11-18T15:00:00-03:00",
+                    extras={"project": repo, "verified": sha})
+        salida = dream.ciclo(self.gestion)
+        fila = [l for l in salida.splitlines()
+                if l.startswith("T6 |")][0]
+        self.assertEqual(
+            fila, "T6 | 420 | 0 | 0 | 10080 | 10800 | 0")
+
+    def test_merge_cae_a_mtime_sin_git(self):
+        # sha inexistente en un proyecto inexistente: mtime manda.
+        self.lanzar([{"ts": "2026-11-18T09:00:00-03:00", "ticket": "T6",
+                       "session": "s1", "id": "T6--PM-x--1"}])
+        self.metricas([_fila_dev("s1", "T6", "2026-11-18T09:05:00-03:00",
+                                  420)])
+        self.recibo("T6--PM-x--1", mtime_iso="2026-11-18T12:00:00-03:00",
+                    extras={"project": "/tmp/inexistente",
+                            "verified": "0" * 40})
+        salida = dream.ciclo(self.gestion)
+        fila = [l for l in salida.splitlines()
+                if l.startswith("T6 |")][0]
+        self.assertEqual(
+            fila, "T6 | 420 | 0 | 0 | 10080 | 10800 | 0")
 
 
 if __name__ == "__main__":
