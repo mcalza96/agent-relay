@@ -13,6 +13,8 @@ Lección GATE-LOCK: todo test que llame `gate()` aísla VERIFICAR_COMMIT_LOCK_DI
 por fixture (el candado global lo retiene una suite ajena corriendo a la vez).
 """
 import datetime
+import contextlib
+import io
 import json
 import os
 import subprocess
@@ -27,6 +29,7 @@ from test_dev_worktree import DevWorktreeFixture  # noqa: E402
 import dev_worktree as dw  # noqa: E402
 import dream  # noqa: E402
 import gestion  # noqa: E402
+import umbrales  # noqa: E402
 
 
 def _iso_hace(dias=0, segundos=0):
@@ -348,6 +351,76 @@ class UmbralesTest(BaseUmbrales):
     def test_gestion_inexistente_falla_en_voz_alta(self):
         with self.assertRaises(ValueError):
             dream.umbrales([os.path.join(self.tmp.name, "no-existe")])
+
+
+class UmbralesDreamChokepointTest(BaseUmbrales):
+    """Candados UMBRALES-DREAM (dueño vía claude M-636, PO M-234): un solo
+    lector (`dream` vía `umbrales.leer`), `ticket_p90_s`/`gate_p90_s` en
+    POR_DEFECTO con 0 = sin umbral."""
+
+    def aplicado_hace(self, gestion, dias=10):
+        """El archivo se «aplicó» hace días: las filas recientes caen dentro."""
+        ts = (datetime.datetime.now().astimezone()
+              - datetime.timedelta(days=dias)).timestamp()
+        os.utime(os.path.join(gestion, "umbrales.json"), (ts, ts))
+
+    def test_ticket_p90_en_archivo_es_valido_y_dream_lo_ve_vigente(self):
+        g = self.gestion()
+        self.umbrales_json(g, {"ticket_p90_s": 1800, "gate_p90_s": 90})
+        self.aplicado_hace(g)
+        with contextlib.redirect_stderr(io.StringIO()) as ruido:
+            vigentes = umbrales.leer(g)
+        self.assertEqual(ruido.getvalue(), "")
+        self.assertEqual(vigentes["ticket_p90_s"], 1800)
+        self.assertEqual(vigentes["gate_p90_s"], 90)
+        self.metricas(g, [_fila_ticket(f"ses{i}", f"T-{i}", _iso_hace(1),
+                                       10 * i) for i in range(1, 26)])
+        self.gates(g, [_fila_gate(_iso_hace(1), i) for i in range(1, 26)])
+        salida = dream.umbrales([g])
+        doc = self.propuestos(g)
+        self.assertEqual(doc["ticket"]["actual_s"], 1800)
+        self.assertEqual(doc["gate"]["actual_s"], 90)
+        self.assertIn("ticket: actual 1800 s → propuesto 230 s "
+                      "(proyecto, n=25)", salida)
+
+    def test_cero_o_sin_clave_es_sin_umbral(self):
+        for i, datos in enumerate(({"ticket_p90_s": 0, "gate_p90_s": 0},
+                                   {})):
+            g = self.gestion(f"g-{i}")
+            self.umbrales_json(g, datos)
+            self.aplicado_hace(g)
+            self.metricas(g, [_fila_ticket(f"ses{i}", f"T-{i}", _iso_hace(1),
+                                           10 * i) for i in range(1, 26)])
+            self.gates(g, [_fila_gate(_iso_hace(1), i)
+                            for i in range(1, 26)])
+            with contextlib.redirect_stderr(io.StringIO()) as ruido:
+                vigentes = umbrales.leer(g)
+            self.assertEqual(ruido.getvalue(), "", msg=repr(datos))
+            self.assertEqual(vigentes["ticket_p90_s"], 0)
+            self.assertEqual(vigentes["gate_p90_s"], 0)
+            salida = dream.umbrales([g])
+            doc = self.propuestos(g)
+            self.assertIsNone(doc["ticket"]["actual_s"], msg=repr(datos))
+            self.assertIsNone(doc["gate"]["actual_s"], msg=repr(datos))
+            self.assertIn("ticket: actual sin umbral → propuesto 230 s",
+                          salida)
+
+    def test_clave_desconocida_sigue_invalidando_todo(self):
+        g = self.gestion()
+        self.umbrales_json(g, {"ticket_p90_s": 1800, "otra_clave": 1})
+        self.aplicado_hace(g)
+        with contextlib.redirect_stderr(io.StringIO()) as ruido:
+            vigentes = umbrales.leer(g)
+        self.assertEqual(vigentes, umbrales.POR_DEFECTO)
+        self.assertIn("[bloqueo]", ruido.getvalue())
+        self.metricas(g, [_fila_ticket(f"ses{i}", f"T-{i}", _iso_hace(1),
+                                       10 * i) for i in range(1, 26)])
+        self.gates(g, [_fila_gate(_iso_hace(1), i) for i in range(1, 26)])
+        salida = dream.umbrales([g])
+        doc = self.propuestos(g)
+        self.assertIsNone(doc["ticket"]["actual_s"])
+        self.assertIn("ticket: actual sin umbral → propuesto 230 s",
+                      salida)
 
     def test_cli_umbrales_y_uso(self):
         g = self.gestion()
