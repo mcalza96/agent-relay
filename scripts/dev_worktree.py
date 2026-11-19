@@ -770,7 +770,8 @@ def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: boo
                              "o junta los pedidos en una línea")
         observado = _pr_registration(entry, data, pr, sha)
         try:
-            gate(entry["project"], observado["pr_head"])
+            gate(entry["project"], observado["pr_head"],
+                 ticket=entry.get("ticket"), pr=pr)
         except ValueError as exc:
             # GATE-CACHE (dueño, vía claude M-266): registrar-pr corre el gate sobre el head
             # exacto; en rojo no registra. El verde queda en la caché por árbol
@@ -1173,6 +1174,30 @@ def sync_main(project: str, expected: str) -> None:
 GATE_LOCK = "/private/tmp/verificar-commit.lock"
 
 
+# DREAM-UMBRALES §0 (dueño, M-189): el gate deja una fila por corrida en
+# `<gestion>/.sesiones/gates.jsonl` (NUNCA en metricas.jsonl: dream la lee por
+# posición y cada fila es una sesión; mezclar tipos rompe `_agregar` y el cursor).
+GATES = "gates.jsonl"
+
+
+def _registrar_gate(project: str, fila: dict) -> None:
+    """Agrega 1 fila a `<gestion>/.sesiones/gates.jsonl` (append atómico).
+
+    Best-effort: si falla, avisa por stderr y el gate NO falla.
+    """
+    import gestion
+    try:
+        base = os.path.join(gestion.raiz_gestion(project), ".sesiones", GATES)
+        os.makedirs(os.path.dirname(base), exist_ok=True)
+        with open(base, "a", encoding="utf-8") as f:
+            f.write(json.dumps(fila, ensure_ascii=False) + "\n")
+            f.flush()
+            os.fsync(f.fileno())
+    except Exception as exc:
+        print(f"aviso: no se pudo registrar el gate en {GATES}: {exc}",
+              file=sys.stderr)
+
+
 def _candado_ruta() -> str:
     return os.environ.get("VERIFICAR_COMMIT_LOCK_DIR", GATE_LOCK)
 
@@ -1306,13 +1331,20 @@ def _correr_con_tope(args: list, cwd: str, env: dict | None, tope: int) -> tuple
     return proc.returncode, salida or ""
 
 
-def gate(project: str, sha: str) -> str:
+def gate(project: str, sha: str, ticket: str | None = None,
+         pr: int | None = None) -> str:
     """Veredicto del gate sobre el SHA exacto; verde retorna el SHA, rojo es ValueError.
 
     Con `gate = "<comando>"` en .scrum.toml corre el comando con `sh -c` en un
     worktree temporal limpio de ese SHA (con node_modules enlazados) bajo el
     candado global, y lo retira siempre. Sin `gate` corre
     `scripts/verificar-commit.sh <sha>` en el checkout principal, igual que hoy.
+
+    DREAM-UMBRALES §0: cada corrida que corre deja 1 fila en
+    `<gestion>/.sesiones/gates.jsonl` (`inicio`, `proyecto`, `ticket`, `pr`,
+    `duracion_s`, `resultado` ok|rojo|tope, `carga_1m` al partir). El registro
+    es best-effort (ver `_registrar_gate`) y un árbol ya verde en caché no es
+    corrida: no deja fila.
     """
     import gestion
     tip = _commit(project, sha)
@@ -1320,7 +1352,30 @@ def gate(project: str, sha: str) -> str:
     verdes = Path(git(project, "rev-parse", "--path-format=absolute", "--git-common-dir")) / "scrum-gate-verde"
     if verdes.is_file() and tree in verdes.read_text().split():
         return tip  # mismo árbol ya verde: el merge de un head al día no se recompila al cerrar
-    _verificar_gate(project, tip)
+    inicio = datetime.now().astimezone().isoformat(timespec="seconds")
+    try:
+        carga = round(os.getloadavg()[0], 2)
+    except OSError:
+        carga = None
+    t0 = time.monotonic()
+    resultado = "rojo"
+    try:
+        _verificar_gate(project, tip)
+    except TopeExcedido:
+        resultado = "tope"
+        raise
+    except ValueError:
+        resultado = "rojo"
+        raise
+    else:
+        resultado = "ok"
+    finally:
+        _registrar_gate(project, {
+            "inicio": inicio,
+            "proyecto": os.path.basename(os.path.abspath(project)),
+            "ticket": ticket, "pr": pr,
+            "duracion_s": round(time.monotonic() - t0),
+            "resultado": resultado, "carga_1m": carga})
     with verdes.open("a") as f:
         f.write(tree + "\n")
     return tip
@@ -1501,7 +1556,7 @@ def close(root: str, request_id: str, integrated_sha: str, db_path: str, synchro
         _clean(directory)
     elif data.get("verified") != sha:
         raise ValueError("el worktree desapareció antes del gate; requiere revisión")
-    gate(project, sha)
+    gate(project, sha, ticket=entry.get("ticket"), pr=data.get("pr"))
     with inbox.launch_lock(root):
         _idle(root, entry, db_path)
         if git(project, "rev-parse", "refs/heads/main") != sha:
@@ -1611,7 +1666,7 @@ def _al_dia(project: str, number: int, head: str, sin_rojo: str | None = None,
                          "Reubícalo (dev_worktree.py reubicar, linea sincronizar o rebase del retoque), "
                          "vuelve a registrar el PR y repite")
     _candados_borrados(project, git(project, "rev-parse", "refs/remotes/origin/main"), head, candados_ok)
-    gate(project, head)
+    gate(project, head, pr=number)
     if not sin_rojo:
         _rojo_sin_fix(project, git(project, "rev-parse", "refs/remotes/origin/main"), head)
 
