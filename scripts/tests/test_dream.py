@@ -6,6 +6,7 @@ por saboteo: `scripts/dream.py` ausente o con la marca/agregación rota hace
 fallar el test correspondiente).
 """
 import datetime
+import gzip
 import json
 import os
 import subprocess
@@ -654,6 +655,201 @@ class CliTest(Base):
         for linea in ("{estado|preparar}", "validar <paquete>",
                       "efecto <gestion>"):
             self.assertIn(linea, r.stderr)
+
+
+class RecalcularTest(Base):
+    """DREAM-F2c: `recalcular` re-deriva firmas desde el .gz con el
+    firmas.py vigente (punto único) y reescribe atómico.
+
+    Fixture: fila vieja partida (misma regla, dos comandos -> dos firmas
+    con clave regla+comando) más .gz con 3 tool iguales (repeticion) y
+    .bloqueos.log con las dos líneas bajo la misma regla. Sin el cambio
+    todos mueren (AttributeError: no hay `recalcular`).
+    """
+
+    SID = "ses_vieja_partida"
+
+    def _tool(self, cmd, salida="sal", exit=0):
+        return {"content": [{
+            "type": "tool", "name": "shell",
+            "state": {"input": {"command": cmd},
+                      "metadata": {"exit": exit},
+                      "content": [{"text": salida}]}}]}
+
+    def _gz(self, sid, mensajes):
+        dest = os.path.join(self.gestion, ".sesiones", "2026-11",
+                            f"{sid}.jsonl.gz")
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        with gzip.open(dest, "wt", encoding="utf-8") as gz:
+            gz.write(json.dumps({"tabla": "session_v2",
+                                 "fila": {"id": sid}}) + "\n")
+            for tipo, datos in mensajes:
+                gz.write(json.dumps({"tabla": "session_message",
+                                     "fila": {"type": tipo,
+                                              "data": datos}}) + "\n")
+        return f".sesiones/2026-11/{sid}.jsonl.gz"
+
+    def _log(self, lineas):
+        base = os.path.join(self.gestion, "inbox")
+        os.makedirs(base, exist_ok=True)
+        with open(os.path.join(base, ".bloqueos.log"), "w",
+                  encoding="utf-8") as f:
+            f.write("\n".join(lineas) + "\n")
+
+    def _vieja_partida(self):
+        msgs = [("assistant", self._tool("pytest <wt>", "sal"))] * 3
+        archivo = self._gz(self.SID, msgs)
+        self._log([
+            f"2026-11-18T10:00:00Z {self.SID} \"cmd-a\" mi-regla resto",
+            f"2026-11-18T10:01:00Z {self.SID} \"cmd-b\" mi-regla resto",
+            f"2026-11-18T10:02:00Z {self.SID} \"sleep 5\" segundo-plano",
+            "2026-11-18T10:03:00Z ses_otra \"cmd-a\" mi-regla resto",
+        ])
+        fila = _fila(self.SID, I1, [
+            {"clase": "bloqueo_guard", "clave": "mi-regla cmd-a",
+             "n": 1, "evidencia": ["linea vieja a"]},
+            {"clase": "bloqueo_guard", "clave": "mi-regla cmd-b",
+             "n": 1, "evidencia": ["linea vieja b"]},
+            {"clase": "relanzamiento", "clave": "DREAM-X", "n": 2,
+             "evidencia": ["ses_1", "ses_2"]},
+        ], "DREAM-X")
+        fila["archivo"] = archivo
+        self.metricas([fila])
+
+    def _firmas(self):
+        with open(os.path.join(self.gestion, ".sesiones",
+                               "metricas.jsonl"), encoding="utf-8") as f:
+            return [json.loads(l) for l in f if l.strip()][0]["firmas"]
+
+    def test_partida_misma_regla_queda_en_una_firma_con_clave_de_regla(self):
+        self._vieja_partida()
+        out = dream.recalcular(self.gestion)
+        self.assertIn("recalculadas: 1 de 1 filas", out)
+        bloqueos = [f for f in self._firmas()
+                    if f["clase"] == "bloqueo_guard"]
+        self.assertEqual(len(bloqueos), 1)
+        self.assertEqual(bloqueos[0]["clave"], "mi-regla")
+        self.assertEqual(bloqueos[0]["n"], 2)
+        self.assertEqual(bloqueos[0]["evidencia"], ["cmd-a", "cmd-b"])
+
+    def test_repeticion_se_rederiva_del_gz(self):
+        self._vieja_partida()
+        dream.recalcular(self.gestion)
+        rep = [f for f in self._firmas() if f["clase"] == "repeticion"]
+        self.assertEqual(len(rep), 1)
+        self.assertEqual(rep[0]["n"], 3)
+
+    def test_relanzamiento_se_preserva(self):
+        self._vieja_partida()
+        dream.recalcular(self.gestion)
+        rela = [f for f in self._firmas() if f["clase"] == "relanzamiento"]
+        self.assertEqual(rela, [{"clase": "relanzamiento",
+                                "clave": "DREAM-X", "n": 2,
+                                "evidencia": ["ses_1", "ses_2"]}])
+
+    def test_doble_corrida_idempotente(self):
+        self._vieja_partida()
+        dream.recalcular(self.gestion)
+        path = os.path.join(self.gestion, ".sesiones", "metricas.jsonl")
+        with open(path, "rb") as f:
+            primera = f.read()
+        out = dream.recalcular(self.gestion)
+        with open(path, "rb") as f:
+            segunda = f.read()
+        self.assertEqual(primera, segunda)
+        self.assertIn("recalculadas: 1 de 1 filas", out)
+
+    def test_gz_faltante_fila_igual_y_se_informa(self):
+        self._vieja_partida()
+        perdida = _fila("ses_perdida", I2, [USO_CLI], "DREAM-Y")
+        perdida["archivo"] = ".sesiones/2026-11/no-existe.jsonl.gz"
+        self.metricas([perdida])
+        with open(os.path.join(self.gestion, ".sesiones",
+                               "metricas.jsonl"), "rb") as f:
+            linea_perdida = f.read().splitlines()[1]
+        out = dream.recalcular(self.gestion)
+        self.assertIn("recalculadas: 1 de 2 filas", out)
+        self.assertIn("omitidas: 1", out)
+        self.assertIn("ses_perdida", out)
+        with open(os.path.join(self.gestion, ".sesiones",
+                               "metricas.jsonl"), "rb") as f:
+            lineas = f.read().splitlines()
+        self.assertEqual(lineas[1], linea_perdida)
+        self.assertEqual(json.loads(lineas[1])["firmas"], [USO_CLI])
+
+    def test_gz_ilegible_fila_igual_y_se_informa(self):
+        self._vieja_partida()
+        malo = os.path.join(self.gestion, ".sesiones", "2026-11",
+                            "ses_mala.jsonl.gz")
+        with open(malo, "wb") as f:
+            f.write(b"esto no es gzip")
+        fila = _fila("ses_mala", I2, [USO_CLI], "DREAM-Y")
+        fila["archivo"] = ".sesiones/2026-11/ses_mala.jsonl.gz"
+        self.metricas([fila])
+        out = dream.recalcular(self.gestion)
+        self.assertIn("omitidas: 1", out)
+        self.assertIn("ses_mala", out)
+        with open(os.path.join(self.gestion, ".sesiones",
+                               "metricas.jsonl"), encoding="utf-8") as f:
+            filas = [json.loads(l) for l in f if l.strip()]
+        self.assertEqual(filas[1]["firmas"], [USO_CLI])
+
+    def test_sin_log_bloqueo_viejo_se_conserva(self):
+        msgs = [("assistant", self._tool("pytest <wt>", "sal"))] * 3
+        archivo = self._gz("ses_sinlog", msgs)
+        vieja = {"clase": "bloqueo_guard", "clave": "regla-vieja cmd",
+                 "n": 1, "evidencia": ["linea"]}
+        fila = _fila("ses_sinlog", I1, [vieja], "DREAM-X")
+        fila["archivo"] = archivo
+        self.metricas([fila])
+        out = dream.recalcular(self.gestion)
+        self.assertIn("bloqueos.log ausente", out)
+        self.assertEqual(
+            [f for f in self._firmas_sinlog() if f["clase"]
+             == "bloqueo_guard"], [vieja])
+
+    def _firmas_sinlog(self):
+        with open(os.path.join(self.gestion, ".sesiones",
+                               "metricas.jsonl"), encoding="utf-8") as f:
+            return [json.loads(l) for l in f if l.strip()][0]["firmas"]
+
+    def test_no_toca_cursor_ni_gz_ni_deja_tmp(self):
+        self._vieja_partida()
+        base = os.path.join(self.gestion, ".sesiones", "dream")
+        os.makedirs(base, exist_ok=True)
+        cursor = os.path.join(base, "cursor.json")
+        with open(cursor, "w", encoding="utf-8") as f:
+            json.dump({"filas": 1}, f)
+        gz = os.path.join(self.gestion, ".sesiones", "2026-11",
+                          f"{self.SID}.jsonl.gz")
+        import hashlib
+        with open(gz, "rb") as f:
+            sha_antes = hashlib.sha256(f.read()).hexdigest()
+        dream.recalcular(self.gestion)
+        with open(cursor, encoding="utf-8") as f:
+            self.assertEqual(json.load(f), {"filas": 1})
+        with open(gz, "rb") as f:
+            self.assertEqual(hashlib.sha256(f.read()).hexdigest(), sha_antes)
+        self.assertEqual([p for p in os.listdir(
+            os.path.join(self.gestion, ".sesiones"))
+            if p.endswith(".tmp")], [])
+
+    def test_cli_recalcular_ok(self):
+        self._vieja_partida()
+        r = subprocess.run(
+            [sys.executable, os.path.join(RAIZ, "scripts", "dream.py"),
+             "recalcular", self.gestion],
+            capture_output=True, text=True, cwd=RAIZ, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("recalculadas: 1 de 1 filas", r.stdout)
+
+    def test_cli_negativo_gestion_sin_metricas(self):
+        r = subprocess.run(
+            [sys.executable, os.path.join(RAIZ, "scripts", "dream.py"),
+             "recalcular", self.gestion],
+            capture_output=True, text=True, cwd=RAIZ, timeout=60)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("metricas.jsonl", r.stderr)
 
 
 if __name__ == "__main__":
