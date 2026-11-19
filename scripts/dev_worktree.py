@@ -1492,6 +1492,7 @@ def _merge_pr(project: str, number: int, head) -> str:
     sha = (estado.get("mergeCommit") or {}).get("oid")
     if estado.get("state") != "MERGED" or not sha:
         raise ValueError(f"PR #{number} no quedó mergeado: {estado}")
+    git(project, "fetch", "origin", "main")  # el merge commit nace en el remoto: el cierre lo busca aquí
     return sha
 
 
