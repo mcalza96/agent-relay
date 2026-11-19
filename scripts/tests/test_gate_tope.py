@@ -1,10 +1,15 @@
 """Candado GATE-TOPE (dueño, vía M-292): el gate tiene tope de tiempo.
 
-Un gate falso (sleep configurable) que duerme más que un tope corto de 1-2 s queda
-rojo en segundos con 'gate excedio el tope de N s; probable test colgado' + cola,
-mata el process group completo (sin huérfanos) y nunca se guarda verde en la caché.
-Sin regla AST: es comportamiento del runner."""
+El tope vive en umbrales (`gate_tope_s`, 900 por defecto; GATE lo absorbio
+desde dev_worktree.py): sin parcial en <gestion>/umbrales.json rigen 900,
+con parcial manda el parcial, y un `gate_tope` viejo en .scrum.toml ya no
+se lee. Un gate falso (sleep configurable) que duerme más que un tope corto
+de 1-2 s queda rojo en segundos con 'gate excedio el tope de N s; probable
+test colgado' + cola, mata el process group completo (sin huérfanos) y nunca
+se guarda verde en la caché. Sin regla AST: es comportamiento del runner.
+"""
 import os
+import json
 import sys
 import time
 import unittest
@@ -14,6 +19,7 @@ from unittest.mock import patch
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_dev_worktree import DevWorktreeFixture  # noqa: E402
 import dev_worktree as dw  # noqa: E402
+import umbrales  # noqa: E402
 
 
 def _existe(pid):
@@ -37,14 +43,23 @@ class GateTopeTest(DevWorktreeFixture, unittest.TestCase):
 
     def con_gate_y_tope(self, comando, tope):
         with open(self.project / ".scrum.toml", "a", encoding="utf-8") as f:
-            f.write(f"gate = '{comando}'\ngate_tope = {tope}\n")
+            f.write(f"gate = '{comando}'\n")
+        with open(self.root.parent / "umbrales.json", "w", encoding="utf-8") as f:
+            json.dump({"gate_tope_s": tope}, f)
 
-    def test_tope_por_defecto_900_y_configurable_en_un_solo_lugar(self):
-        self.assertEqual(dw.TOPE_GATE, 900)
+    def test_tope_por_defecto_900_y_configurable_en_umbrales(self):
+        self.assertEqual(umbrales.POR_DEFECTO["gate_tope_s"], 900)
         self.assertEqual(dw._tope_gate(str(self.project)), 900)
+        with open(self.root.parent / "umbrales.json", "w", encoding="utf-8") as f:
+            json.dump({"gate_tope_s": 2}, f)
+        self.assertEqual(dw._tope_gate(str(self.project)), 2)
+
+    def test_tope_ya_no_se_lee_de_scrum_toml(self):
+        self.assertFalse(hasattr(dw, "TOPE_GATE"))
+        self.assertFalse(hasattr(dw, "_TOPE_RE"))
         with open(self.project / ".scrum.toml", "a", encoding="utf-8") as f:
             f.write("gate_tope = 2\n")
-        self.assertEqual(dw._tope_gate(str(self.project)), 2)
+        self.assertEqual(dw._tope_gate(str(self.project)), 900)
 
     def test_gate_colgado_rojo_en_segundos_sin_huerfanos_ni_cache(self):
         e = self.launch()
@@ -79,9 +94,11 @@ class GateTopeTest(DevWorktreeFixture, unittest.TestCase):
         sha = self.commit(e)
         # El comando literal lleva comillas simples: se declara con comillas
         # dobles en TOML (gestion.gate lo soporta); con simples se truncaría.
+        # El tope va en umbrales.json (con_gate_y_tope), no en .scrum.toml.
         with open(self.project / ".scrum.toml", "a", encoding="utf-8") as f:
-            f.write("gate = \"python3 -c 'import os,time; os.setsid(); time.sleep(20)' & sleep 60\"\n"
-                    "gate_tope = 2\n")
+            f.write("gate = \"python3 -c 'import os,time; os.setsid(); time.sleep(20)' & sleep 60\"\n")
+        with open(self.root.parent / "umbrales.json", "w", encoding="utf-8") as f:
+            json.dump({"gate_tope_s": 2}, f)
         inicio = time.monotonic()
         with self.assertRaisesRegex(
                 ValueError, r"gate excedio el tope de 2 s; probable test colgado"):
