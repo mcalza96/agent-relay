@@ -31,6 +31,13 @@ Uso:
                                         # (sale 0); si no: la firma
                                         # «vuelve al paquete» (sale 1).
                                         # No muta nada.
+    python3 scripts/dream.py umbrales <gestion> [<gestion> ...]
+                                        # propone (sin escribir el archivo de
+                                        # umbrales) el p90 de duración de
+                                        # tickets sanos y de gates sanos por
+                                        # proyecto (n >= 20) o global; escribe
+                                        # .sesiones/dream/umbrales-propuestos.json
+                                        # y una línea por métrica en stdout.
 
 Cursor posicional: `.sesiones/dream/cursor.json = {"filas": N}` (cantidad de
 filas de `metricas.jsonl` ya procesadas; el archivo es append-only). Las filas
@@ -62,22 +69,27 @@ from __future__ import annotations
 
 import datetime
 import json
+import math
 import os
 import subprocess
 import sys
 
 import archivo_sesiones
 import firmas
+from umbrales import ARCHIVO as UMBRALES_ARCHIVO
 
 DIR = ".sesiones"
 DREAM = "dream"
 CURSOR = "cursor.json"
 METRICAS = "metricas.jsonl"
+GATES = "gates.jsonl"
+PROPUESTOS = "umbrales-propuestos.json"
 ESQUEMA_PAQUETE = 2
 USO = ("Uso: {prog} {{estado|preparar}} <gestion>\n"
        "     {prog} recalcular <gestion>\n"
        "     {prog} validar <paquete> [<paquete> ...]\n"
-       "     {prog} efecto <gestion> <clase|clave> <merge>\n")
+       "     {prog} efecto <gestion> <clase|clave> <merge>\n"
+       "     {prog} umbrales <gestion> [<gestion> ...]\n")
 
 
 def _rutas(gestion: str) -> tuple[str, str, str]:
@@ -706,10 +718,231 @@ def recalcular(gestion: str) -> str:
     return "\n".join(salida) + "\n"
 
 
+# DREAM-UMBRALES §1 (dueño, M-189): p90 de duración de tickets sanos y gates
+# sanos por proyecto; SOLO PROPONE (escribe umbrales-propuestos.json + stdout,
+# nunca el archivo de umbrales: lo aplica el dueño editándolo).
+UMBRAL_MIN_N = 20
+VENTANA_DIAS = 30
+# Claves del valor vigente en <gestion>/umbrales.json (ver `actual_s`): hoy no
+# existen en POR_DEFECTO y por eso `actual_s` sale null hasta que el dueño las
+# agregue; se leen del JSON crudo sin validar para no exigirlas.
+TICKET_ACTUAL = "ticket_p90_s"
+GATE_ACTUAL = "gate_p90_s"
+
+
+def _filas_jsonl(gestion: str, nombre: str) -> list[dict]:
+    """Filas dict de un jsonl bajo `.sesiones`; ausente = sin filas (aporta 0).
+
+    La gestión sí debe existir (un typo no es «cero filas»). El JSON inválido
+    falla en voz alta, como `_leer_filas` con metricas.jsonl.
+    """
+    if not os.path.isdir(gestion):
+        raise ValueError(f"sin gestión: {gestion}")
+    try:
+        with open(os.path.join(gestion, DIR, nombre), encoding="utf-8") as f:
+            lineas = f.read().splitlines()
+    except OSError:
+        return []
+    filas = []
+    for i, linea in enumerate(lineas, 1):
+        if not linea.strip():
+            continue
+        try:
+            fila = json.loads(linea)
+        except ValueError:
+            raise ValueError(f"{nombre} línea {i}: JSON inválido")
+        if isinstance(fila, dict):
+            filas.append(fila)
+    return filas
+
+
+def _repo_de(gestion: str) -> str | None:
+    """Repo git que contiene a la gestión (por `.git`), o None si no hay."""
+    d = os.path.abspath(gestion)
+    while True:
+        if os.path.exists(os.path.join(d, ".git")):
+            return d
+        padre = os.path.dirname(d)
+        if padre == d:
+            return None
+        d = padre
+
+
+def _cambio_umbrales(gestion: str) -> datetime.datetime | None:
+    """Cuándo se aplicó por última vez el archivo de umbrales del proyecto.
+
+    Último commit que tocó `<gestion>/umbrales.json`; sin git, su mtime; sin
+    archivo, None (la ventana cae al máximo de 30 días).
+    """
+    path = os.path.join(gestion, UMBRALES_ARCHIVO)
+    repo = _repo_de(gestion)
+    if repo is not None and os.path.isfile(path):
+        try:
+            r = subprocess.run(
+                ["git", "log", "-1", "--format=%cI", "--",
+                 os.path.relpath(path, repo)],
+                cwd=repo, capture_output=True, text=True, timeout=60)
+        except (OSError, subprocess.SubprocessError):
+            r = None
+        if r is not None and r.returncode == 0 and r.stdout.strip():
+            fecha = _parse_iso(r.stdout.strip())
+            if fecha is not None:
+                return fecha
+    try:
+        return datetime.datetime.fromtimestamp(
+            os.path.getmtime(path), tz=datetime.timezone.utc)
+    except OSError:
+        return None
+
+
+def _ventana(gestion: str, ahora: datetime.datetime) -> tuple:
+    """(desde, hasta): desde el último cambio de umbrales, máx 30 días."""
+    minima = ahora - datetime.timedelta(days=VENTANA_DIAS)
+    cambio = _cambio_umbrales(gestion)
+    desde = _consciente(cambio) if cambio is not None else minima
+    if desde < minima:
+        desde = minima
+    if desde > ahora:
+        desde = ahora
+    return desde, ahora
+
+
+def _duracion(fila: dict):
+    """duracion_s numérica o None (sin inventar números)."""
+    d = fila.get("duracion_s")
+    if isinstance(d, bool) or not isinstance(d, (int, float)):
+        return None
+    return d
+
+
+def _en_ventana(fila: dict, desde, hasta) -> bool:
+    inicio = _parse_iso(fila.get("inicio"))
+    return inicio is not None and desde <= _consciente(inicio) <= hasta
+
+
+def _sanos_ticket(filas: list[dict], desde, hasta) -> list:
+    """Duraciones de tickets sanos: sesión dev cuyo ticket tuvo exactamente
+    una sesión dev en todo el archivo (sin relanzamiento ni returned)."""
+    por_ticket: dict = {}
+    for fila in filas:
+        if not isinstance(fila, dict) or fila.get("rol") != "dev":
+            continue
+        ticket = fila.get("ticket")
+        if not ticket:
+            continue
+        por_ticket.setdefault(ticket, []).append(fila)
+    durs = []
+    for rs in por_ticket.values():
+        if len(rs) != 1:
+            continue
+        fila = rs[0]
+        if not _en_ventana(fila, desde, hasta):
+            continue
+        d = _duracion(fila)
+        if d is not None:
+            durs.append(d)
+    return durs
+
+
+def _sanos_gate(filas: list[dict], desde, hasta) -> list:
+    """Duraciones de gates sanos: filas de gates.jsonl con resultado ok."""
+    durs = []
+    for fila in filas:
+        if not isinstance(fila, dict) or fila.get("resultado") != "ok":
+            continue
+        if not _en_ventana(fila, desde, hasta):
+            continue
+        d = _duracion(fila)
+        if d is not None:
+            durs.append(d)
+    return durs
+
+
+def _p90(vals: list):
+    """p90 por rango más cercano (el elemento, sin interpolación)."""
+    s = sorted(vals)
+    k = math.ceil(0.9 * len(s)) - 1
+    return s[max(0, min(k, len(s) - 1))]
+
+
+def _actual(gestion: str, clave: str):
+    """Valor vigente en <gestion>/umbrales.json, o None si no hay."""
+    try:
+        with open(os.path.join(gestion, UMBRALES_ARCHIVO),
+                  encoding="utf-8") as f:
+            datos = json.load(f)
+    except (OSError, ValueError):
+        return None
+    valor = datos.get(clave) if isinstance(datos, dict) else None
+    if isinstance(valor, bool) or not isinstance(valor, (int, float)):
+        return None
+    return valor
+
+
+def _propuesta(durs: list, globales: list, actual) -> dict:
+    """n >= 20 en la ventana → p90 del proyecto; si no, p90 global; global
+    con n < 20 → sin propuesta (p90 null), se informa n."""
+    if len(durs) >= UMBRAL_MIN_N:
+        return {"p90_s": _p90(durs), "n": len(durs), "fuente": "proyecto",
+                "actual_s": actual}
+    if len(globales) >= UMBRAL_MIN_N:
+        return {"p90_s": _p90(globales), "n": len(globales),
+                "fuente": "global", "actual_s": actual}
+    return {"p90_s": None, "n": len(globales), "fuente": "global",
+            "actual_s": actual}
+
+
+def _linea(gestion: str, metrica: str, prop: dict) -> str:
+    actual = "sin umbral" if prop["actual_s"] is None else f"{prop['actual_s']} s"
+    if prop["p90_s"] is None:
+        return (f"{gestion}: {metrica}: sin propuesta "
+                f"(n={prop['n']} en {prop['fuente']} < {UMBRAL_MIN_N})")
+    return (f"{gestion}: {metrica}: actual {actual} → "
+            f"propuesto {prop['p90_s']} s "
+            f"({prop['fuente']}, n={prop['n']})")
+
+
+def umbrales(gestiones: list[str]) -> str:
+    """Propone el p90 de tickets y gates sanos por proyecto (solo propone).
+
+    Escribe `<gestion>/.sesiones/dream/umbrales-propuestos.json` por gestión y
+    devuelve una línea legible por métrica (actual → propuesto, fuente y n).
+    Nunca escribe el archivo de umbrales.
+    """
+    if not gestiones:
+        raise ValueError("umbrales necesita al menos una gestión")
+    ahora = datetime.datetime.now().astimezone()
+    lotes = []
+    for gestion in gestiones:
+        metricas = _filas_jsonl(gestion, METRICAS)
+        gates = _filas_jsonl(gestion, GATES)
+        desde, hasta = _ventana(gestion, ahora)
+        lotes.append({"gestion": gestion, "desde": desde, "hasta": hasta,
+                      "ticket": _sanos_ticket(metricas, desde, hasta),
+                      "gate": _sanos_gate(gates, desde, hasta)})
+    glob_ticket = [d for lote in lotes for d in lote["ticket"]]
+    glob_gate = [d for lote in lotes for d in lote["gate"]]
+    lineas = []
+    for lote in lotes:
+        gestion = lote["gestion"]
+        prop_ticket = _propuesta(lote["ticket"], glob_ticket,
+                                 _actual(gestion, TICKET_ACTUAL))
+        prop_gate = _propuesta(lote["gate"], glob_gate,
+                               _actual(gestion, GATE_ACTUAL))
+        _escribir_json(os.path.join(gestion, DIR, DREAM, PROPUESTOS), {
+            "fecha": ahora.isoformat(timespec="seconds"),
+            "ventana": {"desde": lote["desde"].isoformat(timespec="seconds"),
+                        "hasta": lote["hasta"].isoformat(timespec="seconds")},
+            "ticket": prop_ticket, "gate": prop_gate})
+        lineas.append(_linea(gestion, "ticket", prop_ticket))
+        lineas.append(_linea(gestion, "gate", prop_gate))
+    return "\n".join(lineas) + "\n"
+
+
 def main(argv: list[str]) -> int:
     if (len(argv) < 3
             or argv[1] not in ("estado", "preparar", "recalcular", "validar",
-                               "efecto")):
+                               "efecto", "umbrales")):
         sys.stderr.write(USO.format(prog=argv[0]))
         return 2
     if argv[1] in ("estado", "preparar", "recalcular") and len(argv) != 3:
@@ -729,6 +962,8 @@ def main(argv: list[str]) -> int:
             return 0 if real else 1
         if argv[1] == "recalcular":
             sys.stdout.write(recalcular(argv[2]))
+        elif argv[1] == "umbrales":
+            sys.stdout.write(umbrales(argv[2:]))
         else:
             sys.stdout.write(estado(argv[2]) if argv[1] == "estado"
                              else preparar(argv[2]))

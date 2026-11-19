@@ -48,6 +48,31 @@ _TICKET = re.compile(r"[\w-]+")
 
 _INTERPRETES = {"python3", "python", "node", "deno", "bun", "bash", "sh"}
 
+# Catálogo único de reglas que el guard emite de verdad (chokepoint lector).
+#
+# Los escritores son 15 sitios en dos archivos congelados para este ticket
+# (tocarlos lo revisa claude): `adapters/opencode/guard.js` (logBloqueo con
+# escritura-principal, subagente-rol, servidor-duplicado, tope-servidores,
+# segundo-plano, sleep-loop/sleep-umbral, git-* (GIT_RULES),
+# git-cierre-administrado, integrar-a-main, launchctl-barrido,
+# pkill-bloqueado, kill-lsof-bloqueado, kill-protegido, kill-ajeno; logError
+# con error-plugin) y `adapters/lib/shell_guard.js` (enforce* con
+# pm-sesion-directa, mensaje-dolar, skill-instalada, sesion-solo-po).
+# Todo lo que produce firmas pasa por `bloqueo_guard` (archivado en
+# `archivo_sesiones._firmas_sesion`, re-derivado en `dream._firmas_desde_archivo`
+# y display en `tablero_dream.bloqueos` vía `_linea_bloqueo`, que es solo
+# sintaxis). Regla fuera del catálogo: no produce firma y cuenta como
+# «no parsea» (`bloqueo_no_parsean`).
+REGLAS_GUARD = frozenset({
+    "escritura-principal", "subagente-rol", "servidor-duplicado",
+    "tope-servidores", "segundo-plano", "sleep-loop", "sleep-umbral",
+    "launchctl-barrido", "pkill-bloqueado", "kill-lsof-bloqueado",
+    "kill-protegido", "kill-ajeno", "git-stash", "git-checkout",
+    "git-reset-hard", "git-clean", "git-add-todo", "git-commit-todo",
+    "git-cierre-administrado", "integrar-a-main", "pm-sesion-directa",
+    "mensaje-dolar", "skill-instalada", "sesion-solo-po", "error-plugin",
+})
+
 
 def normalizar_comando(cmd: str) -> str:
     """Forma abstracta de un comando: worktree y rutas absolutas -> `<wt>`."""
@@ -146,18 +171,56 @@ def uso_cli(eventos: list[dict]) -> list[Firma]:
     } for clave, items in sorted(grupos.items())]
 
 
+_LINEA_BLOQUEO = re.compile(r'(\S+)\s+(\S+)\s+"((?:[^"\\]|\\.)*)"\s+(\S+)(.*)$')
+_DESESCAPE = re.compile(r'\\(["\\])')
+
+
 def _linea_bloqueo(linea: str) -> tuple[str, str, str] | None:
-    """`fecha sid "cmd" regla resto` -> (sid, cmd, regla)."""
-    m = re.match(r'(\S+)\s+(\S+)\s+"([^"]*)"\s+(\S+)(.*)$', linea.strip())
+    """`fecha sid "cmd" regla resto` -> (sid, cmd, regla).
+
+    Entiende comillas escapadas del formato actual de `logBloqueo`
+    (DREAM-F7: `"` -> `'`; la `\\` se deja tal cual): `\"` dentro del
+    campo vale `"` literal y `\\\\` vale `\\`; cualquier otra `\\x` se
+    deja intacta. Una `"` sin escapar sigue cerrando el campo (líneas
+    pre-DREAM-F7 se cortan igual que antes: el catálogo las descarta).
+    """
+    m = _LINEA_BLOQUEO.match(linea.strip())
     if not m:
         return None
-    return m.group(2), m.group(3), m.group(4)
+    return m.group(2), _DESESCAPE.sub(r"\1", m.group(3)), m.group(4)
+
+
+def bloqueo_no_parsean(bloqueos_log, sid: str | None = None) -> int:
+    """Líneas que no aportan firma: no parsean o traen regla fuera del
+    catálogo (`REGLAS_GUARD`). `segundo-plano` no cuenta: se entiende y
+    se excluye por diseño (no es fricción)."""
+    if isinstance(bloqueos_log, str):
+        lineas = bloqueos_log.splitlines()
+    else:
+        lineas = list(bloqueos_log or [])
+    n = 0
+    for linea in lineas:
+        parsed = _linea_bloqueo(linea)
+        if parsed is None:
+            n += 1
+            continue
+        lsid, _, regla = parsed
+        if sid is not None and lsid != sid:
+            continue
+        if regla == "segundo-plano":
+            continue
+        if regla not in REGLAS_GUARD:
+            n += 1
+    return n
 
 
 def bloqueo_guard(bloqueos_log, sid: str | None = None) -> list[Firma]:
     """Líneas del guard de esa sesión, sin las de regla segundo-plano.
 
     Clave = regla del guard (punto único: `normalizar_clave_bloqueo`).
+    Solo valen reglas del catálogo (`REGLAS_GUARD`): una regla desconocida
+    (fragmento de línea vieja, p. ej. `import`, o regla inventada) no
+    produce firma y cuenta como «no parsea» (`bloqueo_no_parsean`).
     El comando queda como ejemplo en la evidencia (hasta 3): cada línea
     bloqueada cuenta en `n` (instancias distintas sí cuentan), pero no
     parte la firma (el mismo patrón relanzado no la duplica).
@@ -175,6 +238,8 @@ def bloqueo_guard(bloqueos_log, sid: str | None = None) -> list[Firma]:
         if sid is not None and lsid != sid:
             continue
         if regla == "segundo-plano":
+            continue
+        if regla not in REGLAS_GUARD:
             continue
         clave = normalizar_clave_bloqueo(regla)
         grupos.setdefault(clave, []).append(normalizar_comando(cmd))
