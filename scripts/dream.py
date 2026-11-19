@@ -16,6 +16,14 @@ Uso:
                                         # manual dueño M-181): aceptadas en
                                         # stdout; con rechazos sale 1. No muta
                                         # los paquetes.
+    python3 scripts/dream.py efecto <gestion> <clase|clave> <merge>
+                                        # frecuencia por 100 sesiones de la
+                                        # firma antes/después del merge
+                                        # (<merge> = SHA del merge commit o
+                                        # fecha ISO). Si bajó: «efecto real»
+                                        # (sale 0); si no: la firma
+                                        # «vuelve al paquete» (sale 1).
+                                        # No muta nada.
 
 Cursor posicional: `.sesiones/dream/cursor.json = {"filas": N}` (cantidad de
 filas de `metricas.jsonl` ya procesadas; el archivo es append-only). Las filas
@@ -48,6 +56,7 @@ from __future__ import annotations
 import datetime
 import json
 import os
+import subprocess
 import sys
 
 DIR = ".sesiones"
@@ -418,24 +427,146 @@ def validar(rutas: list[str]) -> tuple[str, int]:
     return "\n".join(lineas) + "\n", len(rechazadas)
 
 
+class _EfectoSinComparar(ValueError):
+    """Falla de uso de `efecto`: sale 2, no 1 (ver `main`)."""
+
+
+def _repo_dream() -> str:
+    """Repo que contiene a `scripts/dream.py` (por ruta, no por cwd)."""
+    return os.path.normpath(os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), ".."))
+
+
+def _parse_iso(texto) -> datetime.datetime | None:
+    """datetime del ISO o None si no parsea (acepta `Z` como UTC)."""
+    if not isinstance(texto, str) or not texto.strip():
+        return None
+    try:
+        return datetime.datetime.fromisoformat(
+            texto.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def _consciente(dt: datetime.datetime) -> datetime.datetime:
+    """Naive se asume UTC para poder comparar con inicios con zona."""
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=datetime.timezone.utc)
+    return dt
+
+
+def _fecha_merge(merge: str) -> datetime.datetime:
+    """Fecha del merge: ISO directo o `git log` del SHA en el repo propio.
+
+    Falla con «sin PR vinculado» si el SHA no existe o la fecha no
+    es válida (el vínculo firma→PR lo entrega cada medición, F4 no
+    guarda número de PR en el paquete).
+    """
+    directa = _parse_iso(merge)
+    if directa is not None:
+        return directa
+    repo = _repo_dream()
+    try:
+        r = subprocess.run(
+            ["git", "log", "-1", "--format=%cI", merge or ""],
+            cwd=repo, capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        raise _EfectoSinComparar(
+            f"sin PR vinculado: no se pudo leer el merge '{merge}'")
+    if r.returncode != 0:
+        raise _EfectoSinComparar(
+            f"sin PR vinculado: merge '{merge}' no existe en el repo")
+    fecha = _parse_iso(r.stdout.strip())
+    if fecha is None:
+        raise _EfectoSinComparar(
+            f"sin PR vinculado: fecha de merge inválida para '{merge}'")
+    return fecha
+
+
+def efecto(gestion: str, firma_spec: str, merge: str) -> tuple[str, bool]:
+    """Frecuencia por 100 sesiones de la firma antes/después del merge.
+
+    Ventanas por `inicio`: `< merge` vs `>= merge`. Filas sin `inicio`
+    ISO válido no se ubican en ventana y se ignoran. Frecuencia por
+    lado = `100 * sesiones_que_tocan_la_firma / sesiones_en_ventana`.
+    `f_after < f_before` (estricto) → «efecto real» (True); si no, la
+    firma «vuelve al paquete» (False). No muta nada.
+    """
+    partes = firma_spec.split("|", 1) if isinstance(firma_spec, str) else []
+    if len(partes) != 2 or not partes[0].strip() or not partes[1].strip():
+        raise _EfectoSinComparar(
+            f"firma malformada ({firma_spec!r}): "
+            "se espera '<clase>|<clave>'")
+    clase, clave = partes[0].strip(), partes[1].strip()
+    fecha = _consciente(_fecha_merge(merge))
+    filas = _leer_filas(gestion)
+    antes_total = antes_tocan = despues_total = despues_tocan = 0
+    for fila in filas:
+        inicio = _parse_iso(fila.get("inicio")) if isinstance(fila, dict) else None
+        if inicio is None:
+            continue
+        firmas = fila.get("firmas") or []
+        toca = (isinstance(firmas, list) and any(
+            isinstance(f, dict) and str(f.get("clase")) == clase
+            and str(f.get("clave")) == clave for f in firmas))
+        if _consciente(inicio) < fecha:
+            antes_total += 1
+            antes_tocan += toca
+        else:
+            despues_total += 1
+            despues_tocan += toca
+    if antes_total == 0 or despues_total == 0:
+        lado = "antes" if antes_total == 0 else "después"
+        raise _EfectoSinComparar(
+            f"sin con qué comparar: ventana de {lado} con 0 sesiones "
+            f"(merge {fecha.isoformat()})")
+    f_before = 100 * antes_tocan / antes_total
+    f_after = 100 * despues_tocan / despues_total
+    real = f_after < f_before
+    veredicto = ("efecto real" if real
+                 else "la firma vuelve al paquete")
+    salida = (f"firma: {clase} | {clave}\n"
+              f"merge: {fecha.isoformat()}\n"
+              f"antes: {antes_total} sesiones, {antes_tocan} tocan, "
+              f"frecuencia={f_before:.1f} por 100 sesiones\n"
+              f"después: {despues_total} sesiones, {despues_tocan} tocan, "
+              f"frecuencia={f_after:.1f} por 100 sesiones\n"
+              f"veredicto: {veredicto}\n")
+    return salida, real
+
+
 def main(argv: list[str]) -> int:
-    if len(argv) < 3 or argv[1] not in ("estado", "preparar", "validar"):
+    if (len(argv) < 3
+            or argv[1] not in ("estado", "preparar", "validar", "efecto")):
         sys.stderr.write(
             f"Uso: {argv[0]} {{estado|preparar}} <gestion>\n"
-            f"     {argv[0]} validar <paquete> [<paquete> ...]\n")
+            f"     {argv[0]} validar <paquete> [<paquete> ...]\n"
+            f"     {argv[0]} efecto <gestion> <clase|clave> <merge>\n")
         return 2
     if argv[1] in ("estado", "preparar") and len(argv) != 3:
         sys.stderr.write(
             f"Uso: {argv[0]} {{estado|preparar}} <gestion>\n"
-            f"     {argv[0]} validar <paquete> [<paquete> ...]\n")
+            f"     {argv[0]} validar <paquete> [<paquete> ...]\n"
+            f"     {argv[0]} efecto <gestion> <clase|clave> <merge>\n")
+        return 2
+    if argv[1] == "efecto" and len(argv) != 5:
+        sys.stderr.write(
+            f"Uso: {argv[0]} efecto <gestion> <clase|clave> <merge>\n")
         return 2
     try:
         if argv[1] == "validar":
             salida, rechazadas = validar(argv[2:])
             sys.stdout.write(salida)
             return 1 if rechazadas else 0
+        if argv[1] == "efecto":
+            salida, real = efecto(argv[2], argv[3], argv[4])
+            sys.stdout.write(salida)
+            return 0 if real else 1
         sys.stdout.write(estado(argv[2]) if argv[1] == "estado"
                          else preparar(argv[2]))
+    except _EfectoSinComparar as e:
+        sys.stderr.write(f"dream.py: {e}\n")
+        return 2
     except ValueError as e:
         sys.stderr.write(f"dream.py: {e}\n")
         return 1

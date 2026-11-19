@@ -5,6 +5,7 @@ caso positivo y caso negativo, y cada test es rojo sin el cambio (verificado
 por saboteo: `scripts/dream.py` ausente o con la marca/agregación rota hace
 fallar el test correspondiente).
 """
+import datetime
 import json
 import os
 import subprocess
@@ -430,6 +431,112 @@ class ValidarTest(Base):
             self.assertEqual(f.read(), antes)
 
 
+class EfectoTest(Base):
+    """DREAM-F5: `efecto` compara frecuencia por 100 sesiones de la firma
+    a ambos lados del merge (`inicio < merge` vs `inicio >= merge`).
+
+    Fixtures de juguete a ambos lados de un merge fijo. Rojo verificado:
+    sin `efecto` todos mueren (AttributeError) y el empate muere si la
+    regla usa `<=` en vez de `<` estricto.
+    """
+    MERGE = "2026-11-18T10:00:00-03:00"
+    FIRMA = "uso_cli|dev_worktree.py entregar"
+    A1 = "2026-11-18T08:00:00-03:00"
+    A2 = "2026-11-18T09:00:00-03:00"
+    D1 = "2026-11-18T10:00:00-03:00"
+    D2 = "2026-11-18T11:00:00-03:00"
+    OTRA = {"clase": "repeticion", "clave": "otra firma", "n": 1}
+
+    def test_baja_efecto_real(self):
+        self.metricas([
+            _fila("a1", self.A1, [USO_CLI]), _fila("a2", self.A1, [USO_CLI]),
+            _fila("a3", self.A2, [USO_CLI]), _fila("a4", self.A2, [self.OTRA]),
+            _fila("d1", self.D1, [USO_CLI]), _fila("d2", self.D2, [self.OTRA]),
+            _fila("d3", self.D2, [self.OTRA]), _fila("d4", self.D1, [self.OTRA])])
+        salida, real = dream.efecto(self.gestion, self.FIRMA, self.MERGE)
+        self.assertTrue(real)
+        self.assertIn("frecuencia=75.0 por 100 sesiones", salida)
+        self.assertIn("frecuencia=25.0 por 100 sesiones", salida)
+        self.assertIn("efecto real", salida)
+
+    def test_no_baja_vuelve_al_paquete(self):
+        self.metricas([
+            _fila("a1", self.A1, [USO_CLI]), _fila("a2", self.A1, [self.OTRA]),
+            _fila("a3", self.A2, [self.OTRA]), _fila("a4", self.A2, [self.OTRA]),
+            _fila("d1", self.D1, [USO_CLI]), _fila("d2", self.D2, [USO_CLI]),
+            _fila("d3", self.D2, [USO_CLI]), _fila("d4", self.D1, [self.OTRA])])
+        salida, real = dream.efecto(self.gestion, self.FIRMA, self.MERGE)
+        self.assertFalse(real)
+        self.assertIn("frecuencia=25.0 por 100 sesiones", salida)
+        self.assertIn("frecuencia=75.0 por 100 sesiones", salida)
+        self.assertIn("vuelve al paquete", salida)
+
+    def test_empate_vuelve_al_paquete(self):
+        self.metricas([_fila("a1", self.A1, [USO_CLI]),
+                       _fila("a2", self.A2, [self.OTRA]),
+                       _fila("d1", self.D1, [USO_CLI]),
+                       _fila("d2", self.D2, [self.OTRA])])
+        salida, real = dream.efecto(self.gestion, self.FIRMA, self.MERGE)
+        self.assertFalse(real)
+        self.assertIn("vuelve al paquete", salida)
+
+    def test_inicio_igual_al_merge_cuenta_despues(self):
+        self.metricas([_fila("a1", self.A1, [USO_CLI]),
+                       _fila("d1", self.D1, [self.OTRA])])
+        salida, real = dream.efecto(self.gestion, self.FIRMA, self.MERGE)
+        self.assertTrue(real)
+        self.assertIn("efecto real", salida)
+        self.assertIn("antes: 1 sesiones, 1 tocan", salida)
+        self.assertIn("después: 1 sesiones, 0 tocan", salida)
+
+    def test_merge_invalido_falla_sin_pr_vinculado(self):
+        self.metricas([_fila("a1", self.A1, [USO_CLI])])
+        with self.assertRaises(ValueError) as ctx:
+            dream.efecto(self.gestion, self.FIRMA, "sha-inexistente-zzz")
+        self.assertIn("sin PR vinculado", str(ctx.exception))
+
+    def test_ventana_antes_vacia_sin_con_que_comparar(self):
+        self.metricas([_fila("d1", self.D1, [USO_CLI]),
+                       _fila("d2", self.D2, [self.OTRA])])
+        with self.assertRaises(ValueError) as ctx:
+            dream.efecto(self.gestion, self.FIRMA, self.MERGE)
+        self.assertIn("sin con qué comparar", str(ctx.exception))
+
+    def test_ventana_despues_vacia_sin_con_que_comparar(self):
+        self.metricas([_fila("a1", self.A1, [USO_CLI])])
+        with self.assertRaises(ValueError) as ctx:
+            dream.efecto(self.gestion, self.FIRMA, self.MERGE)
+        self.assertIn("sin con qué comparar", str(ctx.exception))
+
+    def test_merge_sha_se_resuelve_por_git(self):
+        sha = subprocess.run(
+            ["git", "rev-parse", "HEAD"], capture_output=True, text=True,
+            cwd=RAIZ, timeout=60).stdout.strip()
+        iso = subprocess.run(
+            ["git", "log", "-1", "--format=%cI", sha], capture_output=True,
+            text=True, cwd=RAIZ, timeout=60).stdout.strip()
+        self.assertTrue(sha and iso)
+        antes = (dream._parse_iso(iso)
+                 - datetime.timedelta(days=1)).isoformat()
+        despues = (dream._parse_iso(iso)
+                   + datetime.timedelta(hours=1)).isoformat()
+        self.metricas([_fila("a1", antes, [USO_CLI]),
+                       _fila("a2", antes, [USO_CLI]),
+                       _fila("d1", despues, [self.OTRA]),
+                       _fila("d2", despues, [self.OTRA])])
+        salida, real = dream.efecto(self.gestion, self.FIRMA, sha)
+        self.assertTrue(real)
+        self.assertIn("efecto real", salida)
+
+    def test_no_muta_nada(self):
+        self.metricas([_fila("a1", self.A1, [USO_CLI]),
+                       _fila("d1", self.D1, [self.OTRA])])
+        base = os.path.join(self.gestion, ".sesiones")
+        antes = sorted(os.listdir(base))
+        dream.efecto(self.gestion, self.FIRMA, self.MERGE)
+        self.assertEqual(sorted(os.listdir(base)), antes)
+
+
 class CliTest(Base):
     def _cli(self, *args):
         return subprocess.run(
@@ -492,6 +599,42 @@ class CliTest(Base):
     def test_cli_validar_sin_ruta_falla_uso(self):
         r = self._cli("validar")
         self.assertNotEqual(r.returncode, 0)
+        self.assertIn("Uso:", r.stderr)
+
+    def test_cli_efecto_real_sale_0(self):
+        self.metricas([_fila("a1", I1, [USO_CLI]),
+                       _fila("d1", I4, [REP])])
+        r = self._cli("efecto", self.gestion, "uso_cli|dev_worktree.py entregar",
+                      "2026-11-18T12:00:00-03:00")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("efecto real", r.stdout)
+        self.assertIn("frecuencia=", r.stdout)
+
+    def test_cli_efecto_no_baja_sale_1_y_vuelve(self):
+        self.metricas([_fila("a1", I1, [REP]),
+                       _fila("d1", I4, [USO_CLI])])
+        r = self._cli("efecto", self.gestion, "uso_cli|dev_worktree.py entregar",
+                      "2026-11-18T12:00:00-03:00")
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("vuelve al paquete", r.stdout)
+
+    def test_cli_efecto_merge_invalido_sale_2(self):
+        self.metricas([_fila("a1", I1, [USO_CLI])])
+        r = self._cli("efecto", self.gestion, "uso_cli|clave x",
+                      "sha-inexistente-zzz")
+        self.assertEqual(r.returncode, 2, r.stdout)
+        self.assertIn("sin PR vinculado", r.stderr)
+
+    def test_cli_efecto_ventana_vacia_sale_2(self):
+        self.metricas([_fila("a1", I1, [USO_CLI])])
+        r = self._cli("efecto", self.gestion, "uso_cli|dev_worktree.py entregar",
+                      "2026-11-18T12:00:00-03:00")
+        self.assertEqual(r.returncode, 2, r.stdout)
+        self.assertIn("sin con qué comparar", r.stderr)
+
+    def test_cli_efecto_sin_merge_falla_uso(self):
+        r = self._cli("efecto", self.gestion)
+        self.assertEqual(r.returncode, 2)
         self.assertIn("Uso:", r.stderr)
 
 
