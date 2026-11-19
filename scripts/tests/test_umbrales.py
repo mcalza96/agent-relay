@@ -5,7 +5,8 @@
 - Ningun lector (los 3 wake.py, despertar_nucleo, pr_watch) construye un
   umbral de tiempo con literales: todo numero de tiempo sale de umbrales.py.
 - El archivo del proyecto (<gestion>/umbrales.json) sobrescribe por parcial;
-  sin archivo rigen los defaults; el contenido invalido falla en voz alta.
+  sin archivo rigen los defaults; el contenido invalido avisa en voz alta
+  por stderr y cae a los defaults (nunca tumba wakes).
 - Los lectores honran el archivo del proyecto (punta a punta con claude).
 
 Fuera del candado por diseno: los tests (fixtures con tiempos fijos),
@@ -13,6 +14,8 @@ presupuestos de ejecucion (`budget`, `older`, `timeout`) y defaults de CLI
 que solo repiten la clave ya centralizada.
 """
 import importlib.util
+import contextlib
+import io
 import json
 import os
 import re
@@ -33,18 +36,23 @@ sys.modules["wake_claude_umbrales"] = wake_claude
 _spec.loader.exec_module(wake_claude)
 
 RAIZ = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-LECTORES = ["adapters/claude/wake.py", "adapters/codex/wake.py",
-            "adapters/opencode/wake.py", "scripts/despertar_nucleo.py",
-            "scripts/pr_watch.py"]
+# El candado recorre todo scripts/ y adapters/ (GATE): un tope como
+# `TOPE_GATE = 900` vivia en dev_worktree.py y la lista corta LECTORES no
+# lo veia. Fuera del candado: umbrales.py (el archivo unico) y los tests
+# (fixtures con tiempos fijos). Solo .py: ningun TOML define topes.
 # Construir un umbral con literales: `10 * 60`, `30 * 60 * 1000`, `12 * 3600`
 # o ms pelados. Las divisiones de despliegue (`/ 60`) y los presupuestos
 # (`= 30.0`) no definen umbrales y quedan fuera a proposito.
 LITERAL = re.compile(r"\b\d[\d_]*\s*\*\s*(60|3600|1000)\b|\b(60000|3600000)\b")
 # Nombres de umbrales anteriores: no pueden volver como asignacion.
+# TOPE_GATE/GATE_TOPE/gate_tope: el tope del gate vivia en dev_worktree.py
+# (GATE lo absorbe a gate_tope_s); TOPE_LINEA y TOPE_SERVIDORES son conteos,
+# no tiempos, y quedan fuera a proposito.
 NOMBRES_VIEJOS = ("ESPERA", "WAIT", "RECENT_MS", "JOB_TOPE_MS",
                   "BLOQUEO_STALE_MIN", "INACTIVIDAD_MIN", "IDLE", "STALE",
                   "PAUSE_IDLE", "PAUSE_ALERT", "POLL", "INTERVALO",
-                  "OCUPADA_FRESCURA_S", "GRACIA_CIERRE_MIN")
+                  "OCUPADA_FRESCURA_S", "GRACIA_CIERRE_MIN",
+                  "TOPE_GATE", "GATE_TOPE", "gate_tope")
 ASIGNACION = re.compile(r"^\s*(?:%s)\s*=" % "|".join(NOMBRES_VIEJOS))
 
 ESPERADOS = {
@@ -57,6 +65,7 @@ ESPERADOS = {
     "inactividad_min": 60, "bloqueo_stale_min": 10,
     "pausa_idle_s": 300, "pausa_alerta_s": 900,
     "gracia_cierre_min": 30, "activos_min": 10,
+    "gate_tope_s": 900,
     "dp_stop_min": 30, "dp_po_claude_min": 60, "dp_enjambre_min": 10,
     "dp_atasco_min": 15, "dp_atasco_wakes": 3,
 }
@@ -68,18 +77,29 @@ class UmbralesTest(unittest.TestCase):
 
     def test_sin_literales_de_tiempo_fuera_del_archivo(self):
         hallados = []
-        for rel in LECTORES:
-            with open(os.path.join(RAIZ, rel), encoding="utf-8") as f:
-                for i, linea in enumerate(f, 1):
-                    if LITERAL.search(linea):
-                        hallados.append(f"{rel}:{i}: {linea.strip()}")
-                    if ASIGNACION.match(linea):
-                        hallados.append(f"{rel}:{i}: {linea.strip()}")
+        for base in ("scripts", "adapters"):
+            for dirpath, dirnames, filenames in os.walk(os.path.join(RAIZ, base)):
+                dirnames.sort()
+                if "tests" in os.path.relpath(dirpath, RAIZ).split(os.sep):
+                    dirnames[:] = []
+                    continue
+                for nombre in sorted(filenames):
+                    if not nombre.endswith(".py") or nombre in ("umbrales.py",):
+                        continue
+                    rel = os.path.relpath(os.path.join(dirpath, nombre), RAIZ)
+                    with open(os.path.join(RAIZ, rel), encoding="utf-8") as f:
+                        for i, linea in enumerate(f, 1):
+                            if LITERAL.search(linea):
+                                hallados.append(f"{rel}:{i}: {linea.strip()}")
+                            if ASIGNACION.match(linea):
+                                hallados.append(f"{rel}:{i}: {linea.strip()}")
         self.assertEqual(hallados, [])
 
-    def test_sin_archivo_rigen_defaults(self):
+    def test_sin_archivo_rigen_defaults_en_silencio(self):
         with tempfile.TemporaryDirectory() as tmp:
-            self.assertEqual(umbrales.leer(tmp), umbrales.POR_DEFECTO)
+            with contextlib.redirect_stderr(io.StringIO()) as ruido:
+                self.assertEqual(umbrales.leer(tmp), umbrales.POR_DEFECTO)
+            self.assertEqual(ruido.getvalue(), "")
 
     def test_proyecto_sobrescribe_parcial(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -93,16 +113,21 @@ class UmbralesTest(unittest.TestCase):
             self.assertEqual(u["codex_wait_s"],
                              umbrales.POR_DEFECTO["codex_wait_s"])
 
-    def test_invalido_falla_en_voz_alta(self):
+    def test_invalido_cae_a_defaults_con_aviso(self):
         casos = ('{"claude_espera_s": "mucho"}', '{"inexistente": 1}',
                  '{"codex_wait_s": -5}', '[1, 2]',
-                 '{"dp_atasco_wakes": true}')
+                 '{"dp_atasco_wakes": true}',
+                 '{"claude_espera_s": 42', '', 'basura sin json')
         for texto in casos:
             with tempfile.TemporaryDirectory() as tmp:
                 with open(os.path.join(tmp, "umbrales.json"), "w") as f:
                     f.write(texto)
-                with self.assertRaises(ValueError, msg=texto):
-                    umbrales.leer(tmp)
+                with contextlib.redirect_stderr(io.StringIO()) as ruido:
+                    self.assertEqual(umbrales.leer(tmp), umbrales.POR_DEFECTO,
+                                     msg=texto)
+                aviso = ruido.getvalue()
+                self.assertIn("umbrales.json", aviso, msg=texto)
+                self.assertIn("[bloqueo]", aviso, msg=texto)
 
     def test_leer_devuelve_copias(self):
         with tempfile.TemporaryDirectory() as tmp:

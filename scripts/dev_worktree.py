@@ -1247,30 +1247,13 @@ class TopeExcedido(ValueError):
     """El gate no terminó antes del tope: ya está muerto y el gate queda rojo."""
 
 
-# GATE-TOPE (dueño, vía M-292): tope de tiempo del gate en segundos.
-TOPE_GATE = 900
-_TOPE_RE = re.compile(r"""^\s*gate_tope\s*=\s*"?(\d+)"?\s*(?:#.*)?$""")
-
-
 def _tope_gate(project: str) -> int:
-    """Tope del gate en segundos: `gate_tope = N` en .scrum.toml, 900 por defecto.
+    """Tope del gate en segundos: `gate_tope_s` de umbrales (900 por defecto).
 
-    Única lectura: `_verificar_gate` y `_correr_en_temporal` pasan por aquí."""
-    for name in (".scrum.toml", "scrum.toml"):
-        try:
-            with open(os.path.join(project, name), encoding="utf-8") as f:
-                for line in f:
-                    m = _TOPE_RE.match(line)
-                    if m:
-                        try:
-                            tope = int(m.group(1))
-                        except ValueError:
-                            continue
-                        if tope > 0:
-                            return tope
-        except OSError:
-            continue
-    return TOPE_GATE
+    Única lectura: `_verificar_gate` y `_correr_en_temporal` pasan por aquí;
+    el parcial del proyecto (`<gestion>/umbrales.json`) lo ajusta."""
+    import umbrales
+    return umbrales.leer(project)["gate_tope_s"]
 
 
 def _correr_con_tope(args: list, cwd: str, env: dict | None, tope: int) -> tuple:
@@ -1349,7 +1332,7 @@ def _verificar_gate(project: str, tip: str) -> None:
 def _correr_en_temporal(project: str, tip: str, comando: str, preparar=None, tope: int | None = None) -> int:
     """Corre `comando` en un worktree temporal limpio de `tip` (bajo el candado global) y lo retira.
     `preparar(directorio)` ajusta el árbol antes de correr; devuelve el código de salida.
-    Pasado el tope (`tope`, o `gate_tope` de .scrum.toml) mata el process group y lanza
+    Pasado el tope (argumento `tope`, o `gate_tope_s` de umbrales) mata el process group y lanza
     TopeExcedido: el gate queda rojo y nunca se guarda verde en la caché."""
     if tope is None:
         tope = _tope_gate(project)

@@ -3,19 +3,22 @@
 
 Defaults globales aqui (`POR_DEFECTO`); cada proyecto puede ajustar los suyos
 con un parcial en `<gestion>/umbrales.json`. Lo leen los 3 `wake.py`
-(`adapters/*/wake.py`) y las alertas del barrido (`reap_finished`,
-bloqueos, `pr_watch`); las claves `dp_*` quedan reservadas para EJEC-DP
+(`adapters/*/wake.py`), las alertas del barrido (`reap_finished`,
+bloqueos, `pr_watch`) y el gate de `dev_worktree` (`gate_tope_s`); las
+claves `dp_*` quedan reservadas para EJEC-DP
 (encolado: STOP 30 min solo al PO, 60 min tambien a claude, enjambre 10 min,
 atasco 15 min + 3 wakes), que las leera cuando se implemente.
 
 Solo stdlib. `leer()` nunca muta la cache: retorna una copia. Sin el archivo
 del proyecto rigen los defaults (movimiento puro: mismos valores que los
-literales anteriores).
+literales anteriores). Un archivo invalido o ilegible no tumba a nadie:
+`leer()` avisa en voz alta por stderr y cae a los defaults.
 """
 from __future__ import annotations
 
 import json
 import os
+import sys
 import time
 
 ARCHIVO = "umbrales.json"
@@ -56,6 +59,8 @@ POR_DEFECTO: dict[str, float] = {
     "pausa_alerta_s": 15 * 60,
     # Un merge reciente no es un cierre pendiente (lo esta cerrando el PO).
     "gracia_cierre_min": 30,
+    # Tope del gate de dev_worktree (antes TOPE_GATE en ese archivo).
+    "gate_tope_s": 900,
     # Ventana por defecto de `wake.py --activos`.
     "activos_min": 10,
     # Reservadas para EJEC-DP (encolado): STOP sin cambio 30 min solo al PO,
@@ -112,7 +117,13 @@ def _validar(datos, path: str) -> dict:
 
 
 def leer(origen: str | None = None) -> dict:
-    """Umbrales efectivos: defaults + parcial del proyecto (copia fresca)."""
+    """Umbrales efectivos: defaults + parcial del proyecto (copia fresca).
+
+    Nunca lanza: sin archivo rigen los defaults en silencio (es el estado
+    documentado); un archivo invalido o ilegible avisa en voz alta por
+    stderr (con marca `[bloqueo]`, para que llegue al PO) y tambien cae a
+    los defaults, para que un json roto no tumbe los wakes en segundo plano.
+    """
     path = ruta(origen)
     if path is None:
         return dict(POR_DEFECTO)
@@ -123,8 +134,16 @@ def leer(origen: str | None = None) -> dict:
     cached = _CACHE.get(path)
     if cached is not None and cached[0] == mtime:
         return dict(cached[1])
-    with open(path, encoding="utf-8") as f:
-        datos = _validar(json.load(f), path)
+    try:
+        with open(path, encoding="utf-8") as f:
+            datos = _validar(json.load(f), path)
+    except (OSError, ValueError) as exc:
+        try:
+            print(f"[bloqueo] {path}: umbrales invalidos ({exc}); "
+                  f"rigen los defaults", file=sys.stderr)
+        except OSError:
+            pass
+        return dict(POR_DEFECTO)
     merged = dict(POR_DEFECTO)
     merged.update(datos)
     _CACHE[path] = (mtime, merged)
