@@ -87,7 +87,7 @@ def bucle_despertar(root: str, pm: str, *,
                     construir_aviso, entregar, registrar_decision,
                     mensaje_sin_sesion, observar_ronda=None,
                     avisar_sin_sesion=None, tras_entregar=None,
-                    espera: float = 30 * 60, intervalo: float = 20,
+                    espera: float, intervalo: float,
                     dormir=None, ahora=None) -> str:
     """Despierta la sesion del buzon mientras lleguen ids no leidos nuevos.
 
@@ -95,6 +95,10 @@ def bucle_despertar(root: str, pm: str, *,
     despachados a esa sesion; `tras_entregar(sid)` cuenta lo que el driver
     vio tras el turno (sufijo o None). Las alertas auxiliares nunca impiden
     despertar al destinatario: si fallan, se ignoran.
+
+    `espera` e `intervalo` los pone el driver, ya resueltos del archivo del
+    proyecto (umbrales.py): el nucleo sigue siendo solo stdlib (candado
+    EJEC-0C) y no define ningun umbral propio.
     """
     dormir = dormir or time.sleep
     ahora = ahora or time.monotonic

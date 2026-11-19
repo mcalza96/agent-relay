@@ -5,7 +5,10 @@
   adapters/codex.md y scripts/tests/test_codex_wake.py, y cualquier otro
   archivo en adapters/codex/ falla.
 - Ningún código operativo de scripts/*.py o adapters/ nombra a codex, salvo
-  el driver permitido adapters/codex/wake.py y la única excepción del punto
+  el driver permitido adapters/codex/wake.py, el archivo único de umbrales
+  scripts/umbrales.py (2026-11-19, dueño M-406 vía UMBRALES-UNICO: el archivo
+  único incluye los umbrales del driver codex; solo números por harness, sin
+  lógica de flujo) y la única excepción del punto
   de compatibilidad del prefijo legado en
   scripts/dev_worktree.py (ramas codex/dev/ anteriores al 2026-11-11).
 - Las entregas nuevas usan rama dev/<pedido>.
@@ -45,8 +48,10 @@ class SinCodexTest(unittest.TestCase):
         candidatos += [p for p in sorted((RAIZ / "adapters").rglob("*"))
                        if p.is_file() and p.suffix in (".py", ".js", ".sh", ".md")]
         # 2026-11-18 (dueño): `lanzar --harness codex` corre devs en Codex mientras duren sus límites.
+        # 2026-11-19 (dueño M-406, UMBRALES-UNICO): el archivo único de umbrales
+        # nombra cada harness solo como clave de número, sin lógica de flujo.
         permitidos = {"scripts/dev_worktree.py", "adapters/codex/wake.py", "scripts/inbox.py",
-                      "adapters/opencode/lanzar.py"}
+                      "adapters/opencode/lanzar.py", "scripts/umbrales.py"}
         for path in candidatos:
             texto = path.read_text(encoding="utf-8", errors="replace")
             for i, linea in enumerate(texto.splitlines(), 1):
