@@ -79,9 +79,9 @@ class DevWorktreeFixture:
             'base': {'ref': 'main', 'repo': {'full_name': 'owner/app'}},
             'head': {'ref': self.pr_branch, 'sha': self.pr_sha, 'repo': {'full_name': 'owner/app'}}})
 
-    def register_pr(self, entry, sha, pr=1, branch=None):
+    def register_pr(self, entry, sha, pr=1, branch=None, linea=False):
         self.pr_number, self.pr_sha, self.pr_branch = pr, sha, branch or entry['branch']
-        return dw.register_pr(str(self.root), entry['id'], pr, sha)
+        return dw.register_pr(str(self.root), entry['id'], pr, sha, via_linea=linea)
 
     def git(self, *args, repo=None):
         result = subprocess.run(['git','-C',str(repo or self.project),*args], capture_output=True,text=True,check=True)
@@ -805,7 +805,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         # Un solo PR: su head es la línea y contiene ambas entregas.
         head = self.git('rev-parse', 'pm/repost')
         for e in (e1, e2):
-            self.register_pr(e, head, branch='pm/repost')
+            self.register_pr(e, head, branch='pm/repost', linea=True)
             dw.register_preview(str(self.root), e['id'], 1, None, None, None, None)
         # Dueño 2026-11-16: el PR de la línea entra por mergear, como todo lo demás (gh pr merge
         # queda bloqueado en la guarda).
@@ -840,6 +840,26 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         dw.deliver(str(self.root), e['id'], self.commit(e), e['directory'])
         with self.assertRaisesRegex(ValueError, 'no se lanzó en una línea'):
             dw.integrate(str(self.root), e['id'], str(self.database))
+
+    def test_registrar_pr_por_pedido_con_linea_rechaza_y_deriva_a_linea(self):
+        """Candado línea obligatoria: el PR de un pedido con línea se registra por línea, no por pedido."""
+        self.abrir_linea()
+        e, _ = self.entregar_en_linea('T-1--PM-test--001')
+        dw.integrate(str(self.root), e['id'], str(self.database))
+        head = self.git('rev-parse', 'pm/repost')
+        path = dw.receipt(str(self.root), e['id']); before = path.read_bytes()
+        with self.assertRaisesRegex(ValueError, r'registrar-pr .* --linea repost --pr 1 --sha'):
+            dw.register_pr(str(self.root), e['id'], 1, head)
+        self.assertEqual(before, path.read_bytes())
+        data = self.register_pr(e, head, branch='pm/repost', linea=True)
+        self.assertEqual(data['pr_head'], head)
+
+    def test_reubicar_con_linea_rechaza_y_deriva_a_integrar(self):
+        """Candado línea obligatoria: un pedido de línea no se reubica; se integra y sincroniza."""
+        self.abrir_linea()
+        e, _ = self.entregar_en_linea('T-1--PM-test--001')
+        with self.assertRaisesRegex(ValueError, r'integrar.*linea sincronizar'):
+            self.reubicar(e)
 
     def test_pm_line_una_linea_por_pm(self):
         # Sin --linea, lanzar usa la línea del PM: la abre la primera vez y la reusa después.
@@ -971,7 +991,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         self.assertEqual(busy, [e1['id']])
         import shutil
         shutil.rmtree(e2['directory'])
-        self.register_pr(e1, self.git('rev-parse', 'pm/repost'), branch='pm/repost')
+        self.register_pr(e1, self.git('rev-parse', 'pm/repost'), branch='pm/repost', linea=True)
         dw.register_preview(str(self.root), e1['id'], 1, None, None, None, None)
         self.git('checkout', 'main')
         self.git('merge', '--no-ff', '-m', 'Merge PM line repost', 'pm/repost')
@@ -1077,26 +1097,26 @@ class PRRegistrationTest(unittest.TestCase):
     commit = DevWorktreeFixture.commit
     deliver = DevWorktreeFixture.deliver
     register_pr = DevWorktreeFixture.register_pr
-    def test_rama_transplantada_preserva_entrega_y_es_idempotente(self):
+    def test_cabeza_transplantada_se_rechaza_y_pide_reubicar(self):
+        # Línea obligatoria: el transplante en rama paralela quedó prohibido (file-mode: el
+        # cherry-pick con conflictos resueltos cambia el patch y la entrega queda viva para
+        # siempre). El único camino sin línea es reubicar en el worktree del pedido.
         e = self.launch(); sha = self.commit(e)
         dw.deliver(str(self.root), e['id'], sha, e['directory'])
-        (self.project/'otro.txt').write_text('otro cambio en main')
-        self.git('add', 'otro.txt'); self.git('commit', '-qm', 'Otra entrega')
-        self.git('cherry-pick', sha)
+        (self.project/'resultado.txt').write_text('otro cambio en main\n')
+        self.git('add', 'resultado.txt'); self.git('commit', '-qm', 'Cambio en main')
+        failed = subprocess.run(['git', '-C', str(self.project), 'cherry-pick', sha], capture_output=True)
+        self.assertNotEqual(failed.returncode, 0)  # add/add: el transplante exige resolver
+        (self.project/'resultado.txt').write_text('otro cambio en main\nentrega\n')
+        self.git('add', 'resultado.txt')
+        self.git('-c', 'core.editor=true', 'cherry-pick', '--continue')
         head = self.git('rev-parse', 'HEAD')
         self.git('branch', 'revision-pm', head)
         self.assertNotEqual(head, sha)
-        data = self.register_pr(e, head, branch='revision-pm')
-        self.assertEqual(data['commit'], sha)
-        self.assertEqual(data['branch'], e['branch'])
-        self.assertEqual(data['pr_branch'], 'revision-pm')
-        self.assertEqual(data['pr_repo'], 'owner/app')
-        self.assertEqual(data['pr_head'], head)
         path = dw.receipt(str(self.root), e['id']); before = path.read_bytes()
-        self.assertEqual(data, self.register_pr(e, head, branch='revision-pm'))
+        with self.assertRaisesRegex(ValueError, 'no contiene la entrega.*reubícala con dev_worktree.py reubicar'):
+            self.register_pr(e, head, branch='revision-pm')
         self.assertEqual(before, path.read_bytes())
-        dw.register_preview(str(self.root), e['id'], None, None, None, None, None)
-        self.assertEqual(json.loads(path.read_text())['pr_branch'], 'revision-pm')
 
     def test_avance_head_conserva_preview_su_sha_y_rechaza_preview_obsoleto(self):
         e = self.launch(); sha = self.commit(e); self.deliver(e, sha)
@@ -1139,16 +1159,6 @@ class PRRegistrationTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, f"PR #1 ya lo registra el pedido {a['id']}"):
             self.register_pr(b, sb)
         self.assertEqual(before, path.read_bytes())
-
-    def test_transplante_usa_el_gate_del_proyecto_y_no_exige_verificar_commit(self):
-        e = self.launch(); sha = self.commit(e)
-        (self.project/'scripts/verificar-commit.sh').unlink()
-        with patch.object(dw, 'gate', side_effect=ValueError('gate rojo')) as gate:
-            with self.assertRaisesRegex(ValueError, 'gate rojo'):
-                dw._transplante_gate_y_diff(e, sha, sha)
-        gate.assert_called_once_with(e['project'], sha)
-        with patch.object(dw, 'gate', return_value=sha):
-            dw._transplante_gate_y_diff(e, sha, sha)
 
     def test_pr_repo_base_sha_incorrectos_no_mutan_recibo(self):
         e = self.launch(); sha = self.commit(e); self.deliver(e, sha)
