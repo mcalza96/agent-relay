@@ -118,7 +118,7 @@ La metadata privada de Git mantiene el mismo buzón aunque `.scrum.toml` use una
 El dev hace commit de lo suyo, escribe su reporte en gestión citando ese SHA y ejecuta, desde su worktree:
 
 ```sh
-python3 <skill>/scripts/dev_worktree.py entregar <buzón> --pedido <id> --commit <SHA>
+relay dev_worktree entregar <buzón> --pedido <id> --commit <SHA>
 ```
 
 Esto registra `.lanzar/<id>.delivery`; un reporte sin commit no acredita una entrega de código.
@@ -146,11 +146,11 @@ del pedido**, nunca en una rama o worktree paralelo (`/tmp/wt-*-pr`, cherry-pick
 transplantada se rechaza y la entrega queda viva hasta reubicar en su worktree.
 
 ```sh
-python3 <skill>/scripts/dev_worktree.py reubicar <gestion/inbox> --pedido <ID>
+relay dev_worktree reubicar <gestion/inbox> --pedido <ID>
 # si informa conflicto: resuélvelo en el worktree del pedido, git add <archivos>, y
-python3 <skill>/scripts/dev_worktree.py reubicar <gestion/inbox> --pedido <ID> --continuar
+relay dev_worktree reubicar <gestion/inbox> --pedido <ID> --continuar
 # o vuelve a la entrega original:
-python3 <skill>/scripts/dev_worktree.py reubicar <gestion/inbox> --pedido <ID> --abortar
+relay dev_worktree reubicar <gestion/inbox> --pedido <ID> --abortar
 ```
 
 Exige la sesión del dev idle y el worktree limpio en el commit entregado. Rebasa sobre el main
@@ -162,7 +162,7 @@ Un cherry-pick con conflicto resuelto en otra rama cambia el patch: `registrar-p
 (22 de 49 entregas del 6 al 9 de noviembre de 2026).
 
 Antes del push, si el proyecto despliega en un hosting con cupo diario, el PM consulta
-`python3 <skill>/scripts/despliegue.py cupo <repo>` (tope en `AGENT_RELAY_TOPE_DESPLIEGUES`).
+`relay despliegue cupo <repo>` (tope en `AGENT_RELAY_TOPE_DESPLIEGUES`).
 Con `cerca: true` (80 % o más) junta las entregas en la línea en vez de un push y un PR por
 pedido; `registrar-pr` repite la medición en el recibo y la avisa por stderr. El proyecto debe
 además no construir previews alojados de las ramas de agente: la revisión es en localhost y
@@ -175,7 +175,7 @@ El PR explica problema, comportamiento resultante, alcance, dependencias y evide
 registra ticket, pedido, SHA revisado y reporte. Antes de avisar al PO, el PM registra el PR:
 
 ```sh
-python3 <skill>/scripts/dev_worktree.py registrar-pr <gestion/inbox> --pedido <ID> --pr <N> --sha <HEAD-revisado>
+relay dev_worktree registrar-pr <gestion/inbox> --pedido <ID> --pr <N> --sha <HEAD-revisado>
 ```
 
 (Con línea no se usa `--pedido`: el PR se registra con `registrar-pr --linea`, ver «Línea».)

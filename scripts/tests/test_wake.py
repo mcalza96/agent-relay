@@ -70,7 +70,21 @@ class WakeTest(unittest.TestCase):
             self.wake()
         self.assertEqual([s for s, _ in self.sent], ["ses_ui"])
 
-    def test_finds_the_session_that_read_the_mailbox(self):
+    def test_finds_the_session_that_read_via_relay(self):
+        # RELAY-CLI: la sesión que leyó por relay vale igual que por el .py directo.
+        self.session("ses_direct", f"python3 /x/skill/scripts/inbox.py read {self.root} PM-ui", 1)
+        self.session("ses_relay", f"python3 /x/skill/scripts/relay.py inbox read {self.root} PM-ui", 2)
+        self.session("ses_relay_bare", f"relay inbox read {self.root} PM-ui", 3)
+        self.assertEqual(wake.find_all_sessions(self.db, self.root, "PM-ui"),
+                         ["ses_relay_bare", "ses_relay", "ses_direct"])
+
+    def test_has_inbox_send_counts_relay_form(self):
+        # RELAY-CLI: `relay inbox send` cuenta como send propio, igual que el .py directo.
+        self.session("ses_direct", f"python3 /x/skill/scripts/inbox.py send {self.root} --to PO --from X", 1)
+        self.session("ses_relay", f"python3 /x/skill/scripts/relay.py inbox send {self.root} --to PO --from X", 2)
+        self.assertTrue(wake._has_inbox_send(self.db, "ses_direct", "PO"))
+        self.assertTrue(wake._has_inbox_send(self.db, "ses_relay", "PO"))
+        self.assertFalse(wake._has_inbox_send(self.db, "ses_relay", "PM-otro"))
         self.session("ses_ui", "python3 inbox.py read inbox PM-ui", 1)        # relative path
         self.session("ses_ui2", "python3 inbox.py read inbox/ PM-ui-2", 2)    # another mailbox
         self.session("ses_dev", f"inbox.py read {self.root} PM-ui", 3, parent="ses_ui")

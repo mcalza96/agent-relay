@@ -36,7 +36,7 @@ of the live file and of the mailbox's archive files, so an id is never handed ou
 a restore. Lines of `.wakes.log` older than 7 days move to `inbox/archivo/wakes-AAAA-MM.log`.
 El archivado manual de tableros mueve filas `closed` a `STATUS-archivo.md`, conserva las cinco
 más recientes y mueve directivas `executed`/`superseded` debajo de `## Archived`.
-STATUS y focus se compactan solo manualmente con `python3 <skill>/scripts/archivar.py <repo> --tableros`, sin editores activos. El barrido no los reescribe (decisión del dueño, 2026-11-06).
+STATUS y focus se compactan solo manualmente con `relay archivar <repo> --tableros`, sin editores activos. El barrido no los reescribe (decisión del dueño, 2026-11-06).
 
 It moves and never deletes; whoever commits a `STATUS.md` or focus file commits its archive too.
 
@@ -81,7 +81,7 @@ and nearly all of them were status echoes (D-282).
      stored in the session, and sessions with a parent (one-shot devs) never get it. After every
      `opencode upgrade`, run `scripts/opencode_inbox_smoke.sh`: the plugin API it relies on is not
      documented, and the script makes one real model call to prove the line still arrives.
-   - **Claude Code:** `AGENT_RELAY_BUZON=<PM> python3 <skill>/scripts/inbox.py hook "$CLAUDE_PROJECT_DIR/inbox"` on
+   - **Claude Code:** `AGENT_RELAY_BUZON=<PM> relay inbox hook "$CLAUDE_PROJECT_DIR/inbox"` on
      `UserPromptSubmit`.
    - **Any other runtime:** the PM's system prompt orders running `inbox.py pending --titulo <PM>`
      at the start

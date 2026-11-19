@@ -199,7 +199,7 @@ class LanzarTest(unittest.TestCase):
         self.assertEqual(len(msgs), len(msgs2))
 
     def test_prompt_sin_bloque_de_cierre_se_completa_con_inbox_send(self):
-        # M-88 arreglo 1: todo prompt lanzado debe llevar inbox.py send --to <PM>
+        # M-88 arreglo 1: todo prompt lanzado debe llevar inbox send --to <PM> vía relay
         pr = self._prompt("TO: dev CAL-99\nsin bloque")
         self.enqueue(self.root, "PM-calidad", "CAL-99", pr)
         runner = self._runner_once("ses_close")
@@ -207,14 +207,17 @@ class LanzarTest(unittest.TestCase):
         self.assertEqual(sid, "ses_close")
         self.assertEqual(len(self.calls), 1)
         prompt_enviado = self.calls[0][1]
-        self.assertIn("inbox.py send", prompt_enviado)
+        self.assertIn("relay", prompt_enviado)
+        self.assertIn("inbox send", prompt_enviado)
         self.assertIn("--to PM-calidad", prompt_enviado)
         self.assertIn(self.root, prompt_enviado)
         # helpers directos
         self.assertFalse(lanzar._has_close_block("sin nada", "PM-calidad"))
         self.assertTrue(lanzar._has_close_block(f"inbox.py send --to PM-calidad", "PM-calidad"))
+        self.assertTrue(lanzar._has_close_block("relay inbox send --to PM-calidad", "PM-calidad"))
         injected = lanzar._ensure_close_block("hola", "PM-calidad", self.root, "CAL-99")
-        self.assertIn("inbox.py send --to PM-calidad", injected)
+        self.assertIn("relay", injected)
+        self.assertIn("inbox send --to PM-calidad", injected)
 
     def test_prompt_con_bloque_no_se_duplica(self):
         pr = self._prompt(f"TO: dev CAL-99\nhola\npython3 inbox.py send --to PM-calidad --from dev-CAL-99 {self.root} aviso")
@@ -224,6 +227,16 @@ class LanzarTest(unittest.TestCase):
         self.assertEqual(sid, "ses_ok")
         prompt_enviado = self.calls[0][1]
         self.assertEqual(prompt_enviado.count("inbox.py send"), 1)
+
+    def test_prompt_con_bloque_relay_no_se_duplica(self):
+        bloque = lanzar._close_block("PM-calidad", self.root, "CAL-99")
+        pr = self._prompt(f"TO: dev CAL-99\nhola\n{bloque}")
+        self.enqueue(self.root, "PM-calidad", "CAL-99", pr)
+        runner = self._runner_once("ses_ok2")
+        sid = lanzar.try_launch_one(self.root, opencode_bin="/fake/opencode", runner=runner, db_path=self.db)
+        self.assertEqual(sid, "ses_ok2")
+        prompt_enviado = self.calls[0][1]
+        self.assertEqual(prompt_enviado.count("inbox send"), 1)
 
     def test_sesion_borrada_tras_procesar_no_ocupa_cupo(self):
         """Candado 2026-11-11: el reap borra la sesión de un dev ya procesado; sin fila en la base,

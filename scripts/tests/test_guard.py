@@ -245,6 +245,8 @@ class GuardGitTest(unittest.TestCase):
                 ("echo 'git branch -D dev/T-1'", project, False),
                 ("python3 scripts/dev_worktree.py cerrar inbox --pedido T-1 --integrado HEAD", project, False),
                 ("python3 scripts/dev_worktree.py descartar inbox --pedido T-1 --motivo x", project, False),
+                ("relay dev_worktree cerrar inbox --pedido T-1 --integrado HEAD", project, False),
+                ("relay dev_worktree descartar inbox --pedido T-1 --motivo x", project, False),
             ]
             script = (f"const g=await import({json.dumps(os.path.abspath(GUARD))});"
                       "console.log(JSON.stringify(JSON.parse(process.argv[1]).map(([cmd,cwd])=>g.isGitBlocked(cmd,cwd,()=>false))));")
@@ -295,12 +297,28 @@ class GuardGitTest(unittest.TestCase):
                       "console.log(JSON.stringify(JSON.parse(process.argv[1]).map(([cmd,cwd])=>g.isGitBlocked(cmd,cwd,()=>false))));")
             out = subprocess.check_output(["node", "--input-type=module", "-e", script, json.dumps(
                 [("git branch -D dev/T-9", project),
-                 ("python3 scripts/dev_worktree.py descartar inbox --pedido T-9 --motivo x", project)])], text=True)
+                 ("relay dev_worktree descartar inbox --pedido T-9 --motivo x", project)])], text=True)
             bloqueado, descartar = json.loads(out)
             self.assertTrue(bloqueado["blocked"])
             self.assertIn("descartar", bloqueado.get("alternativa") or "")
             self.assertIn("--motivo", bloqueado["alternativa"])
             self.assertFalse(descartar["blocked"])
+
+    def test_integrar_a_main_sugiere_relay_mergear(self):
+        # RELAY-CLI (M-1): la instrucción usa `relay dev_worktree mergear`; el .py directo
+        # no queda como vía sugerida (sin puerta lateral).
+        with tempfile.TemporaryDirectory() as project:
+            subprocess.run(["git", "init", "-qb", "main", project], check=True)
+            hook = (f"const {{createGuard}}=await import({json.dumps(os.path.abspath(GUARD))});"
+                    "let before;await createGuard(process.argv[1]).setup({location:{directory:process.argv[1]},"
+                    "tool:{hook:async(name,fn)=>{if(name==='execute.before')before=fn;}}});"
+                    "try{await before({tool:'shell',input:{command:'git push origin main'}});"
+                    "console.log('permitido');}catch(e){console.log(e.message);}")
+            out = subprocess.check_output(["node", "--input-type=module", "-e", hook, project], text=True)
+            self.assertIn("bloqueado: integrar-a-main", out)
+            self.assertIn("relay", out)
+            self.assertIn("dev_worktree mergear", out)
+            self.assertNotIn("dev_worktree.py", out)
 
     def test_subagente_no_hace_de_pm_ni_de_dev(self):
         # 2026-11-10: un PO de costos creó 78 subagentes «PM-*» y 37 «Dev COT-*» que saltaron buzón y worktree.
@@ -427,12 +445,22 @@ class SegundoPlanoTest(unittest.TestCase):
                      "npx tsx scripts/tarea-larga.ts 2>&1 | tail -n 20": True,
                      "cd /tmp/w && npx tsx scripts/tarea-larga.ts 2>&1; echo \"EXIT:$?\"": True}
             # 2026-11-18: los ayudantes de esta skill son de segundos; los lentos siguen afuera.
+            # RELAY-CLI: cada forma directa tiene su par por relay (sin puerta lateral).
             skill = os.path.realpath(os.path.join(os.path.dirname(GUARD), "../.."))
             casos.update({f"python3 {skill}/scripts/inbox.py read /g/inbox --to pm": False,
                           f"python3 {skill}/adapters/opencode/wake.py --dry-run": False,
                           f"cd /tmp/w && python3 {skill}/scripts/dev_worktree.py entregar /g/inbox --pedido x 2>&1 | tail": False,
                           f"python3 {skill}/scripts/dev_worktree.py cerrar /g/inbox --pedido x": True,
                           f"python3 {skill}/scripts/tests/test_guard.py": True,
+                          f"python3 {skill}/scripts/relay.py inbox read /g/inbox --to pm": False,
+                          "relay inbox read /g/inbox --to pm": False,
+                          f"cd /tmp/w && python3 {skill}/scripts/relay.py dev_worktree entregar /g/inbox --pedido x 2>&1 | tail": False,
+                          "relay dev_worktree entregar /g/inbox --pedido x": False,
+                          f"python3 {skill}/scripts/relay.py dev_worktree cerrar /g/inbox --pedido x": True,
+                          "relay dev_worktree cerrar /g/inbox --pedido x": True,
+                          "relay dev_worktree descartar /g/inbox --pedido x --motivo y": True,
+                          f"python3 {skill}/scripts/dev_worktree.py mergear /g/inbox --pr 3": False,
+                          "relay dev_worktree mergear /g/inbox --pr 3": False,
                           "python3 /tmp/otra/scripts/inbox.py read /g/inbox": True,
                           "python3 scripts/inbox.py read /g/inbox": True})
             out = subprocess.check_output(["node", "--input-type=module", "-e", hook, project,
