@@ -122,10 +122,62 @@ class MergeColaTest(DevWorktreeFixture, unittest.TestCase):
         self.assertEqual(self.git("branch", "--list", "scrum-cola-*"), "")
         (self.base / "gate-red").unlink()
 
+    def test_atrasado_con_asercion_nueva_en_main_entra_sin_candados_ok(self):
+        """M-508: main agrega una aserción en un test que el PR no toca; el PR
+        atrasado entra sin --candados-ok y ambas comprobaciones usan el
+        merge-base (no la punta de main)."""
+        e = self.launch()
+        sha = self.commit(e)
+        self.deliver(e, sha)
+        (self.project / "test_ajeno.py").write_text("def test_x():\n    assert True\n")
+        self.git("add", "test_ajeno.py")
+        self.git("commit", "-qm", "main agrega aserción en un test que el PR no toca")
+        self.git("push", "-q", "origin", "main")
+        main = self.git("rev-parse", "main")
+        base = self.git("merge-base", main, sha)
+        self.assertNotEqual(base, main)  # main avanzó: el test discrimina
+        vistos = {}
+        real_rojo, real_candados = dw._rojo_sin_fix, dw._candados_borrados
+
+        def registra_rojo(project, b, h):
+            vistos["rojo"] = (b, h)
+            return real_rojo(project, b, h)
+
+        def registra_candados(project, b, h, motivo):
+            vistos["candados"] = (b, h, motivo)
+            return real_candados(project, b, h, motivo)
+        with patch.object(dw, "_rojo_sin_fix", side_effect=registra_rojo), \
+                patch.object(dw, "_candados_borrados", side_effect=registra_candados), \
+                patch.dict(os.environ, {"VERIFICAR_COMMIT_LOCK_DIR": str(self.base / "candado")}):
+            result, merges = self.mergea_con_rama_en_origin(e, sha)
+        self.assertEqual(result["status"], "closed")
+        self.assertEqual(len(merges), 1)
+        self.assertEqual(vistos["candados"][:2], (base, sha))
+        self.assertEqual(vistos["rojo"], (base, sha))
+
+    def test_cola_trae_head_no_local_con_fetch_del_pr(self):
+        """_cola reusa el fallback de _al_dia: si el head no está local, trae pull/N/head."""
+        e = self.launch()
+        sha = self.commit(e)
+        self.deliver(e, sha)
+        falso = "f" * 40
+        llamadas = []
+        real_git = dw.git
+
+        def espia(repo, *args):
+            llamadas.append(args)
+            return real_git(repo, *args)
+        with patch.object(dw, "git", side_effect=espia):
+            with self.assertRaisesRegex(ValueError, "pull/1/head"):
+                dw._cola(str(self.project), 1, falso)
+        self.assertIn(("fetch", "origin", "pull/1/head"), llamadas)
+
     def test_rojo_y_candados_corren_sobre_el_diff_original(self):
         """Cableado con mocks (declarado): el gate del fusionado es real; _rojo_sin_fix y
-        _candados_borrados se observan con mocks para afirmar base y head exactos."""
+        _candados_borrados se observan con mocks para afirmar base y head exactos
+        (M-508: la base es el merge-base, no la punta de main)."""
         e, sha, main = self.entregar_atrasar("ajeno\n")
+        base = self.git("merge-base", main, sha)
         vistos = {}
 
         def registra_rojo(project, base, head):
@@ -138,8 +190,8 @@ class MergeColaTest(DevWorktreeFixture, unittest.TestCase):
                 patch.object(dw, "_candados_borrados", side_effect=registra_candados):
             result, _ = self.mergea_con_rama_en_origin(e, sha)
         self.assertEqual(result["status"], "closed")
-        self.assertEqual(vistos["rojo"], (main, sha))  # diff original, no el merge
-        self.assertEqual(vistos["candados"][:2], (main, sha))
+        self.assertEqual(vistos["rojo"], (base, sha))  # diff original, no el merge
+        self.assertEqual(vistos["candados"][:2], (base, sha))
         self.assertNotEqual(self.match[1], sha)  # el mergeado difiere del head observado
 
 

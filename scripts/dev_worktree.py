@@ -1598,14 +1598,19 @@ def _candados_borrados(project: str, base: str, head: str, candados_ok: str | No
     return motivo or None
 
 
-def _al_dia(project: str, number: int, head: str, sin_rojo: str | None = None,
-            candados_ok: str | None = None) -> None:
-    """El head debe contener origin/main, pasar el gate y dar rojo sin su fix antes del merge."""
-    git(project, "fetch", "origin", "main")
+def _traer_revision(project: str, number: int, head: str) -> None:
+    """Si el head no está local, trae pull/N/head (el PR existe en origin aunque este clon no lo tenga)."""
     try:
         _commit(project, head)
     except ValueError:
         git(project, "fetch", "origin", f"pull/{number}/head")
+
+
+def _al_dia(project: str, number: int, head: str, sin_rojo: str | None = None,
+            candados_ok: str | None = None) -> None:
+    """El head debe contener origin/main, pasar el gate y dar rojo sin su fix antes del merge."""
+    git(project, "fetch", "origin", "main")
+    _traer_revision(project, number, head)
     if not _ancestor(project, git(project, "rev-parse", "refs/remotes/origin/main"), head):
         raise ValueError(f"PR #{number} no está al día con main: su head {head[:12]} no contiene origin/main. "
                          "Reubícalo (dev_worktree.py reubicar, linea sincronizar o rebase del retoque), "
@@ -1625,8 +1630,12 @@ def _cola(project: str, number: int, pr_head: str, sin_rojo: str | None = None,
     scrum-gate-verde + tope) y si está verde lo empuja a la rama del PR y devuelve
     el nuevo head para el merge: lo probado es lo que entra. Con conflicto de texto
     no toca main ni la rama y devuelve al PM (reubicar / linea sincronizar).
-    _candados_borrados, _rojo_sin_fix y el tope corren sobre el diff original del PR
-    (origin/main..head), no sobre el merge.
+    _candados_borrados y _rojo_sin_fix corren sobre el diff original del PR
+    (merge-base de origin/main y el head), no sobre el merge: con la punta de main
+    el diff de dos puntos incluiría al revés lo que main avanzó (bloquea PRs
+    inocentes y gatea un árbol mixto).
+    Si el head no está local, lo trae con el mismo fallback de _al_dia
+    (fetch de pull/N/head).
 
     Auditoría del camino reubica-y-repite: `rebase` (reubicar) se conserva porque
     es el remedio del conflicto para pedidos sin línea; la guarda de _al_dia se
@@ -1634,13 +1643,15 @@ def _cola(project: str, number: int, pr_head: str, sin_rojo: str | None = None,
     """
     import pr_watch
     git(project, "fetch", "origin", "main")
+    _traer_revision(project, number, pr_head)
     main = git(project, "rev-parse", "refs/remotes/origin/main")
     if _ancestor(project, main, pr_head):
         _al_dia(project, number, pr_head, sin_rojo, candados_ok)
         return pr_head
-    _candados_borrados(project, main, pr_head, candados_ok)
+    base = git(project, "merge-base", main, pr_head)
+    _candados_borrados(project, base, pr_head, candados_ok)
     if not sin_rojo:
-        _rojo_sin_fix(project, main, pr_head)
+        _rojo_sin_fix(project, base, pr_head)
     rama = pr_watch.pull_identity(project, number)["pr_branch"]
     tmp = f"scrum-cola-{number}-{pr_head[:12]}"
     presente = subprocess.run(["git", "-C", project, "rev-parse", "--verify", f"refs/heads/{tmp}"],
