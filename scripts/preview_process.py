@@ -3,13 +3,17 @@ from datetime import datetime
 from ipaddress import ip_address
 import os
 from pathlib import Path
+import portable
 import re
 import signal
 import subprocess
 
 
 def _run(*args):
-    r = subprocess.run(args, capture_output=True, text=True, env=dict(os.environ, LC_ALL="C"))
+    try:
+        r = subprocess.run(args, capture_output=True, text=True, env=dict(os.environ, LC_ALL="C"))
+    except FileNotFoundError as exc:  # lsof/ps ausentes (Windows): error portable, no traceback crudo
+        raise ValueError(f'no se pudo observar {args[0]}: herramienta ausente en esta plataforma') from exc
     if r.returncode not in (0, 1):
         raise ValueError(f'no se pudo observar {args[0]}: {r.stderr.strip()}')
     return r.stdout.strip()
@@ -94,7 +98,7 @@ def stop(preview):
     if owners - {preview['pid']}:
         raise ValueError('el puerto tiene un listener ajeno; no se envió señal')
     if observed:
-        os.kill(preview['pid'], signal.SIGTERM)
+        portable.terminate(preview['pid'])
     # Sin espera oculta ni escalamiento a SIGKILL. Un proceso que aún termina deja
     # el cierre pendiente y el mismo comando se puede repetir con seguridad.
     if same_identity(identity(preview['pid']), preview) or listeners(preview['port']):

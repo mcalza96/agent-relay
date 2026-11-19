@@ -1,6 +1,5 @@
 import concurrent.futures
 import datetime
-import fcntl
 from pathlib import Path
 import sys
 import tempfile
@@ -8,13 +7,22 @@ import threading
 import unittest
 from unittest.mock import patch
 
+try:
+    import fcntl  # noqa: F401 - solo existe en POSIX; el gate en Windows salta estos casos
+except ImportError:
+    fcntl = None  # type: ignore
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]/'adapters/opencode'))
 import archivar
-import wake
+try:
+    import wake
+except ImportError:  # lane de otro PM (usa fcntl a nivel módulo): el gate en Windows salta estos casos
+    wake = None  # type: ignore
 
 
 class ArchivadoConcurrenteTest(unittest.TestCase):
+    @unittest.skipIf(fcntl is None or wake is None, "requiere fcntl y wake (POSIX)")
     def test_append_espera_compactacion_y_sobrevive(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -46,6 +54,7 @@ class ArchivadoConcurrenteTest(unittest.TestCase):
             self.assertNotIn('ANTIGUO', log.read_text())
             self.assertIn('ANTIGUO', (root/'archivo/wakes-2026-01.log').read_text())
 
+    @unittest.skipIf(wake is None, "requiere wake (lane de otro PM, usa fcntl)")
     def test_barrido_no_toca_tableros_y_cli_manual_si(self):
         import io
         import contextlib

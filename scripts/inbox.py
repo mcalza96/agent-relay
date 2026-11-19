@@ -24,10 +24,10 @@ from __future__ import annotations
 
 import argparse
 import datetime
-import fcntl
 import glob
 import json
 import os
+import portable
 import re
 import sys
 import subprocess
@@ -201,7 +201,7 @@ def _locked_update(path: str, change) -> str:
     """Apply change(text) -> (new_text, result) under an exclusive lock: PMs write concurrently."""
     ensure_mailbox(os.path.dirname(path) or ".")
     with open(path, "a+", encoding="utf-8") as f:
-        fcntl.flock(f, fcntl.LOCK_EX)
+        portable.lock_exclusive(f)
         f.seek(0)
         new, result = change(f.read())
         f.seek(0)
@@ -437,7 +437,7 @@ def launch_lock(root: str):
     """El mismo candado protege encolado, reserva de cupo y registro de sesión."""
     os.makedirs(os.path.join(root, ".lanzar"), exist_ok=True)
     with open(os.path.join(root, ".lanzar", ".lanzar.lock"), "a+") as f:
-        fcntl.flock(f, fcntl.LOCK_EX)
+        portable.lock_exclusive(f)
         yield
 
 
