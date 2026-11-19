@@ -85,7 +85,7 @@ pending → in progress → reported → closed
   gate integrado, localhost apagado y retiro verificado. Excepción (dueño 2026-11-11): el barrido
   también cierra la fila `reported` cuyo commit entregado ya está en `origin/main`
   (`closed (auto: …)`), sin esperar el mensaje del PO. El flujo Git y sus evidencias están en `references/file-mode.md`.
-  Cada PM trabaja en su línea (`pm/<línea>`, tope 5, un solo PR y un solo localhost): `lanzar` la usa por defecto y la abre si falta. Ver `references/file-mode.md`, «Línea».
+  Cada PM trabaja en su línea (`pm/<línea>`, tope 5, un solo PR y un solo localhost; una línea puede cerrarse con 1 pedido): `lanzar` la usa por defecto y la abre si falta. Ver `references/file-mode.md`, «Línea».
 - Each dev edits only its own row on the board.
 - A return goes to a **new dev session**, with a self-contained prompt that lists only what must be
   fixed (`references/prompts.md`).
@@ -170,8 +170,12 @@ pending → in progress → reported → closed
     y avisa al PO por PR/HEAD aunque el PM haya omitido el aviso. Read `references/inbox.md`.
 12. **Un worktree temporal por encargo.** El lanzador crea cada dev desde `main` y registra
     repositorio, base, rama y directorio. El dev entrega un commit con `dev_worktree.py entregar`.
-    El PM verifica; si main avanzó, la reubica en su worktree con `dev_worktree.py reubicar`
-    (resuelve allí los conflictos, nunca en una rama paralela). Luego hace push de la rama, abre el
+    El PM verifica; si el pedido no tiene línea y main avanzó, la reubica en su worktree con
+    `dev_worktree.py reubicar` (resuelve allí los conflictos, nunca en una rama paralela ni con
+    cherry-pick: la cabeza transplantada se rechaza). Los pedidos de línea no se reubican ni abren
+    PR por pedido (`registrar-pr --pedido` los rechaza y deriva a `registrar-pr --linea`): el PM
+    los integra a la línea con `integrar`, la pone al día con `linea sincronizar` y abre UN solo
+    PR ya resuelto por línea. Luego hace push de la rama, abre el
     PR y registra su identidad/head real con `registrar-pr`, que avisa al PO (el PM no escribe ese aviso); el PO autoriza y ejecuta el merge a main.
     El PO levanta la vista previa localhost del SHA del PR con un comando,
     `dev_worktree.py preview <gestion/inbox> --pr <N>`: reutiliza la registrada o arranca, espera y

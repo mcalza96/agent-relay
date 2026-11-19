@@ -131,14 +131,19 @@ línea) cambió los mismos archivos desde la base, avisa por stderr para que el 
 El dev entrega el SHA y reporte en su worktree; no hace push, abre PR ni integra a main.
 El recibo `.delivery` no cambia el estado a closed.
 
-### PM: verificación, push de rama y PR
+### PM: verificación, push de rama y PR (pedidos sin línea)
+
+Los pedidos con línea no pasan por aquí: se integran a la línea con `integrar`, la línea se
+pone al día con `linea sincronizar` y el PR se registra con `registrar-pr --linea` (ver «Línea»).
+`registrar-pr --pedido` rechaza un pedido con línea y muestra el comando `--linea` exacto.
 
 El PM comprueba el recibo, el diff, las pruebas y los candados del SHA entregado. Si hay errores
 que requieren cambiar código, devuelve el trabajo a una nueva sesión de dev; no implementa lo que
 después revisará.
 
-Si main avanzó y la entrega quedó atrás o choca con otro PR, el PM la reubica **en el worktree
-del pedido**, nunca en una rama o worktree paralelo (`/tmp/wt-*-pr`, cherry-pick a mano):
+Si main avanzó y la entrega (sin línea) quedó atrás o choca con otro PR, el PM la reubica **en el worktree
+del pedido**, nunca en una rama o worktree paralelo (`/tmp/wt-*-pr`, cherry-pick a mano): la cabeza
+transplantada se rechaza y la entrega queda viva hasta reubicar en su worktree.
 
 ```sh
 python3 <skill>/scripts/dev_worktree.py reubicar <gestion/inbox> --pedido <ID>
@@ -151,8 +156,9 @@ python3 <skill>/scripts/dev_worktree.py reubicar <gestion/inbox> --pedido <ID> -
 Exige la sesión del dev idle y el worktree limpio en el commit entregado. Rebasa sobre el main
 local actual (sincronízalo antes), y el recibo pasa a apuntar al commit reubicado y guarda
 `reubicada: [{desde, sobre}]` como historia. Resolver un conflicto de integración es la única
-edición que el PM hace en una entrega. Un cherry-pick con conflicto resuelto en otra rama cambia
-el patch: `registrar-pr` y `cerrar` no pueden reconocerlo y la entrega queda viva para siempre
+edición que el PM hace en una entrega. `reubicar` solo admite pedidos sin línea: un pedido de
+línea se rechaza y deriva a `integrar` + `linea sincronizar`.
+Un cherry-pick con conflicto resuelto en otra rama cambia el patch: `registrar-pr` y `cerrar` no pueden reconocerlo y la entrega queda viva para siempre
 (22 de 49 entregas del 6 al 9 de noviembre de 2026).
 
 Antes del push, si el proyecto despliega en un hosting con cupo diario, el PM consulta
@@ -171,6 +177,8 @@ registra ticket, pedido, SHA revisado y reporte. Antes de avisar al PO, el PM re
 ```sh
 python3 <skill>/scripts/dev_worktree.py registrar-pr <gestion/inbox> --pedido <ID> --pr <N> --sha <HEAD-revisado>
 ```
+
+(Con línea no se usa `--pedido`: el PR se registra con `registrar-pr --linea`, ver «Línea».)
 
 El helper verifica origin, repositorio GitHub, PR contra main, rama y head reales; conserva el
 commit entregado separado del head revisado. `registrar-pr` le manda al PO el aviso «PR listo» con PR,
@@ -193,7 +201,15 @@ El plugin pasa `--repo` explícito al lanzador para los pedidos anteriores; un f
 previo al CLI deja `.json.blocked`, libera cupo y avisa: se corrige y se encola un pedido nuevo.
 Los inicios inciertos después de intentar el CLI conservan su reserva y no se relanzan.
 
-## Línea: una rama y un localhost por PM
+## Línea: una rama y un localhost por PM (obligatoria)
+
+Línea obligatoria (dueño, vía claude M-251.1, PO M-115): el PM integra a sus devs (`integrar`),
+pone la línea al día con main (`linea sincronizar`) y abre UN solo PR ya resuelto por línea; una
+línea puede cerrarse con 1 pedido. `registrar-pr --pedido` rechaza un pedido que tiene línea y
+muestra el comando `registrar-pr --linea` exacto; `reubicar` también lo rechaza y deriva a
+`integrar` + `linea sincronizar`. Sin línea quedan los caminos de siempre: entregar → `reubicar`
+en el worktree del pedido → push de la rama → `registrar-pr --pedido` → preview → `mergear
+--pedido` → `cerrar --pedido`.
 
 Cada PM trabaja en su línea (`pm/<línea>`): `lanzar` sin `--linea` usa la línea abierta del PM en ese
 proyecto y, si no tiene, abre `pm/<nombre sin PM->`. Si el PM tiene varias abiertas, `--linea` elige.
@@ -217,12 +233,12 @@ dev_worktree.py cerrar inbox/ --linea repost --integrado <SHA-main> --sincroniza
 - `integrar` hace el merge en el worktree de la línea (`.scrum-worktrees/<app>/linea-<nombre>`),
   nunca en el checkout principal. Si hay conflicto, el PM lo resuelve ahí, hace `git add` y
   `git commit`, y repite `integrar`.
-- **Tope: 5 pedidos.** El PR de la línea se abre al cerrarla o al llegar a 5, lo que ocurra primero;
+- **Tope: 5 pedidos; mínimo 1.** El PR de la línea se abre al cerrarla o al llegar a 5, lo que ocurra primero;
   `integrar` rechaza el sexto hasta que la línea se cierre (dueño, 2026-11-10).
 - Antes de abrir el PR, `linea sincronizar`. El PR se mergea con **merge commit**: con squash o
   rebase los SHA de los devs dejan de estar en main y `cerrar --linea` se niega a cerrar.
 - `cerrar --linea` cierra cada pedido integrado con el gate de siempre y retira el worktree y la
-  rama de la línea. Una entrega no integrada queda abierta y se informa en `sin_integrar`.
+  rama de la línea (vale con 1 pedido integrado). Una entrega no integrada queda abierta y se informa en `sin_integrar`.
 - Un worktree tiene un solo localhost: el guard bloquea un segundo `next dev`/`npm run dev` donde ya
   escucha uno (regla `servidor-duplicado`) y dice el puerto que ya está arriba.
 
