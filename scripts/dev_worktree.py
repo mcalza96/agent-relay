@@ -686,6 +686,22 @@ def close_sin_merge(root: str, request_id: str, reporte: str, db_path: str) -> d
         return data
 
 
+def _pr_viejo_cerrado_sin_mergear(entry: dict, viejo: int, repo: str) -> bool:
+    """El PR viejo está CLOSED y sin mergear en GitHub (vía pr_watch).
+
+    pull_identity descarta el estado y _merged_pull solo ve merges: no hay
+    detector que devuelva el estado sin filtrar, así que se lee el mismo
+    endpoint `pulls/{n}` con el transporte de pr_watch (`_gh`); la pertenencia
+    al repositorio de origin ya la validó pull_identity antes de llamar aquí.
+    """
+    import pr_watch
+    raw = json.loads(pr_watch._gh(entry["project"], "api", f"repos/{repo}/pulls/{viejo}"))
+    if not isinstance(raw, dict):
+        raise ValueError("respuesta de PR inválida")
+    return (raw.get("state") == "closed" and raw.get("merged") is not True
+            and not raw.get("merged_at"))
+
+
 def _pr_registration(entry: dict, data: dict, pr: int, sha: str | None = None,
                      branch: str | None = None, *, require_open: bool = False) -> dict:
     import pr_watch
@@ -694,10 +710,18 @@ def _pr_registration(entry: dict, data: dict, pr: int, sha: str | None = None,
         raise ValueError("la entrega no corresponde al lanzamiento")
     if data.get("status") != "delivered":
         raise ValueError("solo una entrega pendiente admite registrar PR o preview")
+    reemplazo = None
     if "pr" in data and data["pr"] != pr:
-        raise ValueError("ya existe un PR distinto registrado; no se sobrescribe")
+        viejo = data["pr"]
+        repo_viejo = pr_watch.pull_identity(entry["project"], viejo)["pr_repo"]
+        if not _pr_viejo_cerrado_sin_mergear(entry, viejo, repo_viejo):
+            raise ValueError(f"cierra el PR #{viejo} primero; "
+                             "ya existe un PR distinto registrado y no se sobrescribe")
+        reemplazo = viejo
     observed = (pr_watch.pull_identity(entry["project"], pr, require_open=True)
                 if require_open else pr_watch.pull_identity(entry["project"], pr))
+    if reemplazo is not None:
+        observed["pr_reemplazado"] = reemplazo
     if data.get("pr_repo", observed["pr_repo"]).lower() != observed["pr_repo"].lower():
         raise ValueError("ya existe otro repositorio registrado; no se sobrescribe")
     git(entry["project"], "check-ref-format", "--branch", observed["pr_branch"])
