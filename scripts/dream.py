@@ -297,9 +297,9 @@ def preparar(gestion: str) -> str:
              else datetime.datetime.now().astimezone().date().isoformat())
     nombre = f"{desde_fila}-{hasta_fila}.json"
     agregadas = _agregar(nuevas)
-    atipicos = (_atipicos_ticket(nuevas, _actual(gestion, TICKET_ACTUAL))
+    atipicos = (_atipicos_ticket(nuevas, _vigente(gestion, TICKET_ACTUAL))
                 + _atipicos_gate(gestion, desde, hasta,
-                                 _actual(gestion, GATE_ACTUAL)))
+                                 _vigente(gestion, GATE_ACTUAL)))
     paquete = {"desde": desde, "hasta": hasta,
                "desde_fila": desde_fila, "hasta_fila": hasta_fila,
                "sesiones": len(nuevas), "firmas": agregadas,
