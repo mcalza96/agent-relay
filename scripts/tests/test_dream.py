@@ -700,15 +700,15 @@ class RecalcularTest(Base):
         msgs = [("assistant", self._tool("pytest <wt>", "sal"))] * 3
         archivo = self._gz(self.SID, msgs)
         self._log([
-            f"2026-11-18T10:00:00Z {self.SID} \"cmd-a\" mi-regla resto",
-            f"2026-11-18T10:01:00Z {self.SID} \"cmd-b\" mi-regla resto",
+            f"2026-11-18T10:00:00Z {self.SID} \"cmd-a\" sleep-umbral resto",
+            f"2026-11-18T10:01:00Z {self.SID} \"cmd-b\" sleep-umbral resto",
             f"2026-11-18T10:02:00Z {self.SID} \"sleep 5\" segundo-plano",
-            "2026-11-18T10:03:00Z ses_otra \"cmd-a\" mi-regla resto",
+            "2026-11-18T10:03:00Z ses_otra \"cmd-a\" sleep-umbral resto",
         ])
         fila = _fila(self.SID, I1, [
-            {"clase": "bloqueo_guard", "clave": "mi-regla cmd-a",
+            {"clase": "bloqueo_guard", "clave": "sleep-umbral cmd-a",
              "n": 1, "evidencia": ["linea vieja a"]},
-            {"clase": "bloqueo_guard", "clave": "mi-regla cmd-b",
+            {"clase": "bloqueo_guard", "clave": "sleep-umbral cmd-b",
              "n": 1, "evidencia": ["linea vieja b"]},
             {"clase": "relanzamiento", "clave": "DREAM-X", "n": 2,
              "evidencia": ["ses_1", "ses_2"]},
@@ -728,7 +728,7 @@ class RecalcularTest(Base):
         bloqueos = [f for f in self._firmas()
                     if f["clase"] == "bloqueo_guard"]
         self.assertEqual(len(bloqueos), 1)
-        self.assertEqual(bloqueos[0]["clave"], "mi-regla")
+        self.assertEqual(bloqueos[0]["clave"], "sleep-umbral")
         self.assertEqual(bloqueos[0]["n"], 2)
         self.assertEqual(bloqueos[0]["evidencia"], ["cmd-a", "cmd-b"])
 
@@ -853,13 +853,13 @@ class RecalcularTest(Base):
 
 
 class RecalcularSinReglaTest(Base):
-    """DREAM-F2c-r2 (M-159): filas viejas con `"` sin escapar dejan un
-    fragmento como regla (`p` en DREAM-F2, `t` en DREAM-F4). El
-    chokepoint `normalizar_clave_bloqueo` lo lleva a `sin-regla`,
-    nunca un fragmento. Rojo verificado: sin el arreglo ambas líneas
-    dan clave de 1 caracter; verde: dan `sin-regla`. El recálculo
-    deja 0 claves de 1 caracter. (`_linea_bloqueo` no se toca:
-    DREAM-F7 fija su lectura en test_guard.py.)
+    """DREAM-F2c-r2 (M-159) + DREAM-PARSER: filas viejas con `"` sin escapar
+    dejan un fragmento como regla (`p` en DREAM-F2, `t` en DREAM-F4).
+    DREAM-PARSER: el fragmento no está en el catálogo (`REGLAS_GUARD`),
+    así que no produce firma y cuenta como «no parsea»; el recálculo deja
+    0 claves de 1 caracter y 0 firmas `bloqueo_guard` para esas líneas.
+    (`_linea_bloqueo` no se toca a nivel sintáctico: DREAM-F7 fija su
+    lectura en test_guard.py.)
     """
 
     P_SID = "ses_frag_p"
@@ -916,7 +916,7 @@ class RecalcularSinReglaTest(Base):
         return [f["clave"] for fila in filas for f in fila.get("firmas", [])
                 if isinstance(f, dict) and len(str(f.get("clave"))) == 1]
 
-    def test_fragmento_p_llega_a_sin_regla(self):
+    def test_fragmento_p_no_da_firma(self):
         self._gestion_con_fragmentos()
         dream.recalcular(self.gestion)
         self.assertEqual(self._claves_1char(), [])
@@ -927,12 +927,9 @@ class RecalcularSinReglaTest(Base):
                  if r["gen_ai.conversation.id"] == self.P_SID)
         bloqueos = [f for f in p["firmas"]
                     if f["clase"] == "bloqueo_guard"]
-        self.assertEqual([f["clave"] for f in bloqueos], ["sin-regla"])
-        self.assertEqual(
-            bloqueos[0]["evidencia"],
-            ["cp scripts/archivo_sesiones.py <wt> && python3 -c"])
+        self.assertEqual(bloqueos, [])
 
-    def test_fragmento_t_llega_a_sin_regla(self):
+    def test_fragmento_t_no_da_firma(self):
         self._gestion_con_fragmentos()
         dream.recalcular(self.gestion)
         self.assertEqual(self._claves_1char(), [])
@@ -943,8 +940,7 @@ class RecalcularSinReglaTest(Base):
                  if r["gen_ai.conversation.id"] == self.T_SID)
         bloqueos = [f for f in t["firmas"]
                     if f["clase"] == "bloqueo_guard"]
-        self.assertEqual([f["clave"] for f in bloqueos], ["sin-regla"])
-        self.assertEqual(bloqueos[0]["evidencia"], ["python3 -c"])
+        self.assertEqual(bloqueos, [])
 
     def test_normalizar_un_caracter_es_sin_regla(self):
         import firmas as firmas_mod
