@@ -499,7 +499,7 @@ def read_dev_prompt(path: str, ticket: str) -> str:
     return f"TO: dev-{ticket}\n\n{text}"
 
 
-def lanzar(root: str, pm: str, ticket: str, prompt: str, sender: str | None = None, *, retry: bool = False, project: str | None = None, linea: str | None = None) -> str:
+def lanzar(root: str, pm: str, ticket: str, prompt: str, sender: str | None = None, *, retry: bool = False, project: str | None = None, linea: str | None = None, harness: str = "opencode") -> str:
     """Encola un pedido en inbox/.lanzar/. Vuelve al instante con el id del pedido."""
     sender = sender or pm
     if not NAME.match(pm):
@@ -607,6 +607,8 @@ def lanzar(root: str, pm: str, ticket: str, prompt: str, sender: str | None = No
             data["expected"] = expected
         if linea:
             data["linea"] = linea
+        if harness != "opencode":
+            data["harness"] = harness
         write_request(path, data)
         # Un relanzamiento reemplaza la entrega anterior del ticket: sin esto el recibo viejo queda
         # en `delivered` para siempre (2026-11-10: 9 de 37 entregas abiertas eran intentos superados).
@@ -671,6 +673,12 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--max-hours", type=float, default=4)
     h = sub.add_parser("hook", help="for a Claude Code hook: prints `pending`, never fails")
     h.add_argument("root")
+    g = sub.add_parser("registrar", help="da de alta la sesion de este buzon en su harness")
+    g.add_argument("root")
+    g.add_argument("buzon")
+    g.add_argument("--harness", required=True,
+                   help="el de adapters/<harness>/ (opencode no vale aqui: usa su alta propia --pm)")
+    g.add_argument("--sesion", required=True, help="id de sesion en ese harness")
     lz = sub.add_parser("lanzar", help="encola un dev para el lanzador del servicio")
     lz.add_argument("root")
     lz.add_argument("--pm", required=True, help="PM dueño, ej. PM-ui")
@@ -679,6 +687,8 @@ def main(argv: list[str] | None = None) -> int:
     lz.add_argument("--from", dest="sender", default=None, help="quien pide el lanzamiento (por defecto, el PM)")
     lz.add_argument("--repo", dest="project", help="repositorio de aplicación (por defecto, repo del directorio actual)")
     lz.add_argument("--linea", help="rama pm/<línea>; por defecto, la línea abierta del PM (se abre si no tiene)")
+    lz.add_argument("--harness", choices=("opencode", "codex"), default="opencode",
+                    help="codex: el dev corre en Codex (gpt-6-luna) y cae a opencode si no hay cupo al partir")
     lz.add_argument("--retry", action="store_true", help="devolución explícita del PM tras revisar una entrega; no salta pedidos activos o inciertos")
     args = ap.parse_args(argv)
 
@@ -686,7 +696,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.cmd not in ("lanzar", "hook"):  # lanzar has its own check; a hook never fails
             args.root = mailbox_arg(args.root, create=args.cmd == "send")
         if args.cmd == "lanzar":
-            print(lanzar(args.root, args.pm, args.ticket, args.prompt, args.sender, retry=args.retry, project=args.project, linea=args.linea))
+            print(lanzar(args.root, args.pm, args.ticket, args.prompt, args.sender, retry=args.retry, project=args.project, linea=args.linea, harness=args.harness))
             return 0
         elif args.cmd == "send":
             if (args.msg is None) == (args.text is None):
@@ -712,6 +722,10 @@ def main(argv: list[str] | None = None) -> int:
             out = pending(args.root, buzon_propio(args.root, titulo=args.titulo, sesion=args.sesion))
             if out:
                 print(out)
+        elif args.cmd == "registrar":
+            import despertar
+            entry = despertar.registrar_sesion(args.root, args.buzon, args.harness, args.sesion)
+            print(f"{plain(args.buzon)}: {entry['harness']} {entry['id']}")
         else:
             try:
                 json.load(sys.stdin)

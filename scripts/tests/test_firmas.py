@@ -16,8 +16,19 @@ HERE = os.path.dirname(__file__)
 sys.path.insert(0, os.path.join(HERE, ".."))
 import archivo_sesiones  # noqa: E402
 import firmas  # noqa: E402
+import dream  # noqa: E402
 
 T0 = 1795019000000
+
+
+def _datos_fila(datos):
+    """El `data` de una fila del gz como dict; None si la fila no es JSON válido."""
+    if isinstance(datos, str):
+        try:
+            return json.loads(datos)
+        except ValueError:
+            return None
+    return datos
 
 
 def _shell(cmd, salida="", exit=0, t0=T0, t1=None):
@@ -83,10 +94,12 @@ class BloqueoGuardTest(unittest.TestCase):
 
     def test_positivo_lineas_de_la_sesion_sin_segundo_plano(self):
         out = firmas.bloqueo_guard(self.LOG, "ses_a")
-        claves = sorted(f["clave"] for f in out)
-        self.assertEqual(claves, ["sleep-umbral sleep 30; cat out",
-                                  "sleep-umbral sleep 60"])
-        self.assertTrue(all(f["clase"] == "bloqueo_guard" for f in out))
+        self.assertEqual(len(out), 1)
+        f = out[0]
+        self.assertEqual(f["clase"], "bloqueo_guard")
+        self.assertEqual(f["clave"], "sleep-umbral")
+        self.assertEqual(f["n"], 2)
+        self.assertEqual(f["evidencia"], ["sleep 30; cat out", "sleep 60"])
 
     def test_negativo_otra_sesion(self):
         self.assertEqual(firmas.bloqueo_guard(self.LOG, "ses_z"), [])
@@ -101,6 +114,55 @@ class BloqueoGuardTest(unittest.TestCase):
                'DREAM-F2--PM-calidad--20261118155414-44110 '
                '&& python3 -m unittest dis" segundo-plano\n')
         self.assertEqual(firmas.bloqueo_guard(log, "ses_a"), [])
+
+
+class ClaveReglaTest(unittest.TestCase):
+    """DREAM-F2b: la clave es la regla del guard, no el comando entero."""
+
+    def test_candado_misma_regla_comandos_distintos_una_firma(self):
+        log = ('2026-11-18T10:00:00 ses_a "sleep 30; cat out" sleep-umbral d\n'
+               '2026-11-18T10:01:00 ses_a "sleep 60" sleep-umbral d\n')
+        out = firmas.bloqueo_guard(log, "ses_a")
+        self.assertEqual(len(out), 1)
+        self.assertEqual(out[0]["clave"], "sleep-umbral")
+        self.assertEqual(out[0]["n"], 2)
+        self.assertEqual(out[0]["evidencia"],
+                         ["sleep 30; cat out", "sleep 60"])
+
+    def test_candado_import_misma_regla_una_firma(self):
+        log = ('2026-11-18T10:00:00 ses_a "import os" import d\n'
+               '2026-11-18T10:01:00 ses_a "import python3 -c pass" import d\n')
+        out = firmas.bloqueo_guard(log, "ses_a")
+        self.assertEqual(len(out), 1)
+        self.assertEqual(out[0]["clave"], "import")
+        self.assertEqual(out[0]["n"], 2)
+
+    def test_patron_vs_instancia_agregacion(self):
+        """Mismo patrón relanzado no duplica firma; instancias sí cuentan.
+
+        Dos sesiones con la misma regla y comandos distintos agregan en
+        UNA firma (n=2, devs=2, punto crítico) vía `dream._agregar`.
+        """
+        filas = [
+            {"gen_ai.conversation.id": "ses_a", "ticket": "T1",
+             "archivo": "a.gz",
+             "firmas": firmas.bloqueo_guard(
+                 '2026-11-18T10:00:00 ses_a "sleep 30" sleep-umbral d\n',
+                 "ses_a")},
+            {"gen_ai.conversation.id": "ses_b", "ticket": "T1",
+             "archivo": "b.gz",
+             "firmas": firmas.bloqueo_guard(
+                 '2026-11-18T10:01:00 ses_b "sleep 60" sleep-umbral d\n',
+                 "ses_b")},
+        ]
+        agregadas = dream._agregar(filas)
+        self.assertEqual(len(agregadas), 1)
+        f = agregadas[0]
+        self.assertEqual((f["clase"], f["clave"]),
+                         ("bloqueo_guard", "sleep-umbral"))
+        self.assertEqual(f["n"], 2)
+        self.assertEqual(f["devs"], 2)
+        self.assertTrue(f["punto_critico"])
 
 
 class RelanzamientoTest(unittest.TestCase):
@@ -199,12 +261,9 @@ class HookMetricasTest(unittest.TestCase):
             if m["type"] == "compaction":
                 compactados += 1
             elif m["type"] == "assistant":
-                datos = m["data"]
-                if isinstance(datos, str):
-                    try:
-                        datos = json.loads(datos)
-                    except ValueError:
-                        continue
+                datos = _datos_fila(m["data"])
+                if datos is None:
+                    continue
                 if not isinstance(datos, dict):
                     continue
                 for p in archivo_sesiones._partes_tool(datos):

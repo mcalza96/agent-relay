@@ -13,6 +13,9 @@
 2026-11-18 (dueño, M-66, EJEC-0E): el dueño permite el driver de despertar;
 Codex sigue fuera del flujo de la skill.
 
+2026-11-18 (dueño, más tarde): `inbox.py lanzar --harness codex` corre el dev en Codex
+(adapters/opencode/lanzar.py); el resto del flujo (pedido, entrega, gate) no cambia.
+
 No se rastrean scripts/tests/: sus fixtures con ramas codex/dev/ son la prueba
 exigida de que las entregas legadas se cierran, descartan y registran, no
 referencias operativas. La lista genérica de SKILL.md:18 y la historia de
@@ -41,7 +44,9 @@ class SinCodexTest(unittest.TestCase):
         candidatos = sorted((RAIZ / "scripts").glob("*.py"))
         candidatos += [p for p in sorted((RAIZ / "adapters").rglob("*"))
                        if p.is_file() and p.suffix in (".py", ".js", ".sh", ".md")]
-        permitidos = {"scripts/dev_worktree.py", "adapters/codex/wake.py"}
+        # 2026-11-18 (dueño): `lanzar --harness codex` corre devs en Codex mientras duren sus límites.
+        permitidos = {"scripts/dev_worktree.py", "adapters/codex/wake.py", "scripts/inbox.py",
+                      "adapters/opencode/lanzar.py"}
         for path in candidatos:
             texto = path.read_text(encoding="utf-8", errors="replace")
             for i, linea in enumerate(texto.splitlines(), 1):

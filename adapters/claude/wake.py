@@ -31,10 +31,10 @@ import time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../scripts"))
 import despertar_nucleo as nucleo  # noqa: E402
 import inbox  # noqa: E402
+import pm_sessions  # noqa: E402
 
 ESPERA = 10 * 60  # el dueno: hasta 10 min ante ocupada, sin excepcion
 INTERVALO = 20
-REGISTRO = ".claude-sessions.json"  # buzon -> sesion CLI, en la raiz del buzon
 
 # Turnos nacidos por CLI (`claude -p ... < /dev/null`, 2.1.301): valores
 # observados en el `.jsonl` de la sesion desechable b51337f7 (humo EJEC-0D).
@@ -190,10 +190,9 @@ def sesion_ocupada(sid: str, procesos: list[str] | None = None,
 
 
 def encontrar_sesion(root: str, pm: str) -> str | None:
-    """Del buzon a la sesion CLI registrada; None sin registro o sin transcript."""
+    """Del buzon a la sesion CLI del unico; solo harness claude, nunca otro."""
     try:
-        with open(os.path.join(root, REGISTRO), encoding="utf-8") as f:
-            sid = json.load(f).get(inbox.plain(pm))
+        sid = pm_sessions.sesion(root, inbox.plain(pm), "claude")
     except (OSError, ValueError):
         return None
     if not sid or not ruta_jsonl(sid):

@@ -52,4 +52,5 @@ await createGuard(process.argv[1]).setup({tool:{hook: async(name, fn) => {if(nam
 try { await before({tool:'shell', input:{command:'git stash'},sessionID:'test'}); process.exit(1); }
 catch(e) { if(!e.message.includes('bloqueado: git-stash')) throw e; }
 """
-            subprocess.run(['node', '--input-type=module', '-e', code, temp], cwd="/tmp", check=True)
+            proc = subprocess.run(['node', '--input-type=module', '-e', code, temp], cwd="/tmp")
+            self.assertEqual(proc.returncode, 0, "el guard debe bloquear git stash fuera del proyecto")

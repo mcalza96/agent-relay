@@ -1,0 +1,577 @@
+#!/usr/bin/env python3
+"""Disparo manual del dream con cursor (épica DREAM, F3). Sin cron: el dueño
+decide cuándo soñar.
+
+Uso:
+    python3 scripts/dream.py estado <gestion>    # sesiones nuevas desde el
+                                                 # cursor, firmas por clase,
+                                                 # marca las que tocan >=2 devs
+    python3 scripts/dream.py preparar <gestion>  # escribe
+                                                 # .sesiones/dream/<fecha>/
+                                                 # <desde_fila>-<hasta_fila>.json
+                                                 # y mueve el cursor
+    python3 scripts/dream.py validar <paquete> [<paquete> ...]
+                                        # clasifica las propuestas del paquete
+                                        # (las redacta claude a mano, flujo
+                                        # manual dueño M-181): aceptadas en
+                                        # stdout; con rechazos sale 1. No muta
+                                        # los paquetes.
+    python3 scripts/dream.py efecto <gestion> <clase|clave> <merge>
+                                        # frecuencia por 100 sesiones de la
+                                        # firma antes/después del merge
+                                        # (<merge> = SHA del merge commit o
+                                        # fecha ISO). Si bajó: «efecto real»
+                                        # (sale 0); si no: la firma
+                                        # «vuelve al paquete» (sale 1).
+                                        # No muta nada.
+
+Cursor posicional: `.sesiones/dream/cursor.json = {"filas": N}` (cantidad de
+filas de `metricas.jsonl` ya procesadas; el archivo es append-only). Las filas
+nuevas son `filas[N:]`, sin comparar inicios: una sesión con inicio anterior
+archivada después del cursor igual se procesa.
+
+Paquete único por corrida: `.sesiones/dream/<fecha>/<desde_fila>-<hasta_fila>.json`
+(`<fecha>` = fecha de `hasta`, el mayor inicio ISO del lote; si el lote no trae
+inicios válidos, la fecha de corrida). Reintentar tras una caída regenera el
+mismo nombre con contenido idéntico (el cursor solo avanza al escribir el
+paquete nuevo).
+
+Supuestos (PLAN F3, forma de la fila en `scripts/archivo_sesiones.py`):
+- `<gestion>/.sesiones/metricas.jsonl`: una fila por sesión archivada, con
+  `inicio` (ISO), `firmas` ([{clase, clave, n, ...}]), `ticket`, `archivo` y
+  `gen_ai.conversation.id`.
+- Cada sesión archivada cuenta como un dev distinto (un intento de agente):
+  `devs` = sesiones distintas que tocan la firma. `n` = suma de ocurrencias.
+  Una firma con `devs >= 2` es «punto crítico» visible, no impuesto.
+- `preparar` sin filas nuevas no escribe nada y no mueve el cursor
+  (re-ejecutable sin duplicar).
+- `propuestas_previas` lista los demás paquetes ya preparados (F4 los evalúa);
+  sin F4 es solo el inventario de `<fecha>/<rango>.json` previos con su
+  `hasta` y su conteo de sesiones.
+
+No toca F4–F8, `metricas()` ni su esquema, cron ni `wake.py`.
+"""
+from __future__ import annotations
+
+import datetime
+import json
+import os
+import subprocess
+import sys
+
+DIR = ".sesiones"
+DREAM = "dream"
+CURSOR = "cursor.json"
+METRICAS = "metricas.jsonl"
+ESQUEMA_PAQUETE = 2
+
+
+def _rutas(gestion: str) -> tuple[str, str, str]:
+    base = os.path.join(gestion, DIR, DREAM)
+    return (os.path.join(gestion, DIR, METRICAS),
+            os.path.join(base, CURSOR), base)
+
+
+def _leer_filas(gestion: str) -> list[dict]:
+    path, _, _ = _rutas(gestion)
+    try:
+        with open(path, encoding="utf-8") as f:
+            lineas = f.read().splitlines()
+    except OSError:
+        raise ValueError(f"sin {METRICAS} en {gestion}/{DIR}")
+    filas = []
+    for i, linea in enumerate(lineas, 1):
+        if not linea.strip():
+            continue
+        try:
+            fila = json.loads(linea)
+        except ValueError:
+            raise ValueError(f"{METRICAS} línea {i}: JSON inválido")
+        if isinstance(fila, dict):
+            filas.append(fila)
+    return filas
+
+
+def _leer_cursor(gestion: str) -> int:
+    """Posición: filas de metricas.jsonl ya procesadas. 0 sin cursor."""
+    _, cursor, _ = _rutas(gestion)
+    try:
+        with open(cursor, encoding="utf-8") as f:
+            datos = json.load(f)
+    except FileNotFoundError:
+        return 0
+    except (ValueError, OSError) as e:
+        raise ValueError(f"cursor corrupto ({cursor}): {e}")
+    filas = datos.get("filas") if isinstance(datos, dict) else None
+    if (isinstance(filas, bool) or not isinstance(filas, int)
+            or filas < 0):
+        raise ValueError(f"cursor corrupto ({cursor}): "
+                         "se espera '{\"filas\": N}'")
+    return filas
+
+
+def _nuevas(filas: list[dict], procesadas: int) -> list[dict]:
+    """Filas aún no procesadas, por posición (metricas.jsonl es append-only)."""
+    if procesadas > len(filas):
+        raise ValueError("cursor más allá del final de metricas.jsonl "
+                         f"({procesadas} > {len(filas)} filas)")
+    return filas[procesadas:]
+
+
+def _agregar(filas: list[dict]) -> list[dict]:
+    """Firmas agregadas por (clase, clave): n, devs, tickets, 3 archivos."""
+    grupos: dict[tuple[str, str], dict] = {}
+    for fila in filas:
+        dev = fila.get("gen_ai.conversation.id")
+        ticket = fila.get("ticket")
+        archivo = fila.get("archivo")
+        firmas = fila.get("firmas") or []
+        if not isinstance(firmas, list):
+            continue
+        for firma in firmas:
+            if not isinstance(firma, dict):
+                continue
+            clase = firma.get("clase")
+            clave = firma.get("clave")
+            if not clase or not clave:
+                continue
+            g = grupos.setdefault((clase, clave), {
+                "clase": clase, "clave": clave, "n": 0,
+                "devs": set(), "tickets": set(), "archivos": []})
+            try:
+                g["n"] += int(firma.get("n", 1))
+            except (TypeError, ValueError):
+                g["n"] += 1
+            if dev:
+                g["devs"].add(dev)
+            if ticket:
+                g["tickets"].add(ticket)
+            if archivo and archivo not in g["archivos"] and len(g["archivos"]) < 3:
+                g["archivos"].append(archivo)
+    out = []
+    for (clase, clave) in sorted(grupos):
+        g = grupos[(clase, clave)]
+        devs = len(g["devs"])
+        out.append({"clase": clase, "clave": clave, "n": g["n"], "devs": devs,
+                    "tickets": sorted(g["tickets"]), "archivos": g["archivos"],
+                    "punto_critico": devs >= 2})
+    return out
+
+
+def _linea_firma(f: dict) -> str:
+    marca = "[punto crítico] " if f["punto_critico"] else ""
+    tickets = ",".join(f["tickets"]) if f["tickets"] else "-"
+    return (f"{marca}{f['clase']} | {f['clave']} | "
+            f"n={f['n']} devs={f['devs']} tickets={tickets}")
+
+
+def estado(gestion: str) -> str:
+    """Sesiones nuevas desde el cursor, firmas por clase, marca >=2 devs."""
+    filas = _leer_filas(gestion)
+    procesadas = _leer_cursor(gestion)
+    nuevas = _nuevas(filas, procesadas)
+    if not nuevas:
+        return "sesiones nuevas: 0\nsin filas nuevas desde el cursor.\n"
+    agregadas = _agregar(nuevas)
+    por_clase: dict[str, dict] = {}
+    devs_clase: dict[str, set] = {}
+    for fila in nuevas:
+        dev = fila.get("gen_ai.conversation.id")
+        for firma in fila.get("firmas") or []:
+            if isinstance(firma, dict) and firma.get("clase") and dev:
+                devs_clase.setdefault(firma["clase"], set()).add(dev)
+    for f in agregadas:
+        c = por_clase.setdefault(f["clase"], {"firmas": 0, "n": 0})
+        c["firmas"] += 1
+        c["n"] += f["n"]
+    lineas = [f"sesiones nuevas: {len(nuevas)}",
+              f"desde: {'origen' if procesadas == 0 else f'fila {procesadas}'}",
+              "firmas por clase:"]
+    for clase in sorted(por_clase):
+        c = por_clase[clase]
+        criticas = sum(1 for f in agregadas
+                       if f["clase"] == clase and f["punto_critico"])
+        marca = " [punto crítico]" if criticas else ""
+        lineas.append(f"- {clase}: {c['firmas']} firma(s), "
+                      f"n={c['n']}, devs={len(devs_clase.get(clase, set()))}{marca}")
+    lineas.append("firmas:")
+    lineas.extend(f"- {_linea_firma(f)}" for f in agregadas)
+    return "\n".join(lineas) + "\n"
+
+
+def _paquetes(base: str) -> list[tuple[str, dict]]:
+    """Todos los paquetes (<fecha>/<rango>.json) con sus datos."""
+    out = []
+    if not os.path.isdir(base):
+        return out
+    for fecha in sorted(os.listdir(base)):
+        d = os.path.join(base, fecha)
+        if not os.path.isdir(d):
+            continue
+        for nombre in sorted(os.listdir(d)):
+            if not nombre.endswith(".json"):
+                continue
+            path = os.path.join(d, nombre)
+            try:
+                with open(path, encoding="utf-8") as f:
+                    datos = json.load(f)
+            except (ValueError, OSError):
+                continue
+            if isinstance(datos, dict):
+                out.append((f"{fecha}/{nombre}", datos))
+    return out
+
+
+def _propuestas_previas(base: str, propio: str) -> list[dict]:
+    return [{"paquete": rel, "hasta": datos.get("hasta"),
+             "sesiones": datos.get("sesiones")}
+            for rel, datos in _paquetes(base) if rel != propio]
+
+
+def _escribir_json(path: str, datos: dict) -> None:
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(datos, f, ensure_ascii=False, indent=2, sort_keys=True)
+        f.write("\n")
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+
+
+def preparar(gestion: str) -> str:
+    """Escribe el paquete con las filas nuevas y mueve el cursor."""
+    filas = _leer_filas(gestion)
+    _, cursor_path, base = _rutas(gestion)
+    procesadas = _leer_cursor(gestion)
+    nuevas = _nuevas(filas, procesadas)
+    if not nuevas:
+        return "sin filas nuevas: cursor sin cambios.\n"
+    desde_fila = procesadas
+    hasta_fila = len(filas)
+    inicios = sorted(f["inicio"] for f in nuevas
+                     if isinstance(f.get("inicio"), str))
+    hasta = inicios[-1] if inicios else None
+    desde = inicios[0] if inicios else None
+    fecha = (hasta[:10] if hasta
+             else datetime.datetime.now().astimezone().date().isoformat())
+    nombre = f"{desde_fila}-{hasta_fila}.json"
+    agregadas = _agregar(nuevas)
+    paquete = {"desde": desde, "hasta": hasta,
+               "desde_fila": desde_fila, "hasta_fila": hasta_fila,
+               "sesiones": len(nuevas), "firmas": agregadas,
+               "propuestas_previas": _propuestas_previas(
+                   base, f"{fecha}/{nombre}"),
+               "esquema": ESQUEMA_PAQUETE}
+    paquete_path = os.path.join(base, fecha, nombre)
+    _escribir_json(paquete_path, paquete)
+    _escribir_json(cursor_path, {"filas": hasta_fila})
+    rel = os.path.join(DIR, DREAM, fecha, nombre)
+    return (f"paquete: {rel} ({len(nuevas)} sesiones, "
+            f"{len(agregadas)} firmas)\ncursor: fila {hasta_fila}\n")
+
+
+def _es_vacio(valor) -> bool:
+    """Falta o es puro espacio: para justificación y casos."""
+    return not isinstance(valor, str) or not valor.strip()
+
+
+def _firma_clave(prop) -> tuple | None:
+    """(clase, clave) si la propuesta trae firma identificable."""
+    firma = prop.get("firma") if isinstance(prop, dict) else None
+    if not isinstance(firma, dict):
+        return None
+    clase, clave = firma.get("clase"), firma.get("clave")
+    if not clase or not clave:
+        return None
+    return (str(clase), str(clave))
+
+
+def _motivo(prop, vistas: set) -> str | None:
+    """Motivo de rechazo o None si se acepta. Orden = ticket F4.
+
+    Regla 1 («firma con propuesta abierta o mergeada»): el lote recibido
+    más las firmas pre-cargadas de paquetes previos (ver `validar`): la
+    primera propuesta vista para una firma se evalúa por mérito y las
+    siguientes con la misma firma se rechazan como duplicadas (cuenten o
+    no las anteriores como aceptadas: el paquete trae la firma dos veces).
+    """
+    if not isinstance(prop, dict):
+        return "propuesta malformada (no es objeto)"
+    clave = _firma_clave(prop)
+    if clave is not None and clave in vistas:
+        return "duplicada: firma con propuesta abierta o mergeada"
+    try:
+        devs = int(prop.get("devs"))
+    except (TypeError, ValueError):
+        devs = 0
+    if devs < 2:
+        rechazo = "devs < 2: una instancia no es patrón"
+    else:
+        escalon_crudo = prop.get("escalon")
+        if isinstance(escalon_crudo, bool):
+            return "propuesta malformada (escalon ausente o inválido)"
+        try:
+            escalon = int(escalon_crudo)
+        except (TypeError, ValueError):
+            return "propuesta malformada (escalon ausente o inválido)"
+        if not 1 <= escalon <= 4:
+            rechazo = "escalon fuera de rango (1-4)"
+        elif escalon > 1 and _es_vacio(prop.get("por_que_no_mas_arriba")):
+            rechazo = "escalon > 1 sin por_que_no_mas_arriba"
+        elif escalon == 4:
+            rechazo = "escalon 4: nunca llega a los agentes"
+        elif (_es_vacio(prop.get("caso_positivo"))
+                or _es_vacio(prop.get("caso_negativo"))):
+            rechazo = "sin caso_positivo o caso_negativo"
+        else:
+            rechazo = None
+    if clave is not None:
+        vistas.add(clave)
+    return rechazo
+
+
+def _linea_validar(ruta: str, prop) -> str:
+    if isinstance(prop, dict) and isinstance(prop.get("firma"), dict):
+        base = f"{prop['firma'].get('clase')} | {prop['firma'].get('clave')}"
+    else:
+        base = "<sin firma>"
+    return f"- {ruta}: {base}"
+
+
+def _firmas_previas(ruta: str, datos: dict) -> set:
+    """Firmas ya propuestas en paquetes previos (regla 1 entre corridas).
+
+    Lee `propuestas_previas` del paquete: rutas relativas al directorio
+    del paquete, mismo formato esquema 2. Un previo que no existe, es
+    ilegible o no trae esquema 2 con lista `propuestas` se ignora: el
+    inventario puede listar paquetes movidos o borrados y `validar` no
+    debe caerse por eso (falla cerrado: esas firmas se evalúan por
+    mérito en este lote en vez de bloquear la corrida).
+    """
+    firmas: set = set()
+    previas = datos.get("propuestas_previas")
+    if not isinstance(previas, list):
+        return firmas
+    base = os.path.dirname(os.path.abspath(ruta))
+    for entrada in previas:
+        rel = entrada.get("paquete") if isinstance(entrada, dict) else entrada
+        if not isinstance(rel, str) or not rel:
+            continue
+        previo = rel if os.path.isabs(rel) else os.path.join(base, rel)
+        try:
+            with open(previo, encoding="utf-8") as f:
+                anteriores = json.load(f)
+        except (ValueError, OSError):
+            continue
+        if (not isinstance(anteriores, dict)
+                or anteriores.get("esquema") != ESQUEMA_PAQUETE):
+            continue
+        propuestas = anteriores.get("propuestas")
+        if not isinstance(propuestas, list):
+            continue
+        for prop in propuestas:
+            clave = _firma_clave(prop)
+            if clave is not None:
+                firmas.add(clave)
+    return firmas
+
+
+def validar(rutas: list[str]) -> tuple[str, int]:
+    """Clasifica las propuestas de paquetes con esquema 2.
+
+    Recibe rutas explícitas (F4 no descubre paquetes) y no muta nada.
+    Antes de evaluar cada paquete, precarga en `vistas` las firmas de
+    las propuestas contenidas en sus `propuestas_previas`, para que una
+    firma con propuesta abierta o mergeada en un paquete previo se
+    rechace como duplicada también entre corridas.
+    Devuelve (salida, rechazadas): la salida lista aceptadas, rechazadas
+    con su regla y el contador de duplicadas.
+    """
+    if not rutas:
+        raise ValueError("validar necesita al menos una ruta de paquete")
+    vistas: set = set()
+    aceptadas, rechazadas = [], []
+    duplicadas = 0
+    for ruta in rutas:
+        try:
+            with open(ruta, encoding="utf-8") as f:
+                datos = json.load(f)
+        except FileNotFoundError:
+            raise ValueError(f"paquete no encontrado: {ruta}")
+        except (ValueError, OSError) as e:
+            raise ValueError(f"paquete inválido ({ruta}): {e}")
+        if (not isinstance(datos, dict)
+                or datos.get("esquema") != ESQUEMA_PAQUETE):
+            raise ValueError(f"paquete inválido ({ruta}): "
+                             f"se espera esquema {ESQUEMA_PAQUETE}")
+        propuestas = datos.get("propuestas")
+        if not isinstance(propuestas, list):
+            raise ValueError(f"paquete inválido ({ruta}): "
+                             "sin lista 'propuestas'")
+        vistas |= _firmas_previas(ruta, datos)
+        for prop in propuestas:
+            motivo = _motivo(prop, vistas)
+            linea = _linea_validar(ruta, prop)
+            if motivo is None:
+                linea += (f" | escalon={prop.get('escalon')}"
+                          f" devs={prop.get('devs')}")
+                aceptadas.append(linea)
+            else:
+                if motivo.startswith("duplicada"):
+                    duplicadas += 1
+                rechazadas.append(f"{linea}: {motivo}")
+    lineas = [f"aceptadas: {len(aceptadas)}", *aceptadas,
+              f"rechazadas: {len(rechazadas)}", *rechazadas,
+              f"duplicadas: {duplicadas}"]
+    return "\n".join(lineas) + "\n", len(rechazadas)
+
+
+class _EfectoSinComparar(ValueError):
+    """Falla de uso de `efecto`: sale 2, no 1 (ver `main`)."""
+
+
+def _repo_dream() -> str:
+    """Repo que contiene a `scripts/dream.py` (por ruta, no por cwd)."""
+    return os.path.normpath(os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), ".."))
+
+
+def _parse_iso(texto) -> datetime.datetime | None:
+    """datetime del ISO o None si no parsea (acepta `Z` como UTC)."""
+    if not isinstance(texto, str) or not texto.strip():
+        return None
+    try:
+        return datetime.datetime.fromisoformat(
+            texto.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def _consciente(dt: datetime.datetime) -> datetime.datetime:
+    """Naive se asume UTC para poder comparar con inicios con zona."""
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=datetime.timezone.utc)
+    return dt
+
+
+def _fecha_merge(merge: str) -> datetime.datetime:
+    """Fecha del merge: ISO directo o `git log` del SHA en el repo propio.
+
+    Falla con «sin PR vinculado» si el SHA no existe o la fecha no
+    es válida (el vínculo firma→PR lo entrega cada medición, F4 no
+    guarda número de PR en el paquete).
+    """
+    directa = _parse_iso(merge)
+    if directa is not None:
+        return directa
+    repo = _repo_dream()
+    try:
+        r = subprocess.run(
+            ["git", "log", "-1", "--format=%cI", merge or ""],
+            cwd=repo, capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        raise _EfectoSinComparar(
+            f"sin PR vinculado: no se pudo leer el merge '{merge}'")
+    if r.returncode != 0:
+        raise _EfectoSinComparar(
+            f"sin PR vinculado: merge '{merge}' no existe en el repo")
+    fecha = _parse_iso(r.stdout.strip())
+    if fecha is None:
+        raise _EfectoSinComparar(
+            f"sin PR vinculado: fecha de merge inválida para '{merge}'")
+    return fecha
+
+
+def efecto(gestion: str, firma_spec: str, merge: str) -> tuple[str, bool]:
+    """Frecuencia por 100 sesiones de la firma antes/después del merge.
+
+    Ventanas por `inicio`: `< merge` vs `>= merge`. Filas sin `inicio`
+    ISO válido no se ubican en ventana y se ignoran. Frecuencia por
+    lado = `100 * sesiones_que_tocan_la_firma / sesiones_en_ventana`.
+    `f_after < f_before` (estricto) → «efecto real» (True); si no, la
+    firma «vuelve al paquete» (False). No muta nada.
+    """
+    partes = firma_spec.split("|", 1) if isinstance(firma_spec, str) else []
+    if len(partes) != 2 or not partes[0].strip() or not partes[1].strip():
+        raise _EfectoSinComparar(
+            f"firma malformada ({firma_spec!r}): "
+            "se espera '<clase>|<clave>'")
+    clase, clave = partes[0].strip(), partes[1].strip()
+    fecha = _consciente(_fecha_merge(merge))
+    filas = _leer_filas(gestion)
+    antes_total = antes_tocan = despues_total = despues_tocan = 0
+    for fila in filas:
+        inicio = _parse_iso(fila.get("inicio")) if isinstance(fila, dict) else None
+        if inicio is None:
+            continue
+        firmas = fila.get("firmas") or []
+        toca = (isinstance(firmas, list) and any(
+            isinstance(f, dict) and str(f.get("clase")) == clase
+            and str(f.get("clave")) == clave for f in firmas))
+        if _consciente(inicio) < fecha:
+            antes_total += 1
+            antes_tocan += toca
+        else:
+            despues_total += 1
+            despues_tocan += toca
+    if antes_total == 0 or despues_total == 0:
+        lado = "antes" if antes_total == 0 else "después"
+        raise _EfectoSinComparar(
+            f"sin con qué comparar: ventana de {lado} con 0 sesiones "
+            f"(merge {fecha.isoformat()})")
+    f_before = 100 * antes_tocan / antes_total
+    f_after = 100 * despues_tocan / despues_total
+    real = f_after < f_before
+    veredicto = ("efecto real" if real
+                 else "la firma vuelve al paquete")
+    salida = (f"firma: {clase} | {clave}\n"
+              f"merge: {fecha.isoformat()}\n"
+              f"antes: {antes_total} sesiones, {antes_tocan} tocan, "
+              f"frecuencia={f_before:.1f} por 100 sesiones\n"
+              f"después: {despues_total} sesiones, {despues_tocan} tocan, "
+              f"frecuencia={f_after:.1f} por 100 sesiones\n"
+              f"veredicto: {veredicto}\n")
+    return salida, real
+
+
+def main(argv: list[str]) -> int:
+    if (len(argv) < 3
+            or argv[1] not in ("estado", "preparar", "validar", "efecto")):
+        sys.stderr.write(
+            f"Uso: {argv[0]} {{estado|preparar}} <gestion>\n"
+            f"     {argv[0]} validar <paquete> [<paquete> ...]\n"
+            f"     {argv[0]} efecto <gestion> <clase|clave> <merge>\n")
+        return 2
+    if argv[1] in ("estado", "preparar") and len(argv) != 3:
+        sys.stderr.write(
+            f"Uso: {argv[0]} {{estado|preparar}} <gestion>\n"
+            f"     {argv[0]} validar <paquete> [<paquete> ...]\n"
+            f"     {argv[0]} efecto <gestion> <clase|clave> <merge>\n")
+        return 2
+    if argv[1] == "efecto" and len(argv) != 5:
+        sys.stderr.write(
+            f"Uso: {argv[0]} efecto <gestion> <clase|clave> <merge>\n")
+        return 2
+    try:
+        if argv[1] == "validar":
+            salida, rechazadas = validar(argv[2:])
+            sys.stdout.write(salida)
+            return 1 if rechazadas else 0
+        if argv[1] == "efecto":
+            salida, real = efecto(argv[2], argv[3], argv[4])
+            sys.stdout.write(salida)
+            return 0 if real else 1
+        sys.stdout.write(estado(argv[2]) if argv[1] == "estado"
+                         else preparar(argv[2]))
+    except _EfectoSinComparar as e:
+        sys.stderr.write(f"dream.py: {e}\n")
+        return 2
+    except ValueError as e:
+        sys.stderr.write(f"dream.py: {e}\n")
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

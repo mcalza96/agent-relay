@@ -1,4 +1,9 @@
-"""Identidad persistente de las sesiones principales de Agent Relay."""
+"""Identidad persistente de las sesiones principales de Agent Relay.
+
+Registro unico (EJEC-0H): buzon -> {harness, id} en `.pm-sessions.json`.
+Opencode escribe aqui con harness opencode; otros harnesses por `registrar`.
+Plano o sin harness (legado) se lee como opencode.
+"""
 from contextlib import contextmanager
 import fcntl
 import json
@@ -77,6 +82,20 @@ def current(db, root: str, pm: str) -> str | None:
     return sid if sid and not entry.get("creating") and eligible(db, root, sid) else None
 
 
+def sesion(root: str, pm: str, harness: str) -> str | None:
+    """Id de la sesion del buzon en ese harness, o None (chokepoint EJEC-0H).
+
+    Plano o sin harness = opencode.
+    """
+    entry = registry(root).get(pm)
+    if isinstance(entry, str):
+        return entry if harness == "opencode" and entry else None
+    if (not isinstance(entry, dict) or entry.get("creating")
+            or entry.get("harness", "opencode") != harness):
+        return None
+    return entry.get("id") or None
+
+
 def api(binary, operation, sid=None, data=None):
     args = [binary, "api", operation]
     if sid is not None:
@@ -127,12 +146,13 @@ def configure(db, root, pm, *, create, candidates, busy, adopt=None, replace=Non
                                  + " ".join(readers))
             retry = entry.get("creating") and (replace is None or entry.get("replaces") == replace)
             sid = previous if retry else "ses_" + uuid.uuid4().hex
-            records[pm] = {"id": sid, "creating": True, "replaces": replace or entry.get("replaces")}
+            records[pm] = {"id": sid, "harness": "opencode", "creating": True,
+                           "replaces": replace or entry.get("replaces")}
             save(root, records)
             if not eligible(db, root, sid):
                 create(sid, pm)
             if not eligible(db, root, sid):
                 raise RuntimeError(f"alta pendiente para {sid}. Repite el mismo comando para verificarla")
-        records[pm] = {"id": sid}
+        records[pm] = {"id": sid, "harness": "opencode"}
         save(root, records)
         return sid

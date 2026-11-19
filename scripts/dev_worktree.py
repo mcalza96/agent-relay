@@ -546,7 +546,10 @@ def _avisar_pr_al_po(root: str, entry: dict, data: dict) -> str | None:
 
 
 def _avisar_base_vieja(root: str, entry: dict, sha: str) -> None:
-    target = f"refs/heads/{line(root, entry['linea'])['branch']}" if entry.get("linea") else "refs/heads/main"
+    if entry.get("linea"):
+        target, via = f"refs/heads/{line(root, entry['linea'])['branch']}", "integrar y `dev_worktree.py linea sincronizar`"
+    else:
+        target, via = "refs/heads/main", "`dev_worktree.py reubicar`"
     try:
         tip = git(entry["project"], "rev-parse", target)
     except Exception:
@@ -557,7 +560,7 @@ def _avisar_base_vieja(root: str, entry: dict, sha: str) -> None:
     choques = sorted(otros & set(_cambiados(entry, sha)))
     if choques:
         print(f"aviso: {target[11:]} cambió {', '.join(choques[:5])} desde tu base {entry['base'][:8]}. "
-              "Revisa si tu cambio sigue vigente; el PM reubica con `dev_worktree.py reubicar`.", file=sys.stderr)
+              f"Revisa si tu cambio sigue vigente; el PM lo lleva con {via}.", file=sys.stderr)
 
 
 def deliver(root: str, request_id: str, commit: str, cwd: str) -> dict:
@@ -616,68 +619,6 @@ def _integrated(entry: dict, sha: str, tip: str) -> None:
     lines = git(entry["project"], "cherry", sha, tip, entry["base"]).splitlines()
     if not lines or any(not line.startswith("- ") for line in lines):
         raise ValueError("el commit entregado todavía no está integrado en main")
-
-
-def _transplante_gate_y_diff(entry: dict, pr_head: str, tip: str) -> None:
-    """Opción A (dueño 2026-11-08): acepta cabeza transplantada con conflictos resueltos.
-    Verifica gate en pr_head y que el diff del transplante reproduzca el original:
-    cada línea añadida por tip (base..tip) aparece en pr_head, salvo que ya estuviera
-    integrada en el padre del PR. Así el helper no exige ancestro ni patch-idéntico,
-    solo gate verde + diff equivalente."""
-    project = entry["project"]
-    base = entry["base"]
-    # 2026-11-17 (M-508): llamaba a verificar-commit.sh a mano y costos, que declara `gate` en
-    # .scrum.toml, no podía transplantar. El gate del proyecto es uno solo.
-    gate(project, pr_head)
-    try:
-        files = [f for f in git(project, "diff", "--name-only", base, tip).splitlines() if f]
-    except ValueError:
-        files = []
-    if not files:
-        raise ValueError("transplante sin archivos: diff vacío")
-    try:
-        parent = git(project, "rev-parse", f"{pr_head}^")
-    except ValueError:
-        raise ValueError("transplante sin padre verificable")
-
-    def _blob_text(ref: str, path: str) -> str | None:
-        r = subprocess.run(["git", "-C", project, "show", f"{ref}:{path}"], capture_output=True, text=True)
-        if r.returncode:
-            return None
-        return r.stdout
-
-    def _added_lines(base_ref: str, tip_ref: str, path: str) -> list[str]:
-        diff = git(project, "diff", "-U0", base_ref, tip_ref, "--", path)
-        added = []
-        for line in diff.splitlines():
-            if line.startswith("+++") or line.startswith("---") or line.startswith("@@"):
-                continue
-            if line.startswith("+"):
-                content = line[1:].strip()
-                if content:
-                    added.append(content)
-        return added
-
-    for f in files:
-        added = _added_lines(base, tip, f)
-        if not added:
-            # archivo renombrado o solo borrado: exige que pr_head tenga mismo contenido que tip o ya en padre
-            tip_blob = _blob_text(tip, f)
-            pr_blob = _blob_text(pr_head, f)
-            parent_blob = _blob_text(parent, f)
-            if tip_blob == pr_blob or tip_blob == parent_blob:
-                continue
-            raise ValueError(f"transplante incompleto: {f} difiere del original y no estaba ya integrado en {parent[:12]}")
-        pr_text = _blob_text(pr_head, f)
-        if pr_text is None:
-            raise ValueError(f"transplante incompleto: {f} falta en {pr_head[:12]}")
-        parent_text = _blob_text(parent, f)
-        for token in added:
-            if token in pr_text:
-                continue
-            if parent_text is not None and token in parent_text:
-                continue
-            raise ValueError(f"transplante incompleto: {f} no contiene '{token[:60]}' y no estaba ya integrado en {parent[:12]}")
 
 
 def close_command(root: str, request_id: str, sha: str = "<SHA-main>") -> str:
@@ -775,19 +716,25 @@ def _pr_registration(entry: dict, data: dict, pr: int, sha: str | None = None,
     try:
         _integrated(entry, pr_head, data["commit"])
     except ValueError as exc:
-        try:
-            _transplante_gate_y_diff(entry, pr_head, data["commit"])
-        except ValueError as exc2:
-            raise ValueError("el head del PR no contiene la entrega; reubícala con dev_worktree.py reubicar "
-                             "y abre el PR desde la rama del pedido"
-                             f" (transplante rechazado: {exc2})") from exc
+        if entry.get("linea"):
+            raise ValueError(
+                f"el head del PR no contiene la entrega {entry['id']}; intégrala a la línea "
+                f"{entry['linea']} con `dev_worktree.py integrar` y registra el PR por línea con "
+                f"`dev_worktree.py registrar-pr --linea {entry['linea']}`") from exc
+        raise ValueError("el head del PR no contiene la entrega; reubícala con dev_worktree.py reubicar "
+                         "y abre el PR desde la rama del pedido") from exc
     return observed
 
 
-def register_pr(root: str, request_id: str, pr: int, sha: str) -> dict:
+def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: bool = False) -> dict:
     import inbox
     with inbox.launch_lock(root):
         entry = _entry(root, request_id)
+        if entry.get("linea") and not via_linea:
+            raise ValueError(
+                f"el pedido {request_id} está en la línea {entry['linea']}: no se registra PR por pedido; "
+                f"el PM integra y abre un solo PR por línea: python3 {Path(__file__).resolve()} "
+                f"registrar-pr {root} --linea {entry['linea']} --pr {pr} --sha {sha}")
         path = receipt(root, request_id)
         data = json.loads(path.read_text())
         ajenos = [i for i in _pedidos_de_pr(root, pr) if i != request_id
@@ -1089,7 +1036,11 @@ def _rebasing(directory: str) -> bool:
 
 
 def rebase(root: str, request_id: str, db_path: str, mode: str | None = None) -> dict:
-    """Lleva la entrega al main actual dentro de su worktree; el PM resuelve los conflictos allí."""
+    """Lleva la entrega al main actual dentro de su worktree; el PM resuelve los conflictos allí.
+
+    Solo pedidos sin línea: los de línea se integran (`integrar`) y la línea se pone al día
+    con `linea sincronizar`; rebasar un pedido de línea dejaría su entrega fuera de la línea.
+    """
     import inbox
     with inbox.launch_lock(root):
         entry = _entry(root, request_id)
@@ -1101,6 +1052,11 @@ def rebase(root: str, request_id: str, db_path: str, mode: str | None = None) ->
             raise ValueError("la entrega no corresponde al lanzamiento")
         if data.get("status") != "delivered":
             raise ValueError("solo una entrega pendiente admite reubicar")
+        if entry.get("linea"):
+            raise ValueError(
+                f"el pedido {request_id} está en la línea {entry['linea']}: no se reubica por pedido; "
+                f"el PM lo integra con `dev_worktree.py integrar {root} --pedido {request_id}` y pone "
+                f"la línea al día con `dev_worktree.py linea sincronizar {root} --linea {entry['linea']}`")
         _idle(root, entry, db_path)
         directory, project = entry["directory"], entry["project"]
         if metadata(directory) != {key: entry[key] for key in ("id", "project", "branch", "base", "gestion", "directory")}:
@@ -1112,7 +1068,7 @@ def rebase(root: str, request_id: str, db_path: str, mode: str | None = None) ->
             if git(directory, "rev-parse", "HEAD") != data["commit"]:
                 raise ValueError("el worktree avanzó después de entregar")
             _clean(directory)
-            target = f"refs/heads/{line(root, entry['linea'])['branch']}" if entry.get("linea") else "refs/heads/main"
+            target = "refs/heads/main"
             onto = git(project, "rev-parse", target)
             if subprocess.run(["git", "-C", project, "merge-base", "--is-ancestor", onto, data["commit"]]).returncode == 0:
                 return data
@@ -1167,9 +1123,13 @@ def sync_main(project: str, expected: str) -> None:
         raise ValueError("main local diverge de origin/main; se conserva la historia y se requiere revisión antes de sincronizar")
     if ancestry.returncode:
         raise ValueError("no se pudo comprobar el avance directo de main")
-    rows = git(project, "worktree", "list", "--porcelain").splitlines()
-    if "branch refs/heads/main" in rows:
-        raise ValueError("main está en uso por un checkout; sincronízalo allí sin descartar cambios")
+    for bloque in git(project, "worktree", "list", "--porcelain").split("\n\n"):
+        if "branch refs/heads/main" in bloque.splitlines():
+            checkout = bloque.splitlines()[0].removeprefix("worktree ")
+            if git(checkout, "status", "--porcelain"):
+                raise ValueError(f"main está en uso por un checkout con cambios ({checkout}); sincronízalo allí sin descartarlos")
+            git(checkout, "merge", "--ff-only", remote)  # limpio: avanzar es lo mismo que haría el dueño a mano
+            return
     git(project, "update-ref", "refs/heads/main", remote, old)
 
 
@@ -1278,16 +1238,23 @@ def _verificar_gate(project: str, tip: str) -> None:
         if result.returncode:
             raise ValueError(f"gate rechazado ({result.returncode}); se conserva el worktree")
         return
+    codigo = _correr_en_temporal(project, tip, comando)
+    if codigo:
+        raise ValueError(f"gate rechazado ({codigo}); se conserva el worktree")
+
+
+def _correr_en_temporal(project: str, tip: str, comando: str, preparar=None) -> int:
+    """Corre `comando` en un worktree temporal limpio de `tip` (bajo el candado global) y lo retira.
+    `preparar(directorio)` ajusta el árbol antes de correr; devuelve el código de salida."""
     _tomar_candado()
     base = tempfile.mkdtemp(prefix="gate-")
     temporal = os.path.join(base, "wt")
     try:
         git(project, "worktree", "add", "--detach", temporal, tip)
         _link_modules(project, temporal)
-        result = subprocess.run(["sh", "-c", comando], cwd=temporal)
-        if result.returncode:
-            raise ValueError(f"gate rechazado ({result.returncode}); se conserva el worktree")
-        return
+        if preparar:
+            preparar(temporal)
+        return subprocess.run(["sh", "-c", comando], cwd=temporal).returncode
     finally:
         subprocess.run(["git", "-C", project, "worktree", "unlock", temporal], capture_output=True)
         try:
@@ -1465,8 +1432,42 @@ def close(root: str, request_id: str, integrated_sha: str, db_path: str, synchro
 # Dueño 2026-11-17: en costos el PR 118 perdió los sub-tabs que main ya tenía (base vieja) y 121 + 122,
 # verdes cada uno por su lado, dejaron tsc rojo en main hasta el arreglo #125. Un head que contiene
 # origin/main produce un merge con su mismo árbol: el gate del head es el gate de main.
-def _al_dia(project: str, number: int, head: str) -> None:
-    """El head debe contener origin/main y pasar el gate antes del merge."""
+# QTEST-2 (dueño, 2026-11-18): la debilidad típica del test escrito por IA es pasar aunque el código
+# esté mal. Antes del merge, el gate se corre con la producción de la entrega revertida a la base:
+# tiene que fallar. Un cambio sin comportamiento nuevo (refactor, docs) se salta con motivo explícito.
+ES_TEST = re.compile(r"(^|/)(tests?|__tests__|spec)/|(^|/)test_[^/]*$|_test\.[^/.]+$"
+                     r"|\.(test|spec)\.[^/]+$|Test\.java$|_spec\.rb$")
+
+
+def _rojo_sin_fix(project: str, base: str, head: str) -> None:
+    """El gate debe fallar en `head` con los archivos de producción del diff devueltos a `base`."""
+    import gestion
+    produccion = [p for p in git(project, "diff", "--name-only", "--no-renames", base, head).splitlines()
+                  if not ES_TEST.search(p)]
+    if not produccion:
+        return  # solo tests: no hay fix que revertir
+    comando = gestion.gate(project)
+    if comando is None:
+        print('aviso: rojo sin el fix inactivo; declara gate = "<comando>" en .scrum.toml', file=sys.stderr)
+        return
+    en_base = set(git(project, "ls-tree", "-r", "--name-only", base, "--", *produccion).splitlines())
+
+    def revertir(directorio: str) -> None:
+        for ruta in produccion:
+            if ruta in en_base:
+                git(directorio, "checkout", base, "--", ruta)
+            else:
+                Path(directorio, ruta).unlink(missing_ok=True)
+
+    if _correr_en_temporal(project, head, comando, revertir) == 0:
+        muestra = ", ".join(produccion[:3]) + (" …" if len(produccion) > 3 else "")
+        raise ValueError(f"rojo sin el fix: el gate pasa con la producción de la base ({muestra}). "
+                         "Ningún test detecta el cambio: agrega uno que falle sin él, o usa "
+                         '--sin-rojo "<motivo>" si no cambia comportamiento')
+
+
+def _al_dia(project: str, number: int, head: str, sin_rojo: str | None = None) -> None:
+    """El head debe contener origin/main, pasar el gate y dar rojo sin su fix antes del merge."""
     git(project, "fetch", "origin", "main")
     try:
         _commit(project, head)
@@ -1477,32 +1478,36 @@ def _al_dia(project: str, number: int, head: str) -> None:
                          "Reubícalo (dev_worktree.py reubicar, linea sincronizar o rebase del retoque), "
                          "vuelve a registrar el PR y repite")
     gate(project, head)
+    if not sin_rojo:
+        _rojo_sin_fix(project, git(project, "rev-parse", "refs/remotes/origin/main"), head)
 
 
-def _merge_pr(project: str, number: int, head) -> str:
+def _merge_pr(project: str, number: int, head, sin_rojo: str | None = None) -> str:
     """Mergea (con merge commit) solo el head dado y devuelve el SHA en main; si ya está mergeado,
     no vuelve a mergear. `head` es una función: solo se evalúa si falta el merge."""
     import pr_watch
     estado = json.loads(pr_watch._gh(project, "pr", "view", str(number), "--json", "state,mergeCommit"))
     if estado.get("state") != "MERGED":
         revisado = head()
-        _al_dia(project, number, revisado)
+        _al_dia(project, number, revisado, sin_rojo)
         pr_watch._gh(project, "pr", "merge", str(number), "--merge", "--match-head-commit", revisado)
         estado = json.loads(pr_watch._gh(project, "pr", "view", str(number), "--json", "state,mergeCommit"))
     sha = (estado.get("mergeCommit") or {}).get("oid")
     if estado.get("state") != "MERGED" or not sha:
         raise ValueError(f"PR #{number} no quedó mergeado: {estado}")
+    git(project, "fetch", "origin", "main")  # el merge commit nace en el remoto: el cierre lo busca aquí
     return sha
 
 
-def _mergear_linea(root: str, name: str, pedidos: list, pr: int, db_path: str) -> dict:
+def _mergear_linea(root: str, name: str, pedidos: list, pr: int, db_path: str, sin_rojo: str | None = None) -> dict:
     """El PR de una línea: merge del head que el PM registró, cierre de la línea y un aviso al PM."""
     import inbox
     entradas = [(_entry(root, i), json.loads(receipt(root, i).read_text())) for i in pedidos]
     if any("preview" not in data for _, data in entradas):
         raise ValueError(f"registra el preview de la línea (registrar-preview --linea {name}) antes del merge")
     entry, data = entradas[0]
-    sha = _merge_pr(entry["project"], pr, lambda: _preview_pr(entry, data, pr, None, require_open=True)["pr_head"])
+    sha = _merge_pr(entry["project"], pr, lambda: _preview_pr(entry, data, pr, None, require_open=True)["pr_head"],
+                    sin_rojo)
     try:
         result = close_line(root, name, sha, db_path, synchronize=True)
     except ValueError as exc:
@@ -1513,11 +1518,11 @@ def _mergear_linea(root: str, name: str, pedidos: list, pr: int, db_path: str) -
                f"[encargo] línea {name} integrada: PR #{pr} mergeado en main {sha[:12]}; cerrados "
                f"{', '.join(i.split('--')[0] for i in result['cerrados'])}"
                f"{'; sin integrar: ' + ', '.join(result['sin_integrar']) if result['sin_integrar'] else ''}. "
-               "Marca closed en STATUS.md.")
+               f"{'Rojo sin el fix omitido: ' + sin_rojo + '. ' if sin_rojo else ''}Marca closed en STATUS.md.")
     return result
 
 
-def mergear(root: str, request_id: str | None, pr: int | None, db_path: str) -> dict:
+def mergear(root: str, request_id: str | None, pr: int | None, db_path: str, sin_rojo: str | None = None) -> dict:
     """Merge del head revisado + cierre + aviso al PM, en un comando (dueño, 2026-11-13).
 
     Reemplaza gh pr merge, fetch, cerrar y el aviso «mergeado» a mano. Solo mergea el head que
@@ -1531,10 +1536,10 @@ def mergear(root: str, request_id: str | None, pr: int | None, db_path: str) -> 
             raise ValueError("indica --pedido o --pr")
         found = _pedidos_de_pr(root, pr)
         if not found:
-            return retoque(root, pr)
+            return retoque(root, pr, sin_rojo)
         lineas = {_entry(root, i).get("linea") for i in found}
         if len(lineas) == 1 and None not in lineas:
-            return _mergear_linea(root, lineas.pop(), found, pr, db_path)
+            return _mergear_linea(root, lineas.pop(), found, pr, db_path, sin_rojo)
         request_id = _pedido_de_pr(root, pr)
     entry = _entry(root, request_id)
     data = json.loads(receipt(root, request_id).read_text())
@@ -1543,7 +1548,8 @@ def mergear(root: str, request_id: str | None, pr: int | None, db_path: str) -> 
     if "preview" not in data:
         raise ValueError("registra el preview (dev_worktree.py preview) o --sin-preview antes del merge")
     number = data["pr"]
-    sha = _merge_pr(entry["project"], number, lambda: _preview_pr(entry, data, pr, None, require_open=True)["pr_head"])
+    sha = _merge_pr(entry["project"], number, lambda: _preview_pr(entry, data, pr, None, require_open=True)["pr_head"],
+                    sin_rojo)
     try:
         result = close(root, request_id, sha, db_path, synchronize=True)
     except ValueError as exc:
@@ -1555,7 +1561,7 @@ def mergear(root: str, request_id: str | None, pr: int | None, db_path: str) -> 
     inbox.send(root, entry["pm"], "mergear",
                f"[encargo] {entry['id'].split('--')[0]} integrado: PR #{number} mergeado en main {sha[:12]} "
                f"(pedido {request_id}); preview apagado, worktree y rama retirados, despliegue {despliegue}. "
-               "Marca closed en STATUS.md.")
+               f"{'Rojo sin el fix omitido: ' + sin_rojo + '. ' if sin_rojo else ''}Marca closed en STATUS.md.")
     return result
 
 
@@ -1565,7 +1571,7 @@ def mergear(root: str, request_id: str | None, pr: int | None, db_path: str) -> 
 TOPE_RETOQUE = 150
 
 
-def retoque(root: str, pr: int) -> dict:
+def retoque(root: str, pr: int, sin_rojo: str | None = None) -> dict:
     """Retoque del PO: tope de líneas, gate sobre el head y merge de ese mismo head."""
     import inbox
     import pr_watch
@@ -1584,12 +1590,12 @@ def retoque(root: str, pr: int) -> dict:
         raise ValueError(f"PR #{pr} agrega {datos['additions']} líneas: un retoque llega hasta {TOPE_RETOQUE}. "
                          "Encárgalo a un PM como pedido")
     head = datos["headRefOid"]
-    sha = _merge_pr(project, pr, lambda: head)
+    sha = _merge_pr(project, pr, lambda: head, sin_rojo)
     try:
         sync_main(project, sha)
     except ValueError as exc:
         raise ValueError(f"retoque mergeado ({sha[:12]}) pero main local no se sincronizó: {exc}") from exc
-    return {"pr": pr, "retoque": True, "head": head, "integrado": sha,
+    return {"pr": pr, "retoque": True, "head": head, "integrado": sha, "sin_rojo": sin_rojo,
             "despliegue": despliegue.estado(project, sha)}
 
 
@@ -1690,6 +1696,8 @@ def main(argv: list[str] | None = None) -> int:
     who.add_argument("--pedido")
     who.add_argument("--pr", type=int, help="busca la entrega pendiente que registró este PR; "
                      f"sin entrega, es un retoque del PO (hasta +{TOPE_RETOQUE} líneas, gate sobre el head)")
+    parser.add_argument("--sin-rojo", metavar="MOTIVO", help="omite el rojo sin el fix (refactor, docs); el motivo "
+                        "queda en el aviso")
     parser = sub.add_parser("preview", help="PO: levanta y registra el preview de una entrega en un comando")
     parser.add_argument("root", help="directorio inbox, no su carpeta padre")
     who = parser.add_mutually_exclusive_group(required=True)
@@ -1726,7 +1734,7 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 result = sync_line(args.root, args.linea)
         elif args.action == "registrar-pr":
-            fn = lambda pedido: register_pr(args.root, pedido, args.pr, args.sha)
+            fn = lambda pedido: register_pr(args.root, pedido, args.pr, args.sha, via_linea=bool(args.linea))
             result = each(fn) if args.linea else fn(args.pedido)
         elif args.action == "registrar-preview":
             if args.preparar:
@@ -1737,7 +1745,7 @@ def main(argv: list[str] | None = None) -> int:
                                                      args.directorio, args.sha, args.rama_pr)
             result = each(fn) if args.linea else fn(args.pedido)
         elif args.action == "mergear":
-            result = mergear(args.root, args.pedido, args.pr, db)
+            result = mergear(args.root, args.pedido, args.pr, db, args.sin_rojo)
         elif args.action == "preview":
             result = preview(args.root, args.pedido, args.pr, args.espera)
         elif args.action == "detener-preview":
