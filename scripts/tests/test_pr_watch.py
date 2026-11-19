@@ -12,6 +12,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import inbox
 import pr_watch
+import umbrales
 
 
 def pull(number=1, sha='a'*40, **values):
@@ -178,7 +179,7 @@ class ClosureWatchTest(unittest.TestCase):
         self.closed['merged_at'] = hace(5)  # mergear lo está cerrando
         self.assertEqual(self.scan(), [])
         self.assertEqual(self.messages(), [])
-        self.closed['merged_at'] = hace(pr_watch.GRACIA_CIERRE_MIN + 1)
+        self.closed['merged_at'] = hace(umbrales.POR_DEFECTO["gracia_cierre_min"] + 1)
         self.scan()
         self.assertEqual(len(self.messages()), 1)
 

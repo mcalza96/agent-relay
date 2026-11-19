@@ -32,9 +32,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../
 import despertar_nucleo as nucleo  # noqa: E402
 import inbox  # noqa: E402
 import pm_sessions  # noqa: E402
-
-ESPERA = 10 * 60  # el dueno: hasta 10 min ante ocupada, sin excepcion
-INTERVALO = 20
+import umbrales  # noqa: E402
 
 # Turnos nacidos por CLI (`claude -p ... < /dev/null`, 2.1.301): valores
 # observados en el `.jsonl` de la sesion desechable b51337f7 (humo EJEC-0D).
@@ -235,9 +233,13 @@ def entregar_aviso(root: str, pm: str, sid: str, texto: str,
     return True
 
 
-def run(root: str, pm: str, espera: float = ESPERA,
-        intervalo: float = INTERVALO) -> str:
+def run(root: str, pm: str, espera: float | None = None,
+        intervalo: float | None = None) -> str:
     """Despierta la sesion CLI del buzon mientras lleguen ids nuevos."""
+    if espera is None or intervalo is None:
+        u = umbrales.leer(root)  # el dueno: hasta 10 min ante ocupada, sin excepcion
+        espera = u["claude_espera_s"] if espera is None else espera
+        intervalo = u["claude_intervalo_s"] if intervalo is None else intervalo
     with nucleo.candado_buzon(root, pm) as libre:
         if not libre:
             return "another waker is on it"
