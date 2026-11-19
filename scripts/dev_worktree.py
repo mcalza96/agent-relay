@@ -1803,6 +1803,35 @@ def _al_dia(project: str, number: int, head: str, sin_rojo: str | None = None,
         _rojo_sin_fix(project, git(project, "rev-parse", "refs/remotes/origin/main"), head)
 
 
+def _avanzar_linea_tras_push(project: str, rama: str, merged: str) -> None:
+    """Tras el push de la cola a pm/*: el worktree de la línea queda en lo empujado.
+
+    El push actualiza origin/rama pero no el checkout de la línea, que comparte
+    este repo y sigue en el head viejo: el próximo integrar o sincronizar
+    divergiría de lo empujado. Si el worktree está limpio se avanza con
+    fast-forward (lo empujado desciende del head registrado); si no, se devuelve
+    al PM sin mergear: reintentar es seguro (el head ya contiene main).
+    """
+    if not rama.startswith("pm/"):
+        return
+    objetivo = f"refs/heads/{rama}"
+    directorio = None
+    for bloque in git(project, "worktree", "list", "--porcelain").split("\n\n"):
+        lineas = bloque.splitlines()
+        if f"branch {objetivo}" in lineas:
+            directorio = lineas[0].removeprefix("worktree ")
+            break
+    if directorio is None:
+        return  # sin checkout de la línea en este repo: nada que consistir
+    hecho = subprocess.run(["git", "-C", directorio, "merge", "--ff-only", merged],
+                           capture_output=True, text=True)
+    if hecho.returncode:
+        raise ValueError(f"la fusión gateada se empujó a {rama} pero el worktree de la línea "
+                         f"({directorio}) no avanzó a {merged[:12]} ({(hecho.stderr or '').strip()}): "
+                         "déjalo limpio en la rama de la línea y repite mergear; "
+                         "no se mergeó el PR")
+
+
 def _cola(project: str, number: int, pr_head: str, sin_rojo: str | None = None,
           candados_ok: str | None = None) -> str:
     """Cola de merge (MERGE-COLA, dueño M-306): el PR atrasado sin conflicto entra gateado.
@@ -1810,7 +1839,9 @@ def _cola(project: str, number: int, pr_head: str, sin_rojo: str | None = None,
     Si el head ya contiene origin/main, es el camino actual (_al_dia). Si no, fusiona
     main en una rama temporal (merge, no rebase), gatea ESE árbol (caché
     scrum-gate-verde + tope) y si está verde lo empuja a la rama del PR y devuelve
-    el nuevo head para el merge: lo probado es lo que entra. Con conflicto de texto
+    el nuevo head para el merge: lo probado es lo que entra. Si la rama es pm/*,
+    además avanza el worktree de la línea a lo empujado (fast-forward; si está
+    sucio o divergió, devuelve al PM sin mergear). Con conflicto de texto
     no toca main ni la rama y devuelve al PM (reubicar / linea sincronizar).
     _candados_borrados y _rojo_sin_fix corren sobre el diff original del PR
     (merge-base de origin/main y el head), no sobre el merge: con la punta de main
@@ -1876,6 +1907,7 @@ def _cola(project: str, number: int, pr_head: str, sin_rojo: str | None = None,
         if push.returncode:
             raise ValueError(f"PR #{number}: no se pudo empujar la fusión a {rama} "
                              f"({(push.stderr or '').strip()}); no se mergeó")
+        _avanzar_linea_tras_push(project, rama, merged)
         return merged
     finally:
         presente = subprocess.run(["git", "-C", project, "rev-parse", "--verify", f"refs/heads/{tmp}"],
@@ -1891,7 +1923,7 @@ def _merge_pr(project: str, number: int, head, sin_rojo: str | None = None,
     """Mergea (con merge commit) solo el head dado y devuelve el SHA en main; si ya está mergeado,
     no vuelve a mergear. `head` es una función: solo se evalúa si falta el merge.
     Con `cola`, el PR atrasado sin conflicto entra por la cola de merge (_cola); el
-    retoque del PO y el PR de línea usan el camino actual (_al_dia directo)."""
+    retoque del PO usa el camino actual (_al_dia directo)."""
     import pr_watch
     estado = json.loads(pr_watch._gh(project, "pr", "view", str(number), "--json", "state,mergeCommit"))
     if estado.get("state") != "MERGED":
@@ -1924,7 +1956,7 @@ def _registrar_candados_ok(root: str, request_id: str, motivo: str | None) -> No
 
 def _mergear_linea(root: str, name: str, pedidos: list, pr: int, db_path: str, sin_rojo: str | None = None,
                    candados_ok: str | None = None) -> dict:
-    """El PR de una línea: merge del head que el PM registró, cierre de la línea y un aviso al PM."""
+    """El PR de una línea: merge del head que el PM registró por la cola (_cola), cierre de la línea y un aviso al PM."""
     import inbox
     entradas = [(_entry(root, i), json.loads(receipt(root, i).read_text())) for i in pedidos]
     if any("preview" not in data for _, data in entradas):
@@ -1933,7 +1965,7 @@ def _mergear_linea(root: str, name: str, pedidos: list, pr: int, db_path: str, s
     for i in pedidos:
         _registrar_candados_ok(root, i, candados_ok)
     sha = _merge_pr(entry["project"], pr, lambda: _preview_pr(entry, data, pr, None, require_open=True)["pr_head"],
-                    sin_rojo, candados_ok)
+                    sin_rojo, candados_ok, cola=True)
     try:
         result = close_line(root, name, sha, db_path, synchronize=True)
     except ValueError as exc:
