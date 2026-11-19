@@ -456,31 +456,26 @@ def _consciente(dt: datetime.datetime) -> datetime.datetime:
 
 
 def _fecha_merge(merge: str) -> datetime.datetime:
-    """Fecha del merge: ISO directo o `git log` del SHA en el repo propio.
+    """Fecha del merge: `git log` del SHA en el repo propio, o ISO directo.
 
-    Falla con «sin PR vinculado» si el SHA no existe o la fecha no
-    es válida (el vínculo firma→PR lo entrega cada medición, F4 no
-    guarda número de PR en el paquete).
+    `git log` sale 128 si `<merge>` no es un objeto del repo (fecha o
+    SHA inexistente); en ese caso se intenta ISO. Si nada calza,
+    «sin PR vinculado» (el vínculo firma→PR lo entrega cada medición,
+    F4 no guarda número de PR en el paquete).
     """
+    repo = _repo_dream()
+    r = subprocess.run(
+        ["git", "log", "-1", "--format=%cI", merge or ""],
+        cwd=repo, capture_output=True, text=True, timeout=60)
+    if r.returncode == 0:
+        fecha = _parse_iso(r.stdout.strip())
+        if fecha is not None:
+            return fecha
     directa = _parse_iso(merge)
     if directa is not None:
         return directa
-    repo = _repo_dream()
-    try:
-        r = subprocess.run(
-            ["git", "log", "-1", "--format=%cI", merge or ""],
-            cwd=repo, capture_output=True, text=True, timeout=60)
-    except (OSError, subprocess.SubprocessError):
-        raise _EfectoSinComparar(
-            f"sin PR vinculado: no se pudo leer el merge '{merge}'")
-    if r.returncode != 0:
-        raise _EfectoSinComparar(
-            f"sin PR vinculado: merge '{merge}' no existe en el repo")
-    fecha = _parse_iso(r.stdout.strip())
-    if fecha is None:
-        raise _EfectoSinComparar(
-            f"sin PR vinculado: fecha de merge inválida para '{merge}'")
-    return fecha
+    raise _EfectoSinComparar(
+        f"sin PR vinculado: merge '{merge}' no existe en el repo")
 
 
 def efecto(gestion: str, firma_spec: str, merge: str) -> tuple[str, bool]:

@@ -528,6 +528,57 @@ class EfectoTest(Base):
         self.assertTrue(real)
         self.assertIn("efecto real", salida)
 
+    def test_merge_tipo_fecha_se_resuelve_por_git_antes_que_iso(self):
+        """F5b-retry: rev ambiguo tipo fecha se resuelve por git, no ISO."""
+        juguete = os.path.join(self.tmp.name, "juguete")
+        os.makedirs(juguete)
+        env = dict(os.environ,
+                   GIT_AUTHOR_DATE="2020-01-05T12:00:00-03:00",
+                   GIT_COMMITTER_DATE="2020-01-05T12:00:00-03:00")
+        for args in (["git", "init", "-q"],
+                     ["git", "config", "user.email", "t@t.cl"],
+                     ["git", "config", "user.name", "t"]):
+            r = subprocess.run(args, capture_output=True, text=True,
+                               cwd=juguete, timeout=60)
+            self.assertEqual(r.returncode, 0, r.stderr)
+        with open(os.path.join(juguete, "f.txt"), "w",
+                  encoding="utf-8") as f:
+            f.write("x\n")
+        for args in (["git", "add", "f.txt"],
+                     ["git", "commit", "-qm", "c"],
+                     ["git", "tag", "20261118"]):
+            r = subprocess.run(args, capture_output=True, text=True,
+                               cwd=juguete, timeout=60, env=env)
+            self.assertEqual(r.returncode, 0, r.stderr)
+        iso_git = subprocess.run(
+            ["git", "log", "-1", "--format=%cI", "20261118"],
+            capture_output=True, text=True, cwd=juguete,
+            timeout=60).stdout.strip()
+        esperado = dream._parse_iso(iso_git)
+        self.assertTrue(esperado is not None and esperado.year == 2020)
+        anterior = dream._repo_dream
+        dream._repo_dream = lambda: juguete
+        try:
+            fecha = dream._fecha_merge("20261118")
+        finally:
+            dream._repo_dream = anterior
+        self.assertEqual(fecha, esperado)
+
+    def test_merge_fecha_iso_sin_objeto_git_cae_a_iso(self):
+        """F5b-retry: ISO que no es objeto git se resuelve como ISO."""
+        vacio = os.path.join(self.tmp.name, "vacio")
+        os.makedirs(vacio)
+        r = subprocess.run(["git", "init", "-q"], capture_output=True,
+                           text=True, cwd=vacio, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        anterior = dream._repo_dream
+        dream._repo_dream = lambda: vacio
+        try:
+            fecha = dream._fecha_merge("2026-11-18")
+        finally:
+            dream._repo_dream = anterior
+        self.assertEqual(fecha, dream._parse_iso("2026-11-18"))
+
     def test_no_muta_nada(self):
         self.metricas([_fila("a1", self.A1, [USO_CLI]),
                        _fila("d1", self.D1, [self.OTRA])])
