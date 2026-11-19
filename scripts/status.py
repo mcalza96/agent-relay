@@ -7,7 +7,7 @@
 Escribe `ESTADO AAAA-MM-DD (nota)` en la celda de estado y la fecha en `Updated`.
 
 Por qué (2026-11-17, épica TEMPORIZADORES de costos): a mano, las filas quedaron en
-«descartado» y «done», que ningún lector del flujo conoce (cierre_auto, resumen, el tablero).
+«descartado» y «done», que ningún lector del flujo conoce (cierre_auto, el tablero).
 Aquí solo entran los estados de SKILL.md y references/file-mode.md, y solo por sus flechas.
 Una fila que ya está fuera del flujo no se mueve: se corrige a mano una vez.
 """
