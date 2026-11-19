@@ -387,6 +387,65 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         self.register_pr(e, sha)
         self.assertEqual(len(inbox.messages(str(self.root), 'PO')), 1)
 
+    def _gh_con_prs(self, prs):
+        """_gh falso con varios PRs: {numero: {state, merged, merged_at, head, branch}}."""
+        def gh(repo, *args):
+            if args == ('repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner'):
+                return 'owner/app'
+            if len(args) == 2 and args[0] == 'api':
+                if args[1] == 'repos/owner/app/deployments?per_page=100':
+                    return json.dumps(getattr(self, 'deployments', []))
+                for number, info in prs.items():
+                    if args[1] == f'repos/owner/app/pulls/{number}':
+                        return json.dumps({'number': number, 'state': info['state'],
+                            'merged': info.get('merged', False), 'merged_at': info.get('merged_at'),
+                            'html_url': f'https://github.com/owner/app/pull/{number}',
+                            'base': {'ref': 'main', 'repo': {'full_name': 'owner/app'}},
+                            'head': {'ref': info['branch'], 'sha': info['head'],
+                                     'repo': {'full_name': 'owner/app'}}})
+            raise AssertionError(f'gh inesperado: {args!r}')
+        return patch.object(pr_watch, '_gh', side_effect=gh)
+
+    def _entrega_con_pr1(self):
+        e = self.launch(); sha = self.commit(e)
+        dw.deliver(str(self.root), e['id'], sha, e['directory'])
+        self.register_pr(e, sha, pr=1)
+        return e, self.commit(e, 'segunda')
+
+    def test_registrar_pr_reemplaza_pr_viejo_cerrado_sin_mergear(self):
+        # EJEC-RP: CLOSED y no mergeado → reemplaza y deja pr_reemplazado=1.
+        e, sha2 = self._entrega_con_pr1()
+        prs = {1: {'state': 'closed', 'merged': False, 'merged_at': None, 'head': 'b' * 40, 'branch': e['branch']},
+               2: {'state': 'open', 'head': sha2, 'branch': e['branch']}}
+        with self._gh_con_prs(prs):
+            result = dw.register_pr(str(self.root), e['id'], 2, sha2)
+        self.assertEqual((result['pr'], result['pr_reemplazado'], result['pr_head']), (2, 1, sha2))
+        recibo = json.loads(dw.receipt(str(self.root), e['id']).read_text())
+        self.assertEqual((recibo['pr'], recibo['pr_reemplazado']), (2, 1))
+
+    def test_registrar_pr_rechaza_reemplazo_si_el_viejo_sigue_abierto(self):
+        # EJEC-RP: viejo abierto → rechaza con `cierra el PR #1 primero`, sin tocar el recibo.
+        e, sha2 = self._entrega_con_pr1()
+        prs = {1: {'state': 'open', 'head': 'b' * 40, 'branch': e['branch']},
+               2: {'state': 'open', 'head': sha2, 'branch': e['branch']}}
+        path = dw.receipt(str(self.root), e['id']); before = path.read_bytes()
+        with self._gh_con_prs(prs):
+            with self.assertRaisesRegex(ValueError, r'cierra el PR #1 primero'):
+                dw.register_pr(str(self.root), e['id'], 2, sha2)
+        self.assertEqual(path.read_bytes(), before)
+
+    def test_registrar_pr_rechaza_reemplazo_si_el_viejo_esta_mergeado(self):
+        # EJEC-RP: viejo CLOSED y mergeado → rechaza con `cierra el PR #1 primero`, sin tocar el recibo.
+        e, sha2 = self._entrega_con_pr1()
+        prs = {1: {'state': 'closed', 'merged': True, 'merged_at': '2026-11-18T10:00:00Z',
+                   'head': 'b' * 40, 'branch': e['branch']},
+               2: {'state': 'open', 'head': sha2, 'branch': e['branch']}}
+        path = dw.receipt(str(self.root), e['id']); before = path.read_bytes()
+        with self._gh_con_prs(prs):
+            with self.assertRaisesRegex(ValueError, r'cierra el PR #1 primero'):
+                dw.register_pr(str(self.root), e['id'], 2, sha2)
+        self.assertEqual(path.read_bytes(), before)
+
     def test_mergear_mergea_el_head_revisado_cierra_y_avisa_al_pm_una_vez(self):
         e = self.launch(); sha = self.commit(e)
         dw.deliver(str(self.root), e['id'], sha, e['directory'])
