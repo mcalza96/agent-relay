@@ -479,6 +479,19 @@ class LogBloqueoEscapeTest(unittest.TestCase):
         self.assertEqual(sid, "ses_nueva")
         self.assertEqual(regla, "segundo-plano")
         self.assertNotIn('"', cmd)
+        # M-187: la `\` se conserva tal cual (sin duplicar): la clave de la
+        # firma leída del log coincide con la del comando original.
+        cmd_barra = "echo a\\b"
+        with tempfile.TemporaryDirectory() as root:
+            out = subprocess.run(["node", "--input-type=module", "-e", script,
+                                  root, json.dumps(cmd_barra)],
+                                 capture_output=True, text=True, timeout=30)
+            self.assertEqual(out.returncode, 0, out.stderr)
+            with open(os.path.join(root, ".bloqueos.log"), encoding="utf-8") as f:
+                linea_barra = f.read().strip()
+        _, cmd_leido, _ = firmas._linea_bloqueo(linea_barra)
+        self.assertEqual(firmas.normalizar_comando(cmd_leido),
+                         firmas.normalizar_comando(cmd_barra))
 
 
 class SondeoSleepTest(unittest.TestCase):
