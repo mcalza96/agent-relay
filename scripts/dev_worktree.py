@@ -546,7 +546,10 @@ def _avisar_pr_al_po(root: str, entry: dict, data: dict) -> str | None:
 
 
 def _avisar_base_vieja(root: str, entry: dict, sha: str) -> None:
-    target = f"refs/heads/{line(root, entry['linea'])['branch']}" if entry.get("linea") else "refs/heads/main"
+    if entry.get("linea"):
+        target, via = f"refs/heads/{line(root, entry['linea'])['branch']}", "integrar y `dev_worktree.py linea sincronizar`"
+    else:
+        target, via = "refs/heads/main", "`dev_worktree.py reubicar`"
     try:
         tip = git(entry["project"], "rev-parse", target)
     except Exception:
@@ -557,7 +560,7 @@ def _avisar_base_vieja(root: str, entry: dict, sha: str) -> None:
     choques = sorted(otros & set(_cambiados(entry, sha)))
     if choques:
         print(f"aviso: {target[11:]} cambió {', '.join(choques[:5])} desde tu base {entry['base'][:8]}. "
-              "Revisa si tu cambio sigue vigente; el PM reubica con `dev_worktree.py reubicar`.", file=sys.stderr)
+              f"Revisa si tu cambio sigue vigente; el PM lo lleva con {via}.", file=sys.stderr)
 
 
 def deliver(root: str, request_id: str, commit: str, cwd: str) -> dict:
@@ -616,68 +619,6 @@ def _integrated(entry: dict, sha: str, tip: str) -> None:
     lines = git(entry["project"], "cherry", sha, tip, entry["base"]).splitlines()
     if not lines or any(not line.startswith("- ") for line in lines):
         raise ValueError("el commit entregado todavía no está integrado en main")
-
-
-def _transplante_gate_y_diff(entry: dict, pr_head: str, tip: str) -> None:
-    """Opción A (dueño 2026-11-08): acepta cabeza transplantada con conflictos resueltos.
-    Verifica gate en pr_head y que el diff del transplante reproduzca el original:
-    cada línea añadida por tip (base..tip) aparece en pr_head, salvo que ya estuviera
-    integrada en el padre del PR. Así el helper no exige ancestro ni patch-idéntico,
-    solo gate verde + diff equivalente."""
-    project = entry["project"]
-    base = entry["base"]
-    # 2026-11-17 (M-508): llamaba a verificar-commit.sh a mano y costos, que declara `gate` en
-    # .scrum.toml, no podía transplantar. El gate del proyecto es uno solo.
-    gate(project, pr_head)
-    try:
-        files = [f for f in git(project, "diff", "--name-only", base, tip).splitlines() if f]
-    except ValueError:
-        files = []
-    if not files:
-        raise ValueError("transplante sin archivos: diff vacío")
-    try:
-        parent = git(project, "rev-parse", f"{pr_head}^")
-    except ValueError:
-        raise ValueError("transplante sin padre verificable")
-
-    def _blob_text(ref: str, path: str) -> str | None:
-        r = subprocess.run(["git", "-C", project, "show", f"{ref}:{path}"], capture_output=True, text=True)
-        if r.returncode:
-            return None
-        return r.stdout
-
-    def _added_lines(base_ref: str, tip_ref: str, path: str) -> list[str]:
-        diff = git(project, "diff", "-U0", base_ref, tip_ref, "--", path)
-        added = []
-        for line in diff.splitlines():
-            if line.startswith("+++") or line.startswith("---") or line.startswith("@@"):
-                continue
-            if line.startswith("+"):
-                content = line[1:].strip()
-                if content:
-                    added.append(content)
-        return added
-
-    for f in files:
-        added = _added_lines(base, tip, f)
-        if not added:
-            # archivo renombrado o solo borrado: exige que pr_head tenga mismo contenido que tip o ya en padre
-            tip_blob = _blob_text(tip, f)
-            pr_blob = _blob_text(pr_head, f)
-            parent_blob = _blob_text(parent, f)
-            if tip_blob == pr_blob or tip_blob == parent_blob:
-                continue
-            raise ValueError(f"transplante incompleto: {f} difiere del original y no estaba ya integrado en {parent[:12]}")
-        pr_text = _blob_text(pr_head, f)
-        if pr_text is None:
-            raise ValueError(f"transplante incompleto: {f} falta en {pr_head[:12]}")
-        parent_text = _blob_text(parent, f)
-        for token in added:
-            if token in pr_text:
-                continue
-            if parent_text is not None and token in parent_text:
-                continue
-            raise ValueError(f"transplante incompleto: {f} no contiene '{token[:60]}' y no estaba ya integrado en {parent[:12]}")
 
 
 def close_command(root: str, request_id: str, sha: str = "<SHA-main>") -> str:
@@ -775,19 +716,25 @@ def _pr_registration(entry: dict, data: dict, pr: int, sha: str | None = None,
     try:
         _integrated(entry, pr_head, data["commit"])
     except ValueError as exc:
-        try:
-            _transplante_gate_y_diff(entry, pr_head, data["commit"])
-        except ValueError as exc2:
-            raise ValueError("el head del PR no contiene la entrega; reubícala con dev_worktree.py reubicar "
-                             "y abre el PR desde la rama del pedido"
-                             f" (transplante rechazado: {exc2})") from exc
+        if entry.get("linea"):
+            raise ValueError(
+                f"el head del PR no contiene la entrega {entry['id']}; intégrala a la línea "
+                f"{entry['linea']} con `dev_worktree.py integrar` y registra el PR por línea con "
+                f"`dev_worktree.py registrar-pr --linea {entry['linea']}`") from exc
+        raise ValueError("el head del PR no contiene la entrega; reubícala con dev_worktree.py reubicar "
+                         "y abre el PR desde la rama del pedido") from exc
     return observed
 
 
-def register_pr(root: str, request_id: str, pr: int, sha: str) -> dict:
+def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: bool = False) -> dict:
     import inbox
     with inbox.launch_lock(root):
         entry = _entry(root, request_id)
+        if entry.get("linea") and not via_linea:
+            raise ValueError(
+                f"el pedido {request_id} está en la línea {entry['linea']}: no se registra PR por pedido; "
+                f"el PM integra y abre un solo PR por línea: python3 {Path(__file__).resolve()} "
+                f"registrar-pr {root} --linea {entry['linea']} --pr {pr} --sha {sha}")
         path = receipt(root, request_id)
         data = json.loads(path.read_text())
         ajenos = [i for i in _pedidos_de_pr(root, pr) if i != request_id
@@ -1089,7 +1036,11 @@ def _rebasing(directory: str) -> bool:
 
 
 def rebase(root: str, request_id: str, db_path: str, mode: str | None = None) -> dict:
-    """Lleva la entrega al main actual dentro de su worktree; el PM resuelve los conflictos allí."""
+    """Lleva la entrega al main actual dentro de su worktree; el PM resuelve los conflictos allí.
+
+    Solo pedidos sin línea: los de línea se integran (`integrar`) y la línea se pone al día
+    con `linea sincronizar`; rebasar un pedido de línea dejaría su entrega fuera de la línea.
+    """
     import inbox
     with inbox.launch_lock(root):
         entry = _entry(root, request_id)
@@ -1101,6 +1052,11 @@ def rebase(root: str, request_id: str, db_path: str, mode: str | None = None) ->
             raise ValueError("la entrega no corresponde al lanzamiento")
         if data.get("status") != "delivered":
             raise ValueError("solo una entrega pendiente admite reubicar")
+        if entry.get("linea"):
+            raise ValueError(
+                f"el pedido {request_id} está en la línea {entry['linea']}: no se reubica por pedido; "
+                f"el PM lo integra con `dev_worktree.py integrar {root} --pedido {request_id}` y pone "
+                f"la línea al día con `dev_worktree.py linea sincronizar {root} --linea {entry['linea']}`")
         _idle(root, entry, db_path)
         directory, project = entry["directory"], entry["project"]
         if metadata(directory) != {key: entry[key] for key in ("id", "project", "branch", "base", "gestion", "directory")}:
@@ -1112,7 +1068,7 @@ def rebase(root: str, request_id: str, db_path: str, mode: str | None = None) ->
             if git(directory, "rev-parse", "HEAD") != data["commit"]:
                 raise ValueError("el worktree avanzó después de entregar")
             _clean(directory)
-            target = f"refs/heads/{line(root, entry['linea'])['branch']}" if entry.get("linea") else "refs/heads/main"
+            target = "refs/heads/main"
             onto = git(project, "rev-parse", target)
             if subprocess.run(["git", "-C", project, "merge-base", "--is-ancestor", onto, data["commit"]]).returncode == 0:
                 return data
@@ -1778,7 +1734,7 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 result = sync_line(args.root, args.linea)
         elif args.action == "registrar-pr":
-            fn = lambda pedido: register_pr(args.root, pedido, args.pr, args.sha)
+            fn = lambda pedido: register_pr(args.root, pedido, args.pr, args.sha, via_linea=bool(args.linea))
             result = each(fn) if args.linea else fn(args.pedido)
         elif args.action == "registrar-preview":
             if args.preparar:

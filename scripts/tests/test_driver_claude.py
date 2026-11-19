@@ -89,9 +89,11 @@ class DriverClaudeTest(unittest.TestCase):
         return self.jsonl
 
     def registra(self):
-        with open(os.path.join(self.root, wake.REGISTRO), "w",
-                  encoding="utf-8") as f:
-            json.dump({inbox.plain(PM): SID}, f)
+        import pm_sessions
+        records = pm_sessions.registry(self.root)
+        records[inbox.plain(PM)] = {"harness": "claude", "id": SID}
+        with pm_sessions.locked(self.root):
+            pm_sessions.save(self.root, records)
 
     # encontrar_sesion
 
@@ -101,6 +103,14 @@ class DriverClaudeTest(unittest.TestCase):
 
     def test_registro_sin_transcript_no_hay_sesion(self):
         self.registra()
+        self.assertIsNone(wake.encontrar_sesion(self.root, PM))
+
+    def test_registro_de_otro_harness_no_hay_sesion(self):
+        import pm_sessions
+        with pm_sessions.locked(self.root):
+            pm_sessions.save(self.root, {inbox.plain(PM): {"harness": "opencode",
+                                                           "id": SID}})
+        self.escribe(user(1, "hola"))
         self.assertIsNone(wake.encontrar_sesion(self.root, PM))
 
     def test_registro_mas_transcript_encuentra(self):

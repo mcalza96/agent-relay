@@ -37,17 +37,29 @@ class TrioTest(unittest.TestCase):
             self.assertTrue(callable(getattr(wake_codex, op, None)), f"driver sin {op}")
         self.assertIs(wake_codex.TEXT, nucleo.AVISO)
 
-    def test_encontrar_sesion_por_registro(self):
+    def test_encontrar_sesion_por_registro_unico(self):
+        import pm_sessions
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.assertIsNone(wake_codex.encontrar_sesion(tmp.name, "PM-x"))
-        with open(os.path.join(tmp.name, ".codex-sessions.json"), "w") as f:
+        with open(os.path.join(tmp.name, pm_sessions.REGISTRY), "w") as f:
             f.write("{mal json")
         self.assertIsNone(wake_codex.encontrar_sesion(tmp.name, "PM-x"))
-        with open(os.path.join(tmp.name, ".codex-sessions.json"), "w") as f:
-            json.dump({"PM-x": "hilo-1"}, f)
+        with pm_sessions.locked(tmp.name):
+            pm_sessions.save(tmp.name, {"PM-x": {"harness": "codex", "id": "hilo-1"}})
         self.assertEqual(wake_codex.encontrar_sesion(tmp.name, "PM-x"), "hilo-1")
         self.assertIsNone(wake_codex.encontrar_sesion(tmp.name, "PM-otro"))
+
+    def test_encontrar_sesion_de_otro_harness_no_vale(self):
+        import pm_sessions
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        with pm_sessions.locked(tmp.name):
+            pm_sessions.save(tmp.name, {"PM-x": {"harness": "opencode", "id": "ses-1"},
+                                        "PM-y": {"harness": "codex", "id": "hilo-9",
+                                                 "creating": True}})
+        self.assertIsNone(wake_codex.encontrar_sesion(tmp.name, "PM-x"))
+        self.assertIsNone(wake_codex.encontrar_sesion(tmp.name, "PM-y"))
 
     def test_ocupada_sin_base_cuenta_libre(self):
         tmp = tempfile.TemporaryDirectory()
@@ -131,8 +143,9 @@ class TrioTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         root = os.path.join(tmp.name, "inbox")
         os.makedirs(root)
-        with open(os.path.join(root, ".codex-sessions.json"), "w") as f:
-            json.dump({"PM-humo": "hilo-1"}, f)
+        import pm_sessions
+        with pm_sessions.locked(root):
+            pm_sessions.save(root, {"PM-humo": {"harness": "codex", "id": "hilo-1"}})
         inbox.send(root, "PM-humo", "PO", "[encargo] humo")
         entregados = []
         antes_e, antes_o = wake_codex.entregar_aviso, wake_codex.sesion_ocupada
