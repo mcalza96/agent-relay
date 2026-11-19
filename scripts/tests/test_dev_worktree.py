@@ -338,7 +338,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         self.assertEqual(command[3],str(self.root))
         self.assertIn('--sincronizar',command)
 
-    def test_sync_no_mueve_main_si_esta_en_uso(self):
+    def test_sync_avanza_checkout_limpio_y_respeta_el_sucio(self):
         e=self.launch();sha=self.commit(e)
         with patch.object(dw,'git',wraps=dw.git) as run:
             def call(repo,*args):
@@ -347,8 +347,13 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
                 return dw.git_original(repo,*args)
             dw.git_original=run._mock_wraps
             run.side_effect=call
-            with self.assertRaisesRegex(ValueError,'main está en uso'):dw.sync_main(str(self.project),sha)
-        self.assertEqual(self.git('rev-parse','main'),e['base'])
+            (self.project/'sucio.txt').write_text('sin guardar')
+            with self.assertRaisesRegex(ValueError,'main está en uso por un checkout con cambios'):dw.sync_main(str(self.project),sha)
+            self.assertEqual(self.git('rev-parse','main'),e['base'])
+            (self.project/'sucio.txt').unlink()
+            dw.sync_main(str(self.project),sha)  # limpio: avanza en el mismo checkout
+        self.assertEqual(self.git('rev-parse','main'),sha)
+        self.assertEqual(self.git('status','--porcelain'),'')
 
     def test_registrar_pr_avisa_al_po_una_vez_con_reporte_decisiones_y_que_mirar(self):
         tickets = self.root.parent / 'epic-x/tickets'; tickets.mkdir(parents=True)
@@ -402,6 +407,28 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
             dw.mergear(str(self.root), e['id'], None, str(self.database))  # reintento idempotente
         self.assertEqual((len(merges), len(inbox.messages(str(self.root), 'PM-test'))), (1, 1))
         self.assertFalse(Path(e['directory']).exists())
+
+    def test_mergear_trae_el_merge_commit_remoto_antes_de_cerrar(self):
+        # 2026-11-18: el merge de los PR 70 y 73 quedó hecho en GitHub, pero el cierre falló con
+        # «unknown revision»: el merge commit nace en el remoto y mergear lo buscaba sin traerlo.
+        e = self.launch(); sha = self.commit(e)
+        dw.deliver(str(self.root), e['id'], sha, e['directory'])
+        self.register_pr(e, sha)
+        dw.register_preview(str(self.root), e['id'], 1, None, None, None, None)
+        self.git('push', '-q', 'origin', e['branch'])
+        remoto = self.base/'merge-remoto'
+        self.git('clone', '-q', str(self.base/'origin.git'), str(remoto))
+        merges = []
+        def gh_extra(*args):
+            if args[:2] == ('pr', 'merge'):  # como GitHub: merge commit solo en origin
+                self.git('-c', 'user.name=t', '-c', 'user.email=t@t', 'merge', '-q', '--no-ff',
+                         '-m', 'Merge PR 1', f'origin/{e["branch"]}', repo=remoto)
+                self.git('push', '-q', 'origin', 'main', repo=remoto); merges.append(args)
+                return ''
+            return json.dumps({'state': 'MERGED' if merges else 'OPEN', 'mergeCommit':
+                               {'oid': self.git('rev-parse', 'main', repo=remoto)} if merges else None})
+        self.gh_extra = gh_extra
+        self.assertEqual(dw.mergear(str(self.root), None, 1, str(self.database))['status'], 'closed')
 
     def test_mergear_sin_pedido_es_retoque_con_tope_y_gate_sobre_el_head(self):
         # Dueño 2026-11-16 (P2): el PO mergeaba sus retoques con gh pr merge, sin gate. Un PR sin
