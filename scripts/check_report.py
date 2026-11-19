@@ -41,6 +41,7 @@ class Command:
     line: int                      # 1-based line of the "$ " line in the report
     cmd: str
     expected: list[str] = field(default_factory=list)
+    output_lines: list[int] = field(default_factory=list)  # report line of each expected line
 
 
 @dataclass
@@ -87,15 +88,26 @@ def parse(text: str) -> list[Block]:
                 continuing = raw.rstrip().endswith("\\")
             elif pending is not None:
                 pending.expected.append(raw)
+                pending.output_lines.append(n)
     return blocks
 
 
-def static_flags(blocks: list[Block]) -> list[str]:
+def static_flags(blocks: list[Block], gate: bool = False) -> list[str]:
+    """Flags of hand editing. In gate mode only the literal output under a
+    "$ command" line inside code blocks counts: "..." in the "$" line itself
+    (redacted IDs/paths), in prose, or in blocks without "$" is not flagged.
+    Outside gate mode (advisory) everything inside a block counts."""
     flags = []
     for b in blocks:
         if not b.commands and any(t.strip() for _, t in b.lines):
-            flags.append(f"line {b.start}: block has output but no '$ command' line")
-        for n, t in b.lines:
+            if not gate:
+                flags.append(f"line {b.start}: block has output but no '$ command' line")
+        if gate:
+            candidates = [(n, t) for c in b.commands
+                          for n, t in zip(c.output_lines, c.expected)]
+        else:
+            candidates = b.lines
+        for n, t in candidates:
             if ELLIPSIS.search(UNITTEST_VERBOSE.sub(") ", t)):
                 flags.append(f"line {n}: ellipsis inside a block: {t.strip()[:100]}")
     return flags
@@ -138,6 +150,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--mask", action="append", default=[], metavar="REGEX",
                     help="replace matches with <MASK> on both sides before comparing, e.g. "
                          r"'in [0-9.]+s' for test timings; repeatable")
+    ap.add_argument("--gate", action="store_true",
+                    help="gate mode: only flag '...' in the literal output under a "
+                         "'$ command' line inside code blocks ('...' in the '$' line, "
+                         "in prose, or in blocks without '$' does not count)")
     a = ap.parse_args(argv)
 
     try:
@@ -157,7 +173,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  [{i}] line {c.line}: $ {lines[0]}{more}  ({len(c.expected)} output lines)")
 
     bad = 0
-    flags = static_flags(blocks)
+    flags = static_flags(blocks, gate=a.gate)
     if flags:
         print("\nflags:")
         for f in flags:
