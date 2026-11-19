@@ -12,7 +12,12 @@
    no exime. El ack (leído) no levanta el pendiente: solo la cita responde.
 3. M-598: pasado N reenvíos (wakes) de un mismo sin-leer sin ack, `wake`
    entrega resumen («tienes K pendientes: M-.., haz ack») en vez del cuerpo
-   y `check` marca ATASCO aunque la sesión esté activa (N = TOPE_REENVIOS).
+   y `check` marca ATASCO aunque la sesión esté activa (N = dp_tope_reenvios
+   en umbrales.POR_DEFECTO).
+4. R4 (rework claude M-629): responde también el número pelado citado en el
+   buzón del remitente (el PO responde M-597 en el buzón del PM); solo
+   cuentan los mensajes desde el corte de arranque (2026-11-19): la primera
+   corrida sobre historia previa no inunda.
 """
 
 import datetime
@@ -147,7 +152,7 @@ class EscalaDuenoTest(unittest.TestCase):
         self.assertTrue(any("decisión pendiente: claude M-1 " in l for l in lineas2))
 
     def test_tope_reenvios_resumen_y_atasco(self):
-        tope = inbox.TOPE_REENVIOS
+        tope = inbox.umbrales.POR_DEFECTO["dp_tope_reenvios"]
         inbox.send(self.root, "PM-a", "PO", "uno", T0)
         self.registro(**{"PM-a": "ses-A"})
         make_db(self.db, [("ses-A", tc_ago(2), 0, 1)])  # activa sin ack
@@ -232,6 +237,31 @@ class EscalaDuenoTest(unittest.TestCase):
                      if m.sender == "check" and "escalar a claude" in m.text]
         self.assertTrue(any("PO M-1" in t for t in escalados))
         self.assertFalse(any("PO M-2" in t for t in escalados))
+
+    def test_bloqueo_respondido_en_buzon_del_remitente_con_numero_pelado(self):
+        # R4 fix 1: el PO responde M-1 en el buzón del PM (remitente del
+        # bloqueo) con el número pelado: ya no está pendiente ni bloquea.
+        inbox.send(self.root, "PO", "PM-a", "[bloqueo] espero la base", T0)
+        inbox.send(self.root, "PM-a", "PO", "respondo M-1: dale",
+                   "2026-11-19 10:05 -0300")
+        lineas, flags = inbox.diagnostico(self.root, today=HOY, db_path=self.db)
+        self.assertEqual([l for l in lineas if "bloqueo pendiente:" in l], [])
+        linea = next(l for l in lineas if l.startswith("PM-a:"))
+        self.assertNotIn("bloqueado por", linea)
+        self.assertEqual([f for f in flags if "bloque" in f.lower()], [])
+
+    def test_primera_corrida_sobre_historia_previa_al_corte(self):
+        # R4 fix 2: historia previa al corte de arranque (2026-11-19): nada
+        # cuenta como pendiente y la primera corrida no escala nada a claude.
+        inbox.send(self.root, "PO", "PM-a", "[bloqueo] espero la base",
+                   "2026-11-18 10:00 -0300")
+        inbox.send(self.root, "PM-a", "dev-X", "[decisión-dueño] subir el cupo",
+                   "2026-11-18 11:00 -0300")
+        lineas, _ = inbox.diagnostico(self.root, today=HOY, db_path=self.db)
+        self.assertEqual([l for l in lineas if "pendiente:" in l], [])
+        escalados = [m for m in inbox.messages(self.root, "claude")
+                     if m.sender == "check" and "escalar a claude" in m.text]
+        self.assertEqual(escalados, [])
 
 
 if __name__ == "__main__":
