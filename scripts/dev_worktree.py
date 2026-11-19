@@ -1616,15 +1616,97 @@ def _al_dia(project: str, number: int, head: str, sin_rojo: str | None = None,
         _rojo_sin_fix(project, git(project, "rev-parse", "refs/remotes/origin/main"), head)
 
 
+def _cola(project: str, number: int, pr_head: str, sin_rojo: str | None = None,
+          candados_ok: str | None = None) -> str:
+    """Cola de merge (MERGE-COLA, dueño M-306): el PR atrasado sin conflicto entra gateado.
+
+    Si el head ya contiene origin/main, es el camino actual (_al_dia). Si no, fusiona
+    main en una rama temporal (merge, no rebase), gatea ESE árbol (caché
+    scrum-gate-verde + tope) y si está verde lo empuja a la rama del PR y devuelve
+    el nuevo head para el merge: lo probado es lo que entra. Con conflicto de texto
+    no toca main ni la rama y devuelve al PM (reubicar / linea sincronizar).
+    _candados_borrados, _rojo_sin_fix y el tope corren sobre el diff original del PR
+    (origin/main..head), no sobre el merge.
+
+    Auditoría del camino reubica-y-repite: `rebase` (reubicar) se conserva porque
+    es el remedio del conflicto para pedidos sin línea; la guarda de _al_dia se
+    conserva porque aún frena al retoque y al PR de línea atrasados.
+    """
+    import pr_watch
+    git(project, "fetch", "origin", "main")
+    main = git(project, "rev-parse", "refs/remotes/origin/main")
+    if _ancestor(project, main, pr_head):
+        _al_dia(project, number, pr_head, sin_rojo, candados_ok)
+        return pr_head
+    _candados_borrados(project, main, pr_head, candados_ok)
+    if not sin_rojo:
+        _rojo_sin_fix(project, main, pr_head)
+    rama = pr_watch.pull_identity(project, number)["pr_branch"]
+    tmp = f"scrum-cola-{number}-{pr_head[:12]}"
+    presente = subprocess.run(["git", "-C", project, "rev-parse", "--verify", f"refs/heads/{tmp}"],
+                              capture_output=True, text=True)
+    if presente.returncode == 0:
+        raise ValueError(f"cola en curso para el PR #{number} (existe {tmp}); retírala y repite")
+    git(project, "branch", tmp, pr_head)
+    base = tempfile.mkdtemp(prefix="cola-")
+    wt = os.path.join(base, "wt")
+    try:
+        git(project, "worktree", "add", wt, tmp)
+        try:
+            fusion = subprocess.run(
+                ["git", "-C", wt, "merge", "--no-edit", "-m",
+                 f"Merge origin/main en PR #{number} (cola de merge)", main],
+                capture_output=True, text=True)
+            if fusion.returncode:
+                subprocess.run(["git", "-C", wt, "merge", "--abort"], capture_output=True)
+                raise ValueError(
+                    f"PR #{number} atrasa origin/main con conflictos de texto: no se tocó main "
+                    "ni la rama del PR. Si el pedido no está en línea, reubícalo con "
+                    "`dev_worktree.py reubicar <root> --pedido <id>`; si está en línea, ponla "
+                    "al día con `dev_worktree.py linea sincronizar <root> --linea <nombre>`; "
+                    "después repite mergear")
+            merged = git(wt, "rev-parse", "HEAD")
+        finally:
+            subprocess.run(["git", "-C", project, "worktree", "unlock", wt], capture_output=True)
+            try:
+                git(project, "worktree", "remove", "--force", wt)
+            except ValueError:
+                pass
+        try:
+            gate(project, merged)
+        except ValueError as exc:
+            raise ValueError(
+                f"PR #{number} + main: gate rojo sobre el árbol fusionado ({exc}); "
+                "no se empujó a la rama ni se mergeó") from exc
+        push = subprocess.run(["git", "-C", project, "push", "origin", f"{tmp}:{rama}"],
+                              capture_output=True, text=True)
+        if push.returncode:
+            raise ValueError(f"PR #{number}: no se pudo empujar la fusión a {rama} "
+                             f"({(push.stderr or '').strip()}); no se mergeó")
+        return merged
+    finally:
+        presente = subprocess.run(["git", "-C", project, "rev-parse", "--verify", f"refs/heads/{tmp}"],
+                                  capture_output=True, text=True)
+        if presente.returncode == 0:
+            git(project, "update-ref", "-d", f"refs/heads/{tmp}",
+                git(project, "rev-parse", f"refs/heads/{tmp}"))
+        shutil.rmtree(base, ignore_errors=True)
+
+
 def _merge_pr(project: str, number: int, head, sin_rojo: str | None = None,
-              candados_ok: str | None = None) -> str:
+              candados_ok: str | None = None, *, cola: bool = False) -> str:
     """Mergea (con merge commit) solo el head dado y devuelve el SHA en main; si ya está mergeado,
-    no vuelve a mergear. `head` es una función: solo se evalúa si falta el merge."""
+    no vuelve a mergear. `head` es una función: solo se evalúa si falta el merge.
+    Con `cola`, el PR atrasado sin conflicto entra por la cola de merge (_cola); el
+    retoque del PO y el PR de línea usan el camino actual (_al_dia directo)."""
     import pr_watch
     estado = json.loads(pr_watch._gh(project, "pr", "view", str(number), "--json", "state,mergeCommit"))
     if estado.get("state") != "MERGED":
         revisado = head()
-        _al_dia(project, number, revisado, sin_rojo, candados_ok)
+        if cola:
+            revisado = _cola(project, number, revisado, sin_rojo, candados_ok)
+        else:
+            _al_dia(project, number, revisado, sin_rojo, candados_ok)
         pr_watch._gh(project, "pr", "merge", str(number), "--merge", "--match-head-commit", revisado)
         estado = json.loads(pr_watch._gh(project, "pr", "view", str(number), "--json", "state,mergeCommit"))
     sha = (estado.get("mergeCommit") or {}).get("oid")
@@ -1704,7 +1786,7 @@ def mergear(root: str, request_id: str | None, pr: int | None, db_path: str, sin
     number = data["pr"]
     _registrar_candados_ok(root, request_id, candados_ok)
     sha = _merge_pr(entry["project"], number, lambda: _preview_pr(entry, data, pr, None, require_open=True)["pr_head"],
-                    sin_rojo, candados_ok)
+                    sin_rojo, candados_ok, cola=True)
     try:
         result = close(root, request_id, sha, db_path, synchronize=True)
     except ValueError as exc:
