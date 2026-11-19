@@ -28,7 +28,9 @@ ARCHIVO = "umbrales.json"
 # literales de tiempo. No son ajustables por proyecto.
 SEG_POR_MIN = 60
 MS_POR_SEG = 1000
-MS_POR_MIN = 60 * 1000
+# MS_POR_MIN es conversion de unidades (ms por minuto), no un umbral
+# ajustable: vive fuera de POR_DEFECTO y ningun proyecto lo sobrescribe.
+MS_POR_MIN = 60_000
 MIN_POR_HORA = 60
 
 # Defaults globales = valores historicos (no cambiar sin decision del dueno).
