@@ -137,7 +137,8 @@ Los pedidos con línea no pasan por aquí: se integran a la línea con `integrar
 pone al día con `linea sincronizar` y el PR se registra con `registrar-pr --linea` (ver «Línea»).
 `registrar-pr --pedido` rechaza un pedido con línea y muestra el comando `--linea` exacto.
 
-El PM comprueba el recibo, el diff, las pruebas y los candados del SHA entregado. Si hay errores
+El PM comprueba el recibo, el diff y los candados del SHA entregado; no corre la suite a mano
+para verificar el PR: `registrar-pr` corre el gate sobre el head exacto y en rojo no registra. Si hay errores
 que requieren cambiar código, devuelve el trabajo a una nueva sesión de dev; no implementa lo que
 después revisará.
 
