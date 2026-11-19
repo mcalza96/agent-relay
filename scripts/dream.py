@@ -76,7 +76,7 @@ import sys
 
 import archivo_sesiones
 import firmas
-from umbrales import ARCHIVO as UMBRALES_ARCHIVO
+import umbrales as umbrales_mod
 
 DIR = ".sesiones"
 DREAM = "dream"
@@ -723,9 +723,9 @@ def recalcular(gestion: str) -> str:
 # nunca el archivo de umbrales: lo aplica el dueño editándolo).
 UMBRAL_MIN_N = 20
 VENTANA_DIAS = 30
-# Claves del valor vigente en <gestion>/umbrales.json (ver `actual_s`): hoy no
-# existen en POR_DEFECTO y por eso `actual_s` sale null hasta que el dueño las
-# agregue; se leen del JSON crudo sin validar para no exigirlas.
+# Claves del valor vigente en <gestion>/umbrales.json (ver `actual_s`):
+# viven en POR_DEFECTO con 0 = sin umbral y se leen SOLO vía
+# `umbrales.leer(gestion)` (chokepoint único, UMBRALES-DREAM).
 TICKET_ACTUAL = "ticket_p90_s"
 GATE_ACTUAL = "gate_p90_s"
 
@@ -774,7 +774,7 @@ def _cambio_umbrales(gestion: str) -> datetime.datetime | None:
     Último commit que tocó `<gestion>/umbrales.json`; sin git, su mtime; sin
     archivo, None (la ventana cae al máximo de 30 días).
     """
-    path = os.path.join(gestion, UMBRALES_ARCHIVO)
+    path = os.path.join(gestion, umbrales_mod.ARCHIVO)
     repo = _repo_de(gestion)
     if repo is not None and os.path.isfile(path):
         try:
@@ -865,18 +865,18 @@ def _p90(vals: list):
     return s[max(0, min(k, len(s) - 1))]
 
 
-def _actual(gestion: str, clave: str):
-    """Valor vigente en <gestion>/umbrales.json, o None si no hay."""
-    try:
-        with open(os.path.join(gestion, UMBRALES_ARCHIVO),
-                  encoding="utf-8") as f:
-            datos = json.load(f)
-    except (OSError, ValueError):
-        return None
-    valor = datos.get(clave) if isinstance(datos, dict) else None
+def _vigente(gestion: str, clave: str):
+    """Valor vigente vía el chokepoint `umbrales.leer`, o None si no hay.
+
+    `0` = sin umbral (POR_DEFECTO): sin umbral vigente no hay atípicos,
+    y `0` nunca se compara como umbral (`duracion_s > 0` sería «todo es
+    atípico»). Un archivo inválido cae a los defaults vía `leer` (avisa
+    con `[bloqueo]` por stderr), igual que el resto de los lectores.
+    """
+    valor = umbrales_mod.leer(gestion).get(clave)
     if isinstance(valor, bool) or not isinstance(valor, (int, float)):
         return None
-    return valor
+    return valor or None
 
 
 def _propuesta(durs: list, globales: list, actual) -> dict:
@@ -926,9 +926,9 @@ def umbrales(gestiones: list[str]) -> str:
     for lote in lotes:
         gestion = lote["gestion"]
         prop_ticket = _propuesta(lote["ticket"], glob_ticket,
-                                 _actual(gestion, TICKET_ACTUAL))
+                                 _vigente(gestion, TICKET_ACTUAL))
         prop_gate = _propuesta(lote["gate"], glob_gate,
-                               _actual(gestion, GATE_ACTUAL))
+                               _vigente(gestion, GATE_ACTUAL))
         _escribir_json(os.path.join(gestion, DIR, DREAM, PROPUESTOS), {
             "fecha": ahora.isoformat(timespec="seconds"),
             "ventana": {"desde": lote["desde"].isoformat(timespec="seconds"),
