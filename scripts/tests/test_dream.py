@@ -655,7 +655,7 @@ class CliTest(Base):
     def test_cli_efecto_sin_merge_informa_uso_unico(self):
         r = self._cli("efecto", self.gestion)
         self.assertEqual(r.returncode, 2)
-        for linea in ("{estado|preparar}", "validar <paquete>",
+        for linea in ("{estado|preparar|pmpo}", "validar <paquete>",
                       "efecto <gestion>"):
             self.assertIn(linea, r.stderr)
 
