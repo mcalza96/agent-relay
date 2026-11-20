@@ -440,7 +440,7 @@ def _blob(project: str, base: str, relative: str) -> str:
 def _validar_base_consumidor(project: str, main: str) -> None:
     """Consumidores (D-12): los stubs siguen pasando la validación sin cambios."""
     import install
-    for relative, expected in install.entries().items():
+    for relative, expected in install.entries(install.modo(project)).items():
         if _blob(project, main, relative) != expected.strip():
             raise ValueError(f"la entrada canónica debe estar commiteada en main: {relative}")
 

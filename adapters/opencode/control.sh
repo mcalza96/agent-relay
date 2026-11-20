@@ -33,9 +33,19 @@ echo "-- pedidos en $INBOX_DIR/.lanzar"
 ls "$INBOX_DIR/.lanzar" 2>/dev/null
 echo "-- buzón PO: filas y sin leer"
 grep -c '^| M-' "$INBOX_DIR/PO.md"
-python3 "$SCRIPT_DIR/../../scripts/relay.py" inbox read "$INBOX_DIR" PO 2>/dev/null | head -5
+# Punto único (DIST-MODO): el ejecutable sale de la clave relay del proyecto.
+RESUELTO="$(python3 - "$SCRIPT_DIR/../../scripts" "$R" <<'PYTHON'
+import sys
+sys.path.insert(0, sys.argv[1])
+import relay
+import shlex
+print(shlex.join(relay.resuelve(sys.argv[2])))
+PYTHON
+)" || exit 1
+eval "set -- $RESUELTO"
+"$@" inbox read "$INBOX_DIR" PO 2>/dev/null | head -5
 echo "-- D-282: turnos del PO en la ventana, despertares y retenciones"
 sqlite3 "$DB" "select count(*) from session_message m join session_v2 s on s.id=m.session_id where s.title like '%PO%' and s.parent_id is null and m.type='user' and m.time_created > $DESDE"
 grep -E " PO (woke|held)" "$INBOX_DIR/.wakes.log" 2>/dev/null | tail -5
 echo "-- mensajes al PO sin tipo (deberían bajar)"
-sqlite3 "$DB" "select count(*), sum(c like '%[bloqueo]%' or c like '%[decision]%' or c like '%[aviso]%') from (select json_extract(p.value,'$.state.input.command') c from session_message m, json_each(json_extract(m.data,'$.content')) p where m.time_created > $DESDE and json_extract(p.value,'$.type')='tool') where c like '%inbox.py send%--to PO %' or c like '%relay.py inbox send%--to PO %'"
+sqlite3 "$DB" "select count(*), sum(c like '%[bloqueo]%' or c like '%[decision]%' or c like '%[aviso]%') from (select json_extract(p.value,'$.state.input.command') c from session_message m, json_each(json_extract(m.data,'$.content')) p where m.time_created > $DESDE and json_extract(p.value,'$.type')='tool') where c like '%inbox.py send%--to PO %' or c like '%relay.py inbox send%--to PO %' or c like '%relay.pyz inbox send%--to PO %'"

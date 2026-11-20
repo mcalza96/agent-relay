@@ -208,7 +208,8 @@ class RepartoTest(unittest.TestCase):
         with open(INBOX_JS, encoding="utf-8") as f:
             src = f.read()
         # RELAY-CLI: el plugin despierta por relay (mismo despachador despertar, sin .py directo)
-        self.assertIn('relayCmd(RELAY, "despertar"', src)
+        # DIST-MODO: por el punto único del proyecto (relayCmdPara lee la clave relay).
+        self.assertIn('relayCmdPara(PROJECT, RELAY, "despertar"', src)
         self.assertNotIn("despertar.py", src)
         self.assertNotIn("../adapters/opencode/wake.py", src)
 
