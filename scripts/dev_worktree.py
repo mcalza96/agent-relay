@@ -1486,6 +1486,8 @@ def gate(project: str, sha: str, ticket: str | None = None,
         carga = None
     t0 = time.monotonic()
     resultado = "rojo"
+    global _POLITICA
+    _POLITICA = None
     try:
         _verificar_gate(project, tip)
     except TopeExcedido:
@@ -1497,12 +1499,18 @@ def gate(project: str, sha: str, ticket: str | None = None,
     else:
         resultado = "ok"
     finally:
-        _registrar_gate(project, {
+        fila = {
             "inicio": inicio,
             "proyecto": os.path.basename(os.path.abspath(project)),
             "ticket": ticket, "pr": pr,
             "duracion_s": round(time.monotonic() - t0),
-            "resultado": resultado, "carga_1m": carga})
+            "resultado": resultado, "carga_1m": carga}
+        if _POLITICA is not None:
+            resumen, avisos = _POLITICA
+            fila["junit"] = resumen
+            fila["avisos"] = avisos
+            _POLITICA = None
+        _registrar_gate(project, fila)
     with verdes.open("a") as f:
         f.write(tree + "\n")
     return tip
@@ -1528,6 +1536,93 @@ def _verificar_gate(project: str, tip: str) -> None:
         raise ValueError(f"gate rechazado ({codigo}); se conserva el worktree")
 
 
+# POLITICA-TESTS §2 (v1 solo avisa): el gate puede declarar un JUnit
+# (`junit = "reports/junit.xml"` en .scrum.toml). Se lee en este chokepoint,
+# se reduce a resumen, se compara contra pt_* de umbrales y solo avisa:
+# nunca cambia el veredicto ni manda mensajes.
+JUNIT_TOPE_BYTES = 20 * 1024 * 1024
+
+_POLITICA = None  # (resumen|None, avisos) del último _correr_en_temporal con junit; gate() lo lleva a la fila
+
+
+def _leer_junit(temporal: str, relativo: str, project: str) -> tuple:
+    """(resumen|None, avisos) del JUnit declarado. Nunca lanza: lo que falte
+    o no se pueda leer es un aviso, no un rojo."""
+    import xml.etree.ElementTree as ET
+    ruta = os.path.join(temporal, relativo)
+    if not os.path.isfile(ruta) or os.path.getsize(ruta) == 0:
+        return None, ["junit declarado y no generado"]
+    if os.path.getsize(ruta) > JUNIT_TOPE_BYTES:
+        return None, ["reporte demasiado grande, no se parsea"]
+    try:
+        raiz = ET.parse(ruta).getroot()
+    except Exception:
+        return None, ["junit inválido, no se pudo parsear"]
+    casos = list(raiz.iter("testcase"))
+
+    def _entero(nodo, clave: str) -> int:
+        try:
+            return int(float(nodo.get(clave, 0)))
+        except (TypeError, ValueError):
+            return 0
+
+    if casos:
+        tests = len(casos)
+        fallos = sum(1 for c in casos
+                     if c.find("failure") is not None or c.find("error") is not None)
+        saltados = sum(1 for c in casos if c.find("skipped") is not None)
+    else:
+        tests = _entero(raiz, "tests")
+        fallos = _entero(raiz, "failures") + _entero(raiz, "errors")
+        saltados = _entero(raiz, "skipped")
+    import umbrales
+    criterios = umbrales.leer(project)
+    fallos_max, test_max_s = criterios["pt_fallos_max"], criterios["pt_test_max_s"]
+    lentos: list = []
+    if casos and test_max_s > 0:
+        for c in casos:
+            try:
+                seg = float(c.get("time", 0) or 0)
+            except (TypeError, ValueError):
+                continue
+            if seg > test_max_s:
+                nombre = c.get("name", "?")
+                if c.get("classname"):
+                    nombre = f"{c.get('classname')}::{nombre}"
+                lentos.append((nombre, seg))
+        lentos.sort(key=lambda t: -t[1])
+        lentos = lentos[:10]
+    resumen = {"tests": tests, "fallos": fallos, "saltados": saltados,
+               "lentos": [{"nombre": n, "segundos": round(s, 3)} for n, s in lentos]}
+    avisos = []
+    if fallos > fallos_max:
+        avisos.append(f"gate verde con {fallos} tests fallando en el JUnit")
+    if lentos:
+        tope_txt = str(int(test_max_s)) if float(test_max_s) == int(test_max_s) else str(test_max_s)
+        detalle = ", ".join(f"{n} ({s:.1f} s)" for n, s in lentos)
+        avisos.append(f"{len(lentos)} tests sobre {tope_txt} s: {detalle}")
+    return resumen, avisos
+
+
+def _politica_tests(project: str, temporal: str) -> None:
+    """Lee el JUnit declarado antes de retirar el temporal; guarda el
+    resultado en _POLITICA para la fila de gate() y lo avisa por stdout.
+
+    `gestion.junit` invalido (absoluta o con `..`) lanza ValueError: es un
+    error de configuración y el gate queda rojo, igual que un gate mal
+    declarado.
+    """
+    global _POLITICA
+    import gestion
+    relativo = gestion.junit(project)
+    if relativo is None:
+        return
+    resumen, avisos = _leer_junit(temporal, relativo, project)
+    for aviso in avisos:
+        sys.stdout.write(f"[politica-tests] {aviso}\n")
+    _POLITICA = (resumen, avisos)
+
+
 def _correr_en_temporal(project: str, tip: str, comando: str, preparar=None, tope: int | None = None) -> int:
     """Corre `comando` en un worktree temporal limpio de `tip` (bajo el candado global) y lo retira.
     `preparar(directorio)` ajusta el árbol antes de correr; devuelve el código de salida.
@@ -1547,6 +1642,7 @@ def _correr_en_temporal(project: str, tip: str, comando: str, preparar=None, top
         codigo, salida = _correr_con_tope(["sh", "-c", comando], temporal, entorno, tope)
         if salida:
             sys.stdout.write(salida)
+        _politica_tests(project, temporal)
         return codigo
     finally:
         subprocess.run(["git", "-C", project, "worktree", "unlock", temporal], capture_output=True)
