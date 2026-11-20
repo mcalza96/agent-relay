@@ -895,6 +895,40 @@ def _pr_registration(entry: dict, data: dict, pr: int, sha: str | None = None,
     return observed
 
 
+def _exigir_linea_solo_codigo(root: str, name: str) -> None:
+    """Candado LINEA-SOLO-CODIGO (dueño vía claude M-697 punto 3, PO M-73): la línea
+    solo trae integrar, sincronizar o revertir. Todo otro commit directo en la rama
+    se rechaza en `registrar-pr --linea`, no en el guard.
+
+    Solo mira la primera ascendencia (`--first-parent`): los commits de main que
+    trae `linea sincronizar` entran por el segundo padre y no se revisan. `Reintegra`
+    la genera el mismo `integrate` al retomar tras una pausa, así que cuenta como
+    integrar.
+    """
+    ln = line(root, name)
+    project = ln["project"]
+    head = git(project, "rev-parse", f"refs/heads/{ln['branch']}")
+    base = ln["base"]
+    if head == base:
+        return
+    if not _ancestor(project, base, head):
+        raise ValueError(
+            f"la línea {name} no desciende de su base {base[:12]}: ábrela de nuevo e integra "
+            f"solo con `dev_worktree.py integrar` y `dev_worktree.py linea sincronizar`, y repite "
+            f"`dev_worktree.py registrar-pr --linea {name} --pr <n> --sha <nuevo-head>`")
+    for row in git(project, "log", "--first-parent", "--format=%H %s", f"{base}..{head}").splitlines():
+        sha, _, subject = row.partition(" ")
+        if subject.startswith(("Integra ", "Reintegra ", "Sincroniza ", "Revierte integra ")):
+            continue
+        raise ValueError(
+            f"la línea {name} trae un commit directo {sha[:12]} («{subject}»): solo se admite "
+            f"`Integra ... en {ln['branch']}`, `Sincroniza {ln['branch']} con main ...` o "
+            f"`Revierte integra ...`. Saca el commit de {ln['branch']} (revierte el commit directo "
+            f"o rehace la línea) e integra solo con `dev_worktree.py integrar` y "
+            f"`dev_worktree.py linea sincronizar`, y repite "
+            f"`dev_worktree.py registrar-pr --linea {name} --pr <n> --sha <nuevo-head>`")
+
+
 def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: bool = False) -> dict:
     import inbox
     with inbox.launch_lock(root):
@@ -904,6 +938,8 @@ def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: boo
                 f"el pedido {request_id} está en la línea {entry['linea']}: no se registra PR por pedido; "
                 f"el PM integra y abre un solo PR por línea: python3 {Path(__file__).resolve()} "
                 f"registrar-pr {root} --linea {entry['linea']} --pr {pr} --sha {sha}")
+        if via_linea and entry.get("linea"):
+            _exigir_linea_solo_codigo(root, entry["linea"])
         path = receipt(root, request_id)
         data = json.loads(path.read_text())
         ajenos = [i for i in _pedidos_de_pr(root, pr) if i != request_id

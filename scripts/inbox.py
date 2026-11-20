@@ -237,7 +237,7 @@ def send(root: str, to: str, sender: str, text: str, when: str | None = None) ->
     mid = _locked_update(path_of(root, to), change)
     # ESCALA-DUENO: [decisión-dueño] se entrega SIEMPRE en el buzón de claude,
     # venga de quien venga (además del destinatario pedido).
-    if DECISION_RE.search(text) and to != "claude":
+    if DECISION_RE.search(text) and to != "claude" and sender != "claude":
         send(root, "claude", sender, text, when)
     return mid
 
