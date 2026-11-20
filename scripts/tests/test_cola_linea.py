@@ -10,6 +10,7 @@ import json
 import os
 import sys
 import unittest
+from integracion import salta_en_rapido
 from pathlib import Path
 from unittest.mock import patch
 
@@ -18,6 +19,7 @@ from test_dev_worktree import DevWorktreeFixture  # noqa: E402
 import dev_worktree as dw  # noqa: E402
 
 
+@salta_en_rapido
 class ColaLineaTest(DevWorktreeFixture, unittest.TestCase):
     def abrir_con_dos(self, name="repost"):
         """Línea con dos pedidos entregados e integrados. Devuelve (ln, e1, e2)."""

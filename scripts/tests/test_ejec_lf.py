@@ -6,6 +6,7 @@ lanzan worktree en vez de rechazar. Con el cambio, los cinco pasan.
 import re
 import sys
 import unittest
+from integracion import salta_en_rapido
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -14,6 +15,7 @@ import dev_worktree as dw
 from test_dev_worktree import DevWorktreeFixture
 
 
+@salta_en_rapido
 class EjecLfTest(DevWorktreeFixture, unittest.TestCase):
     MENSAJE = "agrega la fila de {} en epic-*/STATUS.md antes de lanzar"
 

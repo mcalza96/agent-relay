@@ -13,6 +13,7 @@ import json
 import sys
 import time
 import unittest
+from integracion import salta_en_rapido
 from pathlib import Path
 from unittest.mock import patch
 
@@ -32,6 +33,7 @@ def _existe(pid):
     return True
 
 
+@salta_en_rapido
 class GateTopeTest(DevWorktreeFixture, unittest.TestCase):
     def setUp(self):
         super().setUp()

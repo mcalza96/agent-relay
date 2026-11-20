@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from integracion import salta_en_rapido
 from pathlib import Path
 from unittest.mock import patch
 
@@ -15,6 +16,7 @@ TEST_QUE_DETECTA = "import unittest, src\nclass T(unittest.TestCase):\n    def t
 TEST_TAUTOLOGICO = "import unittest, src\nclass T(unittest.TestCase):\n    def test_f(self): self.assertEqual(src.f(), src.f())\n"
 
 
+@salta_en_rapido
 class RojoSinFixTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

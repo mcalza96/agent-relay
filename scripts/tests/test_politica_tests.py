@@ -24,6 +24,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from integracion import salta_en_rapido
 from pathlib import Path
 from unittest.mock import patch
 
@@ -68,6 +69,7 @@ with open('prod.txt', encoding='utf-8') as f:
 """
 
 
+@salta_en_rapido
 class PoliticaTestsTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

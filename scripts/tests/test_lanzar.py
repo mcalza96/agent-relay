@@ -6,6 +6,7 @@ import sys
 import tempfile
 import unittest
 import threading
+from integracion import salta_en_rapido
 from pathlib import Path
 from unittest import mock
 
@@ -17,6 +18,7 @@ import lanzar  # noqa: E402
 import worktree_fixture
 
 
+@salta_en_rapido
 class LanzarTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -463,6 +465,7 @@ class LanzarTest(unittest.TestCase):
 
 
 
+@salta_en_rapido
 class LanzarHarnessDesconocidoTest(unittest.TestCase):
     """Dueño M-429: camino Codex borrado, solo queda opencode. Solo queda este candado:
     un pedido viejo encolado con harness desconocido no lanza (blocked + aviso al PM)."""

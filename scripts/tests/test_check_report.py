@@ -4,6 +4,7 @@ import os
 import sys
 import tempfile
 import unittest
+from integracion import salta_en_rapido
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import check_report as cr  # noqa: E402
@@ -92,6 +93,7 @@ class StaticFlags(unittest.TestCase):
         self.assertIn("no '$ command'", flags[0])
 
 
+@salta_en_rapido
 class Rerun(unittest.TestCase):
     def test_all_match(self):
         code, out = run_main(REPORT, "--run")

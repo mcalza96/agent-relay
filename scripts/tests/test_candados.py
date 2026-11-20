@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 import unittest
+from integracion import salta_en_rapido
 
 sys.path.insert(0, os.path.dirname(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
@@ -32,6 +33,7 @@ def commit(repo, files, msg):
 TEST = "test('a', () => {\n  assert.ok(x > 0, 'positivo');\n  expect(y).toBe(1);\n});\n"
 
 
+@salta_en_rapido
 class CandadosTest(ReapFinishedTest):
     def setUp(self):
         super().setUp()

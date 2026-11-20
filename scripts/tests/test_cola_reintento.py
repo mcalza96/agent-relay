@@ -12,6 +12,7 @@ import json
 import os
 import sys
 import unittest
+from integracion import salta_en_rapido
 from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -19,6 +20,7 @@ from test_dev_worktree import DevWorktreeFixture  # noqa: E402
 import dev_worktree as dw  # noqa: E402
 
 
+@salta_en_rapido
 class ColaReintentoTest(DevWorktreeFixture, unittest.TestCase):
     def atrasar_y_subir_rama(self, entry, head):
         """Main avanza sin conflicto y la rama del PR queda subida a origin."""

@@ -7,6 +7,7 @@ import tempfile
 import threading
 from types import SimpleNamespace
 import unittest
+from integracion import salta_en_rapido
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -23,6 +24,7 @@ def pull(number=1, sha='a'*40, **values):
     return item
 
 
+@salta_en_rapido
 class PRWatchTest(unittest.TestCase):
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory()
@@ -138,6 +140,7 @@ class PRWatchTest(unittest.TestCase):
         self.assertEqual(self.messages(),[])
 
 
+@salta_en_rapido
 class ClosureWatchTest(unittest.TestCase):
     tearDown = PRWatchTest.tearDown
     scan = PRWatchTest.scan

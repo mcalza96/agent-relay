@@ -21,6 +21,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from integracion import salta_en_rapido
 from unittest.mock import patch
 
 HERE = os.path.dirname(__file__)
@@ -88,6 +89,7 @@ class BaseUmbrales(unittest.TestCase):
             json.dump(datos, f)
 
 
+@salta_en_rapido
 class GateRegistroTest(DevWorktreeFixture, unittest.TestCase):
     def setUp(self):
         super().setUp()
@@ -172,6 +174,7 @@ class GateRegistroTest(DevWorktreeFixture, unittest.TestCase):
         self.assertEqual(fila["resultado"], "ok")
 
 
+@salta_en_rapido
 class UmbralesTest(BaseUmbrales):
     def test_proyecto_con_n20_propone_p90_del_proyecto(self):
         g = self.gestion()
@@ -353,6 +356,7 @@ class UmbralesTest(BaseUmbrales):
             dream.umbrales([os.path.join(self.tmp.name, "no-existe")])
 
 
+@salta_en_rapido
 class UmbralesDreamChokepointTest(BaseUmbrales):
     """Candados UMBRALES-DREAM (dueño vía claude M-636, PO M-234): un solo
     lector (`dream` vía `umbrales.leer`), `ticket_p90_s`/`gate_p90_s` en

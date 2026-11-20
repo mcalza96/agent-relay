@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import sys
 import unittest
+from integracion import salta_en_rapido
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]/"adapters/opencode"))
@@ -16,6 +17,7 @@ import lanzar
 import stale_worktrees
 import wake
 
+@salta_en_rapido
 class PipelineTest(unittest.TestCase):
     setUp = fixtures.DevWorktreeTest.setUp
     tearDown = fixtures.DevWorktreeTest.tearDown

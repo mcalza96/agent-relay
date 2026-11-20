@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from integracion import salta_en_rapido
 from unittest import mock
 
 HERE = os.path.dirname(__file__)
@@ -433,6 +434,7 @@ class ValidarTest(Base):
             self.assertEqual(f.read(), antes)
 
 
+@salta_en_rapido
 class EfectoTest(Base):
     """DREAM-F5: `efecto` compara frecuencia por 100 sesiones de la firma
     a ambos lados del merge (`inicio < merge` vs `inicio >= merge`).
@@ -549,6 +551,7 @@ class EfectoTest(Base):
         self.assertEqual(sorted(os.listdir(base)), antes)
 
 
+@salta_en_rapido
 class CliTest(Base):
     def _cli(self, *args):
         return subprocess.run(
@@ -657,6 +660,7 @@ class CliTest(Base):
             self.assertIn(linea, r.stderr)
 
 
+@salta_en_rapido
 class RecalcularTest(Base):
     """DREAM-F2c: `recalcular` re-deriva firmas desde el .gz con el
     firmas.py vigente (punto único) y reescribe atómico.
