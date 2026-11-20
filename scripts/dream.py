@@ -43,6 +43,11 @@ Uso:
                                         # .sesiones/dream/causas.json (cita
                                         # literal en la sesión archivada,
                                         # catálogo cerrado); sale 1 con rechazos.
+    python3 scripts/dream.py ciclo <gestion>
+                                        # lanzar → main por ticket con 4
+                                        # tramos (dev, espera, rework, merge):
+                                        # mediana y p90 por tramo + tabla.
+                                        # Solo lee.
     python3 scripts/dream.py informe-proyecto <gestion>
                                         # causas de proyecto en llano en
                                         # <gestion>/dream/informe-<fecha>.md
@@ -100,14 +105,6 @@ METRICAS = "metricas.jsonl"
 GATES = "gates.jsonl"
 PROPUESTOS = "umbrales-propuestos.json"
 ESQUEMA_PAQUETE = 2
-USO = ("Uso: {prog} {{estado|preparar|pmpo}} <gestion>\n"
-       "     {prog} recalcular <gestion>\n"
-       "     {prog} validar <paquete> [<paquete> ...]\n"
-       "     {prog} efecto <gestion> <clase|clave> <merge>\n"
-       "     {prog} umbrales <gestion> [<gestion> ...]\n"
-       "     {prog} validar-atipicos <gestion>\n"
-       "     {prog} informe-proyecto <gestion>\n"
-       "     {prog} informe-mantenedor <gestion> [<gestion> ...]\n")
 
 
 def _rutas(gestion: str) -> tuple[str, str, str]:
@@ -778,6 +775,38 @@ def _filas_jsonl(gestion: str, nombre: str) -> list[dict]:
     return filas
 
 
+# DREAM-DISPATCH M-296 (claude M-889): lector único de corridas de gate.
+# `gates.jsonl` mezcla la corrida del gate con filas por etapa (MERGE-ETAPAS:
+# previa-fusion, fusionado, rojo-sin-fix, mergear-total, con `resultado`
+# propio que choca con el del gate: limpia/conflicto, total...). Solo la
+# corrida cuenta para el dream: filas sin `etapa` (legado) o con `etapa`
+# `fusionado`. Lo usan `_sanos_gate`, `_atipicos_gate` y `rework_pmpo`
+# (vía `gates_pmpo`).
+def _corridas_gate(filas: list[dict]) -> list[dict]:
+    """Solo corridas de gate: sin etapa o con etapa `fusionado`."""
+    return [f for f in filas
+            if isinstance(f, dict)
+            and (f.get("etapa") or "fusionado") == "fusionado"]
+
+
+def _rojo_sin_fix_estado(fila: dict) -> str | None:
+    """Veredicto de una fila `rojo-sin-fix` en vocabulario propio.
+
+    `detecta` (resultado rojo: el gate falló sin el fix, lo esperado),
+    `no-detecta` (resultado ok: pasó sin el fix, ningún test lo cubre),
+    `tope` (no prueba nada y se deja pasar). None si la fila no es
+    `rojo-sin-fix`. No usa ok/rojo: no choca con el `resultado` del gate.
+    """
+    if not isinstance(fila, dict) or fila.get("etapa") != "rojo-sin-fix":
+        return None
+    resultado = fila.get("resultado")
+    if resultado == "rojo":
+        return "detecta"
+    if resultado == "ok":
+        return "no-detecta"
+    return "tope"
+
+
 def _repo_de(gestion: str) -> str | None:
     """Repo git que contiene a la gestión (por `.git`), o None si no hay."""
     d = os.path.abspath(gestion)
@@ -867,9 +896,9 @@ def _sanos_ticket(filas: list[dict], desde, hasta) -> list:
 
 
 def _sanos_gate(filas: list[dict], desde, hasta) -> list:
-    """Duraciones de gates sanos: filas de gates.jsonl con resultado ok."""
+    """Duraciones de gates sanos: corridas (`_corridas_gate`) con ok."""
     durs = []
-    for fila in filas:
+    for fila in _corridas_gate(filas):
         if not isinstance(fila, dict) or fila.get("resultado") != "ok":
             continue
         if not _en_ventana(fila, desde, hasta):
@@ -1012,7 +1041,7 @@ def _atipicos_ticket(nuevas: list[dict], umbral) -> list[dict]:
 
 def _atipicos_gate(gestion: str, desde: str | None, hasta: str | None,
                    umbral) -> list[dict]:
-    """Filas de `gates.jsonl` en [desde, hasta] sobre el p90 vigente o tope.
+    """Corridas de gate en [desde, hasta] sobre el p90 vigente o tope.
 
     El `tope` cuenta aunque la duración falte o no pase el umbral; sin
     umbral vigente solo cuentan los topes. Sin ventana (paquete sin
@@ -1024,7 +1053,7 @@ def _atipicos_gate(gestion: str, desde: str | None, hasta: str | None,
         return []
     d0, h1 = _consciente(d0), _consciente(h1)
     out = []
-    for fila in _filas_jsonl(gestion, GATES):
+    for fila in _corridas_gate(_filas_jsonl(gestion, GATES)):
         if not isinstance(fila, dict):
             continue
         inicio = _parse_iso(fila.get("inicio"))
@@ -1342,6 +1371,210 @@ def informe_proyecto(gestion: str,
     return resumen, destino
 
 
+# DREAM-CICLO (dueño vía claude M-673, PO M-245): lanzar → main por ticket
+# con 4 tramos, solo datos existentes (lanzar, métricas, recibos):
+# - dev: duracion_s de la primera sesión dev (metricas.jsonl).
+# - espera: suma de (ts del relanzamiento − fin de la última sesión dev
+#   previa); 0 sin relanzamientos. Las rondas intermedias son espera de
+#   revisión del PM.
+# - rework: suma de duracion_s desde la 2ª sesión dev; 0 con una sola.
+# - merge: hora del commit verificado en main (`git log` en el proyecto
+#   del recibo; cae al mtime del recibo cerrado si no está disponible)
+#   − fin de la última sesión dev (revisión final + PR + preview +
+#   mergear; el recibo no trae timestamps y su mtime cambia con
+#   copia/retoque, así que el `git log` manda cuando se puede).
+# total: hora del merge − primer lanzar. Sin lanzar con ts, sin sesión
+# dev válida (inicio + duracion_s) o sin recibo cerrado: fila sin dato,
+# no se inventa nada. Recibos huérfanos (id sin entrada en lanzar/log)
+# se ignoran: el ticket no se adivina del formato del id.
+
+
+def _ciclo_lanzamientos(gestion: str) -> dict:
+    """(ts, id) por ticket desde inbox/.lanzar/log; líneas rotas se saltan."""
+    out: dict = {}
+    try:
+        with open(os.path.join(gestion, "inbox", ".lanzar", "log"),
+                  encoding="utf-8") as f:
+            lineas = f.read().splitlines()
+    except OSError:
+        return out
+    for linea in lineas:
+        if not linea.strip():
+            continue
+        try:
+            e = json.loads(linea)
+        except ValueError:
+            continue
+        if not isinstance(e, dict) or not e.get("ticket"):
+            continue
+        ts = _parse_iso(e.get("ts"))
+        rid = e.get("id") if isinstance(e.get("id"), str) else None
+        if ts is None and rid is None:
+            continue
+        out.setdefault(str(e["ticket"]), []).append(
+            (_consciente(ts) if ts is not None else None, rid))
+    return out
+
+
+def _ciclo_recibos(gestion: str) -> dict:
+    """(mtime, status, sha-verificada, proyecto) por id de lanzamiento.
+
+    `verified` es el HEAD de main al cerrar (el commit del merge) y
+    `project` su repo: con ambos la hora del merge sale de `git log`
+    (el mtime cambia con copia/retoque del recibo). Sin alguno de los
+    dos se usa el mtime. Rotos se saltan."""
+    out: dict = {}
+    for path in sorted(glob.glob(os.path.join(
+            gestion, "inbox", ".lanzar", "*.delivery"))):
+        rid = os.path.basename(path)[:-len(".delivery")]
+        try:
+            with open(path, encoding="utf-8") as f:
+                datos = json.load(f)
+        except (ValueError, OSError):
+            continue
+        if not isinstance(datos, dict):
+            continue
+        try:
+            mtime = int(os.path.getmtime(path))
+        except OSError:
+            continue
+        sha = datos.get("verified")
+        if not (isinstance(sha, str) and len(sha) == 40
+                and all(c in "0123456789abcdef" for c in sha)):
+            sha = None
+        proyecto = datos.get("project")
+        if not isinstance(proyecto, str) or not proyecto:
+            proyecto = None
+        out[rid] = (mtime, datos.get("status"), sha, proyecto)
+    return out
+
+
+def _ciclo_hora_merge(proyecto: str | None, sha: str | None,
+                      mtime: int) -> int:
+    """Hora del merge en main, o el mtime del recibo si no se puede.
+
+    `git log` local del commit verificado (sin red); cualquier falla
+    (sin proyecto, sin sha, git ausente, sha desconocido) cae al mtime.
+    """
+    if proyecto is not None and sha is not None:
+        try:
+            r = subprocess.run(
+                ["git", "-C", proyecto, "log", "-1", "--format=%ct", sha],
+                capture_output=True, text=True, timeout=60)
+        except (OSError, subprocess.SubprocessError):
+            r = None
+        if r is not None and r.returncode == 0:
+            try:
+                return int(r.stdout.strip())
+            except ValueError:
+                pass
+    return mtime
+
+
+def _ciclo_sesiones(filas: list[dict], ticket: str) -> list:
+    """Sesiones dev válidas del ticket: inicio parseable + duracion_s
+    numérica, ordenadas por (inicio, fila)."""
+    out = []
+    for i, fila in enumerate(filas):
+        if not isinstance(fila, dict) or fila.get("rol") != "dev":
+            continue
+        if fila.get("ticket") != ticket:
+            continue
+        ini = _parse_iso(fila.get("inicio"))
+        dur = _duracion(fila)
+        if ini is None or dur is None:
+            continue
+        out.append((_consciente(ini), dur, i))
+    out.sort(key=lambda s: (s[0], s[2]))
+    return [(ini, dur) for ini, dur, _ in out]
+
+
+def _ciclo_num(valor):
+    """Entero si es integral (la mediana de n par puede dar .5)."""
+    if isinstance(valor, float) and valor.is_integer():
+        return int(valor)
+    return valor
+
+
+def _ciclo_stat(vals: list):
+    """(mediana, p90) o (None, None) sin valores."""
+    if not vals:
+        return None, None
+    return (_ciclo_num(statistics.median(vals)),
+            _ciclo_num(_p90(vals)))
+
+
+def ciclo(gestion: str) -> str:
+    """Lanzar → main por ticket con 4 tramos + tabla. Solo lee, no muta."""
+    filas = _leer_filas(gestion)
+    lanzar = _ciclo_lanzamientos(gestion)
+    recibos = _ciclo_recibos(gestion)
+    por_id = {}
+    for ticket, ls in lanzar.items():
+        for _, rid in ls:
+            if rid is not None:
+                por_id[rid] = ticket
+    tickets = sorted(set(lanzar)
+                     | {f.get("ticket") for f in filas
+                        if isinstance(f, dict) and f.get("rol") == "dev"
+                        and f.get("ticket")})
+    devs, esperas, reworks, merges = [], [], [], []
+    tabla = []
+    for ticket in tickets:
+        ls = sorted(ts for ts, _ in lanzar.get(ticket, [])
+                    if ts is not None)
+        sesiones = _ciclo_sesiones(filas, ticket)
+        mtimes = sorted(_ciclo_hora_merge(proyecto, sha, m)
+                        for rid, (m, st, sha, proyecto)
+                        in recibos.items()
+                        if por_id.get(rid) == ticket and st == "closed")
+        relanz = max(0, len(lanzar.get(ticket, [])) - 1)
+        dev = espera = rework = merge = total = None
+        if ls and sesiones and mtimes:
+            durs = [d for _, d in sesiones]
+            fines = [ini + datetime.timedelta(seconds=d)
+                     for ini, d in sesiones]
+            t_merge = max(mtimes)
+            dev = _ciclo_num(durs[0])
+            rework = _ciclo_num(sum(durs[1:]))
+            gaps = []
+            atribuible = True
+            for L in ls[1:]:
+                previas = [f for (ini, _), f in zip(sesiones, fines)
+                            if ini < L]
+                if not previas:
+                    atribuible = False
+                    break
+                # Desde el fin real: un relanzamiento anterior al fin
+                # (solape o skew entre relojes) esperó 0, nunca negativo.
+                gaps.append(max(0, int((L - max(previas)).total_seconds())))
+            if atribuible:
+                espera = sum(gaps)
+            merge = t_merge - int(max(fines).timestamp())
+            total = t_merge - int(ls[0].timestamp())
+        for tramo, vals in ((dev, devs), (espera, esperas),
+                            (rework, reworks), (merge, merges)):
+            if tramo is not None:
+                vals.append(tramo)
+        def celda(v):
+            return "sin dato" if v is None else str(v)
+        tabla.append(f"{ticket} | {celda(dev)} | {celda(espera)} | "
+                     f"{celda(rework)} | {celda(merge)} | {celda(total)} | "
+                     f"{relanz}")
+    lineas = [f"ciclo: {gestion} ({len(tickets)} tickets)"]
+    for nombre, vals in (("dev", devs), ("espera", esperas),
+                         ("rework", reworks), ("merge", merges)):
+        med, p90 = _ciclo_stat(vals)
+        if med is None:
+            lineas.append(f"{nombre}: sin dato")
+        else:
+            lineas.append(f"{nombre}: mediana {med} s, p90 {p90} s")
+    lineas.append("ticket | dev_s | espera_s | rework_s | merge_s | "
+                  "total_s | relanz")
+    lineas.extend(tabla)
+    return "\n".join(lineas) + "\n"
+
+
 # DREAM-PMPO §1 (dueño vía claude M-767, PO M-272, fase 1, solo medir): PM
 # y PO con datos existentes, sin instrumentar ni leer sesiones vivas.
 # `pmpo <gestion>` cruza el buzón (<gestion>/inbox, vivo + archivo),
@@ -1356,8 +1589,9 @@ def informe_proyecto(gestion: str,
 # primer mensaje posterior en el mismo buzón con otro remitente fuera del
 # sistema (inbox.SISTEMA nunca responde, R5); ticket = archivo
 # `epic-*/tickets/*.md` de la gestión (su nombre sin extensión); devolución =
-# mensaje de `claude` con [bloqueo] que nombra el ticket; gate rojo = fila de
-# gates.jsonl con resultado distinto de ok (rojo o tope); cerrado = aviso de
+# mensaje de `claude` con [bloqueo] que nombra el ticket; gate rojo = corrida
+# de gate (sin etapa o etapa `fusionado`, lector `_corridas_gate`) con
+# resultado distinto de ok (rojo o tope); cerrado = aviso de
 # `mergear` con `integrado: PR #N mergeado` que lo nombra, o fila `closed` en
 # `epic-*/STATUS.md`.
 TICKET_PMPO = re.compile(r"\b[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+\b")
@@ -1463,8 +1697,11 @@ def buzones_pmpo(root: str) -> dict[str, list]:
 
 
 def gates_pmpo(gestion: str) -> list[dict]:
-    """Filas dict de `.sesiones/gates.jsonl` (ausente = sin filas)."""
-    return _filas_jsonl(gestion, GATES)
+    """Corridas de gate de `.sesiones/gates.jsonl` (ausente = sin filas).
+
+    Pasa por el lector único `_corridas_gate`: sin etapa o fusionado.
+    """
+    return _corridas_gate(_filas_jsonl(gestion, GATES))
 
 
 def wakes_pmpo(root: str) -> list[tuple[str, list[str]]]:
@@ -1559,8 +1796,8 @@ def bloqueos_pmpo(grupos: dict[str, list]) -> list[dict]:
 
 def rework_pmpo(grupos: dict[str, list], gates: list[dict],
                tickets: set[str]) -> list[dict]:
-    """Por ticket: devoluciones de claude con [bloqueo] que lo nombran + gates
-    no-ok de tickets del conjunto.
+    """Por ticket: devoluciones de claude con [bloqueo] que lo nombran +
+    corridas de gate no-ok (`_corridas_gate`) de tickets del conjunto.
 
     Solo tickets con al menos una vuelta (un gate ok solo no es rework);
     `prs` = PRs con gate no-ok ordenados (vacío si solo hubo devolución).
@@ -1677,55 +1914,117 @@ def pmpo(gestion: str) -> str:
                       f"wakes={c['wakes']}")
     return "\n".join(lineas) + "\n"
 
+# DREAM-DISPATCH (M-295, post-125): despacho por tabla. Agregar un comando
+# es una línea en DESPACHO (más su argspec en _USO_ARGS, vigilado por el
+# candado tabla-USO en test_dream.py): `main` y `USO` salen de acá, no de
+# ramas `elif` ni de un literal aparte.
+def _uso() -> int:
+    """Escribe el USO generado desde la tabla y sale 2."""
+    sys.stderr.write(USO.format(prog=os.path.basename(__file__)))
+    return 2
+
+
+def _cli_una_gestion(función):
+    """Adaptador `cmd <gestion>` con salida de texto: escribe, sale 0."""
+    def corre(args):
+        if len(args) != 1:
+            return _uso()
+        sys.stdout.write(función(args[0]))
+        return 0
+    return corre
+
+
+def _cli_rechazos_una_gestion(función):
+    """Adaptador `cmd <gestion>` que devuelve (salida, n): sale 1 si n."""
+    def corre(args):
+        if len(args) != 1:
+            return _uso()
+        salida, n = función(args[0])
+        sys.stdout.write(salida)
+        return 1 if n else 0
+    return corre
+
+
+def _cli_informe_una_gestion(función):
+    """Adaptador `cmd <gestion>` que devuelve (salida, destino): sale 0."""
+    def corre(args):
+        if len(args) != 1:
+            return _uso()
+        salida, _ = función(args[0])
+        sys.stdout.write(salida)
+        return 0
+    return corre
+
+
+def _cli_informe_gestiones(función):
+    """Adaptador `cmd <gestion> [...]` que devuelve (salida, d): sale 0."""
+    def corre(args):
+        if not args:
+            return _uso()
+        salida, _ = función(args)
+        sys.stdout.write(salida)
+        return 0
+    return corre
+
+
+def _cli_validar(args):
+    salida, rechazadas = validar(args)
+    sys.stdout.write(salida)
+    return 1 if rechazadas else 0
+
+
+def _cli_umbrales(args):
+    sys.stdout.write(umbrales(args))
+    return 0
+
+
+def _cli_efecto(args):
+    if len(args) != 3:
+        return _uso()
+    salida, real = efecto(*args)
+    sys.stdout.write(salida)
+    return 0 if real else 1
+
+
+DESPACHO = {
+    "estado": _cli_una_gestion(estado),
+    "preparar": _cli_una_gestion(preparar),
+    "ciclo": _cli_una_gestion(ciclo),
+    "recalcular": _cli_una_gestion(recalcular),
+    "validar": _cli_validar,
+    "efecto": _cli_efecto,
+    "umbrales": _cli_umbrales,
+    "validar-atipicos": _cli_rechazos_una_gestion(validar_atipicos),
+    "informe-proyecto": _cli_informe_una_gestion(informe_proyecto),
+    "informe-mantenedor": _cli_informe_gestiones(informe_mantenedor),
+    "pmpo": _cli_una_gestion(pmpo),
+}
+
+_USO_ARGS = {
+    "estado": "<gestion>",
+    "preparar": "<gestion>",
+    "ciclo": "<gestion>",
+    "recalcular": "<gestion>",
+    "validar": "<paquete> [<paquete> ...]",
+    "efecto": "<gestion> <clase|clave> <merge>",
+    "umbrales": "<gestion> [<gestion> ...]",
+    "validar-atipicos": "<gestion>",
+    "informe-proyecto": "<gestion>",
+    "informe-mantenedor": "<gestion> [<gestion> ...]",
+    "pmpo": "<gestion>",
+}
+
+USO = "".join(
+    ("Uso: {prog} " if i == 0 else "     {prog} ")
+    + f"{cmd} {_USO_ARGS[cmd]}\n"
+    for i, cmd in enumerate(DESPACHO))
+
 
 def main(argv: list[str]) -> int:
-    prog = os.path.basename(__file__)
-    if (len(argv) < 2
-            or argv[0] not in ("estado", "preparar", "pmpo", "recalcular", "validar",
-                               "efecto", "umbrales", "validar-atipicos",
-                               "informe-proyecto", "informe-mantenedor")):
-        sys.stderr.write(USO.format(prog=prog))
-        return 2
-    if argv[0] in ("estado", "preparar", "pmpo", "recalcular", "validar-atipicos",
-                   "informe-proyecto") and len(argv) != 2:
-        sys.stderr.write(USO.format(prog=prog))
-        return 2
-    if argv[0] == "efecto" and len(argv) != 4:
-        sys.stderr.write(USO.format(prog=prog))
-        return 2
-    if argv[0] == "informe-mantenedor" and len(argv) < 2:
-        sys.stderr.write(USO.format(prog=prog))
-        return 2
+    if len(argv) < 2 or argv[0] not in DESPACHO:
+        return _uso()
     try:
-        if argv[0] == "validar":
-            salida, rechazadas = validar(argv[1:])
-            sys.stdout.write(salida)
-            return 1 if rechazadas else 0
-        if argv[0] == "efecto":
-            salida, real = efecto(argv[1], argv[2], argv[3])
-            sys.stdout.write(salida)
-            return 0 if real else 1
-        if argv[0] == "recalcular":
-            sys.stdout.write(recalcular(argv[1]))
-        elif argv[0] == "umbrales":
-            sys.stdout.write(umbrales(argv[1:]))
-        elif argv[0] == "validar-atipicos":
-            salida, rechazadas = validar_atipicos(argv[1])
-            sys.stdout.write(salida)
-            return 1 if rechazadas else 0
-        elif argv[0] == "informe-proyecto":
-            salida, _ = informe_proyecto(argv[1])
-            sys.stdout.write(salida)
-        elif argv[0] == "informe-mantenedor":
-            salida, _ = informe_mantenedor(argv[1:])
-            sys.stdout.write(salida)
-        else:
-            if argv[0] == "estado":
-                sys.stdout.write(estado(argv[1]))
-            elif argv[0] == "pmpo":
-                sys.stdout.write(pmpo(argv[1]))
-            else:
-                sys.stdout.write(preparar(argv[1]))
+        return DESPACHO[argv[0]](argv[1:])
     except _EfectoSinComparar as e:
         sys.stderr.write(f"dream.py: {e}\n")
         return 2
