@@ -1332,13 +1332,67 @@ def informe_proyecto(gestion: str,
 # inventa): respuesta = leído − enviado de cada mensaje con ambos sellos
 # válidos (piso 0 ante skew, como DREAM-CICLO); resolución del [bloqueo] =
 # primer mensaje posterior en el mismo buzón con otro remitente fuera del
-# sistema (inbox.SISTEMA nunca responde, R5); devolución = mensaje de `claude`
-# que nombra el ticket; gate rojo = fila de gates.jsonl con resultado distinto
-# de ok (rojo o tope); ticket = id que calza DEP_RE sin ser M-N; cerrado =
-# algún mensaje que lo nombra con cerrad|closed|merge.
+# sistema (inbox.SISTEMA nunca responde, R5); ticket = archivo
+# `epic-*/tickets/*.md` de la gestión (su nombre sin extensión); devolución =
+# mensaje de `claude` con [bloqueo] que nombra el ticket; gate rojo = fila de
+# gates.jsonl con resultado distinto de ok (rojo o tope); cerrado = aviso de
+# `mergear` con `integrado: PR #N mergeado` que lo nombra, o fila `closed` en
+# `epic-*/STATUS.md`.
 TICKET_PMPO = re.compile(r"\b[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+\b")
 ID_MENSAJE = re.compile(r"^M-\d+$")
-CERRADO_PMPO = re.compile(r"cerrad|closed|merge", re.IGNORECASE)
+INTEGRADO_PMPO = re.compile(r"integrado:\s*PR\s*#\d+\s*mergeado",
+                            re.IGNORECASE)
+CERRADO_ESTADO_PMPO = re.compile(r"closed(?![\w-])")
+ID_TICKET_PMPO = re.compile(r"^([A-Za-z0-9]+(?:-[A-Za-z0-9]+)*)")
+
+
+def tickets_pmpo(gestion: str) -> set[str]:
+    """Conjunto de tickets: nombres (sin `.md`) de `epic-*/tickets/*.md`."""
+    out = set()
+    for path in glob.glob(os.path.join(gestion, "epic-*", "tickets",
+                                       "*.md")):
+        out.add(os.path.basename(path)[:-3])
+    return out
+
+
+def _cerrados_status_pmpo(gestion: str, tickets: set[str]) -> set[str]:
+    """Tickets del conjunto con fila `closed` en `epic-*/STATUS.md`."""
+    out = set()
+    for path in sorted(glob.glob(os.path.join(gestion, "epic-*",
+                                              "STATUS.md"))):
+        try:
+            with open(path, encoding="utf-8") as f:
+                texto = f.read()
+        except OSError:
+            continue
+        for linea in texto.splitlines():
+            s = linea.strip()
+            if not s.startswith("|"):
+                continue
+            celdas = [c.strip() for c in s.strip("|").split("|")]
+            if len(celdas) < 4 or celdas[0].lower() == "ticket":
+                continue
+            m = ID_TICKET_PMPO.match(celdas[0])
+            if (m and m.group(1) in tickets
+                    and CERRADO_ESTADO_PMPO.match(celdas[3].strip())):
+                out.add(m.group(1))
+    return out
+
+
+def cerrados_pmpo(grupos: dict[str, list], gestion: str,
+                  tickets: set[str]) -> set[str]:
+    """Tickets cerrados: aviso de `mergear` con integrado que los nombra, o
+    fila `closed` en STATUS. `OK para mergear?` (pregunta, otro remitente)
+    no cierra."""
+    out = _cerrados_status_pmpo(gestion, tickets)
+    for msgs in grupos.values():
+        for m in msgs:
+            if (m.sender == "mergear"
+                    and INTEGRADO_PMPO.search(m.text or "")):
+                for t in _tickets_pmpo(m.text):
+                    if t in tickets:
+                        out.add(t)
+    return out
 
 
 def _tickets_pmpo(texto: str) -> list[str]:
@@ -1481,25 +1535,31 @@ def bloqueos_pmpo(grupos: dict[str, list]) -> list[dict]:
     return filas
 
 
-def rework_pmpo(grupos: dict[str, list], gates: list[dict]) -> list[dict]:
-    """Por ticket: devoluciones de claude que lo nombran + gates no-ok.
+def rework_pmpo(grupos: dict[str, list], gates: list[dict],
+               tickets: set[str]) -> list[dict]:
+    """Por ticket: devoluciones de claude con [bloqueo] que lo nombran + gates
+    no-ok de tickets del conjunto.
 
     Solo tickets con al menos una vuelta (un gate ok solo no es rework);
     `prs` = PRs con gate no-ok ordenados (vacío si solo hubo devolución).
+    Un [aviso] de claude que nombra el ticket no es devolución.
     """
     devol: dict[str, int] = {}
     for msgs in grupos.values():
         for m in msgs:
             if m.sender != "claude":
                 continue
+            if not inbox_mod.BLOQUEO_RE.search(m.text or ""):
+                continue
             for t in _tickets_pmpo(m.text):
-                devol[t] = devol.get(t, 0) + 1
+                if t in tickets:
+                    devol[t] = devol.get(t, 0) + 1
     rojos: dict[str, dict] = {}
     for fila in gates or []:
         if not isinstance(fila, dict) or fila.get("resultado") == "ok":
             continue
         t = fila.get("ticket")
-        if not t:
+        if not t or str(t) not in tickets:
             continue
         g = rojos.setdefault(str(t), {"n": 0, "prs": set()})
         g["n"] += 1
@@ -1518,20 +1578,20 @@ def rework_pmpo(grupos: dict[str, list], gates: list[dict]) -> list[dict]:
 
 
 def costo_pmpo(grupos: dict[str, list],
-               wakes: list[tuple[str, list[str]]]) -> list[dict]:
+               wakes: list[tuple[str, list[str]]],
+               tickets: set[str], cerrados: set[str]) -> list[dict]:
     """Por ticket cerrado: mensajes que lo nombran + wakes que los anunciaron.
 
     Los ids del wake viven en el buzón de su línea; un wake de otro buzón
-    no cuenta aunque el número coincida. Sin mensaje de cierre no sale.
+    no cuenta aunque el número coincida. `cerrados` sale de `cerrados_pmpo`
+    (aviso mergear o fila closed); sin cierre no sale.
     """
     propios: dict[str, set] = {}
-    cerrados: set[str] = set()
     for buzon, msgs in grupos.items():
         for m in msgs:
             for t in _tickets_pmpo(m.text):
-                propios.setdefault(t, set()).add((buzon, m.id))
-                if CERRADO_PMPO.search(m.text or ""):
-                    cerrados.add(t)
+                if t in tickets:
+                    propios.setdefault(t, set()).add((buzon, m.id))
     conteo: dict[str, int] = {}
     for buzon, ids in wakes or []:
         for mid in ids:
@@ -1539,7 +1599,7 @@ def costo_pmpo(grupos: dict[str, list],
                 if (buzon, mid) in propios.get(t, set()):
                     conteo[t] = conteo.get(t, 0) + 1
                     break
-    return [{"ticket": t, "mensajes": len(propios[t]),
+    return [{"ticket": t, "mensajes": len(propios.get(t, set())),
              "wakes": conteo.get(t, 0)} for t in sorted(cerrados)]
 
 
@@ -1547,10 +1607,12 @@ def pmpo(gestion: str) -> str:
     """Mide PM/PO con datos existentes (solo lee: buzón, wakes, gates)."""
     root = os.path.join(gestion, "inbox")
     grupos = buzones_pmpo(root)
+    tickets = tickets_pmpo(gestion)
     resp = respuesta_pmpo(grupos)
     bloq = bloqueos_pmpo(grupos)
-    rewr = rework_pmpo(grupos, gates_pmpo(gestion))
-    cost = costo_pmpo(grupos, wakes_pmpo(root))
+    rewr = rework_pmpo(grupos, gates_pmpo(gestion), tickets)
+    cost = costo_pmpo(grupos, wakes_pmpo(root), tickets,
+                      cerrados_pmpo(grupos, gestion, tickets))
     n_msgs = sum(len(v) for v in grupos.values())
     lineas = [f"pmpo: {gestion} ({len(grupos)} buzones, "
               f"{n_msgs} mensajes)",

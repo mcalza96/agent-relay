@@ -62,6 +62,26 @@ class Base(unittest.TestCase):
                 f.write(f"| {mid} | {sender} | {sent} | {text} | "
                         f"{read} |\n")
 
+    def tickets(self, *nombres, epic="epic-t"):
+        d = os.path.join(self.gestion, epic, "tickets")
+        os.makedirs(d, exist_ok=True)
+        for n in nombres:
+            with open(os.path.join(d, n + ".md"), "w",
+                       encoding="utf-8") as f:
+                f.write(f"# {n}\n")
+
+    def status(self, filas, epic="epic-t"):
+        d = os.path.join(self.gestion, epic)
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, "STATUS.md"), "w",
+                   encoding="utf-8") as f:
+            f.write("# STATUS\n\n"
+                    "| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n"
+                    "|---|---|---|---|---|---|---|\n")
+            for ticket, estado in filas:
+                f.write(f"| {ticket} | dream | -- | {estado} | dev | -- "
+                        f"| 2026-11-19 |\n")
+
 
 class RespuestaTest(Base):
     def test_mediana_y_p90_por_buzon(self):
@@ -145,64 +165,155 @@ class ReworkTest(Base):
         ])
 
     def test_devolucion_claude_mas_gates_rojos(self):
-        self.send("PM-a", "claude", "[aviso] DREAM-X devuelto: falta candado",
+        self.tickets("DREAM-X")
+        self.send("PM-a", "claude", "[bloqueo] DREAM-X devuelto: falta candado",
                   "2026-11-19 10:00 -0300")
         self.send("PM-a", "PO", "[aviso] DREAM-X en curso",
                   "2026-11-19 10:01 -0300")
         self._gates()
         filas = dream.rework_pmpo(dream.buzones_pmpo(self.root),
-                                  dream.gates_pmpo(self.gestion))
+                                  dream.gates_pmpo(self.gestion),
+                                  dream.tickets_pmpo(self.gestion))
         self.assertEqual(len(filas), 1)
         self.assertEqual(filas[0]["ticket"], "DREAM-X")
         self.assertEqual(filas[0]["devoluciones"], 1)
         self.assertEqual(filas[0]["gates_rojos"], 2)
         self.assertEqual(filas[0]["prs"], [7])
 
+    def test_aviso_de_claude_no_es_devolucion(self):
+        self.tickets("DREAM-X")
+        self.send("PM-a", "claude", "[aviso] DREAM-X devuelto: falta candado",
+                  "2026-11-19 10:00 -0300")
+        self.send("PM-a", "PO", "[aviso] DREAM-X en curso",
+                  "2026-11-19 10:01 -0300")
+        grupos = dream.buzones_pmpo(self.root)
+        tickets = dream.tickets_pmpo(self.gestion)
+        self.assertEqual(
+            dream.rework_pmpo(grupos, dream.gates_pmpo(self.gestion),
+                              tickets), [])
+        self.send("PM-a", "claude", "[bloqueo] DREAM-X devuelto: falta candado",
+                  "2026-11-19 10:02 -0300")
+        grupos = dream.buzones_pmpo(self.root)
+        filas = dream.rework_pmpo(grupos, dream.gates_pmpo(self.gestion),
+                                  tickets)
+        self.assertEqual(len(filas), 1)
+        self.assertEqual(filas[0]["ticket"], "DREAM-X")
+        self.assertEqual(filas[0]["devoluciones"], 1)
+        self.assertEqual(filas[0]["gates_rojos"], 0)
+        self.assertEqual(filas[0]["prs"], [])
+
+    def test_mayusculas_sueltas_y_fechas_no_son_tickets(self):
+        self.tickets("DREAM-X")
+        self.send("PM-a", "claude",
+                  "[bloqueo] AL-DIA sin avance AAAA-MM-DD, D-12 y D-3 parados",
+                  "2026-11-19 10:00 -0300")
+        self.gates([{"inicio": "2026-11-19T12:00:00-03:00",
+                      "proyecto": "app", "ticket": "AL-DIA", "pr": 9,
+                      "duracion_s": 50, "resultado": "rojo",
+                      "carga_1m": 1.0}])
+        grupos = dream.buzones_pmpo(self.root)
+        tickets = dream.tickets_pmpo(self.gestion)
+        self.assertEqual(
+            dream.rework_pmpo(grupos, dream.gates_pmpo(self.gestion),
+                              tickets), [])
+        self.assertEqual(
+            dream.costo_pmpo(grupos, dream.wakes_pmpo(self.root), tickets,
+                             dream.cerrados_pmpo(grupos, self.gestion,
+                                                 tickets)), [])
+
     def test_gate_ok_no_cuenta(self):
+        self.tickets("DREAM-X")
         self.gates([{"inicio": "2026-11-19T12:00:00-03:00",
                      "proyecto": "app", "ticket": "DREAM-X", "pr": 8,
                      "duracion_s": 50, "resultado": "ok",
                      "carga_1m": 1.0}])
         filas = dream.rework_pmpo(dream.buzones_pmpo(self.root),
-                                  dream.gates_pmpo(self.gestion))
+                                  dream.gates_pmpo(self.gestion),
+                                  dream.tickets_pmpo(self.gestion))
         self.assertEqual(filas, [])
 
 
 class CostoTest(Base):
     def test_cerrado_cuenta_mensajes_y_wakes(self):
+        self.tickets("DREAM-X")
         self.send("PM-a", "PO", "[encargo] DREAM-X haz algo",
                   "2026-11-19 10:00 -0300")
-        self.send("PO", "PM-a", "[aviso] DREAM-X cerrado en 1234abcd",
+        self.send("PO", "mergear",
+                  "[encargo] DREAM-X integrado: PR #7 mergeado en main abc123; "
+                  "Marca closed en STATUS.md.",
                   "2026-11-19 10:10 -0300")
         self.send("PM-a", "PO", "[aviso] DREAM-Y en curso",
                   "2026-11-19 10:11 -0300")
         self.wakes(["2026-11-19 10:01 -0300 PM-a woke sid-1 for M-1",
                     "2026-11-19 10:02 -0300 PO woke sid-2 for M-1"])
-        filas = dream.costo_pmpo(dream.buzones_pmpo(self.root),
-                                 dream.wakes_pmpo(self.root))
+        grupos = dream.buzones_pmpo(self.root)
+        tickets = dream.tickets_pmpo(self.gestion)
+        filas = dream.costo_pmpo(grupos, dream.wakes_pmpo(self.root),
+                                 tickets,
+                                 dream.cerrados_pmpo(grupos, self.gestion,
+                                                     tickets))
         self.assertEqual(len(filas), 1)
         self.assertEqual(filas[0]["ticket"], "DREAM-X")
         self.assertEqual(filas[0]["mensajes"], 2)
         self.assertEqual(filas[0]["wakes"], 2)
 
     def test_wake_de_otro_buzon_no_contamina(self):
-        self.send("PM-a", "PO", "[aviso] DREAM-X cerrado",
+        self.tickets("DREAM-X")
+        self.send("PM-a", "PO", "[aviso] DREAM-X en curso",
                   "2026-11-19 10:00 -0300")
-        self.send("PO", "PM-a", "[aviso] otro tema",
+        self.send("PM-a", "mergear",
+                  "[encargo] DREAM-X integrado: PR #7 mergeado en main abc123.",
                   "2026-11-19 10:01 -0300")
         self.wakes(["2026-11-19 10:02 -0300 PO woke sid-9 for M-1"])
-        filas = dream.costo_pmpo(dream.buzones_pmpo(self.root),
-                                 dream.wakes_pmpo(self.root))
+        grupos = dream.buzones_pmpo(self.root)
+        tickets = dream.tickets_pmpo(self.gestion)
+        filas = dream.costo_pmpo(grupos, dream.wakes_pmpo(self.root),
+                                 tickets,
+                                 dream.cerrados_pmpo(grupos, self.gestion,
+                                                     tickets))
         self.assertEqual(len(filas), 1)
-        self.assertEqual(filas[0]["mensajes"], 1)
+        self.assertEqual(filas[0]["mensajes"], 2)
         self.assertEqual(filas[0]["wakes"], 0)
 
     def test_sin_cierre_no_sale(self):
+        self.tickets("DREAM-Y")
         self.send("PM-a", "PO", "[aviso] DREAM-Y en curso",
                   "2026-11-19 10:00 -0300")
-        filas = dream.costo_pmpo(dream.buzones_pmpo(self.root),
-                                 dream.wakes_pmpo(self.root))
+        grupos = dream.buzones_pmpo(self.root)
+        tickets = dream.tickets_pmpo(self.gestion)
+        filas = dream.costo_pmpo(grupos, dream.wakes_pmpo(self.root),
+                                 tickets,
+                                 dream.cerrados_pmpo(grupos, self.gestion,
+                                                     tickets))
         self.assertEqual(filas, [])
+
+    def test_pregunta_para_mergear_no_cierra(self):
+        self.tickets("DREAM-X")
+        self.send("PM-a", "PO", "[aviso] DREAM-X OK para mergear?",
+                  "2026-11-19 10:00 -0300")
+        grupos = dream.buzones_pmpo(self.root)
+        tickets = dream.tickets_pmpo(self.gestion)
+        filas = dream.costo_pmpo(grupos, dream.wakes_pmpo(self.root),
+                                 tickets,
+                                 dream.cerrados_pmpo(grupos, self.gestion,
+                                                     tickets))
+        self.assertEqual(filas, [])
+
+    def test_fila_closed_cierra_sin_aviso(self):
+        self.tickets("DREAM-X")
+        self.send("PM-a", "PO", "[aviso] DREAM-X en curso",
+                  "2026-11-19 10:00 -0300")
+        self.status([("DREAM-X", "closed 2026-11-19 (PR 7 mergeado)")])
+        grupos = dream.buzones_pmpo(self.root)
+        tickets = dream.tickets_pmpo(self.gestion)
+        filas = dream.costo_pmpo(grupos, dream.wakes_pmpo(self.root),
+                                 tickets,
+                                 dream.cerrados_pmpo(grupos, self.gestion,
+                                                     tickets))
+        self.assertEqual(len(filas), 1)
+        self.assertEqual(filas[0]["ticket"], "DREAM-X")
+        self.assertEqual(filas[0]["mensajes"], 1)
+        self.assertEqual(filas[0]["wakes"], 0)
 
 
 class CliTest(Base):
