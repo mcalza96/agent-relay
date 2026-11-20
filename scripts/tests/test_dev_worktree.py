@@ -8,7 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from integracion import salta_en_rapido
+from integracion import integracion, salta_en_rapido
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -878,6 +878,262 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'no contiene origin/main'):
             self.register_pr(e, sha2)
         self.assertEqual((self.base / 'gate.log').read_text().split(), corridas)  # sin gate nuevo
+
+    def _proyecto_descubrimiento(self):
+        # Punto 6: gate por descubrimiento + 2 módulos sintéticos (test_foo
+        # importa prod_foo; test_otro no importa nada) + el compartido
+        # scripts/dev_worktree.py para el candado correspondiente.
+        (self.project / 'scripts' / 'tests').mkdir(parents=True, exist_ok=True)
+        (self.project / 'scripts' / 'prod_foo.py').write_text('VALOR = 1\n')
+        (self.project / 'scripts' / 'dev_worktree.py').write_text('X = 1\n')
+        (self.project / 'scripts' / 'tests' / 'test_foo.py').write_text(
+            'import sys\nfrom pathlib import Path\nimport unittest\n'
+            'sys.path.insert(0, str(Path(__file__).resolve().parents[1]))\n'
+            'import prod_foo\n'
+            'class T(unittest.TestCase):\n'
+            '    def test_valor(self): self.assertEqual(prod_foo.VALOR, 1)\n')
+        (self.project / 'scripts' / 'tests' / 'test_otro.py').write_text(
+            'import unittest\nclass T(unittest.TestCase):\n    def test_ok(self): pass\n')
+        with open(self.project / '.scrum.toml', 'a', encoding='utf-8') as f:
+            f.write('gate = "python3 -m unittest discover -s scripts/tests"\n')
+        self.git('add', '.')
+        self.git('commit', '-qm', 'gate por descubrimiento + modulos')
+        self.git('push', '-q', 'origin', 'main')
+
+    def _corregir_en_rama(self, e, relativo, texto):
+        ruta = Path(e['directory']) / relativo
+        ruta.write_text(texto)
+        self.git('add', relativo, repo=e['directory'])
+        self.git('commit', '-qm', 'correccion', repo=e['directory'])
+        return self.git('rev-parse', 'HEAD', repo=e['directory'])
+
+    def _filas_gate(self):
+        sesiones = self.root.parent / '.sesiones' / 'gates.jsonl'
+        return [json.loads(linea) for linea in sesiones.read_text().splitlines() if linea.strip()]
+
+    def _entrega_solo_py(self):
+        e = self.launch()
+        sha = self._corregir_en_rama(e, 'scripts/prod_foo.py', 'VALOR = 1\nOTRO = 2\n')
+        dw.deliver(str(self.root), e['id'], sha, e['directory'])
+        return e, sha
+
+    def _registrar_espiando(self, e, sha):
+        envios = {}
+        real = dw._correr_con_tope
+        def espiar(args, cwd, env, tope):
+            envios['comando'] = args
+            return real(args, cwd, env, tope)
+        with patch.object(dw, '_verificar_gate',
+                          side_effect=AssertionError('suite completa: 0 llamadas')) as completa, \
+             patch.object(dw, '_correr_con_tope', side_effect=espiar):
+            vigente = self.register_pr(e, sha)
+        completa.assert_not_called()
+        self.assertEqual(vigente['pr_head'], sha)
+        return envios['comando'][-1]
+
+    def test_registrar_pr_selectivo_desde_el_primer_registro(self):
+        # QTEST-6 paso 8: el primer registro ya corre solo los tests que importan
+        # lo cambiado respecto de main; la suite completa no corre.
+        self._proyecto_descubrimiento()
+        e, sha = self._entrega_solo_py()
+        comando = self._registrar_espiando(e, sha)
+        self.assertIn('test_foo', comando)
+        self.assertNotIn('test_otro', comando)
+        self.assertNotIn('discover', comando)
+
+    def test_registrar_pr_selectivo_aunque_main_avance(self):
+        # Paso 8: main avanzó con algo ajeno y la línea lo trajo; el diff contra
+        # main sigue siendo solo prod_foo, así que el gate sigue selectivo.
+        self._proyecto_descubrimiento()
+        e, _ = self._entrega_solo_py()
+        (self.project / 'ajeno.txt').write_text('ajeno\n')
+        self.git('add', 'ajeno.txt')
+        self.git('commit', '-qm', 'main avanza')
+        self.git('push', '-q', 'origin', 'main')
+        self.git('merge', '-q', '--no-edit', 'origin/main', repo=e['directory'])
+        head = self.git('rev-parse', 'HEAD', repo=e['directory'])
+        comando = self._registrar_espiando(e, head)
+        self.assertIn('test_foo', comando)
+        self.assertNotIn('test_otro', comando)
+
+    def test_seleccion_gate_solo_importadores_directos(self):
+        # Paso 8: el cierre transitivo elegía 60 de 71 archivos. test_baz importa
+        # prod_baz, que importa prod_foo: un cambio en prod_foo no lo corre.
+        self._proyecto_descubrimiento()
+        (self.project / 'scripts' / 'prod_baz.py').write_text('import prod_foo\n')
+        (self.project / 'scripts' / 'tests' / 'test_baz.py').write_text(
+            'import unittest\nimport prod_baz\nclass T(unittest.TestCase):\n    def test_ok(self): pass\n')
+        self.git('add', '.')
+        self.git('commit', '-qm', 'transitivo')
+        self.git('push', '-q', 'origin', 'main')
+        e = self.launch()
+        head = self._corregir_en_rama(e, 'scripts/prod_foo.py', 'VALOR = 2\n')
+        seleccion = dw._seleccion_gate(str(self.project), None, head, 1)
+        self.assertEqual(seleccion[0], 'incremental')
+        self.assertEqual(seleccion[2], ['test_foo'])
+
+    def test_seleccion_gate_incluye_el_bootstrap_de_la_suite(self):
+        # Protocolo de tests: `unittest mod...` no carga scripts/tests/__init__.py (aislamiento
+        # del candado, tope, guard de procesos) si ningún módulo elegido importa `tests`. El
+        # test que lo importa corre siempre que el gate sea selectivo.
+        self._proyecto_descubrimiento()
+        (self.project / 'scripts' / 'tests' / 'test_00_boot.py').write_text('import tests\n')
+        self.git('add', '.')
+        self.git('commit', '-qm', 'bootstrap')
+        self.git('push', '-q', 'origin', 'main')
+        e = self.launch()
+        head = self._corregir_en_rama(e, 'scripts/prod_foo.py', 'VALOR = 2\n')
+        seleccion = dw._seleccion_gate(str(self.project), None, head, 1)
+        self.assertEqual(seleccion[0], 'incremental')
+        self.assertEqual(seleccion[2], ['test_00_boot', 'test_foo'])
+
+    def test_registrar_pr_incremental_compartidos_suite_completa(self):
+        # Punto 6, candado 2: un diff que toca COMPARTIDOS corre suite completa.
+        self._proyecto_descubrimiento()
+        e = self.launch(); base = self.commit(e)
+        dw.deliver(str(self.root), e['id'], base, e['directory'])
+        self.register_pr(e, base)
+        head = self._corregir_en_rama(e, 'scripts/dev_worktree.py', 'X = 2\n')
+        with patch.object(dw, '_gate_incremental',
+                          side_effect=AssertionError('compartidos: suite completa')) as inc:
+            self.register_pr(e, head)
+        inc.assert_not_called()
+        completas = [f for f in self._filas_gate()
+                     if f.get('sha') == head and f.get('etapa') is None]
+        self.assertEqual(len(completas), 1)
+        self.assertEqual(completas[0]['resultado'], 'ok')
+
+    def test_seleccion_gate_no_py_siempre_completa(self):
+        # M-181 (bloqueante): los tests leen guard.js, shell_guard.js,
+        # umbrales.json, SKILL.md y references/*.md, invisibles al grafo de
+        # imports de .py. Base con fallo identificado + corrección solo en
+        # guard.js → suite completa (motivo «el diff toca no-.py»), aunque el
+        # fallo del base apunte a un módulo.
+        self._proyecto_descubrimiento()
+        (self.project / 'scripts' / 'guard.js').write_text('export default 1;\n')
+        self.git('add', '.')
+        self.git('commit', '-qm', 'guard rastreado')
+        self.git('push', '-q', 'origin', 'main')
+        e = self.launch(); base = self.commit(e)
+        head = self._corregir_en_rama(e, 'scripts/guard.js', 'export default 2;\n')
+        fila = {"inicio": "2026-11-20T00:00:00-03:00", "proyecto": "app", "ticket": "T-1",
+                "pr": 1, "sha": base, "espera_s": 0.0, "duracion_s": 300,
+                "resultado": "rojo", "fallos": ["test_foo"], "carga_1m": 0.0}
+        sesiones = self.root.parent / '.sesiones'
+        sesiones.mkdir(parents=True, exist_ok=True)
+        with open(sesiones / 'gates.jsonl', 'a', encoding='utf-8') as f:
+            f.write(json.dumps(fila) + "\n")
+        self.assertEqual(dw._seleccion_gate(str(self.project), base, head, 1),
+                         ("completa", "el diff toca no-.py"))
+
+    def _mock_varios_prs(self, fijos):
+        # Punto 7: gh que sirve pulls/N desde `fijos`
+        # {pr: {'branch': rama, 'sha': sha o callable, 'state': 'open'}}.
+        def gh(repo, *args):
+            if args == ('repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner'):
+                return 'owner/app'
+            if len(args) == 2 and args[0] == 'api' and args[1].endswith('/statuses'):
+                return json.dumps(getattr(self, 'statuses', []))
+            if args == ('api', 'repos/owner/app/deployments?per_page=100'):
+                return json.dumps(getattr(self, 'deployments', []))
+            if len(args) == 2 and args[0] == 'api' and '/pulls/' in args[1]:
+                n = int(args[1].rsplit('/', 1)[-1])
+                v = fijos[n]
+                sha = v['sha']() if callable(v['sha']) else v['sha']
+                return json.dumps({'number': n, 'state': v.get('state', 'open'),
+                    'html_url': f'https://github.com/owner/app/pull/{n}',
+                    'base': {'ref': 'main', 'repo': {'full_name': 'owner/app'}},
+                    'head': {'ref': v['branch'], 'sha': sha, 'repo': {'full_name': 'owner/app'}}})
+            raise AssertionError(f'gh inesperado en punto 7: {args!r}')
+        # El fixture guarda el patcher en gh_mock: el mock activo es pr_watch._gh.
+        pr_watch._gh.side_effect = gh
+
+    def _linea_con_entrega(self, name, request, comun, texto):
+        # Una entrega de un solo archivo: dos líneas solo solapan si tocan el
+        # mismo `comun` (el commit genérico con resultado.txt solaparía todo).
+        self.abrir_linea(name)
+        e = self.launch(request, linea=name)
+        Path(e['directory'], comun).write_text(texto)
+        self.git('add', comun, repo=e['directory'])
+        self.git('commit', '-qm', f'toca {comun}', repo=e['directory'])
+        sha = self.git('rev-parse', 'HEAD', repo=e['directory'])
+        dw.deliver(str(self.root), e['id'], sha, e['directory'])
+        dw.integrate(str(self.root), e['id'], str(self.database))
+        return e, self.git('rev-parse', f'pm/{name}')
+
+    def test_registrar_pr_autosincroniza_linea_atrasada_sin_conflicto(self):
+        # Punto 7.1, candado 1: head atrasado sin conflicto → se sincroniza la
+        # línea con main (merge + push) y se registra el head resultante, con
+        # 0 rechazos.
+        e, base = self._linea_con_entrega('repost', 'T-1--PM-test--001', 'comun.txt', 'uno\n')
+        self._mock_varios_prs({1: {'branch': 'pm/repost',
+                                   'sha': lambda: self.git('rev-parse', 'pm/repost')}})
+        self.assertEqual(self.register_pr(e, base, branch='pm/repost', linea=True)['pr_head'], base)
+        (self.project / 'ajeno.txt').write_text('ajeno\n')
+        self.git('add', 'ajeno.txt')
+        self.git('commit', '-qm', 'main avanza')
+        self.git('push', '-q', 'origin', 'main')
+        head_viejo = self.git('rev-parse', 'pm/repost')
+        vigente = self.register_pr(e, head_viejo, branch='pm/repost', linea=True)
+        nuevo = self.git('rev-parse', 'pm/repost')
+        self.assertNotEqual(nuevo, head_viejo)
+        self.assertEqual(vigente['pr_head'], nuevo)
+        self.assertIn('Sincroniza pm/repost con main',
+                      self.git('log', '--format=%s', '-n', '1', 'pm/repost'))
+        for sha in (head_viejo, self.git('rev-parse', 'origin/main')):
+            self.git('merge-base', '--is-ancestor', sha, nuevo)
+        self.assertEqual(self.git('rev-parse', 'origin/pm/repost'), nuevo)
+
+    def test_registrar_pr_linea_atrasada_con_conflicto_rechaza_sin_gate(self):
+        # Punto 7.1, candado 2: head atrasado con conflicto → rechazo rápido
+        # con la lista de archivos, sin gate.
+        e, base = self._linea_con_entrega('repost', 'T-1--PM-test--001', 'comun.txt', 'línea\n')
+        self._mock_varios_prs({1: {'branch': 'pm/repost',
+                                   'sha': lambda: self.git('rev-parse', 'pm/repost')}})
+        self.register_pr(e, base, branch='pm/repost', linea=True)
+        (self.project / 'comun.txt').write_text('main dice otra cosa\n')
+        self.git('add', 'comun.txt')
+        self.git('commit', '-qm', 'main toca lo mismo')
+        self.git('push', '-q', 'origin', 'main')
+        head_viejo = self.git('rev-parse', 'pm/repost')
+        with patch.object(dw, 'gate',
+                          side_effect=AssertionError('conflicto: 0 llamadas a gate')), \
+             patch.object(dw, '_gate_incremental',
+                          side_effect=AssertionError('conflicto: 0 llamadas a incremental')):
+            with self.assertRaisesRegex(ValueError, r'con conflicto en \(comun\.txt\)'):
+                self.register_pr(e, head_viejo, branch='pm/repost', linea=True)
+        data = json.loads(dw.receipt(str(self.root), e['id']).read_text())
+        self.assertEqual(data['pr_head'], base)  # el rechazo no registra
+
+    def test_registrar_pr_solapa_con_otro_abierto_rechaza_sin_gate(self):
+        # Punto 7.2, candado 3: otro PR registrado y abierto toca los mismos
+        # archivos → rechazo rápido «espera el merge de PR N (archivos: …)»,
+        # sin gate (suite simulada: 0 llamadas).
+        ea, head_a = self._linea_con_entrega('alfa', 'T-1--PM-test--001', 'comun.txt', 'alfa\n')
+        eb, head_b = self._linea_con_entrega('beta', 'T-2--PM-test--002', 'comun.txt', 'beta\n')
+        self._mock_varios_prs({1: {'branch': 'pm/alfa', 'sha': head_a},
+                               2: {'branch': 'pm/beta', 'sha': head_b}})
+        self.assertEqual(self.register_pr(ea, head_a, pr=1, branch='pm/alfa', linea=True)['pr_head'],
+                         head_a)
+        with patch.object(dw, 'gate',
+                          side_effect=AssertionError('solape: 0 llamadas a gate')), \
+             patch.object(dw, '_gate_incremental',
+                          side_effect=AssertionError('solape: 0 llamadas a incremental')):
+            with self.assertRaisesRegex(ValueError, r'espera el merge de PR 1 \(archivos: .*comun\.txt.*\)'):
+                self.register_pr(eb, head_b, pr=2, branch='pm/beta', linea=True)
+
+    def test_registrar_pr_sin_solapamiento_gatea_normal(self):
+        # Punto 7.2, candado 4: sin archivos en común con otro PR abierto →
+        # gate normal y registro.
+        ea, head_a = self._linea_con_entrega('alfa', 'T-1--PM-test--001', 'comun.txt', 'alfa\n')
+        eb, head_b = self._linea_con_entrega('beta', 'T-2--PM-test--002', 'otro.txt', 'beta\n')
+        self._mock_varios_prs({1: {'branch': 'pm/alfa', 'sha': head_a},
+                               2: {'branch': 'pm/beta', 'sha': head_b}})
+        self.register_pr(ea, head_a, pr=1, branch='pm/alfa', linea=True)
+        with patch.object(dw, 'gate', wraps=dw.gate) as g:
+            vigente = self.register_pr(eb, head_b, pr=2, branch='pm/beta', linea=True)
+        self.assertEqual(g.call_count, 1)
+        self.assertEqual(vigente['pr_head'], head_b)
 
     def test_mergear_sin_pedido_es_retoque_con_tope_y_gate_sobre_el_head(self):
         # Dueño 2026-11-16 (P2): el PO mergeaba sus retoques con gh pr merge, sin gate. Un PR sin
@@ -1956,3 +2212,51 @@ class LineaRevertTest(unittest.TestCase):
         self.assertIn('Reintegra', self.git('log', '--format=%s', '-n', '1', 'pm/repost'))
         self.assertNotEqual(self.git('diff', 'main', 'pm/repost'), '')
         self.assertEqual(data['linea_integrada'], self.git('rev-parse', 'pm/repost'))
+
+
+@integracion
+class GitMemoTest(unittest.TestCase):
+    """QTEST-6 paso 8: las consultas fijas no relanzan git; HEAD y las ramas siempre se preguntan."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.repo = self.temp.name
+        for args in (['init', '-qb', 'main'], ['-c', 'user.name=F', '-c', 'user.email=f@x.invalid',
+                                                'commit', '-q', '--allow-empty', '-m', 'base']):
+            subprocess.run(['git', '-C', self.repo, *args], check=True, capture_output=True)
+        self.sha = dw.git(self.repo, 'rev-parse', 'HEAD')
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def _llamadas(self, *args):
+        real = subprocess.run
+        with patch.object(dw.subprocess, 'run', side_effect=real) as corre:
+            for _ in range(3):
+                dw.git(self.repo, *args)
+        return corre.call_count
+
+    def test_sha_completo_y_raiz_se_preguntan_una_vez(self):
+        self.assertLessEqual(self._llamadas('rev-parse', self.sha), 1)
+        self.assertLessEqual(self._llamadas('rev-parse', '--show-toplevel'), 1)
+
+    def test_head_se_pregunta_siempre(self):
+        self.assertEqual(self._llamadas('rev-parse', 'HEAD'), 3)
+
+    def test_sha_inexistente_no_se_recuerda(self):
+        falso = '0' * 40
+        for _ in range(2):
+            with self.assertRaises(ValueError):
+                dw.git(self.repo, 'rev-parse', '--verify', falso + '^{commit}')
+            with self.assertRaises(ValueError):
+                dw.git(self.repo, 'rev-parse', falso + '^{commit}')
+
+    def test_archivo_en_commit_fijo_se_lee_una_vez(self):
+        Path(self.repo, 'a.txt').write_text('x')
+        subprocess.run(['git', '-C', self.repo, 'add', 'a.txt'], check=True)
+        subprocess.run(['git', '-C', self.repo, '-c', 'user.name=F', '-c', 'user.email=f@x.invalid',
+                        'commit', '-qm', 'a'], check=True)
+        sha = subprocess.run(['git', '-C', self.repo, 'rev-parse', 'HEAD'], capture_output=True,
+                             text=True, check=True).stdout.strip()
+        self.assertLessEqual(self._llamadas('show', f'{sha}:a.txt'), 1)
+        self.assertEqual(self._llamadas('show', 'HEAD:a.txt'), 3)
