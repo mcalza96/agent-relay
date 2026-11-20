@@ -55,8 +55,8 @@ _INTERPRETES = {"python3", "python", "node", "deno", "bun", "bash", "sh"}
 # escritura-principal, subagente-rol, servidor-duplicado, tope-servidores,
 # segundo-plano, sleep-loop/sleep-umbral, git-* (GIT_RULES),
 # git-cierre-administrado, integrar-a-main, launchctl-barrido,
-# pkill-bloqueado, kill-lsof-bloqueado, kill-protegido, kill-ajeno; logError
-# con error-plugin) y `adapters/lib/shell_guard.js` (enforce* con
+# pkill-bloqueado, kill-lsof-bloqueado, kill-protegido, kill-ajeno, question;
+# logError con error-plugin) y `adapters/lib/shell_guard.js` (enforce* con
 # pm-sesion-directa, mensaje-dolar, skill-instalada, sesion-solo-po).
 # Todo lo que produce firmas pasa por `bloqueo_guard` (archivado en
 # `archivo_sesiones._firmas_sesion`, re-derivado en `dream._firmas_desde_archivo`
@@ -71,6 +71,7 @@ REGLAS_GUARD = frozenset({
     "git-reset-hard", "git-clean", "git-add-todo", "git-commit-todo",
     "git-cierre-administrado", "integrar-a-main", "pm-sesion-directa",
     "mensaje-dolar", "skill-instalada", "sesion-solo-po", "error-plugin",
+    "question",
 })
 
 

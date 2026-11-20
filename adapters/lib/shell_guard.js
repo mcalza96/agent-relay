@@ -131,23 +131,13 @@ export function enforceSkillInstalada(root, event) {
 // sacó capturas contra producción; otros cinco scripts captura-*.ts hacían lo mismo. Un dev no
 // verifica con login: se lo pasa al PO, que levanta un localhost para el dueño. Se mira el
 // comando y cada archivo que nombra, porque `npx tsx scripts/captura.ts` no dice la cookie.
-// SIN-QUESTION (2026-11-20): ningún dev ni PM pregunta al humano con `question`;
-// preguntan por buzón. La identidad es la que ya existe (worktree dev, registro de PM,
-// AGENT_RELAY_BUZON), nunca el título de la sesión. PO y sesiones fuera de relay pasan.
+// SIN-QUESTION (2026-11-20, devolución F1): ningún dev ni PM pregunta al humano con `question`;
+// preguntan por buzón. La identidad no depende del registro de PM
+// (candado `test_no_hay_interruptor`: el guard nunca lo lee):
+// worktree dev o `AGENT_RELAY_BUZON=PM-*`. Todo lo demás (PO, sesión fuera de
+// relay, dueño interactivo) pasa. Nunca el título de la sesión.
 export function rolPregunta(sessionID, projectDir, inboxRoot) {
   try { if (devWorktree(projectDir)) return { rol: "dev", detalle: "worktree-dev" }; } catch {}
-  try {
-    const raw = readFileSync(join(inboxRoot, ".pm-sessions.json"), "utf8");
-    for (const [buzon, entry] of Object.entries(JSON.parse(raw) || {})) {
-      const id = typeof entry === "string" ? entry : entry?.id;
-      const harness = typeof entry === "string" ? "opencode" : (entry?.harness || "opencode");
-      if (id && id === sessionID && harness === "opencode") {
-        if (buzon === "PO") return { rol: "po", detalle: "registro-po" };
-        if (/^PM-/.test(buzon)) return { rol: "pm", detalle: `registro-${buzon}` };
-        return { rol: null, detalle: null };
-      }
-    }
-  } catch {}
   if (/^PM-/.test((process.env.AGENT_RELAY_BUZON || "").trim()))
     return { rol: "pm", detalle: "AGENT_RELAY_BUZON" };
   return { rol: null, detalle: null };

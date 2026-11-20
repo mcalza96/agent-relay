@@ -631,8 +631,9 @@ class ServidorPorWorktreeTest(unittest.TestCase):
 class SinQuestionTest(unittest.TestCase):
     """SIN-QUESTION (2026-11-20): devs y PMs no usan `question`; preguntan por buzón.
 
-    El rol sale de la identidad que ya existe (worktree dev, registro de PM,
-    AGENT_RELAY_BUZON), nunca del título. PO y sesiones fuera de relay pasan."""
+    El rol sale de la identidad que no depende del registro de PM
+    (candado `test_no_hay_interruptor`): worktree dev o AGENT_RELAY_BUZON,
+    nunca del título. PO y sesiones fuera de relay pasan."""
 
     HOOK = (f"const {{createGuard}}=await import({json.dumps(os.path.abspath(GUARD))});"
             "let before;await createGuard(process.argv[1]).setup({location:{directory:process.argv[1]},"
@@ -662,7 +663,7 @@ class SinQuestionTest(unittest.TestCase):
                        "branch": "dev/SIN-QUESTION", "gestion": gestion}, f)
         return wt, inbox
 
-    def _pm_project(self, temp, registry):
+    def _pm_project(self, temp):
         project = os.path.join(temp, "principal")
         os.makedirs(project)
         gestion = os.path.join(temp, "gestion")
@@ -670,8 +671,6 @@ class SinQuestionTest(unittest.TestCase):
         os.makedirs(inbox)
         with open(os.path.join(project, ".scrum.toml"), "w") as f:
             f.write(f'[project]\ngestion = "{gestion}"\n')
-        with open(os.path.join(inbox, ".pm-sessions.json"), "w") as f:
-            json.dump(registry, f)
         return project, inbox
 
     def _corre(self, project, casos, env):
@@ -699,23 +698,20 @@ class SinQuestionTest(unittest.TestCase):
             res = self._corre(wt, [["shell", "ses_dev"]], self._env())
             self.assertEqual(res, ["permitido"])
 
-    def test_pm_registrado_bloqueado_po_y_fuera_de_relay_permitidos(self):
+    def test_pm_por_buzon_bloqueado_po_y_fuera_de_relay_permitidos(self):
         with tempfile.TemporaryDirectory() as temp:
-            project, inbox = self._pm_project(temp, {
-                "PM-eje": {"id": "ses_pm", "harness": "opencode"},
-                "PO": {"id": "ses_po", "harness": "opencode"},
-                "PM-otro": {"id": "ses_otro", "harness": "claude"}})
-            res = self._corre(project, [["question", "ses_pm"],
-                                        ["question", "ses_po"],
-                                        ["question", "ses_x"]], self._env())
-            self.assertTrue(res[0].startswith("bloqueado: question (pm, registro-PM-eje)"), res)
+            project, inbox = self._pm_project(temp)
+            # PM: AGENT_RELAY_BUZON propio, sin leer ningún registro
+            res = self._corre(project, [["question", "ses_pm"]],
+                              self._env(AGENT_RELAY_BUZON="PM-eje"))
+            self.assertTrue(res[0].startswith("bloqueado: question (pm, AGENT_RELAY_BUZON)"), res)
             self.assertIn("--to PO --from", res[0])
-            self.assertEqual(res[1], "permitido", res)
-            self.assertEqual(res[2], "permitido", res)
-            # el registro de otro harness no identifica a esta sesión opencode
-            res = self._corre(project, [["question", "ses_otro"]],
-                              self._env())
-            self.assertEqual(res, ["permitido"])
+            # PO (AGENT_RELAY_BUZON=PO) y sesión fuera de relay (sin buzón): pasan
+            res = self._corre(project, [["question", "ses_po"]],
+                              self._env(AGENT_RELAY_BUZON="PO"))
+            self.assertEqual(res, ["permitido"], res)
+            res = self._corre(project, [["question", "ses_x"]], self._env())
+            self.assertEqual(res, ["permitido"], res)
             with open(os.path.join(inbox, ".bloqueos.log"), encoding="utf-8") as f:
                 linea = f.read().strip()
             sid, cmd, regla = firmas._linea_bloqueo(linea)
@@ -723,7 +719,7 @@ class SinQuestionTest(unittest.TestCase):
 
     def test_buzon_en_entorno_identifica_pm_sin_registro(self):
         with tempfile.TemporaryDirectory() as temp:
-            project, _ = self._pm_project(temp, {})
+            project, _ = self._pm_project(temp)
             res = self._corre(project, [["question", "ses_nueva"]],
                               self._env(AGENT_RELAY_BUZON="PM-eje"))
             self.assertTrue(res[0].startswith("bloqueado: question (pm, AGENT_RELAY_BUZON)"), res)

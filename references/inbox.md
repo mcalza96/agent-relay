@@ -58,7 +58,7 @@ mailbox and the wake wakes it. A PM does the same toward the PO. Waiting for a
 long command is not a question either: it already runs in the background
 (`background: true`) and the harness notifies the session when it finishes.
 The opencode adapter enforces it (`guard.js`: `question` blocked in dev and PM
-sessions, identified by dev worktree, PM registry or `AGENT_RELAY_BUZON` —
+sessions, identified by dev worktree or `AGENT_RELAY_BUZON` —
 never by session title; PO and interactive owner sessions pass).
 
 ## When a PM does not write
