@@ -78,6 +78,10 @@ POR_DEFECTO: dict[str, float] = {
     "dp_enjambre_min": 10,
     "dp_atasco_min": 15,
     "dp_atasco_wakes": 3,
+    # VIGILANTE-TURNOS (dueño 2026-11-19, M-721): turno dev busy sin
+    # actualizacion de ninguna parte del turno mas alla de esto se corta
+    # (300 s = 5 min; los atipicos de dream fueron 17-22 min colgados).
+    "dp_turno_sin_tokens_s": 300,
     # M-598 (ESCALA-DUENO): pasado este numero de reenvios (wakes) de un
     # mismo sin-leer sin ack, `wake` entrega resumen en vez del cuerpo y
     # `check` marca ATASCO aunque la sesion siga activa. Vivia como
