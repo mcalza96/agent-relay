@@ -100,7 +100,14 @@ class DevWorktreeFixture:
     def commit(self, entry, text='entrega'):
         path=Path(entry['directory'])/'resultado.txt'
         path.write_text(text+'\n')
-        self.git('add','resultado.txt',repo=entry['directory'])
+        # ROJO-EN-REGISTRO: registrar-pr corre el rojo acotado a los tests que
+        # toca el PR; sin test que falle sin el fix no registra. El fixture
+        # trae su propio detector: existe solo con la entrega.
+        test = Path(entry['directory'])/'test_resultado.py'
+        test.write_text("import pathlib,unittest\nclass T(unittest.TestCase):\n"
+                        "    def test_existe(self):\n"
+                        "        self.assertTrue(pathlib.Path('resultado.txt').is_file())\n")
+        self.git('add','resultado.txt','test_resultado.py',repo=entry['directory'])
         self.git('commit','-qm','Entrega del fixture',repo=entry['directory'])
         return self.git('rev-parse','HEAD',repo=entry['directory'])
 
@@ -751,7 +758,14 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
                       '    def test_x(self):\n        pass\n')
         self.git('commit', '-qam', 'borra assert sin motivo', repo=e['directory'])
         sha = self.git('rev-parse', 'HEAD', repo=e['directory'])
-        self.deliver(e, sha)
+        # ROJO-EN-REGISTRO: el test modificado pasa sobre la base (no detecta
+        # nada), así que el registro exige la excepción declarada; el candado
+        # de este test (el --candados-ok de mergear) queda intacto.
+        dw.deliver(str(self.root), e['id'], sha, e['directory'])
+        self.pr_number, self.pr_sha, self.pr_branch = 1, sha, e['branch']
+        dw.register_pr(str(self.root), e['id'], 1, sha,
+                       sin_rojo='el PR solo debilita un test sin tocar producción; lo cubre --candados-ok')
+        dw.register_preview(str(self.root), e['id'], 1, None, None, None, None)
         merges = []
         def gh_extra(*args):
             if args[:2] == ('pr', 'merge'):

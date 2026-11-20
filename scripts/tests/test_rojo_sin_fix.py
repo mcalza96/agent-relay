@@ -53,7 +53,7 @@ class RojoSinFixTest(unittest.TestCase):
 
     def test_test_tautologico_bloquea(self):
         head = self.commit({"src.py": "def f(): return 2\n", "test_src.py": TEST_TAUTOLOGICO})
-        with self.assertRaisesRegex(ValueError, "rojo sin el fix: el gate pasa con la producción de la base"):
+        with self.assertRaisesRegex(ValueError, "rojo sin el fix: los tests del PR pasan sobre la base"):
             self.rojo(head)
 
     def test_produccion_sin_test_bloquea(self):
@@ -68,11 +68,17 @@ class RojoSinFixTest(unittest.TestCase):
         except ValueError:
             self.fail("el gate debió fallar sin nuevo.py: ningún test detecta el fix")
 
-    def test_solo_tests_no_corre_el_gate(self):
+    def test_solo_tests_corre_acotado_sin_suite_completa(self):
+        # ROJO-EN-REGISTRO: un PR que solo toca tests también corre el rojo,
+        # acotado a esos tests y nunca la suite completa.
         head = self.commit({"test_src.py": TEST_TAUTOLOGICO})
-        with patch.object(dw, "_correr_en_temporal") as correr:
-            self.rojo(head)
-        correr.assert_not_called()
+        with patch.object(dw, "_correr_en_temporal", wraps=dw._correr_en_temporal) as correr:
+            with self.assertRaisesRegex(ValueError, "pasan sobre la base"):
+                self.rojo(head)
+        self.assertEqual(len(correr.call_args_list), 1)
+        comando = correr.call_args_list[0][0][2]
+        self.assertIn("test_src", comando)
+        self.assertNotIn("discover", comando)
 
     def test_clasifica_tests_de_varios_lenguajes(self):
         tests = ["scripts/tests/x.py", "test_a.py", "a_test.go", "lib/a.test.ts", "b.spec.js",
