@@ -4,8 +4,6 @@
 test_dist_bin.DistBinTest
 test_dist_modo.ConvivenciaTest
 test_dream_ciclo.ReworkMergeGitLog
-test_dream_observa.TestCli
-test_dream_observa.TestGit
 test_dream_pmpo.CliTest
 test_ejec_dp.OportunidadesTest
 test_guard.SinQuestionTest
