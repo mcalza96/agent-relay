@@ -70,6 +70,7 @@ ESPERADOS = {
     "ticket_p90_s": 0, "gate_p90_s": 0, "cita_minima": 20,
     "dp_stop_min": 30, "dp_po_claude_min": 60, "dp_enjambre_min": 10,
     "dp_atasco_min": 15, "dp_atasco_wakes": 3, "dp_tope_reenvios": 5,
+    "dp_turno_sin_tokens_s": 300,
 }
 
 
