@@ -17,6 +17,14 @@ import uuid
 import gestion
 
 
+def _anotar_relevo(root: str, pm: str, old: str, new: str) -> None:
+    """El relevo deja en `.wakes.log` el ID anterior y el nuevo (SESION-RELEVADA):
+    es la trazabilidad de qué sesión quedó vigente. Importación tardía: este
+    módulo lo usa el driver opencode y `despertar_nucleo` es solo stdlib."""
+    import despertar_nucleo
+    despertar_nucleo.registrar(root, pm, f"relevo {old} -> {new}")
+
+
 REGISTRY = ".pm-sessions.json"
 
 
@@ -155,4 +163,6 @@ def configure(db, root, pm, *, create, candidates, busy, adopt=None, replace=Non
                 raise RuntimeError(f"alta pendiente para {sid}. Repite el mismo comando para verificarla")
         records[pm] = {"id": sid, "harness": "opencode"}
         save(root, records)
+        if replace is not None:
+            _anotar_relevo(root, pm, replace, sid)
         return sid

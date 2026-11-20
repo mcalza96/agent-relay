@@ -309,6 +309,88 @@ def buzon_propio(root: str, titulo: str | None = None, sesion: str | None = None
     return titulo if titulo in mailboxes(root) else None
 
 
+# SESION-RELEVADA (2026-11-20): una sesión de PM reemplazada no puede seguir
+# actuando. El guard pregunta aquí (nunca lee el registro él mismo) y bloquea
+# lo que muta estado cuando la respuesta es `relevada`.
+_TITULO_PM = re.compile(r"^\s*(PO|PM-[\w.-]+)")
+
+
+def _titulo_sesion(sesion: str, db_path: str | None = None) -> str | None:
+    """El buzón que la sesión reclama por su título de opencode, o None.
+
+    Solo cuenta si nombra un buzón gestionado (`PM-*`, `PO`, con sufijos como
+    `PM-auditoria (relevo)`). Sin base, sin columna o sin título, None.
+    """
+    import sqlite3
+    db_file = db_path or os.environ.get("OPENCODE_DB") or os.path.expanduser(
+        "~/.local/share/opencode/opencode.db")
+    if not db_file or not os.path.exists(db_file):
+        return None
+    try:
+        with closing(sqlite3.connect(f"file:{db_file}?mode=ro", uri=True)) as db:
+            fila = db.execute("select title from session_v2 where id = ?", (sesion,)).fetchone()
+    except Exception:
+        return None
+    if not fila or not fila[0]:
+        return None
+    m = _TITULO_PM.match(str(fila[0]))
+    if not m:
+        return None
+    buzon = plain(m.group(1))
+    return buzon if pm_sessions.managed(buzon) else None
+
+
+def relevo_estado(root: str, sesion: str, db_path: str | None = None) -> tuple[str, str | None, str | None]:
+    """(estado, buzon, vigente) de una sesión frente al registro de PM/PO.
+
+    - `vigente`: la sesión ES la registrada para su buzón.
+    - `relevada`: reclama un buzón gestionado con registro a nombre de otra
+      sesión (`vigente` trae ese ID para el mensaje del guard).
+    - `ajena`: no reclama ningún buzón gestionado con registro (dev, fuera de
+      relay, buzón sin alta): el guard la deja pasar.
+    El reclamo sale de `AGENT_RELAY_BUZON`, el título o la última lectura
+    (misma base que `buzon_propio`); el registro decide. Nunca falla: sin
+    base o con falla, `ajena`.
+    """
+    sesion = (sesion or "").strip()
+    if not sesion:
+        return ("ajena", None, None)
+    try:
+        records = pm_sessions.registry(root)
+    except Exception:
+        return ("ajena", None, None)
+    for pm, entry in records.items():
+        if isinstance(entry, dict) and entry.get("id") == sesion and not entry.get("creating"):
+            return ("vigente", pm, sesion)
+    reclamos: list[str] = []
+    env = (os.environ.get("AGENT_RELAY_BUZON") or "").strip()
+    if env and pm_sessions.managed(plain(env)):
+        reclamos.append(plain(env))
+    try:
+        titulo = _titulo_sesion(sesion, db_path)
+    except Exception:
+        titulo = None
+    if titulo and titulo not in reclamos:
+        reclamos.append(titulo)
+    try:
+        leido, _ = _buzon_por_sesion(root, sesion, db_path)
+    except Exception:
+        leido = None
+    if leido and pm_sessions.managed(plain(leido)) and plain(leido) not in reclamos:
+        reclamos.append(plain(leido))
+    for buzon in reclamos:
+        entry = records.get(buzon)
+        if not isinstance(entry, dict):
+            continue
+        vigente = entry.get("id")
+        if not vigente or entry.get("creating"):
+            continue
+        if vigente == sesion:
+            return ("vigente", buzon, vigente)
+        return ("relevada", buzon, vigente)
+    return ("ajena", None, None)
+
+
 def commands(data: str) -> list[str]:
     """Los comandos shell que corrió un mensaje guardado: solo la entrada, nunca la salida."""
     try:
@@ -1260,6 +1342,10 @@ def main(argv: list[str] | None = None) -> int:
                    help="título de la sesión (el buzón solo si lo nombra exacto)")
     p.add_argument("--sesion", default=None,
                    help="id de sesión de opencode (el último buzón que esa sesión leyó)")
+    rl = sub.add_parser("relevada", help="si una sesión PM/PO fue reemplazada: vigente, relevada o ajena")
+    rl.add_argument("root")
+    rl.add_argument("--sesion", required=True, help="id de sesión a evaluar")
+    rl.add_argument("--db", default=None, help="base opencode (por defecto, OPENCODE_DB)")
     c = sub.add_parser("check", help="flag messages unread for too long")
     c.add_argument("root")
     c.add_argument("--max-hours", type=float, default=4)
@@ -1315,6 +1401,14 @@ def main(argv: list[str] | None = None) -> int:
             out = pending(args.root, buzon_propio(args.root, titulo=args.titulo, sesion=args.sesion))
             if out:
                 print(out)
+        elif args.cmd == "relevada":
+            estado, buzon, vigente = relevo_estado(args.root, args.sesion, args.db)
+            if estado == "relevada":
+                print(f"relevada {buzon} {vigente}")
+            elif estado == "vigente":
+                print(f"vigente {buzon}")
+            else:
+                print("ajena")
         elif args.cmd == "registrar":
             import despertar
             entry = despertar.registrar_sesion(args.root, args.buzon, args.harness, args.sesion)
