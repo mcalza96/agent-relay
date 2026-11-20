@@ -530,10 +530,19 @@ class OportunidadesTest(unittest.TestCase):
         self.assertFalse(any("espera: QQ-7" in line for line in lineas2))
         self.assertEqual([f for f in flags2 if "[oportunidades]" in f], [])
 
-    def test_pm_con_pr_registrado_no_es_libre(self):
+    def test_pm_con_pr_registrado_sigue_libre(self):
         inbox.send(self.root, "PM-a", "PO", "hola", "2026-11-19 10:00 -0300")
         self.fila("QQ-1", estado="open 2026-11-19", dep="QQ-0")
         self.ticket("QQ-1", ["scripts/a.py"])
+        self.entrega("QQ-9--PM-a--20261119120000-1", "PM-a", "QQ-9", pr=5)
+        lineas, _ = self.diagnostico()
+        self.assertTrue(any("lanzable: QQ-1" in line for line in lineas))
+
+    def test_pm_con_pr_registrado_bloquea_choque_con_sus_archivos(self):
+        inbox.send(self.root, "PM-a", "PO", "hola", "2026-11-19 10:00 -0300")
+        self.fila("QQ-1", estado="open 2026-11-19", dep="QQ-0")
+        self.ticket("QQ-1", ["scripts/a.py"])
+        self.ticket("QQ-9", ["scripts/a.py"])
         self.entrega("QQ-9--PM-a--20261119120000-1", "PM-a", "QQ-9", pr=5)
         lineas, _ = self.diagnostico()
         self.assertFalse(any("lanzable: QQ-1" in line for line in lineas))

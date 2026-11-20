@@ -179,3 +179,7 @@ autoriza merge. Errores de consulta se registran como fallo de observación, no 
 
 El registro de avisos vive en inbox y persiste aunque se archiven mensajes; no se consulta solo
 la primera página de PRs. No requiere webhook ni otro servicio.
+
+Con PR en revisión se congela la línea, no el trabajo: el barrido de oportunidades sigue
+listando como lanzables los tickets siguientes sin choque con los archivos del PR, y el PM los
+integra después del merge (`scripts/inbox.py`: `_oportunidades`, `_archivos_pr_por_pm`).
