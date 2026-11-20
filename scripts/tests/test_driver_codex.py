@@ -108,6 +108,16 @@ class TrioTest(unittest.TestCase):
         self.assertTrue(wake_codex.sesion_ocupada("hilo-nuevo", home=tmp.name))
         self.assertFalse(wake_codex.sesion_ocupada("hilo-done", home=tmp.name))
 
+    def test_rollout_sin_compresion_cuenta_como_actividad(self):
+        with tempfile.TemporaryDirectory() as home:
+            carpeta = os.path.join(home, "sessions", "2026", "11", "20")
+            os.makedirs(carpeta)
+            ruta = os.path.join(carpeta, "rollout-2026-11-20T15-00-00-hilo-activo.jsonl")
+            with open(ruta, "w", encoding="utf-8") as f:
+                f.write("{}\n")
+            os.utime(ruta, (1000, 1000))
+            self.assertTrue(wake_codex._rollout_reciente(home, "hilo-activo", ahora=1001))
+
     def test_entregar_con_runner_falso(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

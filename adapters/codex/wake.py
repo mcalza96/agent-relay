@@ -100,9 +100,9 @@ def _rollout_reciente(home: str, sid: str, ahora: float | None = None,
     ahora = time.time() if ahora is None else ahora
     if frescura_s is None:
         frescura_s = umbrales.POR_DEFECTO["codex_ocupada_frescura_s"]
-    patron = os.path.join(home, "sessions", "*", "*", "*", f"rollout-*-{sid}.jsonl.zst")
+    patron = os.path.join(home, "sessions", "*", "*", "*", f"rollout-*-{glob.escape(sid)}.jsonl")
     try:
-        mtimes = [os.path.getmtime(p) for p in glob.glob(patron)]
+        mtimes = [os.path.getmtime(p) for p in glob.glob(patron) + glob.glob(patron + ".zst")]
     except OSError:
         return False
     return any(ahora - m < frescura_s for m in mtimes)
