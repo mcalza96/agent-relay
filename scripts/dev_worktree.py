@@ -1728,12 +1728,15 @@ def _correr_en_temporal(project: str, tip: str, comando: str, preparar=None, top
     `despues(temporal)` corre antes de retirar el temporal y su retorno viaja
     con el código: sin `despues` devuelve el código; con `despues` devuelve
     (código, retorno de `despues`).
-    El hijo hereda `SCRUM_SUITE_SLOT`: si corre otra suite completa, no pide
-    otro cupo (la suite que corre dentro del gate ya cuenta)."""
+    El hijo hereda el cupo solo cuando el gate lo pasa explícitamente
+    (`SCRUM_SUITE_SLOT` + `SCRUM_SUITE_HIJA` inyectados en su entorno, que
+    el guard consume de un solo uso): una suite anidada que no es hija del
+    gate ve el entorno limpio y cuenta su propio cupo (P7-R2)."""
     if tope is None:
         tope = _tope_gate(project)
     import suite_semaforo
     with suite_semaforo.con_cupo():
+        indice = suite_semaforo.cupo_actual()
         base = tempfile.mkdtemp(prefix="gate-")
         temporal = os.path.join(base, "wt")
         try:
@@ -1741,7 +1744,12 @@ def _correr_en_temporal(project: str, tip: str, comando: str, preparar=None, top
             _link_modules(project, temporal)
             if preparar:
                 preparar(temporal)
-            entorno = {**os.environ, "VERIFICAR_COMMIT_LOCK_DIR": os.path.join(base, "lock")}
+            entorno = {k: v for k, v in os.environ.items()
+                       if k not in (suite_semaforo.SLOT_ENV, suite_semaforo.HIJO_ENV)}
+            entorno["VERIFICAR_COMMIT_LOCK_DIR"] = os.path.join(base, "lock")
+            if indice is not None:
+                entorno[suite_semaforo.SLOT_ENV] = str(indice)
+                entorno[suite_semaforo.HIJO_ENV] = "1"
             codigo, salida = _correr_con_tope(["sh", "-c", comando], temporal, entorno, tope)
             if salida:
                 sys.stdout.write(salida)

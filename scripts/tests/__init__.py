@@ -76,24 +76,28 @@ def _resumen_tope():
 
 atexit.register(_resumen_tope)
 
-# Semáforo QTEST-6 paso 7 (dueño vía claude M-901): tope de suites completas.
-# Guard: la suite completa (`discover` sin `-p`/`-k`, sea del gate o lanzada
-# a mano) pasa por el mismo semáforo de `suite_semaforo` (TOPE_SUITES cupos,
-# un solo punto de entrada). Un proceso que ya trae cupo (el hijo del gate,
-# que hereda SCRUM_SUITE_SLOT) no pide otro. Corridas con filtro (`-p` de un
-# archivo, M-909) no piden cupo: iterar sobre el archivo tocado no espera.
+# Semáforo QTEST-6 paso 7 (dueño vía claude M-901), anidación P7-R2:
+# tope de suites completas con un solo punto de entrada. Guard: la suite
+# completa (`discover` sin `-p`/`-k`, sea del gate o lanzada a mano) reclama
+# su cupo con `reclamar_para_suite`. La hija explícita del gate (marca
+# `SCRUM_SUITE_HIJA` que `_correr_en_temporal` inyecta solo en el entorno
+# del hijo) reusa el cupo del padre sin pedir otro; cualquier otra suite
+# anidada cuenta el suyo aunque el entorno traiga `SCRUM_SUITE_SLOT`
+# espurio. Corridas con filtro (`-p` de un archivo, M-909) no piden cupo:
+# iterar sobre el archivo tocado no espera.
 import sys as _sys
 
 _sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import suite_semaforo as _semaforo
 
-if _semaforo.SLOT_ENV not in os.environ and _semaforo.es_suite_completa(_sys.argv):
-    _indice_cupo, _espera_cupo = _semaforo.adquirir()
-    os.environ[_semaforo.SLOT_ENV] = str(_indice_cupo)
+_modo_cupo, _indice_cupo, _espera_cupo = _semaforo.reclamar_para_suite(_sys.argv)
+
+if _modo_cupo == "nuevo":
     print(f"[semaforo-suites] cupo {_indice_cupo + 1}/{_semaforo.TOPE_SUITES} "
           f"tras espera {round(_espera_cupo, 2)} s")
+elif _modo_cupo == "heredado":
+    print(f"[semaforo-suites] cupo heredado del gate ({_indice_cupo + 1}/"
+          f"{_semaforo.TOPE_SUITES})")
 
-    def _soltar_cupo() -> None:
-        _semaforo.liberar(_indice_cupo)
-
-    atexit.register(_soltar_cupo)
+if _modo_cupo is not None:
+    atexit.register(_semaforo.soltar_reclamo)
