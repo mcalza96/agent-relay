@@ -30,7 +30,7 @@ class WakeTest(unittest.TestCase):
         self.db = sqlite3.connect(wake.DB)
         self.db.executescript(
             "create table session_v2 (id text, parent_id text, directory text, time_archived int,"
-            " time_busy int, time_idle int);"
+            " time_busy int, time_idle int, time_created int);"
             "create table session_message (session_id text, type text, time_created int, data text);")
         self.sent = []
 
@@ -39,8 +39,8 @@ class WakeTest(unittest.TestCase):
         self.tmp.cleanup()
 
     def session(self, sid, command, t, parent=None, busy=False, to=None):
-        self.db.execute("insert into session_v2 values (?,?,?,null,?,?)",
-                        (sid, parent, self.project, 2 if busy else 1, 1 if busy else 2))
+        self.db.execute("insert into session_v2 values (?,?,?,null,?,?,?)",
+                        (sid, parent, self.project, 2 if busy else 1, 1 if busy else 2, t * 1000))
         if to:
             self.db.execute("insert into session_message values (?,'user',?,?)",
                             (sid, t - 0.5, json.dumps({"content": [{"type": "text", "text": f"TO: {to} (opencode)"}]})))
@@ -484,6 +484,66 @@ class WakeTest(unittest.TestCase):
         self.db.commit()
         self.assertEqual(self.nudge(13 * 60), [])             # idle 13 h: a retired PM
         self.assertEqual(self.sent, [])
+
+    def test_sweep_sesion_sin_idle_cuenta_desde_created(self):
+        # RELEVO-SIN-WAKE: una sesión que nunca tuvo turno tiene time_idle NULL; el barrido
+        # cuenta su idle desde time_created, nunca desde la época 0 (que la saltaba como stale).
+        self.session("ses_ui", f"inbox.py read {self.root} PM-ui", 1, to="PM-ui")
+        self.db.execute("update session_v2 set time_busy = null, time_idle = null,"
+                        " time_created = ? where id = 'ses_ui'", ((60 * 60 - 25 * 60) * 1000,))
+        self.db.commit()
+        inbox.send(self.root, "PM-ui", "PO", "x")
+        out = self.nudge(60)
+        self.assertTrue(any("nudged after 25 min idle" in d for d in out), out)
+        self.assertEqual(len(self.sent), 1)
+
+    def test_sweep_sesion_nueva_sin_idle_espera(self):
+        # Creada hace menos de idle_s: el barrido la espera, no la empuja.
+        self.session("ses_ui", f"inbox.py read {self.root} PM-ui", 1, to="PM-ui")
+        self.db.execute("update session_v2 set time_busy = null, time_idle = null,"
+                        " time_created = ? where id = 'ses_ui'", ((60 * 60 - 5 * 60) * 1000,))
+        self.db.commit()
+        inbox.send(self.root, "PM-ui", "PO", "x")
+        self.assertEqual(self.nudge(60), [])
+        self.assertEqual(self.sent, [])
+
+    def test_sweep_sin_idle_ni_created_no_parte_de_epoca(self):
+        # Sin ningún reloj la salta en vez de calcular el idle desde la época 0.
+        self.session("ses_ui", f"inbox.py read {self.root} PM-ui", 1, to="PM-ui")
+        self.db.execute("update session_v2 set time_busy = null, time_idle = null,"
+                        " time_created = null where id = 'ses_ui'")
+        self.db.commit()
+        inbox.send(self.root, "PM-ui", "PO", "x")
+        self.assertEqual(self.nudge(60), [])
+        self.assertEqual(self.sent, [])
+
+    def test_relevo_con_pendientes_corre_el_wake(self):
+        # RELEVO-SIN-WAKE: el relevo termina corriendo el wake del buzón si tiene no leídos.
+        from unittest.mock import patch
+        self.session("ses_vieja", f"inbox.py read {self.root} PM-ui", 1, to="PM-ui")
+        self.session("ses_nueva", f"inbox.py read {self.root} PM-ui", 2, to="PM-ui")
+        wake.pm_sessions.save(self.root, {**wake.pm_sessions.registry(self.root),
+                                          "PM-ui": {"id": "ses_vieja"}})
+        for i in range(3):
+            inbox.send(self.root, "PM-ui", "PO", f"pendiente {i}")
+        with patch.object(wake.pm_sessions, "api", return_value=[]), \
+             patch.object(wake, "send_prompt", lambda sid, text: self.sent.append((sid, text))):
+            self.assertEqual(wake.manage_pm([self.root, "PM-ui", "--adoptar", "ses_nueva",
+                                             "--reemplazar", "ses_vieja"]), 0)
+        self.assertEqual(wake.pm_sessions.registry(self.root)["PM-ui"]["id"], "ses_nueva")
+        self.assertEqual([sid for sid, _ in self.sent], ["ses_nueva"])
+        self.assertIn("M-1", self.sent[0][1])
+        with open(wake.log_path(self.root), encoding="utf-8") as f:
+            self.assertTrue(any("woke ses_nueva for M-1 M-2 M-3" in line for line in f))
+
+    def test_alta_sin_pendientes_no_corre_wake(self):
+        # Sin no leídos no hay wake.
+        from unittest.mock import patch
+        self.session("ses_nueva", f"inbox.py read {self.root} PM-ui", 1, to="PM-ui")
+        wake.pm_sessions.save(self.root, {})
+        with patch.object(wake, "run") as mock_run:
+            self.assertEqual(wake.manage_pm([self.root, "PM-ui", "--adoptar", "ses_nueva"]), 0)
+        mock_run.assert_not_called()
 
 
 @salta_en_rapido
