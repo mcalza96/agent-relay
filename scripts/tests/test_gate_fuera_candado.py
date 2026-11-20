@@ -34,7 +34,7 @@ class GateFueraCandadoTest(fixtures.DevWorktreeFixture, unittest.TestCase):
         e, sha = self._entregado()
         empezado = threading.Event()
 
-        def gate_lento(project, tip, ticket=None, pr=None):
+        def gate_lento(project, tip, ticket=None, pr=None, *, clase="mejora"):
             empezado.set()
             time.sleep(5)
             return tip
@@ -53,7 +53,7 @@ class GateFueraCandadoTest(fixtures.DevWorktreeFixture, unittest.TestCase):
         e, sha = self._entregado()
         otro = self.commit(e, text="cambio posterior")
 
-        def gate_que_mueve_head(project, tip, ticket=None, pr=None):
+        def gate_que_mueve_head(project, tip, ticket=None, pr=None, *, clase="mejora"):
             self.pr_sha = otro
             return tip
 

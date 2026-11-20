@@ -38,7 +38,7 @@ a reemplazada without reemplazada-por: or outside decisiones/archivadas/, a cump
 outside archivadas/, a temporal without caduca:, and an in-force directive or a vigente
 decision relying on a superseded id or a reemplazada file (naming it to declare the
 replacement is fine). A temporal's expiry prints as AVISO: the condition is prose and
-the PO verifies it.
+the PO verifies it. Also checks the class fields in sibling */tickets/*.md.
 
 Exit code: 0 if nothing was flagged, 1 otherwise, 2 on usage errors.
 """
@@ -324,7 +324,47 @@ def check_dir(root: str, max_anchor_lines: int, stale_days: int = 14,
     if dd is not None:
         dflags, _ = check_decisiones(dd, root)
         flags += dflags
+    gestion_dir = os.path.dirname(os.path.abspath(focus_dir(root)))
+    for ticket in sorted(glob.glob(os.path.join(gestion_dir, "*/tickets/*.md"))):
+        _, errores = _cabecera_ticket(read(ticket) or "")
+        flags.extend(f"{ticket}: {error}" for error in errores)
     return flags
+
+
+CLASES_TICKET = {"clase": {"bug", "mejora"}, "clase-validada": {"PO"}}
+CABECERA_TICKET = re.compile(r"^(?:\*\*(clase(?:-validada)?):\*\*|(clase(?:-validada)?):)[ \t]*(.*)$")
+
+
+def _cabecera_ticket(text: str) -> tuple[dict[str, str], list[str]]:
+    """Lee las claves de clase del primer bloque después del título."""
+    campos, flags = {}, []
+    texto = text.lstrip()
+    if texto.startswith("# "):
+        texto = texto.partition("\n")[2].lstrip()
+    for linea in texto.splitlines():
+        if not linea.strip() or linea.startswith(("#", "```", "~~~")):
+            break
+        dato = CABECERA_TICKET.fullmatch(linea)
+        if dato is None:
+            continue
+        clave = dato[1] or dato[2]
+        valor = dato[3].strip()
+        admitidos = CLASES_TICKET[clave]
+        if clave in campos:
+            flags.append(f"cabecera {clave}: clave repetida")
+        if valor not in admitidos:
+            flags.append(f"cabecera {clave}: {valor!r}, se admite " + " o ".join(sorted(admitidos)))
+        campos[clave] = valor
+    return campos, flags
+
+
+def clase_ticket(path: str | os.PathLike | None) -> str:
+    """Solo un ticket con cabecera válida y validación del PO tiene clase bug."""
+    texto = read(path) if path is not None else None
+    campos, flags = _cabecera_ticket(texto or "")
+    if not flags and campos.get("clase") == "bug" and campos.get("clase-validada") == "PO":
+        return "bug"
+    return "mejora"
 
 
 def decisiones_dir_for(focus_root: str) -> str | None:
@@ -568,7 +608,10 @@ def main(argv: list[str] | None = None) -> int:
         if text is None:
             print(f"error: cannot read {args.file}", file=sys.stderr)
             return 2
-        flags = check(text, args.max_anchor_lines, args.max_anchor_bytes)
+        if os.path.basename(os.path.dirname(args.file)) == "tickets":
+            _, flags = _cabecera_ticket(text)
+        else:
+            flags = check(text, args.max_anchor_lines, args.max_anchor_bytes)
         avisos = []
     for flag in flags:
         print(f"FLAG {flag}")
