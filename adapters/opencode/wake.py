@@ -74,6 +74,7 @@ import time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../scripts"))
 import archivo_sesiones  # noqa: E402
 import archivar  # noqa: E402
+import barrido_lider  # noqa: E402
 import focus  # noqa: E402
 import candados  # noqa: E402
 import cierre_auto  # noqa: E402
@@ -1876,6 +1877,14 @@ def main(argv: list[str]) -> int:
             print("uso: wake.py --reap <repo> [--en-seco]", file=sys.stderr)
             return 2
         root = mailbox_root(repo)
+        # LANZAR-LIDER: un solo --reap por buzón y por minuto. Sin liderazgo se
+        # omite antes de tocar ningún candado (el plugin ya filtra sin lanzar
+        # procesos; esto cubre la invocación a mano).
+        if not barrido_lider.soy_lider(root):
+            msg = "no es líder, se omite este reap"
+            log(root, "reap", msg)
+            print(msg)
+            return 0
         candado = _reap_try_lock(repo)
         if candado is None:
             msg = "otro reap en curso, se omite este reap"
