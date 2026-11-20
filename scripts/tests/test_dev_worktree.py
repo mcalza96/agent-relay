@@ -198,20 +198,26 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         # GATE-CACHE: registrar-pr ya corrió el gate una vez; cerrar falló antes del gate.
         self.assertEqual((self.base/'gate.log').read_text().splitlines(),[sha])
 
-    def test_gate_rojo_busy_y_dirty_preservan_worktree(self):
+    def test_sesion_activa_y_worktree_sucio_preservan_entrega(self):
+        # M-154: cerrar ya no corre el gate (sin suites aunque la marca roja
+        # exista); la sesión no observada como idle y el worktree sucio siguen
+        # bloqueando el retiro.
         e=self.launch();sha=self.commit(e);self.deliver(e,sha);self.integrate(e)
-        (self.base/'gate-red').touch()
-        self.evict_gate_cache()  # GATE-CACHE: cerrar debe correr el gate, no reutilizar el de registrar-pr
-        with self.assertRaisesRegex(ValueError,'gate rechazado'):self.close(e)
-        self.assertTrue(Path(e['directory']).exists())
-        (self.base/'gate-red').unlink()
+        (self.base/'gate-red').touch()  # marca roja: el cierre ya no la mira
         with closing(sqlite3.connect(self.database)) as db, db:db.execute('update session_v2 set time_busy=3')
         with self.assertRaisesRegex(ValueError,'idle'):self.close(e)
         with closing(sqlite3.connect(self.database)) as db, db:db.execute('update session_v2 set time_busy=1')
         (Path(e['directory'])/'resultado.txt').write_text('edición posterior')
         with self.assertRaisesRegex(ValueError,'sin commit'):self.close(e)
         self.assertTrue(Path(e['directory']).exists())
-        self.assertIn(e['branch'],self.git('branch','--list'))
+        (Path(e['directory'])/'resultado.txt').write_text('entrega\n')
+        with patch.object(dw, 'gate', side_effect=AssertionError('cerrar no corre el gate')) as gate:
+            result=self.close(e)
+        gate.assert_not_called()
+        self.assertEqual(result['status'],'closed')
+        self.assertFalse(Path(e['directory']).exists())
+        self.assertNotIn(e['branch'],self.git('branch','--list'))
+        self.assertEqual((self.base/'gate.log').read_text().split(),[sha])  # solo registrar-pr
 
     def test_verde_retira_solo_despues_de_integrar_y_verificar_sha(self):
         e=self.launch();sha=self.commit(e);self.deliver(e,sha);self.integrate(e)
@@ -320,14 +326,36 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         with closing(sqlite3.connect(self.database)) as db, db:db.execute('update session_v2 set time_busy=3')
         with self.assertRaisesRegex(ValueError,'idle'):self.reubicar(a)
 
-    def test_avance_main_durante_gate_impide_retiro(self):
+    def test_cerrar_acepta_sha_ancestro_que_contiene_el_merge(self):
+        # M-154 (caso dream-f8): main avanzó tras el merge; cerrar con el SHA
+        # integrado (ancestro de main que contiene el merge, no el tip exacto)
+        # cierra sin correr suites y sin rechazar.
         e=self.launch();sha=self.commit(e);self.deliver(e,sha);self.integrate(e)
-        gate=self.project/'scripts/verificar-commit.sh'
-        gate.write_text('#!/bin/sh\ngit -c core.hooksPath=/dev/null commit --allow-empty -qm "Avance durante gate"\n')
-        self.evict_gate_cache()  # GATE-CACHE: cerrar debe correr el gate, no reutilizar el de registrar-pr
-        with self.assertRaisesRegex(ValueError,'main cambió'):self.close(e)
+        viejo=self.git('rev-parse','main')
+        (self.project/'ajeno.txt').write_text('avance posterior\n')
+        self.git('add','ajeno.txt');self.git('commit','-qm','Avance posterior en main')
+        self.assertNotEqual(self.git('rev-parse','main'),viejo)
+        with patch.object(dw, 'gate',
+                          side_effect=AssertionError('cerrar no corre el gate')) as gate:
+            result=dw.close(str(self.root),e['id'],viejo,str(self.database))
+        gate.assert_not_called()
+        self.assertEqual((result['status'],result['verified']),('closed',viejo))
+        self.assertFalse(Path(e['directory']).exists())
+        self.assertNotIn(e['branch'],self.git('branch','--list'))
+        self.assertEqual((self.base/'gate.log').read_text().split(),[sha])  # solo registrar-pr
+
+    def test_cerrar_rechaza_sha_que_no_contiene_la_entrega(self):
+        # M-154: un SHA de main anterior al merge no contiene la entrega y se
+        # rechaza con validación barata, antes de tocar nada.
+        e=self.launch();previo=self.git('rev-parse','main');sha=self.commit(e)
+        self.deliver(e,sha);self.integrate(e)
+        with patch.object(dw, 'gate',
+                          side_effect=AssertionError('cerrar no corre el gate')) as gate:
+            with self.assertRaisesRegex(ValueError,'no está integrado'):
+                dw.close(str(self.root),e['id'],previo,str(self.database))
+        gate.assert_not_called()
         self.assertTrue(Path(e['directory']).exists())
-        self.assertIn('locked',self.git('worktree','list','--porcelain'))
+        self.assertIn(e['branch'],self.git('branch','--list'))
 
     def test_sin_registro_de_preview_no_cierra(self):
         e=self.launch();sha=self.commit(e)
@@ -1289,6 +1317,29 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         self.assertEqual(result['cerrados'], [e1['id']])
         self.assertEqual(json.loads(dw.receipt(str(self.root), e2['id']).read_text())['status'], 'descartado')
 
+    def test_close_line_acepta_sha_ancestro_sin_suites(self):
+        # M-154 (caso dream-f8): cerrar --linea X --sincronizar con un SHA
+        # ancestro de main que contiene el merge cierra sin correr suites.
+        self.abrir_linea('repost')
+        e1, _ = self.entregar_en_linea('T-1--PM-test--001')
+        dw.integrate(str(self.root), e1['id'], str(self.database))
+        self.register_pr(e1, self.git('rev-parse', 'pm/repost'), branch='pm/repost', linea=True)
+        dw.register_preview(str(self.root), e1['id'], 1, None, None, None, None)
+        self.git('checkout', 'main')
+        self.git('merge', '--no-ff', '-m', 'Merge PM line repost', 'pm/repost')
+        viejo = self.git('rev-parse', 'main')
+        (self.project / 'ajeno.txt').write_text('avance posterior\n')
+        self.git('add', 'ajeno.txt'); self.git('commit', '-qm', 'avance posterior')
+        self.git('push', '-q', 'origin', 'main')
+        self.assertNotEqual(self.git('rev-parse', 'main'), viejo)
+        with patch.object(dw, 'gate',
+                          side_effect=AssertionError('cerrar no corre el gate')) as gate:
+            result = dw.close_line(str(self.root), 'repost', viejo, str(self.database),
+                                   synchronize=True)
+        gate.assert_not_called()
+        self.assertEqual((result['status'], result['cerrados']), ('closed', [e1['id']]))
+        self.assertFalse(Path(e1['directory']).exists())
+
 
 @salta_en_rapido
 class GateDescartarTest(DevWorktreeFixture, unittest.TestCase):
@@ -1313,16 +1364,16 @@ class GateDescartarTest(DevWorktreeFixture, unittest.TestCase):
         self.assertFalse((self.base/'candado').exists())
         self.assertFalse((self.base/'gate.log').exists())
 
-    def test_gate_declarado_rojo_conserva_worktree_y_no_deja_temporal(self):
+    def test_gate_declarado_rojo_ya_no_bloquea_el_cierre(self):
+        # M-154: cerrar no corre suites; el gate declarado (aunque esté rojo)
+        # ya corrió en registrar-pr y no se re-corre al cerrar.
         e = self.launch(); sha = self.commit(e); self.deliver(e, sha); self.integrate(e)
         self.con_gate('exit 3')
-        self.evict_gate_cache()
         with patch.dict(os.environ, {'VERIFICAR_COMMIT_LOCK_DIR': str(self.base/'candado')}):
-            with self.assertRaisesRegex(ValueError, 'gate rechazado'):
-                self.close(e)
-        self.assertTrue(Path(e['directory']).exists())
-        self.assertIn(e['branch'], self.git('branch', '--list'))
-        self.assertEqual(sorted(self.worktrees()), sorted([str(self.project), e['directory']]))
+            result = self.close(e)
+        self.assertEqual(result['status'], 'closed')
+        self.assertFalse(Path(e['directory']).exists())
+        self.assertNotIn(e['branch'], self.git('branch', '--list'))
         self.assertFalse((self.base/'candado').exists())
 
     def test_gate_aisla_candado_global_en_suite_anidada(self):
@@ -1349,13 +1400,13 @@ class GateDescartarTest(DevWorktreeFixture, unittest.TestCase):
             finally:
                 dw._soltar_candado()
 
-    def test_sin_gate_ni_script_el_error_dice_que_declarar(self):
+    def test_cerrar_no_exige_gate_ni_script(self):
+        # M-154: cerrar no corre suites; cierra aunque el gate ya no exista.
         e = self.launch(); sha = self.commit(e); self.deliver(e, sha); self.integrate(e)
         (self.project/'scripts/verificar-commit.sh').unlink()
-        self.evict_gate_cache()
-        with self.assertRaisesRegex(ValueError, r'declara gate = "<comando>" en \.scrum\.toml'):
-            self.close(e)
-        self.assertTrue(Path(e['directory']).exists())
+        result = self.close(e)
+        self.assertEqual(result['status'], 'closed')
+        self.assertFalse(Path(e['directory']).exists())
 
     def test_descartar_retira_y_marca_recibo_idempotente(self):
         e = self.launch(); sha = self.commit(e); self.deliver(e, sha)
