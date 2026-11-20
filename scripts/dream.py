@@ -1585,21 +1585,37 @@ def ciclo(gestion: str) -> str:
 #
 # Definiciones cerradas (prototipo en agent-relay, lo no separable no se
 # inventa): respuesta = leído − enviado de cada mensaje con ambos sellos
-# válidos (piso 0 ante skew, como DREAM-CICLO); resolución del [bloqueo] =
+# válidos (piso 0 ante skew, como DREAM-CICLO); resolución del bloqueo =
 # primer mensaje posterior en el mismo buzón con otro remitente fuera del
-# sistema (inbox.SISTEMA nunca responde, R5); ticket = archivo
+# sistema (inbox.SISTEMA nunca responde, R5): posterior = sello mayor, o
+# mismo minuto con id mayor (el sello tiene precisión de minuto; un id menor
+# nunca resuelve aunque el sello alcance); ticket = archivo
 # `epic-*/tickets/*.md` de la gestión (su nombre sin extensión); devolución =
-# mensaje de `claude` con [bloqueo] que nombra el ticket; gate rojo = corrida
+# mensaje de `claude` cuya etiqueta inicial es `[devuelto]` o `[bloqueo]`
+# (una cita en el cuerpo no cuenta) que nombra el ticket; gate rojo = corrida
 # de gate (sin etapa o etapa `fusionado`, lector `_corridas_gate`) con
 # resultado distinto de ok (rojo o tope); cerrado = aviso de
 # `mergear` con `integrado: PR #N mergeado` que lo nombra, o fila `closed` en
 # `epic-*/STATUS.md`.
-TICKET_PMPO = re.compile(r"\b[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+\b")
-ID_MENSAJE = re.compile(r"^M-\d+$")
+ETIQUETA_INICIAL_PMPO = re.compile(r"^\s*\[([^\[\]]+)\]")
+DEVOLUCION_PMPO = frozenset({"bloqueo", "devuelto"})
 INTEGRADO_PMPO = re.compile(r"integrado:\s*PR\s*#\d+\s*mergeado",
                             re.IGNORECASE)
 CERRADO_ESTADO_PMPO = re.compile(r"closed(?![\w-])")
 ID_TICKET_PMPO = re.compile(r"^([A-Za-z0-9]+(?:-[A-Za-z0-9]+)*)")
+NUM_MENSAJE_PMPO = re.compile(r"^M-(\d+)$")
+
+
+def _es_devolucion_pmpo(texto: str) -> bool:
+    """Etiqueta inicial `[devuelto]` o `[bloqueo]` (cita en el cuerpo no)."""
+    m = ETIQUETA_INICIAL_PMPO.match(texto or "")
+    return bool(m and m.group(1).strip().lower() in DEVOLUCION_PMPO)
+
+
+def _num_mensaje_pmpo(mid: str) -> int | None:
+    """Número del id `M-N` o None si no calza."""
+    m = NUM_MENSAJE_PMPO.match(mid or "")
+    return int(m.group(1)) if m else None
 
 
 def tickets_pmpo(gestion: str) -> set[str]:
@@ -1645,16 +1661,25 @@ def cerrados_pmpo(grupos: dict[str, list], gestion: str,
         for m in msgs:
             if (m.sender == "mergear"
                     and INTEGRADO_PMPO.search(m.text or "")):
-                for t in _tickets_pmpo(m.text):
-                    if t in tickets:
-                        out.add(t)
+                for t in _tickets_pmpo(m.text, tickets):
+                    out.add(t)
     return out
 
 
-def _tickets_pmpo(texto: str) -> list[str]:
-    """Ids de ticket que nombra el texto (M-N son mensajes, no tickets)."""
-    return sorted({t for t in TICKET_PMPO.findall(texto or "")
-                   if not ID_MENSAJE.match(t)})
+def _tickets_pmpo(texto: str, tickets: set[str]) -> list[str]:
+    """Tickets del conjunto nombrados en el texto (M-N son mensajes).
+
+    Búsqueda por conjunto, no extracción por regex: los nombres con
+    minúscula o sin guion (DREAM-F2b, WAKES) nunca calzan con un patrón
+    mayúsculas-con-guion. Los bordes evitan que un nombre prefijo de otro
+    (DREAM-X en DREAM-XY) cuente.
+    """
+    if not texto or not tickets:
+        return []
+    return sorted(t for t in tickets
+                  if t in texto and re.search(
+                      r"(?<![A-Za-z0-9_-])" + re.escape(t)
+                      + r"(?![A-Za-z0-9_-])", texto))
 
 
 def _sello_pmpo(texto: str) -> datetime.datetime | None:
@@ -1760,11 +1785,14 @@ def respuesta_pmpo(grupos: dict[str, list]) -> dict[str, dict]:
 
 
 def bloqueos_pmpo(grupos: dict[str, list]) -> list[dict]:
-    """Un dict por [bloqueo]: buzón, id, segundos hasta la primera respuesta
+    """Un dict por bloqueo: buzón, id, segundos hasta la primera respuesta
     posterior en el mismo buzón con otro remitente fuera del sistema, o
     None/None sin resolución (nadie respondió después).
 
-    Los [bloqueo] del sistema (wake, check, barrido, lanzador) no cuentan
+    Bloqueo = etiqueta inicial `[devuelto]` o `[bloqueo]` (un `[encargo]`
+    que cita `'[bloqueo]'` en el cuerpo no cuenta). Posterior = sello mayor,
+    o mismo minuto con id mayor; un id menor nunca resuelve. Los bloqueos
+    del sistema (wake, check, barrido, lanzador) no cuentan
     como bloqueos: nunca exigen respuesta (R5 en inbox.py), son la escalada,
     no el trabajo detenido.
     """
@@ -1775,12 +1803,19 @@ def bloqueos_pmpo(grupos: dict[str, list]) -> list[dict]:
                           key=lambda par: par[0])
         for t0, m in fechados:
             if (m.sender in inbox_mod.SISTEMA
-                    or not inbox_mod.BLOQUEO_RE.search(m.text or "")):
+                    or not _es_devolucion_pmpo(m.text)):
                 continue
+            n0 = _num_mensaje_pmpo(m.id)
             fin = None
             for t1, r in fechados:
                 if (t1 >= t0 and r is not m and r.sender != m.sender
                         and r.sender not in inbox_mod.SISTEMA):
+                    n1 = _num_mensaje_pmpo(r.id)
+                    if n0 is not None and n1 is not None:
+                        if n1 <= n0:
+                            continue
+                    elif t1 <= t0:
+                        continue
                     fin = (t1, r)
                     break
             if fin is None:
@@ -1796,7 +1831,8 @@ def bloqueos_pmpo(grupos: dict[str, list]) -> list[dict]:
 
 def rework_pmpo(grupos: dict[str, list], gates: list[dict],
                tickets: set[str]) -> list[dict]:
-    """Por ticket: devoluciones de claude con [bloqueo] que lo nombran +
+    """Por ticket: devoluciones de claude con etiqueta inicial
+    `[devuelto]`/`[bloqueo]` que lo nombran +
     corridas de gate no-ok (`_corridas_gate`) de tickets del conjunto.
 
     Solo tickets con al menos una vuelta (un gate ok solo no es rework);
@@ -1808,11 +1844,10 @@ def rework_pmpo(grupos: dict[str, list], gates: list[dict],
         for m in msgs:
             if m.sender != "claude":
                 continue
-            if not inbox_mod.BLOQUEO_RE.search(m.text or ""):
+            if not _es_devolucion_pmpo(m.text):
                 continue
-            for t in _tickets_pmpo(m.text):
-                if t in tickets:
-                    devol[t] = devol.get(t, 0) + 1
+            for t in _tickets_pmpo(m.text, tickets):
+                devol[t] = devol.get(t, 0) + 1
     rojos: dict[str, dict] = {}
     for fila in gates or []:
         if not isinstance(fila, dict) or fila.get("resultado") == "ok":
@@ -1848,9 +1883,8 @@ def costo_pmpo(grupos: dict[str, list],
     propios: dict[str, set] = {}
     for buzon, msgs in grupos.items():
         for m in msgs:
-            for t in _tickets_pmpo(m.text):
-                if t in tickets:
-                    propios.setdefault(t, set()).add((buzon, m.id))
+            for t in _tickets_pmpo(m.text, tickets):
+                propios.setdefault(t, set()).add((buzon, m.id))
     conteo: dict[str, int] = {}
     for buzon, ids in wakes or []:
         for mid in ids:
