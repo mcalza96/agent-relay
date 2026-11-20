@@ -88,12 +88,14 @@ import glob
 import json
 import math
 import os
+import re
 import statistics
 import subprocess
 import sys
 
 import archivo_sesiones
 import firmas
+import inbox as inbox_mod
 import umbrales as umbrales_mod
 
 DIR = ".sesiones"
@@ -103,14 +105,6 @@ METRICAS = "metricas.jsonl"
 GATES = "gates.jsonl"
 PROPUESTOS = "umbrales-propuestos.json"
 ESQUEMA_PAQUETE = 2
-USO = ("Uso: {prog} {{estado|preparar|ciclo}} <gestion>\n"
-       "     {prog} recalcular <gestion>\n"
-       "     {prog} validar <paquete> [<paquete> ...]\n"
-       "     {prog} efecto <gestion> <clase|clave> <merge>\n"
-       "     {prog} umbrales <gestion> [<gestion> ...]\n"
-       "     {prog} validar-atipicos <gestion>\n"
-       "     {prog} informe-proyecto <gestion>\n"
-       "     {prog} informe-mantenedor <gestion> [<gestion> ...]\n")
 
 
 def _rutas(gestion: str) -> tuple[str, str, str]:
@@ -781,6 +775,38 @@ def _filas_jsonl(gestion: str, nombre: str) -> list[dict]:
     return filas
 
 
+# DREAM-DISPATCH M-296 (claude M-889): lector único de corridas de gate.
+# `gates.jsonl` mezcla la corrida del gate con filas por etapa (MERGE-ETAPAS:
+# previa-fusion, fusionado, rojo-sin-fix, mergear-total, con `resultado`
+# propio que choca con el del gate: limpia/conflicto, total...). Solo la
+# corrida cuenta para el dream: filas sin `etapa` (legado) o con `etapa`
+# `fusionado`. Lo usan `_sanos_gate`, `_atipicos_gate` y `rework_pmpo`
+# (vía `gates_pmpo`).
+def _corridas_gate(filas: list[dict]) -> list[dict]:
+    """Solo corridas de gate: sin etapa o con etapa `fusionado`."""
+    return [f for f in filas
+            if isinstance(f, dict)
+            and (f.get("etapa") or "fusionado") == "fusionado"]
+
+
+def _rojo_sin_fix_estado(fila: dict) -> str | None:
+    """Veredicto de una fila `rojo-sin-fix` en vocabulario propio.
+
+    `detecta` (resultado rojo: el gate falló sin el fix, lo esperado),
+    `no-detecta` (resultado ok: pasó sin el fix, ningún test lo cubre),
+    `tope` (no prueba nada y se deja pasar). None si la fila no es
+    `rojo-sin-fix`. No usa ok/rojo: no choca con el `resultado` del gate.
+    """
+    if not isinstance(fila, dict) or fila.get("etapa") != "rojo-sin-fix":
+        return None
+    resultado = fila.get("resultado")
+    if resultado == "rojo":
+        return "detecta"
+    if resultado == "ok":
+        return "no-detecta"
+    return "tope"
+
+
 def _repo_de(gestion: str) -> str | None:
     """Repo git que contiene a la gestión (por `.git`), o None si no hay."""
     d = os.path.abspath(gestion)
@@ -870,9 +896,9 @@ def _sanos_ticket(filas: list[dict], desde, hasta) -> list:
 
 
 def _sanos_gate(filas: list[dict], desde, hasta) -> list:
-    """Duraciones de gates sanos: filas de gates.jsonl con resultado ok."""
+    """Duraciones de gates sanos: corridas (`_corridas_gate`) con ok."""
     durs = []
-    for fila in filas:
+    for fila in _corridas_gate(filas):
         if not isinstance(fila, dict) or fila.get("resultado") != "ok":
             continue
         if not _en_ventana(fila, desde, hasta):
@@ -1015,7 +1041,7 @@ def _atipicos_ticket(nuevas: list[dict], umbral) -> list[dict]:
 
 def _atipicos_gate(gestion: str, desde: str | None, hasta: str | None,
                    umbral) -> list[dict]:
-    """Filas de `gates.jsonl` en [desde, hasta] sobre el p90 vigente o tope.
+    """Corridas de gate en [desde, hasta] sobre el p90 vigente o tope.
 
     El `tope` cuenta aunque la duración falte o no pase el umbral; sin
     umbral vigente solo cuentan los topes. Sin ventana (paquete sin
@@ -1027,7 +1053,7 @@ def _atipicos_gate(gestion: str, desde: str | None, hasta: str | None,
         return []
     d0, h1 = _consciente(d0), _consciente(h1)
     out = []
-    for fila in _filas_jsonl(gestion, GATES):
+    for fila in _corridas_gate(_filas_jsonl(gestion, GATES)):
         if not isinstance(fila, dict):
             continue
         inicio = _parse_iso(fila.get("inicio"))
@@ -1549,53 +1575,456 @@ def ciclo(gestion: str) -> str:
     return "\n".join(lineas) + "\n"
 
 
-def main(argv: list[str]) -> int:
-    prog = os.path.basename(__file__)
-    if (len(argv) < 2
-            or argv[0] not in ("estado", "preparar", "ciclo", "recalcular", "validar",
-                               "efecto", "umbrales", "validar-atipicos",
-                               "informe-proyecto", "informe-mantenedor")):
-        sys.stderr.write(USO.format(prog=prog))
-        return 2
-    if argv[0] in ("estado", "preparar", "ciclo", "recalcular",
-                   "validar-atipicos",
-                   "informe-proyecto") and len(argv) != 2:
-        sys.stderr.write(USO.format(prog=prog))
-        return 2
-    if argv[0] == "efecto" and len(argv) != 4:
-        sys.stderr.write(USO.format(prog=prog))
-        return 2
-    if argv[0] == "informe-mantenedor" and len(argv) < 2:
-        sys.stderr.write(USO.format(prog=prog))
-        return 2
+# DREAM-PMPO §1 (dueño vía claude M-767, PO M-272, fase 1, solo medir): PM
+# y PO con datos existentes, sin instrumentar ni leer sesiones vivas.
+# `pmpo <gestion>` cruza el buzón (<gestion>/inbox, vivo + archivo),
+# `<gestion>/inbox/.wakes.log` (+ archivo) y `<gestion>/.sesiones/gates.jsonl`:
+# 1. respuesta envío→ack (mediana y p90) por buzón; 2. [bloqueo] hasta su
+# resolución; 3. rework por ticket (devoluciones de claude + gates rojos);
+# 4. mensajes y wakes por ticket cerrado. Solo mide: sin umbrales ni avisos.
+#
+# Definiciones cerradas (prototipo en agent-relay, lo no separable no se
+# inventa): respuesta = leído − enviado de cada mensaje con ambos sellos
+# válidos (piso 0 ante skew, como DREAM-CICLO); resolución del [bloqueo] =
+# primer mensaje posterior en el mismo buzón con otro remitente fuera del
+# sistema (inbox.SISTEMA nunca responde, R5); ticket = archivo
+# `epic-*/tickets/*.md` de la gestión (su nombre sin extensión); devolución =
+# mensaje de `claude` con [bloqueo] que nombra el ticket; gate rojo = corrida
+# de gate (sin etapa o etapa `fusionado`, lector `_corridas_gate`) con
+# resultado distinto de ok (rojo o tope); cerrado = aviso de
+# `mergear` con `integrado: PR #N mergeado` que lo nombra, o fila `closed` en
+# `epic-*/STATUS.md`.
+TICKET_PMPO = re.compile(r"\b[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+\b")
+ID_MENSAJE = re.compile(r"^M-\d+$")
+INTEGRADO_PMPO = re.compile(r"integrado:\s*PR\s*#\d+\s*mergeado",
+                            re.IGNORECASE)
+CERRADO_ESTADO_PMPO = re.compile(r"closed(?![\w-])")
+ID_TICKET_PMPO = re.compile(r"^([A-Za-z0-9]+(?:-[A-Za-z0-9]+)*)")
+
+
+def tickets_pmpo(gestion: str) -> set[str]:
+    """Conjunto de tickets: nombres (sin `.md`) de `epic-*/tickets/*.md`."""
+    out = set()
+    for path in glob.glob(os.path.join(gestion, "epic-*", "tickets",
+                                       "*.md")):
+        out.add(os.path.basename(path)[:-3])
+    return out
+
+
+def _cerrados_status_pmpo(gestion: str, tickets: set[str]) -> set[str]:
+    """Tickets del conjunto con fila `closed` en `epic-*/STATUS.md`."""
+    out = set()
+    for path in sorted(glob.glob(os.path.join(gestion, "epic-*",
+                                              "STATUS.md"))):
+        try:
+            with open(path, encoding="utf-8") as f:
+                texto = f.read()
+        except OSError:
+            continue
+        for linea in texto.splitlines():
+            s = linea.strip()
+            if not s.startswith("|"):
+                continue
+            celdas = [c.strip() for c in s.strip("|").split("|")]
+            if len(celdas) < 4 or celdas[0].lower() == "ticket":
+                continue
+            m = ID_TICKET_PMPO.match(celdas[0])
+            if (m and m.group(1) in tickets
+                    and CERRADO_ESTADO_PMPO.match(celdas[3].strip())):
+                out.add(m.group(1))
+    return out
+
+
+def cerrados_pmpo(grupos: dict[str, list], gestion: str,
+                  tickets: set[str]) -> set[str]:
+    """Tickets cerrados: aviso de `mergear` con integrado que los nombra, o
+    fila `closed` en STATUS. `OK para mergear?` (pregunta, otro remitente)
+    no cierra."""
+    out = _cerrados_status_pmpo(gestion, tickets)
+    for msgs in grupos.values():
+        for m in msgs:
+            if (m.sender == "mergear"
+                    and INTEGRADO_PMPO.search(m.text or "")):
+                for t in _tickets_pmpo(m.text):
+                    if t in tickets:
+                        out.add(t)
+    return out
+
+
+def _tickets_pmpo(texto: str) -> list[str]:
+    """Ids de ticket que nombra el texto (M-N son mensajes, no tickets)."""
+    return sorted({t for t in TICKET_PMPO.findall(texto or "")
+                   if not ID_MENSAJE.match(t)})
+
+
+def _sello_pmpo(texto: str) -> datetime.datetime | None:
+    """datetime del sello del buzón (formato inbox o ISO) o None."""
+    if not isinstance(texto, str) or not texto.strip():
+        return None
     try:
-        if argv[0] == "validar":
-            salida, rechazadas = validar(argv[1:])
-            sys.stdout.write(salida)
-            return 1 if rechazadas else 0
-        if argv[0] == "ciclo":
-            sys.stdout.write(ciclo(argv[1]))
-        elif argv[0] == "efecto":
-            salida, real = efecto(argv[1], argv[2], argv[3])
-            sys.stdout.write(salida)
-            return 0 if real else 1
-        elif argv[0] == "recalcular":
-            sys.stdout.write(recalcular(argv[1]))
-        elif argv[0] == "umbrales":
-            sys.stdout.write(umbrales(argv[1:]))
-        elif argv[0] == "validar-atipicos":
-            salida, rechazadas = validar_atipicos(argv[1])
-            sys.stdout.write(salida)
-            return 1 if rechazadas else 0
-        elif argv[0] == "informe-proyecto":
-            salida, _ = informe_proyecto(argv[1])
-            sys.stdout.write(salida)
-        elif argv[0] == "informe-mantenedor":
-            salida, _ = informe_mantenedor(argv[1:])
-            sys.stdout.write(salida)
+        return datetime.datetime.strptime(texto.strip(), inbox_mod.FMT)
+    except ValueError:
+        return _consciente(_parse_iso(texto)) if _parse_iso(texto) else None
+
+
+def buzones_pmpo(root: str) -> dict[str, list]:
+    """{buzón: [Message]} del vivo más el archivo (archivar mueve, no duplica).
+
+    El vivo son los `*.md` directos de `root`; el archivo,
+    `archivo/<buzón>-AAAA-MM.md` (mismo formato, ver inbox.ARCHIVED).
+    """
+    if not os.path.isdir(root):
+        raise ValueError(f"sin buzón en {root}")
+    grupos: dict[str, list] = {}
+    for path in sorted(glob.glob(os.path.join(root, "*.md"))):
+        buzon = os.path.basename(path)[:-3]
+        grupos.setdefault(buzon, []).extend(
+            inbox_mod.messages(root, buzon))
+    arch = os.path.join(root, "archivo")
+    if os.path.isdir(arch):
+        for path in sorted(glob.glob(os.path.join(arch, "*.md"))):
+            m = inbox_mod.ARCHIVED.match(os.path.basename(path))
+            if not m:
+                continue
+            try:
+                with open(path, encoding="utf-8") as f:
+                    texto = f.read()
+            except OSError:
+                continue
+            grupos.setdefault(m.group("pm"), []).extend(
+                inbox_mod.parse(texto))
+    return grupos
+
+
+def gates_pmpo(gestion: str) -> list[dict]:
+    """Corridas de gate de `.sesiones/gates.jsonl` (ausente = sin filas).
+
+    Pasa por el lector único `_corridas_gate`: sin etapa o fusionado.
+    """
+    return _corridas_gate(_filas_jsonl(gestion, GATES))
+
+
+def wakes_pmpo(root: str) -> list[tuple[str, list[str]]]:
+    """[(buzón, [ids])] de cada `woke` del `.wakes.log` vivo + archivo.
+
+    Misma lectura que inbox (stamp de 3 tokens, `woke <sid> for <ids>`);
+    los ids viven en el buzón de la línea (M-N se repite entre buzones).
+    """
+    textos = []
+    for path in ([os.path.join(root, ".wakes.log")]
+                 + sorted(glob.glob(os.path.join(root, "archivo",
+                                                 "wakes-*.log")))):
+        try:
+            with open(path, encoding="utf-8") as f:
+                textos.append(f.read())
+        except OSError:
+            continue
+    out = []
+    for texto in textos:
+        for raw in texto.splitlines():
+            partes = raw.split()
+            if len(partes) < 8:
+                continue
+            if partes[4] == "woke" and partes[6] == "for":
+                out.append((partes[3], partes[7:]))
+    return out
+
+
+def _num_pmpo(valor) -> str:
+    if valor is None:
+        return "sin dato"
+    f = float(valor)
+    return str(int(f)) if f.is_integer() else f"{f:.1f}"
+
+
+def respuesta_pmpo(grupos: dict[str, list]) -> dict[str, dict]:
+    """{buzón: {n, mediana_s, p90_s}} del envío→ack (solo sellos válidos)."""
+    out = {}
+    for buzon in sorted(grupos):
+        lats = []
+        for m in grupos[buzon]:
+            if m.unread:
+                continue
+            env, leido = _sello_pmpo(m.sent), _sello_pmpo(m.read)
+            if env is None or leido is None:
+                continue
+            lats.append(max(0.0, (leido - env).total_seconds()))
+        lats.sort()
+        if not lats:
+            out[buzon] = {"n": 0, "mediana_s": None, "p90_s": None}
         else:
-            sys.stdout.write(estado(argv[1]) if argv[0] == "estado"
-                             else preparar(argv[1]))
+            out[buzon] = {"n": len(lats),
+                           "mediana_s": statistics.median(lats),
+                           "p90_s": _p90(lats)}
+    return out
+
+
+def bloqueos_pmpo(grupos: dict[str, list]) -> list[dict]:
+    """Un dict por [bloqueo]: buzón, id, segundos hasta la primera respuesta
+    posterior en el mismo buzón con otro remitente fuera del sistema, o
+    None/None sin resolución (nadie respondió después).
+
+    Los [bloqueo] del sistema (wake, check, barrido, lanzador) no cuentan
+    como bloqueos: nunca exigen respuesta (R5 en inbox.py), son la escalada,
+    no el trabajo detenido.
+    """
+    filas = []
+    for buzon in sorted(grupos):
+        fechados = sorted(((s, m) for m in grupos[buzon]
+                           for s in [_sello_pmpo(m.sent)] if s is not None),
+                          key=lambda par: par[0])
+        for t0, m in fechados:
+            if (m.sender in inbox_mod.SISTEMA
+                    or not inbox_mod.BLOQUEO_RE.search(m.text or "")):
+                continue
+            fin = None
+            for t1, r in fechados:
+                if (t1 >= t0 and r is not m and r.sender != m.sender
+                        and r.sender not in inbox_mod.SISTEMA):
+                    fin = (t1, r)
+                    break
+            if fin is None:
+                filas.append({"buzon": buzon, "id": m.id, "segundos": None,
+                              "resuelto_por": None})
+            else:
+                filas.append({"buzon": buzon, "id": m.id,
+                              "segundos": max(
+                                  0.0, (fin[0] - t0).total_seconds()),
+                              "resuelto_por": fin[1].id})
+    return filas
+
+
+def rework_pmpo(grupos: dict[str, list], gates: list[dict],
+               tickets: set[str]) -> list[dict]:
+    """Por ticket: devoluciones de claude con [bloqueo] que lo nombran +
+    corridas de gate no-ok (`_corridas_gate`) de tickets del conjunto.
+
+    Solo tickets con al menos una vuelta (un gate ok solo no es rework);
+    `prs` = PRs con gate no-ok ordenados (vacío si solo hubo devolución).
+    Un [aviso] de claude que nombra el ticket no es devolución.
+    """
+    devol: dict[str, int] = {}
+    for msgs in grupos.values():
+        for m in msgs:
+            if m.sender != "claude":
+                continue
+            if not inbox_mod.BLOQUEO_RE.search(m.text or ""):
+                continue
+            for t in _tickets_pmpo(m.text):
+                if t in tickets:
+                    devol[t] = devol.get(t, 0) + 1
+    rojos: dict[str, dict] = {}
+    for fila in gates or []:
+        if not isinstance(fila, dict) or fila.get("resultado") == "ok":
+            continue
+        t = fila.get("ticket")
+        if not t or str(t) not in tickets:
+            continue
+        g = rojos.setdefault(str(t), {"n": 0, "prs": set()})
+        g["n"] += 1
+        if fila.get("pr") is not None:
+            try:
+                g["prs"].add(int(fila["pr"]))
+            except (TypeError, ValueError):
+                pass
+    filas = []
+    for t in sorted(set(devol) | set(rojos)):
+        prs = sorted(rojos.get(t, {}).get("prs", set()))
+        filas.append({"ticket": t, "devoluciones": devol.get(t, 0),
+                      "gates_rojos": rojos.get(t, {"n": 0})["n"],
+                      "prs": prs})
+    return filas
+
+
+def costo_pmpo(grupos: dict[str, list],
+               wakes: list[tuple[str, list[str]]],
+               tickets: set[str], cerrados: set[str]) -> list[dict]:
+    """Por ticket cerrado: mensajes que lo nombran + wakes que los anunciaron.
+
+    Los ids del wake viven en el buzón de su línea; un wake de otro buzón
+    no cuenta aunque el número coincida. `cerrados` sale de `cerrados_pmpo`
+    (aviso mergear o fila closed); sin cierre no sale.
+    """
+    propios: dict[str, set] = {}
+    for buzon, msgs in grupos.items():
+        for m in msgs:
+            for t in _tickets_pmpo(m.text):
+                if t in tickets:
+                    propios.setdefault(t, set()).add((buzon, m.id))
+    conteo: dict[str, int] = {}
+    for buzon, ids in wakes or []:
+        for mid in ids:
+            for t in cerrados:
+                if (buzon, mid) in propios.get(t, set()):
+                    conteo[t] = conteo.get(t, 0) + 1
+                    break
+    return [{"ticket": t, "mensajes": len(propios.get(t, set())),
+             "wakes": conteo.get(t, 0)} for t in sorted(cerrados)]
+
+
+def pmpo(gestion: str) -> str:
+    """Mide PM/PO con datos existentes (solo lee: buzón, wakes, gates)."""
+    root = os.path.join(gestion, "inbox")
+    grupos = buzones_pmpo(root)
+    tickets = tickets_pmpo(gestion)
+    resp = respuesta_pmpo(grupos)
+    bloq = bloqueos_pmpo(grupos)
+    rewr = rework_pmpo(grupos, gates_pmpo(gestion), tickets)
+    cost = costo_pmpo(grupos, wakes_pmpo(root), tickets,
+                      cerrados_pmpo(grupos, gestion, tickets))
+    n_msgs = sum(len(v) for v in grupos.values())
+    lineas = [f"pmpo: {gestion} ({len(grupos)} buzones, "
+              f"{n_msgs} mensajes)",
+              "respuesta envío→ack por buzón (s):"]
+    for buzon in sorted(resp):
+        r = resp[buzon]
+        lineas.append(f"{buzon} | n={r['n']} | "
+                      f"mediana={_num_pmpo(r['mediana_s'])} | "
+                      f"p90={_num_pmpo(r['p90_s'])}")
+    res = [b for b in bloq if b["segundos"] is not None]
+    if res:
+        vals = sorted(b["segundos"] for b in res)
+        lineas.append(f"bloqueos: {len(bloq)} ({len(res)} resueltos, "
+                      f"mediana={_num_pmpo(statistics.median(vals))}, "
+                      f"p90={_num_pmpo(_p90(vals))}; "
+                      f"{len(bloq) - len(res)} sin resolver)")
+    else:
+        lineas.append(f"bloqueos: {len(bloq)} "
+                      f"({len(bloq) - len(res)} sin resolver)")
+    for b in bloq:
+        if b["segundos"] is None:
+            lineas.append(f"{b['buzon']} {b['id']} | sin resolver")
+        else:
+            lineas.append(f"{b['buzon']} {b['id']} | "
+                          f"{_num_pmpo(b['segundos'])} s | "
+                          f"resuelto por {b['resuelto_por']}")
+    lineas.append("rework por ticket "
+                  "(devoluciones claude + gates rojos):")
+    if not rewr:
+        lineas.append("sin rework")
+    for r in rewr:
+        prs = ",".join(str(p) for p in r["prs"]) if r["prs"] else "-"
+        lineas.append(f"{r['ticket']} | devoluciones={r['devoluciones']} | "
+                      f"gates_rojos={r['gates_rojos']} | prs={prs}")
+    lineas.append("costo por ticket cerrado (mensajes + wakes):")
+    if not cost:
+        lineas.append("sin tickets cerrados")
+    for c in cost:
+        lineas.append(f"{c['ticket']} | mensajes={c['mensajes']} | "
+                      f"wakes={c['wakes']}")
+    return "\n".join(lineas) + "\n"
+
+# DREAM-DISPATCH (M-295, post-125): despacho por tabla. Agregar un comando
+# es una línea en DESPACHO (más su argspec en _USO_ARGS, vigilado por el
+# candado tabla-USO en test_dream.py): `main` y `USO` salen de acá, no de
+# ramas `elif` ni de un literal aparte.
+def _uso() -> int:
+    """Escribe el USO generado desde la tabla y sale 2."""
+    sys.stderr.write(USO.format(prog=os.path.basename(__file__)))
+    return 2
+
+
+def _cli_una_gestion(función):
+    """Adaptador `cmd <gestion>` con salida de texto: escribe, sale 0."""
+    def corre(args):
+        if len(args) != 1:
+            return _uso()
+        sys.stdout.write(función(args[0]))
+        return 0
+    return corre
+
+
+def _cli_rechazos_una_gestion(función):
+    """Adaptador `cmd <gestion>` que devuelve (salida, n): sale 1 si n."""
+    def corre(args):
+        if len(args) != 1:
+            return _uso()
+        salida, n = función(args[0])
+        sys.stdout.write(salida)
+        return 1 if n else 0
+    return corre
+
+
+def _cli_informe_una_gestion(función):
+    """Adaptador `cmd <gestion>` que devuelve (salida, destino): sale 0."""
+    def corre(args):
+        if len(args) != 1:
+            return _uso()
+        salida, _ = función(args[0])
+        sys.stdout.write(salida)
+        return 0
+    return corre
+
+
+def _cli_informe_gestiones(función):
+    """Adaptador `cmd <gestion> [...]` que devuelve (salida, d): sale 0."""
+    def corre(args):
+        if not args:
+            return _uso()
+        salida, _ = función(args)
+        sys.stdout.write(salida)
+        return 0
+    return corre
+
+
+def _cli_validar(args):
+    salida, rechazadas = validar(args)
+    sys.stdout.write(salida)
+    return 1 if rechazadas else 0
+
+
+def _cli_umbrales(args):
+    sys.stdout.write(umbrales(args))
+    return 0
+
+
+def _cli_efecto(args):
+    if len(args) != 3:
+        return _uso()
+    salida, real = efecto(*args)
+    sys.stdout.write(salida)
+    return 0 if real else 1
+
+
+DESPACHO = {
+    "estado": _cli_una_gestion(estado),
+    "preparar": _cli_una_gestion(preparar),
+    "ciclo": _cli_una_gestion(ciclo),
+    "recalcular": _cli_una_gestion(recalcular),
+    "validar": _cli_validar,
+    "efecto": _cli_efecto,
+    "umbrales": _cli_umbrales,
+    "validar-atipicos": _cli_rechazos_una_gestion(validar_atipicos),
+    "informe-proyecto": _cli_informe_una_gestion(informe_proyecto),
+    "informe-mantenedor": _cli_informe_gestiones(informe_mantenedor),
+    "pmpo": _cli_una_gestion(pmpo),
+}
+
+_USO_ARGS = {
+    "estado": "<gestion>",
+    "preparar": "<gestion>",
+    "ciclo": "<gestion>",
+    "recalcular": "<gestion>",
+    "validar": "<paquete> [<paquete> ...]",
+    "efecto": "<gestion> <clase|clave> <merge>",
+    "umbrales": "<gestion> [<gestion> ...]",
+    "validar-atipicos": "<gestion>",
+    "informe-proyecto": "<gestion>",
+    "informe-mantenedor": "<gestion> [<gestion> ...]",
+    "pmpo": "<gestion>",
+}
+
+USO = "".join(
+    ("Uso: {prog} " if i == 0 else "     {prog} ")
+    + f"{cmd} {_USO_ARGS[cmd]}\n"
+    for i, cmd in enumerate(DESPACHO))
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) < 2 or argv[0] not in DESPACHO:
+        return _uso()
+    try:
+        return DESPACHO[argv[0]](argv[1:])
     except _EfectoSinComparar as e:
         sys.stderr.write(f"dream.py: {e}\n")
         return 2
