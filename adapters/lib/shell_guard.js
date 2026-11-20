@@ -131,6 +131,18 @@ export function enforceSkillInstalada(root, event) {
 // sacó capturas contra producción; otros cinco scripts captura-*.ts hacían lo mismo. Un dev no
 // verifica con login: se lo pasa al PO, que levanta un localhost para el dueño. Se mira el
 // comando y cada archivo que nombra, porque `npx tsx scripts/captura.ts` no dice la cookie.
+// SIN-QUESTION (2026-11-20, devolución F1): ningún dev ni PM pregunta al humano con `question`;
+// preguntan por buzón. La identidad no depende del registro de PM
+// (candado `test_no_hay_interruptor`: el guard nunca lo lee):
+// worktree dev o `AGENT_RELAY_BUZON=PM-*`. Todo lo demás (PO, sesión fuera de
+// relay, dueño interactivo) pasa. Nunca el título de la sesión.
+export function rolPregunta(sessionID, projectDir, inboxRoot) {
+  try { if (devWorktree(projectDir)) return { rol: "dev", detalle: "worktree-dev" }; } catch {}
+  if (/^PM-/.test((process.env.AGENT_RELAY_BUZON || "").trim()))
+    return { rol: "pm", detalle: "AGENT_RELAY_BUZON" };
+  return { rol: null, detalle: null };
+}
+
 export function sesionToken(cmd, workdir, tokens) {
   if (!tokens.length) return null;
   const textos = [cmd];

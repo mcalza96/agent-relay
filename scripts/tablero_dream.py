@@ -303,7 +303,7 @@ def generar(gestion: str, repo: str, salida: str,
 <body>
 <h1>Tablero DREAM</h1>
 <p>Generado {_esc(ahora)} desde {_esc(gestion)} (solo lectura).</p>
-{_seccion("L\u00edneas (estado, espera al due\u00f1o, edad)", sec_lineas)}
+{_seccion("Líneas (estado, espera al dueño, edad)", sec_lineas)}
 {_seccion("Firmas por clase", sec_firmas)}
 {_seccion("Wakes recientes", sec_wakes)}
 {_seccion("Bloqueos recientes", sec_bloqueos)}
