@@ -71,7 +71,7 @@ REGLAS_GUARD = frozenset({
     "git-reset-hard", "git-clean", "git-add-todo", "git-commit-todo",
     "git-cierre-administrado", "integrar-a-main", "pm-sesion-directa",
     "mensaje-dolar", "skill-instalada", "sesion-solo-po", "error-plugin",
-    "question",
+    "question", "sesion-relevada",
 })
 
 
