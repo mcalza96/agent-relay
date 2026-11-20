@@ -1,0 +1,142 @@
+"""Candado MERGE-SIN-REGATE-M1205: el gate selectivo deja sha/tree y el merge atrasa sin regate.
+
+Camino que ningún test cubría: la fila incremental (`_gate_incremental`) no
+traía `sha` (solo `base`, `modulos`, `gate_base`), así que `_gate_base_de`
+(exige `fila.sha == head`) nunca encontraba G y todo PR con gate selectivo
+caía en sin-gate con regate. Todo con dobles, sin procesos reales
+(protocolo-tests M-49): `dw.git`, `_ancestor`, `_previa_fusion`,
+`_traer_revision`, `_candados_borrados`, `pr_watch._gh`,
+`_correr_en_temporal`, `suite_semaforo.con_cupo` y `_lanzar_main_post_merge`
+son falsos; reales son `_gate_incremental`, `_gate_base_de`,
+`_via_sin_regate`, `_merge_pr` y el registro en gates.jsonl (archivos).
+"""
+import contextlib
+import json
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import dev_worktree as dw  # noqa: E402
+import pr_watch  # noqa: E402
+import suite_semaforo  # noqa: E402
+
+
+class GateSelectivoSinRegateTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        base = Path(self.temp.name)
+        self.project = str(base / "app")
+        os.makedirs(self.project)
+        gestion = str(base / "gestion")
+        os.makedirs(gestion)
+        Path(self.project, ".scrum.toml").write_text(
+            'gestion = "%s"\ngate = "python3 -m unittest discover -s tests"\n' % gestion)
+        self.gitdir = str(base / "gitdir")
+        os.makedirs(self.gitdir)
+        self.head = "a" * 40  # head del PR, gateado con gate selectivo
+        self.base_full = "9" * 40  # head del gate completo base
+        self.g = "b" * 40  # main sobre el que pasó el gate (G)
+        self.main = "c" * 40  # origin/main avanzado con archivo ajeno
+        self.merge_base = "d" * 40  # merge-base(main, head)
+        self.tree = "e" * 40
+        self.nuevo = "f" * 40  # merge commit que nace en origin
+        self.merges = []
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def _git(self, repo, *args):
+        a = list(args)
+        if a[0] == "fetch":
+            return ""
+        if a[0] == "rev-parse" and len(a) == 2 and a[1].endswith("^{commit}"):
+            return a[1][:-9]
+        if a[0] == "rev-parse" and len(a) == 2 and a[1].endswith("^{tree}"):
+            return self.tree
+        if a == ["rev-parse", "--path-format=absolute", "--git-common-dir"]:
+            return self.gitdir
+        if a == ["rev-parse", "refs/remotes/origin/main"]:
+            return self.nuevo if self.merges else self.main
+        if a[0] == "merge-base" and a[1:] == [self.main, self.head]:
+            return self.merge_base
+        if a == ["diff", "--name-only", "--no-renames", self.g, self.main]:
+            return "ajeno.txt\n"
+        if a == ["diff", "--name-only", "--no-renames", self.merge_base, self.head]:
+            return "mio.txt\n"
+        raise AssertionError(f"git inesperado en el candado: {a!r}")
+
+    def _ancestor(self, project, older, newer):
+        if (older, newer) == (self.main, self.head):
+            return False  # el head atrasa origin/main
+        self.assertIn((older, newer),
+                      [(self.g, self.main), (self.g, self.head)])
+        return True
+
+    def _gh(self, repo, *args):
+        if args[:2] == ("pr", "merge"):
+            self.assertEqual(args[-2:], ("--match-head-commit", self.head))
+            self.merges.append(args)
+            return ""
+        if args[:2] == ("pr", "view"):
+            if self.merges:
+                return json.dumps({"state": "MERGED",
+                                   "mergeCommit": {"oid": self.nuevo}})
+            return json.dumps({"state": "OPEN", "mergeCommit": None})
+        raise AssertionError(f"gh inesperado en el candado: {args!r}")
+
+    @contextlib.contextmanager
+    def _cupo(self):
+        yield 0.0
+
+    def _filas(self):
+        import gestion
+        gem = Path(gestion.raiz_gestion(self.project)) / ".sesiones" / "gates.jsonl"
+        return [json.loads(l) for l in gem.read_text(encoding="utf-8").splitlines()]
+
+    def test_selectivo_deja_sha_y_merge_atrasado_omite_regate(self):
+        with patch.object(dw, "git", side_effect=self._git), \
+                patch.object(dw, "_ancestor", side_effect=self._ancestor), \
+                patch.object(dw, "_previa_fusion", return_value=(True, 0.0, [])), \
+                patch.object(dw, "_traer_revision", return_value=None), \
+                patch.object(dw, "_candados_borrados", return_value=None), \
+                patch.object(dw, "_correr_en_temporal", return_value=0), \
+                patch.object(suite_semaforo, "con_cupo", self._cupo), \
+                patch.object(pr_watch, "_gh", side_effect=self._gh), \
+                patch.object(dw, "gate",
+                             side_effect=AssertionError("omitido: sin gate")), \
+                patch.object(dw, "_rojo_sin_fix",
+                             side_effect=AssertionError("omitido: sin rojo")), \
+                patch.object(dw, "_lanzar_main_post_merge") as lanzar:
+            # 1. Registro con gate selectivo: la fila trae sha y tree.
+            tip = dw._gate_incremental(self.project, self.head, ["test_mio"],
+                                       self.base_full, ticket="T-1", pr=1,
+                                       gate_base=self.g)
+            self.assertEqual(tip, self.head)
+            filas = self._filas()
+            self.assertEqual(len(filas), 1)
+            self.assertEqual((filas[0]["sha"], filas[0]["tree"],
+                              filas[0]["gate_base"], filas[0]["resultado"]),
+                             (self.head, self.tree, self.g, "ok-incremental"))
+            # 2. G se encuentra para este head (antes del fix: None → sin-gate).
+            self.assertEqual(dw._gate_base_de(self.project, 1, self.head), self.g)
+            # 3. Main avanzó con archivo ajeno: el merge funde sin regate.
+            sha = dw._merge_pr(self.project, 1, lambda: self.head, ticket="T-1",
+                               post_merge={"root": "r", "pm": "PM-x"})
+            self.assertEqual(sha, self.nuevo)
+            self.assertEqual(len(self.merges), 1)
+            totales = [f for f in self._filas()
+                       if f.get("etapa") == "mergear-total"]
+            self.assertEqual(len(totales), 1)
+            self.assertEqual((totales[0]["resultado"], totales[0]["motivo"],
+                              totales[0]["regate"]),
+                             ("ok", "sin-solapamiento", "omitido"))
+            lanzar.assert_called_once()
+            self.assertEqual(lanzar.call_args[0][1], self.nuevo)
+
+
+if __name__ == "__main__":
+    unittest.main()
