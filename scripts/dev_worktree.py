@@ -2021,9 +2021,10 @@ def _gate_incremental(project: str, tip: str, modulos: list, base: str,
     """Gate incremental tras una corrección (punto 6): corre solo `modulos`.
 
     El head debe descender del `base` con gate completo (lo garantiza
-    `_seleccion_gate`). Si pasa, la fila queda `ok-incremental` con `base` y
-    `modulos` (referencia al gate completo base); si no, rojo con etapa
-    incremental. Comparte la caché verde por árbol con el gate completo.
+    `_seleccion_gate`). Si pasa, la fila queda `ok-incremental` con `sha`,
+    `tree`, `base` y `modulos` (referencia al gate completo base); si no,
+    rojo con etapa incremental. Comparte la caché verde por árbol con el
+    gate completo.
     Sin JUnit: la corrida selectiva no genera el reporte completo, así que la
     fila trae `modulos` en vez de `junit`/`avisos`.
     """
@@ -2080,6 +2081,7 @@ def _gate_incremental(project: str, tip: str, modulos: list, base: str,
                 "inicio": inicio,
                 "proyecto": os.path.basename(os.path.abspath(project)),
                 "ticket": ticket, "pr": pr,
+                "sha": tip, "tree": tree,
                 "etapa": "incremental", "base": base, "modulos": modulos,
                 "gate_base": gate_base,
                 "espera_s": round(espera, 2),
