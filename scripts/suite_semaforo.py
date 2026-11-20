@@ -10,11 +10,18 @@ los gates de `dev_worktree.py`; los agentes lanzaban suites a mano por fuera
 semáforo deja pasar hasta TOPE_SUITES suites a la vez, venga del gate o de
 una suite lanzada a mano: ambos caminos adquieren el mismo cupo.
 
-Un cupo por proceso: el proceso que adquiere publica `SCRUM_SUITE_SLOT` en su
-entorno y sus hijos (el `sh -c` del gate, que corre otro discover completo)
-lo heredan y no piden otro. Sin esto, un gate contaria doble y 3 suites a mano
-corriendo un gate cada una se bloquearian para siempre (cada una retiene 1 y
-espera otro: 6 pedidos sobre 3 cupos).
+Un cupo por proceso (P7-R2: sin fuga por entorno): el cupo retenido vive en
+la pila de este proceso (`_PILA`), nunca en `os.environ`. `con_cupo` anidado
+en el mismo proceso reusa el cupo (espera 0.0) sin mirar el entorno; una
+suite lanzada dentro de un proceso con cupo que NO es hija del gate ve el
+entorno limpio y cuenta su propio cupo (o espera). El hijo del gate solo
+hereda cupo cuando el gate lo pasa explicitamente: `_correr_en_temporal`
+inyecta `SCRUM_SUITE_SLOT` + `SCRUM_SUITE_HIJA` en el entorno del hijo (y
+nada mas), y el guard del hijo (`reclamar_para_suite`) consume esa marca de
+un solo uso: no pide otro cupo, no libera el del padre, y lo borra de su
+propio entorno para que las suites mas profundas vuelvan a contar.
+Sin la marca, `SCRUM_SUITE_SLOT` heredado a ciegas se ignora (era el rojo
+de P7: dos suites anidadas compartian un cupo sin contarse).
 """
 import contextlib
 import os
@@ -23,7 +30,12 @@ import time
 
 TOPE_SUITES = 3  # dueno: 3 suites completas a la vez (M-901). Cambiarlo aqui basta.
 SLOT_ENV = "SCRUM_SUITE_SLOT"
+HIJO_ENV = "SCRUM_SUITE_HIJA"  # P7-R2: marca explicita hija-del-gate, de un solo uso
 DIR_ENV = "SCRUM_SUITES_DIR"  # solo tests: aisla el semaforo sin tocar /tmp
+
+# Pila del proceso: [(indice, propio)]. `propio` dice si este proceso tomo el
+# cupo (y debe liberarlo) o si lo heredo del gate (el padre lo libera).
+_PILA: list = []
 
 
 def _directorio() -> str:
@@ -52,6 +64,14 @@ def _vivo(pid: int) -> bool:
     return True
 
 
+def _dueno_de(indice: int) -> int:
+    try:
+        with open(_pid_ruta(_ruta(indice)), encoding="utf-8") as f:
+            return int(f.read().strip())
+    except (OSError, ValueError):
+        return 0
+
+
 def _tomar(ruta: str) -> bool:
     """True si este proceso se quedo con el cupo de `ruta` (mkdir atomico)."""
     try:
@@ -72,7 +92,7 @@ def _tomar(ruta: str) -> bool:
         dueno = 0
     if dueno == os.getpid():
         # Un cupo por proceso: el que ya retiene uno no toma otro (con_cupo
-        # publica SCRUM_SUITE_SLOT y los anidados lo heredan sin pedir).
+        # anidado reusa la pila sin pedir).
         return False
     if dueno and _vivo(dueno):
         return False
@@ -126,18 +146,74 @@ def liberar(indice: int) -> None:
         pass
 
 
+def cupo_actual() -> int | None:
+    """Indice del cupo retenido por este proceso, o None si no hay."""
+    return _PILA[-1][0] if _PILA else None
+
+
 @contextlib.contextmanager
 def con_cupo():
-    """Un cupo por proceso: con SLOT heredado no pide otro y espera 0.0."""
-    if SLOT_ENV in os.environ:
+    """Un cupo por proceso: anidado en el mismo proceso reusa y espera 0.0.
+
+    No mira ni toca `os.environ`: un `SCRUM_SUITE_SLOT` heredado a ciegas
+    no cuenta como cupo (P7-R2). El hijo del gate entra por el guard
+    (`reclamar_para_suite`), no por aqui.
+    """
+    if _PILA:
         yield 0.0
         return
     indice, espera = adquirir()
-    os.environ[SLOT_ENV] = str(indice)
+    _PILA.append((indice, True))
     try:
         yield espera
     finally:
-        del os.environ[SLOT_ENV]
+        _PILA.pop()
+        liberar(indice)
+
+
+def reclamar_para_suite(argv, entorno=None):
+    """Guard de suite completa: (modo, indice, espera_s).
+
+    `modo` es "nuevo" (este proceso tomo cupo y debe soltarlo con
+    `soltar_reclamo`), "heredado" (hija explicita del gate: reusa el cupo
+    del padre sin pedir ni soltar) o None (no es suite completa: `-p`/`-k`
+    de un archivo, M-909, no pide cupo). Solo la marca explicita
+    (`HIJO_ENV` + `SLOT_ENV` con dueno vivo distinto de este proceso) da
+    "heredado", y se consume del entorno al usarla (un solo uso: las
+    suites mas profundas vuelven a contar). Un `SLOT_ENV` suelto sin marca
+    se ignora y se deja intacto.
+    """
+    if not es_suite_completa(argv):
+        return None, None, 0.0
+    if entorno is None:
+        entorno = os.environ
+    marca = entorno.get(HIJO_ENV)
+    crudo = entorno.get(SLOT_ENV)
+    try:
+        indice = int(crudo) if crudo is not None else -1
+    except (TypeError, ValueError):
+        indice = -1
+    if marca is not None and 0 <= indice < TOPE_SUITES:
+        dueno = _dueno_de(indice)
+        if dueno and dueno != os.getpid() and _vivo(dueno):
+            for clave in (HIJO_ENV, SLOT_ENV):
+                try:
+                    del entorno[clave]
+                except KeyError:
+                    pass
+            _PILA.append((indice, False))
+            return "heredado", indice, 0.0
+    indice, espera = adquirir()
+    _PILA.append((indice, True))
+    return "nuevo", indice, espera
+
+
+def soltar_reclamo() -> None:
+    """Suelta el reclamo del guard; el heredado no libera el cupo del padre."""
+    if not _PILA:
+        return
+    indice, propio = _PILA.pop()
+    if propio:
         liberar(indice)
 
 
