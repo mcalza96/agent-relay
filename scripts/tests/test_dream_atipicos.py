@@ -450,12 +450,14 @@ class InformesTest(Base):
 
     def test_proyecto_dedup_recomendacion_repetida(self):
         g = self.gestion()
-        self.gz(g, "ses_a", ["suite lenta"])
-        self.gz(g, "ses_b", ["suite lenta"])
+        self.gz(g, "ses_a", ["suite lenta del proyecto"])
+        self.gz(g, "ses_b", ["suite lenta del proyecto"])
         misma = "achicar el ticket antes de codear"
-        self.causas(g, [self.causa("ses_a", "tests-lentos", "suite lenta",
+        self.causas(g, [self.causa("ses_a", "tests-lentos",
+                                   "suite lenta del proyecto",
                                    leccion=misma),
-                        self.causa("ses_b", "tests-lentos", "suite lenta",
+                        self.causa("ses_b", "tests-lentos",
+                                   "suite lenta del proyecto",
                                    leccion=misma)])
         _, destino = dream.informe_proyecto(g)
         with open(destino, encoding="utf-8") as f:
