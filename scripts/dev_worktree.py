@@ -22,10 +22,35 @@ NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 MARKER = "scrum-dev.json"
 
 
+SHA = re.compile(r"^[0-9a-f]{40}(\^\{commit\})?$")
+_FIJAS = {("rev-parse", "--show-toplevel"), ("rev-parse", "--git-common-dir"),
+          ("rev-parse", "--path-format=absolute", "--git-common-dir")}
+_memo: dict = {}
+
+
+def _fija(args: tuple) -> bool:
+    """La respuesta no cambia mientras el repo exista: la raíz, el dir común o un sha completo."""
+    if args in _FIJAS:
+        return True
+    if len(args) != 2:
+        return False
+    if args[0] == "rev-parse":
+        return bool(SHA.match(args[1]))
+    # `show <sha>:<ruta>`: el contenido de un archivo en un commit fijo no cambia.
+    return args[0] == "show" and bool(SHA.match(args[1].partition(":")[0])) and ":" in args[1]
+
+
 def git(repo: str, *args: str) -> str:
+    # Un comando preguntaba lo mismo hasta 9 veces (QTEST-6 paso 8): las consultas fijas se
+    # recuerdan por proceso. HEAD y las ramas cambian, así que nunca se recuerdan.
+    clave = (repo, args) if _fija(args) else None
+    if clave in _memo:
+        return _memo[clave]
     result = subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True)
     if result.returncode:
         raise ValueError(f"git {' '.join(args)}: {result.stderr.strip()}")
+    if clave:
+        _memo[clave] = result.stdout.strip()
     return result.stdout.strip()
 
 
@@ -117,9 +142,14 @@ def _link_modules(project: str, directory: str) -> None:
 
 
 def _ancestor(project: str, older: str, newer: str) -> bool:
+    clave = (project, "ancestro", older, newer)
+    if clave in _memo:
+        return _memo[clave]
     result = subprocess.run(["git", "-C", project, "merge-base", "--is-ancestor", older, newer], capture_output=True)
     if result.returncode > 1:
         raise ValueError("no se pudo comprobar la ascendencia")
+    if SHA.match(older) and SHA.match(newer):  # entre dos commits fijos la respuesta no cambia
+        _memo[clave] = result.returncode == 0
     return result.returncode == 0
 
 
@@ -420,8 +450,13 @@ def _binding(root: str, project: str) -> str:
     import gestion
     project = str(Path(project).resolve())
     top = git(project, "rev-parse", "--show-toplevel")
-    first = next((line[9:] for line in git(project, "worktree", "list", "--porcelain").splitlines()
-                  if line.startswith("worktree ")), "")
+    # La primera entrada de `worktree list` es el checkout principal: no cambia aunque se
+    # agreguen o retiren worktrees, así que se pregunta una vez por proceso.
+    clave = (project, "principal")
+    if clave not in _memo:
+        _memo[clave] = next((line[9:] for line in git(project, "worktree", "list", "--porcelain").splitlines()
+                             if line.startswith("worktree ")), "")
+    first = _memo[clave]
     if str(Path(top).resolve()) != project or str(Path(first).resolve()) != project:
         raise ValueError("project debe ser el checkout principal de la aplicación")
     if Path(gestion.inbox_root(project)).resolve() != Path(root).resolve():
@@ -941,6 +976,67 @@ def _exigir_linea_solo_codigo(root: str, name: str) -> None:
             f"`dev_worktree.py registrar-pr --linea {name} --pr <n> --sha <nuevo-head>`")
 
 
+def _autosincronizar(root: str, entry: dict, pr: int, observado: dict) -> dict:
+    """Punto 7.1: head atrás sin conflicto → trae origin/main a la línea y devuelve la identidad re-observada.
+
+    El merge es `--no-ff` en el worktree de la línea (nunca reescribe SHA
+    integrados) + push, igual que `linea sincronizar` a mano. Solo líneas: el
+    pedido suelto no tiene worktree propio del PM para fusionar.
+    """
+    import pr_watch
+    res = sync_line(root, entry["linea"])
+    git(entry["project"], "push", "origin", line(root, entry["linea"])["branch"])
+    nuevo = pr_watch.pull_identity(entry["project"], pr)
+    if nuevo["pr_head"] != res["head"]:
+        raise ValueError(f"el head del PR #{pr} cambió tras sincronizar (local {res['head'][:12]}, "
+                         f"remoto {nuevo['pr_head'][:12]}); revisa y repite registrar-pr; no se registra")
+    return nuevo
+
+
+def _solapado_con_otro_pr(root: str, entry: dict, project: str, pr: int, head: str, main: str) -> tuple | None:
+    """(otro_pr, [archivos]) si otro PR registrado y abierto toca los mismos archivos, o None.
+
+    Punto 7.2: evita gates perdidos en paralelo (PR 137/138: dos gates sobre
+    los mismos archivos, uno perdido de antemano). Barato: un `gh` por
+    candidato + diffs locales por merge-base; sin suites. Solo deliveries
+    pendientes con otro PR; la propia línea se mueve junta y no se bloquea a
+    sí misma; lo cerrado o no verificable no bloquea.
+    """
+    import pr_watch
+    try:
+        base_propia = git(project, "merge-base", main, head)
+    except ValueError:
+        return None
+    propios = {l for l in git(project, "diff", "--name-only", "--no-renames",
+                               base_propia, head).splitlines() if l.strip()}
+    if not propios:
+        return None
+    for path in sorted((Path(root) / ".lanzar").glob("*.delivery")):
+        try:
+            data = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        otro = data.get("pr")
+        if not isinstance(otro, int) or isinstance(otro, bool) or otro == pr:
+            continue
+        if data.get("status") != "delivered":
+            continue
+        if data.get("linea") is not None and data.get("linea") == entry.get("linea"):
+            continue
+        try:
+            identidad = pr_watch.pull_identity(project, otro, require_open=True)
+            _traer_revision(project, otro, identidad["pr_head"])
+            base_otra = git(project, "merge-base", main, identidad["pr_head"])
+        except ValueError:
+            continue
+        solape = sorted(propios & {l for l in git(
+            project, "diff", "--name-only", "--no-renames",
+            base_otra, identidad["pr_head"]).splitlines() if l.strip()})
+        if solape:
+            return otro, solape
+    return None
+
+
 def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: bool = False) -> dict:
     import inbox
     import despliegue
@@ -965,28 +1061,47 @@ def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: boo
         raise ValueError(f"PR #{pr} ya lo registra el pedido {ajenos[0]}; descarta uno de los dos "
                          "o junta los pedidos en una línea")
     observado = _pr_registration(entry, data, pr, sha)
-    # Punto 4 (merge sin ceremonia): el gate de registrar-pr es el único. El
-    # head tiene que contener origin/main; si no, se rechaza con la instrucción
-    # para ponerlo al día y volver a registrar (mergear ya no fusiona ni gatea).
+    # Punto 7.1 (auto-sync): el head tiene que contener origin/main. Si atrasa
+    # y la fusión no tiene conflicto, se sincroniza la línea con main (merge +
+    # push) y se registra el head resultante. Con conflicto se rechaza en
+    # segundos con la lista de archivos, sin gate. El pedido suelto no tiene
+    # worktree propio del PM para fusionar: mantiene el rechazo con remedio.
     git(entry["project"], "fetch", "origin", "main")
     _traer_revision(entry["project"], pr, observado["pr_head"])
-    if not _ancestor(entry["project"],
-                     git(entry["project"], "rev-parse", "refs/remotes/origin/main"),
-                     observado["pr_head"]):
-        via = f"--linea {entry['linea']}" if entry.get("linea") else f"--pedido {request_id}"
-        if entry.get("linea"):
-            remedio = (f"pon la línea al día con `dev_worktree.py linea sincronizar {root} "
-                       f"--linea {entry['linea']}`, integra lo que falte y vuelve a registrar")
-        else:
-            remedio = ("reubica el pedido con `dev_worktree.py reubicar` y abre el PR desde la rama "
-                       "del pedido, después vuelve a registrar")
+    main = git(entry["project"], "rev-parse", "refs/remotes/origin/main")
+    via = f"--linea {entry['linea']}" if entry.get("linea") else f"--pedido {request_id}"
+    if not _ancestor(entry["project"], main, observado["pr_head"]):
+        limpia, _, archivos = _previa_fusion(entry["project"], main, observado["pr_head"])
+        if not limpia:
+            lista = ", ".join(archivos) if archivos else "sin archivos listados"
+            raise ValueError(
+                f"registrar-pr no registra el PR #{pr}: atrasa origin/main con conflicto "
+                f"en ({lista}). Resuélvelo en la línea y repite con `dev_worktree.py "
+                f"registrar-pr {root} {via} --pr {pr} --sha <nuevo-head>`; no se corre el gate")
+        if not entry.get("linea"):
+            raise ValueError(
+                f"registrar-pr no registra el PR #{pr}: su head {observado['pr_head'][:12]} no contiene "
+                "origin/main. Reubica el pedido con `dev_worktree.py reubicar` y abre el PR desde la rama "
+                f"del pedido, después vuelve a registrar con `dev_worktree.py registrar-pr {root} {via} "
+                f"--pr {pr} --sha <nuevo-head>`; no se registra")
+        observado = _autosincronizar(root, entry, pr, observado)
+    # Punto 7.2 (espera por solapamiento): otro PR registrado y abierto sobre
+    # los mismos archivos → rechazo rápido sin gate (sin encolar: no se agrega
+    # un proceso vivo esperando).
+    solapado = _solapado_con_otro_pr(root, entry, entry["project"], pr,
+                                     observado["pr_head"], main)
+    if solapado is not None:
+        otro, solape = solapado
+        lista = ", ".join(solape)
         raise ValueError(
-            f"registrar-pr no registra el PR #{pr}: su head {observado['pr_head'][:12]} no contiene "
-            f"origin/main. {remedio} con `dev_worktree.py registrar-pr {root} {via} --pr {pr} "
-            "--sha <nuevo-head>`; no se registra")
+            f"registrar-pr no registra el PR #{pr}: solapa archivos con el PR #{otro} registrado "
+            f"y abierto (archivos: {lista}): espera el merge de PR {otro} (archivos: {lista}), "
+            "sincroniza y re-registra; no se corre el gate")
     try:
-        gate(entry["project"], observado["pr_head"],
-             ticket=entry.get("ticket"), pr=pr)
+        # Punto 6 (gate incremental): suite completa o solo los módulos
+        # afectados según el head base registrado (ver `_seleccion_gate`).
+        _gate_registro(entry["project"], observado["pr_head"], data.get("pr_head"),
+                       ticket=entry.get("ticket"), pr=pr)
     except ValueError as exc:
         # GATE-CACHE (dueño, vía claude M-266): registrar-pr corre el gate sobre el head
         # exacto; en rojo no registra. El verde queda en la caché por árbol
@@ -1596,7 +1711,9 @@ def gate(project: str, sha: str, ticket: str | None = None,
 
     DREAM-UMBRALES §0: cada corrida que corre deja 1 fila en
     `<gestion>/.sesiones/gates.jsonl` (`inicio`, `proyecto`, `ticket`, `pr`,
-    `espera_s`, `duracion_s`, `resultado` ok|rojo|tope, `carga_1m` al partir).
+    `sha` del head gateado, `tree`, `fallos` (módulos en rojo; [] si verde;
+    None si no se identificaron), `espera_s`, `duracion_s`, `resultado`
+    ok|rojo|tope, `carga_1m` al partir).
     `espera_s` es lo que el cupo tardó en conseguirse y `duracion_s` la
     corrida sola (QTEST-6 paso 7: antes la duración incluía la espera).
     El registro
@@ -1604,6 +1721,9 @@ def gate(project: str, sha: str, ticket: str | None = None,
     corrida: no deja fila.
     MERGE-ETAPAS: `etapa` (p. ej. "fusionado") marca la fila del gate que corre
     dentro de mergear, sin cambiar el veredicto.
+    Punto 6 (gate incremental): un re-registro con corrección mínima deja fila
+    `ok-incremental` con `etapa` "incremental" (ver `_gate_incremental`); esas
+    filas nunca sirven de base (la base siempre es un gate completo, sin etapa).
     """
     import gestion
     tip = _commit(project, sha)
@@ -1618,27 +1738,32 @@ def gate(project: str, sha: str, ticket: str | None = None,
         carga = None
     t0 = time.monotonic()
     resultado = "rojo"
+    fallos = None
     politica = None
     espera = 0.0
     try:
         import suite_semaforo
         with suite_semaforo.con_cupo() as espera:
             try:
-                politica = _verificar_gate(project, tip)
+                codigo, politica, salida = _verificar_gate(project, tip)
             except TopeExcedido:
                 resultado = "tope"
                 raise
-            except ValueError:
+            if salida:
+                sys.stdout.write(salida)
+            if codigo:
                 resultado = "rojo"
-                raise
-            else:
-                resultado = "ok"
+                fallos = _fallos_unittest(salida)
+                raise ValueError(f"gate rechazado ({codigo}); se conserva el worktree")
+            resultado = "ok"
+            fallos = []
     finally:
         total = time.monotonic() - t0
         fila = {
             "inicio": inicio,
             "proyecto": os.path.basename(os.path.abspath(project)),
             "ticket": ticket, "pr": pr,
+            "sha": tip, "tree": tree, "fallos": fallos,
             "espera_s": round(espera, 2),
             "duracion_s": round(max(total - espera, 0.0)),
             "resultado": resultado, "carga_1m": carga}
@@ -1656,25 +1781,317 @@ def gate(project: str, sha: str, ticket: str | None = None,
 
 
 def _verificar_gate(project: str, tip: str):
+    """(codigo, politica, salida): corre el gate y devuelve la salida combinada.
+
+    No lanza por rojo (codigo != 0; el llamador decide con `fallos`); el
+    TopeExcedido se propaga (el gate queda rojo por tope). Punto 6: la salida
+    vuelve para identificar los módulos que fallaron (antes se imprimía y se
+    perdía); `gate()` la reemite tal cual por stdout.
+    """
+    import contextlib
     import gestion
+    import io
     tope = _tope_gate(project)
     comando = gestion.gate(project)
-    if comando is None:
-        verifier = Path(project) / "scripts/verificar-commit.sh"
-        if not verifier.is_file():
-            raise ValueError('sin gate para el proyecto: declara gate = "<comando>" en .scrum.toml '
-                             "o agrega scripts/verificar-commit.sh")
-        codigo, salida = _correr_con_tope(["bash", str(verifier), tip], project, None, tope)
-        if salida:
-            sys.stdout.write(salida)
-        if codigo:
-            raise ValueError(f"gate rechazado ({codigo}); se conserva el worktree")
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        if comando is None:
+            verifier = Path(project) / "scripts/verificar-commit.sh"
+            if not verifier.is_file():
+                raise ValueError('sin gate para el proyecto: declara gate = "<comando>" en .scrum.toml '
+                                 "o agrega scripts/verificar-commit.sh")
+            codigo, salida = _correr_con_tope(["bash", str(verifier), tip], project, None, tope)
+            if salida:
+                sys.stdout.write(salida)
+            politica = None
+        else:
+            codigo, politica = _correr_en_temporal(project, tip, comando, tope=tope,
+                                                   despues=lambda temporal: _politica_tests(project, temporal))
+    return codigo, politica, buf.getvalue()
+
+
+# Punto 6 (gate incremental, dueño 2026-11-20): la selección vive aquí y la
+# única lista de compartidos es COMPARTIDOS (junto a ES_TEST, un solo lugar).
+_FALLO_RE = re.compile(r"^(?:FAIL|ERROR): \S+ \(([^()]*)\)", re.MULTILINE)
+
+
+def _fallos_unittest(salida: str) -> list | None:
+    """Módulos con tests en rojo en una salida de `python -m unittest`.
+
+    Devuelve la lista ordenada (p. ej. `["test_dev_worktree"]`) o None si no se
+    pudo identificar (sin líneas FAIL/ERROR, o módulo punteado ajeno al
+    descubrimiento plano): ante la duda el re-registro corre suite completa.
+    """
+    if not salida:
         return None
-    codigo, politica = _correr_en_temporal(project, tip, comando, tope=tope,
-                                           despues=lambda temporal: _politica_tests(project, temporal))
-    if codigo:
-        raise ValueError(f"gate rechazado ({codigo}); se conserva el worktree")
-    return politica
+    modulos = set()
+    for m in _FALLO_RE.finditer(salida):
+        partes = m.group(1).split(".")
+        if len(partes) != 2:
+            return None  # punteado (loader, subpaquete): no es el plano test_*
+        modulos.add(partes[0])
+    return sorted(modulos) or None
+
+
+def _forma_descubrimiento(comando: str | None) -> tuple | None:
+    """(python, banderas, dir_s) si el gate es discovery plano reescribible.
+
+    Solo `python -m unittest discover -s DIR` (con banderas `-q`/`-v`/`-f`/`-b`)
+    se reescribe a `python -m unittest mod...`. Cualquier otra forma
+    (verifier-script, `-t`, `-p`/`-k` ya filtrado, ruta absoluta, flags
+    desconocidos) → None: el re-registro corre suite completa.
+    """
+    import shlex
+    if not comando:
+        return None
+    try:
+        partes = shlex.split(comando)
+    except ValueError:
+        return None
+    if len(partes) < 4 or partes[1:4] != ["-m", "unittest", "discover"]:
+        return None
+    dirdesc = None
+    banderas = []
+    i = 4
+    while i < len(partes):
+        a = partes[i]
+        if a in ("-q", "-v", "-f", "-b"):
+            banderas.append(a)
+            i += 1
+        elif a == "-s" and dirdesc is None and i + 1 < len(partes):
+            dirdesc = partes[i + 1]
+            i += 2
+        else:
+            return None
+    if dirdesc is None:
+        dirdesc = "."
+    if os.path.isabs(dirdesc):
+        return None
+    return partes[0], banderas, dirdesc
+
+
+def _comando_incremental(comando: str | None, modulos: list) -> tuple | None:
+    """(argv, dir_s) para correr solo `modulos`, o None si no se reescribe."""
+    for m in modulos:
+        if not m or not re.fullmatch(r"[A-Za-z_]\w*", m):
+            return None
+    forma = _forma_descubrimiento(comando)
+    if forma is None:
+        return None
+    python, banderas, dirdesc = forma
+    return [python, "-m", "unittest", *banderas, *modulos], dirdesc
+
+
+def _imports_de(texto: str) -> set:
+    """Top-level importados por un .py (ast; ante error de sintaxis: vacío)."""
+    import ast
+    try:
+        arbol = ast.parse(texto)
+    except (SyntaxError, ValueError):
+        return set()
+    nombres = set()
+    for nodo in ast.walk(arbol):
+        if isinstance(nodo, ast.Import):
+            for alias in nodo.names:
+                nombres.add(alias.name.split(".")[0])
+        elif isinstance(nodo, ast.ImportFrom):
+            if nodo.level:
+                if nodo.module:
+                    nombres.add(nodo.module.split(".")[0])
+                else:
+                    for alias in nodo.names:
+                        nombres.add(alias.name.split(".")[0])
+            elif nodo.module:
+                nombres.add(nodo.module.split(".")[0])
+    return nombres
+
+
+def _modulos_afectados(project: str, base: str, head: str, dirdesc: str) -> tuple:
+    """(módulos | None, motivo). Stems de tests bajo `dirdesc` que importan lo cambiado (grafo, no nombre).
+
+    (None, motivo) si el diff toca COMPARTIDOS o cualquier no-.py: los tests
+    leen guard.js, shell_guard.js, umbrales.json, SKILL.md y references/*.md
+    (M-181), dependencias invisibles al grafo de imports de .py → suite
+    completa. El stem de cada .py cambiado es ancla (incluye los tests
+    cambiados) y solo corren los tests que lo importan directo; lo indirecto
+    lo atrapa la suite completa sobre main después del merge.
+    """
+    cambiados = [l for l in git(project, "diff", "--name-only", "--no-renames", base, head).splitlines()
+                 if l.strip()]
+    if any(c in COMPARTIDOS for c in cambiados):
+        return None, "el diff toca COMPARTIDOS"
+    if any(not c.endswith(".py") for c in cambiados):
+        return None, "el diff toca no-.py"
+    anclas = {Path(c).stem for c in cambiados}
+    try:
+        pys = [l for l in git(project, "ls-tree", "-r", "--name-only", head).splitlines()
+               if l.strip().endswith(".py")]
+    except ValueError:
+        return None, "no se pudo listar el árbol al head"
+    importa = {}
+    for ruta in pys:
+        try:
+            texto = git(project, "show", f"{head}:{ruta}")
+        except ValueError:
+            continue
+        importa[ruta] = _imports_de(texto)
+    # Solo importadores DIRECTOS: el cierre transitivo elegía 60 de 71 archivos (QTEST-6 paso 8).
+    alcanzados = set(anclas) | {Path(r).stem for r, imps in importa.items() if imps & anclas}
+    prefijo = "" if dirdesc in (".", "./") else dirdesc.rstrip("/") + "/"
+    return (sorted({Path(r).stem for r in importa
+                    if r.startswith(prefijo) and Path(r).name.startswith("test")
+                    and Path(r).stem in alcanzados}), None)
+
+
+def _gate_de(project: str, pr: int, base: str) -> dict | None:
+    """Última fila de gate COMPLETO (sin `etapa`) para ese (proyecto, pr, sha).
+
+    Solo sirve con `fallos` identificados (lista, aunque vacía): las filas
+    anteriores al punto 6 no traen `sha`/`fallos` y se ignoran, igual que las
+    de tope (fallos None) → suite completa.
+    """
+    import gestion
+    ruta = os.path.join(gestion.raiz_gestion(project), ".sesiones", GATES)
+    nombre = os.path.basename(os.path.abspath(project))
+    try:
+        with open(ruta, encoding="utf-8") as f:
+            lineas = f.read().splitlines()
+    except OSError:
+        return None
+    hallada = None
+    for linea in lineas:
+        try:
+            fila = json.loads(linea)
+        except ValueError:
+            continue
+        if fila.get("proyecto") != nombre or fila.get("pr") != pr:
+            continue
+        if fila.get("sha") != base or fila.get("etapa") is not None:
+            continue
+        if fila.get("resultado") not in ("ok", "rojo"):
+            continue
+        if fila.get("fallos") is None:
+            continue
+        hallada = fila
+    return hallada
+
+
+def _seleccion_gate(project: str, base: str | None, head: str, pr: int) -> tuple:
+    """("completa", motivo) o ("incremental", desde, modulos). Gate selectivo (QTEST-6 paso 8).
+
+    Todo PR corre solo los tests que importan DIRECTO lo que cambió respecto de
+    origin/main (más los tests cambiados). La red de lo indirecto es la suite
+    completa sobre main después del merge (decisión merge-sin-regate). Suite
+    completa solo si el diff toca COMPARTIDOS o algo no-.py (los tests leen
+    guard.js, SKILL.md, references: dependencias invisibles al grafo, M-181),
+    o si no hay módulos identificables. `base` y `pr` quedan por compatibilidad.
+    """
+    import gestion
+    forma = _forma_descubrimiento(gestion.gate(project))
+    if forma is None:
+        return ("completa", "el gate no es discovery reescribible")
+    try:
+        head = _commit(project, head)
+        desde = git(project, "merge-base", "refs/remotes/origin/main", head)
+    except ValueError:
+        return ("completa", "sin merge-base con origin/main en local")
+    dirdesc = forma[2]
+    modulos, motivo = _modulos_afectados(project, desde, head, dirdesc)
+    if modulos is None:
+        return ("completa", motivo)
+    if not modulos:
+        return ("completa", "sin módulos afectados identificables")
+    return ("incremental", desde, modulos)
+
+
+def _gate_incremental(project: str, tip: str, modulos: list, base: str,
+                      ticket: str | None = None, pr: int | None = None) -> str:
+    """Gate incremental tras una corrección (punto 6): corre solo `modulos`.
+
+    El head debe descender del `base` con gate completo (lo garantiza
+    `_seleccion_gate`). Si pasa, la fila queda `ok-incremental` con `base` y
+    `modulos` (referencia al gate completo base); si no, rojo con etapa
+    incremental. Comparte la caché verde por árbol con el gate completo.
+    Sin JUnit: la corrida selectiva no genera el reporte completo, así que la
+    fila trae `modulos` en vez de `junit`/`avisos`.
+    """
+    import contextlib
+    import gestion
+    import io
+    import shlex
+    tip = _commit(project, tip)
+    tree = git(project, "rev-parse", f"{tip}^{{tree}}")
+    verdes = Path(git(project, "rev-parse", "--path-format=absolute", "--git-common-dir")) / "scrum-gate-verde"
+    if verdes.is_file() and tree in verdes.read_text().split():
+        return tip  # mismo árbol ya verde: no se re-corre
+    comando = gestion.gate(project)
+    reescrito = _comando_incremental(comando, modulos)
+    if reescrito is None:
+        print("[gate-incremental] gate no reescribible al correr: suite completa")
+        return gate(project, tip, ticket=ticket, pr=pr)
+    argv, dirdesc = reescrito
+    print(f"[gate-incremental] base {base[:12]}: {' '.join(modulos)}")
+    inicio = datetime.now().astimezone().isoformat(timespec="seconds")
+    try:
+        carga = round(os.getloadavg()[0], 2)
+    except OSError:
+        carga = None
+    t0 = time.monotonic()
+    resultado = "rojo"
+    fallos = None
+    espera = 0.0
+    salida = ""
+    anterior = os.environ.get("PYTHONPATH")
+    os.environ["PYTHONPATH"] = dirdesc + (os.pathsep + anterior if anterior else "")
+    try:
+        try:
+            import suite_semaforo
+            with suite_semaforo.con_cupo() as espera:
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    codigo = _correr_en_temporal(project, tip, shlex.join(argv))
+                salida = buf.getvalue()
+                if salida:
+                    sys.stdout.write(salida)
+                if codigo:
+                    resultado = "rojo"
+                    fallos = _fallos_unittest(salida)
+                    raise ValueError(f"gate incremental rechazado ({codigo}); se conserva el worktree")
+                resultado = "ok-incremental"
+                fallos = []
+        except TopeExcedido:
+            resultado = "tope"
+            raise
+        finally:
+            total = time.monotonic() - t0
+            _registrar_gate(project, {
+                "inicio": inicio,
+                "proyecto": os.path.basename(os.path.abspath(project)),
+                "ticket": ticket, "pr": pr,
+                "etapa": "incremental", "base": base, "modulos": modulos,
+                "espera_s": round(espera, 2),
+                "duracion_s": round(max(total - espera, 0.0)),
+                "resultado": resultado, "fallos": fallos, "carga_1m": carga})
+    finally:
+        if anterior is None:
+            os.environ.pop("PYTHONPATH", None)
+        else:
+            os.environ["PYTHONPATH"] = anterior
+    with verdes.open("a") as f:
+        f.write(tree + "\n")
+    return tip
+
+
+def _gate_registro(project: str, head: str, base: str | None,
+                   ticket: str | None = None, pr: int | None = None) -> str:
+    """Suite completa o incremental según `_seleccion_gate` (punto 6)."""
+    seleccion = _seleccion_gate(project, base, head, pr)
+    if seleccion[0] == "incremental":
+        _, base_sha, modulos = seleccion
+        print(f"[gate-seleccion] incremental sobre {base_sha[:12]}: {' '.join(modulos)}")
+        return _gate_incremental(project, head, modulos, base_sha, ticket=ticket, pr=pr)
+    print(f"[gate-seleccion] completa: {seleccion[1]}")
+    return gate(project, head, ticket=ticket, pr=pr)
 
 
 # POLITICA-TESTS §2 (v1 solo avisa): el gate puede declarar un JUnit
@@ -2000,6 +2417,21 @@ ES_TEST = re.compile(r"(^|/)(tests?|__tests__|spec)/|(^|/)test_[^/]*$|_test\.[^/
                      r"|\.(test|spec)\.[^/]+$|Test\.java$|_spec\.rb$")
 
 
+# Punto 6 (gate incremental, dueño 2026-11-20): archivos que obligan a suite
+# completa aunque el diff sea mínimo. Vive en un solo lugar: la selección del
+# gate (`_seleccion_gate`, vía `_modulos_afectados`) es la única lectora.
+# `gate` = el verificador (`scripts/verificar-commit.sh`); la config
+# (`gate = ...` en `.scrum.toml`) ya entra por `.scrum.toml`, y lo demás
+# compartido se agrega aquí, no en cada llamador.
+COMPARTIDOS = frozenset({
+    "scripts/dev_worktree.py",
+    "scripts/tests/__init__.py",
+    "scripts/tests/integracion.py",
+    "scripts/verificar-commit.sh",
+    ".scrum.toml",
+})
+
+
 def _carga_1m():
     """Carga media de 1 min al partir, o None si no se puede leer."""
     try:
@@ -2050,9 +2482,10 @@ def _previa_fusion(project: str, main: str, head: str) -> tuple:
     """Chequeo previo de la fusión con `git merge-tree` (rescate M-152).
 
     No toca el índice ni el worktree: segundos, sin correr suites. Devuelve
-    (limpia, segundos, archivos_con_conflicto). Punto 4 la usa solo para
-    clasificar el rechazo del PR atrasado (con conflicto → reubicar; limpio →
-    re-registra); el PR al día nunca la necesita.
+    (limpia, segundos, archivos_con_conflicto). Punto 4 la usa para clasificar
+    el rechazo del PR atrasado en mergear (con conflicto → reubicar; limpio →
+    re-registra); punto 7.1 la usa igual en registrar-pr, pero el limpio de
+    una línea se auto-sincroniza en vez de rechazarse.
     """
     t0 = time.monotonic()
     proc = subprocess.run(
