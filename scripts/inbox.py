@@ -747,7 +747,8 @@ def _dev_buzon_vivo(root: str, buzon: str) -> bool:
     db = _db_lectura()
     if db is None:
         return False
-    terminales = ("superseded", "finished")
+    # verified es el paso de cierre anterior al retiro del worktree.
+    terminales = ("superseded", "finished", "closed", "descartado", "verified")
     try:
         with closing(db):
             procesados = devs_procesados(root)
@@ -759,7 +760,12 @@ def _dev_buzon_vivo(root: str, buzon: str) -> bool:
                     "select 1 from session_v2 where id = ? and time_archived is null"
                     " and coalesce(time_busy, 0) > coalesce(time_idle, 0)", (sid,),
                 ).fetchone()
-                if not activa or destinatario(db, sid) != buzon:
+                if not activa:
+                    continue
+                destino = destinatario(db, sid)
+                if destino in (None, "dev") and pedido.get("ticket"):
+                    destino = f"dev-{pedido['ticket']}"
+                if destino != buzon:
                     continue
                 if pedido.get("id"):
                     recibo = os.path.join(root, ".lanzar", pedido["id"] + ".delivery")

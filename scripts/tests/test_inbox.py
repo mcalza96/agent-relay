@@ -358,7 +358,7 @@ class InboxTest(unittest.TestCase):
             rechazar("dev-T-1")  # el ticket no es el buzón del prompt
             rechazar("dev-real-otro")
             recibo = os.path.join(qdir, pedido["id"] + ".delivery")
-            for estado in ("superseded", "finished"):
+            for estado in ("superseded", "finished", "closed", "descartado", "verified"):
                 with self.subTest(estado=estado):
                     inbox.write_request(recibo, dict(pedido, status=estado))
                     rechazar("dev-real")
@@ -368,10 +368,37 @@ class InboxTest(unittest.TestCase):
                 f.write("ses-dev\n")
             rechazar("dev-real")
             os.remove(procesados)
+            inbox.write_request(recibo, dict(pedido, status="delivered"))
             with contextlib.redirect_stdout(io.StringIO()) as out:
                 self.assertEqual(enviar("dev-real"), 0)
             self.assertEqual(out.getvalue(), "M-1\n")
             self.assertEqual([m.text for m in inbox.messages(self.root, "dev-real")], ["encargo"])
+
+    def test_send_dev_con_to_generico_o_ausente_usa_ticket_del_pedido(self):
+        qdir = os.path.join(self.root, ".lanzar")
+        os.makedirs(qdir)
+        db_path = os.path.join(self.tmp.name, "opencode.db")
+        casos = [
+            ("MERGE-SIN-CEREMONIA", "TO: dev MERGE-SIN-CEREMONIA-P6R2 (reintento)"),
+            ("QTEST-6-P7-R4", "TO: dev QTEST-6-P7-R4R2 (reintento)"),
+            ("T-2", "Encargo sin encabezado"),
+        ]
+        make_opencode_db(db_path, [(ticket, self.root, f"dev-{ticket}", 1, None)
+                                  for ticket, _ in casos])
+        with contextlib.closing(sqlite3.connect(db_path)) as db, db:
+            db.execute("update session_v2 set time_busy = 3")
+            db.executemany("insert into session_message values (?, 'user', 0, ?)",
+                           [(ticket, json.dumps({"text": prompt})) for ticket, prompt in casos])
+        with open(os.path.join(qdir, "log"), "w", encoding="utf-8") as f:
+            for ticket, _ in casos:
+                f.write(json.dumps(dict(id=f"{ticket}--PM-a--1", ticket=ticket, session=ticket)) + "\n")
+        with mock.patch.dict(os.environ, {"OPENCODE_DB": db_path}):
+            for ticket, _ in casos:
+                with self.subTest(ticket=ticket):
+                    buzon = f"dev-{ticket}"
+                    self.assertEqual(run(["send", self.root, "--to", buzon, "--from", "PM-a", "encargo"]),
+                                     (0, "M-1\n"))
+                    self.assertEqual([m.text for m in inbox.messages(self.root, buzon)], ["encargo"])
 
     def test_send_sin_lanzamiento_solo_rechaza_dev(self):
         for buzon in ("PM-a", "PO", "claude", "codex"):
