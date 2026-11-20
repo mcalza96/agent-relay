@@ -1540,12 +1540,16 @@ def gate(project: str, sha: str, ticket: str | None = None,
 
     Con `gate = "<comando>"` en .scrum.toml corre el comando con `sh -c` en un
     worktree temporal limpio de ese SHA (con node_modules enlazados) bajo el
-    candado global, y lo retira siempre. Sin `gate` corre
-    `scripts/verificar-commit.sh <sha>` en el checkout principal, igual que hoy.
+    semáforo de suites (`suite_semaforo`, TOPE_SUITES cupos), y lo retira
+    siempre. Sin `gate` corre `scripts/verificar-commit.sh <sha>` en el
+    checkout principal, igual que hoy, también bajo el semáforo.
 
     DREAM-UMBRALES §0: cada corrida que corre deja 1 fila en
     `<gestion>/.sesiones/gates.jsonl` (`inicio`, `proyecto`, `ticket`, `pr`,
-    `duracion_s`, `resultado` ok|rojo|tope, `carga_1m` al partir). El registro
+    `espera_s`, `duracion_s`, `resultado` ok|rojo|tope, `carga_1m` al partir).
+    `espera_s` es lo que el cupo tardó en conseguirse y `duracion_s` la
+    corrida sola (QTEST-6 paso 7: antes la duración incluía la espera).
+    El registro
     es best-effort (ver `_registrar_gate`) y un árbol ya verde en caché no es
     corrida: no deja fila.
     MERGE-ETAPAS: `etapa` (p. ej. "fusionado") marca la fila del gate que corre
@@ -1565,22 +1569,28 @@ def gate(project: str, sha: str, ticket: str | None = None,
     t0 = time.monotonic()
     resultado = "rojo"
     politica = None
+    espera = 0.0
     try:
-        politica = _verificar_gate(project, tip)
-    except TopeExcedido:
-        resultado = "tope"
-        raise
-    except ValueError:
-        resultado = "rojo"
-        raise
-    else:
-        resultado = "ok"
+        import suite_semaforo
+        with suite_semaforo.con_cupo() as espera:
+            try:
+                politica = _verificar_gate(project, tip)
+            except TopeExcedido:
+                resultado = "tope"
+                raise
+            except ValueError:
+                resultado = "rojo"
+                raise
+            else:
+                resultado = "ok"
     finally:
+        total = time.monotonic() - t0
         fila = {
             "inicio": inicio,
             "proyecto": os.path.basename(os.path.abspath(project)),
             "ticket": ticket, "pr": pr,
-            "duracion_s": round(time.monotonic() - t0),
+            "espera_s": round(espera, 2),
+            "duracion_s": round(max(total - espera, 0.0)),
             "resultado": resultado, "carga_1m": carga}
         if etapa is not None:
             fila["etapa"] = etapa
@@ -1710,38 +1720,41 @@ def _politica_tests(project: str, temporal: str):
 
 def _correr_en_temporal(project: str, tip: str, comando: str, preparar=None, tope: int | None = None,
                         despues=None):
-    """Corre `comando` en un worktree temporal limpio de `tip` (bajo el candado global) y lo retira.
+    """Corre `comando` en un worktree temporal limpio de `tip` (bajo el semáforo
+    de suites: un cupo por proceso, ver `suite_semaforo`) y lo retira.
     `preparar(directorio)` ajusta el árbol antes de correr; devuelve el código de salida.
     Pasado el tope (argumento `tope`, o `gate_tope_s` de umbrales) mata el process group y lanza
     TopeExcedido: el gate queda rojo y nunca se guarda verde en la caché.
     `despues(temporal)` corre antes de retirar el temporal y su retorno viaja
     con el código: sin `despues` devuelve el código; con `despues` devuelve
-    (código, retorno de `despues`)."""
+    (código, retorno de `despues`).
+    El hijo hereda `SCRUM_SUITE_SLOT`: si corre otra suite completa, no pide
+    otro cupo (la suite que corre dentro del gate ya cuenta)."""
     if tope is None:
         tope = _tope_gate(project)
-    _tomar_candado()
-    base = tempfile.mkdtemp(prefix="gate-")
-    temporal = os.path.join(base, "wt")
-    try:
-        git(project, "worktree", "add", "--detach", temporal, tip)
-        _link_modules(project, temporal)
-        if preparar:
-            preparar(temporal)
-        entorno = {**os.environ, "VERIFICAR_COMMIT_LOCK_DIR": os.path.join(base, "lock")}
-        codigo, salida = _correr_con_tope(["sh", "-c", comando], temporal, entorno, tope)
-        if salida:
-            sys.stdout.write(salida)
-        if despues is None:
-            return codigo
-        return codigo, despues(temporal)
-    finally:
-        subprocess.run(["git", "-C", project, "worktree", "unlock", temporal], capture_output=True)
+    import suite_semaforo
+    with suite_semaforo.con_cupo():
+        base = tempfile.mkdtemp(prefix="gate-")
+        temporal = os.path.join(base, "wt")
         try:
-            git(project, "worktree", "remove", "--force", temporal)
-        except ValueError:
-            pass
-        shutil.rmtree(base, ignore_errors=True)
-        _soltar_candado()
+            git(project, "worktree", "add", "--detach", temporal, tip)
+            _link_modules(project, temporal)
+            if preparar:
+                preparar(temporal)
+            entorno = {**os.environ, "VERIFICAR_COMMIT_LOCK_DIR": os.path.join(base, "lock")}
+            codigo, salida = _correr_con_tope(["sh", "-c", comando], temporal, entorno, tope)
+            if salida:
+                sys.stdout.write(salida)
+            if despues is None:
+                return codigo
+            return codigo, despues(temporal)
+        finally:
+            subprocess.run(["git", "-C", project, "worktree", "unlock", temporal], capture_output=True)
+            try:
+                git(project, "worktree", "remove", "--force", temporal)
+            except ValueError:
+                pass
+            shutil.rmtree(base, ignore_errors=True)
 
 
 def _retirar_worktree(project: str, directory: str, forzado: bool = False) -> None:
