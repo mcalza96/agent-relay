@@ -3,8 +3,9 @@
 // Bloquea: sleep en loop (while/until/for con sleep) o sleep N>UMBRAL,
 // kill/pkill/killall sobre PIDs no descendientes (pkill/killall siempre),
 // git que toca archivos o índice ajenos en el checkout principal (isGitBlocked),
-// `question` en sesiones dev y PM (rolPregunta: worktree dev, registro de PM,
-// AGENT_RELAY_BUZON; PO y sesiones fuera de relay pasan),
+// `question` en sesiones dev y PM (rolPregunta: worktree dev o
+// AGENT_RELAY_BUZON=PM-* — el guard nunca lee el registro de PM;
+// PO y sesiones fuera de relay pasan),
 // y subagentes con rol de PM o dev.
 // Cada rechazo deja línea en inbox/.bloqueos.log (fecha, sesión, comando recortado, regla).
 // Errores del plugin dejan pasar el comando y lo anotan. Umbral configurable.
