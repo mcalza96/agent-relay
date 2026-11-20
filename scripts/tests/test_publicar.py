@@ -139,6 +139,14 @@ class PublicarTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("--releases", r.stdout)
 
+    def test_informe_en_un_solo_lugar(self):
+        # DIST-PUBLICAR-R2: el trío release/repo/assets se imprime en un
+        # solo lugar (informa()); main() lo llama en ambas ramas.
+        src = (SCRIPTS / "publicar.py").read_text(encoding="utf-8")
+        for frag in ("release: %s", "repo: %s", "assets: %s %s"):
+            self.assertEqual(src.count(frag), 1, frag)
+        self.assertEqual(src.count("informa("), 3, "def + 2 llamadas")
+
 
 if __name__ == "__main__":
     unittest.main()
