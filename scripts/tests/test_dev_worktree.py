@@ -8,7 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from integracion import salta_en_rapido
+from integracion import integracion, salta_en_rapido
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -768,6 +768,21 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         seleccion = dw._seleccion_gate(str(self.project), None, head, 1)
         self.assertEqual(seleccion[0], 'incremental')
         self.assertEqual(seleccion[2], ['test_foo'])
+
+    def test_seleccion_gate_incluye_el_bootstrap_de_la_suite(self):
+        # Protocolo de tests: `unittest mod...` no carga scripts/tests/__init__.py (aislamiento
+        # del candado, tope, guard de procesos) si ningún módulo elegido importa `tests`. El
+        # test que lo importa corre siempre que el gate sea selectivo.
+        self._proyecto_descubrimiento()
+        (self.project / 'scripts' / 'tests' / 'test_00_boot.py').write_text('import tests\n')
+        self.git('add', '.')
+        self.git('commit', '-qm', 'bootstrap')
+        self.git('push', '-q', 'origin', 'main')
+        e = self.launch()
+        head = self._corregir_en_rama(e, 'scripts/prod_foo.py', 'VALOR = 2\n')
+        seleccion = dw._seleccion_gate(str(self.project), None, head, 1)
+        self.assertEqual(seleccion[0], 'incremental')
+        self.assertEqual(seleccion[2], ['test_00_boot', 'test_foo'])
 
     def test_registrar_pr_incremental_compartidos_suite_completa(self):
         # Punto 6, candado 2: un diff que toca COMPARTIDOS corre suite completa.
@@ -1996,6 +2011,7 @@ class LineaRevertTest(unittest.TestCase):
         self.assertEqual(data['linea_integrada'], self.git('rev-parse', 'pm/repost'))
 
 
+@integracion
 class GitMemoTest(unittest.TestCase):
     """QTEST-6 paso 8: las consultas fijas no relanzan git; HEAD y las ramas siempre se preguntan."""
 
