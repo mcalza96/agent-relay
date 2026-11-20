@@ -31,7 +31,14 @@ exit 0, so the hook never blocks a session.
     other than "in force", "superseded/suspended by D-<n>" or "executed (<report>)", "superseded by D-<n>"
     pointing at a directive that does not exist, and "executed" rows still in the anchor;
   * zero or several objectives in force.
-On a folder it also flags active lines whose newest directive is older than --stale-days.
+  Ids are D-<n> or D-<XXn> (e.g. D-QT5): a line whose only objective is D-QT5 is exactly one.
+On a folder it also flags active lines whose newest directive is older than --stale-days,
+and lints the sibling decisiones/ tree (same chokepoint): a decision without estado:,
+a reemplazada without reemplazada-por: or outside decisiones/archivadas/, a cumplida
+outside archivadas/, a temporal without caduca:, and an in-force directive or a vigente
+decision relying on a superseded id or a reemplazada file (naming it to declare the
+replacement is fine). A temporal's expiry prints as AVISO: the condition is prose and
+the PO verifies it.
 
 Exit code: 0 if nothing was flagged, 1 otherwise, 2 on usage errors.
 """
@@ -53,8 +60,9 @@ except ImportError:
 
 KINDS = {"objective", "constraint", "nuance", "decision"}
 END_OF_ANCHOR = re.compile(r"^##\s+(Archived|Log)\s*$")
-SUPERSEDED = re.compile(r"superseded by (D-\d+)")
-STATUS_OK = re.compile(r"^(in force\b|(superseded|suspended) by D-\d+|executed \(.+\))")
+DID = r"D-[A-Z]*\d+"
+SUPERSEDED = re.compile(rf"superseded by ({DID})")
+STATUS_OK = re.compile(rf"^(in force\b|(superseded|suspended) by {DID}|executed \(.+\))")
 MAX_ROW_CHARS = 1500
 STATE_OK = re.compile(r"^(active|paused|closed \(\d{4}-\d{2}-\d{2}\))$")
 LEVELS = {"project", "line"}
@@ -192,7 +200,7 @@ def directives(lines: list[str]) -> list[Directive]:
         cells = [c.strip() for c in line.strip().strip("|").split("|")]
         if cells and cells[0] == "Id":
             cols = cells
-        elif len(cells) >= 6 and re.fullmatch(r"D-\d+", cells[0]):
+        elif len(cells) >= 6 and re.fullmatch(DID, cells[0]):
             if cols and len(cells) == len(cols) and "Date" in cols and "Status" in cols:
                 row = dict(zip(cols, cells))
                 found.append(Directive(cells[0], cells[1], row["Date"], row["Status"], n,
@@ -221,7 +229,7 @@ def supersedes_flags(ds: list[Directive], every: dict[str, Directive]) -> list[s
         if v in SUPERSEDES_NONE:
             continue
         for old in re.split(r"[,\s]+", v):
-            if not re.fullmatch(r"D-\d+", old):
+            if not re.fullmatch(DID, old):
                 flags.append(f"line {d.line}: {d.id} supersedes {old!r}: expected D-<n> ids or —")
             elif old not in every:
                 flags.append(f"line {d.line}: {d.id} supersedes {old}, which does not exist")
@@ -312,7 +320,135 @@ def check_dir(root: str, max_anchor_lines: int, stale_days: int = 14,
                 flags.append(f"{f}: active, but its newest directive is {age} days old: ask the "
                              "PO whether it is still active, paused, or closed")
     flags += repeated_ids(root, files)
+    dd = decisiones_dir_for(root)
+    if dd is not None:
+        dflags, _ = check_decisiones(dd, root)
+        flags += dflags
     return flags
+
+
+def decisiones_dir_for(focus_root: str) -> str | None:
+    """The sibling decisiones/ of a focus folder (gestion layout), or None."""
+    anchor_root = focus_dir(focus_root) if os.path.isdir(focus_root) else \
+        os.path.dirname(os.path.abspath(focus_root))
+    cand = os.path.join(os.path.dirname(os.path.abspath(anchor_root)), "decisiones")
+    return cand if os.path.isdir(cand) else None
+
+
+# The pruning rule also covers decisiones/: every file carries estado:/reemplazada-por:/caduca:.
+DECISION_STATES = {"vigente", "cumplida", "reemplazada", "temporal", "mixta"}
+
+
+def decision_header(text: str, name: str) -> str | None:
+    """Value of a "name: value" header line, or None."""
+    m = re.search(rf"^{name}:\s*(.*?)\s*$", text, re.M)
+    return m.group(1) if m else None
+
+
+def check_decisiones(dec_dir: str, focus_root: str) -> tuple[list[str], list[str]]:
+    """Lint the pruned decisiones/ tree. Returns (flags, avisos).
+
+    Flags (exit 1): a decision without estado:, a reemplazada without reemplazada-por:
+    or outside decisiones/archivadas/, a cumplida outside archivadas/, a temporal without
+    caduca:, and a focus directive in force or a vigente decision citing a superseded id
+    or a reemplazada file. A temporal's expiry is an AVISO: the condition is prose and
+    the PO verifies it.
+    """
+    flags: list[str] = []
+    avisos: list[str] = []
+    arch = os.path.join(dec_dir, "archivadas")
+    paths = sorted(glob.glob(os.path.join(dec_dir, "*.md")))
+    paths += sorted(glob.glob(os.path.join(arch, "*.md"))) if os.path.isdir(arch) else []
+    replaced_stems: set[str] = set()
+    vigentes: list[tuple[str, str]] = []
+    for f in paths:
+        t = read(f) or ""
+        archived = os.path.dirname(os.path.abspath(f)) == os.path.abspath(arch)
+        estado = decision_header(t, "estado")
+        if estado is None:
+            flags.append(f"{f}: no 'estado:' line (vigente, cumplida, reemplazada, temporal, mixta)")
+            continue
+        if estado not in DECISION_STATES:
+            flags.append(f"{f}: estado {estado!r}: expected one of "
+                         + ", ".join(sorted(DECISION_STATES)))
+            continue
+        if estado == "reemplazada":
+            replaced_stems.add(os.path.basename(f)[:-3] if f.endswith(".md") else os.path.basename(f))
+            rp = (decision_header(t, "reemplazada-por") or "").strip()
+            if not rp or rp in ("-", "—"):
+                flags.append(f"{f}: reemplazada without 'reemplazada-por:': name the decision "
+                             "that replaces it")
+            if not archived:
+                flags.append(f"{f}: reemplazada outside decisiones/archivadas/: move it there")
+        elif estado == "cumplida":
+            if not archived:
+                flags.append(f"{f}: cumplida outside decisiones/archivadas/: move it there")
+        elif estado == "temporal":
+            cad = (decision_header(t, "caduca") or "").strip()
+            if not cad or cad in ("-", "—"):
+                flags.append(f"{f}: temporal without 'caduca:': write the literal condition")
+            else:
+                avisos.append(f"{f}: temporal: caduca {cad} (la verifica el PO)")
+        if estado == "vigente":
+            vigentes.append((f, t))
+    replaced_ids = _replaced_ids(focus_root)
+    texts = _citing_texts(focus_root, vigentes)
+    for stem in sorted(replaced_stems):
+        for f, line in texts:
+            # Declaring the replacement («reemplaza a X») is compliance, not drift.
+            if stem in line and not REPLACEMENT_DECL.search(line):
+                flags.append(f"{f}: cites reemplazada {stem}.md: point at its replacement instead")
+    for rid in sorted(replaced_ids):
+        pat = re.compile(rf"(?<![A-Z0-9-]){re.escape(rid)}(?![0-9])")
+        for f, line in texts:
+            if pat.search(line) and not REPLACEMENT_DECL.search(line):
+                flags.append(f"{f}: cites replaced {rid}: point at the directive in force instead")
+    return flags, avisos
+
+
+def _replaced_ids(focus_root: str) -> set[str]:
+    """Ids the focus marks superseded or suspended: citing them is drift."""
+    out = set()
+    root = focus_dir(focus_root) if os.path.isdir(focus_root) else \
+        os.path.dirname(os.path.abspath(focus_root))
+    files = ([os.path.join(root, "PROJECT.md")] if os.path.isfile(os.path.join(root, "PROJECT.md"))
+             else []) + sorted(glob.glob(os.path.join(root, "lines", "*.md")))
+    for f in files:
+        for d in directives((read(f) or "").splitlines()):
+            if d.status.startswith(("superseded", "suspended")):
+                out.add(d.id)
+    return out
+
+
+def _citing_texts(focus_root: str, vigentes: list[tuple[str, str]]
+                  ) -> list[tuple[str, str]]:
+    """Lines that must not rely on replaced ids or files: vigente decision lines plus
+    the words of in-force directives (their Supersedes cell names the old id on purpose)."""
+    out = []
+    for f, t in vigentes:
+        out += [(f, line) for line in t.splitlines()]
+    root = focus_dir(focus_root) if os.path.isdir(focus_root) else \
+        os.path.dirname(os.path.abspath(focus_root))
+    for f in ([os.path.join(root, "PROJECT.md")]
+              if os.path.isfile(os.path.join(root, "PROJECT.md")) else []) + sorted(
+              glob.glob(os.path.join(root, "lines", "*.md"))):
+        t = read(f) or ""
+        rows = anchor_lines(t)
+        cols: list[str] | None = None
+        in_force = {d.line for d in directives(rows) if d.status == "in force"}
+        for n, line in enumerate(rows, 1):
+            cells = [c.strip() for c in line.strip().strip("|").split("|")]
+            if cells and cells[0] == "Id":
+                cols = cells
+            elif n in in_force:
+                if cols and "Human's words" in cols and len(cells) == len(cols):
+                    out.append((f, cells[cols.index("Human's words")]))
+                else:
+                    out.append((f, line))
+    return out
+
+
+REPLACEMENT_DECL = re.compile(r"reemplaz\w*|superseded by|suspended by", re.I)
 
 
 # Project-local list of ids that already repeated across files before ids had to be unique.
@@ -425,14 +561,19 @@ def main(argv: list[str] | None = None) -> int:
     if os.path.isdir(args.file):
         flags = check_dir(args.file, args.max_anchor_lines, args.stale_days,
                           max_anchor_bytes=args.max_anchor_bytes)
+        dd = decisiones_dir_for(args.file)
+        avisos = check_decisiones(dd, args.file)[1] if dd is not None else []
     else:
         text = read(args.file)
         if text is None:
             print(f"error: cannot read {args.file}", file=sys.stderr)
             return 2
         flags = check(text, args.max_anchor_lines, args.max_anchor_bytes)
+        avisos = []
     for flag in flags:
         print(f"FLAG {flag}")
+    for aviso in avisos:
+        print(f"AVISO {aviso}")
     if not flags:
         print("ok")
     return 1 if flags else 0
