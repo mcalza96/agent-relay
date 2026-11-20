@@ -375,7 +375,13 @@ def sync_line(root: str, name: str) -> dict:
 
 
 def close_line(root: str, name: str, integrated_sha: str, db_path: str, synchronize: bool = False) -> dict:
-    """Tras el merge del PR de la línea: cierra cada pedido integrado y retira la línea."""
+    """Tras el merge del PR de la línea: cierra cada pedido integrado y retira la línea.
+
+    M-154: sin suites (el gate único corrió en registrar-pr). Todas las
+    validaciones baratas (SHA, estado) van antes de cualquier trabajo
+    (sincronizar, retirar). --integrado acepta cualquier SHA de main que
+    contenga el merge, no solo el tip exacto.
+    """
     import inbox
     path = _line_path(root, name)
     if not path.is_file():
@@ -385,14 +391,15 @@ def close_line(root: str, name: str, integrated_sha: str, db_path: str, synchron
         return ln
     project = ln["project"]
     sha = _commit(project, integrated_sha)
-    if synchronize:
-        sync_main(project, sha)
-    if git(project, "rev-parse", "refs/heads/main") != sha:
-        raise ValueError("--integrado debe ser el HEAD actual de main")
     head = git(project, "rev-parse", f"refs/heads/{ln['branch']}")
     if not _ancestor(project, head, sha):
-        raise ValueError(f"{ln['branch']} no está contenida en main por ascendencia: mergea su PR con "
+        raise ValueError(f"{ln['branch']} no está contenida en {sha[:12]} por ascendencia: mergea su PR con "
                          "merge commit (no squash ni rebase) y repite")
+    if synchronize:
+        _traer_main(project)
+    if not _ancestor(project, sha, git(project, "rev-parse", "refs/heads/main")):
+        raise ValueError(f"--integrado {sha[:12]} no está en main: usa un SHA de main que contenga "
+                         "el merge (el tip actual o un ancestro posterior al merge) y repite el cierre")
     pending = _line_requests(root, name)
     closed = [close(root, d["id"], sha, db_path)["id"] for d in pending if d.get("linea_integrada")]
     left = [d["id"] for d in pending if not d.get("linea_integrada")]
@@ -1386,14 +1393,17 @@ def rebase(root: str, request_id: str, db_path: str, mode: str | None = None) ->
         return data
 
 
-def sync_main(project: str, expected: str) -> None:
-    """Actualiza solo main, nunca el checkout/index compartidos de otra rama."""
-    git(project, "fetch", "origin", "main")
-    remote = git(project, "rev-parse", "refs/remotes/origin/main")
-    if remote != expected:
-        raise ValueError("origin/main cambió; usa el SHA remoto actual y repite el cierre")
+def _avanzar_main(project: str, remote: str) -> None:
+    """Avanza main local hasta el remoto (solo avance directo, sin reescribir historia).
+
+    Si el remoto no avanza al local, no hay nada que traer: se sigue con el
+    main local (M-154: cerrar acepta cualquier SHA de main, así que un local
+    que ya contiene al remoto sirve igual).
+    """
     old = git(project, "rev-parse", "refs/heads/main")
     if old == remote:
+        return
+    if _ancestor(project, remote, old):
         return
     ancestry = subprocess.run(["git", "-C", project, "merge-base", "--is-ancestor", old, remote], capture_output=True)
     if ancestry.returncode == 1:
@@ -1408,6 +1418,27 @@ def sync_main(project: str, expected: str) -> None:
             git(checkout, "merge", "--ff-only", remote)  # limpio: avanzar es lo mismo que haría el dueño a mano
             return
     git(project, "update-ref", "refs/heads/main", remote, old)
+
+
+def _traer_main(project: str) -> str:
+    """fetch + avance directo de main local; retorna el tip remoto.
+
+    M-154: cerrar ya no exige un SHA esperado (acepta cualquier SHA de main
+    que contenga la entrega), así que no se compara contra un SHA previo.
+    """
+    git(project, "fetch", "origin", "main")
+    remote = git(project, "rev-parse", "refs/remotes/origin/main")
+    _avanzar_main(project, remote)
+    return remote
+
+
+def sync_main(project: str, expected: str) -> None:
+    """Actualiza solo main, nunca el checkout/index compartidos de otra rama."""
+    git(project, "fetch", "origin", "main")
+    remote = git(project, "rev-parse", "refs/remotes/origin/main")
+    if remote != expected:
+        raise ValueError("origin/main cambió; usa el SHA remoto actual y repite el cierre")
+    _avanzar_main(project, remote)
 
 
 GATE_LOCK = "/private/tmp/verificar-commit.lock"
@@ -1810,9 +1841,10 @@ def _preview_extra(entry: dict, data: dict) -> str | None:
 def close_manual(root: str, request_id: str, integrated_sha: str, synchronize: bool = False) -> dict:
     """Retiro post-merge sin recibo de lanzador (DREAM-R1, sesiones manuales D-12).
 
-    Mismo criterio que `close` (main en el SHA integrado, rama contenida en main,
-    gate verde sobre el SHA, worktree limpio) y mismo estado final (worktree y rama
-    retirados). Sin sesión que observar ni preview que apagar: no hay recibo donde
+    Mismo criterio que `close` (SHA de main que contiene la entrega, rama
+    contenida en ese SHA, worktree limpio) y mismo estado final (worktree y
+    rama retirados). M-154: sin suites, porque el código ya está en main.
+    Sin sesión que observar ni preview que apagar: no hay recibo donde
     registrarlos, así que no se exige ninguno de los dos. No escribe recibo.
     """
     import inbox
@@ -1822,10 +1854,6 @@ def close_manual(root: str, request_id: str, integrated_sha: str, synchronize: b
         raise ValueError("pedido sin lanzamiento único registrado")
     project = _binding(root, entry["project"])
     sha = _commit(project, integrated_sha)
-    if synchronize:
-        sync_main(project, sha)
-    if git(project, "rev-parse", "refs/heads/main") != sha:
-        raise ValueError("--integrado debe ser el HEAD actual de main")
     branch_ref = f"refs/heads/{entry['branch']}"
     present = subprocess.run(["git", "-C", project, "rev-parse", "--verify", branch_ref],
                              capture_output=True, text=True)
@@ -1838,17 +1866,22 @@ def close_manual(root: str, request_id: str, integrated_sha: str, synchronize: b
             raise ValueError("el worktree avanzó después de entregar")
         _clean(directory)
     _integrated(entry, sha, tip)
-    gate(project, sha)
+    if synchronize:
+        _traer_main(project)
+    if not _ancestor(project, sha, git(project, "rev-parse", "refs/heads/main")):
+        raise ValueError(f"--integrado {sha[:12]} no está en main: usa un SHA de main que contenga "
+                         "la entrega (el tip actual o un ancestro posterior a su integración) "
+                         "y repite el cierre")
     with inbox.launch_lock(root):
-        if git(project, "rev-parse", "refs/heads/main") != sha:
-            raise ValueError("main cambió durante el gate; verifica el nuevo commit")
+        if not _ancestor(project, sha, git(project, "rev-parse", "refs/heads/main")):
+            raise ValueError("main cambió y --integrado ya no está en main; repite con el SHA actual")
         present = subprocess.run(["git", "-C", project, "rev-parse", "--verify", branch_ref],
                                  capture_output=True, text=True)
         if present.returncode != 0 or present.stdout.strip() != tip:
-            raise ValueError("la rama avanzó durante el gate")
+            raise ValueError("la rama avanzó durante el cierre")
         if Path(directory).exists():
             if git(directory, "rev-parse", "HEAD") != tip:
-                raise ValueError("el worktree avanzó durante el gate")
+                raise ValueError("el worktree avanzó durante el cierre")
             _clean(directory)
         _retirar_worktree(project, directory)
         git(project, "update-ref", "-d", branch_ref, tip)
@@ -1858,8 +1891,14 @@ def close_manual(root: str, request_id: str, integrated_sha: str, synchronize: b
 
 
 def close(root: str, request_id: str, integrated_sha: str, db_path: str, synchronize: bool = False) -> dict:
+    """Cierra una entrega integrada: verifica, apaga el preview y retira worktree y rama.
+
+    M-154: sin suites (el gate único corrió en registrar-pr; el código ya está
+    en main). Todas las validaciones baratas (SHA, estado) van antes de
+    cualquier trabajo (sincronizar, retirar). --integrado acepta cualquier SHA
+    de main que contenga la entrega, no solo el tip exacto.
+    """
     import inbox
-    # No se retiene el candado de admisión mientras compila el gate.
     try:
         entry = _entry(root, request_id)
     except ValueError as exc:
@@ -1883,12 +1922,7 @@ def close(root: str, request_id: str, integrated_sha: str, db_path: str, synchro
     _idle(root, entry, db_path)
     project = entry["project"]
     sha = _commit(project, integrated_sha)
-    if synchronize:
-        sync_main(project, sha)
     tip = _commit(project, data["commit"])
-    if git(project, "rev-parse", "refs/heads/main") != sha:
-        raise ValueError("--integrado debe ser el HEAD actual de main")
-    _integrated(entry, sha, tip)
     if "preview" not in data:
         raise ValueError("falta registrar preview o --sin-preview; no se retira la entrega")
     directory = entry["directory"]
@@ -1900,22 +1934,28 @@ def close(root: str, request_id: str, integrated_sha: str, db_path: str, synchro
             raise ValueError("el worktree avanzó después de entregar")
         _clean(directory)
     elif data.get("verified") != sha:
-        raise ValueError("el worktree desapareció antes del gate; requiere revisión")
-    gate(project, sha, ticket=entry.get("ticket"), pr=data.get("pr"))
+        raise ValueError("el worktree desapareció antes del cierre; requiere revisión")
+    _integrated(entry, sha, tip)
     import despliegue
-    # GATE-FUERA-CANDADO: la red (statuses del commit en GitHub) corre fuera del candado.
+    # Estado barato antes de cualquier trabajo (M-154): lo que no se puede
+    # desplegar igual se cierra, pero queda visible en el recibo.
     estado_despliegue = despliegue.estado(project, sha)
+    if synchronize:
+        _traer_main(project)
+    if not _ancestor(project, sha, git(project, "rev-parse", "refs/heads/main")):
+        raise ValueError(f"--integrado {sha[:12]} no está en main: usa un SHA de main que contenga "
+                         "la entrega (el tip actual o un ancestro posterior al merge) y repite el cierre")
     with inbox.launch_lock(root):
         _idle(root, entry, db_path)
-        if git(project, "rev-parse", "refs/heads/main") != sha:
-            raise ValueError("main cambió durante el gate; verifica el nuevo commit")
+        if not _ancestor(project, sha, git(project, "rev-parse", "refs/heads/main")):
+            raise ValueError("main cambió y --integrado ya no está en main; repite con el SHA actual")
         branch_ref = f"refs/heads/{entry['branch']}"
         present = subprocess.run(["git", "-C", project, "rev-parse", "--verify", branch_ref], capture_output=True, text=True)
         if present.returncode == 0 and present.stdout.strip() != tip:
-            raise ValueError("la rama avanzó durante el gate")
+            raise ValueError("la rama avanzó durante el cierre")
         if Path(directory).exists():
             if git(directory, "rev-parse", "HEAD") != tip:
-                raise ValueError("el worktree avanzó durante el gate")
+                raise ValueError("el worktree avanzó durante el cierre")
             _clean(directory)
         preview = data["preview"]
         extra = _preview_extra(entry, data)
