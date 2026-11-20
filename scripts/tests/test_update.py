@@ -9,7 +9,10 @@
 5. `--rollback` sin anterior guardada → rechazo claro.
 6. Sin acceso al repo (el `gh` falla con 404) → error claro, sin cambios.
 7. Sin `gh` ni token de respaldo → error claro, sin cambios.
-8. Respaldo con token (sin `gh`): instala igual, verificando sha256.
+8. Respaldo con token (sin `gh`): instala igual, verificando sha256,
+   usando el campo `url` del asset con `Accept: application/octet-stream`.
+8b. Al seguir la redirección a la descarga firmada, `Authorization`
+   no viaja a otro host.
 9. `relay update --help` delega desde relay.py.
 
 Nada toca la red: el `gh` es un shell simulado y el token usa un
@@ -207,17 +210,17 @@ class UpdateTest(unittest.TestCase):
             tag = "def5678"
             consultas = []
 
-            def falso_get(url, _token):
-                consultas.append(url)
+            def falso_get(url, _token, accept="application/vnd.github+json"):
+                consultas.append((url, accept))
                 if url.endswith("/releases/latest"):
                     import json
                     return json.dumps({
                         "tag_name": tag,
                         "assets": [
                             {"name": "relay.pyz",
-                             "browser_download_url": "https://x/relay.pyz"},
+                             "url": "https://api.github.com/x/relay.pyz"},
                             {"name": "relay-%s-macos.sha256" % tag,
-                             "browser_download_url": "https://x/sha"},
+                             "url": "https://api.github.com/x/sha"},
                         ]}).encode("utf-8")
                 if url.endswith("/relay.pyz"):
                     return contenido
@@ -239,7 +242,28 @@ class UpdateTest(unittest.TestCase):
             self.assertEqual(
                 Path(str(destino) + ".anterior").read_bytes(),
                 b"relay-viejo")
-            self.assertTrue(any("releases/latest" in u for u in consultas))
+            por_url = dict(consultas)
+            self.assertTrue(any("releases/latest" in u for u in por_url))
+            self.assertEqual(por_url["https://api.github.com/x/relay.pyz"],
+                             "application/octet-stream")
+            self.assertEqual(por_url["https://api.github.com/x/sha"],
+                             "application/octet-stream")
+
+    def test_respaldo_token_no_reenvia_auth_en_redirect(self):
+        import urllib.request as urlrequest
+        toma = update._SinAuthEnRedirect()
+        origen = urlrequest.Request(
+            "https://api.github.com/repos/a/b/releases/assets/1",
+            headers={"Authorization": "Bearer tok"})
+        firmada = toma.redirect_request(
+            origen, None, 302, "Found", {},
+            "https://objects.githubusercontent.com/firmado?x=1")
+        self.assertIsNotNone(firmada)
+        self.assertIsNone(firmada.get_header("Authorization"))
+        misma = toma.redirect_request(
+            origen, None, 302, "Found", {},
+            "https://api.github.com/otra-ruta")
+        self.assertEqual(misma.get_header("Authorization"), "Bearer tok")
 
     def test_relay_update_delega(self):
         r = corre(str(SCRIPTS / "relay.py"), "update", "--help")
