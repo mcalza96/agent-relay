@@ -16,7 +16,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import tests  # noqa: E402
 from integracion import integracion  # noqa: E402
 
-TOPE_PERMITIDOS = 11  # censo de entrada 2026-11-20; solo baja
+TOPE_PERMITIDOS = 9  # censo de entrada 2026-11-20; solo baja
 
 
 def _clases():
