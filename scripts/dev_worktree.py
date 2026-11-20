@@ -1938,9 +1938,16 @@ def _modulos_afectados(project: str, base: str, head: str, dirdesc: str) -> tupl
     # Solo importadores DIRECTOS: el cierre transitivo elegía 60 de 71 archivos (QTEST-6 paso 8).
     alcanzados = set(anclas) | {Path(r).stem for r, imps in importa.items() if imps & anclas}
     prefijo = "" if dirdesc in (".", "./") else dirdesc.rstrip("/") + "/"
-    return (sorted({Path(r).stem for r in importa
-                    if r.startswith(prefijo) and Path(r).name.startswith("test")
-                    and Path(r).stem in alcanzados}), None)
+    tests = {r: imps for r, imps in importa.items()
+             if r.startswith(prefijo) and "/" not in r[len(prefijo):] and Path(r).name.startswith("test")}
+    elegidos = {Path(r).stem for r in tests if Path(r).stem in alcanzados}
+    # Bootstrap: el test que importa el paquete de la suite (su __init__: aislamiento del
+    # candado, tope y guard de procesos) corre siempre; `unittest mod...` no carga el
+    # __init__ si nadie lo importa (protocolo de tests, 2026-11-20).
+    paquete = Path(dirdesc.rstrip("/")).name
+    if elegidos:
+        elegidos |= {Path(r).stem for r, imps in tests.items() if paquete in imps}
+    return sorted(elegidos), None
 
 
 def _gate_de(project: str, pr: int, base: str) -> dict | None:

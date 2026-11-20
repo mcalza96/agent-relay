@@ -1513,8 +1513,14 @@ def sweep(repo: str, now: float | None = None, idle: float | None = None,
             sid = pm.startswith("PM-") and find_session(db, root, pm)
             if not sid:
                 continue
-            idle_for = now - (db.execute("select time_idle from session_v2 where id = ?",
-                                         (sid,)).fetchone()[0] or 0) / umbrales.MS_POR_SEG
+            # Sin time_idle (nunca tuvo turno) el idle cuenta desde time_created:
+            # desde la época 0 daría ~56 años y la saltaría como stale (RELEVO-SIN-WAKE).
+            base = db.execute("select time_idle, time_created from session_v2 where id = ?",
+                              (sid,)).fetchone()
+            base_ms = (base[0] or base[1]) if base else None
+            if not base_ms:
+                continue
+            idle_for = now - base_ms / umbrales.MS_POR_SEG
             owner = paused and pm == paused["owner"]
             if busy(db, sid) or not (pausa_idle if owner else idle) <= idle_for <= (
                     float("inf") if owner else stale):
@@ -1829,6 +1835,11 @@ def manage_pm(argv: list[str]) -> int:
 
         sid = pm_sessions.configure(db, root, pm, adopt=args.adoptar, replace=args.reemplazar,
                                     create=create, candidates=find_all_sessions, busy=active)
+        # El alta o el relevo entregan el correo pendiente en el acto (el mismo run del
+        # watcher): el correo que llegó antes no genera ningún cambio después y sin este
+        # wake la sesión nueva dormiría hasta el próximo mensaje (RELEVO-SIN-WAKE).
+        if any(m.unread for m in inbox.messages(root, pm)):
+            run(root, pm)
         print(pm, sid)
         return 0
 
