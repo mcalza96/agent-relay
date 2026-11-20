@@ -1,6 +1,10 @@
 """Candados POLITICA-TESTS (spec v1 §4): el gate declara un JUnit opcional.
 
-- Sin `junit` la fila de `gates.jsonl` no trae `junit` ni `avisos` y el veredicto es igual.
+- Sin `junit` (gate declarado): aviso «gate sin reporte de tests» en
+  stdout y en la fila (sin campo `junit`); el veredicto es igual.
+- `junit` declarado y con 0 tests: aviso «el JUnit no trae ningún test»,
+  veredicto intacto.
+- `junit` declarado y con tests: ninguno de esos dos avisos.
 - JUnit con 1 fallo y gate verde: veredicto verde + aviso de fallos en la fila.
 - Test de 12 s con `pt_test_max_s = 10`: aviso con ese nombre; con `0`: sin aviso.
 - `junit` declarado y archivo ausente: aviso «no generado», veredicto intacto.
@@ -44,6 +48,8 @@ cases = {
               '<failure message="x">boom</failure></testcase></testsuite>'),
     'lento': ('<testsuite tests="1" failures="0" errors="0" skipped="0">'
               '<testcase classname="a" name="lento1" time="12"/></testsuite>'),
+    'vacio': ('<testsuite tests="0" failures="0" errors="0" skipped="0">'
+              '</testsuite>'),
 }
 with open('reports/junit.xml', 'w', encoding='utf-8') as f:
     f.write('<?xml version="1.0"?>' + cases[mode])
@@ -117,15 +123,50 @@ class PoliticaTestsTest(unittest.TestCase):
         return "gate-" not in self.git("worktree", "list")
 
     def test_sin_junit_fila_sin_campos_y_veredicto_igual(self):
+        # SIN-TESTS: gate declarado sin `junit` → aviso 1 en stdout y en la
+        # fila, sin campo `junit`; el veredicto sigue intacto.
         (self.repo / ".scrum.toml").write_text(
             f'gestion = "{self.gestion}"\ngate = "python3 gen.py"\n')
         sha = self.commit_texto()
         salido, out = self.corre_gate(sha)
         self.assertEqual(salido, sha)
         self.assertEqual(len(self.filas()), 1)
-        self.assertNotIn("junit", self.filas()[0])
-        self.assertNotIn("avisos", self.filas()[0])
-        self.assertNotIn("[politica-tests]", out)
+        fila = self.filas()[0]
+        self.assertEqual(fila["resultado"], "ok")
+        self.assertNotIn("junit", fila)
+        self.assertTrue(any("gate sin reporte de tests" in a
+                            for a in fila["avisos"]))
+        self.assertIn("[politica-tests] gate sin reporte de tests", out)
+        self.assertTrue(self.sin_temporales())
+
+    def test_junit_cero_tests_avisa(self):
+        # SIN-TESTS: `junit` declarado y con 0 tests → aviso 2 en stdout y
+        # en la fila; el veredicto sigue intacto.
+        sha = self.commit_texto()
+        salido, out = self.corre_gate(sha, "vacio")
+        self.assertEqual(salido, sha)
+        fila = self.filas()[-1]
+        self.assertEqual(fila["resultado"], "ok")
+        self.assertEqual(fila["junit"]["tests"], 0)
+        self.assertTrue(any("el JUnit no trae ningún test" in a
+                            for a in fila["avisos"]))
+        self.assertIn("[politica-tests] el JUnit no trae ningún test", out)
+        self.assertTrue(self.sin_temporales())
+
+    def test_junit_con_tests_sin_estos_avisos(self):
+        # SIN-TESTS: `junit` declarado y con tests → ninguno de los dos
+        # avisos nuevos, en stdout ni en la fila.
+        sha = self.commit_texto()
+        salido, out = self.corre_gate(sha, "ok")
+        self.assertEqual(salido, sha)
+        fila = self.filas()[-1]
+        self.assertEqual(fila["junit"]["tests"], 2)
+        self.assertFalse(any("gate sin reporte de tests" in a
+                             for a in fila["avisos"]))
+        self.assertFalse(any("el JUnit no trae ningún test" in a
+                             for a in fila["avisos"]))
+        self.assertNotIn("gate sin reporte de tests", out)
+        self.assertNotIn("el JUnit no trae ningún test", out)
         self.assertTrue(self.sin_temporales())
 
     def test_fallo_con_gate_verde_avisa_y_sigue_verde(self):
@@ -232,6 +273,26 @@ class PoliticaTestsTest(unittest.TestCase):
         self.assertNotIn("[politica-tests]", buf.getvalue())
         self.assertEqual(self.filas(), [])
         self.assertFalse(hasattr(dw, "_POLITICA"))
+        self.assertTrue(self.sin_temporales())
+
+    def test_rojo_sin_fix_sin_junit_no_imprime_ni_deja_avisos(self):
+        # SIN-TESTS: `_rojo_sin_fix` nunca pasa por `_politica_tests`: sin
+        # `junit` declarado tampoco imprime `[politica-tests]` ni deja filas.
+        (self.repo / ".scrum.toml").write_text(
+            f'gestion = "{self.gestion}"\ngate = "python3 gen.py"\n')
+        (self.repo / "gen.py").write_text(GEN_ROJO)
+        (self.repo / "prod.txt").write_text("viejo")
+        self.git("add", "gen.py", "prod.txt", ".scrum.toml")
+        self.git("-c", "user.name=t", "-c", "user.email=t@t",
+                 "commit", "-qm", "base")
+        base = self.git("rev-parse", "HEAD")
+        head = self.commit_texto("prod.txt", "nuevo")
+        self.assertEqual(self.filas(), [])
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            dw._rojo_sin_fix(str(self.repo), base, head)
+        self.assertNotIn("[politica-tests]", buf.getvalue())
+        self.assertEqual(self.filas(), [])
         self.assertTrue(self.sin_temporales())
 
 
