@@ -1542,7 +1542,8 @@ def gate(project: str, sha: str, ticket: str | None = None,
             "resultado": resultado, "carga_1m": carga}
         if politica is not None:
             resumen, avisos = politica
-            fila["junit"] = resumen
+            if resumen is not None:
+                fila["junit"] = resumen
             fila["avisos"] = avisos
         _registrar_gate(project, fila)
     with verdes.open("a") as f:
@@ -1629,6 +1630,8 @@ def _leer_junit(temporal: str, relativo: str, project: str) -> tuple:
     resumen = {"tests": tests, "fallos": fallos, "saltados": saltados,
                "lentos": [{"nombre": n, "segundos": round(s, 3)} for n, s in lentos]}
     avisos = []
+    if tests == 0:
+        avisos.append("el JUnit no trae ningún test")
     if fallos > fallos_max:
         avisos.append(f"gate verde con {fallos} tests fallando en el JUnit")
     if lentos:
@@ -1652,7 +1655,9 @@ def _politica_tests(project: str, temporal: str):
     import gestion
     relativo = gestion.junit(project)
     if relativo is None:
-        return None
+        aviso = 'gate sin reporte de tests: declara junit = "<ruta>" en .scrum.toml'
+        sys.stdout.write(f"[politica-tests] {aviso}\n")
+        return (None, [aviso])
     resumen, avisos = _leer_junit(temporal, relativo, project)
     for aviso in avisos:
         sys.stdout.write(f"[politica-tests] {aviso}\n")
