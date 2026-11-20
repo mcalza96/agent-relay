@@ -941,6 +941,67 @@ def _exigir_linea_solo_codigo(root: str, name: str) -> None:
             f"`dev_worktree.py registrar-pr --linea {name} --pr <n> --sha <nuevo-head>`")
 
 
+def _autosincronizar(root: str, entry: dict, pr: int, observado: dict) -> dict:
+    """Punto 7.1: head atrás sin conflicto → trae origin/main a la línea y devuelve la identidad re-observada.
+
+    El merge es `--no-ff` en el worktree de la línea (nunca reescribe SHA
+    integrados) + push, igual que `linea sincronizar` a mano. Solo líneas: el
+    pedido suelto no tiene worktree propio del PM para fusionar.
+    """
+    import pr_watch
+    res = sync_line(root, entry["linea"])
+    git(entry["project"], "push", "origin", line(root, entry["linea"])["branch"])
+    nuevo = pr_watch.pull_identity(entry["project"], pr)
+    if nuevo["pr_head"] != res["head"]:
+        raise ValueError(f"el head del PR #{pr} cambió tras sincronizar (local {res['head'][:12]}, "
+                         f"remoto {nuevo['pr_head'][:12]}); revisa y repite registrar-pr; no se registra")
+    return nuevo
+
+
+def _solapado_con_otro_pr(root: str, entry: dict, project: str, pr: int, head: str, main: str) -> tuple | None:
+    """(otro_pr, [archivos]) si otro PR registrado y abierto toca los mismos archivos, o None.
+
+    Punto 7.2: evita gates perdidos en paralelo (PR 137/138: dos gates sobre
+    los mismos archivos, uno perdido de antemano). Barato: un `gh` por
+    candidato + diffs locales por merge-base; sin suites. Solo deliveries
+    pendientes con otro PR; la propia línea se mueve junta y no se bloquea a
+    sí misma; lo cerrado o no verificable no bloquea.
+    """
+    import pr_watch
+    try:
+        base_propia = git(project, "merge-base", main, head)
+    except ValueError:
+        return None
+    propios = {l for l in git(project, "diff", "--name-only", "--no-renames",
+                               base_propia, head).splitlines() if l.strip()}
+    if not propios:
+        return None
+    for path in sorted((Path(root) / ".lanzar").glob("*.delivery")):
+        try:
+            data = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        otro = data.get("pr")
+        if not isinstance(otro, int) or isinstance(otro, bool) or otro == pr:
+            continue
+        if data.get("status") != "delivered":
+            continue
+        if data.get("linea") is not None and data.get("linea") == entry.get("linea"):
+            continue
+        try:
+            identidad = pr_watch.pull_identity(project, otro, require_open=True)
+            _traer_revision(project, otro, identidad["pr_head"])
+            base_otra = git(project, "merge-base", main, identidad["pr_head"])
+        except ValueError:
+            continue
+        solape = sorted(propios & {l for l in git(
+            project, "diff", "--name-only", "--no-renames",
+            base_otra, identidad["pr_head"]).splitlines() if l.strip()})
+        if solape:
+            return otro, solape
+    return None
+
+
 def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: bool = False) -> dict:
     import inbox
     import despliegue
@@ -965,25 +1026,42 @@ def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: boo
         raise ValueError(f"PR #{pr} ya lo registra el pedido {ajenos[0]}; descarta uno de los dos "
                          "o junta los pedidos en una línea")
     observado = _pr_registration(entry, data, pr, sha)
-    # Punto 4 (merge sin ceremonia): el gate de registrar-pr es el único. El
-    # head tiene que contener origin/main; si no, se rechaza con la instrucción
-    # para ponerlo al día y volver a registrar (mergear ya no fusiona ni gatea).
+    # Punto 7.1 (auto-sync): el head tiene que contener origin/main. Si atrasa
+    # y la fusión no tiene conflicto, se sincroniza la línea con main (merge +
+    # push) y se registra el head resultante. Con conflicto se rechaza en
+    # segundos con la lista de archivos, sin gate. El pedido suelto no tiene
+    # worktree propio del PM para fusionar: mantiene el rechazo con remedio.
     git(entry["project"], "fetch", "origin", "main")
     _traer_revision(entry["project"], pr, observado["pr_head"])
-    if not _ancestor(entry["project"],
-                     git(entry["project"], "rev-parse", "refs/remotes/origin/main"),
-                     observado["pr_head"]):
-        via = f"--linea {entry['linea']}" if entry.get("linea") else f"--pedido {request_id}"
-        if entry.get("linea"):
-            remedio = (f"pon la línea al día con `dev_worktree.py linea sincronizar {root} "
-                       f"--linea {entry['linea']}`, integra lo que falte y vuelve a registrar")
-        else:
-            remedio = ("reubica el pedido con `dev_worktree.py reubicar` y abre el PR desde la rama "
-                       "del pedido, después vuelve a registrar")
+    main = git(entry["project"], "rev-parse", "refs/remotes/origin/main")
+    via = f"--linea {entry['linea']}" if entry.get("linea") else f"--pedido {request_id}"
+    if not _ancestor(entry["project"], main, observado["pr_head"]):
+        limpia, _, archivos = _previa_fusion(entry["project"], main, observado["pr_head"])
+        if not limpia:
+            lista = ", ".join(archivos) if archivos else "sin archivos listados"
+            raise ValueError(
+                f"registrar-pr no registra el PR #{pr}: atrasa origin/main con conflicto "
+                f"en ({lista}). Resuélvelo en la línea y repite con `dev_worktree.py "
+                f"registrar-pr {root} {via} --pr {pr} --sha <nuevo-head>`; no se corre el gate")
+        if not entry.get("linea"):
+            raise ValueError(
+                f"registrar-pr no registra el PR #{pr}: su head {observado['pr_head'][:12]} no contiene "
+                "origin/main. Reubica el pedido con `dev_worktree.py reubicar` y abre el PR desde la rama "
+                f"del pedido, después vuelve a registrar con `dev_worktree.py registrar-pr {root} {via} "
+                f"--pr {pr} --sha <nuevo-head>`; no se registra")
+        observado = _autosincronizar(root, entry, pr, observado)
+    # Punto 7.2 (espera por solapamiento): otro PR registrado y abierto sobre
+    # los mismos archivos → rechazo rápido sin gate (sin encolar: no se agrega
+    # un proceso vivo esperando).
+    solapado = _solapado_con_otro_pr(root, entry, entry["project"], pr,
+                                     observado["pr_head"], main)
+    if solapado is not None:
+        otro, solape = solapado
+        lista = ", ".join(solape)
         raise ValueError(
-            f"registrar-pr no registra el PR #{pr}: su head {observado['pr_head'][:12]} no contiene "
-            f"origin/main. {remedio} con `dev_worktree.py registrar-pr {root} {via} --pr {pr} "
-            "--sha <nuevo-head>`; no se registra")
+            f"registrar-pr no registra el PR #{pr}: solapa archivos con el PR #{otro} registrado "
+            f"y abierto (archivos: {lista}): espera el merge de PR {otro} (archivos: {lista}), "
+            "sincroniza y re-registra; no se corre el gate")
     try:
         # Punto 6 (gate incremental): suite completa o solo los módulos
         # afectados según el head base registrado (ver `_seleccion_gate`).
@@ -2396,9 +2474,10 @@ def _previa_fusion(project: str, main: str, head: str) -> tuple:
     """Chequeo previo de la fusión con `git merge-tree` (rescate M-152).
 
     No toca el índice ni el worktree: segundos, sin correr suites. Devuelve
-    (limpia, segundos, archivos_con_conflicto). Punto 4 la usa solo para
-    clasificar el rechazo del PR atrasado (con conflicto → reubicar; limpio →
-    re-registra); el PR al día nunca la necesita.
+    (limpia, segundos, archivos_con_conflicto). Punto 4 la usa para clasificar
+    el rechazo del PR atrasado en mergear (con conflicto → reubicar; limpio →
+    re-registra); punto 7.1 la usa igual en registrar-pr, pero el limpio de
+    una línea se auto-sincroniza en vez de rechazarse.
     """
     t0 = time.monotonic()
     proc = subprocess.run(
