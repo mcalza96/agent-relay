@@ -72,6 +72,13 @@ def publicar(repo: Path, salida: Path, gh: str = "gh",
     return version, pyz, sha
 
 
+def informa(tag: str, releases: str, pyz: Path, sha: Path) -> None:
+    """Informe release/repo/assets, en un solo lugar (DIST-PUBLICAR-R2)."""
+    print("release: %s" % tag)
+    print("repo: %s" % releases)
+    print("assets: %s %s" % (pyz.name, sha.name))
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="relay publicar", description=__doc__)
     ap.add_argument("--repo", default=None,
@@ -112,13 +119,9 @@ def main(argv: list[str] | None = None) -> int:
             except ValueError as exc:
                 print("relay publicar: error: %s" % exc, file=sys.stderr)
                 return 1
-            print("release: %s" % tag)
-            print("repo: %s" % args.releases)
-            print("assets: %s %s" % (pyz.name, sha.name))
+            informa(tag, args.releases, pyz, sha)
             return 0
-    print("release: %s" % tag)
-    print("repo: %s" % args.releases)
-    print("assets: %s %s" % (pyz.name, sha.name))
+    informa(tag, args.releases, pyz, sha)
     return 0
 
 

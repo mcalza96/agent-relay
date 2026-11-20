@@ -143,6 +143,23 @@ class CheckoutPrincipalTest(PmSessionsFixture, unittest.TestCase):
         self.assertFalse(home(None, self.root))
 
 
+class RelevoDejaLineaTest(PmSessionsFixture, unittest.TestCase):
+    """SESION-RELEVADA (2026-11-20): el relevo deja en `.wakes.log` el ID
+    anterior y el nuevo."""
+
+    def test_relevo_anota_anterior_y_nuevo_solo_al_reemplazar(self):
+        original = self.configure()
+        self.assertFalse(os.path.exists(os.path.join(self.root, ".wakes.log")))
+        nueva = self.configure(replace=original)
+        self.assertNotEqual(nueva, original)
+        with open(os.path.join(self.root, ".wakes.log"), encoding="utf-8") as f:
+            lineas = f.read().strip().split("\n")
+        self.assertEqual(len(lineas), 1, lineas)
+        self.assertIn("relevo", lineas[0])
+        self.assertIn(original, lineas[0])
+        self.assertIn(nueva, lineas[0])
+
+
 class SinInterruptorPorProyectoTest(unittest.TestCase):
     """El registro rige en todo inbox: actualizar la skill lo activa en todos los proyectos."""
 
