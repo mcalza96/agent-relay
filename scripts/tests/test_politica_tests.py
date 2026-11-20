@@ -6,6 +6,8 @@
 - `junit` declarado y archivo ausente: aviso «no generado», veredicto intacto.
 - `junit = "../x.xml"` o absoluto: error de configuración (gate rojo).
 - `umbrales._validar` rechaza `pt_*` no numéricos.
+- `_rojo_sin_fix` con `junit` declarado y la base fallando: sin
+  `[politica-tests]`, sin filas y sin global colgando.
 
 Cada caso corre el gate de verdad sobre un repo git temporal y deja el árbol
 byte-igual (sin worktrees temporales colgados).
@@ -45,6 +47,18 @@ cases = {
 }
 with open('reports/junit.xml', 'w', encoding='utf-8') as f:
     f.write('<?xml version="1.0"?>' + cases[mode])
+"""
+
+GEN_ROJO = """\
+import os
+os.makedirs('reports', exist_ok=True)
+with open('reports/junit.xml', 'w', encoding='utf-8') as f:
+    f.write('<?xml version="1.0"?><testsuite tests="2" failures="1" errors="0" skipped="0">'
+            '<testcase classname="a" name="t1" time="0.1"/>'
+            '<testcase classname="a" name="t2" time="0.2">'
+            '<failure message="x">boom</failure></testcase></testsuite>')
+with open('prod.txt', encoding='utf-8') as f:
+    raise SystemExit(1 if f.read() == 'viejo' else 0)
 """
 
 
@@ -198,6 +212,27 @@ class PoliticaTestsTest(unittest.TestCase):
                     umbrales._validar(datos, "umbrales.json")
         self.assertEqual(umbrales.POR_DEFECTO["pt_fallos_max"], 0)
         self.assertEqual(umbrales.POR_DEFECTO["pt_test_max_s"], 10)
+
+    def test_rojo_sin_fix_con_junit_no_imprime_ni_toca_fila(self):
+        # M-93: `_rojo_sin_fix` corre el gate con la producción revertida a
+        # propósito. Aunque el proyecto declare `junit` y el JUnit traiga
+        # fallos, no imprime `[politica-tests]`, no deja filas y no cuelga
+        # estado global (la global `_POLITICA` ya no existe).
+        (self.repo / "gen.py").write_text(GEN_ROJO)
+        (self.repo / "prod.txt").write_text("viejo")
+        self.git("add", "gen.py", "prod.txt")
+        self.git("-c", "user.name=t", "-c", "user.email=t@t",
+                  "commit", "-qm", "base")
+        base = self.git("rev-parse", "HEAD")
+        head = self.commit_texto("prod.txt", "nuevo")
+        self.assertEqual(self.filas(), [])
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            dw._rojo_sin_fix(str(self.repo), base, head)
+        self.assertNotIn("[politica-tests]", buf.getvalue())
+        self.assertEqual(self.filas(), [])
+        self.assertFalse(hasattr(dw, "_POLITICA"))
+        self.assertTrue(self.sin_temporales())
 
 
 if __name__ == "__main__":

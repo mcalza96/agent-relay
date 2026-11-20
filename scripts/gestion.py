@@ -29,7 +29,7 @@ import re
 ENV_VAR = "SCRUM_GESTION"
 CONFIG_NAMES = (".scrum.toml", "scrum.toml")  # .scrum.toml es el canónico
 _KEY_RE = re.compile(r'^\s*gestion\s*=\s*["\']([^"\']+)["\']\s*(?:#.*)?$')
-_JUNIT_RE = re.compile(r"""^\s*junit\s*=\s*(?:"([^"]+)"|'([^']+)')\s*(?:#.*)?$""")
+_JUNIT_RE = re.compile(r"""^\s*junit\s*=\s*(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9._/-]+))\s*(?:#.*)?$""")
 _GATE_RE = re.compile(r"""^\s*gate\s*=\s*(?:"([^"]+)"|'([^']+)')\s*(?:#.*)?$""")
 
 
@@ -162,13 +162,7 @@ def junit(repo: str) -> str | None:
                 for line in f:
                     m = _JUNIT_RE.match(line)
                     if m:
-                        valor = (m.group(1) or m.group(2)).strip()
-                        if valor:
-                            return _validar_junit(valor)
-                    # también soporta junit = ruta/sin/comillas (tolerante)
-                    m2 = re.match(r'^\s*junit\s*=\s*([A-Za-z0-9._/-]+)\s*(?:#.*)?$', line)
-                    if m2:
-                        valor = m2.group(1).strip()
+                        valor = (m.group(1) or m.group(2) or m.group(3)).strip()
                         if valor:
                             return _validar_junit(valor)
         except FileNotFoundError:
