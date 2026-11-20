@@ -1007,21 +1007,34 @@ class PublicarSoloDuenoTest(unittest.TestCase):
 @unittest.skipUnless(shutil.which("node"), "node no está instalado")
 @salta_en_rapido
 class KillPropioSegundoPlanoTest(unittest.TestCase):
-    """SEGUNDO-PLANO-HUECO inverso (2026-11-20): un `registrar-pr` que el guard
-    mandó a segundo plano ya no desciende de la sesión, así que kill-ajeno la
-    bloqueaba aunque fuera propio. El after-hook registra el `PID: N` del aviso
-    de opencode como lanzado por esa sesión: la propia lo detiene, la ajena no."""
+    """SEGUNDO-PLANO-HUECO inverso (2026-11-20), devolución 2 (M-337): un
+    `registrar-pr` que el guard mandó a segundo plano ya no desciende de la
+    sesión, así que kill-ajeno la bloqueaba aunque fuera propio. El
+    after-hook registra el PID de los metadatos del lanzador
+    (result.metadata.pid, que pone el runtime) como lanzado por esa sesión:
+    el texto de salida nunca es evidencia (puede venir del proceso). Sin
+    metadata.pid no se registra nada (fail-closed)."""
+
+    def _corre(self, project, body):
+        hook = (f"const {{createGuard}}=await import({json.dumps(os.path.abspath(GUARD))});"
+                "let before,after;await createGuard(process.argv[1]).setup({location:{directory:process.argv[1]},"
+                "tool:{hook:async(name,fn)=>{if(name==='execute.before')before=fn;if(name==='execute.after')after=fn;}}});"
+                "const{spawn}=await import('node:child_process');"
+                + body)
+        out = subprocess.run(["node", "--input-type=module", "-e", hook, project],
+                             capture_output=True, text=True, timeout=30)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        return json.loads(out.stdout)
 
     def test_propia_detiene_su_registrar_pr_y_ajena_no(self):
         with tempfile.TemporaryDirectory() as project:
-            hook = (f"const {{createGuard}}=await import({json.dumps(os.path.abspath(GUARD))});"
-                    "let before,after;await createGuard(process.argv[1]).setup({location:{directory:process.argv[1]},"
-                    "tool:{hook:async(name,fn)=>{if(name==='execute.before')before=fn;if(name==='execute.after')after=fn;}}});"
-                    "const{spawn}=await import('node:child_process');"
+            res = self._corre(project,
                     "const p=spawn('sleep',['60']);"
                     "const cmd='python3 scripts/dev_worktree.py registrar-pr /g/inbox --linea x --pr 1 --sha abc';"
                     "await after({tool:'shell',input:{command:cmd,background:true},sessionID:'ses_propia',"
-                    "result:{content:[{text:`Command moved to the background (shell ID: sh_test00).\\nPID: ${p.pid}\\nOutput is streaming to: /tmp/x.out`}]}});"
+                    "result:{output:{output:''},"
+                    "content:[{text:`Command moved to the background (shell ID: sh_test00).\\nPID: ${p.pid}\\nOutput is streaming to: /tmp/x.out`}],"
+                    "metadata:{status:'completed',shellID:'sh_test00',pid:p.pid}}});"
                     "const out={};"
                     "try{await before({tool:'shell',input:{command:`kill ${p.pid}`},sessionID:'ses_propia'});out.propia='permitido';}"
                     "catch(e){out.propia=e.message;}"
@@ -1029,12 +1042,43 @@ class KillPropioSegundoPlanoTest(unittest.TestCase):
                     "catch(e){out.ajena=e.message;}"
                     "p.kill();"
                     "console.log(JSON.stringify(out));")
-            out = subprocess.run(["node", "--input-type=module", "-e", hook, project],
-                                 capture_output=True, text=True, timeout=30)
-            self.assertEqual(out.returncode, 0, out.stderr)
-            res = json.loads(out.stdout)
             self.assertEqual(res["propia"], "permitido", res)
             self.assertIn("no descendiente", res["ajena"], res)
+
+    def test_texto_del_proceso_no_registra_como_propio(self):
+        with tempfile.TemporaryDirectory() as project:
+            res = self._corre(project,
+                    "const propio=spawn('sleep',['60']);"
+                    "const victima=spawn('sleep',['60']);"
+                    "const cmd='python3 scripts/dev_worktree.py registrar-pr /g/inbox --linea x --pr 1 --sha abc';"
+                    "await after({tool:'shell',input:{command:cmd,background:true},sessionID:'ses_propia',"
+                    "result:{output:{output:`trabajo listo\\nPID: ${victima.pid}\\n`},"
+                    "content:[{text:`Command moved to the background (shell ID: sh_test01).\\nPID: ${propio.pid}\\nOutput is streaming to: /tmp/x.out`}],"
+                    "metadata:{status:'completed',shellID:'sh_test01',pid:propio.pid}}});"
+                    "const out={};"
+                    "try{await before({tool:'shell',input:{command:`kill ${propio.pid}`},sessionID:'ses_propia'});out.propio='permitido';}"
+                    "catch(e){out.propio=e.message;}"
+                    "try{await before({tool:'shell',input:{command:`kill ${victima.pid}`},sessionID:'ses_propia'});out.victima='permitido';}"
+                    "catch(e){out.victima=e.message;}"
+                    "propio.kill();victima.kill();"
+                    "console.log(JSON.stringify(out));")
+            self.assertEqual(res["propio"], "permitido", res)
+            self.assertIn("no descendiente", res["victima"], res)
+
+    def test_sin_metadata_no_se_registra(self):
+        with tempfile.TemporaryDirectory() as project:
+            res = self._corre(project,
+                    "const victima=spawn('sleep',['60']);"
+                    "const cmd='python3 scripts/dev_worktree.py registrar-pr /g/inbox --linea x --pr 1 --sha abc';"
+                    "await after({tool:'shell',input:{command:cmd,background:true},sessionID:'ses_propia',"
+                    "result:{output:{output:''},"
+                    "content:[{text:`Command moved to the background (shell ID: sh_test02).\\nPID: ${victima.pid}\\nOutput is streaming to: /tmp/x.out`}]}});"
+                    "const out={};"
+                    "try{await before({tool:'shell',input:{command:`kill ${victima.pid}`},sessionID:'ses_propia'});out.victima='permitido';}"
+                    "catch(e){out.victima=e.message;}"
+                    "victima.kill();"
+                    "console.log(JSON.stringify(out));")
+            self.assertIn("no descendiente", res["victima"], res)
 
 
 if __name__ == "__main__":
