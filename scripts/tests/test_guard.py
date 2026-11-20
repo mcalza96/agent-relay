@@ -731,5 +731,97 @@ class SinQuestionTest(unittest.TestCase):
             self.assertTrue(res[0].startswith("bloqueado: question (pm, AGENT_RELAY_BUZON)"), res)
 
 
+@unittest.skipUnless(shutil.which("node"), "node no está instalado")
+@salta_en_rapido
+class PublicarSoloDuenoTest(unittest.TestCase):
+    """DIST-PUBLICAR-R2: solo el dueño publica. `relay publicar` /
+    `publicar.py` / `gh release create` se bloquean en sesiones dev y PM;
+    el PO (checkout principal, sin buzón PM) pasa. Antes solo estaba en
+    el docstring de publicar.py."""
+
+    HOOK = (f"const {{createGuard}}=await import({json.dumps(os.path.abspath(GUARD))});"
+            "let before;await createGuard(process.argv[1]).setup({location:{directory:process.argv[1]},"
+            "tool:{hook:async(name,fn)=>{if(name==='execute.before')before=fn;}}});"
+            "const out=[];for(const c of JSON.parse(process.argv[2])){try{await before({tool:'shell',"
+            "input:{command:c}});out.push('permitido');}catch(e){out.push(e.message);}}console.log(JSON.stringify(out));")
+
+    def _env(self, **extra):
+        env = {k: v for k, v in os.environ.items()
+               if k not in ("SCRUM_GESTION", "GESTION", "AGENT_RELAY_BUZON")}
+        env.update(extra)
+        return env
+
+    def _dev(self, temp):
+        wt = os.path.join(temp, "wt")
+        os.makedirs(os.path.join(wt, "scripts"))
+        gitdir = os.path.join(temp, "gitdir-wt")
+        os.makedirs(gitdir)
+        with open(os.path.join(wt, ".git"), "w") as f:
+            f.write(f"gitdir: {gitdir}\n")
+        gestion = os.path.join(temp, "gestion")
+        os.makedirs(os.path.join(gestion, "inbox"))
+        with open(os.path.join(gitdir, "scrum-dev.json"), "w") as f:
+            json.dump({"id": "DIST-PUBLICAR-R2", "directory": wt, "project": temp,
+                       "branch": "dev/DIST-PUBLICAR-R2", "gestion": gestion}, f)
+        return wt, os.path.join(gestion, "inbox")
+
+    def _pm(self, temp):
+        project = os.path.join(temp, "principal")
+        os.makedirs(project)
+        gestion = os.path.join(temp, "gestion")
+        os.makedirs(os.path.join(gestion, "inbox"))
+        with open(os.path.join(project, ".scrum.toml"), "w") as f:
+            f.write(f'[project]\ngestion = "{gestion}"\n')
+        return project, os.path.join(gestion, "inbox")
+
+    def _corre(self, project, casos, env):
+        out = subprocess.run(["node", "--input-type=module", "-e", self.HOOK, project,
+                              json.dumps(casos)],
+                             capture_output=True, text=True, timeout=30, env=env)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        return json.loads(out.stdout)
+
+    def test_dev_bloquea_publicar_y_permite_lectura(self):
+        with tempfile.TemporaryDirectory() as temp:
+            wt, inbox = self._dev(temp)
+            bloqueados = [
+                "relay publicar --releases mcalza96/agent-relay-releases",
+                "python3 scripts/relay.py publicar --releases x/y",
+                "python scripts/publicar.py --repo /tmp/r",
+                "GH_TOKEN=x gh release create v1 --repo x/y",
+            ]
+            res = self._corre(wt, bloqueados, self._env())
+            for cmd, r in zip(bloqueados, res):
+                with self.subTest(cmd=cmd):
+                    self.assertTrue(r.startswith("bloqueado: publicar-solo-dueno"), r)
+                    self.assertIn("dev", r)
+            permitidos = [
+                "gh release view v1 --repo x/y",
+                "echo 'relay publicar --releases x/y'",
+                "relay dev_worktree entregar /g/inbox --pedido x",
+            ]
+            res = self._corre(wt, permitidos, self._env())
+            self.assertEqual(res, ["permitido"] * len(permitidos), res)
+            with open(os.path.join(inbox, ".bloqueos.log"), encoding="utf-8") as f:
+                reglas = [firmas._linea_bloqueo(linea)[2]
+                          for linea in f.read().strip().split("\n")]
+            self.assertEqual(reglas, ["publicar-solo-dueno"] * len(bloqueados), reglas)
+
+    def test_pm_bloquea_y_po_pasa(self):
+        with tempfile.TemporaryDirectory() as temp:
+            project, inbox = self._pm(temp)
+            res = self._corre(project, ["relay publicar --releases x/y"],
+                              self._env(AGENT_RELAY_BUZON="PM-eje"))
+            self.assertTrue(res[0].startswith("bloqueado: publicar-solo-dueno"), res)
+            self.assertIn("pm", res[0])
+            # PO y sesión fuera de relay: pasan (el dueño publica, incluso automatizado).
+            res = self._corre(project, ["relay publicar --releases x/y"],
+                              self._env(AGENT_RELAY_BUZON="PO"))
+            self.assertEqual(res, ["permitido"], res)
+            res = self._corre(project, ["python3 scripts/publicar.py --repo /tmp/r"],
+                              self._env())
+            self.assertEqual(res, ["permitido"], res)
+
+
 if __name__ == "__main__":
     unittest.main()

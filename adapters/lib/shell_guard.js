@@ -170,3 +170,41 @@ export function enforceSesionSoloPo(root, event, projectDir) {
     "cookies firmadas o cuentas de prueba. Entrega código, tsc y tests, y lista en tu reporte qué hay " +
     "que mirar con sesión: tu PM se lo pasa al PO, que levanta un localhost para el dueño.");
 }
+
+
+// DIST-PUBLICAR-R2: solo el dueño publica releases en agent-relay-releases
+// (antes solo estaba en el docstring de publicar.py). Dev y PM no crean
+// releases: ni por `relay publicar` / `publicar.py` ni directo con
+// `gh release create` (la misma acción por fuera del script). `gh release
+// view` (lectura) y mencionarlo (echo) pasan.
+export function isPublicarBlocked(cmd) {
+  for (const words of shellSegments(cmd.split("<<")[0])) {
+    const args = [...words];
+    while (/^\w+=/.test(args[0] || "")) args.shift();
+    if (!args.length) continue;
+    const prog = basename(args[0]);
+    if (prog === "relay" && args[1] === "publicar") return true;
+    if (prog === "relay.py" && args[1] === "publicar") return true;
+    if (prog === "publicar.py") return true;
+    if ((prog === "python3" || prog === "python") && args[1]) {
+      const script = basename(args[1]);
+      if (script === "publicar.py") return true;
+      if (script === "relay.py" && args[2] === "publicar") return true;
+    }
+    if (args[0] === "gh" && args[1] === "release" && args[2] === "create") return true;
+  }
+  return false;
+}
+
+export function enforcePublicarSoloDueno(root, event, projectDir) {
+  if (event.tool !== "shell" && event.tool !== "bash") return;
+  const command = event.input?.command || "";
+  if (!isPublicarBlocked(command)) return;
+  const rol = rolPregunta(event.sessionID || "unknown", projectDir, root);
+  if (rol.rol !== "dev" && rol.rol !== "pm") return;
+  logBloqueo(root, event.sessionID || "unknown", command, "publicar-solo-dueno", rol.detalle);
+  const destino = rol.rol === "dev" ? "--to <tu PM> --from dev-<tu ticket>" : "--to PO --from <tu buzón>";
+  throw new Error(`bloqueado: publicar-solo-dueno (${rol.rol}, ${rol.detalle}). Solo el dueño ` +
+    `publica releases en agent-relay-releases. Si hace falta un release, pide por buzón con ` +
+    `\`relay inbox send ${root} ${destino} "[publicar] <motivo>"\` y sigue con otro encargo.`);
+}
