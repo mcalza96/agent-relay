@@ -261,6 +261,22 @@ class EscalaDuenoTest(unittest.TestCase):
         self.assertNotIn("bloqueado por", linea)
         self.assertEqual([f for f in flags if "bloque" in f.lower()], [])
 
+    def test_send_claude_no_eco_a_claude_y_pm_si_escala(self):
+        # SEND-SIN-ECO: send de claude con [decisión-dueño] no deja filas
+        # nuevas en claude.md (restauración byte-igual); send de PM con
+        # [decisión-dueño] sigue llegando a claude (no regresión ESCALA-DUENO).
+        caja = os.path.join(self.root, "claude.md")
+        antes = open(caja, "rb").read() if os.path.exists(caja) else b""
+        inbox.send(self.root, "PO", "claude", "[decisión-dueño] aprobado", T0)
+        despues = open(caja, "rb").read() if os.path.exists(caja) else b""
+        self.assertEqual(despues, antes)
+        self.assertTrue(any("[decisión-dueño]" in m.text
+                            for m in inbox.messages(self.root, "PO")))
+        inbox.send(self.root, "PO", "PM-a", "[decisión-dueño] subir el cupo", T0)
+        claude = inbox.messages(self.root, "claude")
+        self.assertEqual(len(claude), 1)
+        self.assertIn("[decisión-dueño]", claude[0].text)
+
     def test_primera_corrida_sobre_historia_previa_al_corte(self):
         # R4 fix 2: historia previa al corte de arranque (2026-11-19): nada
         # cuenta como pendiente y la primera corrida no escala nada a claude.
