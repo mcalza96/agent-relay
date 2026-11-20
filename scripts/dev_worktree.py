@@ -637,12 +637,15 @@ def _sin_copias_de_gestion(entry: dict, sha: str) -> None:
                          ". Los reportes y capturas viven solo en gestión; sácalos de la rama con git rm.")
 
 
+def _ruta_ticket(entry: dict) -> Path | None:
+    ticket = entry.get("ticket") or entry["id"].split("--")[0]
+    return next(iter(sorted(Path(entry["gestion"]).glob(f"*/tickets/{ticket}.md"))), None)
+
+
 def _reporte(entry: dict) -> Path | None:
     """Ruta del reporte del ticket si el ticket existe en gestión; None si no hay ticket."""
-    ticket = entry["id"].split("--")[0]
-    for tk in sorted(Path(entry["gestion"]).glob(f"*/tickets/{ticket}.md")):
-        return tk.parent.parent / "reports" / f"{ticket}.md"
-    return None
+    tk = _ruta_ticket(entry)
+    return tk.parent.parent / "reports" / tk.name if tk is not None else None
 
 
 def _reporte_cita(entry: dict, sha: str) -> None:
@@ -944,6 +947,7 @@ def _exigir_linea_solo_codigo(root: str, name: str) -> None:
 def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: bool = False) -> dict:
     import inbox
     import despliegue
+    import focus
     import pr_watch
     # GATE-FUERA-CANDADO: el gate (suite de minutos), la observación del PR y el
     # cupo (red: gh) corren FUERA del candado; retenerlo aquí frenaba todo el
@@ -986,7 +990,7 @@ def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: boo
             "--sha <nuevo-head>`; no se registra")
     try:
         gate(entry["project"], observado["pr_head"],
-             ticket=entry.get("ticket"), pr=pr)
+             ticket=entry.get("ticket"), pr=pr, clase=focus.clase_ticket(_ruta_ticket(entry)))
     except ValueError as exc:
         # GATE-CACHE (dueño, vía claude M-266): registrar-pr corre el gate sobre el head
         # exacto; en rojo no registra. El verde queda en la caché por árbol
@@ -1585,7 +1589,8 @@ def _correr_con_tope(args: list, cwd: str, env: dict | None, tope: int) -> tuple
 
 
 def gate(project: str, sha: str, ticket: str | None = None,
-         pr: int | None = None, *, etapa: str | None = None) -> str:
+         pr: int | None = None, *, etapa: str | None = None,
+         clase: str = "mejora") -> str:
     """Veredicto del gate sobre el SHA exacto; verde retorna el SHA, rojo es ValueError.
 
     Con `gate = "<comando>"` en .scrum.toml corre el comando con `sh -c` en un
@@ -1597,6 +1602,7 @@ def gate(project: str, sha: str, ticket: str | None = None,
     DREAM-UMBRALES §0: cada corrida que corre deja 1 fila en
     `<gestion>/.sesiones/gates.jsonl` (`inicio`, `proyecto`, `ticket`, `pr`,
     `espera_s`, `duracion_s`, `resultado` ok|rojo|tope, `carga_1m` al partir).
+    `clase` indica la prioridad aplicada al pedir cupo.
     `espera_s` es lo que el cupo tardó en conseguirse y `duracion_s` la
     corrida sola (QTEST-6 paso 7: antes la duración incluía la espera).
     El registro
@@ -1622,7 +1628,7 @@ def gate(project: str, sha: str, ticket: str | None = None,
     espera = 0.0
     try:
         import suite_semaforo
-        with suite_semaforo.con_cupo() as espera:
+        with suite_semaforo.con_cupo(preferente=clase == "bug") as espera:
             try:
                 politica = _verificar_gate(project, tip)
             except TopeExcedido:
@@ -1638,7 +1644,7 @@ def gate(project: str, sha: str, ticket: str | None = None,
         fila = {
             "inicio": inicio,
             "proyecto": os.path.basename(os.path.abspath(project)),
-            "ticket": ticket, "pr": pr,
+            "ticket": ticket, "pr": pr, "clase": clase,
             "espera_s": round(espera, 2),
             "duracion_s": round(max(total - espera, 0.0)),
             "resultado": resultado, "carga_1m": carga}
