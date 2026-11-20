@@ -87,6 +87,10 @@ POR_DEFECTO: dict[str, float] = {
     # umbral de inactivo es 3 wakes (dp_atasco_wakes), asi que 5 da aire a
     # la sesion activa y corta a mitad de camino del daño observado.
     "dp_tope_reenvios": 5,
+    # POLITICA-TESTS §3: criterios del JUnit como datos (v1 solo avisa, sin
+    # lectores propios: se leen con leer(), igual que el resto).
+    "pt_fallos_max": 0,
+    "pt_test_max_s": 10,
 }
 
 _CACHE: dict[str, tuple[float, dict]] = {}
