@@ -708,36 +708,66 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         sesiones = self.root.parent / '.sesiones' / 'gates.jsonl'
         return [json.loads(linea) for linea in sesiones.read_text().splitlines() if linea.strip()]
 
-    def test_registrar_pr_incremental_solo_modulos_afectados(self):
-        # Punto 6, candado 1: la corrección en un archivo no compartido corre
-        # solo los módulos afectados (importadores por grafo + fallidos del
-        # base); la suite completa no corre (0 llamadas a _verificar_gate).
-        self._proyecto_descubrimiento()
-        e = self.launch(); base = self.commit(e)
-        dw.deliver(str(self.root), e['id'], base, e['directory'])
-        self.register_pr(e, base)  # gate completo verde sobre base
-        head = self._corregir_en_rama(e, 'scripts/prod_foo.py', 'VALOR = 1\nOTRO = 2\n')
+    def _entrega_solo_py(self):
+        e = self.launch()
+        sha = self._corregir_en_rama(e, 'scripts/prod_foo.py', 'VALOR = 1\nOTRO = 2\n')
+        dw.deliver(str(self.root), e['id'], sha, e['directory'])
+        return e, sha
+
+    def _registrar_espiando(self, e, sha):
         envios = {}
         real = dw._correr_con_tope
         def espiar(args, cwd, env, tope):
             envios['comando'] = args
-            envios['pythonpath'] = (env or {}).get('PYTHONPATH')
             return real(args, cwd, env, tope)
         with patch.object(dw, '_verificar_gate',
                           side_effect=AssertionError('suite completa: 0 llamadas')) as completa, \
              patch.object(dw, '_correr_con_tope', side_effect=espiar):
-            vigente = self.register_pr(e, head)
+            vigente = self.register_pr(e, sha)
         completa.assert_not_called()
-        self.assertEqual(vigente['pr_head'], head)
-        comando = envios['comando'][-1]
+        self.assertEqual(vigente['pr_head'], sha)
+        return envios['comando'][-1]
+
+    def test_registrar_pr_selectivo_desde_el_primer_registro(self):
+        # QTEST-6 paso 8: el primer registro ya corre solo los tests que importan
+        # lo cambiado respecto de main; la suite completa no corre.
+        self._proyecto_descubrimiento()
+        e, sha = self._entrega_solo_py()
+        comando = self._registrar_espiando(e, sha)
         self.assertIn('test_foo', comando)
         self.assertNotIn('test_otro', comando)
         self.assertNotIn('discover', comando)
-        self.assertTrue((envios['pythonpath'] or '').split(os.pathsep)[0].endswith('scripts/tests'))
-        inc = [f for f in self._filas_gate() if f.get('etapa') == 'incremental']
-        self.assertEqual(len(inc), 1)
-        self.assertEqual((inc[0]['resultado'], inc[0]['base'], inc[0]['modulos']),
-                         ('ok-incremental', base, ['test_foo']))
+
+    def test_registrar_pr_selectivo_aunque_main_avance(self):
+        # Paso 8: main avanzó con algo ajeno y la línea lo trajo; el diff contra
+        # main sigue siendo solo prod_foo, así que el gate sigue selectivo.
+        self._proyecto_descubrimiento()
+        e, _ = self._entrega_solo_py()
+        (self.project / 'ajeno.txt').write_text('ajeno\n')
+        self.git('add', 'ajeno.txt')
+        self.git('commit', '-qm', 'main avanza')
+        self.git('push', '-q', 'origin', 'main')
+        self.git('merge', '-q', '--no-edit', 'origin/main', repo=e['directory'])
+        head = self.git('rev-parse', 'HEAD', repo=e['directory'])
+        comando = self._registrar_espiando(e, head)
+        self.assertIn('test_foo', comando)
+        self.assertNotIn('test_otro', comando)
+
+    def test_seleccion_gate_solo_importadores_directos(self):
+        # Paso 8: el cierre transitivo elegía 60 de 71 archivos. test_baz importa
+        # prod_baz, que importa prod_foo: un cambio en prod_foo no lo corre.
+        self._proyecto_descubrimiento()
+        (self.project / 'scripts' / 'prod_baz.py').write_text('import prod_foo\n')
+        (self.project / 'scripts' / 'tests' / 'test_baz.py').write_text(
+            'import unittest\nimport prod_baz\nclass T(unittest.TestCase):\n    def test_ok(self): pass\n')
+        self.git('add', '.')
+        self.git('commit', '-qm', 'transitivo')
+        self.git('push', '-q', 'origin', 'main')
+        e = self.launch()
+        head = self._corregir_en_rama(e, 'scripts/prod_foo.py', 'VALOR = 2\n')
+        seleccion = dw._seleccion_gate(str(self.project), None, head, 1)
+        self.assertEqual(seleccion[0], 'incremental')
+        self.assertEqual(seleccion[2], ['test_foo'])
 
     def test_registrar_pr_incremental_compartidos_suite_completa(self):
         # Punto 6, candado 2: un diff que toca COMPARTIDOS corre suite completa.
@@ -754,74 +784,6 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
                      if f.get('sha') == head and f.get('etapa') is None]
         self.assertEqual(len(completas), 1)
         self.assertEqual(completas[0]['resultado'], 'ok')
-
-    def test_registrar_pr_incremental_sin_gate_base_suite_completa(self):
-        # Punto 6, candado 3: un head sin gate base (primer registro) corre
-        # suite completa.
-        self._proyecto_descubrimiento()
-        e = self.launch(); sha = self.commit(e)
-        dw.deliver(str(self.root), e['id'], sha, e['directory'])
-        with patch.object(dw, '_gate_incremental',
-                          side_effect=AssertionError('sin base: suite completa')) as inc:
-            self.register_pr(e, sha)
-        inc.assert_not_called()
-        completas = [f for f in self._filas_gate()
-                     if f.get('sha') == sha and f.get('etapa') is None]
-        self.assertEqual(len(completas), 1)
-        self.assertEqual(completas[0]['resultado'], 'ok')
-
-    def test_registrar_pr_incremental_main_avanzo_suite_completa(self):
-        # Punto 6: si main avanzó desde el gate base, el árbol cambia por algo
-        # ajeno al PR y el re-registro corre suite completa.
-        self._proyecto_descubrimiento()
-        e = self.launch(); base = self.commit(e)
-        dw.deliver(str(self.root), e['id'], base, e['directory'])
-        self.register_pr(e, base)
-        (self.project / 'ajeno.txt').write_text('ajeno\n')
-        self.git('add', 'ajeno.txt')
-        self.git('commit', '-qm', 'main avanza')
-        self.git('push', '-q', 'origin', 'main')
-        self._corregir_en_rama(e, 'scripts/prod_foo.py', 'VALOR = 1\nOTRO = 2\n')
-        self.git('merge', '-q', '--no-edit', 'origin/main', repo=e['directory'])
-        head = self.git('rev-parse', 'HEAD', repo=e['directory'])
-        with patch.object(dw, '_gate_incremental',
-                          side_effect=AssertionError('main avanzo: suite completa')) as inc:
-            self.register_pr(e, head)
-        inc.assert_not_called()
-        completas = [f for f in self._filas_gate()
-                     if f.get('sha') == head and f.get('etapa') is None]
-        self.assertEqual(len(completas), 1)
-        self.assertEqual(completas[0]['resultado'], 'ok')
-
-    def test_seleccion_gate_rojo_identificado_permite_incremental(self):
-        # Punto 6: base con gate completo en rojo y fallos identificados →
-        # incremental con los fallidos + los importadores de lo cambiado.
-        self._proyecto_descubrimiento()
-        e = self.launch(); base = self.commit(e)
-        head = self._corregir_en_rama(e, 'scripts/prod_foo.py', 'VALOR = 2\n')
-        fila = {"inicio": "2026-11-20T00:00:00-03:00", "proyecto": "app", "ticket": "T-1",
-                "pr": 1, "sha": base, "espera_s": 0.0, "duracion_s": 1,
-                "resultado": "rojo", "fallos": ["test_otro"], "carga_1m": 0.0}
-        sesiones = self.root.parent / '.sesiones'
-        sesiones.mkdir(parents=True, exist_ok=True)
-        with open(sesiones / 'gates.jsonl', 'a', encoding='utf-8') as f:
-            f.write(json.dumps(fila) + "\n")
-        self.assertEqual(dw._seleccion_gate(str(self.project), base, head, 1),
-                         ("incremental", base, ["test_foo", "test_otro"]))
-
-    def test_seleccion_gate_fallos_sin_identificar_suite_completa(self):
-        # Punto 6: filas previas al punto (sin `fallos`) no sirven de base.
-        self._proyecto_descubrimiento()
-        e = self.launch(); base = self.commit(e)
-        head = self._corregir_en_rama(e, 'scripts/prod_foo.py', 'VALOR = 2\n')
-        fila = {"inicio": "2026-11-20T00:00:00-03:00", "proyecto": "app", "ticket": "T-1",
-                "pr": 1, "duracion_s": 300, "resultado": "ok", "carga_1m": 0.0}
-        sesiones = self.root.parent / '.sesiones'
-        sesiones.mkdir(parents=True, exist_ok=True)
-        with open(sesiones / 'gates.jsonl', 'a', encoding='utf-8') as f:
-            f.write(json.dumps(fila) + "\n")
-        seleccion = dw._seleccion_gate(str(self.project), base, head, 1)
-        self.assertEqual(seleccion[0], "completa")
 
     def test_seleccion_gate_no_py_siempre_completa(self):
         # M-181 (bloqueante): los tests leen guard.js, shell_guard.js,
@@ -2032,3 +1994,50 @@ class LineaRevertTest(unittest.TestCase):
         self.assertIn('Reintegra', self.git('log', '--format=%s', '-n', '1', 'pm/repost'))
         self.assertNotEqual(self.git('diff', 'main', 'pm/repost'), '')
         self.assertEqual(data['linea_integrada'], self.git('rev-parse', 'pm/repost'))
+
+
+class GitMemoTest(unittest.TestCase):
+    """QTEST-6 paso 8: las consultas fijas no relanzan git; HEAD y las ramas siempre se preguntan."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.repo = self.temp.name
+        for args in (['init', '-qb', 'main'], ['-c', 'user.name=F', '-c', 'user.email=f@x.invalid',
+                                                'commit', '-q', '--allow-empty', '-m', 'base']):
+            subprocess.run(['git', '-C', self.repo, *args], check=True, capture_output=True)
+        self.sha = dw.git(self.repo, 'rev-parse', 'HEAD')
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def _llamadas(self, *args):
+        real = subprocess.run
+        with patch.object(dw.subprocess, 'run', side_effect=real) as corre:
+            for _ in range(3):
+                dw.git(self.repo, *args)
+        return corre.call_count
+
+    def test_sha_completo_y_raiz_se_preguntan_una_vez(self):
+        self.assertLessEqual(self._llamadas('rev-parse', self.sha), 1)
+        self.assertLessEqual(self._llamadas('rev-parse', '--show-toplevel'), 1)
+
+    def test_head_se_pregunta_siempre(self):
+        self.assertEqual(self._llamadas('rev-parse', 'HEAD'), 3)
+
+    def test_sha_inexistente_no_se_recuerda(self):
+        falso = '0' * 40
+        for _ in range(2):
+            with self.assertRaises(ValueError):
+                dw.git(self.repo, 'rev-parse', '--verify', falso + '^{commit}')
+            with self.assertRaises(ValueError):
+                dw.git(self.repo, 'rev-parse', falso + '^{commit}')
+
+    def test_archivo_en_commit_fijo_se_lee_una_vez(self):
+        Path(self.repo, 'a.txt').write_text('x')
+        subprocess.run(['git', '-C', self.repo, 'add', 'a.txt'], check=True)
+        subprocess.run(['git', '-C', self.repo, '-c', 'user.name=F', '-c', 'user.email=f@x.invalid',
+                        'commit', '-qm', 'a'], check=True)
+        sha = subprocess.run(['git', '-C', self.repo, 'rev-parse', 'HEAD'], capture_output=True,
+                             text=True, check=True).stdout.strip()
+        self.assertLessEqual(self._llamadas('show', f'{sha}:a.txt'), 1)
+        self.assertEqual(self._llamadas('show', 'HEAD:a.txt'), 3)
