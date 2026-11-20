@@ -1998,6 +1998,10 @@ def close(root: str, request_id: str, integrated_sha: str, db_path: str, synchro
 # tiene que fallar. Un cambio sin comportamiento nuevo (refactor, docs) se salta con motivo explícito.
 ES_TEST = re.compile(r"(^|/)(tests?|__tests__|spec)/|(^|/)test_[^/]*$|_test\.[^/.]+$"
                      r"|\.(test|spec)\.[^/]+$|Test\.java$|_spec\.rb$")
+# ROJO-PROSA (dueño M-1122): la prosa no es producción para el rojo-sin-fix.
+# Un PR solo de .md no corre el rojo. Criterio en un solo punto, como
+# COMPARTIDOS del gate incremental (P6).
+ES_PROSA = re.compile(r"\.md$")
 
 
 def _carga_1m():
@@ -2077,14 +2081,15 @@ def _rojo_sin_fix(project: str, base: str, head: str, *, ticket: str | None = No
     "rojo-sin-fix"). El `resultado` refleja la suite interna: "rojo" es lo
     esperado (falla sin el fix y el candado pasa); "ok" hace rechazar (ningún
     test detecta el cambio); "tope" no prueba nada y se deja pasar, igual que
-    hoy. Sin corrida (solo tests, o sin gate declarado) no hay fila, igual que
-    la caché verde del gate.
+    hoy. Sin corrida (solo tests, solo prosa, o sin gate declarado) no hay
+    fila, igual que la caché verde del gate. Producción es código ejecutable:
+    la prosa (.md) queda fuera.
     """
     import gestion
     produccion = [p for p in git(project, "diff", "--name-only", "--no-renames", base, head).splitlines()
-                  if not ES_TEST.search(p)]
+                  if not ES_TEST.search(p) and not ES_PROSA.search(p)]
     if not produccion:
-        return  # solo tests: no hay fix que revertir
+        return  # solo tests o prosa: no hay fix que revertir
     comando = gestion.gate(project)
     if comando is None:
         print('aviso: rojo sin el fix inactivo; declara gate = "<comando>" en .scrum.toml', file=sys.stderr)
@@ -2121,8 +2126,7 @@ def _rojo_sin_fix(project: str, base: str, head: str, *, ticket: str | None = No
     if paso:
         muestra = ", ".join(produccion[:3]) + (" …" if len(produccion) > 3 else "")
         raise ValueError(f"rojo sin el fix: el gate pasa con la producción de la base ({muestra}). "
-                         "Ningún test detecta el cambio: agrega uno que falle sin él, o usa "
-                         '--sin-rojo "<motivo>" si no cambia comportamiento')
+                         "Ningún test detecta el cambio: agrega uno que falle sin él")
 
 
 def _candados_borrados(project: str, base: str, head: str, candados_ok: str | None = None) -> str | None:

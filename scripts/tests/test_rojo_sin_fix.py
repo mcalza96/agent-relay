@@ -1,6 +1,8 @@
 """Candado QTEST-2 (dueño, 2026-11-18): antes del merge, el gate corre con la producción de la entrega
 devuelta a la base y tiene que fallar. Atrapa el test escrito por IA que pasa aunque el fix no exista."""
+import ast
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -57,8 +59,34 @@ class RojoSinFixTest(unittest.TestCase):
             self.rojo(head)
 
     def test_produccion_sin_test_bloquea(self):
-        with self.assertRaisesRegex(ValueError, "--sin-rojo"):
-            self.rojo(self.commit({"src.py": "def f(): return 2\n"}))
+        # ROJO-PROSA: el rechazo no recomienda ningún flag (el --sin-rojo no existe en el argparse).
+        head = self.commit({"src.py": "def f(): return 2\n"})
+        with self.assertRaises(ValueError) as ctx:
+            self.rojo(head)
+        mensaje = str(ctx.exception)
+        self.assertIn("rojo sin el fix", mensaje)
+        self.assertNotIn("--", mensaje)
+
+    def test_solo_prosa_no_corre_el_rojo(self):
+        # ROJO-PROSA candado 1: un PR solo con .md no es producción; vuelve en
+        # silencio (registrar-pr/mergear no corren el rojo) sin dejar fila.
+        head = self.commit({"SKILL.md": "# prosa\n"})
+        with patch.object(dw, "_correr_en_temporal") as correr:
+            self.assertIsNone(self.rojo(head))
+        correr.assert_not_called()
+
+    def test_prosa_no_enmascara_codigo_sin_detectar(self):
+        # ROJO-PROSA candado 2: .md junto a .py sin test que lo detecte sigue en rojo.
+        head = self.commit({"src.py": "def f(): return 2\n", "docs.md": "# prosa\n"})
+        with self.assertRaisesRegex(ValueError, "rojo sin el fix"):
+            self.rojo(head)
+
+    def test_prosa_junto_a_fix_detectado_pasa(self):
+        head = self.commit({"src.py": "def f(): return 2\n", "test_src.py": TEST_QUE_DETECTA,
+                            "notas.md": "# prosa\n"})
+        with patch.object(dw, "_correr_en_temporal", wraps=dw._correr_en_temporal) as correr:
+            self.assertIsNone(self.rojo(head))
+        correr.assert_called_once()  # la prosa no evita que el rojo corra sobre el código
 
     def test_archivo_nuevo_de_produccion_se_borra_al_revertir(self):
         test = "import unittest, nuevo\nclass T(unittest.TestCase):\n    def test_g(self): self.assertEqual(nuevo.g(), 3)\n"
@@ -77,9 +105,50 @@ class RojoSinFixTest(unittest.TestCase):
     def test_clasifica_tests_de_varios_lenguajes(self):
         tests = ["scripts/tests/x.py", "test_a.py", "a_test.go", "lib/a.test.ts", "b.spec.js",
                  "src/__tests__/c.js", "FooTest.java", "a_spec.rb", "spec/x.rb"]
-        produccion = ["src/a.py", "lib/a.ts", "contest.py", "latest.go", "README.md"]
+        produccion = ["src/a.py", "lib/a.ts", "contest.py", "latest.go"]
+        prosa = ["README.md", "SKILL.md", "docs/notas.md"]
         self.assertEqual([p for p in tests if not dw.ES_TEST.search(p)], [])
         self.assertEqual([p for p in produccion if dw.ES_TEST.search(p)], [])
+        self.assertEqual([p for p in produccion if dw.ES_PROSA.search(p)], [])
+        self.assertEqual([p for p in prosa if not dw.ES_PROSA.search(p)], [])
+        self.assertEqual([p for p in prosa if dw.ES_TEST.search(p)], [])
+
+
+class FlagsCitadosExistenEnArgparseTest(unittest.TestCase):
+    """Candado ROJO-PROSA-3 (ticket): ningún mensaje de error de dev_worktree.py
+    recomienda un flag que no exista en su argparse."""
+
+    def test_toda_flag_citada_en_un_error_existe_en_argparse(self):
+        arbol = ast.parse(Path(dw.__file__).read_text(encoding="utf-8"))
+        cli = set()
+        for nodo in ast.walk(arbol):
+            if (isinstance(nodo, ast.Call) and isinstance(nodo.func, ast.Attribute)
+                    and nodo.func.attr == "add_argument" and nodo.args):
+                for sub in ast.walk(nodo.args[0]):
+                    if (isinstance(sub, ast.Constant) and isinstance(sub.value, str)
+                            and sub.value.startswith("--")):
+                        cli.add(sub.value)
+        self.assertIn("--candados-ok", cli)  # sanidad: el argparse sí se leyó
+        textos = []
+        for nodo in ast.walk(arbol):
+            if isinstance(nodo, ast.Raise) and isinstance(getattr(nodo, "exc", None), ast.Call):
+                textos.append(nodo.exc)
+            elif (isinstance(nodo, ast.Call) and isinstance(nodo.func, ast.Attribute)
+                    and nodo.func.attr == "exit" and nodo.args):
+                textos.append(nodo)
+        literales = [" ".join(s.value for s in ast.walk(nodo)
+                              if isinstance(s, ast.Constant) and isinstance(s.value, str))
+                     for nodo in textos]
+        self.assertTrue(literales, "no se encontró ningún mensaje de error literal")
+        # Las citas de comandos externos (p. ej. `git rebase --continue`) no son
+        # flags de este CLI y quedan fuera del candado.
+        cita_git = re.compile(r"\bgit\s+[a-z-]+\s+--[a-z-]+")
+        faltantes = {}
+        for i, texto in enumerate(literales):
+            for flag in re.findall(r"--[a-z][a-z-]*", cita_git.sub("", texto)):
+                if flag not in cli:
+                    faltantes.setdefault(flag, []).append(i)
+        self.assertEqual(faltantes, {})
 
 
 
