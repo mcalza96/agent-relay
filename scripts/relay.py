@@ -10,7 +10,33 @@ Sin Nuitka, sin CI, sin Windows (meta B).
 import ast
 import shlex
 import sys
+import zipfile
 from pathlib import Path
+
+MIN_PYTHON = (3, 9)
+
+
+def _revisa_python(actual=None):
+    """None si el intérprete alcanza el mínimo, o el mensaje de error.
+
+    Mínimo medido (DIST-BIN): la gramática de scripts/ exige 3.8 (`:=` en
+    archivar y pm_sessions) y las APIs exigen 3.9 (`str.removeprefix` en
+    dev_worktree, `str.removesuffix` en pr_watch y lanzar). Nada de
+    sintaxis ni APIs de 3.10+ en scripts/.
+    """
+    version = tuple(actual) if actual is not None else sys.version_info[:2]
+    if tuple(version[:2]) < MIN_PYTHON:
+        tengo = ".".join(str(n) for n in tuple(version[:3]))
+        minimo = ".".join(str(n) for n in MIN_PYTHON)
+        return ("exige python3 >= %s (este interprete es %s); "
+                "instala un python3 reciente y reintenta" % (minimo, tengo))
+    return None
+
+
+_ERROR_PYTHON = _revisa_python()
+if _ERROR_PYTHON is not None:
+    sys.stderr.write("relay: " + _ERROR_PYTHON + "\n")
+    sys.exit(2)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from install import install as instalar
@@ -23,13 +49,22 @@ def ruta() -> Path:
     return Path(__file__).resolve()
 
 
+def _pyz():
+    """El .pyz que contiene a este relay, o None si corre desde el checkout."""
+    base = ruta().parent
+    if base.is_file() and zipfile.is_zipfile(str(base)):
+        return base
+    return None
+
+
 def invoca(modulo: str, *args: str) -> list:
     """argv canónico para llamar a un submódulo vía relay (punto único).
 
     Lo usan `lanzar.py` y `pr_watch.py`; el JS comparte `relayCmd()` en
-    `adapters/lib/relay.js` con la misma forma.
+    `adapters/lib/relay.js` con la misma forma. Empaquetado apunta al
+    .pyz (`python3 relay.pyz/relay.py` no corre); en el checkout a relay.py.
     """
-    return ["python3", str(ruta()), modulo, *args]
+    return ["python3", str(_pyz() or ruta()), modulo, *args]
 
 
 def cita(modulo: str, *args: str) -> str:
@@ -37,20 +72,56 @@ def cita(modulo: str, *args: str) -> str:
     return shlex.join(invoca(modulo, *args))
 
 
-def _tiene_main(path: Path) -> bool:
+def _texto_tiene_main(texto):
     try:
-        arbol = ast.parse(path.read_text(encoding="utf-8"))
-    except (OSError, SyntaxError):
+        arbol = ast.parse(texto)
+    except (SyntaxError, ValueError):
         return False
     return any(isinstance(nodo, (ast.FunctionDef, ast.AsyncFunctionDef))
                and nodo.name == "main" for nodo in arbol.body)
 
 
+def _tiene_main(path: Path) -> bool:
+    try:
+        return _texto_tiene_main(path.read_text(encoding="utf-8"))
+    except OSError:
+        return False
+
+
+def _fuentes():
+    """Pares (nombre, texto) de cada .py junto a este relay.
+
+    En el checkout son archivos junto a relay.py; dentro del zipapp el
+    padre es el propio relay.pyz (un archivo, no un directorio) y el
+    glob da vacío, así que se leen del zip. Sin tabla a mano: el AST
+    decide qué tiene main(), igual en ambos casos.
+    """
+    base = ruta().parent
+    if base.is_dir():
+        for path in sorted(base.glob("*.py")):
+            try:
+                texto = path.read_text(encoding="utf-8")
+            except OSError:
+                continue
+            yield path.stem, texto
+        return
+    pyz = _pyz()
+    if pyz is not None:
+        with zipfile.ZipFile(str(pyz)) as z:
+            for nombre in sorted(z.namelist()):
+                if "/" in nombre or not nombre.endswith(".py"):
+                    continue
+                try:
+                    texto = z.read(nombre).decode("utf-8")
+                except (KeyError, UnicodeDecodeError):
+                    continue
+                yield nombre[:len(nombre) - len(".py")], texto
+
+
 def modulos() -> dict:
     """Nombre -> módulo de `scripts/` con `main()`, sin `relay`."""
-    base = ruta().parent
-    return {path.stem: path.stem for path in sorted(base.glob("*.py"))
-            if path.name != "relay.py" and _tiene_main(path)}
+    return {nombre: nombre for nombre, texto in _fuentes()
+            if nombre != "relay" and _texto_tiene_main(texto)}
 
 
 def cmd_init(args) -> int:
