@@ -22,6 +22,7 @@ No usa `sleep` en loop: el plugin lo despierta por watch + timer.
 from __future__ import annotations
 
 import datetime
+import fcntl
 import glob
 import json
 import os
@@ -437,6 +438,43 @@ def _reap_failed(root: str, db_path: str = DB) -> None:
             pass
 
 
+TICK_LOCK = ".tick.lock"
+TICK_LOG = "tick.log"
+
+
+def _candado_path(root: str) -> str:
+    """El mismo archivo que protege inbox.launch_lock (sin tocar inbox.py)."""
+    return os.path.join(qdir_of(root), ".lanzar.lock")
+
+
+def _try_flock(path: str):
+    """Candado no bloqueante sobre `path`: el archivo abierto con el candado
+    tomado, o None si otro proceso lo tiene (el que llega no espera)."""
+    try:
+        fh = open(path, "a+")
+    except OSError:
+        return None
+    try:
+        fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        fh.close()
+        return None
+    return fh
+
+
+def _tick_skip(root: str, motivo: str) -> None:
+    """El tick no se encola: anota el motivo en el log e informa por stdout."""
+    linea = (f"{datetime.datetime.now().astimezone().isoformat(timespec='seconds')}"
+             f" tick omitido: {motivo}")
+    try:
+        os.makedirs(qdir_of(root), exist_ok=True)
+        with open(os.path.join(qdir_of(root), TICK_LOG), "a", encoding="utf-8") as f:
+            f.write(linea + "\n")
+    except OSError:
+        pass
+    print(linea)
+
+
 def main(argv: list[str]) -> int:
     import argparse
     parser = argparse.ArgumentParser(description=__doc__)
@@ -444,9 +482,29 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--repo", dest="project")
     args = parser.parse_args(argv)
     root = os.path.abspath(args.root)
-    # daemon: watch queue dir and launch
-    # Sin sleep en loop: usa watch con polling interval del plugin; aquí solo hace un intento
-    sid = try_launch_one(root, project=args.project)
+    if not os.path.isdir(root):
+        raise FileNotFoundError(f"no existe el buzón {root}")
+    # GATE-FUERA-CANDADO: el tick no se encola detrás del candado. Si otro tick
+    # trabaja en este repo o el candado está tomado, sale enseguida con 0 (como
+    # --reap con _reap_try_lock) y lo anota en el log; nunca más de un proceso
+    # esperando por repo. El candado en sí lo toma try_launch_one en tramos
+    # cortos: ninguna suite, gate ni llamada de red lo retiene (ver dev_worktree).
+    os.makedirs(qdir_of(root), exist_ok=True)
+    guard = _try_flock(os.path.join(qdir_of(root), TICK_LOCK))
+    if guard is None:
+        _tick_skip(root, "otro tick en curso")
+        return 0
+    try:
+        probe = _try_flock(_candado_path(root))
+        if probe is None:
+            _tick_skip(root, "candado de lanzamientos tomado")
+            return 0
+        probe.close()
+        # daemon: watch queue dir and launch
+        # Sin sleep en loop: usa watch con polling interval del plugin; aquí solo hace un intento
+        sid = try_launch_one(root, project=args.project)
+    finally:
+        guard.close()
     if sid:
         print(sid)
     else:
