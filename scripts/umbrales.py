@@ -63,6 +63,17 @@ POR_DEFECTO: dict[str, float] = {
     "gracia_cierre_min": 30,
     # Tope del gate de dev_worktree (antes TOPE_GATE en ese archivo).
     "gate_tope_s": 900,
+    # Umbrales del dream (p90 de tickets/gates sanos, DREAM-UMBRALES): 0 =
+    # sin umbral (sin umbral vigente no hay atípicos; 0 nunca cuenta como
+    # «todo es atípico», ver `dream.umbrales`). Los aplica el dueño
+    # editando <gestion>/umbrales.json, nunca el dream.
+    "ticket_p90_s": 0,
+    "gate_p90_s": 0,
+    # Cita mínima en caracteres para `dream validar-atipicos` (CITA-MINIMA):
+    # la evidencia (cita literal) más corta se rechaza. La aplica el dueño
+    # editando <gestion>/umbrales.json, nunca el dream (solo la lee vía
+    # `umbrales.leer`).
+    "cita_minima": 20,
     # Ventana por defecto de `wake.py --activos`.
     "activos_min": 10,
     # Reservadas para EJEC-DP (encolado): STOP sin cambio 30 min solo al PO,
@@ -72,6 +83,23 @@ POR_DEFECTO: dict[str, float] = {
     "dp_enjambre_min": 10,
     "dp_atasco_min": 15,
     "dp_atasco_wakes": 3,
+    # VIGILANTE-TURNOS (dueño 2026-11-19, M-721): turno dev busy sin
+    # actualizacion de ninguna parte del turno mas alla de esto se corta
+    # (300 s = 5 min; los atipicos de dream fueron 17-22 min colgados).
+    "dp_turno_sin_tokens_s": 300,
+    # M-598 (ESCALA-DUENO): pasado este numero de reenvios (wakes) de un
+    # mismo sin-leer sin ack, `wake` entrega resumen en vez del cuerpo y
+    # `check` marca ATASCO aunque la sesion siga activa. Vivia como
+    # TOPE_REENVIOS en scripts/inbox.py.
+    # Evidencia del 5: daño observado con 14 sin-leer reenviados 10-17 veces
+    # (sesion activa sin ack, contexto llenado, check «sin atasco»); el
+    # umbral de inactivo es 3 wakes (dp_atasco_wakes), asi que 5 da aire a
+    # la sesion activa y corta a mitad de camino del daño observado.
+    "dp_tope_reenvios": 5,
+    # POLITICA-TESTS §3: criterios del JUnit como datos (v1 solo avisa, sin
+    # lectores propios: se leen con leer(), igual que el resto).
+    "pt_fallos_max": 0,
+    "pt_test_max_s": 10,
 }
 
 _CACHE: dict[str, tuple[float, dict]] = {}
