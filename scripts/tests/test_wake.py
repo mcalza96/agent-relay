@@ -782,7 +782,54 @@ class BarridoInstaladoTest(unittest.TestCase):
                          os.path.join(agentes, "cl.jitdata.proj.sweep.plist"))
         with open(destino, encoding="utf-8") as f:
             self.assertIn("--sweep", f.read())
-        self.assertEqual(llamadas, [["launchctl", "load", "-w", destino]])
+        # Descarga antes de cargar: el load sobre un job ya cargado falla.
+        self.assertEqual(llamadas, [["launchctl", "unload", "-w", destino],
+                                   ["launchctl", "load", "-w", destino]])
+
+    def test_plist_usa_la_casa_actual_sin_rutas_fijas(self):
+        texto = wake.texto_plist_barrido("/tmp/demo",
+                                         wake_py="/skill/adapters/opencode/wake.py",
+                                         python="/opt/homebrew/bin/python3",
+                                         casa="/home/otra")
+        datos = plistlib.loads(texto.encode("utf-8"))
+        self.assertNotIn("/Users/mcalzadilla", texto)
+        self.assertIn("/home/otra/.opencode/bin", datos["EnvironmentVariables"]["PATH"])
+        self.assertEqual(datos["StandardOutPath"],
+                         "/home/otra/Library/Logs/demo-sweep.log")
+        self.assertEqual(datos["StandardErrorPath"],
+                         "/home/otra/Library/Logs/demo-sweep.log")
+
+    def test_plist_por_defecto_usa_la_casa_actual(self):
+        texto = wake.texto_plist_barrido("/tmp/demo",
+                                         wake_py="/skill/adapters/opencode/wake.py",
+                                         python="/opt/homebrew/bin/python3")
+        self.assertIn(os.path.expanduser("~"), texto)
+
+    def test_instala_dos_veces_sin_fallar(self):
+        agentes = os.path.join(self.tmp.name, "LaunchAgents")
+        llamadas = []
+        primero = wake.instala_barrido(self.repo, agentes=agentes,
+                                       ejecuta=llamadas.append)
+        segundo = wake.instala_barrido(self.repo, agentes=agentes,
+                                       ejecuta=llamadas.append)
+        self.assertEqual(primero, segundo)
+        self.assertEqual(llamadas,
+                         [["launchctl", "unload", "-w", primero],
+                          ["launchctl", "load", "-w", primero]] * 2)
+
+    def test_instala_tolera_descarga_de_job_no_cargado(self):
+        agentes = os.path.join(self.tmp.name, "LaunchAgents")
+        llamadas = []
+
+        def ejecuta(argv):
+            llamadas.append(argv)
+            if argv[1] == "unload":
+                raise OSError("job no cargado")
+
+        destino = wake.instala_barrido(self.repo, agentes=agentes,
+                                       ejecuta=ejecuta)
+        self.assertEqual(llamadas, [["launchctl", "unload", "-w", destino],
+                                   ["launchctl", "load", "-w", destino]])
 
     def test_instala_barrido_cli_deja_el_job(self):
         with mock.patch.object(wake, "instala_barrido",
