@@ -317,7 +317,11 @@ const ROL_SUBAGENTE = /^\s*(pm|dev)\b/i;
 // Medido 2026-11-09..11: los devs pasaban el 47 % del tiempo activo esperando la shell, y 3,8 de
 // esas 4,2 h eran 76 comandos de más de 30 s (gate, tests, tsc). En segundo plano el agente sigue
 // trabajando y opencode lo despierta con la salida al terminar.
-const LENTO = /verificar-commit|scripts\/suite\.sh|dev_worktree\.py\s+(cerrar|integrar|reubicar|descartar)\b|relay(\.py)?\s+dev_worktree\s+(cerrar|integrar|reubicar|descartar)\b/;
+// SEGUNDO-PLANO-FP (2026-11-20): registrar-pr corre el gate (mediana 156 s, MECANISMOS
+// fila 3) y mergear la cola+gate (mediana 162 s, fila 22): rojos en toda copia, igual
+// que cerrar/integrar/reubicar/descartar. Lo rápido (entregar, preview, linea, inbox,
+// focus, wake, status) queda verde por esAyudante.
+const LENTO = /verificar-commit|scripts\/suite\.sh|dev_worktree\.py\s+(cerrar|integrar|reubicar|descartar|registrar-pr|mergear)\b|relay(\.py)?\s+dev_worktree\s+(cerrar|integrar|reubicar|descartar|registrar-pr|mergear)\b/;
 const LARGO = [
   LENTO,
   // La herramienta es el comando del segmento (directo, por npx/pnpm exec o node_modules/.bin).
@@ -374,8 +378,22 @@ function commandsOf(cmd, dir = null) {
 // despertar sintético (2.418 llamadas del 13 al 17-11). Los lentos de la
 // skill siguen en LENTO. Solo cuenta la ruta absoluta (o ~/) a esta misma copia de la
 // skill, o `relay` con un módulo que existe en sus scripts (sin tabla a mano).
+// SEGUNDO-PLANO-FP (2026-11-20): la misma ayuda vive en varias copias (skill instalada,
+// checkout principal, worktrees) y se invoca con ruta relativa desde el worktree: 244
+// bloqueos sobre copias byte-idénticas + 46 relativos. La identidad es el contenido,
+// no la ruta: si el archivo es byte-idéntico al de SKILL, vale en cualquier copia.
+// Lo lento se decide en LENTO por (script, subcomando), igual en toda copia.
 const SKILL = canonicalPath(fileURLToPath(new URL("../../", import.meta.url)));
-function esAyudante(segment) {
+function referenciaAyudante(base) {
+  for (const d of ["scripts", "adapters/opencode"]) {
+    try {
+      const p = join(SKILL, d, base);
+      if (existsSync(p)) return p;
+    } catch {}
+  }
+  return null;
+}
+function esAyudante(segment, base = null) {
   const [prog, first = "", second = ""] = segment.split(" ");
   let modulo = null;
   if (prog.split("/").pop() === "relay" && first && !first.startsWith("-")) modulo = first;
@@ -386,17 +404,29 @@ function esAyudante(segment) {
   }
   const [python, script = ""] = [prog, first];
   if (!/^python3?$/.test(python.split("/").pop()) || !script.endsWith(".py")) return false;
-  const ruta = script.replace(/^(~|\$HOME)(?=\/)/, process.env.HOME || "~");
-  if (!ruta.startsWith("/")) return false;
+  let ruta = script.replace(/^(~|\$HOME)(?=\/)/, process.env.HOME || "~");
+  if (!ruta.startsWith("/")) {
+    if (!base) return false;
+    ruta = join(base, ruta);
+  }
   const dir = canonicalPath(dirname(ruta));
-  return [join(SKILL, "scripts"), join(SKILL, "adapters", "opencode")].includes(dir);
+  if ([join(SKILL, "scripts"), join(SKILL, "adapters", "opencode")].includes(dir)) return true;
+  const ref = referenciaAyudante(ruta.split("/").pop());
+  if (!ref) return false;
+  try {
+    return readFileSync(ruta, "utf8") === readFileSync(ref, "utf8");
+  } catch {
+    return false; // no existe o no se lee: copia desconocida, bloquea
+  }
 }
 
-export function isLongCommand(cmd) {
-  return commandsOf(cmd).some(({ segment }) =>
-    !SOLO_LEE.test(segment.split(" ")[0].split("/").pop()) &&
-    !/(^|\s)--(help|version)\b/.test(segment) &&
-    (LENTO.test(segment) || !esAyudante(segment) && LARGO.some(re => re.test(segment))));
+export function isLongCommand(cmd, base = null) {
+  return commandsOf(cmd, base).some(({ segment, dir }) => {
+    const abs = !dir ? base : dir.startsWith("/") ? dir : base ? join(base, dir) : null;
+    return !SOLO_LEE.test(segment.split(" ")[0].split("/").pop()) &&
+      !/(^|\s)--(help|version)\b/.test(segment) &&
+      (LENTO.test(segment) || !esAyudante(segment, abs) && LARGO.some(re => re.test(segment)));
+  });
 }
 
 // Un servidor por worktree (dueño, 2026-11-12): un dev dejó 4 next dev vivos en el mismo worktree
@@ -520,7 +550,8 @@ return {
             `${DETENER}. Queda registrado quién lo bajó y por qué.`);
         }
         // Si otra regla lo bloquea, el throw de abajo gana; si no, corre sin bloquear al agente.
-        if (!event.input.background && isLongCommand(cmd)) {
+        // SEGUNDO-PLANO-FP: con el workdir los ayudantes relativos resuelven a su copia.
+        if (!event.input.background && isLongCommand(cmd, event.input.workdir || projectDir)) {
           event.input = { ...event.input, background: true };
           logBloqueo(inboxRoot, sessionID, cmd, "segundo-plano");
         }
