@@ -11,42 +11,11 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import dev_worktree as dw
 import install
 import inbox
 import pr_watch
-import repo_plantilla
 import worktree_fixture
-
-
-def _construir_plantilla(base):
-    """QTEST-6 paso 2: repo base UNA vez por familia (lo que setUp hacía por test)."""
-    project = base / 'app'
-    project.mkdir(parents=True)
-    root = base / 'gestion/inbox'
-    (root / '.lanzar').mkdir(parents=True)
-    worktree_fixture.registrar_pms(root, 'PM-calidad', 'PM-a', 'PM-ui', 'PM-test', 'PM-feed', 'PM-otro')
-
-    def git(*args):
-        subprocess.run(['git', '-C', str(project), *args], capture_output=True, text=True, check=True)
-
-    git('init', '-q', '-b', 'main')
-    git('remote', 'add', 'origin', 'https://github.com/owner/app.git')
-    git('config', 'user.email', 'fixture@example.test')
-    git('config', 'user.name', 'Fixture')
-    git('config', 'core.hooksPath', '/dev/null')
-    (project / '.scrum.toml').write_text(f'gestion = "{root.parent}"\n')
-    (project / '.gitignore').write_text('node_modules/\n')
-    install.install(project)
-    gate = project / 'scripts/verificar-commit.sh'
-    gate.write_text('#!/bin/sh\nprintf "%s\\n" "$1" >> "$SCRUM_TEST_GATE_LOG"\ntest ! -e "$SCRUM_TEST_RED"\n')
-    git('add', '.')
-    git('commit', '-qm', 'Base del fixture')
-    bare = base / 'origin.git'
-    subprocess.run(['git', 'init', '-q', '--bare', str(bare)], check=True)
-    git('config', f'url.{bare}.insteadOf', 'https://github.com/owner/app.git')
-    git('push', '-q', 'origin', 'main')
 
 
 class DevWorktreeFixture:
@@ -58,26 +27,31 @@ class DevWorktreeFixture:
     """
 
     def setUp(self):
-        # QTEST-6 paso 2: el repo base viene de la plantilla (una vez por
-        # familia); por test solo se copia y se fijan las rutas absolutas.
-        # El árbol queda igual que antes: .scrum.toml con la gestión real y
-        # origin/main al día (amend + push local, sin git init por test).
         self.temp = tempfile.TemporaryDirectory()
         self.base = Path(self.temp.name).resolve()
-        plantilla = repo_plantilla.base_plantilla("dev_worktree", _construir_plantilla)
-        repo_plantilla.copiar_plantilla(plantilla, self.base)
         self.project = self.base / 'app'
+        self.project.mkdir()
         self.root = self.base / 'gestion/inbox'
-        repo_plantilla.reescribir_ruta(self.project / '.git/config', plantilla, self.base)
-        (self.project / '.scrum.toml').write_text(f'gestion = "{self.root.parent}"\n')
-        self.git('commit', '-q', '--amend', '--no-edit', '--', '.scrum.toml')
-        # -f: el bare copiado trae el main de la plantilla y el amend lo reescribe.
-        self.git('push', '-q', '-f', 'origin', 'main')
+        (self.root / '.lanzar').mkdir(parents=True)
+        worktree_fixture.registrar_pms(self.root, 'PM-calidad', 'PM-a', 'PM-ui', 'PM-test', 'PM-feed', 'PM-otro')
+        self.git('init', '-q', '-b', 'main')
+        self.git('remote', 'add', 'origin', 'https://github.com/owner/app.git')
         self.pr_number = 1
         self.pr_branch = None
         self.pr_sha = None
         self.gh_mock = patch.object(pr_watch, '_gh', side_effect=self.gh)
         self.gh_mock.start()
+        self.git('config', 'user.email', 'fixture@example.test')
+        self.git('config', 'user.name', 'Fixture')
+        self.git('config', 'core.hooksPath', '/dev/null')
+        (self.project / '.scrum.toml').write_text(f'gestion = "{self.root.parent}"\n')
+        (self.project / '.gitignore').write_text('node_modules/\n')
+        install.install(self.project)
+        gate = self.project/'scripts/verificar-commit.sh'
+        gate.write_text('#!/bin/sh\nprintf "%s\\n" "$1" >> "$SCRUM_TEST_GATE_LOG"\ntest ! -e "$SCRUM_TEST_RED"\n')
+        self.git('add', '.')
+        self.git('commit', '-qm', 'Base del fixture')
+        DevWorktreeTest.origin_local(self)  # los worktrees nacen de origin/main recién traído
         self.database = self.base/'runtime.db'
         with closing(sqlite3.connect(self.database)) as db, db:
             db.execute('create table session_v2(id text,time_busy int,time_idle int)')
@@ -943,6 +917,12 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         dw.deliver(str(self.root), e['id'], sha, e['directory'])
         return e, sha
 
+    def origin_local(self):
+        bare = self.base/'origin.git'
+        subprocess.run(['git','init','-q','--bare',str(bare)],check=True)
+        self.git('config', f'url.{bare}.insteadOf', 'https://github.com/owner/app.git')
+        self.git('push','-q','origin','main')
+
     def test_linea_completa_un_pr_y_cierre_por_ascendencia(self):
         ln = self.abrir_linea()
         self.assertEqual(self.git('rev-parse', 'pm/repost'), self.git('rev-parse', 'main'))
@@ -1570,28 +1550,3 @@ class LineaRevertTest(unittest.TestCase):
         self.assertIn('Reintegra', self.git('log', '--format=%s', '-n', '1', 'pm/repost'))
         self.assertNotEqual(self.git('diff', 'main', 'pm/repost'), '')
         self.assertEqual(data['linea_integrada'], self.git('rev-parse', 'pm/repost'))
-
-
-class PlantillaCandadoTest(unittest.TestCase):
-    """QTEST-6 paso 2: cada test reusa la plantilla; setUp no hace git init por test."""
-
-    def test_setup_reusa_plantilla_sin_git_init(self):
-        repo_plantilla.base_plantilla("dev_worktree", _construir_plantilla)  # calienta fuera del espía
-        caso = DevWorktreeTest()
-        vistos = repo_plantilla.git_subcomandos_en(caso.setUp)
-        try:
-            self.assertEqual([a for a in vistos if "init" in a[1:]], [])
-            # El árbol queda igual que antes: limpio y origin/main al día.
-            self.assertEqual(self.porcelain(caso), "")
-            self.assertEqual(caso.git("rev-parse", "main"), self.bare_main(caso))
-        finally:
-            caso.tearDown()
-
-    def porcelain(self, caso):
-        return subprocess.run(["git", "-C", str(caso.project), "status", "--porcelain"],
-                              capture_output=True, text=True, check=True).stdout
-
-    def bare_main(self, caso):
-        return subprocess.run(["git", "--git-dir", str(caso.base / "origin.git"),
-                               "rev-parse", "main"],
-                              capture_output=True, text=True, check=True).stdout.strip()
