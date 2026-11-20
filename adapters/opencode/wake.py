@@ -65,6 +65,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import sqlite3
 import subprocess
 import sys
@@ -992,6 +993,225 @@ def vigilar_turnos(repo: str, db_path: str = DB, en_seco: bool = False,
     return lines
 
 
+# ZOMBIS-PTY (dueno 2026-11-20 via claude M-833/PO M-252): el daemon externo
+# `opencode-pty daemon` no recoge a sus hijos (medido ~4-10 zombis/min, pico
+# 2145 -> fork failed). Regla del dueno (claude M-1/M-2 en dev-ZOMBIS-PTY):
+# con >=800 zombis y 0 hijos vivos, SIGTERM (opencode lo levanta a demanda,
+# verificado: el servicio es del dia 19 y el daemon nacio hoy a las 10:12);
+# con hijos vivos no se toca; a >=1800 con vivos, un [bloqueo] al PO.
+# Corre en --reap (cada minuto), sin daemon ni launchd nuevo.
+PTY_PATRON = "opencode-pty daemon"
+PTY_TOPE_ZOMBIS = 800
+PTY_TOPE_BLOQUEO = 1800
+PTY_LOG = ".zombis-pty.log"
+PTY_AVISO = ".zombis-pty-avisado"
+
+
+def _pty_daemons(patron: str = PTY_PATRON, lineas=None,
+                 yo: int | None = None) -> list[int]:
+    """Pids cuyo comando contiene el patron. claude M-2 usa `pgrep -f`, pero
+    verificado en runtime 2026-11-20: pgrep no ve al daemon desde un hijo
+    suyo (excluye ancestros; el --reap tambien se corre a mano desde un
+    shell pty), mientras `ps` lo ve desde cualquier contexto. Se excluye la
+    propia cadena de ancestros (la proteccion que pgrep trae de fabrica):
+    un shell que menciona al patron no es el daemon."""
+    if lineas is None:
+        r = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,command="],
+                           capture_output=True, text=True)
+        lineas = r.stdout.splitlines()
+    if yo is None:
+        yo = os.getpid()
+    ppid_de: dict[int, int] = {}
+    candidatos: list[int] = []
+    for ln in lineas:
+        partes = ln.split(None, 2)
+        if len(partes) != 3:
+            continue
+        try:
+            pid, ppid = int(partes[0]), int(partes[1])
+        except ValueError:
+            continue
+        ppid_de[pid] = ppid
+        if patron in partes[2]:
+            candidatos.append(pid)
+    ancestros = set()
+    p = yo
+    while p in ppid_de and p not in ancestros:
+        ancestros.add(p)
+        p = ppid_de[p]
+    return [pid for pid in candidatos if pid not in ancestros]
+
+
+def _pty_hijos(pid: int, lineas=None) -> tuple[int, int]:
+    """(zombis, vivos) hijos directos del daemon: STAT con Z vs sin Z, con
+    `ps -A -o ppid=,stat=` (metodo exacto de claude M-2). Los nietos no
+    cuentan. «Trabajo vivo» = vivos > 0: cualquier comando pty en curso."""
+    if lineas is None:
+        r = subprocess.run(["ps", "-A", "-o", "ppid=,stat="],
+                           capture_output=True, text=True)
+        lineas = r.stdout.splitlines()
+    zombis = vivos = 0
+    for ln in lineas:
+        partes = ln.split()
+        if len(partes) != 2:
+            continue
+        try:
+            ppid = int(partes[0])
+        except ValueError:
+            continue
+        if ppid != pid:
+            continue
+        if "Z" in partes[1]:
+            zombis += 1
+        else:
+            vivos += 1
+    return zombis, vivos
+
+
+def _pty_muerto(pid: int) -> bool:
+    """El daemon ya no corre: desaparecio o quedo zombi (un zombi no ejecuta
+    nada y sus hijos ya fueron readoptados). Solo lectura."""
+    r = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)],
+                       capture_output=True, text=True)
+    estado = (r.stdout or "").strip()
+    return not estado or "Z" in estado
+
+
+def _pty_anotar(root: str, estado: str, pid: int, zombis: int, vivos: int) -> None:
+    """Una linea en UTC por cambio de estado (claude M-1: sin el ruido de
+    anotar cada chequeo)."""
+    ts = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    with open(os.path.join(root, PTY_LOG), "a", encoding="utf-8") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        f.write(f"{ts} {estado} pid={pid} zombis={zombis} vivos={vivos}\n")
+
+
+def _pty_ultimo_estado(root: str, pid: int) -> str | None:
+    """Ultimo estado anotado para este pid, o None si nunca supero el umbral."""
+    try:
+        with open(os.path.join(root, PTY_LOG), encoding="utf-8") as f:
+            lineas = f.readlines()
+    except FileNotFoundError:
+        return None
+    marca = f"pid={pid}"
+    for ln in reversed(lineas):
+        partes = ln.split()
+        if len(partes) >= 2 and marca in partes[2:]:
+            return partes[1]
+    return None
+
+
+def _pty_terminar(pid: int) -> bool:
+    """SIGTERM y espera; SIGKILL si sigue vivo (claude usa solo TERM; el KILL
+    es respaldo para garantizar que los zombis se recogen). True si el
+    daemon ya no corre por accion nuestra. Solo toca el pid dado."""
+    if _pty_muerto(pid):
+        return False  # murio solo: no lo reiniciamos nosotros
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except ProcessLookupError:
+        return True
+    except (PermissionError, OSError):
+        return False
+    fin = time.monotonic() + 5.0
+    while time.monotonic() < fin:
+        if _pty_muerto(pid):
+            return True
+        time.sleep(0.2)
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except ProcessLookupError:
+        return True
+    except (PermissionError, OSError):
+        return False
+    fin = time.monotonic() + 5.0
+    while time.monotonic() < fin:
+        if _pty_muerto(pid):
+            return True
+        time.sleep(0.2)
+    return False
+
+
+def _pty_avisar_po(root: str, pid: int, texto: str, en_seco: bool) -> str:
+    """Un solo [bloqueo] al PO por pid (marca con el pid: un daemon nuevo
+    rearma el aviso). En seco solo lo anuncia."""
+    marca = os.path.join(root, PTY_AVISO)
+    try:
+        with open(marca, encoding="utf-8") as f:
+            avisado = f.read().strip()
+    except FileNotFoundError:
+        avisado = ""
+    if avisado == str(pid):
+        return ""
+    if en_seco:
+        return f"pty {pid}: bloquearia al PO ({texto})"
+    inbox.send(root, "PO", "vigilante", f"[bloqueo] pty {pid}: {texto}. "
+               "El daemon no se puede reiniciar solo: revisa la maquina.")
+    with open(marca, "w", encoding="utf-8") as f:
+        f.write(str(pid) + "\n")
+    return f"pty {pid}: [bloqueo] al PO ({texto})"
+
+
+def vigilar_pty(repo: str, en_seco: bool = False, descubrir=None, contar=None,
+                dormir=None, espera_s: float = 5.0,
+                tope_espera_s: float = 45.0,
+                tope_zombis: int = PTY_TOPE_ZOMBIS,
+                tope_bloqueo: int = PTY_TOPE_BLOQUEO) -> list[str]:
+    """Reinicia el daemon opencode-pty solo sin trabajo vivo (regla claude
+    M-1/M-2). Por cada daemon con >=800 zombis: sin hijos vivos lo termina
+    (los zombis se recogen al morir el padre); con vivos espera la ventana
+    (cada 5 s, acotado a tope_espera_s para no trabar el --reap) y si no
+    llega no lo toca; a >=1800 con vivos, un [bloqueo] al PO. Solo anota
+    cambios de estado en .zombis-pty.log (UTC). En seco no mata, no anota
+    ni avisa."""
+    root = gestion.inbox_root(repo)
+    if descubrir is None:
+        descubrir = _pty_daemons
+    if contar is None:
+        contar = _pty_hijos
+    if dormir is None:
+        dormir = time.sleep
+    lines: list[str] = []
+    for pid in descubrir():
+        zombis, vivos = contar(pid)
+        if zombis < tope_zombis:
+            continue
+        if vivos > 0:
+            if not en_seco and tope_espera_s > 0:
+                fin = time.monotonic() + tope_espera_s
+                while vivos > 0 and time.monotonic() < fin:
+                    dormir(espera_s)
+                    zombis, vivos = contar(pid)
+            if vivos > 0:
+                if _pty_ultimo_estado(root, pid) != "espera":
+                    if not en_seco:
+                        _pty_anotar(root, "espera", pid, zombis, vivos)
+                    lines.append(f"pty {pid}: {zombis} zombis pero {vivos} vivos,"
+                                 " sin reinicio (espera)")
+                if zombis >= tope_bloqueo:
+                    aviso = _pty_avisar_po(
+                        root, pid, f"{zombis} zombis con {vivos} vivos", en_seco)
+                    if aviso:
+                        lines.append(aviso)
+                continue
+        if en_seco:
+            lines.append(f"pty {pid}: reiniciaria ({zombis} zombis, sin trabajo vivo)")
+            continue
+        if _pty_terminar(pid):
+            _pty_anotar(root, "reinicio", pid, zombis, vivos)
+            lines.append(f"pty {pid}: reiniciado ({zombis} zombis, sin trabajo vivo)")
+        elif _pty_muerto(pid):
+            _pty_anotar(root, "externo", pid, zombis, vivos)
+            lines.append(f"pty {pid}: murio solo, nada que reiniciar")
+        else:
+            _pty_anotar(root, "fallo", pid, zombis, vivos)
+            lines.append(f"pty {pid}: no murio con TERM/KILL")
+            aviso = _pty_avisar_po(root, pid, "no muere con TERM/KILL", en_seco)
+            if aviso:
+                lines.append(aviso)
+    return lines
+
+
 def _lanzar_sids(root: str) -> set[str]:
     """Sesiones que lanzar.py registró en inbox/.lanzar/log."""
     try:
@@ -1661,6 +1881,10 @@ def main(argv: list[str]) -> int:
             for line in vigilar_turnos(repo, en_seco=en_seco):
                 if not en_seco:
                     log(root, "vigilante", line)
+                print(line)
+            for line in vigilar_pty(repo, en_seco=en_seco):
+                if not en_seco:
+                    log(root, "pty", line)
                 print(line)
             if en_seco:
                 print(f"reap en seco: {time.monotonic() - t0:.1f} s")

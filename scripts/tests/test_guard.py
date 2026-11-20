@@ -404,6 +404,22 @@ class SegundoPlanoTest(unittest.TestCase):
 
     def test_hook_manda_a_segundo_plano_solo_los_comandos_largos(self):
         with tempfile.TemporaryDirectory() as project:
+            skill = os.path.realpath(os.path.join(os.path.dirname(GUARD), "../.."))
+            # SEGUNDO-PLANO-FP: otra copia byte-idéntica de los ayudantes + una a
+            # medio modificar + una relativa bajo el workdir.
+            copia = os.path.join(project, "otra-copia")
+            os.makedirs(os.path.join(copia))
+            for _f in ("inbox.py", "dev_worktree.py"):
+                shutil.copy(os.path.join(skill, "scripts", _f), os.path.join(copia, _f))
+            os.makedirs(os.path.join(copia, "scripts"))
+            shutil.copy(os.path.join(skill, "scripts", "inbox.py"),
+                        os.path.join(copia, "scripts", "inbox.py"))
+            with open(os.path.join(copia, "scripts", "inbox.py"), "a") as _fh:
+                _fh.write("\n# copia a medio modificar: ya no es el ayudante\n")
+            relscripts = os.path.join(project, "scripts")
+            os.makedirs(relscripts)
+            shutil.copy(os.path.join(skill, "scripts", "inbox.py"),
+                        os.path.join(relscripts, "inbox.py"))
             hook = (f"const {{createGuard}}=await import({json.dumps(os.path.abspath(GUARD))});"
                     "let before;await createGuard(process.argv[1]).setup({location:{directory:process.argv[1]},"
                     "tool:{hook:async(name,fn)=>{if(name==='execute.before')before=fn;}}});"
@@ -446,7 +462,10 @@ class SegundoPlanoTest(unittest.TestCase):
                      "cd /tmp/w && npx tsx scripts/tarea-larga.ts 2>&1; echo \"EXIT:$?\"": True}
             # 2026-11-18: los ayudantes de esta skill son de segundos; los lentos siguen afuera.
             # RELAY-CLI: cada forma directa tiene su par por relay (sin puerta lateral).
-            skill = os.path.realpath(os.path.join(os.path.dirname(GUARD), "../.."))
+            # SEGUNDO-PLANO-FP: registrar-pr corre el gate (156 s) y mergear la cola+gate
+            # (162 s): rojos en toda copia (ticket §1: "suite, gate, mergear" son correctos).
+            # La misma ayuda byte-idéntica en otra copia o relativa vale (verde); a medio
+            # modificar o inexistente bloquea (rojo).
             casos.update({f"python3 {skill}/scripts/inbox.py read /g/inbox --to pm": False,
                           f"python3 {skill}/adapters/opencode/wake.py --dry-run": False,
                           f"cd /tmp/w && python3 {skill}/scripts/dev_worktree.py entregar /g/inbox --pedido x 2>&1 | tail": False,
@@ -459,10 +478,21 @@ class SegundoPlanoTest(unittest.TestCase):
                           f"python3 {skill}/scripts/relay.py dev_worktree cerrar /g/inbox --pedido x": True,
                           "relay dev_worktree cerrar /g/inbox --pedido x": True,
                           "relay dev_worktree descartar /g/inbox --pedido x --motivo y": True,
-                          f"python3 {skill}/scripts/dev_worktree.py mergear /g/inbox --pr 3": False,
-                          "relay dev_worktree mergear /g/inbox --pr 3": False,
-                          "python3 /tmp/otra/scripts/inbox.py read /g/inbox": True,
-                          "python3 scripts/inbox.py read /g/inbox": True})
+                          f"python3 {skill}/scripts/relay.py dev_worktree registrar-pr /g/inbox --pr 3": True,
+                          "relay dev_worktree registrar-pr /g/inbox --pr 3": True,
+                          f"python3 {skill}/scripts/dev_worktree.py registrar-pr /g/inbox --pr 3": True,
+                          f"python3 {skill}/scripts/dev_worktree.py mergear /g/inbox --pr 3": True,
+                          "relay dev_worktree mergear /g/inbox --pr 3": True,
+                          f"python3 {copia}/inbox.py read /g/inbox --to pm": False,
+                          f"python3 {copia}/dev_worktree.py entregar /g/inbox --pedido x": False,
+                          f"python3 {copia}/dev_worktree.py registrar-preview /g/inbox --pr 3 --pid 1 --puerto 2": False,
+                          f"python3 {copia}/dev_worktree.py linea sincronizar --linea ejecutable /g/inbox": False,
+                          f"python3 {copia}/dev_worktree.py cerrar /g/inbox --pedido x": True,
+                          f"python3 {copia}/dev_worktree.py registrar-pr /g/inbox --pr 3": True,
+                          f"python3 {copia}/dev_worktree.py mergear /g/inbox --pr 3": True,
+                          f"python3 {copia}/scripts/inbox.py read /g/inbox --to pm": True,
+                          "python3 scripts/inbox.py read /g/inbox --to pm": False,
+                          "python3 /tmp/otra/scripts/inbox.py read /g/inbox": True})
             out = subprocess.check_output(["node", "--input-type=module", "-e", hook, project,
                                            json.dumps(list(casos))], text=True)
             self.assertEqual(json.loads(out), casos)
@@ -596,6 +626,103 @@ class ServidorPorWorktreeTest(unittest.TestCase):
         finally:
             for p in procs: p.kill(); p.wait()
             for d in dirs: d.cleanup()
+
+
+class SinQuestionTest(unittest.TestCase):
+    """SIN-QUESTION (2026-11-20): devs y PMs no usan `question`; preguntan por buzón.
+
+    El rol sale de la identidad que no depende del registro de PM
+    (candado `test_no_hay_interruptor`): worktree dev o AGENT_RELAY_BUZON,
+    nunca del título. PO y sesiones fuera de relay pasan."""
+
+    HOOK = (f"const {{createGuard}}=await import({json.dumps(os.path.abspath(GUARD))});"
+            "let before;await createGuard(process.argv[1]).setup({location:{directory:process.argv[1]},"
+            "tool:{hook:async(name,fn)=>{if(name==='execute.before')before=fn;}}});"
+            "const out=[];for(const [tool,sid] of JSON.parse(process.argv[2])){"
+            "try{await before({tool,input:{},sessionID:sid});out.push('permitido');}"
+            "catch(e){out.push(e.message);}}console.log(JSON.stringify(out));")
+
+    def _env(self, **extra):
+        env = {k: v for k, v in os.environ.items()
+               if k not in ("SCRUM_GESTION", "GESTION", "AGENT_RELAY_BUZON")}
+        env.update(extra)
+        return env
+
+    def _dev_project(self, temp):
+        wt = os.path.join(temp, "wt")
+        os.makedirs(os.path.join(wt, "scripts"))
+        gitdir = os.path.join(temp, "gitdir-wt")
+        os.makedirs(gitdir)
+        with open(os.path.join(wt, ".git"), "w") as f:
+            f.write(f"gitdir: {gitdir}\n")
+        gestion = os.path.join(temp, "gestion")
+        inbox = os.path.join(gestion, "inbox")
+        os.makedirs(inbox)
+        with open(os.path.join(gitdir, "scrum-dev.json"), "w") as f:
+            json.dump({"id": "SIN-QUESTION", "directory": wt, "project": temp,
+                       "branch": "dev/SIN-QUESTION", "gestion": gestion}, f)
+        return wt, inbox
+
+    def _pm_project(self, temp):
+        project = os.path.join(temp, "principal")
+        os.makedirs(project)
+        gestion = os.path.join(temp, "gestion")
+        inbox = os.path.join(gestion, "inbox")
+        os.makedirs(inbox)
+        with open(os.path.join(project, ".scrum.toml"), "w") as f:
+            f.write(f'[project]\ngestion = "{gestion}"\n')
+        return project, inbox
+
+    def _corre(self, project, casos, env):
+        out = subprocess.run(["node", "--input-type=module", "-e", self.HOOK, project,
+                              json.dumps(casos)],
+                             capture_output=True, text=True, timeout=30, env=env)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        return json.loads(out.stdout)
+
+    def test_dev_question_bloqueado_con_buzon_y_linea_en_log(self):
+        with tempfile.TemporaryDirectory() as temp:
+            wt, inbox = self._dev_project(temp)
+            res = self._corre(wt, [["question", "ses_dev"]], self._env())
+            self.assertTrue(res[0].startswith("bloqueado: question (dev, worktree-dev)"), res)
+            self.assertIn("inbox send", res[0])
+            self.assertIn("--from dev-<tu ticket>", res[0])
+            self.assertIn("background", res[0])
+            with open(os.path.join(inbox, ".bloqueos.log"), encoding="utf-8") as f:
+                linea = f.read().strip()
+            sid, cmd, regla = firmas._linea_bloqueo(linea)
+            self.assertEqual(sid, "ses_dev")
+            self.assertEqual(cmd, "question")
+            self.assertEqual(regla, "question")
+            # el resto de las herramientas sigue pasando en el worktree
+            res = self._corre(wt, [["shell", "ses_dev"]], self._env())
+            self.assertEqual(res, ["permitido"])
+
+    def test_pm_por_buzon_bloqueado_po_y_fuera_de_relay_permitidos(self):
+        with tempfile.TemporaryDirectory() as temp:
+            project, inbox = self._pm_project(temp)
+            # PM: AGENT_RELAY_BUZON propio, sin leer ningún registro
+            res = self._corre(project, [["question", "ses_pm"]],
+                              self._env(AGENT_RELAY_BUZON="PM-eje"))
+            self.assertTrue(res[0].startswith("bloqueado: question (pm, AGENT_RELAY_BUZON)"), res)
+            self.assertIn("--to PO --from", res[0])
+            # PO (AGENT_RELAY_BUZON=PO) y sesión fuera de relay (sin buzón): pasan
+            res = self._corre(project, [["question", "ses_po"]],
+                              self._env(AGENT_RELAY_BUZON="PO"))
+            self.assertEqual(res, ["permitido"], res)
+            res = self._corre(project, [["question", "ses_x"]], self._env())
+            self.assertEqual(res, ["permitido"], res)
+            with open(os.path.join(inbox, ".bloqueos.log"), encoding="utf-8") as f:
+                linea = f.read().strip()
+            sid, cmd, regla = firmas._linea_bloqueo(linea)
+            self.assertEqual((sid, cmd, regla), ("ses_pm", "question", "question"))
+
+    def test_buzon_en_entorno_identifica_pm_sin_registro(self):
+        with tempfile.TemporaryDirectory() as temp:
+            project, _ = self._pm_project(temp)
+            res = self._corre(project, [["question", "ses_nueva"]],
+                              self._env(AGENT_RELAY_BUZON="PM-eje"))
+            self.assertTrue(res[0].startswith("bloqueado: question (pm, AGENT_RELAY_BUZON)"), res)
 
 
 if __name__ == "__main__":
