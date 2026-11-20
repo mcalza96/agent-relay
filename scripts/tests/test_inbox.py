@@ -330,6 +330,60 @@ class InboxTest(unittest.TestCase):
         self.assertEqual(run(["send", self.root, "--to", "PM-a", "--from", "PO"])[0], 2)
         self.assertEqual(inbox.messages(self.root, "PM-a"), [])
 
+    def test_send_dev_exige_sesion_viva_del_buzon_real(self):
+        qdir = os.path.join(self.root, ".lanzar")
+        os.makedirs(qdir)
+        db_path = os.path.join(self.tmp.name, "opencode.db")
+        make_opencode_db(db_path, [("ses-dev", self.root, "dev-real", 1, None)])
+        pedido = dict(id="T-1--PM-a--1", ticket="T-1", session="ses-dev")
+        inbox.write_request(os.path.join(qdir, "log"), pedido)
+        with contextlib.closing(sqlite3.connect(db_path)) as db, db:
+            db.execute("insert into session_message values (?, 'user', 0, ?)",
+                       ("ses-dev", json.dumps({"text": "TO: dev-real\n\nEncargo"})))
+
+        def enviar(buzon):
+            return inbox.main(["send", self.root, "--to", buzon, "--from", "PM-a", "encargo"])
+
+        def rechazar(buzon):
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(enviar(buzon), 2)
+            self.assertIn("dev terminado: usa inbox.py lanzar", err.getvalue())
+            self.assertFalse(os.path.exists(inbox.path_of(self.root, buzon)))
+
+        with mock.patch.dict(os.environ, {"OPENCODE_DB": db_path}):
+            rechazar("dev-real")  # sesión idle
+            with contextlib.closing(sqlite3.connect(db_path)) as db, db:
+                db.execute("update session_v2 set time_busy = 3")
+            rechazar("dev-T-1")  # el ticket no es el buzón del prompt
+            rechazar("dev-real-otro")
+            recibo = os.path.join(qdir, pedido["id"] + ".delivery")
+            for estado in ("superseded", "finished"):
+                with self.subTest(estado=estado):
+                    inbox.write_request(recibo, dict(pedido, status=estado))
+                    rechazar("dev-real")
+            os.remove(recibo)
+            procesados = os.path.join(qdir, ".aviso-dev")
+            with open(procesados, "w", encoding="utf-8") as f:
+                f.write("ses-dev\n")
+            rechazar("dev-real")
+            os.remove(procesados)
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(enviar("dev-real"), 0)
+            self.assertEqual(out.getvalue(), "M-1\n")
+            self.assertEqual([m.text for m in inbox.messages(self.root, "dev-real")], ["encargo"])
+
+    def test_send_sin_lanzamiento_solo_rechaza_dev(self):
+        for buzon in ("PM-a", "PO", "claude", "codex"):
+            with self.subTest(buzon=buzon):
+                self.assertEqual(run(["send", self.root, "--to", buzon, "--from", "PM-a", "aviso"]),
+                                 (0, "M-1\n"))
+        with mock.patch.dict(os.environ, {"OPENCODE_DB": os.path.join(self.tmp.name, "sin.db")}):
+            self.assertEqual(run(["send", self.root, "--to", "dev-a", "--from", "PM-a", "aviso"]),
+                             (2, ""))
+        self.assertFalse(os.path.exists(inbox.path_of(self.root, "dev-a")))
+        self.assertEqual(inbox.send(self.root, "PM-a", "lanzador", "terminó"), "M-2")
+
     def test_concurrent_sends_keep_every_message(self):
         threads = [threading.Thread(target=inbox.send, args=(self.root, "PM-ui", f"PM-{i}", "x"))
                    for i in range(20)]
