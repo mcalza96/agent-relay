@@ -492,9 +492,18 @@ return {
     // comandos que el guard sugiere. <skill> era el checkout: en modo
     // binario apunta al relay.pyz del proyecto.
     const relayPy = fileURLToPath(new URL("../../scripts/relay.py", import.meta.url));
-    const DETENER = relayCmdPara(project, relayPy, "dev_worktree", "detener-preview",
-      "<inbox>", "--pid", "<PID>", "--puerto", "<PUERTO>",
-      "--por", "<tu buzón>", "--motivo", "<por qué lo bajas>").join(" ");
+    // DIST-MODO-R2 (revisión M-1167): relayCmdPara lanza con relay
+    // desconocido o sin pyz; sin envolver, el setup rechaza y el guard no
+    // carga en silencio. Envuelto: el guard carga igual y el aviso trae el
+    // error de config donde iría el comando.
+    let DETENER;
+    try {
+      DETENER = relayCmdPara(project, relayPy, "dev_worktree", "detener-preview",
+        "<inbox>", "--pid", "<PID>", "--puerto", "<PUERTO>",
+        "--por", "<tu buzón>", "--motivo", "<por qué lo bajas>").join(" ");
+    } catch (e) {
+      DETENER = `(relay roto: ${e && e.message ? e.message : e}; revisa relay en .scrum.toml)`;
+    }
 
     // hook antes de ejecutar herramienta
     await ctx.tool.hook("execute.before", async (event) => {
