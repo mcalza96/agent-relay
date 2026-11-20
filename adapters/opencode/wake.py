@@ -9,6 +9,7 @@
     wake.py --pm <inbox> [buzón [--adoptar ID | --repo REPO] [--reemplazar ID]]
     wake.py --activos <repo> [min]  the sessions with real activity in the last min minutes
                                  (default 10): the only evidence that someone is working
+    wake.py --instala-barrido <repo>  deja el job launchd del barrido del proyecto (cada 300 s)
     wake.py --cerrar-en-seco <repo>  qué filas reported cerraría el barrido y por qué, sin escribir
 
 --sweep and --reap take only the app repo; the plain form also takes the mailbox folder. From the
@@ -63,6 +64,7 @@ import fcntl
 import glob
 import json
 import os
+from pathlib import Path
 import re
 import shutil
 import signal
@@ -99,6 +101,9 @@ NUDGE = (NUDGE_MARK + ": {pm} lleva {minutes} min sin actividad. Relee tu STATUS
          "esperas y de quién.")
 # El texto del aviso lo pone el nucleo agnostico; el driver opencode lo reusa sin cambios.
 TEXT = nucleo.AVISO
+# Cada cuánto corre el barrido instalado (BARRIDO-SIN-CHECK, alcance 3): 300 s,
+# igual que el job operativo cl.jitdata.<repo>.sweep.
+BARRIDO_INTERVALO_S = 300
 
 
 def log_path(root: str) -> str:
@@ -1478,6 +1483,91 @@ def reap_borrados(repo: str, db_path: str = DB, en_seco: bool = False, delete=No
     return lines
 
 
+def etiqueta_barrido(repo: str) -> str:
+    """Etiqueta launchd del job de barrido de un proyecto (alcance 3).
+
+    Igual forma que el job operativo (`cl.jitdata.<repo>.sweep`): el nombre
+    del repo saneado, sin espacios que rompan `launchctl`.
+    """
+    nombre = re.sub(r"[^A-Za-z0-9_.-]", "-", os.path.basename(os.path.abspath(repo)))
+    return f"cl.jitdata.{nombre}.sweep"
+
+
+def texto_plist_barrido(repo: str, wake_py: str | None = None,
+                        python: str | None = None, casa: str | None = None) -> str:
+    """Texto del plist launchd que corre `wake.py --sweep <repo>` cada 300 s.
+
+    Puro (sin escribir ni cargar nada): `instala_barrido` lo deja en
+    ~/Library/LaunchAgents para que `relay init` lo deje instalado.
+    `casa` es doble para los candados (por defecto, la casa actual).
+    """
+    repo = os.path.abspath(repo)
+    nombre = os.path.basename(repo)
+    wake_py = wake_py or os.path.abspath(__file__)
+    python = python or sys.executable
+    casa = casa or os.path.expanduser(str(Path.home()))
+    etiqueta = etiqueta_barrido(repo)
+    return f"""<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+\t<key>EnvironmentVariables</key>
+\t<dict>
+\t\t<key>PATH</key>
+\t\t<string>{casa}/.opencode/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+\t</dict>
+\t<key>Label</key>
+\t<string>{etiqueta}</string>
+\t<key>ProgramArguments</key>
+\t<array>
+\t\t<string>{python}</string>
+\t\t<string>{wake_py}</string>
+\t\t<string>--sweep</string>
+\t\t<string>{repo}</string>
+\t</array>
+\t<key>RunAtLoad</key>
+\t<true/>
+\t<key>StandardErrorPath</key>
+\t<string>{casa}/Library/Logs/{nombre}-sweep.log</string>
+\t<key>StandardOutPath</key>
+\t<string>{casa}/Library/Logs/{nombre}-sweep.log</string>
+\t<key>StartInterval</key>
+\t<integer>{BARRIDO_INTERVALO_S}</integer>
+\t<key>WorkingDirectory</key>
+\t<string>{repo}</string>
+</dict>
+</plist>
+"""
+
+
+def instala_barrido(repo: str, agentes: str | None = None,
+                     ejecuta=None) -> str:
+    """Deja el job de barrido del proyecto instalado (alcance 3: `relay init`).
+
+    Escribe el plist y lo carga con launchd. `agentes` y `ejecuta` son dobles
+    para los candados (por defecto, ~/Library/LaunchAgents y launchctl real).
+    Devuelve la ruta del plist.
+    """
+    if ejecuta is None:
+        def ejecuta(argv):
+            subprocess.run(argv, check=True)
+    if agentes is None:
+        agentes = os.path.expanduser("~/Library/LaunchAgents")
+    os.makedirs(agentes, exist_ok=True)
+    destino = os.path.join(agentes, etiqueta_barrido(repo) + ".plist")
+    with open(destino, "w", encoding="utf-8") as f:
+        f.write(texto_plist_barrido(repo))
+    try:
+        # El job puede venir ya cargado: el load sobre un job cargado falla.
+        # Descargar primero deja la instalación idempotente (instalar dos
+        # veces no rompe); si no estaba cargado, la descarga falla y se sigue.
+        ejecuta(["launchctl", "unload", "-w", destino])
+    except Exception:
+        pass
+    ejecuta(["launchctl", "load", "-w", destino])
+    return destino
+
+
 def sweep(repo: str, now: float | None = None, idle: float | None = None,
           stale: float | None = None, send=None) -> list[str]:
     """Nudge every idle PM once per idle stretch. Returns one decision per PM with a session."""
@@ -1861,9 +1951,17 @@ def main(argv: list[str]) -> int:
         repo = repo_arg(argv[1])
         print("\n".join(cierre_auto.barrido(repo, en_seco=True)) or "nada que cerrar")
         return 0
+    if len(argv) == 2 and argv[0] == "--instala-barrido":
+        print(instala_barrido(repo_arg(argv[1])))
+        return 0
     if len(argv) == 2 and argv[0] == "--sweep":
         repo = repo_arg(argv[1])
         root = mailbox_root(repo)
+        try:
+            # El check devuelve 1 cuando informa alertas. El barrido sigue en ambos casos.
+            inbox.main(["check", root])
+        except Exception as exc:
+            print(f"inbox check: {exc}", file=sys.stderr)
         print("\n".join(sweep(repo)) or "nobody idle")
         print("paused: no reap" if inbox.pause(root) else "\n".join(reap(repo)))
         for line in archivar.archive(repo, tables=False):
