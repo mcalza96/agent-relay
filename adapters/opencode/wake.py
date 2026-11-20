@@ -186,7 +186,8 @@ def _read_rows(db: sqlite3.Connection):
         "select m.session_id, s.directory, m.data from session_message m"
         " join session_v2 s on s.id = m.session_id"
         " where m.type = 'assistant' and s.parent_id is null and s.time_archived is null"
-        " and m.data like '%inbox.py read %' order by m.time_created desc").fetchall()
+        " and (m.data like '%inbox.py read %' or m.data like '%relay.py inbox read %'"
+        " or m.data like '%relay inbox read %') order by m.time_created desc").fetchall()
 
 
 def _identidad(db: sqlite3.Connection, sid: str, cache: dict | None) -> tuple:
@@ -205,7 +206,7 @@ def find_all_sessions(db: sqlite3.Connection, root: str, pm: str, _rows=None,
 
     La primera es la vigente (lo que find_session retorna); el resto son reemplazadas.
     """
-    read = re.compile(r"inbox\.py\s+read\s+(\S+)\s+" + re.escape(pm) + r"(?![\w.-])")
+    read = re.compile(r"(?:inbox\.py|relay(?:\.py)?\s+inbox)\s+read\s+(\S+)\s+" + re.escape(pm) + r"(?![\w.-])")
     real = os.path.realpath(root)
     out: list[str] = []
     if _rows is None:
@@ -213,7 +214,8 @@ def find_all_sessions(db: sqlite3.Connection, root: str, pm: str, _rows=None,
             "select m.session_id, s.directory, m.data from session_message m"
             " join session_v2 s on s.id = m.session_id"
             " where m.type = 'assistant' and s.parent_id is null and s.time_archived is null"
-            " and m.data like ? order by m.time_created desc limit 500", (f"%inbox.py read %{pm}%",)).fetchall()
+            " and (m.data like ? or m.data like ? or m.data like ?) order by m.time_created desc limit 500",
+            (f"%inbox.py read %{pm}%", f"%relay.py inbox read %{pm}%", f"%relay inbox read %{pm}%",)).fetchall()
     else:  # mismo conjunto que el LIKE por buzón con límite 500, filtrado en Python
         rows = [r for r in _rows if pm in r[2]][:500]
     for sid, cwd, data in rows:
@@ -386,7 +388,7 @@ def _has_inbox_send(db: sqlite3.Connection, sid: str, to: str | None = None) -> 
     """The session itself ran `inbox.py send` (to `to`, when given), not just read a file that
     mentions it."""
     want = re.compile(rf"--to[ =]['\"]?{re.escape(to)}\b") if to else None
-    return any("inbox.py send" in cmd and (want is None or want.search(cmd))
+    return any(("inbox.py send" in cmd or "inbox send" in cmd) and (want is None or want.search(cmd))
                for cmd, _ in _shell_calls(db, sid))
 
 
@@ -1331,7 +1333,7 @@ def _loop(db, root, pm, wait, poll, send) -> str:
         registrar_decision=lambda what: log(root, pm, what),
         mensaje_sin_sesion=lambda: ("skipped: no opencode session registered for this mailbox"
                                     if pm_sessions.managed(pm) else
-                                    "skipped: no opencode session has run `inbox.py read`"
+                                    "skipped: no opencode session has run `relay inbox read`"
                                     " on this mailbox"),
         observar_ronda=lambda msgs: _stale_bloqueos(root, pm, msgs),
         avisar_sin_sesion=lambda msgs: _notify_po_bloqueo(root, pm, msgs, "skipped sin sesión"),

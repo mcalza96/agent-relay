@@ -430,6 +430,38 @@ class InformesTest(Base):
         self.assertIn("0 causas validadas", texto)
         self.assertNotIn("candado", texto)
 
+    def test_mantenedor_por_defecto_escribe_bajo_gestion_no_cwd(self):
+        g = self.gestion()
+        self.gz(g, "ses_a", [self.CITA])
+        self.causas(g, [self.causa("ses_a", "candado", self.CITA)])
+        otro_cwd = tempfile.mkdtemp(dir=self.tmp.name)
+        anterior = os.getcwd()
+        os.chdir(otro_cwd)
+        try:
+            _, destino = dream.informe_mantenedor([g])
+        finally:
+            os.chdir(anterior)
+        self.assertTrue(os.path.isabs(destino))
+        self.assertTrue(destino.startswith(
+            os.path.join(g, "dream") + os.sep))
+        self.assertTrue(os.path.isfile(destino))
+        self.assertFalse(os.path.exists(os.path.join(
+            otro_cwd, "dream")))
+
+    def test_proyecto_dedup_recomendacion_repetida(self):
+        g = self.gestion()
+        self.gz(g, "ses_a", ["suite lenta"])
+        self.gz(g, "ses_b", ["suite lenta"])
+        misma = "achicar el ticket antes de codear"
+        self.causas(g, [self.causa("ses_a", "tests-lentos", "suite lenta",
+                                   leccion=misma),
+                        self.causa("ses_b", "tests-lentos", "suite lenta",
+                                   leccion=misma)])
+        _, destino = dream.informe_proyecto(g)
+        with open(destino, encoding="utf-8") as f:
+            texto = f.read()
+        self.assertEqual(texto.count(f"- Recomendación: {misma}"), 1)
+
 
 class CliTest(Base):
     def _cli(self, *args, **kwargs):
@@ -473,7 +505,7 @@ class CliTest(Base):
         r = self._cli("informe-mantenedor", g, cwd=self.tmp.name)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("informe:", r.stdout)
-        dream_dir = os.path.join(self.tmp.name, "dream")
+        dream_dir = os.path.join(g, "dream")
         self.assertEqual(len([n for n in os.listdir(dream_dir)
                               if n.startswith("informe-mantenedor-")]), 1)
 

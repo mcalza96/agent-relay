@@ -36,6 +36,7 @@ import threading
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../scripts"))
 import inbox  # noqa: E402
 import dev_worktree  # noqa: E402
+import relay  # noqa: E402
 
 MAX_GLOBAL = 10
 DB = os.environ.get("OPENCODE_DB", os.path.expanduser("~/.local/share/opencode/opencode.db"))
@@ -232,15 +233,13 @@ def try_launch_one(root: str, opencode_bin: str | None = None, runner=None, db_p
 
 
 def _has_close_block(text: str, pm: str) -> bool:
-    return "inbox.py send" in text and f"--to {pm}" in text
+    return ("inbox send" in text or "inbox.py send" in text) and f"--to {pm}" in text
 
 
 def _close_block(pm: str, root: str, ticket: str) -> str:
-    # Ruta de inbox.py resuelta desde este archivo, con pm y root ya concretos
-    inbox_py = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../scripts/inbox.py"))
+    # Punto único: relay construye la invocación (mismo argv que el JS vía relayCmd)
     return (
-        f'\n\n5. Tell the PM: `python3 {inbox_py} send --to {pm} --from dev-{ticket} {root} '
-        f'"[aviso] {ticket} reported: <report path>"`.\n'
+        f'\n\n5. Tell the PM: `{relay.cita("inbox", "send", "--to", pm, "--from", f"dev-{ticket}", root, f"[aviso] {ticket} reported: <report path>")}`.\n'
     )
 
 

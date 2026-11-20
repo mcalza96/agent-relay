@@ -46,7 +46,7 @@ El PM no espera al dev en la herramienta `subagent` (33 % del tiempo de PM bloqu
 En su lugar:
 
 1. Escribe el prompt del dev en `epic-*/prompts/<ticket>-dev.md` (como antes).
-2. Encola el pedido sin bloquearse: `python3 scripts/inbox.py lanzar inbox/ --pm PM-x --ticket CAL-n --prompt <ruta> --repo <aplicación>`.
+2. Encola el pedido sin bloquearse: `relay inbox lanzar inbox/ --pm PM-x --ticket CAL-n --prompt <ruta> --repo <aplicación>`.
    Esto crea `inbox/.lanzar/<id>.json` y vuelve al instante con el id de la petición. Si el mismo ticket ya está en cola, tomado (`.claim`) o con dev vivo, `lanzar` rechaza el segundo pedido y dice `en cola, no reintentes, mira inbox/.lanzar/log` (candado D-285). No toques `inbox/.lanzar/` a mano (rm/mv/cp): deja que el lanzador lo gestione.
 3. El plugin del servicio (`adapters/opencode/inbox.js` → `adapters/opencode/lanzar.py`) observa
    `inbox/.lanzar/` y arranca `opencode run --title "dev <ticket>"` con el contenido del prompt.

@@ -1233,10 +1233,10 @@ def informe_mantenedor(gestiones: list[str],
                        destino: str | None = None) -> tuple[str, str]:
     """Junta las causas relay de las gestiones en el informe del mantenedor.
 
-    Escribe `dream/informe-mantenedor-<fecha>.md` (relativo al cwd, que es
-    `agent-relay-gestion` en uso normal) o `destino`, y devuelve
-    (resumen, destino). Sin causas relay validadas escribe el informe
-    vacío igual (queda constancia de la corrida).
+    Escribe `<gestion-mantenedor>/dream/informe-mantenedor-<fecha>.md`
+    (ruta absoluta bajo la primera gestión, nunca relativo al cwd) o
+    `destino`, y devuelve (resumen, destino). Sin causas relay validadas
+    escribe el informe vacío igual (queda constancia de la corrida).
     """
     if not gestiones:
         raise ValueError("informe-mantenedor necesita al menos una gestión")
@@ -1258,7 +1258,8 @@ def informe_mantenedor(gestiones: list[str],
             g["evidencia"].append(f"{ev['sesion']}: {ev['cita']}")
     fecha = datetime.datetime.now().astimezone().date().isoformat()
     if destino is None:
-        destino = os.path.join("dream", f"informe-mantenedor-{fecha}.md")
+        destino = os.path.join(os.path.abspath(gestiones[0]), "dream",
+                               f"informe-mantenedor-{fecha}.md")
     lineas = [f"# Informe mantenedor de atípicos — {fecha}", "",
               ("causa | proyectos | atípicos | evidencia "
                "(sesión + cita) | estado | propuesta"),
@@ -1300,9 +1301,10 @@ def informe_proyecto(gestion: str,
         if causa.get("sesion"):
             g["sesiones"].add(causa["sesion"])
         leccion = causa.get("leccion")
-        if (len(g["lecciones"]) < 3 and isinstance(leccion, str)
-                and leccion.strip()):
-            g["lecciones"].append(leccion.strip())
+        if isinstance(leccion, str) and leccion.strip():
+            normal = leccion.strip()
+            if normal not in g["lecciones"] and len(g["lecciones"]) < 3:
+                g["lecciones"].append(normal)
     fecha = datetime.datetime.now().astimezone().date().isoformat()
     nombre = os.path.basename(os.path.abspath(gestion))
     if destino is None:
@@ -1337,48 +1339,49 @@ def informe_proyecto(gestion: str,
 
 
 def main(argv: list[str]) -> int:
-    if (len(argv) < 3
-            or argv[1] not in ("estado", "preparar", "recalcular", "validar",
+    prog = os.path.basename(__file__)
+    if (len(argv) < 2
+            or argv[0] not in ("estado", "preparar", "recalcular", "validar",
                                "efecto", "umbrales", "validar-atipicos",
                                "informe-proyecto", "informe-mantenedor")):
-        sys.stderr.write(USO.format(prog=argv[0]))
+        sys.stderr.write(USO.format(prog=prog))
         return 2
-    if argv[1] in ("estado", "preparar", "recalcular", "validar-atipicos",
-                   "informe-proyecto") and len(argv) != 3:
-        sys.stderr.write(USO.format(prog=argv[0]))
+    if argv[0] in ("estado", "preparar", "recalcular", "validar-atipicos",
+                   "informe-proyecto") and len(argv) != 2:
+        sys.stderr.write(USO.format(prog=prog))
         return 2
-    if argv[1] == "efecto" and len(argv) != 5:
-        sys.stderr.write(USO.format(prog=argv[0]))
+    if argv[0] == "efecto" and len(argv) != 4:
+        sys.stderr.write(USO.format(prog=prog))
         return 2
-    if argv[1] == "informe-mantenedor" and len(argv) < 3:
-        sys.stderr.write(USO.format(prog=argv[0]))
+    if argv[0] == "informe-mantenedor" and len(argv) < 2:
+        sys.stderr.write(USO.format(prog=prog))
         return 2
     try:
-        if argv[1] == "validar":
-            salida, rechazadas = validar(argv[2:])
+        if argv[0] == "validar":
+            salida, rechazadas = validar(argv[1:])
             sys.stdout.write(salida)
             return 1 if rechazadas else 0
-        if argv[1] == "efecto":
-            salida, real = efecto(argv[2], argv[3], argv[4])
+        if argv[0] == "efecto":
+            salida, real = efecto(argv[1], argv[2], argv[3])
             sys.stdout.write(salida)
             return 0 if real else 1
-        if argv[1] == "recalcular":
-            sys.stdout.write(recalcular(argv[2]))
-        elif argv[1] == "umbrales":
-            sys.stdout.write(umbrales(argv[2:]))
-        elif argv[1] == "validar-atipicos":
-            salida, rechazadas = validar_atipicos(argv[2])
+        if argv[0] == "recalcular":
+            sys.stdout.write(recalcular(argv[1]))
+        elif argv[0] == "umbrales":
+            sys.stdout.write(umbrales(argv[1:]))
+        elif argv[0] == "validar-atipicos":
+            salida, rechazadas = validar_atipicos(argv[1])
             sys.stdout.write(salida)
             return 1 if rechazadas else 0
-        elif argv[1] == "informe-proyecto":
-            salida, _ = informe_proyecto(argv[2])
+        elif argv[0] == "informe-proyecto":
+            salida, _ = informe_proyecto(argv[1])
             sys.stdout.write(salida)
-        elif argv[1] == "informe-mantenedor":
-            salida, _ = informe_mantenedor(argv[2:])
+        elif argv[0] == "informe-mantenedor":
+            salida, _ = informe_mantenedor(argv[1:])
             sys.stdout.write(salida)
         else:
-            sys.stdout.write(estado(argv[2]) if argv[1] == "estado"
-                             else preparar(argv[2]))
+            sys.stdout.write(estado(argv[1]) if argv[0] == "estado"
+                             else preparar(argv[1]))
     except _EfectoSinComparar as e:
         sys.stderr.write(f"dream.py: {e}\n")
         return 2
@@ -1389,4 +1392,4 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv))
+    sys.exit(main(sys.argv[1:]))

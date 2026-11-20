@@ -142,7 +142,7 @@ Where the runtime can inject text into the context, let it:
   {
     "hooks": {
       "SessionStart": [{ "hooks": [{ "type": "command",
-        "command": "python3 ~/.claude/skills/scrum-kanban-agents/scripts/focus.py hook \"$CLAUDE_PROJECT_DIR/focus\"" }] }]
+        "command": "relay focus hook \"$CLAUDE_PROJECT_DIR/focus\"" }] }]
     }
   }
   ```

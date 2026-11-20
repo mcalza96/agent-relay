@@ -895,6 +895,40 @@ def _pr_registration(entry: dict, data: dict, pr: int, sha: str | None = None,
     return observed
 
 
+def _exigir_linea_solo_codigo(root: str, name: str) -> None:
+    """Candado LINEA-SOLO-CODIGO (dueño vía claude M-697 punto 3, PO M-73): la línea
+    solo trae integrar, sincronizar o revertir. Todo otro commit directo en la rama
+    se rechaza en `registrar-pr --linea`, no en el guard.
+
+    Solo mira la primera ascendencia (`--first-parent`): los commits de main que
+    trae `linea sincronizar` entran por el segundo padre y no se revisan. `Reintegra`
+    la genera el mismo `integrate` al retomar tras una pausa, así que cuenta como
+    integrar.
+    """
+    ln = line(root, name)
+    project = ln["project"]
+    head = git(project, "rev-parse", f"refs/heads/{ln['branch']}")
+    base = ln["base"]
+    if head == base:
+        return
+    if not _ancestor(project, base, head):
+        raise ValueError(
+            f"la línea {name} no desciende de su base {base[:12]}: ábrela de nuevo e integra "
+            f"solo con `dev_worktree.py integrar` y `dev_worktree.py linea sincronizar`, y repite "
+            f"`dev_worktree.py registrar-pr --linea {name} --pr <n> --sha <nuevo-head>`")
+    for row in git(project, "log", "--first-parent", "--format=%H %s", f"{base}..{head}").splitlines():
+        sha, _, subject = row.partition(" ")
+        if subject.startswith(("Integra ", "Reintegra ", "Sincroniza ", "Revierte integra ")):
+            continue
+        raise ValueError(
+            f"la línea {name} trae un commit directo {sha[:12]} («{subject}»): solo se admite "
+            f"`Integra ... en {ln['branch']}`, `Sincroniza {ln['branch']} con main ...` o "
+            f"`Revierte integra ...`. Saca el commit de {ln['branch']} (revierte el commit directo "
+            f"o rehace la línea) e integra solo con `dev_worktree.py integrar` y "
+            f"`dev_worktree.py linea sincronizar`, y repite "
+            f"`dev_worktree.py registrar-pr --linea {name} --pr <n> --sha <nuevo-head>`")
+
+
 def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: bool = False) -> dict:
     import inbox
     with inbox.launch_lock(root):
@@ -904,6 +938,8 @@ def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: boo
                 f"el pedido {request_id} está en la línea {entry['linea']}: no se registra PR por pedido; "
                 f"el PM integra y abre un solo PR por línea: python3 {Path(__file__).resolve()} "
                 f"registrar-pr {root} --linea {entry['linea']} --pr {pr} --sha {sha}")
+        if via_linea and entry.get("linea"):
+            _exigir_linea_solo_codigo(root, entry["linea"])
         path = receipt(root, request_id)
         data = json.loads(path.read_text())
         ajenos = [i for i in _pedidos_de_pr(root, pr) if i != request_id
@@ -1832,8 +1868,37 @@ def _avanzar_linea_tras_push(project: str, rama: str, merged: str) -> None:
                          "no se mergeó el PR")
 
 
+_ESPERA_COLA_S = 10  # reintento corto del merge tras el push (COLA-REINTENTO)
+
+
+def _registrar_cola_empujada(root: str, number: int, merged: str) -> None:
+    """Deja en cada recibo delivered del PR el head empujado por la cola (lo gateado).
+
+    El push ya movió la rama en origin: el recibo con el head viejo haría que el
+    próximo mergear reclamara «el head del PR cambió» y pidiera registrar-pr.
+    Con el head empujado registrado, reintentar mergear es seguro (el head ya
+    contiene main y el gate está cacheado). Cubre el pedido y la línea: todos los
+    recibos delivered de ese PR se actualizan.
+    """
+    import inbox
+    with inbox.launch_lock(root):
+        for path in sorted(Path(root, ".lanzar").glob("*.delivery")):
+            try:
+                data = json.loads(path.read_text())
+            except (OSError, ValueError):
+                continue
+            if data.get("pr") != number or data.get("status") != "delivered":
+                continue
+            if data.get("pr_head") == merged:
+                continue
+            data["pr_head"] = merged
+            if data.get("preview"):
+                data["preview_current"] = bool(data["preview"].get("sha") == merged)
+            inbox.write_request(str(path), data)
+
+
 def _cola(project: str, number: int, pr_head: str, sin_rojo: str | None = None,
-          candados_ok: str | None = None) -> str:
+          candados_ok: str | None = None, *, root: str | None = None) -> str:
     """Cola de merge (MERGE-COLA, dueño M-306): el PR atrasado sin conflicto entra gateado.
 
     Si el head ya contiene origin/main, es el camino actual (_al_dia). Si no, fusiona
@@ -1849,6 +1914,10 @@ def _cola(project: str, number: int, pr_head: str, sin_rojo: str | None = None,
     inocentes y gatea un árbol mixto).
     Si el head no está local, lo trae con el mismo fallback de _al_dia
     (fetch de pull/N/head).
+
+    COLA-REINTENTO: tras empujar la fusión gateada registra ese head en los
+    recibos delivered del PR (`root`, si se da); reintentar mergear es seguro.
+    Sin `root` (llamadas directas) conserva el comportamiento anterior.
 
     Auditoría del camino reubica-y-repite: `rebase` (reubicar) se conserva porque
     es el remedio del conflicto para pedidos sin línea; la guarda de _al_dia se
@@ -1907,6 +1976,8 @@ def _cola(project: str, number: int, pr_head: str, sin_rojo: str | None = None,
         if push.returncode:
             raise ValueError(f"PR #{number}: no se pudo empujar la fusión a {rama} "
                              f"({(push.stderr or '').strip()}); no se mergeó")
+        if root is not None:
+            _registrar_cola_empujada(root, number, merged)
         _avanzar_linea_tras_push(project, rama, merged)
         return merged
     finally:
@@ -1919,20 +1990,29 @@ def _cola(project: str, number: int, pr_head: str, sin_rojo: str | None = None,
 
 
 def _merge_pr(project: str, number: int, head, sin_rojo: str | None = None,
-              candados_ok: str | None = None, *, cola: bool = False) -> str:
+              candados_ok: str | None = None, *, cola: bool = False,
+              root: str | None = None) -> str:
     """Mergea (con merge commit) solo el head dado y devuelve el SHA en main; si ya está mergeado,
     no vuelve a mergear. `head` es una función: solo se evalúa si falta el merge.
     Con `cola`, el PR atrasado sin conflicto entra por la cola de merge (_cola); el
-    retoque del PO usa el camino actual (_al_dia directo)."""
+    retoque del PO usa el camino actual (_al_dia directo). Si `gh merge` falla con
+    `Base branch was modified`, espera _ESPERA_COLA_S y reintenta una vez con el
+    mismo head (solo ante ese error transitorio)."""
     import pr_watch
     estado = json.loads(pr_watch._gh(project, "pr", "view", str(number), "--json", "state,mergeCommit"))
     if estado.get("state") != "MERGED":
         revisado = head()
         if cola:
-            revisado = _cola(project, number, revisado, sin_rojo, candados_ok)
+            revisado = _cola(project, number, revisado, sin_rojo, candados_ok, root=root)
         else:
             _al_dia(project, number, revisado, sin_rojo, candados_ok)
-        pr_watch._gh(project, "pr", "merge", str(number), "--merge", "--match-head-commit", revisado)
+        try:
+            pr_watch._gh(project, "pr", "merge", str(number), "--merge", "--match-head-commit", revisado)
+        except ValueError as exc:
+            if "base branch was modified" not in str(exc).lower():
+                raise
+            time.sleep(_ESPERA_COLA_S)
+            pr_watch._gh(project, "pr", "merge", str(number), "--merge", "--match-head-commit", revisado)
         estado = json.loads(pr_watch._gh(project, "pr", "view", str(number), "--json", "state,mergeCommit"))
     sha = (estado.get("mergeCommit") or {}).get("oid")
     if estado.get("state") != "MERGED" or not sha:
@@ -1965,7 +2045,7 @@ def _mergear_linea(root: str, name: str, pedidos: list, pr: int, db_path: str, s
     for i in pedidos:
         _registrar_candados_ok(root, i, candados_ok)
     sha = _merge_pr(entry["project"], pr, lambda: _preview_pr(entry, data, pr, None, require_open=True)["pr_head"],
-                    sin_rojo, candados_ok, cola=True)
+                    sin_rojo, candados_ok, cola=True, root=root)
     try:
         result = close_line(root, name, sha, db_path, synchronize=True)
     except ValueError as exc:
@@ -2011,7 +2091,7 @@ def mergear(root: str, request_id: str | None, pr: int | None, db_path: str, sin
     number = data["pr"]
     _registrar_candados_ok(root, request_id, candados_ok)
     sha = _merge_pr(entry["project"], number, lambda: _preview_pr(entry, data, pr, None, require_open=True)["pr_head"],
-                    sin_rojo, candados_ok, cola=True)
+                    sin_rojo, candados_ok, cola=True, root=root)
     try:
         result = close(root, request_id, sha, db_path, synchronize=True)
     except ValueError as exc:
