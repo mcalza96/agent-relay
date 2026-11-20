@@ -10,6 +10,7 @@ import { appendFileSync, existsSync, readFileSync, readdirSync, realpathSync } f
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { raizGestion } from "../lib/gestion.js";
+import { relayCmd } from "../lib/relay.js";
 import { enforceMensajeBuzon, enforcePmSession, enforceSesionSoloPo, enforceSkillInstalada, logBloqueo, shellSegments } from "../lib/shell_guard.js";
 export { isDirectPmLaunch, isMensajeConDolarExpandido, isSkillInstaladaDestructiva, sesionToken } from "../lib/shell_guard.js";
 
@@ -233,14 +234,17 @@ function managedCloseBlocked(words, target) {
       (!path.includes("/") && path === basename(data.directory))) ||
     branches.some(branch => branch === data.branch || branch === "refs/heads/" + data.branch));
   if (!data) return null;
-  const helper = fileURLToPath(new URL("../../scripts/dev_worktree.py", import.meta.url));
+  const relayPy = fileURLToPath(new URL("../../scripts/relay.py", import.meta.url));
+  const citar = (...args) => relayCmd(relayPy, ...args).map((w, i) =>
+    (i === 1 || (i > 3 && !w.startsWith("-") && !/^(<SHA-[^>]*>|[0-9a-f]{5,64})$/.test(w)))
+      ? shellQuote(w) : w).join(" ");
   let sha = "<SHA-main>";
   for (const ref of ["refs/remotes/origin/main", "refs/heads/main"]) {
     try { sha = execFileSync("git", ["-C", data.project, "rev-parse", "--verify", ref],
       { encoding: "utf8", timeout: 2000, stdio: ["ignore", "pipe", "ignore"] }).trim(); break; } catch {}
   }
   const inbox = join(data.gestion, "inbox");
-  const cerrar = `python3 ${shellQuote(helper)} cerrar ${shellQuote(inbox)} ${data.linea ? "--linea " + shellQuote(data.linea) : "--pedido " + shellQuote(data.id)} --integrado ${sha} --sincronizar`;
+  const cerrar = citar("dev_worktree", "cerrar", inbox, ...(data.linea ? ["--linea", data.linea] : ["--pedido", data.id]), "--integrado", sha, "--sincronizar");
   // Una entrega reemplazada nunca entra a main: no se cierra, se descarta.
   let integrada = true;
   try {
@@ -248,12 +252,12 @@ function managedCloseBlocked(words, target) {
       { timeout: 2000, stdio: ["ignore", "pipe", "ignore"] });
   } catch { integrada = false; }
   const alternativa = integrada ? null :
-    `python3 ${shellQuote(helper)} descartar ${shellQuote(inbox)} --pedido ${shellQuote(data.id)} --motivo "<texto>"`;
+    citar("dev_worktree", "descartar", inbox, "--pedido", data.id, "--motivo", "<texto>");
   return { blocked: true, regla: "git-cierre-administrado", detalle: data.id,
     command: cerrar, alternativa };
 }
 
-// Dueño 2026-11-16 (P2): a main de la aplicación se entra solo por `dev_worktree.py mergear`
+// Dueño 2026-11-16 (P2): a main de la aplicación se entra solo por `relay dev_worktree mergear`
 // (pedido, línea o retoque del PO con tope y gate). Del 10 al 12/11 hubo 28 commits directos en main
 // y del 13 al 16/11 el PO mergeó 13 PR propios con gh pr merge, sin gate.
 const pushesMain = (args) => args.filter(word => !word.startsWith("-")).slice(1)
@@ -310,7 +314,7 @@ const ROL_SUBAGENTE = /^\s*(pm|dev)\b/i;
 // Medido 2026-11-09..11: los devs pasaban el 47 % del tiempo activo esperando la shell, y 3,8 de
 // esas 4,2 h eran 76 comandos de más de 30 s (gate, tests, tsc). En segundo plano el agente sigue
 // trabajando y opencode lo despierta con la salida al terminar.
-const LENTO = /verificar-commit|scripts\/suite\.sh|dev_worktree\.py\s+(cerrar|integrar|reubicar|descartar)\b/;
+const LENTO = /verificar-commit|scripts\/suite\.sh|dev_worktree\.py\s+(cerrar|integrar|reubicar|descartar)\b|relay(\.py)?\s+dev_worktree\s+(cerrar|integrar|reubicar|descartar)\b/;
 const LARGO = [
   LENTO,
   // La herramienta es el comando del segmento (directo, por npx/pnpm exec o node_modules/.bin).
@@ -361,13 +365,23 @@ function commandsOf(cmd, dir = null) {
   return out;
 }
 
-// 2026-11-18: los ayudantes de la skill (inbox.py read/send/ack, dev_worktree entregar) tardan
-// 0,2-1,5 s en primer plano; en segundo plano el resultado volvía a 0,8 s de mediana y 4,8 s p90,
-// con lectura del archivo o despertar sintético (2.418 llamadas del 13 al 17-11). Los lentos de la
-// skill siguen en LENTO. Solo cuenta la ruta absoluta (o ~/) a esta misma copia de la skill.
+// 2026-11-18: los ayudantes de la skill (relay inbox read/send/ack, relay dev_worktree
+// entregar, o el .py directo bajo scripts/) tardan 0,2-1,5 s en primer plano; en segundo
+// plano el resultado volvía a 0,8 s de mediana y 4,8 s p90, con lectura del archivo o
+// despertar sintético (2.418 llamadas del 13 al 17-11). Los lentos de la
+// skill siguen en LENTO. Solo cuenta la ruta absoluta (o ~/) a esta misma copia de la
+// skill, o `relay` con un módulo que existe en sus scripts (sin tabla a mano).
 const SKILL = canonicalPath(fileURLToPath(new URL("../../", import.meta.url)));
 function esAyudante(segment) {
-  const [python, script = ""] = segment.split(" ");
+  const [prog, first = "", second = ""] = segment.split(" ");
+  let modulo = null;
+  if (prog.split("/").pop() === "relay" && first && !first.startsWith("-")) modulo = first;
+  else if (/^python3?$/.test(prog.split("/").pop()) && first.split("/").pop() === "relay.py" &&
+    second && !second.startsWith("-")) modulo = second;
+  if (modulo) {
+    try { return existsSync(join(SKILL, "scripts", modulo + ".py")); } catch { return false; }
+  }
+  const [python, script = ""] = [prog, first];
   if (!/^python3?$/.test(python.split("/").pop()) || !script.endsWith(".py")) return false;
   const ruta = script.replace(/^(~|\$HOME)(?=\/)/, process.env.HOME || "~");
   if (!ruta.startsWith("/")) return false;
@@ -394,7 +408,7 @@ export function serverDir(cmd, base) {
 // Tope de la máquina (dueño, 2026-11-12): 18 next dev en 35 min, cada uno en otro worktree o en
 // /tmp/prevNNN, saturaron el equipo hasta reiniciarlo. El duplicado por directorio no los veía.
 export const TOPE_SERVIDORES = 5;
-const DETENER = "python3 <skill>/scripts/dev_worktree.py detener-preview <inbox> --pid <PID> --puerto <PUERTO> " +
+const DETENER = "python3 <skill>/scripts/relay.py dev_worktree detener-preview <inbox> --pid <PID> --puerto <PUERTO> " +
   "--por <tu buzón> --motivo \"<por qué lo bajas>\"";
 
 // Servidores next escuchando en la máquina: { pid, port, cwd }.
@@ -509,8 +523,9 @@ return {
         if (gitRes.blocked) {
           logBloqueo(inboxRoot, sessionID, cmd, gitRes.regla, gitRes.detalle);
           if (gitRes.regla === "integrar-a-main") {
+            const [rcmd, ...rargs] = relayCmd(fileURLToPath(new URL("../../scripts/relay.py", import.meta.url)), "dev_worktree", "mergear", inboxRoot, "--pr", "<N>");
             throw new Error(`bloqueado: ${gitRes.regla} (${gitRes.detalle}). A main de la aplicación se entra solo con ` +
-              `\`python3 ${fileURLToPath(new URL("../../scripts/dev_worktree.py", import.meta.url))} mergear ${inboxRoot} --pr <N>\`: ` +
+              `\`${[rcmd, ...rargs].join(" ")}\`: ` +
               `un pedido o una línea con su PR registrado, o un retoque tuyo (PR contra main de hasta +150 líneas, ` +
               `gate sobre el head). Más grande, encárgalo a un PM.`);
           }

@@ -63,6 +63,12 @@ POR_DEFECTO: dict[str, float] = {
     "gracia_cierre_min": 30,
     # Tope del gate de dev_worktree (antes TOPE_GATE en ese archivo).
     "gate_tope_s": 900,
+    # Umbrales del dream (p90 de tickets/gates sanos, DREAM-UMBRALES): 0 =
+    # sin umbral (sin umbral vigente no hay atípicos; 0 nunca cuenta como
+    # «todo es atípico», ver `dream.umbrales`). Los aplica el dueño
+    # editando <gestion>/umbrales.json, nunca el dream.
+    "ticket_p90_s": 0,
+    "gate_p90_s": 0,
     # Ventana por defecto de `wake.py --activos`.
     "activos_min": 10,
     # Reservadas para EJEC-DP (encolado): STOP sin cambio 30 min solo al PO,
