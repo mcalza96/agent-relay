@@ -64,6 +64,7 @@ import fcntl
 import glob
 import json
 import os
+from pathlib import Path
 import re
 import shutil
 import signal
@@ -1492,16 +1493,18 @@ def etiqueta_barrido(repo: str) -> str:
 
 
 def texto_plist_barrido(repo: str, wake_py: str | None = None,
-                        python: str | None = None) -> str:
+                        python: str | None = None, casa: str | None = None) -> str:
     """Texto del plist launchd que corre `wake.py --sweep <repo>` cada 300 s.
 
     Puro (sin escribir ni cargar nada): `instala_barrido` lo deja en
     ~/Library/LaunchAgents para que `relay init` lo deje instalado.
+    `casa` es doble para los candados (por defecto, la casa actual).
     """
     repo = os.path.abspath(repo)
     nombre = os.path.basename(repo)
     wake_py = wake_py or os.path.abspath(__file__)
     python = python or sys.executable
+    casa = casa or os.path.expanduser(str(Path.home()))
     etiqueta = etiqueta_barrido(repo)
     return f"""<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -1510,7 +1513,7 @@ def texto_plist_barrido(repo: str, wake_py: str | None = None,
 \t<key>EnvironmentVariables</key>
 \t<dict>
 \t\t<key>PATH</key>
-\t\t<string>/Users/mcalzadilla/.opencode/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+\t\t<string>{casa}/.opencode/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
 \t</dict>
 \t<key>Label</key>
 \t<string>{etiqueta}</string>
@@ -1524,9 +1527,9 @@ def texto_plist_barrido(repo: str, wake_py: str | None = None,
 \t<key>RunAtLoad</key>
 \t<true/>
 \t<key>StandardErrorPath</key>
-\t<string>/Users/mcalzadilla/Library/Logs/{nombre}-sweep.log</string>
+\t<string>{casa}/Library/Logs/{nombre}-sweep.log</string>
 \t<key>StandardOutPath</key>
-\t<string>/Users/mcalzadilla/Library/Logs/{nombre}-sweep.log</string>
+\t<string>{casa}/Library/Logs/{nombre}-sweep.log</string>
 \t<key>StartInterval</key>
 \t<integer>{BARRIDO_INTERVALO_S}</integer>
 \t<key>WorkingDirectory</key>
@@ -1553,6 +1556,13 @@ def instala_barrido(repo: str, agentes: str | None = None,
     destino = os.path.join(agentes, etiqueta_barrido(repo) + ".plist")
     with open(destino, "w", encoding="utf-8") as f:
         f.write(texto_plist_barrido(repo))
+    try:
+        # El job puede venir ya cargado: el load sobre un job cargado falla.
+        # Descargar primero deja la instalación idempotente (instalar dos
+        # veces no rompe); si no estaba cargado, la descarga falla y se sigue.
+        ejecuta(["launchctl", "unload", "-w", destino])
+    except Exception:
+        pass
     ejecuta(["launchctl", "load", "-w", destino])
     return destino
 
