@@ -1317,48 +1317,49 @@ def informe_proyecto(gestion: str,
 
 
 def main(argv: list[str]) -> int:
-    if (len(argv) < 3
-            or argv[1] not in ("estado", "preparar", "recalcular", "validar",
+    prog = os.path.basename(__file__)
+    if (len(argv) < 2
+            or argv[0] not in ("estado", "preparar", "recalcular", "validar",
                                "efecto", "umbrales", "validar-atipicos",
                                "informe-proyecto", "informe-mantenedor")):
-        sys.stderr.write(USO.format(prog=argv[0]))
+        sys.stderr.write(USO.format(prog=prog))
         return 2
-    if argv[1] in ("estado", "preparar", "recalcular", "validar-atipicos",
-                   "informe-proyecto") and len(argv) != 3:
-        sys.stderr.write(USO.format(prog=argv[0]))
+    if argv[0] in ("estado", "preparar", "recalcular", "validar-atipicos",
+                   "informe-proyecto") and len(argv) != 2:
+        sys.stderr.write(USO.format(prog=prog))
         return 2
-    if argv[1] == "efecto" and len(argv) != 5:
-        sys.stderr.write(USO.format(prog=argv[0]))
+    if argv[0] == "efecto" and len(argv) != 4:
+        sys.stderr.write(USO.format(prog=prog))
         return 2
-    if argv[1] == "informe-mantenedor" and len(argv) < 3:
-        sys.stderr.write(USO.format(prog=argv[0]))
+    if argv[0] == "informe-mantenedor" and len(argv) < 2:
+        sys.stderr.write(USO.format(prog=prog))
         return 2
     try:
-        if argv[1] == "validar":
-            salida, rechazadas = validar(argv[2:])
+        if argv[0] == "validar":
+            salida, rechazadas = validar(argv[1:])
             sys.stdout.write(salida)
             return 1 if rechazadas else 0
-        if argv[1] == "efecto":
-            salida, real = efecto(argv[2], argv[3], argv[4])
+        if argv[0] == "efecto":
+            salida, real = efecto(argv[1], argv[2], argv[3])
             sys.stdout.write(salida)
             return 0 if real else 1
-        if argv[1] == "recalcular":
-            sys.stdout.write(recalcular(argv[2]))
-        elif argv[1] == "umbrales":
-            sys.stdout.write(umbrales(argv[2:]))
-        elif argv[1] == "validar-atipicos":
-            salida, rechazadas = validar_atipicos(argv[2])
+        if argv[0] == "recalcular":
+            sys.stdout.write(recalcular(argv[1]))
+        elif argv[0] == "umbrales":
+            sys.stdout.write(umbrales(argv[1:]))
+        elif argv[0] == "validar-atipicos":
+            salida, rechazadas = validar_atipicos(argv[1])
             sys.stdout.write(salida)
             return 1 if rechazadas else 0
-        elif argv[1] == "informe-proyecto":
-            salida, _ = informe_proyecto(argv[2])
+        elif argv[0] == "informe-proyecto":
+            salida, _ = informe_proyecto(argv[1])
             sys.stdout.write(salida)
-        elif argv[1] == "informe-mantenedor":
-            salida, _ = informe_mantenedor(argv[2:])
+        elif argv[0] == "informe-mantenedor":
+            salida, _ = informe_mantenedor(argv[1:])
             sys.stdout.write(salida)
         else:
-            sys.stdout.write(estado(argv[2]) if argv[1] == "estado"
-                             else preparar(argv[2]))
+            sys.stdout.write(estado(argv[1]) if argv[0] == "estado"
+                             else preparar(argv[1]))
     except _EfectoSinComparar as e:
         sys.stderr.write(f"dream.py: {e}\n")
         return 2
@@ -1369,4 +1370,4 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv))
+    sys.exit(main(sys.argv[1:]))

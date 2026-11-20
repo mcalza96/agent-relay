@@ -437,8 +437,8 @@ class UmbralesDreamChokepointTest(BaseUmbrales):
         self.assertTrue(os.path.isfile(
             os.path.join(g, ".sesiones", "dream",
                          "umbrales-propuestos.json")))
-        self.assertEqual(dream.main(["dream.py", "umbrales"]), 2)
-        self.assertEqual(dream.main(["dream.py", "umbrales",
+        self.assertEqual(dream.main(["umbrales"]), 2)
+        self.assertEqual(dream.main(["umbrales",
                                      os.path.join(self.tmp.name,
                                                   "no-existe")]), 1)
 

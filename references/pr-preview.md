@@ -67,7 +67,7 @@ de abajo describen lo que hace, y sirven de respaldo a mano.
 3. Con el preview detenido, sincroniza main de forma segura y ejecuta desde el principal:
 
    ```sh
-   python3 <skill>/scripts/dev_worktree.py cerrar <buzón> --pedido <id> --integrado <SHA-actual-main>
+   relay dev_worktree cerrar <buzón> --pedido <id> --integrado <SHA-actual-main>
    ```
 
    El gate del SHA integrado debe pasar. El helper conserva la entrega si no puede verificar
@@ -79,7 +79,7 @@ de abajo describen lo que hace, y sirven de respaldo a mano.
    GitHub. Integrado no es publicado: con `bloqueado_cupo` (p. ej. «Deployment rate limited»)
    o `fallido`, el PO avisa al dueño que el merge está en main pero no en el sitio, y no anuncia
    el cambio como entregado. Con `pendiente`, lo confirma antes de anunciarlo:
-   `python3 <skill>/scripts/despliegue.py estado <repo> <SHA>` (sale 1 si está bloqueado o falló).
+   `relay despliegue estado <repo> <SHA>` (sale 1 si está bloqueado o falló).
    Incidente que lo originó: el 2026-11-10 tres merges quedaron sin desplegar por el cupo diario
    y se cerraron sin que nadie lo notara.
 4. Si hubo un worktree extra exclusivo para preview, lo retira también, después de comprobar
@@ -95,13 +95,13 @@ El PO comprueba el preview antes de arrancar y registra el listener antes del me
 normal hace las tres cosas en un comando:
 
 ```sh
-python3 <skill>/scripts/dev_worktree.py preview <gestion/inbox> --pr <N>
+relay dev_worktree preview <gestion/inbox> --pr <N>
 # Respaldo a mano:
-python3 <skill>/scripts/dev_worktree.py registrar-preview <gestion/inbox> --pedido <ID> --preparar --puerto <puerto>
+relay dev_worktree registrar-preview <gestion/inbox> --pedido <ID> --preparar --puerto <puerto>
 # Si hace falta un worktree detached, agrega --directorio <ruta> a la comprobación.
-python3 <skill>/scripts/dev_worktree.py registrar-preview <gestion/inbox> --pedido <ID> --pid <PID-listener> --puerto <puerto> --directorio <worktree-preview> --sha <SHA-revisado>
+relay dev_worktree registrar-preview <gestion/inbox> --pedido <ID> --pid <PID-listener> --puerto <puerto> --directorio <worktree-preview> --sha <SHA-revisado>
 # Solo para cambios sin revisión en navegador:
-python3 <skill>/scripts/dev_worktree.py registrar-preview <gestion/inbox> --pedido <ID> --sin-preview
+relay dev_worktree registrar-preview <gestion/inbox> --pedido <ID> --sin-preview
 ```
 
 El PO reutiliza número, repositorio y rama real del PR registrados por el PM; no infiere la
@@ -117,7 +117,7 @@ reiniciar ni detener otro proceso. El PO conserva la evidencia del PR/SHA.
 Después del merge ejecuta el comando completo indicado en el aviso, con **inbox**, no gestión:
 
 ```sh
-python3 <skill>/scripts/dev_worktree.py cerrar <gestion/inbox> --pedido <ID> --integrado <SHA-origin/main-actual> --sincronizar
+relay dev_worktree cerrar <gestion/inbox> --pedido <ID> --integrado <SHA-origin/main-actual> --sincronizar
 ```
 
 El helper sincroniza main solo por avance directo y sin cambiar el checkout compartido;
@@ -137,7 +137,7 @@ El guard bloquea `kill` sobre `next dev`, así que dev, PM o PO liberan un cupo,
 sesión, con el helper. El motivo y quién lo bajó quedan en `<inbox>/.servidores.log`:
 
 ```sh
-python3 <skill>/scripts/dev_worktree.py detener-preview <gestion/inbox> --pid <PID-listener> --puerto <puerto> --por <tu buzón> --motivo "<por qué>"
+relay dev_worktree detener-preview <gestion/inbox> --pid <PID-listener> --puerto <puerto> --por <tu buzón> --motivo "<por qué>"
 ```
 
 Solo apaga un servidor `next` que sea el único listener del puerto. Rechaza el del checkout
