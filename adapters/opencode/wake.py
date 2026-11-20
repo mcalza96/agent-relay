@@ -814,184 +814,6 @@ def reap_finished(repo: str, db_path: str = DB) -> list[str]:
     return done
 
 
-# VIGILANTE-TURNOS (dueño 2026-11-19 M-721, OK claude M-1): un turno dev
-# busy sin actualización de ninguna parte más allá de
-# dp_turno_sin_tokens_s se corta con `session.interrupt` y se reintenta
-# una vez con un mensaje de continuación; el segundo cuelgue avisa
-# [bloqueo] al PM sin reintentar. Corte verificado en runtime con opencode
-# v2.3.0: interrupt responde {"interrupted": true}, la sesión queda idle
-# con outcome interrupted y el prompt de continuación termina succeeded.
-# Una tool en running no es un cuelgue (el reloj va desde el último
-# time_updated, no desde time_created) y nunca se toca una sesión
-# registrada de PM/PO. Cada reap vigila solo los devs lanzados en su
-# propio buzón (.lanzar/log); el conteo de cortes sale del log, sin
-# estado aparte.
-VIGILANTE_LOG = ".vigilante-turnos.log"
-VIGILANTE_CONTINUA = ("Vigilante de turnos: tu turno llevaba {min} min sin tokens nuevos "
-                      "y fue interrumpido para no quemar el ticket. Continúa exactamente "
-                      "desde donde quedaste, sin repetir trabajo ya hecho.")
-
-
-def interrumpir_turno(sid: str):
-    """Corta el turno en curso de la sesión (verificado en runtime)."""
-    return pm_sessions.api(opencode(), "session.interrupt", sid)
-
-
-def _ultima_actualizacion(db: sqlite3.Connection, sid: str):
-    """max(time_updated) de los mensajes en ms, o None sin reloj que medir.
-
-    Los tokens en curso actualizan la fila (time_updated avanza tras
-    time_created), así que esto mide flujo real y no creación de mensajes.
-    """
-    try:
-        row = db.execute("select max(time_updated) from session_message where session_id = ?",
-                         (sid,)).fetchone()
-    except sqlite3.OperationalError:
-        return None
-    return row[0] if row and row[0] is not None else None
-
-
-def _herramienta_corriendo(db: sqlite3.Connection, sid: str) -> bool:
-    """La última parte del turno es una tool en running: algo legítimo
-    (suite, gate) sigue en curso y el modelo no está colgado."""
-    try:
-        row = db.execute("select data from session_message where session_id = ? and type = 'assistant'"
-                         " order by time_updated desc limit 1", (sid,)).fetchone()
-    except sqlite3.OperationalError:
-        return False
-    if not row:
-        return False
-    try:
-        content = json.loads(row[0]).get("content")
-    except (ValueError, AttributeError):
-        return False
-    if not isinstance(content, list) or not content:
-        return False
-    last = content[-1]
-    return (isinstance(last, dict) and last.get("type") == "tool"
-            and isinstance(last.get("state"), dict) and last["state"].get("status") == "running")
-
-
-def _accion_previa(root: str, sid: str) -> str | None:
-    """Última acción del vigilante sobre la sesión según el log (de aquí se
-    deriva el conteo de cortes, sin archivo de estado aparte)."""
-    try:
-        with open(os.path.join(root, VIGILANTE_LOG), encoding="utf-8") as f:
-            ultima = None
-            for line in f:
-                try:
-                    e = json.loads(line)
-                except ValueError:
-                    continue
-                if isinstance(e, dict) and e.get("sid") == sid and e.get("accion") in ("corte", "bloqueo"):
-                    ultima = e["accion"]
-            return ultima
-    except FileNotFoundError:
-        return None
-
-
-def _registrar_vigilante(root: str, sid: str, sin_s: float, accion: str, detalle: str) -> None:
-    """Una línea por corte: sesión, segundos sin tokens y resultado."""
-    with open(os.path.join(root, VIGILANTE_LOG), "a", encoding="utf-8") as f:
-        fcntl.flock(f, fcntl.LOCK_EX)
-        f.write(json.dumps({"sid": sid, "sin_tokens_s": round(sin_s),
-                            "accion": accion, "detalle": detalle},
-                           ensure_ascii=False) + "\n")
-
-
-def vigilar_turnos(repo: str, db_path: str = DB, en_seco: bool = False,
-                   interrumpir=None, continuar=None) -> list[str]:
-    """Corta turnos dev colgados: busy sin actualización de ninguna parte
-    más allá de dp_turno_sin_tokens_s. Primer cuelgue: interrupt + 1
-    reintento con continuación; segundo: [bloqueo] al PM sin reintentar.
-    Solo devs lanzados en este buzón (nunca PM/PO) y nunca con una tool en
-    running. Cada corte queda en .vigilante-turnos.log."""
-    root = gestion.inbox_root(repo)
-    umbral = umbrales.leer(root)["dp_turno_sin_tokens_s"]
-    ahora = umbrales.ahora_ms()
-    if interrumpir is None:
-        interrumpir = interrumpir_turno
-    if continuar is None:
-        continuar = send_prompt
-    try:
-        protegidas = {e.get("id") for e in pm_sessions.registry(root).values()
-                      if isinstance(e, dict) and e.get("id")}
-    except Exception:
-        protegidas = set()
-    lanzados = _load_log_sids(root)
-    if not lanzados or not os.path.exists(db_path) or not os.path.isdir(root):
-        return []
-    db = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
-    try:
-        cands: list[tuple[str, str, float]] = []
-        for sid in sorted(lanzados):
-            if sid in protegidas:
-                continue  # sesión registrada de PM/PO: nunca se toca
-            try:
-                row = db.execute("select parent_id, title, time_busy, time_idle from session_v2"
-                                 " where id = ?", (sid,)).fetchone()
-            except sqlite3.OperationalError:
-                row = db.execute("select parent_id, time_busy, time_idle from session_v2"
-                                 " where id = ?", (sid,)).fetchone()
-                row = (row[0], None, row[1], row[2]) if row else None
-            if not row:
-                continue
-            parent, title, b, i = row
-            if (b or 0) <= (i or 0):
-                continue  # idle: nada colgado
-            ultima = _ultima_actualizacion(db, sid)
-            if ultima is None:
-                continue  # sin reloj que medir
-            sin_s = (ahora - ultima) / umbrales.MS_POR_SEG
-            if sin_s <= umbral:
-                continue  # tokens fluyendo
-            if _herramienta_corriendo(db, sid):
-                continue  # una tool legítima sigue en curso
-            cands.append((sid, _resolve_pm(db, root, sid, title, parent), sin_s))
-    finally:
-        try:
-            db.close()
-        except Exception:
-            pass
-    lines: list[str] = []
-    for sid, pm, sin_s in cands:
-        minutos = round(sin_s / umbrales.SEG_POR_MIN)
-        previa = _accion_previa(root, sid)
-        if previa == "bloqueo":
-            continue  # ya avisado: sin spam de [bloqueo]
-        if previa is None:
-            if en_seco:
-                lines.append(f"cortaría {sid} ({pm}): turno dev sin tokens {minutos} min, primer cuelgue")
-                continue
-            try:
-                res = interrumpir(sid)
-            except Exception as e:
-                lines.append(f"corte falló {sid}: {e}")
-                continue
-            try:
-                continuar(sid, VIGILANTE_CONTINUA.format(min=minutos))
-                detalle = f"corte ok ({res}), reintento enviado"
-            except Exception as e:
-                detalle = f"corte ok ({res}), reintento falló: {e}"
-            _registrar_vigilante(root, sid, sin_s, "corte", detalle)
-            lines.append(f"{pm} {sid}: turno dev cortado sin tokens {minutos} min, reintento enviado")
-        else:  # previa == "corte": el reintento también se colgó
-            if en_seco:
-                lines.append(f"bloquearía {sid} ({pm}): segundo cuelgue sin tokens {minutos} min")
-                continue
-            try:
-                inbox.send(root, pm, "vigilante",
-                           f"[bloqueo] {sid}: turno dev colgado otra vez sin tokens nuevos "
-                           f"({minutos} min desde la última actualización, tras 1 corte y 1 reintento). "
-                           f"Revisa la sesión o reasígnala; no hay tercer intento.")
-            except Exception as e:
-                lines.append(f"bloqueo falló {sid}: {e}")
-                continue
-            _registrar_vigilante(root, sid, sin_s, "bloqueo", "segundo cuelgue, sin reintento")
-            lines.append(f"{pm} {sid}: segundo cuelgue sin tokens {minutos} min, [bloqueo] sin reintento")
-    return lines
-
-
 def _lanzar_sids(root: str) -> set[str]:
     """Sesiones que lanzar.py registró en inbox/.lanzar/log."""
     try:
@@ -1274,13 +1096,6 @@ def sweep(repo: str, now: float | None = None, idle: float | None = None,
     # aviso de dev terminado, un solo punto que cubre 100% (barrido).
     try:
         done.extend(reap_finished(repo, DB))
-    except Exception:
-        pass
-    # vigilante de turnos colgados: mismo loop que ya revisa las sesiones.
-    try:
-        for line in vigilar_turnos(repo, DB):
-            log(root, "vigilante", line)
-            done.append(line)
     except Exception:
         pass
     # cierre automático de reported con commit ya en origin/main (dueño 2026-11-11).
@@ -1664,10 +1479,6 @@ def main(argv: list[str]) -> int:
                     log(root, "aviso-dev", line)
                     print(line)
             for line in reap_borrados(repo, en_seco=en_seco):
-                print(line)
-            for line in vigilar_turnos(repo, en_seco=en_seco):
-                if not en_seco:
-                    log(root, "vigilante", line)
                 print(line)
             if en_seco:
                 print(f"reap en seco: {time.monotonic() - t0:.1f} s")
