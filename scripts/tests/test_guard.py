@@ -732,6 +732,8 @@ class SinQuestionTest(unittest.TestCase):
             self.assertTrue(res[0].startswith("bloqueado: question (pm, AGENT_RELAY_BUZON)"), res)
 
 
+@unittest.skipUnless(shutil.which("node"), "node no está instalado")
+@salta_en_rapido
 class SesionRelevadaTest(unittest.TestCase):
     """SESION-RELEVADA (2026-11-20): una sesión de PM reemplazada no muta estado.
 
@@ -906,6 +908,9 @@ class SesionRelevadaTest(unittest.TestCase):
                                         ["shell", "ses_X", "git push origin x"]], self._env(db))
             self.assertEqual(res, ["permitido", "permitido"], res)
 
+
+@unittest.skipUnless(shutil.which("node"), "node no está instalado")
+@salta_en_rapido
 class PublicarSoloDuenoTest(unittest.TestCase):
     """DIST-PUBLICAR-R2: solo el dueño publica. `relay publicar` /
     `publicar.py` / `gh release create` se bloquean en sesiones dev y PM;
@@ -994,6 +999,39 @@ class PublicarSoloDuenoTest(unittest.TestCase):
             res = self._corre(project, ["python3 scripts/publicar.py --repo /tmp/r"],
                               self._env())
             self.assertEqual(res, ["permitido"], res)
+
+
+@unittest.skipUnless(shutil.which("node"), "node no está instalado")
+@salta_en_rapido
+class KillPropioSegundoPlanoTest(unittest.TestCase):
+    """SEGUNDO-PLANO-HUECO inverso (2026-11-20): un `registrar-pr` que el guard
+    mandó a segundo plano ya no desciende de la sesión, así que kill-ajeno la
+    bloqueaba aunque fuera propio. El after-hook registra el `PID: N` del aviso
+    de opencode como lanzado por esa sesión: la propia lo detiene, la ajena no."""
+
+    def test_propia_detiene_su_registrar_pr_y_ajena_no(self):
+        with tempfile.TemporaryDirectory() as project:
+            hook = (f"const {{createGuard}}=await import({json.dumps(os.path.abspath(GUARD))});"
+                    "let before,after;await createGuard(process.argv[1]).setup({location:{directory:process.argv[1]},"
+                    "tool:{hook:async(name,fn)=>{if(name==='execute.before')before=fn;if(name==='execute.after')after=fn;}}});"
+                    "const{spawn}=await import('node:child_process');"
+                    "const p=spawn('sleep',['60']);"
+                    "const cmd='python3 scripts/dev_worktree.py registrar-pr /g/inbox --linea x --pr 1 --sha abc';"
+                    "await after({tool:'shell',input:{command:cmd,background:true},sessionID:'ses_propia',"
+                    "result:{content:[{text:`Command moved to the background (shell ID: sh_test00).\\nPID: ${p.pid}\\nOutput is streaming to: /tmp/x.out`}]}});"
+                    "const out={};"
+                    "try{await before({tool:'shell',input:{command:`kill ${p.pid}`},sessionID:'ses_propia'});out.propia='permitido';}"
+                    "catch(e){out.propia=e.message;}"
+                    "try{await before({tool:'shell',input:{command:`kill ${p.pid}`},sessionID:'ses_ajena'});out.ajena='permitido';}"
+                    "catch(e){out.ajena=e.message;}"
+                    "p.kill();"
+                    "console.log(JSON.stringify(out));")
+            out = subprocess.run(["node", "--input-type=module", "-e", hook, project],
+                                 capture_output=True, text=True, timeout=30)
+            self.assertEqual(out.returncode, 0, out.stderr)
+            res = json.loads(out.stdout)
+            self.assertEqual(res["propia"], "permitido", res)
+            self.assertIn("no descendiente", res["ajena"], res)
 
 
 if __name__ == "__main__":
