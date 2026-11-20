@@ -12,6 +12,7 @@ import sqlite3
 import sys
 import tempfile
 import unittest
+from integracion import salta_en_rapido
 
 HERE = os.path.dirname(__file__)
 
@@ -162,6 +163,7 @@ class TrioTest(unittest.TestCase):
         self.assertIn("nothing new unread", primera)
 
 
+@salta_en_rapido
 class HumoCodexTest(unittest.TestCase):
     """Humo EJEC-0E con el binario real y sesion desechable sintetizada.
 

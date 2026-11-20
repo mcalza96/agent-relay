@@ -9,6 +9,7 @@ import os
 import sys
 import tempfile
 import unittest
+from integracion import salta_en_rapido
 
 HERE = os.path.dirname(__file__)
 sys.path.insert(0, os.path.join(HERE, ".."))
@@ -66,6 +67,7 @@ def aviso_sistema(n):
                         "content": "<task-notification>fin fondo</task-notification>"}}
 
 
+@salta_en_rapido
 class DriverClaudeTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

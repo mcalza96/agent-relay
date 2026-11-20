@@ -12,6 +12,7 @@ import json
 import os
 import sys
 import unittest
+from integracion import salta_en_rapido
 from pathlib import Path
 from unittest.mock import patch
 
@@ -20,6 +21,7 @@ from test_dev_worktree import DevWorktreeFixture  # noqa: E402
 import dev_worktree as dw  # noqa: E402
 
 
+@salta_en_rapido
 class MergeColaTest(DevWorktreeFixture, unittest.TestCase):
     def mergea_con_rama_en_origin(self, entry, head):
         """mergear de pedido con la rama del PR subida a origin y merge simulado.

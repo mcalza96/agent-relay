@@ -6,6 +6,7 @@ import sys
 import tempfile
 import time
 import unittest
+from integracion import salta_en_rapido
 from unittest.mock import patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
@@ -48,6 +49,7 @@ class StaleWorktreesFixture:
     def state(self, path, busy=frozenset()):
         return sw.classify(self.repo, path, "main", set(busy))
 
+@salta_en_rapido
 class StaleWorktreesTest(StaleWorktreesFixture, unittest.TestCase):
     def test_each_state(self):
         clean = self.add("clean")
@@ -76,6 +78,7 @@ class StaleWorktreesTest(StaleWorktreesFixture, unittest.TestCase):
             self.assertEqual(sw.main([self.repo, "--base", "nope"]), 2)
 
 
+@salta_en_rapido
 class ReapTest(StaleWorktreesFixture, unittest.TestCase):
     """--reap: nothing that holds work is lost, and nothing recent or in use goes."""
 

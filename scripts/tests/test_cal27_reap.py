@@ -5,6 +5,7 @@ import sqlite3
 import sys
 import tempfile
 import unittest
+from integracion import salta_en_rapido
 import time
 
 # skill paths
@@ -16,6 +17,7 @@ import inbox  # noqa: E402
 import wake  # noqa: E402
 
 
+@salta_en_rapido
 class ReapFinishedTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

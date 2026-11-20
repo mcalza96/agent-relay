@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from integracion import salta_en_rapido
 from pathlib import Path
 from unittest.mock import patch
 
@@ -23,6 +24,7 @@ PEDIDO = "MAN-7--PM-falso--000001"
 OTRO = "OTRO-1--PM-falso--000002"
 
 
+@salta_en_rapido
 class RetiroCierreManualTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()

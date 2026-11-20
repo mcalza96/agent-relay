@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from integracion import salta_en_rapido
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -123,6 +124,7 @@ class DevWorktreeFixture:
         (Path(comunes)/'scrum-gate-verde').unlink(missing_ok=True)
 
 
+@salta_en_rapido
 class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
     def test_crea_desde_main_bloquea_y_recupera_mismo_pedido(self):
         e=self.launch()
@@ -1142,6 +1144,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         self.assertEqual(json.loads(dw.receipt(str(self.root), e2['id']).read_text())['status'], 'descartado')
 
 
+@salta_en_rapido
 class GateDescartarTest(DevWorktreeFixture, unittest.TestCase):
     """Candados 2026-11-11: gate configurable por proyecto y descarte de no integradas."""
 
@@ -1257,6 +1260,7 @@ class GateDescartarTest(DevWorktreeFixture, unittest.TestCase):
         self.assertFalse(Path(e['directory']).exists())
 
 
+@salta_en_rapido
 class PRRegistrationTest(unittest.TestCase):
     setUp = DevWorktreeFixture.setUp
     tearDown = DevWorktreeFixture.tearDown
@@ -1394,6 +1398,7 @@ class PRRegistrationTest(unittest.TestCase):
         self.assertIsNone(result['preview'])
 
 
+@salta_en_rapido
 class SoloLecturaTest(unittest.TestCase):
     """`cerrar --sin-merge`: la Lane sale de STATUS.md; sin fila única o con otra Lane, falla y no toca nada."""
     setUp, tearDown = DevWorktreeFixture.setUp, DevWorktreeFixture.tearDown
@@ -1462,6 +1467,7 @@ class SoloLecturaTest(unittest.TestCase):
             sin_merge.assert_called_once()
 
 
+@salta_en_rapido
 class LineaRevertTest(unittest.TestCase):
     """Candados LINEA-REVERT: cerrar sin merge o descartar revierte la integra en la línea."""
     setUp, tearDown = DevWorktreeFixture.setUp, DevWorktreeFixture.tearDown

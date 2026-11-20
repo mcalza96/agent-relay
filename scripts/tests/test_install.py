@@ -4,6 +4,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from integracion import salta_en_rapido
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import install
@@ -11,6 +12,7 @@ import install
 SKILL = str(Path(__file__).resolve().parents[2])
 
 
+@salta_en_rapido
 class InstallTest(unittest.TestCase):
     def test_instala_carga_skill_y_rechaza_copia(self):
         with tempfile.TemporaryDirectory() as temp:
