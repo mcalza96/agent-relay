@@ -1793,24 +1793,28 @@ def _imports_de(texto: str) -> set:
     return nombres
 
 
-def _modulos_afectados(project: str, base: str, head: str, dirdesc: str) -> list | None:
-    """Stems de tests bajo `dirdesc` que importan lo cambiado (grafo, no nombre).
+def _modulos_afectados(project: str, base: str, head: str, dirdesc: str) -> tuple:
+    """(módulos | None, motivo). Stems de tests bajo `dirdesc` que importan lo cambiado (grafo, no nombre).
 
-    None si el diff toca COMPARTIDOS. El stem de cada .py cambiado es ancla
-    (incluye los tests cambiados) y la alcanzabilidad es transitiva: un test
-    que importa un prod que importa lo cambiado también corre. Solo .py
-    rastreados por git; lo no .py no ancla.
+    (None, motivo) si el diff toca COMPARTIDOS o cualquier no-.py: los tests
+    leen guard.js, shell_guard.js, umbrales.json, SKILL.md y references/*.md
+    (M-181), dependencias invisibles al grafo de imports de .py → suite
+    completa. El stem de cada .py cambiado es ancla (incluye los tests
+    cambiados) y la alcanzabilidad es transitiva: un test que importa un prod
+    que importa lo cambiado también corre.
     """
     cambiados = [l for l in git(project, "diff", "--name-only", "--no-renames", base, head).splitlines()
                  if l.strip()]
     if any(c in COMPARTIDOS for c in cambiados):
-        return None
-    anclas = {Path(c).stem for c in cambiados if c.endswith(".py")}
+        return None, "el diff toca COMPARTIDOS"
+    if any(not c.endswith(".py") for c in cambiados):
+        return None, "el diff toca no-.py"
+    anclas = {Path(c).stem for c in cambiados}
     try:
         pys = [l for l in git(project, "ls-tree", "-r", "--name-only", head).splitlines()
                if l.strip().endswith(".py")]
     except ValueError:
-        return None
+        return None, "no se pudo listar el árbol al head"
     importa = {}
     for ruta in pys:
         try:
@@ -1826,9 +1830,9 @@ def _modulos_afectados(project: str, base: str, head: str, dirdesc: str) -> list
             break
         alcanzados |= nuevos
     prefijo = "" if dirdesc in (".", "./") else dirdesc.rstrip("/") + "/"
-    return sorted({Path(r).stem for r in importa
-                   if r.startswith(prefijo) and Path(r).name.startswith("test")
-                   and Path(r).stem in alcanzados})
+    return (sorted({Path(r).stem for r in importa
+                    if r.startswith(prefijo) and Path(r).name.startswith("test")
+                    and Path(r).stem in alcanzados}), None)
 
 
 def _gate_de(project: str, pr: int, base: str) -> dict | None:
@@ -1899,9 +1903,9 @@ def _seleccion_gate(project: str, base: str | None, head: str, pr: int) -> tuple
     if forma is None:
         return ("completa", "el gate no es discovery reescribible")
     dirdesc = forma[2]
-    modulos = _modulos_afectados(project, base, head, dirdesc)
+    modulos, motivo = _modulos_afectados(project, base, head, dirdesc)
     if modulos is None:
-        return ("completa", "el diff toca COMPARTIDOS")
+        return ("completa", motivo)
     try:
         presentes = {Path(l).stem for l in
                      git(project, "ls-tree", "-r", "--name-only", head, "--", dirdesc).splitlines()

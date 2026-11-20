@@ -823,6 +823,29 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         seleccion = dw._seleccion_gate(str(self.project), base, head, 1)
         self.assertEqual(seleccion[0], "completa")
 
+    def test_seleccion_gate_no_py_siempre_completa(self):
+        # M-181 (bloqueante): los tests leen guard.js, shell_guard.js,
+        # umbrales.json, SKILL.md y references/*.md, invisibles al grafo de
+        # imports de .py. Base con fallo identificado + corrección solo en
+        # guard.js → suite completa (motivo «el diff toca no-.py»), aunque el
+        # fallo del base apunte a un módulo.
+        self._proyecto_descubrimiento()
+        (self.project / 'scripts' / 'guard.js').write_text('export default 1;\n')
+        self.git('add', '.')
+        self.git('commit', '-qm', 'guard rastreado')
+        self.git('push', '-q', 'origin', 'main')
+        e = self.launch(); base = self.commit(e)
+        head = self._corregir_en_rama(e, 'scripts/guard.js', 'export default 2;\n')
+        fila = {"inicio": "2026-11-20T00:00:00-03:00", "proyecto": "app", "ticket": "T-1",
+                "pr": 1, "sha": base, "espera_s": 0.0, "duracion_s": 300,
+                "resultado": "rojo", "fallos": ["test_foo"], "carga_1m": 0.0}
+        sesiones = self.root.parent / '.sesiones'
+        sesiones.mkdir(parents=True, exist_ok=True)
+        with open(sesiones / 'gates.jsonl', 'a', encoding='utf-8') as f:
+            f.write(json.dumps(fila) + "\n")
+        self.assertEqual(dw._seleccion_gate(str(self.project), base, head, 1),
+                         ("completa", "el diff toca no-.py"))
+
     def test_mergear_sin_pedido_es_retoque_con_tope_y_gate_sobre_el_head(self):
         # Dueño 2026-11-16 (P2): el PO mergeaba sus retoques con gh pr merge, sin gate. Un PR sin
         # pedido entra por mergear solo si agrega hasta TOPE_RETOQUE líneas y su head pasa el gate.
