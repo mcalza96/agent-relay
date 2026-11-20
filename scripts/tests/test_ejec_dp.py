@@ -480,6 +480,32 @@ class OportunidadesTest(unittest.TestCase):
         self.assertEqual(len(self.no_leidos("PO")), 1)
         self.assertEqual([f for f in flags if "[oportunidades]" in f], [])
 
+    # candado F1: dos barridos seguidos con la misma lista y minutos
+    # distintos dejan UN solo mensaje (firma estable por clave, no por texto)
+    def test_firma_estable_entre_barridos(self):
+        inbox.send(self.root, "PM-a", "PO", "hola", "2026-11-19 10:00 -0300")
+        self.fila("QQ-7", estado="reported 2026-11-19 11:30 -0300",
+                  updated="2026-11-19 11:30 -0300")
+        inbox.diagnostico(self.root, today=HOY, db_path=self.db)
+        firma1 = self.estado()["oportunidades"]["firma"]
+        self.assertEqual(len(self.no_leidos("PO")), 1)
+        mas_tarde = HOY + datetime.timedelta(minutes=5)
+        _, flags = inbox.diagnostico(self.root, today=mas_tarde, db_path=self.db)
+        self.assertEqual(self.estado()["oportunidades"]["firma"], firma1)
+        self.assertEqual(len(self.no_leidos("PO")), 1)
+        self.assertEqual([f for f in flags if "[oportunidades]" in f], [])
+
+    # F2: el item de PR registrado pide avisar a claude (el PO no mergea)
+    def test_pr_registrado_avisa_a_claude(self):
+        inbox.send(self.root, "PM-a", "PO", "hola", "2026-11-19 10:00 -0300")
+        self.entrega("QQ-9--PM-a--20261119110000-1", "PM-a", "QQ-9", pr=5,
+                     hace_min=40)
+        lineas, _ = self.diagnostico()
+        items = [l for l in lineas if "PR #5" in l]
+        self.assertEqual(len(items), 1)
+        self.assertIn("avisa a claude", items[0])
+        self.assertNotIn("mergear", "\n".join(lineas))
+
     # candado 3: una lista vacia no envia nada
     def test_lista_vacia_no_envia(self):
         inbox.send(self.root, "PM-a", "PO", "hola", "2026-11-19 10:00 -0300")
