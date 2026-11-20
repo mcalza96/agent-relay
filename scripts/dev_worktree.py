@@ -1495,7 +1495,7 @@ def _correr_con_tope(args: list, cwd: str, env: dict | None, tope: int) -> tuple
 
 
 def gate(project: str, sha: str, ticket: str | None = None,
-         pr: int | None = None) -> str:
+         pr: int | None = None, *, etapa: str | None = None) -> str:
     """Veredicto del gate sobre el SHA exacto; verde retorna el SHA, rojo es ValueError.
 
     Con `gate = "<comando>"` en .scrum.toml corre el comando con `sh -c` en un
@@ -1508,6 +1508,8 @@ def gate(project: str, sha: str, ticket: str | None = None,
     `duracion_s`, `resultado` ok|rojo|tope, `carga_1m` al partir). El registro
     es best-effort (ver `_registrar_gate`) y un árbol ya verde en caché no es
     corrida: no deja fila.
+    MERGE-ETAPAS: `etapa` (p. ej. "fusionado") marca la fila del gate que corre
+    dentro de mergear, sin cambiar el veredicto.
     """
     import gestion
     tip = _commit(project, sha)
@@ -1540,6 +1542,8 @@ def gate(project: str, sha: str, ticket: str | None = None,
             "ticket": ticket, "pr": pr,
             "duracion_s": round(time.monotonic() - t0),
             "resultado": resultado, "carga_1m": carga}
+        if etapa is not None:
+            fila["etapa"] = etapa
         if politica is not None:
             resumen, avisos = politica
             if resumen is not None:
@@ -1874,8 +1878,77 @@ ES_TEST = re.compile(r"(^|/)(tests?|__tests__|spec)/|(^|/)test_[^/]*$|_test\.[^/
                      r"|\.(test|spec)\.[^/]+$|Test\.java$|_spec\.rb$")
 
 
-def _rojo_sin_fix(project: str, base: str, head: str) -> None:
-    """El gate debe fallar en `head` con los archivos de producción del diff devueltos a `base`."""
+def _carga_1m():
+    """Carga media de 1 min al partir, o None si no se puede leer."""
+    try:
+        return round(os.getloadavg()[0], 2)
+    except OSError:
+        return None
+
+
+def _registrar_total(project: str, ticket: str | None, pr: int | None,
+                     inicio: str, carga, etapas: dict) -> None:
+    """Fila total de mergear: suma atribuida de sus etapas en `etapas`.
+
+    Sin `duracion_s` a propósito: dream solo mira `duracion_s` (sanos = ok,
+    atípicos = tope o sobre el umbral) y el total no es una corrida del gate:
+    no debe mover el p90 ni salir atípico. El detalle por etapa va en `etapas`.
+    """
+    if not etapas:
+        return
+    redondeo = {k: round(v, 2) for k, v in etapas.items()}
+    _registrar_gate(project, {
+        "inicio": inicio,
+        "proyecto": os.path.basename(os.path.abspath(project)),
+        "ticket": ticket, "pr": pr, "etapa": "mergear-total",
+        "resultado": "total", "total_s": round(sum(redondeo.values()), 2),
+        "etapas": redondeo,
+        "carga_1m": carga})
+
+
+def _conflicto_cola(number: int) -> str:
+    """Rechazo del PR atrasado con conflicto: no se tocó main ni la rama."""
+    return (
+        f"PR #{number} atrasa origin/main con conflictos de texto: no se tocó main "
+        "ni la rama del PR. Si el pedido no está en línea, reubícalo con "
+        "`dev_worktree.py reubicar <root> --pedido <id>`; si está en línea, ponla "
+        "al día con `dev_worktree.py linea sincronizar <root> --linea <nombre>`; "
+        "después repite mergear")
+
+
+def _previa_fusion(project: str, main: str, head: str) -> tuple:
+    """Chequeo previo de la fusión con `git merge-tree` (MERGE-ETAPAS).
+
+    No toca el índice ni el worktree: segundos, sin correr suites. Devuelve
+    (limpia, segundos, archivos_con_conflicto). Nunca lanza por conflicto: el
+    que decide es `_cola` con el rechazo de siempre.
+    """
+    t0 = time.monotonic()
+    proc = subprocess.run(
+        ["git", "-C", project, "merge-tree", "--write-tree", "--no-messages",
+         "--name-only", main, head],
+        capture_output=True, text=True)
+    duracion = time.monotonic() - t0
+    if proc.returncode == 0:
+        return True, duracion, []
+    if proc.returncode == 1:
+        archivos = [l for l in proc.stdout.splitlines()[1:] if l.strip()]
+        return False, duracion, archivos
+    raise ValueError(f"no se pudo pre-chequear la fusión ({(proc.stderr or '').strip()}); "
+                     "no se mergeó")
+
+
+def _rojo_sin_fix(project: str, base: str, head: str, *, ticket: str | None = None,
+                  pr: int | None = None) -> None:
+    """El gate debe fallar en `head` con los archivos de producción del diff devueltos a `base`.
+
+    MERGE-ETAPAS: cada corrida deja su fila en gates.jsonl (`etapa`:
+    "rojo-sin-fix"). El `resultado` refleja la suite interna: "rojo" es lo
+    esperado (falla sin el fix y el candado pasa); "ok" hace rechazar (ningún
+    test detecta el cambio); "tope" no prueba nada y se deja pasar, igual que
+    hoy. Sin corrida (solo tests, o sin gate declarado) no hay fila, igual que
+    la caché verde del gate.
+    """
     import gestion
     produccion = [p for p in git(project, "diff", "--name-only", "--no-renames", base, head).splitlines()
                   if not ES_TEST.search(p)]
@@ -1894,10 +1967,26 @@ def _rojo_sin_fix(project: str, base: str, head: str) -> None:
             else:
                 Path(directorio, ruta).unlink(missing_ok=True)
 
+    inicio = datetime.now().astimezone().isoformat(timespec="seconds")
+    carga = _carga_1m()
+    t0 = time.monotonic()
     try:
         paso = _correr_en_temporal(project, head, comando, revertir) == 0
     except TopeExcedido:
+        _registrar_gate(project, {
+            "inicio": inicio,
+            "proyecto": os.path.basename(os.path.abspath(project)),
+            "ticket": ticket, "pr": pr, "etapa": "rojo-sin-fix",
+            "duracion_s": round(time.monotonic() - t0),
+            "resultado": "tope", "carga_1m": carga})
         return  # colgado no es verde: el gate no pasó, no hay fix que detectar
+    fila = {
+        "inicio": inicio,
+        "proyecto": os.path.basename(os.path.abspath(project)),
+        "ticket": ticket, "pr": pr, "etapa": "rojo-sin-fix",
+        "duracion_s": round(time.monotonic() - t0),
+        "resultado": "ok" if paso else "rojo", "carga_1m": carga}
+    _registrar_gate(project, fila)
     if paso:
         muestra = ", ".join(produccion[:3]) + (" …" if len(produccion) > 3 else "")
         raise ValueError(f"rojo sin el fix: el gate pasa con la producción de la base ({muestra}). "
@@ -1932,18 +2021,41 @@ def _traer_revision(project: str, number: int, head: str) -> None:
 
 
 def _al_dia(project: str, number: int, head: str, sin_rojo: str | None = None,
-            candados_ok: str | None = None) -> None:
-    """El head debe contener origin/main, pasar el gate y dar rojo sin su fix antes del merge."""
-    git(project, "fetch", "origin", "main")
-    _traer_revision(project, number, head)
-    if not _ancestor(project, git(project, "rev-parse", "refs/remotes/origin/main"), head):
-        raise ValueError(f"PR #{number} no está al día con main: su head {head[:12]} no contiene origin/main. "
-                         "Reubícalo (dev_worktree.py reubicar, linea sincronizar o rebase del retoque), "
-                         "vuelve a registrar el PR y repite")
-    _candados_borrados(project, git(project, "rev-parse", "refs/remotes/origin/main"), head, candados_ok)
-    gate(project, head, pr=number)
-    if not sin_rojo:
-        _rojo_sin_fix(project, git(project, "rev-parse", "refs/remotes/origin/main"), head)
+            candados_ok: str | None = None, *, ticket: str | None = None,
+            previa_s: float = 0.0) -> None:
+    """El head debe contener origin/main, pasar el gate y dar rojo sin su fix antes del merge.
+
+    MERGE-ETAPAS: el gate deja su fila con `etapa` "fusionado" (el head ya
+    contiene main: es el árbol que entra) y el rojo la suya; al salir se
+    registra el total atribuido. Mismo orden y veredicto que hoy.
+    """
+    inicio = datetime.now().astimezone().isoformat(timespec="seconds")
+    carga = _carga_1m()
+    etapas: dict = {}
+    if previa_s:
+        etapas["previa_s"] = previa_s
+    try:
+        git(project, "fetch", "origin", "main")
+        _traer_revision(project, number, head)
+        if not _ancestor(project, git(project, "rev-parse", "refs/remotes/origin/main"), head):
+            raise ValueError(f"PR #{number} no está al día con main: su head {head[:12]} no contiene origin/main. "
+                             "Reubícalo (dev_worktree.py reubicar, linea sincronizar o rebase del retoque), "
+                             "vuelve a registrar el PR y repite")
+        _candados_borrados(project, git(project, "rev-parse", "refs/remotes/origin/main"), head, candados_ok)
+        t0 = time.monotonic()
+        try:
+            gate(project, head, ticket=ticket, pr=number, etapa="fusionado")
+        finally:
+            etapas["fusionado_s"] = time.monotonic() - t0
+        if not sin_rojo:
+            t0 = time.monotonic()
+            try:
+                _rojo_sin_fix(project, git(project, "rev-parse", "refs/remotes/origin/main"), head,
+                              ticket=ticket, pr=number)
+            finally:
+                etapas["rojo_s"] = time.monotonic() - t0
+    finally:
+        _registrar_total(project, ticket, number, inicio, carga, etapas)
 
 
 def _avanzar_linea_tras_push(project: str, rama: str, merged: str) -> None:
@@ -2005,8 +2117,14 @@ def _registrar_cola_empujada(root: str, number: int, merged: str) -> None:
 
 
 def _cola(project: str, number: int, pr_head: str, sin_rojo: str | None = None,
-          candados_ok: str | None = None, *, root: str | None = None) -> str:
+          candados_ok: str | None = None, *, root: str | None = None,
+          ticket: str | None = None) -> str:
     """Cola de merge (MERGE-COLA, dueño M-306): el PR atrasado sin conflicto entra gateado.
+
+    MERGE-ETAPAS: antes del rojo-sin-fix se pre-chequea la fusión con
+    `git merge-tree` (segundos, sin suites): con conflicto se rechaza sin
+    gastar el rojo. Cada etapa deja su fila (previa-fusion, rojo-sin-fix,
+    fusionado) y al salir se registra el total atribuido.
 
     Si el head ya contiene origin/main, es el camino actual (_al_dia). Si no, fusiona
     main en una rama temporal (merge, no rebase), gatea ESE árbol (caché
@@ -2034,13 +2152,37 @@ def _cola(project: str, number: int, pr_head: str, sin_rojo: str | None = None,
     git(project, "fetch", "origin", "main")
     _traer_revision(project, number, pr_head)
     main = git(project, "rev-parse", "refs/remotes/origin/main")
+    inicio = datetime.now().astimezone().isoformat(timespec="seconds")
+    carga = _carga_1m()
+    limpia, previa_s, archivos = _previa_fusion(project, main, pr_head)
+    _registrar_gate(project, {
+        "inicio": inicio,
+        "proyecto": os.path.basename(os.path.abspath(project)),
+        "ticket": ticket, "pr": number, "etapa": "previa-fusion",
+        "duracion_s": round(previa_s, 2),
+        "resultado": "limpia" if limpia else "conflicto",
+        "archivos": archivos, "carga_1m": carga})
+    if not limpia:
+        raise ValueError(_conflicto_cola(number))
     if _ancestor(project, main, pr_head):
-        _al_dia(project, number, pr_head, sin_rojo, candados_ok)
+        _al_dia(project, number, pr_head, sin_rojo, candados_ok,
+                ticket=ticket, previa_s=previa_s)
         return pr_head
+    etapas: dict = {"previa_s": previa_s}
     base = git(project, "merge-base", main, pr_head)
     _candados_borrados(project, base, pr_head, candados_ok)
+    # El total cubre las etapas aunque alguna rechace: lo quemado también se
+    # atribuye. Candados/merge/push quedan fuera de la suma (el hueco frente
+    # al wall es el "sin atribuir").
     if not sin_rojo:
-        _rojo_sin_fix(project, base, pr_head)
+        t0 = time.monotonic()
+        try:
+            _rojo_sin_fix(project, base, pr_head, ticket=ticket, pr=number)
+        except ValueError:
+            etapas["rojo_s"] = time.monotonic() - t0
+            _registrar_total(project, ticket, number, inicio, carga, etapas)
+            raise
+        etapas["rojo_s"] = time.monotonic() - t0
     rama = pr_watch.pull_identity(project, number)["pr_branch"]
     tmp = f"scrum-cola-{number}-{pr_head[:12]}"
     presente = subprocess.run(["git", "-C", project, "rev-parse", "--verify", f"refs/heads/{tmp}"],
@@ -2059,12 +2201,7 @@ def _cola(project: str, number: int, pr_head: str, sin_rojo: str | None = None,
                 capture_output=True, text=True)
             if fusion.returncode:
                 subprocess.run(["git", "-C", wt, "merge", "--abort"], capture_output=True)
-                raise ValueError(
-                    f"PR #{number} atrasa origin/main con conflictos de texto: no se tocó main "
-                    "ni la rama del PR. Si el pedido no está en línea, reubícalo con "
-                    "`dev_worktree.py reubicar <root> --pedido <id>`; si está en línea, ponla "
-                    "al día con `dev_worktree.py linea sincronizar <root> --linea <nombre>`; "
-                    "después repite mergear")
+                raise ValueError(_conflicto_cola(number))
             merged = git(wt, "rev-parse", "HEAD")
         finally:
             subprocess.run(["git", "-C", project, "worktree", "unlock", wt], capture_output=True)
@@ -2072,12 +2209,16 @@ def _cola(project: str, number: int, pr_head: str, sin_rojo: str | None = None,
                 git(project, "worktree", "remove", "--force", wt)
             except ValueError:
                 pass
+        t0 = time.monotonic()
         try:
-            gate(project, merged)
+            gate(project, merged, ticket=ticket, pr=number, etapa="fusionado")
         except ValueError as exc:
             raise ValueError(
                 f"PR #{number} + main: gate rojo sobre el árbol fusionado ({exc}); "
                 "no se empujó a la rama ni se mergeó") from exc
+        finally:
+            etapas["fusionado_s"] = time.monotonic() - t0
+            _registrar_total(project, ticket, number, inicio, carga, etapas)
         push = subprocess.run(["git", "-C", project, "push", "origin", f"{tmp}:{rama}"],
                               capture_output=True, text=True)
         if push.returncode:
@@ -2098,7 +2239,7 @@ def _cola(project: str, number: int, pr_head: str, sin_rojo: str | None = None,
 
 def _merge_pr(project: str, number: int, head, sin_rojo: str | None = None,
               candados_ok: str | None = None, *, cola: bool = False,
-              root: str | None = None) -> str:
+              root: str | None = None, ticket: str | None = None) -> str:
     """Mergea (con merge commit) solo el head dado y devuelve el SHA en main; si ya está mergeado,
     no vuelve a mergear. `head` es una función: solo se evalúa si falta el merge.
     Con `cola`, el PR atrasado sin conflicto entra por la cola de merge (_cola); el
@@ -2110,9 +2251,10 @@ def _merge_pr(project: str, number: int, head, sin_rojo: str | None = None,
     if estado.get("state") != "MERGED":
         revisado = head()
         if cola:
-            revisado = _cola(project, number, revisado, sin_rojo, candados_ok, root=root)
+            revisado = _cola(project, number, revisado, sin_rojo, candados_ok, root=root,
+                             ticket=ticket)
         else:
-            _al_dia(project, number, revisado, sin_rojo, candados_ok)
+            _al_dia(project, number, revisado, sin_rojo, candados_ok, ticket=ticket)
         try:
             pr_watch._gh(project, "pr", "merge", str(number), "--merge", "--match-head-commit", revisado)
         except ValueError as exc:
@@ -2152,7 +2294,7 @@ def _mergear_linea(root: str, name: str, pedidos: list, pr: int, db_path: str, s
     for i in pedidos:
         _registrar_candados_ok(root, i, candados_ok)
     sha = _merge_pr(entry["project"], pr, lambda: _preview_pr(entry, data, pr, None, require_open=True)["pr_head"],
-                    sin_rojo, candados_ok, cola=True, root=root)
+                    sin_rojo, candados_ok, cola=True, root=root, ticket=entry.get("ticket"))
     try:
         result = close_line(root, name, sha, db_path, synchronize=True)
     except ValueError as exc:
@@ -2198,7 +2340,7 @@ def mergear(root: str, request_id: str | None, pr: int | None, db_path: str, sin
     number = data["pr"]
     _registrar_candados_ok(root, request_id, candados_ok)
     sha = _merge_pr(entry["project"], number, lambda: _preview_pr(entry, data, pr, None, require_open=True)["pr_head"],
-                    sin_rojo, candados_ok, cola=True, root=root)
+                    sin_rojo, candados_ok, cola=True, root=root, ticket=entry.get("ticket"))
     try:
         result = close(root, request_id, sha, db_path, synchronize=True)
     except ValueError as exc:
