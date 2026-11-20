@@ -1050,7 +1050,7 @@ def _enjambre(root: str, gestion: str, today: datetime.datetime, db, estado: dic
         return [base + "; ya avisado, no se repite"], []
     send(root, "PO", "check",
          f"[bloqueo] enjambre ocioso: sin dev corriendo y sin actividad PM hace {quieto:.0f} min; "
-         f"abiertos/pending: {', '.join(abiertos)}. Revisa lanzables sin choque o reasigna.")
+         f"abiertos/pending: {', '.join(abiertos)}. Revisa las oportunidades o reasigna.")
     enj["firma"] = firma
     return [base + "; avisado al PO"], \
         [f"PO: [bloqueo] enjambre ocioso hace {quieto:.0f} min (abiertos: {', '.join(abiertos)})"]
@@ -1084,56 +1084,310 @@ def _archivos_ticket(gestion: str, ticket: str) -> tuple[bool, set[str]]:
     return True, archivos
 
 
-def _lanzables(root: str, gestion: str, db, estado: dict,
-               filas: list[tuple[str, str, list[str]]]) -> tuple[list[str], list[str]]:
-    """Tickets open/pending con dependencias cerradas y sin choque de archivos
-    con tickets in progress. Avisa al PO si la lista no esta vacia y hay un PM
-    sin dev corriendo. NO infiere Depends on: solo IDs con guion en su celda."""
+def _lanzables_y_oportunidades_datos(filas: list[tuple[str, str, list[str]]]):
+    """Mapa comun de tickets: por_ticket + cerrados (todas sus filas closed)."""
     por_ticket: dict[str, list] = {}
     for epic, ticket, celdas in filas:
         por_ticket.setdefault(ticket, []).append((epic, celdas))
     cerrados = {t for t, cs in por_ticket.items()
                 if all(_empieza(_estado(c), "closed") for _, c in cs)}
+    return por_ticket, cerrados
+
+
+# --- PO-PROACTIVO: lista de oportunidades para el PO, todo en `check` ---
+#
+# En cada barrido `diagnostico` calcula una lista de oportunidades y despierta
+# al PO con ella ([oportunidades], una linea por item con comando o accion),
+# solo cuando la lista cambia (firma en `.check-estado.json`, como el enjambre)
+# y nada cuando esta vacia. Sin mecanismo nuevo: reusa `_archivos_ticket`,
+# los recibos `.lanzar/*.delivery`, las lineas `.lineas/*.json` y la
+# vigilancia. Umbrales desde UMBRALES-UNICO (umbrales.leer).
+OPO_TERMINAL = ("closed", "dropped", "descartado", "fusionado")
+
+
+def _pm_de_lane(lane: str, pms: list[str]) -> str | None:
+    """Buzon dueno de la lane (celda Lane del STATUS), o None.
+
+    La lane es `pm/<linea>` (asi la escribe el tablero) y el buzon `PM-...`:
+    `pm/ejecutable` es de `PM-ejecutable`. Sin `pm/` no se adivina: solo vale
+    si nombra un buzon tal cual. Comparacion insensible a mayusculas.
+    """
+    token = re.split(r"[\s(]", (lane or "").strip(), maxsplit=1)[0]
+    m = re.match(r"(?i)pm[/-](.+)", token)
+    candidatos = [f"PM-{m.group(1)}"] if m else [token]
+    bajos = {p.lower(): p for p in pms}
+    for cand in candidatos:
+        if cand.lower() in bajos:
+            return bajos[cand.lower()]
+    return None
+
+
+def _entregas_abiertas(root: str) -> list[tuple[str, str, dict, str | None, str | None]]:
+    """(id, ruta, recibo, pm, ticket) de cada `.lanzar/*.delivery` no final.
+
+    Final = closed, superseded o descartado (un PR registrado vive en un
+    recibo delivered: sin PR registrado no hay entrega abierta con pr).
+    El pm sale del lanzamiento (`.lanzar/log` por id) o, sin el, de la linea
+    del recibo; el ticket sale del lanzamiento.
+    """
+    try:
+        registros = {e.get("id"): e for e in launch_records(root)}
+    except Exception:
+        registros = {}
+    duenas: dict[str, str] = {}
+    try:
+        rutas = sorted(glob.glob(os.path.join(root, ".lineas", "*.json")))
+    except OSError:
+        rutas = []
+    for path in rutas:
+        try:
+            with open(path, encoding="utf-8") as f:
+                datos = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if (isinstance(datos, dict) and datos.get("status", "open") == "open"
+                and datos.get("linea") and datos.get("pm")):
+            duenas[datos["linea"]] = datos["pm"]
+    abiertas = []
+    for path in sorted(glob.glob(os.path.join(root, ".lanzar", "*.delivery"))):
+        try:
+            with open(path, encoding="utf-8") as f:
+                datos = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if datos.get("status") in ("closed", "superseded", "descartado"):
+            continue
+        pid = os.path.basename(path)[:-len(".delivery")]
+        entry = registros.get(datos.get("id", pid)) or {}
+        pm = entry.get("pm") or duenas.get(datos.get("linea"))
+        abiertas.append((datos.get("id", pid), path, datos, pm,
+                         entry.get("ticket")))
+    return abiertas
+
+
+def _lineas_abiertas(root: str) -> list[dict]:
+    """Lineas con `status` open de `.lineas/*.json` (las que el PM aun no cierra)."""
+    try:
+        rutas = sorted(glob.glob(os.path.join(root, ".lineas", "*.json")))
+    except OSError:
+        return []
+    lineas = []
+    for path in rutas:
+        try:
+            with open(path, encoding="utf-8") as f:
+                datos = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if (isinstance(datos, dict) and datos.get("status", "open") == "open"
+                and datos.get("branch")):
+            lineas.append(datos)
+    return lineas
+
+
+def _pms_libres(root: str, db, abiertas: list) -> list[str]:
+    """PMs que pueden lanzar: sin dev corriendo, sin entrega abierta y sin PR
+    registrado (el PR vive en una entrega abierta: sin abiertas no hay PR)."""
+    ocupados = set(_devs_corriendo(root, db))
+    for _pid, _path, _datos, pm, _ticket in abiertas:
+        if pm:
+            ocupados.add(pm)
+    return sorted(pm for pm in mailboxes(root)
+                  if pm != "PO" and pm_sessions.managed(pm) and pm not in ocupados)
+
+
+def _minutos(texto: str, today: datetime.datetime) -> float | None:
+    """Minutos entre `today` y el texto (FMT, o solo fecha = medianoche)."""
+    try:
+        momento = datetime.datetime.strptime(texto.strip(), FMT)
+    except ValueError:
+        m = re.match(r"(\d{4}-\d{2}-\d{2})", (texto or "").strip())
+        if not m:
+            return None
+        try:
+            momento = datetime.datetime.strptime(m.group(1), "%Y-%m-%d")
+        except ValueError:
+            return None
+        momento = momento.replace(tzinfo=today.tzinfo)
+    return (today - momento).total_seconds() / umbrales.SEG_POR_MIN
+
+
+def _edad_fila(celdas: list[str], today: datetime.datetime) -> float | None:
+    """Minutos desde Updated (o la fecha en State) de la fila, o None."""
+    actual = celdas[6].strip() if len(celdas) > 6 else ""
+    minutos = _minutos(actual, today) if actual else None
+    if minutos is None:
+        m = re.search(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2} [+-]\d{4}", _estado(celdas))
+        minutos = _minutos(m.group(0), today) if m else None
+    return minutos
+
+
+def _linea_en_main(project: str, branch: str, base: str | None) -> str | None:
+    """SHA del main local si el head de la rama ya esta ahi, o None.
+
+    Sin red (sin fetch): si el head es ancestro del main local, el merge ya
+    ocurrio; un main local atrasado solo retrasa el aviso, nunca lo inventa.
+    Sin trabajo propio (head == base) no hay nada que cerrar.
+    """
+    if not project or not branch:
+        return None
+    try:
+        head = subprocess.run(["git", "-C", project, "rev-parse", branch],
+                              capture_output=True, text=True).stdout.strip()
+        if not head or (base and head == base):
+            return None
+        main = None
+        for ref in ("refs/heads/main", "refs/remotes/origin/main"):
+            r = subprocess.run(["git", "-C", project, "rev-parse", ref],
+                               capture_output=True, text=True)
+            if r.returncode == 0 and r.stdout.strip():
+                main = r.stdout.strip()
+                break
+        if not main:
+            return None
+        viejo = subprocess.run(["git", "-C", project, "merge-base",
+                                "--is-ancestor", head, main], capture_output=True)
+        return main if viejo.returncode == 0 else None
+    except Exception:
+        return None
+
+
+def _oportunidades(root: str, gestion: str, today: datetime.datetime, db, estado: dict,
+                   filas: list[tuple[str, str, list[str]]],
+                   previo: dict[str, tuple[bool, bool]]) -> tuple[list[str], list[str]]:
+    """Lista de oportunidades para el PO (PO-PROACTIVO):
+
+    1. lanzables: pending de su lane sin choque en archivos con nada en curso
+       (`_archivos_ticket`), con un PM dueno libre (linea libre = sin entrega
+       abierta, sin dev corriendo y sin PR registrado). Sin `## Files` se
+       lista como «sin archivos declarados», no como lanzable.
+    2. cierres pendientes: linea abierta con su head ya en main.
+    3. esperas quietas mas alla de po_espera_min: fila reported, PR registrado
+       (mtime del recibo), y plazo vencido = vigilancia que ya aviso a PO y a
+       claude en corridas ANTERIORES (`previo`) y sigue igual.
+    4. trabas: pending cuya dependencia murio (todas sus filas en estado
+       terminal sin estar cerrada: no se va a entregar nunca).
+
+    Un solo mensaje [oportunidades] al PO, una linea por item con comando o
+    accion; solo si la lista cambia (firma), nada si esta vacia.
+    """
+    umbral_espera = umbrales.leer(root)["po_espera_min"]
+    por_ticket, cerrados = _lanzables_y_oportunidades_datos(filas)
     archivos_curso: set[str] = set()
     for t, cs in por_ticket.items():
         if any(_empieza(_estado(c), "in progress") for _, c in cs):
             archivos_curso |= _archivos_ticket(gestion, t)[1]
-    candidatos = []
-    for t in sorted({t for t, cs in por_ticket.items()
-                     if any(_empieza(_estado(c), "open", "pending") for _, c in cs)}):
+    abiertas = _entregas_abiertas(root)
+    libres = _pms_libres(root, db, abiertas)
+    items: list[tuple[str, str]] = []  # (linea del mensaje, etiqueta corta)
+
+    pendientes = sorted({t for t, cs in por_ticket.items()
+                         if any(_empieza(_estado(c), "open", "pending") for _, c in cs)})
+    for t in pendientes:
         epic, celdas = por_ticket[t][0]
-        deps = DEP_RE.findall(celdas[2] if len(celdas) > 2 else "")
+        pm = _pm_de_lane(celdas[1] if len(celdas) > 1 else "", libres)
+        if pm is None:
+            continue
+        deps = [d for d in DEP_RE.findall(celdas[2] if len(celdas) > 2 else "") if d != t]
         if any(d not in cerrados for d in deps):
             continue
         _, archivos = _archivos_ticket(gestion, t)
         if archivos & archivos_curso:
             continue
-        candidatos.append((t, epic, archivos))
-    lineas = [f"lanzable sin choque: {t} ({epic}): "
-              f"{', '.join(sorted(a)) if a else 'sin archivos declarados'}"
-              for t, epic, a in candidatos]
-    if not lineas:
-        lineas = ["lanzables sin choque: ninguno"]
+        if archivos:
+            items.append(
+                (f"lanzable: {t} ({epic}, {', '.join(sorted(archivos))}). "
+                 f"Comando: python3 scripts/inbox.py lanzar {root} --pm {pm} --ticket {t} "
+                 f"--prompt <ruta-al-prompt> --repo <repo>", t))
+        else:
+            items.append(
+                (f"sin archivos declarados: {t} ({epic}) no trae `## Files`, no es lanzable. "
+                 f"Accion: declara sus archivos en epic-*/tickets/{t}.md o muevelo a dropped: "
+                 f"python3 scripts/status.py marcar {gestion} {t} dropped --nota <porque>", t))
+
+    for ln in _lineas_abiertas(root):
+        sha_main = _linea_en_main(ln.get("project") or "", ln.get("branch") or "",
+                                  ln.get("base"))
+        if not sha_main:
+            continue
+        nombre = ln.get("linea") or ln.get("branch")
+        items.append(
+            (f"cierre pendiente: la linea {nombre} ({ln.get('pm') or '?'}) ya esta en main "
+             f"({sha_main[:12]}). Comando: python3 scripts/dev_worktree.py cerrar {root} "
+             f"--linea {nombre} --integrado {sha_main} --sincronizar", str(nombre)))
+
+    ahora = today.timestamp()
+    for t in sorted({t for t, cs in por_ticket.items()
+                      if any(_empieza(_estado(c), "reported") for _, c in cs)}):
+        epic, celdas = por_ticket[t][0]
+        minutos = _edad_fila(celdas, today)
+        if minutos is None or minutos <= umbral_espera:
+            continue
+        items.append(
+            (f"espera: {t} ({epic}) reported hace {minutos:.0f} min: {_estado(celdas)}. "
+             f"Accion: revisalo en STATUS y cierralo o devuelvelo", t))
+
+    for pid, path, datos, _pm, ticket in abiertas:
+        if "pr" not in datos:
+            continue
+        try:
+            quieto = (ahora - os.path.getmtime(path)) / umbrales.SEG_POR_MIN
+        except OSError:
+            continue
+        if quieto <= umbral_espera:
+            continue
+        items.append(
+            (f"espera: PR #{datos['pr']} ({ticket or pid}) registrado hace {quieto:.0f} min "
+             f"sin merge. Accion: avisa a claude para que revise y mergee "
+             f"(el PO no mergea)", f"PR #{datos['pr']}"))
+
+    vistos = estado.get("vigilancia")
+    if isinstance(vistos, dict):
+        actuales = {ticket: (epic, "|".join(celdas)) for epic, ticket, celdas in filas}
+        for ticket, reg in sorted(vistos.items()):
+            if not isinstance(reg, dict) or not previo.get(ticket, (False, False)) == (True, True):
+                continue
+            actual = actuales.get(ticket)
+            if actual is None or actual[1] != reg.get("hash"):
+                continue
+            quieto = (ahora - reg["visto"]) / umbrales.SEG_POR_MIN
+            items.append(
+                (f"plazo vencido: {ticket} ({actual[0]}) quieto hace {quieto:.0f} min pese a los "
+                 f"avisos a PO y claude. Accion: interven a mano (reasigna o cierra el ticket)",
+                 ticket))
+
+    for t in pendientes:
+        epic, celdas = por_ticket[t][0]
+        deps = [d for d in DEP_RE.findall(celdas[2] if len(celdas) > 2 else "") if d != t]
+        for d in sorted(set(deps)):
+            if d not in por_ticket or d in cerrados:
+                continue
+            estados = sorted({_estado(c).strip() for _, c in por_ticket[d]})
+            if not all(_empieza(e, *OPO_TERMINAL) for e in estados):
+                continue
+            items.append(
+                (f"traba: {t} ({epic}) espera a {d} ({', '.join(estados)}), que no se va a "
+                 f"entregar. Accion: saca la dependencia o mueve {t} a dropped: "
+                 f"python3 scripts/status.py marcar {gestion} {t} dropped --nota <porque>",
+                 f"{t}<-{d}"))
+
+    if not items:
+        lineas = ["oportunidades: ninguna"]
+    else:
+        lineas = [f"oportunidad: {texto}" for texto, _ in items]
     flags: list[str] = []
-    corriendo = _devs_corriendo(root, db)
-    libres = [pm for pm in mailboxes(root)
-              if pm != "PO" and pm_sessions.managed(pm) and pm not in corriendo]
-    lan = estado.setdefault("lanzables", {})
-    if not isinstance(lan, dict):
-        lan = estado["lanzables"] = {}
-    if candidatos and libres:
-        firma = "|".join(t for t, _, _ in candidatos)
-        if lan.get("firma") != firma:
-            detalle = "; ".join(f"{t} ({', '.join(sorted(a)) if a else 'sin archivos declarados'})"
-                                for t, _, a in candidatos)
-            send(root, "PO", "check",
-                 f"[aviso] lanzables sin choque: {detalle}. "
-                 f"PM sin dev corriendo: {', '.join(sorted(libres))}.")
-            lan["firma"] = firma
-            flags.append(f"PO: [aviso] lanzables sin choque: "
-                         f"{', '.join(t for t, _, _ in candidatos)}")
-    elif not candidatos:
-        lan.pop("firma", None)
+    opo = estado.setdefault("oportunidades", {})
+    if not isinstance(opo, dict):
+        opo = estado["oportunidades"] = {}
+    if items:
+        firma = "\n".join(clave for _, clave in items)
+        if opo.get("firma") != firma:
+            detalle = " · ".join(texto for texto, _ in items)
+            send(root, "PO", "check", f"[oportunidades] ({len(items)}): {detalle}")
+            opo["firma"] = firma
+            flags.append(f"PO: [oportunidades] {len(items)} items "
+                         f"({', '.join(etiqueta for _, etiqueta in items)})")
+    else:
+        opo.pop("firma", None)
     return lineas, flags
 
 
@@ -1232,7 +1486,7 @@ def diagnostico(root: str, today: datetime.datetime | None = None,
                 db_path: str | None = None) -> tuple[list[str], list[str]]:
     """Diagnostico EJEC-DP para `check`: por buzon (ultimo wake, actividad de
     sesion, sin-leer con conteo de wakes, veredicto) + vigilancia STOP/reported
-    + alerta de enjambre ocioso + lanzables sin choque + mensajes que exigen
+    + alerta de enjambre ocioso + oportunidades para el PO + mensajes que exigen
     respuesta ([decisión-dueño] o [bloqueo] de un PM o el PO, leídos o no) con
     antigüedad. Pasados dp_po_claude_min (60, el umbral que avisa a claude) sin
     respuesta, los pendientes van al buzón de claude en UN solo resumen por
@@ -1285,9 +1539,12 @@ def diagnostico(root: str, today: datetime.datetime | None = None,
             _guardar_estado(root, estado)  # R5 fix 1: persiste el corte aunque no haya STATUS
             return lineas, flags
         filas = _filas_status(gestion)
+        previo = {t: (bool(r.get("po")), bool(r.get("claude")))
+                  for t, r in ((estado.get("vigilancia") or {}).items())
+                  if isinstance(r, dict)}
         for parte in (_vigilancia(root, gestion, today, estado, filas),
                       _enjambre(root, gestion, today, db, estado, filas),
-                      _lanzables(root, gestion, db, estado, filas)):
+                      _oportunidades(root, gestion, today, db, estado, filas, previo)):
             lineas.extend(parte[0])
             flags.extend(parte[1])
         _guardar_estado(root, estado)

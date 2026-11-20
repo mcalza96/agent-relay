@@ -714,11 +714,44 @@ return {
         if (event.tool !== "shell" && event.tool !== "bash") return;
         const cmd = (event.input && event.input.command) || "";
         const sessionID = event.sessionID || "unknown";
+        // SEGUNDO-PLANO-HUECO inverso, devolución 2 (M-337, 2026-11-20):
+        // opencode separa el job en segundo plano (ya no desciende de la
+        // sesión), así que kill-ajeno lo bloqueaba aunque fuera propio. La
+        // primera versión registraba el `PID: N` del texto de salida, pero
+        // ese texto puede venir del proceso: result.output.output es el
+        // stdout del comando y result.content lo mezcla con el aviso del
+        // runtime, así que un proceso puede imprimir `PID: <víctima>` y
+        // lograr que se registre como propio. La autorización usa solo
+        // metadatos del lanzador (opencode-real v2.3.0): event.sessionID
+        // (la sesión que lanzó la llamada, la pone el runtime),
+        // event.input.background (el fondo lo pidió el agente o el guard,
+        // ambos del lado lanzador) y event.result.metadata.pid (el PID que
+        // el runtime observó al crear el job; el aviso `Command moved to
+        // the background…PID: N` sale de ese mismo registro, no del
+        // stdout). Sin metadata.pid no hay evidencia fiable: no se
+        // registra nada y el kill sigue bloqueado (fail-closed). El texto
+        // nunca se parsea como evidencia.
+        const res = event.result || {};
+        const md = res.metadata || {};
+        const outObj = res.output || {};
+        const pidMd = md.pid !== undefined ? md.pid : outObj.pid;
+        const notice = Array.isArray(res.content)
+          ? res.content.map((p) => (p && p.text) || "").join("\n")
+          : String((res.content && res.content[0] && res.content[0].text) || "");
+        if ((event.input && event.input.background === true) || /moved to the background/i.test(notice)) {
+          const pidStr = pidMd === null || pidMd === undefined ? "" : String(pidMd);
+          if (/^\d+$/.test(pidStr)) {
+            let set = launchedBySession.get(sessionID);
+            if (!set) { set = new Set(); launchedBySession.set(sessionID, set); }
+            set.add(pidStr);
+            return;
+          }
+          // sin PID del lanzador no hay nada fiable que registrar: sigue el camino viejo
+        }
+        // camino viejo `... & echo $!` (sin cambios, fuera del alcance M-337/M-329)
+        const out = (res.output && res.output.output) || "";
+        const combined = String(out) + "\n" + String(notice);
         if (!cmd.includes("&")) return;
-        // busca PID en la salida
-        const out = (event.result && event.result.output && event.result.output.output) || "";
-        const content = (event.result && event.result.content && event.result.content[0] && event.result.content[0].text) || "";
-        const combined = String(out) + "\n" + String(content);
         // si el comando fue `... & echo $!` el PID aparece en la salida
         if (/echo\s+\$\!/.test(cmd)) {
           const m = combined.match(/\b(\d{4,7})\b/);
