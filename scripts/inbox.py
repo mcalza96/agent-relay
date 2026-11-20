@@ -1337,8 +1337,8 @@ def _oportunidades(root: str, gestion: str, today: datetime.datetime, db, estado
             continue
         items.append(
             (f"espera: PR #{datos['pr']} ({ticket or pid}) registrado hace {quieto:.0f} min "
-             f"sin merge. Comando: python3 scripts/dev_worktree.py mergear {root} "
-             f"--pr {datos['pr']}", f"PR #{datos['pr']}"))
+             f"sin merge. Accion: avisa a claude para que revise y mergee "
+             f"(el PO no mergea)", f"PR #{datos['pr']}"))
 
     vistos = estado.get("vigilancia")
     if isinstance(vistos, dict):
@@ -1379,7 +1379,7 @@ def _oportunidades(root: str, gestion: str, today: datetime.datetime, db, estado
     if not isinstance(opo, dict):
         opo = estado["oportunidades"] = {}
     if items:
-        firma = "\n".join(texto for texto, _ in items)
+        firma = "\n".join(clave for _, clave in items)
         if opo.get("firma") != firma:
             detalle = " · ".join(texto for texto, _ in items)
             send(root, "PO", "check", f"[oportunidades] ({len(items)}): {detalle}")
