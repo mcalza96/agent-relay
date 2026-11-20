@@ -1,6 +1,8 @@
+import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync, statSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
-import { devWorktree, sesionTokens } from "./gestion.js";
+import { fileURLToPath } from "node:url";
+import { devWorktree, raizGestion, sesionTokens } from "./gestion.js";
 
 // Formato de `.bloqueos.log`: `fecha sid "cmd" regla [extra]`.
 // El lector es `scripts/firmas.py::_linea_bloqueo` (`"([^"]*)"`): no entiende
@@ -171,6 +173,52 @@ export function enforceSesionSoloPo(root, event, projectDir) {
     "que mirar con sesión: tu PM se lo pasa al PO, que levanta un localhost para el dueño.");
 }
 
+// SESION-RELEVADA (2026-11-20): una sesión de PM reemplazada no puede seguir
+// actuando. Si la sesión no es la registrada para su buzón, se bloquea lo que
+// muta estado; la lectura sigue permitida para que explique qué pasó. La
+// identidad y el registro viven en Python (`inbox.py relevada`: registro +
+// AGENT_RELAY_BUZON + título + lecturas); aquí solo el clasificador de
+// comandos. El guard nunca lee el registro de PM (candado
+// `test_no_hay_interruptor`).
+export function esComandoRelevadaBloqueable(cmd) {
+  for (const words of shellSegments(cmd.split("<<")[0])) {
+    const args = [...words];
+    while (args.length && /^\w+=/.test(args[0])) args.shift();
+    if (!args.length) continue;
+    if (/(^|\s)--(help|version)\b/.test(args.join(" "))) continue;
+    const prog = args[0].split("/").pop();
+    const resto = args.slice(1);
+    if (prog === "git") {
+      // `git -C dir push`: salta globales con valor como isGitBlocked.
+      let j = 0;
+      while (j < resto.length && resto[j].startsWith("-"))
+        j += (resto[j] === "-C" || resto[j] === "-c") ? 2 : 1;
+      if (resto[j] === "push") return true;
+      continue;
+    }
+    const pos = resto.filter(w => !w.startsWith("-"));
+    let modulo = null, sub = null;
+    if (prog === "relay" || prog === "relay.py") {
+      [modulo, sub] = pos;
+    } else if (/^python\d?$/.test(prog)) {
+      const script = pos[0];
+      if (!script || !script.endsWith(".py")) continue;
+      const tras = pos.slice(1);
+      const base = script.split("/").pop();
+      if (base === "inbox.py") [modulo, sub] = ["inbox", tras[0]];
+      else if (base === "dev_worktree.py") [modulo, sub] = ["dev_worktree", tras[0]];
+      else if (base === "relay.py") [modulo, sub] = tras;
+      else continue;
+    } else if (prog === "inbox.py") {
+      [modulo, sub] = ["inbox", pos[0]];
+    } else if (prog === "dev_worktree.py") {
+      [modulo, sub] = ["dev_worktree", pos[0]];
+    } else continue;
+    if (modulo === "inbox" && ["send", "ack", "lanzar"].includes(sub)) return true;
+    if (modulo === "dev_worktree" && sub) return true;
+  }
+  return false;
+}
 
 // DIST-PUBLICAR-R2: solo el dueño publica releases en agent-relay-releases
 // (antes solo estaba en el docstring de publicar.py). Dev y PM no crean
@@ -196,15 +244,62 @@ export function isPublicarBlocked(cmd) {
   return false;
 }
 
+function bajoGestion(path, projectDir) {
+  try {
+    const g = raizGestion(projectDir);
+    const abs = resolve(projectDir, path);
+    return abs === g || abs.startsWith(g + "/");
+  } catch { return false; }
+}
+
+export function enforceSesionRelevada(root, event, projectDir) {
+  const sessionID = event.sessionID || "unknown";
+  let etiqueta;
+  if (event.tool === "write" || event.tool === "edit") {
+    const path = event.input?.path || event.input?.filePath;
+    if (!path || !bajoGestion(path, projectDir)) return;
+    etiqueta = path;
+  } else if (event.tool === "shell" || event.tool === "bash") {
+    const command = event.input?.command || "";
+    if (!command || !esComandoRelevadaBloqueable(command)) return;
+    etiqueta = command;
+  } else return;
+  if (devWorktree(projectDir)) return; // devs: sin cambios
+  // La comparación vive en Python. Si la consulta falla (sin buzón, sin
+  // python), la regla se abstiene y las demás siguen: nunca convierte un
+  // comando bloqueado por otra regla en permitido.
+  let salida;
+  try {
+    const relayPy = fileURLToPath(new URL("../../scripts/relay.py", import.meta.url));
+    salida = execFileSync("python3", [relayPy, "inbox", "relevada", root, "--sesion", sessionID],
+      { encoding: "utf8", timeout: 10000, stdio: ["ignore", "pipe", "pipe"] }).trim();
+  } catch {
+    logBloqueo(root, sessionID, etiqueta, "error-plugin", "sesion-relevada");
+    return;
+  }
+  const m = salida.match(/^relevada\s+(\S+)\s+(\S+)/);
+  if (!m) return;
+  logBloqueo(root, sessionID, etiqueta, "sesion-relevada", m[1]);
+  throw new Error(`bloqueado: sesion-relevada (${m[1]}). Esta sesión fue reemplazada: ` +
+    `la vigente para ${m[1]} es ${m[2]}. Cierra esta sesión y sigue en la vigente. ` +
+    `La lectura sigue permitida (\`inbox.py read <inbox> ${m[1]}\`) para explicar qué pasó; ` +
+    `lo que muta estado (send/ack/lanzar, dev_worktree, git push, escrituras en gestión) está bloqueado.`);
+}
+
 export function enforcePublicarSoloDueno(root, event, projectDir) {
   if (event.tool !== "shell" && event.tool !== "bash") return;
   const command = event.input?.command || "";
   if (!isPublicarBlocked(command)) return;
   const rol = rolPregunta(event.sessionID || "unknown", projectDir, root);
-  if (rol.rol !== "dev" && rol.rol !== "pm") return;
-  logBloqueo(root, event.sessionID || "unknown", command, "publicar-solo-dueno", rol.detalle);
-  const destino = rol.rol === "dev" ? "--to <tu PM> --from dev-<tu ticket>" : "--to PO --from <tu buzón>";
-  throw new Error(`bloqueado: publicar-solo-dueno (${rol.rol}, ${rol.detalle}). Solo el dueño ` +
+  // DIST-PUBLICAR-R3: «solo el dueño publica» incluye al PO con buzón
+  // (rolPregunta no lo reconoce y lo usan otras reglas: no se toca).
+  const esPO = (process.env.AGENT_RELAY_BUZON || "").trim() === "PO";
+  if (rol.rol !== "dev" && rol.rol !== "pm" && !esPO) return;
+  const nombre = rol.rol ?? "po";
+  const detalle = rol.detalle ?? "AGENT_RELAY_BUZON";
+  logBloqueo(root, event.sessionID || "unknown", command, "publicar-solo-dueno", detalle);
+  const destino = nombre === "dev" ? "--to <tu PM> --from dev-<tu ticket>" : "--to PO --from <tu buzón>";
+  throw new Error(`bloqueado: publicar-solo-dueno (${nombre}, ${detalle}). Solo el dueño ` +
     `publica releases en agent-relay-releases. Si hace falta un release, pide por buzón con ` +
     `\`relay inbox send ${root} ${destino} "[publicar] <motivo>"\` y sigue con otro encargo.`);
 }

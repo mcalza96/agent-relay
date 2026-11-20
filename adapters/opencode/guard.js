@@ -6,6 +6,8 @@
 // `question` en sesiones dev y PM (rolPregunta: worktree dev o
 // AGENT_RELAY_BUZON=PM-* — el guard nunca lee el registro de PM;
 // PO y sesiones fuera de relay pasan),
+// `sesion-relevada` en sesiones PM/PO no registradas que mutan estado
+// (la comparación vive en `inbox.py relevada`; lectura y devs pasan),
 // y subagentes con rol de PM o dev.
 // Cada rechazo deja línea en inbox/.bloqueos.log (fecha, sesión, comando recortado, regla).
 // Errores del plugin dejan pasar el comando y lo anotan. Umbral configurable.
@@ -14,8 +16,8 @@ import { appendFileSync, existsSync, readFileSync, readdirSync, realpathSync } f
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { raizGestion } from "../lib/gestion.js";
-import { relayCmd } from "../lib/relay.js";
-import { enforceMensajeBuzon, enforcePmSession, enforcePublicarSoloDueno, enforceSesionSoloPo, enforceSkillInstalada, logBloqueo, rolPregunta, shellSegments } from "../lib/shell_guard.js";
+import { relayCmdPara } from "../lib/relay.js";
+import { enforceMensajeBuzon, enforcePmSession, enforcePublicarSoloDueno, enforceSesionRelevada, enforceSesionSoloPo, enforceSkillInstalada, logBloqueo, rolPregunta, shellSegments } from "../lib/shell_guard.js";
 export { isDirectPmLaunch, isMensajeConDolarExpandido, isPublicarBlocked, isSkillInstaladaDestructiva, rolPregunta, sesionToken } from "../lib/shell_guard.js";
 
 const SLEEP_UMBRAL = 5; // segundos, configurable por dueño
@@ -239,7 +241,7 @@ function managedCloseBlocked(words, target) {
     branches.some(branch => branch === data.branch || branch === "refs/heads/" + data.branch));
   if (!data) return null;
   const relayPy = fileURLToPath(new URL("../../scripts/relay.py", import.meta.url));
-  const citar = (...args) => relayCmd(relayPy, ...args).map((w, i) =>
+  const citar = (...args) => relayCmdPara(data.project, relayPy, ...args).map((w, i) =>
     (i === 1 || (i > 3 && !w.startsWith("-") && !/^(<SHA-[^>]*>|[0-9a-f]{5,64})$/.test(w)))
       ? shellQuote(w) : w).join(" ");
   let sha = "<SHA-main>";
@@ -322,7 +324,7 @@ const ROL_SUBAGENTE = /^\s*(pm|dev)\b/i;
 // fila 3) y mergear la cola+gate (mediana 162 s, fila 22): rojos en toda copia, igual
 // que cerrar/integrar/reubicar/descartar. Lo rápido (entregar, preview, linea, inbox,
 // focus, wake, status) queda verde por esAyudante.
-const LENTO = /verificar-commit|scripts\/suite\.sh|dev_worktree\.py\s+(cerrar|integrar|reubicar|descartar|registrar-pr|mergear)\b|relay(\.py)?\s+dev_worktree\s+(cerrar|integrar|reubicar|descartar|registrar-pr|mergear)\b/;
+const LENTO = /verificar-commit|scripts\/suite\.sh|dev_worktree\.py\s+(cerrar|integrar|reubicar|descartar|registrar-pr|mergear)\b|relay(\.py|\.pyz)?\s+dev_worktree\s+(cerrar|integrar|reubicar|descartar|registrar-pr|mergear)\b/;
 const LARGO = [
   LENTO,
   // La herramienta es el comando del segmento (directo, por npx/pnpm exec o node_modules/.bin).
@@ -442,8 +444,6 @@ export function serverDir(cmd, base) {
 // Tope de la máquina (dueño, 2026-11-12): 18 next dev en 35 min, cada uno en otro worktree o en
 // /tmp/prevNNN, saturaron el equipo hasta reiniciarlo. El duplicado por directorio no los veía.
 export const TOPE_SERVIDORES = 5;
-const DETENER = "python3 <skill>/scripts/relay.py dev_worktree detener-preview <inbox> --pid <PID> --puerto <PUERTO> " +
-  "--por <tu buzón> --motivo \"<por qué lo bajas>\"";
 
 // Servidores next escuchando en la máquina: { pid, port, cwd }.
 export function nextServers() {
@@ -488,6 +488,13 @@ return {
     const isSharedGit = sharedCheckout(projectDir, true);
     const repoDe = (dir) => { try { return gitPaths(dir)[1]; } catch { return null; } };
     const isApp = (dir) => { const repo = repoDe(dir); return repo !== null && repo === repoDe(projectDir); };
+    // DIST-MODO: el ejecutable del proyecto (binario o código) para los
+    // comandos que el guard sugiere. <skill> era el checkout: en modo
+    // binario apunta al relay.pyz del proyecto.
+    const relayPy = fileURLToPath(new URL("../../scripts/relay.py", import.meta.url));
+    const DETENER = relayCmdPara(project, relayPy, "dev_worktree", "detener-preview",
+      "<inbox>", "--pid", "<PID>", "--puerto", "<PUERTO>",
+      "--por", "<tu buzón>", "--motivo", "<por qué lo bajas>").join(" ");
 
     // hook antes de ejecutar herramienta
     await ctx.tool.hook("execute.before", async (event) => {
@@ -500,6 +507,8 @@ return {
             logBloqueo(inboxRoot, event.sessionID || "unknown", path, "escritura-principal");
             throw new Error("bloqueado: escritura-principal. Este dev trabaja en su worktree; usa la ruta de su encargo.");
           }
+          // SESION-RELEVADA (2026-11-20): una sesión de PM reemplazada no escribe en la gestión.
+          enforceSesionRelevada(inboxRoot, event, projectDir);
           return;
         }
         if (isSubagentRolBlocked(event.tool, event.input)) {
@@ -515,7 +524,7 @@ return {
           if (rol.rol === "dev" || rol.rol === "pm") {
             logBloqueo(inboxRoot, event.sessionID || "unknown", "question", "question", rol.detalle);
             const destino = rol.rol === "dev" ? "--to <tu PM> --from dev-<tu ticket>" : "--to PO --from <tu buzón>";
-            const [rcmd, ...rargs] = relayCmd(fileURLToPath(new URL("../../scripts/relay.py", import.meta.url)),
+            const [rcmd, ...rargs] = relayCmdPara(project, relayPy,
               "inbox", "send", inboxRoot, ...destino.split(" "), '"[bloqueo] <tu pregunta>"');
             throw new Error(`bloqueado: question (${rol.rol}, ${rol.detalle}). Ningún dev ni PM ` +
               `pregunta al humano: pregunta por buzón con \`${[rcmd, ...rargs].join(" ")}\` y termina ` +
@@ -533,6 +542,8 @@ return {
         enforceSkillInstalada(inboxRoot, event);
         enforceSesionSoloPo(inboxRoot, event, projectDir);
         enforceMensajeBuzon(inboxRoot, event);
+        // SESION-RELEVADA (2026-11-20): una sesión de PM reemplazada no muta estado.
+        enforceSesionRelevada(inboxRoot, event, projectDir);
         enforcePublicarSoloDueno(inboxRoot, event, projectDir);
         const dirServidor = serverDir(cmd, (event.input && event.input.workdir) || projectDir);
         const todos = dirServidor ? nextServers() : [];
@@ -575,7 +586,7 @@ return {
         if (gitRes.blocked) {
           logBloqueo(inboxRoot, sessionID, cmd, gitRes.regla, gitRes.detalle);
           if (gitRes.regla === "integrar-a-main") {
-            const [rcmd, ...rargs] = relayCmd(fileURLToPath(new URL("../../scripts/relay.py", import.meta.url)), "dev_worktree", "mergear", inboxRoot, "--pr", "<N>");
+            const [rcmd, ...rargs] = relayCmdPara(project, relayPy, "dev_worktree", "mergear", inboxRoot, "--pr", "<N>");
             throw new Error(`bloqueado: ${gitRes.regla} (${gitRes.detalle}). A main de la aplicación se entra solo con ` +
               `\`${[rcmd, ...rargs].join(" ")}\`: ` +
               `un pedido o una línea con su PR registrado, o un retoque tuyo (PR contra main de hasta +150 líneas, ` +
@@ -703,11 +714,44 @@ return {
         if (event.tool !== "shell" && event.tool !== "bash") return;
         const cmd = (event.input && event.input.command) || "";
         const sessionID = event.sessionID || "unknown";
+        // SEGUNDO-PLANO-HUECO inverso, devolución 2 (M-337, 2026-11-20):
+        // opencode separa el job en segundo plano (ya no desciende de la
+        // sesión), así que kill-ajeno lo bloqueaba aunque fuera propio. La
+        // primera versión registraba el `PID: N` del texto de salida, pero
+        // ese texto puede venir del proceso: result.output.output es el
+        // stdout del comando y result.content lo mezcla con el aviso del
+        // runtime, así que un proceso puede imprimir `PID: <víctima>` y
+        // lograr que se registre como propio. La autorización usa solo
+        // metadatos del lanzador (opencode-real v2.3.0): event.sessionID
+        // (la sesión que lanzó la llamada, la pone el runtime),
+        // event.input.background (el fondo lo pidió el agente o el guard,
+        // ambos del lado lanzador) y event.result.metadata.pid (el PID que
+        // el runtime observó al crear el job; el aviso `Command moved to
+        // the background…PID: N` sale de ese mismo registro, no del
+        // stdout). Sin metadata.pid no hay evidencia fiable: no se
+        // registra nada y el kill sigue bloqueado (fail-closed). El texto
+        // nunca se parsea como evidencia.
+        const res = event.result || {};
+        const md = res.metadata || {};
+        const outObj = res.output || {};
+        const pidMd = md.pid !== undefined ? md.pid : outObj.pid;
+        const notice = Array.isArray(res.content)
+          ? res.content.map((p) => (p && p.text) || "").join("\n")
+          : String((res.content && res.content[0] && res.content[0].text) || "");
+        if ((event.input && event.input.background === true) || /moved to the background/i.test(notice)) {
+          const pidStr = pidMd === null || pidMd === undefined ? "" : String(pidMd);
+          if (/^\d+$/.test(pidStr)) {
+            let set = launchedBySession.get(sessionID);
+            if (!set) { set = new Set(); launchedBySession.set(sessionID, set); }
+            set.add(pidStr);
+            return;
+          }
+          // sin PID del lanzador no hay nada fiable que registrar: sigue el camino viejo
+        }
+        // camino viejo `... & echo $!` (sin cambios, fuera del alcance M-337/M-329)
+        const out = (res.output && res.output.output) || "";
+        const combined = String(out) + "\n" + String(notice);
         if (!cmd.includes("&")) return;
-        // busca PID en la salida
-        const out = (event.result && event.result.output && event.result.output.output) || "";
-        const content = (event.result && event.result.content && event.result.content[0] && event.result.content[0].text) || "";
-        const combined = String(out) + "\n" + String(content);
         // si el comando fue `... & echo $!` el PID aparece en la salida
         if (/echo\s+\$\!/.test(cmd)) {
           const m = combined.match(/\b(\d{4,7})\b/);

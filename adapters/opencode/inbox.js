@@ -26,7 +26,7 @@ import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { raizGestion } from "../lib/gestion.js";
-import { relayCmd } from "../lib/relay.js";
+import { relayCmdPara } from "../lib/relay.js";
 
 export function createInbox(PROJECT) {
 // The mailbox is read from .scrum.toml on every use, never once at load: the service outlives a
@@ -46,7 +46,7 @@ function wake(file) {
   timers.set(m[1], setTimeout(() => {
     timers.delete(m[1]);
     try {
-      const [cmd, ...args] = relayCmd(RELAY, "despertar", root(), m[1]);
+      const [cmd, ...args] = relayCmdPara(PROJECT, RELAY, "despertar", root(), m[1]);
       spawn(cmd, args, { detached: true, stdio: "ignore" }).unref();
     } catch {}
   }, 2000));
@@ -67,10 +67,10 @@ function lanzarKick() {
 
 function pending(title, sessionID) {
   try {
-    const [, ...args] = relayCmd(RELAY, "inbox", "pending", root());
+    const [cmd, ...args] = relayCmdPara(PROJECT, RELAY, "inbox", "pending", root());
     if (title) args.push("--titulo", title); // la regla «existe un buzón con ese nombre» vive en Python
     if (sessionID) args.push("--sesion", sessionID); // la identidad por sesión vive en Python (buzon_propio)
-    return execFileSync("python3", args, { encoding: "utf8", timeout: 3000 }).trim();
+    return execFileSync(cmd, args, { encoding: "utf8", timeout: 3000 }).trim();
   } catch {
     return "";
   }
@@ -98,7 +98,7 @@ return {
     setInterval(() => {
       arm();
       run("python3", LANZAR, root(), "--repo", PROJECT);   // the retry re-evaluates freed caps
-      const [cmd, ...args] = relayCmd(RELAY, "despertar", "--reap", PROJECT);
+      const [cmd, ...args] = relayCmdPara(PROJECT, RELAY, "despertar", "--reap", PROJECT);
       run(cmd, ...args); // the app repo, never the mailbox: its commits carry the candados
     }, 60_000);
     await api.session.hook("context", async (req) => {

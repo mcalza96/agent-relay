@@ -4,7 +4,7 @@ import argparse
 import os
 from pathlib import Path
 
-from gestion import raiz_gestion
+from gestion import raiz_gestion, modo_relay
 
 # Módulos que en modo auto-hospedado (D-12) viven como fuentes versionadas en el
 # propio repo en vez de como stubs que cargan la skill.
@@ -33,8 +33,24 @@ _sys.path.insert(0, _os.path.join(_skill, "scripts"))
 globals().update(_runpy.run_path(_os.path.join(_skill, "scripts", "{name}.py"), run_name=__name__))
 '''
 
+# DIST-MODO: en modo binario el stub ejecuta el relay.pyz del proyecto
+# (relativo al stub: sobrevive la mudanza del proyecto). Lleva la marca
+# Generado por para que init lo reemplace sin --replace, igual que el otro.
+PY_BINARIO = '''#!/usr/bin/env python3
+# Generado por relay init en modo binario. Ejecuta el binario del proyecto.
+import os as _os
+import sys as _sys
+_pyz = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "..", "relay.pyz")
+_os.execv(_sys.executable, [_sys.executable, _pyz, "{name}", *_sys.argv[1:]])
+'''
 
-def entries():
+
+def modo(project) -> str:
+    """Cómo corre este proyecto ("binario" o "codigo", DIST-MODO)."""
+    return modo_relay(str(project))
+
+
+def entries(modo="codigo"):
     files = {".opencode/lib/scrum.js": JS_LOADER}
     for name in ("inbox", "guard"):
         factory = "create" + name.title()
@@ -44,8 +60,9 @@ import {{ load }} from "../lib/scrum.js";
 const {{ {factory} }} = await load("adapters/opencode/{name}.js");
 export default {factory}(fileURLToPath(new URL("../../", import.meta.url)));
 '''
+    stub = PY_BINARIO if modo == "binario" else PY_ENTRY
     for name in ("inbox", "focus", "archivar", "gestion"):
-        files[f"scripts/{name}.py"] = PY_ENTRY.format(name=name)
+        files[f"scripts/{name}.py"] = stub.format(name=name)
     return files
 
 
@@ -128,10 +145,11 @@ def entradas_plugins() -> dict:
             if not relative.startswith("scripts/")}
 
 
-def install(project, check=False, replace=False):
+def install(project, check=False, replace=False, modo=None):
     errors = []
     auto = modo_auto_hospedado(project)
-    for relative, content in entries().items():
+    modo = modo if modo is not None else modo_relay(str(project))
+    for relative, content in entries(modo).items():
         path = Path(project) / relative
         old = path.read_text() if path.exists() else None
         if old == content:
@@ -140,11 +158,13 @@ def install(project, check=False, replace=False):
             fuente = contenido_fuente(relative[8:-3])
             if fuente is not None and old == fuente:
                 continue
-        if check or (old is not None and "Generado por scrum-kanban-agents/scripts/install.py" not in old and not replace):
+        if check or (old is not None and "Generado por scrum-kanban-agents/scripts/install.py" not in old and "Generado por relay init" not in old and not replace):
             errors.append(relative)
             continue
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(content)
+    if modo == "binario" and not (Path(project) / "relay.pyz").is_file():
+        errors.append("relay.pyz (falta: instala con el pyz)")
     # El antiguo helper solo servía a las copias de los plugins.
     legacy = Path(project) / ".opencode/lib/gestion.js"
     if legacy.exists():
@@ -156,6 +176,35 @@ def install(project, check=False, replace=False):
     if replicas.exists():
         errors.extend(str(p) for p in replicas.rglob("*") if p.is_file())
     return errors
+
+
+def fija_modo_binario(project) -> None:
+    """Declara `relay = "binario"` en el .scrum.toml del proyecto (DIST-MODO).
+
+    Reemplaza la línea relay si existe, si no la agrega. No toca el resto.
+    Además ignora el binario en git si el proyecto ya tiene .gitignore.
+    """
+    import re
+    toml = Path(project) / ".scrum.toml"
+    linea = 'relay = "binario"\n'
+    if toml.exists():
+        texto = toml.read_text(encoding="utf-8")
+        if re.search(r"(?m)^\s*relay\s*=", texto):
+            texto = re.sub(r"(?m)^\s*relay\s*=.*$", 'relay = "binario"', texto)
+            toml.write_text(texto, encoding="utf-8")
+        else:
+            if texto and not texto.endswith("\n"):
+                texto += "\n"
+            toml.write_text(texto + linea, encoding="utf-8")
+    else:
+        toml.write_text(linea, encoding="utf-8")
+    gitignore = Path(project) / ".gitignore"
+    if gitignore.exists():
+        actual = gitignore.read_text(encoding="utf-8")
+        if "relay.pyz" not in actual:
+            if actual and not actual.endswith("\n"):
+                actual += "\n"
+            gitignore.write_text(actual + "relay.pyz\n", encoding="utf-8")
 
 
 if __name__ == "__main__":
