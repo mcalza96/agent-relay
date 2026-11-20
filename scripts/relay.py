@@ -13,16 +13,19 @@ import sys
 import zipfile
 from pathlib import Path
 
-MIN_PYTHON = (3, 9)
+MIN_PYTHON = (3, 10)
 
 
 def _revisa_python(actual=None):
     """None si el intérprete alcanza el mínimo, o el mensaje de error.
 
-    Mínimo medido (DIST-BIN): la gramática de scripts/ exige 3.8 (`:=` en
-    archivar y pm_sessions) y las APIs exigen 3.9 (`str.removeprefix` en
-    dev_worktree, `str.removesuffix` en pr_watch y lanzar). Nada de
-    sintaxis ni APIs de 3.10+ en scripts/.
+    Mínimo medido (DIST-BIN, devolución M-266, verificado con el 3.9.6
+    real de macOS `/usr/bin/python3`, no solo con `ast`): los `X | Y`
+    en anotaciones evaluadas en runtime (PEP 604, 3.10+) de install,
+    despliegue y pm_sessions (sin `from __future__ import annotations`)
+    revientan en 3.9 con `TypeError` al importar, antes de hacer nada
+    útil. La puerta corta limpio (rc 2) porque `relay.py` sí parsea en
+    3.9 y sale antes de importar ningún submódulo.
     """
     version = tuple(actual) if actual is not None else sys.version_info[:2]
     if tuple(version[:2]) < MIN_PYTHON:
@@ -72,20 +75,13 @@ def cita(modulo: str, *args: str) -> str:
     return shlex.join(invoca(modulo, *args))
 
 
-def _texto_tiene_main(texto):
+def _declara_main(texto):
     try:
         arbol = ast.parse(texto)
     except (SyntaxError, ValueError):
         return False
     return any(isinstance(nodo, (ast.FunctionDef, ast.AsyncFunctionDef))
                and nodo.name == "main" for nodo in arbol.body)
-
-
-def _tiene_main(path: Path) -> bool:
-    try:
-        return _texto_tiene_main(path.read_text(encoding="utf-8"))
-    except OSError:
-        return False
 
 
 def _fuentes():
@@ -121,7 +117,7 @@ def _fuentes():
 def modulos() -> dict:
     """Nombre -> módulo de `scripts/` con `main()`, sin `relay`."""
     return {nombre: nombre for nombre, texto in _fuentes()
-            if nombre != "relay" and _texto_tiene_main(texto)}
+            if nombre != "relay" and _declara_main(texto)}
 
 
 def cmd_init(args) -> int:
