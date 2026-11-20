@@ -7,6 +7,7 @@
 (E2) Un SCRUM_SELF_HOSTED global no autoriza ningún checkout: solo la ruta
     listada del checkout autorizado da True.
 """
+import json
 import os
 import shutil
 import subprocess
@@ -119,6 +120,49 @@ class ModoAutoHospedadoTest(unittest.TestCase):
             self.assertEqual(dw.metadata(data["directory"])["gestion"], str(self.root.parent))
         finally:
             self.cleanup_worktree(data["directory"])
+
+    def test_linea_con_inbox_modificado_por_su_ticket_lanza(self):
+        """D12-BASE (1): la línea cambia inbox.py en su ticket y aun así lanza.
+
+        La comparación de fuentes va contra origin/main, no contra la skill:
+        la skill está al día y la base de la línea trae el rework.
+        """
+        self.init_repo(auto=False, fuentes=True)
+        self.autorizar(self.project)
+        self.git("checkout", "-qb", "pm/base")
+        with open(self.project / "scripts" / "inbox.py", "a", encoding="utf-8") as f:
+            f.write("\n# rework del ticket de la línea\n")
+        self.git("add", "scripts/inbox.py")
+        self.git("commit", "-qm", "Rework de inbox en la línea")
+        # El principal vuelve a main limpio: el rework vive en pm/base,
+        # como el rework de una línea vive en su worktree, no en el principal.
+        self.git("checkout", "-q", "main")
+        (self.root / ".lineas").mkdir(exist_ok=True)
+        (self.root / ".lineas" / "base.json").write_text(
+            json.dumps({"linea": "base", "pm": "PM-test",
+                        "project": str(self.project), "branch": "pm/base",
+                        "status": "open"}), encoding="utf-8")
+        data = dw.prepare(str(self.root), self.entry("T-9--PM-test--009", linea="base"))
+        try:
+            self.assertTrue(Path(data["directory"]).is_dir())
+            self.assertEqual(data["base"], self.git("rev-parse", "pm/base"))
+        finally:
+            self.cleanup_worktree(data["directory"])
+
+    def test_skill_desfasada_de_main_sigue_rechazando(self):
+        """D12-BASE (2): skill con un módulo distinto de origin/main ⇒ rechaza."""
+        self.init_repo(auto=False, fuentes=True)
+        self.autorizar(self.project)
+        # Skill desfasada: su inbox.py ya no es el de origin/main. El principal
+        # trae ese mismo contenido en el árbol de trabajo (pasa el gate de
+        # install) para que el rechazo lo decida la validación de la base.
+        with open(self.fake_skill / "scripts" / "inbox.py", "a", encoding="utf-8") as f:
+            f.write("\n# skill vieja\n")
+        with open(self.project / "scripts" / "inbox.py", "a", encoding="utf-8") as f:
+            f.write("\n# skill vieja\n")
+        with self.assertRaisesRegex(ValueError, "desfasada de origin/main"):
+            dw.prepare(str(self.root), self.entry())
+        self.assert_sin_worktree("T-1--PM-test--001")
 
     def test_consumidor_con_stub_ausente_o_alterado_se_rechaza_antes_del_cli(self):
         """El ticket no puede activar el modo auto-hospedado para colar stubs malos."""

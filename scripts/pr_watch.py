@@ -6,12 +6,12 @@ import fcntl
 import json
 from pathlib import Path
 import re
-import shlex
 import subprocess
 from urllib.parse import quote, urlsplit
 
 import gestion
 import inbox
+import relay
 import umbrales
 
 REPOSITORY = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*")
@@ -194,9 +194,8 @@ def _pending_closures(repo: str, root: Path, name: str, gracia_min: float | None
             main = subprocess.run(['git', '-C', repo, 'rev-parse', '--verify', 'refs/remotes/origin/main'],
                                   capture_output=True, text=True)
             sha = main.stdout.strip() if main.returncode == 0 else '<SHA-origin-main-actual>'
-            command = shlex.join(['python3', str(Path(__file__).resolve().with_name('dev_worktree.py')),
-                                 'cerrar', str(root), '--pedido', request,
-                                 '--integrado', sha, '--sincronizar'])
+            command = relay.cita('dev_worktree', 'cerrar', str(root), '--pedido', request,
+                                 '--integrado', sha, '--sincronizar')
             token = f"[cierre:{name}#{pr['number']}@{request}]"
             text = (f"[encargo] Cierre pendiente tras merge: {pr['html_url']}; pedido {request}, "
                     f"recibo {data.get('status')}. El PO debe verificar y cerrar preview/worktree "

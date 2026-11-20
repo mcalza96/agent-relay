@@ -206,7 +206,9 @@ class RepartoTest(unittest.TestCase):
     def test_inbox_js_invoca_al_despachador(self):
         with open(INBOX_JS, encoding="utf-8") as f:
             src = f.read()
-        self.assertIn('join(dirname(SCRIPT), "despertar.py")', src)
+        # RELAY-CLI: el plugin despierta por relay (mismo despachador despertar, sin .py directo)
+        self.assertIn('relayCmd(RELAY, "despertar"', src)
+        self.assertNotIn("despertar.py", src)
         self.assertNotIn("../adapters/opencode/wake.py", src)
 
 

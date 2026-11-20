@@ -180,7 +180,7 @@ los muevas (el guard lo bloquea, regla `skill-instalada`); avisa al dueño.
 Para revisar un reporte, primero lista sus comandos:
 
 ```sh
-python3 scripts/check_report.py reports/T-07.md
+relay check_report reports/T-07.md
 ```
 
 Después de leerlos, puedes ejecutarlos con `--run --cwd /ruta/al/repo`, o seleccionar un

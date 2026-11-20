@@ -144,7 +144,7 @@ class Candado1TramosExactos(Base):
                     mtime_iso="2026-11-18T12:00:00-03:00")
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
-            rc = dream.main(["dream.py", "ciclo", self.gestion])
+            rc = dream.main(["ciclo", self.gestion])
         self.assertEqual(rc, 0)
         self.assertIn("T1 | 420 | 0 | 0 | 10080 | 10800 | 0",
                       buf.getvalue())
@@ -218,7 +218,7 @@ class ReworkSoloLectura(Base):
         antes = self._arbol(ses)
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
-            rc = dream.main(["dream.py", "ciclo", self.gestion])
+            rc = dream.main(["ciclo", self.gestion])
         self.assertEqual(rc, 0)
         self.assertIn("T1 | 420 | 0 | 0 | 10080 | 10800 | 0",
                       buf.getvalue())

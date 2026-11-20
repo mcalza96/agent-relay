@@ -1,22 +1,22 @@
 // opencode (v2) plugin: every PM turn starts with its own unread messages from inbox/.
 // Install: scripts/install.py creates an entrypoint; this implementation stays in the skill.
 //
-// It appends `inbox.py pending --titulo <título> --sesion <id>` to the user's message right
+// It appends `relay inbox pending --titulo <título> --sesion <id>` to the user's message right
 // before the model call. Python resuelve la identidad en buzon_propio(): AGENT_RELAY_BUZON,
-// el último buzón que esa sesión leyó con `inbox.py read`, o el título si nombra un buzón
+// el último buzón que esa sesión leyó con `relay inbox read`, o el título si nombra un buzón
 // exacto; sin identidad conocida no imprime nada, así ninguna sesión ve buzones ajenos. The line is
 // not stored in the session, so it neither grows the history nor shows up after it was acked.
 // Dev sessions (subagents, with a parentID) never get it. Any failure is ignored: a plugin must
 // never block a turn. After every `opencode upgrade`, run scripts/opencode_inbox_smoke.sh.
 //
 // It also wakes idle PMs: it watches inbox/ and, on any change to a mailbox, starts the
-// dispatcher for it. despertar.py reads the mailbox→driver registry and calls that harness's
+// dispatcher for it. `relay despertar` reads the mailbox→driver registry and calls that harness's
 // driver; with no registered session, no driver, or a desktop-app session, it logs one line
-// and does nothing (`inbox.py check` catches the unread mail: hook+check, no new mechanisms).
+// and does nothing (`relay inbox check` catches the unread mail: hook+check, no new mechanisms).
 // It runs here because the service outlives every turn; a waker started from a PM's shell command
 // left no trace in a real run. The dispatcher decides whether there is anything new to wake for.
 //
-// Lanzador: el PM deja `inbox.py lanzar --pm PM-x --ticket CAL-n --prompt <ruta>`
+// Lanzador: el PM deja `relay inbox lanzar --pm PM-x --ticket CAL-n --prompt <ruta>`
 // que escribe en `inbox/.lanzar/`. El plugin observa esa carpeta y arranca la sesión del dev con
 // `opencode run`. Vive en el servicio (igual que wake.py) porque un hijo del shell del PM no
 // sobrevive al turno. Tope: 10 devs en la máquina, sin tope por PM (documentado en lanzar.py).
@@ -26,16 +26,16 @@ import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { raizGestion } from "../lib/gestion.js";
+import { relayCmd } from "../lib/relay.js";
 
 export function createInbox(PROJECT) {
 // The mailbox is read from .scrum.toml on every use, never once at load: the service outlives a
 // move of the mailbox, and on 2026-11-05 a path fixed at 11:55 kept writing to the old folder and
 // recreated it every minute after .scrum.toml changed at 12:54, while nobody watched the new one.
 const root = () => join(raizGestion(PROJECT), "inbox");
-const SCRIPT = process.env.INBOX_PY ||
-  fileURLToPath(new URL("../../scripts/inbox.py", import.meta.url));
-const WAKE = join(dirname(SCRIPT), "despertar.py");
-const LANZAR = join(dirname(SCRIPT), "../adapters/opencode/lanzar.py");
+const SCRIPTS = dirname(fileURLToPath(new URL("../../scripts/relay.py", import.meta.url)));
+const RELAY = process.env.RELAY_PY || join(SCRIPTS, "relay.py");
+const LANZAR = join(SCRIPTS, "../adapters/opencode/lanzar.py");
 const timers = new Map();
 let lanzarTimer = null;
 
@@ -46,27 +46,28 @@ function wake(file) {
   timers.set(m[1], setTimeout(() => {
     timers.delete(m[1]);
     try {
-      spawn("python3", [WAKE, root(), m[1]], { detached: true, stdio: "ignore" }).unref();
+      const [cmd, ...args] = relayCmd(RELAY, "despertar", root(), m[1]);
+      spawn(cmd, args, { detached: true, stdio: "ignore" }).unref();
     } catch {}
   }, 2000));
 }
 
-function run(script, ...args) {
+function run(cmd, ...args) {
   if (!existsSync(root())) return; // a stale mailbox: never recreate it
-  try { spawn("python3", [script, ...args], { detached: true, stdio: "ignore" }).unref(); } catch {}
+  try { spawn(cmd, args, { detached: true, stdio: "ignore" }).unref(); } catch {}
 }
 
 function lanzarKick() {
   if (lanzarTimer) clearTimeout(lanzarTimer);
   lanzarTimer = setTimeout(() => {
     lanzarTimer = null;
-    run(LANZAR, root(), "--repo", PROJECT);
+    run("python3", LANZAR, root(), "--repo", PROJECT);
   }, 800);
 }
 
 function pending(title, sessionID) {
   try {
-    const args = [SCRIPT, "pending", root()];
+    const [, ...args] = relayCmd(RELAY, "inbox", "pending", root());
     if (title) args.push("--titulo", title); // la regla «existe un buzón con ese nombre» vive en Python
     if (sessionID) args.push("--sesion", sessionID); // la identidad por sesión vive en Python (buzon_propio)
     return execFileSync("python3", args, { encoding: "utf8", timeout: 3000 }).trim();
@@ -96,8 +97,9 @@ return {
     arm();
     setInterval(() => {
       arm();
-      run(LANZAR, root(), "--repo", PROJECT);   // the retry re-evaluates freed caps
-      run(WAKE, "--reap", PROJECT); // the app repo, never the mailbox: its commits carry the candados
+      run("python3", LANZAR, root(), "--repo", PROJECT);   // the retry re-evaluates freed caps
+      const [cmd, ...args] = relayCmd(RELAY, "despertar", "--reap", PROJECT);
+      run(cmd, ...args); // the app repo, never the mailbox: its commits carry the candados
     }, 60_000);
     await api.session.hook("context", async (req) => {
       try {

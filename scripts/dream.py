@@ -94,7 +94,7 @@ import sys
 
 import archivo_sesiones
 import firmas
-from umbrales import ARCHIVO as UMBRALES_ARCHIVO
+import umbrales as umbrales_mod
 
 DIR = ".sesiones"
 DREAM = "dream"
@@ -304,9 +304,9 @@ def preparar(gestion: str) -> str:
              else datetime.datetime.now().astimezone().date().isoformat())
     nombre = f"{desde_fila}-{hasta_fila}.json"
     agregadas = _agregar(nuevas)
-    atipicos = (_atipicos_ticket(nuevas, _actual(gestion, TICKET_ACTUAL))
+    atipicos = (_atipicos_ticket(nuevas, _vigente(gestion, TICKET_ACTUAL))
                 + _atipicos_gate(gestion, desde, hasta,
-                                 _actual(gestion, GATE_ACTUAL)))
+                                 _vigente(gestion, GATE_ACTUAL)))
     paquete = {"desde": desde, "hasta": hasta,
                "desde_fila": desde_fila, "hasta_fila": hasta_fila,
                "sesiones": len(nuevas), "firmas": agregadas,
@@ -748,9 +748,9 @@ def recalcular(gestion: str) -> str:
 # nunca el archivo de umbrales: lo aplica el dueño editándolo).
 UMBRAL_MIN_N = 20
 VENTANA_DIAS = 30
-# Claves del valor vigente en <gestion>/umbrales.json (ver `actual_s`): hoy no
-# existen en POR_DEFECTO y por eso `actual_s` sale null hasta que el dueño las
-# agregue; se leen del JSON crudo sin validar para no exigirlas.
+# Claves del valor vigente en <gestion>/umbrales.json (ver `actual_s`):
+# viven en POR_DEFECTO con 0 = sin umbral y se leen SOLO vía
+# `umbrales.leer(gestion)` (chokepoint único, UMBRALES-DREAM).
 TICKET_ACTUAL = "ticket_p90_s"
 GATE_ACTUAL = "gate_p90_s"
 
@@ -799,7 +799,7 @@ def _cambio_umbrales(gestion: str) -> datetime.datetime | None:
     Último commit que tocó `<gestion>/umbrales.json`; sin git, su mtime; sin
     archivo, None (la ventana cae al máximo de 30 días).
     """
-    path = os.path.join(gestion, UMBRALES_ARCHIVO)
+    path = os.path.join(gestion, umbrales_mod.ARCHIVO)
     repo = _repo_de(gestion)
     if repo is not None and os.path.isfile(path):
         try:
@@ -890,18 +890,18 @@ def _p90(vals: list):
     return s[max(0, min(k, len(s) - 1))]
 
 
-def _actual(gestion: str, clave: str):
-    """Valor vigente en <gestion>/umbrales.json, o None si no hay."""
-    try:
-        with open(os.path.join(gestion, UMBRALES_ARCHIVO),
-                  encoding="utf-8") as f:
-            datos = json.load(f)
-    except (OSError, ValueError):
-        return None
-    valor = datos.get(clave) if isinstance(datos, dict) else None
+def _vigente(gestion: str, clave: str):
+    """Valor vigente vía el chokepoint `umbrales.leer`, o None si no hay.
+
+    `0` = sin umbral (POR_DEFECTO): sin umbral vigente no hay atípicos,
+    y `0` nunca se compara como umbral (`duracion_s > 0` sería «todo es
+    atípico»). Un archivo inválido cae a los defaults vía `leer` (avisa
+    con `[bloqueo]` por stderr), igual que el resto de los lectores.
+    """
+    valor = umbrales_mod.leer(gestion).get(clave)
     if isinstance(valor, bool) or not isinstance(valor, (int, float)):
         return None
-    return valor
+    return valor or None
 
 
 def _propuesta(durs: list, globales: list, actual) -> dict:
@@ -951,9 +951,9 @@ def umbrales(gestiones: list[str]) -> str:
     for lote in lotes:
         gestion = lote["gestion"]
         prop_ticket = _propuesta(lote["ticket"], glob_ticket,
-                                 _actual(gestion, TICKET_ACTUAL))
+                                 _vigente(gestion, TICKET_ACTUAL))
         prop_gate = _propuesta(lote["gate"], glob_gate,
-                               _actual(gestion, GATE_ACTUAL))
+                               _vigente(gestion, GATE_ACTUAL))
         _escribir_json(os.path.join(gestion, DIR, DREAM, PROPUESTOS), {
             "fecha": ahora.isoformat(timespec="seconds"),
             "ventana": {"desde": lote["desde"].isoformat(timespec="seconds"),
@@ -972,6 +972,23 @@ def umbrales(gestiones: list[str]) -> str:
 # firma `{clase: "atipico", clave: <causa>}` con caso (1 sesión) vs patrón
 # (≥2) vs sistémica (relay en ≥2 proyectos), e informes generados por código.
 CAUSAS_ARCHIVO = "causas.json"
+# Clave del mínimo de caracteres de la cita en <gestion>/umbrales.json (ver
+# `POR_DEFECTO`): vive ahí, la aplica el dueño editándola; el dream la lee
+# SOLO vía `umbrales.leer` (chokepoint único, UMBRALES-DREAM).
+CITA_MINIMA = "cita_minima"
+
+
+def _cita_minima(gestion: str):
+    """Mínimo vigente de caracteres de la cita, vía `umbrales.leer`.
+
+    Sin el archivo rigen los defaults en silencio; un archivo inválido cae
+    a los defaults vía `leer` (avisa con `[bloqueo]` por stderr). Un valor
+    no numérico cae al default sin tumbar la validación.
+    """
+    valor = umbrales_mod.leer(gestion).get(CITA_MINIMA)
+    if isinstance(valor, bool) or not isinstance(valor, (int, float)):
+        return umbrales_mod.POR_DEFECTO[CITA_MINIMA]
+    return valor
 
 
 def _atipicos_ticket(nuevas: list[dict], umbral) -> list[dict]:
@@ -1074,9 +1091,10 @@ def motivo_causa(gestion: str, causa) -> str | None:
     """Motivo de rechazo de una entrada `causas` o None si se acepta.
 
     Orden = diseño §2: (1) la sesión existe en `.sesiones`, (2) la cita
-    está literal en esa sesión, (3) la causa es del catálogo (`otra`
-    exige `descripcion`). El `origen` que traiga el agente se ignora: se
-    deriva de la causa con `firmas.origen_causa`.
+    está literal en esa sesión, (3) la cita alcanza el mínimo de caracteres
+    vigente (`cita_minima` en umbrales.json, default 20), (4) la causa es
+    del catálogo (`otra` exige `descripcion`). El `origen` que traiga el
+    agente se ignora: se deriva de la causa con `firmas.origen_causa`.
     """
     if not isinstance(causa, dict):
         return "causa malformada (no es objeto)"
@@ -1091,6 +1109,10 @@ def motivo_causa(gestion: str, causa) -> str | None:
         return "cita ausente o vacía"
     if not _cita_literal(gz, cita):
         return "cita ausente: no aparece literal en la sesión archivada"
+    minimo = _cita_minima(gestion)
+    if len(cita.strip()) < minimo:
+        return (f"cita demasiado corta: {len(cita.strip())} < {minimo} "
+                "caracteres")
     clave = causa.get("causa")
     if clave == "otra":
         if _es_vacio(causa.get("descripcion")):
@@ -1218,10 +1240,10 @@ def informe_mantenedor(gestiones: list[str],
                        destino: str | None = None) -> tuple[str, str]:
     """Junta las causas relay de las gestiones en el informe del mantenedor.
 
-    Escribe `dream/informe-mantenedor-<fecha>.md` (relativo al cwd, que es
-    `agent-relay-gestion` en uso normal) o `destino`, y devuelve
-    (resumen, destino). Sin causas relay validadas escribe el informe
-    vacío igual (queda constancia de la corrida).
+    Escribe `<gestion-mantenedor>/dream/informe-mantenedor-<fecha>.md`
+    (ruta absoluta bajo la primera gestión, nunca relativo al cwd) o
+    `destino`, y devuelve (resumen, destino). Sin causas relay validadas
+    escribe el informe vacío igual (queda constancia de la corrida).
     """
     if not gestiones:
         raise ValueError("informe-mantenedor necesita al menos una gestión")
@@ -1243,7 +1265,8 @@ def informe_mantenedor(gestiones: list[str],
             g["evidencia"].append(f"{ev['sesion']}: {ev['cita']}")
     fecha = datetime.datetime.now().astimezone().date().isoformat()
     if destino is None:
-        destino = os.path.join("dream", f"informe-mantenedor-{fecha}.md")
+        destino = os.path.join(os.path.abspath(gestiones[0]), "dream",
+                               f"informe-mantenedor-{fecha}.md")
     lineas = [f"# Informe mantenedor de atípicos — {fecha}", "",
               ("causa | proyectos | atípicos | evidencia "
                "(sesión + cita) | estado | propuesta"),
@@ -1285,9 +1308,10 @@ def informe_proyecto(gestion: str,
         if causa.get("sesion"):
             g["sesiones"].add(causa["sesion"])
         leccion = causa.get("leccion")
-        if (len(g["lecciones"]) < 3 and isinstance(leccion, str)
-                and leccion.strip()):
-            g["lecciones"].append(leccion.strip())
+        if isinstance(leccion, str) and leccion.strip():
+            normal = leccion.strip()
+            if normal not in g["lecciones"] and len(g["lecciones"]) < 3:
+                g["lecciones"].append(normal)
     fecha = datetime.datetime.now().astimezone().date().isoformat()
     nombre = os.path.basename(os.path.abspath(gestion))
     if destino is None:
@@ -1526,52 +1550,52 @@ def ciclo(gestion: str) -> str:
 
 
 def main(argv: list[str]) -> int:
-    if (len(argv) < 3
-            or argv[1] not in ("estado", "preparar", "ciclo", "recalcular",
-                               "validar",
+    prog = os.path.basename(__file__)
+    if (len(argv) < 2
+            or argv[0] not in ("estado", "preparar", "ciclo", "recalcular", "validar",
                                "efecto", "umbrales", "validar-atipicos",
                                "informe-proyecto", "informe-mantenedor")):
-        sys.stderr.write(USO.format(prog=argv[0]))
+        sys.stderr.write(USO.format(prog=prog))
         return 2
-    if argv[1] in ("estado", "preparar", "ciclo", "recalcular",
+    if argv[0] in ("estado", "preparar", "ciclo", "recalcular",
                    "validar-atipicos",
-                   "informe-proyecto") and len(argv) != 3:
-        sys.stderr.write(USO.format(prog=argv[0]))
+                   "informe-proyecto") and len(argv) != 2:
+        sys.stderr.write(USO.format(prog=prog))
         return 2
-    if argv[1] == "efecto" and len(argv) != 5:
-        sys.stderr.write(USO.format(prog=argv[0]))
+    if argv[0] == "efecto" and len(argv) != 4:
+        sys.stderr.write(USO.format(prog=prog))
         return 2
-    if argv[1] == "informe-mantenedor" and len(argv) < 3:
-        sys.stderr.write(USO.format(prog=argv[0]))
+    if argv[0] == "informe-mantenedor" and len(argv) < 2:
+        sys.stderr.write(USO.format(prog=prog))
         return 2
     try:
-        if argv[1] == "validar":
-            salida, rechazadas = validar(argv[2:])
+        if argv[0] == "validar":
+            salida, rechazadas = validar(argv[1:])
             sys.stdout.write(salida)
             return 1 if rechazadas else 0
-        if argv[1] == "ciclo":
-            sys.stdout.write(ciclo(argv[2]))
-        elif argv[1] == "efecto":
-            salida, real = efecto(argv[2], argv[3], argv[4])
+        if argv[0] == "ciclo":
+            sys.stdout.write(ciclo(argv[1]))
+        elif argv[0] == "efecto":
+            salida, real = efecto(argv[1], argv[2], argv[3])
             sys.stdout.write(salida)
             return 0 if real else 1
-        elif argv[1] == "recalcular":
-            sys.stdout.write(recalcular(argv[2]))
-        elif argv[1] == "umbrales":
-            sys.stdout.write(umbrales(argv[2:]))
-        elif argv[1] == "validar-atipicos":
-            salida, rechazadas = validar_atipicos(argv[2])
+        elif argv[0] == "recalcular":
+            sys.stdout.write(recalcular(argv[1]))
+        elif argv[0] == "umbrales":
+            sys.stdout.write(umbrales(argv[1:]))
+        elif argv[0] == "validar-atipicos":
+            salida, rechazadas = validar_atipicos(argv[1])
             sys.stdout.write(salida)
             return 1 if rechazadas else 0
-        elif argv[1] == "informe-proyecto":
-            salida, _ = informe_proyecto(argv[2])
+        elif argv[0] == "informe-proyecto":
+            salida, _ = informe_proyecto(argv[1])
             sys.stdout.write(salida)
-        elif argv[1] == "informe-mantenedor":
-            salida, _ = informe_mantenedor(argv[2:])
+        elif argv[0] == "informe-mantenedor":
+            salida, _ = informe_mantenedor(argv[1:])
             sys.stdout.write(salida)
         else:
-            sys.stdout.write(estado(argv[2]) if argv[1] == "estado"
-                             else preparar(argv[2]))
+            sys.stdout.write(estado(argv[1]) if argv[0] == "estado"
+                             else preparar(argv[1]))
     except _EfectoSinComparar as e:
         sys.stderr.write(f"dream.py: {e}\n")
         return 2
@@ -1582,4 +1606,4 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv))
+    sys.exit(main(sys.argv[1:]))
