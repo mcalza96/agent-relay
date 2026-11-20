@@ -3,6 +3,30 @@
 Slow suites make agents run them less often, cut them short, or report from memory. Fast suites
 are a process tool, not a nicety.
 
+## Protocol: unit and integration tests (owner, 2026-11-20)
+
+Test time must not grow with every bug. The rule is enforced in code, not in prose:
+
+- **Unit by default.** A unit test launches no real process (git, node, CLI). The guard in
+  `scripts/tests/__init__.py` fails a unit test the moment it tries. Only a class or method marked
+  `@integracion` (`scripts/tests/integracion.py`) may launch processes, and it should say which real
+  behavior it verifies (ancestry, merges, worktrees).
+- **Grandfathered list only shrinks.** The classes that already launched processes when the rule
+  arrived are in `scripts/tests/procesos_permitidos.txt`. When one is marked or moved to doubles,
+  delete its line and lower `TOPE_PERMITIDOS` in `test_protocolo_tests.py`. Never add a line.
+- **Regression locks are born unit.** A new lock goes into its module's test file, with doubles,
+  unless the bug lives in git's own behavior.
+- **Where each layer runs:**
+
+  | Who | Runs | Budget |
+  |---|---|---|
+  | Dev | unit tests of the touched module | seconds |
+  | PR gate | tests that import the change directly (full suite only for shared files or non-.py) | — |
+  | main after merge | everything, non-blocking, alerts on red | 300 s at load < 10 |
+
+- **Budgets:** 0.5 s per unit test (`[presupuesto-unitario]`), 10 s per test (`[tope-por-test]`).
+  Both are warnings printed at the end of the run; the reviewer checks them.
+
 ## Make the suite fast early
 
 - A parallel test runner (for example `pytest -n auto`, or a small runner that splits the test

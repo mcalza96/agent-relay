@@ -1,5 +1,8 @@
 """Candado QTEST-2 (dueño, 2026-11-18): antes del merge, el gate corre con la producción de la entrega
 devuelta a la base y tiene que fallar. Atrapa el test escrito por IA que pasa aunque el fix no exista."""
+import contextlib
+import io
+import json
 import os
 import subprocess
 import sys
@@ -47,6 +50,24 @@ class RojoSinFixTest(unittest.TestCase):
     def rojo(self, head):
         dw._rojo_sin_fix(str(self.repo), self.base, head)
 
+    def _base_sin_tests(self):
+        """Base sin ningún test: la corrida revertida da `Ran 0 tests` (código 5)."""
+        self.git("rm", "-q", "test_base.py")
+        self.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base sin tests")
+        return self.git("rev-parse", "HEAD")
+
+    def test_base_sin_tests_bloquea(self):
+        base = self._base_sin_tests()
+        head = self.commit({"src.py": "def f(): return 2\n"})
+        with self.assertRaisesRegex(ValueError, "ningún test.*--sin-rojo"):
+            dw._rojo_sin_fix(str(self.repo), base, head)
+
+    def test_base_sin_tests_con_motivo_pasa(self):
+        base = self._base_sin_tests()
+        head = self.commit({"src.py": "def f(): return 2\n"})
+        dw._rojo_sin_fix(str(self.repo), base, head, sin_rojo="solo formato, sin cambio de comportamiento")
+        self.assertEqual(self.git("worktree", "list").count("\n"), 0, "el temporal no se retiró")
+
     def test_test_que_detecta_el_fix_pasa_el_candado(self):
         self.rojo(self.commit({"src.py": "def f(): return 2\n", "test_src.py": TEST_QUE_DETECTA}))
         self.assertEqual(self.git("worktree", "list").count("\n"), 0, "el temporal no se retiró")
@@ -86,6 +107,124 @@ class RojoSinFixTest(unittest.TestCase):
         produccion = ["src/a.py", "lib/a.ts", "contest.py", "latest.go", "README.md"]
         self.assertEqual([p for p in tests if not dw.ES_TEST.search(p)], [])
         self.assertEqual([p for p in produccion if dw.ES_TEST.search(p)], [])
+
+
+@salta_en_rapido
+class SinRojoSubcomandoTest(unittest.TestCase):
+    """Candado QTEST-4-R2 (técnica claude M-1168): `--sin-rojo` existe en el subcomando
+    real `mergear --pr` (retoque) y llega a `_al_dia`/`_rojo_sin_fix`.
+
+    El hueco era que solo el test unitario pasaba el flag a la función: el error lo
+    sugería pero ningún subcomando lo definía. Estos tests invocan `dw.main(argv)` con
+    GH y merge simulados y gate real, y cubren por la vía real también el mensaje viejo
+    («el gate pasa con la producción de la base»): esa rama tampoco perdonaba con motivo.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        base = Path(self.tmp.name)
+        self.repo = base / "app"
+        self.repo.mkdir()
+        self.gestion = base / "gestion"
+        self.inbox = self.gestion / "inbox"
+        (self.inbox / ".lanzar").mkdir(parents=True)
+        (self.inbox / ".lanzar" / "log").write_text(json.dumps({"project": str(self.repo)}) + "\n")
+        self.git("init", "-q", "-b", "main")
+        self.git("config", "user.email", "t@t")
+        self.git("config", "user.name", "t")
+        self.git("config", "core.hooksPath", "/dev/null")
+        (self.repo / ".scrum.toml").write_text("gate = 'python3 -m unittest -q'\n"
+                                               f'gestion = "{self.gestion}"\n')
+        self.base = self.commit({"src.py": "def f(): return 1\n", "test_base.py": (
+            "import unittest, src\nclass B(unittest.TestCase):\n    def test_existe(self): self.assertTrue(callable(src.f))\n")})
+        self.git("remote", "add", "origin", str(self.repo))
+        self.lock = patch.dict(os.environ, {"VERIFICAR_COMMIT_LOCK_DIR": str(base / "candado")})
+        self.lock.start()
+
+    def tearDown(self):
+        self.lock.stop()
+        self.tmp.cleanup()
+
+    def git(self, *args):
+        return subprocess.run(["git", "-C", str(self.repo), *args], capture_output=True, text=True,
+                              check=True).stdout.strip()
+
+    def commit(self, files):
+        for ruta, texto in files.items():
+            (self.repo / ruta).write_text(texto)
+            self.git("add", ruta)
+        self.git("commit", "-qm", "c")
+        return self.git("rev-parse", "HEAD")
+
+    def cabeza_en_rama(self, files):
+        """Head del retoque en su rama: origin/main queda en la base."""
+        self.git("checkout", "-qb", "retoque")
+        return self.commit(files)
+
+    def por_argv(self, head, argv):
+        """Subcomando real por argv, con GH y merge simulados y gate real."""
+        import pr_watch
+        import despliegue
+        vista = json.dumps({"state": "OPEN", "baseRefName": "main",
+                            "headRefOid": head, "additions": 1})
+        with patch.object(pr_watch, "_gh", return_value=vista), \
+                patch.object(dw, "_merge_pr", return_value="0" * 40), \
+                patch.object(dw, "sync_main"), \
+                patch.object(despliegue, "estado", return_value={"estado": "simulado"}):
+            fuera, error = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(fuera), contextlib.redirect_stderr(error):
+                try:
+                    rc = dw.main(["mergear", str(self.inbox), *argv])
+                except SystemExit as exc:
+                    return exc.code, None, error.getvalue()
+            lineas = fuera.getvalue().strip().splitlines()
+            return rc, json.loads(lineas[-1]), error.getvalue()
+
+    def base_sin_tests(self):
+        self.git("rm", "-q", "test_base.py")
+        self.git("commit", "-qm", "base sin tests")
+        return self.git("rev-parse", "HEAD")
+
+    def cabeza_vacia_real(self):
+        """Head verde cuyo revertido queda sin tests: `testx.py` lo descubre
+        unittest (`test*.py`) pero ES_TEST no lo clasifica como test, así que
+        `revertir` lo borra (producción nueva) y la corrida en la base da
+        código 5. Sin este rodeo, `gate()` rechaza (5) antes de llegar."""
+        self.base_sin_tests()
+        return self.cabeza_en_rama({"src.py": "def f(): return 2\n", "testx.py": TEST_QUE_DETECTA})
+
+    def test_sin_rojo_llega_por_subcomando_base_vacia(self):
+        head = self.cabeza_vacia_real()
+        rc, data, _ = self.por_argv(head, ["--pr", "7", "--sin-rojo", "solo formato"])
+        self.assertEqual(rc, 0)
+        self.assertTrue(data["retoque"])
+        self.assertEqual(data["sin_rojo"], "solo formato")
+
+    def test_subcomando_rechaza_base_vacia_sin_motivo(self):
+        head = self.cabeza_vacia_real()
+        rc, data, err = self.por_argv(head, ["--pr", "7"])
+        self.assertEqual(rc, 2)
+        self.assertIsNone(data)
+        self.assertRegex(err, "ningún test.*--sin-rojo")
+
+    def test_subcomando_cubre_mensaje_viejo_gate_pasa_en_base(self):
+        head = self.cabeza_en_rama({"src.py": "def f(): return 2\n", "test_src.py": TEST_TAUTOLOGICO})
+        rc, data, err = self.por_argv(head, ["--pr", "7"])
+        self.assertEqual(rc, 2)
+        self.assertIsNone(data)
+        self.assertIn("el gate pasa con la producción de la base", err)
+
+    def test_sin_rojo_perdona_gate_que_pasa_en_base(self):
+        head = self.cabeza_en_rama({"src.py": "def f(): return 2\n", "test_src.py": TEST_TAUTOLOGICO})
+        rc, data, _ = self.por_argv(head, ["--pr", "7", "--sin-rojo", "refactor sin cambio de comportamiento"])
+        self.assertEqual(rc, 0)
+        self.assertEqual(data["sin_rojo"], "refactor sin cambio de comportamiento")
+
+    def test_sin_rojo_con_pedido_se_rechaza(self):
+        rc, data, err = self.por_argv("0" * 40, ["--pedido", "T-1--PM-test--001", "--sin-rojo", "m"])
+        self.assertEqual(rc, 2)
+        self.assertIsNone(data)
+        self.assertIn("--sin-rojo solo vale en el retoque", err)
 
 
 

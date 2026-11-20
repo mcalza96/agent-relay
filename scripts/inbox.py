@@ -740,6 +740,47 @@ def _db_lectura(db_path: str | None = None):
         return None
 
 
+def _dev_buzon_vivo(root: str, buzon: str) -> bool:
+    """Verifica que un pedido vigente tenga una sesión activa para este buzón."""
+    import sqlite3
+
+    db = _db_lectura()
+    if db is None:
+        return False
+    # verified es el paso de cierre anterior al retiro del worktree.
+    terminales = ("superseded", "finished", "closed", "descartado", "verified")
+    try:
+        with closing(db):
+            procesados = devs_procesados(root)
+            for pedido in launch_records(root):
+                sid = pedido.get("session")
+                if not sid or sid in procesados or pedido.get("status") in terminales:
+                    continue
+                activa = db.execute(
+                    "select 1 from session_v2 where id = ? and time_archived is null"
+                    " and coalesce(time_busy, 0) > coalesce(time_idle, 0)", (sid,),
+                ).fetchone()
+                if not activa:
+                    continue
+                destino = destinatario(db, sid)
+                if destino in (None, "dev") and pedido.get("ticket"):
+                    destino = f"dev-{pedido['ticket']}"
+                if destino != buzon:
+                    continue
+                if pedido.get("id"):
+                    recibo = os.path.join(root, ".lanzar", pedido["id"] + ".delivery")
+                    try:
+                        with open(recibo, encoding="utf-8") as f:
+                            if json.load(f).get("status") in terminales:
+                                continue
+                    except FileNotFoundError:
+                        pass
+                return True
+    except (OSError, ValueError, sqlite3.Error):
+        return False
+    return False
+
+
 def _lineas_wakes(root: str) -> list[tuple[str, str, bool, list[str]]]:
     """(linea cruda, pm, es_woke, ids) por linea bien formada de `.wakes.log`.
 
@@ -1634,6 +1675,8 @@ def main(argv: list[str] | None = None) -> int:
         elif args.cmd == "send":
             if (args.msg is None) == (args.text is None):
                 raise ValueError("send necesita el texto posicional o --msg, no ambos ni ninguno")
+            if args.to.startswith("dev-") and not _dev_buzon_vivo(args.root, args.to):
+                raise ValueError("dev terminado: usa inbox.py lanzar")
             print(send(args.root, args.to, args.sender,
                        args.msg if args.msg is not None else args.text))
         elif args.cmd == "read":
