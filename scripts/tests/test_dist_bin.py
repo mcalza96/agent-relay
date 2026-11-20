@@ -4,7 +4,7 @@
 2. `relay status` delega igual desde el repo y desde el .pyz (mismo output salvo rutas).
 3. El sha256 publicado coincide con el binario construido.
 4. Ninguna ruta del dueño (`/Users/`) queda fija dentro del binario.
-5. Con python3 bajo el mínimo medido (3.9) sale error claro y exit != 0.
+5. Con python3 bajo el mínimo medido (3.10) sale error claro y exit != 0.
 6. La versión sale del commit exacto; con el árbol sucio se niega.
 
 El .pyz se construye una vez por corrida desde un repo git temporal con los
@@ -80,10 +80,10 @@ class DistBinTest(unittest.TestCase):
         return texto.replace("relay.py: error:", "PROG: error:")
 
     def test_puerta_python(self):
-        self.assertIsNone(relay._revisa_python((3, 9, 0)))
+        self.assertIsNone(relay._revisa_python((3, 10, 0)))
         self.assertIsNone(relay._revisa_python((3, 14, 9)))
-        self.assertIsNotNone(relay._revisa_python((3, 8, 10)))
-        self.assertIn("3.9", relay._revisa_python((3, 8, 10)))
+        self.assertIsNotNone(relay._revisa_python((3, 9, 6)))
+        self.assertIn("3.10", relay._revisa_python((3, 9, 6)))
 
     def test_help_e_init_sin_repo(self):
         with tempfile.TemporaryDirectory(prefix="distbin-solo-") as vacio:
@@ -160,8 +160,40 @@ class DistBinTest(unittest.TestCase):
                 with self.subTest(binario=binario):
                     r = corre(binario, "--help", env=env)
                     self.assertNotEqual(r.returncode, 0)
-                    self.assertIn("3.9", r.stderr)
+                    self.assertIn("3.10", r.stderr)
                     self.assertIn("python3", r.stderr)
+
+    def test_interprete_viejo_real_corte_limpio(self):
+        # Devolución M-266: el mínimo se verifica con un intérprete real
+        # menor que el mínimo (el 3.9.6 de macOS), no con un shim. Si ese
+        # intérprete falta, skip explícito con motivo.
+        viejo = Path("/usr/bin/python3")
+        if not viejo.exists():
+            self.skipTest("sin intérprete real < 3.10 "
+                          "(se usa /usr/bin/python3 de macOS)")
+        sonda = subprocess.run(
+            [str(viejo), "-c", "import sys; print(sys.version_info[:2])"],
+            capture_output=True, text=True, timeout=120)
+        self.assertEqual(sonda.returncode, 0, sonda.stderr)
+        self.assertLess(tuple(int(n) for n in
+                              sonda.stdout.strip("()\n ").split(", ")),
+                        relay.MIN_PYTHON,
+                        "el candado exige un intérprete real bajo el mínimo")
+        # (a) cada scripts/*.py compila en el intérprete viejo: si uno no
+        # parseara, la puerta de relay.py no alcanzaría a cortar limpio.
+        for fuente in sorted(SCRIPTS.glob("*.py")):
+            r = subprocess.run([str(viejo), "-m", "py_compile", str(fuente)],
+                               capture_output=True, text=True, timeout=120)
+            self.assertEqual(r.returncode, 0,
+                             (fuente.name, r.stderr))
+        # (b) el .pyz corta limpio con rc 2 y sin traceback, delegue o no.
+        for argv in (["--help"], ["inbox", "--help"]):
+            r = subprocess.run([str(viejo), str(self.pyz), *argv],
+                               capture_output=True, text=True, timeout=120)
+            self.assertEqual(r.returncode, 2, (argv, r.stderr))
+            self.assertIn(">= %s" % ".".join(str(n) for n in relay.MIN_PYTHON),
+                          r.stderr)
+            self.assertNotIn("Traceback", r.stderr + r.stdout)
 
     def test_version_sale_del_commit_y_sucio_se_niega(self):
         self.assertEqual(self.sha.name,
