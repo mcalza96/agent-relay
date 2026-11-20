@@ -1764,15 +1764,16 @@ def _rojo_sin_fix(project: str, base: str, head: str) -> None:
 
 
 def _candados_borrados(project: str, base: str, head: str, candados_ok: str | None = None) -> str | None:
-    """El diff base..head no debe borrar aserciones sin motivo explícito (CANDADOS-GATE, dueño M-344).
+    """El diff neto base..head no debe borrar aserciones sin motivo explícito (CANDADOS-GATE, dueño M-344).
 
-    Reutiliza scripts/candados.py: se conecta, no se reescribe. Devuelve el motivo
-    saneado (para el recibo) o None; sin motivo y con borrados, rechaza el merge.
+    Reutiliza scripts/candados.py: se conecta, no se reescribe. Un solo diff
+    neto: lo borrado y reescrito dentro del PR (rework de su propio test,
+    revert revertido, merge de sincronización) no cuenta. Devuelve el motivo
+    saneado (para el recibo) o None; sin motivo y con borrados netos, rechaza el merge.
     """
     import candados
     motivo = (candados_ok or "").strip()
-    shas = [s for s in git(project, "rev-list", f"{_commit(project, base)}..{_commit(project, head)}").splitlines() if s]
-    borrados = candados.removed(project, shas)
+    borrados = candados.removed_net(project, _commit(project, base), _commit(project, head))
     if borrados and not motivo:
         raise ValueError(f"candados: el PR borra {candados.summary(borrados)} sin justificación. "
                          'Si la baja es intencional (refactor, limpieza, cambio de comportamiento), '
