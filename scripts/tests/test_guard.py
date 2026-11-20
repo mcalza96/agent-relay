@@ -404,6 +404,22 @@ class SegundoPlanoTest(unittest.TestCase):
 
     def test_hook_manda_a_segundo_plano_solo_los_comandos_largos(self):
         with tempfile.TemporaryDirectory() as project:
+            skill = os.path.realpath(os.path.join(os.path.dirname(GUARD), "../.."))
+            # SEGUNDO-PLANO-FP: otra copia byte-idéntica de los ayudantes + una a
+            # medio modificar + una relativa bajo el workdir.
+            copia = os.path.join(project, "otra-copia")
+            os.makedirs(os.path.join(copia))
+            for _f in ("inbox.py", "dev_worktree.py"):
+                shutil.copy(os.path.join(skill, "scripts", _f), os.path.join(copia, _f))
+            os.makedirs(os.path.join(copia, "scripts"))
+            shutil.copy(os.path.join(skill, "scripts", "inbox.py"),
+                        os.path.join(copia, "scripts", "inbox.py"))
+            with open(os.path.join(copia, "scripts", "inbox.py"), "a") as _fh:
+                _fh.write("\n# copia a medio modificar: ya no es el ayudante\n")
+            relscripts = os.path.join(project, "scripts")
+            os.makedirs(relscripts)
+            shutil.copy(os.path.join(skill, "scripts", "inbox.py"),
+                        os.path.join(relscripts, "inbox.py"))
             hook = (f"const {{createGuard}}=await import({json.dumps(os.path.abspath(GUARD))});"
                     "let before;await createGuard(process.argv[1]).setup({location:{directory:process.argv[1]},"
                     "tool:{hook:async(name,fn)=>{if(name==='execute.before')before=fn;}}});"
@@ -446,7 +462,10 @@ class SegundoPlanoTest(unittest.TestCase):
                      "cd /tmp/w && npx tsx scripts/tarea-larga.ts 2>&1; echo \"EXIT:$?\"": True}
             # 2026-11-18: los ayudantes de esta skill son de segundos; los lentos siguen afuera.
             # RELAY-CLI: cada forma directa tiene su par por relay (sin puerta lateral).
-            skill = os.path.realpath(os.path.join(os.path.dirname(GUARD), "../.."))
+            # SEGUNDO-PLANO-FP: registrar-pr corre el gate (156 s) y mergear la cola+gate
+            # (162 s): rojos en toda copia (ticket §1: "suite, gate, mergear" son correctos).
+            # La misma ayuda byte-idéntica en otra copia o relativa vale (verde); a medio
+            # modificar o inexistente bloquea (rojo).
             casos.update({f"python3 {skill}/scripts/inbox.py read /g/inbox --to pm": False,
                           f"python3 {skill}/adapters/opencode/wake.py --dry-run": False,
                           f"cd /tmp/w && python3 {skill}/scripts/dev_worktree.py entregar /g/inbox --pedido x 2>&1 | tail": False,
@@ -459,10 +478,21 @@ class SegundoPlanoTest(unittest.TestCase):
                           f"python3 {skill}/scripts/relay.py dev_worktree cerrar /g/inbox --pedido x": True,
                           "relay dev_worktree cerrar /g/inbox --pedido x": True,
                           "relay dev_worktree descartar /g/inbox --pedido x --motivo y": True,
-                          f"python3 {skill}/scripts/dev_worktree.py mergear /g/inbox --pr 3": False,
-                          "relay dev_worktree mergear /g/inbox --pr 3": False,
-                          "python3 /tmp/otra/scripts/inbox.py read /g/inbox": True,
-                          "python3 scripts/inbox.py read /g/inbox": True})
+                          f"python3 {skill}/scripts/relay.py dev_worktree registrar-pr /g/inbox --pr 3": True,
+                          "relay dev_worktree registrar-pr /g/inbox --pr 3": True,
+                          f"python3 {skill}/scripts/dev_worktree.py registrar-pr /g/inbox --pr 3": True,
+                          f"python3 {skill}/scripts/dev_worktree.py mergear /g/inbox --pr 3": True,
+                          "relay dev_worktree mergear /g/inbox --pr 3": True,
+                          f"python3 {copia}/inbox.py read /g/inbox --to pm": False,
+                          f"python3 {copia}/dev_worktree.py entregar /g/inbox --pedido x": False,
+                          f"python3 {copia}/dev_worktree.py registrar-preview /g/inbox --pr 3 --pid 1 --puerto 2": False,
+                          f"python3 {copia}/dev_worktree.py linea sincronizar --linea ejecutable /g/inbox": False,
+                          f"python3 {copia}/dev_worktree.py cerrar /g/inbox --pedido x": True,
+                          f"python3 {copia}/dev_worktree.py registrar-pr /g/inbox --pr 3": True,
+                          f"python3 {copia}/dev_worktree.py mergear /g/inbox --pr 3": True,
+                          f"python3 {copia}/scripts/inbox.py read /g/inbox --to pm": True,
+                          "python3 scripts/inbox.py read /g/inbox --to pm": False,
+                          "python3 /tmp/otra/scripts/inbox.py read /g/inbox": True})
             out = subprocess.check_output(["node", "--input-type=module", "-e", hook, project,
                                            json.dumps(list(casos))], text=True)
             self.assertEqual(json.loads(out), casos)
