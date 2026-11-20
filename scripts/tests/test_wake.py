@@ -1,11 +1,17 @@
+import datetime
 import fcntl
+import io
 import json
 import os
+import plistlib
 import sqlite3
 import sys
 import tempfile
 import time
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from functools import partial
+from unittest import mock
 from integracion import salta_en_rapido
 
 HERE = os.path.dirname(__file__)
@@ -689,6 +695,102 @@ class ReapJobTest(unittest.TestCase):
         self.dev("ses_dev")
         self.assertEqual(len(self.reap()), 1)
         self.assertIn("EJEC-0G terminó sin entregar", self.avisos()[0])
+
+
+class BarridoCheckTest(unittest.TestCase):
+    """BARRIDO-SIN-CHECK, alcances 1-2: cada pasada del barrido corre el
+    diagnóstico (respeta `.check-estado.json`, avisa una sola vez) y sigue
+    aunque el diagnóstico falle. Unitarios con dobles (M-49)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.repo = os.path.realpath(os.path.join(self.tmp.name, "proj"))
+        os.makedirs(os.path.join(self.repo, ".git"))
+        os.makedirs(os.path.join(self.repo, "gestion", "inbox"))
+        with open(os.path.join(self.repo, ".scrum.toml"), "w") as f:
+            f.write('gestion = "gestion"\n')
+        self.root = wake.mailbox_root(self.repo)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_barrido_corre_el_check_en_cada_pasada_sin_duplicar(self):
+        with open(os.path.join(self.root, inbox.ESTADO_CHECK), "w") as f:
+            json.dump({"corte_arranque": "2026-11-19 00:00 -0300"}, f)
+        inbox.send(self.root, "PO", "PM-ui", "[bloqueo] Falta la base",
+                   "2026-11-19 01:00 -0300")
+        ahora = datetime.datetime.fromisoformat("2026-11-19T03:00:00-03:00")
+        diagnostico = partial(inbox.diagnostico, today=ahora,
+                              db_path=os.path.join(self.tmp.name, "absent.db"))
+        with (mock.patch.object(inbox, "diagnostico", side_effect=diagnostico),
+              mock.patch.object(wake, "sweep", return_value=[]) as barrido,
+              mock.patch.object(wake, "reap", return_value=[]),
+              mock.patch.object(wake.archivar, "archive", return_value=[])):
+            for _ in range(2):
+                with redirect_stdout(io.StringIO()) as salida:
+                    self.assertEqual(wake.main(["--sweep", self.repo]), 0)
+                self.assertIn("FLAG PO: M-1 from PM-ui unread for", salida.getvalue())
+                self.assertEqual([m.sender for m in inbox.messages(self.root, "claude")],
+                                 ["check"])
+        self.assertEqual(barrido.call_args_list, [mock.call(self.repo)] * 2)
+
+    def test_barrido_sigue_si_el_check_falla(self):
+        with (mock.patch.object(inbox, "diagnostico", side_effect=OSError("check roto")),
+              mock.patch.object(wake, "sweep", return_value=[]) as barrido,
+              mock.patch.object(wake, "reap", return_value=[]) as cosecha,
+              mock.patch.object(wake.archivar, "archive", return_value=[]) as archivo,
+              redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as errores):
+            self.assertEqual(wake.main(["--sweep", self.repo]), 0)
+        self.assertIn("check roto", errores.getvalue())
+        barrido.assert_called_once_with(self.repo)
+        cosecha.assert_called_once_with(self.repo)
+        archivo.assert_called_once_with(self.repo, tables=False)
+
+
+class BarridoInstaladoTest(unittest.TestCase):
+    """BARRIDO-SIN-CHECK, alcance 3: el barrido instalado tiene la forma del
+    job operativo (launchd, cada 300 s, `wake.py --sweep <repo>`)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.repo = os.path.realpath(os.path.join(self.tmp.name, "proj"))
+        os.makedirs(os.path.join(self.repo, ".git"))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_plist_igual_forma_que_el_job_operativo(self):
+        texto = wake.texto_plist_barrido("/tmp/demo",
+                                         wake_py="/skill/adapters/opencode/wake.py",
+                                         python="/opt/homebrew/bin/python3")
+        datos = plistlib.loads(texto.encode("utf-8"))
+        self.assertEqual(datos["Label"], "cl.jitdata.demo.sweep")
+        self.assertEqual(datos["StartInterval"], wake.BARRIDO_INTERVALO_S)
+        self.assertEqual(datos["ProgramArguments"],
+                         ["/opt/homebrew/bin/python3",
+                          "/skill/adapters/opencode/wake.py",
+                          "--sweep", "/tmp/demo"])
+        self.assertEqual(datos["WorkingDirectory"], "/tmp/demo")
+        self.assertTrue(datos["RunAtLoad"])
+
+    def test_instala_escribe_y_carga_con_dobles(self):
+        agentes = os.path.join(self.tmp.name, "LaunchAgents")
+        llamadas = []
+        destino = wake.instala_barrido(self.repo, agentes=agentes,
+                                       ejecuta=llamadas.append)
+        self.assertEqual(destino,
+                         os.path.join(agentes, "cl.jitdata.proj.sweep.plist"))
+        with open(destino, encoding="utf-8") as f:
+            self.assertIn("--sweep", f.read())
+        self.assertEqual(llamadas, [["launchctl", "load", "-w", destino]])
+
+    def test_instala_barrido_cli_deja_el_job(self):
+        with mock.patch.object(wake, "instala_barrido",
+                               return_value="/tmp/job.plist") as instala:
+            with redirect_stdout(io.StringIO()) as salida:
+                self.assertEqual(wake.main(["--instala-barrido", self.repo]), 0)
+        instala.assert_called_once_with(self.repo)
+        self.assertIn("/tmp/job.plist", salida.getvalue())
 
 
 if __name__ == "__main__":
