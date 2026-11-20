@@ -47,6 +47,24 @@ class RojoSinFixTest(unittest.TestCase):
     def rojo(self, head):
         dw._rojo_sin_fix(str(self.repo), self.base, head)
 
+    def _base_sin_tests(self):
+        """Base sin ningún test: la corrida revertida da `Ran 0 tests` (código 5)."""
+        self.git("rm", "-q", "test_base.py")
+        self.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base sin tests")
+        return self.git("rev-parse", "HEAD")
+
+    def test_base_sin_tests_bloquea(self):
+        base = self._base_sin_tests()
+        head = self.commit({"src.py": "def f(): return 2\n"})
+        with self.assertRaisesRegex(ValueError, "ningún test.*--sin-rojo"):
+            dw._rojo_sin_fix(str(self.repo), base, head)
+
+    def test_base_sin_tests_con_motivo_pasa(self):
+        base = self._base_sin_tests()
+        head = self.commit({"src.py": "def f(): return 2\n"})
+        dw._rojo_sin_fix(str(self.repo), base, head, sin_rojo="solo formato, sin cambio de comportamiento")
+        self.assertEqual(self.git("worktree", "list").count("\n"), 0, "el temporal no se retiró")
+
     def test_test_que_detecta_el_fix_pasa_el_candado(self):
         self.rojo(self.commit({"src.py": "def f(): return 2\n", "test_src.py": TEST_QUE_DETECTA}))
         self.assertEqual(self.git("worktree", "list").count("\n"), 0, "el temporal no se retiró")

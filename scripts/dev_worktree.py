@@ -2494,16 +2494,43 @@ def _previa_fusion(project: str, main: str, head: str) -> tuple:
                      "no se mergeó")
 
 
+# QTEST-4 (dueño, 2026-11-20): `python -m unittest` sale con código 5 y
+# "NO TESTS RAN" cuando no descubre ningún test (pytest: 5 y "no tests
+# ran"). Ese código no es rojo: es no haber probado nada. Antes contaba
+# como rojo y el candado pasaba sin detectar nada.
+_VACIA_RE = re.compile(r"Ran 0 tests|NO TESTS RAN|no tests ran|no tests collected", re.IGNORECASE)
+_ALGUN_TEST_RE = re.compile(r"Ran [1-9]\d* tests?", re.IGNORECASE)
+
+
+def _suite_vacia(codigo: int, salida: str) -> bool:
+    """True si la corrida no corrió ningún test (nada que detectar).
+
+    Código 5 (unittest y pytest: suite vacía) o el marcador en la salida;
+    si la salida muestra tests corridos, no está vacía aunque el código sea 5
+    (un gate ajeno puede usar ese código para otra cosa).
+    """
+    texto = salida or ""
+    if _ALGUN_TEST_RE.search(texto):
+        return False
+    if codigo == 5:
+        return True
+    return bool(_VACIA_RE.search(texto))
+
+
 def _rojo_sin_fix(project: str, base: str, head: str, *, ticket: str | None = None,
-                  pr: int | None = None) -> None:
+                  pr: int | None = None, sin_rojo: str | None = None) -> None:
     """El gate debe fallar en `head` con los archivos de producción del diff devueltos a `base`.
 
     MERGE-ETAPAS: cada corrida deja su fila en gates.jsonl (`etapa`:
     "rojo-sin-fix"). El `resultado` refleja la suite interna: "rojo" es lo
     esperado (falla sin el fix y el candado pasa); "ok" hace rechazar (ningún
-    test detecta el cambio); "tope" no prueba nada y se deja pasar, igual que
-    hoy. Sin corrida (solo tests, o sin gate declarado) no hay fila, igual que
-    la caché verde del gate.
+    test detecta el cambio); "vacia" hace rechazar (la base no corrió ningún
+    test: el candado pasaría sin haber probado nada, QTEST-4); "sin-rojo"
+    pasa con motivo explícito; "tope" no prueba nada y se deja pasar, igual
+    que hoy. Sin corrida (solo tests, o sin gate declarado) no hay fila,
+    igual que la caché verde del gate. Nota: dream.py agrupa los resultados
+    que no conoce con tope ("no probó nada"); "vacia"/"sin-rojo" caen ahí
+    sin tocarlo.
     """
     import gestion
     produccion = [p for p in git(project, "diff", "--name-only", "--no-renames", base, head).splitlines()
@@ -2527,7 +2554,14 @@ def _rojo_sin_fix(project: str, base: str, head: str, *, ticket: str | None = No
     carga = _carga_1m()
     t0 = time.monotonic()
     try:
-        paso = _correr_en_temporal(project, head, comando, revertir) == 0
+        import contextlib
+        import io
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            codigo = _correr_en_temporal(project, head, comando, revertir)
+        salida = buf.getvalue()
+        if salida:
+            sys.stdout.write(salida)
     except TopeExcedido:
         _registrar_gate(project, {
             "inicio": inicio,
@@ -2536,6 +2570,22 @@ def _rojo_sin_fix(project: str, base: str, head: str, *, ticket: str | None = No
             "duracion_s": round(time.monotonic() - t0),
             "resultado": "tope", "carga_1m": carga})
         return  # colgado no es verde: el gate no pasó, no hay fix que detectar
+    muestra = ", ".join(produccion[:3]) + (" …" if len(produccion) > 3 else "")
+    if _suite_vacia(codigo, salida):
+        motivo = (sin_rojo or "").strip()
+        _registrar_gate(project, {
+            "inicio": inicio,
+            "proyecto": os.path.basename(os.path.abspath(project)),
+            "ticket": ticket, "pr": pr, "etapa": "rojo-sin-fix",
+            "duracion_s": round(time.monotonic() - t0),
+            "resultado": "sin-rojo" if motivo else "vacia", "carga_1m": carga})
+        if motivo:
+            return
+        raise ValueError(f"rojo sin el fix: la corrida en la base no corrió ningún test (código {codigo}) "
+                         f"sobre ({muestra}): el candado pasaría sin haber probado nada. Agrega un test que "
+                         "detecte el cambio, o usa "
+                         '--sin-rojo "<motivo>" si no hay qué probar')
+    paso = codigo == 0
     fila = {
         "inicio": inicio,
         "proyecto": os.path.basename(os.path.abspath(project)),
@@ -2544,7 +2594,6 @@ def _rojo_sin_fix(project: str, base: str, head: str, *, ticket: str | None = No
         "resultado": "ok" if paso else "rojo", "carga_1m": carga}
     _registrar_gate(project, fila)
     if paso:
-        muestra = ", ".join(produccion[:3]) + (" …" if len(produccion) > 3 else "")
         raise ValueError(f"rojo sin el fix: el gate pasa con la producción de la base ({muestra}). "
                          "Ningún test detecta el cambio: agrega uno que falle sin él, o usa "
                          '--sin-rojo "<motivo>" si no cambia comportamiento')
