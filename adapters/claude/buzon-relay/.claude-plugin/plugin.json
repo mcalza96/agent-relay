@@ -1,0 +1,6 @@
+{
+  "name": "buzon-relay",
+  "version": "0.1.0",
+  "description": "Revisa el buzón propio de Agent Relay y abre un turno cuando llegan mensajes nuevos",
+  "types": "./types/index.d.ts"
+}
