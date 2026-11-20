@@ -1211,10 +1211,10 @@ def informe_mantenedor(gestiones: list[str],
                        destino: str | None = None) -> tuple[str, str]:
     """Junta las causas relay de las gestiones en el informe del mantenedor.
 
-    Escribe `dream/informe-mantenedor-<fecha>.md` (relativo al cwd, que es
-    `agent-relay-gestion` en uso normal) o `destino`, y devuelve
-    (resumen, destino). Sin causas relay validadas escribe el informe
-    vacío igual (queda constancia de la corrida).
+    Escribe `<gestion-mantenedor>/dream/informe-mantenedor-<fecha>.md`
+    (ruta absoluta bajo la primera gestión, nunca relativo al cwd) o
+    `destino`, y devuelve (resumen, destino). Sin causas relay validadas
+    escribe el informe vacío igual (queda constancia de la corrida).
     """
     if not gestiones:
         raise ValueError("informe-mantenedor necesita al menos una gestión")
@@ -1236,7 +1236,8 @@ def informe_mantenedor(gestiones: list[str],
             g["evidencia"].append(f"{ev['sesion']}: {ev['cita']}")
     fecha = datetime.datetime.now().astimezone().date().isoformat()
     if destino is None:
-        destino = os.path.join("dream", f"informe-mantenedor-{fecha}.md")
+        destino = os.path.join(os.path.abspath(gestiones[0]), "dream",
+                               f"informe-mantenedor-{fecha}.md")
     lineas = [f"# Informe mantenedor de atípicos — {fecha}", "",
               ("causa | proyectos | atípicos | evidencia "
                "(sesión + cita) | estado | propuesta"),
@@ -1278,9 +1279,10 @@ def informe_proyecto(gestion: str,
         if causa.get("sesion"):
             g["sesiones"].add(causa["sesion"])
         leccion = causa.get("leccion")
-        if (len(g["lecciones"]) < 3 and isinstance(leccion, str)
-                and leccion.strip()):
-            g["lecciones"].append(leccion.strip())
+        if isinstance(leccion, str) and leccion.strip():
+            normal = leccion.strip()
+            if normal not in g["lecciones"] and len(g["lecciones"]) < 3:
+                g["lecciones"].append(normal)
     fecha = datetime.datetime.now().astimezone().date().isoformat()
     nombre = os.path.basename(os.path.abspath(gestion))
     if destino is None:
