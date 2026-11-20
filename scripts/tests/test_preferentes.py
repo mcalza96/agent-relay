@@ -122,6 +122,7 @@ class ClaseTicketTest(unittest.TestCase):
 @salta_en_rapido
 class RegistroPreferenteTest(DevWorktreeFixture, unittest.TestCase):
     def test_registrar_pr_reintenta_y_registra_la_clase_de_cada_corrida(self):
+        self.enterContext(patch.dict(os.environ, {sem.DIR_ENV: str(self.base / "sem")}))
         entry = self.launch()
         sha = self.commit(entry)
         dw.deliver(str(self.root), entry["id"], sha, entry["directory"])
