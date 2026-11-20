@@ -16,7 +16,7 @@ import { appendFileSync, existsSync, readFileSync, readdirSync, realpathSync } f
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { raizGestion } from "../lib/gestion.js";
-import { relayCmd } from "../lib/relay.js";
+import { relayCmdPara } from "../lib/relay.js";
 import { enforceMensajeBuzon, enforcePmSession, enforcePublicarSoloDueno, enforceSesionRelevada, enforceSesionSoloPo, enforceSkillInstalada, logBloqueo, rolPregunta, shellSegments } from "../lib/shell_guard.js";
 export { isDirectPmLaunch, isMensajeConDolarExpandido, isPublicarBlocked, isSkillInstaladaDestructiva, rolPregunta, sesionToken } from "../lib/shell_guard.js";
 
@@ -241,7 +241,7 @@ function managedCloseBlocked(words, target) {
     branches.some(branch => branch === data.branch || branch === "refs/heads/" + data.branch));
   if (!data) return null;
   const relayPy = fileURLToPath(new URL("../../scripts/relay.py", import.meta.url));
-  const citar = (...args) => relayCmd(relayPy, ...args).map((w, i) =>
+  const citar = (...args) => relayCmdPara(data.project, relayPy, ...args).map((w, i) =>
     (i === 1 || (i > 3 && !w.startsWith("-") && !/^(<SHA-[^>]*>|[0-9a-f]{5,64})$/.test(w)))
       ? shellQuote(w) : w).join(" ");
   let sha = "<SHA-main>";
@@ -324,7 +324,7 @@ const ROL_SUBAGENTE = /^\s*(pm|dev)\b/i;
 // fila 3) y mergear la cola+gate (mediana 162 s, fila 22): rojos en toda copia, igual
 // que cerrar/integrar/reubicar/descartar. Lo rápido (entregar, preview, linea, inbox,
 // focus, wake, status) queda verde por esAyudante.
-const LENTO = /verificar-commit|scripts\/suite\.sh|dev_worktree\.py\s+(cerrar|integrar|reubicar|descartar|registrar-pr|mergear)\b|relay(\.py)?\s+dev_worktree\s+(cerrar|integrar|reubicar|descartar|registrar-pr|mergear)\b/;
+const LENTO = /verificar-commit|scripts\/suite\.sh|dev_worktree\.py\s+(cerrar|integrar|reubicar|descartar|registrar-pr|mergear)\b|relay(\.py|\.pyz)?\s+dev_worktree\s+(cerrar|integrar|reubicar|descartar|registrar-pr|mergear)\b/;
 const LARGO = [
   LENTO,
   // La herramienta es el comando del segmento (directo, por npx/pnpm exec o node_modules/.bin).
@@ -444,8 +444,6 @@ export function serverDir(cmd, base) {
 // Tope de la máquina (dueño, 2026-11-12): 18 next dev en 35 min, cada uno en otro worktree o en
 // /tmp/prevNNN, saturaron el equipo hasta reiniciarlo. El duplicado por directorio no los veía.
 export const TOPE_SERVIDORES = 5;
-const DETENER = "python3 <skill>/scripts/relay.py dev_worktree detener-preview <inbox> --pid <PID> --puerto <PUERTO> " +
-  "--por <tu buzón> --motivo \"<por qué lo bajas>\"";
 
 // Servidores next escuchando en la máquina: { pid, port, cwd }.
 export function nextServers() {
@@ -490,6 +488,13 @@ return {
     const isSharedGit = sharedCheckout(projectDir, true);
     const repoDe = (dir) => { try { return gitPaths(dir)[1]; } catch { return null; } };
     const isApp = (dir) => { const repo = repoDe(dir); return repo !== null && repo === repoDe(projectDir); };
+    // DIST-MODO: el ejecutable del proyecto (binario o código) para los
+    // comandos que el guard sugiere. <skill> era el checkout: en modo
+    // binario apunta al relay.pyz del proyecto.
+    const relayPy = fileURLToPath(new URL("../../scripts/relay.py", import.meta.url));
+    const DETENER = relayCmdPara(project, relayPy, "dev_worktree", "detener-preview",
+      "<inbox>", "--pid", "<PID>", "--puerto", "<PUERTO>",
+      "--por", "<tu buzón>", "--motivo", "<por qué lo bajas>").join(" ");
 
     // hook antes de ejecutar herramienta
     await ctx.tool.hook("execute.before", async (event) => {
@@ -519,7 +524,7 @@ return {
           if (rol.rol === "dev" || rol.rol === "pm") {
             logBloqueo(inboxRoot, event.sessionID || "unknown", "question", "question", rol.detalle);
             const destino = rol.rol === "dev" ? "--to <tu PM> --from dev-<tu ticket>" : "--to PO --from <tu buzón>";
-            const [rcmd, ...rargs] = relayCmd(fileURLToPath(new URL("../../scripts/relay.py", import.meta.url)),
+            const [rcmd, ...rargs] = relayCmdPara(project, relayPy,
               "inbox", "send", inboxRoot, ...destino.split(" "), '"[bloqueo] <tu pregunta>"');
             throw new Error(`bloqueado: question (${rol.rol}, ${rol.detalle}). Ningún dev ni PM ` +
               `pregunta al humano: pregunta por buzón con \`${[rcmd, ...rargs].join(" ")}\` y termina ` +
@@ -581,7 +586,7 @@ return {
         if (gitRes.blocked) {
           logBloqueo(inboxRoot, sessionID, cmd, gitRes.regla, gitRes.detalle);
           if (gitRes.regla === "integrar-a-main") {
-            const [rcmd, ...rargs] = relayCmd(fileURLToPath(new URL("../../scripts/relay.py", import.meta.url)), "dev_worktree", "mergear", inboxRoot, "--pr", "<N>");
+            const [rcmd, ...rargs] = relayCmdPara(project, relayPy, "dev_worktree", "mergear", inboxRoot, "--pr", "<N>");
             throw new Error(`bloqueado: ${gitRes.regla} (${gitRes.detalle}). A main de la aplicación se entra solo con ` +
               `\`${[rcmd, ...rargs].join(" ")}\`: ` +
               `un pedido o una línea con su PR registrado, o un retoque tuyo (PR contra main de hasta +150 líneas, ` +

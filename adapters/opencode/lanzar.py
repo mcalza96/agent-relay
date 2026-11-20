@@ -237,17 +237,17 @@ def _has_close_block(text: str, pm: str) -> bool:
     return ("inbox send" in text or "inbox.py send" in text) and f"--to {pm}" in text
 
 
-def _close_block(pm: str, root: str, ticket: str) -> str:
-    # Punto único: relay construye la invocación (mismo argv que el JS vía relayCmd)
+def _close_block(pm: str, root: str, ticket: str, project: str | None = None) -> str:
+    # Punto único: relay construye la invocación (mismo argv que el JS vía relayCmdPara)
     return (
-        f'\n\n5. Tell the PM: `{relay.cita("inbox", "send", "--to", pm, "--from", f"dev-{ticket}", root, f"[aviso] {ticket} reported: <report path>")}`.\n'
+        f'\n\n5. Tell the PM: `{relay.cita_para(project or root, "inbox", "send", "--to", pm, "--from", f"dev-{ticket}", root, f"[aviso] {ticket} reported: <report path>")}`.\n'
     )
 
 
-def _ensure_close_block(text: str, pm: str, root: str, ticket: str) -> str:
+def _ensure_close_block(text: str, pm: str, root: str, ticket: str, project: str | None = None) -> str:
     if _has_close_block(text, pm):
         return text
-    return text.rstrip() + _close_block(pm, root, ticket)
+    return text.rstrip() + _close_block(pm, root, ticket, project)
 
 
 def _session_id(line: str) -> str | None:
@@ -312,7 +312,8 @@ def _launch_entry(root: str, entry: dict, opencode_bin: str | None, runner, db_p
 
     try:
         raw_prompt = entry.pop("_prompt_text")
-        prompt_text = _ensure_close_block(raw_prompt, entry.get("pm", ""), root, entry["ticket"])
+        prompt_text = _ensure_close_block(raw_prompt, entry.get("pm", ""), root, entry["ticket"],
+                                         entry.get("project"))
         entry.update(dev_worktree.prepare(root, entry), isolation=1)
         with inbox.launch_lock(root):
             inbox.write_request(entry["_path"], entry)

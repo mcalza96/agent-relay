@@ -61,11 +61,12 @@ def _pyz():
 
 
 def invoca(modulo: str, *args: str) -> list:
-    """argv canónico para llamar a un submódulo vía relay (punto único).
+    """argv canónico para llamar a un submódulo vía este mismo relay.
 
-    Lo usan `lanzar.py` y `pr_watch.py`; el JS comparte `relayCmd()` en
-    `adapters/lib/relay.js` con la misma forma. Empaquetado apunta al
-    .pyz (`python3 relay.pyz/relay.py` no corre); en el checkout a relay.py.
+    Mecánico (este relay, sin leer claves): para el ejecutable de un
+    proyecto (clave relay de su .scrum.toml), `resuelve()` y `cita_para()`.
+    El JS comparte la forma en `adapters/lib/relay.js`. Empaquetado apunta
+    al .pyz (`python3 relay.pyz/relay.py` no corre); en el checkout a relay.py.
     """
     return ["python3", str(_pyz() or ruta()), modulo, *args]
 
@@ -73,6 +74,29 @@ def invoca(modulo: str, *args: str) -> list:
 def cita(modulo: str, *args: str) -> str:
     """`invoca()` citado para shell (textos que lee un agente)."""
     return shlex.join(invoca(modulo, *args))
+
+
+def resuelve(proyecto=None) -> list:
+    """argv para invocar relay en PROYECTO (punto único, DIST-MODO).
+
+    Lee la clave relay de .scrum.toml del proyecto: en modo binario
+    devuelve el relay.pyz del proyecto; si no, este mismo relay (lo
+    de hoy). Sin proyecto, este mismo relay.
+    """
+    if proyecto is None:
+        return ["python3", str(ruta())]
+    from gestion import modo_relay, ruta_binario
+    if modo_relay(str(proyecto)) != "binario":
+        return ["python3", str(ruta())]
+    pyz = ruta_binario(str(proyecto))
+    if not Path(pyz).is_file():
+        raise ValueError("modo binario sin %s: instala con el pyz" % pyz)
+    return ["python3", str(pyz)]
+
+
+def cita_para(proyecto, modulo: str, *args: str) -> str:
+    """`resuelve()` citado para shell (textos que lee un agente)."""
+    return shlex.join([*resuelve(proyecto), modulo, *args])
 
 
 def _declara_main(texto):
@@ -122,6 +146,17 @@ def modulos() -> dict:
 
 def cmd_init(args) -> int:
     project = Path(args.project).resolve() if args.project else Path.cwd()
+    pyz = _pyz()
+    if pyz is not None:
+        # Modo binario: este init corre desde el pyz. El binario vive en el
+        # proyecto, la clave lo declara y las entradas lo ejecutan.
+        import shutil
+        from install import fija_modo_binario
+        destino = project / "relay.pyz"
+        if not destino.is_file():
+            project.mkdir(parents=True, exist_ok=True)
+            shutil.copy(str(pyz), str(destino))
+        fija_modo_binario(project)
     errors = instalar(project)
     if errors:
         print("Entradas ausentes o replicadas: " + ", ".join(errors), file=sys.stderr)
