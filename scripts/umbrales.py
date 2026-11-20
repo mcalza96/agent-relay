@@ -69,6 +69,11 @@ POR_DEFECTO: dict[str, float] = {
     # editando <gestion>/umbrales.json, nunca el dream.
     "ticket_p90_s": 0,
     "gate_p90_s": 0,
+    # Cita mínima en caracteres para `dream validar-atipicos` (CITA-MINIMA):
+    # la evidencia (cita literal) más corta se rechaza. La aplica el dueño
+    # editando <gestion>/umbrales.json, nunca el dream (solo la lee vía
+    # `umbrales.leer`).
+    "cita_minima": 20,
     # Ventana por defecto de `wake.py --activos`.
     "activos_min": 10,
     # Reservadas para EJEC-DP (encolado): STOP sin cambio 30 min solo al PO,
