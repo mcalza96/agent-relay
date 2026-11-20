@@ -5,9 +5,15 @@ con `git merge-tree` antes del rojo-sin-fix y cada etapa deja su fila en gates.j
   detecta el conflicto; antes el rojo corría la suite completa primero).
 - PR limpio atrasado: mismo flujo y veredicto que hoy, más una fila por etapa
   (previa-fusion, rojo-sin-fix, fusionado) y el total atribuido de mergear.
+- M-132 (dueño vía claude M-892): el total trae `resultado` (ok|conflicto|rojo|
+  error) + `motivo` cuando no completa, en un solo try/finally de `_merge_pr`.
+  Head cambiado y cola en curso se rechazan antes de `_cola`/`_al_dia` sin dejar
+  fila; la señal del tope externo (SIGALRM/SIGTERM) deja motivo tope y retira
+  la rama de cola.
 """
 import json
 import os
+import signal
 import sys
 import time
 import unittest
@@ -119,7 +125,7 @@ class MergeEtapasTest(DevWorktreeFixture, unittest.TestCase):
         totales = [f for f in self.filas() if f.get("etapa") == "mergear-total"]
         self.assertEqual(len(totales), 1)
         self.assertEqual((totales[0]["resultado"], totales[0]["motivo"]),
-                         ("total", "conflicto"))
+                         ("conflicto", "conflicto"))
         self.assertEqual(set(totales[0]["etapas"]), {"previa_s"})
         self.assertEqual((totales[0]["ticket"], totales[0]["pr"]), ("T-1", 1))
 
@@ -149,9 +155,10 @@ class MergeEtapasTest(DevWorktreeFixture, unittest.TestCase):
         self.assertLess(previa["duracion_s"], 5)
         self.assertEqual((rojo["etapa"], rojo["resultado"]), ("rojo-sin-fix", "rojo"))
         self.assertEqual((fusionado["etapa"], fusionado["resultado"]), ("fusionado", "ok"))
-        self.assertEqual((total["etapa"], total["resultado"]), ("mergear-total", "total"))
+        self.assertEqual((total["etapa"], total["resultado"]), ("mergear-total", "ok"))
         self.assertNotIn("duracion_s", total)  # el total no es corrida: no mueve el p90
-        self.assertNotIn("motivo", total)  # M-129: el flujo limpio no trae motivo
+        self.assertEqual(total["resultado"], "ok")
+        self.assertNotIn("motivo", total)  # M-132: el flujo limpio no trae motivo
         self.assertNotIn("motivo", previa)
         self.assertEqual(set(total["etapas"]), {"previa_s", "rojo_s", "fusionado_s"})
         self.assertEqual(total["total_s"], round(sum(total["etapas"].values()), 2))
@@ -159,9 +166,10 @@ class MergeEtapasTest(DevWorktreeFixture, unittest.TestCase):
             self.assertEqual((fila["ticket"], fila["pr"]), ("T-1", 1))
         print(f"[merge-etapas] total={json.dumps(total, sort_keys=True)}")
 
-    def test_head_cambiado_deja_total_con_motivo_sin_gastar_suite(self):
-        """M-129 (mecanismo 24): si el head cambió tras la revisión, mergear no
-        mergea nada y el total deja motivo head-cambiado."""
+    def test_head_cambiado_rechaza_sin_dejar_fila(self):
+        """M-132 (mecanismo 24): si el head cambió tras la revisión, mergear no
+        mergea nada y se rechaza antes de `_cola`/`_al_dia`, sin dejar fila
+        total ni gastar suite."""
         self.gate_suite()
         e = self.launch()
         sha = self.commit(e)
@@ -177,15 +185,14 @@ class MergeEtapasTest(DevWorktreeFixture, unittest.TestCase):
         self.assertEqual(merges, [])
         self.assertEqual(len(self.corridas()), 1)  # sin suite gastada
         totales = [f for f in self.filas() if f.get("etapa") == "mergear-total"]
-        self.assertEqual(len(totales), 1)
-        total = totales[0]
-        self.assertEqual((total["resultado"], total["motivo"]), ("total", "head-cambiado"))
-        self.assertEqual((total["ticket"], total["pr"]), ("T-1", 1))
-        self.assertNotIn("duracion_s", total)
+        self.assertEqual(totales, [])  # rechazo previo: sin fila
+        previas = [f for f in self.filas() if f.get("etapa") == "previa-fusion"]
+        self.assertEqual(previas, [])
 
-    def test_cola_en_curso_deja_total_con_motivo(self):
-        """M-129 (mecanismo 25): con otra cola a medio camino, mergear rechaza
-        igual que hoy y el total deja motivo cola-en-curso."""
+    def test_cola_en_curso_rechaza_sin_dejar_fila(self):
+        """M-132 (mecanismo 25): con otra cola a medio camino, mergear rechaza
+        igual que hoy antes de `_cola`/`_al_dia`, sin dejar fila total ni gastar
+        suites (la guarda corre antes de la previa y el rojo)."""
         self.gate_suite()
         e = self.launch()
         sha = self.commit(e)
@@ -206,16 +213,17 @@ class MergeEtapasTest(DevWorktreeFixture, unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "cola en curso"):
                 dw.mergear(str(self.root), e["id"], None, str(self.database))
         self.assertEqual(merges, [])
+        self.assertEqual(len(self.corridas()), 1)  # registrar-pr: previa y rojo no corrieron
         totales = [f for f in self.filas() if f.get("etapa") == "mergear-total"]
-        self.assertEqual(len(totales), 1)
-        total = totales[0]
-        self.assertEqual((total["resultado"], total["motivo"]), ("total", "cola-en-curso"))
-        self.assertEqual(set(total["etapas"]), {"previa_s", "rojo_s"})
-        self.assertEqual((total["ticket"], total["pr"]), ("T-1", 1))
+        self.assertEqual(totales, [])  # rechazo previo: sin fila
+        previas = [f for f in self.filas() if f.get("etapa") == "previa-fusion"]
+        self.assertEqual(previas, [])
+        self.git("branch", "-D", tmp)  # higiene del fixture
 
     def test_tope_deja_total_con_motivo(self):
-        """M-129 (mecanismo 26): si el gate se corta por el tope, mergear no
-        completa y el total deja motivo tope (simulado, sin quemar minutos)."""
+        """M-132 (mecanismo 26): si el gate se corta por el tope, mergear no
+        completa y el total deja resultado error con motivo tope (simulado,
+        sin quemar minutos)."""
         self.gate_suite()
         e = self.launch()
         sha = self.commit(e)
@@ -232,9 +240,48 @@ class MergeEtapasTest(DevWorktreeFixture, unittest.TestCase):
         totales = [f for f in self.filas() if f.get("etapa") == "mergear-total"]
         self.assertEqual(len(totales), 1)
         total = totales[0]
-        self.assertEqual((total["resultado"], total["motivo"]), ("total", "tope"))
+        self.assertEqual((total["resultado"], total["motivo"]), ("error", "tope"))
         self.assertEqual(set(total["etapas"]), {"previa_s", "fusionado_s"})
         self.assertEqual((total["ticket"], total["pr"]), ("T-1", 1))
+
+    def test_senal_a_mitad_de_cola_deja_tope_y_retira_la_rama(self):
+        """M-132/M-137 (caso real claude M-905, PR 125): el tope externo mata
+        mergear a mitad de cola con SIGTERM (la alarma perl usa SIGALRM,
+        rc=142). El manejador lo convierte en TopeExcedido: el finally único
+        deja el total con motivo tope y `_cola` retira la rama scrum-cola-*."""
+        self.gate_suite()
+        e = self.launch()
+        sha = self.commit(e)
+        self.deliver(e, sha)
+        (self.project / "ajeno.txt").write_text("ajeno\n")
+        self.git("add", "ajeno.txt")
+        self.git("commit", "-qm", "main avanza sin conflicto")
+        self.git("push", "-q", "origin", "main")
+        self.git("push", "-q", "origin", e["branch"])
+        self.pr_sha = sha
+        merges = []
+        self.gh_extra = lambda *args: (merges.append(args), "")[1] if args[:2] == ("pr", "merge") \
+            else json.dumps({"state": "OPEN", "mergeCommit": None})
+
+        def gate_suicida(*args, **kwargs):
+            os.kill(os.getpid(), signal.SIGTERM)  # el tope externo llega aquí
+            time.sleep(30)
+            return sha
+
+        with patch.object(dw, "sync_main"), \
+                patch.object(dw, "gate", side_effect=gate_suicida):
+            with self.assertRaisesRegex(ValueError, "tope"):
+                dw.mergear(str(self.root), e["id"], None, str(self.database))
+        self.assertEqual(merges, [])  # no se empujó ni se mergeó nada
+        self.assertEqual(self.git("rev-parse", "main"), self.git("rev-parse", "origin/main"))
+        self.assertEqual(self.git("branch", "--list", "scrum-cola-*"), "")
+        totales = [f for f in self.filas() if f.get("etapa") == "mergear-total"]
+        self.assertEqual(len(totales), 1)
+        total = totales[0]
+        self.assertEqual((total["resultado"], total["motivo"]), ("error", "tope"))
+        self.assertEqual(set(total["etapas"]), {"previa_s", "rojo_s", "fusionado_s"})
+        self.assertEqual((total["ticket"], total["pr"]), ("T-1", 1))
+        print(f"[merge-etapas] total-senal={json.dumps(total, sort_keys=True)}")
 
 
 if __name__ == "__main__":
