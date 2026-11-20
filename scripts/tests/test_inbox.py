@@ -436,6 +436,83 @@ class InboxTest(unittest.TestCase):
         # lista en un solo lugar
         self.assertEqual(set(inbox.AVISO_IMPERATIVOS), {"haz", "avanza", "pide", "corrige", "lanza", "revisa", "cierra"})
 
+class RelevadaTest(unittest.TestCase):
+    """SESION-RELEVADA (2026-11-20): `inbox.py relevada` dice si una sesión PM/PO
+    fue reemplazada. La registrada pasa, la vieja se marca con la vigente, el
+    resto es ajeno y pasa."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = os.path.join(self.tmp.name, "inbox")
+        os.makedirs(self.root)
+        with open(os.path.join(self.root, ".pm-sessions.json"), "w", encoding="utf-8") as f:
+            json.dump({"PM-ejecutable": {"harness": "opencode", "id": "ses_NEW"}}, f)
+        with open(os.path.join(self.root, "PM-ejecutable.md"), "w", encoding="utf-8") as f:
+            f.write(inbox.HEADER.format(pm="PM-ejecutable"))
+        self.db = os.path.join(self.tmp.name, "opencode.db")
+        db = sqlite3.connect(self.db)
+        db.executescript(
+            "create table session_v2 (id text primary key, parent_id text, directory text,"
+            " time_archived int, title text);"
+            "create table session_message (session_id text, type text, time_created int, data text);")
+        db.execute("insert into session_v2 values ('ses_NEW',null,?,null,'PM-ejecutable')",
+                   (os.path.dirname(self.root),))
+        db.execute("insert into session_v2 values ('ses_OLD',null,?,null,'PM-ejecutable (relevo)')",
+                   (os.path.dirname(self.root),))
+        tool = {"type": "tool", "state": {"input": {"command": f"inbox.py read {self.root} PM-ejecutable"}},
+                "content": [{"type": "text", "text": "ok"}]}
+        db.execute("insert into session_message values ('ses_OLD','assistant',1,?)",
+                   (json.dumps({"content": [tool]}),))
+        db.commit()
+        db.close()
+        env = mock.patch.dict(os.environ, {}, clear=False)
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop("AGENT_RELAY_BUZON", None)
+
+    def test_registrada_vigente_vieja_relevada_y_resto_ajeno(self):
+        self.assertEqual(inbox.relevo_estado(self.root, "ses_NEW", self.db),
+                         ("vigente", "PM-ejecutable", "ses_NEW"))
+        # por título: la vieja ni siquiera necesita haber leído
+        db = sqlite3.connect(self.db)
+        db.execute("delete from session_message where session_id='ses_OLD'")
+        db.commit()
+        db.close()
+        self.assertEqual(inbox.relevo_estado(self.root, "ses_OLD", self.db),
+                         ("relevada", "PM-ejecutable", "ses_NEW"))
+        self.assertEqual(inbox.relevo_estado(self.root, "ses_OTRA", self.db),
+                         ("ajena", None, None))
+        self.assertEqual(inbox.relevo_estado(self.root, "", self.db), ("ajena", None, None))
+
+    def test_vieja_sin_titulo_relevada_por_lectura(self):
+        db = sqlite3.connect(self.db)
+        db.execute("update session_v2 set title='otra cosa' where id='ses_OLD'")
+        db.commit()
+        db.close()
+        self.assertEqual(inbox.relevo_estado(self.root, "ses_OLD", self.db),
+                         ("relevada", "PM-ejecutable", "ses_NEW"))
+
+    def test_buzon_reclama_por_variable_aunque_no_haya_rastro_en_base(self):
+        with mock.patch.dict(os.environ, {"AGENT_RELAY_BUZON": "PM-ejecutable"}):
+            self.assertEqual(inbox.relevo_estado(self.root, "ses_NUEVA_SIN_RASTRO", self.db),
+                             ("relevada", "PM-ejecutable", "ses_NEW"))
+            self.assertEqual(inbox.relevo_estado(self.root, "ses_NEW", self.db),
+                             ("vigente", "PM-ejecutable", "ses_NEW"))
+
+    def test_sin_registro_pasa(self):
+        os.remove(os.path.join(self.root, ".pm-sessions.json"))
+        self.assertEqual(inbox.relevo_estado(self.root, "ses_OLD", self.db),
+                         ("ajena", None, None))
+
+    def test_cli_redonda(self):
+        code, out = run(["relevada", self.root, "--sesion", "ses_OLD", "--db", self.db])
+        self.assertEqual((code, out.strip()), (0, "relevada PM-ejecutable ses_NEW"))
+        code, out = run(["relevada", self.root, "--sesion", "ses_NEW", "--db", self.db])
+        self.assertEqual((code, out.strip()), (0, "vigente PM-ejecutable"))
+        code, out = run(["relevada", self.root, "--sesion", "ses_OTRA", "--db", self.db])
+        self.assertEqual((code, out.strip()), (0, "ajena"))
+
 
 if __name__ == "__main__":
     unittest.main()

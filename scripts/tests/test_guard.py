@@ -3,6 +3,7 @@ permite en un worktree propio. Corre la función pura isGitBlocked con node (sin
 import json
 import os
 import shutil
+import sqlite3
 import subprocess
 import sys
 import unittest
@@ -731,8 +732,180 @@ class SinQuestionTest(unittest.TestCase):
             self.assertTrue(res[0].startswith("bloqueado: question (pm, AGENT_RELAY_BUZON)"), res)
 
 
-@unittest.skipUnless(shutil.which("node"), "node no está instalado")
-@salta_en_rapido
+class SesionRelevadaTest(unittest.TestCase):
+    """SESION-RELEVADA (2026-11-20): una sesión de PM reemplazada no muta estado.
+
+    La vieja se bloquea nombrando la vigente; la lectura, la registrada, los
+    devs y las sesiones fuera de relay pasan sin cambios."""
+
+    HOOK = (f"const {{createGuard}}=await import({json.dumps(os.path.abspath(GUARD))});"
+            "let before;await createGuard(process.argv[1]).setup({location:{directory:process.argv[1]},"
+            "tool:{hook:async(name,fn)=>{if(name==='execute.before')before=fn;}}});"
+            "const out=[];for(const [tool,sid,cmd] of JSON.parse(process.argv[2])){"
+            "try{const input=tool==='write'?{path:cmd}:{command:cmd,workdir:process.argv[1]};"
+            "await before({tool,input,sessionID:sid});out.push('permitido');}"
+            "catch(e){out.push(e.message);}}console.log(JSON.stringify(out));")
+
+    def _env(self, db):
+        env = {k: v for k, v in os.environ.items() if k != "AGENT_RELAY_BUZON"}
+        env["OPENCODE_DB"] = db
+        return env
+
+    def _pm_project(self, temp):
+        project = os.path.join(temp, "principal")
+        os.makedirs(project)
+        gestion = os.path.join(temp, "gestion")
+        inbox = os.path.join(gestion, "inbox")
+        os.makedirs(inbox)
+        with open(os.path.join(project, ".scrum.toml"), "w") as f:
+            f.write(f'[project]\ngestion = "{gestion}"\n')
+        registros = {"PM-ejecutable": {"harness": "opencode", "id": "ses_NEW"},
+                     "PO": {"harness": "opencode", "id": "ses_PO_NEW"}}
+        with open(os.path.join(inbox, ".pm-sessions.json"), "w") as f:
+            json.dump(registros, f)
+        for box in ("PM-ejecutable", "PO"):
+            with open(os.path.join(inbox, box + ".md"), "w") as f:
+                f.write("# " + box + "\n\n")
+        db = os.path.join(temp, "opencode.db")
+        con = sqlite3.connect(db)
+        con.executescript(
+            "create table session_v2 (id text primary key, parent_id text, directory text,"
+            " time_archived int, title text);"
+            "create table session_message (session_id text, type text, time_created int, data text);")
+        con.execute("insert into session_v2 values ('ses_NEW',null,?,null,'PM-ejecutable')",
+                    (project,))
+        con.execute("insert into session_v2 values ('ses_OLD',null,?,null,'PM-ejecutable (relevo)')",
+                    (project,))
+        con.execute("insert into session_v2 values ('ses_PO_OLD',null,?,null,'PO')", (project,))
+        tool = {"type": "tool", "state": {"input": {"command": f"inbox.py read {inbox} PM-ejecutable"}},
+                "content": [{"type": "text", "text": "ok"}]}
+        con.execute("insert into session_message values ('ses_OLD','assistant',1,?)",
+                    (json.dumps({"content": [tool]}),))
+        tool_po = {"type": "tool", "state": {"input": {"command": f"inbox.py read {inbox} PO"}},
+                   "content": [{"type": "text", "text": "ok"}]}
+        con.execute("insert into session_message values ('ses_PO_OLD','assistant',1,?)",
+                    (json.dumps({"content": [tool_po]}),))
+        con.commit()
+        con.close()
+        return project, inbox, db
+
+    def _dev_project(self, temp):
+        wt = os.path.join(temp, "wt")
+        os.makedirs(os.path.join(wt, "scripts"))
+        gitdir = os.path.join(temp, "gitdir-wt")
+        os.makedirs(gitdir)
+        gestion = os.path.join(temp, "gestion")
+        inbox = os.path.join(gestion, "inbox")
+        os.makedirs(inbox)
+        with open(os.path.join(wt, ".git"), "w") as f:
+            f.write(f"gitdir: {gitdir}\n")
+        with open(os.path.join(gitdir, "scrum-dev.json"), "w") as f:
+            json.dump({"id": "SESION-RELEVADA", "directory": wt, "project": temp,
+                       "branch": "dev/SESION-RELEVADA", "gestion": gestion}, f)
+        db = os.path.join(temp, "opencode.db")
+        con = sqlite3.connect(db)
+        con.executescript(
+            "create table session_v2 (id text primary key, parent_id text, directory text,"
+            " time_archived int, title text);"
+            "create table session_message (session_id text, type text, time_created int, data text);")
+        # trampa: si el guard consultara, este dev pasaría por relevado
+        con.execute("insert into session_v2 values ('ses_DEV',null,?,null,'PM-ejecutable')", (wt,))
+        con.commit()
+        con.close()
+        return wt, inbox, db
+
+    def _corre(self, project, casos, env):
+        out = subprocess.run(["node", "--input-type=module", "-e", self.HOOK, project,
+                              json.dumps(casos)],
+                             capture_output=True, text=True, timeout=120, env=env)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        return json.loads(out.stdout)
+
+    def _linea_relevada(self, inbox):
+        with open(os.path.join(inbox, ".bloqueos.log"), encoding="utf-8") as f:
+            lineas = [l for l in f.read().strip().split("\n") if " sesion-relevada " in l]
+        self.assertEqual(len(lineas), 1, lineas)
+        return firmas._linea_bloqueo(lineas[0])
+
+    def _sin_relevada(self, inbox):
+        log = os.path.join(inbox, ".bloqueos.log")
+        if not os.path.exists(log):
+            return
+        with open(log, encoding="utf-8") as f:
+            self.assertNotIn("sesion-relevada", f.read())
+
+    def test_vieja_cerrar_bloqueado_vigente_en_mensaje_y_log(self):
+        with tempfile.TemporaryDirectory() as temp:
+            project, inbox, db = self._pm_project(temp)
+            cmd = (f"python3 scripts/dev_worktree.py cerrar {inbox} "
+                   "--pedido SESION-RELEVADA --integrado abc123")
+            res = self._corre(project, [["shell", "ses_OLD", cmd]], self._env(db))
+            self.assertTrue(res[0].startswith("bloqueado: sesion-relevada (PM-ejecutable)"), res)
+            self.assertIn("ses_NEW", res[0])
+            self.assertIn("Cierra esta sesión", res[0])
+            self.assertIn("inbox.py read", res[0])
+            sid, logged, regla = self._linea_relevada(inbox)
+            self.assertEqual(sid, "ses_OLD")
+            self.assertTrue(logged.startswith("python3 scripts/dev_worktree.py cerrar"), logged)
+            self.assertEqual(regla, "sesion-relevada")
+
+    def test_vieja_lectura_permitida_y_registrada_tambien(self):
+        with tempfile.TemporaryDirectory() as temp:
+            project, inbox, db = self._pm_project(temp)
+            read = f"python3 scripts/inbox.py read {inbox} PM-ejecutable"
+            cerrar = (f"python3 scripts/dev_worktree.py cerrar {inbox} "
+                      "--pedido SESION-RELEVADA --integrado abc123")
+            res = self._corre(project, [["shell", "ses_OLD", read],
+                                        ["shell", "ses_NEW", cerrar]], self._env(db))
+            self.assertEqual(res, ["permitido", "permitido"], res)
+
+    def test_vieja_muta_por_varias_vias_bloqueado_ayuda_pasa(self):
+        with tempfile.TemporaryDirectory() as temp:
+            project, inbox, db = self._pm_project(temp)
+            send = f"python3 scripts/inbox.py send {inbox} --to PO --from x \"hola\""
+            rele = f"python3 scripts/relay.py inbox send {inbox} --to PO --from x \"hola\""
+            push = "git push origin otra-rama"
+            cerrar_help = f"python3 scripts/dev_worktree.py cerrar {inbox} --help"
+            res = self._corre(project, [["shell", "ses_OLD", send],
+                                        ["shell", "ses_OLD", rele],
+                                        ["shell", "ses_OLD", push],
+                                        ["shell", "ses_OLD", cerrar_help]], self._env(db))
+            self.assertTrue(res[0].startswith("bloqueado: sesion-relevada"), res)
+            self.assertTrue(res[1].startswith("bloqueado: sesion-relevada"), res)
+            self.assertTrue(res[2].startswith("bloqueado: sesion-relevada"), res)
+            self.assertEqual(res[3], "permitido", res)
+
+    def test_po_viejo_bloqueado_y_escritura_en_gestion_tambien(self):
+        with tempfile.TemporaryDirectory() as temp:
+            project, inbox, db = self._pm_project(temp)
+            send = f"python3 scripts/inbox.py send {inbox} --to PM-ejecutable --from PO \"x\""
+            ruta = os.path.join(os.path.dirname(inbox), "epic-ejecutable", "STATUS.md")
+            res = self._corre(project, [["shell", "ses_PO_OLD", send],
+                                        ["write", "ses_OLD", ruta]], self._env(db))
+            self.assertTrue(res[0].startswith("bloqueado: sesion-relevada (PO)"), res)
+            self.assertIn("ses_PO_NEW", res[0])
+            self.assertTrue(res[1].startswith("bloqueado: sesion-relevada (PM-ejecutable)"), res)
+
+    def test_dev_y_fuera_de_relay_sin_cambios(self):
+        with tempfile.TemporaryDirectory() as temp:
+            wt, inbox, db = self._dev_project(temp)
+            cerrar = (f"python3 scripts/dev_worktree.py cerrar {inbox} "
+                      "--pedido SESION-RELEVADA --integrado abc123")
+            ruta = os.path.join(os.path.dirname(inbox), "epic-ejecutable", "STATUS.md")
+            # la trampa del fixture (título PM-ejecutable, otro vigente) no bloquea al dev:
+            # su worktree lo exime antes de consultar
+            res = self._corre(wt, [["shell", "ses_DEV", cerrar],
+                                   ["write", "ses_DEV", ruta]], self._env(db))
+            self.assertEqual(res, ["permitido", "permitido"], res)
+            # `cerrar` es lento y deja su línea `segundo-plano`, pero nada de esta regla
+            self._sin_relevada(inbox)
+        with tempfile.TemporaryDirectory() as temp:
+            project, inbox, db = self._pm_project(temp)
+            send = f"python3 scripts/inbox.py send {inbox} --to PO --from x \"hola\""
+            res = self._corre(project, [["shell", "ses_X", send],
+                                        ["shell", "ses_X", "git push origin x"]], self._env(db))
+            self.assertEqual(res, ["permitido", "permitido"], res)
+
 class PublicarSoloDuenoTest(unittest.TestCase):
     """DIST-PUBLICAR-R2: solo el dueño publica. `relay publicar` /
     `publicar.py` / `gh release create` se bloquean en sesiones dev y PM;
