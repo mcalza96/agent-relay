@@ -652,7 +652,8 @@ class CliTest(Base):
     def test_cli_efecto_sin_merge_informa_uso_unico(self):
         r = self._cli("efecto", self.gestion)
         self.assertEqual(r.returncode, 2)
-        for linea in ("{estado|preparar}", "validar <paquete>",
+        for linea in ("estado <gestion>", "ciclo <gestion>",
+                      "pmpo <gestion>", "validar <paquete>",
                       "efecto <gestion>"):
             self.assertIn(linea, r.stderr)
 
@@ -955,6 +956,108 @@ class RecalcularSinReglaTest(Base):
                          "import")
         self.assertEqual(firmas_mod.normalizar_clave_bloqueo("sleep-umbral"),
                          "sleep-umbral")
+
+
+def _subcomandos_uso(texto):
+    """Subcomandos que nombra el USO (uno por línea `... dream.py <cmd>`)."""
+    import re
+    return [m.group(1) for linea in texto.splitlines()
+            for m in [re.search(r"dream\.py\s+(\S+)", linea)] if m]
+
+
+def verificar_tabla_uso(despacho, uso_args, uso):
+    """Candado tabla-USO como función: levanta si USO y tabla divergen."""
+    texto = uso.format(prog="dream.py")
+    errores = [f"tabla sin USO: {cmd}" for cmd in despacho if cmd not in texto]
+    errores += [f"USO sin tabla: {cmd}" for cmd in _subcomandos_uso(texto)
+                if cmd not in despacho]
+    if set(despacho) != set(uso_args):
+        errores.append("argspec no cubre la tabla")
+    if errores:
+        raise AssertionError("; ".join(errores))
+
+
+class TablaUsoTest(unittest.TestCase):
+    """DREAM-DISPATCH (M-295): USO y dispatch salen de la misma tabla."""
+
+    def test_claves_de_tabla_aparecen_en_uso(self):
+        texto = dream.USO.format(prog="dream.py")
+        for cmd in dream.DESPACHO:
+            self.assertIn(cmd, texto)
+
+    def test_subcomandos_de_uso_estan_en_tabla(self):
+        texto = dream.USO.format(prog="dream.py")
+        for cmd in _subcomandos_uso(texto):
+            self.assertIn(cmd, dream.DESPACHO)
+
+    def test_argspec_cubre_toda_la_tabla(self):
+        self.assertEqual(set(dream.DESPACHO), set(dream._USO_ARGS))
+
+    def test_ciclo_y_pmpo_bajo_la_tabla(self):
+        for cmd in ("ciclo", "pmpo"):
+            self.assertIn(cmd, dream.DESPACHO)
+
+
+class LectorGateTest(Base):
+    """DREAM-DISPATCH M-296: solo corridas (sin etapa o fusionado)."""
+
+    I = "2026-11-19T12:00:00-03:00"
+
+    def _merge_sano(self):
+        return [
+            {"inicio": self.I, "proyecto": "app", "ticket": "DREAM-D",
+             "pr": 3, "etapa": "previa-fusion", "duracion_s": 2,
+             "resultado": "limpia", "archivos": [], "carga_1m": 1.0},
+            {"inicio": self.I, "proyecto": "app", "ticket": "DREAM-D",
+             "pr": 3, "etapa": "fusionado", "duracion_s": 60,
+             "resultado": "ok", "carga_1m": 1.0},
+            {"inicio": self.I, "proyecto": "app", "ticket": "DREAM-D",
+             "pr": 3, "etapa": "rojo-sin-fix", "duracion_s": 55,
+             "resultado": "rojo", "carga_1m": 1.0},
+            {"inicio": self.I, "proyecto": "app", "ticket": "DREAM-D",
+             "pr": 3, "etapa": "mergear-total", "resultado": "total",
+             "total_s": 119.0,
+             "etapas": {"previa_s": 2, "fusionado_s": 60, "rojo_s": 55},
+             "carga_1m": 1.0},
+        ]
+
+    def _gates(self, filas):
+        base = os.path.join(self.gestion, ".sesiones")
+        os.makedirs(base, exist_ok=True)
+        with open(os.path.join(base, "gates.jsonl"), "a",
+                   encoding="utf-8") as f:
+            for fila in filas:
+                f.write(json.dumps(fila, ensure_ascii=False) + "\n")
+
+    def test_merge_sano_da_gates_rojos_0(self):
+        self._gates(self._merge_sano())
+        filas = dream.rework_pmpo(
+            {}, dream.gates_pmpo(self.gestion), {"DREAM-D"})
+        self.assertEqual(filas, [])
+        self.assertEqual(sum(f["gates_rojos"] for f in filas), 0)
+
+    def test_merge_sano_no_altera_duraciones_sanas(self):
+        desde = dream._consciente(
+            dream._parse_iso("2026-11-19T00:00:00-03:00"))
+        hasta = dream._consciente(
+            dream._parse_iso("2026-11-20T00:00:00-03:00"))
+        legado = [dict(self._merge_sano()[1], etapa=None)]
+        del legado[0]["etapa"]
+        sanas_legado = dream._sanos_gate(legado, desde, hasta)
+        sanas_etapas = dream._sanos_gate(self._merge_sano(), desde, hasta)
+        self.assertEqual(sanas_legado, [60])
+        self.assertEqual(sanas_etapas, sanas_legado)
+
+    def test_rojo_sin_fix_tiene_vocabulario_propio(self):
+        filas = self._merge_sano()
+        self.assertEqual(dream._rojo_sin_fix_estado(filas[2]), "detecta")
+        self.assertEqual(dream._rojo_sin_fix_estado(
+            dict(filas[2], resultado="ok")), "no-detecta")
+        self.assertEqual(dream._rojo_sin_fix_estado(
+            dict(filas[2], resultado="tope")), "tope")
+        self.assertIsNone(dream._rojo_sin_fix_estado(filas[1]))
+        self.assertIsNone(dream._rojo_sin_fix_estado(
+            {"resultado": "rojo"}))
 
 
 if __name__ == "__main__":

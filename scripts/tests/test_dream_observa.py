@@ -4,6 +4,8 @@ Cada mecanismo con fuente tiene caso con logs inyectados; cada ciego tiene
 caso con el log ausente (sale ciego sin fallar). Rojo sin el cambio:
 `dream` no trae `observa_*` (AttributeError) y el CLI `observa` sale 2.
 """
+import contextlib
+import io
 import json
 import os
 import subprocess
@@ -15,6 +17,7 @@ HERE = os.path.dirname(__file__)
 RAIZ = os.path.join(HERE, "..", "..")
 sys.path.insert(0, os.path.join(HERE, ".."))
 import dream  # noqa: E402
+import observa  # noqa: E402
 
 
 BLOQ = "\n".join([
@@ -92,22 +95,22 @@ class Base(unittest.TestCase):
 class TestBloqueos(Base):
     def test_segundo_plano_por_dia(self):
         self.log("inbox/.bloqueos.log", BLOQ)
-        r = dream.observa_bloqueos(BLOQ)
+        r = observa.observa_bloqueos(BLOQ)
         self.assertEqual(r["por_dia"]["2026-11-18"]["segundo_plano"], 2)
         self.assertEqual(r["por_dia"]["2026-11-19"]["segundo_plano"], 1)
 
     def test_solo_lectura_candidatos(self):
-        r = dream.observa_bloqueos(BLOQ)
+        r = observa.observa_bloqueos(BLOQ)
         self.assertEqual(r["solo_lectura"], 2)
         self.assertEqual(r["inbox_read"], 1)
 
     def test_otras_reglas(self):
-        r = dream.observa_bloqueos(BLOQ)
+        r = observa.observa_bloqueos(BLOQ)
         self.assertEqual(r["por_regla"].get("sleep-umbral"), 1)
         self.assertEqual(r["por_regla"].get("kill-ajeno"), 1)
 
     def test_no_parsean_no_tumba(self):
-        r = dream.observa_bloqueos(BLOQ)
+        r = observa.observa_bloqueos(BLOQ)
         self.assertEqual(r["no_parsean"], 1)
 
     def test_segundo_plano_con_comillas_sin_escapar(self):
@@ -115,51 +118,51 @@ class TestBloqueos(Base):
         # la cola `segundo-plano` manda igual.
         texto = ('2026-11-18T15:14:07.565Z ses_a "grep -rn "import x" . 2>&1 " '
                  'segundo-plano\n')
-        r = dream.observa_bloqueos(texto)
+        r = observa.observa_bloqueos(texto)
         self.assertEqual(r["segundo_plano"], 1)
         self.assertEqual(r["por_regla"], {"segundo-plano": 1})
 
     def test_regla_vieja_con_comillas_se_recupera_por_cola(self):
         texto = ('2026-11-18T18:45:42.412Z ses_a "pkill -f "suite.log" '
                  '&& echo "x"" pkill-bloqueado\n')
-        r = dream.observa_bloqueos(texto)
+        r = observa.observa_bloqueos(texto)
         self.assertEqual(r["por_regla"], {"pkill-bloqueado": 1})
         self.assertEqual(r["segundo_plano"], 0)
 
     def test_question_cuenta(self):
         texto = ('2026-11-19T10:00:00.000Z ses_a "pregunta" question\n'
                  + BLOQ)
-        r = dream.observa_bloqueos(texto)
+        r = observa.observa_bloqueos(texto)
         self.assertEqual(r["por_regla"].get("question"), 1)
 
 
 class TestGates(Base):
     def test_resumen(self):
-        r = dream.observa_gates(GATES)
+        r = observa.observa_gates(GATES)
         self.assertEqual(r["n"], 4)
         self.assertEqual(r["rojos"], 1)
         self.assertEqual(r["mediana_s"], 170)
 
     def test_cola_pr_nulo(self):
-        r = dream.observa_gates(GATES)
+        r = observa.observa_gates(GATES)
         self.assertEqual(r["cola_n"], 1)
         self.assertEqual(r["cola_rojos"], 1)
 
     def test_sin_reporte(self):
-        r = dream.observa_gates(GATES)
+        r = observa.observa_gates(GATES)
         self.assertEqual(r["sin_reporte"], 1)
 
 
 class TestTick(Base):
     def test_omitidos_por_dia_y_tasa(self):
-        r = dream.observa_ticks(TICKS)
+        r = observa.observa_ticks(TICKS)
         self.assertEqual(r["por_dia"], {"2026-11-20": 3})
         self.assertAlmostEqual(r["por_minuto"], 0.3)
 
 
 class TestWakes(Base):
     def test_wakes_por_dia_y_buzon(self):
-        r = dream.observa_wakes(WAKES)
+        r = observa.observa_wakes(WAKES)
         self.assertEqual(r["wakes"], 2)
         self.assertEqual(r["lineas"], 2)
         self.assertEqual(r["por_dia"], {"2026-11-18": 2})
@@ -167,38 +170,38 @@ class TestWakes(Base):
 
     def test_wakes_otras_no_cuentan_como_wake(self):
         texto = WAKES + "2026-11-18 11:54 -0300 claude skipped: x\n"
-        r = dream.observa_wakes(texto)
+        r = observa.observa_wakes(texto)
         self.assertEqual(r["wakes"], 2)
         self.assertEqual(r["lineas"], 3)
         self.assertEqual(r["otras"], {"claude/skipped:": 1})
 
     def test_wake_bloqueos_por_buzon(self):
-        r = dream.observa_wake_bloqueos(WAKE_BLOQ)
+        r = observa.observa_wake_bloqueos(WAKE_BLOQ)
         self.assertEqual(r["total"], 3)
         self.assertEqual(r["por_buzon"], {"PM-calidad": 2, "PM-ejecutable": 1})
 
     def test_ack_mediana_por_buzon(self):
         self.log("inbox/PM-calidad.md", BUZON_PM)
-        r = dream.observa_ack(self.gestion)
+        r = observa.observa_ack(self.gestion)
         self.assertEqual(r["PM-calidad"]["n"], 2)
         self.assertEqual(r["PM-calidad"]["mediana_s"], 180)
 
 
 class TestPresentesAusentes(Base):
     def test_zombis_presente(self):
-        r = dream.observa_zombis(ZOMBIS)
+        r = observa.observa_zombis(ZOMBIS)
         self.assertEqual(r["max_dia"], {"2026-11-20": 900})
         self.assertEqual(r["reinicios"], 1)
 
     def test_zombis_ausente_es_ciego(self):
-        self.assertIsNone(dream.observa_zombis(None))
+        self.assertIsNone(observa.observa_zombis(None))
 
     def test_vigilante_presente(self):
-        r = dream.observa_vigilante(VIGILANTE)
+        r = observa.observa_vigilante(VIGILANTE)
         self.assertEqual(r["destrabes"], 1)
 
     def test_vigilante_ausente_es_ciego(self):
-        self.assertIsNone(dream.observa_vigilante(None))
+        self.assertIsNone(observa.observa_vigilante(None))
 
 
 class TestGit(unittest.TestCase):
@@ -234,7 +237,7 @@ class TestGit(unittest.TestCase):
     def test_escapes_clasifica_mencion_blame_y_sin_atribuir(self):
         self.escribir("a.txt", "uno\ndos\ntres\ncuatro\n")
         self.git("commit", "-am", "revert: vuelve atras")
-        fijos = dream.observa_escapes(self.repo, dias=30)
+        fijos = observa.observa_escapes(self.repo, dias=30)
         por_titulo = {f["titulo"]: f for f in fijos}
         self.assertEqual(por_titulo["fix: corrige a (#9)"]["pr"], 9)
         claves = set(por_titulo)
@@ -251,7 +254,7 @@ class TestEntregas(Base):
         self.log("inbox/.lanzar/U--PM-x--2.delivery", json.dumps(
             {"status": "delivered", "pr": 2,
              "despliegue": {"estado": "desplegado"}}))
-        r = dream.observa_entregas(self.gestion)
+        r = observa.observa_entregas(self.gestion)
         self.assertEqual(r["total"], 2)
         self.assertEqual(r["por_status"], {"closed": 1, "delivered": 1})
         self.assertEqual(r["sin_desplegar"], 1)
@@ -281,18 +284,29 @@ class TestCli(Base):
         self.escribir("inbox/.wakes.log", WAKES)
         self.escribir("inbox/.wake-bloqueos.log", WAKE_BLOQ)
         self.escribir("inbox/PM-calidad.md", BUZON_PM)
-        salida = dream.observa(self.gestion)
+        salida = observa.observa(self.gestion)
         self.assertIn("1 segundo-plano: bloqueos=3", salida)
         self.assertIn("4 candado: CIEGO", salida)
         self.assertIn("24 head-exacto: CIEGO", salida)
 
     def test_observa_sin_logs_sale_ciego_sin_fallar(self):
-        salida = dream.observa(self.gestion)
+        salida = observa.observa(self.gestion)
         self.assertIn("CIEGO", salida)
 
     def test_cli_uso(self):
-        with self.assertRaises(ValueError):
-            dream.main_observa([])
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = dream.main(["observa"])
+        self.assertEqual(rc, 2)
+        self.assertIn("observa", dream.USO.format(prog="dream.py"))
+
+    def test_cli_tabla(self):
+        self.escribir("inbox/.bloqueos.log", BLOQ)
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = dream.main(["observa", self.gestion])
+        self.assertEqual(rc, 0)
+        self.assertIn("1 segundo-plano: bloqueos=3", buf.getvalue())
 
 
 if __name__ == "__main__":
