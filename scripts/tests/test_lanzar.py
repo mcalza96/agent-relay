@@ -1,6 +1,7 @@
 import glob
 import json
 import os
+import shutil
 import sqlite3
 import sys
 import tempfile
@@ -10,21 +11,43 @@ from pathlib import Path
 from unittest import mock
 
 HERE = os.path.dirname(__file__)
+sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, ".."))
 sys.path.insert(0, os.path.join(HERE, "../../adapters/opencode"))
 import inbox  # noqa: E402
 import lanzar  # noqa: E402
+import repo_plantilla  # noqa: E402
 import worktree_fixture
+
+
+def _construir_plantilla_lanzar(base):
+    """QTEST-6 paso 2: repo base UNA vez (lo que setUp hacía por test).
+
+    El repo vive en la raíz de la plantilla (como `self.project = tmp`) y el
+    bare se trae adentro para copiarlo por test con el mismo contenido.
+    """
+    root = base / "inbox"
+    root.mkdir()
+    worktree_fixture.registrar_pms(root, 'PM-test', 'PM-feed', 'PM-otro', 'PM-calidad', 'PM-a', 'PM-ui')
+    worktree_fixture.init(base)
+    bare_fuera = base.parent / f'{base.name}-origin.git'
+    bare_dentro = base / 'origin.git'
+    shutil.move(str(bare_fuera), str(bare_dentro))
+    repo_plantilla.reescribir_ruta(base / '.git/config', bare_fuera, bare_dentro)
 
 
 class LanzarTest(unittest.TestCase):
     def setUp(self):
+        # QTEST-6 paso 2: el repo base viene de la plantilla (una vez por
+        # módulo); por test solo se copia y se fija la ruta del bare, sin
+        # ningún subproceso git.
         self.tmp = tempfile.TemporaryDirectory()
+        plantilla = repo_plantilla.base_plantilla("lanzar", _construir_plantilla_lanzar)
+        repo_plantilla.copiar_plantilla(plantilla, Path(self.tmp.name))
         self.root = os.path.join(self.tmp.name, "inbox")
-        os.makedirs(self.root, exist_ok=True)
-        worktree_fixture.registrar_pms(self.root, 'PM-test', 'PM-feed', 'PM-otro', 'PM-calidad', 'PM-a', 'PM-ui')
         self.project = self.tmp.name
-        worktree_fixture.init(self.project)
+        repo_plantilla.reescribir_ruta(os.path.join(self.project, ".git/config"),
+                                       plantilla, Path(self.tmp.name).resolve())
         self.db = os.path.join(self.tmp.name, "opencode.db")
         # minimal DB for lanzar
         con = sqlite3.connect(self.db)
@@ -486,6 +509,19 @@ class LanzarHarnessDesconocidoTest(unittest.TestCase):
         self.assertIn("harness desconocido", bloqueado["error"])
         msgs = [m.text for m in inbox.messages(self.root, "PM-calidad")]
         self.assertTrue(any("harness desconocido" in m for m in msgs), msgs)
+
+
+class PlantillaCandadoTest(unittest.TestCase):
+    """QTEST-6 paso 2: cada test reusa la plantilla; setUp sin subprocesos git."""
+
+    def test_setup_reusa_plantilla_sin_git(self):
+        repo_plantilla.base_plantilla("lanzar", _construir_plantilla_lanzar)  # calienta fuera del espía
+        caso = LanzarTest()
+        vistos = repo_plantilla.git_subcomandos_en(caso.setUp)
+        try:
+            self.assertEqual(vistos, [])
+        finally:
+            caso.tearDown()
 
 
 if __name__ == "__main__":
