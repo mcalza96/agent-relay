@@ -165,8 +165,11 @@ def _main_fresco(project: str) -> str:
 
 def open_line(root: str, name: str, pm: str, project: str) -> dict:
     import inbox
+    project = _binding(root, project)
+    # GATE-FUERA-CANDADO: la red (fetch de origin/main) corre fuera del candado;
+    # retenerlo aquí frenaba lanzamientos y cierres.
+    base = _main_fresco(project)
     with inbox.launch_lock(root):
-        project = _binding(root, project)
         path = _line_path(root, name)
         if path.is_file() and json.loads(path.read_text()).get("status") == "open":
             current = json.loads(path.read_text())
@@ -188,7 +191,6 @@ def open_line(root: str, name: str, pm: str, project: str) -> dict:
         if subprocess.run(["git", "-C", project, "rev-parse", "-q", "--verify", f"refs/heads/{branch}"],
                           capture_output=True).returncode == 0:
             raise ValueError(f"la rama {branch} ya existe; ciérrala con cerrar --linea o elige otro nombre")
-        base = _main_fresco(project)
         Path(directory).parent.mkdir(parents=True, exist_ok=True)
         git(project, "worktree", "add", "-b", branch, directory, base)
         git(project, "worktree", "lock", "--reason", "línea abierta pendiente de su PR", directory)
@@ -353,10 +355,13 @@ def _revertir_integra(root: str, entry: dict, motivo: str) -> str | None:
 def sync_line(root: str, name: str) -> dict:
     """Trae origin/main a la línea con merge: nunca reescribe los SHA ya integrados."""
     import inbox
+    proyecto = line(root, name)["project"]
+    # GATE-FUERA-CANDADO: la red (fetch) corre fuera del candado; dentro se
+    # relee la línea por si cambió entre el fetch y el candado.
+    git(proyecto, "fetch", "origin", "main")
     with inbox.launch_lock(root):
         ln = line(root, name)
         _on_line(ln)
-        git(ln["project"], "fetch", "origin", "main")
         main = git(ln["project"], "rev-parse", "refs/remotes/origin/main")
         directory = ln["directory"]
         if not _ancestor(ln["project"], main, git(directory, "rev-parse", "HEAD")):
@@ -931,48 +936,76 @@ def _exigir_linea_solo_codigo(root: str, name: str) -> None:
 
 def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: bool = False) -> dict:
     import inbox
+    import despliegue
+    import pr_watch
+    # GATE-FUERA-CANDADO: el gate (suite de minutos), la observación del PR y el
+    # cupo (red: gh) corren FUERA del candado; retenerlo aquí frenaba todo el
+    # sistema (194 lanzar.py en espera). Dentro solo se revalida y se escribe.
+    entry = _entry(root, request_id)
+    if entry.get("linea") and not via_linea:
+        raise ValueError(
+            f"el pedido {request_id} está en la línea {entry['linea']}: no se registra PR por pedido; "
+            f"el PM integra y abre un solo PR por línea: python3 {Path(__file__).resolve()} "
+            f"registrar-pr {root} --linea {entry['linea']} --pr {pr} --sha {sha}")
+    if via_linea and entry.get("linea"):
+        _exigir_linea_solo_codigo(root, entry["linea"])
+    path = receipt(root, request_id)
+    data = json.loads(path.read_text())
+    ajenos = [i for i in _pedidos_de_pr(root, pr) if i != request_id
+              and (entry.get("linea") is None or _entry(root, i).get("linea") != entry.get("linea"))]
+    if ajenos:
+        # 2026-11-17 (M-49): MULTI-01 y MULTI-02 registraron el PR 121 y mergear quedó trabado.
+        raise ValueError(f"PR #{pr} ya lo registra el pedido {ajenos[0]}; descarta uno de los dos "
+                         "o junta los pedidos en una línea")
+    observado = _pr_registration(entry, data, pr, sha)
+    try:
+        gate(entry["project"], observado["pr_head"],
+             ticket=entry.get("ticket"), pr=pr)
+    except ValueError as exc:
+        # GATE-CACHE (dueño, vía claude M-266): registrar-pr corre el gate sobre el head
+        # exacto; en rojo no registra. El verde queda en la caché por árbol
+        # (scrum-gate-verde) y mergear lo reutiliza sin re-correr.
+        via = f"--linea {entry['linea']}" if entry.get("linea") else f"--pedido {request_id}"
+        raise ValueError(
+            f"registrar-pr no registra el PR #{pr}: gate en rojo sobre "
+            f"{observado['pr_head'][:12]} ({exc}). Corrige y vuelve a registrar con "
+            f"`dev_worktree.py registrar-pr {root} {via} --pr {pr} --sha <nuevo-head>`") from exc
+    cupo = despliegue.cupo(entry["project"])
     with inbox.launch_lock(root):
-        entry = _entry(root, request_id)
-        if entry.get("linea") and not via_linea:
-            raise ValueError(
-                f"el pedido {request_id} está en la línea {entry['linea']}: no se registra PR por pedido; "
-                f"el PM integra y abre un solo PR por línea: python3 {Path(__file__).resolve()} "
-                f"registrar-pr {root} --linea {entry['linea']} --pr {pr} --sha {sha}")
-        if via_linea and entry.get("linea"):
-            _exigir_linea_solo_codigo(root, entry["linea"])
-        path = receipt(root, request_id)
-        data = json.loads(path.read_text())
+        actual = _entry(root, request_id)
+        vigente = json.loads(path.read_text())
+        if any(vigente.get(key) != actual.get(key) for key in
+               ("id", "project", "branch", "base", "gestion", "directory", "session")):
+            raise ValueError("la entrega ya no corresponde al lanzamiento; revisa y repite "
+                             "registrar-pr; no se registra")
+        if vigente.get("status") != "delivered":
+            raise ValueError(f"el pedido cambió de estado durante el gate (ahora {vigente.get('status')}); "
+                             "revisa y repite registrar-pr; no se registra")
+        if vigente != data:
+            raise ValueError("el pedido cambió durante el gate; revisa y repite "
+                             "registrar-pr; no se registra")
         ajenos = [i for i in _pedidos_de_pr(root, pr) if i != request_id
-                  and (entry.get("linea") is None or _entry(root, i).get("linea") != entry.get("linea"))]
+                  and (actual.get("linea") is None or _entry(root, i).get("linea") != actual.get("linea"))]
         if ajenos:
-            # 2026-11-17 (M-49): MULTI-01 y MULTI-02 registraron el PR 121 y mergear quedó trabado.
             raise ValueError(f"PR #{pr} ya lo registra el pedido {ajenos[0]}; descarta uno de los dos "
-                             "o junta los pedidos en una línea")
-        observado = _pr_registration(entry, data, pr, sha)
-        try:
-            gate(entry["project"], observado["pr_head"],
-                 ticket=entry.get("ticket"), pr=pr)
-        except ValueError as exc:
-            # GATE-CACHE (dueño, vía claude M-266): registrar-pr corre el gate sobre el head
-            # exacto; en rojo no registra. El verde queda en la caché por árbol
-            # (scrum-gate-verde) y mergear lo reutiliza sin re-correr.
-            via = f"--linea {entry['linea']}" if entry.get("linea") else f"--pedido {request_id}"
+                             "o junta los pedidos en una línea; no se registra")
+        reciente = pr_watch.pull_identity(actual["project"], pr)
+        if reciente["pr_head"] != observado["pr_head"]:
             raise ValueError(
-                f"registrar-pr no registra el PR #{pr}: gate en rojo sobre "
-                f"{observado['pr_head'][:12]} ({exc}). Corrige y vuelve a registrar con "
-                f"`dev_worktree.py registrar-pr {root} {via} --pr {pr} --sha <nuevo-head>`") from exc
-        data.update(observado)
-        data["preview_current"] = bool(data.get("preview") and data["preview"].get("sha") == data["pr_head"])
-        import despliegue
-        data["cupo_despliegues"] = despliegue.cupo(entry["project"])
-        inbox.write_request(str(path), data)
-        texto = despliegue.aviso(data["cupo_despliegues"])
+                f"el head del PR #{pr} cambió durante el gate (gateado {observado['pr_head'][:12]}, "
+                f"ahora {reciente['pr_head'][:12]}); revisa el nuevo head y repite "
+                "registrar-pr; no se registra")
+        vigente.update(observado)
+        vigente["preview_current"] = bool(vigente.get("preview") and vigente["preview"].get("sha") == vigente["pr_head"])
+        vigente["cupo_despliegues"] = cupo
+        inbox.write_request(str(path), vigente)
+        texto = despliegue.aviso(vigente["cupo_despliegues"])
         if texto:
             print(texto, file=sys.stderr)
-        mid = _avisar_pr_al_po(root, entry, data)
+        mid = _avisar_pr_al_po(root, actual, vigente)
         if mid:
             print(f"aviso «PR listo» al PO: {mid}", file=sys.stderr)
-        return data
+        return vigente
 
 
 def _preview_pr(entry, data, pr, pr_branch, *, require_open=False):
@@ -1045,12 +1078,19 @@ def register_preview(root: str, request_id: str, pr: int | None, pid: int | None
                      directory: str | None, sha: str | None, pr_branch: str | None = None) -> dict:
     import inbox
     import preview_process
+    path = receipt(root, request_id)
+    previo = json.loads(path.read_text())
+    entrada = _entry(root, request_id)
+    # GATE-FUERA-CANDADO: la observación del PR (red: gh) corre fuera del candado;
+    # dentro se revalida que el recibo no cambió y se escribe.
+    observed_pr = _preview_pr(entrada, previo, pr, pr_branch,
+                              require_open=pid is not None and "preview" not in previo)
     with inbox.launch_lock(root):
         entry = _entry(root, request_id)
-        path = receipt(root, request_id)
         data = json.loads(path.read_text())
-        observed_pr = _preview_pr(entry, data, pr, pr_branch,
-                                  require_open=pid is not None and "preview" not in data)
+        if data != previo:
+            raise ValueError("el pedido cambió durante la observación del PR; "
+                             "repite registrar-preview; no se registra")
         preview = None
         if pid is not None:
             if directory is None or port is None or sha is None:
@@ -1826,6 +1866,9 @@ def close(root: str, request_id: str, integrated_sha: str, db_path: str, synchro
     elif data.get("verified") != sha:
         raise ValueError("el worktree desapareció antes del gate; requiere revisión")
     gate(project, sha, ticket=entry.get("ticket"), pr=data.get("pr"))
+    import despliegue
+    # GATE-FUERA-CANDADO: la red (statuses del commit en GitHub) corre fuera del candado.
+    estado_despliegue = despliegue.estado(project, sha)
     with inbox.launch_lock(root):
         _idle(root, entry, db_path)
         if git(project, "rev-parse", "refs/heads/main") != sha:
@@ -1855,8 +1898,7 @@ def close(root: str, request_id: str, integrated_sha: str, db_path: str, synchro
             git(project, "update-ref", "-d", branch_ref, tip)
         # El cierre libera recursos igual; lo que no puede pasar es que un
         # «integrado sin desplegar» (p. ej. cupo del hosting) quede invisible.
-        import despliegue
-        data.update(status="closed", despliegue=despliegue.estado(project, sha))
+        data.update(status="closed", despliegue=estado_despliegue)
         inbox.write_request(str(path), data)
         texto = despliegue.aviso(data["despliegue"])
         if texto:
