@@ -2509,16 +2509,43 @@ def _previa_fusion(project: str, main: str, head: str) -> tuple:
                      "no se mergeó")
 
 
+# QTEST-4 (dueño, 2026-11-20): `python -m unittest` sale con código 5 y
+# "NO TESTS RAN" cuando no descubre ningún test (pytest: 5 y "no tests
+# ran"). Ese código no es rojo: es no haber probado nada. Antes contaba
+# como rojo y el candado pasaba sin detectar nada.
+_VACIA_RE = re.compile(r"Ran 0 tests|NO TESTS RAN|no tests ran|no tests collected", re.IGNORECASE)
+_ALGUN_TEST_RE = re.compile(r"Ran [1-9]\d* tests?", re.IGNORECASE)
+
+
+def _suite_vacia(codigo: int, salida: str) -> bool:
+    """True si la corrida no corrió ningún test (nada que detectar).
+
+    Código 5 (unittest y pytest: suite vacía) o el marcador en la salida;
+    si la salida muestra tests corridos, no está vacía aunque el código sea 5
+    (un gate ajeno puede usar ese código para otra cosa).
+    """
+    texto = salida or ""
+    if _ALGUN_TEST_RE.search(texto):
+        return False
+    if codigo == 5:
+        return True
+    return bool(_VACIA_RE.search(texto))
+
+
 def _rojo_sin_fix(project: str, base: str, head: str, *, ticket: str | None = None,
-                  pr: int | None = None) -> None:
+                  pr: int | None = None, sin_rojo: str | None = None) -> None:
     """El gate debe fallar en `head` con los archivos de producción del diff devueltos a `base`.
 
     MERGE-ETAPAS: cada corrida deja su fila en gates.jsonl (`etapa`:
     "rojo-sin-fix"). El `resultado` refleja la suite interna: "rojo" es lo
     esperado (falla sin el fix y el candado pasa); "ok" hace rechazar (ningún
-    test detecta el cambio); "tope" no prueba nada y se deja pasar, igual que
-    hoy. Sin corrida (solo tests, o sin gate declarado) no hay fila, igual que
-    la caché verde del gate.
+    test detecta el cambio); "vacia" hace rechazar (la base no corrió ningún
+    test: el candado pasaría sin haber probado nada, QTEST-4); "sin-rojo"
+    pasa con motivo explícito; "tope" no prueba nada y se deja pasar, igual
+    que hoy. Sin corrida (solo tests, o sin gate declarado) no hay fila,
+    igual que la caché verde del gate. Nota: dream.py agrupa los resultados
+    que no conoce con tope ("no probó nada"); "vacia"/"sin-rojo" caen ahí
+    sin tocarlo.
     """
     import gestion
     produccion = [p for p in git(project, "diff", "--name-only", "--no-renames", base, head).splitlines()
@@ -2542,7 +2569,14 @@ def _rojo_sin_fix(project: str, base: str, head: str, *, ticket: str | None = No
     carga = _carga_1m()
     t0 = time.monotonic()
     try:
-        paso = _correr_en_temporal(project, head, comando, revertir) == 0
+        import contextlib
+        import io
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            codigo = _correr_en_temporal(project, head, comando, revertir)
+        salida = buf.getvalue()
+        if salida:
+            sys.stdout.write(salida)
     except TopeExcedido:
         _registrar_gate(project, {
             "inicio": inicio,
@@ -2551,15 +2585,33 @@ def _rojo_sin_fix(project: str, base: str, head: str, *, ticket: str | None = No
             "duracion_s": round(time.monotonic() - t0),
             "resultado": "tope", "carga_1m": carga})
         return  # colgado no es verde: el gate no pasó, no hay fix que detectar
+    muestra = ", ".join(produccion[:3]) + (" …" if len(produccion) > 3 else "")
+    if _suite_vacia(codigo, salida):
+        motivo = (sin_rojo or "").strip()
+        _registrar_gate(project, {
+            "inicio": inicio,
+            "proyecto": os.path.basename(os.path.abspath(project)),
+            "ticket": ticket, "pr": pr, "etapa": "rojo-sin-fix",
+            "duracion_s": round(time.monotonic() - t0),
+            "resultado": "sin-rojo" if motivo else "vacia", "carga_1m": carga})
+        if motivo:
+            return
+        raise ValueError(f"rojo sin el fix: la corrida en la base no corrió ningún test (código {codigo}) "
+                         f"sobre ({muestra}): el candado pasaría sin haber probado nada. Agrega un test que "
+                         "detecte el cambio, o usa "
+                         '--sin-rojo "<motivo>" si no hay qué probar')
+    paso = codigo == 0
+    perdon = (sin_rojo or "").strip() if paso else ""
     fila = {
         "inicio": inicio,
         "proyecto": os.path.basename(os.path.abspath(project)),
         "ticket": ticket, "pr": pr, "etapa": "rojo-sin-fix",
         "duracion_s": round(time.monotonic() - t0),
-        "resultado": "ok" if paso else "rojo", "carga_1m": carga}
+        "resultado": "sin-rojo" if perdon else ("ok" if paso else "rojo"), "carga_1m": carga}
     _registrar_gate(project, fila)
     if paso:
-        muestra = ", ".join(produccion[:3]) + (" …" if len(produccion) > 3 else "")
+        if perdon:
+            return
         raise ValueError(f"rojo sin el fix: el gate pasa con la producción de la base ({muestra}). "
                          "Ningún test detecta el cambio: agrega uno que falle sin él, o usa "
                          '--sin-rojo "<motivo>" si no cambia comportamiento')
@@ -2592,7 +2644,7 @@ def _traer_revision(project: str, number: int, head: str) -> None:
 
 
 def _al_dia(project: str, number: int, head: str, candados_ok: str | None = None, *,
-            ticket: str | None = None) -> None:
+            ticket: str | None = None, sin_rojo: str | None = None) -> None:
     """El head debe contener origin/main y pasar el gate y el rojo-sin-fix antes del merge.
 
     Solo la usa el retoque del PO: no tiene registrar-pr, así que su gate vive
@@ -2608,7 +2660,7 @@ def _al_dia(project: str, number: int, head: str, candados_ok: str | None = None
                          "vuelve a registrar el PR y repite")
     _candados_borrados(project, main, head, candados_ok)
     gate(project, head, ticket=ticket, pr=number)
-    _rojo_sin_fix(project, main, head, ticket=ticket, pr=number)
+    _rojo_sin_fix(project, main, head, ticket=ticket, pr=number, sin_rojo=sin_rojo)
 
 
 _ESPERA_REINTENTO_S = 10  # reintento corto del merge (solo ante Base branch was modified)
@@ -2720,7 +2772,7 @@ def _mergear_linea(root: str, name: str, pedidos: list, pr: int, db_path: str,
 
 
 def mergear(root: str, request_id: str | None, pr: int | None, db_path: str,
-            candados_ok: str | None = None) -> dict:
+            candados_ok: str | None = None, *, sin_rojo: str | None = None) -> dict:
     """Merge del head revisado + cierre + aviso al PM, en un comando (dueño, 2026-11-13).
 
     Reemplaza gh pr merge, fetch, cerrar y el aviso «mergeado» a mano. Solo mergea el head que
@@ -2735,11 +2787,14 @@ def mergear(root: str, request_id: str | None, pr: int | None, db_path: str,
             raise ValueError("indica --pedido o --pr")
         found = _pedidos_de_pr(root, pr)
         if not found:
-            return retoque(root, pr, candados_ok)
+            return retoque(root, pr, candados_ok, sin_rojo=sin_rojo)
         lineas = {_entry(root, i).get("linea") for i in found}
         if len(lineas) == 1 and None not in lineas:
             return _mergear_linea(root, lineas.pop(), found, pr, db_path, candados_ok)
         request_id = _pedido_de_pr(root, pr)
+    if (sin_rojo or "").strip():
+        raise ValueError("--sin-rojo solo vale en el retoque del PO (mergear --pr sin pedido registrado); "
+                         "en el camino registrado el gate ya corrió en registrar-pr")
     entry = _entry(root, request_id)
     data = json.loads(receipt(root, request_id).read_text())
     if "pr" not in data:
@@ -2772,11 +2827,14 @@ def mergear(root: str, request_id: str | None, pr: int | None, db_path: str,
 TOPE_RETOQUE = 150
 
 
-def retoque(root: str, pr: int, candados_ok: str | None = None) -> dict:
+def retoque(root: str, pr: int, candados_ok: str | None = None, *,
+            sin_rojo: str | None = None) -> dict:
     """Retoque del PO: tope de líneas, gate sobre el head y merge de ese mismo head.
 
     Punto 4: el retoque no tiene registrar-pr, así que su gate vive aquí (_al_dia);
     el camino registrado (pedido o línea) ya no corre suites en mergear.
+    `--sin-rojo "<motivo>"` perdona el rojo-sin-fix (base sin tests o gate que
+    pasa en la base) y el motivo queda en la salida.
     """
     import inbox
     import pr_watch
@@ -2795,7 +2853,7 @@ def retoque(root: str, pr: int, candados_ok: str | None = None) -> dict:
         raise ValueError(f"PR #{pr} agrega {datos['additions']} líneas: un retoque llega hasta {TOPE_RETOQUE}. "
                          "Encárgalo a un PM como pedido")
     head = datos["headRefOid"]
-    _al_dia(project, pr, head, candados_ok)
+    _al_dia(project, pr, head, candados_ok, sin_rojo=sin_rojo)
     sha = _merge_pr(project, pr, lambda: head, candados_ok)
     try:
         sync_main(project, sha)
@@ -2803,6 +2861,7 @@ def retoque(root: str, pr: int, candados_ok: str | None = None) -> dict:
         raise ValueError(f"retoque mergeado ({sha[:12]}) pero main local no se sincronizó: {exc}") from exc
     return {"pr": pr, "retoque": True, "head": head, "integrado": sha,
             "candados_ok": (candados_ok or "").strip() or None,
+            "sin_rojo": (sin_rojo or "").strip() or None,
             "despliegue": despliegue.estado(project, sha)}
 
 
@@ -2908,6 +2967,8 @@ def main(argv: list[str] | None = None) -> int:
                      f"sin entrega, es un retoque del PO (hasta +{TOPE_RETOQUE} líneas, gate sobre el head)")
     parser.add_argument("--candados-ok", metavar="MOTIVO", help="acepta que el PR borre aserciones; el motivo "
                         "queda en el recibo")
+    parser.add_argument("--sin-rojo", metavar="MOTIVO", help="el rojo-sin-fix pasa sin probar nada o en verde "
+                        "en la base (solo retoque); el motivo queda en la salida")
     parser = sub.add_parser("preview", help="PO: levanta y registra el preview de una entrega en un comando")
     parser.add_argument("root", help="directorio inbox, no su carpeta padre")
     who = parser.add_mutually_exclusive_group(required=True)
@@ -2955,7 +3016,7 @@ def main(argv: list[str] | None = None) -> int:
                                                      args.directorio, args.sha, args.rama_pr)
             result = each(fn) if args.linea else fn(args.pedido)
         elif args.action == "mergear":
-            result = mergear(args.root, args.pedido, args.pr, db, args.candados_ok)
+            result = mergear(args.root, args.pedido, args.pr, db, args.candados_ok, sin_rojo=args.sin_rojo)
         elif args.action == "preview":
             result = preview(args.root, args.pedido, args.pr, args.espera)
         elif args.action == "detener-preview":
