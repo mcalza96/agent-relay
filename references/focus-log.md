@@ -92,6 +92,7 @@ instead:
   in its own line makes every other PM load them.
 - Move superseded directives to `## Archived` at the end; everything from `## Archived` down is
   never printed. The words move unchanged.
+- La poda cubre también `decisiones/`: cada archivo lleva `estado:` (vigente | cumplida | reemplazada | temporal | mixta), `reemplazada-por:` cuando corresponde y `caduca:` en las temporales; `scripts/focus.py check` lo verifica (FLAG si falta `estado:`, si una reemplazada o cumplida está fuera de `decisiones/archivadas/`, o si una directiva en vigor o una decisión vigente cita algo reemplazado; la caducidad sale como AVISO y la verifica el PO).
 - **A closed ticket does not retire its decisions.** «Minimum order 100 USD», answered at a STOP
   point, governs the product long after that ticket closes: it stays `in force`. Only what ended
   with the work is archived: an executed authorization, or a nuance about how to do that one ticket

@@ -319,5 +319,128 @@ class HookTest(unittest.TestCase):
                 os.environ["SCRUM_GESTION"] = env
 
 
+class DecisionesTest(unittest.TestCase):
+    """PODA-DECISIONES: la poda cubre tambien decisiones/, en el mismo chokepoint."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.base = self.tmp.name
+        self.focus_root = os.path.join(self.base, "focus")
+        self.dec = os.path.join(self.base, "decisiones")
+        os.makedirs(os.path.join(self.focus_root, "lines"))
+        os.makedirs(os.path.join(self.dec, "archivadas"))
+        self.write_focus("PROJECT.md", "project", "D-1")
+        self.write_focus("lines/ui.md", "line", "D-2")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def write_focus(self, rel, level, obj, words="«goal»"):
+        text = ("# Focus\n\n**Level:** %s\n**State:** active\n\n## Directives in force\n\n"
+                "| Id | Kind | Scope | Human's words | Date | Supersedes | Status |\n"
+                "|---|---|---|---|---|---|---|\n"
+                "| %s | objective | %s | %s | 2026-11-20 | — | in force |\n" % (level, obj, level, words))
+        with open(os.path.join(self.focus_root, rel), "w") as f:
+            f.write(text)
+
+    def write_dec(self, rel, estado=None, rp="-", cad="-", body="texto"):
+        lines = ["# T", ""]
+        if estado is not None:
+            lines += ["estado: %s" % estado, "reemplazada-por: %s" % rp, "caduca: %s" % cad, ""]
+        lines.append(body)
+        with open(os.path.join(self.dec, rel), "w") as f:
+            f.write("\n".join(lines) + "\n")
+
+    def check(self):
+        return focus.check_decisiones(self.dec, self.focus_root)
+
+    def test_sin_estado_flag(self):
+        self.write_dec("a.md")
+        flags, _ = self.check()
+        self.assertTrue(any("no 'estado:'" in f for f in flags), flags)
+
+    def test_estado_invalido_flag(self):
+        self.write_dec("a.md", estado="perdida")
+        flags, _ = self.check()
+        self.assertTrue(any("estado 'perdida'" in f for f in flags), flags)
+
+    def test_reemplazada_en_raiz_flag(self):
+        self.write_dec("b.md", estado="reemplazada", rp="c.md")
+        flags, _ = self.check()
+        self.assertTrue(any("outside decisiones/archivadas" in f for f in flags), flags)
+
+    def test_reemplazada_sin_reemplazada_por_flag(self):
+        self.write_dec("archivadas/c.md", estado="reemplazada", rp="-")
+        flags, _ = self.check()
+        self.assertTrue(any("without 'reemplazada-por:'" in f for f in flags), flags)
+
+    def test_cumplida_en_raiz_flag(self):
+        self.write_dec("d.md", estado="cumplida")
+        flags, _ = self.check()
+        self.assertTrue(any("cumplida outside decisiones/archivadas" in f for f in flags), flags)
+
+    def test_temporal_sin_caduca_flag_y_con_caduca_aviso(self):
+        self.write_dec("e.md", estado="temporal", cad="-")
+        flags, avisos = self.check()
+        self.assertTrue(any("without 'caduca:'" in f for f in flags), flags)
+        self.assertEqual(avisos, [])
+        self.write_dec("e.md", estado="temporal", cad="vale hasta que X esté en main")
+        flags, avisos = self.check()
+        self.assertEqual(flags, [])
+        self.assertEqual(len(avisos), 1, avisos)
+        self.assertIn("la verifica el PO", avisos[0])
+
+    def test_directiva_cita_reemplazada_flag(self):
+        self.write_dec("archivadas/old.md", estado="reemplazada", rp="nueva.md")
+        self.write_dec("nueva.md", estado="vigente")
+        self.write_focus("lines/ui.md", "line", "D-2", words="seguir decisiones/old.md al pie")
+        flags, _ = self.check()
+        self.assertTrue(any("cites reemplazada old.md" in f for f in flags), flags)
+
+    def test_vigente_cita_reemplazada_flag(self):
+        self.write_dec("archivadas/old.md", estado="reemplazada", rp="nueva.md")
+        self.write_dec("nueva.md", estado="vigente", body="según decisiones/old.md, hacerlo así")
+        flags, _ = self.check()
+        self.assertTrue(any("cites reemplazada old.md" in f for f in flags), flags)
+
+    def test_vigente_cita_id_reemplazado_flag(self):
+        self.write_focus("PROJECT.md", "project", "D-1")
+        with open(os.path.join(self.focus_root, "PROJECT.md"), "a") as f:
+            f.write("\n## Archived\n\n| D-0 | decision | project | «viejo» | 2026-11-19 | — "
+                    "| superseded by D-1 |\n")
+        self.write_dec("nueva.md", estado="vigente", body="como dice D-0, hacerlo así")
+        flags, _ = self.check()
+        self.assertTrue(any("cites replaced D-0" in f for f in flags), flags)
+
+    def test_declarar_el_reemplazo_no_es_cita(self):
+        self.write_focus("PROJECT.md", "project", "D-1")
+        with open(os.path.join(self.focus_root, "PROJECT.md"), "a") as f:
+            f.write("\n## Archived\n\n| D-0 | decision | project | «viejo» | 2026-11-19 | — "
+                    "| superseded by D-1 |\n")
+        self.write_dec("nueva.md", estado="vigente", body="reemplaza a D-0 (lo viejo)")
+        self.assertEqual(self.check(), ([], []))
+
+    def test_objetivo_dqt5_cero_flags(self):
+        qt = GOOD.replace("D-1 | objective", "D-QT5 | objective").replace("D-1 ", "D-QT5 ")
+        qt = qt.replace("D-2", "D-QT2").replace("D-3", "D-QT3").replace("D-0", "D-QT0")
+        qt = qt.replace("D-9", "D-QT9").replace("D-7", "D-QT7")
+        self.assertEqual(focus.check(qt, 60), [])
+
+    def test_arbol_verde_cero_flags(self):
+        self.write_dec("nueva.md", estado="vigente")
+        self.write_dec("archivadas/old.md", estado="reemplazada", rp="nueva.md")
+        self.write_dec("archivadas/hecha.md", estado="cumplida")
+        self.assertEqual(self.check(), ([], []))
+
+    def test_arbol_real_podado_cero_flags(self):
+        repo = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        import gestion  # noqa: E402
+        dec = os.path.join(gestion.raiz_gestion(repo), "decisiones")
+        if not os.path.isdir(dec):
+            self.skipTest("sin gestion/decisiones en esta maquina")
+        focus_root = os.path.join(os.path.dirname(dec), "focus")
+        self.assertEqual(focus.check_decisiones(dec, focus_root), ([], []))
+
+
 if __name__ == "__main__":
     unittest.main()
