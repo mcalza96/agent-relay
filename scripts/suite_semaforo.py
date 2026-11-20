@@ -33,8 +33,12 @@ SLOT_ENV = "SCRUM_SUITE_SLOT"
 HIJO_ENV = "SCRUM_SUITE_HIJA"  # P7-R2: marca explicita hija-del-gate, de un solo uso
 DIR_ENV = "SCRUM_SUITES_DIR"  # solo tests: aisla el semaforo sin tocar /tmp
 
-# Pila del proceso: [(indice, propio)]. `propio` dice si este proceso tomo el
-# cupo (y debe liberarlo) o si lo heredo del gate (el padre lo libera).
+# Pila del proceso: [(indice, propio, directorio)]. `propio` dice si este
+# proceso tomo el cupo (y debe liberarlo) o si lo heredo del gate (el padre
+# lo libera). `directorio` es el `_directorio()` vigente al tomarlo: un
+# `con_cupo` con directorio explicito distinto cuenta su propio cupo en vez
+# de reusar el de la pila (P7-R3: era el rojo del gate anidado, que reusaba
+# el cupo externo sin publicar `cupo-*` en su propio directorio).
 _PILA: list = []
 
 
@@ -147,27 +151,37 @@ def liberar(indice: int) -> None:
 
 
 def cupo_actual() -> int | None:
-    """Indice del cupo retenido por este proceso, o None si no hay."""
-    return _PILA[-1][0] if _PILA else None
+    """Indice del cupo retenido para el directorio vigente, o None si no hay."""
+    actual = _directorio()
+    for indice, _propio, directorio in reversed(_PILA):
+        if directorio == actual:
+            return indice
+    return None
 
 
 @contextlib.contextmanager
 def con_cupo():
-    """Un cupo por proceso: anidado en el mismo proceso reusa y espera 0.0.
+    """Un cupo por proceso y directorio: anidado reusa solo el mismo directorio.
 
-    No mira ni toca `os.environ`: un `SCRUM_SUITE_SLOT` heredado a ciegas
-    no cuenta como cupo (P7-R2). El hijo del gate entra por el guard
-    (`reclamar_para_suite`), no por aqui.
+    Si la pila ya trae un cupo para el `_directorio()` vigente, lo reusa y
+    espera 0.0; con un directorio explicito distinto cuenta su propio cupo
+    (o espera), sin mirar ni tocar `os.environ`: un `SCRUM_SUITE_SLOT`
+    heredado a ciegas no cuenta como cupo (P7-R2). El hijo del gate entra
+    por el guard (`reclamar_para_suite`), no por aqui.
     """
-    if _PILA:
+    directorio = _directorio()
+    if any(d == directorio for (_, _, d) in _PILA):
         yield 0.0
         return
     indice, espera = adquirir()
-    _PILA.append((indice, True))
+    _PILA.append((indice, True, directorio))
     try:
         yield espera
     finally:
-        _PILA.pop()
+        for posicion in range(len(_PILA) - 1, -1, -1):
+            if _PILA[posicion] == (indice, True, directorio):
+                del _PILA[posicion]
+                break
         liberar(indice)
 
 
@@ -201,10 +215,10 @@ def reclamar_para_suite(argv, entorno=None):
                     del entorno[clave]
                 except KeyError:
                     pass
-            _PILA.append((indice, False))
+            _PILA.append((indice, False, _directorio()))
             return "heredado", indice, 0.0
     indice, espera = adquirir()
-    _PILA.append((indice, True))
+    _PILA.append((indice, True, _directorio()))
     return "nuevo", indice, espera
 
 
@@ -212,7 +226,7 @@ def soltar_reclamo() -> None:
     """Suelta el reclamo del guard; el heredado no libera el cupo del padre."""
     if not _PILA:
         return
-    indice, propio = _PILA.pop()
+    indice, propio, _dir = _PILA.pop()
     if propio:
         liberar(indice)
 
