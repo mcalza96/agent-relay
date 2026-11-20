@@ -75,3 +75,25 @@ def _resumen_tope():
 
 
 atexit.register(_resumen_tope)
+
+# Semáforo QTEST-6 paso 7 (dueño vía claude M-901): tope de suites completas.
+# Guard: la suite completa (`discover` sin `-p`/`-k`, sea del gate o lanzada
+# a mano) pasa por el mismo semáforo de `suite_semaforo` (TOPE_SUITES cupos,
+# un solo punto de entrada). Un proceso que ya trae cupo (el hijo del gate,
+# que hereda SCRUM_SUITE_SLOT) no pide otro. Corridas con filtro (`-p` de un
+# archivo, M-909) no piden cupo: iterar sobre el archivo tocado no espera.
+import sys as _sys
+
+_sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+import suite_semaforo as _semaforo
+
+if _semaforo.SLOT_ENV not in os.environ and _semaforo.es_suite_completa(_sys.argv):
+    _indice_cupo, _espera_cupo = _semaforo.adquirir()
+    os.environ[_semaforo.SLOT_ENV] = str(_indice_cupo)
+    print(f"[semaforo-suites] cupo {_indice_cupo + 1}/{_semaforo.TOPE_SUITES} "
+          f"tras espera {round(_espera_cupo, 2)} s")
+
+    def _soltar_cupo() -> None:
+        _semaforo.liberar(_indice_cupo)
+
+    atexit.register(_soltar_cupo)
