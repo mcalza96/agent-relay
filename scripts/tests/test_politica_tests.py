@@ -1,0 +1,239 @@
+"""Candados POLITICA-TESTS (spec v1 §4): el gate declara un JUnit opcional.
+
+- Sin `junit` la fila de `gates.jsonl` no trae `junit` ni `avisos` y el veredicto es igual.
+- JUnit con 1 fallo y gate verde: veredicto verde + aviso de fallos en la fila.
+- Test de 12 s con `pt_test_max_s = 10`: aviso con ese nombre; con `0`: sin aviso.
+- `junit` declarado y archivo ausente: aviso «no generado», veredicto intacto.
+- `junit = "../x.xml"` o absoluto: error de configuración (gate rojo).
+- `umbrales._validar` rechaza `pt_*` no numéricos.
+- `_rojo_sin_fix` con `junit` declarado y la base fallando: sin
+  `[politica-tests]`, sin filas y sin global colgando.
+
+Cada caso corre el gate de verdad sobre un repo git temporal y deja el árbol
+byte-igual (sin worktrees temporales colgados).
+"""
+import contextlib
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import dev_worktree as dw  # noqa: E402
+import gestion  # noqa: E402
+import umbrales  # noqa: E402
+
+GEN = """\
+import os
+mode = os.environ.get('JUNIT_MODE', 'ok')
+if mode == 'ausente':
+    raise SystemExit(0)
+os.makedirs('reports', exist_ok=True)
+cases = {
+    'ok': ('<testsuite tests="2" failures="0" errors="0" skipped="0">'
+           '<testcase classname="a" name="t1" time="0.1"/>'
+           '<testcase classname="a" name="t2" time="0.2"/></testsuite>'),
+    'fallo': ('<testsuite tests="2" failures="1" errors="0" skipped="0">'
+              '<testcase classname="a" name="t1" time="0.1"/>'
+              '<testcase classname="a" name="t2" time="0.2">'
+              '<failure message="x">boom</failure></testcase></testsuite>'),
+    'lento': ('<testsuite tests="1" failures="0" errors="0" skipped="0">'
+              '<testcase classname="a" name="lento1" time="12"/></testsuite>'),
+}
+with open('reports/junit.xml', 'w', encoding='utf-8') as f:
+    f.write('<?xml version="1.0"?>' + cases[mode])
+"""
+
+GEN_ROJO = """\
+import os
+os.makedirs('reports', exist_ok=True)
+with open('reports/junit.xml', 'w', encoding='utf-8') as f:
+    f.write('<?xml version="1.0"?><testsuite tests="2" failures="1" errors="0" skipped="0">'
+            '<testcase classname="a" name="t1" time="0.1"/>'
+            '<testcase classname="a" name="t2" time="0.2">'
+            '<failure message="x">boom</failure></testcase></testsuite>')
+with open('prod.txt', encoding='utf-8') as f:
+    raise SystemExit(1 if f.read() == 'viejo' else 0)
+"""
+
+
+class PoliticaTestsTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.repo = Path(self.tmp.name) / "app"
+        self.repo.mkdir()
+        self.gestion = Path(self.tmp.name) / "gestion"
+        self.gestion.mkdir()
+        self.git("init", "-q", "-b", "main")
+        self.git("config", "user.email", "t@t")
+        self.git("config", "user.name", "t")
+        self.git("config", "core.hooksPath", "/dev/null")
+        (self.repo / ".scrum.toml").write_text(
+            f'gestion = "{self.gestion}"\ngate = "python3 gen.py"\n'
+            'junit = "reports/junit.xml"\n')
+        (self.repo / "gen.py").write_text(GEN)
+        self.git("add", ".")
+        self.git("-c", "user.name=t", "-c", "user.email=t@t",
+                 "commit", "-qm", "base")
+        self.lock = patch.dict(
+            os.environ,
+            {"VERIFICAR_COMMIT_LOCK_DIR": str(Path(self.tmp.name) / "candado")})
+        self.lock.start()
+        self.addCleanup(self.lock.stop)
+
+    def git(self, *args):
+        return subprocess.run(
+            ["git", "-C", str(self.repo), *args],
+            capture_output=True, text=True, check=True).stdout.strip()
+
+    def commit_texto(self, nombre="x.txt", texto="x"):
+        (self.repo / nombre).write_text(texto)
+        self.git("add", nombre)
+        self.git("-c", "user.name=t", "-c", "user.email=t@t",
+                 "commit", "-qm", "c")
+        return self.git("rev-parse", "HEAD")
+
+    def filas(self):
+        path = self.gestion / ".sesiones" / "gates.jsonl"
+        if not path.is_file():
+            return []
+        return [json.loads(linea)
+                for linea in path.read_text().splitlines() if linea.strip()]
+
+    def corre_gate(self, sha, mode="ok"):
+        with patch.dict(os.environ, {"JUNIT_MODE": mode}):
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                salido = dw.gate(str(self.repo), sha)
+        return salido, buf.getvalue()
+
+    def sin_temporales(self):
+        return "gate-" not in self.git("worktree", "list")
+
+    def test_sin_junit_fila_sin_campos_y_veredicto_igual(self):
+        (self.repo / ".scrum.toml").write_text(
+            f'gestion = "{self.gestion}"\ngate = "python3 gen.py"\n')
+        sha = self.commit_texto()
+        salido, out = self.corre_gate(sha)
+        self.assertEqual(salido, sha)
+        self.assertEqual(len(self.filas()), 1)
+        self.assertNotIn("junit", self.filas()[0])
+        self.assertNotIn("avisos", self.filas()[0])
+        self.assertNotIn("[politica-tests]", out)
+        self.assertTrue(self.sin_temporales())
+
+    def test_fallo_con_gate_verde_avisa_y_sigue_verde(self):
+        self.assertEqual(gestion.junit(str(self.repo)), "reports/junit.xml")
+        sha = self.commit_texto()
+        salido, out = self.corre_gate(sha, "fallo")
+        self.assertEqual(salido, sha)
+        fila = self.filas()[-1]
+        self.assertEqual(fila["resultado"], "ok")
+        self.assertEqual(fila["junit"]["tests"], 2)
+        self.assertEqual(fila["junit"]["fallos"], 1)
+        self.assertEqual(fila["junit"]["saltados"], 0)
+        self.assertTrue(any("gate verde con 1 tests fallando en el JUnit" in a
+                            for a in fila["avisos"]))
+        self.assertIn("[politica-tests]", out)
+        self.assertTrue(self.sin_temporales())
+
+    def test_lento_12s_con_tope_10_avisa(self):
+        (self.gestion / "umbrales.json").write_text(
+            json.dumps({"pt_test_max_s": 10}))
+        sha = self.commit_texto()
+        salido, out = self.corre_gate(sha, "lento")
+        self.assertEqual(salido, sha)
+        fila = self.filas()[-1]
+        self.assertEqual(len(fila["junit"]["lentos"]), 1)
+        self.assertIn("lento1", fila["junit"]["lentos"][0]["nombre"])
+        self.assertTrue(any("sobre 10 s" in a and "lento1" in a
+                            for a in fila["avisos"]))
+        self.assertIn("[politica-tests]", out)
+        self.assertTrue(self.sin_temporales())
+
+    def test_lento_con_tope_0_no_avisa(self):
+        (self.gestion / "umbrales.json").write_text(
+            json.dumps({"pt_test_max_s": 0}))
+        sha = self.commit_texto()
+        salido, out = self.corre_gate(sha, "lento")
+        self.assertEqual(salido, sha)
+        fila = self.filas()[-1]
+        self.assertEqual(fila["junit"]["lentos"], [])
+        self.assertEqual(fila["avisos"], [])
+        self.assertNotIn("[politica-tests]", out)
+        self.assertTrue(self.sin_temporales())
+
+    def test_declarado_ausente_avisa_veredicto_intacto(self):
+        sha = self.commit_texto()
+        salido, out = self.corre_gate(sha, "ausente")
+        self.assertEqual(salido, sha)
+        fila = self.filas()[-1]
+        self.assertEqual(fila["resultado"], "ok")
+        self.assertTrue(any("junit declarado y no generado" in a
+                            for a in fila["avisos"]))
+        self.assertIn("[politica-tests]", out)
+        self.assertTrue(self.sin_temporales())
+
+    def test_ruta_con_puntos_o_absoluta_es_error_config(self):
+        for mala in ("../x.xml", "/tmp/x.xml"):
+            with self.subTest(mala=mala):
+                (self.repo / ".scrum.toml").write_text(
+                    f'gestion = "{self.gestion}"\ngate = "python3 gen.py"\n'
+                    f'junit = "{mala}"\n')
+                with self.assertRaises(ValueError):
+                    gestion.junit(str(self.repo))
+        (self.repo / ".scrum.toml").write_text(
+            f'gestion = "{self.gestion}"\ngate = "python3 gen.py"\n'
+            'junit = "../x.xml"\n')
+        self.git("add", ".scrum.toml")
+        self.git("-c", "user.name=t", "-c", "user.email=t@t",
+                 "commit", "-qm", "junit malo")
+        sha = self.git("rev-parse", "HEAD")
+        with patch.dict(os.environ, {"JUNIT_MODE": "ok"}):
+            with self.assertRaises(ValueError):
+                dw.gate(str(self.repo), sha)
+        fila = self.filas()[-1]
+        self.assertEqual(fila["resultado"], "rojo")
+        self.assertNotIn("avisos", fila)
+        self.assertTrue(self.sin_temporales())
+
+    def test_pt_no_numerico_rechazado(self):
+        for datos in ({"pt_fallos_max": "mucho"},
+                      {"pt_test_max_s": True},
+                      {"pt_test_max_s": [1]}):
+            with self.subTest(datos=datos):
+                with self.assertRaises(ValueError):
+                    umbrales._validar(datos, "umbrales.json")
+        self.assertEqual(umbrales.POR_DEFECTO["pt_fallos_max"], 0)
+        self.assertEqual(umbrales.POR_DEFECTO["pt_test_max_s"], 10)
+
+    def test_rojo_sin_fix_con_junit_no_imprime_ni_toca_fila(self):
+        # M-93: `_rojo_sin_fix` corre el gate con la producción revertida a
+        # propósito. Aunque el proyecto declare `junit` y el JUnit traiga
+        # fallos, no imprime `[politica-tests]`, no deja filas y no cuelga
+        # estado global (la global `_POLITICA` ya no existe).
+        (self.repo / "gen.py").write_text(GEN_ROJO)
+        (self.repo / "prod.txt").write_text("viejo")
+        self.git("add", "gen.py", "prod.txt")
+        self.git("-c", "user.name=t", "-c", "user.email=t@t",
+                  "commit", "-qm", "base")
+        base = self.git("rev-parse", "HEAD")
+        head = self.commit_texto("prod.txt", "nuevo")
+        self.assertEqual(self.filas(), [])
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            dw._rojo_sin_fix(str(self.repo), base, head)
+        self.assertNotIn("[politica-tests]", buf.getvalue())
+        self.assertEqual(self.filas(), [])
+        self.assertFalse(hasattr(dw, "_POLITICA"))
+        self.assertTrue(self.sin_temporales())
+
+
+if __name__ == "__main__":
+    unittest.main()

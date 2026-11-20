@@ -895,6 +895,40 @@ def _pr_registration(entry: dict, data: dict, pr: int, sha: str | None = None,
     return observed
 
 
+def _exigir_linea_solo_codigo(root: str, name: str) -> None:
+    """Candado LINEA-SOLO-CODIGO (dueño vía claude M-697 punto 3, PO M-73): la línea
+    solo trae integrar, sincronizar o revertir. Todo otro commit directo en la rama
+    se rechaza en `registrar-pr --linea`, no en el guard.
+
+    Solo mira la primera ascendencia (`--first-parent`): los commits de main que
+    trae `linea sincronizar` entran por el segundo padre y no se revisan. `Reintegra`
+    la genera el mismo `integrate` al retomar tras una pausa, así que cuenta como
+    integrar.
+    """
+    ln = line(root, name)
+    project = ln["project"]
+    head = git(project, "rev-parse", f"refs/heads/{ln['branch']}")
+    base = ln["base"]
+    if head == base:
+        return
+    if not _ancestor(project, base, head):
+        raise ValueError(
+            f"la línea {name} no desciende de su base {base[:12]}: ábrela de nuevo e integra "
+            f"solo con `dev_worktree.py integrar` y `dev_worktree.py linea sincronizar`, y repite "
+            f"`dev_worktree.py registrar-pr --linea {name} --pr <n> --sha <nuevo-head>`")
+    for row in git(project, "log", "--first-parent", "--format=%H %s", f"{base}..{head}").splitlines():
+        sha, _, subject = row.partition(" ")
+        if subject.startswith(("Integra ", "Reintegra ", "Sincroniza ", "Revierte integra ")):
+            continue
+        raise ValueError(
+            f"la línea {name} trae un commit directo {sha[:12]} («{subject}»): solo se admite "
+            f"`Integra ... en {ln['branch']}`, `Sincroniza {ln['branch']} con main ...` o "
+            f"`Revierte integra ...`. Saca el commit de {ln['branch']} (revierte el commit directo "
+            f"o rehace la línea) e integra solo con `dev_worktree.py integrar` y "
+            f"`dev_worktree.py linea sincronizar`, y repite "
+            f"`dev_worktree.py registrar-pr --linea {name} --pr <n> --sha <nuevo-head>`")
+
+
 def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: bool = False) -> dict:
     import inbox
     with inbox.launch_lock(root):
@@ -904,6 +938,8 @@ def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: boo
                 f"el pedido {request_id} está en la línea {entry['linea']}: no se registra PR por pedido; "
                 f"el PM integra y abre un solo PR por línea: python3 {Path(__file__).resolve()} "
                 f"registrar-pr {root} --linea {entry['linea']} --pr {pr} --sha {sha}")
+        if via_linea and entry.get("linea"):
+            _exigir_linea_solo_codigo(root, entry["linea"])
         path = receipt(root, request_id)
         data = json.loads(path.read_text())
         ajenos = [i for i in _pedidos_de_pr(root, pr) if i != request_id
@@ -1486,8 +1522,9 @@ def gate(project: str, sha: str, ticket: str | None = None,
         carga = None
     t0 = time.monotonic()
     resultado = "rojo"
+    politica = None
     try:
-        _verificar_gate(project, tip)
+        politica = _verificar_gate(project, tip)
     except TopeExcedido:
         resultado = "tope"
         raise
@@ -1497,18 +1534,23 @@ def gate(project: str, sha: str, ticket: str | None = None,
     else:
         resultado = "ok"
     finally:
-        _registrar_gate(project, {
+        fila = {
             "inicio": inicio,
             "proyecto": os.path.basename(os.path.abspath(project)),
             "ticket": ticket, "pr": pr,
             "duracion_s": round(time.monotonic() - t0),
-            "resultado": resultado, "carga_1m": carga})
+            "resultado": resultado, "carga_1m": carga}
+        if politica is not None:
+            resumen, avisos = politica
+            fila["junit"] = resumen
+            fila["avisos"] = avisos
+        _registrar_gate(project, fila)
     with verdes.open("a") as f:
         f.write(tree + "\n")
     return tip
 
 
-def _verificar_gate(project: str, tip: str) -> None:
+def _verificar_gate(project: str, tip: str):
     import gestion
     tope = _tope_gate(project)
     comando = gestion.gate(project)
@@ -1522,17 +1564,110 @@ def _verificar_gate(project: str, tip: str) -> None:
             sys.stdout.write(salida)
         if codigo:
             raise ValueError(f"gate rechazado ({codigo}); se conserva el worktree")
-        return
-    codigo = _correr_en_temporal(project, tip, comando, tope=tope)
+        return None
+    codigo, politica = _correr_en_temporal(project, tip, comando, tope=tope,
+                                           despues=lambda temporal: _politica_tests(project, temporal))
     if codigo:
         raise ValueError(f"gate rechazado ({codigo}); se conserva el worktree")
+    return politica
 
 
-def _correr_en_temporal(project: str, tip: str, comando: str, preparar=None, tope: int | None = None) -> int:
+# POLITICA-TESTS §2 (v1 solo avisa): el gate puede declarar un JUnit
+# (`junit = "reports/junit.xml"` en .scrum.toml). Se lee en este chokepoint,
+# se reduce a resumen, se compara contra pt_* de umbrales y solo avisa:
+# nunca cambia el veredicto ni manda mensajes.
+JUNIT_TOPE_BYTES = 20 * 1024 * 1024
+
+
+def _leer_junit(temporal: str, relativo: str, project: str) -> tuple:
+    """(resumen|None, avisos) del JUnit declarado. Nunca lanza: lo que falte
+    o no se pueda leer es un aviso, no un rojo."""
+    import xml.etree.ElementTree as ET
+    ruta = os.path.join(temporal, relativo)
+    if not os.path.isfile(ruta) or os.path.getsize(ruta) == 0:
+        return None, ["junit declarado y no generado"]
+    if os.path.getsize(ruta) > JUNIT_TOPE_BYTES:
+        return None, ["reporte demasiado grande, no se parsea"]
+    try:
+        raiz = ET.parse(ruta).getroot()
+    except Exception:
+        return None, ["junit inválido, no se pudo parsear"]
+    casos = list(raiz.iter("testcase"))
+
+    def _entero(nodo, clave: str) -> int:
+        try:
+            return int(float(nodo.get(clave, 0)))
+        except (TypeError, ValueError):
+            return 0
+
+    if casos:
+        tests = len(casos)
+        fallos = sum(1 for c in casos
+                     if c.find("failure") is not None or c.find("error") is not None)
+        saltados = sum(1 for c in casos if c.find("skipped") is not None)
+    else:
+        tests = _entero(raiz, "tests")
+        fallos = _entero(raiz, "failures") + _entero(raiz, "errors")
+        saltados = _entero(raiz, "skipped")
+    import umbrales
+    criterios = umbrales.leer(project)
+    fallos_max, test_max_s = criterios["pt_fallos_max"], criterios["pt_test_max_s"]
+    lentos: list = []
+    if casos and test_max_s > 0:
+        for c in casos:
+            try:
+                seg = float(c.get("time", 0) or 0)
+            except (TypeError, ValueError):
+                continue
+            if seg > test_max_s:
+                nombre = c.get("name", "?")
+                if c.get("classname"):
+                    nombre = f"{c.get('classname')}::{nombre}"
+                lentos.append((nombre, seg))
+        lentos.sort(key=lambda t: -t[1])
+        lentos = lentos[:10]
+    resumen = {"tests": tests, "fallos": fallos, "saltados": saltados,
+               "lentos": [{"nombre": n, "segundos": round(s, 3)} for n, s in lentos]}
+    avisos = []
+    if fallos > fallos_max:
+        avisos.append(f"gate verde con {fallos} tests fallando en el JUnit")
+    if lentos:
+        tope_txt = str(int(test_max_s)) if float(test_max_s) == int(test_max_s) else str(test_max_s)
+        detalle = ", ".join(f"{n} ({s:.1f} s)" for n, s in lentos)
+        avisos.append(f"{len(lentos)} tests sobre {tope_txt} s: {detalle}")
+    return resumen, avisos
+
+
+def _politica_tests(project: str, temporal: str):
+    """Lee el JUnit declarado antes de retirar el temporal y lo avisa por stdout.
+
+    Devuelve (resumen, avisos) para la fila de gate(), o None si el proyecto
+    no declara `junit`. Solo la llama `_verificar_gate` (vía `despues`);
+    `_rojo_sin_fix` no la pasa: sin JUnit y sin avisos.
+
+    `gestion.junit` invalido (absoluta o con `..`) lanza ValueError: es un
+    error de configuración y el gate queda rojo, igual que un gate mal
+    declarado.
+    """
+    import gestion
+    relativo = gestion.junit(project)
+    if relativo is None:
+        return None
+    resumen, avisos = _leer_junit(temporal, relativo, project)
+    for aviso in avisos:
+        sys.stdout.write(f"[politica-tests] {aviso}\n")
+    return (resumen, avisos)
+
+
+def _correr_en_temporal(project: str, tip: str, comando: str, preparar=None, tope: int | None = None,
+                        despues=None):
     """Corre `comando` en un worktree temporal limpio de `tip` (bajo el candado global) y lo retira.
     `preparar(directorio)` ajusta el árbol antes de correr; devuelve el código de salida.
     Pasado el tope (argumento `tope`, o `gate_tope_s` de umbrales) mata el process group y lanza
-    TopeExcedido: el gate queda rojo y nunca se guarda verde en la caché."""
+    TopeExcedido: el gate queda rojo y nunca se guarda verde en la caché.
+    `despues(temporal)` corre antes de retirar el temporal y su retorno viaja
+    con el código: sin `despues` devuelve el código; con `despues` devuelve
+    (código, retorno de `despues`)."""
     if tope is None:
         tope = _tope_gate(project)
     _tomar_candado()
@@ -1547,7 +1682,9 @@ def _correr_en_temporal(project: str, tip: str, comando: str, preparar=None, top
         codigo, salida = _correr_con_tope(["sh", "-c", comando], temporal, entorno, tope)
         if salida:
             sys.stdout.write(salida)
-        return codigo
+        if despues is None:
+            return codigo
+        return codigo, despues(temporal)
     finally:
         subprocess.run(["git", "-C", project, "worktree", "unlock", temporal], capture_output=True)
         try:
@@ -1764,15 +1901,16 @@ def _rojo_sin_fix(project: str, base: str, head: str) -> None:
 
 
 def _candados_borrados(project: str, base: str, head: str, candados_ok: str | None = None) -> str | None:
-    """El diff base..head no debe borrar aserciones sin motivo explícito (CANDADOS-GATE, dueño M-344).
+    """El diff neto base..head no debe borrar aserciones sin motivo explícito (CANDADOS-GATE, dueño M-344).
 
-    Reutiliza scripts/candados.py: se conecta, no se reescribe. Devuelve el motivo
-    saneado (para el recibo) o None; sin motivo y con borrados, rechaza el merge.
+    Reutiliza scripts/candados.py: se conecta, no se reescribe. Un solo diff
+    neto: lo borrado y reescrito dentro del PR (rework de su propio test,
+    revert revertido, merge de sincronización) no cuenta. Devuelve el motivo
+    saneado (para el recibo) o None; sin motivo y con borrados netos, rechaza el merge.
     """
     import candados
     motivo = (candados_ok or "").strip()
-    shas = [s for s in git(project, "rev-list", f"{_commit(project, base)}..{_commit(project, head)}").splitlines() if s]
-    borrados = candados.removed(project, shas)
+    borrados = candados.removed_net(project, _commit(project, base), _commit(project, head))
     if borrados and not motivo:
         raise ValueError(f"candados: el PR borra {candados.summary(borrados)} sin justificación. "
                          'Si la baja es intencional (refactor, limpieza, cambio de comportamiento), '
