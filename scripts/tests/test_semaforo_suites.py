@@ -47,7 +47,7 @@ class SemaforoPuroTest(unittest.TestCase):
         self.addCleanup(self._foto.stop)
 
     def test_tope_en_un_solo_lugar_tres_cupos(self):
-        self.assertEqual(sem.TOPE_SUITES, 3)
+        self.assertEqual(sem.TOPE_SUITES, 2)
         self.assertFalse(hasattr(dw, "TOPE_SUITES"))
 
     def test_es_suite_completa_solo_discover_sin_filtro(self):
@@ -58,22 +58,22 @@ class SemaforoPuroTest(unittest.TestCase):
             ["unittest", "discover", "-s", "scripts/tests", "-k", "rapido"]))
         self.assertFalse(sem.es_suite_completa(["unittest", "test_x.Test.y"]))
 
-    def test_tres_cupos_y_el_cuarto_espera(self):
+    def test_dos_cupos_y_el_tercero_espera(self):
         tomados = [sem.intentar() for _ in range(sem.TOPE_SUITES)]
-        self.assertEqual(sorted(tomados), [0, 1, 2])
-        self.assertIsNone(sem.intentar(), "con 3 cupos tomados no hay cuarto")
+        self.assertEqual(sorted(tomados), list(range(sem.TOPE_SUITES)))
+        self.assertIsNone(sem.intentar(), "con los cupos tomados no hay otro")
         listo = threading.Event()
         obtenido = {}
 
-        def cuarto():
+        def tercero():
             obtenido["slot"], obtenido["espera"] = sem.adquirir()
             listo.set()
 
-        hilo = threading.Thread(target=cuarto, daemon=True)
+        hilo = threading.Thread(target=tercero, daemon=True)
         hilo.start()
-        self.assertFalse(listo.wait(0.3), "el 4. tomo cupo con 3 ocupados")
+        self.assertFalse(listo.wait(0.3), "el siguiente tomo cupo con todos ocupados")
         sem.liberar(tomados[0])
-        self.assertTrue(listo.wait(10), "el 4. no avanzo al liberarse un cupo")
+        self.assertTrue(listo.wait(10), "el siguiente no avanzo al liberarse un cupo")
         hilo.join(timeout=10)
         self.assertEqual(obtenido["slot"], tomados[0])
         self.assertGreaterEqual(obtenido["espera"], 0.2)
