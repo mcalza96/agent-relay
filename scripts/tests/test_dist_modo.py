@@ -18,7 +18,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from integracion import salta_en_rapido
+from integracion import integracion
 from pathlib import Path
 
 AQUI = Path(__file__).resolve().parent
@@ -102,7 +102,7 @@ class ModoRelayTest(unittest.TestCase):
             self.assertNotIn("relay.py", citado.replace("relay.pyz", ""))
 
 
-@salta_en_rapido
+@integracion
 class InitBinarioTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -182,6 +182,7 @@ class InitBinarioTest(unittest.TestCase):
             self.assertEqual(install.install(proyecto, check=True), [])
 
 
+@integracion
 class ConvivenciaTest(unittest.TestCase):
     """agent-relay (código) y costos (binario) en el mismo equipo no se pisan."""
 
@@ -275,7 +276,7 @@ class WakePyzTest(unittest.TestCase):
 
 
 @unittest.skipUnless(shutil.which("node"), "node no está instalado")
-@salta_en_rapido
+@integracion
 class ResuelveJSTest(unittest.TestCase):
     """El punto único JS lee la misma clave con la misma gramática."""
 
