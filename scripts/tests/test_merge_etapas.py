@@ -113,6 +113,15 @@ class MergeEtapasTest(DevWorktreeFixture, unittest.TestCase):
         self.assertEqual(previas[0]["archivos"], ["resultado.txt"])
         self.assertLess(previas[0]["duracion_s"], 5)
         self.assertEqual(previas[0]["pr"], 1)
+        # M-129: el rechazo temprano deja resultado + motivo sin gastar suite,
+        # y el total cuenta lo quemado con su motivo.
+        self.assertEqual(previas[0]["motivo"], "conflicto")
+        totales = [f for f in self.filas() if f.get("etapa") == "mergear-total"]
+        self.assertEqual(len(totales), 1)
+        self.assertEqual((totales[0]["resultado"], totales[0]["motivo"]),
+                         ("total", "conflicto"))
+        self.assertEqual(set(totales[0]["etapas"]), {"previa_s"})
+        self.assertEqual((totales[0]["ticket"], totales[0]["pr"]), ("T-1", 1))
 
     def test_limpio_deja_fila_por_etapa_mas_total(self):
         """Candado verde: PR limpio atrasado entra igual que hoy, más una fila
@@ -142,11 +151,90 @@ class MergeEtapasTest(DevWorktreeFixture, unittest.TestCase):
         self.assertEqual((fusionado["etapa"], fusionado["resultado"]), ("fusionado", "ok"))
         self.assertEqual((total["etapa"], total["resultado"]), ("mergear-total", "total"))
         self.assertNotIn("duracion_s", total)  # el total no es corrida: no mueve el p90
+        self.assertNotIn("motivo", total)  # M-129: el flujo limpio no trae motivo
+        self.assertNotIn("motivo", previa)
         self.assertEqual(set(total["etapas"]), {"previa_s", "rojo_s", "fusionado_s"})
         self.assertEqual(total["total_s"], round(sum(total["etapas"].values()), 2))
         for fila in (previa, rojo, fusionado, total):
             self.assertEqual((fila["ticket"], fila["pr"]), ("T-1", 1))
         print(f"[merge-etapas] total={json.dumps(total, sort_keys=True)}")
+
+    def test_head_cambiado_deja_total_con_motivo_sin_gastar_suite(self):
+        """M-129 (mecanismo 24): si el head cambió tras la revisión, mergear no
+        mergea nada y el total deja motivo head-cambiado."""
+        self.gate_suite()
+        e = self.launch()
+        sha = self.commit(e)
+        self.deliver(e, sha)
+        self.assertEqual(len(self.corridas()), 1)  # registrar-pr gateó el head
+        self.pr_sha = "0" * 40  # alguien empujó otro head tras la revisión
+        merges = []
+        self.gh_extra = lambda *args: json.dumps({"state": "OPEN", "mergeCommit": None}) \
+            if args[:2] == ("pr", "view") else (_ for _ in ()).throw(AssertionError(args))
+        with patch.object(dw, "sync_main"):
+            with self.assertRaisesRegex(ValueError, "head del PR cambió"):
+                dw.mergear(str(self.root), e["id"], None, str(self.database))
+        self.assertEqual(merges, [])
+        self.assertEqual(len(self.corridas()), 1)  # sin suite gastada
+        totales = [f for f in self.filas() if f.get("etapa") == "mergear-total"]
+        self.assertEqual(len(totales), 1)
+        total = totales[0]
+        self.assertEqual((total["resultado"], total["motivo"]), ("total", "head-cambiado"))
+        self.assertEqual((total["ticket"], total["pr"]), ("T-1", 1))
+        self.assertNotIn("duracion_s", total)
+
+    def test_cola_en_curso_deja_total_con_motivo(self):
+        """M-129 (mecanismo 25): con otra cola a medio camino, mergear rechaza
+        igual que hoy y el total deja motivo cola-en-curso."""
+        self.gate_suite()
+        e = self.launch()
+        sha = self.commit(e)
+        self.deliver(e, sha)
+        (self.project / "ajeno.txt").write_text("ajeno\n")
+        self.git("add", "ajeno.txt")
+        self.git("commit", "-qm", "main avanza sin conflicto")
+        self.git("push", "-q", "origin", "main")
+        self.git("push", "-q", "origin", e["branch"])
+        self.pr_sha = sha
+        tmp = f"scrum-cola-1-{sha[:12]}"
+        self.git("branch", tmp, sha)  # otra cola a medio camino
+        merges = []
+        self.gh_extra = lambda *args: (merges.append(args), "")[1] if args[:2] == ("pr", "merge") \
+            else json.dumps({"state": "MERGED" if merges else "OPEN",
+                             "mergeCommit": {"oid": self.git("rev-parse", "main")} if merges else None})
+        with patch.object(dw, "sync_main"):
+            with self.assertRaisesRegex(ValueError, "cola en curso"):
+                dw.mergear(str(self.root), e["id"], None, str(self.database))
+        self.assertEqual(merges, [])
+        totales = [f for f in self.filas() if f.get("etapa") == "mergear-total"]
+        self.assertEqual(len(totales), 1)
+        total = totales[0]
+        self.assertEqual((total["resultado"], total["motivo"]), ("total", "cola-en-curso"))
+        self.assertEqual(set(total["etapas"]), {"previa_s", "rojo_s"})
+        self.assertEqual((total["ticket"], total["pr"]), ("T-1", 1))
+
+    def test_tope_deja_total_con_motivo(self):
+        """M-129 (mecanismo 26): si el gate se corta por el tope, mergear no
+        completa y el total deja motivo tope (simulado, sin quemar minutos)."""
+        self.gate_suite()
+        e = self.launch()
+        sha = self.commit(e)
+        self.deliver(e, sha)
+        self.assertEqual(len(self.corridas()), 1)
+        self.pr_sha = sha
+        self.gh_extra = lambda *args: json.dumps({"state": "OPEN", "mergeCommit": None}) \
+            if args[:2] == ("pr", "view") else (_ for _ in ()).throw(AssertionError(args))
+        with patch.object(dw, "sync_main"), \
+                patch.object(dw, "gate", side_effect=dw.TopeExcedido("gate excedio el tope de 900 s")):
+            with self.assertRaisesRegex(ValueError, "tope"):
+                dw.mergear(str(self.root), e["id"], None, str(self.database))
+        self.assertEqual(len(self.corridas()), 1)  # el tope simulado no corre suite
+        totales = [f for f in self.filas() if f.get("etapa") == "mergear-total"]
+        self.assertEqual(len(totales), 1)
+        total = totales[0]
+        self.assertEqual((total["resultado"], total["motivo"]), ("total", "tope"))
+        self.assertEqual(set(total["etapas"]), {"previa_s", "fusionado_s"})
+        self.assertEqual((total["ticket"], total["pr"]), ("T-1", 1))
 
 
 if __name__ == "__main__":

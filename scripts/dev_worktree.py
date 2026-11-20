@@ -1929,23 +1929,32 @@ def _carga_1m():
 
 
 def _registrar_total(project: str, ticket: str | None, pr: int | None,
-                     inicio: str, carga, etapas: dict) -> None:
+                     inicio: str, carga, etapas: dict, motivo: str | None = None) -> None:
     """Fila total de mergear: suma atribuida de sus etapas en `etapas`.
 
     Sin `duracion_s` a propósito: dream solo mira `duracion_s` (sanos = ok,
     atípicos = tope o sobre el umbral) y el total no es una corrida del gate:
     no debe mover el p90 ni salir atípico. El detalle por etapa va en `etapas`.
+
+    M-129: cuando mergear no completa, `motivo` dice por qué (head-cambiado |
+    cola-en-curso | tope | conflicto) para que los mecanismos 24/25/26 no sean
+    ciegos. En el flujo limpio no va (o va nulo): no cambia ninguna fila sana.
+    Con motivo se registra aunque `etapas` venga vacía (nada atribuible, pero
+    el rechazo queda contado).
     """
-    if not etapas:
+    if not etapas and motivo is None:
         return
     redondeo = {k: round(v, 2) for k, v in etapas.items()}
-    _registrar_gate(project, {
+    fila = {
         "inicio": inicio,
         "proyecto": os.path.basename(os.path.abspath(project)),
         "ticket": ticket, "pr": pr, "etapa": "mergear-total",
         "resultado": "total", "total_s": round(sum(redondeo.values()), 2),
         "etapas": redondeo,
-        "carga_1m": carga})
+        "carga_1m": carga}
+    if motivo is not None:
+        fila["motivo"] = motivo
+    _registrar_gate(project, fila)
 
 
 def _conflicto_cola(number: int) -> str:
@@ -2074,6 +2083,7 @@ def _al_dia(project: str, number: int, head: str, sin_rojo: str | None = None,
     inicio = datetime.now().astimezone().isoformat(timespec="seconds")
     carga = _carga_1m()
     etapas: dict = {}
+    tope = False  # M-129: el gate cortado por el tope deja su motivo en el total
     if previa_s:
         etapas["previa_s"] = previa_s
     try:
@@ -2087,6 +2097,9 @@ def _al_dia(project: str, number: int, head: str, sin_rojo: str | None = None,
         t0 = time.monotonic()
         try:
             gate(project, head, ticket=ticket, pr=number, etapa="fusionado")
+        except TopeExcedido:
+            tope = True
+            raise
         finally:
             etapas["fusionado_s"] = time.monotonic() - t0
         if not sin_rojo:
@@ -2097,7 +2110,8 @@ def _al_dia(project: str, number: int, head: str, sin_rojo: str | None = None,
             finally:
                 etapas["rojo_s"] = time.monotonic() - t0
     finally:
-        _registrar_total(project, ticket, number, inicio, carga, etapas)
+        _registrar_total(project, ticket, number, inicio, carga, etapas,
+                         motivo="tope" if tope else None)
 
 
 def _avanzar_linea_tras_push(project: str, rama: str, merged: str) -> None:
@@ -2197,14 +2211,20 @@ def _cola(project: str, number: int, pr_head: str, sin_rojo: str | None = None,
     inicio = datetime.now().astimezone().isoformat(timespec="seconds")
     carga = _carga_1m()
     limpia, previa_s, archivos = _previa_fusion(project, main, pr_head)
-    _registrar_gate(project, {
+    fila_previa = {
         "inicio": inicio,
         "proyecto": os.path.basename(os.path.abspath(project)),
         "ticket": ticket, "pr": number, "etapa": "previa-fusion",
         "duracion_s": round(previa_s, 2),
         "resultado": "limpia" if limpia else "conflicto",
-        "archivos": archivos, "carga_1m": carga})
+        "archivos": archivos, "carga_1m": carga}
     if not limpia:
+        # M-129: el rechazo temprano deja resultado + motivo sin gastar suite.
+        fila_previa["motivo"] = "conflicto"
+    _registrar_gate(project, fila_previa)
+    if not limpia:
+        _registrar_total(project, ticket, number, inicio, carga,
+                         {"previa_s": previa_s}, motivo="conflicto")
         raise ValueError(_conflicto_cola(number))
     if _ancestor(project, main, pr_head):
         _al_dia(project, number, pr_head, sin_rojo, candados_ok,
@@ -2230,6 +2250,8 @@ def _cola(project: str, number: int, pr_head: str, sin_rojo: str | None = None,
     presente = subprocess.run(["git", "-C", project, "rev-parse", "--verify", f"refs/heads/{tmp}"],
                               capture_output=True, text=True)
     if presente.returncode == 0:
+        _registrar_total(project, ticket, number, inicio, carga, etapas,
+                         motivo="cola-en-curso")
         raise ValueError(f"cola en curso para el PR #{number} (existe {tmp}); retírala y repite")
     git(project, "branch", tmp, pr_head)
     base = tempfile.mkdtemp(prefix="cola-")
@@ -2243,6 +2265,8 @@ def _cola(project: str, number: int, pr_head: str, sin_rojo: str | None = None,
                 capture_output=True, text=True)
             if fusion.returncode:
                 subprocess.run(["git", "-C", wt, "merge", "--abort"], capture_output=True)
+                _registrar_total(project, ticket, number, inicio, carga, etapas,
+                                 motivo="conflicto")
                 raise ValueError(_conflicto_cola(number))
             merged = git(wt, "rev-parse", "HEAD")
         finally:
@@ -2252,15 +2276,22 @@ def _cola(project: str, number: int, pr_head: str, sin_rojo: str | None = None,
             except ValueError:
                 pass
         t0 = time.monotonic()
+        tope = False  # M-129: el gate cortado por el tope deja su motivo en el total
         try:
             gate(project, merged, ticket=ticket, pr=number, etapa="fusionado")
+        except TopeExcedido as exc:
+            tope = True
+            raise ValueError(
+                f"PR #{number} + main: gate rojo sobre el árbol fusionado ({exc}); "
+                "no se empujó a la rama ni se mergeó") from exc
         except ValueError as exc:
             raise ValueError(
                 f"PR #{number} + main: gate rojo sobre el árbol fusionado ({exc}); "
                 "no se empujó a la rama ni se mergeó") from exc
         finally:
             etapas["fusionado_s"] = time.monotonic() - t0
-            _registrar_total(project, ticket, number, inicio, carga, etapas)
+            _registrar_total(project, ticket, number, inicio, carga, etapas,
+                             motivo="tope" if tope else None)
         push = subprocess.run(["git", "-C", project, "push", "origin", f"{tmp}:{rama}"],
                               capture_output=True, text=True)
         if push.returncode:
@@ -2291,7 +2322,17 @@ def _merge_pr(project: str, number: int, head, sin_rojo: str | None = None,
     import pr_watch
     estado = json.loads(pr_watch._gh(project, "pr", "view", str(number), "--json", "state,mergeCommit"))
     if estado.get("state") != "MERGED":
-        revisado = head()
+        try:
+            revisado = head()
+        except ValueError as exc:
+            if "head del PR cambió" in str(exc):
+                # M-129: el head cambió tras la revisión: no se mergea nada y el
+                # total deja el motivo (mecanismo 24) en vez de quedar ciego.
+                _registrar_total(
+                    project, ticket, number,
+                    datetime.now().astimezone().isoformat(timespec="seconds"),
+                    _carga_1m(), {}, motivo="head-cambiado")
+            raise
         if cola:
             revisado = _cola(project, number, revisado, sin_rojo, candados_ok, root=root,
                              ticket=ticket)
