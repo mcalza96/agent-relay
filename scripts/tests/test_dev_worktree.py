@@ -676,6 +676,153 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
             self.register_pr(e, sha2)
         self.assertEqual((self.base / 'gate.log').read_text().split(), corridas)  # sin gate nuevo
 
+    def _proyecto_descubrimiento(self):
+        # Punto 6: gate por descubrimiento + 2 módulos sintéticos (test_foo
+        # importa prod_foo; test_otro no importa nada) + el compartido
+        # scripts/dev_worktree.py para el candado correspondiente.
+        (self.project / 'scripts' / 'tests').mkdir(parents=True, exist_ok=True)
+        (self.project / 'scripts' / 'prod_foo.py').write_text('VALOR = 1\n')
+        (self.project / 'scripts' / 'dev_worktree.py').write_text('X = 1\n')
+        (self.project / 'scripts' / 'tests' / 'test_foo.py').write_text(
+            'import sys\nfrom pathlib import Path\nimport unittest\n'
+            'sys.path.insert(0, str(Path(__file__).resolve().parents[1]))\n'
+            'import prod_foo\n'
+            'class T(unittest.TestCase):\n'
+            '    def test_valor(self): self.assertEqual(prod_foo.VALOR, 1)\n')
+        (self.project / 'scripts' / 'tests' / 'test_otro.py').write_text(
+            'import unittest\nclass T(unittest.TestCase):\n    def test_ok(self): pass\n')
+        with open(self.project / '.scrum.toml', 'a', encoding='utf-8') as f:
+            f.write('gate = "python3 -m unittest discover -s scripts/tests"\n')
+        self.git('add', '.')
+        self.git('commit', '-qm', 'gate por descubrimiento + modulos')
+        self.git('push', '-q', 'origin', 'main')
+
+    def _corregir_en_rama(self, e, relativo, texto):
+        ruta = Path(e['directory']) / relativo
+        ruta.write_text(texto)
+        self.git('add', relativo, repo=e['directory'])
+        self.git('commit', '-qm', 'correccion', repo=e['directory'])
+        return self.git('rev-parse', 'HEAD', repo=e['directory'])
+
+    def _filas_gate(self):
+        sesiones = self.root.parent / '.sesiones' / 'gates.jsonl'
+        return [json.loads(linea) for linea in sesiones.read_text().splitlines() if linea.strip()]
+
+    def test_registrar_pr_incremental_solo_modulos_afectados(self):
+        # Punto 6, candado 1: la corrección en un archivo no compartido corre
+        # solo los módulos afectados (importadores por grafo + fallidos del
+        # base); la suite completa no corre (0 llamadas a _verificar_gate).
+        self._proyecto_descubrimiento()
+        e = self.launch(); base = self.commit(e)
+        dw.deliver(str(self.root), e['id'], base, e['directory'])
+        self.register_pr(e, base)  # gate completo verde sobre base
+        head = self._corregir_en_rama(e, 'scripts/prod_foo.py', 'VALOR = 1\nOTRO = 2\n')
+        envios = {}
+        real = dw._correr_con_tope
+        def espiar(args, cwd, env, tope):
+            envios['comando'] = args
+            envios['pythonpath'] = (env or {}).get('PYTHONPATH')
+            return real(args, cwd, env, tope)
+        with patch.object(dw, '_verificar_gate',
+                          side_effect=AssertionError('suite completa: 0 llamadas')) as completa, \
+             patch.object(dw, '_correr_con_tope', side_effect=espiar):
+            vigente = self.register_pr(e, head)
+        completa.assert_not_called()
+        self.assertEqual(vigente['pr_head'], head)
+        comando = envios['comando'][-1]
+        self.assertIn('test_foo', comando)
+        self.assertNotIn('test_otro', comando)
+        self.assertNotIn('discover', comando)
+        self.assertTrue((envios['pythonpath'] or '').split(os.pathsep)[0].endswith('scripts/tests'))
+        inc = [f for f in self._filas_gate() if f.get('etapa') == 'incremental']
+        self.assertEqual(len(inc), 1)
+        self.assertEqual((inc[0]['resultado'], inc[0]['base'], inc[0]['modulos']),
+                         ('ok-incremental', base, ['test_foo']))
+
+    def test_registrar_pr_incremental_compartidos_suite_completa(self):
+        # Punto 6, candado 2: un diff que toca COMPARTIDOS corre suite completa.
+        self._proyecto_descubrimiento()
+        e = self.launch(); base = self.commit(e)
+        dw.deliver(str(self.root), e['id'], base, e['directory'])
+        self.register_pr(e, base)
+        head = self._corregir_en_rama(e, 'scripts/dev_worktree.py', 'X = 2\n')
+        with patch.object(dw, '_gate_incremental',
+                          side_effect=AssertionError('compartidos: suite completa')) as inc:
+            self.register_pr(e, head)
+        inc.assert_not_called()
+        completas = [f for f in self._filas_gate()
+                     if f.get('sha') == head and f.get('etapa') is None]
+        self.assertEqual(len(completas), 1)
+        self.assertEqual(completas[0]['resultado'], 'ok')
+
+    def test_registrar_pr_incremental_sin_gate_base_suite_completa(self):
+        # Punto 6, candado 3: un head sin gate base (primer registro) corre
+        # suite completa.
+        self._proyecto_descubrimiento()
+        e = self.launch(); sha = self.commit(e)
+        dw.deliver(str(self.root), e['id'], sha, e['directory'])
+        with patch.object(dw, '_gate_incremental',
+                          side_effect=AssertionError('sin base: suite completa')) as inc:
+            self.register_pr(e, sha)
+        inc.assert_not_called()
+        completas = [f for f in self._filas_gate()
+                     if f.get('sha') == sha and f.get('etapa') is None]
+        self.assertEqual(len(completas), 1)
+        self.assertEqual(completas[0]['resultado'], 'ok')
+
+    def test_registrar_pr_incremental_main_avanzo_suite_completa(self):
+        # Punto 6: si main avanzó desde el gate base, el árbol cambia por algo
+        # ajeno al PR y el re-registro corre suite completa.
+        self._proyecto_descubrimiento()
+        e = self.launch(); base = self.commit(e)
+        dw.deliver(str(self.root), e['id'], base, e['directory'])
+        self.register_pr(e, base)
+        (self.project / 'ajeno.txt').write_text('ajeno\n')
+        self.git('add', 'ajeno.txt')
+        self.git('commit', '-qm', 'main avanza')
+        self.git('push', '-q', 'origin', 'main')
+        self._corregir_en_rama(e, 'scripts/prod_foo.py', 'VALOR = 1\nOTRO = 2\n')
+        self.git('merge', '-q', '--no-edit', 'origin/main', repo=e['directory'])
+        head = self.git('rev-parse', 'HEAD', repo=e['directory'])
+        with patch.object(dw, '_gate_incremental',
+                          side_effect=AssertionError('main avanzo: suite completa')) as inc:
+            self.register_pr(e, head)
+        inc.assert_not_called()
+        completas = [f for f in self._filas_gate()
+                     if f.get('sha') == head and f.get('etapa') is None]
+        self.assertEqual(len(completas), 1)
+        self.assertEqual(completas[0]['resultado'], 'ok')
+
+    def test_seleccion_gate_rojo_identificado_permite_incremental(self):
+        # Punto 6: base con gate completo en rojo y fallos identificados →
+        # incremental con los fallidos + los importadores de lo cambiado.
+        self._proyecto_descubrimiento()
+        e = self.launch(); base = self.commit(e)
+        head = self._corregir_en_rama(e, 'scripts/prod_foo.py', 'VALOR = 2\n')
+        fila = {"inicio": "2026-11-20T00:00:00-03:00", "proyecto": "app", "ticket": "T-1",
+                "pr": 1, "sha": base, "espera_s": 0.0, "duracion_s": 1,
+                "resultado": "rojo", "fallos": ["test_otro"], "carga_1m": 0.0}
+        sesiones = self.root.parent / '.sesiones'
+        sesiones.mkdir(parents=True, exist_ok=True)
+        with open(sesiones / 'gates.jsonl', 'a', encoding='utf-8') as f:
+            f.write(json.dumps(fila) + "\n")
+        self.assertEqual(dw._seleccion_gate(str(self.project), base, head, 1),
+                         ("incremental", base, ["test_foo", "test_otro"]))
+
+    def test_seleccion_gate_fallos_sin_identificar_suite_completa(self):
+        # Punto 6: filas previas al punto (sin `fallos`) no sirven de base.
+        self._proyecto_descubrimiento()
+        e = self.launch(); base = self.commit(e)
+        head = self._corregir_en_rama(e, 'scripts/prod_foo.py', 'VALOR = 2\n')
+        fila = {"inicio": "2026-11-20T00:00:00-03:00", "proyecto": "app", "ticket": "T-1",
+                "pr": 1, "duracion_s": 300, "resultado": "ok", "carga_1m": 0.0}
+        sesiones = self.root.parent / '.sesiones'
+        sesiones.mkdir(parents=True, exist_ok=True)
+        with open(sesiones / 'gates.jsonl', 'a', encoding='utf-8') as f:
+            f.write(json.dumps(fila) + "\n")
+        seleccion = dw._seleccion_gate(str(self.project), base, head, 1)
+        self.assertEqual(seleccion[0], "completa")
+
     def test_mergear_sin_pedido_es_retoque_con_tope_y_gate_sobre_el_head(self):
         # Dueño 2026-11-16 (P2): el PO mergeaba sus retoques con gh pr merge, sin gate. Un PR sin
         # pedido entra por mergear solo si agrega hasta TOPE_RETOQUE líneas y su head pasa el gate.
