@@ -201,10 +201,15 @@ export function enforcePublicarSoloDueno(root, event, projectDir) {
   const command = event.input?.command || "";
   if (!isPublicarBlocked(command)) return;
   const rol = rolPregunta(event.sessionID || "unknown", projectDir, root);
-  if (rol.rol !== "dev" && rol.rol !== "pm") return;
-  logBloqueo(root, event.sessionID || "unknown", command, "publicar-solo-dueno", rol.detalle);
-  const destino = rol.rol === "dev" ? "--to <tu PM> --from dev-<tu ticket>" : "--to PO --from <tu buzón>";
-  throw new Error(`bloqueado: publicar-solo-dueno (${rol.rol}, ${rol.detalle}). Solo el dueño ` +
+  // DIST-PUBLICAR-R3: «solo el dueño publica» incluye al PO con buzón
+  // (rolPregunta no lo reconoce y lo usan otras reglas: no se toca).
+  const esPO = (process.env.AGENT_RELAY_BUZON || "").trim() === "PO";
+  if (rol.rol !== "dev" && rol.rol !== "pm" && !esPO) return;
+  const nombre = rol.rol ?? "po";
+  const detalle = rol.detalle ?? "AGENT_RELAY_BUZON";
+  logBloqueo(root, event.sessionID || "unknown", command, "publicar-solo-dueno", detalle);
+  const destino = nombre === "dev" ? "--to <tu PM> --from dev-<tu ticket>" : "--to PO --from <tu buzón>";
+  throw new Error(`bloqueado: publicar-solo-dueno (${nombre}, ${detalle}). Solo el dueño ` +
     `publica releases en agent-relay-releases. Si hace falta un release, pide por buzón con ` +
     `\`relay inbox send ${root} ${destino} "[publicar] <motivo>"\` y sigue con otro encargo.`);
 }
