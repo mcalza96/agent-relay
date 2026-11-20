@@ -2,7 +2,10 @@
 // Plugin opencode v2: revisa cada shell antes de correr.
 // Bloquea: sleep en loop (while/until/for con sleep) o sleep N>UMBRAL,
 // kill/pkill/killall sobre PIDs no descendientes (pkill/killall siempre),
-// y git que toca archivos o índice ajenos en el checkout principal (isGitBlocked).
+// git que toca archivos o índice ajenos en el checkout principal (isGitBlocked),
+// `question` en sesiones dev y PM (rolPregunta: worktree dev, registro de PM,
+// AGENT_RELAY_BUZON; PO y sesiones fuera de relay pasan),
+// y subagentes con rol de PM o dev.
 // Cada rechazo deja línea en inbox/.bloqueos.log (fecha, sesión, comando recortado, regla).
 // Errores del plugin dejan pasar el comando y lo anotan. Umbral configurable.
 import { execSync, execFileSync, spawnSync } from "node:child_process";
@@ -11,8 +14,8 @@ import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { raizGestion } from "../lib/gestion.js";
 import { relayCmd } from "../lib/relay.js";
-import { enforceMensajeBuzon, enforcePmSession, enforceSesionSoloPo, enforceSkillInstalada, logBloqueo, shellSegments } from "../lib/shell_guard.js";
-export { isDirectPmLaunch, isMensajeConDolarExpandido, isSkillInstaladaDestructiva, sesionToken } from "../lib/shell_guard.js";
+import { enforceMensajeBuzon, enforcePmSession, enforceSesionSoloPo, enforceSkillInstalada, logBloqueo, rolPregunta, shellSegments } from "../lib/shell_guard.js";
+export { isDirectPmLaunch, isMensajeConDolarExpandido, isSkillInstaladaDestructiva, rolPregunta, sesionToken } from "../lib/shell_guard.js";
 
 const SLEEP_UMBRAL = 5; // segundos, configurable por dueño
 
@@ -474,6 +477,22 @@ return {
             "`inbox.py send <inbox> --to PM-x --from <tú> \"<encargo>\"`. Un dev se lanza con " +
             "`inbox.py lanzar <inbox> --pm PM-x --ticket <id> --prompt <ruta> --repo <app>`. " +
             "Los subagentes son solo para análisis auxiliar.");
+        }
+        // SIN-QUESTION (2026-11-20): ningún dev ni PM pregunta al humano con `question`.
+        if (event.tool === "question") {
+          const rol = rolPregunta(event.sessionID || "unknown", projectDir, inboxRoot);
+          if (rol.rol === "dev" || rol.rol === "pm") {
+            logBloqueo(inboxRoot, event.sessionID || "unknown", "question", "question", rol.detalle);
+            const destino = rol.rol === "dev" ? "--to <tu PM> --from dev-<tu ticket>" : "--to PO --from <tu buzón>";
+            const [rcmd, ...rargs] = relayCmd(fileURLToPath(new URL("../../scripts/relay.py", import.meta.url)),
+              "inbox", "send", inboxRoot, ...destino.split(" "), '"[bloqueo] <tu pregunta>"');
+            throw new Error(`bloqueado: question (${rol.rol}, ${rol.detalle}). Ningún dev ni PM ` +
+              `pregunta al humano: pregunta por buzón con \`${[rcmd, ...rargs].join(" ")}\` y termina ` +
+              `el turno; te responden por buzón y el wake te despierta. Si solo esperabas un comando ` +
+              `largo, no preguntes: ya corre en segundo plano (background: true) y opencode te avisa ` +
+              `con la salida al terminar, no la sondees.`);
+          }
+          return;
         }
         if (event.tool !== "shell" && event.tool !== "bash") return;
         const cmd = (event.input && event.input.command) || "";

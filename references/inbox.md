@@ -48,6 +48,19 @@ It moves and never deletes; whoever commits a `STATUS.md` or focus file commits 
 - **When it needs an answer from another PM to go on:** the question, and what waits on it.
 - A decision that belongs to the PO goes to the PO, not to another PM.
 
+## Devs and PMs never ask the human with a question tool
+
+No dev and no PM uses a human-question tool (`question` in opencode,
+`AskUserQuestion` in Claude Code, or the harness equivalent): they ask by
+mailbox. A dev writes `relay inbox send <inbox> --to <its PM> --from
+dev-<ticket> "[bloqueo] <question>"` and ends the turn; the PM answers by
+mailbox and the wake wakes it. A PM does the same toward the PO. Waiting for a
+long command is not a question either: it already runs in the background
+(`background: true`) and the harness notifies the session when it finishes.
+The opencode adapter enforces it (`guard.js`: `question` blocked in dev and PM
+sessions, identified by dev worktree, PM registry or `AGENT_RELAY_BUZON` —
+never by session title; PO and interactive owner sessions pass).
+
 ## When a PM does not write
 
 Every message to the PO costs a PO turn, and one turn of the PO reads the context of the whole
