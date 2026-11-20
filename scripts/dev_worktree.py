@@ -958,13 +958,32 @@ def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: boo
         raise ValueError(f"PR #{pr} ya lo registra el pedido {ajenos[0]}; descarta uno de los dos "
                          "o junta los pedidos en una línea")
     observado = _pr_registration(entry, data, pr, sha)
+    # Punto 4 (merge sin ceremonia): el gate de registrar-pr es el único. El
+    # head tiene que contener origin/main; si no, se rechaza con la instrucción
+    # para ponerlo al día y volver a registrar (mergear ya no fusiona ni gatea).
+    git(entry["project"], "fetch", "origin", "main")
+    _traer_revision(entry["project"], pr, observado["pr_head"])
+    if not _ancestor(entry["project"],
+                     git(entry["project"], "rev-parse", "refs/remotes/origin/main"),
+                     observado["pr_head"]):
+        via = f"--linea {entry['linea']}" if entry.get("linea") else f"--pedido {request_id}"
+        if entry.get("linea"):
+            remedio = (f"pon la línea al día con `dev_worktree.py linea sincronizar {root} "
+                       f"--linea {entry['linea']}`, integra lo que falte y vuelve a registrar")
+        else:
+            remedio = ("reubica el pedido con `dev_worktree.py reubicar` y abre el PR desde la rama "
+                       "del pedido, después vuelve a registrar")
+        raise ValueError(
+            f"registrar-pr no registra el PR #{pr}: su head {observado['pr_head'][:12]} no contiene "
+            f"origin/main. {remedio} con `dev_worktree.py registrar-pr {root} {via} --pr {pr} "
+            "--sha <nuevo-head>`; no se registra")
     try:
         gate(entry["project"], observado["pr_head"],
              ticket=entry.get("ticket"), pr=pr)
     except ValueError as exc:
         # GATE-CACHE (dueño, vía claude M-266): registrar-pr corre el gate sobre el head
         # exacto; en rojo no registra. El verde queda en la caché por árbol
-        # (scrum-gate-verde) y mergear lo reutiliza sin re-correr.
+        # (scrum-gate-verde) y el cierre lo reutiliza sin re-correr.
         via = f"--linea {entry['linea']}" if entry.get("linea") else f"--pedido {request_id}"
         raise ValueError(
             f"registrar-pr no registra el PR #{pr}: gate en rojo sobre "
@@ -1950,10 +1969,10 @@ def _registrar_total(project: str, ticket: str | None, pr: int | None,
     atípicos = tope o sobre el umbral) y el total no es una corrida del gate:
     no debe mover el p90 ni salir atípico. El detalle por etapa va en `etapas`.
 
-    M-132: `resultado` distingue el desenlace (ok | conflicto | rojo | error,
-    antes siempre decía "total") y `motivo` dice por qué no completó
-    (conflicto | rojo | tope | error) para que los mecanismos 24/25/26 no sean
-    ciegos. En el flujo limpio no va motivo: no cambia ninguna fila sana.
+    M-132: `resultado` distingue el desenlace (ok | error, antes siempre decía
+    "total") y `motivo` dice por qué no completó (punto 4: sin suites en
+    mergear, todo rechazo es error/error; el head cambiado se rechaza antes,
+    sin fila). En el flujo limpio no va motivo: no cambia ninguna fila sana.
     La llama solo `_merge_pr` (un solo try/finally): cubre todos los caminos.
     """
     redondeo = {k: round(v, 2) for k, v in etapas.items()}
@@ -1969,45 +1988,23 @@ def _registrar_total(project: str, ticket: str | None, pr: int | None,
     _registrar_gate(project, fila)
 
 
-def _rama_cola(number: int, head: str) -> str:
-    """Nombre de la rama temporal de la cola de merge para el PR y head dados."""
-    return f"scrum-cola-{number}-{head[:12]}"
-
-
 def _clasificar_total(exc: BaseException) -> tuple:
     """(resultado, motivo) de la fila mergear-total desde la excepción que cortó mergear.
 
-    M-132: conflicto = rechazo por fusión con conflicto; rojo = un gate quedó
-    rojo (fusionado o rojo-sin-fix que no detecta); tope = el tope cortó un gate
-    o una señal externa (SIGALRM/SIGTERM del tope del lanzador) interrumpió
-    mergear; error = el resto (no al día, candados, push, merge no concretado).
+    Punto 4: mergear solo verifica (al-día, candados) y mergea; sin suites no
+    hay rojo ni tope propios. Todo rechazo deja error/error; el head cambiado
+    se rechaza antes, sin fila.
     """
-    msg = str(exc)
-    if "conflictos de texto" in msg:
-        return "conflicto", "conflicto"
-    if isinstance(exc, TopeExcedido) or "tope" in msg.lower():
-        return "error", "tope"
-    if "gate rojo sobre el árbol fusionado" in msg or "rojo sin el fix" in msg:
-        return "rojo", "rojo"
     return "error", "error"
 
 
-def _conflicto_cola(number: int) -> str:
-    """Rechazo del PR atrasado con conflicto: no se tocó main ni la rama."""
-    return (
-        f"PR #{number} atrasa origin/main con conflictos de texto: no se tocó main "
-        "ni la rama del PR. Si el pedido no está en línea, reubícalo con "
-        "`dev_worktree.py reubicar <root> --pedido <id>`; si está en línea, ponla "
-        "al día con `dev_worktree.py linea sincronizar <root> --linea <nombre>`; "
-        "después repite mergear")
-
-
 def _previa_fusion(project: str, main: str, head: str) -> tuple:
-    """Chequeo previo de la fusión con `git merge-tree` (MERGE-ETAPAS).
+    """Chequeo previo de la fusión con `git merge-tree` (rescate M-152).
 
     No toca el índice ni el worktree: segundos, sin correr suites. Devuelve
-    (limpia, segundos, archivos_con_conflicto). Nunca lanza por conflicto: el
-    que decide es `_cola` con el rechazo de siempre.
+    (limpia, segundos, archivos_con_conflicto). Punto 4 la usa solo para
+    clasificar el rechazo del PR atrasado (con conflicto → reubicar; limpio →
+    re-registra); el PR al día nunca la necesita.
     """
     t0 = time.monotonic()
     proc = subprocess.run(
@@ -2106,300 +2103,83 @@ def _traer_revision(project: str, number: int, head: str) -> None:
         git(project, "fetch", "origin", f"pull/{number}/head")
 
 
-def _al_dia(project: str, number: int, head: str, sin_rojo: str | None = None,
-            candados_ok: str | None = None, *, ticket: str | None = None,
-            previa_s: float = 0.0, etapas: dict | None = None) -> None:
-    """El head debe contener origin/main, pasar el gate y dar rojo sin su fix antes del merge.
+def _al_dia(project: str, number: int, head: str, candados_ok: str | None = None, *,
+            ticket: str | None = None) -> None:
+    """El head debe contener origin/main y pasar el gate y el rojo-sin-fix antes del merge.
 
-    MERGE-ETAPAS: el gate deja su fila con `etapa` "fusionado" (el head ya
-    contiene main: es el árbol que entra) y el rojo la suya. M-132: los tiempos
-    se acumulan en `etapas` (del llamador) y el total lo registra solo
-    `_merge_pr`; si el tope corta el gate, el TopeExcedido se propaga tal cual.
-    Mismo orden y veredicto que hoy.
+    Solo la usa el retoque del PO: no tiene registrar-pr, así que su gate vive
+    aquí (punto 4: el camino registrado —pedido o línea— ya no corre suites en
+    mergear; el gate único está en registrar-pr).
     """
-    propias: dict = {} if etapas is None else etapas
-    if previa_s:
-        propias["previa_s"] = previa_s
     git(project, "fetch", "origin", "main")
     _traer_revision(project, number, head)
-    if not _ancestor(project, git(project, "rev-parse", "refs/remotes/origin/main"), head):
+    main = git(project, "rev-parse", "refs/remotes/origin/main")
+    if not _ancestor(project, main, head):
         raise ValueError(f"PR #{number} no está al día con main: su head {head[:12]} no contiene origin/main. "
                          "Reubícalo (dev_worktree.py reubicar, linea sincronizar o rebase del retoque), "
                          "vuelve a registrar el PR y repite")
-    _candados_borrados(project, git(project, "rev-parse", "refs/remotes/origin/main"), head, candados_ok)
-    t0 = time.monotonic()
-    try:
-        gate(project, head, ticket=ticket, pr=number, etapa="fusionado")
-    finally:
-        propias["fusionado_s"] = time.monotonic() - t0
-    if not sin_rojo:
-        t0 = time.monotonic()
-        try:
-            _rojo_sin_fix(project, git(project, "rev-parse", "refs/remotes/origin/main"), head,
-                          ticket=ticket, pr=number)
-        finally:
-            propias["rojo_s"] = time.monotonic() - t0
+    _candados_borrados(project, main, head, candados_ok)
+    gate(project, head, ticket=ticket, pr=number)
+    _rojo_sin_fix(project, main, head, ticket=ticket, pr=number)
 
 
-def _avanzar_linea_tras_push(project: str, rama: str, merged: str) -> None:
-    """Tras el push de la cola a pm/*: el worktree de la línea queda en lo empujado.
-
-    El push actualiza origin/rama pero no el checkout de la línea, que comparte
-    este repo y sigue en el head viejo: el próximo integrar o sincronizar
-    divergiría de lo empujado. Si el worktree está limpio se avanza con
-    fast-forward (lo empujado desciende del head registrado); si no, se devuelve
-    al PM sin mergear: reintentar es seguro (el head ya contiene main).
-    """
-    if not rama.startswith("pm/"):
-        return
-    objetivo = f"refs/heads/{rama}"
-    directorio = None
-    for bloque in git(project, "worktree", "list", "--porcelain").split("\n\n"):
-        lineas = bloque.splitlines()
-        if f"branch {objetivo}" in lineas:
-            directorio = lineas[0].removeprefix("worktree ")
-            break
-    if directorio is None:
-        return  # sin checkout de la línea en este repo: nada que consistir
-    hecho = subprocess.run(["git", "-C", directorio, "merge", "--ff-only", merged],
-                           capture_output=True, text=True)
-    if hecho.returncode:
-        raise ValueError(f"la fusión gateada se empujó a {rama} pero el worktree de la línea "
-                         f"({directorio}) no avanzó a {merged[:12]} ({(hecho.stderr or '').strip()}): "
-                         "déjalo limpio en la rama de la línea y repite mergear; "
-                         "no se mergeó el PR")
+_ESPERA_REINTENTO_S = 10  # reintento corto del merge (solo ante Base branch was modified)
 
 
-_ESPERA_COLA_S = 10  # reintento corto del merge tras el push (COLA-REINTENTO)
-
-
-def _registrar_cola_empujada(root: str, number: int, merged: str) -> None:
-    """Deja en cada recibo delivered del PR el head empujado por la cola (lo gateado).
-
-    El push ya movió la rama en origin: el recibo con el head viejo haría que el
-    próximo mergear reclamara «el head del PR cambió» y pidiera registrar-pr.
-    Con el head empujado registrado, reintentar mergear es seguro (el head ya
-    contiene main y el gate está cacheado). Cubre el pedido y la línea: todos los
-    recibos delivered de ese PR se actualizan.
-    """
-    import inbox
-    with inbox.launch_lock(root):
-        for path in sorted(Path(root, ".lanzar").glob("*.delivery")):
-            try:
-                data = json.loads(path.read_text())
-            except (OSError, ValueError):
-                continue
-            if data.get("pr") != number or data.get("status") != "delivered":
-                continue
-            if data.get("pr_head") == merged:
-                continue
-            data["pr_head"] = merged
-            if data.get("preview"):
-                data["preview_current"] = bool(data["preview"].get("sha") == merged)
-            inbox.write_request(str(path), data)
-
-
-def _cola(project: str, number: int, pr_head: str, sin_rojo: str | None = None,
-          candados_ok: str | None = None, *, root: str | None = None,
-          ticket: str | None = None, etapas: dict | None = None) -> str:
-    """Cola de merge (MERGE-COLA, dueño M-306): el PR atrasado sin conflicto entra gateado.
-
-    MERGE-ETAPAS: antes del rojo-sin-fix se pre-chequea la fusión con
-    `git merge-tree` (segundos, sin suites): con conflicto se rechaza sin
-    gastar el rojo. Cada etapa deja su fila (previa-fusion, rojo-sin-fix,
-    fusionado). M-132: los tiempos se acumulan en `etapas` (del llamador) y el
-    total lo registra solo `_merge_pr`.
-
-    Si el head ya contiene origin/main, es el camino actual (_al_dia). Si no, fusiona
-    main en una rama temporal (merge, no rebase), gatea ESE árbol (caché
-    scrum-gate-verde + tope) y si está verde lo empuja a la rama del PR y devuelve
-    el nuevo head para el merge: lo probado es lo que entra. Si la rama es pm/*,
-    además avanza el worktree de la línea a lo empujado (fast-forward; si está
-    sucio o divergió, devuelve al PM sin mergear). Con conflicto de texto
-    no toca main ni la rama y devuelve al PM (reubicar / linea sincronizar).
-    _candados_borrados y _rojo_sin_fix corren sobre el diff original del PR
-    (merge-base de origin/main y el head), no sobre el merge: con la punta de main
-    el diff de dos puntos incluiría al revés lo que main avanzó (bloquea PRs
-    inocentes y gatea un árbol mixto).
-    Si el head no está local, lo trae con el mismo fallback de _al_dia
-    (fetch de pull/N/head).
-
-    COLA-REINTENTO: tras empujar la fusión gateada registra ese head en los
-    recibos delivered del PR (`root`, si se da); reintentar mergear es seguro.
-    Sin `root` (llamadas directas) conserva el comportamiento anterior.
-
-    Auditoría del camino reubica-y-repite: `rebase` (reubicar) se conserva porque
-    es el remedio del conflicto para pedidos sin línea; la guarda de _al_dia se
-    conserva porque aún frena al retoque y al PR de línea atrasados.
-    """
-    import pr_watch
-    git(project, "fetch", "origin", "main")
-    _traer_revision(project, number, pr_head)
-    main = git(project, "rev-parse", "refs/remotes/origin/main")
-    inicio = datetime.now().astimezone().isoformat(timespec="seconds")
-    carga = _carga_1m()
-    propias: dict = {} if etapas is None else etapas
-    limpia, previa_s, archivos = _previa_fusion(project, main, pr_head)
-    fila_previa = {
-        "inicio": inicio,
-        "proyecto": os.path.basename(os.path.abspath(project)),
-        "ticket": ticket, "pr": number, "etapa": "previa-fusion",
-        "duracion_s": round(previa_s, 2),
-        "resultado": "limpia" if limpia else "conflicto",
-        "archivos": archivos, "carga_1m": carga}
-    if not limpia:
-        # El rechazo temprano deja resultado + motivo sin gastar suite.
-        fila_previa["motivo"] = "conflicto"
-    _registrar_gate(project, fila_previa)
-    if not limpia:
-        propias["previa_s"] = previa_s
-        raise ValueError(_conflicto_cola(number))
-    if _ancestor(project, main, pr_head):
-        _al_dia(project, number, pr_head, sin_rojo, candados_ok,
-                ticket=ticket, previa_s=previa_s, etapas=propias)
-        return pr_head
-    propias["previa_s"] = previa_s
-    base = git(project, "merge-base", main, pr_head)
-    _candados_borrados(project, base, pr_head, candados_ok)
-    # Lo quemado también se atribuye (va en `etapas`). Candados/merge/push
-    # quedan fuera de la suma (el hueco frente al wall es el "sin atribuir").
-    if not sin_rojo:
-        t0 = time.monotonic()
-        try:
-            _rojo_sin_fix(project, base, pr_head, ticket=ticket, pr=number)
-        finally:
-            propias["rojo_s"] = time.monotonic() - t0
-    rama = pr_watch.pull_identity(project, number)["pr_branch"]
-    tmp = _rama_cola(number, pr_head)
-    presente = subprocess.run(["git", "-C", project, "rev-parse", "--verify", f"refs/heads/{tmp}"],
-                              capture_output=True, text=True)
-    if presente.returncode == 0:
-        raise ValueError(f"cola en curso para el PR #{number} (existe {tmp}); retírala y repite")
-    git(project, "branch", tmp, pr_head)
-    base = tempfile.mkdtemp(prefix="cola-")
-    wt = os.path.join(base, "wt")
-    try:
-        git(project, "worktree", "add", wt, tmp)
-        try:
-            fusion = subprocess.run(
-                ["git", "-C", wt, "merge", "--no-edit", "-m",
-                 f"Merge origin/main en PR #{number} (cola de merge)", main],
-                capture_output=True, text=True)
-            if fusion.returncode:
-                subprocess.run(["git", "-C", wt, "merge", "--abort"], capture_output=True)
-                raise ValueError(_conflicto_cola(number))
-            merged = git(wt, "rev-parse", "HEAD")
-        finally:
-            subprocess.run(["git", "-C", project, "worktree", "unlock", wt], capture_output=True)
-            try:
-                git(project, "worktree", "remove", "--force", wt)
-            except ValueError:
-                pass
-        t0 = time.monotonic()
-        try:
-            gate(project, merged, ticket=ticket, pr=number, etapa="fusionado")
-        except TopeExcedido as exc:
-            raise ValueError(
-                f"PR #{number} + main: gate rojo sobre el árbol fusionado ({exc}); "
-                "no se empujó a la rama ni se mergeó") from exc
-        except ValueError as exc:
-            raise ValueError(
-                f"PR #{number} + main: gate rojo sobre el árbol fusionado ({exc}); "
-                "no se empujó a la rama ni se mergeó") from exc
-        finally:
-            propias["fusionado_s"] = time.monotonic() - t0
-        push = subprocess.run(["git", "-C", project, "push", "origin", f"{tmp}:{rama}"],
-                              capture_output=True, text=True)
-        if push.returncode:
-            raise ValueError(f"PR #{number}: no se pudo empujar la fusión a {rama} "
-                             f"({(push.stderr or '').strip()}); no se mergeó")
-        if root is not None:
-            _registrar_cola_empujada(root, number, merged)
-        _avanzar_linea_tras_push(project, rama, merged)
-        return merged
-    finally:
-        presente = subprocess.run(["git", "-C", project, "rev-parse", "--verify", f"refs/heads/{tmp}"],
-                                  capture_output=True, text=True)
-        if presente.returncode == 0:
-            git(project, "update-ref", "-d", f"refs/heads/{tmp}",
-                git(project, "rev-parse", f"refs/heads/{tmp}"))
-        shutil.rmtree(base, ignore_errors=True)
-
-
-def _al_tope_externo(signum, _marco) -> None:
-    """Manejador SIGALRM/SIGTERM de mergear (M-132/M-137).
-
-    El tope externo del lanzador (alarma perl de 40 min, rc=142) mata con
-    SIGALRM sin pasar por finally: sin esto no queda fila en gates.jsonl y la
-    rama scrum-cola-* queda huérfana. Convertir la señal en TopeExcedido hace
-    que los finally existentes corran: `_cola` retira la rama temporal y el
-    finally único de `_merge_pr` deja la fila total con motivo tope.
-    """
-    nombre = "SIGALRM" if signum == signal.SIGALRM else "SIGTERM"
-    raise TopeExcedido(f"mergear interrumpido por {nombre} (tope externo); no se mergeó")
-
-
-def _merge_pr(project: str, number: int, head, sin_rojo: str | None = None,
-              candados_ok: str | None = None, *, cola: bool = False,
-              root: str | None = None, ticket: str | None = None) -> str:
+def _merge_pr(project: str, number: int, head, candados_ok: str | None = None, *,
+              ticket: str | None = None) -> str:
     """Mergea (con merge commit) solo el head dado y devuelve el SHA en main; si ya está mergeado,
     no vuelve a mergear. `head` es una función: solo se evalúa si falta el merge.
-    Con `cola`, el PR atrasado sin conflicto entra por la cola de merge (_cola); el
-    retoque del PO usa el camino actual (_al_dia directo). Si `gh merge` falla con
-    `Base branch was modified`, espera _ESPERA_COLA_S y reintenta una vez con el
-    mismo head (solo ante ese error transitorio).
+
+    Punto 4 (merge sin ceremonia): mergear no corre ninguna suite (ni gate, ni
+    rojo-sin-fix, ni árbol fusionado). Solo verifica: que el head siga siendo
+    el registrado y revisado (lo afirma `head`, que rechaza si cambió), que
+    siga al día (origin/main ancestro del head; si no, re-registra en segundos,
+    sin suites) y que no se borren tests sin --candados-ok. Luego mergea con
+    --match-head-commit. Si `gh merge` falla con `Base branch was modified`,
+    espera _ESPERA_REINTENTO_S y reintenta una vez con el mismo head (solo ante
+    ese error transitorio).
 
     M-132: el total envuelve TODO mergear desde el inicio en un solo
-    try/finally (unica llamada a `_registrar_total`, con resultado
-    ok|conflicto|rojo|error + motivo cuando no completa). El head cambiado y
-    la cola en curso se rechazan antes de `_cola`/`_al_dia`, sin dejar fila:
-    no gastaron suite ni etapas."""
+    try/finally (única llamada a `_registrar_total`, con resultado ok|error +
+    motivo cuando no completa). El head cambiado se rechaza antes de verificar,
+    sin dejar fila: no gastó nada."""
     import pr_watch
     estado = json.loads(pr_watch._gh(project, "pr", "view", str(number), "--json", "state,mergeCommit"))
     if estado.get("state") != "MERGED":
         revisado = head()  # head cambiado: sin fila (mecanismo 24: lo dice el error)
-        if cola:
-            tmp = _rama_cola(number, revisado)
-            presente = subprocess.run(
-                ["git", "-C", project, "rev-parse", "--verify", f"refs/heads/{tmp}"],
-                capture_output=True, text=True)
-            if presente.returncode == 0:
-                raise ValueError(
-                    f"cola en curso para el PR #{number} (existe {tmp}); retírala y repite")
         inicio = datetime.now().astimezone().isoformat(timespec="seconds")
         carga = _carga_1m()
         etapas: dict = {}
         resultado, motivo = "ok", None
-        instaladas = False
-        anterior_alrm = anterior_term = None
         try:
-            anterior_alrm = signal.signal(signal.SIGALRM, _al_tope_externo)
-            anterior_term = signal.signal(signal.SIGTERM, _al_tope_externo)
-            instaladas = True
-        except ValueError:
-            pass  # fuera del hilo principal: sin manejador de señales
-        try:
-            if cola:
-                revisado = _cola(project, number, revisado, sin_rojo, candados_ok, root=root,
-                                 ticket=ticket, etapas=etapas)
-            else:
-                _al_dia(project, number, revisado, sin_rojo, candados_ok, ticket=ticket,
-                        etapas=etapas)
+            git(project, "fetch", "origin", "main")
+            _traer_revision(project, number, revisado)
+            main = git(project, "rev-parse", "refs/remotes/origin/main")
+            if not _ancestor(project, main, revisado):
+                limpia, _, _ = _previa_fusion(project, main, revisado)
+                if not limpia:
+                    raise ValueError(f"el PR #{number} atrasa origin/main con conflictos de texto: "
+                                     "no se tocó main ni la rama. Si el pedido no está en línea, reubícalo "
+                                     "con `dev_worktree.py reubicar`; si está en línea, ponla al día con "
+                                     "`dev_worktree.py linea sincronizar`; después vuelve a registrar el PR "
+                                     "y repite; no se mergeó")
+                raise ValueError(f"re-registra: main avanzó; el head registrado {revisado[:12]} del PR "
+                                 f"#{number} ya no contiene origin/main. Pon la línea al día o reubica "
+                                 "el pedido, vuelve a registrar el PR y repite; no se mergeó")
+            _candados_borrados(project, main, revisado, candados_ok)
             try:
                 pr_watch._gh(project, "pr", "merge", str(number), "--merge", "--match-head-commit", revisado)
             except ValueError as exc:
                 if "base branch was modified" not in str(exc).lower():
                     raise
-                time.sleep(_ESPERA_COLA_S)
+                time.sleep(_ESPERA_REINTENTO_S)
                 pr_watch._gh(project, "pr", "merge", str(number), "--merge", "--match-head-commit", revisado)
             estado = json.loads(pr_watch._gh(project, "pr", "view", str(number), "--json", "state,mergeCommit"))
         except Exception as exc:
             resultado, motivo = _clasificar_total(exc)
             raise
         finally:
-            if instaladas:
-                signal.signal(signal.SIGALRM, anterior_alrm)
-                signal.signal(signal.SIGTERM, anterior_term)
             _registrar_total(project, ticket, number, inicio, carga, etapas,
                              resultado=resultado, motivo=motivo)
     sha = (estado.get("mergeCommit") or {}).get("oid")
@@ -2422,9 +2202,11 @@ def _registrar_candados_ok(root: str, request_id: str, motivo: str | None) -> No
         inbox.write_request(str(path), data)
 
 
-def _mergear_linea(root: str, name: str, pedidos: list, pr: int, db_path: str, sin_rojo: str | None = None,
-                   candados_ok: str | None = None) -> dict:
-    """El PR de una línea: merge del head que el PM registró por la cola (_cola), cierre de la línea y un aviso al PM."""
+def _mergear_linea(root: str, name: str, pedidos: list, pr: int, db_path: str,
+                    candados_ok: str | None = None) -> dict:
+    """El PR de una línea: merge del head que el PM registró (ya gateado), cierre de la línea y aviso al PM.
+
+    Punto 4: sin suites ni cola; el head registrado debe seguir al día."""
     import inbox
     entradas = [(_entry(root, i), json.loads(receipt(root, i).read_text())) for i in pedidos]
     if any("preview" not in data for _, data in entradas):
@@ -2433,7 +2215,7 @@ def _mergear_linea(root: str, name: str, pedidos: list, pr: int, db_path: str, s
     for i in pedidos:
         _registrar_candados_ok(root, i, candados_ok)
     sha = _merge_pr(entry["project"], pr, lambda: _preview_pr(entry, data, pr, None, require_open=True)["pr_head"],
-                    sin_rojo, candados_ok, cola=True, root=root, ticket=entry.get("ticket"))
+                    candados_ok, ticket=entry.get("ticket"))
     try:
         result = close_line(root, name, sha, db_path, synchronize=True)
     except ValueError as exc:
@@ -2444,19 +2226,19 @@ def _mergear_linea(root: str, name: str, pedidos: list, pr: int, db_path: str, s
                f"[encargo] línea {name} integrada: PR #{pr} mergeado en main {sha[:12]}; cerrados "
                f"{', '.join(i.split('--')[0] for i in result['cerrados'])}"
                f"{'; sin integrar: ' + ', '.join(result['sin_integrar']) if result['sin_integrar'] else ''}. "
-               f"{'Rojo sin el fix omitido: ' + sin_rojo + '. ' if sin_rojo else ''}"
                f"{'Candados-ok: ' + candados_ok.strip() + '. ' if (candados_ok or '').strip() else ''}"
                "Marca closed en STATUS.md.")
     return result
 
 
-def mergear(root: str, request_id: str | None, pr: int | None, db_path: str, sin_rojo: str | None = None,
+def mergear(root: str, request_id: str | None, pr: int | None, db_path: str,
             candados_ok: str | None = None) -> dict:
     """Merge del head revisado + cierre + aviso al PM, en un comando (dueño, 2026-11-13).
 
     Reemplaza gh pr merge, fetch, cerrar y el aviso «mergeado» a mano. Solo mergea el head que
-    el PM registró (--match-head-commit). Si el PR ya está mergeado (un cierre anterior falló),
-    no vuelve a mergear: retoma el cierre. Un cierre fallido deja el merge hecho y lo dice.
+    el PM registró (--match-head-commit). Punto 4: sin suites; si el PR quedó atrás,
+    rechaza con «re-registra: main avanzó». Si el PR ya está mergeado (un cierre anterior
+    falló), no vuelve a mergear: retoma el cierre. Un cierre fallido deja el merge hecho y lo dice.
     """
     import inbox
     import pr_watch
@@ -2465,10 +2247,10 @@ def mergear(root: str, request_id: str | None, pr: int | None, db_path: str, sin
             raise ValueError("indica --pedido o --pr")
         found = _pedidos_de_pr(root, pr)
         if not found:
-            return retoque(root, pr, sin_rojo, candados_ok)
+            return retoque(root, pr, candados_ok)
         lineas = {_entry(root, i).get("linea") for i in found}
         if len(lineas) == 1 and None not in lineas:
-            return _mergear_linea(root, lineas.pop(), found, pr, db_path, sin_rojo, candados_ok)
+            return _mergear_linea(root, lineas.pop(), found, pr, db_path, candados_ok)
         request_id = _pedido_de_pr(root, pr)
     entry = _entry(root, request_id)
     data = json.loads(receipt(root, request_id).read_text())
@@ -2479,7 +2261,7 @@ def mergear(root: str, request_id: str | None, pr: int | None, db_path: str, sin
     number = data["pr"]
     _registrar_candados_ok(root, request_id, candados_ok)
     sha = _merge_pr(entry["project"], number, lambda: _preview_pr(entry, data, pr, None, require_open=True)["pr_head"],
-                    sin_rojo, candados_ok, cola=True, root=root, ticket=entry.get("ticket"))
+                    candados_ok, ticket=entry.get("ticket"))
     try:
         result = close(root, request_id, sha, db_path, synchronize=True)
     except ValueError as exc:
@@ -2491,7 +2273,6 @@ def mergear(root: str, request_id: str | None, pr: int | None, db_path: str, sin
     inbox.send(root, entry["pm"], "mergear",
                f"[encargo] {entry['id'].split('--')[0]} integrado: PR #{number} mergeado en main {sha[:12]} "
                f"(pedido {request_id}); preview apagado, worktree y rama retirados, despliegue {despliegue}. "
-               f"{'Rojo sin el fix omitido: ' + sin_rojo + '. ' if sin_rojo else ''}"
                f"{'Candados-ok: ' + candados_ok.strip() + '. ' if (candados_ok or '').strip() else ''}"
                "Marca closed en STATUS.md.")
     return result
@@ -2503,8 +2284,12 @@ def mergear(root: str, request_id: str | None, pr: int | None, db_path: str, sin
 TOPE_RETOQUE = 150
 
 
-def retoque(root: str, pr: int, sin_rojo: str | None = None, candados_ok: str | None = None) -> dict:
-    """Retoque del PO: tope de líneas, gate sobre el head y merge de ese mismo head."""
+def retoque(root: str, pr: int, candados_ok: str | None = None) -> dict:
+    """Retoque del PO: tope de líneas, gate sobre el head y merge de ese mismo head.
+
+    Punto 4: el retoque no tiene registrar-pr, así que su gate vive aquí (_al_dia);
+    el camino registrado (pedido o línea) ya no corre suites en mergear.
+    """
     import inbox
     import pr_watch
     import despliegue
@@ -2522,12 +2307,13 @@ def retoque(root: str, pr: int, sin_rojo: str | None = None, candados_ok: str | 
         raise ValueError(f"PR #{pr} agrega {datos['additions']} líneas: un retoque llega hasta {TOPE_RETOQUE}. "
                          "Encárgalo a un PM como pedido")
     head = datos["headRefOid"]
-    sha = _merge_pr(project, pr, lambda: head, sin_rojo, candados_ok)
+    _al_dia(project, pr, head, candados_ok)
+    sha = _merge_pr(project, pr, lambda: head, candados_ok)
     try:
         sync_main(project, sha)
     except ValueError as exc:
         raise ValueError(f"retoque mergeado ({sha[:12]}) pero main local no se sincronizó: {exc}") from exc
-    return {"pr": pr, "retoque": True, "head": head, "integrado": sha, "sin_rojo": sin_rojo,
+    return {"pr": pr, "retoque": True, "head": head, "integrado": sha,
             "candados_ok": (candados_ok or "").strip() or None,
             "despliegue": despliegue.estado(project, sha)}
 
@@ -2632,8 +2418,6 @@ def main(argv: list[str] | None = None) -> int:
     who.add_argument("--pedido")
     who.add_argument("--pr", type=int, help="busca la entrega pendiente que registró este PR; "
                      f"sin entrega, es un retoque del PO (hasta +{TOPE_RETOQUE} líneas, gate sobre el head)")
-    parser.add_argument("--sin-rojo", metavar="MOTIVO", help="omite el rojo sin el fix (refactor, docs); el motivo "
-                        "queda en el aviso")
     parser.add_argument("--candados-ok", metavar="MOTIVO", help="acepta que el PR borre aserciones; el motivo "
                         "queda en el recibo")
     parser = sub.add_parser("preview", help="PO: levanta y registra el preview de una entrega en un comando")
@@ -2683,7 +2467,7 @@ def main(argv: list[str] | None = None) -> int:
                                                      args.directorio, args.sha, args.rama_pr)
             result = each(fn) if args.linea else fn(args.pedido)
         elif args.action == "mergear":
-            result = mergear(args.root, args.pedido, args.pr, db, args.sin_rojo, args.candados_ok)
+            result = mergear(args.root, args.pedido, args.pr, db, args.candados_ok)
         elif args.action == "preview":
             result = preview(args.root, args.pedido, args.pr, args.espera)
         elif args.action == "detener-preview":
