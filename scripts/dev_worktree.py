@@ -22,10 +22,35 @@ NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 MARKER = "scrum-dev.json"
 
 
+SHA = re.compile(r"^[0-9a-f]{40}(\^\{commit\})?$")
+_FIJAS = {("rev-parse", "--show-toplevel"), ("rev-parse", "--git-common-dir"),
+          ("rev-parse", "--path-format=absolute", "--git-common-dir")}
+_memo: dict = {}
+
+
+def _fija(args: tuple) -> bool:
+    """La respuesta no cambia mientras el repo exista: la raíz, el dir común o un sha completo."""
+    if args in _FIJAS:
+        return True
+    if len(args) != 2:
+        return False
+    if args[0] == "rev-parse":
+        return bool(SHA.match(args[1]))
+    # `show <sha>:<ruta>`: el contenido de un archivo en un commit fijo no cambia.
+    return args[0] == "show" and bool(SHA.match(args[1].partition(":")[0])) and ":" in args[1]
+
+
 def git(repo: str, *args: str) -> str:
+    # Un comando preguntaba lo mismo hasta 9 veces (QTEST-6 paso 8): las consultas fijas se
+    # recuerdan por proceso. HEAD y las ramas cambian, así que nunca se recuerdan.
+    clave = (repo, args) if _fija(args) else None
+    if clave in _memo:
+        return _memo[clave]
     result = subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True)
     if result.returncode:
         raise ValueError(f"git {' '.join(args)}: {result.stderr.strip()}")
+    if clave:
+        _memo[clave] = result.stdout.strip()
     return result.stdout.strip()
 
 
@@ -117,9 +142,14 @@ def _link_modules(project: str, directory: str) -> None:
 
 
 def _ancestor(project: str, older: str, newer: str) -> bool:
+    clave = (project, "ancestro", older, newer)
+    if clave in _memo:
+        return _memo[clave]
     result = subprocess.run(["git", "-C", project, "merge-base", "--is-ancestor", older, newer], capture_output=True)
     if result.returncode > 1:
         raise ValueError("no se pudo comprobar la ascendencia")
+    if SHA.match(older) and SHA.match(newer):  # entre dos commits fijos la respuesta no cambia
+        _memo[clave] = result.returncode == 0
     return result.returncode == 0
 
 
@@ -420,8 +450,13 @@ def _binding(root: str, project: str) -> str:
     import gestion
     project = str(Path(project).resolve())
     top = git(project, "rev-parse", "--show-toplevel")
-    first = next((line[9:] for line in git(project, "worktree", "list", "--porcelain").splitlines()
-                  if line.startswith("worktree ")), "")
+    # La primera entrada de `worktree list` es el checkout principal: no cambia aunque se
+    # agreguen o retiren worktrees, así que se pregunta una vez por proceso.
+    clave = (project, "principal")
+    if clave not in _memo:
+        _memo[clave] = next((line[9:] for line in git(project, "worktree", "list", "--porcelain").splitlines()
+                             if line.startswith("worktree ")), "")
+    first = _memo[clave]
     if str(Path(top).resolve()) != project or str(Path(first).resolve()) != project:
         raise ValueError("project debe ser el checkout principal de la aplicación")
     if Path(gestion.inbox_root(project)).resolve() != Path(root).resolve():
@@ -1878,8 +1913,8 @@ def _modulos_afectados(project: str, base: str, head: str, dirdesc: str) -> tupl
     leen guard.js, shell_guard.js, umbrales.json, SKILL.md y references/*.md
     (M-181), dependencias invisibles al grafo de imports de .py → suite
     completa. El stem de cada .py cambiado es ancla (incluye los tests
-    cambiados) y la alcanzabilidad es transitiva: un test que importa un prod
-    que importa lo cambiado también corre.
+    cambiados) y solo corren los tests que lo importan directo; lo indirecto
+    lo atrapa la suite completa sobre main después del merge.
     """
     cambiados = [l for l in git(project, "diff", "--name-only", "--no-renames", base, head).splitlines()
                  if l.strip()]
@@ -1900,13 +1935,8 @@ def _modulos_afectados(project: str, base: str, head: str, dirdesc: str) -> tupl
         except ValueError:
             continue
         importa[ruta] = _imports_de(texto)
-    alcanzados = set(anclas)
-    while True:
-        nuevos = {Path(r).stem for r, imps in importa.items()
-                  if Path(r).stem not in alcanzados and imps & alcanzados}
-        if not nuevos:
-            break
-        alcanzados |= nuevos
+    # Solo importadores DIRECTOS: el cierre transitivo elegía 60 de 71 archivos (QTEST-6 paso 8).
+    alcanzados = set(anclas) | {Path(r).stem for r, imps in importa.items() if imps & anclas}
     prefijo = "" if dirdesc in (".", "./") else dirdesc.rstrip("/") + "/"
     return (sorted({Path(r).stem for r in importa
                     if r.startswith(prefijo) and Path(r).name.startswith("test")
@@ -1947,53 +1977,31 @@ def _gate_de(project: str, pr: int, base: str) -> dict | None:
 
 
 def _seleccion_gate(project: str, base: str | None, head: str, pr: int) -> tuple:
-    """("completa", motivo) o ("incremental", base, modulos). Punto 6.
+    """("completa", motivo) o ("incremental", desde, modulos). Gate selectivo (QTEST-6 paso 8).
 
-    Incremental solo si el head nuevo desciende de un head con gate completo
-    registrado, main no avanzó desde entonces, el diff no toca COMPARTIDOS, el
-    gate es discovery reescribible y hay módulos afectados identificables
-    (fallidos del base + importadores de lo cambiado, por grafo de imports).
-
-    FRONTERA con ROJO-EN-REGISTRO: ese ticket cachea el rojo-sin-fix por
-    (base, head) en `_rojo_sin_fix`; esta selección no la lee ni la escribe:
-    solo lee filas de gate completo (sin `etapa`) de `gates.jsonl`. El rojo
-    corre en su propio paso; aquí solo se decide el tamaño del gate.
+    Todo PR corre solo los tests que importan DIRECTO lo que cambió respecto de
+    origin/main (más los tests cambiados). La red de lo indirecto es la suite
+    completa sobre main después del merge (decisión merge-sin-regate). Suite
+    completa solo si el diff toca COMPARTIDOS o algo no-.py (los tests leen
+    guard.js, SKILL.md, references: dependencias invisibles al grafo, M-181),
+    o si no hay módulos identificables. `base` y `pr` quedan por compatibilidad.
     """
     import gestion
-    if not base:
-        return ("completa", "sin gate base: primer registro del PR")
-    try:
-        base = _commit(project, base)
-        head = _commit(project, head)
-    except ValueError:
-        return ("completa", "base desconocida en local")
-    if base == head:
-        return ("completa", "mismo head: la caché verde decide sin correr")
-    if not _ancestor(project, base, head):
-        return ("completa", "el head nuevo no desciende del head base")
-    main = git(project, "rev-parse", "refs/remotes/origin/main")
-    if not _ancestor(project, main, base):
-        return ("completa", "main avanzó desde el gate base")
-    fila = _gate_de(project, pr, base)
-    if fila is None:
-        return ("completa", "el head base no tiene gate completo registrado")
     forma = _forma_descubrimiento(gestion.gate(project))
     if forma is None:
         return ("completa", "el gate no es discovery reescribible")
+    try:
+        head = _commit(project, head)
+        desde = git(project, "merge-base", "refs/remotes/origin/main", head)
+    except ValueError:
+        return ("completa", "sin merge-base con origin/main en local")
     dirdesc = forma[2]
-    modulos, motivo = _modulos_afectados(project, base, head, dirdesc)
+    modulos, motivo = _modulos_afectados(project, desde, head, dirdesc)
     if modulos is None:
         return ("completa", motivo)
-    try:
-        presentes = {Path(l).stem for l in
-                     git(project, "ls-tree", "-r", "--name-only", head, "--", dirdesc).splitlines()
-                     if l.strip().endswith(".py") and Path(l).name.startswith("test")}
-    except ValueError:
-        return ("completa", "no se pudo listar el descubrimiento al head")
-    modulos = sorted((set(modulos) | set(fila["fallos"])) & presentes)
     if not modulos:
         return ("completa", "sin módulos afectados identificables")
-    return ("incremental", base, modulos)
+    return ("incremental", desde, modulos)
 
 
 def _gate_incremental(project: str, tip: str, modulos: list, base: str,
