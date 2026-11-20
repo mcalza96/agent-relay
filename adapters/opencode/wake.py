@@ -188,6 +188,7 @@ def _read_rows(db: sqlite3.Connection):
         " join session_v2 s on s.id = m.session_id"
         " where m.type = 'assistant' and s.parent_id is null and s.time_archived is null"
         " and (m.data like '%inbox.py read %' or m.data like '%relay.py inbox read %'"
+        " or m.data like '%relay.pyz inbox read %'"
         " or m.data like '%relay inbox read %') order by m.time_created desc").fetchall()
 
 
@@ -207,7 +208,7 @@ def find_all_sessions(db: sqlite3.Connection, root: str, pm: str, _rows=None,
 
     La primera es la vigente (lo que find_session retorna); el resto son reemplazadas.
     """
-    read = re.compile(r"(?:inbox\.py|relay(?:\.py)?\s+inbox)\s+read\s+(\S+)\s+" + re.escape(pm) + r"(?![\w.-])")
+    read = re.compile(r"(?:inbox\.py|relay(?:\.py|\.pyz)?\s+inbox)\s+read\s+(\S+)\s+" + re.escape(pm) + r"(?![\w.-])")
     real = os.path.realpath(root)
     out: list[str] = []
     if _rows is None:
@@ -215,8 +216,8 @@ def find_all_sessions(db: sqlite3.Connection, root: str, pm: str, _rows=None,
             "select m.session_id, s.directory, m.data from session_message m"
             " join session_v2 s on s.id = m.session_id"
             " where m.type = 'assistant' and s.parent_id is null and s.time_archived is null"
-            " and (m.data like ? or m.data like ? or m.data like ?) order by m.time_created desc limit 500",
-            (f"%inbox.py read %{pm}%", f"%relay.py inbox read %{pm}%", f"%relay inbox read %{pm}%",)).fetchall()
+            " and (m.data like ? or m.data like ? or m.data like ? or m.data like ?) order by m.time_created desc limit 500",
+            (f"%inbox.py read %{pm}%", f"%relay.py inbox read %{pm}%", f"%relay.pyz inbox read %{pm}%", f"%relay inbox read %{pm}%",)).fetchall()
     else:  # mismo conjunto que el LIKE por buzón con límite 500, filtrado en Python
         rows = [r for r in _rows if pm in r[2]][:500]
     for sid, cwd, data in rows:

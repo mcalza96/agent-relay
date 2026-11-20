@@ -169,6 +169,12 @@ def _reciente(merged_at, gracia_min: float | None = None) -> bool:
     return (datetime.now(timezone.utc) - cuando).total_seconds() < gracia_min * umbrales.SEG_POR_MIN
 
 
+def comando_cierre(repo: str, root: Path, request: str, sha: str) -> str:
+    """Cómo cierra el PO esta entrega (punto único: resuelve el ejecutable del proyecto)."""
+    return relay.cita_para(repo, 'dev_worktree', 'cerrar', str(root), '--pedido', request,
+                           '--integrado', sha, '--sincronizar')
+
+
 def _pending_closures(repo: str, root: Path, name: str, gracia_min: float | None = None):
     """Produce avisos o errores por entrega; nunca muta procesos, ramas ni worktrees."""
     if gracia_min is None:
@@ -194,8 +200,7 @@ def _pending_closures(repo: str, root: Path, name: str, gracia_min: float | None
             main = subprocess.run(['git', '-C', repo, 'rev-parse', '--verify', 'refs/remotes/origin/main'],
                                   capture_output=True, text=True)
             sha = main.stdout.strip() if main.returncode == 0 else '<SHA-origin-main-actual>'
-            command = relay.cita('dev_worktree', 'cerrar', str(root), '--pedido', request,
-                                 '--integrado', sha, '--sincronizar')
+            command = comando_cierre(repo, root, request, sha)
             token = f"[cierre:{name}#{pr['number']}@{request}]"
             text = (f"[encargo] Cierre pendiente tras merge: {pr['html_url']}; pedido {request}, "
                     f"recibo {data.get('status')}. El PO debe verificar y cerrar preview/worktree "
