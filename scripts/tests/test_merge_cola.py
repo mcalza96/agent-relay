@@ -139,7 +139,7 @@ class MergeColaTest(DevWorktreeFixture, unittest.TestCase):
         vistos = {}
         real_rojo, real_candados = dw._rojo_sin_fix, dw._candados_borrados
 
-        def registra_rojo(project, b, h):
+        def registra_rojo(project, b, h, **kw):
             vistos["rojo"] = (b, h)
             return real_rojo(project, b, h)
 
@@ -180,7 +180,7 @@ class MergeColaTest(DevWorktreeFixture, unittest.TestCase):
         base = self.git("merge-base", main, sha)
         vistos = {}
 
-        def registra_rojo(project, base, head):
+        def registra_rojo(project, base, head, **kw):
             vistos["rojo"] = (base, head)
 
         def registra_candados(project, base, head, motivo):

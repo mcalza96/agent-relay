@@ -82,7 +82,8 @@ class RojoSinFixTest(unittest.TestCase):
     def test_sin_rojo_en_al_dia_no_revierte(self):
         with patch.object(dw, "git", return_value="x"), patch.object(dw, "_commit"), \
                 patch.object(dw, "_ancestor", return_value=True), patch.object(dw, "gate"), \
-                patch.object(dw, "_rojo_sin_fix") as rojo:
+                patch.object(dw, "_rojo_sin_fix") as rojo, \
+                patch.object(dw, "_registrar_gate"):
             dw._al_dia("p", 1, "h", sin_rojo="refactor sin cambio de comportamiento")
             rojo.assert_not_called()
             dw._al_dia("p", 1, "h")
