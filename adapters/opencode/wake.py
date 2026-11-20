@@ -1276,13 +1276,6 @@ def sweep(repo: str, now: float | None = None, idle: float | None = None,
         done.extend(reap_finished(repo, DB))
     except Exception:
         pass
-    # vigilante de turnos colgados: mismo loop que ya revisa las sesiones.
-    try:
-        for line in vigilar_turnos(repo, DB):
-            log(root, "vigilante", line)
-            done.append(line)
-    except Exception:
-        pass
     # cierre automático de reported con commit ya en origin/main (dueño 2026-11-11).
     try:
         done.extend(cierre_auto.barrido(repo))

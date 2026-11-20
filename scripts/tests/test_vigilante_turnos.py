@@ -156,6 +156,32 @@ class VigilanteTest(unittest.TestCase):
         self.assertEqual(self.cortes, ["ses_tibio"])
         self.assertEqual(len(lines), 1)
 
+    def test_sweep_no_llama_a_vigilar_turnos(self):
+        """Candado M-242: `vigilar_turnos` corre solo en `--reap` bajo
+        `_reap_try_lock`. Si `sweep()` lo llamara de nuevo, un sweep y un
+        reap concurrentes verían ambos `previa=None` y duplicarían el
+        corte (2 interrupts, 2 reintentos, 2 `corte` en el log)."""
+        import ast
+        import inspect
+        tree = ast.parse(inspect.getsource(wake.sweep))
+        llamados = [n.func.attr if isinstance(n.func, ast.Attribute) else n.func.id
+                    for n in ast.walk(tree)
+                    if isinstance(n, ast.Call) and isinstance(n.func, (ast.Name, ast.Attribute))]
+        self.assertNotIn("vigilar_turnos", llamados,
+                         "sweep() llama a vigilar_turnos: doble corte con --reap (M-242)")
+
+    def test_reap_corre_vigilar_turnos_bajo_candado(self):
+        """La única llamada viva a `vigilar_turnos` está en el bloque
+        `--reap` de `main()`, después de `_reap_try_lock`."""
+        import ast
+        import inspect
+        src = inspect.getsource(wake.main)
+        tree = ast.parse(src)
+        self.assertIn("vigilar_turnos", src)
+        self.assertIn("_reap_try_lock", src)
+        # vigilar_turnos aparece después de tomar el candado en main()
+        self.assertLess(src.index("_reap_try_lock"), src.index("vigilar_turnos"))
+
 
 if __name__ == "__main__":
     unittest.main()
