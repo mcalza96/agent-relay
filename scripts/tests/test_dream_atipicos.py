@@ -222,6 +222,39 @@ class ValidarCausasTest(Base):
         self.assertEqual(rechazadas, 1)
         self.assertIn("cita ausente", salida)
 
+    def test_rechaza_cita_menor_de_20_caracteres(self):
+        # Candado 1 CITA-MINIMA: literal pero de 19 < 20 (default) → rechaza.
+        # Caracteres repetidos distintos por largo: "a" * 19 no es
+        # subcadena de ningún otro texto del .gz.
+        g = self.gestion()
+        self.gz(g, "ses_a", ["a" * 19])
+        self.causas(g, [self.causa("ses_a", "candado", "a" * 19)])
+        salida, rechazadas = dream.validar_atipicos(g)
+        self.assertEqual(rechazadas, 1)
+        self.assertIn("demasiado corta", salida)
+
+    def test_cita_de_20_o_mas_pasa_y_el_dueno_la_ajusta(self):
+        # Candado 2 CITA-MINIMA: con el default, 20 caracteres pasan; el
+        # dueño ajusta el mínimo editando umbrales.json (el dream solo lee
+        # vía `umbrales.leer` y nunca escribe ese archivo).
+        g = self.gestion()
+        self.gz(g, "ses_a", ["b" * 20, "c" * 25, "d" * 30])
+        self.causas(g, [self.causa("ses_a", "candado", "b" * 20)])
+        _, rechazadas = dream.validar_atipicos(g)
+        self.assertEqual(rechazadas, 0)
+        self.umbrales_json(g, {"cita_minima": 30})
+        with open(os.path.join(g, "umbrales.json"), "rb") as f:
+            antes = f.read()
+        self.causas(g, [self.causa("ses_a", "candado", "c" * 25)])
+        salida, rechazadas = dream.validar_atipicos(g)
+        self.assertEqual(rechazadas, 1)
+        self.assertIn("demasiado corta", salida)
+        self.causas(g, [self.causa("ses_a", "candado", "d" * 30)])
+        _, rechazadas = dream.validar_atipicos(g)
+        self.assertEqual(rechazadas, 0)
+        with open(os.path.join(g, "umbrales.json"), "rb") as f:
+            self.assertEqual(f.read(), antes)
+
     def test_rechaza_sesion_inexistente(self):
         g = self.gestion()
         self.causas(g, [self.causa("ses_fantasma", "candado", self.CITA)])
@@ -316,9 +349,9 @@ class InformesTest(Base):
 
     def test_proyecto_solo_proyecto_en_llano_sin_rutas(self):
         g = self.gestion()
-        self.gz(g, "ses_a", [self.CITA, "suite lenta: 40 min"])
+        self.gz(g, "ses_a", [self.CITA, "suite lenta del proyecto: 40 min"])
         self.causas(g, [self.causa("ses_a", "tests-lentos",
-                                   "suite lenta: 40 min"),
+                                   "suite lenta del proyecto: 40 min"),
                         self.causa("ses_a", "candado", self.CITA)])
         resumen, destino = dream.informe_proyecto(g)
         with open(destino, encoding="utf-8") as f:
@@ -336,9 +369,9 @@ class InformesTest(Base):
     def test_proyecto_patron_marca_propuesta_y_repite_lecciones(self):
         g2 = self.gestion("h")
         for sid in ("ses_a", "ses_b"):
-            self.gz(g2, sid, ["suite lenta"])
-        self.causas(g2, [self.causa("ses_a", "tests-lentos", "suite lenta"),
-                         self.causa("ses_b", "tests-lentos", "suite lenta")])
+            self.gz(g2, sid, ["suite lenta del proyecto"])
+        self.causas(g2, [self.causa("ses_a", "tests-lentos", "suite lenta del proyecto"),
+                         self.causa("ses_b", "tests-lentos", "suite lenta del proyecto")])
         _, destino = dream.informe_proyecto(g2)
         with open(destino, encoding="utf-8") as f:
             texto = f.read()
@@ -377,8 +410,8 @@ class InformesTest(Base):
 
     def test_mantenedor_sin_relay_escribe_tabla_vacia(self):
         g = self.gestion()
-        self.gz(g, "ses_a", ["suite lenta"])
-        self.causas(g, [self.causa("ses_a", "tests-lentos", "suite lenta")])
+        self.gz(g, "ses_a", ["suite lenta del proyecto"])
+        self.causas(g, [self.causa("ses_a", "tests-lentos", "suite lenta del proyecto")])
         destino = os.path.join(self.tmp.name, "m-vacio.md")
         dream.informe_mantenedor([g], destino=destino)
         with open(destino, encoding="utf-8") as f:
@@ -406,9 +439,9 @@ class CliTest(Base):
 
     def test_cli_validar_atipicos_acepta_sale_0(self):
         g = self.gestion()
-        self.gz(g, "ses_a", ["esperando candado"])
+        self.gz(g, "ses_a", ["esperando el candado verde"])
         self.causas(g, [self.causa("ses_a", "candado",
-                                   "esperando candado")])
+                                   "esperando el candado verde")])
         r = self._cli("validar-atipicos", g)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("aceptadas: 1", r.stdout)
@@ -424,8 +457,8 @@ class CliTest(Base):
 
     def test_cli_informe_proyecto_ok(self):
         g = self.gestion()
-        self.gz(g, "ses_a", ["suite lenta"])
-        self.causas(g, [self.causa("ses_a", "tests-lentos", "suite lenta")])
+        self.gz(g, "ses_a", ["suite lenta del proyecto"])
+        self.causas(g, [self.causa("ses_a", "tests-lentos", "suite lenta del proyecto")])
         r = self._cli("informe-proyecto", g)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("informe:", r.stdout)
@@ -434,9 +467,9 @@ class CliTest(Base):
 
     def test_cli_informe_mantenedor_ok(self):
         g = self.gestion()
-        self.gz(g, "ses_a", ["esperando candado"])
+        self.gz(g, "ses_a", ["esperando el candado verde"])
         self.causas(g, [self.causa("ses_a", "candado",
-                                   "esperando candado")])
+                                   "esperando el candado verde")])
         r = self._cli("informe-mantenedor", g, cwd=self.tmp.name)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("informe:", r.stdout)

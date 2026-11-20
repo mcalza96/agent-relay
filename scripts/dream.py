@@ -965,6 +965,23 @@ def umbrales(gestiones: list[str]) -> str:
 # firma `{clase: "atipico", clave: <causa>}` con caso (1 sesión) vs patrón
 # (≥2) vs sistémica (relay en ≥2 proyectos), e informes generados por código.
 CAUSAS_ARCHIVO = "causas.json"
+# Clave del mínimo de caracteres de la cita en <gestion>/umbrales.json (ver
+# `POR_DEFECTO`): vive ahí, la aplica el dueño editándola; el dream la lee
+# SOLO vía `umbrales.leer` (chokepoint único, UMBRALES-DREAM).
+CITA_MINIMA = "cita_minima"
+
+
+def _cita_minima(gestion: str):
+    """Mínimo vigente de caracteres de la cita, vía `umbrales.leer`.
+
+    Sin el archivo rigen los defaults en silencio; un archivo inválido cae
+    a los defaults vía `leer` (avisa con `[bloqueo]` por stderr). Un valor
+    no numérico cae al default sin tumbar la validación.
+    """
+    valor = umbrales_mod.leer(gestion).get(CITA_MINIMA)
+    if isinstance(valor, bool) or not isinstance(valor, (int, float)):
+        return umbrales_mod.POR_DEFECTO[CITA_MINIMA]
+    return valor
 
 
 def _atipicos_ticket(nuevas: list[dict], umbral) -> list[dict]:
@@ -1067,9 +1084,10 @@ def motivo_causa(gestion: str, causa) -> str | None:
     """Motivo de rechazo de una entrada `causas` o None si se acepta.
 
     Orden = diseño §2: (1) la sesión existe en `.sesiones`, (2) la cita
-    está literal en esa sesión, (3) la causa es del catálogo (`otra`
-    exige `descripcion`). El `origen` que traiga el agente se ignora: se
-    deriva de la causa con `firmas.origen_causa`.
+    está literal en esa sesión, (3) la cita alcanza el mínimo de caracteres
+    vigente (`cita_minima` en umbrales.json, default 20), (4) la causa es
+    del catálogo (`otra` exige `descripcion`). El `origen` que traiga el
+    agente se ignora: se deriva de la causa con `firmas.origen_causa`.
     """
     if not isinstance(causa, dict):
         return "causa malformada (no es objeto)"
@@ -1084,6 +1102,10 @@ def motivo_causa(gestion: str, causa) -> str | None:
         return "cita ausente o vacía"
     if not _cita_literal(gz, cita):
         return "cita ausente: no aparece literal en la sesión archivada"
+    minimo = _cita_minima(gestion)
+    if len(cita.strip()) < minimo:
+        return (f"cita demasiado corta: {len(cita.strip())} < {minimo} "
+                "caracteres")
     clave = causa.get("causa")
     if clave == "otra":
         if _es_vacio(causa.get("descripcion")):
