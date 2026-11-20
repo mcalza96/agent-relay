@@ -709,11 +709,26 @@ return {
         if (event.tool !== "shell" && event.tool !== "bash") return;
         const cmd = (event.input && event.input.command) || "";
         const sessionID = event.sessionID || "unknown";
-        if (!cmd.includes("&")) return;
         // busca PID en la salida
         const out = (event.result && event.result.output && event.result.output.output) || "";
         const content = (event.result && event.result.content && event.result.content[0] && event.result.content[0].text) || "";
         const combined = String(out) + "\n" + String(content);
+        // SEGUNDO-PLANO-HUECO inverso (2026-11-20): opencode separa el job en
+        // segundo plano (ya no desciende de la sesión), así que kill-ajeno lo
+        // bloqueaba aunque fuera propio. El aviso trae `PID: N`: se registra
+        // como lanzado por esta sesión para que kill lo reconozca. Vale tanto
+        // si el fondo lo puso el guard como si lo pre-puso el agente.
+        if ((event.input && event.input.background === true) || /moved to the background/i.test(combined)) {
+          const m = combined.match(/\bPID:\s*(\d+)\b/);
+          if (m) {
+            let set = launchedBySession.get(sessionID);
+            if (!set) { set = new Set(); launchedBySession.set(sessionID, set); }
+            set.add(m[1]);
+            return;
+          }
+          // sin línea PID no hay nada fiable que registrar: sigue el camino viejo
+        }
+        if (!cmd.includes("&")) return;
         // si el comando fue `... & echo $!` el PID aparece en la salida
         if (/echo\s+\$\!/.test(cmd)) {
           const m = combined.match(/\b(\d{4,7})\b/);
