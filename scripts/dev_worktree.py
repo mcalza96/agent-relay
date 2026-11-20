@@ -1522,10 +1522,9 @@ def gate(project: str, sha: str, ticket: str | None = None,
         carga = None
     t0 = time.monotonic()
     resultado = "rojo"
-    global _POLITICA
-    _POLITICA = None
+    politica = None
     try:
-        _verificar_gate(project, tip)
+        politica = _verificar_gate(project, tip)
     except TopeExcedido:
         resultado = "tope"
         raise
@@ -1541,18 +1540,17 @@ def gate(project: str, sha: str, ticket: str | None = None,
             "ticket": ticket, "pr": pr,
             "duracion_s": round(time.monotonic() - t0),
             "resultado": resultado, "carga_1m": carga}
-        if _POLITICA is not None:
-            resumen, avisos = _POLITICA
+        if politica is not None:
+            resumen, avisos = politica
             fila["junit"] = resumen
             fila["avisos"] = avisos
-            _POLITICA = None
         _registrar_gate(project, fila)
     with verdes.open("a") as f:
         f.write(tree + "\n")
     return tip
 
 
-def _verificar_gate(project: str, tip: str) -> None:
+def _verificar_gate(project: str, tip: str):
     import gestion
     tope = _tope_gate(project)
     comando = gestion.gate(project)
@@ -1566,10 +1564,12 @@ def _verificar_gate(project: str, tip: str) -> None:
             sys.stdout.write(salida)
         if codigo:
             raise ValueError(f"gate rechazado ({codigo}); se conserva el worktree")
-        return
-    codigo = _correr_en_temporal(project, tip, comando, tope=tope)
+        return None
+    codigo, politica = _correr_en_temporal(project, tip, comando, tope=tope,
+                                           despues=lambda temporal: _politica_tests(project, temporal))
     if codigo:
         raise ValueError(f"gate rechazado ({codigo}); se conserva el worktree")
+    return politica
 
 
 # POLITICA-TESTS §2 (v1 solo avisa): el gate puede declarar un JUnit
@@ -1577,8 +1577,6 @@ def _verificar_gate(project: str, tip: str) -> None:
 # se reduce a resumen, se compara contra pt_* de umbrales y solo avisa:
 # nunca cambia el veredicto ni manda mensajes.
 JUNIT_TOPE_BYTES = 20 * 1024 * 1024
-
-_POLITICA = None  # (resumen|None, avisos) del último _correr_en_temporal con junit; gate() lo lleva a la fila
 
 
 def _leer_junit(temporal: str, relativo: str, project: str) -> tuple:
@@ -1640,30 +1638,36 @@ def _leer_junit(temporal: str, relativo: str, project: str) -> tuple:
     return resumen, avisos
 
 
-def _politica_tests(project: str, temporal: str) -> None:
-    """Lee el JUnit declarado antes de retirar el temporal; guarda el
-    resultado en _POLITICA para la fila de gate() y lo avisa por stdout.
+def _politica_tests(project: str, temporal: str):
+    """Lee el JUnit declarado antes de retirar el temporal y lo avisa por stdout.
+
+    Devuelve (resumen, avisos) para la fila de gate(), o None si el proyecto
+    no declara `junit`. Solo la llama `_verificar_gate` (vía `despues`);
+    `_rojo_sin_fix` no la pasa: sin JUnit y sin avisos.
 
     `gestion.junit` invalido (absoluta o con `..`) lanza ValueError: es un
     error de configuración y el gate queda rojo, igual que un gate mal
     declarado.
     """
-    global _POLITICA
     import gestion
     relativo = gestion.junit(project)
     if relativo is None:
-        return
+        return None
     resumen, avisos = _leer_junit(temporal, relativo, project)
     for aviso in avisos:
         sys.stdout.write(f"[politica-tests] {aviso}\n")
-    _POLITICA = (resumen, avisos)
+    return (resumen, avisos)
 
 
-def _correr_en_temporal(project: str, tip: str, comando: str, preparar=None, tope: int | None = None) -> int:
+def _correr_en_temporal(project: str, tip: str, comando: str, preparar=None, tope: int | None = None,
+                        despues=None):
     """Corre `comando` en un worktree temporal limpio de `tip` (bajo el candado global) y lo retira.
     `preparar(directorio)` ajusta el árbol antes de correr; devuelve el código de salida.
     Pasado el tope (argumento `tope`, o `gate_tope_s` de umbrales) mata el process group y lanza
-    TopeExcedido: el gate queda rojo y nunca se guarda verde en la caché."""
+    TopeExcedido: el gate queda rojo y nunca se guarda verde en la caché.
+    `despues(temporal)` corre antes de retirar el temporal y su retorno viaja
+    con el código: sin `despues` devuelve el código; con `despues` devuelve
+    (código, retorno de `despues`)."""
     if tope is None:
         tope = _tope_gate(project)
     _tomar_candado()
@@ -1678,8 +1682,9 @@ def _correr_en_temporal(project: str, tip: str, comando: str, preparar=None, top
         codigo, salida = _correr_con_tope(["sh", "-c", comando], temporal, entorno, tope)
         if salida:
             sys.stdout.write(salida)
-        _politica_tests(project, temporal)
-        return codigo
+        if despues is None:
+            return codigo
+        return codigo, despues(temporal)
     finally:
         subprocess.run(["git", "-C", project, "worktree", "unlock", temporal], capture_output=True)
         try:
