@@ -18,6 +18,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from integracion import salta_en_rapido
 
 HERE = os.path.dirname(__file__)
 sys.path.insert(0, os.path.join(HERE, ".."))
@@ -465,6 +466,7 @@ class InformesTest(Base):
         self.assertEqual(texto.count(f"- Recomendación: {misma}"), 1)
 
 
+@salta_en_rapido
 class CliTest(Base):
     def _cli(self, *args, **kwargs):
         return subprocess.run(

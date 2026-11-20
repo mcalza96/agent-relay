@@ -10,6 +10,7 @@ import sqlite3
 import sys
 import tempfile
 import unittest
+from integracion import salta_en_rapido
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, ".."))
@@ -83,6 +84,7 @@ class PluginDirTest(unittest.TestCase):
                     self.assertRegex(f.read(), r"(?m)^export default\b", name)
 
 
+@salta_en_rapido
 class GestionEnRepoHermanoTest(unittest.TestCase):
     """2026-11-05: con el buzón en portafolio-gestion, wake sacaba el repo del buzón (repo_of) y
     caía en el repo de gestión: la alarma de candados buscaba ahí los commits de la app y callaba

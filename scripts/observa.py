@@ -1,0 +1,679 @@
+#!/usr/bin/env python3
+"""`observa <gestion>`: tabla de mecanismos de observabilidad (OBSERVA).
+
+Movimiento puro desde `scripts/dream.py` (OBSERVA-TABLA, post-116): las
+funciones `observa_*` y `observa` vivían en `dream.py` y se movieron acá
+sin cambios; en `dream.py` queda solo la fila de DESPACHO. Los ayudantes
+genéricos (`_repo_dream`, `_parse_iso`, `_consciente`, `_filas_jsonl`,
+`_p90`) y las constantes (`DIR`, `GATES`) se copian tal cual de `dream.py`
+para que este módulo sea autocontenido: `dream.py` lo importa para la
+fila (`import observa as observa_mod`) y el import inverso sería un
+ciclo (el test `import observa` primero rompería la tabla).
+"""
+
+from __future__ import annotations
+
+import datetime
+import glob
+import json
+import math
+import os
+import re
+import statistics
+import subprocess
+
+import firmas
+
+DIR = ".sesiones"
+GATES = "gates.jsonl"
+
+
+def _repo_dream() -> str:
+    """Repo que contiene a `scripts/dream.py` (por ruta, no por cwd)."""
+    return os.path.normpath(os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), ".."))
+
+
+def _parse_iso(texto) -> datetime.datetime | None:
+    """datetime del ISO o None si no parsea (acepta `Z` como UTC)."""
+    if not isinstance(texto, str) or not texto.strip():
+        return None
+    try:
+        return datetime.datetime.fromisoformat(
+            texto.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def _consciente(dt: datetime.datetime) -> datetime.datetime:
+    """Naive se asume UTC para poder comparar con inicios con zona."""
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=datetime.timezone.utc)
+    return dt
+
+
+def _filas_jsonl(gestion: str, nombre: str) -> list[dict]:
+    """Filas dict de un jsonl bajo `.sesiones`; ausente = sin filas (aporta 0).
+
+    La gestión sí debe existir (un typo no es «cero filas»). El JSON inválido
+    falla en voz alta, como `_leer_filas` con metricas.jsonl.
+    """
+    if not os.path.isdir(gestion):
+        raise ValueError(f"sin gestión: {gestion}")
+    try:
+        with open(os.path.join(gestion, DIR, nombre), encoding="utf-8") as f:
+            lineas = f.read().splitlines()
+    except OSError:
+        return []
+    filas = []
+    for i, linea in enumerate(lineas, 1):
+        if not linea.strip():
+            continue
+        try:
+            fila = json.loads(linea)
+        except ValueError:
+            raise ValueError(f"{nombre} línea {i}: JSON inválido")
+        if isinstance(fila, dict):
+            filas.append(fila)
+    return filas
+
+
+def _p90(vals: list):
+    """p90 por rango más cercano (el elemento, sin interpolación)."""
+    s = sorted(vals)
+    k = math.ceil(0.9 * len(s)) - 1
+    return s[max(0, min(k, len(s) - 1))]
+
+
+# OBSERVA § (dueño, ticket OBSERVA): `dream.py observa <gestion>` calcula los
+# indicadores de `observabilidad/MECANISMOS.md` desde los logs que ya
+# existen. Solo mide: sin umbrales ni avisos. Un mecanismo sin fuente sale
+# CIEGO con el nombre del log que falta. Los parsers de cada log viven acá
+# (el de `.bloqueos.log` se reutiliza desde `firmas`, punto único).
+_SOLO_LECTURA = re.compile(r"^\s*(grep|ls)\b")
+_ESCAPE_RE = re.compile(r"fix|revert|corrige", re.IGNORECASE)
+_PR_RE = re.compile(r"(?:pull request\s+)?#(\d+)", re.IGNORECASE)
+_ZOMBIS_RE = re.compile(r"zombis\s*=\s*(\d+)", re.IGNORECASE)
+_DIA_RE = re.compile(r"(\d{4}-\d{2}-\d{2})")
+
+
+def _leer_log(path: str) -> str | None:
+    """Texto del log o None si no existe (el mecanismo sale ciego)."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            return f.read()
+    except OSError:
+        return None
+
+
+def _dia(ts: str) -> str:
+    """AAAA-MM-DD del sello o 'sin-fecha' (nunca inventa fecha)."""
+    dt = _parse_iso(ts) if isinstance(ts, str) else None
+    if dt is not None:
+        return dt.date().isoformat()
+    m = _DIA_RE.search(ts or "")
+    return m.group(1) if m else "sin-fecha"
+
+
+def _linea_dia(linea: str) -> str:
+    """Día del primer token (`fecha sid ...`); las líneas rotas no aportan."""
+    partes = linea.split(None, 1)
+    return _dia(partes[0]) if partes else "sin-fecha"
+
+
+def observa_bloqueos(texto: str | None) -> dict | None:
+    """Bloqueos por día y regla desde `.bloqueos.log` (None = ausente).
+
+    Parser punto único (`firmas._linea_bloqueo`): `fecha sid "cmd" regla`.
+    `solo_lectura` = segundo-plano sobre `grep`/`ls`; `inbox_py` = sobre
+    `inbox.py` (candidatos a falso positivo de la fila 1 del catálogo).
+    """
+    if texto is None:
+        return None
+    por_dia: dict[str, dict] = {}
+    por_regla: dict[str, int] = {}
+    segundo = solo = inbox_py = noparse = 0
+    for linea in texto.splitlines():
+        if not linea.strip():
+            continue
+        if linea.rstrip().endswith("segundo-plano"):
+            # Líneas pre-DREAM-F7 con `"` sin escapar (p. ej. `grep "import …"`):
+            # `firmas` las corta mal; la cola manda (el guard no agrega
+            # detalle a esta regla).
+            parsed = firmas._linea_bloqueo(linea)
+            cmd = parsed[1] if parsed else ""
+            regla = "segundo-plano"
+        else:
+            parsed = firmas._linea_bloqueo(linea)
+            if parsed is None:
+                # Línea vieja que ni siquiera parsea: la cola manda si
+                # nombra una regla del catálogo (`…"" pkill-bloqueado`).
+                cola = linea.rpartition('"')[2].split()
+                if cola and cola[0] in firmas.REGLAS_GUARD:
+                    cmd, regla = "", cola[0]
+                else:
+                    noparse += 1
+                    continue
+            else:
+                _, cmd, regla = parsed
+                if regla not in firmas.REGLAS_GUARD:
+                    # Misma clase de línea vieja con otra regla: la cola
+                    # manda si nombra una regla del catálogo.
+                    cola = linea.rpartition('"')[2].split()
+                    if cola and cola[0] in firmas.REGLAS_GUARD:
+                        regla = cola[0]
+                        cmd = ""
+        dia = _linea_dia(linea)
+        d = por_dia.setdefault(dia, {"bloqueos": 0, "segundo_plano": 0})
+        d["bloqueos"] += 1
+        por_regla[regla] = por_regla.get(regla, 0) + 1
+        if regla == "segundo-plano":
+            segundo += 1
+            d["segundo_plano"] += 1
+            if _SOLO_LECTURA.match(cmd or ""):
+                solo += 1
+            if "inbox.py" in (cmd or ""):
+                inbox_py += 1
+    return {"segundo_plano": segundo, "por_dia": por_dia,
+            "por_regla": por_regla, "solo_lectura": solo,
+            "inbox_read": inbox_py, "no_parsean": noparse}
+
+
+def observa_gates(filas: list[dict]) -> dict:
+    """Gates desde `gates.jsonl`: volumen, duración, rojos, cola y avisos."""
+    durs = sorted(f.get("duracion_s") for f in filas
+                  if isinstance(f.get("duracion_s"), (int, float))
+                  and not isinstance(f.get("duracion_s"), bool))
+    cola = [f for f in filas if f.get("pr") is None]
+    cola_durs = sorted(f.get("duracion_s") for f in cola
+                       if isinstance(f.get("duracion_s"), (int, float))
+                       and not isinstance(f.get("duracion_s"), bool))
+    por_dia: dict[str, int] = {}
+    for f in filas:
+        por_dia[_dia(f.get("inicio"))] = por_dia.get(_dia(f.get("inicio")), 0) + 1
+    sin_rep = sum(1 for f in filas if isinstance(f.get("avisos"), list)
+                  and any("sin reporte" in str(a) for a in f["avisos"]))
+    return {"n": len(filas),
+            "ok": sum(1 for f in filas if f.get("resultado") == "ok"),
+            "rojos": sum(1 for f in filas if f.get("resultado") != "ok"),
+            "mediana_s": statistics.median(durs) if durs else None,
+            "max_s": max(durs) if durs else None,
+            "cola_n": len(cola),
+            "cola_rojos": sum(1 for f in cola if f.get("resultado") != "ok"),
+            "cola_mediana_s": (statistics.median(cola_durs)
+                               if cola_durs else None),
+            "sin_reporte": sin_rep, "por_dia": por_dia}
+
+
+def observa_ticks(texto: str | None) -> dict | None:
+    """Ticks omitidos por día desde `.lanzar/tick.log` (None = ausente)."""
+    if texto is None:
+        return None
+    por_dia: dict[str, int] = {}
+    sellos = []
+    noparse = 0
+    for linea in texto.splitlines():
+        if not linea.strip():
+            continue
+        dia = _linea_dia(linea)
+        if dia == "sin-fecha":
+            noparse += 1
+            continue
+        por_dia[dia] = por_dia.get(dia, 0) + 1
+        dt = _parse_iso(linea.split(None, 1)[0])
+        if dt is not None:
+            sellos.append(_consciente(dt))
+    total = sum(por_dia.values())
+    ritmo = None
+    if len(sellos) >= 2:
+        minutos = (max(sellos) - min(sellos)).total_seconds() / 60
+        ritmo = total / minutos if minutos > 0 else None
+    return {"omitidos": total, "por_dia": por_dia,
+            "por_minuto": ritmo, "no_parsean": noparse}
+
+
+def observa_wakes(texto: str | None) -> dict | None:
+    """`.wakes.log`: despertares (`woke … for`) más otras líneas de actividad.
+
+    `wakes` = solo despertares reales; `lineas` = todo lo bien formado
+    (reap, skipped, borrado también ocupan el log); el resto no parsea.
+    """
+    if texto is None:
+        return None
+    por_dia: dict[str, int] = {}
+    por_buzon: dict[str, int] = {}
+    otras: dict[str, int] = {}
+    mensajes = noparse = 0
+    for linea in texto.splitlines():
+        if not linea.strip():
+            continue
+        partes = linea.split()
+        if len(partes) < 4:
+            noparse += 1
+            continue
+        if not (len(partes) >= 8 and partes[4] == "woke"
+                and partes[6] == "for"):
+            tipo = (f"{partes[3]}/{partes[4]}" if len(partes) >= 5
+                    else partes[3])
+            otras[tipo] = otras.get(tipo, 0) + 1
+            continue
+        dia = _dia(" ".join(partes[:3]))
+        por_dia[dia] = por_dia.get(dia, 0) + 1
+        por_buzon[partes[3]] = por_buzon.get(partes[3], 0) + 1
+        mensajes += len(partes[7:])
+    lineas = sum(por_dia.values()) + sum(otras.values())
+    return {"wakes": sum(por_dia.values()), "lineas": lineas,
+            "por_dia": por_dia, "por_buzon": por_buzon,
+            "otras": otras, "mensajes": mensajes, "no_parsean": noparse}
+
+
+def observa_wake_bloqueos(texto: str | None) -> dict | None:
+    """`buzon ticket` por línea desde `.wake-bloqueos.log`."""
+    if texto is None:
+        return None
+    por_buzon: dict[str, int] = {}
+    noparse = 0
+    for linea in texto.splitlines():
+        if not linea.strip():
+            continue
+        partes = linea.split()
+        if len(partes) < 2:
+            noparse += 1
+            continue
+        por_buzon[partes[0]] = por_buzon.get(partes[0], 0) + 1
+    return {"total": sum(por_buzon.values()), "por_buzon": por_buzon,
+            "no_parsean": noparse}
+
+
+def _latencias_buzon(mensajes, fmt: str) -> list[float]:
+    """Segundos de enviado a leído (sin-leer e inválidos fuera, piso 0)."""
+    out = []
+    for m in mensajes:
+        if m.unread:
+            continue
+        try:
+            env = datetime.datetime.strptime(m.sent, fmt)
+            lei = datetime.datetime.strptime(m.read, fmt)
+        except ValueError:
+            continue
+        out.append(max(0.0, (lei - env).total_seconds()))
+    return out
+
+
+def observa_ack(gestion: str) -> dict:
+    """Latencia de envío a ack por buzón (buzón vivo + archivo).
+
+    Reutiliza `inbox.parse` y `ARCHIVED` (punto único del formato del
+    buzón). Sin buzones = {} (el mecanismo sale ciego en `observa`).
+    """
+    import inbox as inbox_mod
+    raiz = os.path.join(gestion, "inbox")
+    if not os.path.isdir(raiz):
+        return {}
+    grupos: dict[str, list] = {}
+    for pm in inbox_mod.mailboxes(raiz):
+        grupos.setdefault(pm, []).extend(
+            inbox_mod.messages(raiz, pm))
+    try:
+        archivados = glob.glob(os.path.join(raiz, "archivo", "*.md"))
+    except OSError:
+        archivados = []
+    for path in sorted(archivados):
+        m = inbox_mod.ARCHIVED.match(os.path.basename(path))
+        if not m:
+            continue
+        try:
+            with open(path, encoding="utf-8") as f:
+                texto = f.read()
+        except OSError:
+            continue
+        grupos.setdefault(m.group("pm"), []).extend(
+            inbox_mod.parse(texto))
+    out = {}
+    for buzon in sorted(grupos):
+        lats = sorted(_latencias_buzon(grupos[buzon], inbox_mod.FMT))
+        if lats:
+            out[buzon] = {"n": len(lats),
+                          "mediana_s": statistics.median(lats),
+                          "p90_s": _p90(lats)}
+    return out
+
+
+def observa_zombis(texto: str | None) -> dict | None:
+    """Máximo de zombis por día desde `.zombis-pty.log` (None = ausente).
+
+    Formato mínimo propuesto: `<stamp> zombis=<n> [reinicio …]`.
+    """
+    if texto is None:
+        return None
+    max_dia: dict[str, int] = {}
+    reinicios = total = 0
+    for linea in texto.splitlines():
+        if not linea.strip():
+            continue
+        m = _ZOMBIS_RE.search(linea)
+        if m is None:
+            continue
+        total += 1
+        dia = _linea_dia(linea)
+        max_dia[dia] = max(int(m.group(1)), max_dia.get(dia, 0))
+        if "reinicio" in linea.lower():
+            reinicios += 1
+    return {"max_dia": max_dia, "reinicios": reinicios, "total": total}
+
+
+def observa_vigilante(texto: str | None) -> dict | None:
+    """Destrabes e interrupciones desde `.vigilante-turnos.log`.
+
+    Formato mínimo propuesto: `<stamp> destrabe|interrupcion …`.
+    """
+    if texto is None:
+        return None
+    por_dia: dict[str, int] = {}
+    destrabes = interrupciones = 0
+    for linea in texto.splitlines():
+        if not linea.strip():
+            continue
+        bajo = linea.lower()
+        if "destrabe" in bajo:
+            destrabes += 1
+        elif "interrupcion" in bajo or "interrupción" in bajo:
+            interrupciones += 1
+        else:
+            continue
+        dia = _linea_dia(linea)
+        por_dia[dia] = por_dia.get(dia, 0) + 1
+    return {"destrabes": destrabes, "interrupciones": interrupciones,
+            "por_dia": por_dia}
+
+
+def observa_entregas(gestion: str) -> dict:
+    """Recibos `inbox/.lanzar/*.delivery`: estado y despliegue (fila 27)."""
+    por_status: dict[str, int] = {}
+    por_despliegue: dict[str, int] = {}
+    con_pr = noparse = 0
+    recibos = sorted(glob.glob(os.path.join(
+        gestion, "inbox", ".lanzar", "*.delivery")))
+    for path in recibos:
+        try:
+            with open(path, encoding="utf-8") as f:
+                datos = json.load(f)
+        except (ValueError, OSError):
+            noparse += 1
+            continue
+        if not isinstance(datos, dict):
+            noparse += 1
+            continue
+        por_status[str(datos.get("status"))] = (
+            por_status.get(str(datos.get("status")), 0) + 1)
+        desp = datos.get("despliegue")
+        estado = desp.get("estado") if isinstance(desp, dict) else None
+        por_despliegue[str(estado)] = por_despliegue.get(str(estado), 0) + 1
+        if datos.get("pr") is not None:
+            con_pr += 1
+    return {"total": len(recibos) - noparse, "por_status": por_status,
+            "por_despliegue": por_despliegue, "con_pr": con_pr,
+            "sin_desplegar": por_despliegue.get("sin_estado", 0),
+            "no_parsean": noparse}
+
+
+def _mencion_pr(texto: str | None) -> int | None:
+    m = _PR_RE.search(texto or "")
+    return int(m.group(1)) if m else None
+
+
+def _origen_por_blame(repo: str, sha: str, archivos: list[str]) -> int | None:
+    """PR que introdujo el bug: blame del padre sobre las líneas que el fix
+    quita (`git blame -L` por hunk borrado); el origen más repetido manda.
+    Sin líneas quitadas o sin mención en el origen = None (sin atribuir)."""
+    from collections import Counter
+    origenes: Counter = Counter()
+    for archivo in archivos:
+        try:
+            r = subprocess.run(
+                ["git", "show", "-U0", "--format=", sha, "--", archivo],
+                cwd=repo, capture_output=True, text=True, timeout=60)
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if r.returncode != 0:
+            continue
+        for linea in r.stdout.splitlines():
+            if not linea.startswith("@@ "):
+                continue
+            m = re.match(r"@@ -(\d+)(?:,(\d+))?", linea)
+            if not m or int(m.group(2) or "1") <= 0:
+                continue
+            ini, n = int(m.group(1)), int(m.group(2) or "1")
+            try:
+                b = subprocess.run(
+                    ["git", "blame", "-L", f"{ini},+{n}", f"{sha}^",
+                     "--", archivo],
+                    cwd=repo, capture_output=True, text=True, timeout=60)
+            except (OSError, subprocess.SubprocessError):
+                continue
+            if b.returncode != 0:
+                continue
+            for bl in b.stdout.splitlines():
+                h = bl.split(" ", 1)[0].lstrip("^")
+                if re.fullmatch(r"[0-9a-f]{7,40}", h) and not h.startswith(sha):
+                    origenes[h] += 1
+    for origen, _ in origenes.most_common():
+        try:
+            r = subprocess.run(
+                ["git", "log", "-1", "--format=%s", origen],
+                cwd=repo, capture_output=True, text=True, timeout=60)
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if r.returncode == 0 and r.stdout.strip() != sha:
+            pr = _mencion_pr(r.stdout)
+            if pr is not None:
+                return pr
+    return None
+
+
+def observa_escapes(repo: str, dias: int = 7) -> list[dict]:
+    """Fix/revert sobre código mergeado (fila 20): `git log` de `dias` días.
+
+    Atribuye por mención `#N` en el mensaje o por blame de las líneas que
+    el fix quita; lo demás sale «sin atribuir», sin adivinar.
+    """
+    r = subprocess.run(
+        ["git", "log", f"--since={dias} days ago",
+         "--format=%H%x00%s%x00%cI"], cwd=repo,
+        capture_output=True, text=True, timeout=120)
+    if r.returncode != 0:
+        raise ValueError(f"sin git log en {repo}: {r.stderr.strip()[:120]}")
+    fijos = []
+    for linea in r.stdout.splitlines():
+        partes = linea.split("\x00")
+        if len(partes) != 3:
+            continue
+        sha, titulo, _ = partes
+        if not _ESCAPE_RE.search(titulo):
+            continue
+        pr = _mencion_pr(titulo)
+        if pr is None:
+            try:
+                fr = subprocess.run(
+                    ["git", "show", "--format=", "--name-only", sha],
+                    cwd=repo, capture_output=True, text=True, timeout=60)
+            except (OSError, subprocess.SubprocessError):
+                fr = None
+            archivos = ([a for a in (fr.stdout.splitlines() if fr
+                                     and fr.returncode == 0 else [])
+                         if a.strip()]
+                        if fr is not None else [])
+            pr = _origen_por_blame(repo, sha, archivos)
+        fijos.append({"sha": sha, "titulo": titulo,
+                      "pr": pr if pr is not None else "sin atribuir"})
+    return fijos
+
+
+def _ciego(num: int, nombre: str, falta: str, registro: str) -> str:
+    return (f"{num} {nombre}: CIEGO (falta {falta}; registro mínimo: "
+            f"{registro})")
+
+
+def _por_dia(por_dia: dict) -> str:
+    return ", ".join(f"{d}: {por_dia[d]}" for d in sorted(por_dia))
+
+
+def observa(gestion: str) -> str:
+    """Tabla de mecanismos con fuente + ciegos (solo mide, sale 0)."""
+    if not os.path.isdir(gestion):
+        raise ValueError(f"sin gestión: {gestion}")
+    bloq = observa_bloqueos(_leer_log(
+        os.path.join(gestion, "inbox", ".bloqueos.log")))
+    gates = observa_gates(_filas_jsonl(gestion, GATES))
+    ticks = observa_ticks(_leer_log(
+        os.path.join(gestion, "inbox", ".lanzar", "tick.log")))
+    wakes = observa_wakes(_leer_log(
+        os.path.join(gestion, "inbox", ".wakes.log")))
+    wbloq = observa_wake_bloqueos(_leer_log(
+        os.path.join(gestion, "inbox", ".wake-bloqueos.log")))
+    zombis = observa_zombis(_leer_log(
+        os.path.join(gestion, ".zombis-pty.log")))
+    vig = observa_vigilante(_leer_log(
+        os.path.join(gestion, ".vigilante-turnos.log")))
+    try:
+        ack = observa_ack(gestion)
+    except (ValueError, OSError):
+        ack = {}
+    entregas = observa_entregas(gestion)
+    try:
+        escapes = observa_escapes(_repo_dream())
+    except (ValueError, OSError, subprocess.SubprocessError):
+        escapes = None
+    L = [f"observa: {gestion}"]
+    if bloq is None:
+        L.append(_ciego(1, "segundo-plano", "inbox/.bloqueos.log",
+                        "el guard ya escribe `fecha sid \"cmd\" regla`"))
+    else:
+        L.append(f"1 segundo-plano: bloqueos={bloq['segundo_plano']} "
+                 f"({_por_dia({d: v['segundo_plano'] for d, v in bloq['por_dia'].items()})}); "
+                 f"solo-lectura={bloq['solo_lectura']} "
+                 f"inbox.py={bloq['inbox_read']} (candidatos a falso positivo)")
+    if bloq is None:
+        L.append(_ciego(2, "guard-otras-reglas", "inbox/.bloqueos.log",
+                        "el guard ya escribe `fecha sid \"cmd\" regla`"))
+    else:
+        reglas = ", ".join(f"{r}={bloq['por_regla'][r]}"
+                            for r in sorted(bloq["por_regla"])
+                            if r != "segundo-plano") or "-"
+        L.append(f"2 guard-otras-reglas: {reglas}; "
+                 f"no-parsean={bloq['no_parsean']}")
+    L.append(f"3 gate: gates={gates['n']} mediana_s={gates['mediana_s']} "
+             f"max_s={gates['max_s']} rojos={gates['rojos']}; cache: CIEGO "
+             f"(falta registro de aciertos en mergear/cerrar; registro "
+             f"mínimo: fila en gates.jsonl con etapa=gate y cache=hit|miss)")
+    L.append(_ciego(4, "candado",
+                    "duración de launch_lock",
+                    "línea por toma y suelta en .lanzar/candado.log: "
+                    "`<stamp> toma|suelta <pedido>`"))
+    if ticks is None:
+        L.append(_ciego(5, "tick", "inbox/.lanzar/tick.log",
+                        "el lanzador ya escribe `tick omitido …`"))
+    else:
+        ritmo = (f"{ticks['por_minuto']:.2f}/min"
+                 if ticks["por_minuto"] is not None else "s/d")
+        L.append(f"5 tick: omitidos={ticks['omitidos']} "
+                 f"({_por_dia(ticks['por_dia'])}); ritmo={ritmo}")
+    if vig is None:
+        L.append(_ciego(6, "vigilante", ".vigilante-turnos.log",
+                        "`<stamp> destrabe|interrupcion <sesion> "
+                        "<ticket|motivo>` (una línea por evento)"))
+    else:
+        L.append(f"6 vigilante: destrabes={vig['destrabes']} "
+                 f"interrupciones={vig['interrupciones']} "
+                 f"({_por_dia(vig['por_dia'])})")
+    L.append(_ciego(7, "reap-sweep", "log propio de reap/sweep/borrado",
+                    "`<stamp> reap|sweep|borro <sesion>` "
+                    "(una línea por evento)"))
+    if zombis is None:
+        L.append(_ciego(8, "zombis", ".zombis-pty.log",
+                        "`<stamp> zombis=<n> [reinicio …]` "
+                        "(una línea por medición)"))
+    else:
+        L.append(f"8 zombis: max={_por_dia(zombis['max_dia'])} "
+                 f"reinicios={zombis['reinicios']}")
+    if wakes is None:
+        L.append(_ciego(9, "wake", "inbox/.wakes.log",
+                        "despertar_nucleo ya escribe `<stamp> <buzon> woke …`"))
+    else:
+        por_buz = ", ".join(f"{b}={wakes['por_buzon'][b]}"
+                            for b in sorted(wakes["por_buzon"])) or "-"
+        otras = ", ".join(f"{t}={wakes['otras'][t]}"
+                          for t in sorted(wakes["otras"])) or "-"
+        lat = ", ".join(f"{b}={ack[b]['mediana_s']:.0f}s"
+                        for b in sorted(ack)) or "s/d"
+        L.append(f"9 wake: wakes={wakes['wakes']} lineas={wakes['lineas']} "
+                 f"({_por_dia(wakes['por_dia'])}); por-buzon: {por_buz}; "
+                 f"otras: {otras}; "
+                 f"bloqueados={(wbloq['total'] if wbloq else 0)}; "
+                 f"ack-mediana-s: {lat}")
+    L.append(_ciego(10, "buzon-relay", "registro de despertares del mod",
+                    "`<stamp> desperto <buzon>` en .buzon-relay.log "
+                    "(una línea por despertar)"))
+    if gates["cola_n"]:
+        L.append(f"11 merge-cola: colas(pr nulo)={gates['cola_n']} "
+                 f"mediana_s={gates['cola_mediana_s']}; "
+                 f"suites-por-PR: CIEGO (falta etapa en gates.jsonl; "
+                 f"espera MERGE-ETAPAS)")
+    else:
+        L.append(_ciego(11, "merge-cola",
+                        "filas etapa de mergear en gates.jsonl",
+                        "MERGE-ETAPAS: campo etapa (espera PR 128)"))
+    L.append(f"12 politica-tests: gates-sin-reporte={gates['sin_reporte']} "
+             f"de {gates['n']}")
+    L.append(f"13 sin-question: "
+             f"question={(bloq['por_regla'].get('question', 0) if bloq else 0)} "
+             f"en {(len(bloq['por_dia']) if bloq else 0)} días")
+    L.append(_ciego(14, "candados-neto", "log de rechazos de mergear",
+                    "fila en gates.jsonl con etapa=mergear y "
+                    "rechazo=candados (más motivo si --candados-ok)"))
+    L.append(_ciego(15, "rojo-sin-fix", "log de rechazos de mergear",
+                    "fila en gates.jsonl con etapa=mergear y "
+                    "rechazo=sin-rojo (más motivo si --sin-rojo)"))
+    L.append(f"16 cola-rojos: rojos-cola={gates['cola_rojos']} "
+             f"de {gates['cola_n']} colas (pr nulo)")
+    L.append(_ciego(17, "gate-rapido", "implementación (pendiente)",
+                    "filas en gates.jsonl con etapa cuando exista"))
+    if gates["mediana_s"] is None:
+        L.append(_ciego(18, "suite", "gates.jsonl",
+                        "el gate ya escribe duracion_s por fila"))
+    else:
+        L.append(f"18 suite: mediana_s={gates['mediana_s']} "
+                 f"max_s={gates['max_s']}; flaky: CIEGO (las filas no traen "
+                 f"el SHA del árbol; registro mínimo: campo arbol=<sha> "
+                 f"por fila en gates.jsonl)")
+    L.append(_ciego(19, "pre-push", "log del hook",
+                    "una línea por push rechazado en .pre-push.log: "
+                    "`<stamp> rechazo <repo> <motivo>`"))
+    if escapes is None:
+        L.append(_ciego(20, "escapes", "git legible del repo",
+                        "git log del repo que contiene a dream.py"))
+    else:
+        sin_atr = sorted(f["sha"][:12] for f in escapes
+                         if f["pr"] == "sin atribuir")
+        con_pr = sum(1 for f in escapes if f["pr"] != "sin atribuir")
+        L.append(f"20 escapes: fixes={len(escapes)} (7 días) "
+                 f"atribuidos={con_pr} sin-atribuir={sin_atr}")
+    L.append(_ciego(21, "pr-vida", "gh con red (sin red en este entorno)",
+                    "`gh pr list --state merged` por semana"))
+    L.append(_ciego(22, "merge-al-dia",
+                    "filas etapa de mergear en gates.jsonl",
+                    "MERGE-ETAPAS: campo etapa (espera PR 128)"))
+    L.append(_ciego(23, "conflictos",
+                    "filas etapa con resultado conflicto",
+                    "MERGE-ETAPAS: campo etapa (espera PR 128)"))
+    for num, nombre in ((24, "head-exacto"), (25, "cola-en-curso"),
+                        (26, "tope-merge")):
+        L.append(_ciego(num, nombre,
+                        "fila por resultado de mergear en gates.jsonl",
+                        "etapa=mergear con motivo (la define MERGE-ETAPAS); "
+                        "si la fila trae el motivo no hace falta otro log"))
+    L.append(f"27 cierre: recibos={entregas['total']} "
+             f"status={entregas['por_status'] or '-'} "
+             f"despliegue={entregas['por_despliegue'] or '-'} "
+             f"con-pr={entregas['con_pr']}")
+    return "\n".join(L) + "\n"

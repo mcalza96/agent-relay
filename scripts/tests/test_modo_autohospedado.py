@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from integracion import salta_en_rapido
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -23,6 +24,7 @@ import install
 REPO_SCRIPTS = Path(__file__).resolve().parents[1]
 
 
+@salta_en_rapido
 class ModoAutoHospedadoTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()

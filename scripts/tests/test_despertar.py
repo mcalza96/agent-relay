@@ -12,6 +12,7 @@ import stat
 import sys
 import tempfile
 import unittest
+from integracion import salta_en_rapido
 import unittest.mock  # noqa: F401  (patch.dict en el e2e)
 
 HERE = os.path.dirname(__file__)
@@ -212,6 +213,7 @@ class RepartoTest(unittest.TestCase):
         self.assertNotIn("../adapters/opencode/wake.py", src)
 
 
+@salta_en_rapido
 class PuntaAPuntaCodexFalsoTest(unittest.TestCase):
     """Alta con harness=codex y despertar por su driver (el alta la hace
     `registrar`; el cableado en lanzar.py es [bloqueo] EJEC-0H)."""

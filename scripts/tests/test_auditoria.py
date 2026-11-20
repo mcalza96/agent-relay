@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from integracion import salta_en_rapido
 from pathlib import Path
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
@@ -18,6 +19,7 @@ import auditoria  # noqa: E402
 COMANDO = "git grep -nE 'setTimeout\\(|sleep\\(' origin/main -- . ':(exclude)vendor'"
 
 
+@salta_en_rapido
 class AuditoriaTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

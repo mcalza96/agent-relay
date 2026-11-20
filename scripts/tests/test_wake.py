@@ -6,6 +6,7 @@ import sys
 import tempfile
 import time
 import unittest
+from integracion import salta_en_rapido
 
 HERE = os.path.dirname(__file__)
 sys.path.insert(0, os.path.join(HERE, ".."))
@@ -14,6 +15,7 @@ import inbox  # noqa: E402
 import wake  # noqa: E402
 
 
+@salta_en_rapido
 class WakeTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -484,6 +486,7 @@ class WakeTest(unittest.TestCase):
         self.assertEqual(self.sent, [])
 
 
+@salta_en_rapido
 class RepoTest(unittest.TestCase):
     """The CLI takes the repo and finds the mailbox; the repo of a moved mailbox is still the repo."""
 

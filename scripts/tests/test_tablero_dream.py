@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from integracion import salta_en_rapido
 from unittest.mock import patch
 
 HERE = os.path.dirname(__file__)
@@ -115,6 +116,7 @@ class Base(unittest.TestCase):
             return f.read()
 
 
+@salta_en_rapido
 class PositivoTest(Base):
     def test_status_muestra_lineas_y_espera_al_dueno(self):
         self.todo_ok()
@@ -155,6 +157,7 @@ class PositivoTest(Base):
         self.assertIn("Tablero visible", texto)
 
 
+@salta_en_rapido
 class AusenteTest(Base):
     def test_sin_status_marca_ausente_y_no_rompe(self):
         self.todo_ok()
@@ -195,6 +198,7 @@ class AusenteTest(Base):
         self.assertIn("ausente", self.html().lower())
 
 
+@salta_en_rapido
 class CliTest(Base):
     def test_cli_escribe_salida_y_resume(self):
         self.todo_ok()
