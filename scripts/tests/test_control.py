@@ -4,11 +4,13 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from integracion import salta_en_rapido
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import inbox
 
 
+@salta_en_rapido
 class ControlTest(unittest.TestCase):
     def test_control_resuelve_gestion_absoluta_y_muestra_pendientes(self):
         with tempfile.TemporaryDirectory() as temp:

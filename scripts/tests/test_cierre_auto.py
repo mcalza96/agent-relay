@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from integracion import salta_en_rapido
 
 HERE = os.path.dirname(__file__)
 sys.path.insert(0, os.path.join(HERE, ".."))
@@ -28,6 +29,7 @@ def tablero(*filas):
                        "|---|---|---|---|---|---|---|"] + list(filas)) + "\n")
 
 
+@salta_en_rapido
 class CierreTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

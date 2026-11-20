@@ -3,6 +3,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from integracion import salta_en_rapido
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -13,6 +14,7 @@ SKILL = str(Path(__file__).resolve().parents[2])
 RELAY_PY = str(Path(__file__).resolve().parents[1] / "relay.py")
 
 
+@salta_en_rapido
 class RelayTest(unittest.TestCase):
     def test_help_expone_init(self):
         result = subprocess.run([sys.executable, "-m", "relay", "--help"],

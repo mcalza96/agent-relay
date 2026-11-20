@@ -25,3 +25,79 @@ def _limpiar() -> None:
 
 
 atexit.register(_limpiar)
+
+# Candado QTEST-6 paso 5 (2026-11-20): ningún test individual sobre 10 s
+# (valor fijado por el dueño). unittest no mide tiempos, así que este
+# chokepoint (la misma lógica única que el paso 1) envuelve TestCase.run:
+# mide cada test y anota los que superan el presupuesto. Es aviso, no rojo
+# (precedente POLITICA-TESTS v1 "solo avisa"): el tiempo pared depende de la
+# carga de la máquina (QTEST-6: 18,2 s bajo carga 16-20 en un test del R2 en
+# curso), y un rojo detendría a lanes ajenos. El resumen sale al final de la
+# corrida como `[tope-por-test]`; el PM lo verifica con grep igual que
+# `--durations`. test_tope_por_test.py trae el candado del mecanismo con
+# reloj simulado (sin dormir 10 s).
+import time as _tiempo
+import unittest as _pruebas
+
+_TOPE_POR_TEST_S = 10
+_excesos_tope = []
+
+
+def _ahora():
+    return _tiempo.monotonic()
+
+
+_run_original = _pruebas.TestCase.run
+
+
+def _run_con_tope(self, result=None):
+    inicio = _ahora()
+    _run_original(self, result)
+    try:
+        segundos = _ahora() - inicio
+    except Exception:
+        return
+    if segundos > _TOPE_POR_TEST_S:
+        _excesos_tope.append((self.id(), round(segundos, 3)))
+
+
+if _pruebas.TestCase.run is _run_original:
+    _pruebas.TestCase.run = _run_con_tope
+
+
+def _resumen_tope():
+    if _excesos_tope:
+        detalle = ", ".join(f"{i} ({s} s)" for i, s in sorted(_excesos_tope))
+        print(f"[tope-por-test] {len(_excesos_tope)} tests sobre "
+              f"{_TOPE_POR_TEST_S} s: {detalle}")
+    else:
+        print(f"[tope-por-test] ningún test sobre {_TOPE_POR_TEST_S} s")
+
+
+atexit.register(_resumen_tope)
+
+# Semáforo QTEST-6 paso 7 (dueño vía claude M-901), anidación P7-R2:
+# tope de suites completas con un solo punto de entrada. Guard: la suite
+# completa (`discover` sin `-p`/`-k`, sea del gate o lanzada a mano) reclama
+# su cupo con `reclamar_para_suite`. La hija explícita del gate (marca
+# `SCRUM_SUITE_HIJA` que `_correr_en_temporal` inyecta solo en el entorno
+# del hijo) reusa el cupo del padre sin pedir otro; cualquier otra suite
+# anidada cuenta el suyo aunque el entorno traiga `SCRUM_SUITE_SLOT`
+# espurio. Corridas con filtro (`-p` de un archivo, M-909) no piden cupo:
+# iterar sobre el archivo tocado no espera.
+import sys as _sys
+
+_sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+import suite_semaforo as _semaforo
+
+_modo_cupo, _indice_cupo, _espera_cupo = _semaforo.reclamar_para_suite(_sys.argv)
+
+if _modo_cupo == "nuevo":
+    print(f"[semaforo-suites] cupo {_indice_cupo + 1}/{_semaforo.TOPE_SUITES} "
+          f"tras espera {round(_espera_cupo, 2)} s")
+elif _modo_cupo == "heredado":
+    print(f"[semaforo-suites] cupo heredado del gate ({_indice_cupo + 1}/"
+          f"{_semaforo.TOPE_SUITES})")
+
+if _modo_cupo is not None:
+    atexit.register(_semaforo.soltar_reclamo)

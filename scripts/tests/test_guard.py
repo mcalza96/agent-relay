@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 import unittest
+from integracion import salta_en_rapido
 import tempfile
 
 GUARD = os.path.join(os.path.dirname(__file__), "../../adapters/opencode/guard.js")
@@ -67,6 +68,7 @@ CASES = [
 
 
 @unittest.skipUnless(shutil.which("node"), "node no está instalado")
+@salta_en_rapido
 class GuardGitTest(unittest.TestCase):
     def test_reglas_de_git(self):
         script = (
@@ -399,6 +401,7 @@ class GuardGitTest(unittest.TestCase):
 
 
 @unittest.skipUnless(shutil.which("node"), "node no está instalado")
+@salta_en_rapido
 class SegundoPlanoTest(unittest.TestCase):
     """Los comandos largos corren en segundo plano: el agente no espera bloqueado (medido 2026-11-12)."""
 
@@ -517,6 +520,7 @@ class LogBloqueoEscapeTest(unittest.TestCase):
         self.assertNotEqual(regla, "segundo-plano")
 
     @unittest.skipUnless(shutil.which("node"), "node no está instalado")
+    @salta_en_rapido
     def test_logBloqueo_escapa_comillas_regla_bien_leida(self):
         lib = os.path.abspath(os.path.join(os.path.dirname(GUARD), "../lib/shell_guard.js"))
         script = (f"const g = await import({json.dumps(lib)});"
@@ -549,6 +553,7 @@ class LogBloqueoEscapeTest(unittest.TestCase):
                          firmas.normalizar_comando(cmd_barra))
 
 
+@salta_en_rapido
 class SondeoSleepTest(unittest.TestCase):
     """2>&1 no es segundo plano: `sleep 30; cat <salida> 2>&1` sondeaba el comando que el candado ya
     había mandado a segundo plano y bloqueaba al agente igual (visto 2026-11-12)."""
@@ -570,6 +575,7 @@ class SondeoSleepTest(unittest.TestCase):
             self.assertEqual(json.loads(out), casos)
 
 
+@salta_en_rapido
 class ServidorPorWorktreeTest(unittest.TestCase):
     """Un worktree, un localhost: un dev dejó 4 next dev vivos en el mismo worktree (2026-11-12)."""
 

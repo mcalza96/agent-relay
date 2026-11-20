@@ -7,6 +7,7 @@ import tempfile
 import threading
 import time
 import unittest
+from integracion import salta_en_rapido
 
 HERE = os.path.dirname(__file__)
 sys.path.insert(0, os.path.join(HERE, ".."))
@@ -18,6 +19,7 @@ import wake  # noqa: E402
 import worktree_fixture
 
 
+@salta_en_rapido
 class Cal29VerificaDoneTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

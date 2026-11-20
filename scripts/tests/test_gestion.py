@@ -13,6 +13,7 @@ import sys
 import tempfile
 import unittest
 import subprocess
+from integracion import salta_en_rapido
 from unittest.mock import patch
 
 HERE = os.path.dirname(__file__)
@@ -58,6 +59,7 @@ def _git_main(repo):
     run("remote", "add", "origin", origin); run("push", "-q", "origin", "main")
 
 
+@salta_en_rapido
 class EstaticoTest(unittest.TestCase):
     """Fuera de gestion.*, nadie arma epic-*/focus/inbox desde raíz (repo)."""
 
@@ -146,6 +148,7 @@ class GateConfigTest(unittest.TestCase):
             self.assertEqual(gestion.gate(td), "make gate")
 
 
+@salta_en_rapido
 class CompatibilidadSinConfigTest(unittest.TestCase):
     """Sin config, los 5 scripts operan sobre la raíz."""
 
@@ -201,6 +204,7 @@ class CompatibilidadSinConfigTest(unittest.TestCase):
             self.assertIsInstance(done, list)
 
 
+@salta_en_rapido
 class CompatibilidadConGestionTest(unittest.TestCase):
     """Con .scrum.toml gestion=gestion, los 5 scripts operan ahí."""
 
