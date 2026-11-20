@@ -7,26 +7,42 @@ import tempfile
 import threading
 import time
 import unittest
+from pathlib import Path
 
 HERE = os.path.dirname(__file__)
+sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, ".."))
 sys.path.insert(0, os.path.join(HERE, "../../adapters/opencode"))
 import inbox  # noqa: E402
 import lanzar  # noqa: E402
+import repo_plantilla  # noqa: E402
 import umbrales  # noqa: E402
 import wake  # noqa: E402
 import worktree_fixture
 
 
+def _construir_plantilla_cal29(base):
+    """QTEST-6 paso 2: repo base UNA vez (lo que setUp hacía por test)."""
+    repo = base / "proj"
+    root = repo / "inbox"
+    root.mkdir(parents=True)
+    worktree_fixture.registrar_pms(root, 'PM-calidad', 'PM-test', 'PM-a')
+    (repo / "epic-calidad").mkdir(exist_ok=True)
+    worktree_fixture.init(repo)
+
+
 class Cal29VerificaDoneTest(unittest.TestCase):
     def setUp(self):
+        # QTEST-6 paso 2: el repo base viene de la plantilla (una vez por
+        # módulo); por test solo se copia y se fija la ruta del bare, sin
+        # ningún subproceso git.
         self.tmp = tempfile.TemporaryDirectory()
+        plantilla = repo_plantilla.base_plantilla("cal29", _construir_plantilla_cal29)
+        repo_plantilla.copiar_plantilla(plantilla, Path(self.tmp.name))
         self.project = os.path.join(self.tmp.name, "proj")
         self.root = os.path.join(self.project, "inbox")
-        os.makedirs(self.root, exist_ok=True)
-        worktree_fixture.registrar_pms(self.root, 'PM-calidad', 'PM-test', 'PM-a')
-        os.makedirs(os.path.join(self.project, "epic-calidad"), exist_ok=True)
-        worktree_fixture.init(self.project)
+        repo_plantilla.reescribir_ruta(os.path.join(self.project, ".git/config"),
+                                       plantilla, Path(self.tmp.name).resolve())
         self.db_path = os.path.join(self.tmp.name, "opencode.db")
         wake.DB = self.db_path
         lanzar.DB = self.db_path
@@ -282,6 +298,19 @@ class Cal29VerificaDoneTest(unittest.TestCase):
         # además solo un mensaje en buzón del PM
         msgs = inbox.messages(self.root, "PM-calidad")
         self.assertEqual(len([m for m in msgs if "ses_m41" in m.text]), 1)
+
+
+class PlantillaCandadoTest(unittest.TestCase):
+    """QTEST-6 paso 2: cada test reusa la plantilla; setUp sin subprocesos git."""
+
+    def test_setup_reusa_plantilla_sin_git(self):
+        repo_plantilla.base_plantilla("cal29", _construir_plantilla_cal29)  # calienta fuera del espía
+        caso = Cal29VerificaDoneTest()
+        vistos = repo_plantilla.git_subcomandos_en(caso.setUp)
+        try:
+            self.assertEqual(vistos, [])
+        finally:
+            caso.tearDown()
 
 
 if __name__ == "__main__":
