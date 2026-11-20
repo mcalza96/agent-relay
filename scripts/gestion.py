@@ -31,6 +31,9 @@ CONFIG_NAMES = (".scrum.toml", "scrum.toml")  # .scrum.toml es el canónico
 _KEY_RE = re.compile(r'^\s*gestion\s*=\s*["\']([^"\']+)["\']\s*(?:#.*)?$')
 _JUNIT_RE = re.compile(r"""^\s*junit\s*=\s*(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9._/-]+))\s*(?:#.*)?$""")
 _GATE_RE = re.compile(r"""^\s*gate\s*=\s*(?:"([^"]+)"|'([^']+)')\s*(?:#.*)?$""")
+_RELAY_RE = re.compile(r"""^\s*relay\s*=\s*(?:"([^"]+)"|'([^']+)'|([/]?[A-Za-z0-9._/-]+))\s*(?:#.*)?$""")
+
+BINARIO = "relay.pyz"  # el binario vive en la raíz del proyecto (DIST-MODO)
 
 
 def _from_env() -> str | None:
@@ -64,6 +67,54 @@ def _from_file(repo: str) -> str | None:
 def declarada(repo: str) -> str | None:
     """La gestión que el repo declara (SCRUM_GESTION o .scrum.toml), o None si no declara."""
     return _from_env() or _from_file(os.path.abspath(repo))
+
+
+def _relay_crudo(repo: str) -> str | None:
+    """Valor tal cual de la clave `relay` en .scrum.toml, o None si no está."""
+    for name in CONFIG_NAMES:
+        try:
+            with open(os.path.join(repo, name), encoding="utf-8") as f:
+                for line in f:
+                    m = _RELAY_RE.match(line)
+                    if m:
+                        valor = (m.group(1) or m.group(2) or m.group(3)).strip()
+                        if valor:
+                            return valor
+        except FileNotFoundError:
+            continue
+        except OSError:
+            continue
+    return None
+
+
+def modo_relay(repo: str) -> str:
+    """Cómo corre este proyecto: "binario" o "codigo" (DIST-MODO).
+
+    Solo `relay = "binario"` (o una ruta a un .pyz) activa el binario;
+    sin la clave, o con cualquier otro valor, vale lo de hoy (código).
+    """
+    crudo = _relay_crudo(repo)
+    if crudo is None:
+        return "codigo"
+    if crudo.lower() == "binario" or crudo.endswith(".pyz"):
+        return "binario"
+    return "codigo"
+
+
+def ruta_binario(repo: str) -> str | None:
+    """Ruta al relay.pyz del proyecto, o None si corre desde el código.
+
+    Sin ruta explícita es `<repo>/relay.pyz`: `relay init` en modo
+    binario lo deja ahí y cada proyecto trae el suyo (no se pisan).
+    """
+    if modo_relay(repo) != "binario":
+        return None
+    crudo = _relay_crudo(repo) or ""
+    if crudo.endswith(".pyz"):
+        if os.path.isabs(crudo):
+            return os.path.normpath(crudo)
+        return os.path.normpath(os.path.join(os.path.abspath(repo), crudo))
+    return os.path.join(os.path.abspath(repo), BINARIO)
 
 
 def raiz_gestion(repo: str) -> str:

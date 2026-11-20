@@ -912,9 +912,9 @@ class SesionRelevadaTest(unittest.TestCase):
 @unittest.skipUnless(shutil.which("node"), "node no está instalado")
 @salta_en_rapido
 class PublicarSoloDuenoTest(unittest.TestCase):
-    """DIST-PUBLICAR-R2: solo el dueño publica. `relay publicar` /
-    `publicar.py` / `gh release create` se bloquean en sesiones dev y PM;
-    el PO (checkout principal, sin buzón PM) pasa. Antes solo estaba en
+    """DIST-PUBLICAR-R2/R3: solo el dueño publica. `relay publicar` /
+    `publicar.py` / `gh release create` se bloquean en sesiones dev, PM y
+    PO con buzón; la sesión fuera de relay (dueño) pasa. Antes solo estaba en
     el docstring de publicar.py."""
 
     HOOK = (f"const {{createGuard}}=await import({json.dumps(os.path.abspath(GUARD))});"
@@ -985,17 +985,20 @@ class PublicarSoloDuenoTest(unittest.TestCase):
                           for linea in f.read().strip().split("\n")]
             self.assertEqual(reglas, ["publicar-solo-dueno"] * len(bloqueados), reglas)
 
-    def test_pm_bloquea_y_po_pasa(self):
+    def test_pm_y_po_bloquean_dueno_pasa(self):
         with tempfile.TemporaryDirectory() as temp:
             project, inbox = self._pm(temp)
             res = self._corre(project, ["relay publicar --releases x/y"],
                               self._env(AGENT_RELAY_BUZON="PM-eje"))
             self.assertTrue(res[0].startswith("bloqueado: publicar-solo-dueno"), res)
             self.assertIn("pm", res[0])
-            # PO y sesión fuera de relay: pasan (el dueño publica, incluso automatizado).
+            # DIST-PUBLICAR-R3: el PO con buzón también queda bloqueado.
             res = self._corre(project, ["relay publicar --releases x/y"],
                               self._env(AGENT_RELAY_BUZON="PO"))
-            self.assertEqual(res, ["permitido"], res)
+            self.assertTrue(res[0].startswith("bloqueado: publicar-solo-dueno"), res)
+            self.assertIn("po", res[0])
+            self.assertIn("AGENT_RELAY_BUZON", res[0])
+            # Sesión fuera de relay (dueño, sin buzón): pasa.
             res = self._corre(project, ["python3 scripts/publicar.py --repo /tmp/r"],
                               self._env())
             self.assertEqual(res, ["permitido"], res)
