@@ -25,6 +25,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import urllib.parse
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -102,15 +103,39 @@ def descarga_gh(gh: str, releases: str, tag: str,
     return pyz, shas[0]
 
 
-def _http_get(url: str, token: str) -> bytes:
+class _SinAuthEnRedirect(urllib.request.HTTPRedirectHandler):
+    """No reenvía Authorization al cambiar de host (descarga firmada)."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        pedido = super().redirect_request(req, fp, code, msg, headers,
+                                          newurl)
+        if pedido is None:
+            return None
+        viejo = urllib.parse.urlparse(req.full_url).hostname
+        nuevo = urllib.parse.urlparse(pedido.full_url).hostname
+        if viejo != nuevo:
+            for nombre in list(pedido.headers):
+                if nombre.lower() == "authorization":
+                    del pedido.headers[nombre]
+            try:
+                pedido.remove_header("Authorization")
+            except KeyError:
+                pass
+        return pedido
+
+
+def _http_get(url: str, token: str | None,
+              accept: str = "application/vnd.github+json") -> bytes:
     """GET con el token solo en el header; nunca en un archivo."""
-    pedido = urllib.request.Request(
-        url, headers={"Authorization": "Bearer " + token,
-                      "Accept": "application/vnd.github+json",
-                      "X-GitHub-Api-Version": "2022-11-28",
-                      "User-Agent": "agent-relay-update"})
+    cabeceras = {"Accept": accept,
+                 "X-GitHub-Api-Version": "2022-11-28",
+                 "User-Agent": "agent-relay-update"}
+    if token:
+        cabeceras["Authorization"] = "Bearer " + token
+    pedido = urllib.request.Request(url, headers=cabeceras)
+    abridor = urllib.request.build_opener(_SinAuthEnRedirect)
     try:
-        with urllib.request.urlopen(pedido, timeout=60) as respuesta:
+        with abridor.open(pedido, timeout=60) as respuesta:
             return respuesta.read()
     except Exception as exc:
         raise ValueError("descarga con token falló (%s); sin cambios" % exc)
@@ -123,7 +148,7 @@ def descarga_token(releases: str, token: str, tmp: Path,
         datos = json.loads(_http_get(
             "%s/repos/%s/releases/latest" % (api, releases), token))
         tag = datos["tag_name"]
-        urls = {a["name"]: a["browser_download_url"]
+        urls = {a["name"]: a["url"]
                 for a in datos.get("assets", [])}
         pyz_url = urls.get("relay.pyz")
         sha_url = next((u for n, u in urls.items() if n.endswith(".sha256")),
@@ -135,9 +160,11 @@ def descarga_token(releases: str, token: str, tmp: Path,
                          "(¿token sin acceso a %s?): %s; sin cambios"
                          % (releases, exc))
     pyz = tmp / "relay.pyz"
-    pyz.write_bytes(_http_get(pyz_url, token))
+    pyz.write_bytes(_http_get(pyz_url, token,
+                              accept="application/octet-stream"))
     sha = tmp / "relay.sha256"
-    sha.write_bytes(_http_get(sha_url, token))
+    sha.write_bytes(_http_get(sha_url, token,
+                              accept="application/octet-stream"))
     return pyz, sha, tag
 
 
