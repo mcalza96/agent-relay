@@ -17,6 +17,7 @@ import tempfile
 import threading
 import unittest
 from contextlib import redirect_stdout
+from integracion import salta_en_rapido
 from unittest.mock import patch
 
 HERE = os.path.dirname(__file__)
@@ -31,6 +32,7 @@ def _git(repo, *args):
     return r.stdout.strip()
 
 
+@salta_en_rapido
 class DobleReapTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

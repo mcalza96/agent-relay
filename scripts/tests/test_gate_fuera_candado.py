@@ -10,6 +10,7 @@ import sys
 import threading
 import time
 import unittest
+from integracion import salta_en_rapido
 from pathlib import Path
 from unittest.mock import patch
 
@@ -21,6 +22,7 @@ import inbox  # noqa: E402
 import lanzar  # noqa: E402
 
 
+@salta_en_rapido
 class GateFueraCandadoTest(fixtures.DevWorktreeFixture, unittest.TestCase):
     def _entregado(self, request="T-9--PM-test--001"):
         e = self.launch(request)

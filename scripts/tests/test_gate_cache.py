@@ -5,6 +5,7 @@ import json
 import os
 import sys
 import unittest
+from integracion import salta_en_rapido
 from pathlib import Path
 from unittest.mock import patch
 
@@ -13,6 +14,7 @@ from test_dev_worktree import DevWorktreeFixture  # noqa: E402
 import dev_worktree as dw  # noqa: E402
 
 
+@salta_en_rapido
 class GateCacheTest(DevWorktreeFixture, unittest.TestCase):
     def corridas(self):
         """Cuántas veces corrió de verdad el gate: cada corrida del script suma una línea."""

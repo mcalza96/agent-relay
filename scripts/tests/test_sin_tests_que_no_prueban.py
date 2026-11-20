@@ -138,31 +138,45 @@ def parches_sut(arbol, fn, importados):
 
 
 class SinTestsQueNoPruebanTest(unittest.TestCase):
-    def _arboles(self):
+    @classmethod
+    def setUpClass(cls):
+        # QTEST-6 paso 3: UN glob+parse+walk por corrida en vez de 3 (uno por
+        # detector: cada test recorría todos los AST). Los predicados no
+        # cambian (verifica, handler_traga, parches_sut) y el orden de
+        # hallazgos es el mismo; solo se fusiona el recorrido. La caché sola
+        # (parsear 1 vez) no movió el número: el costo está en los walks.
+        cls._VACIOS = []
+        cls._TRAGADOS = []
+        cls._SUPLANTADOS = []
         for ruta in sorted(glob.glob(os.path.join(AQUI, "test_*.py"))):
             with open(ruta, encoding="utf-8") as f:
-                yield ruta, ast.parse(f.read())
+                arbol = ast.parse(f.read())
+            importados = nombres_importados(arbol)
+            base = os.path.basename(ruta)
+            for clase, fn in metodos_test(arbol):
+                quien = f"{base}:{fn.lineno} {clase.name}.{fn.name}"
+                if not verifica(fn):
+                    cls._VACIOS.append(quien)
+                for nodo in ast.walk(fn):
+                    if isinstance(nodo, ast.Try):
+                        for h in nodo.handlers:
+                            if handler_traga(h):
+                                cls._TRAGADOS.append(
+                                    f"{base}:{h.lineno} {clase.name}.{fn.name}")
+                for lin, d in parches_sut(arbol, fn, importados):
+                    cls._SUPLANTADOS.append(
+                        f"{base}:{lin} {clase.name}.{fn.name} {d}")
 
     def test_sin_metodos_sin_asercion(self):
-        vacios = [f"{os.path.basename(r)}:{fn.lineno} {c.name}.{fn.name}"
-                  for r, a in self._arboles() for c, fn in metodos_test(a) if not verifica(fn)]
-        self.assertEqual(vacios, [], "test sin assert: pasa aunque el código esté roto; "
+        self.assertEqual(self._VACIOS, [], "test sin assert: pasa aunque el código esté roto; "
                          "agrega la aserción o borra el test")
 
     def test_sin_except_que_traga_el_fallo(self):
-        tragados = [f"{os.path.basename(r)}:{h.lineno} {c.name}.{fn.name}"
-                    for r, a in self._arboles() for c, fn in metodos_test(a)
-                    for n in ast.walk(fn) if isinstance(n, ast.Try) for h in n.handlers
-                    if handler_traga(h)]
-        self.assertEqual(tragados, [], "except sin assert ni raise: el fallo muere ahí; "
+        self.assertEqual(self._TRAGADOS, [], "except sin assert ni raise: el fallo muere ahí; "
                          "re-lanza, afirma, o saca el parsing a un helper")
 
     def test_sin_mock_de_la_unidad_bajo_prueba(self):
-        suplantados = [f"{os.path.basename(r)}:{lin} {c.name}.{fn.name} {d}"
-                       for r, a in self._arboles()
-                       for c, fn in metodos_test(a)
-                       for lin, d in parches_sut(a, fn, nombres_importados(a))]
-        self.assertEqual(suplantados, [], "patch invocado en su alcance: el test verifica "
+        self.assertEqual(self._SUPLANTADOS, [], "patch invocado en su alcance: el test verifica "
                          "el mock, no el código; parcha colaboradores, no lo verificado")
 
     # Casos rojos: cada patrón se demuestra con un test que falla sin el detector y pasa con él.

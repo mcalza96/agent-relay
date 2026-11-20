@@ -10,8 +10,8 @@
 - `junit` declarado y archivo ausente: aviso «no generado», veredicto intacto.
 - `junit = "../x.xml"` o absoluto: error de configuración (gate rojo).
 - `umbrales._validar` rechaza `pt_*` no numéricos.
-- `_rojo_sin_fix` con `junit` declarado y la base fallando: sin
-  `[politica-tests]`, sin filas y sin global colgando.
+- `_rojo_sin_fix` con `junit` declarado y la base fallando: deja su fila de
+  etapa sin `[politica-tests]` ni `junit`, y sin global colgando.
 
 Cada caso corre el gate de verdad sobre un repo git temporal y deja el árbol
 byte-igual (sin worktrees temporales colgados).
@@ -24,6 +24,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from integracion import salta_en_rapido
 from pathlib import Path
 from unittest.mock import patch
 
@@ -68,6 +69,7 @@ with open('prod.txt', encoding='utf-8') as f:
 """
 
 
+@salta_en_rapido
 class PoliticaTestsTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -254,11 +256,12 @@ class PoliticaTestsTest(unittest.TestCase):
         self.assertEqual(umbrales.POR_DEFECTO["pt_fallos_max"], 0)
         self.assertEqual(umbrales.POR_DEFECTO["pt_test_max_s"], 10)
 
-    def test_rojo_sin_fix_con_junit_no_imprime_ni_toca_fila(self):
-        # M-93: `_rojo_sin_fix` corre el gate con la producción revertida a
-        # propósito. Aunque el proyecto declare `junit` y el JUnit traiga
-        # fallos, no imprime `[politica-tests]`, no deja filas y no cuelga
-        # estado global (la global `_POLITICA` ya no existe).
+    def test_rojo_sin_fix_con_junit_deja_su_fila_sin_politica(self):
+        # M-93 + MERGE-ETAPAS: `_rojo_sin_fix` corre el gate con la producción
+        # revertida a propósito. Aunque el proyecto declare `junit` y el JUnit
+        # traiga fallos, no imprime `[politica-tests]` ni trae `junit`/avisos;
+        # deja su fila de etapa (`rojo-sin-fix`) y no cuelga estado global
+        # (la global `_POLITICA` ya no existe).
         (self.repo / "gen.py").write_text(GEN_ROJO)
         (self.repo / "prod.txt").write_text("viejo")
         self.git("add", "gen.py", "prod.txt")
@@ -271,13 +274,18 @@ class PoliticaTestsTest(unittest.TestCase):
         with contextlib.redirect_stdout(buf):
             dw._rojo_sin_fix(str(self.repo), base, head)
         self.assertNotIn("[politica-tests]", buf.getvalue())
-        self.assertEqual(self.filas(), [])
+        filas = self.filas()
+        self.assertEqual(len(filas), 1)
+        self.assertEqual((filas[0]["etapa"], filas[0]["resultado"]), ("rojo-sin-fix", "rojo"))
+        self.assertNotIn("junit", filas[0])
+        self.assertNotIn("avisos", filas[0])
         self.assertFalse(hasattr(dw, "_POLITICA"))
         self.assertTrue(self.sin_temporales())
 
-    def test_rojo_sin_fix_sin_junit_no_imprime_ni_deja_avisos(self):
-        # SIN-TESTS: `_rojo_sin_fix` nunca pasa por `_politica_tests`: sin
-        # `junit` declarado tampoco imprime `[politica-tests]` ni deja filas.
+    def test_rojo_sin_fix_sin_junit_deja_su_fila_sin_avisos(self):
+        # SIN-TESTS + MERGE-ETAPAS: `_rojo_sin_fix` nunca pasa por
+        # `_politica_tests`: sin `junit` declarado tampoco imprime
+        # `[politica-tests]` ni trae `junit`/avisos; deja su fila de etapa.
         (self.repo / ".scrum.toml").write_text(
             f'gestion = "{self.gestion}"\ngate = "python3 gen.py"\n')
         (self.repo / "gen.py").write_text(GEN_ROJO)
@@ -292,7 +300,11 @@ class PoliticaTestsTest(unittest.TestCase):
         with contextlib.redirect_stdout(buf):
             dw._rojo_sin_fix(str(self.repo), base, head)
         self.assertNotIn("[politica-tests]", buf.getvalue())
-        self.assertEqual(self.filas(), [])
+        filas = self.filas()
+        self.assertEqual(len(filas), 1)
+        self.assertEqual((filas[0]["etapa"], filas[0]["resultado"]), ("rojo-sin-fix", "rojo"))
+        self.assertNotIn("junit", filas[0])
+        self.assertNotIn("avisos", filas[0])
         self.assertTrue(self.sin_temporales())
 
 

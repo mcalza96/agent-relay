@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from integracion import salta_en_rapido
 
 HERE = os.path.dirname(__file__)
 sys.path.insert(0, os.path.join(HERE, ".."))
@@ -62,6 +63,7 @@ class TrinqueteTest(unittest.TestCase):
         self.assertEqual(self.suite(log, self.file(""), *args), 1)
 
 
+@salta_en_rapido
 class PrePushTest(unittest.TestCase):
     def git(self, cwd, *args):
         r = subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=cwd,

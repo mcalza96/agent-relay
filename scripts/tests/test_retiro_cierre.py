@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from integracion import salta_en_rapido
 from pathlib import Path
 from unittest.mock import patch
 
@@ -23,6 +24,7 @@ PEDIDO = "MAN-7--PM-falso--000001"
 OTRO = "OTRO-1--PM-falso--000002"
 
 
+@salta_en_rapido
 class RetiroCierreManualTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -88,7 +90,8 @@ class RetiroCierreManualTest(unittest.TestCase):
     def vivo(self, entry):
         return Path(entry["directory"]).exists() and entry["branch"] in self.git("branch", "--list")
 
-    def test_manual_integrada_retira_worktree_y_rama(self):
+    def test_manual_integrada_retira_worktree_y_rama_sin_suites(self):
+        # M-154: cerrar no corre suites; el gate del fixture no deja corridas.
         entry = self.manual()
         self.commit(entry)
         self.git("merge", "--ff-only", entry["branch"])
@@ -97,7 +100,7 @@ class RetiroCierreManualTest(unittest.TestCase):
                                   "--integrado", sha]), 0)
         self.assertFalse(Path(entry["directory"]).exists())
         self.assertNotIn(entry["branch"], self.git("branch", "--list"))
-        self.assertEqual((self.base / "gate.log").read_text().strip(), sha)
+        self.assertFalse((self.base / "gate.log").exists())
 
     def test_manual_no_integrada_se_rechaza_igual_que_antes(self):
         entry = self.manual()
@@ -107,26 +110,38 @@ class RetiroCierreManualTest(unittest.TestCase):
         self.assertTrue(self.vivo(entry))
         self.assertFalse((self.base / "gate.log").exists())
 
-    def test_manual_gate_rojo_conserva_worktree_y_rama(self):
+    def test_manual_gate_rojo_ya_no_bloquea_el_cierre(self):
+        # M-154: cerrar no corre suites; la marca roja ya no conserva nada.
         entry = self.manual()
         self.commit(entry)
         self.git("merge", "--ff-only", entry["branch"])
         (self.base / "gate-red").touch()
-        with self.assertRaisesRegex(ValueError, "gate rechazado"):
-            self.cerrar(entry)
-        self.assertTrue(self.vivo(entry))
+        self.cerrar(entry)
+        self.assertFalse(Path(entry["directory"]).exists())
+        self.assertNotIn(entry["branch"], self.git("branch", "--list"))
 
-    def test_manual_exige_integrado_igual_al_head_de_main(self):
+    def test_manual_acepta_integrado_ancestro_que_contiene_la_entrega(self):
+        # M-154: --integrado acepta un ancestro de main que contiene la
+        # entrega, no solo el tip exacto; un SHA previo a la integración se
+        # rechaza con validación barata.
         entry = self.manual()
+        previo = self.git("rev-parse", "main")
         self.commit(entry)
+        with self.assertRaisesRegex(ValueError, "no está integrado"):
+            self.cerrar(entry, sha=previo)
+        self.assertTrue(self.vivo(entry))
         self.git("merge", "--ff-only", entry["branch"])
         viejo = self.git("rev-parse", "main")
         (self.project / "ajeno.txt").write_text("avance posterior\n")
         self.git("add", "ajeno.txt")
         self.git("commit", "-qm", "Avance posterior en main")
-        with self.assertRaisesRegex(ValueError, "HEAD actual de main"):
-            self.cerrar(entry, sha=viejo)
-        self.assertTrue(self.vivo(entry))
+        self.assertNotEqual(self.git("rev-parse", "main"), viejo)
+        with patch.object(dw, "gate",
+                          side_effect=AssertionError("cerrar no corre el gate")) as gate:
+            data = self.cerrar(entry, sha=viejo)
+        gate.assert_not_called()
+        self.assertEqual((data["status"], data["verified"]), ("closed", viejo))
+        self.assertFalse(self.vivo(entry))
 
     def test_pedido_desconocido_sigue_fallando(self):
         with self.assertRaisesRegex(ValueError, "sin lanzamiento"):

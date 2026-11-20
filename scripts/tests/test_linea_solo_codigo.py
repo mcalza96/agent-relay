@@ -8,6 +8,7 @@ import json
 import os
 import sys
 import unittest
+from integracion import salta_en_rapido
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -15,6 +16,7 @@ from test_dev_worktree import DevWorktreeFixture  # noqa: E402
 import dev_worktree as dw  # noqa: E402
 
 
+@salta_en_rapido
 class LineaSoloCodigoTest(DevWorktreeFixture, unittest.TestCase):
     def test_commit_directo_se_rechaza_y_no_muta_recibos(self):
         ln = dw.open_line(str(self.root), "repost", "PM-test", str(self.project))

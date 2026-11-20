@@ -26,6 +26,7 @@ import re
 import subprocess
 import sys
 import unittest
+from integracion import salta_en_rapido
 from pathlib import Path
 
 TESTS = Path(__file__).resolve().parent
@@ -120,6 +121,7 @@ def bloque_main_compatible(path: Path) -> bool:
     return False
 
 
+@salta_en_rapido
 class EntradaUnicaTest(unittest.TestCase):
     def test_sin_invocacion_directa_fuera_de_relay(self):
         restos = []

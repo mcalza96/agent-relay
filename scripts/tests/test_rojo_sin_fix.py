@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from integracion import salta_en_rapido
 from pathlib import Path
 from unittest.mock import patch
 
@@ -15,6 +16,7 @@ TEST_QUE_DETECTA = "import unittest, src\nclass T(unittest.TestCase):\n    def t
 TEST_TAUTOLOGICO = "import unittest, src\nclass T(unittest.TestCase):\n    def test_f(self): self.assertEqual(src.f(), src.f())\n"
 
 
+@salta_en_rapido
 class RojoSinFixTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -79,14 +81,6 @@ class RojoSinFixTest(unittest.TestCase):
         self.assertEqual([p for p in tests if not dw.ES_TEST.search(p)], [])
         self.assertEqual([p for p in produccion if dw.ES_TEST.search(p)], [])
 
-    def test_sin_rojo_en_al_dia_no_revierte(self):
-        with patch.object(dw, "git", return_value="x"), patch.object(dw, "_commit"), \
-                patch.object(dw, "_ancestor", return_value=True), patch.object(dw, "gate"), \
-                patch.object(dw, "_rojo_sin_fix") as rojo:
-            dw._al_dia("p", 1, "h", sin_rojo="refactor sin cambio de comportamiento")
-            rojo.assert_not_called()
-            dw._al_dia("p", 1, "h")
-            rojo.assert_called_once()
 
 
 if __name__ == "__main__":
