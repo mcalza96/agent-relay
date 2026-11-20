@@ -96,6 +96,7 @@ import sys
 import archivo_sesiones
 import firmas
 import inbox as inbox_mod
+import observa as observa_mod
 import umbrales as umbrales_mod
 
 DIR = ".sesiones"
@@ -2032,6 +2033,7 @@ DESPACHO = {
     "informe-proyecto": _cli_informe_una_gestion(informe_proyecto),
     "informe-mantenedor": _cli_informe_gestiones(informe_mantenedor),
     "pmpo": _cli_una_gestion(pmpo),
+    "observa": _cli_una_gestion(observa_mod.observa),
 }
 
 _USO_ARGS = {
@@ -2046,6 +2048,7 @@ _USO_ARGS = {
     "informe-proyecto": "<gestion>",
     "informe-mantenedor": "<gestion> [<gestion> ...]",
     "pmpo": "<gestion>",
+    "observa": "<gestion>",
 }
 
 USO = "".join(
