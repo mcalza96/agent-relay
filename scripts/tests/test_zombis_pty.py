@@ -15,15 +15,19 @@ import tempfile
 import time
 import unittest
 
+from integracion import integracion
+
 HERE = os.path.dirname(__file__)
 sys.path.insert(0, os.path.join(HERE, ".."))
 sys.path.insert(0, os.path.join(HERE, "../../adapters/opencode"))
 import inbox  # noqa: E402
 import wake  # noqa: E402
+import wake_nucleo
 
 DOBLE = os.path.join(HERE, "doble_pty.py")
 
 
+@integracion
 class ZombisPtyTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -63,7 +67,7 @@ class ZombisPtyTest(unittest.TestCase):
         p = subprocess.Popen(args, **nulo)
         self.dobles.append(p)
         for _ in range(100):
-            z, _ = wake._pty_hijos(p.pid)
+            z, _ = wake_nucleo._pty_hijos(p.pid)
             if z >= zombis:
                 break
             time.sleep(0.05)
@@ -71,7 +75,7 @@ class ZombisPtyTest(unittest.TestCase):
 
     def lineas_log(self):
         try:
-            with open(os.path.join(self.root, wake.PTY_LOG), encoding="utf-8") as f:
+            with open(os.path.join(self.root, wake_nucleo.PTY_LOG), encoding="utf-8") as f:
                 return [l for l in f.read().splitlines() if l.strip()]
         except FileNotFoundError:
             return []
@@ -82,17 +86,17 @@ class ZombisPtyTest(unittest.TestCase):
     def test_sin_trabajo_vivo_reinicia_y_zombis_en_cero(self):
         """Candado 1: doble con zombis y sin vivos -> reinicio, zombis en 0."""
         p = self.doble(zombis=3)
-        z, v = wake._pty_hijos(p.pid)
+        z, v = wake_nucleo._pty_hijos(p.pid)
         self.assertGreaterEqual(z, 3)
         self.assertEqual(v, 0)
-        lines = wake.vigilar_pty(self.project, descubrir=lambda: [p.pid],
+        lines = wake_nucleo.vigilar_pty(self.project, descubrir=lambda: [p.pid],
                                  tope_zombis=2, tope_espera_s=0)
         self.assertEqual(len(lines), 1)
         self.assertIn("reiniciado", lines[0])
         p.wait(timeout=10)
         self.assertIsNotNone(p.poll())
         for _ in range(100):
-            z2, v2 = wake._pty_hijos(p.pid)
+            z2, v2 = wake_nucleo._pty_hijos(p.pid)
             if (z2, v2) == (0, 0):
                 break
             time.sleep(0.05)
@@ -107,21 +111,21 @@ class ZombisPtyTest(unittest.TestCase):
         """Candado 2: mismo doble CON un hijo vivo -> sin reinicio ni kill,
         aviso registrado una sola vez (solo cambios de estado)."""
         p = self.doble(zombis=3, vivo_s=120)
-        z, v = wake._pty_hijos(p.pid)
+        z, v = wake_nucleo._pty_hijos(p.pid)
         self.assertGreaterEqual(z, 3)
         self.assertEqual(v, 1)
-        lines = wake.vigilar_pty(self.project, descubrir=lambda: [p.pid],
+        lines = wake_nucleo.vigilar_pty(self.project, descubrir=lambda: [p.pid],
                                  tope_zombis=2, tope_espera_s=0)
         self.assertEqual(len(lines), 1)
         self.assertIn("sin reinicio", lines[0])
         self.assertIsNone(p.poll())  # sigue vivo: ni reinicio ni kill
-        z3, v3 = wake._pty_hijos(p.pid)
+        z3, v3 = wake_nucleo._pty_hijos(p.pid)
         self.assertGreaterEqual(z3, 3)
         log = self.lineas_log()
         self.assertEqual(len(log), 1)
         self.assertIn("espera", log[0])
         self.assertIn(f"pid={p.pid}", log[0])
-        self.assertEqual(wake.vigilar_pty(self.project, descubrir=lambda: [p.pid],
+        self.assertEqual(wake_nucleo.vigilar_pty(self.project, descubrir=lambda: [p.pid],
                                          tope_zombis=2, tope_espera_s=0), [])
         self.assertEqual(len(self.lineas_log()), 1)  # sin ruido repetido
 
@@ -129,7 +133,7 @@ class ZombisPtyTest(unittest.TestCase):
         """Con zombis altos y un vivo que termina, pilla la ventana (cada 5 s)
         y reinicia en el mismo barrido."""
         p = self.doble(zombis=2, vivo_s=2)
-        lines = wake.vigilar_pty(self.project, descubrir=lambda: [p.pid],
+        lines = wake_nucleo.vigilar_pty(self.project, descubrir=lambda: [p.pid],
                                  tope_zombis=2, espera_s=0.5,
                                  tope_espera_s=10)
         self.assertEqual(len(lines), 1)
@@ -139,21 +143,21 @@ class ZombisPtyTest(unittest.TestCase):
 
     def test_bajo_umbral_no_hace_nada(self):
         p = self.doble(zombis=2)
-        self.assertEqual(wake.vigilar_pty(self.project, descubrir=lambda: [p.pid],
+        self.assertEqual(wake_nucleo.vigilar_pty(self.project, descubrir=lambda: [p.pid],
                                          tope_zombis=100, tope_espera_s=0), [])
         self.assertEqual(self.lineas_log(), [])
         self.assertIsNone(p.poll())
 
     def test_en_seco_no_mata_ni_anota(self):
         p = self.doble(zombis=2)
-        lines = wake.vigilar_pty(self.project, descubrir=lambda: [p.pid],
+        lines = wake_nucleo.vigilar_pty(self.project, descubrir=lambda: [p.pid],
                                  tope_zombis=2, en_seco=True)
         self.assertEqual(len(lines), 1)
         self.assertIn("reiniciaria", lines[0])
         self.assertIsNone(p.poll())
         self.assertEqual(self.lineas_log(), [])
         p2 = self.doble(zombis=2, vivo_s=60)
-        lines2 = wake.vigilar_pty(self.project, descubrir=lambda: [p2.pid],
+        lines2 = wake_nucleo.vigilar_pty(self.project, descubrir=lambda: [p2.pid],
                                   tope_zombis=2, en_seco=True,
                                   tope_espera_s=0)
         self.assertTrue(any("sin reinicio" in l for l in lines2))
@@ -164,12 +168,12 @@ class ZombisPtyTest(unittest.TestCase):
         p = self.doble(zombis=3, vivo_s=120)
         kw = dict(descubrir=lambda: [p.pid], tope_zombis=2, tope_bloqueo=3,
                   tope_espera_s=0)
-        lines = wake.vigilar_pty(self.project, **kw)
+        lines = wake_nucleo.vigilar_pty(self.project, **kw)
         self.assertTrue(any("sin reinicio" in l for l in lines))
         self.assertTrue(any("[bloqueo]" in l for l in lines))
         self.assertTrue(any("[bloqueo]" in t for t in self.avisos_po()))
         n = len(self.avisos_po())
-        lines2 = wake.vigilar_pty(self.project, **kw)
+        lines2 = wake_nucleo.vigilar_pty(self.project, **kw)
         self.assertEqual(lines2, [])
         self.assertEqual(len(self.avisos_po()), n)
         self.assertIsNone(p.poll())
@@ -195,7 +199,7 @@ class ZombisPtyTest(unittest.TestCase):
 
     def test_conteo_solo_hijos_directos(self):
         """Nietos no cuentan: solo ppid == daemon."""
-        self.assertEqual(wake._pty_hijos(1, lineas=[" 1 Z ", " 2 Z",
+        self.assertEqual(wake_nucleo._pty_hijos(1, lineas=[" 1 Z ", " 2 Z",
                                                    "99999 S", "mal",
                                                    " 1 S"]), (1, 1))
 
@@ -206,14 +210,14 @@ class ZombisPtyTest(unittest.TestCase):
                   "200 100 /bin/zsh -c pgrep -f \"opencode-pty daemon\"",
                   "300 200 pgrep -f x",
                   "400 1 /x/opencode-pty daemon --runtime-dir d --name n"]
-        self.assertEqual(wake._pty_daemons(lineas=lineas, yo=300), [400])
+        self.assertEqual(wake_nucleo._pty_daemons(lineas=lineas, yo=300), [400])
 
     def test_descubrimiento_y_conteo_reales(self):
         """El descubrimiento (ps) y el conteo (ps) reales ven al doble."""
         p = self.doble(zombis=2, vivo_s=60,
                        nombre=f"opencode-pty daemon-test-{os.getpid()}")
-        self.assertIn(p.pid, wake._pty_daemons())
-        z, v = wake._pty_hijos(p.pid)
+        self.assertIn(p.pid, wake_nucleo._pty_daemons())
+        z, v = wake_nucleo._pty_hijos(p.pid)
         self.assertGreaterEqual(z, 2)
         self.assertEqual(v, 1)
 

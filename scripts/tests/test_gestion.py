@@ -25,7 +25,11 @@ import inbox  # noqa: E402
 import focus  # noqa: E402
 sys.path.insert(0, os.path.join(ROOT, "adapters", "opencode"))
 import wake  # noqa: E402
+import wake_nucleo
 import worktree_fixture  # noqa: E402
+
+# Candado global: mira toda la suite o todo el árbol; el gate incremental lo corre siempre.
+CANDADO_GLOBAL = True
 
 
 def _files_to_check():
@@ -182,8 +186,8 @@ class CompatibilidadSinConfigTest(unittest.TestCase):
             # focus claim usa repo
             n = focus.claim(repo, "D", "PM-test")
             self.assertTrue(n.startswith("D-"))
-            # wake._is_reported / _has_delivery... usan repo
-            self.assertFalse(wake._is_reported("T-99", repo))
+            # wake_nucleo._is_reported / _has_delivery... usan repo
+            self.assertFalse(wake_nucleo._is_reported("T-99", repo))
             # archivar captura closed
             gr = gestion.raiz_gestion(repo)
             self.assertEqual(gr, os.path.abspath(repo))
@@ -250,11 +254,11 @@ class CompatibilidadConGestionTest(unittest.TestCase):
             self.assertFalse(os.path.exists(os.path.join(repo, "epic-demo", "STATUS-archivo.md")))
             # si movió, estaría en gestion
             # 4) wake helpers
-            self.assertFalse(wake._is_reported("T-99", repo))
+            self.assertFalse(wake_nucleo._is_reported("T-99", repo))
             # inserta reported en gestion
             with open(os.path.join(gest, "epic-demo", "STATUS.md"), "a", encoding="utf-8") as f:
                 f.write("| T-99 | x | reported | 2026-11-05 |\n")
-            self.assertTrue(wake._is_reported("T-99", repo))
+            self.assertTrue(wake_nucleo._is_reported("T-99", repo))
             # 5) inbox lanzar
             prompt = os.path.join(gest, "epic-demo", "prompts", "T-99.md")
             os.makedirs(os.path.dirname(prompt), exist_ok=True)

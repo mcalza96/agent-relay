@@ -104,10 +104,12 @@ def sesion(root: str, pm: str, harness: str) -> str | None:
     return entry.get("id") or None
 
 
-def api(binary, operation, sid=None, data=None):
+def api(binary, operation, sid=None, data=None, params=None):
     args = [binary, "api", operation]
     if sid is not None:
         args += ["--param", f"sessionID={sid}"]
+    for clave, valor in (params or {}).items():
+        args += ["--param", f"{clave}={valor}"]
     if data is not None:
         args += ["--data", json.dumps(data, ensure_ascii=False)]
     result = subprocess.run(args, capture_output=True, text=True, timeout=30)

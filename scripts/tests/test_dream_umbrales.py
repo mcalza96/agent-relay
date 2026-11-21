@@ -27,7 +27,7 @@ from unittest.mock import patch
 HERE = os.path.dirname(__file__)
 sys.path.insert(0, os.path.join(HERE, ".."))
 from test_dev_worktree import DevWorktreeFixture  # noqa: E402
-import dev_worktree as dw  # noqa: E402
+from dw import gate as dw_gate  # noqa: E402
 import dream  # noqa: E402
 import gestion  # noqa: E402
 import umbrales  # noqa: E402
@@ -111,7 +111,7 @@ class GateRegistroTest(DevWorktreeFixture, unittest.TestCase):
         e = self.launch()
         sha = self.commit(e)
         self.assertEqual(
-            dw.gate(str(self.project), sha, ticket="T-1", pr=7), sha)
+            dw_gate.gate(str(self.project), sha, ticket="T-1", pr=7), sha)
         filas = self.filas()
         self.assertEqual(len(filas), 1)
         fila = filas[0]
@@ -129,7 +129,7 @@ class GateRegistroTest(DevWorktreeFixture, unittest.TestCase):
         sha = self.commit(e)
         (self.base / "gate-red").touch()
         with self.assertRaises(ValueError):
-            dw.gate(str(self.project), sha)
+            dw_gate.gate(str(self.project), sha)
         (self.base / "gate-red").unlink()
         with open(self.project / ".scrum.toml", "a", encoding="utf-8") as f:
             f.write("gate = 'sleep 60'\n")
@@ -137,7 +137,7 @@ class GateRegistroTest(DevWorktreeFixture, unittest.TestCase):
                   encoding="utf-8") as f:
             json.dump({"gate_tope_s": 1}, f)
         with self.assertRaises(ValueError):
-            dw.gate(str(self.project), self.commit(e, "otra"))
+            dw_gate.gate(str(self.project), self.commit(e, "otra"))
         resultados = [fila["resultado"] for fila in self.filas()]
         # El tope corre en otro árbol: van 1 rojo + 1 tope (la caché no
         # reutiliza entre árboles distintos).
@@ -146,8 +146,8 @@ class GateRegistroTest(DevWorktreeFixture, unittest.TestCase):
     def test_cache_verde_no_es_corrida_no_deja_fila(self):
         e = self.launch()
         sha = self.commit(e)
-        dw.gate(str(self.project), sha)
-        dw.gate(str(self.project), sha)
+        dw_gate.gate(str(self.project), sha)
+        dw_gate.gate(str(self.project), sha)
         self.assertEqual(len(self.filas()), 1)
 
     def test_registro_best_effort_no_tumba_el_gate(self):
@@ -155,13 +155,13 @@ class GateRegistroTest(DevWorktreeFixture, unittest.TestCase):
         sha = self.commit(e)
         with patch.object(gestion, "raiz_gestion",
                           side_effect=ValueError("gestion rota")):
-            self.assertEqual(dw.gate(str(self.project), sha), sha)
+            self.assertEqual(dw_gate.gate(str(self.project), sha), sha)
         self.assertEqual(self.filas(), [])
 
     def test_nunca_escribe_en_metricas(self):
         e = self.launch()
         sha = self.commit(e)
-        dw.gate(str(self.project), sha)
+        dw_gate.gate(str(self.project), sha)
         self.assertFalse((self.sesiones / "metricas.jsonl").exists())
 
     def test_registrar_pr_y_cerrar_llevan_ticket_y_pr(self):

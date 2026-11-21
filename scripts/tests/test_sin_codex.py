@@ -10,7 +10,8 @@
   único incluye los umbrales del driver codex; solo números por harness, sin
   lógica de flujo) y la única excepción del punto
   de compatibilidad del prefijo legado en
-  scripts/dev_worktree.py (ramas codex/dev/ anteriores al 2026-11-11).
+  scripts/dw/nucleo.py tras CORTE-DW (antes scripts/dev_worktree.py;
+  ramas codex/dev/ anteriores al 2026-11-11).
 - Las entregas nuevas usan rama dev/<pedido>.
 
 2026-11-18 (dueño, M-66, EJEC-0E): el dueño permite el driver de despertar;
@@ -29,6 +30,9 @@ import sys
 import unittest
 from pathlib import Path
 
+# Candado global: mira toda la suite o todo el árbol; el gate incremental lo corre siempre.
+CANDADO_GLOBAL = True
+
 RAIZ = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(RAIZ / "scripts"))
 
@@ -46,12 +50,14 @@ class SinCodexTest(unittest.TestCase):
 
     def test_operativa_sin_codex_salvo_prefijo_legado(self):
         candidatos = sorted((RAIZ / "scripts").glob("*.py"))
+        candidatos += sorted((RAIZ / "scripts" / "dw").glob("*.py"))
         candidatos += [p for p in sorted((RAIZ / "adapters").rglob("*"))
                        if p.is_file() and p.suffix in (".py", ".js", ".sh", ".md")]
         # M-429: lanzar ya no nombra a codex (inbox.py y lanzar.py fuera);
         # 2026-11-19 (dueño M-406, UMBRALES-UNICO): umbrales.py nombra cada
         # harness solo como clave de número, sin lógica de flujo.
-        permitidos = {"scripts/dev_worktree.py", "adapters/codex/wake.py", "scripts/umbrales.py"}
+        permitidos = {"scripts/dev_worktree.py", "scripts/dw/nucleo.py",
+                      "adapters/codex/wake.py", "scripts/umbrales.py"}
         for path in candidatos:
             texto = path.read_text(encoding="utf-8", errors="replace")
             for i, linea in enumerate(texto.splitlines(), 1):
@@ -59,12 +65,12 @@ class SinCodexTest(unittest.TestCase):
                     continue
                 relativo = str(path.relative_to(RAIZ))
                 self.assertIn(relativo, permitidos, f"{relativo}:{i}: {linea.strip()}")
-        compat = (RAIZ / "scripts/dev_worktree.py").read_text(encoding="utf-8")
+        compat = (RAIZ / "scripts/dw/nucleo.py").read_text(encoding="utf-8")
         self.assertIn("anteriores al 2026-11-11", compat)
 
     def test_entrega_nueva_usa_prefijo_dev(self):
-        import dev_worktree as dw
-        directorio, rama = dw._location("/tmp/x/app", "T-1")
+        from dw import nucleo as dw_nucleo
+        directorio, rama = dw_nucleo._location("/tmp/x/app", "T-1")
         self.assertEqual(rama, "dev/T-1")
         self.assertEqual(directorio, "/tmp/x/.scrum-worktrees/app/T-1")
 

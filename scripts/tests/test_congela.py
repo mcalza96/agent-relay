@@ -5,8 +5,8 @@
 - El aviso «PR listo» de `registrar-pr` lista TODOS los pedidos de la línea
   (E4: anuncio parcial con la línea de 4 tickets).
 
-Todo con dobles, sin procesos reales (protocolo-tests M-49): `dw._entry`,
-`dw.line`, `dw.git`, `dw._ancestor`, `dw._idle`, `dw._on_line`,
+Todo con dobles, sin procesos reales (protocolo-tests M-49): `dw_lineas._entry`, `dw_nucleo.line`, `dw_lineas.git` y `dw_nucleo.git`,
+`dw_lineas._ancestor`, `dw_lineas._idle`, `dw_lineas._on_line`,
 `inbox.launch_lock`, `inbox.send` y `pr_watch._already_delivered` son falsos;
 reales son `integrate` (camino de rechazo y de integra ya aplicada),
 `_pr_de_linea`, `_line_requests` y `_avisar_pr_al_po` (lectura y texto).
@@ -21,7 +21,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import dev_worktree as dw  # noqa: E402
+from dw import lineas as dw_lineas, nucleo as dw_nucleo, registro as dw_registro  # noqa: E402
 import inbox  # noqa: E402
 import pr_watch  # noqa: E402
 
@@ -55,7 +55,7 @@ class CongelaTest(unittest.TestCase):
     def _recibo(self, pid, **extra):
         data = dict(self._entry(pid), status="delivered", commit="c" * 40)
         data.update(extra)
-        inbox.write_request(str(dw.receipt(self.root, pid)), data)
+        inbox.write_request(str(dw_nucleo.receipt(self.root, pid)), data)
         return data
 
     @contextlib.contextmanager
@@ -68,24 +68,25 @@ class CongelaTest(unittest.TestCase):
         a = self._entry("T-1--PM-test--001")
         self._recibo(a["id"])
         self._recibo("T-2--PM-test--002", pr=7, pr_head="h" * 40)
-        antes = Path(dw.receipt(self.root, a["id"])).read_bytes()
+        antes = Path(dw_nucleo.receipt(self.root, a["id"])).read_bytes()
         with self._sin_candado(), \
-                patch.object(dw, "_entry", return_value=a), \
-                patch.object(dw, "_idle", return_value=None):
+                patch.object(dw_lineas, "_entry", return_value=a), \
+                patch.object(dw_lineas, "_idle", return_value=None):
             with self.assertRaisesRegex(ValueError, r"congelada.*#7"):
-                dw.integrate(self.root, a["id"], "db")
-        self.assertEqual(Path(dw.receipt(self.root, a["id"])).read_bytes(), antes)
+                dw_lineas.integrate(self.root, a["id"], "db")
+        self.assertEqual(Path(dw_nucleo.receipt(self.root, a["id"])).read_bytes(), antes)
 
     def test_integrar_sin_pr_registrado_sigue_integrando(self):
         a = self._entry("T-1--PM-test--001")
         self._recibo(a["id"])
         self._recibo("T-2--PM-test--002")
         with self._sin_candado(), \
-                patch.object(dw, "_entry", return_value=a), \
-                patch.object(dw, "_idle", return_value=None), \
-                patch.object(dw, "git", return_value="f" * 40), \
-                patch.object(dw, "_ancestor", return_value=True):
-            data = dw.integrate(self.root, a["id"], "db")
+                patch.object(dw_lineas, "_entry", return_value=a), \
+                patch.object(dw_lineas, "_idle", return_value=None), \
+                patch.object(dw_lineas, "git", return_value="f" * 40), \
+                patch.object(dw_nucleo, "git", return_value="f" * 40), \
+                patch.object(dw_lineas, "_ancestor", return_value=True):
+            data = dw_lineas.integrate(self.root, a["id"], "db")
         self.assertEqual(data["linea_integrada"], "f" * 40)
 
     def test_aviso_de_linea_lista_cada_pedido(self):
@@ -102,7 +103,7 @@ class CongelaTest(unittest.TestCase):
 
         with patch.object(pr_watch, "_already_delivered", return_value=False), \
                 patch.object(inbox, "send", side_effect=_send):
-            mid = dw._avisar_pr_al_po(self.root, e1, data)
+            mid = dw_registro._avisar_pr_al_po(self.root, e1, data)
         self.assertEqual(mid, "mid-1")
         self.assertIn(e1["id"], vistos["texto"])
         self.assertIn(e2["id"], vistos["texto"])
@@ -120,7 +121,7 @@ class CongelaTest(unittest.TestCase):
 
         with patch.object(pr_watch, "_already_delivered", return_value=False), \
                 patch.object(inbox, "send", side_effect=_send):
-            dw._avisar_pr_al_po(self.root, e, data)
+            dw_registro._avisar_pr_al_po(self.root, e, data)
         self.assertIn(f"(pedido {e['id']},", vistos["texto"])
 
 

@@ -27,7 +27,8 @@ from unittest.mock import patch
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
 import suite_semaforo as sem  # noqa: E402
-import dev_worktree as dw  # noqa: E402
+from dw import gate as dw_gate  # noqa: E402
+import dev_worktree as dw  # noqa: E402 -- hasattr sobre el CLI delgado
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_dev_worktree import DevWorktreeFixture  # noqa: E402
@@ -160,7 +161,7 @@ class SemaforoGateTest(DevWorktreeFixture, unittest.TestCase):
     def _corre_gate_y_fila(self):
         e = self.launch()
         sha = self.commit(e)
-        self.assertEqual(dw.gate(str(self.project), sha, ticket="T-1", pr=7), sha)
+        self.assertEqual(dw_gate.gate(str(self.project), sha, ticket="T-1", pr=7), sha)
         filas = [json.loads(linea) for linea in
                  (self.root.parent / ".sesiones" / "gates.jsonl").read_text().splitlines()
                  if linea.strip()]
@@ -186,6 +187,18 @@ class SemaforoGateTest(DevWorktreeFixture, unittest.TestCase):
     def test_gate_con_slot_heredado_espurio_cuenta_propio(self):
         # Regresion del gate real (registrar-pr con SLOT del padre ya
         # puesto): el gate cuenta su propio cupo y no toca el entorno.
+        # Hermetico ante el gate: establece la condicion no-hija el mismo
+        # (sin HIJO heredado del entorno del gate que lo corre).
+        guardadas = {v: os.environ.pop(v, None) for v in (sem.SLOT_ENV, sem.HIJO_ENV)}
+
+        def _restaurar():
+            for var, valor in guardadas.items():
+                if valor is None:
+                    os.environ.pop(var, None)
+                else:
+                    os.environ[var] = valor
+
+        self.addCleanup(_restaurar)
         with patch.dict(os.environ, {sem.DIR_ENV: str(self.base / "sem"),
                                      sem.SLOT_ENV: "2"}):
             self._corre_gate_y_fila()
