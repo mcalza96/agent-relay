@@ -168,10 +168,8 @@ def _correr_con_tope(args: list, cwd: str, env: dict | None, tope: int) -> tuple
 
 
 
-def gate(project: str, sha: str, ticket: str | None = None,
-         pr: int | None = None, *, etapa: str | None = None,
-         gate_base: str | None = None,
-         clase: str = "mejora") -> str:
+def gate(project: str, sha: str, ticket: str | None = None, pr: int | None = None, *,
+         etapa: str | None = None, gate_base: str | None = None, clase: str = "mejora") -> str:
     """Veredicto del gate sobre el SHA exacto; verde retorna el SHA, rojo es ValueError.
 
     Con `gate = "<comando>"` en .scrum.toml corre el comando con `sh -c` en un
@@ -543,10 +541,8 @@ def _seleccion_gate(project: str, base: str | None, head: str, pr: int) -> tuple
 
 
 
-def _gate_incremental(project: str, tip: str, modulos: list, base: str,
-                      ticket: str | None = None, pr: int | None = None,
-                      gate_base: str | None = None,
-                      clase: str = "mejora") -> str:
+def _gate_incremental(project: str, tip: str, modulos: list, base: str, ticket: str | None = None,
+                       pr: int | None = None, gate_base: str | None = None, clase: str = "mejora") -> str:
     """Gate incremental tras una corrección (punto 6): corre solo `modulos`.
 
     El head debe descender del `base` con gate completo (lo garantiza
@@ -630,9 +626,8 @@ def _gate_incremental(project: str, tip: str, modulos: list, base: str,
 
 
 
-def _gate_registro(project: str, head: str, base: str | None,
-                   ticket: str | None = None, pr: int | None = None,
-                   gate_base: str | None = None,
+def _gate_registro(project: str, head: str, base: str | None, ticket: str | None = None,
+                   pr: int | None = None, gate_base: str | None = None,
                    clase: str = "mejora") -> str:
     """Suite completa o incremental según `_seleccion_gate` (punto 6).
 
