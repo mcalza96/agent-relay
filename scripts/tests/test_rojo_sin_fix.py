@@ -153,7 +153,7 @@ class SinRojoSubcomandoTest(unittest.TestCase):
         self.git("config", "user.name", "t")
         self.git("config", "core.hooksPath", "/dev/null")
         (self.repo / ".scrum.toml").write_text("gate = 'python3 -m unittest -q'\n"
-                                               f'gestion = "{self.gestion}"\n')
+                                               f'gestion = "{self.gestion}"\nmerge_autoriza = ["po"]\n')
         self.base = self.commit({"src.py": "def f(): return 1\n", "test_base.py": (
             "import unittest, src\nclass B(unittest.TestCase):\n    def test_existe(self): self.assertTrue(callable(src.f))\n")})
         self.git("remote", "add", "origin", str(self.repo))
@@ -184,6 +184,11 @@ class SinRojoSubcomandoTest(unittest.TestCase):
         """Subcomando real por argv, con GH y merge simulados y gate real."""
         import pr_watch
         import despliegue
+        from dw.aprobaciones import aprobar
+        root = str(self.inbox)
+        (self.inbox / ".lanzar" / "log").write_text(json.dumps({"project": str(self.repo)}) + "\n")
+        with patch.dict(os.environ, {"AGENT_RELAY_BUZON": "PO"}):
+            aprobar(root, 7, head)
         vista = json.dumps({"state": "OPEN", "baseRefName": "main",
                             "headRefOid": head, "additions": 1})
         with patch.object(pr_watch, "_gh", return_value=vista), \

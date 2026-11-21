@@ -181,7 +181,7 @@ pending → in progress → reported → closed
     El PO levanta la vista previa localhost del SHA del PR con un comando,
     `dev_worktree.py preview <gestion/inbox> --pr <N>`: reutiliza la registrada o arranca, espera y
     registra una nueva (`references/pr-preview.md`).
-    Con el OK del dueño hace merge y cierre en un comando, `dev_worktree.py mergear <gestion/inbox> --pr <N>`
+    Con las firmas que exija `merge_autoriza` (mergear las verifica sobre el SHA exacto) hace merge y cierre en un comando, `dev_worktree.py mergear <gestion/inbox> --pr <N>`
     (mergea solo el head revisado, cierra y avisa al PM para marcar closed; con el PR de una línea
     cierra la línea entera). Antes del merge exige que el head contenga origin/main y pase el gate;
     si main avanzó, el PR se reubica y se vuelve a registrar (dueño, 2026-11-17). Es la única entrada a main: la guarda bloquea `gh pr merge` y `git push`
