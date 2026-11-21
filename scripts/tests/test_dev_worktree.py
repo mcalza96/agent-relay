@@ -46,6 +46,10 @@ class DevWorktreeFixture:
         # en tests se espía (no se corre): ningún merge real dispara el hijo.
         self.lanzar_mock = patch.object(dw, '_lanzar_main_post_merge')
         self.lanzar = self.lanzar_mock.start()
+        # SKILL-AL-DIA: el post-merge actualiza la skill instalada con pull;
+        # en tests se espía (no se toca la skill real ni la red).
+        self.skill_mock = patch.object(dw, '_actualizar_skill_instalada')
+        self.skill = self.skill_mock.start()
         self.git('config', 'user.email', 'fixture@example.test')
         self.git('config', 'user.name', 'Fixture')
         self.git('config', 'core.hooksPath', '/dev/null')
@@ -67,6 +71,7 @@ class DevWorktreeFixture:
     def tearDown(self):
         self.gh_mock.stop()
         self.lanzar_mock.stop()
+        self.skill_mock.stop()
         self.env.stop()
         self.temp.cleanup()
 

@@ -6,8 +6,8 @@ traía `sha` (solo `base`, `modulos`, `gate_base`), así que `_gate_base_de`
 caía en sin-gate con regate. Todo con dobles, sin procesos reales
 (protocolo-tests M-49): `dw.git`, `_ancestor`, `_previa_fusion`,
 `_traer_revision`, `_candados_borrados`, `pr_watch._gh`,
-`_correr_en_temporal`, `suite_semaforo.con_cupo` y `_lanzar_main_post_merge`
-son falsos; reales son `_gate_incremental`, `_gate_base_de`,
+`_correr_en_temporal`, `suite_semaforo.con_cupo`, `_lanzar_main_post_merge` y
+`_actualizar_skill_instalada` son falsos; reales son `_gate_incremental`, `_gate_base_de`,
 `_via_sin_regate`, `_merge_pr` y el registro en gates.jsonl (archivos).
 """
 import contextlib
@@ -110,7 +110,8 @@ class GateSelectivoSinRegateTest(unittest.TestCase):
                              side_effect=AssertionError("omitido: sin gate")), \
                 patch.object(dw, "_rojo_sin_fix",
                              side_effect=AssertionError("omitido: sin rojo")), \
-                patch.object(dw, "_lanzar_main_post_merge") as lanzar:
+                patch.object(dw, "_lanzar_main_post_merge") as lanzar, \
+                patch.object(dw, "_actualizar_skill_instalada"):
             # 1. Registro con gate selectivo: la fila trae sha y tree.
             tip = dw._gate_incremental(self.project, self.head, ["test_mio"],
                                        self.base_full, ticket="T-1", pr=1,
