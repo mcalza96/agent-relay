@@ -21,6 +21,9 @@ SCRIPTS = os.path.join(HERE, "..")
 sys.path.insert(0, SCRIPTS)
 import trinquete  # noqa: E402
 
+# Candado global: recorre scripts/; el gate incremental lo corre siempre.
+CANDADO_GLOBAL = True
+
 LISTA = os.path.join(SCRIPTS, "harness-menciones.txt")
 
 # Literales propios de un harness fuera de docstrings. Trio del ticket:
