@@ -69,6 +69,23 @@ function logError(root, sessionID, cmd, err) {
   } catch {}
 }
 
+// TURNO-TRABADO (a): la sesión PM-ejecutable llamó `question` sin
+// AGENT_RELAY_BUZON y rolPregunta la vio ajena. El guard nunca lee el
+// registro (test_no_hay_interruptor); la comparación vive en Python
+// (`inbox.py relevada`: registro + env + título + lecturas).
+function sesionPmReclamado(root, sessionID) {
+  let salida;
+  try {
+    const relayPy = fileURLToPath(new URL("../../scripts/relay.py", import.meta.url));
+    salida = execFileSync("python3", [relayPy, "inbox", "relevada", root, "--sesion", sessionID],
+      { encoding: "utf8", timeout: 10000, stdio: ["ignore", "pipe", "pipe"] }).trim();
+  } catch {
+    return null;
+  }
+  const m = salida.match(/^(relevada|vigente)\s+(PM-[\w.-]+)/);
+  return m ? { estado: m[1], buzon: m[2] } : null;
+}
+
 function isSleepBlocked(cmd) {
   // ignora heredoc: lo que está después de << no se ejecuta, es contenido del archivo
   const effective = cmd.split("<<")[0];
@@ -528,8 +545,14 @@ return {
             "Los subagentes son solo para análisis auxiliar.");
         }
         // SIN-QUESTION (2026-11-20): ningún dev ni PM pregunta al humano con `question`.
+        // TURNO-TRABADO (a): sin AGENT_RELAY_BUZON rolPregunta no ve a la sesión
+        // PM; el relevo por Python la recupera por registro/título/lecturas.
         if (event.tool === "question") {
-          const rol = rolPregunta(event.sessionID || "unknown", projectDir, inboxRoot);
+          let rol = rolPregunta(event.sessionID || "unknown", projectDir, inboxRoot);
+          if (rol.rol !== "dev" && rol.rol !== "pm") {
+            const pm = sesionPmReclamado(inboxRoot, event.sessionID || "unknown");
+            if (pm) rol = { rol: "pm", detalle: `${pm.estado}:${pm.buzon}` };
+          }
           if (rol.rol === "dev" || rol.rol === "pm") {
             logBloqueo(inboxRoot, event.sessionID || "unknown", "question", "question", rol.detalle);
             const destino = rol.rol === "dev" ? "--to <tu PM> --from dev-<tu ticket>" : "--to PO --from <tu buzón>";
