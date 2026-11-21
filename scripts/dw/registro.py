@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from pathlib import Path
+import glob
 import json
+import os
 import re
 import sys
 from .congela import _congelado
@@ -44,6 +46,29 @@ def _avisar_pr_al_po(root: str, entry: dict, data: dict) -> str | None:
              + f"Preview: python3 {Path(__file__).resolve()} preview {root} --pr {data['pr']}. "
              f"Este aviso no autoriza el merge. {token}")
     return inbox.send(root, "PO", "registrar-pr", texto)
+
+
+
+def _mover_fila_reported(gestion: str | None, ticket: str | None) -> str | None:
+    """Mueve la fila del ticket a reported al registrar el PR (TABLERO-EN-CODIGO).
+
+    El tablero lo mueve el código: registrar-pr es el paso reported del flujo
+    (pending → in progress lo mueve lanzar; reported → closed lo mueve mergear;
+    FLUJO no permite in progress → closed directo). Sin ticket o sin
+    epic-*/STATUS.md no hay fila que mover (fixtures de los tests). Si la fila
+    ya está en reported no hace nada (re-registrar idempotente, como
+    _cerrar_fila_tablero con closed).
+    """
+    import cierre_auto
+    import status
+    if not gestion or not ticket:
+        return None
+    if not glob.glob(os.path.join(gestion, "epic-*", "STATUS.md")):
+        return None
+    filas = cierre_auto._filas(gestion, ticket)
+    if len(filas) == 1 and status.estado_de(filas[0][2][3]) == "reported":
+        return None
+    return status.marcar(gestion, ticket, "reported")
 
 
 
@@ -366,9 +391,20 @@ def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: boo
         texto = despliegue.aviso(vigente["cupo_despliegues"])
         if texto:
             print(texto, file=sys.stderr)
+        fila_error = None
+        try:
+            _mover_fila_reported(actual.get("gestion"), actual.get("ticket"))
+        except ValueError as exc:
+            fila_error = exc
         mid = _avisar_pr_al_po(root, actual, vigente)
         if mid:
             print(f"aviso «PR listo» al PO: {mid}", file=sys.stderr)
+        if fila_error is not None:
+            raise ValueError(
+                f"registrado (PR #{pr} {observado['pr_head'][:12]}) pero la fila de "
+                f"{actual.get('ticket')} quedó pendiente: {fila_error}. Muévela con: "
+                f"python3 scripts/status.py marcar {actual.get('gestion')} "
+                f"{actual.get('ticket')} reported") from fila_error
         return vigente
 
 

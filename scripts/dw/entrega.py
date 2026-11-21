@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 import json
 import sys
-from .nucleo import DECISIONES, MARKER, _binding, _clean, _commit, _entry, _gitdir, _link_modules, _location, _main_fresco, _reporte, _seccion, git, line, metadata, receipt
+from .nucleo import DECISIONES, MARKER, _ancestor, _binding, _clean, _commit, _entry, _gitdir, _idle, _link_modules, _location, _main_fresco, _reporte, _retirar_worktree, _seccion, git, line, metadata, receipt
 
 
 
@@ -51,17 +51,25 @@ def _validar_base_auto_hospedada(project: str, base: str, main: str) -> None:
 
 # EJEC-LF (dueño M-396, PO M-154): ningún dev sin fila en STATUS. Todo lanzamiento
 # pasa por prepare (lanzar.py, cualquier harness): antes de crear el worktree se exige UNA
-# fila del ticket en epic-*/STATUS.md en pending/open/in progress. La búsqueda es la de
+# fila del ticket en epic-*/STATUS.md en pending/open/in progress/returned. La búsqueda es la de
 # lane() (cierre_auto._filas, sin parseo nuevo); el estado se lee con el prefijo ya usado
 # en inbox (_estado/_empieza). Un reintento explícito (--retry de inbox.lanzar) salta el
 # estado pero no la fila única: los ~10 reintentos legítimos medidos en PASO 0 iban sobre
 # returned/reported/closed.
-LANZABLE = ("pending", "open", "in progress")
+LANZABLE = ("pending", "open", "in progress", "returned")
 
 
 
 def _exigir_fila_lanzable(gestion: str, entry: dict) -> None:
-    """Rechaza el lanzamiento sin UNA fila lanzable en epic-*/STATUS.md."""
+    """Rechaza el lanzamiento sin UNA fila lanzable en epic-*/STATUS.md.
+
+    El tablero lo mueve el código (TABLERO-EN-CODIGO): si la fila está en
+    pending o en returned (devuelta por el PO), lanzar la pasa a in progress
+    aquí mismo (el núcleo, sin tocar adapters/). Ya en in progress no hay nada
+    que mover; con --retry no se mueve nada (solo se salta la exigencia);
+    un estado heredado (open, …) lo mueve
+    la migración, no esto.
+    """
     import cierre_auto
     ticket = entry.get("ticket") or cierre_auto.ticket_de_pedido(entry.get("id", ""))
     if not ticket:
@@ -79,7 +87,29 @@ def _exigir_fila_lanzable(gestion: str, entry: dict) -> None:
     estado = inbox._estado(filas[0][2])
     if not inbox._empieza(estado, *LANZABLE):
         raise ValueError(f"la fila de {ticket} está en «{estado}»; lanzar exige pending/open/in progress")
+    import status
+    if status.estado_de(estado) in ("pending", "returned"):
+        status.marcar(gestion, ticket, "in progress")
 
+
+
+def _exigir_linea_al_dia(root: str, entry: dict, project: str, main: str) -> None:
+    """Lanzar exige la línea al día con origin/main (CUELLOS.md 2026-11-21).
+
+    WAKE-NUCLEO se lanzó sobre una base vieja y el dev ya había movido código
+    cuando se notó: sin esta puerta el atraso entra silencioso. Rechaza antes
+    de crear el worktree y dice cómo actualizarla; `linea sincronizar` la trae
+    con merge y nunca reescribe SHA ya integrados.
+    """
+    if not entry.get("linea"):
+        return
+    ln = line(root, entry["linea"])
+    tip = git(project, "rev-parse", f"refs/heads/{ln['branch']}^{{commit}}")
+    if not _ancestor(project, main, tip):
+        raise ValueError(
+            f"la línea {entry['linea']} atrasa origin/main ({main[:12]} no está en "
+            f"{ln['branch']}): actualízala con `dev_worktree.py linea sincronizar "
+            f"{root} --linea {entry['linea']}` y repite el lanzamiento")
 
 
 def prepare(root: str, entry: dict) -> dict:
@@ -107,6 +137,7 @@ def prepare(root: str, entry: dict) -> dict:
     if Path(directory).exists():
         raise ValueError("el directorio del pedido ya existe sin metadata válida")
     if entry.get("linea"):
+        _exigir_linea_al_dia(root, entry, project, main)
         ln = line(root, entry["linea"])
         if ln["project"] != project or ln["pm"] != entry.get("pm"):
             raise ValueError(f"la línea {entry['linea']} es de otro PM o proyecto")
@@ -210,3 +241,41 @@ def deliver(root: str, request_id: str, commit: str, cwd: str) -> dict:
             data["linea"] = entry["linea"]
         inbox.write_request(str(path), data)
         return data
+
+
+
+def abort(root: str, request_id: str, motivo: str, db_path: str) -> dict:
+    """Salida pre-entrega del ciclo de vida: detiene el dev y libera el pedido sin entrega.
+
+    CUELLOS.md 2026-11-21: `reubicar`/`descartar` exigen una entrega con commit,
+    así que un dev lanzado sobre una base vieja no tenía salida (decisión del
+    dueño: matar y relanzar). Solo pre-entrega: con recibo se rechaza y se deriva
+    a descartar/cerrar. Exige el dev detenido (sesión idle, igual que descartar)
+    y retira worktree + rama; sin recibo la línea queda reutilizable.
+    """
+    import inbox
+    from datetime import datetime
+    if not motivo or not motivo.strip():
+        raise ValueError("abortar exige --motivo no vacío")
+    with inbox.launch_lock(root):
+        entry = _entry(root, request_id)
+        path = receipt(root, request_id)
+        if path.exists():
+            raise ValueError("el pedido ya tiene una entrega con commit; no se aborta: usa descartar o cerrar")
+        _idle(root, entry, db_path)
+        directory = entry["directory"]
+        if not Path(directory).exists():
+            raise ValueError("el pedido no tiene worktree: nada que abortar")
+        meta = metadata(directory)
+        if not meta or any(meta.get(key) != entry.get(key) for key in meta):
+            raise ValueError("metadata no coincide con el lanzamiento")
+        _retirar_worktree(entry["project"], directory, forzado=True)
+        try:
+            tip = git(entry["project"], "rev-parse", f"refs/heads/{entry['branch']}^{{commit}}")
+        except ValueError:
+            tip = None
+        if tip is not None:
+            git(entry["project"], "update-ref", "-d", f"refs/heads/{entry['branch']}", tip)
+        return {"id": request_id, "status": "abortado", "motivo": motivo.strip(),
+                "fecha": datetime.now().astimezone().isoformat(timespec="seconds"),
+                "directory": directory, "branch": entry["branch"]}

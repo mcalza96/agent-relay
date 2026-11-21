@@ -66,6 +66,16 @@ class BarridoLiderTest(unittest.TestCase):
         self.assertFalse(barrido_lider.soy_lider(self.buzon, yo=12, ahora=self.t0 + 60,
                                                 es_vivo=lambda pid: True))
 
+    def test_hijo_del_lider_trabaja_sin_robar_el_latido(self):
+        # 2026-11-21 03:20: el plugin (pid 11) era líder y lanzaba lanzar.py
+        # como hijo (pid 50); el hijo se veía «no líder» y nadie lanzaba.
+        self.assertTrue(barrido_lider.soy_lider(self.buzon, yo=11, ahora=self.t0))
+        self.assertTrue(barrido_lider.soy_lider(self.buzon, yo=50, padre=11, ahora=self.t0 + 1,
+                                                es_vivo=lambda pid: True))
+        self.assertEqual(barrido_lider.leer(barrido_lider.ruta(self.buzon))["pid"], 11)
+        self.assertFalse(barrido_lider.soy_lider(self.buzon, yo=51, padre=99, ahora=self.t0 + 1,
+                                                 es_vivo=lambda pid: True))
+
     def test_latido_vencido_permite_relevo(self):
         """El líder se pierde sin dejar el barrido muerto: otro toma el relevo."""
         self.assertTrue(barrido_lider.soy_lider(self.buzon, yo=11, ahora=self.t0))
