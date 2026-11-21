@@ -54,12 +54,18 @@ def _mover_fila_reported(gestion: str | None, ticket: str | None) -> str | None:
     El tablero lo mueve el código: registrar-pr es el paso reported del flujo
     (pending → in progress lo mueve lanzar; reported → closed lo mueve mergear;
     FLUJO no permite in progress → closed directo). Sin ticket o sin
-    epic-*/STATUS.md no hay fila que mover (fixtures de los tests).
+    epic-*/STATUS.md no hay fila que mover (fixtures de los tests). Si la fila
+    ya está en reported no hace nada (re-registrar idempotente, como
+    _cerrar_fila_tablero con closed).
     """
+    import cierre_auto
     import status
     if not gestion or not ticket:
         return None
     if not glob.glob(os.path.join(gestion, "epic-*", "STATUS.md")):
+        return None
+    filas = cierre_auto._filas(gestion, ticket)
+    if len(filas) == 1 and status.estado_de(filas[0][2][3]) == "reported":
         return None
     return status.marcar(gestion, ticket, "reported")
 

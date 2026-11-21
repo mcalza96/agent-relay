@@ -351,5 +351,54 @@ class RegistrarPrReportedTest(unittest.TestCase):
         self.assertTrue(self.estado().startswith("pending "), self.estado())
 
 
+class CicloConDevolucionTest(RegistrarPrReportedTest):
+    """Candado R3 (M-1623 vía M-302): el flujo sobrevive a la devolución.
+
+    pending → lanzar → registrar → devolver → relanzar → registrar →
+    re-registrar → mergear termina en closed sin errores. Cubre los dos
+    arreglos: re-registrar idempotente en reported y lanzar desde returned.
+    """
+
+    def exigir(self):
+        entry = {"id": PEDIDO, "ticket": "TAB-1", "pm": "PM-tests"}
+        return dw_entrega._exigir_fila_lanzable(self.gestion, entry)
+
+    def mergear(self):
+        with (patch.object(dw_cierre, "_entry", return_value=self.entry),
+              patch.object(dw_cierre, "_merge_pr", return_value=self.sha),
+              patch.object(dw_cierre, "close",
+                           return_value={"status": "closed", "despliegue": {"estado": "ok"}}),
+              patch.object(inbox, "send", side_effect=lambda *a: self.avisos.append(a) or None)):
+            return dw_cierre.mergear(self.root, PEDIDO, None, ":memory:")
+
+    def test_re_registrar_en_reported_no_falla(self):
+        self.tablero("reported 2026-11-20")
+        self.assertIsNone(dw_registro._mover_fila_reported(self.gestion, "TAB-1"))
+        self.assertTrue(self.estado().startswith("reported "), self.estado())
+
+    def test_lanzar_desde_returned_pasa_a_in_progress(self):
+        self.tablero("returned 2026-11-20 (PO: falta reporte)")
+        self.exigir()
+        self.assertTrue(self.estado().startswith("in progress "), self.estado())
+
+    def test_ciclo_completo_con_devolucion_termina_en_closed(self):
+        self.tablero("pending")
+        self.exigir()  # lanzar: pending → in progress
+        self.assertTrue(self.estado().startswith("in progress "), self.estado())
+        self.registrar()  # registrar: in progress → reported
+        self.assertTrue(self.estado().startswith("reported "), self.estado())
+        status.marcar(self.gestion, "TAB-1", "returned")  # devolver (el PO): reported → returned
+        self.assertTrue(self.estado().startswith("returned "), self.estado())
+        self.exigir()  # relanzar: returned → in progress
+        self.assertTrue(self.estado().startswith("in progress "), self.estado())
+        self.registrar()  # registrar: in progress → reported
+        self.assertTrue(self.estado().startswith("reported "), self.estado())
+        self.registrar()  # re-registrar: idempotente, sin ERROR
+        self.assertTrue(self.estado().startswith("reported "), self.estado())
+        result = self.mergear()  # mergear: reported → closed
+        self.assertEqual(result["status"], "closed")
+        self.assertTrue(self.estado().startswith("closed "), self.estado())
+
+
 if __name__ == "__main__":
     unittest.main()
