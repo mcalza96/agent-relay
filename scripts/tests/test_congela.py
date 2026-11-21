@@ -76,6 +76,23 @@ class CongelaTest(unittest.TestCase):
                 dw_lineas.integrate(self.root, a["id"], "db")
         self.assertEqual(Path(dw_nucleo.receipt(self.root, a["id"])).read_bytes(), antes)
 
+    def _tablero(self, estado):
+        os.makedirs(os.path.join(self.gestion, "epic-x"), exist_ok=True)
+        Path(self.gestion, "epic-x", "STATUS.md").write_text(
+            "| Ticket | Linea | PR | State | Notas |\n|---|---|---|---|---|\n"
+            f"| T-1 x | n | — | {estado} 2026-11-21 | — |\n")
+
+    def test_correccion_de_ticket_devuelto_no_la_frena_el_congelamiento(self):
+        # 2026-11-21: la R3 de TABLERO no entraba porque la PR 175, que la
+        # devolvió, congelaba la línea.
+        self._tablero("returned")
+        self.assertTrue(dw_lineas._corrige_devuelto(self._entry("T-1--PM-test--2")))
+        self._tablero("reported")
+        self.assertFalse(dw_lineas._corrige_devuelto(self._entry("T-1--PM-test--2")))
+
+    def test_sin_fila_en_tablero_el_congelamiento_sigue(self):
+        self.assertFalse(dw_lineas._corrige_devuelto(self._entry("T-1--PM-test--2")))
+
     def test_integrar_sin_pr_registrado_sigue_integrando(self):
         a = self._entry("T-1--PM-test--001")
         self._recibo(a["id"])
