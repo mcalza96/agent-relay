@@ -176,8 +176,10 @@ return {
       const buz = root();
       if (!existsSync(buz) || !esLider(buz)) return; // una sola instancia corre el barrido
       run("python3", LANZAR, buz, "--repo", PROJECT);   // the retry re-evaluates freed caps
-      const [cmd, ...args] = relayCmdPara(PROJECT, RELAY, "despertar", "--reap", PROJECT);
-      run(cmd, ...args); // the app repo, never the mailbox: its commits carry the candados
+      try {
+        const [cmd, ...args] = relayCmdPara(PROJECT, RELAY, "despertar", "--reap", PROJECT);
+        run(cmd, ...args); // the app repo, never the mailbox: its commits carry the candados
+      } catch {}
     }, 60_000);
     await api.session.hook("context", async (req) => {
       try {

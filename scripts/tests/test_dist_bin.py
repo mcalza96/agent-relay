@@ -19,6 +19,7 @@ import sys
 import tempfile
 import unittest
 import zipfile
+from integracion import salta_en_rapido
 from pathlib import Path
 
 AQUI = Path(__file__).resolve().parent
@@ -44,6 +45,7 @@ def git(repo, *args):
     return r.stdout.strip()
 
 
+@salta_en_rapido
 class DistBinTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
