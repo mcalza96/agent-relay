@@ -11,7 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import dev_worktree as dw
+from dw import entrega as dw_entrega, nucleo as dw_nucleo
 from test_dev_worktree import DevWorktreeFixture
 
 
@@ -34,7 +34,7 @@ class EjecLfTest(DevWorktreeFixture, unittest.TestCase):
                  "ticket": ticket, "pm": "PM-test", "session": "ses_" + ticket}
         if retry:
             entry["retry"] = True
-        return dw.prepare(str(self.root), entry)
+        return dw_entrega.prepare(str(self.root), entry)
 
     def rama(self, ticket):
         return f"dev/{ticket}--PM-test--001"
@@ -62,7 +62,7 @@ class EjecLfTest(DevWorktreeFixture, unittest.TestCase):
         self.fila("epic-x", "LF-PEN", "pending")
         data = self.preparar("LF-PEN")
         self.assertTrue(Path(data["directory"]).exists())
-        self.assertEqual(dw.metadata(data["directory"])["id"], "LF-PEN--PM-test--001")
+        self.assertEqual(dw_nucleo.metadata(data["directory"])["id"], "LF-PEN--PM-test--001")
 
     def test_reintento_sobre_closed_lanza(self):
         # PASO 0 (PM): ~10 reintentos legítimos iban sobre returned/reported/closed;

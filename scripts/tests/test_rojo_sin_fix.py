@@ -13,6 +13,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+from dw import cierre as dw_cierre, gate as dw_gate  # noqa: E402
 import dev_worktree as dw  # noqa: E402
 
 TEST_QUE_DETECTA = "import unittest, src\nclass T(unittest.TestCase):\n    def test_f(self): self.assertEqual(src.f(), 2)\n"
@@ -48,7 +49,7 @@ class RojoSinFixTest(unittest.TestCase):
         return self.git("rev-parse", "HEAD")
 
     def rojo(self, head):
-        dw._rojo_sin_fix(str(self.repo), self.base, head)
+        dw_gate._rojo_sin_fix(str(self.repo), self.base, head)
 
     def _base_sin_tests(self):
         """Base sin ningún test: la corrida revertida da `Ran 0 tests` (código 5)."""
@@ -60,12 +61,12 @@ class RojoSinFixTest(unittest.TestCase):
         base = self._base_sin_tests()
         head = self.commit({"src.py": "def f(): return 2\n"})
         with self.assertRaisesRegex(ValueError, "no agrega ni modifica tests ejecutables.*--sin-rojo"):
-            dw._rojo_sin_fix(str(self.repo), base, head)
+            dw_gate._rojo_sin_fix(str(self.repo), base, head)
 
     def test_base_sin_tests_con_motivo_pasa(self):
         base = self._base_sin_tests()
         head = self.commit({"src.py": "def f(): return 2\n"})
-        dw._rojo_sin_fix(str(self.repo), base, head, sin_rojo="solo formato, sin cambio de comportamiento")
+        dw_gate._rojo_sin_fix(str(self.repo), base, head, sin_rojo="solo formato, sin cambio de comportamiento")
         self.assertEqual(self.git("worktree", "list").count("\n"), 0, "el temporal no se retiró")
 
     def test_test_que_detecta_el_fix_pasa_el_candado(self):
@@ -93,7 +94,7 @@ class RojoSinFixTest(unittest.TestCase):
         # ROJO-EN-REGISTRO: un PR que solo toca tests también corre el rojo,
         # acotado a esos tests y nunca la suite completa.
         head = self.commit({"test_src.py": TEST_TAUTOLOGICO})
-        with patch.object(dw, "_correr_en_temporal", wraps=dw._correr_en_temporal) as correr:
+        with patch.object(dw_gate, "_correr_en_temporal", wraps=dw_gate._correr_en_temporal) as correr:
             with self.assertRaisesRegex(ValueError, "pasan sobre la base"):
                 self.rojo(head)
         self.assertEqual(len(correr.call_args_list), 1)
@@ -105,8 +106,8 @@ class RojoSinFixTest(unittest.TestCase):
         tests = ["scripts/tests/x.py", "test_a.py", "a_test.go", "lib/a.test.ts", "b.spec.js",
                  "src/__tests__/c.js", "FooTest.java", "a_spec.rb", "spec/x.rb"]
         produccion = ["src/a.py", "lib/a.ts", "contest.py", "latest.go", "README.md"]
-        self.assertEqual([p for p in tests if not dw.ES_TEST.search(p)], [])
-        self.assertEqual([p for p in produccion if dw.ES_TEST.search(p)], [])
+        self.assertEqual([p for p in tests if not dw_gate.ES_TEST.search(p)], [])
+        self.assertEqual([p for p in produccion if dw_gate.ES_TEST.search(p)], [])
 
 
 @salta_en_rapido
@@ -168,8 +169,8 @@ class SinRojoSubcomandoTest(unittest.TestCase):
         vista = json.dumps({"state": "OPEN", "baseRefName": "main",
                             "headRefOid": head, "additions": 1})
         with patch.object(pr_watch, "_gh", return_value=vista), \
-                patch.object(dw, "_merge_pr", return_value="0" * 40), \
-                patch.object(dw, "sync_main"), \
+                patch.object(dw_cierre, "_merge_pr", return_value="0" * 40), \
+                patch.object(dw_cierre, "sync_main"), \
                 patch.object(despliegue, "estado", return_value={"estado": "simulado"}):
             fuera, error = io.StringIO(), io.StringIO()
             with contextlib.redirect_stdout(fuera), contextlib.redirect_stderr(error):

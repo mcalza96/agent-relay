@@ -249,7 +249,7 @@ class ConvivenciaTest(unittest.TestCase):
             self.assertNotIn(str(SCRIPTS), " ".join(argv_binario))
 
     def test_valida_base_acepta_stubs_binarios(self):
-        import dev_worktree as dw
+        from dw import entrega as dw_entrega
         with tempfile.TemporaryDirectory(prefix="distmodo-base-") as tmp:
             proyecto = Path(tmp) / "app"
             proyecto.mkdir()
@@ -262,14 +262,14 @@ class ConvivenciaTest(unittest.TestCase):
             git(proyecto, "-c", "user.name=t", "-c", "user.email=t@e", "add", ".")
             git(proyecto, "-c", "user.name=t", "-c", "user.email=t@e",
                 "commit", "-qm", "base binaria")
-            dw._validar_base_consumidor(str(proyecto), "HEAD")
+            dw_entrega._validar_base_consumidor(str(proyecto), "HEAD")
             (proyecto / "scripts" / "inbox.py").write_text("# ajeno\n", encoding="utf-8")
             git(proyecto, "-c", "user.name=t", "-c", "user.email=t@e", "add",
                 "scripts/inbox.py")
             git(proyecto, "-c", "user.name=t", "-c", "user.email=t@e",
                 "commit", "-qm", "stub ajeno")
             with self.assertRaisesRegex(ValueError, "entrada canónica"):
-                dw._validar_base_consumidor(str(proyecto), "HEAD")
+                dw_entrega._validar_base_consumidor(str(proyecto), "HEAD")
 
 
 class BloqueCierreTest(unittest.TestCase):

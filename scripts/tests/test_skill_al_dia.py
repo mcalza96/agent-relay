@@ -4,10 +4,10 @@ Tras mergear, `mergear` hace `git pull --ff-only` en la skill instalada (clon de
 este repo; PO M-91: estaba 59 commits atrás y bloquea todo lanzar), junto a
 `_lanzar_main_post_merge`, de modo que su head queda en origin/main. Si el pull
 falla (no es clon, diverge) avisa con [bloqueo] y no rompe el merge. Todo con
-dobles, sin procesos reales (protocolo-tests M-49): `dw.git`,
-`install.skill_dir`, `inbox.send`, `pr_watch._gh`, `_ancestor`,
-`_traer_revision`, `_candados_borrados` y `_lanzar_main_post_merge` son falsos;
-reales son `_actualizar_skill_instalada`, `_merge_pr` y el registro en
+dobles, sin procesos reales (protocolo-tests M-49): `dw_cierre.git`,
+`install.skill_dir`, `inbox.send`, `pr_watch._gh`, `dw_cierre._ancestor`,
+`dw_cierre._traer_revision`, `dw_cierre._candados_borrados` y `dw_cierre._lanzar_main_post_merge` son falsos;
+reales son `dw_cierre._actualizar_skill_instalada`, `dw_cierre._merge_pr` y el registro en
 gates.jsonl (archivos).
 """
 import json
@@ -21,7 +21,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-import dev_worktree as dw  # noqa: E402
+from dw import cierre as dw_cierre  # noqa: E402
 import inbox  # noqa: E402
 import install  # noqa: E402
 import pr_watch  # noqa: E402
@@ -79,7 +79,7 @@ class SkillAlDiaTest(unittest.TestCase):
         raise AssertionError(f"gh inesperado en el candado: {args!r}")
 
     def _parches_skill(self, enviar):
-        return (patch.object(dw, "git", side_effect=self._git),
+        return (patch.object(dw_cierre, "git", side_effect=self._git),
                 patch.object(install, "skill_dir", return_value=Path(self.skill)),
                 patch.object(inbox, "send", side_effect=enviar))
 
@@ -94,12 +94,12 @@ class SkillAlDiaTest(unittest.TestCase):
 
         git, skill_dir, send = self._parches_skill(_send)
         with git, skill_dir, send, \
-                patch.object(dw, "_ancestor", return_value=True), \
-                patch.object(dw, "_traer_revision", return_value=None), \
-                patch.object(dw, "_candados_borrados", return_value=None), \
+                patch.object(dw_cierre, "_ancestor", return_value=True), \
+                patch.object(dw_cierre, "_traer_revision", return_value=None), \
+                patch.object(dw_cierre, "_candados_borrados", return_value=None), \
                 patch.object(pr_watch, "_gh", side_effect=self._gh), \
-                patch.object(dw, "_lanzar_main_post_merge") as lanzar:
-            sha = dw._merge_pr(self.project, 1, lambda: self.head, ticket="T-1",
+                patch.object(dw_cierre, "_lanzar_main_post_merge") as lanzar:
+            sha = dw_cierre._merge_pr(self.project, 1, lambda: self.head, ticket="T-1",
                                post_merge={"root": "r", "pm": "PM-x"})
         return sha, lanzar, avisos
 
@@ -116,7 +116,7 @@ class SkillAlDiaTest(unittest.TestCase):
         git, skill_dir, send = self._parches_skill(
             lambda root, to, sender, text: avisos.append((to, text)))
         with git, skill_dir, send:
-            head = dw._actualizar_skill_instalada("r", "PM-x", ticket="T-1", pr=1)
+            head = dw_cierre._actualizar_skill_instalada("r", "PM-x", ticket="T-1", pr=1)
         self.assertEqual(head, self.skill_head)
         self.assertEqual(self.pulls, [["pull", "--ff-only"]])
         self.assertEqual(avisos, [])
@@ -127,7 +127,7 @@ class SkillAlDiaTest(unittest.TestCase):
         git, skill_dir, send = self._parches_skill(
             lambda root, to, sender, text: avisos.append((to, sender, text)) or "M-1")
         with git, skill_dir, send:
-            head = dw._actualizar_skill_instalada("r", "PM-x", ticket="T-1", pr=1)
+            head = dw_cierre._actualizar_skill_instalada("r", "PM-x", ticket="T-1", pr=1)
         self.assertIsNone(head)
         self.assertEqual([to for to, _, _ in avisos], ["PO", "PM-x"])
         for _, sender, text in avisos:
@@ -140,7 +140,7 @@ class SkillAlDiaTest(unittest.TestCase):
         git, skill_dir, send = self._parches_skill(
             lambda root, to, sender, text: avisos.append((to, text)) or "M-1")
         with git, skill_dir, send:
-            head = dw._actualizar_skill_instalada("r", "PM-x", ticket="T-1", pr=1)
+            head = dw_cierre._actualizar_skill_instalada("r", "PM-x", ticket="T-1", pr=1)
         self.assertIsNone(head)
         self.assertEqual([to for to, _ in avisos], ["PO", "PM-x"])
         self.assertTrue(all("[bloqueo]" in text for _, text in avisos))
@@ -151,7 +151,7 @@ class SkillAlDiaTest(unittest.TestCase):
         git, skill_dir, send = self._parches_skill(
             lambda root, to, sender, text: avisos.append(to) or "M-1")
         with git, skill_dir, send:
-            head = dw._actualizar_skill_instalada("r", None, ticket="T-1", pr=7)
+            head = dw_cierre._actualizar_skill_instalada("r", None, ticket="T-1", pr=7)
         self.assertIsNone(head)
         self.assertEqual(avisos, ["PO"])
 
