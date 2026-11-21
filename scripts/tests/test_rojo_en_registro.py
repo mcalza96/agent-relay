@@ -6,6 +6,8 @@
   base o head distintos invalidan la caché.
 - Sin tests nuevos o modificados → rechazo o excepción declarada; si los tests
   pasan sin el fix → rechazo (salvo excepción de refactor con --sin-rojo).
+- Si la corrida acotada no corrió ningún test (QTEST-4 fusionado: código 5 o
+  "Ran 0 tests") → rechazo "vacia" sin cachear: un pase vacuo no confirma rojo.
 - En mergear, --sin-rojo deja de existir como flag; un registro sin rojo y sin
   excepción no se mergea.
 - La revalidación del head (pull_identity) corre fuera del candado.
@@ -135,6 +137,21 @@ class RojoEnRegistroTest(unittest.TestCase):
         self.assertEqual([(f["etapa"], f["resultado"]) for f in self.filas], [("rojo-sin-fix", "ok")])
         motivo = "refactor: movimiento puro verificado a mano"
         self.assertEqual(self.rojo(sin_rojo=motivo), motivo)  # la excepción cubre el pasa-en-base
+
+    def test_suite_vacia_rechaza_igual_que_pase_vacuo(self):
+        # QTEST-4 fusionado con el rojo acotado: módulos que corren 0 tests
+        # (código 5 o "Ran 0 tests") no son rojo confirmado; rechaza con
+        # "ningún test" y deja su fila "vacia" sin cachear.
+        self.difflines = ["pkg/test_x.py"]
+        self.headfiles = ["pkg/test_x.py"]
+        self.codigo = 5
+        with self.assertRaisesRegex(ValueError, "no corrió ningún test"):
+            self.rojo(ticket="T-1", pr=1)
+        self.assertEqual([(f["etapa"], f["resultado"]) for f in self.filas], [("rojo-sin-fix", "vacia")])
+        self.assertEqual(len(self.corridas), 1)  # la vacía no se cachea: re-corre
+        with self.assertRaisesRegex(ValueError, "no corrió ningún test"):
+            self.rojo(ticket="T-1", pr=1)
+        self.assertEqual(len(self.corridas), 2)
 
     def test_tope_rechaza_y_no_cachea(self):
         self.difflines = ["pkg/test_x.py"]
