@@ -796,6 +796,12 @@ ES_TEST = re.compile(r"(^|/)(tests?|__tests__|spec)/|(^|/)test_[^/]*$|_test\.[^/
                      r"|\.(test|spec)\.[^/]+$|Test\.java$|_spec\.rb$")
 
 
+# ROJO-PROSA (dueño M-1122): la prosa no es producción para el rojo-sin-fix.
+# Un PR solo de .md no corre el rojo. Criterio en un solo punto, junto a
+# ES_TEST, como el gate incremental (P6).
+ES_PROSA = re.compile(r"\.md$")
+
+
 # MERGE-SIN-CEREMONIA P6 + MERGE-SIN-REGATE: la única lista de compartidos es
 # COMPARTIDOS (junto a ES_TEST, un solo lugar). Punto 6 (gate incremental):
 # archivos que obligan a suite completa aunque el diff sea mínimo; la
@@ -941,6 +947,17 @@ def _modulos_unittest(rutas: list) -> list:
 
 
 
+def _solo_prosa(project: str, base: str, head: str) -> bool:
+    """True si el diff base..head solo toca prosa (.md).
+
+    ROJO-PROSA: la prosa no es producción; un PR así no corre el rojo.
+    """
+    cambiados = [l for l in git(project, "diff", "--name-only", "--no-renames", base, head).splitlines()
+                 if l.strip()]
+    return bool(cambiados) and all(ES_PROSA.search(p) for p in cambiados)
+
+
+
 def _ruta_cache_rojo(project: str) -> Path:
     return Path(git(project, "rev-parse", "--path-format=absolute", "--git-common-dir")) / "scrum-rojo-verde"
 
@@ -999,6 +1016,8 @@ def _rojo_sin_fix(project: str, base: str, head: str, *, ticket: str | None = No
     correr y sin motivo, si ningún test falla sin el fix, o si la corrida
     acotada no corrió ningún test (QTEST-4: pase vacuo), rechaza: no registra.
     Un colgado (tope) no prueba nada: deja su fila y rechaza (fail-closed).
+    La prosa (.md) no es producción: un PR solo de prosa no corre el rojo y
+    devuelve None sin fila.
     """
     motivo = (sin_rojo or "").strip() or None
     base = _commit(project, base)
@@ -1021,6 +1040,8 @@ def _rojo_sin_fix(project: str, base: str, head: str, *, ticket: str | None = No
     rutas = _tests_del_pr(project, base, head)
     modulos = _modulos_unittest(rutas)
     if not modulos:
+        if _solo_prosa(project, base, head):
+            return None  # solo prosa: no hay fix que detectar, no corre el rojo
         raise ValueError(
             "rojo sin el fix: el PR no agrega ni modifica tests ejecutables sobre la base. "
             "Agrega al menos un test que falle sin el fix, o declara la excepción de refactor "
