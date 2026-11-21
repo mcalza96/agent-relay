@@ -48,7 +48,7 @@ pertinente; no levanta un servidor vacío para simular una revisión.
 
 ## Después del merge
 
-Vía normal, con el OK visual del dueño: `dev_worktree.py mergear <gestion/inbox> --pr <N>` (o
+Vía normal, con la aprobación que exija `merge_autoriza` (mergear la verifica): `dev_worktree.py mergear <gestion/inbox> --pr <N>` (o
 `--pedido <ID>`). Mergea con `--match-head-commit` el head que el PM registró (si cambió, rechaza sin
 mergear), toma el merge commit, ejecuta `cerrar --sincronizar` (gate, preview, worktree, rama,
 despliegue) y le manda al PM el encargo de marcar closed con la evidencia. Si el cierre falla, el merge
