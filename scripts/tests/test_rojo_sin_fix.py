@@ -2,17 +2,21 @@
 devuelta a la base y tiene que fallar. Atrapa el test escrito por IA que pasa aunque el fix no exista."""
 import contextlib
 import io
+import ast
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
 import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from integracion import salta_en_rapido
 from pathlib import Path
 from unittest.mock import patch
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from dw import cierre as dw_cierre, gate as dw_gate  # noqa: E402
 import dev_worktree as dw  # noqa: E402
 
@@ -81,6 +85,20 @@ class RojoSinFixTest(unittest.TestCase):
     def test_produccion_sin_test_bloquea(self):
         with self.assertRaisesRegex(ValueError, "--sin-rojo"):
             self.rojo(self.commit({"src.py": "def f(): return 2\n"}))
+
+    def test_solo_prosa_no_corre_el_rojo(self):
+        # ROJO-PROSA: un PR solo de .md no es producción: vuelve en silencio
+        # sin correr el rojo.
+        head = self.commit({"README.md": "# guía\n", "NOTAS.md": "texto\n"})
+        with patch.object(dw_gate, "_correr_en_temporal", wraps=dw_gate._correr_en_temporal) as correr:
+            self.assertIsNone(self.rojo(head))
+        correr.assert_not_called()
+
+    def test_prosa_no_enmascara_codigo_sin_detectar(self):
+        # ROJO-PROSA: prosa junto a .py sin test que lo detecte → rojo igual que hoy.
+        head = self.commit({"README.md": "# guía\n", "src.py": "def f(): return 2\n"})
+        with self.assertRaisesRegex(ValueError, "no agrega ni modifica tests ejecutables"):
+            self.rojo(head)
 
     def test_archivo_nuevo_de_produccion_se_borra_al_revertir(self):
         test = "import unittest, nuevo\nclass T(unittest.TestCase):\n    def test_g(self): self.assertEqual(nuevo.g(), 3)\n"
@@ -226,6 +244,72 @@ class SinRojoSubcomandoTest(unittest.TestCase):
         self.assertEqual(rc, 2)
         self.assertIsNone(data)
         self.assertIn("--sin-rojo solo vale en el retoque", err)
+
+
+
+class FlagsCitadosExistenEnArgparseTest(unittest.TestCase):
+    """Candado ROJO-PROSA punto 2: cada `--flag` citado en un mensaje de error
+    existe en el argparse.
+
+    Tras CORTE-DW el argparse vive en el shim `scripts/dev_worktree.py` y los
+    mensajes en `scripts/dw/`: se escanean ambos. Las citas a git externo
+    (`git rebase --continue`) quedan fuera: no son flags de la herramienta.
+    """
+
+    _FLAG_RE = re.compile(r"--[a-z][a-z0-9-]*")
+    _GIT_RE = re.compile(r"\bgit\b")
+
+    def _flags_de(self, nodo):
+        """Flags que define un primer argumento de `add_argument`.
+
+        Cubre el literal directo y el condicional del shim (`"--commit" if
+        ... else "--integrado"`): ambas ramas existen, una por subcomando.
+        """
+        if isinstance(nodo, ast.Constant) and isinstance(nodo.value, str) \
+                and nodo.value.startswith("--"):
+            return [nodo.value]
+        if isinstance(nodo, ast.IfExp):
+            return self._flags_de(nodo.body) + self._flags_de(nodo.orelse)
+        return []
+
+    def _literales_de_error(self, arbol):
+        for nodo in ast.walk(arbol):
+            if isinstance(nodo, ast.Raise):
+                for hijo in ast.walk(nodo):
+                    if isinstance(hijo, ast.Constant) and isinstance(hijo.value, str):
+                        yield hijo.value
+            elif isinstance(nodo, ast.Call):
+                fn = nodo.func
+                nombre = fn.attr if isinstance(fn, ast.Attribute) else getattr(fn, "id", "")
+                if nombre in ("exit", "error"):
+                    for hijo in ast.walk(nodo):
+                        if isinstance(hijo, ast.Constant) and isinstance(hijo.value, str):
+                            yield hijo.value
+
+    def test_toda_flag_citada_en_un_error_existe_en_argparse(self):
+        raiz = Path(__file__).resolve().parent.parent
+        fuentes = sorted((raiz / "dw").glob("*.py")) + [raiz / "dev_worktree.py"]
+        self.assertTrue(all(r.is_file() for r in fuentes), [str(r) for r in fuentes])
+        definidos, citados = set(), {}
+        for ruta in fuentes:
+            arbol = ast.parse(ruta.read_text(encoding="utf-8"), filename=str(ruta))
+            for nodo in ast.walk(arbol):
+                if isinstance(nodo, ast.Call):
+                    fn = nodo.func
+                    nombre = fn.attr if isinstance(fn, ast.Attribute) else getattr(fn, "id", "")
+                    if nombre == "add_argument":
+                        for arg in nodo.args:
+                            for flag in self._flags_de(arg):
+                                definidos.add(flag)
+                            break
+            for literal in self._literales_de_error(arbol):
+                if self._GIT_RE.search(literal):
+                    continue
+                for flag in self._FLAG_RE.findall(literal):
+                    citados.setdefault(flag, []).append(ruta.name)
+        self.assertTrue(definidos, "no se encontró ningún --flag en el argparse")
+        faltantes = {f: sorted(set(rs)) for f, rs in citados.items() if f not in definidos}
+        self.assertEqual(faltantes, {})
 
 
 
