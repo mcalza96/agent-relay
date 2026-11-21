@@ -6,6 +6,11 @@
     inbox.py ack inbox/ PM-ui M-3 M-4    mark them read, after acting on them
     inbox.py pending inbox/ --titulo PM-ui --sesion <id>  la línea de ese buzón si tiene no leídos, o nada
     inbox.py check inbox/ --max-hours 4  flag messages unread for longer than that
+    inbox.py esperar inbox/ --pm PM-ui --id M-1 M-2 --disparador "..."
+        declara qué espera el PM y su disparador concreto (toda espera nombra
+        su disparador; «esperar al próximo wake» sin disparador se rechaza)
+    inbox.py espera-cumplida inbox/ --pm PM-ui
+        disparador cumplido: avisa al PM con los IDs esperados y limpia
     inbox.py hook inbox/ < event.json    for a Claude Code hook: `pending`, never fails
 
 Each mailbox is inbox/<PM>.md, named like the `TO:` of that PM's prompts. A message is one row:
@@ -61,6 +66,13 @@ BLOQUEO_RE = re.compile(r"\[bloqueo\]", re.IGNORECASE)
 # (wake avisa «[bloqueo] PM-x M-N sin leer», barrido/lanzador/check también
 # emiten) nunca exigen respuesta ni responden: no se escala la escalada.
 SISTEMA = frozenset({"check", "wake", "barrido", "lanzador"})
+
+ESPERAS = ".esperas.json"  # espera declarada por buzon: {pm: {ids, disparador, declarada}}
+# Regla escrita (CUELLOS 2026-11-20): toda espera nombra su disparador;
+# «esperar al próximo wake» sin disparador sigue siendo ATASCO.
+SIN_DISPARADOR_RE = re.compile(r"^\s*(al|el)?\s*pr[oó]ximo\s+wake\s*$", re.IGNORECASE)
+# La escalada de wake al PO: «[bloqueo] <buzon> <M-id> ...» (sender wake).
+ESCALA_WAKE_RE = re.compile(r"^\s*\[bloqueo\]\s+(\S+)\s+(M-\d+)\b", re.IGNORECASE)
 
 
 @dataclass
@@ -223,6 +235,15 @@ def send(root: str, to: str, sender: str, text: str, when: str | None = None) ->
         raise ValueError("empty message")
     if not NAME.match(sender):
         raise ValueError(f"bad sender {sender!r}")
+    if sender == "wake":
+        # ESPERA-DECLARADA: la escalada de wake («[bloqueo] <buzon> <M-id>»
+        # al PO) respeta la espera declarada pendiente: cubierto no se escala
+        # como bloqueo mientras su disparador sigue pendiente.
+        esc = ESCALA_WAKE_RE.match(text)
+        if esc and espera_cubre(root, esc.group(1), esc.group(2)):
+            trig = (espera_de(root, esc.group(1)) or {}).get("disparador", "?")
+            raise ValueError(f"espera declarada pendiente: {esc.group(1)} {esc.group(2)} "
+                             f"(disparador: {trig}): wake no escala bloqueo")
     adv = _aviso_imperativo(text)
     if adv:
         print(f"advertencia: [aviso] con imperativo '{adv}' — si pide hacer algo usa [encargo] (references/inbox.md)", file=sys.stderr)
@@ -902,8 +923,11 @@ def _diagnostico_buzon(root: str, pm: str, noleidos: list[Message], lineas: list
         _guardar_estado(root, _e)
     abiertos = sorted(f"{pm2} {m2.id}" for pm2, m2 in pendientes
                       if m2.sender == pm and BLOQUEO_RE.search(m2.text))
-    repetidos = [mid for mid, n in conteos.items() if n >= u["dp_atasco_wakes"]]
-    topados = [mid for mid, n in conteos.items() if n > u["dp_tope_reenvios"]]
+    repetidos = [mid for mid, n in conteos.items()
+                 if n >= u["dp_atasco_wakes"] and not espera_cubre(root, pm, mid)]
+    topados = [mid for mid, n in conteos.items()
+               if n > u["dp_tope_reenvios"] and not espera_cubre(root, pm, mid)]
+    cubiertos = sorted(mid for mid in conteos if espera_cubre(root, pm, mid))
     if abiertos:
         # ESCALA-DUENO R3 (rework claude M-613): el [bloqueo] que el PM ENVIÓ
         # vive en el buzón del PO, no en mensajes propios: PM bloqueado si
@@ -923,6 +947,12 @@ def _diagnostico_buzon(root: str, pm: str, noleidos: list[Message], lineas: list
         veredicto = f"ATASCO ({sesion_txt}; {detalle})"
         hace = f" hace {mins:.0f} min" if mins is not None else ""
         flag = f"{pm}: ATASCO sesion inactiva{hace} y sin leer repetido ({detalle})"
+    elif cubiertos:
+        # ESPERA-DECLARADA: lo cubierto por una espera pendiente no es ATASCO.
+        trig = (espera_de(root, pm) or {}).get("disparador", "?")
+        veredicto = (f"espera declarada: {', '.join(cubiertos)} "
+                     f"(disparador: {trig})")
+        flag = None
     else:
         veredicto, flag = "sin atasco", None
     linea = (f"{pm}: ultimo wake: {ultimo or 'sin wakes'}; {sesion_txt}; "
@@ -983,6 +1013,81 @@ def _cargar_estado(root: str) -> dict:
 
 def _guardar_estado(root: str, estado: dict) -> None:
     write_request(os.path.join(root, ESTADO_CHECK), estado)
+
+
+def _leer_esperas(root: str) -> dict:
+    try:
+        with open(os.path.join(root, ESPERAS), encoding="utf-8") as f:
+            datos = json.load(f)
+            return datos if isinstance(datos, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def declarar_espera(root: str, pm: str, ids: list[str], disparador: str,
+                    when: str | None = None) -> dict:
+    """El PM declara qué M-ids espera y su disparador concreto.
+
+    Regla escrita (CUELLOS 2026-11-20): toda espera nombra su disparador;
+    «esperar al próximo wake» sin disparador sigue siendo ATASCO (se rechaza
+    aquí). Mientras sigue pendiente, `check` no la marca ATASCO y `wake` no
+    la escala como bloqueo; cumplido el disparador, `cumplir_espera` avisa al
+    PM con los IDs esperados. Reemplaza la declaración previa de ese buzón.
+    """
+    if not NAME.match(pm):
+        raise ValueError(f"bad mailbox name {pm!r}: use the PM's name, e.g. PM-ui")
+    ids = list(dict.fromkeys(ids))
+    if not ids or any(not re.fullmatch(r"M-\d+", i) for i in ids):
+        raise ValueError("la espera declara qué M-ids espera, ej. M-1 M-2")
+    trig = (disparador or "").strip()
+    if not trig or SIN_DISPARADOR_RE.match(trig):
+        raise ValueError("toda espera nombra su disparador concreto: "
+                         "«esperar al próximo wake» sin disparador sigue siendo ATASCO")
+    datos = _leer_esperas(root)
+    datos[pm] = {"ids": ids, "disparador": trig, "declarada": when or now()}
+    write_request(os.path.join(root, ESPERAS), datos)
+    return datos[pm]
+
+
+def esperas(root: str) -> dict:
+    """Todas las esperas declaradas pendientes, por buzón."""
+    datos = _leer_esperas(root)
+    return {pm: v for pm, v in datos.items() if isinstance(v, dict)}
+
+
+def espera_de(root: str, pm: str) -> dict | None:
+    """La espera declarada pendiente de ese buzón, o None."""
+    reg = _leer_esperas(root).get(pm)
+    return reg if isinstance(reg, dict) else None
+
+
+def espera_cubre(root: str, pm: str, mid: str) -> bool:
+    """Si el buzón tiene espera declarada pendiente que nombra ese M-id.
+
+    Lo que `check` (diagnóstico) y `wake` (escalada de [bloqueo]) leen para
+    respetar la espera: lo cubierto no es ATASCO ni se escala.
+    """
+    reg = espera_de(root, pm)
+    return bool(reg) and mid in (reg.get("ids") or [])
+
+
+def cumplir_espera(root: str, pm: str, when: str | None = None) -> str:
+    """Disparador cumplido: avisa al PM con los IDs esperados y limpia.
+
+    El aviso ([aviso]) despierta al PM por la maquinaria normal de wake; el
+    PM actúa sobre lo esperado y hace `ack`. Sin espera pendiente: error.
+    """
+    reg = espera_de(root, pm)
+    if not reg:
+        raise ValueError(f"{pm}: sin espera declarada pendiente")
+    mid = send(root, pm, "check",
+               f"[aviso] espera cumplida ({reg.get('disparador', '?')}): "
+               f"lo esperado ({', '.join(reg.get('ids') or [])}) ya puede atenderse",
+               when)
+    datos = _leer_esperas(root)
+    datos.pop(pm, None)
+    write_request(os.path.join(root, ESPERAS), datos)
+    return mid
 
 
 def _vigilancia(root: str, gestion: str, today: datetime.datetime, estado: dict,
@@ -1578,6 +1683,13 @@ def diagnostico(root: str, today: datetime.datetime | None = None,
             age = age_hours(m.sent, today)
             hace = f"hace {age:.0f} h" if age is not None else "fecha ilegible"
             etiqueta = "decisión" if DECISION_RE.search(m.text) else "bloqueo"
+            if espera_cubre(root, pm, m.id):
+                # ESPERA-DECLARADA: pendiente cubierto por una espera con
+                # disparador: ni línea de pendiente, ni flag, ni escalada.
+                trig = (espera_de(root, pm) or {}).get("disparador", "?")
+                lineas.append(f"espera declarada: {pm} {m.id} de {m.sender} {hace} "
+                              f"(disparador: {trig}): {m.text}")
+                continue
             lineas.append(f"{etiqueta} pendiente: {pm} {m.id} de {m.sender} {hace}: {m.text}")
             flags.append(f"{pm}: {etiqueta} {m.id} pendiente {hace}")
             if age is not None and age * 60 >= umbral_escala and not _ya_escalado(root, pm, m):
@@ -1666,6 +1778,17 @@ def main(argv: list[str] | None = None) -> int:
     c = sub.add_parser("check", help="flag messages unread for too long")
     c.add_argument("root")
     c.add_argument("--max-hours", type=float, default=4)
+    e = sub.add_parser("esperar", help="declara qué M-ids espera el PM y su disparador concreto")
+    e.add_argument("root")
+    e.add_argument("--pm", required=True, help="buzón que espera, ej. PM-ui")
+    e.add_argument("--id", dest="ids", nargs="+", required=True,
+                   help="M-ids esperados, ej. M-1 M-2")
+    e.add_argument("--disparador", required=True,
+                   help="disparador concreto; «próximo wake» solo no vale")
+    ec = sub.add_parser("espera-cumplida",
+                        help="disparador cumplido: avisa al PM con lo esperado y limpia")
+    ec.add_argument("root")
+    ec.add_argument("--pm", required=True, help="buzón en espera, ej. PM-ui")
     h = sub.add_parser("hook", help="for a Claude Code hook: prints `pending`, never fails")
     h.add_argument("root")
     g = sub.add_parser("registrar", help="da de alta la sesion de este buzon en su harness")
@@ -1720,6 +1843,12 @@ def main(argv: list[str] | None = None) -> int:
             out = pending(args.root, buzon_propio(args.root, titulo=args.titulo, sesion=args.sesion))
             if out:
                 print(out)
+        elif args.cmd == "esperar":
+            reg = declarar_espera(args.root, args.pm, args.ids, args.disparador)
+            print(f"espera declarada: {args.pm} {', '.join(reg['ids'])} "
+                  f"(disparador: {reg['disparador']})")
+        elif args.cmd == "espera-cumplida":
+            print(cumplir_espera(args.root, args.pm))
         elif args.cmd == "relevada":
             estado, buzon, vigente = relevo_estado(args.root, args.sesion, args.db)
             if estado == "relevada":
