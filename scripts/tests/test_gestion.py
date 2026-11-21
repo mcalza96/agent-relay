@@ -28,6 +28,9 @@ import wake  # noqa: E402
 import wake_nucleo
 import worktree_fixture  # noqa: E402
 
+# Candado global: mira toda la suite o todo el árbol; el gate incremental lo corre siempre.
+CANDADO_GLOBAL = True
+
 
 def _files_to_check():
     # Producción, excluye tests y la propia gestión

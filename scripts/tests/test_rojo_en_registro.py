@@ -28,6 +28,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from dw import cierre as dw_cierre, entrega as dw_entrega, gate as dw_gate, nucleo as dw_nucleo, registro as dw_registro  # noqa: E402
 import dev_worktree as dw  # noqa: E402
 import inbox  # noqa: E402
 import pr_watch  # noqa: E402
@@ -53,17 +54,20 @@ class RojoEnRegistroTest(unittest.TestCase):
         self.corridas = []
         self.codigo = 1
         self.filas = []
-        git = patch.object(dw, "git", side_effect=self.git_falso)
-        git.start()
-        self.addCleanup(git.stop)
-        correr = patch.object(dw, "_correr_en_temporal", side_effect=self.correr_falso)
+        git_gate = patch.object(dw_gate, "git", side_effect=self.git_falso)
+        git_gate.start()
+        self.addCleanup(git_gate.stop)
+        git_nucleo = patch.object(dw_nucleo, "git", side_effect=self.git_falso)
+        git_nucleo.start()
+        self.addCleanup(git_nucleo.stop)
+        correr = patch.object(dw_gate, "_correr_en_temporal", side_effect=self.correr_falso)
         correr.start()
         self.addCleanup(correr.stop)
-        fila = patch.object(dw, "_registrar_gate",
+        fila = patch.object(dw_gate, "_registrar_gate",
                              side_effect=lambda proyecto, f: self.filas.append(f))
         fila.start()
         self.addCleanup(fila.stop)
-        gate = patch.object(dw, "gate", side_effect=AssertionError("el rojo nunca corre la suite completa"))
+        gate = patch.object(dw_gate, "gate", side_effect=AssertionError("el rojo nunca corre la suite completa"))
         gate.start()
         self.addCleanup(gate.stop)
 
@@ -87,7 +91,7 @@ class RojoEnRegistroTest(unittest.TestCase):
         return self.codigo
 
     def rojo(self, **kwargs):
-        return dw._rojo_sin_fix("proyecto", BASE, HEAD, **kwargs)
+        return dw_gate._rojo_sin_fix("proyecto", BASE, HEAD, **kwargs)
 
     def test_detecta_cachea_y_nunca_corre_la_suite(self):
         self.difflines = ["pkg/test_x.py"]
@@ -97,7 +101,7 @@ class RojoEnRegistroTest(unittest.TestCase):
         self.assertIn("pkg.test_x", self.corridas[0])
         self.assertNotIn("discover", self.corridas[0])
         self.assertEqual([(f["etapa"], f["resultado"]) for f in self.filas], [("rojo-sin-fix", "rojo")])
-        with patch.object(dw, "_correr_en_temporal",
+        with patch.object(dw_gate, "_correr_en_temporal",
                           side_effect=AssertionError("el par cacheado no re-corre")):
             self.assertIsNone(self.rojo(ticket="T-1", pr=1))
         self.assertEqual(len(self.filas), 1)  # el cacheado no deja fila nueva
@@ -107,8 +111,8 @@ class RojoEnRegistroTest(unittest.TestCase):
         self.headfiles = ["pkg/test_x.py"]
         self.assertIsNone(self.rojo())
         self.assertEqual(len(self.corridas), 1)
-        with patch.object(dw, "_commit", side_effect=[BASE, "d" * 40]):
-            self.assertIsNone(dw._rojo_sin_fix("proyecto", BASE, "d" * 40))
+        with patch.object(dw_gate, "_commit", side_effect=[BASE, "d" * 40]):
+            self.assertIsNone(dw_gate._rojo_sin_fix("proyecto", BASE, "d" * 40))
         self.assertEqual(len(self.corridas), 2)
 
     def test_sin_tests_rechaza_y_excepcion_declara(self):
@@ -122,7 +126,7 @@ class RojoEnRegistroTest(unittest.TestCase):
         self.assertEqual(self.corridas, [])  # la excepción no corre nada
         self.assertEqual([(f["etapa"], f["resultado"], f["motivo"]) for f in self.filas],
                          [("rojo-sin-fix", "excepcion", motivo)])
-        with patch.object(dw, "_correr_en_temporal",
+        with patch.object(dw_gate, "_correr_en_temporal",
                           side_effect=AssertionError("la excepción cacheada no corre")):
             self.assertEqual(self.rojo(sin_rojo=motivo), motivo)
         with self.assertRaisesRegex(ValueError, '--sin-rojo'):
@@ -156,11 +160,11 @@ class RojoEnRegistroTest(unittest.TestCase):
     def test_tope_rechaza_y_no_cachea(self):
         self.difflines = ["pkg/test_x.py"]
         self.headfiles = ["pkg/test_x.py"]
-        with patch.object(dw, "_correr_en_temporal", side_effect=dw.TopeExcedido("colgado")):
+        with patch.object(dw_gate, "_correr_en_temporal", side_effect=dw_gate.TopeExcedido("colgado")):
             with self.assertRaisesRegex(ValueError, "excedió el tope"):
                 self.rojo()
         self.assertEqual([(f["etapa"], f["resultado"]) for f in self.filas], [("rojo-sin-fix", "tope")])
-        with patch.object(dw, "_correr_en_temporal", side_effect=dw.TopeExcedido("colgado")):
+        with patch.object(dw_gate, "_correr_en_temporal", side_effect=dw_gate.TopeExcedido("colgado")):
             with self.assertRaisesRegex(ValueError, "excedió el tope"):
                 self.rojo()
         self.assertEqual(len(self.filas), 2)  # el tope no se cachea: no prueba nada
@@ -188,12 +192,12 @@ class RojoEnRegistroTest(unittest.TestCase):
 
     def test_mergear_exige_rojo_o_excepcion(self):
         with self.assertRaisesRegex(ValueError, "sin rojo"):
-            dw._exigir_rojo_registrado({"pr": 1, "pr_head": HEAD}, 1)
-        dw._exigir_rojo_registrado({"pr": 1, "pr_head": HEAD,
+            dw_cierre._exigir_rojo_registrado({"pr": 1, "pr_head": HEAD}, 1)
+        dw_cierre._exigir_rojo_registrado({"pr": 1, "pr_head": HEAD,
                                     "rojo": {"base": BASE, "head": HEAD}}, 1)
-        dw._exigir_rojo_registrado({"pr": 1, "pr_head": HEAD, "sin_rojo": "refactor"}, 1)
+        dw_cierre._exigir_rojo_registrado({"pr": 1, "pr_head": HEAD, "sin_rojo": "refactor"}, 1)
         with self.assertRaisesRegex(ValueError, "sin rojo"):
-            dw._exigir_rojo_registrado({"pr": 1, "pr_head": HEAD,
+            dw_cierre._exigir_rojo_registrado({"pr": 1, "pr_head": HEAD,
                                         "rojo": {"base": BASE, "head": "f" * 40}}, 1)
 
 
@@ -206,7 +210,7 @@ class RojoEnRegistroIntegracionTest(DevWorktreeFixture, unittest.TestCase):
         # ninguna de sus llamadas ve el candado tomado.
         e = self.launch()
         sha = self.commit(e)
-        dw.deliver(str(self.root), e["id"], sha, e["directory"])
+        dw_entrega.deliver(str(self.root), e["id"], sha, e["directory"])
         nivel = [0]
         real_lock = inbox.launch_lock
 
@@ -239,13 +243,13 @@ class RojoEnRegistroIntegracionTest(DevWorktreeFixture, unittest.TestCase):
         self.git("add", "solo.txt", repo=e["directory"])
         self.git("commit", "-qm", "cambio sin tests", repo=e["directory"])
         sha = self.git("rev-parse", "HEAD", repo=e["directory"])
-        dw.deliver(str(self.root), e["id"], sha, e["directory"])
+        dw_entrega.deliver(str(self.root), e["id"], sha, e["directory"])
         with self.assertRaisesRegex(ValueError, "no agrega ni modifica tests"):
             self.register_pr(e, sha)
         motivo = "refactor: movimiento puro verificado a mano"
-        resultado = dw.register_pr(str(self.root), e["id"], 1, sha, sin_rojo=motivo)
+        resultado = dw_registro.register_pr(str(self.root), e["id"], 1, sha, sin_rojo=motivo)
         self.assertEqual(resultado["sin_rojo"], motivo)
-        recibo = json.loads(dw.receipt(str(self.root), e["id"]).read_text())
+        recibo = json.loads(dw_nucleo.receipt(str(self.root), e["id"]).read_text())
         self.assertEqual(recibo["sin_rojo"], motivo)
         filas = [json.loads(linea) for linea in
                  (self.root.parent / ".sesiones" / "gates.jsonl").read_text().splitlines()

@@ -16,13 +16,13 @@ import unittest
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
 import tests  # noqa: E402,F401 -- ejecuta scripts/tests/__init__.py (logica unica)
-import dev_worktree as dw  # noqa: E402 -- lee VERIFICAR_COMMIT_LOCK_DIR en cada llamada
+from dw import gate as dw_gate  # noqa: E402 -- lee VERIFICAR_COMMIT_LOCK_DIR en cada llamada
 
 
 class AislaCandadoTest(unittest.TestCase):
     def test_ve_dir_propio_y_no_el_global(self):
         lock = os.environ.get("VERIFICAR_COMMIT_LOCK_DIR")
         self.assertTrue(lock, "VERIFICAR_COMMIT_LOCK_DIR no fijado por scripts/tests/__init__.py")
-        self.assertNotEqual(lock, dw.GATE_LOCK)
+        self.assertNotEqual(lock, dw_gate.GATE_LOCK)
         self.assertTrue(os.path.isdir(lock), lock)
-        self.assertEqual(dw._candado_ruta(), lock)
+        self.assertEqual(dw_gate._candado_ruta(), lock)

@@ -2,7 +2,7 @@
 
 Fija VERIFICAR_COMMIT_LOCK_DIR a un tempdir propio de este proceso para que
 ningun test vea el candado global de maquina (/private/tmp/verificar-commit.lock,
-GATE_LOCK en scripts/dev_worktree.py). Sin esto, un test que corre gate() duerme
+GATE_LOCK en scripts/dw/gate.py). Sin esto, un test que corre gate() duerme
 de a 5 s en _tomar_candado() si otro gate o suite en la misma maquina tiene el
 candado tomado (asi salio el outlier de 397 s de la medicion de claude).
 
@@ -41,6 +41,12 @@ import unittest as _pruebas
 
 _TOPE_POR_TEST_S = 10
 _excesos_tope = []
+
+# Presupuesto del conjunto de candados globales (los módulos con `CANDADO_GLOBAL = True`,
+# que el gate incremental corre siempre): decisión del dueño, 2026-11-21. Solo se sube con su
+# OK. Se acumula en la misma corrida (sin re-correrlos) y es aviso, no rojo, por la carga.
+TOPE_GLOBALES_S = 10.0
+_tiempo_globales = {}
 
 # Protocolo de tests (dueño 2026-11-20): un test UNITARIO no lanza procesos
 # reales (git, node, CLI). Solo lo marcado con `integracion` puede hacerlo; el
@@ -106,6 +112,9 @@ def _run_con_tope(self, result=None):
         segundos = _ahora() - inicio
     except Exception:
         return
+    modulo = _sys.modules.get(type(self).__module__)
+    if getattr(modulo, "CANDADO_GLOBAL", False) is True:
+        _tiempo_globales[modulo.__name__] = _tiempo_globales.get(modulo.__name__, 0.0) + segundos
     if segundos > _TOPE_POR_TEST_S:
         _excesos_tope.append((self.id(), round(segundos, 3)))
     elif not _actual["integracion"] and segundos > _PRESUPUESTO_UNITARIO_S:
@@ -129,7 +138,27 @@ def _resumen_tope():
               + ", ".join(f"{i} ({s} s)" for i, s in sorted(_unitarios_lentos)[:20]))
 
 
+def _linea_globales(tiempos, tope=None):
+    """`[presupuesto-globales] ...` para {módulo: segundos}, o None si no corrió ninguno."""
+    if not tiempos:
+        return None
+    tope = TOPE_GLOBALES_S if tope is None else tope
+    total = sum(tiempos.values())
+    if total <= tope:
+        return f"[presupuesto-globales] {total:.1f} s de {tope:.1f} s"
+    lentos = sorted(tiempos.items(), key=lambda kv: -kv[1])[:3]
+    return (f"[presupuesto-globales] {total:.1f} s supera {tope:.1f} s: "
+            + ", ".join(f"{m} ({t:.1f} s)" for m, t in lentos))
+
+
+def _resumen_globales():
+    linea = _linea_globales(_tiempo_globales)
+    if linea:
+        print(linea)
+
+
 atexit.register(_resumen_tope)
+atexit.register(_resumen_globales)
 
 # Semáforo QTEST-6 paso 7 (dueño vía claude M-901), anidación P7-R2:
 # tope de suites completas con un solo punto de entrada. Guard: la suite

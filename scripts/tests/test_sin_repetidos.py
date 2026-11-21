@@ -8,6 +8,9 @@ import glob
 import os
 import unittest
 
+# Candado global: mira toda la suite o todo el árbol; el gate incremental lo corre siempre.
+CANDADO_GLOBAL = True
+
 AQUI = os.path.dirname(os.path.abspath(__file__))
 CONSTANTES = {"assertTrue", "assertFalse", "assertIsNotNone", "assertIsNone"}
 

@@ -29,7 +29,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-import dev_worktree as dw  # noqa: E402
+from dw import gate as dw_gate  # noqa: E402
+import dev_worktree as dw  # noqa: E402 -- hasattr sobre el CLI delgado
 import gestion  # noqa: E402
 import umbrales  # noqa: E402
 
@@ -118,7 +119,7 @@ class PoliticaTestsTest(unittest.TestCase):
         with patch.dict(os.environ, {"JUNIT_MODE": mode}):
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf):
-                salido = dw.gate(str(self.repo), sha)
+                salido = dw_gate.gate(str(self.repo), sha)
         return salido, buf.getvalue()
 
     def sin_temporales(self):
@@ -240,7 +241,7 @@ class PoliticaTestsTest(unittest.TestCase):
         sha = self.git("rev-parse", "HEAD")
         with patch.dict(os.environ, {"JUNIT_MODE": "ok"}):
             with self.assertRaises(ValueError):
-                dw.gate(str(self.repo), sha)
+                dw_gate.gate(str(self.repo), sha)
         fila = self.filas()[-1]
         self.assertEqual(fila["resultado"], "rojo")
         self.assertNotIn("avisos", fila)
@@ -279,7 +280,7 @@ class PoliticaTestsTest(unittest.TestCase):
         self.assertEqual(self.filas(), [])
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
-            dw._rojo_sin_fix(str(self.repo), base, head)
+            dw_gate._rojo_sin_fix(str(self.repo), base, head)
         self.assertNotIn("[politica-tests]", buf.getvalue())
         filas = self.filas()
         self.assertEqual(len(filas), 1)
@@ -313,7 +314,7 @@ class PoliticaTestsTest(unittest.TestCase):
         self.assertEqual(self.filas(), [])
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
-            dw._rojo_sin_fix(str(self.repo), base, head)
+            dw_gate._rojo_sin_fix(str(self.repo), base, head)
         self.assertNotIn("[politica-tests]", buf.getvalue())
         filas = self.filas()
         self.assertEqual(len(filas), 1)

@@ -10,7 +10,8 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]/"adapters/opencode"))
 import test_dev_worktree as fixtures
-import dev_worktree as dw
+from dw import nucleo as dw_nucleo
+import dev_worktree as dw  # noqa: E402 -- puente lanzar.py: patch.object(dw, "prepare")
 import gestion
 import inbox
 import lanzar
@@ -125,7 +126,7 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual(wake_nucleo._managed_commits(str(self.root),entry),[])
         sha=self.commit(entry);self.deliver(entry,sha)
         self.assertEqual(wake_nucleo._managed_commits(str(self.root),entry),[sha])
-        path=dw.receipt(str(self.root),entry['id'])
+        path=dw_nucleo.receipt(str(self.root),entry['id'])
         data=json.loads(path.read_text());data['session']='ses_ajena';path.write_text(json.dumps(data))
         self.assertEqual(wake_nucleo._managed_commits(str(self.root),entry),[])
 
