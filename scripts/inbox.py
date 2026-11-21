@@ -1382,20 +1382,15 @@ def _edad_fila(celdas: list[str], today: datetime.datetime) -> float | None:
     return minutos
 
 
-def _linea_en_main(project: str, branch: str, base: str | None) -> str | None:
-    """SHA del main local si el head de la rama ya esta ahi, o None.
+def _head_en_main(project: str, head: str) -> str | None:
+    """SHA del main local si `head` ya esta ahi, o None.
 
     Sin red (sin fetch): si el head es ancestro del main local, el merge ya
     ocurrio; un main local atrasado solo retrasa el aviso, nunca lo inventa.
-    Sin trabajo propio (head == base) no hay nada que cerrar.
     """
-    if not project or not branch:
+    if not project or not head:
         return None
     try:
-        head = subprocess.run(["git", "-C", project, "rev-parse", branch],
-                              capture_output=True, text=True).stdout.strip()
-        if not head or (base and head == base):
-            return None
         main = None
         for ref in ("refs/heads/main", "refs/remotes/origin/main"):
             r = subprocess.run(["git", "-C", project, "rev-parse", ref],
@@ -1410,6 +1405,25 @@ def _linea_en_main(project: str, branch: str, base: str | None) -> str | None:
         return main if viejo.returncode == 0 else None
     except Exception:
         return None
+
+
+def _linea_en_main(project: str, branch: str, base: str | None) -> str | None:
+    """SHA del main local si el head de la rama ya esta ahi, o None.
+
+    Sin red (sin fetch): si el head es ancestro del main local, el merge ya
+    ocurrio; un main local atrasado solo retrasa el aviso, nunca lo inventa.
+    Sin trabajo propio (head == base) no hay nada que cerrar.
+    """
+    if not project or not branch:
+        return None
+    try:
+        head = subprocess.run(["git", "-C", project, "rev-parse", branch],
+                              capture_output=True, text=True).stdout.strip()
+        if not head or (base and head == base):
+            return None
+    except Exception:
+        return None
+    return _head_en_main(project, head)
 
 
 def _oportunidades(root: str, gestion: str, today: datetime.datetime, db, estado: dict,
@@ -1469,12 +1483,14 @@ def _oportunidades(root: str, gestion: str, today: datetime.datetime, db, estado
                  f"Accion: declara sus archivos en epic-*/tickets/{t}.md o muevelo a dropped: "
                  f"python3 scripts/status.py marcar {gestion} {t} dropped --nota <porque>", t))
 
+    cerradas: set[str] = set()
     for ln in _lineas_abiertas(root):
         sha_main = _linea_en_main(ln.get("project") or "", ln.get("branch") or "",
                                   ln.get("base"))
         if not sha_main:
             continue
         nombre = ln.get("linea") or ln.get("branch")
+        cerradas.add(str(nombre))
         items.append(
             (f"cierre pendiente: la linea {nombre} ({ln.get('pm') or '?'}) ya esta en main "
              f"({sha_main[:12]}). Comando: python3 scripts/dev_worktree.py cerrar {root} "
@@ -1491,7 +1507,7 @@ def _oportunidades(root: str, gestion: str, today: datetime.datetime, db, estado
             (f"espera: {t} ({epic}) reported hace {minutos:.0f} min: {_estado(celdas)}. "
              f"Accion: revisalo en STATUS y cierralo o devuelvelo", t))
 
-    for pid, path, datos, _pm, ticket in abiertas:
+    for pid, path, datos, pm, ticket in abiertas:
         if "pr" not in datos:
             continue
         try:
@@ -1499,6 +1515,22 @@ def _oportunidades(root: str, gestion: str, today: datetime.datetime, db, estado
         except OSError:
             continue
         if quieto <= umbral_espera:
+            continue
+        sha_main = _head_en_main(datos.get("project") or "", datos.get("pr_head") or "")
+        if sha_main is not None:
+            nombre = datos.get("linea")
+            if nombre and str(nombre) in cerradas:
+                continue
+            if nombre:
+                items.append(
+                    (f"cierre pendiente: la linea {nombre} ({pm or '?'}) ya esta en main "
+                     f"({sha_main[:12]}). Comando: python3 scripts/dev_worktree.py cerrar {root} "
+                     f"--linea {nombre} --integrado {sha_main} --sincronizar", str(nombre)))
+            else:
+                items.append(
+                    (f"cierre pendiente: el pedido {pid} ({ticket or pid}) ya esta en main "
+                     f"({sha_main[:12]}). Comando: python3 scripts/dev_worktree.py cerrar {root} "
+                     f"--pedido {pid} --integrado {sha_main} --sincronizar", str(pid)))
             continue
         items.append(
             (f"espera: PR #{datos['pr']} ({ticket or pid}) registrado hace {quieto:.0f} min "

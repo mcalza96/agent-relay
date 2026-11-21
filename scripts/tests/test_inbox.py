@@ -595,5 +595,99 @@ class RelevadaTest(unittest.TestCase):
         self.assertEqual((code, out.strip()), (0, "ajena"))
 
 
+class CierrePendienteTest(unittest.TestCase):
+    """CIERRE-PENDIENTE (bug M-1680, caso PR 91): el aviso «PR sin merge» pedia
+    algo imposible cuando el pr_head ya estaba en main. Mergeada -> aviso de
+    cierre pendiente con su comando; no mergeada -> espera igual que antes."""
+
+    MAIN = "a" * 40
+    HEAD = "b" * 40
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = os.path.join(self.tmp.name, "inbox")
+        os.makedirs(self.root)
+
+    def _corre(self, entregas, lineas=(), head_en_main=None, linea_en_main=None,
+               umbral=30):
+        recibo = os.path.join(self.tmp.name, "entrega.delivery")
+        with open(recibo, "w", encoding="utf-8") as f:
+            f.write("{}\n")
+        hoy = datetime.datetime.now().astimezone()
+        pasado = hoy.timestamp() - (umbral + 10) * 60
+        os.utime(recibo, (pasado, pasado))
+        abiertas = [(pid, recibo, datos, pm, ticket)
+                    for pid, datos, pm, ticket in entregas]
+        with mock.patch.object(inbox, "_entregas_abiertas", return_value=abiertas), \
+             mock.patch.object(inbox, "_lineas_abiertas", return_value=list(lineas)), \
+             mock.patch.object(inbox, "_linea_en_main", return_value=linea_en_main), \
+             mock.patch.object(inbox, "_head_en_main",
+                               side_effect=lambda p, h: head_en_main
+                               if (p and h) else None) as head, \
+             mock.patch.object(inbox, "_pms_libres", return_value=[]), \
+             mock.patch.object(inbox, "_archivos_pr_por_pm", return_value={}), \
+             mock.patch.object(inbox.umbrales, "leer",
+                               return_value={"po_espera_min": umbral}):
+            estado: dict = {}
+            lineas_out, _flags = inbox._oportunidades(self.root, "gestion", hoy,
+                                                     None, estado, [], {})
+        return lineas_out, head
+
+    def _entrega(self, **mas):
+        datos = {"id": "T-1--PM-a--1", "pr": 91, "pr_head": self.HEAD,
+                 "project": "/repo", "linea": "L-91"}
+        datos.update(mas)
+        return ("T-1--PM-a--1", datos, "PM-a", "T-1")
+
+    # Candado: pr_head en main -> cierre pendiente con su comando, sin espera.
+    def test_pr_mergeada_avisa_cierre_pendiente(self):
+        out, head = self._corre([self._entrega()], head_en_main=self.MAIN)
+        self.assertEqual(len(out), 1)
+        self.assertIn("cierre pendiente", out[0])
+        self.assertIn("--linea L-91", out[0])
+        self.assertIn(f"--integrado {self.MAIN}", out[0])
+        self.assertIn("--sincronizar", out[0])
+        self.assertNotIn("sin merge", out[0])
+        head.assert_called_with("/repo", self.HEAD)
+
+    # Candado: pr_head fuera de main -> el aviso de espera sigue igual.
+    def test_pr_no_mergeada_sigue_avisando_espera(self):
+        out, _head = self._corre([self._entrega()], head_en_main=None)
+        self.assertEqual(len(out), 1)
+        self.assertIn("espera: PR #91", out[0])
+        self.assertIn("sin merge", out[0])
+        self.assertNotIn("cierre pendiente", out[0])
+
+    # Candado: sin pr_head no se consulta main y la espera sigue igual.
+    def test_sin_pr_head_no_consulta_main(self):
+        datos = {"id": "T-1--PM-a--1", "pr": 91, "project": "/repo", "linea": "L-91"}
+        out, head = self._corre([("T-1--PM-a--1", datos, "PM-a", "T-1")],
+                                head_en_main=self.MAIN)
+        self.assertEqual(len(out), 1)
+        self.assertIn("espera: PR #91", out[0])
+        head.assert_called_with("/repo", "")
+
+    # Candado: si la linea ya aviso su cierre, la entrega no duplica el aviso.
+    def test_linea_ya_avisada_no_duplica(self):
+        linea = {"linea": "L-91", "branch": "b", "project": "/repo",
+                 "base": "c0ffee", "pm": "PM-a", "status": "open"}
+        out, _head = self._corre([self._entrega()], lineas=[linea],
+                                 head_en_main=self.MAIN, linea_en_main=self.MAIN)
+        cierres = [l for l in out if "cierre pendiente" in l]
+        self.assertEqual(len(cierres), 1)
+        self.assertFalse([l for l in out if "sin merge" in l])
+
+    # Candado: entrega con PR mergeada pero sin linea cierra por pedido.
+    def test_pr_mergeada_sin_linea_cierra_por_pedido(self):
+        entrega = self._entrega()
+        entrega[1].pop("linea")
+        out, _head = self._corre([entrega], head_en_main=self.MAIN)
+        self.assertEqual(len(out), 1)
+        self.assertIn("cierre pendiente", out[0])
+        self.assertIn("--pedido T-1--PM-a--1", out[0])
+        self.assertIn(f"--integrado {self.MAIN}", out[0])
+
+
 if __name__ == "__main__":
     unittest.main()
