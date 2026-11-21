@@ -64,18 +64,21 @@ def qdir_of(root: str) -> str:
     return os.path.join(root, ".lanzar")
 
 
-def _otro_harness(pedido: dict) -> str | None:
-    """El harness del pedido si no es opencode (dato del pedido; sin él, opencode)."""
-    nombre = pedido.get("harness")
-    return None if nombre in (None, "opencode") else nombre
+# El harness de los pedidos sin `harness` es el de este adaptador (adapters/<harness>/lanzar.py).
+PROPIO = os.path.basename(os.path.dirname(os.path.abspath(__file__)))
 
 
-def _modulo_harness(nombre: str):
-    """El módulo del harness con lo que el lanzador necesita (`comando`), o LookupError."""
+def _de_otro_harness(pedido: dict) -> bool:
+    return (pedido.get("harness") or PROPIO) != PROPIO
+
+
+def _puerto(pedido: dict, root: str):
+    """El adapter del harness del pedido, o LookupError/ValueError si no sabe lanzar."""
+    nombre = pedido.get("harness") or PROPIO
     mod = puerto.cargar(ADAPTERS, nombre)
-    if not callable(getattr(mod, "comando", None)):
-        raise LookupError(f"{nombre}: su puerto no sabe lanzar (falta comando)")
-    return mod
+    if puerto.LANZAR not in mod.CAPACIDADES:
+        raise LookupError(f"{nombre}: su puerto no declara la capacidad lanzar")
+    return mod.crear(root)
 
 
 def log_path(root: str) -> str:
@@ -113,15 +116,16 @@ def _active_counts(root: str, db_path: str = DB) -> tuple[int, dict[str, int], l
             reservations.append(entry)
     # Un dev de otro harness no está en la DB de opencode: ocupa cupo mientras su puerto
     # diga que la sesión está ocupada (ante un fallo del puerto, cuenta: no inventar cupos libres).
-    ajenos = [e for e in entries if _otro_harness(e)]
-    entries = [e for e in entries if not _otro_harness(e)]
+    ajenos = [e for e in entries if _de_otro_harness(e)]
+    entries = [e for e in entries if not _de_otro_harness(e)]
     active = []
     for e in ajenos:
         try:
-            if _modulo_harness(e["harness"]).ocupada(e["session"]):
-                active.append(e)
+            if _puerto(e, root).estado(e["session"])["estado"] == "inactiva":
+                continue
         except Exception:
-            active.append(e)
+            pass
+        active.append(e)
     if not os.path.exists(db_path):
         active += entries  # sin runtime observable, no inventar cupos libres
     else:
@@ -238,12 +242,11 @@ def try_launch_one(root: str, opencode_bin: str | None = None, runner=None, db_p
                 continue
             # Un harness sin puerto que sepa lanzar no lanza: queda blocked y avisa al PM.
             error = None
-            if _otro_harness(candidate):
-                try:
-                    _modulo_harness(candidate["harness"])
-                except (LookupError, ValueError) as exc:
-                    error = (f"harness desconocido {candidate['harness']!r}: {exc}; "
-                             "reencola el pedido sin harness (opencode) o con uno que tenga puerto")
+            try:
+                _puerto(candidate, root)
+            except (LookupError, ValueError) as exc:
+                error = (f"harness desconocido {candidate.get('harness')!r}: {exc}; "
+                         "reencola el pedido sin harness o con uno que tenga puerto")
             if error:
                 if candidate.get("status") != "blocked" or candidate.get("error") != error:
                     candidate.update(status="blocked", error=error)
@@ -296,16 +299,7 @@ def _ensure_close_block(text: str, pm: str, root: str, ticket: str, project: str
     return text.rstrip() + _close_block(pm, root, ticket, project)
 
 
-def _session_id(line: str) -> str | None:
-    try:
-        event = json.loads(line)
-        sid = event.get("sessionID") if isinstance(event, dict) else None
-        return sid if isinstance(sid, str) and sid.startswith("ses_") else None
-    except ValueError:
-        return None
-
-
-def _stream_run(cmd: list[str], text: str, repo: str, on_session, parse=_session_id) -> tuple[str, str, int]:
+def _stream_run(cmd: list[str], text: str, repo: str, on_session, parse) -> tuple[str, str, int]:
     # LANZAR-PARALELO: leer stdout mientras corre ya registraba el ID sin
     # esperar al fin del turno; ahora además SUELTA EL TURNO al sessionID:
     # en cuanto aparece se registra vía on_session y el resto del stream lo
@@ -417,14 +411,16 @@ def _rutas_de_gestion(texto: str, gestion: str, worktree: str) -> str:
     return _RUTA_RELATIVA.sub(absoluta, texto)
 
 
-def _arranque(entry: dict, opencode_bin: str | None) -> tuple[list[str], object]:
-    """(argv sin prompt, lector del id de sesión en una línea del stream) del harness del pedido."""
-    nombre = _otro_harness(entry)
-    if nombre is None:
-        opencode = opencode_bin or shutil.which("opencode") or os.path.expanduser("~/.opencode/bin/opencode")
-        return [opencode, "run", "--title", entry["title"], "--format", "json"], _session_id
-    modulo = _modulo_harness(nombre)
-    return modulo.comando(entry, gestion.modelo(entry["project"], nombre)), modulo.session_id
+def _leyendo_salida(ejecutar):
+    """Además del stream en vivo, lee el id de las líneas de salida que devuelve el ejecutor."""
+    def corre(cmd, text, repo, on_session, parse):
+        out, err, code = ejecutar(cmd, text, repo, on_session, parse)
+        for line in (out or "").splitlines():
+            sid = parse(line)
+            if sid:
+                on_session(sid)
+        return out, err, code
+    return corre
 
 
 def _launch_entry(root: str, entry: dict, opencode_bin: str | None, runner, db_path: str = DB) -> str | None:
@@ -470,22 +466,21 @@ def _launch_entry(root: str, entry: dict, opencode_bin: str | None, runner, db_p
                             "Después ejecuta el cierre único que apaga el preview y retira worktree/rama con gate integrado verde; "
                             "el dev conserva su worktree hasta ese cierre y no crea previews duplicados. "
                             "Los stashes se comparten entre worktrees: no los uses.\n")
-        cmd, parse = _arranque(entry, opencode_bin)
+        harness = _puerto(entry, root)
+        pedido = {"buzon": f"dev-{entry['ticket']}", "rol": "dev", "ticket": entry["ticket"], "padre": None,
+                  "directorio": entry["directory"], "prompt": prompt_text, "titulo": entry["title"],
+                  "modelo": gestion.modelo(entry["project"], entry.get("harness") or PROPIO),
+                  "binario": opencode_bin, "al_observar": observed,
+                  "ejecutar": _leyendo_salida(
+                      _stream_run if runner is None else lambda cmd, text, repo, on, parse: runner(cmd, text))}
         cli_attempted = True
-        if runner is None:
-            out, err, code = _stream_run(cmd, prompt_text, entry["directory"], observed, parse)
-        else:
-            out, err, code = runner(cmd, prompt_text)
-        for line in (out or "").splitlines():
-            value = parse(line)
-            if value:
-                observed(value)
-        if sid is None:
+        try:
+            harness.lanzar(pedido)
+        except RuntimeError:
             recovered = _fallback_session_id(db_path, entry)
-            if recovered:
-                observed(recovered)
-        if sid is None:
-            raise RuntimeError(err or f"CLI terminó con código {code} sin sessionID")
+            if not recovered:
+                raise
+            observed(recovered)
         return sid
     except Exception as e:
         if not cli_attempted:

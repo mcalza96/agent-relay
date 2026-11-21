@@ -1,24 +1,20 @@
-"""Puerto del harness codex para el lanzador (LANZAR-PUERTO).
+"""Puerto del harness codex (LANZAR-PUERTO, paso 4 de la arquitectura núcleo/adapters).
 
-2026-11-21 (dueño): con la cuota de OpenCode Go agotada, los devs pueden
-lanzarse en codex. El lanzador (adapters/opencode/lanzar.py) sigue siendo el
-dueño del proceso (reserva, recibo, suelta del turno, reap); este módulo solo
-aporta lo propio de codex, que el lanzador pide por nombre de harness (dato del
-pedido, nunca literal):
+2026-11-21 (dueño): los devs pueden lanzarse en codex. Implementa el contrato de
+`scripts/harness.py` y declara BASICA y LANZAR:
 
-- `comando(pedido, modelo)`: el argv de `codex exec` en el worktree del pedido.
-- `session_id(linea)`: el id de la sesión en el stream `--json`
-  (`{"type":"thread.started","thread_id":"<uuid>"}`, verificado 2026-11-21 con
-  codex-cli 0.171.0).
-- `ocupada(sid)`: si la sesión tiene turno activo (reusa el driver de despertar,
-  EJEC-0E); el lanzador lo usa para contar cupo, porque no hay DB de opencode
-  que mirar.
-
-No declara capacidades del puerto: `lanzar` del contrato devolvería el sid
-arrancando el proceso, y eso lo gobierna el lanzador.
+- `lanzar(pedido)`: `codex exec --json` en el directorio del pedido; devuelve el
+  `thread_id` del evento `thread.started` (verificado con codex-cli 0.171.0). El
+  proceso, el recibo y la suelta del turno los pone la política con las claves
+  `ejecutar` y `al_observar` del pedido (ver `harness.lanzar_proceso`).
+- `estado(sid)`: ocupada/inactiva con el driver de despertar (EJEC-0E). Solo la
+  política sabe si el proceso existe, así que nunca informa `muerta`.
+- `sesiones`, `encontrar` y `enviar` reusan el registro único de sesiones y la
+  cola nativa de ese mismo driver.
 """
 from __future__ import annotations
 
+import datetime
 import importlib.util
 import json
 import os
@@ -26,14 +22,16 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../scripts"))
 import harness as puerto  # noqa: E402
+import pm_sessions  # noqa: E402
 
-CAPACIDADES = frozenset()
-# Modelo cuando el proyecto no declara `modelo_codex` en .scrum.toml (verificado 2026-11-21).
+CAPACIDADES = frozenset({puerto.BASICA, puerto.LANZAR})
+# Modelo cuando el pedido no trae uno (`modelo_codex` en .scrum.toml; verificado 2026-11-21).
 MODELO_POR_DEFECTO = "gpt-6-luna"
+NOMBRE = "codex"
 
 
 def crear(root: str, capacidades=None):
-    return puerto.Harness(root, capacidades)
+    return Codex(root, capacidades)
 
 
 def _wake():
@@ -45,21 +43,7 @@ def _wake():
     return modulo
 
 
-def comando(pedido: dict, modelo: str | None = None, binario: str | None = None) -> list[str]:
-    """argv de `codex exec` para el pedido; el prompt se agrega al final.
-
-    Sin sandbox ni aprobaciones, igual que el dev de opencode: el dev hace commit
-    en el worktree (escribe en el .git del checkout principal), escribe el
-    reporte en gestión y corre la suite, todo fuera de un workspace-write.
-    """
-    binario = binario or _wake().codex_bin()
-    if not binario:
-        raise FileNotFoundError("no hay binario codex (PATH, CODEX_BIN o el bundle de la app)")
-    return [binario, "exec", "--json", "-m", modelo or MODELO_POR_DEFECTO,
-            "-C", pedido["directory"], "--dangerously-bypass-approvals-and-sandbox"]
-
-
-def session_id(linea: str) -> str | None:
+def _session_id(linea: str) -> str | None:
     try:
         evento = json.loads(linea)
     except ValueError:
@@ -70,5 +54,39 @@ def session_id(linea: str) -> str | None:
     return None
 
 
-def ocupada(sid: str) -> bool:
-    return _wake().sesion_ocupada(sid)
+class Codex(puerto.Harness):
+    CAPACIDADES = CAPACIDADES
+
+    def sesiones(self, root: str) -> list:
+        self._pide("sesiones", root)
+        return [{"id": e["id"], "rol": "pm", "buzon": buzon, "ticket": None, "padre": None,
+                 "directorio": None}
+                for buzon, e in sorted(pm_sessions.registry(root).items())
+                if isinstance(e, dict) and e.get("harness") == NOMBRE and e.get("id")]
+
+    def encontrar(self, root: str, buzon: str):
+        self._pide("encontrar", root)
+        return _wake().encontrar_sesion(root, buzon)
+
+    def estado(self, sid: str) -> dict:
+        puerto.exigir(self._capacidades, puerto.BASICA, "estado")
+        ocupada = _wake().sesion_ocupada(sid)
+        return {"estado": "ocupada" if ocupada else "inactiva",
+                "desde": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")}
+
+    def enviar(self, sid: str, texto: str) -> bool:
+        puerto.exigir(self._capacidades, puerto.BASICA, "enviar")
+        if self.estado(sid)["estado"] == "ocupada":
+            raise puerto.SesionOcupada(sid)
+        return _wake().entregar_aviso(self._root, "dev", sid, texto)
+
+    def lanzar(self, pedido: dict) -> str:
+        puerto.exigir(self._capacidades, puerto.LANZAR, "lanzar")
+        binario = pedido.get("binario") or _wake().codex_bin()
+        if not binario:
+            raise FileNotFoundError("no hay binario codex (PATH, CODEX_BIN o el bundle de la app)")
+        # Sin sandbox ni aprobaciones, igual que el dev de opencode: hace commit en el
+        # .git del checkout principal, escribe el reporte en gestión y corre la suite.
+        cmd = [binario, "exec", "--json", "-m", pedido.get("modelo") or MODELO_POR_DEFECTO,
+               "-C", pedido["directorio"], "--dangerously-bypass-approvals-and-sandbox"]
+        return puerto.lanzar_proceso(pedido, cmd, _session_id)

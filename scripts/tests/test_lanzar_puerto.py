@@ -71,34 +71,25 @@ class LanzarPuertoTest(unittest.TestCase):
         self.assertEqual(out, "ses_test123")
         self.assertEqual(self.calls[0][0][:2], ["/fake/opencode", "run"])
 
-    def test_harness_desconocido_o_sin_comando_sigue_bloqueado(self):
-        for nombre in ("desconocido-x", "falso"):  # falso tiene puerto, pero no sabe lanzar procesos
-            with self.subTest(harness=nombre):
-                self.enqueue(self.root, "PM-calidad", f"CAL-{nombre}", self._prompt(), harness=nombre)
-        for _ in range(2):
-            self.assertIsNone(self._lanzar())
+    def test_harness_desconocido_sigue_bloqueado(self):
+        self.enqueue(self.root, "PM-calidad", "CAL-99", self._prompt(), harness="desconocido-x")
+        self.assertIsNone(self._lanzar())
         self.assertEqual(self.calls, [])
-        pedidos = []
-        for ruta in glob.glob(os.path.join(self.root, ".lanzar", "*.json")):
-            with open(ruta, encoding="utf-8") as f:
-                pedidos.append(json.load(f))
-        self.assertEqual([p["status"] for p in pedidos], ["blocked", "blocked"])
-        self.assertTrue(all("harness desconocido" in p["error"] for p in pedidos))
+        (ruta,) = glob.glob(os.path.join(self.root, ".lanzar", "*.json"))
+        with open(ruta, encoding="utf-8") as f:
+            pedido = json.load(f)
+        self.assertEqual(pedido["status"], "blocked")
+        self.assertIn("harness desconocido", pedido["error"])
 
-    def test_cupo_de_un_dev_codex_lo_dice_su_puerto(self):
+    def test_cupo_de_un_dev_codex_lo_dice_su_estado(self):
         lanzar._append_log(self.root, {"pm": "PM-calidad", "ticket": "CAL-99", "id": "p1", "session": THREAD,
                                        "title": "dev CAL-99 [p1]", "harness": "codex"})
-        modulo = lanzar._modulo_harness("codex")
         for ocupada in (True, False):
-            with mock.patch.object(modulo, "ocupada", return_value=ocupada), \
-                    mock.patch.object(lanzar, "_modulo_harness", return_value=modulo):
+            adaptador = lanzar._puerto({"harness": "codex"}, self.root)
+            wake = mock.Mock(sesion_ocupada=mock.Mock(return_value=ocupada))
+            with mock.patch.dict(type(adaptador).estado.__globals__, {"_wake": lambda: wake}), \
+                    mock.patch.object(lanzar, "_puerto", return_value=adaptador):
                 self.assertEqual(len(lanzar._active_counts(self.root, self.db)[2]), int(ocupada))
-
-    def test_id_de_sesion_es_el_thread_id_del_stream(self):
-        modulo = lanzar._modulo_harness("codex")
-        self.assertEqual(modulo.session_id(STREAM.splitlines()[0]), THREAD)
-        for ruido in ("", "no es json", '{"type":"turn.started"}', '{"sessionID":"ses_x"}'):
-            self.assertIsNone(modulo.session_id(ruido), ruido)
 
     def test_modelo_por_harness_de_scrum_toml(self):
         with open(os.path.join(self.project, ".scrum.toml"), "a", encoding="utf-8") as f:

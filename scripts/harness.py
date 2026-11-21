@@ -172,6 +172,25 @@ class Harness:
         raise NoSoportado("instalar_guard")
 
 
+def lanzar_proceso(pedido: dict, cmd: list, leer_sid) -> str:
+    """Cuerpo común de `lanzar` para un harness que arranca un CLI con el prompt.
+
+    La política pone en el pedido `ejecutar(cmd, prompt, directorio, al_ver, leer)`
+    (corre el CLI, suelta el turno al primer id) y `al_observar(sid)` (el recibo).
+    El adapter solo aporta `cmd` y cómo leer el id de una línea del stream.
+    """
+    vistos = []
+
+    def al_ver(sid):
+        vistos.append(sid)
+        pedido["al_observar"](sid)
+
+    _, err, code = pedido["ejecutar"](cmd, pedido["prompt"], pedido["directorio"], al_ver, leer_sid)
+    if not vistos:
+        raise RuntimeError(err or f"CLI terminó con código {code} sin sessionID")
+    return vistos[0]
+
+
 def adaptadores(dir_adapters: str) -> list:
     """Nombres con `harness.py` (el puerto implementado), ordenados."""
     out = []
