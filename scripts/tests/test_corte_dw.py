@@ -9,6 +9,7 @@ tiempo de ejecución). Este candado falla si algún parche apunta a un nombre qu
 """
 import ast
 import importlib
+import importlib.util
 import re
 import sys
 import unittest
@@ -82,11 +83,10 @@ class CorteDwTest(unittest.TestCase):
             texto = path.read_text()
             for m in re.finditer(r"^from dw import (\w+) as (\w+)", texto, flags=re.M):
                 modulo, alias = m.group(1), m.group(2)
-                try:
-                    objetivo = importlib.import_module(f"dw.{modulo}")
-                except ImportError as exc:
-                    faltan.append(f"{path.name}: dw.{modulo} no importa ({exc})")
+                if importlib.util.find_spec(f"dw.{modulo}") is None:
+                    faltan.append(f"{path.name}: dw.{modulo} no importa")
                     continue
+                objetivo = importlib.import_module(f"dw.{modulo}")
                 for n in re.finditer(rf"patch\.object\(\s*{re.escape(alias)}\s*,\s*[\"'](\w+)[\"']",
                                      texto):
                     if not hasattr(objetivo, n.group(1)):
