@@ -33,6 +33,8 @@ import despertar_nucleo as nucleo  # noqa: E402
 import inbox  # noqa: E402
 import pm_sessions  # noqa: E402
 import umbrales  # noqa: E402
+import vigilar  # noqa: E402
+import wake_nucleo  # noqa: E402
 
 # Turnos nacidos por CLI (`claude -p ... < /dev/null`, 2.1.301): valores
 # observados en el `.jsonl` de la sesion desechable b51337f7 (humo EJEC-0D).
@@ -260,7 +262,27 @@ def run(root: str, pm: str, espera: float | None = None,
             dormir=time.sleep, ahora=time.monotonic)
 
 
+def _puerto(root: str):
+    """El puerto claude (harness.py hermano) por ruta."""
+    import importlib.util
+    ruta = os.path.join(os.path.dirname(os.path.abspath(__file__)), "harness.py")
+    spec = importlib.util.spec_from_file_location("puerto_claude_reap", ruta)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["puerto_claude_reap"] = mod
+    spec.loader.exec_module(mod)
+    return mod.crear(root)
+
+
 def main(argv: list[str]) -> int:
+    if argv[:1] == ["--reap"]:
+        if len(argv) not in (2, 3) or (len(argv) == 3 and argv[2] != "--en-seco"):
+            print("uso: wake.py --reap <repo> [--en-seco]", file=sys.stderr)
+            return 2
+        repo = wake_nucleo.repo_arg(argv[1])
+        root = wake_nucleo.mailbox_root(repo)
+        en_seco = len(argv) == 3
+        vigilar.ciclo(_puerto(root), root, en_seco=en_seco)
+        return 0
     if len(argv) != 2:
         print("uso: wake.py <buzon> <PM>", file=sys.stderr)
         return 2

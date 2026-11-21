@@ -36,7 +36,8 @@ class SkillAlDiaTest(unittest.TestCase):
         gestion = str(base / "gestion")
         os.makedirs(gestion)
         Path(self.project, ".scrum.toml").write_text(
-            'gestion = "%s"\n' % gestion)
+            'gestion = "%s"\nmerge_autoriza = ["po"]\n' % gestion)
+        self.gestion = gestion
         self.skill = str(base / "skill-instalada")
         self.head = "a" * 40  # head del PR, al día con origin/main
         self.nuevo = "f" * 40  # merge commit que nace en origin
@@ -86,6 +87,12 @@ class SkillAlDiaTest(unittest.TestCase):
     def _mergea_al_dia(self):
         """_merge_pr por el camino al-día, con la skill real y el resto falso."""
         self.merges = []
+        from dw.aprobaciones import aprobar
+        root = str(Path(self.gestion) / "inbox")
+        Path(root, ".lanzar").mkdir(parents=True, exist_ok=True)
+        Path(root, ".lanzar", "log").write_text(json.dumps({"project": self.project}) + "\n")
+        with patch.dict(os.environ, {"AGENT_RELAY_BUZON": "PO"}):
+            aprobar(root, 1, self.head)
         avisos = []
 
         def _send(root, to, sender, text):
@@ -100,7 +107,7 @@ class SkillAlDiaTest(unittest.TestCase):
                 patch.object(pr_watch, "_gh", side_effect=self._gh), \
                 patch.object(dw_cierre, "_lanzar_main_post_merge") as lanzar:
             sha = dw_cierre._merge_pr(self.project, 1, lambda: self.head, ticket="T-1",
-                               post_merge={"root": "r", "pm": "PM-x"})
+                post_merge={"root": root, "pm": "PM-x"})
         return sha, lanzar, avisos
 
     def _filas_total(self):
