@@ -255,8 +255,8 @@ class LanzarMueveAInProgressTest(unittest.TestCase):
         self.assertTrue(self.estado().startswith("closed "), self.estado())
 
 
-class RegistrarPrReportedTest(unittest.TestCase):
-    """Candado M-1595: in progress → registrar-pr → reported, y mergear → closed."""
+class RegistrarPrMixin:
+    """Fixture de registrar-pr sin test_*: la comparten las dos clases sin que discovery repita métodos."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -314,6 +314,11 @@ class RegistrarPrReportedTest(unittest.TestCase):
               patch.object(dw_registro, "_avisar_pr_al_po", return_value=None)):
             return dw_registro.register_pr(self.root, PEDIDO, 7, self.sha)
 
+
+
+class RegistrarPrReportedTest(RegistrarPrMixin, unittest.TestCase):
+    """Candado M-1595: in progress → registrar-pr → reported, y mergear → closed."""
+
     def test_in_progress_registrar_mergear_closed(self):
         self.tablero("in progress 2026-11-20")
         vigente = self.registrar()
@@ -351,7 +356,7 @@ class RegistrarPrReportedTest(unittest.TestCase):
         self.assertTrue(self.estado().startswith("pending "), self.estado())
 
 
-class CicloConDevolucionTest(RegistrarPrReportedTest):
+class CicloConDevolucionTest(RegistrarPrMixin, unittest.TestCase):
     """Candado R3 (M-1623 vía M-302): el flujo sobrevive a la devolución.
 
     pending → lanzar → registrar → devolver → relanzar → registrar →
