@@ -1,0 +1,128 @@
+"""Candados T-CONGELA: línea congelada con PR registrado + aviso con todos los pedidos.
+
+- `integrar` rechaza si la línea tiene PR registrado (mensaje dice qué PR la
+  congela), sin mutar el recibo; sin PR registrado integra igual que antes.
+- El aviso «PR listo» de `registrar-pr` lista TODOS los pedidos de la línea
+  (E4: anuncio parcial con la línea de 4 tickets).
+
+Todo con dobles, sin procesos reales (protocolo-tests M-49): `dw._entry`,
+`dw.line`, `dw.git`, `dw._ancestor`, `dw._idle`, `dw._on_line`,
+`inbox.launch_lock`, `inbox.send` y `pr_watch._already_delivered` son falsos;
+reales son `integrate` (camino de rechazo y de integra ya aplicada),
+`_pr_de_linea`, `_line_requests` y `_avisar_pr_al_po` (lectura y texto).
+"""
+import contextlib
+import json
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import dev_worktree as dw  # noqa: E402
+import inbox  # noqa: E402
+import pr_watch  # noqa: E402
+
+
+class CongelaTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        base = Path(self.temp.name)
+        self.root = str(base / "inbox")
+        os.makedirs(os.path.join(self.root, ".lanzar"))
+        os.makedirs(os.path.join(self.root, ".lineas"))
+        self.gestion = str(base / "gestion")
+        os.makedirs(self.gestion)
+        linea = {"id": "linea-n", "linea": "n", "pm": "PM-test",
+                 "project": "/repo", "branch": "pm/n", "base": "b" * 40,
+                 "gestion": self.gestion, "directory": "/repo-linea",
+                 "status": "open"}
+        Path(self.root, ".lineas", "n.json").write_text(json.dumps(linea))
+        self.base_entry = {"project": "/repo", "branch": "dev/X",
+                           "base": "b" * 40, "gestion": self.gestion,
+                           "directory": "/wt", "session": "ses_X",
+                           "linea": "n", "ticket": "T-1", "pm": "PM-test"}
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def _entry(self, pid):
+        return dict(self.base_entry, id=pid, branch=f"dev/{pid}",
+                    session=f"ses_{pid}", directory=f"/wt-{pid}")
+
+    def _recibo(self, pid, **extra):
+        data = dict(self._entry(pid), status="delivered", commit="c" * 40)
+        data.update(extra)
+        inbox.write_request(str(dw.receipt(self.root, pid)), data)
+        return data
+
+    @contextlib.contextmanager
+    def _sin_candado(self):
+        with patch.object(inbox, "launch_lock") as mock:
+            mock.return_value = contextlib.nullcontext()
+            yield
+
+    def test_integrar_con_pr_registrado_se_bloquea_y_no_muta(self):
+        a = self._entry("T-1--PM-test--001")
+        self._recibo(a["id"])
+        self._recibo("T-2--PM-test--002", pr=7, pr_head="h" * 40)
+        antes = Path(dw.receipt(self.root, a["id"])).read_bytes()
+        with self._sin_candado(), \
+                patch.object(dw, "_entry", return_value=a), \
+                patch.object(dw, "_idle", return_value=None):
+            with self.assertRaisesRegex(ValueError, r"congelada.*#7"):
+                dw.integrate(self.root, a["id"], "db")
+        self.assertEqual(Path(dw.receipt(self.root, a["id"])).read_bytes(), antes)
+
+    def test_integrar_sin_pr_registrado_sigue_integrando(self):
+        a = self._entry("T-1--PM-test--001")
+        self._recibo(a["id"])
+        self._recibo("T-2--PM-test--002")
+        with self._sin_candado(), \
+                patch.object(dw, "_entry", return_value=a), \
+                patch.object(dw, "_idle", return_value=None), \
+                patch.object(dw, "git", return_value="f" * 40), \
+                patch.object(dw, "_ancestor", return_value=True):
+            data = dw.integrate(self.root, a["id"], "db")
+        self.assertEqual(data["linea_integrada"], "f" * 40)
+
+    def test_aviso_de_linea_lista_cada_pedido(self):
+        e1 = self._entry("T-1--PM-test--001")
+        e2 = self._entry("T-2--PM-test--002")
+        self._recibo(e1["id"], linea_integrada="h" * 40)
+        self._recibo(e2["id"], linea_integrada="h" * 40)
+        data = {"pr_repo": "owner/app", "pr": 9, "pr_head": "h" * 40}
+        vistos = {}
+
+        def _send(r, t, s, x):
+            vistos["texto"] = x
+            return "mid-1"
+
+        with patch.object(pr_watch, "_already_delivered", return_value=False), \
+                patch.object(inbox, "send", side_effect=_send):
+            mid = dw._avisar_pr_al_po(self.root, e1, data)
+        self.assertEqual(mid, "mid-1")
+        self.assertIn(e1["id"], vistos["texto"])
+        self.assertIn(e2["id"], vistos["texto"])
+        self.assertIn("pedidos", vistos["texto"])
+
+    def test_aviso_sin_linea_sigue_nombrando_un_pedido(self):
+        e = self._entry("T-1--PM-test--001")
+        del e["linea"]
+        data = {"pr_repo": "owner/app", "pr": 9, "pr_head": "h" * 40}
+        vistos = {}
+
+        def _send(r, t, s, x):
+            vistos["texto"] = x
+            return "mid-1"
+
+        with patch.object(pr_watch, "_already_delivered", return_value=False), \
+                patch.object(inbox, "send", side_effect=_send):
+            dw._avisar_pr_al_po(self.root, e, data)
+        self.assertIn(f"(pedido {e['id']},", vistos["texto"])
+
+
+if __name__ == "__main__":
+    unittest.main()
