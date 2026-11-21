@@ -379,6 +379,21 @@ class DecisionesTest(unittest.TestCase):
         flags, _ = self.check()
         self.assertTrue(any("cumplida outside decisiones/archivadas" in f for f in flags), flags)
 
+    def test_temporal_caduca_cumplida_flag(self):
+        self.write_dec("e.md", estado="temporal",
+                       cad="ampliación caducada el 2026-11-20 (X ya está en main)")
+        flags, avisos = self.check()
+        self.assertTrue(any("caduca cumplida" in f for f in flags), flags)
+        self.assertEqual(avisos, [])
+
+    def test_vigente_caduca_cumplida_flag(self):
+        self.write_dec("m.md", estado="vigente",
+                       cad="ampliación caducada el 2026-11-20 (ROJO-EN-REGISTRO en main)",
+                       body="texto")
+        flags, avisos = self.check()
+        self.assertTrue(any("caduca cumplida" in f for f in flags), flags)
+        self.assertEqual(avisos, [])
+
     def test_temporal_sin_caduca_flag_y_con_caduca_aviso(self):
         self.write_dec("e.md", estado="temporal", cad="-")
         flags, avisos = self.check()
@@ -432,14 +447,18 @@ class DecisionesTest(unittest.TestCase):
         self.write_dec("archivadas/hecha.md", estado="cumplida")
         self.assertEqual(self.check(), ([], []))
 
-    def test_arbol_real_podado_cero_flags(self):
+    def test_arbol_real_solo_caduca_cumplida_flag(self):
         repo = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
         import gestion  # noqa: E402
         dec = os.path.join(gestion.raiz_gestion(repo), "decisiones")
         if not os.path.isdir(dec):
             self.skipTest("sin gestion/decisiones en esta maquina")
         focus_root = os.path.join(os.path.dirname(dec), "focus")
-        self.assertEqual(focus.check_decisiones(dec, focus_root), ([], []))
+        flags, avisos = focus.check_decisiones(dec, focus_root)
+        self.assertEqual(avisos, [])
+        self.assertEqual(len(flags), 1, flags)
+        self.assertIn("merge-delegado-2026-11-19.md", flags[0])
+        self.assertIn("caduca cumplida", flags[0])
 
 
 if __name__ == "__main__":
