@@ -37,6 +37,7 @@ import time
 
 TTL_S = 150  # 2,5 ticks de 60 s: un tick lento no pierde el liderazgo
 DIR_ENV = "AGENT_RELAY_BARRIDO_DIR"  # solo tests: directorio que crea el test
+LIDER_ENV = "AGENT_RELAY_LIDER_PID"
 PREFIJO = "agent-relay-barrido-lider"
 
 
@@ -160,20 +161,30 @@ def _relevar(path: str, yo: int, buzon: str, ahora: float, es_vivo) -> bool:
             pass
 
 
-def soy_lider(buzon: str, *, yo: int | None = None, padre: int | None = None,
+def tiene_agentes_opencode(buzon: str) -> bool:
+    """El plugin opencode solo puede tomar el lease si hay sesiones opencode registradas."""
+    import json
+    try:
+        with open(os.path.join(buzon, ".pm-sessions.json"), encoding="utf-8") as f:
+            registros = json.load(f)
+    except (OSError, ValueError):
+        return False
+    return isinstance(registros, dict) and any(
+        isinstance(registro, dict) and registro.get("harness", "opencode") == "opencode"
+        for registro in registros.values())
+
+
+def soy_lider(buzon: str, *, yo: int | None = None,
               ahora: float | None = None, es_vivo=vivo) -> bool:
     """True si esta instancia corre el barrido de `buzon` (y refresca su latido).
 
     El líder suele ser el plugin (inbox.js), que guarda SU pid y lanza
-    `lanzar.py` / `wake.py --reap` como hijos: un hijo del líder trabaja en su
-    nombre y no toca el latido (lo refresca el plugin). Sin esto, con un
-    plugin de líder nadie lanzaba (2026-11-21 03:20, CUELLOS.md).
+    `lanzar.py` / `wake.py --reap` y sus descendientes heredan
+    AGENT_RELAY_LIDER_PID del plugin: trabajan en su nombre sin tocar el latido.
 
-    `yo`/`padre`/`ahora`/`es_vivo` solo existen para los tests (pids y reloj
-    simulados): en producción son el pid, el pid padre, el reloj y el kill reales.
+    `yo`/`ahora`/`es_vivo` solo existen para los tests (pids y reloj simulados).
     """
     yo = os.getpid() if yo is None else yo
-    padre = os.getppid() if padre is None else padre
     ahora = time.time() if ahora is None else ahora
     try:
         path = ruta(buzon)
@@ -187,8 +198,9 @@ def soy_lider(buzon: str, *, yo: int | None = None, padre: int | None = None,
             except OSError:
                 pass
             return True
-        if actual["pid"] == padre:
-            return True  # hijo del líder: trabaja en su nombre, el latido es del padre
+        lider = os.environ.get(LIDER_ENV)
+        if lider and lider.isdecimal() and int(lider) == actual["pid"] and es_vivo(actual["pid"]):
+            return True  # descendiente del líder: trabaja en su nombre
         try:
             fresco = (ahora - float(actual["ts"])) < TTL_S
         except (TypeError, ValueError):
