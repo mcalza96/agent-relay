@@ -1047,8 +1047,13 @@ def avisar_busy_largo(repo: str, db_path: str = DB, en_seco: bool = False,
 
     Cubre sesiones dev y PM/PO con cualquier tool (incluida `question`:
     mientras el aborto (b) espera el OK del dueño, el busy largo avisa).
-    Corre en --reap bajo _reap_try_lock; en seco solo anuncia. Cada aviso
-    queda en .wakes.log vía quien lo llama (igual que vigilante/pty)."""
+    Corre en --reap bajo _reap_try_lock; en seco solo anuncia, sin escribir
+    ni podar. Cada aviso
+    queda en .wakes.log vía quien lo llama (igual que vigilante/pty).
+    En la misma pasada poda las claves de sesiones que ya no estén busy
+    (o ya no existan): la marca no crece sin límite y una sesión que deja
+    busy re-avisa si vuelve a colgarse. La sesión aún busy con el mismo
+    cuelgue conserva su clave y NO re-avisa."""
     root = gestion.inbox_root(repo)
     if not os.path.exists(db_path) or not os.path.isdir(root):
         return []
@@ -1063,9 +1068,11 @@ def avisar_busy_largo(repo: str, db_path: str = DB, en_seco: bool = False,
                               " from session_v2").fetchall()
             rows = [(r[0], r[1], None, r[2], r[3]) for r in rows]
         cands: list[tuple] = []
+        busy_sids: set[str] = set()
         for sid, parent, title, b, i in rows:
             if (b or 0) <= (i or 0):
                 continue  # idle: nada trabado
+            busy_sids.add(sid)
             tool, inicio = _tool_en_running(db, sid)
             if tool is None or inicio is None:
                 continue
@@ -1082,13 +1089,14 @@ def avisar_busy_largo(repo: str, db_path: str = DB, en_seco: bool = False,
             db.close()
         except Exception:
             pass
-    if not cands:
-        return []
     try:
         with open(os.path.join(root, BUSY_LARGO_MARCA), encoding="utf-8") as f:
             vistas = {line.strip() for line in f if line.strip()}
     except FileNotFoundError:
         vistas = set()
+    podadas = {k for k in vistas if k.split(" ", 1)[0] not in busy_sids}
+    if podadas and not en_seco:
+        vistas -= podadas
     lines: list[str] = []
     nuevas: list[str] = []
     for sid, pm, tool, inicio, mins in sorted(cands):
@@ -1116,10 +1124,10 @@ def avisar_busy_largo(repo: str, db_path: str = DB, en_seco: bool = False,
         vistas.add(clave)
         lines.append(f"{sid} ({pm}): tool {tool} en running hace {mins:.0f} min,"
                      " avisado a PO y claude sin abortar")
-    if nuevas:
+    if not en_seco and (nuevas or podadas):
         try:
-            with open(os.path.join(root, BUSY_LARGO_MARCA), "a", encoding="utf-8") as f:
-                for clave in nuevas:
+            with open(os.path.join(root, BUSY_LARGO_MARCA), "w", encoding="utf-8") as f:
+                for clave in sorted(vistas):
                     f.write(clave + "\n")
         except OSError:
             pass
