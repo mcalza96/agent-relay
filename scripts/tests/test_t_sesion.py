@@ -116,6 +116,8 @@ class CorteBloqueableTest(unittest.TestCase):
         "python3 adapters/opencode/wake.py --pm /i PM-ejecutable --adoptar ses_X --reemplazar ses_Y",
         "python3 adapters/opencode/wake.py --pm /i PM-ejecutable --repo /app --reemplazar ses_Y",
         "relay wake --pm /i PM-ejecutable --adoptar ses_X",
+        "python3 adapters/opencode/wake.py --pm /i PM-ejecutable --adoptar=ses_X",
+        "python3 adapters/opencode/wake.py --pm=PM-ejecutable --adoptar ses_X",
         "python3 scripts/dev_worktree.py cerrar /i --pedido X --integrado abc",
         "python3 scripts/dev_worktree.py descartar /i --pedido X --motivo y",
         "python3 scripts/inbox.py send /i --to PO --from x hola",
