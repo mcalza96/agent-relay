@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ast
+import posixpath
 import re
 from pathlib import Path
 import tempfile
@@ -74,6 +75,28 @@ def _funciones_js(texto: str) -> set[str]:
         texto))
 
 
+def _imports_js(texto: str) -> set[str]:
+    """Extrae especificadores de imports estáticos y dinámicos sin ejecutar JS."""
+    patron = re.compile(
+        r"\bimport\s+(?:[^;\n]*?\s+from\s*)?['\"]([^'\"]+)['\"]"
+        r"|\b(?:require|import)\s*\(\s*['\"]([^'\"]+)['\"]\s*\)")
+    return {spec for match in patron.findall(texto) for spec in match if spec}
+
+
+def _destino_adapter_js(path: Path, spec: str, adapters: Path) -> str | None:
+    if not spec.startswith("."):
+        return None
+    destino = Path(path.parent, spec)
+    normalizado = Path(posixpath.normpath(destino.as_posix()))
+    try:
+        relativo = normalizado.relative_to(adapters)
+    except ValueError:
+        return None
+    # Una ruta relativa dentro del árbol adapters identifica una dependencia
+    # entre módulos aunque el archivo destino todavía no exista.
+    return relativo.with_suffix("").as_posix()
+
+
 def _violaciones(raiz: Path) -> set[tuple[str, str, str]]:
     halladas: set[tuple[str, str, str]] = set()
     scripts = raiz / "scripts"
@@ -111,9 +134,16 @@ def _violaciones(raiz: Path) -> set[tuple[str, str, str]]:
                         halladas.add(("adapter_import", rel, target))
     for path in adapters.rglob("*.js"):
         rel = path.relative_to(raiz).as_posix()
-        for nombre in _funciones_js(path.read_text(encoding="utf-8")):
+        familia = path.relative_to(adapters).parts[0]
+        texto = path.read_text(encoding="utf-8")
+        for nombre in _funciones_js(texto):
             if _politica(nombre):
                 halladas.add(("politica", rel, nombre))
+        for spec in _imports_js(texto):
+            destino = _destino_adapter_js(path, spec, adapters)
+            destino_familia = destino.split("/", 1)[0] if destino else None
+            if (familia != "lib" and destino_familia and destino_familia not in {familia, "lib"}):
+                halladas.add(("adapter_import", rel, destino.replace("/", ".")))
 
     idle = scripts / "dw/nucleo.py"
     if idle.exists():
@@ -183,6 +213,29 @@ class FronteraNucleoTest(unittest.TestCase):
             halladas = _violaciones(raiz)
             self.assertIn(("politica", "adapters/opencode/inbox.js", "esLider"), halladas)
             self.assertIn(("politica", "adapters/opencode/inbox.js", "lanzarKick"), halladas)
+
+    def test_js_detecta_imports_entre_familias_y_omite_los_validos(self):
+        with tempfile.TemporaryDirectory() as temp:
+            raiz = Path(temp)
+            (raiz / "adapters/opencode").mkdir(parents=True)
+            (raiz / "adapters/claude").mkdir(parents=True)
+            (raiz / "adapters/opencode/x.js").write_text(
+                "import { y } from '../claude/y.js';\n"
+                "import '../claude/side.js';\n"
+                "const a = require('../claude/req.js');\n"
+                "const b = import('../claude/dynamic.js');\n"
+                "import external from 'package';\n"
+                "import './same.js';\n")
+            halladas = _violaciones(raiz)
+            self.assertEqual({
+                ("adapter_import", "adapters/opencode/x.js", "claude.y"),
+                ("adapter_import", "adapters/opencode/x.js", "claude.side"),
+                ("adapter_import", "adapters/opencode/x.js", "claude.req"),
+                ("adapter_import", "adapters/opencode/x.js", "claude.dynamic"),
+            }, {v for v in halladas if v[0] == "adapter_import"})
+            self.assertNotIn(("adapter_import", "adapters/opencode/x.js", "opencode.same"), halladas)
+            with self.assertRaises(AssertionError):
+                self.assertEqual(set(), _aplicar_excepciones(halladas, {}))
 
 
 if __name__ == "__main__":
