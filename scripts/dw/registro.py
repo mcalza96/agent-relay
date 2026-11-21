@@ -206,14 +206,15 @@ def _estado_gate_head(project: str, pr: int, head: str) -> str | None:
 
 
 def _devuelto_en_tablero(root: str, project: str, pr: int) -> bool:
-    """True si la fila del tablero del ticket de ese PR está en `returned`.
+    """True si CUALQUIERA de los tickets de ese PR está en `returned`.
 
     M-1670: la devolución no se lee de `.sesiones/revisiones.jsonl` (no existe;
-    FLUJO-PR-CANONICO recién lanzado, sin esquema que adivinar). Se busca el
-    ticket en `inbox/.lanzar/*.delivery` por `pr` (ticket del delivery, o el
-    prefijo del id antes de `--`) y se lee su fila (`epic-*/STATUS.md`) con
-    `status.estado_de`. Sin delivery único o sin fila única → False: este
-    motivo no levanta el bloqueo.
+    FLUJO-PR-CANONICO recién lanzado, sin esquema que adivinar). Se juntan TODOS
+    los tickets de los deliveries con `pr` (ticket del delivery, o el prefijo
+    del id antes de `--`) y se lee la fila de cada uno (`epic-*/STATUS.md`) con
+    `status.estado_de`: un PR con una parte devuelta no entra tal como está.
+    Si no se resuelve ningún ticket con fila única legible → False: este motivo
+    no levanta el bloqueo (conservador).
     """
     import cierre_auto
     import gestion
@@ -235,12 +236,15 @@ def _devuelto_en_tablero(root: str, project: str, pr: int) -> bool:
         if not ticket:
             continue
         tickets.add(ticket)
-    if len(tickets) != 1:
+    if not tickets:
         return False
-    filas = cierre_auto._filas(gestion.raiz_gestion(project), next(iter(tickets)))
-    if len(filas) != 1:
-        return False
-    return status.estado_de(filas[0][2][3]) == "returned"
+    for ticket in sorted(tickets):
+        filas = cierre_auto._filas(gestion.raiz_gestion(project), ticket)
+        if len(filas) != 1:
+            continue  # sin fila única legible: ese ticket no decide
+        if status.estado_de(filas[0][2][3]) == "returned":
+            return True
+    return False  # nadie en returned (o nadie resoluble): sigue bloqueando
 
 
 
@@ -254,10 +258,11 @@ def _solapado_con_otro_pr(root: str, entry: dict, project: str, pr: int, head: s
     sí misma; lo cerrado o no verificable no bloquea.
 
     SOLAPE-ETERNO: solo bloquea un PR **en vuelo** hacia main. Para su head
-    actual hay un gate ok (fila ok|ok-incremental en gates.jsonl) y la fila del
-    tablero de su ticket no está en `returned` (M-1670: la devolución se lee del
-    tablero con `status.estado_de`, no de revisiones.jsonl). Gate rojo o head
-    nuevo sin gate no bloquean (el PM está corrigiendo).
+    actual hay un gate ok (fila ok|ok-incremental en gates.jsonl) y ninguna
+    fila del tablero de sus tickets está en `returned` (M-1670/M-1720: la
+    devolución se lee del tablero con `status.estado_de`, no de
+    revisiones.jsonl; cualquiera devuelto saca al PR de vuelo). Gate rojo o
+    head nuevo sin gate no bloquean (el PM está corrigiendo).
     """
     import pr_watch
     try:

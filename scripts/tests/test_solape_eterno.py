@@ -1,14 +1,16 @@
-"""Candados SOLAPE-ETERNO R2: `_solapado_con_otro_pr` solo bloquea un PR en vuelo.
+"""Candados SOLAPE-ETERNO R3: `_solapado_con_otro_pr` solo bloquea un PR en vuelo.
 
 Un PR devuelto y abierto (o uno con gate rojo) bloqueaba para siempre a los
 que solapaban (PR 141: abierto mas de 40 min entre devoluciones). Ahora solo
-bloquea si para el head actual del otro PR hay un gate ok y la fila del
-tablero de su ticket no está en `returned` (M-1670: la devolución se lee del
-tablero con `status.estado_de`, no de revisiones.jsonl). Todo con dobles, sin
-procesos reales (protocolo-tests M-49): `dw_registro.git`,
-`dw_registro._traer_revision` y `pr_watch.pull_identity` son falsos; reales
-son `_solapado_con_otro_pr`, `_estado_gate_head`, `_devuelto_en_tablero` y los
-archivos gates.jsonl / STATUS.md.
+bloquea si para el head actual del otro PR hay un gate ok y NINGUNA fila del
+tablero de sus tickets está en `returned` (M-1670: la devolución se lee del
+tablero con `status.estado_de`, no de revisiones.jsonl; M-1720: cualquiera
+devuelto saca al PR de vuelo — el PR 175 combinado tiene 2 deliveries y uno
+devuelto ya no bloquea). Todo con dobles, sin procesos reales
+(protocolo-tests M-49): `dw_registro.git`, `dw_registro._traer_revision` y
+`pr_watch.pull_identity` son falsos; reales son `_solapado_con_otro_pr`,
+`_estado_gate_head`, `_devuelto_en_tablero` y los archivos gates.jsonl /
+STATUS.md.
 """
 import json
 import os
@@ -122,10 +124,17 @@ class SolapeEternoTest(unittest.TestCase):
         self._fila_tablero("T-OTRO-1", "returned 2026-11-21")
         self.assertIsNone(self._solapado())
 
-    def test_varios_deliveries_mismo_pr_bloquea(self):
-        # Ticket ambiguo: este motivo no levanta el bloqueo.
+    def test_dos_deliveries_uno_devuelto_no_bloquea(self):
+        # M-1720: cualquiera devuelto saca al PR de vuelo (caso PR 175).
         self._fila_gate(2, self.head_otro, "ok")
         self._entrega("T-OTRA-2", 2)
+        self._fila_tablero("T-OTRA-2", "returned 2026-11-21")
+        self.assertIsNone(self._solapado())
+
+    def test_dos_deliveries_ambos_reported_bloquea(self):
+        self._fila_gate(2, self.head_otro, "ok")
+        self._entrega("T-OTRA-2", 2)
+        self._fila_tablero("T-OTRA-2", "reported 2026-11-21")
         self.assertEqual(self._solapado(), (2, ["scripts/inbox.py"]))
 
     def test_sin_fila_en_tablero_bloquea(self):
