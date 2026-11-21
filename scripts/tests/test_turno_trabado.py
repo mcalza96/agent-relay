@@ -129,6 +129,22 @@ class BusyLargoTest(unittest.TestCase):
         self.assertFalse(os.path.exists(
             os.path.join(self.root, wake.BUSY_LARGO_MARCA)))
 
+    def test_en_seco_con_clave_podable_no_toca_el_archivo(self):
+        self.busy("ses_trabada", tool="question", hace_min=40)
+        marca = os.path.join(self.root, wake.BUSY_LARGO_MARCA)
+        with open(marca, "w", encoding="utf-8") as f:
+            f.write("ses_zeta question 1795215200000\n"
+                    "ses_fantasma question 1795215100000\n")
+        with open(marca, "rb") as f:
+            antes = f.read()
+        lines = wake.avisar_busy_largo(
+            self.project, wake.DB, en_seco=True, ahora_ms=self.ahora)
+        self.assertEqual(len(lines), 1, lines)
+        self.assertEqual(self.avisos("PO"), [])
+        self.assertEqual(self.avisos("claude"), [])
+        with open(marca, "rb") as f:
+            self.assertEqual(f.read(), antes)
+
     def test_sesion_que_deja_busy_pierde_su_clave_en_la_misma_pasada(self):
         self.busy("ses_trabada", tool="question", hace_min=40)
         self.assertEqual(len(wake.avisar_busy_largo(
