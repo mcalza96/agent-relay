@@ -322,13 +322,17 @@ def close(root: str, request_id: str, integrated_sha: str, db_path: str, synchro
         if subprocess.run(["git", "-C", project, "rev-parse", "--verify",
                            f"refs/remotes/origin/{entry['branch']}"],
                           capture_output=True).returncode == 0:
-            try:
-                git(project, "push", "origin", "--delete", entry["branch"])
-            except ValueError as exc:
-                if "does not exist" not in str(exc) and "not found" not in str(exc).lower():
-                    raise
-            subprocess.run(["git", "-C", project, "fetch", "origin", "--prune", "--quiet"],
-                           capture_output=True)
+            remota_sha = git(project, "rev-parse", f"refs/remotes/origin/{entry['branch']}")
+            if _en_main(remota_sha):
+                try:
+                    git(project, "push", "origin", "--delete", entry["branch"])
+                except ValueError as exc:
+                    if "does not exist" not in str(exc) and "not found" not in str(exc).lower():
+                        raise
+                subprocess.run(["git", "-C", project, "fetch", "origin", "--prune", "--quiet"],
+                               capture_output=True)
+            else:
+                data["rama-remota"] = "rama remota con commits fuera de main: no se borra"
         # El cierre libera recursos igual; lo que no puede pasar es que un
         # «integrado sin desplegar» (p. ej. cupo del hosting) quede invisible.
         data.update(status="closed", despliegue=estado_despliegue)
