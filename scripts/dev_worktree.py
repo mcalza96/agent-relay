@@ -117,6 +117,17 @@ def _line_requests(root: str, name: str) -> list[dict]:
     return found
 
 
+def _pr_de_linea(root: str, name: str) -> int | None:
+    """PR que congela la línea: el registrado en algún pedido pendiente de ella (T-CONGELA).
+
+    Barato: solo lee los recibos (.delivery), sin red. La línea se descongela
+    sola con el merge o el cierre (el pedido sale de `_line_requests`).
+    """
+    prs = sorted(d["pr"] for d in _line_requests(root, name)
+                 if isinstance(d.get("pr"), int) and not isinstance(d.get("pr"), bool))
+    return prs[0] if prs else None
+
+
 def _link_modules(project: str, directory: str) -> None:
     """Da al worktree un node_modules propio: clon copy-on-write del checkout principal.
 
@@ -252,6 +263,12 @@ def integrate(root: str, request_id: str, db_path: str) -> dict:
             raise ValueError("el pedido no se lanzó en una línea; sigue el flujo de un PR por pedido")
         _idle(root, entry, db_path)
         ln = line(root, entry["linea"])
+        congelado = _pr_de_linea(root, entry["linea"])
+        if congelado is not None:
+            raise ValueError(
+                f"la línea {ln['linea']} está congelada por el PR #{congelado} registrado: "
+                f"no se integra hasta el merge o la cancelación del PR (ver `dev_worktree.py "
+                f"cerrar {root} --linea {ln['linea']} --integrado <SHA>` tras el merge)")
         tip = _commit(entry["project"], data["commit"])
         directory = ln["directory"]
         head = git(directory, "rev-parse", "HEAD")
@@ -724,8 +741,15 @@ def _avisar_pr_al_po(root: str, entry: dict, data: dict) -> str | None:
     decisiones = _seccion(reporte, DECISIONES)
     if decisiones and re.fullmatch(r"(?i)ningun[ao]\.?", decisiones):
         decisiones = None
+    if entry.get("linea"):
+        # T-CONGELA (E4: anuncio parcial con 4 tickets en la línea): el aviso
+        # lista TODOS los pedidos de la línea, no solo el que registra.
+        pedidos = sorted(d["id"] for d in _line_requests(root, entry["linea"]) if d.get("id"))
+        alcance = f"(pedidos {', '.join(pedidos)}, " if pedidos else f"(pedido {entry['id']}, "
+    else:
+        alcance = f"(pedido {entry['id']}, "
     texto = (f"[encargo] PR listo para revisión: https://github.com/{data['pr_repo']}/pull/{data['pr']} "
-             f"(pedido {entry['id']}, head {data['pr_head'][:12]}, revisado por {entry.get('pm') or 'el PM'}). "
+             f"{alcance}head {data['pr_head'][:12]}, revisado por {entry.get('pm') or 'el PM'}). "
              f"Reporte: {reporte or 'sin ticket en gestión'}. "
              + (f"Decisiones fuera del ticket: {decisiones} " if decisiones else "")
              + (f"Qué mirar con sesión: {mirar} " if mirar else "")
