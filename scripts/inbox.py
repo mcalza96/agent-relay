@@ -37,6 +37,7 @@ from dataclasses import dataclass
 
 import pm_sessions
 import umbrales
+from dw.congela import exigir_descongelado
 
 try:
     import gestion  # type: ignore
@@ -657,8 +658,9 @@ def lanzar(root: str, pm: str, ticket: str, prompt: str, sender: str | None = No
                     continue
         # 2) La ausencia de una sesión nueva en el runtime no demuestra que terminó.
         records = launch_records(root)
+        previous = [e for e in records if e.get("ticket") == ticket]
         # Un dev de otro harness no está en la DB de abajo: su puerto lo mide al lanzar.
-        related = [e for e in records if e.get("ticket") == ticket and e.get("harness") in (None, "opencode")]
+        related = [e for e in previous if e.get("harness") in (None, "opencode")]
         db_path = os.environ.get("OPENCODE_DB", os.path.expanduser("~/.local/share/opencode/opencode.db"))
         if related:
             import sqlite3
@@ -679,11 +681,10 @@ def lanzar(root: str, pm: str, ticket: str, prompt: str, sender: str | None = No
                                 raise ValueError(f"{ticket}: sesión {e['session']} no observable; requiere reconciliación")
                 except sqlite3.Error as e:
                     raise ValueError(f"{ticket}: no se pudo verificar el runtime; no se reintenta: {e}") from e
-        previous = [e for e in records if e.get("ticket") == ticket]
         if previous and not retry:
-            db_path = os.environ.get("OPENCODE_DB", os.path.expanduser("~/.local/share/opencode/opencode.db"))
             if _review_pending(root, previous[-1], db_path):
                 raise ValueError(f"{ticket} tiene una entrega pendiente de revisión; solo una devolución explícita del PM permite --retry")
+        exigir_descongelado(root, project, ticket, _archivos_ticket, gestion)
         stamp = datetime.datetime.now().astimezone().strftime("%Y%m%d%H%M%S")
         uniq = f"{ticket}--{pm}--{stamp}-{os.getpid()}"
         path = os.path.join(qdir, f"{uniq}.json")
