@@ -2949,6 +2949,42 @@ def _lanzar_main_post_merge(project: str, sha: str, ticket: str | None,
                      start_new_session=True)
 
 
+def _actualizar_skill_instalada(root: str, pm: str | None, ticket: str | None = None,
+                               pr: int | None = None) -> str | None:
+    """Trae la skill instalada a origin/main tras el merge (SKILL-AL-DIA).
+
+    La skill instalada es un clon de este repo; si nadie la actualiza queda
+    desfasada de main y bloquea todo lanzar (PO M-91: estaba 59 commits atrás).
+    Tras mergear se le hace `git pull --ff-only`, de modo que su head queda en
+    origin/main. Best-effort junto a `_lanzar_main_post_merge`: si el pull falla
+    (no es clon, diverge) avisa con [bloqueo] al PO y al PM y no rompe el merge
+    (el merge ya quedó hecho). Devuelve el head de la skill tras el pull, o
+    None si avisó con [bloqueo].
+    """
+    import inbox
+    import install
+    skill = str(install.skill_dir())
+    pr_txt = f"del PR #{pr}" if pr is not None else "sin PR"
+    try:
+        git(skill, "pull", "--ff-only")
+    except Exception as exc:
+        detalle = str(exc).strip().splitlines()[0] if str(exc).strip() else "falló"
+        texto = (f"[bloqueo] skill instalada desfasada tras el merge {pr_txt} "
+                 f"({ticket or 'sin ticket'}): `git pull --ff-only` en {skill} "
+                 f"falló ({detalle}). El merge quedó intacto; actualízala a mano "
+                 f"con `git -C {skill} pull --ff-only`.")
+        for buzon in dict.fromkeys(["PO", *([pm] if pm else [])]):
+            try:
+                inbox.send(root, buzon, "mergear", texto)
+            except Exception:
+                pass
+        return None
+    try:
+        return git(skill, "rev-parse", "HEAD")
+    except Exception:
+        return None
+
+
 _ESPERA_REINTENTO_S = 10  # reintento corto del merge (solo ante Base branch was modified)
 
 
@@ -3029,6 +3065,8 @@ def _merge_pr(project: str, number: int, head, candados_ok: str | None = None, *
                 nuevo = git(project, "rev-parse", "refs/remotes/origin/main")
                 _lanzar_main_post_merge(project, nuevo, ticket, number,
                                         post_merge["root"], post_merge.get("pm"))
+                _actualizar_skill_instalada(post_merge["root"], post_merge.get("pm"),
+                                           ticket=ticket, pr=number)
         except Exception as exc:
             if not clasificado:
                 resultado, motivo = _clasificar_total(exc)
