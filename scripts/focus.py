@@ -59,6 +59,11 @@ try:
 except ImportError:
     gestion = None  # type: ignore
 
+try:
+    import status  # type: ignore
+except ImportError:
+    status = None  # type: ignore
+
 KINDS = {"objective", "constraint", "nuance", "decision"}
 END_OF_ANCHOR = re.compile(r"^##\s+(Archived|Log)\s*$")
 DID = r"D-[A-Z]*\d+"
@@ -329,6 +334,9 @@ def check_dir(root: str, max_anchor_lines: int, stale_days: int = 14,
     for ticket in sorted(glob.glob(os.path.join(gestion_dir, "*/tickets/*.md"))):
         _, errores = _cabecera_ticket(read(ticket) or "")
         flags.extend(f"{ticket}: {error}" for error in errores)
+    gd = status_dir_for(root)
+    if gd is not None and status is not None:
+        flags += [f"tablero: {x}" for x in status.revisar(gd)]
     return flags
 
 
@@ -366,6 +374,24 @@ def clase_ticket(path: str | os.PathLike | None) -> str:
     if not flags and campos.get("clase") == "bug" and campos.get("clase-validada") == "PO":
         return "bug"
     return "mejora"
+
+
+def status_dir_for(focus_root: str) -> str | None:
+    """La gestión con epic-*/STATUS.md junto a este focus (TABLERO-EN-CODIGO).
+
+    El tablero lo mueve el código: `check` también marca las filas con estado
+    fuera del flujo de `status.FLUJO`. Sin epic-*/STATUS.md no hay tablero que
+    revisar (fixtures)."""
+    if not os.path.isdir(focus_root):
+        return None
+    cands = []
+    if os.path.basename(os.path.abspath(focus_root)) == "focus":
+        cands.append(os.path.dirname(os.path.abspath(focus_root)))
+    cands.append(focus_root)
+    for c in cands:
+        if glob.glob(os.path.join(c, "epic-*", "STATUS.md")):
+            return c
+    return None
 
 
 def decisiones_dir_for(focus_root: str) -> str | None:

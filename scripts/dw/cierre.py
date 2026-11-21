@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from datetime import datetime
+import glob
 import json
 import os
 import subprocess
@@ -510,6 +511,34 @@ def _exigir_rojo_registrado(data: dict, number: int) -> None:
 
 
 
+def _cerrar_fila_tablero(gestion: str | None, ticket: str | None) -> str | None:
+    """Mueve la fila del ticket a closed tras el merge (TABLERO-EN-CODIGO).
+
+    El tablero lo mueve el código: mergear ya no pide al PM que marque closed
+    en prosa. Sin ticket o sin epic-*/STATUS.md no hay fila que mover
+    (fixtures). Si la fila ya está en closed no hace nada; si falta, está
+    duplicada o fuera del flujo, levanta para que el PM la corrija a mano (el
+    merge ya quedó hecho).
+    """
+    import cierre_auto
+    import status
+    if not gestion or not ticket:
+        return None
+    if not glob.glob(os.path.join(gestion, "epic-*", "STATUS.md")):
+        return None
+    filas = cierre_auto._filas(gestion, ticket)
+    if not filas:
+        raise ValueError(f"{ticket}: sin fila en los epic-*/STATUS.md")
+    if len(filas) > 1:
+        raise ValueError(f"{ticket}: fila duplicada en {', '.join(r for r, _, _ in filas)}")
+    actual = status.estado_de(filas[0][2][3])
+    if actual is None:
+        raise ValueError(f"{ticket}: la fila dice «{filas[0][2][3].strip()}», fuera del flujo")
+    if actual == "closed":
+        return None
+    return status.marcar(gestion, ticket, "closed")
+
+
 def _mergear_linea(root: str, name: str, pedidos: list, pr: int, db_path: str,
                     candados_ok: str | None = None) -> dict:
     """El PR de una línea: merge del head que el PM registró (ya gateado), cierre de la línea y aviso al PM.
@@ -533,12 +562,19 @@ def _mergear_linea(root: str, name: str, pedidos: list, pr: int, db_path: str,
         raise ValueError(f"merge hecho ({sha[:12]}) pero el cierre de la línea quedó pendiente: {exc}. "
                          f"Cuando se resuelva: dev_worktree.py cerrar {root} --linea {name} --integrado {sha} "
                          "--sincronizar") from exc
+    for entry, _data in entradas:
+        try:
+            _cerrar_fila_tablero(entry.get("gestion"), entry.get("ticket"))
+        except ValueError as exc:
+            raise ValueError(f"merge hecho ({sha[:12]}) pero la fila de {entry.get('ticket')} quedó"
+                             f" pendiente: {exc}. Ciérrala con: python3 scripts/status.py marcar"
+                             f" {entry.get('gestion')} {entry.get('ticket')} closed") from exc
     inbox.send(root, entry["pm"], "mergear",
                f"[encargo] línea {name} integrada: PR #{pr} mergeado en main {sha[:12]}; cerrados "
                f"{', '.join(i.split('--')[0] for i in result['cerrados'])}"
                f"{'; sin integrar: ' + ', '.join(result['sin_integrar']) if result['sin_integrar'] else ''}. "
                f"{'Candados-ok: ' + candados_ok.strip() + '. ' if (candados_ok or '').strip() else ''}"
-               "Marca closed en STATUS.md.")
+               "Filas en closed.")
     return result
 
 
@@ -584,6 +620,12 @@ def mergear(root: str, request_id: str | None, pr: int | None, db_path: str,
     except ValueError as exc:
         raise ValueError(f"merge hecho ({sha[:12]}) pero el cierre quedó pendiente: {exc}. "
                          f"Cuando se resuelva: {close_command(root, request_id, sha)}") from exc
+    try:
+        fila = _cerrar_fila_tablero(entry.get("gestion"), entry.get("ticket"))
+    except ValueError as exc:
+        raise ValueError(f"merge hecho ({sha[:12]}) pero la fila de {entry.get('ticket')} quedó"
+                         f" pendiente: {exc}. Ciérrala con: python3 scripts/status.py marcar"
+                         f" {entry.get('gestion')} {entry.get('ticket')} closed") from exc
     if data.get("status") == "closed":  # reintento de algo ya cerrado: el PM ya fue avisado
         return result
     despliegue = (result.get("despliegue") or {}).get("estado", "desconocido")
@@ -591,7 +633,7 @@ def mergear(root: str, request_id: str | None, pr: int | None, db_path: str,
                f"[encargo] {entry['id'].split('--')[0]} integrado: PR #{number} mergeado en main {sha[:12]} "
                f"(pedido {request_id}); preview apagado, worktree y rama retirados, despliegue {despliegue}. "
                f"{'Candados-ok: ' + candados_ok.strip() + '. ' if (candados_ok or '').strip() else ''}"
-               "Marca closed en STATUS.md.")
+               f"{fila + '.' if fila else 'Fila ya estaba en closed.'}")
     return result
 
 

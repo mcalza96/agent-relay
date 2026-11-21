@@ -1,0 +1,195 @@
+"""Candados de TABLERO-EN-CODIGO (dueño M-1579): el tablero lo mueve el código.
+
+1. `status.revisar` recorre los STATUS de un fixture y marca las filas con un
+   estado fuera de `status.FLUJO`; `focus.check_dir` también las marca.
+2. `dw.cierre.mergear` deja la fila del ticket en closed (ya no pide al PM que
+   la marque en prosa); la celda State no pasa de 200 caracteres (la historia
+   va al reporte del ticket).
+"""
+import io
+import json
+import os
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import cierre_auto  # noqa: E402
+import focus  # noqa: E402
+import inbox  # noqa: E402
+import status  # noqa: E402
+from dw import cierre as dw_cierre  # noqa: E402
+
+CABECERA = "| Ticket | Lane | Dir | State | Agent | Report | Updated |\n|---|---|---|---|---|---|---|\n"
+
+FILA = "| TMP-%d %s | lane | — | %s | — | — | 2026-11-01 |\n"
+
+
+def tablero(estados):
+    return CABECERA + "".join(FILA % (i + 1, "ticket", e) for i, e in enumerate(estados))
+
+
+def estado_de(ruta, n):
+    with open(ruta, encoding="utf-8") as f:
+        fila = [l for l in f if l.startswith(f"| TMP-{n} ")][0]
+    return cierre_auto._celdas(fila)[3]
+
+
+class RevisarTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        env = patch.dict(os.environ, {"SCRUM_GESTION": self.tmp.name})
+        env.start()
+        self.addCleanup(env.stop)
+        os.makedirs(os.path.join(self.tmp.name, "epic-x"))
+        self.ruta = os.path.join(self.tmp.name, "epic-x", "STATUS.md")
+
+    def test_tablero_en_flujo_sin_flags(self):
+        with open(self.ruta, "w", encoding="utf-8") as f:
+            f.write(tablero(["pending", "in progress 2026-11-20", "reported 2026-11-20 (a1b2c3d)",
+                             "returned 2026-11-20", "deferred 2026-11-20 (sin cupo)",
+                             "closed 2026-11-20", "dropped 2026-11-20 (lo cubre TMP-9)",
+                             "closed (auto: e7557e40 en origin/main 2026-11-17)"]))
+        self.assertEqual(status.revisar(self.tmp.name), [])
+
+    def test_marca_estados_fuera_del_flujo_e_ignora_cabecera(self):
+        with open(self.ruta, "w", encoding="utf-8") as f:
+            f.write(tablero(["pending", "launched 2026-11-21 (pedido en curso)",
+                             "verde 2026-11-21 (commit verificado)", "PR 161 2026-11-21",
+                             "integrado 2026-11-20 (b343b20)", "superseded 2026-11-21 (M-1576)",
+                             "descartado 2026-11-20 (M-178)", "backlog 2026-11-21 (M-1491)",
+                             "open, fase B 2026-11-19", "fusionado 2026-11-20 (va en otro punto)",
+                             "verificado 2026-11-21 (commit 530167d)", "done 2026-11-20"]))
+        flags = status.revisar(self.tmp.name)
+        self.assertEqual(len(flags), 11, flags)
+        for n in (2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12):
+            self.assertTrue(any(f"TMP-{n} " in f and "fuera del flujo" in f for f in flags), n)
+
+    def test_revisar_cli(self):
+        with open(self.ruta, "w", encoding="utf-8") as f:
+            f.write(tablero(["pending"]))
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(status.main(["revisar", self.tmp.name]), 0)
+        self.assertEqual(out.getvalue(), "ok\n")
+        with open(self.ruta, "w", encoding="utf-8") as f:
+            f.write(tablero(["backlog 2026-11-21 (M-1491)"]))
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(status.main(["revisar", self.tmp.name]), 1)
+        self.assertIn("FLAG ", out.getvalue())
+
+    def test_marcar_rechaza_bitacora_en_la_celda(self):
+        with open(self.ruta, "w", encoding="utf-8") as f:
+            f.write(tablero(["reported"]))
+        with self.assertRaisesRegex(ValueError, "la historia va al reporte del ticket"):
+            status.marcar(self.tmp.name, "TMP-1", "closed", "x" * 300)
+        self.assertEqual(estado_de(self.ruta, 1), "reported")
+
+
+class FocusTableroTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = os.path.join(self.tmp.name, "gestion")
+        os.makedirs(os.path.join(self.root, "focus", "lines"))
+        os.makedirs(os.path.join(self.root, "epic-x"))
+        hoy = __import__("datetime").date.today().isoformat()
+        project = ("# Focus\n\n**Level:** project\n**State:** active\n\n## Directives in force\n\n"
+                   "| Id | Kind | Scope | Human's words | Date | Supersedes | Status |\n"
+                   "|---|---|---|---|---|---|---|\n"
+                   f"| D-1 | objective | project | «goal» | {hoy} | — | in force |\n")
+        with open(os.path.join(self.root, "focus", "PROJECT.md"), "w", encoding="utf-8") as f:
+            f.write(project)
+
+    def tablero(self, *estados):
+        with open(os.path.join(self.root, "epic-x", "STATUS.md"), "w", encoding="utf-8") as f:
+            f.write(tablero(estados))
+
+    def test_check_dir_marca_fila_fuera_del_flujo(self):
+        self.tablero("pending", "backlog 2026-11-21 (M-1491)")
+        flags = focus.check_dir(os.path.join(self.root, "focus"), 60)
+        self.assertTrue(any("tablero:" in f and "TMP-2" in f and "fuera del flujo" in f
+                            for f in flags), flags)
+
+    def test_sin_status_no_cambia_el_check(self):
+        self.assertEqual(focus.check_dir(os.path.join(self.root, "focus"), 60), [])
+        self.assertIsNone(focus.status_dir_for(os.path.join(self.root, "focus")))
+
+
+PEDIDO = "TAB-1--PM-tests--000001"
+
+
+class MergearCierraFilaTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        base = Path(self.tmp.name)
+        self.gestion = str(base / "gestion")
+        os.makedirs(os.path.join(self.gestion, "epic-x"))
+        self.root = os.path.join(self.gestion, "inbox")
+        os.makedirs(os.path.join(self.root, ".lanzar"))
+        self.ruta = os.path.join(self.gestion, "epic-x", "STATUS.md")
+        env = patch.dict(os.environ, {"SCRUM_GESTION": self.gestion})
+        env.start()
+        self.addCleanup(env.stop)
+        self.entry = {"id": PEDIDO, "project": str(base / "app"), "branch": "pedido",
+                      "base": "0" * 40, "gestion": self.gestion,
+                      "directory": str(base / "wt"), "session": "ses-1",
+                      "ticket": "TAB-1", "pm": "PM-tests"}
+        self.sha = "f" * 40
+        self.delivery = {"id": PEDIDO, "pr": 7, "pr_head": self.sha,
+                         "rojo": {"head": self.sha}, "preview": {},
+                         "status": "delivered", "commit": self.sha}
+        (Path(self.root) / ".lanzar" / f"{PEDIDO}.delivery").write_text(json.dumps(self.delivery))
+        self.avisos = []
+        p1 = patch.object(dw_cierre, "_entry", return_value=self.entry)
+        p2 = patch.object(dw_cierre, "_merge_pr", return_value=self.sha)
+        p3 = patch.object(dw_cierre, "close",
+                          return_value={"status": "closed", "despliegue": {"estado": "ok"}})
+        p4 = patch.object(inbox, "send", side_effect=lambda *a: self.avisos.append(a) or None)
+        for p in (p1, p2, p3, p4):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def tablero(self, estado):
+        with open(self.ruta, "w", encoding="utf-8") as f:
+            f.write(CABECERA + f"| TAB-1 el tablero lo mueve el código | lane | — | {estado} | — | — | 2026-11-20 |\n")
+
+    def test_mergear_deja_la_fila_en_closed(self):
+        self.tablero("reported 2026-11-20")
+        result = dw_cierre.mergear(self.root, PEDIDO, None, ":memory:")
+        self.assertEqual(result["status"], "closed")
+        with open(self.ruta, encoding="utf-8") as f:
+            fila = [l for l in f if l.startswith("| TAB-1 ")][0]
+        celdas = cierre_auto._celdas(fila)
+        self.assertTrue(celdas[3].startswith("closed "), celdas[3])
+        self.assertEqual(len(self.avisos), 1)
+        texto = self.avisos[0][3]
+        self.assertIn("closed", texto)
+        self.assertNotIn("Marca closed en STATUS.md", texto)
+
+    def test_reintento_con_fila_cerrada_no_reavisa(self):
+        self.tablero("closed 2026-11-21")
+        self.delivery["status"] = "closed"
+        (Path(self.root) / ".lanzar" / f"{PEDIDO}.delivery").write_text(json.dumps(self.delivery))
+        result = dw_cierre.mergear(self.root, PEDIDO, None, ":memory:")
+        self.assertEqual(result["status"], "closed")
+        self.assertEqual(self.avisos, [])
+        with open(self.ruta, encoding="utf-8") as f:
+            fila = [l for l in f if l.startswith("| TAB-1 ")][0]
+        self.assertTrue(cierre_auto._celdas(fila)[3].startswith("closed "))
+
+    def test_sin_tablero_no_bloquea_el_merge(self):
+        Path(self.ruta).unlink(missing_ok=True)
+        result = dw_cierre.mergear(self.root, PEDIDO, None, ":memory:")
+        self.assertEqual(result["status"], "closed")
+        self.assertEqual(len(self.avisos), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
