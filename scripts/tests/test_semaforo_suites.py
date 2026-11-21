@@ -27,7 +27,8 @@ from unittest.mock import patch
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
 import suite_semaforo as sem  # noqa: E402
-import dev_worktree as dw  # noqa: E402
+from dw import gate as dw_gate  # noqa: E402
+import dev_worktree as dw  # noqa: E402 -- hasattr sobre el CLI delgado
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_dev_worktree import DevWorktreeFixture  # noqa: E402
@@ -160,7 +161,7 @@ class SemaforoGateTest(DevWorktreeFixture, unittest.TestCase):
     def _corre_gate_y_fila(self):
         e = self.launch()
         sha = self.commit(e)
-        self.assertEqual(dw.gate(str(self.project), sha, ticket="T-1", pr=7), sha)
+        self.assertEqual(dw_gate.gate(str(self.project), sha, ticket="T-1", pr=7), sha)
         filas = [json.loads(linea) for linea in
                  (self.root.parent / ".sesiones" / "gates.jsonl").read_text().splitlines()
                  if linea.strip()]

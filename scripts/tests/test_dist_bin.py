@@ -141,7 +141,13 @@ class DistBinTest(unittest.TestCase):
             nombres = z.namelist()
             self.assertIn("__main__.py", nombres)
             self.assertIn("relay.py", nombres)
+            # CORTE-DW: el zip incluye el paquete dw/ (decisión DIST-BIN).
+            for mod in ("nucleo", "lineas", "entrega", "registro", "preview",
+                        "gate", "cierre"):
+                self.assertIn("dw/%s.py" % mod, nombres, mod)
             for nombre in nombres:
+                if nombre.endswith("/"):
+                    continue
                 self.assertTrue(nombre.endswith(".py"), nombre)
                 self.assertNotIn("/Users/", nombre, nombre)
                 self.assertNotIn(b"/Users/", z.read(nombre), nombre)
@@ -181,9 +187,9 @@ class DistBinTest(unittest.TestCase):
                               sonda.stdout.strip("()\n ").split(", ")),
                         relay.MIN_PYTHON,
                         "el candado exige un intérprete real bajo el mínimo")
-        # (a) cada scripts/*.py compila en el intérprete viejo: si uno no
+        # (a) cada scripts/*.py y scripts/dw/*.py compila en el intérprete viejo: si uno no
         # parseara, la puerta de relay.py no alcanzaría a cortar limpio.
-        for fuente in sorted(SCRIPTS.glob("*.py")):
+        for fuente in sorted(SCRIPTS.glob("*.py")) + sorted((SCRIPTS / "dw").glob("*.py")):
             r = subprocess.run([str(viejo), "-m", "py_compile", str(fuente)],
                                capture_output=True, text=True, timeout=120)
             self.assertEqual(r.returncode, 0,

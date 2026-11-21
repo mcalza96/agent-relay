@@ -15,6 +15,7 @@ sys.path.insert(0, os.path.join(HERE, "../../adapters/opencode"))
 import inbox  # noqa: E402
 import umbrales  # noqa: E402
 import wake  # noqa: E402
+import wake_nucleo
 
 
 class VigilanteTest(unittest.TestCase):
@@ -66,7 +67,7 @@ class VigilanteTest(unittest.TestCase):
 
     def log(self):
         try:
-            with open(os.path.join(self.root, wake.VIGILANTE_LOG), encoding="utf-8") as f:
+            with open(os.path.join(self.root, wake_nucleo.VIGILANTE_LOG), encoding="utf-8") as f:
                 return [json.loads(line) for line in f if line.strip()]
         except FileNotFoundError:
             return []

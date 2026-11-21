@@ -19,6 +19,7 @@ sys.path.insert(0, os.path.join(HERE, ".."))
 sys.path.insert(0, os.path.join(HERE, "../../adapters/opencode"))
 import inbox  # noqa: E402
 import wake  # noqa: E402
+import wake_nucleo
 
 
 @salta_en_rapido
@@ -74,7 +75,7 @@ class WakeTest(unittest.TestCase):
         from unittest.mock import patch
         self.session("ses_ui", "python3 inbox.py read inbox PM-ui", 1)
         inbox.send(self.root, "PM-ui", "PO", "tarea")
-        with patch.object(wake, "_stale_bloqueos", side_effect=OSError("log roto")):
+        with patch.object(wake_nucleo, "_stale_bloqueos", side_effect=OSError("log roto")):
             self.wake()
         self.assertEqual([s for s, _ in self.sent], ["ses_ui"])
 
@@ -161,7 +162,7 @@ class WakeTest(unittest.TestCase):
         # still said they were woken, and PM-ui would never have heard of them.
         self.session("ses_ui", f"inbox.py read {self.root} PM-ui", 1, to="PM-ui")
         inbox.send(self.root, "PM-ui", "PO", "R-9")
-        wake.log(self.root, "PM-ui", "woke ses_po for M-1")
+        wake_nucleo.log(self.root, "PM-ui", "woke ses_po for M-1")
         self.wake()
         self.assertEqual([s for s, _ in self.sent], ["ses_ui"])
         self.sent.clear()
@@ -430,7 +431,7 @@ class WakeTest(unittest.TestCase):
             self.fail_turn("ses_po", t)
             self.assertEqual(wake.alert_failed(self.db, self.root, "PO", "ses_po"), f"failed ses_po {t}")
         self.assertEqual(self.po(), [])
-        with open(wake.log_path(self.root), encoding="utf-8") as f:
+        with open(wake_nucleo.log_path(self.root), encoding="utf-8") as f:
             self.assertEqual(sum("failed ses_po" in line for line in f), 3)
 
     def test_a_turn_that_ends_well_raises_no_alarm(self):
@@ -539,7 +540,7 @@ class WakeTest(unittest.TestCase):
         self.assertEqual(wake.pm_sessions.registry(self.root)["PM-ui"]["id"], "ses_nueva")
         self.assertEqual([sid for sid, _ in self.sent], ["ses_nueva"])
         self.assertIn("M-1", self.sent[0][1])
-        with open(wake.log_path(self.root), encoding="utf-8") as f:
+        with open(wake_nucleo.log_path(self.root), encoding="utf-8") as f:
             self.assertTrue(any("woke ses_nueva for M-1 M-2 M-3" in line for line in f))
 
     def test_alta_sin_pendientes_no_corre_wake(self):
@@ -571,11 +572,11 @@ class RepoTest(unittest.TestCase):
         with open(os.path.join(self.repo, ".scrum.toml"), "w") as f:
             f.write('gestion = "gestion"\n')
         box = os.path.join(self.repo, "gestion", "inbox")
-        self.assertEqual(wake.mailbox_root(self.repo), box)
-        self.assertEqual(wake.mailbox_root(box), box)        # a mailbox path still works
+        self.assertEqual(wake_nucleo.mailbox_root(self.repo), box)
+        self.assertEqual(wake_nucleo.mailbox_root(box), box)        # a mailbox path still works
         with self.assertRaises(SystemExit):
-            wake.repo_arg(box)                                # --sweep/--reap: only the repo
-        self.assertEqual(wake.repo_arg(self.repo), self.repo)
+            wake_nucleo.repo_arg(box)                                # --sweep/--reap: only the repo
+        self.assertEqual(wake_nucleo.repo_arg(self.repo), self.repo)
 
     def test_activos_counts_only_recent_sessions_of_the_repo(self):
         db_path = os.path.join(self.tmp.name, "oc.db")
@@ -709,7 +710,7 @@ class BarridoCheckTest(unittest.TestCase):
         os.makedirs(os.path.join(self.repo, "gestion", "inbox"))
         with open(os.path.join(self.repo, ".scrum.toml"), "w") as f:
             f.write('gestion = "gestion"\n')
-        self.root = wake.mailbox_root(self.repo)
+        self.root = wake_nucleo.mailbox_root(self.repo)
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -760,12 +761,12 @@ class BarridoInstaladoTest(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_plist_igual_forma_que_el_job_operativo(self):
-        texto = wake.texto_plist_barrido("/tmp/demo",
+        texto = wake_nucleo.texto_plist_barrido("/tmp/demo",
                                          wake_py="/skill/adapters/opencode/wake.py",
                                          python="/opt/homebrew/bin/python3")
         datos = plistlib.loads(texto.encode("utf-8"))
         self.assertEqual(datos["Label"], "cl.jitdata.demo.sweep")
-        self.assertEqual(datos["StartInterval"], wake.BARRIDO_INTERVALO_S)
+        self.assertEqual(datos["StartInterval"], wake_nucleo.BARRIDO_INTERVALO_S)
         self.assertEqual(datos["ProgramArguments"],
                          ["/opt/homebrew/bin/python3",
                           "/skill/adapters/opencode/wake.py",
@@ -776,7 +777,7 @@ class BarridoInstaladoTest(unittest.TestCase):
     def test_instala_escribe_y_carga_con_dobles(self):
         agentes = os.path.join(self.tmp.name, "LaunchAgents")
         llamadas = []
-        destino = wake.instala_barrido(self.repo, agentes=agentes,
+        destino = wake_nucleo.instala_barrido(self.repo, agentes=agentes,
                                        ejecuta=llamadas.append)
         self.assertEqual(destino,
                          os.path.join(agentes, "cl.jitdata.proj.sweep.plist"))
@@ -787,7 +788,7 @@ class BarridoInstaladoTest(unittest.TestCase):
                                    ["launchctl", "load", "-w", destino]])
 
     def test_plist_usa_la_casa_actual_sin_rutas_fijas(self):
-        texto = wake.texto_plist_barrido("/tmp/demo",
+        texto = wake_nucleo.texto_plist_barrido("/tmp/demo",
                                          wake_py="/skill/adapters/opencode/wake.py",
                                          python="/opt/homebrew/bin/python3",
                                          casa="/home/otra")
@@ -800,7 +801,7 @@ class BarridoInstaladoTest(unittest.TestCase):
                          "/home/otra/Library/Logs/demo-sweep.log")
 
     def test_plist_por_defecto_usa_la_casa_actual(self):
-        texto = wake.texto_plist_barrido("/tmp/demo",
+        texto = wake_nucleo.texto_plist_barrido("/tmp/demo",
                                          wake_py="/skill/adapters/opencode/wake.py",
                                          python="/opt/homebrew/bin/python3")
         self.assertIn(os.path.expanduser("~"), texto)
@@ -808,9 +809,9 @@ class BarridoInstaladoTest(unittest.TestCase):
     def test_instala_dos_veces_sin_fallar(self):
         agentes = os.path.join(self.tmp.name, "LaunchAgents")
         llamadas = []
-        primero = wake.instala_barrido(self.repo, agentes=agentes,
+        primero = wake_nucleo.instala_barrido(self.repo, agentes=agentes,
                                        ejecuta=llamadas.append)
-        segundo = wake.instala_barrido(self.repo, agentes=agentes,
+        segundo = wake_nucleo.instala_barrido(self.repo, agentes=agentes,
                                        ejecuta=llamadas.append)
         self.assertEqual(primero, segundo)
         self.assertEqual(llamadas,
@@ -826,13 +827,13 @@ class BarridoInstaladoTest(unittest.TestCase):
             if argv[1] == "unload":
                 raise OSError("job no cargado")
 
-        destino = wake.instala_barrido(self.repo, agentes=agentes,
+        destino = wake_nucleo.instala_barrido(self.repo, agentes=agentes,
                                        ejecuta=ejecuta)
         self.assertEqual(llamadas, [["launchctl", "unload", "-w", destino],
                                    ["launchctl", "load", "-w", destino]])
 
     def test_instala_barrido_cli_deja_el_job(self):
-        with mock.patch.object(wake, "instala_barrido",
+        with mock.patch.object(wake_nucleo, "instala_barrido",
                                return_value="/tmp/job.plist") as instala:
             with redirect_stdout(io.StringIO()) as salida:
                 self.assertEqual(wake.main(["--instala-barrido", self.repo]), 0)

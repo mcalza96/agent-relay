@@ -15,7 +15,8 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "adapters" / "opencode"))
-import dev_worktree as dw  # noqa: E402
+from dw import entrega as dw_entrega  # noqa: E402
+import dev_worktree as dw  # noqa: E402 -- puente lanzar.py: patch.object(dw, "prepare")
 import inbox  # noqa: E402
 import lanzar  # noqa: E402
 
@@ -42,7 +43,7 @@ class FilaLanzableMensajesTest(unittest.TestCase):
         return {"id": f"{ticket}--PM-test--001", "ticket": ticket, "pm": "PM-test"}
 
     def exigir(self, ticket):
-        return dw._exigir_fila_lanzable(str(self.gestion), self.entry(ticket))
+        return dw_entrega._exigir_fila_lanzable(str(self.gestion), self.entry(ticket))
 
     def test_sin_fila_pide_agregar(self):
         self.fila("epic-x", "MSG-OTRO", "pending")

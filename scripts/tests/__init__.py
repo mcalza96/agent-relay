@@ -2,7 +2,7 @@
 
 Fija VERIFICAR_COMMIT_LOCK_DIR a un tempdir propio de este proceso para que
 ningun test vea el candado global de maquina (/private/tmp/verificar-commit.lock,
-GATE_LOCK en scripts/dev_worktree.py). Sin esto, un test que corre gate() duerme
+GATE_LOCK en scripts/dw/gate.py). Sin esto, un test que corre gate() duerme
 de a 5 s en _tomar_candado() si otro gate o suite en la misma maquina tiene el
 candado tomado (asi salio el outlier de 397 s de la medicion de claude).
 
