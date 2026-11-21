@@ -19,5 +19,17 @@ import unittest
 
 RAPIDO = os.environ.get("SCRUM_GATE_RAPIDO") == "1"
 
-salta_en_rapido = unittest.skipIf(
-    RAPIDO, "gate rápido: test de integración (usa git, node o CLI reales)")
+_saltar = unittest.skipIf(RAPIDO, "gate rápido: test de integración (usa git, node o CLI reales)")
+
+
+def integracion(obj):
+    """Marca una clase o método como integración (protocolo de tests, dueño 2026-11-20).
+
+    Solo lo marcado puede lanzar procesos reales: el guard de `__init__.py` hace
+    fallar a un test unitario que lo intente. Con `SCRUM_GATE_RAPIDO=1` se omite.
+    """
+    obj._integracion = True
+    return _saltar(obj)
+
+
+salta_en_rapido = integracion  # nombre histórico: misma marca

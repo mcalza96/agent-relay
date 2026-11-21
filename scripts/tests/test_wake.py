@@ -1,11 +1,17 @@
+import datetime
 import fcntl
+import io
 import json
 import os
+import plistlib
 import sqlite3
 import sys
 import tempfile
 import time
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from functools import partial
+from unittest import mock
 from integracion import salta_en_rapido
 
 HERE = os.path.dirname(__file__)
@@ -30,7 +36,7 @@ class WakeTest(unittest.TestCase):
         self.db = sqlite3.connect(wake.DB)
         self.db.executescript(
             "create table session_v2 (id text, parent_id text, directory text, time_archived int,"
-            " time_busy int, time_idle int);"
+            " time_busy int, time_idle int, time_created int);"
             "create table session_message (session_id text, type text, time_created int, data text);")
         self.sent = []
 
@@ -39,8 +45,8 @@ class WakeTest(unittest.TestCase):
         self.tmp.cleanup()
 
     def session(self, sid, command, t, parent=None, busy=False, to=None):
-        self.db.execute("insert into session_v2 values (?,?,?,null,?,?)",
-                        (sid, parent, self.project, 2 if busy else 1, 1 if busy else 2))
+        self.db.execute("insert into session_v2 values (?,?,?,null,?,?,?)",
+                        (sid, parent, self.project, 2 if busy else 1, 1 if busy else 2, t * 1000))
         if to:
             self.db.execute("insert into session_message values (?,'user',?,?)",
                             (sid, t - 0.5, json.dumps({"content": [{"type": "text", "text": f"TO: {to} (opencode)"}]})))
@@ -485,6 +491,66 @@ class WakeTest(unittest.TestCase):
         self.assertEqual(self.nudge(13 * 60), [])             # idle 13 h: a retired PM
         self.assertEqual(self.sent, [])
 
+    def test_sweep_sesion_sin_idle_cuenta_desde_created(self):
+        # RELEVO-SIN-WAKE: una sesión que nunca tuvo turno tiene time_idle NULL; el barrido
+        # cuenta su idle desde time_created, nunca desde la época 0 (que la saltaba como stale).
+        self.session("ses_ui", f"inbox.py read {self.root} PM-ui", 1, to="PM-ui")
+        self.db.execute("update session_v2 set time_busy = null, time_idle = null,"
+                        " time_created = ? where id = 'ses_ui'", ((60 * 60 - 25 * 60) * 1000,))
+        self.db.commit()
+        inbox.send(self.root, "PM-ui", "PO", "x")
+        out = self.nudge(60)
+        self.assertTrue(any("nudged after 25 min idle" in d for d in out), out)
+        self.assertEqual(len(self.sent), 1)
+
+    def test_sweep_sesion_nueva_sin_idle_espera(self):
+        # Creada hace menos de idle_s: el barrido la espera, no la empuja.
+        self.session("ses_ui", f"inbox.py read {self.root} PM-ui", 1, to="PM-ui")
+        self.db.execute("update session_v2 set time_busy = null, time_idle = null,"
+                        " time_created = ? where id = 'ses_ui'", ((60 * 60 - 5 * 60) * 1000,))
+        self.db.commit()
+        inbox.send(self.root, "PM-ui", "PO", "x")
+        self.assertEqual(self.nudge(60), [])
+        self.assertEqual(self.sent, [])
+
+    def test_sweep_sin_idle_ni_created_no_parte_de_epoca(self):
+        # Sin ningún reloj la salta en vez de calcular el idle desde la época 0.
+        self.session("ses_ui", f"inbox.py read {self.root} PM-ui", 1, to="PM-ui")
+        self.db.execute("update session_v2 set time_busy = null, time_idle = null,"
+                        " time_created = null where id = 'ses_ui'")
+        self.db.commit()
+        inbox.send(self.root, "PM-ui", "PO", "x")
+        self.assertEqual(self.nudge(60), [])
+        self.assertEqual(self.sent, [])
+
+    def test_relevo_con_pendientes_corre_el_wake(self):
+        # RELEVO-SIN-WAKE: el relevo termina corriendo el wake del buzón si tiene no leídos.
+        from unittest.mock import patch
+        self.session("ses_vieja", f"inbox.py read {self.root} PM-ui", 1, to="PM-ui")
+        self.session("ses_nueva", f"inbox.py read {self.root} PM-ui", 2, to="PM-ui")
+        wake.pm_sessions.save(self.root, {**wake.pm_sessions.registry(self.root),
+                                          "PM-ui": {"id": "ses_vieja"}})
+        for i in range(3):
+            inbox.send(self.root, "PM-ui", "PO", f"pendiente {i}")
+        with patch.object(wake.pm_sessions, "api", return_value=[]), \
+             patch.object(wake, "send_prompt", lambda sid, text: self.sent.append((sid, text))):
+            self.assertEqual(wake.manage_pm([self.root, "PM-ui", "--adoptar", "ses_nueva",
+                                             "--reemplazar", "ses_vieja"]), 0)
+        self.assertEqual(wake.pm_sessions.registry(self.root)["PM-ui"]["id"], "ses_nueva")
+        self.assertEqual([sid for sid, _ in self.sent], ["ses_nueva"])
+        self.assertIn("M-1", self.sent[0][1])
+        with open(wake.log_path(self.root), encoding="utf-8") as f:
+            self.assertTrue(any("woke ses_nueva for M-1 M-2 M-3" in line for line in f))
+
+    def test_alta_sin_pendientes_no_corre_wake(self):
+        # Sin no leídos no hay wake.
+        from unittest.mock import patch
+        self.session("ses_nueva", f"inbox.py read {self.root} PM-ui", 1, to="PM-ui")
+        wake.pm_sessions.save(self.root, {})
+        with patch.object(wake, "run") as mock_run:
+            self.assertEqual(wake.manage_pm([self.root, "PM-ui", "--adoptar", "ses_nueva"]), 0)
+        mock_run.assert_not_called()
+
 
 @salta_en_rapido
 class RepoTest(unittest.TestCase):
@@ -629,6 +695,149 @@ class ReapJobTest(unittest.TestCase):
         self.dev("ses_dev")
         self.assertEqual(len(self.reap()), 1)
         self.assertIn("EJEC-0G terminó sin entregar", self.avisos()[0])
+
+
+class BarridoCheckTest(unittest.TestCase):
+    """BARRIDO-SIN-CHECK, alcances 1-2: cada pasada del barrido corre el
+    diagnóstico (respeta `.check-estado.json`, avisa una sola vez) y sigue
+    aunque el diagnóstico falle. Unitarios con dobles (M-49)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.repo = os.path.realpath(os.path.join(self.tmp.name, "proj"))
+        os.makedirs(os.path.join(self.repo, ".git"))
+        os.makedirs(os.path.join(self.repo, "gestion", "inbox"))
+        with open(os.path.join(self.repo, ".scrum.toml"), "w") as f:
+            f.write('gestion = "gestion"\n')
+        self.root = wake.mailbox_root(self.repo)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_barrido_corre_el_check_en_cada_pasada_sin_duplicar(self):
+        with open(os.path.join(self.root, inbox.ESTADO_CHECK), "w") as f:
+            json.dump({"corte_arranque": "2026-11-19 00:00 -0300"}, f)
+        inbox.send(self.root, "PO", "PM-ui", "[bloqueo] Falta la base",
+                   "2026-11-19 01:00 -0300")
+        ahora = datetime.datetime.fromisoformat("2026-11-19T03:00:00-03:00")
+        diagnostico = partial(inbox.diagnostico, today=ahora,
+                              db_path=os.path.join(self.tmp.name, "absent.db"))
+        with (mock.patch.object(inbox, "diagnostico", side_effect=diagnostico),
+              mock.patch.object(wake, "sweep", return_value=[]) as barrido,
+              mock.patch.object(wake, "reap", return_value=[]),
+              mock.patch.object(wake.archivar, "archive", return_value=[])):
+            for _ in range(2):
+                with redirect_stdout(io.StringIO()) as salida:
+                    self.assertEqual(wake.main(["--sweep", self.repo]), 0)
+                self.assertIn("FLAG PO: M-1 from PM-ui unread for", salida.getvalue())
+                self.assertEqual([m.sender for m in inbox.messages(self.root, "claude")],
+                                 ["check"])
+        self.assertEqual(barrido.call_args_list, [mock.call(self.repo)] * 2)
+
+    def test_barrido_sigue_si_el_check_falla(self):
+        with (mock.patch.object(inbox, "diagnostico", side_effect=OSError("check roto")),
+              mock.patch.object(wake, "sweep", return_value=[]) as barrido,
+              mock.patch.object(wake, "reap", return_value=[]) as cosecha,
+              mock.patch.object(wake.archivar, "archive", return_value=[]) as archivo,
+              redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as errores):
+            self.assertEqual(wake.main(["--sweep", self.repo]), 0)
+        self.assertIn("check roto", errores.getvalue())
+        barrido.assert_called_once_with(self.repo)
+        cosecha.assert_called_once_with(self.repo)
+        archivo.assert_called_once_with(self.repo, tables=False)
+
+
+class BarridoInstaladoTest(unittest.TestCase):
+    """BARRIDO-SIN-CHECK, alcance 3: el barrido instalado tiene la forma del
+    job operativo (launchd, cada 300 s, `wake.py --sweep <repo>`)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.repo = os.path.realpath(os.path.join(self.tmp.name, "proj"))
+        os.makedirs(os.path.join(self.repo, ".git"))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_plist_igual_forma_que_el_job_operativo(self):
+        texto = wake.texto_plist_barrido("/tmp/demo",
+                                         wake_py="/skill/adapters/opencode/wake.py",
+                                         python="/opt/homebrew/bin/python3")
+        datos = plistlib.loads(texto.encode("utf-8"))
+        self.assertEqual(datos["Label"], "cl.jitdata.demo.sweep")
+        self.assertEqual(datos["StartInterval"], wake.BARRIDO_INTERVALO_S)
+        self.assertEqual(datos["ProgramArguments"],
+                         ["/opt/homebrew/bin/python3",
+                          "/skill/adapters/opencode/wake.py",
+                          "--sweep", "/tmp/demo"])
+        self.assertEqual(datos["WorkingDirectory"], "/tmp/demo")
+        self.assertTrue(datos["RunAtLoad"])
+
+    def test_instala_escribe_y_carga_con_dobles(self):
+        agentes = os.path.join(self.tmp.name, "LaunchAgents")
+        llamadas = []
+        destino = wake.instala_barrido(self.repo, agentes=agentes,
+                                       ejecuta=llamadas.append)
+        self.assertEqual(destino,
+                         os.path.join(agentes, "cl.jitdata.proj.sweep.plist"))
+        with open(destino, encoding="utf-8") as f:
+            self.assertIn("--sweep", f.read())
+        # Descarga antes de cargar: el load sobre un job ya cargado falla.
+        self.assertEqual(llamadas, [["launchctl", "unload", "-w", destino],
+                                   ["launchctl", "load", "-w", destino]])
+
+    def test_plist_usa_la_casa_actual_sin_rutas_fijas(self):
+        texto = wake.texto_plist_barrido("/tmp/demo",
+                                         wake_py="/skill/adapters/opencode/wake.py",
+                                         python="/opt/homebrew/bin/python3",
+                                         casa="/home/otra")
+        datos = plistlib.loads(texto.encode("utf-8"))
+        self.assertNotIn("/Users/mcalzadilla", texto)
+        self.assertIn("/home/otra/.opencode/bin", datos["EnvironmentVariables"]["PATH"])
+        self.assertEqual(datos["StandardOutPath"],
+                         "/home/otra/Library/Logs/demo-sweep.log")
+        self.assertEqual(datos["StandardErrorPath"],
+                         "/home/otra/Library/Logs/demo-sweep.log")
+
+    def test_plist_por_defecto_usa_la_casa_actual(self):
+        texto = wake.texto_plist_barrido("/tmp/demo",
+                                         wake_py="/skill/adapters/opencode/wake.py",
+                                         python="/opt/homebrew/bin/python3")
+        self.assertIn(os.path.expanduser("~"), texto)
+
+    def test_instala_dos_veces_sin_fallar(self):
+        agentes = os.path.join(self.tmp.name, "LaunchAgents")
+        llamadas = []
+        primero = wake.instala_barrido(self.repo, agentes=agentes,
+                                       ejecuta=llamadas.append)
+        segundo = wake.instala_barrido(self.repo, agentes=agentes,
+                                       ejecuta=llamadas.append)
+        self.assertEqual(primero, segundo)
+        self.assertEqual(llamadas,
+                         [["launchctl", "unload", "-w", primero],
+                          ["launchctl", "load", "-w", primero]] * 2)
+
+    def test_instala_tolera_descarga_de_job_no_cargado(self):
+        agentes = os.path.join(self.tmp.name, "LaunchAgents")
+        llamadas = []
+
+        def ejecuta(argv):
+            llamadas.append(argv)
+            if argv[1] == "unload":
+                raise OSError("job no cargado")
+
+        destino = wake.instala_barrido(self.repo, agentes=agentes,
+                                       ejecuta=ejecuta)
+        self.assertEqual(llamadas, [["launchctl", "unload", "-w", destino],
+                                   ["launchctl", "load", "-w", destino]])
+
+    def test_instala_barrido_cli_deja_el_job(self):
+        with mock.patch.object(wake, "instala_barrido",
+                               return_value="/tmp/job.plist") as instala:
+            with redirect_stdout(io.StringIO()) as salida:
+                self.assertEqual(wake.main(["--instala-barrido", self.repo]), 0)
+        instala.assert_called_once_with(self.repo)
+        self.assertIn("/tmp/job.plist", salida.getvalue())
 
 
 if __name__ == "__main__":
