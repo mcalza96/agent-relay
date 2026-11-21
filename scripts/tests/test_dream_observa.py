@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from integracion import integracion
 
 HERE = os.path.dirname(__file__)
 RAIZ = os.path.join(HERE, "..", "..")
@@ -204,6 +205,7 @@ class TestPresentesAusentes(Base):
         self.assertIsNone(observa.observa_vigilante(None))
 
 
+@integracion
 class TestGit(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -260,6 +262,7 @@ class TestEntregas(Base):
         self.assertEqual(r["sin_desplegar"], 1)
 
 
+@integracion
 class TestCli(Base):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
