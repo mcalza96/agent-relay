@@ -16,6 +16,9 @@ SCRIPTS = os.path.join(HERE, "..")
 LISTA = os.path.join(SCRIPTS, "tope-nucleo.txt")
 TOPE = 1000
 
+# Candado global: recorre scripts/; el gate incremental lo corre siempre.
+CANDADO_GLOBAL = True
+
 
 def excepciones():
     topes = {}
