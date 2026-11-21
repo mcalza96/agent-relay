@@ -82,7 +82,8 @@ class ContratoParametrizadoTest(unittest.TestCase):
             with self.subTest(harness=nombre):
                 self.assertEqual(h.sesiones(root), [])
                 self.assertIsNone(h.encontrar(root, "PM-x"))
-                sid = h.lanzar(_pedido()) if puerto.LANZAR in h.capacidades else None
+                # solo el falso lanza en memoria; los reales arrancan su CLI (ContratoLanzarTest)
+                sid = h.lanzar(_pedido()) if nombre == "falso" and puerto.LANZAR in h.capacidades else None
                 if sid is None:
                     continue
                 self.assertEqual(h.encontrar(root, "PM-x"), sid)
@@ -109,6 +110,45 @@ class ContratoParametrizadoTest(unittest.TestCase):
                         parcial.lanzar({})
                     with self.assertRaises(puerto.NoSoportado, msg=f"{nombre}.instalar_guard"):
                         parcial.instalar_guard(root)
+
+
+class ContratoLanzarTest(unittest.TestCase):
+    """`lanzar(pedido)` de cada adapter que lo declara: devuelve el sid del stream y avisa
+    al observarlo. Con un `ejecutar` falso: ningun adapter real arranca su CLI aqui."""
+
+    def test_lanzar_devuelve_el_sid_y_avisa_al_observarlo(self):
+        for nombre, mod in _modulos():
+            if puerto.LANZAR not in mod.CAPACIDADES or nombre == "falso":
+                continue  # el falso es en memoria y no corre ningun proceso
+            with self.subTest(harness=nombre), tempfile.TemporaryDirectory() as root:
+                avisos, comandos = [], []
+
+                def ejecutar(cmd, texto, directorio, al_ver, leer):
+                    comandos.append((cmd, texto, directorio))
+                    for linea in ('{"sessionID": "ses_x"}',
+                                  '{"type": "thread.started", "thread_id": "hilo-x"}'):
+                        sid = leer(linea)
+                        if sid:
+                            al_ver(sid)
+                    return "", "", 0
+
+                pedido = dict(_pedido(), titulo="dev T-1", binario="/fake/bin", ejecutar=ejecutar,
+                              al_observar=avisos.append)
+                sid = mod.crear(root).lanzar(pedido)
+                self.assertEqual(avisos, [sid])
+                self.assertIn(sid, ("ses_x", "hilo-x"))
+                (cmd, texto, directorio), = comandos
+                self.assertEqual((cmd[0], texto, directorio), ("/fake/bin", "haz T-1", "/tmp/wt-1"))
+
+    def test_sin_id_de_sesion_falla(self):
+        for nombre, mod in _modulos():
+            if puerto.LANZAR not in mod.CAPACIDADES or nombre == "falso":
+                continue
+            with self.subTest(harness=nombre), tempfile.TemporaryDirectory() as root:
+                pedido = dict(_pedido(), titulo="dev T-1", binario="/fake/bin", al_observar=lambda s: None,
+                              ejecutar=lambda cmd, t, d, al_ver, leer: ("", "se cayo", 1))
+                with self.assertRaisesRegex(RuntimeError, "se cayo"):
+                    mod.crear(root).lanzar(pedido)
 
 
 class TestFalsoPolitica(unittest.TestCase):
