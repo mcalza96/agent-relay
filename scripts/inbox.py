@@ -1491,7 +1491,7 @@ def _posterior(pm2: str, m2: Message, pm: str, m: Message,
             t2 = datetime.datetime.strptime(m2.sent, FMT)
         except ValueError:
             return False
-        return t2 > t1
+        return t2 >= t1
     return False
 
 
