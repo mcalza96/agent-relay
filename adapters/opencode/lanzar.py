@@ -35,6 +35,7 @@ import tempfile
 import threading
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../scripts"))
+import barrido_lider  # noqa: E402
 import inbox  # noqa: E402
 import dev_worktree  # noqa: E402
 import relay  # noqa: E402
@@ -485,6 +486,11 @@ def main(argv: list[str]) -> int:
     root = os.path.abspath(args.root)
     if not os.path.isdir(root):
         raise FileNotFoundError(f"no existe el buzón {root}")
+    # LANZAR-LIDER: una sola instancia corre el barrido. Sin liderazgo no se
+    # encola detrás de ningún candado: sale enseguida con 0 y lo anota.
+    if not barrido_lider.soy_lider(root):
+        _tick_skip(root, "no es líder: otra instancia corre el barrido")
+        return 0
     # GATE-FUERA-CANDADO: el tick no se encola detrás del candado. Si otro tick
     # trabaja en este repo o el candado está tomado, sale enseguida con 0 (como
     # --reap con _reap_try_lock) y lo anota en el log; nunca más de un proceso
