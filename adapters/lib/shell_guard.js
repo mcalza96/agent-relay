@@ -235,8 +235,7 @@ export function esComandoRelevadaBloqueable(cmd) {
 function esWakePmMutante(args) {
   const prog = args[0].split("/").pop();
   let i = 1;
-  if (prog === "wake.py") i = 1;
-  else if (prog === "relay" || prog === "relay.py") {
+  if (prog === "relay" || prog === "relay.py") {
     if (args[1] !== "wake") return false;
     i = 2;
   } else if (/^python\d?$/.test(prog)) {
@@ -246,8 +245,8 @@ function esWakePmMutante(args) {
     if (base === "wake.py") i = j + 1;
     else if (base === "relay.py" && args[j + 1] === "wake") i = j + 2;
     else return false;
-  } else return false;
-  const flags = args.slice(i).filter(w => w.startsWith("--"));
+  } else if (prog !== "wake.py") return false;
+  const flags = args.slice(i).filter(w => w.startsWith("--")).map(w => w.split("=")[0]);
   return flags.includes("--pm") && (flags.includes("--adoptar") || flags.includes("--repo"));
 }
 
