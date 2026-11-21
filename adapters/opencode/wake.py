@@ -87,6 +87,7 @@ import pm_sessions  # noqa: E402
 import stale_worktrees  # noqa: E402
 import despertar_nucleo as nucleo  # noqa: E402
 import umbrales  # noqa: E402
+import vigilar  # noqa: E402
 import wake_nucleo  # noqa: E402
 
 # Los umbrales de tiempo viven en scripts/umbrales.py (defaults globales) con
@@ -1528,6 +1529,21 @@ def activos(repo: str, minutes: float | None = None, db_path: str = DB, at: floa
     finally:
         db.close()
 
+def _puerto(root: str, db_path: str | None = None):
+    """El puerto opencode (harness.py hermano) por ruta, con la base dada.
+
+    La vigilancia de `--reap` corre contra el puerto (`scripts/vigilar.py`);
+    las funciones de abajo quedan como implementacion local de referencia.
+    """
+    import importlib.util
+    ruta = os.path.join(os.path.dirname(os.path.abspath(__file__)), "harness.py")
+    spec = importlib.util.spec_from_file_location("puerto_opencode_reap", ruta)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["puerto_opencode_reap"] = mod
+    spec.loader.exec_module(mod)
+    return mod.crear(root, db_path=db_path or DB)
+
+
 def manage_pm(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="wake.py --pm")
     parser.add_argument("inbox")
@@ -1638,21 +1654,24 @@ def main(argv: list[str]) -> int:
             return 0
         try:
             t0 = time.monotonic()
+            h = _puerto(root, DB)
             if not en_seco:
-                for line in reap_finished(repo):
+                for line in vigilar.avisar_terminados(h, root):
                     wake_nucleo.log(root, "aviso-dev", line)
                     print(line)
-            for line in reap_borrados(repo, en_seco=en_seco):
+            for line in vigilar.reap_borrados(h, root, en_seco=en_seco):
                 print(line)
-            for line in vigilar_turnos(repo, en_seco=en_seco):
+            for line in vigilar.vigilar_turnos(h, root, en_seco=en_seco):
                 if not en_seco:
                     wake_nucleo.log(root, "vigilante", line)
                 print(line)
-            for line in barrer_forms_colgados(repo, en_seco=en_seco):
+            for line in vigilar.barrer_forms_colgados(
+                    h, root, en_seco=en_seco,
+                    entregar=lambda sid, buzon: run(root, buzon)):
                 if not en_seco:
                     wake_nucleo.log(root, "form-colgado", line)
                 print(line)
-            for line in avisar_busy_largo(repo, en_seco=en_seco):
+            for line in vigilar.avisar_busy_largo(h, root, en_seco=en_seco):
                 if not en_seco:
                     wake_nucleo.log(root, "busy-largo", line)
                 print(line)

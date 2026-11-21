@@ -29,6 +29,8 @@ import despertar_nucleo as nucleo  # noqa: E402
 import inbox  # noqa: E402
 import pm_sessions  # noqa: E402
 import umbrales  # noqa: E402
+import vigilar  # noqa: E402
+import wake_nucleo  # noqa: E402
 # Un turno `inProgress` sin actividad reciente es de una sesion muerta (verificado
 # 2026-11-18: el unico inProgress, 019d8731-9eba-7390-8838-d519a64cf145, es del
 # 2026-04-13 con su rollout intacto desde entonces): pasado esto, cuenta libre.
@@ -175,7 +177,49 @@ def run(root: str, pm: str, wait: float | None = None, poll: float | None = None
             espera=wait, intervalo=poll, dormir=time.sleep, ahora=time.monotonic)
 
 
+def _puerto(root: str):
+    """El puerto codex (harness.py hermano) por ruta."""
+    import importlib.util
+    ruta = os.path.join(os.path.dirname(os.path.abspath(__file__)), "harness.py")
+    spec = importlib.util.spec_from_file_location("puerto_codex_reap", ruta)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["puerto_codex_reap"] = mod
+    spec.loader.exec_module(mod)
+    return mod.crear(root)
+
+
 def main(argv: list[str]) -> int:
+    if argv[:1] == ["--reap"]:
+        if len(argv) not in (2, 3) or (len(argv) == 3 and argv[2] != "--en-seco"):
+            print("uso: wake.py --reap <repo> [--en-seco]", file=sys.stderr)
+            return 2
+        repo = wake_nucleo.repo_arg(argv[1])
+        root = wake_nucleo.mailbox_root(repo)
+        en_seco = len(argv) == 3
+        h = _puerto(root)
+        for line in vigilar.avisar_terminados(h, root, en_seco=en_seco):
+            if not en_seco:
+                wake_nucleo.log(root, "aviso-dev", line)
+            print(line)
+        for line in vigilar.reap_borrados(h, root, en_seco=en_seco):
+            print(line)
+        for line in vigilar.vigilar_turnos(h, root, en_seco=en_seco):
+            if not en_seco:
+                wake_nucleo.log(root, "vigilante", line)
+            print(line)
+        for line in vigilar.barrer_forms_colgados(h, root, en_seco=en_seco):
+            if not en_seco:
+                wake_nucleo.log(root, "form-colgado", line)
+            print(line)
+        for line in vigilar.avisar_busy_largo(h, root, en_seco=en_seco):
+            if not en_seco:
+                wake_nucleo.log(root, "busy-largo", line)
+            print(line)
+        for line in wake_nucleo.vigilar_pty(repo, en_seco=en_seco):
+            if not en_seco:
+                wake_nucleo.log(root, "pty", line)
+            print(line)
+        return 0
     if len(argv) != 2:
         print(f"uso: {os.path.basename(sys.argv[0])} <buzon> <PM>", file=sys.stderr)
         return 2
