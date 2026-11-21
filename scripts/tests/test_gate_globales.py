@@ -149,6 +149,13 @@ class FilaTest(unittest.TestCase):
         self.assertEqual(dw_gate._conteo_unittest("Ran 3 tests in 0.1s\n\nOK (skipped=2)\n"),
                          {"corridos": 3, "fallidos": 0, "errores": 0, "saltados": 2})
         self.assertIsNone(dw_gate._conteo_unittest("sin resumen"))
+        # Salida real del gate: stdout/stderr intercalados dejan corridas anidadas
+        # DESPUÉS de la principal (gate de claude/gate-globales, 2026-11-21: daba corridos=1).
+        intercalada = ("Ran 1070 tests in 188.9s\n\nOK (skipped=1)\n"
+                       "Ran 1 test in 0.000s\n\nFAILED (failures=1)\n"
+                       "Ran 1 test in 0.000s\n\nOK\n")
+        self.assertEqual(dw_gate._conteo_unittest(intercalada),
+                         {"corridos": 1070, "fallidos": 0, "errores": 0, "saltados": 1})
         fila = self.correr(lambda: dw_gate.gate(self.project, self.sha),
                            _verificar_gate={"return_value": (1, None, "sin resumen")})
         self.assertIsNone(fila["tests"])

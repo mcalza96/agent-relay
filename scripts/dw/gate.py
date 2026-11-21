@@ -319,17 +319,20 @@ def _conteo_unittest(salida: str) -> dict | None:
     """{corridos, fallidos, errores, saltados} de la corrida principal de unittest.
 
     La salida trae corridas anidadas (tests que lanzan subprocesos y su "Ran 1
-    test"); la principal es la última `Ran N tests`, y el resumen es el
-    `OK`/`FAILED (...)` que la sigue. None si no se puede parsear.
+    test") y stdout/stderr intercalados: las anidadas pueden quedar DESPUÉS de
+    la principal. La principal es la `Ran N tests` de mayor N (contiene a las
+    demás), y el resumen es el `OK`/`FAILED (...)` que la sigue. None si no se
+    puede parsear.
     """
     ran = list(_RAN_RE.finditer(salida or ""))
     if not ran:
         return None
-    resumen = _RESUMEN_RE.search(salida, ran[-1].end())
+    principal = max(ran, key=lambda m: int(m.group(1)))
+    resumen = _RESUMEN_RE.search(salida, principal.end())
     if resumen is None:
         return None
     cuentas = dict(re.findall(r"(\w+)=(\d+)", resumen.group(1) or ""))
-    return {"corridos": int(ran[-1].group(1)), "fallidos": int(cuentas.get("failures", 0)),
+    return {"corridos": int(principal.group(1)), "fallidos": int(cuentas.get("failures", 0)),
             "errores": int(cuentas.get("errors", 0)), "saltados": int(cuentas.get("skipped", 0))}
 
 
