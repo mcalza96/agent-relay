@@ -2,18 +2,21 @@
 permite en un worktree propio. Corre la función pura isGitBlocked con node (sin opencode)."""
 import json
 import os
+from pathlib import Path
 import shutil
 import sqlite3
 import subprocess
 import sys
 import unittest
-from integracion import salta_en_rapido
+from integracion import integracion, salta_en_rapido
 import tempfile
 
 GUARD = os.path.join(os.path.dirname(__file__), "../../adapters/opencode/guard.js")
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import firmas  # noqa: E402
+
+CANDADO_GLOBAL = True
 
 CASES = [
     # (comando, cwd, bloquea, regla)
@@ -66,6 +69,31 @@ CASES = [
     ("echo 'git stash'", "/main", False, None),
     ("cat <<EOF\ngit reset --hard\nEOF", "/main", False, None),
 ]
+
+
+@integracion
+class MergearSoloPoTest(unittest.TestCase):
+    def test_mergear_se_bloquea_para_dev_y_pm_y_pasa_para_po(self):
+        lib = os.path.abspath(os.path.join(os.path.dirname(GUARD), "../lib/shell_guard.js"))
+        script = (f"const g = await import({json.dumps(lib)});"
+                  "const out=[]; for (const [env, dir] of JSON.parse(process.argv[1])) {"
+                  "process.env.AGENT_RELAY_BUZON=env;"
+                  "try { g.enforceMergearSoloPo('/tmp/no-write', {tool:'shell',sessionID:'s',"
+                  "input:{command:'python3 scripts/dev_worktree.py mergear /g --pr 1'}}, dir); out.push('pasa'); }"
+                  "catch(e) { out.push(e.message.split('.')[0]); }} console.log(JSON.stringify(out));")
+        with tempfile.TemporaryDirectory() as tmp:
+            dev = os.path.join(tmp, "dev")
+            gitdir = os.path.join(tmp, "gitdir")
+            os.mkdir(dev)
+            os.mkdir(gitdir)
+            Path(dev, ".git").write_text(f"gitdir: {gitdir}\n")
+            Path(gitdir, "scrum-dev.json").write_text("{}")
+            casos = [("PM-tests", "/main"), ("", dev), ("PO", "/main")]
+            resultado = subprocess.check_output(["node", "--input-type=module", "-e", script,
+                                                 json.dumps(casos)], text=True)
+        self.assertEqual(json.loads(resultado), ["bloqueado: mergear-solo-po (pm, AGENT_RELAY_BUZON)",
+                                                  "bloqueado: mergear-solo-po (dev, worktree-dev)",
+                                                  "pasa"])
 
 
 @unittest.skipUnless(shutil.which("node"), "node no está instalado")

@@ -19,6 +19,8 @@ import inbox
 import pr_watch
 import worktree_fixture
 
+CANDADO_GLOBAL = True
+
 
 class DevWorktreeFixture:
     """Fixture compartido sin metodos test: las clases TestCase lo mezclan.
@@ -58,7 +60,7 @@ class DevWorktreeFixture:
         self.git('config', 'user.email', 'fixture@example.test')
         self.git('config', 'user.name', 'Fixture')
         self.git('config', 'core.hooksPath', '/dev/null')
-        (self.project / '.scrum.toml').write_text(f'gestion = "{self.root.parent}"\n')
+        (self.project / '.scrum.toml').write_text(f'gestion = "{self.root.parent}"\nmerge_autoriza = ["po", "tecnica"]\n')
         (self.project / '.gitignore').write_text('node_modules/\n')
         install.install(self.project)
         gate = self.project/'scripts/verificar-commit.sh'
@@ -99,7 +101,15 @@ class DevWorktreeFixture:
 
     def register_pr(self, entry, sha, pr=1, branch=None, linea=False):
         self.pr_number, self.pr_sha, self.pr_branch = pr, sha, branch or entry['branch']
+        self.approve_head(pr, sha)
         return dw_registro.register_pr(str(self.root), entry['id'], pr, sha, via_linea=linea)
+
+    def approve_head(self, pr, sha):
+        path = self.root.parent / '.sesiones' / 'aprobaciones.jsonl'
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open('a', encoding='utf-8') as f:
+            for por in ('po', 'tecnica'):
+                f.write(json.dumps({'pr': pr, 'sha': sha, 'por': por}) + '\n')
 
     def git(self, *args, repo=None):
         result = subprocess.run(['git','-C',str(repo or self.project),*args], capture_output=True,text=True,check=True)
@@ -1181,6 +1191,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         # pedido entra por mergear solo si agrega hasta TOPE_RETOQUE líneas y su head pasa el gate.
         e = self.launch(); head = self.commit(e)       # rama del PO; nadie la registró como pedido
         merges, self.agrega = [], dw_cierre.TOPE_RETOQUE + 1
+        self.approve_head(7, head)
         def gh_extra(*args):
             if args[:2] == ('pr', 'merge'):
                 self.assertEqual(args[-2:], ('--match-head-commit', head))
@@ -1211,6 +1222,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         (self.project/'ajeno.txt').write_text('ajeno\n')
         self.git('add', 'ajeno.txt'); self.git('commit', '-qm', 'ajeno'); self.git('push', '-q', 'origin', 'main')
         self.head, merges = viejo, []
+        self.approve_head(7, viejo)
         def gh_extra(*args):
             if args[:2] == ('pr', 'merge'):
                 self.git('merge', '--ff-only', e['branch']); merges.append(args)
@@ -1226,6 +1238,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         self.assertFalse((self.base/'gate.log').exists())     # atrasado: ni se compila
         self.git('merge', '-q', '--no-edit', 'main', repo=e['directory'])
         self.head = self.git('rev-parse', 'HEAD', repo=e['directory'])
+        self.approve_head(7, self.head)
         with patch.object(dw_cierre, 'sync_main'):
             dw_cierre.mergear(str(self.root), None, 7, str(self.database))
         self.assertEqual(len(merges), 1)
@@ -1258,6 +1271,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         self.pr_number, self.pr_sha, self.pr_branch = 1, sha, e['branch']
         dw_registro.register_pr(str(self.root), e['id'], 1, sha,
                        sin_rojo='el PR solo debilita un test sin tocar producción; lo cubre --candados-ok')
+        self.approve_head(1, sha)
         dw_preview.register_preview(str(self.root), e['id'], 1, None, None, None, None)
         merges = []
         def gh_extra(*args):
@@ -1974,6 +1988,7 @@ class PRRegistrationTest(unittest.TestCase):
     commit = DevWorktreeFixture.commit
     deliver = DevWorktreeFixture.deliver
     register_pr = DevWorktreeFixture.register_pr
+    approve_head = DevWorktreeFixture.approve_head
     def test_cabeza_transplantada_se_rechaza_y_pide_reubicar(self):
         # Línea obligatoria: el transplante en rama paralela quedó prohibido (file-mode: el
         # cherry-pick con conflictos resueltos cambia el patch y la entrega queda viva para

@@ -34,7 +34,7 @@ class GateSelectivoSinRegateTest(unittest.TestCase):
         gestion = str(base / "gestion")
         os.makedirs(gestion)
         Path(self.project, ".scrum.toml").write_text(
-            'gestion = "%s"\ngate = "python3 -m unittest discover -s tests"\n' % gestion)
+            'gestion = "%s"\ngate = "python3 -m unittest discover -s tests"\nmerge_autoriza = ["po"]\n' % gestion)
         self.gitdir = str(base / "gitdir")
         os.makedirs(self.gitdir)
         self.head = "a" * 40  # head del PR, gateado con gate selectivo
@@ -45,6 +45,7 @@ class GateSelectivoSinRegateTest(unittest.TestCase):
         self.tree = "e" * 40
         self.nuevo = "f" * 40  # merge commit que nace en origin
         self.merges = []
+        self.gestion = gestion
 
     def tearDown(self):
         self.temp.cleanup()
@@ -128,8 +129,14 @@ class GateSelectivoSinRegateTest(unittest.TestCase):
             # 2. G se encuentra para este head (antes del fix: None → sin-gate).
             self.assertEqual(dw_gate._gate_base_de(self.project, 1, self.head), self.g)
             # 3. Main avanzó con archivo ajeno: el merge funde sin regate.
+            from dw.aprobaciones import aprobar
+            root = str(Path(self.gestion) / "inbox")
+            Path(root, ".lanzar").mkdir(parents=True, exist_ok=True)
+            Path(root, ".lanzar", "log").write_text(json.dumps({"project": self.project}) + "\n")
+            with patch.dict(__import__("os").environ, {"AGENT_RELAY_BUZON": "PO"}):
+                aprobar(root, 1, self.head)
             sha = dw_cierre._merge_pr(self.project, 1, lambda: self.head, ticket="T-1",
-                               post_merge={"root": "r", "pm": "PM-x"})
+                               post_merge={"root": root, "pm": "PM-x"})
             self.assertEqual(sha, self.nuevo)
             self.assertEqual(len(self.merges), 1)
             totales = [f for f in self._filas()
