@@ -39,8 +39,8 @@ import umbrales  # noqa: E402
 import wake  # noqa: E402
 
 
-class FormColgadoTest(unittest.TestCase):
-    """Candados (b): el question colgado se cancela sin cortar el turno."""
+class FormColgadoMixin:
+    """Fixture (b): setUp y helpers del barrido de forms colgados, sin test_*."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -122,6 +122,9 @@ class FormColgadoTest(unittest.TestCase):
         os.makedirs(os.path.join(self.root, ".lanzar"), exist_ok=True)
         with open(os.path.join(self.root, ".lanzar", "log"), "a") as f:
             f.write(json.dumps({"session": sid, "pm": pm}) + "\n")
+
+class FormColgadoTest(FormColgadoMixin, unittest.TestCase):
+    """Candados (b): el question colgado se cancela sin cortar el turno."""
 
     def test_pm_question_6min_se_cancela_entrega_y_avisa(self):
         self.registro_pm("PM-ejecutable", "ses_pm")
@@ -296,7 +299,7 @@ class BusyLargoUmbralTest(unittest.TestCase):
         self.assertIn("ses_26", lines[0])
 
 
-class FormRealesR2Test(FormColgadoTest):
+class FormRealesR2Test(FormColgadoMixin, unittest.TestCase):
     """Candados R2 (técnica M-1420): operationIds reales y forma estricta."""
 
     def test_api_list_argv_con_sessionID_por_param(self):
