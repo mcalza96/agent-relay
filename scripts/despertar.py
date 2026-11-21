@@ -1,16 +1,17 @@
 #!/usr/bin/env python3
-"""Despachador buzon->driver del despertar de sesiones inactivas (EJEC-0H).
+"""Nucleo unico del despertar contra el puerto (paso 3 WAKE-PUERTO, R2 M-432).
 
-Lee el unico buzon->{harness, id} (`.pm-sessions.json`) y llama al driver del
-harness (`adapters/<harness>/wake.py`). `adapters/opencode/inbox.js` lo invoca
-en vez de `adapters/opencode/wake.py`. Sin registro o sin driver: linea en
-`.wakes.log` y sale 0 (hook+check, decision 5). La deteccion de app vive en el
-driver de Claude; `--reap` pasa tal cual a opencode (0G, fuera del ticket).
+Lee el unico buzon->{harness, id} (`.pm-sessions.json`) y despierta por el
+puerto del harness (`Harness.encontrar/estado/enviar`, mismo bucle que los
+drivers) en vez de lanzar `adapters/<harness>/wake.py` en un subproceso: un
+solo nucleo de wake, misma politica y mismo comportamiento. Sin registro o
+sin puerto: linea en `.wakes.log` y sale 0 (hook+check, decision 5).
+`--reap` pasa tal cual al driver de opencode (0G, fuera del ticket).
 
 Alta por `inbox.py registrar` (gana la ultima); `migrar()` normaliza in-situ
 (plano o sin harness = opencode) y borra los legados por harness. El unico
-reutiliza `.pm-sessions.json`: ningun dotfile nuevo. El harness siempre viene
-de los datos, nunca de un literal en este archivo.
+reutiliza `.pm-sessions.json`: ningun dotfile nuevo. El reparto lee el
+harness de los datos, nunca de un literal en este archivo.
 """
 from __future__ import annotations
 
@@ -20,11 +21,15 @@ import os
 import re
 import subprocess
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import despertar_nucleo as nucleo  # noqa: E402
+import harness as puerto  # noqa: E402
 import inbox  # noqa: E402
 import pm_sessions  # noqa: E402
+import umbrales  # noqa: E402
+import wake_nucleo  # noqa: E402
 
 try:
     import gestion  # type: ignore
@@ -155,26 +160,107 @@ def driver_de(harness: str) -> str | None:
     return path if os.path.isfile(path) else None
 
 
-def despertar(root: str, buzon: str, correr=None) -> tuple[int, str | None]:
-    """(rc, linea): corre el driver del buzon o explica por que no."""
+def _dir_adapters() -> str:
+    return os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                         "..", "adapters"))
+
+
+def _crear_puerto(harness: str, root: str):
+    """El puerto del harness, cargado por ruta desde los datos (nunca un literal)."""
+    return puerto.cargar(_dir_adapters(), harness).crear(root)
+
+
+def _espera(u: dict, harness: str) -> tuple[float, float]:
+    """(espera, intervalo) ante ocupada para el harness, desde umbrales.
+
+    Las claves salen de los datos (`{harness}_wait_s/_poll_s` o
+    `{harness}_espera_s/_intervalo_s`); sin par conocido, el historico mas
+    comun (30 min / 20 s). Sin literales de harness en el codigo.
+    """
+    for espera_k, intervalo_k in ((f"{harness}_wait_s", f"{harness}_poll_s"),
+                                 (f"{harness}_espera_s", f"{harness}_intervalo_s")):
+        if espera_k in u and intervalo_k in u:
+            return u[espera_k], u[intervalo_k]
+    return 30 * 60, 20
+
+
+def _encontrar(h, root: str, buzon: str):
+    """El sid del buzon segun el puerto, o None (ante el error se cae a
+    hook+check en vez de romper el watcher, igual que los drivers)."""
+    try:
+        return h.encontrar(root, buzon)
+    except Exception:
+        return None
+
+
+def _ocupada(h, sid: str) -> bool:
+    """Si la sesion tiene un turno activo. Ante la duda cuenta libre: el
+    puerto prohibe interferir por construccion (`enviar` se niega ante
+    ocupada), igual que los drivers."""
+    try:
+        est = h.estado(sid)
+    except Exception:
+        return False
+    return isinstance(est, dict) and est.get("estado") == "ocupada"
+
+
+def _entregar(h, root: str, buzon: str, sid: str, texto: str) -> bool:
+    """Lleva el aviso por el puerto. La carrera (se ocupo tras la espera) se
+    niega en silencio como en los drivers; el resto deja linea y no despierta."""
+    try:
+        return bool(h.enviar(sid, texto))
+    except puerto.SesionOcupada:
+        return False
+    except Exception as e:
+        nucleo.registrar(root, buzon, f"wake failed for {sid}: {e}")
+        return False
+
+
+def despertar(root: str, buzon: str, crear=None, espera: float | None = None,
+              intervalo: float | None = None) -> tuple[int, str | None]:
+    """(rc, linea): despierta por el puerto del buzon o explica por que no.
+
+    Un solo nucleo contra `Harness.encontrar/estado/enviar` con el bucle de
+    `despertar_nucleo` (misma politica que los drivers: sin no-leidos no hay
+    wake, dedup de anunciados, espera ante ocupada, candado por buzon,
+    registro en `.wakes.log`). `crear(harness, root)` y la espera solo existen
+    para los dobles de los tests (igual que el `run` de cada driver).
+    """
     migrar(root)
     buzon = inbox.plain(buzon)
     harness, _ = resolver(root, buzon)
     if harness is None:
         return 0, f"skipped: no hay sesion registrada para {buzon} (hook+check)"
-    driver = driver_de(harness)
-    if driver is None:
-        what = f"skipped: {buzon} sin driver para {harness}, cae a hook+check"
-        nucleo.registrar(root, buzon, what)
+    try:
+        h = crear(harness, root) if crear is not None else _crear_puerto(harness, root)
+    except (LookupError, ValueError) as e:
+        what = f"skipped: {buzon} sin puerto para {harness}, cae a hook+check"
+        nucleo.registrar(root, buzon, f"{what} ({e})")
         return 0, what
-    cmd = [sys.executable, driver, root, buzon]
-    r = correr(cmd) if correr is not None else subprocess.run(
-        cmd, capture_output=True, text=True)
-    if r.stdout and r.stdout.strip():
-        print(r.stdout.strip())
-    if r.stderr and r.stderr.strip():
-        print(r.stderr.strip(), file=sys.stderr)
-    return r.returncode, None
+    if espera is None or intervalo is None:
+        u = umbrales.leer(root)
+        esp, inter = _espera(u, harness)
+        espera = esp if espera is None else espera
+        intervalo = inter if intervalo is None else intervalo
+    with nucleo.candado_buzon(root, buzon) as libre:
+        if not libre:
+            return 0, "another waker is on it"
+        linea = nucleo.bucle_despertar(
+            root, buzon,
+            no_leidos=lambda: [m for m in inbox.messages(root, buzon) if m.unread],
+            anunciados=lambda sid: nucleo.ids_anunciados(root, buzon, sid),
+            encontrar_sesion=lambda: _encontrar(h, root, buzon),
+            ocupada=lambda sid: _ocupada(h, sid),
+            construir_aviso=lambda ids: inbox.resumen_wake(root, buzon) or nucleo.AVISO.format(
+                pm=buzon, ids=", ".join(ids), script=os.path.abspath(inbox.__file__), root=root),
+            entregar=lambda sid, texto: _entregar(h, root, buzon, sid, texto),
+            registrar_decision=lambda what: nucleo.registrar(root, buzon, what),
+            mensaje_sin_sesion=lambda: f"skipped: no hay sesion {harness} para {buzon} (hook+check)",
+            observar_ronda=lambda msgs: wake_nucleo._stale_bloqueos(root, buzon, msgs),
+            avisar_sin_sesion=lambda msgs: wake_nucleo._notify_po_bloqueo(
+                root, buzon, msgs, "sin sesion"),
+            espera=espera, intervalo=intervalo, dormir=time.sleep, ahora=time.monotonic)
+    return 0, linea
 
 
 def reap(repo: str, resto: list[str], correr=None):

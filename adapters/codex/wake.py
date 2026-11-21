@@ -188,6 +188,18 @@ def _puerto(root: str):
     return mod.crear(root)
 
 
+def _puerto_opencode():
+    """El modulo puerto opencode: el chequeo pty vive en ese adapter."""
+    import importlib.util
+    ruta = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                         "..", "opencode", "harness.py"))
+    spec = importlib.util.spec_from_file_location("puerto_opencode_pty", ruta)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["puerto_opencode_pty"] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
 def main(argv: list[str]) -> int:
     if argv[:1] == ["--reap"]:
         if len(argv) not in (2, 3) or (len(argv) == 3 and argv[2] != "--en-seco"):
@@ -215,7 +227,7 @@ def main(argv: list[str]) -> int:
             if not en_seco:
                 wake_nucleo.log(root, "busy-largo", line)
             print(line)
-        for line in wake_nucleo.vigilar_pty(repo, en_seco=en_seco):
+        for line in _puerto_opencode().vigilar_pty(repo, en_seco=en_seco):
             if not en_seco:
                 wake_nucleo.log(root, "pty", line)
             print(line)
