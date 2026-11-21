@@ -4,7 +4,7 @@ import argparse
 import os
 from pathlib import Path
 
-from gestion import raiz_gestion, modo_relay
+from gestion import raiz_gestion, modo_relay, ruta_binario
 
 # Módulos que en modo auto-hospedado (D-12) viven como fuentes versionadas en el
 # propio repo en vez de como stubs que cargan la skill.
@@ -163,8 +163,10 @@ def install(project, check=False, replace=False, modo=None):
             continue
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(content)
-    if modo == "binario" and not (Path(project) / "relay.pyz").is_file():
-        errors.append("relay.pyz (falta: instala con el pyz)")
+    if modo == "binario":
+        pyz = ruta_binario(str(project))
+        if not pyz or not Path(pyz).is_file():
+            errors.append("%s (falta: instala con el pyz)" % (pyz or "relay.pyz"))
     # El antiguo helper solo servía a las copias de los plugins.
     legacy = Path(project) / ".opencode/lib/gestion.js"
     if legacy.exists():
