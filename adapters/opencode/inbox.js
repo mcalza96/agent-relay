@@ -22,7 +22,7 @@
 // sobrevive al turno. Tope: 10 devs en la máquina, sin tope por PM (documentado en lanzar.py).
 import { createHash } from "node:crypto";
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, linkSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, watch, writeFileSync } from "node:fs";
+import { existsSync, linkSync, readFileSync, realpathSync, renameSync, rmSync, watch, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -53,13 +53,11 @@ const BARRIDO_ENV = "AGENT_RELAY_BARRIDO_DIR"; // solo tests: aísla el candado
 function barridoRuta(buzon) {
   let real;
   try { real = realpathSync(buzon); } catch { return null; }
-  let dir;
-  try {
-    dir = process.env[BARRIDO_ENV] || join(tmpdir(), "agent-relay-barrido");
-    mkdirSync(dir, { recursive: true });
-  } catch { return null; }
+  // Opción c: latido directo en el temporal del sistema, sin subdirectorio y
+  // sin crear nada (crear directorios tripea test_buzon_huerfano). AGENT_RELAY_BARRIDO_DIR
+  // apunta a un directorio que crea el test; en producción es tmpdir(), que existe.
   const sello = createHash("sha1").update(real).digest("hex").slice(0, 16);
-  return join(dir, `barrido-lider-${sello}.json`);
+  return join(process.env[BARRIDO_ENV] || tmpdir(), `agent-relay-barrido-lider-${sello}.json`);
 }
 
 function pidVivo(pid) {
