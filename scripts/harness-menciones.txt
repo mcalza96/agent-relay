@@ -18,3 +18,9 @@ scripts/umbrales.py
 # exige editar call sites congelados (adapters/opencode/wake.py:1601,1650):
 # propuesto, no tocado en este paso.
 scripts/wake_nucleo.py
+# R2 (M-421, PR 171): dw/ con marca de harness en codigo (AST del candado 1):
+# lineas.py (literal adapters/opencode/wake.py) y nucleo.py (tabla session_v2).
+# entrega.py (OpenCode solo en docstring) y preview.py (opencode solo en
+# comentario) quedan fuera: el candado no los marca.
+scripts/dw/lineas.py
+scripts/dw/nucleo.py
