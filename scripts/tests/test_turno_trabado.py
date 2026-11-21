@@ -29,6 +29,7 @@ from integracion import integracion  # noqa: E402
 import firmas  # noqa: E402
 import inbox  # noqa: E402
 import wake  # noqa: E402
+import wake_nucleo
 
 GUARD = os.path.abspath(os.path.join(HERE, "../../adapters/opencode/guard.js"))
 
@@ -98,7 +99,7 @@ class BusyLargoTest(unittest.TestCase):
                                " where id = 'ses_trabada'").fetchone()
         self.assertGreater(fila[0], fila[1])
         self.assertFalse(os.path.exists(
-            os.path.join(self.root, wake.VIGILANTE_LOG)))
+            os.path.join(self.root, wake_nucleo.VIGILANTE_LOG)))
 
     def test_busy_corto_o_sin_tool_en_running_no_avisa(self):
         self.busy("ses_corta", tool="question", hace_min=10)

@@ -18,6 +18,7 @@ sys.path.insert(0, os.path.join(HERE, "../../adapters/opencode"))
 import inbox  # noqa: E402
 import lanzar  # noqa: E402
 import wake  # noqa: E402
+import wake_nucleo
 
 PLUGIN_DIR = os.path.join(HERE, "../../adapters/opencode")
 
@@ -43,7 +44,7 @@ class BuzonHuerfanoTest(unittest.TestCase):
 
     def test_wake_y_lanzar_no_recrean_la_ruta_vieja(self):
         with self.assertRaises(SystemExit):
-            wake.mailbox_root(self.viejo)
+            wake_nucleo.mailbox_root(self.viejo)
         db = os.path.join(self.tmp, "opencode.db")
         sqlite3.connect(db).close()
         self.assertEqual(wake.reap_finished(self.repo, db_path=db), [])  # buzón aún no creado

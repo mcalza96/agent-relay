@@ -14,6 +14,7 @@ import archivar
 import wake
 
 
+import wake_nucleo
 class ArchivadoConcurrenteTest(unittest.TestCase):
     def test_append_espera_compactacion_y_sobrevive(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -26,7 +27,7 @@ class ArchivadoConcurrenteTest(unittest.TestCase):
             future = None
             def writer():
                 threading.current_thread().name = 'writer-fixture'
-                wake.log(str(root), 'PM-a', 'woke NUEVO')
+                wake_nucleo.log(str(root), 'PM-a', 'woke NUEVO')
             def spy(fd, operation):
                 if threading.current_thread().name == 'writer-fixture':
                     attempted.set()
