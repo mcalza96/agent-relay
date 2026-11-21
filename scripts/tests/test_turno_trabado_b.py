@@ -12,6 +12,14 @@ irresoluble no se cancelan y se avisan.
 (M-94/M-95, dueño M-1333 corregida por M-1338): la alarma de busy largo
 baja a busy_largo_min = 20 en umbrales.json, leída con umbrales.leer.
 
+(R2, técnica M-1420, bug verificado en runtime): `session.form` no existe
+(Operation not found) y el cancel con `--data` pierde el formID (Missing
+path parameter); los reales son `session.form.list` (GET, sessionID por
+--param) y `session.form.cancel` (DELETE, sessionID + formID por --param).
+Form.Info real solo trae id/sessionID/title/metadata/fields: el kind vale
+solo metadata.kind y el inicio es el del tool en running (el form no trae
+reloj).
+
 Candados unitarios con dobles, sin procesos reales (protocolo M-49).
 """
 import json
@@ -20,11 +28,13 @@ import sqlite3
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(__file__)
 sys.path.insert(0, os.path.join(HERE, ".."))
 sys.path.insert(0, os.path.join(HERE, "../../adapters/opencode"))
 import inbox  # noqa: E402
+import pm_sessions  # noqa: E402
 import umbrales  # noqa: E402
 import wake  # noqa: E402
 
@@ -74,10 +84,12 @@ class FormColgadoTest(unittest.TestCase):
                         (sid, "assistant", inicio, json.dumps({"content": content})))
         self.db.commit()
 
-    def form(self, sid, fid, kind="question", hace_min=6):
+    def form(self, sid, fid, kind="question"):
+        # Forma real de Form.Info (M-1420): solo id/sessionID/title/
+        # metadata/fields; sin reloj propio (el inicio lo da el tool).
         self.forms.setdefault(sid, []).append(
-            {"id": fid, "metadata": {"kind": kind},
-             "time_created": self.ahora - int(hace_min * 60 * 1000)})
+            {"id": fid, "sessionID": sid, "title": "t",
+             "metadata": {"kind": kind}, "fields": []})
 
     def listar(self, sid):
         self.consultadas.append(sid)
@@ -114,7 +126,7 @@ class FormColgadoTest(unittest.TestCase):
     def test_pm_question_6min_se_cancela_entrega_y_avisa(self):
         self.registro_pm("PM-ejecutable", "ses_pm")
         self.busy("ses_pm", titulo="turno PM-1", parent=None, directory=self.project)
-        self.form("ses_pm", "f1", hace_min=6)
+        self.form("ses_pm", "f1")
         inbox.send(self.root, "PM-ejecutable", "dev", "hola")
         lines = self.corro()
         self.assertEqual(self.canceladas, [("ses_pm", "f1")])
@@ -129,9 +141,10 @@ class FormColgadoTest(unittest.TestCase):
                 self.assertIn(parte, avisos[0])
 
     def test_question_4min_no_se_cancela(self):
+        # R2: el reloj es el del tool en running (el form no trae reloj).
         self.registro_pm("PM-ejecutable", "ses_pm")
-        self.busy("ses_pm", titulo="turno PM-1", parent=None)
-        self.form("ses_pm", "f1", hace_min=4)
+        self.busy("ses_pm", titulo="turno PM-1", parent=None, hace_min_tool=4)
+        self.form("ses_pm", "f1")
         self.assertEqual(self.corro(), [])
         self.assertEqual(self.canceladas, [])
         self.assertEqual(self.entregas, [])
@@ -141,13 +154,13 @@ class FormColgadoTest(unittest.TestCase):
     def test_otro_kind_no_se_cancela(self):
         self.registro_pm("PM-ejecutable", "ses_pm")
         self.busy("ses_pm", parent=None)
-        self.form("ses_pm", "f1", kind="menu", hace_min=10)
+        self.form("ses_pm", "f1", kind="menu")
         self.assertEqual(self.corro(), [])
         self.assertEqual(self.canceladas, [])
 
     def test_dueno_no_se_cancela_y_avisa(self):
         self.busy("ses_dueno", titulo="mi sesión", parent=None)
-        self.form("ses_dueno", "f1", hace_min=6)
+        self.form("ses_dueno", "f1")
         lines = self.corro()
         self.assertEqual(self.canceladas, [])
         self.assertEqual(self.entregas, [])
@@ -165,7 +178,7 @@ class FormColgadoTest(unittest.TestCase):
     def test_segunda_corrida_no_duplica_el_cancelado(self):
         self.registro_pm("PM-ejecutable", "ses_pm")
         self.busy("ses_pm", parent=None)
-        self.form("ses_pm", "f1", hace_min=6)
+        self.form("ses_pm", "f1")
         self.assertEqual(len(self.corro()), 1)
         self.assertEqual(self.corro(), [])
         self.assertEqual(self.canceladas, [("ses_pm", "f1")])
@@ -184,7 +197,7 @@ class FormColgadoTest(unittest.TestCase):
         try:
             self.registro_pm("PM-ejecutable", "ses_pm")
             self.busy("ses_pm", parent=None)
-            self.form("ses_pm", "f1", hace_min=6)
+            self.form("ses_pm", "f1")
             lines = self.corro()
         finally:
             wake.interrumpir_turno = antes_interrupt
@@ -199,7 +212,7 @@ class FormColgadoTest(unittest.TestCase):
         self.log_lanzar("ses_dev", "PM-ejecutable")
         self.busy("ses_dev", titulo="dev TURNO-X", parent="ses_padre",
                   directory="/otro/lado")
-        self.form("ses_dev", "f9", hace_min=7)
+        self.form("ses_dev", "f9")
         lines = self.corro()
         self.assertIn("ses_dev", self.consultadas)
         self.assertEqual(self.canceladas, [("ses_dev", "f9")])
@@ -208,7 +221,7 @@ class FormColgadoTest(unittest.TestCase):
     def test_en_seco_anuncia_sin_cancelar_ni_entregar_ni_avis(self):
         self.registro_pm("PM-ejecutable", "ses_pm")
         self.busy("ses_pm", parent=None)
-        self.form("ses_pm", "f1", hace_min=6)
+        self.form("ses_pm", "f1")
         lines = self.corro(en_seco=True)
         self.assertEqual(len(lines), 1, lines)
         self.assertIn("sin interrumpir", lines[0])
@@ -281,6 +294,83 @@ class BusyLargoUmbralTest(unittest.TestCase):
         lines = wake.avisar_busy_largo(self.project, wake.DB, ahora_ms=self.ahora)
         self.assertEqual(len(lines), 1, lines)
         self.assertIn("ses_26", lines[0])
+
+
+class FormRealesR2Test(FormColgadoTest):
+    """Candados R2 (técnica M-1420): operationIds reales y forma estricta."""
+
+    def test_api_list_argv_con_sessionID_por_param(self):
+        # list: `opencode api session.form.list --param sessionID=X`.
+        corrida = mock.Mock(returncode=0, stdout='{"data": []}', stderr="")
+        with mock.patch.object(pm_sessions.subprocess, "run",
+                              return_value=corrida) as correr:
+            self.assertEqual(
+                pm_sessions.api("opencode", "session.form.list", "ses_X"), [])
+        (args, _kw), = correr.call_args_list
+        self.assertEqual(args[0], ["opencode", "api", "session.form.list",
+                                  "--param", "sessionID=ses_X"])
+
+    def test_api_cancel_argv_con_formID_por_param(self):
+        # cancel: formID por --param, no por --data.
+        corrida = mock.Mock(returncode=0, stdout='{"data": true}', stderr="")
+        with mock.patch.object(pm_sessions.subprocess, "run",
+                              return_value=corrida) as correr:
+            pm_sessions.api("opencode", "session.form.cancel", "ses_X",
+                            params={"formID": "f_Y"})
+        (args, _kw), = correr.call_args_list
+        self.assertEqual(args[0], ["opencode", "api", "session.form.cancel",
+                                  "--param", "sessionID=ses_X",
+                                  "--param", "formID=f_Y"])
+        self.assertNotIn("--data", args[0])
+
+    def test_barrido_usa_operation_ids_reales(self):
+        llamadas = []
+
+        def api_falso(binary, operation, sid=None, data=None, params=None):
+            llamadas.append((operation, sid, data, params))
+            return []
+
+        antes = wake.pm_sessions.api
+        wake.pm_sessions.api = api_falso
+        try:
+            wake._forms_abiertos("ses_X")
+            wake._form_cancelar("ses_X", "f_Y")
+        finally:
+            wake.pm_sessions.api = antes
+        self.assertEqual(
+            llamadas,
+            [("session.form.list", "ses_X", None, None),
+             ("session.form.cancel", "ses_X", None, {"formID": "f_Y"})])
+
+    def test_kind_sin_metadata_no_se_cancela(self):
+        # La forma real no trae kind pelado: solo metadata.kind vale.
+        self.registro_pm("PM-ejecutable", "ses_pm")
+        self.busy("ses_pm", parent=None)
+        self.forms.setdefault("ses_pm", []).append(
+            {"id": "f1", "sessionID": "ses_pm", "kind": "question"})
+        self.assertEqual(self.corro(), [])
+        self.assertEqual(self.canceladas, [])
+
+    def test_reloj_propio_del_form_se_ignora(self):
+        # Un time_created viejo no adelanta: manda el tool en running.
+        self.registro_pm("PM-ejecutable", "ses_pm")
+        self.busy("ses_pm", parent=None, hace_min_tool=4)
+        self.forms.setdefault("ses_pm", []).append(
+            {"id": "f1", "sessionID": "ses_pm",
+             "metadata": {"kind": "question"}, "fields": [],
+             "time_created": self.ahora - 60 * 60 * 1000})
+        self.assertEqual(self.corro(), [])
+        self.assertEqual(self.canceladas, [])
+
+    def test_form_sin_id_se_omite_sin_romper(self):
+        self.registro_pm("PM-ejecutable", "ses_pm")
+        self.busy("ses_pm", parent=None)
+        self.forms.setdefault("ses_pm", []).append(
+            {"sessionID": "ses_pm", "metadata": {"kind": "question"}})
+        self.form("ses_pm", "f1")
+        lines = self.corro()
+        self.assertEqual(self.canceladas, [("ses_pm", "f1")])
+        self.assertEqual(len(lines), 1, lines)
 
 
 if __name__ == "__main__":

@@ -1155,35 +1155,15 @@ def _forms_abiertos(sid: str, listar=None):
     """Forms abiertos de la sesión (GET /api/session/<sid>/form)."""
     if listar is not None:
         return listar(sid)
-    return pm_sessions.api(opencode(), "session.form", sid)
+    return pm_sessions.api(opencode(), "session.form.list", sid)
 
 
 def _form_cancelar(sid: str, form_id: str, cancelar=None):
     """Cancela el form (DELETE /api/session/<sid>/form/<formID>)."""
     if cancelar is not None:
         return cancelar(sid, form_id)
-    return pm_sessions.api(opencode(), "session.form.cancel", sid, {"formID": form_id})
-
-
-def _normalizar_forms(respuesta) -> list:
-    """La lista de forms venga como lista pelada o envuelta en un objeto."""
-    if isinstance(respuesta, dict):
-        for clave in ("forms", "data", "items"):
-            valor = respuesta.get(clave)
-            if isinstance(valor, list):
-                return valor
-        return []
-    return respuesta if isinstance(respuesta, list) else []
-
-
-def _form_id(form) -> str | None:
-    if not isinstance(form, dict):
-        return None
-    for clave in ("id", "formID", "formId"):
-        valor = form.get(clave)
-        if isinstance(valor, str) and valor:
-            return valor
-    return None
+    return pm_sessions.api(opencode(), "session.form.cancel", sid,
+                           params={"formID": form_id})
 
 
 def _form_kind(form) -> str | None:
@@ -1192,21 +1172,7 @@ def _form_kind(form) -> str | None:
     meta = form.get("metadata")
     if isinstance(meta, dict) and isinstance(meta.get("kind"), str):
         return meta["kind"]
-    if isinstance(form.get("kind"), str):
-        return form["kind"]
     return None
-
-
-def _form_inicio_ms(form, alternativo=None):
-    """Inicio del form en ms (tolera s o ms); sin reloj propio vale el
-    inicio del tool en running que lo dejó colgado."""
-    if isinstance(form, dict):
-        for clave in ("time_created", "timeCreated", "created", "createdAt", "timestamp"):
-            valor = form.get(clave)
-            if isinstance(valor, bool) or not isinstance(valor, (int, float)) or valor <= 0:
-                continue
-            return int(valor) if valor > 1e11 else int(valor * umbrales.MS_POR_SEG)
-    return alternativo
 
 
 def barrer_forms_colgados(repo: str, db_path: str = DB, en_seco: bool = False,
@@ -1248,7 +1214,7 @@ def barrer_forms_colgados(repo: str, db_path: str = DB, en_seco: bool = False,
             if (b or 0) <= (i or 0):
                 continue  # idle: nada colgado
             try:
-                forms = _normalizar_forms(_forms_abiertos(sid, listar))
+                forms = _forms_abiertos(sid, listar) or []
             except Exception as e:
                 candidatas.append((sid, parent, titulo, None, f"listar falló: {e}"))
                 continue
@@ -1256,10 +1222,10 @@ def barrer_forms_colgados(repo: str, db_path: str = DB, en_seco: bool = False,
             for form in forms:
                 if _form_kind(form) != "question":
                     continue
-                fid = _form_id(form)
-                if fid is None:
+                fid = form.get("id") if isinstance(form, dict) else None
+                if not fid:
                     continue
-                inicio = _form_inicio_ms(form, inicio_tool)
+                inicio = inicio_tool
                 if inicio is None:
                     continue  # sin reloj no se prueba el tope de 5 min
                 mins = (ahora - inicio) / umbrales.MS_POR_MIN
