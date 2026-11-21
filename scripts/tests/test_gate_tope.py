@@ -19,7 +19,8 @@ from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_dev_worktree import DevWorktreeFixture  # noqa: E402
-import dev_worktree as dw  # noqa: E402
+from dw import gate as dw_gate  # noqa: E402
+import dev_worktree as dw  # noqa: E402 -- hasattr sobre el CLI delgado (puente runtime)
 import umbrales  # noqa: E402
 
 
@@ -51,17 +52,17 @@ class GateTopeTest(DevWorktreeFixture, unittest.TestCase):
 
     def test_tope_por_defecto_900_y_configurable_en_umbrales(self):
         self.assertEqual(umbrales.POR_DEFECTO["gate_tope_s"], 900)
-        self.assertEqual(dw._tope_gate(str(self.project)), 900)
+        self.assertEqual(dw_gate._tope_gate(str(self.project)), 900)
         with open(self.root.parent / "umbrales.json", "w", encoding="utf-8") as f:
             json.dump({"gate_tope_s": 2}, f)
-        self.assertEqual(dw._tope_gate(str(self.project)), 2)
+        self.assertEqual(dw_gate._tope_gate(str(self.project)), 2)
 
     def test_tope_ya_no_se_lee_de_scrum_toml(self):
         self.assertFalse(hasattr(dw, "TOPE_GATE"))
         self.assertFalse(hasattr(dw, "_TOPE_RE"))
         with open(self.project / ".scrum.toml", "a", encoding="utf-8") as f:
             f.write("gate_tope = 2\n")
-        self.assertEqual(dw._tope_gate(str(self.project)), 900)
+        self.assertEqual(dw_gate._tope_gate(str(self.project)), 900)
 
     def test_gate_colgado_rojo_en_segundos_sin_huerfanos_ni_cache(self):
         e = self.launch()
@@ -73,7 +74,7 @@ class GateTopeTest(DevWorktreeFixture, unittest.TestCase):
             inicio = time.monotonic()
             with self.assertRaisesRegex(
                     ValueError, r"gate excedio el tope de 1 s; probable test colgado"):
-                dw.gate(str(self.project), sha)
+                dw_gate.gate(str(self.project), sha)
             duracion = time.monotonic() - inicio
         self.assertLess(duracion, 30, "el gate colgado debió morir en segundos, no en 60 s")
         pids = [int(line) for line in pidfile.read_text().split()]
@@ -104,7 +105,7 @@ class GateTopeTest(DevWorktreeFixture, unittest.TestCase):
         inicio = time.monotonic()
         with self.assertRaisesRegex(
                 ValueError, r"gate excedio el tope de 2 s; probable test colgado"):
-            dw.gate(str(self.project), sha)
+            dw_gate.gate(str(self.project), sha)
         duracion = time.monotonic() - inicio
         self.assertLess(duracion, 12, "el gate con hijo en setsid debió dar rojo en < tope+10 s")
 
@@ -112,7 +113,7 @@ class GateTopeTest(DevWorktreeFixture, unittest.TestCase):
         e = self.launch()
         sha = self.commit(e)
         self.con_gate_y_tope("echo cola-del-log; exit 0", 30)
-        self.assertEqual(dw.gate(str(self.project), sha), sha)
+        self.assertEqual(dw_gate.gate(str(self.project), sha), sha)
 
 
 if __name__ == "__main__":
