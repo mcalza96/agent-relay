@@ -48,13 +48,13 @@ class EjecLfTest(DevWorktreeFixture, unittest.TestCase):
     def test_dos_filas_rechaza(self):
         self.fila("epic-a", "LF-DUP", "pending")
         self.fila("epic-b", "LF-DUP", "pending")
-        with self.assertRaisesRegex(ValueError, re.escape(self.MENSAJE.format("LF-DUP"))):
+        with self.assertRaisesRegex(ValueError, re.escape("LF-DUP tiene 2 filas en epic-*/STATUS.md; lanzar exige una sola")):
             self.preparar("LF-DUP")
         self.assertNotIn(self.rama("LF-DUP"), self.git("branch", "--list"))
 
     def test_fila_closed_rechaza(self):
         self.fila("epic-x", "LF-CER", "closed 2026-11-19 (merge abc)")
-        with self.assertRaisesRegex(ValueError, re.escape(self.MENSAJE.format("LF-CER"))):
+        with self.assertRaisesRegex(ValueError, re.escape("la fila de LF-CER está en «closed 2026-11-19 (merge abc)»; lanzar exige pending/open/in progress")):
             self.preparar("LF-CER")
         self.assertNotIn(self.rama("LF-CER"), self.git("branch", "--list"))
 

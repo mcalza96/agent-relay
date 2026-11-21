@@ -1000,6 +1000,133 @@ def vigilar_turnos(repo: str, db_path: str = DB, en_seco: bool = False,
     return lines
 
 
+# TURNO-TRABADO (c, 2026-11-20): un busy de más de 30 min con una tool
+# en `running` NO se aborta (el umbral de aborto lo decide el dueño): se
+# avisa a PO y a claude por buzón con el tool y el tiempo. Caso M-61: la
+# sesión PM-ejecutable quedó en `running` con `question` sin que `inbox
+# check` marcara atasco. Un aviso por sesión/tool/inicio (la marca lleva el
+# inicio del tool: un cuelgue nuevo rearma el aviso). Sin session.abort ni
+# interrupt: solo aviso.
+BUSY_LARGO_MIN = 30
+BUSY_LARGO_MARCA = ".busy-largo-avisado"
+
+
+def _tool_en_running(db: sqlite3.Connection, sid: str) -> tuple:
+    """(tool, inicio_ms) si el último turno es una tool en running, si no (None, None)."""
+    try:
+        row = db.execute("select time_created, data from session_message where session_id = ?"
+                         " and type = 'assistant' order by time_created desc limit 1",
+                         (sid,)).fetchone()
+    except sqlite3.OperationalError:
+        return None, None
+    if not row:
+        return None, None
+    creado, data = row
+    try:
+        content = json.loads(data).get("content")
+    except (ValueError, AttributeError):
+        return None, None
+    if not isinstance(content, list) or not content:
+        return None, None
+    last = content[-1]
+    if not (isinstance(last, dict) and last.get("type") == "tool"
+            and isinstance(last.get("state"), dict)
+            and last["state"].get("status") == "running"):
+        return None, None
+    tool = last.get("tool") or last.get("name")
+    if not isinstance(tool, str) or not tool:
+        entrada = last["state"].get("input")
+        cmd = entrada.get("command") if isinstance(entrada, dict) else None
+        tool = str(cmd)[:60] if cmd else "desconocida"
+    return tool, creado
+
+
+def avisar_busy_largo(repo: str, db_path: str = DB, en_seco: bool = False,
+                      ahora_ms: int | None = None) -> list[str]:
+    """Avisa a PO y a claude por buzón de cada sesión busy con una tool en
+    `running` más de BUSY_LARGO_MIN min, sin abortar ni cortar nada.
+
+    Cubre sesiones dev y PM/PO con cualquier tool (incluida `question`:
+    mientras el aborto (b) espera el OK del dueño, el busy largo avisa).
+    Corre en --reap bajo _reap_try_lock; en seco solo anuncia. Cada aviso
+    queda en .wakes.log vía quien lo llama (igual que vigilante/pty)."""
+    root = gestion.inbox_root(repo)
+    if not os.path.exists(db_path) or not os.path.isdir(root):
+        return []
+    ahora = umbrales.ahora_ms() if ahora_ms is None else ahora_ms
+    db = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    try:
+        try:
+            rows = db.execute("select id, parent_id, title, time_busy, time_idle"
+                              " from session_v2").fetchall()
+        except sqlite3.OperationalError:
+            rows = db.execute("select id, parent_id, time_busy, time_idle"
+                              " from session_v2").fetchall()
+            rows = [(r[0], r[1], None, r[2], r[3]) for r in rows]
+        cands: list[tuple] = []
+        for sid, parent, title, b, i in rows:
+            if (b or 0) <= (i or 0):
+                continue  # idle: nada trabado
+            tool, inicio = _tool_en_running(db, sid)
+            if tool is None or inicio is None:
+                continue
+            mins = (ahora - inicio) / umbrales.MS_POR_MIN
+            if mins < BUSY_LARGO_MIN:
+                continue
+            try:
+                pm = _resolve_pm(db, root, sid, title, parent)
+            except Exception:
+                pm = "?"
+            cands.append((sid, pm, tool, inicio, mins))
+    finally:
+        try:
+            db.close()
+        except Exception:
+            pass
+    if not cands:
+        return []
+    try:
+        with open(os.path.join(root, BUSY_LARGO_MARCA), encoding="utf-8") as f:
+            vistas = {line.strip() for line in f if line.strip()}
+    except FileNotFoundError:
+        vistas = set()
+    lines: list[str] = []
+    nuevas: list[str] = []
+    for sid, pm, tool, inicio, mins in sorted(cands):
+        clave = f"{sid} {tool} {inicio}"
+        if clave in vistas:
+            continue
+        texto = (f"[bloqueo] {sid} ({pm}): tool {tool} en running hace {mins:.0f} min"
+                 f" (>{BUSY_LARGO_MIN} min), el turno sigue busy. No se aborta:"
+                 " revisa la sesión.")
+        if en_seco:
+            lines.append(f"avisaría {sid} ({pm}): tool {tool} en running"
+                         f" hace {mins:.0f} min, sin abortar")
+            continue
+        try:
+            inbox.send(root, "PO", "barrido", texto)
+        except Exception as e:
+            lines.append(f"aviso falló {sid} (PO): {e}")
+            continue
+        try:
+            inbox.send(root, "claude", "barrido", texto)
+        except Exception as e:
+            lines.append(f"aviso falló {sid} (claude): {e}")
+            continue
+        nuevas.append(clave)
+        vistas.add(clave)
+        lines.append(f"{sid} ({pm}): tool {tool} en running hace {mins:.0f} min,"
+                     " avisado a PO y claude sin abortar")
+    if nuevas:
+        try:
+            with open(os.path.join(root, BUSY_LARGO_MARCA), "a", encoding="utf-8") as f:
+                for clave in nuevas:
+                    f.write(clave + "\n")
+        except OSError:
+            pass
+    return lines
+
+
 # ZOMBIS-PTY (dueno 2026-11-20 via claude M-833/PO M-252): el daemon externo
 # `opencode-pty daemon` no recoge a sus hijos (medido ~4-10 zombis/min, pico
 # 2145 -> fork failed). Regla del dueno (claude M-1/M-2 en dev-ZOMBIS-PTY):
@@ -2000,6 +2127,10 @@ def main(argv: list[str]) -> int:
             for line in vigilar_turnos(repo, en_seco=en_seco):
                 if not en_seco:
                     log(root, "vigilante", line)
+                print(line)
+            for line in avisar_busy_largo(repo, en_seco=en_seco):
+                if not en_seco:
+                    log(root, "busy-largo", line)
                 print(line)
             for line in vigilar_pty(repo, en_seco=en_seco):
                 if not en_seco:
