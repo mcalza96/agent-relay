@@ -1529,19 +1529,30 @@ def activos(repo: str, minutes: float | None = None, db_path: str = DB, at: floa
     finally:
         db.close()
 
+def _puerto_mod():
+    """El modulo puerto opencode (harness.py hermano): pty y plist viven ahi."""
+    global _MOD_PUERTO
+    try:
+        return _MOD_PUERTO
+    except NameError:
+        pass
+    import importlib.util
+    ruta = os.path.join(os.path.dirname(os.path.abspath(__file__)), "harness.py")
+    spec = importlib.util.spec_from_file_location("puerto_opencode_mod", ruta)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["puerto_opencode_mod"] = mod
+    spec.loader.exec_module(mod)
+    _MOD_PUERTO = mod
+    return mod
+
+
 def _puerto(root: str, db_path: str | None = None):
     """El puerto opencode (harness.py hermano) por ruta, con la base dada.
 
     La vigilancia de `--reap` corre contra el puerto (`scripts/vigilar.py`);
     las funciones de abajo quedan como implementacion local de referencia.
     """
-    import importlib.util
-    ruta = os.path.join(os.path.dirname(os.path.abspath(__file__)), "harness.py")
-    spec = importlib.util.spec_from_file_location("puerto_opencode_reap", ruta)
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules["puerto_opencode_reap"] = mod
-    spec.loader.exec_module(mod)
-    return mod.crear(root, db_path=db_path or DB)
+    return _puerto_mod().crear(root, db_path=db_path or DB)
 
 
 def manage_pm(argv: list[str]) -> int:
@@ -1615,7 +1626,7 @@ def main(argv: list[str]) -> int:
         print("\n".join(cierre_auto.barrido(repo, en_seco=True)) or "nada que cerrar")
         return 0
     if len(argv) == 2 and argv[0] == "--instala-barrido":
-        print(wake_nucleo.instala_barrido(wake_nucleo.repo_arg(argv[1])))
+        print(_puerto_mod().instala_barrido(wake_nucleo.repo_arg(argv[1])))
         return 0
     if len(argv) == 2 and argv[0] == "--sweep":
         repo = wake_nucleo.repo_arg(argv[1])
@@ -1675,7 +1686,7 @@ def main(argv: list[str]) -> int:
                 if not en_seco:
                     wake_nucleo.log(root, "busy-largo", line)
                 print(line)
-            for line in wake_nucleo.vigilar_pty(repo, en_seco=en_seco):
+            for line in _puerto_mod().vigilar_pty(repo, en_seco=en_seco):
                 if not en_seco:
                     wake_nucleo.log(root, "pty", line)
                 print(line)
