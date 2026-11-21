@@ -27,6 +27,7 @@ class CerrarSinWorktreeUnitTest(unittest.TestCase):
     MAIN = "b" * 40
     CABEZA = "c" * 40
     BASE = "d" * 40
+    REMOTA = "e" * 40
 
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -57,7 +58,8 @@ class CerrarSinWorktreeUnitTest(unittest.TestCase):
         self.recibo.write_text(json.dumps(data))
 
     def _cerrar_con_dobles(self, existe_dir, cabeza, en_main, rama_local, remota,
-                           limpio, integrado_ok=True, preview=True, pr=True):
+                           limpio, integrado_ok=True, preview=True, pr=True,
+                           remota_en_main=True):
         """Corre dw_cierre.close con todos los procesos doblados; devuelve el resultado."""
         from contextlib import ExitStack
         import despliegue
@@ -68,6 +70,9 @@ class CerrarSinWorktreeUnitTest(unittest.TestCase):
         en_main_set = set()
         if en_main:
             en_main_set = {(self.TIP, self.MAIN), (cabeza, self.MAIN), (self.MAIN, self.MAIN)}
+        sha_remota = self.TIP if remota_en_main else self.REMOTA
+        if en_main and remota and remota_en_main:
+            en_main_set.add((sha_remota, self.MAIN))
 
         def git_falso(repo, *args):
             self.git_llamados.append(args)
@@ -77,6 +82,8 @@ class CerrarSinWorktreeUnitTest(unittest.TestCase):
                 return self.MAIN
             if args == ("rev-parse", "HEAD"):
                 return cabeza
+            if args == ("rev-parse", f"refs/remotes/origin/{self.branch}"):
+                return sha_remota
             if args[:2] == ("update-ref", "-d"):
                 return ""
             if args[:3] == ("push", "origin", "--delete"):
@@ -176,6 +183,17 @@ class CerrarSinWorktreeUnitTest(unittest.TestCase):
         self.assertEqual(result["status"], "closed")
         self.assertEqual(result["cerrado-por"], f"integracion-en-main {self.MAIN}")
         self.assertEqual(self.stop_llamados, [])
+
+    def test_remota_fuera_de_main_no_se_borra_y_se_anota(self):
+        result = self._cerrar_con_dobles(existe_dir=False, cabeza=self.TIP, en_main=True,
+                                         rama_local=None, remota=True, limpio=True,
+                                         remota_en_main=False)
+        self.assertEqual(result["status"], "closed")
+        self.assertEqual(result["cerrado-por"], f"integracion-en-main {self.MAIN}")
+        self.assertFalse(any(a[:3] == ("push", "origin", "--delete") for a in self.git_llamados))
+        self.assertEqual(result["rama-remota"], "rama remota con commits fuera de main: no se borra")
+        self.assertEqual(json.loads(self.recibo.read_text())["rama-remota"],
+                         "rama remota con commits fuera de main: no se borra")
 
     def test_sin_sellos_fuera_de_main_rechaza(self):
         with self.assertRaisesRegex(ValueError, "falta registrar preview"):
