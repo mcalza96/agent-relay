@@ -6,6 +6,7 @@ from pathlib import Path
 import json
 import re
 import sys
+from .congela import _congelado
 from .gate import _gate_registro, _previa_fusion, _rojo_sin_fix, _traer_revision
 from .lineas import _line_requests, sync_line
 from .nucleo import DECISIONES, _ancestor, _commit, _entry, _integrated, _reporte, _ruta_ticket, _seccion, git, line, receipt
@@ -211,12 +212,11 @@ def _solapado_con_otro_pr(root: str, entry: dict, project: str, pr: int, head: s
 def _rechazo_congela(entry: dict, project: str, main: str, head: str) -> str | None:
     """El congelamiento declarado en decisiones/ que el diff base..head rompería, o None.
 
-    Una sola semántica en ambos lados (`inbox._congelado`): `lanzar` frena el
+    Una sola semántica en ambos lados (`congela._congelado`): `lanzar` frena el
     pedido por sus `## Files` y aquí se frena la PR por su diff, antes del
     gate. Exentos: el dueño y el que libera (`congela-para`). Sin gestión o
     sin ticket no hay nada que congelar.
     """
-    import inbox
     g = entry.get("gestion") or ""
     t = entry.get("ticket") or ""
     if not g or not t:
@@ -227,8 +227,7 @@ def _rechazo_congela(entry: dict, project: str, main: str, head: str) -> str | N
         return None
     archivos = {l for l in git(project, "diff", "--name-only", "--no-renames",
                                base, head).splitlines() if l.strip()}
-    return inbox._congelado(g, archivos, t)
-    return None
+    return _congelado(g, archivos, t)
 
 
 
