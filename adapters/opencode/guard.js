@@ -326,6 +326,31 @@ export function isGitBlocked(cmd, cwd, isShared, isApp = () => false) {
   return { blocked: false };
 }
 
+// FLUJO-PR-CANONICO (punto 5): mergear lo corre el PO. Si lo corre un PM o
+// un dev, el guard lo bloquea (regla integrar-a-main); el PO y las sesiones
+// fuera de relay pasan. `rol` es el de rolPregunta ("pm", "dev" o null).
+export function isMergearBlocked(cmd, rol) {
+  if (rol !== "pm" && rol !== "dev") return { blocked: false };
+  const head = cmd.split("<<")[0];
+  for (const words of shellSegments(head)) {
+    const wd = [...words];
+    while (/^\w+=/.test(wd[0] || "")) wd.shift();
+    const prog = (wd[0] || "").split("/").pop();
+    const resto = wd.slice(1).map(w => w.split("/").pop());
+    if (resto[0] === "dev_worktree.py" && resto[1] === "mergear")
+      return { blocked: true, regla: "integrar-a-main", detalle: `mergear (${rol})` };
+    if (prog === "relay" || prog === "relay.py" || prog === "relay.pyz") {
+      const i = resto.indexOf("dev_worktree");
+      if (i >= 0 && resto[i + 1] === "mergear")
+        return { blocked: true, regla: "integrar-a-main", detalle: `mergear (${rol})` };
+    }
+    if ((prog === "python3" || prog === "python") && resto[0] === "relay.py" &&
+      resto[1] === "dev_worktree" && resto[2] === "mergear")
+      return { blocked: true, regla: "integrar-a-main", detalle: `mergear (${rol})` };
+  }
+  return { blocked: false };
+}
+
 // memoria de PIDs lanzados por sesión (via tool.execute.after)
 const launchedBySession = new Map(); // sessionID -> Set(pid)
 
@@ -635,6 +660,21 @@ return {
             `como están; para leer otra versión usa \`git show <sha>:<ruta>\`. Si necesitas un árbol limpio, ` +
             `trabaja en tu worktree. Los stashes son globales al repositorio y siguen bloqueados allí.`
           );
+        }
+
+        // --- mergear por rol (FLUJO-PR-CANONICO punto 5) ---
+        // mergear lo corre el PO: un PM o un dev que lo corre se bloquea con
+        // integrar-a-main (la revisión ya quedó en revisiones.jsonl; el PM
+        // anuncia al PO y el dev entrega). El PO y otros roles pasan.
+        const rolM = rolPregunta(sessionID, projectDir, inboxRoot);
+        const mergearRes = isMergearBlocked(cmd, rolM.rol);
+        if (mergearRes.blocked) {
+          logBloqueo(inboxRoot, sessionID, cmd, mergearRes.regla, mergearRes.detalle);
+          const [rcmd, ...rargs] = relayCmdPara(project, relayPy, "dev_worktree", "mergear", inboxRoot, "--pr", "<N>");
+          throw new Error(`bloqueado: ${mergearRes.regla} (${mergearRes.detalle}). A main se entra solo con ` +
+            `el merge del PO: el PM anuncia el PR al PO con registrar-pr y el PO acepta, pide la técnica a ` +
+            `claude y mergea con \`${[rcmd, ...rargs].join(" ")}\` (solo el head revisado, con gate ok y par ` +
+            `ok). Un dev no mergea: entrega con \`dev_worktree entregar\`.`);
         }
 
         // --- el barrido no se apaga ---

@@ -9,8 +9,9 @@ import os
 import subprocess
 import sys
 import time
-from .gate import _candados_borrados, _carga_1m, _clasificar_total, _previa_fusion, _registrar_total, _rojo_sin_fix, _traer_revision, _via_sin_regate, gate
+from .gate import _candados_borrados, _carga_1m, _clasificar_total, _gate_base_de, _previa_fusion, _registrar_total, _rojo_sin_fix, _traer_revision, _via_sin_regate, gate
 from .lineas import _revertir_integra, close_line
+from .revision import _dejar_fila_merge, _exigir_par
 from .nucleo import SOLO_LECTURA, _ancestor, _binding, _clean, _commit, _entry, _gitdir, _id, _idle, _integrated, _manual, _retirar_worktree, _traer_main, close_command, git, lane, metadata, receipt, sync_main
 from .registro import _pedido_de_pr, _pedidos_de_pr, _preview_pr
 
@@ -447,6 +448,14 @@ def _merge_pr(project: str, number: int, head, candados_ok: str | None = None, *
                     pr_watch._gh(project, "pr", "merge", str(number), "--merge", "--match-head-commit", revisado)
                 resultado, motivo, regate = "ok", "sin-solapamiento", "omitido"
             else:
+                if _gate_base_de(project, number, revisado) is None:
+                    # FLUJO-PR-CANONICO (punto 3): gate ok sobre el head
+                    # exacto también al día (registrar-pr lo corre; sin fila,
+                    # el head no se gateó y se re-registra).
+                    resultado, motivo, clasificado = "error", "sin-gate", True
+                    raise ValueError(f"re-registra: el head registrado {revisado[:12]} del PR "
+                                     f"#{number} no trae gate ok: vuelve a registrar el PR y repite; "
+                                     "no se mergeó")
                 _candados_borrados(project, main, revisado, candados_ok)
                 try:
                     pr_watch._gh(project, "pr", "merge", str(number), "--merge", "--match-head-commit", revisado)
@@ -521,24 +530,41 @@ def _mergear_linea(root: str, name: str, pedidos: list, pr: int, db_path: str,
         raise ValueError(f"registra el preview de la línea (registrar-preview --linea {name}) antes del merge")
     for _, data in entradas:
         _exigir_rojo_registrado(data, pr)
+    if (candados_ok or "").strip():
+        raise ValueError("--candados-ok suelto no autoriza: en el camino registrado lo autoriza la "
+                         f"aceptación del PO (dev_worktree.py revision {root} --pr {pr} --head <sha> "
+                         "--parte aceptacion --veredicto ok --nota \"<qué candados y por qué>\"); no se mergeó")
     entry, data = entradas[0]
+    revisado = _preview_pr(entry, data, pr, None, require_open=True)["pr_head"]
+    aceptacion = _exigir_par(root, entry["project"], pr, revisado)
+    nota = (aceptacion.get("nota") or "").strip() or None
     for i in pedidos:
-        _registrar_candados_ok(root, i, candados_ok)
-    sha = _merge_pr(entry["project"], pr, lambda: _preview_pr(entry, data, pr, None, require_open=True)["pr_head"],
-                    candados_ok, ticket=entry.get("ticket"),
-                    post_merge={"root": root, "pm": entry["pm"]})
+        _registrar_candados_ok(root, i, nota)
+    try:
+        sha = _merge_pr(entry["project"], pr, lambda: _preview_pr(entry, data, pr, None, require_open=True)["pr_head"],
+                        nota, ticket=entry.get("ticket"),
+                        post_merge={"root": root, "pm": entry["pm"]})
+    except ValueError as exc:
+        if str(exc).startswith("candados:"):
+            raise ValueError(f"candados: el PR #{pr} borra aserciones y la aceptación del PO no las nombra: "
+                             "el PO registra de nuevo la aceptación con --nota \"<qué candados y por qué>\" "
+                             "y repite; no se mergeó") from exc
+        raise
     try:
         result = close_line(root, name, sha, db_path, synchronize=True)
     except ValueError as exc:
         raise ValueError(f"merge hecho ({sha[:12]}) pero el cierre de la línea quedó pendiente: {exc}. "
                          f"Cuando se resuelva: dev_worktree.py cerrar {root} --linea {name} --integrado {sha} "
                          "--sincronizar") from exc
+    _dejar_fila_merge(root, pr, revisado, sha)
     inbox.send(root, entry["pm"], "mergear",
                f"[encargo] línea {name} integrada: PR #{pr} mergeado en main {sha[:12]}; cerrados "
                f"{', '.join(i.split('--')[0] for i in result['cerrados'])}"
                f"{'; sin integrar: ' + ', '.join(result['sin_integrar']) if result['sin_integrar'] else ''}. "
-               f"{'Candados-ok: ' + candados_ok.strip() + '. ' if (candados_ok or '').strip() else ''}"
+               f"{'Candados-ok: ' + nota + '. ' if nota else ''}"
                "Marca closed en STATUS.md.")
+    inbox.send(root, "claude", "mergear",
+               f"PR #{pr} mergeado en {sha[:12]} (línea {name})")
     return result
 
 
@@ -548,9 +574,11 @@ def mergear(root: str, request_id: str | None, pr: int | None, db_path: str,
     """Merge del head revisado + cierre + aviso al PM, en un comando (dueño, 2026-11-13).
 
     Reemplaza gh pr merge, fetch, cerrar y el aviso «mergeado» a mano. Solo mergea el head que
-    el PM registró (--match-head-commit). Punto 4: sin suites; si el PR quedó atrás,
-    rechaza con «re-registra: main avanzó». Si el PR ya está mergeado (un cierre anterior
-    falló), no vuelve a mergear: retoma el cierre. Un cierre fallido deja el merge hecho y lo dice.
+    el PM registró (--match-head-commit) con gate ok y el par de revisiones ok (aceptación del
+    PO + técnica de claude sobre el head exacto, o heredado por auto-sync limpio). Punto 4:
+    sin suites; si el PR quedó atrás, rechaza con «re-registra: main avanzó». Si el PR ya está
+    mergeado (un cierre anterior falló), no vuelve a mergear: retoma el cierre. Un cierre fallido
+    deja el merge hecho y lo dice. Deja la fila con el sha de main y avisa al PM y a claude.
     """
     import inbox
     import pr_watch
@@ -575,10 +603,24 @@ def mergear(root: str, request_id: str | None, pr: int | None, db_path: str,
         raise ValueError("registra el preview (dev_worktree.py preview) o --sin-preview antes del merge")
     number = data["pr"]
     _exigir_rojo_registrado(data, number)
-    _registrar_candados_ok(root, request_id, candados_ok)
-    sha = _merge_pr(entry["project"], number, lambda: _preview_pr(entry, data, pr, None, require_open=True)["pr_head"],
-                    candados_ok, ticket=entry.get("ticket"),
-                    post_merge={"root": root, "pm": entry["pm"]})
+    if (candados_ok or "").strip():
+        raise ValueError("--candados-ok suelto no autoriza: en el camino registrado lo autoriza la "
+                         f"aceptación del PO (dev_worktree.py revision {root} --pr {number} --head <sha> "
+                         "--parte aceptacion --veredicto ok --nota \"<qué candados y por qué>\"); no se mergeó")
+    revisado = _preview_pr(entry, data, pr, None, require_open=True)["pr_head"]
+    aceptacion = _exigir_par(root, entry["project"], number, revisado)
+    nota = (aceptacion.get("nota") or "").strip() or None
+    _registrar_candados_ok(root, request_id, nota)
+    try:
+        sha = _merge_pr(entry["project"], number, lambda: _preview_pr(entry, data, pr, None, require_open=True)["pr_head"],
+                        nota, ticket=entry.get("ticket"),
+                        post_merge={"root": root, "pm": entry["pm"]})
+    except ValueError as exc:
+        if str(exc).startswith("candados:"):
+            raise ValueError(f"candados: el PR #{number} borra aserciones y la aceptación del PO no las nombra: "
+                             "el PO registra de nuevo la aceptación con --nota \"<qué candados y por qué>\" "
+                             "y repite; no se mergeó") from exc
+        raise
     try:
         result = close(root, request_id, sha, db_path, synchronize=True)
     except ValueError as exc:
@@ -586,12 +628,16 @@ def mergear(root: str, request_id: str | None, pr: int | None, db_path: str,
                          f"Cuando se resuelva: {close_command(root, request_id, sha)}") from exc
     if data.get("status") == "closed":  # reintento de algo ya cerrado: el PM ya fue avisado
         return result
+    nuevo = _dejar_fila_merge(root, number, revisado, sha)
     despliegue = (result.get("despliegue") or {}).get("estado", "desconocido")
     inbox.send(root, entry["pm"], "mergear",
                f"[encargo] {entry['id'].split('--')[0]} integrado: PR #{number} mergeado en main {sha[:12]} "
                f"(pedido {request_id}); preview apagado, worktree y rama retirados, despliegue {despliegue}. "
-               f"{'Candados-ok: ' + candados_ok.strip() + '. ' if (candados_ok or '').strip() else ''}"
+               f"{'Candados-ok: ' + nota + '. ' if nota else ''}"
                "Marca closed en STATUS.md.")
+    if nuevo:
+        inbox.send(root, "claude", "mergear",
+                   f"PR #{number} mergeado en {sha[:12]} (pedido {request_id})")
     return result
 
 

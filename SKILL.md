@@ -60,6 +60,14 @@ principal de la app, nunca en la carpeta de gestión: ahí el dueño la monitore
 Antes de un relevo, verifica encargos activos y conserva su focus. Si no puedes reanudar la
 sesión o hay una identidad ambigua, informa el bloqueo al dueño.
 
+### PM-urgencias: el PM de los bugs y del propio flujo
+
+PM-urgencias es un rol estándar, no un arreglo de una sesión: el PM dueño de la fila de bugs
+y de las mejoras al propio flujo de entrega (lanzar, gate, revisión, merge, buzón). Su flujo es
+el de cualquier PM, con prioridad: sus tickets con `clase: bug` validada por el PO
+(`clase-validada: PO`) pasan primero en cada etapa y viven en la lane `urgencias` (`relay init`
+crea el buzón y la lane; focus lint avisa si un bug validado vive en otra lane).
+
 ## Two ways to run the board
 
 - **Board mode**: a kanban tool spawns devs from cards. Read `references/board-mode.md`. The most
@@ -178,6 +186,9 @@ pending → in progress → reported → closed
     PR y registra su identidad/head real con `registrar-pr`: corre el gate sobre el head exacto
     y en rojo no registra; el verde por árbol lo reutiliza `mergear` sin re-correr. `registrar-pr`
     avisa al PO (el PM no escribe ese aviso); el PO autoriza y ejecuta el merge a main.
+    Revisión en dos partes secuenciales: el PO acepta (`dev_worktree.py revision --parte aceptacion`)
+    y solo entonces claude hace la técnica (`--parte tecnica`); `mergear` solo mergea el head exacto
+    con gate ok + par ok (`--match-head-commit`) y avisa al PM y a claude.
     El PO levanta la vista previa localhost del SHA del PR con un comando,
     `dev_worktree.py preview <gestion/inbox> --pr <N>`: reutiliza la registrada o arranca, espera y
     registra una nueva (`references/pr-preview.md`).

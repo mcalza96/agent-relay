@@ -11,3 +11,4 @@ Each agent edits **only its own row**.
 |---|---|---|---|---|---|---|
 | T-01 short title | CORE | — | pending | — | — | YYYY-MM-DD HH:MM |
 | T-02 short title | TESTS | T-01 closed | pending | — | — | YYYY-MM-DD HH:MM |
+| T-00 short title | urgencias | — | pending | — | — | YYYY-MM-DD HH:MM |

@@ -403,6 +403,39 @@ class GuardGitTest(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("node"), "node no está instalado")
 @salta_en_rapido
+class MergearPorRolTest(unittest.TestCase):
+    """FLUJO-PR-CANONICO punto 5: mergear lo corre el PO; un PM o un dev se bloquea."""
+
+    def test_mergear_por_rol(self):
+        cases = [
+            # (comando, rol, bloquea)
+            ("python3 scripts/dev_worktree.py mergear inbox --pr 3", "pm", True),
+            ("python3 scripts/dev_worktree.py mergear inbox --pr 3", "dev", True),
+            ("relay dev_worktree mergear inbox --pr 3", "pm", True),
+            ("relay dev_worktree mergear inbox --pr 3", "dev", True),
+            ("python3 relay.py dev_worktree mergear inbox --pr 3", "pm", True),
+            ("python3 scripts/dev_worktree.py mergear inbox --pr 3", None, False),
+            ("python3 scripts/dev_worktree.py mergear inbox --pr 3", "po", False),
+            ("python3 scripts/dev_worktree.py cerrar inbox --pedido X --integrado Y", "pm", False),
+            ("python3 scripts/dev_worktree.py registrar-pr inbox --pedido X --pr 1 --sha Y", "pm", False),
+            ("echo python3 scripts/dev_worktree.py mergear inbox --pr 3", "pm", False),
+        ]
+        script = (
+            f"const g = await import({json.dumps(os.path.abspath(GUARD))});"
+            "const cases = JSON.parse(process.argv[1]);"
+            "console.log(JSON.stringify(cases.map(([c, rol]) => g.isMergearBlocked(c, rol))));")
+        out = subprocess.run(["node", "--input-type=module", "-e", script, json.dumps(cases)],
+                             capture_output=True, text=True, timeout=30)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        for (cmd, rol, bloquea), res in zip(cases, json.loads(out.stdout)):
+            with self.subTest(cmd=cmd, rol=rol):
+                self.assertEqual(res["blocked"], bloquea, res)
+                if bloquea:
+                    self.assertEqual(res["regla"], "integrar-a-main")
+
+
+@unittest.skipUnless(shutil.which("node"), "node no está instalado")
+@salta_en_rapido
 class SegundoPlanoTest(unittest.TestCase):
     """Los comandos largos corren en segundo plano: el agente no espera bloqueado (medido 2026-11-12)."""
 

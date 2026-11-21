@@ -164,6 +164,14 @@ def cmd_init(args) -> int:
     if errors:
         print("Entradas ausentes o replicadas: " + ", ".join(errors), file=sys.stderr)
         return 1
+    # FLUJO-PR-CANONICO (punto 9): un proyecto nuevo nace con PM-urgencias,
+    # el PM dueño de la fila de bugs y de las mejoras al flujo de entrega.
+    import gestion
+    import inbox
+    buzon = Path(gestion.inbox_root(str(project))) / "PM-urgencias.md"
+    if not buzon.is_file():
+        buzon.parent.mkdir(parents=True, exist_ok=True)
+        buzon.write_text(inbox.HEADER.format(pm="PM-urgencias"), encoding="utf-8")
     print("OK: entradas canónicas instaladas")
     return 0
 
