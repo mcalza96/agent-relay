@@ -999,14 +999,14 @@ def vigilar_turnos(repo: str, db_path: str = DB, en_seco: bool = False,
     return lines
 
 
-# TURNO-TRABADO (c, 2026-11-20): un busy de más de 30 min con una tool
-# en `running` NO se aborta (el umbral de aborto lo decide el dueño): se
-# avisa a PO y a claude por buzón con el tool y el tiempo. Caso M-61: la
-# sesión PM-ejecutable quedó en `running` con `question` sin que `inbox
-# check` marcara atasco. Un aviso por sesión/tool/inicio (la marca lleva el
-# inicio del tool: un cuelgue nuevo rearma el aviso). Sin session.abort ni
-# interrupt: solo aviso.
-BUSY_LARGO_MIN = 30
+# TURNO-TRABADO (c, 2026-11-20) + TURNO-TRABADO-B (M-94/M-95, dueño
+# M-1333 corregida por M-1338): un busy de más de busy_largo_min
+# (umbrales.json, 20) con una tool en `running` NO se aborta (el umbral de
+# aborto lo decide el dueño): se avisa a PO y a claude por buzón con el
+# tool y el tiempo. Caso M-61: la sesión PM-ejecutable quedó en `running`
+# con `question` sin que `inbox check` marcara atasco. Un aviso por
+# sesión/tool/inicio (la marca lleva el inicio del tool: un cuelgue nuevo
+# rearma el aviso). Sin session.abort ni interrupt: solo aviso.
 BUSY_LARGO_MARCA = ".busy-largo-avisado"
 
 
@@ -1043,7 +1043,8 @@ def _tool_en_running(db: sqlite3.Connection, sid: str) -> tuple:
 def avisar_busy_largo(repo: str, db_path: str = DB, en_seco: bool = False,
                       ahora_ms: int | None = None) -> list[str]:
     """Avisa a PO y a claude por buzón de cada sesión busy con una tool en
-    `running` más de BUSY_LARGO_MIN min, sin abortar ni cortar nada.
+    `running` más de busy_largo_min (umbrales.json, dueño M-1333/M-1338),
+    sin abortar ni cortar nada.
 
     Cubre sesiones dev y PM/PO con cualquier tool (incluida `question`:
     mientras el aborto (b) espera el OK del dueño, el busy largo avisa).
@@ -1058,6 +1059,7 @@ def avisar_busy_largo(repo: str, db_path: str = DB, en_seco: bool = False,
     if not os.path.exists(db_path) or not os.path.isdir(root):
         return []
     ahora = umbrales.ahora_ms() if ahora_ms is None else ahora_ms
+    tope = umbrales.leer(root)["busy_largo_min"]
     db = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
     try:
         try:
@@ -1077,7 +1079,7 @@ def avisar_busy_largo(repo: str, db_path: str = DB, en_seco: bool = False,
             if tool is None or inicio is None:
                 continue
             mins = (ahora - inicio) / umbrales.MS_POR_MIN
-            if mins < BUSY_LARGO_MIN:
+            if mins < tope:
                 continue
             try:
                 pm = _resolve_pm(db, root, sid, title, parent)
@@ -1104,7 +1106,7 @@ def avisar_busy_largo(repo: str, db_path: str = DB, en_seco: bool = False,
         if clave in vistas:
             continue
         texto = (f"[bloqueo] {sid} ({pm}): tool {tool} en running hace {mins:.0f} min"
-                 f" (>{BUSY_LARGO_MIN} min), el turno sigue busy. No se aborta:"
+                 f" (>{tope} min), el turno sigue busy. No se aborta:"
                  " revisa la sesión.")
         if en_seco:
             lines.append(f"avisaría {sid} ({pm}): tool {tool} en running"
@@ -1130,6 +1132,193 @@ def avisar_busy_largo(repo: str, db_path: str = DB, en_seco: bool = False,
                 for clave in sorted(vistas):
                     f.write(clave + "\n")
         except OSError:
+            pass
+    return lines
+
+
+# TURNO-TRABADO-B (dueño M-1315, OK b + dato M-93(2)): un `question`
+# colgado es un form (M-68: en esta versión de opencode no existe
+# `session.abort`). El barrido lista los forms abiertos POR SESIÓN
+# (GET /api/session/<sid>/form sobre cada sesión busy: GET /api/form solo
+# lista el directorio del llamante y un question en otro directorio quedaría
+# colgado) y cancela con DELETE /api/session/<sid>/form/<formID>
+# (`session.form.cancel`) los de metadata.kind == question con +5 min.
+# Solo cancela el form: nunca interrumpe el turno (sin `session.interrupt`).
+# Después el wake entrega los no leídos y avisa por buzón a PO y claude
+# (sesión, buzón, título, minutos). Solo sesiones dev o PM registrada:
+# dueño/claude no se tocan y rol irresoluble no cancela y avisa.
+FORM_TOPE_MIN = 5
+FORM_MARCA = ".form-colgado-avisado"
+
+
+def _forms_abiertos(sid: str, listar=None):
+    """Forms abiertos de la sesión (GET /api/session/<sid>/form)."""
+    if listar is not None:
+        return listar(sid)
+    return pm_sessions.api(opencode(), "session.form.list", sid)
+
+
+def _form_cancelar(sid: str, form_id: str, cancelar=None):
+    """Cancela el form (DELETE /api/session/<sid>/form/<formID>)."""
+    if cancelar is not None:
+        return cancelar(sid, form_id)
+    return pm_sessions.api(opencode(), "session.form.cancel", sid,
+                           params={"formID": form_id})
+
+
+def _form_kind(form) -> str | None:
+    if not isinstance(form, dict):
+        return None
+    meta = form.get("metadata")
+    if isinstance(meta, dict) and isinstance(meta.get("kind"), str):
+        return meta["kind"]
+    return None
+
+
+def barrer_forms_colgados(repo: str, db_path: str = DB, en_seco: bool = False,
+                          ahora_ms: int | None = None, listar=None,
+                          cancelar=None, entregar=None) -> list[str]:
+    """Cancela forms `question` colgados (+FORM_TOPE_MIN min) sin cortar el
+    turno, entrega los no leídos y avisa a PO y claude.
+
+    Por cada sesión busy lista sus forms (M-93(2): sin filtrar por
+    directorio, que el form puede vivir en otro) y cancela los de
+    metadata.kind == question con más de 5 min. Solo devs y sesiones PM
+    registradas; dueño/claude o rol irresoluble no se cancela y se avisa.
+    `listar`/`cancelar` son dobles de las llamadas HTTP (protocolo M-49);
+    `entregar` dobla al wake (por defecto run: entrega los no leídos del
+    buzón). Corre en --reap; en seco solo anuncia. Sin session.interrupt.
+    """
+    root = gestion.inbox_root(repo)
+    if not os.path.exists(db_path) or not os.path.isdir(root):
+        return []
+    ahora = umbrales.ahora_ms() if ahora_ms is None else ahora_ms
+    if entregar is None:
+        entregar = run
+    try:
+        registradas = {e.get("id"): pm for pm, e in pm_sessions.registry(root).items()
+                       if pm.startswith("PM-") and isinstance(e, dict) and e.get("id")}
+    except Exception:
+        registradas = {}
+    db = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    try:
+        try:
+            filas = db.execute("select id, parent_id, title, time_busy, time_idle"
+                               " from session_v2").fetchall()
+        except sqlite3.OperationalError:
+            filas = db.execute("select id, parent_id, time_busy, time_idle"
+                               " from session_v2").fetchall()
+            filas = [(r[0], r[1], None, r[2], r[3]) for r in filas]
+        candidatas: list[tuple] = []
+        for sid, parent, titulo, b, i in filas:
+            if (b or 0) <= (i or 0):
+                continue  # idle: nada colgado
+            try:
+                forms = _forms_abiertos(sid, listar) or []
+            except Exception as e:
+                candidatas.append((sid, parent, titulo, None, f"listar falló: {e}"))
+                continue
+            _, inicio_tool = _tool_en_running(db, sid)
+            for form in forms:
+                if _form_kind(form) != "question":
+                    continue
+                fid = form.get("id") if isinstance(form, dict) else None
+                if not fid:
+                    continue
+                inicio = inicio_tool
+                if inicio is None:
+                    continue  # sin reloj no se prueba el tope de 5 min
+                mins = (ahora - inicio) / umbrales.MS_POR_MIN
+                if mins < FORM_TOPE_MIN:
+                    continue
+                candidatas.append((sid, parent, titulo, (fid, mins), None))
+        if not candidatas:
+            return []
+        try:
+            with open(os.path.join(root, FORM_MARCA), encoding="utf-8") as f:
+                vistas = {line.strip() for line in f if line.strip()}
+        except FileNotFoundError:
+            vistas = set()
+        lines: list[str] = []
+        nuevas: list[str] = []
+        for sid, parent, titulo, hallazgo, error in candidatas:
+            if error is not None:
+                lines.append(f"{sid}: {error}")
+                continue
+            fid, mins = hallazgo
+            if sid in registradas:
+                buzon, gestionada = registradas[sid], True
+            elif _is_dev(parent, titulo):
+                try:
+                    buzon = _resolve_pm(db, root, sid, titulo, parent)
+                except Exception:
+                    buzon = "?"
+                gestionada = True
+            else:
+                try:
+                    buzon = _resolve_pm(db, root, sid, titulo, parent)
+                except Exception:
+                    buzon = "?"
+                gestionada = False
+            nomb = titulo or "sin título"
+            if not gestionada:
+                clave = f"sin-rol {sid} {fid}"
+                if clave in vistas:
+                    continue
+                texto = (f"[bloqueo] {sid} ({buzon}/{nomb}): form {fid} kind=question hace"
+                         f" {mins:.0f} min sin rol dev/PM resoluble, no se cancela: revisa la sesión.")
+                if en_seco:
+                    lines.append(f"avisaría {sid} ({buzon}): question hace {mins:.0f} min sin rol, sin cancelar")
+                    continue
+                try:
+                    inbox.send(root, "PO", "barrido", texto)
+                    inbox.send(root, "claude", "barrido", texto)
+                except Exception as e:
+                    lines.append(f"aviso falló {sid}: {e}")
+                    continue
+                nuevas.append(clave)
+                vistas.add(clave)
+                lines.append(f"{sid} ({buzon}): question hace {mins:.0f} min sin rol, avisado a PO y claude sin cancelar")
+                continue
+            clave = f"cancelado {sid} {fid}"
+            if clave in vistas:
+                continue
+            if en_seco:
+                lines.append(f"cancelaría {sid} ({buzon}): form {fid} question hace {mins:.0f} min, sin interrumpir")
+                continue
+            try:
+                _form_cancelar(sid, fid, cancelar)
+            except Exception as e:
+                lines.append(f"cancelar falló {sid} {fid}: {e}")
+                continue
+            try:
+                entregar(root, buzon)
+            except Exception as e:
+                lines.append(f"entrega falló {sid} ({buzon}): {e}")
+                continue
+            texto = (f"[bloqueo] {sid} ({buzon}/{nomb}): form {fid} kind=question hace"
+                     f" {mins:.0f} min cancelado sin interrumpir el turno; no leídos entregados.")
+            try:
+                inbox.send(root, "PO", "barrido", texto)
+                inbox.send(root, "claude", "barrido", texto)
+            except Exception as e:
+                lines.append(f"aviso falló {sid} (PO/claude): {e}")
+                continue
+            nuevas.append(clave)
+            vistas.add(clave)
+            lines.append(f"{sid} ({buzon}): form {fid} question hace {mins:.0f} min cancelado,"
+                         " no leídos entregados y avisado a PO y claude")
+        if nuevas and not en_seco:
+            try:
+                with open(os.path.join(root, FORM_MARCA), "a", encoding="utf-8") as f:
+                    for clave in nuevas:
+                        f.write(clave + "\n")
+            except OSError:
+                pass
+    finally:
+        try:
+            db.close()
+        except Exception:
             pass
     return lines
 
@@ -2126,6 +2315,10 @@ def main(argv: list[str]) -> int:
             for line in vigilar_turnos(repo, en_seco=en_seco):
                 if not en_seco:
                     log(root, "vigilante", line)
+                print(line)
+            for line in barrer_forms_colgados(repo, en_seco=en_seco):
+                if not en_seco:
+                    log(root, "form-colgado", line)
                 print(line)
             for line in avisar_busy_largo(repo, en_seco=en_seco):
                 if not en_seco:

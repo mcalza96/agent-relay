@@ -72,6 +72,7 @@ ESPERADOS = {
     "dp_atasco_min": 15, "dp_atasco_wakes": 3, "dp_tope_reenvios": 5,
     "dp_turno_sin_tokens_s": 300,
     "po_espera_min": 10,
+    "busy_largo_min": 20,
 }
 
 
