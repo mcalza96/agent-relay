@@ -20,6 +20,7 @@ sys.path.insert(0, os.path.join(HERE, "../../adapters/opencode"))
 import barrido_lider  # noqa: E402
 import lanzar  # noqa: E402
 import wake  # noqa: E402
+import wake_nucleo  # noqa: E402
 
 N = 27  # las ~27 sesiones del reporte del dueño (M-1196)
 
@@ -133,7 +134,7 @@ class BarridoLiderTest(unittest.TestCase):
                                   side_effect=AssertionError("sin líder no trabaja")), \
                 mock.patch.object(wake, "vigilar_turnos",
                                   side_effect=AssertionError("sin líder no trabaja")), \
-                mock.patch.object(wake, "vigilar_pty",
+                mock.patch.object(wake_nucleo, "vigilar_pty",
                                   side_effect=AssertionError("sin líder no trabaja")), \
                 redirect_stdout(io.StringIO()) as buf:
             self.assertEqual(wake.main(["--reap", repo]), 0)
@@ -145,7 +146,7 @@ class BarridoLiderTest(unittest.TestCase):
                 mock.patch.object(wake, "reap_finished", return_value=[]) as rf, \
                 mock.patch.object(wake, "reap_borrados", return_value=[]) as rb, \
                 mock.patch.object(wake, "vigilar_turnos", return_value=[]) as vt, \
-                mock.patch.object(wake, "vigilar_pty", return_value=[]) as pt, \
+                mock.patch.object(wake_nucleo, "vigilar_pty", return_value=[]) as pt, \
                 redirect_stdout(io.StringIO()):
             self.assertEqual(wake.main(["--reap", repo]), 0)
         for trabajo in (rf, rb, vt, pt):
