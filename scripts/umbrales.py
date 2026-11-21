@@ -94,6 +94,10 @@ POR_DEFECTO: dict[str, float] = {
     # con la lista de oportunidades cuando algo lleva quieto mas alla de esto
     # (fila reported, PR registrado, vigilancia agotada).
     "po_espera_min": 10,
+    # PM-OCIOSO (dueño 2026-11-20, M-1381): el barrido avisa al PM gestionado
+    # idle mas alla de esto con fila lanzable en su linea (sin dev vivo ni
+    # pedido pendiente).
+    "pm_ocioso_min": 15,
     # M-598 (ESCALA-DUENO): pasado este numero de reenvios (wakes) de un
     # mismo sin-leer sin ack, `wake` entrega resumen en vez del cuerpo y
     # `check` marca ATASCO aunque la sesion siga activa. Vivia como
