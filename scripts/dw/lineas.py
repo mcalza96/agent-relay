@@ -40,6 +40,29 @@ def _pr_de_linea(root: str, name: str) -> int | None:
 
 
 
+def _corrige_devuelto(entry: dict) -> bool:
+    """True si el pedido corrige un ticket devuelto (su fila está en `returned`).
+
+    El congelamiento protege un head en revisión; un ticket devuelto ya no
+    está en revisión y su corrección tiene que poder entrar a la línea
+    (2026-11-21: la R3 de TABLERO no se integraba porque la PR 175, que la
+    devolvió, congelaba la línea). Sin gestión, ticket o fila única: False,
+    y el congelamiento de siempre sigue.
+    """
+    import cierre_auto
+    import gestion
+    import status
+    ticket = entry.get("ticket") or cierre_auto.ticket_de_pedido(entry.get("id") or "")
+    if not entry.get("gestion") or not ticket:
+        return False
+    try:
+        filas = cierre_auto._filas(gestion.raiz_gestion(entry["gestion"]), ticket)
+    except (OSError, ValueError):
+        return False
+    return len(filas) == 1 and status.estado_de(filas[0][2][3]) == "returned"
+
+
+
 def _on_line(ln: dict) -> str:
     directory = ln["directory"]
     if metadata(directory) != {key: ln[key] for key in ("id", "linea", "pm", "project", "branch", "base", "gestion", "directory")}:
@@ -137,7 +160,7 @@ def integrate(root: str, request_id: str, db_path: str) -> dict:
         _idle(root, entry, db_path)
         ln = line(root, entry["linea"])
         congelado = _pr_de_linea(root, entry["linea"])
-        if congelado is not None:
+        if congelado is not None and not _corrige_devuelto(entry):
             raise ValueError(
                 f"la línea {ln['linea']} está congelada por el PR #{congelado} registrado: "
                 f"no se integra hasta el merge o la cancelación del PR (ver `dev_worktree.py "
