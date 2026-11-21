@@ -21,6 +21,10 @@ import inbox  # noqa: E402
 import wake  # noqa: E402
 import wake_nucleo
 
+# El modulo puerto opencode (R2 M-432): plist vive ahi. Se obtiene por el
+# loader cacheado de wake: un solo objeto en el proceso.
+puerto_opencode = wake._puerto_mod()
+
 
 @salta_en_rapido
 class WakeTest(unittest.TestCase):
@@ -33,6 +37,7 @@ class WakeTest(unittest.TestCase):
         os.makedirs(os.path.join(self.project, ".git"), exist_ok=True)
         with open(os.path.join(self.project, ".scrum.toml"), "w") as f:
             f.write('gestion = "."\n')
+        self._db_antes = wake.DB
         wake.DB = os.path.join(self.tmp.name, "opencode.db")
         self.db = sqlite3.connect(wake.DB)
         self.db.executescript(
@@ -43,6 +48,7 @@ class WakeTest(unittest.TestCase):
 
     def tearDown(self):
         self.db.close()
+        wake.DB = self._db_antes
         self.tmp.cleanup()
 
     def session(self, sid, command, t, parent=None, busy=False, to=None):
@@ -615,6 +621,7 @@ class ReapJobTest(unittest.TestCase):
         os.makedirs(os.path.join(self.project, ".git"), exist_ok=True)
         with open(os.path.join(self.project, ".scrum.toml"), "w") as f:
             f.write('gestion = "."\n')
+        self._db_antes = wake.DB
         wake.DB = os.path.join(self.tmp.name, "opencode.db")
         self.db = sqlite3.connect(wake.DB)
         self.db.executescript(
@@ -625,6 +632,7 @@ class ReapJobTest(unittest.TestCase):
 
     def tearDown(self):
         self.db.close()
+        wake.DB = self._db_antes
         self.tmp.cleanup()
 
     def dev(self, sid, idle_ms_ago=30_000, outcome="succeeded", pm="PM-ejecutable", ticket="EJEC-0G"):
@@ -761,12 +769,12 @@ class BarridoInstaladoTest(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_plist_igual_forma_que_el_job_operativo(self):
-        texto = wake_nucleo.texto_plist_barrido("/tmp/demo",
+        texto = puerto_opencode.texto_plist_barrido("/tmp/demo",
                                          wake_py="/skill/adapters/opencode/wake.py",
                                          python="/opt/homebrew/bin/python3")
         datos = plistlib.loads(texto.encode("utf-8"))
         self.assertEqual(datos["Label"], "cl.jitdata.demo.sweep")
-        self.assertEqual(datos["StartInterval"], wake_nucleo.BARRIDO_INTERVALO_S)
+        self.assertEqual(datos["StartInterval"], puerto_opencode.BARRIDO_INTERVALO_S)
         self.assertEqual(datos["ProgramArguments"],
                          ["/opt/homebrew/bin/python3",
                           "/skill/adapters/opencode/wake.py",
@@ -777,7 +785,7 @@ class BarridoInstaladoTest(unittest.TestCase):
     def test_instala_escribe_y_carga_con_dobles(self):
         agentes = os.path.join(self.tmp.name, "LaunchAgents")
         llamadas = []
-        destino = wake_nucleo.instala_barrido(self.repo, agentes=agentes,
+        destino = puerto_opencode.instala_barrido(self.repo, agentes=agentes,
                                        ejecuta=llamadas.append)
         self.assertEqual(destino,
                          os.path.join(agentes, "cl.jitdata.proj.sweep.plist"))
@@ -788,7 +796,7 @@ class BarridoInstaladoTest(unittest.TestCase):
                                    ["launchctl", "load", "-w", destino]])
 
     def test_plist_usa_la_casa_actual_sin_rutas_fijas(self):
-        texto = wake_nucleo.texto_plist_barrido("/tmp/demo",
+        texto = puerto_opencode.texto_plist_barrido("/tmp/demo",
                                          wake_py="/skill/adapters/opencode/wake.py",
                                          python="/opt/homebrew/bin/python3",
                                          casa="/home/otra")
@@ -801,7 +809,7 @@ class BarridoInstaladoTest(unittest.TestCase):
                          "/home/otra/Library/Logs/demo-sweep.log")
 
     def test_plist_por_defecto_usa_la_casa_actual(self):
-        texto = wake_nucleo.texto_plist_barrido("/tmp/demo",
+        texto = puerto_opencode.texto_plist_barrido("/tmp/demo",
                                          wake_py="/skill/adapters/opencode/wake.py",
                                          python="/opt/homebrew/bin/python3")
         self.assertIn(os.path.expanduser("~"), texto)
@@ -809,9 +817,9 @@ class BarridoInstaladoTest(unittest.TestCase):
     def test_instala_dos_veces_sin_fallar(self):
         agentes = os.path.join(self.tmp.name, "LaunchAgents")
         llamadas = []
-        primero = wake_nucleo.instala_barrido(self.repo, agentes=agentes,
+        primero = puerto_opencode.instala_barrido(self.repo, agentes=agentes,
                                        ejecuta=llamadas.append)
-        segundo = wake_nucleo.instala_barrido(self.repo, agentes=agentes,
+        segundo = puerto_opencode.instala_barrido(self.repo, agentes=agentes,
                                        ejecuta=llamadas.append)
         self.assertEqual(primero, segundo)
         self.assertEqual(llamadas,
@@ -827,13 +835,13 @@ class BarridoInstaladoTest(unittest.TestCase):
             if argv[1] == "unload":
                 raise OSError("job no cargado")
 
-        destino = wake_nucleo.instala_barrido(self.repo, agentes=agentes,
+        destino = puerto_opencode.instala_barrido(self.repo, agentes=agentes,
                                        ejecuta=ejecuta)
         self.assertEqual(llamadas, [["launchctl", "unload", "-w", destino],
                                    ["launchctl", "load", "-w", destino]])
 
     def test_instala_barrido_cli_deja_el_job(self):
-        with mock.patch.object(wake_nucleo, "instala_barrido",
+        with mock.patch.object(puerto_opencode, "instala_barrido",
                                return_value="/tmp/job.plist") as instala:
             with redirect_stdout(io.StringIO()) as salida:
                 self.assertEqual(wake.main(["--instala-barrido", self.repo]), 0)

@@ -1,9 +1,7 @@
-from contextlib import closing
 import json
 import os
 import shutil
 from pathlib import Path
-import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -16,10 +14,31 @@ from dw import cierre as dw_cierre, entrega as dw_entrega, gate as dw_gate, line
 import dev_worktree as dw
 import install
 import inbox
+import harness
 import pr_watch
 import worktree_fixture
 
 CANDADO_GLOBAL = True
+
+
+class HarnessEstadoFixture:
+    """Doble mínimo del puerto para los estados que consulta el núcleo."""
+
+    def __init__(self):
+        self.estados = {}
+
+    def crear(self, root):
+        return self
+
+    def estado(self, sid):
+        if sid not in self.estados:
+            raise KeyError(sid)
+        return {"estado": self.estados[sid]}
+
+    def lanzar(self, pedido):
+        pedido["ejecutar"]([], pedido["prompt"], pedido["directorio"],
+                           pedido["al_observar"],
+                           lambda line: json.loads(line).get("sessionID"))
 
 
 class DevWorktreeFixture:
@@ -69,8 +88,15 @@ class DevWorktreeFixture:
         self.git('commit', '-qm', 'Base del fixture')
         DevWorktreeTest.origin_local(self)  # los worktrees nacen de origin/main recién traído
         self.database = self.base/'runtime.db'
-        with closing(sqlite3.connect(self.database)) as db, db:
-            db.execute('create table session_v2(id text,time_busy int,time_idle int)')
+        self.harness_estado = HarnessEstadoFixture()
+        self.harness_mock = patch.object(
+            harness, 'cargar',
+            return_value=type('HarnessLoader', (), {
+                'CAPACIDADES': frozenset({harness.LANZAR}),
+                'crear': lambda _self, root: self.harness_estado,
+            })(),
+        )
+        self.harness_mock.start()
         self.env = patch.dict(os.environ, {'SCRUM_TEST_GATE_LOG':str(self.base/'gate.log'),
                                           'SCRUM_TEST_RED':str(self.base/'gate-red'),
                                           'OPENCODE_DB':str(self.database)})
@@ -81,6 +107,7 @@ class DevWorktreeFixture:
         self.lanzar_mock.stop()
         self.skill_mock.stop()
         self.entrega_gate_mock.stop()
+        self.harness_mock.stop()
         self.env.stop()
         self.temp.cleanup()
 
@@ -121,7 +148,7 @@ class DevWorktreeFixture:
             entry['linea']=linea
         entry.update(dw_entrega.prepare(str(self.root),entry))
         with (self.root/'.lanzar/log').open('a') as f:f.write(json.dumps(entry)+'\n')
-        with closing(sqlite3.connect(self.database)) as db, db:db.execute('insert into session_v2 values(?,1,2)',(entry['session'],))
+        self.harness_estado.estados[entry['session']] = 'inactiva'
         return entry
 
     def commit(self, entry, text='entrega'):
@@ -238,9 +265,9 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         # bloqueando el retiro.
         e=self.launch();sha=self.commit(e);self.deliver(e,sha);self.integrate(e)
         (self.base/'gate-red').touch()  # marca roja: el cierre ya no la mira
-        with closing(sqlite3.connect(self.database)) as db, db:db.execute('update session_v2 set time_busy=3')
+        self.harness_estado.estados[e['session']] = 'ocupada'
         with self.assertRaisesRegex(ValueError,'idle'):self.close(e)
-        with closing(sqlite3.connect(self.database)) as db, db:db.execute('update session_v2 set time_busy=1')
+        self.harness_estado.estados[e['session']] = 'inactiva'
         (Path(e['directory'])/'resultado.txt').write_text('edición posterior')
         with self.assertRaisesRegex(ValueError,'sin commit'):self.close(e)
         self.assertTrue(Path(e['directory']).exists())
@@ -278,11 +305,8 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
 
     def test_runtime_desconocido_o_timestamps_iguales_no_autorizan_retiro(self):
         e=self.launch();sha=self.commit(e);self.deliver(e,sha);self.integrate(e)
-        with closing(sqlite3.connect(self.database)) as db, db:
-            db.execute('update session_v2 set time_busy=time_idle')
+        self.harness_estado.estados.pop(e['session'])
         with self.assertRaisesRegex(ValueError,'idle'):self.close(e)
-        with closing(sqlite3.connect(self.database)) as db, db:
-            db.execute('delete from session_v2')
         with self.assertRaisesRegex(ValueError,'idle'):self.close(e)
         self.assertTrue(Path(e['directory']).exists())
         # GATE-CACHE: registrar-pr ya corrió el gate una vez; cerrar falló en idle, antes del gate.
@@ -290,8 +314,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
 
     def test_sesion_borrada_por_el_reap_no_bloquea_el_cierre(self):
         e=self.launch();sha=self.commit(e);self.deliver(e,sha);self.integrate(e)
-        with closing(sqlite3.connect(self.database)) as db, db:
-            db.execute('delete from session_v2')
+        self.harness_estado.estados.pop(e['session'])
         (self.root/'.lanzar'/'.aviso-dev').write_text(e['session']+'\n')
         self.close(e)
         self.assertFalse(Path(e['directory']).exists())
@@ -357,7 +380,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
 
     def test_reubicar_exige_dev_terminado(self):
         a=self.launch();sha=self.commit(a);dw_entrega.deliver(str(self.root),a['id'],sha,a['directory'])
-        with closing(sqlite3.connect(self.database)) as db, db:db.execute('update session_v2 set time_busy=3')
+        self.harness_estado.estados[a['session']] = 'ocupada'
         with self.assertRaisesRegex(ValueError,'idle'):self.reubicar(a)
 
     def test_cerrar_acepta_sha_ancestro_que_contiene_el_merge(self):
@@ -1784,8 +1807,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
             ensure_ascii=False, indent=2) + "\n")
         with (self.root/'.lanzar/log').open('a') as f:
             f.write(json.dumps(entry) + '\n')
-        with closing(sqlite3.connect(self.database)) as db, db:
-            db.execute('insert into session_v2 values(?,1,2)', (entry['session'],))
+        self.harness_estado.estados[entry['session']] = 'inactiva'
         return entry
 
     def test_legada_codex_dev_registra_cierra(self):

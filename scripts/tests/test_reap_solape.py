@@ -65,8 +65,12 @@ class DobleReapTest(unittest.TestCase):
     def test_dos_reap_simultaneos_solo_uno_trabaja(self):
         salidas = [None, None]
         textos = [None, None]
-        with patch.object(wake, "reap_finished", side_effect=self._lento), \
-                patch.object(wake, "reap_borrados", return_value=[]):
+        with patch.object(wake.vigilar, "avisar_terminados", side_effect=self._lento), \
+                patch.object(wake.vigilar, "reap_borrados", return_value=[]), \
+                patch.object(wake.vigilar, "vigilar_turnos", return_value=[]), \
+                patch.object(wake.vigilar, "barrer_forms_colgados", return_value=[]), \
+                patch.object(wake.vigilar, "avisar_busy_largo", return_value=[]), \
+                patch.object(wake._puerto_mod(), "vigilar_pty", return_value=[]):
             t1 = threading.Thread(target=lambda: textos.__setitem__(
                 0, self._corre(self.repo, salidas, 0)), name="primero")
             t1.start()
@@ -90,8 +94,12 @@ class DobleReapTest(unittest.TestCase):
             self.assertEqual(salidas[0], 0)
 
     def test_sin_contencion_el_reap_trabaja(self):
-        with patch.object(wake, "reap_finished", return_value=["aviso x"]), \
-                patch.object(wake, "reap_borrados", return_value=["borrada y"]), \
+        with patch.object(wake.vigilar, "avisar_terminados", return_value=["aviso x"]), \
+                patch.object(wake.vigilar, "reap_borrados", return_value=["borrada y"]), \
+                patch.object(wake.vigilar, "vigilar_turnos", return_value=[]), \
+                patch.object(wake.vigilar, "barrer_forms_colgados", return_value=[]), \
+                patch.object(wake.vigilar, "avisar_busy_largo", return_value=[]), \
+                patch.object(wake._puerto_mod(), "vigilar_pty", return_value=[]), \
                 redirect_stdout(io.StringIO()) as buf:
             self.assertEqual(wake.main(["--reap", self.repo]), 0)
         self.assertIn("aviso x", buf.getvalue())
