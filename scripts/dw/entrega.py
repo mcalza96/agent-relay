@@ -1,0 +1,212 @@
+#!/usr/bin/env python3
+"""Entrega de un pedido (prepare/deliver) y validación de su base."""
+from __future__ import annotations
+
+from pathlib import Path
+import json
+import sys
+from .nucleo import DECISIONES, MARKER, _binding, _clean, _commit, _entry, _gitdir, _link_modules, _location, _main_fresco, _reporte, _seccion, git, line, metadata, receipt
+
+
+
+def _blob(project: str, base: str, relative: str) -> str:
+    """Contenido de una entrada en el commit base; falta equivale a no commiteada."""
+    try:
+        return git(project, "show", f"{base}:{relative}").strip()
+    except ValueError:
+        raise ValueError(f"la entrada canónica debe estar commiteada en main: {relative}") from None
+
+
+
+def _validar_base_consumidor(project: str, main: str) -> None:
+    """Consumidores (D-12): los stubs siguen pasando la validación sin cambios."""
+    import install
+    for relative, expected in install.entries(install.modo(project)).items():
+        if _blob(project, main, relative) != expected.strip():
+            raise ValueError(f"la entrada canónica debe estar commiteada en main: {relative}")
+
+
+
+def _validar_base_auto_hospedada(project: str, base: str, main: str) -> None:
+    """En modo auto-hospedado (D-12) la base trae fuentes, no stubs.
+
+    Los cuatro módulos fuente se comparan contra origin/main recién traído
+    (D12-BASE), no contra la skill instalada: lo que debe rechazarse es una
+    skill desfasada de main, no que la línea cambie inbox.py en su ticket.
+    Los plugins de OpenCode se comprueban como entradas canónicas en el
+    commit base. Solo se mira la base, origin/main y la configuración local;
+    nunca el ticket.
+    """
+    import install
+    for relative, expected in install.entradas_plugins().items():
+        if _blob(project, base, relative) != expected.strip():
+            raise ValueError(f"la entrada canónica debe estar commiteada en main: {relative}")
+    for name in install.MODULOS_FUENTE:
+        fuente = install.contenido_fuente(name)
+        if fuente is None:
+            raise ValueError("sin skill instalada no se valida el modo auto-hospedado")
+        if _blob(project, main, f"scripts/{name}.py") != fuente.strip():
+            raise ValueError(f"la skill está desfasada de origin/main: scripts/{name}.py")
+
+
+# EJEC-LF (dueño M-396, PO M-154): ningún dev sin fila en STATUS. Todo lanzamiento
+# pasa por prepare (lanzar.py, cualquier harness): antes de crear el worktree se exige UNA
+# fila del ticket en epic-*/STATUS.md en pending/open/in progress. La búsqueda es la de
+# lane() (cierre_auto._filas, sin parseo nuevo); el estado se lee con el prefijo ya usado
+# en inbox (_estado/_empieza). Un reintento explícito (--retry de inbox.lanzar) salta el
+# estado pero no la fila única: los ~10 reintentos legítimos medidos en PASO 0 iban sobre
+# returned/reported/closed.
+LANZABLE = ("pending", "open", "in progress")
+
+
+
+def _exigir_fila_lanzable(gestion: str, entry: dict) -> None:
+    """Rechaza el lanzamiento sin UNA fila lanzable en epic-*/STATUS.md."""
+    import cierre_auto
+    ticket = entry.get("ticket") or cierre_auto.ticket_de_pedido(entry.get("id", ""))
+    if not ticket:
+        return
+    if not list(Path(gestion).glob("epic-*/STATUS.md")):
+        return  # sin STATUS no hay fuente que exigir (fixtures sin gestión real)
+    filas = cierre_auto._filas(gestion, ticket)
+    if not filas:
+        raise ValueError(f"agrega la fila de {ticket} en epic-*/STATUS.md antes de lanzar")
+    if len(filas) != 1:
+        raise ValueError(f"{ticket} tiene {len(filas)} filas en epic-*/STATUS.md; lanzar exige una sola")
+    if entry.get("retry"):
+        return
+    import inbox
+    estado = inbox._estado(filas[0][2])
+    if not inbox._empieza(estado, *LANZABLE):
+        raise ValueError(f"la fila de {ticket} está en «{estado}»; lanzar exige pending/open/in progress")
+
+
+
+def prepare(root: str, entry: dict) -> dict:
+    """Crea o recupera únicamente el worktree de este pedido, sin tocar el principal."""
+    import install
+    project = _binding(root, entry.get("project", "")) if entry.get("project") else None
+    if project is None:
+        raise ValueError("pedido sin project; encola con --repo del proyecto de aplicación")
+    errors = install.install(Path(project), check=True)
+    if errors:
+        raise ValueError("instala las entradas canónicas antes de lanzar: " + ", ".join(errors))
+    main = _main_fresco(project)
+    auto = install.modo_auto_hospedado(project)
+    if not auto:
+        _validar_base_consumidor(project, main)
+    directory, branch = _location(project, entry["id"])
+    current = metadata(directory) if Path(directory).exists() else None
+    if current:
+        expected = {"id": entry["id"], "project": project, "branch": branch,
+                    "gestion": str(Path(root).resolve().parent), "directory": directory}
+        if any(current.get(key) != value for key, value in expected.items()):
+            raise ValueError("el directorio existente pertenece a otro pedido")
+        return current
+    _exigir_fila_lanzable(str(Path(root).resolve().parent), entry)
+    if Path(directory).exists():
+        raise ValueError("el directorio del pedido ya existe sin metadata válida")
+    if entry.get("linea"):
+        ln = line(root, entry["linea"])
+        if ln["project"] != project or ln["pm"] != entry.get("pm"):
+            raise ValueError(f"la línea {entry['linea']} es de otro PM o proyecto")
+        base = git(project, "rev-parse", f"refs/heads/{ln['branch']}^{{commit}}")
+    else:
+        base = main
+    if auto:
+        _validar_base_auto_hospedada(project, base, main)
+    Path(directory).parent.mkdir(parents=True, exist_ok=True)
+    git(project, "worktree", "add", "-b", branch, directory, base)
+    # El lock de Git añade protección aun frente a limpiadores que no conocen la metadata.
+    git(project, "worktree", "lock", "--reason", "pedido pendiente de integración y gate", directory)
+    data = {"id": entry["id"], "project": project, "branch": branch, "base": base,
+            "gestion": str(Path(root).resolve().parent), "directory": directory}
+    gd = _gitdir(directory)
+    assert gd is not None
+    (gd / MARKER).write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n")
+    _link_modules(project, directory)
+    return data
+
+
+# 2026-11-13: de 31 devoluciones de una semana, varias fueron de forma y se revisaban a mano: el
+# reporte copiado dentro de la rama, el reporte sin el SHA entregado, la base vieja. entregar lo
+# comprueba una vez para todos.
+def _cambiados(entry: dict, sha: str) -> list:
+    return git(entry["project"], "diff", "--name-only", entry["base"], sha).splitlines()
+
+
+
+def _sin_copias_de_gestion(entry: dict, sha: str) -> None:
+    gestion = Path(entry["gestion"]).resolve()
+    if gestion == Path(entry["project"]).resolve():
+        return
+    copias = [p for p in _cambiados(entry, sha) if (gestion / p).is_file()]
+    if copias:
+        raise ValueError("la rama trae copias de archivos de gestión: " + ", ".join(copias[:5]) +
+                         ". Los reportes y capturas viven solo en gestión; sácalos de la rama con git rm.")
+
+
+
+def _reporte_cita(entry: dict, sha: str) -> None:
+    reporte = _reporte(entry)
+    if reporte is None:
+        return
+    if not reporte.is_file():
+        raise ValueError(f"falta el reporte {reporte}: escríbelo con el SHA {sha[:8]} antes de entregar")
+    texto = reporte.read_text(encoding="utf-8", errors="replace")
+    if sha[:8] not in texto:
+        raise ValueError(f"el reporte {reporte} no cita el SHA entregado {sha[:8]}")
+    if _seccion(reporte, DECISIONES) is None:
+        raise ValueError(f"el reporte {reporte} no trae `## {DECISIONES}`: lista lo que decidiste sin que "
+                         "el ticket lo pidiera (dependencias, compatibilidad, alcance) o escribe «Ninguna».")
+
+
+
+def _avisar_base_vieja(root: str, entry: dict, sha: str) -> None:
+    if entry.get("linea"):
+        target, via = f"refs/heads/{line(root, entry['linea'])['branch']}", "integrar y `dev_worktree.py linea sincronizar`"
+    else:
+        target, via = "refs/heads/main", "`dev_worktree.py reubicar`"
+    try:
+        tip = git(entry["project"], "rev-parse", target)
+    except Exception:
+        return
+    if tip == entry["base"]:
+        return
+    otros = set(git(entry["project"], "diff", "--name-only", entry["base"], tip).splitlines())
+    choques = sorted(otros & set(_cambiados(entry, sha)))
+    if choques:
+        print(f"aviso: {target[11:]} cambió {', '.join(choques[:5])} desde tu base {entry['base'][:8]}. "
+              f"Revisa si tu cambio sigue vigente; el PM lo lleva con {via}.", file=sys.stderr)
+
+
+
+def deliver(root: str, request_id: str, commit: str, cwd: str) -> dict:
+    import inbox
+    with inbox.launch_lock(root):
+        entry = _entry(root, request_id)
+        meta = metadata(entry["directory"])
+        if not meta or any(meta.get(key) != entry.get(key) for key in meta):
+            raise ValueError("metadata no coincide con el lanzamiento")
+        if Path(cwd).resolve() != Path(entry["directory"]).resolve():
+            raise ValueError("la entrega debe ejecutarse desde el worktree del pedido")
+        sha = _commit(entry["project"], commit)
+        if git(entry["directory"], "rev-parse", "HEAD") != sha or sha == entry["base"]:
+            raise ValueError("el commit entregado debe ser el HEAD nuevo del worktree")
+        git(entry["project"], "merge-base", "--is-ancestor", entry["base"], sha)
+        _clean(entry["directory"])
+        _sin_copias_de_gestion(entry, sha)
+        _reporte_cita(entry, sha)
+        _avisar_base_vieja(root, entry, sha)
+        path = receipt(root, request_id)
+        if path.exists():
+            old = json.loads(path.read_text())
+            if old.get("commit") != sha:
+                raise ValueError("el pedido ya tiene otro commit entregado")
+            return old
+        data = {key: entry[key] for key in ("id", "project", "branch", "base", "gestion", "directory", "session")}
+        data.update(commit=sha, status="delivered")
+        if entry.get("linea"):
+            data["linea"] = entry["linea"]
+        inbox.write_request(str(path), data)
+        return data

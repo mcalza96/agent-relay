@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from integracion import integracion
 from pathlib import Path
 
 AQUI = Path(__file__).resolve().parent
@@ -41,6 +42,7 @@ def git(repo, *args):
     return r.stdout.strip()
 
 
+@integracion
 class PublicarTest(unittest.TestCase):
     def arma_repo(self, base):
         repo = base / "repo"

@@ -18,7 +18,7 @@ from integracion import salta_en_rapido
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import dev_worktree as dw
+from dw import entrega as dw_entrega, nucleo as dw_nucleo
 import install
 
 REPO_SCRIPTS = Path(__file__).resolve().parents[1]
@@ -95,7 +95,7 @@ class ModoAutoHospedadoTest(unittest.TestCase):
         return data
 
     def assert_sin_worktree(self, request):
-        directory, _ = dw._location(str(self.project), request)
+        directory, _ = dw_nucleo._location(str(self.project), request)
         self.assertFalse(Path(directory).exists())
         self.assertEqual(self.git("branch", "--list", "dev/*"), "")
 
@@ -115,11 +115,11 @@ class ModoAutoHospedadoTest(unittest.TestCase):
         self.init_repo(auto=False, fuentes=True)
         self.autorizar(self.project)
         self.assertTrue(install.modo_auto_hospedado(str(self.project)))
-        data = dw.prepare(str(self.root), self.entry())
+        data = dw_entrega.prepare(str(self.root), self.entry())
         try:
             self.assertTrue(Path(data["directory"]).is_dir())
             self.assertEqual(data["base"], self.git("rev-parse", "main"))
-            self.assertEqual(dw.metadata(data["directory"])["gestion"], str(self.root.parent))
+            self.assertEqual(dw_nucleo.metadata(data["directory"])["gestion"], str(self.root.parent))
         finally:
             self.cleanup_worktree(data["directory"])
 
@@ -144,7 +144,7 @@ class ModoAutoHospedadoTest(unittest.TestCase):
             json.dumps({"linea": "base", "pm": "PM-test",
                         "project": str(self.project), "branch": "pm/base",
                         "status": "open"}), encoding="utf-8")
-        data = dw.prepare(str(self.root), self.entry("T-9--PM-test--009", linea="base"))
+        data = dw_entrega.prepare(str(self.root), self.entry("T-9--PM-test--009", linea="base"))
         try:
             self.assertTrue(Path(data["directory"]).is_dir())
             self.assertEqual(data["base"], self.git("rev-parse", "pm/base"))
@@ -163,7 +163,7 @@ class ModoAutoHospedadoTest(unittest.TestCase):
         with open(self.project / "scripts" / "inbox.py", "a", encoding="utf-8") as f:
             f.write("\n# skill vieja\n")
         with self.assertRaisesRegex(ValueError, "desfasada de origin/main"):
-            dw.prepare(str(self.root), self.entry())
+            dw_entrega.prepare(str(self.root), self.entry())
         self.assert_sin_worktree("T-1--PM-test--001")
 
     def test_consumidor_con_stub_ausente_o_alterado_se_rechaza_antes_del_cli(self):
@@ -178,7 +178,7 @@ class ModoAutoHospedadoTest(unittest.TestCase):
         (self.project / "scripts" / "gestion.py").write_text(
             install.entries()["scripts/gestion.py"], encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "commiteada en main"):
-            dw.prepare(str(self.root), self.entry(**contrabando))
+            dw_entrega.prepare(str(self.root), self.entry(**contrabando))
         self.assert_sin_worktree("T-1--PM-test--001")
         # Stub restaurado en la base y luego alterado: también se rechaza.
         self.git("add", "scripts/gestion.py")
@@ -192,7 +192,7 @@ class ModoAutoHospedadoTest(unittest.TestCase):
         (self.project / "scripts" / "gestion.py").write_text(
             install.entries()["scripts/gestion.py"], encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "commiteada en main"):
-            dw.prepare(str(self.root), self.entry("T-2--PM-test--002", **contrabando))
+            dw_entrega.prepare(str(self.root), self.entry("T-2--PM-test--002", **contrabando))
         self.assert_sin_worktree("T-2--PM-test--002")
 
     def test_archivo_versionado_no_autoriza(self):
@@ -245,7 +245,7 @@ class ModoAutoHospedadoTest(unittest.TestCase):
         (self.project / "scripts" / "gestion.py").write_text(
             install.entries()["scripts/gestion.py"], encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "commiteada en main"):
-            dw.prepare(str(self.root), self.entry())
+            dw_entrega.prepare(str(self.root), self.entry())
         self.assert_sin_worktree("T-1--PM-test--001")
 
 
