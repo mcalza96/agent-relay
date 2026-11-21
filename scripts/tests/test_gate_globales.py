@@ -14,7 +14,6 @@ import os
 import re
 import sys
 import tempfile
-import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -22,14 +21,12 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from dw import gate as dw_gate  # noqa: E402
 import suite_semaforo  # noqa: E402
+import tests  # noqa: E402
 
 # Candado global: recorre todos los test_*.py; el gate incremental lo corre siempre.
 CANDADO_GLOBAL = True
 
 AQUI = Path(__file__).resolve().parent
-# Presupuesto de tiempo del conjunto de candados globales, corridos en proceso (decisión del
-# dueño, 2026-11-21). Solo se sube con su OK: el incremental los paga en cada PR.
-TOPE_GLOBALES_S = 10.0
 MARCA = re.compile(r"^CANDADO_GLOBAL\s*=\s*True\b", re.MULTILINE)
 
 # Un nested "Ran 1 test" (test que lanza un subproceso) antes del resumen de la corrida principal.
@@ -195,24 +192,43 @@ class MarcaObligatoriaTest(unittest.TestCase):
                 self.assertEqual(_globales_sin_marca(), ["test_nuevo.py:3"])
 
 
-class PresupuestoTest(unittest.TestCase):
-    def test_candados_globales_caben_en_el_presupuesto(self):
-        tiempos = {}
-        # Se excluye a sí mismo: medirse correría este mismo test de forma recursiva.
-        for ruta in sorted(AQUI.glob("test_*.py")):
-            if ruta.stem == Path(__file__).stem or not MARCA.search(ruta.read_text(encoding="utf-8")):
-                continue
-            suite = unittest.defaultTestLoader.loadTestsFromName(ruta.stem)
-            t0 = time.monotonic()
-            unittest.TextTestRunner(stream=io.StringIO()).run(suite)
-            tiempos[ruta.stem] = time.monotonic() - t0
-        self.assertTrue(tiempos, "no se descubrió ningún CANDADO_GLOBAL")
-        total = sum(tiempos.values())
-        lentos = ", ".join(f"{m} {t:.1f} s" for m, t in sorted(tiempos.items(), key=lambda kv: -kv[1])[:3])
-        self.assertLessEqual(total, TOPE_GLOBALES_S,
-                             f"los candados globales suman {total:.1f} s sobre el tope de "
-                             f"{TOPE_GLOBALES_S:.0f} s (decisión del dueño); más lentos: {lentos}")
-        print(f"[gate-globales] {len(tiempos)} candados en {total:.1f} s (tope {TOPE_GLOBALES_S:.0f} s): {lentos}")
+class PresupuestoGlobalesTest(unittest.TestCase):
+    """Formato y acumulación de `[presupuesto-globales]` (scripts/tests/__init__.py), con tiempos inyectados."""
+
+    def test_el_tope_es_10s_decision_del_dueno(self):
+        self.assertEqual(tests.TOPE_GLOBALES_S, 10.0)
+
+    def test_dentro_del_presupuesto(self):
+        self.assertEqual(tests._linea_globales({"test_a": 4.0, "test_b": 3.04}),
+                         "[presupuesto-globales] 7.0 s de 10.0 s")
+
+    def test_sobre_el_presupuesto_nombra_los_3_mas_lentos(self):
+        tiempos = {"test_a": 5.0, "test_b": 4.0, "test_c": 3.0, "test_d": 0.5}
+        self.assertEqual(tests._linea_globales(tiempos),
+                         "[presupuesto-globales] 12.5 s supera 10.0 s: "
+                         "test_a (5.0 s), test_b (4.0 s), test_c (3.0 s)")
+
+    def test_sin_globales_no_imprime(self):
+        self.assertIsNone(tests._linea_globales({}))
+
+    def test_acumula_por_modulo_un_test_de_un_candado_global(self):
+        ticks = iter([1000.0, 1002.5])
+        real, antes = tests._ahora, dict(tests._tiempo_globales)
+        lentos = len(tests._unitarios_lentos)
+        tests._ahora = lambda: next(ticks)
+        try:
+            Global("ejecuta").run(unittest.TestResult())
+            self.assertEqual(tests._tiempo_globales[__name__] - antes.get(__name__, 0.0), 2.5)
+        finally:
+            tests._ahora = real
+            del tests._unitarios_lentos[lentos:]  # el reloj simulado no es un unitario lento real
+            tests._tiempo_globales.clear()
+            tests._tiempo_globales.update(antes)
+
+
+class Global(unittest.TestCase):
+    def ejecuta(self):
+        pass
 
 
 if __name__ == "__main__":
