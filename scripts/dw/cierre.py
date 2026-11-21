@@ -6,10 +6,11 @@ from pathlib import Path
 from datetime import datetime
 import json
 import os
+import re
 import subprocess
 import sys
 import time
-from .gate import _candados_borrados, _carga_1m, _clasificar_total, _previa_fusion, _registrar_total, _rojo_sin_fix, _traer_revision, _via_sin_regate, gate
+from .gate import _candados_borrados, _carga_1m, _clasificar_total, _forma_descubrimiento, _previa_fusion, _registrar_total, _rojo_sin_fix, _traer_revision, _via_sin_regate, gate
 from .lineas import _revertir_integra, close_line
 from .nucleo import SOLO_LECTURA, _ancestor, _binding, _clean, _commit, _entry, _gitdir, _id, _idle, _integrated, _manual, _retirar_worktree, _traer_main, close_command, git, lane, metadata, receipt, sync_main
 from .registro import _pedido_de_pr, _pedidos_de_pr, _preview_pr
@@ -385,13 +386,131 @@ _ESPERA_REINTENTO_S = 10  # reintento corto del merge (solo ante Base branch was
 
 
 
+_FUSION_GLOBAL_RE = re.compile(r"^CANDADO_GLOBAL\s*=\s*True\b", re.MULTILINE)
+
+
+def _globales_en(project: str, sha: str, dirdesc: str) -> list:
+    """Stems de test_*.py bajo `dirdesc` con `CANDADO_GLOBAL = True` en el árbol de `sha`.
+
+    Mismo descubrimiento que el gate incremental (`_modulos_afectados`): la marca
+    en el fuente, no el nombre. Solo top-level bajo `dirdesc` y solo .py (lo que
+    `python3 -m unittest` sabe correr).
+    """
+    prefijo = "" if dirdesc in (".", "./") else dirdesc.rstrip("/") + "/"
+    globales = []
+    for ruta in git(project, "ls-tree", "-r", "--name-only", sha).splitlines():
+        ruta = ruta.strip()
+        if not ruta or not ruta.endswith(".py") or not ruta.startswith(prefijo):
+            continue
+        resto = ruta[len(prefijo):]
+        if "/" in resto or not Path(resto).name.startswith("test"):
+            continue
+        try:
+            texto = git(project, "show", f"{sha}:{ruta}")
+        except ValueError:
+            continue
+        if _FUSION_GLOBAL_RE.search(texto):
+            globales.append(Path(resto).stem)
+    return sorted(globales)
+
+
+
+def _correr_globales(project: str, sha: str, modulos: list, comando: str) -> tuple:
+    """(código, salida) de `python -m unittest mod...` en un temporal de `sha`.
+
+    Punto de sutura para los tests (espían por `sha`: head verde por separado vs
+    fusión roja). El cupo del semáforo de suites lo toma `_correr_en_temporal`;
+    el PYTHONPATH de `dirdesc` se pone igual que el gate incremental.
+    """
+    import contextlib
+    import io
+    import shlex
+    from . import gate as puerta
+    reescrito = puerta._comando_incremental(comando, modulos)
+    if reescrito is None:
+        raise ValueError("gate no reescribible al correr los candados globales; no se mergeó")
+    argv, dirdesc = reescrito
+    anterior = os.environ.get("PYTHONPATH")
+    os.environ["PYTHONPATH"] = dirdesc + (os.pathsep + anterior if anterior else "")
+    try:
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            codigo = puerta._correr_en_temporal(project, sha, shlex.join(argv))
+        salida = buf.getvalue()
+    finally:
+        if anterior is None:
+            os.environ.pop("PYTHONPATH", None)
+        else:
+            os.environ["PYTHONPATH"] = anterior
+    if salida:
+        sys.stdout.write(salida)
+    return codigo, salida
+
+
+
+def _globales_fusion(project: str, main: str, head: str, *, ticket: str | None = None,
+                     pr: int | None = None) -> str | None:
+    """Candados globales sobre la fusión del head con origin/main (FUSION-GLOBALES, M-1582).
+
+    Fusiona `head` con el `origin/main` del momento (`merge-tree --write-tree`, sin
+    tocar índice ni worktree), materializa la fusión en un commit temporal sin ref
+    (`commit-tree -p main -p head`) y corre sobre ella los módulos marcados
+    `CANDADO_GLOBAL` (vía completa e incremental: el check vive en `_merge_pr`,
+    que cubre ambas). Si un candado rompe, no se mergea y el error nombra el
+    módulo. Toma unos 8 s (solo los globales, no la suite). Respeta el semáforo
+    de suites (el cupo lo toma `_correr_en_temporal`).
+
+    Sin gate discovery reescribible (p. ej. `verificar-commit.sh`) o sin módulos
+    globales en la fusión, no hay nada que aislar: None. Un árbol de fusión ya
+    verde en la caché (`scrum-gate-verde`, la misma que usa `gate()`) no se
+    re-corre: el gate de ese árbol ya es el gate de main.
+    """
+    import gestion
+    from . import gate as puerta
+    comando = gestion.gate(project)
+    forma = _forma_descubrimiento(comando)
+    if forma is None:
+        return None
+    try:
+        tree = git(project, "merge-tree", "--write-tree", "--no-messages",
+                   main, head).splitlines()[0].strip()
+    except (ValueError, IndexError) as exc:
+        raise ValueError(f"no se pudo fusionar el head {head[:12]} con origin/main {main[:12]} "
+                         f"para los candados globales ({exc}); no se mergeó") from exc
+    if not tree:
+        raise ValueError(f"la fusión del head {head[:12]} con origin/main {main[:12]} "
+                         "no produjo árbol; no se mergeó")
+    verdes = Path(git(project, "rev-parse", "--path-format=absolute", "--git-common-dir")) / "scrum-gate-verde"
+    try:
+        if verdes.is_file() and tree in verdes.read_text().split():
+            return None
+    except OSError:
+        pass
+    fusion = git(project, "commit-tree", tree, "-p", main, "-p", head,
+                 "-m", "fusión temporal para candados globales")
+    modulos = _globales_en(project, fusion, forma[2])
+    if not modulos:
+        return None
+    print(f"[fusion-globales] {main[:12]}+{head[:12]}: {' '.join(modulos)}")
+    codigo, salida = _correr_globales(project, fusion, modulos, comando)
+    if codigo or puerta._suite_vacia(codigo, salida):
+        fallos = puerta._fallos_unittest(salida)
+        detalle = ", ".join(fallos) if fallos else "módulos no identificados (ver salida)"
+        raise ValueError(f"la fusión del head {head[:12]} con origin/main {main[:12]} rompe "
+                         f"el candado global {detalle}: no se mergeó")
+    return fusion
+
+
+
 def _merge_pr(project: str, number: int, head, candados_ok: str | None = None, *,
               ticket: str | None = None, post_merge: dict | None = None) -> str:
     """Mergea (con merge commit) solo el head dado y devuelve el SHA en main; si ya está mergeado,
     no vuelve a mergear. `head` es una función: solo se evalúa si falta el merge.
 
     Punto 4 (merge sin ceremonia): mergear no corre ninguna suite (ni gate, ni
-    rojo-sin-fix, ni árbol fusionado). Verifica: que el head siga siendo
+    rojo-sin-fix, ni árbol fusionado), SALVO los módulos CANDADO_GLOBAL sobre la
+    fusión del head con origin/main (FUSION-GLOBALES, M-1582): si la fusión rompe
+    un candado, no mergea y dice cuál. Verifica: que el head siga siendo
     el registrado y revisado (lo afirma `head`, que rechaza si cambió), que
     siga al día (origin/main ancestro del head; si no, re-registra en segundos,
     sin suites) y que no se borren tests sin --candados-ok. Luego mergea con
@@ -438,6 +557,7 @@ def _merge_pr(project: str, number: int, head, candados_ok: str | None = None, *
                                      "al día o reubica el pedido, vuelve a registrar el PR y repite; "
                                      "no se mergeó")
                 _candados_borrados(project, g, revisado, candados_ok)
+                _globales_fusion(project, main, revisado, ticket=ticket, pr=number)
                 try:
                     pr_watch._gh(project, "pr", "merge", str(number), "--merge", "--match-head-commit", revisado)
                 except ValueError as exc:
@@ -448,6 +568,7 @@ def _merge_pr(project: str, number: int, head, candados_ok: str | None = None, *
                 resultado, motivo, regate = "ok", "sin-solapamiento", "omitido"
             else:
                 _candados_borrados(project, main, revisado, candados_ok)
+                _globales_fusion(project, main, revisado, ticket=ticket, pr=number)
                 try:
                     pr_watch._gh(project, "pr", "merge", str(number), "--merge", "--match-head-commit", revisado)
                 except ValueError as exc:
@@ -548,7 +669,8 @@ def mergear(root: str, request_id: str | None, pr: int | None, db_path: str,
     """Merge del head revisado + cierre + aviso al PM, en un comando (dueño, 2026-11-13).
 
     Reemplaza gh pr merge, fetch, cerrar y el aviso «mergeado» a mano. Solo mergea el head que
-    el PM registró (--match-head-commit). Punto 4: sin suites; si el PR quedó atrás,
+    el PM registró (--match-head-commit). Punto 4: sin suites salvo los candados globales
+    sobre la fusión (FUSION-GLOBALES); si el PR quedó atrás,
     rechaza con «re-registra: main avanzó». Si el PR ya está mergeado (un cierre anterior
     falló), no vuelve a mergear: retoma el cierre. Un cierre fallido deja el merge hecho y lo dice.
     """
