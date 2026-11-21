@@ -53,6 +53,10 @@ class DevWorktreeFixture:
         # en tests se espía (no se toca la skill real ni la red).
         self.skill_mock = patch.object(dw_cierre, '_actualizar_skill_instalada')
         self.skill = self.skill_mock.start()
+        # ENTREGA-SUITE: entregar corre el gate sobre el commit; en tests se dobla
+        # (ningún test que entrega lanza la suite; test_entrega_suite lo configura).
+        self.entrega_gate_mock = patch.object(dw_entrega, '_gate')
+        self.entrega_gate = self.entrega_gate_mock.start().gate
         self.git('config', 'user.email', 'fixture@example.test')
         self.git('config', 'user.name', 'Fixture')
         self.git('config', 'core.hooksPath', '/dev/null')
@@ -76,6 +80,7 @@ class DevWorktreeFixture:
         self.gh_mock.stop()
         self.lanzar_mock.stop()
         self.skill_mock.stop()
+        self.entrega_gate_mock.stop()
         self.env.stop()
         self.temp.cleanup()
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 import json
 import sys
+from . import gate as _gate
 from .nucleo import DECISIONES, MARKER, _ancestor, _binding, _clean, _commit, _entry, _gitdir, _idle, _link_modules, _location, _main_fresco, _reporte, _retirar_worktree, _seccion, git, line, metadata, receipt
 
 
@@ -212,34 +213,61 @@ def _avisar_base_vieja(root: str, entry: dict, sha: str) -> None:
 
 
 
+def _validar_entrega(root: str, request_id: str, commit: str, cwd: str) -> tuple[dict, str]:
+    entry = _entry(root, request_id)
+    meta = metadata(entry["directory"])
+    if not meta or any(meta.get(key) != entry.get(key) for key in meta):
+        raise ValueError("metadata no coincide con el lanzamiento")
+    if Path(cwd).resolve() != Path(entry["directory"]).resolve():
+        raise ValueError("la entrega debe ejecutarse desde el worktree del pedido")
+    sha = _commit(entry["project"], commit)
+    if git(entry["directory"], "rev-parse", "HEAD") != sha or sha == entry["base"]:
+        raise ValueError("el commit entregado debe ser el HEAD nuevo del worktree")
+    git(entry["project"], "merge-base", "--is-ancestor", entry["base"], sha)
+    _clean(entry["directory"])
+    _sin_copias_de_gestion(entry, sha)
+    _reporte_cita(entry, sha)
+    return entry, sha
+
+
+def _recibo_previo(root: str, request_id: str, sha: str) -> dict | None:
+    path = receipt(root, request_id)
+    if not path.exists():
+        return None
+    old = json.loads(path.read_text())
+    if old.get("commit") != sha:
+        raise ValueError("el pedido ya tiene otro commit entregado")
+    return old
+
+
 def deliver(root: str, request_id: str, commit: str, cwd: str) -> dict:
     import inbox
+    # ENTREGA-SUITE: la suite completa corre sobre el commit entregado ANTES del
+    # recibo (los devs reportaban solo sus tests y el rojo llegaba en registrar-pr).
+    # GATE-FUERA-CANDADO: el gate (minutos) corre fuera de launch_lock; dentro solo
+    # se revalida y se escribe.
+    entry, sha = _validar_entrega(root, request_id, commit, cwd)
+    old = _recibo_previo(root, request_id, sha)
+    if old is not None:
+        return old  # reentrega idempotente: sin gate
+    _avisar_base_vieja(root, entry, sha)
+    try:
+        _gate.gate(entry["project"], sha, ticket=entry.get("ticket"), etapa="entrega")
+    except ValueError as exc:
+        raise ValueError(f"entrega rechazada: gate en rojo sobre {sha[:12]}; no se escribe el recibo. "
+                         f"Corrige y repite la entrega. {exc}") from exc
     with inbox.launch_lock(root):
-        entry = _entry(root, request_id)
-        meta = metadata(entry["directory"])
-        if not meta or any(meta.get(key) != entry.get(key) for key in meta):
-            raise ValueError("metadata no coincide con el lanzamiento")
-        if Path(cwd).resolve() != Path(entry["directory"]).resolve():
-            raise ValueError("la entrega debe ejecutarse desde el worktree del pedido")
-        sha = _commit(entry["project"], commit)
-        if git(entry["directory"], "rev-parse", "HEAD") != sha or sha == entry["base"]:
-            raise ValueError("el commit entregado debe ser el HEAD nuevo del worktree")
-        git(entry["project"], "merge-base", "--is-ancestor", entry["base"], sha)
-        _clean(entry["directory"])
-        _sin_copias_de_gestion(entry, sha)
-        _reporte_cita(entry, sha)
-        _avisar_base_vieja(root, entry, sha)
-        path = receipt(root, request_id)
-        if path.exists():
-            old = json.loads(path.read_text())
-            if old.get("commit") != sha:
-                raise ValueError("el pedido ya tiene otro commit entregado")
+        entry, sha2 = _validar_entrega(root, request_id, commit, cwd)
+        if sha2 != sha:
+            raise ValueError("el HEAD cambió durante el gate; repite la entrega")
+        old = _recibo_previo(root, request_id, sha)
+        if old is not None:
             return old
         data = {key: entry[key] for key in ("id", "project", "branch", "base", "gestion", "directory", "session")}
         data.update(commit=sha, status="delivered")
         if entry.get("linea"):
             data["linea"] = entry["linea"]
-        inbox.write_request(str(path), data)
+        inbox.write_request(str(receipt(root, request_id)), data)
         return data
 
 
