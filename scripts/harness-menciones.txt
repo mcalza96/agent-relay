@@ -1,0 +1,20 @@
+# Candado 1 (HARNESS-PUERTO): nucleo que aun nombra un harness en codigo.
+# Un archivo de scripts/ (*.py, salvo tests/) con un literal propio de un
+# harness fuera de docstrings tiene que estar en esta lista, y la lista solo
+# puede achicarse: el test falla si un archivo listado ya esta limpio
+# (sacalo) o si un archivo con marca no esta listado (limpialo).
+# Todos congelados o pendientes salvo decision del dueno; limpiarlos es
+# migracion (pasos 3-6), no este ticket.
+scripts/archivo_sesiones.py
+scripts/despertar.py
+scripts/dev_worktree.py
+scripts/inbox.py
+scripts/install.py
+scripts/pm_sessions.py
+scripts/stale_worktrees.py
+scripts/umbrales.py
+# M-1505: vigilar_pty (daemon opencode-pty) y texto_plist_barrido (ruta
+# .opencode/bin) son del adapter y viven en scripts/wake_nucleo.py. Moverlos
+# exige editar call sites congelados (adapters/opencode/wake.py:1601,1650):
+# propuesto, no tocado en este paso.
+scripts/wake_nucleo.py
