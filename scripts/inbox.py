@@ -659,8 +659,7 @@ def lanzar(root: str, pm: str, ticket: str, prompt: str, sender: str | None = No
         # 2) La ausencia de una sesión nueva en el runtime no demuestra que terminó.
         records = launch_records(root)
         previous = [e for e in records if e.get("ticket") == ticket]
-        # Un dev de otro harness no está en la DB de abajo: su puerto lo mide al lanzar.
-        related = [e for e in previous if e.get("harness") in (None, "opencode")]
+        related = [e for e in previous if e.get("harness") in (None, "opencode")]  # otro harness no está en esta DB
         db_path = os.environ.get("OPENCODE_DB", os.path.expanduser("~/.local/share/opencode/opencode.db"))
         if related:
             import sqlite3
