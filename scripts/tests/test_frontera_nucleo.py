@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ast
+import re
 from pathlib import Path
 import tempfile
 import unittest
@@ -12,10 +13,28 @@ RAIZ = Path(__file__).resolve().parents[2]
 # (regla, archivo relativo, símbolo). Cada excepción tiene un dueño explícito
 # que la retirará; exigir su presencia hace que esta lista solo pueda achicarse.
 EXCEPCIONES = {
+    ("politica", "adapters/opencode/lanzar.py", "_load_queue"): "LANZAR-NUCLEO",
+    ("politica", "adapters/opencode/lanzar.py", "_active_counts"): "LANZAR-NUCLEO",
+    ("politica", "adapters/opencode/lanzar.py", "try_launch_one"): "LANZAR-NUCLEO",
+    ("politica", "adapters/opencode/lanzar.py", "main"): "LANZAR-NUCLEO",
+    ("politica", "adapters/opencode/inbox.js", "esLider"): "WAKE-PUERTO",
+    ("politica", "adapters/opencode/inbox.js", "lanzarKick"): "WAKE-PUERTO",
+    ("politica", "adapters/opencode/inbox.js", "barridoRuta"): "WAKE-PUERTO",
+    ("politica", "adapters/opencode/inbox.js", "pidVivo"): "WAKE-PUERTO",
     ("politica", "adapters/opencode/wake.py", "reap_finished"): "WAKE-PUERTO",
     ("politica", "adapters/opencode/wake.py", "reap_borrados"): "WAKE-PUERTO",
     ("politica", "adapters/opencode/wake.py", "sweep"): "WAKE-PUERTO",
     ("politica", "adapters/opencode/wake.py", "reap"): "WAKE-PUERTO",
+    ("politica", "adapters/opencode/guard.js", "isSleepBlocked"): "GUARD-PUERTO",
+    ("politica", "adapters/opencode/guard.js", "isGitBlocked"): "GUARD-PUERTO",
+    ("politica", "adapters/opencode/guard.js", "isSubagentRolBlocked"): "GUARD-PUERTO",
+    ("politica", "adapters/opencode/guard.js", "isLaunchctlBlocked"): "GUARD-PUERTO",
+    ("politica", "adapters/opencode/guard.js", "parseKillPids"): "GUARD-PUERTO",
+    ("politica", "adapters/opencode/guard.js", "isProtectedCommand"): "GUARD-PUERTO",
+    ("politica", "adapters/opencode/guard.js", "isDescendantDouble"): "GUARD-PUERTO",
+    ("politica", "adapters/opencode/guard.js", "managedCloseBlocked"): "GUARD-PUERTO",
+    ("politica", "adapters/opencode/guard.js", "isLongCommand"): "GUARD-PUERTO",
+    ("politica", "scripts/dw/nucleo.py", "_idle"): "INTEGRAR-PUERTO",
 }
 
 
@@ -41,7 +60,18 @@ def _importaciones(nodo: ast.AST, modulo: str, paquete: str) -> list[str]:
 def _politica(nombre: str) -> bool:
     return (nombre == "sweep" or nombre.startswith("reap") or
             nombre.startswith("diagnose") or nombre.startswith("tick") or
-            nombre.startswith("cola") or nombre.startswith("cupo"))
+            nombre.startswith("cola") or nombre.startswith("cupo") or nombre in {
+                "_load_queue", "_active_counts", "try_launch_one",
+                "esLider", "lanzarKick", "barridoRuta", "pidVivo",
+                "isSleepBlocked", "isGitBlocked", "isSubagentRolBlocked",
+                "isLaunchctlBlocked", "parseKillPids", "isProtectedCommand",
+                "isDescendantDouble", "managedCloseBlocked", "isLongCommand", "_idle"})
+
+
+def _funciones_js(texto: str) -> set[str]:
+    return set(re.findall(
+        r"(?:\bfunction\s+|\b(?:const|let|var)\s+)([A-Za-z_$][\w$]*)\s*(?:=\s*(?:async\s*)?(?:\([^)]*\)|[\w$]+)\s*=>|\()",
+        texto))
 
 
 def _violaciones(raiz: Path) -> set[tuple[str, str, str]]:
@@ -69,7 +99,9 @@ def _violaciones(raiz: Path) -> set[tuple[str, str, str]]:
         module = _modulo(path, adapters)
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=rel)
         for node in ast.walk(tree):
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and _politica(node.name):
+            if (isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and
+                    (_politica(node.name) or
+                     (rel == "adapters/opencode/lanzar.py" and node.name == "main"))):
                 halladas.add(("politica", rel, node.name))
             if isinstance(node, (ast.Import, ast.ImportFrom)):
                 for imported in _importaciones(node, module, module):
@@ -77,6 +109,18 @@ def _violaciones(raiz: Path) -> set[tuple[str, str, str]]:
                     target_family = adapter_modules.get(target)
                     if target_family and target_family != family:
                         halladas.add(("adapter_import", rel, target))
+    for path in adapters.rglob("*.js"):
+        rel = path.relative_to(raiz).as_posix()
+        for nombre in _funciones_js(path.read_text(encoding="utf-8")):
+            if _politica(nombre):
+                halladas.add(("politica", rel, nombre))
+
+    idle = scripts / "dw/nucleo.py"
+    if idle.exists():
+        tree = ast.parse(idle.read_text(encoding="utf-8"), filename="scripts/dw/nucleo.py")
+        if any(isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == "_idle"
+               for n in ast.walk(tree)):
+            halladas.add(("politica", "scripts/dw/nucleo.py", "_idle"))
     return halladas
 
 
@@ -114,6 +158,31 @@ class FronteraNucleoTest(unittest.TestCase):
         excepcion = ("politica", "adapters/a/core.py", "sweep")
         with self.assertRaisesRegex(AssertionError, "Excepciones muertas"):
             _aplicar_excepciones(set(), {excepcion: "WAKE-PUERTO"})
+
+    def test_excepcion_viva_se_acepta_con_ticket(self):
+        excepcion = ("politica", "adapters/a/core.js", "lanzarKick")
+        violaciones = {excepcion}
+        self.assertEqual(set(), _aplicar_excepciones(
+            violaciones, {excepcion: "WAKE-PUERTO"}))
+
+    def test_harness_cargar_y_adaptadores_son_imports_validos(self):
+        with tempfile.TemporaryDirectory() as temp:
+            raiz = Path(temp)
+            (raiz / "scripts").mkdir()
+            (raiz / "scripts/x.py").write_text(
+                "import harness\nharness.cargar(root, nombre)\n"
+                "harness.adaptadores(root)\n")
+            self.assertFalse(any(v[0] == "import_scripts" for v in _violaciones(raiz)))
+
+    def test_js_detecta_funciones_de_disparo_y_liderazgo(self):
+        with tempfile.TemporaryDirectory() as temp:
+            raiz = Path(temp)
+            (raiz / "adapters/opencode").mkdir(parents=True)
+            (raiz / "adapters/opencode/inbox.js").write_text(
+                "function esLider() {}\nconst lanzarKick = () => {};\n")
+            halladas = _violaciones(raiz)
+            self.assertIn(("politica", "adapters/opencode/inbox.js", "esLider"), halladas)
+            self.assertIn(("politica", "adapters/opencode/inbox.js", "lanzarKick"), halladas)
 
 
 if __name__ == "__main__":
