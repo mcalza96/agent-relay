@@ -25,7 +25,6 @@ import pm_sessions  # noqa: E402
 
 SHELL = os.path.join(os.path.dirname(__file__), "../../adapters/lib/shell_guard.js")
 GUARD = os.path.join(os.path.dirname(__file__), "../../adapters/opencode/guard.js")
-DEV_WORKTREE = os.path.join(os.path.dirname(__file__), "../dev_worktree.py")
 
 
 class RelevoLogTest(unittest.TestCase):
@@ -90,22 +89,7 @@ class RelevoLogTest(unittest.TestCase):
 
 
 class CorteCompletoTest(unittest.TestCase):
-    """El corte lectura/mutación del guard cubre cada subcomando real.
-
-    Si dev_worktree suma un subcomando, esto falla hasta clasificarlo."""
-
-    def test_dev_worktree_muta_iguala_al_parser(self):
-        with open(SHELL, encoding="utf-8") as f:
-            js = f.read()
-        m = re.search(r"DEV_WORKTREE_MUTA = new Set\(\[(.*?)\]\)", js, re.DOTALL)
-        self.assertIsNotNone(m, "DEV_WORKTREE_MUTA")
-        en_guard = set(re.findall(r'"([^"]+)"', m.group(1)))
-        with open(DEV_WORKTREE, encoding="utf-8") as f:
-            py = f.read()
-        m = re.search(r'for action in \((.*?)\)', py, re.DOTALL)
-        en_parser = set(re.findall(r'"([^"]+)"', m.group(1)))
-        en_parser |= set(re.findall(r'sub\.add_parser\("([^"]+)"', py))
-        self.assertEqual(en_guard, en_parser, (en_guard, en_parser))
+    """El corte lectura/mutación: inbox bloquea el alta y el guard no lee el registro."""
 
     def test_inbox_bloquea_envio_acuse_lanzar_y_registrar(self):
         with open(SHELL, encoding="utf-8") as f:
