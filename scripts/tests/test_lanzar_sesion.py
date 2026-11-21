@@ -11,11 +11,13 @@ from unittest import mock
 
 HERE = os.path.dirname(__file__)
 sys.path.insert(0, os.path.join(HERE, "../../adapters/opencode"))
+from integracion import integracion  # noqa: E402
 import lanzar  # noqa: E402
 
 FALSO = "import time; print('SID-1', flush=True); time.sleep(60)"
 
 
+@integracion
 class LanzarSesionTest(unittest.TestCase):
     def test_el_cli_nace_en_su_propia_sesion_y_grupo(self):
         vistos = []
