@@ -198,6 +198,10 @@ export function esComandoRelevadaBloqueable(cmd) {
     }
     const pos = resto.filter(w => !w.startsWith("-"));
     let modulo = null, sub = null;
+    // T-SESION: wake --pm que registra se evalúa con sus flags (el --pm
+    // de estado no es posicional), antes de que la cadena de abajo descarte
+    // sus formas por base desconocida.
+    if (esWakePmMutante(args)) return true;
     if (prog === "relay" || prog === "relay.py") {
       [modulo, sub] = pos;
     } else if (/^python\d?$/.test(prog)) {
@@ -214,10 +218,36 @@ export function esComandoRelevadaBloqueable(cmd) {
     } else if (prog === "dev_worktree.py") {
       [modulo, sub] = ["dev_worktree", pos[0]];
     } else continue;
-    if (modulo === "inbox" && ["send", "ack", "lanzar"].includes(sub)) return true;
+    // T-SESION: registrar da de alta la sesión en su harness (último
+    // registro gana): una sesión vieja no puede re-registrarse.
+    if (modulo === "inbox" && ["send", "ack", "lanzar", "registrar"].includes(sub)) return true;
+    // T-SESION: dev_worktree muta (la lectura --help sale por el carve-out de arriba).
     if (modulo === "dev_worktree" && sub) return true;
   }
   return false;
+}
+
+// T-SESION (2026-11-21): wake.py --pm con --adoptar/--repo da de alta o
+// reemplaza la sesión en el registro (pm_sessions.configure): una sesión
+// vieja no puede re-registrarse (E5: gana el último registro). Sin esos
+// flags solo lista estado y pasa, como inbox read. --reemplazar solo no
+// muta: sin --adoptar/--repo el parser lo rechaza antes de tocar nada.
+function esWakePmMutante(args) {
+  const prog = args[0].split("/").pop();
+  let i = 1;
+  if (prog === "relay" || prog === "relay.py") {
+    if (args[1] !== "wake") return false;
+    i = 2;
+  } else if (/^python\d?$/.test(prog)) {
+    const j = args.findIndex((w, k) => k >= 1 && !w.startsWith("-") && w.endsWith(".py"));
+    if (j < 0) return false;
+    const base = args[j].split("/").pop();
+    if (base === "wake.py") i = j + 1;
+    else if (base === "relay.py" && args[j + 1] === "wake") i = j + 2;
+    else return false;
+  } else if (prog !== "wake.py") return false;
+  const flags = args.slice(i).filter(w => w.startsWith("--")).map(w => w.split("=")[0]);
+  return flags.includes("--pm") && (flags.includes("--adoptar") || flags.includes("--repo"));
 }
 
 // DIST-PUBLICAR-R2: solo el dueño publica releases en agent-relay-releases
@@ -283,7 +313,8 @@ export function enforceSesionRelevada(root, event, projectDir) {
   throw new Error(`bloqueado: sesion-relevada (${m[1]}). Esta sesión fue reemplazada: ` +
     `la vigente para ${m[1]} es ${m[2]}. Cierra esta sesión y sigue en la vigente. ` +
     `La lectura sigue permitida (\`inbox.py read <inbox> ${m[1]}\`) para explicar qué pasó; ` +
-    `lo que muta estado (send/ack/lanzar, dev_worktree, git push, escrituras en gestión) está bloqueado.`);
+    `lo que muta estado (send/ack/lanzar/registrar, wake --pm que registra, ` +
+    `dev_worktree que muta, git push, escrituras en gestión) está bloqueado.`);
 }
 
 export function enforcePublicarSoloDueno(root, event, projectDir) {
