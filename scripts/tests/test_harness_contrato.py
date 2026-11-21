@@ -1,0 +1,184 @@
+"""Candado 4 (HARNESS-PUERTO): cada harness cumple el contrato.
+
+El mismo conjunto de casos corre contra cada `adapters/<nombre>/harness.py`
+(descubierto por `scripts/harness.py`, no por literal) y comprueba que lo no
+declarado en `CAPACIDADES` falla como «no soportado» en vez de fingirse.
+`TestFalsoPolitica` fija la semantica de referencia (turno trabado, pregunta
+colgada, sesion muerta, reap) contra el falso en memoria. Determinista, sin
+fixtures ni procesos: nada habla con una API externa.
+"""
+import os
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(__file__)
+SCRIPTS = os.path.join(HERE, "..")
+ADAPTERS = os.path.join(HERE, "../../adapters")
+sys.path.insert(0, SCRIPTS)
+import harness as puerto  # noqa: E402
+
+
+def _modulos():
+    """(nombre, modulo) de cada adapter con puerto, ordenados."""
+    return [(n, puerto.cargar(ADAPTERS, n)) for n in puerto.adaptadores(ADAPTERS)]
+
+
+def _pedido(buzon="PM-x", rol="dev", ticket="T-1", padre=None):
+    return {"buzon": buzon, "rol": rol, "ticket": ticket, "padre": padre,
+            "directorio": "/tmp/wt-1", "prompt": "haz T-1"}
+
+
+class ContratoDescubrimientoTest(unittest.TestCase):
+    def test_hay_puerto_y_caps_conocidas(self):
+        mods = _modulos()
+        self.assertIn("falso", [n for n, _ in mods], "el falso es el puerto de referencia")
+        for nombre, mod in mods:
+            self.assertLessEqual(set(mod.CAPACIDADES), set(puerto.CONOCIDAS),
+                                 f"{nombre}: capacidades desconocidas")
+            self.assertTrue(callable(mod.crear), f"{nombre}: sin crear()")
+
+    def test_base_sin_capacidades_todo_no_soportado(self):
+        with tempfile.TemporaryDirectory() as root:
+            base = puerto.Harness(root)
+            with self.assertRaises(puerto.NoSoportado):
+                base.sesiones(root)
+            with self.assertRaises(puerto.NoSoportado):
+                base.encontrar(root, "b")
+            with self.assertRaises(puerto.NoSoportado):
+                base.estado("s")
+            with self.assertRaises(puerto.NoSoportado):
+                base.enviar("s", "t")
+            with self.assertRaises(puerto.NoSoportado):
+                base.ultimo_turno("s")
+            with self.assertRaises(puerto.NoSoportado):
+                base.interrumpir("s")
+            with self.assertRaises(puerto.NoSoportado):
+                base.preguntas("s")
+            with self.assertRaises(puerto.NoSoportado):
+                base.cancelar_pregunta("s", "q")
+            with self.assertRaises(puerto.NoSoportado):
+                base.archivar("s", "d")
+            with self.assertRaises(puerto.NoSoportado):
+                base.borrar("s")
+            with self.assertRaises(puerto.NoSoportado):
+                base.lanzar({})
+            with self.assertRaises(puerto.NoSoportado):
+                base.instalar_guard(root)
+
+
+class ContratoParametrizadoTest(unittest.TestCase):
+    """Bateria comun: lo declarado funciona, lo ausente falla como no soportado."""
+
+    def _casos(self):
+        with tempfile.TemporaryDirectory() as root:
+            for nombre, mod in _modulos():
+                yield nombre, mod.crear(root), root
+
+    def test_basica_redonda(self):
+        for nombre, h, root in self._casos():
+            if puerto.BASICA not in h.capacidades:
+                continue
+            with self.subTest(harness=nombre):
+                self.assertEqual(h.sesiones(root), [])
+                self.assertIsNone(h.encontrar(root, "PM-x"))
+                sid = h.lanzar(_pedido()) if puerto.LANZAR in h.capacidades else None
+                if sid is None:
+                    continue
+                self.assertEqual(h.encontrar(root, "PM-x"), sid)
+                self.assertEqual(h.estado(sid)["estado"], "inactiva")
+                self.assertTrue(h.enviar(sid, "aviso 1"))
+                self.assertEqual(h.estado(sid)["estado"], "ocupada")
+
+    def test_no_declarado_es_no_soportado(self):
+        for nombre, mod in _modulos():
+            with tempfile.TemporaryDirectory() as root:
+                with self.subTest(harness=nombre):
+                    parcial = mod.crear(root, capacidades={puerto.BASICA})
+                    with self.assertRaises(puerto.NoSoportado, msg=f"{nombre}.ultimo_turno"):
+                        parcial.ultimo_turno("s")
+                    with self.assertRaises(puerto.NoSoportado, msg=f"{nombre}.interrumpir"):
+                        parcial.interrumpir("s")
+                    with self.assertRaises(puerto.NoSoportado, msg=f"{nombre}.preguntas"):
+                        parcial.preguntas("s")
+                    with self.assertRaises(puerto.NoSoportado, msg=f"{nombre}.archivar"):
+                        parcial.archivar("s", "d")
+                    with self.assertRaises(puerto.NoSoportado, msg=f"{nombre}.borrar"):
+                        parcial.borrar("s")
+                    with self.assertRaises(puerto.NoSoportado, msg=f"{nombre}.lanzar"):
+                        parcial.lanzar({})
+                    with self.assertRaises(puerto.NoSoportado, msg=f"{nombre}.instalar_guard"):
+                        parcial.instalar_guard(root)
+
+
+class TestFalsoPolitica(unittest.TestCase):
+    """Semantica de referencia del falso (especificacion ejecutable)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = self.tmp.name
+        sys.path.insert(0, SCRIPTS)
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "puerto_falso", os.path.join(ADAPTERS, "falso", "harness.py"))
+        falso = importlib.util.module_from_spec(spec)
+        sys.modules["puerto_falso"] = falso
+        spec.loader.exec_module(falso)
+        self.h = falso.crear(self.root)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _dev(self, buzon="PM-x", **kw):
+        pedido = _pedido(buzon=buzon, **kw)
+        return self.h.lanzar(pedido)
+
+    def test_turno_trabado_no_se_interfiere(self):
+        sid = self._dev()
+        self.h.enviar(sid, "aviso 1")
+        with self.assertRaises(puerto.SesionOcupada):
+            self.h.enviar(sid, "aviso 2")
+        self.assertTrue(self.h.interrumpir(sid))
+        self.assertFalse(self.h.interrumpir(sid))
+        self.assertTrue(self.h.enviar(sid, "aviso 2"))
+        self.assertEqual(self.h.ultimo_turno(sid)["prompt"], "aviso 2")
+
+    def test_pregunta_colgada_se_cancela(self):
+        sid = self._dev()
+        qid = self.h.simular_pregunta(sid, "¿sigo?")
+        abiertas = self.h.preguntas(sid)
+        self.assertEqual([p["id"] for p in abiertas], [qid])
+        self.assertTrue(self.h.cancelar_pregunta(sid, qid))
+        self.assertEqual(self.h.preguntas(sid), [])
+        self.assertFalse(self.h.cancelar_pregunta(sid, qid))
+
+    def test_sesion_muerta_la_informa_el_adapter(self):
+        sid = self._dev()
+        self.h.terminar(sid)
+        self.assertEqual(self.h.estado(sid)["estado"], "muerta")
+        with self.assertRaises(puerto.SesionMuerta):
+            self.h.enviar(sid, "tarde")
+        with self.assertRaises(puerto.SesionMuerta):
+            self.h.interrumpir(sid)
+        # El historial sobrevive a la muerte: es registro, no turno.
+        self.assertIn("prompt", self.h.ultimo_turno(sid))
+        self.assertEqual(self.h.encontrar(self.root, "PM-x"), None)
+
+    def test_reap_archiva_y_borra_con_hijas(self):
+        madre = self._dev(buzon="PM-x")
+        hija = self._dev(buzon="PM-dev", padre=madre)
+        self.assertEqual(self.h.archivar(madre, "/tmp/archivo"), "/tmp/archivo")
+        self.assertEqual(self.h.sesiones(self.root), [])
+        self.assertTrue(self.h.borrar(madre))
+        with self.assertRaises(KeyError):
+            self.h.estado(hija)
+        self.assertFalse(self.h.borrar(madre))
+
+    def test_guard_y_lanzar_validan(self):
+        with self.assertRaises(ValueError):
+            self.h.lanzar({"buzon": "PM-x"})
+        self.assertIn(os.path.abspath(self.root), self.h.instalar_guard(self.root))
+
+
+if __name__ == "__main__":
+    unittest.main()
