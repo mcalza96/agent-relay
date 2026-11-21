@@ -105,7 +105,14 @@ class DevWorktreeFixture:
     def commit(self, entry, text='entrega'):
         path=Path(entry['directory'])/'resultado.txt'
         path.write_text(text+'\n')
-        self.git('add','resultado.txt',repo=entry['directory'])
+        # ROJO-EN-REGISTRO: registrar-pr corre el rojo acotado a los tests que
+        # toca el PR; sin test que falle sin el fix no registra. El fixture
+        # trae su propio detector: existe solo con la entrega.
+        test = Path(entry['directory'])/'test_resultado.py'
+        test.write_text("import pathlib,unittest\nclass T(unittest.TestCase):\n"
+                        "    def test_existe(self):\n"
+                        "        self.assertTrue(pathlib.Path('resultado.txt').is_file())\n")
+        self.git('add','resultado.txt','test_resultado.py',repo=entry['directory'])
         self.git('commit','-qm','Entrega del fixture',repo=entry['directory'])
         return self.git('rev-parse','HEAD',repo=entry['directory'])
 
@@ -670,7 +677,11 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         self.git('commit', '-qm', 'cambio del PR', repo=e['directory'])
         sha = self.git('rev-parse', 'HEAD', repo=e['directory'])
         dw.deliver(str(self.root), e['id'], sha, e['directory'])
-        self.register_pr(e, sha)
+        # ROJO-EN-REGISTRO: registrar-pr corre el rojo acotado; estos candados
+        # de MERGE-SIN-REGATE verifican el re-registro atrasado, no el rojo
+        # (cubierto en test_rojo_en_registro.py): el doble lo deja pasar.
+        with patch.object(dw, '_rojo_sin_fix', return_value=None):
+            self.register_pr(e, sha)
         dw.register_preview(str(self.root), e['id'], 1, None, None, None, None)
         cambiar_main(self.project)
         self.git('add', '-A')
@@ -925,7 +936,8 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
             return real(args, cwd, env, tope)
         with patch.object(dw, '_verificar_gate',
                           side_effect=AssertionError('suite completa: 0 llamadas')) as completa, \
-             patch.object(dw, '_correr_con_tope', side_effect=espiar):
+             patch.object(dw, '_correr_con_tope', side_effect=espiar), \
+             patch.object(dw, '_rojo_sin_fix', return_value=None):
             vigente = self.register_pr(e, sha)
         completa.assert_not_called()
         self.assertEqual(vigente['pr_head'], sha)
@@ -1068,13 +1080,17 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         e, base = self._linea_con_entrega('repost', 'T-1--PM-test--001', 'comun.txt', 'uno\n')
         self._mock_varios_prs({1: {'branch': 'pm/repost',
                                    'sha': lambda: self.git('rev-parse', 'pm/repost')}})
-        self.assertEqual(self.register_pr(e, base, branch='pm/repost', linea=True)['pr_head'], base)
+        # ROJO-EN-REGISTRO: el candado verifica la autosincronización, no el
+        # rojo (cubierto en test_rojo_en_registro.py): el doble lo deja pasar.
+        with patch.object(dw, '_rojo_sin_fix', return_value=None):
+            self.assertEqual(self.register_pr(e, base, branch='pm/repost', linea=True)['pr_head'], base)
         (self.project / 'ajeno.txt').write_text('ajeno\n')
         self.git('add', 'ajeno.txt')
         self.git('commit', '-qm', 'main avanza')
         self.git('push', '-q', 'origin', 'main')
         head_viejo = self.git('rev-parse', 'pm/repost')
-        vigente = self.register_pr(e, head_viejo, branch='pm/repost', linea=True)
+        with patch.object(dw, '_rojo_sin_fix', return_value=None):
+            vigente = self.register_pr(e, head_viejo, branch='pm/repost', linea=True)
         nuevo = self.git('rev-parse', 'pm/repost')
         self.assertNotEqual(nuevo, head_viejo)
         self.assertEqual(vigente['pr_head'], nuevo)
@@ -1090,7 +1106,10 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         e, base = self._linea_con_entrega('repost', 'T-1--PM-test--001', 'comun.txt', 'línea\n')
         self._mock_varios_prs({1: {'branch': 'pm/repost',
                                    'sha': lambda: self.git('rev-parse', 'pm/repost')}})
-        self.register_pr(e, base, branch='pm/repost', linea=True)
+        # ROJO-EN-REGISTRO: el primer registro es preparación (el doble deja
+        # pasar el rojo); el candado es el rechazo por conflicto sin gate.
+        with patch.object(dw, '_rojo_sin_fix', return_value=None):
+            self.register_pr(e, base, branch='pm/repost', linea=True)
         (self.project / 'comun.txt').write_text('main dice otra cosa\n')
         self.git('add', 'comun.txt')
         self.git('commit', '-qm', 'main toca lo mismo')
@@ -1113,8 +1132,13 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         eb, head_b = self._linea_con_entrega('beta', 'T-2--PM-test--002', 'comun.txt', 'beta\n')
         self._mock_varios_prs({1: {'branch': 'pm/alfa', 'sha': head_a},
                                2: {'branch': 'pm/beta', 'sha': head_b}})
-        self.assertEqual(self.register_pr(ea, head_a, pr=1, branch='pm/alfa', linea=True)['pr_head'],
-                         head_a)
+        # ROJO-EN-REGISTRO: el primer registro es preparación (el doble deja
+        # pasar el rojo); el candado es el rechazo por solape sin gate.
+        # El rechazo por solape corre antes que el rojo: el segundo registro
+        # no necesita el doble.
+        with patch.object(dw, '_rojo_sin_fix', return_value=None):
+            self.assertEqual(self.register_pr(ea, head_a, pr=1, branch='pm/alfa', linea=True)['pr_head'],
+                             head_a)
         with patch.object(dw, 'gate',
                           side_effect=AssertionError('solape: 0 llamadas a gate')), \
              patch.object(dw, '_gate_incremental',
@@ -1129,8 +1153,13 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         eb, head_b = self._linea_con_entrega('beta', 'T-2--PM-test--002', 'otro.txt', 'beta\n')
         self._mock_varios_prs({1: {'branch': 'pm/alfa', 'sha': head_a},
                                2: {'branch': 'pm/beta', 'sha': head_b}})
-        self.register_pr(ea, head_a, pr=1, branch='pm/alfa', linea=True)
-        with patch.object(dw, 'gate', wraps=dw.gate) as g:
+        # ROJO-EN-REGISTRO: estos registros son preparación para el candado de
+        # solape (cubierto el rojo en test_rojo_en_registro.py): el doble lo
+        # deja pasar y el gate corre de verdad.
+        with patch.object(dw, '_rojo_sin_fix', return_value=None):
+            self.register_pr(ea, head_a, pr=1, branch='pm/alfa', linea=True)
+        with patch.object(dw, 'gate', wraps=dw.gate) as g, \
+                patch.object(dw, '_rojo_sin_fix', return_value=None):
             vigente = self.register_pr(eb, head_b, pr=2, branch='pm/beta', linea=True)
         self.assertEqual(g.call_count, 1)
         self.assertEqual(vigente['pr_head'], head_b)
@@ -1210,7 +1239,14 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
                       '    def test_x(self):\n        pass\n')
         self.git('commit', '-qam', 'borra assert sin motivo', repo=e['directory'])
         sha = self.git('rev-parse', 'HEAD', repo=e['directory'])
-        self.deliver(e, sha)
+        # ROJO-EN-REGISTRO: el test modificado pasa sobre la base (no detecta
+        # nada), así que el registro exige la excepción declarada; el candado
+        # de este test (el --candados-ok de mergear) queda intacto.
+        dw.deliver(str(self.root), e['id'], sha, e['directory'])
+        self.pr_number, self.pr_sha, self.pr_branch = 1, sha, e['branch']
+        dw.register_pr(str(self.root), e['id'], 1, sha,
+                       sin_rojo='el PR solo debilita un test sin tocar producción; lo cubre --candados-ok')
+        dw.register_preview(str(self.root), e['id'], 1, None, None, None, None)
         merges = []
         def gh_extra(*args):
             if args[:2] == ('pr', 'merge'):
