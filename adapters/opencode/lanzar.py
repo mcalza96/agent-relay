@@ -37,12 +37,15 @@ import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../scripts"))
 import barrido_lider  # noqa: E402
+import gestion  # noqa: E402
+import harness as puerto  # noqa: E402
 import inbox  # noqa: E402
 import dev_worktree  # noqa: E402
 import relay  # noqa: E402
 
 MAX_GLOBAL = 10
 DB = os.environ.get("OPENCODE_DB", os.path.expanduser("~/.local/share/opencode/opencode.db"))
+ADAPTERS = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
 # LANZAR-PARALELO (dueño M-1610, PO M-1612): tick.log sin rotación llegó a
 # 1.025.714 líneas / 61 MB ("no es líder" a cientos por minuto). N = 2000:
@@ -59,6 +62,20 @@ _LIMITE_CLI_S = 300
 
 def qdir_of(root: str) -> str:
     return os.path.join(root, ".lanzar")
+
+
+def _otro_harness(pedido: dict) -> str | None:
+    """El harness del pedido si no es opencode (dato del pedido; sin él, opencode)."""
+    nombre = pedido.get("harness")
+    return None if nombre in (None, "opencode") else nombre
+
+
+def _modulo_harness(nombre: str):
+    """El módulo del harness con lo que el lanzador necesita (`comando`), o LookupError."""
+    mod = puerto.cargar(ADAPTERS, nombre)
+    if not callable(getattr(mod, "comando", None)):
+        raise LookupError(f"{nombre}: su puerto no sabe lanzar (falta comando)")
+    return mod
 
 
 def log_path(root: str) -> str:
@@ -94,9 +111,19 @@ def _active_counts(root: str, db_path: str = DB) -> tuple[int, dict[str, int], l
             entry = json.load(f)
         if entry.get("id") not in logged_ids:
             reservations.append(entry)
+    # Un dev de otro harness no está en la DB de opencode: ocupa cupo mientras su puerto
+    # diga que la sesión está ocupada (ante un fallo del puerto, cuenta: no inventar cupos libres).
+    ajenos = [e for e in entries if _otro_harness(e)]
+    entries = [e for e in entries if not _otro_harness(e)]
     active = []
+    for e in ajenos:
+        try:
+            if _modulo_harness(e["harness"]).ocupada(e["session"]):
+                active.append(e)
+        except Exception:
+            active.append(e)
     if not os.path.exists(db_path):
-        active = entries  # sin runtime observable, no inventar cupos libres
+        active += entries  # sin runtime observable, no inventar cupos libres
     else:
         # Sin fila: o la sesión todavía no aparece (cuenta) o el reap la borró tras procesarla
         # (2026-11-11: contarla dejó 23 "activos" en costos y la cola parada).
@@ -160,7 +187,7 @@ def _record_session_locked(root: str, entry: dict, sid: str) -> None:
     if prior and prior["session"] != sid:
         raise ValueError(f"pedido {entry['id']} asociado a dos sesiones; requiere revisión")
     if not prior:
-        record = {k: entry[k] for k in ("pm", "ticket", "prompt", "from", "id", "expected", "retry", "title", "project", "directory", "branch", "base", "gestion", "isolation", "linea") if k in entry}
+        record = {k: entry[k] for k in ("pm", "ticket", "prompt", "from", "id", "expected", "retry", "title", "project", "directory", "branch", "base", "gestion", "isolation", "linea", "harness") if k in entry}
         record.update(ts=datetime.datetime.now().astimezone().isoformat(), session=sid)
         _append_log(root, record)
     try:
@@ -209,11 +236,15 @@ def try_launch_one(root: str, opencode_bin: str | None = None, runner=None, db_p
         for candidate in _load_queue(root):
             if paused and candidate.get("pm") != paused["owner"]:
                 continue
-            # Dueño M-429: solo queda opencode. Un pedido viejo encolado con otro
-            # harness no lanza: queda blocked y avisa al PM.
-            if candidate.get("harness") not in (None, "opencode"):
-                error = (f"harness desconocido {candidate.get('harness')!r}: camino borrado por decisión del dueño; "
-                         "reencola el pedido sin harness (opencode)")
+            # Un harness sin puerto que sepa lanzar no lanza: queda blocked y avisa al PM.
+            error = None
+            if _otro_harness(candidate):
+                try:
+                    _modulo_harness(candidate["harness"])
+                except (LookupError, ValueError) as exc:
+                    error = (f"harness desconocido {candidate['harness']!r}: {exc}; "
+                             "reencola el pedido sin harness (opencode) o con uno que tenga puerto")
+            if error:
                 if candidate.get("status") != "blocked" or candidate.get("error") != error:
                     candidate.update(status="blocked", error=error)
                     inbox.write_request(candidate["_path"], candidate)
@@ -274,7 +305,7 @@ def _session_id(line: str) -> str | None:
         return None
 
 
-def _stream_run(cmd: list[str], text: str, repo: str, on_session) -> tuple[str, str, int]:
+def _stream_run(cmd: list[str], text: str, repo: str, on_session, parse=_session_id) -> tuple[str, str, int]:
     # LANZAR-PARALELO: leer stdout mientras corre ya registraba el ID sin
     # esperar al fin del turno; ahora además SUELTA EL TURNO al sessionID:
     # en cuanto aparece se registra vía on_session y el resto del stream lo
@@ -287,14 +318,14 @@ def _stream_run(cmd: list[str], text: str, repo: str, on_session) -> tuple[str, 
     started = time.monotonic()
     # stderr va a un archivo temporal para no bloquearse si su pipe se llena.
     with tempfile.TemporaryFile(mode="w+", encoding="utf-8") as errors:
-        proc = subprocess.Popen(cmd + [text], cwd=repo, stdout=subprocess.PIPE,
-                                stderr=errors, text=True)
+        proc = subprocess.Popen(cmd + [text], cwd=repo, stdin=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=errors, text=True)
         timer = threading.Timer(_LIMITE_CLI_S, proc.kill)  # conserva el límite existente del CLI
         timer.start()
         detached = False
         try:
             for line in proc.stdout:
-                sid = _session_id(line)
+                sid = parse(line)
                 if sid:
                     on_session(sid)
                     timer.cancel()
@@ -386,6 +417,16 @@ def _rutas_de_gestion(texto: str, gestion: str, worktree: str) -> str:
     return _RUTA_RELATIVA.sub(absoluta, texto)
 
 
+def _arranque(entry: dict, opencode_bin: str | None) -> tuple[list[str], object]:
+    """(argv sin prompt, lector del id de sesión en una línea del stream) del harness del pedido."""
+    nombre = _otro_harness(entry)
+    if nombre is None:
+        opencode = opencode_bin or shutil.which("opencode") or os.path.expanduser("~/.opencode/bin/opencode")
+        return [opencode, "run", "--title", entry["title"], "--format", "json"], _session_id
+    modulo = _modulo_harness(nombre)
+    return modulo.comando(entry, gestion.modelo(entry["project"], nombre)), modulo.session_id
+
+
 def _launch_entry(root: str, entry: dict, opencode_bin: str | None, runner, db_path: str = DB) -> str | None:
     sid = None
     cli_attempted = False
@@ -429,15 +470,14 @@ def _launch_entry(root: str, entry: dict, opencode_bin: str | None, runner, db_p
                             "Después ejecuta el cierre único que apaga el preview y retira worktree/rama con gate integrado verde; "
                             "el dev conserva su worktree hasta ese cierre y no crea previews duplicados. "
                             "Los stashes se comparten entre worktrees: no los uses.\n")
+        cmd, parse = _arranque(entry, opencode_bin)
         cli_attempted = True
-        opencode = opencode_bin or shutil.which("opencode") or os.path.expanduser("~/.opencode/bin/opencode")
-        cmd = [opencode, "run", "--title", entry["title"], "--format", "json"]
         if runner is None:
-            out, err, code = _stream_run(cmd, prompt_text, entry["directory"], observed)
+            out, err, code = _stream_run(cmd, prompt_text, entry["directory"], observed, parse)
         else:
             out, err, code = runner(cmd, prompt_text)
         for line in (out or "").splitlines():
-            value = _session_id(line)
+            value = parse(line)
             if value:
                 observed(value)
         if sid is None:
