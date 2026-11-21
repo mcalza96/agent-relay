@@ -261,6 +261,19 @@ class EscalaDuenoTest(unittest.TestCase):
         self.assertNotIn("bloqueado por", linea)
         self.assertEqual([f for f in flags if "bloque" in f.lower()], [])
 
+    def test_bloqueo_respondido_mismo_minuto_otro_buzon_no_escala(self):
+        # CHECK-MISMO-MINUTO: entre buzones t2 >= t1 cuenta como respuesta;
+        # un bloqueo respondido en el mismo minuto desde otro buzón no queda
+        # pendiente ni escala (a HOY el bloqueo lleva 2 h, sobre el umbral).
+        inbox.send(self.root, "PO", "PM-a", "[bloqueo] espero la base", T0)
+        inbox.send(self.root, "PM-a", "PO", "respondo M-1: dale", T0)
+        lineas, flags = inbox.diagnostico(self.root, today=HOY, db_path=self.db)
+        self.assertEqual([l for l in lineas if "bloqueo pendiente:" in l], [])
+        self.assertEqual([f for f in flags if "bloque" in f.lower()], [])
+        escalados = [m for m in inbox.messages(self.root, "claude")
+                     if m.sender == "check" and "escalar a claude" in m.text]
+        self.assertEqual(escalados, [])
+
     def test_send_claude_no_eco_a_claude_y_pm_si_escala(self):
         # SEND-SIN-ECO: send de claude con [decisión-dueño] no deja filas
         # nuevas en claude.md (restauración byte-igual); send de PM con
