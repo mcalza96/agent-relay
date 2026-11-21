@@ -1131,6 +1131,7 @@ def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: boo
             "sincroniza y re-registra; no se corre el gate")
     try:
 
+
         excepcion = _rojo_sin_fix(entry["project"], main, observado["pr_head"],
                                   ticket=entry.get("ticket"), pr=pr, sin_rojo=sin_rojo)
     except ValueError as exc:
@@ -1140,12 +1141,14 @@ def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: boo
             f"`dev_worktree.py registrar-pr {root} {via} --pr {pr} "
             "--sha <nuevo-head>`") from exc
     try:
+
         # Punto 6 (gate incremental) + MERGE-SIN-REGATE (gate_base/G) +
         # PREFERENTES (clase): suite completa o solo los módulos afectados,
         # con G registrado en la fila y cupo preferente si el ticket es bug.
         _gate_registro(entry["project"], observado["pr_head"], data.get("pr_head"),
                        ticket=entry.get("ticket"), pr=pr, gate_base=main,
                        clase=focus.clase_ticket(_ruta_ticket(entry)))
+
     except ValueError as exc:
         # GATE-CACHE (dueño, vía claude M-266): registrar-pr corre el gate sobre el head
         # exacto; en rojo no registra. El verde queda en la caché por árbol
@@ -1756,6 +1759,7 @@ def gate(project: str, sha: str, ticket: str | None = None,
 
          gate_base: str | None = None,
          clase: str = "mejora") -> str:
+
     """Veredicto del gate sobre el SHA exacto; verde retorna el SHA, rojo es ValueError.
 
     Con `gate = "<comando>"` en .scrum.toml corre el comando con `sh -c` en un
@@ -1771,6 +1775,7 @@ def gate(project: str, sha: str, ticket: str | None = None,
     MERGE-SIN-REGATE), `tree`, `fallos` (módulos en rojo; [] si verde;
     None si no se identificaron), `clase` (PREFERENTES: prioridad al pedir cupo),
     `espera_s`, `duracion_s`, `resultado` ok|rojo|tope, `carga_1m` al partir).
+
     `espera_s` es lo que el cupo tardó en conseguirse y `duracion_s` la
     corrida sola (QTEST-6 paso 7: antes la duración incluía la espera).
     El registro
@@ -1819,7 +1824,9 @@ def gate(project: str, sha: str, ticket: str | None = None,
         fila = {
             "inicio": inicio,
             "proyecto": os.path.basename(os.path.abspath(project)),
+
             "ticket": ticket, "pr": pr, "clase": clase,
+
             "sha": tip, "tree": tree, "fallos": fallos,
             "espera_s": round(espera, 2),
             "duracion_s": round(max(total - espera, 0.0)),
@@ -2075,6 +2082,7 @@ def _gate_incremental(project: str, tip: str, modulos: list, base: str,
 
                       gate_base: str | None = None,
                       clase: str = "mejora") -> str:
+
     """Gate incremental tras una corrección (punto 6): corre solo `modulos`.
 
     El head debe descender del `base` con gate completo (lo garantiza
@@ -2098,7 +2106,9 @@ def _gate_incremental(project: str, tip: str, modulos: list, base: str,
     reescrito = _comando_incremental(comando, modulos)
     if reescrito is None:
         print("[gate-incremental] gate no reescribible al correr: suite completa")
+
         return gate(project, tip, ticket=ticket, pr=pr, gate_base=gate_base, clase=clase)
+
     argv, dirdesc = reescrito
     print(f"[gate-incremental] base {base[:12]}: {' '.join(modulos)}")
     inicio = datetime.now().astimezone().isoformat(timespec="seconds")
@@ -2116,7 +2126,9 @@ def _gate_incremental(project: str, tip: str, modulos: list, base: str,
     try:
         try:
             import suite_semaforo
+
             with suite_semaforo.con_cupo(preferente=clase == "bug") as espera:
+
                 buf = io.StringIO()
                 with contextlib.redirect_stdout(buf):
                     codigo = _correr_en_temporal(project, tip, shlex.join(argv))
@@ -2139,6 +2151,7 @@ def _gate_incremental(project: str, tip: str, modulos: list, base: str,
                 "proyecto": os.path.basename(os.path.abspath(project)),
 
                 "ticket": ticket, "pr": pr, "clase": clase,
+
                 "sha": tip, "tree": tree,
                 "etapa": "incremental", "base": base, "modulos": modulos,
                 "gate_base": gate_base,
@@ -2165,6 +2178,7 @@ def _gate_registro(project: str, head: str, base: str | None,
     `gate_base` (MERGE-SIN-REGATE) es el main sobre el que pasa el gate y
     queda en la fila para la vía rápida; `clase` (PREFERENTES) es la prioridad
     al pedir cupo en cualquier camino; ambos valen en cualquier camino.
+
     """
     seleccion = _seleccion_gate(project, base, head, pr)
     if seleccion[0] == "incremental":
@@ -2175,7 +2189,6 @@ def _gate_registro(project: str, head: str, base: str | None,
                                  gate_base=gate_base, clase=clase)
     print(f"[gate-seleccion] completa: {seleccion[1]}")
     return gate(project, head, ticket=ticket, pr=pr, gate_base=gate_base, clase=clase)
-
 
 # POLITICA-TESTS §2 (v1 solo avisa): el gate puede declarar un JUnit
 # (`junit = "reports/junit.xml"` en .scrum.toml). Se lee en este chokepoint,
