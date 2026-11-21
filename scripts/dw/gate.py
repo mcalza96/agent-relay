@@ -168,9 +168,8 @@ def _correr_con_tope(args: list, cwd: str, env: dict | None, tope: int) -> tuple
 
 
 
-def gate(project: str, sha: str, ticket: str | None = None,
-         pr: int | None = None, *, etapa: str | None = None,
-         gate_base: str | None = None) -> str:
+def gate(project: str, sha: str, ticket: str | None = None, pr: int | None = None, *,
+         etapa: str | None = None, gate_base: str | None = None, clase: str = "mejora") -> str:
     """Veredicto del gate sobre el SHA exacto; verde retorna el SHA, rojo es ValueError.
 
     Con `gate = "<comando>"` en .scrum.toml corre el comando con `sh -c` en un
@@ -183,7 +182,8 @@ def gate(project: str, sha: str, ticket: str | None = None,
     `<gestion>/.sesiones/gates.jsonl` (`inicio`, `proyecto`, `ticket`, `pr`,
     `sha` del head gateado, `gate_base` (G: el main sobre el que pasó el gate,
     MERGE-SIN-REGATE), `tree`, `fallos` (módulos en rojo; [] si verde;
-    None si no se identificaron), `espera_s`, `duracion_s`, `resultado`
+    None si no se identificaron), `clase` (PREFERENTES: prioridad al pedir cupo),
+    `espera_s`, `duracion_s`, `resultado`
     ok|rojo|tope, `carga_1m` al partir).
     `espera_s` es lo que el cupo tardó en conseguirse y `duracion_s` la
     corrida sola (QTEST-6 paso 7: antes la duración incluía la espera).
@@ -215,7 +215,7 @@ def gate(project: str, sha: str, ticket: str | None = None,
     salida = ""
     try:
         import suite_semaforo
-        with suite_semaforo.con_cupo() as espera:
+        with suite_semaforo.con_cupo(preferente=clase == "bug") as espera:
             try:
                 codigo, politica, salida = _verificar_gate(project, tip)
             except TopeExcedido:
@@ -234,7 +234,7 @@ def gate(project: str, sha: str, ticket: str | None = None,
         fila = {
             "inicio": inicio,
             "proyecto": os.path.basename(os.path.abspath(project)),
-            "ticket": ticket, "pr": pr,
+            "ticket": ticket, "pr": pr, "clase": clase,
             "sha": tip, "tree": tree, "fallos": fallos,
             "espera_s": round(espera, 2),
             "duracion_s": round(max(total - espera, 0.0)),
@@ -541,9 +541,8 @@ def _seleccion_gate(project: str, base: str | None, head: str, pr: int) -> tuple
 
 
 
-def _gate_incremental(project: str, tip: str, modulos: list, base: str,
-                      ticket: str | None = None, pr: int | None = None,
-                      gate_base: str | None = None) -> str:
+def _gate_incremental(project: str, tip: str, modulos: list, base: str, ticket: str | None = None,
+                       pr: int | None = None, gate_base: str | None = None, clase: str = "mejora") -> str:
     """Gate incremental tras una corrección (punto 6): corre solo `modulos`.
 
     El head debe descender del `base` con gate completo (lo garantiza
@@ -567,7 +566,7 @@ def _gate_incremental(project: str, tip: str, modulos: list, base: str,
     reescrito = _comando_incremental(comando, modulos)
     if reescrito is None:
         print("[gate-incremental] gate no reescribible al correr: suite completa")
-        return gate(project, tip, ticket=ticket, pr=pr)
+        return gate(project, tip, ticket=ticket, pr=pr, gate_base=gate_base, clase=clase)
     argv, dirdesc = reescrito
     print(f"[gate-incremental] base {base[:12]}: {' '.join(modulos)}")
     inicio = datetime.now().astimezone().isoformat(timespec="seconds")
@@ -585,7 +584,7 @@ def _gate_incremental(project: str, tip: str, modulos: list, base: str,
     try:
         try:
             import suite_semaforo
-            with suite_semaforo.con_cupo() as espera:
+            with suite_semaforo.con_cupo(preferente=clase == "bug") as espera:
                 buf = io.StringIO()
                 with contextlib.redirect_stdout(buf):
                     codigo = _correr_en_temporal(project, tip, shlex.join(argv))
@@ -606,7 +605,7 @@ def _gate_incremental(project: str, tip: str, modulos: list, base: str,
             fila = {
                 "inicio": inicio,
                 "proyecto": os.path.basename(os.path.abspath(project)),
-                "ticket": ticket, "pr": pr,
+                "ticket": ticket, "pr": pr, "clase": clase,
                 "sha": tip, "tree": tree,
                 "etapa": "incremental", "base": base, "modulos": modulos,
                 "gate_base": gate_base,
@@ -627,22 +626,23 @@ def _gate_incremental(project: str, tip: str, modulos: list, base: str,
 
 
 
-def _gate_registro(project: str, head: str, base: str | None,
-                   ticket: str | None = None, pr: int | None = None,
-                   gate_base: str | None = None) -> str:
+def _gate_registro(project: str, head: str, base: str | None, ticket: str | None = None,
+                   pr: int | None = None, gate_base: str | None = None,
+                   clase: str = "mejora") -> str:
     """Suite completa o incremental según `_seleccion_gate` (punto 6).
 
     `gate_base` (MERGE-SIN-REGATE) es el main sobre el que pasa el gate y
-    queda en la fila para la vía rápida; vale en cualquier camino.
+    queda en la fila para la vía rápida; `clase` (PREFERENTES) es la prioridad
+    al pedir cupo en cualquier camino; ambos valen en cualquier camino.
     """
     seleccion = _seleccion_gate(project, base, head, pr)
     if seleccion[0] == "incremental":
         _, base_sha, modulos = seleccion
         print(f"[gate-seleccion] incremental sobre {base_sha[:12]}: {' '.join(modulos)}")
         return _gate_incremental(project, head, modulos, base_sha, ticket=ticket, pr=pr,
-                                 gate_base=gate_base)
+                                 gate_base=gate_base, clase=clase)
     print(f"[gate-seleccion] completa: {seleccion[1]}")
-    return gate(project, head, ticket=ticket, pr=pr, gate_base=gate_base)
+    return gate(project, head, ticket=ticket, pr=pr, gate_base=gate_base, clase=clase)
 
 
 # POLITICA-TESTS §2 (v1 solo avisa): el gate puede declarar un JUnit

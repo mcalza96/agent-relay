@@ -261,12 +261,15 @@ def _commit(project: str, value: str) -> str:
 
 
 
+def _ruta_ticket(entry: dict) -> Path | None:
+    ticket = entry.get("ticket") or entry["id"].split("--")[0]
+    return next(iter(sorted(Path(entry["gestion"]).glob(f"*/tickets/{ticket}.md"))), None)
+
+
 def _reporte(entry: dict) -> Path | None:
     """Ruta del reporte del ticket si el ticket existe en gestión; None si no hay ticket."""
-    ticket = entry["id"].split("--")[0]
-    for tk in sorted(Path(entry["gestion"]).glob(f"*/tickets/{ticket}.md")):
-        return tk.parent.parent / "reports" / f"{ticket}.md"
-    return None
+    tk = _ruta_ticket(entry)
+    return tk.parent.parent / "reports" / tk.name if tk is not None else None
 
 
 # Las devoluciones de C2-E1 (jszip) y C2-D3b (compatibilidad 2-arg) salieron de decisiones del dev

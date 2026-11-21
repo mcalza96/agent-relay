@@ -10,12 +10,12 @@ import sys
 import threading
 import time
 import unittest
-from integracion import salta_en_rapido
 from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "adapters/opencode"))
+from integracion import salta_en_rapido
 import test_dev_worktree as fixtures  # noqa: E402
 from dw import entrega as dw_entrega, gate as dw_gate, nucleo as dw_nucleo  # noqa: E402
 import inbox  # noqa: E402
@@ -34,7 +34,9 @@ class GateFueraCandadoTest(fixtures.DevWorktreeFixture, unittest.TestCase):
         e, sha = self._entregado()
         empezado = threading.Event()
 
-        def gate_lento(project, tip, ticket=None, pr=None, **_kw):
+
+        def gate_lento(project, tip, ticket=None, pr=None, *, clase="mejora", **_kw):
+
             empezado.set()
             time.sleep(5)
             return tip
@@ -53,7 +55,9 @@ class GateFueraCandadoTest(fixtures.DevWorktreeFixture, unittest.TestCase):
         e, sha = self._entregado()
         otro = self.commit(e, text="cambio posterior")
 
-        def gate_que_mueve_head(project, tip, ticket=None, pr=None, **_kw):
+
+        def gate_que_mueve_head(project, tip, ticket=None, pr=None, *, clase="mejora", **_kw):
+
             self.pr_sha = otro
             return tip
 
