@@ -794,12 +794,7 @@ def _correr_en_temporal(project: str, tip: str, comando: str, preparar=None, top
 # tiene que fallar. Un cambio sin comportamiento nuevo (refactor, docs) se salta con motivo explícito.
 ES_TEST = re.compile(r"(^|/)(tests?|__tests__|spec)/|(^|/)test_[^/]*$|_test\.[^/.]+$"
                      r"|\.(test|spec)\.[^/]+$|Test\.java$|_spec\.rb$")
-
-
-# ROJO-PROSA (dueño M-1122): la prosa no es producción para el rojo-sin-fix.
-# Un PR solo de .md no corre el rojo. Criterio en un solo punto, junto a
-# ES_TEST, como el gate incremental (P6).
-ES_PROSA = re.compile(r"\.md$")
+ES_PROSA = re.compile(r"\.md$")  # ROJO-PROSA: la prosa no es producción (un solo punto, junto a ES_TEST).
 
 
 # MERGE-SIN-CEREMONIA P6 + MERGE-SIN-REGATE: la única lista de compartidos es
@@ -864,12 +859,7 @@ def _registrar_total(project: str, ticket: str | None, pr: int | None,
 
 
 def _clasificar_total(exc: BaseException) -> tuple:
-    """(resultado, motivo) de la fila mergear-total desde la excepción que cortó mergear.
-
-    Punto 4: mergear solo verifica (al-día, candados) y mergea; sin suites no
-    hay rojo ni tope propios. Todo rechazo deja error/error; el head cambiado
-    se rechaza antes, sin fila.
-    """
+    """(resultado, motivo) de la fila mergear-total: siempre error/error (punto 4)."""
     return "error", "error"
 
 
@@ -940,27 +930,20 @@ def _tests_del_pr(project: str, base: str, head: str) -> list:
     return [p for p in candidatos if p in en_head]
 
 
-
 def _modulos_unittest(rutas: list) -> list:
     """Solo .py: es lo que `python3 -m unittest` sabe correr en este repo."""
     return sorted(p[:-3].replace("/", ".") for p in rutas if p.endswith(".py"))
 
 
-
 def _solo_prosa(project: str, base: str, head: str) -> bool:
-    """True si el diff base..head solo toca prosa (.md).
-
-    ROJO-PROSA: la prosa no es producción; un PR así no corre el rojo.
-    """
-    cambiados = [l for l in git(project, "diff", "--name-only", "--no-renames", base, head).splitlines()
+    """True si el diff base..head solo toca prosa (.md)."""
+    cambiados = [l.strip() for l in git(project, "diff", "--name-only", "--no-renames", base, head).splitlines()
                  if l.strip()]
     return bool(cambiados) and all(ES_PROSA.search(p) for p in cambiados)
 
 
-
 def _ruta_cache_rojo(project: str) -> Path:
     return Path(git(project, "rev-parse", "--path-format=absolute", "--git-common-dir")) / "scrum-rojo-verde"
-
 
 
 def _rojo_cacheado(project: str, base: str, head: str) -> str | None:
@@ -987,7 +970,6 @@ def _cachear_rojo(project: str, base: str, head: str, veredicto: str, motivo: st
         f.write(json.dumps(fila, ensure_ascii=False) + "\n")
 
 
-
 def _fila_rojo(project: str, ticket: str | None, pr: int | None, inicio: str,
                carga, duracion: float, resultado: str, motivo: str | None = None) -> None:
     fila: dict = {
@@ -999,7 +981,6 @@ def _fila_rojo(project: str, ticket: str | None, pr: int | None, inicio: str,
     if motivo is not None:
         fila["motivo"] = motivo
     _registrar_gate(project, fila)
-
 
 
 def _rojo_sin_fix(project: str, base: str, head: str, *, ticket: str | None = None,
@@ -1016,8 +997,7 @@ def _rojo_sin_fix(project: str, base: str, head: str, *, ticket: str | None = No
     correr y sin motivo, si ningún test falla sin el fix, o si la corrida
     acotada no corrió ningún test (QTEST-4: pase vacuo), rechaza: no registra.
     Un colgado (tope) no prueba nada: deja su fila y rechaza (fail-closed).
-    La prosa (.md) no es producción: un PR solo de prosa no corre el rojo y
-    devuelve None sin fila.
+    La prosa (.md) no es producción: un PR solo de prosa no corre el rojo y devuelve None sin fila.
     """
     motivo = (sin_rojo or "").strip() or None
     base = _commit(project, base)
@@ -1040,8 +1020,7 @@ def _rojo_sin_fix(project: str, base: str, head: str, *, ticket: str | None = No
     rutas = _tests_del_pr(project, base, head)
     modulos = _modulos_unittest(rutas)
     if not modulos:
-        if _solo_prosa(project, base, head):
-            return None  # solo prosa: no hay fix que detectar, no corre el rojo
+        if _solo_prosa(project, base, head): return None  # ROJO-PROSA: solo prosa, no corre el rojo
         raise ValueError(
             "rojo sin el fix: el PR no agrega ni modifica tests ejecutables sobre la base. "
             "Agrega al menos un test que falle sin el fix, o declara la excepción de refactor "
