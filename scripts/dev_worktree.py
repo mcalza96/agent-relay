@@ -538,13 +538,16 @@ def _exigir_fila_lanzable(gestion: str, entry: dict) -> None:
     if not list(Path(gestion).glob("epic-*/STATUS.md")):
         return  # sin STATUS no hay fuente que exigir (fixtures sin gestión real)
     filas = cierre_auto._filas(gestion, ticket)
-    if len(filas) != 1:
+    if not filas:
         raise ValueError(f"agrega la fila de {ticket} en epic-*/STATUS.md antes de lanzar")
+    if len(filas) != 1:
+        raise ValueError(f"{ticket} tiene {len(filas)} filas en epic-*/STATUS.md; lanzar exige una sola")
     if entry.get("retry"):
         return
     import inbox
-    if not inbox._empieza(inbox._estado(filas[0][2]), *LANZABLE):
-        raise ValueError(f"agrega la fila de {ticket} en epic-*/STATUS.md antes de lanzar")
+    estado = inbox._estado(filas[0][2])
+    if not inbox._empieza(estado, *LANZABLE):
+        raise ValueError(f"la fila de {ticket} está en «{estado}»; lanzar exige pending/open/in progress")
 
 
 def prepare(root: str, entry: dict) -> dict:
