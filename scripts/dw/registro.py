@@ -8,6 +8,7 @@ import json
 import os
 import re
 import sys
+from .congela import _congelado
 from .gate import _gate_registro, _previa_fusion, _rojo_sin_fix, _traer_revision
 from .lineas import _line_requests, sync_line
 from .nucleo import DECISIONES, _ancestor, _commit, _entry, _integrated, _reporte, _ruta_ticket, _seccion, git, line, receipt
@@ -231,7 +232,27 @@ def _solapado_con_otro_pr(root: str, entry: dict, project: str, pr: int, head: s
             base_otra, identidad["pr_head"]).splitlines() if l.strip()})
         if solape:
             return otro, solape
-    return None
+
+
+def _rechazo_congela(entry: dict, project: str, main: str, head: str) -> str | None:
+    """El congelamiento declarado en decisiones/ que el diff base..head rompería, o None.
+
+    Una sola semántica en ambos lados (`congela._congelado`): `lanzar` frena el
+    pedido por sus `## Files` y aquí se frena la PR por su diff, antes del
+    gate. Exentos: el dueño y el que libera (`congela-para`). Sin gestión o
+    sin ticket no hay nada que congelar.
+    """
+    g = entry.get("gestion") or ""
+    t = entry.get("ticket") or ""
+    if not g or not t:
+        return None
+    try:
+        base = git(project, "merge-base", main, head)
+    except ValueError:
+        return None
+    archivos = {l for l in git(project, "diff", "--name-only", "--no-renames",
+                               base, head).splitlines() if l.strip()}
+    return _congelado(g, archivos, t)
 
 
 
@@ -270,6 +291,15 @@ def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: boo
     _traer_revision(entry["project"], pr, observado["pr_head"])
     main = git(entry["project"], "rev-parse", "refs/remotes/origin/main")
     via = f"--linea {entry['linea']}" if entry.get("linea") else f"--pedido {request_id}"
+    # CONGELA-EN-CODIGO: la PR cuyo diff toque una ruta congelada se rechaza
+    # aquí, antes del gate, citando la decisión; exentos el dueño y el que
+    # la libera.
+    rechazo_congela = _rechazo_congela(entry, entry["project"], main, observado["pr_head"])
+    if rechazo_congela is not None:
+        raise ValueError(
+            f"registrar-pr no registra el PR #{pr}: {rechazo_congela}; "
+            "espera a que caduque el congelamiento o pide al PO que lo libere; "
+            "no se corre el gate")
     if not _ancestor(entry["project"], main, observado["pr_head"]):
         limpia, _, archivos = _previa_fusion(entry["project"], main, observado["pr_head"])
         if not limpia:
