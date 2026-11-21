@@ -221,22 +221,11 @@ export function esComandoRelevadaBloqueable(cmd) {
     // T-SESION: registrar da de alta la sesión en su harness (último
     // registro gana): una sesión vieja no puede re-registrarse.
     if (modulo === "inbox" && ["send", "ack", "lanzar", "registrar"].includes(sub)) return true;
-    if (modulo === "dev_worktree" && sub && DEV_WORKTREE_MUTA.has(sub)) return true;
+    // T-SESION: dev_worktree muta (la lectura --help sale por el carve-out de arriba).
+    if (modulo === "dev_worktree" && sub) return true;
   }
   return false;
 }
-
-// T-SESION (2026-11-21): corte exacto contra E5 (sesión vieja que
-// cerró/descartó). Cada subcomando actual de dev_worktree.py muta:
-// entregar/reubicar/cerrar/descartar tocan worktree, rama o recibo;
-// registrar-pr/registrar-preview/integrar/mergear/preview/linea escriben
-// registro, PR, línea o servidor; detener-preview mata un proceso. Con
-// sesión relevada se bloquean todos. Pasa la lectura: --help (arriba),
-// inbox read, wake --pm sin alta. Un subcomando futuro que no esté aquí
-// pasa hasta que el candado lo clasifique (test_t_sesion.py lo exige).
-const DEV_WORKTREE_MUTA = new Set(["entregar", "reubicar", "cerrar", "descartar",
-  "registrar-pr", "registrar-preview", "integrar", "mergear", "preview",
-  "detener-preview", "linea"]);
 
 // T-SESION (2026-11-21): wake.py --pm con --adoptar/--repo da de alta o
 // reemplaza la sesión en el registro (pm_sessions.configure): una sesión
@@ -261,6 +250,8 @@ function esWakePmMutante(args) {
   const flags = args.slice(i).filter(w => w.startsWith("--"));
   return flags.includes("--pm") && (flags.includes("--adoptar") || flags.includes("--repo"));
 }
+
+// DIST-PUBLICAR-R2: solo el dueño publica releases en agent-relay-releases
 // (antes solo estaba en el docstring de publicar.py). Dev y PM no crean
 // releases: ni por `relay publicar` / `publicar.py` ni directo con
 // `gh release create` (la misma acción por fuera del script). `gh release
