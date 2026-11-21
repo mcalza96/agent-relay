@@ -26,6 +26,7 @@ class PipelineTest(unittest.TestCase):
     git = fixtures.DevWorktreeTest.git
     gh = fixtures.DevWorktreeTest.gh
     register_pr = fixtures.DevWorktreeTest.register_pr
+    approve_head = fixtures.DevWorktreeTest.approve_head
     commit = fixtures.DevWorktreeTest.commit
     launch = fixtures.DevWorktreeTest.launch
     deliver = fixtures.DevWorktreeTest.deliver

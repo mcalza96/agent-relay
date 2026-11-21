@@ -17,7 +17,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { raizGestion } from "../lib/gestion.js";
 import { relayCmdPara } from "../lib/relay.js";
-import { enforceMensajeBuzon, enforcePmSession, enforcePublicarSoloDueno, enforceSesionRelevada, enforceSesionSoloPo, enforceSkillInstalada, logBloqueo, rolPregunta, shellSegments } from "../lib/shell_guard.js";
+import { enforceMensajeBuzon, enforcePmSession, enforcePublicarSoloDueno, enforceMergearSoloPo, enforceSesionRelevada, enforceSesionSoloPo, enforceSkillInstalada, logBloqueo, rolPregunta, shellSegments } from "../lib/shell_guard.js";
 export { isDirectPmLaunch, isMensajeConDolarExpandido, isPublicarBlocked, isSkillInstaladaDestructiva, rolPregunta, sesionToken } from "../lib/shell_guard.js";
 
 const SLEEP_UMBRAL = 5; // segundos, configurable por dueño
@@ -577,6 +577,7 @@ return {
         // SESION-RELEVADA (2026-11-20): una sesión de PM reemplazada no muta estado.
         enforceSesionRelevada(inboxRoot, event, projectDir);
         enforcePublicarSoloDueno(inboxRoot, event, projectDir);
+        enforceMergearSoloPo(inboxRoot, event, projectDir);
         const dirServidor = serverDir(cmd, (event.input && event.input.workdir) || projectDir);
         const todos = dirServidor ? nextServers() : [];
         const vivos = dirServidor ? serversIn(dirServidor, todos) : [];

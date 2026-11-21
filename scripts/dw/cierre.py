@@ -11,6 +11,7 @@ import subprocess
 import sys
 import time
 from .gate import _candados_borrados, _carga_1m, _clasificar_total, _previa_fusion, _registrar_total, _rojo_sin_fix, _traer_revision, _via_sin_regate, gate
+from .aprobaciones import exigir as _exigir_aprobacion
 from .lineas import _revertir_integra, close_line
 from .nucleo import SOLO_LECTURA, _ancestor, _binding, _clean, _commit, _entry, _gitdir, _id, _idle, _integrated, _manual, _retirar_worktree, _traer_main, close_command, git, lane, metadata, receipt, sync_main
 from .registro import _pedido_de_pr, _pedidos_de_pr, _preview_pr
@@ -414,6 +415,8 @@ def _merge_pr(project: str, number: int, head, candados_ok: str | None = None, *
     estado = json.loads(pr_watch._gh(project, "pr", "view", str(number), "--json", "state,mergeCommit"))
     if estado.get("state") != "MERGED":
         revisado = head()  # head cambiado: sin fila (mecanismo 24: lo dice el error)
+        if post_merge is not None:
+            _exigir_aprobacion(project, post_merge["root"], number, revisado)
         inicio = datetime.now().astimezone().isoformat(timespec="seconds")
         carga = _carga_1m()
         etapas: dict = {}
@@ -678,6 +681,7 @@ def retoque(root: str, pr: int, candados_ok: str | None = None, *,
         raise ValueError(f"PR #{pr} agrega {datos['additions']} líneas: un retoque llega hasta {TOPE_RETOQUE}. "
                          "Encárgalo a un PM como pedido")
     head = datos["headRefOid"]
+    _exigir_aprobacion(project, root, pr, head)
     _al_dia(project, pr, head, candados_ok, sin_rojo=sin_rojo)
     sha = _merge_pr(project, pr, lambda: head, candados_ok,
                     post_merge={"root": root, "pm": None})
