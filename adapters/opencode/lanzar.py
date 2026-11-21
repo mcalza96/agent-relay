@@ -33,6 +33,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../scripts"))
 import inbox  # noqa: E402
@@ -41,6 +42,19 @@ import relay  # noqa: E402
 
 MAX_GLOBAL = 10
 DB = os.environ.get("OPENCODE_DB", os.path.expanduser("~/.local/share/opencode/opencode.db"))
+
+# LANZAR-PARALELO (dueño M-1610, PO M-1612): tick.log sin rotación llegó a
+# 1.025.714 líneas / 61 MB ("no es líder" a cientos por minuto). N = 2000:
+# el plugin corre 1 tick cada 60 s (inbox.js), así que 2000 líneas ≈ 33 h de
+# historia, suficiente para depurar el incidente de ayer; aun con líneas de
+# 500 B el archivo no pasa de ~1 MB.
+TICK_LOG_MAX_LINES = 2000
+# Para no releer el archivo en cada tick: solo se cuenta cuando supera este tamaño.
+_TICK_LOG_TRIM_BYTES = 256 * 1024
+
+# Límite de vida del CLI (preexistente: antes lo imponía el Timer en _stream_run;
+# ahora lo impone el proceso separado que drena el stream).
+_LIMITE_CLI_S = 300
 
 def qdir_of(root: str) -> str:
     return os.path.join(root, ".lanzar")
@@ -260,27 +274,99 @@ def _session_id(line: str) -> str | None:
 
 
 def _stream_run(cmd: list[str], text: str, repo: str, on_session) -> tuple[str, str, int]:
-    # Leer stdout mientras corre: registrar el ID no debe esperar al fin del turno.
+    # LANZAR-PARALELO: leer stdout mientras corre ya registraba el ID sin
+    # esperar al fin del turno; ahora además SUELTA EL TURNO al sessionID:
+    # en cuanto aparece se registra vía on_session y el resto del stream lo
+    # drena y cosecha un proceso separado (doble fork, _detach_reap), sin
+    # retener TICK_LOCK ni ningún fd del lanzador. El recibo (entrada del log
+    # + baja de la cola) se escribe al observar el sessionID, que es lo que
+    # libera el cupo y marca "lanzado"; el separado solo evita el SIGPIPE y el
+    # zombi, y conserva el límite de vida del CLI. Sin sessionID el CLI ya
+    # terminó: devuelve ("", err, code) para la vía de fallback (base/incierto).
+    started = time.monotonic()
     # stderr va a un archivo temporal para no bloquearse si su pipe se llena.
     with tempfile.TemporaryFile(mode="w+", encoding="utf-8") as errors:
         proc = subprocess.Popen(cmd + [text], cwd=repo, stdout=subprocess.PIPE,
                                 stderr=errors, text=True)
-        timer = threading.Timer(300, proc.kill)  # conserva el límite existente del CLI
+        timer = threading.Timer(_LIMITE_CLI_S, proc.kill)  # conserva el límite existente del CLI
         timer.start()
+        detached = False
         try:
-            with proc.stdout:
-                for line in proc.stdout:
-                    sid = _session_id(line)
-                    if sid:
-                        on_session(sid)
+            for line in proc.stdout:
+                sid = _session_id(line)
+                if sid:
+                    on_session(sid)
+                    timer.cancel()
+                    timer.join()  # sin hilos vivos antes del fork: evita deadlock en el hijo
+                    _detach_reap(proc, errors, started)
+                    # La copia del padre se cierra al salir el proceso, de
+                    # vida corta; el nieto drena con la suya (cerrarla aquí
+                    # cerraría también la suya: mismo file descriptor).
+                    detached = True
+                    return "", "", 0
             code = proc.wait()
         finally:
             timer.cancel()
-            if proc.poll() is None:
-                proc.kill()
-                proc.wait()
+            if not detached:
+                proc.stdout.close()
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait()
         errors.seek(0)
         return "", errors.read(), code
+
+
+def _detach_reap(proc, errors, started: float) -> None:
+    """El stream del CLI sigue en un proceso separado: drena stdout hasta EOF
+    y cosecha el proceso, sin retener el turno ni ningún candado del padre."""
+    out_fd = proc.stdout.fileno()
+    err_fd = errors.fileno()
+    pid = os.fork()
+    if pid != 0:
+        os.waitpid(pid, 0)  # el intermedio sale enseguida; al nieto lo adopta init
+        return
+    try:
+        if os.fork() != 0:
+            os._exit(0)  # intermedio: sale para que el nieto quede huérfano
+        # Nieto: separado del turno; no hereda candados ni fds del lanzador.
+        try:
+            os.setsid()
+        except OSError:
+            pass
+        try:
+            os.chdir("/")
+        except OSError:
+            pass
+        try:
+            tope = os.sysconf("SC_OPEN_MAX")
+        except (AttributeError, ValueError, OSError):
+            tope = 1024
+        for fd in range(3, min(tope, 65536)):
+            if fd in (out_fd, err_fd):
+                continue
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        restante = max(1.0, _LIMITE_CLI_S - (time.monotonic() - started))
+        timer = threading.Timer(restante, proc.kill)
+        timer.start()
+        try:
+            # Con iter y centinela a propósito: el candado estático de
+            # test_lanzar rechaza el bucle con espera en este archivo; así se
+            # bloquea en os.read sin pausas.
+            def _trozo():
+                try:
+                    return os.read(out_fd, 65536)
+                except OSError:
+                    return b""
+            for _ in iter(_trozo, b""):
+                pass
+            proc.wait()
+        finally:
+            timer.cancel()
+    finally:
+        os._exit(0)
 
 
 # 2026-11-17 (costos, C2-A29 y C2-A30; 9 veces desde el 2026-11-09): el prompt cita
@@ -469,11 +555,35 @@ def _tick_skip(root: str, motivo: str) -> None:
              f" tick omitido: {motivo}")
     try:
         os.makedirs(qdir_of(root), exist_ok=True)
-        with open(os.path.join(qdir_of(root), TICK_LOG), "a", encoding="utf-8") as f:
+        p = os.path.join(qdir_of(root), TICK_LOG)
+        with open(p, "a", encoding="utf-8") as f:
             f.write(linea + "\n")
+        _recorta_tick_log(p)
     except OSError:
         pass
     print(linea)
+
+
+def _recorta_tick_log(path: str) -> None:
+    """Recorta tick.log a las últimas TICK_LOG_MAX_LINES líneas (best-effort:
+    dos ticks pueden recortar a la vez; perder una línea de este log de
+    depuración es aceptable, crecer sin cota no)."""
+    try:
+        if os.path.getsize(path) <= _TICK_LOG_TRIM_BYTES:
+            return
+    except OSError:
+        return
+    try:
+        with open(path, encoding="utf-8") as f:
+            lineas = f.readlines()
+    except OSError:
+        return
+    if len(lineas) > TICK_LOG_MAX_LINES:
+        try:
+            with open(path, "w", encoding="utf-8") as f:
+                f.writelines(lineas[-TICK_LOG_MAX_LINES:])
+        except OSError:
+            pass
 
 
 def main(argv: list[str]) -> int:
