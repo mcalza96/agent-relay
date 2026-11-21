@@ -29,6 +29,9 @@ sys.path.insert(0, os.path.join(HERE, "../../adapters/claude"))
 import inbox  # noqa: E402
 import umbrales  # noqa: E402
 
+# Candado global: mira toda la suite o todo el árbol; el gate incremental lo corre siempre.
+CANDADO_GLOBAL = True
+
 _spec = importlib.util.spec_from_file_location(
     "wake_claude_umbrales", os.path.join(HERE, "../../adapters/claude/wake.py"))
 wake_claude = importlib.util.module_from_spec(_spec)
@@ -72,6 +75,7 @@ ESPERADOS = {
     "dp_atasco_min": 15, "dp_atasco_wakes": 3, "dp_tope_reenvios": 5,
     "dp_turno_sin_tokens_s": 300,
     "po_espera_min": 10,
+    "busy_largo_min": 20,
 }
 
 

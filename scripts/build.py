@@ -53,7 +53,7 @@ def prepara(repo: Path) -> tuple[str, str]:
 
 
 def vuelca_commit(repo: Path, etapa: Path) -> None:
-    """Copia scripts/*.py del commit exacto a etapa (sin tests/, sin suciedad)."""
+    """Copia scripts/*.py y scripts/dw/*.py del commit exacto a etapa (sin tests/, sin suciedad)."""
     r = subprocess.run(["git", "archive", "HEAD", "--", "scripts"],
                        cwd=str(repo), capture_output=True, timeout=120)
     if r.returncode != 0:
@@ -63,15 +63,22 @@ def vuelca_commit(repo: Path, etapa: Path) -> None:
             if not miembro.name.startswith("scripts/"):
                 continue
             base = miembro.name[len("scripts/"):]
-            if "/" in base or not base.endswith(".py"):
-                continue
             if not miembro.isfile():
                 continue
+            if "/" not in base:
+                if not base.endswith(".py"):
+                    continue
+                destino = etapa / base
+            else:
+                partes = base.split("/")
+                if len(partes) != 2 or partes[0] != "dw" or not partes[1].endswith(".py"):
+                    continue
+                destino = etapa / "dw" / partes[1]
+            if destino.parent != etapa and destino.parent != etapa / "dw":
+                continue
+            destino.parent.mkdir(parents=True, exist_ok=True)
             extraido = tf.extractfile(miembro)
             if extraido is None:
-                continue
-            destino = etapa / base
-            if destino.parent != etapa:
                 continue
             destino.write_bytes(extraido.read())
 
@@ -81,7 +88,7 @@ def revisa_rutas_fijas(etapa: Path) -> list[str]:
     no dejarlo fijo en esta misma fuente)."""
     patrones = [os.sep + "Users" + os.sep, os.sep + "home" + os.sep]
     mal = []
-    for path in sorted(etapa.glob("*.py")):
+    for path in sorted(etapa.glob("*.py")) + sorted((etapa / "dw").glob("*.py")):
         try:
             texto = path.read_text(encoding="utf-8")
         except OSError:

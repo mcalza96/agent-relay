@@ -4,11 +4,11 @@ Camino que ningún test cubría: la fila incremental (`_gate_incremental`) no
 traía `sha` (solo `base`, `modulos`, `gate_base`), así que `_gate_base_de`
 (exige `fila.sha == head`) nunca encontraba G y todo PR con gate selectivo
 caía en sin-gate con regate. Todo con dobles, sin procesos reales
-(protocolo-tests M-49): `dw.git`, `_ancestor`, `_previa_fusion`,
+(protocolo-tests M-49): `dw_nucleo.git`, `_ancestor`, `_previa_fusion`,
 `_traer_revision`, `_candados_borrados`, `pr_watch._gh`,
-`_correr_en_temporal`, `suite_semaforo.con_cupo` y `_lanzar_main_post_merge`
-son falsos; reales son `_gate_incremental`, `_gate_base_de`,
-`_via_sin_regate`, `_merge_pr` y el registro en gates.jsonl (archivos).
+`dw_gate._correr_en_temporal`, `suite_semaforo.con_cupo`, `dw_cierre._lanzar_main_post_merge` y
+`dw_cierre._actualizar_skill_instalada` son falsos; reales son `dw_gate._gate_incremental`, `dw_gate._gate_base_de`,
+`dw_gate._via_sin_regate`, `dw_cierre._merge_pr` y el registro en gates.jsonl (archivos).
 """
 import contextlib
 import json
@@ -20,7 +20,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import dev_worktree as dw  # noqa: E402
+from dw import cierre as dw_cierre, gate as dw_gate, nucleo as dw_nucleo  # noqa: E402
 import pr_watch  # noqa: E402
 import suite_semaforo  # noqa: E402
 
@@ -89,7 +89,7 @@ class GateSelectivoSinRegateTest(unittest.TestCase):
         raise AssertionError(f"gh inesperado en el candado: {args!r}")
 
     @contextlib.contextmanager
-    def _cupo(self):
+    def _cupo(self, **_kw):
         yield 0.0
 
     def _filas(self):
@@ -98,21 +98,25 @@ class GateSelectivoSinRegateTest(unittest.TestCase):
         return [json.loads(l) for l in gem.read_text(encoding="utf-8").splitlines()]
 
     def test_selectivo_deja_sha_y_merge_atrasado_omite_regate(self):
-        with patch.object(dw, "git", side_effect=self._git), \
-                patch.object(dw, "_ancestor", side_effect=self._ancestor), \
-                patch.object(dw, "_previa_fusion", return_value=(True, 0.0, [])), \
-                patch.object(dw, "_traer_revision", return_value=None), \
-                patch.object(dw, "_candados_borrados", return_value=None), \
-                patch.object(dw, "_correr_en_temporal", return_value=0), \
+        with patch.object(dw_gate, "git", side_effect=self._git), \
+             patch.object(dw_nucleo, "git", side_effect=self._git), \
+             patch.object(dw_cierre, "git", side_effect=self._git), \
+                patch.object(dw_gate, "_ancestor", side_effect=self._ancestor), \
+                patch.object(dw_cierre, "_ancestor", side_effect=self._ancestor), \
+                patch.object(dw_cierre, "_previa_fusion", return_value=(True, 0.0, [])), \
+                patch.object(dw_cierre, "_traer_revision", return_value=None), \
+                patch.object(dw_cierre, "_candados_borrados", return_value=None), \
+                patch.object(dw_gate, "_correr_en_temporal", return_value=0), \
                 patch.object(suite_semaforo, "con_cupo", self._cupo), \
                 patch.object(pr_watch, "_gh", side_effect=self._gh), \
-                patch.object(dw, "gate",
+                patch.object(dw_gate, "gate",
                              side_effect=AssertionError("omitido: sin gate")), \
-                patch.object(dw, "_rojo_sin_fix",
+                patch.object(dw_gate, "_rojo_sin_fix",
                              side_effect=AssertionError("omitido: sin rojo")), \
-                patch.object(dw, "_lanzar_main_post_merge") as lanzar:
+                patch.object(dw_cierre, "_lanzar_main_post_merge") as lanzar, \
+                patch.object(dw_cierre, "_actualizar_skill_instalada"):
             # 1. Registro con gate selectivo: la fila trae sha y tree.
-            tip = dw._gate_incremental(self.project, self.head, ["test_mio"],
+            tip = dw_gate._gate_incremental(self.project, self.head, ["test_mio"],
                                        self.base_full, ticket="T-1", pr=1,
                                        gate_base=self.g)
             self.assertEqual(tip, self.head)
@@ -122,9 +126,9 @@ class GateSelectivoSinRegateTest(unittest.TestCase):
                               filas[0]["gate_base"], filas[0]["resultado"]),
                              (self.head, self.tree, self.g, "ok-incremental"))
             # 2. G se encuentra para este head (antes del fix: None → sin-gate).
-            self.assertEqual(dw._gate_base_de(self.project, 1, self.head), self.g)
+            self.assertEqual(dw_gate._gate_base_de(self.project, 1, self.head), self.g)
             # 3. Main avanzó con archivo ajeno: el merge funde sin regate.
-            sha = dw._merge_pr(self.project, 1, lambda: self.head, ticket="T-1",
+            sha = dw_cierre._merge_pr(self.project, 1, lambda: self.head, ticket="T-1",
                                post_merge={"root": "r", "pm": "PM-x"})
             self.assertEqual(sha, self.nuevo)
             self.assertEqual(len(self.merges), 1)
