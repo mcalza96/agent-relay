@@ -26,6 +26,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from integracion import integracion
 from pathlib import Path
 
 AQUI = Path(__file__).resolve().parent
@@ -69,6 +70,7 @@ def git(repo, *args):
     return r.stdout.strip()
 
 
+@integracion
 class UpdateTest(unittest.TestCase):
     def arma_gh(self, base, view_rc="0", dl_rc="0",
                 view_err="", dl_err="", tag="abc1234"):
