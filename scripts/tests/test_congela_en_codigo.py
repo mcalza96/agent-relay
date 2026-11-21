@@ -8,7 +8,7 @@
   gate; con la decisión caducada pasa el chequeo.
 
 Todo con dobles, sin procesos reales (protocolo-tests): reales son
-`inbox._congelamientos`, `inbox._congelado`, `inbox._archivos_ticket`,
+`congela._congelamientos`, `congela._congelado`, `inbox._archivos_ticket`,
 `inbox.lanzar` (rechazo y encolado) y `dw_registro._rechazo_congela` más
 `register_pr` hasta el rechazo; falsos son `dev_worktree.line` (lee el json
 de la línea), `dw_registro.git`, `_pr_registration`, `_traer_revision` y
@@ -25,7 +25,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from dw import nucleo as dw_nucleo, registro as dw_registro  # noqa: E402
+from dw import congela as dw_congela, nucleo as dw_nucleo, registro as dw_registro  # noqa: E402
 import inbox  # noqa: E402
 
 BASE = "a" * 40
@@ -84,32 +84,32 @@ class CongelaEnCodigoTest(unittest.TestCase):
     def test_solo_vigente_o_temporal_congelan(self):
         for estado in ("vigente", "temporal", "vigente (prueba)"):
             self._decision(estado)
-            self.assertEqual(len(inbox._congelamientos(self.gestion)), 1, estado)
+            self.assertEqual(len(dw_congela._congelamientos(self.gestion)), 1, estado)
         for estado in ("caducada", "caducada 2026-11-21", "parcial", "reemplazada", ""):
             self._decision(estado)
-            self.assertEqual(inbox._congelamientos(self.gestion), [], estado)
+            self.assertEqual(dw_congela._congelamientos(self.gestion), [], estado)
 
     def test_congelado_cita_decision_y_glob(self):
         self._decision("vigente")
-        msg = inbox._congelado(self.gestion, {"adapters/opencode/wake.py"}, "T-FREEZE")
+        msg = dw_congela._congelado(self.gestion, {"adapters/opencode/wake.py"}, "T-FREEZE")
         self.assertIn(DECISION, msg)
         self.assertIn("adapters/*/wake.py", msg)
         self.assertIn("adapters/opencode/wake.py", msg)
 
     def test_congelado_exime_dueno_y_liberador(self):
         self._decision("vigente")
-        self.assertIsNone(inbox._congelado(self.gestion, {"adapters/opencode/wake.py"}, "T-LIBRE"))
+        self.assertIsNone(dw_congela._congelado(self.gestion, {"adapters/opencode/wake.py"}, "T-LIBRE"))
         con_dueno = (Path(self.gestion, "decisiones", DECISION).read_text()
                      + "congela-dueño: T-FREEZE\n")
         Path(self.gestion, "decisiones", DECISION).write_text(con_dueno)
-        self.assertIsNone(inbox._congelado(self.gestion, {"adapters/opencode/wake.py"}, "T-FREEZE"))
+        self.assertIsNone(dw_congela._congelado(self.gestion, {"adapters/opencode/wake.py"}, "T-FREEZE"))
 
     def test_congelado_pasa_sin_toque_o_caducada(self):
         self._decision("vigente")
-        self.assertIsNone(inbox._congelado(self.gestion, {"scripts/x.py"}, "T-FREEZE"))
-        self.assertIsNone(inbox._congelado(self.gestion, set(), "T-FREEZE"))
+        self.assertIsNone(dw_congela._congelado(self.gestion, {"scripts/x.py"}, "T-FREEZE"))
+        self.assertIsNone(dw_congela._congelado(self.gestion, set(), "T-FREEZE"))
         self._decision("caducada 2026-11-21")
-        self.assertIsNone(inbox._congelado(self.gestion, {"adapters/opencode/wake.py"}, "T-FREEZE"))
+        self.assertIsNone(dw_congela._congelado(self.gestion, {"adapters/opencode/wake.py"}, "T-FREEZE"))
 
     def test_lanzar_rechaza_pedido_que_toca_congelada(self):
         self._decision("vigente")
