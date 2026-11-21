@@ -88,6 +88,7 @@ import stale_worktrees  # noqa: E402
 import despertar_nucleo as nucleo  # noqa: E402
 import umbrales  # noqa: E402
 import wake_nucleo  # noqa: E402
+from dw.entrega import LANZABLE  # noqa: E402 -- el mismo criterio que _exigir_fila_lanzable
 
 # Los umbrales de tiempo viven en scripts/umbrales.py (defaults globales) con
 # ajuste por proyecto en <gestion>/umbrales.json; aqui solo se leen.
@@ -863,6 +864,158 @@ def avisar_busy_largo(repo: str, db_path: str = DB, en_seco: bool = False,
             pass
     return lines
 
+# PM-OCIOSO (dueño 2026-11-20, M-1381): un PM gestionado idle más de
+# pm_ocioso_min (umbrales.json, 15) con al menos una fila de su línea en
+# estado lanzable (el mismo criterio que _exigir_fila_lanzable), sin dev
+# vivo de esa fila y sin pedido pendiente en .lanzar: un [aviso] a su buzón
+# (lo despierta) con la lista, más una copia al PO. Una sola vez por período
+# de inactividad (clave PM + inicio del idle, podada cuando el PM vuelve a
+# busy, igual que TURNO-PODA-AVISO). La dependencia no-en-main NO se resuelve
+# en código: el PM contesta «bloqueado por X» y queda registrado.
+PM_OCIOSO_MARCA = ".pm-ocioso-avisado"
+
+
+def _tickets_con_dev_vivo(db: sqlite3.Connection, root: str) -> set[str]:
+    """Tickets con dev corriendo: registro en .lanzar/log con sesión busy en la
+    base (el mismo criterio con que lanzar.py rechaza el reintento)."""
+    vivos: set[str] = set()
+    for e in inbox.launch_records(root):
+        ticket, sid = e.get("ticket"), e.get("session")
+        if not ticket or not sid:
+            continue
+        try:
+            row = db.execute("select time_busy, time_idle from session_v2 where id = ?",
+                             (sid,)).fetchone()
+        except Exception:
+            continue
+        if row and (row[0] or 0) > (row[1] or 0):
+            vivos.add(ticket)
+    return vivos
+
+
+def _tickets_con_pedido(root: str) -> set[str]:
+    """Tickets con pedido pendiente en .lanzar: en cola o reclamado."""
+    pendientes: set[str] = set()
+    qdir = os.path.join(root, ".lanzar")
+    for pat in (os.path.join(qdir, "*.json"), os.path.join(qdir, "*.json.claim")):
+        for path in glob.glob(pat):
+            try:
+                with open(path, encoding="utf-8") as f:
+                    datos = json.load(f)
+            except (OSError, ValueError):
+                continue
+            if isinstance(datos, dict) and datos.get("ticket"):
+                pendientes.add(datos["ticket"])
+    return pendientes
+
+
+def avisar_pm_ocioso(repo: str, db_path: str = DB, en_seco: bool = False,
+                     ahora_ms: int | None = None) -> list[str]:
+    """Avisa al PM gestionado idle más de pm_ocioso_min con fila lanzable.
+
+    Por cada PM gestionado (no PO) con sesión idle más allá del umbral y al
+    menos una fila de su línea (Lane -> buzón, inbox._pm_de_lane) en estado
+    lanzable (LANZABLE de dw.entrega), sin dev vivo de esa fila ni pedido
+    pendiente en .lanzar: un [aviso] a su buzón con la lista, más una copia
+    al PO. Un aviso por período de inactividad (clave PM + inicio del idle);
+    en la misma pasada poda las claves de PMs que ya no estén idle con ese
+    inicio (volvieron a busy o se quedaron sin sesión). En seco solo anuncia,
+    sin escribir ni avisar. Cada aviso queda en .wakes.log vía quien lo llama
+    (igual que busy-largo).
+    """
+    root = gestion.inbox_root(repo)
+    if not os.path.exists(db_path) or not os.path.isdir(root):
+        return []
+    ahora = umbrales.ahora_ms() if ahora_ms is None else ahora_ms
+    tope = umbrales.leer(root)["pm_ocioso_min"]
+    gestion_dir = inbox._gestion_de(root)
+    db = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    try:
+        cajas = [pm for pm in inbox.mailboxes(root)
+                 if pm_sessions.managed(pm) and pm != "PO"]
+        filas = inbox._filas_status(gestion_dir) if gestion_dir else []
+        por_pm: dict[str, list[tuple[str, str]]] = {}
+        for epic, ticket, celdas in filas:
+            if not inbox._empieza(inbox._estado(celdas), *LANZABLE):
+                continue
+            dueno = inbox._pm_de_lane(celdas[1] if len(celdas) > 1 else "", cajas)
+            if dueno is not None:
+                por_pm.setdefault(dueno, []).append((ticket, epic))
+        vivos = _tickets_con_dev_vivo(db, root)
+        pendientes = _tickets_con_pedido(root)
+        ociosos: dict[str, int] = {}
+        for pm in cajas:
+            sid = find_session(db, root, pm)
+            if not sid:
+                continue
+            try:
+                if busy(db, sid):
+                    continue
+            except Exception:
+                continue
+            try:
+                base = db.execute("select time_idle, time_created from session_v2"
+                                  " where id = ?", (sid,)).fetchone()
+            except sqlite3.OperationalError:
+                base = None
+            inicio = (base[0] or base[1]) if base else None
+            if not inicio:
+                continue
+            if (ahora - inicio) / umbrales.MS_POR_MIN > tope:
+                ociosos[pm] = inicio
+    finally:
+        try:
+            db.close()
+        except Exception:
+            pass
+    try:
+        with open(os.path.join(root, PM_OCIOSO_MARCA), encoding="utf-8") as f:
+            vistas = {line.strip() for line in f if line.strip()}
+    except FileNotFoundError:
+        vistas = set()
+    claves = {f"{pm} {inicio}" for pm, inicio in ociosos.items()}
+    podadas = {k for k in vistas if k not in claves}
+    if podadas and not en_seco:
+        vistas -= podadas
+    lines: list[str] = []
+    nuevas: list[str] = []
+    for pm in sorted(ociosos):
+        clave = f"{pm} {ociosos[pm]}"
+        if clave in vistas:
+            continue  # ya avisado en este período
+        libres = sorted({(t, e) for t, e in por_pm.get(pm, [])
+                         if t not in vivos and t not in pendientes})
+        if not libres:
+            continue
+        detalle = ", ".join(f"{t} ({e})" for t, e in libres)
+        mins = (ahora - ociosos[pm]) / umbrales.MS_POR_MIN
+        texto = (f"[aviso] {pm} lleva {mins:.0f} min sin actividad y tiene filas lanzables "
+                 f"sin dev ni pedido: {detalle}. Lanza con inbox.py lanzar o reasigna.")
+        if en_seco:
+            lines.append(f"avisaría {pm}: {detalle}")
+            continue
+        try:
+            inbox.send(root, pm, "barrido", texto)
+        except Exception as e:
+            lines.append(f"aviso falló {pm}: {e}")
+            continue
+        try:
+            inbox.send(root, "PO", "barrido", texto + " (copia al PO)")
+        except Exception as e:
+            lines.append(f"aviso falló {pm} (PO): {e}")
+            continue
+        nuevas.append(clave)
+        vistas.add(clave)
+        lines.append(f"{pm}: avisado tras {mins:.0f} min idle ({detalle})")
+    if not en_seco and (nuevas or podadas):
+        try:
+            with open(os.path.join(root, PM_OCIOSO_MARCA), "w", encoding="utf-8") as f:
+                for clave in sorted(vistas):
+                    f.write(clave + "\n")
+        except OSError:
+            pass
+    return lines
+
 # TURNO-TRABADO-B (dueño M-1315, OK b + dato M-93(2)): un `question`
 # colgado es un form (M-68: en esta versión de opencode no existe
 # `session.abort`). El barrido lista los forms abiertos POR SESIÓN
@@ -1316,6 +1469,13 @@ def sweep(repo: str, now: float | None = None, idle: float | None = None,
     # cierre automático de reported con commit ya en origin/main (dueño 2026-11-11).
     try:
         done.extend(cierre_auto.barrido(repo))
+    except Exception:
+        pass
+    # PM-OCIOSO (dueño 2026-11-20, M-1381): PM gestionado idle con fila lanzable.
+    try:
+        for line in avisar_pm_ocioso(repo):
+            wake_nucleo.log(root, "pm-ocioso", line)
+            done.append(line)
     except Exception:
         pass
     paused = inbox.pause(root)
