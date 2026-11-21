@@ -159,11 +159,22 @@ class BarridoLiderTest(unittest.TestCase):
         self.assertIn("esLider(", js)
         self.assertIn("linkSync", js)  # reclamo atómico, igual que link en Python
         self.assertIn('endsWith(".json")', js)  # el watcher ya no patea por tick.log
+        # opción c: latido directo en el temporal, sin crear nada
+        self.assertNotIn("mkdirSync", js, "el plugin no crea directorios")
+        self.assertIn("agent-relay-barrido-lider-", js)
+        import hashlib
         import re
         ttl_py = barrido_lider.TTL_S
         m = re.search(r"BARRIDO_TTL_S\s*=\s*(\d+)", js)
         self.assertIsNotNone(m, "inbox.js no declara BARRIDO_TTL_S")
         self.assertEqual(int(m.group(1)), ttl_py, "TTL distinto entre inbox.js y barrido_lider.py")
+        # paridad de ruta: mismo sello (sha1 del realpath, 16 hex) y mismo
+        # nombre directo en el directorio (el test lo crea; el plugin no)
+        real = os.path.realpath(os.path.abspath(self.buzon))
+        sello = hashlib.sha1(real.encode()).hexdigest()[:16]
+        self.assertEqual(barrido_lider.ruta(self.buzon),
+                         os.path.join(self.dir, f"agent-relay-barrido-lider-{sello}.json"))
+        self.assertIn("tmpdir()", js)
 
 
 if __name__ == "__main__":

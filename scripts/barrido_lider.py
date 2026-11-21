@@ -7,8 +7,9 @@ Ahora una sola instancia —el líder— corre el barrido; las demás no lanzan
 procesos.
 
 Mecanismo: candado de máquina con latido (lease), uno por buzón. El archivo
-vive en TMPDIR (compartido por toda la máquina, fuera de repos y buzones) y
-se nombra con el sha1 del buzón real: buzones distintos (proyectos distintos)
+va directo en el temporal del sistema (sin subdirectorio, sin crear nada:
+ningún mkdir; tmpdir siempre existe) y se nombra con el sha1 del buzón real:
+buzones distintos (proyectos distintos)
 barren cada uno con su líder sin bloquearse entre sí. Gana quien lo crea (link atómico) o
 quien toma el resto con rename atómico; nunca se borra antes de reclamar
 (borrar duplicaba líderes). El líder refresca el latido en cada tick (TTL 150 s = 2,5
@@ -35,20 +36,17 @@ import tempfile
 import time
 
 TTL_S = 150  # 2,5 ticks de 60 s: un tick lento no pierde el liderazgo
-DIR_ENV = "AGENT_RELAY_BARRIDO_DIR"  # solo tests: aísla el candado sin tocar /tmp
-PREFIJO = "agent-relay-barrido"
-
-
-def directorio() -> str:
-    base = os.environ.get(DIR_ENV) or os.path.join(tempfile.gettempdir(), PREFIJO)
-    os.makedirs(base, exist_ok=True)
-    return base
+DIR_ENV = "AGENT_RELAY_BARRIDO_DIR"  # solo tests: directorio que crea el test
+PREFIJO = "agent-relay-barrido-lider"
 
 
 def ruta(buzon: str) -> str:
+    # Opción c: latido directo en el temporal del sistema, sin subdirectorio
+    # y sin crear nada (mkdir en plugins tripea test_buzon_huerfano).
     real = os.path.realpath(os.path.abspath(buzon))
     sello = hashlib.sha1(real.encode()).hexdigest()[:16]
-    return os.path.join(directorio(), f"barrido-lider-{sello}.json")
+    base = os.environ.get(DIR_ENV) or tempfile.gettempdir()
+    return os.path.join(base, f"{PREFIJO}-{sello}.json")
 
 
 def leer(path: str) -> dict | None:
