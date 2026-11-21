@@ -160,14 +160,20 @@ def _relevar(path: str, yo: int, buzon: str, ahora: float, es_vivo) -> bool:
             pass
 
 
-def soy_lider(buzon: str, *, yo: int | None = None, ahora: float | None = None,
-              es_vivo=vivo) -> bool:
+def soy_lider(buzon: str, *, yo: int | None = None, padre: int | None = None,
+              ahora: float | None = None, es_vivo=vivo) -> bool:
     """True si esta instancia corre el barrido de `buzon` (y refresca su latido).
 
-    `yo`/`ahora`/`es_vivo` solo existen para los tests (pids y reloj simulados):
-    en producción siempre son el pid, el reloj y el kill reales.
+    El líder suele ser el plugin (inbox.js), que guarda SU pid y lanza
+    `lanzar.py` / `wake.py --reap` como hijos: un hijo del líder trabaja en su
+    nombre y no toca el latido (lo refresca el plugin). Sin esto, con un
+    plugin de líder nadie lanzaba (2026-11-21 03:20, CUELLOS.md).
+
+    `yo`/`padre`/`ahora`/`es_vivo` solo existen para los tests (pids y reloj
+    simulados): en producción son el pid, el pid padre, el reloj y el kill reales.
     """
     yo = os.getpid() if yo is None else yo
+    padre = os.getppid() if padre is None else padre
     ahora = time.time() if ahora is None else ahora
     try:
         path = ruta(buzon)
@@ -181,6 +187,8 @@ def soy_lider(buzon: str, *, yo: int | None = None, ahora: float | None = None,
             except OSError:
                 pass
             return True
+        if actual["pid"] == padre:
+            return True  # hijo del líder: trabaja en su nombre, el latido es del padre
         try:
             fresco = (ahora - float(actual["ts"])) < TTL_S
         except (TypeError, ValueError):
