@@ -8,7 +8,7 @@ import re
 import sys
 from .gate import _gate_registro, _previa_fusion, _rojo_sin_fix, _traer_revision
 from .lineas import _line_requests, sync_line
-from .nucleo import DECISIONES, _ancestor, _commit, _entry, _integrated, _reporte, _seccion, git, line, receipt
+from .nucleo import DECISIONES, _ancestor, _commit, _entry, _integrated, _reporte, _ruta_ticket, _seccion, git, line, receipt
 
 
 
@@ -214,6 +214,7 @@ def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: boo
                  sin_rojo: str | None = None) -> dict:
     import inbox
     import despliegue
+    import focus
     import pr_watch
     # GATE-FUERA-CANDADO: el gate (suite de minutos), la observación del PR y el
     # cupo (red: gh) corren FUERA del candado; retenerlo aquí frenaba todo el
@@ -284,7 +285,8 @@ def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: boo
         # Punto 6 (gate incremental) + MERGE-SIN-REGATE (gate_base/G): suite
         # completa o solo los módulos afectados, con G registrado en la fila.
         _gate_registro(entry["project"], observado["pr_head"], data.get("pr_head"),
-                       ticket=entry.get("ticket"), pr=pr, gate_base=main)
+                       ticket=entry.get("ticket"), pr=pr, gate_base=main,
+                       clase=focus.clase_ticket(_ruta_ticket(entry)))
     except ValueError as exc:
         # GATE-CACHE (dueño, vía claude M-266): registrar-pr corre el gate sobre el head
         # exacto; en rojo no registra. El verde queda en la caché por árbol

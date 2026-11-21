@@ -112,7 +112,7 @@ class FilaTest(unittest.TestCase):
         raise AssertionError(f"git inesperado: {a!r}")
 
     @contextlib.contextmanager
-    def _cupo(self):
+    def _cupo(self, **_kw):
         yield 0.0
 
     def correr(self, funcion, **parches):

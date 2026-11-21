@@ -89,7 +89,7 @@ class GateSelectivoSinRegateTest(unittest.TestCase):
         raise AssertionError(f"gh inesperado en el candado: {args!r}")
 
     @contextlib.contextmanager
-    def _cupo(self):
+    def _cupo(self, **_kw):
         yield 0.0
 
     def _filas(self):
