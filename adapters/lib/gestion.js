@@ -56,8 +56,9 @@ export function sesionTokens(repo) {
 }
 
 // DIST-MODO: cada proyecto declara si corre con el binario o desde el código.
-// `relay = "binario"` (o una ruta a un .pyz) activa el binario; sin la clave,
-// o con cualquier otro valor, vale lo de hoy (código). Par de gestion.py.
+// `relay = "binario"` (o una ruta a un .pyz) activa el binario y solo
+// `relay = "codigo"` (o la ausencia de la clave) vale lo de hoy; cualquier
+// otro valor es un error explícito (par de gestion.py).
 const RELAY_RE = /^\s*relay\s*=\s*(?:"([^"]+)"|'([^']+)'|(\/?[A-Za-z0-9._/-]+))\s*(?:#.*)?$/m;
 
 export function relayCrudo(repo) {
@@ -79,7 +80,8 @@ export function modoRelay(repo) {
   const crudo = relayCrudo(repo);
   if (crudo === null) return "codigo";
   if (crudo.toLowerCase() === "binario" || crudo.endsWith(".pyz")) return "binario";
-  return "codigo";
+  if (crudo.toLowerCase() === "codigo") return "codigo";
+  throw new Error(`relay = ${JSON.stringify(crudo)} desconocido: usa "binario", "codigo" o una ruta a un .pyz`);
 }
 
 export const BINARIO = "relay.pyz"; // el binario vive en la raíz del proyecto
