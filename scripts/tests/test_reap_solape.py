@@ -49,7 +49,7 @@ class DobleReapTest(unittest.TestCase):
         self.addCleanup(self.suelta.set)
         self.entradas = []
 
-    def _lento(self, repo, db_path=wake.DB):
+    def _lento(self, *_a, **_kw):
         self.entradas.append(threading.current_thread().name)
         self.dentro.set()
         self.assertTrue(self.suelta.wait(TIMEOUT),

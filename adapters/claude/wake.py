@@ -273,18 +273,6 @@ def _puerto(root: str):
     return mod.crear(root)
 
 
-def _puerto_opencode():
-    """El modulo puerto opencode: el chequeo pty vive en ese adapter."""
-    import importlib.util
-    ruta = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                                         "..", "opencode", "harness.py"))
-    spec = importlib.util.spec_from_file_location("puerto_opencode_pty", ruta)
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules["puerto_opencode_pty"] = mod
-    spec.loader.exec_module(mod)
-    return mod
-
-
 def main(argv: list[str]) -> int:
     if argv[:1] == ["--reap"]:
         if len(argv) not in (2, 3) or (len(argv) == 3 and argv[2] != "--en-seco"):
@@ -293,29 +281,7 @@ def main(argv: list[str]) -> int:
         repo = wake_nucleo.repo_arg(argv[1])
         root = wake_nucleo.mailbox_root(repo)
         en_seco = len(argv) == 3
-        h = _puerto(root)
-        for line in vigilar.avisar_terminados(h, root, en_seco=en_seco):
-            if not en_seco:
-                wake_nucleo.log(root, "aviso-dev", line)
-            print(line)
-        for line in vigilar.reap_borrados(h, root, en_seco=en_seco):
-            print(line)
-        for line in vigilar.vigilar_turnos(h, root, en_seco=en_seco):
-            if not en_seco:
-                wake_nucleo.log(root, "vigilante", line)
-            print(line)
-        for line in vigilar.barrer_forms_colgados(h, root, en_seco=en_seco):
-            if not en_seco:
-                wake_nucleo.log(root, "form-colgado", line)
-            print(line)
-        for line in vigilar.avisar_busy_largo(h, root, en_seco=en_seco):
-            if not en_seco:
-                wake_nucleo.log(root, "busy-largo", line)
-            print(line)
-        for line in _puerto_opencode().vigilar_pty(repo, en_seco=en_seco):
-            if not en_seco:
-                wake_nucleo.log(root, "pty", line)
-            print(line)
+        vigilar.ciclo(_puerto(root), root, en_seco=en_seco)
         return 0
     if len(argv) != 2:
         print("uso: wake.py <buzon> <PM>", file=sys.stderr)

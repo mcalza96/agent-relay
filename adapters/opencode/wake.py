@@ -1666,30 +1666,10 @@ def main(argv: list[str]) -> int:
         try:
             t0 = time.monotonic()
             h = _puerto(root, DB)
-            if not en_seco:
-                for line in vigilar.avisar_terminados(h, root):
-                    wake_nucleo.log(root, "aviso-dev", line)
-                    print(line)
-            for line in vigilar.reap_borrados(h, root, en_seco=en_seco):
-                print(line)
-            for line in vigilar.vigilar_turnos(h, root, en_seco=en_seco):
-                if not en_seco:
-                    wake_nucleo.log(root, "vigilante", line)
-                print(line)
-            for line in vigilar.barrer_forms_colgados(
-                    h, root, en_seco=en_seco,
-                    entregar=lambda sid, buzon: run(root, buzon)):
-                if not en_seco:
-                    wake_nucleo.log(root, "form-colgado", line)
-                print(line)
-            for line in vigilar.avisar_busy_largo(h, root, en_seco=en_seco):
-                if not en_seco:
-                    wake_nucleo.log(root, "busy-largo", line)
-                print(line)
-            for line in _puerto_mod().vigilar_pty(repo, en_seco=en_seco):
-                if not en_seco:
-                    wake_nucleo.log(root, "pty", line)
-                print(line)
+            vigilar.ciclo(
+                h, root, en_seco=en_seco,
+                entregar=lambda sid, buzon: run(root, buzon),
+                propios=[("pty", lambda: _puerto_mod().vigilar_pty(repo, en_seco=en_seco))])
             if en_seco:
                 print(f"reap en seco: {time.monotonic() - t0:.1f} s")
         finally:

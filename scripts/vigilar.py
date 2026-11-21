@@ -676,3 +676,27 @@ def reap_borrados(h, root: str, en_seco: bool = False,
         if candado is not None:
             candado.close()
     return lines
+
+
+def ciclo(h, root: str, en_seco: bool = False, entregar=None,
+          propios=()) -> None:
+    """Un `--reap` completo contra el puerto: los pasos comunes, en orden, cada
+    linea al log con su etiqueta (salvo en seco) y a stdout.
+
+    Es el unico lugar que encadena los pasos: los adapters llaman `ciclo` y no
+    repiten la secuencia. `propios` son los pasos que solo existen en un
+    harness, como pares `(etiqueta, fn() -> lineas)` que corren al final."""
+    pasos = [
+        ("aviso-dev", lambda: avisar_terminados(h, root, en_seco=en_seco)),
+        (None, lambda: reap_borrados(h, root, en_seco=en_seco)),
+        ("vigilante", lambda: vigilar_turnos(h, root, en_seco=en_seco)),
+        ("form-colgado", lambda: barrer_forms_colgados(h, root, en_seco=en_seco,
+                                                       entregar=entregar)),
+        ("busy-largo", lambda: avisar_busy_largo(h, root, en_seco=en_seco)),
+        *propios,
+    ]
+    for etiqueta, paso in pasos:
+        for line in paso():
+            if etiqueta and not en_seco:
+                wake_nucleo.log(root, etiqueta, line)
+            print(line)
