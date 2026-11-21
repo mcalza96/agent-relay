@@ -334,3 +334,24 @@ export function enforcePublicarSoloDueno(root, event, projectDir) {
     `publica releases en agent-relay-releases. Si hace falta un release, pide por buzón con ` +
     `\`relay inbox send ${root} ${destino} "[publicar] <motivo>"\` y sigue con otro encargo.`);
 }
+
+export function isMergearCommand(cmd) {
+  return shellSegments(cmd.split("<<")[0]).some(words => {
+    const args = [...words];
+    while (args.length && /^(?:\w+=|env$|command$|exec$|sudo$|nohup$)/.test(args[0])) args.shift();
+    const i = args.findIndex(word => basename(word) === "dev_worktree.py");
+    if (i >= 0) return args[i + 1] === "mergear";
+    const relay = args.findIndex(word => basename(word) === "relay");
+    return relay >= 0 && args[relay + 1] === "dev_worktree" && args[relay + 2] === "mergear";
+  });
+}
+
+export function enforceMergearSoloPo(root, event, projectDir) {
+  if (event.tool !== "shell" && event.tool !== "bash") return;
+  const command = event.input?.command || "";
+  if (!isMergearCommand(command)) return;
+  const rol = rolPregunta(event.sessionID || "unknown", projectDir, root);
+  if (rol.rol !== "dev" && rol.rol !== "pm") return;
+  logBloqueo(root, event.sessionID || "unknown", command, "mergear-solo-po", rol.detalle);
+  throw new Error(`bloqueado: mergear-solo-po (${rol.rol}, ${rol.detalle}). Solo PO/dueño ejecuta mergear.`);
+}
