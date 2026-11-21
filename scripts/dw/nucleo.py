@@ -1,0 +1,412 @@
+#!/usr/bin/env python3
+"""Primitivas compartidas de dev_worktree (git, recibos, worktrees)."""
+from __future__ import annotations
+
+from pathlib import Path
+from contextlib import closing
+import json
+import re
+import shlex
+import shutil
+import sqlite3
+import subprocess
+
+
+NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+
+
+MARKER = "scrum-dev.json"
+
+
+
+SHA = re.compile(r"^[0-9a-f]{40}(\^\{commit\})?$")
+
+
+_FIJAS = {("rev-parse", "--show-toplevel"), ("rev-parse", "--git-common-dir"),
+          ("rev-parse", "--path-format=absolute", "--git-common-dir")}
+
+
+_memo: dict = {}
+
+
+
+def _fija(args: tuple) -> bool:
+    """La respuesta no cambia mientras el repo exista: la raíz, el dir común o un sha completo."""
+    if args in _FIJAS:
+        return True
+    if len(args) != 2:
+        return False
+    if args[0] == "rev-parse":
+        return bool(SHA.match(args[1]))
+    # `show <sha>:<ruta>`: el contenido de un archivo en un commit fijo no cambia.
+    return args[0] == "show" and bool(SHA.match(args[1].partition(":")[0])) and ":" in args[1]
+
+
+
+def git(repo: str, *args: str) -> str:
+    # Un comando preguntaba lo mismo hasta 9 veces (QTEST-6 paso 8): las consultas fijas se
+    # recuerdan por proceso. HEAD y las ramas cambian, así que nunca se recuerdan.
+    clave = (repo, args) if _fija(args) else None
+    if clave in _memo:
+        return _memo[clave]
+    result = subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True)
+    if result.returncode:
+        raise ValueError(f"git {' '.join(args)}: {result.stderr.strip()}")
+    if clave:
+        _memo[clave] = result.stdout.strip()
+    return result.stdout.strip()
+
+
+
+def _id(value: str) -> str:
+    if not NAME.fullmatch(value):
+        raise ValueError("id de pedido inválido")
+    return value
+
+
+
+def _gitdir(path: str) -> Path | None:
+    dot = Path(path) / ".git"
+    if not dot.is_file():
+        return None
+    text = dot.read_text().strip()
+    if not text.startswith("gitdir: "):
+        return None
+    return (Path(path) / text[8:]).resolve()
+
+
+
+def metadata(path: str) -> dict | None:
+    """Solo worktrees creados por este ciclo; no consulta Git ni infiere la app del buzón."""
+    gd = _gitdir(path)
+    marker = gd / MARKER if gd else None
+    if marker is None or not marker.is_file():
+        return None
+    data = json.loads(marker.read_text())
+    if not isinstance(data, dict) or data.get("directory") != str(Path(path).resolve()):
+        raise ValueError("metadata de worktree inconsistente")
+    return data
+
+
+
+def _location(project: str, request_id: str) -> tuple[str, str]:
+    parent = Path(project).parent / ".scrum-worktrees" / Path(project).name
+    return str(parent / _id(request_id)), f"dev/{request_id}"
+
+
+
+def _line_path(root: str, name: str) -> Path:
+    return Path(root) / ".lineas" / f"{_id(name)}.json"
+
+
+
+def line(root: str, name: str) -> dict:
+    """Rama de integración de un PM (pm/<línea>): sus devs parten de ella y sale en un solo PR."""
+    path = _line_path(root, name)
+    if not path.is_file():
+        raise ValueError(f"la línea {name} no existe; ábrela con dev_worktree.py linea abrir")
+    data = json.loads(path.read_text())
+    if data.get("status") != "open":
+        raise ValueError(f"la línea {name} está cerrada; ábrela de nuevo con linea abrir")
+    return data
+
+
+
+def _link_modules(project: str, directory: str) -> None:
+    """Da al worktree un node_modules propio: clon copy-on-write del checkout principal.
+
+    Un symlink fuera de la raíz no sirve: Turbopack no compila fuera del worktree y `next dev`
+    responde 500 («Could not find the Next.js package»; medido 2026-11-13: symlink 500, clon 200).
+    El clon APFS (`cp -c`) tarda ~3 s y no ocupa disco hasta que algo cambia. Si el sistema de
+    archivos no clona, queda el symlink, que basta para tsc y tests. Un symlink previo al
+    node_modules del proyecto se reemplaza por el clon.
+    """
+    modules, target = Path(project) / "node_modules", Path(directory) / "node_modules"
+    if not modules.is_dir():
+        return
+    if target.is_symlink() and target.resolve() == modules.resolve():
+        target.unlink()
+    if target.exists() or target.is_symlink():
+        return
+    if subprocess.run(["git", "-C", directory, "check-ignore", "-q", "node_modules/"],
+                      capture_output=True).returncode != 0:
+        return
+    if subprocess.run(["cp", "-cR", str(modules), str(target)], capture_output=True).returncode != 0:
+        shutil.rmtree(target, ignore_errors=True)
+        target.symlink_to(modules, target_is_directory=True)
+
+
+
+def _ancestor(project: str, older: str, newer: str) -> bool:
+    clave = (project, "ancestro", older, newer)
+    if clave in _memo:
+        return _memo[clave]
+    result = subprocess.run(["git", "-C", project, "merge-base", "--is-ancestor", older, newer], capture_output=True)
+    if result.returncode > 1:
+        raise ValueError("no se pudo comprobar la ascendencia")
+    if SHA.match(older) and SHA.match(newer):  # entre dos commits fijos la respuesta no cambia
+        _memo[clave] = result.returncode == 0
+    return result.returncode == 0
+
+
+
+def _main_fresco(project: str) -> str:
+    """SHA de origin/main recién traído: todo worktree nace de ahí, nunca de un main local atrasado."""
+    git(project, "fetch", "origin", "main")
+    return git(project, "rev-parse", "refs/remotes/origin/main^{commit}")
+
+
+
+def _binding(root: str, project: str) -> str:
+    import gestion
+    project = str(Path(project).resolve())
+    top = git(project, "rev-parse", "--show-toplevel")
+    # La primera entrada de `worktree list` es el checkout principal: no cambia aunque se
+    # agreguen o retiren worktrees, así que se pregunta una vez por proceso.
+    clave = (project, "principal")
+    if clave not in _memo:
+        _memo[clave] = next((line[9:] for line in git(project, "worktree", "list", "--porcelain").splitlines()
+                             if line.startswith("worktree ")), "")
+    first = _memo[clave]
+    if str(Path(top).resolve()) != project or str(Path(first).resolve()) != project:
+        raise ValueError("project debe ser el checkout principal de la aplicación")
+    if Path(gestion.inbox_root(project)).resolve() != Path(root).resolve():
+        raise ValueError("el buzón no corresponde al proyecto explícito")
+    return project
+
+
+
+def receipt(root: str, request_id: str) -> Path:
+    return Path(root) / ".lanzar" / f"{_id(request_id)}.delivery"
+
+
+
+def _entry(root: str, request_id: str) -> dict:
+    import inbox
+    request_id = _id(request_id)
+    found = [entry for entry in inbox.launch_records(root) if entry.get("id") == request_id]
+    if len(found) != 1:
+        raise ValueError("pedido sin lanzamiento único registrado")
+    entry = found[0]
+    expected, _ = _location(entry.get("project", ""), request_id)
+    if entry.get("directory") != expected or not entry.get("base"):
+        raise ValueError("pedido sin worktree administrado verificable")
+    # codex/dev/ solo identifica entregas anteriores al 2026-11-11 (dueño: Codex
+    # fuera de la skill); las nuevas usan dev/. Se valida contra la rama
+    # registrada en el lanzamiento, no contra el prefijo.
+    if entry.get("branch") not in (f"dev/{request_id}", f"codex/dev/{request_id}"):
+        raise ValueError("pedido sin worktree administrado verificable")
+    _binding(root, entry["project"])
+    return entry
+
+
+
+def _proyectos_del_buzon(root: str) -> list[str]:
+    """Proyectos que este buzón ya conoce (lanzamientos, recibos, cola y líneas).
+
+    Un worktree manual no trae project en el pedido, pero vive en uno de estos
+    proyectos: el buzón solo atiende a uno normalmente. Sin tocar prepare ni gate.
+    """
+    import inbox
+    proyectos: list[str] = []
+
+    def _agrega(project: object) -> None:
+        if isinstance(project, str) and project and project not in proyectos:
+            proyectos.append(project)
+
+    for record in inbox.launch_records(root):
+        _agrega(record.get("project"))
+    lanzar = Path(root) / ".lanzar"
+    for path in sorted(lanzar.glob("*.delivery")) + sorted(lanzar.glob("*.json")):
+        try:
+            _agrega(json.loads(path.read_text()).get("project"))
+        except (OSError, ValueError):
+            continue
+    for path in sorted(Path(root, ".lineas").glob("*.json")):
+        try:
+            _agrega(json.loads(path.read_text()).get("project"))
+        except (OSError, ValueError):
+            continue
+    return proyectos
+
+
+
+def _manual(root: str, request_id: str) -> dict | None:
+    """Entrada reconstruida de un worktree administrado sin lanzamiento ni recibo
+    (DREAM-R1, sesiones manuales D-12): solo la metadata trae project/base/directory."""
+    for project in _proyectos_del_buzon(root):
+        directory, branch = _location(project, request_id)
+        if not Path(directory).exists():
+            continue
+        meta = metadata(directory)
+        if meta and all(meta.get(key) == value for key, value in
+                        (("id", request_id), ("project", project),
+                         ("branch", branch), ("directory", directory))) and meta.get("base"):
+            return {"id": request_id, "project": project, "branch": branch,
+                    "base": meta["base"], "gestion": meta.get("gestion"), "directory": directory}
+    return None
+
+
+
+def _clean(directory: str) -> None:
+    if git(directory, "status", "--porcelain", "--untracked-files=all"):
+        raise ValueError("el worktree tiene cambios sin commit o archivos sin seguimiento")
+
+
+
+def _commit(project: str, value: str) -> str:
+    if not re.fullmatch(r"[0-9a-fA-F]{7,40}", value):
+        raise ValueError("se requiere un SHA de commit")
+    return git(project, "rev-parse", f"{value}^{{commit}}")
+
+
+
+def _ruta_ticket(entry: dict) -> Path | None:
+    ticket = entry.get("ticket") or entry["id"].split("--")[0]
+    return next(iter(sorted(Path(entry["gestion"]).glob(f"*/tickets/{ticket}.md"))), None)
+
+
+def _reporte(entry: dict) -> Path | None:
+    """Ruta del reporte del ticket si el ticket existe en gestión; None si no hay ticket."""
+    tk = _ruta_ticket(entry)
+    return tk.parent.parent / "reports" / tk.name if tk is not None else None
+
+
+# Las devoluciones de C2-E1 (jszip) y C2-D3b (compatibilidad 2-arg) salieron de decisiones del dev
+# que el ticket no pedía; con esta sección el PM las ve antes de registrar-pr (dueño, 2026-11-13).
+DECISIONES = "Decisiones fuera del ticket"
+
+
+
+def _seccion(reporte: Path | None, titulo: str) -> str | None:
+    """La sección `## <titulo>` del reporte en una línea; None si no está."""
+    if reporte is None or not reporte.is_file():
+        return None
+    m = re.search(rf"^##\s*{re.escape(titulo)}\s*\n(.*?)(?=^##\s|\Z)",
+                  reporte.read_text(encoding="utf-8", errors="replace"), re.M | re.S)
+    return " ".join(m.group(1).split())[:600] if m else None
+
+
+
+def _idle(root: str, entry: dict, db_path: str) -> None:
+    """La sesión del dev terminó: idle en el runtime, o ya procesada por el reap, que es el único que
+    la borra; una sesión que falta sin ese registro no prueba nada y sigue bloqueando."""
+    import inbox
+    try:
+        with closing(sqlite3.connect(f"file:{Path(db_path).resolve()}?mode=ro", uri=True)) as db:
+            row = db.execute("select time_busy,time_idle from session_v2 where id=?", (entry["session"],)).fetchone()
+    except sqlite3.Error as exc:
+        raise ValueError(f"runtime no observable: {exc}") from exc
+    if row is None and entry.get("session") in inbox.devs_procesados(root):
+        return
+    if not row or not row[1] or (row[0] or 0) >= row[1]:
+        raise ValueError("la sesión no está observada como terminada/idle")
+
+
+
+def _integrated(entry: dict, sha: str, tip: str) -> None:
+    result = subprocess.run(["git", "-C", entry["project"], "merge-base", "--is-ancestor", tip, sha],
+                            capture_output=True)
+    if result.returncode == 0:
+        return
+    if result.returncode != 1:
+        raise ValueError("no se pudo comprobar la integración")
+    lines = git(entry["project"], "cherry", sha, tip, entry["base"]).splitlines()
+    if not lines or any(not line.startswith("- ") for line in lines):
+        raise ValueError("el commit entregado todavía no está integrado en main")
+
+
+
+def close_command(root: str, request_id: str, sha: str = "<SHA-main>") -> str:
+    return shlex.join(["python3", str(Path(__file__).resolve()), "cerrar", str(Path(root).resolve()),
+                       "--pedido", request_id, "--integrado", sha, "--sincronizar"])
+
+
+# Dueño 2026-11-17 (TEMPORIZADORES en costos): una auditoría de solo lectura no deja commit ni PR,
+# y su cierre quedaba a mano (worktree y rama ancla vivos, fila editada sin flujo). La Lane se lee
+# de STATUS.md, nunca de un flag: sin fila única o con otra Lane, el cierre sin merge falla.
+SOLO_LECTURA = "solo lectura"
+
+
+
+def lane(gestion: str, ticket: str) -> str | None:
+    """Lane normalizada de la única fila del ticket en los epic-*/STATUS.md; None si no hay una sola."""
+    import cierre_auto
+    filas = cierre_auto._filas(gestion, ticket)
+    if len(filas) != 1 or len(filas[0][2]) < 2:
+        return None
+    return " ".join(filas[0][2][1].strip("* ").lower().replace("-", " ").split())
+
+
+
+def close_sin_merge_command(root: str, request_id: str, reporte: str = "<ruta-del-reporte>") -> str:
+    return shlex.join(["python3", str(Path(__file__).resolve()), "cerrar", str(Path(root).resolve()),
+                       "--pedido", request_id, "--sin-merge", "--reporte", reporte])
+
+
+
+def _avanzar_main(project: str, remote: str) -> None:
+    """Avanza main local hasta el remoto (solo avance directo, sin reescribir historia).
+
+    Si el remoto no avanza al local, no hay nada que traer: se sigue con el
+    main local (M-154: cerrar acepta cualquier SHA de main, así que un local
+    que ya contiene al remoto sirve igual).
+    """
+    old = git(project, "rev-parse", "refs/heads/main")
+    if old == remote:
+        return
+    if _ancestor(project, remote, old):
+        return
+    ancestry = subprocess.run(["git", "-C", project, "merge-base", "--is-ancestor", old, remote], capture_output=True)
+    if ancestry.returncode == 1:
+        raise ValueError("main local diverge de origin/main; se conserva la historia y se requiere revisión antes de sincronizar")
+    if ancestry.returncode:
+        raise ValueError("no se pudo comprobar el avance directo de main")
+    for bloque in git(project, "worktree", "list", "--porcelain").split("\n\n"):
+        if "branch refs/heads/main" in bloque.splitlines():
+            checkout = bloque.splitlines()[0].removeprefix("worktree ")
+            if git(checkout, "status", "--porcelain"):
+                raise ValueError(f"main está en uso por un checkout con cambios ({checkout}); sincronízalo allí sin descartarlos")
+            git(checkout, "merge", "--ff-only", remote)  # limpio: avanzar es lo mismo que haría el dueño a mano
+            return
+    git(project, "update-ref", "refs/heads/main", remote, old)
+
+
+
+def _traer_main(project: str) -> str:
+    """fetch + avance directo de main local; retorna el tip remoto.
+
+    M-154: cerrar ya no exige un SHA esperado (acepta cualquier SHA de main
+    que contenga la entrega), así que no se compara contra un SHA previo.
+    """
+    git(project, "fetch", "origin", "main")
+    remote = git(project, "rev-parse", "refs/remotes/origin/main")
+    _avanzar_main(project, remote)
+    return remote
+
+
+
+def sync_main(project: str, expected: str) -> None:
+    """Actualiza solo main, nunca el checkout/index compartidos de otra rama."""
+    git(project, "fetch", "origin", "main")
+    remote = git(project, "rev-parse", "refs/remotes/origin/main")
+    if remote != expected:
+        raise ValueError("origin/main cambió; usa el SHA remoto actual y repite el cierre")
+    _avanzar_main(project, remote)
+
+
+
+def _retirar_worktree(project: str, directory: str, forzado: bool = False) -> None:
+    """Retira el worktree si existe; forzado borra aunque no esté integrado."""
+    if not Path(directory).exists():
+        return
+    if forzado:
+        subprocess.run(["git", "-C", project, "worktree", "unlock", directory], capture_output=True)
+        git(project, "worktree", "remove", "--force", directory)
+        return
+    git(project, "worktree", "unlock", directory)
+    try:
+        git(project, "worktree", "remove", directory)
+    except ValueError:
+        git(project, "worktree", "lock", "--reason", "cierre incompleto", directory)
+        raise

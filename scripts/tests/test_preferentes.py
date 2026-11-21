@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from test_dev_worktree import DevWorktreeFixture
 from integracion import salta_en_rapido
-import dev_worktree as dw
+from dw import entrega as dw_entrega, nucleo as dw_nucleo
 import focus
 import suite_semaforo as sem
 
@@ -125,7 +125,7 @@ class RegistroPreferenteTest(DevWorktreeFixture, unittest.TestCase):
         self.enterContext(patch.dict(os.environ, {sem.DIR_ENV: str(self.base / "sem")}))
         entry = self.launch()
         sha = self.commit(entry)
-        dw.deliver(str(self.root), entry["id"], sha, entry["directory"])
+        dw_entrega.deliver(str(self.root), entry["id"], sha, entry["directory"])
         ticket = self.root.parent / "epic-ejemplo" / "tickets" / "T-1.md"
         ticket.parent.mkdir(parents=True)
         ticket.write_text("# T-1\n\nclase: bug\n")
@@ -135,15 +135,16 @@ class RegistroPreferenteTest(DevWorktreeFixture, unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "gate en rojo"):
                 self.register_pr(entry, sha)
             self.assertIsNone(admision.call_args.args[0])
-            self.assertNotIn("pr", json.loads(dw.receipt(str(self.root), entry["id"]).read_text()))
+            self.assertNotIn("pr", json.loads(dw_nucleo.receipt(str(self.root), entry["id"]).read_text()))
             rojo.unlink()
             ticket.write_text("# T-1\n\nclase: bug\nclase-validada: PO\n")
             self.assertEqual(self.register_pr(entry, sha)["pr_head"], sha)
             self.assertIsNotNone(admision.call_args.args[0])
             self.assertFalse(admision.call_args.args[0].exists())
+            previas = admision.call_count
             self.assertEqual(self.register_pr(entry, sha)["pr_head"], sha)
-            self.assertEqual(admision.call_count, 2)
+            self.assertEqual(admision.call_count, previas)
         filas = [json.loads(linea) for linea in
                  (self.root.parent / ".sesiones" / "gates.jsonl").read_text().splitlines()]
-        self.assertEqual([(f["clase"], f["resultado"]) for f in filas],
+        self.assertEqual([(f["clase"], f["resultado"]) for f in filas if "clase" in f],
                          [("mejora", "rojo"), ("bug", "ok")])

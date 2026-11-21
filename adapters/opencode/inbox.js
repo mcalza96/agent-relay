@@ -20,9 +20,10 @@
 // que escribe en `inbox/.lanzar/`. El plugin observa esa carpeta y arranca la sesión del dev con
 // `opencode run`. Vive en el servicio (igual que wake.py) porque un hijo del shell del PM no
 // sobrevive al turno. Tope: 10 devs en la máquina, sin tope por PM (documentado en lanzar.py).
+import { createHash } from "node:crypto";
 import { execFileSync, spawn } from "node:child_process";
-import { watch } from "node:fs";
-import { existsSync } from "node:fs";
+import { existsSync, linkSync, readFileSync, realpathSync, renameSync, rmSync, watch, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { raizGestion } from "../lib/gestion.js";
@@ -38,6 +39,73 @@ const RELAY = process.env.RELAY_PY || join(SCRIPTS, "relay.py");
 const LANZAR = join(SCRIPTS, "../adapters/opencode/lanzar.py");
 const timers = new Map();
 let lanzarTimer = null;
+
+// LANZAR-LIDER: una sola instancia corre el barrido (lanzar.py + --reap cada
+// 60 s); las demás no lanzan procesos. Mismo protocolo que
+// scripts/barrido_lider.py (TTL_S, nombre de archivo, forma del JSON): este
+// lado decide SIN lanzar procesos (lee el archivo y prueba el pid con
+// kill 0); lanzar.py y wake.py --reap lo revalidan en Python por si alguien
+// los invoca a mano. Un buzón = un líder: buzones distintos barren en
+// paralelo sin bloquearse entre sí.
+const BARRIDO_TTL_S = 150; // 2,5 ticks: un tick lento no pierde el liderazgo
+const BARRIDO_ENV = "AGENT_RELAY_BARRIDO_DIR"; // solo tests: aísla el candado
+
+function barridoRuta(buzon) {
+  let real;
+  try { real = realpathSync(buzon); } catch { return null; }
+  // Opción c: latido directo en el temporal del sistema, sin subdirectorio y
+  // sin crear nada (crear directorios tripea test_buzon_huerfano). AGENT_RELAY_BARRIDO_DIR
+  // apunta a un directorio que crea el test; en producción es tmpdir(), que existe.
+  const sello = createHash("sha1").update(real).digest("hex").slice(0, 16);
+  return join(process.env[BARRIDO_ENV] || tmpdir(), `agent-relay-barrido-lider-${sello}.json`);
+}
+
+function pidVivo(pid) {
+  try { process.kill(pid, 0); return true; }
+  catch (e) { return e?.code === "EPERM"; } // sin permiso pero vivo
+}
+
+function esLider(buzon) {
+  const ruta = barridoRuta(buzon);
+  if (!ruta) return false;
+  const yo = process.pid;
+  const ahora = Date.now() / 1000;
+  const latido = () => JSON.stringify({ pid: yo, proyecto: buzon, ts: ahora });
+  const reclamar = () => {
+    // tmp + link atómico: uno gana la carrera; quien lee ve el latido entero o nada
+    const tmp = `${ruta}.${yo}.${Date.now()}.tmp`;
+    try {
+      writeFileSync(tmp, latido());
+      try { linkSync(tmp, ruta); return true; }
+      catch { return false; } // otro ganó la carrera: no se lanzan procesos
+    } catch { return false; }
+    finally { try { rmSync(tmp, { force: true }); } catch {} }
+  };
+  let actual = null;
+  try { actual = JSON.parse(readFileSync(ruta, "utf8")); } catch {} // sin latido o corrupto
+  const vigente = (a) => a && typeof a.pid === "number" && typeof a.ts === "number"
+    && a.pid !== yo && ahora - a.ts < BARRIDO_TTL_S && pidVivo(a.pid);
+  if (actual && typeof actual.pid === "number" && typeof actual.ts === "number") {
+    if (actual.pid === yo) {
+      const tmp = `${ruta}.${yo}.tmp`;
+      try { writeFileSync(tmp, latido()); renameSync(tmp, ruta); } catch {}
+      return true;
+    }
+    if (vigente(actual)) return false; // hay líder vivo: no se lanzan procesos
+  }
+  // Sin líder vigente: reclamo directo por link (nunca se borra antes de
+  // reclamar: eso duplicaba líderes). Si otro reclamó entre medio, se
+  // revalida; solo el relevo de un resto toma el archivo con rename atómico.
+  if (reclamar()) return true; // nadie reclamaba: el link decidió
+  try { actual = JSON.parse(readFileSync(ruta, "utf8")); } catch { actual = null; }
+  if (vigente(actual)) return false; // otro reclamó entre medio y está vigente
+  const respaldo = `${ruta}.relevo-${yo}-${Date.now()}`;
+  try { renameSync(ruta, respaldo); } // toma atómica del resto: solo uno gana
+  catch { return false; } // otro relevó antes
+  const gane = reclamar();
+  try { rmSync(respaldo, { force: true }); } catch {}
+  return gane;
+}
 
 function wake(file) {
   const m = /^([A-Za-z0-9][A-Za-z0-9._-]*)\.md$/.exec(file ?? "");
@@ -61,6 +129,7 @@ function lanzarKick() {
   if (lanzarTimer) clearTimeout(lanzarTimer);
   lanzarTimer = setTimeout(() => {
     lanzarTimer = null;
+    if (!esLider(root())) return; // solo el líder lanza procesos
     run("python3", LANZAR, root(), "--repo", PROJECT);
   }, 800);
 }
@@ -91,13 +160,20 @@ return {
       if (!armed) return;
       try { watchers.push(watch(r, (_, file) => { wake(file); if (file === ".lanzar") lanzarKick(); })); } catch {}
       const qdir = join(r, ".lanzar");
-      try { if (existsSync(qdir)) watchers.push(watch(qdir, () => lanzarKick())); } catch {}
+      // Solo los pedidos (*.json) patean el lanzador: tick.log, claims y
+      // bloqueos también cambian esta carpeta, y patear por ellos armaba un
+      // auto-bucle (medido: 1641 ticks omitidos/min en agent-relay).
+      try { if (existsSync(qdir)) watchers.push(watch(qdir, (_, f) => {
+        if (typeof f === "string" && f.endsWith(".json")) lanzarKick();
+      })); } catch {}
       lanzarKick(); // a queue left from before the restart or the move
     };
     arm();
     setInterval(() => {
       arm();
-      run("python3", LANZAR, root(), "--repo", PROJECT);   // the retry re-evaluates freed caps
+      const buz = root();
+      if (!existsSync(buz) || !esLider(buz)) return; // una sola instancia corre el barrido
+      run("python3", LANZAR, buz, "--repo", PROJECT);   // the retry re-evaluates freed caps
       try {
         const [cmd, ...args] = relayCmdPara(PROJECT, RELAY, "despertar", "--reap", PROJECT);
         run(cmd, ...args); // the app repo, never the mailbox: its commits carry the candados

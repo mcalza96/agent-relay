@@ -17,7 +17,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "adapters/opencode"))
 import test_dev_worktree as fixtures  # noqa: E402
-import dev_worktree as dw  # noqa: E402
+from dw import entrega as dw_entrega, gate as dw_gate, nucleo as dw_nucleo  # noqa: E402
 import inbox  # noqa: E402
 import lanzar  # noqa: E402
 
@@ -27,7 +27,7 @@ class GateFueraCandadoTest(fixtures.DevWorktreeFixture, unittest.TestCase):
     def _entregado(self, request="T-9--PM-test--001"):
         e = self.launch(request)
         sha = self.commit(e)
-        dw.deliver(str(self.root), e["id"], sha, e["directory"])
+        dw_entrega.deliver(str(self.root), e["id"], sha, e["directory"])
         return e, sha
 
     def test_gate_lento_no_retiene_el_candado(self):
@@ -41,7 +41,7 @@ class GateFueraCandadoTest(fixtures.DevWorktreeFixture, unittest.TestCase):
             time.sleep(5)
             return tip
 
-        with patch.object(dw, "gate", side_effect=gate_lento):
+        with patch.object(dw_gate, "gate", side_effect=gate_lento):
             with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
                 futuro = pool.submit(self.register_pr, e, sha)
                 self.assertTrue(empezado.wait(10), "el gate simulado no arrancó")
@@ -61,10 +61,10 @@ class GateFueraCandadoTest(fixtures.DevWorktreeFixture, unittest.TestCase):
             self.pr_sha = otro
             return tip
 
-        with patch.object(dw, "gate", side_effect=gate_que_mueve_head):
+        with patch.object(dw_gate, "gate", side_effect=gate_que_mueve_head):
             with self.assertRaisesRegex(ValueError, "cambió durante el gate"):
                 self.register_pr(e, sha)
-        vigente = json.loads(dw.receipt(str(self.root), e["id"]).read_text())
+        vigente = json.loads(dw_nucleo.receipt(str(self.root), e["id"]).read_text())
         self.assertNotIn("pr", vigente)
 
     def test_tick_con_candado_tomado_sale_0_sin_bloquearse(self):

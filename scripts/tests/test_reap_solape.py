@@ -23,6 +23,7 @@ from unittest.mock import patch
 HERE = os.path.dirname(__file__)
 sys.path.insert(0, os.path.join(HERE, "../../adapters/opencode"))
 import wake  # noqa: E402
+import wake_nucleo
 
 TIMEOUT = 10
 
@@ -100,15 +101,15 @@ class DobleReapTest(unittest.TestCase):
         wt = os.path.join(self.tmp.name, "wt1")
         _git(self.repo, "worktree", "add", wt)
         self.addCleanup(_git, self.repo, "worktree", "remove", "--force", wt)
-        self.assertEqual(wake.reap_lock_path(self.repo), wake.reap_lock_path(wt))
-        tomado = wake._reap_try_lock(self.repo)
+        self.assertEqual(wake_nucleo.reap_lock_path(self.repo), wake_nucleo.reap_lock_path(wt))
+        tomado = wake_nucleo._reap_try_lock(self.repo)
         self.assertIsNotNone(tomado)
         try:
-            self.assertIsNone(wake._reap_try_lock(wt),
+            self.assertIsNone(wake_nucleo._reap_try_lock(wt),
                               "el worktree no ve el candado del repo")
         finally:
             tomado.close()
-        libre = wake._reap_try_lock(wt)
+        libre = wake_nucleo._reap_try_lock(wt)
         try:
             self.assertIsNotNone(libre)
         finally:
