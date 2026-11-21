@@ -2548,6 +2548,29 @@ def _previa_fusion(project: str, main: str, head: str) -> tuple:
                      "no se mergeó")
 
 
+# QTEST-4 (dueño, 2026-11-20): `python -m unittest` sale con código 5 y
+# "NO TESTS RAN" cuando no descubre ningún test (pytest: 5 y "no tests
+# ran"). Ese código no es rojo: es no haber probado nada. Antes contaba
+# como rojo y el candado pasaba sin detectar nada.
+_VACIA_RE = re.compile(r"Ran 0 tests|NO TESTS RAN|no tests ran|no tests collected", re.IGNORECASE)
+_ALGUN_TEST_RE = re.compile(r"Ran [1-9]\d* tests?", re.IGNORECASE)
+
+
+def _suite_vacia(codigo: int, salida: str) -> bool:
+    """True si la corrida no corrió ningún test (nada que detectar).
+
+    Código 5 (unittest y pytest: suite vacía) o el marcador en la salida;
+    si la salida muestra tests corridos, no está vacía aunque el código sea 5
+    (un gate ajeno puede usar ese código para otra cosa).
+    """
+    texto = salida or ""
+    if _ALGUN_TEST_RE.search(texto):
+        return False
+    if codigo == 5:
+        return True
+    return bool(_VACIA_RE.search(texto))
+
+
 def _tests_del_pr(project: str, base: str, head: str) -> list:
     """Rutas de test que el PR agrega o modifica y existen en el head.
 
@@ -2619,7 +2642,8 @@ def _rojo_sin_fix(project: str, base: str, head: str, *, ticket: str | None = No
 
     Devuelve None (detecta) o el motivo de excepción (refactor sin cambio de
     comportamiento, declarado con --sin-rojo en registrar-pr). Sin tests que
-    correr y sin motivo, o si ningún test falla sin el fix, rechaza: no registra.
+    correr y sin motivo, si ningún test falla sin el fix, o si la corrida
+    acotada no corrió ningún test (QTEST-4: pase vacuo), rechaza: no registra.
     Un colgado (tope) no prueba nada: deja su fila y rechaza (fail-closed).
     """
     motivo = (sin_rojo or "").strip() or None
@@ -2649,6 +2673,7 @@ def _rojo_sin_fix(project: str, base: str, head: str, *, ticket: str | None = No
             'sin cambio de comportamiento con --sin-rojo "<motivo>" en registrar-pr; no se registra')
     if shutil.which("python3") is None:
         raise ValueError("rojo sin el fix: sin python3 no se pueden correr los tests del PR; no se registra")
+    muestra = ", ".join(modulos[:3]) + (" …" if len(modulos) > 3 else "")
 
     def superponer(directorio: str) -> None:
         for ruta in rutas:
@@ -2659,17 +2684,33 @@ def _rojo_sin_fix(project: str, base: str, head: str, *, ticket: str | None = No
             destino.write_text(git(project, "show", f"{head}:{ruta}"))
 
     try:
-        paso = _correr_en_temporal(project, base, "python3 -m unittest " + " ".join(modulos),
-                                   superponer) == 0
+        # QTEST-4 en el rojo acotado (fusión con main): la salida se captura
+        # para detectar la suite vacía; un 0 tests con código 0 es un pase
+        # vacuo, no un rojo confirmado.
+        import contextlib
+        import io
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            codigo = _correr_en_temporal(project, base, "python3 -m unittest " + " ".join(modulos),
+                                         superponer)
+        salida = buf.getvalue()
+        if salida:
+            sys.stdout.write(salida)
     except TopeExcedido:
         _fila_rojo(project, ticket, pr, inicio, carga, time.monotonic() - t0, "tope")
         raise ValueError("rojo sin el fix: la corrida acotada excedió el tope; no prueba nada "
                          "y no se registra") from None
-    _fila_rojo(project, ticket, pr, inicio, carga, time.monotonic() - t0, "ok" if paso else "rojo")
-    if not paso:
+    if _suite_vacia(codigo, salida):
+        _fila_rojo(project, ticket, pr, inicio, carga, time.monotonic() - t0, "vacia")
+        raise ValueError(
+            "rojo sin el fix: la corrida acotada sobre la base no corrió ningún test "
+            f"(código {codigo}) sobre ({muestra}): el candado pasaría sin haber probado nada. "
+            "Agrega un test que detecte el cambio, o declara la excepción con "
+            '--sin-rojo "<motivo>" en registrar-pr; no se registra')
+    _fila_rojo(project, ticket, pr, inicio, carga, time.monotonic() - t0, "ok" if codigo == 0 else "rojo")
+    if codigo != 0:
         _cachear_rojo(project, base, head, "detecta")
         return None
-    muestra = ", ".join(modulos[:3]) + (" …" if len(modulos) > 3 else "")
     raise ValueError(f"rojo sin el fix: los tests del PR pasan sobre la base ({muestra}). "
                      "Ningún test detecta el cambio: agrega uno que falle sin él, o declara "
                      'la excepción con --sin-rojo "<motivo>" en registrar-pr; no se registra')

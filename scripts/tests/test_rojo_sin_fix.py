@@ -59,7 +59,7 @@ class RojoSinFixTest(unittest.TestCase):
     def test_base_sin_tests_bloquea(self):
         base = self._base_sin_tests()
         head = self.commit({"src.py": "def f(): return 2\n"})
-        with self.assertRaisesRegex(ValueError, "ningún test.*--sin-rojo"):
+        with self.assertRaisesRegex(ValueError, "no agrega ni modifica tests ejecutables.*--sin-rojo"):
             dw._rojo_sin_fix(str(self.repo), base, head)
 
     def test_base_sin_tests_con_motivo_pasa(self):
@@ -116,8 +116,8 @@ class SinRojoSubcomandoTest(unittest.TestCase):
 
     El hueco era que solo el test unitario pasaba el flag a la función: el error lo
     sugería pero ningún subcomando lo definía. Estos tests invocan `dw.main(argv)` con
-    GH y merge simulados y gate real, y cubren por la vía real también el mensaje viejo
-    («el gate pasa con la producción de la base»): esa rama tampoco perdonaba con motivo.
+    GH y merge simulados y gate real, y cubren por la vía real también el mensaje
+    nuevo («los tests del PR pasan sobre la base»): esa rama tampoco perdonaba sin motivo.
     """
 
     def setUp(self):
@@ -186,10 +186,10 @@ class SinRojoSubcomandoTest(unittest.TestCase):
         return self.git("rev-parse", "HEAD")
 
     def cabeza_vacia_real(self):
-        """Head verde cuyo revertido queda sin tests: `testx.py` lo descubre
-        unittest (`test*.py`) pero ES_TEST no lo clasifica como test, así que
-        `revertir` lo borra (producción nueva) y la corrida en la base da
-        código 5. Sin este rodeo, `gate()` rechaza (5) antes de llegar."""
+        """Head que en la base no aporta tests ejecutables: `testx.py` no lo
+        clasifica ES_TEST como test, así que el rojo acotado lo rechaza antes
+        de correr (ROJO-EN-REGISTRO). Sin este rodeo, `gate()` rechaza (5)
+        antes de llegar."""
         self.base_sin_tests()
         return self.cabeza_en_rama({"src.py": "def f(): return 2\n", "testx.py": TEST_QUE_DETECTA})
 
@@ -205,14 +205,14 @@ class SinRojoSubcomandoTest(unittest.TestCase):
         rc, data, err = self.por_argv(head, ["--pr", "7"])
         self.assertEqual(rc, 2)
         self.assertIsNone(data)
-        self.assertRegex(err, "ningún test.*--sin-rojo")
+        self.assertRegex(err, "no agrega ni modifica tests ejecutables.*--sin-rojo")
 
-    def test_subcomando_cubre_mensaje_viejo_gate_pasa_en_base(self):
+    def test_subcomando_cubre_rojo_pasa_en_base(self):
         head = self.cabeza_en_rama({"src.py": "def f(): return 2\n", "test_src.py": TEST_TAUTOLOGICO})
         rc, data, err = self.por_argv(head, ["--pr", "7"])
         self.assertEqual(rc, 2)
         self.assertIsNone(data)
-        self.assertIn("el gate pasa con la producción de la base", err)
+        self.assertIn("los tests del PR pasan sobre la base", err)
 
     def test_sin_rojo_perdona_gate_que_pasa_en_base(self):
         head = self.cabeza_en_rama({"src.py": "def f(): return 2\n", "test_src.py": TEST_TAUTOLOGICO})
