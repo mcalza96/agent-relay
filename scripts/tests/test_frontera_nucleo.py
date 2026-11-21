@@ -1,6 +1,8 @@
 """Candado AST para mantener la política común fuera de los adapters."""
 from __future__ import annotations
 
+CANDADO_GLOBAL = True
+
 import ast
 import posixpath
 import re
