@@ -21,6 +21,9 @@ sys.path.insert(0, os.path.join(HERE, "../../adapters/opencode"))
 import wake  # noqa: E402
 import wake_nucleo  # noqa: E402
 
+# Candado global: mira toda la suite o todo el árbol; el gate incremental lo corre siempre.
+CANDADO_GLOBAL = True
+
 # Funciones y constantes movidas de adapters/opencode/wake.py a scripts/wake_nucleo.py.
 MOVIDOS = (
     "log_path", "log", "_notify_po_bloqueo", "_stale_bloqueos", "woken_ids",
