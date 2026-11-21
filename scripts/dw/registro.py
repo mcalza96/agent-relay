@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from pathlib import Path
 import json
+import os
 import re
 import sys
-from .gate import _gate_registro, _previa_fusion, _rojo_sin_fix, _traer_revision
+from .gate import GATES, _gate_registro, _previa_fusion, _rojo_sin_fix, _traer_revision
 from .lineas import _line_requests, sync_line
 from .nucleo import DECISIONES, _ancestor, _commit, _entry, _integrated, _reporte, _ruta_ticket, _seccion, git, line, receipt
 
@@ -165,6 +166,84 @@ def _autosincronizar(root: str, entry: dict, pr: int, observado: dict) -> dict:
 
 
 
+def _estado_gate_head(project: str, pr: int, head: str) -> str | None:
+    """ok | rojo | None: veredicto del gate sobre el head actual del otro PR.
+
+    Última fila de gate con veredicto (etapa None: ok|rojo|tope; etapa
+    incremental: ok-incremental|rojo|tope) para ese (proyecto, pr, sha) en
+    `<gestion>/.sesiones/gates.jsonl` — el mismo criterio de `_gate_base_de`.
+    Sin filas el head es nuevo y el PM está corrigiendo. Total: sin archivo o
+    ilegible → None (no bloquea, igual que lo no verificable).
+    """
+    import gestion
+    ruta = Path(gestion.raiz_gestion(project)) / ".sesiones" / GATES
+    try:
+        lineas = ruta.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return None
+    nombre = os.path.basename(os.path.abspath(project))
+    estado = None
+    for linea in lineas:
+        try:
+            fila = json.loads(linea)
+        except ValueError:
+            continue
+        if fila.get("proyecto") != nombre or fila.get("pr") != pr:
+            continue
+        if fila.get("sha") != head:
+            continue
+        if fila.get("etapa") is None:
+            if fila.get("resultado") not in ("ok", "rojo", "tope"):
+                continue
+        elif fila.get("etapa") == "incremental":
+            if fila.get("resultado") not in ("ok-incremental", "rojo", "tope"):
+                continue
+        else:
+            continue
+        estado = "ok" if fila.get("resultado") in ("ok", "ok-incremental") else "rojo"
+    return estado
+
+
+
+def _devuelto_en_tablero(root: str, project: str, pr: int) -> bool:
+    """True si la fila del tablero del ticket de ese PR está en `returned`.
+
+    M-1670: la devolución no se lee de `.sesiones/revisiones.jsonl` (no existe;
+    FLUJO-PR-CANONICO recién lanzado, sin esquema que adivinar). Se busca el
+    ticket en `inbox/.lanzar/*.delivery` por `pr` (ticket del delivery, o el
+    prefijo del id antes de `--`) y se lee su fila (`epic-*/STATUS.md`) con
+    `status.estado_de`. Sin delivery único o sin fila única → False: este
+    motivo no levanta el bloqueo.
+    """
+    import cierre_auto
+    import gestion
+    import status
+    tickets = set()
+    for path in sorted((Path(root) / ".lanzar").glob("*.delivery")):
+        try:
+            data = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        otro = data.get("pr")
+        if not isinstance(otro, int) or isinstance(otro, bool) or otro != pr:
+            continue
+        ticket = data.get("ticket")
+        if not isinstance(ticket, str) or not ticket:
+            ticket = cierre_auto.ticket_de_pedido(data.get("id") or "")
+        if not ticket:
+            continue
+        tickets.add(ticket)
+    if len(tickets) != 1:
+        return False
+    filas = cierre_auto._filas(gestion.raiz_gestion(project), next(iter(tickets)))
+    if len(filas) != 1:
+        return False
+    return status.estado_de(filas[0][2][3]) == "returned"
+
+
+
 def _solapado_con_otro_pr(root: str, entry: dict, project: str, pr: int, head: str, main: str) -> tuple | None:
     """(otro_pr, [archivos]) si otro PR registrado y abierto toca los mismos archivos, o None.
 
@@ -173,6 +252,12 @@ def _solapado_con_otro_pr(root: str, entry: dict, project: str, pr: int, head: s
     candidato + diffs locales por merge-base; sin suites. Solo deliveries
     pendientes con otro PR; la propia línea se mueve junta y no se bloquea a
     sí misma; lo cerrado o no verificable no bloquea.
+
+    SOLAPE-ETERNO: solo bloquea un PR **en vuelo** hacia main. Para su head
+    actual hay un gate ok (fila ok|ok-incremental en gates.jsonl) y la fila del
+    tablero de su ticket no está en `returned` (M-1670: la devolución se lee del
+    tablero con `status.estado_de`, no de revisiones.jsonl). Gate rojo o head
+    nuevo sin gate no bloquean (el PM está corrigiendo).
     """
     import pr_watch
     try:
@@ -197,7 +282,10 @@ def _solapado_con_otro_pr(root: str, entry: dict, project: str, pr: int, head: s
             continue
         try:
             identidad = pr_watch.pull_identity(project, otro, require_open=True)
-            _traer_revision(project, otro, identidad["pr_head"])
+            if _estado_gate_head(project, otro, identidad["pr_head"]) != "ok":
+                continue  # gate rojo o head nuevo sin gate: el PM está corrigiendo
+            if _devuelto_en_tablero(root, project, otro):
+                continue  # fila del tablero en returned: devuelto, no está en vuelo
             base_otra = git(project, "merge-base", main, identidad["pr_head"])
         except ValueError:
             continue
