@@ -36,6 +36,9 @@ RAIZ = SCRIPTS.parent
 sys.path.insert(0, str(SCRIPTS))
 import relay  # noqa: E402
 
+# Candado global: mira toda la suite o todo el árbol; el gate incremental lo corre siempre.
+CANDADO_GLOBAL = True
+
 # Puntos que arman invocaciones (ticket: skill, prompts, plugins JS, lanzador,
 # pr_watch). Los .py directos bajo scripts/ quedan fuera del grep: solo sus
 # docstrings de uso, que no se ejecutan.

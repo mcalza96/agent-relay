@@ -187,6 +187,18 @@ class SemaforoGateTest(DevWorktreeFixture, unittest.TestCase):
     def test_gate_con_slot_heredado_espurio_cuenta_propio(self):
         # Regresion del gate real (registrar-pr con SLOT del padre ya
         # puesto): el gate cuenta su propio cupo y no toca el entorno.
+        # Hermetico ante el gate: establece la condicion no-hija el mismo
+        # (sin HIJO heredado del entorno del gate que lo corre).
+        guardadas = {v: os.environ.pop(v, None) for v in (sem.SLOT_ENV, sem.HIJO_ENV)}
+
+        def _restaurar():
+            for var, valor in guardadas.items():
+                if valor is None:
+                    os.environ.pop(var, None)
+                else:
+                    os.environ[var] = valor
+
+        self.addCleanup(_restaurar)
         with patch.dict(os.environ, {sem.DIR_ENV: str(self.base / "sem"),
                                      sem.SLOT_ENV: "2"}):
             self._corre_gate_y_fila()
