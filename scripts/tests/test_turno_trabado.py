@@ -129,6 +129,54 @@ class BusyLargoTest(unittest.TestCase):
         self.assertFalse(os.path.exists(
             os.path.join(self.root, wake.BUSY_LARGO_MARCA)))
 
+    def test_sesion_que_deja_busy_pierde_su_clave_en_la_misma_pasada(self):
+        self.busy("ses_trabada", tool="question", hace_min=40)
+        self.assertEqual(len(wake.avisar_busy_largo(
+            self.project, wake.DB, ahora_ms=self.ahora)), 1)
+        marca = os.path.join(self.root, wake.BUSY_LARGO_MARCA)
+        with open(marca, encoding="utf-8") as f:
+            self.assertEqual(len([l for l in f if l.strip()]), 1)
+        # La sesión deja busy: queda idle sin tocar sus mensajes.
+        self.db.execute("update session_v2 set time_busy = 1, time_idle = 2"
+                        " where id = 'ses_trabada'")
+        self.db.commit()
+        self.assertEqual(wake.avisar_busy_largo(
+            self.project, wake.DB, ahora_ms=self.ahora), [])
+        with open(marca, encoding="utf-8") as f:
+            self.assertEqual([l.strip() for l in f if l.strip()], [])
+
+    def test_sesion_que_desaparece_pierde_su_clave_y_la_otra_sigue(self):
+        self.busy("ses_vieja", tool="question", hace_min=40)
+        self.busy("ses_nueva", tool="shell", hace_min=35)
+        self.assertEqual(len(wake.avisar_busy_largo(
+            self.project, wake.DB, ahora_ms=self.ahora)), 2)
+        marca = os.path.join(self.root, wake.BUSY_LARGO_MARCA)
+        # La sesión vieja desaparece de la base: su clave se poda, la otra queda.
+        self.db.execute("delete from session_v2 where id = 'ses_vieja'")
+        self.db.execute("delete from session_message where session_id = 'ses_vieja'")
+        self.db.commit()
+        self.assertEqual(wake.avisar_busy_largo(
+            self.project, wake.DB, ahora_ms=self.ahora), [])
+        with open(marca, encoding="utf-8") as f:
+            resto = [l.strip() for l in f if l.strip()]
+        self.assertEqual(len(resto), 1, resto)
+        self.assertTrue(resto[0].startswith("ses_nueva "), resto)
+
+    def test_sesion_aun_busy_mismo_cuelgue_conserva_marca_y_no_reavisa(self):
+        self.busy("ses_trabada", tool="question", hace_min=40)
+        self.assertEqual(len(wake.avisar_busy_largo(
+            self.project, wake.DB, ahora_ms=self.ahora)), 1)
+        marca = os.path.join(self.root, wake.BUSY_LARGO_MARCA)
+        with open(marca, encoding="utf-8") as f:
+            antes = [l.strip() for l in f if l.strip()]
+        self.assertEqual(len(antes), 1)
+        # Mismo cuelgue, sigue busy: no re-avisa y la marca sigue valiendo.
+        self.assertEqual(wake.avisar_busy_largo(
+            self.project, wake.DB, ahora_ms=self.ahora), [])
+        with open(marca, encoding="utf-8") as f:
+            despues = [l.strip() for l in f if l.strip()]
+        self.assertEqual(antes, despues)
+
     def test_otro_tool_tambien_avisa_y_otro_cuelgue_rearma(self):
         self.busy("ses_shell", tool="shell", hace_min=35)
         lines = wake.avisar_busy_largo(self.project, wake.DB, ahora_ms=self.ahora)
