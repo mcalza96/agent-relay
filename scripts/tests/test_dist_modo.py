@@ -1,10 +1,12 @@
 """Candados DIST-MODO: cada proyecto declara binario o código.
 
 1. Clave `relay` en .scrum.toml: "binario" (o una ruta a un .pyz) activa el
-   binario; sin la clave, o con cualquier otro valor, vale lo de hoy (código).
+   binario; "codigo" o la ausencia de la clave vale lo de hoy; cualquier
+   otro valor falla explícito (R2: un typo como `binaro` no cae a código).
 2. Punto único: hooks, plugins .js y wakes resuelven el ejecutable leyendo
    esa clave (`relay.resuelve` / `relay.cita_para` en Python, `relayCmdPara`
-   en JS; ambas gramáticas leen lo mismo).
+   en JS; ambas gramáticas leen lo mismo, con la misma semántica: sin .pyz
+   falla claro y RELAY_PY solo vale en modo código, R2).
 3. `relay init` en modo binario escribe la clave y deja relay.pyz + stubs al
    binario.
 
@@ -64,7 +66,7 @@ class ModoRelayTest(unittest.TestCase):
                 "relay = binario\n": ("binario", "relay.pyz"),
                 'relay = "BINARIO"\n': ("binario", "relay.pyz"),
                 'relay = "codigo"\n': ("codigo", None),
-                'relay = "otro"\n': ("codigo", None),
+                'relay = "CODIGO"\n': ("codigo", None),
                 'relay = "/x/relay-1.pyz"\n': ("binario", "/x/relay-1.pyz"),
                 'relay = "dist/relay.pyz"\n': ("binario", "dist/relay.pyz"),
                 'gestion = "g"\nrelay = "binario"  # piloto\n': ("binario", "relay.pyz"),
@@ -78,12 +80,56 @@ class ModoRelayTest(unittest.TestCase):
                                 else pyz)
                     self.assertEqual(gestion.ruta_binario(tmp), esperado, contenido)
 
+    def test_valor_desconocido_falla_explicito(self):
+        # R2.1: un typo como «binaro» no cae en silencio a código.
+        with tempfile.TemporaryDirectory() as tmp:
+            toml = Path(tmp) / ".scrum.toml"
+            for contenido in ('relay = "otro"\n', 'relay = "binaro"\n',
+                              "relay = otro\n"):
+                with self.subTest(contenido=contenido):
+                    toml.write_text(contenido, encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, "desconocido"):
+                        gestion.modo_relay(tmp)
+                    with self.assertRaisesRegex(ValueError, "desconocido"):
+                        gestion.ruta_binario(tmp)
+                    with self.assertRaisesRegex(ValueError, "desconocido"):
+                        relay.resuelve(tmp)
+
+    def test_relay_py_solo_en_modo_codigo(self):
+        # R2.2: Python respeta RELAY_PY igual que el JS, solo en modo código.
+        with tempfile.TemporaryDirectory() as tmp:
+            viejo = os.environ.get("RELAY_PY")
+            os.environ["RELAY_PY"] = "/tmp/otro-relay.py"
+            try:
+                self.assertEqual(relay.resuelve(tmp),
+                                 ["python3", "/tmp/otro-relay.py"])
+            finally:
+                if viejo is None:
+                    del os.environ["RELAY_PY"]
+                else:
+                    os.environ["RELAY_PY"] = viejo
+
+    def test_install_binario_exige_el_pyz_declarado(self):
+        # R2.2: install verifica el .pyz declarado (no solo el de la raíz).
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / ".scrum.toml").write_text('relay = "dist/relay.pyz"\n')
+            errores = install.install(Path(tmp))
+            self.assertTrue(any("dist/relay.pyz" in e for e in errores), errores)
+            (Path(tmp) / "dist").mkdir()
+            (Path(tmp) / "dist" / "relay.pyz").write_bytes(b"falso")
+            self.assertEqual(install.install(Path(tmp), check=True), [])
+
     def test_resuelve_codigo_es_este_relay(self):
         with tempfile.TemporaryDirectory() as tmp:
-            self.assertEqual(relay.resuelve(tmp), ["python3", str(relay.ruta())])
-            self.assertEqual(relay.resuelve(), ["python3", str(relay.ruta())])
-            self.assertEqual(relay.cita_para(tmp, "inbox", "read", "x"),
-                             relay.cita("inbox", "read", "x"))
+            viejo = os.environ.pop("RELAY_PY", None)
+            try:
+                self.assertEqual(relay.resuelve(tmp), ["python3", str(relay.ruta())])
+                self.assertEqual(relay.resuelve(), ["python3", str(relay.ruta())])
+                self.assertEqual(relay.cita_para(tmp, "inbox", "read", "x"),
+                                 relay.cita("inbox", "read", "x"))
+            finally:
+                if viejo is not None:
+                    os.environ["RELAY_PY"] = viejo
 
     def test_resuelve_binario_sin_pyz_falla_claro(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -278,34 +324,43 @@ class WakePyzTest(unittest.TestCase):
 @unittest.skipUnless(shutil.which("node"), "node no está instalado")
 @integracion
 class ResuelveJSTest(unittest.TestCase):
-    """El punto único JS lee la misma clave con la misma gramática."""
+    """El punto único JS lee la misma clave con la misma gramática y la
+    misma semántica: valor desconocido y .pyz ausente fallan claro (R2),
+    y RELAY_PY solo vale en modo código (R2)."""
 
     def test_modo_y_ejecutable_por_proyecto(self):
         with tempfile.TemporaryDirectory(prefix="distmodo-js-") as tmp:
             codigo = os.path.join(tmp, "codigo")
             binario = os.path.join(tmp, "binario")
             raro = os.path.join(tmp, "raro")
-            os.makedirs(codigo)
-            os.makedirs(binario)
-            os.makedirs(raro)
+            sinpyz = os.path.join(tmp, "sinpyz")
+            for d in (codigo, binario, raro, sinpyz):
+                os.makedirs(d)
             open(os.path.join(binario, "relay.pyz"), "wb").write(b"falso")
             with open(os.path.join(binario, ".scrum.toml"), "w") as f:
                 f.write('relay = "binario"\n')
             with open(os.path.join(raro, ".scrum.toml"), "w") as f:
-                f.write('relay = "desconocida"\n')
+                f.write('relay = "binaro"\n')
+            with open(os.path.join(sinpyz, ".scrum.toml"), "w") as f:
+                f.write('relay = "binario"\n')
             script = (
                 "delete process.env.RELAY_PY;"
                 "const g = await import(%s); const r = await import(%s);"
                 "const out = {"
                 " codigo: [g.modoRelay(process.argv[1]), r.ejecutableRelay(process.argv[1], '/s/relay.py')],"
                 " binario: [g.modoRelay(process.argv[2]), r.ejecutableRelay(process.argv[2], '/s/relay.py')],"
-                " desconocido: g.modoRelay(process.argv[3]),"
                 " ruta: r.relayCmdPara(process.argv[2], '/s/relay.py', 'inbox', 'read', 'x')};"
+                " try { g.modoRelay(process.argv[3]); out.raro = 'sin-error'; }"
+                " catch (e) { out.raro = String((e && e.message) || e); }"
+                " try { r.ejecutableRelay(process.argv[4], '/s/relay.py'); out.sinpyz = 'sin-error'; }"
+                " catch (e) { out.sinpyz = String((e && e.message) || e); }"
+                " process.env.RELAY_PY = '/tmp/otro-relay.py';"
+                " out.relayPy = r.ejecutableRelay(process.argv[1], '/s/relay.py');"
                 " console.log(JSON.stringify(out));"
                 % (json.dumps(str(RAIZ / "adapters" / "lib" / "gestion.js")),
                    json.dumps(str(RAIZ / "adapters" / "lib" / "relay.js")))
             )
-            proc = subprocess.run(["node", "--input-type=module", "-e", script, codigo, binario, raro],
+            proc = subprocess.run(["node", "--input-type=module", "-e", script, codigo, binario, raro, sinpyz],
                                   capture_output=True, text=True, timeout=60)
             self.assertEqual(proc.returncode, 0, proc.stderr)
             out = json.loads(proc.stdout)
@@ -313,7 +368,9 @@ class ResuelveJSTest(unittest.TestCase):
             self.assertEqual(out["binario"][0], "binario")
             self.assertEqual(out["binario"][1],
                              ["python3", os.path.join(binario, "relay.pyz")])
-            self.assertEqual(out["desconocido"], "codigo")
+            self.assertIn("desconocido", out["raro"], out)
+            self.assertIn("modo binario sin", out["sinpyz"], out)
+            self.assertEqual(out["relayPy"], ["python3", "/tmp/otro-relay.py"])
             self.assertEqual(out["ruta"][:2], ["python3", os.path.join(binario, "relay.pyz")])
 
 
