@@ -15,6 +15,8 @@ import tempfile
 import time
 import unittest
 
+from integracion import integracion
+
 HERE = os.path.dirname(__file__)
 sys.path.insert(0, os.path.join(HERE, ".."))
 sys.path.insert(0, os.path.join(HERE, "../../adapters/opencode"))
@@ -25,6 +27,7 @@ import wake_nucleo
 DOBLE = os.path.join(HERE, "doble_pty.py")
 
 
+@integracion
 class ZombisPtyTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
