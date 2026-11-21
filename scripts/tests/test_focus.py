@@ -8,8 +8,22 @@ import sys
 import tempfile
 import unittest
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-import focus  # noqa: E402
+def _modulo_repo(nombre):
+    """Carga hermética del .py junto a este archivo: gana a cualquier módulo
+    pre-importado en sys.modules (el skill instalado trae su propio focus.py
+    viejo sin CADUCA_CUMPLIDA; el gate lo pre-importa y el `import focus`
+    servía ese rancio: gate 162)."""
+    import importlib.util
+    ruta = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", nombre + ".py"))
+    spec = importlib.util.spec_from_file_location(nombre, ruta)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[nombre] = mod
+    spec.loader.exec_module(mod)
+    assert os.path.abspath(mod.__file__) == ruta, mod.__file__
+    return mod
+
+
+focus = _modulo_repo("focus")
 
 GOOD = """# Focus of line X
 
@@ -379,6 +393,21 @@ class DecisionesTest(unittest.TestCase):
         flags, _ = self.check()
         self.assertTrue(any("cumplida outside decisiones/archivadas" in f for f in flags), flags)
 
+    def test_temporal_caduca_cumplida_flag(self):
+        self.write_dec("e.md", estado="temporal",
+                       cad="ampliación caducada el 2026-11-20 (X ya está en main)")
+        flags, avisos = self.check()
+        self.assertTrue(any("caduca cumplida" in f for f in flags), flags)
+        self.assertEqual(avisos, [])
+
+    def test_vigente_caduca_cumplida_flag(self):
+        self.write_dec("m.md", estado="vigente",
+                       cad="ampliación caducada el 2026-11-20 (ROJO-EN-REGISTRO en main)",
+                       body="texto")
+        flags, avisos = self.check()
+        self.assertTrue(any("caduca cumplida" in f for f in flags), flags)
+        self.assertEqual(avisos, [])
+
     def test_temporal_sin_caduca_flag_y_con_caduca_aviso(self):
         self.write_dec("e.md", estado="temporal", cad="-")
         flags, avisos = self.check()
@@ -432,14 +461,27 @@ class DecisionesTest(unittest.TestCase):
         self.write_dec("archivadas/hecha.md", estado="cumplida")
         self.assertEqual(self.check(), ([], []))
 
-    def test_arbol_real_podado_cero_flags(self):
+    def test_arbol_real_caduca_cumplida_smoke(self):
+        # Smoke sobre el árbol vivo, sin conteo exacto: el árbol lo editan otros
+        # tickets (archivan el caso vivo, agregan decisiones) y un len(flags)==1
+        # se rompería por ediciones ajenas (gate 162: skill-al-dia-3-capas sin
+        # estado sumó un 2.º flag con el módulo nuevo). La regla queda pinada
+        # por los candados sintéticos test_temporal/vigente_caduca_cumplida_flag.
         repo = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-        import gestion  # noqa: E402
+        gestion = _modulo_repo("gestion")
         dec = os.path.join(gestion.raiz_gestion(repo), "decisiones")
         if not os.path.isdir(dec):
             self.skipTest("sin gestion/decisiones en esta maquina")
-        focus_root = os.path.join(os.path.dirname(dec), "focus")
-        self.assertEqual(focus.check_decisiones(dec, focus_root), ([], []))
+        flags, _avisos = focus.check_decisiones(dec, os.path.join(os.path.dirname(dec), "focus"))
+        vivo = os.path.join(dec, "merge-delegado-2026-11-19.md")
+        if not os.path.isfile(vivo):
+            self.skipTest("caso vivo archivado: la regla la cubren los candados sintéticos")
+        with open(vivo, encoding="utf-8") as f:
+            cad = focus.decision_header(f.read(), "caduca") or ""
+        if not focus.CADUCA_CUMPLIDA.search(cad):
+            self.skipTest("el PO actualizó la condición del caso vivo: nada que exigir")
+        self.assertTrue(any("merge-delegado-2026-11-19.md" in f and "caduca cumplida" in f
+                            for f in flags), flags)
 
 
 if __name__ == "__main__":
