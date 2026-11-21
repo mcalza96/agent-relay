@@ -8,6 +8,7 @@ import os
 import sys  # guarda __main__: sys.exit
 from dw import cierre as _cierre
 from dw import entrega as _entrega
+from dw import aprobaciones as _aprobaciones
 from dw import lineas as _lineas
 from dw import preview as _preview
 from dw import registro as _registro
@@ -65,6 +66,12 @@ def main(argv: list[str] | None = None) -> int:
                 parser.add_argument("--reporte", help="con --sin-merge: el reporte en gestión")
         elif action == "descartar":
             parser.add_argument("--motivo", required=True)
+    parser = sub.add_parser("aprobar", help="registra quién aprueba integrar un HEAD exacto")
+    parser.add_argument("root", help="directorio inbox, no su carpeta padre")
+    parser.add_argument("--pr", type=int, required=True)
+    parser.add_argument("--sha", required=True, help="head exacto que se aprueba")
+    parser.add_argument("--por", choices=("claude", "dueño"), required=True)
+    parser.add_argument("--nota")
     parser = sub.add_parser("mergear", help="PO: merge del head revisado, cierre y aviso al PM en un comando")
     parser.add_argument("root", help="directorio inbox, no su carpeta padre")
     who = parser.add_mutually_exclusive_group(required=True)
@@ -98,6 +105,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.action == "entregar":
             result = _entrega.deliver(args.root, args.pedido, args.commit, os.getcwd())
+        elif args.action == "aprobar":
+            result = _aprobaciones.aprobar(args.root, args.pr, args.sha, args.por, args.nota)
         elif args.action == "reubicar":
             result = _cierre.rebase(args.root, args.pedido, db,
                 "continuar" if args.continuar else "abortar" if args.abortar else None)
