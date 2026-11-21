@@ -1,3 +1,2 @@
 gestion = "/Users/mcalzadilla/agent-relay-gestion"
 gate = "python3 -m unittest discover -s scripts/tests"
-merge_autoriza = "tecnica"
