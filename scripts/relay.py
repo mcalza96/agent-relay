@@ -43,6 +43,7 @@ if _ERROR_PYTHON is not None:
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from install import install as instalar
+import skill_al_dia
 
 __version__ = "0.1.0"
 
@@ -193,6 +194,13 @@ def main(argv=None) -> int:
     # `--help` (lo rechaza antes de delegar). Sin tabla a mano: el módulo se
     # descubre igual que en build_parser; lo desconocido cae a argparse (2).
     if rest[:1] and rest[0] not in ("-h", "--help", "--version") and rest[0] in modulos():
+        # Capa 2 (SKILL-AL-DIA-2): verifica la skill instalada antes de
+        # delegar; si se actualizó sola avisa a las sesiones (capa 3) y la
+        # acción sigue. Silenciosa al día: no cambia salida ni código.
+        rechazo = skill_al_dia.verificar()
+        if rechazo is not None:
+            print("relay: " + rechazo, file=sys.stderr)
+            return 1
         rc = importlib.import_module(rest[0]).main(rest[1:])
         return rc if isinstance(rc, int) else 0
     args = build_parser().parse_args(rest)
