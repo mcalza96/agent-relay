@@ -8,7 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from integracion import salta_en_rapido
+from integracion import integracion, salta_en_rapido
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -42,6 +42,10 @@ class DevWorktreeFixture:
         self.pr_sha = None
         self.gh_mock = patch.object(pr_watch, '_gh', side_effect=self.gh)
         self.gh_mock.start()
+        # MERGE-SIN-REGATE: el merge lanza el gate de main en segundo plano;
+        # en tests se espía (no se corre): ningún merge real dispara el hijo.
+        self.lanzar_mock = patch.object(dw, '_lanzar_main_post_merge')
+        self.lanzar = self.lanzar_mock.start()
         self.git('config', 'user.email', 'fixture@example.test')
         self.git('config', 'user.name', 'Fixture')
         self.git('config', 'core.hooksPath', '/dev/null')
@@ -62,6 +66,7 @@ class DevWorktreeFixture:
 
     def tearDown(self):
         self.gh_mock.stop()
+        self.lanzar_mock.stop()
         self.env.stop()
         self.temp.cleanup()
 
@@ -100,7 +105,14 @@ class DevWorktreeFixture:
     def commit(self, entry, text='entrega'):
         path=Path(entry['directory'])/'resultado.txt'
         path.write_text(text+'\n')
-        self.git('add','resultado.txt',repo=entry['directory'])
+        # ROJO-EN-REGISTRO: registrar-pr corre el rojo acotado a los tests que
+        # toca el PR; sin test que falle sin el fix no registra. El fixture
+        # trae su propio detector: existe solo con la entrega.
+        test = Path(entry['directory'])/'test_resultado.py'
+        test.write_text("import pathlib,unittest\nclass T(unittest.TestCase):\n"
+                        "    def test_existe(self):\n"
+                        "        self.assertTrue(pathlib.Path('resultado.txt').is_file())\n")
+        self.git('add','resultado.txt','test_resultado.py',repo=entry['directory'])
         self.git('commit','-qm','Entrega del fixture',repo=entry['directory'])
         return self.git('rev-parse','HEAD',repo=entry['directory'])
 
@@ -504,8 +516,11 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
             avisos = inbox.messages(str(self.root), 'PM-test')
             self.assertEqual(len(avisos), 1)
             self.assertIn('T-1 integrado: PR #1 mergeado', avisos[0].text)
+            self.lanzar.assert_called_once()  # el merge lanza el gate de main sin correrlo
+            self.lanzar.reset_mock()
             dw.mergear(str(self.root), e['id'], None, str(self.database))  # reintento idempotente
         self.assertEqual((len(merges), len(inbox.messages(str(self.root), 'PM-test'))), (1, 1))
+        self.lanzar.assert_not_called()  # ya mergeado: no relanza
         self.assertFalse(Path(e['directory']).exists())
 
     def test_mergear_trae_el_merge_commit_remoto_antes_de_cerrar(self):
@@ -529,6 +544,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
                                {'oid': self.git('rev-parse', 'main', repo=remoto)} if merges else None})
         self.gh_extra = gh_extra
         self.assertEqual(dw.mergear(str(self.root), None, 1, str(self.database))['status'], 'closed')
+        self.lanzar.assert_called_once()
 
     def test_mergear_al_dia_no_corre_suites(self):
         # Punto 4 (merge sin ceremonia): mergear solo verifica y mergea. Con
@@ -547,7 +563,9 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         def gh_extra(*args):
             if args[:2] == ('pr', 'merge'):
                 self.assertEqual(args[-2:], ('--match-head-commit', sha))
-                self.git('merge', '-q', '--ff-only', args[-1]); merges.append(args)
+                self.git('merge', '-q', '--ff-only', args[-1])
+                self.git('push', '-q', 'origin', 'main')  # como GitHub: el merge nace en el remoto
+                merges.append(args)
                 return ''
             return json.dumps({'state': 'MERGED' if merges else 'OPEN',
                                'mergeCommit': {'oid': self.git('rev-parse', 'main')} if merges else None})
@@ -568,7 +586,9 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         self.assertEqual(len(totales), 1)
         self.assertEqual((totales[0]['resultado'], totales[0]['total_s'], totales[0]['etapas']),
                          ('ok', 0, {}))
-        self.assertNotIn('motivo', totales[0])
+        self.assertEqual((totales[0]['motivo'], totales[0]['regate']), ('al-dia', 'requerido'))
+        self.lanzar.assert_called_once()  # al día también lanza el gate de main en segundo plano
+        self.assertEqual(self.lanzar.call_args[0][1], sha)
 
     def test_merge_pr_no_llama_a_gate_ni_rojo(self):
         # Punto 4, candado fino: la fase de merge (_merge_pr) no llama a gate
@@ -595,19 +615,162 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         self.assertEqual(self.git('rev-parse', 'main'), fusionado)
         gate.assert_not_called()
         rojo.assert_not_called()
+        self.lanzar.assert_not_called()  # sin post_merge no hay gate de main en segundo plano
 
-    def test_mergear_atrasado_rechaza_sin_suites(self):
-        # Punto 4: si main avanzó tras el registro, mergear rechaza en segundos
-        # («re-registra: main avanzó») sin correr suites y sin tocar main.
+    def test_mergear_atrasado_sin_solape_mergea_sin_regate(self):
+        # MERGE-SIN-REGATE candado 1: main avanzó en archivos que el PR no
+        # toca (M ∩ P = ∅, merge-tree limpio, sin COMPARTIDOS): mergea el
+        # head registrado con --match-head-commit, sin correr suites, y deja
+        # la fila mergear-total con regate omitido. El gate de main sale en
+        # segundo plano (candado 5: espiado aquí, no corrido).
         e = self.launch(); sha = self.commit(e)
         dw.deliver(str(self.root), e['id'], sha, e['directory'])
         self.register_pr(e, sha)
         dw.register_preview(str(self.root), e['id'], 1, None, None, None, None)
+        g = self.git('rev-parse', 'refs/remotes/origin/main')
+        filas = [json.loads(linea) for linea in
+                 (self.root.parent / '.sesiones' / 'gates.jsonl').read_text().splitlines()]
+        gate_ok = [f for f in filas if f.get('pr') == 1 and f.get('etapa') is None
+                   and f.get('resultado') == 'ok']
+        self.assertEqual(len(gate_ok), 1)
+        self.assertEqual((gate_ok[0]['sha'], gate_ok[0]['gate_base']), (sha, g))
         (self.project / 'ajeno.txt').write_text('ajeno\n')
         self.git('add', 'ajeno.txt')
         self.git('commit', '-qm', 'main avanza')
         self.git('push', '-q', 'origin', 'main')
-        main_antes = self.git('rev-parse', 'main')
+        self.git('push', '-q', 'origin', e['branch'])
+        self.pr_sha = sha
+        merges = []
+        def gh_extra(*args):
+            if args[:2] == ('pr', 'merge'):
+                self.assertEqual(args[-2:], ('--match-head-commit', sha))
+                self.git('merge', '-q', '--no-edit', '-m', 'Merge PR 1', e['branch'])
+                self.git('push', '-q', 'origin', 'main')  # como GitHub: el merge nace en el remoto
+                merges.append(args)
+                return ''
+            return json.dumps({'state': 'MERGED' if merges else 'OPEN',
+                               'mergeCommit': {'oid': self.git('rev-parse', 'main')} if merges else None})
+        self.gh_extra = gh_extra
+        with patch.object(dw, 'sync_main'), \
+                patch.object(dw, 'gate', side_effect=AssertionError('omitido: sin gate')) as gate, \
+                patch.object(dw, '_rojo_sin_fix', side_effect=AssertionError('omitido: sin rojo')) as rojo:
+            result = dw.mergear(str(self.root), None, 1, str(self.database))
+        self.assertEqual(result['status'], 'closed')
+        self.assertEqual(len(merges), 1)
+        gate.assert_not_called()
+        rojo.assert_not_called()
+        self.assertEqual((self.base / 'gate.log').read_text().split(), [sha])  # sin gate nuevo
+        sesiones = self.root.parent / '.sesiones' / 'gates.jsonl'
+        totales = [json.loads(linea) for linea in sesiones.read_text().splitlines()
+                   if json.loads(linea).get('etapa') == 'mergear-total']
+        self.assertEqual(len(totales), 1)
+        self.assertEqual((totales[0]['resultado'], totales[0]['motivo'], totales[0]['regate']),
+                         ('ok', 'sin-solapamiento', 'omitido'))
+        self.lanzar.assert_called_once()
+        self.assertEqual(self.lanzar.call_args[0][1], self.git('rev-parse', 'main'))
+
+    def _atrasado_con(self, cambiar_pr, cambiar_main):
+        """PR registrado y main avanzado; cada cambio escribe archivos y el helper commitea."""
+        e = self.launch()
+        cambiar_pr(Path(e['directory']))
+        self.git('add', '-A', repo=e['directory'])
+        self.git('commit', '-qm', 'cambio del PR', repo=e['directory'])
+        sha = self.git('rev-parse', 'HEAD', repo=e['directory'])
+        dw.deliver(str(self.root), e['id'], sha, e['directory'])
+        # ROJO-EN-REGISTRO: registrar-pr corre el rojo acotado; estos candados
+        # de MERGE-SIN-REGATE verifican el re-registro atrasado, no el rojo
+        # (cubierto en test_rojo_en_registro.py): el doble lo deja pasar.
+        with patch.object(dw, '_rojo_sin_fix', return_value=None):
+            self.register_pr(e, sha)
+        dw.register_preview(str(self.root), e['id'], 1, None, None, None, None)
+        cambiar_main(self.project)
+        self.git('add', '-A')
+        self.git('commit', '-qm', 'main avanza')
+        self.git('push', '-q', 'origin', 'main')
+        self.git('push', '-q', 'origin', e['branch'])
+        self.pr_sha = sha
+        merges = []
+        self.gh_extra = lambda *args: (merges.append(args), '')[1] if args[:2] == ('pr', 'merge') \
+            else json.dumps({'state': 'MERGED' if merges else 'OPEN',
+                             'mergeCommit': {'oid': self.git('rev-parse', 'main')} if merges else None})
+        return e, sha, merges
+
+    def test_mergear_atrasado_con_solape_rechaza_sin_suites(self):
+        # MERGE-SIN-REGATE candado 2: main tocó el mismo archivo que el PR
+        # (sin conflicto de texto) → re-registra con el motivo en el mensaje
+        # y en la fila (regate requerido), sin suites y sin tocar main.
+        lineas = [f'linea {i}\n' for i in range(10)]
+        (self.project / 'comun.txt').write_text(''.join(lineas))
+        self.git('add', 'comun.txt')
+        self.git('commit', '-qm', 'base con comun')
+        self.git('push', '-q', 'origin', 'main')
+        def cambiar_pr(d):
+            texto = lineas[:]; texto[0] = 'PR\n'; (d / 'comun.txt').write_text(''.join(texto))
+        def cambiar_main(p):
+            texto = lineas[:]; texto[9] = 'main\n'; (p / 'comun.txt').write_text(''.join(texto))
+        e, sha, merges = self._atrasado_con(cambiar_pr, cambiar_main)
+        with patch.object(dw, 'sync_main'), \
+                patch.object(dw, 'gate', side_effect=AssertionError('solape: sin gate')) as gate, \
+                patch.object(dw, '_rojo_sin_fix', side_effect=AssertionError('solape: sin rojo')) as rojo:
+            with self.assertRaisesRegex(ValueError, r're-registra: main avanzó.*solapamiento'):
+                dw.mergear(str(self.root), None, 1, str(self.database))
+        self.assertEqual(merges, [])
+        gate.assert_not_called()
+        rojo.assert_not_called()
+        self.assertEqual((self.base / 'gate.log').read_text().split(), [sha])
+        sesiones = self.root.parent / '.sesiones' / 'gates.jsonl'
+        totales = [json.loads(linea) for linea in sesiones.read_text().splitlines()
+                   if json.loads(linea).get('etapa') == 'mergear-total']
+        self.assertEqual(len(totales), 1)
+        self.assertEqual((totales[0]['resultado'], totales[0]['motivo'], totales[0]['regate']),
+                         ('error', 'solapamiento', 'requerido'))
+        self.lanzar.assert_not_called()
+
+    def test_mergear_atrasado_que_toca_compartidos_rechaza_sin_suites(self):
+        # MERGE-SIN-REGATE candado 3: main tocó un COMPARTIDOS
+        # (scripts/dev_worktree.py) → re-registra, sin suites.
+        def cambiar_pr(d):
+            (d / 'resultado.txt').write_text('PR\n')
+        def cambiar_main(p):
+            scripts = p / 'scripts'
+            scripts.mkdir(exist_ok=True)
+            (scripts / 'dev_worktree.py').write_text('# gate compartido\n')
+        e, sha, merges = self._atrasado_con(cambiar_pr, cambiar_main)
+        with patch.object(dw, 'sync_main'), \
+                patch.object(dw, 'gate', side_effect=AssertionError('compartidos: sin gate')) as gate, \
+                patch.object(dw, '_rojo_sin_fix', side_effect=AssertionError('compartidos: sin rojo')) as rojo:
+            with self.assertRaisesRegex(ValueError, r're-registra: main avanzó.*compartidos'):
+                dw.mergear(str(self.root), None, 1, str(self.database))
+        self.assertEqual(merges, [])
+        gate.assert_not_called()
+        rojo.assert_not_called()
+        sesiones = self.root.parent / '.sesiones' / 'gates.jsonl'
+        totales = [json.loads(linea) for linea in sesiones.read_text().splitlines()
+                   if json.loads(linea).get('etapa') == 'mergear-total']
+        self.assertEqual(len(totales), 1)
+        self.assertEqual((totales[0]['resultado'], totales[0]['motivo'], totales[0]['regate']),
+                         ('error', 'compartidos', 'requerido'))
+        self.lanzar.assert_not_called()
+
+    def test_mergear_atrasado_sin_fila_de_gate_rechaza_sin_suites(self):
+        # MERGE-SIN-REGATE: sin G registrado (filas viejas sin sha/gate_base)
+        # no hay vía rápida: re-registra como hoy, motivo sin-gate.
+        e = self.launch(); sha = self.commit(e)
+        dw.deliver(str(self.root), e['id'], sha, e['directory'])
+        self.register_pr(e, sha)
+        dw.register_preview(str(self.root), e['id'], 1, None, None, None, None)
+        sesiones = self.root.parent / '.sesiones' / 'gates.jsonl'
+        viejas = []
+        for linea in sesiones.read_text().splitlines():
+            fila = json.loads(linea)
+            fila.pop('sha', None)
+            fila.pop('gate_base', None)
+            viejas.append(json.dumps(fila, ensure_ascii=False))
+        sesiones.write_text('\n'.join(viejas) + '\n')
+        (self.project / 'ajeno.txt').write_text('ajeno\n')
+        self.git('add', 'ajeno.txt')
+        self.git('commit', '-qm', 'main avanza')
+        self.git('push', '-q', 'origin', 'main')
         self.git('push', '-q', 'origin', e['branch'])
         self.pr_sha = sha
         merges = []
@@ -615,19 +778,17 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
             else json.dumps({'state': 'MERGED' if merges else 'OPEN',
                              'mergeCommit': {'oid': self.git('rev-parse', 'main')} if merges else None})
         with patch.object(dw, 'sync_main'), \
-                patch.object(dw, 'gate', side_effect=AssertionError('atrasado: sin gate')) as gate, \
-                patch.object(dw, '_rojo_sin_fix', side_effect=AssertionError('atrasado: sin rojo')) as rojo:
-            with self.assertRaisesRegex(ValueError, 're-registra: main avanzó'):
+                patch.object(dw, 'gate', side_effect=AssertionError('sin-gate: sin gate')) as gate:
+            with self.assertRaisesRegex(ValueError, r're-registra: main avanzó.*sin-gate'):
                 dw.mergear(str(self.root), None, 1, str(self.database))
         self.assertEqual(merges, [])
-        self.assertEqual(self.git('rev-parse', 'main'), main_antes)  # no se tocó main
         gate.assert_not_called()
-        rojo.assert_not_called()
-        sesiones = self.root.parent / '.sesiones' / 'gates.jsonl'
         totales = [json.loads(linea) for linea in sesiones.read_text().splitlines()
                    if json.loads(linea).get('etapa') == 'mergear-total']
         self.assertEqual(len(totales), 1)
-        self.assertEqual((totales[0]['resultado'], totales[0]['motivo']), ('error', 'error'))
+        self.assertEqual((totales[0]['resultado'], totales[0]['motivo'], totales[0]['regate']),
+                         ('error', 'sin-gate', 'requerido'))
+        self.lanzar.assert_not_called()
 
     def test_mergear_atrasado_con_conflicto_pide_reubicar_sin_suites(self):
         # Punto 4 + rescate M-152 (_previa_fusion): si el PR atrasado además
@@ -659,6 +820,59 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         self.assertEqual(self.git('rev-parse', e['branch']), sha)
         gate.assert_not_called()
         rojo.assert_not_called()
+        sesiones = self.root.parent / '.sesiones' / 'gates.jsonl'
+        totales = [json.loads(linea) for linea in sesiones.read_text().splitlines()
+                   if json.loads(linea).get('etapa') == 'mergear-total']
+        self.assertEqual(len(totales), 1)
+        self.assertEqual((totales[0]['resultado'], totales[0]['motivo'], totales[0]['regate']),
+                         ('error', 'conflicto', 'requerido'))
+        self.lanzar.assert_not_called()
+
+    def test_main_post_merge_verde_deja_fila_y_no_avisa(self):
+        # MERGE-SIN-REGATE candado 5 (mitad verde): el gate sobre el nuevo
+        # origin/main deja su fila etapa main-post-merge y no avisa a nadie.
+        main = self.git('rev-parse', 'main')
+        self.assertEqual(dw.gate_main_post_merge(str(self.project), main, ticket='T-1', pr=1,
+                                                root=str(self.root), pm='PM-test'), 'ok')
+        sesiones = self.root.parent / '.sesiones' / 'gates.jsonl'
+        filas = [json.loads(linea) for linea in sesiones.read_text().splitlines()
+                 if json.loads(linea).get('etapa') == 'main-post-merge']
+        self.assertEqual(len(filas), 1)
+        self.assertEqual((filas[0]['sha'], filas[0]['resultado'], filas[0]['gate_base']),
+                         (main, 'ok', main))
+        for buzon in ('PO', 'claude', 'PM-test'):
+            self.assertEqual(inbox.messages(str(self.root), buzon), [])
+
+    def test_main_post_merge_rojo_avisa_a_po_claude_y_pm_con_prs(self):
+        # MERGE-SIN-REGATE candado 5 (mitad roja): suite roja → fila
+        # main-post-merge en rojo y aviso [rojo-en-main] a PO, claude y el
+        # PM del PR, con los PR entrados desde el último main verde.
+        verde = self.git('rev-parse', 'main')
+        self.assertEqual(dw.gate_main_post_merge(str(self.project), verde, ticket='T-1', pr=1,
+                                                root=str(self.root), pm='PM-test'), 'ok')
+        rama = self.git('rev-parse', '--abbrev-ref', 'HEAD')
+        self.git('checkout', '-qb', 'lateral')
+        (self.project / 'lateral.txt').write_text('lateral\n')
+        self.git('add', 'lateral.txt')
+        self.git('commit', '-qm', 'lateral')
+        self.git('checkout', '-q', rama)
+        self.git('merge', '-q', '--no-ff', '-m', 'Merge pull request #9 from lateral', 'lateral')
+        self.git('push', '-q', 'origin', 'main')
+        rojo = self.git('rev-parse', 'main')
+        (self.base / 'gate-red').touch()
+        self.assertEqual(dw.gate_main_post_merge(str(self.project), rojo, ticket='T-1', pr=9,
+                                                root=str(self.root), pm='PM-test'), 'rojo')
+        sesiones = self.root.parent / '.sesiones' / 'gates.jsonl'
+        filas = [json.loads(linea) for linea in sesiones.read_text().splitlines()
+                 if json.loads(linea).get('etapa') == 'main-post-merge']
+        self.assertEqual([f['resultado'] for f in filas], ['ok', 'rojo'])
+        for buzon in ('PO', 'claude', 'PM-test'):
+            avisos = inbox.messages(str(self.root), buzon)
+            self.assertEqual(len(avisos), 1)
+            self.assertIn('[rojo-en-main]', avisos[0].text)
+            self.assertIn(rojo[:12], avisos[0].text)
+            self.assertIn('#9', avisos[0].text)
+            self.assertIn(verde[:12], avisos[0].text)
 
     def test_registrar_pr_rechaza_head_atrasado(self):
         # Punto 4 (gate único): registrar-pr exige que el head contenga
@@ -675,6 +889,280 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'no contiene origin/main'):
             self.register_pr(e, sha2)
         self.assertEqual((self.base / 'gate.log').read_text().split(), corridas)  # sin gate nuevo
+
+    def _proyecto_descubrimiento(self):
+        # Punto 6: gate por descubrimiento + 2 módulos sintéticos (test_foo
+        # importa prod_foo; test_otro no importa nada) + el compartido
+        # scripts/dev_worktree.py para el candado correspondiente.
+        (self.project / 'scripts' / 'tests').mkdir(parents=True, exist_ok=True)
+        (self.project / 'scripts' / 'prod_foo.py').write_text('VALOR = 1\n')
+        (self.project / 'scripts' / 'dev_worktree.py').write_text('X = 1\n')
+        (self.project / 'scripts' / 'tests' / 'test_foo.py').write_text(
+            'import sys\nfrom pathlib import Path\nimport unittest\n'
+            'sys.path.insert(0, str(Path(__file__).resolve().parents[1]))\n'
+            'import prod_foo\n'
+            'class T(unittest.TestCase):\n'
+            '    def test_valor(self): self.assertEqual(prod_foo.VALOR, 1)\n')
+        (self.project / 'scripts' / 'tests' / 'test_otro.py').write_text(
+            'import unittest\nclass T(unittest.TestCase):\n    def test_ok(self): pass\n')
+        with open(self.project / '.scrum.toml', 'a', encoding='utf-8') as f:
+            f.write('gate = "python3 -m unittest discover -s scripts/tests"\n')
+        self.git('add', '.')
+        self.git('commit', '-qm', 'gate por descubrimiento + modulos')
+        self.git('push', '-q', 'origin', 'main')
+
+    def _corregir_en_rama(self, e, relativo, texto):
+        ruta = Path(e['directory']) / relativo
+        ruta.write_text(texto)
+        self.git('add', relativo, repo=e['directory'])
+        self.git('commit', '-qm', 'correccion', repo=e['directory'])
+        return self.git('rev-parse', 'HEAD', repo=e['directory'])
+
+    def _filas_gate(self):
+        sesiones = self.root.parent / '.sesiones' / 'gates.jsonl'
+        return [json.loads(linea) for linea in sesiones.read_text().splitlines() if linea.strip()]
+
+    def _entrega_solo_py(self):
+        e = self.launch()
+        sha = self._corregir_en_rama(e, 'scripts/prod_foo.py', 'VALOR = 1\nOTRO = 2\n')
+        dw.deliver(str(self.root), e['id'], sha, e['directory'])
+        return e, sha
+
+    def _registrar_espiando(self, e, sha):
+        envios = {}
+        real = dw._correr_con_tope
+        def espiar(args, cwd, env, tope):
+            envios['comando'] = args
+            return real(args, cwd, env, tope)
+        with patch.object(dw, '_verificar_gate',
+                          side_effect=AssertionError('suite completa: 0 llamadas')) as completa, \
+             patch.object(dw, '_correr_con_tope', side_effect=espiar), \
+             patch.object(dw, '_rojo_sin_fix', return_value=None):
+            vigente = self.register_pr(e, sha)
+        completa.assert_not_called()
+        self.assertEqual(vigente['pr_head'], sha)
+        return envios['comando'][-1]
+
+    def test_registrar_pr_selectivo_desde_el_primer_registro(self):
+        # QTEST-6 paso 8: el primer registro ya corre solo los tests que importan
+        # lo cambiado respecto de main; la suite completa no corre.
+        self._proyecto_descubrimiento()
+        e, sha = self._entrega_solo_py()
+        comando = self._registrar_espiando(e, sha)
+        self.assertIn('test_foo', comando)
+        self.assertNotIn('test_otro', comando)
+        self.assertNotIn('discover', comando)
+
+    def test_registrar_pr_selectivo_aunque_main_avance(self):
+        # Paso 8: main avanzó con algo ajeno y la línea lo trajo; el diff contra
+        # main sigue siendo solo prod_foo, así que el gate sigue selectivo.
+        self._proyecto_descubrimiento()
+        e, _ = self._entrega_solo_py()
+        (self.project / 'ajeno.txt').write_text('ajeno\n')
+        self.git('add', 'ajeno.txt')
+        self.git('commit', '-qm', 'main avanza')
+        self.git('push', '-q', 'origin', 'main')
+        self.git('merge', '-q', '--no-edit', 'origin/main', repo=e['directory'])
+        head = self.git('rev-parse', 'HEAD', repo=e['directory'])
+        comando = self._registrar_espiando(e, head)
+        self.assertIn('test_foo', comando)
+        self.assertNotIn('test_otro', comando)
+
+    def test_seleccion_gate_solo_importadores_directos(self):
+        # Paso 8: el cierre transitivo elegía 60 de 71 archivos. test_baz importa
+        # prod_baz, que importa prod_foo: un cambio en prod_foo no lo corre.
+        self._proyecto_descubrimiento()
+        (self.project / 'scripts' / 'prod_baz.py').write_text('import prod_foo\n')
+        (self.project / 'scripts' / 'tests' / 'test_baz.py').write_text(
+            'import unittest\nimport prod_baz\nclass T(unittest.TestCase):\n    def test_ok(self): pass\n')
+        self.git('add', '.')
+        self.git('commit', '-qm', 'transitivo')
+        self.git('push', '-q', 'origin', 'main')
+        e = self.launch()
+        head = self._corregir_en_rama(e, 'scripts/prod_foo.py', 'VALOR = 2\n')
+        seleccion = dw._seleccion_gate(str(self.project), None, head, 1)
+        self.assertEqual(seleccion[0], 'incremental')
+        self.assertEqual(seleccion[2], ['test_foo'])
+
+    def test_seleccion_gate_incluye_el_bootstrap_de_la_suite(self):
+        # Protocolo de tests: `unittest mod...` no carga scripts/tests/__init__.py (aislamiento
+        # del candado, tope, guard de procesos) si ningún módulo elegido importa `tests`. El
+        # test que lo importa corre siempre que el gate sea selectivo.
+        self._proyecto_descubrimiento()
+        (self.project / 'scripts' / 'tests' / 'test_00_boot.py').write_text('import tests\n')
+        self.git('add', '.')
+        self.git('commit', '-qm', 'bootstrap')
+        self.git('push', '-q', 'origin', 'main')
+        e = self.launch()
+        head = self._corregir_en_rama(e, 'scripts/prod_foo.py', 'VALOR = 2\n')
+        seleccion = dw._seleccion_gate(str(self.project), None, head, 1)
+        self.assertEqual(seleccion[0], 'incremental')
+        self.assertEqual(seleccion[2], ['test_00_boot', 'test_foo'])
+
+    def test_registrar_pr_incremental_compartidos_suite_completa(self):
+        # Punto 6, candado 2: un diff que toca COMPARTIDOS corre suite completa.
+        self._proyecto_descubrimiento()
+        e = self.launch(); base = self.commit(e)
+        dw.deliver(str(self.root), e['id'], base, e['directory'])
+        self.register_pr(e, base)
+        head = self._corregir_en_rama(e, 'scripts/dev_worktree.py', 'X = 2\n')
+        with patch.object(dw, '_gate_incremental',
+                          side_effect=AssertionError('compartidos: suite completa')) as inc:
+            self.register_pr(e, head)
+        inc.assert_not_called()
+        completas = [f for f in self._filas_gate()
+                     if f.get('sha') == head and f.get('etapa') is None]
+        self.assertEqual(len(completas), 1)
+        self.assertEqual(completas[0]['resultado'], 'ok')
+
+    def test_seleccion_gate_no_py_siempre_completa(self):
+        # M-181 (bloqueante): los tests leen guard.js, shell_guard.js,
+        # umbrales.json, SKILL.md y references/*.md, invisibles al grafo de
+        # imports de .py. Base con fallo identificado + corrección solo en
+        # guard.js → suite completa (motivo «el diff toca no-.py»), aunque el
+        # fallo del base apunte a un módulo.
+        self._proyecto_descubrimiento()
+        (self.project / 'scripts' / 'guard.js').write_text('export default 1;\n')
+        self.git('add', '.')
+        self.git('commit', '-qm', 'guard rastreado')
+        self.git('push', '-q', 'origin', 'main')
+        e = self.launch(); base = self.commit(e)
+        head = self._corregir_en_rama(e, 'scripts/guard.js', 'export default 2;\n')
+        fila = {"inicio": "2026-11-20T00:00:00-03:00", "proyecto": "app", "ticket": "T-1",
+                "pr": 1, "sha": base, "espera_s": 0.0, "duracion_s": 300,
+                "resultado": "rojo", "fallos": ["test_foo"], "carga_1m": 0.0}
+        sesiones = self.root.parent / '.sesiones'
+        sesiones.mkdir(parents=True, exist_ok=True)
+        with open(sesiones / 'gates.jsonl', 'a', encoding='utf-8') as f:
+            f.write(json.dumps(fila) + "\n")
+        self.assertEqual(dw._seleccion_gate(str(self.project), base, head, 1),
+                         ("completa", "el diff toca no-.py"))
+
+    def _mock_varios_prs(self, fijos):
+        # Punto 7: gh que sirve pulls/N desde `fijos`
+        # {pr: {'branch': rama, 'sha': sha o callable, 'state': 'open'}}.
+        def gh(repo, *args):
+            if args == ('repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner'):
+                return 'owner/app'
+            if len(args) == 2 and args[0] == 'api' and args[1].endswith('/statuses'):
+                return json.dumps(getattr(self, 'statuses', []))
+            if args == ('api', 'repos/owner/app/deployments?per_page=100'):
+                return json.dumps(getattr(self, 'deployments', []))
+            if len(args) == 2 and args[0] == 'api' and '/pulls/' in args[1]:
+                n = int(args[1].rsplit('/', 1)[-1])
+                v = fijos[n]
+                sha = v['sha']() if callable(v['sha']) else v['sha']
+                return json.dumps({'number': n, 'state': v.get('state', 'open'),
+                    'html_url': f'https://github.com/owner/app/pull/{n}',
+                    'base': {'ref': 'main', 'repo': {'full_name': 'owner/app'}},
+                    'head': {'ref': v['branch'], 'sha': sha, 'repo': {'full_name': 'owner/app'}}})
+            raise AssertionError(f'gh inesperado en punto 7: {args!r}')
+        # El fixture guarda el patcher en gh_mock: el mock activo es pr_watch._gh.
+        pr_watch._gh.side_effect = gh
+
+    def _linea_con_entrega(self, name, request, comun, texto):
+        # Una entrega de un solo archivo: dos líneas solo solapan si tocan el
+        # mismo `comun` (el commit genérico con resultado.txt solaparía todo).
+        self.abrir_linea(name)
+        e = self.launch(request, linea=name)
+        Path(e['directory'], comun).write_text(texto)
+        self.git('add', comun, repo=e['directory'])
+        self.git('commit', '-qm', f'toca {comun}', repo=e['directory'])
+        sha = self.git('rev-parse', 'HEAD', repo=e['directory'])
+        dw.deliver(str(self.root), e['id'], sha, e['directory'])
+        dw.integrate(str(self.root), e['id'], str(self.database))
+        return e, self.git('rev-parse', f'pm/{name}')
+
+    def test_registrar_pr_autosincroniza_linea_atrasada_sin_conflicto(self):
+        # Punto 7.1, candado 1: head atrasado sin conflicto → se sincroniza la
+        # línea con main (merge + push) y se registra el head resultante, con
+        # 0 rechazos.
+        e, base = self._linea_con_entrega('repost', 'T-1--PM-test--001', 'comun.txt', 'uno\n')
+        self._mock_varios_prs({1: {'branch': 'pm/repost',
+                                   'sha': lambda: self.git('rev-parse', 'pm/repost')}})
+        # ROJO-EN-REGISTRO: el candado verifica la autosincronización, no el
+        # rojo (cubierto en test_rojo_en_registro.py): el doble lo deja pasar.
+        with patch.object(dw, '_rojo_sin_fix', return_value=None):
+            self.assertEqual(self.register_pr(e, base, branch='pm/repost', linea=True)['pr_head'], base)
+        (self.project / 'ajeno.txt').write_text('ajeno\n')
+        self.git('add', 'ajeno.txt')
+        self.git('commit', '-qm', 'main avanza')
+        self.git('push', '-q', 'origin', 'main')
+        head_viejo = self.git('rev-parse', 'pm/repost')
+        with patch.object(dw, '_rojo_sin_fix', return_value=None):
+            vigente = self.register_pr(e, head_viejo, branch='pm/repost', linea=True)
+        nuevo = self.git('rev-parse', 'pm/repost')
+        self.assertNotEqual(nuevo, head_viejo)
+        self.assertEqual(vigente['pr_head'], nuevo)
+        self.assertIn('Sincroniza pm/repost con main',
+                      self.git('log', '--format=%s', '-n', '1', 'pm/repost'))
+        for sha in (head_viejo, self.git('rev-parse', 'origin/main')):
+            self.git('merge-base', '--is-ancestor', sha, nuevo)
+        self.assertEqual(self.git('rev-parse', 'origin/pm/repost'), nuevo)
+
+    def test_registrar_pr_linea_atrasada_con_conflicto_rechaza_sin_gate(self):
+        # Punto 7.1, candado 2: head atrasado con conflicto → rechazo rápido
+        # con la lista de archivos, sin gate.
+        e, base = self._linea_con_entrega('repost', 'T-1--PM-test--001', 'comun.txt', 'línea\n')
+        self._mock_varios_prs({1: {'branch': 'pm/repost',
+                                   'sha': lambda: self.git('rev-parse', 'pm/repost')}})
+        # ROJO-EN-REGISTRO: el primer registro es preparación (el doble deja
+        # pasar el rojo); el candado es el rechazo por conflicto sin gate.
+        with patch.object(dw, '_rojo_sin_fix', return_value=None):
+            self.register_pr(e, base, branch='pm/repost', linea=True)
+        (self.project / 'comun.txt').write_text('main dice otra cosa\n')
+        self.git('add', 'comun.txt')
+        self.git('commit', '-qm', 'main toca lo mismo')
+        self.git('push', '-q', 'origin', 'main')
+        head_viejo = self.git('rev-parse', 'pm/repost')
+        with patch.object(dw, 'gate',
+                          side_effect=AssertionError('conflicto: 0 llamadas a gate')), \
+             patch.object(dw, '_gate_incremental',
+                          side_effect=AssertionError('conflicto: 0 llamadas a incremental')):
+            with self.assertRaisesRegex(ValueError, r'con conflicto en \(comun\.txt\)'):
+                self.register_pr(e, head_viejo, branch='pm/repost', linea=True)
+        data = json.loads(dw.receipt(str(self.root), e['id']).read_text())
+        self.assertEqual(data['pr_head'], base)  # el rechazo no registra
+
+    def test_registrar_pr_solapa_con_otro_abierto_rechaza_sin_gate(self):
+        # Punto 7.2, candado 3: otro PR registrado y abierto toca los mismos
+        # archivos → rechazo rápido «espera el merge de PR N (archivos: …)»,
+        # sin gate (suite simulada: 0 llamadas).
+        ea, head_a = self._linea_con_entrega('alfa', 'T-1--PM-test--001', 'comun.txt', 'alfa\n')
+        eb, head_b = self._linea_con_entrega('beta', 'T-2--PM-test--002', 'comun.txt', 'beta\n')
+        self._mock_varios_prs({1: {'branch': 'pm/alfa', 'sha': head_a},
+                               2: {'branch': 'pm/beta', 'sha': head_b}})
+        # ROJO-EN-REGISTRO: el primer registro es preparación (el doble deja
+        # pasar el rojo); el candado es el rechazo por solape sin gate.
+        # El rechazo por solape corre antes que el rojo: el segundo registro
+        # no necesita el doble.
+        with patch.object(dw, '_rojo_sin_fix', return_value=None):
+            self.assertEqual(self.register_pr(ea, head_a, pr=1, branch='pm/alfa', linea=True)['pr_head'],
+                             head_a)
+        with patch.object(dw, 'gate',
+                          side_effect=AssertionError('solape: 0 llamadas a gate')), \
+             patch.object(dw, '_gate_incremental',
+                          side_effect=AssertionError('solape: 0 llamadas a incremental')):
+            with self.assertRaisesRegex(ValueError, r'espera el merge de PR 1 \(archivos: .*comun\.txt.*\)'):
+                self.register_pr(eb, head_b, pr=2, branch='pm/beta', linea=True)
+
+    def test_registrar_pr_sin_solapamiento_gatea_normal(self):
+        # Punto 7.2, candado 4: sin archivos en común con otro PR abierto →
+        # gate normal y registro.
+        ea, head_a = self._linea_con_entrega('alfa', 'T-1--PM-test--001', 'comun.txt', 'alfa\n')
+        eb, head_b = self._linea_con_entrega('beta', 'T-2--PM-test--002', 'otro.txt', 'beta\n')
+        self._mock_varios_prs({1: {'branch': 'pm/alfa', 'sha': head_a},
+                               2: {'branch': 'pm/beta', 'sha': head_b}})
+        # ROJO-EN-REGISTRO: estos registros son preparación para el candado de
+        # solape (cubierto el rojo en test_rojo_en_registro.py): el doble lo
+        # deja pasar y el gate corre de verdad.
+        with patch.object(dw, '_rojo_sin_fix', return_value=None):
+            self.register_pr(ea, head_a, pr=1, branch='pm/alfa', linea=True)
+        with patch.object(dw, 'gate', wraps=dw.gate) as g, \
+                patch.object(dw, '_rojo_sin_fix', return_value=None):
+            vigente = self.register_pr(eb, head_b, pr=2, branch='pm/beta', linea=True)
+        self.assertEqual(g.call_count, 1)
+        self.assertEqual(vigente['pr_head'], head_b)
 
     def test_mergear_sin_pedido_es_retoque_con_tope_y_gate_sobre_el_head(self):
         # Dueño 2026-11-16 (P2): el PO mergeaba sus retoques con gh pr merge, sin gate. Un PR sin
@@ -751,7 +1239,14 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
                       '    def test_x(self):\n        pass\n')
         self.git('commit', '-qam', 'borra assert sin motivo', repo=e['directory'])
         sha = self.git('rev-parse', 'HEAD', repo=e['directory'])
-        self.deliver(e, sha)
+        # ROJO-EN-REGISTRO: el test modificado pasa sobre la base (no detecta
+        # nada), así que el registro exige la excepción declarada; el candado
+        # de este test (el --candados-ok de mergear) queda intacto.
+        dw.deliver(str(self.root), e['id'], sha, e['directory'])
+        self.pr_number, self.pr_sha, self.pr_branch = 1, sha, e['branch']
+        dw.register_pr(str(self.root), e['id'], 1, sha,
+                       sin_rojo='el PR solo debilita un test sin tocar producción; lo cubre --candados-ok')
+        dw.register_preview(str(self.root), e['id'], 1, None, None, None, None)
         merges = []
         def gh_extra(*args):
             if args[:2] == ('pr', 'merge'):
@@ -1753,3 +2248,51 @@ class LineaRevertTest(unittest.TestCase):
         self.assertIn('Reintegra', self.git('log', '--format=%s', '-n', '1', 'pm/repost'))
         self.assertNotEqual(self.git('diff', 'main', 'pm/repost'), '')
         self.assertEqual(data['linea_integrada'], self.git('rev-parse', 'pm/repost'))
+
+
+@integracion
+class GitMemoTest(unittest.TestCase):
+    """QTEST-6 paso 8: las consultas fijas no relanzan git; HEAD y las ramas siempre se preguntan."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.repo = self.temp.name
+        for args in (['init', '-qb', 'main'], ['-c', 'user.name=F', '-c', 'user.email=f@x.invalid',
+                                                'commit', '-q', '--allow-empty', '-m', 'base']):
+            subprocess.run(['git', '-C', self.repo, *args], check=True, capture_output=True)
+        self.sha = dw.git(self.repo, 'rev-parse', 'HEAD')
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def _llamadas(self, *args):
+        real = subprocess.run
+        with patch.object(dw.subprocess, 'run', side_effect=real) as corre:
+            for _ in range(3):
+                dw.git(self.repo, *args)
+        return corre.call_count
+
+    def test_sha_completo_y_raiz_se_preguntan_una_vez(self):
+        self.assertLessEqual(self._llamadas('rev-parse', self.sha), 1)
+        self.assertLessEqual(self._llamadas('rev-parse', '--show-toplevel'), 1)
+
+    def test_head_se_pregunta_siempre(self):
+        self.assertEqual(self._llamadas('rev-parse', 'HEAD'), 3)
+
+    def test_sha_inexistente_no_se_recuerda(self):
+        falso = '0' * 40
+        for _ in range(2):
+            with self.assertRaises(ValueError):
+                dw.git(self.repo, 'rev-parse', '--verify', falso + '^{commit}')
+            with self.assertRaises(ValueError):
+                dw.git(self.repo, 'rev-parse', falso + '^{commit}')
+
+    def test_archivo_en_commit_fijo_se_lee_una_vez(self):
+        Path(self.repo, 'a.txt').write_text('x')
+        subprocess.run(['git', '-C', self.repo, 'add', 'a.txt'], check=True)
+        subprocess.run(['git', '-C', self.repo, '-c', 'user.name=F', '-c', 'user.email=f@x.invalid',
+                        'commit', '-qm', 'a'], check=True)
+        sha = subprocess.run(['git', '-C', self.repo, 'rev-parse', 'HEAD'], capture_output=True,
+                             text=True, check=True).stdout.strip()
+        self.assertLessEqual(self._llamadas('show', f'{sha}:a.txt'), 1)
+        self.assertEqual(self._llamadas('show', 'HEAD:a.txt'), 3)

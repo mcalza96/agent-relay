@@ -42,6 +42,46 @@ import unittest as _pruebas
 _TOPE_POR_TEST_S = 10
 _excesos_tope = []
 
+# Protocolo de tests (dueño 2026-11-20): un test UNITARIO no lanza procesos
+# reales (git, node, CLI). Solo lo marcado con `integracion` puede hacerlo; el
+# resto falla en el acto, así un test lento no entra sin declararse. Las clases
+# que ya lo hacían quedan en `procesos_permitidos.txt`, una lista que solo se
+# achica. Presupuestos: 0,5 s por unitario (aviso), 10 s por test (aviso, arriba).
+# `SCRUM_TEST_CENSO=<archivo>` anota las clases en vez de fallar (para medir).
+import subprocess as _procesos
+
+_PRESUPUESTO_UNITARIO_S = 0.5
+_unitarios_lentos = []
+_actual = {"id": None, "integracion": False}
+_ruta_permitidos = os.path.join(os.path.dirname(os.path.abspath(__file__)), "procesos_permitidos.txt")
+try:
+    with open(_ruta_permitidos, encoding="utf-8") as _f:
+        _PERMITIDOS = {l.strip() for l in _f if l.strip() and not l.startswith("#")}
+except FileNotFoundError:
+    _PERMITIDOS = set()
+_CENSO = os.environ.get("SCRUM_TEST_CENSO")
+_popen_original = _procesos.Popen.__init__
+
+
+def _popen_vigilado(self, *args, **kwargs):
+    test = _actual["id"]
+    if test and not _actual["integracion"]:
+        clase = test.rsplit(".", 1)[0]
+        if clase not in _PERMITIDOS:
+            if _CENSO:
+                with open(_CENSO, "a", encoding="utf-8") as f:
+                    f.write(clase + "\n")
+            else:
+                orden = args[0] if args else kwargs.get("args")
+                raise AssertionError(
+                    f"[protocolo-tests] {test} es unitario y lanzó un proceso real ({orden!r}): "
+                    "márcalo con @integracion (scripts/tests/integracion.py) o usa un doble")
+    return _popen_original(self, *args, **kwargs)
+
+
+if _procesos.Popen.__init__ is _popen_original:
+    _procesos.Popen.__init__ = _popen_vigilado
+
 
 def _ahora():
     return _tiempo.monotonic()
@@ -50,15 +90,26 @@ def _ahora():
 _run_original = _pruebas.TestCase.run
 
 
+def _es_integracion(caso) -> bool:
+    metodo = getattr(caso, caso._testMethodName, None)
+    return bool(getattr(type(caso), "_integracion", False) or getattr(metodo, "_integracion", False))
+
+
 def _run_con_tope(self, result=None):
+    _actual["id"], _actual["integracion"] = self.id(), _es_integracion(self)
     inicio = _ahora()
-    _run_original(self, result)
+    try:
+        _run_original(self, result)
+    finally:
+        _actual["id"] = None
     try:
         segundos = _ahora() - inicio
     except Exception:
         return
     if segundos > _TOPE_POR_TEST_S:
         _excesos_tope.append((self.id(), round(segundos, 3)))
+    elif not _actual["integracion"] and segundos > _PRESUPUESTO_UNITARIO_S:
+        _unitarios_lentos.append((self.id(), round(segundos, 3)))
 
 
 if _pruebas.TestCase.run is _run_original:
@@ -72,6 +123,10 @@ def _resumen_tope():
               f"{_TOPE_POR_TEST_S} s: {detalle}")
     else:
         print(f"[tope-por-test] ningún test sobre {_TOPE_POR_TEST_S} s")
+    if _unitarios_lentos:
+        print(f"[presupuesto-unitario] {len(_unitarios_lentos)} unitarios sobre "
+              f"{_PRESUPUESTO_UNITARIO_S} s: "
+              + ", ".join(f"{i} ({s} s)" for i, s in sorted(_unitarios_lentos)[:20]))
 
 
 atexit.register(_resumen_tope)

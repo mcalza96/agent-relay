@@ -740,6 +740,47 @@ def _db_lectura(db_path: str | None = None):
         return None
 
 
+def _dev_buzon_vivo(root: str, buzon: str) -> bool:
+    """Verifica que un pedido vigente tenga una sesión activa para este buzón."""
+    import sqlite3
+
+    db = _db_lectura()
+    if db is None:
+        return False
+    # verified es el paso de cierre anterior al retiro del worktree.
+    terminales = ("superseded", "finished", "closed", "descartado", "verified")
+    try:
+        with closing(db):
+            procesados = devs_procesados(root)
+            for pedido in launch_records(root):
+                sid = pedido.get("session")
+                if not sid or sid in procesados or pedido.get("status") in terminales:
+                    continue
+                activa = db.execute(
+                    "select 1 from session_v2 where id = ? and time_archived is null"
+                    " and coalesce(time_busy, 0) > coalesce(time_idle, 0)", (sid,),
+                ).fetchone()
+                if not activa:
+                    continue
+                destino = destinatario(db, sid)
+                if destino in (None, "dev") and pedido.get("ticket"):
+                    destino = f"dev-{pedido['ticket']}"
+                if destino != buzon:
+                    continue
+                if pedido.get("id"):
+                    recibo = os.path.join(root, ".lanzar", pedido["id"] + ".delivery")
+                    try:
+                        with open(recibo, encoding="utf-8") as f:
+                            if json.load(f).get("status") in terminales:
+                                continue
+                    except FileNotFoundError:
+                        pass
+                return True
+    except (OSError, ValueError, sqlite3.Error):
+        return False
+    return False
+
+
 def _lineas_wakes(root: str) -> list[tuple[str, str, bool, list[str]]]:
     """(linea cruda, pm, es_woke, ids) por linea bien formada de `.wakes.log`.
 
@@ -1184,13 +1225,28 @@ def _lineas_abiertas(root: str) -> list[dict]:
     return lineas
 
 
-def _pms_libres(root: str, db, abiertas: list) -> list[str]:
-    """PMs que pueden lanzar: sin dev corriendo, sin entrega abierta y sin PR
-    registrado (el PR vive en una entrega abierta: sin abiertas no hay PR)."""
+def _archivos_pr_por_pm(gestion: str, abiertas: list) -> dict[str, set[str]]:
+    """Archivos de los tickets con PR registrado, por PM dueno.
+
+    Sirve para el choque de lanzables: un ticket pendiente que toque un
+    archivo del PR abierto de su linea no es lanzable mientras el PR siga
+    abierto (se congela la linea, no el trabajo).
+    """
+    por_pm: dict[str, set[str]] = {}
+    for _pid, _path, datos, pm, ticket in abiertas:
+        if "pr" not in datos or not pm or not ticket:
+            continue
+        por_pm.setdefault(pm, set()).update(_archivos_ticket(gestion, ticket)[1])
+    return por_pm
+
+
+def _pms_libres(root: str, db) -> list[str]:
+    """PMs que pueden lanzar: solo bloquea tener un dev corriendo.
+
+    Un PR abierto o registrado ya no cuenta como ocupacion (dueno
+    2026-11-20): con el PR en revision se congela la linea, no el trabajo.
+    """
     ocupados = set(_devs_corriendo(root, db))
-    for _pid, _path, _datos, pm, _ticket in abiertas:
-        if pm:
-            ocupados.add(pm)
     return sorted(pm for pm in mailboxes(root)
                   if pm != "PO" and pm_sessions.managed(pm) and pm not in ocupados)
 
@@ -1257,8 +1313,9 @@ def _oportunidades(root: str, gestion: str, today: datetime.datetime, db, estado
     """Lista de oportunidades para el PO (PO-PROACTIVO):
 
     1. lanzables: pending de su lane sin choque en archivos con nada en curso
-       (`_archivos_ticket`), con un PM dueno libre (linea libre = sin entrega
-       abierta, sin dev corriendo y sin PR registrado). Sin `## Files` se
+       (`_archivos_ticket`) ni con el PR abierto de su linea
+       (`_archivos_pr_por_pm`), con un PM dueno libre (linea libre = sin dev
+       corriendo; un PR abierto o registrado ya no ocupa). Sin `## Files` se
        lista como «sin archivos declarados», no como lanzable.
     2. cierres pendientes: linea abierta con su head ya en main.
     3. esperas quietas mas alla de po_espera_min: fila reported, PR registrado
@@ -1277,7 +1334,8 @@ def _oportunidades(root: str, gestion: str, today: datetime.datetime, db, estado
         if any(_empieza(_estado(c), "in progress") for _, c in cs):
             archivos_curso |= _archivos_ticket(gestion, t)[1]
     abiertas = _entregas_abiertas(root)
-    libres = _pms_libres(root, db, abiertas)
+    libres = _pms_libres(root, db)
+    archivos_pr = _archivos_pr_por_pm(gestion, abiertas)
     items: list[tuple[str, str]] = []  # (linea del mensaje, etiqueta corta)
 
     pendientes = sorted({t for t, cs in por_ticket.items()
@@ -1292,6 +1350,8 @@ def _oportunidades(root: str, gestion: str, today: datetime.datetime, db, estado
             continue
         _, archivos = _archivos_ticket(gestion, t)
         if archivos & archivos_curso:
+            continue
+        if archivos & archivos_pr.get(pm, set()):
             continue
         if archivos:
             items.append(
@@ -1634,6 +1694,8 @@ def main(argv: list[str] | None = None) -> int:
         elif args.cmd == "send":
             if (args.msg is None) == (args.text is None):
                 raise ValueError("send necesita el texto posicional o --msg, no ambos ni ninguno")
+            if args.to.startswith("dev-") and not _dev_buzon_vivo(args.root, args.to):
+                raise ValueError("dev terminado: usa inbox.py lanzar")
             print(send(args.root, args.to, args.sender,
                        args.msg if args.msg is not None else args.text))
         elif args.cmd == "read":

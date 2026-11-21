@@ -85,7 +85,7 @@ pending → in progress → reported → closed
   gate integrado, localhost apagado y retiro verificado. Excepción (dueño 2026-11-11): el barrido
   también cierra la fila `reported` cuyo commit entregado ya está en `origin/main`
   (`closed (auto: …)`), sin esperar el mensaje del PO. El flujo Git y sus evidencias están en `references/file-mode.md`.
-  Cada PM trabaja en su línea (`pm/<línea>`, tope 5, un solo PR y un solo localhost; una línea puede cerrarse con 1 pedido): `lanzar` la usa por defecto y la abre si falta. Ver `references/file-mode.md`, «Línea».
+  Cada PM trabaja en su línea (`pm/<línea>`, tope 5, un solo PR y un solo localhost; una línea puede cerrarse con 1 pedido): `lanzar` la usa por defecto y la abre si falta. Con PR en revisión se congela la línea, no el trabajo: el PM sigue lanzando los tickets siguientes sin choque y los integra después del merge (`scripts/inbox.py`: `_pms_libres`, `_oportunidades`). Ver `references/file-mode.md`, «Línea».
 - Each dev edits only its own row on the board.
 - A return goes to a **new dev session**, with a self-contained prompt that lists only what must be
   fixed (`references/prompts.md`).
@@ -162,8 +162,8 @@ pending → in progress → reported → closed
     an answer to go on (`scripts/inbox.py send`). A hook puts that PM's own unread messages in front of every
     PM turn (`pending --titulo <PM> --sesion <id>` o `hook` con `AGENT_RELAY_BUZON`); sin identidad conocida no imprime
     nada y ninguna sesión ve buzones ajenos. The PM reads them first and acks them after acting, and `inbox.py check` flags the
-    ones left unread. A message to an idle PM wakes it (at most 40 times per PM per hour; past that
-    it waits for the human). The PM never waits on a dev: when a dev it launched finishes without
+    ones left unread. A message to an idle PM wakes it (no cap on wakes; past
+    TOPE_REENVIOS it gets a summary and an ATASCO). The PM never waits on a dev: when a dev it launched finishes without
     writing to it, the runtime tells the PM within a minute. `inbox/` is live state, not history:
     it stays out of git. El barrido de 5 minutos también detecta PRs abiertos listos contra main
     y avisa al PO por PR/HEAD aunque el PM haya omitido el aviso. Read `references/inbox.md`.

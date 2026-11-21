@@ -31,7 +31,7 @@ import time
 from pathlib import Path
 from uuid import uuid4
 
-TOPE_SUITES = 3  # dueno: 3 suites completas a la vez (M-901). Cambiarlo aqui basta.
+TOPE_SUITES = 2  # dueño 2026-11-20: 2 suites completas a la vez. Cambiarlo aqui basta.
 SLOT_ENV = "SCRUM_SUITE_SLOT"
 HIJO_ENV = "SCRUM_SUITE_HIJA"  # P7-R2: marca explicita hija-del-gate, de un solo uso
 DIR_ENV = "SCRUM_SUITES_DIR"  # solo tests: aisla el semaforo sin tocar /tmp
