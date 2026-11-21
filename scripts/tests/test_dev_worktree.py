@@ -66,7 +66,8 @@ class DevWorktreeFixture:
         with closing(sqlite3.connect(self.database)) as db, db:
             db.execute('create table session_v2(id text,time_busy int,time_idle int)')
         self.env = patch.dict(os.environ, {'SCRUM_TEST_GATE_LOG':str(self.base/'gate.log'),
-                                          'SCRUM_TEST_RED':str(self.base/'gate-red')})
+                                          'SCRUM_TEST_RED':str(self.base/'gate-red'),
+                                          'OPENCODE_DB':str(self.database)})
         self.env.start()
 
     def tearDown(self):

@@ -31,7 +31,6 @@ CONFIG_NAMES = (".scrum.toml", "scrum.toml")  # .scrum.toml es el canónico
 _KEY_RE = re.compile(r'^\s*gestion\s*=\s*["\']([^"\']+)["\']\s*(?:#.*)?$')
 _JUNIT_RE = re.compile(r"""^\s*junit\s*=\s*(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9._/-]+))\s*(?:#.*)?$""")
 _GATE_RE = re.compile(r"""^\s*gate\s*=\s*(?:"([^"]+)"|'([^']+)')\s*(?:#.*)?$""")
-_RELAY_RE = re.compile(r"""^\s*relay\s*=\s*(?:"([^"]+)"|'([^']+)'|([/]?[A-Za-z0-9._/-]+))\s*(?:#.*)?$""")
 
 BINARIO = "relay.pyz"  # el binario vive en la raíz del proyecto (DIST-MODO)
 
@@ -69,22 +68,32 @@ def declarada(repo: str) -> str | None:
     return _from_env() or _from_file(os.path.abspath(repo))
 
 
-def _relay_crudo(repo: str) -> str | None:
-    """Valor tal cual de la clave `relay` en .scrum.toml, o None si no está."""
+def _valor(repo: str, clave: str) -> str | None:
+    """Valor tal cual de `clave = "..."` en .scrum.toml (comillas o desnudo), o None si no está."""
+    patron = re.compile(r"^\s*" + re.escape(clave)
+                        + r"""\s*=\s*(?:"([^"]+)"|'([^']+)'|([/]?[A-Za-z0-9._/-]+))\s*(?:#.*)?$""")
     for name in CONFIG_NAMES:
         try:
             with open(os.path.join(repo, name), encoding="utf-8") as f:
                 for line in f:
-                    m = _RELAY_RE.match(line)
+                    m = patron.match(line)
                     if m:
                         valor = (m.group(1) or m.group(2) or m.group(3)).strip()
                         if valor:
                             return valor
-        except FileNotFoundError:
-            continue
         except OSError:
             continue
     return None
+
+
+def _relay_crudo(repo: str) -> str | None:
+    """Valor tal cual de la clave `relay` en .scrum.toml, o None si no está."""
+    return _valor(repo, "relay")
+
+
+def modelo(repo: str, harness: str) -> str | None:
+    """Modelo que el proyecto pide para ese harness (`modelo_<harness> = "..."`), o None."""
+    return _valor(repo, f"modelo_{harness}")
 
 
 def modo_relay(repo: str) -> str:
