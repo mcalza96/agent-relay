@@ -6,7 +6,6 @@ from pathlib import Path
 from datetime import datetime
 import json
 import os
-import re
 import subprocess
 import sys
 import time
@@ -386,35 +385,6 @@ _ESPERA_REINTENTO_S = 10  # reintento corto del merge (solo ante Base branch was
 
 
 
-_FUSION_GLOBAL_RE = re.compile(r"^CANDADO_GLOBAL\s*=\s*True\b", re.MULTILINE)
-
-
-def _globales_en(project: str, sha: str, dirdesc: str) -> list:
-    """Stems de test_*.py bajo `dirdesc` con `CANDADO_GLOBAL = True` en el árbol de `sha`.
-
-    Mismo descubrimiento que el gate incremental (`_modulos_afectados`): la marca
-    en el fuente, no el nombre. Solo top-level bajo `dirdesc` y solo .py (lo que
-    `python3 -m unittest` sabe correr).
-    """
-    prefijo = "" if dirdesc in (".", "./") else dirdesc.rstrip("/") + "/"
-    globales = []
-    for ruta in git(project, "ls-tree", "-r", "--name-only", sha).splitlines():
-        ruta = ruta.strip()
-        if not ruta or not ruta.endswith(".py") or not ruta.startswith(prefijo):
-            continue
-        resto = ruta[len(prefijo):]
-        if "/" in resto or not Path(resto).name.startswith("test"):
-            continue
-        try:
-            texto = git(project, "show", f"{sha}:{ruta}")
-        except ValueError:
-            continue
-        if _FUSION_GLOBAL_RE.search(texto):
-            globales.append(Path(resto).stem)
-    return sorted(globales)
-
-
-
 def _correr_globales(project: str, sha: str, modulos: list, comando: str) -> tuple:
     """(código, salida) de `python -m unittest mod...` en un temporal de `sha`.
 
@@ -488,7 +458,7 @@ def _globales_fusion(project: str, main: str, head: str, *, ticket: str | None =
         pass
     fusion = git(project, "commit-tree", tree, "-p", main, "-p", head,
                  "-m", "fusión temporal para candados globales")
-    modulos = _globales_en(project, fusion, forma[2])
+    modulos = puerta._globales(project, fusion, forma[2])
     if not modulos:
         return None
     print(f"[fusion-globales] {main[:12]}+{head[:12]}: {' '.join(modulos)}")

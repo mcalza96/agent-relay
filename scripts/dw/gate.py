@@ -426,6 +426,33 @@ def _imports_de(texto: str) -> set:
 _CANDADO_GLOBAL_RE = re.compile(r"^CANDADO_GLOBAL\s*=\s*True\b", re.MULTILINE)
 
 
+def _globales(project: str, sha: str, dirdesc: str) -> list:
+    """Stems de test_*.py bajo `dirdesc` con `CANDADO_GLOBAL = True` en el árbol de `sha`.
+
+    Descubrimiento canónico de candados globales (regex única
+    `_CANDADO_GLOBAL_RE`): la marca en el fuente, no el nombre. Solo top-level
+    bajo `dirdesc` y solo .py (lo que `python3 -m unittest` sabe correr). La
+    usan `_modulos_afectados` y `cierre._globales_fusion` (R2, M-1602: sin
+    regex propia fuera de este módulo).
+    """
+    prefijo = "" if dirdesc in (".", "./") else dirdesc.rstrip("/") + "/"
+    globales = []
+    for ruta in git(project, "ls-tree", "-r", "--name-only", sha).splitlines():
+        ruta = ruta.strip()
+        if not ruta or not ruta.endswith(".py") or not ruta.startswith(prefijo):
+            continue
+        resto = ruta[len(prefijo):]
+        if "/" in resto or not Path(resto).name.startswith("test"):
+            continue
+        try:
+            texto = git(project, "show", f"{sha}:{ruta}")
+        except ValueError:
+            continue
+        if _CANDADO_GLOBAL_RE.search(texto):
+            globales.append(Path(resto).stem)
+    return sorted(globales)
+
+
 def _modulos_afectados(project: str, base: str, head: str, dirdesc: str) -> tuple:
     """(módulos | None, motivo). Stems de tests bajo `dirdesc` que importan lo cambiado (grafo, no nombre).
 
@@ -450,15 +477,13 @@ def _modulos_afectados(project: str, base: str, head: str, dirdesc: str) -> tupl
     except ValueError:
         return None, "no se pudo listar el árbol al head"
     importa = {}
-    globales = set()
     for ruta in pys:
         try:
             texto = git(project, "show", f"{head}:{ruta}")
         except ValueError:
             continue
         importa[ruta] = _imports_de(texto)
-        if _CANDADO_GLOBAL_RE.search(texto):
-            globales.add(Path(ruta).stem)
+    globales = set(_globales(project, head, dirdesc))
     # Solo importadores DIRECTOS: el cierre transitivo elegía 60 de 71 archivos (QTEST-6 paso 8).
     alcanzados = set(anclas) | {Path(r).stem for r, imps in importa.items() if imps & anclas}
     prefijo = "" if dirdesc in (".", "./") else dirdesc.rstrip("/") + "/"

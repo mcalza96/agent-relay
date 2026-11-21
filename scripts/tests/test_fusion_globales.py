@@ -197,5 +197,23 @@ class FusionGlobalesTest(unittest.TestCase):
         self.assertEqual([c[0] for c in self.corridas], [FUSION])
 
 
+class SinDuplicadoTest(unittest.TestCase):
+    def test_cierre_sin_regex_propia_de_candado_global(self):
+        """Candado R2 (M-1602): la regex canónica vive solo en gate.py.
+
+        Falla si alguien reintroduce en cierre.py una regex propia de
+        CANDADO_GLOBAL o un descubrimiento paralelo (`_FUSION_GLOBAL_RE`,
+        `_globales_en`).
+        """
+        fuente_cierre = Path(dw_cierre.__file__).read_text(encoding="utf-8")
+        self.assertNotIn("_FUSION_GLOBAL_RE", fuente_cierre)
+        self.assertNotIn("_globales_en", fuente_cierre)
+        self.assertNotRegex(fuente_cierre, r"re\.compile\(.*CANDADO_GLOBAL")
+        self.assertIn("puerta._globales(", fuente_cierre)  # usa la canónica vía gate
+        fuente_gate = Path(dw_gate.__file__).read_text(encoding="utf-8")
+        self.assertIn("_CANDADO_GLOBAL_RE", fuente_gate)
+        self.assertIn("def _globales(", fuente_gate)
+
+
 if __name__ == "__main__":
     unittest.main()
