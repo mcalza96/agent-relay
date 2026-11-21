@@ -51,12 +51,12 @@ def _validar_base_auto_hospedada(project: str, base: str, main: str) -> None:
 
 # EJEC-LF (dueño M-396, PO M-154): ningún dev sin fila en STATUS. Todo lanzamiento
 # pasa por prepare (lanzar.py, cualquier harness): antes de crear el worktree se exige UNA
-# fila del ticket en epic-*/STATUS.md en pending/open/in progress. La búsqueda es la de
+# fila del ticket en epic-*/STATUS.md en pending/open/in progress/returned. La búsqueda es la de
 # lane() (cierre_auto._filas, sin parseo nuevo); el estado se lee con el prefijo ya usado
 # en inbox (_estado/_empieza). Un reintento explícito (--retry de inbox.lanzar) salta el
 # estado pero no la fila única: los ~10 reintentos legítimos medidos en PASO 0 iban sobre
 # returned/reported/closed.
-LANZABLE = ("pending", "open", "in progress")
+LANZABLE = ("pending", "open", "in progress", "returned")
 
 
 
@@ -64,10 +64,11 @@ def _exigir_fila_lanzable(gestion: str, entry: dict) -> None:
     """Rechaza el lanzamiento sin UNA fila lanzable en epic-*/STATUS.md.
 
     El tablero lo mueve el código (TABLERO-EN-CODIGO): si la fila está en
-    pending, lanzar la pasa a in progress aquí mismo (el núcleo, sin tocar
-    adapters/). Ya en in progress no hay nada que mover; un reintento no mueve
-    (sus filas van en returned/reported/closed, fuera del flujo hacia
-    in progress); un estado heredado (open, …) lo mueve la migración, no esto.
+    pending o en returned (devuelta por el PO), lanzar la pasa a in progress
+    aquí mismo (el núcleo, sin tocar adapters/). Ya en in progress no hay nada
+    que mover; con --retry no se mueve nada (solo se salta la exigencia);
+    un estado heredado (open, …) lo mueve
+    la migración, no esto.
     """
     import cierre_auto
     ticket = entry.get("ticket") or cierre_auto.ticket_de_pedido(entry.get("id", ""))
@@ -87,7 +88,7 @@ def _exigir_fila_lanzable(gestion: str, entry: dict) -> None:
     if not inbox._empieza(estado, *LANZABLE):
         raise ValueError(f"la fila de {ticket} está en «{estado}»; lanzar exige pending/open/in progress")
     import status
-    if status.estado_de(estado) == "pending":
+    if status.estado_de(estado) in ("pending", "returned"):
         status.marcar(gestion, ticket, "in progress")
 
 
