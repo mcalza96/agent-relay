@@ -32,9 +32,9 @@ class IdlePuertoTest(unittest.TestCase):
             nucleo._idle(self.tmp, self.entry, "")
 
     def test_inactiva_y_muerta_pasan(self):
-        nucleo._idle(self.tmp, self.entry, "")
+        self.assertIsNone(nucleo._idle(self.tmp, self.entry, ""))
         self.falso.terminar(self.sid)
-        nucleo._idle(self.tmp, self.entry, "")
+        self.assertIsNone(nucleo._idle(self.tmp, self.entry, ""))
 
     def test_desconocida_solo_pasa_si_el_reap_la_proceso(self):
         entry = {"session": "otra", "harness": "falso"}
@@ -60,7 +60,7 @@ class IdleAdaptersRealesTest(unittest.TestCase):
             c.execute("create table session_v2(id text,time_busy int,time_idle int)")
         entry = {"session": "01a1feb2-d277-7870-8172-166b0dc35a09", "harness": "codex"}
         with patch.dict(os.environ, {"OPENCODE_DB": db, "CODEX_HOME": tmp}):
-            nucleo._idle(tmp, entry, db)  # codex: sin cola ni turno en curso -> inactiva
+            self.assertIsNone(nucleo._idle(tmp, entry, db))  # codex: sin cola ni turno en curso -> inactiva
             with self.assertRaisesRegex(ValueError, "terminada/idle"):
                 nucleo._idle(tmp, {"session": entry["session"]}, db)  # opencode: no la conoce
 
