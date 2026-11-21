@@ -2,7 +2,7 @@
 
 Fija VERIFICAR_COMMIT_LOCK_DIR a un tempdir propio de este proceso para que
 ningun test vea el candado global de maquina (/private/tmp/verificar-commit.lock,
-GATE_LOCK en scripts/dev_worktree.py). Sin esto, un test que corre gate() duerme
+GATE_LOCK en scripts/dw/gate.py). Sin esto, un test que corre gate() duerme
 de a 5 s en _tomar_candado() si otro gate o suite en la misma maquina tiene el
 candado tomado (asi salio el outlier de 397 s de la medicion de claude).
 
@@ -42,6 +42,52 @@ import unittest as _pruebas
 _TOPE_POR_TEST_S = 10
 _excesos_tope = []
 
+# Presupuesto del conjunto de candados globales (los módulos con `CANDADO_GLOBAL = True`,
+# que el gate incremental corre siempre): decisión del dueño, 2026-11-21. Solo se sube con su
+# OK. Se acumula en la misma corrida (sin re-correrlos) y es aviso, no rojo, por la carga.
+TOPE_GLOBALES_S = 10.0
+_tiempo_globales = {}
+
+# Protocolo de tests (dueño 2026-11-20): un test UNITARIO no lanza procesos
+# reales (git, node, CLI). Solo lo marcado con `integracion` puede hacerlo; el
+# resto falla en el acto, así un test lento no entra sin declararse. Las clases
+# que ya lo hacían quedan en `procesos_permitidos.txt`, una lista que solo se
+# achica. Presupuestos: 0,5 s por unitario (aviso), 10 s por test (aviso, arriba).
+# `SCRUM_TEST_CENSO=<archivo>` anota las clases en vez de fallar (para medir).
+import subprocess as _procesos
+
+_PRESUPUESTO_UNITARIO_S = 0.5
+_unitarios_lentos = []
+_actual = {"id": None, "integracion": False}
+_ruta_permitidos = os.path.join(os.path.dirname(os.path.abspath(__file__)), "procesos_permitidos.txt")
+try:
+    with open(_ruta_permitidos, encoding="utf-8") as _f:
+        _PERMITIDOS = {l.strip() for l in _f if l.strip() and not l.startswith("#")}
+except FileNotFoundError:
+    _PERMITIDOS = set()
+_CENSO = os.environ.get("SCRUM_TEST_CENSO")
+_popen_original = _procesos.Popen.__init__
+
+
+def _popen_vigilado(self, *args, **kwargs):
+    test = _actual["id"]
+    if test and not _actual["integracion"]:
+        clase = test.rsplit(".", 1)[0]
+        if clase not in _PERMITIDOS:
+            if _CENSO:
+                with open(_CENSO, "a", encoding="utf-8") as f:
+                    f.write(clase + "\n")
+            else:
+                orden = args[0] if args else kwargs.get("args")
+                raise AssertionError(
+                    f"[protocolo-tests] {test} es unitario y lanzó un proceso real ({orden!r}): "
+                    "márcalo con @integracion (scripts/tests/integracion.py) o usa un doble")
+    return _popen_original(self, *args, **kwargs)
+
+
+if _procesos.Popen.__init__ is _popen_original:
+    _procesos.Popen.__init__ = _popen_vigilado
+
 
 def _ahora():
     return _tiempo.monotonic()
@@ -50,15 +96,29 @@ def _ahora():
 _run_original = _pruebas.TestCase.run
 
 
+def _es_integracion(caso) -> bool:
+    metodo = getattr(caso, caso._testMethodName, None)
+    return bool(getattr(type(caso), "_integracion", False) or getattr(metodo, "_integracion", False))
+
+
 def _run_con_tope(self, result=None):
+    _actual["id"], _actual["integracion"] = self.id(), _es_integracion(self)
     inicio = _ahora()
-    _run_original(self, result)
+    try:
+        _run_original(self, result)
+    finally:
+        _actual["id"] = None
     try:
         segundos = _ahora() - inicio
     except Exception:
         return
+    modulo = _sys.modules.get(type(self).__module__)
+    if getattr(modulo, "CANDADO_GLOBAL", False) is True:
+        _tiempo_globales[modulo.__name__] = _tiempo_globales.get(modulo.__name__, 0.0) + segundos
     if segundos > _TOPE_POR_TEST_S:
         _excesos_tope.append((self.id(), round(segundos, 3)))
+    elif not _actual["integracion"] and segundos > _PRESUPUESTO_UNITARIO_S:
+        _unitarios_lentos.append((self.id(), round(segundos, 3)))
 
 
 if _pruebas.TestCase.run is _run_original:
@@ -72,9 +132,33 @@ def _resumen_tope():
               f"{_TOPE_POR_TEST_S} s: {detalle}")
     else:
         print(f"[tope-por-test] ningún test sobre {_TOPE_POR_TEST_S} s")
+    if _unitarios_lentos:
+        print(f"[presupuesto-unitario] {len(_unitarios_lentos)} unitarios sobre "
+              f"{_PRESUPUESTO_UNITARIO_S} s: "
+              + ", ".join(f"{i} ({s} s)" for i, s in sorted(_unitarios_lentos)[:20]))
+
+
+def _linea_globales(tiempos, tope=None):
+    """`[presupuesto-globales] ...` para {módulo: segundos}, o None si no corrió ninguno."""
+    if not tiempos:
+        return None
+    tope = TOPE_GLOBALES_S if tope is None else tope
+    total = sum(tiempos.values())
+    if total <= tope:
+        return f"[presupuesto-globales] {total:.1f} s de {tope:.1f} s"
+    lentos = sorted(tiempos.items(), key=lambda kv: -kv[1])[:3]
+    return (f"[presupuesto-globales] {total:.1f} s supera {tope:.1f} s: "
+            + ", ".join(f"{m} ({t:.1f} s)" for m, t in lentos))
+
+
+def _resumen_globales():
+    linea = _linea_globales(_tiempo_globales)
+    if linea:
+        print(linea)
 
 
 atexit.register(_resumen_tope)
+atexit.register(_resumen_globales)
 
 # Semáforo QTEST-6 paso 7 (dueño vía claude M-901), anidación P7-R2:
 # tope de suites completas con un solo punto de entrada. Guard: la suite

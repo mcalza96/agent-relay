@@ -16,6 +16,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from dw import cierre as dw_cierre, nucleo as dw_nucleo
 import dev_worktree as dw
 import install
 
@@ -62,14 +63,14 @@ class RetiroCierreManualTest(unittest.TestCase):
 
     def manual(self, request=PEDIDO):
         """Worktree administrado sin lanzamiento ni recibo, como las sesiones D-12."""
-        directory, branch = dw._location(str(self.project), request)
+        directory, branch = dw_nucleo._location(str(self.project), request)
         base = self.git("rev-parse", "refs/heads/main")
         Path(directory).parent.mkdir(parents=True, exist_ok=True)
         self.git("worktree", "add", "-b", branch, directory, base)
         self.git("worktree", "lock", "--reason", "pedido manual pendiente de cierre", directory)
-        gd = dw._gitdir(directory)
+        gd = dw_nucleo._gitdir(directory)
         assert gd is not None
-        (gd / dw.MARKER).write_text(json.dumps(
+        (gd / dw_nucleo.MARKER).write_text(json.dumps(
             {"id": request, "project": str(self.project), "branch": branch,
              "base": base, "gestion": str(self.root.parent), "directory": directory},
             ensure_ascii=False, indent=2) + "\n")
@@ -84,7 +85,7 @@ class RetiroCierreManualTest(unittest.TestCase):
         return self.git("rev-parse", "HEAD", repo=entry["directory"])
 
     def cerrar(self, entry, sha=None):
-        return dw.close(str(self.root), entry["id"],
+        return dw_cierre.close(str(self.root), entry["id"],
                         sha or self.git("rev-parse", "main"), str(self.base / "runtime.db"))
 
     def vivo(self, entry):
@@ -136,7 +137,7 @@ class RetiroCierreManualTest(unittest.TestCase):
         self.git("add", "ajeno.txt")
         self.git("commit", "-qm", "Avance posterior en main")
         self.assertNotEqual(self.git("rev-parse", "main"), viejo)
-        with patch.object(dw, "gate",
+        with patch.object(dw_cierre, "gate",
                           side_effect=AssertionError("cerrar no corre el gate")) as gate:
             data = self.cerrar(entry, sha=viejo)
         gate.assert_not_called()
@@ -145,7 +146,7 @@ class RetiroCierreManualTest(unittest.TestCase):
 
     def test_pedido_desconocido_sigue_fallando(self):
         with self.assertRaisesRegex(ValueError, "sin lanzamiento"):
-            dw.close(str(self.root), "NADIE-0--PM-falso--000009",
+            dw_cierre.close(str(self.root), "NADIE-0--PM-falso--000009",
                      self.git("rev-parse", "main"), str(self.base / "runtime.db"))
 
 

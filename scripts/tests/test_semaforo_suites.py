@@ -27,7 +27,8 @@ from unittest.mock import patch
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
 import suite_semaforo as sem  # noqa: E402
-import dev_worktree as dw  # noqa: E402
+from dw import gate as dw_gate  # noqa: E402
+import dev_worktree as dw  # noqa: E402 -- hasattr sobre el CLI delgado
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_dev_worktree import DevWorktreeFixture  # noqa: E402
@@ -47,7 +48,7 @@ class SemaforoPuroTest(unittest.TestCase):
         self.addCleanup(self._foto.stop)
 
     def test_tope_en_un_solo_lugar_tres_cupos(self):
-        self.assertEqual(sem.TOPE_SUITES, 3)
+        self.assertEqual(sem.TOPE_SUITES, 2)
         self.assertFalse(hasattr(dw, "TOPE_SUITES"))
 
     def test_es_suite_completa_solo_discover_sin_filtro(self):
@@ -58,22 +59,22 @@ class SemaforoPuroTest(unittest.TestCase):
             ["unittest", "discover", "-s", "scripts/tests", "-k", "rapido"]))
         self.assertFalse(sem.es_suite_completa(["unittest", "test_x.Test.y"]))
 
-    def test_tres_cupos_y_el_cuarto_espera(self):
+    def test_dos_cupos_y_el_tercero_espera(self):
         tomados = [sem.intentar() for _ in range(sem.TOPE_SUITES)]
-        self.assertEqual(sorted(tomados), [0, 1, 2])
-        self.assertIsNone(sem.intentar(), "con 3 cupos tomados no hay cuarto")
+        self.assertEqual(sorted(tomados), list(range(sem.TOPE_SUITES)))
+        self.assertIsNone(sem.intentar(), "con los cupos tomados no hay otro")
         listo = threading.Event()
         obtenido = {}
 
-        def cuarto():
+        def tercero():
             obtenido["slot"], obtenido["espera"] = sem.adquirir()
             listo.set()
 
-        hilo = threading.Thread(target=cuarto, daemon=True)
+        hilo = threading.Thread(target=tercero, daemon=True)
         hilo.start()
-        self.assertFalse(listo.wait(0.3), "el 4. tomo cupo con 3 ocupados")
+        self.assertFalse(listo.wait(0.3), "el siguiente tomo cupo con todos ocupados")
         sem.liberar(tomados[0])
-        self.assertTrue(listo.wait(10), "el 4. no avanzo al liberarse un cupo")
+        self.assertTrue(listo.wait(10), "el siguiente no avanzo al liberarse un cupo")
         hilo.join(timeout=10)
         self.assertEqual(obtenido["slot"], tomados[0])
         self.assertGreaterEqual(obtenido["espera"], 0.2)
@@ -160,7 +161,7 @@ class SemaforoGateTest(DevWorktreeFixture, unittest.TestCase):
     def _corre_gate_y_fila(self):
         e = self.launch()
         sha = self.commit(e)
-        self.assertEqual(dw.gate(str(self.project), sha, ticket="T-1", pr=7), sha)
+        self.assertEqual(dw_gate.gate(str(self.project), sha, ticket="T-1", pr=7), sha)
         filas = [json.loads(linea) for linea in
                  (self.root.parent / ".sesiones" / "gates.jsonl").read_text().splitlines()
                  if linea.strip()]
@@ -186,6 +187,18 @@ class SemaforoGateTest(DevWorktreeFixture, unittest.TestCase):
     def test_gate_con_slot_heredado_espurio_cuenta_propio(self):
         # Regresion del gate real (registrar-pr con SLOT del padre ya
         # puesto): el gate cuenta su propio cupo y no toca el entorno.
+        # Hermetico ante el gate: establece la condicion no-hija el mismo
+        # (sin HIJO heredado del entorno del gate que lo corre).
+        guardadas = {v: os.environ.pop(v, None) for v in (sem.SLOT_ENV, sem.HIJO_ENV)}
+
+        def _restaurar():
+            for var, valor in guardadas.items():
+                if valor is None:
+                    os.environ.pop(var, None)
+                else:
+                    os.environ[var] = valor
+
+        self.addCleanup(_restaurar)
         with patch.dict(os.environ, {sem.DIR_ENV: str(self.base / "sem"),
                                      sem.SLOT_ENV: "2"}):
             self._corre_gate_y_fila()

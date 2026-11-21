@@ -9,6 +9,7 @@ import io
 import json
 import os
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -69,7 +70,7 @@ class DPTest(unittest.TestCase):
         os.makedirs(os.path.join(self.gestion, "epic-Q", "tickets"))
         with open(os.path.join(self.gestion, "epic-Q", "STATUS.md"), "w", encoding="utf-8") as f:
             f.write("# STATUS Q\n\n" + STATUS_HEAD
-                    + "| QQ-0 base | q | — | closed 2026-11-19 | — | — | 2026-11-19 |\n")
+                    + "| QQ-0 base | pm/a | — | closed 2026-11-19 | — | — | 2026-11-19 |\n")
         self.db = os.path.join(self.tmp.name, "opencode.db")
 
     def tearDown(self):
@@ -279,18 +280,18 @@ class DPTest(unittest.TestCase):
         self.assertEqual(len(self.no_leidos("PO")), 1)
         self.assertEqual(flags, [])
 
-    # --- 5. lanzables sin choque ---
+    # --- 5. oportunidades, item 1: lanzables (PO-PROACTIVO) ---
     def _status_lanzables(self):
         status = os.path.join(self.gestion, "epic-Q", "STATUS.md")
         with open(status, "w", encoding="utf-8") as f:
             f.write("# STATUS Q\n\n" + STATUS_HEAD
-                    + "| QQ-0 base | q | — | closed 2026-11-19 | — | — | 2026-11-19 |\n"
-                    + "| QQ-1 libre | q | QQ-0 | open 2026-11-19 | — | — | 2026-11-19 |\n"
-                    + "| QQ-2 atada | q | QQ-9 | open 2026-11-19 | — | — | 2026-11-19 |\n"
-                    + "| QQ-9 abierta | q | — | open 2026-11-19 | — | — | 2026-11-19 |\n"
-                    + "| QQ-3 curso | q | — | in progress 2026-11-19 | — | — | 2026-11-19 |\n"
-                    + "| QQ-4 choque | q | QQ-0 | open 2026-11-19 | — | — | 2026-11-19 |\n"
-                    + "| QQ-5 sinfiles | q | QQ-0 | pending 2026-11-19 | — | — | 2026-11-19 |\n")
+                    + "| QQ-0 base | pm/a | — | closed 2026-11-19 | — | — | 2026-11-19 |\n"
+                    + "| QQ-1 libre | pm/a | QQ-0 | open 2026-11-19 | — | — | 2026-11-19 |\n"
+                    + "| QQ-2 atada | pm/a | QQ-9 | open 2026-11-19 | — | — | 2026-11-19 |\n"
+                    + "| QQ-9 abierta | pm/a | — | open 2026-11-19 | — | — | 2026-11-19 |\n"
+                    + "| QQ-3 curso | pm/a | — | in progress 2026-11-19 | — | — | 2026-11-19 |\n"
+                    + "| QQ-4 choque | pm/a | QQ-0 | open 2026-11-19 | — | — | 2026-11-19 |\n"
+                    + "| QQ-5 sinfiles | pm/a | QQ-0 | pending 2026-11-19 | — | — | 2026-11-19 |\n")
 
     def _ticket(self, ticket, files=None):
         cuerpo = f"# {ticket}\n\nEpic Q · Depends on: —\n"
@@ -315,16 +316,18 @@ class DPTest(unittest.TestCase):
         self.registro(**{"PM-a": "ses-A"})
         make_db(self.db, [("ses-A", tc_ago(1), 0, 1)])  # activa: sin ruido de enjambre
         lineas, _ = self.diagnostico()
-        lanz = [line for line in lineas if line.startswith("lanzable sin choque:")]
+        lanz = [line for line in lineas if line.startswith("oportunidad:")]
         texto = "\n".join(lanz)
-        self.assertIn("QQ-1", texto)  # dep cerrada, sin choque
-        self.assertIn("QQ-5", texto)  # sin archivos declarados, igual lista
-        self.assertIn("sin archivos declarados", texto)
+        self.assertIn("lanzable: QQ-1", texto)  # dep cerrada, sin choque
+        self.assertIn("scripts/inbox.py lanzar", texto)
+        self.assertIn("--pm PM-a --ticket QQ-1", texto)
+        self.assertIn("sin archivos declarados: QQ-5", texto)  # se lista, no lanzable
+        self.assertNotIn("lanzable: QQ-5", texto)
         self.assertNotIn("QQ-2", texto)  # depende de QQ-9 abierta
         self.assertNotIn("QQ-4", texto)  # choca con QQ-3 en curso
         po = self.no_leidos("PO")
         self.assertEqual(len(po), 1)
-        self.assertIn("[aviso] lanzables sin choque", po[0].text)
+        self.assertIn("[oportunidades]", po[0].text)
         self.assertIn("QQ-1", po[0].text)
 
     def test_cli_check_muestra_diagnostico(self):
@@ -338,6 +341,272 @@ class DPTest(unittest.TestCase):
         self.assertIn("PM-a: ultimo wake:", out)
         self.assertIn("M-1 (3 wakes)", out)
         self.assertIn("FLAG PM-a: ATASCO", out)
+
+
+class OportunidadesTest(unittest.TestCase):
+    """Candados PO-PROACTIVO: cada tipo dispara, lista igual no reenvia,
+    lista vacia no envia nada, umbral desde umbrales.json."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.gestion = os.path.join(self.tmp.name, "g")
+        self.root = os.path.join(self.gestion, "inbox")
+        os.makedirs(self.root)
+        os.makedirs(os.path.join(self.gestion, "epic-Q", "tickets"))
+        with open(os.path.join(self.gestion, "epic-Q", "STATUS.md"), "w", encoding="utf-8") as f:
+            f.write("# STATUS Q\n\n" + STATUS_HEAD
+                    + "| QQ-0 base | pm/a | - | closed 2026-11-19 | - | - | 2026-11-19 |\n")
+        self.db = os.path.join(self.tmp.name, "opencode.db")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def fila(self, ticket, lane="pm/a", dep="-", estado="pending 2026-11-19",
+             updated="2026-11-19"):
+        status = os.path.join(self.gestion, "epic-Q", "STATUS.md")
+        with open(status, encoding="utf-8") as f:
+            texto = f.read()
+        with open(status, "w", encoding="utf-8") as f:
+            f.write(texto + f"| {ticket} algo | {lane} | {dep} | {estado} "
+                    + f"| - | - | {updated} |\n")
+
+    def ticket(self, ticket, files=None):
+        cuerpo = f"# {ticket}\n\nEpic Q\n"
+        if files is None:
+            cuerpo += "\n## Tasks\n\nNada.\n"
+        elif not files:
+            cuerpo += "\n## Files\n\nSin archivos (prosa, no rutas).\n"
+        else:
+            cuerpo += "\n## Files\n" + "".join(f"- `{p}`.\n" for p in files)
+        with open(os.path.join(self.gestion, "epic-Q", "tickets", ticket + ".md"),
+                  "w", encoding="utf-8") as f:
+            f.write(cuerpo)
+
+    def registro(self, **pms):
+        with open(os.path.join(self.root, ".pm-sessions.json"), "w", encoding="utf-8") as f:
+            json.dump({pm: {"id": sid, "harness": "opencode"} for pm, sid in pms.items()}, f)
+
+    def diagnostico(self):
+        return inbox.diagnostico(self.root, today=HOY, db_path=self.db)
+
+    def no_leidos(self, pm):
+        return [m for m in inbox.messages(self.root, pm) if m.unread]
+
+    def estado(self):
+        with open(os.path.join(self.root, inbox.ESTADO_CHECK), encoding="utf-8") as f:
+            return json.load(f)
+
+    def repo(self):
+        d = os.path.join(self.tmp.name, "app")
+        os.makedirs(d)
+        env = dict(os.environ, GIT_CONFIG_NOSYSTEM="1")
+        base = ("git", "-c", "user.email=t@t", "-c", "user.name=t", "-C", d)
+
+        def git(*args):
+            r = subprocess.run([*base, *args], capture_output=True, text=True, env=env)
+            assert r.returncode == 0, (args, r.stderr)
+            return r.stdout.strip()
+        git("init")
+        git("branch", "-M", "main")
+        with open(os.path.join(d, "f.txt"), "w", encoding="utf-8") as f:
+            f.write("a\n")
+        git("add", ".")
+        git("commit", "-m", "base")
+        return d, git
+
+    def linea(self, nombre, repo, rama, base, pm="PM-a"):
+        os.makedirs(os.path.join(self.root, ".lineas"), exist_ok=True)
+        with open(os.path.join(self.root, ".lineas", nombre + ".json"), "w",
+                   encoding="utf-8") as f:
+            json.dump({"id": f"linea-{nombre}", "linea": nombre, "pm": pm,
+                       "project": repo, "branch": rama, "base": base,
+                       "status": "open"}, f)
+
+    def entrega(self, did, pm, ticket, pr=None, hace_min=40):
+        os.makedirs(os.path.join(self.root, ".lanzar"), exist_ok=True)
+        with open(os.path.join(self.root, ".lanzar", "log"), "a", encoding="utf-8") as f:
+            f.write(json.dumps({"id": did, "pm": pm, "ticket": ticket}) + "\n")
+        datos = {"id": did, "status": "delivered"}
+        if pr is not None:
+            datos.update(pr=pr, pr_head="abc123")
+        path = os.path.join(self.root, ".lanzar", did + ".delivery")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(datos, f)
+        viejo = HOY.timestamp() - hace_min * 60
+        os.utime(path, (viejo, viejo))
+
+    # candado 1: cada uno de los 4 tipos dispara el aviso
+    def test_los_4_tipos_disparan(self):
+        inbox.send(self.root, "PM-a", "PO", "hola", "2026-11-19 10:00 -0300")
+        self.fila("QQ-1", estado="open 2026-11-19", dep="QQ-0")
+        self.ticket("QQ-1", ["scripts/a.py"])
+        d, git = self.repo()
+        base = git("rev-parse", "HEAD")
+        git("checkout", "-b", "pm/x")
+        with open(os.path.join(d, "g.txt"), "w") as f:
+            f.write("b\n")
+        git("add", ".")
+        git("commit", "-m", "trabajo")
+        git("checkout", "main")
+        git("merge", "--no-ff", "pm/x", "-m", "integra")
+        self.linea("x", d, "pm/x", base)
+        self.fila("QQ-7", estado="reported 2026-11-19 11:30 -0300",
+                  updated="2026-11-19 11:30 -0300")
+        self.fila("QQ-8", dep="QQ-D")
+        self.fila("QQ-D", estado="dropped 2026-11-19 (sin salida)")
+        lineas, flags = self.diagnostico()
+        texto = "\n".join(lineas)
+        self.assertIn("lanzable: QQ-1", texto)
+        self.assertIn("cierre pendiente: la linea x", texto)
+        self.assertIn("--integrado", texto)
+        self.assertIn("espera: QQ-7", texto)
+        self.assertIn("traba: QQ-8", texto)
+        po = self.no_leidos("PO")
+        self.assertEqual(len(po), 1)
+        self.assertTrue(po[0].text.startswith("[oportunidades] (4):"))
+        for marca in ("lanzable: QQ-1", "cierre pendiente", "espera: QQ-7",
+                      "traba: QQ-8"):
+            self.assertIn(marca, po[0].text)
+        self.assertEqual(len([f for f in flags if "[oportunidades]" in f]), 1)
+
+    # candado 2: una lista igual no reenvia
+    def test_lista_igual_no_reenvia(self):
+        inbox.send(self.root, "PM-a", "PO", "hola", "2026-11-19 10:00 -0300")
+        self.fila("QQ-1", estado="open 2026-11-19", dep="QQ-0")
+        self.ticket("QQ-1", ["scripts/a.py"])
+        self.diagnostico()
+        self.assertEqual(len(self.no_leidos("PO")), 1)
+        _, flags = self.diagnostico()
+        self.assertEqual(len(self.no_leidos("PO")), 1)
+        self.assertEqual([f for f in flags if "[oportunidades]" in f], [])
+
+    # candado F1: dos barridos seguidos con la misma lista y minutos
+    # distintos dejan UN solo mensaje (firma estable por clave, no por texto)
+    def test_firma_estable_entre_barridos(self):
+        inbox.send(self.root, "PM-a", "PO", "hola", "2026-11-19 10:00 -0300")
+        self.fila("QQ-7", estado="reported 2026-11-19 11:30 -0300",
+                  updated="2026-11-19 11:30 -0300")
+        inbox.diagnostico(self.root, today=HOY, db_path=self.db)
+        firma1 = self.estado()["oportunidades"]["firma"]
+        self.assertEqual(len(self.no_leidos("PO")), 1)
+        mas_tarde = HOY + datetime.timedelta(minutes=5)
+        _, flags = inbox.diagnostico(self.root, today=mas_tarde, db_path=self.db)
+        self.assertEqual(self.estado()["oportunidades"]["firma"], firma1)
+        self.assertEqual(len(self.no_leidos("PO")), 1)
+        self.assertEqual([f for f in flags if "[oportunidades]" in f], [])
+
+    # F2: el item de PR registrado pide avisar a claude (el PO no mergea)
+    def test_pr_registrado_avisa_a_claude(self):
+        inbox.send(self.root, "PM-a", "PO", "hola", "2026-11-19 10:00 -0300")
+        self.entrega("QQ-9--PM-a--20261119110000-1", "PM-a", "QQ-9", pr=5,
+                     hace_min=40)
+        lineas, _ = self.diagnostico()
+        items = [l for l in lineas if "PR #5" in l]
+        self.assertEqual(len(items), 1)
+        self.assertIn("avisa a claude", items[0])
+        self.assertNotIn("mergear", "\n".join(lineas))
+
+    # candado 3: una lista vacia no envia nada
+    def test_lista_vacia_no_envia(self):
+        inbox.send(self.root, "PM-a", "PO", "hola", "2026-11-19 10:00 -0300")
+        self.registro(**{"PM-a": "ses-A"})
+        make_db(self.db, [("ses-A", tc_ago(2), 0, 1)])
+        lineas, flags = self.diagnostico()
+        self.assertIn("oportunidades: ninguna", lineas)
+        self.assertEqual(self.no_leidos("PO"), [])
+        self.assertEqual(flags, [])
+
+    # candado 4: el umbral sale de umbrales.json
+    def test_umbral_desde_umbrales(self):
+        inbox.send(self.root, "PM-a", "PO", "hola", "2026-11-19 10:00 -0300")
+        self.fila("QQ-7", estado="reported 2026-11-19 11:30 -0300",
+                  updated="2026-11-19 11:30 -0300")
+        lineas, _ = self.diagnostico()
+        self.assertTrue(any("espera: QQ-7" in line for line in lineas))
+        with mock.patch.object(inbox.umbrales, "leer",
+                               return_value={**umbrales.POR_DEFECTO,
+                                             "po_espera_min": 10000}):
+            lineas2, flags2 = inbox.diagnostico(self.root, today=HOY, db_path=self.db)
+        self.assertFalse(any("espera: QQ-7" in line for line in lineas2))
+        self.assertEqual([f for f in flags2 if "[oportunidades]" in f], [])
+
+    def test_pm_con_pr_registrado_sigue_libre(self):
+        inbox.send(self.root, "PM-a", "PO", "hola", "2026-11-19 10:00 -0300")
+        self.fila("QQ-1", estado="open 2026-11-19", dep="QQ-0")
+        self.ticket("QQ-1", ["scripts/a.py"])
+        self.entrega("QQ-9--PM-a--20261119120000-1", "PM-a", "QQ-9", pr=5)
+        lineas, _ = self.diagnostico()
+        self.assertTrue(any("lanzable: QQ-1" in line for line in lineas))
+
+    def test_pm_con_pr_registrado_bloquea_choque_con_sus_archivos(self):
+        inbox.send(self.root, "PM-a", "PO", "hola", "2026-11-19 10:00 -0300")
+        self.fila("QQ-1", estado="open 2026-11-19", dep="QQ-0")
+        self.ticket("QQ-1", ["scripts/a.py"])
+        self.ticket("QQ-9", ["scripts/a.py"])
+        self.entrega("QQ-9--PM-a--20261119120000-1", "PM-a", "QQ-9", pr=5)
+        lineas, _ = self.diagnostico()
+        self.assertFalse(any("lanzable: QQ-1" in line for line in lineas))
+
+    def test_pm_con_dev_corriendo_no_es_libre(self):
+        inbox.send(self.root, "PM-a", "PO", "hola", "2026-11-19 10:00 -0300")
+        self.fila("QQ-1", estado="open 2026-11-19", dep="QQ-0")
+        self.ticket("QQ-1", ["scripts/a.py"])
+        self.registro(**{"PM-a": "ses-A"})
+        make_db(self.db, [("ses-A", tc_ago(2), 5, 1)])
+        os.makedirs(os.path.join(self.root, ".lanzar"), exist_ok=True)
+        with open(os.path.join(self.root, ".lanzar", "log"), "w", encoding="utf-8") as f:
+            f.write(json.dumps({"pm": "PM-a", "ticket": "QQ-1",
+                                "session": "ses-A"}) + "\n")
+        lineas, _ = self.diagnostico()
+        self.assertFalse(any("lanzable: QQ-1" in line for line in lineas))
+
+    def test_traba_solo_si_dependencia_murio(self):
+        inbox.send(self.root, "PM-a", "PO", "hola", "2026-11-19 10:00 -0300")
+        self.fila("QQ-1", estado="open 2026-11-19", dep="QQ-0")
+        self.ticket("QQ-1", ["scripts/a.py"])
+        self.fila("QQ-2", estado="open 2026-11-19", dep="QQ-9")
+        self.ticket("QQ-2", ["scripts/b.py"])
+        self.fila("QQ-9", estado="open 2026-11-19")
+        self.ticket("QQ-9", ["scripts/c.py"])
+        self.fila("QQ-8", dep="QQ-D")
+        self.fila("QQ-D", estado="dropped 2026-11-19 (sin salida)")
+        lineas, _ = self.diagnostico()
+        texto = "\n".join(lineas)
+        self.assertIn("lanzable: QQ-1", texto)
+        self.assertNotIn("traba: QQ-1", texto)
+        self.assertNotIn("QQ-2", texto)
+        self.assertIn("traba: QQ-8", texto)
+
+    def test_cierre_solo_si_mergeado(self):
+        inbox.send(self.root, "PM-a", "PO", "hola", "2026-11-19 10:00 -0300")
+        d, git = self.repo()
+        base = git("rev-parse", "HEAD")
+        git("checkout", "-b", "pm/y")
+        with open(os.path.join(d, "g.txt"), "w") as f:
+            f.write("b\n")
+        git("add", ".")
+        git("commit", "-m", "trabajo")
+        git("checkout", "main")
+        self.linea("y", d, "pm/y", base)
+        git("checkout", "-b", "pm/z", "main")
+        self.linea("z", d, "pm/z", base)
+        lineas, flags = self.diagnostico()
+        self.assertFalse(any("cierre pendiente" in line for line in lineas))
+        self.assertEqual([f for f in flags if "[oportunidades]" in f], [])
+
+    def test_plazo_vencido_tras_dos_avisos(self):
+        self.fila("QQ-1", estado="STOP: gate colgado, lo mira PM-a")
+        self.diagnostico()
+        st = self.estado()
+        st["vigilancia"]["QQ-1"]["visto"] = HOY.timestamp() - 70 * 60
+        inbox.write_request(os.path.join(self.root, inbox.ESTADO_CHECK), st)
+        self.diagnostico()
+        lineas, flags = self.diagnostico()
+        self.assertTrue(any("plazo vencido: QQ-1" in line for line in lineas))
+        po = self.no_leidos("PO")
+        self.assertEqual(len(po), 2)
+        self.assertIn("[oportunidades]", po[1].text)
+        self.assertTrue(any("[oportunidades]" in f for f in flags))
 
 
 if __name__ == "__main__":

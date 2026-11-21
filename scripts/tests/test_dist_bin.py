@@ -19,6 +19,7 @@ import sys
 import tempfile
 import unittest
 import zipfile
+from integracion import salta_en_rapido
 from pathlib import Path
 
 AQUI = Path(__file__).resolve().parent
@@ -27,6 +28,9 @@ SCRIPTS = AQUI.parent
 sys.path.insert(0, str(SCRIPTS))
 import build  # noqa: E402
 import relay  # noqa: E402
+
+# Candado global: mira toda la suite o todo el árbol; el gate incremental lo corre siempre.
+CANDADO_GLOBAL = True
 
 SHIM_VIEJO = ("import sys\n"
               "sys.version_info = (3, 8, 10, 'final', 0)\n")
@@ -44,6 +48,7 @@ def git(repo, *args):
     return r.stdout.strip()
 
 
+@salta_en_rapido
 class DistBinTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -139,7 +144,13 @@ class DistBinTest(unittest.TestCase):
             nombres = z.namelist()
             self.assertIn("__main__.py", nombres)
             self.assertIn("relay.py", nombres)
+            # CORTE-DW: el zip incluye el paquete dw/ (decisión DIST-BIN).
+            for mod in ("nucleo", "lineas", "entrega", "registro", "preview",
+                        "gate", "cierre"):
+                self.assertIn("dw/%s.py" % mod, nombres, mod)
             for nombre in nombres:
+                if nombre.endswith("/"):
+                    continue
                 self.assertTrue(nombre.endswith(".py"), nombre)
                 self.assertNotIn("/Users/", nombre, nombre)
                 self.assertNotIn(b"/Users/", z.read(nombre), nombre)
@@ -179,9 +190,9 @@ class DistBinTest(unittest.TestCase):
                               sonda.stdout.strip("()\n ").split(", ")),
                         relay.MIN_PYTHON,
                         "el candado exige un intérprete real bajo el mínimo")
-        # (a) cada scripts/*.py compila en el intérprete viejo: si uno no
+        # (a) cada scripts/*.py y scripts/dw/*.py compila en el intérprete viejo: si uno no
         # parseara, la puerta de relay.py no alcanzaría a cortar limpio.
-        for fuente in sorted(SCRIPTS.glob("*.py")):
+        for fuente in sorted(SCRIPTS.glob("*.py")) + sorted((SCRIPTS / "dw").glob("*.py")):
             r = subprocess.run([str(viejo), "-m", "py_compile", str(fuente)],
                                capture_output=True, text=True, timeout=120)
             self.assertEqual(r.returncode, 0,

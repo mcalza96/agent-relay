@@ -24,11 +24,14 @@ Sin la marca, `SCRUM_SUITE_SLOT` heredado a ciegas se ignora (era el rojo
 de P7: dos suites anidadas compartian un cupo sin contarse).
 """
 import contextlib
+import fcntl
 import os
 import tempfile
 import time
+from pathlib import Path
+from uuid import uuid4
 
-TOPE_SUITES = 3  # dueno: 3 suites completas a la vez (M-901). Cambiarlo aqui basta.
+TOPE_SUITES = 2  # dueño 2026-11-20: 2 suites completas a la vez. Cambiarlo aqui basta.
 SLOT_ENV = "SCRUM_SUITE_SLOT"
 HIJO_ENV = "SCRUM_SUITE_HIJA"  # P7-R2: marca explicita hija-del-gate, de un solo uso
 DIR_ENV = "SCRUM_SUITES_DIR"  # solo tests: aisla el semaforo sin tocar /tmp
@@ -100,8 +103,7 @@ def _tomar(ruta: str) -> bool:
         return False
     if dueno and _vivo(dueno):
         return False
-    # Huerfano (dueno muerto o pid sin escribir): se recupera, igual que el
-    # candado global. Solo el que lo vio huerfano lo borra.
+    # El turno protege la recuperación del cupo huérfano frente a otros intentos.
     try:
         os.remove(_pid_ruta(ruta))
     except OSError:
@@ -113,39 +115,68 @@ def _tomar(ruta: str) -> bool:
     return _tomar(ruta)
 
 
+@contextlib.contextmanager
+def _turno():
+    """Serializa marcas y cambios de cupo, solo durante la decisión de admisión."""
+    directorio = Path(_directorio())
+    with (directorio / ".turno").open("a") as candado:
+        fcntl.flock(candado, fcntl.LOCK_EX)
+        yield directorio
+
+
 def intentar() -> int | None:
-    """Un cupo libre ahora mismo, o None si los TOPE_SUITES estan ocupados."""
-    for indice in range(TOPE_SUITES):
-        if _tomar(_ruta(indice)):
-            return indice
-    return None
+    """Toma un cupo libre si no espera un bug."""
+    return _intentar()
 
 
-def adquirir(intervalo: float = 0.2) -> tuple:
+def _intentar(marca_propia: Path | None = None) -> int | None:
+    with _turno() as directorio:
+        hay_bug = False
+        for marca in directorio.glob("espera-bug-*"):
+            pid = marca.name.split("-")[2]
+            if pid.isdecimal() and len(pid) <= 10 and 0 < int(pid) <= 2**31 - 1 and _vivo(int(pid)):
+                hay_bug = True
+            else:
+                marca.unlink(missing_ok=True)
+        if hay_bug and marca_propia is None:
+            return None
+        for indice in range(TOPE_SUITES):
+            if _tomar(_ruta(indice)):
+                if marca_propia is not None:
+                    marca_propia.unlink()
+                return indice
+        return None
+
+
+def adquirir(intervalo: float = 0.2, *, preferente: bool = False) -> tuple:
     """Bloquea hasta conseguir cupo; devuelve (indice, espera_s)."""
     inicio = time.monotonic()
-    while True:
-        indice = intentar()
-        if indice is not None:
-            return indice, time.monotonic() - inicio
-        time.sleep(intervalo)
+    marca = None
+    try:
+        if preferente:
+            with _turno() as directorio:
+                marca = directorio / f"espera-bug-{os.getpid()}-{uuid4().hex}"
+                marca.touch(exist_ok=False)
+        while True:
+            indice = _intentar(marca)
+            if indice is not None:
+                marca = None
+                return indice, time.monotonic() - inicio
+            time.sleep(intervalo)
+    finally:
+        if marca is not None:
+            with _turno():
+                marca.unlink(missing_ok=True)
 
 
 def liberar(indice: int) -> None:
-    """Suelta el cupo; best-effort, nunca lanza."""
-    ruta = _ruta(indice)
+    """Suelta el cupo propio; best-effort, nunca lanza."""
     try:
-        with open(_pid_ruta(ruta), encoding="utf-8") as f:
-            propio = f.read().strip() == str(os.getpid())
-    except (OSError, ValueError):
-        propio = False
-    if propio:
-        try:
-            os.remove(_pid_ruta(ruta))
-        except OSError:
-            pass
-    try:
-        os.rmdir(ruta)
+        with _turno():
+            if _dueno_de(indice) == os.getpid():
+                ruta = _ruta(indice)
+                os.remove(_pid_ruta(ruta))
+                os.rmdir(ruta)
     except OSError:
         pass
 
@@ -160,7 +191,7 @@ def cupo_actual() -> int | None:
 
 
 @contextlib.contextmanager
-def con_cupo():
+def con_cupo(*, preferente: bool = False):
     """Un cupo por proceso y directorio: anidado reusa solo el mismo directorio.
 
     Si la pila ya trae un cupo para el `_directorio()` vigente, lo reusa y
@@ -173,7 +204,7 @@ def con_cupo():
     if any(d == directorio for (_, _, d) in _PILA):
         yield 0.0
         return
-    indice, espera = adquirir()
+    indice, espera = adquirir(preferente=preferente)
     _PILA.append((indice, True, directorio))
     try:
         yield espera

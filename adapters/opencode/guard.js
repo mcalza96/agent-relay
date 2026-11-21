@@ -69,6 +69,23 @@ function logError(root, sessionID, cmd, err) {
   } catch {}
 }
 
+// TURNO-TRABADO (a): la sesión PM-ejecutable llamó `question` sin
+// AGENT_RELAY_BUZON y rolPregunta la vio ajena. El guard nunca lee el
+// registro (test_no_hay_interruptor); la comparación vive en Python
+// (`inbox.py relevada`: registro + env + título + lecturas).
+function sesionPmReclamado(root, sessionID) {
+  let salida;
+  try {
+    const relayPy = fileURLToPath(new URL("../../scripts/relay.py", import.meta.url));
+    salida = execFileSync("python3", [relayPy, "inbox", "relevada", root, "--sesion", sessionID],
+      { encoding: "utf8", timeout: 10000, stdio: ["ignore", "pipe", "pipe"] }).trim();
+  } catch {
+    return null;
+  }
+  const m = salida.match(/^(relevada|vigente)\s+(PM-[\w.-]+)/);
+  return m ? { estado: m[1], buzon: m[2] } : null;
+}
+
 function isSleepBlocked(cmd) {
   // ignora heredoc: lo que está después de << no se ejecuta, es contenido del archivo
   const effective = cmd.split("<<")[0];
@@ -492,9 +509,18 @@ return {
     // comandos que el guard sugiere. <skill> era el checkout: en modo
     // binario apunta al relay.pyz del proyecto.
     const relayPy = fileURLToPath(new URL("../../scripts/relay.py", import.meta.url));
-    const DETENER = relayCmdPara(project, relayPy, "dev_worktree", "detener-preview",
-      "<inbox>", "--pid", "<PID>", "--puerto", "<PUERTO>",
-      "--por", "<tu buzón>", "--motivo", "<por qué lo bajas>").join(" ");
+    // DIST-MODO-R2 (revisión M-1167): relayCmdPara lanza con relay
+    // desconocido o sin pyz; sin envolver, el setup rechaza y el guard no
+    // carga en silencio. Envuelto: el guard carga igual y el aviso trae el
+    // error de config donde iría el comando.
+    let DETENER;
+    try {
+      DETENER = relayCmdPara(project, relayPy, "dev_worktree", "detener-preview",
+        "<inbox>", "--pid", "<PID>", "--puerto", "<PUERTO>",
+        "--por", "<tu buzón>", "--motivo", "<por qué lo bajas>").join(" ");
+    } catch (e) {
+      DETENER = `(relay roto: ${e && e.message ? e.message : e}; revisa relay en .scrum.toml)`;
+    }
 
     // hook antes de ejecutar herramienta
     await ctx.tool.hook("execute.before", async (event) => {
@@ -519,8 +545,14 @@ return {
             "Los subagentes son solo para análisis auxiliar.");
         }
         // SIN-QUESTION (2026-11-20): ningún dev ni PM pregunta al humano con `question`.
+        // TURNO-TRABADO (a): sin AGENT_RELAY_BUZON rolPregunta no ve a la sesión
+        // PM; el relevo por Python la recupera por registro/título/lecturas.
         if (event.tool === "question") {
-          const rol = rolPregunta(event.sessionID || "unknown", projectDir, inboxRoot);
+          let rol = rolPregunta(event.sessionID || "unknown", projectDir, inboxRoot);
+          if (rol.rol !== "dev" && rol.rol !== "pm") {
+            const pm = sesionPmReclamado(inboxRoot, event.sessionID || "unknown");
+            if (pm) rol = { rol: "pm", detalle: `${pm.estado}:${pm.buzon}` };
+          }
           if (rol.rol === "dev" || rol.rol === "pm") {
             logBloqueo(inboxRoot, event.sessionID || "unknown", "question", "question", rol.detalle);
             const destino = rol.rol === "dev" ? "--to <tu PM> --from dev-<tu ticket>" : "--to PO --from <tu buzón>";
@@ -714,11 +746,44 @@ return {
         if (event.tool !== "shell" && event.tool !== "bash") return;
         const cmd = (event.input && event.input.command) || "";
         const sessionID = event.sessionID || "unknown";
+        // SEGUNDO-PLANO-HUECO inverso, devolución 2 (M-337, 2026-11-20):
+        // opencode separa el job en segundo plano (ya no desciende de la
+        // sesión), así que kill-ajeno lo bloqueaba aunque fuera propio. La
+        // primera versión registraba el `PID: N` del texto de salida, pero
+        // ese texto puede venir del proceso: result.output.output es el
+        // stdout del comando y result.content lo mezcla con el aviso del
+        // runtime, así que un proceso puede imprimir `PID: <víctima>` y
+        // lograr que se registre como propio. La autorización usa solo
+        // metadatos del lanzador (opencode-real v2.3.0): event.sessionID
+        // (la sesión que lanzó la llamada, la pone el runtime),
+        // event.input.background (el fondo lo pidió el agente o el guard,
+        // ambos del lado lanzador) y event.result.metadata.pid (el PID que
+        // el runtime observó al crear el job; el aviso `Command moved to
+        // the background…PID: N` sale de ese mismo registro, no del
+        // stdout). Sin metadata.pid no hay evidencia fiable: no se
+        // registra nada y el kill sigue bloqueado (fail-closed). El texto
+        // nunca se parsea como evidencia.
+        const res = event.result || {};
+        const md = res.metadata || {};
+        const outObj = res.output || {};
+        const pidMd = md.pid !== undefined ? md.pid : outObj.pid;
+        const notice = Array.isArray(res.content)
+          ? res.content.map((p) => (p && p.text) || "").join("\n")
+          : String((res.content && res.content[0] && res.content[0].text) || "");
+        if ((event.input && event.input.background === true) || /moved to the background/i.test(notice)) {
+          const pidStr = pidMd === null || pidMd === undefined ? "" : String(pidMd);
+          if (/^\d+$/.test(pidStr)) {
+            let set = launchedBySession.get(sessionID);
+            if (!set) { set = new Set(); launchedBySession.set(sessionID, set); }
+            set.add(pidStr);
+            return;
+          }
+          // sin PID del lanzador no hay nada fiable que registrar: sigue el camino viejo
+        }
+        // camino viejo `... & echo $!` (sin cambios, fuera del alcance M-337/M-329)
+        const out = (res.output && res.output.output) || "";
+        const combined = String(out) + "\n" + String(notice);
         if (!cmd.includes("&")) return;
-        // busca PID en la salida
-        const out = (event.result && event.result.output && event.result.output.output) || "";
-        const content = (event.result && event.result.content && event.result.content[0] && event.result.content[0].text) || "";
-        const combined = String(out) + "\n" + String(content);
         // si el comando fue `... & echo $!` el PID aparece en la salida
         if (/echo\s+\$\!/.test(cmd)) {
           const m = combined.match(/\b(\d{4,7})\b/);

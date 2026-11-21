@@ -90,15 +90,21 @@ def _relay_crudo(repo: str) -> str | None:
 def modo_relay(repo: str) -> str:
     """Cómo corre este proyecto: "binario" o "codigo" (DIST-MODO).
 
-    Solo `relay = "binario"` (o una ruta a un .pyz) activa el binario;
-    sin la clave, o con cualquier otro valor, vale lo de hoy (código).
+    Solo `relay = "binario"` (o una ruta a un .pyz) activa el binario y
+    solo `relay = "codigo"` (o la ausencia de la clave) vale lo de hoy;
+    cualquier otro valor es un error explícito (un typo como `binaro`
+    no cae en silencio a código).
     """
     crudo = _relay_crudo(repo)
     if crudo is None:
         return "codigo"
     if crudo.lower() == "binario" or crudo.endswith(".pyz"):
         return "binario"
-    return "codigo"
+    if crudo.lower() == "codigo":
+        return "codigo"
+    raise ValueError(
+        'relay = %r desconocido: usa "binario", "codigo" o una ruta a un .pyz'
+        % crudo)
 
 
 def ruta_binario(repo: str) -> str | None:

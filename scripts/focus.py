@@ -35,10 +35,11 @@ exit 0, so the hook never blocks a session.
 On a folder it also flags active lines whose newest directive is older than --stale-days,
 and lints the sibling decisiones/ tree (same chokepoint): a decision without estado:,
 a reemplazada without reemplazada-por: or outside decisiones/archivadas/, a cumplida
-outside archivadas/, a temporal without caduca:, and an in-force directive or a vigente
+outside archivadas/, a temporal without caduca:, a caduca: the PO already marked as
+met (caducada/vencida: archive or update), and an in-force directive or a vigente
 decision relying on a superseded id or a reemplazada file (naming it to declare the
-replacement is fine). A temporal's expiry prints as AVISO: the condition is prose and
-the PO verifies it.
+replacement is fine). A temporal whose condition is still live prints as AVISO:
+the condition is prose and the PO verifies it. Also checks the class fields in sibling */tickets/*.md.
 
 Exit code: 0 if nothing was flagged, 1 otherwise, 2 on usage errors.
 """
@@ -324,7 +325,47 @@ def check_dir(root: str, max_anchor_lines: int, stale_days: int = 14,
     if dd is not None:
         dflags, _ = check_decisiones(dd, root)
         flags += dflags
+    gestion_dir = os.path.dirname(os.path.abspath(focus_dir(root)))
+    for ticket in sorted(glob.glob(os.path.join(gestion_dir, "*/tickets/*.md"))):
+        _, errores = _cabecera_ticket(read(ticket) or "")
+        flags.extend(f"{ticket}: {error}" for error in errores)
     return flags
+
+
+CLASES_TICKET = {"clase": {"bug", "mejora"}, "clase-validada": {"PO"}}
+CABECERA_TICKET = re.compile(r"^(?:\*\*(clase(?:-validada)?):\*\*|(clase(?:-validada)?):)[ \t]*(.*)$")
+
+
+def _cabecera_ticket(text: str) -> tuple[dict[str, str], list[str]]:
+    """Lee las claves de clase del primer bloque después del título."""
+    campos, flags = {}, []
+    texto = text.lstrip()
+    if texto.startswith("# "):
+        texto = texto.partition("\n")[2].lstrip()
+    for linea in texto.splitlines():
+        if not linea.strip() or linea.startswith(("#", "```", "~~~")):
+            break
+        dato = CABECERA_TICKET.fullmatch(linea)
+        if dato is None:
+            continue
+        clave = dato[1] or dato[2]
+        valor = dato[3].strip()
+        admitidos = CLASES_TICKET[clave]
+        if clave in campos:
+            flags.append(f"cabecera {clave}: clave repetida")
+        if valor not in admitidos:
+            flags.append(f"cabecera {clave}: {valor!r}, se admite " + " o ".join(sorted(admitidos)))
+        campos[clave] = valor
+    return campos, flags
+
+
+def clase_ticket(path: str | os.PathLike | None) -> str:
+    """Solo un ticket con cabecera válida y validación del PO tiene clase bug."""
+    texto = read(path) if path is not None else None
+    campos, flags = _cabecera_ticket(texto or "")
+    if not flags and campos.get("clase") == "bug" and campos.get("clase-validada") == "PO":
+        return "bug"
+    return "mejora"
 
 
 def decisiones_dir_for(focus_root: str) -> str | None:
@@ -337,6 +378,9 @@ def decisiones_dir_for(focus_root: str) -> str | None:
 
 # The pruning rule also covers decisiones/: every file carries estado:/reemplazada-por:/caduca:.
 DECISION_STATES = {"vigente", "cumplida", "reemplazada", "temporal", "mixta"}
+# A caduca: line where the PO already marked the condition as met (the lint cannot
+# evaluate prose like «X en main»: the PO's word is the signal).
+CADUCA_CUMPLIDA = re.compile(r"\b(caducad[ao]|vencid[ao])\w*", re.IGNORECASE)
 
 
 def decision_header(text: str, name: str) -> str | None:
@@ -350,9 +394,10 @@ def check_decisiones(dec_dir: str, focus_root: str) -> tuple[list[str], list[str
 
     Flags (exit 1): a decision without estado:, a reemplazada without reemplazada-por:
     or outside decisiones/archivadas/, a cumplida outside archivadas/, a temporal without
-    caduca:, and a focus directive in force or a vigente decision citing a superseded id
-    or a reemplazada file. A temporal's expiry is an AVISO: the condition is prose and
-    the PO verifies it.
+    caduca:, a caduca: the PO already marked as met (caducada/vencida: archive the
+    decision or update the condition), and a focus directive in force or a vigente
+    decision citing a superseded id or a reemplazada file. A temporal whose condition
+    is still live is an AVISO: the condition is prose and the PO verifies it.
     """
     flags: list[str] = []
     avisos: list[str] = []
@@ -383,12 +428,16 @@ def check_decisiones(dec_dir: str, focus_root: str) -> tuple[list[str], list[str
         elif estado == "cumplida":
             if not archived:
                 flags.append(f"{f}: cumplida outside decisiones/archivadas/: move it there")
-        elif estado == "temporal":
+        else:
             cad = (decision_header(t, "caduca") or "").strip()
-            if not cad or cad in ("-", "—"):
-                flags.append(f"{f}: temporal without 'caduca:': write the literal condition")
-            else:
-                avisos.append(f"{f}: temporal: caduca {cad} (la verifica el PO)")
+            if cad and cad not in ("-", "—") and CADUCA_CUMPLIDA.search(cad):
+                flags.append(f"{f}: caduca cumplida ({cad}): archiva la decisión o actualiza "
+                             "la condición")
+            elif estado == "temporal":
+                if not cad or cad in ("-", "—"):
+                    flags.append(f"{f}: temporal without 'caduca:': write the literal condition")
+                else:
+                    avisos.append(f"{f}: temporal: caduca {cad} (la verifica el PO)")
         if estado == "vigente":
             vigentes.append((f, t))
     replaced_ids = _replaced_ids(focus_root)
@@ -568,7 +617,10 @@ def main(argv: list[str] | None = None) -> int:
         if text is None:
             print(f"error: cannot read {args.file}", file=sys.stderr)
             return 2
-        flags = check(text, args.max_anchor_lines, args.max_anchor_bytes)
+        if os.path.basename(os.path.dirname(args.file)) == "tickets":
+            _, flags = _cabecera_ticket(text)
+        else:
+            flags = check(text, args.max_anchor_lines, args.max_anchor_bytes)
         avisos = []
     for flag in flags:
         print(f"FLAG {flag}")

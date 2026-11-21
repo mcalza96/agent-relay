@@ -1,0 +1,7 @@
+# Clases de test unitarias que ya lanzaban procesos reales al entrar el protocolo
+# (dueño 2026-11-20). Esta lista solo se achica: al marcar una clase con
+# @integracion o pasarla a dobles, se borra su línea. Nunca se agregan líneas.
+test_dream_ciclo.ReworkMergeGitLog
+test_dream_pmpo.CliTest
+test_ejec_dp.OportunidadesTest
+test_guard.SinQuestionTest
