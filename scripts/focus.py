@@ -327,12 +327,37 @@ def check_dir(root: str, max_anchor_lines: int, stale_days: int = 14,
         flags += dflags
     gestion_dir = os.path.dirname(os.path.abspath(focus_dir(root)))
     for ticket in sorted(glob.glob(os.path.join(gestion_dir, "*/tickets/*.md"))):
-        _, errores = _cabecera_ticket(read(ticket) or "")
+        texto = read(ticket) or ""
+        campos, errores = _cabecera_ticket(texto)
         flags.extend(f"{ticket}: {error}" for error in errores)
+        if (not errores and campos.get("clase") == "bug"
+                and campos.get("clase-validada") == "PO"):
+            lane = lane_ticket(texto)
+            if lane is not None and lane.lower() != LANE_URGENCIAS:
+                flags.append(f"{ticket}: clase bug validada por el PO en lane {lane!r}: "
+                             "pertenece a urgencias")
     return flags
 
 
 CLASES_TICKET = {"clase": {"bug", "mejora"}, "clase-validada": {"PO"}}
+# Punto 10 (FLUJO-PR-CANONICO): un ticket clase bug con clase-validada PO
+# pertenece a la lane urgencias. El lane sale de la cabecera del ticket, en el
+# formato de los tickets reales (`**Lane:** urgencias`) o el de la plantilla
+# (`Lane **X**`).
+LANE_URGENCIAS = "urgencias"
+LANE_TICKET = re.compile(r"\*\*Lane:\*\*\s*([^\s(]+)", re.IGNORECASE)
+LANE_TICKET_ALT = re.compile(r"Lane \*\*(.+?)\*\*", re.IGNORECASE)
+
+
+def lane_ticket(text: str | os.PathLike | None) -> str | None:
+    """Lane declarado en la cabecera del ticket, o None si no declara."""
+    if not isinstance(text, str):
+        return None
+    for rx in (LANE_TICKET, LANE_TICKET_ALT):
+        m = rx.search(text)
+        if m:
+            return m.group(1).strip().rstrip(".")
+    return None
 CABECERA_TICKET = re.compile(r"^(?:\*\*(clase(?:-validada)?):\*\*|(clase(?:-validada)?):)[ \t]*(.*)$")
 
 

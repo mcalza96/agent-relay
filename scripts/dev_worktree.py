@@ -11,6 +11,7 @@ from dw import entrega as _entrega
 from dw import lineas as _lineas
 from dw import preview as _preview
 from dw import registro as _registro
+from dw import revision as _revision
 # Puente para lectores en tiempo de ejecución que no se tocan en este corte:
 # adapters/opencode/lanzar.py (prepare, metadata, lane, SOLO_LECTURA,
 # close_sin_merge_command), scripts/inbox.py (pm_line, line),
@@ -71,10 +72,22 @@ def main(argv: list[str] | None = None) -> int:
     who.add_argument("--pedido")
     who.add_argument("--pr", type=int, help="busca la entrega pendiente que registró este PR; "
                      f"sin entrega, es un retoque del PO (hasta +{_cierre.TOPE_RETOQUE} líneas, gate sobre el head)")
-    parser.add_argument("--candados-ok", metavar="MOTIVO", help="acepta que el PR borre aserciones; el motivo "
-                        "queda en el recibo")
+    parser.add_argument("--candados-ok", metavar="MOTIVO", help="SOLO retoque del PO: acepta que el PR borre "
+                        "aserciones y el motivo queda en el recibo. En el camino registrado (pedido o línea) "
+                        "lo autoriza la aceptación del PO en revisiones, no este flag")
     parser.add_argument("--sin-rojo", metavar="MOTIVO", help="el rojo-sin-fix pasa sin probar nada o en verde "
                         "en la base (solo retoque); el motivo queda en la salida")
+    parser = sub.add_parser("revision", help="PO/claude: registra la aceptación o la técnica de un PR")
+    parser.add_argument("root", help="directorio inbox, no su carpeta padre")
+    parser.add_argument("--pr", type=int, required=True)
+    parser.add_argument("--head", required=True, help="sha completo del head revisado")
+    parser.add_argument("--parte", choices=("aceptacion", "tecnica"), required=True,
+                        help="aceptacion solo la registra el PO; tecnica solo claude, tras una aceptacion ok")
+    parser.add_argument("--veredicto", choices=("ok", "devuelto"), required=True)
+    parser.add_argument("--nota", default=None, help="aceptación: nombra los candados que autoriza, si el PR "
+                        "borra aserciones")
+    parser.add_argument("--por", default=None, help="tu buzón (PO o claude); debe ser coherente con "
+                        "AGENT_RELAY_BUZON si está fijado")
     parser = sub.add_parser("preview", help="PO: levanta y registra el preview de una entrega en un comando")
     parser.add_argument("root", help="directorio inbox, no su carpeta padre")
     who = parser.add_mutually_exclusive_group(required=True)
@@ -124,6 +137,9 @@ def main(argv: list[str] | None = None) -> int:
             result = each(fn) if args.linea else fn(args.pedido)
         elif args.action == "mergear":
             result = _cierre.mergear(args.root, args.pedido, args.pr, db, args.candados_ok, sin_rojo=args.sin_rojo)
+        elif args.action == "revision":
+            result = _revision.registrar(args.root, args.pr, args.head, args.parte, args.veredicto,
+                                         por=args.por, nota=args.nota)
         elif args.action == "preview":
             result = _preview.preview(args.root, args.pedido, args.pr, args.espera)
         elif args.action == "detener-preview":

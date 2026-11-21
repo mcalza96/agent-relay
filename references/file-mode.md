@@ -55,6 +55,8 @@ overwrite each other, and the board never notices.
 - Each ticket names its lane and lists the files it may touch, with approximate line ranges.
 - Tickets in the same lane run one after another. Tickets in different lanes can run in parallel.
 - When a ticket must touch a file from another lane, it says so explicitly, and the PM sequences it.
+- Un ticket con `clase: bug` validada por el PO (`clase-validada: PO`) pertenece a la lane `urgencias`,
+  del PM-urgencias; focus lint avisa si vive en otra lane.
 
 ## Cierre de rama
 
@@ -185,6 +187,9 @@ commit entregado separado del head revisado. `registrar-pr` le manda al PO el av
 pedido, head, reporte, sus secciones «Decisiones fuera del ticket» (si no dice «Ninguna») y «Qué mirar con sesión» y el comando de preview; el PM no lo escribe a
 mano. Usa el token de `pr-watch`, que así no lo duplica, y no se repite para el mismo head.
 Un commit nuevo invalida la verificación anterior: el PM revisa el nuevo SHA y repite `registrar-pr` antes de entregarlo al PO.
+La revisión sigue en dos partes secuenciales: el PO acepta (`dev_worktree.py revision --parte aceptacion`)
+y solo entonces claude hace la técnica (`--parte tecnica`); `mergear` solo mergea el head exacto con
+gate ok + par ok. Un head nuevo invalida las revisiones, salvo auto-sync limpio de origin/main.
 
 ### PO: vista previa, merge y cierre operativo
 

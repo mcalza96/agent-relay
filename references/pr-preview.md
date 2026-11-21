@@ -4,7 +4,7 @@ El PM registra el PR con `registrar-pr` después de revisarlo; ese comando avisa
 (ver `file-mode.md`). El PR sale de la rama del pedido; si hubo que traerla al main actual, el PM
 usó `reubicar` y repite `registrar-pr` con el head nuevo. Entrega al PO el PR, el SHA revisado, reporte y evidencia técnica. El PO es responsable
 de la vista previa para el dueño y de su cierre después del merge, incluido worktree y rama.
-El PM conserva la revisión técnica y la escritura de closed en el tablero. El aviso del PR
+claude hace la revisión técnica; el PM conserva la escritura de closed en el tablero. El aviso del PR
 se envía al buzón del PO; el barrido de 5 minutos cubre omisiones y HEAD nuevos (ver `inbox.md`).
 
 ## Antes de pedir revisión al dueño
@@ -49,9 +49,11 @@ pertinente; no levanta un servidor vacío para simular una revisión.
 ## Después del merge
 
 Vía normal, con el OK visual del dueño: `dev_worktree.py mergear <gestion/inbox> --pr <N>` (o
-`--pedido <ID>`). Mergea con `--match-head-commit` el head que el PM registró (si cambió, rechaza sin
-mergear), toma el merge commit, ejecuta `cerrar --sincronizar` (gate, preview, worktree, rama,
-despliegue) y le manda al PM el encargo de marcar closed con la evidencia. Si el cierre falla, el merge
+`--pedido <ID>`). Mergea con `--match-head-commit` solo el head exacto con gate ok + par ok
+(aceptación del PO + técnica de claude en `revisiones.jsonl`; si cambió, rechaza sin
+mergear, salvo auto-sync limpio de origin/main), toma el merge commit, ejecuta `cerrar --sincronizar` (gate, preview, worktree, rama,
+despliegue) y le manda al PM el encargo de marcar closed con la evidencia, y a claude el aviso
+«PR N mergeado en <sha>». Si el cierre falla, el merge
 queda hecho y el error trae el comando `cerrar` para repetirlo; si el PR ya estaba mergeado, retoma el
 cierre sin volver a mergear. `pr-watch` no recuerda cierres de merges con menos de 30 minutos. Los pasos
 de abajo describen lo que hace, y sirven de respaldo a mano.
