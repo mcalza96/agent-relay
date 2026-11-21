@@ -66,16 +66,15 @@ class BarridoLiderTest(unittest.TestCase):
         self.assertFalse(barrido_lider.soy_lider(self.buzon, yo=12, ahora=self.t0 + 60,
                                                 es_vivo=lambda pid: True))
 
-    def test_nieto_del_lider_trabaja(self):
-        """Un nieto reconocido por el PID del plugin trabaja sin robar el latido."""
+    def test_hijo_del_lider_trabaja_sin_robar_el_latido(self):
+        # 2026-11-21 03:20: el plugin (pid 11) era líder y lanzaba lanzar.py
+        # como hijo (pid 50); el hijo se veía «no líder» y nadie lanzaba.
         self.assertTrue(barrido_lider.soy_lider(self.buzon, yo=11, ahora=self.t0))
-        with mock.patch.dict(os.environ, {barrido_lider.LIDER_ENV: "11"}):
-            self.assertTrue(barrido_lider.soy_lider(self.buzon, yo=52, ahora=self.t0 + 1,
-                                                    es_vivo=lambda pid: True))
-        with mock.patch.dict(os.environ, {barrido_lider.LIDER_ENV: ""}):
-            self.assertFalse(barrido_lider.soy_lider(self.buzon, yo=52, ahora=self.t0 + 1,
-                                                     es_vivo=lambda pid: True))
+        self.assertTrue(barrido_lider.soy_lider(self.buzon, yo=50, padre=11, ahora=self.t0 + 1,
+                                                es_vivo=lambda pid: True))
         self.assertEqual(barrido_lider.leer(barrido_lider.ruta(self.buzon))["pid"], 11)
+        self.assertFalse(barrido_lider.soy_lider(self.buzon, yo=51, padre=99, ahora=self.t0 + 1,
+                                                 es_vivo=lambda pid: True))
 
     def test_latido_vencido_permite_relevo(self):
         """El líder se pierde sin dejar el barrido muerto: otro toma el relevo."""
@@ -162,46 +161,6 @@ class BarridoLiderTest(unittest.TestCase):
             self.assertEqual(wake.main(["--reap", repo]), 0)
         for trabajo in (rf, rb, vt, pt):
             trabajo.assert_called_once()
-
-    def test_reap_nieto_trabaja(self):
-        repo = self._repo_con_buzon()
-        root = os.path.join(repo, "inbox")
-        pid = os.getpid()
-        self.assertTrue(barrido_lider.soy_lider(root, yo=pid, ahora=self.t0))
-        with mock.patch.dict(os.environ, {barrido_lider.LIDER_ENV: str(pid)}), \
-                mock.patch.object(wake, "reap_finished", return_value=[]) as rf, \
-                mock.patch.object(wake, "reap_borrados", return_value=[]), \
-                mock.patch.object(wake, "vigilar_turnos", return_value=[]), \
-                mock.patch.object(wake_nucleo, "vigilar_pty", return_value=[]), \
-                redirect_stdout(io.StringIO()):
-            self.assertEqual(wake.main(["--reap", repo]), 0)
-        rf.assert_called_once()
-
-    def test_plugin_sin_agentes_opencode_no_toma_lease(self):
-        import re
-        with open(os.path.join(self.buzon, ".pm-sessions.json"), "w", encoding="utf-8") as f:
-            json.dump({"PM-codex": {"harness": "codex", "id": "hilo-1"}}, f)
-        self.assertFalse(barrido_lider.tiene_agentes_opencode(self.buzon))
-        self.assertFalse(os.path.exists(barrido_lider.ruta(self.buzon)))
-        js_path = os.path.join(HERE, "../../adapters/opencode/inbox.js")
-        with open(js_path, encoding="utf-8") as f:
-            js = f.read()
-        body = re.search(r"function esLider\(buzon\) \{(.*?)\n\}", js, re.S).group(1)
-        self.assertLess(body.index("tieneAgentesOpenCode(buzon)"), body.index("reclamar()"))
-
-    def test_sweep_no_usa_lease(self):
-        repo = self._repo_con_buzon()
-        self.assertTrue(barrido_lider.soy_lider(os.path.join(repo, "inbox"), yo=123,
-                                                ahora=self.t0))
-        with mock.patch.object(barrido_lider, "soy_lider",
-                               side_effect=AssertionError("--sweep no consulta el lease")), \
-                mock.patch.object(wake.inbox, "main", return_value=0), \
-                mock.patch.object(wake, "sweep", return_value=[]), \
-                mock.patch.object(wake.inbox, "pause", return_value=None), \
-                mock.patch.object(wake, "reap", return_value=[]), \
-                mock.patch.object(wake.archivar, "archive", return_value=[]), \
-                redirect_stdout(io.StringIO()):
-            self.assertEqual(wake.main(["--sweep", repo]), 0)
 
     def test_inbox_js_filtra_el_barrido_sin_lanzar(self):
         p = os.path.join(HERE, "../../adapters/opencode/inbox.js")

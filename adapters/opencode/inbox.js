@@ -49,15 +49,6 @@ let lanzarTimer = null;
 // paralelo sin bloquearse entre sí.
 const BARRIDO_TTL_S = 150; // 2,5 ticks: un tick lento no pierde el liderazgo
 const BARRIDO_ENV = "AGENT_RELAY_BARRIDO_DIR"; // solo tests: aísla el candado
-const LIDER_ENV = "AGENT_RELAY_LIDER_PID";
-
-function tieneAgentesOpenCode(buzon) {
-  try {
-    const registros = JSON.parse(readFileSync(join(buzon, ".pm-sessions.json"), "utf8"));
-    return registros && typeof registros === "object" && Object.values(registros).some((r) =>
-      r && typeof r === "object" && (r.harness ?? "opencode") === "opencode");
-  } catch { return false; }
-}
 
 function barridoRuta(buzon) {
   let real;
@@ -75,7 +66,6 @@ function pidVivo(pid) {
 }
 
 function esLider(buzon) {
-  if (!tieneAgentesOpenCode(buzon)) return false;
   const ruta = barridoRuta(buzon);
   if (!ruta) return false;
   const yo = process.pid;
@@ -125,16 +115,14 @@ function wake(file) {
     timers.delete(m[1]);
     try {
       const [cmd, ...args] = relayCmdPara(PROJECT, RELAY, "despertar", root(), m[1]);
-      spawn(cmd, args, { detached: true, stdio: "ignore",
-        env: { ...process.env, [LIDER_ENV]: String(process.pid) } }).unref();
+      spawn(cmd, args, { detached: true, stdio: "ignore" }).unref();
     } catch {}
   }, 2000));
 }
 
 function run(cmd, ...args) {
   if (!existsSync(root())) return; // a stale mailbox: never recreate it
-  try { spawn(cmd, args, { detached: true, stdio: "ignore",
-    env: { ...process.env, [LIDER_ENV]: String(process.pid) } }).unref(); } catch {}
+  try { spawn(cmd, args, { detached: true, stdio: "ignore" }).unref(); } catch {}
 }
 
 function lanzarKick() {
