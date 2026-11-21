@@ -29,6 +29,9 @@ sys.path.insert(0, str(SCRIPTS))
 import build  # noqa: E402
 import relay  # noqa: E402
 
+# Candado global: mira toda la suite o todo el árbol; el gate incremental lo corre siempre.
+CANDADO_GLOBAL = True
+
 SHIM_VIEJO = ("import sys\n"
               "sys.version_info = (3, 8, 10, 'final', 0)\n")
 

@@ -212,6 +212,7 @@ def gate(project: str, sha: str, ticket: str | None = None,
     fallos = None
     politica = None
     espera = 0.0
+    salida = ""
     try:
         import suite_semaforo
         with suite_semaforo.con_cupo() as espera:
@@ -237,7 +238,7 @@ def gate(project: str, sha: str, ticket: str | None = None,
             "sha": tip, "tree": tree, "fallos": fallos,
             "espera_s": round(espera, 2),
             "duracion_s": round(max(total - espera, 0.0)),
-            "resultado": resultado, "carga_1m": carga}
+            "resultado": resultado, "carga_1m": carga, "modo": "completa"}
         if gate_base is not None:
             fila["gate_base"] = gate_base
         if etapa is not None:
@@ -247,6 +248,7 @@ def gate(project: str, sha: str, ticket: str | None = None,
             if resumen is not None:
                 fila["junit"] = resumen
             fila["avisos"] = avisos
+        _anotar_conteo(fila, salida)
         _registrar_gate(project, fila)
     with verdes.open("a") as f:
         f.write(tree + "\n")
@@ -307,6 +309,39 @@ def _fallos_unittest(salida: str) -> list | None:
         modulos.add(partes[0])
     return sorted(modulos) or None
 
+
+
+_RAN_RE = re.compile(r"^Ran (\d+) tests? in ", re.MULTILINE)
+_RESUMEN_RE = re.compile(r"^(?:OK|FAILED)\b(?: \(([^)]*)\))?", re.MULTILINE)
+
+
+def _conteo_unittest(salida: str) -> dict | None:
+    """{corridos, fallidos, errores, saltados} de la corrida principal de unittest.
+
+    La salida trae corridas anidadas (tests que lanzan subprocesos y su "Ran 1
+    test"); la principal es la última `Ran N tests`, y el resumen es el
+    `OK`/`FAILED (...)` que la sigue. None si no se puede parsear.
+    """
+    ran = list(_RAN_RE.finditer(salida or ""))
+    if not ran:
+        return None
+    resumen = _RESUMEN_RE.search(salida, ran[-1].end())
+    if resumen is None:
+        return None
+    cuentas = dict(re.findall(r"(\w+)=(\d+)", resumen.group(1) or ""))
+    return {"corridos": int(ran[-1].group(1)), "fallidos": int(cuentas.get("failures", 0)),
+            "errores": int(cuentas.get("errors", 0)), "saltados": int(cuentas.get("skipped", 0))}
+
+
+def _anotar_conteo(fila: dict, salida: str) -> None:
+    """Agrega `tests` (conteo de la corrida principal) a la fila.
+
+    Sin conteo: null, y un aviso si hubo salida que no se pudo leer (salida vacía: tope o
+    comando que no emite unittest; no hay nada que avisar).
+    """
+    fila["tests"] = _conteo_unittest(salida)
+    if fila["tests"] is None and salida:
+        fila.setdefault("avisos", []).append("no se pudo leer el conteo de tests de la salida")
 
 
 def _forma_descubrimiento(comando: str | None) -> tuple | None:
@@ -385,6 +420,9 @@ def _imports_de(texto: str) -> set:
 
 
 
+_CANDADO_GLOBAL_RE = re.compile(r"^CANDADO_GLOBAL\s*=\s*True\b", re.MULTILINE)
+
+
 def _modulos_afectados(project: str, base: str, head: str, dirdesc: str) -> tuple:
     """(módulos | None, motivo). Stems de tests bajo `dirdesc` que importan lo cambiado (grafo, no nombre).
 
@@ -393,7 +431,8 @@ def _modulos_afectados(project: str, base: str, head: str, dirdesc: str) -> tupl
     (M-181), dependencias invisibles al grafo de imports de .py → suite
     completa. El stem de cada .py cambiado es ancla (incluye los tests
     cambiados) y solo corren los tests que lo importan directo; lo indirecto
-    lo atrapa la suite completa sobre main después del merge.
+    lo atrapa la suite completa sobre main después del merge. Los módulos con
+    `CANDADO_GLOBAL = True` corren siempre.
     """
     cambiados = [l for l in git(project, "diff", "--name-only", "--no-renames", base, head).splitlines()
                  if l.strip()]
@@ -408,12 +447,15 @@ def _modulos_afectados(project: str, base: str, head: str, dirdesc: str) -> tupl
     except ValueError:
         return None, "no se pudo listar el árbol al head"
     importa = {}
+    globales = set()
     for ruta in pys:
         try:
             texto = git(project, "show", f"{head}:{ruta}")
         except ValueError:
             continue
         importa[ruta] = _imports_de(texto)
+        if _CANDADO_GLOBAL_RE.search(texto):
+            globales.add(Path(ruta).stem)
     # Solo importadores DIRECTOS: el cierre transitivo elegía 60 de 71 archivos (QTEST-6 paso 8).
     alcanzados = set(anclas) | {Path(r).stem for r, imps in importa.items() if imps & anclas}
     prefijo = "" if dirdesc in (".", "./") else dirdesc.rstrip("/") + "/"
@@ -426,6 +468,9 @@ def _modulos_afectados(project: str, base: str, head: str, dirdesc: str) -> tupl
     paquete = Path(dirdesc.rstrip("/")).name
     if elegidos:
         elegidos |= {Path(r).stem for r, imps in tests.items() if paquete in imps}
+        # Candados globales: miran toda la suite o todo el árbol, no un módulo; el import
+        # directo no los alcanza. Cada test se declara con `CANDADO_GLOBAL = True`.
+        elegidos |= {Path(r).stem for r in tests if Path(r).stem in globales}
     return sorted(elegidos), None
 
 
@@ -555,7 +600,7 @@ def _gate_incremental(project: str, tip: str, modulos: list, base: str,
             raise
         finally:
             total = time.monotonic() - t0
-            _registrar_gate(project, {
+            fila = {
                 "inicio": inicio,
                 "proyecto": os.path.basename(os.path.abspath(project)),
                 "ticket": ticket, "pr": pr,
@@ -564,7 +609,10 @@ def _gate_incremental(project: str, tip: str, modulos: list, base: str,
                 "gate_base": gate_base,
                 "espera_s": round(espera, 2),
                 "duracion_s": round(max(total - espera, 0.0)),
-                "resultado": resultado, "fallos": fallos, "carga_1m": carga})
+                "resultado": resultado, "fallos": fallos, "carga_1m": carga,
+                "modo": "incremental"}
+            _anotar_conteo(fila, salida)
+            _registrar_gate(project, fila)
     finally:
         if anterior is None:
             os.environ.pop("PYTHONPATH", None)
