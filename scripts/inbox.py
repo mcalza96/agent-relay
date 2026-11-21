@@ -42,6 +42,7 @@ from dataclasses import dataclass
 
 import pm_sessions
 import umbrales
+from dw.congela import exigir_descongelado
 
 try:
     import gestion  # type: ignore
@@ -614,7 +615,7 @@ def read_dev_prompt(path: str, ticket: str) -> str:
     return f"TO: dev-{ticket}\n\n{text}"
 
 
-def lanzar(root: str, pm: str, ticket: str, prompt: str, sender: str | None = None, *, retry: bool = False, project: str | None = None, linea: str | None = None) -> str:
+def lanzar(root: str, pm: str, ticket: str, prompt: str, sender: str | None = None, *, retry: bool = False, project: str | None = None, linea: str | None = None, harness: str | None = None) -> str:
     """Encola un pedido en inbox/.lanzar/. Vuelve al instante con el id del pedido."""
     sender = sender or pm
     if not NAME.match(pm):
@@ -678,7 +679,8 @@ def lanzar(root: str, pm: str, ticket: str, prompt: str, sender: str | None = No
                     continue
         # 2) La ausencia de una sesión nueva en el runtime no demuestra que terminó.
         records = launch_records(root)
-        related = [e for e in records if e.get("ticket") == ticket]
+        previous = [e for e in records if e.get("ticket") == ticket]
+        related = [e for e in previous if e.get("harness") in (None, "opencode")]  # otro harness no está en esta DB
         db_path = os.environ.get("OPENCODE_DB", os.path.expanduser("~/.local/share/opencode/opencode.db"))
         if related:
             import sqlite3
@@ -699,16 +701,13 @@ def lanzar(root: str, pm: str, ticket: str, prompt: str, sender: str | None = No
                                 raise ValueError(f"{ticket}: sesión {e['session']} no observable; requiere reconciliación")
                 except sqlite3.Error as e:
                     raise ValueError(f"{ticket}: no se pudo verificar el runtime; no se reintenta: {e}") from e
-        previous = [e for e in records if e.get("ticket") == ticket]
         if previous and not retry:
-            db_path = os.environ.get("OPENCODE_DB", os.path.expanduser("~/.local/share/opencode/opencode.db"))
             if _review_pending(root, previous[-1], db_path):
                 raise ValueError(f"{ticket} tiene una entrega pendiente de revisión; solo una devolución explícita del PM permite --retry")
+        exigir_descongelado(root, project, ticket, _archivos_ticket, gestion)
         stamp = datetime.datetime.now().astimezone().strftime("%Y%m%d%H%M%S")
-        # unique id: ticket-pm-stamp-rand
         uniq = f"{ticket}--{pm}--{stamp}-{os.getpid()}"
         path = os.path.join(qdir, f"{uniq}.json")
-        # ensure not overwriting
         counter = 0
         known_ids = {e.get("id") for e in records}
         while os.path.exists(path) or os.path.basename(path)[:-5] in known_ids:
@@ -717,7 +716,7 @@ def lanzar(root: str, pm: str, ticket: str, prompt: str, sender: str | None = No
         uniq = os.path.basename(path)[:-5]
         expected = _infer_expected(ticket, prompt)
         data = {"id": uniq, "pm": pm, "ticket": ticket, "prompt": prompt, "from": sender,
-                "created": now(), "status": "pending", "retry": retry, "project": project}
+                "created": now(), "status": "pending", "retry": retry, "project": project, "harness": harness}
         if expected:
             data["expected"] = expected
         if linea:
@@ -1837,6 +1836,7 @@ def main(argv: list[str] | None = None) -> int:
     lz.add_argument("--from", dest="sender", default=None, help="quien pide el lanzamiento (por defecto, el PM)")
     lz.add_argument("--repo", dest="project", help="repositorio de aplicación (por defecto, repo del directorio actual)")
     lz.add_argument("--linea", help="rama pm/<línea>; por defecto, la línea abierta del PM (se abre si no tiene)")
+    lz.add_argument("--harness", help="harness del dev (adapters/<harness>/harness.py); por defecto, el del servicio")
     lz.add_argument("--retry", action="store_true", help="devolución explícita del PM tras revisar una entrega; no salta pedidos activos o inciertos")
     args = ap.parse_args(argv)
 
@@ -1844,7 +1844,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.cmd not in ("lanzar", "hook"):  # lanzar has its own check; a hook never fails
             args.root = mailbox_arg(args.root, create=args.cmd == "send")
         if args.cmd == "lanzar":
-            print(lanzar(args.root, args.pm, args.ticket, args.prompt, args.sender, retry=args.retry, project=args.project, linea=args.linea))
+            print(lanzar(args.root, args.pm, args.ticket, args.prompt, args.sender, retry=args.retry, project=args.project, linea=args.linea, harness=args.harness))
             return 0
         elif args.cmd == "send":
             if (args.msg is None) == (args.text is None):

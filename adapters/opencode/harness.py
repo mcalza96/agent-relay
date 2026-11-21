@@ -30,6 +30,7 @@ import os
 import re
 import shutil
 import signal
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -46,7 +47,7 @@ import umbrales  # noqa: E402
 import wake_nucleo  # noqa: E402
 
 CAPACIDADES = frozenset({puerto.BASICA, puerto.HISTORIAL, puerto.INTERRUMPIR,
-                         puerto.PREGUNTAS, puerto.BORRAR})
+                         puerto.PREGUNTAS, puerto.BORRAR, puerto.LANZAR})
 
 DB = os.environ.get("OPENCODE_DB", os.path.expanduser("~/.local/share/opencode/opencode.db"))
 
@@ -71,6 +72,15 @@ def crear(root: str, capacidades=None, db_path=None, ejecutar=None, borrar_fn=No
                     borrar_fn=borrar_fn)
 
 
+def _session_id(linea: str) -> str | None:
+    try:
+        evento = json.loads(linea)
+        sid = evento.get("sessionID") if isinstance(evento, dict) else None
+        return sid if isinstance(sid, str) and sid.startswith("ses_") else None
+    except ValueError:
+        return None
+
+
 def _bin() -> str:
     return shutil.which("opencode") or os.path.expanduser("~/.opencode/bin/opencode")
 
@@ -89,6 +99,13 @@ class Opencode(puerto.Harness):
     """Ejecuta el contrato contra la base y el CLI de opencode."""
 
     CAPACIDADES = CAPACIDADES
+
+    def lanzar(self, pedido: dict) -> str:
+        puerto.exigir(self._capacidades, puerto.LANZAR, "lanzar")
+        binario = (pedido.get("binario") or shutil.which("opencode")
+                   or os.path.expanduser("~/.opencode/bin/opencode"))
+        cmd = [binario, "run", "--title", pedido["titulo"], "--format", "json"]
+        return puerto.lanzar_proceso(pedido, cmd, _session_id)
 
     def __init__(self, root: str, capacidades=None, db_path=None, ejecutar=None,
                  borrar_fn=None):

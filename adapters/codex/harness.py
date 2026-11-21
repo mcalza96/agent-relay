@@ -30,7 +30,9 @@ import inbox  # noqa: E402
 import pm_sessions  # noqa: E402
 import umbrales  # noqa: E402
 
-CAPACIDADES = frozenset({puerto.BASICA, puerto.HISTORIAL})
+CAPACIDADES = frozenset({puerto.BASICA, puerto.HISTORIAL, puerto.LANZAR})
+MODELO_POR_DEFECTO = "gpt-6-luna"
+NOMBRE = "codex"
 
 _WAKE = None
 
@@ -50,6 +52,17 @@ def _wake():
 
 def crear(root: str, capacidades=None, home=None, correr=None):
     return Codex(root, capacidades, home=home, correr=correr)
+
+
+def _session_id(linea: str) -> str | None:
+    try:
+        evento = json.loads(linea)
+    except ValueError:
+        return None
+    if isinstance(evento, dict) and evento.get("type") == "thread.started":
+        sid = evento.get("thread_id")
+        return sid if isinstance(sid, str) and sid else None
+    return None
 
 
 def _iso(valor) -> str:
@@ -180,3 +193,12 @@ class Codex(puerto.Harness):
                 db.close()
             except Exception:
                 pass
+
+    def lanzar(self, pedido: dict) -> str:
+        puerto.exigir(self._capacidades, puerto.LANZAR, "lanzar")
+        binario = pedido.get("binario") or _wake().codex_bin()
+        if not binario:
+            raise FileNotFoundError("no hay binario codex (PATH, CODEX_BIN o el bundle de la app)")
+        cmd = [binario, "exec", "--json", "-m", pedido.get("modelo") or MODELO_POR_DEFECTO,
+               "-C", pedido["directorio"], "--dangerously-bypass-approvals-and-sandbox"]
+        return puerto.lanzar_proceso(pedido, cmd, _session_id)

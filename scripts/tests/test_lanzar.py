@@ -518,8 +518,7 @@ class LanzarTest(unittest.TestCase):
 
 @salta_en_rapido
 class LanzarHarnessDesconocidoTest(unittest.TestCase):
-    """Dueño M-429: camino Codex borrado, solo queda opencode. Solo queda este candado:
-    un pedido viejo encolado con harness desconocido no lanza (blocked + aviso al PM)."""
+    """Un pedido encolado con un harness sin puerto no lanza (blocked + aviso al PM)."""
     setUp, tearDown = LanzarTest.setUp, LanzarTest.tearDown
     enqueue, _prompt, _runner_once = LanzarTest.enqueue, LanzarTest._prompt, LanzarTest._runner_once
 
@@ -528,8 +527,7 @@ class LanzarHarnessDesconocidoTest(unittest.TestCase):
         (cola,) = glob.glob(os.path.join(self.root, ".lanzar", "*.json"))
         with open(cola, encoding="utf-8") as f:
             data = json.load(f)
-        # pedido encolado antes del borrado (recuperable desde 0ef2c41 cuando Codex tenga guard)
-        data["harness"] = "codex"
+        data["harness"] = "desconocido-x"
         with open(cola, "w", encoding="utf-8") as f:
             json.dump(data, f)
         self.assertIsNone(lanzar.try_launch_one(self.root, runner=self._runner_once(), db_path=self.db))

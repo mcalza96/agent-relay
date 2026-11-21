@@ -3,12 +3,10 @@
 from __future__ import annotations
 
 from pathlib import Path
-from contextlib import closing
 import json
 import re
 import shlex
 import shutil
-import sqlite3
 import subprocess
 
 
@@ -272,6 +270,8 @@ def _reporte(entry: dict) -> Path | None:
     return tk.parent.parent / "reports" / tk.name if tk is not None else None
 
 
+ADAPTERS = Path(__file__).resolve().parents[2] / "adapters"
+
 # Las devoluciones de C2-E1 (jszip) y C2-D3b (compatibilidad 2-arg) salieron de decisiones del dev
 # que el ticket no pedía; con esta sección el PM las ve antes de registrar-pr (dueño, 2026-11-13).
 DECISIONES = "Decisiones fuera del ticket"
@@ -289,17 +289,23 @@ def _seccion(reporte: Path | None, titulo: str) -> str | None:
 
 
 def _idle(root: str, entry: dict, db_path: str) -> None:
-    """La sesión del dev terminó: idle en el runtime, o ya procesada por el reap, que es el único que
-    la borra; una sesión que falta sin ese registro no prueba nada y sigue bloqueando."""
+    """La sesión del dev terminó: el adapter de su harness la informa inactiva o muerta, o ya la procesó
+    el reap, que es el único que la borra; una sesión que el adapter no conoce sin ese registro no
+    prueba nada y sigue bloqueando. El runtime lo resuelve el adapter (db_path ya no se lee aquí)."""
+    import harness
     import inbox
+    nombre, sid = entry.get("harness") or "opencode", entry["session"]
     try:
-        with closing(sqlite3.connect(f"file:{Path(db_path).resolve()}?mode=ro", uri=True)) as db:
-            row = db.execute("select time_busy,time_idle from session_v2 where id=?", (entry["session"],)).fetchone()
-    except sqlite3.Error as exc:
-        raise ValueError(f"runtime no observable: {exc}") from exc
-    if row is None and entry.get("session") in inbox.devs_procesados(root):
-        return
-    if not row or not row[1] or (row[0] or 0) >= row[1]:
+        estado = harness.cargar(ADAPTERS, nombre).crear(root).estado(sid)["estado"]
+    except harness.NoSoportado as exc:
+        raise ValueError(f"el harness {nombre} no informa el estado de la sesión: {exc}") from exc
+    except KeyError:
+        if sid in inbox.devs_procesados(root):
+            return
+        raise ValueError("la sesión no está observada como terminada/idle") from None
+    except (LookupError, RuntimeError) as exc:
+        raise ValueError(f"runtime no observable ({nombre}): {exc}") from exc
+    if estado == "ocupada":
         raise ValueError("la sesión no está observada como terminada/idle")
 
 

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import glob
 import os
 import re
 import sys
@@ -35,6 +36,11 @@ FLUJO = {
     "dropped": (),
 }
 CON_NOTA = {"dropped"}
+
+# La celda State lleva el estado (+ fecha y una referencia corta); la historia
+# va al reporte del ticket (TABLERO-EN-CODIGO, dueño M-1579): antes, celdas de
+# más de 200 caracteres hacían de bitácora y nadie las leía.
+MAX_CELDA = 200
 
 
 def estado_de(celda: str) -> str | None:
@@ -66,11 +72,41 @@ def marcar(raiz: str, ticket: str, nuevo: str, nota: str | None = None, hoy: str
         raise ValueError(f"{ticket}: {actual} → {nuevo} no está en el flujo; desde {actual}: {permitidos}")
     hoy = hoy or datetime.date.today().isoformat()
     texto = f"{nuevo} {hoy}" + (f" ({' '.join(nota.split())})" if nota else "")
+    if len(texto) > MAX_CELDA:
+        raise ValueError(f"{ticket}: la celda State quedaría en {len(texto)} caracteres"
+                         f" (máximo {MAX_CELDA}); la historia va al reporte del ticket, no a la celda")
     resultado = cierre_auto.escribir_estado(ruta, ticket, texto.replace("|", "\\|"),
                                             vigente=lambda c: estado_de(c) == actual, actualizado=hoy)
     if resultado != "ok":
         raise ValueError(f"{ticket}: no se escribió ({resultado}); otro proceso movió {ruta}, reintenta")
     return f"{ticket}: {actual} → {nuevo} en {ruta}"
+
+
+def revisar(gestion_raiz: str) -> list[str]:
+    """Filas de los epic-*/STATUS.md con estado fuera del flujo (TABLERO-EN-CODIGO).
+
+    El tablero lo mueve el código: `check` (focus.py) marca estas filas y no se
+    mergea encima de un tablero desfasado. Ignora la cabecera y el separador.
+    """
+    gr = gestion.raiz_gestion(gestion_raiz)
+    flags: list[str] = []
+    for ruta in sorted(glob.glob(os.path.join(gr, "epic-*", "STATUS.md"))):
+        try:
+            with open(ruta, encoding="utf-8") as f:
+                lineas = f.read().split("\n")
+        except OSError:
+            continue
+        for n, linea in enumerate(lineas, 1):
+            celdas = cierre_auto._celdas(linea)
+            if not celdas or len(celdas) < 4 or celdas[0] in ("Ticket", ""):
+                continue
+            if all(re.fullmatch(r"-+", c.strip()) for c in celdas):
+                continue
+            if estado_de(celdas[3]) is None:
+                flags.append(f"{ruta}:{n}: {celdas[0][:40].strip()}: la fila dice"
+                             f" «{celdas[3].strip()[:80]}», fuera del flujo"
+                             f" (usa uno de: {', '.join(FLUJO)})")
+    return flags
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -81,7 +117,16 @@ def main(argv: list[str] | None = None) -> int:
     m.add_argument("ticket")
     m.add_argument("estado")
     m.add_argument("--nota")
+    r = sub.add_parser("revisar", help="marca las filas con estado fuera del flujo")
+    r.add_argument("raiz")
     args = parser.parse_args(argv)
+    if args.cmd == "revisar":
+        flags = revisar(args.raiz)
+        for flag in flags:
+            print(f"FLAG {flag}")
+        if not flags:
+            print("ok")
+        return 1 if flags else 0
     try:
         print(marcar(args.raiz, args.ticket, args.estado, args.nota))
     except ValueError as exc:
