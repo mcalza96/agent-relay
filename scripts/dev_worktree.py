@@ -1037,7 +1037,8 @@ def _solapado_con_otro_pr(root: str, entry: dict, project: str, pr: int, head: s
     return None
 
 
-def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: bool = False) -> dict:
+def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: bool = False,
+                 sin_rojo: str | None = None) -> dict:
     import inbox
     import despliegue
     import pr_watch
@@ -1098,10 +1099,19 @@ def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: boo
             f"y abierto (archivos: {lista}): espera el merge de PR {otro} (archivos: {lista}), "
             "sincroniza y re-registra; no se corre el gate")
     try:
-        # Punto 6 (gate incremental): suite completa o solo los módulos
-        # afectados según el head base registrado (ver `_seleccion_gate`).
+        excepcion = _rojo_sin_fix(entry["project"], main, observado["pr_head"],
+                                  ticket=entry.get("ticket"), pr=pr, sin_rojo=sin_rojo)
+    except ValueError as exc:
+        via = f"--linea {entry['linea']}" if entry.get("linea") else f"--pedido {request_id}"
+        raise ValueError(
+            f"registrar-pr no registra el PR #{pr}: {exc} Repite con "
+            f"`dev_worktree.py registrar-pr {root} {via} --pr {pr} "
+            "--sha <nuevo-head>`") from exc
+    try:
+        # Punto 6 (gate incremental) + MERGE-SIN-REGATE (gate_base/G): suite
+        # completa o solo los módulos afectados, con G registrado en la fila.
         _gate_registro(entry["project"], observado["pr_head"], data.get("pr_head"),
-                       ticket=entry.get("ticket"), pr=pr)
+                       ticket=entry.get("ticket"), pr=pr, gate_base=main)
     except ValueError as exc:
         # GATE-CACHE (dueño, vía claude M-266): registrar-pr corre el gate sobre el head
         # exacto; en rojo no registra. El verde queda en la caché por árbol
@@ -1112,6 +1122,10 @@ def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: boo
             f"{observado['pr_head'][:12]} ({exc}). Corrige y vuelve a registrar con "
             f"`dev_worktree.py registrar-pr {root} {via} --pr {pr} --sha <nuevo-head>`") from exc
     cupo = despliegue.cupo(entry["project"])
+    # ROJO-EN-REGISTRO: la revalidación del head (red: gh) corre fuera del
+    # candado, después del gate y antes de tomarlo; el candado no protege el
+    # estado de GitHub. Dentro solo se compara y se escribe.
+    revalidado = pr_watch.pull_identity(entry["project"], pr)
     with inbox.launch_lock(root):
         actual = _entry(root, request_id)
         vigente = json.loads(path.read_text())
@@ -1130,13 +1144,17 @@ def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: boo
         if ajenos:
             raise ValueError(f"PR #{pr} ya lo registra el pedido {ajenos[0]}; descarta uno de los dos "
                              "o junta los pedidos en una línea; no se registra")
-        reciente = pr_watch.pull_identity(actual["project"], pr)
+        reciente = revalidado
         if reciente["pr_head"] != observado["pr_head"]:
             raise ValueError(
                 f"el head del PR #{pr} cambió durante el gate (gateado {observado['pr_head'][:12]}, "
                 f"ahora {reciente['pr_head'][:12]}); revisa el nuevo head y repite "
                 "registrar-pr; no se registra")
         vigente.update(observado)
+        if excepcion is not None:
+            vigente["sin_rojo"] = excepcion
+        else:
+            vigente["rojo"] = {"base": main, "head": observado["pr_head"]}
         vigente["preview_current"] = bool(vigente.get("preview") and vigente["preview"].get("sha") == vigente["pr_head"])
         vigente["cupo_despliegues"] = cupo
         inbox.write_request(str(path), vigente)
@@ -1700,7 +1718,8 @@ def _correr_con_tope(args: list, cwd: str, env: dict | None, tope: int) -> tuple
 
 
 def gate(project: str, sha: str, ticket: str | None = None,
-         pr: int | None = None, *, etapa: str | None = None) -> str:
+         pr: int | None = None, *, etapa: str | None = None,
+         gate_base: str | None = None) -> str:
     """Veredicto del gate sobre el SHA exacto; verde retorna el SHA, rojo es ValueError.
 
     Con `gate = "<comando>"` en .scrum.toml corre el comando con `sh -c` en un
@@ -1711,7 +1730,8 @@ def gate(project: str, sha: str, ticket: str | None = None,
 
     DREAM-UMBRALES §0: cada corrida que corre deja 1 fila en
     `<gestion>/.sesiones/gates.jsonl` (`inicio`, `proyecto`, `ticket`, `pr`,
-    `sha` del head gateado, `tree`, `fallos` (módulos en rojo; [] si verde;
+    `sha` del head gateado, `gate_base` (G: el main sobre el que pasó el gate,
+    MERGE-SIN-REGATE), `tree`, `fallos` (módulos en rojo; [] si verde;
     None si no se identificaron), `espera_s`, `duracion_s`, `resultado`
     ok|rojo|tope, `carga_1m` al partir).
     `espera_s` es lo que el cupo tardó en conseguirse y `duracion_s` la
@@ -1767,6 +1787,8 @@ def gate(project: str, sha: str, ticket: str | None = None,
             "espera_s": round(espera, 2),
             "duracion_s": round(max(total - espera, 0.0)),
             "resultado": resultado, "carga_1m": carga}
+        if gate_base is not None:
+            fila["gate_base"] = gate_base
         if etapa is not None:
             fila["etapa"] = etapa
         if politica is not None:
@@ -2012,13 +2034,15 @@ def _seleccion_gate(project: str, base: str | None, head: str, pr: int) -> tuple
 
 
 def _gate_incremental(project: str, tip: str, modulos: list, base: str,
-                      ticket: str | None = None, pr: int | None = None) -> str:
+                      ticket: str | None = None, pr: int | None = None,
+                      gate_base: str | None = None) -> str:
     """Gate incremental tras una corrección (punto 6): corre solo `modulos`.
 
     El head debe descender del `base` con gate completo (lo garantiza
-    `_seleccion_gate`). Si pasa, la fila queda `ok-incremental` con `base` y
-    `modulos` (referencia al gate completo base); si no, rojo con etapa
-    incremental. Comparte la caché verde por árbol con el gate completo.
+    `_seleccion_gate`). Si pasa, la fila queda `ok-incremental` con `sha`,
+    `tree`, `base` y `modulos` (referencia al gate completo base); si no,
+    rojo con etapa incremental. Comparte la caché verde por árbol con el
+    gate completo.
     Sin JUnit: la corrida selectiva no genera el reporte completo, así que la
     fila trae `modulos` en vez de `junit`/`avisos`.
     """
@@ -2075,7 +2099,9 @@ def _gate_incremental(project: str, tip: str, modulos: list, base: str,
                 "inicio": inicio,
                 "proyecto": os.path.basename(os.path.abspath(project)),
                 "ticket": ticket, "pr": pr,
+                "sha": tip, "tree": tree,
                 "etapa": "incremental", "base": base, "modulos": modulos,
+                "gate_base": gate_base,
                 "espera_s": round(espera, 2),
                 "duracion_s": round(max(total - espera, 0.0)),
                 "resultado": resultado, "fallos": fallos, "carga_1m": carga})
@@ -2090,15 +2116,21 @@ def _gate_incremental(project: str, tip: str, modulos: list, base: str,
 
 
 def _gate_registro(project: str, head: str, base: str | None,
-                   ticket: str | None = None, pr: int | None = None) -> str:
-    """Suite completa o incremental según `_seleccion_gate` (punto 6)."""
+                   ticket: str | None = None, pr: int | None = None,
+                   gate_base: str | None = None) -> str:
+    """Suite completa o incremental según `_seleccion_gate` (punto 6).
+
+    `gate_base` (MERGE-SIN-REGATE) es el main sobre el que pasa el gate y
+    queda en la fila para la vía rápida; vale en cualquier camino.
+    """
     seleccion = _seleccion_gate(project, base, head, pr)
     if seleccion[0] == "incremental":
         _, base_sha, modulos = seleccion
         print(f"[gate-seleccion] incremental sobre {base_sha[:12]}: {' '.join(modulos)}")
-        return _gate_incremental(project, head, modulos, base_sha, ticket=ticket, pr=pr)
+        return _gate_incremental(project, head, modulos, base_sha, ticket=ticket, pr=pr,
+                                 gate_base=gate_base)
     print(f"[gate-seleccion] completa: {seleccion[1]}")
-    return gate(project, head, ticket=ticket, pr=pr)
+    return gate(project, head, ticket=ticket, pr=pr, gate_base=gate_base)
 
 
 # POLITICA-TESTS §2 (v1 solo avisa): el gate puede declarar un JUnit
@@ -2424,12 +2456,12 @@ ES_TEST = re.compile(r"(^|/)(tests?|__tests__|spec)/|(^|/)test_[^/]*$|_test\.[^/
                      r"|\.(test|spec)\.[^/]+$|Test\.java$|_spec\.rb$")
 
 
-# Punto 6 (gate incremental, dueño 2026-11-20): archivos que obligan a suite
-# completa aunque el diff sea mínimo. Vive en un solo lugar: la selección del
-# gate (`_seleccion_gate`, vía `_modulos_afectados`) es la única lectora.
-# `gate` = el verificador (`scripts/verificar-commit.sh`); la config
-# (`gate = ...` en `.scrum.toml`) ya entra por `.scrum.toml`, y lo demás
-# compartido se agrega aquí, no en cada llamador.
+# MERGE-SIN-CEREMONIA P6 + MERGE-SIN-REGATE: la única lista de compartidos es
+# COMPARTIDOS (junto a ES_TEST, un solo lugar). Punto 6 (gate incremental):
+# archivos que obligan a suite completa aunque el diff sea mínimo; la
+# selección del gate (`_seleccion_gate`, vía `_modulos_afectados`) es la única
+# lectora. Esta rama aún no trae el P6 de main (PR 134): la lista es idéntica
+# para que el merge las unifique en una.
 COMPARTIDOS = frozenset({
     "scripts/dev_worktree.py",
     "scripts/tests/__init__.py",
@@ -2449,7 +2481,8 @@ def _carga_1m():
 
 def _registrar_total(project: str, ticket: str | None, pr: int | None,
                      inicio: str, carga, etapas: dict,
-                     resultado: str = "ok", motivo: str | None = None) -> None:
+                     resultado: str = "ok", motivo: str | None = None,
+                     regate: str | None = None) -> None:
     """Fila total de mergear: suma atribuida de sus etapas en `etapas`.
 
     Sin `duracion_s` a propósito: dream solo mira `duracion_s` (sanos = ok,
@@ -2461,6 +2494,10 @@ def _registrar_total(project: str, ticket: str | None, pr: int | None,
     mergear, todo rechazo es error/error; el head cambiado se rechaza antes,
     sin fila). En el flujo limpio no va motivo: no cambia ninguna fila sana.
     La llama solo `_merge_pr` (un solo try/finally): cubre todos los caminos.
+    MERGE-SIN-REGATE: `regate` (omitido | requerido) y `motivo` (al-dia,
+    sin-solapamiento, solapamiento, compartidos, conflicto, sin-gate, error)
+    miden cuántos gates se ahorran: omitido solo cuando el head atrasado
+    mergeó sin regate.
     """
     redondeo = {k: round(v, 2) for k, v in etapas.items()}
     fila = {
@@ -2472,6 +2509,8 @@ def _registrar_total(project: str, ticket: str | None, pr: int | None,
         "carga_1m": carga}
     if motivo is not None:
         fila["motivo"] = motivo
+    if regate is not None:
+        fila["regate"] = regate
     _registrar_gate(project, fila)
 
 
@@ -2532,89 +2571,149 @@ def _suite_vacia(codigo: int, salida: str) -> bool:
     return bool(_VACIA_RE.search(texto))
 
 
-def _rojo_sin_fix(project: str, base: str, head: str, *, ticket: str | None = None,
-                  pr: int | None = None, sin_rojo: str | None = None) -> None:
-    """El gate debe fallar en `head` con los archivos de producción del diff devueltos a `base`.
+def _tests_del_pr(project: str, base: str, head: str) -> list:
+    """Rutas de test que el PR agrega o modifica y existen en el head.
 
-    MERGE-ETAPAS: cada corrida deja su fila en gates.jsonl (`etapa`:
-    "rojo-sin-fix"). El `resultado` refleja la suite interna: "rojo" es lo
-    esperado (falla sin el fix y el candado pasa); "ok" hace rechazar (ningún
-    test detecta el cambio); "vacia" hace rechazar (la base no corrió ningún
-    test: el candado pasaría sin haber probado nada, QTEST-4); "sin-rojo"
-    pasa con motivo explícito; "tope" no prueba nada y se deja pasar, igual
-    que hoy. Sin corrida (solo tests, o sin gate declarado) no hay fila,
-    igual que la caché verde del gate. Nota: dream.py agrupa los resultados
-    que no conoce con tope ("no probó nada"); "vacia"/"sin-rojo" caen ahí
-    sin tocarlo.
+    `--diff-filter=AM`: un test borrado no se puede correr. `--no-renames`
+    para un solo diff neto (igual que `_candados_borrados`).
     """
-    import gestion
-    produccion = [p for p in git(project, "diff", "--name-only", "--no-renames", base, head).splitlines()
-                  if not ES_TEST.search(p)]
-    if not produccion:
-        return  # solo tests: no hay fix que revertir
-    comando = gestion.gate(project)
-    if comando is None:
-        print('aviso: rojo sin el fix inactivo; declara gate = "<comando>" en .scrum.toml', file=sys.stderr)
-        return
-    en_base = set(git(project, "ls-tree", "-r", "--name-only", base, "--", *produccion).splitlines())
+    diff = git(project, "diff", "--name-only", "--no-renames", "--diff-filter=AM",
+               base, head).splitlines()
+    candidatos = sorted(p for p in diff if ES_TEST.search(p))
+    if not candidatos:
+        return []
+    en_head = set(git(project, "ls-tree", "-r", "--name-only", head).splitlines())
+    return [p for p in candidatos if p in en_head]
 
-    def revertir(directorio: str) -> None:
-        for ruta in produccion:
-            if ruta in en_base:
-                git(directorio, "checkout", base, "--", ruta)
-            else:
-                Path(directorio, ruta).unlink(missing_ok=True)
 
+def _modulos_unittest(rutas: list) -> list:
+    """Solo .py: es lo que `python3 -m unittest` sabe correr en este repo."""
+    return sorted(p[:-3].replace("/", ".") for p in rutas if p.endswith(".py"))
+
+
+def _ruta_cache_rojo(project: str) -> Path:
+    return Path(git(project, "rev-parse", "--path-format=absolute", "--git-common-dir")) / "scrum-rojo-verde"
+
+
+def _rojo_cacheado(project: str, base: str, head: str) -> str | None:
+    """Veredicto cacheado para el par (base, head), o None si nunca corrió."""
+    ruta = _ruta_cache_rojo(project)
+    if not ruta.is_file():
+        return None
+    for linea in ruta.read_text().splitlines():
+        try:
+            fila = json.loads(linea)
+        except ValueError:
+            continue
+        if isinstance(fila, dict) and fila.get("base") == base and fila.get("head") == head:
+            return fila.get("veredicto")
+    return None
+
+
+def _cachear_rojo(project: str, base: str, head: str, veredicto: str, motivo: str | None = None) -> None:
+    fila: dict = {"base": base, "head": head, "veredicto": veredicto}
+    if motivo is not None:
+        fila["motivo"] = motivo
+    with _ruta_cache_rojo(project).open("a") as f:
+        f.write(json.dumps(fila, ensure_ascii=False) + "\n")
+
+
+def _fila_rojo(project: str, ticket: str | None, pr: int | None, inicio: str,
+               carga, duracion: float, resultado: str, motivo: str | None = None) -> None:
+    fila: dict = {
+        "inicio": inicio,
+        "proyecto": os.path.basename(os.path.abspath(project)),
+        "ticket": ticket, "pr": pr, "etapa": "rojo-sin-fix",
+        "duracion_s": round(duracion),
+        "resultado": resultado, "carga_1m": carga}
+    if motivo is not None:
+        fila["motivo"] = motivo
+    _registrar_gate(project, fila)
+
+
+def _rojo_sin_fix(project: str, base: str, head: str, *, ticket: str | None = None,
+                  pr: int | None = None, sin_rojo: str | None = None) -> str | None:
+    """El rojo corre en `registrar-pr`, acotado a los tests que toca el PR (ROJO-EN-REGISTRO).
+
+    Solo los módulos de test que el PR agrega o modifica sobre la base, nunca la
+    suite completa: segundos, no minutos. Se corren sobre el árbol base con los
+    tests del head superpuestos: si al menos uno falla, el PR lo detecta (rojo
+    confirmado). Caché por (base, head): un par que ya corrió no vuelve a correr.
+
+    Devuelve None (detecta) o el motivo de excepción (refactor sin cambio de
+    comportamiento, declarado con --sin-rojo en registrar-pr). Sin tests que
+    correr y sin motivo, si ningún test falla sin el fix, o si la corrida
+    acotada no corrió ningún test (QTEST-4: pase vacuo), rechaza: no registra.
+    Un colgado (tope) no prueba nada: deja su fila y rechaza (fail-closed).
+    """
+    motivo = (sin_rojo or "").strip() or None
+    base = _commit(project, base)
+    head = _commit(project, head)
+    veredicto = _rojo_cacheado(project, base, head)
+    if veredicto == "detecta":
+        return None
+    if veredicto == "excepcion":
+        if motivo is None:
+            raise ValueError("rojo sin el fix: el par ya quedó exceptuado pero la excepción se declara "
+                             'en cada registro con --sin-rojo "<motivo>"; no se registra')
+        return motivo
     inicio = datetime.now().astimezone().isoformat(timespec="seconds")
     carga = _carga_1m()
     t0 = time.monotonic()
+    if motivo is not None:
+        _fila_rojo(project, ticket, pr, inicio, carga, time.monotonic() - t0, "excepcion", motivo)
+        _cachear_rojo(project, base, head, "excepcion", motivo)
+        return motivo
+    rutas = _tests_del_pr(project, base, head)
+    modulos = _modulos_unittest(rutas)
+    if not modulos:
+        raise ValueError(
+            "rojo sin el fix: el PR no agrega ni modifica tests ejecutables sobre la base. "
+            "Agrega al menos un test que falle sin el fix, o declara la excepción de refactor "
+            'sin cambio de comportamiento con --sin-rojo "<motivo>" en registrar-pr; no se registra')
+    if shutil.which("python3") is None:
+        raise ValueError("rojo sin el fix: sin python3 no se pueden correr los tests del PR; no se registra")
+    muestra = ", ".join(modulos[:3]) + (" …" if len(modulos) > 3 else "")
+
+    def superponer(directorio: str) -> None:
+        for ruta in rutas:
+            if not ruta.endswith(".py"):
+                continue
+            destino = Path(directorio, ruta)
+            destino.parent.mkdir(parents=True, exist_ok=True)
+            destino.write_text(git(project, "show", f"{head}:{ruta}"))
+
     try:
+        # QTEST-4 en el rojo acotado (fusión con main): la salida se captura
+        # para detectar la suite vacía; un 0 tests con código 0 es un pase
+        # vacuo, no un rojo confirmado.
         import contextlib
         import io
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
-            codigo = _correr_en_temporal(project, head, comando, revertir)
+            codigo = _correr_en_temporal(project, base, "python3 -m unittest " + " ".join(modulos),
+                                         superponer)
         salida = buf.getvalue()
         if salida:
             sys.stdout.write(salida)
     except TopeExcedido:
-        _registrar_gate(project, {
-            "inicio": inicio,
-            "proyecto": os.path.basename(os.path.abspath(project)),
-            "ticket": ticket, "pr": pr, "etapa": "rojo-sin-fix",
-            "duracion_s": round(time.monotonic() - t0),
-            "resultado": "tope", "carga_1m": carga})
-        return  # colgado no es verde: el gate no pasó, no hay fix que detectar
-    muestra = ", ".join(produccion[:3]) + (" …" if len(produccion) > 3 else "")
+        _fila_rojo(project, ticket, pr, inicio, carga, time.monotonic() - t0, "tope")
+        raise ValueError("rojo sin el fix: la corrida acotada excedió el tope; no prueba nada "
+                         "y no se registra") from None
     if _suite_vacia(codigo, salida):
-        motivo = (sin_rojo or "").strip()
-        _registrar_gate(project, {
-            "inicio": inicio,
-            "proyecto": os.path.basename(os.path.abspath(project)),
-            "ticket": ticket, "pr": pr, "etapa": "rojo-sin-fix",
-            "duracion_s": round(time.monotonic() - t0),
-            "resultado": "sin-rojo" if motivo else "vacia", "carga_1m": carga})
-        if motivo:
-            return
-        raise ValueError(f"rojo sin el fix: la corrida en la base no corrió ningún test (código {codigo}) "
-                         f"sobre ({muestra}): el candado pasaría sin haber probado nada. Agrega un test que "
-                         "detecte el cambio, o usa "
-                         '--sin-rojo "<motivo>" si no hay qué probar')
-    paso = codigo == 0
-    perdon = (sin_rojo or "").strip() if paso else ""
-    fila = {
-        "inicio": inicio,
-        "proyecto": os.path.basename(os.path.abspath(project)),
-        "ticket": ticket, "pr": pr, "etapa": "rojo-sin-fix",
-        "duracion_s": round(time.monotonic() - t0),
-        "resultado": "sin-rojo" if perdon else ("ok" if paso else "rojo"), "carga_1m": carga}
-    _registrar_gate(project, fila)
-    if paso:
-        if perdon:
-            return
-        raise ValueError(f"rojo sin el fix: el gate pasa con la producción de la base ({muestra}). "
-                         "Ningún test detecta el cambio: agrega uno que falle sin él, o usa "
-                         '--sin-rojo "<motivo>" si no cambia comportamiento')
+        _fila_rojo(project, ticket, pr, inicio, carga, time.monotonic() - t0, "vacia")
+        raise ValueError(
+            "rojo sin el fix: la corrida acotada sobre la base no corrió ningún test "
+            f"(código {codigo}) sobre ({muestra}): el candado pasaría sin haber probado nada. "
+            "Agrega un test que detecte el cambio, o declara la excepción con "
+            '--sin-rojo "<motivo>" en registrar-pr; no se registra')
+    _fila_rojo(project, ticket, pr, inicio, carga, time.monotonic() - t0, "ok" if codigo == 0 else "rojo")
+    if codigo != 0:
+        _cachear_rojo(project, base, head, "detecta")
+        return None
+    raise ValueError(f"rojo sin el fix: los tests del PR pasan sobre la base ({muestra}). "
+                     "Ningún test detecta el cambio: agrega uno que falle sin él, o declara "
+                     'la excepción con --sin-rojo "<motivo>" en registrar-pr; no se registra')
 
 
 def _candados_borrados(project: str, base: str, head: str, candados_ok: str | None = None) -> str | None:
@@ -2659,26 +2758,192 @@ def _al_dia(project: str, number: int, head: str, candados_ok: str | None = None
                          "Reubícalo (dev_worktree.py reubicar, linea sincronizar o rebase del retoque), "
                          "vuelve a registrar el PR y repite")
     _candados_borrados(project, main, head, candados_ok)
-    gate(project, head, ticket=ticket, pr=number)
+    gate(project, head, ticket=ticket, pr=number, gate_base=main)
     _rojo_sin_fix(project, main, head, ticket=ticket, pr=number, sin_rojo=sin_rojo)
+
+
+def _gate_base_de(project: str, pr: int, head: str) -> str | None:
+    """G del head gateado: `gate_base` de su última fila de gate.
+
+    Última fila en gates.jsonl con ese (proyecto, pr, sha == head), de gate
+    completo (sin `etapa`, resultado ok) o incremental (`etapa` incremental,
+    resultado ok-incremental). None si no hay (filas viejas sin `sha` ni
+    `gate_base`, o head sin gate registrado): sin G no hay vía rápida.
+    """
+    import gestion
+    ruta = os.path.join(gestion.raiz_gestion(project), ".sesiones", GATES)
+    nombre = os.path.basename(os.path.abspath(project))
+    try:
+        with open(ruta, encoding="utf-8") as f:
+            lineas = f.read().splitlines()
+    except OSError:
+        return None
+    base = None
+    for linea in lineas:
+        try:
+            fila = json.loads(linea)
+        except ValueError:
+            continue
+        if fila.get("proyecto") != nombre or fila.get("pr") != pr:
+            continue
+        if fila.get("sha") != head:
+            continue
+        if fila.get("etapa") is None:
+            if fila.get("resultado") != "ok":
+                continue
+        elif fila.get("etapa") == "incremental":
+            if fila.get("resultado") != "ok-incremental":
+                continue
+        else:
+            continue
+        if fila.get("gate_base"):
+            base = fila["gate_base"]
+    return base
+
+
+def _via_sin_regate(project: str, number: int, revisado: str, main: str) -> tuple:
+    """(True, G, "") si el head atrasado mergea sin regate; si no, (False, causa, detalle).
+
+    G = el main sobre el que pasó su gate ok (de la fila del gate); M = los
+    archivos cambiados en main desde G; P = los del PR entre su merge-base y
+    el head. Vía rápida solo si G sigue ancestro de ambos, `git merge-tree`
+    funde limpio (lo verifica el llamador), M ∩ P = ∅ y nadie toca
+    COMPARTIDOS (la misma lista del gate incremental P6).
+    """
+    g = _gate_base_de(project, number, revisado)
+    if g is None:
+        return False, "sin-gate", "sin gate registrado para este head"
+    if not _ancestor(project, g, main) or not _ancestor(project, g, revisado):
+        return False, "sin-gate", "el main del gate ya no es ancestro"
+    base = git(project, "merge-base", main, revisado)
+    m = {l for l in git(project, "diff", "--name-only", "--no-renames", g, main).splitlines()
+         if l.strip()}
+    p = {l for l in git(project, "diff", "--name-only", "--no-renames", base, revisado).splitlines()
+         if l.strip()}
+    solape = sorted(m & p)
+    if solape:
+        detalle = ", ".join(solape[:5]) + (" …" if len(solape) > 5 else "")
+        return False, "solapamiento", detalle
+    tocados = sorted((m | p) & COMPARTIDOS)
+    if tocados:
+        return False, "compartidos", ", ".join(tocados)
+    return True, g, ""
+
+
+def _prs_tras_verde(project: str, sha: str) -> tuple:
+    """(último main verde | None, [#PRs]) entrados a main desde ese verde.
+
+    El último verde es la última fila `etapa: main-post-merge` con resultado
+    ok; los PR salen de los merge commits (`pull request #N`) entre ese sha y
+    el actual. Sin verde previo, los últimos 20 merges. Best-effort: si git
+    falla, (None, []).
+    """
+    import gestion
+    ruta = os.path.join(gestion.raiz_gestion(project), ".sesiones", GATES)
+    nombre = os.path.basename(os.path.abspath(project))
+    ultimo = None
+    try:
+        with open(ruta, encoding="utf-8") as f:
+            lineas = f.read().splitlines()
+    except OSError:
+        lineas = []
+    for linea in lineas:
+        try:
+            fila = json.loads(linea)
+        except ValueError:
+            continue
+        if (fila.get("proyecto") == nombre and fila.get("etapa") == "main-post-merge"
+                and fila.get("resultado") == "ok" and fila.get("sha")):
+            ultimo = fila["sha"]
+    try:
+        if ultimo:
+            subjects = git(project, "log", "--merges", "--format=%s",
+                           f"{ultimo}..{sha}").splitlines()
+        else:
+            subjects = git(project, "log", "--merges", "--format=%s", "-20", sha).splitlines()
+    except ValueError:
+        return None, []
+    prs = []
+    for s in subjects:
+        m = re.search(r"pull request #(\d+)", s)
+        if m and int(m.group(1)) not in prs:
+            prs.append(int(m.group(1)))
+    return ultimo, prs
+
+
+def _avisar_rojo_en_main(root: str, project: str, sha: str, ticket: str | None,
+                         pr: int | None, pm: str | None) -> str:
+    """Aviso [rojo-en-main] al PO, a claude y al PM del PR. Devuelve el texto."""
+    import inbox
+    ultimo, prs = _prs_tras_verde(project, sha)
+    base_txt = f"último main verde {ultimo[:12]}" if ultimo else "sin main verde previo registrado"
+    prs_txt = ", ".join(f"#{n}" for n in prs) if prs else "sin identificar"
+    texto = (f"[rojo-en-main] {sha[:12]}: el gate de main-post-merge salió rojo "
+             f"tras el merge del PR #{pr} ({ticket or 'sin ticket'}); {base_txt}; "
+             f"PR entrados desde entonces: {prs_txt}. Revisa y revierte si corresponde.")
+    for buzon in dict.fromkeys(["PO", "claude", *([pm] if pm else [])]):
+        inbox.send(root, buzon, "mergear", texto)
+    return texto
+
+
+def gate_main_post_merge(project: str, sha: str, ticket: str | None = None,
+                         pr: int | None = None, root: str | None = None,
+                         pm: str | None = None) -> str:
+    """Gate de main tras el merge, sin bloquear (MERGE-SIN-REGATE punto 2).
+
+    Corre el gate sobre el nuevo origin/main con su propio cupo del semáforo
+    (vía `gate`; el semáforo aún no tiene niveles, eso es PREFERENTES) y deja
+    su fila `etapa: main-post-merge`. En rojo avisa [rojo-en-main] al PO, a
+    claude y al PM del PR. Devuelve ok|rojo; no lanza (vive en segundo plano).
+    """
+    try:
+        gate(project, sha, ticket=ticket, pr=pr, etapa="main-post-merge", gate_base=sha)
+    except ValueError:
+        if root is not None:
+            _avisar_rojo_en_main(root, project, sha, ticket, pr, pm)
+        return "rojo"
+    return "ok"
+
+
+def _lanzar_main_post_merge(project: str, sha: str, ticket: str | None,
+                            pr: int | None, root: str, pm: str | None) -> None:
+    """Dispara `gate_main_post_merge` en segundo plano, sin bloquear el merge.
+
+    Hijo detached (`start_new_session`, sin stdio): sigue vivo aunque el
+    mergear termine. Punto de sutura para los tests (espían aquí que el merge
+    lanza el gate sin correrlo en el flujo).
+    """
+    scripts = os.path.dirname(os.path.abspath(__file__))
+    codigo = ("import sys; sys.path.insert(0, %r); import dev_worktree as _dw; "
+              "_dw.gate_main_post_merge(%r, %r, ticket=%r, pr=%r, root=%r, pm=%r)"
+              % (scripts, project, sha, ticket, pr, root, pm))
+    subprocess.Popen([sys.executable, "-c", codigo], stdin=subprocess.DEVNULL,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                     start_new_session=True)
 
 
 _ESPERA_REINTENTO_S = 10  # reintento corto del merge (solo ante Base branch was modified)
 
 
 def _merge_pr(project: str, number: int, head, candados_ok: str | None = None, *,
-              ticket: str | None = None) -> str:
+              ticket: str | None = None, post_merge: dict | None = None) -> str:
     """Mergea (con merge commit) solo el head dado y devuelve el SHA en main; si ya está mergeado,
     no vuelve a mergear. `head` es una función: solo se evalúa si falta el merge.
 
     Punto 4 (merge sin ceremonia): mergear no corre ninguna suite (ni gate, ni
-    rojo-sin-fix, ni árbol fusionado). Solo verifica: que el head siga siendo
+    rojo-sin-fix, ni árbol fusionado). Verifica: que el head siga siendo
     el registrado y revisado (lo afirma `head`, que rechaza si cambió), que
     siga al día (origin/main ancestro del head; si no, re-registra en segundos,
     sin suites) y que no se borren tests sin --candados-ok. Luego mergea con
     --match-head-commit. Si `gh merge` falla con `Base branch was modified`,
     espera _ESPERA_REINTENTO_S y reintenta una vez con el mismo head (solo ante
     ese error transitorio).
+    MERGE-SIN-REGATE (dueño 2026-11-20, opción B): si el head no contiene
+    origin/main pero su gate ok sigue válido (G registrado en la fila del
+    gate, `git merge-tree` limpio, M ∩ P = ∅ y nadie toca COMPARTIDOS), se
+    mergea igual con --match-head-commit, sin actualizar ni regatear; si no,
+    lo de hoy (punto 7). La fila mergear-total registra `regate` con su
+    motivo, y cada merge lanza el gate de main en segundo plano (punto 2).
 
     M-132: el total envuelve TODO mergear desde el inicio en un solo
     try/finally (única llamada a `_registrar_total`, con resultado ok|error +
@@ -2691,7 +2956,7 @@ def _merge_pr(project: str, number: int, head, candados_ok: str | None = None, *
         inicio = datetime.now().astimezone().isoformat(timespec="seconds")
         carga = _carga_1m()
         etapas: dict = {}
-        resultado, motivo = "ok", None
+        resultado, motivo, regate, clasificado = "error", "error", "requerido", False
         try:
             git(project, "fetch", "origin", "main")
             _traer_revision(project, number, revisado)
@@ -2699,29 +2964,51 @@ def _merge_pr(project: str, number: int, head, candados_ok: str | None = None, *
             if not _ancestor(project, main, revisado):
                 limpia, _, _ = _previa_fusion(project, main, revisado)
                 if not limpia:
+                    resultado, motivo, clasificado = "error", "conflicto", True
                     raise ValueError(f"el PR #{number} atrasa origin/main con conflictos de texto: "
                                      "no se tocó main ni la rama. Si el pedido no está en línea, reubícalo "
                                      "con `dev_worktree.py reubicar`; si está en línea, ponla al día con "
                                      "`dev_worktree.py linea sincronizar`; después vuelve a registrar el PR "
                                      "y repite; no se mergeó")
-                raise ValueError(f"re-registra: main avanzó; el head registrado {revisado[:12]} del PR "
-                                 f"#{number} ya no contiene origin/main. Pon la línea al día o reubica "
-                                 "el pedido, vuelve a registrar el PR y repite; no se mergeó")
-            _candados_borrados(project, main, revisado, candados_ok)
-            try:
-                pr_watch._gh(project, "pr", "merge", str(number), "--merge", "--match-head-commit", revisado)
-            except ValueError as exc:
-                if "base branch was modified" not in str(exc).lower():
-                    raise
-                time.sleep(_ESPERA_REINTENTO_S)
-                pr_watch._gh(project, "pr", "merge", str(number), "--merge", "--match-head-commit", revisado)
+                pasa, g, detalle = _via_sin_regate(project, number, revisado, main)
+                if not pasa:
+                    resultado, motivo, clasificado = "error", g, True
+                    raise ValueError(f"re-registra: main avanzó; el head registrado {revisado[:12]} del PR "
+                                     f"#{number} ya no contiene origin/main ({g}: {detalle}). Pon la línea "
+                                     "al día o reubica el pedido, vuelve a registrar el PR y repite; "
+                                     "no se mergeó")
+                _candados_borrados(project, g, revisado, candados_ok)
+                try:
+                    pr_watch._gh(project, "pr", "merge", str(number), "--merge", "--match-head-commit", revisado)
+                except ValueError as exc:
+                    if "base branch was modified" not in str(exc).lower():
+                        raise
+                    time.sleep(_ESPERA_REINTENTO_S)
+                    pr_watch._gh(project, "pr", "merge", str(number), "--merge", "--match-head-commit", revisado)
+                resultado, motivo, regate = "ok", "sin-solapamiento", "omitido"
+            else:
+                _candados_borrados(project, main, revisado, candados_ok)
+                try:
+                    pr_watch._gh(project, "pr", "merge", str(number), "--merge", "--match-head-commit", revisado)
+                except ValueError as exc:
+                    if "base branch was modified" not in str(exc).lower():
+                        raise
+                    time.sleep(_ESPERA_REINTENTO_S)
+                    pr_watch._gh(project, "pr", "merge", str(number), "--merge", "--match-head-commit", revisado)
+                resultado, motivo = "ok", "al-dia"
             estado = json.loads(pr_watch._gh(project, "pr", "view", str(number), "--json", "state,mergeCommit"))
+            if post_merge is not None:
+                git(project, "fetch", "origin", "main")
+                nuevo = git(project, "rev-parse", "refs/remotes/origin/main")
+                _lanzar_main_post_merge(project, nuevo, ticket, number,
+                                        post_merge["root"], post_merge.get("pm"))
         except Exception as exc:
-            resultado, motivo = _clasificar_total(exc)
+            if not clasificado:
+                resultado, motivo = _clasificar_total(exc)
             raise
         finally:
             _registrar_total(project, ticket, number, inicio, carga, etapas,
-                             resultado=resultado, motivo=motivo)
+                             resultado=resultado, motivo=motivo, regate=regate)
     sha = (estado.get("mergeCommit") or {}).get("oid")
     if estado.get("state") != "MERGED" or not sha:
         raise ValueError(f"PR #{number} no quedó mergeado: {estado}")
@@ -2742,6 +3029,22 @@ def _registrar_candados_ok(root: str, request_id: str, motivo: str | None) -> No
         inbox.write_request(str(path), data)
 
 
+def _exigir_rojo_registrado(data: dict, number: int) -> None:
+    """El PR debe traer el rojo de registrar-pr o la excepción declarada.
+
+    Cierre de la salvedad --sin-rojo (ROJO-EN-REGISTRO): sin rojo verde sobre
+    el head registrado (recibo `rojo`) y sin excepción (`sin_rojo` con motivo
+    y OK del dueño, igual que --candados-ok), no se mergea: re-registra.
+    """
+    if (data.get("rojo") or {}).get("head") == data.get("pr_head"):
+        return
+    if (data.get("sin_rojo") or "").strip():
+        return
+    raise ValueError(
+        f"el PR #{number} se registró sin rojo ni excepción --sin-rojo: vuelve a registrar-pr "
+        "(o declara la excepción de refactor con OK del dueño); no se mergeó")
+
+
 def _mergear_linea(root: str, name: str, pedidos: list, pr: int, db_path: str,
                     candados_ok: str | None = None) -> dict:
     """El PR de una línea: merge del head que el PM registró (ya gateado), cierre de la línea y aviso al PM.
@@ -2751,11 +3054,14 @@ def _mergear_linea(root: str, name: str, pedidos: list, pr: int, db_path: str,
     entradas = [(_entry(root, i), json.loads(receipt(root, i).read_text())) for i in pedidos]
     if any("preview" not in data for _, data in entradas):
         raise ValueError(f"registra el preview de la línea (registrar-preview --linea {name}) antes del merge")
+    for _, data in entradas:
+        _exigir_rojo_registrado(data, pr)
     entry, data = entradas[0]
     for i in pedidos:
         _registrar_candados_ok(root, i, candados_ok)
     sha = _merge_pr(entry["project"], pr, lambda: _preview_pr(entry, data, pr, None, require_open=True)["pr_head"],
-                    candados_ok, ticket=entry.get("ticket"))
+                    candados_ok, ticket=entry.get("ticket"),
+                    post_merge={"root": root, "pm": entry["pm"]})
     try:
         result = close_line(root, name, sha, db_path, synchronize=True)
     except ValueError as exc:
@@ -2802,9 +3108,11 @@ def mergear(root: str, request_id: str | None, pr: int | None, db_path: str,
     if "preview" not in data:
         raise ValueError("registra el preview (dev_worktree.py preview) o --sin-preview antes del merge")
     number = data["pr"]
+    _exigir_rojo_registrado(data, number)
     _registrar_candados_ok(root, request_id, candados_ok)
     sha = _merge_pr(entry["project"], number, lambda: _preview_pr(entry, data, pr, None, require_open=True)["pr_head"],
-                    candados_ok, ticket=entry.get("ticket"))
+                    candados_ok, ticket=entry.get("ticket"),
+                    post_merge={"root": root, "pm": entry["pm"]})
     try:
         result = close(root, request_id, sha, db_path, synchronize=True)
     except ValueError as exc:
@@ -2854,7 +3162,8 @@ def retoque(root: str, pr: int, candados_ok: str | None = None, *,
                          "Encárgalo a un PM como pedido")
     head = datos["headRefOid"]
     _al_dia(project, pr, head, candados_ok, sin_rojo=sin_rojo)
-    sha = _merge_pr(project, pr, lambda: head, candados_ok)
+    sha = _merge_pr(project, pr, lambda: head, candados_ok,
+                    post_merge={"root": root, "pm": None})
     try:
         sync_main(project, sha)
     except ValueError as exc:
@@ -2935,6 +3244,9 @@ def main(argv: list[str] | None = None) -> int:
         if action == "registrar-pr":
             parser.add_argument("--pr", type=int, required=True)
             parser.add_argument("--sha", required=True, help="head revisado por el PM")
+            parser.add_argument("--sin-rojo", metavar="MOTIVO", default=None,
+                                help="excepción de refactor sin cambio de comportamiento: queda en el "
+                                "recibo y en gates.jsonl; mergear exige el OK del dueño")
         elif action == "reubicar":
             mode = parser.add_mutually_exclusive_group()
             mode.add_argument("--continuar", action="store_true", help="tras resolver conflictos y git add")
@@ -3005,7 +3317,8 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 result = sync_line(args.root, args.linea)
         elif args.action == "registrar-pr":
-            fn = lambda pedido: register_pr(args.root, pedido, args.pr, args.sha, via_linea=bool(args.linea))
+            fn = lambda pedido: register_pr(args.root, pedido, args.pr, args.sha, via_linea=bool(args.linea),
+                                             sin_rojo=args.sin_rojo)
             result = each(fn) if args.linea else fn(args.pedido)
         elif args.action == "registrar-preview":
             if args.preparar:
