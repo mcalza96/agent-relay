@@ -313,7 +313,10 @@ def _stream_run(cmd: list[str], text: str, repo: str, on_session, parse) -> tupl
     # stderr va a un archivo temporal para no bloquearse si su pipe se llena.
     with tempfile.TemporaryFile(mode="w+", encoding="utf-8") as errors:
         proc = subprocess.Popen(cmd + [text], cwd=repo, stdin=subprocess.DEVNULL,
-                                stdout=subprocess.PIPE, stderr=errors, text=True)
+                                stdout=subprocess.PIPE, stderr=errors, text=True,
+                                # Sesión propia: si el harness del lanzador mata su grupo
+                                # al cerrar la llamada, el agente sobrevive.
+                                start_new_session=True)
         timer = threading.Timer(_LIMITE_CLI_S, proc.kill)  # conserva el límite existente del CLI
         timer.start()
         detached = False
