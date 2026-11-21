@@ -61,7 +61,14 @@ LANZABLE = ("pending", "open", "in progress")
 
 
 def _exigir_fila_lanzable(gestion: str, entry: dict) -> None:
-    """Rechaza el lanzamiento sin UNA fila lanzable en epic-*/STATUS.md."""
+    """Rechaza el lanzamiento sin UNA fila lanzable en epic-*/STATUS.md.
+
+    El tablero lo mueve el código (TABLERO-EN-CODIGO): si la fila está en
+    pending, lanzar la pasa a in progress aquí mismo (el núcleo, sin tocar
+    adapters/). Ya en in progress no hay nada que mover; un reintento no mueve
+    (sus filas van en returned/reported/closed, fuera del flujo hacia
+    in progress); un estado heredado (open, …) lo mueve la migración, no esto.
+    """
     import cierre_auto
     ticket = entry.get("ticket") or cierre_auto.ticket_de_pedido(entry.get("id", ""))
     if not ticket:
@@ -79,6 +86,9 @@ def _exigir_fila_lanzable(gestion: str, entry: dict) -> None:
     estado = inbox._estado(filas[0][2])
     if not inbox._empieza(estado, *LANZABLE):
         raise ValueError(f"la fila de {ticket} está en «{estado}»; lanzar exige pending/open/in progress")
+    import status
+    if status.estado_de(estado) == "pending":
+        status.marcar(gestion, ticket, "in progress")
 
 
 
