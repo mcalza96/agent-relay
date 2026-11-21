@@ -80,14 +80,17 @@ def resuelve(proyecto=None) -> list:
     """argv para invocar relay en PROYECTO (punto único, DIST-MODO).
 
     Lee la clave relay de .scrum.toml del proyecto: en modo binario
-    devuelve el relay.pyz del proyecto; si no, este mismo relay (lo
-    de hoy). Sin proyecto, este mismo relay.
+    devuelve el relay.pyz del proyecto (falla claro si falta, igual
+    que el JS); si no, este mismo relay salvo RELAY_PY (igual que el
+    JS: solo cambia el valor por defecto en modo código). Sin proyecto,
+    este mismo relay.
     """
     if proyecto is None:
         return ["python3", str(ruta())]
     from gestion import modo_relay, ruta_binario
     if modo_relay(str(proyecto)) != "binario":
-        return ["python3", str(ruta())]
+        import os
+        return ["python3", os.environ.get("RELAY_PY") or str(ruta())]
     pyz = ruta_binario(str(proyecto))
     if not Path(pyz).is_file():
         raise ValueError("modo binario sin %s: instala con el pyz" % pyz)

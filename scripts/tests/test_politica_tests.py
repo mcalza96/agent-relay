@@ -257,17 +257,24 @@ class PoliticaTestsTest(unittest.TestCase):
         self.assertEqual(umbrales.POR_DEFECTO["pt_test_max_s"], 10)
 
     def test_rojo_sin_fix_con_junit_deja_su_fila_sin_politica(self):
-        # M-93 + MERGE-ETAPAS: `_rojo_sin_fix` corre el gate con la producción
-        # revertida a propósito. Aunque el proyecto declare `junit` y el JUnit
-        # traiga fallos, no imprime `[politica-tests]` ni trae `junit`/avisos;
-        # deja su fila de etapa (`rojo-sin-fix`) y no cuelga estado global
-        # (la global `_POLITICA` ya no existe).
+        # M-93 + MERGE-ETAPAS + ROJO-EN-REGISTRO: `_rojo_sin_fix` corre solo
+        # los tests que toca el PR sobre la base. Aunque el proyecto declare
+        # `junit` y el JUnit traiga fallos, no imprime `[politica-tests]` ni
+        # trae `junit`/avisos; deja su fila de etapa (`rojo-sin-fix`) y no
+        # cuelga estado global (la global `_POLITICA` ya no existe).
         (self.repo / "gen.py").write_text(GEN_ROJO)
         (self.repo / "prod.txt").write_text("viejo")
         self.git("add", "gen.py", "prod.txt")
         self.git("-c", "user.name=t", "-c", "user.email=t@t",
                   "commit", "-qm", "base")
         base = self.git("rev-parse", "HEAD")
+        (self.repo / "test_prod.py").write_text(
+            "import unittest\nclass T(unittest.TestCase):\n"
+            "    def test_nuevo(self):\n"
+            "        self.assertEqual(open('prod.txt').read(), 'nuevo')\n")
+        self.git("add", "test_prod.py")
+        self.git("-c", "user.name=t", "-c", "user.email=t@t",
+                 "commit", "-qm", "test que detecta el fix")
         head = self.commit_texto("prod.txt", "nuevo")
         self.assertEqual(self.filas(), [])
         buf = io.StringIO()
@@ -283,7 +290,8 @@ class PoliticaTestsTest(unittest.TestCase):
         self.assertTrue(self.sin_temporales())
 
     def test_rojo_sin_fix_sin_junit_deja_su_fila_sin_avisos(self):
-        # SIN-TESTS + MERGE-ETAPAS: `_rojo_sin_fix` nunca pasa por
+        # SIN-TESTS + MERGE-ETAPAS + ROJO-EN-REGISTRO: `_rojo_sin_fix` corre
+        # solo los tests que toca el PR sobre la base, nunca pasa por
         # `_politica_tests`: sin `junit` declarado tampoco imprime
         # `[politica-tests]` ni trae `junit`/avisos; deja su fila de etapa.
         (self.repo / ".scrum.toml").write_text(
@@ -294,6 +302,13 @@ class PoliticaTestsTest(unittest.TestCase):
         self.git("-c", "user.name=t", "-c", "user.email=t@t",
                  "commit", "-qm", "base")
         base = self.git("rev-parse", "HEAD")
+        (self.repo / "test_prod.py").write_text(
+            "import unittest\nclass T(unittest.TestCase):\n"
+            "    def test_nuevo(self):\n"
+            "        self.assertEqual(open('prod.txt').read(), 'nuevo')\n")
+        self.git("add", "test_prod.py")
+        self.git("-c", "user.name=t", "-c", "user.email=t@t",
+                 "commit", "-qm", "test que detecta el fix")
         head = self.commit_texto("prod.txt", "nuevo")
         self.assertEqual(self.filas(), [])
         buf = io.StringIO()

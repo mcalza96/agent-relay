@@ -97,8 +97,9 @@ class GateCacheTest(DevWorktreeFixture, unittest.TestCase):
         self.register_pr(e2, head, branch="pm/repost", linea=True)
         self.assertEqual(self.corridas(), [head])  # un árbol, una corrida
 
-    def test_rojo_sin_fix_sigue_sin_cache(self):
-        """QTEST-2 no usa la caché por árbol: cada mergear lo corre de nuevo."""
+    def test_rojo_por_par_base_head_usa_cache(self):
+        """ROJO-EN-REGISTRO: el rojo acotado corre una vez por par (base, head);
+        el segundo registro del mismo par hace 0 corridas. El gate sí cachea por árbol."""
         e = self.launch()
         (Path(e["directory"]) / "src.py").write_text("def f(): return 2\n")
         (Path(e["directory"]) / "test_det.py").write_text(
@@ -114,10 +115,14 @@ class GateCacheTest(DevWorktreeFixture, unittest.TestCase):
                                      "VERIFICAR_COMMIT_LOCK_DIR": str(self.base / "candado")}):
             dw._rojo_sin_fix(str(self.project), e["base"], head)
             dw._rojo_sin_fix(str(self.project), e["base"], head)
-            self.assertEqual(conteo.read_text().split(), ["corrido", "corrido"])
+            filas = [json.loads(linea) for linea in
+                     (self.root.parent / ".sesiones" / "gates.jsonl").read_text().splitlines()
+                     if json.loads(linea).get("etapa") == "rojo-sin-fix"]
+            self.assertEqual(len(filas), 1)  # el segundo par igual no re-corre ni deja fila
+            self.assertEqual(filas[0]["resultado"], "rojo")
             dw.gate(str(self.project), head)  # el gate sí cachea por árbol
             dw.gate(str(self.project), head)
-            self.assertEqual(conteo.read_text().split(), ["corrido"] * 3)
+            self.assertEqual(conteo.read_text().split(), ["corrido"])
 
 
 if __name__ == "__main__":

@@ -9,6 +9,7 @@
     wake.py --pm <inbox> [buzón [--adoptar ID | --repo REPO] [--reemplazar ID]]
     wake.py --activos <repo> [min]  the sessions with real activity in the last min minutes
                                  (default 10): the only evidence that someone is working
+    wake.py --instala-barrido <repo>  deja el job launchd del barrido del proyecto (cada 300 s)
     wake.py --cerrar-en-seco <repo>  qué filas reported cerraría el barrido y por qué, sin escribir
 
 --sweep and --reap take only the app repo; the plain form also takes the mailbox folder. From the
@@ -63,6 +64,7 @@ import fcntl
 import glob
 import json
 import os
+from pathlib import Path
 import re
 import shutil
 import signal
@@ -98,6 +100,9 @@ NUDGE = (NUDGE_MARK + ": {pm} lleva {minutes} min sin actividad. Relee tu STATUS
          "esperas y de quién.")
 # El texto del aviso lo pone el nucleo agnostico; el driver opencode lo reusa sin cambios.
 TEXT = nucleo.AVISO
+# Cada cuánto corre el barrido instalado (BARRIDO-SIN-CHECK, alcance 3): 300 s,
+# igual que el job operativo cl.jitdata.<repo>.sweep.
+BARRIDO_INTERVALO_S = 300
 
 
 def log_path(root: str) -> str:
@@ -994,6 +999,133 @@ def vigilar_turnos(repo: str, db_path: str = DB, en_seco: bool = False,
     return lines
 
 
+# TURNO-TRABADO (c, 2026-11-20): un busy de más de 30 min con una tool
+# en `running` NO se aborta (el umbral de aborto lo decide el dueño): se
+# avisa a PO y a claude por buzón con el tool y el tiempo. Caso M-61: la
+# sesión PM-ejecutable quedó en `running` con `question` sin que `inbox
+# check` marcara atasco. Un aviso por sesión/tool/inicio (la marca lleva el
+# inicio del tool: un cuelgue nuevo rearma el aviso). Sin session.abort ni
+# interrupt: solo aviso.
+BUSY_LARGO_MIN = 30
+BUSY_LARGO_MARCA = ".busy-largo-avisado"
+
+
+def _tool_en_running(db: sqlite3.Connection, sid: str) -> tuple:
+    """(tool, inicio_ms) si el último turno es una tool en running, si no (None, None)."""
+    try:
+        row = db.execute("select time_created, data from session_message where session_id = ?"
+                         " and type = 'assistant' order by time_created desc limit 1",
+                         (sid,)).fetchone()
+    except sqlite3.OperationalError:
+        return None, None
+    if not row:
+        return None, None
+    creado, data = row
+    try:
+        content = json.loads(data).get("content")
+    except (ValueError, AttributeError):
+        return None, None
+    if not isinstance(content, list) or not content:
+        return None, None
+    last = content[-1]
+    if not (isinstance(last, dict) and last.get("type") == "tool"
+            and isinstance(last.get("state"), dict)
+            and last["state"].get("status") == "running"):
+        return None, None
+    tool = last.get("tool") or last.get("name")
+    if not isinstance(tool, str) or not tool:
+        entrada = last["state"].get("input")
+        cmd = entrada.get("command") if isinstance(entrada, dict) else None
+        tool = str(cmd)[:60] if cmd else "desconocida"
+    return tool, creado
+
+
+def avisar_busy_largo(repo: str, db_path: str = DB, en_seco: bool = False,
+                      ahora_ms: int | None = None) -> list[str]:
+    """Avisa a PO y a claude por buzón de cada sesión busy con una tool en
+    `running` más de BUSY_LARGO_MIN min, sin abortar ni cortar nada.
+
+    Cubre sesiones dev y PM/PO con cualquier tool (incluida `question`:
+    mientras el aborto (b) espera el OK del dueño, el busy largo avisa).
+    Corre en --reap bajo _reap_try_lock; en seco solo anuncia. Cada aviso
+    queda en .wakes.log vía quien lo llama (igual que vigilante/pty)."""
+    root = gestion.inbox_root(repo)
+    if not os.path.exists(db_path) or not os.path.isdir(root):
+        return []
+    ahora = umbrales.ahora_ms() if ahora_ms is None else ahora_ms
+    db = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    try:
+        try:
+            rows = db.execute("select id, parent_id, title, time_busy, time_idle"
+                              " from session_v2").fetchall()
+        except sqlite3.OperationalError:
+            rows = db.execute("select id, parent_id, time_busy, time_idle"
+                              " from session_v2").fetchall()
+            rows = [(r[0], r[1], None, r[2], r[3]) for r in rows]
+        cands: list[tuple] = []
+        for sid, parent, title, b, i in rows:
+            if (b or 0) <= (i or 0):
+                continue  # idle: nada trabado
+            tool, inicio = _tool_en_running(db, sid)
+            if tool is None or inicio is None:
+                continue
+            mins = (ahora - inicio) / umbrales.MS_POR_MIN
+            if mins < BUSY_LARGO_MIN:
+                continue
+            try:
+                pm = _resolve_pm(db, root, sid, title, parent)
+            except Exception:
+                pm = "?"
+            cands.append((sid, pm, tool, inicio, mins))
+    finally:
+        try:
+            db.close()
+        except Exception:
+            pass
+    if not cands:
+        return []
+    try:
+        with open(os.path.join(root, BUSY_LARGO_MARCA), encoding="utf-8") as f:
+            vistas = {line.strip() for line in f if line.strip()}
+    except FileNotFoundError:
+        vistas = set()
+    lines: list[str] = []
+    nuevas: list[str] = []
+    for sid, pm, tool, inicio, mins in sorted(cands):
+        clave = f"{sid} {tool} {inicio}"
+        if clave in vistas:
+            continue
+        texto = (f"[bloqueo] {sid} ({pm}): tool {tool} en running hace {mins:.0f} min"
+                 f" (>{BUSY_LARGO_MIN} min), el turno sigue busy. No se aborta:"
+                 " revisa la sesión.")
+        if en_seco:
+            lines.append(f"avisaría {sid} ({pm}): tool {tool} en running"
+                         f" hace {mins:.0f} min, sin abortar")
+            continue
+        try:
+            inbox.send(root, "PO", "barrido", texto)
+        except Exception as e:
+            lines.append(f"aviso falló {sid} (PO): {e}")
+            continue
+        try:
+            inbox.send(root, "claude", "barrido", texto)
+        except Exception as e:
+            lines.append(f"aviso falló {sid} (claude): {e}")
+            continue
+        nuevas.append(clave)
+        vistas.add(clave)
+        lines.append(f"{sid} ({pm}): tool {tool} en running hace {mins:.0f} min,"
+                     " avisado a PO y claude sin abortar")
+    if nuevas:
+        try:
+            with open(os.path.join(root, BUSY_LARGO_MARCA), "a", encoding="utf-8") as f:
+                for clave in nuevas:
+                    f.write(clave + "\n")
+        except OSError:
+            pass
+    return lines
+
+
 # ZOMBIS-PTY (dueno 2026-11-20 via claude M-833/PO M-252): el daemon externo
 # `opencode-pty daemon` no recoge a sus hijos (medido ~4-10 zombis/min, pico
 # 2145 -> fork failed). Regla del dueno (claude M-1/M-2 en dev-ZOMBIS-PTY):
@@ -1477,6 +1609,91 @@ def reap_borrados(repo: str, db_path: str = DB, en_seco: bool = False, delete=No
     return lines
 
 
+def etiqueta_barrido(repo: str) -> str:
+    """Etiqueta launchd del job de barrido de un proyecto (alcance 3).
+
+    Igual forma que el job operativo (`cl.jitdata.<repo>.sweep`): el nombre
+    del repo saneado, sin espacios que rompan `launchctl`.
+    """
+    nombre = re.sub(r"[^A-Za-z0-9_.-]", "-", os.path.basename(os.path.abspath(repo)))
+    return f"cl.jitdata.{nombre}.sweep"
+
+
+def texto_plist_barrido(repo: str, wake_py: str | None = None,
+                        python: str | None = None, casa: str | None = None) -> str:
+    """Texto del plist launchd que corre `wake.py --sweep <repo>` cada 300 s.
+
+    Puro (sin escribir ni cargar nada): `instala_barrido` lo deja en
+    ~/Library/LaunchAgents para que `relay init` lo deje instalado.
+    `casa` es doble para los candados (por defecto, la casa actual).
+    """
+    repo = os.path.abspath(repo)
+    nombre = os.path.basename(repo)
+    wake_py = wake_py or os.path.abspath(__file__)
+    python = python or sys.executable
+    casa = casa or os.path.expanduser(str(Path.home()))
+    etiqueta = etiqueta_barrido(repo)
+    return f"""<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+\t<key>EnvironmentVariables</key>
+\t<dict>
+\t\t<key>PATH</key>
+\t\t<string>{casa}/.opencode/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+\t</dict>
+\t<key>Label</key>
+\t<string>{etiqueta}</string>
+\t<key>ProgramArguments</key>
+\t<array>
+\t\t<string>{python}</string>
+\t\t<string>{wake_py}</string>
+\t\t<string>--sweep</string>
+\t\t<string>{repo}</string>
+\t</array>
+\t<key>RunAtLoad</key>
+\t<true/>
+\t<key>StandardErrorPath</key>
+\t<string>{casa}/Library/Logs/{nombre}-sweep.log</string>
+\t<key>StandardOutPath</key>
+\t<string>{casa}/Library/Logs/{nombre}-sweep.log</string>
+\t<key>StartInterval</key>
+\t<integer>{BARRIDO_INTERVALO_S}</integer>
+\t<key>WorkingDirectory</key>
+\t<string>{repo}</string>
+</dict>
+</plist>
+"""
+
+
+def instala_barrido(repo: str, agentes: str | None = None,
+                     ejecuta=None) -> str:
+    """Deja el job de barrido del proyecto instalado (alcance 3: `relay init`).
+
+    Escribe el plist y lo carga con launchd. `agentes` y `ejecuta` son dobles
+    para los candados (por defecto, ~/Library/LaunchAgents y launchctl real).
+    Devuelve la ruta del plist.
+    """
+    if ejecuta is None:
+        def ejecuta(argv):
+            subprocess.run(argv, check=True)
+    if agentes is None:
+        agentes = os.path.expanduser("~/Library/LaunchAgents")
+    os.makedirs(agentes, exist_ok=True)
+    destino = os.path.join(agentes, etiqueta_barrido(repo) + ".plist")
+    with open(destino, "w", encoding="utf-8") as f:
+        f.write(texto_plist_barrido(repo))
+    try:
+        # El job puede venir ya cargado: el load sobre un job cargado falla.
+        # Descargar primero deja la instalación idempotente (instalar dos
+        # veces no rompe); si no estaba cargado, la descarga falla y se sigue.
+        ejecuta(["launchctl", "unload", "-w", destino])
+    except Exception:
+        pass
+    ejecuta(["launchctl", "load", "-w", destino])
+    return destino
+
+
 def sweep(repo: str, now: float | None = None, idle: float | None = None,
           stale: float | None = None, send=None) -> list[str]:
     """Nudge every idle PM once per idle stretch. Returns one decision per PM with a session."""
@@ -1513,8 +1730,14 @@ def sweep(repo: str, now: float | None = None, idle: float | None = None,
             sid = pm.startswith("PM-") and find_session(db, root, pm)
             if not sid:
                 continue
-            idle_for = now - (db.execute("select time_idle from session_v2 where id = ?",
-                                         (sid,)).fetchone()[0] or 0) / umbrales.MS_POR_SEG
+            # Sin time_idle (nunca tuvo turno) el idle cuenta desde time_created:
+            # desde la época 0 daría ~56 años y la saltaría como stale (RELEVO-SIN-WAKE).
+            base = db.execute("select time_idle, time_created from session_v2 where id = ?",
+                              (sid,)).fetchone()
+            base_ms = (base[0] or base[1]) if base else None
+            if not base_ms:
+                continue
+            idle_for = now - base_ms / umbrales.MS_POR_SEG
             owner = paused and pm == paused["owner"]
             if busy(db, sid) or not (pausa_idle if owner else idle) <= idle_for <= (
                     float("inf") if owner else stale):
@@ -1829,6 +2052,11 @@ def manage_pm(argv: list[str]) -> int:
 
         sid = pm_sessions.configure(db, root, pm, adopt=args.adoptar, replace=args.reemplazar,
                                     create=create, candidates=find_all_sessions, busy=active)
+        # El alta o el relevo entregan el correo pendiente en el acto (el mismo run del
+        # watcher): el correo que llegó antes no genera ningún cambio después y sin este
+        # wake la sesión nueva dormiría hasta el próximo mensaje (RELEVO-SIN-WAKE).
+        if any(m.unread for m in inbox.messages(root, pm)):
+            run(root, pm)
         print(pm, sid)
         return 0
 
@@ -1849,9 +2077,17 @@ def main(argv: list[str]) -> int:
         repo = repo_arg(argv[1])
         print("\n".join(cierre_auto.barrido(repo, en_seco=True)) or "nada que cerrar")
         return 0
+    if len(argv) == 2 and argv[0] == "--instala-barrido":
+        print(instala_barrido(repo_arg(argv[1])))
+        return 0
     if len(argv) == 2 and argv[0] == "--sweep":
         repo = repo_arg(argv[1])
         root = mailbox_root(repo)
+        try:
+            # El check devuelve 1 cuando informa alertas. El barrido sigue en ambos casos.
+            inbox.main(["check", root])
+        except Exception as exc:
+            print(f"inbox check: {exc}", file=sys.stderr)
         print("\n".join(sweep(repo)) or "nobody idle")
         print("paused: no reap" if inbox.pause(root) else "\n".join(reap(repo)))
         for line in archivar.archive(repo, tables=False):
@@ -1882,6 +2118,10 @@ def main(argv: list[str]) -> int:
             for line in vigilar_turnos(repo, en_seco=en_seco):
                 if not en_seco:
                     log(root, "vigilante", line)
+                print(line)
+            for line in avisar_busy_largo(repo, en_seco=en_seco):
+                if not en_seco:
+                    log(root, "busy-largo", line)
                 print(line)
             for line in vigilar_pty(repo, en_seco=en_seco):
                 if not en_seco:
