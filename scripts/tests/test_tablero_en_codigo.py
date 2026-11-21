@@ -18,10 +18,14 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import cierre_auto  # noqa: E402
+import despliegue  # noqa: E402
 import focus  # noqa: E402
 import inbox  # noqa: E402
+import pr_watch  # noqa: E402
 import status  # noqa: E402
 from dw import cierre as dw_cierre  # noqa: E402
+from dw import entrega as dw_entrega  # noqa: E402
+from dw import registro as dw_registro  # noqa: E402
 
 CABECERA = "| Ticket | Lane | Dir | State | Agent | Report | Updated |\n|---|---|---|---|---|---|---|\n"
 
@@ -189,6 +193,162 @@ class MergearCierraFilaTest(unittest.TestCase):
         result = dw_cierre.mergear(self.root, PEDIDO, None, ":memory:")
         self.assertEqual(result["status"], "closed")
         self.assertEqual(len(self.avisos), 1)
+
+    def test_fila_fuera_del_flujo_avisa_al_pm_y_levanta(self):
+        self.tablero("pending 2026-11-20")
+        with self.assertRaisesRegex(ValueError, "quedó pendiente"):
+            dw_cierre.mergear(self.root, PEDIDO, None, ":memory:")
+        self.assertEqual(len(self.avisos), 1)
+        texto = self.avisos[0][3]
+        self.assertIn("python3 scripts/status.py marcar", texto)
+        self.assertIn("closed", texto)
+        with open(self.ruta, encoding="utf-8") as f:
+            fila = [l for l in f if l.startswith("| TAB-1 ")][0]
+        self.assertTrue(cierre_auto._celdas(fila)[3].startswith("pending "))
+
+
+class LanzarMueveAInProgressTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.gestion = os.path.join(self.tmp.name, "gestion")
+        os.makedirs(os.path.join(self.gestion, "epic-x"))
+        self.ruta = os.path.join(self.gestion, "epic-x", "STATUS.md")
+        env = patch.dict(os.environ, {"SCRUM_GESTION": self.gestion})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def fila(self, estado):
+        with open(self.ruta, "w", encoding="utf-8") as f:
+            f.write(CABECERA + f"| LANZ-1 el tablero lo mueve el código | lane | — | {estado} | — | — | 2026-11-20 |\n")
+
+    def exigir(self, retry=False):
+        entry = {"id": "LANZ-1--PM-tests--000001", "ticket": "LANZ-1", "pm": "PM-tests"}
+        if retry:
+            entry["retry"] = True
+        return dw_entrega._exigir_fila_lanzable(self.gestion, entry)
+
+    def estado(self):
+        with open(self.ruta, encoding="utf-8") as f:
+            fila = [l for l in f if l.startswith("| LANZ-1 ")][0]
+        return cierre_auto._celdas(fila)[3]
+
+    def test_pending_pasa_a_in_progress(self):
+        self.fila("pending")
+        self.exigir()
+        self.assertTrue(self.estado().startswith("in progress "), self.estado())
+
+    def test_in_progress_ya_movida_no_falla(self):
+        self.fila("in progress 2026-11-20")
+        self.exigir()
+        self.assertTrue(self.estado().startswith("in progress "), self.estado())
+
+    def test_reintento_sobre_closed_no_mueve(self):
+        self.fila("closed 2026-11-19 (merge abc)")
+        self.exigir(retry=True)
+        self.assertTrue(self.estado().startswith("closed "), self.estado())
+
+    def test_closed_sin_reintento_rechaza_y_no_mueve(self):
+        self.fila("closed 2026-11-19 (merge abc)")
+        with self.assertRaisesRegex(ValueError, "lanzar exige pending/open/in progress"):
+            self.exigir()
+        self.assertTrue(self.estado().startswith("closed "), self.estado())
+
+
+class RegistrarPrReportedTest(unittest.TestCase):
+    """Candado M-1595: in progress → registrar-pr → reported, y mergear → closed."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        base = Path(self.tmp.name)
+        self.gestion = str(base / "gestion")
+        os.makedirs(os.path.join(self.gestion, "epic-x"))
+        self.root = os.path.join(self.gestion, "inbox")
+        os.makedirs(os.path.join(self.root, ".lanzar"))
+        self.ruta = os.path.join(self.gestion, "epic-x", "STATUS.md")
+        env = patch.dict(os.environ, {"SCRUM_GESTION": self.gestion})
+        env.start()
+        self.addCleanup(env.stop)
+        self.entry = {"id": PEDIDO, "project": str(base / "app"), "branch": "pedido",
+                      "base": "0" * 40, "gestion": self.gestion,
+                      "directory": str(base / "wt"), "session": "ses-1",
+                      "ticket": "TAB-1", "pm": "PM-tests"}
+        self.sha = "f" * 40
+        self.delivery = {"id": PEDIDO, "project": str(base / "app"), "branch": "pedido",
+                         "base": "0" * 40, "gestion": self.gestion,
+                         "directory": str(base / "wt"), "session": "ses-1",
+                         "pr": 7, "pr_head": self.sha,
+                         "preview": {}, "status": "delivered", "commit": self.sha}
+        (Path(self.root) / ".lanzar" / f"{PEDIDO}.delivery").write_text(json.dumps(self.delivery))
+        self.observado = {"pr": 7, "pr_repo": "owner/app",
+                          "pr_branch": "pedido", "pr_head": self.sha}
+        self.avisos = []
+
+    def tablero(self, estado):
+        with open(self.ruta, "w", encoding="utf-8") as f:
+            f.write(CABECERA + f"| TAB-1 el tablero lo mueve el código | lane | — | {estado} | — | — | 2026-11-20 |\n")
+
+    def estado(self):
+        with open(self.ruta, encoding="utf-8") as f:
+            fila = [l for l in f if l.startswith("| TAB-1 ")][0]
+        return cierre_auto._celdas(fila)[3]
+
+    def git_stub(self, *args):
+        if args[1:3] == ("rev-parse", "refs/remotes/origin/main"):
+            return "b" * 40
+        return ""
+
+    def registrar(self):
+        with (patch.object(dw_registro, "_entry", return_value=self.entry),
+              patch.object(dw_registro, "_pr_registration", return_value=self.observado),
+              patch.object(dw_registro, "git", side_effect=self.git_stub),
+              patch.object(dw_registro, "_traer_revision", return_value=None),
+              patch.object(dw_registro, "_ancestor", return_value=True),
+              patch.object(dw_registro, "_solapado_con_otro_pr", return_value=None),
+              patch.object(dw_registro, "_rojo_sin_fix", return_value=None),
+              patch.object(dw_registro, "_gate_registro", return_value=None),
+              patch.object(pr_watch, "pull_identity", return_value=self.observado),
+              patch.object(despliegue, "cupo", return_value={"estado": "ok"}),
+              patch.object(despliegue, "aviso", return_value=None),
+              patch.object(dw_registro, "_avisar_pr_al_po", return_value=None)):
+            return dw_registro.register_pr(self.root, PEDIDO, 7, self.sha)
+
+    def test_in_progress_registrar_mergear_closed(self):
+        self.tablero("in progress 2026-11-20")
+        vigente = self.registrar()
+        self.assertEqual(vigente["pr"], 7)
+        self.assertTrue(self.estado().startswith("reported "), self.estado())
+        with (patch.object(dw_cierre, "_entry", return_value=self.entry),
+              patch.object(dw_cierre, "_merge_pr", return_value=self.sha),
+              patch.object(dw_cierre, "close",
+                           return_value={"status": "closed", "despliegue": {"estado": "ok"}}),
+              patch.object(inbox, "send", side_effect=lambda *a: self.avisos.append(a) or None)):
+            result = dw_cierre.mergear(self.root, PEDIDO, None, ":memory:")
+        self.assertEqual(result["status"], "closed")
+        self.assertTrue(self.estado().startswith("closed "), self.estado())
+        self.assertEqual(len(self.avisos), 1)
+
+    def test_fila_fallida_avisa_igual_y_levanta(self):
+        self.tablero("pending 2026-11-20")
+        avisos_po = []
+        with (patch.object(dw_registro, "_entry", return_value=self.entry),
+              patch.object(dw_registro, "_pr_registration", return_value=self.observado),
+              patch.object(dw_registro, "git", side_effect=self.git_stub),
+              patch.object(dw_registro, "_traer_revision", return_value=None),
+              patch.object(dw_registro, "_ancestor", return_value=True),
+              patch.object(dw_registro, "_solapado_con_otro_pr", return_value=None),
+              patch.object(dw_registro, "_rojo_sin_fix", return_value=None),
+              patch.object(dw_registro, "_gate_registro", return_value=None),
+              patch.object(pr_watch, "pull_identity", return_value=self.observado),
+              patch.object(despliegue, "cupo", return_value={"estado": "ok"}),
+              patch.object(despliegue, "aviso", return_value=None),
+              patch.object(dw_registro, "_avisar_pr_al_po",
+                           side_effect=lambda *a: avisos_po.append(a) or None)):
+            with self.assertRaisesRegex(ValueError, "quedó pendiente"):
+                dw_registro.register_pr(self.root, PEDIDO, 7, self.sha)
+        self.assertEqual(len(avisos_po), 1)
+        self.assertTrue(self.estado().startswith("pending "), self.estado())
 
 
 if __name__ == "__main__":

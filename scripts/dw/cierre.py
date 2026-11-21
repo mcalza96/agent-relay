@@ -566,9 +566,13 @@ def _mergear_linea(root: str, name: str, pedidos: list, pr: int, db_path: str,
         try:
             _cerrar_fila_tablero(entry.get("gestion"), entry.get("ticket"))
         except ValueError as exc:
-            raise ValueError(f"merge hecho ({sha[:12]}) pero la fila de {entry.get('ticket')} quedó"
-                             f" pendiente: {exc}. Ciérrala con: python3 scripts/status.py marcar"
-                             f" {entry.get('gestion')} {entry.get('ticket')} closed") from exc
+            remedio = (f"merge hecho ({sha[:12]}) pero la fila de {entry.get('ticket')} quedó"
+                       f" pendiente: {exc}. Ciérrala con: python3 scripts/status.py marcar"
+                       f" {entry.get('gestion')} {entry.get('ticket')} closed")
+            inbox.send(root, entry["pm"], "mergear",
+                       f"[encargo] línea {name} integrada: PR #{pr} mergeado en main {sha[:12]}; "
+                       f"cerrados {', '.join(i.split('--')[0] for i in result['cerrados'])}. {remedio}")
+            raise ValueError(remedio) from exc
     inbox.send(root, entry["pm"], "mergear",
                f"[encargo] línea {name} integrada: PR #{pr} mergeado en main {sha[:12]}; cerrados "
                f"{', '.join(i.split('--')[0] for i in result['cerrados'])}"
@@ -623,9 +627,13 @@ def mergear(root: str, request_id: str | None, pr: int | None, db_path: str,
     try:
         fila = _cerrar_fila_tablero(entry.get("gestion"), entry.get("ticket"))
     except ValueError as exc:
-        raise ValueError(f"merge hecho ({sha[:12]}) pero la fila de {entry.get('ticket')} quedó"
-                         f" pendiente: {exc}. Ciérrala con: python3 scripts/status.py marcar"
-                         f" {entry.get('gestion')} {entry.get('ticket')} closed") from exc
+        remedio = (f"merge hecho ({sha[:12]}) pero la fila de {entry.get('ticket')} quedó"
+                   f" pendiente: {exc}. Ciérrala con: python3 scripts/status.py marcar"
+                   f" {entry.get('gestion')} {entry.get('ticket')} closed")
+        inbox.send(root, entry["pm"], "mergear",
+                   f"[encargo] {entry['id'].split('--')[0]} integrado: PR #{number} mergeado en main {sha[:12]} "
+                   f"(pedido {request_id}); preview apagado, worktree y rama retirados. {remedio}")
+        raise ValueError(remedio) from exc
     if data.get("status") == "closed":  # reintento de algo ya cerrado: el PM ya fue avisado
         return result
     despliegue = (result.get("despliegue") or {}).get("estado", "desconocido")
