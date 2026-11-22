@@ -20,13 +20,13 @@ EXCEPCIONES = {
     ("politica", "adapters/opencode/lanzar.py", "_active_counts"): "LANZAR-NUCLEO",
     ("politica", "adapters/opencode/lanzar.py", "try_launch_one"): "LANZAR-NUCLEO",
     ("politica", "adapters/opencode/lanzar.py", "main"): "LANZAR-NUCLEO",
-    ("politica", "adapters/opencode/inbox.js", "esLider"): "WAKE-PUERTO",
-    ("politica", "adapters/opencode/inbox.js", "lanzarKick"): "WAKE-PUERTO",
-    ("politica", "adapters/opencode/inbox.js", "barridoRuta"): "WAKE-PUERTO",
-    ("politica", "adapters/opencode/inbox.js", "pidVivo"): "WAKE-PUERTO",
+    ("politica", "adapters/opencode/inbox.js", "esLider"): "DESPERTAR-DISPARO",
+    ("politica", "adapters/opencode/inbox.js", "lanzarKick"): "DESPERTAR-DISPARO",
+    ("politica", "adapters/opencode/inbox.js", "barridoRuta"): "DESPERTAR-DISPARO",
+    ("politica", "adapters/opencode/inbox.js", "pidVivo"): "DESPERTAR-DISPARO",
     ("politica", "adapters/opencode/wake.py", "reap_finished"): "WAKE-PUERTO",
     ("politica", "adapters/opencode/wake.py", "reap_borrados"): "WAKE-PUERTO",
-    ("politica", "adapters/opencode/wake.py", "sweep"): "WAKE-PUERTO",
+    ("politica", "adapters/opencode/wake.py", "sweep"): "DESPERTAR-DISPARO",
     ("politica", "adapters/opencode/wake.py", "reap"): "WAKE-PUERTO",
     ("politica", "adapters/opencode/guard.js", "isSleepBlocked"): "GUARD-PUERTO",
     ("politica", "adapters/opencode/guard.js", "isGitBlocked"): "GUARD-PUERTO",
@@ -165,6 +165,11 @@ def _aplicar_excepciones(violaciones: set[tuple[str, str, str]],
 
 
 class FronteraNucleoTest(unittest.TestCase):
+    def test_punto_de_entrada_barrido_vive_en_scripts(self):
+        barrido = RAIZ / "scripts" / "barrido.py"
+        self.assertTrue(barrido.is_file())
+        self.assertNotIn("adapters", barrido.relative_to(RAIZ).parts)
+
     def test_frontera_y_excepciones_vigentes(self):
         violaciones = _violaciones(RAIZ)
         restantes = _aplicar_excepciones(violaciones, EXCEPCIONES)

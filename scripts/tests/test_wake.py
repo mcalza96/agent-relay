@@ -757,8 +757,7 @@ class BarridoCheckTest(unittest.TestCase):
 
 
 class BarridoInstaladoTest(unittest.TestCase):
-    """BARRIDO-SIN-CHECK, alcance 3: el barrido instalado tiene la forma del
-    job operativo (launchd, cada 300 s, `wake.py --sweep <repo>`)."""
+    """El job launchd entra por el barrido del núcleo."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -770,15 +769,14 @@ class BarridoInstaladoTest(unittest.TestCase):
 
     def test_plist_igual_forma_que_el_job_operativo(self):
         texto = puerto_opencode.texto_plist_barrido("/tmp/demo",
-                                         wake_py="/skill/adapters/opencode/wake.py",
                                          python="/opt/homebrew/bin/python3")
         datos = plistlib.loads(texto.encode("utf-8"))
         self.assertEqual(datos["Label"], "cl.jitdata.demo.sweep")
         self.assertEqual(datos["StartInterval"], puerto_opencode.BARRIDO_INTERVALO_S)
         self.assertEqual(datos["ProgramArguments"],
                          ["/opt/homebrew/bin/python3",
-                          "/skill/adapters/opencode/wake.py",
-                          "--sweep", "/tmp/demo"])
+                          os.path.abspath(os.path.join(os.path.dirname(__file__), "../../scripts/barrido.py")),
+                          "/tmp/demo"])
         self.assertEqual(datos["WorkingDirectory"], "/tmp/demo")
         self.assertTrue(datos["RunAtLoad"])
 
@@ -790,14 +788,14 @@ class BarridoInstaladoTest(unittest.TestCase):
         self.assertEqual(destino,
                          os.path.join(agentes, "cl.jitdata.proj.sweep.plist"))
         with open(destino, encoding="utf-8") as f:
-            self.assertIn("--sweep", f.read())
+            self.assertIn("scripts/barrido.py", f.read())
         # Descarga antes de cargar: el load sobre un job ya cargado falla.
         self.assertEqual(llamadas, [["launchctl", "unload", "-w", destino],
                                    ["launchctl", "load", "-w", destino]])
 
     def test_plist_usa_la_casa_actual_sin_rutas_fijas(self):
         texto = puerto_opencode.texto_plist_barrido("/tmp/demo",
-                                         wake_py="/skill/adapters/opencode/wake.py",
+                                         wake_py="/skill/scripts/barrido.py",
                                          python="/opt/homebrew/bin/python3",
                                          casa="/home/otra")
         datos = plistlib.loads(texto.encode("utf-8"))
@@ -810,7 +808,6 @@ class BarridoInstaladoTest(unittest.TestCase):
 
     def test_plist_por_defecto_usa_la_casa_actual(self):
         texto = puerto_opencode.texto_plist_barrido("/tmp/demo",
-                                         wake_py="/skill/adapters/opencode/wake.py",
                                          python="/opt/homebrew/bin/python3")
         self.assertIn(os.path.expanduser("~"), texto)
 

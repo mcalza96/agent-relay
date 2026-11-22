@@ -49,6 +49,7 @@ POR_DEFECTO: dict[str, float] = {
     # Barrido: nudge tras IDLE, jubilada tras STALE.
     "idle_s": 20 * 60,
     "stale_s": 12 * 3600,
+    "barrido_intervalo_s": 300,
     # Aviso de dev terminado: solo lo fresco (cubre reap cada minuto y
     # barrido cada 15) y tope para un job en segundo plano sin cierre.
     "recent_ms": 30 * 60 * 1000,

@@ -104,6 +104,11 @@ def sesion(root: str, pm: str, harness: str) -> str | None:
     return entry.get("id") or None
 
 
+def harness(entry: dict) -> str:
+    """Harness registrado (compatibilidad histórica sin campo = opencode)."""
+    return entry.get("harness", "opencode")
+
+
 def api(binary, operation, sid=None, data=None, params=None):
     args = [binary, "api", operation]
     if sid is not None:

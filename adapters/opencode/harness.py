@@ -73,6 +73,12 @@ def crear(root: str, capacidades=None, db_path=None, ejecutar=None, borrar_fn=No
                     borrar_fn=borrar_fn)
 
 
+def propios_barrido(repo: str) -> tuple:
+    """Pasos periódicos exclusivos de este harness, llamados por el núcleo."""
+    return (("nudge-idle", lambda: _wake().sweep(repo)),
+            ("pty", lambda: vigilar_pty(repo)))
+
+
 def _session_id(linea: str) -> str | None:
     try:
         evento = json.loads(linea)
@@ -597,7 +603,7 @@ def etiqueta_barrido(repo: str) -> str:
 
 def texto_plist_barrido(repo: str, wake_py: str | None = None,
                         python: str | None = None, casa: str | None = None) -> str:
-    """Texto del plist launchd que corre `wake.py --sweep <repo>` cada 300 s.
+    """Texto del plist launchd que corre el barrido del núcleo.
 
     Puro (sin escribir ni cargar nada): `instala_barrido` lo deja en
     ~/Library/LaunchAgents para que `relay init` lo deje instalado.
@@ -605,10 +611,11 @@ def texto_plist_barrido(repo: str, wake_py: str | None = None,
     """
     repo = os.path.abspath(repo)
     nombre = os.path.basename(repo)
-    wake_py = wake_py or os.path.abspath(__file__)
+    wake_py = wake_py or os.path.abspath(os.path.join(os.path.dirname(__file__), "../../scripts/barrido.py"))
     python = python or sys.executable
     casa = casa or os.path.expanduser(str(Path.home()))
     etiqueta = etiqueta_barrido(repo)
+    intervalo = int(umbrales.leer(repo)["barrido_intervalo_s"])
     return f"""<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -624,7 +631,6 @@ def texto_plist_barrido(repo: str, wake_py: str | None = None,
 \t<array>
 \t\t<string>{python}</string>
 \t\t<string>{wake_py}</string>
-\t\t<string>--sweep</string>
 \t\t<string>{repo}</string>
 \t</array>
 \t<key>RunAtLoad</key>
@@ -634,7 +640,7 @@ def texto_plist_barrido(repo: str, wake_py: str | None = None,
 \t<key>StandardOutPath</key>
 \t<string>{casa}/Library/Logs/{nombre}-sweep.log</string>
 \t<key>StartInterval</key>
-\t<integer>{BARRIDO_INTERVALO_S}</integer>
+\t<integer>{intervalo}</integer>
 \t<key>WorkingDirectory</key>
 \t<string>{repo}</string>
 </dict>
