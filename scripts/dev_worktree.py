@@ -94,11 +94,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--por", required=True, help="tu buzón: quién lo baja")
     parser.add_argument("--motivo", required=True, help="por qué lo bajas")
     parser = sub.add_parser("linea", help="rama de integración del PM: un PR por lote")
-    parser.add_argument("op", choices=("abrir", "sincronizar"))
+    parser.add_argument("op", choices=("abrir", "sincronizar", "descartar"))
     parser.add_argument("root", help="directorio inbox, no su carpeta padre")
     parser.add_argument("--linea", required=True)
     parser.add_argument("--pm", help="abrir: PM dueño de la línea")
     parser.add_argument("--repo", help="abrir: checkout principal de la aplicación")
+    parser.add_argument("--motivo", help="descartar: por qué se abandona esta línea")
     args = ap.parse_args(argv)
     each = lambda fn: [fn(d["id"]) for d in _lineas._line_requests(args.root, args.linea) if d.get("linea_integrada")]
     try:
@@ -116,8 +117,12 @@ def main(argv: list[str] | None = None) -> int:
                 if not args.pm or not args.repo:
                     raise ValueError("linea abrir requiere --pm y --repo")
                 result = _lineas.open_line(args.root, args.linea, args.pm, args.repo)
-            else:
+            elif args.op == "sincronizar":
                 result = _lineas.sync_line(args.root, args.linea)
+            else:
+                if not args.motivo:
+                    raise ValueError("linea descartar exige --motivo no vacío")
+                result = _cierre.descartar_linea(args.root, args.linea, args.motivo, db)
         elif args.action == "registrar-pr":
             fn = lambda pedido: _registro.register_pr(args.root, pedido, args.pr, args.sha, via_linea=bool(args.linea),
                                              sin_rojo=args.sin_rojo)
