@@ -1609,6 +1609,51 @@ def manage_pm(argv: list[str]) -> int:
         print(pm, sid)
         return 0
 
+
+# EJEC-P3: el barrido lo dispara `inbox.py check`/`lanzar` (sin Programador de
+# tareas, igual en macOS y Windows). Este modo lo corre con el líder y la
+# cadencia del job que sustituye: si el servicio ya barre, no hay segundo despacho.
+BARRIDO_MARCA = ".barrido-check"
+KICK_INTERVALO_S = 300
+
+
+def sweep_completo(repo: str) -> None:
+    """La pasada que hacía `--sweep`: check, barrido, reap y archivo."""
+    root = wake_nucleo.mailbox_root(repo)
+    try:
+        # El check devuelve 1 cuando informa alertas. El barrido sigue en ambos casos.
+        # `--sin-barrido`: este check no vuelve a disparar la pasada en curso.
+        inbox.main(["check", root, "--sin-barrido"])
+    except Exception as exc:
+        print(f"inbox check: {exc}", file=sys.stderr)
+    print("\n".join(sweep(repo)) or "nobody idle")
+    print("paused: no reap" if inbox.pause(root) else "\n".join(reap(repo)))
+    for line in archivar.archive(repo, tables=False):
+        wake_nucleo.log(root, "archivo", line)
+        print(line)
+
+
+def sweep_kick(root: str) -> list[str]:
+    """Una pasada como máximo por cadencia, y solo si este proceso es el líder."""
+    import barrido_lider
+    if not barrido_lider.soy_lider(root):
+        return ["no es líder, se omite este barrido"]
+    marca = os.path.join(root, BARRIDO_MARCA)
+    ahora = time.time()
+    try:
+        if ahora - os.path.getmtime(marca) < KICK_INTERVALO_S:
+            return ["barrido reciente, se omite este"]
+    except OSError:
+        pass
+    open(marca, "w").close()
+    project = next((e.get("project") for e in inbox.launch_records(root)
+                    if e.get("project") and os.path.isdir(e["project"])), None)
+    if not project:
+        return []
+    sweep_completo(project)
+    return [f"barrido disparado: {project}"]
+
+
 def main(argv: list[str]) -> int:
     if argv[:1] == ["--pm"]:
         try:
@@ -1629,18 +1674,11 @@ def main(argv: list[str]) -> int:
         print(_puerto_mod().instala_barrido(wake_nucleo.repo_arg(argv[1])))
         return 0
     if len(argv) == 2 and argv[0] == "--sweep":
-        repo = wake_nucleo.repo_arg(argv[1])
-        root = wake_nucleo.mailbox_root(repo)
-        try:
-            # El check devuelve 1 cuando informa alertas. El barrido sigue en ambos casos.
-            inbox.main(["check", root])
-        except Exception as exc:
-            print(f"inbox check: {exc}", file=sys.stderr)
-        print("\n".join(sweep(repo)) or "nobody idle")
-        print("paused: no reap" if inbox.pause(root) else "\n".join(reap(repo)))
-        for line in archivar.archive(repo, tables=False):
-            wake_nucleo.log(root, "archivo", line)
-            print(line)
+        sweep_completo(wake_nucleo.repo_arg(argv[1]))
+        return 0
+    if len(argv) == 2 and argv[0] == "--sweep-kick":
+        root = os.path.abspath(wake_nucleo.mailbox_root(argv[1]))
+        print("\n".join(sweep_kick(root)))
         return 0
     if len(argv) in (2, 3) and argv[0] == "--reap":
         repo = wake_nucleo.repo_arg(argv[1])
