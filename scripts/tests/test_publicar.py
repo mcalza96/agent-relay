@@ -10,6 +10,7 @@ Nada toca la red: el `gh` es un shell simulado y el repo de releases se
 pasa con --releases. `relay publicar` también delega desde relay.py.
 """
 import os
+import json
 import shutil
 import stat
 import subprocess
@@ -75,7 +76,8 @@ class PublicarTest(unittest.TestCase):
             # Sin refs/remotes/origin/main: el commit no está en main.
             gh, env, log = self.arma_gh(base, 1)
             r = corre(str(SCRIPTS / "publicar.py"), "--repo", str(repo),
-                      "--gh", gh, "--releases", "prueba/releases", env=env)
+                      "--gh", gh, "--releases", "prueba/releases", env=env,
+                      cwd=repo)
             self.assertNotEqual(r.returncode, 0)
             self.assertIn("origin/main", r.stderr)
             self.assertNotIn("create", log.read_text(encoding="utf-8"))
@@ -87,7 +89,8 @@ class PublicarTest(unittest.TestCase):
             self.en_main(repo)
             gh, env, log = self.arma_gh(base, 0)  # view sale 0: ya existe
             r = corre(str(SCRIPTS / "publicar.py"), "--repo", str(repo),
-                      "--gh", gh, "--releases", "prueba/releases", env=env)
+                      "--gh", gh, "--releases", "prueba/releases", env=env,
+                      cwd=repo)
             self.assertNotEqual(r.returncode, 0)
             self.assertIn("ya existe", r.stderr)
             self.assertNotIn("create", log.read_text(encoding="utf-8"))
@@ -103,7 +106,7 @@ class PublicarTest(unittest.TestCase):
             salida.mkdir()
             r = corre(str(SCRIPTS / "publicar.py"), "--repo", str(repo),
                       "--salida", str(salida), "--gh", gh,
-                      "--releases", "prueba/releases", env=env)
+                      "--releases", "prueba/releases", env=env, cwd=repo)
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertIn(version, r.stdout)
             pyz = salida / "relay.pyz"
@@ -131,10 +134,61 @@ class PublicarTest(unittest.TestCase):
                 encoding="utf-8")
             gh, env, log = self.arma_gh(base, 1)
             r = corre(str(SCRIPTS / "publicar.py"), "--repo", str(repo),
-                      "--gh", gh, "--releases", "prueba/releases", env=env)
+                      "--gh", gh, "--releases", "prueba/releases", env=env,
+                      cwd=repo)
             self.assertNotEqual(r.returncode, 0)
             self.assertIn("sucio", r.stderr)
             self.assertNotIn("create", log.read_text(encoding="utf-8"))
+
+    def test_rol_de_buzon_rechaza_antes_de_invocar_gh(self):
+        for buzon, rol in (("PM-calidad", "pm"), ("PO", "po")):
+            with self.subTest(buzon=buzon), tempfile.TemporaryDirectory(prefix="pub-rol-") as tmp:
+                base = Path(tmp)
+                repo = self.arma_repo(base)
+                self.en_main(repo)
+                gh, env, log = self.arma_gh(base, 1)
+                env["AGENT_RELAY_BUZON"] = buzon
+                r = corre(str(SCRIPTS / "publicar.py"), "--repo", str(repo),
+                          "--gh", gh, "--releases", "prueba/releases", env=env,
+                          cwd=repo)
+                self.assertNotEqual(r.returncode, 0)
+                self.assertIn("publicar-solo-dueno (%s, AGENT_RELAY_BUZON)" % rol, r.stderr)
+                self.assertEqual(log.read_text(encoding="utf-8"), "")
+
+    def test_worktree_dev_rechaza_antes_de_invocar_gh(self):
+        with tempfile.TemporaryDirectory(prefix="pub-dev-") as tmp:
+            base = Path(tmp)
+            repo = self.arma_repo(base)
+            gitdir = base / "gitdir"
+            gitdir.mkdir()
+            shutil.rmtree(repo / ".git")
+            (repo / ".git").write_text("gitdir: %s\n" % gitdir, encoding="utf-8")
+            (gitdir / "scrum-dev.json").write_text(
+                '{"directory": %s}' % json.dumps(str(repo.resolve())), encoding="utf-8")
+            gh, env, log = self.arma_gh(base, 1)
+            r = corre(str(SCRIPTS / "publicar.py"), "--repo", str(repo),
+                      "--gh", gh, "--releases", "prueba/releases", env=env)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("publicar-solo-dueno (dev, worktree-dev)", r.stderr)
+            self.assertEqual(log.read_text(encoding="utf-8"), "")
+
+    def test_marcador_worktree_inconsistente_rechaza_antes_de_invocar_gh(self):
+        with tempfile.TemporaryDirectory(prefix="pub-dev-inconsistente-") as tmp:
+            base = Path(tmp)
+            repo = self.arma_repo(base)
+            gitdir = base / "gitdir"
+            gitdir.mkdir()
+            shutil.rmtree(repo / ".git")
+            (repo / ".git").write_text("gitdir: %s\n" % gitdir, encoding="utf-8")
+            (gitdir / "scrum-dev.json").write_text(
+                '{"directory": %s}' % json.dumps(str(repo / "otro-checkout")),
+                encoding="utf-8")
+            gh, env, log = self.arma_gh(base, 1)
+            r = corre(str(SCRIPTS / "publicar.py"), "--repo", str(repo),
+                      "--gh", gh, "--releases", "prueba/releases", env=env)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("publicar-solo-dueno (dev, worktree-dev)", r.stderr)
+            self.assertEqual(log.read_text(encoding="utf-8"), "")
 
     def test_relay_publicar_delega(self):
         r = corre(str(SCRIPTS / "relay.py"), "publicar", "--help")
