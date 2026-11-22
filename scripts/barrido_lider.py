@@ -37,6 +37,7 @@ import time
 
 TTL_S = 150  # 2,5 ticks de 60 s: un tick lento no pierde el liderazgo
 DIR_ENV = "AGENT_RELAY_BARRIDO_DIR"  # solo tests: directorio que crea el test
+LIDER_ENV = "AGENT_RELAY_LIDER_PID"
 PREFIJO = "agent-relay-barrido-lider"
 
 
@@ -160,12 +161,15 @@ def _relevar(path: str, yo: int, buzon: str, ahora: float, es_vivo) -> bool:
             pass
 
 
-def soy_lider(buzon: str, *, yo: int | None = None, ahora: float | None = None,
-              es_vivo=vivo) -> bool:
+def soy_lider(buzon: str, *, yo: int | None = None,
+              ahora: float | None = None, es_vivo=vivo) -> bool:
     """True si esta instancia corre el barrido de `buzon` (y refresca su latido).
 
-    `yo`/`ahora`/`es_vivo` solo existen para los tests (pids y reloj simulados):
-    en producción siempre son el pid, el reloj y el kill reales.
+    El líder suele ser el plugin (inbox.js), que guarda SU pid y lanza
+    `lanzar.py` / `wake.py --reap` y sus descendientes heredan
+    AGENT_RELAY_LIDER_PID del plugin: trabajan en su nombre sin tocar el latido.
+
+    `yo`/`ahora`/`es_vivo` solo existen para los tests (pids y reloj simulados).
     """
     yo = os.getpid() if yo is None else yo
     ahora = time.time() if ahora is None else ahora
@@ -181,6 +185,9 @@ def soy_lider(buzon: str, *, yo: int | None = None, ahora: float | None = None,
             except OSError:
                 pass
             return True
+        lider = os.environ.get(LIDER_ENV)
+        if lider and lider.isdecimal() and int(lider) == actual["pid"] and es_vivo(actual["pid"]):
+            return True  # descendiente del líder: trabaja en su nombre
         try:
             fresco = (ahora - float(actual["ts"])) < TTL_S
         except (TypeError, ValueError):

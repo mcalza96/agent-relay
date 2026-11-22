@@ -4,13 +4,15 @@ from __future__ import annotations
 
 from pathlib import Path
 from datetime import datetime
+import glob
 import json
 import os
 import subprocess
 import sys
 import time
 from .gate import _candados_borrados, _carga_1m, _clasificar_total, _previa_fusion, _registrar_total, _rojo_sin_fix, _traer_revision, _via_sin_regate, gate
-from .lineas import _revertir_integra, close_line
+from .aprobaciones import exigir as _exigir_aprobacion
+from .lineas import _line_requests, _line_path, _revertir_integra, close_line, discard_line
 from .nucleo import SOLO_LECTURA, _ancestor, _binding, _clean, _commit, _entry, _gitdir, _id, _idle, _integrated, _manual, _retirar_worktree, _traer_main, close_command, git, lane, metadata, receipt, sync_main
 from .registro import _pedido_de_pr, _pedidos_de_pr, _preview_pr
 
@@ -454,6 +456,8 @@ def _merge_pr(project: str, number: int, head, candados_ok: str | None = None, *
     estado = json.loads(pr_watch._gh(project, "pr", "view", str(number), "--json", "state,mergeCommit"))
     if estado.get("state") != "MERGED":
         revisado = head()  # head cambiado: sin fila (mecanismo 24: lo dice el error)
+        if post_merge is not None:
+            _exigir_aprobacion(project, post_merge["root"], number, revisado)
         inicio = datetime.now().astimezone().isoformat(timespec="seconds")
         carga = _carga_1m()
         etapas: dict = {}
@@ -551,6 +555,34 @@ def _exigir_rojo_registrado(data: dict, number: int) -> None:
 
 
 
+def _cerrar_fila_tablero(gestion: str | None, ticket: str | None) -> str | None:
+    """Mueve la fila del ticket a closed tras el merge (TABLERO-EN-CODIGO).
+
+    El tablero lo mueve el código: mergear ya no pide al PM que marque closed
+    en prosa. Sin ticket o sin epic-*/STATUS.md no hay fila que mover
+    (fixtures). Si la fila ya está en closed no hace nada; si falta, está
+    duplicada o fuera del flujo, levanta para que el PM la corrija a mano (el
+    merge ya quedó hecho).
+    """
+    import cierre_auto
+    import status
+    if not gestion or not ticket:
+        return None
+    if not glob.glob(os.path.join(gestion, "epic-*", "STATUS.md")):
+        return None
+    filas = cierre_auto._filas(gestion, ticket)
+    if not filas:
+        raise ValueError(f"{ticket}: sin fila en los epic-*/STATUS.md")
+    if len(filas) > 1:
+        raise ValueError(f"{ticket}: fila duplicada en {', '.join(r for r, _, _ in filas)}")
+    actual = status.estado_de(filas[0][2][3])
+    if actual is None:
+        raise ValueError(f"{ticket}: la fila dice «{filas[0][2][3].strip()}», fuera del flujo")
+    if actual == "closed":
+        return None
+    return status.marcar(gestion, ticket, "closed")
+
+
 def _mergear_linea(root: str, name: str, pedidos: list, pr: int, db_path: str,
                     candados_ok: str | None = None) -> dict:
     """El PR de una línea: merge del head que el PM registró (ya gateado), cierre de la línea y aviso al PM.
@@ -574,12 +606,23 @@ def _mergear_linea(root: str, name: str, pedidos: list, pr: int, db_path: str,
         raise ValueError(f"merge hecho ({sha[:12]}) pero el cierre de la línea quedó pendiente: {exc}. "
                          f"Cuando se resuelva: dev_worktree.py cerrar {root} --linea {name} --integrado {sha} "
                          "--sincronizar") from exc
+    for entry, _data in entradas:
+        try:
+            _cerrar_fila_tablero(entry.get("gestion"), entry.get("ticket"))
+        except ValueError as exc:
+            remedio = (f"merge hecho ({sha[:12]}) pero la fila de {entry.get('ticket')} quedó"
+                       f" pendiente: {exc}. Ciérrala con: python3 scripts/status.py marcar"
+                       f" {entry.get('gestion')} {entry.get('ticket')} closed")
+            inbox.send(root, entry["pm"], "mergear",
+                       f"[encargo] línea {name} integrada: PR #{pr} mergeado en main {sha[:12]}; "
+                       f"cerrados {', '.join(i.split('--')[0] for i in result['cerrados'])}. {remedio}")
+            raise ValueError(remedio) from exc
     inbox.send(root, entry["pm"], "mergear",
                f"[encargo] línea {name} integrada: PR #{pr} mergeado en main {sha[:12]}; cerrados "
                f"{', '.join(i.split('--')[0] for i in result['cerrados'])}"
                f"{'; sin integrar: ' + ', '.join(result['sin_integrar']) if result['sin_integrar'] else ''}. "
                f"{'Candados-ok: ' + candados_ok.strip() + '. ' if (candados_ok or '').strip() else ''}"
-               "Marca closed en STATUS.md.")
+               "Filas en closed.")
     return result
 
 
@@ -625,6 +668,16 @@ def mergear(root: str, request_id: str | None, pr: int | None, db_path: str,
     except ValueError as exc:
         raise ValueError(f"merge hecho ({sha[:12]}) pero el cierre quedó pendiente: {exc}. "
                          f"Cuando se resuelva: {close_command(root, request_id, sha)}") from exc
+    try:
+        fila = _cerrar_fila_tablero(entry.get("gestion"), entry.get("ticket"))
+    except ValueError as exc:
+        remedio = (f"merge hecho ({sha[:12]}) pero la fila de {entry.get('ticket')} quedó"
+                   f" pendiente: {exc}. Ciérrala con: python3 scripts/status.py marcar"
+                   f" {entry.get('gestion')} {entry.get('ticket')} closed")
+        inbox.send(root, entry["pm"], "mergear",
+                   f"[encargo] {entry['id'].split('--')[0]} integrado: PR #{number} mergeado en main {sha[:12]} "
+                   f"(pedido {request_id}); preview apagado, worktree y rama retirados. {remedio}")
+        raise ValueError(remedio) from exc
     if data.get("status") == "closed":  # reintento de algo ya cerrado: el PM ya fue avisado
         return result
     despliegue = (result.get("despliegue") or {}).get("estado", "desconocido")
@@ -632,7 +685,7 @@ def mergear(root: str, request_id: str | None, pr: int | None, db_path: str,
                f"[encargo] {entry['id'].split('--')[0]} integrado: PR #{number} mergeado en main {sha[:12]} "
                f"(pedido {request_id}); preview apagado, worktree y rama retirados, despliegue {despliegue}. "
                f"{'Candados-ok: ' + candados_ok.strip() + '. ' if (candados_ok or '').strip() else ''}"
-               "Marca closed en STATUS.md.")
+               f"{fila + '.' if fila else 'Fila ya estaba en closed.'}")
     return result
 
 
@@ -669,6 +722,7 @@ def retoque(root: str, pr: int, candados_ok: str | None = None, *,
         raise ValueError(f"PR #{pr} agrega {datos['additions']} líneas: un retoque llega hasta {TOPE_RETOQUE}. "
                          "Encárgalo a un PM como pedido")
     head = datos["headRefOid"]
+    _exigir_aprobacion(project, root, pr, head)
     _al_dia(project, pr, head, candados_ok, sin_rojo=sin_rojo)
     sha = _merge_pr(project, pr, lambda: head, candados_ok,
                     post_merge={"root": root, "pm": None})
@@ -735,3 +789,26 @@ def descartar(root: str, request_id: str, motivo: str, db_path: str) -> dict:
                     fecha=datetime.now().astimezone().isoformat(timespec="seconds"))
         inbox.write_request(str(path), data)
         return data
+
+
+def descartar_linea(root: str, name: str, motivo: str, db_path: str) -> dict:
+    """Descarta una línea y devuelve a reported las entregas que se reintegrarán."""
+    path = _line_path(root, name)
+    if not path.is_file():
+        raise ValueError(f"la línea {name} no existe")
+    deliveries = _line_requests(root, name)
+    for entry in deliveries:
+        if entry.get("linea_integrada"):
+            _idle(root, _entry(root, entry["id"]), db_path)
+    result = discard_line(root, name, motivo)
+    import cierre_auto, gestion, status
+    for delivery in deliveries:
+        if not delivery.get("linea_integrada"):
+            continue
+        ticket = delivery.get("ticket") or cierre_auto.ticket_de_pedido(delivery["id"])
+        if not ticket or not delivery.get("gestion"):
+            continue
+        filas = cierre_auto._filas(gestion.raiz_gestion(delivery["gestion"]), ticket)
+        if len(filas) == 1 and status.estado_de(filas[0][2][3]) == "in progress":
+            status.marcar(delivery["gestion"], ticket, "reported")
+    return result

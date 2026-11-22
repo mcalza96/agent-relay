@@ -20,9 +20,14 @@ sys.path.insert(0, os.path.join(HERE, "../../adapters/opencode"))
 import barrido_lider  # noqa: E402
 import lanzar  # noqa: E402
 import wake  # noqa: E402
-import wake_nucleo  # noqa: E402
+
+# El modulo puerto opencode compartido con main (R2 M-432): pty vive ahi.
+# Se obtiene por el loader cacheado de wake para que los mocks vean el
+# mismo objeto que usa `--reap`.
+puerto_opencode = wake._puerto_mod()
 
 N = 27  # las ~27 sesiones del reporte del dueño (M-1196)
+CANDADO_GLOBAL = True
 
 
 class BarridoLiderTest(unittest.TestCase):
@@ -65,6 +70,17 @@ class BarridoLiderTest(unittest.TestCase):
         self.assertGreater(ts_despues, ts_antes)
         self.assertFalse(barrido_lider.soy_lider(self.buzon, yo=12, ahora=self.t0 + 60,
                                                 es_vivo=lambda pid: True))
+
+    def test_nieto_del_lider_trabaja(self):
+        """Un nieto reconocido por el PID del plugin trabaja sin robar el latido."""
+        self.assertTrue(barrido_lider.soy_lider(self.buzon, yo=11, ahora=self.t0))
+        with mock.patch.dict(os.environ, {barrido_lider.LIDER_ENV: "11"}):
+            self.assertTrue(barrido_lider.soy_lider(self.buzon, yo=52, ahora=self.t0 + 1,
+                                                    es_vivo=lambda pid: True))
+        with mock.patch.dict(os.environ, {barrido_lider.LIDER_ENV: ""}):
+            self.assertFalse(barrido_lider.soy_lider(self.buzon, yo=52, ahora=self.t0 + 1,
+                                                     es_vivo=lambda pid: True))
+        self.assertEqual(barrido_lider.leer(barrido_lider.ruta(self.buzon))["pid"], 11)
 
     def test_latido_vencido_permite_relevo(self):
         """El líder se pierde sin dejar el barrido muerto: otro toma el relevo."""
@@ -134,7 +150,7 @@ class BarridoLiderTest(unittest.TestCase):
                                   side_effect=AssertionError("sin líder no trabaja")), \
                 mock.patch.object(wake, "vigilar_turnos",
                                   side_effect=AssertionError("sin líder no trabaja")), \
-                mock.patch.object(wake_nucleo, "vigilar_pty",
+                mock.patch.object(puerto_opencode, "vigilar_pty",
                                   side_effect=AssertionError("sin líder no trabaja")), \
                 redirect_stdout(io.StringIO()) as buf:
             self.assertEqual(wake.main(["--reap", repo]), 0)
@@ -143,14 +159,41 @@ class BarridoLiderTest(unittest.TestCase):
     def test_lider_reap_si_trabaja(self):
         repo = self._repo_con_buzon()
         with mock.patch.object(barrido_lider, "soy_lider", return_value=True), \
-                mock.patch.object(wake, "reap_finished", return_value=[]) as rf, \
-                mock.patch.object(wake, "reap_borrados", return_value=[]) as rb, \
-                mock.patch.object(wake, "vigilar_turnos", return_value=[]) as vt, \
-                mock.patch.object(wake_nucleo, "vigilar_pty", return_value=[]) as pt, \
+                mock.patch.object(wake.vigilar, "avisar_terminados", return_value=[]) as rf, \
+                mock.patch.object(wake.vigilar, "reap_borrados", return_value=[]) as rb, \
+                mock.patch.object(wake.vigilar, "vigilar_turnos", return_value=[]) as vt, \
+                mock.patch.object(puerto_opencode, "vigilar_pty", return_value=[]) as pt, \
                 redirect_stdout(io.StringIO()):
             self.assertEqual(wake.main(["--reap", repo]), 0)
         for trabajo in (rf, rb, vt, pt):
             trabajo.assert_called_once()
+
+    def test_reap_nieto_trabaja(self):
+        repo = self._repo_con_buzon()
+        root = os.path.join(repo, "inbox")
+        pid = os.getpid()
+        self.assertTrue(barrido_lider.soy_lider(root, yo=pid, ahora=self.t0))
+        with mock.patch.dict(os.environ, {barrido_lider.LIDER_ENV: str(pid)}), \
+                mock.patch.object(wake.vigilar, "ciclo", return_value=[]) as reap, \
+                redirect_stdout(io.StringIO()):
+            self.assertEqual(wake.main(["--reap", repo]), 0)
+        reap.assert_called_once()
+
+    def test_plugin_sin_agentes_opencode_no_toma_lease(self):
+        import re
+        with open(os.path.join(self.buzon, ".pm-sessions.json"), "w", encoding="utf-8") as f:
+            json.dump({"PM-codex": {"harness": "codex", "id": "hilo-1"}}, f)
+        core = os.path.join(HERE, "../barrido_lider.py")
+        with open(core, encoding="utf-8") as f:
+            self.assertNotIn("tiene_agentes_opencode", f.read())
+        self.assertFalse(os.path.exists(barrido_lider.ruta(self.buzon)))
+        js_path = os.path.join(HERE, "../../adapters/opencode/inbox.js")
+        with open(js_path, encoding="utf-8") as f:
+            js = f.read()
+        self.assertIn("function tieneAgentesOpenCode(buzon)", js)
+        self.assertIn('join(buzon, ".pm-sessions.json")', js)
+        body = re.search(r"function esLider\(buzon\) \{(.*?)\n\}", js, re.S).group(1)
+        self.assertLess(body.index("tieneAgentesOpenCode(buzon)"), body.index("reclamar()"))
 
     def test_inbox_js_filtra_el_barrido_sin_lanzar(self):
         p = os.path.join(HERE, "../../adapters/opencode/inbox.js")

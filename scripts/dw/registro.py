@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 from pathlib import Path
+import glob
 import json
+import os
 import re
 import sys
+from .congela import _congelado
 from .gate import _gate_registro, _previa_fusion, _rojo_sin_fix, _traer_revision
 from .lineas import _line_requests, sync_line
 from .nucleo import DECISIONES, _ancestor, _commit, _entry, _integrated, _reporte, _ruta_ticket, _seccion, git, line, receipt
@@ -43,6 +46,29 @@ def _avisar_pr_al_po(root: str, entry: dict, data: dict) -> str | None:
              + f"Preview: python3 {Path(__file__).resolve()} preview {root} --pr {data['pr']}. "
              f"Este aviso no autoriza el merge. {token}")
     return inbox.send(root, "PO", "registrar-pr", texto)
+
+
+
+def _mover_fila_reported(gestion: str | None, ticket: str | None) -> str | None:
+    """Mueve la fila del ticket a reported al registrar el PR (TABLERO-EN-CODIGO).
+
+    El tablero lo mueve el código: registrar-pr es el paso reported del flujo
+    (pending → in progress lo mueve lanzar; reported → closed lo mueve mergear;
+    FLUJO no permite in progress → closed directo). Sin ticket o sin
+    epic-*/STATUS.md no hay fila que mover (fixtures de los tests). Si la fila
+    ya está en reported no hace nada (re-registrar idempotente, como
+    _cerrar_fila_tablero con closed).
+    """
+    import cierre_auto
+    import status
+    if not gestion or not ticket:
+        return None
+    if not glob.glob(os.path.join(gestion, "epic-*", "STATUS.md")):
+        return None
+    filas = cierre_auto._filas(gestion, ticket)
+    if len(filas) == 1 and status.estado_de(filas[0][2][3]) == "reported":
+        return None
+    return status.marcar(gestion, ticket, "reported")
 
 
 
@@ -140,8 +166,9 @@ def _exigir_linea_solo_codigo(root: str, name: str) -> None:
         raise ValueError(
             f"la línea {name} trae un commit directo {sha[:12]} («{subject}»): solo se admite "
             f"`Integra ... en {ln['branch']}`, `Sincroniza {ln['branch']} con main ...` o "
-            f"`Revierte integra ...`. Saca el commit de {ln['branch']} (revierte el commit directo "
-            f"o rehace la línea) e integra solo con `dev_worktree.py integrar` y "
+            f"`Revierte integra ...`. Descarta la línea con `dev_worktree.py linea descartar {root} "
+            f"--linea {name} --motivo \"<motivo>\"`, vuelve a abrirla e integra solo con "
+            f"`dev_worktree.py integrar` y "
             f"`dev_worktree.py linea sincronizar`, y repite "
             f"`dev_worktree.py registrar-pr --linea {name} --pr <n> --sha <nuevo-head>`")
 
@@ -206,7 +233,27 @@ def _solapado_con_otro_pr(root: str, entry: dict, project: str, pr: int, head: s
             base_otra, identidad["pr_head"]).splitlines() if l.strip()})
         if solape:
             return otro, solape
-    return None
+
+
+def _rechazo_congela(entry: dict, project: str, main: str, head: str) -> str | None:
+    """El congelamiento declarado en decisiones/ que el diff base..head rompería, o None.
+
+    Una sola semántica en ambos lados (`congela._congelado`): `lanzar` frena el
+    pedido por sus `## Files` y aquí se frena la PR por su diff, antes del
+    gate. Exentos: el dueño y el que libera (`congela-para`). Sin gestión o
+    sin ticket no hay nada que congelar.
+    """
+    g = entry.get("gestion") or ""
+    t = entry.get("ticket") or ""
+    if not g or not t:
+        return None
+    try:
+        base = git(project, "merge-base", main, head)
+    except ValueError:
+        return None
+    archivos = {l for l in git(project, "diff", "--name-only", "--no-renames",
+                               base, head).splitlines() if l.strip()}
+    return _congelado(g, archivos, t)
 
 
 
@@ -245,6 +292,15 @@ def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: boo
     _traer_revision(entry["project"], pr, observado["pr_head"])
     main = git(entry["project"], "rev-parse", "refs/remotes/origin/main")
     via = f"--linea {entry['linea']}" if entry.get("linea") else f"--pedido {request_id}"
+    # CONGELA-EN-CODIGO: la PR cuyo diff toque una ruta congelada se rechaza
+    # aquí, antes del gate, citando la decisión; exentos el dueño y el que
+    # la libera.
+    rechazo_congela = _rechazo_congela(entry, entry["project"], main, observado["pr_head"])
+    if rechazo_congela is not None:
+        raise ValueError(
+            f"registrar-pr no registra el PR #{pr}: {rechazo_congela}; "
+            "espera a que caduque el congelamiento o pide al PO que lo libere; "
+            "no se corre el gate")
     if not _ancestor(entry["project"], main, observado["pr_head"]):
         limpia, _, archivos = _previa_fusion(entry["project"], main, observado["pr_head"])
         if not limpia:
@@ -336,9 +392,20 @@ def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: boo
         texto = despliegue.aviso(vigente["cupo_despliegues"])
         if texto:
             print(texto, file=sys.stderr)
+        fila_error = None
+        try:
+            _mover_fila_reported(actual.get("gestion"), actual.get("ticket"))
+        except ValueError as exc:
+            fila_error = exc
         mid = _avisar_pr_al_po(root, actual, vigente)
         if mid:
             print(f"aviso «PR listo» al PO: {mid}", file=sys.stderr)
+        if fila_error is not None:
+            raise ValueError(
+                f"registrado (PR #{pr} {observado['pr_head'][:12]}) pero la fila de "
+                f"{actual.get('ticket')} quedó pendiente: {fila_error}. Muévela con: "
+                f"python3 scripts/status.py marcar {actual.get('gestion')} "
+                f"{actual.get('ticket')} reported") from fila_error
         return vigente
 
 

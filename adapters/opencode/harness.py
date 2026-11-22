@@ -1,0 +1,669 @@
+"""Puerto opencode: las primitivas de vigilancia contra la base real (paso 3).
+
+El nucleo (`scripts/vigilar.py`) decide la politica; este adapter solo la
+ejecuta contra la base de opencode y su CLI. Sin `lanzar` ni
+`instalar_guard` (pasos 4-5): no estan en `CAPACIDADES` y fallan como no
+soportados.
+
+Lecturas abren la base en modo solo-lectura; las escrituras van por el CLI
+(`session.prompt`, `session.interrupt`, `session.form.list`,
+`session.form.cancel`, `session.delete`). `enviar` nunca interfiere un
+turno en curso: ante ocupada levanta `SesionOcupada`. La muerte la informa
+el adapter: sin fila (o archivada) es `muerta`.
+
+`ultimo_turno` devuelve `{"prompt", "herramientas", "shell", "cuando"}`:
+las herramientas son las que siguen en `running` en el ultimo mensaje
+(con su inicio como `desde`), `shell` los comandos que corrio la sesion y
+`cuando` la ultima actividad. `preguntas` trae solo forms de
+`metadata.kind == question` (los que el barrido cancela); su `desde` es el
+inicio del turno en curso, igual que antes (el form no trae reloj propio).
+
+`crear` acepta dobles para los tests (`db_path`, `ejecutar`, `borrar_fn`):
+los unitarios nunca tocan el CLI real.
+"""
+from __future__ import annotations
+
+import datetime
+import fcntl
+import importlib.util as _ilu
+import json
+import os
+import re
+import shutil
+import signal
+import shutil
+import sqlite3
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../scripts"))
+import gestion  # noqa: E402
+import harness as puerto  # noqa: E402
+import archivo_sesiones  # noqa: E402
+import inbox  # noqa: E402
+import pm_sessions  # noqa: E402
+import umbrales  # noqa: E402
+import wake_nucleo  # noqa: E402
+
+CAPACIDADES = frozenset({puerto.BASICA, puerto.HISTORIAL, puerto.INTERRUMPIR,
+                         puerto.PREGUNTAS, puerto.BORRAR, puerto.LANZAR})
+
+DB = os.environ.get("OPENCODE_DB", os.path.expanduser("~/.local/share/opencode/opencode.db"))
+
+_WAKE = None
+
+
+def _wake():
+    """El driver opencode (reuso, sin duplicar su lectura de la base)."""
+    global _WAKE
+    if _WAKE is None:
+        ruta = os.path.join(os.path.dirname(os.path.abspath(__file__)), "wake.py")
+        spec = _ilu.spec_from_file_location("puerto_opencode_wake", ruta)
+        mod = _ilu.module_from_spec(spec)
+        sys.modules["puerto_opencode_wake"] = mod
+        spec.loader.exec_module(mod)
+        _WAKE = mod
+    return _WAKE
+
+
+def crear(root: str, capacidades=None, db_path=None, ejecutar=None, borrar_fn=None):
+    return Opencode(root, capacidades, db_path=db_path, ejecutar=ejecutar,
+                    borrar_fn=borrar_fn)
+
+
+def _session_id(linea: str) -> str | None:
+    try:
+        evento = json.loads(linea)
+        sid = evento.get("sessionID") if isinstance(evento, dict) else None
+        return sid if isinstance(sid, str) and sid.startswith("ses_") else None
+    except ValueError:
+        return None
+
+
+def _bin() -> str:
+    return shutil.which("opencode") or os.path.expanduser("~/.opencode/bin/opencode")
+
+
+def _iso(ms) -> str:
+    if ms is None:
+        return ""
+    try:
+        return datetime.datetime.fromtimestamp(ms / 1000,
+                                               tz=datetime.timezone.utc).isoformat(timespec="seconds")
+    except (OverflowError, OSError, ValueError):
+        return ""
+
+
+class Opencode(puerto.Harness):
+    """Ejecuta el contrato contra la base y el CLI de opencode."""
+
+    CAPACIDADES = CAPACIDADES
+
+    def lanzar(self, pedido: dict) -> str:
+        puerto.exigir(self._capacidades, puerto.LANZAR, "lanzar")
+        binario = (pedido.get("binario") or shutil.which("opencode")
+                   or os.path.expanduser("~/.opencode/bin/opencode"))
+        cmd = [binario, "run", "--title", pedido["titulo"], "--format", "json"]
+        return puerto.lanzar_proceso(pedido, cmd, _session_id)
+
+    def __init__(self, root: str, capacidades=None, db_path=None, ejecutar=None,
+                 borrar_fn=None):
+        super().__init__(root, capacidades)
+        self._db_path = db_path or DB
+        self._ejecutar = ejecutar
+        self._borrar_fn = borrar_fn
+
+    # -- internas -------------------------------------------------------
+    def _db(self):
+        return sqlite3.connect(f"file:{self._db_path}?mode=ro", uri=True)
+
+    def _api(self, operacion, sid=None, datos=None, params=None):
+        if self._ejecutar is not None:
+            return self._ejecutar(operacion, sid, datos, params)
+        return pm_sessions.api(_bin(), operacion, sid, datos, params)
+
+    def _fila(self, sid: str):
+        db = self._db()
+        try:
+            try:
+                return db.execute("select id, parent_id, title, directory, time_archived,"
+                                  " time_busy, time_idle from session_v2 where id = ?",
+                                  (sid,)).fetchone()
+            except sqlite3.OperationalError as exc:
+                raise KeyError(f"sesion no observada por el puerto: {exc}") from exc
+        finally:
+            try:
+                db.close()
+            except Exception:
+                pass
+
+    def _viva(self, sid: str):
+        fila = self._fila(sid)
+        if fila is None or fila[4] is not None:
+            raise puerto.SesionMuerta(f"sesion muerta {sid!r}")
+        return fila
+
+    @staticmethod
+    def _ocupada(fila) -> bool:
+        return (fila[5] or 0) > (fila[6] or 0)
+
+    def _tool_en_curso(self, sid: str):
+        """(tool, inicio_ms) si el ultimo mensaje trae una tool en running."""
+        db = self._db()
+        try:
+            row = db.execute("select time_created, data from session_message where session_id = ?"
+                             " and type = 'assistant' order by time_created desc limit 1",
+                             (sid,)).fetchone()
+        except sqlite3.OperationalError:
+            return None, None
+        finally:
+            try:
+                db.close()
+            except Exception:
+                pass
+        if not row:
+            return None, None
+        creado, data = row
+        try:
+            import json as _json
+            contenido = _json.loads(data).get("content")
+        except (ValueError, AttributeError):
+            return None, None
+        if not isinstance(contenido, list) or not contenido:
+            return None, None
+        ultimo = contenido[-1]
+        if not (isinstance(ultimo, dict) and ultimo.get("type") == "tool"
+                and isinstance(ultimo.get("state"), dict)
+                and ultimo["state"].get("status") == "running"):
+            return None, None
+        tool = ultimo.get("tool") or ultimo.get("name")
+        if not isinstance(tool, str) or not tool:
+            entrada = ultimo["state"].get("input")
+            cmd = entrada.get("command") if isinstance(entrada, dict) else None
+            tool = str(cmd)[:60] if cmd else "desconocida"
+        return tool, creado
+
+    # -- basica ---------------------------------------------------------
+    def sesiones(self, root: str) -> list:
+        self._pide("sesiones", root)
+        w = _wake()
+        try:
+            db = self._db()
+        except sqlite3.OperationalError:
+            return []
+        try:
+            filas = db.execute("select id, parent_id, title, directory from session_v2"
+                               " where time_archived is null").fetchall()
+            buzones: dict = {}
+            for pm in sorted(inbox.mailboxes(root)):
+                if not pm_sessions.managed(pm):
+                    continue
+                try:
+                    for sid in w.find_all_sessions(db, root, pm):
+                        buzones.setdefault(sid, pm)
+                except Exception:
+                    continue
+            lanzar = set(wake_nucleo._load_log_sids(root))
+            out = []
+            for sid, padre, titulo, directorio in sorted(filas):
+                if padre is None:
+                    if sid not in buzones:
+                        continue  # no leyo ningun buzon: no es relay
+                    rol, buzon = "pm", buzones[sid]
+                    ticket = None
+                else:
+                    if sid not in lanzar:
+                        continue  # sin registro de lanzamiento en este buzon: no es de aqui
+                    rol = "dev"
+                    try:
+                        buzon = buzones.get(sid) or w._resolve_pm(db, root, sid, titulo, padre)
+                    except Exception:
+                        buzon = "PO"
+                    ticket = (wake_nucleo._ticket_from_title(titulo)
+                              or w._ticket_from_prompt(db, sid))
+                out.append({"id": sid, "rol": rol, "buzon": buzon, "ticket": ticket,
+                            "padre": padre, "directorio": directorio})
+            return out
+        finally:
+            try:
+                db.close()
+            except Exception:
+                pass
+
+    def encontrar(self, root: str, buzon: str):
+        self._pide("encontrar", root)
+        try:
+            db = self._db()
+        except sqlite3.OperationalError:
+            return None
+        try:
+            return _wake().find_session(db, root, buzon)
+        finally:
+            try:
+                db.close()
+            except Exception:
+                pass
+
+    def estado(self, sid: str) -> dict:
+        puerto.exigir(self._capacidades, puerto.BASICA, "estado")
+        fila = self._fila(sid)
+        if fila is None or fila[4] is not None:
+            return {"estado": "muerta", "desde": _iso((fila[5] if fila else None)
+                                                     or (fila[6] if fila else None))}
+        marca = max(fila[5] or 0, fila[6] or 0)
+        return {"estado": "ocupada" if self._ocupada(fila) else "inactiva",
+                "desde": _iso(marca)}
+
+    def enviar(self, sid: str, texto: str) -> bool:
+        puerto.exigir(self._capacidades, puerto.BASICA, "enviar")
+        fila = self._viva(sid)
+        if self._ocupada(fila):
+            raise puerto.SesionOcupada(f"sesion ocupada {sid!r}: el turno no se interfiere")
+        self._api("session.prompt", sid, {"text": texto, "delivery": "queue"})
+        return True
+
+    # -- historial ------------------------------------------------------
+    def ultimo_turno(self, sid: str) -> dict:
+        puerto.exigir(self._capacidades, puerto.HISTORIAL, "ultimo_turno")
+        w = _wake()
+        db = self._db()
+        try:
+            if db.execute("select 1 from session_v2 where id = ?",
+                          (sid,)).fetchone() is None:
+                raise KeyError(f"sesion desconocida {sid!r}")
+            row = db.execute("select data from session_message where session_id = ?"
+                             " and type = 'user' order by time_created desc limit 1",
+                             (sid,)).fetchone()
+            try:
+                prompt = inbox.texto_usuario(row) if row else ""
+            except Exception:
+                prompt = wake_nucleo.prompt_text(row) if row else ""
+            tool, inicio = self._tool_en_curso(sid)
+            herramientas = [{"tool": tool, "inicio": _iso(inicio)}] if tool else []
+            try:
+                shell = [cmd for cmd, _ in w._shell_calls(db, sid)]
+            except Exception:
+                shell = []
+            try:
+                cuando = db.execute("select max(time_updated) from session_message"
+                                    " where session_id = ?", (sid,)).fetchone()[0]
+            except sqlite3.OperationalError:
+                cuando = None
+            if cuando is None:
+                try:
+                    cuando = db.execute("select max(time_created) from session_message"
+                                        " where session_id = ?", (sid,)).fetchone()[0]
+                except sqlite3.OperationalError:
+                    cuando = None
+            return {"prompt": prompt, "herramientas": herramientas, "shell": shell,
+                    "cuando": _iso(cuando)}
+        finally:
+            try:
+                db.close()
+            except Exception:
+                pass
+
+    # -- control de turno -----------------------------------------------
+    def interrumpir(self, sid: str) -> bool:
+        puerto.exigir(self._capacidades, puerto.INTERRUMPIR, "interrumpir")
+        fila = self._viva(sid)
+        if not self._ocupada(fila):
+            return False
+        self._api("session.interrupt", sid)
+        return True
+
+    # -- preguntas ------------------------------------------------------
+    def preguntas(self, sid: str) -> list:
+        puerto.exigir(self._capacidades, puerto.PREGUNTAS, "preguntas")
+        self._viva(sid)
+        try:
+            forms = self._api("session.form.list", sid) or []
+        except Exception as e:
+            raise RuntimeError(f"listar forms falló {sid}: {e}") from e
+        _, inicio = self._tool_en_curso(sid)
+        out = []
+        for form in forms:
+            if not isinstance(form, dict):
+                continue
+            meta = form.get("metadata")
+            if not (isinstance(meta, dict) and meta.get("kind") == "question"):
+                continue
+            fid = form.get("id")
+            if not fid:
+                continue
+            out.append({"id": fid, "texto": form.get("title") or "",
+                        "desde": _iso(inicio)})
+        return out
+
+    def cancelar_pregunta(self, sid: str, qid: str) -> bool:
+        puerto.exigir(self._capacidades, puerto.PREGUNTAS, "cancelar_pregunta")
+        self._viva(sid)
+        self._api("session.form.cancel", sid, params={"formID": qid})
+        return True
+
+    # -- archivo y borrado ----------------------------------------------
+    def archivar(self, sid: str, destino: str) -> str:
+        puerto.exigir(self._capacidades, puerto.BORRAR, "archivar")
+        if self._fila(sid) is None:
+            raise KeyError(f"sesion desconocida {sid!r}")
+        gr = os.path.dirname(os.path.abspath(destino))
+        db = self._db()
+        try:
+            archivo_sesiones.archivar(db, gr, sid)
+        finally:
+            try:
+                db.close()
+            except Exception:
+                pass
+        os.makedirs(destino, exist_ok=True)
+        return destino
+
+    def borrar(self, sid: str) -> bool:
+        puerto.exigir(self._capacidades, puerto.BORRAR, "borrar")
+        if self._fila(sid) is None:
+            return False
+        if self._borrar_fn is not None:
+            self._borrar_fn(sid)
+            return True
+        r = subprocess.run([_bin(), "session", "delete", sid],
+                           capture_output=True, text=True)
+        if r.returncode != 0:
+            raise RuntimeError(((r.stderr or r.stdout) or f"exit {r.returncode}").strip())
+        return True
+
+
+# -- maquina del harness (pty y plist launchd) -------------------------------
+# Viven en el adapter opencode (decision estructura-scripts-2026-11-21,
+# punto 2): el daemon opencode-pty y el PATH .opencode/bin son de este
+# harness, no del nucleo. Movidos sin cambio de conducta desde
+# scripts/wake_nucleo.py.
+
+BARRIDO_INTERVALO_S = 300
+
+PTY_PATRON = "opencode-pty daemon"
+PTY_TOPE_ZOMBIS = 800
+PTY_TOPE_BLOQUEO = 1800
+PTY_LOG = ".zombis-pty.log"
+PTY_AVISO = ".zombis-pty-avisado"
+
+
+def _pty_daemons(patron: str = PTY_PATRON, lineas=None,
+                 yo: int | None = None) -> list[int]:
+    """Pids cuyo comando contiene el patron. claude M-2 usa `pgrep -f`, pero
+    verificado en runtime 2026-11-20: pgrep no ve al daemon desde un hijo
+    suyo (excluye ancestros; el --reap tambien se corre a mano desde un
+    shell pty), mientras `ps` lo ve desde cualquier contexto. Se excluye la
+    propia cadena de ancestros (la proteccion que pgrep trae de fabrica):
+    un shell que menciona al patron no es el daemon."""
+    if lineas is None:
+        r = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,command="],
+                           capture_output=True, text=True)
+        lineas = r.stdout.splitlines()
+    if yo is None:
+        yo = os.getpid()
+    ppid_de: dict[int, int] = {}
+    candidatos: list[int] = []
+    for ln in lineas:
+        partes = ln.split(None, 2)
+        if len(partes) != 3:
+            continue
+        try:
+            pid, ppid = int(partes[0]), int(partes[1])
+        except ValueError:
+            continue
+        ppid_de[pid] = ppid
+        if patron in partes[2]:
+            candidatos.append(pid)
+    ancestros = set()
+    p = yo
+    while p in ppid_de and p not in ancestros:
+        ancestros.add(p)
+        p = ppid_de[p]
+    return [pid for pid in candidatos if pid not in ancestros]
+
+def _pty_hijos(pid: int, lineas=None) -> tuple[int, int]:
+    """(zombis, vivos) hijos directos del daemon: STAT con Z vs sin Z, con
+    `ps -A -o ppid=,stat=` (metodo exacto de claude M-2). Los nietos no
+    cuentan. «Trabajo vivo» = vivos > 0: cualquier comando pty en curso."""
+    if lineas is None:
+        r = subprocess.run(["ps", "-A", "-o", "ppid=,stat="],
+                           capture_output=True, text=True)
+        lineas = r.stdout.splitlines()
+    zombis = vivos = 0
+    for ln in lineas:
+        partes = ln.split()
+        if len(partes) != 2:
+            continue
+        try:
+            ppid = int(partes[0])
+        except ValueError:
+            continue
+        if ppid != pid:
+            continue
+        if "Z" in partes[1]:
+            zombis += 1
+        else:
+            vivos += 1
+    return zombis, vivos
+
+def _pty_muerto(pid: int) -> bool:
+    """El daemon ya no corre: desaparecio o quedo zombi (un zombi no ejecuta
+    nada y sus hijos ya fueron readoptados). Solo lectura."""
+    r = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)],
+                       capture_output=True, text=True)
+    estado = (r.stdout or "").strip()
+    return not estado or "Z" in estado
+
+def _pty_anotar(root: str, estado: str, pid: int, zombis: int, vivos: int) -> None:
+    """Una linea en UTC por cambio de estado (claude M-1: sin el ruido de
+    anotar cada chequeo)."""
+    ts = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    with open(os.path.join(root, PTY_LOG), "a", encoding="utf-8") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        f.write(f"{ts} {estado} pid={pid} zombis={zombis} vivos={vivos}\n")
+
+def _pty_ultimo_estado(root: str, pid: int) -> str | None:
+    """Ultimo estado anotado para este pid, o None si nunca supero el umbral."""
+    try:
+        with open(os.path.join(root, PTY_LOG), encoding="utf-8") as f:
+            lineas = f.readlines()
+    except FileNotFoundError:
+        return None
+    marca = f"pid={pid}"
+    for ln in reversed(lineas):
+        partes = ln.split()
+        if len(partes) >= 2 and marca in partes[2:]:
+            return partes[1]
+    return None
+
+def _pty_terminar(pid: int) -> bool:
+    """SIGTERM y espera; SIGKILL si sigue vivo (claude usa solo TERM; el KILL
+    es respaldo para garantizar que los zombis se recogen). True si el
+    daemon ya no corre por accion nuestra. Solo toca el pid dado."""
+    if _pty_muerto(pid):
+        return False  # murio solo: no lo reiniciamos nosotros
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except ProcessLookupError:
+        return True
+    except (PermissionError, OSError):
+        return False
+    fin = time.monotonic() + 5.0
+    while time.monotonic() < fin:
+        if _pty_muerto(pid):
+            return True
+        time.sleep(0.2)
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except ProcessLookupError:
+        return True
+    except (PermissionError, OSError):
+        return False
+    fin = time.monotonic() + 5.0
+    while time.monotonic() < fin:
+        if _pty_muerto(pid):
+            return True
+        time.sleep(0.2)
+    return False
+
+def _pty_avisar_po(root: str, pid: int, texto: str, en_seco: bool) -> str:
+    """Un solo [bloqueo] al PO por pid (marca con el pid: un daemon nuevo
+    rearma el aviso). En seco solo lo anuncia."""
+    marca = os.path.join(root, PTY_AVISO)
+    try:
+        with open(marca, encoding="utf-8") as f:
+            avisado = f.read().strip()
+    except FileNotFoundError:
+        avisado = ""
+    if avisado == str(pid):
+        return ""
+    if en_seco:
+        return f"pty {pid}: bloquearia al PO ({texto})"
+    inbox.send(root, "PO", "vigilante", f"[bloqueo] pty {pid}: {texto}. "
+               "El daemon no se puede reiniciar solo: revisa la maquina.")
+    with open(marca, "w", encoding="utf-8") as f:
+        f.write(str(pid) + "\n")
+    return f"pty {pid}: [bloqueo] al PO ({texto})"
+
+def vigilar_pty(repo: str, en_seco: bool = False, descubrir=None, contar=None,
+                dormir=None, espera_s: float = 5.0,
+                tope_espera_s: float = 45.0,
+                tope_zombis: int = PTY_TOPE_ZOMBIS,
+                tope_bloqueo: int = PTY_TOPE_BLOQUEO) -> list[str]:
+    """Reinicia el daemon opencode-pty solo sin trabajo vivo (regla claude
+    M-1/M-2). Por cada daemon con >=800 zombis: sin hijos vivos lo termina
+    (los zombis se recogen al morir el padre); con vivos espera la ventana
+    (cada 5 s, acotado a tope_espera_s para no trabar el --reap) y si no
+    llega no lo toca; a >=1800 con vivos, un [bloqueo] al PO. Solo anota
+    cambios de estado en .zombis-pty.log (UTC). En seco no mata, no anota
+    ni avisa."""
+    root = gestion.inbox_root(repo)
+    if descubrir is None:
+        descubrir = _pty_daemons
+    if contar is None:
+        contar = _pty_hijos
+    if dormir is None:
+        dormir = time.sleep
+    lines: list[str] = []
+    for pid in descubrir():
+        zombis, vivos = contar(pid)
+        if zombis < tope_zombis:
+            continue
+        if vivos > 0:
+            if not en_seco and tope_espera_s > 0:
+                fin = time.monotonic() + tope_espera_s
+                while vivos > 0 and time.monotonic() < fin:
+                    dormir(espera_s)
+                    zombis, vivos = contar(pid)
+            if vivos > 0:
+                if _pty_ultimo_estado(root, pid) != "espera":
+                    if not en_seco:
+                        _pty_anotar(root, "espera", pid, zombis, vivos)
+                    lines.append(f"pty {pid}: {zombis} zombis pero {vivos} vivos,"
+                                 " sin reinicio (espera)")
+                if zombis >= tope_bloqueo:
+                    aviso = _pty_avisar_po(
+                        root, pid, f"{zombis} zombis con {vivos} vivos", en_seco)
+                    if aviso:
+                        lines.append(aviso)
+                continue
+        if en_seco:
+            lines.append(f"pty {pid}: reiniciaria ({zombis} zombis, sin trabajo vivo)")
+            continue
+        if _pty_terminar(pid):
+            _pty_anotar(root, "reinicio", pid, zombis, vivos)
+            lines.append(f"pty {pid}: reiniciado ({zombis} zombis, sin trabajo vivo)")
+        elif _pty_muerto(pid):
+            _pty_anotar(root, "externo", pid, zombis, vivos)
+            lines.append(f"pty {pid}: murio solo, nada que reiniciar")
+        else:
+            _pty_anotar(root, "fallo", pid, zombis, vivos)
+            lines.append(f"pty {pid}: no murio con TERM/KILL")
+            aviso = _pty_avisar_po(root, pid, "no muere con TERM/KILL", en_seco)
+            if aviso:
+                lines.append(aviso)
+    return lines
+
+def etiqueta_barrido(repo: str) -> str:
+    """Etiqueta launchd del job de barrido de un proyecto (alcance 3).
+
+    Igual forma que el job operativo (`cl.jitdata.<repo>.sweep`): el nombre
+    del repo saneado, sin espacios que rompan `launchctl`.
+    """
+    nombre = re.sub(r"[^A-Za-z0-9_.-]", "-", os.path.basename(os.path.abspath(repo)))
+    return f"cl.jitdata.{nombre}.sweep"
+
+def texto_plist_barrido(repo: str, wake_py: str | None = None,
+                        python: str | None = None, casa: str | None = None) -> str:
+    """Texto del plist launchd que corre `wake.py --sweep <repo>` cada 300 s.
+
+    Puro (sin escribir ni cargar nada): `instala_barrido` lo deja en
+    ~/Library/LaunchAgents para que `relay init` lo deje instalado.
+    `casa` es doble para los candados (por defecto, la casa actual).
+    """
+    repo = os.path.abspath(repo)
+    nombre = os.path.basename(repo)
+    wake_py = wake_py or os.path.abspath(__file__)
+    python = python or sys.executable
+    casa = casa or os.path.expanduser(str(Path.home()))
+    etiqueta = etiqueta_barrido(repo)
+    return f"""<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+\t<key>EnvironmentVariables</key>
+\t<dict>
+\t\t<key>PATH</key>
+\t\t<string>{casa}/.opencode/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+\t</dict>
+\t<key>Label</key>
+\t<string>{etiqueta}</string>
+\t<key>ProgramArguments</key>
+\t<array>
+\t\t<string>{python}</string>
+\t\t<string>{wake_py}</string>
+\t\t<string>--sweep</string>
+\t\t<string>{repo}</string>
+\t</array>
+\t<key>RunAtLoad</key>
+\t<true/>
+\t<key>StandardErrorPath</key>
+\t<string>{casa}/Library/Logs/{nombre}-sweep.log</string>
+\t<key>StandardOutPath</key>
+\t<string>{casa}/Library/Logs/{nombre}-sweep.log</string>
+\t<key>StartInterval</key>
+\t<integer>{BARRIDO_INTERVALO_S}</integer>
+\t<key>WorkingDirectory</key>
+\t<string>{repo}</string>
+</dict>
+</plist>
+"""
+
+def instala_barrido(repo: str, agentes: str | None = None,
+                     ejecuta=None) -> str:
+    """Deja el job de barrido del proyecto instalado (alcance 3: `relay init`).
+
+    Escribe el plist y lo carga con launchd. `agentes` y `ejecuta` son dobles
+    para los candados (por defecto, ~/Library/LaunchAgents y launchctl real).
+    Devuelve la ruta del plist.
+    """
+    if ejecuta is None:
+        def ejecuta(argv):
+            subprocess.run(argv, check=True)
+    if agentes is None:
+        agentes = os.path.expanduser("~/Library/LaunchAgents")
+    os.makedirs(agentes, exist_ok=True)
+    destino = os.path.join(agentes, etiqueta_barrido(repo) + ".plist")
+    with open(destino, "w", encoding="utf-8") as f:
+        f.write(texto_plist_barrido(repo))
+    try:
+        # El job puede venir ya cargado: el load sobre un job cargado falla.
+        # Descargar primero deja la instalación idempotente (instalar dos
+        # veces no rompe); si no estaba cargado, la descarga falla y se sigue.
+        ejecuta(["launchctl", "unload", "-w", destino])
+    except Exception:
+        pass
+    ejecuta(["launchctl", "load", "-w", destino])
+    return destino

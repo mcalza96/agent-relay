@@ -4,8 +4,9 @@ import os
 import sqlite3
 import sys
 import tempfile
-import unittest
 import threading
+import time
+import unittest
 from integracion import salta_en_rapido
 from pathlib import Path
 from unittest import mock
@@ -316,7 +317,10 @@ class LanzarTest(unittest.TestCase):
                 worker.join(5)
             self.assertFalse(worker.is_alive())
 
-    def test_registra_id_antes_de_que_termine_el_cli_real(self):
+    def test_registra_id_y_suelta_el_turno_antes_de_que_termine_el_cli_real(self):
+        # LANZAR-PARALELO: el turno se suelta al sessionID. El registro sigue
+        # visible mientras el CLI corre, pero try_launch_one ya volvió (antes:
+        # esperaba al fin del CLI reteniendo el tick).
         fifo = Path(self.tmp.name, "release")
         os.mkfifo(fifo)
         fd = os.open(fifo, os.O_RDWR | os.O_NONBLOCK)
@@ -337,7 +341,9 @@ class LanzarTest(unittest.TestCase):
             worker.start()
             try:
                 self.assertTrue(recorded.wait(3), "el ID debe registrarse mientras el proceso sigue vivo")
-                self.assertTrue(worker.is_alive())
+                worker.join(5)  # vuelve sin esperar al CLI: el turno queda suelto
+                self.assertFalse(worker.is_alive(), "el turno debe soltarse al sessionID")
+                self.assertEqual(results, ["ses_stream"])
                 self.assertEqual(inbox.launch_records(self.root)[0]["session"], "ses_stream")
                 self.assertEqual(lanzar._active_counts(self.root, self.db)[0], 1)
             finally:
@@ -345,7 +351,52 @@ class LanzarTest(unittest.TestCase):
                 worker.join(5)
                 os.close(fd)
             self.assertFalse(worker.is_alive())
-        self.assertEqual(results, ["ses_stream"])
+
+    def test_tres_pedidos_se_lanzan_en_menos_de_un_tick_con_cli_lento(self):
+        # LANZAR-PARALELO (dueño M-1610): el turno se suelta al sessionID y el
+        # stream sigue en un proceso separado. Tres lanzamientos secuenciales
+        # con un CLI falso que tarda LENTO s en terminar completan en menos de
+        # LENTO s (antes: 3 x LENTO, un lanzamiento por tick con el turno
+        # retenido; el tope real era ~12 devs/hora). El cupo MAX_GLOBAL se
+        # sigue respetando (ver test_dos_lanzadores_respetan_cupo_durante_arranque).
+        LENTO = 15
+        binario = Path(self.tmp.name, "fake-opencode-lento")
+        binario.write_text(
+            "#!/usr/bin/env python3\n"
+            "import json, sys, time\n"
+            "titulo = sys.argv[sys.argv.index('--title') + 1]\n"
+            "sid = 'ses_' + ''.join(c if c.isalnum() else '_' for c in titulo)\n"
+            "print(json.dumps({'sessionID': sid}), flush=True)\n"
+            f"time.sleep({LENTO})\n")
+        binario.chmod(0o700)
+        for n in (1, 2, 3):
+            self.enqueue(self.root, "PM-calidad", f"PAR-{n}", self._prompt(f"TO: dev PAR-{n}\nx"))
+            time.sleep(0.01)
+        inicio = time.monotonic()
+        sids = [lanzar.try_launch_one(self.root, opencode_bin=str(binario), db_path=self.db)
+                for _ in range(3)]
+        transcurrido = time.monotonic() - inicio
+        self.assertEqual(len(set(sids)), 3)
+        self.assertTrue(all(s and s.startswith("ses_") for s in sids))
+        self.assertEqual({e["session"] for e in inbox.launch_records(self.root)}, set(sids))
+        self.assertLess(transcurrido, LENTO,
+                        f"3 lanzamientos tardaron {transcurrido:.1f} s con un CLI de {LENTO} s")
+
+    def test_tick_log_no_pasa_de_N_lineas(self):
+        # LANZAR-PARALELO: tick.log llegó a 1.025.714 líneas / 61 MB sin
+        # rotación. El skip recorta a TICK_LOG_MAX_LINES (N declarado en
+        # lanzar.py con su justificación).
+        p = Path(self.root, ".lanzar", "tick.log")
+        p.parent.mkdir(parents=True, exist_ok=True)
+        # Líneas de ~120 B: el archivo supera _TICK_LOG_TRIM_BYTES y el skip
+        # debe recortarlo (el real llegó a 61 MB sin rotación).
+        p.write_text("".join(f"2026-11-21T00:00:00-03:00 tick omitido: relleno {i:06d} {'x' * 80}\n"
+                             for i in range(lanzar.TICK_LOG_MAX_LINES + 500)),
+                     encoding="utf-8")
+        lanzar._tick_skip(self.root, "prueba")
+        lineas = p.read_text(encoding="utf-8").splitlines()
+        self.assertLessEqual(len(lineas), lanzar.TICK_LOG_MAX_LINES)
+        self.assertTrue(lineas[-1].endswith("tick omitido: prueba"))
 
     def test_caida_tras_log_no_duplica_registro(self):
         self.enqueue(self.root, "PM-calidad", "CAL-99", self._prompt())
@@ -467,8 +518,7 @@ class LanzarTest(unittest.TestCase):
 
 @salta_en_rapido
 class LanzarHarnessDesconocidoTest(unittest.TestCase):
-    """Dueño M-429: camino Codex borrado, solo queda opencode. Solo queda este candado:
-    un pedido viejo encolado con harness desconocido no lanza (blocked + aviso al PM)."""
+    """Un pedido encolado con un harness sin puerto no lanza (blocked + aviso al PM)."""
     setUp, tearDown = LanzarTest.setUp, LanzarTest.tearDown
     enqueue, _prompt, _runner_once = LanzarTest.enqueue, LanzarTest._prompt, LanzarTest._runner_once
 
@@ -477,8 +527,7 @@ class LanzarHarnessDesconocidoTest(unittest.TestCase):
         (cola,) = glob.glob(os.path.join(self.root, ".lanzar", "*.json"))
         with open(cola, encoding="utf-8") as f:
             data = json.load(f)
-        # pedido encolado antes del borrado (recuperable desde 0ef2c41 cuando Codex tenga guard)
-        data["harness"] = "codex"
+        data["harness"] = "desconocido-x"
         with open(cola, "w", encoding="utf-8") as f:
             json.dump(data, f)
         self.assertIsNone(lanzar.try_launch_one(self.root, runner=self._runner_once(), db_path=self.db))

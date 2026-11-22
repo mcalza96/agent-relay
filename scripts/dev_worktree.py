@@ -8,6 +8,7 @@ import os
 import sys  # guarda __main__: sys.exit
 from dw import cierre as _cierre
 from dw import entrega as _entrega
+from dw import aprobaciones as _aprobaciones
 from dw import lineas as _lineas
 from dw import preview as _preview
 from dw import registro as _registro
@@ -65,6 +66,11 @@ def main(argv: list[str] | None = None) -> int:
                 parser.add_argument("--reporte", help="con --sin-merge: el reporte en gestión")
         elif action == "descartar":
             parser.add_argument("--motivo", required=True)
+    parser = sub.add_parser("aprobar", help="registra la firma propia sobre un HEAD exacto")
+    parser.add_argument("root", help="directorio inbox, no su carpeta padre")
+    parser.add_argument("--pr", type=int, required=True)
+    parser.add_argument("--sha", required=True, help="head exacto que se aprueba")
+    parser.add_argument("--nota")
     parser = sub.add_parser("mergear", help="PO: merge del head revisado, cierre y aviso al PM en un comando")
     parser.add_argument("root", help="directorio inbox, no su carpeta padre")
     who = parser.add_mutually_exclusive_group(required=True)
@@ -88,16 +94,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--por", required=True, help="tu buzón: quién lo baja")
     parser.add_argument("--motivo", required=True, help="por qué lo bajas")
     parser = sub.add_parser("linea", help="rama de integración del PM: un PR por lote")
-    parser.add_argument("op", choices=("abrir", "sincronizar"))
+    parser.add_argument("op", choices=("abrir", "sincronizar", "descartar"))
     parser.add_argument("root", help="directorio inbox, no su carpeta padre")
     parser.add_argument("--linea", required=True)
     parser.add_argument("--pm", help="abrir: PM dueño de la línea")
     parser.add_argument("--repo", help="abrir: checkout principal de la aplicación")
+    parser.add_argument("--motivo", help="descartar: por qué se abandona esta línea")
     args = ap.parse_args(argv)
     each = lambda fn: [fn(d["id"]) for d in _lineas._line_requests(args.root, args.linea) if d.get("linea_integrada")]
     try:
         if args.action == "entregar":
             result = _entrega.deliver(args.root, args.pedido, args.commit, os.getcwd())
+        elif args.action == "aprobar":
+            result = _aprobaciones.aprobar(args.root, args.pr, args.sha, args.nota)
         elif args.action == "reubicar":
             result = _cierre.rebase(args.root, args.pedido, db,
                 "continuar" if args.continuar else "abortar" if args.abortar else None)
@@ -108,8 +117,12 @@ def main(argv: list[str] | None = None) -> int:
                 if not args.pm or not args.repo:
                     raise ValueError("linea abrir requiere --pm y --repo")
                 result = _lineas.open_line(args.root, args.linea, args.pm, args.repo)
-            else:
+            elif args.op == "sincronizar":
                 result = _lineas.sync_line(args.root, args.linea)
+            else:
+                if not args.motivo:
+                    raise ValueError("linea descartar exige --motivo no vacío")
+                result = _cierre.descartar_linea(args.root, args.linea, args.motivo, db)
         elif args.action == "registrar-pr":
             fn = lambda pedido: _registro.register_pr(args.root, pedido, args.pr, args.sha, via_linea=bool(args.linea),
                                              sin_rojo=args.sin_rojo)

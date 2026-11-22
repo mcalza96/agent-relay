@@ -152,7 +152,7 @@ class UmbralesTest(unittest.TestCase):
             with open(os.path.join(gestion, "umbrales.json"), "w") as f:
                 json.dump({"claude_espera_s": 0,
                            "claude_intervalo_s": 0}, f)
-            inbox.send(root, "PM-cc", "dev", "hola")
+            inbox.send(root, "PM-cc", "dev", '[aviso] hola')
             antes_e, antes_o = (wake_claude.encontrar_sesion,
                                 wake_claude.sesion_ocupada)
             wake_claude.encontrar_sesion = lambda root, pm: "sid-x"

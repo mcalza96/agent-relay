@@ -67,12 +67,12 @@ class InboxTest(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_send_creates_the_mailbox_and_numbers_messages(self):
-        self.assertEqual(inbox.send(self.root, "PM-ui", "PM-ui-2", "SIM-26 closed", T0), "M-1")
-        self.assertEqual(inbox.send(self.root, "PM-ui", "PO", "second", T0), "M-2")
+        self.assertEqual(inbox.send(self.root, "PM-ui", "PM-ui-2", '[aviso] SIM-26 closed', T0), "M-1")
+        self.assertEqual(inbox.send(self.root, "PM-ui", "PO", '[aviso] second', T0), "M-2")
         ms = inbox.messages(self.root, "PM-ui")
         self.assertEqual([(m.id, m.sender, m.text, m.read) for m in ms],
-                         [("M-1", "PM-ui-2", "SIM-26 closed", "unread"),
-                          ("M-2", "PO", "second", "unread")])
+                         [("M-1", "PM-ui-2", "[aviso] SIM-26 closed", "unread"),
+                          ("M-2", "PO", "[aviso] second", "unread")])
 
     # Candado 2026-11-04: archivar saca filas del buzón vivo; el id siguiente no puede repetir
     # uno archivado (M-192 quedó dos veces en PO). PM-ui-2 no cuenta para PM-ui.
@@ -82,17 +82,17 @@ class InboxTest(unittest.TestCase):
         for name, mid in (("PM-ui-2026-10.md", 7), ("PM-ui-rescate-2026-11-04.md", 9), ("PM-ui-2-2026-10.md", 50)):
             with open(os.path.join(arch, name), "w", encoding="utf-8") as f:
                 f.write(inbox.HEADER.format(pm="x") + inbox.Message(f"M-{mid}", "PO", T0, "x", T0).row() + "\n")
-        self.assertEqual(inbox.send(self.root, "PM-ui", "PO", "nuevo", T0), "M-10")
-        self.assertEqual(inbox.send(self.root, "PM-ui-2", "PO", "nuevo", T0), "M-51")
+        self.assertEqual(inbox.send(self.root, "PM-ui", "PO", '[aviso] nuevo', T0), "M-10")
+        self.assertEqual(inbox.send(self.root, "PM-ui-2", "PO", '[aviso] nuevo', T0), "M-51")
 
     def test_pipes_and_newlines_survive(self):
-        inbox.send(self.root, "PM-ui", "PO", "a | b\nc", T0)
-        self.assertEqual(inbox.messages(self.root, "PM-ui")[0].text, "a \\| b c")
+        inbox.send(self.root, "PM-ui", "PO", '[aviso] a | b\nc', T0)
+        self.assertEqual(inbox.messages(self.root, "PM-ui")[0].text, "[aviso] a \\| b c")
         self.assertIn("a | b c", inbox.read(self.root, "PM-ui"))
 
     def test_ack_marks_read_and_reports_unknown_ids(self):
-        inbox.send(self.root, "PM-ui", "PO", "one", T0)
-        inbox.send(self.root, "PM-ui", "PO", "two", T0)
+        inbox.send(self.root, "PM-ui", "PO", '[aviso] one', T0)
+        inbox.send(self.root, "PM-ui", "PO", '[aviso] two', T0)
         self.assertEqual(inbox.ack(self.root, "PM-ui", ["M-1", "M-9"], "2026-10-30 01:00 -0300"),
                          ["M-9"])
         ms = inbox.messages(self.root, "PM-ui")
@@ -105,22 +105,22 @@ class InboxTest(unittest.TestCase):
         os.makedirs(os.path.join(self.root, "archivo"))
         with open(os.path.join(self.root, "archivo", "PM-ui-2026-10.md"), "w", encoding="utf-8") as f:
             f.write(inbox.Message("M-7", "PO", T0, "viejo", "2026-10-30 01:00 -0300").row() + "\n")
-        inbox.send(self.root, "PM-ui", "PO", "nuevo", T0)
+        inbox.send(self.root, "PM-ui", "PO", '[aviso] nuevo', T0)
         self.assertEqual(inbox.ack(self.root, "PM-ui", ["M-7", "M-8", "M-99"]), ["M-99"])
 
     # Candado buzon-propio: cada sesión ve solo su propio buzón. Con no leídos en PM-a y
     # PM-b, pending(root, "PM-a") menciona PM-a y nunca PM-b.
     def test_pending_solo_el_buzon_propio(self):
         self.assertEqual(inbox.pending(self.root, "PM-a"), "")
-        inbox.send(self.root, "PM-a", "PO", "one", T0)
-        inbox.send(self.root, "PM-b", "PO", "x", T0)
+        inbox.send(self.root, "PM-a", "PO", '[aviso] one', T0)
+        inbox.send(self.root, "PM-b", "PO", '[aviso] x', T0)
         out = inbox.pending(self.root, "PM-a")
         self.assertIn("[inbox] PM-a: 1 sin leer (M-1)", out)
         self.assertNotIn("PM-b", out)
         self.assertNotIn("If you are", out)
 
     def test_pending_sin_identidad_o_buzon_ajeno_no_imprime_nada(self):
-        inbox.send(self.root, "PM-a", "PO", "one", T0)
+        inbox.send(self.root, "PM-a", "PO", '[aviso] one', T0)
         self.assertEqual(inbox.pending(self.root, None), "")
         self.assertEqual(inbox.pending(self.root, ""), "")
         self.assertEqual(inbox.pending(self.root, "NoExiste"), "")
@@ -128,8 +128,8 @@ class InboxTest(unittest.TestCase):
     # Los buzones PO y PM-* se resuelven solo por el registro (.pm-sessions.json, siempre
     # activo); estos candados prueban la heurística, que sigue rigiendo para los demás buzones.
     def test_buzon_propio_orden_env_sesion_titulo_nada(self):
-        inbox.send(self.root, "rev-a", "PO", "one", T0)
-        inbox.send(self.root, "rev-b", "PO", "x", T0)
+        inbox.send(self.root, "rev-a", "PO", '[aviso] one', T0)
+        inbox.send(self.root, "rev-b", "PO", '[aviso] x', T0)
         db_path = os.path.join(self.tmp.name, "opencode.db")
         make_opencode_db(db_path, [("ses-A", self.root, "rev-a", 1, None)])
         with mock.patch.dict(os.environ, {"AGENT_RELAY_BUZON": "rev-b"}):
@@ -149,8 +149,8 @@ class InboxTest(unittest.TestCase):
     # Candado sesión: con dos sesiones top-level (A leyó PM-a, B leyó PM-b), la sesión A
     # recibe solo la línea de PM-a y B solo la de PM-b (cada sesión ve lo que ELLA leyó).
     def test_buzon_por_sesion_aisla_buzones(self):
-        inbox.send(self.root, "rev-a", "PO", "one", T0)
-        inbox.send(self.root, "rev-b", "PO", "x", T0)
+        inbox.send(self.root, "rev-a", "PO", '[aviso] one', T0)
+        inbox.send(self.root, "rev-b", "PO", '[aviso] x', T0)
         db_path = os.path.join(self.tmp.name, "opencode.db")
         make_opencode_db(db_path, [("ses-A", self.root, "rev-a", 1, None),
                                    ("ses-B", self.root, "rev-b", 2, None)])
@@ -174,8 +174,8 @@ class InboxTest(unittest.TestCase):
 
     # Candado: una sesión que leyó PM-a y después PM-b ve PM-b (gana la lectura más reciente).
     def test_ultima_lectura_gana(self):
-        inbox.send(self.root, "rev-a", "PO", "one", T0)
-        inbox.send(self.root, "rev-b", "PO", "x", T0)
+        inbox.send(self.root, "rev-a", "PO", '[aviso] one', T0)
+        inbox.send(self.root, "rev-b", "PO", '[aviso] x', T0)
         db_path = os.path.join(self.tmp.name, "opencode.db")
         make_opencode_db(db_path, [("ses-A", self.root, "rev-a", 1, None)])
         self.assertEqual(inbox.buzon_propio(self.root, sesion="ses-A", db_path=db_path), "rev-a")
@@ -189,10 +189,10 @@ class InboxTest(unittest.TestCase):
 
     # Candado: una lectura de un buzón de OTRA raíz no cuenta para esta.
     def test_lectura_de_otra_raiz_no_cuenta(self):
-        inbox.send(self.root, "rev-a", "PO", "one", T0)
+        inbox.send(self.root, "rev-a", "PO", '[aviso] one', T0)
         otro = os.path.join(self.tmp.name, "otro")
         os.makedirs(otro)
-        inbox.send(otro, "rev-a", "PO", "otra", T0)
+        inbox.send(otro, "rev-a", "PO", '[aviso] otra', T0)
         db_path = os.path.join(self.tmp.name, "opencode.db")
         make_opencode_db(db_path, [("ses-A", otro, "rev-a", 1, None)])
         with mock.patch.dict(os.environ, {}, clear=False):
@@ -205,9 +205,9 @@ class InboxTest(unittest.TestCase):
     # tiene que estar entre ellos: PO si lo leyó alguna vez, o nada; nunca PM-a. Sin
     # identidad, sigue ganando la última lectura.
     def test_buzon_propio_respeta_firmas_y_destinatario(self):
-        inbox.send(self.root, "rev-po", "X", "one", T0)
-        inbox.send(self.root, "rev-a", "X", "x", T0)
-        inbox.send(self.root, "rev-b", "X", "y", T0)
+        inbox.send(self.root, "rev-po", "X", '[aviso] one', T0)
+        inbox.send(self.root, "rev-a", "X", '[aviso] x', T0)
+        inbox.send(self.root, "rev-b", "X", '[aviso] y', T0)
         db_path = os.path.join(self.tmp.name, "opencode.db")
         db = sqlite3.connect(db_path)
         db.executescript(
@@ -281,7 +281,7 @@ class InboxTest(unittest.TestCase):
         self.assertIn(".wakes.log", src)
 
     def test_sin_db_sin_env_sin_titulo_vacio_y_exit_0(self):
-        inbox.send(self.root, "PM-a", "PO", "one", T0)
+        inbox.send(self.root, "PM-a", "PO", '[aviso] one', T0)
         missing = os.path.join(self.tmp.name, "no-existe.db")
         with mock.patch.dict(os.environ, {"OPENCODE_DB": missing}, clear=False):
             os.environ.pop("AGENT_RELAY_BUZON", None)
@@ -304,8 +304,8 @@ class InboxTest(unittest.TestCase):
             self.assertEqual(run(["pending", self.root, "--sesion", "ses-X"]), (0, ""))
 
     def test_check_flags_old_unread_only(self):
-        inbox.send(self.root, "PM-ui", "PO", "old", T0)
-        inbox.send(self.root, "PM-ui", "PO", "read", T0)
+        inbox.send(self.root, "PM-ui", "PO", '[aviso] old', T0)
+        inbox.send(self.root, "PM-ui", "PO", '[aviso] read', T0)
         inbox.ack(self.root, "PM-ui", ["M-2"])
         later = datetime.datetime.strptime("2026-10-30 06:40 -0300", inbox.FMT)
         flags = inbox.check(self.root, 4, later)
@@ -314,20 +314,20 @@ class InboxTest(unittest.TestCase):
 
     def test_bad_names_are_refused(self):
         with self.assertRaises(ValueError):
-            inbox.send(self.root, "../etc", "PO", "x")
-        self.assertEqual(run(["send", self.root, "--to", "PM ui", "--from", "PO", "x"])[0], 2)
+            inbox.send(self.root, "../etc", "PO", '[aviso] x')
+        self.assertEqual(run(["send", self.root, "--to", "PM ui", "--from", "PO", '[aviso] x'])[0], 2)
 
     # Candado DREAM-F8: --msg es alias del texto posicional (los prompts DREAM lo usan);
     # error si vienen ambos o ninguno. El posicional sigue funcionando (no-regresión).
     def test_send_msg_es_alias_del_texto(self):
         self.assertEqual(run(["send", self.root, "--to", "PM-a", "--from", "PO",
-                              "--msg", "hola alias"]), (0, "M-1\n"))
-        self.assertEqual([m.text for m in inbox.messages(self.root, "PM-a")], ["hola alias"])
+                              "--msg", '[aviso] hola alias']), (0, "M-1\n"))
+        self.assertEqual([m.text for m in inbox.messages(self.root, "PM-a")], ["[aviso] hola alias"])
 
     def test_send_msg_y_texto_ambos_o_ninguno_falla(self):
         self.assertEqual(run(["send", self.root, "--to", "PM-a", "--from", "PO",
-                              "--msg", "x", "y"])[0], 2)
-        self.assertEqual(run(["send", self.root, "--to", "PM-a", "--from", "PO"])[0], 2)
+                              "--msg", "x", '[aviso] y'])[0], 2)
+        self.assertEqual(run(["send", self.root, "--to", "PM-a", "--from", '[aviso] PO'])[0], 2)
         self.assertEqual(inbox.messages(self.root, "PM-a"), [])
 
     def test_send_dev_exige_sesion_viva_del_buzon_real(self):
@@ -342,7 +342,7 @@ class InboxTest(unittest.TestCase):
                        ("ses-dev", json.dumps({"text": "TO: dev-real\n\nEncargo"})))
 
         def enviar(buzon):
-            return inbox.main(["send", self.root, "--to", buzon, "--from", "PM-a", "encargo"])
+            return inbox.main(["send", self.root, "--to", buzon, "--from", "PM-a", "[aviso] encargo"])
 
         def rechazar(buzon):
             err = io.StringIO()
@@ -372,7 +372,7 @@ class InboxTest(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()) as out:
                 self.assertEqual(enviar("dev-real"), 0)
             self.assertEqual(out.getvalue(), "M-1\n")
-            self.assertEqual([m.text for m in inbox.messages(self.root, "dev-real")], ["encargo"])
+            self.assertEqual([m.text for m in inbox.messages(self.root, "dev-real")], ["[aviso] encargo"])
 
     def test_send_dev_con_to_generico_o_ausente_usa_ticket_del_pedido(self):
         qdir = os.path.join(self.root, ".lanzar")
@@ -396,23 +396,23 @@ class InboxTest(unittest.TestCase):
             for ticket, _ in casos:
                 with self.subTest(ticket=ticket):
                     buzon = f"dev-{ticket}"
-                    self.assertEqual(run(["send", self.root, "--to", buzon, "--from", "PM-a", "encargo"]),
+                    self.assertEqual(run(["send", self.root, "--to", buzon, "--from", "PM-a", '[aviso] encargo']),
                                      (0, "M-1\n"))
-                    self.assertEqual([m.text for m in inbox.messages(self.root, buzon)], ["encargo"])
+                    self.assertEqual([m.text for m in inbox.messages(self.root, buzon)], ["[aviso] encargo"])
 
     def test_send_sin_lanzamiento_solo_rechaza_dev(self):
         for buzon in ("PM-a", "PO", "claude", "codex"):
             with self.subTest(buzon=buzon):
-                self.assertEqual(run(["send", self.root, "--to", buzon, "--from", "PM-a", "aviso"]),
+                self.assertEqual(run(["send", self.root, "--to", buzon, "--from", "PM-a", '[aviso] aviso']),
                                  (0, "M-1\n"))
         with mock.patch.dict(os.environ, {"OPENCODE_DB": os.path.join(self.tmp.name, "sin.db")}):
-            self.assertEqual(run(["send", self.root, "--to", "dev-a", "--from", "PM-a", "aviso"]),
+            self.assertEqual(run(["send", self.root, "--to", "dev-a", "--from", "PM-a", '[aviso] aviso']),
                              (2, ""))
         self.assertFalse(os.path.exists(inbox.path_of(self.root, "dev-a")))
-        self.assertEqual(inbox.send(self.root, "PM-a", "lanzador", "terminó"), "M-2")
+        self.assertEqual(inbox.send(self.root, "PM-a", "lanzador", '[aviso] terminó'), "M-2")
 
     def test_concurrent_sends_keep_every_message(self):
-        threads = [threading.Thread(target=inbox.send, args=(self.root, "PM-ui", f"PM-{i}", "x"))
+        threads = [threading.Thread(target=inbox.send, args=(self.root, "PM-ui", f"PM-{i}", "[aviso] x"))
                    for i in range(20)]
         for t in threads:
             t.start()
@@ -422,9 +422,9 @@ class InboxTest(unittest.TestCase):
         self.assertEqual(sorted(ids, key=lambda i: int(i[2:])), [f"M-{i}" for i in range(1, 21)])
 
     def test_cli_round_trip_and_hook(self):
-        self.assertEqual(run(["send", self.root, "--to", "PM-a", "--from", "PO", "hi"]),
+        self.assertEqual(run(["send", self.root, "--to", "PM-a", "--from", "PO", '[aviso] hi']),
                          (0, "M-1\n"))
-        self.assertEqual(run(["send", self.root, "--to", "PM-b", "--from", "PO", "hey"]),
+        self.assertEqual(run(["send", self.root, "--to", "PM-b", "--from", "PO", '[aviso] hey']),
                          (0, "M-1\n"))
         # sin identidad el hook no imprime nada, pero no falla
         with mock.patch.dict(os.environ, {}, clear=False):
@@ -447,7 +447,7 @@ class InboxTest(unittest.TestCase):
             self.assertEqual(run(["ack", self.root, "PM-a", "M-1"]), (0, "ok\n"))
             self.assertEqual(run(["pending", self.root]), (0, ""))
             # la variable gana al --titulo: aunque pida PM-b, avisa PM-a
-            inbox.send(self.root, "PM-a", "PO", "otro")
+            inbox.send(self.root, "PM-a", "PO", '[aviso] otro')
             code, out = run(["pending", self.root, "--titulo", "PM-b"])
             self.assertEqual(code, 0)
             self.assertIn("PM-a: 1 sin leer", out)

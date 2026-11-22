@@ -1,0 +1,62 @@
+"""Candados ENTREGA-SUITE: `entregar` corre el gate sobre el commit antes del recibo.
+
+- gate rojo: no hay recibo y el error sube con los fallos;
+- gate verde: hay recibo;
+- el gate corre fuera de launch_lock (GATE-FUERA-CANDADO);
+- reentrega idempotente: devuelve el recibo sin correr el gate.
+"""
+import fcntl
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from integracion import salta_en_rapido
+import test_dev_worktree as fixtures  # noqa: E402
+from dw import entrega as dw_entrega, nucleo as dw_nucleo  # noqa: E402
+
+
+@salta_en_rapido
+class EntregaSuiteTest(fixtures.DevWorktreeFixture, unittest.TestCase):
+    def _entrega(self):
+        e = self.launch("T-9--PM-test--001")
+        return e, self.commit(e)
+
+    def _deliver(self, e, sha):
+        return dw_entrega.deliver(str(self.root), e["id"], sha, e["directory"])
+
+    def test_gate_rojo_no_deja_recibo_y_sube_los_fallos(self):
+        e, sha = self._entrega()
+        self.entrega_gate.side_effect = ValueError("gate en rojo: test_x")
+        with self.assertRaisesRegex(ValueError, "test_x"):
+            self._deliver(e, sha)
+        self.assertFalse(dw_nucleo.receipt(str(self.root), e["id"]).exists())
+
+    def test_gate_verde_deja_recibo_y_corre_fuera_del_candado(self):
+        e, sha = self._entrega()
+
+        def gate_verde(project, tip, ticket=None, pr=None, *, etapa=None, **_kw):
+            with open(self.root / ".lanzar" / ".lanzar.lock", "a+") as f:  # sondeo sin bloquear
+                try:
+                    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    self.fail("el gate corrió con launch_lock tomado")
+            self.assertEqual(etapa, "entrega")
+            return tip
+
+        self.entrega_gate.side_effect = gate_verde
+        data = self._deliver(e, sha)
+        self.assertEqual(data["commit"], sha)
+        self.assertTrue(dw_nucleo.receipt(str(self.root), e["id"]).exists())
+        self.assertEqual(self.entrega_gate.call_count, 1)
+
+    def test_reentrega_del_mismo_commit_no_corre_el_gate(self):
+        e, sha = self._entrega()
+        primero = self._deliver(e, sha)
+        self.entrega_gate.side_effect = AssertionError("no debe correr")
+        self.assertEqual(self._deliver(e, sha), primero)
+        self.assertEqual(self.entrega_gate.call_count, 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

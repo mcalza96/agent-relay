@@ -252,8 +252,10 @@ class ReworkTest(Base):
 
     def test_devuelto_de_claude_cuenta_como_devolucion(self):
         self.tickets("DREAM-X")
-        self.send("PM-a", "claude", "[devuelto] DREAM-X: falta candado",
-                  "2026-11-19 10:00 -0300")
+        with open(inbox_mod.path_of(self.root, "PM-a"), "w", encoding="utf-8") as f:
+            f.write(inbox_mod.HEADER.format(pm="PM-a") + inbox_mod.Message(
+                "M-1", "claude", "2026-11-19 10:00 -0300",
+                "[devuelto] DREAM-X: falta candado", "unread").row() + "\n")
         filas = dream.rework_pmpo(dream.buzones_pmpo(self.root),
                                   dream.gates_pmpo(self.gestion),
                                   dream.tickets_pmpo(self.gestion))

@@ -49,14 +49,27 @@ class Falso(puerto.Harness):
         """Marca la sesion como muerta (doble del "proceso existe" del adapter real)."""
         self._sesion(sid)["viva"] = False
 
-    def simular_pregunta(self, sid: str, texto: str) -> str:
+    def simular_pregunta(self, sid: str, texto: str, desde: str | None = None) -> str:
         """Abre un form en la sesion (doble de una pregunta nacida del turno)."""
         ses = self._sesion(sid)
         qid = f"q{len(self._preguntas.get(sid, [])) + 1}"
         self._preguntas.setdefault(sid, []).append(
-            {"id": qid, "texto": texto, "desde": _ahora_iso()})
+            {"id": qid, "texto": texto, "desde": desde or _ahora_iso()})
         ses["cambio"] = _ahora_iso()
         return qid
+
+    def simular_herramienta(self, sid: str, tool: str, inicio: str | None = None) -> dict:
+        """Marca una herramienta en curso en el turno (doble del tool en running).
+
+        `inicio` en iso (por defecto ahora): es el reloj del busy largo y del
+        tope de 5 min de forms. Un turno nuevo (`enviar`) o un corte
+        (`interrumpir`) la despeja, igual que en un harness real.
+        """
+        ses = self._sesion(sid)
+        corrida = {"tool": tool, "inicio": inicio or _ahora_iso()}
+        ses["turno"]["herramientas"].append(corrida)
+        ses["cambio"] = _ahora_iso()
+        return corrida
 
     # -- internas ---------------------------------------------------------
     def _sesion(self, sid: str) -> dict:
@@ -119,6 +132,7 @@ class Falso(puerto.Harness):
         if not ses["ocupada"]:
             return False
         ses["ocupada"] = False
+        ses["turno"]["herramientas"] = []
         ses["cambio"] = _ahora_iso()
         return True
 

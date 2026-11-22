@@ -1,9 +1,7 @@
-from contextlib import closing
 import json
 import os
 import shutil
 from pathlib import Path
-import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -16,8 +14,31 @@ from dw import cierre as dw_cierre, entrega as dw_entrega, gate as dw_gate, line
 import dev_worktree as dw
 import install
 import inbox
+import harness
 import pr_watch
 import worktree_fixture
+
+CANDADO_GLOBAL = True
+
+
+class HarnessEstadoFixture:
+    """Doble mínimo del puerto para los estados que consulta el núcleo."""
+
+    def __init__(self):
+        self.estados = {}
+
+    def crear(self, root):
+        return self
+
+    def estado(self, sid):
+        if sid not in self.estados:
+            raise KeyError(sid)
+        return {"estado": self.estados[sid]}
+
+    def lanzar(self, pedido):
+        pedido["ejecutar"]([], pedido["prompt"], pedido["directorio"],
+                           pedido["al_observar"],
+                           lambda line: json.loads(line).get("sessionID"))
 
 
 class DevWorktreeFixture:
@@ -51,10 +72,14 @@ class DevWorktreeFixture:
         # en tests se espía (no se toca la skill real ni la red).
         self.skill_mock = patch.object(dw_cierre, '_actualizar_skill_instalada')
         self.skill = self.skill_mock.start()
+        # ENTREGA-SUITE: entregar corre el gate sobre el commit; en tests se dobla
+        # (ningún test que entrega lanza la suite; test_entrega_suite lo configura).
+        self.entrega_gate_mock = patch.object(dw_entrega, '_gate')
+        self.entrega_gate = self.entrega_gate_mock.start().gate
         self.git('config', 'user.email', 'fixture@example.test')
         self.git('config', 'user.name', 'Fixture')
         self.git('config', 'core.hooksPath', '/dev/null')
-        (self.project / '.scrum.toml').write_text(f'gestion = "{self.root.parent}"\n')
+        (self.project / '.scrum.toml').write_text(f'gestion = "{self.root.parent}"\nmerge_autoriza = ["po", "tecnica"]\n')
         (self.project / '.gitignore').write_text('node_modules/\n')
         install.install(self.project)
         gate = self.project/'scripts/verificar-commit.sh'
@@ -63,16 +88,26 @@ class DevWorktreeFixture:
         self.git('commit', '-qm', 'Base del fixture')
         DevWorktreeTest.origin_local(self)  # los worktrees nacen de origin/main recién traído
         self.database = self.base/'runtime.db'
-        with closing(sqlite3.connect(self.database)) as db, db:
-            db.execute('create table session_v2(id text,time_busy int,time_idle int)')
+        self.harness_estado = HarnessEstadoFixture()
+        self.harness_mock = patch.object(
+            harness, 'cargar',
+            return_value=type('HarnessLoader', (), {
+                'CAPACIDADES': frozenset({harness.LANZAR}),
+                'crear': lambda _self, root: self.harness_estado,
+            })(),
+        )
+        self.harness_mock.start()
         self.env = patch.dict(os.environ, {'SCRUM_TEST_GATE_LOG':str(self.base/'gate.log'),
-                                          'SCRUM_TEST_RED':str(self.base/'gate-red')})
+                                          'SCRUM_TEST_RED':str(self.base/'gate-red'),
+                                          'OPENCODE_DB':str(self.database)})
         self.env.start()
 
     def tearDown(self):
         self.gh_mock.stop()
         self.lanzar_mock.stop()
         self.skill_mock.stop()
+        self.entrega_gate_mock.stop()
+        self.harness_mock.stop()
         self.env.stop()
         self.temp.cleanup()
 
@@ -93,7 +128,15 @@ class DevWorktreeFixture:
 
     def register_pr(self, entry, sha, pr=1, branch=None, linea=False):
         self.pr_number, self.pr_sha, self.pr_branch = pr, sha, branch or entry['branch']
+        self.approve_head(pr, sha)
         return dw_registro.register_pr(str(self.root), entry['id'], pr, sha, via_linea=linea)
+
+    def approve_head(self, pr, sha):
+        path = self.root.parent / '.sesiones' / 'aprobaciones.jsonl'
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open('a', encoding='utf-8') as f:
+            for por in ('po', 'tecnica'):
+                f.write(json.dumps({'pr': pr, 'sha': sha, 'por': por}) + '\n')
 
     def git(self, *args, repo=None):
         result = subprocess.run(['git','-C',str(repo or self.project),*args], capture_output=True,text=True,check=True)
@@ -105,7 +148,7 @@ class DevWorktreeFixture:
             entry['linea']=linea
         entry.update(dw_entrega.prepare(str(self.root),entry))
         with (self.root/'.lanzar/log').open('a') as f:f.write(json.dumps(entry)+'\n')
-        with closing(sqlite3.connect(self.database)) as db, db:db.execute('insert into session_v2 values(?,1,2)',(entry['session'],))
+        self.harness_estado.estados[entry['session']] = 'inactiva'
         return entry
 
     def commit(self, entry, text='entrega'):
@@ -222,9 +265,9 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         # bloqueando el retiro.
         e=self.launch();sha=self.commit(e);self.deliver(e,sha);self.integrate(e)
         (self.base/'gate-red').touch()  # marca roja: el cierre ya no la mira
-        with closing(sqlite3.connect(self.database)) as db, db:db.execute('update session_v2 set time_busy=3')
+        self.harness_estado.estados[e['session']] = 'ocupada'
         with self.assertRaisesRegex(ValueError,'idle'):self.close(e)
-        with closing(sqlite3.connect(self.database)) as db, db:db.execute('update session_v2 set time_busy=1')
+        self.harness_estado.estados[e['session']] = 'inactiva'
         (Path(e['directory'])/'resultado.txt').write_text('edición posterior')
         with self.assertRaisesRegex(ValueError,'sin commit'):self.close(e)
         self.assertTrue(Path(e['directory']).exists())
@@ -262,11 +305,8 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
 
     def test_runtime_desconocido_o_timestamps_iguales_no_autorizan_retiro(self):
         e=self.launch();sha=self.commit(e);self.deliver(e,sha);self.integrate(e)
-        with closing(sqlite3.connect(self.database)) as db, db:
-            db.execute('update session_v2 set time_busy=time_idle')
+        self.harness_estado.estados.pop(e['session'])
         with self.assertRaisesRegex(ValueError,'idle'):self.close(e)
-        with closing(sqlite3.connect(self.database)) as db, db:
-            db.execute('delete from session_v2')
         with self.assertRaisesRegex(ValueError,'idle'):self.close(e)
         self.assertTrue(Path(e['directory']).exists())
         # GATE-CACHE: registrar-pr ya corrió el gate una vez; cerrar falló en idle, antes del gate.
@@ -274,8 +314,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
 
     def test_sesion_borrada_por_el_reap_no_bloquea_el_cierre(self):
         e=self.launch();sha=self.commit(e);self.deliver(e,sha);self.integrate(e)
-        with closing(sqlite3.connect(self.database)) as db, db:
-            db.execute('delete from session_v2')
+        self.harness_estado.estados.pop(e['session'])
         (self.root/'.lanzar'/'.aviso-dev').write_text(e['session']+'\n')
         self.close(e)
         self.assertFalse(Path(e['directory']).exists())
@@ -341,7 +380,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
 
     def test_reubicar_exige_dev_terminado(self):
         a=self.launch();sha=self.commit(a);dw_entrega.deliver(str(self.root),a['id'],sha,a['directory'])
-        with closing(sqlite3.connect(self.database)) as db, db:db.execute('update session_v2 set time_busy=3')
+        self.harness_estado.estados[a['session']] = 'ocupada'
         with self.assertRaisesRegex(ValueError,'idle'):self.reubicar(a)
 
     def test_cerrar_acepta_sha_ancestro_que_contiene_el_merge(self):
@@ -885,7 +924,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         for buzon in ('PO', 'claude', 'PM-test'):
             avisos = inbox.messages(str(self.root), buzon)
             self.assertEqual(len(avisos), 1)
-            self.assertIn('[rojo-en-main]', avisos[0].text)
+            self.assertIn('[bloqueo] [rojo-en-main]', avisos[0].text)
             self.assertIn(rojo[:12], avisos[0].text)
             self.assertIn('#9', avisos[0].text)
             self.assertIn(verde[:12], avisos[0].text)
@@ -1185,6 +1224,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         # pedido entra por mergear solo si agrega hasta TOPE_RETOQUE líneas y su head pasa el gate.
         e = self.launch(); head = self.commit(e)       # rama del PO; nadie la registró como pedido
         merges, self.agrega = [], dw_cierre.TOPE_RETOQUE + 1
+        self.approve_head(7, head)
         def gh_extra(*args):
             if args[:2] == ('pr', 'merge'):
                 self.assertEqual(args[-2:], ('--match-head-commit', head))
@@ -1215,6 +1255,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         (self.project/'ajeno.txt').write_text('ajeno\n')
         self.git('add', 'ajeno.txt'); self.git('commit', '-qm', 'ajeno'); self.git('push', '-q', 'origin', 'main')
         self.head, merges = viejo, []
+        self.approve_head(7, viejo)
         def gh_extra(*args):
             if args[:2] == ('pr', 'merge'):
                 self.git('merge', '--ff-only', e['branch']); merges.append(args)
@@ -1230,6 +1271,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         self.assertFalse((self.base/'gate.log').exists())     # atrasado: ni se compila
         self.git('merge', '-q', '--no-edit', 'main', repo=e['directory'])
         self.head = self.git('rev-parse', 'HEAD', repo=e['directory'])
+        self.approve_head(7, self.head)
         with patch.object(dw_cierre, 'sync_main'):
             dw_cierre.mergear(str(self.root), None, 7, str(self.database))
         self.assertEqual(len(merges), 1)
@@ -1262,6 +1304,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         self.pr_number, self.pr_sha, self.pr_branch = 1, sha, e['branch']
         dw_registro.register_pr(str(self.root), e['id'], 1, sha,
                        sin_rojo='el PR solo debilita un test sin tocar producción; lo cubre --candados-ok')
+        self.approve_head(1, sha)
         dw_preview.register_preview(str(self.root), e['id'], 1, None, None, None, None)
         merges = []
         def gh_extra(*args):
@@ -1774,8 +1817,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
             ensure_ascii=False, indent=2) + "\n")
         with (self.root/'.lanzar/log').open('a') as f:
             f.write(json.dumps(entry) + '\n')
-        with closing(sqlite3.connect(self.database)) as db, db:
-            db.execute('insert into session_v2 values(?,1,2)', (entry['session'],))
+        self.harness_estado.estados[entry['session']] = 'inactiva'
         return entry
 
     def test_legada_codex_dev_registra_cierra(self):
@@ -1978,6 +2020,7 @@ class PRRegistrationTest(unittest.TestCase):
     commit = DevWorktreeFixture.commit
     deliver = DevWorktreeFixture.deliver
     register_pr = DevWorktreeFixture.register_pr
+    approve_head = DevWorktreeFixture.approve_head
     def test_cabeza_transplantada_se_rechaza_y_pide_reubicar(self):
         # Línea obligatoria: el transplante en rama paralela quedó prohibido (file-mode: el
         # cherry-pick con conflictos resueltos cambia el patch y la entrega queda viva para

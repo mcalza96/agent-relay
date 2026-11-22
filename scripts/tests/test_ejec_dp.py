@@ -109,7 +109,7 @@ class DPTest(unittest.TestCase):
 
     # --- 1. por buzon: ultimo wake, actividad, sin-leer con conteo ---
     def test_buzon_muestra_wake_actividad_y_conteos(self):
-        inbox.send(self.root, "PM-a", "PO", "uno", "2026-11-19 10:00 -0300")
+        inbox.send(self.root, "PM-a", "PO", '[aviso] uno', "2026-11-19 10:00 -0300")
         self.registro(**{"PM-a": "ses-A"})
         make_db(self.db, [("ses-A", tc_ago(2), 0, 1)])
         self.wakes("2026-11-19 11:58 -0300 PM-a woke ses-A for M-1")
@@ -123,7 +123,7 @@ class DPTest(unittest.TestCase):
 
     # --- 2. veredicto atasco: inactiva 15+ min Y mismo sin-leer en 3+ wakes ---
     def test_atasco_inactiva_y_repetido(self):
-        inbox.send(self.root, "PM-a", "PO", "uno", "2026-11-19 10:00 -0300")
+        inbox.send(self.root, "PM-a", "PO", '[aviso] uno', "2026-11-19 10:00 -0300")
         self.registro(**{"PM-a": "ses-A"})
         make_db(self.db, [("ses-A", tc_ago(20), 0, 1)])
         self.wakes(*(f"2026-11-19 11:{10 + i:02d} -0300 PM-a woke ses-A for M-1"
@@ -133,7 +133,7 @@ class DPTest(unittest.TestCase):
         self.assertEqual(len([f for f in flags if "ATASCO" in f]), 1)
 
     def test_activa_mas_repetido_no_es_atasco(self):
-        inbox.send(self.root, "PM-a", "PO", "uno", "2026-11-19 10:00 -0300")
+        inbox.send(self.root, "PM-a", "PO", '[aviso] uno', "2026-11-19 10:00 -0300")
         self.registro(**{"PM-a": "ses-A"})
         make_db(self.db, [("ses-A", tc_ago(2), 0, 1)])
         self.wakes(*(f"2026-11-19 11:{10 + i:02d} -0300 PM-a woke ses-A for M-1"
@@ -142,7 +142,7 @@ class DPTest(unittest.TestCase):
         self.assertEqual([f for f in flags if "ATASCO" in f], [])
 
     def test_inactiva_mas_primer_wake_no_es_atasco(self):
-        inbox.send(self.root, "PM-a", "PO", "uno", "2026-11-19 10:00 -0300")
+        inbox.send(self.root, "PM-a", "PO", '[aviso] uno', "2026-11-19 10:00 -0300")
         self.registro(**{"PM-a": "ses-A"})
         make_db(self.db, [("ses-A", tc_ago(20), 0, 1)])
         self.wakes("2026-11-19 11:58 -0300 PM-a woke ses-A for M-1")
@@ -150,7 +150,7 @@ class DPTest(unittest.TestCase):
         self.assertEqual([f for f in flags if "ATASCO" in f], [])
 
     def test_sin_sesion_registrada_no_es_atasco(self):
-        inbox.send(self.root, "PM-a", "PO", "uno", "2026-11-19 10:00 -0300")
+        inbox.send(self.root, "PM-a", "PO", '[aviso] uno', "2026-11-19 10:00 -0300")
         make_db(self.db, [])
         self.wakes(*(f"2026-11-19 11:{10 + i:02d} -0300 PM-a woke ses-X for M-1"
                       for i in range(5)))
@@ -166,7 +166,7 @@ class DPTest(unittest.TestCase):
         self.assertNotRegex(src, r"(?m)^UMBRALES\s*=")
         self.assertIn("umbrales.leer", src)
         self.assertFalse(hasattr(inbox, "UMBRALES"))
-        inbox.send(self.root, "PM-a", "PO", "uno", "2026-11-19 10:00 -0300")
+        inbox.send(self.root, "PM-a", "PO", '[aviso] uno', "2026-11-19 10:00 -0300")
         self.registro(**{"PM-a": "ses-A"})
         make_db(self.db, [("ses-A", tc_ago(20), 0, 1)])
         self.wakes(*(f"2026-11-19 11:{10 + i:02d} -0300 PM-a woke ses-A for M-1"
@@ -307,7 +307,7 @@ class DPTest(unittest.TestCase):
 
     def test_lanzables_libre_listado_choque_y_dep_no(self):
         self._status_lanzables()
-        inbox.send(self.root, "PM-a", "PO", "hola", "2026-11-19 10:00 -0300")
+        inbox.send(self.root, "PM-a", "PO", '[aviso] hola', "2026-11-19 10:00 -0300")
         self._ticket("QQ-1", ["scripts/a.py"])
         self._ticket("QQ-2", ["scripts/b.py"])
         self._ticket("QQ-3", ["scripts/x.py"])
@@ -331,7 +331,7 @@ class DPTest(unittest.TestCase):
         self.assertIn("QQ-1", po[0].text)
 
     def test_cli_check_muestra_diagnostico(self):
-        inbox.send(self.root, "PM-a", "PO", "uno", "2026-11-19 10:00 -0300")
+        inbox.send(self.root, "PM-a", "PO", '[aviso] uno', "2026-11-19 10:00 -0300")
         self.registro(**{"PM-a": "ses-A"})
         make_db(self.db, [("ses-A", tc_ago(20), 0, 1)])
         self.wakes(*(f"2026-11-19 11:{10 + i:02d} -0300 PM-a woke ses-A for M-1"
@@ -437,7 +437,7 @@ class OportunidadesTest(unittest.TestCase):
 
     # candado 1: cada uno de los 4 tipos dispara el aviso
     def test_los_4_tipos_disparan(self):
-        inbox.send(self.root, "PM-a", "PO", "hola", "2026-11-19 10:00 -0300")
+        inbox.send(self.root, "PM-a", "PO", '[aviso] hola', "2026-11-19 10:00 -0300")
         self.fila("QQ-1", estado="open 2026-11-19", dep="QQ-0")
         self.ticket("QQ-1", ["scripts/a.py"])
         d, git = self.repo()
@@ -471,7 +471,7 @@ class OportunidadesTest(unittest.TestCase):
 
     # candado 2: una lista igual no reenvia
     def test_lista_igual_no_reenvia(self):
-        inbox.send(self.root, "PM-a", "PO", "hola", "2026-11-19 10:00 -0300")
+        inbox.send(self.root, "PM-a", "PO", '[aviso] hola', "2026-11-19 10:00 -0300")
         self.fila("QQ-1", estado="open 2026-11-19", dep="QQ-0")
         self.ticket("QQ-1", ["scripts/a.py"])
         self.diagnostico()
@@ -483,7 +483,7 @@ class OportunidadesTest(unittest.TestCase):
     # candado F1: dos barridos seguidos con la misma lista y minutos
     # distintos dejan UN solo mensaje (firma estable por clave, no por texto)
     def test_firma_estable_entre_barridos(self):
-        inbox.send(self.root, "PM-a", "PO", "hola", "2026-11-19 10:00 -0300")
+        inbox.send(self.root, "PM-a", "PO", '[aviso] hola', "2026-11-19 10:00 -0300")
         self.fila("QQ-7", estado="reported 2026-11-19 11:30 -0300",
                   updated="2026-11-19 11:30 -0300")
         inbox.diagnostico(self.root, today=HOY, db_path=self.db)
@@ -497,7 +497,7 @@ class OportunidadesTest(unittest.TestCase):
 
     # F2: el item de PR registrado pide avisar a claude (el PO no mergea)
     def test_pr_registrado_avisa_a_claude(self):
-        inbox.send(self.root, "PM-a", "PO", "hola", "2026-11-19 10:00 -0300")
+        inbox.send(self.root, "PM-a", "PO", '[aviso] hola', "2026-11-19 10:00 -0300")
         self.entrega("QQ-9--PM-a--20261119110000-1", "PM-a", "QQ-9", pr=5,
                      hace_min=40)
         lineas, _ = self.diagnostico()
@@ -508,7 +508,7 @@ class OportunidadesTest(unittest.TestCase):
 
     # candado 3: una lista vacia no envia nada
     def test_lista_vacia_no_envia(self):
-        inbox.send(self.root, "PM-a", "PO", "hola", "2026-11-19 10:00 -0300")
+        inbox.send(self.root, "PM-a", "PO", '[aviso] hola', "2026-11-19 10:00 -0300")
         self.registro(**{"PM-a": "ses-A"})
         make_db(self.db, [("ses-A", tc_ago(2), 0, 1)])
         lineas, flags = self.diagnostico()
@@ -518,7 +518,7 @@ class OportunidadesTest(unittest.TestCase):
 
     # candado 4: el umbral sale de umbrales.json
     def test_umbral_desde_umbrales(self):
-        inbox.send(self.root, "PM-a", "PO", "hola", "2026-11-19 10:00 -0300")
+        inbox.send(self.root, "PM-a", "PO", '[aviso] hola', "2026-11-19 10:00 -0300")
         self.fila("QQ-7", estado="reported 2026-11-19 11:30 -0300",
                   updated="2026-11-19 11:30 -0300")
         lineas, _ = self.diagnostico()
@@ -531,7 +531,7 @@ class OportunidadesTest(unittest.TestCase):
         self.assertEqual([f for f in flags2 if "[oportunidades]" in f], [])
 
     def test_pm_con_pr_registrado_sigue_libre(self):
-        inbox.send(self.root, "PM-a", "PO", "hola", "2026-11-19 10:00 -0300")
+        inbox.send(self.root, "PM-a", "PO", '[aviso] hola', "2026-11-19 10:00 -0300")
         self.fila("QQ-1", estado="open 2026-11-19", dep="QQ-0")
         self.ticket("QQ-1", ["scripts/a.py"])
         self.entrega("QQ-9--PM-a--20261119120000-1", "PM-a", "QQ-9", pr=5)
@@ -539,7 +539,7 @@ class OportunidadesTest(unittest.TestCase):
         self.assertTrue(any("lanzable: QQ-1" in line for line in lineas))
 
     def test_pm_con_pr_registrado_bloquea_choque_con_sus_archivos(self):
-        inbox.send(self.root, "PM-a", "PO", "hola", "2026-11-19 10:00 -0300")
+        inbox.send(self.root, "PM-a", "PO", '[aviso] hola', "2026-11-19 10:00 -0300")
         self.fila("QQ-1", estado="open 2026-11-19", dep="QQ-0")
         self.ticket("QQ-1", ["scripts/a.py"])
         self.ticket("QQ-9", ["scripts/a.py"])
@@ -548,7 +548,7 @@ class OportunidadesTest(unittest.TestCase):
         self.assertFalse(any("lanzable: QQ-1" in line for line in lineas))
 
     def test_pm_con_dev_corriendo_no_es_libre(self):
-        inbox.send(self.root, "PM-a", "PO", "hola", "2026-11-19 10:00 -0300")
+        inbox.send(self.root, "PM-a", "PO", '[aviso] hola', "2026-11-19 10:00 -0300")
         self.fila("QQ-1", estado="open 2026-11-19", dep="QQ-0")
         self.ticket("QQ-1", ["scripts/a.py"])
         self.registro(**{"PM-a": "ses-A"})
@@ -561,7 +561,7 @@ class OportunidadesTest(unittest.TestCase):
         self.assertFalse(any("lanzable: QQ-1" in line for line in lineas))
 
     def test_traba_solo_si_dependencia_murio(self):
-        inbox.send(self.root, "PM-a", "PO", "hola", "2026-11-19 10:00 -0300")
+        inbox.send(self.root, "PM-a", "PO", '[aviso] hola', "2026-11-19 10:00 -0300")
         self.fila("QQ-1", estado="open 2026-11-19", dep="QQ-0")
         self.ticket("QQ-1", ["scripts/a.py"])
         self.fila("QQ-2", estado="open 2026-11-19", dep="QQ-9")
@@ -578,7 +578,7 @@ class OportunidadesTest(unittest.TestCase):
         self.assertIn("traba: QQ-8", texto)
 
     def test_cierre_solo_si_mergeado(self):
-        inbox.send(self.root, "PM-a", "PO", "hola", "2026-11-19 10:00 -0300")
+        inbox.send(self.root, "PM-a", "PO", '[aviso] hola', "2026-11-19 10:00 -0300")
         d, git = self.repo()
         base = git("rev-parse", "HEAD")
         git("checkout", "-b", "pm/y")

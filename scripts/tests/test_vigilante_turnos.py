@@ -172,16 +172,18 @@ class VigilanteTest(unittest.TestCase):
                          "sweep() llama a vigilar_turnos: doble corte con --reap (M-242)")
 
     def test_reap_corre_vigilar_turnos_bajo_candado(self):
-        """La única llamada viva a `vigilar_turnos` está en el bloque
-        `--reap` de `main()`, después de `_reap_try_lock`."""
+        """La única llamada viva a `vigilar_turnos` es vía `vigilar.ciclo` en el
+        bloque `--reap` de `main()`, después de `_reap_try_lock`."""
         import ast
         import inspect
         src = inspect.getsource(wake.main)
         tree = ast.parse(src)
-        self.assertIn("vigilar_turnos", src)
+        # `vigilar.ciclo` encadena vigilar_turnos (candado en test_frontera_adapters)
+        self.assertIn("vigilar_turnos", inspect.getsource(wake.vigilar.ciclo))
+        self.assertIn("vigilar.ciclo", src)
         self.assertIn("_reap_try_lock", src)
-        # vigilar_turnos aparece después de tomar el candado en main()
-        self.assertLess(src.index("_reap_try_lock"), src.index("vigilar_turnos"))
+        # el ciclo (y con él vigilar_turnos) corre después de tomar el candado
+        self.assertLess(src.index("_reap_try_lock"), src.index("vigilar.ciclo"))
 
 
 if __name__ == "__main__":

@@ -88,7 +88,7 @@ class BorradosTest(unittest.TestCase):
 
     def buzon(self, *boxes):
         for box in boxes:
-            inbox.send(self.root, box, "PO", "hola")
+            inbox.send(self.root, box, "PO", '[aviso] hola')
 
     def borrados_de(self, **kw):
         kw.setdefault("delete", self.borrados.append)

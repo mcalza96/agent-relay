@@ -1,8 +1,9 @@
-"""Reparto buzon->driver con el unico `.pm-sessions.json` (EJEC-0H r3).
+"""Reparto por el puerto con el unico `.pm-sessions.json` (EJEC-0H r3 + R2 M-432).
 
 Sin cuarto archivo: normaliza in-situ (plano o sin harness = opencode) y
-borra los legados. Alta por `registrar` con relevo, reparto al driver, caida
-a hook+check sin driver, y punta a punta con un codex falso.
+borra los legados. Alta por `registrar` con relevo, reparto al puerto del
+harness (`Harness.encontrar/estado/enviar`), caida a hook+check sin puerto, y
+punta a punta con un codex falso.
 """
 import contextlib
 import io
@@ -11,6 +12,7 @@ import os
 import stat
 import sys
 import tempfile
+import time
 import unittest
 from integracion import salta_en_rapido
 import unittest.mock  # noqa: F401  (patch.dict en el e2e)
@@ -149,60 +151,88 @@ class RegistrarTest(unittest.TestCase):
         self.assertIn("wake.py --pm", buf.getvalue())
 
 
+class PuertoFalso:
+    """Doble minimo del puerto para el reparto (sin procesos ni base real)."""
+
+    def __init__(self, sid="hilo-1", ocupada=False, enviar=None):
+        self.sid = sid
+        self.ocupada = ocupada
+        self.retorno_enviar = True if enviar is None else enviar
+        self.enviados = []
+
+    def encontrar(self, root, buzon):
+        return self.sid
+
+    def estado(self, sid):
+        return {"estado": "ocupada" if self.ocupada else "inactiva", "desde": ""}
+
+    def enviar(self, sid, texto):
+        self.enviados.append((sid, texto))
+        if isinstance(self.retorno_enviar, Exception):
+            raise self.retorno_enviar
+        return self.retorno_enviar
+
+
 class RepartoTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = os.path.join(self.tmp.name, "inbox")
         os.makedirs(self.root)
-        self.cmds = []
+        self.falso = PuertoFalso()
+        self.vistos = []
 
-        class R:
-            returncode = 0
-            stdout = ""
-            stderr = ""
-
-        self.R = R
-
-    def correr(self, cmd):
-        self.cmds.append(cmd)
-        return self.R()
+    def crear(self, harness, root):
+        self.vistos.append((harness, root))
+        return self.falso
 
     def registra(self, buzon, harness, sid):
         with pm_sessions.locked(self.root):
             records = pm_sessions.registry(self.root)
             records[buzon] = {"harness": harness, "id": sid}
             pm_sessions.save(self.root, records)
+        self.falso.sid = sid  # el puerto vigente coincide con el registro
 
-    def test_reparte_al_driver_del_harness(self):
+    def despierta(self, buzon, **kw):
+        kw.setdefault("espera", 0)
+        kw.setdefault("intervalo", 0)
+        return despertar.despertar(self.root, buzon, crear=self.crear, **kw)
+
+    def test_reparte_por_el_puerto_del_harness(self):
         self.registra("PM-c", "codex", "hilo-1")
-        rc, linea = despertar.despertar(self.root, "PM-c", correr=self.correr)
-        self.assertEqual((rc, linea), (0, None))
-        self.assertEqual(self.cmds, [[sys.executable,
-                                      os.path.join(ADAPTERS, "codex", "wake.py"),
-                                      self.root, "PM-c"]])
+        inbox.send(self.root, "PM-c", "PO", "[encargo] M-1 haz X")
+        rc, linea = self.despierta("PM-c")
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.vistos, [("codex", self.root)])
+        # el bucle compartido vuelve por mas y sale con nothing new unread;
+        # la evidencia del wake va al log (igual que los drivers)
+        self.assertEqual(linea, "nothing new unread")
+        self.assertEqual(self.falso.enviados[0][0], "hilo-1")
+        with open(os.path.join(self.root, ".wakes.log"), encoding="utf-8") as f:
+            self.assertIn("woke hilo-1", f.read())
 
-    def test_opencode_va_a_su_driver(self):
+    def test_opencode_va_por_el_puerto(self):
         self.registra("PM-a", "opencode", "ses-1")
-        rc, linea = despertar.despertar(self.root, "PM-a", correr=self.correr)
-        self.assertEqual((rc, linea), (0, None))
-        self.assertEqual(self.cmds[0][1],
-                         os.path.join(ADAPTERS, "opencode", "wake.py"))
+        inbox.send(self.root, "PM-a", "PO", "[encargo] M-2 haz Y")
+        rc, linea = self.despierta("PM-a")
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.vistos, [("opencode", self.root)])
+        self.assertEqual(linea, "nothing new unread")
+        self.assertEqual(self.falso.enviados[0][0], "ses-1")
 
     def test_sin_registro_cae_a_hook_check(self):
-        rc, linea = despertar.despertar(self.root, "PM-nadie", correr=self.correr)
+        rc, linea = self.despierta("PM-nadie")
         self.assertEqual(rc, 0)
         self.assertIn("hook+check", linea)
-        self.assertEqual(self.cmds, [])
+        self.assertEqual(self.vistos, [])
 
-    def test_sin_driver_cae_a_hook_check_y_deja_linea(self):
+    def test_sin_puerto_cae_a_hook_check_y_deja_linea(self):
         self.registra("PM-f", "fabuloso", "sid-1")
-        rc, linea = despertar.despertar(self.root, "PM-f", correr=self.correr)
+        rc, linea = despertar.despertar(self.root, "PM-f", espera=0, intervalo=0)
         self.assertEqual(rc, 0)
-        self.assertIn("sin driver", linea)
-        self.assertEqual(self.cmds, [])
+        self.assertIn("sin puerto para fabuloso", linea)
         with open(os.path.join(self.root, ".wakes.log"), encoding="utf-8") as f:
-            self.assertIn("sin driver para fabuloso", f.read())
+            self.assertIn("sin puerto para fabuloso", f.read())
 
     def test_inbox_js_invoca_al_despachador(self):
         with open(INBOX_JS, encoding="utf-8") as f:
@@ -239,10 +269,13 @@ class PuntaAPuntaCodexFalsoTest(unittest.TestCase):
         self.assertIn("nothing new unread", buf.getvalue())
         with open(os.path.join(root, ".wakes.log"), encoding="utf-8") as f:
             self.assertIn("woke hilo-e2e", f.read())
+        limite = time.monotonic() + 2
+        while not os.path.exists(log) and time.monotonic() < limite:
+            time.sleep(0.02)
+        self.assertTrue(os.path.exists(log), "Codex falso no escribió cola.log en 2 s")
         with open(log, encoding="utf-8") as f:
             cola = f.read()
-        self.assertIn("hilo-e2e", cola)
-        self.assertIn("--resume", cola)
+        self.assertIn("exec resume hilo-e2e", cola)
 
 
 if __name__ == "__main__":
