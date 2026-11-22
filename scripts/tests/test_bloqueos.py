@@ -17,7 +17,7 @@ import wake_nucleo
 class BloqueosTest(unittest.TestCase):
     def test_unico_por_pm_y_mensaje_concurrente_y_envio_fallido_reintentable(self):
         with tempfile.TemporaryDirectory() as root:
-            inbox.send(root, "PM-a", "PO", "tarea")
+            inbox.send(root, "PM-a", "PO", '[aviso] tarea')
             msgs = inbox.messages(root, "PM-a")
             with patch.object(inbox, "send", side_effect=OSError("fallo")):
                 wake_nucleo._notify_po_bloqueo(root, "PM-a", msgs, "sin sesión")
@@ -26,7 +26,7 @@ class BloqueosTest(unittest.TestCase):
                 list(pool.map(lambda _: wake_nucleo._notify_po_bloqueo(root, "PM-a", msgs, "sin sesión"), range(12)))
             self.assertEqual(len(inbox.messages(root, "PO")), 1)
             self.assertIn("[bloqueo] PM-a M-1", inbox.messages(root, "PO")[0].text)
-            inbox.send(root, "PM-b", "PO", "otra tarea")
+            inbox.send(root, "PM-b", "PO", '[aviso] otra tarea')
             wake_nucleo._notify_po_bloqueo(root, "PM-b", inbox.messages(root, "PM-b"), "sin sesión")
             self.assertEqual(len(inbox.messages(root, "PO")), 2)
             self.assertEqual(len(Path(root, wake_nucleo.BLOQUEO_LOG).read_text().splitlines()), 2)
@@ -34,13 +34,13 @@ class BloqueosTest(unittest.TestCase):
             self.assertEqual(len(inbox.messages(root, "PO")), 2)
             # Buzones sin sesión opencode por diseño no escalan: era ruido para el PO.
             for buzon in ("claude-code", "pr-watch", "dev-T-1"):
-                inbox.send(root, buzon, "PM-a", "x")
+                inbox.send(root, buzon, "PM-a", '[aviso] x')
                 wake_nucleo._notify_po_bloqueo(root, buzon, inbox.messages(root, buzon), "skipped sin sesión")
             self.assertEqual(len(inbox.messages(root, "PO")), 2)
 
     def test_umbral_no_alerta_reciente_si_alerta_antiguo(self):
         with tempfile.TemporaryDirectory() as root:
-            inbox.send(root, "PM-a", "PO", "reciente")
+            inbox.send(root, "PM-a", "PO", '[aviso] reciente')
             msgs = inbox.messages(root, "PM-a")
             wake_nucleo._stale_bloqueos(root, "PM-a", msgs)
             self.assertEqual(inbox.messages(root, "PO"), [])
