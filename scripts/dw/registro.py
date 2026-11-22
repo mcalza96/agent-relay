@@ -256,6 +256,24 @@ def _rechazo_congela(entry: dict, project: str, main: str, head: str) -> str | N
     return _congelado(g, archivos, t)
 
 
+def _exigir_adapters_en_files(entry: dict, project: str, base: str, head: str) -> bool:
+    cambios = git(project, "diff", "--name-only", base, head).splitlines()
+    toca_puerto = "scripts/harness.py" in cambios
+    toca_adapter = any(re.fullmatch(r"adapters/[^/]+/harness\.py", ruta) for ruta in cambios)
+    if not toca_puerto and not toca_adapter:
+        return False
+    if not toca_puerto:
+        return True
+    ticket = _ruta_ticket(entry)
+    if ticket is None:
+        raise ValueError("ticket que modifica scripts/harness.py no tiene archivo de ticket")
+    texto = ticket.read_text(encoding="utf-8")
+    seccion = texto.split("## Files", 1)[-1].split("\n## ", 1)[0]
+    if "adapters/*/harness.py" not in seccion:
+        raise ValueError("registrar-pr rechaza ticket que toca el puerto sin adapters/*/harness.py en Files")
+    return True
+
+
 
 def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: bool = False,
                  sin_rojo: str | None = None) -> dict:
@@ -291,6 +309,7 @@ def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: boo
     git(entry["project"], "fetch", "origin", "main")
     _traer_revision(entry["project"], pr, observado["pr_head"])
     main = git(entry["project"], "rev-parse", "refs/remotes/origin/main")
+    cambia_matriz_harness = _exigir_adapters_en_files(entry, entry["project"], main, observado["pr_head"])
     via = f"--linea {entry['linea']}" if entry.get("linea") else f"--pedido {request_id}"
     # CONGELA-EN-CODIGO: la PR cuyo diff toque una ruta congelada se rechaza
     # aquí, antes del gate, citando la decisión; exentos el dueño y el que
@@ -382,6 +401,8 @@ def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: boo
                 f"ahora {reciente['pr_head'][:12]}); revisa el nuevo head y repite "
                 "registrar-pr; no se registra")
         vigente.update(observado)
+        if cambia_matriz_harness:
+            vigente["harness_matrix_gate"] = True
         if excepcion is not None:
             vigente["sin_rojo"] = excepcion
         else:

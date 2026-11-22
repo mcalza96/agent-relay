@@ -18,6 +18,12 @@ from .nucleo import _ancestor, _commit, _link_modules, git
 
 
 GATE_LOCK = "/private/tmp/verificar-commit.lock"
+ENTORNO_SUITE = ("PATH", "HOME", "TMPDIR", "TMP", "TEMP", "LANG", "LC_ALL", "LC_CTYPE")
+# Only stable execution context crosses into the suite.
+# Management, harness and test controls stay outside this allowlist.
+# The incremental selector injects its import path as an explicit argument.
+# The semaphore slot and lock directory are explicit runtime values too.
+# Keep the allowlist closed when adding test-specific controls.
 
 
 # DREAM-UMBRALES §0 (dueño, M-189): el gate deja una fila por corrida en
@@ -580,46 +586,40 @@ def _gate_incremental(project: str, tip: str, modulos: list, base: str, ticket: 
     espera = 0.0
     salida = ""
     anterior = os.environ.get("PYTHONPATH")
-    os.environ["PYTHONPATH"] = dirdesc + (os.pathsep + anterior if anterior else "")
     try:
-        try:
-            import suite_semaforo
-            with suite_semaforo.con_cupo(preferente=clase == "bug") as espera:
-                buf = io.StringIO()
-                with contextlib.redirect_stdout(buf):
-                    codigo = _correr_en_temporal(project, tip, shlex.join(argv))
-                salida = buf.getvalue()
-                if salida:
-                    sys.stdout.write(salida)
-                if codigo:
-                    resultado = "rojo"
-                    fallos = _fallos_unittest(salida)
-                    raise ValueError(f"gate incremental rechazado ({codigo}); se conserva el worktree")
-                resultado = "ok-incremental"
-                fallos = []
-        except TopeExcedido:
-            resultado = "tope"
-            raise
-        finally:
-            total = time.monotonic() - t0
-            fila = {
-                "inicio": inicio,
-                "proyecto": os.path.basename(os.path.abspath(project)),
-                "ticket": ticket, "pr": pr, "clase": clase,
-                "sha": tip, "tree": tree,
-                "etapa": "incremental", "base": base, "modulos": modulos,
-                "gate_base": gate_base,
-                "espera_s": round(espera, 2),
-                "duracion_s": round(max(total - espera, 0.0)),
-                "resultado": resultado, "fallos": fallos, "carga_1m": carga,
-                "modo": "incremental"}
-            _anotar_conteo(fila, salida)
-            _registrar_gate(project, fila)
+        import suite_semaforo
+        with suite_semaforo.con_cupo(preferente=clase == "bug") as espera:
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                codigo = _correr_en_temporal(project, tip, shlex.join(argv), extra_env={
+                    "PYTHONPATH": dirdesc + (os.pathsep + anterior if anterior else "")})
+            salida = buf.getvalue()
+            if salida:
+                sys.stdout.write(salida)
+            if codigo:
+                resultado = "rojo"
+                fallos = _fallos_unittest(salida)
+                raise ValueError(f"gate incremental rechazado ({codigo}); se conserva el worktree")
+            resultado = "ok-incremental"
+            fallos = []
+    except TopeExcedido:
+        resultado = "tope"
+        raise
     finally:
-        if anterior is None:
-            os.environ.pop("PYTHONPATH", None)
-        else:
-            os.environ["PYTHONPATH"] = anterior
+        total = time.monotonic() - t0
+        fila = {
+            "inicio": inicio,
+            "proyecto": os.path.basename(os.path.abspath(project)),
+            "ticket": ticket, "pr": pr, "clase": clase,
+            "sha": tip, "tree": tree,
+            "etapa": "incremental", "base": base, "modulos": modulos,
+            "gate_base": gate_base,
+            "espera_s": round(espera, 2),
+            "duracion_s": round(max(total - espera, 0.0)),
+            "resultado": resultado, "fallos": fallos, "carga_1m": carga,
+            "modo": "incremental"}
+        _anotar_conteo(fila, salida)
+        _registrar_gate(project, fila)
     with verdes.open("a") as f:
         f.write(tree + "\n")
     return tip
@@ -740,7 +740,7 @@ def _politica_tests(project: str, temporal: str):
 
 
 def _correr_en_temporal(project: str, tip: str, comando: str, preparar=None, tope: int | None = None,
-                        despues=None):
+                        despues=None, extra_env=None):
     """Corre `comando` en un worktree temporal limpio de `tip` (bajo el semáforo
     de suites: un cupo por proceso, ver `suite_semaforo`) y lo retira.
     `preparar(directorio)` ajusta el árbol antes de correr; devuelve el código de salida.
@@ -765,9 +765,9 @@ def _correr_en_temporal(project: str, tip: str, comando: str, preparar=None, top
             _link_modules(project, temporal)
             if preparar:
                 preparar(temporal)
-            entorno = {k: v for k, v in os.environ.items()
-                       if k not in (suite_semaforo.SLOT_ENV, suite_semaforo.HIJO_ENV)}
+            entorno = {k: os.environ[k] for k in ENTORNO_SUITE if k in os.environ}
             entorno["VERIFICAR_COMMIT_LOCK_DIR"] = os.path.join(base, "lock")
+            entorno.update(extra_env or {})
             if indice is not None:
                 entorno[suite_semaforo.SLOT_ENV] = str(indice)
                 entorno[suite_semaforo.HIJO_ENV] = "1"

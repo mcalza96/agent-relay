@@ -560,6 +560,19 @@ def observa(gestion: str) -> str:
     ack, entregas, escapes = (fuentes["ack"], fuentes["entregas"],
                               fuentes["escapes"])
     L = [f"observa: {gestion}"]
+    if glob.glob(os.path.join(gestion, "epic-*", "tickets", "HARNESS-MATRIZ.md")):
+        try:
+            import sys
+            sys.path.insert(0, os.path.join(os.path.dirname(__file__)))
+            import harness as puerto
+            root = os.path.join(os.path.dirname(__file__), "..", "adapters")
+            for nombre in puerto.adaptadores(root):
+                m = puerto.validar_matriz(puerto.cargar(root, nombre), nombre)
+                pendientes = sum(v["estado"] == "pendiente" for v in m.values())
+                no_soporta = sum(v["estado"] == "no-soporta" for v in m.values())
+                L.append(f"harness {nombre}: pendientes={pendientes} no-soporta={no_soporta}")
+        except (ImportError, OSError, ValueError):
+            L.append("harness: matriz no disponible")
     if bloq is None:
         L.append(_ciego(1, "segundo-plano", "inbox/.bloqueos.log",
                         "el guard ya escribe `fecha sid \"cmd\" regla`"))

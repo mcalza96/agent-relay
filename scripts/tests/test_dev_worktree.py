@@ -76,6 +76,14 @@ class DevWorktreeFixture:
         # (ningún test que entrega lanza la suite; test_entrega_suite lo configura).
         self.entrega_gate_mock = patch.object(dw_entrega, '_gate')
         self.entrega_gate = self.entrega_gate_mock.start().gate
+        self.temporal_original = dw_gate._correr_en_temporal
+        def correr_temporal(*args, **kwargs):
+            extras = dict(kwargs.get('extra_env') or {})
+            extras.update({k: os.environ[k] for k in ('CONTEO', 'GATE_PID') if k in os.environ})
+            kwargs['extra_env'] = extras
+            return self.temporal_original(*args, **kwargs)
+        self.temporal_mock = patch.object(dw_gate, '_correr_en_temporal', side_effect=correr_temporal)
+        self.temporal_mock.start()
         self.git('config', 'user.email', 'fixture@example.test')
         self.git('config', 'user.name', 'Fixture')
         self.git('config', 'core.hooksPath', '/dev/null')
@@ -83,7 +91,10 @@ class DevWorktreeFixture:
         (self.project / '.gitignore').write_text('node_modules/\n')
         install.install(self.project)
         gate = self.project/'scripts/verificar-commit.sh'
-        gate.write_text('#!/bin/sh\nprintf "%s\\n" "$1" >> "$SCRUM_TEST_GATE_LOG"\ntest ! -e "$SCRUM_TEST_RED"\n')
+        gate.write_text(f'''#!/bin/sh
+printf "%s\\n" "$1" >> "{self.base}/gate.log"
+test ! -e "{self.base}/gate-red"
+''')
         self.git('add', '.')
         self.git('commit', '-qm', 'Base del fixture')
         DevWorktreeTest.origin_local(self)  # los worktrees nacen de origin/main recién traído
@@ -97,9 +108,7 @@ class DevWorktreeFixture:
             })(),
         )
         self.harness_mock.start()
-        self.env = patch.dict(os.environ, {'SCRUM_TEST_GATE_LOG':str(self.base/'gate.log'),
-                                          'SCRUM_TEST_RED':str(self.base/'gate-red'),
-                                          'OPENCODE_DB':str(self.database)})
+        self.env = patch.dict(os.environ, {'OPENCODE_DB':str(self.database)})
         self.env.start()
 
     def tearDown(self):
@@ -107,6 +116,7 @@ class DevWorktreeFixture:
         self.lanzar_mock.stop()
         self.skill_mock.stop()
         self.entrega_gate_mock.stop()
+        self.temporal_mock.stop()
         self.harness_mock.stop()
         self.env.stop()
         self.temp.cleanup()

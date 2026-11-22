@@ -1,9 +1,9 @@
 """Puerto opencode: las primitivas de vigilancia contra la base real (paso 3).
 
 El nucleo (`scripts/vigilar.py`) decide la politica; este adapter solo la
-ejecuta contra la base de opencode y su CLI. Sin `lanzar` ni
-`instalar_guard` (pasos 4-5): no estan en `CAPACIDADES` y fallan como no
-soportados.
+ejecuta contra la base de opencode y su CLI. `lanzar` esta verificado;
+`instalar_guard` queda `pendiente GUARD-PUERTO` (no se implementa aqui) y
+falla como no soportado, igual que cualquier capacidad no verificada.
 
 Lecturas abren la base en modo solo-lectura; las escrituras van por el CLI
 (`session.prompt`, `session.interrupt`, `session.form.list`,
@@ -47,8 +47,13 @@ import pm_sessions  # noqa: E402
 import umbrales  # noqa: E402
 import wake_nucleo  # noqa: E402
 
-CAPACIDADES = frozenset({puerto.BASICA, puerto.HISTORIAL, puerto.INTERRUMPIR,
-                         puerto.PREGUNTAS, puerto.BORRAR, puerto.LANZAR})
+CAPACIDADES = puerto.matriz(
+    {puerto.GUARD: "GUARD-PUERTO",
+     puerto.ENTORNO: "HARNESS-MATRIZ-F2", puerto.PERMISOS_RESUME: "HARNESS-MATRIZ-F2",
+     puerto.MODELO_POR_ROL: "HARNESS-MATRIZ-F2", puerto.CUOTA: "HARNESS-MATRIZ-F2",
+     puerto.ANCLA_COMPACTACION: "HARNESS-MATRIZ-F2"},
+    "scripts/tests/test_harness_contrato.py::ContratoParametrizadoTest (opencode, dobles)")
+BINARIO_HUMO = "opencode"
 
 DB = os.environ.get("OPENCODE_DB", os.path.expanduser("~/.local/share/opencode/opencode.db"))
 
@@ -99,7 +104,7 @@ def _iso(ms) -> str:
 class Opencode(puerto.Harness):
     """Ejecuta el contrato contra la base y el CLI de opencode."""
 
-    CAPACIDADES = CAPACIDADES
+    CAPACIDADES = frozenset(k for k, v in CAPACIDADES.items() if v["estado"] == "verificado")
 
     def lanzar(self, pedido: dict) -> str:
         puerto.exigir(self._capacidades, puerto.LANZAR, "lanzar")
