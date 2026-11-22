@@ -64,6 +64,7 @@ ESPERADOS = {
     "codex_ocupada_frescura_s": 900,
     "opencode_wait_s": 1800, "opencode_poll_s": 20,
     "idle_s": 1200, "stale_s": 43200,
+    "barrido_intervalo_s": 300,
     "recent_ms": 1800000, "job_tope_ms": 1800000,
     "inactividad_min": 60, "bloqueo_stale_min": 10,
     "pausa_idle_s": 300, "pausa_alerta_s": 900,
