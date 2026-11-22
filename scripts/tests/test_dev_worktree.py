@@ -914,7 +914,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         for buzon in ('PO', 'claude', 'PM-test'):
             avisos = inbox.messages(str(self.root), buzon)
             self.assertEqual(len(avisos), 1)
-            self.assertIn('[rojo-en-main]', avisos[0].text)
+            self.assertIn('[bloqueo] [rojo-en-main]', avisos[0].text)
             self.assertIn(rojo[:12], avisos[0].text)
             self.assertIn('#9', avisos[0].text)
             self.assertIn(verde[:12], avisos[0].text)

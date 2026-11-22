@@ -70,17 +70,17 @@ class PMSigueConPRTest(unittest.TestCase):
     def test_pm_con_pr_y_sin_devs_es_libre(self):
         libres = inbox._pms_libres(self.root, None)
         self.assertEqual(libres, [])
-        inbox.send(self.root, "PM-a", "PO", "hola", "2026-11-19 10:00 -0300")
+        inbox.send(self.root, "PM-a", "PO", '[aviso] hola', "2026-11-19 10:00 -0300")
         self.entrega_pr("QQ-9--PM-a--20261119120000-1", "PM-a", "QQ-9")
         self.assertEqual(inbox._pms_libres(self.root, None), ["PM-a"])
 
     def test_pm_con_dev_corriendo_no_es_libre(self):
-        inbox.send(self.root, "PM-a", "PO", "hola", "2026-11-19 10:00 -0300")
+        inbox.send(self.root, "PM-a", "PO", '[aviso] hola', "2026-11-19 10:00 -0300")
         self.doble_devs.return_value = {"PM-a": ["QQ-1"]}
         self.assertEqual(inbox._pms_libres(self.root, None), [])
 
     def test_ticket_sin_choque_con_pr_es_lanzable(self):
-        inbox.send(self.root, "PM-a", "PO", "hola", "2026-11-19 10:00 -0300")
+        inbox.send(self.root, "PM-a", "PO", '[aviso] hola', "2026-11-19 10:00 -0300")
         self.fila("QQ-1", estado="open 2026-11-19", dep="QQ-0")
         self.ticket("QQ-1", ["scripts/a.py"])
         self.ticket("QQ-9", ["scripts/z.py"])
@@ -90,7 +90,7 @@ class PMSigueConPRTest(unittest.TestCase):
 
     # --- candado 2: ticket que toca un archivo del PR abierto no es lanzable ---
     def test_ticket_con_choque_con_pr_no_es_lanzable(self):
-        inbox.send(self.root, "PM-a", "PO", "hola", "2026-11-19 10:00 -0300")
+        inbox.send(self.root, "PM-a", "PO", '[aviso] hola', "2026-11-19 10:00 -0300")
         self.fila("QQ-1", estado="open 2026-11-19", dep="QQ-0")
         self.ticket("QQ-1", ["scripts/a.py"])
         self.ticket("QQ-9", ["scripts/a.py"])
@@ -99,8 +99,8 @@ class PMSigueConPRTest(unittest.TestCase):
         self.assertFalse(any("lanzable: QQ-1" in line for line in lineas))
 
     def test_choque_con_pr_es_por_linea(self):
-        inbox.send(self.root, "PM-a", "PO", "hola", "2026-11-19 10:00 -0300")
-        inbox.send(self.root, "PM-b", "PO", "hola", "2026-11-19 10:00 -0300")
+        inbox.send(self.root, "PM-a", "PO", '[aviso] hola', "2026-11-19 10:00 -0300")
+        inbox.send(self.root, "PM-b", "PO", '[aviso] hola', "2026-11-19 10:00 -0300")
         self.fila("QQ-1", lane="pm/a", estado="open 2026-11-19", dep="QQ-0")
         self.ticket("QQ-1", ["scripts/a.py"])
         self.fila("QQ-2", lane="pm/b", estado="open 2026-11-19", dep="QQ-0")
