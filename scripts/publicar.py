@@ -2,7 +2,7 @@
 """Publica el binario como release en agent-relay-releases (DIST-PUBLICAR).
 
 Solo stdlib. La publica solo el dueño (o `mergear`, si se automatiza):
-el PM y los devs no publican. Crea el release con `gh release create`
+dev, PM y PO no publican. Crea el release con `gh release create`
 en el repo de releases: tag = versión del binario (short sha de
 `build.prepara`), assets = relay.pyz + su .sha256.
 
@@ -13,6 +13,8 @@ tests usan un `gh` simulado y un repo temporal.
 from __future__ import annotations
 
 import argparse
+import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -46,6 +48,37 @@ def tag_existe(gh: str, releases: str, tag: str) -> bool:
     return r.returncode == 0
 
 
+def rol_sesion(repo: Path) -> tuple[str | None, str | None]:
+    """Resuelve la identidad vigente igual que el guard: worktree dev o buzón.
+
+    Una sesión sin marca de relay es el dueño interactivo, que conserva permiso.
+    """
+    for checkout in {repo.resolve(), Path.cwd().resolve()}:
+        try:
+            pointer = (checkout / ".git").read_text(encoding="utf-8").strip()
+            if pointer.startswith("gitdir: "):
+                gitdir = (checkout / pointer[8:]).resolve()
+                ficha = json.loads((gitdir / "scrum-dev.json").read_text(encoding="utf-8"))
+                if ficha.get("directory") and Path(ficha["directory"]).resolve() == checkout:
+                    return "dev", "worktree-dev"
+        except (OSError, ValueError, json.JSONDecodeError):
+            pass
+    buzon = os.environ.get("AGENT_RELAY_BUZON", "").strip()
+    if buzon == "PO":
+        return "po", "AGENT_RELAY_BUZON"
+    if buzon.startswith("PM-"):
+        return "pm", "AGENT_RELAY_BUZON"
+    return None, None
+
+
+def exige_dueno(repo: Path) -> None:
+    rol, detalle = rol_sesion(repo)
+    if rol:
+        raise ValueError("bloqueado: publicar-solo-dueno (%s, %s). "
+                         "Solo el dueño publica releases en agent-relay-releases."
+                         % (rol, detalle))
+
+
 def publicar(repo: Path, salida: Path, gh: str = "gh",
              releases: str = RELEASES, notas: str | None = None,
              ) -> tuple[str, Path, Path]:
@@ -54,6 +87,7 @@ def publicar(repo: Path, salida: Path, gh: str = "gh",
     Lanza ValueError con el motivo del rechazo (árbol sucio, fuera de
     main, tag repetido, fallo de gh).
     """
+    exige_dueno(repo)
     version, head = build.prepara(repo)
     if not esta_en_main(repo, head):
         raise ValueError("commit %s no está en origin/main: "
