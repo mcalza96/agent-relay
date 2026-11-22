@@ -111,8 +111,11 @@ def main(argv=None) -> int:
         fila = programar(args.gestion, args.cierre, args.indicador, args.proyecto)
     else:
         ruta = os.path.join(args.gestion, ".sesiones", ARCHIVO)
-        with open(ruta, encoding="utf-8") as f:
-            filas = [json.loads(linea) for linea in f if linea.strip()]
+        try:
+            with open(ruta, encoding="utf-8") as f:
+                filas = [json.loads(linea) for linea in f if linea.strip()]
+        except FileNotFoundError:
+            filas = []
         hechas = {(f.get("medicion_de"), f.get("indicador_objetivo"), f.get("proyecto"))
                   for f in filas if f.get("tipo") == "medicion_realizada"}
         ahora = dt.datetime.now(dt.timezone.utc)
