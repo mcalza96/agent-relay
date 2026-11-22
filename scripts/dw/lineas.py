@@ -7,6 +7,7 @@ import json
 import os
 import re
 import subprocess
+from urllib.parse import quote
 from .nucleo import MARKER, _ancestor, _binding, _clean, _commit, _entry, _gitdir, _idle, _line_path, _link_modules, _main_fresco, _traer_main, git, line, metadata, receipt
 
 
@@ -363,5 +364,56 @@ def close_line(root: str, name: str, integrated_sha: str, db_path: str, synchron
             git(project, "worktree", "remove", directory)
         git(project, "update-ref", "-d", f"refs/heads/{ln['branch']}", head)
         ln.update(status="closed", closed=sha, cerrados=closed, sin_integrar=left)
+        inbox.write_request(str(path), ln)
+        return ln
+
+
+def discard_line(root: str, name: str, reason: str) -> dict:
+    """Archiva una línea sin merge: cierra su PR, conserva la rama remota y libera su nombre."""
+    import inbox
+    import pr_watch
+    from datetime import datetime
+    if not reason or not reason.strip():
+        raise ValueError("linea descartar exige --motivo no vacío")
+    path = _line_path(root, name)
+    if not path.is_file():
+        raise ValueError(f"la línea {name} no existe")
+    ln = json.loads(path.read_text())
+    if ln.get("status") == "discarded":
+        return ln
+    if ln.get("status") != "open":
+        raise ValueError(f"la línea {name} no está abierta")
+    pending = _line_requests(root, name)
+    integrated = [d for d in pending if d.get("linea_integrada")]
+    _on_line(ln)
+    pr = _pr_de_linea(root, name)
+    project, branch = ln["project"], ln["branch"]
+    head = git(project, "rev-parse", f"refs/heads/{branch}")
+    name_with_owner = pr_watch._origin_name(git(project, "config", "--get", "remote.origin.url"))
+    if pr is not None:
+        details = json.loads(pr_watch._gh(project, "api", f"repos/{name_with_owner}/pulls/{pr}"))
+        if details.get("state") == "open" and details.get("merged") is not True:
+            pr_watch._gh(project, "pr", "close", str(pr))
+    archived = f"archive/{branch}-{head[:8]}"
+    pr_watch._gh(project, "api", "--method", "POST",
+                 f"repos/{name_with_owner}/branches/{quote(branch, safe='')}/rename",
+                 "-f", f"new_name={archived}")
+    with inbox.launch_lock(root):
+        current = json.loads(path.read_text())
+        if current.get("status") != "open" or git(project, "rev-parse", f"refs/heads/{branch}") != head:
+            raise ValueError("la línea cambió durante el descarte; no se retiró localmente")
+        for delivery in integrated:
+            receipt_path = receipt(root, delivery["id"])
+            data = json.loads(receipt_path.read_text())
+            if data.get("status") == "delivered":
+                for key in ("linea_integrada", "pr", "pr_head", "preview"):
+                    data.pop(key, None)
+                inbox.write_request(str(receipt_path), data)
+        git(project, "worktree", "unlock", ln["directory"])
+        git(project, "worktree", "remove", "--force", ln["directory"])
+        git(project, "update-ref", "-d", f"refs/heads/{branch}", head)
+        ln.update(status="discarded", motivo=reason.strip(),
+                  fecha=datetime.now().astimezone().isoformat(timespec="seconds"),
+                  archivada=archived, devueltos=[d["id"] for d in integrated])
         inbox.write_request(str(path), ln)
         return ln
