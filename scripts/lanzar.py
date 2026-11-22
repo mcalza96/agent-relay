@@ -2,13 +2,14 @@
 """Política común del lanzador: cola, tick, cupo, recibo y CLI con sesión propia.
 
 Vive en el núcleo (`scripts/`), no en un adapter. El plugin arranca
-`adapters/opencode/lanzar.py`, que aporta lo único propio de ese harness (su
-base, sus claims y su nombre) y se sustituye por este módulo en `sys.modules`
-para que `import lanzar` desde ambas rutas sea el mismo objeto.
+`adapters/opencode/lanzar.py`, que solo aporta lo propio de ese harness (sus
+lecturas de DB/claims y su nombre) y delega aquí; no hay política en el adapter.
 
 El cupo NO abre la base de ningún harness: le pregunta a cada adapter, por su
 puerto, qué pedidos siguen vivos (`activas()`). Ante un error del puerto,
-cuenta el pedido: no se inventan cupos libres.
+cuenta el pedido: no se inventan cupos libres. Tampoco resolvemos aquí la ruta
+de esa base: `db_path` es una opción opaca que el adapter de opencode acepta o
+resuelve por su cuenta.
 """
 from __future__ import annotations
 
@@ -34,11 +35,12 @@ import dev_worktree  # noqa: E402
 import relay  # noqa: E402
 
 MAX_GLOBAL = 10
-# Nombre del harness propio y primitivas que leen su DB/claims: los inyecta
+# Nombre del harness propio y observaciones que leen su DB/claims: los inyecta
 # el adapter al cargarse (ver adapters/opencode/lanzar.py). Ninguno es una
-# decisión de política: son datos y observaciones del runtime.
+# decisión de política: son datos y observaciones del runtime. El núcleo no
+# nombra ni resuelve la ruta de la base de ningún harness: `db_path` es una
+# opción opaca que el adapter acepta o resuelve por su cuenta.
 PROPIO = None
-DB = os.environ.get("OPENCODE_DB")
 ADAPTERS = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "adapters"))
 
 # LANZAR-PARALELO (dueño M-1610, PO M-1612): tick.log sin rotación llegó a
@@ -102,7 +104,7 @@ def _load_queue(root: str) -> list[dict]:
     return out
 
 
-def _active_counts(root: str, db_path: str = DB) -> tuple[int, dict[str, int], list[dict]]:
+def _active_counts(root: str, db_path: str | None = None) -> tuple[int, dict[str, int], list[dict]]:
     """Cupo: sesiones vivas según el puerto de cada harness + reservas sin sesión."""
     entries = inbox.launch_records(root)
     reservations = []
@@ -157,7 +159,7 @@ def _record_session_locked(root: str, entry: dict, sid: str) -> None:
         pass
 
 
-def try_launch_one(root: str, opencode_bin: str | None = None, runner=None, db_path: str = DB, project: str | None = None) -> str | None:
+def try_launch_one(root: str, opencode_bin: str | None = None, runner=None, db_path: str | None = None, project: str | None = None) -> str | None:
     """Reserva bajo candado; ejecutar y esperar al CLI nunca retiene ese candado."""
     if not os.path.isdir(root):
         raise FileNotFoundError(f"no existe el buzón {root}")
@@ -361,7 +363,7 @@ def _leyendo_salida(ejecutar):
     return corre
 
 
-def _launch_entry(root: str, entry: dict, opencode_bin: str | None, runner, db_path: str = DB) -> str | None:
+def _launch_entry(root: str, entry: dict, opencode_bin: str | None, runner, db_path: str | None = None) -> str | None:
     sid = None
     cli_attempted = False
 
@@ -448,7 +450,7 @@ def _notify_launch_error(root: str, entry: dict, msg: str) -> None:
         pass
 
 
-def _reap_failed(root: str, db_path: str = DB) -> None:
+def _reap_failed(root: str, db_path: str | None = None) -> None:
     """Si una sesión activa terminó failed sin mandar buzón, avisa al PM."""
     lp = log_path(root)
     try:

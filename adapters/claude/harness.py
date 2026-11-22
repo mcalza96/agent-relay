@@ -194,20 +194,8 @@ class Claude(puerto.Harness):
         return bool(ok)
 
     def activas(self, root: str, entradas: list[dict]) -> list[dict]:
-        """Cupo de Claude: lo dice el estado de la sesion CLI (transcript).
-        Ante un id que no se puede observar, cuenta el pedido."""
-        self._pide("activas", root)
-        vivos = []
-        for entry in entradas:
-            sid = entry.get("session")
-            try:
-                estado = self.estado(sid)["estado"]
-            except Exception:
-                vivos.append(entry)
-                continue
-            if estado != "inactiva":
-                vivos.append(entry)
-        return vivos
+        """Cupo de Claude: regla común del puerto sobre el transcript."""
+        return puerto.vivas_por_estado(self, root, entradas)
 
     # -- historial ------------------------------------------------------
     def ultimo_turno(self, sid: str) -> dict:

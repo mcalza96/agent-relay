@@ -7,10 +7,13 @@ declarado en `CAPACIDADES` falla como «no soportado» en vez de fingirse.
 colgada, sesion muerta, reap) contra el falso en memoria. Determinista, sin
 fixtures ni procesos: nada habla con una API externa.
 """
+import importlib.util
 import os
+import shutil
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(__file__)
 SCRIPTS = os.path.join(HERE, "..")
@@ -121,6 +124,45 @@ class ContratoParametrizadoTest(unittest.TestCase):
                         parcial.lanzar({})
                     with self.assertRaises(puerto.NoSoportado, msg=f"{nombre}.instalar_guard"):
                         parcial.instalar_guard(root)
+
+
+class CupoMuertosTest(unittest.TestCase):
+    """LANZAR-NUCLEO rework: `muerta` libera cupo; la regla vive en el puerto."""
+
+    def test_claude_con_estado_muerta_no_cuenta(self):
+        # Reproduce el bug: Claude.estado devuelve `muerta` (adapters/claude/harness.py),
+        # no `inactiva`; contar «todo lo que no es inactiva» retenía el cupo para siempre.
+        root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        spec = importlib.util.spec_from_file_location(
+            "puerto_claude_cupo", os.path.join(ADAPTERS, "claude", "harness.py"))
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules["puerto_claude_cupo"] = mod
+        spec.loader.exec_module(mod)
+        h = mod.crear(root)
+        registro = {"session": "ses-muerta"}
+        with mock.patch.object(h, "_registrados", return_value={"ses-muerta": "PM-x"}), \
+             mock.patch.object(h, "_transcript", return_value=None):
+            self.assertEqual(h.estado("ses-muerta")["estado"], "muerta")
+            self.assertEqual(h.activas(root, [registro]), [])
+
+    def test_helper_del_puerto_es_la_unica_regla(self):
+        with tempfile.TemporaryDirectory() as root:
+            class Doble(puerto.Harness):
+                CAPACIDADES = frozenset({puerto.BASICA})
+
+                def estado(self, sid):
+                    if sid == "no-observable":
+                        raise RuntimeError("sin observación")
+                    return {"estado": getattr(self, "estados", {}).get(sid, "muerta"),
+                            "desde": ""}
+
+            h = Doble(root)
+            h.estados = {"ocupada": "ocupada", "inactiva": "inactiva", "muerta": "muerta"}
+            entradas = [{"session": s} for s in
+                        ("ocupada", "inactiva", "muerta", "no-observable")]
+            self.assertEqual(puerto.vivas_por_estado(h, root, entradas),
+                             [entradas[0], entradas[3]])
 
 
 class ContratoLanzarTest(unittest.TestCase):
