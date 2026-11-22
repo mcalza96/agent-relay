@@ -147,6 +147,19 @@ class CerrarSinWorktreeUnitTest(unittest.TestCase):
         self.assertEqual(self.stop_llamados, [])
         self.assertEqual(json.loads(self.recibo.read_text())["status"], "delivered")
 
+    def test_con_worktree_head_igual_entrega_cierra_igual_que_hoy(self):
+        # Candado 3 del ticket: con worktree presente, HEAD = entrega y commit
+        # en main, el cierre es el ordinario (no relajado): no lleva sello
+        # `cerrado-por`, apaga el preview y retira rama local y remota.
+        result = self._cerrar_con_dobles(existe_dir=True, cabeza=self.TIP, en_main=True,
+                                         rama_local="tip", remota=True, limpio=True)
+        self.assertEqual(result["status"], "closed")
+        self.assertNotIn("cerrado-por", result)
+        self.assertIn(("update-ref", "-d", f"refs/heads/{self.branch}", self.TIP), self.git_llamados)
+        self.assertIn(("push", "origin", "--delete", self.branch), self.git_llamados)
+        self.assertEqual(len(self.retirar_llamados), 1)
+        self.assertEqual(len(self.stop_llamados), 1)
+
     def test_sin_worktree_en_main_cierra_y_borra_remota(self):
         result = self._cerrar_con_dobles(existe_dir=False, cabeza=self.TIP, en_main=True,
                                          rama_local=None, remota=True, limpio=True)
