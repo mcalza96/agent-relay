@@ -518,8 +518,8 @@ def _por_dia(por_dia: dict) -> str:
     return ", ".join(f"{d}: {por_dia[d]}" for d in sorted(por_dia))
 
 
-def observa(gestion: str) -> str:
-    """Tabla de mecanismos con fuente + ciegos (solo mide, sale 0)."""
+def _fuentes(gestion: str) -> dict:
+    """Lee y analiza todas las fuentes compartidas por ambas vistas."""
     if not os.path.isdir(gestion):
         raise ValueError(f"sin gestión: {gestion}")
     bloq = observa_bloqueos(_leer_log(
@@ -544,6 +544,21 @@ def observa(gestion: str) -> str:
         escapes = observa_escapes(_repo_dream())
     except (ValueError, OSError, subprocess.SubprocessError):
         escapes = None
+    return {
+        "bloq": bloq, "gates": gates, "ticks": ticks, "wakes": wakes,
+        "wbloq": wbloq, "zombis": zombis, "vig": vig, "ack": ack,
+        "entregas": entregas, "escapes": escapes,
+    }
+
+
+def observa(gestion: str) -> str:
+    """Tabla de mecanismos con fuente + ciegos (solo mide, sale 0)."""
+    fuentes = _fuentes(gestion)
+    bloq, gates, ticks = fuentes["bloq"], fuentes["gates"], fuentes["ticks"]
+    wakes, wbloq = fuentes["wakes"], fuentes["wbloq"]
+    zombis, vig = fuentes["zombis"], fuentes["vig"]
+    ack, entregas, escapes = (fuentes["ack"], fuentes["entregas"],
+                              fuentes["escapes"])
     L = [f"observa: {gestion}"]
     if bloq is None:
         L.append(_ciego(1, "segundo-plano", "inbox/.bloqueos.log",
@@ -677,3 +692,41 @@ def observa(gestion: str) -> str:
              f"despliegue={entregas['por_despliegue'] or '-'} "
              f"con-pr={entregas['con_pr']}")
     return "\n".join(L) + "\n"
+
+
+def indicadores(gestion: str) -> dict[str, dict]:
+    """Snapshot estructurado; una fuente ausente se representa como ciega."""
+    fuentes = _fuentes(gestion)
+    bloq, gates, ticks = fuentes["bloq"], fuentes["gates"], fuentes["ticks"]
+    wakes, wbloq = fuentes["wakes"], fuentes["wbloq"]
+    vig, zombis = fuentes["vig"], fuentes["zombis"]
+    entregas, escapes, ack = (fuentes["entregas"], fuentes["escapes"],
+                              fuentes["ack"])
+    resultado = {
+        "gate_total": (gates["n"], gates["n"]), "gate_rojos": (gates["rojos"], gates["n"]),
+        "gate_mediana_s": (gates["mediana_s"], gates["n"]), "gate_max_s": (gates["max_s"], gates["n"]),
+        "tick_omitidos": ((ticks["omitidos"], ticks["omitidos"]) if ticks is not None else (None, 0)),
+        "wake_total": ((wakes["wakes"], wakes["wakes"]) if wakes is not None else (None, 0)),
+        "bloqueos_segundo_plano": ((bloq["segundo_plano"], bloq["segundo_plano"]) if bloq is not None else (None, 0)),
+        "guard_otras_reglas": ((sum(v for k, v in bloq["por_regla"].items() if k != "segundo-plano"), bloq["no_parsean"]) if bloq is not None else (None, 0)),
+        "candado": (None, 0),
+        "vigilante_destrabes": ((vig["destrabes"], vig["destrabes"] + vig["interrupciones"]) if vig is not None else (None, 0)),
+        "reap_sweep": (None, 0), "zombis": ((zombis["total"], zombis["reinicios"]) if zombis is not None else (None, 0)),
+        "buzon_relay": (None, 0),
+        "merge_cola": ((gates["cola_mediana_s"], gates["cola_n"]) if gates["cola_n"] else (None, 0)),
+        "politica_tests": (gates["sin_reporte"], gates["n"]),
+        "sin_question": ((bloq["por_regla"].get("question", 0), len(bloq["por_dia"])) if bloq is not None else (None, 0)),
+        "candados_neto": (None, 0), "rojo_sin_fix": (None, 0), "cola_rojos": (gates["cola_rojos"], gates["cola_n"]),
+        "gate_rapido": (None, 0), "suite_mediana_s": (gates["mediana_s"], gates["n"]), "pre_push": (None, 0),
+        "escapes": ((len(escapes), len(escapes)) if escapes is not None else (None, 0)),
+        "pr_vida": (None, 0), "merge_al_dia": (None, 0), "conflictos_merge": (None, 0),
+        "head_exacto": (None, 0), "cola_en_curso": (None, 0), "tope_merge": (None, 0),
+        "cierre": (entregas["total"], entregas["total"]),
+        "ack_mediana_s": ((statistics.median([x["mediana_s"] for x in ack.values()]), len(ack)) if ack else (None, 0)),
+        "wake_bloqueados": ((wbloq["total"], wbloq["total"]) if wbloq is not None else (None, 0)),
+    }
+    snap = {k: {"valor": valor, "n": n, "ciego": valor is None} for k, (valor, n) in resultado.items()}
+    for nombre in ("lead_time_pending_merged", "tasa_devoluciones", "espera_decision_dueno", "horas_ociosas_pm",
+                   "lanzamientos_bloqueados", "escaladas_repetidas_check", "intervenciones_manuales"):
+        snap[nombre] = {"valor": None, "n": 0, "ciego": True}
+    return snap
