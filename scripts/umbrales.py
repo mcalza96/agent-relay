@@ -109,6 +109,9 @@ POR_DEFECTO: dict[str, float] = {
     "pt_test_max_s": 10,
 }
 
+# Defaults for improvement-cycle snapshots; keep operational thresholds intact.
+MEJORA_POR_DEFECTO = {"intervalo_h": 1, "n_minima": 5}
+
 _CACHE: dict[str, tuple[float, dict]] = {}
 
 
