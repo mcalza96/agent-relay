@@ -48,10 +48,10 @@ class LineaAlDiaTest(unittest.TestCase):
              mock.patch.object(dw_entrega, "_ancestor", return_value=False), \
              mock.patch.object(dw_lineas, "sync_line") as sync:
             self.assertIsNone(dw_entrega._exigir_linea_al_dia(self.root, self.entry, self.entry["project"], MAIN))
-        # El SHA de la línea y el MERGE_HEAD previo se consultan antes de sincronizar.
-        git_mock.assert_any_call(self.entry["project"], "rev-parse", "refs/heads/pm/linea-x^{commit}")
-        git_mock.assert_any_call("/wt/linea-x", "rev-parse", "MERGE_HEAD")
-        sync.assert_called_once_with(self.root, "linea-x")
+        # Solo se consulta el SHA de la línea: la prelectura de MERGE_HEAD se retiró
+        # porque el aborto vive en sync_line, bajo el launch_lock que inició el merge.
+        git_mock.assert_called_once_with(self.entry["project"], "rev-parse", "refs/heads/pm/linea-x^{commit}")
+        sync.assert_called_once_with(self.root, "linea-x", abort_on_conflict=True)
 
     def test_exigir_linea_al_dia_acepta_linea_que_contiene_main(self):
         with mock.patch.object(dw_entrega, "line", return_value={"branch": "pm/linea-x"}), \
@@ -85,7 +85,7 @@ class LineaAlDiaTest(unittest.TestCase):
              mock.patch.object(dw_entrega, "_link_modules"):
             resultado = dw_entrega.prepare(self.root, dict(self.entry))
         self.assertEqual(resultado["base"], TIP_LINEA)
-        sync.assert_called_once_with(self.root, "linea-x")
+        sync.assert_called_once_with(self.root, "linea-x", abort_on_conflict=True)
 
     def test_linea_de_otro_pm_o_proyecto_se_rechaza_antes_de_sincronizar(self):
         for campo, valor in (("pm", "PM-otro"), ("project", "/otro/app")):
