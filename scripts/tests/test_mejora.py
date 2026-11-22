@@ -70,6 +70,14 @@ class MejoraTests(unittest.TestCase):
             self.assertEqual(len(realizadas), 1)
             self.assertEqual(realizadas[0]["resultado"], {"valor": 3, "n": 3, "ciego": False})
 
+    def test_mediciones_pendientes_primera_vez_sin_archivo(self):
+        with tempfile.TemporaryDirectory() as d:
+            salida = StringIO()
+            with redirect_stdout(salida):
+                self.assertEqual(mejora.main([d, "mediciones-pendientes"]), 0)
+            self.assertEqual(salida.getvalue(), "[]\n")
+            self.assertFalse(os.path.exists(os.path.join(d, ".sesiones", mejora.ARCHIVO)))
+
     def test_n_menor_minima_se_conserva_sin_alertar(self):
         with tempfile.TemporaryDirectory() as d:
             with patch.object(mejora.observa, "indicadores", return_value={
