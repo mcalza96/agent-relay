@@ -22,7 +22,7 @@ def barrer(repo: str) -> list[str]:
     for pm, entry in registros.items():
         if not isinstance(entry, dict) or not entry.get("id") or entry.get("creating"):
             continue
-        nombre = entry.get("harness", "opencode")
+        nombre = pm_sessions.harness(entry)
         por_harness.setdefault(nombre, []).append((pm, entry))
 
     salidas = []
@@ -43,13 +43,7 @@ def barrer(repo: str) -> list[str]:
                 linea = f"{pm} {sid}: despertar omitido ({exc})"
                 wake_nucleo.log(root, pm, linea)
                 salidas.append(linea)
-        propios = ()
-        if nombre == "opencode":
-            adapter = harness.cargar(adapters, nombre)
-            propios = (
-                ("opencode-sweep", lambda: adapter._wake().sweep(repo)),
-                ("pty", lambda: adapter.vigilar_pty(repo)),
-            )
+        propios = getattr(harness.cargar(adapters, nombre), "propios_barrido", lambda _repo: ())(repo)
         vigilar.ciclo(h, root, propios=propios)
     return salidas
 

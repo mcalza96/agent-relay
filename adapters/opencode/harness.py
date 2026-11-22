@@ -73,6 +73,12 @@ def crear(root: str, capacidades=None, db_path=None, ejecutar=None, borrar_fn=No
                     borrar_fn=borrar_fn)
 
 
+def propios_barrido(repo: str) -> tuple:
+    """Pasos periódicos exclusivos de este harness, llamados por el núcleo."""
+    return (("nudge-idle", lambda: _wake().sweep(repo)),
+            ("pty", lambda: vigilar_pty(repo)))
+
+
 def _session_id(linea: str) -> str | None:
     try:
         evento = json.loads(linea)
