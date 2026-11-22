@@ -13,7 +13,17 @@ import os
 import sys
 import unittest
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+_TESTS = os.path.dirname(os.path.abspath(__file__))
+_SCRIPTS = os.path.dirname(_TESTS)
+for _ruta in (_SCRIPTS, _TESTS):
+    if _ruta not in sys.path:
+        sys.path.insert(0, _ruta)
+# El gate incremental importa módulos planos y no carga tests/__init__.py.
+# Mantener rutas absolutas también en procesos hijos cuyo cwd cambia a un tmp.
+_previo = os.environ.get("PYTHONPATH", "").split(os.pathsep)
+os.environ["PYTHONPATH"] = os.pathsep.join(
+    dict.fromkeys([_TESTS, _SCRIPTS, *(p for p in _previo if p)])
+)
 
 import tests  # noqa: E402,F401 -- ejecuta scripts/tests/__init__.py (logica unica)
 from dw import gate as dw_gate  # noqa: E402 -- lee VERIFICAR_COMMIT_LOCK_DIR en cada llamada
