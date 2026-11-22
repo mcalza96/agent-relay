@@ -62,7 +62,7 @@ BLOQUEO_RE = re.compile(r"\[bloqueo\]", re.IGNORECASE)
 # (wake avisa «[bloqueo] PM-x M-N sin leer», barrido/lanzador/check también
 # emiten) nunca exigen respuesta ni responden: no se escala la escalada.
 SISTEMA = frozenset({"check", "wake", "barrido", "lanzador"})
-
+ETIQUETAS = frozenset("encargo|decisión-dueño|aviso|bloqueo|reporte|listo|técnica|aceptación|respuesta|oportunidades".split("|")); ETIQUETA_RE = re.compile(r"^\[([^\]]+)\](?:\s|$)")
 
 @dataclass
 class Message:
@@ -78,7 +78,6 @@ class Message:
 
     def row(self) -> str:
         return f"| {self.id} | {self.sender} | {self.sent} | {self.text} | {self.read} |"
-
 
 def now() -> str:
     return datetime.datetime.now().astimezone().strftime(FMT)
@@ -222,6 +221,7 @@ def send(root: str, to: str, sender: str, text: str, when: str | None = None) ->
     text = " ".join(text.split()).replace("|", "\\|")
     if not text:
         raise ValueError("empty message")
+    if not (etiqueta := ETIQUETA_RE.match(text)) or etiqueta.group(1) not in ETIQUETAS: raise ValueError("message must start with an allowed label")
     if not NAME.match(sender):
         raise ValueError(f"bad sender {sender!r}")
     adv = _aviso_imperativo(text)

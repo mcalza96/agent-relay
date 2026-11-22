@@ -131,7 +131,7 @@ class SkillAlDia2Test(unittest.TestCase):
         git = GitFalso(atras=1, limpio=False)
         mensaje = self._verificar(git)
         self.assertEqual(mensaje,
-                         "skill atrasada en 1 commits y no se puede avanzar: cambios locales")
+                     "[bloqueo] skill atrasada en 1 commits y no se puede avanzar: cambios locales")
         self.assertNotIn(("/tmp/skill-instalada", "merge", "--ff-only", HEAD_NUEVO),
                          git.llamadas)
         self.assertEqual([to for to, _ in self.envios], ["PO"])
@@ -142,13 +142,13 @@ class SkillAlDia2Test(unittest.TestCase):
         git = GitFalso(atras=2, adelante=1)
         mensaje = self._verificar(git)
         self.assertEqual(mensaje,
-                         "skill atrasada en 2 commits y no se puede avanzar: divergencia")
+                     "[bloqueo] skill atrasada en 2 commits y no se puede avanzar: divergencia")
         self.assertEqual([to for to, _ in self.envios], ["PO"])
 
     def test_otra_rama_rechaza_y_avisa(self):
         git = GitFalso(atras=1, rama="dev/T-1")
         mensaje = self._verificar(git)
-        self.assertEqual(mensaje, "skill atrasada en 1 commits y no se puede avanzar: "
+        self.assertEqual(mensaje, "[bloqueo] skill atrasada en 1 commits y no se puede avanzar: "
                                  "otra rama dev/T-1")
         self.assertEqual([to for to, _ in self.envios], ["PO"])
 
@@ -209,13 +209,13 @@ class SkillAlDia2Test(unittest.TestCase):
         self.assertIsNone(self._verificar(git))
         for _, texto in self.envios:
             self.assertEqual(texto,
-                             "skill actualizada a %s: relee SKILL.md" % HEAD_NUEVO)
+                             "[aviso] skill actualizada a %s: relee SKILL.md" % HEAD_NUEVO)
 
     def test_sin_md_cambiados_avisa_igual(self):
         git = GitFalso(atras=1, diff="dream.py\n")
         self.assertIsNone(self._verificar(git))
         for _, texto in self.envios:
-            self.assertEqual(texto, "skill actualizada a %s: relee SKILL.md "
+            self.assertEqual(texto, "[aviso] skill actualizada a %s: relee SKILL.md "
                                    "(sin cambios en .md)" % HEAD_NUEVO)
 
     def test_sin_sesiones_activas_no_envia(self):

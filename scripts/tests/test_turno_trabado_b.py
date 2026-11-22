@@ -130,7 +130,7 @@ class FormColgadoTest(FormColgadoMixin, unittest.TestCase):
         self.registro_pm("PM-ejecutable", "ses_pm")
         self.busy("ses_pm", titulo="turno PM-1", parent=None, directory=self.project)
         self.form("ses_pm", "f1")
-        inbox.send(self.root, "PM-ejecutable", "dev", "hola")
+        inbox.send(self.root, "PM-ejecutable", "dev", '[aviso] hola')
         lines = self.corro()
         self.assertEqual(self.canceladas, [("ses_pm", "f1")])
         self.assertEqual(self.entregas, [(self.root, "PM-ejecutable")])

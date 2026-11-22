@@ -269,7 +269,7 @@ def barrido(repo: str, en_seco: bool = False, hoy: str | None = None) -> list[st
             buzon = _buzon(root, celdas, pedido)
             try:
                 inbox.send(root, buzon, "barrido",
-                           f"[cierre-auto] {ticket} cerrado: {sha[:8]} está en origin/main.")
+                           f"[aviso] [cierre-auto] {ticket} cerrado: {sha[:8]} está en origin/main.")
             except (OSError, ValueError) as exc:
                 lineas.append(f"cerrada {ticket} ({sha[:8]} en origin/main, {ruta});"
                               f" aviso a {buzon} falló: {exc}")
