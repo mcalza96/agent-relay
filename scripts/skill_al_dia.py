@@ -33,7 +33,7 @@ RAMA_ESPERADA = "main"
 REMITENTE = "relay"
 DESTINO_BLOQUEO = "PO"
 
-_MENSAJE_ATRASADA = "skill atrasada en %d commits y no se puede avanzar: %s"
+_MENSAJE_ATRASADA = "[bloqueo] skill atrasada en %d commits y no se puede avanzar: %s"
 
 
 class NoVerificable(Exception):
@@ -120,10 +120,10 @@ def texto_actualizada(sha: str, mds: list) -> str:
     """Aviso de capa 3 con el sha y la lista de .md cambiados."""
     resto = [m for m in mds if m != "SKILL.md"]
     if resto:
-        return "skill actualizada a %s: relee SKILL.md y %s" % (sha, ", ".join(resto))
+        return "[aviso] skill actualizada a %s: relee SKILL.md y %s" % (sha, ", ".join(resto))
     if "SKILL.md" in mds:
-        return "skill actualizada a %s: relee SKILL.md" % sha
-    return "skill actualizada a %s: relee SKILL.md (sin cambios en .md)" % sha
+        return "[aviso] skill actualizada a %s: relee SKILL.md" % sha
+    return "[aviso] skill actualizada a %s: relee SKILL.md (sin cambios en .md)" % sha
 
 
 def _avisar_bloqueo(enviar, raiz_buzon: str | None, mensaje: str) -> None:

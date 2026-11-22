@@ -42,10 +42,10 @@ class ArchivarTest(unittest.TestCase):
             f.write(text)
 
     def test_mailbox_moves_old_read_rows_and_keeps_unread_and_the_newest(self):
-        inbox.send(self.root, "PO", "PM-ui", "viejo leído", when=stamp(5))
-        inbox.send(self.root, "PO", "PM-ui", "viejo sin leer", when=stamp(5))
-        inbox.send(self.root, "PO", "PM-ui", "nuevo leído", when=stamp(1))
-        inbox.send(self.root, "PO", "PM-ui", "el último, leído", when=stamp(4))
+        inbox.send(self.root, "PO", "PM-ui", '[aviso] viejo leído', when=stamp(5))
+        inbox.send(self.root, "PO", "PM-ui", '[aviso] viejo sin leer', when=stamp(5))
+        inbox.send(self.root, "PO", "PM-ui", '[aviso] nuevo leído', when=stamp(1))
+        inbox.send(self.root, "PO", "PM-ui", '[aviso] el último, leído', when=stamp(4))
         inbox.ack(self.root, "PO", ["M-1", "M-4"], when=stamp(4))  # M-4 old but the newest
         inbox.ack(self.root, "PO", ["M-3"], when=stamp(0.5))
         before = {m.id for m in inbox.messages(self.root, "PO")}
@@ -57,7 +57,7 @@ class ArchivarTest(unittest.TestCase):
         self.assertEqual(live, {"M-2", "M-3", "M-4"})  # unread, too recent, the newest
         self.assertEqual(live | archived, before)  # nothing lost
         self.assertEqual(archivar.archive(self.repo, NOW, tables=True), [])  # idempotent
-        self.assertEqual(inbox.send(self.root, "PO", "PM-ui", "otro"), "M-5")  # ids never repeat
+        self.assertEqual(inbox.send(self.root, "PO", "PM-ui", '[aviso] otro'), "M-5")  # ids never repeat
 
     def test_wakes_log_moves_lines_older_than_a_week(self):
         self.write(f"{stamp(9)} PO woke ses_a for M-1\n{stamp(1)} PO woke ses_a for M-2\n",
@@ -98,8 +98,8 @@ class ArchivarTest(unittest.TestCase):
         self.assertEqual(archivar.archive(self.repo, NOW, tables=True), [])
 
     def test_dry_run_touches_nothing(self):
-        inbox.send(self.root, "PO", "PM-ui", "viejo", when=stamp(5))
-        inbox.send(self.root, "PO", "PM-ui", "último", when=stamp(5))
+        inbox.send(self.root, "PO", "PM-ui", '[aviso] viejo', when=stamp(5))
+        inbox.send(self.root, "PO", "PM-ui", '[aviso] último', when=stamp(5))
         inbox.ack(self.root, "PO", ["M-1", "M-2"], when=stamp(4))
         before = self.read("inbox", "PO.md")
         self.assertEqual(archivar.archive(self.repo, NOW, dry=True, tables=True), ["PO: 1 filas leídas a inbox/archivo/"])

@@ -35,11 +35,11 @@ class BuzonHuerfanoTest(unittest.TestCase):
 
     def test_send_a_ruta_vieja_no_crea_nada(self):
         with self.assertRaises(FileNotFoundError):
-            inbox.send(self.viejo, "PM-ui", "PO", "hola")
+            inbox.send(self.viejo, "PM-ui", "PO", '[aviso] hola')
         self.assertFalse(os.path.exists(os.path.join(self.repo, "gestion")))
 
     def test_send_al_buzon_que_nombra_scrum_toml_lo_crea(self):
-        inbox.send(self.nuevo, "PM-ui", "PO", "hola")  # proyecto nuevo: el primer send crea el buzón
+        inbox.send(self.nuevo, "PM-ui", "PO", '[aviso] hola')  # proyecto nuevo: el primer send crea el buzón
         self.assertTrue(os.path.isfile(os.path.join(self.nuevo, "PM-ui.md")))
 
     def test_wake_y_lanzar_no_recrean_la_ruta_vieja(self):
@@ -55,7 +55,7 @@ class BuzonHuerfanoTest(unittest.TestCase):
 
     def test_la_cli_resuelve_el_repo_y_rechaza_rutas_que_no_existen(self):
         # 2026-11-05: `read <repo> PO` respondía «no unread messages» con correo en gestion/inbox.
-        inbox.send(self.nuevo, "PO", "PM-ui", "hola")
+        inbox.send(self.nuevo, "PO", "PM-ui", '[aviso] hola')
         self.assertEqual(inbox.mailbox_arg(self.repo), self.nuevo)       # el repo → su buzón
         self.assertEqual(inbox.main(["read", self.repo, "PO"]), 0)
         self.assertEqual(inbox.main(["read", self.viejo, "PO"]), 2)      # ruta vieja: error
@@ -102,7 +102,7 @@ class GestionEnRepoHermanoTest(unittest.TestCase):
         with open(os.path.join(app, ".scrum.toml"), "w") as f:
             f.write(f'gestion = "{gest}"\n')
         root = os.path.join(gest, "inbox")
-        inbox.send(root, "PM-calidad", "PO", "hola")
+        inbox.send(root, "PM-calidad", "PO", '[aviso] hola')
         def commit(text):
             os.makedirs(os.path.join(app, "lib"), exist_ok=True)
             with open(os.path.join(app, "lib", "a.test.ts"), "w") as f:

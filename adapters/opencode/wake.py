@@ -216,7 +216,7 @@ def alert_failed(db: sqlite3.Connection, root: str, pm: str, sid: str) -> str | 
         return mark
     unread = [m.id for m in inbox.messages(root, pm) if m.unread]
     inbox.send(root, "PO", "barrido",
-               f"{pm} no responde: su sesión {sid} terminó su último turno con error ({failed[1]}). "
+               f"[bloqueo] {pm} no responde: su sesión {sid} terminó su último turno con error ({failed[1]}). "
                f"Tiene {len(unread)} sin leer. Despertarla de nuevo falla igual: relánzalo en una "
                f"sesión registrada con wake.py --pm y --reemplazar {sid}.")
     return mark

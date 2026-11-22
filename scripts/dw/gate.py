@@ -1218,7 +1218,7 @@ def _avisar_rojo_en_main(root: str, project: str, sha: str, ticket: str | None,
     ultimo, prs = _prs_tras_verde(project, sha)
     base_txt = f"último main verde {ultimo[:12]}" if ultimo else "sin main verde previo registrado"
     prs_txt = ", ".join(f"#{n}" for n in prs) if prs else "sin identificar"
-    texto = (f"[rojo-en-main] {sha[:12]}: el gate de main-post-merge salió rojo "
+    texto = (f"[bloqueo] [rojo-en-main] {sha[:12]}: el gate de main-post-merge salió rojo "
              f"tras el merge del PR #{pr} ({ticket or 'sin ticket'}); {base_txt}; "
              f"PR entrados desde entonces: {prs_txt}. Revisa y revierte si corresponde.")
     for buzon in dict.fromkeys(["PO", "claude", *([pm] if pm else [])]):

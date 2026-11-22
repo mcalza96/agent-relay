@@ -178,7 +178,7 @@ class ReapFinishedTest(unittest.TestCase):
                         ("ses_pm", "user", 0, json.dumps({"text": "TO: PM-calidad"})))
         self.db.commit()
         # inbox PM has a file so mailboxes includes it
-        inbox.send(self.root, "PM-calidad", "PO", "hola")
+        inbox.send(self.root, "PM-calidad", "PO", '[aviso] hola')
         done = wake.sweep(self.project, now=time.time(), send=lambda sid, text: None)
         # reap should be in done
         self.assertTrue(any("ses_dev_sweep" in d for d in done))
