@@ -10,7 +10,7 @@ import os
 import subprocess
 import sys
 import time
-from .gate import _candados_borrados, _carga_1m, _clasificar_total, _previa_fusion, _registrar_total, _rojo_sin_fix, _traer_revision, _via_sin_regate, gate
+from .gate import _candados_borrados, _carga_1m, _clasificar_total, _previa_fusion, _registrar_gate, _registrar_total, _rojo_sin_fix, _traer_revision, _via_sin_regate, gate, gate_main_post_merge
 from .aprobaciones import exigir as _exigir_aprobacion
 from .lineas import _line_requests, _line_path, _revertir_integra, close_line, discard_line
 from .nucleo import SOLO_LECTURA, _ancestor, _binding, _clean, _commit, _entry, _gitdir, _id, _idle, _integrated, _manual, _retirar_worktree, _traer_main, close_command, git, lane, metadata, receipt, sync_main
@@ -351,23 +351,81 @@ def _al_dia(project: str, number: int, head: str, candados_ok: str | None = None
 
 
 
+def _ruta_log_post_merge(project: str) -> str:
+    """Log del hijo post-merge (POST-MERGE-FILA punto 2): junto a gates.jsonl.
+
+    Vive en `<gestion>/.sesiones/`, el mismo sitio que el registro de gates,
+    así que el PO lo encuentra al revisar la fila `main-post-merge` del SHA.
+    """
+    import gestion
+    return os.path.join(gestion.raiz_gestion(project), ".sesiones", "post-merge.log")
+
+
+def _fila_cache_post_merge(project: str, sha: str, ticket: str | None, pr: int | None) -> bool:
+    """Escribe la fila `cache` si el árbol de `sha` ya está verde gateado.
+
+    `gate()` no deja fila cuando el árbol ya está en `scrum-gate-verde` (cache
+    verde), así que el post-merge tiene que escribirla igual (POST-MERGE-FILA
+    punto 1). Réplica la comprobación de `gate.py` (no se edita) sobre el mismo
+    archivo: si el gate va a ser un no-op, la fila la dejamos aquí. Devuelve
+    True si escribió la fila.
+    """
+    tip = _commit(project, sha)
+    tree = git(project, "rev-parse", f"{tip}^{{tree}}")
+    verdes = Path(git(project, "rev-parse", "--path-format=absolute",
+                      "--git-common-dir")) / "scrum-gate-verde"
+    if not (verdes.is_file() and tree in verdes.read_text().split()):
+        return False
+    fila = {
+        "inicio": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "proyecto": os.path.basename(os.path.abspath(project)),
+        "ticket": ticket, "pr": pr, "clase": "mejora",
+        "sha": tip, "tree": tree, "fallos": [],
+        "espera_s": 0, "duracion_s": 0,
+        "resultado": "cache", "carga_1m": _carga_1m(),
+        "modo": "completa", "tests": None,
+        "etapa": "main-post-merge", "gate_base": sha,
+    }
+    _registrar_gate(project, fila)
+    return True
+
+
+def _post_merge_en_hijo(project: str, sha: str, ticket: str | None,
+                        pr: int | None, root: str | None, pm: str | None) -> None:
+    """Cuerpo del hijo detached: el post-merge SIEMPRE deja una fila.
+
+    Con caché verde escribe la fila `cache` y no llama a `gate_main_post_merge`
+    (que sería un no-op, sin fila). Sin caché, el gate corre y escribe su propia
+    fila `ok`/`rojo`. Cualquier stdout/stderr del hijo —incluido el error si el
+    gate revienta— se captura en el log que `_lanzar_main_post_merge` le pasa
+    al Popen.
+    """
+    if _fila_cache_post_merge(project, sha, ticket, pr):
+        return
+    gate_main_post_merge(project, sha, ticket=ticket, pr=pr, root=root, pm=pm)
+
+
 def _lanzar_main_post_merge(project: str, sha: str, ticket: str | None,
                             pr: int | None, root: str, pm: str | None) -> None:
     """Dispara `gate_main_post_merge` en segundo plano, sin bloquear el merge.
 
     Hijo detached (`start_new_session`, sin stdio): sigue vivo aunque el
-    mergear termine. Punto de sutura para los tests (espían aquí que el merge
-    lanza el gate sin correrlo en el flujo).
+    mergear termine. Su stdout/stderr (incluido el error si el gate falla) se
+    capturan en `<gestion>/.sesiones/post-merge.log` (POST-MERGE-FILA punto 2),
+    en vez de perderse en DEVNULL. Punto de sutura para los tests (espían aquí
+    que el merge lanza el gate sin correrlo en el flujo).
     """
     # __file__ aquí es scripts/dw/cierre.py: el hijo necesita scripts/ para
-    # `import dev_worktree` (antes era dirname simple porque vivía en scripts/).
+    # `import dw.cierre` (antes era dirname simple porque vivía en scripts/).
     scripts = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    codigo = ("import sys; sys.path.insert(0, %r); import dev_worktree as _dw; "
-              "_dw.gate_main_post_merge(%r, %r, ticket=%r, pr=%r, root=%r, pm=%r)"
+    codigo = ("import sys; sys.path.insert(0, %r); from dw import cierre as _cierre; "
+              "_cierre._post_merge_en_hijo(%r, %r, ticket=%r, pr=%r, root=%r, pm=%r)"
               % (scripts, project, sha, ticket, pr, root, pm))
-    subprocess.Popen([sys.executable, "-c", codigo], stdin=subprocess.DEVNULL,
-                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                     start_new_session=True)
+    log = _ruta_log_post_merge(project)
+    with open(log, "a", encoding="utf-8") as salida:
+        subprocess.Popen([sys.executable, "-c", codigo], stdin=subprocess.DEVNULL,
+                         stdout=salida, stderr=subprocess.STDOUT,
+                         start_new_session=True)
 
 
 
