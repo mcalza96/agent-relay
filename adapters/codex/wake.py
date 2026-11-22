@@ -9,10 +9,8 @@ todo lo propio de Codex vive aqui; la decision de cuando despertar vive en
   `inbox/.pm-sessions.json`, EJEC-0H; solo vale el harness codex).
 - sesion_ocupada(sid): si tiene turno activo (cola pendiente o turno en curso con
   actividad reciente; `inProgress` solo va rancio: verificado 2026-11-18).
-- entregar_aviso(root, pm, sid, texto): lleva el aviso por la cola nativa
-  (`codex queue --thread <id> --message <txt> --resume`): si el resume falla
-  avisa y el comando igual logra la cola (ayuda literal verificada,
-  codex-cli 0.169.0-alpha.11.1). Sin turno interactivo.
+- entregar_aviso(root, pm, sid, texto): inicia el turno con
+  (`codex exec resume <id> <txt>`) desacoplado.
 """
 from __future__ import annotations
 
@@ -36,6 +34,20 @@ import wake_nucleo  # noqa: E402
 # 2026-04-13 con su rollout intacto desde entonces): pasado esto, cuenta libre.
 
 TEXT = nucleo.AVISO
+_HARNESS = None
+
+
+def _harness():
+    """Carga el módulo del adapter que contiene defaults y flags compartidos."""
+    global _HARNESS
+    if _HARNESS is None:
+        import importlib.util
+        ruta = os.path.join(os.path.dirname(os.path.abspath(__file__)), "harness.py")
+        spec = importlib.util.spec_from_file_location("puerto_codex_compartido", ruta)
+        _HARNESS = importlib.util.module_from_spec(spec)
+        sys.modules["puerto_codex_compartido"] = _HARNESS
+        spec.loader.exec_module(_HARNESS)
+    return _HARNESS
 
 
 def codex_bin() -> str | None:
@@ -127,27 +139,37 @@ def sesion_ocupada(sid: str, home: str | None = None,
 
 
 def entregar_aviso(root: str, pm: str, sid: str, texto: str, runner=None) -> bool:
-    """Lleva el aviso por la cola nativa y reanuda sin turno interactivo.
+    """Inicia un turno desacoplado; True significa que el proceso arrancó.
 
-    Contrato de error: sesion desconocida o entrega fallida -> False (el nucleo
-    deja "wake not sent" y el correo sigue sin leer para `inbox.py check`);
-    resume fallido con cola lograda -> True (el comando avisa y sale 0).
+    `exec resume` usa el modelo registrado y los flags compartidos del adapter.
+    La salida se guarda en un archivo para no dejar una tubería abierta.
     """
-    ejecutado = runner or subprocess.run
+    try:
+        entry = pm_sessions.registry(root).get(pm)
+    except (OSError, ValueError):
+        entry = None
+    if (not isinstance(entry, dict) or entry.get("harness") != "codex"
+            or entry.get("id") != sid or entry.get("creating")):
+        nucleo.registrar(root, pm, f"wake failed for {sid}: session not registered")
+        return False
     binario = codex_bin()
     if not binario:
-        nucleo.registrar(root, pm, f"wake failed for {sid}: sin binario codex")
         return False
+    salida = None
     try:
-        r = ejecutado([binario, "queue", "--thread", sid, "--message", texto, "--resume"],
-                      capture_output=True, text=True, timeout=120)
-    except (OSError, subprocess.SubprocessError) as exc:
+        salida = open(os.path.join(codex_home(), "wake-exec.log"), "ab")
+        lanzador = runner or subprocess.Popen
+        lanzador([binario, "exec", "resume", sid, texto,
+                  *_harness().sandbox_flags(), "-m",
+                  entry.get("modelo") or _harness().MODELO_POR_DEFECTO], stdin=subprocess.DEVNULL,
+                 stdout=salida, stderr=subprocess.STDOUT, start_new_session=True,
+                 close_fds=True)
+    except OSError as exc:
         nucleo.registrar(root, pm, f"wake failed for {sid}: {exc}")
         return False
-    if r.returncode != 0:
-        detalle = ((r.stderr or "") + (r.stdout or "")).strip().splitlines()
-        nucleo.registrar(root, pm, f"wake failed for {sid}: {detalle[-1] if detalle else 'exit 1'}")
-        return False
+    finally:
+        if salida is not None:
+            salida.close()
     return True
 
 
@@ -163,6 +185,11 @@ def run(root: str, pm: str, wait: float | None = None, poll: float | None = None
             return "another waker is on it"
         script = os.path.abspath(inbox.__file__)
         ocupada = lambda sid: sesion_ocupada(sid, frescura_s=u["codex_ocupada_frescura_s"])
+        def entregar(sid, texto):
+            iniciado = entregar_aviso(root, pm, sid, texto)
+            if not iniciado:
+                nucleo.registrar(root, pm, f"wake not sent for {sid}; mail remains unread")
+            return iniciado
         return nucleo.bucle_despertar(
             root, pm,
             no_leidos=lambda: [m for m in inbox.messages(root, pm) if m.unread],
@@ -171,7 +198,7 @@ def run(root: str, pm: str, wait: float | None = None, poll: float | None = None
             ocupada=ocupada,
             construir_aviso=lambda ids: TEXT.format(pm=pm, ids=", ".join(ids),
                                                    script=script, root=root),
-            entregar=lambda sid, texto: entregar_aviso(root, pm, sid, texto),
+            entregar=entregar,
             registrar_decision=lambda what: nucleo.registrar(root, pm, what),
             mensaje_sin_sesion=lambda: "skipped: no codex session registered for this mailbox",
             espera=wait, intervalo=poll, dormir=time.sleep, ahora=time.monotonic)
@@ -179,13 +206,7 @@ def run(root: str, pm: str, wait: float | None = None, poll: float | None = None
 
 def _puerto(root: str):
     """El puerto codex (harness.py hermano) por ruta."""
-    import importlib.util
-    ruta = os.path.join(os.path.dirname(os.path.abspath(__file__)), "harness.py")
-    spec = importlib.util.spec_from_file_location("puerto_codex_reap", ruta)
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules["puerto_codex_reap"] = mod
-    spec.loader.exec_module(mod)
-    return mod.crear(root)
+    return _harness().crear(root)
 
 
 def main(argv: list[str]) -> int:
