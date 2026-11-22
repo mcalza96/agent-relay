@@ -1,18 +1,11 @@
-"""Driver Codex EJEC-0E: trio + humo con sesion desechable.
-
-Determinista sin binario (runner falso, CODEX_HOME temporal); el humo usa el
-binario real contra un CODEX_HOME aislado con sesion sintetizada: sin costo,
-sin sesiones reales, sin turnos interactivos.
-"""
+"""Driver Codex EJEC-0E: pruebas deterministas con runner falso."""
 import importlib.util
-import json
 import os
-import shutil
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import unittest
-from integracion import salta_en_rapido
 
 HERE = os.path.dirname(__file__)
 
@@ -111,23 +104,70 @@ class TrioTest(unittest.TestCase):
     def test_entregar_con_runner_falso(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
+        import pm_sessions
+        with pm_sessions.locked(tmp.name):
+            pm_sessions.save(tmp.name, {"PM-x": {"harness": "codex", "id": "hilo-1",
+                                                  "modelo": "modelo-del-registro"}})
 
         class R:
-            def __init__(self, rc):
-                self.rc = rc
-                self.vistos = []
+            def __init__(self, fails=False):
+                self.fails = fails
+                self.call = None
 
             def __call__(self, cmd, **kw):
-                self.vistos.append(cmd)
-                return type("R", (), {"returncode": self.rc, "stdout": "", "stderr": "boom"})()
+                self.call = (cmd, kw)
+                if self.fails:
+                    raise OSError("spawn failed")
 
-        ok = R(0)
+        previo = os.environ.get("CODEX_HOME")
+        os.environ["CODEX_HOME"] = tmp.name
+        self.addCleanup(lambda: os.environ.pop("CODEX_HOME", None) if previo is None
+                        else os.environ.__setitem__("CODEX_HOME", previo))
+        ok = R()
         self.assertTrue(wake_codex.entregar_aviso(tmp.name, "PM-x", "hilo-1", "hola", runner=ok))
-        self.assertEqual(ok.vistos[0][:4], [wake_codex.codex_bin(), "queue", "--thread", "hilo-1"])
-        self.assertIn("--resume", ok.vistos[0])
-        self.assertFalse(wake_codex.entregar_aviso(tmp.name, "PM-x", "hilo-1", "hola", runner=R(1)))
+        cmd, kw = ok.call
+        self.assertEqual(cmd, [wake_codex.codex_bin(), "exec", "resume", "hilo-1", "hola",
+                               *wake_codex._harness().sandbox_flags(), "-m",
+                               "modelo-del-registro"])
+        self.assertNotIn("queue", cmd)
+        self.assertTrue(kw["start_new_session"])
+        self.assertNotEqual(kw["stdout"], subprocess.PIPE)
+        self.assertNotEqual(kw["stderr"], subprocess.PIPE)
+        self.assertFalse(wake_codex.entregar_aviso(tmp.name, "PM-x", "hilo-1", "hola",
+                                                   runner=R(fails=True)))
         with open(os.path.join(tmp.name, ".wakes.log"), encoding="utf-8") as f:
             self.assertIn("wake failed for hilo-1", f.read())
+
+    def test_entregar_sesion_inexistente_registra_fallo(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.assertFalse(wake_codex.entregar_aviso(tmp.name, "PM-x", "hilo-ausente", "hola",
+                                                   runner=lambda *a, **k: self.fail("no debe iniciar")))
+        with open(os.path.join(tmp.name, ".wakes.log"), encoding="utf-8") as f:
+            self.assertIn("wake failed for hilo-ausente", f.read())
+
+    def test_enviar_sesion_ocupada_no_inicia_segundo_turno(self):
+        import pm_sessions
+        import harness
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        with pm_sessions.locked(tmp.name):
+            pm_sessions.save(tmp.name, {"PM-x": {"harness": "codex", "id": "hilo-1"}})
+        lanzamientos = []
+        adapter = wake_codex._harness().crear(tmp.name, home=tmp.name,
+                                               correr=lambda *a, **k: lanzamientos.append(a))
+        harness_mod = wake_codex._harness()
+        original_wake = harness_mod._wake
+        original_ocupada = wake_codex.sesion_ocupada
+        harness_mod._wake = lambda: wake_codex
+        wake_codex.sesion_ocupada = lambda *a, **k: True
+        try:
+            with self.assertRaises(harness.SesionOcupada):
+                adapter.enviar("hilo-1", "segundo turno")
+        finally:
+            harness_mod._wake = original_wake
+            wake_codex.sesion_ocupada = original_ocupada
+        self.assertEqual(lanzamientos, [])
 
     def test_entregar_sin_binario_no_rompe(self):
         tmp = tempfile.TemporaryDirectory()
@@ -162,73 +202,25 @@ class TrioTest(unittest.TestCase):
             self.assertIn("woke hilo-1", f.read())
         self.assertIn("nothing new unread", primera)
 
-
-@salta_en_rapido
-class HumoCodexTest(unittest.TestCase):
-    """Humo EJEC-0E con el binario real y sesion desechable sintetizada.
-
-    CODEX_HOME aislado, sin auth, sin costo, sin sesiones reales: la sesion es
-    un rollout sintetico minimo que el thread-store acepta (verificado
-    2026-11-18 en esta maquina).
-    """
-    HILO = "12345678-1234-4234-8234-123456789abc"
-
-    @classmethod
-    def setUpClass(cls):
-        cls.binario = wake_codex.codex_bin()
-        if cls.binario is None:
-            raise unittest.SkipTest("sin binario codex en esta maquina")
+    def test_run_registra_wake_not_sent_si_no_arranca(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = os.path.join(tmp.name, "inbox")
+        os.makedirs(root)
+        import pm_sessions
+        with pm_sessions.locked(root):
+            pm_sessions.save(root, {"PM-humo": {"harness": "codex", "id": "hilo-1"}})
+        inbox.send(root, "PM-humo", "PO", "[encargo] encargo")
+        antes_e, antes_o = wake_codex.entregar_aviso, wake_codex.sesion_ocupada
+        wake_codex.entregar_aviso = lambda *args, **kwargs: False
+        wake_codex.sesion_ocupada = lambda *args, **kwargs: False
         try:
-            import compression.zstd as zstd
-        except ImportError:
-            raise unittest.SkipTest("sin compression.zstd en este python")
-        cls.tmp = tempfile.TemporaryDirectory()
-        home = cls.tmp.name
-        os.environ["CODEX_HOME"] = home
-        base = os.path.join(home, "sessions", "2026", "11", "18")
-        os.makedirs(base)
-        meta = {"timestamp": "2026-11-18T00:00:00.000Z", "ordinal": 0,
-                "type": "session_meta",
-                "payload": {"session_id": cls.HILO, "id": cls.HILO,
-                            "timestamp": "2026-11-18T00:00:00.000Z",
-                            "cwd": "/tmp", "originator": "humo-EJEC-0E",
-                            "cli_version": "0.169.0", "source": "cli",
-                            "model_provider": "openai",
-                            "base_instructions": {"text": "humo EJEC-0E desechable"},
-                            "history_mode": "paginated"}}
-        with open(os.path.join(base, f"rollout-2026-11-18T00-00-00-{cls.HILO}.jsonl.zst"),
-                  "wb") as f:
-            f.write(zstd.compress((json.dumps(meta) + "\n").encode()))
-        with open(os.path.join(home, "session_index.jsonl"), "w") as f:
-            f.write(json.dumps({"id": cls.HILO, "thread_name": "humo EJEC-0E desechable",
-                                "updated_at": "2026-11-18T00:00:00Z"}) + "\n")
-        cls.root = os.path.join(home, "inbox")
-        os.makedirs(cls.root)
-
-    @classmethod
-    def tearDownClass(cls):
-        os.environ.pop("CODEX_HOME", None)
-        cls.tmp.cleanup()
-
-    def test_humo_cola_a_sesion_desechable(self):
-        ok = wake_codex.entregar_aviso(self.root, "PM-humo", self.HILO, "humo EJEC-0E")
-        self.assertTrue(ok, "la cola nativa debe aceptar el aviso en sesion inactiva")
-        db = sqlite3.connect(os.path.join(os.environ["CODEX_HOME"], "queue_1.sqlite"))
-        try:
-            filas = db.execute("select payload_json from queued_items where thread_id = ?",
-                               (self.HILO,)).fetchall()
+            resultado = wake_codex.run(root, "PM-humo", wait=0, poll=0)
         finally:
-            db.close()
-        self.assertTrue(filas, "el aviso debe quedar en queued_items")
-        self.assertIn("humo EJEC-0E", filas[0][0])
-        # Con la cola pendiente, la sesion cuenta ocupada.
-        self.assertTrue(wake_codex.sesion_ocupada(self.HILO))
-
-    def test_humo_sesion_desconocida_no_rompe(self):
-        self.assertFalse(wake_codex.entregar_aviso(self.root, "PM-humo", "hilo-que-no-existe",
-                                                   "humo EJEC-0E"))
-        with open(os.path.join(self.root, ".wakes.log"), encoding="utf-8") as f:
-            self.assertIn("wake failed for hilo-que-no-existe", f.read())
+            wake_codex.entregar_aviso, wake_codex.sesion_ocupada = antes_e, antes_o
+        self.assertEqual(resultado, "wake not sent; mail remains unread")
+        with open(os.path.join(root, ".wakes.log"), encoding="utf-8") as f:
+            self.assertIn("wake not sent", f.read())
 
 
 if __name__ == "__main__":
