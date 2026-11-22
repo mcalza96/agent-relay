@@ -94,6 +94,15 @@ def _exigir_fila_lanzable(gestion: str, entry: dict) -> None:
 
 
 
+def _merge_en_curso(directory: str) -> bool:
+    """True si el worktree ya tiene MERGE_HEAD: un merge ajeno en curso."""
+    try:
+        git(directory, "rev-parse", "MERGE_HEAD")
+        return True
+    except ValueError:
+        return False
+
+
 def _exigir_linea_al_dia(root: str, entry: dict, project: str, main: str) -> None:
     """Sincroniza la línea atrasada antes de crear el pedido; solo el conflicto bloquea."""
     if not entry.get("linea"):
@@ -102,15 +111,15 @@ def _exigir_linea_al_dia(root: str, entry: dict, project: str, main: str) -> Non
     tip = git(project, "rev-parse", f"refs/heads/{ln['branch']}^{{commit}}")
     if _ancestor(project, main, tip):
         return
+    # sync_line rechaza un worktree con MERGE_HEAD; si ya había uno, es ajeno y queda intacto.
+    merge_previo = _merge_en_curso(ln["directory"])
     from . import lineas
     try:
         lineas.sync_line(root, entry["linea"])
     except ValueError as exc:
-        # sync_line owns the merge. Abort its conflict so the shared line stays intact.
-        try:
-            git(ln["directory"], "rev-parse", "MERGE_HEAD")
-        except ValueError:
+        if merge_previo or not _merge_en_curso(ln["directory"]):
             raise
+        # Conflicto iniciado por esta sincronización: aborta y verifica que la línea no cambió.
         archivos = git(ln["directory"], "diff", "--name-only", "--diff-filter=U").splitlines()
         git(ln["directory"], "merge", "--abort")
         despues = git(project, "rev-parse", f"refs/heads/{ln['branch']}^{{commit}}")
@@ -146,10 +155,10 @@ def prepare(root: str, entry: dict) -> dict:
     if Path(directory).exists():
         raise ValueError("el directorio del pedido ya existe sin metadata válida")
     if entry.get("linea"):
-        _exigir_linea_al_dia(root, entry, project, main)
         ln = line(root, entry["linea"])
         if ln["project"] != project or ln["pm"] != entry.get("pm"):
             raise ValueError(f"la línea {entry['linea']} es de otro PM o proyecto")
+        _exigir_linea_al_dia(root, entry, project, main)
         base = git(project, "rev-parse", f"refs/heads/{ln['branch']}^{{commit}}")
     else:
         base = main
