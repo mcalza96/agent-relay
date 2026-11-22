@@ -42,18 +42,17 @@ class RetiroCierreManualTest(unittest.TestCase):
         (self.project / ".gitignore").write_text("node_modules/\n")
         install.install(self.project)
         gate = self.project / "scripts" / "verificar-commit.sh"
-        gate.write_text('#!/bin/sh\nprintf "%s\\n" "$1" >> "$SCRUM_TEST_GATE_LOG"\ntest ! -e "$SCRUM_TEST_RED"\n')
+        gate.write_text(f'''#!/bin/sh
+printf "%s\\n" "$1" >> "{self.base}/gate.log"
+test ! -e "{self.base}/gate-red"
+''')
         self.git("add", ".")
         self.git("commit", "-qm", "Base del fixture")
         # El buzón conoce el proyecto por otro pedido; el manual no deja rastro en el log.
         with (self.root / ".lanzar" / "log").open("a") as f:
             f.write(json.dumps({"id": OTRO, "project": str(self.project)}) + "\n")
-        self.env = patch.dict(os.environ, {"SCRUM_TEST_GATE_LOG": str(self.base / "gate.log"),
-                                           "SCRUM_TEST_RED": str(self.base / "gate-red")})
-        self.env.start()
 
     def tearDown(self):
-        self.env.stop()
         self.temp.cleanup()
 
     def git(self, *args, repo=None):
