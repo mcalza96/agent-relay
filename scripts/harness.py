@@ -54,6 +54,9 @@ TODAS = frozenset(CONOCIDAS)
 # queda pendiente de HARNESS-MATRIZ-F2 (nombre literal, sin variantes).
 TICKET_F2 = "HARNESS-MATRIZ-F2"
 FECHA_EVIDENCIA = "2026-11-22"
+# Raiz neutral para instalar el adapter en el candado estructural: `crear`
+# solo guarda el path, no toca disco.
+_RAIZ_CANDADO = os.path.abspath(os.sep)
 
 # Candado: `verificado` exige evidencia concreta y re-ejecutable, nunca una
 # frase comodín. Estas son las genéricas que el ticket prohíbe (y las que
@@ -82,10 +85,24 @@ def verificadas(matriz):
     return frozenset(k for k, v in matriz.items() if v["estado"] == "verificado")
 
 
-class Matriz(dict):
-    """Mapa total; la pertenencia conserva compatibilidad con el contrato ejecutable."""
-    def __contains__(self, capacidad):
-        return dict.__contains__(self, capacidad) and self[capacidad]["estado"] == "verificado"
+class _Verificadas(frozenset):
+    """Las verificadas, con `in` natural de frozenset y acceso a los estados.
+
+    Sustituye a la vieja `Matriz` (subclase de `dict` con `__contains__`
+    reescrito: `in` filtraba por `verificado` mientras `keys()` traia todo).
+    Aqui `in` significa exactamente «capacidad ejecutable» y la matriz de
+    estados completa vive aparte, en `MATRIZ` del modulo y en el dict plano
+    que devuelve `matriz()`. `__getitem__` solo conserva la lectura de
+    estados que hacia el contrato existente (`CAPACIDADES[cap]["estado"]`).
+    """
+    def __new__(cls, matriz):
+        obj = super().__new__(cls, verificadas(matriz))
+        obj._estados = dict(matriz)
+        return obj
+
+    def __getitem__(self, capacidad):
+        return self._estados[capacidad]
+
 
 def matriz(pendientes=None, evidencia=None, fecha=FECHA_EVIDENCIA):
     """Matriz total: verificado con evidencia concreta, salvo brechas con ticket.
@@ -102,14 +119,18 @@ def matriz(pendientes=None, evidencia=None, fecha=FECHA_EVIDENCIA):
         raise ValueError("matriz con capacidades verificadas sin evidencia")
     if evidencia_generica(evidencia):
         raise ValueError(f"evidencia genérica en matriz: {evidencia!r}")
-    return Matriz({
+    return {
         cap: estado_pendiente(pendientes[cap]) if cap in pendientes else
         estado_verificado(fecha, evidencia)
         for cap in sorted(CONOCIDAS)
-    })
+    }
 
 def validar_matriz(modulo, nombre="adapter"):
-    matriz = getattr(modulo, "CAPACIDADES", None)
+    # MATRIZ es la matriz de estados cuando `cargar` ya separo las verificadas;
+    # CAPACIDADES se mantiene por compatibilidad con modulos de prueba.
+    matriz = getattr(modulo, "MATRIZ", None)
+    if matriz is None:
+        matriz = getattr(modulo, "CAPACIDADES", None)
     if not isinstance(matriz, dict) or set(matriz) != set(CONOCIDAS):
         raise ValueError(f"{nombre}: CAPACIDADES debe declarar todas las capacidades conocidas")
     for capacidad, registro in matriz.items():
@@ -124,6 +145,25 @@ def validar_matriz(modulo, nombre="adapter"):
             raise ValueError(f"{nombre}.{capacidad}: verificado con evidencia genérica")
         if registro["estado"] == "no-soporta" and not registro.get("motivo"):
             raise ValueError(f"{nombre}.{capacidad}: no-soporta requiere motivo")
+    # Candado estructural (M-603): una capacidad `verificado` exige que la
+    # clase del adapter sobrescriba CADA primitiva que el puerto asocia a esa
+    # capacidad. Heredarla de Harness no implementa nada: declararla
+    # ejecutable seria el `verificado` falso que F1 prohibe.
+    crear = getattr(modulo, "crear", None)
+    if callable(crear):
+        clase = type(crear(_RAIZ_CANDADO))
+        for capacidad, registro in matriz.items():
+            if registro["estado"] != "verificado":
+                continue
+            for primitiva, cap in _PRIMITIVA_CAPACIDAD.items():
+                if cap != capacidad:
+                    continue
+                propia = clase.__dict__.get(primitiva)
+                base = Harness.__dict__.get(primitiva)
+                if propia is None or propia is base:
+                    raise ValueError(
+                        f"{nombre}.{capacidad}: verificado exige sobrescribir "
+                        f"{primitiva} (heredado de Harness, no implementado por el adapter)")
     return matriz
 
 ESTADOS = ("ocupada", "inactiva", "muerta")
@@ -315,6 +355,10 @@ def cargar(dir_adapters: str, nombre: str):
         raise ValueError(f"{nombre}: capacidades desconocidas {sorted(caps - CONOCIDAS)}")
     if not callable(getattr(mod, "crear", None)):
         raise ValueError(f"{nombre}: harness.py sin crear(root, capacidades=None)")
+    # N1: el modulo expone CAPACIDADES como las verificadas (in natural de
+    # frozenset) y la matriz total de estados queda en MATRIZ (dict plano).
+    mod.MATRIZ = dict(matriz)
+    mod.CAPACIDADES = _Verificadas(matriz)
     return mod
 
 def matriz_texto(dir_adapters):
@@ -324,9 +368,9 @@ def matriz_texto(dir_adapters):
     filas = ["capacidad | " + " | ".join(nombres)]
     for cap in capacidades:
         filas.append(cap + " | " + " | ".join(
-            mods[n].CAPACIDADES[cap]["estado"] +
-            ((" " + mods[n].CAPACIDADES[cap]["ticket"])
-             if mods[n].CAPACIDADES[cap]["estado"] == "pendiente" else "")
+            mods[n].MATRIZ[cap]["estado"] +
+            ((" " + mods[n].MATRIZ[cap]["ticket"])
+             if mods[n].MATRIZ[cap]["estado"] == "pendiente" else "")
             for n in nombres))
     return "\n".join(filas)
 
