@@ -395,9 +395,56 @@ def discard_line(root: str, name: str, reason: str) -> dict:
         if details.get("state") == "open" and details.get("merged") is not True:
             pr_watch._gh(project, "pr", "close", str(pr))
     archived = f"archive/{branch}-{head[:8]}"
-    pr_watch._gh(project, "api", "--method", "POST",
-                 f"repos/{name_with_owner}/branches/{quote(branch, safe='')}/rename",
-                 "-f", f"new_name={archived}")
+    local_archive = f"refs/heads/{archived}"
+    existing = subprocess.run(["git", "-C", project, "rev-parse", "-q", "--verify", local_archive],
+                              capture_output=True, text=True)
+    if existing.returncode == 0 and existing.stdout.strip() != head:
+        raise ValueError(f"el ref de archivo {archived} ya existe con otro SHA; línea conservada")
+    if existing.returncode != 0:
+        git(project, "update-ref", local_archive, head)
+
+    # Probe both names before mutating GitHub. A retry after a successful rename
+    # must recognize the archive and finish local cleanup without renaming twice.
+    def remote_sha(ref: str) -> str | None:
+        try:
+            data = json.loads(pr_watch._gh(project, "api", f"repos/{name_with_owner}/git/ref/heads/{quote(ref, safe='')}"))
+        except ValueError as exc:
+            if "HTTP 404" in str(exc) or "Not Found" in str(exc):
+                return None
+            raise
+        try:
+            sha = data["object"]["sha"]
+        except (TypeError, KeyError):
+            raise ValueError(f"GitHub devolvió un ref inválido para {ref}")
+        if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{40}", sha):
+            raise ValueError(f"GitHub devolvió un SHA inválido para {ref}")
+        return sha
+
+    original_sha = remote_sha(branch)
+    archived_sha = remote_sha(archived)
+    if archived_sha is not None:
+        if archived_sha != head:
+            raise ValueError(f"el ref remoto de archivo {archived} tiene otro SHA; línea conservada")
+    elif original_sha is not None:
+        if original_sha != head:
+            # GitHub's non-force update accepts only a fast-forward and fails if
+            # the local-only commit is not present remotely. Never archive a tip
+            # that silently omits the line's exact local HEAD.
+            pr_watch._gh(project, "api", "--method", "PATCH",
+                         f"repos/{name_with_owner}/git/refs/heads/{quote(branch, safe='')}",
+                         "-f", f"sha={head}", "-F", "force=false")
+        pr_watch._gh(project, "api", "--method", "POST",
+                     f"repos/{name_with_owner}/branches/{quote(branch, safe='')}/rename",
+                     "-f", f"new_name={archived}")
+        if remote_sha(archived) != head:
+            raise ValueError(f"el ref remoto archivado {archived} no conserva el HEAD local; línea conservada")
+    else:
+        # No remote ref: a newly opened line has no unique commits; an offline
+        # local line is retained by the durable local archive ref above.
+        unique = git(project, "rev-list", "--count", f"refs/heads/main..{head}")
+        if int(unique) == 0:
+            git(project, "update-ref", "-d", local_archive, head)
+            archived = None
     with inbox.launch_lock(root):
         current = json.loads(path.read_text())
         if current.get("status") != "open" or git(project, "rev-parse", f"refs/heads/{branch}") != head:
@@ -409,11 +456,14 @@ def discard_line(root: str, name: str, reason: str) -> dict:
                 for key in ("linea_integrada", "pr", "pr_head", "preview"):
                     data.pop(key, None)
                 inbox.write_request(str(receipt_path), data)
+        if archived is not None and git(project, "rev-parse", local_archive) != head:
+            raise ValueError("el ref local de archivo cambió durante el descarte; línea conservada")
         git(project, "worktree", "unlock", ln["directory"])
         git(project, "worktree", "remove", "--force", ln["directory"])
         git(project, "update-ref", "-d", f"refs/heads/{branch}", head)
         ln.update(status="discarded", motivo=reason.strip(),
                   fecha=datetime.now().astimezone().isoformat(timespec="seconds"),
-                  archivada=archived, devueltos=[d["id"] for d in integrated])
+                  archivada=archived, archivo_sha=head if archived else None,
+                  devueltos=[d["id"] for d in integrated])
         inbox.write_request(str(path), ln)
         return ln
