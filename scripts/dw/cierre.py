@@ -12,7 +12,7 @@ import sys
 import time
 from .gate import _candados_borrados, _carga_1m, _clasificar_total, _previa_fusion, _registrar_total, _rojo_sin_fix, _traer_revision, _via_sin_regate, gate
 from .aprobaciones import exigir as _exigir_aprobacion
-from .lineas import _revertir_integra, close_line
+from .lineas import _line_requests, _line_path, _revertir_integra, close_line, discard_line
 from .nucleo import SOLO_LECTURA, _ancestor, _binding, _clean, _commit, _entry, _gitdir, _id, _idle, _integrated, _manual, _retirar_worktree, _traer_main, close_command, git, lane, metadata, receipt, sync_main
 from .registro import _pedido_de_pr, _pedidos_de_pr, _preview_pr
 
@@ -748,3 +748,26 @@ def descartar(root: str, request_id: str, motivo: str, db_path: str) -> dict:
                     fecha=datetime.now().astimezone().isoformat(timespec="seconds"))
         inbox.write_request(str(path), data)
         return data
+
+
+def descartar_linea(root: str, name: str, motivo: str, db_path: str) -> dict:
+    """Descarta una línea y devuelve a reported las entregas que se reintegrarán."""
+    path = _line_path(root, name)
+    if not path.is_file():
+        raise ValueError(f"la línea {name} no existe")
+    deliveries = _line_requests(root, name)
+    for entry in deliveries:
+        if entry.get("linea_integrada"):
+            _idle(root, _entry(root, entry["id"]), db_path)
+    result = discard_line(root, name, motivo)
+    import cierre_auto, gestion, status
+    for delivery in deliveries:
+        if not delivery.get("linea_integrada"):
+            continue
+        ticket = delivery.get("ticket") or cierre_auto.ticket_de_pedido(delivery["id"])
+        if not ticket or not delivery.get("gestion"):
+            continue
+        filas = cierre_auto._filas(gestion.raiz_gestion(delivery["gestion"]), ticket)
+        if len(filas) == 1 and status.estado_de(filas[0][2][3]) == "in progress":
+            status.marcar(delivery["gestion"], ticket, "reported")
+    return result

@@ -12,6 +12,7 @@ import os
 import stat
 import sys
 import tempfile
+import time
 import unittest
 from integracion import salta_en_rapido
 import unittest.mock  # noqa: F401  (patch.dict en el e2e)
@@ -268,10 +269,13 @@ class PuntaAPuntaCodexFalsoTest(unittest.TestCase):
         self.assertIn("nothing new unread", buf.getvalue())
         with open(os.path.join(root, ".wakes.log"), encoding="utf-8") as f:
             self.assertIn("woke hilo-e2e", f.read())
+        limite = time.monotonic() + 2
+        while not os.path.exists(log) and time.monotonic() < limite:
+            time.sleep(0.02)
+        self.assertTrue(os.path.exists(log), "Codex falso no escribió cola.log en 2 s")
         with open(log, encoding="utf-8") as f:
             cola = f.read()
-        self.assertIn("hilo-e2e", cola)
-        self.assertIn("--resume", cola)
+        self.assertIn("exec resume hilo-e2e", cola)
 
 
 if __name__ == "__main__":
