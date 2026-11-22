@@ -518,8 +518,8 @@ def _por_dia(por_dia: dict) -> str:
     return ", ".join(f"{d}: {por_dia[d]}" for d in sorted(por_dia))
 
 
-def observa(gestion: str) -> str:
-    """Tabla de mecanismos con fuente + ciegos (solo mide, sale 0)."""
+def _fuentes(gestion: str) -> dict:
+    """Lee y analiza todas las fuentes compartidas por ambas vistas."""
     if not os.path.isdir(gestion):
         raise ValueError(f"sin gestión: {gestion}")
     bloq = observa_bloqueos(_leer_log(
@@ -544,6 +544,21 @@ def observa(gestion: str) -> str:
         escapes = observa_escapes(_repo_dream())
     except (ValueError, OSError, subprocess.SubprocessError):
         escapes = None
+    return {
+        "bloq": bloq, "gates": gates, "ticks": ticks, "wakes": wakes,
+        "wbloq": wbloq, "zombis": zombis, "vig": vig, "ack": ack,
+        "entregas": entregas, "escapes": escapes,
+    }
+
+
+def observa(gestion: str) -> str:
+    """Tabla de mecanismos con fuente + ciegos (solo mide, sale 0)."""
+    fuentes = _fuentes(gestion)
+    bloq, gates, ticks = fuentes["bloq"], fuentes["gates"], fuentes["ticks"]
+    wakes, wbloq = fuentes["wakes"], fuentes["wbloq"]
+    zombis, vig = fuentes["zombis"], fuentes["vig"]
+    ack, entregas, escapes = (fuentes["ack"], fuentes["entregas"],
+                              fuentes["escapes"])
     L = [f"observa: {gestion}"]
     if bloq is None:
         L.append(_ciego(1, "segundo-plano", "inbox/.bloqueos.log",
@@ -681,24 +696,12 @@ def observa(gestion: str) -> str:
 
 def indicadores(gestion: str) -> dict[str, dict]:
     """Snapshot estructurado; una fuente ausente se representa como ciega."""
-    if not os.path.isdir(gestion):
-        raise ValueError(f"sin gestión: {gestion}")
-    gates = observa_gates(_filas_jsonl(gestion, GATES))
-    bloq = observa_bloqueos(_leer_log(os.path.join(gestion, "inbox", ".bloqueos.log")))
-    ticks = observa_ticks(_leer_log(os.path.join(gestion, "inbox", ".lanzar", "tick.log")))
-    wakes = observa_wakes(_leer_log(os.path.join(gestion, "inbox", ".wakes.log")))
-    vig = observa_vigilante(_leer_log(os.path.join(gestion, ".vigilante-turnos.log")))
-    zombis = observa_zombis(_leer_log(os.path.join(gestion, ".zombis-pty.log")))
-    entregas = observa_entregas(gestion)
-    try:
-        escapes = observa_escapes(_repo_dream())
-    except (OSError, ValueError, subprocess.SubprocessError):
-        escapes = None
-    wbloq = observa_wake_bloqueos(_leer_log(os.path.join(gestion, "inbox", ".wake-bloqueos.log")))
-    try:
-        ack = observa_ack(gestion)
-    except (ValueError, OSError):
-        ack = {}
+    fuentes = _fuentes(gestion)
+    bloq, gates, ticks = fuentes["bloq"], fuentes["gates"], fuentes["ticks"]
+    wakes, wbloq = fuentes["wakes"], fuentes["wbloq"]
+    vig, zombis = fuentes["vig"], fuentes["zombis"]
+    entregas, escapes, ack = (fuentes["entregas"], fuentes["escapes"],
+                              fuentes["ack"])
     resultado = {
         "gate_total": (gates["n"], gates["n"]), "gate_rojos": (gates["rojos"], gates["n"]),
         "gate_mediana_s": (gates["mediana_s"], gates["n"]), "gate_max_s": (gates["max_s"], gates["n"]),
