@@ -432,11 +432,16 @@ def discard_line(root: str, name: str, reason: str) -> dict:
             fetched = subprocess.run(["git", "-C", project, "fetch", remote_url, f"refs/heads/{branch}:{fetch_ref}"], capture_output=True, text=True)
             if fetched.returncode:
                 raise ValueError(f"no se pudo traer el historial remoto de {branch}: {fetched.stderr.strip()}")
+            fetched_sha = git(project, "rev-parse", fetch_ref)
+            if fetched_sha != original_sha:
+                raise ValueError(f"la rama remota {branch} cambió durante fetch: observado {original_sha}, fetch {fetched_sha}")
             refs = [f"{head}:refs/heads/{archived}"]
             if original_sha != head:
                 refs.append(f"{fetch_ref}:refs/heads/{remote_archive}")
             refs.append(f":refs/heads/{branch}")
-            pushed = subprocess.run(["git", "-C", project, "push", "--atomic", remote_url, *refs], capture_output=True, text=True)
+            pushed = subprocess.run(["git", "-C", project, "push", "--atomic",
+                                     f"--force-with-lease=refs/heads/{branch}:{fetched_sha}",
+                                     remote_url, *refs], capture_output=True, text=True)
             if pushed.returncode:
                 raise ValueError(f"no se pudo archivar el historial remoto: {pushed.stderr.strip()}")
         finally:
