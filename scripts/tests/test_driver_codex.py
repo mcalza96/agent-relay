@@ -104,6 +104,10 @@ class TrioTest(unittest.TestCase):
     def test_entregar_con_runner_falso(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
+        import pm_sessions
+        with pm_sessions.locked(tmp.name):
+            pm_sessions.save(tmp.name, {"PM-x": {"harness": "codex", "id": "hilo-1",
+                                                  "modelo": "modelo-del-registro"}})
 
         class R:
             def __init__(self, fails=False):
@@ -122,7 +126,9 @@ class TrioTest(unittest.TestCase):
         ok = R()
         self.assertTrue(wake_codex.entregar_aviso(tmp.name, "PM-x", "hilo-1", "hola", runner=ok))
         cmd, kw = ok.call
-        self.assertEqual(cmd, [wake_codex.codex_bin(), "exec", "resume", "hilo-1", "hola"])
+        self.assertEqual(cmd, [wake_codex.codex_bin(), "exec", "resume", "hilo-1", "hola",
+                               *wake_codex._harness().sandbox_flags(), "-m",
+                               "modelo-del-registro"])
         self.assertNotIn("queue", cmd)
         self.assertTrue(kw["start_new_session"])
         self.assertNotEqual(kw["stdout"], subprocess.PIPE)
@@ -131,6 +137,37 @@ class TrioTest(unittest.TestCase):
                                                    runner=R(fails=True)))
         with open(os.path.join(tmp.name, ".wakes.log"), encoding="utf-8") as f:
             self.assertIn("wake failed for hilo-1", f.read())
+
+    def test_entregar_sesion_inexistente_registra_fallo(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.assertFalse(wake_codex.entregar_aviso(tmp.name, "PM-x", "hilo-ausente", "hola",
+                                                   runner=lambda *a, **k: self.fail("no debe iniciar")))
+        with open(os.path.join(tmp.name, ".wakes.log"), encoding="utf-8") as f:
+            self.assertIn("wake failed for hilo-ausente", f.read())
+
+    def test_enviar_sesion_ocupada_no_inicia_segundo_turno(self):
+        import pm_sessions
+        import harness
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        with pm_sessions.locked(tmp.name):
+            pm_sessions.save(tmp.name, {"PM-x": {"harness": "codex", "id": "hilo-1"}})
+        lanzamientos = []
+        adapter = wake_codex._harness().crear(tmp.name, home=tmp.name,
+                                               correr=lambda *a, **k: lanzamientos.append(a))
+        harness_mod = wake_codex._harness()
+        original_wake = harness_mod._wake
+        original_ocupada = wake_codex.sesion_ocupada
+        harness_mod._wake = lambda: wake_codex
+        wake_codex.sesion_ocupada = lambda *a, **k: True
+        try:
+            with self.assertRaises(harness.SesionOcupada):
+                adapter.enviar("hilo-1", "segundo turno")
+        finally:
+            harness_mod._wake = original_wake
+            wake_codex.sesion_ocupada = original_ocupada
+        self.assertEqual(lanzamientos, [])
 
     def test_entregar_sin_binario_no_rompe(self):
         tmp = tempfile.TemporaryDirectory()
@@ -173,7 +210,7 @@ class TrioTest(unittest.TestCase):
         import pm_sessions
         with pm_sessions.locked(root):
             pm_sessions.save(root, {"PM-humo": {"harness": "codex", "id": "hilo-1"}})
-        inbox.send(root, "PM-humo", "PO", "encargo")
+        inbox.send(root, "PM-humo", "PO", "[encargo] encargo")
         antes_e, antes_o = wake_codex.entregar_aviso, wake_codex.sesion_ocupada
         wake_codex.entregar_aviso = lambda *args, **kwargs: False
         wake_codex.sesion_ocupada = lambda *args, **kwargs: False

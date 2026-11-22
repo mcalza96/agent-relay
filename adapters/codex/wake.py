@@ -34,6 +34,20 @@ import wake_nucleo  # noqa: E402
 # 2026-04-13 con su rollout intacto desde entonces): pasado esto, cuenta libre.
 
 TEXT = nucleo.AVISO
+_HARNESS = None
+
+
+def _harness():
+    """Carga el módulo del adapter que contiene defaults y flags compartidos."""
+    global _HARNESS
+    if _HARNESS is None:
+        import importlib.util
+        ruta = os.path.join(os.path.dirname(os.path.abspath(__file__)), "harness.py")
+        spec = importlib.util.spec_from_file_location("puerto_codex_compartido", ruta)
+        _HARNESS = importlib.util.module_from_spec(spec)
+        sys.modules["puerto_codex_compartido"] = _HARNESS
+        spec.loader.exec_module(_HARNESS)
+    return _HARNESS
 
 
 def codex_bin() -> str | None:
@@ -127,9 +141,17 @@ def sesion_ocupada(sid: str, home: str | None = None,
 def entregar_aviso(root: str, pm: str, sid: str, texto: str, runner=None) -> bool:
     """Inicia un turno desacoplado; True significa que el proceso arrancó.
 
-    `exec resume` retoma el registro de la sesión, que conserva modelo y sandbox.
+    `exec resume` usa el modelo registrado y los flags compartidos del adapter.
     La salida se guarda en un archivo para no dejar una tubería abierta.
     """
+    try:
+        entry = pm_sessions.registry(root).get(pm)
+    except (OSError, ValueError):
+        entry = None
+    if (not isinstance(entry, dict) or entry.get("harness") != "codex"
+            or entry.get("id") != sid or entry.get("creating")):
+        nucleo.registrar(root, pm, f"wake failed for {sid}: session not registered")
+        return False
     binario = codex_bin()
     if not binario:
         return False
@@ -137,7 +159,9 @@ def entregar_aviso(root: str, pm: str, sid: str, texto: str, runner=None) -> boo
     try:
         salida = open(os.path.join(codex_home(), "wake-exec.log"), "ab")
         lanzador = runner or subprocess.Popen
-        lanzador([binario, "exec", "resume", sid, texto], stdin=subprocess.DEVNULL,
+        lanzador([binario, "exec", "resume", sid, texto,
+                  *_harness().sandbox_flags(), "-m",
+                  entry.get("modelo") or _harness().MODELO_POR_DEFECTO], stdin=subprocess.DEVNULL,
                  stdout=salida, stderr=subprocess.STDOUT, start_new_session=True,
                  close_fds=True)
     except OSError as exc:
@@ -182,13 +206,7 @@ def run(root: str, pm: str, wait: float | None = None, poll: float | None = None
 
 def _puerto(root: str):
     """El puerto codex (harness.py hermano) por ruta."""
-    import importlib.util
-    ruta = os.path.join(os.path.dirname(os.path.abspath(__file__)), "harness.py")
-    spec = importlib.util.spec_from_file_location("puerto_codex_reap", ruta)
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules["puerto_codex_reap"] = mod
-    spec.loader.exec_module(mod)
-    return mod.crear(root)
+    return _harness().crear(root)
 
 
 def main(argv: list[str]) -> int:
