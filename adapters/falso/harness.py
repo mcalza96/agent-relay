@@ -20,7 +20,7 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../scripts"))
 import harness as puerto  # noqa: E402
 
-CAPACIDADES = puerto.TODAS
+CAPACIDADES = puerto.matriz(evidencia="harness falso en memoria")
 
 
 def crear(root: str, capacidades=None):
@@ -34,7 +34,7 @@ def _ahora_iso() -> str:
 class Falso(puerto.Harness):
     """Puerto en memoria con TODAS las capacidades."""
 
-    CAPACIDADES = puerto.TODAS
+    CAPACIDADES = frozenset(k for k, v in CAPACIDADES.items() if v["estado"] == "verificado")
 
     def __init__(self, root: str, capacidades=None):
         super().__init__(root, capacidades)

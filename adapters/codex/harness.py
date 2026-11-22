@@ -31,7 +31,10 @@ import inbox  # noqa: E402
 import pm_sessions  # noqa: E402
 import umbrales  # noqa: E402
 
-CAPACIDADES = frozenset({puerto.BASICA, puerto.HISTORIAL, puerto.LANZAR})
+CAPACIDADES = puerto.matriz(
+    {puerto.INTERRUMPIR: "PARIDAD-CODEX", puerto.PREGUNTAS: "PARIDAD-CODEX",
+     puerto.BORRAR: "PARIDAD-CODEX", puerto.GUARD: "GUARD-CODEX"},
+    "adapter existente; evidencia de contrato y pruebas locales")
 MODELO_POR_DEFECTO = "gpt-6-luna"
 NOMBRE = "codex"
 
@@ -86,7 +89,7 @@ def _iso(valor) -> str:
 class Codex(puerto.Harness):
     """Ejecuta el contrato contra la cola y el historial de Codex."""
 
-    CAPACIDADES = CAPACIDADES
+    CAPACIDADES = frozenset(k for k, v in CAPACIDADES.items() if v["estado"] == "verificado")
 
     def __init__(self, root: str, capacidades=None, home=None, correr=None):
         super().__init__(root, capacidades)

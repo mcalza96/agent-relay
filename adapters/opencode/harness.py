@@ -47,8 +47,8 @@ import pm_sessions  # noqa: E402
 import umbrales  # noqa: E402
 import wake_nucleo  # noqa: E402
 
-CAPACIDADES = frozenset({puerto.BASICA, puerto.HISTORIAL, puerto.INTERRUMPIR,
-                         puerto.PREGUNTAS, puerto.BORRAR, puerto.LANZAR})
+CAPACIDADES = puerto.matriz(
+    evidencia="adapter existente; evidencia de contrato y pruebas locales")
 
 DB = os.environ.get("OPENCODE_DB", os.path.expanduser("~/.local/share/opencode/opencode.db"))
 
@@ -99,7 +99,7 @@ def _iso(ms) -> str:
 class Opencode(puerto.Harness):
     """Ejecuta el contrato contra la base y el CLI de opencode."""
 
-    CAPACIDADES = CAPACIDADES
+    CAPACIDADES = frozenset(k for k, v in CAPACIDADES.items() if v["estado"] == "verificado")
 
     def lanzar(self, pedido: dict) -> str:
         puerto.exigir(self._capacidades, puerto.LANZAR, "lanzar")
