@@ -35,10 +35,13 @@ class EncolarAlDiaTest(unittest.TestCase):
 
     def test_conflicto_aborta_deja_sha_intacto_y_nombra_archivos(self):
         llamadas = []
+        estado = {"sincronizado": False}
 
         def git_falso(repo, *args):
             llamadas.append((repo, args))
             if args[:2] == ("rev-parse", "MERGE_HEAD"):
+                if not estado["sincronizado"]:
+                    raise ValueError("sin MERGE_HEAD antes de sincronizar")
                 return "merge-sha"
             if args[:1] == ("diff",):
                 return "src/a.py\nsrc/b.py\n"
@@ -46,13 +49,36 @@ class EncolarAlDiaTest(unittest.TestCase):
                 return TIP
             return ""
 
+        def sync_falso(root, name):
+            estado["sincronizado"] = True
+            raise ValueError("merge conflict")
+
         with mock.patch.object(entrega, "line", return_value=LINE), \
              mock.patch.object(entrega, "git", side_effect=git_falso), \
              mock.patch.object(entrega, "_ancestor", return_value=False), \
-             mock.patch.object(lineas, "sync_line", side_effect=ValueError("merge conflict")):
+             mock.patch.object(lineas, "sync_line", side_effect=sync_falso):
             with self.assertRaisesRegex(ValueError, r"línea intacta.*src/a\.py, src/b\.py"):
                 entrega._exigir_linea_al_dia(ROOT, ENTRY, PROJECT, MAIN)
         self.assertIn((LINE["directory"], ("merge", "--abort")), llamadas)
+
+    def test_merge_preexistente_se_propaga_sin_abortar(self):
+        llamadas = []
+
+        def git_falso(repo, *args):
+            llamadas.append((repo, args))
+            if args[:2] == ("rev-parse", "MERGE_HEAD"):
+                return "merge-ajeno"  # ya había merge antes de sincronizar
+            if args[:1] == ("rev-parse",):
+                return TIP
+            return ""
+
+        with mock.patch.object(entrega, "line", return_value=LINE), \
+             mock.patch.object(entrega, "git", side_effect=git_falso), \
+             mock.patch.object(entrega, "_ancestor", return_value=False), \
+             mock.patch.object(lineas, "sync_line", side_effect=ValueError("merge en curso ajeno")):
+            with self.assertRaisesRegex(ValueError, "merge en curso ajeno"):
+                entrega._exigir_linea_al_dia(ROOT, ENTRY, PROJECT, MAIN)
+        self.assertNotIn((LINE["directory"], ("merge", "--abort")), llamadas)
 
 
 if __name__ == "__main__":
