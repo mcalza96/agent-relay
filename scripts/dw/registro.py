@@ -166,8 +166,9 @@ def _exigir_linea_solo_codigo(root: str, name: str) -> None:
         raise ValueError(
             f"la línea {name} trae un commit directo {sha[:12]} («{subject}»): solo se admite "
             f"`Integra ... en {ln['branch']}`, `Sincroniza {ln['branch']} con main ...` o "
-            f"`Revierte integra ...`. Saca el commit de {ln['branch']} (revierte el commit directo "
-            f"o rehace la línea) e integra solo con `dev_worktree.py integrar` y "
+            f"`Revierte integra ...`. Descarta la línea con `dev_worktree.py linea descartar {root} "
+            f"--linea {name} --motivo \"<motivo>\"`, vuelve a abrirla e integra solo con "
+            f"`dev_worktree.py integrar` y "
             f"`dev_worktree.py linea sincronizar`, y repite "
             f"`dev_worktree.py registrar-pr --linea {name} --pr <n> --sha <nuevo-head>`")
 
