@@ -29,13 +29,123 @@ class LineaDescartarTest(unittest.TestCase):
         dw_lineas.integrate(str(self.root), entry["id"], str(self.database))
         return entry
 
-    def gh_descartar(self, calls, state="open"):
+    def gh_descartar(self, calls, state="open", refs=None):
+        refs = {"pm/repost": self.git("rev-parse", "pm/repost")} if refs is None else refs
         def gh(repo, *args):
             calls.append(args)
             if args == ("api", "repos/owner/app/pulls/7"):
                 return json.dumps({"state": state, "merged": False})
+            if len(args) == 2 and args[0] == "api" and "/git/ref/heads/" in args[1]:
+                key = args[1].split("/git/ref/heads/", 1)[1].replace("%2F", "/")
+                if key not in refs:
+                    raise ValueError("gh api: HTTP 404 Not Found")
+                return json.dumps({"object": {"sha": refs[key]}})
+            if args[:3] == ("api", "--method", "POST") and len(args) > 3 and "branches/" in args[3]:
+                old = "pm/repost"
+                new = next(arg.split("=", 1)[1] for arg in args if arg.startswith("new_name="))
+                refs[new] = refs.pop(old)
+                return "{}"
+            if args[:3] == ("api", "--method", "PATCH"):
+                refs["pm/repost"] = next(arg.split("=", 1)[1] for arg in args if arg.startswith("sha="))
+                return "{}"
             return "{}"
         return patch.object(pr_watch, "_gh", side_effect=gh)
+
+    def test_archiva_sha_local_exacto_si_remoto_quedo_atras(self):
+        line = self.abrir()
+        self.git("commit", "--allow-empty", "-qm", "commit local", repo=line["directory"])
+        local_sha = self.git("rev-parse", "HEAD", repo=line["directory"])
+        remote_sha = self.git("rev-parse", "main")
+        calls = []
+        with self.gh_descartar(calls, refs={"pm/repost": remote_sha}):
+            dev_worktree.main(["linea", "descartar", str(self.root), "--linea", "repost", "--motivo", "preservar"])
+        self.assertEqual(self.git("rev-parse", "refs/heads/archive/pm/repost-" + local_sha[:8]), local_sha)
+        self.assertNotEqual(remote_sha, local_sha)
+        self.assertFalse(Path(line["directory"]).exists())
+        self.assertTrue(any(call[:3] == ("api", "--method", "PATCH") for call in calls))
+
+    def test_sin_remoto_archiva_solo_linea_con_commits_unicos(self):
+        line = self.abrir()
+        self.git("commit", "--allow-empty", "-qm", "solo local", repo=line["directory"])
+        sha = self.git("rev-parse", "HEAD", repo=line["directory"])
+        calls = []
+        with self.gh_descartar(calls, refs={}):
+            dev_worktree.main(["linea", "descartar", str(self.root), "--linea", "repost", "--motivo", "local"])
+        ref = "refs/heads/archive/pm/repost-" + sha[:8]
+        self.assertEqual(self.git("rev-parse", ref), sha)
+        self.assertEqual(json.loads((self.root / ".lineas/repost.json").read_text())["archivo_sha"], sha)
+        self.assertFalse(any("branches/pm%2Frepost/rename" in str(call) for call in calls))
+
+    def test_sin_remoto_linea_nueva_no_crea_archivo_ficticio(self):
+        self.abrir()
+        calls = []
+        with self.gh_descartar(calls, refs={}):
+            dev_worktree.main(["linea", "descartar", str(self.root), "--linea", "repost", "--motivo", "vacía"])
+        saved = json.loads((self.root / ".lineas/repost.json").read_text())
+        self.assertIsNone(saved["archivada"])
+        self.assertIsNone(saved["archivo_sha"])
+        self.assertEqual(self.git("branch", "--list", "archive/pm/repost-*"), "")
+        self.assertFalse(any("branches/pm%2Frepost/rename" in str(call) for call in calls))
+
+    def test_reintento_reconoce_rename_remoto_y_completa_retiro_local(self):
+        line = self.abrir()
+        sha = self.git("rev-parse", "HEAD", repo=line["directory"])
+        calls = []
+        refs = {"pm/repost": sha}
+        def gh(repo, *args):
+            calls.append(args)
+            if args[:2] == ("api", "repos/owner/app/pulls/7"):
+                return json.dumps({"state": "closed", "merged": False})
+            if len(args) == 2 and args[0] == "api" and "/git/ref/heads/" in args[1]:
+                key = args[1].split("/git/ref/heads/", 1)[1].replace("%2F", "/")
+                if key not in refs:
+                    raise ValueError("gh api: HTTP 404 Not Found")
+                return json.dumps({"object": {"sha": refs[key]}})
+            if args[:3] == ("api", "--method", "POST"):
+                new = next(arg.split("=", 1)[1] for arg in args if arg.startswith("new_name="))
+                refs[new] = refs.pop("pm/repost")
+                return "{}"
+            return "{}"
+        gh_patch = patch.object(pr_watch, "_gh", side_effect=gh)
+        original_git = dw_lineas.git
+        with gh_patch:
+            def fail_remove(repo, *args):
+                if args[:2] == ("worktree", "unlock"):
+                    raise ValueError("fallo local simulado")
+                return original_git(repo, *args)
+            with patch.object(dw_lineas, "git", side_effect=fail_remove):
+                with self.assertRaisesRegex(ValueError, "fallo local simulado"):
+                    dw_lineas.discard_line(str(self.root), "repost", "reintento")
+            self.assertTrue(Path(line["directory"]).exists())
+            self.assertEqual(self.git("rev-parse", "pm/repost"), sha)
+            dw_lineas.discard_line(str(self.root), "repost", "reintento")
+        self.assertFalse(Path(line["directory"]).exists())
+        self.assertEqual(self.git("rev-parse", "refs/heads/archive/pm/repost-" + sha[:8]), sha)
+        self.assertEqual(sum("/rename" in str(call) for call in calls), 1)
+
+    def test_archivo_remoto_con_sha_distinto_aborta_y_conserva_linea(self):
+        line = self.abrir()
+        self.git("commit", "--allow-empty", "-qm", "commit para archivo", repo=line["directory"])
+        sha = self.git("rev-parse", "HEAD", repo=line["directory"])
+        other = self.git("rev-parse", "main")
+        archive = "archive/pm/repost-" + sha[:8]
+        calls = []
+        def gh(repo, *args):
+            calls.append(args)
+            if args[:2] == ("api", "repos/owner/app/pulls/7"):
+                return json.dumps({"state": "closed", "merged": False})
+            if len(args) == 2 and args[0] == "api" and "/git/ref/heads/" in args[1]:
+                ref = args[1].split("/git/ref/heads/", 1)[1].replace("%2F", "/")
+                target = sha if ref == "pm/repost" else other
+                return json.dumps({"object": {"sha": target}})
+            return "{}"
+        with patch.object(pr_watch, "_gh", side_effect=gh):
+            with self.assertRaisesRegex(ValueError, "tiene otro SHA"):
+                dw_lineas.discard_line(str(self.root), "repost", "colisión")
+        self.assertTrue(Path(line["directory"]).exists())
+        self.assertEqual(self.git("rev-parse", "pm/repost"), sha)
+        self.assertEqual(json.loads((self.root / ".lineas/repost.json").read_text())["status"], "open")
+        self.assertFalse(any("/rename" in str(call) for call in calls))
 
     def test_descartar_y_reabrir_mismo_nombre(self):
         line = self.abrir()
