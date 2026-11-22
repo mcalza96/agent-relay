@@ -164,7 +164,25 @@ class PublicarTest(unittest.TestCase):
             shutil.rmtree(repo / ".git")
             (repo / ".git").write_text("gitdir: %s\n" % gitdir, encoding="utf-8")
             (gitdir / "scrum-dev.json").write_text(
-                '{"directory": %s}' % json.dumps(str(repo)), encoding="utf-8")
+                '{"directory": %s}' % json.dumps(str(repo.resolve())), encoding="utf-8")
+            gh, env, log = self.arma_gh(base, 1)
+            r = corre(str(SCRIPTS / "publicar.py"), "--repo", str(repo),
+                      "--gh", gh, "--releases", "prueba/releases", env=env)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("publicar-solo-dueno (dev, worktree-dev)", r.stderr)
+            self.assertEqual(log.read_text(encoding="utf-8"), "")
+
+    def test_marcador_worktree_inconsistente_rechaza_antes_de_invocar_gh(self):
+        with tempfile.TemporaryDirectory(prefix="pub-dev-inconsistente-") as tmp:
+            base = Path(tmp)
+            repo = self.arma_repo(base)
+            gitdir = base / "gitdir"
+            gitdir.mkdir()
+            shutil.rmtree(repo / ".git")
+            (repo / ".git").write_text("gitdir: %s\n" % gitdir, encoding="utf-8")
+            (gitdir / "scrum-dev.json").write_text(
+                '{"directory": %s}' % json.dumps(str(repo / "otro-checkout")),
+                encoding="utf-8")
             gh, env, log = self.arma_gh(base, 1)
             r = corre(str(SCRIPTS / "publicar.py"), "--repo", str(repo),
                       "--gh", gh, "--releases", "prueba/releases", env=env)
