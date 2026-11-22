@@ -91,6 +91,17 @@ class ContratoParametrizadoTest(unittest.TestCase):
                 self.assertTrue(h.enviar(sid, "aviso 1"))
                 self.assertEqual(h.estado(sid)["estado"], "ocupada")
 
+    def test_activas_es_una_operacion_del_puerto(self):
+        """LANZAR-NUCLEO: el cupo se pregunta al adapter, nunca se finge."""
+        for nombre, mod in _modulos():
+            with self.subTest(harness=nombre), tempfile.TemporaryDirectory() as root:
+                h = mod.crear(root)
+                if puerto.BASICA in h.capacidades:
+                    self.assertEqual(h.activas(root, []), [])
+                sin_basica = mod.crear(root, capacidades=frozenset())
+                with self.assertRaises(puerto.NoSoportado, msg=f"{nombre}.activas"):
+                    sin_basica.activas(root, [])
+
     def test_no_declarado_es_no_soportado(self):
         for nombre, mod in _modulos():
             with tempfile.TemporaryDirectory() as root:
@@ -203,6 +214,15 @@ class TestFalsoPolitica(unittest.TestCase):
         # El historial sobrevive a la muerte: es registro, no turno.
         self.assertIn("prompt", self.h.ultimo_turno(sid))
         self.assertEqual(self.h.encontrar(self.root, "PM-x"), None)
+
+    def test_activas_cuenta_solo_las_sesiones_vivas_con_turno(self):
+        sid = self._dev()
+        registro = {"session": sid}
+        self.assertEqual(self.h.activas(self.root, [registro]), [])
+        self.h.enviar(sid, "aviso")
+        self.assertEqual(self.h.activas(self.root, [registro]), [registro])
+        self.h.terminar(sid)
+        self.assertEqual(self.h.activas(self.root, [registro]), [])
 
     def test_reap_archiva_y_borra_con_hijas(self):
         madre = self._dev(buzon="PM-x")
