@@ -83,7 +83,10 @@ class DevWorktreeFixture:
         (self.project / '.gitignore').write_text('node_modules/\n')
         install.install(self.project)
         gate = self.project/'scripts/verificar-commit.sh'
-        gate.write_text('#!/bin/sh\nprintf "%s\\n" "$1" >> "$SCRUM_TEST_GATE_LOG"\ntest ! -e "$SCRUM_TEST_RED"\n')
+        gate.write_text(f'''#!/bin/sh
+printf "%s\\n" "$1" >> "{self.base}/gate.log"
+test ! -e "{self.base}/gate-red"
+''')
         self.git('add', '.')
         self.git('commit', '-qm', 'Base del fixture')
         DevWorktreeTest.origin_local(self)  # los worktrees nacen de origin/main recién traído
@@ -97,9 +100,7 @@ class DevWorktreeFixture:
             })(),
         )
         self.harness_mock.start()
-        self.env = patch.dict(os.environ, {'SCRUM_TEST_GATE_LOG':str(self.base/'gate.log'),
-                                          'SCRUM_TEST_RED':str(self.base/'gate-red'),
-                                          'OPENCODE_DB':str(self.database)})
+        self.env = patch.dict(os.environ, {'OPENCODE_DB':str(self.database)})
         self.env.start()
 
     def tearDown(self):
