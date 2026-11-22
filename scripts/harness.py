@@ -309,6 +309,29 @@ class Harness:
         raise NoSoportado("instalar_guard")
 
 
+def vivas_por_estado(h, root: str, entradas: list[dict]) -> list[dict]:
+    """Cupo común del puerto: solo `ocupada` consume; lo observable como
+    `inactiva` o `muerta` libera, y un id que no se puede observar cuenta
+    (falla cerrado, igual que el lanzador).
+
+    Lo llama cada adapter desde su `activas`, en una línea. La regla de qué
+    estado ocupa cupo vive aquí, en el puerto; no se copia en los adapters.
+    `h` es el objeto del adapter: `estado` sigue siendo la primitiva que cada
+    uno sobrescribe (candado de primitiva sobrescrita de HARNESS-MATRIZ).
+    """
+    h._pide("activas", root)
+    vivos = []
+    for entry in entradas:
+        try:
+            estado = h.estado(entry.get("session"))["estado"]
+        except Exception:
+            vivos.append(entry)
+            continue
+        if estado == "ocupada":
+            vivos.append(entry)
+    return vivos
+
+
 def lanzar_proceso(pedido: dict, cmd: list, leer_sid) -> str:
     """Cuerpo común de `lanzar` para un harness que arranca un CLI con el prompt.
 

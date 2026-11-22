@@ -125,11 +125,8 @@ class Falso(puerto.Harness):
         return True
 
     def activas(self, root: str, entradas: list[dict]) -> list[dict]:
-        """Cupo en memoria: solo cuenta sesiones vivas con turno en curso."""
-        self._pide("activas", root)
-        return [entry for entry in entradas
-                if (ses := self._sesiones.get(entry.get("session")))
-                and ses["viva"] and not ses["archivada"] and ses["ocupada"]]
+        """Cupo en memoria: regla común del puerto sobre el estado de la sesión."""
+        return puerto.vivas_por_estado(self, root, entradas)
 
     # -- historial --------------------------------------------------------
     def ultimo_turno(self, sid: str) -> dict:
