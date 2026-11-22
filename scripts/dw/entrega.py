@@ -95,22 +95,30 @@ def _exigir_fila_lanzable(gestion: str, entry: dict) -> None:
 
 
 def _exigir_linea_al_dia(root: str, entry: dict, project: str, main: str) -> None:
-    """Lanzar exige la línea al día con origin/main (CUELLOS.md 2026-11-21).
-
-    WAKE-NUCLEO se lanzó sobre una base vieja y el dev ya había movido código
-    cuando se notó: sin esta puerta el atraso entra silencioso. Rechaza antes
-    de crear el worktree y dice cómo actualizarla; `linea sincronizar` la trae
-    con merge y nunca reescribe SHA ya integrados.
-    """
+    """Sincroniza la línea atrasada antes de crear el pedido; solo el conflicto bloquea."""
     if not entry.get("linea"):
         return
     ln = line(root, entry["linea"])
     tip = git(project, "rev-parse", f"refs/heads/{ln['branch']}^{{commit}}")
-    if not _ancestor(project, main, tip):
-        raise ValueError(
-            f"la línea {entry['linea']} atrasa origin/main ({main[:12]} no está en "
-            f"{ln['branch']}): actualízala con `dev_worktree.py linea sincronizar "
-            f"{root} --linea {entry['linea']}` y repite el lanzamiento")
+    if _ancestor(project, main, tip):
+        return
+    from . import lineas
+    try:
+        lineas.sync_line(root, entry["linea"])
+    except ValueError as exc:
+        # sync_line owns the merge. Abort its conflict so the shared line stays intact.
+        try:
+            git(ln["directory"], "rev-parse", "MERGE_HEAD")
+        except ValueError:
+            raise
+        archivos = git(ln["directory"], "diff", "--name-only", "--diff-filter=U").splitlines()
+        git(ln["directory"], "merge", "--abort")
+        despues = git(project, "rev-parse", f"refs/heads/{ln['branch']}^{{commit}}")
+        if despues != tip:
+            raise ValueError(f"conflicto al sincronizar {ln['branch']}; merge abortado pero la línea cambió de SHA") from exc
+        detalle = ", ".join(archivos) if archivos else "sin archivos listados"
+        raise ValueError(f"conflicto al sincronizar {ln['branch']} con origin/main; merge abortado, "
+                         f"línea intacta ({tip[:12]}): {detalle}") from exc
 
 
 def prepare(root: str, entry: dict) -> dict:
