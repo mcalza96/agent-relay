@@ -94,15 +94,6 @@ def _exigir_fila_lanzable(gestion: str, entry: dict) -> None:
 
 
 
-def _merge_en_curso(directory: str) -> bool:
-    """True si el worktree ya tiene MERGE_HEAD: un merge ajeno en curso."""
-    try:
-        git(directory, "rev-parse", "MERGE_HEAD")
-        return True
-    except ValueError:
-        return False
-
-
 def _exigir_linea_al_dia(root: str, entry: dict, project: str, main: str) -> None:
     """Sincroniza la línea atrasada antes de crear el pedido; solo el conflicto bloquea."""
     if not entry.get("linea"):
@@ -111,23 +102,10 @@ def _exigir_linea_al_dia(root: str, entry: dict, project: str, main: str) -> Non
     tip = git(project, "rev-parse", f"refs/heads/{ln['branch']}^{{commit}}")
     if _ancestor(project, main, tip):
         return
-    # sync_line rechaza un worktree con MERGE_HEAD; si ya había uno, es ajeno y queda intacto.
-    merge_previo = _merge_en_curso(ln["directory"])
     from . import lineas
-    try:
-        lineas.sync_line(root, entry["linea"])
-    except ValueError as exc:
-        if merge_previo or not _merge_en_curso(ln["directory"]):
-            raise
-        # Conflicto iniciado por esta sincronización: aborta y verifica que la línea no cambió.
-        archivos = git(ln["directory"], "diff", "--name-only", "--diff-filter=U").splitlines()
-        git(ln["directory"], "merge", "--abort")
-        despues = git(project, "rev-parse", f"refs/heads/{ln['branch']}^{{commit}}")
-        if despues != tip:
-            raise ValueError(f"conflicto al sincronizar {ln['branch']}; merge abortado pero la línea cambió de SHA") from exc
-        detalle = ", ".join(archivos) if archivos else "sin archivos listados"
-        raise ValueError(f"conflicto al sincronizar {ln['branch']} con origin/main; merge abortado, "
-                         f"línea intacta ({tip[:12]}): {detalle}") from exc
+    # El aborto del merge automático vive en sync_line, bajo el mismo launch_lock
+    # que lo inició. Aquí solo se propaga: un merge ajeno en curso queda intacto.
+    lineas.sync_line(root, entry["linea"], abort_on_conflict=True)
 
 
 def prepare(root: str, entry: dict) -> dict:
