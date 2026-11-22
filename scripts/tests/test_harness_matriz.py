@@ -243,5 +243,46 @@ class CliTest(unittest.TestCase):
             harness.verificar("falso", ADAPTERS, correr=lambda cmd: _RESPUESTA)
 
 
+class PrimitivaHeredadaTest(unittest.TestCase):
+    """M-603: `verificado` exige primitiva propia; heredada de Harness no vale."""
+
+    def test_adapter_real_pasa_y_doble_que_hereda_se_rechaza(self):
+        for nombre in harness.adaptadores(ADAPTERS):
+            mod = harness.cargar(ADAPTERS, nombre)
+            estados = dict(harness.validar_matriz(mod, nombre))
+            with self.subTest(adapter=nombre, caso="real"):
+                self.assertEqual(set(estados), set(harness.CONOCIDAS))
+            # Mismo nombre y matriz real, pero el crear devuelve la base: cada
+            # primitiva esta heredada, asi que ninguna capacidad puede ser
+            # `verificado`. Sin el candado este assertion no se dispara.
+            heredado = types.SimpleNamespace(
+                CAPACIDADES=estados,
+                crear=lambda root, capacidades=None: harness.Harness(root, capacidades))
+            with self.subTest(adapter=nombre, caso="heredado"):
+                with self.assertRaisesRegex(
+                        ValueError,
+                        rf"{nombre}\.basica: verificado exige sobrescribir sesiones"):
+                    harness.validar_matriz(heredado, nombre)
+
+    def test_guard_de_opencode_es_pendiente_y_no_se_ejecuta(self):
+        opencode = harness.cargar(ADAPTERS, "opencode")
+        self.assertEqual(harness.validar_matriz(opencode, "opencode")[harness.GUARD],
+                         {"estado": "pendiente", "ticket": "GUARD-PUERTO"})
+        with tempfile.TemporaryDirectory() as root:
+            h = opencode.crear(root)
+            self.assertNotIn(harness.GUARD, h.capacidades)
+            with self.assertRaises(harness.NoSoportado):
+                h.instalar_guard(root)
+
+    def test_matriz_plana_y_verificadas_son_la_pertenencia(self):
+        self.assertIs(type(harness.matriz({}, "evidencia-test-real")), dict)
+        for nombre in harness.adaptadores(ADAPTERS):
+            mod = harness.cargar(ADAPTERS, nombre)
+            with self.subTest(adapter=nombre):
+                self.assertIsInstance(mod.CAPACIDADES, frozenset)
+                self.assertEqual(mod.CAPACIDADES, harness.verificadas(mod.MATRIZ))
+                self.assertEqual(set(mod.MATRIZ), set(harness.CONOCIDAS))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,9 +1,9 @@
 """Puerto opencode: las primitivas de vigilancia contra la base real (paso 3).
 
 El nucleo (`scripts/vigilar.py`) decide la politica; este adapter solo la
-ejecuta contra la base de opencode y su CLI. Sin `lanzar` ni
-`instalar_guard` (pasos 4-5): no estan en `CAPACIDADES` y fallan como no
-soportados.
+ejecuta contra la base de opencode y su CLI. `lanzar` esta verificado;
+`instalar_guard` queda `pendiente GUARD-PUERTO` (no se implementa aqui) y
+falla como no soportado, igual que cualquier capacidad no verificada.
 
 Lecturas abren la base en modo solo-lectura; las escrituras van por el CLI
 (`session.prompt`, `session.interrupt`, `session.form.list`,
@@ -48,7 +48,8 @@ import umbrales  # noqa: E402
 import wake_nucleo  # noqa: E402
 
 CAPACIDADES = puerto.matriz(
-    {puerto.ENTORNO: "HARNESS-MATRIZ-F2", puerto.PERMISOS_RESUME: "HARNESS-MATRIZ-F2",
+    {puerto.GUARD: "GUARD-PUERTO",
+     puerto.ENTORNO: "HARNESS-MATRIZ-F2", puerto.PERMISOS_RESUME: "HARNESS-MATRIZ-F2",
      puerto.MODELO_POR_ROL: "HARNESS-MATRIZ-F2", puerto.CUOTA: "HARNESS-MATRIZ-F2",
      puerto.ANCLA_COMPACTACION: "HARNESS-MATRIZ-F2"},
     "scripts/tests/test_harness_contrato.py::ContratoParametrizadoTest (opencode, dobles)")
