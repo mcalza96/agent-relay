@@ -30,7 +30,14 @@ import harness as puerto  # noqa: E402
 import inbox  # noqa: E402
 import pm_sessions  # noqa: E402
 
-CAPACIDADES = frozenset({puerto.BASICA, puerto.HISTORIAL})
+CAPACIDADES = puerto.matriz(
+    {puerto.INTERRUMPIR: "PARIDAD-CLAUDE", puerto.PREGUNTAS: "PARIDAD-CLAUDE",
+     puerto.BORRAR: "PARIDAD-CLAUDE", puerto.LANZAR: "PARIDAD-CLAUDE",
+     puerto.GUARD: "GUARD-PUERTO",
+     puerto.ENTORNO: "HARNESS-MATRIZ-F2", puerto.PERMISOS_RESUME: "HARNESS-MATRIZ-F2",
+     puerto.MODELO_POR_ROL: "HARNESS-MATRIZ-F2", puerto.CUOTA: "HARNESS-MATRIZ-F2",
+     puerto.ANCLA_COMPACTACION: "HARNESS-MATRIZ-F2"},
+    "scripts/tests/test_harness_contrato.py::ContratoParametrizadoTest (claude, dobles)")
 
 _WAKE = None
 
@@ -91,7 +98,7 @@ def _texto(e) -> str:
 class Claude(puerto.Harness):
     """Ejecuta el contrato contra transcripts y CLI de Claude Code."""
 
-    CAPACIDADES = CAPACIDADES
+    CAPACIDADES = frozenset(k for k, v in CAPACIDADES.items() if v["estado"] == "verificado")
 
     def __init__(self, root: str, capacidades=None, proyectos=None, correr=None,
                  ocupada_fn=None):
