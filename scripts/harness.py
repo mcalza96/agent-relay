@@ -50,23 +50,62 @@ CONOCIDAS = frozenset({BASICA, HISTORIAL, INTERRUMPIR, PREGUNTAS, BORRAR, LANZAR
                        ENTORNO, PERMISOS_RESUME, MODELO_POR_ROL, CUOTA, ANCLA_COMPACTACION})
 TODAS = frozenset(CONOCIDAS)
 
+# F1 (dueño 2026-11-22 16:5x): toda capacidad sin prueba real de ESA capacidad
+# queda pendiente de HARNESS-MATRIZ-F2 (nombre literal, sin variantes).
+TICKET_F2 = "HARNESS-MATRIZ-F2"
+FECHA_EVIDENCIA = "2026-11-22"
+
+# Candado: `verificado` exige evidencia concreta y re-ejecutable, nunca una
+# frase comodín. Estas son las genéricas que el ticket prohíbe (y las que
+# usaba la matriz anterior); cualquier adapter que las use rompe el contrato.
+EVIDENCIA_GENERICA = (
+    "contrato local", "adapter existente", "sin binario externo",
+    "pruebas locales", "harness falso en memoria",
+)
+
+
+def evidencia_generica(evidencia):
+    texto = (evidencia or "").lower()
+    return any(m in texto for m in EVIDENCIA_GENERICA)
+
+
 def estado_pendiente(ticket):
     return {"estado": "pendiente", "ticket": ticket}
 
+
 def estado_verificado(fecha, evidencia):
     return {"estado": "verificado", "fecha": fecha, "evidencia": evidencia}
+
+
+def verificadas(matriz):
+    """Capacidades ejecutables: solo las declaradas `verificado`."""
+    return frozenset(k for k, v in matriz.items() if v["estado"] == "verificado")
+
 
 class Matriz(dict):
     """Mapa total; la pertenencia conserva compatibilidad con el contrato ejecutable."""
     def __contains__(self, capacidad):
         return dict.__contains__(self, capacidad) and self[capacidad]["estado"] == "verificado"
 
-def matriz(pendientes=None, evidencia="contrato local; sin binario externo"):
+def matriz(pendientes=None, evidencia=None, fecha=FECHA_EVIDENCIA):
+    """Matriz total: verificado con evidencia concreta, salvo brechas con ticket.
+
+    Sin valor por defecto de evidencia: un adapter que no cite la prueba real
+    que acredita cada capacidad falla al cargar. Así ningún `verificado` se
+    sostiene sobre «contrato local» ni «adapter existente».
+    """
     pendientes = pendientes or {}
+    desconocidos = set(pendientes) - set(CONOCIDAS)
+    if desconocidos:
+        raise ValueError(f"pendientes desconocidos: {sorted(desconocidos)}")
+    if any(cap not in pendientes for cap in CONOCIDAS) and not evidencia:
+        raise ValueError("matriz con capacidades verificadas sin evidencia")
+    if evidencia_generica(evidencia):
+        raise ValueError(f"evidencia genérica en matriz: {evidencia!r}")
     return Matriz({
         cap: estado_pendiente(pendientes[cap]) if cap in pendientes else
-        estado_verificado("2026-11-22", evidencia)
-        for cap in CONOCIDAS
+        estado_verificado(fecha, evidencia)
+        for cap in sorted(CONOCIDAS)
     })
 
 def validar_matriz(modulo, nombre="adapter"):
@@ -81,6 +120,8 @@ def validar_matriz(modulo, nombre="adapter"):
             raise ValueError(f"{nombre}.{capacidad}: pendiente requiere ticket")
         if registro["estado"] == "verificado" and not (registro.get("fecha") and registro.get("evidencia")):
             raise ValueError(f"{nombre}.{capacidad}: verificado requiere fecha y evidencia")
+        if registro["estado"] == "verificado" and evidencia_generica(registro.get("evidencia")):
+            raise ValueError(f"{nombre}.{capacidad}: verificado con evidencia genérica")
         if registro["estado"] == "no-soporta" and not registro.get("motivo"):
             raise ValueError(f"{nombre}.{capacidad}: no-soporta requiere motivo")
     return matriz
@@ -289,50 +330,139 @@ def matriz_texto(dir_adapters):
             for n in nombres))
     return "\n".join(filas)
 
-def verificar(nombre, dir_adapters):
-    mod = cargar(dir_adapters, nombre)
-    if nombre not in adaptadores(dir_adapters):
+def verificar(nombre, dir_adapters, correr=None):
+    """Humo real con `--version`: fecha, versión y resultado; sin tocar sesiones.
+
+    `correr` es un doble para los candados deterministas (por defecto,
+    `subprocess.run`). El adapter declara su binario en `BINARIO_HUMO`: el
+    núcleo no nombra ningún harness. Si el humo falla, la capacidad baja a
+    `pendiente HARNESS-MATRIZ-F2` (F2 la retoma con la prueba por capacidad).
+    """
+    mod = cargar(dir_adapters, nombre)  # valida la matriz antes de consultar el binario
+    binario = getattr(mod, "BINARIO_HUMO", None)
+    if not binario:
         raise ValueError(f"verificar no tiene humo real para {nombre}")
-    cmd = [nombre, "--version"]
-    proceso = subprocess.run(cmd, text=True, capture_output=True)
-    salida = (proceso.stdout + proceso.stderr).strip()
+    if correr is None:
+        correr = lambda cmd: subprocess.run(cmd, text=True, capture_output=True)
+    cmd = [binario, "--version"]
+    proceso = correr(cmd)
+    salida = " ".join((proceso.stdout + proceso.stderr).split())
     fecha = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    ok = proceso.returncode == 0 and bool(salida)
     print(f"fecha: {fecha}")
     print(f"comando: {' '.join(cmd)}")
     print(f"version: {salida}")
-    print(f"resultado: {'OK' if proceso.returncode == 0 and salida else 'FALLO'} (rc={proceso.returncode})")
-    if proceso.returncode:
-        return 1
-    return 0
+    print(f"resultado: {'OK' if ok else 'FALLO'} (rc={proceso.returncode})")
+    print(f"estado: {'verificado' if ok else 'pendiente ' + TICKET_F2}")
+    return 0 if ok else 1
 
-def exigir_capacidades_nuevas(base_source, head_source, adapter_sources):
-    """La compuerta exige declarar completas las capacidades recién añadidas al puerto."""
-    def conocidas(fuente):
-        valores = dict(re.findall(r'^([A-Z_]+) = "([^"]+)"$', fuente, re.M))
-        bloque = re.search(r"CONOCIDAS = frozenset\(\{(.*?)\}\)", fuente, re.S)
-        return {valores[n] for n in re.findall(r"\b[A-Z_]+\b", bloque.group(1))
-                if n in valores} if bloque else set()
-    nuevas = conocidas(head_source) - conocidas(base_source)
-    if not nuevas:
-        return
-    valores = dict(re.findall(r'^([A-Z_]+) = "([^"]+)"$', head_source, re.M))
-    constantes = {v: k for k, v in valores.items() if v in nuevas}
-    for nombre, fuente in adapter_sources.items():
+def _constantes_de(fuente):
+    """{NOMBRE: valor} de las constantes de capacidad del puerto, sin ejecutarlo."""
+    return dict(re.findall(r'^([A-Z_][A-Z0-9_]*) = "([^"]+)"$', fuente, re.M))
+
+
+def _conocidas_de(fuente):
+    """Valores de capacidad listados en CONOCIDAS, leídos del texto."""
+    valores = _constantes_de(fuente)
+    bloque = re.search(r"CONOCIDAS = frozenset\(\{(.*?)\}\)", fuente, re.S)
+    if not bloque:
+        return set()
+    return {valores[n] for n in re.findall(r"\b[A-Z_]+\b", bloque.group(1))
+            if n in valores}
+
+
+def _literal(nodo):
+    return nodo.value if isinstance(nodo, ast.Constant) and isinstance(nodo.value, str) else None
+
+
+def _nombre_cap(nodo):
+    if isinstance(nodo, ast.Attribute):
+        return nodo.attr
+    if isinstance(nodo, ast.Name):
+        return nodo.id
+    return None
+
+
+def _firma_adapter(fuente, constantes):
+    """{valor: (estado, ticket|evidencia)} declarado en un adapter, sin ejecutarlo.
+
+    Cubre `puerto.matriz({cap: ticket}, "evidencia")` (y su variante con
+    keywords) y el estilo anterior `frozenset({puerto.CAP, ...})`.
+    """
+    firma = {}
+    try:
         arbol = ast.parse(fuente)
-        asignacion = next((n.value for n in arbol.body
-                           if isinstance(n, ast.Assign)
-                           and any(isinstance(t, ast.Name) and t.id == "CAPACIDADES"
-                                   for t in n.targets)), None)
-        pendientes = set()
-        if isinstance(asignacion, ast.Call) and len(asignacion.args) > 1:
-            segundo = asignacion.args[1]
-            if isinstance(segundo, ast.Dict):
-                for clave in segundo.keys:
-                    if isinstance(clave, ast.Attribute):
-                        pendientes.add(clave.attr)
-        incompletas = sorted(c for c in nuevas if constantes.get(c) in pendientes)
+    except SyntaxError:
+        return firma
+    asignacion = next((n.value for n in arbol.body
+                       if isinstance(n, ast.Assign)
+                       and any(isinstance(t, ast.Name) and t.id == "CAPACIDADES"
+                               for t in n.targets)), None)
+    if asignacion is None:
+        return firma
+    if not isinstance(asignacion, ast.Call):
+        for nodo in ast.walk(asignacion):
+            nombre = _nombre_cap(nodo)
+            if nombre and nombre in constantes:
+                firma[constantes[nombre]] = ("verificado", None)
+        return firma
+    func = asignacion.func
+    nombre_fn = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
+    pendientes, evidencia = {}, None
+    if nombre_fn == "matriz":
+        primer = asignacion.args[0] if asignacion.args else None
+        if len(asignacion.args) > 1:
+            evidencia = _literal(asignacion.args[1])
+        for kw in asignacion.keywords:
+            if kw.arg == "pendientes":
+                primer = kw.value
+            elif kw.arg == "evidencia":
+                evidencia = _literal(kw.value)
+        if isinstance(primer, ast.Dict):
+            for clave, valor in zip(primer.keys, primer.values):
+                nombre = _nombre_cap(clave)
+                if nombre:
+                    pendientes[nombre] = _literal(valor)
+        for nombre, valor in constantes.items():
+            firma[valor] = (("pendiente", pendientes[nombre])
+                            if nombre in pendientes else ("verificado", evidencia))
+        return firma
+    for nodo in ast.walk(asignacion):
+        nombre = _nombre_cap(nodo)
+        if nombre and nombre in constantes:
+            firma[constantes[nombre]] = ("verificado", None)
+    return firma
+
+
+def exigir_capacidades_nuevas(base_source, head_source, adapter_sources,
+                              base_adapter_sources=None):
+    """Compuerta de merge (D-41): toda capacidad AGREGADA o MODIFICADA queda completa.
+
+    Compara la declaración base contra la del head, no solo la diferencia de
+    conjuntos: revisa las constantes del puerto y la firma de cada adapter
+    (estado + ticket/evidencia). Las brechas previas iguales en base y head no
+    bloquean; un `pendiente` en una capacidad afectada sí bloquea.
+    """
+    base_v, head_v = _constantes_de(base_source), _constantes_de(head_source)
+    nuevas = _conocidas_de(head_source) - _conocidas_de(base_source)
+    modificadas = {v for k, v in head_v.items()
+                   if k in base_v and base_v[k] != v}
+    base_adapter_sources = base_adapter_sources or {}
+    for adapter in set(adapter_sources) | set(base_adapter_sources):
+        antes = _firma_adapter(base_adapter_sources.get(adapter, ""), base_v)
+        despues = _firma_adapter(adapter_sources.get(adapter, ""), head_v)
+        modificadas |= {valor for valor in despues
+                        if valor in nuevas or antes.get(valor) != despues[valor]}
+    afectadas = nuevas | modificadas
+    if not afectadas:
+        return
+    for adapter, fuente in adapter_sources.items():
+        firma = _firma_adapter(fuente, head_v)
+        incompletas = [valor for valor in sorted(afectadas)
+                       if firma.get(valor, (None, None))[0] not in ("verificado", "no-soporta")]
         if incompletas:
-            raise ValueError(f"{nombre}: capacidades nuevas pendientes: {', '.join(incompletas)}")
+            raise ValueError(f"{adapter}: capacidades nuevas o modificadas sin declarar completa: "
+                             + ", ".join(incompletas))
 
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
