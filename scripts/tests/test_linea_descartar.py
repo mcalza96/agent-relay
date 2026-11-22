@@ -163,6 +163,44 @@ class LineaDescartarTest(unittest.TestCase):
         self.assertEqual(json.loads((self.root / ".lineas/repost.json").read_text())["status"], "open")
         self.assertFalse(("pr", "close", "7") in calls)
 
+    def test_lease_rechaza_avance_concurrente_y_conserva_estado(self):
+        line = self.abrir()
+        observed_sha = self.git("rev-parse", "pm/repost")
+        self.git("checkout", "-qb", "carrera-remota", observed_sha)
+        self.git("commit", "--allow-empty", "-qm", "avance concurrente", repo=self.project)
+        concurrent_sha = self.git("rev-parse", "HEAD")
+        self.git("checkout", "-q", "main")
+        calls = []
+        remote = self.base / "remote.git"
+        with self.gh_descartar(calls, refs={"pm/repost": observed_sha}):
+            original_run = subprocess.run
+            injected = False
+
+            def advance_before_atomic_push(args, *a, **kw):
+                nonlocal injected
+                if isinstance(args, list) and "push" in args and "--atomic" in args and not injected:
+                    injected = True
+                    subprocess.run(["git", "-C", str(self.project), "push", str(remote),
+                                    f"{concurrent_sha}:refs/heads/pm/repost"], check=True,
+                                   capture_output=True)
+                return original_run(args, *a, **kw)
+
+            with patch.object(dw_lineas.subprocess, "run", side_effect=advance_before_atomic_push):
+                with self.assertRaisesRegex(ValueError, "no se pudo archivar el historial remoto"):
+                    dw_lineas.discard_line(str(self.root), "repost", "carrera")
+
+        self.assertTrue(injected)
+        self.assertTrue(Path(line["directory"]).exists())
+        self.assertEqual(self.git("rev-parse", "pm/repost"), observed_sha)
+        self.assertEqual(json.loads((self.root / ".lineas/repost.json").read_text())["status"], "open")
+        self.assertNotIn(("pr", "close", "7"), calls)
+        reachable = subprocess.run(["git", "--git-dir", str(remote), "rev-list", "--all"],
+                                   check=True, capture_output=True, text=True).stdout.splitlines()
+        self.assertIn(concurrent_sha, reachable)
+        current = subprocess.run(["git", "ls-remote", str(remote), "refs/heads/pm/repost"],
+                                 check=True, capture_output=True, text=True).stdout.split()
+        self.assertEqual(current, [concurrent_sha, "refs/heads/pm/repost"])
+
     def test_descartar_reabrir_publicar_mismo_nombre_desde_main_sin_archivo(self):
         line = self.abrir()
         self.git("commit", "--allow-empty", "-qm", "historia archivada sintética", repo=line["directory"])
