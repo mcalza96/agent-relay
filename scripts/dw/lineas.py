@@ -389,11 +389,11 @@ def discard_line(root: str, name: str, reason: str) -> dict:
     pr = _pr_de_linea(root, name)
     project, branch = ln["project"], ln["branch"]
     head = git(project, "rev-parse", f"refs/heads/{branch}")
-    name_with_owner = pr_watch._origin_name(git(project, "config", "--get", "remote.origin.url"))
-    if pr is not None:
-        details = json.loads(pr_watch._gh(project, "api", f"repos/{name_with_owner}/pulls/{pr}"))
-        if details.get("state") == "open" and details.get("merged") is not True:
-            pr_watch._gh(project, "pr", "close", str(pr))
+    origin_url = git(project, "config", "--get", "remote.origin.url")
+    name_with_owner = pr_watch._origin_name(origin_url)
+    remote_url = subprocess.run(["git", "-C", project, "config", "--get", "remote.origin.pushurl"],
+                                 capture_output=True, text=True)
+    remote_url = remote_url.stdout.strip() if remote_url.returncode == 0 else origin_url
     archived = f"archive/{branch}-{head[:8]}"
     local_archive = f"refs/heads/{archived}"
     existing = subprocess.run(["git", "-C", project, "rev-parse", "-q", "--verify", local_archive],
@@ -403,48 +403,57 @@ def discard_line(root: str, name: str, reason: str) -> dict:
     if existing.returncode != 0:
         git(project, "update-ref", local_archive, head)
 
-    # Probe both names before mutating GitHub. A retry after a successful rename
-    # must recognize the archive and finish local cleanup without renaming twice.
+    # GitHub's ref API cannot upload objects. Push both durable refs atomically,
+    # then verify them before closing the PR or removing the local line.
     def remote_sha(ref: str) -> str | None:
-        try:
-            data = json.loads(pr_watch._gh(project, "api", f"repos/{name_with_owner}/git/ref/heads/{quote(ref, safe='')}"))
-        except ValueError as exc:
-            if "HTTP 404" in str(exc) or "Not Found" in str(exc):
-                return None
-            raise
-        try:
-            sha = data["object"]["sha"]
-        except (TypeError, KeyError):
-            raise ValueError(f"GitHub devolvió un ref inválido para {ref}")
-        if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{40}", sha):
-            raise ValueError(f"GitHub devolvió un SHA inválido para {ref}")
-        return sha
+        result = subprocess.run(["git", "-C", project, "ls-remote", remote_url, f"refs/heads/{ref}"],
+                                capture_output=True, text=True)
+        if result.returncode:
+            raise ValueError(f"no se pudo verificar el ref remoto {ref}: {result.stderr.strip()}")
+        rows = result.stdout.splitlines()
+        if not rows:
+            return None
+        fields = rows[0].split()
+        if len(fields) != 2 or fields[1] != f"refs/heads/{ref}" or not re.fullmatch(r"[0-9a-f]{40}", fields[0]):
+            raise ValueError(f"origin devolvió un ref inválido para {ref}")
+        return fields[0]
 
     original_sha = remote_sha(branch)
     archived_sha = remote_sha(archived)
-    if archived_sha is not None:
-        if archived_sha != head:
-            raise ValueError(f"el ref remoto de archivo {archived} tiene otro SHA; línea conservada")
-    elif original_sha is not None:
-        if original_sha != head:
-            # GitHub's non-force update accepts only a fast-forward and fails if
-            # the local-only commit is not present remotely. Never archive a tip
-            # that silently omits the line's exact local HEAD.
-            pr_watch._gh(project, "api", "--method", "PATCH",
-                         f"repos/{name_with_owner}/git/refs/heads/{quote(branch, safe='')}",
-                         "-f", f"sha={head}", "-F", "force=false")
-        pr_watch._gh(project, "api", "--method", "POST",
-                     f"repos/{name_with_owner}/branches/{quote(branch, safe='')}/rename",
-                     "-f", f"new_name={archived}")
-        if remote_sha(archived) != head:
-            raise ValueError(f"el ref remoto archivado {archived} no conserva el HEAD local; línea conservada")
-    else:
+    remote_archive = f"archive/{branch}-remote-{original_sha[:8]}" if original_sha and original_sha != head else archived
+    remote_archive_sha = remote_sha(remote_archive) if remote_archive != archived else archived_sha
+    if archived_sha is not None and archived_sha != head:
+        raise ValueError(f"el ref remoto de archivo {archived} tiene otro SHA; línea conservada")
+    if remote_archive_sha is not None and original_sha and remote_archive_sha != original_sha:
+        raise ValueError(f"el ref remoto de archivo {remote_archive} tiene otro SHA; línea conservada")
+    if original_sha is not None:
+        fetch_ref = f"refs/linea-descartar-temporal/{branch.replace('/', '-')}-{head[:8]}"
+        try:
+            fetched = subprocess.run(["git", "-C", project, "fetch", remote_url, f"refs/heads/{branch}:{fetch_ref}"], capture_output=True, text=True)
+            if fetched.returncode:
+                raise ValueError(f"no se pudo traer el historial remoto de {branch}: {fetched.stderr.strip()}")
+            refs = [f"{head}:refs/heads/{archived}"]
+            if original_sha != head:
+                refs.append(f"{fetch_ref}:refs/heads/{remote_archive}")
+            refs.append(f":refs/heads/{branch}")
+            pushed = subprocess.run(["git", "-C", project, "push", "--atomic", remote_url, *refs], capture_output=True, text=True)
+            if pushed.returncode:
+                raise ValueError(f"no se pudo archivar el historial remoto: {pushed.stderr.strip()}")
+        finally:
+            subprocess.run(["git", "-C", project, "update-ref", "-d", fetch_ref], capture_output=True)
+        if remote_sha(archived) != head or (original_sha != head and remote_sha(remote_archive) != original_sha) or remote_sha(branch) is not None:
+            raise ValueError(f"el archivo remoto no conserva ambos historiales de {branch}; línea conservada")
+    elif archived_sha is None:
         # No remote ref: a newly opened line has no unique commits; an offline
         # local line is retained by the durable local archive ref above.
         unique = git(project, "rev-list", "--count", f"refs/heads/main..{head}")
         if int(unique) == 0:
             git(project, "update-ref", "-d", local_archive, head)
             archived = None
+    if pr is not None:
+        details = json.loads(pr_watch._gh(project, "api", f"repos/{name_with_owner}/pulls/{pr}"))
+        if details.get("state") == "open" and details.get("merged") is not True:
+            pr_watch._gh(project, "pr", "close", str(pr))
     with inbox.launch_lock(root):
         current = json.loads(path.read_text())
         if current.get("status") != "open" or git(project, "rev-parse", f"refs/heads/{branch}") != head:
