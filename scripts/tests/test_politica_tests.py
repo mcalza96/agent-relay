@@ -36,7 +36,7 @@ import umbrales  # noqa: E402
 
 GEN = """\
 import os
-mode = os.environ.get('JUNIT_MODE', 'ok')
+mode = open('junit-mode.txt', encoding='utf-8').read().strip()
 if mode == 'ausente':
     raise SystemExit(0)
 os.makedirs('reports', exist_ok=True)
@@ -101,9 +101,10 @@ class PoliticaTestsTest(unittest.TestCase):
             ["git", "-C", str(self.repo), *args],
             capture_output=True, text=True, check=True).stdout.strip()
 
-    def commit_texto(self, nombre="x.txt", texto="x"):
+    def commit_texto(self, nombre="x.txt", texto="x", mode="ok"):
         (self.repo / nombre).write_text(texto)
-        self.git("add", nombre)
+        (self.repo / "junit-mode.txt").write_text(mode)
+        self.git("add", nombre, "junit-mode.txt")
         self.git("-c", "user.name=t", "-c", "user.email=t@t",
                  "commit", "-qm", "c")
         return self.git("rev-parse", "HEAD")
@@ -115,11 +116,10 @@ class PoliticaTestsTest(unittest.TestCase):
         return [json.loads(linea)
                 for linea in path.read_text().splitlines() if linea.strip()]
 
-    def corre_gate(self, sha, mode="ok"):
-        with patch.dict(os.environ, {"JUNIT_MODE": mode}):
-            buf = io.StringIO()
-            with contextlib.redirect_stdout(buf):
-                salido = dw_gate.gate(str(self.repo), sha)
+    def corre_gate(self, sha):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            salido = dw_gate.gate(str(self.repo), sha)
         return salido, buf.getvalue()
 
     def sin_temporales(self):
@@ -145,8 +145,8 @@ class PoliticaTestsTest(unittest.TestCase):
     def test_junit_cero_tests_avisa(self):
         # SIN-TESTS: `junit` declarado y con 0 tests → aviso 2 en stdout y
         # en la fila; el veredicto sigue intacto.
-        sha = self.commit_texto()
-        salido, out = self.corre_gate(sha, "vacio")
+        sha = self.commit_texto(mode="vacio")
+        salido, out = self.corre_gate(sha)
         self.assertEqual(salido, sha)
         fila = self.filas()[-1]
         self.assertEqual(fila["resultado"], "ok")
@@ -159,8 +159,8 @@ class PoliticaTestsTest(unittest.TestCase):
     def test_junit_con_tests_sin_estos_avisos(self):
         # SIN-TESTS: `junit` declarado y con tests → ninguno de los dos
         # avisos nuevos, en stdout ni en la fila.
-        sha = self.commit_texto()
-        salido, out = self.corre_gate(sha, "ok")
+        sha = self.commit_texto(mode="ok")
+        salido, out = self.corre_gate(sha)
         self.assertEqual(salido, sha)
         fila = self.filas()[-1]
         self.assertEqual(fila["junit"]["tests"], 2)
@@ -174,8 +174,8 @@ class PoliticaTestsTest(unittest.TestCase):
 
     def test_fallo_con_gate_verde_avisa_y_sigue_verde(self):
         self.assertEqual(gestion.junit(str(self.repo)), "reports/junit.xml")
-        sha = self.commit_texto()
-        salido, out = self.corre_gate(sha, "fallo")
+        sha = self.commit_texto(mode="fallo")
+        salido, out = self.corre_gate(sha)
         self.assertEqual(salido, sha)
         fila = self.filas()[-1]
         self.assertEqual(fila["resultado"], "ok")
@@ -190,8 +190,8 @@ class PoliticaTestsTest(unittest.TestCase):
     def test_lento_12s_con_tope_10_avisa(self):
         (self.gestion / "umbrales.json").write_text(
             json.dumps({"pt_test_max_s": 10}))
-        sha = self.commit_texto()
-        salido, out = self.corre_gate(sha, "lento")
+        sha = self.commit_texto(mode="lento")
+        salido, out = self.corre_gate(sha)
         self.assertEqual(salido, sha)
         fila = self.filas()[-1]
         self.assertEqual(len(fila["junit"]["lentos"]), 1)
@@ -204,8 +204,8 @@ class PoliticaTestsTest(unittest.TestCase):
     def test_lento_con_tope_0_no_avisa(self):
         (self.gestion / "umbrales.json").write_text(
             json.dumps({"pt_test_max_s": 0}))
-        sha = self.commit_texto()
-        salido, out = self.corre_gate(sha, "lento")
+        sha = self.commit_texto(mode="lento")
+        salido, out = self.corre_gate(sha)
         self.assertEqual(salido, sha)
         fila = self.filas()[-1]
         self.assertEqual(fila["junit"]["lentos"], [])
@@ -214,8 +214,8 @@ class PoliticaTestsTest(unittest.TestCase):
         self.assertTrue(self.sin_temporales())
 
     def test_declarado_ausente_avisa_veredicto_intacto(self):
-        sha = self.commit_texto()
-        salido, out = self.corre_gate(sha, "ausente")
+        sha = self.commit_texto(mode="ausente")
+        salido, out = self.corre_gate(sha)
         self.assertEqual(salido, sha)
         fila = self.filas()[-1]
         self.assertEqual(fila["resultado"], "ok")
