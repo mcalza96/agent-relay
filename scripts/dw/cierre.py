@@ -17,6 +17,18 @@ from .nucleo import SOLO_LECTURA, _ancestor, _binding, _clean, _commit, _entry, 
 from .registro import _pedido_de_pr, _pedidos_de_pr, _preview_pr
 
 
+def _exigir_capacidades_harness(project: str, base: str, head: str) -> None:
+    import harness
+    base_source = git(project, "show", f"{base}:scripts/harness.py")
+    head_source = git(project, "show", f"{head}:scripts/harness.py")
+    paths = git(project, "ls-tree", "-r", "--name-only", head, "adapters").splitlines()
+    adapters = {}
+    for path in paths:
+        if path.endswith("/harness.py"):
+            adapters[path.split("/")[1]] = git(project, "show", f"{head}:{path}")
+    harness.exigir_capacidades_nuevas(base_source, head_source, adapters)
+
+
 
 def close_sin_merge(root: str, request_id: str, reporte: str, db_path: str) -> dict:
     """Cierra un pedido de solo lectura: retira worktree y rama ancla sin merge. La fila la mueve status.py."""
@@ -388,7 +400,8 @@ _ESPERA_REINTENTO_S = 10  # reintento corto del merge (solo ante Base branch was
 
 
 def _merge_pr(project: str, number: int, head, candados_ok: str | None = None, *,
-              ticket: str | None = None, post_merge: dict | None = None) -> str:
+              ticket: str | None = None, post_merge: dict | None = None,
+              harness_matrix_gate: bool = False) -> str:
     """Mergea (con merge commit) solo el head dado y devuelve el SHA en main; si ya está mergeado,
     no vuelve a mergear. `head` es una función: solo se evalúa si falta el merge.
 
@@ -425,6 +438,8 @@ def _merge_pr(project: str, number: int, head, candados_ok: str | None = None, *
             git(project, "fetch", "origin", "main")
             _traer_revision(project, number, revisado)
             main = git(project, "rev-parse", "refs/remotes/origin/main")
+            if harness_matrix_gate:
+                _exigir_capacidades_harness(project, main, revisado)
             if not _ancestor(project, main, revisado):
                 limpia, _, _ = _previa_fusion(project, main, revisado)
                 if not limpia:
@@ -451,6 +466,8 @@ def _merge_pr(project: str, number: int, head, candados_ok: str | None = None, *
                     pr_watch._gh(project, "pr", "merge", str(number), "--merge", "--match-head-commit", revisado)
                 resultado, motivo, regate = "ok", "sin-solapamiento", "omitido"
             else:
+                if harness_matrix_gate:
+                    _exigir_capacidades_harness(project, main, revisado)
                 _candados_borrados(project, main, revisado, candados_ok)
                 try:
                     pr_watch._gh(project, "pr", "merge", str(number), "--merge", "--match-head-commit", revisado)
@@ -558,6 +575,7 @@ def _mergear_linea(root: str, name: str, pedidos: list, pr: int, db_path: str,
         _registrar_candados_ok(root, i, candados_ok)
     sha = _merge_pr(entry["project"], pr, lambda: _preview_pr(entry, data, pr, None, require_open=True)["pr_head"],
                     candados_ok, ticket=entry.get("ticket"),
+                    harness_matrix_gate=any(data.get("harness_matrix_gate") for _, data in entradas),
                     post_merge={"root": root, "pm": entry["pm"]})
     try:
         result = close_line(root, name, sha, db_path, synchronize=True)
@@ -621,6 +639,7 @@ def mergear(root: str, request_id: str | None, pr: int | None, db_path: str,
     _registrar_candados_ok(root, request_id, candados_ok)
     sha = _merge_pr(entry["project"], number, lambda: _preview_pr(entry, data, pr, None, require_open=True)["pr_head"],
                     candados_ok, ticket=entry.get("ticket"),
+                    harness_matrix_gate=data.get("harness_matrix_gate", False),
                     post_merge={"root": root, "pm": entry["pm"]})
     try:
         result = close(root, request_id, sha, db_path, synchronize=True)

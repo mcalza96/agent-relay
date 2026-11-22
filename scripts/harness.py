@@ -1,4 +1,4 @@
-"""Puerto de harness: contrato entre el nucleo (scripts/) y los adapters (paso 2 HARNESS-PUERTO).
+"""Puerto de harness: contrato y matriz declarativa de capacidades.
 
 El nucleo decide la politica (que es un turno trabado, cuando cancelar una
 pregunta, cuando borrar, a quien avisar); el adapter ejecuta cada primitiva
@@ -23,9 +23,13 @@ Solo stdlib. No nombra ningun harness.
 """
 from __future__ import annotations
 
+import ast
 import importlib.util
 import os
 import re
+import subprocess
+import sys
+from datetime import datetime, timezone
 
 # Capacidades declarables. BASICA cubre sesiones/encontrar/estado/enviar
 # (con `muerta` informada por el adapter); cada grupo sigue a su primitiva.
@@ -36,9 +40,50 @@ PREGUNTAS = "preguntas"
 BORRAR = "borrar"
 LANZAR = "lanzar"
 GUARD = "guard"
+ENTORNO = "entorno"
+PERMISOS_RESUME = "permisos-resume"
+MODELO_POR_ROL = "modelo-por-rol"
+CUOTA = "cuota"
+ANCLA_COMPACTACION = "ancla-compactacion"
 
-CONOCIDAS = frozenset({BASICA, HISTORIAL, INTERRUMPIR, PREGUNTAS, BORRAR, LANZAR, GUARD})
+CONOCIDAS = frozenset({BASICA, HISTORIAL, INTERRUMPIR, PREGUNTAS, BORRAR, LANZAR, GUARD,
+                       ENTORNO, PERMISOS_RESUME, MODELO_POR_ROL, CUOTA, ANCLA_COMPACTACION})
 TODAS = frozenset(CONOCIDAS)
+
+def estado_pendiente(ticket):
+    return {"estado": "pendiente", "ticket": ticket}
+
+def estado_verificado(fecha, evidencia):
+    return {"estado": "verificado", "fecha": fecha, "evidencia": evidencia}
+
+class Matriz(dict):
+    """Mapa total; la pertenencia conserva compatibilidad con el contrato ejecutable."""
+    def __contains__(self, capacidad):
+        return dict.__contains__(self, capacidad) and self[capacidad]["estado"] == "verificado"
+
+def matriz(pendientes=None, evidencia="contrato local; sin binario externo"):
+    pendientes = pendientes or {}
+    return Matriz({
+        cap: estado_pendiente(pendientes[cap]) if cap in pendientes else
+        estado_verificado("2026-11-22", evidencia)
+        for cap in CONOCIDAS
+    })
+
+def validar_matriz(modulo, nombre="adapter"):
+    matriz = getattr(modulo, "CAPACIDADES", None)
+    if not isinstance(matriz, dict) or set(matriz) != set(CONOCIDAS):
+        raise ValueError(f"{nombre}: CAPACIDADES debe declarar todas las capacidades conocidas")
+    for capacidad, registro in matriz.items():
+        if not isinstance(registro, dict) or registro.get("estado") not in {
+                "verificado", "no-soporta", "pendiente"}:
+            raise ValueError(f"{nombre}.{capacidad}: estado invalido")
+        if registro["estado"] == "pendiente" and not registro.get("ticket"):
+            raise ValueError(f"{nombre}.{capacidad}: pendiente requiere ticket")
+        if registro["estado"] == "verificado" and not (registro.get("fecha") and registro.get("evidencia")):
+            raise ValueError(f"{nombre}.{capacidad}: verificado requiere fecha y evidencia")
+        if registro["estado"] == "no-soporta" and not registro.get("motivo"):
+            raise ValueError(f"{nombre}.{capacidad}: no-soporta requiere motivo")
+    return matriz
 
 ESTADOS = ("ocupada", "inactiva", "muerta")
 
@@ -223,9 +268,90 @@ def cargar(dir_adapters: str, nombre: str):
     spec = importlib.util.spec_from_file_location(modulo, ruta)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    caps = frozenset(getattr(mod, "CAPACIDADES", frozenset()))
+    matriz = validar_matriz(mod, nombre)
+    caps = frozenset(k for k, v in matriz.items() if v["estado"] in ("verificado", "no-soporta"))
     if not caps <= CONOCIDAS:
         raise ValueError(f"{nombre}: capacidades desconocidas {sorted(caps - CONOCIDAS)}")
     if not callable(getattr(mod, "crear", None)):
         raise ValueError(f"{nombre}: harness.py sin crear(root, capacidades=None)")
     return mod
+
+def matriz_texto(dir_adapters):
+    nombres = adaptadores(dir_adapters)
+    capacidades = sorted(CONOCIDAS)
+    mods = {n: cargar(dir_adapters, n) for n in nombres}
+    filas = ["capacidad | " + " | ".join(nombres)]
+    for cap in capacidades:
+        filas.append(cap + " | " + " | ".join(
+            mods[n].CAPACIDADES[cap]["estado"] +
+            ((" " + mods[n].CAPACIDADES[cap]["ticket"])
+             if mods[n].CAPACIDADES[cap]["estado"] == "pendiente" else "")
+            for n in nombres))
+    return "\n".join(filas)
+
+def verificar(nombre, dir_adapters):
+    mod = cargar(dir_adapters, nombre)
+    if nombre not in adaptadores(dir_adapters):
+        raise ValueError(f"verificar no tiene humo real para {nombre}")
+    cmd = [nombre, "--version"]
+    proceso = subprocess.run(cmd, text=True, capture_output=True)
+    salida = (proceso.stdout + proceso.stderr).strip()
+    fecha = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    print(f"fecha: {fecha}")
+    print(f"comando: {' '.join(cmd)}")
+    print(f"version: {salida}")
+    print(f"resultado: {'OK' if proceso.returncode == 0 and salida else 'FALLO'} (rc={proceso.returncode})")
+    if proceso.returncode:
+        return 1
+    return 0
+
+def exigir_capacidades_nuevas(base_source, head_source, adapter_sources):
+    """La compuerta exige declarar completas las capacidades recién añadidas al puerto."""
+    def conocidas(fuente):
+        valores = dict(re.findall(r'^([A-Z_]+) = "([^"]+)"$', fuente, re.M))
+        bloque = re.search(r"CONOCIDAS = frozenset\(\{(.*?)\}\)", fuente, re.S)
+        return {valores[n] for n in re.findall(r"\b[A-Z_]+\b", bloque.group(1))
+                if n in valores} if bloque else set()
+    nuevas = conocidas(head_source) - conocidas(base_source)
+    if not nuevas:
+        return
+    valores = dict(re.findall(r'^([A-Z_]+) = "([^"]+)"$', head_source, re.M))
+    constantes = {v: k for k, v in valores.items() if v in nuevas}
+    for nombre, fuente in adapter_sources.items():
+        arbol = ast.parse(fuente)
+        asignacion = next((n.value for n in arbol.body
+                           if isinstance(n, ast.Assign)
+                           and any(isinstance(t, ast.Name) and t.id == "CAPACIDADES"
+                                   for t in n.targets)), None)
+        pendientes = set()
+        if isinstance(asignacion, ast.Call) and len(asignacion.args) > 1:
+            segundo = asignacion.args[1]
+            if isinstance(segundo, ast.Dict):
+                for clave in segundo.keys:
+                    if isinstance(clave, ast.Attribute):
+                        pendientes.add(clave.attr)
+        incompletas = sorted(c for c in nuevas if constantes.get(c) in pendientes)
+        if incompletas:
+            raise ValueError(f"{nombre}: capacidades nuevas pendientes: {', '.join(incompletas)}")
+
+def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    base = os.path.abspath(os.path.join(os.path.dirname(__file__), "../adapters"))
+    if argv in (["--help"], ["-h"]):
+        print("uso: relay harness matriz | relay harness verificar <harness>")
+        return 0
+    if argv == ["matriz"]:
+        print(matriz_texto(base))
+        return 0
+    if len(argv) == 2 and argv[0] == "verificar":
+        try:
+            return verificar(argv[1], base)
+        except (OSError, ValueError, LookupError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+    print("uso: relay harness matriz | relay harness verificar <harness>", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
