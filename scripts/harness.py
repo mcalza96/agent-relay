@@ -6,7 +6,7 @@ en su harness. Un adapter es `adapters/<nombre>/harness.py` con dos
 atributos de modulo:
 
 - `CAPACIDADES`: subconjunto de las conocidas aqui.
-- `crear(root, capacidades=None)`: devuelve un objeto con las 10 primitivas.
+- `crear(root, capacidades=None)`: devuelve un objeto con las primitivas del contrato.
 
 Lo que un harness no puede hacer lo declara ausente: llamar a una primitiva
 sin su capacidad falla con `NoSoportado`, y el nucleo lo trata como "no
@@ -32,7 +32,8 @@ import sys
 from datetime import datetime, timezone
 
 # Capacidades declarables. BASICA cubre sesiones/encontrar/estado/enviar
-# (con `muerta` informada por el adapter); cada grupo sigue a su primitiva.
+# (con `muerta` informada por el adapter) y `activas` (cupo del lanzador);
+# cada grupo sigue a su primitiva.
 BASICA = "basica"
 HISTORIAL = "historial"
 INTERRUMPIR = "interrumpir"
@@ -173,6 +174,7 @@ _PRIMITIVA_CAPACIDAD = {
     "encontrar": BASICA,
     "estado": BASICA,
     "enviar": BASICA,
+    "activas": BASICA,
     "ultimo_turno": HISTORIAL,
     "interrumpir": INTERRUMPIR,
     "preguntas": PREGUNTAS,
@@ -249,6 +251,15 @@ class Harness:
         """Entrega un prompt a una sesion inactiva. Recibo: True = el aviso salio."""
         exigir(self._capacidades, BASICA, "enviar")
         raise NoSoportado("enviar")
+
+    def activas(self, root: str, entradas: list[dict]) -> list[dict]:
+        """De los pedidos lanzados, los que este harness ve todavia vivos (cupo).
+
+        Solo el adapter sabe si su proceso/rollout existe: el nucleo cuenta
+        lo que devuelve y, ante error del puerto, cuenta el pedido.
+        """
+        self._pide("activas", root)
+        raise NoSoportado("activas")
 
     # -- historial --------------------------------------------------------
     def ultimo_turno(self, sid: str) -> dict:

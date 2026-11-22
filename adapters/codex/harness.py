@@ -177,6 +177,22 @@ class Codex(puerto.Harness):
         return bool(_wake().entregar_aviso(self._root, buzon, sid, texto,
                                            runner=self._correr))
 
+    def activas(self, root: str, entradas: list[dict]) -> list[dict]:
+        """Cupo de Codex: lo dice el estado del hilo (proceso y rollout).
+        Ante un id que no se puede observar, cuenta el pedido."""
+        self._pide("activas", root)
+        vivos = []
+        for entry in entradas:
+            sid = entry.get("session")
+            try:
+                estado = self.estado(sid)["estado"]
+            except Exception:
+                vivos.append(entry)
+                continue
+            if estado != "inactiva":
+                vivos.append(entry)
+        return vivos
+
     # -- historial ------------------------------------------------------
     def ultimo_turno(self, sid: str) -> dict:
         puerto.exigir(self._capacidades, puerto.HISTORIAL, "ultimo_turno")

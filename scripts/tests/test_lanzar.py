@@ -251,6 +251,29 @@ class LanzarTest(unittest.TestCase):
         activos = lanzar._active_counts(self.root, self.db)[2]
         self.assertEqual([e["session"] for e in activos], ["ses_naciendo"])
 
+    def test_cupo_pregunta_al_puerto_y_no_a_la_db(self):
+        entry = {"pm": "PM-calidad", "ticket": "CAL-99", "id": "p1", "session": "ses_x",
+                 "title": "dev CAL-99 [p1]"}
+        lanzar._append_log(self.root, entry)
+
+        class Adaptador:
+            def __init__(self):
+                self.visto = None
+                self.vivos = [entry]
+
+            def activas(self, root, entradas):
+                self.visto = entradas
+                return self.vivos
+
+        adaptador = Adaptador()
+        with mock.patch.object(lanzar, "_puerto", return_value=adaptador):
+            total, counts, activos = lanzar._active_counts(self.root, self.db)
+        self.assertEqual(adaptador.visto, [entry])
+        self.assertEqual((total, counts, activos), (1, {"PM-calidad": 1}, [entry]))
+        adaptador.vivos = []
+        with mock.patch.object(lanzar, "_puerto", return_value=adaptador):
+            self.assertEqual(lanzar._active_counts(self.root, self.db)[0], 0)
+
     def test_sin_id_no_reencola_ni_repite_y_conserva_reserva(self):
         self.enqueue(self.root, "PM-calidad", "CAL-99", self._prompt())
         runner = mock.Mock(return_value=("", "fallo simulado", 1))
