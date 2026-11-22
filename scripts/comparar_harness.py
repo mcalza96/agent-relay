@@ -1,20 +1,24 @@
 #!/usr/bin/env python3
 """Informe comparativo de eficacia y eficiencia por harness y modelo (ticket COMPARAR-HARNESS).
 
-Solo lectura, sin red y solo stdlib. Lee tres fuentes ya existentes en la gestión:
+Solo lectura, sin red y solo stdlib. Lee fuentes ya existentes en la gestión:
 
 - ``<gestion>/inbox/.lanzar/log``: pedidos de dev (lanzamiento, id, sesión, harness).
+- ``<gestion>/inbox/.lanzar/*.delivery``: recibos, para emparejar el `reported`.
 - ``<gestion>/epic-*/STATUS.md``: estado actual de cada ticket (y su nota).
 - ``<gestion>/.sesiones/gates.jsonl``: registros del gate por ticket.
+- ``<gestion>/.sesiones/metricas.jsonl`` y ``.sesiones/*/*.jsonl.gz``: una sola
+  indexación por id de sesión de modelo, proveedor y tokens.
 
-Lo propio de cada harness (dónde están sus tokens) NO se decide aquí: se pide
-al adapter por ruta, con el nombre de harness leído de los datos, o se busca
-una fila por id de sesión en el archivo de sesiones permitido. Si ninguna
-fuente trae tokens, la celda vale exactamente ``sin dato``, nunca 0.
+El harness y el modelo se cruzan en ese índice por id de sesión: un pedido cae
+en una sola fila ``(harness, modelo)``. El proveedor declarado en la sesión
+archivada da el harness cuando el log no lo trae, para no partir un mismo
+harness en dos filas. Si una fuente falta, la celda vale exactamente
+``sin dato``, nunca 0; no se ejecuta código de ningún adapter.
 
 La salida es una tabla por (harness, modelo) con mediana, rango y n por celda,
-una columna aparte de intervención humana y una sección de conclusión que solo
-declara ganador cuando n >= 10 y los rangos no se solapan.
+una columna aparte de intervención humana y una conclusión que solo declara
+ganador cuando n >= 10 y los rangos no se solapan.
 """
 from __future__ import annotations
 
@@ -22,7 +26,6 @@ import argparse
 import datetime
 import glob
 import gzip
-import importlib.util
 import json
 import os
 import re
@@ -53,6 +56,11 @@ _RE_MARKER_DEVOLUCION = re.compile(r"devoluci[oó]n\s+t[eé]cnica|devuelta\s+t[e
 _RE_SIN_DEVOLUCION = re.compile(r"sin\s+devoluci[oó]n\s+t[eé]cnica", re.IGNORECASE)
 _RE_MARKER_MAIN = re.compile(r"\bmain\b|mergead|integrad", re.IGNORECASE)
 _RE_MARKER_MANO = re.compile(r"destrabe|correcci[oó]n\s+a\s+mano|a\s+mano", re.IGNORECASE)
+_CLAVES_TOKEN = frozenset((
+    "gen_ai.usage.input_tokens", "gen_ai.usage.output_tokens",
+    "gen_ai.usage.reasoning.output_tokens", "gen_ai.usage.cache_read.input_tokens",
+    "tokens_input", "tokens_output", "tokens_reasoning", "tokens_cache_read",
+))
 
 
 # ---------------------------------------------------------------------------
@@ -76,6 +84,16 @@ def _jsonl(ruta):
     except OSError:
         pass
     return filas
+
+
+def _json(ruta):
+    """Un objeto JSON de un archivo; ausente o ilegible → None."""
+    try:
+        with open(ruta, encoding="utf-8") as fh:
+            dato = json.load(fh)
+        return dato if isinstance(dato, dict) else None
+    except (OSError, ValueError):
+        return None
 
 
 def _epoch(texto):
@@ -150,13 +168,13 @@ def gates(gestion):
     return _jsonl(os.path.join(gestion, ".sesiones", "gates.jsonl"))
 
 
-def sesiones(gestion):
-    """id de sesión -> fila de métricas (modelo y tokens), si el archivo existe."""
+def recibos(gestion):
+    """id de pedido -> recibo .delivery, si existe."""
     out = {}
-    for fila in _jsonl(os.path.join(gestion, ".sesiones", "metricas.jsonl")):
-        sid = fila.get("gen_ai.conversation.id")
-        if sid:
-            out[str(sid)] = fila
+    for ruta in sorted(glob.glob(os.path.join(gestion, "inbox", ".lanzar", "*.delivery"))):
+        dato = _json(ruta)
+        if dato and dato.get("id"):
+            out[str(dato["id"])] = dato
     return out
 
 
@@ -164,24 +182,54 @@ def _tokens_de_fila(fila):
     """Suma de tokens de una fila de sesión; None si la fuente no los trae."""
     if not fila:
         return None
-    claves = ("gen_ai.usage.input_tokens", "gen_ai.usage.output_tokens",
-              "gen_ai.usage.reasoning.output_tokens", "gen_ai.usage.cache_read.input_tokens",
-              "tokens_input", "tokens_output", "tokens_reasoning", "tokens_cache_read")
     valores = []
-    for clave in claves:
+    for clave in _CLAVES_TOKEN:
         valor = fila.get(clave)
         if isinstance(valor, (int, float)) and not isinstance(valor, bool):
             valores.append(valor)
     return int(sum(valores)) if valores else None
 
 
-def _tokens_del_archivo(gestion, sid):
-    """Tokens por id de sesión en el archivo permitido, incluidos los .gz archivados."""
-    fila = sesiones(gestion).get(str(sid))
-    if fila is not None:
-        total = _tokens_de_fila(fila)
-        if total is not None:
-            return total
+def _modelo_de_fila(fila):
+    """(modelo, proveedor) de una fila archivada; (None, None) si no los trae."""
+    crudo = fila.get("model")
+    if isinstance(crudo, str):
+        try:
+            crudo = json.loads(crudo)
+        except ValueError:
+            return None, None
+    if not isinstance(crudo, dict):
+        return None, None
+    return crudo.get("id"), crudo.get("providerID")
+
+
+def indice_sesiones(gestion):
+    """Un único índice por id de sesión: modelo, proveedor y tokens.
+
+    Junta ``metricas.jsonl`` con los ``.gz`` archivados en una sola pasada, así
+    que el costo es O(archivos + pedidos) y no O(pedidos × archivos). Lo que
+    viene en métricas manda cuando ambas fuentes traen el mismo dato. El
+    proveedor declarado en la sesión se propaga por modelo y por prefijo de id
+    a las sesiones que no lo traen, para que el harness no se parta en dos
+    filas según de qué fuente salga cada dato del mismo pedido.
+    """
+    idx = {}
+
+    def anadir(sid, datos):
+        if not sid:
+            return
+        actual = idx.setdefault(str(sid), {})
+        for clave, valor in datos.items():
+            if valor is not None and actual.get(clave) is None:
+                actual[clave] = valor
+
+    for pedido in pedidos(gestion):
+        anadir(pedido.get("session"), {"harness": pedido.get("harness")})
+    for fila in _jsonl(os.path.join(gestion, ".sesiones", "metricas.jsonl")):
+        anadir(fila.get("gen_ai.conversation.id"), {
+            "modelo": fila.get("gen_ai.request.model"),
+            "tokens": _tokens_de_fila(fila),
+        })
     for ruta in sorted(glob.glob(os.path.join(gestion, ".sesiones", "*", "*.jsonl.gz"))):
         try:
             with gzip.open(ruta, "rt", encoding="utf-8") as fh:
@@ -191,57 +239,34 @@ def _tokens_del_archivo(gestion, sid):
                     except ValueError:
                         continue
                     fila = obj.get("fila") or {}
-                    if str(fila.get("id")) == str(sid):
-                        total = _tokens_de_fila(fila)
-                        if total is not None:
-                            return total
+                    if not any(clave in fila for clave in _CLAVES_TOKEN | {"model"}):
+                        continue
+                    modelo, proveedor = _modelo_de_fila(fila)
+                    anadir(fila.get("id"), {
+                        "modelo": modelo, "proveedor": proveedor,
+                        "tokens": _tokens_de_fila(fila),
+                    })
         except (OSError, EOFError):
             continue
-    return None
+
+    por_modelo = {}
+    por_prefijo = {}
+    for sid, datos in idx.items():
+        if datos.get("proveedor"):
+            if datos.get("modelo"):
+                por_modelo.setdefault(datos["modelo"], datos["proveedor"])
+            por_prefijo.setdefault(str(sid)[:4], datos["proveedor"])
+    for sid, datos in idx.items():
+        if not datos.get("proveedor"):
+            datos["proveedor"] = (por_modelo.get(datos.get("modelo"))
+                                  or por_prefijo.get(str(sid)[:4]))
+    return idx
 
 
-def _tokens_del_adapter(gestion, pedido, sid):
-    """Pide los tokens al adapter del harness por ruta; el nombre sale de los datos.
-
-    Convención opcional: ``<raiz>/adapters/<harness>/tokens.py`` con una función
-    ``tokens(sid, raiz_gestion) -> número | None``. Un adapter que no la expone
-    no finge dato: devuelve None y la celda será ``sin dato``.
-    """
-    nombre = str(pedido.get("harness") or "")
-    if not re.match(r"^[A-Za-z0-9_-]+$", nombre):
-        return None
-    raices = []
-    for base in (pedido.get("project"), gestion):
-        if base:
-            raices.append(os.path.join(base, "adapters", nombre, "tokens.py"))
-    for ruta in raices:
-        if not os.path.isfile(ruta):
-            continue
-        try:
-            spec = importlib.util.spec_from_file_location("tokens_" + re.sub(r"\W", "_", nombre), ruta)
-            if spec is None or spec.loader is None:
-                continue
-            modulo = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(modulo)
-            proveedor = getattr(modulo, "tokens", None)
-            if callable(proveedor):
-                valor = proveedor(str(sid), gestion)
-                if isinstance(valor, (int, float)) and not isinstance(valor, bool):
-                    return int(valor)
-        except Exception:
-            continue
-    return None
-
-
-def tokens(gestion, pedido):
-    """Tokens desde el adapter o el archivo permitido; None = fuente ausente."""
-    sid = pedido.get("session")
-    if sid is None:
-        return None
-    valor = _tokens_del_adapter(gestion, pedido, sid)
-    if valor is None:
-        valor = _tokens_del_archivo(gestion, sid)
-    return valor
+def tokens(indice, pedido):
+    """Tokens del índice de sesiones; None = fuente ausente (celda «sin dato»)."""
+    sid = str(pedido.get("session")) if pedido.get("session") is not None else ""
+    return indice.get(sid, {}).get("tokens")
 
 
 # ---------------------------------------------------------------------------
@@ -276,18 +301,40 @@ def _gate_verde(fila):
     return 1
 
 
-def _reported_epoch(pedido, fila_status, filas_gate):
-    """Timestamp de `reported`: primero del gate de entrega, o el de la celda STATUS."""
+def _reported_epoch(pedido, fila_status, filas_gate, inicio, recibos_por_id):
+    """`reported` de ESTE pedido, emparejado por recibo o posterior al lanzamiento.
+
+    El recibo ``.delivery`` identifica el commit y sus gates de entrega; la nota
+    del STATUS aporta el `reported` completo cuando lo trae. Solo se acepta un
+    candidato que no sea anterior al lanzamiento: así un tiempo negativo es
+    imposible por construcción. Sin candidato válido se devuelve None y el
+    pedido se descarta y se cuenta aparte.
+    """
+    candidatos = []
+    recibo = recibos_por_id.get(str(pedido.get("id") or ""))
+    if recibo:
+        ts = _epoch(recibo.get("fecha"))
+        if ts is not None:
+            candidatos.append(ts)
+        commit = str(recibo.get("commit") or "")
+        if commit:
+            for fila in filas_gate:
+                if fila.get("etapa") == "entrega" and str(fila.get("sha") or "") == commit:
+                    ts = _epoch(fila.get("inicio"))
+                    if ts is not None:
+                        candidatos.append(ts)
+    if fila_status:
+        for m in _RE_FECHA_ESTADO.finditer(fila_status["nota"]):
+            ts = _epoch(m.group(2))
+            if ts is not None:
+                candidatos.append(ts)
     for fila in filas_gate:
         if fila.get("etapa") == "entrega":
             ts = _epoch(fila.get("inicio"))
             if ts is not None:
-                return ts
-    if fila_status:
-        m = _RE_FECHA_ESTADO.search(fila_status["nota"])
-        if m:
-            return _epoch(m.group(2))
-    return None
+                candidatos.append(ts)
+    validos = [ts for ts in candidatos if inicio is None or ts >= inicio]
+    return min(validos) if validos else None
 
 
 def _intervenciones(pedido, pedidos, fila_status):
@@ -338,16 +385,21 @@ def _metadatos_de_tickets(gestion):
     return out
 
 
-def filas(gestion, clases=None, diffs=None):
-    """Una fila por pedido de dev, ya filtrada; each fila trae métricas y grupo."""
+def filas(gestion, clases=None, diffs=None, stats=None):
+    """Una fila por pedido de dev, ya filtrada; cada fila trae métricas y grupo."""
+    if stats is None:
+        stats = {}
     pedidos_todos = pedidos(gestion)
     estados_por_ticket = estados(gestion)
     gates_por_ticket = {}
     for fila in gates(gestion):
         gates_por_ticket.setdefault(str(fila.get("ticket") or ""), []).append(fila)
-    sesiones_por_id = sesiones(gestion)
+    indice = indice_sesiones(gestion)
+    recibos_por_id = recibos(gestion)
     metadatos = _metadatos_de_tickets(gestion)
 
+    stats.setdefault("pedidos", 0)
+    stats.setdefault("tiempos_descartados", 0)
     out = []
     for pedido in pedidos_todos:
         fs = _fila_status(pedido, estados_por_ticket)
@@ -357,46 +409,50 @@ def filas(gestion, clases=None, diffs=None):
             continue
         if diffs and diff.lower() not in {d.lower() for d in diffs}:
             continue
+        stats["pedidos"] += 1
 
         estado = fs["estado"] if fs else None
         nota = fs["nota"] if fs else ""
-        if estado in ENTREGADOS:
-            entrega = 1
-        elif estado in NO_ENTREGADOS:
-            entrega = 0
+        # Las cuatro columnas binarias comparten el mismo conjunto evaluable:
+        # hace falta STATUS reconocible y registro de gate. Así el n cuadra
+        # dentro de una fila y ninguna celda inventa un 0 por dato ausente.
+        evaluable = (estado in ENTREGADOS or estado in NO_ENTREGADOS) and bool(fg)
+        if not evaluable:
+            entrega = aceptacion = devolucion = verde = None
         else:
-            entrega = None
-
-        if estado is None:
-            aceptacion = devolucion = None
-        elif (estado == "returned" or
-              (_RE_MARKER_DEVOLUCION.search(nota) and not _RE_SIN_DEVOLUCION.search(nota))):
-            aceptacion, devolucion = 0, 0
-        elif estado == "closed" and _RE_MARKER_MAIN.search(nota):
-            aceptacion, devolucion = 1, 1
-        else:
-            aceptacion, devolucion = 0, 0
+            entrega = 1 if estado in ENTREGADOS else 0
+            if (estado == "returned" or
+                    (_RE_MARKER_DEVOLUCION.search(nota) and not _RE_SIN_DEVOLUCION.search(nota))):
+                aceptacion, devolucion = 0, 0
+            elif estado == "closed" and _RE_MARKER_MAIN.search(nota):
+                aceptacion, devolucion = 1, 1
+            else:
+                aceptacion, devolucion = 0, 0
+            verde = _gate_verde(fg[0])
 
         inicio = _epoch(pedido.get("ts"))
-        reported = _reported_epoch(pedido, fs, fg)
+        reported = _reported_epoch(pedido, fs, fg, inicio, recibos_por_id)
+        if estado in ENTREGADOS and reported is None:
+            stats["tiempos_descartados"] += 1
         tiempo = int(round(reported - inicio)) if (inicio is not None and reported is not None
                                                    and estado in ENTREGADOS) else None
 
         sid = str(pedido.get("session")) if pedido.get("session") is not None else ""
-        modelo = (sesiones_por_id.get(sid, {}).get("gen_ai.request.model")
-                  or pedido.get("modelo") or SIN_DATO)
+        info = indice.get(sid, {})
+        harness = str(info.get("proveedor") or pedido.get("harness") or SIN_DATO)
+        modelo = str(info.get("modelo") or pedido.get("modelo") or SIN_DATO)
 
         out.append({
             "ticket": str(pedido.get("ticket") or ""),
-            "grupo": (str(pedido.get("harness") or SIN_DATO), str(modelo)),
+            "grupo": (harness, modelo),
             "clase": clase, "diff": diff,
             "valores": {
                 "entrega": entrega,
                 "aceptacion_1ra": aceptacion,
-                "gate_verde_1ro": _gate_verde(fg[0] if fg else None),
+                "gate_verde_1ro": verde,
                 "a_main_sin_dev": devolucion,
                 "tiempo_reported_s": tiempo,
-                "tokens": tokens(gestion, pedido),
+                "tokens": tokens(indice, pedido),
                 "intervenciones": _intervenciones(pedido, pedidos_todos, fs),
             },
         })
@@ -434,10 +490,10 @@ def _fmt(celda):
     return texto
 
 
-def tabla(gestion, clases=None, diffs=None):
+def tabla(gestion, clases=None, diffs=None, stats=None):
     """Devuelve (grupos, celdas): grupos ordenados y celdas por grupo y columna."""
     agrupado = {}
-    for fila in filas(gestion, clases, diffs):
+    for fila in filas(gestion, clases, diffs, stats):
         agrupado.setdefault(fila["grupo"], []).append(fila["valores"])
     grupos = sorted(agrupado)
     celdas = {}
@@ -474,7 +530,8 @@ def conclusiones(grupos, celdas):
 
 def informe(gestion, clases=None, diffs=None):
     """Texto completo del informe (lo que imprime la CLI)."""
-    grupos, celdas = tabla(gestion, clases, diffs)
+    stats = {}
+    grupos, celdas = tabla(gestion, clases, diffs, stats)
     titulos = ["harness", "modelo"] + list(COLUMNAS)
     anchos = [max(len(t), *(len(str(g[i])) for g in grupos)) if grupos else len(t)
               for i, t in enumerate(titulos[:2])]
@@ -492,7 +549,9 @@ def informe(gestion, clases=None, diffs=None):
     if diffs:
         filtros.append("diff=" + ",".join(diffs))
     lineas.append("")
-    lineas.append("pedidos de dev considerados: %d" % len(filas(gestion, clases, diffs)))
+    lineas.append("pedidos de dev considerados: %d" % stats["pedidos"])
+    lineas.append("tiempos_reported descartados (sin reported válido posterior al lanzamiento): %d"
+                  % stats["tiempos_descartados"])
     lineas.append("filtros: " + (", ".join(filtros) if filtros else "ninguno"))
     lineas.append("")
     lineas.append("## Conclusión")

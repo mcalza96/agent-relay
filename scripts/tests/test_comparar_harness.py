@@ -107,6 +107,7 @@ class CompararHarnessTest(unittest.TestCase):
             "beta     modelo-b  tasa=0.00 med=0 [0-0] n=2  tasa=0.00 med=0 [0-0] n=2     tasa=0.00 med=0 [0-0] n=2  tasa=0.00 med=0 [0-0] n=2     sin dato                  sin dato               med=0.50 [0-1] n=2",
             "",
             "pedidos de dev considerados: 4",
+            "tiempos_reported descartados (sin reported válido posterior al lanzamiento): 0",
             "filtros: ninguno",
             "",
             "## Conclusión",
@@ -135,13 +136,15 @@ class CompararHarnessTest(unittest.TestCase):
         self.assertEqual([("alfa", "modelo-a"), ("beta", "modelo-b")], grupos)
         self.assertEqual([], ch.tabla(self.root, clases=["inexistente"])[0])
 
-    def test_tokens_desde_adapter_cuando_existe(self):
+    def test_tokens_sin_ejecutar_adapter(self):
+        # Un tokens.py bajo el project del pedido no debe ejecutarse: los tokens
+        # salen solo del índice de sesiones (superficie de ejecución = 0).
         proveedor = os.path.join(self.proyecto, "adapters", "beta", "tokens.py")
         _escribir(proveedor,
-                  "def tokens(sid, raiz_gestion):\n"
-                  "    return 999 if sid == 's3' else None\n")
+                  "raise RuntimeError('tokens.py no debe ejecutarse')\n")
         _, celdas = ch.tabla(self.root)
-        self.assertEqual(999, celdas[("beta", "modelo-b")]["tokens"]["med"])
+        self.assertEqual(175, celdas[("alfa", "modelo-a")]["tokens"]["med"])
+        self.assertEqual(0, celdas[("beta", "modelo-b")]["tokens"]["n"])
 
     def test_main_imprime_informe_sobre_gestion_falsa(self):
         buf = io.StringIO()
@@ -162,6 +165,78 @@ class CompararHarnessTest(unittest.TestCase):
             elif isinstance(nodo, ast.ImportFrom) and nodo.module:
                 importados.add(nodo.module.split(".")[0])
         self.assertFalse(prohibidos & importados, prohibidos & importados)
+
+
+class CompararHarnessCruceTest(unittest.TestCase):
+    """E1 (tiempos negativos) y E2 (grupos partidos / n incoherente)."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = tmp.name
+        pedidos = [
+            # reported sin hora en el STATUS; el recibo .delivery empareja el gate
+            {"pm": "PM-x", "ticket": "T1", "id": "T1--PM-x--1",
+             "title": "dev T1 [T1--PM-x--1]", "harness": "opencode", "session": "sess-a",
+             "ts": "2026-11-22T10:00:00-03:00", "retry": False, "project": tmp.name},
+            # mismo (harness, modelo) que T1, pero sin STATUS: no es evaluable
+            {"pm": "PM-x", "ticket": "T3", "id": "T3--PM-x--3",
+             "title": "dev T3 [T3--PM-x--3]", "harness": "opencode", "session": "sess-c",
+             "ts": "2026-11-22T08:00:00-03:00", "retry": False, "project": tmp.name},
+            # reported solo con fecha, anterior al lanzamiento: se descarta y cuenta
+            {"pm": "PM-x", "ticket": "T2", "id": "T2--PM-x--2",
+             "title": "dev T2 [T2--PM-x--2]", "harness": "codex", "session": "sess-b",
+             "ts": "2026-11-22T09:00:00-03:00", "retry": False, "project": tmp.name},
+        ]
+        _escribir(os.path.join(self.root, "inbox", ".lanzar", "log"), _jsonl(pedidos))
+        status = """# STATUS falso
+
+| Ticket | Lane | Depends on | State | Agent | Report | Updated |
+|---|---|---|---|---|---|---|
+| T1 | x | — | reported 2026-11-22 (entregado; T1--PM-x--1) | dev-1 | r | 2026-11-22 |
+| T2 | x | — | reported 2026-11-22 (entregado; T2--PM-x--2) | dev-2 | r | 2026-11-22 |
+"""
+        _escribir(os.path.join(self.root, "epic-cruce", "STATUS.md"), status)
+        gates = [
+            {"ticket": "T1", "inicio": "2026-11-22T11:00:00-03:00", "sha": "sha1",
+             "etapa": "entrega", "resultado": "ok",
+             "tests": {"corridos": 10, "fallidos": 0, "errores": 0}},
+            {"ticket": "T3", "inicio": "2026-11-22T08:30:00-03:00", "sha": "sha3",
+             "etapa": "entrega", "resultado": "ok",
+             "tests": {"corridos": 10, "fallidos": 0, "errores": 0}},
+        ]
+        _escribir(os.path.join(self.root, ".sesiones", "gates.jsonl"), _jsonl(gates))
+        metricas = [
+            {"gen_ai.conversation.id": "sess-a", "gen_ai.request.model": "modelo-x",
+             "gen_ai.usage.input_tokens": 50},
+            {"gen_ai.conversation.id": "sess-c", "gen_ai.request.model": "modelo-x",
+             "gen_ai.usage.input_tokens": 70},
+            {"gen_ai.conversation.id": "sess-b", "gen_ai.request.model": "modelo-y",
+             "gen_ai.usage.input_tokens": 90},
+        ]
+        _escribir(os.path.join(self.root, ".sesiones", "metricas.jsonl"), _jsonl(metricas))
+        _escribir(os.path.join(self.root, "inbox", ".lanzar", "T1--PM-x--1.delivery"),
+                  json.dumps({"id": "T1--PM-x--1", "commit": "sha1"}))
+
+    def test_reported_sin_hora_se_empareja_y_negativo_se_descarta(self):
+        stats = {}
+        filas = ch.filas(self.root, stats=stats)
+        por_ticket = {f["ticket"]: f["valores"] for f in filas}
+        self.assertEqual(3600, por_ticket["T1"]["tiempo_reported_s"])
+        self.assertIsNone(por_ticket["T2"]["tiempo_reported_s"])
+        self.assertEqual(1, stats["tiempos_descartados"])
+        self.assertFalse(any((f["valores"]["tiempo_reported_s"] or 0) < 0 for f in filas))
+
+    def test_un_pedido_una_fila_y_n_cuadra(self):
+        grupos, celdas = ch.tabla(self.root)
+        self.assertEqual([("codex", "modelo-y"), ("opencode", "modelo-x")], sorted(grupos))
+        self.assertNotIn(("sin dato", "modelo-x"), grupos)
+        self.assertNotIn(("opencode", "sin dato"), grupos)
+        g = ("opencode", "modelo-x")
+        self.assertEqual(1, celdas[g]["entrega"]["n"])
+        self.assertEqual(celdas[g]["entrega"]["n"], celdas[g]["gate_verde_1ro"]["n"])
+        self.assertIn("tiempos_reported descartados (sin reported válido posterior al lanzamiento): 1",
+                      ch.informe(self.root))
 
 
 if __name__ == "__main__":
