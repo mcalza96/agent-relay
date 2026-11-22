@@ -35,6 +35,11 @@ CAPACIDADES = frozenset({puerto.BASICA, puerto.HISTORIAL, puerto.LANZAR})
 MODELO_POR_DEFECTO = "gpt-6-luna"
 NOMBRE = "codex"
 
+
+def sandbox_flags() -> list[str]:
+    """Flags de sandbox compartidos por lanzar y despertar."""
+    return ["--dangerously-bypass-approvals-and-sandbox"]
+
 _WAKE = None
 
 
@@ -204,5 +209,5 @@ class Codex(puerto.Harness):
         if not binario:
             raise FileNotFoundError("no hay binario codex (PATH, CODEX_BIN o el bundle de la app)")
         cmd = [binario, "exec", "--json", "-m", pedido.get("modelo") or MODELO_POR_DEFECTO,
-               "-C", pedido["directorio"], "--dangerously-bypass-approvals-and-sandbox"]
+               "-C", pedido["directorio"], *sandbox_flags()]
         return puerto.lanzar_proceso(pedido, cmd, _session_id)
