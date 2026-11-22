@@ -13,7 +13,6 @@ tests usan un `gh` simulado y un repo temporal.
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import subprocess
 import sys
@@ -22,6 +21,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import build  # noqa: E402 -- exige python3 >= mínimo antes de publicar
+import dev_worktree  # noqa: E402 -- identidad central del worktree
 
 RELEASES = "mcalza96/agent-relay-releases"
 
@@ -55,13 +55,11 @@ def rol_sesion(repo: Path) -> tuple[str | None, str | None]:
     """
     for checkout in {repo.resolve(), Path.cwd().resolve()}:
         try:
-            pointer = (checkout / ".git").read_text(encoding="utf-8").strip()
-            if pointer.startswith("gitdir: "):
-                gitdir = (checkout / pointer[8:]).resolve()
-                ficha = json.loads((gitdir / "scrum-dev.json").read_text(encoding="utf-8"))
-                if ficha.get("directory") and Path(ficha["directory"]).resolve() == checkout:
-                    return "dev", "worktree-dev"
-        except (OSError, ValueError, json.JSONDecodeError):
+            if dev_worktree.metadata(str(checkout)):
+                return "dev", "worktree-dev"
+        except ValueError:
+            return "dev", "worktree-dev"
+        except OSError:
             pass
     buzon = os.environ.get("AGENT_RELAY_BUZON", "").strip()
     if buzon == "PO":
