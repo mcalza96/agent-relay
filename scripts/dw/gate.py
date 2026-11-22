@@ -19,6 +19,11 @@ from .nucleo import _ancestor, _commit, _link_modules, git
 
 GATE_LOCK = "/private/tmp/verificar-commit.lock"
 ENTORNO_SUITE = ("PATH", "HOME", "TMPDIR", "TMP", "TEMP", "LANG", "LC_ALL", "LC_CTYPE")
+# Only stable execution context crosses into the suite.
+# Management, harness and test controls stay outside this allowlist.
+# The incremental selector injects its import path as an explicit argument.
+# The semaphore slot and lock directory are explicit runtime values too.
+# Keep the allowlist closed when adding test-specific controls.
 
 
 # DREAM-UMBRALES §0 (dueño, M-189): el gate deja una fila por corrida en
