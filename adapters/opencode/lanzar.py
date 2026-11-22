@@ -552,7 +552,7 @@ def _reap_failed(root: str, db_path: str = DB) -> None:
             # check if dev already sent a mailbox message: look for any message that mentions ticket+session?
             # heuristic: if PM mailbox already has a message from dev about this ticket, don't duplicate.
             # Simple: always notify once.
-            inbox.send(root, (e.get("pm") or "PO"), "lanzador", f"{e.get('ticket')} dev {sid} murió sin reportar: {err}")
+            inbox.send(root, (e.get("pm") or "PO"), "lanzador", f"[bloqueo] {e.get('ticket')} dev {sid} murió sin reportar: {err}")
             seen.add(sid)
     if seen:
         # persist marks

@@ -48,7 +48,7 @@ pertinente; no levanta un servidor vacío para simular una revisión.
 
 ## Después del merge
 
-Vía normal, con el OK visual del dueño: `dev_worktree.py mergear <gestion/inbox> --pr <N>` (o
+Vía normal, con las firmas que exija `merge_autoriza` (mergear las verifica sobre el SHA exacto): `dev_worktree.py mergear <gestion/inbox> --pr <N>` (o
 `--pedido <ID>`). Mergea con `--match-head-commit` el head que el PM registró (si cambió, rechaza sin
 mergear), toma el merge commit, ejecuta `cerrar --sincronizar` (gate, preview, worktree, rama,
 despliegue) y le manda al PM el encargo de marcar closed con la evidencia. Si el cierre falla, el merge
@@ -144,3 +144,9 @@ Solo apaga un servidor `next` que sea el único listener del puerto. Rechaza el 
 principal (el localhost del dueño) y el preview registrado en una entrega abierta, que se
 apaga con `cerrar`. Envía SIGTERM con la misma verificación
 de identidad; si sigue terminando, se repite.
+
+`merge_autoriza` es una lista no vacía, por ejemplo `["po", "tecnica"]`; si falta, se exige
+`po`. `dev_worktree.py aprobar --pr <N> --sha <HEAD>` registra la firma que corresponde a
+`AGENT_RELAY_BUZON` (`PO` o `claude`) en `.sesiones/aprobaciones.jsonl`. El programa valida
+el SHA exacto. El buzón ofrece una garantía de procedimiento del harness, no una prueba
+criptográfica de identidad frente a quien pueda sobrescribir la variable de entorno.

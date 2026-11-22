@@ -21,6 +21,10 @@ import inbox  # noqa: E402
 import wake  # noqa: E402
 import wake_nucleo
 
+# El modulo puerto opencode (R2 M-432): plist vive ahi. Se obtiene por el
+# loader cacheado de wake: un solo objeto en el proceso.
+puerto_opencode = wake._puerto_mod()
+
 
 @salta_en_rapido
 class WakeTest(unittest.TestCase):
@@ -33,6 +37,7 @@ class WakeTest(unittest.TestCase):
         os.makedirs(os.path.join(self.project, ".git"), exist_ok=True)
         with open(os.path.join(self.project, ".scrum.toml"), "w") as f:
             f.write('gestion = "."\n')
+        self._db_antes = wake.DB
         wake.DB = os.path.join(self.tmp.name, "opencode.db")
         self.db = sqlite3.connect(wake.DB)
         self.db.executescript(
@@ -43,6 +48,7 @@ class WakeTest(unittest.TestCase):
 
     def tearDown(self):
         self.db.close()
+        wake.DB = self._db_antes
         self.tmp.cleanup()
 
     def session(self, sid, command, t, parent=None, busy=False, to=None):
@@ -74,7 +80,7 @@ class WakeTest(unittest.TestCase):
     def test_alerta_rota_no_impide_despertar(self):
         from unittest.mock import patch
         self.session("ses_ui", "python3 inbox.py read inbox PM-ui", 1)
-        inbox.send(self.root, "PM-ui", "PO", "tarea")
+        inbox.send(self.root, "PM-ui", "PO", '[aviso] tarea')
         with patch.object(wake_nucleo, "_stale_bloqueos", side_effect=OSError("log roto")):
             self.wake()
         self.assertEqual([s for s, _ in self.sent], ["ses_ui"])
@@ -104,7 +110,7 @@ class WakeTest(unittest.TestCase):
         self.db.execute("insert into session_message values ('ses_pending','assistant',6,?)",
                         (json.dumps({"content": [pending]}),))
         self.db.commit()
-        inbox.send(self.root, "PM-ui", "PO", "SIM-26 closed")
+        inbox.send(self.root, "PM-ui", "PO", '[aviso] SIM-26 closed')
         self.assertEqual(self.wake(), "nothing new unread")
         self.assertEqual([s for s, _ in self.sent], ["ses_ui"])
         self.assertIn("M-1", self.sent[0][1])
@@ -114,7 +120,7 @@ class WakeTest(unittest.TestCase):
         # and got PM-ui's wakes; PM-ui never woke.
         self.session("ses_ui", f"inbox.py read {self.root} PM-ui", 1, to="PM-ui")
         self.session("ses_grupos", f"inbox.py read {self.root} PM-ui", 2, to="PM-grupos")
-        inbox.send(self.root, "PM-ui", "PO", "R-9")
+        inbox.send(self.root, "PM-ui", "PO", '[aviso] R-9')
         self.wake()
         self.assertEqual([s for s, _ in self.sent], ["ses_ui"])
 
@@ -153,7 +159,7 @@ class WakeTest(unittest.TestCase):
                         (json.dumps({"content": [tool]}),))
         self.db.commit()
         self.register(self.root, "PM-ui", "ses_ui")
-        inbox.send(self.root, "PM-ui", "PO", "R-9")
+        inbox.send(self.root, "PM-ui", "PO", '[aviso] R-9')
         self.wake()
         self.assertEqual([s for s, _ in self.sent], ["ses_ui"])
 
@@ -161,7 +167,7 @@ class WakeTest(unittest.TestCase):
         # 2026-11-03: M-57..M-59 woke the PO in PM-ui's place; once routing was right, the log
         # still said they were woken, and PM-ui would never have heard of them.
         self.session("ses_ui", f"inbox.py read {self.root} PM-ui", 1, to="PM-ui")
-        inbox.send(self.root, "PM-ui", "PO", "R-9")
+        inbox.send(self.root, "PM-ui", "PO", '[aviso] R-9')
         wake_nucleo.log(self.root, "PM-ui", "woke ses_po for M-1")
         self.wake()
         self.assertEqual([s for s, _ in self.sent], ["ses_ui"])
@@ -192,13 +198,13 @@ class WakeTest(unittest.TestCase):
         self.db.execute("insert into session_message values ('ses_new','user',1.5,?)",
                         (json.dumps({"text": "Eres PM-ui. Lanza devs con `TO: dev R-<n>`."}),))
         self.db.commit()
-        inbox.send(self.root, "PM-ui", "PO", "R-9")
+        inbox.send(self.root, "PM-ui", "PO", '[aviso] R-9')
         self.wake()
         self.assertEqual([s for s, _ in self.sent], ["ses_new"])
 
     def test_accent_in_the_prompt_is_the_same_pm(self):
         self.session("ses_aud", f"inbox.py read {self.root} PM-auditoria", 1, to="PM-auditoría")
-        inbox.send(self.root, "PM-auditoria", "PO", "MON-2")
+        inbox.send(self.root, "PM-auditoria", "PO", '[aviso] MON-2')
         wake.run(self.root, "PM-auditoria", send=self.send, wait=0, poll=0)
         self.assertEqual([s for s, _ in self.sent], ["ses_aud"])
 
@@ -206,14 +212,14 @@ class WakeTest(unittest.TestCase):
         self.session("ses_original", f"inbox.py read {self.root} PM-ui", 1)
         self.session("ses_duplicate", f"inbox.py read {self.root} PM-ui", 2)
         self.register(self.root, "PM-ui", "ses_original")
-        inbox.send(self.root, "PM-ui", "PO", "encargo")
+        inbox.send(self.root, "PM-ui", "PO", '[aviso] encargo')
         self.wake()
         self.assertEqual([sid for sid, _ in self.sent], ["ses_original"])
 
     def test_missing_registered_session_leaves_mail_unread(self):
         self.session("ses_duplicate", f"inbox.py read {self.root} PM-ui", 1)
         self.register(self.root, "PM-ui", "ses_missing")
-        inbox.send(self.root, "PM-ui", "PO", "encargo")
+        inbox.send(self.root, "PM-ui", "PO", '[aviso] encargo')
         self.assertIn("no opencode session registered", self.wake())
         self.assertTrue(inbox.messages(self.root, "PM-ui")[0].unread)
         self.assertEqual(self.sent, [])
@@ -238,7 +244,7 @@ class WakeTest(unittest.TestCase):
     def test_sesion_nueva_recibe_proyecto_y_su_linea(self):
         self.foco()
         self.session("ses_ui", f"inbox.py read {self.root} PM-ui", 1)
-        inbox.send(self.root, "PM-ui", "PO", "encargo")
+        inbox.send(self.root, "PM-ui", "PO", '[aviso] encargo')
         self.wake()
         texto = self.sent[0][1]
         self.assertIn(wake.FOCO_MARK, texto)
@@ -249,16 +255,16 @@ class WakeTest(unittest.TestCase):
     def test_foco_solo_tras_compactar_y_una_vez(self):
         self.foco()
         self.session("ses_ui", f"inbox.py read {self.root} PM-ui", 1, to="PM-ui")
-        inbox.send(self.root, "PM-ui", "PO", "uno")
+        inbox.send(self.root, "PM-ui", "PO", '[aviso] uno')
         self.wake()
         self.assertNotIn(wake.FOCO_MARK, self.sent[-1][1])  # sesión con historia, sin compactar
         self.db.execute("insert into session_message values ('ses_ui','compaction',5,'{}')"); self.db.commit()
-        inbox.send(self.root, "PM-ui", "PO", "dos")
+        inbox.send(self.root, "PM-ui", "PO", '[aviso] dos')
         self.wake()
         self.assertIn("mandato de ui", self.sent[-1][1])
         self.db.execute("insert into session_message values ('ses_ui','user',6,?)",
                         (json.dumps({"text": self.sent[-1][1]}),)); self.db.commit()
-        inbox.send(self.root, "PM-ui", "PO", "tres")
+        inbox.send(self.root, "PM-ui", "PO", '[aviso] tres')
         self.wake()
         self.assertNotIn(wake.FOCO_MARK, self.sent[-1][1])  # ya la recibió después de compactar
 
@@ -272,7 +278,7 @@ class WakeTest(unittest.TestCase):
 
     def test_failed_dispatch_can_retry(self):
         self.session("ses_ui", f"inbox.py read {self.root} PM-ui", 1)
-        inbox.send(self.root, "PM-ui", "PO", "encargo")
+        inbox.send(self.root, "PM-ui", "PO", '[aviso] encargo')
 
         def fail(sid, text):
             raise RuntimeError("servicio no disponible")
@@ -283,15 +289,15 @@ class WakeTest(unittest.TestCase):
 
     def test_wakes_again_only_for_new_ids(self):
         self.session("ses_ui", f"inbox.py read {self.root} PM-ui", 1)
-        inbox.send(self.root, "PM-ui", "PO", "one")
+        inbox.send(self.root, "PM-ui", "PO", '[aviso] one')
         self.wake()  # the PM read M-1 but did not ack it (it waits on someone): no loop
         self.assertEqual(self.wake(), "nothing new unread")  # a later change (an ack) wakes nobody
         self.assertEqual(len(self.sent), 1)
-        inbox.send(self.root, "PM-ui", "PO", "two")
+        inbox.send(self.root, "PM-ui", "PO", '[aviso] two')
         texts = []
         wake.run(self.root, "PM-ui", wait=0, poll=0,
                  send=lambda sid, text: texts.append(text) or
-                 (len(texts) == 1 and inbox.send(self.root, "PM-ui", "PO", "three")))
+                 (len(texts) == 1 and inbox.send(self.root, "PM-ui", "PO", '[aviso] three')))
         self.assertEqual(len(texts), 2)  # M-3 arrived during the M-2 turn: one more
         self.assertIn("(M-1, M-2, M-3)", texts[1])
 
@@ -321,12 +327,12 @@ class WakeTest(unittest.TestCase):
 
     def test_other_mailboxes_are_not_held(self):
         self.session("ses_ui", f"inbox.py read {self.root} PM-ui", 1)
-        inbox.send(self.root, "PM-ui", "PO", "un aviso")
+        inbox.send(self.root, "PM-ui", "PO", '[aviso] un aviso')
         self.wake()
         self.assertEqual(len(self.sent), 1)
 
     def test_cap_busy_missing_and_lock(self):
-        inbox.send(self.root, "PM-ui", "PO", "one")
+        inbox.send(self.root, "PM-ui", "PO", '[aviso] one')
         wake.pm_sessions.save(self.root, {})
         self.assertTrue(self.wake().startswith("skipped: no opencode session registered"))
         self.session("ses_ui", f"inbox.py read {self.root} PM-ui", 1, busy=True)
@@ -335,7 +341,7 @@ class WakeTest(unittest.TestCase):
         self.db.commit()
         for i in range(3):
             self.wake()
-            inbox.send(self.root, "PM-ui", "PO", f"next {i}")
+            inbox.send(self.root, "PM-ui", "PO", "[aviso] " + (f"next {i}"))
         # Sin tope (dueño, 2026-11-04): el cuarto despertar en la hora también despierta.
         self.wake()
         self.assertEqual(len(self.sent), 4)
@@ -380,8 +386,8 @@ class WakeTest(unittest.TestCase):
         # until a message arrived.
         self.session("ses_ui", f"inbox.py read {self.root} PM-ui", 1, to="PM-ui")
         self.session("ses_dev", f"inbox.py read {self.root} dev-R-1", 2, to="dev-R-1")
-        inbox.send(self.root, "PM-ui", "PO", "x")
-        inbox.send(self.root, "dev-R-1", "PO", "x")
+        inbox.send(self.root, "PM-ui", "PO", '[aviso] x')
+        inbox.send(self.root, "dev-R-1", "PO", '[aviso] x')
         self.assertEqual(self.nudge(10), [])                  # idle 10 min: let it be
         self.assertEqual(len(self.nudge(25)), 1)               # devs are never nudged
         self.assertIn("Barrido automático: PM-ui lleva 25 min", self.sent[0][1])
@@ -407,7 +413,7 @@ class WakeTest(unittest.TestCase):
         # 2026-11-02: PM-superficie and PM-calidad failed every wake for hours with a 400 while the
         # log said "woke" and "nudged"; 11 messages sat unread and nobody knew.
         self.session("ses_ui", f"inbox.py read {self.root} PM-ui", 1, to="PM-ui")
-        inbox.send(self.root, "PM-ui", "PO", "one")
+        inbox.send(self.root, "PM-ui", "PO", '[aviso] one')
         failing = lambda sid, text: self.sent.append(sid) or self.fail_turn(sid, 10 + len(self.sent))
         self.assertIn("the turn failed", wake.run(self.root, "PM-ui", send=failing, wait=0, poll=0))
         self.assertEqual(len(self.po()), 1)
@@ -440,7 +446,7 @@ class WakeTest(unittest.TestCase):
         self.db.execute("insert into session_message values ('ses_ui','idle',3,?)",
                         (json.dumps({"outcome": "succeeded"}),))
         self.db.commit()
-        inbox.send(self.root, "PM-ui", "PO", "one")
+        inbox.send(self.root, "PM-ui", "PO", '[aviso] one')
         self.assertEqual(self.wake(), "nothing new unread")
         self.assertEqual(self.po(), [])
 
@@ -449,8 +455,8 @@ class WakeTest(unittest.TestCase):
         # the pause on, nobody nudged it, and four PMs that failed to wake were never reported.
         self.session("ses_cal", f"inbox.py read {self.root} PM-calidad", 1, to="PM-calidad")
         self.session("ses_ui", f"inbox.py read {self.root} PM-ui", 2, to="PM-ui")
-        inbox.send(self.root, "PM-calidad", "PO", "x")
-        inbox.send(self.root, "PM-ui", "PO", "x")
+        inbox.send(self.root, "PM-calidad", "PO", '[aviso] x')
+        inbox.send(self.root, "PM-ui", "PO", '[aviso] x')
         with open(os.path.join(self.root, ".pausa"), "w") as f:
             f.write("PM-calidad ORDEN-5 filter-repo\n")
         self.assertEqual(inbox.pause(self.root), {"owner": "PM-calidad", "ticket": "ORDEN-5"})
@@ -475,7 +481,7 @@ class WakeTest(unittest.TestCase):
 
     def test_a_pause_without_owner_is_reported_and_holds_everyone(self):
         self.session("ses_ui", f"inbox.py read {self.root} PM-ui", 1, to="PM-ui")
-        inbox.send(self.root, "PM-ui", "PO", "x")
+        inbox.send(self.root, "PM-ui", "PO", '[aviso] x')
         open(os.path.join(self.root, ".pausa"), "w").close()                  # 2026-11-05: empty
         self.nudge(25)
         self.nudge(60)
@@ -485,7 +491,7 @@ class WakeTest(unittest.TestCase):
 
     def test_sweep_skips_busy_and_retired_pms(self):
         self.session("ses_ui", f"inbox.py read {self.root} PM-ui", 1, to="PM-ui", busy=True)
-        inbox.send(self.root, "PM-ui", "PO", "x")
+        inbox.send(self.root, "PM-ui", "PO", '[aviso] x')
         self.assertEqual(self.nudge(25), [])
         self.db.execute("update session_v2 set time_busy = 1, time_idle = 2")
         self.db.commit()
@@ -499,7 +505,7 @@ class WakeTest(unittest.TestCase):
         self.db.execute("update session_v2 set time_busy = null, time_idle = null,"
                         " time_created = ? where id = 'ses_ui'", ((60 * 60 - 25 * 60) * 1000,))
         self.db.commit()
-        inbox.send(self.root, "PM-ui", "PO", "x")
+        inbox.send(self.root, "PM-ui", "PO", '[aviso] x')
         out = self.nudge(60)
         self.assertTrue(any("nudged after 25 min idle" in d for d in out), out)
         self.assertEqual(len(self.sent), 1)
@@ -510,7 +516,7 @@ class WakeTest(unittest.TestCase):
         self.db.execute("update session_v2 set time_busy = null, time_idle = null,"
                         " time_created = ? where id = 'ses_ui'", ((60 * 60 - 5 * 60) * 1000,))
         self.db.commit()
-        inbox.send(self.root, "PM-ui", "PO", "x")
+        inbox.send(self.root, "PM-ui", "PO", '[aviso] x')
         self.assertEqual(self.nudge(60), [])
         self.assertEqual(self.sent, [])
 
@@ -520,7 +526,7 @@ class WakeTest(unittest.TestCase):
         self.db.execute("update session_v2 set time_busy = null, time_idle = null,"
                         " time_created = null where id = 'ses_ui'")
         self.db.commit()
-        inbox.send(self.root, "PM-ui", "PO", "x")
+        inbox.send(self.root, "PM-ui", "PO", '[aviso] x')
         self.assertEqual(self.nudge(60), [])
         self.assertEqual(self.sent, [])
 
@@ -532,7 +538,7 @@ class WakeTest(unittest.TestCase):
         wake.pm_sessions.save(self.root, {**wake.pm_sessions.registry(self.root),
                                           "PM-ui": {"id": "ses_vieja"}})
         for i in range(3):
-            inbox.send(self.root, "PM-ui", "PO", f"pendiente {i}")
+            inbox.send(self.root, "PM-ui", "PO", "[aviso] " + (f"pendiente {i}"))
         with patch.object(wake.pm_sessions, "api", return_value=[]), \
              patch.object(wake, "send_prompt", lambda sid, text: self.sent.append((sid, text))):
             self.assertEqual(wake.manage_pm([self.root, "PM-ui", "--adoptar", "ses_nueva",
@@ -615,6 +621,7 @@ class ReapJobTest(unittest.TestCase):
         os.makedirs(os.path.join(self.project, ".git"), exist_ok=True)
         with open(os.path.join(self.project, ".scrum.toml"), "w") as f:
             f.write('gestion = "."\n')
+        self._db_antes = wake.DB
         wake.DB = os.path.join(self.tmp.name, "opencode.db")
         self.db = sqlite3.connect(wake.DB)
         self.db.executescript(
@@ -625,6 +632,7 @@ class ReapJobTest(unittest.TestCase):
 
     def tearDown(self):
         self.db.close()
+        wake.DB = self._db_antes
         self.tmp.cleanup()
 
     def dev(self, sid, idle_ms_ago=30_000, outcome="succeeded", pm="PM-ejecutable", ticket="EJEC-0G"):
@@ -761,12 +769,12 @@ class BarridoInstaladoTest(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_plist_igual_forma_que_el_job_operativo(self):
-        texto = wake_nucleo.texto_plist_barrido("/tmp/demo",
+        texto = puerto_opencode.texto_plist_barrido("/tmp/demo",
                                          wake_py="/skill/adapters/opencode/wake.py",
                                          python="/opt/homebrew/bin/python3")
         datos = plistlib.loads(texto.encode("utf-8"))
         self.assertEqual(datos["Label"], "cl.jitdata.demo.sweep")
-        self.assertEqual(datos["StartInterval"], wake_nucleo.BARRIDO_INTERVALO_S)
+        self.assertEqual(datos["StartInterval"], puerto_opencode.BARRIDO_INTERVALO_S)
         self.assertEqual(datos["ProgramArguments"],
                          ["/opt/homebrew/bin/python3",
                           "/skill/adapters/opencode/wake.py",
@@ -777,7 +785,7 @@ class BarridoInstaladoTest(unittest.TestCase):
     def test_instala_escribe_y_carga_con_dobles(self):
         agentes = os.path.join(self.tmp.name, "LaunchAgents")
         llamadas = []
-        destino = wake_nucleo.instala_barrido(self.repo, agentes=agentes,
+        destino = puerto_opencode.instala_barrido(self.repo, agentes=agentes,
                                        ejecuta=llamadas.append)
         self.assertEqual(destino,
                          os.path.join(agentes, "cl.jitdata.proj.sweep.plist"))
@@ -788,7 +796,7 @@ class BarridoInstaladoTest(unittest.TestCase):
                                    ["launchctl", "load", "-w", destino]])
 
     def test_plist_usa_la_casa_actual_sin_rutas_fijas(self):
-        texto = wake_nucleo.texto_plist_barrido("/tmp/demo",
+        texto = puerto_opencode.texto_plist_barrido("/tmp/demo",
                                          wake_py="/skill/adapters/opencode/wake.py",
                                          python="/opt/homebrew/bin/python3",
                                          casa="/home/otra")
@@ -801,7 +809,7 @@ class BarridoInstaladoTest(unittest.TestCase):
                          "/home/otra/Library/Logs/demo-sweep.log")
 
     def test_plist_por_defecto_usa_la_casa_actual(self):
-        texto = wake_nucleo.texto_plist_barrido("/tmp/demo",
+        texto = puerto_opencode.texto_plist_barrido("/tmp/demo",
                                          wake_py="/skill/adapters/opencode/wake.py",
                                          python="/opt/homebrew/bin/python3")
         self.assertIn(os.path.expanduser("~"), texto)
@@ -809,9 +817,9 @@ class BarridoInstaladoTest(unittest.TestCase):
     def test_instala_dos_veces_sin_fallar(self):
         agentes = os.path.join(self.tmp.name, "LaunchAgents")
         llamadas = []
-        primero = wake_nucleo.instala_barrido(self.repo, agentes=agentes,
+        primero = puerto_opencode.instala_barrido(self.repo, agentes=agentes,
                                        ejecuta=llamadas.append)
-        segundo = wake_nucleo.instala_barrido(self.repo, agentes=agentes,
+        segundo = puerto_opencode.instala_barrido(self.repo, agentes=agentes,
                                        ejecuta=llamadas.append)
         self.assertEqual(primero, segundo)
         self.assertEqual(llamadas,
@@ -827,13 +835,13 @@ class BarridoInstaladoTest(unittest.TestCase):
             if argv[1] == "unload":
                 raise OSError("job no cargado")
 
-        destino = wake_nucleo.instala_barrido(self.repo, agentes=agentes,
+        destino = puerto_opencode.instala_barrido(self.repo, agentes=agentes,
                                        ejecuta=ejecuta)
         self.assertEqual(llamadas, [["launchctl", "unload", "-w", destino],
                                    ["launchctl", "load", "-w", destino]])
 
     def test_instala_barrido_cli_deja_el_job(self):
-        with mock.patch.object(wake_nucleo, "instala_barrido",
+        with mock.patch.object(puerto_opencode, "instala_barrido",
                                return_value="/tmp/job.plist") as instala:
             with redirect_stdout(io.StringIO()) as salida:
                 self.assertEqual(wake.main(["--instala-barrido", self.repo]), 0)
