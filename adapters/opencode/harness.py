@@ -48,7 +48,11 @@ import umbrales  # noqa: E402
 import wake_nucleo  # noqa: E402
 
 CAPACIDADES = puerto.matriz(
-    evidencia="adapter existente; evidencia de contrato y pruebas locales")
+    {puerto.ENTORNO: "HARNESS-MATRIZ-F2", puerto.PERMISOS_RESUME: "HARNESS-MATRIZ-F2",
+     puerto.MODELO_POR_ROL: "HARNESS-MATRIZ-F2", puerto.CUOTA: "HARNESS-MATRIZ-F2",
+     puerto.ANCLA_COMPACTACION: "HARNESS-MATRIZ-F2"},
+    "scripts/tests/test_harness_contrato.py::ContratoParametrizadoTest (opencode, dobles)")
+BINARIO_HUMO = "opencode"
 
 DB = os.environ.get("OPENCODE_DB", os.path.expanduser("~/.local/share/opencode/opencode.db"))
 

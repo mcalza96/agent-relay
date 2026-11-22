@@ -33,8 +33,12 @@ import umbrales  # noqa: E402
 
 CAPACIDADES = puerto.matriz(
     {puerto.INTERRUMPIR: "PARIDAD-CODEX", puerto.PREGUNTAS: "PARIDAD-CODEX",
-     puerto.BORRAR: "PARIDAD-CODEX", puerto.GUARD: "GUARD-CODEX"},
-    "adapter existente; evidencia de contrato y pruebas locales")
+     puerto.BORRAR: "PARIDAD-CODEX", puerto.GUARD: "GUARD-CODEX",
+     puerto.ENTORNO: "HARNESS-MATRIZ-F2", puerto.PERMISOS_RESUME: "HARNESS-MATRIZ-F2",
+     puerto.MODELO_POR_ROL: "HARNESS-MATRIZ-F2", puerto.CUOTA: "HARNESS-MATRIZ-F2",
+     puerto.ANCLA_COMPACTACION: "HARNESS-MATRIZ-F2"},
+    "scripts/tests/test_harness_contrato.py::ContratoParametrizadoTest (codex, dobles)")
+BINARIO_HUMO = "codex"
 MODELO_POR_DEFECTO = "gpt-6-luna"
 NOMBRE = "codex"
 

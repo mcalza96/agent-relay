@@ -19,14 +19,27 @@ from .registro import _pedido_de_pr, _pedidos_de_pr, _preview_pr
 
 def _exigir_capacidades_harness(project: str, base: str, head: str) -> None:
     import harness
-    base_source = git(project, "show", f"{base}:scripts/harness.py")
-    head_source = git(project, "show", f"{head}:scripts/harness.py")
-    paths = git(project, "ls-tree", "-r", "--name-only", head, "adapters").splitlines()
-    adapters = {}
-    for path in paths:
-        if path.endswith("/harness.py"):
-            adapters[path.split("/")[1]] = git(project, "show", f"{head}:{path}")
-    harness.exigir_capacidades_nuevas(base_source, head_source, adapters)
+    try:
+        base_source = git(project, "show", f"{base}:scripts/harness.py")
+        head_source = git(project, "show", f"{head}:scripts/harness.py")
+    except ValueError:
+        return  # repo sin puerto (fixtures): no hay matriz que verificar
+    # Decisión del dueño (2026-11-22 16:5x): la compuerta entra a main junto
+    # con F1, así que no se aplica a la fusión que la introduce. Se detecta
+    # porque la base aún no trae F1 (ni la compuerta ni el ticket F2); en
+    # cuanto F1 está en main, rige para toda PR posterior que toque el puerto.
+    if ("exigir_capacidades_nuevas" not in base_source
+            or ("TICKET_F2" not in base_source and "TICKET_F2" in head_source)):
+        return
+    def fuentes(ref):
+        out = {}
+        rutas = git(project, "ls-tree", "-r", "--name-only", ref, "adapters").splitlines()
+        for ruta in rutas:
+            if ruta.endswith("/harness.py"):
+                out[ruta.split("/")[1]] = git(project, "show", f"{ref}:{ruta}")
+        return out
+    harness.exigir_capacidades_nuevas(base_source, head_source,
+                                      fuentes(head), fuentes(base))
 
 
 
