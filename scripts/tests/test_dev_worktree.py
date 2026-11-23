@@ -21,6 +21,70 @@ import worktree_fixture
 CANDADO_GLOBAL = True
 
 
+# Un repo plantilla por suite, no por test. El repo base (con su remoto bare y su
+# gestión) se arma una vez; cada test arranca de una copia de esa plantilla en el
+# MISMO path absoluto, así que no hay que reescribir .scrum.toml, el gate ni el
+# insteadOf del remote. La copia se renueva en setUp: ningún test ve mutaciones del anterior.
+_FIXTURE_TEMPS = []
+_BASE = None
+_PLANTILLA = None
+
+
+def _construir_base(base):
+    """Repositorio base, remoto bare y gestión: lo que antes se repetía en cada setUp."""
+    project = base / 'app'
+    project.mkdir()
+    root = base / 'gestion/inbox'
+    (root / '.lanzar').mkdir(parents=True)
+    worktree_fixture.registrar_pms(root, 'PM-calidad', 'PM-a', 'PM-ui', 'PM-test', 'PM-feed', 'PM-otro')
+
+    def git(*args):
+        return subprocess.run(['git', '-C', str(project), *args],
+                              capture_output=True, text=True, check=True).stdout.strip()
+
+    git('init', '-q', '-b', 'main')
+    git('remote', 'add', 'origin', 'https://github.com/owner/app.git')
+    git('config', 'user.email', 'fixture@example.test')
+    git('config', 'user.name', 'Fixture')
+    git('config', 'core.hooksPath', '/dev/null')
+    (project / '.scrum.toml').write_text(f'gestion = "{root.parent}"\nmerge_autoriza = ["po", "tecnica"]\n')
+    (project / '.gitignore').write_text('node_modules/\n')
+    install.install(project)
+    gate = project / 'scripts/verificar-commit.sh'
+    gate.write_text(f'''#!/bin/sh
+printf "%s\\n" "$1" >> "{base}/gate.log"
+test ! -e "{base}/gate-red"
+''')
+    git('add', '.')
+    git('commit', '-qm', 'Base del fixture')
+    # Los worktrees nacen de origin/main recién traído: el fixture trae su origin bare local.
+    bare = base / 'origin.git'
+    subprocess.run(['git', 'init', '-q', '--bare', str(bare)], check=True, capture_output=True)
+    git('config', f'url.{bare}.insteadOf', 'https://github.com/owner/app.git')
+    git('push', '-q', 'origin', 'main')
+
+
+def _fixture_base():
+    """Par (base viva, plantilla) del proceso; lo crea el primer test que lo pide."""
+    global _BASE, _PLANTILLA
+    if _BASE is None:
+        base_temp = tempfile.TemporaryDirectory(prefix='dw-base-')
+        plantilla_temp = tempfile.TemporaryDirectory(prefix='dw-plantilla-')
+        base = Path(base_temp.name).resolve()
+        plantilla = Path(plantilla_temp.name).resolve()
+        _construir_base(base)
+        shutil.rmtree(plantilla)
+        shutil.copytree(base, plantilla, symlinks=True)
+        _BASE, _PLANTILLA = base, plantilla
+        _FIXTURE_TEMPS.extend((base_temp, plantilla_temp))
+    return _BASE, _PLANTILLA
+
+
+def _restaurar_copia(base, plantilla):
+    shutil.rmtree(base)
+    shutil.copytree(plantilla, base, symlinks=True)
+
+
 class HarnessEstadoFixture:
     """Doble mínimo del puerto para los estados que consulta el núcleo."""
 
@@ -50,15 +114,11 @@ class DevWorktreeFixture:
     """
 
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory()
-        self.base = Path(self.temp.name).resolve()
+        base, plantilla = _fixture_base()
+        _restaurar_copia(base, plantilla)
+        self.base = base
         self.project = self.base / 'app'
-        self.project.mkdir()
         self.root = self.base / 'gestion/inbox'
-        (self.root / '.lanzar').mkdir(parents=True)
-        worktree_fixture.registrar_pms(self.root, 'PM-calidad', 'PM-a', 'PM-ui', 'PM-test', 'PM-feed', 'PM-otro')
-        self.git('init', '-q', '-b', 'main')
-        self.git('remote', 'add', 'origin', 'https://github.com/owner/app.git')
         self.pr_number = 1
         self.pr_branch = None
         self.pr_sha = None
@@ -84,20 +144,6 @@ class DevWorktreeFixture:
             return self.temporal_original(*args, **kwargs)
         self.temporal_mock = patch.object(dw_gate, '_correr_en_temporal', side_effect=correr_temporal)
         self.temporal_mock.start()
-        self.git('config', 'user.email', 'fixture@example.test')
-        self.git('config', 'user.name', 'Fixture')
-        self.git('config', 'core.hooksPath', '/dev/null')
-        (self.project / '.scrum.toml').write_text(f'gestion = "{self.root.parent}"\nmerge_autoriza = ["po", "tecnica"]\n')
-        (self.project / '.gitignore').write_text('node_modules/\n')
-        install.install(self.project)
-        gate = self.project/'scripts/verificar-commit.sh'
-        gate.write_text(f'''#!/bin/sh
-printf "%s\\n" "$1" >> "{self.base}/gate.log"
-test ! -e "{self.base}/gate-red"
-''')
-        self.git('add', '.')
-        self.git('commit', '-qm', 'Base del fixture')
-        DevWorktreeTest.origin_local(self)  # los worktrees nacen de origin/main recién traído
         self.database = self.base/'runtime.db'
         self.harness_estado = HarnessEstadoFixture()
         self.harness_mock = patch.object(
@@ -119,7 +165,6 @@ test ! -e "{self.base}/gate-red"
         self.temporal_mock.stop()
         self.harness_mock.stop()
         self.env.stop()
-        self.temp.cleanup()
 
     def gh(self, repo, *args):
         if getattr(self, 'gh_extra', None) and args[:2] in (('pr', 'view'), ('pr', 'merge')):
@@ -1664,12 +1709,6 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         dw_entrega.deliver(str(self.root), e['id'], sha, e['directory'])
         return e, sha
 
-    def origin_local(self):
-        bare = self.base/'origin.git'
-        subprocess.run(['git','init','-q','--bare',str(bare)],check=True)
-        self.git('config', f'url.{bare}.insteadOf', 'https://github.com/owner/app.git')
-        self.git('push','-q','origin','main')
-
     def test_linea_completa_un_pr_y_cierre_por_ascendencia(self):
         ln = self.abrir_linea()
         self.assertEqual(self.git('rev-parse', 'pm/repost'), self.git('rev-parse', 'main'))
@@ -1909,6 +1948,44 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         gate.assert_not_called()
         self.assertEqual((result['status'], result['cerrados']), ('closed', [e1['id']]))
         self.assertFalse(Path(e1['directory']).exists())
+
+    def test_aislamiento_entre_copias_en_orden_inverso(self):
+        import io
+        # Dos tests que mutan la copia (archivo nuevo + commit) corridos en orden
+        # inverso: cada setUp restaura la plantilla, así que el segundo no ve lo
+        # que dejó el primero. Si la copia se compartiera, MutaA fallaría.
+        base_inicial = self.git('rev-parse', 'main')
+
+        class Mutar(unittest.TestCase):
+            # Misma marca de integración que el resto del módulo: estos dobles
+            # anidados lanzan git real, no son unitarios.
+            _integracion = True
+            setUp = DevWorktreeFixture.setUp
+            tearDown = DevWorktreeFixture.tearDown
+            git = DevWorktreeFixture.git
+            gh = DevWorktreeFixture.gh
+
+            def mutar(self, marca, ajena):
+                self.assertFalse((self.project / ajena).exists())
+                self.assertEqual(self.git('rev-parse', 'main'), base_inicial)
+                (self.project / marca).write_text(marca + '\n')
+                self.git('add', marca)
+                self.git('commit', '-qm', marca)
+                self.assertTrue((self.project / marca).exists())
+
+        class MutaA(Mutar):
+            def test_muta(self):
+                self.mutar('marca-A', 'marca-B')
+
+        class MutaB(Mutar):
+            def test_muta(self):
+                self.mutar('marca-B', 'marca-A')
+
+        corridas = unittest.TestSuite([MutaB('test_muta'), MutaA('test_muta')])
+        salida = io.StringIO()
+        resultado = unittest.TextTestRunner(stream=salida, verbosity=0).run(corridas)
+        self.assertTrue(resultado.wasSuccessful(), salida.getvalue())
+        self.assertEqual(resultado.testsRun, 2)
 
 
 @salta_en_rapido
@@ -2372,3 +2449,222 @@ class GitMemoTest(unittest.TestCase):
                              text=True, check=True).stdout.strip()
         self.assertLessEqual(self._llamadas('show', f'{sha}:a.txt'), 1)
         self.assertEqual(self._llamadas('show', 'HEAD:a.txt'), 3)
+
+
+# ---------------------------------------------------------------------------
+# Paralelismo del módulo (decisión del dueño M-2874): 4 procesos aislados.
+# La plantilla de R1 sigue vigente: cada hijo hereda _BASE/_PLANTILLA en None
+# y construye la suya propia la primera vez que un test la pide (fork copia los
+# globales, no los comparte).
+# ---------------------------------------------------------------------------
+import time as _tiempo
+
+_TESTS = Path(__file__).resolve().parent
+_SCRIPTS = _TESTS.parent
+_TOPE_WORKER_S = 300
+_N_PROCESOS = 4
+# Candado nuevo de no-choque de puertos: cada proceso usa un cuarto de 3100-3199.
+# dw_preview._puerto_libre se parchea SOLO en el hijo (fork), así dos procesos
+# que corren tests de preview a la vez nunca compiten por el mismo puerto.
+_RANGOS_PUERTOS = tuple((3100 + i * 25, 3124 + i * 25) for i in range(_N_PROCESOS))
+
+# R3: la marca de "ya estamos dentro del paralelismo" tiene que sobrevivir a los
+# gates anidados. `dw_gate._correr_en_temporal` reconstruye el entorno del hijo
+# con ENTORNO_SUITE (PATH, HOME, TMPDIR, TMP, TEMP, LANG, LC_ALL, LC_CTYPE): un
+# `os.environ` propio como DW_PARALELO_ACTIVO NO llega. Sin marca, el discover
+# del gate anidado vuelve a llamar a load_tests, abre otro Pool desde un proceso
+# ya forkeado y los semáforos/pipes de multiprocessing se interbloquean. PATH sí
+# viaja: un componente inofensivo (directorio inexistente, no sombrea binarios)
+# basta para que el nieto sepa que ya hay un padre paralelo y no re-arranque.
+_MARCA_PARALELO = 'dw-paralelo-activo'
+
+
+def _ya_es_paralelo():
+    return (os.environ.get('DW_PARALELO_ACTIVO') == '1'
+            or _MARCA_PARALELO in os.environ.get('PATH', '').split(os.pathsep))
+
+
+class _ResultColector(unittest.TestResult):
+    """TestResult del hijo: guarda eventos serializables para el padre."""
+
+    def __init__(self):
+        super().__init__()
+        self.eventos = []
+
+    def startTest(self, test):
+        super().startTest(test)
+        self.eventos.append(('start', test.id(), _tiempo.perf_counter()))
+
+    def stopTest(self, test):
+        super().stopTest(test)
+        self.eventos.append(('stop', test.id(), _tiempo.perf_counter()))
+
+    def addSuccess(self, test):
+        super().addSuccess(test)
+        self.eventos.append(('success', test.id()))
+
+    def addFailure(self, test, err):
+        super().addFailure(test, err)
+        self.eventos.append(('failure', test.id(), self.failures[-1][1]))
+
+    def addError(self, test, err):
+        super().addError(test, err)
+        self.eventos.append(('error', test.id(), self.errors[-1][1]))
+
+    def addSkip(self, test, reason):
+        super().addSkip(test, reason)
+        self.eventos.append(('skip', test.id(), reason))
+
+    def addExpectedFailure(self, test, err):
+        super().addExpectedFailure(test, err)
+        self.eventos.append(('expected-failure', test.id(), self.expectedFailures[-1][1]))
+
+    def addUnexpectedSuccess(self, test):
+        super().addUnexpectedSuccess(test)
+        self.eventos.append(('unexpected-success', test.id()))
+
+
+class _TestId:
+    """TestCase mínimo para reconstruir los eventos en el resultado del padre."""
+
+    def __init__(self, test_id):
+        self._id = test_id
+
+    def id(self):
+        return self._id
+
+    def shortDescription(self):
+        return None
+
+    def __str__(self):
+        return self._id
+
+
+def _reproducir(result, evento):
+    tipo = evento[0]
+    caso = _TestId(evento[1])
+    if tipo == 'start':
+        result.startTest(caso)
+        if hasattr(result, '_startTime'):
+            result._startTime = evento[2]
+    elif tipo == 'stop':
+        result.stopTest(caso)
+    elif tipo == 'success':
+        result.addSuccess(caso)
+    elif tipo == 'failure':
+        result.failures.append((caso, evento[2]))
+    elif tipo == 'error':
+        result.errors.append((caso, evento[2]))
+    elif tipo == 'skip':
+        result.skipped.append((caso, evento[2]))
+    elif tipo == 'expected-failure':
+        result.expectedFailures.append((caso, evento[2]))
+    elif tipo == 'unexpected-success':
+        result.unexpectedSuccesses.append(caso)
+
+
+def _correr_grupo(indice, casos):
+    """Un worker: candado, semáforo y rango de puertos propios; corre sus casos.
+
+    Corre en un intérprete nuevo (no un fork de un Pool): no hereda semáforos ni
+    pipes de multiprocessing, que era el interbloqueo de R2/R3 bajo el gate.
+    """
+    os.environ['VERIFICAR_COMMIT_LOCK_DIR'] = tempfile.mkdtemp(prefix=f'dw-gate-lock-{indice}-')
+    os.environ['SCRUM_SUITES_DIR'] = tempfile.mkdtemp(prefix=f'dw-suites-{indice}-')
+    # Los gates anidados reconstruyen su entorno con ENTORNO_SUITE: un centinela
+    # en os.environ se pierde. La marca va en PATH, que sí se hereda, para que su
+    # discover no vuelva a paralelizar.
+    os.environ['DW_PARALELO_ACTIVO'] = '1'
+    os.environ['PATH'] = os.environ.get('PATH', '') + os.pathsep + _MARCA_PARALELO
+    for clave in ('SCRUM_SUITE_SLOT', 'SCRUM_SUITE_HIJA'):
+        os.environ.pop(clave, None)
+    desde, hasta = _RANGOS_PUERTOS[indice]
+    original = dw_preview._puerto_libre
+
+    def _puerto_libre_local():
+        return original(desde, hasta)
+
+    dw_preview._puerto_libre = _puerto_libre_local
+    suite = unittest.TestSuite([globals()[clase](metodo) for clase, metodo in casos])
+    resultado = _ResultColector()
+    suite.run(resultado)
+    return resultado.eventos
+
+
+_BOOTSTRAP = r'''
+import json, sys
+sys.path.insert(0, sys.argv[1])
+sys.path.insert(0, sys.argv[2])
+import test_dev_worktree as modulo
+with open(sys.argv[3], encoding='utf-8') as f:
+    datos = json.load(f)
+with open(sys.argv[4], 'w', encoding='utf-8') as f:
+    json.dump(modulo._correr_grupo(datos['indice'], datos['casos']), f)
+'''
+
+
+class _SuiteParalela(unittest.TestSuite):
+    """Reparte los casos entre 4 intérpretes nuevos y rejoinea sus eventos.
+
+    Sin `multiprocessing.Pool`: sus workers se forkean con los hilos del Pool ya
+    vivos y heredan semáforos tomados, lo que interbloquea el gate completo
+    (hijos en `S` con CPU congelada). Un `subprocess` por grupo arranca limpio y
+    el resultado viaja por un archivo JSON; no hay nada compartido que esperar.
+    """
+
+    def __init__(self, casos):
+        super().__init__()
+        self._casos = casos
+
+    def countTestCases(self):
+        return len(self._casos)
+
+    def run(self, result, debug=False):
+        grupos = [[] for _ in range(_N_PROCESOS)]
+        for i, caso in enumerate(self._casos):
+            grupos[i % _N_PROCESOS].append(caso)
+        with tempfile.TemporaryDirectory(prefix='dw-paralelo-') as temporal:
+            base = Path(temporal)
+            trabajos = []
+            for indice, grupo in enumerate(grupos):
+                entrada = base / f'entrada-{indice}.json'
+                salida = base / f'salida-{indice}.json'
+                registro = base / f'worker-{indice}.log'
+                entrada.write_text(json.dumps({'indice': indice, 'casos': grupo}), encoding='utf-8')
+                with registro.open('wb') as volcado:
+                    proc = subprocess.Popen(
+                        [sys.executable, '-c', _BOOTSTRAP, str(_SCRIPTS), str(_TESTS),
+                         str(entrada), str(salida)],
+                        cwd=str(_SCRIPTS.parent), stdout=volcado, stderr=subprocess.STDOUT)
+                trabajos.append((indice, proc, salida, registro))
+            for indice, proc, salida, registro in trabajos:
+                try:
+                    codigo = proc.wait(timeout=_TOPE_WORKER_S)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait()
+                    raise AssertionError(f'worker {indice} colgado; ver {registro}') from None
+                if codigo != 0 or not salida.exists():
+                    raise AssertionError(f'worker {indice} falló ({codigo}); ver {registro}')
+                for evento in json.loads(salida.read_text(encoding='utf-8')):
+                    _reproducir(result, evento)
+        return result
+
+
+def load_tests(loader, tests, pattern):
+    """Protocolo unittest: reparte los casos del módulo en 4 procesos aislados."""
+    if _ya_es_paralelo():
+        # Ya hay un padre paralelo (este hijo, o un gate anidado que heredó la
+        # marca por PATH). Abrir otro Pool aquí es el interbloqueo de R2.
+        return tests
+    casos = []
+
+    def aplanar(suite):
+        for item in suite:
+            if isinstance(item, unittest.TestSuite):
+                aplanar(item)
+            else:
+                casos.append((type(item).__name__, item._testMethodName))
+
+    aplanar(tests)
+    return _SuiteParalela(casos)
