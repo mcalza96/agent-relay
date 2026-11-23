@@ -145,6 +145,7 @@ class OpencodePuertoTest(unittest.TestCase):
 
 class ClaudePuertoTest(unittest.TestCase):
     SID = "11111111-2222-3333-4444-555555555555"
+    ID_CORTO = "ab12cd34"
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -169,20 +170,39 @@ class ClaudePuertoTest(unittest.TestCase):
         mod = _cargar("claude", "claude")
         self.mod = mod
         self.avisos = []
+        self.agentes = []
+        self.observados = []
 
         def correr(cmd):
             class R:
                 returncode = 0
-                stdout = json.dumps({"session_id": self.SID})
                 stderr = ""
-            self.avisos.append(cmd)
-            return R()
+                stdout = ""
+            r = R()
+            self.avisos.append(list(cmd))
+            if "agents" in cmd and "--json" in cmd:
+                r.stdout = json.dumps(self.agentes)
+            elif "stop" in cmd or "rm" in cmd:
+                r.stdout = ""
+            else:
+                r.stdout = json.dumps({"session_id": self.SID})
+            return r
 
-        self.h = mod.crear(self.root, proyectos=os.path.join(self.tmp.name, "projects"),
-                           correr=correr, ocupada_fn=lambda sid: False)
+        self.correr = correr
+        self.proyectos = os.path.join(self.tmp.name, "projects")
+        self.h = mod.crear(self.root, proyectos=self.proyectos, correr=correr,
+                           ocupada_fn=lambda sid: False, binario="/fake/claude")
 
     def tearDown(self):
         self.tmp.cleanup()
+
+    def _con_agente(self, ocupada):
+        """Harness con un agente en espera de entrada (pregunta colgada)."""
+        self.agentes = [{"id": self.ID_CORTO, "sessionId": self.SID,
+                         "status": "waiting", "state": "blocked",
+                         "waitingFor": "input needed", "startedAt": 1795217600000}]
+        return self.mod.crear(self.root, proyectos=self.proyectos, correr=self.correr,
+                              ocupada_fn=lambda sid: ocupada, binario="/fake/claude")
 
     def test_sesiones_encontrar_estado(self):
         sesiones = self.h.sesiones(self.root)
@@ -202,8 +222,7 @@ class ClaudePuertoTest(unittest.TestCase):
         self.assertTrue(turno["cuando"])
 
     def test_ocupada_no_se_interfiere_y_muerta_se_informa(self):
-        h = self.mod.crear(self.root,
-                           proyectos=os.path.join(self.tmp.name, "projects"),
+        h = self.mod.crear(self.root, proyectos=self.proyectos,
                            ocupada_fn=lambda sid: True)
         with self.assertRaises(puerto.SesionOcupada):
             h.enviar(self.SID, "hola")
@@ -214,15 +233,57 @@ class ClaudePuertoTest(unittest.TestCase):
         with self.assertRaises(KeyError):
             h.estado("ses_nadie")
 
-    def test_lo_no_soportado_se_declara(self):
-        for llamada in (lambda: self.h.interrumpir(self.SID),
-                        lambda: self.h.preguntas(self.SID),
-                        lambda: self.h.cancelar_pregunta(self.SID, "q"),
-                        lambda: self.h.archivar(self.SID, "/tmp/x"),
-                        lambda: self.h.borrar(self.SID),
-                        lambda: self.h.instalar_guard(self.tmp.name)):
-            with self.assertRaises(puerto.NoSoportado):
-                llamada()
+    def test_interrumpir_corta_solo_si_hay_turno(self):
+        ocupada = self._con_agente(ocupada=True)
+        self.assertTrue(ocupada.interrumpir(self.SID))
+        self.assertIn(["/fake/claude", "stop", self.ID_CORTO], self.avisos)
+        antes = len(self.avisos)
+        inactiva = self._con_agente(ocupada=False)
+        self.assertFalse(inactiva.interrumpir(self.SID))
+        self.assertEqual(len(self.avisos), antes)
+        with self.assertRaises(puerto.SesionMuerta):
+            inactiva.interrumpir("ses_nadie")
+
+    def test_preguntas_se_listan_y_se_cancelan(self):
+        h = self._con_agente(ocupada=False)
+        abiertas = h.preguntas(self.SID)
+        self.assertEqual([p["id"] for p in abiertas], [self.ID_CORTO])
+        self.assertEqual(abiertas[0]["texto"], "input needed")
+        self.assertTrue(abiertas[0]["desde"])
+        self.assertTrue(h.cancelar_pregunta(self.SID, self.ID_CORTO))
+        self.assertIn(["/fake/claude", "stop", self.ID_CORTO], self.avisos)
+        self.assertFalse(h.cancelar_pregunta(self.SID, "otra"))
+        self.agentes = []
+        self.assertEqual(h.preguntas(self.SID), [])
+
+    def test_archivar_y_borrar(self):
+        destino = os.path.join(self.tmp.name, "archivo")
+        self.assertEqual(self.h.archivar(self.SID, destino), destino)
+        self.assertTrue(os.path.exists(os.path.join(destino, self.SID + ".jsonl.gz")))
+        with self.assertRaises(KeyError):
+            self.h.archivar("ses_nadie", destino)
+        h = self._con_agente(ocupada=False)
+        self.assertTrue(h.borrar(self.SID))
+        self.assertIn(["/fake/claude", "rm", self.ID_CORTO], self.avisos)
+        self.assertFalse(h.borrar("ses_nadie"))
+
+    def test_lanzar_devuelve_el_sid_y_avisa(self):
+        def ejecutar(cmd, texto, directorio, al_ver, leer):
+            self.assertIn("--bg", cmd)
+            al_ver(leer('{"session_id": "ses-dev"}'))
+            return "", "", 0
+
+        pedido = {"buzon": "PM-cc", "rol": "dev", "ticket": "T-8", "padre": None,
+                  "titulo": "dev T-8", "directorio": "/tmp/wt-8", "prompt": "haz T-8",
+                  "binario": "/fake/claude", "ejecutar": ejecutar,
+                  "al_observar": self.observados.append}
+        self.assertEqual(self.h.lanzar(pedido), "ses-dev")
+        self.assertEqual(self.observados, ["ses-dev"])
+
+    def test_instalar_guard_sigue_pendiente(self):
+        self.assertNotIn(puerto.GUARD, self.h.capacidades)
+        with self.assertRaises(puerto.NoSoportado):
+            self.h.instalar_guard(self.tmp.name)
 
 
 class CodexPuertoTest(unittest.TestCase):
