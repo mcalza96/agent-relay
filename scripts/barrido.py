@@ -32,7 +32,10 @@ def barrer(repo: str) -> list[str]:
     for pm, entry in registros.items():
         if not isinstance(entry, dict) or not entry.get("id") or entry.get("creating"):
             continue
-        nombre = entry.get("harness", "opencode")
+        # El núcleo no nombra ningún harness: solo enruta lo que el registro dice.
+        nombre = entry.get("harness")
+        if not nombre:
+            continue
         por_harness.setdefault(nombre, []).append((pm, entry))
 
     salidas = []
