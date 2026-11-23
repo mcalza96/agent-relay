@@ -186,7 +186,8 @@ pending → in progress → reported → closed
     Con las firmas que exija `merge_autoriza` (mergear las verifica sobre el SHA exacto) hace merge y cierre en un comando, `dev_worktree.py mergear <gestion/inbox> --pr <N>`
     (mergea solo el head revisado, cierra y avisa al PM para marcar closed; con el PR de una línea
     cierra la línea entera). Antes del merge exige que el head contenga origin/main y pase el gate;
-    si main avanzó, el PR se reubica y se vuelve a registrar (dueño, 2026-11-17). Es la única entrada a main: la guarda bloquea `gh pr merge` y `git push`
+    si main avanzó, mergear la integra sola (fusiona main y regatea si hay solape); la PR vuelve al PM
+    solo si mergear rechaza por conflicto de texto. Es la única entrada a main: la guarda bloquea `gh pr merge` y `git push`
     a main de la aplicación. Un retoque propio del PO es un PR contra main sin pedido: `mergear --pr <N>`
     lo integra si agrega hasta 150 líneas y su head pasa el gate; más grande, va a un PM como pedido
     (dueño, 2026-11-16). A mano, tras el merge, apaga su
