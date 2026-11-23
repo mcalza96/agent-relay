@@ -109,6 +109,15 @@ POR_DEFECTO: dict[str, float] = {
     "pt_test_max_s": 10,
 }
 
+# REAP-COSTO (decision del dueno 2026-11-22): tope de duracion de una pasada del
+# reap. Fuera de POR_DEFECTO: ese dict es un candado global con la lista exacta
+# de defaults historicos y este umbral es nuevo. El mismo archivo lo lee wake.py.
+reap_alarma_s = 30
+# Intervalo efectivo del reap mientras no haya evidencia de pasadas < 5 s sobre
+# la base real: 10 min. Volver a 60 s es decision del dueno, con 3 pasadas reales
+# en reap.jsonl; no la toma el codigo ni un test.
+reap_intervalo_s = 10 * 60
+
 # Defaults for improvement-cycle snapshots; keep operational thresholds intact.
 MEJORA_POR_DEFECTO = {"intervalo_h": 1, "n_minima": 5}
 
