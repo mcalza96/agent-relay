@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import json
+import re
 import sys
 from . import gate as _gate
 from .nucleo import DECISIONES, MARKER, _ancestor, _binding, _clean, _commit, _entry, _gitdir, _idle, _link_modules, _location, _main_fresco, _reporte, _retirar_worktree, _seccion, git, line, metadata, receipt
@@ -59,6 +60,61 @@ def _validar_base_auto_hospedada(project: str, base: str, main: str) -> None:
 # returned/reported/closed.
 LANZABLE = ("pending", "open", "in progress", "returned")
 
+# LANZAR-DEPENDENCIAS (dueño 2026-11-21): la excepción se cita en la propia
+# fila del tablero: `[decisión-dueño] M-NNN` o `decisiones/<archivo>.md`.
+_EXCEPCION_RE = re.compile(r"\[decisi[oó]n-due[ñn]o\]\s*M-\d+|decisiones/[\w./-]+\.md",
+                           re.IGNORECASE)
+
+# R2: la prosa histórica de «depende» cita mensajes y decisiones (M-3002, D-24)
+# con forma de ticket. Son referencias, no predecesores: nunca estarán closed.
+_REFERENCIA_RE = re.compile(r"(?:M|D)-\d+", re.IGNORECASE)
+
+
+def _ticket_de_entry(entry: dict) -> str | None:
+    """Ticket del pedido: el campo explícito o el prefijo del id (como en STATUS)."""
+    ticket = entry.get("ticket")
+    if ticket:
+        return ticket
+    import cierre_auto
+    return cierre_auto.ticket_de_pedido(entry.get("id", ""))
+
+
+def _exigir_predecesores_cerrados(gestion: str, entry: dict) -> None:
+    """Rechaza el lanzamiento si el ticket tiene un predecesor abierto en STATUS.
+
+    Reutiliza `_filas_status` y `_deps_fila` de inbox, y su noción de `cerrados`
+    en lanzables: no hay segundo parseo del tablero. Ignora las referencias
+    (`M-NNN`, `D-NN`) de la prosa histórica; si el token restante no tiene fila
+    en ningún STATUS, la fila está mal: fail-closed pidiendo corregirla. Abierto
+    = no tener todas sus filas en closed; al cerrar la del predecesor, el mismo
+    pedido pasa sin cambios. La cita de una excepción en la fila lo admite igual.
+    """
+    import inbox
+    ticket = _ticket_de_entry(entry)
+    if not ticket:
+        return
+    filas = inbox._filas_status(gestion)
+    propias = [celdas for _epic, t, celdas in filas if t == ticket]
+    if not propias:
+        return  # la fila única la exige _exigir_fila_lanzable, no esto
+    if any(_EXCEPCION_RE.search(" ".join(celdas)) for celdas in propias):
+        return
+    from lanzables import _lanzables_y_oportunidades_datos
+    por_ticket, cerrados = _lanzables_y_oportunidades_datos(filas)
+    # Las referencias no son dependencias; lo que queda debe ser un ticket real.
+    deps = sorted({d for celdas in propias
+                   for d in inbox._deps_fila(celdas, ticket)
+                   if not _REFERENCIA_RE.fullmatch(d)})
+    inexistentes = [d for d in deps if d not in por_ticket]
+    if inexistentes:
+        raise ValueError(f"dependencia inexistente {inexistentes[0]}: corrige la fila")
+    abiertos = [d for d in deps if d not in cerrados]
+    if abiertos:
+        raise ValueError(
+            f"{ticket} no se lanza: predecesor abierto {', '.join(abiertos)}; "
+            "cita [decisión-dueño] M-NNN o decisiones/<archivo>.md en la fila, "
+            "o espera a que cierre")
+
 
 
 def _exigir_fila_lanzable(gestion: str, entry: dict) -> None:
@@ -72,7 +128,7 @@ def _exigir_fila_lanzable(gestion: str, entry: dict) -> None:
     la migración, no esto.
     """
     import cierre_auto
-    ticket = entry.get("ticket") or cierre_auto.ticket_de_pedido(entry.get("id", ""))
+    ticket = _ticket_de_entry(entry)
     if not ticket:
         return
     if not list(Path(gestion).glob("epic-*/STATUS.md")):
@@ -129,7 +185,10 @@ def prepare(root: str, entry: dict) -> dict:
         if any(current.get(key) != value for key, value in expected.items()):
             raise ValueError("el directorio existente pertenece a otro pedido")
         return current
-    _exigir_fila_lanzable(str(Path(root).resolve().parent), entry)
+    gestion = str(Path(root).resolve().parent)
+    # Antes de mover la fila a in progress: un predecesor abierto no crea worktree.
+    _exigir_predecesores_cerrados(gestion, entry)
+    _exigir_fila_lanzable(gestion, entry)
     if Path(directory).exists():
         raise ValueError("el directorio del pedido ya existe sin metadata válida")
     if entry.get("linea"):
