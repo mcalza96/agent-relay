@@ -4,8 +4,10 @@ Todo corre sin binarios reales ni red: el humo se dobla y la compuerta de merge
 se exercita con fuentes de puerto y adapters en memoria. Ningún gate se relaja:
 los tests fallan si una capacidad nueva o modificada queda sin declarar.
 """
+import copy
 import io
 import os
+import re
 import sys
 import tempfile
 import types
@@ -65,12 +67,60 @@ _NUEVAS = (harness.ENTORNO, harness.PERMISOS_RESUME, harness.MODELO_POR_ROL,
            harness.CUOTA, harness.ANCLA_COMPACTACION)
 _RESPUESTA = types.SimpleNamespace(stdout="codex-cli 0.171.0\n", stderr="", returncode=0)
 
+# Foto de referencia (D-QT4, dueño M-2633). Toda capacidad que estuvo
+# `pendiente` en F1, con el ticket que la tenia. La foto vive AQUI, en el test,
+# como FRONTERA-NUCLEO guarda sus excepciones: la lista de pendientes solo
+# puede achicarse (pendiente -> verificado), nunca al revés ni hacia otro
+# ticket. Las cuatro de claude con ticket PARIDAD-CLAUDE ya se promovieron
+# a `verificado` con prueba en runtime; el resto sigue pendiente del ticket.
+_PROMOVIDAS_CAP = (harness.INTERRUMPIR, harness.PREGUNTAS, harness.BORRAR,
+                   harness.LANZAR)
+PROMOVIDAS = frozenset(("claude", cap) for cap in _PROMOVIDAS_CAP)
+FOTO_PENDIENTES = {
+    ("claude", harness.GUARD): "GUARD-PUERTO",
+    ("codex", harness.INTERRUMPIR): "PARIDAD-CODEX",
+    ("codex", harness.PREGUNTAS): "PARIDAD-CODEX",
+    ("codex", harness.BORRAR): "PARIDAD-CODEX",
+    ("codex", harness.GUARD): "GUARD-CODEX",
+    ("opencode", harness.GUARD): "GUARD-PUERTO",
+    **{(nombre, cap): "HARNESS-MATRIZ-F2"
+       for nombre in ("claude", "codex", "falso", "opencode") for cap in _NUEVAS},
+    **{("claude", cap): "PARIDAD-CLAUDE" for cap in _PROMOVIDAS_CAP},
+}
+
+
+def chequear_foto(matrices):
+    """Sube la foto: pendiente -> verificado, nunca al revés ni otro ticket.
+
+    Lanza AssertionError ante cualquier pendiente nueva, cambio de ticket,
+    retroceso de una promovida o promoción a un estado que no es verificado.
+    """
+    actuales = {(nombre, cap): reg["ticket"]
+                for nombre, matriz in matrices.items()
+                for cap, reg in matriz.items() if reg["estado"] == "pendiente"}
+    nuevas = sorted(set(actuales) - set(FOTO_PENDIENTES))
+    if nuevas:
+        raise AssertionError(f"pendientes nuevas fuera de la foto: {nuevas}")
+    retrocesos = sorted(k for k in PROMOVIDAS
+                        if matrices[k[0]][k[1]]["estado"] != "verificado")
+    if retrocesos:
+        raise AssertionError(f"retroceso de verificado a pendiente: {retrocesos}")
+    cambiadas = sorted(k for k, ticket in actuales.items()
+                       if FOTO_PENDIENTES.get(k) != ticket)
+    if cambiadas:
+        raise AssertionError(f"ticket cambiado: {cambiadas}")
+    ilegales = sorted(k for k in FOTO_PENDIENTES
+                      if k not in actuales and k not in PROMOVIDAS
+                      and matrices[k[0]][k[1]]["estado"] != "verificado")
+    if ilegales:
+        raise AssertionError(f"pendiente promovida a estado invalido: {ilegales}")
+
 
 class AsertoresHeredadosTest(unittest.TestCase):
-    """Los cinco asertos del candado original siguen vigentes, sin relajarse.
+    """Los asertos del candado original siguen vigentes, sin relajarse.
 
-    Se conservan textualmente: `candados.py` marca como borrada toda línea de
-    aserción reescrita, aunque el aserto equivalente viva en otra prueba.
+    El de claude.INTERRUMPIR se reescribió 1:1 a `verificado` (D-QT4): la foto
+    de pendientes vive en FOTO_PENDIENTES y la sube FotoPendientesTest.
     """
 
     def test_asertores_originales_se_conservan(self):
@@ -84,8 +134,7 @@ class AsertoresHeredadosTest(unittest.TestCase):
             self.assertTrue(all(v.get("ticket") for v in matriz.values()
                                 if v["estado"] == "pendiente"))
         claude = harness.cargar(adapters, "claude").CAPACIDADES
-        self.assertEqual(harness.cargar(adapters, "claude").CAPACIDADES[
-            harness.INTERRUMPIR]["ticket"], "PARIDAD-CLAUDE")
+        self.assertEqual(claude[harness.INTERRUMPIR]["estado"], "verificado")
         codex = harness.cargar(adapters, "codex").CAPACIDADES
         self.assertEqual(codex[harness.INTERRUMPIR]["ticket"], "PARIDAD-CODEX")
         self.assertEqual(codex[harness.GUARD]["ticket"], "GUARD-CODEX")
@@ -119,21 +168,18 @@ class MatrizTotalTest(unittest.TestCase):
                                  set(harness.verificadas(matriz)), nombre)
 
     def test_brechas_previas_y_guard_del_dueno(self):
+        # D-QT4: la foto de brechas ya no se fija aqui; vive en FOTO_PENDIENTES
+        # y la comprueba FotoPendientesTest. Las cuatro de PARIDAD-CLAUDE pasaron
+        # de pendiente a verificado con prueba en runtime (reemplazo 1:1).
         claude = harness.cargar(ADAPTERS, "claude").CAPACIDADES
-        codex = harness.cargar(ADAPTERS, "codex").CAPACIDADES
-        for cap in (harness.INTERRUMPIR, harness.PREGUNTAS, harness.BORRAR, harness.LANZAR):
-            self.assertEqual(claude[cap], {"estado": "pendiente", "ticket": "PARIDAD-CLAUDE"})
-        self.assertEqual(claude[harness.GUARD], {"estado": "pendiente", "ticket": "GUARD-PUERTO"})
-        for cap in (harness.INTERRUMPIR, harness.PREGUNTAS, harness.BORRAR):
-            self.assertEqual(codex[cap], {"estado": "pendiente", "ticket": "PARIDAD-CODEX"})
-        self.assertEqual(codex[harness.GUARD], {"estado": "pendiente", "ticket": "GUARD-CODEX"})
+        for cap in _PROMOVIDAS_CAP:
+            self.assertEqual(claude[cap]["estado"], "verificado")
 
-    def test_pendiente_no_se_ejecuta_y_falla_con_no_soportado(self):
+    def test_interrumpir_ya_no_es_pendiente_y_se_ejecuta(self):
+        # Reemplazo 1:1 del viejo `assertNotIn(INTERRUMPIR, h.capacidades)`.
         with tempfile.TemporaryDirectory() as root:
             h = harness.cargar(ADAPTERS, "claude").crear(root)
-            self.assertNotIn(harness.INTERRUMPIR, h.capacidades)
-            with self.assertRaises(harness.NoSoportado):
-                h.interrumpir("sid")
+            self.assertIn(harness.INTERRUMPIR, h.capacidades)
 
 
 class ContratoMatrizTest(unittest.TestCase):
@@ -282,6 +328,61 @@ class PrimitivaHeredadaTest(unittest.TestCase):
                 self.assertIsInstance(mod.CAPACIDADES, frozenset)
                 self.assertEqual(mod.CAPACIDADES, harness.verificadas(mod.MATRIZ))
                 self.assertEqual(set(mod.MATRIZ), set(harness.CONOCIDAS))
+
+
+class FotoPendientesTest(unittest.TestCase):
+    """D-QT4: la lista de pendientes solo achica, y el retroceso la rompe.
+
+    `test_pendientes_solo_achican` es el candado del candado: con el código
+    anterior (las cuatro de claude todavia `pendiente PARIDAD-CLAUDE`) falla.
+    """
+
+    def _matrices(self):
+        return {nombre: harness.validar_matriz(harness.cargar(ADAPTERS, nombre), nombre)
+                for nombre in harness.adaptadores(ADAPTERS)}
+
+    def test_pendientes_solo_achican(self):
+        matrices = self._matrices()
+        chequear_foto(matrices)
+        self.assertEqual(
+            set(PROMOVIDAS),
+            {k for k in PROMOVIDAS if matrices[k[0]][k[1]]["estado"] == "verificado"},
+            "toda capacidad promovida debe quedar verificado")
+
+    def test_verificado_promovido_tiene_prueba_en_runtime(self):
+        for adapter, cap in sorted(PROMOVIDAS):
+            reg = harness.cargar(ADAPTERS, adapter).MATRIZ[cap]
+            self.assertEqual(reg["estado"], "verificado")
+            evidencia = reg["evidencia"]
+            self.assertRegex(evidencia, r"\d+\.\d+\.\d+",
+                             f"{adapter}.{cap}: sin version real del binario")
+            prueba = re.search(r"(scripts/tests/[A-Za-z0-9_./]+\.py)", evidencia)
+            self.assertIsNotNone(prueba, f"{adapter}.{cap}: sin prueba en runtime")
+            self.assertTrue(os.path.isfile(os.path.join(ROOT, prueba.group(1))),
+                            f"{adapter}.{cap}: la prueba citada no existe")
+
+    def test_candado_del_candado_detecta_retrocesos(self):
+        base = self._matrices()
+        # Una promovida vuelve a pendiente del MISMO ticket: retroceso.
+        m = copy.deepcopy(base)
+        m["claude"][harness.INTERRUMPIR] = {"estado": "pendiente", "ticket": "PARIDAD-CLAUDE"}
+        with self.assertRaisesRegex(AssertionError, "retroceso"):
+            chequear_foto(m)
+        # Una promovida muda a OTRO ticket: tampoco.
+        m = copy.deepcopy(base)
+        m["claude"][harness.LANZAR] = {"estado": "pendiente", "ticket": "GUARD-PUERTO"}
+        with self.assertRaisesRegex(AssertionError, "retroceso"):
+            chequear_foto(m)
+        # Una pendiente existente cambia de ticket.
+        m = copy.deepcopy(base)
+        m["codex"][harness.GUARD] = {"estado": "pendiente", "ticket": "OTRO-TICKET"}
+        with self.assertRaisesRegex(AssertionError, "ticket cambiado"):
+            chequear_foto(m)
+        # Una verificada se declara pendiente: pendiente nueva fuera de la foto.
+        m = copy.deepcopy(base)
+        m["claude"][harness.BASICA] = {"estado": "pendiente", "ticket": "PARIDAD-CLAUDE"}
+        with self.assertRaisesRegex(AssertionError, "pendientes nuevas"):
+            chequear_foto(m)
 
 
 if __name__ == "__main__":

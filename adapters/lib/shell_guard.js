@@ -21,19 +21,39 @@ export function logBloqueo(root, sessionID, cmd, regla, extra = "") {
   } catch {}
 }
 
-export function shellSegments(cmd) {
+export function shellSegments(cmd, fueraDeComillas = false) {
   const segments = [], words = [];
-  let word = "", quote = null, started = false;
+  let word = "", quote = null, started = false, conservarComillas = false;
+  let anidado = null;
+  // El comando (primer word del segmento) se lee aunque vaya entre comillas; solo se
+  // descarta el texto entre comillas de los argumentos (M-2994 / R2). Excepción
+  // (M-3014 / R3): el argumento entre comillas de `sh|bash|zsh -c` o `eval` es un
+  // comando, no un dato; se analiza recursivamente con el mismo tokenizer.
+  const esShell = w => /^(?:sh|bash|zsh)$/.test(basename(w));
+  const comandoAnidado = () => fueraDeComillas && words.length > 0 &&
+    (basename(words[0]) === "eval" || (esShell(words[0]) && words.includes("-c")));
+  const conservar = () => !fueraDeComillas || (words.length === 0 && !started);
   const flush = () => { if (started) words.push(word); word = ""; started = false; };
   for (let i = 0; i < cmd.length; i++) {
     const c = cmd[i];
-    if (c === "\\" && quote !== "'") {
-      word += cmd[++i] || ""; started = true;
+    if (anidado !== null) {
+      if (c === "\\" && quote !== "'") anidado += c + (cmd[++i] || "");
+      else if (c === quote) {
+        quote = null;
+        segments.push(...shellSegments(anidado, true));
+        anidado = null;
+      } else anidado += c;
+    } else if (c === "\\" && quote !== "'") {
+      const escaped = cmd[++i] || "";
+      if (!quote || conservarComillas) { word += escaped; started = true; }
     } else if (quote) {
       if (c === quote) quote = null;
-      else word += c;
+      else if (conservarComillas) word += c;
     } else if (c === '"' || c === "'") {
-      quote = c; started = true;
+      if (comandoAnidado()) { flush(); anidado = ""; }
+      else conservarComillas = conservar();
+      quote = c;
+      if (conservarComillas) started = true;
     } else if (/[;&|\n]/.test(c)) {
       flush(); segments.push(words.splice(0));
     } else if (/\s/.test(c)) flush();
@@ -114,7 +134,8 @@ const SKILL_INSTALADA = /skills\/scrum-kanban-agents(?![\w-])/;
 const DESTRUCTIVO = /\bgit\b[^;&|\n]*\b(?:reset\s+--hard|checkout\s+(?:-f\b|--\s|\.(?:\s|$))|restore\b|clean\b|stash\b)|(?:^|[\s;&|(])(?:mv|rm)\s/;
 
 export function isSkillInstaladaDestructiva(cmd, workdir = "") {
-  if (!DESTRUCTIVO.test(cmd)) return false;
+  const comando = shellSegments(cmd, true).map(words => words.join(" ")).join("\n");
+  if (!DESTRUCTIVO.test(comando)) return false;
   return SKILL_INSTALADA.test(cmd) || SKILL_INSTALADA.test(workdir);
 }
 
