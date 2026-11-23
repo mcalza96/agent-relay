@@ -109,31 +109,37 @@ class SesionRegistradaTest(unittest.TestCase):
             self.assertEqual(puerto.sesion_registrada(self.root, "claude"),
                              ("alguno", "ses-1"))
 
-    def test_distinta_rechaza_nombra_ambas_y_solo_dueno(self):
+    def test_distinta_rechaza_y_no_sugiere_como_registrarla(self):
         self.registrar("claude", "alguno", "ses-1")
         with entorno_limpio(), doblar_sesion(("alguno", "ses-otra")):
-            with self.assertRaises(ValueError) as ctx:
+            with self.assertRaisesRegex(ValueError, "solo el dueño"):
                 puerto.sesion_registrada(self.root, "claude")
-        texto = str(ctx.exception)
-        self.assertIn("ses-otra", texto)  # la del proceso
-        self.assertIn("ses-1", texto)  # la registrada
-        self.assertIn("alguno", texto)
-        self.assertIn("solo el dueño", texto)
-        for prohibido in ("registrar", "--reemplazar", "--sesion"):
-            self.assertNotIn(prohibido, texto)
 
     def test_sin_sesion_con_registro_rechaza(self):
         self.registrar("claude", "alguno", "ses-1")
         with entorno_limpio(), doblar_sesion(None):
+            with self.assertRaisesRegex(ValueError, "sin sesión reconocible"):
+                puerto.sesion_registrada(self.root, "claude")
+
+    def test_rechazos_nombran_registrada_y_no_sugieren_comandos(self):
+        self.registrar("claude", "alguno", "ses-1")
+        with entorno_limpio(), doblar_sesion(("alguno", "ses-otra")):
             with self.assertRaises(ValueError) as ctx:
                 puerto.sesion_registrada(self.root, "claude")
-        texto = str(ctx.exception)
-        self.assertIn("sin sesión reconocible", texto)
-        self.assertIn("ses-1", texto)  # la registrada
-        self.assertIn("alguno", texto)
-        self.assertIn("solo el dueño", texto)
-        for prohibido in ("registrar", "--reemplazar", "--sesion"):
-            self.assertNotIn(prohibido, texto)
+        distinta = str(ctx.exception)
+        self.assertIn("ses-otra", distinta)  # la del proceso
+        self.assertIn("ses-1", distinta)  # la registrada, con su id
+        self.assertIn("alguno", distinta)
+        with entorno_limpio(), doblar_sesion(None):
+            with self.assertRaises(ValueError) as ctx:
+                puerto.sesion_registrada(self.root, "claude")
+        sin_sesion = str(ctx.exception)
+        self.assertIn("ses-1", sin_sesion)
+        self.assertIn("alguno", sin_sesion)
+        for texto in (distinta, sin_sesion):
+            self.assertIn("solo el dueño", texto)
+            for prohibido in ("registrar", "--reemplazar", "--sesion"):
+                self.assertNotIn(prohibido, texto)
 
     def test_registro_legado_sin_harness_igual_rechaza_nombrando_id(self):
         path = Path(self.root) / ".pm-sessions.json"
