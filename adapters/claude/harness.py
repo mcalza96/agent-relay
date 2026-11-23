@@ -68,48 +68,8 @@ def crear(root: str, capacidades=None, proyectos=None, correr=None, ocupada_fn=N
 
 
 def conectar_ancla(repo: str, comando: str, escribir=None) -> bool:
-    """Engancha `comando` a SessionStart en `.claude/settings.json` del repo.
-
-    SessionStart corre al arrancar y tras compactar. El comando llega dado:
-    este adapter no conoce el ancla ni fija ninguna identidad. Otros hooks
-    del archivo se conservan; el doble `escribir` evita tocar disco en tests.
-    """
-    ruta = os.path.join(repo, ".claude", "settings.json")
-    try:
-        with open(ruta, encoding="utf-8") as f:
-            datos = json.load(f)
-    except (OSError, ValueError):
-        datos = {}
-    if not isinstance(datos, dict):
-        datos = {}
-    hooks = datos.setdefault("hooks", {})
-    if not isinstance(hooks, dict):
-        hooks = datos["hooks"] = {}
-    sesion = hooks.setdefault("SessionStart", [])
-    if not isinstance(sesion, list):
-        sesion = hooks["SessionStart"] = []
-    ya = any(isinstance(e, dict) and any(
-        isinstance(h, dict) and h.get("command") == comando
-        for h in (e.get("hooks") or [])) for e in sesion)
-    if not ya:
-        sesion.append({"hooks": [{"type": "command", "command": comando}]})
-    texto = json.dumps(datos, ensure_ascii=False, indent=2) + "\n"
-    try:
-        with open(ruta, encoding="utf-8") as f:
-            if f.read() == texto:
-                return True
-    except OSError:
-        pass
-    try:
-        os.makedirs(os.path.dirname(ruta), exist_ok=True)
-        if escribir is not None:
-            escribir(ruta, texto)
-        else:
-            with open(ruta, "w", encoding="utf-8") as f:
-                f.write(texto)
-    except OSError:
-        return False
-    return True
+    """Conecta SessionStart usando la fusión común del puerto."""
+    return puerto.conectar_ancla_archivo(repo, ".claude/settings.json", comando, escribir)
 
 
 def _session_id(linea: str) -> str | None:

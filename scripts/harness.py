@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import ast
 import importlib.util
+import json
 import os
 import re
 import subprocess
@@ -438,6 +439,49 @@ def registrados(dir_adapters: str) -> list:
     """
     return [nombre for nombre in adaptadores(dir_adapters)
             if getattr(cargar(dir_adapters, nombre), "BINARIO_HUMO", None)]
+
+
+def conectar_ancla_archivo(repo: str, relativo: str, comando: str, escribir=None) -> bool:
+    """Fusiona SessionStart conservando los hooks ajenos y el JSON existente."""
+    ruta = os.path.join(repo, relativo)
+    try:
+        with open(ruta, encoding="utf-8") as f:
+            original = f.read()
+        datos = json.loads(original)
+        if not isinstance(datos, dict):
+            raise ValueError("la raíz no es objeto")
+    except (OSError, ValueError):
+        original, datos = "{}", {}
+
+    hooks = datos.get("hooks")
+    if not isinstance(hooks, dict):
+        hooks = {}
+        datos["hooks"] = hooks
+    for evento, entradas in list(hooks.items()):
+        if isinstance(entradas, list):
+            hooks[evento] = [e for e in entradas if not any(
+                isinstance(h, dict) and "AGENT_RELAY_BUZON=" in str(h.get("command", ""))
+                for h in (e.get("hooks", []) if isinstance(e, dict) else []))]
+    sesion = hooks.get("SessionStart")
+    if not isinstance(sesion, list):
+        sesion = hooks["SessionStart"] = []
+    if not any(isinstance(e, dict) and any(
+            isinstance(h, dict) and h.get("command") == comando
+            for h in (e.get("hooks") or [])) for e in sesion):
+        sesion.append({"hooks": [{"type": "command", "command": comando}]})
+    texto = json.dumps(datos, ensure_ascii=False, indent=2) + "\n"
+    if texto == original:
+        return True
+    try:
+        os.makedirs(os.path.dirname(ruta), exist_ok=True)
+        if escribir is not None:
+            escribir(ruta, texto)
+        else:
+            with open(ruta, "w", encoding="utf-8") as f:
+                f.write(texto)
+    except OSError:
+        return False
+    return True
 
 
 def conectar_ancla(repo: str, comando: str, nombre: str | None = None,

@@ -176,6 +176,26 @@ class FocusDespertarTest(unittest.TestCase):
         # entregado no trae una copia versionada.
         self.assertFalse((RAIZ / ".codex" / "hooks.json").exists(),
                          ".codex/hooks.json no debe versionarse")
+
+    def test_conectar_ancla_conserva_hooks_ajenos(self):
+        previo = {
+            "hooks": {
+                "PreToolUse": [{"hooks": [{"type": "command", "command": "guard pre"}]}],
+                "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "inbox.py hook"}]}],
+            }
+        }
+        for nombre, carpeta, archivo in (
+                ("codex", ".codex", "hooks.json"),
+                ("claude", ".claude", "settings.json")):
+            with self.subTest(adapter=nombre), tempfile.TemporaryDirectory() as repo:
+                ruta = Path(repo) / carpeta / archivo
+                ruta.parent.mkdir()
+                ruta.write_text(json.dumps(previo, indent=2) + "\n", encoding="utf-8")
+                original = json.loads(ruta.read_text(encoding="utf-8"))
+                self.assertTrue(puerto.conectar_ancla(repo, "relay ancla", nombre))
+                actual = json.loads(ruta.read_text(encoding="utf-8"))
+                for evento in ("PreToolUse", "UserPromptSubmit"):
+                    self.assertEqual(actual["hooks"][evento], original["hooks"][evento])
         with tempfile.TemporaryDirectory() as destino:
             self.assertTrue(puerto.conectar_ancla(
                 destino, install.comando_ancla(), "codex"))

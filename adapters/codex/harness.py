@@ -70,32 +70,8 @@ def crear(root: str, capacidades=None, home=None, correr=None):
 
 
 def conectar_ancla(repo: str, comando: str, escribir=None) -> bool:
-    """Regenera los hooks de sesión del repo con `comando` en SessionStart.
-
-    El adapter recibe el comando ya resuelto: no sabe qué imprime ni para qué
-    buzón. El archivo anterior traía una identidad fija; se reemplaza, no se
-    conserva. `escribir` es el doble de los tests.
-    """
-    ruta = os.path.join(repo, ".codex", "hooks.json")
-    texto = json.dumps({"hooks": {"SessionStart": [
-        {"hooks": [{"type": "command", "command": comando}]}]}},
-        ensure_ascii=False, indent=2) + "\n"
-    try:
-        with open(ruta, encoding="utf-8") as f:
-            if f.read() == texto:
-                return True
-    except OSError:
-        pass
-    try:
-        os.makedirs(os.path.dirname(ruta), exist_ok=True)
-        if escribir is not None:
-            escribir(ruta, texto)
-        else:
-            with open(ruta, "w", encoding="utf-8") as f:
-                f.write(texto)
-    except OSError:
-        return False
-    return True
+    """Conecta SessionStart usando la fusión común del puerto."""
+    return puerto.conectar_ancla_archivo(repo, ".codex/hooks.json", comando, escribir)
 
 
 def _session_id(linea: str) -> str | None:
