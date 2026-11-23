@@ -395,8 +395,10 @@ def close_line(root: str, name: str, integrated_sha: str, db_path: str, synchron
         return ln
     project = ln["project"]
     sha = _commit(project, integrated_sha)
-    head = git(project, "rev-parse", f"refs/heads/{ln['branch']}")
-    if not _ancestor(project, head, sha):
+    branch_ref = f"refs/heads/{ln['branch']}"
+    local = subprocess.run(["git", "-C", project, "rev-parse", "--verify", branch_ref], capture_output=True, text=True)
+    head = local.stdout.strip() if local.returncode == 0 else None
+    if head and not _ancestor(project, head, sha):
         raise ValueError(f"{ln['branch']} no está contenida en {sha[:12]} por ascendencia: mergea su PR con "
                          "merge commit (no squash ni rebase) y repite")
     if synchronize:
@@ -414,10 +416,37 @@ def close_line(root: str, name: str, integrated_sha: str, db_path: str, synchron
                 raise ValueError("la línea avanzó durante el cierre")
             git(project, "worktree", "unlock", directory)
             git(project, "worktree", "remove", directory)
-        git(project, "update-ref", "-d", f"refs/heads/{ln['branch']}", head)
+        if head:
+            subprocess.run(["git", "-C", project, "update-ref", "-d", branch_ref, head], check=True)
+        motivo = _cierre._borrar_rama_remota(project, ln["branch"])
         ln.update(status="closed", closed=sha, cerrados=closed, sin_integrar=left)
+        if motivo:
+            ln["rama-remota"] = motivo
         inbox.write_request(str(path), ln)
         return ln
+
+
+def prune_closed_remote_branches(root: str) -> dict:
+    """Borra ramas remotas integradas de líneas closed; nunca examina otras."""
+    from . import cierre as _cierre
+    import inbox
+    borradas, conservadas = [], []
+    for path in sorted((Path(root) / ".lineas").glob("*.json")):
+        try:
+            ln = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        if ln.get("status") != "closed":
+            continue
+        motivo = _cierre._borrar_rama_remota(ln["project"], ln["branch"])
+        if motivo:
+            ln["rama-remota"] = motivo
+            conservadas.append(ln["linea"])
+        else:
+            ln.pop("rama-remota", None)
+            borradas.append(ln["linea"])
+        inbox.write_request(str(path), ln)
+    return {"borradas": borradas, "conservadas": conservadas}
 
 
 def discard_line(root: str, name: str, reason: str) -> dict:

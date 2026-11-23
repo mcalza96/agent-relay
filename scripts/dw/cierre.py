@@ -335,20 +335,9 @@ def close(root: str, request_id: str, integrated_sha: str, db_path: str, synchro
         _retirar_worktree(project, directory)
         if actual is not None:
             git(project, "update-ref", "-d", branch_ref, actual)
-        if subprocess.run(["git", "-C", project, "rev-parse", "--verify",
-                           f"refs/remotes/origin/{entry['branch']}"],
-                          capture_output=True).returncode == 0:
-            remota_sha = git(project, "rev-parse", f"refs/remotes/origin/{entry['branch']}")
-            if _en_main(remota_sha):
-                try:
-                    git(project, "push", "origin", "--delete", entry["branch"])
-                except ValueError as exc:
-                    if "does not exist" not in str(exc) and "not found" not in str(exc).lower():
-                        raise
-                subprocess.run(["git", "-C", project, "fetch", "origin", "--prune", "--quiet"],
-                               capture_output=True)
-            else:
-                data["rama-remota"] = "rama remota con commits fuera de origin/main: no se borra"
+        motivo = _borrar_rama_remota(project, entry["branch"])
+        if motivo:
+            data["rama-remota"] = motivo
         # El cierre libera recursos igual; lo que no puede pasar es que un
         # «integrado sin desplegar» (p. ej. cupo del hosting) quede invisible.
         data.update(status="closed", despliegue=estado_despliegue)
@@ -357,6 +346,28 @@ def close(root: str, request_id: str, integrated_sha: str, db_path: str, synchro
         if texto:
             print(texto, file=sys.stderr)
         return data
+
+
+def _borrar_rama_remota(project: str, rama: str) -> str | None:
+    """Borra origin/<rama> solo cuando su tip está contenido en origin/main."""
+    ref = f"refs/remotes/origin/{rama}"
+    if subprocess.run(["git", "-C", project, "rev-parse", "--verify", ref],
+                      capture_output=True).returncode:
+        return None
+    remota_sha = git(project, "rev-parse", ref)
+    try:
+        integrada = _ancestor(project, remota_sha, git(project, "rev-parse", "refs/remotes/origin/main"))
+    except ValueError:
+        integrada = False
+    if not integrada:
+        return "rama remota con commits fuera de origin/main: no se borra"
+    try:
+        git(project, "push", "origin", "--delete", rama)
+    except ValueError as exc:
+        if "does not exist" not in str(exc) and "not found" not in str(exc).lower():
+            raise
+    subprocess.run(["git", "-C", project, "fetch", "origin", "--prune", "--quiet"], capture_output=True)
+    return None
 
 
 
