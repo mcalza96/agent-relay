@@ -542,6 +542,110 @@ class SegundoPlanoTest(unittest.TestCase):
             self.assertEqual(json.loads(out), casos)
 
 
+@unittest.skipUnless(shutil.which("node"), "node no está instalado")
+@salta_en_rapido
+class EsperaSinTurnosTest(unittest.TestCase):
+    """ESPERA-SIN-TURNOS: en sesión dev (one-shot) el comando largo corre en
+    primer plano con tope suficiente para el gate; PO/PM conservan el segundo
+    plano. El rol se reusa del que ya distingue `question` (worktree dev o
+    AGENT_RELAY_BUZON): sin segundo criterio. sleep-loop/sleep-umbral no
+    cambian."""
+
+    HOOK = (f"const {{createGuard}}=await import({json.dumps(os.path.abspath(GUARD))});"
+            "let before;await createGuard(process.argv[1]).setup({location:{directory:process.argv[1]},"
+            "tool:{hook:async(name,fn)=>{if(name==='execute.before')before=fn;}}});"
+            "const out={};for(const command of JSON.parse(process.argv[2])){"
+            "try{const e={tool:'shell',input:{command}};await before(e);"
+            "out[command]=[e.input.background===true,('timeout' in e.input?e.input.timeout:null)];}"
+            "catch(err){const m=(err.message||'').match(/bloqueado: ([a-z-]+)/);out[command]=['bloqueado:'+(m?m[1]:'?')];}}"
+            "console.log(JSON.stringify(out));")
+
+    def _env(self, **extra):
+        env = {k: v for k, v in os.environ.items()
+               if k not in ("SCRUM_GESTION", "GESTION", "AGENT_RELAY_BUZON")}
+        env.update(extra)
+        return env
+
+    def _dev(self, temp, umbrales=None):
+        wt = os.path.join(temp, "wt")
+        os.makedirs(wt)
+        gitdir = os.path.join(temp, "gitdir-wt")
+        os.makedirs(gitdir)
+        gestion = os.path.join(temp, "gestion")
+        inbox = os.path.join(gestion, "inbox")
+        os.makedirs(inbox)
+        with open(os.path.join(wt, ".git"), "w") as f:
+            f.write(f"gitdir: {gitdir}\n")
+        with open(os.path.join(gitdir, "scrum-dev.json"), "w") as f:
+            json.dump({"id": "ESPERA-SIN-TURNOS", "directory": wt, "project": temp,
+                       "branch": "dev/ESPERA-SIN-TURNOS", "gestion": gestion}, f)
+        if umbrales is not None:
+            with open(os.path.join(gestion, "umbrales.json"), "w") as f:
+                json.dump(umbrales, f)
+        return wt, inbox
+
+    def _pm(self, temp, umbrales=None):
+        project = os.path.join(temp, "principal")
+        os.makedirs(project)
+        gestion = os.path.join(temp, "gestion")
+        inbox = os.path.join(gestion, "inbox")
+        os.makedirs(inbox)
+        with open(os.path.join(project, ".scrum.toml"), "w") as f:
+            f.write(f'[project]\ngestion = "{gestion}"\n')
+        if umbrales is not None:
+            with open(os.path.join(gestion, "umbrales.json"), "w") as f:
+                json.dump(umbrales, f)
+        return project, inbox
+
+    def _corre(self, project, casos, env):
+        out = subprocess.run(["node", "--input-type=module", "-e", self.HOOK, project,
+                              json.dumps(casos)],
+                             capture_output=True, text=True, timeout=30, env=env)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        return json.loads(out.stdout)
+
+    def test_dev_largo_en_primer_plano_con_tope_del_gate(self):
+        largos = ["python3 -m unittest discover -s scripts/tests",
+                  "python3 scripts/dev_worktree.py registrar-pr /g/inbox --pr 3"]
+        with tempfile.TemporaryDirectory() as temp:
+            wt, inbox = self._dev(temp, {"gate_tope_s": 60})
+            res = self._corre(wt, largos, self._env())
+            for cmd in largos:
+                with self.subTest(cmd=cmd):
+                    # Rojo sin el fix: background True. Con el fix: primer
+                    # plano (sin background) y tope pedido (60+120 s en ms).
+                    self.assertEqual(res[cmd], [False, 180000], res)
+            # No se bloqueó nada: sin línea en .bloqueos.log.
+            log = os.path.join(inbox, ".bloqueos.log")
+            self.assertFalse(os.path.exists(log) and os.path.getsize(log) > 0)
+
+    def test_dev_sin_umbrales_usa_el_defecto_mas_margen(self):
+        with tempfile.TemporaryDirectory() as temp:
+            wt, _ = self._dev(temp)
+            res = self._corre(wt, ["npx tsc --noEmit"], self._env())
+            self.assertEqual(res["npx tsc --noEmit"], [False, 1020000], res)
+
+    def test_principal_mismo_comando_sigue_en_segundo_plano(self):
+        largo = "python3 -m unittest discover -s scripts/tests"
+        with tempfile.TemporaryDirectory() as temp:
+            project, inbox = self._pm(temp, {"gate_tope_s": 60})
+            # PM por buzón y PO/sesión fuera de relay: segundo plano, sin tope.
+            res = self._corre(project, [largo], self._env(AGENT_RELAY_BUZON="PM-eje"))
+            self.assertEqual(res[largo], [True, None], res)
+            res = self._corre(project, [largo], self._env(AGENT_RELAY_BUZON="PO"))
+            self.assertEqual(res[largo], [True, None], res)
+            res = self._corre(project, [largo], self._env())
+            self.assertEqual(res[largo], [True, None], res)
+
+    def test_sleep_no_cambia_en_dev(self):
+        with tempfile.TemporaryDirectory() as temp:
+            wt, _ = self._dev(temp, {"gate_tope_s": 60})
+            res = self._corre(wt, ["sleep 30", "while true; do sleep 1; done"],
+                             self._env())
+            self.assertEqual(res["sleep 30"], ["bloqueado:sleep-umbral"], res)
+            self.assertEqual(res["while true; do sleep 1; done"], ["bloqueado:sleep-loop"], res)
+
+
 class LogBloqueoEscapeTest(unittest.TestCase):
     """DREAM-F7: logBloqueo no deja `"` literales en el campo cmd (el lector
     `"([^"]*)"` no entiende `\\"`); la regla sale bien leída. firmas intacto."""
