@@ -196,15 +196,13 @@ def _pm_de_lane(lane: str, pms: list[str]) -> str | None:
 def _entregas_abiertas(root: str) -> list[tuple[str, str, dict, str | None, str | None]]:
     """(id, ruta, recibo, pm, ticket) de cada `.lanzar/*.delivery` no final.
 
-    El pm y el ticket salen del lanzamiento, vivo o ya archivado.
+    El pm y el ticket salen del lanzamiento en `.lanzar/log` (unica fuente).
     """
-    registros = {}
-    for ruta in ("log", os.path.join("archivo", "log")):
-        try:
-            with open(os.path.join(root, ".lanzar", ruta), encoding="utf-8") as f:
-                registros.update({e.get("id"): e for e in map(json.loads, f)})
-        except (OSError, ValueError):
-            pass
+    try:
+        with open(os.path.join(root, ".lanzar", "log"), encoding="utf-8") as f:
+            registros = {e.get("id"): e for e in map(json.loads, f)}
+    except (OSError, ValueError):
+        registros = {}
     duenas: dict[str, str] = {}
     try:
         rutas = sorted(glob.glob(os.path.join(root, ".lineas", "*.json")))

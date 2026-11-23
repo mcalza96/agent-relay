@@ -367,28 +367,6 @@ MAX_GLOBAL = 10  # el tope del cupo vive aqui: lo leen lanzar y lanzables
 ENTREGA_TERMINAL = ("closed", "superseded", "descartado", "finished", "verified")
 
 
-def _archivar(root: str, pid: str | None) -> None:
-    """Una sola vez: el registro terminal sale del log y vive en `.lanzar/archivo/`."""
-    if not pid:
-        return
-    qdir = os.path.join(root, ".lanzar")
-    log = os.path.join(qdir, "log")
-    try:
-        with open(log, encoding="utf-8") as f:
-            lineas = f.readlines()
-    except FileNotFoundError:
-        return
-    movidas = [l for l in lineas if json.loads(l).get("id") == pid]
-    if not movidas:
-        return
-    archivo = os.path.join(qdir, "archivo")
-    os.makedirs(archivo, exist_ok=True)
-    with open(os.path.join(archivo, "log"), "a", encoding="utf-8") as f:
-        f.writelines(movidas)
-    with open(log, "w", encoding="utf-8") as f:
-        f.writelines(l for l in lineas if json.loads(l).get("id") != pid)
-
-
 def estado_pedido(entry: dict, root: str, db_path: str | None = None, puerto=None) -> str:
     """Vida del pedido: `vivo`, `terminal` o `desconocido`. Unico filtro del nucleo."""
     pid, sid = entry.get("id"), entry.get("session")
@@ -406,8 +384,6 @@ def estado_pedido(entry: dict, root: str, db_path: str | None = None, puerto=Non
             estado = "vivo" if puerto.activas(root, [entry]) else "terminal"
         except Exception:
             return "desconocido"  # sin puerto que responda, no se inventa vida
-    if estado == "terminal":
-        _archivar(root, pid)
     return estado
 
 

@@ -76,15 +76,32 @@ class EstadoPedidoTest(unittest.TestCase):
         vivos = wake_nucleo.devs_sin_entregar(self.root, HARNESS)
         self.assertEqual([e["id"] for e in vivos], ["vivo"])
 
-    def test_archivado_una_sola_vez(self):
-        self.registro("viejo", "ses-d", delivery="closed")
-        entry = inbox.launch_records(self.root)[0]
+    def _snapshot(self):
+        """Contenido de cada archivo/directorio bajo .lanzar: detecta write/rename/unlink."""
+        snap = {}
+        for base, dirs, files in os.walk(self.qdir):
+            for name in dirs:
+                snap[os.path.relpath(os.path.join(base, name), self.qdir) + "/"] = b""
+            for name in files:
+                path = os.path.join(base, name)
+                with open(path, "rb") as f:
+                    snap[os.path.relpath(path, self.qdir)] = f.read()
+        return snap
+
+    def test_predicado_puro_tolera_linea_rota_y_no_archiva(self):
+        entry = self.registro("entregado", "ses-e", delivery="closed")
+        log = os.path.join(self.qdir, "log")
+        with open(log, "a", encoding="utf-8") as f:
+            f.write("{ json partido\n")  # línea rota: el predicado no debe reventar
+        antes = self._snapshot()
+
         self.assertEqual(wake_nucleo.estado_pedido(entry, self.root), "terminal")
-        self.assertEqual(inbox.launch_records(self.root), [])
-        archivo = Path(self.qdir, "archivo", "log")
-        self.assertEqual(len(archivo.read_text(encoding="utf-8").splitlines()), 1)
-        wake_nucleo.estado_pedido({"id": "viejo", "session": "ses-d"}, self.root)
-        self.assertEqual(len(archivo.read_text(encoding="utf-8").splitlines()), 1)
+
+        # Ninguna llamada a write/rename/unlink en el camino del predicado.
+        self.assertEqual(self._snapshot(), antes)
+        self.assertFalse(os.path.exists(os.path.join(self.qdir, "archivo")))
+        # El entregado sigue en .lanzar/log: los seis consumidores lo ven.
+        self.assertIn(json.dumps(entry), Path(log).read_text(encoding="utf-8").splitlines())
 
     def test_un_solo_tope(self):
         raiz = Path(__file__).resolve().parents[1]
@@ -115,6 +132,10 @@ class EstadoPedidoTest(unittest.TestCase):
                     predicado = cuerpo
         self.assertEqual(vistos, consumidores)
         self.assertIsNotNone(re.search(r"\.delivery|ENTREGA_TERMINAL", predicado))
+        # M-3215: sin archivado en este ticket (va en el suyo propio).
+        self.assertNotIn("def _archivar", (raiz / "wake_nucleo.py").read_text(encoding="utf-8"))
+        self.assertNotIn('os.path.join("archivo", "log")',
+                         (raiz / "lanzables.py").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":
