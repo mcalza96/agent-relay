@@ -1138,8 +1138,7 @@ def _gate_base_de(project: str, pr: int, head: str) -> str | None:
     return base
 
 
-
-def _via_sin_regate(project: str, number: int, revisado: str, main: str) -> tuple:
+def _via_sin_regate(project: str, number: int, revisado: str, main: str, gate_sha: str | None = None) -> tuple:
     """(True, G, "") si el head atrasado mergea sin regate; si no, (False, causa, detalle).
 
     G = el main sobre el que pasó su gate ok (de la fila del gate); M = los
@@ -1147,8 +1146,9 @@ def _via_sin_regate(project: str, number: int, revisado: str, main: str) -> tupl
     el head. Vía rápida solo si G sigue ancestro de ambos, `git merge-tree`
     funde limpio (lo verifica el llamador), M ∩ P = ∅ y nadie toca
     COMPARTIDOS (la misma lista del gate incremental P6).
+    `gate_sha`: SHA del gate a buscar (default `revisado`; en registro, el entregado).
     """
-    g = _gate_base_de(project, number, revisado)
+    g = _gate_base_de(project, number, gate_sha or revisado)
     if g is None:
         return False, "sin-gate", "sin gate registrado para este head"
     if not _ancestor(project, g, main) or not _ancestor(project, g, revisado):
