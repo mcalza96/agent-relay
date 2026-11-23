@@ -95,22 +95,17 @@ def _exigir_fila_lanzable(gestion: str, entry: dict) -> None:
 
 
 def _exigir_linea_al_dia(root: str, entry: dict, project: str, main: str) -> None:
-    """Lanzar exige la línea al día con origin/main (CUELLOS.md 2026-11-21).
-
-    WAKE-NUCLEO se lanzó sobre una base vieja y el dev ya había movido código
-    cuando se notó: sin esta puerta el atraso entra silencioso. Rechaza antes
-    de crear el worktree y dice cómo actualizarla; `linea sincronizar` la trae
-    con merge y nunca reescribe SHA ya integrados.
-    """
+    """Sincroniza la línea atrasada antes de crear el pedido; solo el conflicto bloquea."""
     if not entry.get("linea"):
         return
     ln = line(root, entry["linea"])
     tip = git(project, "rev-parse", f"refs/heads/{ln['branch']}^{{commit}}")
-    if not _ancestor(project, main, tip):
-        raise ValueError(
-            f"la línea {entry['linea']} atrasa origin/main ({main[:12]} no está en "
-            f"{ln['branch']}): actualízala con `dev_worktree.py linea sincronizar "
-            f"{root} --linea {entry['linea']}` y repite el lanzamiento")
+    if _ancestor(project, main, tip):
+        return
+    from . import lineas
+    # El aborto del merge automático vive en sync_line, bajo el mismo launch_lock
+    # que lo inició. Aquí solo se propaga: un merge ajeno en curso queda intacto.
+    lineas.sync_line(root, entry["linea"], abort_on_conflict=True)
 
 
 def prepare(root: str, entry: dict) -> dict:
@@ -138,10 +133,10 @@ def prepare(root: str, entry: dict) -> dict:
     if Path(directory).exists():
         raise ValueError("el directorio del pedido ya existe sin metadata válida")
     if entry.get("linea"):
-        _exigir_linea_al_dia(root, entry, project, main)
         ln = line(root, entry["linea"])
         if ln["project"] != project or ln["pm"] != entry.get("pm"):
             raise ValueError(f"la línea {entry['linea']} es de otro PM o proyecto")
+        _exigir_linea_al_dia(root, entry, project, main)
         base = git(project, "rev-parse", f"refs/heads/{ln['branch']}^{{commit}}")
     else:
         base = main
