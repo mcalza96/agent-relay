@@ -1123,9 +1123,9 @@ def _gate_base_de(project: str, pr: int, head: str) -> str | None:
         if etapa != "entrega" and fila.get("pr") != pr:
             continue
         esperado = "ok-incremental" if etapa == "incremental" else "ok"
-        if fila.get("resultado") != esperado or not fila.get("gate_base"):
-            continue
-        base = fila["gate_base"]
+        res, gb = fila.get("resultado"), fila.get("gate_base")
+        if (res == esperado or (res == "cache" and fila.get("pr") == pr)) and gb:
+            base = gb
     return base
 
 
