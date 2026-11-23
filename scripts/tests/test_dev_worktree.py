@@ -186,6 +186,7 @@ test ! -e "{self.base}/gate-red"
 
     def integrate(self, entry):
         self.git('merge','--ff-only',entry['branch'])
+        self.git('update-ref','refs/remotes/origin/main','refs/heads/main')  # M-277: integrado significa en origin/main
 
     def evict_gate_cache(self):
         # GATE-CACHE: registrar-pr ya dejó el árbol verde en la caché (scrum-gate-verde) y
