@@ -17,6 +17,7 @@ from integracion import salta_en_rapido
 HERE = os.path.dirname(__file__)
 sys.path.insert(0, os.path.join(HERE, ".."))
 sys.path.insert(0, os.path.join(HERE, "../../adapters/opencode"))
+import barrido_lider  # noqa: E402
 import inbox  # noqa: E402
 import wake  # noqa: E402
 import wake_nucleo
@@ -736,6 +737,11 @@ class BarridoCheckTest(unittest.TestCase):
               mock.patch.object(wake, "reap", return_value=[]),
               mock.patch.object(wake.archivar, "archive", return_value=[])):
             for _ in range(2):
+                # Cada pasada es una cadencia distinta: la marca la pone
+                # `sweep_completo`, se retira para simular el siguiente ciclo.
+                marca = os.path.join(self.root, wake.BARRIDO_MARCA)
+                if os.path.exists(marca):
+                    os.remove(marca)
                 with redirect_stdout(io.StringIO()) as salida:
                     self.assertEqual(wake.main(["--sweep", self.repo]), 0)
                 self.assertIn("FLAG PO: M-1 from PM-ui unread for", salida.getvalue())
@@ -757,8 +763,7 @@ class BarridoCheckTest(unittest.TestCase):
 
 
 class BarridoInstaladoTest(unittest.TestCase):
-    """BARRIDO-SIN-CHECK, alcance 3: el barrido instalado tiene la forma del
-    job operativo (launchd, cada 300 s, `wake.py --sweep <repo>`)."""
+    """El job launchd entra por el barrido del núcleo, a 120 s."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -770,15 +775,15 @@ class BarridoInstaladoTest(unittest.TestCase):
 
     def test_plist_igual_forma_que_el_job_operativo(self):
         texto = puerto_opencode.texto_plist_barrido("/tmp/demo",
-                                         wake_py="/skill/adapters/opencode/wake.py",
                                          python="/opt/homebrew/bin/python3")
         datos = plistlib.loads(texto.encode("utf-8"))
         self.assertEqual(datos["Label"], "cl.jitdata.demo.sweep")
         self.assertEqual(datos["StartInterval"], puerto_opencode.BARRIDO_INTERVALO_S)
         self.assertEqual(datos["ProgramArguments"],
                          ["/opt/homebrew/bin/python3",
-                          "/skill/adapters/opencode/wake.py",
-                          "--sweep", "/tmp/demo"])
+                          os.path.abspath(os.path.join(os.path.dirname(__file__),
+                                                       "../../scripts/barrido.py")),
+                          "/tmp/demo"])
         self.assertEqual(datos["WorkingDirectory"], "/tmp/demo")
         self.assertTrue(datos["RunAtLoad"])
 
@@ -790,14 +795,14 @@ class BarridoInstaladoTest(unittest.TestCase):
         self.assertEqual(destino,
                          os.path.join(agentes, "cl.jitdata.proj.sweep.plist"))
         with open(destino, encoding="utf-8") as f:
-            self.assertIn("--sweep", f.read())
+            self.assertIn("scripts/barrido.py", f.read())
         # Descarga antes de cargar: el load sobre un job ya cargado falla.
         self.assertEqual(llamadas, [["launchctl", "unload", "-w", destino],
                                    ["launchctl", "load", "-w", destino]])
 
     def test_plist_usa_la_casa_actual_sin_rutas_fijas(self):
         texto = puerto_opencode.texto_plist_barrido("/tmp/demo",
-                                         wake_py="/skill/adapters/opencode/wake.py",
+                                         wake_py="/skill/scripts/barrido.py",
                                          python="/opt/homebrew/bin/python3",
                                          casa="/home/otra")
         datos = plistlib.loads(texto.encode("utf-8"))
@@ -810,7 +815,6 @@ class BarridoInstaladoTest(unittest.TestCase):
 
     def test_plist_por_defecto_usa_la_casa_actual(self):
         texto = puerto_opencode.texto_plist_barrido("/tmp/demo",
-                                         wake_py="/skill/adapters/opencode/wake.py",
                                          python="/opt/homebrew/bin/python3")
         self.assertIn(os.path.expanduser("~"), texto)
 
@@ -847,6 +851,97 @@ class BarridoInstaladoTest(unittest.TestCase):
                 self.assertEqual(wake.main(["--instala-barrido", self.repo]), 0)
         instala.assert_called_once_with(self.repo)
         self.assertIn("/tmp/job.plist", salida.getvalue())
+
+
+class BarridoEnCheckTest(unittest.TestCase):
+    """EJEC-P3: el barrido corre dentro de `check`/`lanzar`, sin Programador
+    de tareas, y no crea un segundo despacho cuando el servicio ya barre."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.repo = os.path.realpath(os.path.join(self.tmp.name, "proj"))
+        os.makedirs(os.path.join(self.repo, ".git"))
+        os.makedirs(os.path.join(self.repo, "gestion", "inbox", ".lanzar"))
+        with open(os.path.join(self.repo, ".scrum.toml"), "w") as f:
+            f.write('gestion = "gestion"\n')
+        with open(os.path.join(self.repo, "gestion", "inbox", ".lanzar", "log"), "w") as f:
+            f.write(json.dumps({"project": self.repo}) + "\n")
+        self.root = wake_nucleo.mailbox_root(self.repo)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _assert_despecho(self, disparo):
+        disparo.assert_called_once()
+        self.assertEqual(disparo.call_args.args[0][-2:], ["--sweep-kick", self.root])
+
+    def test_check_dispara_el_barrido_sin_programador_de_tareas(self):
+        """El viejo camino launchd → `wake.py --sweep` ya no hace falta:
+        `check` desprende la misma pasada desde el propio comando."""
+        with (mock.patch.object(inbox, "diagnostico", return_value=([], [])),
+              mock.patch.object(inbox.subprocess, "Popen") as disparo,
+              redirect_stdout(io.StringIO())):
+            self.assertEqual(inbox.main(["check", self.root]), 0)
+        self._assert_despecho(disparo)
+
+    def test_check_con_sin_barrido_no_dispara_la_pasada(self):
+        """`--sin-barrido` evita que el check vuelva a desprender el barrido
+        que `--sweep` ya está haciendo."""
+        with (mock.patch.object(inbox, "_kick",
+                                side_effect=AssertionError("doble despacho")),
+              mock.patch.object(inbox, "diagnostico", return_value=([], [])),
+              mock.patch.object(wake, "sweep", return_value=[]),
+              mock.patch.object(wake, "reap", return_value=[]),
+              mock.patch.object(wake.archivar, "archive", return_value=[]),
+              redirect_stdout(io.StringIO())):
+            self.assertEqual(wake.main(["--sweep", self.repo]), 0)
+
+    def test_lanzar_tambien_dispara_el_barrido(self):
+        prompt = os.path.join(self.tmp.name, "prompt.md")
+        with open(prompt, "w", encoding="utf-8") as f:
+            f.write("TO: dev-T-1\nHaz el fix.\n")
+        with (mock.patch("dev_worktree.pm_line", return_value=None),
+              mock.patch.object(inbox, "_kick") as kick,
+              redirect_stdout(io.StringIO())):
+            rc = inbox.main(["lanzar", self.root, "--pm", "PM-ui", "--ticket", "T-1",
+                             "--prompt", prompt, "--repo", self.repo])
+        self.assertEqual(rc, 0)
+        kick.assert_called_once_with(self.root)
+
+    def test_sin_lider_no_hace_segundo_despacho(self):
+        """Si el barrido del servicio ya corre (líder vivo), el kick no corre
+        una segunda pasada."""
+        with (mock.patch.object(barrido_lider, "soy_lider", return_value=False),
+              mock.patch.object(wake, "sweep_completo",
+                                side_effect=AssertionError("segundo despacho"))):
+            self.assertEqual(wake.sweep_kick(self.root), ["no es líder, se omite este barrido"])
+
+    def test_una_sola_pasada_por_cadencia(self):
+        """Dos kicks seguidos corren una sola pasada: la cadencia la impone
+        `sweep_completo`, por donde pasa también `--sweep` del servicio."""
+        with (mock.patch.object(barrido_lider, "soy_lider", return_value=True),
+              mock.patch.object(inbox, "diagnostico", return_value=([], [])),
+              mock.patch.object(wake, "sweep", return_value=[]) as pasada,
+              mock.patch.object(wake, "reap", return_value=[]),
+              mock.patch.object(wake.archivar, "archive", return_value=[]),
+              redirect_stdout(io.StringIO())):
+            wake.sweep_kick(self.root)
+            wake.sweep_kick(self.root)
+        pasada.assert_called_once_with(self.repo)
+
+    def test_sweep_reciente_omite_el_kick_sin_segundo_despacho(self):
+        """Una pasada `--sweep` del servicio deja la marca fresca y el kick
+        posterior no despacha un segundo barrido (EJEC-P3 R2)."""
+        with (mock.patch.object(barrido_lider, "soy_lider", return_value=True),
+              mock.patch.object(inbox, "diagnostico", return_value=([], [])),
+              mock.patch.object(wake, "sweep", return_value=[]) as barrido,
+              mock.patch.object(wake, "reap", return_value=[]),
+              mock.patch.object(wake.archivar, "archive", return_value=[]),
+              redirect_stdout(io.StringIO())):
+            self.assertEqual(wake.main(["--sweep", self.repo]), 0)
+            self.assertEqual(wake.sweep_kick(self.root),
+                             ["barrido reciente, se omite este"])
+        barrido.assert_called_once_with(self.repo)
 
 
 if __name__ == "__main__":

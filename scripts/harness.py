@@ -1,4 +1,4 @@
-"""Puerto de harness: contrato entre el nucleo (scripts/) y los adapters (paso 2 HARNESS-PUERTO).
+"""Puerto de harness: contrato y matriz declarativa de capacidades.
 
 El nucleo decide la politica (que es un turno trabado, cuando cancelar una
 pregunta, cuando borrar, a quien avisar); el adapter ejecuta cada primitiva
@@ -6,7 +6,7 @@ en su harness. Un adapter es `adapters/<nombre>/harness.py` con dos
 atributos de modulo:
 
 - `CAPACIDADES`: subconjunto de las conocidas aqui.
-- `crear(root, capacidades=None)`: devuelve un objeto con las 10 primitivas.
+- `crear(root, capacidades=None)`: devuelve un objeto con las primitivas del contrato.
 
 Lo que un harness no puede hacer lo declara ausente: llamar a una primitiva
 sin su capacidad falla con `NoSoportado`, y el nucleo lo trata como "no
@@ -23,12 +23,17 @@ Solo stdlib. No nombra ningun harness.
 """
 from __future__ import annotations
 
+import ast
 import importlib.util
 import os
 import re
+import subprocess
+import sys
+from datetime import datetime, timezone
 
 # Capacidades declarables. BASICA cubre sesiones/encontrar/estado/enviar
-# (con `muerta` informada por el adapter); cada grupo sigue a su primitiva.
+# (con `muerta` informada por el adapter) y `activas` (cupo del lanzador);
+# cada grupo sigue a su primitiva.
 BASICA = "basica"
 HISTORIAL = "historial"
 INTERRUMPIR = "interrumpir"
@@ -36,9 +41,131 @@ PREGUNTAS = "preguntas"
 BORRAR = "borrar"
 LANZAR = "lanzar"
 GUARD = "guard"
+ENTORNO = "entorno"
+PERMISOS_RESUME = "permisos-resume"
+MODELO_POR_ROL = "modelo-por-rol"
+CUOTA = "cuota"
+ANCLA_COMPACTACION = "ancla-compactacion"
 
-CONOCIDAS = frozenset({BASICA, HISTORIAL, INTERRUMPIR, PREGUNTAS, BORRAR, LANZAR, GUARD})
+CONOCIDAS = frozenset({BASICA, HISTORIAL, INTERRUMPIR, PREGUNTAS, BORRAR, LANZAR, GUARD,
+                       ENTORNO, PERMISOS_RESUME, MODELO_POR_ROL, CUOTA, ANCLA_COMPACTACION})
 TODAS = frozenset(CONOCIDAS)
+
+# F1 (dueño 2026-11-22 16:5x): toda capacidad sin prueba real de ESA capacidad
+# queda pendiente de HARNESS-MATRIZ-F2 (nombre literal, sin variantes).
+TICKET_F2 = "HARNESS-MATRIZ-F2"
+FECHA_EVIDENCIA = "2026-11-22"
+# Raiz neutral para instalar el adapter en el candado estructural: `crear`
+# solo guarda el path, no toca disco.
+_RAIZ_CANDADO = os.path.abspath(os.sep)
+
+# Candado: `verificado` exige evidencia concreta y re-ejecutable, nunca una
+# frase comodín. Estas son las genéricas que el ticket prohíbe (y las que
+# usaba la matriz anterior); cualquier adapter que las use rompe el contrato.
+EVIDENCIA_GENERICA = (
+    "contrato local", "adapter existente", "sin binario externo",
+    "pruebas locales", "harness falso en memoria",
+)
+
+
+def evidencia_generica(evidencia):
+    texto = (evidencia or "").lower()
+    return any(m in texto for m in EVIDENCIA_GENERICA)
+
+
+def estado_pendiente(ticket):
+    return {"estado": "pendiente", "ticket": ticket}
+
+
+def estado_verificado(fecha, evidencia):
+    return {"estado": "verificado", "fecha": fecha, "evidencia": evidencia}
+
+
+def verificadas(matriz):
+    """Capacidades ejecutables: solo las declaradas `verificado`."""
+    return frozenset(k for k, v in matriz.items() if v["estado"] == "verificado")
+
+
+class _Verificadas(frozenset):
+    """Las verificadas, con `in` natural de frozenset y acceso a los estados.
+
+    Sustituye a la vieja `Matriz` (subclase de `dict` con `__contains__`
+    reescrito: `in` filtraba por `verificado` mientras `keys()` traia todo).
+    Aqui `in` significa exactamente «capacidad ejecutable» y la matriz de
+    estados completa vive aparte, en `MATRIZ` del modulo y en el dict plano
+    que devuelve `matriz()`. `__getitem__` solo conserva la lectura de
+    estados que hacia el contrato existente (`CAPACIDADES[cap]["estado"]`).
+    """
+    def __new__(cls, matriz):
+        obj = super().__new__(cls, verificadas(matriz))
+        obj._estados = dict(matriz)
+        return obj
+
+    def __getitem__(self, capacidad):
+        return self._estados[capacidad]
+
+
+def matriz(pendientes=None, evidencia=None, fecha=FECHA_EVIDENCIA):
+    """Matriz total: verificado con evidencia concreta, salvo brechas con ticket.
+
+    Sin valor por defecto de evidencia: un adapter que no cite la prueba real
+    que acredita cada capacidad falla al cargar. Así ningún `verificado` se
+    sostiene sobre «contrato local» ni «adapter existente».
+    """
+    pendientes = pendientes or {}
+    desconocidos = set(pendientes) - set(CONOCIDAS)
+    if desconocidos:
+        raise ValueError(f"pendientes desconocidos: {sorted(desconocidos)}")
+    if any(cap not in pendientes for cap in CONOCIDAS) and not evidencia:
+        raise ValueError("matriz con capacidades verificadas sin evidencia")
+    if evidencia_generica(evidencia):
+        raise ValueError(f"evidencia genérica en matriz: {evidencia!r}")
+    return {
+        cap: estado_pendiente(pendientes[cap]) if cap in pendientes else
+        estado_verificado(fecha, evidencia)
+        for cap in sorted(CONOCIDAS)
+    }
+
+def validar_matriz(modulo, nombre="adapter"):
+    # MATRIZ es la matriz de estados cuando `cargar` ya separo las verificadas;
+    # CAPACIDADES se mantiene por compatibilidad con modulos de prueba.
+    matriz = getattr(modulo, "MATRIZ", None)
+    if matriz is None:
+        matriz = getattr(modulo, "CAPACIDADES", None)
+    if not isinstance(matriz, dict) or set(matriz) != set(CONOCIDAS):
+        raise ValueError(f"{nombre}: CAPACIDADES debe declarar todas las capacidades conocidas")
+    for capacidad, registro in matriz.items():
+        if not isinstance(registro, dict) or registro.get("estado") not in {
+                "verificado", "no-soporta", "pendiente"}:
+            raise ValueError(f"{nombre}.{capacidad}: estado invalido")
+        if registro["estado"] == "pendiente" and not registro.get("ticket"):
+            raise ValueError(f"{nombre}.{capacidad}: pendiente requiere ticket")
+        if registro["estado"] == "verificado" and not (registro.get("fecha") and registro.get("evidencia")):
+            raise ValueError(f"{nombre}.{capacidad}: verificado requiere fecha y evidencia")
+        if registro["estado"] == "verificado" and evidencia_generica(registro.get("evidencia")):
+            raise ValueError(f"{nombre}.{capacidad}: verificado con evidencia genérica")
+        if registro["estado"] == "no-soporta" and not registro.get("motivo"):
+            raise ValueError(f"{nombre}.{capacidad}: no-soporta requiere motivo")
+    # Candado estructural (M-603): una capacidad `verificado` exige que la
+    # clase del adapter sobrescriba CADA primitiva que el puerto asocia a esa
+    # capacidad. Heredarla de Harness no implementa nada: declararla
+    # ejecutable seria el `verificado` falso que F1 prohibe.
+    crear = getattr(modulo, "crear", None)
+    if callable(crear):
+        clase = type(crear(_RAIZ_CANDADO))
+        for capacidad, registro in matriz.items():
+            if registro["estado"] != "verificado":
+                continue
+            for primitiva, cap in _PRIMITIVA_CAPACIDAD.items():
+                if cap != capacidad:
+                    continue
+                propia = clase.__dict__.get(primitiva)
+                base = Harness.__dict__.get(primitiva)
+                if propia is None or propia is base:
+                    raise ValueError(
+                        f"{nombre}.{capacidad}: verificado exige sobrescribir "
+                        f"{primitiva} (heredado de Harness, no implementado por el adapter)")
+    return matriz
 
 ESTADOS = ("ocupada", "inactiva", "muerta")
 
@@ -47,6 +174,7 @@ _PRIMITIVA_CAPACIDAD = {
     "encontrar": BASICA,
     "estado": BASICA,
     "enviar": BASICA,
+    "activas": BASICA,
     "ultimo_turno": HISTORIAL,
     "interrumpir": INTERRUMPIR,
     "preguntas": PREGUNTAS,
@@ -124,6 +252,15 @@ class Harness:
         exigir(self._capacidades, BASICA, "enviar")
         raise NoSoportado("enviar")
 
+    def activas(self, root: str, entradas: list[dict]) -> list[dict]:
+        """De los pedidos lanzados, los que este harness ve todavia vivos (cupo).
+
+        Solo el adapter sabe si su proceso/rollout existe: el nucleo cuenta
+        lo que devuelve y, ante error del puerto, cuenta el pedido.
+        """
+        self._pide("activas", root)
+        raise NoSoportado("activas")
+
     # -- historial --------------------------------------------------------
     def ultimo_turno(self, sid: str) -> dict:
         """`{"prompt", "herramientas", "shell", "cuando"}`. Vale tambien sobre muerta."""
@@ -170,6 +307,29 @@ class Harness:
         """Engancha las reglas al harness. Devuelve como quedo instalado."""
         exigir(self._capacidades, GUARD, "instalar_guard")
         raise NoSoportado("instalar_guard")
+
+
+def vivas_por_estado(h, root: str, entradas: list[dict]) -> list[dict]:
+    """Cupo común del puerto: solo `ocupada` consume; lo observable como
+    `inactiva` o `muerta` libera, y un id que no se puede observar cuenta
+    (falla cerrado, igual que el lanzador).
+
+    Lo llama cada adapter desde su `activas`, en una línea. La regla de qué
+    estado ocupa cupo vive aquí, en el puerto; no se copia en los adapters.
+    `h` es el objeto del adapter: `estado` sigue siendo la primitiva que cada
+    uno sobrescribe (candado de primitiva sobrescrita de HARNESS-MATRIZ).
+    """
+    h._pide("activas", root)
+    vivos = []
+    for entry in entradas:
+        try:
+            estado = h.estado(entry.get("session"))["estado"]
+        except Exception:
+            vivos.append(entry)
+            continue
+        if estado == "ocupada":
+            vivos.append(entry)
+    return vivos
 
 
 def lanzar_proceso(pedido: dict, cmd: list, leer_sid) -> str:
@@ -223,9 +383,183 @@ def cargar(dir_adapters: str, nombre: str):
     spec = importlib.util.spec_from_file_location(modulo, ruta)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    caps = frozenset(getattr(mod, "CAPACIDADES", frozenset()))
+    matriz = validar_matriz(mod, nombre)
+    caps = frozenset(k for k, v in matriz.items() if v["estado"] in ("verificado", "no-soporta"))
     if not caps <= CONOCIDAS:
         raise ValueError(f"{nombre}: capacidades desconocidas {sorted(caps - CONOCIDAS)}")
     if not callable(getattr(mod, "crear", None)):
         raise ValueError(f"{nombre}: harness.py sin crear(root, capacidades=None)")
+    # N1: el modulo expone CAPACIDADES como las verificadas (in natural de
+    # frozenset) y la matriz total de estados queda en MATRIZ (dict plano).
+    mod.MATRIZ = dict(matriz)
+    mod.CAPACIDADES = _Verificadas(matriz)
     return mod
+
+def matriz_texto(dir_adapters):
+    nombres = adaptadores(dir_adapters)
+    capacidades = sorted(CONOCIDAS)
+    mods = {n: cargar(dir_adapters, n) for n in nombres}
+    filas = ["capacidad | " + " | ".join(nombres)]
+    for cap in capacidades:
+        filas.append(cap + " | " + " | ".join(
+            mods[n].MATRIZ[cap]["estado"] +
+            ((" " + mods[n].MATRIZ[cap]["ticket"])
+             if mods[n].MATRIZ[cap]["estado"] == "pendiente" else "")
+            for n in nombres))
+    return "\n".join(filas)
+
+def verificar(nombre, dir_adapters, correr=None):
+    """Humo real con `--version`: fecha, versión y resultado; sin tocar sesiones.
+
+    `correr` es un doble para los candados deterministas (por defecto,
+    `subprocess.run`). El adapter declara su binario en `BINARIO_HUMO`: el
+    núcleo no nombra ningún harness. Si el humo falla, la capacidad baja a
+    `pendiente HARNESS-MATRIZ-F2` (F2 la retoma con la prueba por capacidad).
+    """
+    mod = cargar(dir_adapters, nombre)  # valida la matriz antes de consultar el binario
+    binario = getattr(mod, "BINARIO_HUMO", None)
+    if not binario:
+        raise ValueError(f"verificar no tiene humo real para {nombre}")
+    if correr is None:
+        correr = lambda cmd: subprocess.run(cmd, text=True, capture_output=True)
+    cmd = [binario, "--version"]
+    proceso = correr(cmd)
+    salida = " ".join((proceso.stdout + proceso.stderr).split())
+    fecha = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    ok = proceso.returncode == 0 and bool(salida)
+    print(f"fecha: {fecha}")
+    print(f"comando: {' '.join(cmd)}")
+    print(f"version: {salida}")
+    print(f"resultado: {'OK' if ok else 'FALLO'} (rc={proceso.returncode})")
+    print(f"estado: {'verificado' if ok else 'pendiente ' + TICKET_F2}")
+    return 0 if ok else 1
+
+def _constantes_de(fuente):
+    """{NOMBRE: valor} de las constantes de capacidad del puerto, sin ejecutarlo."""
+    return dict(re.findall(r'^([A-Z_][A-Z0-9_]*) = "([^"]+)"$', fuente, re.M))
+
+
+def _conocidas_de(fuente):
+    """Valores de capacidad listados en CONOCIDAS, leídos del texto."""
+    valores = _constantes_de(fuente)
+    bloque = re.search(r"CONOCIDAS = frozenset\(\{(.*?)\}\)", fuente, re.S)
+    if not bloque:
+        return set()
+    return {valores[n] for n in re.findall(r"\b[A-Z_]+\b", bloque.group(1))
+            if n in valores}
+
+
+def _literal(nodo):
+    return nodo.value if isinstance(nodo, ast.Constant) and isinstance(nodo.value, str) else None
+
+
+def _nombre_cap(nodo):
+    if isinstance(nodo, ast.Attribute):
+        return nodo.attr
+    if isinstance(nodo, ast.Name):
+        return nodo.id
+    return None
+
+
+def _firma_adapter(fuente, constantes):
+    """{valor: (estado, ticket|evidencia)} declarado en un adapter, sin ejecutarlo.
+
+    Cubre `puerto.matriz({cap: ticket}, "evidencia")` (y su variante con
+    keywords) y el estilo anterior `frozenset({puerto.CAP, ...})`.
+    """
+    firma = {}
+    try:
+        arbol = ast.parse(fuente)
+    except SyntaxError:
+        return firma
+    asignacion = next((n.value for n in arbol.body
+                       if isinstance(n, ast.Assign)
+                       and any(isinstance(t, ast.Name) and t.id == "CAPACIDADES"
+                               for t in n.targets)), None)
+    if asignacion is None:
+        return firma
+    if not isinstance(asignacion, ast.Call):
+        for nodo in ast.walk(asignacion):
+            nombre = _nombre_cap(nodo)
+            if nombre and nombre in constantes:
+                firma[constantes[nombre]] = ("verificado", None)
+        return firma
+    func = asignacion.func
+    nombre_fn = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
+    pendientes, evidencia = {}, None
+    if nombre_fn == "matriz":
+        primer = asignacion.args[0] if asignacion.args else None
+        if len(asignacion.args) > 1:
+            evidencia = _literal(asignacion.args[1])
+        for kw in asignacion.keywords:
+            if kw.arg == "pendientes":
+                primer = kw.value
+            elif kw.arg == "evidencia":
+                evidencia = _literal(kw.value)
+        if isinstance(primer, ast.Dict):
+            for clave, valor in zip(primer.keys, primer.values):
+                nombre = _nombre_cap(clave)
+                if nombre:
+                    pendientes[nombre] = _literal(valor)
+        for nombre, valor in constantes.items():
+            firma[valor] = (("pendiente", pendientes[nombre])
+                            if nombre in pendientes else ("verificado", evidencia))
+        return firma
+    for nodo in ast.walk(asignacion):
+        nombre = _nombre_cap(nodo)
+        if nombre and nombre in constantes:
+            firma[constantes[nombre]] = ("verificado", None)
+    return firma
+
+
+def exigir_capacidades_nuevas(base_source, head_source, adapter_sources,
+                              base_adapter_sources=None):
+    """Compuerta de merge (D-41): toda capacidad AGREGADA o MODIFICADA queda completa.
+
+    Compara la declaración base contra la del head, no solo la diferencia de
+    conjuntos: revisa las constantes del puerto y la firma de cada adapter
+    (estado + ticket/evidencia). Las brechas previas iguales en base y head no
+    bloquean; un `pendiente` en una capacidad afectada sí bloquea.
+    """
+    base_v, head_v = _constantes_de(base_source), _constantes_de(head_source)
+    nuevas = _conocidas_de(head_source) - _conocidas_de(base_source)
+    modificadas = {v for k, v in head_v.items()
+                   if k in base_v and base_v[k] != v}
+    base_adapter_sources = base_adapter_sources or {}
+    for adapter in set(adapter_sources) | set(base_adapter_sources):
+        antes = _firma_adapter(base_adapter_sources.get(adapter, ""), base_v)
+        despues = _firma_adapter(adapter_sources.get(adapter, ""), head_v)
+        modificadas |= {valor for valor in despues
+                        if valor in nuevas or antes.get(valor) != despues[valor]}
+    afectadas = nuevas | modificadas
+    if not afectadas:
+        return
+    for adapter, fuente in adapter_sources.items():
+        firma = _firma_adapter(fuente, head_v)
+        incompletas = [valor for valor in sorted(afectadas)
+                       if firma.get(valor, (None, None))[0] not in ("verificado", "no-soporta")]
+        if incompletas:
+            raise ValueError(f"{adapter}: capacidades nuevas o modificadas sin declarar completa: "
+                             + ", ".join(incompletas))
+
+def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    base = os.path.abspath(os.path.join(os.path.dirname(__file__), "../adapters"))
+    if argv in (["--help"], ["-h"]):
+        print("uso: relay harness matriz | relay harness verificar <harness>")
+        return 0
+    if argv == ["matriz"]:
+        print(matriz_texto(base))
+        return 0
+    if len(argv) == 2 and argv[0] == "verificar":
+        try:
+            return verificar(argv[1], base)
+        except (OSError, ValueError, LookupError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+    print("uso: relay harness matriz | relay harness verificar <harness>", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

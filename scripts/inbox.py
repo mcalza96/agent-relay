@@ -1,24 +1,8 @@
 #!/usr/bin/env python3
-"""One mailbox per PM, so PMs can tell each other what they need to know (see references/inbox.md).
-
-    inbox.py send inbox/ --to PM-ui --from PM-ui-2 "SIM-26 closed in 53577e73: SIM-29 is unblocked"
-    inbox.py read inbox/ PM-ui           the unread messages of PM-ui, in full
-    inbox.py ack inbox/ PM-ui M-3 M-4    mark them read, after acting on them
-    inbox.py pending inbox/ --titulo PM-ui --sesion <id>  la línea de ese buzón si tiene no leídos, o nada
-    inbox.py check inbox/ --max-hours 4  flag messages unread for longer than that
-    inbox.py hook inbox/ < event.json    for a Claude Code hook: `pending`, never fails
-
-Each mailbox is inbox/<PM>.md, named like the `TO:` of that PM's prompts. A message is one row:
-
-    | M-3 | PM-ui-2 | 2026-10-30 00:40 -0300 | SIM-26 closed in 53577e73 | unread |
-
-The last cell is `unread` until the addressee runs `ack`, which writes the time it was read. A
-message is a pointer plus one or two sentences: anything longer goes in a file the message names.
-
-`pending` is what a runtime hook injects into every PM turn, so an unread message can't go
-unnoticed; `ack` is the proof it was read, and `check` catches the mailbox nobody opens.
-
-Exit code: 0 if nothing was flagged, 1 if `check` flagged something, 2 on usage errors.
+"""One mailbox per PM so they can tell each other what they need to know (references/inbox.md).
+Each inbox/<PM>.md is one row per message; the last cell is `unread` until `ack`. `pending` is injected in
+PM turns, `check` flags unread mail and runs the diagnostic; see --help for send/read/ack/hook/lanzar. Exit: 0
+ok, 1 flagged, 2 usage error.
 """
 from __future__ import annotations
 
@@ -1477,10 +1461,8 @@ def _desde_corte(m: Message, corte: datetime.datetime) -> bool:
 
 def _posterior(pm2: str, m2: Message, pm: str, m: Message,
                  orden: dict[tuple[str, str], int]) -> bool:
-    """M-629 (R4, fix 1): `m2` es posterior a `m`. Dentro del flujo de un
-    buzon manda el orden de llegada; entre buzones (el PO responde en el
-    buzon del PM, que se enumera antes que el del PO) manda la fecha: sin
-    esto la respuesta canonica nunca seria posterior."""
+    """M-629 (R4 fix 1): mismo buzón manda el orden de fila; entre buzones,
+    la fecha (el PO responde en el buzón del PM, que se enumera primero)."""
     o1, o2 = orden[(pm, m.id)], orden[(pm2, m2.id)]
     if o2 != o1:
         if o2 > o1:
@@ -1494,29 +1476,28 @@ def _posterior(pm2: str, m2: Message, pm: str, m: Message,
     return False
 
 
-def _decisiones_pendientes(root: str,
-                          corte: datetime.datetime) -> list[tuple[str, Message]]:
-    """Mensajes que exigen respuesta: [decisión-dueño] o [bloqueo] (R3).
+def _fecha_estricta(m2: Message, m: Message) -> bool:
+    try:
+        return datetime.datetime.strptime(m2.sent, FMT) > datetime.datetime.strptime(m.sent, FMT)
+    except ValueError:
+        return False
 
-    Esté LEÍDO o no: pendiente hasta respuesta con cita inequívoca (buzón+ID,
-    ej. «PM-a M-1», como la imprime `check`), cita del ID en su propio buzón
-    o cita del ID pelado en el buzón del remitente (R4 fix 1: el PO responde
-    M-597 en el buzón del PM con el número pelado), siempre posterior al
-    mensaje. Los M-NNN se repiten entre buzones, así que un número pelado en
-    otro buzón no responde (rework claude M-605).
-    Cada copia escalada cuenta por su propio buzón+ID hasta que se la responda.
-    Solo cuentan los mensajes desde el corte de arranque (R5 fix 1: momento
-    de la primera corrida, en estado) y solo los escritos por un PM o el PO
-    (R5 fix 2: `pm_sessions.managed`; lo del sistema nunca exige). El sistema
-    tampoco responde: un aviso de wake/check con «PM-a M-1» no levanta el
-    pendiente real (si no, la escalada se autorrespondería).
+
+def _decisiones_pendientes(root: str, corte: datetime.datetime) -> list[tuple[str, Message]]:
+    """Pendientes: [decisión-dueño]/[bloqueo] (R3) sin cita de respuesta.
+
+    Cita «PM-a M-1» o ID en buzón propio/del remitente (R4 fix 1); posterior
+    por fila en el buzón, fecha estricta entre buzones. [respuesta] que cite
+    M-X responde desde cualquier remitente, pero exige la misma cita de
+    buzón (R2): ID pelado en otro buzón no responde (M-605). Solo desde el corte (R5 fix 1), de
+    PM/PO (`managed`, R5 fix 2); el sistema no responde salvo [respuesta].
     """
     todas: list[tuple[str, Message]] = [(pm, m) for pm in mailboxes(root)
-                                        for m in messages(root, pm)
-                                        if m.sender not in SISTEMA]
+                                        for m in messages(root, pm)]
     orden = {(pm, m.id): i for i, (pm, m) in enumerate(todas)}
     exigentes = [(pm, m) for pm, m in todas
-                 if (DECISION_RE.search(m.text) or BLOQUEO_RE.search(m.text))
+                 if m.sender not in SISTEMA
+                 and (DECISION_RE.search(m.text) or BLOQUEO_RE.search(m.text))
                  and pm_sessions.managed(m.sender)
                  and _desde_corte(m, corte)]
     pendientes = []
@@ -1524,10 +1505,13 @@ def _decisiones_pendientes(root: str,
         pat_id = re.compile(r"\b" + re.escape(m.id) + r"\b")
         pat_buzon_id = re.compile(r"\b" + re.escape(pm) + r"\s+" + re.escape(m.id) + r"\b")
         respondida = any(
-            (pm2, m2) != (pm, m)
-            and (pat_buzon_id.search(m2.text)
-                 or (pm2 in (pm, m.sender) and pat_id.search(m2.text)))
-            and _posterior(pm2, m2, pm, m, orden)
+            (pm2, m2) != (pm, m) and pat_id.search(m2.text)
+            and (pat_buzon_id.search(m2.text) or pm2 in (pm, m.sender)) and (
+                re.match(r"\[respuesta\](?:\s|$)", m2.text, re.I)
+                and (orden[(pm2, m2.id)] > orden[(pm, m.id)] if pm2 == pm
+                     else _fecha_estricta(m2, m))
+                or m2.sender not in SISTEMA
+                and _posterior(pm2, m2, pm, m, orden))
             for pm2, m2 in todas)
         if not respondida:
             pendientes.append((pm, m))
@@ -1635,6 +1619,17 @@ def check(root: str, max_hours: float, today: datetime.datetime | None = None) -
     return flags
 
 
+def _kick(root: str) -> None:
+    """EJEC-P3: dispara el barrido desde check/lanzar, sin Programador de tareas (D-15)."""
+    if not any(e.get("project") for e in launch_records(root)):
+        return  # sin repo conocido, nada que barrer
+    wake = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                         "..", "adapters", "opencode", "wake.py"))
+    subprocess.Popen([sys.executable, wake, "--sweep-kick", root],
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, start_new_session=(os.name == "posix"))
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -1665,6 +1660,8 @@ def main(argv: list[str] | None = None) -> int:
     c = sub.add_parser("check", help="flag messages unread for too long")
     c.add_argument("root")
     c.add_argument("--max-hours", type=float, default=4)
+    c.add_argument("--sin-barrido", action="store_true",
+                   help="no dispara el barrido (lo usa `wake.py --sweep`)")
     h = sub.add_parser("hook", help="for a Claude Code hook: prints `pending`, never fails")
     h.add_argument("root")
     g = sub.add_parser("registrar", help="da de alta la sesion de este buzon en su harness")
@@ -1690,6 +1687,7 @@ def main(argv: list[str] | None = None) -> int:
             args.root = mailbox_arg(args.root, create=args.cmd == "send")
         if args.cmd == "lanzar":
             print(lanzar(args.root, args.pm, args.ticket, args.prompt, args.sender, retry=args.retry, project=args.project, linea=args.linea, harness=args.harness))
+            _kick(args.root)
             return 0
         elif args.cmd == "send":
             if (args.msg is None) == (args.text is None):
@@ -1709,6 +1707,8 @@ def main(argv: list[str] | None = None) -> int:
         elif args.cmd == "check":
             flags = check(args.root, args.max_hours)
             lineas, mas = diagnostico(args.root)
+            if not args.sin_barrido:
+                _kick(args.root)
             for l in lineas:
                 print(l)
             for f in flags + mas:

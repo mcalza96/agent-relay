@@ -31,7 +31,14 @@ import inbox  # noqa: E402
 import pm_sessions  # noqa: E402
 import umbrales  # noqa: E402
 
-CAPACIDADES = frozenset({puerto.BASICA, puerto.HISTORIAL, puerto.LANZAR})
+CAPACIDADES = puerto.matriz(
+    {puerto.INTERRUMPIR: "PARIDAD-CODEX", puerto.PREGUNTAS: "PARIDAD-CODEX",
+     puerto.BORRAR: "PARIDAD-CODEX", puerto.GUARD: "GUARD-CODEX",
+     puerto.ENTORNO: "HARNESS-MATRIZ-F2", puerto.PERMISOS_RESUME: "HARNESS-MATRIZ-F2",
+     puerto.MODELO_POR_ROL: "HARNESS-MATRIZ-F2", puerto.CUOTA: "HARNESS-MATRIZ-F2",
+     puerto.ANCLA_COMPACTACION: "HARNESS-MATRIZ-F2"},
+    "scripts/tests/test_harness_contrato.py::ContratoParametrizadoTest (codex, dobles)")
+BINARIO_HUMO = "codex"
 MODELO_POR_DEFECTO = "gpt-6-luna"
 NOMBRE = "codex"
 
@@ -86,7 +93,7 @@ def _iso(valor) -> str:
 class Codex(puerto.Harness):
     """Ejecuta el contrato contra la cola y el historial de Codex."""
 
-    CAPACIDADES = CAPACIDADES
+    CAPACIDADES = frozenset(k for k, v in CAPACIDADES.items() if v["estado"] == "verificado")
 
     def __init__(self, root: str, capacidades=None, home=None, correr=None):
         super().__init__(root, capacidades)
@@ -169,6 +176,10 @@ class Codex(puerto.Harness):
         buzon = self._registrados()[sid]
         return bool(_wake().entregar_aviso(self._root, buzon, sid, texto,
                                            runner=self._correr))
+
+    def activas(self, root: str, entradas: list[dict]) -> list[dict]:
+        """Cupo de Codex: regla común del puerto sobre el estado del hilo."""
+        return puerto.vivas_por_estado(self, root, entradas)
 
     # -- historial ------------------------------------------------------
     def ultimo_turno(self, sid: str) -> dict:

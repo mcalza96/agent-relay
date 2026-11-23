@@ -20,7 +20,11 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../scripts"))
 import harness as puerto  # noqa: E402
 
-CAPACIDADES = puerto.TODAS
+CAPACIDADES = puerto.matriz(
+    {puerto.ENTORNO: "HARNESS-MATRIZ-F2", puerto.PERMISOS_RESUME: "HARNESS-MATRIZ-F2",
+     puerto.MODELO_POR_ROL: "HARNESS-MATRIZ-F2", puerto.CUOTA: "HARNESS-MATRIZ-F2",
+     puerto.ANCLA_COMPACTACION: "HARNESS-MATRIZ-F2"},
+    "scripts/tests/test_harness_contrato.py::TestFalsoPolitica (en memoria)")
 
 
 def crear(root: str, capacidades=None):
@@ -34,7 +38,7 @@ def _ahora_iso() -> str:
 class Falso(puerto.Harness):
     """Puerto en memoria con TODAS las capacidades."""
 
-    CAPACIDADES = puerto.TODAS
+    CAPACIDADES = frozenset(k for k, v in CAPACIDADES.items() if v["estado"] == "verificado")
 
     def __init__(self, root: str, capacidades=None):
         super().__init__(root, capacidades)
@@ -119,6 +123,10 @@ class Falso(puerto.Harness):
                         "cuando": _ahora_iso()}
         ses["cambio"] = _ahora_iso()
         return True
+
+    def activas(self, root: str, entradas: list[dict]) -> list[dict]:
+        """Cupo en memoria: regla común del puerto sobre el estado de la sesión."""
+        return puerto.vivas_por_estado(self, root, entradas)
 
     # -- historial --------------------------------------------------------
     def ultimo_turno(self, sid: str) -> dict:

@@ -16,10 +16,6 @@ RAIZ = Path(__file__).resolve().parents[2]
 # (regla, archivo relativo, símbolo). Cada excepción tiene un dueño explícito
 # que la retirará; exigir su presencia hace que esta lista solo pueda achicarse.
 EXCEPCIONES = {
-    ("politica", "adapters/opencode/lanzar.py", "_load_queue"): "LANZAR-NUCLEO",
-    ("politica", "adapters/opencode/lanzar.py", "_active_counts"): "LANZAR-NUCLEO",
-    ("politica", "adapters/opencode/lanzar.py", "try_launch_one"): "LANZAR-NUCLEO",
-    ("politica", "adapters/opencode/lanzar.py", "main"): "LANZAR-NUCLEO",
     ("politica", "adapters/opencode/inbox.js", "esLider"): "WAKE-PUERTO",
     ("politica", "adapters/opencode/inbox.js", "lanzarKick"): "WAKE-PUERTO",
     ("politica", "adapters/opencode/inbox.js", "barridoRuta"): "WAKE-PUERTO",

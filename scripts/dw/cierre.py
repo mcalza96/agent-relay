@@ -10,11 +10,36 @@ import os
 import subprocess
 import sys
 import time
-from .gate import _candados_borrados, _carga_1m, _clasificar_total, _previa_fusion, _registrar_total, _rojo_sin_fix, _traer_revision, _via_sin_regate, gate
+from .gate import _CANDADO_GLOBAL_RE, _candados_borrados, _carga_1m, _clasificar_total, _correr_en_temporal, _fallos_unittest, _forma_descubrimiento, _previa_fusion, _registrar_total, _rojo_sin_fix, _suite_vacia, _traer_revision, _via_sin_regate, gate
 from .aprobaciones import exigir as _exigir_aprobacion
 from .lineas import _line_requests, _line_path, _revertir_integra, close_line, discard_line
 from .nucleo import SOLO_LECTURA, _ancestor, _binding, _clean, _commit, _entry, _gitdir, _id, _idle, _integrated, _manual, _retirar_worktree, _traer_main, close_command, git, lane, metadata, receipt, sync_main
 from .registro import _pedido_de_pr, _pedidos_de_pr, _preview_pr
+
+
+def _exigir_capacidades_harness(project: str, base: str, head: str) -> None:
+    import harness
+    try:
+        base_source = git(project, "show", f"{base}:scripts/harness.py")
+        head_source = git(project, "show", f"{head}:scripts/harness.py")
+    except ValueError:
+        return  # repo sin puerto (fixtures): no hay matriz que verificar
+    # Decisión del dueño (2026-11-22 16:5x): la compuerta entra a main junto
+    # con F1, así que no se aplica a la fusión que la introduce. Se detecta
+    # porque la base aún no trae F1 (ni la compuerta ni el ticket F2); en
+    # cuanto F1 está en main, rige para toda PR posterior que toque el puerto.
+    if ("exigir_capacidades_nuevas" not in base_source
+            or ("TICKET_F2" not in base_source and "TICKET_F2" in head_source)):
+        return
+    def fuentes(ref):
+        out = {}
+        rutas = git(project, "ls-tree", "-r", "--name-only", ref, "adapters").splitlines()
+        for ruta in rutas:
+            if ruta.endswith("/harness.py"):
+                out[ruta.split("/")[1]] = git(project, "show", f"{ref}:{ruta}")
+        return out
+    harness.exigir_capacidades_nuevas(base_source, head_source,
+                                      fuentes(head), fuentes(base))
 
 
 
@@ -245,25 +270,39 @@ def close(root: str, request_id: str, integrated_sha: str, db_path: str, synchro
     project = entry["project"]
     sha = _commit(project, integrated_sha)
     tip = _commit(project, data["commit"])
-    if "preview" not in data:
+    if synchronize:
+        _traer_main(project)  # M-277: fetch antes de decidir; origin/main es la única prueba
+
+    def _en_main(commit: str) -> bool:
+        """M-277: solo origin/main prueba integración; el main local nunca autoriza
+        relajar el cierre ni borrar la rama remota (sus commits pueden no estar en origin)."""
+        try:
+            return _ancestor(project, commit, git(project, "rev-parse", "refs/remotes/origin/main"))
+        except ValueError:
+            return False
+
+    tip_en_main = _en_main(tip)
+    if "preview" not in data and not tip_en_main:
         raise ValueError("falta registrar preview o --sin-preview; no se retira la entrega")
     directory = entry["directory"]
     exists = Path(directory).exists()
+    cabeza = None
     if exists:
         if metadata(directory) != {key: entry[key] for key in ("id", "project", "branch", "base", "gestion", "directory")}:
             raise ValueError("metadata no coincide")
-        if git(directory, "rev-parse", "HEAD") != tip:
+        cabeza = git(directory, "rev-parse", "HEAD")
+        if cabeza != tip and not (tip_en_main and _en_main(cabeza)):
             raise ValueError("el worktree avanzó después de entregar")
         _clean(directory)
-    elif data.get("verified") != sha:
+    elif not tip_en_main and data.get("verified") != sha:
         raise ValueError("el worktree desapareció antes del cierre; requiere revisión")
+    relajado = bool(tip_en_main and (not exists or cabeza != tip or "preview" not in data
+                                     or "pr" not in data))
     _integrated(entry, sha, tip)
     import despliegue
     # Estado barato antes de cualquier trabajo (M-154): lo que no se puede
     # desplegar igual se cierra, pero queda visible en el recibo.
     estado_despliegue = despliegue.estado(project, sha)
-    if synchronize:
-        _traer_main(project)
     if not _ancestor(project, sha, git(project, "rev-parse", "refs/heads/main")):
         raise ValueError(f"--integrado {sha[:12]} no está en main: usa un SHA de main que contenga "
                          "la entrega (el tip actual o un ancestro posterior al merge) y repite el cierre")
@@ -273,13 +312,15 @@ def close(root: str, request_id: str, integrated_sha: str, db_path: str, synchro
             raise ValueError("main cambió y --integrado ya no está en main; repite con el SHA actual")
         branch_ref = f"refs/heads/{entry['branch']}"
         present = subprocess.run(["git", "-C", project, "rev-parse", "--verify", branch_ref], capture_output=True, text=True)
-        if present.returncode == 0 and present.stdout.strip() != tip:
+        actual = present.stdout.strip() if present.returncode == 0 else None
+        if actual is not None and actual != tip and not (tip_en_main and _en_main(actual)):
             raise ValueError("la rama avanzó durante el cierre")
         if Path(directory).exists():
-            if git(directory, "rev-parse", "HEAD") != tip:
+            cabeza_cierre = git(directory, "rev-parse", "HEAD")
+            if cabeza_cierre != tip and not (tip_en_main and _en_main(cabeza_cierre)):
                 raise ValueError("el worktree avanzó durante el cierre")
             _clean(directory)
-        preview = data["preview"]
+        preview = data.get("preview")
         extra = _preview_extra(entry, data)
         if extra is not None:
             _integrated(entry, sha, preview["sha"])
@@ -288,12 +329,28 @@ def close(root: str, request_id: str, integrated_sha: str, db_path: str, synchro
             import preview_process
             preview_process.stop(preview)
         data.update(verified=sha, status="verified")
+        if relajado:
+            data["cerrado-por"] = f"integracion-en-main {sha}"
         inbox.write_request(str(path), data)
         if extra is not None and Path(extra).exists():
             git(project, "worktree", "remove", extra)
         _retirar_worktree(project, directory)
-        if present.returncode == 0:
-            git(project, "update-ref", "-d", branch_ref, tip)
+        if actual is not None:
+            git(project, "update-ref", "-d", branch_ref, actual)
+        if subprocess.run(["git", "-C", project, "rev-parse", "--verify",
+                           f"refs/remotes/origin/{entry['branch']}"],
+                          capture_output=True).returncode == 0:
+            remota_sha = git(project, "rev-parse", f"refs/remotes/origin/{entry['branch']}")
+            if _en_main(remota_sha):
+                try:
+                    git(project, "push", "origin", "--delete", entry["branch"])
+                except ValueError as exc:
+                    if "does not exist" not in str(exc) and "not found" not in str(exc).lower():
+                        raise
+                subprocess.run(["git", "-C", project, "fetch", "origin", "--prune", "--quiet"],
+                               capture_output=True)
+            else:
+                data["rama-remota"] = "rama remota con commits fuera de origin/main: no se borra"
         # El cierre libera recursos igual; lo que no puede pasar es que un
         # «integrado sin desplegar» (p. ej. cupo del hosting) quede invisible.
         data.update(status="closed", despliegue=estado_despliegue)
@@ -326,13 +383,24 @@ def _al_dia(project: str, number: int, head: str, candados_ok: str | None = None
 
 
 
+def _ruta_log_post_merge(project: str) -> str:
+    """Log del hijo post-merge (POST-MERGE-FILA punto 2): junto a gates.jsonl.
+
+    Vive en `<gestion>/.sesiones/`, el mismo sitio que el registro de gates,
+    así que el PO lo encuentra al revisar la fila `main-post-merge` del SHA.
+    """
+    import gestion
+    return os.path.join(gestion.raiz_gestion(project), ".sesiones", "post-merge.log")
+
+
 def _lanzar_main_post_merge(project: str, sha: str, ticket: str | None,
                             pr: int | None, root: str, pm: str | None) -> None:
     """Dispara `gate_main_post_merge` en segundo plano, sin bloquear el merge.
 
-    Hijo detached (`start_new_session`, sin stdio): sigue vivo aunque el
-    mergear termine. Punto de sutura para los tests (espían aquí que el merge
-    lanza el gate sin correrlo en el flujo).
+    Hijo detached (`start_new_session`): sigue vivo aunque el mergear termine.
+    Llama directo a `gate_main_post_merge` (la fila `cache` la escribe el gate
+    al cortar por caché, R2) y su stdout/stderr —incluido el error si revienta—
+    se capturan en `<gestion>/.sesiones/post-merge.log`, no en DEVNULL.
     """
     # __file__ aquí es scripts/dw/cierre.py: el hijo necesita scripts/ para
     # `import dev_worktree` (antes era dirname simple porque vivía en scripts/).
@@ -340,9 +408,11 @@ def _lanzar_main_post_merge(project: str, sha: str, ticket: str | None,
     codigo = ("import sys; sys.path.insert(0, %r); import dev_worktree as _dw; "
               "_dw.gate_main_post_merge(%r, %r, ticket=%r, pr=%r, root=%r, pm=%r)"
               % (scripts, project, sha, ticket, pr, root, pm))
-    subprocess.Popen([sys.executable, "-c", codigo], stdin=subprocess.DEVNULL,
-                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                     start_new_session=True)
+    log = _ruta_log_post_merge(project)
+    with open(log, "a", encoding="utf-8") as salida:
+        subprocess.Popen([sys.executable, "-c", codigo], stdin=subprocess.DEVNULL,
+                         stdout=salida, stderr=subprocess.STDOUT,
+                         start_new_session=True)
 
 
 
@@ -386,9 +456,74 @@ def _actualizar_skill_instalada(root: str, pm: str | None, ticket: str | None = 
 _ESPERA_REINTENTO_S = 10  # reintento corto del merge (solo ante Base branch was modified)
 
 
+def _modulos_globales(project: str) -> tuple:
+    """(stems de los módulos CANDADO_GLOBAL, raíz de descubrimiento) o ([], None).
+
+    Los mismos módulos que el gate incluye siempre (marca `CANDADO_GLOBAL =
+    True`, gate.py:432), tanto en la vía completa como en la incremental. Se
+    leen del checkout; sin gate de discovery reescribible no hay forma de
+    correrlos por nombre: ([], None).
+    """
+    import gestion
+    forma = _forma_descubrimiento(gestion.gate(project))
+    if forma is None:
+        return [], None
+    dirdesc = forma[2]
+    raiz = Path(project, dirdesc)
+    if not raiz.is_dir():
+        return [], dirdesc
+    modulos = sorted(
+        p.stem for p in raiz.glob("test*.py")
+        if p.is_file() and _CANDADO_GLOBAL_RE.search(
+            p.read_text(encoding="utf-8", errors="replace")))
+    return modulos, dirdesc
+
+
+def _candados_globales_fusion(project: str, main: str, head: str) -> None:
+    """Corre los CANDADO_GLOBAL sobre la fusión de `head` con `main` antes de mergear.
+
+    Cada rama puede estar verde por separado y su fusión romper un candado
+    global (choque semántico). mergear no corre suites (punto 4), pero este
+    chokepoint corre SOLO los módulos marcados CANDADO_GLOBAL — los mismos que
+    el gate incluye en la vía completa y en la incremental — sobre un worktree
+    temporal de la fusión head↔main. Lo llama `_merge_pr` antes de bifurcar,
+    así cubre el camino al-día y también el sin-regate. Rojo, tope o suite
+    vacía => ValueError con el módulo que falló; no se mergeó. Sin módulos
+    globales (o gate no reescribible) no hace nada.
+    """
+    modulos, dirdesc = _modulos_globales(project)
+    if not modulos:
+        return
+    import contextlib
+    import io
+    tree = git(project, "merge-tree", "--write-tree", "--no-messages",
+               main, head).splitlines()[0].strip()
+    fusion = git(project, "-c", "user.name=gate", "-c", "user.email=gate@local",
+                 "commit-tree", tree, "-p", main, "-p", head,
+                 "-m", "fusion temporal: candados globales")
+    comando = "python3 -m unittest " + " ".join(modulos)
+    anterior = os.environ.get("PYTHONPATH")
+    extra = {"PYTHONPATH": dirdesc + (os.pathsep + anterior if anterior else "")}
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        codigo = _correr_en_temporal(project, fusion, comando, extra_env=extra)
+    salida = buf.getvalue()
+    if salida:
+        sys.stdout.write(salida)
+    if codigo == 0 and not _suite_vacia(codigo, salida):
+        return
+    fallos = _fallos_unittest(salida)
+    culpables = ", ".join(fallos) if fallos else ", ".join(modulos)
+    raise ValueError(
+        f"candado global roto por la fusión con origin/main: {culpables}. "
+        "Las ramas pasaron su gate por separado pero la fusión rompe este candado; "
+        "no se mergeó")
+
+
 
 def _merge_pr(project: str, number: int, head, candados_ok: str | None = None, *,
-              ticket: str | None = None, post_merge: dict | None = None) -> str:
+              ticket: str | None = None, post_merge: dict | None = None,
+              harness_matrix_gate: bool = False) -> str:
     """Mergea (con merge commit) solo el head dado y devuelve el SHA en main; si ya está mergeado,
     no vuelve a mergear. `head` es una función: solo se evalúa si falta el merge.
 
@@ -425,6 +560,9 @@ def _merge_pr(project: str, number: int, head, candados_ok: str | None = None, *
             git(project, "fetch", "origin", "main")
             _traer_revision(project, number, revisado)
             main = git(project, "rev-parse", "refs/remotes/origin/main")
+            _candados_globales_fusion(project, main, revisado)
+            if harness_matrix_gate:
+                _exigir_capacidades_harness(project, main, revisado)
             if not _ancestor(project, main, revisado):
                 limpia, _, _ = _previa_fusion(project, main, revisado)
                 if not limpia:
@@ -451,6 +589,8 @@ def _merge_pr(project: str, number: int, head, candados_ok: str | None = None, *
                     pr_watch._gh(project, "pr", "merge", str(number), "--merge", "--match-head-commit", revisado)
                 resultado, motivo, regate = "ok", "sin-solapamiento", "omitido"
             else:
+                if harness_matrix_gate:
+                    _exigir_capacidades_harness(project, main, revisado)
                 _candados_borrados(project, main, revisado, candados_ok)
                 try:
                     pr_watch._gh(project, "pr", "merge", str(number), "--merge", "--match-head-commit", revisado)
@@ -558,6 +698,7 @@ def _mergear_linea(root: str, name: str, pedidos: list, pr: int, db_path: str,
         _registrar_candados_ok(root, i, candados_ok)
     sha = _merge_pr(entry["project"], pr, lambda: _preview_pr(entry, data, pr, None, require_open=True)["pr_head"],
                     candados_ok, ticket=entry.get("ticket"),
+                    harness_matrix_gate=any(data.get("harness_matrix_gate") for _, data in entradas),
                     post_merge={"root": root, "pm": entry["pm"]})
     try:
         result = close_line(root, name, sha, db_path, synchronize=True)
@@ -621,6 +762,7 @@ def mergear(root: str, request_id: str | None, pr: int | None, db_path: str,
     _registrar_candados_ok(root, request_id, candados_ok)
     sha = _merge_pr(entry["project"], number, lambda: _preview_pr(entry, data, pr, None, require_open=True)["pr_head"],
                     candados_ok, ticket=entry.get("ticket"),
+                    harness_matrix_gate=data.get("harness_matrix_gate", False),
                     post_merge={"root": root, "pm": entry["pm"]})
     try:
         result = close(root, request_id, sha, db_path, synchronize=True)

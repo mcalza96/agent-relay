@@ -18,6 +18,12 @@ from .nucleo import _ancestor, _commit, _link_modules, git
 
 
 GATE_LOCK = "/private/tmp/verificar-commit.lock"
+ENTORNO_SUITE = ("PATH", "HOME", "TMPDIR", "TMP", "TEMP", "LANG", "LC_ALL", "LC_CTYPE")
+# Only stable execution context crosses into the suite.
+# Management, harness and test controls stay outside this allowlist.
+# The incremental selector injects its import path as an explicit argument.
+# The semaphore slot and lock directory are explicit runtime values too.
+# Keep the allowlist closed when adding test-specific controls.
 
 
 # DREAM-UMBRALES §0 (dueño, M-189): el gate deja una fila por corrida en
@@ -168,6 +174,17 @@ def _correr_con_tope(args: list, cwd: str, env: dict | None, tope: int) -> tuple
 
 
 
+def _verdes(project: str, tree: str, marcar: bool = False) -> bool:
+    """Único punto de caché por árbol: dice si ya pasó y, con `marcar`, lo anota."""
+    ruta = Path(git(project, "rev-parse", "--path-format=absolute", "--git-common-dir")) / "scrum-gate-verde"
+    verde = ruta.is_file() and tree in ruta.read_text().split()
+    if marcar and not verde:
+        with ruta.open("a") as f:
+            f.write(tree + "\n")
+    return verde
+
+
+
 def gate(project: str, sha: str, ticket: str | None = None, pr: int | None = None, *,
          etapa: str | None = None, gate_base: str | None = None, clase: str = "mejora") -> str:
     """Veredicto del gate sobre el SHA exacto; verde retorna el SHA, rojo es ValueError.
@@ -181,28 +198,35 @@ def gate(project: str, sha: str, ticket: str | None = None, pr: int | None = Non
     DREAM-UMBRALES §0: cada corrida que corre deja 1 fila en
     `<gestion>/.sesiones/gates.jsonl` (`inicio`, `proyecto`, `ticket`, `pr`,
     `sha` del head gateado, `gate_base` (G: el main sobre el que pasó el gate,
-    MERGE-SIN-REGATE), `tree`, `fallos` (módulos en rojo; [] si verde;
-    None si no se identificaron), `clase` (PREFERENTES: prioridad al pedir cupo),
+    MERGE-SIN-REGATE), `tree`, `fallos` (líneas FAIL/ERROR del runner, o módulos
+    si hay JUnit; [] si verde; None si no se identificaron), `clase` (PREFERENTES: prioridad al pedir cupo),
     `espera_s`, `duracion_s`, `resultado`
     ok|rojo|tope, `carga_1m` al partir).
     `espera_s` es lo que el cupo tardó en conseguirse y `duracion_s` la
     corrida sola (QTEST-6 paso 7: antes la duración incluía la espera).
     El registro
-    es best-effort (ver `_registrar_gate`) y un árbol ya verde en caché no es
-    corrida: no deja fila.
+    es best-effort (ver `_registrar_gate`); con caché verde no corre la suite
+    y, si recibe `etapa`, deja fila `cache` (cubre al post-merge).
     MERGE-ETAPAS: `etapa` (p. ej. "fusionado") marca la fila del gate que corre
     dentro de mergear, sin cambiar el veredicto.
     Punto 6 (gate incremental): un re-registro con corrección mínima deja fila
     `ok-incremental` con `etapa` "incremental" (ver `_gate_incremental`); esas
     filas nunca sirven de base (la base siempre es un gate completo, sin etapa).
     """
-    import gestion
     tip = _commit(project, sha)
     tree = git(project, "rev-parse", f"{tip}^{{tree}}")
-    verdes = Path(git(project, "rev-parse", "--path-format=absolute", "--git-common-dir")) / "scrum-gate-verde"
-    if verdes.is_file() and tree in verdes.read_text().split():
-        return tip  # mismo árbol ya verde: el merge de un head al día no se recompila al cerrar
-    inicio = datetime.now().astimezone().isoformat(timespec="seconds")
+    fila = {"inicio": datetime.now().astimezone().isoformat(timespec="seconds"),
+            "proyecto": os.path.basename(os.path.abspath(project)),
+            "ticket": ticket, "pr": pr, "clase": clase, "sha": tip, "tree": tree,
+            **({"etapa": etapa} if etapa else {}),
+            **({"gate_base": gate_base} if gate_base else {})}
+    if _verdes(project, tree):
+        # Solo con etapa (post-merge) se audita; sin etapa, 0 filas nuevas.
+        if etapa is not None:
+            fila.update(resultado="cache", fallos=[], espera_s=0, duracion_s=0,
+                        carga_1m=_carga_1m(), modo="completa", tests=None)
+            _registrar_gate(project, fila)
+        return tip  # mismo árbol ya verde: no se recompila
     try:
         carga = round(os.getloadavg()[0], 2)
     except OSError:
@@ -231,18 +255,9 @@ def gate(project: str, sha: str, ticket: str | None = None, pr: int | None = Non
             fallos = []
     finally:
         total = time.monotonic() - t0
-        fila = {
-            "inicio": inicio,
-            "proyecto": os.path.basename(os.path.abspath(project)),
-            "ticket": ticket, "pr": pr, "clase": clase,
-            "sha": tip, "tree": tree, "fallos": fallos,
-            "espera_s": round(espera, 2),
-            "duracion_s": round(max(total - espera, 0.0)),
-            "resultado": resultado, "carga_1m": carga, "modo": "completa"}
-        if gate_base is not None:
-            fila["gate_base"] = gate_base
-        if etapa is not None:
-            fila["etapa"] = etapa
+        fila.update(fallos=fallos, espera_s=round(espera, 2),
+                    duracion_s=round(max(total - espera, 0.0)),
+                    resultado=resultado, carga_1m=carga, modo="completa")
         if politica is not None:
             resumen, avisos = politica
             if resumen is not None:
@@ -250,8 +265,7 @@ def gate(project: str, sha: str, ticket: str | None = None, pr: int | None = Non
             fila["avisos"] = avisos
         _anotar_conteo(fila, salida)
         _registrar_gate(project, fila)
-    with verdes.open("a") as f:
-        f.write(tree + "\n")
+    _verdes(project, tree, marcar=True)
     return tip
 
 
@@ -288,26 +302,20 @@ def _verificar_gate(project: str, tip: str):
 
 # Punto 6 (gate incremental, dueño 2026-11-20): la selección vive aquí y la
 # única lista de compartidos es COMPARTIDOS (junto a ES_TEST, un solo lugar).
-_FALLO_RE = re.compile(r"^(?:FAIL|ERROR): \S+ \(([^()]*)\)", re.MULTILINE)
+_FALLO_RE = re.compile(r"^(?:FAIL|ERROR): .+$", re.MULTILINE)
 
 
 
 def _fallos_unittest(salida: str) -> list | None:
-    """Módulos con tests en rojo en una salida de `python -m unittest`.
-
-    Devuelve la lista ordenada (p. ej. `["test_dev_worktree"]`) o None si no se
-    pudo identificar (sin líneas FAIL/ERROR, o módulo punteado ajeno al
-    descubrimiento plano): ante la duda el re-registro corre suite completa.
-    """
-    if not salida:
+    """Líneas FAIL/ERROR del runner principal (el de más tests): sin JUnit el
+    conteo dice «2 fallidos» pero no dice cuáles; ignora resúmenes anidados."""
+    ran = list(_RAN_RE.finditer(salida or ""))
+    if not ran:
         return None
-    modulos = set()
-    for m in _FALLO_RE.finditer(salida):
-        partes = m.group(1).split(".")
-        if len(partes) != 2:
-            return None  # punteado (loader, subpaquete): no es el plano test_*
-        modulos.add(partes[0])
-    return sorted(modulos) or None
+    fin = max(ran, key=lambda m: int(m.group(1))).start()
+    resumenes = list(_RESUMEN_RE.finditer(salida, 0, fin))
+    inicio = resumenes[-1].end() if resumenes else 0
+    return [m.group(0).strip() for m in _FALLO_RE.finditer(salida, inicio, fin)] or None
 
 
 
@@ -559,8 +567,7 @@ def _gate_incremental(project: str, tip: str, modulos: list, base: str, ticket: 
     import shlex
     tip = _commit(project, tip)
     tree = git(project, "rev-parse", f"{tip}^{{tree}}")
-    verdes = Path(git(project, "rev-parse", "--path-format=absolute", "--git-common-dir")) / "scrum-gate-verde"
-    if verdes.is_file() and tree in verdes.read_text().split():
+    if _verdes(project, tree):
         return tip  # mismo árbol ya verde: no se re-corre
     comando = gestion.gate(project)
     reescrito = _comando_incremental(comando, modulos)
@@ -580,48 +587,41 @@ def _gate_incremental(project: str, tip: str, modulos: list, base: str, ticket: 
     espera = 0.0
     salida = ""
     anterior = os.environ.get("PYTHONPATH")
-    os.environ["PYTHONPATH"] = dirdesc + (os.pathsep + anterior if anterior else "")
     try:
-        try:
-            import suite_semaforo
-            with suite_semaforo.con_cupo(preferente=clase == "bug") as espera:
-                buf = io.StringIO()
-                with contextlib.redirect_stdout(buf):
-                    codigo = _correr_en_temporal(project, tip, shlex.join(argv))
-                salida = buf.getvalue()
-                if salida:
-                    sys.stdout.write(salida)
-                if codigo:
-                    resultado = "rojo"
-                    fallos = _fallos_unittest(salida)
-                    raise ValueError(f"gate incremental rechazado ({codigo}); se conserva el worktree")
-                resultado = "ok-incremental"
-                fallos = []
-        except TopeExcedido:
-            resultado = "tope"
-            raise
-        finally:
-            total = time.monotonic() - t0
-            fila = {
-                "inicio": inicio,
-                "proyecto": os.path.basename(os.path.abspath(project)),
-                "ticket": ticket, "pr": pr, "clase": clase,
-                "sha": tip, "tree": tree,
-                "etapa": "incremental", "base": base, "modulos": modulos,
-                "gate_base": gate_base,
-                "espera_s": round(espera, 2),
-                "duracion_s": round(max(total - espera, 0.0)),
-                "resultado": resultado, "fallos": fallos, "carga_1m": carga,
-                "modo": "incremental"}
-            _anotar_conteo(fila, salida)
-            _registrar_gate(project, fila)
+        import suite_semaforo
+        with suite_semaforo.con_cupo(preferente=clase == "bug") as espera:
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                codigo = _correr_en_temporal(project, tip, shlex.join(argv), extra_env={
+                    "PYTHONPATH": dirdesc + (os.pathsep + anterior if anterior else "")})
+            salida = buf.getvalue()
+            if salida:
+                sys.stdout.write(salida)
+            if codigo:
+                resultado = "rojo"
+                fallos = _fallos_unittest(salida)
+                raise ValueError(f"gate incremental rechazado ({codigo}); se conserva el worktree")
+            resultado = "ok-incremental"
+            fallos = []
+    except TopeExcedido:
+        resultado = "tope"
+        raise
     finally:
-        if anterior is None:
-            os.environ.pop("PYTHONPATH", None)
-        else:
-            os.environ["PYTHONPATH"] = anterior
-    with verdes.open("a") as f:
-        f.write(tree + "\n")
+        total = time.monotonic() - t0
+        fila = {
+            "inicio": inicio,
+            "proyecto": os.path.basename(os.path.abspath(project)),
+            "ticket": ticket, "pr": pr, "clase": clase,
+            "sha": tip, "tree": tree,
+            "etapa": "incremental", "base": base, "modulos": modulos,
+            "gate_base": gate_base,
+            "espera_s": round(espera, 2),
+            "duracion_s": round(max(total - espera, 0.0)),
+            "resultado": resultado, "fallos": fallos, "carga_1m": carga,
+            "modo": "incremental"}
+        _anotar_conteo(fila, salida)
+        _registrar_gate(project, fila)
+    _verdes(project, tree, marcar=True)
     return tip
 
 
@@ -740,7 +740,7 @@ def _politica_tests(project: str, temporal: str):
 
 
 def _correr_en_temporal(project: str, tip: str, comando: str, preparar=None, tope: int | None = None,
-                        despues=None):
+                        despues=None, extra_env=None):
     """Corre `comando` en un worktree temporal limpio de `tip` (bajo el semáforo
     de suites: un cupo por proceso, ver `suite_semaforo`) y lo retira.
     `preparar(directorio)` ajusta el árbol antes de correr; devuelve el código de salida.
@@ -765,9 +765,9 @@ def _correr_en_temporal(project: str, tip: str, comando: str, preparar=None, top
             _link_modules(project, temporal)
             if preparar:
                 preparar(temporal)
-            entorno = {k: v for k, v in os.environ.items()
-                       if k not in (suite_semaforo.SLOT_ENV, suite_semaforo.HIJO_ENV)}
+            entorno = {k: os.environ[k] for k in ENTORNO_SUITE if k in os.environ}
             entorno["VERIFICAR_COMMIT_LOCK_DIR"] = os.path.join(base, "lock")
+            entorno.update(extra_env or {})
             if indice is not None:
                 entorno[suite_semaforo.SLOT_ENV] = str(indice)
                 entorno[suite_semaforo.HIJO_ENV] = "1"
