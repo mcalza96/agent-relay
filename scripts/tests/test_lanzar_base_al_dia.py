@@ -42,13 +42,16 @@ class LineaAlDiaTest(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def test_exigir_linea_al_dia_rechaza_linea_atras_con_remedio(self):
-        with mock.patch.object(dw_entrega, "line", return_value={"branch": "pm/linea-x"}), \
+    def test_exigir_linea_al_dia_sincroniza_linea_atrasada(self):
+        with mock.patch.object(dw_entrega, "line", return_value={"branch": "pm/linea-x", "directory": "/wt/linea-x"}), \
              mock.patch.object(dw_entrega, "git", return_value=TIP_LINEA) as git_mock, \
-             mock.patch.object(dw_entrega, "_ancestor", return_value=False):
-            with self.assertRaisesRegex(ValueError, r"linea sincronizar .*--linea linea-x"):
-                dw_entrega._exigir_linea_al_dia(self.root, self.entry, self.entry["project"], MAIN)
-        git_mock.assert_called_once()
+             mock.patch.object(dw_entrega, "_ancestor", return_value=False), \
+             mock.patch.object(dw_lineas, "sync_line") as sync:
+            self.assertIsNone(dw_entrega._exigir_linea_al_dia(self.root, self.entry, self.entry["project"], MAIN))
+        # Solo se consulta el SHA de la línea: la prelectura de MERGE_HEAD se retiró
+        # porque el aborto vive en sync_line, bajo el launch_lock que inició el merge.
+        git_mock.assert_called_once_with(self.entry["project"], "rev-parse", "refs/heads/pm/linea-x^{commit}")
+        sync.assert_called_once_with(self.root, "linea-x", abort_on_conflict=True)
 
     def test_exigir_linea_al_dia_acepta_linea_que_contiene_main(self):
         with mock.patch.object(dw_entrega, "line", return_value={"branch": "pm/linea-x"}), \
@@ -63,17 +66,49 @@ class LineaAlDiaTest(unittest.TestCase):
             self.assertIsNone(dw_entrega._exigir_linea_al_dia(self.root, entry, entry["project"], MAIN))
         git_mock.assert_not_called()
 
-    def test_prepare_rechaza_pedido_en_linea_atrasada(self):
+    def test_linea_atrasada_no_bloquea_preparacion_por_estar_atrasada(self):
+        ln = {"branch": "pm/linea-x", "directory": "/wt/linea-x",
+              "project": self.entry["project"], "pm": self.entry["pm"]}
+        gitdir = Path(self.tmp.name) / "gitdir"
+        gitdir.mkdir()
         with mock.patch.object(dw_entrega, "_binding", return_value=self.entry["project"]), \
              mock.patch.object(install, "install", return_value=[]), \
              mock.patch.object(install, "modo_auto_hospedado", return_value=False), \
              mock.patch.object(dw_entrega, "_main_fresco", return_value=MAIN), \
              mock.patch.object(dw_entrega, "_validar_base_consumidor", return_value=None), \
-             mock.patch.object(dw_entrega, "line", return_value={"branch": "pm/linea-x"}), \
+             mock.patch.object(dw_entrega, "_location", return_value=(self.entry["directory"], self.entry["branch"])), \
+             mock.patch.object(dw_entrega, "line", return_value=ln), \
              mock.patch.object(dw_entrega, "git", return_value=TIP_LINEA), \
-             mock.patch.object(dw_entrega, "_ancestor", return_value=False):
-            with self.assertRaisesRegex(ValueError, r"atrasa origin/main.*linea sincronizar"):
-                dw_entrega.prepare(self.root, dict(self.entry))
+             mock.patch.object(dw_entrega, "_ancestor", return_value=False), \
+             mock.patch.object(dw_lineas, "sync_line") as sync, \
+             mock.patch.object(dw_entrega, "_gitdir", return_value=gitdir), \
+             mock.patch.object(dw_entrega, "_link_modules"):
+            resultado = dw_entrega.prepare(self.root, dict(self.entry))
+        self.assertEqual(resultado["base"], TIP_LINEA)
+        sync.assert_called_once_with(self.root, "linea-x", abort_on_conflict=True)
+
+    def test_linea_de_otro_pm_o_proyecto_se_rechaza_antes_de_sincronizar(self):
+        for campo, valor in (("pm", "PM-otro"), ("project", "/otro/app")):
+            with self.subTest(campo=campo):
+                ln = {"branch": "pm/linea-x", "directory": "/wt/linea-x",
+                      "project": self.entry["project"], "pm": self.entry["pm"]}
+                ln[campo] = valor
+                with mock.patch.object(dw_entrega, "_binding", return_value=self.entry["project"]), \
+                     mock.patch.object(install, "install", return_value=[]), \
+                     mock.patch.object(install, "modo_auto_hospedado", return_value=False), \
+                     mock.patch.object(dw_entrega, "_main_fresco", return_value=MAIN), \
+                     mock.patch.object(dw_entrega, "_validar_base_consumidor", return_value=None), \
+                     mock.patch.object(dw_entrega, "_location", return_value=(self.entry["directory"], self.entry["branch"])), \
+                     mock.patch.object(dw_entrega, "line", return_value=ln), \
+                     mock.patch.object(dw_entrega, "git") as git_mock, \
+                     mock.patch.object(dw_entrega, "_ancestor", return_value=False), \
+                     mock.patch.object(dw_lineas, "sync_line") as sync, \
+                     mock.patch.object(dw_entrega, "_gitdir", return_value=Path(self.tmp.name)), \
+                     mock.patch.object(dw_entrega, "_link_modules"):
+                    with self.assertRaisesRegex(ValueError, "es de otro PM o proyecto"):
+                        dw_entrega.prepare(self.root, dict(self.entry))
+                sync.assert_not_called()
+                git_mock.assert_not_called()  # ni se lee ni se muta la rama de la línea
 
 
 class AbortarPreEntregaTest(unittest.TestCase):
