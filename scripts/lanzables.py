@@ -25,9 +25,6 @@ from dw.congela import _congelado
 DEP_RE = re.compile(r"\b[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+\b")  # IDs en Depends on
 DEP_CAMPO_RE = re.compile(r"\bdepende\s*:\s*(.+)", re.IGNORECASE)  # `depende: T1, T2`
 NO_LANZAR_RE = re.compile(r"\b(?:no|sin)\s+lanzar\b|\bno\s+se\s+lanza\b", re.IGNORECASE)
-CUPO_TOPE_DEV = 10  # MAX_GLOBAL del lanzador; el núcleo no importa adapters
-ENTREGA_TERMINAL = ("closed", "superseded", "descartado", "finished", "verified")
-
 
 def _archivos_ticket(gestion: str, ticket: str) -> tuple[bool, set[str]]:
     """(encontrado, rutas en backticks de la seccion Files del ticket).
@@ -88,33 +85,14 @@ def _deps_fila(celdas: list[str], ticket: str) -> list[str]:
 
 
 def _activos_por_pm(root: str) -> tuple[int, set[str]]:
-    """(devs en vuelo, PMs ocupados) desde los registros de lanzamiento.
-
-    Sin leer la base de opencode: cuenta sesiones no procesadas por el reap y
-    con recibo no terminal, mas pedidos en cola/reclamados aun no registrados.
-    """
-    from inbox import devs_procesados, launch_records  # perezoso: inbox importa lanzables
-    procesados = devs_procesados(root)
+    """(devs en vuelo, PMs ocupados): el predicado del nucleo mas la cola."""
+    from inbox import launch_records  # perezoso: inbox importa lanzables
+    from wake_nucleo import estado_pedido, vivo_para  # perezoso: inbox importa lanzables
     registros = launch_records(root)
     ids = {e.get("id") for e in registros}
     activos, ocupados = 0, set()
-
-    def vivo(e: dict) -> bool:
-        sid = e.get("session")
-        if not sid or sid in procesados or e.get("status") in ENTREGA_TERMINAL:
-            return False
-        pid = e.get("id")
-        if pid:
-            try:
-                with open(os.path.join(root, ".lanzar", pid + ".delivery"), encoding="utf-8") as f:
-                    if json.load(f).get("status") in ENTREGA_TERMINAL:
-                        return False
-            except (OSError, ValueError):
-                pass
-        return True
-
     for e in registros:
-        if vivo(e):
+        if vivo_para(estado_pedido(e, root), cupo=True):
             activos += 1
             if e.get("pm"):
                 ocupados.add(e["pm"])
@@ -148,6 +126,7 @@ def lanzables(gestion: str) -> list[dict]:
     otra funcion ni otra lista (single point of edit).
     """
     from inbox import _empieza, _estado, _filas_status, mailboxes  # perezoso: inbox importa lanzables
+    from wake_nucleo import MAX_GLOBAL  # perezoso: el tope vive en el nucleo, no en adapters
     root = os.path.join(gestion, "inbox")
     filas = _filas_status(gestion)
     por_ticket, cerrados = _lanzables_y_oportunidades_datos(filas)
@@ -177,7 +156,7 @@ def lanzables(gestion: str) -> list[dict]:
             motivo = "sin PM dueño para la lane"
         elif pm in ocupados:
             motivo = "PM ocupado"
-        elif activos >= CUPO_TOPE_DEV:
+        elif activos >= MAX_GLOBAL:
             motivo = "sin cupo"
         else:
             deps = [d for d in _deps_fila(celdas, t) if d not in cerrados]
@@ -217,16 +196,15 @@ def _pm_de_lane(lane: str, pms: list[str]) -> str | None:
 def _entregas_abiertas(root: str) -> list[tuple[str, str, dict, str | None, str | None]]:
     """(id, ruta, recibo, pm, ticket) de cada `.lanzar/*.delivery` no final.
 
-    Final = closed, superseded o descartado (un PR registrado vive en un
-    recibo delivered: sin PR registrado no hay entrega abierta con pr).
-    El pm sale del lanzamiento (`.lanzar/log` por id) o, sin el, de la linea
-    del recibo; el ticket sale del lanzamiento.
+    El pm y el ticket salen del lanzamiento, vivo o ya archivado.
     """
-    from inbox import launch_records  # perezoso: inbox importa lanzables
-    try:
-        registros = {e.get("id"): e for e in launch_records(root)}
-    except Exception:
-        registros = {}
+    registros = {}
+    for ruta in ("log", os.path.join("archivo", "log")):
+        try:
+            with open(os.path.join(root, ".lanzar", ruta), encoding="utf-8") as f:
+                registros.update({e.get("id"): e for e in map(json.loads, f)})
+        except (OSError, ValueError):
+            pass
     duenas: dict[str, str] = {}
     try:
         rutas = sorted(glob.glob(os.path.join(root, ".lineas", "*.json")))
@@ -259,12 +237,7 @@ def _entregas_abiertas(root: str) -> list[tuple[str, str, dict, str | None, str 
 
 
 def _archivos_pr_por_pm(gestion: str, abiertas: list) -> dict[str, set[str]]:
-    """Archivos de los tickets con PR registrado, por PM dueno.
-
-    Sirve para el choque de lanzables: un ticket pendiente que toque un
-    archivo del PR abierto de su linea no es lanzable mientras el PR siga
-    abierto (se congela la linea, no el trabajo).
-    """
+    """Archivos de los tickets con PR registrado, por PM dueno (choque de lanzables)."""
     por_pm: dict[str, set[str]] = {}
     for _pid, _path, datos, pm, ticket in abiertas:
         if "pr" not in datos or not pm or not ticket:

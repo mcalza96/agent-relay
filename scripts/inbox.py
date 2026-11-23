@@ -22,9 +22,9 @@ from dataclasses import dataclass
 import pm_sessions
 import umbrales
 from dw.congela import exigir_descongelado
-# Elegibilidad en un solo lugar (CUPO-OCIOSO R4). CUPO_TOPE_DEV se reexporta
-# porque test_cupo_ocioso.py:126 lo lee como `inbox.CUPO_TOPE_DEV`.
-from lanzables import (CUPO_TOPE_DEV, _archivos_ticket, _deps_fila,
+# Elegibilidad en un solo lugar (CUPO-OCIOSO R4). El tope único lo lee
+# lanzables de wake_nucleo.MAX_GLOBAL; CUPO_TOPE_DEV se borró de aquí y de allí.
+from lanzables import (_archivos_ticket, _deps_fila,
                        _entregas_abiertas, _lanzables_y_oportunidades_datos, lanzables)
 
 try:
