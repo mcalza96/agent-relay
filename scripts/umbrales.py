@@ -137,6 +137,13 @@ cuota_reanudar = 60
 # en reap.jsonl; no la toma el codigo ni un test.
 reap_intervalo_s = 10 * 60
 
+# RECIBO-PR-TERMINAL (ampliacion M-2096): una linea sin dev y sin movimiento
+# mas de esto se ofrece al PO para descarte. Fuera de POR_DEFECTO por el mismo
+# candado que reap_alarma_s/cuota_reanudar: esa lista es literal y test_umbrales
+# la compara completa. Lo lee `inbox._oportunidades`; el indicador de lineas
+# quietas por PM alimenta a MEJORA-CICLO.
+LINEA_QUIETA_MIN = 30
+
 # Defaults for improvement-cycle snapshots; keep operational thresholds intact.
 MEJORA_POR_DEFECTO = {"intervalo_h": 1, "n_minima": 5}
 

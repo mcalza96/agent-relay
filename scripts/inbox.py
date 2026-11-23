@@ -1215,9 +1215,7 @@ def _linea_en_main(project: str, branch: str, base: str | None) -> str | None:
 
 
 def _oportunidades(root: str, gestion: str, today: datetime.datetime, db, estado: dict,
-                   filas: list[tuple[str, str, list[str]]],
-                   previo: dict[str, tuple[bool, bool]],
-                   lanz: list[dict] | None = None,
+                   filas: list, previo: dict, lanz: list[dict] | None = None,
                    cupo: tuple[str, str] = ("", "")) -> tuple[list[str], list[str]]:
     """Lista de oportunidades para el PO (PO-PROACTIVO):
 
@@ -1229,13 +1227,14 @@ def _oportunidades(root: str, gestion: str, today: datetime.datetime, db, estado
        claude en corridas ANTERIORES (`previo`) y sigue igual.
     4. trabas: pending cuya dependencia murio (todas sus filas en estado
        terminal sin estar cerrada: no se va a entregar nunca).
-
-    Un solo mensaje [oportunidades] al PO, una linea por item con comando o
-    accion; solo si la lista cambia (firma), nada si esta vacia.
+    Un solo [oportunidades] al PO por item; solo si la firma cambia, nada si esta vacia.
     """
     umbral_espera = umbrales.leer(root)["po_espera_min"]
     por_ticket, cerrados = _lanzables_y_oportunidades_datos(filas)
     abiertas = _entregas_abiertas(root)
+    from pr_watch import oportunidades_lineas_quietas  # import diferido: pr_watch importa inbox
+    items_q, flags_q = oportunidades_lineas_quietas(
+        root, today, db, _decisiones_pendientes(root, _corte_arranque(estado, today)))
     if lanz is None:
         lanz = lanzables(gestion)
     items: list[tuple[str, str]] = []  # (linea del mensaje, etiqueta corta)
@@ -1285,12 +1284,13 @@ def _oportunidades(root: str, gestion: str, today: datetime.datetime, db, estado
             quieto = (ahora - os.path.getmtime(path)) / umbrales.SEG_POR_MIN
         except OSError:
             continue
-        if quieto <= umbral_espera:
-            continue
+        if quieto <= umbral_espera: continue
         items.append(
             (f"espera: PR #{datos['pr']} ({ticket or pid}) registrado hace {quieto:.0f} min "
              f"sin merge. Accion: avisa a claude para que revise y mergee "
              f"(el PO no mergea)", f"PR #{datos['pr']}"))
+
+    items.extend(items_q)
 
     vistos = estado.get("vigilancia")
     if isinstance(vistos, dict):
@@ -1326,7 +1326,7 @@ def _oportunidades(root: str, gestion: str, today: datetime.datetime, db, estado
         lineas = ["oportunidades: ninguna"]
     else:
         lineas = [f"oportunidad: {texto}" for texto, _ in items]
-    flags: list[str] = []
+    flags: list[str] = list(flags_q)
     opo = estado.setdefault("oportunidades", {})
     if not isinstance(opo, dict):
         opo = estado["oportunidades"] = {}

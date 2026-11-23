@@ -14,7 +14,7 @@ import sys
 import tempfile
 import time
 from .nucleo import _ancestor, _commit, _link_modules, git
-
+from .fallos import _RAN_RE, _RESUMEN_RE, _fallos_unittest  # re-export: cierre.py lo importa de aquí
 
 
 GATE_LOCK = "/private/tmp/verificar-commit.lock"
@@ -50,6 +50,26 @@ def _registrar_gate(project: str, fila: dict) -> None:
         print(f"aviso: no se pudo registrar el gate en {GATES}: {exc}",
               file=sys.stderr)
 
+
+def _guardar_log_rojo(project: str, fila: dict, salida: str) -> None:
+    """Sin nombre de test, deja el tail del rojo para no repetir la suite.
+
+    Best-effort como `_registrar_gate`: si falla, avisa pero el gate NO cambia.
+    """
+    if fila.get("resultado") not in ("rojo", "tope") or fila.get("fallos") is not None or not salida:
+        return
+    import gestion
+    pr = fila.get("pr") or "sin-pr"
+    sha = (fila.get("sha") or "sin-sha")[:12]
+    base = os.path.join(gestion.raiz_gestion(project), ".sesiones", "gate-logs")
+    try:
+        os.makedirs(base, exist_ok=True)
+        ruta = os.path.join(base, f"{pr}-{sha}.log")
+        with open(ruta, "w", encoding="utf-8") as f:
+            f.writelines(salida.splitlines(keepends=True)[-200:])
+        fila["fallos_log"] = ruta
+    except Exception as exc:
+        print(f"aviso: no se pudo guardar el log del gate rojo: {exc}", file=sys.stderr)
 
 
 def _candado_ruta() -> str:
@@ -258,6 +278,7 @@ def gate(project: str, sha: str, ticket: str | None = None, pr: int | None = Non
                 fila["junit"] = resumen
             fila["avisos"] = avisos
         _anotar_conteo(fila, salida)
+        _guardar_log_rojo(project, fila, salida)
         _registrar_gate(project, fila)
     _verdes(project, tree, marcar=True)
     return tip
@@ -292,29 +313,6 @@ def _verificar_gate(project: str, tip: str):
             codigo, politica = _correr_en_temporal(project, tip, comando, tope=tope,
                                                    despues=lambda temporal: _politica_tests(project, temporal))
     return codigo, politica, buf.getvalue()
-
-
-# Punto 6 (gate incremental, dueño 2026-11-20): la selección vive aquí y la
-# única lista de compartidos es COMPARTIDOS (junto a ES_TEST, un solo lugar).
-_FALLO_RE = re.compile(r"^(?:FAIL|ERROR): .+$", re.MULTILINE)
-
-
-
-def _fallos_unittest(salida: str) -> list | None:
-    """Líneas FAIL/ERROR del runner principal (el de más tests): sin JUnit el
-    conteo dice «2 fallidos» pero no dice cuáles; ignora resúmenes anidados."""
-    ran = list(_RAN_RE.finditer(salida or ""))
-    if not ran:
-        return None
-    fin = max(ran, key=lambda m: int(m.group(1))).start()
-    resumenes = list(_RESUMEN_RE.finditer(salida, 0, fin))
-    inicio = resumenes[-1].end() if resumenes else 0
-    return [m.group(0).strip() for m in _FALLO_RE.finditer(salida, inicio, fin)] or None
-
-
-
-_RAN_RE = re.compile(r"^Ran (\d+) tests? in ", re.MULTILINE)
-_RESUMEN_RE = re.compile(r"^(?:OK|FAILED)\b(?: \(([^)]*)\))?", re.MULTILINE)
 
 
 def _conteo_unittest(salida: str) -> dict | None:
@@ -614,6 +612,7 @@ def _gate_incremental(project: str, tip: str, modulos: list, base: str, ticket: 
             "resultado": resultado, "fallos": fallos, "carga_1m": carga,
             "modo": "incremental"}
         _anotar_conteo(fila, salida)
+        _guardar_log_rojo(project, fila, salida)
         _registrar_gate(project, fila)
     _verdes(project, tree, marcar=True)
     return tip

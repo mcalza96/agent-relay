@@ -8,4 +8,4 @@
 # (adapters/opencode/wake.py es adapter, fuera del candado del nucleo).
 scripts/dream.py:2075
 scripts/inbox.py:1672
-scripts/dw/gate.py:1238
+scripts/dw/gate.py:1237
