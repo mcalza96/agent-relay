@@ -2,6 +2,8 @@
 """Instala entradas mínimas; nunca copia la implementación. --check detecta réplicas."""
 import argparse
 import os
+import shlex
+import sys
 from pathlib import Path
 
 from gestion import raiz_gestion, modo_relay, ruta_binario
@@ -145,6 +147,29 @@ def entradas_plugins() -> dict:
             if not relative.startswith("scripts/")}
 
 
+def comando_ancla() -> str:
+    """El comando canónico que imprime el ancla; install no sabe qué imprime."""
+    return shlex.join([sys.executable, str(Path(__file__).resolve().with_name("relay.py")),
+                       "ancla"])
+
+
+def conectar_anclas(project, comando=None) -> list:
+    """Llama a conectar_ancla por cada harness registrado; devuelve los False.
+
+    Los nombres salen del puerto (`harness.registrados`), nunca de un literal
+    aquí. Un fallo no ensucia `install()`: el reporte va aparte y la instalación
+    de entradas sigue siendo verificable con `check=True`.
+    """
+    try:
+        import harness as puerto
+        base = str(Path(__file__).resolve().parent.parent / "adapters")
+        comando = comando or comando_ancla()
+        return [nombre for nombre in puerto.registrados(base)
+                if not puerto.conectar_ancla(str(project), comando, nombre, base)]
+    except Exception:
+        return []
+
+
 def install(project, check=False, replace=False, modo=None):
     errors = []
     auto = modo_auto_hospedado(project)
@@ -177,6 +202,10 @@ def install(project, check=False, replace=False, modo=None):
     replicas = Path(raiz_gestion(str(project))) / "adapters/opencode"
     if replicas.exists():
         errors.extend(str(p) for p in replicas.rglob("*") if p.is_file())
+    if not check:
+        fallidos = conectar_anclas(project)
+        if fallidos:
+            print("ancla no conectada en: " + ", ".join(fallidos), file=sys.stderr)
     return errors
 
 
