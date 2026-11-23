@@ -94,6 +94,15 @@ class RevisarTest(unittest.TestCase):
             status.marcar(self.tmp.name, "TMP-1", "closed", "x" * 300)
         self.assertEqual(estado_de(self.ruta, 1), "reported")
 
+    def test_marcar_falla_con_estado_fuera_del_flujo(self):
+        # Candado R5: un STATUS con un estado fuera de status.FLUJO no se mueve
+        # (el tablero lo corrige a mano una vez; `check` lo marca).
+        with open(self.ruta, "w", encoding="utf-8") as f:
+            f.write(tablero(["launched 2026-11-21 (pedido en curso)"]))
+        with self.assertRaisesRegex(ValueError, "fuera del flujo"):
+            status.marcar(self.tmp.name, "TMP-1", "closed")
+        self.assertEqual(estado_de(self.ruta, 1), "launched 2026-11-21 (pedido en curso)")
+
 
 class FocusTableroTest(unittest.TestCase):
     def setUp(self):
