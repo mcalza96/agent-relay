@@ -6,9 +6,16 @@ GATE_LOCK en scripts/dw/gate.py). Sin esto, un test que corre gate() duerme
 de a 5 s en _tomar_candado() si otro gate o suite en la misma maquina tiene el
 candado tomado (asi salio el outlier de 397 s de la medicion de claude).
 
+Igual aislamiento para el semaforo de suites (SEMAFORO-TESTS): despues de que
+`reclamar_para_suite` tome/herede el cupo REAL de la suite completa, se fija
+SCRUM_SUITES_DIR a un tempdir del proceso. Lo que corre DENTRO de los tests
+(register_pr -> _rojo_sin_fix -> _correr_en_temporal -> con_cupo) usa el
+temporal y nunca espera un cupo de la maquina. La suite completa ya pidio el
+real antes del cambio; `soltar_reclamo` lo libera en su directorio de origen.
+
 Comportamiento identico salvo el aislamiento: los tests que fijan su propio
-VERIFICAR_COMMIT_LOCK_DIR con patch.dict (test_dev_worktree.py, test_gate_cache.py,
-test_rojo_sin_fix.py) lo siguen haciendo despues del import y no se ven afectados.
+VERIFICAR_COMMIT_LOCK_DIR / SCRUM_SUITES_DIR con patch.dict lo siguen haciendo
+despues del import y no se ven afectados.
 """
 import atexit
 import os
@@ -175,6 +182,20 @@ _sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..
 import suite_semaforo as _semaforo
 
 _modo_cupo, _indice_cupo, _espera_cupo = _semaforo.reclamar_para_suite(_sys.argv)
+
+# SEMAFORO-TESTS: a partir de aqui todo lo que corra dentro de los tests usa
+# un semaforo propio. El reclamo de arriba ya se hizo contra el directorio real
+# (o heredó el del gate); por eso el cambio va DESPUES. Se registra antes que
+# `soltar_reclamo` (atexit es LIFO) para que el cupo real se suelte primero.
+_SUITES_DIR = tempfile.mkdtemp(prefix="suites-semaforo-tests-")
+os.environ[_semaforo.DIR_ENV] = _SUITES_DIR
+
+
+def _limpiar_suites() -> None:
+    shutil.rmtree(_SUITES_DIR, ignore_errors=True)
+
+
+atexit.register(_limpiar_suites)
 
 if _modo_cupo == "nuevo":
     print(f"[semaforo-suites] cupo {_indice_cupo + 1}/{_semaforo.TOPE_SUITES} "
