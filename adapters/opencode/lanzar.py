@@ -19,6 +19,7 @@ _RAIZ = os.path.dirname(os.path.abspath(__file__))
 _SCRIPTS = os.path.normpath(os.path.join(_RAIZ, "../../scripts"))
 sys.path.insert(0, _SCRIPTS)
 import inbox  # noqa: E402
+from pid_vivo import pid_vivo  # noqa: E402
 
 _NUCLEO = "lanzar_nucleo"
 nucleo = sys.modules.get(_NUCLEO)
@@ -85,15 +86,11 @@ def _reconcile_claims(root: str, db_path: str | None = None) -> None:
         sid = prior.get("session") if prior else _fallback_session_id(db_path, entry)
         if sid:
             nucleo._record_session_locked(root, entry, sid)
-        elif entry.get("launcher_pid") and entry.get("status") == "launching":
-            try:
-                os.kill(entry["launcher_pid"], 0)
-            except ProcessLookupError:
-                entry.update(status="uncertain", error="el lanzador terminó sin registrar sesión")
-                inbox.write_request(path, entry)
-                nucleo._notify_launch_error(root, entry, "inicio incierto tras caída; reserva retenida, requiere reconciliación")
-            except PermissionError:
-                pass  # No demostrar la muerte del proceso no permite liberar su reserva.
+        elif (entry.get("launcher_pid") and entry.get("status") == "launching"
+              and not pid_vivo(entry["launcher_pid"])):
+            entry.update(status="uncertain", error="el lanzador terminó sin registrar sesión")
+            inbox.write_request(path, entry)
+            nucleo._notify_launch_error(root, entry, "inicio incierto tras caída; reserva retenida, requiere reconciliación")
 
 
 nucleo.PROPIO = PROPIO

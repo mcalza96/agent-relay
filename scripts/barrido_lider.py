@@ -34,6 +34,7 @@ import hashlib
 import os
 import tempfile
 import time
+from pid_vivo import pid_vivo
 
 TTL_S = 150  # 2,5 ticks de 60 s: un tick lento no pierde el liderazgo
 DIR_ENV = "AGENT_RELAY_BARRIDO_DIR"  # solo tests: directorio que crea el test
@@ -62,21 +63,6 @@ def leer(path: str) -> dict | None:
             or not isinstance(actual.get("ts"), (int, float))):
         return None
     return actual
-
-
-def vivo(pid) -> bool:
-    """Si el pid sigue corriendo (kill 0: EPERM también es vivo)."""
-    if not isinstance(pid, int):
-        return False
-    if pid == os.getpid():
-        return True
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    return True
 
 
 def _datos(yo: int, buzon: str, ahora: float) -> bytes:
@@ -162,7 +148,7 @@ def _relevar(path: str, yo: int, buzon: str, ahora: float, es_vivo) -> bool:
 
 
 def soy_lider(buzon: str, *, yo: int | None = None,
-              ahora: float | None = None, es_vivo=vivo) -> bool:
+              ahora: float | None = None, es_vivo=pid_vivo) -> bool:
     """True si esta instancia corre el barrido de `buzon` (y refresca su latido).
 
     El líder suele ser el plugin (inbox.js), que guarda SU pid y lanza
