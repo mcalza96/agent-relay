@@ -21,19 +21,21 @@ export function logBloqueo(root, sessionID, cmd, regla, extra = "") {
   } catch {}
 }
 
-export function shellSegments(cmd) {
+export function shellSegments(cmd, fueraDeComillas = false) {
   const segments = [], words = [];
   let word = "", quote = null, started = false;
   const flush = () => { if (started) words.push(word); word = ""; started = false; };
   for (let i = 0; i < cmd.length; i++) {
     const c = cmd[i];
     if (c === "\\" && quote !== "'") {
-      word += cmd[++i] || ""; started = true;
+      const escaped = cmd[++i] || "";
+      if (!fueraDeComillas || !quote) { word += escaped; started = true; }
     } else if (quote) {
       if (c === quote) quote = null;
-      else word += c;
+      else if (!fueraDeComillas) word += c;
     } else if (c === '"' || c === "'") {
-      quote = c; started = true;
+      quote = c;
+      if (!fueraDeComillas) started = true;
     } else if (/[;&|\n]/.test(c)) {
       flush(); segments.push(words.splice(0));
     } else if (/\s/.test(c)) flush();
@@ -114,7 +116,8 @@ const SKILL_INSTALADA = /skills\/scrum-kanban-agents(?![\w-])/;
 const DESTRUCTIVO = /\bgit\b[^;&|\n]*\b(?:reset\s+--hard|checkout\s+(?:-f\b|--\s|\.(?:\s|$))|restore\b|clean\b|stash\b)|(?:^|[\s;&|(])(?:mv|rm)\s/;
 
 export function isSkillInstaladaDestructiva(cmd, workdir = "") {
-  if (!DESTRUCTIVO.test(cmd)) return false;
+  const comando = shellSegments(cmd, true).map(words => words.join(" ")).join("\n");
+  if (!DESTRUCTIVO.test(comando)) return false;
   return SKILL_INSTALADA.test(cmd) || SKILL_INSTALADA.test(workdir);
 }
 
