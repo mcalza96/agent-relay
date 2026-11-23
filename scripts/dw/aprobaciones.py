@@ -56,20 +56,77 @@ def aprobar(root: str, pr: int, sha: str, nota: str | None = None) -> dict:
     return fila
 
 
-def exigir(project: str, root: str, pr: int, sha: str) -> None:
+def _patch_id(project: str, sha: str) -> str | None:
+    """`git diff <merge-base(origin/main, sha)> sha | git patch-id --stable`.
+
+    None si no hay repo, no existe `origin/main` o el SHA no es consultable: en
+    ese caso no hay equivalencia que reclamar y `exigir` sigue como siempre.
+    """
+    if not (Path(project) / ".git").exists() or not _SHA.fullmatch(sha):
+        return None
+    import subprocess
+    from .nucleo import git
+    try:
+        base = git(project, "merge-base", "origin/main", sha)
+        diff = git(project, "diff", base, sha)
+    except (ValueError, OSError):
+        return None
+    if not diff:
+        return None
+    try:
+        resultado = subprocess.run(["git", "patch-id", "--stable"], input=diff,
+                                   capture_output=True, text=True)
+    except OSError:
+        return None
+    if resultado.returncode or not resultado.stdout.strip():
+        return None
+    return resultado.stdout.split()[0]
+
+
+def exigir(project: str, root: str, pr: int, sha: str) -> list[dict]:
     requeridas = set(politica(project))
     from gestion import raiz_gestion
     ruta = Path(raiz_gestion(project)) / ".sesiones/aprobaciones.jsonl"
-    obtenidas = set()
+    filas = []
     if ruta.is_file():
         for linea in ruta.read_text(encoding="utf-8").splitlines():
             try:
                 fila = json.loads(linea)
             except json.JSONDecodeError:
                 continue
-            if fila.get("pr") == pr and fila.get("sha") == sha and fila.get("por") in requeridas:
-                obtenidas.add(fila["por"])
-    faltan = sorted(requeridas - obtenidas)
-    if faltan:
-        raise ValueError(f"faltan aprobaciones {', '.join(faltan)} para PR #{pr} sobre HEAD {sha}; "
-                         f"registra con: dev_worktree.py aprobar {root} --pr {pr} --sha {sha}")
+            if fila.get("pr") == pr and fila.get("por") in requeridas:
+                filas.append(fila)
+
+    exactas = {f["por"]: dict(f) for f in filas if f.get("sha") == sha}
+    usadas = list(exactas.values())
+    heredadas = []
+    pendientes_por_rol = sorted(requeridas - set(exactas))
+
+    # Un delta idéntico contra el merge-base es la MISMA aprobación, aunque la
+    # sincronización haya cambiado el head. Solo cubre el rol firmado (po no
+    # cubre técnica ni al revés) y no escribe filas nuevas: se recalcula de git.
+    if pendientes_por_rol:
+        propio = _patch_id(project, sha)
+        if propio is not None:
+            for rol in pendientes_por_rol:
+                for fila in filas:
+                    origen = fila.get("sha")
+                    if fila.get("por") != rol or origen == sha or not _SHA.fullmatch(origen or ""):
+                        continue
+                    if _patch_id(project, origen) == propio:
+                        usada = dict(fila)
+                        usada["heredada"] = f"heredada de {origen[:12]} (patch-id igual)"
+                        usadas.append(usada)
+                        heredadas.append(usada)
+                        break
+
+    pendientes = sorted(requeridas - {f["por"] for f in usadas})
+    if pendientes:
+        detalle = ""
+        if heredadas:
+            detalle = "; " + "; ".join(sorted({h["heredada"] for h in heredadas}))
+        raise ValueError(f"faltan aprobaciones {', '.join(pendientes)} para PR #{pr} sobre HEAD {sha}; "
+                         f"registra con: dev_worktree.py aprobar {root} --pr {pr} --sha {sha}{detalle}")
+    if heredadas:
+        print("; ".join(sorted({h["heredada"] for h in heredadas})))
+    return usadas
