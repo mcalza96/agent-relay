@@ -100,11 +100,14 @@ class RojoEnRegistroTest(unittest.TestCase):
         self.assertEqual(len(self.corridas), 1)
         self.assertIn("pkg.test_x", self.corridas[0])
         self.assertNotIn("discover", self.corridas[0])
-        self.assertEqual([(f["etapa"], f["resultado"]) for f in self.filas], [("rojo-sin-fix", "rojo")])
+        self.assertEqual([(f["etapa"], f["resultado"], f["cache"]) for f in self.filas],
+                         [("rojo-sin-fix", "rojo", None)])
         with patch.object(dw_gate, "_correr_en_temporal",
                           side_effect=AssertionError("el par cacheado no re-corre")):
             self.assertIsNone(self.rojo(ticket="T-1", pr=1))
-        self.assertEqual(len(self.filas), 1)  # el cacheado no deja fila nueva
+        # ROJO-REUSO: el cacheado no re-corre pero deja fila auditable (exacta).
+        self.assertEqual([(f["etapa"], f["resultado"], f["cache"]) for f in self.filas],
+                         [("rojo-sin-fix", "rojo", None), ("rojo-sin-fix", "rojo", "exacta")])
 
     def test_par_distinto_invalida_la_cache(self):
         self.difflines = ["pkg/test_x.py"]
