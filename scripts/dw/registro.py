@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import fnmatch
 import glob
 import json
 import os
@@ -272,11 +273,148 @@ def _exigir_adapters_en_files(entry: dict, project: str, base: str, head: str) -
     ticket = _ruta_ticket(entry)
     if ticket is None:
         raise ValueError("ticket que modifica scripts/harness.py no tiene archivo de ticket")
-    texto = ticket.read_text(encoding="utf-8")
-    seccion = texto.split("## Files", 1)[-1].split("\n## ", 1)[0]
-    if "adapters/*/harness.py" not in seccion:
+    # FILES-EN-DIFF: la única lista de `## Files` es `_archivos_ticket` (el
+    # mismo lector que usa lanzables para el choque). Antes este gate re-parseaba
+    # la sección por su cuenta; se borra ese parseo para no tener dos fuentes.
+    from lanzables import _archivos_ticket
+    _, archivos = _archivos_ticket(entry.get("gestion") or "",
+                                   entry.get("ticket") or entry["id"].split("--")[0])
+    if "adapters/*/harness.py" not in archivos:
         raise ValueError("registrar-pr rechaza ticket que toca el puerto sin adapters/*/harness.py en Files")
     return True
+
+
+# FILES-EN-DIFF (dueño M-3121): formato de cita de una ampliación de `## Files`.
+# PR #231 (2e95e99) ya trajo `_EXCEPCION_RE` a main: se importa directo, sin el
+# try/except ni el patrón duplicado del R2 (M-3194).
+from .entrega import _EXCEPCION_RE
+_M_NNN_RE = re.compile(r"\bM-\d+\b", re.IGNORECASE)
+_SECCION_FILES_RE = re.compile(r"^##\s+Files\b", re.IGNORECASE)
+
+
+def _lineas_files(ruta: Path) -> list[str] | None:
+    """Líneas de la sección `## Files` (sin el encabezado), o None si no existe."""
+    dentro, lineas = False, []
+    for linea in ruta.read_text(encoding="utf-8").splitlines():
+        if _SECCION_FILES_RE.match(linea):
+            dentro = True
+            continue
+        if dentro and re.match(r"^##\s+", linea):
+            break
+        if dentro:
+            lineas.append(linea)
+    return lineas if dentro else None
+
+
+def _decision_en_buzon(root: str, mid: str) -> bool:
+    """`mid` existe en el buzón (cajas vivas + archivo) y lleva `[decisión-dueño]`."""
+    import inbox
+
+    def _busca(texto: str) -> bool:
+        return any(m.id == mid and inbox.DECISION_RE.search(m.text)
+                   for m in inbox.parse(texto))
+
+    def _lee(path: Path) -> bool:
+        try:
+            return _busca(path.read_text(encoding="utf-8"))
+        except OSError:
+            return False
+
+    return (any(_lee(Path(root, f"{pm}.md")) for pm in inbox.mailboxes(root))
+            or any(_lee(p) for p in Path(root, "archivo").glob("*.md")))
+
+
+def _validar_citas_ampliacion(root: str, lineas: list[str], ticket: str) -> None:
+    """Solo valida la línea con `[decisión-dueño] M-NNN`: esa cita debe existir en el buzón.
+
+    Un `M-NNN` sin esa etiqueta es prosa y se ignora (M-3194): lo que impone la
+    regla es `files ⊆ declarados`, no la prosa.
+    """
+    for linea in lineas:
+        excepcion = _EXCEPCION_RE.search(linea)
+        if excepcion is None:
+            continue
+        cited = _M_NNN_RE.search(excepcion.group())
+        if cited is None:
+            continue
+        if not _decision_en_buzon(root, cited.group()):
+            raise ValueError(
+                f"registrar-pr no registra el PR: {ticket} cita `{cited.group()}` en los Files, "
+                "pero no existe en el buzón con la etiqueta `[decisión-dueño]`")
+
+
+def _exigir_files_en_diff(entries: list[dict], root: str, project: str,
+                          main: str, head: str) -> None:
+    """El diff `main...head` debe caber en la unión de `## Files` de los tickets de la PR.
+
+    Fail-closed *al llamarla*: ticket sin archivo o sin `## Files` rechaza. El
+    chokepoint `_exigir_files_en_diff_de_pr` solo invoca esta función si algún
+    ticket de la PR declara Files; si **ninguno** los declara (legados) se acepta
+    la exención sin comparar. Una entrada con comodín cubre la ruta concreta
+    (`fnmatch`, igual que `congela._congelado`) y una que termina en `/` cubre
+    todo lo que esté debajo (M-3146).
+    """
+    from lanzables import _archivos_ticket
+    declarados: set[str] = set()
+    for entry in entries:
+        ticket = entry.get("ticket") or entry["id"].split("--")[0]
+        ruta = _ruta_ticket(entry)
+        if ruta is None:
+            raise ValueError(
+                f"registrar-pr no registra el PR: el pedido {entry['id']} no tiene archivo de ticket {ticket}")
+        lineas = _lineas_files(ruta)
+        if lineas is None:
+            raise ValueError(
+                f"registrar-pr no registra el PR: el ticket {ticket} no tiene `## Files` (fail-closed)")
+        _validar_citas_ampliacion(root, lineas, ticket)
+        encontrado, archivos = _archivos_ticket(entry.get("gestion") or "", ticket)
+        if not encontrado:
+            raise ValueError(
+                f"registrar-pr no registra el PR: el ticket {ticket} no tiene archivo en gestión")
+        declarados |= archivos
+    cambios = {l for l in git(project, "diff", "--name-only", "--no-renames",
+                              f"{main}...{head}").splitlines() if l.strip()}
+    # M-3146: `removeprefix('./')` quita solo el prefijo literal; `lstrip('./')`
+    # se comía el punto inicial de una ruta oculta y la dejaba sin él. Se aplica
+    # a ambos lados: `## Files` puede declarar `./.gitignore` (M-3163) mientras
+    # `git diff` entrega `.gitignore`. Una entrada que termina en '/' cubre todo
+    # lo que esté debajo, no solo la ruta exacta (carpetas de tests y adapters).
+    def cubre(declarado: str, cambio: str) -> bool:
+        declarado = declarado.removeprefix("./")
+        cambio = cambio.removeprefix("./")
+        if declarado.endswith("/"):
+            return cambio.startswith(declarado)
+        return fnmatch.fnmatchcase(cambio, declarado)
+
+    sobrantes = sorted(c for c in cambios
+                       if not any(cubre(d, c) for d in declarados))
+    if sobrantes:
+        raise ValueError(
+            "registrar-pr no registra el PR: el diff toca archivos fuera de los `## Files` "
+            f"de los tickets de la PR ({', '.join(sobrantes)}). Amplía los `## Files` del ticket "
+            "en gestión con un `[decisión-dueño] M-NNN` real en la misma línea del archivo "
+            "agregado; no se corre el gate")
+
+
+def _exigir_files_en_diff_de_pr(root: str, entry: dict, main: str, head: str) -> None:
+    """Tickets de la PR (una línea puede traer varios) → `_exigir_files_en_diff`.
+
+    Los tickets sin `## Files` son declaraciones heredadas sin lista que comparar
+    (no hay nada que ampliar ni citar), así que no entran en la comparación; en
+    cuanto un ticket declara Files, la restricción es fail-closed sobre todos. Si
+    **ningún** ticket de la PR declara Files se devuelve sin comparar: se acepta la
+    exención de los legados (M-3194).
+    """
+    if entry.get("linea"):
+        ids = [d["id"] for d in _line_requests(root, entry["linea"]) if d.get("id")]
+    else:
+        ids = [entry["id"]]
+    entries = [_entry(root, i) for i in ids]
+    activos = [e for e in entries if (r := _ruta_ticket(e)) is not None
+               and _lineas_files(r) is not None]
+    if not activos:
+        return
+    _exigir_files_en_diff(activos, root, entry["project"], main, head)
 
 
 
@@ -373,6 +511,9 @@ def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: boo
             f"registrar-pr no registra el PR #{pr}: {rechazo_congela}; "
             "espera a que caduque el congelamiento o pide al PO que lo libere; "
             "no se corre el gate")
+    # FILES-EN-DIFF (M-3121): antes del gate, el diff main...head debe caber en
+    # los `## Files` de los tickets de la PR; si sobra algo se nombra y se rechaza.
+    _exigir_files_en_diff_de_pr(root, entry, main, observado["pr_head"])
     if not _ancestor(entry["project"], main, observado["pr_head"]):
         limpia, _, archivos = _previa_fusion(entry["project"], main, observado["pr_head"])
         if not limpia:
