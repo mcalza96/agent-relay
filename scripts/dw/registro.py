@@ -17,13 +17,22 @@ from .nucleo import DECISIONES, _ancestor, _commit, _entry, _integrated, _report
 
 
 def _avisar_pr_al_po(root: str, entry: dict, data: dict) -> str | None:
-    """El aviso «PR listo» al PO lo emite registrar-pr, no el PM a mano (dueño, 2026-11-13).
+    """El aviso «PR listo» lo emite registrar-pr a quien firma, no el PM a mano (dueño, 2026-11-13).
+
+    TECNICA-DIRECTA (dueño, 2026-11-23): el `[encargo]` va a los buzones de
+    `politica(project, ui=_ui_de_pr(root, pr))` vía `_FIRMAS`. Sin UI (registro
+    con `--sin-preview`) va a `tecnica`; con UI a `po` y `tecnica`; sin dato de
+    UI (None) fail-closed a todas las firmas de `merge_autoriza`. Sin UI el PO
+    recibe además un aviso informativo (nunca un encargo). Ningún buzón literal
+    en el código: todo sale de `_FIRMAS` y la política.
 
     Usa el mismo token que pr_watch, que así lo reconoce como entregado y no lo duplica.
-    Idempotente: un segundo registrar-pr del mismo head no vuelve a avisar.
+    El aviso al PO sin UI lleva el mismo token para que el barrido lo dé por
+    entregado. Idempotente: un segundo registrar-pr del mismo head no vuelve a avisar.
     """
     import inbox
     import pr_watch
+    from .aprobaciones import _FIRMAS, _ui_de_pr, politica
     token = f"[pr:{data['pr_repo']}#{data['pr']}@{data['pr_head']}]"
     if pr_watch._already_delivered(Path(root), token):
         return None
@@ -46,7 +55,23 @@ def _avisar_pr_al_po(root: str, entry: dict, data: dict) -> str | None:
              + (f"Qué mirar con sesión: {mirar} " if mirar else "")
              + f"Preview: python3 {Path(__file__).resolve()} preview {root} --pr {data['pr']}. "
              f"Este aviso no autoriza el merge. {token}")
-    return inbox.send(root, "PO", "registrar-pr", texto)
+    ui = _ui_de_pr(root, data["pr"])
+    firmas = politica(entry["project"], ui=(ui is not False))
+    mid = None
+    for firma in firmas:
+        enviado = inbox.send(root, _FIRMAS[firma], "registrar-pr", texto)
+        if mid is None:
+            mid = enviado
+    if ui is False:
+        # Sin UI el PO no firma ni revisa preview: solo constancia. Etiqueta
+        # [aviso] (informativa, no un encargo): [estado] no existe en
+        # inbox.ETIQUETAS y send la rechazaría.
+        inbox.send(root, _FIRMAS["po"], "registrar-pr",
+                   f"[aviso] PR #{data['pr']} registrado sin UI "
+                   f"{alcance}head {data['pr_head'][:12]}). "
+                   f"Sin preview (--sin-preview): el encargo fue a la firma tecnica; "
+                   f"sin acción requerida. {token}")
+    return mid
 
 
 
@@ -625,7 +650,7 @@ def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: boo
             fila_error = exc
         mid = _avisar_pr_al_po(root, actual, vigente)
         if mid:
-            print(f"aviso «PR listo» al PO: {mid}", file=sys.stderr)
+            print(f"aviso «PR listo» a firmas: {mid}", file=sys.stderr)
         if fila_error is not None:
             raise ValueError(
                 f"registrado (PR #{pr} {observado['pr_head'][:12]}) pero la fila de "
