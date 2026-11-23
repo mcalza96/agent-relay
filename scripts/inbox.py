@@ -1461,10 +1461,8 @@ def _desde_corte(m: Message, corte: datetime.datetime) -> bool:
 
 def _posterior(pm2: str, m2: Message, pm: str, m: Message,
                  orden: dict[tuple[str, str], int]) -> bool:
-    """M-629 (R4, fix 1): `m2` es posterior a `m`. Dentro del flujo de un
-    buzon manda el orden de llegada; entre buzones (el PO responde en el
-    buzon del PM, que se enumera antes que el del PO) manda la fecha: sin
-    esto la respuesta canonica nunca seria posterior."""
+    """M-629 (R4 fix 1): mismo buzón manda el orden de fila; entre buzones,
+    la fecha (el PO responde en el buzón del PM, que se enumera primero)."""
     o1, o2 = orden[(pm, m.id)], orden[(pm2, m2.id)]
     if o2 != o1:
         if o2 > o1:
@@ -1478,29 +1476,28 @@ def _posterior(pm2: str, m2: Message, pm: str, m: Message,
     return False
 
 
-def _decisiones_pendientes(root: str,
-                          corte: datetime.datetime) -> list[tuple[str, Message]]:
-    """Mensajes que exigen respuesta: [decisión-dueño] o [bloqueo] (R3).
+def _fecha_estricta(m2: Message, m: Message) -> bool:
+    try:
+        return datetime.datetime.strptime(m2.sent, FMT) > datetime.datetime.strptime(m.sent, FMT)
+    except ValueError:
+        return False
 
-    Esté LEÍDO o no: pendiente hasta respuesta con cita inequívoca (buzón+ID,
-    ej. «PM-a M-1», como la imprime `check`), cita del ID en su propio buzón
-    o cita del ID pelado en el buzón del remitente (R4 fix 1: el PO responde
-    M-597 en el buzón del PM con el número pelado), siempre posterior al
-    mensaje. Los M-NNN se repiten entre buzones, así que un número pelado en
-    otro buzón no responde (rework claude M-605).
-    Cada copia escalada cuenta por su propio buzón+ID hasta que se la responda.
-    Solo cuentan los mensajes desde el corte de arranque (R5 fix 1: momento
-    de la primera corrida, en estado) y solo los escritos por un PM o el PO
-    (R5 fix 2: `pm_sessions.managed`; lo del sistema nunca exige). El sistema
-    tampoco responde: un aviso de wake/check con «PM-a M-1» no levanta el
-    pendiente real (si no, la escalada se autorrespondería).
+
+def _decisiones_pendientes(root: str, corte: datetime.datetime) -> list[tuple[str, Message]]:
+    """Pendientes: [decisión-dueño]/[bloqueo] (R3) sin cita de respuesta.
+
+    Cita «PM-a M-1» o ID en buzón propio/del remitente (R4 fix 1); posterior
+    por fila en el buzón, fecha estricta entre buzones. [respuesta] que cite
+    M-X responde desde cualquier remitente, pero exige la misma cita de
+    buzón (R2): ID pelado en otro buzón no responde (M-605). Solo desde el corte (R5 fix 1), de
+    PM/PO (`managed`, R5 fix 2); el sistema no responde salvo [respuesta].
     """
     todas: list[tuple[str, Message]] = [(pm, m) for pm in mailboxes(root)
-                                        for m in messages(root, pm)
-                                        if m.sender not in SISTEMA]
+                                        for m in messages(root, pm)]
     orden = {(pm, m.id): i for i, (pm, m) in enumerate(todas)}
     exigentes = [(pm, m) for pm, m in todas
-                 if (DECISION_RE.search(m.text) or BLOQUEO_RE.search(m.text))
+                 if m.sender not in SISTEMA
+                 and (DECISION_RE.search(m.text) or BLOQUEO_RE.search(m.text))
                  and pm_sessions.managed(m.sender)
                  and _desde_corte(m, corte)]
     pendientes = []
@@ -1508,10 +1505,13 @@ def _decisiones_pendientes(root: str,
         pat_id = re.compile(r"\b" + re.escape(m.id) + r"\b")
         pat_buzon_id = re.compile(r"\b" + re.escape(pm) + r"\s+" + re.escape(m.id) + r"\b")
         respondida = any(
-            (pm2, m2) != (pm, m)
-            and (pat_buzon_id.search(m2.text)
-                 or (pm2 in (pm, m.sender) and pat_id.search(m2.text)))
-            and _posterior(pm2, m2, pm, m, orden)
+            (pm2, m2) != (pm, m) and pat_id.search(m2.text)
+            and (pat_buzon_id.search(m2.text) or pm2 in (pm, m.sender)) and (
+                re.match(r"\[respuesta\](?:\s|$)", m2.text, re.I)
+                and (orden[(pm2, m2.id)] > orden[(pm, m.id)] if pm2 == pm
+                     else _fecha_estricta(m2, m))
+                or m2.sender not in SISTEMA
+                and _posterior(pm2, m2, pm, m, orden))
             for pm2, m2 in todas)
         if not respondida:
             pendientes.append((pm, m))
