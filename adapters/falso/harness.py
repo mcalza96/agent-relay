@@ -124,6 +124,10 @@ class Falso(puerto.Harness):
         ses["cambio"] = _ahora_iso()
         return True
 
+    def activas(self, root: str, entradas: list[dict]) -> list[dict]:
+        """Cupo en memoria: regla común del puerto sobre el estado de la sesión."""
+        return puerto.vivas_por_estado(self, root, entradas)
+
     # -- historial --------------------------------------------------------
     def ultimo_turno(self, sid: str) -> dict:
         puerto.exigir(self._capacidades, puerto.HISTORIAL, "ultimo_turno")

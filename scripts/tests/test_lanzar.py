@@ -37,7 +37,11 @@ class LanzarTest(unittest.TestCase):
         )
         con.commit()
         con.close()
-        lanzar.DB = self.db
+        # La ruta la resuelve el adapter de opencode: se la inyectamos a él por
+        # su variable de entorno, no al núcleo (que no conoce esa base).
+        self.env = mock.patch.dict(os.environ, {"OPENCODE_DB": self.db})
+        self.env.start()
+        self.addCleanup(self.env.stop)
         # patch max for tests? use defaults 1/4
         self.calls = []
 
@@ -65,7 +69,7 @@ class LanzarTest(unittest.TestCase):
     def test_prompt_sin_destinatario_recibe_el_to_del_ticket(self):
         # Antes salía con 2 y el PM reescribía el prompt a mano; el TO: sale del ticket.
         self.enqueue(self.root, "PM-calidad", "CAL-99", self._prompt("# CAL-99 — Ranking\nContenido"))
-        self.assertIsNotNone(lanzar.try_launch_one(self.root, runner=self._runner_once(), db_path=self.db))
+        self.assertIsNotNone(lanzar.try_launch_one(self.root, runner=self._runner_once()))
         self.assertTrue(self.calls[0][1].startswith("TO: dev-CAL-99\n\n# CAL-99 — Ranking\nContenido"))
         con_to = self._prompt("TO: rev-x\nhola")
         self.assertEqual(inbox.read_dev_prompt(con_to, "CAL-99"), "TO: rev-x\nhola")  # el TO: propio manda
@@ -76,7 +80,7 @@ class LanzarTest(unittest.TestCase):
         prompt.unlink()
         runner = self._runner_once()
         for _ in range(2):
-            self.assertIsNone(lanzar.try_launch_one(self.root, runner=runner, db_path=self.db))
+            self.assertIsNone(lanzar.try_launch_one(self.root, runner=runner))
         queue = Path(self.root, ".lanzar")
         record = json.loads((queue / f"{qid}.json").read_text())
         self.assertEqual(record["status"], "blocked")
@@ -101,15 +105,15 @@ class LanzarTest(unittest.TestCase):
             f.write("PM-calidad ORDEN-5\n")
         self.enqueue(self.root, "PM-ui", "UI-1", self._prompt("TO: dev UI-1\nx"))
         runner = self._runner_once("ses_ui")
-        self.assertIsNone(lanzar.try_launch_one(self.root, opencode_bin="/fake/opencode", runner=runner, db_path=self.db))
+        self.assertIsNone(lanzar.try_launch_one(self.root, opencode_bin="/fake/opencode", runner=runner))
         self.assertEqual(self.calls, [])
         self.assertEqual(len(glob.glob(os.path.join(self.root, ".lanzar", "*.json"))), 1)  # sigue en cola
         self.enqueue(self.root, "PM-calidad", "ORDEN-5", self._prompt("TO: dev ORDEN-5\nx"))
         self.assertEqual(lanzar.try_launch_one(self.root, opencode_bin="/fake/opencode",
-                                               runner=self._runner_once("ses_cal"), db_path=self.db), "ses_cal")
+                                               runner=self._runner_once("ses_cal")), "ses_cal")
         os.remove(os.path.join(self.root, ".pausa"))                                        # se levanta
         self.assertEqual(lanzar.try_launch_one(self.root, opencode_bin="/fake/opencode",
-                                               runner=self._runner_once("ses_ui"), db_path=self.db), "ses_ui")
+                                               runner=self._runner_once("ses_ui")), "ses_ui")
 
     def test_un_pedido_produce_exactamente_una_llamada(self):
         pr = self._prompt()
@@ -118,7 +122,7 @@ class LanzarTest(unittest.TestCase):
         qfiles = glob.glob(os.path.join(self.root, ".lanzar", "*.json"))
         self.assertEqual(len(qfiles), 1)
         runner = self._runner_once("ses_one")
-        sid = lanzar.try_launch_one(self.root, opencode_bin="/fake/opencode", runner=runner, db_path=self.db)
+        sid = lanzar.try_launch_one(self.root, opencode_bin="/fake/opencode", runner=runner)
         self.assertEqual(sid, "ses_one")
         self.assertEqual(len(self.calls), 1)
         # El ticket sigue visible y el pedido identifica la sesión sin confundir devoluciones.
@@ -127,7 +131,7 @@ class LanzarTest(unittest.TestCase):
         qfiles2 = glob.glob(os.path.join(self.root, ".lanzar", "*.json"))
         self.assertEqual(len(qfiles2), 0)
         # second call without new enqueue does nothing
-        sid2 = lanzar.try_launch_one(self.root, opencode_bin="/fake/opencode", runner=runner, db_path=self.db)
+        sid2 = lanzar.try_launch_one(self.root, opencode_bin="/fake/opencode", runner=runner)
         self.assertIsNone(sid2)
         self.assertEqual(len(self.calls), 1)
         # log has one entry with pm->session
@@ -154,14 +158,14 @@ class LanzarTest(unittest.TestCase):
         try:
             for n in (10, 11):
                 sid = lanzar.try_launch_one(self.root, opencode_bin="/fake/opencode",
-                                            runner=self._runner_once(f"ses_{n}"), db_path=self.db)
+                                            runner=self._runner_once(f"ses_{n}"))
                 self.assertEqual(sid, f"ses_{n}")
                 con = sqlite3.connect(self.db)
                 con.execute("insert into session_v2 values (?,?,?,?)", (f"ses_{n}", f"dev CAL-{n}", 2, 1))
                 con.commit()
                 con.close()
             self.assertIsNone(lanzar.try_launch_one(self.root, opencode_bin="/fake/opencode",
-                                                    runner=self._runner_once("ses_12"), db_path=self.db))
+                                                    runner=self._runner_once("ses_12")))
             qfiles = glob.glob(os.path.join(self.root, ".lanzar", "*.json"))
             self.assertEqual(len(qfiles), 1)
             self.assertIn("CAL-12", open(qfiles[0], encoding="utf-8").read())
@@ -170,7 +174,7 @@ class LanzarTest(unittest.TestCase):
             con.commit()
             con.close()
             self.assertEqual(lanzar.try_launch_one(self.root, opencode_bin="/fake/opencode",
-                                                   runner=self._runner_once("ses_12"), db_path=self.db), "ses_12")
+                                                   runner=self._runner_once("ses_12")), "ses_12")
         finally:
             lanzar.MAX_GLOBAL = old
 
@@ -179,7 +183,7 @@ class LanzarTest(unittest.TestCase):
         pr = self._prompt()
         self.enqueue(self.root, "PM-calidad", "CAL-12", pr)
         runner = self._runner_once("ses_fail")
-        sid = lanzar.try_launch_one(self.root, opencode_bin="/fake/opencode", runner=runner, db_path=self.db)
+        sid = lanzar.try_launch_one(self.root, opencode_bin="/fake/opencode", runner=runner)
         self.assertEqual(sid, "ses_fail")
         # insert failed idle message
         con = sqlite3.connect(self.db)
@@ -192,12 +196,12 @@ class LanzarTest(unittest.TestCase):
         con.close()
         # session is now idle+failed, not busy, so active counts 0
         # reap should send mailbox to PM
-        lanzar._reap_failed(self.root, self.db)
+        lanzar._reap_failed(self.root)
         msgs = inbox.messages(self.root, "PM-calidad")
         self.assertTrue(any("murió sin reportar" in m.text and "ses_fail" in m.text for m in msgs))
         self.assertTrue(any("limite del proveedor" in m.text for m in msgs))
         # second reap does not duplicate
-        lanzar._reap_failed(self.root, self.db)
+        lanzar._reap_failed(self.root)
         msgs2 = inbox.messages(self.root, "PM-calidad")
         self.assertEqual(len(msgs), len(msgs2))
 
@@ -206,7 +210,7 @@ class LanzarTest(unittest.TestCase):
         pr = self._prompt("TO: dev CAL-99\nsin bloque")
         self.enqueue(self.root, "PM-calidad", "CAL-99", pr)
         runner = self._runner_once("ses_close")
-        sid = lanzar.try_launch_one(self.root, opencode_bin="/fake/opencode", runner=runner, db_path=self.db)
+        sid = lanzar.try_launch_one(self.root, opencode_bin="/fake/opencode", runner=runner)
         self.assertEqual(sid, "ses_close")
         self.assertEqual(len(self.calls), 1)
         prompt_enviado = self.calls[0][1]
@@ -226,7 +230,7 @@ class LanzarTest(unittest.TestCase):
         pr = self._prompt(f"TO: dev CAL-99\nhola\npython3 inbox.py send --to PM-calidad --from dev-CAL-99 {self.root} aviso")
         self.enqueue(self.root, "PM-calidad", "CAL-99", pr)
         runner = self._runner_once("ses_ok")
-        sid = lanzar.try_launch_one(self.root, opencode_bin="/fake/opencode", runner=runner, db_path=self.db)
+        sid = lanzar.try_launch_one(self.root, opencode_bin="/fake/opencode", runner=runner)
         self.assertEqual(sid, "ses_ok")
         prompt_enviado = self.calls[0][1]
         self.assertEqual(prompt_enviado.count("inbox.py send"), 1)
@@ -236,7 +240,7 @@ class LanzarTest(unittest.TestCase):
         pr = self._prompt(f"TO: dev CAL-99\nhola\n{bloque}")
         self.enqueue(self.root, "PM-calidad", "CAL-99", pr)
         runner = self._runner_once("ses_ok2")
-        sid = lanzar.try_launch_one(self.root, opencode_bin="/fake/opencode", runner=runner, db_path=self.db)
+        sid = lanzar.try_launch_one(self.root, opencode_bin="/fake/opencode", runner=runner)
         self.assertEqual(sid, "ses_ok2")
         prompt_enviado = self.calls[0][1]
         self.assertEqual(prompt_enviado.count("inbox send"), 1)
@@ -248,18 +252,41 @@ class LanzarTest(unittest.TestCase):
             lanzar._append_log(self.root, {"pm": "PM-calidad", "ticket": "CAL-99", "id": sid,
                                            "session": sid, "title": f"dev CAL-99 [{sid}]"})
         Path(self.root, ".lanzar", ".aviso-dev").write_text("ses_borrada\n")
-        activos = lanzar._active_counts(self.root, self.db)[2]
+        activos = lanzar._active_counts(self.root)[2]
         self.assertEqual([e["session"] for e in activos], ["ses_naciendo"])
+
+    def test_cupo_pregunta_al_puerto_y_no_a_la_db(self):
+        entry = {"pm": "PM-calidad", "ticket": "CAL-99", "id": "p1", "session": "ses_x",
+                 "title": "dev CAL-99 [p1]"}
+        lanzar._append_log(self.root, entry)
+
+        class Adaptador:
+            def __init__(self):
+                self.visto = None
+                self.vivos = [entry]
+
+            def activas(self, root, entradas):
+                self.visto = entradas
+                return self.vivos
+
+        adaptador = Adaptador()
+        with mock.patch.object(lanzar, "_puerto", return_value=adaptador):
+            total, counts, activos = lanzar._active_counts(self.root)
+        self.assertEqual(adaptador.visto, [entry])
+        self.assertEqual((total, counts, activos), (1, {"PM-calidad": 1}, [entry]))
+        adaptador.vivos = []
+        with mock.patch.object(lanzar, "_puerto", return_value=adaptador):
+            self.assertEqual(lanzar._active_counts(self.root)[0], 0)
 
     def test_sin_id_no_reencola_ni_repite_y_conserva_reserva(self):
         self.enqueue(self.root, "PM-calidad", "CAL-99", self._prompt())
         runner = mock.Mock(return_value=("", "fallo simulado", 1))
-        self.assertIsNone(lanzar.try_launch_one(self.root, runner=runner, db_path=self.db))
+        self.assertIsNone(lanzar.try_launch_one(self.root, runner=runner))
         self.assertEqual(len(list(Path(self.root, ".lanzar").glob("*.json"))), 0)
         claims = list(Path(self.root, ".lanzar").glob("*.claim"))
         self.assertEqual(json.loads(claims[0].read_text())["status"], "uncertain")
-        self.assertEqual(lanzar._active_counts(self.root, self.db)[0], 1)
-        self.assertIsNone(lanzar.try_launch_one(self.root, runner=runner, db_path=self.db))
+        self.assertEqual(lanzar._active_counts(self.root)[0], 1)
+        self.assertIsNone(lanzar.try_launch_one(self.root, runner=runner))
         self.assertEqual(runner.call_count, 1)
         self.assertEqual(len(inbox.messages(self.root, "PM-calidad")), 1)
         self.assertNotIn("db_path", inbox.messages(self.root, "PM-calidad")[0].text)
@@ -275,7 +302,7 @@ class LanzarTest(unittest.TestCase):
             with sqlite3.connect(self.db) as db:
                 db.execute("insert into session_v2 values (?, ?, 2, 1)", ("ses_actual", title))
             return "sin evento JSON", "", 0
-        self.assertEqual(lanzar.try_launch_one(self.root, runner=runner, db_path=self.db), "ses_actual")
+        self.assertEqual(lanzar.try_launch_one(self.root, runner=runner), "ses_actual")
         self.assertEqual(inbox.launch_records(self.root)[0]["session"], "ses_actual")
 
     def test_no_adopta_sesion_anterior_y_reconcilia_despues_sin_relanzar(self):
@@ -283,12 +310,12 @@ class LanzarTest(unittest.TestCase):
             db.execute("insert into session_v2 values ('ses_vieja', 'dev CAL-99', 1, 2)")
         self.enqueue(self.root, "PM-calidad", "CAL-99", self._prompt())
         runner = mock.Mock(return_value=("", "salida perdida", 0))
-        self.assertIsNone(lanzar.try_launch_one(self.root, runner=runner, db_path=self.db))
+        self.assertIsNone(lanzar.try_launch_one(self.root, runner=runner))
         claim = next(Path(self.root, ".lanzar").glob("*.claim"))
         title = json.loads(claim.read_text())["title"]
         with sqlite3.connect(self.db) as db:
             db.execute("insert into session_v2 values (?, ?, 2, 1)", ("ses_recuperada", title))
-        lanzar.try_launch_one(self.root, runner=runner, db_path=self.db)
+        lanzar.try_launch_one(self.root, runner=runner)
         self.assertEqual(runner.call_count, 1)
         self.assertFalse(claim.exists())
         self.assertEqual(inbox.launch_records(self.root)[0]["session"], "ses_recuperada")
@@ -309,7 +336,7 @@ class LanzarTest(unittest.TestCase):
             try:
                 self.assertTrue(entered.wait(3))
                 second = mock.Mock(return_value=('{"sessionID":"ses_segunda"}', "", 0))
-                self.assertIsNone(lanzar.try_launch_one(self.root, runner=second, db_path=self.db))
+                self.assertIsNone(lanzar.try_launch_one(self.root, runner=second))
                 second.assert_not_called()
                 self.assertEqual(len(list(Path(self.root, ".lanzar").glob("*.json"))), 1)
             finally:
@@ -337,7 +364,7 @@ class LanzarTest(unittest.TestCase):
             return sid
         with mock.patch.object(lanzar, "_record_session", side_effect=record):
             worker = threading.Thread(target=lambda: results.append(lanzar.try_launch_one(
-                self.root, opencode_bin=str(binary), db_path=self.db)))
+                self.root, opencode_bin=str(binary))))
             worker.start()
             try:
                 self.assertTrue(recorded.wait(3), "el ID debe registrarse mientras el proceso sigue vivo")
@@ -345,7 +372,7 @@ class LanzarTest(unittest.TestCase):
                 self.assertFalse(worker.is_alive(), "el turno debe soltarse al sessionID")
                 self.assertEqual(results, ["ses_stream"])
                 self.assertEqual(inbox.launch_records(self.root)[0]["session"], "ses_stream")
-                self.assertEqual(lanzar._active_counts(self.root, self.db)[0], 1)
+                self.assertEqual(lanzar._active_counts(self.root)[0], 1)
             finally:
                 os.write(fd, b"x")
                 worker.join(5)
@@ -373,7 +400,7 @@ class LanzarTest(unittest.TestCase):
             self.enqueue(self.root, "PM-calidad", f"PAR-{n}", self._prompt(f"TO: dev PAR-{n}\nx"))
             time.sleep(0.01)
         inicio = time.monotonic()
-        sids = [lanzar.try_launch_one(self.root, opencode_bin=str(binario), db_path=self.db)
+        sids = [lanzar.try_launch_one(self.root, opencode_bin=str(binario))
                 for _ in range(3)]
         transcurrido = time.monotonic() - inicio
         self.assertEqual(len(set(sids)), 3)
@@ -400,7 +427,7 @@ class LanzarTest(unittest.TestCase):
 
     def test_caida_tras_log_no_duplica_registro(self):
         self.enqueue(self.root, "PM-calidad", "CAL-99", self._prompt())
-        lanzar.try_launch_one(self.root, runner=lambda *a: ("", "sin ID", 1), db_path=self.db)
+        lanzar.try_launch_one(self.root, runner=lambda *a: ("", "sin ID", 1))
         claim = next(Path(self.root, ".lanzar").glob("*.claim"))
         entry = json.loads(claim.read_text())
         entry["_path"] = str(claim)
@@ -408,7 +435,7 @@ class LanzarTest(unittest.TestCase):
             with self.assertRaises(OSError):
                 lanzar._record_session(self.root, entry, "ses_guardada")
         self.assertTrue(claim.exists())
-        lanzar.try_launch_one(self.root, runner=mock.Mock(), db_path=self.db)
+        lanzar.try_launch_one(self.root, runner=mock.Mock())
         self.assertFalse(claim.exists())
         self.assertEqual(len(inbox.launch_records(self.root)), 1)
 
@@ -423,11 +450,11 @@ class LanzarTest(unittest.TestCase):
         queued.rename(claim)
         runner = mock.Mock()
         with mock.patch.object(lanzar.os, "kill", side_effect=ProcessLookupError):
-            lanzar.try_launch_one(self.root, runner=runner, db_path=self.db)
-            lanzar.try_launch_one(self.root, runner=runner, db_path=self.db)
+            lanzar.try_launch_one(self.root, runner=runner)
+            lanzar.try_launch_one(self.root, runner=runner)
         runner.assert_not_called()
         self.assertEqual(json.loads(claim.read_text())["status"], "uncertain")
-        self.assertEqual(lanzar._active_counts(self.root, self.db)[0], 1)
+        self.assertEqual(lanzar._active_counts(self.root)[0], 1)
         self.assertEqual(len(inbox.messages(self.root, "PM-calidad")), 1)
 
     def test_reporte_entregado_bloquea_relanzar_aunque_runtime_no_tenga_fila(self):
@@ -443,7 +470,7 @@ class LanzarTest(unittest.TestCase):
     def test_id_registrado_no_observable_bloquea_incluso_retry(self):
         pr = self._prompt()
         self.enqueue(self.root, "PM-calidad", "CAL-99", pr)
-        lanzar.try_launch_one(self.root, runner=self._runner_once("ses_no_visible"), db_path=self.db)
+        lanzar.try_launch_one(self.root, runner=self._runner_once("ses_no_visible"))
         with mock.patch.dict(os.environ, {"OPENCODE_DB": self.db}):
             with self.assertRaisesRegex(ValueError, "no observable"):
                 self.enqueue(self.root, "PM-calidad", "CAL-99", pr, retry=True)
@@ -452,7 +479,7 @@ class LanzarTest(unittest.TestCase):
     def test_sesion_borrada_por_el_reap_no_bloquea_el_retry(self):
         pr = self._prompt()
         self.enqueue(self.root, "PM-calidad", "CAL-99", pr)
-        lanzar.try_launch_one(self.root, runner=self._runner_once("ses_reapeada"), db_path=self.db)
+        lanzar.try_launch_one(self.root, runner=self._runner_once("ses_reapeada"))
         Path(self.root, ".lanzar", ".aviso-dev").write_text("ses_reapeada\n")
         with mock.patch.dict(os.environ, {"OPENCODE_DB": self.db}):
             self.enqueue(self.root, "PM-calidad", "CAL-99", pr, retry=True)
@@ -461,7 +488,7 @@ class LanzarTest(unittest.TestCase):
     def test_entrega_pendiente_exige_devolucion_explicita(self):
         pr = self._prompt()
         self.enqueue(self.root, "PM-calidad", "CAL-99", pr)
-        lanzar.try_launch_one(self.root, runner=self._runner_once("ses_ok"), db_path=self.db)
+        lanzar.try_launch_one(self.root, runner=self._runner_once("ses_ok"))
         with sqlite3.connect(self.db) as db:
             db.execute("insert into session_v2 values ('ses_ok', 'dev CAL-99', 1, 2)")
             db.execute("insert into session_message values (?, 'idle', 1000, ?)",
@@ -477,7 +504,7 @@ class LanzarTest(unittest.TestCase):
     def test_relanzar_marca_superada_la_entrega_anterior(self):
         pr = self._prompt()
         self.enqueue(self.root, "PM-calidad", "CAL-99", pr)
-        lanzar.try_launch_one(self.root, runner=self._runner_once("ses_ok"), db_path=self.db)
+        lanzar.try_launch_one(self.root, runner=self._runner_once("ses_ok"))
         with sqlite3.connect(self.db) as db:
             db.execute("insert into session_v2 values ('ses_ok', 'dev CAL-99', 1, 2)")
         first = inbox.launch_records(self.root)[0]["id"]
@@ -530,7 +557,7 @@ class LanzarHarnessDesconocidoTest(unittest.TestCase):
         data["harness"] = "desconocido-x"
         with open(cola, "w", encoding="utf-8") as f:
             json.dump(data, f)
-        self.assertIsNone(lanzar.try_launch_one(self.root, runner=self._runner_once(), db_path=self.db))
+        self.assertIsNone(lanzar.try_launch_one(self.root, runner=self._runner_once()))
         self.assertEqual(self.calls, [])  # el runner no se llamó
         with open(cola, encoding="utf-8") as f:
             bloqueado = json.load(f)

@@ -177,6 +177,10 @@ class Codex(puerto.Harness):
         return bool(_wake().entregar_aviso(self._root, buzon, sid, texto,
                                            runner=self._correr))
 
+    def activas(self, root: str, entradas: list[dict]) -> list[dict]:
+        """Cupo de Codex: regla común del puerto sobre el estado del hilo."""
+        return puerto.vivas_por_estado(self, root, entradas)
+
     # -- historial ------------------------------------------------------
     def ultimo_turno(self, sid: str) -> dict:
         puerto.exigir(self._capacidades, puerto.HISTORIAL, "ultimo_turno")

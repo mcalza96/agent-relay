@@ -6,7 +6,7 @@ en su harness. Un adapter es `adapters/<nombre>/harness.py` con dos
 atributos de modulo:
 
 - `CAPACIDADES`: subconjunto de las conocidas aqui.
-- `crear(root, capacidades=None)`: devuelve un objeto con las 10 primitivas.
+- `crear(root, capacidades=None)`: devuelve un objeto con las primitivas del contrato.
 
 Lo que un harness no puede hacer lo declara ausente: llamar a una primitiva
 sin su capacidad falla con `NoSoportado`, y el nucleo lo trata como "no
@@ -32,7 +32,8 @@ import sys
 from datetime import datetime, timezone
 
 # Capacidades declarables. BASICA cubre sesiones/encontrar/estado/enviar
-# (con `muerta` informada por el adapter); cada grupo sigue a su primitiva.
+# (con `muerta` informada por el adapter) y `activas` (cupo del lanzador);
+# cada grupo sigue a su primitiva.
 BASICA = "basica"
 HISTORIAL = "historial"
 INTERRUMPIR = "interrumpir"
@@ -173,6 +174,7 @@ _PRIMITIVA_CAPACIDAD = {
     "encontrar": BASICA,
     "estado": BASICA,
     "enviar": BASICA,
+    "activas": BASICA,
     "ultimo_turno": HISTORIAL,
     "interrumpir": INTERRUMPIR,
     "preguntas": PREGUNTAS,
@@ -250,6 +252,15 @@ class Harness:
         exigir(self._capacidades, BASICA, "enviar")
         raise NoSoportado("enviar")
 
+    def activas(self, root: str, entradas: list[dict]) -> list[dict]:
+        """De los pedidos lanzados, los que este harness ve todavia vivos (cupo).
+
+        Solo el adapter sabe si su proceso/rollout existe: el nucleo cuenta
+        lo que devuelve y, ante error del puerto, cuenta el pedido.
+        """
+        self._pide("activas", root)
+        raise NoSoportado("activas")
+
     # -- historial --------------------------------------------------------
     def ultimo_turno(self, sid: str) -> dict:
         """`{"prompt", "herramientas", "shell", "cuando"}`. Vale tambien sobre muerta."""
@@ -296,6 +307,29 @@ class Harness:
         """Engancha las reglas al harness. Devuelve como quedo instalado."""
         exigir(self._capacidades, GUARD, "instalar_guard")
         raise NoSoportado("instalar_guard")
+
+
+def vivas_por_estado(h, root: str, entradas: list[dict]) -> list[dict]:
+    """Cupo común del puerto: solo `ocupada` consume; lo observable como
+    `inactiva` o `muerta` libera, y un id que no se puede observar cuenta
+    (falla cerrado, igual que el lanzador).
+
+    Lo llama cada adapter desde su `activas`, en una línea. La regla de qué
+    estado ocupa cupo vive aquí, en el puerto; no se copia en los adapters.
+    `h` es el objeto del adapter: `estado` sigue siendo la primitiva que cada
+    uno sobrescribe (candado de primitiva sobrescrita de HARNESS-MATRIZ).
+    """
+    h._pide("activas", root)
+    vivos = []
+    for entry in entradas:
+        try:
+            estado = h.estado(entry.get("session"))["estado"]
+        except Exception:
+            vivos.append(entry)
+            continue
+        if estado == "ocupada":
+            vivos.append(entry)
+    return vivos
 
 
 def lanzar_proceso(pedido: dict, cmd: list, leer_sid) -> str:
