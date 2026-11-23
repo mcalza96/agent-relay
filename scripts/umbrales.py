@@ -100,6 +100,10 @@ POR_DEFECTO: dict[str, float] = {
     # con la lista de oportunidades cuando algo lleva quieto mas alla de esto
     # (fila reported, PR registrado, vigilancia agotada).
     "po_espera_min": 10,
+    # CUPO-OCIOSO R2 (dueño M-2610): `check` avisa al PO cuando un lanzable
+    # (motivo None en `inbox.lanzables`) lleva quieto mas de esto. La
+    # elegibilidad NO vive aquí: la decide la función única del núcleo.
+    "cupo_ocioso_min": 10,
     # M-598 (ESCALA-DUENO): pasado este numero de reenvios (wakes) de un
     # mismo sin-leer sin ack, `wake` entrega resumen en vez del cuerpo y
     # `check` marca ATASCO aunque la sesion siga activa. Vivia como
