@@ -421,6 +421,20 @@ class InboxTest(unittest.TestCase):
         ids = [m.id for m in inbox.messages(self.root, "PM-ui")]
         self.assertEqual(sorted(ids, key=lambda i: int(i[2:])), [f"M-{i}" for i in range(1, 21)])
 
+    def test_hook_codex_devuelve_contexto_en_json(self):
+        inbox.send(self.root, "PM-a", "PO", "[aviso] hay un mensaje nuevo")
+        inbox.send(self.root, "PM-b", "PO", "[aviso] mensaje ajeno")
+        evento = json.dumps({"hook_event_name": "UserPromptSubmit", "turn_id": "turno-1"})
+        with mock.patch.dict(os.environ, {"AGENT_RELAY_BUZON": "PM-a"}):
+            code, out = run(["hook", self.root], evento)
+            self.assertEqual(code, 0)
+            self.assertEqual(json.loads(out), {"hookSpecificOutput": {
+                "hookEventName": "UserPromptSubmit",
+                "additionalContext": inbox.pending(self.root, "PM-a"),
+            }})
+            inbox.ack(self.root, "PM-a", ["M-1"])
+            self.assertEqual(run(["hook", self.root], evento), (0, ""))
+
     def test_cli_round_trip_and_hook(self):
         self.assertEqual(run(["send", self.root, "--to", "PM-a", "--from", "PO", '[aviso] hi']),
                          (0, "M-1\n"))

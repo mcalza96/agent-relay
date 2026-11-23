@@ -1652,15 +1652,21 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{plain(args.buzon)}: {entry['harness']} {entry['id']}")
         else:
             try:
-                json.load(sys.stdin)
+                evento = json.load(sys.stdin)
             except ValueError:
-                pass
+                evento = None
             try:
                 buzon = buzon_propio(args.root)  # hook de Claude Code: solo la variable de entorno
                 out = pending(mailbox_arg(args.root), buzon) if buzon else ""
             except Exception as e:  # a hook must never block the session
                 out = f"[inbox] error: {e}"
             if out:
+                if (isinstance(evento, dict) and evento.get("turn_id")
+                        and evento.get("hook_event_name") == "UserPromptSubmit"):
+                    # Codex puede interpretar el prefijo [inbox] como el inicio de JSON.
+                    out = json.dumps({"hookSpecificOutput": {
+                        "hookEventName": "UserPromptSubmit", "additionalContext": out,
+                    }}, ensure_ascii=False)
                 print(out)
     except (ValueError, FileNotFoundError) as e:
         print(f"error: {e}", file=sys.stderr)
