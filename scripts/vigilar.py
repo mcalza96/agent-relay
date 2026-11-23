@@ -48,6 +48,7 @@ import inbox  # noqa: E402
 import pm_sessions  # noqa: E402
 import umbrales  # noqa: E402
 import wake_nucleo  # noqa: E402
+import barrido  # noqa: E402
 
 VIGILANTE_CONTINUA = ("Vigilante de turnos: tu turno llevaba {min} min sin tokens nuevos "
                       "y fue interrumpido para no quemar el ticket. Continúa exactamente "
@@ -98,9 +99,11 @@ def _lanzar_pm(root: str) -> dict:
     return out
 
 
-def _buzones(h, root: str) -> dict:
+def _buzones(h, root: str, sesiones=None) -> dict:
     """{sid: buzon} de las sesiones relay del puerto."""
-    return {s["id"]: s.get("buzon") for s in h.sesiones(root) if s.get("id")}
+    if sesiones is None:
+        sesiones = h.sesiones(root)
+    return {s["id"]: s.get("buzon") for s in sesiones if s.get("id")}
 
 
 def _registradas(root: str) -> dict:
@@ -147,7 +150,7 @@ def _artefacto(ticket: str | None, sid: str, root: str, gr: str) -> bool:
 
 
 def vigilar_turnos(h, root: str, en_seco: bool = False,
-                   ahora_ms: int | None = None) -> list[str]:
+                   ahora_ms: int | None = None, sesiones=None) -> list[str]:
     """Corta turnos dev colgados: busy sin actividad mas alla del umbral.
 
     Primer cuelgue: `interrumpir` + 1 reintento con `enviar`; segundo:
@@ -163,7 +166,7 @@ def vigilar_turnos(h, root: str, en_seco: bool = False,
     if not lanzados:
         return []
     try:
-        buzones = _buzones(h, root)
+        buzones = _buzones(h, root, sesiones)
     except puerto.NoSoportado as e:
         return [f"vigilar_turnos omitido: sin soporte ({e})"]
     cands: list[tuple[str, str, float]] = []
@@ -176,6 +179,9 @@ def vigilar_turnos(h, root: str, en_seco: bool = False,
             continue  # desaparecida: nada que cortar
         if not isinstance(est, dict) or est.get("estado") != "ocupada":
             continue  # idle o muerta: nada colgado
+        marca = _iso_a_ms(est.get("desde"))
+        if marca is None or (ahora - marca) / umbrales.MS_POR_SEG <= umbral:
+            continue
         try:
             turno = h.ultimo_turno(sid)
         except puerto.NoSoportado as e:
@@ -257,14 +263,15 @@ def vigilar_turnos(h, root: str, en_seco: bool = False,
 
 
 def avisar_busy_largo(h, root: str, en_seco: bool = False,
-                      ahora_ms: int | None = None) -> list[str]:
+                      ahora_ms: int | None = None, sesiones=None) -> list[str]:
     """Avisa a PO y claude de cada busy con herramienta en curso mas alla de
     `busy_largo_min`, sin abortar ni cortar nada. Un aviso por sesion/tool/
     inicio; la marca se poda cuando la sesion deja busy."""
     ahora = _ahora(ahora_ms)
     tope = umbrales.leer(root)["busy_largo_min"]
     try:
-        sesiones = h.sesiones(root)
+        if sesiones is None:
+            sesiones = h.sesiones(root)
     except puerto.NoSoportado as e:
         return [f"busy largo omitido: sin soporte ({e})"]
     cands: list[tuple] = []
@@ -344,7 +351,7 @@ def avisar_busy_largo(h, root: str, en_seco: bool = False,
 
 def barrer_forms_colgados(h, root: str, en_seco: bool = False,
                           ahora_ms: int | None = None,
-                          entregar=None) -> list[str]:
+                          entregar=None, sesiones=None) -> list[str]:
     """Cancela forms con mas de `FORM_TOPE_MIN` min sin cortar el turno,
     entrega los no leidos y avisa a PO y claude.
 
@@ -355,7 +362,8 @@ def barrer_forms_colgados(h, root: str, en_seco: bool = False,
     ahora = _ahora(ahora_ms)
     registradas = _registradas(root)
     try:
-        sesiones = h.sesiones(root)
+        if sesiones is None:
+            sesiones = h.sesiones(root)
     except puerto.NoSoportado as e:
         return [f"forms omitidos: sin soporte ({e})"]
     candidatas: list[tuple] = []
@@ -483,7 +491,7 @@ def _ultimo_mensaje(turno: dict) -> str:
 
 
 def avisar_terminados(h, root: str, en_seco: bool = False,
-                      ahora_ms: int | None = None) -> list[str]:
+                      ahora_ms: int | None = None, sesiones=None) -> list[str]:
     """Avisa al PM cuando un dev suyo termino sin entregar: sesion muerta o
     idle/inactiva (lo que informe el adapter, sin codigo por harness), siempre
     que no haya `.delivery` ni entrega suya al PM (`inbox send`, reported o
@@ -493,7 +501,9 @@ def avisar_terminados(h, root: str, en_seco: bool = False,
     if not lanzar:
         return []
     try:
-        info = {s["id"]: s for s in h.sesiones(root) if s.get("id")}
+        if sesiones is None:
+            sesiones = h.sesiones(root)
+        info = {s["id"]: s for s in sesiones if s.get("id")}
     except puerto.NoSoportado as e:
         return [f"terminados omitidos: sin soporte ({e})"]
     gr = _gestion(root)
@@ -513,6 +523,9 @@ def avisar_terminados(h, root: str, en_seco: bool = False,
         inactiva = estado in ("inactiva", "idle")
         if estado != "muerta" and not inactiva:
             continue  # ocupada: sigue trabajando
+        candidatas = barrido.CANDIDATAS_REAP.get(root)
+        if candidatas is not None and sid not in candidatas:
+            continue  # sin cambio ni vencimiento desde la pasada previa
         s = info.get(sid, {})
         buzon = s.get("buzon") or lanzar.get(sid) or "PO"
         ticket = s.get("ticket") or "?"
@@ -566,7 +579,7 @@ def _marcar_procesado(root: str, sid: str) -> None:
 
 
 def reap_borrados(h, root: str, en_seco: bool = False,
-                  ahora_ms: int | None = None) -> list[str]:
+                  ahora_ms: int | None = None, sesiones=None) -> list[str]:
     """Archiva y borra sesiones que ya cumplieron su funcion.
 
     Devs procesados por `avisar_terminados` (estan en `.aviso-dev`), sin
@@ -580,13 +593,10 @@ def reap_borrados(h, root: str, en_seco: bool = False,
     destino = os.path.join(gr, ".sesiones")
     lanzar = _lanzar_pm(root)
     try:
-        sesiones = h.sesiones(root)
+        if sesiones is None:
+            sesiones = h.sesiones(root)
     except puerto.NoSoportado as e:
         return [f"reap omitido: sin soporte ({e})"]
-    try:
-        turnos = {s["id"]: h.ultimo_turno(s["id"]) for s in sesiones if s.get("id")}
-    except puerto.NoSoportado as e:
-        return [f"reap omitido: sin soporte historial ({e})"]
     estados: dict = {}
     for s in sesiones:
         try:
@@ -607,7 +617,7 @@ def reap_borrados(h, root: str, en_seco: bool = False,
     info = {s["id"]: s for s in sesiones if s.get("id")}
 
     def _reciente(sid: str) -> bool:
-        cuando = _iso_a_ms((turnos.get(sid) or {}).get("cuando"))
+        cuando = _iso_a_ms((estados.get(sid) or {}).get("desde"))
         return cuando is not None and ahora - cuando < inactividad * umbrales.MS_POR_MIN
 
     def _ocupada(sid: str) -> bool:
@@ -630,13 +640,9 @@ def reap_borrados(h, root: str, en_seco: bool = False,
             est = h.estado(sid)
         except KeyError:
             continue  # ya borrada o de otro lado: nada que hacer
+        estados[sid] = est
         if isinstance(est, dict) and est.get("estado") == "ocupada":
             continue  # alguien trabaja en ella
-        if sid not in turnos:
-            try:
-                turnos[sid] = h.ultimo_turno(sid)
-            except KeyError:
-                turnos[sid] = {}
         if _reciente(sid):
             continue  # termino y se proceso, pero lleva trabajo actualmente
         devs.append((sid, (info.get(sid) or {}).get("buzon") or lanzar.get(sid) or "PO"))
@@ -716,13 +722,38 @@ def ciclo(h, root: str, en_seco: bool = False, entregar=None,
     Es el unico lugar que encadena los pasos: los adapters llaman `ciclo` y no
     repiten la secuencia. `propios` son los pasos que solo existen en un
     harness, como pares `(etiqueta, fn() -> lineas)` que corren al final."""
+    class EstadoPasada:
+        """Comparte lecturas caras entre los pasos de una misma pasada."""
+        def __init__(self, harness):
+            self._harness = harness
+            self._estados = {}
+            self._turnos = {}
+
+        def __getattr__(self, nombre):
+            return getattr(self._harness, nombre)
+
+        def estado(self, sid):
+            if sid not in self._estados:
+                self._estados[sid] = self._harness.estado(sid)
+            return self._estados[sid]
+
+        def ultimo_turno(self, sid):
+            if sid not in self._turnos:
+                self._turnos[sid] = self._harness.ultimo_turno(sid)
+            return self._turnos[sid]
+
+    pasada = EstadoPasada(h)
+    try:
+        sesiones = pasada.sesiones(root)
+    except puerto.NoSoportado:
+        sesiones = None
     pasos = [
-        ("aviso-dev", lambda: avisar_terminados(h, root, en_seco=en_seco)),
-        (None, lambda: reap_borrados(h, root, en_seco=en_seco)),
-        ("vigilante", lambda: vigilar_turnos(h, root, en_seco=en_seco)),
-        ("form-colgado", lambda: barrer_forms_colgados(h, root, en_seco=en_seco,
-                                                       entregar=entregar)),
-        ("busy-largo", lambda: avisar_busy_largo(h, root, en_seco=en_seco)),
+        ("aviso-dev", lambda: avisar_terminados(pasada, root, en_seco=en_seco, sesiones=sesiones)),
+        (None, lambda: reap_borrados(pasada, root, en_seco=en_seco, sesiones=sesiones)),
+        ("vigilante", lambda: vigilar_turnos(pasada, root, en_seco=en_seco, sesiones=sesiones)),
+        ("form-colgado", lambda: barrer_forms_colgados(pasada, root, en_seco=en_seco,
+                                                       entregar=entregar, sesiones=sesiones)),
+        ("busy-largo", lambda: avisar_busy_largo(pasada, root, en_seco=en_seco, sesiones=sesiones)),
         *propios,
     ]
     for etiqueta, paso in pasos:

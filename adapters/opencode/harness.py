@@ -218,24 +218,33 @@ class Opencode(puerto.Harness):
     # -- basica ---------------------------------------------------------
     def sesiones(self, root: str) -> list:
         self._pide("sesiones", root)
-        w = _wake()
         try:
             db = self._db()
         except sqlite3.OperationalError:
             return []
         try:
+            registros_pm = pm_sessions.registry(root)
+            pm_ids = {}
+            for pm, e in registros_pm.items():
+                if (not pm_sessions.managed(pm) or not isinstance(e, dict)
+                        or e.get("harness", "opencode") != NOMBRE or e.get("creating")):
+                    continue
+                if e.get("id"):
+                    pm_ids[str(e["id"])] = pm
+                if e.get("replaces"):
+                    pm_ids[str(e["replaces"])] = pm
+            lanzamientos = {e.get("session"): e for e in inbox.launch_records(root)
+                            if e.get("session") and e.get("harness", NOMBRE) == NOMBRE}
+            ids = sorted(set(pm_ids) | set(lanzamientos))
+            if not ids:
+                return []
+            marks = ",".join("?" for _ in ids)
             filas = db.execute("select id, parent_id, title, directory from session_v2"
-                               " where time_archived is null").fetchall()
+                               " where time_archived is null and id in (" + marks + ")",
+                               ids).fetchall()
             buzones: dict = {}
-            for pm in sorted(inbox.mailboxes(root)):
-                if not pm_sessions.managed(pm):
-                    continue
-                try:
-                    for sid in w.find_all_sessions(db, root, pm):
-                        buzones.setdefault(sid, pm)
-                except Exception:
-                    continue
-            lanzar = set(wake_nucleo._load_log_sids(root))
+            buzones.update(pm_ids)
+            lanzar = set(lanzamientos)
             out = []
             for sid, padre, titulo, directorio in sorted(filas):
                 if padre is None:
@@ -247,12 +256,9 @@ class Opencode(puerto.Harness):
                     if sid not in lanzar:
                         continue  # sin registro de lanzamiento en este buzon: no es de aqui
                     rol = "dev"
-                    try:
-                        buzon = buzones.get(sid) or w._resolve_pm(db, root, sid, titulo, padre)
-                    except Exception:
-                        buzon = "PO"
+                    buzon = buzones.get(sid) or lanzamientos.get(sid, {}).get("pm") or "PO"
                     ticket = (wake_nucleo._ticket_from_title(titulo)
-                              or w._ticket_from_prompt(db, sid))
+                              or lanzamientos.get(sid, {}).get("ticket"))
                 out.append({"id": sid, "rol": rol, "buzon": buzon, "ticket": ticket,
                             "padre": padre, "directorio": directorio})
             return out
@@ -279,7 +285,9 @@ class Opencode(puerto.Harness):
     def estado(self, sid: str) -> dict:
         puerto.exigir(self._capacidades, puerto.BASICA, "estado")
         fila = self._fila(sid)
-        if fila is None or fila[4] is not None:
+        if fila is None:
+            return {"estado": "muerta", "desde": ""}
+        if fila[4] is not None:
             return {"estado": "muerta", "desde": _iso((fila[5] if fila else None)
                                                      or (fila[6] if fila else None))}
         marca = max(fila[5] or 0, fila[6] or 0)
