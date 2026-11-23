@@ -23,6 +23,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cierre_auto  # noqa: E402
 import gestion  # noqa: E402
+from dw.entrega import _EXCEPCION_RE  # noqa: E402 (un solo regex: no se copia)
 
 # `dropped` (dueño 2026-11-17, «Sí, agrégalo»): el ticket se abandona sin entrega. Es final como
 # closed y exige --nota con el porqué; «superseded» y «descartado» se corrigen a mano a dropped.
@@ -71,7 +72,12 @@ def marcar(raiz: str, ticket: str, nuevo: str, nota: str | None = None, hoy: str
         permitidos = ", ".join(FLUJO[actual]) or "ninguno (es final)"
         raise ValueError(f"{ticket}: {actual} → {nuevo} no está en el flujo; desde {actual}: {permitidos}")
     hoy = hoy or datetime.date.today().isoformat()
-    texto = f"{nuevo} {hoy}" + (f" ({' '.join(nota.split())})" if nota else "")
+    anterior = celdas[3]
+    base = " ".join((nota or "").split())
+    for cita in (m.group(0) for m in _EXCEPCION_RE.finditer(anterior)):
+        if cita not in base and cita not in f"{nuevo} {hoy}":
+            base = f"{base} {cita}".strip()
+    texto = f"{nuevo} {hoy}" + (f" ({base})" if base else "")
     if len(texto) > MAX_CELDA:
         raise ValueError(f"{ticket}: la celda State quedaría en {len(texto)} caracteres"
                          f" (máximo {MAX_CELDA}); la historia va al reporte del ticket, no a la celda")
