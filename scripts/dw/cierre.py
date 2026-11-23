@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from datetime import datetime
 import contextlib
+import fcntl
 import glob
 import io
 import json
@@ -812,66 +813,66 @@ def _mergear_linea(root: str, name: str, pedidos: list, pr: int, db_path: str,
 def mergear(root: str, request_id: str | None, pr: int | None, db_path: str,
             candados_ok: str | None = None, *, sin_rojo: str | None = None,
             head: str | None = None, merge_auto: bool = False) -> dict:
-    """Merge del head revisado + cierre + aviso al PM en un comando.
+    """Merge del head revisado + cierre + aviso al PM (--match-head-commit, bajo `.lanzar/.merge.lock`).
 
-    Solo mergea el head registrado (--match-head-commit). Sin suites; si el PR
-    atrasó, rechaza o regatea. Si ya está mergeado, retoma el cierre.
-    """
+    Sin suites; si el PR atrasó, rechaza o regatea; si ya está mergeado, retoma el cierre."""
     import inbox
     import pr_watch
-    if request_id is None:
-        if pr is None:
-            raise ValueError("indica --pedido o --pr")
-        found = _pedidos_de_pr(root, pr)
-        if not found:
-            return retoque(root, pr, candados_ok, sin_rojo=sin_rojo)
-        lineas = {_entry(root, i).get("linea") for i in found}
-        if len(lineas) == 1 and None not in lineas:
-            return _mergear_linea(root, lineas.pop(), found, pr, db_path, candados_ok,
-                                  head=head, merge_auto=merge_auto)
-        request_id = _pedido_de_pr(root, pr)
-    if (sin_rojo or "").strip():
-        raise ValueError("--sin-rojo solo vale en el retoque del PO (mergear --pr sin pedido registrado); "
-                         "en el camino registrado el gate ya corrió en registrar-pr")
-    entry = _entry(root, request_id)
-    data = json.loads(receipt(root, request_id).read_text())
-    if "pr" not in data:
-        raise ValueError("el PM debe registrar-pr antes del merge")
-    if "preview" not in data and not merge_auto:
-        raise ValueError("registra el preview (dev_worktree.py preview) o --sin-preview antes del merge")
-    number = data["pr"]
-    _exigir_rojo_registrado(data, number)
-    _registrar_candados_ok(root, request_id, candados_ok)
-    head_fn = (lambda: head) if head is not None else (
-        lambda: _preview_pr(entry, data, pr, None, require_open=True)["pr_head"])
-    sha = _merge_pr(entry["project"], number, head_fn, candados_ok, ticket=entry.get("ticket"),
-                    harness_matrix_gate=data.get("harness_matrix_gate", False),
-                    post_merge={"root": root, "pm": entry["pm"]},
-                    merge_auto=merge_auto, etapas={} if merge_auto else None)
-    try:
-        result = close(root, request_id, sha, db_path, synchronize=True)
-    except ValueError as exc:
-        raise ValueError(f"merge hecho ({sha[:12]}) pero el cierre quedó pendiente: {exc}. "
-                         f"Cuando se resuelva: {close_command(root, request_id, sha)}") from exc
-    try:
-        fila = _cerrar_fila_tablero(entry.get("gestion"), entry.get("ticket"))
-    except ValueError as exc:
-        remedio = (f"merge hecho ({sha[:12]}) pero la fila de {entry.get('ticket')} quedó"
-                   f" pendiente: {exc}. Ciérrala con: python3 scripts/status.py marcar"
-                   f" {entry.get('gestion')} {entry.get('ticket')} closed")
+    os.makedirs(os.path.join(root, ".lanzar"), exist_ok=True)
+    with open(os.path.join(root, ".lanzar", ".merge.lock"), "a+") as _candado_merge:
+        fcntl.flock(_candado_merge, fcntl.LOCK_EX)
+        if request_id is None:
+            if pr is None:
+                raise ValueError("indica --pedido o --pr")
+            found = _pedidos_de_pr(root, pr)
+            if not found:
+                return retoque(root, pr, candados_ok, sin_rojo=sin_rojo)
+            lineas = {_entry(root, i).get("linea") for i in found}
+            if len(lineas) == 1 and None not in lineas:
+                return _mergear_linea(root, lineas.pop(), found, pr, db_path, candados_ok, head=head, merge_auto=merge_auto)
+            request_id = _pedido_de_pr(root, pr)
+        if (sin_rojo or "").strip():
+            raise ValueError("--sin-rojo solo vale en el retoque del PO (mergear --pr sin pedido registrado); "
+                             "en el camino registrado el gate ya corrió en registrar-pr")
+        entry = _entry(root, request_id)
+        data = json.loads(receipt(root, request_id).read_text())
+        if "pr" not in data:
+            raise ValueError("el PM debe registrar-pr antes del merge")
+        if "preview" not in data and not merge_auto:
+            raise ValueError("registra el preview (dev_worktree.py preview) o --sin-preview antes del merge")
+        number = data["pr"]
+        _exigir_rojo_registrado(data, number)
+        _registrar_candados_ok(root, request_id, candados_ok)
+        head_fn = (lambda: head) if head is not None else (
+            lambda: _preview_pr(entry, data, pr, None, require_open=True)["pr_head"])
+        sha = _merge_pr(entry["project"], number, head_fn, candados_ok, ticket=entry.get("ticket"),
+                        harness_matrix_gate=data.get("harness_matrix_gate", False),
+                        post_merge={"root": root, "pm": entry["pm"]},
+                        merge_auto=merge_auto, etapas={} if merge_auto else None)
+        try:
+            result = close(root, request_id, sha, db_path, synchronize=True)
+        except ValueError as exc:
+            raise ValueError(f"merge hecho ({sha[:12]}) pero el cierre quedó pendiente: {exc}. "
+                             f"Cuando se resuelva: {close_command(root, request_id, sha)}") from exc
+        try:
+            fila = _cerrar_fila_tablero(entry.get("gestion"), entry.get("ticket"))
+        except ValueError as exc:
+            remedio = (f"merge hecho ({sha[:12]}) pero la fila de {entry.get('ticket')} quedó"
+                       f" pendiente: {exc}. Ciérrala con: python3 scripts/status.py marcar"
+                       f" {entry.get('gestion')} {entry.get('ticket')} closed")
+            inbox.send(root, entry["pm"], "mergear",
+                       f"[encargo] {entry['id'].split('--')[0]} integrado: PR #{number} mergeado en main {sha[:12]} "
+                       f"(pedido {request_id}); preview apagado, worktree y rama retirados. {remedio}")
+            raise ValueError(remedio) from exc
+        if data.get("status") == "closed":  # reintento de algo ya cerrado: el PM ya fue avisado
+            return result
+        despliegue = (result.get("despliegue") or {}).get("estado", "desconocido")
         inbox.send(root, entry["pm"], "mergear",
                    f"[encargo] {entry['id'].split('--')[0]} integrado: PR #{number} mergeado en main {sha[:12]} "
-                   f"(pedido {request_id}); preview apagado, worktree y rama retirados. {remedio}")
-        raise ValueError(remedio) from exc
-    if data.get("status") == "closed":  # reintento de algo ya cerrado: el PM ya fue avisado
+                   f"(pedido {request_id}); preview apagado, worktree y rama retirados, despliegue {despliegue}. "
+                   f"{'Candados-ok: ' + candados_ok.strip() + '. ' if (candados_ok or '').strip() else ''}"
+                   f"{fila + '.' if fila else 'Fila ya estaba en closed.'}")
         return result
-    despliegue = (result.get("despliegue") or {}).get("estado", "desconocido")
-    inbox.send(root, entry["pm"], "mergear",
-               f"[encargo] {entry['id'].split('--')[0]} integrado: PR #{number} mergeado en main {sha[:12]} "
-               f"(pedido {request_id}); preview apagado, worktree y rama retirados, despliegue {despliegue}. "
-               f"{'Candados-ok: ' + candados_ok.strip() + '. ' if (candados_ok or '').strip() else ''}"
-               f"{fila + '.' if fila else 'Fila ya estaba en closed.'}")
-    return result
 
 
 # Dueño 2026-11-16 (P2, opción B): del 13 al 16/11 el PO hizo 13 de 28 PR con retoques propios y los
