@@ -508,6 +508,8 @@ def avisar_terminados(h, root: str, en_seco: bool = False,
         return [f"terminados omitidos: sin soporte ({e})"]
     gr = _gestion(root)
     procesados = inbox.devs_procesados(root)
+    candidatas_filtro = barrido.CANDIDATAS_REAP.get(root)
+    pendientes = _pendientes(root) if candidatas_filtro is not None else set()
     # pedido id por sid, para mirar el recibo `.delivery` de cada dev
     ids = {e.get("session"): e.get("id") for e in inbox.launch_records(root)
            if e.get("session") and e.get("id")}
@@ -524,8 +526,8 @@ def avisar_terminados(h, root: str, en_seco: bool = False,
         if estado != "muerta" and not inactiva:
             continue  # ocupada: sigue trabajando
         candidatas = barrido.CANDIDATAS_REAP.get(root)
-        if candidatas is not None and sid not in candidatas:
-            continue  # sin cambio ni vencimiento desde la pasada previa
+        if candidatas is not None and sid not in candidatas and sid not in pendientes:
+            continue  # sin cambio ni reintento pendiente desde la pasada previa
         s = info.get(sid, {})
         buzon = s.get("buzon") or lanzar.get(sid) or "PO"
         ticket = s.get("ticket") or "?"
@@ -560,7 +562,8 @@ def avisar_terminados(h, root: str, en_seco: bool = False,
         try:
             inbox.send(root, buzon, "lanzador", texto)
         except Exception:
-            continue  # un envio fallido sigue pendiente
+            _marcar_pendiente(root, sid)
+            continue  # un envio fallido sigue pendiente: se reintenta la proxima pasada
         _marcar_procesado(root, sid)
         lines.append(f"{buzon} {sid} {ticket}: aviso lanzador")
     return lines
@@ -576,6 +579,46 @@ def _marcar_procesado(root: str, sid: str) -> None:
         vistos = {line.strip() for line in f if line.strip()}
         if sid not in vistos:
             f.write(sid + "\n")
+    _desmarcar_pendiente(root, sid)
+
+
+PENDIENTE_AVISO = ".aviso-pendiente"
+
+
+def _pendientes(root: str) -> set[str]:
+    """Sids cuyo aviso se intentó pero el `send` falló: siguen pendientes."""
+    try:
+        with open(os.path.join(root, ".lanzar", PENDIENTE_AVISO), encoding="utf-8") as f:
+            return {line.strip() for line in f if line.strip()}
+    except OSError:
+        return set()
+
+
+def _marcar_pendiente(root: str, sid: str) -> None:
+    """Anota el sid como pendiente de reintento (un `send` falló)."""
+    path = os.path.join(root, ".lanzar", PENDIENTE_AVISO)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "a+", encoding="utf-8") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        f.seek(0)
+        vistos = {line.strip() for line in f if line.strip()}
+        if sid not in vistos:
+            f.write(sid + "\n")
+
+
+def _desmarcar_pendiente(root: str, sid: str) -> None:
+    """Saca el sid de pendientes (su aviso ya salió o quedó procesado)."""
+    path = os.path.join(root, ".lanzar", PENDIENTE_AVISO)
+    try:
+        with open(path, encoding="utf-8") as f:
+            quedan = [line for line in f if line.strip() and line.strip() != sid]
+    except OSError:
+        return
+    try:
+        with open(path, "w", encoding="utf-8") as f:
+            f.writelines(quedan)
+    except OSError:
+        pass
 
 
 def reap_borrados(h, root: str, en_seco: bool = False,
@@ -636,6 +679,9 @@ def reap_borrados(h, root: str, en_seco: bool = False,
 
     devs: list[tuple[str, str]] = []
     for sid in sorted(inbox.devs_procesados(root)):
+        if sid not in info and sid not in lanzar:
+            continue  # en .aviso-dev sin lanzamiento ni sesion en este buzon:
+            # el puerto lo informa como muerta pero no hay nada que archivar
         try:
             est = h.estado(sid)
         except KeyError:
@@ -689,6 +735,8 @@ def reap_borrados(h, root: str, en_seco: bool = False,
             except puerto.NoSoportado as e:
                 lines.append(f"borrado omitido {sid}: sin soporte ({e})")
                 continue
+            except KeyError:
+                continue  # se fue entre el estado y el archivo: ya nada que borrar
             except Exception as e:
                 wake_nucleo.log(root, pm, f"borrado falló {sid} (dev terminado): {e}")
                 lines.append(f"borrado falló {sid}: {e}")

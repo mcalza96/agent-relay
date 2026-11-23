@@ -125,6 +125,27 @@ def _iso(ms) -> str:
         return ""
 
 
+def _relevos_acreditados(root: str) -> dict:
+    """{id_viejo: buzon} de relevos anotados en `.wakes.log`.
+
+    `pm_sessions.configure(..., replace=...)` deja `relevo <vieja> -> <nueva>`
+    firmado por el buzon; el registro ya solo trae el id nuevo. Son IDs
+    confiables (M-847): la pasada normal los incorpora sin leer historial.
+    """
+    out: dict = {}
+    try:
+        with open(wake_nucleo.log_path(root), encoding="utf-8") as f:
+            for line in f:
+                partes = line.split()
+                # `<fecha> <hora> <tz> <pm> relevo <vieja> -> <nueva>`
+                if (len(partes) >= 8 and pm_sessions.managed(partes[3])
+                        and partes[4] == "relevo" and partes[6] == "->"):
+                    out[partes[5]] = partes[3]
+    except OSError:
+        pass
+    return out
+
+
 class Opencode(puerto.Harness):
     """Ejecuta el contrato contra la base y el CLI de opencode."""
 
@@ -247,6 +268,15 @@ class Opencode(puerto.Harness):
                     pm_ids[str(e["replaces"])] = pm
             lanzamientos = {e.get("session"): e for e in inbox.launch_records(root)
                             if e.get("session") and e.get("harness", NOMBRE) == NOMBRE}
+            vigentes_reg = {pm: e.get("id") for pm, e in registros_pm.items()
+                            if isinstance(e, dict) and e.get("id")}
+            for vieja, buzon in _relevos_acreditados(root).items():
+                entrada = registros_pm.get(buzon)
+                if (vigentes_reg.get(buzon) and vigentes_reg.get(buzon) != vieja
+                        and isinstance(entrada, dict)
+                        and entrada.get("harness", "opencode") == NOMBRE
+                        and not entrada.get("creating")):
+                    pm_ids.setdefault(vieja, buzon)
             ids = sorted(set(pm_ids) | set(lanzamientos))
             if not ids:
                 return []
