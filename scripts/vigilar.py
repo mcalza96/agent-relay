@@ -98,9 +98,11 @@ def _lanzar_pm(root: str) -> dict:
     return out
 
 
-def _buzones(h, root: str) -> dict:
+def _buzones(h, root: str, sesiones=None) -> dict:
     """{sid: buzon} de las sesiones relay del puerto."""
-    return {s["id"]: s.get("buzon") for s in h.sesiones(root) if s.get("id")}
+    if sesiones is None:
+        sesiones = h.sesiones(root)
+    return {s["id"]: s.get("buzon") for s in sesiones if s.get("id")}
 
 
 def _registradas(root: str) -> dict:
@@ -147,7 +149,7 @@ def _artefacto(ticket: str | None, sid: str, root: str, gr: str) -> bool:
 
 
 def vigilar_turnos(h, root: str, en_seco: bool = False,
-                   ahora_ms: int | None = None) -> list[str]:
+                   ahora_ms: int | None = None, sesiones=None) -> list[str]:
     """Corta turnos dev colgados: busy sin actividad mas alla del umbral.
 
     Primer cuelgue: `interrumpir` + 1 reintento con `enviar`; segundo:
@@ -163,7 +165,7 @@ def vigilar_turnos(h, root: str, en_seco: bool = False,
     if not lanzados:
         return []
     try:
-        buzones = _buzones(h, root)
+        buzones = _buzones(h, root, sesiones)
     except puerto.NoSoportado as e:
         return [f"vigilar_turnos omitido: sin soporte ({e})"]
     cands: list[tuple[str, str, float]] = []
@@ -257,14 +259,15 @@ def vigilar_turnos(h, root: str, en_seco: bool = False,
 
 
 def avisar_busy_largo(h, root: str, en_seco: bool = False,
-                      ahora_ms: int | None = None) -> list[str]:
+                      ahora_ms: int | None = None, sesiones=None) -> list[str]:
     """Avisa a PO y claude de cada busy con herramienta en curso mas alla de
     `busy_largo_min`, sin abortar ni cortar nada. Un aviso por sesion/tool/
     inicio; la marca se poda cuando la sesion deja busy."""
     ahora = _ahora(ahora_ms)
     tope = umbrales.leer(root)["busy_largo_min"]
     try:
-        sesiones = h.sesiones(root)
+        if sesiones is None:
+            sesiones = h.sesiones(root)
     except puerto.NoSoportado as e:
         return [f"busy largo omitido: sin soporte ({e})"]
     cands: list[tuple] = []
@@ -344,7 +347,7 @@ def avisar_busy_largo(h, root: str, en_seco: bool = False,
 
 def barrer_forms_colgados(h, root: str, en_seco: bool = False,
                           ahora_ms: int | None = None,
-                          entregar=None) -> list[str]:
+                          entregar=None, sesiones=None) -> list[str]:
     """Cancela forms con mas de `FORM_TOPE_MIN` min sin cortar el turno,
     entrega los no leidos y avisa a PO y claude.
 
@@ -355,7 +358,8 @@ def barrer_forms_colgados(h, root: str, en_seco: bool = False,
     ahora = _ahora(ahora_ms)
     registradas = _registradas(root)
     try:
-        sesiones = h.sesiones(root)
+        if sesiones is None:
+            sesiones = h.sesiones(root)
     except puerto.NoSoportado as e:
         return [f"forms omitidos: sin soporte ({e})"]
     candidatas: list[tuple] = []
@@ -483,7 +487,7 @@ def _ultimo_mensaje(turno: dict) -> str:
 
 
 def avisar_terminados(h, root: str, en_seco: bool = False,
-                      ahora_ms: int | None = None) -> list[str]:
+                      ahora_ms: int | None = None, sesiones=None) -> list[str]:
     """Avisa al PM cuando un dev suyo termino sin entregar: sesion muerta o
     idle/inactiva (lo que informe el adapter, sin codigo por harness), siempre
     que no haya `.delivery` ni entrega suya al PM (`inbox send`, reported o
@@ -493,7 +497,9 @@ def avisar_terminados(h, root: str, en_seco: bool = False,
     if not lanzar:
         return []
     try:
-        info = {s["id"]: s for s in h.sesiones(root) if s.get("id")}
+        if sesiones is None:
+            sesiones = h.sesiones(root)
+        info = {s["id"]: s for s in sesiones if s.get("id")}
     except puerto.NoSoportado as e:
         return [f"terminados omitidos: sin soporte ({e})"]
     gr = _gestion(root)
@@ -566,7 +572,7 @@ def _marcar_procesado(root: str, sid: str) -> None:
 
 
 def reap_borrados(h, root: str, en_seco: bool = False,
-                  ahora_ms: int | None = None) -> list[str]:
+                  ahora_ms: int | None = None, sesiones=None) -> list[str]:
     """Archiva y borra sesiones que ya cumplieron su funcion.
 
     Devs procesados por `avisar_terminados` (estan en `.aviso-dev`), sin
@@ -580,7 +586,8 @@ def reap_borrados(h, root: str, en_seco: bool = False,
     destino = os.path.join(gr, ".sesiones")
     lanzar = _lanzar_pm(root)
     try:
-        sesiones = h.sesiones(root)
+        if sesiones is None:
+            sesiones = h.sesiones(root)
     except puerto.NoSoportado as e:
         return [f"reap omitido: sin soporte ({e})"]
     try:
@@ -716,13 +723,17 @@ def ciclo(h, root: str, en_seco: bool = False, entregar=None,
     Es el unico lugar que encadena los pasos: los adapters llaman `ciclo` y no
     repiten la secuencia. `propios` son los pasos que solo existen en un
     harness, como pares `(etiqueta, fn() -> lineas)` que corren al final."""
+    try:
+        sesiones = h.sesiones(root)
+    except puerto.NoSoportado:
+        sesiones = None
     pasos = [
-        ("aviso-dev", lambda: avisar_terminados(h, root, en_seco=en_seco)),
-        (None, lambda: reap_borrados(h, root, en_seco=en_seco)),
-        ("vigilante", lambda: vigilar_turnos(h, root, en_seco=en_seco)),
+        ("aviso-dev", lambda: avisar_terminados(h, root, en_seco=en_seco, sesiones=sesiones)),
+        (None, lambda: reap_borrados(h, root, en_seco=en_seco, sesiones=sesiones)),
+        ("vigilante", lambda: vigilar_turnos(h, root, en_seco=en_seco, sesiones=sesiones)),
         ("form-colgado", lambda: barrer_forms_colgados(h, root, en_seco=en_seco,
-                                                       entregar=entregar)),
-        ("busy-largo", lambda: avisar_busy_largo(h, root, en_seco=en_seco)),
+                                                       entregar=entregar, sesiones=sesiones)),
+        ("busy-largo", lambda: avisar_busy_largo(h, root, en_seco=en_seco, sesiones=sesiones)),
         *propios,
     ]
     for etiqueta, paso in pasos:

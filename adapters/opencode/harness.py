@@ -227,11 +227,13 @@ class Opencode(puerto.Harness):
             filas = db.execute("select id, parent_id, title, directory from session_v2"
                                " where time_archived is null").fetchall()
             buzones: dict = {}
+            ident: dict = {}
+            rows = w._read_rows(db)
             for pm in sorted(inbox.mailboxes(root)):
                 if not pm_sessions.managed(pm):
                     continue
                 try:
-                    for sid in w.find_all_sessions(db, root, pm):
+                    for sid in w.find_all_sessions(db, root, pm, _rows=rows, _ident=ident):
                         buzones.setdefault(sid, pm)
                 except Exception:
                     continue
@@ -279,7 +281,9 @@ class Opencode(puerto.Harness):
     def estado(self, sid: str) -> dict:
         puerto.exigir(self._capacidades, puerto.BASICA, "estado")
         fila = self._fila(sid)
-        if fila is None or fila[4] is not None:
+        if fila is None:
+            raise KeyError(f"sesion desconocida {sid!r}")
+        if fila[4] is not None:
             return {"estado": "muerta", "desde": _iso((fila[5] if fila else None)
                                                      or (fila[6] if fila else None))}
         marca = max(fila[5] or 0, fila[6] or 0)
