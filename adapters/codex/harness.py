@@ -69,6 +69,15 @@ def crear(root: str, capacidades=None, home=None, correr=None):
     return Codex(root, capacidades, home=home, correr=correr)
 
 
+def sesion_actual():
+    """(harness, id) de la sesión que corre este proceso, o None.
+
+    Lee lo que este harness expone; sin sesión reconocible, None.
+    """
+    sid = (os.environ.get("CODEX_THREAD_ID") or "").strip()
+    return (NOMBRE, sid) if sid else None
+
+
 def conectar_ancla(repo: str, comando: str, escribir=None) -> bool:
     """Conecta SessionStart usando la fusión común del puerto."""
     return puerto.conectar_ancla_archivo(repo, ".codex/hooks.json", comando, escribir)
