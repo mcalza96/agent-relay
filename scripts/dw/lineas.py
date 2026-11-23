@@ -41,6 +41,28 @@ def _pr_de_linea(root: str, name: str) -> int | None:
 
 
 
+def _pr_abierta_de_linea(root: str, name: str) -> int | None:
+    """PR de la línea: la registrada en cualquier recibo de ella, o None.
+
+    Barato y sin red: el recibo de la entrega anterior puede estar
+    cerrado/descartado (rework de otro pedido de la línea) y ya no aparecer en
+    `_line_requests`, pero su `pr` sigue en disco. Si ningún recibo de la línea
+    registró PR, no hay PR que re-registrar y el recibo queda como hoy.
+    """
+    recientes = []
+    for path in (Path(root) / ".lanzar").glob("*.delivery"):
+        try:
+            data = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        pr = data.get("pr")
+        if data.get("linea") != name or not isinstance(pr, int) or isinstance(pr, bool):
+            continue
+        recientes.append((path.stat().st_mtime, pr))
+    return max(recientes)[1] if recientes else None
+
+
+
 def _corrige_devuelto(entry: dict) -> bool:
     """True si el pedido corrige un ticket devuelto (su fila está en `returned`).
 
@@ -200,6 +222,15 @@ def integrate(root: str, request_id: str, db_path: str) -> dict:
                                      "revert abortado, línea intacta, PM avisado con [bloqueo]") from exc
         data["linea_integrada"] = head
         inbox.write_request(str(path), data)
+        # INTEGRAR-REGISTRA: si la línea tiene PR abierta, regístrala sobre la
+        # cabeza nueva con el MISMO código que `registrar-pr --linea ... --sha`.
+        # El head de la PR es esta cabeza, no el commit de `entregar`.
+        pr = _pr_abierta_de_linea(root, entry["linea"])
+        if pr is not None:
+            from . import registro as _registro  # tardío: rompe el ciclo lineas<->registro
+            git(entry["project"], "push", "origin", ln["branch"])
+            _registro.register_pr(root, request_id, pr, head, via_linea=True)
+            data = json.loads(path.read_text())
         return data
 
 
