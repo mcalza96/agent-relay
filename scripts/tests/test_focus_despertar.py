@@ -23,6 +23,7 @@ import candados  # noqa: E402
 import despertar  # noqa: E402
 import harness as puerto  # noqa: E402
 import inbox  # noqa: E402
+import install  # noqa: E402
 import pm_sessions  # noqa: E402
 from integracion import integracion  # noqa: E402
 
@@ -169,7 +170,17 @@ class FocusDespertarTest(unittest.TestCase):
             self.assertIn("SessionStart", ajustes)
             self.assertIn("relay ancla", ajustes)
             self.assertNotIn("AGENT_RELAY_BUZON", ajustes)
-        versionado = (RAIZ / ".codex" / "hooks.json").read_text(encoding="utf-8")
+        # install.py genera .codex/hooks.json por proyecto con las rutas del
+        # dueño: no se versiona (M-742/M-748). Validamos lo que escribe sobre
+        # un repo temporal con el comando canónico de install.py, y que el repo
+        # entregado no trae una copia versionada.
+        self.assertFalse((RAIZ / ".codex" / "hooks.json").exists(),
+                         ".codex/hooks.json no debe versionarse")
+        with tempfile.TemporaryDirectory() as destino:
+            self.assertTrue(puerto.conectar_ancla(
+                destino, install.comando_ancla(), "codex"))
+            versionado = (Path(destino) / ".codex" / "hooks.json").read_text(
+                encoding="utf-8")
         self.assertIn("relay.py ancla", versionado)
         self.assertNotIn("AGENT_RELAY_BUZON", versionado)
         # El JSON regenerado es valido y no trae la identidad fija anterior.
