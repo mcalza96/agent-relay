@@ -1972,14 +1972,15 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
                 self.git('add', marca)
                 self.git('commit', '-qm', marca)
                 self.assertTrue((self.project / marca).exists())
+                return self.git('rev-parse', 'main')
 
         class MutaA(Mutar):
             def test_muta(self):
-                self.mutar('marca-A', 'marca-B')
+                self.assertNotEqual(self.mutar('marca-A', 'marca-B'), base_inicial)
 
         class MutaB(Mutar):
             def test_muta(self):
-                self.mutar('marca-B', 'marca-A')
+                self.assertNotEqual(self.mutar('marca-B', 'marca-A'), base_inicial)
 
         corridas = unittest.TestSuite([MutaB('test_muta'), MutaA('test_muta')])
         salida = io.StringIO()
