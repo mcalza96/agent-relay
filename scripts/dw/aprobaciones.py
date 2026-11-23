@@ -106,7 +106,6 @@ def aprobar(root: str, pr: int, sha: str, nota: str | None = None) -> dict:
     ui = _ui_de_pr(root, pr) is not False
     if por not in politica(project, ui=ui):
         raise ValueError(f"firma {por} no exigida por la política de este PR")
-    ya_cumplia = _cumple(project, root, pr, sha, ui)
     path = Path(raiz_gestion(project)) / ".sesiones/aprobaciones.jsonl"
     path.parent.mkdir(parents=True, exist_ok=True)
     fila = {"pr": pr, "sha": sha, "por": por,
@@ -115,9 +114,10 @@ def aprobar(root: str, pr: int, sha: str, nota: str | None = None) -> dict:
         fila["nota"] = nota
     with path.open("a", encoding="utf-8") as archivo:
         archivo.write(json.dumps(fila, ensure_ascii=False) + "\n")
-    # Solo la firma que completa la política dispara el merge, y solo sobre
-    # una entrega registrada (los retoques siguen mergeándose a mano).
-    if not ya_cumplia and _cumple(project, root, pr, sha, ui):
+    # Una firma mergea si la PR ya cumple la política, aunque la complete
+    # una herencia por patch-id anterior a esta firma. La guarda de entrega
+    # `delivered` impide re-mergear una PR cerrada.
+    if _cumple(project, root, pr, sha, ui):
         from .registro import _pedidos_de_pr
         if _pedidos_de_pr(root, pr):
             from . import cierre
