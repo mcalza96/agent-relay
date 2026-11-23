@@ -15,6 +15,8 @@ import tempfile
 import time
 from .nucleo import _ancestor, _commit, _link_modules, git
 from .fallos import _RAN_RE, _RESUMEN_RE, _fallos_unittest  # re-export: cierre.py lo importa de aquí
+from .rojo import (_correr_rojo_sin_fix, _m_p_compartidos, _responde_cache_rojo, _soltar_candado_rojo,  # re-export: los tests usan dw_gate.*
+                   _tomar_candado_rojo, _veredicto_rojo_reutilizable)
 
 
 GATE_LOCK = "/private/tmp/verificar-commit.lock"
@@ -964,13 +966,21 @@ def _cachear_rojo(project: str, base: str, head: str, veredicto: str, motivo: st
 
 
 def _fila_rojo(project: str, ticket: str | None, pr: int | None, inicio: str,
-               carga, duracion: float, resultado: str, motivo: str | None = None) -> None:
+               carga, duracion: float, resultado: str, motivo: str | None = None, *,
+               base: str | None = None, head: str | None = None,
+               cache: str | None = None) -> None:
+    """Fila `rojo-sin-fix`: siempre trae `base`, `head` y `cache` (ROJO-REUSO).
+
+    `cache` es "exacta" (el par ya corrió), "reuso" (veredicto de otro par
+    cuyo main avanzó sin tocar el PR) o None (se corrió de verdad).
+    """
     fila: dict = {
         "inicio": inicio,
         "proyecto": os.path.basename(os.path.abspath(project)),
         "ticket": ticket, "pr": pr, "etapa": "rojo-sin-fix",
         "duracion_s": round(duracion),
-        "resultado": resultado, "carga_1m": carga}
+        "resultado": resultado, "carga_1m": carga,
+        "base": base, "head": head, "cache": cache}
     if motivo is not None:
         fila["motivo"] = motivo
     _registrar_gate(project, fila)
@@ -984,6 +994,10 @@ def _rojo_sin_fix(project: str, base: str, head: str, *, ticket: str | None = No
     suite completa: segundos, no minutos. Se corren sobre el árbol base con los
     tests del head superpuestos: si al menos uno falla, el PR lo detecta (rojo
     confirmado). Caché por (base, head): un par que ya corrió no vuelve a correr.
+    ROJO-REUSO: un veredicto cacheado (B0, H0) vale para (B1, H1) si los tests
+    no cambiaron y main avanzó sin tocar el PR (M ∩ P = ∅); y un solo registro
+    a la vez por head (candado propio `.sesiones/rojo-<sha12>.lock`): el segundo
+    espera y lee la caché del primero en vez de correr otra vez.
 
     Devuelve None (detecta) o el motivo de excepción (refactor sin cambio de
     comportamiento, declarado con --sin-rojo en registrar-pr). Sin tests que
@@ -995,72 +1009,17 @@ def _rojo_sin_fix(project: str, base: str, head: str, *, ticket: str | None = No
     motivo = (sin_rojo or "").strip() or None
     base = _commit(project, base)
     head = _commit(project, head)
-    veredicto = _rojo_cacheado(project, base, head)
-    if veredicto == "detecta":
-        return None
-    if veredicto == "excepcion":
-        if motivo is None:
-            raise ValueError("rojo sin el fix: el par ya quedó exceptuado pero la excepción se declara "
-                             'en cada registro con --sin-rojo "<motivo>"; no se registra')
-        return motivo
-    inicio = datetime.now().astimezone().isoformat(timespec="seconds")
-    carga = _carga_1m()
-    t0 = time.monotonic()
-    if motivo is not None:
-        _fila_rojo(project, ticket, pr, inicio, carga, time.monotonic() - t0, "excepcion", motivo)
-        _cachear_rojo(project, base, head, "excepcion", motivo)
-        return motivo
-    rutas = _tests_del_pr(project, base, head)
-    modulos = _modulos_unittest(rutas)
-    if not modulos:
-        if _solo_prosa(project, base, head): return None  # ROJO-PROSA: solo prosa, no corre el rojo
-        raise ValueError(
-            "rojo sin el fix: el PR no agrega ni modifica tests ejecutables sobre la base. "
-            "Agrega al menos un test que falle sin el fix, o declara la excepción de refactor "
-            'sin cambio de comportamiento con --sin-rojo "<motivo>" en registrar-pr; no se registra')
-    if shutil.which("python3") is None:
-        raise ValueError("rojo sin el fix: sin python3 no se pueden correr los tests del PR; no se registra")
-    muestra = ", ".join(modulos[:3]) + (" …" if len(modulos) > 3 else "")
-
-    def superponer(directorio: str) -> None:
-        for ruta in rutas:
-            if not ruta.endswith(".py"):
-                continue
-            destino = Path(directorio, ruta)
-            destino.parent.mkdir(parents=True, exist_ok=True)
-            destino.write_text(git(project, "show", f"{head}:{ruta}"))
-
+    listo, respuesta = _responde_cache_rojo(project, base, head, ticket=ticket, pr=pr, motivo=motivo)
+    if listo:
+        return respuesta
+    _tomar_candado_rojo(project, head)
     try:
-        # QTEST-4 en el rojo acotado (fusión con main): la salida se captura
-        # para detectar la suite vacía; un 0 tests con código 0 es un pase
-        # vacuo, no un rojo confirmado.
-        import contextlib
-        import io
-        buf = io.StringIO()
-        with contextlib.redirect_stdout(buf):
-            codigo = _correr_en_temporal(project, base, "python3 -m unittest " + " ".join(modulos),
-                                         superponer)
-        salida = buf.getvalue()
-        if salida:
-            sys.stdout.write(salida)
-    except TopeExcedido:
-        _fila_rojo(project, ticket, pr, inicio, carga, time.monotonic() - t0, "tope")
-        raise ValueError("rojo sin el fix: la corrida acotada excedió el tope; no prueba nada "
-                         "y no se registra") from None
-    if _suite_vacia(codigo, salida):
-        _fila_rojo(project, ticket, pr, inicio, carga, time.monotonic() - t0, "vacia")
-        raise ValueError(
-            "rojo sin el fix: la corrida acotada sobre la base no corrió ningún test "
-            f"(código {codigo}) sobre ({muestra}): el candado pasaría sin haber probado nada. "
-            "Agrega un test que detecte el cambio, o declara la excepción con "
-            '--sin-rojo "<motivo>" en registrar-pr; no se registra')
-    _fila_rojo(project, ticket, pr, inicio, carga, time.monotonic() - t0, "ok" if codigo == 0 else "rojo")
-    if codigo != 0:
-        _cachear_rojo(project, base, head, "detecta")
-        return None
-    raise ValueError(f"rojo sin el fix: los tests del PR pasan sobre la base ({muestra}). "
-                     "Ningún test detecta el cambio: agrega uno que falle sin él, o declara "
-                     'la excepción con --sin-rojo "<motivo>" en registrar-pr; no se registra')
+        listo, respuesta = _responde_cache_rojo(project, base, head, ticket=ticket, pr=pr, motivo=motivo)
+        if listo:
+            return respuesta
+        return _correr_rojo_sin_fix(project, base, head, ticket=ticket, pr=pr, sin_rojo=motivo)
+    finally:
+        _soltar_candado_rojo(project, head)
 
 
 
@@ -1145,15 +1104,11 @@ def _via_sin_regate(project: str, number: int, revisado: str, main: str, gate_sh
     if not _ancestor(project, g, main) or not _ancestor(project, g, revisado):
         return False, "sin-gate", "el main del gate ya no es ancestro"
     base = git(project, "merge-base", main, revisado)
-    m = {l for l in git(project, "diff", "--name-only", "--no-renames", g, main).splitlines()
-         if l.strip()}
-    p = {l for l in git(project, "diff", "--name-only", "--no-renames", base, revisado).splitlines()
-         if l.strip()}
+    m, p, tocados = _m_p_compartidos(project, g, main, base, revisado)
     solape = sorted(m & p)
     if solape:
         detalle = ", ".join(solape[:5]) + (" …" if len(solape) > 5 else "")
         return False, "solapamiento", detalle
-    tocados = sorted((m | p) & COMPARTIDOS)
     if tocados:
         return False, "compartidos", ", ".join(tocados)
     return True, g, ""
