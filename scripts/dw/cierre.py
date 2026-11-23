@@ -383,13 +383,24 @@ def _al_dia(project: str, number: int, head: str, candados_ok: str | None = None
 
 
 
+def _ruta_log_post_merge(project: str) -> str:
+    """Log del hijo post-merge (POST-MERGE-FILA punto 2): junto a gates.jsonl.
+
+    Vive en `<gestion>/.sesiones/`, el mismo sitio que el registro de gates,
+    así que el PO lo encuentra al revisar la fila `main-post-merge` del SHA.
+    """
+    import gestion
+    return os.path.join(gestion.raiz_gestion(project), ".sesiones", "post-merge.log")
+
+
 def _lanzar_main_post_merge(project: str, sha: str, ticket: str | None,
                             pr: int | None, root: str, pm: str | None) -> None:
     """Dispara `gate_main_post_merge` en segundo plano, sin bloquear el merge.
 
-    Hijo detached (`start_new_session`, sin stdio): sigue vivo aunque el
-    mergear termine. Punto de sutura para los tests (espían aquí que el merge
-    lanza el gate sin correrlo en el flujo).
+    Hijo detached (`start_new_session`): sigue vivo aunque el mergear termine.
+    Llama directo a `gate_main_post_merge` (la fila `cache` la escribe el gate
+    al cortar por caché, R2) y su stdout/stderr —incluido el error si revienta—
+    se capturan en `<gestion>/.sesiones/post-merge.log`, no en DEVNULL.
     """
     # __file__ aquí es scripts/dw/cierre.py: el hijo necesita scripts/ para
     # `import dev_worktree` (antes era dirname simple porque vivía en scripts/).
@@ -397,9 +408,11 @@ def _lanzar_main_post_merge(project: str, sha: str, ticket: str | None,
     codigo = ("import sys; sys.path.insert(0, %r); import dev_worktree as _dw; "
               "_dw.gate_main_post_merge(%r, %r, ticket=%r, pr=%r, root=%r, pm=%r)"
               % (scripts, project, sha, ticket, pr, root, pm))
-    subprocess.Popen([sys.executable, "-c", codigo], stdin=subprocess.DEVNULL,
-                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                     start_new_session=True)
+    log = _ruta_log_post_merge(project)
+    with open(log, "a", encoding="utf-8") as salida:
+        subprocess.Popen([sys.executable, "-c", codigo], stdin=subprocess.DEVNULL,
+                         stdout=salida, stderr=subprocess.STDOUT,
+                         start_new_session=True)
 
 
 
