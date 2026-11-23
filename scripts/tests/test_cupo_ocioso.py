@@ -16,6 +16,7 @@ HERE = os.path.dirname(__file__)
 sys.path.insert(0, os.path.join(HERE, ".."))
 import inbox  # noqa: E402
 import umbrales  # noqa: E402
+import wake_nucleo  # noqa: E402
 
 TZ = datetime.timezone(datetime.timedelta(hours=-3))
 HOY = datetime.datetime(2026, 11, 23, 12, 0, tzinfo=TZ)
@@ -123,9 +124,10 @@ class CupoOciosoTest(unittest.TestCase):
         self.ticket("QQ-1", ["scripts/a.py"])
         os.makedirs(os.path.join(self.root, ".lanzar"), exist_ok=True)
         with open(os.path.join(self.root, ".lanzar", "log"), "w", encoding="utf-8") as f:
-            for i in range(inbox.CUPO_TOPE_DEV):
+            for i in range(wake_nucleo.MAX_GLOBAL):
                 f.write(json.dumps({"id": f"p{i}", "pm": "PM-x", "ticket": "T-x",
-                                    "session": f"s{i}", "status": "pending"}) + "\n")
+                                    "session": f"s{i}", "status": "pending",
+                                    "title": f"dev T-x [p{i}]"}) + "\n")
         self.assertEqual(inbox.lanzables(self.gestion)[0]["motivo"], "sin cupo")
         inbox.diagnostico(self.root, today=HOY)
         self.assertEqual(self.avisos_cupo(), [])
