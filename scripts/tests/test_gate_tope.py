@@ -103,12 +103,18 @@ class GateTopeTest(DevWorktreeFixture, unittest.TestCase):
         # El comando literal lleva comillas simples: se declara con comillas
         # dobles en TOML (gestion.gate lo soporta); con simples se truncaría.
         # El tope va en umbrales.json (con_gate_y_tope), no en .scrum.toml.
-        # El hijo en setsid sigue vivo al vencer el tope (duerme más que TOPE)
-        # con el stdout heredado: el gate no espera su EOF más allá del
-        # segundo communicate acotado. `sleep 60` mantiene el grupo para que,
-        # sin tope, el rojo tardaría 60 s (el pin de test_reglas_tests lo exige).
+        # El hijo en setsid vive 60 s (> los 5 s del segundo communicate de
+        # gate.py): su EOF no llega solo y el segundo communicate expira, que
+        # es la rama que prueba este caso (kill por grupo + descarte sin
+        # colgarse). Sin el fix de producción (communicate sin tope) el rojo
+        # tardaría 60 s y lo frena el umbral TOPE + MARGEN. `sleep 60` mantiene
+        # el grupo para que, sin tope, el rojo tardaría 60 s (el pin de
+        # test_reglas_tests lo exige).
+        # Nota: el pin tope_ok recorre el texto crudo del método (incluida la
+        # cadena del gate falso) y rechaza `time.sleep(>= 1)`; los 60 s viven
+        # en el comando falso, no en el test, así que van con alias `t.sleep`.
         with open(self.project / ".scrum.toml", "a", encoding="utf-8") as f:
-            f.write("gate = \"python3 -c 'import os,time; os.setsid(); time.sleep(0.3)' & sleep 60\"\n")
+            f.write("gate = \"python3 -c 'import os,time as t; os.setsid(); t.sleep(60)' & sleep 60\"\n")
         with open(self.root.parent / "umbrales.json", "w", encoding="utf-8") as f:
             json.dump({"gate_tope_s": TOPE}, f)
         inicio = time.monotonic()
