@@ -285,14 +285,9 @@ def _exigir_adapters_en_files(entry: dict, project: str, base: str, head: str) -
 
 
 # FILES-EN-DIFF (dueño M-3121): formato de cita de una ampliación de `## Files`.
-# Se reusa el patrón de LANZAR-DEPENDENCIAS (`_EXCEPCION_RE` en dw/entrega.py,
-# 47c79b0): cuando ese ticket ya esté en la rama se importa el símbolo real;
-# mientras tanto se usa el patrón idéntico, no un formato distinto.
-try:
-    from .entrega import _EXCEPCION_RE as _CITA_AMPLIACION_RE
-except ImportError:
-    _CITA_AMPLIACION_RE = re.compile(
-        r"\[decisi[oó]n-due[ñn]o\]\s*M-\d+|decisiones/[\w./-]+\.md", re.IGNORECASE)
+# PR #231 (2e95e99) ya trajo `_EXCEPCION_RE` a main: se importa directo, sin el
+# try/except ni el patrón duplicado del R2 (M-3194).
+from .entrega import _EXCEPCION_RE
 _M_NNN_RE = re.compile(r"\bM-\d+\b", re.IGNORECASE)
 _SECCION_FILES_RE = re.compile(r"^##\s+Files\b", re.IGNORECASE)
 
@@ -330,15 +325,18 @@ def _decision_en_buzon(root: str, mid: str) -> bool:
 
 
 def _validar_citas_ampliacion(root: str, lineas: list[str], ticket: str) -> None:
-    """Toda línea de Files que cite un M-NNN debe ser una decisión real del dueño."""
+    """Solo valida la línea con `[decisión-dueño] M-NNN`: esa cita debe existir en el buzón.
+
+    Un `M-NNN` sin esa etiqueta es prosa y se ignora (M-3194): lo que impone la
+    regla es `files ⊆ declarados`, no la prosa.
+    """
     for linea in lineas:
-        cited = _M_NNN_RE.search(linea)
+        excepcion = _EXCEPCION_RE.search(linea)
+        if excepcion is None:
+            continue
+        cited = _M_NNN_RE.search(excepcion.group())
         if cited is None:
             continue
-        if _CITA_AMPLIACION_RE.search(linea) is None:
-            raise ValueError(
-                f"registrar-pr no registra el PR: {ticket} amplía Files con `{cited.group()}` "
-                f"en «{linea.strip()}» sin `[decisión-dueño]`; cita `[decisión-dueño] M-NNN`")
         if not _decision_en_buzon(root, cited.group()):
             raise ValueError(
                 f"registrar-pr no registra el PR: {ticket} cita `{cited.group()}` en los Files, "
@@ -349,9 +347,12 @@ def _exigir_files_en_diff(entries: list[dict], root: str, project: str,
                           main: str, head: str) -> None:
     """El diff `main...head` debe caber en la unión de `## Files` de los tickets de la PR.
 
-    Fail-closed: ticket sin archivo o sin `## Files` rechaza. Una entrada con
-    comodín cubre la ruta concreta (`fnmatch`, igual que `congela._congelado`) y
-    una entrada que termina en `/` cubre todo lo que esté debajo (M-3146).
+    Fail-closed *al llamarla*: ticket sin archivo o sin `## Files` rechaza. El
+    chokepoint `_exigir_files_en_diff_de_pr` solo invoca esta función si algún
+    ticket de la PR declara Files; si **ninguno** los declara (legados) se acepta
+    la exención sin comparar. Una entrada con comodín cubre la ruta concreta
+    (`fnmatch`, igual que `congela._congelado`) y una que termina en `/` cubre
+    todo lo que esté debajo (M-3146).
     """
     from lanzables import _archivos_ticket
     declarados: set[str] = set()
@@ -374,15 +375,16 @@ def _exigir_files_en_diff(entries: list[dict], root: str, project: str,
     cambios = {l for l in git(project, "diff", "--name-only", "--no-renames",
                               f"{main}...{head}").splitlines() if l.strip()}
     # M-3146: `removeprefix('./')` quita solo el prefijo literal; `lstrip('./')`
-    # se comía el punto inicial de una ruta oculta y la dejaba sin él.
-    # Una entrada de Files que termina en '/' cubre todo lo que esté debajo,
-    # no solo la ruta exacta: sirve para carpetas de tests y de adapters.
+    # se comía el punto inicial de una ruta oculta y la dejaba sin él. Se aplica
+    # a ambos lados: `## Files` puede declarar `./.gitignore` (M-3163) mientras
+    # `git diff` entrega `.gitignore`. Una entrada que termina en '/' cubre todo
+    # lo que esté debajo, no solo la ruta exacta (carpetas de tests y adapters).
     def cubre(declarado: str, cambio: str) -> bool:
+        declarado = declarado.removeprefix("./")
+        cambio = cambio.removeprefix("./")
         if declarado.endswith("/"):
-            return (cambio.startswith(declarado)
-                    or cambio.removeprefix("./").startswith(declarado))
-        return (fnmatch.fnmatchcase(cambio, declarado)
-                or fnmatch.fnmatchcase(cambio.removeprefix("./"), declarado))
+            return cambio.startswith(declarado)
+        return fnmatch.fnmatchcase(cambio, declarado)
 
     sobrantes = sorted(c for c in cambios
                        if not any(cubre(d, c) for d in declarados))
@@ -399,7 +401,9 @@ def _exigir_files_en_diff_de_pr(root: str, entry: dict, main: str, head: str) ->
 
     Los tickets sin `## Files` son declaraciones heredadas sin lista que comparar
     (no hay nada que ampliar ni citar), así que no entran en la comparación; en
-    cuanto un ticket declara Files, la restricción es fail-closed sobre todos.
+    cuanto un ticket declara Files, la restricción es fail-closed sobre todos. Si
+    **ningún** ticket de la PR declara Files se devuelve sin comparar: se acepta la
+    exención de los legados (M-3194).
     """
     if entry.get("linea"):
         ids = [d["id"] for d in _line_requests(root, entry["linea"]) if d.get("id")]
