@@ -103,11 +103,46 @@ class IncrementalTest(BaseReap):
         self.assertEqual([s for s in contador.sql if "session_message" in s], [])
 
     def test_pm_reemplazado_se_sigue_revisando(self):
+        """El ex-PM con huella de relevo en el archivo del registro se sigue leyendo."""
         self.sesion("vieja", upd=100)
         wake.pm_sessions.save(self.root, {"PM-x": {"id": "otra"}})
+        with open(wake.nucleo.ruta_log(self.root), "a", encoding="utf-8") as f:
+            f.write("2026-11-22 23:00 -0300 PM-x relevo vieja -> otra\n")
         candidatas, _ = wake.sesiones_para_reap(
             self.db, 1000, 10**12, 60_000, root=self.root)
         self.assertIn("vieja", candidatas)
+
+    def test_ex_pm_del_registro_por_replaces_se_sigue_revisando(self):
+        """Un alta pendiente guarda el id anterior en `replaces` (registro)."""
+        self.sesion("vieja", upd=100)
+        wake.pm_sessions.save(self.root, {"PM-x": {"id": "otra", "replaces": "vieja"}})
+        candidatas, _ = wake.sesiones_para_reap(
+            self.db, 1000, 10**12, 60_000, root=self.root)
+        self.assertIn("vieja", candidatas)
+
+    def test_devs_raices_viejas_sin_cambios_dan_cero_candidatas(self):
+        """Candado R2: N raíces de dev viejas y sin cambios no son PM reemplazado.
+
+        Antes toda raíz ajena entraba como «PM reemplazado» (1495 de 1500 en la
+        base real). Sin huella en el registro ni en su archivo, ninguna se lee.
+        """
+        for i in range(8):
+            self.sesion(f"dev-viejo-{i}", upd=100)
+        wake.pm_sessions.save(self.root, {"PM-x": {"id": "otra"}})
+        candidatas, max_upd = wake.sesiones_para_reap(
+            self.db, cursor_ms=1000, ahora_ms=10**12, inactividad_ms=3_600_000,
+            root=self.root)
+        self.assertEqual(candidatas, set())
+        self.assertEqual(max_upd, 1000)
+
+        contador = ContadorDB(self.db)
+        barrido.CANDIDATAS_REAP[self.root] = candidatas
+        try:
+            sids = wake.find_all_sessions(contador, self.root, "PM-x")
+        finally:
+            barrido.CANDIDATAS_REAP.pop(self.root, None)
+        self.assertEqual(sids, [])
+        self.assertEqual([s for s in contador.sql if "session_message" in s], [])
 
     def test_reap_completo_no_consulta_mensajes_de_viejas(self):
         for i in range(5):

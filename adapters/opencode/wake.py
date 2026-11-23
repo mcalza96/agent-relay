@@ -568,23 +568,52 @@ def _reap_registrar(root: str, repo: str, duracion_s: float, sesiones: int,
     return fila
 
 
+def _ex_pms_pendientes(root: str | None) -> set:
+    """Ids de PMs reemplazados que `reap_borrados` todavía puede borrar.
+
+    El registro `.pm-sessions.json` solo guarda el id vigente de cada buzón: el
+    ex-PM sale del campo `replaces` de un alta en curso o de la línea
+    `relevo <vieja> -> <nueva>` que `pm_sessions._anotar_relevo` deja en
+    `.wakes.log` (el archivo del registro). Sin esa huella una raíz ajena es un
+    dev, no un PM pendiente: no se leen sus mensajes.
+    """
+    if not root:
+        return set()
+    ids: set = set()
+    for entry in pm_sessions.registry(root).values():
+        if isinstance(entry, dict) and entry.get("replaces"):
+            ids.add(entry["replaces"])
+    try:
+        with open(nucleo.ruta_log(root), encoding="utf-8") as f:
+            for line in f:
+                match = re.search(r"\brelevo\s+(\S+)\s*->\s*(\S+)", line)
+                if match:
+                    ids.add(match.group(1))
+    except OSError:
+        pass
+    return ids
+
+
 def sesiones_para_reap(db, cursor_ms: float, ahora_ms: float,
                        inactividad_ms: float, root: str | None = None) -> tuple[set, float]:
     """Sesiones cuyos mensajes hay que leer en esta pasada.
 
     Las que avanzaron desde el cursor, las que siguen dentro de su ventana de
     inactividad (time_busy/time_idle viven en session_v2, no en mensajes) y los
-    PM reemplazados que `reap_borrados` todavía tiene que borrar. Solo consulta
-    metadata: con N sesiones viejas sin cambios no lee ningún mensaje.
-    `time_updated` no existe en fixtures viejas: cae a time_created.
+    PM reemplazados con huella en el registro o su archivo que `reap_borrados`
+    todavía tiene que borrar. Solo consulta metadata: con N sesiones viejas sin
+    cambios no lee ningún mensaje. `time_updated` no existe en fixtures viejas:
+    cae a time_created.
     """
     vigentes: set = set()
+    ex_pms: set = set()
     if root:
         try:
             vigentes = {e.get("id") for e in pm_sessions.registry(root).values()
                         if isinstance(e, dict) and e.get("id")}
         except Exception:
             pass
+        ex_pms = _ex_pms_pendientes(root)
     base = ("select id, parent_id, {reloj}, time_busy, time_idle from session_v2"
             " where time_archived is null")
     try:
@@ -600,8 +629,8 @@ def sesiones_para_reap(db, cursor_ms: float, ahora_ms: float,
         if upd > cursor_ms:
             candidatas.add(sid)
             continue
-        if root and padre is None and sid not in vigentes:
-            candidatas.add(sid)  # PM reemplazado: reap_borrados lo necesita
+        if root and padre is None and sid in ex_pms and sid not in vigentes:
+            candidatas.add(sid)  # PM reemplazado pendiente en el registro/archivo
             continue
         marca = max(busy or 0, idle or 0)
         if marca and ahora_ms - marca <= inactividad_ms:
