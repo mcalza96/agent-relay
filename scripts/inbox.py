@@ -1,24 +1,8 @@
 #!/usr/bin/env python3
-"""One mailbox per PM, so PMs can tell each other what they need to know (see references/inbox.md).
-
-    inbox.py send inbox/ --to PM-ui --from PM-ui-2 "SIM-26 closed in 53577e73: SIM-29 is unblocked"
-    inbox.py read inbox/ PM-ui           the unread messages of PM-ui, in full
-    inbox.py ack inbox/ PM-ui M-3 M-4    mark them read, after acting on them
-    inbox.py pending inbox/ --titulo PM-ui --sesion <id>  la línea de ese buzón si tiene no leídos, o nada
-    inbox.py check inbox/ --max-hours 4  flag messages unread for longer than that
-    inbox.py hook inbox/ < event.json    for a Claude Code hook: `pending`, never fails
-
-Each mailbox is inbox/<PM>.md, named like the `TO:` of that PM's prompts. A message is one row:
-
-    | M-3 | PM-ui-2 | 2026-10-30 00:40 -0300 | SIM-26 closed in 53577e73 | unread |
-
-The last cell is `unread` until the addressee runs `ack`, which writes the time it was read. A
-message is a pointer plus one or two sentences: anything longer goes in a file the message names.
-
-`pending` is what a runtime hook injects into every PM turn, so an unread message can't go
-unnoticed; `ack` is the proof it was read, and `check` catches the mailbox nobody opens.
-
-Exit code: 0 if nothing was flagged, 1 if `check` flagged something, 2 on usage errors.
+"""One mailbox per PM so they can tell each other what they need to know (references/inbox.md).
+Each inbox/<PM>.md is one row per message; the last cell is `unread` until `ack`. `pending` is injected in
+PM turns, `check` flags unread mail and runs the diagnostic; see --help for send/read/ack/hook/lanzar. Exit: 0
+ok, 1 flagged, 2 usage error.
 """
 from __future__ import annotations
 
@@ -1635,6 +1619,17 @@ def check(root: str, max_hours: float, today: datetime.datetime | None = None) -
     return flags
 
 
+def _kick(root: str) -> None:
+    """EJEC-P3: dispara el barrido desde check/lanzar, sin Programador de tareas (D-15)."""
+    if not any(e.get("project") for e in launch_records(root)):
+        return  # sin repo conocido, nada que barrer
+    wake = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                         "..", "adapters", "opencode", "wake.py"))
+    subprocess.Popen([sys.executable, wake, "--sweep-kick", root],
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, start_new_session=(os.name == "posix"))
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -1665,6 +1660,8 @@ def main(argv: list[str] | None = None) -> int:
     c = sub.add_parser("check", help="flag messages unread for too long")
     c.add_argument("root")
     c.add_argument("--max-hours", type=float, default=4)
+    c.add_argument("--sin-barrido", action="store_true",
+                   help="no dispara el barrido (lo usa `wake.py --sweep`)")
     h = sub.add_parser("hook", help="for a Claude Code hook: prints `pending`, never fails")
     h.add_argument("root")
     g = sub.add_parser("registrar", help="da de alta la sesion de este buzon en su harness")
@@ -1690,6 +1687,7 @@ def main(argv: list[str] | None = None) -> int:
             args.root = mailbox_arg(args.root, create=args.cmd == "send")
         if args.cmd == "lanzar":
             print(lanzar(args.root, args.pm, args.ticket, args.prompt, args.sender, retry=args.retry, project=args.project, linea=args.linea, harness=args.harness))
+            _kick(args.root)
             return 0
         elif args.cmd == "send":
             if (args.msg is None) == (args.text is None):
@@ -1709,6 +1707,8 @@ def main(argv: list[str] | None = None) -> int:
         elif args.cmd == "check":
             flags = check(args.root, args.max_hours)
             lineas, mas = diagnostico(args.root)
+            if not args.sin_barrido:
+                _kick(args.root)
             for l in lineas:
                 print(l)
             for f in flags + mas:
