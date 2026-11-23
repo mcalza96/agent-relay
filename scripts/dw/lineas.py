@@ -49,18 +49,17 @@ def _pr_abierta_de_linea(root: str, name: str) -> int | None:
     `_line_requests`, pero su `pr` sigue en disco. Si ningún recibo de la línea
     registró PR, no hay PR que re-registrar y el recibo queda como hoy.
     """
-    prs = []
-    for path in sorted((Path(root) / ".lanzar").glob("*.delivery")):
+    recientes = []
+    for path in (Path(root) / ".lanzar").glob("*.delivery"):
         try:
             data = json.loads(path.read_text())
         except (OSError, ValueError):
             continue
-        if data.get("linea") != name:
-            continue
         pr = data.get("pr")
-        if isinstance(pr, int) and not isinstance(pr, bool):
-            prs.append(pr)
-    return min(prs) if prs else None
+        if data.get("linea") != name or not isinstance(pr, int) or isinstance(pr, bool):
+            continue
+        recientes.append((path.stat().st_mtime, pr))
+    return max(recientes)[1] if recientes else None
 
 
 
