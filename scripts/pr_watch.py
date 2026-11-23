@@ -2,8 +2,11 @@
 """El barrido avisa al PO los PR abiertos/listos, una vez por repositorio, PR y SHA."""
 from __future__ import annotations
 
+import datetime
 import fcntl
+import glob
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -115,8 +118,8 @@ def _already_delivered(root: Path, token: str) -> bool:
     return False
 
 
-def _merged_pull(repo: str, name: str, delivery: dict) -> dict | None:
-    """Consulta solo el PR registrado o la rama de la entrega histórica."""
+def _pulls_de_entrega(repo: str, name: str, delivery: dict) -> list[dict]:
+    """PR registrado (o rama de la entrega histórica), validado; UNA consulta."""
     number = delivery.get('pr')
     branch = delivery.get('branch')
     # Se valida contra la rama registrada en el recibo, no contra el prefijo:
@@ -135,7 +138,7 @@ def _merged_pull(repo: str, name: str, delivery: dict) -> dict | None:
         if not isinstance(pages, list) or any(not isinstance(page, list) for page in pages):
             raise ValueError('respuesta de cierres paginada inválida')
         candidates = [pr for page in pages for pr in page]
-    merged = []
+    validados = []
     for pr in candidates:
         if not isinstance(pr, dict):
             raise ValueError('cierre sin objeto PR')
@@ -149,11 +152,50 @@ def _merged_pull(repo: str, name: str, delivery: dict) -> dict | None:
         url = urlsplit(pr.get('html_url') or '')
         if url.scheme != 'https' or not url.netloc or url.path.rstrip('/') != f'/{name}/pull/{num}':
             raise ValueError('URL inválida del PR de cierre')
-        if pr.get('state') == 'closed' and pr.get('merged_at'):
-            merged.append(pr)
-    if len(merged) > 1:
-        raise ValueError('más de un PR integrado para la misma entrega; requiere revisión')
-    return merged[0] if merged else None
+        validados.append(pr)
+    if len(validados) > 1:
+        raise ValueError('más de un PR de cierre para la misma entrega; requiere revisión')
+    return validados
+
+
+def _db_path() -> str:
+    """db_path del contrato de cierre; _idle ya no la lee, así que no se nombra
+    la ruta de ningún harness (candado HARNESS-PUERTO)."""
+    import os
+    return os.environ.get("OPENCODE_DB", "")
+
+
+def _merge_sha(repo: str, pr: dict) -> str:
+    """SHA del merge en main que `cerrar --integrado` necesita."""
+    sha = pr.get('merge_commit_sha')
+    if isinstance(sha, str) and SHA.fullmatch(sha):
+        return sha
+    main = subprocess.run(['git', '-C', repo, 'rev-parse', '--verify', 'refs/remotes/origin/main'],
+                          capture_output=True, text=True)
+    return main.stdout.strip() if main.returncode == 0 else '<SHA-origin-main-actual>'
+
+
+def _cerrar_por_chokepoint(root: Path, data: dict, pr: dict, sha: str) -> tuple[bool, str]:
+    """Delega en dw.cierre.close: retira worktree/rama y persiste el estado."""
+    from dw import cierre
+    request = data['id']
+    try:
+        cierre.close(str(root), request, sha, _db_path(), synchronize=True)
+        return True, f"MERGED #{pr['number']} → cerrado por cierre.close {request}"
+    except (ValueError, OSError, KeyError, TypeError, AttributeError, ImportError) as exc:
+        return False, f"MERGED #{pr['number']} → cierre.close falló ({exc}); se conserva el aviso"
+
+
+def _descartar_por_chokepoint(root: Path, data: dict, pr: dict) -> tuple[bool, str]:
+    """Delega en dw.cierre.descartar: mismo retiro y mismo motivo del cauce."""
+    from dw import cierre
+    motivo = f'PR #{pr["number"]} cerrada sin merge'
+    request = data['id']
+    try:
+        cierre.descartar(str(root), request, motivo, _db_path())
+        return True, f"CLOSED #{pr['number']} sin merge → descartado por descartar {request}"
+    except (ValueError, OSError, KeyError, TypeError, AttributeError, ImportError) as exc:
+        return False, f"CLOSED #{pr['number']} sin merge → descartar falló ({exc}); se conserva"
 
 
 def _reciente(merged_at, gracia_min: float | None = None) -> bool:
@@ -169,14 +211,126 @@ def _reciente(merged_at, gracia_min: float | None = None) -> bool:
     return (datetime.now(timezone.utc) - cuando).total_seconds() < gracia_min * umbrales.SEG_POR_MIN
 
 
-def comando_cierre(repo: str, root: Path, request: str, sha: str) -> str:
+def _minutos_iso(texto: str, today: datetime.datetime) -> float | None:
+    """Minutos entre un timestamp ISO (o Z) y `today`, o None si ilegible."""
+    try:
+        momento = datetime.datetime.fromisoformat(str(texto).replace('Z', '+00:00'))
+    except ValueError:
+        return None
+    if momento.tzinfo is None:
+        momento = momento.replace(tzinfo=today.tzinfo)
+    return (today - momento).total_seconds() / umbrales.SEG_POR_MIN
+
+
+def lineas_quietas(root: str, today: datetime.datetime, db,
+                   pendientes: list[tuple[str, object]]) -> list[tuple[str, str, float]]:
+    """(linea, pm, minutos) abiertas sin dev, sin espera del dueño y sin movimiento.
+
+    Señales ya disponibles, sin consultas a GitHub: el mtime del recibo (donde
+    se escriben entrega/commit/gate/firma), la `fecha` del recibo terminal y de
+    la línea, y los mensajes de personas que nombren la línea o su ticket. Un
+    `[decisión-dueño]` o escalada sin respuesta deja la línea fuera: esa espera
+    la mide el indicador de MEJORA-CICLO, no este aviso. Lo consume
+    `inbox._oportunidades` desde su import diferido (inbox importa pr_watch).
+    """
+    corriendo = inbox._devs_corriendo(root, db)
+    try:
+        registros = {e.get('id'): e for e in inbox.launch_records(root)}
+    except Exception:
+        registros = {}
+    # Un solo barrido de buzones por barrido, indexado por clave (línea/rama/ticket).
+    # Antes se releían todos los mensajes de todos los buzones por cada línea.
+    por_linea = []
+    todas: set[str] = set()
+    for linea in inbox._lineas_abiertas(root):
+        nombre = linea.get('linea') or linea.get('branch') or '?'
+        tickets = {pid for pid, e in registros.items() if e.get('linea') == nombre}
+        claves = {str(nombre), str(linea.get('branch') or '')} | tickets
+        claves.discard('')
+        por_linea.append((linea, nombre, tickets, claves))
+        todas |= claves
+    indice: dict[str, list[tuple[str, object, float | None]]] = {clave: [] for clave in todas}
+    if todas:
+        for buzon in inbox.mailboxes(root):
+            for mensaje in inbox.messages(root, buzon):
+                if mensaje.sender in inbox.SISTEMA or mensaje.sender == 'pr-watch':
+                    continue
+                edad = inbox._minutos(mensaje.sent, today)
+                for clave in todas:
+                    if clave in mensaje.text:
+                        indice[clave].append((buzon, mensaje, edad))
+    quietas: list[tuple[str, str, float]] = []
+    for linea, nombre, tickets, claves in por_linea:
+        pm = linea.get('pm') or '?'
+        if corriendo.get(pm):
+            continue
+        if any(buz == pm and any(clave in mensaje.text for clave in claves)
+               for buz, mensaje in pendientes):
+            continue
+        minutos: list[float] = []
+        for path in glob.glob(os.path.join(root, '.lanzar', '*.delivery')):
+            try:
+                with open(path, encoding='utf-8') as f:
+                    recibo = json.load(f)
+            except (OSError, ValueError):
+                continue
+            if recibo.get('linea') != nombre and recibo.get('id') not in tickets:
+                continue
+            if recibo.get('status') in ('closed', 'superseded', 'descartado') and recibo.get('fecha'):
+                edad = _minutos_iso(recibo['fecha'], today)
+            else:
+                try:
+                    edad = (today.timestamp() - os.path.getmtime(path)) / umbrales.SEG_POR_MIN
+                except OSError:
+                    edad = None
+            if edad is not None and edad >= 0:
+                minutos.append(edad)
+        if linea.get('fecha'):
+            edad = _minutos_iso(linea['fecha'], today)
+            if edad is not None and edad >= 0:
+                minutos.append(edad)
+        vistos: set[int] = set()
+        for clave in claves:
+            for _buz, mensaje, edad in indice.get(clave, ()):
+                if id(mensaje) in vistos:
+                    continue
+                vistos.add(id(mensaje))
+                if edad is not None and edad >= 0:
+                    minutos.append(edad)
+        if not minutos:
+            continue
+        quieto = min(minutos)
+        if quieto > umbrales.LINEA_QUIETA_MIN:
+            quietas.append((nombre, pm, quieto))
+    return quietas
+
+
+def oportunidades_lineas_quietas(root: str, today, db, pendientes):
+    """Items y flags para `inbox._oportunidades`, con firma estable por línea."""
+    quietas = lineas_quietas(root, today, db, pendientes)
+    items = [(f"línea quieta: {nombre} (PM {pm}) hace {quieto:.0f} min sin dev ni movimiento "
+              f"(sin commits, gate, firmas ni mensajes del ticket); PR cerrada o sin avance. "
+              f"Accion: descarta la línea por el cauce si no tiene commits sin integrar",
+              f"linea-quieta:{nombre}") for nombre, pm, quieto in quietas]
+    por_pm: dict[str, int] = {}
+    for _nombre, pm, _quieto in quietas:
+        por_pm[pm] = por_pm.get(pm, 0) + 1
+    flags = [f"lineas quietas por PM: " + ", ".join(f"{pm} {n}" for pm, n in sorted(por_pm.items()))] if quietas else []
+    return items, flags
+
+
+def comando_cierre(repo: str, root: Path, request: str, sha: str, linea: str | None = None) -> str:
     """Cómo cierra el PO esta entrega (punto único: resuelve el ejecutable del proyecto)."""
-    return relay.cita_para(repo, 'dev_worktree', 'cerrar', str(root), '--pedido', request,
+    objetivo = ('--linea', str(linea)) if linea else ('--pedido', request)
+    return relay.cita_para(repo, 'dev_worktree', 'cerrar', str(root), *objetivo,
                            '--integrado', sha, '--sincronizar')
 
 
-def _pending_closures(repo: str, root: Path, name: str, gracia_min: float | None = None):
-    """Produce avisos o errores por entrega; nunca muta procesos, ramas ni worktrees."""
+def _pending_closures(repo: str, root: Path, name: str, gracia_min: float | None = None,
+                      done: list[str] | None = None):
+    """Cierra por el chokepoint o deja el aviso; nunca escribe el status a mano."""
+    if done is None:
+        done = []
     if gracia_min is None:
         gracia_min = umbrales.leer(repo)["gracia_cierre_min"]
     for path in sorted((root/'.lanzar').glob('*.delivery')):
@@ -194,16 +348,47 @@ def _pending_closures(repo: str, root: Path, name: str, gracia_min: float | None
                 import preview_process
                 if not preview_process.alive(preview):
                     continue
-            pr = _merged_pull(repo, name, data)
-            if pr is None or _reciente(pr.get('merged_at'), gracia_min):
+            estado_recibo = data.get('status')
+            cerrados = _pulls_de_entrega(repo, name, data)
+            pr = cerrados[0] if cerrados else None
+            cerrado = pr is not None and pr.get('state') == 'closed'
+            mergeado = cerrado and bool(pr.get('merged_at'))
+            reciente = mergeado and _reciente(pr.get('merged_at'), gracia_min)
+            sha = _merge_sha(repo, pr) if pr is not None else ''
+            # Un merge en la gracia lo está cerrando `mergear`/el PO: no se
+            # adelanta. El resto de PRs terminales pasan por el cierre real.
+            if (cerrado and not reciente and estado_recibo == 'delivered'
+                    and 'pr' in data):
+                if mergeado:
+                    linea = data.get('linea')
+                    if linea:
+                        # La línea tiene su propio cierre: escribir el status aquí la
+                        # sacaría de `_line_requests` y dejaría el worktree huérfano.
+                        comando = comando_cierre(repo, root, request, sha, linea=str(linea))
+                        token = f"[cierre-linea:{name}#{pr['number']}@{request}]"
+                        text = (f"Cierre pendiente tras merge de la línea: {pr['html_url']}; pedido {request}, "
+                                f"recibo {estado_recibo}. Comando exacto: "
+                                f"`cerrar --linea {linea} --integrado {sha} --sincronizar`. "
+                                f"Ejecutable: {comando}. No escribas el status a mano ni uses "
+                                f"unlock/remove/branch manuales. {token}")
+                        done.append(f"MERGED #{pr['number']} → aviso de cierre de línea {linea}")
+                        yield token, text, None
+                        continue
+                    exito, detalle = _cerrar_por_chokepoint(root, data, pr, sha)
+                    done.append(detalle)
+                    if exito:
+                        continue
+                    # Falló el cierre real: cae al aviso para que el PO lo cierre.
+                else:
+                    exito, detalle = _descartar_por_chokepoint(root, data, pr)
+                    done.append(detalle)
+                    continue
+            if not mergeado or reciente:
                 continue
-            main = subprocess.run(['git', '-C', repo, 'rev-parse', '--verify', 'refs/remotes/origin/main'],
-                                  capture_output=True, text=True)
-            sha = main.stdout.strip() if main.returncode == 0 else '<SHA-origin-main-actual>'
             command = comando_cierre(repo, root, request, sha)
             token = f"[cierre:{name}#{pr['number']}@{request}]"
-            text = (f"[encargo] Cierre pendiente tras merge: {pr['html_url']}; pedido {request}, "
-                    f"recibo {data.get('status')}. El PO debe verificar y cerrar preview/worktree "
+            text = (f"Cierre pendiente tras merge: {pr['html_url']}; pedido {request}, "
+                    f"recibo {estado_recibo}. El PO debe verificar y cerrar preview/worktree "
                     f"por el flujo único: {command}. Si falla, conserva la entrega y registra el bloqueo; "
                     f"no uses unlock/remove/branch manuales. {token}")
             yield token, text, None
@@ -251,14 +436,14 @@ def scan(repo: str) -> list[str]:
                     done.append(f"PR #{pr['number']} {sha}: aviso previo recuperado")
                 seen.add(token)
                 inbox.write_request(str(path), {'notified': sorted(seen)})
-            for token, message, error in _pending_closures(repo, root, name):
+            for token, message, error in _pending_closures(repo, root, name, done=done):
                 if error:
                     done.append(error)
                     continue
                 if token in seen:
                     continue
                 if not _already_delivered(root, token):
-                    mid = inbox.send(str(root), 'PO', 'pr-watch', message)
+                    mid = inbox.send(str(root), 'PO', 'pr-watch', '[encargo] ' + message)
                     done.append(f'Cierre pendiente: PO avisado ({mid}) {token}')
                 else:
                     done.append(f'Cierre pendiente: aviso previo recuperado {token}')
