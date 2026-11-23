@@ -29,6 +29,22 @@ import { fileURLToPath } from "node:url";
 import { devWorktree, raizGestion } from "../lib/gestion.js";
 import { relayCmdPara } from "../lib/relay.js";
 
+// Prueba de vida con una sola regla (PID-ZOMBIE / M-3112): la señal 0 tiene
+// éxito con un zombie, así que se descarta con `ps -o stat=` (empieza con Z).
+// EPERM cuenta como vivo; sin `ps` se asume vivo (fail-safe). Igual que pid_vivo.py.
+export function pidVivo(pid) {
+  if (pid === process.pid) return true;
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try { process.kill(pid, 0); }
+  catch (e) { return e?.code === "EPERM"; } // sin permiso pero vivo
+  let estado;
+  try {
+    estado = execFileSync("ps", ["-o", "stat=", "-p", String(pid)],
+                          { encoding: "utf8", timeout: 5000 }).trim();
+  } catch { return true; } // sin ps no declaramos muerto a nadie
+  return !estado.startsWith("Z");
+}
+
 export function createInbox(PROJECT) {
 // The mailbox is read from .scrum.toml on every use, never once at load: the service outlives a
 // move of the mailbox, and on 2026-11-05 a path fixed at 11:55 kept writing to the old folder and
@@ -44,7 +60,7 @@ let lanzarTimer = null;
 // 60 s); las demás no lanzan procesos. Mismo protocolo que
 // scripts/barrido_lider.py (TTL_S, nombre de archivo, forma del JSON): este
 // lado decide SIN lanzar procesos (lee el archivo y prueba el pid con
-// kill 0); lanzar.py y wake.py --reap lo revalidan en Python por si alguien
+// pidVivo, que descarta zombies); lanzar.py y wake.py --reap lo revalidan en Python por si alguien
 // los invoca a mano. Un buzón = un líder: buzones distintos barren en
 // paralelo sin bloquearse entre sí.
 const BARRIDO_TTL_S = 150; // 2,5 ticks: un tick lento no pierde el liderazgo
@@ -67,11 +83,6 @@ function barridoRuta(buzon) {
   // apunta a un directorio que crea el test; en producción es tmpdir(), que existe.
   const sello = createHash("sha1").update(real).digest("hex").slice(0, 16);
   return join(process.env[BARRIDO_ENV] || tmpdir(), `agent-relay-barrido-lider-${sello}.json`);
-}
-
-function pidVivo(pid) {
-  try { process.kill(pid, 0); return true; }
-  catch (e) { return e?.code === "EPERM"; } // sin permiso pero vivo
 }
 
 function esLider(buzon) {

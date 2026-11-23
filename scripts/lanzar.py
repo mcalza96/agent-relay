@@ -33,6 +33,7 @@ import harness as puerto  # noqa: E402
 import inbox  # noqa: E402
 import dev_worktree  # noqa: E402
 import relay  # noqa: E402
+import wake_nucleo  # noqa: E402
 
 MAX_GLOBAL = 10
 # Nombre del harness propio y observaciones que leen su DB/claims: los inyecta
@@ -159,7 +160,7 @@ def _record_session_locked(root: str, entry: dict, sid: str) -> None:
         pass
 
 
-def try_launch_one(root: str, opencode_bin: str | None = None, runner=None, db_path: str | None = None, project: str | None = None) -> str | None:
+def try_launch_one(root: str, opencode_bin: str | None = None, runner=None, db_path: str | None = None, project: str | None = None, cuota_vista=None) -> str | None:
     """Reserva bajo candado; ejecutar y esperar al CLI nunca retiene ese candado."""
     if not os.path.isdir(root):
         raise FileNotFoundError(f"no existe el buzón {root}")
@@ -167,6 +168,12 @@ def try_launch_one(root: str, opencode_bin: str | None = None, runner=None, db_p
     if managed:
         project = managed["project"]
     os.makedirs(qdir_of(root), exist_ok=True)
+    # Toda marca vencida se reanuda antes de mirar la cola, fuera del candado
+    # de lanzamiento (reanudar_cuota toma su propio flock).
+    for path in glob.glob(os.path.join(root, wake_nucleo.CUOTA_PREFIJO + "*")):
+        nombre = os.path.basename(path)[len(wake_nucleo.CUOTA_PREFIJO):]
+        wake_nucleo.reanudar_cuota(root, nombre)
+    cuota_vista = cuota_vista if cuota_vista is not None else set()
     with inbox.launch_lock(root):
         _reconcile_claims(root, db_path)
         gcount, _, _ = _active_counts(root, db_path)
@@ -176,6 +183,14 @@ def try_launch_one(root: str, opencode_bin: str | None = None, runner=None, db_p
         entry = None
         for candidate in _load_queue(root):
             if paused and candidate.get("pm") != paused["owner"]:
+                continue
+            # Con la cuota agotada el harness se omite sin invocarlo; el motivo
+            # va al log una vez por tick, nunca al buzón (el aviso ya salió).
+            nombre = candidate.get("harness") or PROPIO
+            if wake_nucleo.cuota_hasta(root, nombre) is not None:
+                if nombre not in cuota_vista:
+                    cuota_vista.add(nombre)
+                    _tick_skip(root, f"cuota {nombre} agotada; se omite el harness")
                 continue
             # Un harness sin puerto que sepa lanzar no lanza: queda blocked y avisa al PM.
             error = None
@@ -411,11 +426,26 @@ def _launch_entry(root: str, entry: dict, opencode_bin: str | None, runner, db_p
                    "directorio": entry["directory"], "prompt": prompt_text, "titulo": entry["title"],
                    "modelo": gestion.modelo(entry["project"], entry.get("harness") or PROPIO),
                    "binario": opencode_bin, "al_observar": observed,
+                   "harness": entry.get("harness") or PROPIO,
                    "ejecutar": _leyendo_salida(
                        _stream_run if runner is None else lambda cmd, text, repo, on, parse: runner(cmd, text))}
         cli_attempted = True
         try:
             harness.lanzar(pedido)
+        except puerto.CuotaAgotada as e:
+            # El CLI ni arrancó: devolver el pedido a la cola y pausar el
+            # harness. Al vencerse la marca se reencola con su línea y prompt.
+            nombre = e.harness or entry.get("harness") or PROPIO
+            with inbox.launch_lock(root):
+                entry.update(status="pending", error=None)
+                entry.pop("launcher_pid", None)
+                inbox.write_request(entry["_path"], entry)
+                destino = entry["_path"].removesuffix(".claim") + ".json"
+                os.rename(entry["_path"], destino)
+                entry["_path"] = destino
+            wake_nucleo.atender_cuota(root, nombre, e.reanudar)
+            _tick_skip(root, f"cuota {nombre} agotada; pedido {entry['id']} devuelto a la cola")
+            return None
         except RuntimeError:
             recovered = _fallback_session_id(db_path, entry)
             if not recovered:
@@ -578,7 +608,7 @@ def main(argv: list[str]) -> int:
         probe.close()
         # daemon: watch queue dir and launch
         # Sin sleep en loop: usa watch con polling interval del plugin; aquí solo hace un intento
-        sid = try_launch_one(root, project=args.project)
+        sid = try_launch_one(root, project=args.project, cuota_vista=set())
     finally:
         guard.close()
     if sid:
