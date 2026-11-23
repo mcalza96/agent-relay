@@ -1,4 +1,4 @@
-"""CUOTA-AGOTADA: cinco candados sobre el puerto, el aviso único y la pausa.
+"""CUOTA-AGOTADA: seis candados sobre el puerto, el aviso único y la pausa.
 
 Sin binarios reales: los adapters se cargan por ruta y reciben dobles
 (`home`/`correr`, `db_path`/`ejecutar`). La salida de los proveedor es texto
@@ -201,6 +201,61 @@ class CuotaAgotadaTest(unittest.TestCase):
                                       "harness.py").read_text(encoding="utf-8").lower())
         self.assertIn("usage limit reached", (nucleo / ".." / "adapters" / "opencode" /
                                               "harness.py").read_text(encoding="utf-8").lower())
+
+    # -- candado 6 (R2, M-3103) ------------------------------------------
+    def test_solo_el_dev_vivo_al_agotarse_aparece_y_se_reencola(self):
+        """Un registro terminal o ya procesado por el reap no revive (R2).
+
+        Sobre el head base (0cbad7ef) `devs_sin_entregar` toma todo registro
+        con `session` y sin `.delivery`: el aviso decia 3 y la reanudacion
+        reencolaba 3 (vivo, cerrado y reap). Con el fix solo queda el vivo.
+        """
+        self.pedido_lanzado("ped-vivo", "sid-v")
+        self.pedido_lanzado("ped-cerrado", "sid-c")
+        self.pedido_lanzado("ped-reap", "sid-r")
+        self.pedido_lanzado("ped-recibo", "sid-d")
+
+        ruta_log = os.path.join(self.root, ".lanzar", "log")
+        with open(ruta_log, encoding="utf-8") as f:
+            registros = [json.loads(line) for line in f if line.strip()]
+        for reg in registros:
+            if reg["id"] == "ped-cerrado":
+                reg["status"] = "closed"  # ENTREGA_TERMINAL de lanzables
+        with open(ruta_log, "w", encoding="utf-8") as f:
+            for reg in registros:
+                f.write(json.dumps(reg) + "\n")
+
+        with open(os.path.join(self.root, ".lanzar", ".aviso-dev"), "w", encoding="utf-8") as f:
+            f.write("sid-r\n")  # devs_procesados: ya lo proceso el reap
+        with open(os.path.join(self.root, ".lanzar", "ped-recibo.delivery"), "w", encoding="utf-8") as f:
+            json.dump({"status": "closed"}, f)  # recibo terminal
+
+        enviados = []
+
+        def enviar(root, to, sender, texto):
+            enviados.append((to, texto))
+
+        ahora = datetime.datetime(2026, 11, 23, 10, 0, tzinfo=UTC)
+        hasta = ahora + datetime.timedelta(hours=1)
+        # Sin `sesiones`: atender_cuota debe CALCULAR quién estaba vivo.
+        self.assertTrue(wake_nucleo.atender_cuota(
+            self.root, "codex", hasta, enviar=enviar))
+
+        marca = json.loads(Path(wake_nucleo.ruta_cuota(self.root, "codex")).read_text(encoding="utf-8"))
+        self.assertEqual(marca["sesiones"], ["sid-v"])
+        texto = enviados[0][1]
+        self.assertIn("1 devs murieron sin entregar: sid-v", texto)
+        for no_vivo in ("sid-c", "sid-r", "sid-d"):
+            self.assertNotIn(no_vivo, texto)
+
+        # reanudar_cuota usa SOLO la marca: ni ped-cerrado, ni ped-reap, ni
+        # ped-recibo vuelven a la cola, y el vivo exactamente una vez.
+        self.assertEqual(wake_nucleo.reanudar_cuota(self.root, "codex", hasta), ["ped-vivo"])
+        pedidos = [json.loads(p.read_text(encoding="utf-8")) for p in
+                   map(Path, glob.glob(os.path.join(self.root, ".lanzar", "*.json")))]
+        self.assertEqual(len(pedidos), 1)
+        self.assertEqual(pedidos[0]["cuota_reencolado"], "ped-vivo")
+        self.assertEqual(wake_nucleo.reanudar_cuota(self.root, "codex", hasta), [])
 
 
 if __name__ == "__main__":

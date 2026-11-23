@@ -363,7 +363,17 @@ def cuota_hasta(root: str, harness: str, ahora=None):
 
 
 def devs_sin_entregar(root: str, harness: str) -> list[dict]:
-    """Pedidos lanzados por este harness con sesion y sin recibo `.delivery`."""
+    """Pedidos VIVOS de este harness al agotarse la cuota (criterio de lanzables).
+
+    Reutiliza las piezas canónicas de `lanzables._activos_por_pm`: la tupla
+    `ENTREGA_TERMINAL` y `devs_procesados` (el marcador `.aviso-dev` del reap).
+    Importes perezosos dentro de la funcion porque `lanzables` importa `inbox`.
+    No se duplica la definición de «terminal» ni la de «procesado».
+    """
+    from inbox import devs_procesados  # perezoso: inbox importa lanzables
+    from lanzables import ENTREGA_TERMINAL  # perezoso: lanzables importa inbox
+
+    procesados = devs_procesados(root)
     out = []
     qdir = os.path.join(root, ".lanzar")
     for entry in inbox.launch_records(root):
@@ -371,10 +381,17 @@ def devs_sin_entregar(root: str, harness: str) -> list[dict]:
         # el default (candado HARNESS-PUERTO); esos pedidos quedan fuera.
         if entry.get("harness") != harness:
             continue
-        if not entry.get("session") or not entry.get("id"):
+        sid = entry.get("session")
+        if not sid or not entry.get("id"):
             continue
-        if os.path.exists(os.path.join(qdir, entry["id"] + ".delivery")):
+        if sid in procesados or entry.get("status") in ENTREGA_TERMINAL:
             continue
+        try:
+            with open(os.path.join(qdir, entry["id"] + ".delivery"), encoding="utf-8") as f:
+                if json.load(f).get("status") in ENTREGA_TERMINAL:
+                    continue
+        except (OSError, ValueError):
+            pass
         out.append(entry)
     return out
 
@@ -427,18 +444,21 @@ def saltar_cuota(root: str, buzon: str, harness: str, ahora=None):
 
 
 def reanudar_cuota(root: str, harness: str, ahora=None) -> list[str]:
-    """Al llegar la hora: borra la marca y reencola los pedidos sin `.delivery`.
+    """Al llegar la hora: borra la marca y reencola SOLO `marca["sesiones"]`.
 
-    Bajo el mismo candado que el encolado; la marca desaparece antes de volver
-    a encolar, asi una segunda llamada no reencola nada (exactamente una vez).
-    Devuelve los ids de pedido reencolados.
+    La lista se lee de la marca ANTES de borrarla; nunca se recalcula quién
+    murió (R2/M-3103). Así un pedido que mientras tanto terminó no revive y una
+    segunda llamada no reencola nada (exactamente una vez). Devuelve los ids de
+    pedido reencolados.
     """
     ahora = ahora or datetime.datetime.now().astimezone()
     with inbox.launch_lock(root):
         ruta = ruta_cuota(root, harness)
         try:
             with open(ruta, encoding="utf-8") as f:
-                hasta = datetime.datetime.fromisoformat(json.load(f)["hasta"])
+                marca = json.load(f)
+            hasta = datetime.datetime.fromisoformat(marca["hasta"])
+            sesiones = list(marca.get("sesiones") or [])
             hasta, ahora = _comparables(hasta, ahora)
         except (OSError, ValueError, KeyError, TypeError):
             return []
@@ -447,8 +467,20 @@ def reanudar_cuota(root: str, harness: str, ahora=None) -> list[str]:
         os.remove(ruta)
         qdir = os.path.join(root, ".lanzar")
         stamp = ahora.strftime("%Y%m%d%H%M%S")
+        # Índice acotado a las sesiones guardadas: no se vuelve a aplicar el
+        # criterio de vida, solo se buscan los registros de ESA lista exacta.
+        buscadas = set(sesiones)
+        por_sesion = {e["session"]: e for e in inbox.launch_records(root)
+                      if e.get("session") in buscadas}
         reencolados = []
-        for entry in devs_sin_entregar(root, harness):
+        vistos = set()
+        for sid in sesiones:
+            if sid in vistos:
+                continue
+            vistos.add(sid)
+            entry = por_sesion.get(sid)
+            if entry is None:
+                continue
             pid = f"{entry['ticket']}--{entry.get('pm') or 'PO'}--{stamp}-cuota-{entry['id']}"
             datos = {k: v for k, v in entry.items() if not k.startswith("_")}
             datos.update(id=pid, status="pending", retry=True,
