@@ -1488,8 +1488,8 @@ def _decisiones_pendientes(root: str, corte: datetime.datetime) -> list[tuple[st
 
     Cita «PM-a M-1» o ID en buzón propio/del remitente (R4 fix 1); posterior
     por fila en el buzón, fecha estricta entre buzones. [respuesta] que cite
-    M-X responde desde cualquier remitente/buzón (M-2064/M-2088); ID pelado
-    en otro buzón no responde (M-605). Solo desde el corte (R5 fix 1), de
+    M-X responde desde cualquier remitente, pero exige la misma cita de
+    buzón (R2): ID pelado en otro buzón no responde (M-605). Solo desde el corte (R5 fix 1), de
     PM/PO (`managed`, R5 fix 2); el sistema no responde salvo [respuesta].
     """
     todas: list[tuple[str, Message]] = [(pm, m) for pm in mailboxes(root)
@@ -1505,12 +1505,12 @@ def _decisiones_pendientes(root: str, corte: datetime.datetime) -> list[tuple[st
         pat_id = re.compile(r"\b" + re.escape(m.id) + r"\b")
         pat_buzon_id = re.compile(r"\b" + re.escape(pm) + r"\s+" + re.escape(m.id) + r"\b")
         respondida = any(
-            (pm2, m2) != (pm, m) and pat_id.search(m2.text) and (
+            (pm2, m2) != (pm, m) and pat_id.search(m2.text)
+            and (pat_buzon_id.search(m2.text) or pm2 in (pm, m.sender)) and (
                 re.match(r"\[respuesta\](?:\s|$)", m2.text, re.I)
                 and (orden[(pm2, m2.id)] > orden[(pm, m.id)] if pm2 == pm
                      else _fecha_estricta(m2, m))
                 or m2.sender not in SISTEMA
-                and (pat_buzon_id.search(m2.text) or pm2 in (pm, m.sender))
                 and _posterior(pm2, m2, pm, m, orden))
             for pm2, m2 in todas)
         if not respondida:
