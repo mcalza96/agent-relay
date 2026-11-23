@@ -10,7 +10,7 @@ import os
 import subprocess
 import sys
 import time
-from .gate import _candados_borrados, _carga_1m, _clasificar_total, _previa_fusion, _registrar_total, _rojo_sin_fix, _traer_revision, _via_sin_regate, gate
+from .gate import _CANDADO_GLOBAL_RE, _candados_borrados, _carga_1m, _clasificar_total, _correr_en_temporal, _fallos_unittest, _forma_descubrimiento, _previa_fusion, _registrar_total, _rojo_sin_fix, _suite_vacia, _traer_revision, _via_sin_regate, gate
 from .aprobaciones import exigir as _exigir_aprobacion
 from .lineas import _line_requests, _line_path, _revertir_integra, close_line, discard_line
 from .nucleo import SOLO_LECTURA, _ancestor, _binding, _clean, _commit, _entry, _gitdir, _id, _idle, _integrated, _manual, _retirar_worktree, _traer_main, close_command, git, lane, metadata, receipt, sync_main
@@ -411,6 +411,70 @@ def _actualizar_skill_instalada(root: str, pm: str | None, ticket: str | None = 
 _ESPERA_REINTENTO_S = 10  # reintento corto del merge (solo ante Base branch was modified)
 
 
+def _modulos_globales(project: str) -> tuple:
+    """(stems de los módulos CANDADO_GLOBAL, raíz de descubrimiento) o ([], None).
+
+    Los mismos módulos que el gate incluye siempre (marca `CANDADO_GLOBAL =
+    True`, gate.py:432), tanto en la vía completa como en la incremental. Se
+    leen del checkout; sin gate de discovery reescribible no hay forma de
+    correrlos por nombre: ([], None).
+    """
+    import gestion
+    forma = _forma_descubrimiento(gestion.gate(project))
+    if forma is None:
+        return [], None
+    dirdesc = forma[2]
+    raiz = Path(project, dirdesc)
+    if not raiz.is_dir():
+        return [], dirdesc
+    modulos = sorted(
+        p.stem for p in raiz.glob("test*.py")
+        if p.is_file() and _CANDADO_GLOBAL_RE.search(
+            p.read_text(encoding="utf-8", errors="replace")))
+    return modulos, dirdesc
+
+
+def _candados_globales_fusion(project: str, main: str, head: str) -> None:
+    """Corre los CANDADO_GLOBAL sobre la fusión de `head` con `main` antes de mergear.
+
+    Cada rama puede estar verde por separado y su fusión romper un candado
+    global (choque semántico). mergear no corre suites (punto 4), pero este
+    chokepoint corre SOLO los módulos marcados CANDADO_GLOBAL — los mismos que
+    el gate incluye en la vía completa y en la incremental — sobre un worktree
+    temporal de la fusión head↔main. Lo llama `_merge_pr` antes de bifurcar,
+    así cubre el camino al-día y también el sin-regate. Rojo, tope o suite
+    vacía => ValueError con el módulo que falló; no se mergeó. Sin módulos
+    globales (o gate no reescribible) no hace nada.
+    """
+    modulos, dirdesc = _modulos_globales(project)
+    if not modulos:
+        return
+    import contextlib
+    import io
+    tree = git(project, "merge-tree", "--write-tree", "--no-messages",
+               main, head).splitlines()[0].strip()
+    fusion = git(project, "-c", "user.name=gate", "-c", "user.email=gate@local",
+                 "commit-tree", tree, "-p", main, "-p", head,
+                 "-m", "fusion temporal: candados globales")
+    comando = "python3 -m unittest " + " ".join(modulos)
+    anterior = os.environ.get("PYTHONPATH")
+    extra = {"PYTHONPATH": dirdesc + (os.pathsep + anterior if anterior else "")}
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        codigo = _correr_en_temporal(project, fusion, comando, extra_env=extra)
+    salida = buf.getvalue()
+    if salida:
+        sys.stdout.write(salida)
+    if codigo == 0 and not _suite_vacia(codigo, salida):
+        return
+    fallos = _fallos_unittest(salida)
+    culpables = ", ".join(fallos) if fallos else ", ".join(modulos)
+    raise ValueError(
+        f"candado global roto por la fusión con origin/main: {culpables}. "
+        "Las ramas pasaron su gate por separado pero la fusión rompe este candado; "
+        "no se mergeó")
+
+
 
 def _merge_pr(project: str, number: int, head, candados_ok: str | None = None, *,
               ticket: str | None = None, post_merge: dict | None = None,
@@ -451,6 +515,7 @@ def _merge_pr(project: str, number: int, head, candados_ok: str | None = None, *
             git(project, "fetch", "origin", "main")
             _traer_revision(project, number, revisado)
             main = git(project, "rev-parse", "refs/remotes/origin/main")
+            _candados_globales_fusion(project, main, revisado)
             if harness_matrix_gate:
                 _exigir_capacidades_harness(project, main, revisado)
             if not _ancestor(project, main, revisado):
