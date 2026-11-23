@@ -1,10 +1,13 @@
 """PRs del remoto alimentan el mismo buzón que ya despierta al PO."""
+import datetime
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 from types import SimpleNamespace
 import unittest
 from integracion import salta_en_rapido
@@ -174,7 +177,9 @@ class ClosureWatchTest(unittest.TestCase):
         self.assertIn('--sincronizar',message)
         self.assertIn('no uses unlock/remove/branch manuales',message)
         self.assertEqual(self.scan(),[])
-        self.assertEqual(json.loads(self.path.read_text()),self.delivery)
+        # La PR mergeada ya no deja el recibo en delivered: sale de abiertas.
+        self.assertEqual(json.loads(self.path.read_text())['status'],'closed')
+        self.assertEqual(inbox._entregas_abiertas(str(self.root)),[])
 
     def test_merge_reciente_no_es_cierre_pendiente(self):
         from datetime import datetime, timedelta, timezone
@@ -246,11 +251,103 @@ class ClosureWatchTest(unittest.TestCase):
         self.scan();self.assertEqual(len(self.messages()),2)
 
     def test_cierre_recupera_envio_tras_fallo_estado(self):
-        with patch.object(inbox,'write_request',side_effect=OSError('fallo posterior')):
-            self.scan()
+        original=inbox.write_request
+        fallo=[True]
+        def solo_una_vez(path,data):
+            if fallo[0] and path.endswith('.delivery'):
+                fallo[0]=False
+                raise OSError('fallo al persistir cierre')
+            return original(path,data)
+        with patch.object(inbox,'write_request',side_effect=solo_una_vez):
+            resultado=self.scan()
+        self.assertTrue(any('fallo al persistir cierre' in linea for linea in resultado))
+        self.assertEqual(json.loads(self.path.read_text())['status'],'delivered')
+        self.scan()
+        self.assertEqual(json.loads(self.path.read_text())['status'],'closed')
         self.assertEqual(len(self.messages()),1)
-        self.assertIn('recuperado',self.scan()[0])
-        self.assertEqual(self.scan(),[])
+
+    # --- RECIBO-PR-TERMINAL: candados del cierre desde `delivered` con pr ---
+
+    def abiertas(self):
+        return [d[0] for d in inbox._entregas_abiertas(str(self.root))]
+
+    def test_recibo_con_pr_mergeada_deja_de_aparecer_en_abiertas(self):
+        self.assertEqual(self.abiertas(),['SIM-185--001'])
+        self.scan()
+        recibo=json.loads(self.path.read_text())
+        self.assertEqual(recibo['status'],'closed')
+        self.assertEqual(self.abiertas(),[])
+        lineas,_=self.oportunidades()
+        self.assertFalse(any('PR #1' in linea for linea in lineas))
+
+    def test_recibo_con_pr_cerrada_tambien_deja_de_aparecer(self):
+        self.closed['state']='closed';self.closed['merged_at']=None
+        self.scan()
+        recibo=json.loads(self.path.read_text())
+        self.assertEqual(recibo['status'],'descartado')
+        self.assertEqual(recibo['motivo'],'PR cerrada sin merge')
+        self.assertEqual(self.abiertas(),[])
+        self.assertEqual(self.messages(),[])  # no hay aviso de cierre pendiente
+
+    def test_recibo_con_pr_abierta_sigue_apareciendo(self):
+        self.closed['state']='open';self.closed.pop('merged_at',None)
+        self.scan()
+        self.assertEqual(json.loads(self.path.read_text())['status'],'delivered')
+        self.assertEqual(self.abiertas(),['SIM-185--001'])
+
+    def test_transicion_parte_de_delivered_con_pr_y_queda_excluida(self):
+        antes=json.loads(self.path.read_text())
+        self.assertEqual((antes['status'],antes['pr']),('delivered',1))
+        self.closed['state']='closed';self.closed['merged_at']=None
+        self.scan()
+        despues=json.loads(self.path.read_text())
+        self.assertEqual((despues['status'],despues['motivo']),
+                         ('descartado','PR cerrada sin merge'))
+        self.assertNotIn('SIM-185--001',self.abiertas())
+
+    # --- RECIBO-PR-TERMINAL: candados de línea quieta (M-2096/M-2114) ---
+
+    def preparar_linea(self,minutos):
+        self.delivery['linea']='urgencias-x';self.save()
+        (self.root/'.lineas').mkdir(exist_ok=True)
+        (self.root/'.lineas'/'urgencias-x.json').write_text(json.dumps({
+            'linea':'urgencias-x','pm':'PM-urgencias','branch':'pm/urgencias-x','status':'open'}))
+        hace=time.time()-minutos*umbrales.SEG_POR_MIN
+        os.utime(self.path,(hace,hace))
+
+    def oportunidades(self,estado=None,today=None):
+        return inbox._oportunidades(str(self.root),'',
+            today or datetime.datetime.now().astimezone(),None,
+            estado if estado is not None else {},{},{},lanz=[])
+
+    def test_linea_quieta_31_min_aviso_y_29_min_ninguno(self):
+        self.closed['state']='open';self.closed.pop('merged_at',None)
+        self.preparar_linea(29)
+        lineas,_=self.oportunidades()
+        self.assertFalse(any('línea quieta' in linea for linea in lineas))
+        self.preparar_linea(31)
+        lineas,flags=self.oportunidades()
+        self.assertTrue(any('línea quieta: urgencias-x' in linea for linea in lineas))
+        self.assertTrue(any('lineas quietas por PM: PM-urgencias 1' in flag for flag in flags))
+
+    def test_linea_que_espera_decision_del_dueno_no_avisa(self):
+        self.closed['state']='open';self.closed.pop('merged_at',None)
+        self.preparar_linea(31)
+        antiguo=(datetime.datetime.now().astimezone()-datetime.timedelta(minutes=31)).strftime(inbox.FMT)
+        (self.root/'PM-urgencias.md').write_text(
+            inbox.HEADER.format(pm='PM-urgencias')
+            + f'| M-1 | PO | {antiguo} | [decisión-dueño] urgencias-x: ¿descartamos? | unread |\n')
+        corte=(datetime.datetime.now().astimezone()-datetime.timedelta(minutes=60)).strftime(inbox.FMT)
+        lineas,_=self.oportunidades(estado={'corte_arranque':corte})
+        self.assertFalse(any('línea quieta' in linea for linea in lineas))
+
+    def test_aviso_de_linea_quieta_no_se_repite_en_el_mismo_estado(self):
+        self.closed['state']='open';self.closed.pop('merged_at',None)
+        self.preparar_linea(31)
+        estado={}
+        self.oportunidades(estado=estado)
+        self.assertEqual(len(self.messages()),1)
+        self.oportunidades(estado=estado)
         self.assertEqual(len(self.messages()),1)
 
 if __name__=='__main__':unittest.main()
