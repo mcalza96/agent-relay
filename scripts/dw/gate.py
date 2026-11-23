@@ -214,7 +214,7 @@ def gate(project: str, sha: str, ticket: str | None = None, pr: int | None = Non
     tip = _commit(project, sha)
     tree = git(project, "rev-parse", f"{tip}^{{tree}}")
     if etapa == "entrega" and gate_base is None:
-        gate_base = git(project, "rev-parse", "refs/remotes/origin/main^{commit}")
+        gate_base = git(project, "merge-base", "refs/remotes/origin/main", tip)
     fila = {"inicio": datetime.now().astimezone().isoformat(timespec="seconds"),
             "proyecto": os.path.basename(os.path.abspath(project)),
             "ticket": ticket, "pr": pr, "clase": clase, "sha": tip, "tree": tree,
