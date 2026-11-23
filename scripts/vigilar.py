@@ -15,8 +15,9 @@ Cobertura (misma politica que el driver anterior, adaptada al puerto):
   `busy_largo_min`: solo avisa a PO y claude, nunca corta.
 - `barrer_forms_colgados`: forms con mas de `FORM_TOPE_MIN` min se cancelan
   con `cancelar_pregunta` sin cortar el turno; despues se entrega y se avisa.
-- `avisar_terminados`: la sesion muerta (la muerte la informa el adapter)
-  avisa `[encargo]` al PM una vez (`.aviso-dev`).
+- `avisar_terminados`: el dev terminado (muerte o idle/inactiva informada
+  por el adapter) sin `.delivery` ni entrega al PM avisa `[encargo]` al PM
+  una vez (`.aviso-dev`) e incluye su ultimo mensaje.
 - `reap_borrados`: archiva y borra devs procesados e inactivos y PMs
   reemplazados, solo sin actividad en la ventana (`inactividad_min`).
 
@@ -468,12 +469,26 @@ def barrer_forms_colgados(h, root: str, en_seco: bool = False,
     return lines
 
 
+def _ultimo_mensaje(turno: dict) -> str:
+    """Resumen del ultimo turno que el puerto trae, para el aviso al PM."""
+    if not isinstance(turno, dict):
+        return "(sin mensaje)"
+    prompt = turno.get("prompt")
+    if isinstance(prompt, str) and prompt.strip():
+        return " ".join(prompt.split())[:400]
+    shell = [c for c in (turno.get("shell") or []) if isinstance(c, str)]
+    if shell:
+        return " ".join(shell)[:400]
+    return "(sin mensaje)"
+
+
 def avisar_terminados(h, root: str, en_seco: bool = False,
                       ahora_ms: int | None = None) -> list[str]:
-    """Avisa al PM cuando un dev suyo termino (sesion muerta, la informa el
-    adapter), salvo que el dev ya le haya escrito con `inbox send`.
-
-    Un solo aviso por sesion (`.aviso-dev` con flock). No edita STATUS."""
+    """Avisa al PM cuando un dev suyo termino sin entregar: sesion muerta o
+    idle/inactiva (lo que informe el adapter, sin codigo por harness), siempre
+    que no haya `.delivery` ni entrega suya al PM (`inbox send`, reported o
+    artefacto). Un solo aviso por sesion (`.aviso-dev` con flock). No edita
+    STATUS."""
     lanzar = _lanzar_pm(root)
     if not lanzar:
         return []
@@ -483,6 +498,9 @@ def avisar_terminados(h, root: str, en_seco: bool = False,
         return [f"terminados omitidos: sin soporte ({e})"]
     gr = _gestion(root)
     procesados = inbox.devs_procesados(root)
+    # pedido id por sid, para mirar el recibo `.delivery` de cada dev
+    ids = {e.get("session"): e.get("id") for e in inbox.launch_records(root)
+           if e.get("session") and e.get("id")}
     lines: list[str] = []
     for sid in sorted(lanzar):
         if sid in procesados:
@@ -491,8 +509,10 @@ def avisar_terminados(h, root: str, en_seco: bool = False,
             est = h.estado(sid)
         except KeyError:
             continue  # desaparecida sin aviso previo: igual que antes, se omite
-        if not isinstance(est, dict) or est.get("estado") != "muerta":
-            continue  # ocupada o inactiva: no se prueba que termino
+        estado = est.get("estado") if isinstance(est, dict) else None
+        inactiva = estado in ("inactiva", "idle")
+        if estado != "muerta" and not inactiva:
+            continue  # ocupada: sigue trabajando
         s = info.get(sid, {})
         buzon = s.get("buzon") or lanzar.get(sid) or "PO"
         ticket = s.get("ticket") or "?"
@@ -500,20 +520,30 @@ def avisar_terminados(h, root: str, en_seco: bool = False,
             turno = h.ultimo_turno(sid)
         except (puerto.NoSoportado, KeyError):
             turno = {}
+        vivo_turno = isinstance(turno, dict) and bool(turno.get("cuando"))
         shell = (turno.get("shell") or []) if isinstance(turno, dict) else []
         dijo = any(isinstance(c, str) and "inbox" in c and "send" in c for c in shell)
         reportado = _reportado(ticket if ticket != "?" else None, gr)
         entregado = dijo or reportado or _artefacto(ticket, sid, root, gr)
+        pedido = ids.get(sid)
+        con_recibo = bool(pedido and os.path.exists(
+            os.path.join(root, ".lanzar", pedido + ".delivery")))
         if en_seco:
-            lines.append(f"avisaría {buzon} {sid} {ticket}: dev terminado "
-                         f"({'entregó' if entregado else 'sin entregar'})")
+            if estado == "muerta" or (vivo_turno and not (entregado or con_recibo)):
+                lines.append(f"avisaría {buzon} {sid} {ticket}: dev terminado "
+                             f"({'entregó' if entregado else 'sin entregar'})")
             continue
         if dijo and not reportado:
             _marcar_procesado(root, sid)  # el dev ya le escribio a su PM: solo se marca
             continue
+        if inactiva and (not vivo_turno or entregado or con_recibo):
+            # idle sin turno (recien lanzado) o con entrega/recibo: no abandono
+            continue
         que = "terminó y entregó sin avisarte" if entregado else "terminó sin entregar"
         texto = (f"[encargo] {ticket} {que}: session {sid} | "
-                 f"reported: {'sí' if reportado else 'no'}. Verifica y cierra o devuelve.")
+                 f"reported: {'sí' if reportado else 'no'} | "
+                 f"último mensaje: {_ultimo_mensaje(turno)}. "
+                 f"Verifica y cierra o devuelve.")
         try:
             inbox.send(root, buzon, "lanzador", texto)
         except Exception:
