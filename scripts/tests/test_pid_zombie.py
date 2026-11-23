@@ -3,6 +3,7 @@
 Tres candados: un zombie real cuenta como muerto, el semáforo recupera un
 `cupo-*` huérfano y ningún .py de producción vuelve a usar `os.kill(x, 0)`.
 """
+import json
 import os
 import re
 import subprocess
@@ -50,19 +51,45 @@ def _zombie() -> int:
     raise AssertionError(f"el hijo {pid} no quedó zombie")
 
 
+def _reap(pid: int) -> None:
+    try:
+        os.waitpid(pid, 0)
+    except ChildProcessError:
+        pass
+
+
+def _rango_funcion(texto: str, nombre: str) -> tuple[int, int] | None:
+    """(inicio, fin) 1-based e inclusivo de `function nombre(...) {...}`."""
+    lineas = texto.splitlines()
+    for i, linea in enumerate(lineas):
+        if re.search(rf"\bfunction\s+{re.escape(nombre)}\s*\(", linea):
+            profundidad = 0
+            for j in range(i, len(lineas)):
+                profundidad += lineas[j].count("{") - lineas[j].count("}")
+                if j > i and profundidad == 0:
+                    return i + 1, j + 1
+    return None
+
+
+def _texto_funcion(texto: str, nombre: str) -> str:
+    """Fuente literal de la función, para correrla con node sin copiar su lógica."""
+    rango = _rango_funcion(texto, nombre)
+    if rango is None:
+        raise AssertionError(f"no existe function {nombre} en el adapter JS")
+    return "\n".join(texto.splitlines()[rango[0] - 1:rango[1]]).replace(
+        "export function", "function", 1)
+
+
 @integracion
 class PidZombieTest(unittest.TestCase):
     def zombie(self) -> int:
         pid = _zombie()
-        self.addCleanup(self.reap, pid)
+        self.addCleanup(_reap, pid)
         return pid
 
     @staticmethod
     def reap(pid: int) -> None:
-        try:
-            os.waitpid(pid, 0)
-        except ChildProcessError:
-            pass
+        _reap(pid)
 
     def test_zombie_real_cuenta_como_muerto(self):
         # Candado 1: kill 0 dice vivo, ps dice Z; pid_vivo debe decir muerto.
@@ -94,19 +121,61 @@ class PidZombieTest(unittest.TestCase):
                 suite_semaforo.liberar(0, directorio)
 
 
+@integracion
+class PidVivoJsTest(unittest.TestCase):
+    def test_zombie_real_da_muerto_en_la_funcion_js(self):
+        # Candado M-3112: el mismo zombie del candado 1, ahora en el adapter JS.
+        pid = _zombie()
+        self.addCleanup(_reap, pid)
+        ruta = Path(HERE).resolve().parents[1] / "adapters/opencode/inbox.js"
+        fuente = _texto_funcion(ruta.read_text(), "pidVivo")
+        codigo = ('import { execFileSync } from "node:child_process";\n'
+                  + fuente + "\n"
+                  + "console.log(JSON.stringify(["
+                  + "pidVivo(Number(process.argv[2])), pidVivo(process.pid), pidVivo(99999999)]));\n")
+        with tempfile.TemporaryDirectory() as directorio:
+            modulo = Path(directorio, "pid_vivo_prueba.mjs")
+            modulo.write_text(codigo)
+            salida = subprocess.run(["node", str(modulo), str(pid)],
+                                    capture_output=True, text=True, timeout=30)
+        self.assertEqual(salida.returncode, 0, salida.stderr)
+        # zombie → muerto; este proceso → vivo; PID inexistente → muerto
+        self.assertEqual(json.loads(salida.stdout), [False, True, False])
+
+
 class SinKill0Test(unittest.TestCase):
     def test_ningun_py_de_produccion_prueba_vida_con_kill_0(self):
         # Candado 3: una sola función, un solo punto de edición.
-        raiz = Path(HERE, "../..")
+        raiz = Path(HERE).resolve().parents[1]
         patron = re.compile(r"os\.kill\(\s*[^,()]+,\s*0\s*\)")
         hallados = []
+        revisados = 0
         for base in ("scripts", "adapters"):
             for path in (raiz / base).rglob("*.py"):
                 if "tests" in path.parts or path.name == "pid_vivo.py":
                     continue
+                revisados += 1
                 for numero, linea in enumerate(path.read_text().splitlines(), 1):
                     if patron.search(linea):
                         hallados.append(f"{path.relative_to(raiz)}:{numero}: {linea.strip()}")
+        self.assertGreater(revisados, 0, "el candado revisó 0 .py: raiz mal resuelta")
+        self.assertEqual(hallados, [])
+
+    def test_ningun_js_de_produccion_prueba_vida_con_kill_0_fuera_de_pidVivo(self):
+        # Candado M-3112: process.kill(x, 0) solo dentro de la única función pidVivo.
+        raiz = Path(HERE).resolve().parents[1]
+        patron = re.compile(r"process\.kill\(\s*[^,()]+,\s*0\s*\)")
+        hallados = []
+        revisados = 0
+        for path in (raiz / "adapters").rglob("*.js"):
+            revisados += 1
+            texto = path.read_text()
+            rango = _rango_funcion(texto, "pidVivo")
+            permitidas = range(rango[0], rango[1] + 1) if rango else range(0)
+            for numero, linea in enumerate(texto.splitlines(), 1):
+                if patron.search(linea) and numero not in permitidas:
+                    hallados.append(f"{path.relative_to(raiz)}:{numero}: {linea.strip()}")
+        self.assertGreater(revisados, 0, "el candado revisó 0 .js: raiz mal resuelta")
         self.assertEqual(hallados, [])
 
 
