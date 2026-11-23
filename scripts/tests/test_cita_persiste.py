@@ -82,6 +82,14 @@ class CitaPersisteTest(unittest.TestCase):
                            hoy="2026-11-24")
         self.assertIn("[decisión-dueño] M-1", self.celda("CIT-TOPE"))
 
+    def test_5_m1_anterior_mas_m10_en_nota_ambas_sobreviven(self):
+        self.tablero([("CIT-SUB", "—", "pending 2026-11-23 ([decisión-dueño] M-1)")])
+        status.marcar(self.tmp.name, "CIT-SUB", "in progress",
+                       "[decisión-dueño] M-10", hoy="2026-11-24")
+        nueva = self.celda("CIT-SUB")
+        self.assertIn("[decisión-dueño] M-1", nueva)
+        self.assertIn("[decisión-dueño] M-10", nueva)
+
 
 if __name__ == "__main__":
     unittest.main()
