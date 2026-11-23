@@ -371,7 +371,9 @@ def _avanzar_main(project: str, remote: str) -> None:
     for bloque in git(project, "worktree", "list", "--porcelain").split("\n\n"):
         if "branch refs/heads/main" in bloque.splitlines():
             checkout = bloque.splitlines()[0].removeprefix("worktree ")
-            if git(checkout, "status", "--porcelain"):
+            # Lo sin seguimiento no es "cambio" del checkout: si el avance lo pisaría, el propio
+            # `git merge --ff-only` se niega y su error se propaga. Solo bloquea lo con seguimiento.
+            if git(checkout, "status", "--porcelain", "--untracked-files=no"):
                 raise ValueError(f"main está en uso por un checkout con cambios ({checkout}); sincronízalo allí sin descartarlos")
             git(checkout, "merge", "--ff-only", remote)  # limpio: avanzar es lo mismo que haría el dueño a mano
             return

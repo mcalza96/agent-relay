@@ -59,6 +59,7 @@ def _candado_ruta() -> str:
 
 def _tomar_candado() -> None:
     """Candado global de máquina (mkdir atómico), el mismo de verificar-commit.sh."""
+    from pid_vivo import pid_vivo
     lock = _candado_ruta()
     pid_path = os.path.join(lock, "pid")
     while True:
@@ -83,14 +84,7 @@ def _tomar_candado() -> None:
             # Candado ajeno recién nacido (aún sin PID): se espera sin borrarlo.
             time.sleep(2)
             continue
-        try:
-            os.kill(dueno, 0)
-            vivo = True
-        except ProcessLookupError:
-            vivo = False
-        except PermissionError:
-            vivo = True
-        if not vivo:
+        if not pid_vivo(dueno):
             # Huérfano: se recupera solo, como verificar-commit.sh.
             try:
                 os.remove(pid_path)
@@ -842,12 +836,12 @@ def _registrar_total(project: str, ticket: str | None, pr: int | None,
     miden cuántos gates se ahorran: omitido solo cuando el head atrasado
     mergeó sin regate.
     """
-    redondeo = {k: round(v, 2) for k, v in etapas.items()}
+    redondeo = {k: round(v, 6) for k, v in etapas.items()}
     fila = {
         "inicio": inicio,
         "proyecto": os.path.basename(os.path.abspath(project)),
         "ticket": ticket, "pr": pr, "etapa": "mergear-total",
-        "resultado": resultado, "total_s": round(sum(redondeo.values()), 2),
+        "resultado": resultado, "total_s": round(sum(redondeo.values()), 6),
         "etapas": redondeo,
         "carga_1m": carga}
     if motivo is not None:
