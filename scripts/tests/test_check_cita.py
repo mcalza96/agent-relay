@@ -56,6 +56,27 @@ class CheckCitaTest(unittest.TestCase):
         inbox.diagnostico(self.root, today=self.hoy)
         self.assertEqual(len(self.escaladas()), 1)
 
+    def test_respuesta_de_sistema_con_cita_resuelve(self):
+        # R3 (M-2756): un [respuesta] de un remitente del SISTEMA (check) con
+        # cita de buzón («PM-a M-1») cierra el bloqueo: cero escaladas. Sobre
+        # main los mensajes de SISTEMA se excluyen y el sistema no responde,
+        # así que el bloqueo se escala y este test FALLA; con la PR PASA.
+        inbox.send(self.root, "PM-a", "check",
+                   f"[respuesta] PM-a {self.bloqueo}: resuelto", "2026-11-21 11:00 -0300")
+        inbox.diagnostico(self.root, today=self.hoy)
+        self.assertEqual(len(self.escaladas()), 0)
+
+    def test_respuesta_de_sistema_entre_buzones_resuelve(self):
+        # R3 (M-2756): el [respuesta] del sistema también cierra el bloqueo
+        # cuando se escribe en OTRO buzón, con fecha estrictamente posterior
+        # a la del bloqueo (el PO responde en el buzón del PM). Sobre main el
+        # sistema no responde (sus mensajes se excluyen) y se escala: FALLA;
+        # con la PR la rama de [respuesta] usa fecha estricta y PASA.
+        inbox.send(self.root, "externo", "wake",
+                   f"[respuesta] PM-a {self.bloqueo}: resuelto", "2026-11-21 11:00 -0300")
+        inbox.diagnostico(self.root, today=self.hoy)
+        self.assertEqual(len(self.escaladas()), 0)
+
 
 if __name__ == "__main__":
     unittest.main()
