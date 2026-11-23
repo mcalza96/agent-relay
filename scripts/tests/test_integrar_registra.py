@@ -85,7 +85,9 @@ class Fixture(unittest.TestCase):
         inbox.write_request(str(dw_nucleo.receipt(self.root, self.entry["id"])), data)
         return data
 
-    def _git_gate(self, m="ajeno.txt\n", p="mio.txt\n"):
+    def _git_gate(self, m="ajeno.txt\n", p="mio.txt\n", m_base=""):
+        """`m`: cambios en main desde G; `m_base`: cambios entre la base
+        atrasada de la entrega (MB) y G, que el tip de main esconde."""
         def falso(project, *args):
             if args[:1] == ("rev-parse",):
                 if args[1].endswith("^{tree}"):
@@ -97,8 +99,8 @@ class Fixture(unittest.TestCase):
             if args[:1] == ("merge-base",):
                 return MB
             if args[:2] == ("diff", "--name-only"):
-                if args[-2] == G and args[-1] == MAIN:
-                    return m
+                if args[-1] == MAIN:
+                    return m if args[-2] == G else m + m_base
                 return p
             raise AssertionError(f"git inesperado: {args}")
         return falso
@@ -118,17 +120,17 @@ class ViaSinRegateTest(Fixture):
              patch.object(dw_gate, "_ancestor", return_value=True):
             self.assertEqual(
                 dw_gate._via_sin_regate(self.project, 7, HEAD, MAIN, gate_sha=COMMIT),
-                (True, G, ""))
+                (True, MB, ""))
             # sin gate_sha se mira el head (sin fila): sin-gate, como en mergear
             self.assertEqual(dw_gate._via_sin_regate(self.project, 7, HEAD, MAIN)[0], False)
 
 
 class GateReutilizadoTest(Fixture):
-    def _reutilizado(self, *, m="ajeno.txt\n", p="mio.txt\n", con_gate=True):
+    def _reutilizado(self, *, m="ajeno.txt\n", p="mio.txt\n", m_base="", con_gate=True):
         if con_gate:
             self._fila_entrega(COMMIT)
         with patch.object(dw_registro, "git", side_effect=self._git_registro), \
-             patch.object(dw_gate, "git", side_effect=self._git_gate(m, p)), \
+             patch.object(dw_gate, "git", side_effect=self._git_gate(m, p, m_base)), \
              patch.object(dw_gate, "_ancestor", return_value=True):
             return dw_registro._gate_reutilizado(self.project, 7, HEAD, MAIN, COMMIT)
 
@@ -137,7 +139,7 @@ class GateReutilizadoTest(Fixture):
         self.assertIsNotNone(fila)
         self.assertEqual((fila["resultado"], fila["motivo"]), ("cache", "sin-regate"))
         self.assertEqual((fila["sha"], fila["origen"], fila["gate_base"]),
-                         (HEAD, COMMIT, G))
+                         (HEAD, COMMIT, MB))
         self.assertEqual(fila["tests"],
                          {"corridos": 10, "fallidos": 0, "errores": 0, "saltados": 0})
 
@@ -160,6 +162,20 @@ class GateReutilizadoTest(Fixture):
             fila = dw_registro._gate_reutilizado(self.project, 7, HEAD, MAIN, COMMIT)
         self.assertEqual((fila["resultado"], fila["motivo"], fila["origen"]),
                          ("cache", "cache-arbol", COMMIT))
+
+    # R3 — gate_base es el merge-base que la entrega contiene, no el tip de main.
+
+    def test_entrega_atrasada_guarda_merge_base_no_tip(self):
+        self._fila_entrega(COMMIT)
+        filas = [json.loads(linea) for linea in self.gates.read_text().splitlines()]
+        entrega = next(f for f in filas if f.get("etapa") == "entrega")
+        self.assertEqual(entrega["gate_base"], MB)
+        self.assertNotEqual(entrega["gate_base"], G)
+        self.assertEqual(dw_gate._gate_base_de(self.project, 7, COMMIT), MB)
+
+    def test_main_avanza_sobre_archivo_de_la_pr_si_corre_gate(self):
+        fila = self._reutilizado(m_base="mio.txt\n")
+        self.assertIsNone(fila)
 
 
 class IntegrarRegistraTest(Fixture):
