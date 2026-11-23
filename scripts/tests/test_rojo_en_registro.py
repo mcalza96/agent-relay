@@ -76,6 +76,11 @@ class RojoEnRegistroTest(unittest.TestCase):
             return str(self.commondir)
         if args[0] == "rev-parse" and args[1].endswith("^{commit}"):
             return args[1][:-9]
+        if args[0] == "rev-parse" and ":" in args[1]:
+            # ROJO-REUSO R2: el reúso compara blobs (`H:ruta`); el doble
+            # modela blob = rev:ruta: mismo rev → mismo blob, rev distinto
+            # (par distinto) → blob distinto → invalida, como antes.
+            return "blob-de-" + args[1]
         if args[0] == "diff":
             return "\n".join(self.difflines)
         if args[0] == "ls-tree":

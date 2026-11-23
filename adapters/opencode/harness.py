@@ -79,6 +79,15 @@ def crear(root: str, capacidades=None, db_path=None, ejecutar=None, borrar_fn=No
                     borrar_fn=borrar_fn)
 
 
+def sesion_actual():
+    """(harness, id) de la sesión que corre este proceso, o None.
+
+    Lee lo que este harness expone; sin sesión reconocible, None.
+    """
+    sid = (os.environ.get("OPENCODE_SESSION_ID") or "").strip()
+    return (NOMBRE, sid) if sid else None
+
+
 def conectar_ancla(repo: str, comando: str, **_) -> bool:
     """No se finge una conexión que el plugin no puede acreditar.
 

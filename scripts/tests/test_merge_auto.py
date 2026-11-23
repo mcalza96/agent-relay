@@ -108,6 +108,13 @@ class MergeAutoTest(unittest.TestCase):
     def test_una_firma_repetida_no_vuelve_a_mergear(self):
         self._firma("po")
         self._firma("tecnica")
+        # Caso real post-merge: el `mergear` llama a `close`, que deja la
+        # entrega en `closed`; `_pedidos_de_pr` ya no la lista y la guarda
+        # frena la firma repetida (contrato opción (a) M-3282).
+        ruta = self.root / ".lanzar" / f"{PID}.delivery"
+        datos = json.loads(ruta.read_text(encoding="utf-8"))
+        datos["status"] = "closed"
+        ruta.write_text(json.dumps(datos), encoding="utf-8")
         with patch.object(dw_cierre, "mergear", return_value={}) as mergear:
             self._firmar("claude")
         mergear.assert_not_called()

@@ -15,7 +15,7 @@ import tempfile
 import time
 from .nucleo import _ancestor, _commit, _link_modules, git
 from .fallos import _RAN_RE, _RESUMEN_RE, _fallos_unittest  # re-export: cierre.py lo importa de aquí
-from .rojo import (_correr_rojo_sin_fix, _m_p_compartidos, _soltar_candado_rojo,  # re-export: los tests usan dw_gate.*
+from .rojo import (_correr_rojo_sin_fix, _m_p_compartidos, _responde_cache_rojo, _soltar_candado_rojo,  # re-export: los tests usan dw_gate.*
                    _tomar_candado_rojo, _veredicto_rojo_reutilizable)
 
 
@@ -1009,28 +1009,14 @@ def _rojo_sin_fix(project: str, base: str, head: str, *, ticket: str | None = No
     motivo = (sin_rojo or "").strip() or None
     base = _commit(project, base)
     head = _commit(project, head)
-    veredicto, cache = _veredicto_rojo_reutilizable(project, base, head)
-    if veredicto == "detecta":
-        _fila_rojo(project, ticket, pr, datetime.now().astimezone().isoformat(timespec="seconds"),
-                   _carga_1m(), 0.0, "rojo", base=base, head=head, cache=cache)
-        return None
-    if veredicto == "excepcion":
-        if motivo is None:
-            raise ValueError("rojo sin el fix: el par ya quedó exceptuado pero la excepción se declara "
-                             'en cada registro con --sin-rojo "<motivo>"; no se registra')
-        return motivo
+    listo, respuesta = _responde_cache_rojo(project, base, head, ticket=ticket, pr=pr, motivo=motivo)
+    if listo:
+        return respuesta
     _tomar_candado_rojo(project, head)
     try:
-        veredicto, cache = _veredicto_rojo_reutilizable(project, base, head)
-        if veredicto == "detecta":
-            _fila_rojo(project, ticket, pr, datetime.now().astimezone().isoformat(timespec="seconds"),
-                       _carga_1m(), 0.0, "rojo", base=base, head=head, cache=cache)
-            return None
-        if veredicto == "excepcion":
-            if motivo is None:
-                raise ValueError("rojo sin el fix: el par ya quedó exceptuado pero la excepción se declara "
-                                 'en cada registro con --sin-rojo "<motivo>"; no se registra')
-            return motivo
+        listo, respuesta = _responde_cache_rojo(project, base, head, ticket=ticket, pr=pr, motivo=motivo)
+        if listo:
+            return respuesta
         return _correr_rojo_sin_fix(project, base, head, ticket=ticket, pr=pr, sin_rojo=motivo)
     finally:
         _soltar_candado_rojo(project, head)
