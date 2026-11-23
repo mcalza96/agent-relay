@@ -15,7 +15,9 @@ harness de los datos, nunca de un literal en este archivo.
 """
 from __future__ import annotations
 
+import contextlib
 import glob
+import io
 import json
 import os
 import re
@@ -28,6 +30,7 @@ import despertar_nucleo as nucleo  # noqa: E402
 import harness as puerto  # noqa: E402
 import inbox  # noqa: E402
 import pm_sessions  # noqa: E402
+import relay  # noqa: E402
 import umbrales  # noqa: E402
 import wake_nucleo  # noqa: E402
 
@@ -219,6 +222,56 @@ def _entregar(h, root: str, buzon: str, sid: str, texto: str) -> bool:
         return False
 
 
+def _linea_registro(root: str, buzon: str) -> str | None:
+    """La línea del buzón en el registro único; el PO (o un legado) no tiene."""
+    entry = pm_sessions.registry(root).get(buzon)
+    return entry.get("linea") if isinstance(entry, dict) else None
+
+
+@contextlib.contextmanager
+def _identidad_turno(buzon: str, linea: str | None):
+    """Exporta la identidad del turno a todo lo que el harness lance.
+
+    El despertar común la fija; ningún adapter pone un buzón a mano. Se
+    restaura al salir para no filtrar identidad entre buzones del watcher.
+    """
+    claves = ("AGENT_RELAY_BUZON", "PM_LINE")
+    previos = {clave: os.environ.get(clave) for clave in claves}
+    try:
+        os.environ["AGENT_RELAY_BUZON"] = buzon
+        if linea:
+            os.environ["PM_LINE"] = str(linea)
+        else:
+            os.environ.pop("PM_LINE", None)
+        yield
+    finally:
+        for clave, valor in previos.items():
+            if valor is None:
+                os.environ.pop(clave, None)
+            else:
+                os.environ[clave] = valor
+
+
+def _raiz_ancla(root: str) -> str:
+    """La raíz que `relay ancla` necesita para encontrar el foco del proyecto."""
+    proyecto = os.path.dirname(os.path.abspath(root))
+    foco = os.path.join(proyecto, "focus")
+    return foco if os.path.isfile(os.path.join(foco, "PROJECT.md")) else proyecto
+
+
+def _con_ancla(proyecto: str, construir) -> str:
+    """Antepone la salida de `relay ancla` al texto del turno, en proceso.
+
+    El mismo comando que usan los hooks, sin subproceso: los tests unitarios
+    no lanzan procesos y el formato sigue teniendo un solo dueño.
+    """
+    with contextlib.redirect_stdout(io.StringIO()) as captura:
+        relay.main(["ancla", proyecto])
+    ancla = captura.getvalue().rstrip()
+    texto = construir()
+    return f"{ancla}\n\n{texto}" if ancla else texto
+
+
 def despertar(root: str, buzon: str, crear=None, espera: float | None = None,
               intervalo: float | None = None) -> tuple[int, str | None]:
     """(rc, linea): despierta por el puerto del buzon o explica por que no.
@@ -245,24 +298,28 @@ def despertar(root: str, buzon: str, crear=None, espera: float | None = None,
         esp, inter = _espera(u, harness)
         espera = esp if espera is None else espera
         intervalo = inter if intervalo is None else intervalo
-    with nucleo.candado_buzon(root, buzon) as libre:
-        if not libre:
-            return 0, "another waker is on it"
-        linea = nucleo.bucle_despertar(
-            root, buzon,
-            no_leidos=lambda: [m for m in inbox.messages(root, buzon) if m.unread],
-            anunciados=lambda sid: nucleo.ids_anunciados(root, buzon, sid),
-            encontrar_sesion=lambda: _encontrar(h, root, buzon),
-            ocupada=lambda sid: _ocupada(h, sid),
-            construir_aviso=lambda ids: inbox.resumen_wake(root, buzon) or nucleo.AVISO.format(
-                pm=buzon, ids=", ".join(ids), script=os.path.abspath(inbox.__file__), root=root),
-            entregar=lambda sid, texto: _entregar(h, root, buzon, sid, texto),
-            registrar_decision=lambda what: nucleo.registrar(root, buzon, what),
-            mensaje_sin_sesion=lambda: f"skipped: no hay sesion {harness} para {buzon} (hook+check)",
-            observar_ronda=lambda msgs: wake_nucleo._stale_bloqueos(root, buzon, msgs),
-            avisar_sin_sesion=lambda msgs: wake_nucleo._notify_po_bloqueo(
-                root, buzon, msgs, "sin sesion"),
-            espera=espera, intervalo=intervalo, dormir=time.sleep, ahora=time.monotonic)
+    with _identidad_turno(buzon, _linea_registro(root, buzon)):
+        with nucleo.candado_buzon(root, buzon) as libre:
+            if not libre:
+                return 0, "another waker is on it"
+            proyecto = _raiz_ancla(root)
+            linea = nucleo.bucle_despertar(
+                root, buzon,
+                no_leidos=lambda: [m for m in inbox.messages(root, buzon) if m.unread],
+                anunciados=lambda sid: nucleo.ids_anunciados(root, buzon, sid),
+                encontrar_sesion=lambda: _encontrar(h, root, buzon),
+                ocupada=lambda sid: _ocupada(h, sid),
+                construir_aviso=lambda ids: _con_ancla(proyecto, lambda: (
+                    inbox.resumen_wake(root, buzon) or nucleo.AVISO.format(
+                        pm=buzon, ids=", ".join(ids),
+                        script=os.path.abspath(inbox.__file__), root=root))),
+                entregar=lambda sid, texto: _entregar(h, root, buzon, sid, texto),
+                registrar_decision=lambda what: nucleo.registrar(root, buzon, what),
+                mensaje_sin_sesion=lambda: f"skipped: no hay sesion {harness} para {buzon} (hook+check)",
+                observar_ronda=lambda msgs: wake_nucleo._stale_bloqueos(root, buzon, msgs),
+                avisar_sin_sesion=lambda msgs: wake_nucleo._notify_po_bloqueo(
+                    root, buzon, msgs, "sin sesion"),
+                espera=espera, intervalo=intervalo, dormir=time.sleep, ahora=time.monotonic)
     return 0, linea
 
 

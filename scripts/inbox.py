@@ -1661,7 +1661,7 @@ def main(argv: list[str] | None = None) -> int:
             except Exception as e:  # a hook must never block the session
                 out = f"[inbox] error: {e}"
             if out:
-                print(out)
+                print(out.replace("[inbox]", "Buzón", 1))
     except (ValueError, FileNotFoundError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2

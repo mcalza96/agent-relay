@@ -67,6 +67,11 @@ def crear(root: str, capacidades=None, proyectos=None, correr=None, ocupada_fn=N
                   ocupada_fn=ocupada_fn, binario=binario)
 
 
+def conectar_ancla(repo: str, comando: str, escribir=None) -> bool:
+    """Conecta SessionStart usando la fusión común del puerto."""
+    return puerto.conectar_ancla_archivo(repo, ".claude/settings.json", comando, escribir)
+
+
 def _session_id(linea: str) -> str | None:
     """Saca el sid de una linea del stream de `claude --bg` (o del doble)."""
     try:

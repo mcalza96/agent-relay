@@ -8,6 +8,7 @@ entrada y recursos en un repo nuevo (reusa `install.install` sin modificarlo).
 Sin Nuitka, sin CI, sin Windows (meta B).
 """
 import ast
+import os
 import shlex
 import sys
 import zipfile
@@ -148,6 +149,42 @@ def modulos() -> dict:
             if nombre != "relay" and _declara_main(texto)}
 
 
+def _modulo_anclas():
+    """El módulo que sabe imprimir anclas, descubierto por su fuente.
+
+    Mismo criterio que `modulos()`: ni tabla a mano ni literal del nombre de un
+    módulo en este archivo (candado de entrada única). Se reconoce por las dos
+    funciones que definen el formato del ancla.
+    """
+    import importlib
+    for nombre, texto in _fuentes():
+        if "def anchor(" in texto and "def hook(" in texto:
+            return importlib.import_module(nombre)
+    raise LookupError("no hay módulo que imprima anclas")
+
+
+def ancla_texto(proyecto=None) -> str:
+    """El ancla del turno: proyecto y, si el entorno la da, su línea.
+
+    Punto único que sabe QUÉ es un ancla. La identidad llega en el entorno del
+    turno (`AGENT_RELAY_BUZON`, `PM_LINE`); aquí solo se lee, nunca se fija.
+    """
+    modulo = _modulo_anclas()
+    root = str(Path(proyecto).resolve()) if proyecto else os.getcwd()
+    buzon = os.environ.get("AGENT_RELAY_BUZON", "").strip()
+    linea = os.environ.get("PM_LINE", "").strip()
+    if linea:
+        return modulo.anchor(root, linea)
+    if buzon.startswith("PM-"):
+        return modulo.anchor_pm(root, buzon)
+    return modulo.anchor(root)
+
+
+def cmd_ancla(args) -> int:
+    print(ancla_texto(args.proyecto))
+    return 0
+
+
 def cmd_init(args) -> int:
     project = Path(args.project).resolve() if args.project else Path.cwd()
     pyz = _pyz()
@@ -179,6 +216,10 @@ def build_parser(mods=None):
     p.add_argument("project", nargs="?", default=None,
                    help="ruta del repo (por defecto, el directorio actual)")
     p.set_defaults(func=cmd_init)
+    p = sub.add_parser("ancla", help="imprime el ancla del proyecto y de la línea del turno")
+    p.add_argument("proyecto", nargs="?", default=None,
+                   help="raíz del proyecto (por defecto, el directorio actual)")
+    p.set_defaults(func=cmd_ancla)
     for name in mods:
         q = sub.add_parser(name, help=f"delega en scripts/{name}.py",
                            add_help=False)
