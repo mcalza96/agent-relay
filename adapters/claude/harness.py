@@ -193,6 +193,10 @@ class Claude(puerto.Harness):
                 setattr(w, nombre, anterior)
         return bool(ok)
 
+    def activas(self, root: str, entradas: list[dict]) -> list[dict]:
+        """Cupo de Claude: regla común del puerto sobre el transcript."""
+        return puerto.vivas_por_estado(self, root, entradas)
+
     # -- historial ------------------------------------------------------
     def ultimo_turno(self, sid: str) -> dict:
         puerto.exigir(self._capacidades, puerto.HISTORIAL, "ultimo_turno")

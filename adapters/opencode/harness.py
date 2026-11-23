@@ -269,6 +269,30 @@ class Opencode(puerto.Harness):
         self._api("session.prompt", sid, {"text": texto, "delivery": "queue"})
         return True
 
+    def activas(self, root: str, entradas: list[dict]) -> list[dict]:
+        """Cupo de este harness: devuelve los pedidos con sesion ocupada (o
+        todavia sin fila y no procesada). Sin base observable cuenta todos."""
+        self._pide("activas", root)
+        if not os.path.exists(self._db_path):
+            return list(entradas)
+        procesados = inbox.devs_procesados(root)
+        db = self._db()
+        vivos = []
+        try:
+            for entry in entradas:
+                sid = entry.get("session")
+                fila = db.execute("select time_busy, time_idle from session_v2 where id = ?",
+                                  (sid,)).fetchone()
+                if (fila and (fila[0] or 0) > (fila[1] or 0)) or (
+                        fila is None and entry.get("title") and sid not in procesados):
+                    vivos.append(entry)
+        finally:
+            try:
+                db.close()
+            except Exception:
+                pass
+        return vivos
+
     # -- historial ------------------------------------------------------
     def ultimo_turno(self, sid: str) -> dict:
         puerto.exigir(self._capacidades, puerto.HISTORIAL, "ultimo_turno")
