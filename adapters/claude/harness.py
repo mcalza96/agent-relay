@@ -7,8 +7,9 @@ Solo sesiones CLI: una sesion de app no se despierta ni se informa como
 viva (el driver ya se negaba ante ellas).
 
 Capacidades verificadas contra Claude Code 2.1.330 (PARIDAD-CLAUDE):
-basica, historial, interrumpir (`stop`), preguntas (`agents --json` +
-`stop`), borrar (`rm` + copia del transcript) y lanzar (`--bg`).
+basica, historial, interrumpir (`stop`), preguntas (`agents --json`;
+cancelar no soportado: `stop` corta la sesion), borrar (`rm` + copia del
+transcript) y lanzar (`--bg`).
 `instalar_guard` queda `pendiente GUARD-PUERTO`: lo cubre otro ticket.
 Las demas brechas son `pendiente HARNESS-MATRIZ-F2`.
 
@@ -352,11 +353,8 @@ class Claude(puerto.Harness):
 
     def cancelar_pregunta(self, sid: str, qid: str) -> bool:
         puerto.exigir(self._capacidades, puerto.PREGUNTAS, "cancelar_pregunta")
-        self._viva(sid)
-        if not any(p["id"] == qid for p in self.preguntas(sid)):
-            return False
-        self._cli(["stop", qid])
-        return True
+        raise puerto.NoSoportado(
+            "claude no puede cancelar una pregunta sola: stop <id> corta la sesion")
 
     # -- archivo y borrado ----------------------------------------------
     def archivar(self, sid: str, destino: str) -> str:

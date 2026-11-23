@@ -244,15 +244,17 @@ class ClaudePuertoTest(unittest.TestCase):
         with self.assertRaises(puerto.SesionMuerta):
             inactiva.interrumpir("ses_nadie")
 
-    def test_preguntas_se_listan_y_se_cancelan(self):
+    def test_preguntas_se_listan_y_cancelar_no_corta_sesion(self):
         h = self._con_agente(ocupada=False)
         abiertas = h.preguntas(self.SID)
         self.assertEqual([p["id"] for p in abiertas], [self.ID_CORTO])
         self.assertEqual(abiertas[0]["texto"], "input needed")
         self.assertTrue(abiertas[0]["desde"])
-        self.assertTrue(h.cancelar_pregunta(self.SID, self.ID_CORTO))
-        self.assertIn(["/fake/claude", "stop", self.ID_CORTO], self.avisos)
-        self.assertFalse(h.cancelar_pregunta(self.SID, "otra"))
+        # candado: cancelar no puede mandar `stop` (mataria la sesion)
+        self.avisos.clear()
+        with self.assertRaises(puerto.NoSoportado):
+            h.cancelar_pregunta(self.SID, self.ID_CORTO)
+        self.assertEqual(self.avisos, [])
         self.agentes = []
         self.assertEqual(h.preguntas(self.SID), [])
 
