@@ -466,12 +466,18 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
                 return dw_nucleo.git_original(repo,*args)
             dw_nucleo.git_original=run._mock_wraps
             run.side_effect=call
-            (self.project/'sucio.txt').write_text('sin guardar')
+            # Cambio CON seguimiento sin commitear: sí bloquea (candado real).
+            (self.project/'.gitignore').write_text('node_modules/\ncambio sin commitear/\n')
             with self.assertRaisesRegex(ValueError,'main está en uso por un checkout con cambios'):dw_nucleo.sync_main(str(self.project),sha)
             self.assertEqual(self.git('rev-parse','main'),e['base'])
-            (self.project/'sucio.txt').unlink()
-            dw_nucleo.sync_main(str(self.project),sha)  # limpio: avanza en el mismo checkout
+            self.git('checkout','--','.gitignore')
+            # Archivo SIN seguimiento: ya no bloquea, main avanza en el mismo checkout.
+            (self.project/'sucio.txt').write_text('sin guardar')
+            dw_nucleo.sync_main(str(self.project),sha)
+            self.assertEqual((self.project/'sucio.txt').read_text(),'sin guardar')
         self.assertEqual(self.git('rev-parse','main'),sha)
+        self.assertEqual(self.git('status','--porcelain'),'?? sucio.txt')
+        (self.project/'sucio.txt').unlink()
         self.assertEqual(self.git('status','--porcelain'),'')
 
     def test_registrar_pr_avisa_al_po_una_vez_con_reporte_decisiones_y_que_mirar(self):
