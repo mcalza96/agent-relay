@@ -395,6 +395,42 @@ def cargar(dir_adapters: str, nombre: str):
     mod.CAPACIDADES = _Verificadas(matriz)
     return mod
 
+
+def registrados(dir_adapters: str) -> list:
+    """Adapters reales registrados, ordenados: los que declaran binario de humo.
+
+    El de pruebas en memoria no es un harness registrado: no tiene binario y
+    nunca instala nada en un repo. El nombre sale de los datos del directorio.
+    """
+    return [nombre for nombre in adaptadores(dir_adapters)
+            if getattr(cargar(dir_adapters, nombre), "BINARIO_HUMO", None)]
+
+
+def conectar_ancla(repo: str, comando: str, nombre: str | None = None,
+                   dir_adapters: str | None = None) -> bool:
+    """Conecta `comando` al arranque/post-compactación de un harness.
+
+    El puerto solo despacha al adapter elegido (o a todos los registrados, si
+    no se da `nombre`) y devuelve lo que cada uno declara. No sabe qué imprime
+    el comando, qué es un ancla ni qué buzón lo ejecutará. Ante ausencia o
+    error del adapter, False: nunca se finge que quedó conectado.
+    """
+    if dir_adapters is None:
+        dir_adapters = os.path.normpath(os.path.join(
+            os.path.dirname(os.path.abspath(__file__)), "..", "adapters"))
+    if nombre is None:
+        resultados = [conectar_ancla(repo, comando, n, dir_adapters)
+                      for n in registrados(dir_adapters)]
+        return bool(resultados) and all(resultados)
+    try:
+        conectar = getattr(cargar(dir_adapters, nombre), "conectar_ancla", None)
+        if not callable(conectar):
+            return False
+        return bool(conectar(repo, comando))
+    except Exception:
+        return False
+
+
 def matriz_texto(dir_adapters):
     nombres = adaptadores(dir_adapters)
     capacidades = sorted(CONOCIDAS)

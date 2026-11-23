@@ -1,0 +1,14 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 /Users/mcalzadilla/agent-relay/scripts/relay.py ancla"
+          }
+        ]
+      }
+    ]
+  }
+}
