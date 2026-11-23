@@ -97,6 +97,9 @@ def aprobar(root: str, pr: int, sha: str, nota: str | None = None) -> dict:
     if not _SHA.fullmatch(sha):
         raise ValueError("--sha debe ser un SHA completo de 40 caracteres hexadecimales")
     por = _identidad()
+    import harness as puerto
+    buzon = (os.environ.get("AGENT_RELAY_BUZON") or "").strip()
+    firma = puerto.sesion_registrada(root, buzon)
     import inbox
     from gestion import raiz_gestion
     proyectos = {e["project"] for e in inbox.launch_records(root) if e.get("project")}
@@ -106,18 +109,21 @@ def aprobar(root: str, pr: int, sha: str, nota: str | None = None) -> dict:
     ui = _ui_de_pr(root, pr) is not False
     if por not in politica(project, ui=ui):
         raise ValueError(f"firma {por} no exigida por la política de este PR")
-    ya_cumplia = _cumple(project, root, pr, sha, ui)
     path = Path(raiz_gestion(project)) / ".sesiones/aprobaciones.jsonl"
     path.parent.mkdir(parents=True, exist_ok=True)
     fila = {"pr": pr, "sha": sha, "por": por,
             "fecha": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+    if firma is not None:
+        fila["harness"] = firma[0]
+        fila["sesion"] = firma[1]
     if nota:
         fila["nota"] = nota
     with path.open("a", encoding="utf-8") as archivo:
         archivo.write(json.dumps(fila, ensure_ascii=False) + "\n")
-    # Solo la firma que completa la política dispara el merge, y solo sobre
-    # una entrega registrada (los retoques siguen mergeándose a mano).
-    if not ya_cumplia and _cumple(project, root, pr, sha, ui):
+    # Una firma mergea si la PR ya cumple la política, aunque la complete
+    # una herencia por patch-id anterior a esta firma. La guarda de entrega
+    # `delivered` impide re-mergear una PR cerrada.
+    if _cumple(project, root, pr, sha, ui):
         from .registro import _pedidos_de_pr
         if _pedidos_de_pr(root, pr):
             from . import cierre
@@ -131,6 +137,44 @@ def aprobar(root: str, pr: int, sha: str, nota: str | None = None) -> dict:
                 fila["merge_auto"] = {"estado": "bloqueo",
                                       "aviso": _aviso_merge_fallido(root, pr, sha, exc)}
     return fila
+
+
+def _sesion_firma(root: str) -> tuple | None:
+    """(buzon, harness, sesion) que firma este proceso, verificados.
+
+    Pregunta la sesión al puerto y la coteja con el registro único; falla
+    cerrado donde el registro conoce al buzón. Sin registro para el buzón
+    no hay nada que verificar: devuelve None (legado).
+    """
+    import harness as puerto
+    buzon = (os.environ.get("AGENT_RELAY_BUZON") or "").strip()
+    verificada = puerto.sesion_registrada(root, buzon)
+    if verificada is None:
+        return None
+    return (buzon, verificada[0], verificada[1])
+
+
+def _registrar_candados_ok(root: str, request_id: str, motivo: str | None) -> tuple | None:
+    """Deja el motivo de --candados-ok en el recibo antes del merge (CANDADOS-GATE).
+
+    Exige la misma sesión verificada que la firma y la guarda junto al
+    motivo; sin motivo no hace nada.
+    """
+    import inbox
+    from .nucleo import receipt
+    motivo = (motivo or "").strip()
+    if not motivo:
+        return None
+    firma = _sesion_firma(root)
+    with inbox.launch_lock(root):
+        path = receipt(root, request_id)
+        data = json.loads(path.read_text())
+        data["candados_ok"] = motivo
+        if firma is not None:
+            data["candados_ok_firma"] = {"buzon": firma[0], "harness": firma[1],
+                                         "sesion": firma[2]}
+        inbox.write_request(str(path), data)
+    return firma
 
 
 def _patch_id(project: str, sha: str) -> str | None:

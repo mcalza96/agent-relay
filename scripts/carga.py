@@ -1,0 +1,191 @@
+#!/usr/bin/env python3
+"""Serie de carga y memoria de la maquina, una fila por minuto (CARGA-MAQUINA).
+
+La escribe el tick del lider (`lanzar.py main`): una fila JSON por minuto en
+`<gestion>/.sesiones/carga.jsonl` con carga media, memoria, devs vivos,
+suites con turno y los 5 procesos con mas CPU (nombre del ejecutable sin
+argumentos, para no filtrar datos privados). Todo es lectura barata (un
+`getloadavg`, una lectura de memoria, un solo `ps`); cualquier error al
+muestrear o escribir deja el campo en `null` y el tick sigue (best-effort).
+La agrupacion por tipo de proceso se hace al analizar, no al registrar.
+"""
+from __future__ import annotations
+
+import datetime
+import json
+import os
+import re
+import subprocess
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import suite_semaforo  # noqa: E402
+from pid_vivo import pid_vivo  # noqa: E402
+
+# 7 dias a 1 fila/min son 10 080 filas; el tope cubre mas de 7 dias.
+CARGA_MAX_LINEAS = 11_000
+NOMBRE = "carga.jsonl"
+N_TOP = 5
+
+_CAMPOS = ("carga_1m", "carga_5m", "carga_15m", "ncpu", "mem_total_mb",
+           "mem_libre_mb", "mem_recuperable_mb", "devs", "suites", "top")
+
+
+def ruta(root: str) -> str:
+    """`<gestion>/.sesiones/carga.jsonl` (el buzon `root` es `<gestion>/inbox`)."""
+    return os.path.join(os.path.dirname(os.path.abspath(root)), ".sesiones", NOMBRE)
+
+
+def _cargas() -> dict | None:
+    try:
+        uno, cinco, quince = os.getloadavg()
+        return {"carga_1m": uno, "carga_5m": cinco, "carga_15m": quince,
+                "ncpu": os.cpu_count() or 0}
+    except Exception:
+        return None
+
+
+def _memoria() -> dict | None:
+    try:
+        if sys.platform == "darwin":
+            return _memoria_darwin()
+        return _memoria_linux()
+    except Exception:
+        return None
+
+
+def _memoria_darwin() -> dict:
+    total = int(subprocess.run(["sysctl", "-n", "hw.memsize"], capture_output=True,
+                               text=True, check=True).stdout.strip())
+    vm = subprocess.run(["vm_stat"], capture_output=True, text=True, check=True).stdout
+    pagina = int(re.search(r"page size of (\d+) bytes", vm).group(1))
+    paginas = {}
+    for clave in ("free", "inactive", "occupied by compressor"):
+        m = re.search(r"Pages " + clave + r":\s+(\d+)", vm)
+        paginas[clave] = int(m.group(1)) if m else 0
+    mb = pagina / (1024 * 1024)
+    return {
+        "mem_total_mb": round(total / (1024 * 1024), 1),
+        "mem_libre_mb": round(paginas["free"] * mb, 1),
+        "mem_recuperable_mb": round((paginas["inactive"] + paginas["occupied by compressor"]) * mb, 1),
+    }
+
+
+def _memoria_linux() -> dict:
+    datos: dict[str, int] = {}
+    with open("/proc/meminfo", encoding="utf-8") as f:
+        for linea in f:
+            partes = linea.split()
+            if len(partes) >= 2 and partes[0].endswith(":"):
+                try:
+                    datos[partes[0][:-1]] = int(partes[1])
+                except ValueError:
+                    pass
+    return {
+        "mem_total_mb": round(datos["MemTotal"] / 1024, 1),
+        "mem_libre_mb": round(datos["MemFree"] / 1024, 1),
+        "mem_recuperable_mb": round(datos.get("Inactive", 0) / 1024, 1),
+    }
+
+
+def _top() -> list | None:
+    """Los 5 procesos con mas CPU: pid, %cpu, rss en MB y ejecutable.
+
+    Un solo `ps` con `comm` (nombre sin argumentos); el corte al primer
+    token es el candado: aunque la linea trajera argumentos, no se filtran.
+    """
+    try:
+        salida = subprocess.run(["ps", "-axo", "pid,pcpu,rss,comm"],
+                                capture_output=True, text=True).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    filas = []
+    for linea in salida.splitlines()[1:]:
+        partes = linea.split(None, 3)
+        if len(partes) != 4:
+            continue
+        try:
+            pid = int(partes[0])
+            cpu = float(partes[1])
+            rss = int(partes[2])
+        except ValueError:
+            continue
+        primero = partes[3].strip().split(None, 1)[0] if partes[3].strip() else ""
+        if not primero:
+            continue
+        filas.append({"pid": pid, "cpu": cpu, "rss_mb": round(rss / 1024, 1),
+                      "nombre": os.path.basename(primero)})
+    filas.sort(key=lambda d: d["cpu"], reverse=True)
+    return filas[:N_TOP]
+
+
+def _suites() -> int | None:
+    """Suites con turno tomado en el semaforo (cupo con dueno vivo)."""
+    try:
+        ocupadas = 0
+        for indice in range(suite_semaforo.TOPE_SUITES):
+            dueno = suite_semaforo._dueno_de(indice)
+            if dueno and pid_vivo(dueno):
+                ocupadas += 1
+        return ocupadas
+    except Exception:
+        return None
+
+
+def _devs(root: str) -> int | None:
+    """Devs vivos segun el puerto de cada pedido, como cuenta el cupo."""
+    try:
+        from lanzar import _active_counts
+        total, _, _ = _active_counts(root)
+        return total
+    except Exception:
+        return None
+
+
+def _seccion(fn, *args):
+    """Una seccion que falla deja sus campos en `null` (best-effort)."""
+    try:
+        return fn(*args)
+    except Exception:
+        return None
+
+
+def muestrear(root: str) -> dict:
+    """Fila del minuto; un error en una seccion deja sus campos en `null`."""
+    fila: dict = {"ts": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
+                 "buzon": root}
+    for campo in _CAMPOS:
+        fila[campo] = None
+    cargas = _seccion(_cargas)
+    if cargas is not None:
+        fila.update(cargas)
+    memoria = _seccion(_memoria)
+    if memoria is not None:
+        fila.update(memoria)
+    devs = _seccion(_devs, root)
+    if devs is not None:
+        fila["devs"] = devs
+    suites = _seccion(_suites)
+    if suites is not None:
+        fila["suites"] = suites
+    top = _seccion(_top)
+    if top is not None:
+        fila["top"] = top
+    return fila
+
+
+def registrar(root: str) -> None:
+    """Agrega la fila del minuto y recorta al tope; nunca levanta."""
+    try:
+        fila = muestrear(root)
+    except Exception:
+        return
+    try:
+        path = ruta(root)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(json.dumps(fila, ensure_ascii=False) + "\n")
+        from lanzar import _recorta_tick_log
+        _recorta_tick_log(path, CARGA_MAX_LINEAS)
+    except Exception:
+        pass
