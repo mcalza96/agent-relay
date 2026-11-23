@@ -33,6 +33,12 @@ MS_POR_SEG = 1000
 MS_POR_MIN = 60_000
 MIN_POR_HORA = 60
 
+# Intervalo del barrido del núcleo (TOPES-CONFIG, decisión del dueño): el plist
+# instalado ya corre a 120 s y el job launchd deriva su StartInterval de aquí.
+# Vive como constante del archivo único, no como clave de POR_DEFECTO: es un
+# tope de cadencia del job, no un umbral que un proyecto pueda sobrescribir.
+barrido_intervalo_s = 120
+
 # Defaults globales = valores historicos (no cambiar sin decision del dueno).
 POR_DEFECTO: dict[str, float] = {
     # Espera ante sesion ocupada por harness (el dueno: claude 10, resto 30).

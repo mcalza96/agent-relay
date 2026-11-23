@@ -78,6 +78,17 @@ def crear(root: str, capacidades=None, db_path=None, ejecutar=None, borrar_fn=No
                     borrar_fn=borrar_fn)
 
 
+def propios_barrido(repo: str) -> tuple:
+    """Pasos periódicos exclusivos de este harness, llamados por el núcleo.
+
+    El despertar lo hace el núcleo una sola vez por buzón (`barrido.barrer`):
+    aquí no entra `nudge-idle`/`wake.sweep`, que volvería a enviarlo. Solo reap
+    y pty, lo propiamente opencode.
+    """
+    return (("reap", lambda: _wake().reap(repo)),
+            ("pty", lambda: vigilar_pty(repo)))
+
+
 def _session_id(linea: str) -> str | None:
     try:
         evento = json.loads(linea)
@@ -409,7 +420,7 @@ class Opencode(puerto.Harness):
 # harness, no del nucleo. Movidos sin cambio de conducta desde
 # scripts/wake_nucleo.py.
 
-BARRIDO_INTERVALO_S = 300
+BARRIDO_INTERVALO_S = umbrales.barrido_intervalo_s
 
 PTY_PATRON = "opencode-pty daemon"
 PTY_TOPE_ZOMBIS = 800
@@ -626,7 +637,7 @@ def etiqueta_barrido(repo: str) -> str:
 
 def texto_plist_barrido(repo: str, wake_py: str | None = None,
                         python: str | None = None, casa: str | None = None) -> str:
-    """Texto del plist launchd que corre `wake.py --sweep <repo>` cada 300 s.
+    """Texto del plist launchd que corre el barrido del núcleo cada 120 s.
 
     Puro (sin escribir ni cargar nada): `instala_barrido` lo deja en
     ~/Library/LaunchAgents para que `relay init` lo deje instalado.
@@ -634,7 +645,8 @@ def texto_plist_barrido(repo: str, wake_py: str | None = None,
     """
     repo = os.path.abspath(repo)
     nombre = os.path.basename(repo)
-    wake_py = wake_py or os.path.abspath(__file__)
+    wake_py = wake_py or os.path.abspath(
+        os.path.join(os.path.dirname(__file__), "../../scripts/barrido.py"))
     python = python or sys.executable
     casa = casa or os.path.expanduser(str(Path.home()))
     etiqueta = etiqueta_barrido(repo)
@@ -653,7 +665,6 @@ def texto_plist_barrido(repo: str, wake_py: str | None = None,
 \t<array>
 \t\t<string>{python}</string>
 \t\t<string>{wake_py}</string>
-\t\t<string>--sweep</string>
 \t\t<string>{repo}</string>
 \t</array>
 \t<key>RunAtLoad</key>
