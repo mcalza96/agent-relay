@@ -2,7 +2,9 @@
 
 Candados: (1) predecesor abierto → rechazo que lo nombra y sin worktree;
 (2) excepción citada en la fila → se admite; (3) al cerrar el predecesor, el
-mismo pedido se admite sin cambios. La lectura de dependencias es la de inbox.
+mismo pedido se admite sin cambios. R2: las referencias M-NNN/D-NN se ignoran
+y un token sin fila en STATUS rechaza con «dependencia inexistente X». La
+lectura de dependencias es la de inbox.
 """
 import re
 import sys
@@ -83,8 +85,25 @@ class LanzarDependenciasTest(DevWorktreeFixture, unittest.TestCase):
         data = dw_entrega.prepare(str(self.root), dict(pedido))  # pedido sin cambios
         self.assertTrue(Path(data["directory"]).is_dir())
 
+    def test_referencias_M_y_D_no_bloquean_si_FOO_esta_closed(self):
+        # Rojo sin el fix: el token M-3002 se toma como predecesor abierto.
+        self.fila("FOO", "—", "closed 2026-11-23 (merge abc)")
+        self.fila("DEP-HIJO6", "depende: M-3002, D-24, FOO", "pending 2026-11-23")
+        data = dw_entrega.prepare(str(self.root), self.entry("DEP-HIJO6"))
+        self.assertTrue(Path(data["directory"]).is_dir())
+        self.assertIn(self.rama("DEP-HIJO6"), self.git("branch", "--list"))
+
+    def test_dependencia_inexistente_rechaza_nombrandola(self):
+        # Rojo sin el fix: se rechaza como «predecesor abierto BAR».
+        self.fila("DEP-HIJO7", "depende: BAR", "pending 2026-11-23")
+        with self.assertRaisesRegex(
+                ValueError, re.escape("dependencia inexistente BAR: corrige la fila")):
+            dw_entrega.prepare(str(self.root), self.entry("DEP-HIJO7"))
+        self.assertNotIn(self.rama("DEP-HIJO7"), self.git("branch", "--list"))
+        self.assertFalse(self.directorio("DEP-HIJO7").exists())
+
     def test_reutiliza_lectura_de_inbox_sin_segundo_parseo(self):
-        self.fila("DEP-OTRO", "—", "pending 2026-11-23")
+        self.fila("DEP-INYECTADO", "—", "pending 2026-11-23")
         self.fila("DEP-HIJO5", "sin dependencias declaradas", "in progress 2026-11-23")
         with patch.object(inbox, "_deps_fila", return_value=["DEP-INYECTADO"]):
             with self.assertRaisesRegex(ValueError, re.escape("predecesor abierto DEP-INYECTADO")):
