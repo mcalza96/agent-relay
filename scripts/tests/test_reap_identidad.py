@@ -51,7 +51,39 @@ class ReapIdentidadTest(unittest.TestCase):
         self.assertEqual(len(recibidas), 5)
         self.assertTrue(all(lista is sesiones for lista in recibidas))
 
-    def test_estado_inexistente_es_keyerror_en_todos_los_adapters(self):
+    def test_ciclo_comparte_estado_e_historial_por_sesion(self):
+        class Harness:
+            estados = 0
+            turnos = 0
+
+            def sesiones(self, _root):
+                return [{"id": "s1"}]
+
+            def estado(self, _sid):
+                self.estados += 1
+                return {"estado": "inactiva"}
+
+            def ultimo_turno(self, _sid):
+                self.turnos += 1
+                return {"cuando": "t"}
+
+        h = Harness()
+
+        def paso(puerto_p, _root, **_kwargs):
+            puerto_p.estado("s1")
+            puerto_p.ultimo_turno("s1")
+            return []
+
+        with (patch.object(vigilar, "avisar_terminados", paso),
+              patch.object(vigilar, "reap_borrados", paso),
+              patch.object(vigilar, "vigilar_turnos", paso),
+              patch.object(vigilar, "barrer_forms_colgados", paso),
+              patch.object(vigilar, "avisar_busy_largo", paso)):
+            vigilar.ciclo(h, tempfile.gettempdir(), en_seco=True)
+        self.assertEqual(h.estados, 1)
+        self.assertEqual(h.turnos, 1)
+
+    def test_estado_inexistente_conserva_contrato_de_cada_adapter(self):
         with tempfile.TemporaryDirectory() as root:
             for nombre in ("claude", "codex", "falso", "opencode"):
                 with self.subTest(adapter=nombre):
@@ -67,10 +99,13 @@ class ReapIdentidadTest(unittest.TestCase):
                         con.close()
                         kwargs["db_path"] = db
                     h = cargar(nombre).crear(root, **kwargs)
-                    with self.assertRaises(KeyError):
-                        h.estado("sesion-inexistente")
+                    if nombre == "opencode":
+                        self.assertEqual(h.estado("sesion-inexistente")["estado"], "muerta")
+                    else:
+                        with self.assertRaises(KeyError):
+                            h.estado("sesion-inexistente")
 
-    def test_sesiones_comparte_identidad_entre_buzones(self):
+    def test_sesiones_consulta_solo_ids_confiables(self):
         import sqlite3
         import json
         with tempfile.TemporaryDirectory() as root:
@@ -92,43 +127,20 @@ class ReapIdentidadTest(unittest.TestCase):
                 "time_updated int, data text);")
             con.execute("insert into session_v2 values (?, null, ?, ?, null, 0, 1, 1)",
                         ("ses_candidata_real", "PM", project))
-            for t, pm in enumerate(("PM-a", "PM-b"), 1):
-                data = {"content": [{"type": "tool", "state": {"input": {
-                    "command": f"python3 inbox.py read {inbox_root} {pm}"}}}]}
-                con.execute("insert into session_message values (?, 'assistant', ?, ?, ?)",
-                            ("ses_candidata_real", t, t, json.dumps(data)))
+            con.execute("insert into session_v2 values (?, null, ?, ?, null, 0, 1, 1)",
+                        ("ses_sin_registro", "PM", project))
             con.commit()
             con.close()
+            with open(os.path.join(inbox_root, ".pm-sessions.json"), "w") as f:
+                json.dump({"PM-a": {"harness": "opencode", "id": "ses_candidata_real"}}, f)
             adapter = cargar("opencode")
             h = adapter.crear(inbox_root, db_path=db)
-            llamadas = []
-            consultas = []
-            busquedas = []
             wake = adapter._wake()
-            original_rows = wake._read_rows
-            original_signers = wake.signers
-            original_find_all = wake.find_all_sessions
-
-            def contar(db_conn, sid):
-                llamadas.append(sid)
-                return original_signers(db_conn, sid)
-
-            def contar_busqueda(db_conn, repo, pm, _rows=None, _ident=None):
-                busquedas.append(pm)
-                return original_find_all(db_conn, repo, pm, _rows=_rows, _ident=_ident)
-
-            def contar_rows(db_conn):
-                consultas.append("lecturas-inbox")
-                return original_rows(db_conn)
-
-            with patch.object(wake, "signers", contar), \
-                    patch.object(wake, "find_all_sessions", contar_busqueda), \
-                    patch.object(wake, "_read_rows", contar_rows):
+            with patch.object(wake, "_read_rows", side_effect=AssertionError("historial no permitido")), \
+                    patch.object(wake, "_resolve_pm", side_effect=AssertionError("historial no permitido")), \
+                    patch.object(wake, "_ticket_from_prompt", side_effect=AssertionError("historial no permitido")):
                 sesiones = h.sesiones(inbox_root)
             self.assertEqual([s["id"] for s in sesiones], ["ses_candidata_real"])
-            self.assertEqual(busquedas, ["PM-a", "PM-b"])
-            self.assertEqual(llamadas, ["ses_candidata_real"])
-            self.assertEqual(consultas, ["lecturas-inbox"])
 
     def test_reap_omite_archivado_de_dev_ausente(self):
         class Harness:
