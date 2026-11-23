@@ -30,6 +30,7 @@ import tempfile
 import time
 from pathlib import Path
 from uuid import uuid4
+from pid_vivo import pid_vivo
 
 TOPE_SUITES = 2  # dueño 2026-11-20: 2 suites completas a la vez. Cambiarlo aqui basta.
 SLOT_ENV = "SCRUM_SUITE_SLOT"
@@ -57,18 +58,6 @@ def _ruta(indice: int, directorio: str | None = None) -> str:
 
 def _pid_ruta(ruta: str) -> str:
     return os.path.join(ruta, "pid")
-
-
-def _vivo(pid: int) -> bool:
-    if pid == os.getpid():
-        return True
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    return True
 
 
 def _dueno_de(indice: int, directorio: str | None = None) -> int:
@@ -101,7 +90,7 @@ def _tomar(ruta: str) -> bool:
         # Un cupo por proceso: el que ya retiene uno no toma otro (con_cupo
         # anidado reusa la pila sin pedir).
         return False
-    if dueno and _vivo(dueno):
+    if dueno and pid_vivo(dueno):
         return False
     # El turno protege la recuperación del cupo huérfano frente a otros intentos.
     try:
@@ -134,7 +123,7 @@ def _intentar(marca_propia: Path | None = None) -> int | None:
         hay_bug = False
         for marca in directorio.glob("espera-bug-*"):
             pid = marca.name.split("-")[2]
-            if pid.isdecimal() and len(pid) <= 10 and 0 < int(pid) <= 2**31 - 1 and _vivo(int(pid)):
+            if pid.isdecimal() and len(pid) <= 10 and 0 < int(pid) <= 2**31 - 1 and pid_vivo(int(pid)):
                 hay_bug = True
             else:
                 marca.unlink(missing_ok=True)
@@ -245,7 +234,7 @@ def reclamar_para_suite(argv, entorno=None):
         indice = -1
     if marca is not None and 0 <= indice < TOPE_SUITES:
         dueno = _dueno_de(indice)
-        if dueno and dueno != os.getpid() and _vivo(dueno):
+        if dueno and dueno != os.getpid() and pid_vivo(dueno):
             for clave in (HIJO_ENV, SLOT_ENV):
                 try:
                     del entorno[clave]
