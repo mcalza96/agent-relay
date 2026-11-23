@@ -737,6 +737,11 @@ class BarridoCheckTest(unittest.TestCase):
               mock.patch.object(wake, "reap", return_value=[]),
               mock.patch.object(wake.archivar, "archive", return_value=[])):
             for _ in range(2):
+                # Cada pasada es una cadencia distinta: la marca la pone
+                # `sweep_completo`, se retira para simular el siguiente ciclo.
+                marca = os.path.join(self.root, wake.BARRIDO_MARCA)
+                if os.path.exists(marca):
+                    os.remove(marca)
                 with redirect_stdout(io.StringIO()) as salida:
                     self.assertEqual(wake.main(["--sweep", self.repo]), 0)
                 self.assertIn("FLAG PO: M-1 from PM-ui unread for", salida.getvalue())
@@ -914,12 +919,31 @@ class BarridoEnCheckTest(unittest.TestCase):
             self.assertEqual(wake.sweep_kick(self.root), ["no es líder, se omite este barrido"])
 
     def test_una_sola_pasada_por_cadencia(self):
-        """Dos kicks seguidos corren una sola pasada (cadencia del job de 5 min)."""
+        """Dos kicks seguidos corren una sola pasada: la cadencia la impone
+        `sweep_completo`, por donde pasa también `--sweep` del servicio."""
         with (mock.patch.object(barrido_lider, "soy_lider", return_value=True),
-              mock.patch.object(wake, "sweep_completo") as pasada):
+              mock.patch.object(inbox, "diagnostico", return_value=([], [])),
+              mock.patch.object(wake, "sweep", return_value=[]) as pasada,
+              mock.patch.object(wake, "reap", return_value=[]),
+              mock.patch.object(wake.archivar, "archive", return_value=[]),
+              redirect_stdout(io.StringIO())):
             wake.sweep_kick(self.root)
             wake.sweep_kick(self.root)
         pasada.assert_called_once_with(self.repo)
+
+    def test_sweep_reciente_omite_el_kick_sin_segundo_despacho(self):
+        """Una pasada `--sweep` del servicio deja la marca fresca y el kick
+        posterior no despacha un segundo barrido (EJEC-P3 R2)."""
+        with (mock.patch.object(barrido_lider, "soy_lider", return_value=True),
+              mock.patch.object(inbox, "diagnostico", return_value=([], [])),
+              mock.patch.object(wake, "sweep", return_value=[]) as barrido,
+              mock.patch.object(wake, "reap", return_value=[]),
+              mock.patch.object(wake.archivar, "archive", return_value=[]),
+              redirect_stdout(io.StringIO())):
+            self.assertEqual(wake.main(["--sweep", self.repo]), 0)
+            self.assertEqual(wake.sweep_kick(self.root),
+                             ["barrido reciente, se omite este"])
+        barrido.assert_called_once_with(self.repo)
 
 
 if __name__ == "__main__":
