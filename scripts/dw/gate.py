@@ -59,6 +59,7 @@ def _candado_ruta() -> str:
 
 def _tomar_candado() -> None:
     """Candado global de máquina (mkdir atómico), el mismo de verificar-commit.sh."""
+    from pid_vivo import pid_vivo
     lock = _candado_ruta()
     pid_path = os.path.join(lock, "pid")
     while True:
@@ -83,14 +84,7 @@ def _tomar_candado() -> None:
             # Candado ajeno recién nacido (aún sin PID): se espera sin borrarlo.
             time.sleep(2)
             continue
-        try:
-            os.kill(dueno, 0)
-            vivo = True
-        except ProcessLookupError:
-            vivo = False
-        except PermissionError:
-            vivo = True
-        if not vivo:
+        if not pid_vivo(dueno):
             # Huérfano: se recupera solo, como verificar-commit.sh.
             try:
                 os.remove(pid_path)

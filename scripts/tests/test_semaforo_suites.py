@@ -118,8 +118,12 @@ class SemaforoPuroTest(unittest.TestCase):
         heredado.mkdir(parents=True)
         (heredado / "pid").write_text(str(os.getppid()))
         env = {sem.SLOT_ENV: "1", sem.HIJO_ENV: "1"}
-        modo, indice, espera = sem.reclamar_para_suite(
-            ["unittest", "discover", "-s", "scripts/tests"], dict(env))
+        # Doble de pid_vivo: el guard exige dueno vivo; aqui no queremos que
+        # pid_vivo lance `ps` (proceso real) desde un test unitario. El doble
+        # mantiene lo que se asegura: dueno vivo -> reusa sin pedir ni soltar.
+        with patch.object(sem, "pid_vivo", return_value=True):
+            modo, indice, espera = sem.reclamar_para_suite(
+                ["unittest", "discover", "-s", "scripts/tests"], dict(env))
         self.assertEqual((modo, indice, espera), ("heredado", 1, 0.0))
         sem.soltar_reclamo()
         self.assertTrue(heredado.is_dir(), "el heredado no libera el cupo del padre")
