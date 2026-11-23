@@ -21,6 +21,7 @@ import glob
 import importlib.util as _ilu
 import json
 import os
+import re
 import sqlite3
 import sys
 import uuid
@@ -30,6 +31,7 @@ import harness as puerto  # noqa: E402
 import inbox  # noqa: E402
 import pm_sessions  # noqa: E402
 import umbrales  # noqa: E402
+import wake_nucleo  # noqa: E402
 
 CAPACIDADES = puerto.matriz(
     {puerto.INTERRUMPIR: "PARIDAD-CODEX", puerto.PREGUNTAS: "PARIDAD-CODEX",
@@ -119,6 +121,23 @@ def _iso(valor) -> str:
         return ""
 
 
+def _fecha_reanudacion(texto: str):
+    """Parsea la hora de reanudación que escribe ESTE proveedor, o None."""
+    limpio = re.sub(r"(\d+)(st|nd|rd|th)\b", r"\1", (texto or "").strip(), flags=re.I)
+    limpio = limpio.rstrip(" .,")
+    for fmt in ("%b %d, %Y %I:%M %p", "%B %d, %Y %I:%M %p",
+                "%b %d, %Y %H:%M", "%B %d, %Y %H:%M"):
+        try:
+            return datetime.datetime.strptime(limpio, fmt).astimezone()
+        except ValueError:
+            continue
+    try:
+        iso = datetime.datetime.fromisoformat(limpio)
+    except ValueError:
+        return None
+    return iso if iso.tzinfo else iso.astimezone()
+
+
 class Codex(puerto.Harness):
     """Ejecuta el contrato contra la cola y el historial de Codex."""
 
@@ -159,6 +178,24 @@ class Codex(puerto.Harness):
             pass
         return ""
 
+    # -- cuota ----------------------------------------------------------
+    def cuota_agotada(self, salida: str, ahora=None):
+        """Hora de reanudación si ESTE proveedor dice que se le acabó la cuota.
+
+        El texto vive solo aquí: el núcleo recibe un datetime o None.
+        """
+        texto = salida or ""
+        if "usage limit" not in texto.lower():
+            return None
+        ahora = ahora or datetime.datetime.now().astimezone()
+        aviso = re.search(r"try again at\s+([^\n\r]+)", texto, re.I)
+        if aviso:
+            fecha = _fecha_reanudacion(aviso.group(1))
+            if fecha is not None:
+                return fecha
+        # Sin hora en el mensaje: umbral único del proyecto.
+        return ahora + datetime.timedelta(minutes=umbrales.cuota_reanudar)
+
     # -- basica ---------------------------------------------------------
     def sesiones(self, root: str) -> list:
         self._pide("sesiones", root)
@@ -197,14 +234,24 @@ class Codex(puerto.Harness):
 
     def enviar(self, sid: str, texto: str) -> bool:
         puerto.exigir(self._capacidades, puerto.BASICA, "enviar")
-        if sid not in self._registrados():
+        registrados = self._registrados()
+        if wake_nucleo.saltar_cuota(self._root, registrados.get(sid, ""), NOMBRE) is not None:
+            return False  # pausado: no se invoca el binario de este harness
+        if sid not in registrados:
             raise KeyError(f"sesion desconocida {sid!r}")
-        casa = self._casa()
-        if bool(_wake().sesion_ocupada(sid, home=casa)):
-            raise puerto.SesionOcupada(f"sesion ocupada {sid!r}: el turno no se interfiere")
-        buzon = self._registrados()[sid]
-        return bool(_wake().entregar_aviso(self._root, buzon, sid, texto,
-                                           runner=self._correr))
+        try:
+            casa = self._casa()
+            if bool(_wake().sesion_ocupada(sid, home=casa)):
+                raise puerto.SesionOcupada(f"sesion ocupada {sid!r}: el turno no se interfiere")
+            buzon = registrados[sid]
+            return bool(_wake().entregar_aviso(self._root, buzon, sid, texto,
+                                               runner=self._correr))
+        except Exception as e:
+            reanudar = self.cuota_agotada(str(e))
+            if reanudar is not None:
+                wake_nucleo.atender_cuota(self._root, NOMBRE, reanudar)
+                return False
+            raise
 
     def activas(self, root: str, entradas: list[dict]) -> list[dict]:
         """Cupo de Codex: regla común del puerto sobre el estado del hilo."""
@@ -250,4 +297,6 @@ class Codex(puerto.Harness):
             raise FileNotFoundError("no hay binario codex (PATH, CODEX_BIN o el bundle de la app)")
         cmd = [binario, "exec", "--json", "-m", pedido.get("modelo") or MODELO_POR_DEFECTO,
                "-C", pedido["directorio"], *sandbox_flags()]
+        pedido.setdefault("harness", NOMBRE)
+        pedido["cuota_agotada"] = self.cuota_agotada
         return puerto.lanzar_proceso(pedido, cmd, _session_id)

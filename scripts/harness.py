@@ -200,6 +200,20 @@ class SesionMuerta(RuntimeError):
     """La sesion termino (lo informa el adapter): no acepta mas turnos."""
 
 
+class CuotaAgotada(RuntimeError):
+    """El adapter reconocio una cuota agotada en la salida del CLI.
+
+    el texto del proveedor vive solo en el adapter; aquí viaja ya parseada la
+    hora de reanudación para que el núcleo decida la política sin know-how de
+    ningún harness.
+    """
+    def __init__(self, salida: str, reanudar, harness: str | None = None):
+        self.salida = salida
+        self.reanudar = reanudar
+        self.harness = harness
+        super().__init__(f"cuota agotada en {harness or 'harness'}; se reanuda {reanudar}")
+
+
 def exigir(capacidades, capacidad: str, primitiva: str) -> None:
     """Falla con NoSoportado si la capacidad no esta declarada."""
     if capacidad not in (capacidades or frozenset()):
@@ -302,6 +316,16 @@ class Harness:
         exigir(self._capacidades, LANZAR, "lanzar")
         raise NoSoportado("lanzar")
 
+    # -- cuota ------------------------------------------------------------
+    def cuota_agotada(self, salida: str, ahora=None) -> datetime | None:
+        """Hora de reanudación si `salida` es un aviso de cuota de este harness.
+
+        Base: no reconoce ningún mensaje. Cada adapter sobrescribe con SU texto
+        y con la hora que él sepa leer (o el umbral por defecto). El núcleo no
+        nombra ningún proveedor: solo recibe `datetime | None`.
+        """
+        return None
+
     # -- guard ------------------------------------------------------------
     def instalar_guard(self, repo: str):
         """Engancha las reglas al harness. Devuelve como quedo instalado."""
@@ -345,8 +369,18 @@ def lanzar_proceso(pedido: dict, cmd: list, leer_sid) -> str:
         vistos.append(sid)
         pedido["al_observar"](sid)
 
-    _, err, code = pedido["ejecutar"](cmd, pedido["prompt"], pedido["directorio"], al_ver, leer_sid)
+    out, err, code = pedido["ejecutar"](cmd, pedido["prompt"], pedido["directorio"], al_ver, leer_sid)
     if not vistos:
+        # El adapter inyecta su propio reconocedor en el pedido: el núcleo no
+        # sabe qué dice cada proveedor cuando se le acaba la cuota.
+        detectar = pedido.get("cuota_agotada")
+        if callable(detectar):
+            try:
+                reanudar = detectar("\n".join(x for x in (out, err) if x))
+            except Exception:
+                reanudar = None
+            if reanudar is not None:
+                raise CuotaAgotada(err or out or "", reanudar, pedido.get("harness"))
         raise RuntimeError(err or f"CLI terminó con código {code} sin sessionID")
     return vistos[0]
 

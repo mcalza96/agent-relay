@@ -54,6 +54,7 @@ CAPACIDADES = puerto.matriz(
      puerto.ANCLA_COMPACTACION: "HARNESS-MATRIZ-F2"},
     "scripts/tests/test_harness_contrato.py::ContratoParametrizadoTest (opencode, dobles)")
 BINARIO_HUMO = "opencode"
+NOMBRE = "opencode"
 
 DB = os.environ.get("OPENCODE_DB", os.path.expanduser("~/.local/share/opencode/opencode.db"))
 
@@ -129,11 +130,24 @@ class Opencode(puerto.Harness):
 
     CAPACIDADES = frozenset(k for k, v in CAPACIDADES.items() if v["estado"] == "verificado")
 
+    # -- cuota ----------------------------------------------------------
+    def cuota_agotada(self, salida: str, ahora=None):
+        """Hora de reanudación si ESTE proveedor dice que se le acabó la cuota.
+
+        Su mensaje no trae hora: se aplica el umbral único del proyecto.
+        """
+        if "usage limit reached" not in (salida or "").lower():
+            return None
+        ahora = ahora or datetime.datetime.now().astimezone()
+        return ahora + datetime.timedelta(minutes=umbrales.cuota_reanudar)
+
     def lanzar(self, pedido: dict) -> str:
         puerto.exigir(self._capacidades, puerto.LANZAR, "lanzar")
         binario = (pedido.get("binario") or shutil.which("opencode")
                    or os.path.expanduser("~/.opencode/bin/opencode"))
         cmd = [binario, "run", "--title", pedido["titulo"], "--format", "json"]
+        pedido.setdefault("harness", NOMBRE)
+        pedido["cuota_agotada"] = self.cuota_agotada
         return puerto.lanzar_proceso(pedido, cmd, _session_id)
 
     def __init__(self, root: str, capacidades=None, db_path=None, ejecutar=None,
@@ -286,11 +300,20 @@ class Opencode(puerto.Harness):
 
     def enviar(self, sid: str, texto: str) -> bool:
         puerto.exigir(self._capacidades, puerto.BASICA, "enviar")
-        fila = self._viva(sid)
-        if self._ocupada(fila):
-            raise puerto.SesionOcupada(f"sesion ocupada {sid!r}: el turno no se interfiere")
-        self._api("session.prompt", sid, {"text": texto, "delivery": "queue"})
-        return True
+        if wake_nucleo.saltar_cuota(self._root, "", NOMBRE) is not None:
+            return False  # pausado: no se invoca el binario de este harness
+        try:
+            fila = self._viva(sid)
+            if self._ocupada(fila):
+                raise puerto.SesionOcupada(f"sesion ocupada {sid!r}: el turno no se interfiere")
+            self._api("session.prompt", sid, {"text": texto, "delivery": "queue"})
+            return True
+        except Exception as e:
+            reanudar = self.cuota_agotada(str(e))
+            if reanudar is not None:
+                wake_nucleo.atender_cuota(self._root, NOMBRE, reanudar)
+                return False
+            raise
 
     def activas(self, root: str, entradas: list[dict]) -> list[dict]:
         """Cupo de este harness: devuelve los pedidos con sesion ocupada (o
