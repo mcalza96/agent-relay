@@ -270,23 +270,16 @@ def close(root: str, request_id: str, integrated_sha: str, db_path: str, synchro
     project = entry["project"]
     sha = _commit(project, integrated_sha)
     tip = _commit(project, data["commit"])
-
-    def _mains_existentes() -> list:
-        refs = []
-        for ref in ("refs/heads/main", "refs/remotes/origin/main"):
-            if subprocess.run(["git", "-C", project, "rev-parse", "--verify", ref],
-                              capture_output=True).returncode == 0:
-                refs.append(git(project, "rev-parse", ref))
-        return refs
+    if synchronize:
+        _traer_main(project)  # M-277: fetch antes de decidir; origin/main es la única prueba
 
     def _en_main(commit: str) -> bool:
-        for main in _mains_existentes():
-            try:
-                if _ancestor(project, commit, main):
-                    return True
-            except ValueError:
-                continue
-        return False
+        """M-277: solo origin/main prueba integración; el main local nunca autoriza
+        relajar el cierre ni borrar la rama remota (sus commits pueden no estar en origin)."""
+        try:
+            return _ancestor(project, commit, git(project, "rev-parse", "refs/remotes/origin/main"))
+        except ValueError:
+            return False
 
     tip_en_main = _en_main(tip)
     if "preview" not in data and not tip_en_main:
@@ -310,8 +303,6 @@ def close(root: str, request_id: str, integrated_sha: str, db_path: str, synchro
     # Estado barato antes de cualquier trabajo (M-154): lo que no se puede
     # desplegar igual se cierra, pero queda visible en el recibo.
     estado_despliegue = despliegue.estado(project, sha)
-    if synchronize:
-        _traer_main(project)
     if not _ancestor(project, sha, git(project, "rev-parse", "refs/heads/main")):
         raise ValueError(f"--integrado {sha[:12]} no está en main: usa un SHA de main que contenga "
                          "la entrega (el tip actual o un ancestro posterior al merge) y repite el cierre")
@@ -359,7 +350,7 @@ def close(root: str, request_id: str, integrated_sha: str, db_path: str, synchro
                 subprocess.run(["git", "-C", project, "fetch", "origin", "--prune", "--quiet"],
                                capture_output=True)
             else:
-                data["rama-remota"] = "rama remota con commits fuera de main: no se borra"
+                data["rama-remota"] = "rama remota con commits fuera de origin/main: no se borra"
         # El cierre libera recursos igual; lo que no puede pasar es que un
         # «integrado sin desplegar» (p. ej. cupo del hosting) quede invisible.
         data.update(status="closed", despliegue=estado_despliegue)

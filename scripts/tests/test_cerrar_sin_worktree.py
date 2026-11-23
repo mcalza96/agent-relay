@@ -28,6 +28,7 @@ class CerrarSinWorktreeUnitTest(unittest.TestCase):
     CABEZA = "c" * 40
     BASE = "d" * 40
     REMOTA = "e" * 40
+    ORIGEN = "f" * 40  # origin/main cuando la entrega solo está en el main local
 
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -59,27 +60,39 @@ class CerrarSinWorktreeUnitTest(unittest.TestCase):
 
     def _cerrar_con_dobles(self, existe_dir, cabeza, en_main, rama_local, remota,
                            limpio, integrado_ok=True, preview=True, pr=True,
-                           remota_en_main=True):
-        """Corre dw_cierre.close con todos los procesos doblados; devuelve el resultado."""
+                           remota_en_main=True, en_main_origen=None):
+        """Corre dw_cierre.close con todos los procesos doblados; devuelve el resultado.
+
+        `en_main` es refs/heads/main (local); `en_main_origen` es origin/main y
+        por defecto igual. M-277: solo el segundo autoriza relajar o borrar la
+        remota, así que separarlos simula el bug de seguridad devuelto.
+        """
         from contextlib import ExitStack
         import despliegue
         import preview_process
         if existe_dir:
             os.makedirs(self.directory, exist_ok=True)
         self._recibo_inicial(preview=preview, pr=pr)
-        en_main_set = set()
+        if en_main_origen is None:
+            en_main_origen = en_main
+        origen = self.MAIN if en_main_origen else self.ORIGEN
+        en_main_set = {(self.MAIN, self.MAIN), (origen, origen)}
         if en_main:
-            en_main_set = {(self.TIP, self.MAIN), (cabeza, self.MAIN), (self.MAIN, self.MAIN)}
+            en_main_set.update({(self.TIP, self.MAIN), (cabeza, self.MAIN)})
+        if en_main_origen:
+            en_main_set.update({(self.TIP, origen), (cabeza, origen)})
         sha_remota = self.TIP if remota_en_main else self.REMOTA
-        if en_main and remota and remota_en_main:
-            en_main_set.add((sha_remota, self.MAIN))
+        if remota and remota_en_main and en_main_origen:
+            en_main_set.add((sha_remota, origen))
 
         def git_falso(repo, *args):
             self.git_llamados.append(args)
+            if args == ("fetch", "origin", "main"):
+                return ""
             if args == ("rev-parse", "refs/heads/main"):
                 return self.MAIN
             if args == ("rev-parse", "refs/remotes/origin/main"):
-                return self.MAIN
+                return origen
             if args == ("rev-parse", "HEAD"):
                 return cabeza
             if args == ("rev-parse", f"refs/remotes/origin/{self.branch}"):
@@ -204,15 +217,41 @@ class CerrarSinWorktreeUnitTest(unittest.TestCase):
         self.assertEqual(result["status"], "closed")
         self.assertEqual(result["cerrado-por"], f"integracion-en-main {self.MAIN}")
         self.assertFalse(any(a[:3] == ("push", "origin", "--delete") for a in self.git_llamados))
-        self.assertEqual(result["rama-remota"], "rama remota con commits fuera de main: no se borra")
+        self.assertEqual(result["rama-remota"], "rama remota con commits fuera de origin/main: no se borra")
         self.assertEqual(json.loads(self.recibo.read_text())["rama-remota"],
-                         "rama remota con commits fuera de main: no se borra")
+                         "rama remota con commits fuera de origin/main: no se borra")
 
     def test_sin_sellos_fuera_de_main_rechaza(self):
         with self.assertRaisesRegex(ValueError, "falta registrar preview"):
             self._cerrar_con_dobles(existe_dir=False, cabeza=self.TIP, en_main=False,
                                     rama_local="tip", remota=False, limpio=True,
                                     preview=False, pr=False)
+        self._sin_borrado()
+
+    def test_tip_solo_en_main_local_no_relaja_ni_borra_remota_y_anota(self):
+        # M-277 (bug de seguridad): la entrega está en refs/heads/main pero no
+        # en origin/main. No hay sello de integración ni push --delete; la rama
+        # remota queda anotada en el resultado y en el recibo.
+        result = self._cerrar_con_dobles(existe_dir=True, cabeza=self.TIP, en_main=True,
+                                         rama_local="tip", remota=True, limpio=True,
+                                         en_main_origen=False, remota_en_main=False)
+        self.assertEqual(result["status"], "closed")
+        self.assertIn(("rev-parse", "refs/remotes/origin/main"), self.git_llamados)
+        self.assertNotIn("cerrado-por", result)
+        self.assertFalse(any(a[:3] == ("push", "origin", "--delete") for a in self.git_llamados))
+        anotacion = "rama remota con commits fuera de origin/main: no se borra"
+        self.assertEqual(result["rama-remota"], anotacion)
+        guardado = json.loads(self.recibo.read_text())
+        self.assertNotIn("cerrado-por", guardado)
+        self.assertEqual(guardado["rama-remota"], anotacion)
+
+    def test_tip_solo_en_main_local_sin_worktree_rechaza_sin_borrar(self):
+        # El main local tampoco suple la falta de worktree: se rechaza igual
+        # que una entrega fuera de main y no se toca nada.
+        with self.assertRaisesRegex(ValueError, "el worktree desapareció"):
+            self._cerrar_con_dobles(existe_dir=False, cabeza=self.TIP, en_main=True,
+                                    rama_local=None, remota=True, limpio=True,
+                                    en_main_origen=False, remota_en_main=False)
         self._sin_borrado()
 
 
