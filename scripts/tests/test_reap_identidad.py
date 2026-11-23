@@ -177,5 +177,135 @@ class ReapIdentidadTest(unittest.TestCase):
         self.assertEqual(h.borradas, [])
 
 
+    def test_reap_omite_archivado_de_dev_ausente_con_adapter_real(self):
+        import sqlite3
+        from unittest.mock import patch as _patch
+        adapter = cargar("opencode")
+        with tempfile.TemporaryDirectory() as temporal:
+            os.makedirs(os.path.join(temporal, ".lanzar"))
+            db_path = os.path.join(temporal, "sesiones.db")
+            db = sqlite3.connect(db_path)
+            db.execute("create table session_v2 (id text, parent_id text, title text,"
+                       " directory text, time_archived int, time_busy int,"
+                       " time_idle int, time_updated int)")
+            db.commit()
+            db.close()
+            with open(os.path.join(temporal, ".lanzar", ".aviso-dev"), "w") as f:
+                f.write("ses_ausente\n")
+            harness = adapter.crear(temporal, db_path=db_path)
+            with (_patch.object(harness, "archivar",
+                                wraps=harness.archivar) as archivar,
+                  _patch.object(harness, "borrar",
+                                wraps=harness.borrar) as borrar):
+                salida = vigilar.reap_borrados(harness, temporal)
+            self.assertEqual(harness.estado("ses_ausente")["estado"], "muerta")
+            self.assertEqual(archivar.call_count, 0)
+            self.assertEqual(borrar.call_count, 0)
+            self.assertEqual(salida, [])
+
+    def test_aviso_reintenta_dev_pendiente_entre_pasadas(self):
+        import json
+        import sqlite3
+        from unittest.mock import patch as _patch
+        adapter = cargar("opencode")
+        wake = adapter._wake()
+        with tempfile.TemporaryDirectory() as temporal:
+            root = os.path.join(temporal, "inbox")
+            os.makedirs(os.path.join(root, ".lanzar"))
+            sid = "ses_terminada"
+            with open(os.path.join(root, ".lanzar", "log"), "w") as f:
+                f.write(json.dumps({"id": "synthetic", "session": sid,
+                                    "pm": "PM-prueba"}) + "\n")
+            db_path = os.path.join(temporal, "sesiones.db")
+            db = sqlite3.connect(db_path)
+            db.execute("create table session_v2 (id text, parent_id text,"
+                       " time_archived int, time_busy int, time_idle int,"
+                       " time_updated int)")
+            db.execute("insert into session_v2 values (?, ?, null, 1000, 2000, 2000)",
+                       (sid, "ses_pm"))
+            db.commit()
+            db.close()
+
+            class HarnessAviso:
+                def sesiones(self, _root):
+                    return [{"id": sid, "ticket": "TICKET-PRUEBA",
+                             "buzon": "PM-prueba"}]
+
+                def estado(self, _sid):
+                    return {"estado": "idle"}
+
+                def ultimo_turno(self, _sid):
+                    return {"cuando": "1970-01-01T00:00:02+00:00", "shell": []}
+
+            harness = HarnessAviso()
+            estados = []
+            with _patch.object(vigilar.inbox, "send",
+                               side_effect=[OSError("fallo transitorio"), "M-1"]) as send:
+                for _ in (1, 2):
+                    wake.ciclo_incremental(
+                        "repo-sintetico", root,
+                        lambda: vigilar.avisar_terminados(harness, root),
+                        db_path=db_path, ahora=86400,
+                        registrar=lambda *_: None, avisar=lambda *_, **__: None)
+                    estados.append((send.call_count,
+                                    sid in vigilar.inbox.devs_procesados(root)))
+            self.assertEqual(estados[0], (1, False))
+            self.assertTrue(os.path.exists(
+                os.path.join(root, ".lanzar", ".aviso-pendiente")))
+            self.assertEqual(estados[1], (2, True))
+
+    def test_sesiones_incluye_relevo_acreditado_sin_historial(self):
+        import sqlite3
+        import json
+        from unittest.mock import patch as _patch
+        adapter = cargar("opencode")
+        with tempfile.TemporaryDirectory() as temporal:
+            root = os.path.join(temporal, "inbox")
+            project = os.path.join(temporal, "app")
+            os.makedirs(root)
+            os.makedirs(project)
+            os.makedirs(os.path.join(project, ".git"))
+            with open(os.path.join(project, ".scrum.toml"), "w") as f:
+                f.write('gestion = ".."\n')
+            with open(os.path.join(root, "PM-prueba.md"), "w") as f:
+                f.write("# PM-prueba\n")
+            with open(os.path.join(root, ".pm-sessions.json"), "w") as f:
+                json.dump({"PM-prueba": {"id": "ses_pm_nueva",
+                                         "harness": "opencode"}}, f)
+            adapter.pm_sessions._anotar_relevo(root, "PM-prueba", "ses_pm_vieja",
+                                              "ses_pm_nueva")
+            db_path = os.path.join(temporal, "sesiones.db")
+            db = sqlite3.connect(db_path)
+            db.execute("create table session_v2 (id text, parent_id text, title text,"
+                       " directory text, time_archived int, time_busy int,"
+                       " time_idle int, time_updated int)")
+            db.execute("create table session_message (session_id text, type text,"
+                       " time_created int, time_updated int, data text)")
+            for vieja_o_nueva in ("ses_pm_vieja", "ses_pm_nueva"):
+                db.execute("insert into session_v2 values (?, null, ?, ?, null,"
+                           " 0, 2000, 2000)",
+                           (vieja_o_nueva, "PM-prueba", project))
+                comando = {"type": "tool",
+                           "state": {"input": {"command": f"inbox.py read {root} PM-prueba"}}}
+                db.execute("insert into session_message values (?, ?, 2000, 2000, ?)",
+                           (vieja_o_nueva, "assistant", json.dumps({"content": [comando]})))
+            db.commit()
+            db.close()
+            h = adapter.crear(root, db_path=db_path)
+            wake = adapter._wake()
+            with (_patch.object(wake, "_read_rows",
+                                side_effect=AssertionError("historial no permitido")),
+                  _patch.object(wake, "_resolve_pm",
+                                side_effect=AssertionError("historial no permitido")),
+                  _patch.object(wake, "_ticket_from_prompt",
+                                side_effect=AssertionError("historial no permitido"))):
+                sesiones = h.sesiones(root)
+            self.assertEqual([s["id"] for s in sesiones],
+                             ["ses_pm_nueva", "ses_pm_vieja"])
+            secos = vigilar.reap_borrados(h, root, en_seco=True, ahora_ms=86400000)
+            self.assertTrue(any("borraría PM ses_pm_vieja" in line for line in secos),
+                            secos)
+
+
 if __name__ == "__main__":
     unittest.main()
