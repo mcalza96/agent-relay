@@ -65,6 +65,10 @@ LANZABLE = ("pending", "open", "in progress", "returned")
 _EXCEPCION_RE = re.compile(r"\[decisi[oó]n-due[ñn]o\]\s*M-\d+|decisiones/[\w./-]+\.md",
                            re.IGNORECASE)
 
+# R2: la prosa histórica de «depende» cita mensajes y decisiones (M-3002, D-24)
+# con forma de ticket. Son referencias, no predecesores: nunca estarán closed.
+_REFERENCIA_RE = re.compile(r"(?:M|D)-\d+", re.IGNORECASE)
+
 
 def _ticket_de_entry(entry: dict) -> str | None:
     """Ticket del pedido: el campo explícito o el prefijo del id (como en STATUS)."""
@@ -79,9 +83,11 @@ def _exigir_predecesores_cerrados(gestion: str, entry: dict) -> None:
     """Rechaza el lanzamiento si el ticket tiene un predecesor abierto en STATUS.
 
     Reutiliza `_filas_status` y `_deps_fila` de inbox, y su noción de `cerrados`
-    en lanzables: no hay segundo parseo del tablero. Abierto = no tener todas
-    sus filas en closed; al cerrar la del predecesor, el mismo pedido pasa sin
-    cambios. La cita de una excepción en la fila lo admite igual.
+    en lanzables: no hay segundo parseo del tablero. Ignora las referencias
+    (`M-NNN`, `D-NN`) de la prosa histórica; si el token restante no tiene fila
+    en ningún STATUS, la fila está mal: fail-closed pidiendo corregirla. Abierto
+    = no tener todas sus filas en closed; al cerrar la del predecesor, el mismo
+    pedido pasa sin cambios. La cita de una excepción en la fila lo admite igual.
     """
     import inbox
     ticket = _ticket_de_entry(entry)
@@ -94,10 +100,15 @@ def _exigir_predecesores_cerrados(gestion: str, entry: dict) -> None:
     if any(_EXCEPCION_RE.search(" ".join(celdas)) for celdas in propias):
         return
     from lanzables import _lanzables_y_oportunidades_datos
-    _por_ticket, cerrados = _lanzables_y_oportunidades_datos(filas)
-    abiertos = sorted({d for celdas in propias
-                       for d in inbox._deps_fila(celdas, ticket)
-                       if d not in cerrados})
+    por_ticket, cerrados = _lanzables_y_oportunidades_datos(filas)
+    # Las referencias no son dependencias; lo que queda debe ser un ticket real.
+    deps = sorted({d for celdas in propias
+                   for d in inbox._deps_fila(celdas, ticket)
+                   if not _REFERENCIA_RE.fullmatch(d)})
+    inexistentes = [d for d in deps if d not in por_ticket]
+    if inexistentes:
+        raise ValueError(f"dependencia inexistente {inexistentes[0]}: corrige la fila")
+    abiertos = [d for d in deps if d not in cerrados]
     if abiertos:
         raise ValueError(
             f"{ticket} no se lanza: predecesor abierto {', '.join(abiertos)}; "
