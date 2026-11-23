@@ -49,6 +49,13 @@ def _candado_rojo_ruta(project: str, head: str) -> str:
     return os.path.join(gestion.raiz_gestion(project), ".sesiones", f"rojo-{head[:12]}.lock")
 
 
+# Un candado sin pid legible y viejo es huérfano (el dueño murió entre
+# `mkdir` y escribir el pid, o el write falló y se ignoró): se reclama en vez
+# de girar para siempre. 60 s: el dueño vivo escribe el pid en milisegundos;
+# solo un muerto deja un candado mudo por un minuto.
+_CANDADO_ROJO_HUERFANO_S = 60
+
+
 def _tomar_candado_rojo(project: str, head: str) -> None:
     """Uno a la vez por PR: mkdir atómico + PID, con recuperación de huérfanos.
 
@@ -79,7 +86,21 @@ def _tomar_candado_rojo(project: str, head: str) -> None:
         if dueno == os.getpid():
             return
         if not dueno:
-            time.sleep(0.2)
+            try:
+                antiguedad = time.time() - os.stat(lock).st_mtime
+            except OSError:
+                continue
+            if antiguedad <= _CANDADO_ROJO_HUERFANO_S:
+                time.sleep(0.2)
+                continue
+            try:
+                os.remove(pid_path)
+            except OSError:
+                pass
+            try:
+                os.rmdir(lock)
+            except OSError:
+                pass
             continue
         if not pid_vivo(dueno):
             try:
@@ -116,18 +137,29 @@ def _soltar_candado_rojo(project: str, head: str) -> None:
 def _reuso_rojo_vale(project: str, b0: str, h0: str, b1: str, h1: str) -> bool:
     """True si el veredicto cacheado (B0, H0) vale para (B1, H1) (ROJO-REUSO).
 
-    Vale si los módulos de test no cambiaron (ningún .py de test difiere
-    entre H0 y H1) y ningún archivo que cambió en main entre B0 y B1 toca lo
-    que prueba el PR: la misma regla M ∩ P = ∅ de `_via_sin_regate`, sin
-    COMPARTIDOS, vía `_m_p_compartidos`. Ante cualquier duda git (sin
-    merge-base, diff imposible): False, se corre de nuevo (fail-closed).
+    Vale si el conjunto de tests DEL PR es el mismo en ambos pares (lo que
+    dice el ticket: los blobs de los módulos de test de H1 son iguales a los
+    de H0): `_tests_del_pr(B0, H0)` vs `_tests_del_pr(B1, H1)`, no vacío y con
+    blobs idénticos (`git rev-parse H:ruta`). Un PR sin tests propios nunca
+    reusa un veredicto ajeno: corre y falla por falta de tests. Además ningún
+    archivo que cambió en main entre B0 y B1 toca lo que prueba el PR: la
+    misma regla M ∩ P = ∅ de `_via_sin_regate`, sin COMPARTIDOS, vía
+    `_m_p_compartidos`. Ante cualquier duda git (diff imposible, sin
+    merge-base, blob ilegible): False, se corre de nuevo (fail-closed).
     """
     _g = _puerta()
     try:
-        cambiados = _g.git(project, "diff", "--name-only", "--no-renames", h0, h1).splitlines()
+        t0 = _g._tests_del_pr(project, b0, h0)
+        t1 = _g._tests_del_pr(project, b1, h1)
     except ValueError:
         return False
-    if any(p.strip().endswith(".py") and _g.ES_TEST.search(p) for p in cambiados):
+    if not t0 or t0 != t1:
+        return False
+    try:
+        for ruta in t0:
+            if _g.git(project, "rev-parse", f"{h0}:{ruta}") != _g.git(project, "rev-parse", f"{h1}:{ruta}"):
+                return False
+    except ValueError:
         return False
     try:
         p_desde = _g.git(project, "merge-base", b1, h1)
@@ -167,6 +199,30 @@ def _veredicto_rojo_reutilizable(project: str, base: str, head: str) -> tuple:
         if _reuso_rojo_vale(project, b0, h0, base, head):
             return "detecta", "reuso"
     return None, None
+
+
+def _responde_cache_rojo(project: str, base: str, head: str, *, ticket: str | None = None,
+                         pr: int | None = None, motivo: str | None = None) -> tuple:
+    """Si hay veredicto reusable para (base, head), deja su fila y devuelve (True, respuesta).
+
+    Un solo lugar para el chequeo de caché que `_rojo_sin_fix` hace antes y
+    después del candado (doble chequeo): respuesta None (detecta, fila "rojo")
+    o el motivo (excepción, que exige motivo declarado en este registro: sin
+    él raise ValueError, igual que antes). Sin veredicto reusable:
+    (False, None) y el llamador corre el rojo de verdad.
+    """
+    _g = _puerta()
+    veredicto, cache = _veredicto_rojo_reutilizable(project, base, head)
+    if veredicto == "detecta":
+        _g._fila_rojo(project, ticket, pr, datetime.now().astimezone().isoformat(timespec="seconds"),
+                      _g._carga_1m(), 0.0, "rojo", base=base, head=head, cache=cache)
+        return True, None
+    if veredicto == "excepcion":
+        if motivo is None:
+            raise ValueError("rojo sin el fix: el par ya quedó exceptuado pero la excepción se declara "
+                             'en cada registro con --sin-rojo "<motivo>"; no se registra')
+        return True, motivo
+    return False, None
 
 
 def _correr_rojo_sin_fix(project: str, base: str, head: str, *, ticket: str | None = None,
