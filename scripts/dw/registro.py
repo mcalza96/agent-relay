@@ -236,7 +236,7 @@ def _solapado_con_otro_pr(root: str, entry: dict, project: str, pr: int, head: s
 
 
 def _rechazo_congela(entry: dict, project: str, main: str, head: str) -> str | None:
-    """El congelamiento declarado en decisiones/ que el diff base..head rompería, o None.
+    """El congelamiento declarado en decisiones/ que el diff main...head rompería, o None.
 
     Una sola semántica en ambos lados (`congela._congelado`): `lanzar` frena el
     pedido por sus `## Files` y aquí se frena la PR por su diff, antes del
@@ -248,16 +248,21 @@ def _rechazo_congela(entry: dict, project: str, main: str, head: str) -> str | N
     if not g or not t:
         return None
     try:
-        base = git(project, "merge-base", main, head)
+        # Tres puntos: el diff es contra el merge-base, no contra la punta de
+        # main. Así lo que main avanzó después de que la PR bifurcara no se
+        # cuenta como revertido por la PR (falso congelamiento).
+        archivos = {l for l in git(project, "diff", "--name-only", "--no-renames",
+                                   f"{main}...{head}").splitlines() if l.strip()}
     except ValueError:
         return None
-    archivos = {l for l in git(project, "diff", "--name-only", "--no-renames",
-                               base, head).splitlines() if l.strip()}
     return _congelado(g, archivos, t)
 
 
 def _exigir_adapters_en_files(entry: dict, project: str, base: str, head: str) -> bool:
-    cambios = git(project, "diff", "--name-only", base, head).splitlines()
+    # Tres puntos: diff contra el merge-base. Con dos puntos, un main que
+    # avanzó tocando scripts/harness.py lo muestra como revertido por la PR
+    # y la rechaza en falso «sin adapters/*/harness.py en Files» (M-2596).
+    cambios = git(project, "diff", "--name-only", f"{base}...{head}").splitlines()
     toca_puerto = "scripts/harness.py" in cambios
     toca_adapter = any(re.fullmatch(r"adapters/[^/]+/harness\.py", ruta) for ruta in cambios)
     if not toca_puerto and not toca_adapter:
