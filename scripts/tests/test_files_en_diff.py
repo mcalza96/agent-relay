@@ -20,6 +20,16 @@ R2 (M-3146), además de los seis del ticket:
    `adapters/claude/harness.py` y `scripts/despertar.py`, y cubre las rutas bajo
    `adapters/codex/` y `adapters/opencode/` de sus Files.
 
+R3 (M-3194):
+10. Solo se valida la línea con `[decisión-dueño] M-NNN`: esa cita debe existir en
+    el buzón. Un `M-NNN` sin la etiqueta es prosa y se ignora (no rechaza).
+11. Si ningún ticket de la PR declara `## Files`, el chokepoint devuelve sin
+    comparar (exención de legados); se fija con un doble que prohíbe llamar a `git`.
+12. Candado sobre las PRs reales con el ticket **actual** (post M-3151): #232
+    (3b51587) y #239 (b5b3766) **pasan** pese a la prosa `M-3151`/`M-2096`;
+    `[decisión-dueño] M-999999` inexistente rechaza. El test R2 de #232 usa el
+    snapshot anterior (sin esas líneas) y sigue rechazando por archivos fuera de Files.
+
 Dobles: `dw_registro.git` para el diff `main...head`; el buzón y los tickets
 viven en un directorio temporal con la forma que esperan `_ruta_ticket`,
 `_archivos_ticket` e `inbox`.
@@ -115,14 +125,15 @@ class FilesEnDiffTest(unittest.TestCase):
         self.assertIsNone(self._exigir([entry], ["scripts/nuevo.py"]))
 
     def test_ampliacion_con_m_inexistente_rechaza(self):
-        entry = self._ticket("T-F", ["- `scripts/nuevo.py` [decisión-dueño] M-9999"])
+        entry = self._ticket("T-F", ["- `scripts/nuevo.py` [decisión-dueño] M-999999"])
         with self.assertRaisesRegex(ValueError, "no existe en el buzón"):
             self._exigir([entry], ["scripts/nuevo.py"])
 
-    def test_ampliacion_con_otra_etiqueta_rechaza(self):
+    def test_mencion_con_otra_etiqueta_es_prosa_y_pasa(self):
+        # M-3194: sin `[decisión-dueño]` la mención es prosa, se ignora. El
+        # archivo sigue declarado en Files, así que `files ⊆ declarados` pasa.
         entry = self._ticket("T-G", ["- `scripts/nuevo.py` [encargo] M-3121"])
-        with self.assertRaisesRegex(ValueError, r"sin `\[decisión-dueño\]`"):
-            self._exigir([entry], ["scripts/nuevo.py"])
+        self.assertIsNone(self._exigir([entry], ["scripts/nuevo.py"]))
 
     def test_entrada_de_carpeta_cubre_descendientes(self):
         entry = self._ticket("T-H", ["- `scripts/tests/`"])
@@ -171,6 +182,57 @@ class FilesEnDiffTest(unittest.TestCase):
         # Cubiertos por las entradas de carpeta de sus Files: no son sobrantes.
         self.assertNotIn("adapters/codex/harness.py", texto)
         self.assertNotIn("adapters/opencode/harness.py", texto)
+
+    def test_sin_files_en_toda_la_pr_se_acepta_sin_comparar(self):
+        # M-3194: el chokepoint devuelve sin comparar si ningún ticket de la PR
+        # declara `## Files` (exención de los legados). Se prohíbe llamar a `git`
+        # para fijar que no se hizo la comparación.
+        entry = self._ticket("T-LEGADO", ["- `docs/algo.md`"], seccion=False)
+
+        def git_prohibido(project, *args):
+            raise AssertionError(f"no se debe comparar el diff: {args}")
+
+        with mock.patch.object(dw_registro, "_entry", return_value=entry), \
+             mock.patch.object(dw_registro, "git", side_effect=git_prohibido):
+            self.assertIsNone(dw_registro._exigir_files_en_diff_de_pr(
+                str(self.root), entry, MAIN, HEAD))
+
+    def test_pr_real_232_pasa_con_prosa_m_3151_y_cita_real(self):
+        # PR #232 FOCUS-DESPERTAR, head 3b51587; diff 53234c5...3b51587 (literal).
+        # Files literales del ticket actual: la línea con `M-3151` es prosa sin
+        # etiqueta y se ignora; `M-3163` sí lleva `[decisión-dueño]` y existe.
+        self._buzon("claude", "M-3163", "[decisión-dueño] ampliación .gitignore")
+        e232 = self._ticket("FOCUS-DESPERTAR", [
+            "- núcleo: `scripts/despertar.py` (el despertar común), `scripts/relay.py` "
+            "(subcomando `ancla`), `scripts/harness.py` (puerto) y `scripts/install.py` "
+            "(llamar a `conectar_ancla`, sin lógica de ningún harness)",
+            "- adapters: `conectar_ancla` en `adapters/codex/`, `adapters/opencode/` y `adapters/claude/`",
+            "- tests nuevos: `scripts/tests/test_focus_despertar.py`",
+            "- .codex/hooks.json: lo genera install.py; no se commitea (sin backticks a propósito)",
+            "- Precisión de rutas ya declaradas en prosa, no ampliación (claude M-3151).",
+            "- `./.gitignore` (solo agrega la línea .codex/) [decisión-dueño] M-3163",
+        ])
+        self.assertIsNone(self._exigir([e232], [
+            ".gitignore", "adapters/claude/harness.py", "adapters/codex/harness.py",
+            "adapters/opencode/harness.py", "scripts/despertar.py", "scripts/harness.py",
+            "scripts/install.py", "scripts/relay.py", "scripts/tests/test_focus_despertar.py"]))
+
+    def test_pr_real_239_pasa_con_prosa_m_2096(self):
+        # PR #239, head b5b3766, línea recibo-pr-terminal: dos tickets. Diff literal
+        # main...b5b3766. La mención `M-2096` en Files es prosa sin etiqueta: se ignora.
+        e_lanzar = self._ticket("LANZAR-DEPENDENCIAS", [
+            "- `scripts/dw/entrega.py`, `scripts/inbox.py` (solo para exponer la lectura de dependencias si hace falta)",
+            "- `scripts/tests/test_lanzar_dependencias.py` (nuevo)",
+        ])
+        e_recibo = self._ticket("RECIBO-PR-TERMINAL", [
+            "- `scripts/pr_watch.py`: el punto de cierre que observa el estado terminal de la PR registrada y actualiza su recibo.",
+            "- `scripts/tests/test_pr_watch.py`: `ClosureWatchTest` y candados sintéticos de transiciones MERGED/CLOSED/OPEN.",
+            "- `scripts/inbox.py`, `scripts/umbrales.py` y `scripts/tests/test_inbox.py`: aviso de líneas quietas de la ampliación M-2096. El aviso utiliza el estado disponible, sin consultas nuevas a GitHub.",
+        ])
+        self.assertIsNone(self._exigir([e_lanzar, e_recibo], [
+            "scripts/dw/entrega.py", "scripts/inbox.py", "scripts/pr_watch.py",
+            "scripts/tests/test_lanzar_dependencias.py", "scripts/tests/test_pr_watch.py",
+            "scripts/umbrales.py"]))
 
 
 if __name__ == "__main__":
