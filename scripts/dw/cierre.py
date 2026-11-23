@@ -270,25 +270,39 @@ def close(root: str, request_id: str, integrated_sha: str, db_path: str, synchro
     project = entry["project"]
     sha = _commit(project, integrated_sha)
     tip = _commit(project, data["commit"])
-    if "preview" not in data:
+    if synchronize:
+        _traer_main(project)  # M-277: fetch antes de decidir; origin/main es la única prueba
+
+    def _en_main(commit: str) -> bool:
+        """M-277: solo origin/main prueba integración; el main local nunca autoriza
+        relajar el cierre ni borrar la rama remota (sus commits pueden no estar en origin)."""
+        try:
+            return _ancestor(project, commit, git(project, "rev-parse", "refs/remotes/origin/main"))
+        except ValueError:
+            return False
+
+    tip_en_main = _en_main(tip)
+    if "preview" not in data and not tip_en_main:
         raise ValueError("falta registrar preview o --sin-preview; no se retira la entrega")
     directory = entry["directory"]
     exists = Path(directory).exists()
+    cabeza = None
     if exists:
         if metadata(directory) != {key: entry[key] for key in ("id", "project", "branch", "base", "gestion", "directory")}:
             raise ValueError("metadata no coincide")
-        if git(directory, "rev-parse", "HEAD") != tip:
+        cabeza = git(directory, "rev-parse", "HEAD")
+        if cabeza != tip and not (tip_en_main and _en_main(cabeza)):
             raise ValueError("el worktree avanzó después de entregar")
         _clean(directory)
-    elif data.get("verified") != sha:
+    elif not tip_en_main and data.get("verified") != sha:
         raise ValueError("el worktree desapareció antes del cierre; requiere revisión")
+    relajado = bool(tip_en_main and (not exists or cabeza != tip or "preview" not in data
+                                     or "pr" not in data))
     _integrated(entry, sha, tip)
     import despliegue
     # Estado barato antes de cualquier trabajo (M-154): lo que no se puede
     # desplegar igual se cierra, pero queda visible en el recibo.
     estado_despliegue = despliegue.estado(project, sha)
-    if synchronize:
-        _traer_main(project)
     if not _ancestor(project, sha, git(project, "rev-parse", "refs/heads/main")):
         raise ValueError(f"--integrado {sha[:12]} no está en main: usa un SHA de main que contenga "
                          "la entrega (el tip actual o un ancestro posterior al merge) y repite el cierre")
@@ -298,13 +312,15 @@ def close(root: str, request_id: str, integrated_sha: str, db_path: str, synchro
             raise ValueError("main cambió y --integrado ya no está en main; repite con el SHA actual")
         branch_ref = f"refs/heads/{entry['branch']}"
         present = subprocess.run(["git", "-C", project, "rev-parse", "--verify", branch_ref], capture_output=True, text=True)
-        if present.returncode == 0 and present.stdout.strip() != tip:
+        actual = present.stdout.strip() if present.returncode == 0 else None
+        if actual is not None and actual != tip and not (tip_en_main and _en_main(actual)):
             raise ValueError("la rama avanzó durante el cierre")
         if Path(directory).exists():
-            if git(directory, "rev-parse", "HEAD") != tip:
+            cabeza_cierre = git(directory, "rev-parse", "HEAD")
+            if cabeza_cierre != tip and not (tip_en_main and _en_main(cabeza_cierre)):
                 raise ValueError("el worktree avanzó durante el cierre")
             _clean(directory)
-        preview = data["preview"]
+        preview = data.get("preview")
         extra = _preview_extra(entry, data)
         if extra is not None:
             _integrated(entry, sha, preview["sha"])
@@ -313,12 +329,28 @@ def close(root: str, request_id: str, integrated_sha: str, db_path: str, synchro
             import preview_process
             preview_process.stop(preview)
         data.update(verified=sha, status="verified")
+        if relajado:
+            data["cerrado-por"] = f"integracion-en-main {sha}"
         inbox.write_request(str(path), data)
         if extra is not None and Path(extra).exists():
             git(project, "worktree", "remove", extra)
         _retirar_worktree(project, directory)
-        if present.returncode == 0:
-            git(project, "update-ref", "-d", branch_ref, tip)
+        if actual is not None:
+            git(project, "update-ref", "-d", branch_ref, actual)
+        if subprocess.run(["git", "-C", project, "rev-parse", "--verify",
+                           f"refs/remotes/origin/{entry['branch']}"],
+                          capture_output=True).returncode == 0:
+            remota_sha = git(project, "rev-parse", f"refs/remotes/origin/{entry['branch']}")
+            if _en_main(remota_sha):
+                try:
+                    git(project, "push", "origin", "--delete", entry["branch"])
+                except ValueError as exc:
+                    if "does not exist" not in str(exc) and "not found" not in str(exc).lower():
+                        raise
+                subprocess.run(["git", "-C", project, "fetch", "origin", "--prune", "--quiet"],
+                               capture_output=True)
+            else:
+                data["rama-remota"] = "rama remota con commits fuera de origin/main: no se borra"
         # El cierre libera recursos igual; lo que no puede pasar es que un
         # «integrado sin desplegar» (p. ej. cupo del hosting) quede invisible.
         data.update(status="closed", despliegue=estado_despliegue)
