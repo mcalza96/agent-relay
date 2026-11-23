@@ -74,8 +74,10 @@ def marcar(raiz: str, ticket: str, nuevo: str, nota: str | None = None, hoy: str
     hoy = hoy or datetime.date.today().isoformat()
     anterior = celdas[3]
     base = " ".join((nota or "").split())
+    vistas = {m.group(0) for m in _EXCEPCION_RE.finditer(f"{nuevo} {hoy} {base}")}
     for cita in (m.group(0) for m in _EXCEPCION_RE.finditer(anterior)):
-        if cita not in base and cita not in f"{nuevo} {hoy}":
+        if cita not in vistas:
+            vistas.add(cita)
             base = f"{base} {cita}".strip()
     texto = f"{nuevo} {hoy}" + (f" ({base})" if base else "")
     if len(texto) > MAX_CELDA:
