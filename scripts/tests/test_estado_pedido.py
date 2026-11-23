@@ -1,0 +1,121 @@
+"""ESTADO-PEDIDO: un predicado de vida, una politica fail-closed y un solo tope."""
+import ast
+import json
+import os
+import re
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, ".."))
+sys.path.insert(0, os.path.join(HERE, "../../adapters/opencode"))  # inyecta _reconcile_claims en el nucleo
+import inbox  # noqa: E402
+import lanzar  # noqa: E402
+import wake_nucleo  # noqa: E402
+
+HARNESS = "falso"
+
+
+class EstadoPedidoTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = os.path.join(self.tmp.name, "inbox")
+        self.qdir = os.path.join(self.root, ".lanzar")
+        os.makedirs(self.qdir)
+        self.vivos, self.sin_responder = set(), set()
+        self.puerto = mock.Mock()
+        self.puerto.activas.side_effect = self._activas
+        for parche in (mock.patch.object(lanzar, "PROPIO", HARNESS),
+                       mock.patch.object(lanzar, "_puerto", return_value=self.puerto)):
+            parche.start()
+            self.addCleanup(parche.stop)
+
+    def _activas(self, root, entradas):
+        out = []
+        for entry in entradas:
+            sid = entry.get("session")
+            if sid in self.sin_responder:
+                raise RuntimeError("harness no responde")
+            if sid in self.vivos:
+                out.append(entry)
+        return out
+
+    def registro(self, pid, sid, *, harness=HARNESS, status="launching", delivery=None):
+        entry = {"id": pid, "session": sid, "ticket": "T-" + pid,
+                 "pm": "PM-a", "harness": harness, "status": status, "title": "dev T"}
+        with open(os.path.join(self.qdir, "log"), "a", encoding="utf-8") as f:
+            f.write(json.dumps(entry) + "\n")
+        if delivery:
+            with open(os.path.join(self.qdir, pid + ".delivery"), "w", encoding="utf-8") as f:
+                json.dump({"id": pid, "status": delivery}, f)
+        return entry
+
+    def test_cupo_y_reencolado_ignoran_viejos_y_toman_solo_el_vivo(self):
+        self.registro("viejo-delivery", "ses-d", delivery="closed")
+        self.registro("viejo-recibo", "ses-r", status="closed")
+        self.registro("muerto", "ses-m")
+        self.registro("sin-harness", "ses-n", harness=None)
+        self.registro("vivo", "ses-v")
+        self.vivos = {"ses-d", "ses-r", "ses-v"}  # el puerto ve vivos a los viejos
+        total, _, activos = lanzar._active_counts(self.root)
+        self.assertEqual(total, 1)
+        self.assertEqual([e["id"] for e in activos], ["vivo"])
+        vivos = wake_nucleo.devs_sin_entregar(self.root, HARNESS)
+        self.assertEqual([e["id"] for e in vivos], ["vivo"])
+
+    def test_harness_no_responde_cuenta_cupo_y_no_se_reencola(self):
+        self.registro("sin-responder", "ses-x")
+        self.registro("vivo", "ses-v")
+        self.sin_responder = {"ses-x"}
+        self.vivos = {"ses-v"}
+        self.assertEqual(lanzar._active_counts(self.root)[0], 2)
+        vivos = wake_nucleo.devs_sin_entregar(self.root, HARNESS)
+        self.assertEqual([e["id"] for e in vivos], ["vivo"])
+
+    def test_archivado_una_sola_vez(self):
+        self.registro("viejo", "ses-d", delivery="closed")
+        entry = inbox.launch_records(self.root)[0]
+        self.assertEqual(wake_nucleo.estado_pedido(entry, self.root), "terminal")
+        self.assertEqual(inbox.launch_records(self.root), [])
+        archivo = Path(self.qdir, "archivo", "log")
+        self.assertEqual(len(archivo.read_text(encoding="utf-8").splitlines()), 1)
+        wake_nucleo.estado_pedido({"id": "viejo", "session": "ses-d"}, self.root)
+        self.assertEqual(len(archivo.read_text(encoding="utf-8").splitlines()), 1)
+
+    def test_un_solo_tope(self):
+        raiz = Path(__file__).resolve().parents[1]
+        lanzables = (raiz / "lanzables.py").read_text(encoding="utf-8")
+        self.assertNotIn("CUPO_TOPE_DEV", lanzables)
+        self.assertIn("MAX_GLOBAL", lanzables)
+
+    def test_candado_estructural(self):
+        raiz = Path(__file__).resolve().parents[1]
+        archivos = [raiz / n for n in ("lanzar.py", "lanzables.py", "wake_nucleo.py")]
+        self.assertGreater(len(archivos), 0)  # PID-ZOMBIE: revisar mas de 0 archivos
+        consumidores = {("lanzar.py", "_active_counts"),
+                        ("lanzables.py", "_activos_por_pm"),
+                        ("wake_nucleo.py", "devs_sin_entregar")}
+        vistos, predicado = set(), ""
+        for archivo in archivos:
+            texto = archivo.read_text(encoding="utf-8")
+            lineas = texto.splitlines()
+            for nodo in ast.walk(ast.parse(texto)):
+                if not isinstance(nodo, ast.FunctionDef):
+                    continue
+                cuerpo = "\n".join(lineas[nodo.lineno - 1:nodo.end_lineno])
+                if (archivo.name, nodo.name) in consumidores:
+                    vistos.add((archivo.name, nodo.name))
+                    self.assertIsNone(re.search(r"\.delivery|ENTREGA_TERMINAL", cuerpo),
+                                      f"{archivo.name}:{nodo.name} filtra por su cuenta")
+                if nodo.name == "estado_pedido":
+                    predicado = cuerpo
+        self.assertEqual(vistos, consumidores)
+        self.assertIsNotNone(re.search(r"\.delivery|ENTREGA_TERMINAL", predicado))
+
+
+if __name__ == "__main__":
+    unittest.main()
