@@ -97,6 +97,9 @@ nucleo.PROPIO = PROPIO
 nucleo._is_session_failed = _is_session_failed
 nucleo._fallback_session_id = _fallback_session_id
 nucleo._reconcile_claims = _reconcile_claims
+# Una sola copia de la política: `from lanzar import …` (wake_nucleo.estado_pedido)
+# debe ver este núcleo con PROPIO, no una segunda copia de scripts/lanzar.py sin él.
+sys.modules["lanzar"] = nucleo
 
 if __name__ == "__main__":
     sys.exit(nucleo.main(sys.argv[1:]))
