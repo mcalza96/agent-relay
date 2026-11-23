@@ -28,6 +28,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import barrido_lider  # noqa: E402
+import carga  # noqa: E402
 import gestion  # noqa: E402
 import harness as puerto  # noqa: E402
 import inbox  # noqa: E402
@@ -548,10 +549,11 @@ def _tick_skip(root: str, motivo: str) -> None:
     print(linea)
 
 
-def _recorta_tick_log(path: str) -> None:
-    """Recorta tick.log a las últimas TICK_LOG_MAX_LINES líneas (best-effort:
+def _recorta_tick_log(path: str, tope: int = TICK_LOG_MAX_LINES) -> None:
+    """Recorta tick.log a las últimas `tope` líneas (best-effort:
     dos ticks pueden recortar a la vez; perder una línea de este log de
-    depuración es aceptable, crecer sin cota no)."""
+    depuración es aceptable, crecer sin cota no). `carga.py` reusa este
+    recorte con su propio tope: no copiarlo."""
     try:
         if os.path.getsize(path) <= _TICK_LOG_TRIM_BYTES:
             return
@@ -562,10 +564,10 @@ def _recorta_tick_log(path: str) -> None:
             lineas = f.readlines()
     except OSError:
         return
-    if len(lineas) > TICK_LOG_MAX_LINES:
+    if len(lineas) > tope:
         try:
             with open(path, "w", encoding="utf-8") as f:
-                f.writelines(lineas[-TICK_LOG_MAX_LINES:])
+                f.writelines(lineas[-tope:])
         except OSError:
             pass
 
@@ -584,6 +586,12 @@ def main(argv: list[str]) -> int:
     if not barrido_lider.soy_lider(root):
         _tick_skip(root, "no es líder: otra instancia corre el barrido")
         return 0
+    # CARGA-MAQUINA: el líder anota una fila por minuto (también cuando el
+    # tick sale por otro tick en curso o candado tomado); nunca rompe el tick.
+    try:
+        carga.registrar(root)
+    except Exception:
+        pass
     # GATE-FUERA-CANDADO: el tick no se encola detrás del candado. Si otro tick
     # trabaja en este repo o el candado está tomado, sale enseguida con 0 (como
     # --reap con _reap_try_lock) y lo anota en el log; nunca más de un proceso
