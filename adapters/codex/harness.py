@@ -69,6 +69,11 @@ def crear(root: str, capacidades=None, home=None, correr=None):
     return Codex(root, capacidades, home=home, correr=correr)
 
 
+def conectar_ancla(repo: str, comando: str, escribir=None) -> bool:
+    """Conecta SessionStart usando la fusión común del puerto."""
+    return puerto.conectar_ancla_archivo(repo, ".codex/hooks.json", comando, escribir)
+
+
 def _session_id(linea: str) -> str | None:
     try:
         evento = json.loads(linea)
