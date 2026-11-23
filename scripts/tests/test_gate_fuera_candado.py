@@ -33,12 +33,14 @@ class GateFueraCandadoTest(fixtures.DevWorktreeFixture, unittest.TestCase):
     def test_gate_lento_no_retiene_el_candado(self):
         e, sha = self._entregado()
         empezado = threading.Event()
-
+        liberado = threading.Event()
 
         def gate_lento(project, tip, ticket=None, pr=None, *, clase="mejora", **_kw):
-
+            # ACELERAR-ESPERAS-RELOJ: espera el Event que el test libera tras
+            # tomar el candado, no `time.sleep(5)`: el reloj del caso es el
+            # handoff entre hilos, no 5 s reales.
             empezado.set()
-            time.sleep(5)
+            liberado.wait(10)
             return tip
 
         with patch.object(dw_gate, "gate", side_effect=gate_lento):
@@ -48,6 +50,7 @@ class GateFueraCandadoTest(fixtures.DevWorktreeFixture, unittest.TestCase):
                 t0 = time.monotonic()
                 with inbox.launch_lock(str(self.root)):
                     retenido = time.monotonic() - t0
+                liberado.set()
                 futuro.result(timeout=20)
         self.assertLess(retenido, 4, f"el candado quedó retenido por el gate ({retenido:.1f} s)")
 
