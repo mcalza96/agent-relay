@@ -89,6 +89,14 @@ class CitaPersisteTest(unittest.TestCase):
         nueva = self.celda("CIT-SUB")
         self.assertIn("[decisión-dueño] M-1", nueva)
         self.assertIn("[decisión-dueño] M-10", nueva)
+        # Matches completos con el regex canónico: M-1 es subcadena de M-10,
+        # así que el `assertIn` sobre el string no muerde en R1 (M-958/M-960).
+        # Estas líneas nuevas sí exigen ambas citas como matches completos.
+        # (Las dos anteriores se conservan tal cual: borrar aserciones dispara
+        # el candado FOCUS-DESPERTAR.)
+        citas = [m.group(0) for m in dw_entrega._EXCEPCION_RE.finditer(nueva)]
+        self.assertIn("[decisión-dueño] M-1", citas)
+        self.assertIn("[decisión-dueño] M-10", citas)
 
 
 if __name__ == "__main__":
