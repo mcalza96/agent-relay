@@ -79,6 +79,18 @@ def crear(root: str, capacidades=None, db_path=None, ejecutar=None, borrar_fn=No
                     borrar_fn=borrar_fn)
 
 
+def conectar_ancla(repo: str, comando: str, **_) -> bool:
+    """No se finge una conexión que el plugin no puede acreditar.
+
+    El plugin de este harness solo tiene el hook `context` por turno: no expone
+    un SessionStart ni un evento de compactación observable sin una sesión
+    real. Sin esa prueba, devolver True sería una afirmación sin evidencia; se
+    reporta False y el despertar común sigue anteponiendo el ancla al turno.
+    El comando se recibe (no se descarta) y ningún adapter fija identidad.
+    """
+    return False
+
+
 def propios_barrido(repo: str) -> tuple:
     """Pasos periódicos exclusivos de este harness, llamados por el núcleo.
 

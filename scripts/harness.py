@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import ast
 import importlib.util
+import json
 import os
 import re
 import subprocess
@@ -428,6 +429,85 @@ def cargar(dir_adapters: str, nombre: str):
     mod.MATRIZ = dict(matriz)
     mod.CAPACIDADES = _Verificadas(matriz)
     return mod
+
+
+def registrados(dir_adapters: str) -> list:
+    """Adapters reales registrados, ordenados: los que declaran binario de humo.
+
+    El de pruebas en memoria no es un harness registrado: no tiene binario y
+    nunca instala nada en un repo. El nombre sale de los datos del directorio.
+    """
+    return [nombre for nombre in adaptadores(dir_adapters)
+            if getattr(cargar(dir_adapters, nombre), "BINARIO_HUMO", None)]
+
+
+def conectar_ancla_archivo(repo: str, relativo: str, comando: str, escribir=None) -> bool:
+    """Fusiona SessionStart conservando los hooks ajenos y el JSON existente."""
+    ruta = os.path.join(repo, relativo)
+    try:
+        with open(ruta, encoding="utf-8") as f:
+            original = f.read()
+        datos = json.loads(original)
+        if not isinstance(datos, dict):
+            raise ValueError("la raíz no es objeto")
+    except (OSError, ValueError):
+        original, datos = "{}", {}
+
+    hooks = datos.get("hooks")
+    if not isinstance(hooks, dict):
+        hooks = {}
+        datos["hooks"] = hooks
+    for evento, entradas in list(hooks.items()):
+        if isinstance(entradas, list):
+            hooks[evento] = [e for e in entradas if not any(
+                isinstance(h, dict) and "AGENT_RELAY_BUZON=" in str(h.get("command", ""))
+                for h in (e.get("hooks", []) if isinstance(e, dict) else []))]
+    sesion = hooks.get("SessionStart")
+    if not isinstance(sesion, list):
+        sesion = hooks["SessionStart"] = []
+    if not any(isinstance(e, dict) and any(
+            isinstance(h, dict) and h.get("command") == comando
+            for h in (e.get("hooks") or [])) for e in sesion):
+        sesion.append({"hooks": [{"type": "command", "command": comando}]})
+    texto = json.dumps(datos, ensure_ascii=False, indent=2) + "\n"
+    if texto == original:
+        return True
+    try:
+        os.makedirs(os.path.dirname(ruta), exist_ok=True)
+        if escribir is not None:
+            escribir(ruta, texto)
+        else:
+            with open(ruta, "w", encoding="utf-8") as f:
+                f.write(texto)
+    except OSError:
+        return False
+    return True
+
+
+def conectar_ancla(repo: str, comando: str, nombre: str | None = None,
+                   dir_adapters: str | None = None) -> bool:
+    """Conecta `comando` al arranque/post-compactación de un harness.
+
+    El puerto solo despacha al adapter elegido (o a todos los registrados, si
+    no se da `nombre`) y devuelve lo que cada uno declara. No sabe qué imprime
+    el comando, qué es un ancla ni qué buzón lo ejecutará. Ante ausencia o
+    error del adapter, False: nunca se finge que quedó conectado.
+    """
+    if dir_adapters is None:
+        dir_adapters = os.path.normpath(os.path.join(
+            os.path.dirname(os.path.abspath(__file__)), "..", "adapters"))
+    if nombre is None:
+        resultados = [conectar_ancla(repo, comando, n, dir_adapters)
+                      for n in registrados(dir_adapters)]
+        return bool(resultados) and all(resultados)
+    try:
+        conectar = getattr(cargar(dir_adapters, nombre), "conectar_ancla", None)
+        if not callable(conectar):
+            return False
+        return bool(conectar(repo, comando))
+    except Exception:
+        return False
+
 
 def matriz_texto(dir_adapters):
     nombres = adaptadores(dir_adapters)
