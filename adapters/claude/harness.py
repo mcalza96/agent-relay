@@ -67,6 +67,15 @@ def crear(root: str, capacidades=None, proyectos=None, correr=None, ocupada_fn=N
                   ocupada_fn=ocupada_fn, binario=binario)
 
 
+def sesion_actual():
+    """(harness, id) de la sesión que corre este proceso, o None.
+
+    Lee lo que este harness expone; sin sesión reconocible, None.
+    """
+    sid = (os.environ.get("CLAUDE_CODE_SESSION_ID") or "").strip()
+    return ("claude", sid) if sid else None
+
+
 def conectar_ancla(repo: str, comando: str, escribir=None) -> bool:
     """Conecta SessionStart usando la fusión común del puerto."""
     return puerto.conectar_ancla_archivo(repo, ".claude/settings.json", comando, escribir)

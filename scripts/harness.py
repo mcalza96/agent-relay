@@ -656,6 +656,75 @@ def exigir_capacidades_nuevas(base_source, head_source, adapter_sources,
             raise ValueError(f"{adapter}: capacidades nuevas o modificadas sin declarar completa: "
                              + ", ".join(incompletas))
 
+def sesion_actual(dir_adapters=None):
+    """(harness, id) de la sesión que corre este proceso, o None.
+
+    Pregunta a cada adapter por SU sesión (cada uno lee lo que su harness
+    expone); el puerto no nombra harnesses ni variables: solo toma la
+    primera respuesta válida. Sin sesión reconocible devuelve None.
+    """
+    if dir_adapters is None:
+        dir_adapters = os.path.normpath(os.path.join(
+            os.path.dirname(os.path.abspath(__file__)), "..", "adapters"))
+    for nombre in adaptadores(dir_adapters):
+        try:
+            mod = cargar(dir_adapters, nombre)
+        except Exception:
+            continue
+        fn = getattr(mod, "sesion_actual", None)
+        if not callable(fn):
+            continue
+        try:
+            actual = fn()
+        except Exception:
+            continue
+        if actual is None:
+            continue
+        if (not isinstance(actual, (tuple, list)) or len(actual) != 2
+                or not all(isinstance(x, str) and x for x in actual)):
+            continue
+        return (actual[0], actual[1])
+    return None
+
+
+def _buzon_registrado(root: str, buzon: str) -> bool:
+    """¿El registro único conoce alguna sesión para este buzón?"""
+    import pm_sessions
+    entry = pm_sessions.registry(root).get(buzon)
+    if isinstance(entry, str):
+        return bool(entry)
+    if isinstance(entry, dict):
+        return bool(entry.get("id"))
+    return False
+
+
+def sesion_registrada(root: str, buzon: str):
+    """(harness, id) que firma por `buzon`, verificados contra el registro único.
+
+    Falla cerrado donde el registro conoce al buzón: sin sesión
+    reconocible o con otra distinta levanta ValueError que dice cómo
+    registrarla (el llamador no escribe nada). Sin registro para el buzón
+    no hay nada que verificar: devuelve None (legado).
+    """
+    import pm_sessions
+    actual = sesion_actual()
+    if actual is None:
+        if _buzon_registrado(root, buzon):
+            raise ValueError(
+                f"sin sesión reconocible para firmar como {buzon}: este proceso "
+                f"no expone id de sesión al puerto; regístrala con `inbox.py registrar "
+                f"{root} {buzon} --harness <harness> --sesion <id>` y repite; no se firmó")
+        return None
+    if pm_sessions.sesion(root, buzon, actual[0]) != actual[1]:
+        if not _buzon_registrado(root, buzon):
+            return None
+        raise ValueError(
+            f"la sesión {actual[0]} {actual[1]} no es la registrada para el buzón {buzon}: "
+            f"regístrala con `inbox.py registrar {root} {buzon} --harness {actual[0]} "
+            f"--sesion {actual[1]}` y repite; no se firmó")
+    return actual
+
+
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     base = os.path.abspath(os.path.join(os.path.dirname(__file__), "../adapters"))
