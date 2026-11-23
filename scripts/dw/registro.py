@@ -293,7 +293,7 @@ def _gate_reutilizado(project: str, pr: int, head: str, main: str,
     from datetime import datetime
     import gestion
     tree = git(project, "rev-parse", f"{head}^{{tree}}")
-    por_arbol = _verdes(project, tree, git_fn=git)
+    por_arbol = _verdes(project, tree, git=git)
     g = None
     if not por_arbol:
         pasa, g, _detalle = _via_sin_regate(project, pr, head, main, gate_sha=gate_sha)

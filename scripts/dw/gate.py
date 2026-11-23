@@ -174,10 +174,9 @@ def _correr_con_tope(args: list, cwd: str, env: dict | None, tope: int) -> tuple
 
 
 
-def _verdes(project: str, tree: str, marcar: bool = False, *, git_fn=None) -> bool:
+def _verdes(project: str, tree: str, marcar: bool = False, *, git=None) -> bool:
     """Único punto de caché por árbol: dice si ya pasó y, con `marcar`, lo anota."""
-    if git_fn is not None:
-        git = git_fn  # el llamador puede pasar su `git` (tests con dobles)
+    git = git or globals()["git"]  # el llamador puede pasar su `git` (tests con dobles)
     ruta = Path(git(project, "rev-parse", "--path-format=absolute", "--git-common-dir")) / "scrum-gate-verde"
     verde = ruta.is_file() and tree in ruta.read_text().split()
     if marcar and not verde:
@@ -197,8 +196,7 @@ def gate(project: str, sha: str, ticket: str | None = None, pr: int | None = Non
     siempre. Sin `gate` corre `scripts/verificar-commit.sh <sha>` en el
     checkout principal, igual que hoy, también bajo el semáforo.
 
-    DREAM-UMBRALES §0: cada corrida que corre deja 1 fila en
-    `<gestion>/.sesiones/gates.jsonl` (`inicio`, `proyecto`, `ticket`, `pr`,
+    DREAM-UMBRALES §0: cada corrida que corre deja 1 fila en `<gestion>/.sesiones/gates.jsonl` (`inicio`, `proyecto`, `ticket`, `pr`,
     `sha` del head gateado, `gate_base` (G: el main sobre el que pasó el gate,
     MERGE-SIN-REGATE), `tree`, `fallos` (líneas FAIL/ERROR del runner, o módulos
     si hay JUnit; [] si verde; None si no se identificaron), `clase` (PREFERENTES: prioridad al pedir cupo),
