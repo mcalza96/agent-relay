@@ -299,7 +299,7 @@ class CodexPuertoTest(unittest.TestCase):
         os.makedirs(self.home)
         pm_sessions.save(self.root, {"PM-cx": {"harness": "codex", "id": self.SID}})
         db = sqlite3.connect(os.path.join(self.home, "queue_1.sqlite"))
-        db.execute("create table queued_items (thread_id text)")
+        db.execute("create table queued_items (thread_id text, created_at_ms integer)")
         db.commit()
         db.close()
         db = sqlite3.connect(os.path.join(self.home, "thread_history_1.sqlite"))
@@ -345,8 +345,12 @@ class CodexPuertoTest(unittest.TestCase):
         self.assertTrue(self.h.enviar(self.SID, "hola"))
 
     def test_cola_pendiente_cuenta_ocupada(self):
+        import time as _t
+        import umbrales as _u
+        ahora_ms = int(_t.time() * 1000)
         db = sqlite3.connect(os.path.join(self.home, "queue_1.sqlite"))
-        db.execute("insert into queued_items values (?)", (self.SID,))
+        db.execute("insert into queued_items values (?, ?)",
+                   (self.SID, ahora_ms))
         db.commit()
         db.close()
         self.assertEqual(self.h.estado(self.SID)["estado"], "ocupada")
@@ -354,6 +358,14 @@ class CodexPuertoTest(unittest.TestCase):
             self.h.enviar(self.SID, "hola")
         with self.assertRaises(KeyError):
             self.h.estado("hilo-nadie")
+        # COLA-RANCIA: el item rancio sin turno en curso no ocupa.
+        rancio_ms = ahora_ms - 2 * int(_u.POR_DEFECTO["codex_ocupada_frescura_s"]) * 1000
+        db = sqlite3.connect(os.path.join(self.home, "queue_1.sqlite"))
+        db.execute("update queued_items set created_at_ms = ? where thread_id = ?",
+                   (rancio_ms, self.SID))
+        db.commit()
+        db.close()
+        self.assertEqual(self.h.estado(self.SID)["estado"], "inactiva")
 
     def test_lo_no_soportado_se_declara(self):
         self.assertIn(puerto.LANZAR, self.h.CAPACIDADES)
