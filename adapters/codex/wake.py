@@ -38,7 +38,7 @@ import wake_nucleo  # noqa: E402
 # solo el item mas nuevo dentro de la ventana de frescura cuenta como ocupada.
 #
 # Cuanto espera el wake a que el turno arranque tras entregar antes de
-# declarar «wake not started» y reintentar. No es umbral de proyecto: vive
+# declarar «wake not started». Un solo intento, sin reintento. No es umbral de proyecto: vive
 # aqui, no en `umbrales.py` (ese dict es un candado literal que test_umbrales
 # compara exacto).
 ARRANQUE_ESPERA_S = 60
@@ -282,17 +282,13 @@ def run(root: str, pm: str, wait: float | None = None, poll: float | None = None
         def entregar(sid, texto):
             # El spawn solo dice que el proceso arranco; el turno tiene que
             # mostrarse en el rollout. Sin arranque verificado no hay «woke»:
-            # se reintenta una vez por `exec resume` y, si tampoco arranca,
-            # el correo sigue sin leer para el proximo barrido (COLA-RANCIA:
-            # la cola rancia ya no bloquea, asi que reintentar no espera).
+            # un solo intento y el correo sigue sin leer para el proximo
+            # barrido (COLA-RANCIA: la cola rancia ya no bloquea).
             entregado_en = time.time()
-            if entregar_aviso(root, pm, sid, texto) and turno_arranco(casa, sid, entregado_en):
+            if entregar_aviso(root, pm, sid, texto) and turno_arranco(
+                    casa, sid, entregado_en, espera_s=ARRANQUE_ESPERA_S):
                 return True
-            nucleo.registrar(root, pm, f"wake not started for {sid}; retrying exec resume")
-            entregado_en = time.time()
-            if entregar_aviso(root, pm, sid, texto) and turno_arranco(casa, sid, entregado_en):
-                return True
-            nucleo.registrar(root, pm, f"wake not sent for {sid}; mail remains unread")
+            nucleo.registrar(root, pm, f"wake not started for {sid}; mail remains unread")
             return False
         return nucleo.bucle_despertar(
             root, pm,
