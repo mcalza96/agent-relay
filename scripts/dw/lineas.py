@@ -222,16 +222,20 @@ def integrate(root: str, request_id: str, db_path: str) -> dict:
                                      "revert abortado, línea intacta, PM avisado con [bloqueo]") from exc
         data["linea_integrada"] = head
         inbox.write_request(str(path), data)
-        # INTEGRAR-REGISTRA: si la línea tiene PR abierta, regístrala sobre la
-        # cabeza nueva con el MISMO código que `registrar-pr --linea ... --sha`.
-        # El head de la PR es esta cabeza, no el commit de `entregar`.
         pr = _pr_abierta_de_linea(root, entry["linea"])
-        if pr is not None:
-            from . import registro as _registro  # tardío: rompe el ciclo lineas<->registro
-            git(entry["project"], "push", "origin", ln["branch"])
-            _registro.register_pr(root, request_id, pr, head, via_linea=True)
-            data = json.loads(path.read_text())
-        return data
+
+    # INTEGRAR-SIN-AUTOBLOQUEO: push y registro corren FUERA del launch_lock.
+    # register_pr toma el mismo candado; hacerlo dentro bloqueaba al propio
+    # proceso (flock no es reentrante) y corría el gate con el candado tomado.
+    # INTEGRAR-REGISTRA: si la línea tiene PR abierta, regístrala sobre la
+    # cabeza nueva con el MISMO código que `registrar-pr --linea ... --sha`.
+    # El head de la PR es esta cabeza, no el commit de `entregar`.
+    if pr is not None:
+        from . import registro as _registro  # tardío: rompe el ciclo lineas<->registro
+        git(entry["project"], "push", "origin", ln["branch"])
+        _registro.register_pr(root, request_id, pr, head, via_linea=True)
+        data = json.loads(path.read_text())
+    return data
 
 
 
