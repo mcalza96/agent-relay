@@ -210,10 +210,11 @@ class FocusDespertarTest(unittest.TestCase):
 
     @integracion
     def test_diff_no_borra_aserciones(self):
-        import subprocess
-        base = subprocess.run(["git", "-C", str(RAIZ), "rev-parse", "HEAD^"],
-                              capture_output=True, text=True, check=True).stdout.strip()
-        self.assertEqual(candados.removed_net(str(RAIZ), base, "HEAD"), [])
+        # Fijado al commit FOCUS-DESPERTAR R2 contra su padre (dueño 2026-11-23,
+        # opción (a)): con HEAD^..HEAD el veredicto dependía del último commit del
+        # repo, no de este ticket, y dejó main en rojo tras la PR 253.
+        self.assertEqual(candados.removed_net(str(RAIZ), "b40af400256fba3c42be8369f8170fb96d0304a1",
+                                              "220282509ad974b39f0030ddda93bbfe3a0bc9b4"), [])
 
 
 if __name__ == "__main__":
