@@ -52,6 +52,28 @@ def _registrar_gate(project: str, fila: dict) -> None:
 
 
 
+def _guardar_log_rojo(project: str, fila: dict, salida: str) -> None:
+    """Sin nombre de test, deja el tail del rojo para no repetir la suite.
+
+    Best-effort como `_registrar_gate`: si falla, avisa pero el gate NO cambia.
+    """
+    if fila.get("resultado") not in ("rojo", "tope") or fila.get("fallos") is not None or not salida:
+        return
+    import gestion
+    pr = fila.get("pr") or "sin-pr"
+    sha = (fila.get("sha") or "sin-sha")[:12]
+    base = os.path.join(gestion.raiz_gestion(project), ".sesiones", "gate-logs")
+    try:
+        os.makedirs(base, exist_ok=True)
+        ruta = os.path.join(base, f"{pr}-{sha}.log")
+        with open(ruta, "w", encoding="utf-8") as f:
+            f.writelines(salida.splitlines(keepends=True)[-200:])
+        fila["fallos_log"] = ruta
+    except Exception as exc:
+        print(f"aviso: no se pudo guardar el log del gate rojo: {exc}", file=sys.stderr)
+
+
+
 def _candado_ruta() -> str:
     return os.environ.get("VERIFICAR_COMMIT_LOCK_DIR", GATE_LOCK)
 
@@ -258,6 +280,7 @@ def gate(project: str, sha: str, ticket: str | None = None, pr: int | None = Non
                 fila["junit"] = resumen
             fila["avisos"] = avisos
         _anotar_conteo(fila, salida)
+        _guardar_log_rojo(project, fila, salida)
         _registrar_gate(project, fila)
     _verdes(project, tree, marcar=True)
     return tip
@@ -297,6 +320,10 @@ def _verificar_gate(project: str, tip: str):
 # Punto 6 (gate incremental, dueño 2026-11-20): la selección vive aquí y la
 # única lista de compartidos es COMPARTIDOS (junto a ES_TEST, un solo lugar).
 _FALLO_RE = re.compile(r"^(?:FAIL|ERROR): .+$", re.MULTILINE)
+# unittest delimita cada detalle de fallo con una línea de 70 '=' antes del
+# encabezado FAIL/ERROR. Ese marco es del runner principal, no de los
+# `OK`/`FAILED` que puedan intercalar subprocesos anidados en el traceback.
+_ENCABEZADO_FALLO_RE = re.compile(r"^={20,}[ \t]*\r?\n((?:FAIL|ERROR): .+)$", re.MULTILINE)
 
 
 
@@ -307,8 +334,15 @@ def _fallos_unittest(salida: str) -> list | None:
     if not ran:
         return None
     fin = max(ran, key=lambda m: int(m.group(1))).start()
-    resumenes = list(_RESUMEN_RE.finditer(salida, 0, fin))
-    inicio = resumenes[-1].end() if resumenes else 0
+    # Ancla el inicio en el encabezado real de unittest, no en el último
+    # resumen: una corrida anidada puede imprimir su `OK` entre el FAIL de la
+    # principal y el `Ran N` principal y, antes, eso dejaba el rango vacío.
+    marca = _ENCABEZADO_FALLO_RE.search(salida, 0, fin)
+    if marca:
+        inicio = marca.start(1)
+    else:
+        resumenes = list(_RESUMEN_RE.finditer(salida, 0, fin))
+        inicio = resumenes[-1].end() if resumenes else 0
     return [m.group(0).strip() for m in _FALLO_RE.finditer(salida, inicio, fin)] or None
 
 
@@ -614,6 +648,7 @@ def _gate_incremental(project: str, tip: str, modulos: list, base: str, ticket: 
             "resultado": resultado, "fallos": fallos, "carga_1m": carga,
             "modo": "incremental"}
         _anotar_conteo(fila, salida)
+        _guardar_log_rojo(project, fila, salida)
         _registrar_gate(project, fila)
     _verdes(project, tree, marcar=True)
     return tip
