@@ -29,11 +29,19 @@ class CheckCitaTest(unittest.TestCase):
         return [m for m in inbox.messages(self.root, "claude")
                 if "escalar a claude" in m.text]
 
-    def test_respuesta_posterior_citada_de_cualquier_remitente_no_se_escala(self):
-        inbox.send(self.root, "externo", "integrador", f"[respuesta] {self.bloqueo}: resuelto",
-                   "2026-11-21 11:00 -0300")
+    def test_respuesta_citada_de_cualquier_remitente_no_se_escala(self):
+        inbox.send(self.root, "externo", "integrador",
+                   f"[respuesta] PM-a {self.bloqueo}: resuelto", "2026-11-21 11:00 -0300")
         inbox.diagnostico(self.root, today=self.hoy)
         self.assertEqual(self.escaladas(), [])
+
+    def test_respuesta_id_pelado_en_buzon_ajeno_si_escala(self):
+        # R2 / M-605: el ID se repite entre buzones; `[respuesta] M-1` en otro
+        # buzón no cierra el `[bloqueo] M-1` de PM-a. La cita con buzón sí.
+        inbox.send(self.root, "PM-b", "externo", f"[respuesta] {self.bloqueo}: resuelto",
+                   "2026-11-21 11:00 -0300")
+        inbox.diagnostico(self.root, today=self.hoy)
+        self.assertEqual(len(self.escaladas()), 1)
 
     def test_bloqueo_sin_cita_se_escala(self):
         inbox.send(self.root, "externo", "integrador", "[respuesta] ya quedó resuelto",
