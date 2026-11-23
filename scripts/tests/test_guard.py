@@ -152,6 +152,10 @@ class GuardGitTest(unittest.TestCase):
             (f'"mv" {S}/scripts/pm_sessions.py /tmp/x/', "", True),
             (f'rm -rf "{S}/scripts/tmp"', "", True),
             (f'git -C "{S}" reset --hard origin/main', "", True),
+            # R3 (M-3014): el argumento entre comillas de sh/bash/zsh -c o eval es un comando.
+            (f'sh -c "git -C {S} reset --hard origin/main"', "", True),
+            (f'bash -c "rm -rf {S}/scripts/tmp"', "", True),
+            (f'eval "rm -rf {S}/scripts/tmp"', "", True),
             (f"python3 {S}/scripts/inbox.py send inbox --msg \"el comando rm no aplica\"", "", False),
             (f"python3 {S}/scripts/inbox.py send inbox --msg \"menciona mv en el texto\"", "", False),
             ("git reset --hard origin/main", S, True),
