@@ -333,6 +333,27 @@ const launchedBySession = new Map(); // sessionID -> Set(pid)
 // 100 de 152 «dev» subagentes commitearon en el checkout principal. Un PM es una sesión principal con
 // buzón y un dev sale de `inbox.py lanzar`; el subagente queda para análisis auxiliar.
 const ROL_SUBAGENTE = /^\s*(pm|dev)\b/i;
+// ESPERA-SIN-TURNOS (2026-11-23): medido en 3 sesiones archivadas, un comando
+// largo mandado a segundo plano justo antes del primer turno vacío (registrar-pr
+// 220, integrar, suite/unittest) deja al agente sondeando (`true`, `echo ok`,
+// `echo "esperando"`, `date`) hasta leer la salida 1-10 turnos después; el
+// `opencode run` de prueba espera al job (`waiting for 1 background job`) y lo
+// entrega, así que el sondeo igual gasta turnos. Un dev one-shot no tiene
+// trabajo paralelo: su comando largo corre en primer plano con tope suficiente
+// para el gate (>= gate_tope_s + margen), en vez de ir a segundo plano. PO/PM
+// conservan el segundo plano: sí tienen trabajo paralelo. El rol se reusa del
+// que ya distingue `question` (worktree dev o AGENT_RELAY_BUZON=PM-*): sin
+// segundo criterio. No se registra en .bloqueos.log: no se bloqueó nada.
+export const GATE_TOPE_DEFECTO_S = 900; // par de umbrales.py POR_DEFECTO
+export const MARGEN_ESPERA_S = 120; // margen sobre el tope del gate
+export function topeEsperaDevMs(projectDir) {
+  let tope = GATE_TOPE_DEFECTO_S;
+  try {
+    const datos = JSON.parse(readFileSync(join(raizGestion(projectDir), "umbrales.json"), "utf8"));
+    if (Number.isFinite(+datos.gate_tope_s) && +datos.gate_tope_s > 0) tope = +datos.gate_tope_s;
+  } catch {}
+  return (tope + MARGEN_ESPERA_S) * 1000;
+}
 // --- comandos largos en segundo plano ---
 // Medido 2026-11-09..11: los devs pasaban el 47 % del tiempo activo esperando la shell, y 3,8 de
 // esas 4,2 h eran 76 comandos de más de 30 s (gate, tests, tsc). En segundo plano el agente sigue
@@ -597,9 +618,15 @@ return {
         }
         // Si otra regla lo bloquea, el throw de abajo gana; si no, corre sin bloquear al agente.
         // SEGUNDO-PLANO-FP: con el workdir los ayudantes relativos resuelven a su copia.
+        // ESPERA-SIN-TURNOS: en sesión dev el largo corre en primer plano con tope
+        // para el gate (topeEsperaDevMs); PO/PM conservan el segundo plano.
         if (!event.input.background && isLongCommand(cmd, event.input.workdir || projectDir)) {
-          event.input = { ...event.input, background: true };
-          logBloqueo(inboxRoot, sessionID, cmd, "segundo-plano");
+          if (rolPregunta(event.sessionID || "unknown", projectDir, inboxRoot).rol === "dev") {
+            event.input = { ...event.input, timeout: topeEsperaDevMs(projectDir) };
+          } else {
+            event.input = { ...event.input, background: true };
+            logBloqueo(inboxRoot, sessionID, cmd, "segundo-plano");
+          }
         }
 
         // --- sleep ---
