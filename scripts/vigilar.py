@@ -18,6 +18,10 @@ Cobertura (misma politica que el driver anterior, adaptada al puerto):
 - `avisar_terminados`: el dev terminado (muerte o idle/inactiva informada
   por el adapter) sin `.delivery` ni entrega al PM avisa `[encargo]` al PM
   una vez (`.aviso-dev`) e incluye su ultimo mensaje.
+- `avisar_bloqueados`: cada `.json.blocked` nuevo en `.lanzar/` avisa
+  `[bloqueo]` al PM dueño y al PO una sola vez, con el `error` literal y el
+  comando de reintento. Los historicos se marcan sin avisar en el primer
+  barrido (`.aviso-bloqueado` con flock, igual que `.aviso-dev`).
 - `reap_borrados`: archiva y borra devs procesados e inactivos y PMs
   reemplazados, solo sin actividad en la ventana (`inactividad_min`).
 
@@ -40,6 +44,7 @@ import fcntl
 import glob
 import json
 import os
+import shlex
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -58,6 +63,8 @@ FORM_TOPE_MIN = 5
 BUSY_LARGO_MARCA = ".busy-largo-avisado"
 FORM_MARCA = ".form-colgado-avisado"
 BORRADOS_LOCK = ".borrados.lock"
+AVISO_BLOQUEADO_MARCA = ".aviso-bloqueado"
+BLOQ_INICIAL = "# barrido-inicial"  # sentinela: distingue "primera corrida" de "marca vacia"
 
 
 def _iso_a_ms(iso) -> int | None:
@@ -565,6 +572,112 @@ def _marcar_procesado(root: str, sid: str) -> None:
             f.write(sid + "\n")
 
 
+def _path_bloqueados(root: str) -> str:
+    return os.path.join(root, ".lanzar", AVISO_BLOQUEADO_MARCA)
+
+
+def _marca_bloqueados(root: str, ids_iniciales=(), escribir: bool = True) -> tuple[bool, set]:
+    """Lee la marca de `.blocked` bajo flock y devuelve `(inicial, vistos)`.
+
+    `inicial=True` en el primer barrido: escribe la sentinela y los ids
+    existentes (`ids_iniciales`) para que los historicos no avisen nunca. En
+    barridos siguientes solo lee; los ids nuevos se marcan con
+    `_marcar_bloqueado` despues de enviar. Con `escribir=False` (simulacion)
+    no crea ni toca la marca.
+    """
+    path = _path_bloqueados(root)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    if not escribir and not os.path.exists(path):
+        return True, set()
+    with open(path, "a+" if escribir else "r", encoding="utf-8") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        f.seek(0)  # en modo append el cursor arranca al final
+        lineas = [line.strip() for line in f if line.strip()]
+        vistos = {line for line in lineas if line != BLOQ_INICIAL}
+        inicial = BLOQ_INICIAL not in lineas
+        if inicial and escribir:
+            f.write(BLOQ_INICIAL + "\n")
+            for id_ in sorted(set(ids_iniciales)):
+                if id_ not in vistos:
+                    f.write(id_ + "\n")
+                    vistos.add(id_)
+    return inicial, vistos
+
+
+def _marcar_bloqueado(root: str, id_: str) -> None:
+    """Anota el id del pedido bloqueado bajo lock (un aviso por pedido)."""
+    path = _path_bloqueados(root)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "a+", encoding="utf-8") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        f.seek(0)
+        vistos = {line.strip() for line in f if line.strip()}
+        if id_ not in vistos:
+            f.write(id_ + "\n")
+
+
+def _comando_reintento(root: str, dato: dict) -> str:
+    """Comando canonico para reencolar el pedido bloqueado, desde su propio JSON."""
+    def q(clave):
+        return shlex.quote(str(dato.get(clave) or ""))
+
+    return (f"python3 scripts/inbox.py lanzar {shlex.quote(root)} "
+            f"--pm {q('pm')} --ticket {q('ticket')} --prompt {q('prompt')} "
+            f"--repo {q('project')} --retry")
+
+
+def avisar_bloqueados(root: str, en_seco: bool = False) -> list[str]:
+    """Avisa una vez al PM dueño y al PO de cada `.json.blocked` nuevo.
+
+    El texto trae el `error` literal del JSON y el comando de reintento
+    construido con sus campos (`ticket`, `pm`, `prompt`, `project`). En el
+    primer barrido todos los `.blocked` existentes se marcan sin avisar:
+    solo avisan los nuevos. La marca persistente por id de pedido vive en
+    `.aviso-bloqueado` con flock, igual que `.aviso-dev`.
+    """
+    pedidos: list[tuple[str, dict]] = []
+    for path in sorted(glob.glob(os.path.join(root, ".lanzar", "*.json.blocked"))):
+        try:
+            with open(path, encoding="utf-8") as f:
+                dato = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if not isinstance(dato, dict):
+            continue
+        id_ = dato.get("id") or os.path.basename(path)[:-len(".json.blocked")]
+        pedidos.append((str(id_), dato))
+    inicial, vistos = _marca_bloqueados(root, [id_ for id_, _ in pedidos],
+                                        escribir=not en_seco)
+    if inicial:
+        return []  # historicos: marcados sin avisar (o solo reportados en seco)
+    lines: list[str] = []
+    for id_, dato in pedidos:
+        if id_ in vistos:
+            continue
+        ticket = dato.get("ticket") or id_
+        pm = dato.get("pm") or "PO"
+        error = dato.get("error") or "(sin motivo)"
+        texto = (f"[bloqueo] {ticket} ({id_}): lanzamiento bloqueado. "
+                 f"Motivo: {error}. "
+                 f"Reintento: {_comando_reintento(root, dato)}.")
+        if en_seco:
+            lines.append(f"avisaría {pm} y PO {id_} {ticket}: bloqueo nuevo")
+            continue
+        try:
+            inbox.send(root, pm, "lanzador", texto)
+        except Exception as e:
+            lines.append(f"aviso falló {id_} ({pm}): {e}")
+            continue
+        try:
+            inbox.send(root, "PO", "lanzador", texto)
+        except Exception as e:
+            lines.append(f"aviso falló {id_} (PO): {e}")
+            continue
+        _marcar_bloqueado(root, id_)
+        lines.append(f"{pm} PO {id_} {ticket}: aviso de bloqueo")
+    return lines
+
+
 def reap_borrados(h, root: str, en_seco: bool = False,
                   ahora_ms: int | None = None) -> list[str]:
     """Archiva y borra sesiones que ya cumplieron su funcion.
@@ -718,6 +831,7 @@ def ciclo(h, root: str, en_seco: bool = False, entregar=None,
     harness, como pares `(etiqueta, fn() -> lineas)` que corren al final."""
     pasos = [
         ("aviso-dev", lambda: avisar_terminados(h, root, en_seco=en_seco)),
+        ("aviso-bloqueado", lambda: avisar_bloqueados(root, en_seco=en_seco)),
         (None, lambda: reap_borrados(h, root, en_seco=en_seco)),
         ("vigilante", lambda: vigilar_turnos(h, root, en_seco=en_seco)),
         ("form-colgado", lambda: barrer_forms_colgados(h, root, en_seco=en_seco,

@@ -159,6 +159,90 @@ class DevInactivoTest(unittest.TestCase):
         self.assertEqual(vigilar.avisar_terminados(self.h, self.root), [])
         self.assertEqual(self.avisos(), [])
 
+    # -- punto 2: lanzamiento bloqueado -----------------------------------
+    def bloqueado(self, ticket="BLOQ-1", id_=None,
+                  error="instala las entradas canónicas antes de lanzar"):
+        id_ = id_ or f"{ticket}--PM-t--20261123000000-1"
+        dato = {"id": id_, "pm": "PM-t", "ticket": ticket,
+                "prompt": "/tmp/prompt-dev.md", "project": "/tmp/repo-app",
+                "status": "blocked", "error": error}
+        with open(os.path.join(self.root, ".lanzar", id_ + ".json.blocked"),
+                  "w", encoding="utf-8") as f:
+            json.dump(dato, f)
+        return id_, dato
+
+    def avisos_po(self):
+        return [m.text for m in inbox.messages(self.root, "PO") if m.unread]
+
+    def marca(self):
+        with open(os.path.join(self.root, ".lanzar", ".aviso-bloqueado"),
+                  encoding="utf-8") as f:
+            return [line.strip() for line in f if line.strip()]
+
+    # -- candado 1 --------------------------------------------------------
+    def test_bloqueado_nuevo_avisa_pm_y_po_una_vez_con_error_y_reintento(self):
+        self.assertEqual(vigilar.avisar_bloqueados(self.root), [])  # barrido inicial
+        id_, dato = self.bloqueado()
+        lines = vigilar.avisar_bloqueados(self.root)
+        self.assertEqual(len(lines), 1, lines)
+        pm = self.avisos()
+        po = self.avisos_po()
+        self.assertEqual(len(pm), 1, pm)
+        self.assertEqual(len(po), 1, po)
+        self.assertEqual(pm[0], po[0])
+        self.assertIn(dato["error"], pm[0])  # motivo literal
+        self.assertIn("scripts/inbox.py lanzar", pm[0])
+        for campo in (dato["ticket"], dato["pm"], dato["prompt"],
+                      dato["project"], "--retry"):
+            self.assertIn(campo, pm[0])
+        self.assertIn(id_, self.marca())
+        # el barrido siguiente no lo repite
+        self.assertEqual(vigilar.avisar_bloqueados(self.root), [])
+        self.assertEqual(len(self.avisos()), 1)
+        self.assertEqual(len(self.avisos_po()), 1)
+
+    # -- candado 2 --------------------------------------------------------
+    def test_bloqueado_historico_no_avisa(self):
+        id_, _ = self.bloqueado()
+        self.assertEqual(vigilar.avisar_bloqueados(self.root), [])  # lo marca sin avisar
+        self.assertEqual(self.avisos(), [])
+        self.assertEqual(self.avisos_po(), [])
+        self.assertIn(id_, self.marca())
+        self.assertEqual(vigilar.avisar_bloqueados(self.root), [])
+        self.assertEqual(self.avisos(), [])
+        self.assertEqual(self.avisos_po(), [])
+
+    # -- candado 3 --------------------------------------------------------
+    def test_solo_bloqueados_nuevos_avisan_tras_el_barrido_inicial(self):
+        self.bloqueado(ticket="HIST", id_="HIST--PM-t--1")
+        self.assertEqual(vigilar.avisar_bloqueados(self.root), [])
+        _, dato = self.bloqueado(ticket="NUEVO", id_="NUEVO--PM-t--2",
+                                 error="fallo de preparación")
+        self.assertEqual(len(vigilar.avisar_bloqueados(self.root)), 1)
+        pm = self.avisos()
+        self.assertEqual(len(pm), 1, pm)
+        self.assertIn("NUEVO", pm[0])
+        self.assertIn(dato["error"], pm[0])
+        self.assertNotIn("HIST--PM-t--1", pm[0])  # el historico no se reavisa
+        self.assertEqual(len(self.avisos_po()), 1)
+        self.assertEqual(vigilar.avisar_bloqueados(self.root), [])
+        self.assertEqual(len(self.avisos()), 1)
+        self.assertEqual(len(self.avisos_po()), 1)
+
+    def test_bloqueado_en_seco_no_envia_ni_marca(self):
+        self.assertEqual(vigilar.avisar_bloqueados(self.root), [])  # inicializa la marca
+        id_, _ = self.bloqueado()
+        lines = vigilar.avisar_bloqueados(self.root, en_seco=True)
+        self.assertEqual(len(lines), 1, lines)
+        self.assertEqual(self.avisos(), [])
+        self.assertEqual(self.avisos_po(), [])
+        self.assertNotIn(id_, self.marca())
+        # la corrida real avisa una vez y marca
+        self.assertEqual(len(vigilar.avisar_bloqueados(self.root)), 1)
+        self.assertEqual(len(self.avisos()), 1)
+        self.assertEqual(len(self.avisos_po()), 1)
+        self.assertIn(id_, self.marca())
+
 
 if __name__ == "__main__":
     unittest.main()
