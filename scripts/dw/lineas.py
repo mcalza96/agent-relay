@@ -334,8 +334,15 @@ def _revertir_integra(root: str, entry: dict, motivo: str) -> str | None:
 
 
 
-def sync_line(root: str, name: str) -> dict:
-    """Trae origin/main a la línea con merge: nunca reescribe los SHA ya integrados."""
+def sync_line(root: str, name: str, *, abort_on_conflict: bool = False) -> dict:
+    """Trae origin/main a la línea con merge: nunca reescribe los SHA ya integrados.
+
+    Con `abort_on_conflict=True` (lanzamiento automático) el merge conflictivo que
+    ESTA sincronización inició se aborta bajo el mismo `launch_lock` en que se
+    inició. El manual (`linea sincronizar`) conserva su conducta: deja el merge
+    para resolver a mano. Un merge ajeno lo rechaza `_on_line` antes de iniciar
+    ningún merge, así que nunca se aborta por el texto de un error.
+    """
     import inbox
     proyecto = line(root, name)["project"]
     # GATE-FUERA-CANDADO: la red (fetch) corre fuera del candado; dentro se
@@ -343,16 +350,26 @@ def sync_line(root: str, name: str) -> dict:
     git(proyecto, "fetch", "origin", "main")
     with inbox.launch_lock(root):
         ln = line(root, name)
-        _on_line(ln)
+        _on_line(ln)  # merge ajeno en curso ⇒ propaga, sin abortar nada
         main = git(ln["project"], "rev-parse", "refs/remotes/origin/main")
         directory = ln["directory"]
-        if not _ancestor(ln["project"], main, git(directory, "rev-parse", "HEAD")):
+        head = git(directory, "rev-parse", "HEAD")
+        if not _ancestor(ln["project"], main, head):
             done = subprocess.run(["git", "-C", directory, "merge", "--no-ff", "-m",
                                    f"Sincroniza {ln['branch']} con main {main[:12]}", main],
                                   capture_output=True, text=True)
             if done.returncode:
-                raise ValueError(f"conflicto al sincronizar {ln['branch']} con main: resuélvelo en {directory}, "
-                                 "haz git add y git commit, y repite linea sincronizar")
+                if not abort_on_conflict:
+                    raise ValueError(f"conflicto al sincronizar {ln['branch']} con main: resuélvelo en {directory}, "
+                                     "haz git add y git commit, y repite linea sincronizar")
+                # Conflicto iniciado por esta sincronización: abortar DENTRO del candado.
+                archivos = git(directory, "diff", "--name-only", "--diff-filter=U").splitlines()
+                git(directory, "merge", "--abort")
+                if git(directory, "rev-parse", "HEAD") != head:
+                    raise ValueError(f"conflicto al sincronizar {ln['branch']}; merge abortado pero la línea cambió de SHA")
+                detalle = ", ".join(archivos) if archivos else "sin archivos listados"
+                raise ValueError(f"conflicto al sincronizar {ln['branch']} con origin/main; merge abortado, "
+                                 f"línea intacta ({head[:12]}): {detalle}")
         return {"linea": name, "head": git(directory, "rev-parse", "HEAD"), "main": main}
 
 
