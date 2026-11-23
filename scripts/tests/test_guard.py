@@ -147,6 +147,11 @@ class GuardGitTest(unittest.TestCase):
             (f"git -C {S} stash", "", True),
             (f"mv {S}/scripts/pm_sessions.py /tmp/x/", "", True),
             (f"rm -rf {S}/scripts/tmp", "", True),
+            # R2 (M-2994): el primer word va entre comillas y sigue siendo el comando.
+            (f'"rm" -rf {S}/scripts/tmp', "", True),
+            (f'"mv" {S}/scripts/pm_sessions.py /tmp/x/', "", True),
+            (f'rm -rf "{S}/scripts/tmp"', "", True),
+            (f'git -C "{S}" reset --hard origin/main', "", True),
             (f"python3 {S}/scripts/inbox.py send inbox --msg \"el comando rm no aplica\"", "", False),
             (f"python3 {S}/scripts/inbox.py send inbox --msg \"menciona mv en el texto\"", "", False),
             ("git reset --hard origin/main", S, True),
