@@ -16,7 +16,7 @@ import sys
 import time
 from .gate import _CANDADO_GLOBAL_RE, _candados_borrados, _carga_1m, _clasificar_total, _comando_incremental, _correr_en_temporal, _fallos_unittest, _forma_descubrimiento, _gate_base_de, _modulos_afectados, _previa_fusion, _registrar_gate, _registrar_total, _rojo_sin_fix, _suite_vacia, _traer_revision, _via_sin_regate, gate
 from .aprobaciones import exigir as _exigir_aprobacion
-from .lineas import _line_requests, _line_path, _revertir_integra, close_line, discard_line
+from .lineas import _borrar_rama_remota, _line_requests, _line_path, _revertir_integra, close_line, discard_line
 from .nucleo import SOLO_LECTURA, _ancestor, _binding, _clean, _commit, _entry, _gitdir, _id, _idle, _integrated, _manual, _retirar_worktree, _traer_main, close_command, git, lane, metadata, receipt, sync_main
 from .registro import _pedido_de_pr, _pedidos_de_pr, _preview_pr
 
@@ -346,29 +346,6 @@ def close(root: str, request_id: str, integrated_sha: str, db_path: str, synchro
         if texto:
             print(texto, file=sys.stderr)
         return data
-
-
-def _borrar_rama_remota(project: str, rama: str) -> str | None:
-    """Borra origin/<rama> solo cuando su tip está contenido en origin/main."""
-    ref = f"refs/remotes/origin/{rama}"
-    if subprocess.run(["git", "-C", project, "rev-parse", "--verify", ref],
-                      capture_output=True).returncode:
-        return None
-    remota_sha = git(project, "rev-parse", ref)
-    try:
-        integrada = _ancestor(project, remota_sha, git(project, "rev-parse", "refs/remotes/origin/main"))
-    except ValueError:
-        integrada = False
-    if not integrada:
-        return "rama remota con commits fuera de origin/main: no se borra"
-    try:
-        git(project, "push", "origin", "--delete", rama)
-    except ValueError as exc:
-        if "does not exist" not in str(exc) and "not found" not in str(exc).lower():
-            raise
-    subprocess.run(["git", "-C", project, "fetch", "origin", "--prune", "--quiet"], capture_output=True)
-    return None
-
 
 
 def _al_dia(project: str, number: int, head: str, candados_ok: str | None = None, *,
