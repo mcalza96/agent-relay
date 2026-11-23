@@ -34,8 +34,9 @@ def politica(project: str, ui: bool = True) -> list[str]:
 def _ui_de_pr(root: str, pr: int) -> bool | None:
     """¿Tiene UI este PR? None si no hay entrega registrada que lo diga.
 
-    Un preview real (PID/puerto) es navegable; `--sin-preview` o ausencia de
-    preview es un cambio sin UI. Es el dato del PR que elige la política.
+    Solo `--sin-preview` (clave `preview` presente y vacía) declara un cambio
+    sin UI. Un preview real (PID/puerto) y la clave `preview` AUSENTE son UI:
+    el estado previo al registro del preview exige po y tecnica (fail closed).
     """
     from .nucleo import receipt
     from .registro import _pedidos_de_pr
@@ -51,7 +52,7 @@ def _ui_de_pr(root: str, pr: int) -> bool | None:
         if datos.get("pr") != pr:
             continue
         encontrado = True
-        if datos.get("preview"):
+        if "preview" not in datos or datos["preview"]:
             return True
     return False if encontrado else None
 

@@ -1,4 +1,4 @@
-"""MERGE-AUTO · seis candados del merge con la última firma.
+"""MERGE-AUTO · candados del merge con la última firma y de la decisión UI (fail closed).
 
 Todo con dobles (protocolo-tests M-49): ni git ni gh ni suites reales. Reales
 son `aprobar`, `exigir`, `politica`, `mergear`, `_merge_pr` y el registro en
@@ -45,7 +45,9 @@ class MergeAutoTest(unittest.TestCase):
         self.tree = "f" * 40
         self.directorio = str(base / ".scrum-worktrees" / "app" / PID)
         self._lanzamiento()
-        self._receipt()
+        # Default del candado: `--sin-preview` explícito. Los tests que prueban
+        # UI deben escribir el recibo sin la clave `preview` a propósito.
+        self._receipt(preview=None)
 
     def _lanzamiento(self):
         fila = {"id": PID, "project": str(self.project), "branch": f"dev/{PID}",
@@ -135,6 +137,29 @@ class MergeAutoTest(unittest.TestCase):
             mergear.assert_called_once()
         with self.assertRaisesRegex(ValueError, "no exigida"):
             self._firmar("PO")
+
+    def test_preview_ausente_falla_cerrado_y_solo_tecnica_no_mergea(self):
+        self._receipt()  # sin clave `preview`: estado de toda PR con UI
+        with patch.object(dw_cierre, "mergear") as mergear:
+            self._firmar("claude")
+        mergear.assert_not_called()
+        with self.assertRaisesRegex(ValueError, "faltan aprobaciones po"):
+            aprobaciones.exigir(str(self.project), str(self.root), PR, self.sha)
+
+    def test_sin_preview_registrado_con_tecnica_mergea(self):
+        self._receipt(preview=None)  # --sin-preview: clave presente en null
+        with patch.object(dw_cierre, "mergear", return_value={"status": "closed"}) as mergear:
+            fila = self._firmar("claude")
+        mergear.assert_called_once()
+        self.assertEqual(fila["merge_auto"]["estado"], "mergeado")
+
+    def test_preview_real_con_tecnica_sin_po_no_mergea(self):
+        self._receipt(preview={"pid": 9, "port": 3111, "sha": self.sha})
+        with patch.object(dw_cierre, "mergear") as mergear:
+            self._firmar("claude")
+        mergear.assert_not_called()
+        with self.assertRaisesRegex(ValueError, "faltan aprobaciones po"):
+            aprobaciones.exigir(str(self.project), str(self.root), PR, self.sha)
 
     def test_mergear_sin_preview_no_rechaza_en_modo_auto(self):
         with patch.object(dw_cierre, "_entry", side_effect=self._entry_doble), \
