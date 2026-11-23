@@ -186,6 +186,7 @@ test ! -e "{self.base}/gate-red"
 
     def integrate(self, entry):
         self.git('merge','--ff-only',entry['branch'])
+        self.git('update-ref','refs/remotes/origin/main','refs/heads/main')  # M-277: integrado significa en origin/main
 
     def evict_gate_cache(self):
         # GATE-CACHE: registrar-pr ya dejó el árbol verde en la caché (scrum-gate-verde) y
@@ -424,9 +425,19 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         self.assertTrue(Path(e['directory']).exists())
         self.assertIn(e['branch'],self.git('branch','--list'))
 
-    def test_sin_registro_de_preview_no_cierra(self):
+    def test_sin_registro_de_preview_cierra_si_esta_en_main(self):
+        # Ampliación 2: sin sellos de pr/preview pero con el commit en main,
+        # cerrar retira igual y lo registra como integracion-en-main.
         e=self.launch();sha=self.commit(e)
         dw_entrega.deliver(str(self.root),e['id'],sha,e['directory']);self.integrate(e)
+        result=self.close(e)
+        self.assertEqual(result['status'],'closed')
+        self.assertEqual(result['cerrado-por'],f"integracion-en-main {self.git('rev-parse','main')}")
+        self.assertFalse(Path(e['directory']).exists())
+
+    def test_sin_registro_de_preview_fuera_de_main_rechaza(self):
+        e=self.launch();sha=self.commit(e)
+        dw_entrega.deliver(str(self.root),e['id'],sha,e['directory'])
         with self.assertRaisesRegex(ValueError,'falta registrar preview'):self.close(e)
         self.assertTrue(Path(e['directory']).exists())
 
