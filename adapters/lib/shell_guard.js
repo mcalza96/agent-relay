@@ -23,19 +23,23 @@ export function logBloqueo(root, sessionID, cmd, regla, extra = "") {
 
 export function shellSegments(cmd, fueraDeComillas = false) {
   const segments = [], words = [];
-  let word = "", quote = null, started = false;
+  let word = "", quote = null, started = false, conservarComillas = false;
+  // El comando (primer word del segmento) se lee aunque vaya entre comillas; solo se
+  // descarta el texto entre comillas de los argumentos (M-2994 / R2).
+  const conservar = () => !fueraDeComillas || (words.length === 0 && !started);
   const flush = () => { if (started) words.push(word); word = ""; started = false; };
   for (let i = 0; i < cmd.length; i++) {
     const c = cmd[i];
     if (c === "\\" && quote !== "'") {
       const escaped = cmd[++i] || "";
-      if (!fueraDeComillas || !quote) { word += escaped; started = true; }
+      if (!quote || conservarComillas) { word += escaped; started = true; }
     } else if (quote) {
       if (c === quote) quote = null;
-      else if (!fueraDeComillas) word += c;
+      else if (conservarComillas) word += c;
     } else if (c === '"' || c === "'") {
+      conservarComillas = conservar();
       quote = c;
-      if (!fueraDeComillas) started = true;
+      if (conservarComillas) started = true;
     } else if (/[;&|\n]/.test(c)) {
       flush(); segments.push(words.splice(0));
     } else if (/\s/.test(c)) flush();
