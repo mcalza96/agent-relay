@@ -16,7 +16,8 @@ import sys
 import time
 from .gate import _CANDADO_GLOBAL_RE, _candados_borrados, _carga_1m, _clasificar_total, _comando_incremental, _correr_en_temporal, _fallos_unittest, _forma_descubrimiento, _gate_base_de, _modulos_afectados, _previa_fusion, _registrar_gate, _registrar_total, _rojo_sin_fix, _suite_vacia, _traer_revision, _via_sin_regate, gate
 from .aprobaciones import exigir as _exigir_aprobacion
-from .lineas import _line_requests, _line_path, _revertir_integra, close_line, discard_line
+from .aprobaciones import _registrar_candados_ok, _sesion_firma
+from .lineas import _borrar_rama_remota, _line_requests, _line_path, _revertir_integra, close_line, discard_line
 from .nucleo import SOLO_LECTURA, _ancestor, _binding, _clean, _commit, _entry, _gitdir, _id, _idle, _integrated, _manual, _retirar_worktree, _traer_main, close_command, git, lane, metadata, receipt, sync_main
 from .registro import _pedido_de_pr, _pedidos_de_pr, _preview_pr
 
@@ -335,20 +336,9 @@ def close(root: str, request_id: str, integrated_sha: str, db_path: str, synchro
         _retirar_worktree(project, directory)
         if actual is not None:
             git(project, "update-ref", "-d", branch_ref, actual)
-        if subprocess.run(["git", "-C", project, "rev-parse", "--verify",
-                           f"refs/remotes/origin/{entry['branch']}"],
-                          capture_output=True).returncode == 0:
-            remota_sha = git(project, "rev-parse", f"refs/remotes/origin/{entry['branch']}")
-            if _en_main(remota_sha):
-                try:
-                    git(project, "push", "origin", "--delete", entry["branch"])
-                except ValueError as exc:
-                    if "does not exist" not in str(exc) and "not found" not in str(exc).lower():
-                        raise
-                subprocess.run(["git", "-C", project, "fetch", "origin", "--prune", "--quiet"],
-                               capture_output=True)
-            else:
-                data["rama-remota"] = "rama remota con commits fuera de origin/main: no se borra"
+        motivo = _borrar_rama_remota(project, entry["branch"])
+        if motivo:
+            data["rama-remota"] = motivo
         # El cierre libera recursos igual; lo que no puede pasar es que un
         # «integrado sin desplegar» (p. ej. cupo del hosting) quede invisible.
         data.update(status="closed", despliegue=estado_despliegue)
@@ -357,7 +347,6 @@ def close(root: str, request_id: str, integrated_sha: str, db_path: str, synchro
         if texto:
             print(texto, file=sys.stderr)
         return data
-
 
 
 def _al_dia(project: str, number: int, head: str, candados_ok: str | None = None, *,
@@ -703,20 +692,6 @@ def _merge_pr(project: str, number: int, head, candados_ok: str | None = None, *
 
 
 
-def _registrar_candados_ok(root: str, request_id: str, motivo: str | None) -> None:
-    """Deja el motivo de --candados-ok en el recibo antes del merge (CANDADOS-GATE)."""
-    import inbox
-    motivo = (motivo or "").strip()
-    if not motivo:
-        return
-    with inbox.launch_lock(root):
-        path = receipt(root, request_id)
-        data = json.loads(path.read_text())
-        data["candados_ok"] = motivo
-        inbox.write_request(str(path), data)
-
-
-
 def _exigir_rojo_registrado(data: dict, number: int) -> None:
     """El PR debe traer el rojo de registrar-pr o la excepción declarada.
 
@@ -894,6 +869,7 @@ def retoque(root: str, pr: int, candados_ok: str | None = None, *,
     import inbox
     import pr_watch
     import despliegue
+    firma = _sesion_firma(root) if (candados_ok or "").strip() or (sin_rojo or "").strip() else None
     proyectos = {e["project"] for e in inbox.launch_records(root) if e.get("project")}
     if len(proyectos) != 1:
         raise ValueError(f"retoque: el buzón no apunta a un único proyecto ({len(proyectos)})")
@@ -919,6 +895,8 @@ def retoque(root: str, pr: int, candados_ok: str | None = None, *,
     return {"pr": pr, "retoque": True, "head": head, "integrado": sha,
             "candados_ok": (candados_ok or "").strip() or None,
             "sin_rojo": (sin_rojo or "").strip() or None,
+            "firma": ({"buzon": firma[0], "harness": firma[1], "sesion": firma[2]}
+                      if firma is not None else None),
             "despliegue": despliegue.estado(project, sha)}
 
 
