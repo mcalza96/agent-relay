@@ -174,8 +174,10 @@ def _correr_con_tope(args: list, cwd: str, env: dict | None, tope: int) -> tuple
 
 
 
-def _verdes(project: str, tree: str, marcar: bool = False) -> bool:
+def _verdes(project: str, tree: str, marcar: bool = False, *, git_fn=None) -> bool:
     """Único punto de caché por árbol: dice si ya pasó y, con `marcar`, lo anota."""
+    if git_fn is not None:
+        git = git_fn  # el llamador puede pasar su `git` (tests con dobles)
     ruta = Path(git(project, "rev-parse", "--path-format=absolute", "--git-common-dir")) / "scrum-gate-verde"
     verde = ruta.is_file() and tree in ruta.read_text().split()
     if marcar and not verde:
@@ -202,10 +204,8 @@ def gate(project: str, sha: str, ticket: str | None = None, pr: int | None = Non
     si hay JUnit; [] si verde; None si no se identificaron), `clase` (PREFERENTES: prioridad al pedir cupo),
     `espera_s`, `duracion_s`, `resultado`
     ok|rojo|tope, `carga_1m` al partir).
-    `espera_s` es lo que el cupo tardó en conseguirse y `duracion_s` la
-    corrida sola (QTEST-6 paso 7: antes la duración incluía la espera).
-    El registro
-    es best-effort (ver `_registrar_gate`); con caché verde no corre la suite
+    `espera_s` es lo que el cupo tardó en conseguirse y `duracion_s` la corrida sola (QTEST-6 paso 7: antes la duración incluía la espera).
+    El registro es best-effort (ver `_registrar_gate`); con caché verde no corre la suite
     y, si recibe `etapa`, deja fila `cache` (cubre al post-merge).
     MERGE-ETAPAS: `etapa` (p. ej. "fusionado") marca la fila del gate que corre
     dentro de mergear, sin cambiar el veredicto.
@@ -215,6 +215,8 @@ def gate(project: str, sha: str, ticket: str | None = None, pr: int | None = Non
     """
     tip = _commit(project, sha)
     tree = git(project, "rev-parse", f"{tip}^{{tree}}")
+    if etapa == "entrega" and gate_base is None:
+        gate_base = git(project, "rev-parse", "refs/remotes/origin/main^{commit}")
     fila = {"inicio": datetime.now().astimezone().isoformat(timespec="seconds"),
             "proyecto": os.path.basename(os.path.abspath(project)),
             "ticket": ticket, "pr": pr, "clase": clase, "sha": tip, "tree": tree,
@@ -1100,12 +1102,12 @@ def _traer_revision(project: str, number: int, head: str) -> None:
 
 
 def _gate_base_de(project: str, pr: int, head: str) -> str | None:
-    """G del head gateado: `gate_base` de su última fila de gate.
+    """G del head gateado: `gate_base` de su última fila verde de gate.
 
-    Última fila en gates.jsonl con ese (proyecto, pr, sha == head), de gate
-    completo (sin `etapa`, resultado ok) o incremental (`etapa` incremental,
-    resultado ok-incremental). None si no hay (filas viejas sin `sha` ni
-    `gate_base`, o head sin gate registrado): sin G no hay vía rápida.
+    Completo (sin etapa, ok), incremental (ok-incremental) o entrega (pr null,
+    identificado por sha, ok). La entrega no exige pr: la vía de reúso tras
+    entregar necesita su G. None sin G (filas viejas o head sin gate): sin
+    vía rápida.
     """
     import gestion
     ruta = os.path.join(gestion.raiz_gestion(project), ".sesiones", GATES)
@@ -1121,20 +1123,18 @@ def _gate_base_de(project: str, pr: int, head: str) -> str | None:
             fila = json.loads(linea)
         except ValueError:
             continue
-        if fila.get("proyecto") != nombre or fila.get("pr") != pr:
+        etapa = fila.get("etapa")
+        if fila.get("proyecto") != nombre or fila.get("sha") != head:
             continue
-        if fila.get("sha") != head:
+        if etapa not in (None, "incremental", "entrega"):
             continue
-        if fila.get("etapa") is None:
-            if fila.get("resultado") != "ok":
-                continue
-        elif fila.get("etapa") == "incremental":
-            if fila.get("resultado") != "ok-incremental":
-                continue
-        else:
+        # Entrega: pr null, se identifica por sha (la vía de reúso la necesita).
+        if etapa != "entrega" and fila.get("pr") != pr:
             continue
-        if fila.get("gate_base"):
-            base = fila["gate_base"]
+        esperado = "ok-incremental" if etapa == "incremental" else "ok"
+        if fila.get("resultado") != esperado or not fila.get("gate_base"):
+            continue
+        base = fila["gate_base"]
     return base
 
 

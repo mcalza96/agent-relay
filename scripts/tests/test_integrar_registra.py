@@ -16,6 +16,7 @@ son falsas; reales son `integrate`, `_pr_abierta_de_linea`, `_via_sin_regate` y
 """
 import contextlib
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -65,17 +66,16 @@ class Fixture(unittest.TestCase):
         (ticket / "T-1.md").write_text("# T-1\n\nclase: mejora\n\n## Files\n\n- x.py\n")
         self.gates = self.gestion / ".sesiones" / "gates.jsonl"
 
-    def _fila_gate(self, sha, *, resultado="ok", etapa=None, gate_base=G, tree=TREE, pr=7):
-        fila = {"inicio": "2026-11-22T22:00:00-03:00", "proyecto": "app",
-                "ticket": "T-1", "pr": pr, "sha": sha, "tree": tree,
-                "fallos": [], "resultado": resultado, "modo": "completa",
-                "tests": {"corridos": 10, "fallidos": 0, "errores": 0}}
-        if etapa is not None:
-            fila["etapa"] = etapa
-        if gate_base is not None:
-            fila["gate_base"] = gate_base
-        with self.gates.open("a", encoding="utf-8") as f:
-            f.write(json.dumps(fila) + "\n")
+    def _fila_entrega(self, sha):
+        """La fila la escribe el código real: dw_gate.gate(..., etapa='entrega')."""
+        with patch.object(dw_gate, "git", side_effect=self._git_gate()), \
+             patch.object(dw_gate, "_commit", side_effect=lambda _p, s: s), \
+             patch.object(dw_gate, "_verdes", return_value=False), \
+             patch.object(dw_gate, "_carga_1m", return_value=0.0), \
+             patch.object(dw_gate, "_verificar_gate",
+                          return_value=(0, None, "Ran 10 tests in 0.001s\nOK\n")), \
+             patch("suite_semaforo.con_cupo", lambda **kw: contextlib.nullcontext(0.0)):
+            dw_gate.gate(self.project, sha, ticket=self.entry["ticket"], etapa="entrega")
 
     def _recibo(self, **extra):
         data = {k: self.entry[k] for k in
@@ -85,9 +85,15 @@ class Fixture(unittest.TestCase):
         inbox.write_request(str(dw_nucleo.receipt(self.root, self.entry["id"])), data)
         return data
 
-    @staticmethod
-    def _git_diff(m="ajeno.txt\n", p="mio.txt\n"):
+    def _git_gate(self, m="ajeno.txt\n", p="mio.txt\n"):
         def falso(project, *args):
+            if args[:1] == ("rev-parse",):
+                if args[1].endswith("^{tree}"):
+                    return TREE
+                if args == ("rev-parse", "refs/remotes/origin/main^{commit}"):
+                    return G
+                if args == ("rev-parse", "--path-format=absolute", "--git-common-dir"):
+                    return self.gitdir
             if args[:1] == ("merge-base",):
                 return MB
             if args[:2] == ("diff", "--name-only"):
@@ -107,8 +113,8 @@ class Fixture(unittest.TestCase):
 
 class ViaSinRegateTest(Fixture):
     def test_gate_sha_generalizado_encuentra_la_base_de_la_entrega(self):
-        self._fila_gate(COMMIT)  # entrega verde con G
-        with patch.object(dw_gate, "git", side_effect=self._git_diff()), \
+        self._fila_entrega(COMMIT)  # entrega verde con G
+        with patch.object(dw_gate, "git", side_effect=self._git_gate()), \
              patch.object(dw_gate, "_ancestor", return_value=True):
             self.assertEqual(
                 dw_gate._via_sin_regate(self.project, 7, HEAD, MAIN, gate_sha=COMMIT),
@@ -120,9 +126,9 @@ class ViaSinRegateTest(Fixture):
 class GateReutilizadoTest(Fixture):
     def _reutilizado(self, *, m="ajeno.txt\n", p="mio.txt\n", con_gate=True):
         if con_gate:
-            self._fila_gate(COMMIT)
+            self._fila_entrega(COMMIT)
         with patch.object(dw_registro, "git", side_effect=self._git_registro), \
-             patch.object(dw_gate, "git", side_effect=self._git_diff(m, p)), \
+             patch.object(dw_gate, "git", side_effect=self._git_gate(m, p)), \
              patch.object(dw_gate, "_ancestor", return_value=True):
             return dw_registro._gate_reutilizado(self.project, 7, HEAD, MAIN, COMMIT)
 
@@ -132,7 +138,8 @@ class GateReutilizadoTest(Fixture):
         self.assertEqual((fila["resultado"], fila["motivo"]), ("cache", "sin-regate"))
         self.assertEqual((fila["sha"], fila["origen"], fila["gate_base"]),
                          (HEAD, COMMIT, G))
-        self.assertEqual(fila["tests"], {"corridos": 10, "fallidos": 0, "errores": 0})
+        self.assertEqual(fila["tests"],
+                         {"corridos": 10, "fallidos": 0, "errores": 0, "saltados": 0})
 
     def test_solape_con_main_si_corre(self):
         self.assertIsNone(self._reutilizado(m="mio.txt\n", p="mio.txt\n"))
@@ -144,9 +151,10 @@ class GateReutilizadoTest(Fixture):
         self.assertIsNone(self._reutilizado(con_gate=False))
 
     def test_arbol_ya_verde_no_corre_y_deja_fila_cache(self):
-        self._fila_gate(COMMIT)
+        self._fila_entrega(COMMIT)
         Path(self.gitdir, "scrum-gate-verde").write_text(TREE + "\n")
         with patch.object(dw_registro, "git", side_effect=self._git_registro), \
+             patch.object(dw_gate, "git", side_effect=self._git_gate()), \
              patch.object(dw_gate, "_via_sin_regate",
                           side_effect=AssertionError("el árbol responde antes")):
             fila = dw_registro._gate_reutilizado(self.project, 7, HEAD, MAIN, COMMIT)
@@ -207,6 +215,17 @@ class IntegrarRegistraTest(Fixture):
         data.update(status="closed", pr=211, linea="n", commit=COMMIT)
         inbox.write_request(str(dw_nucleo.receipt(self.root, otro["id"])), data)
         self.assertEqual(dw_lineas._pr_abierta_de_linea(self.root, "n"), 211)
+
+    def test_pr_abierta_de_linea_usa_el_recibo_mas_reciente(self):
+        for pedido, pr, cuando in (("T-0--PM-test--000", 211, 1000),
+                                   ("T-1--PM-test--001", 214, 2000)):
+            data = {k: self.entry[k] for k in
+                    ("id", "project", "branch", "base", "gestion", "directory", "session")}
+            data.update(id=pedido, status="delivered", commit=COMMIT, linea="n", pr=pr)
+            ruta = dw_nucleo.receipt(self.root, pedido)
+            inbox.write_request(str(ruta), data)
+            os.utime(ruta, (cuando, cuando))
+        self.assertEqual(dw_lineas._pr_abierta_de_linea(self.root, "n"), 214)
 
 
 class RegistroSinRegateTest(Fixture):

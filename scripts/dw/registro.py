@@ -9,7 +9,7 @@ import os
 import re
 import sys
 from .congela import _congelado
-from .gate import _gate_registro, _previa_fusion, _registrar_gate, _rojo_sin_fix, _traer_revision, _via_sin_regate
+from .gate import _gate_registro, _previa_fusion, _registrar_gate, _rojo_sin_fix, _traer_revision, _verdes, _via_sin_regate
 from .lineas import _line_requests, sync_line
 from .nucleo import DECISIONES, _ancestor, _commit, _entry, _integrated, _reporte, _ruta_ticket, _seccion, git, line, receipt
 
@@ -293,8 +293,7 @@ def _gate_reutilizado(project: str, pr: int, head: str, main: str,
     from datetime import datetime
     import gestion
     tree = git(project, "rev-parse", f"{head}^{{tree}}")
-    verdes = Path(git(project, "rev-parse", "--path-format=absolute", "--git-common-dir")) / "scrum-gate-verde"
-    por_arbol = verdes.is_file() and tree in verdes.read_text().split()
+    por_arbol = _verdes(project, tree, git_fn=git)
     g = None
     if not por_arbol:
         pasa, g, _detalle = _via_sin_regate(project, pr, head, main, gate_sha=gate_sha)
