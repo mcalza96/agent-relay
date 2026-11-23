@@ -1,17 +1,19 @@
 """Candados ROJO-REUSO: el rojo-sin-fix no se repite por un main que avanzó
 sin tocar el PR, ni en paralelo.
 
-Un veredicto cacheado (B0, H0) vale para (B1, H1) si los tests del PR no
-cambiaron y ningún archivo que cambió en main entre B0 y B1 toca lo que
-prueba el PR (M ∩ P = ∅, sin COMPARTIDOS, vía `_m_p_compartidos`). Un solo
-registro a la vez por head (`.sesiones/rojo-<sha12>.lock`): el segundo espera
-y lee la caché del primero. Cada fila nueva trae `base`, `head` y `cache`.
+Un veredicto cacheado (B0, H0) vale para (B1, H1) si el conjunto de tests
+DEL PR es el mismo en ambos pares (no vacío, blobs idénticos) y ningún
+archivo que cambió en main entre B0 y B1 toca lo que prueba el PR
+(M ∩ P = ∅, sin COMPARTIDOS, vía `_m_p_compartidos`). Un solo registro a la
+vez por head (`.sesiones/rojo-<sha12>.lock`): el segundo espera y lee la
+caché del primero. Cada fila nueva trae `base`, `head` y `cache`.
 """
 import json
 import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -21,6 +23,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 from integracion import salta_en_rapido  # noqa: E402
 
 from dw import gate as dw_gate  # noqa: E402
+from dw import rojo as dw_rojo  # noqa: E402
 
 TEST_QUE_DETECTA = "import unittest, src\nclass T(unittest.TestCase):\n    def test_f(self): self.assertEqual(src.f(), 2)\n"
 
@@ -156,6 +159,79 @@ class RojoReusoTest(unittest.TestCase):
         fila = self.filas()[-1]
         self.assertEqual((fila["resultado"], fila["base"], fila["head"], fila["cache"], fila["motivo"]),
                          ("excepcion", self.b0, head_solo, None, "solo formato"))
+
+    def test_pr_sin_tests_no_reusa_veredicto_ajeno(self):
+        # Técnica R2.1 (bloqueante, M-984): el veredicto (B0, H0) es del PR,
+        # no de main. Main mergea el PR (B1) y PR-B sale de B1 cambiando solo
+        # src_b.py, SIN tests: no reusa el veredicto ajeno, corre y falla por
+        # falta de tests (antes daba True por M∩P=∅ y pasaba como "reuso").
+        self.assertIsNone(self.rojo(self.b0, self.h0))
+        self.git("-c", "user.name=t", "-c", "user.email=t@t",
+                 "merge", "-q", "--no-ff", "-m", "merge pr", "pr")
+        b1 = self.git("rev-parse", "HEAD")
+        self.git("checkout", "-qb", "pr-b")
+        hb = self.commit({"src_b.py": "def g(): return 1\n"})
+        with patch.object(dw_gate, "_correr_en_temporal",
+                          wraps=dw_gate._correr_en_temporal) as correr:
+            with self.assertRaises(ValueError) as ctx:
+                self.rojo(b1, hb)
+        self.assertIn("no agrega ni modifica tests", str(ctx.exception))
+        self.assertEqual(correr.call_count, 0)
+        self.assertFalse([f for f in self.filas()
+                          if f["head"] == hb and f["cache"] == "reuso"])
+
+    def test_merge_de_main_con_test_ajeno_reusa(self):
+        # Técnica R2.2: H1 = merge de main en H0 con un test ajeno cambiado
+        # en main. El conjunto de tests DEL PR no cambió (mismo conjunto no
+        # vacío, blobs idénticos): reusa sin correr. El H0..H1 viejo veía el
+        # test ajeno que trajo la sincronización y recorría.
+        self.assertIsNone(self.rojo(self.b0, self.h0))
+        self.git("checkout", "-q", "main")
+        b1 = self.commit({"test_base.py": (
+            "import unittest, src\nclass B(unittest.TestCase):\n    def test_existe(self): self.assertTrue(callable(src.f))  # ajeno\n")})
+        self.git("checkout", "-q", "pr")
+        self.git("-c", "user.name=t", "-c", "user.email=t@t",
+                 "merge", "-q", "-m", "sync main", "main")
+        h1 = self.git("rev-parse", "HEAD")
+        with patch.object(dw_gate, "_correr_en_temporal",
+                          wraps=dw_gate._correr_en_temporal) as correr:
+            self.assertIsNone(self.rojo(b1, h1))
+        self.assertEqual(correr.call_count, 0)
+        fila = self.filas()[-1]
+        self.assertEqual((fila["base"], fila["head"], fila["cache"], fila["resultado"]),
+                         (b1, h1, "reuso", "rojo"))
+
+
+@salta_en_rapido
+class RojoCandadoHuerfanoTest(unittest.TestCase):
+    """Menor 1 (técnica R2): un lock sin pid legible y viejo se reclama, no gira."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        base = Path(self.tmp.name)
+        self.repo = str(base / "app")
+        os.makedirs(self.repo)
+        self.gestion = str(base / "gestion")
+        os.makedirs(self.gestion)
+        Path(self.repo, ".scrum.toml").write_text('gestion = "%s"\n' % self.gestion)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_candado_huerfano_sin_pid_se_reclama(self):
+        head = "ab" * 20
+        lock = dw_rojo._candado_rojo_ruta(self.repo, head)
+        os.makedirs(os.path.dirname(lock), exist_ok=True)
+        os.mkdir(lock)
+        viejo = time.time() - (dw_rojo._CANDADO_ROJO_HUERFANO_S + 60)
+        os.utime(lock, (viejo, viejo))
+        dw_gate._tomar_candado_rojo(self.repo, head)  # vuelve, no gira para siempre
+        try:
+            with open(os.path.join(lock, "pid"), encoding="utf-8") as f:
+                self.assertEqual(f.read().strip(), str(os.getpid()))
+        finally:
+            dw_gate._soltar_candado_rojo(self.repo, head)
+        self.assertFalse(os.path.exists(lock))
 
 
 @salta_en_rapido
