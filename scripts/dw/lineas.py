@@ -16,6 +16,27 @@ TOPE_LINEA = 5  # dueño, 2026-11-10: el PR de la línea se abre al cerrarla o c
 
 
 
+def _borrar_rama_remota(project: str, rama: str) -> str | None:
+    """Borra origin/<rama> solo cuando su tip está contenido en origin/main."""
+    ref = f"refs/remotes/origin/{rama}"
+    if subprocess.run(["git", "-C", project, "rev-parse", "--verify", ref], capture_output=True).returncode:
+        return None
+    remota_sha = git(project, "rev-parse", ref)
+    try:
+        integrada = _ancestor(project, remota_sha, git(project, "rev-parse", "refs/remotes/origin/main"))
+    except ValueError:
+        integrada = False
+    if not integrada:
+        return "rama remota con commits fuera de origin/main: no se borra"
+    try:
+        git(project, "push", "origin", "--delete", rama)
+    except ValueError as exc:
+        if "does not exist" not in str(exc) and "not found" not in str(exc).lower():
+            raise
+    subprocess.run(["git", "-C", project, "fetch", "origin", "--prune", "--quiet"], capture_output=True)
+    return None
+
+
 def _line_requests(root: str, name: str) -> list[dict]:
     found = []
     for path in sorted((Path(root) / ".lanzar").glob("*.delivery")):
@@ -395,8 +416,10 @@ def close_line(root: str, name: str, integrated_sha: str, db_path: str, synchron
         return ln
     project = ln["project"]
     sha = _commit(project, integrated_sha)
-    head = git(project, "rev-parse", f"refs/heads/{ln['branch']}")
-    if not _ancestor(project, head, sha):
+    branch_ref = f"refs/heads/{ln['branch']}"
+    local = subprocess.run(["git", "-C", project, "rev-parse", "--verify", branch_ref], capture_output=True, text=True)
+    head = local.stdout.strip() if local.returncode == 0 else None
+    if head and not _ancestor(project, head, sha):
         raise ValueError(f"{ln['branch']} no está contenida en {sha[:12]} por ascendencia: mergea su PR con "
                          "merge commit (no squash ni rebase) y repite")
     if synchronize:
@@ -414,10 +437,36 @@ def close_line(root: str, name: str, integrated_sha: str, db_path: str, synchron
                 raise ValueError("la línea avanzó durante el cierre")
             git(project, "worktree", "unlock", directory)
             git(project, "worktree", "remove", directory)
-        git(project, "update-ref", "-d", f"refs/heads/{ln['branch']}", head)
+        if head:
+            subprocess.run(["git", "-C", project, "update-ref", "-d", branch_ref, head], check=True)
+        motivo = _borrar_rama_remota(project, ln["branch"])
         ln.update(status="closed", closed=sha, cerrados=closed, sin_integrar=left)
+        if motivo:
+            ln["rama-remota"] = motivo
         inbox.write_request(str(path), ln)
         return ln
+
+
+def prune_closed_remote_branches(root: str) -> dict:
+    """Borra ramas remotas integradas de líneas closed; nunca examina otras."""
+    import inbox
+    borradas, conservadas = [], []
+    for path in sorted((Path(root) / ".lineas").glob("*.json")):
+        try:
+            ln = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        if ln.get("status") != "closed":
+            continue
+        motivo = _borrar_rama_remota(ln["project"], ln["branch"])
+        if motivo:
+            ln["rama-remota"] = motivo
+            conservadas.append(ln["linea"])
+        else:
+            ln.pop("rama-remota", None)
+            borradas.append(ln["linea"])
+        inbox.write_request(str(path), ln)
+    return {"borradas": borradas, "conservadas": conservadas}
 
 
 def discard_line(root: str, name: str, reason: str) -> dict:

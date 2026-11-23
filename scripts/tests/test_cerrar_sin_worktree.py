@@ -18,7 +18,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from dw import cierre as dw_cierre
+from dw import cierre as dw_cierre, lineas as dw_lineas
 import inbox
 
 
@@ -135,12 +135,15 @@ class CerrarSinWorktreeUnitTest(unittest.TestCase):
         pila.enter_context(patch.object(dw_cierre, "_idle", return_value=None))
         pila.enter_context(patch.object(dw_cierre, "_commit", side_effect=lambda proyecto, valor: valor))
         pila.enter_context(patch.object(dw_cierre, "git", side_effect=git_falso))
+        pila.enter_context(patch.object(dw_lineas, "git", side_effect=git_falso))
         pila.enter_context(patch("subprocess.run", side_effect=run_falso))
         pila.enter_context(patch.object(dw_cierre, "metadata",
                                         return_value={k: self.entry[k] for k in
                                                       ("id", "project", "branch", "base", "gestion", "directory")}))
         pila.enter_context(patch.object(dw_cierre, "_clean", side_effect=clean_falso))
         pila.enter_context(patch.object(dw_cierre, "_integrated", side_effect=integrated_falso))
+        pila.enter_context(patch.object(dw_lineas, "_ancestor",
+                                        side_effect=lambda proyecto, viejo, nuevo: (viejo, nuevo) in en_main_set))
         pila.enter_context(patch.object(dw_cierre, "_ancestor",
                                         side_effect=lambda proyecto, viejo, nuevo: (viejo, nuevo) in en_main_set))
         pila.enter_context(patch.object(inbox, "launch_lock"))
