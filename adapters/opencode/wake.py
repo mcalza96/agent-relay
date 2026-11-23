@@ -727,13 +727,13 @@ def reap_finished(repo: str, db_path: str = DB) -> list[str]:
                 continue
             if not wake_nucleo._is_dev(parent_id, title):
                 continue
-            out = _last_idle_outcome(db, sid)
-            if out != "succeeded":
-                continue
             if not idle or now_ms - idle > u["recent_ms"]:  # old news: the check runs every minute
                 continue
-            # solo sesiones de lanzar/log (si hay log, filtra)
+            # El registro del buzón prueba pertenencia al repo; sin él no se consulta historial.
             if sid not in log_sids:
+                continue
+            out = _last_idle_outcome(db, sid)
+            if out != "succeeded":
                 continue
             candidates.append((sid, title, parent_id, idle))
     finally:
