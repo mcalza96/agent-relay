@@ -51,8 +51,8 @@ def _directorio() -> str:
     return base
 
 
-def _ruta(indice: int) -> str:
-    return os.path.join(_directorio(), f"cupo-{indice}")
+def _ruta(indice: int, directorio: str | None = None) -> str:
+    return os.path.join(directorio or _directorio(), f"cupo-{indice}")
 
 
 def _pid_ruta(ruta: str) -> str:
@@ -71,9 +71,9 @@ def _vivo(pid: int) -> bool:
     return True
 
 
-def _dueno_de(indice: int) -> int:
+def _dueno_de(indice: int, directorio: str | None = None) -> int:
     try:
-        with open(_pid_ruta(_ruta(indice)), encoding="utf-8") as f:
+        with open(_pid_ruta(_ruta(indice, directorio)), encoding="utf-8") as f:
             return int(f.read().strip())
     except (OSError, ValueError):
         return 0
@@ -116,12 +116,12 @@ def _tomar(ruta: str) -> bool:
 
 
 @contextlib.contextmanager
-def _turno():
+def _turno(directorio: str | None = None):
     """Serializa marcas y cambios de cupo, solo durante la decisión de admisión."""
-    directorio = Path(_directorio())
-    with (directorio / ".turno").open("a") as candado:
+    base = Path(directorio or _directorio())
+    with (base / ".turno").open("a") as candado:
         fcntl.flock(candado, fcntl.LOCK_EX)
-        yield directorio
+        yield base
 
 
 def intentar() -> int | None:
@@ -169,12 +169,17 @@ def adquirir(intervalo: float = 0.2, *, preferente: bool = False) -> tuple:
                 marca.unlink(missing_ok=True)
 
 
-def liberar(indice: int) -> None:
-    """Suelta el cupo propio; best-effort, nunca lanza."""
+def liberar(indice: int, directorio: str | None = None) -> None:
+    """Suelta el cupo propio en `directorio` (el de origen, no el vigente).
+
+    Tras el aislamiento de tests, `SCRUM_SUITES_DIR` cambia después de tomar
+    el cupo: soltar con `_directorio()` vigente dejaría el `cupo-N` real
+    huérfano. El llamador que tomó el cupo conoce su directorio y lo pasa.
+    """
     try:
-        with _turno():
-            if _dueno_de(indice) == os.getpid():
-                ruta = _ruta(indice)
+        with _turno(directorio):
+            if _dueno_de(indice, directorio) == os.getpid():
+                ruta = _ruta(indice, directorio)
                 os.remove(_pid_ruta(ruta))
                 os.rmdir(ruta)
     except OSError:
@@ -213,7 +218,7 @@ def con_cupo(*, preferente: bool = False):
             if _PILA[posicion] == (indice, True, directorio):
                 del _PILA[posicion]
                 break
-        liberar(indice)
+        liberar(indice, directorio)
 
 
 def reclamar_para_suite(argv, entorno=None):
@@ -257,9 +262,9 @@ def soltar_reclamo() -> None:
     """Suelta el reclamo del guard; el heredado no libera el cupo del padre."""
     if not _PILA:
         return
-    indice, propio, _dir = _PILA.pop()
+    indice, propio, directorio = _PILA.pop()
     if propio:
-        liberar(indice)
+        liberar(indice, directorio)
 
 
 def es_suite_completa(argv) -> bool:
