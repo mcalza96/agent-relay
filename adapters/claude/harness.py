@@ -1,28 +1,34 @@
-"""Puerto Claude Code: las primitivas de vigilancia contra el CLI (paso 3).
+"""Puerto Claude Code: las primitivas de vigilancia contra el CLI.
 
 El nucleo (`scripts/vigilar.py`) decide la politica; este adapter solo la
-ejecuta leyendo el transcript del CLI y entregando por `claude --resume`.
+ejecuta leyendo el transcript del CLI y mandando comandos al CLI
+(`claude stop`, `claude agents --json`, `claude rm`, `claude --bg`).
 Solo sesiones CLI: una sesion de app no se despierta ni se informa como
 viva (el driver ya se negaba ante ellas).
 
-Capacidades honestas: basica + historial. Sin `interrumpir` (el CLI no lo
-expone), sin `preguntas` (sin API de forms), sin `borrar` ni `archivar`
-(borrar transcripts rompe el CLI) y sin `lanzar`/`instalar_guard` (pasos
-4-5): todo eso falla como no soportado y el nucleo lo dice en el log.
+Capacidades verificadas contra Claude Code 2.1.330 (PARIDAD-CLAUDE):
+basica, historial, interrumpir (`stop`), preguntas (`agents --json`;
+cancelar no soportado: `stop` corta la sesion), borrar (`rm` + copia del
+transcript) y lanzar (`--bg`).
+`instalar_guard` queda `pendiente GUARD-PUERTO`: lo cubre otro ticket.
+Las demas brechas son `pendiente HARNESS-MATRIZ-F2`.
 
 La muerte la informa el adapter: registrada sin transcript es `muerta`
 (solo el adapter sabe si queda algo que reanudar).
 
-`crear` acepta dobles (`proyectos`, `correr`, `ocupada_fn`): los unitarios
-nunca tocan el CLI real ni `pgrep`.
+`crear` acepta dobles (`proyectos`, `correr`, `ocupada_fn`, `binario`):
+los unitarios nunca tocan el CLI real ni `pgrep`.
 """
 from __future__ import annotations
 
 import datetime
 import glob
+import gzip
 import importlib.util as _ilu
 import json
 import os
+import shutil
+import subprocess
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../scripts"))
@@ -31,13 +37,13 @@ import inbox  # noqa: E402
 import pm_sessions  # noqa: E402
 
 CAPACIDADES = puerto.matriz(
-    {puerto.INTERRUMPIR: "PARIDAD-CLAUDE", puerto.PREGUNTAS: "PARIDAD-CLAUDE",
-     puerto.BORRAR: "PARIDAD-CLAUDE", puerto.LANZAR: "PARIDAD-CLAUDE",
-     puerto.GUARD: "GUARD-PUERTO",
+    {puerto.GUARD: "GUARD-PUERTO",
      puerto.ENTORNO: "HARNESS-MATRIZ-F2", puerto.PERMISOS_RESUME: "HARNESS-MATRIZ-F2",
      puerto.MODELO_POR_ROL: "HARNESS-MATRIZ-F2", puerto.CUOTA: "HARNESS-MATRIZ-F2",
      puerto.ANCLA_COMPACTACION: "HARNESS-MATRIZ-F2"},
-    "scripts/tests/test_harness_contrato.py::ContratoParametrizadoTest (claude, dobles)")
+    "claude 2.1.330: stop/agents --json/rm/--bg; "
+    "scripts/tests/test_puerto_adapters.py::ClaudePuertoTest (dobles)")
+BINARIO_HUMO = "claude"
 
 _WAKE = None
 
@@ -55,9 +61,25 @@ def _wake():
     return _WAKE
 
 
-def crear(root: str, capacidades=None, proyectos=None, correr=None, ocupada_fn=None):
+def crear(root: str, capacidades=None, proyectos=None, correr=None, ocupada_fn=None,
+          binario=None):
     return Claude(root, capacidades, proyectos=proyectos, correr=correr,
-                  ocupada_fn=ocupada_fn)
+                  ocupada_fn=ocupada_fn, binario=binario)
+
+
+def _session_id(linea: str) -> str | None:
+    """Saca el sid de una linea del stream de `claude --bg` (o del doble)."""
+    try:
+        evento = json.loads(linea)
+    except ValueError:
+        return None
+    if not isinstance(evento, dict):
+        return None
+    for clave in ("session_id", "sessionId", "sessionID"):
+        sid = evento.get(clave)
+        if isinstance(sid, str) and sid:
+            return sid
+    return None
 
 
 def _iso(ts) -> str:
@@ -70,6 +92,24 @@ def _iso(ts) -> str:
             timespec="seconds")
     except (OverflowError, OSError, ValueError):
         return ""
+
+
+def _iso_ms(ms) -> str:
+    """`claude agents --json` da el reloj en milisegundos."""
+    if not ms:
+        return ""
+    try:
+        return datetime.datetime.fromtimestamp(ms / 1000, tz=datetime.timezone.utc).isoformat(
+            timespec="seconds")
+    except (OverflowError, OSError, ValueError):
+        return ""
+
+
+def _esperando(agente: dict) -> bool:
+    """Un agente con entrada pendiente es una pregunta abierta (2.1.330)."""
+    return (agente.get("status") == "waiting"
+            or agente.get("state") == "blocked"
+            or "input needed" in (agente.get("waitingFor") or "").lower())
 
 
 def _entradas(path: str):
@@ -101,13 +141,55 @@ class Claude(puerto.Harness):
     CAPACIDADES = frozenset(k for k, v in CAPACIDADES.items() if v["estado"] == "verificado")
 
     def __init__(self, root: str, capacidades=None, proyectos=None, correr=None,
-                 ocupada_fn=None):
+                 ocupada_fn=None, binario=None):
         super().__init__(root, capacidades)
         self._proyectos = proyectos
         self._correr = correr
         self._ocupada_fn = ocupada_fn
+        self._binario = binario
 
     # -- internas -------------------------------------------------------
+    def _bin_cli(self) -> str:
+        return self._binario or shutil.which("claude") or _wake().claude()
+
+    def _cli(self, argumentos: list):
+        """Corre un subcomando del CLI. `correr` es el doble de los tests."""
+        cmd = [self._bin_cli(), *argumentos]
+        if self._correr is not None:
+            r = self._correr(cmd)
+        else:
+            r = subprocess.run(cmd, stdin=subprocess.DEVNULL,
+                               capture_output=True, text=True)
+        if getattr(r, "returncode", 0) != 0:
+            salida = (getattr(r, "stderr", "") or getattr(r, "stdout", "")
+                      or f"exit {r.returncode}")
+            raise RuntimeError(str(salida).strip())
+        return r
+
+    def _agentes(self) -> list:
+        """`claude agents --json`: estado real de sesiones interactivas y bg."""
+        try:
+            datos = json.loads(getattr(self._cli(["agents", "--json"]), "stdout", "") or "[]")
+        except ValueError:
+            return []
+        return datos if isinstance(datos, list) else []
+
+    def _id_corto(self, sid: str) -> str:
+        """El id que `stop`/`rm` entienden (8 chars) desde el sessionId completo."""
+        for agente in self._agentes():
+            if agente.get("sessionId") == sid and agente.get("id"):
+                return agente["id"]
+        return sid
+
+    def _viva(self, sid: str) -> str:
+        """Transcript de una sesion CLI viva; si no, SesionMuerta."""
+        if sid not in self._registrados():
+            raise puerto.SesionMuerta(f"sesion muerta {sid!r}")
+        path = self._transcript(sid)
+        if path is None or _wake().es_de_app(sid, path):
+            raise puerto.SesionMuerta(f"sesion muerta {sid!r}")
+        return path
+
     def _registrados(self) -> dict:
         """{sid: buzon} registrados para este harness."""
         out = {}
@@ -250,3 +332,52 @@ class Claude(puerto.Harness):
                 cuando = ""
         return {"prompt": prompt, "herramientas": herramientas, "shell": shell,
                 "cuando": cuando}
+
+    # -- control de turno -----------------------------------------------
+    def interrumpir(self, sid: str) -> bool:
+        puerto.exigir(self._capacidades, puerto.INTERRUMPIR, "interrumpir")
+        self._viva(sid)
+        if not self._ocupada(sid):
+            return False
+        self._cli(["stop", self._id_corto(sid)])
+        return True
+
+    # -- preguntas ------------------------------------------------------
+    def preguntas(self, sid: str) -> list:
+        puerto.exigir(self._capacidades, puerto.PREGUNTAS, "preguntas")
+        self._viva(sid)
+        return [{"id": a["id"], "texto": a.get("waitingFor") or "",
+                 "desde": _iso_ms(a.get("startedAt"))}
+                for a in self._agentes()
+                if a.get("sessionId") == sid and a.get("id") and _esperando(a)]
+
+    def cancelar_pregunta(self, sid: str, qid: str) -> bool:
+        puerto.exigir(self._capacidades, puerto.PREGUNTAS, "cancelar_pregunta")
+        raise puerto.NoSoportado(
+            "claude no puede cancelar una pregunta sola: stop <id> corta la sesion")
+
+    # -- archivo y borrado ----------------------------------------------
+    def archivar(self, sid: str, destino: str) -> str:
+        puerto.exigir(self._capacidades, puerto.BORRAR, "archivar")
+        path = self._transcript(sid)
+        if path is None:
+            raise KeyError(f"sesion desconocida {sid!r}")
+        os.makedirs(destino, exist_ok=True)
+        with open(path, "rb") as origen, gzip.open(
+                os.path.join(destino, sid + ".jsonl.gz"), "wb") as copia:
+            shutil.copyfileobj(origen, copia)
+        return destino
+
+    def borrar(self, sid: str) -> bool:
+        puerto.exigir(self._capacidades, puerto.BORRAR, "borrar")
+        if sid not in self._registrados():
+            return False
+        self._cli(["rm", self._id_corto(sid)])
+        return True
+
+    # -- lanzamiento ----------------------------------------------------
+    def lanzar(self, pedido: dict) -> str:
+        puerto.exigir(self._capacidades, puerto.LANZAR, "lanzar")
+        binario = pedido.get("binario") or self._bin_cli()
+        cmd = [binario, "--bg", "-n", pedido["titulo"]]
+        return puerto.lanzar_proceso(pedido, cmd, _session_id)
