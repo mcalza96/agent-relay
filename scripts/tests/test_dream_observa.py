@@ -8,10 +8,13 @@ import contextlib
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
+
 from integracion import integracion
 
 HERE = os.path.dirname(__file__)
@@ -269,6 +272,19 @@ class TestCli(Base):
         self.gestion = os.path.join(self.tmp.name, "gestion")
         os.makedirs(os.path.join(self.gestion, "inbox", ".lanzar"))
         os.makedirs(os.path.join(self.gestion, ".sesiones"))
+        # Aislamiento del historial (ACELERAR-DREAM-OBSERVA): la tabla
+        # leía el git del checkout vía `observa._repo_dream` y cada caso
+        # pagaba el `git log` del historial real. El temporal no tiene
+        # `.git`: `observa_escapes` falla en voz baja y la fila 20 sale
+        # CIEGA sin consultar el checkout.
+        self.repo_checkout = os.path.realpath(observa._repo_dream())
+        self.repo_aislado = tempfile.mkdtemp(
+            prefix="observa-sin-historial-")
+        self.addCleanup(shutil.rmtree, self.repo_aislado, True)
+        parche = mock.patch.object(observa, "_repo_dream",
+                                   return_value=self.repo_aislado)
+        parche.start()
+        self.addCleanup(parche.stop)
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -310,6 +326,45 @@ class TestCli(Base):
             rc = dream.main(["observa", self.gestion])
         self.assertEqual(rc, 0)
         self.assertIn("1 segundo-plano: bloqueos=3", buf.getvalue())
+
+    def test_tabla_y_cli_no_consultan_historial_del_checkout(self):
+        """Candado: tabla y CLI nunca consultan el git del checkout.
+
+        Con el fixture anterior (`_repo_dream` sin aislar) es rojo: los
+        `git` corren con cwd en el checkout. Con el fixture aislado es
+        verde: todo `git` corre en el temporal sin historial.
+        """
+        aislado = os.path.realpath(self.repo_aislado)
+        self.assertEqual(os.path.realpath(observa._repo_dream()), aislado)
+        self.assertNotEqual(aislado, self.repo_checkout)
+        vistos = []
+        real_run = subprocess.run
+
+        def espia(*args, **kwargs):
+            cmd = list(args[0] if args else kwargs.get("args", []))
+            if cmd[:1] == ["git"]:
+                vistos.append(os.path.realpath(
+                    kwargs.get("cwd") or os.getcwd()))
+            return real_run(*args, **kwargs)
+
+        with mock.patch.object(subprocess, "run", side_effect=espia):
+            observa.observa(self.gestion)
+            self.escribir("inbox/.bloqueos.log", BLOQ)
+            self.escribir(".sesiones/gates.jsonl",
+                         "\n".join(json.dumps(f) for f in GATES) + "\n")
+            self.escribir("inbox/.lanzar/tick.log", TICKS)
+            self.escribir("inbox/.wakes.log", WAKES)
+            self.escribir("inbox/.wake-bloqueos.log", WAKE_BLOQ)
+            self.escribir("inbox/PM-calidad.md", BUZON_PM)
+            observa.observa(self.gestion)
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = dream.main(["observa", self.gestion])
+            self.assertEqual(rc, 0)
+        self.assertEqual(len(vistos), 3)
+        for cwd in vistos:
+            self.assertEqual(cwd, aislado,
+                             f"git fuera del repo aislado: {cwd}")
 
 
 if __name__ == "__main__":
