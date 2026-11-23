@@ -362,37 +362,45 @@ def cuota_hasta(root: str, harness: str, ahora=None):
     return hasta if hasta > ahora else None
 
 
-def devs_sin_entregar(root: str, harness: str) -> list[dict]:
-    """Pedidos VIVOS de este harness al agotarse la cuota (criterio de lanzables).
+# -- ESTADO-PEDIDO: un solo predicado de vida, una sola politica ---------------
+MAX_GLOBAL = 10  # el tope del cupo vive aqui: lo leen lanzar y lanzables
+ENTREGA_TERMINAL = ("closed", "superseded", "descartado", "finished", "verified")
 
-    Reutiliza las piezas canónicas de `lanzables._activos_por_pm`: la tupla
-    `ENTREGA_TERMINAL` y `devs_procesados` (el marcador `.aviso-dev` del reap).
-    Importes perezosos dentro de la funcion porque `lanzables` importa `inbox`.
-    No se duplica la definición de «terminal» ni la de «procesado».
-    """
-    from inbox import devs_procesados  # perezoso: inbox importa lanzables
-    from lanzables import ENTREGA_TERMINAL  # perezoso: lanzables importa inbox
 
-    procesados = devs_procesados(root)
-    out = []
-    qdir = os.path.join(root, ".lanzar")
-    for entry in inbox.launch_records(root):
-        # Sin campo harness no sabemos de cuál es: el núcleo no puede nombrar
-        # el default (candado HARNESS-PUERTO); esos pedidos quedan fuera.
-        if entry.get("harness") != harness:
-            continue
-        sid = entry.get("session")
-        if not sid or not entry.get("id"):
-            continue
-        if sid in procesados or entry.get("status") in ENTREGA_TERMINAL:
-            continue
+def estado_pedido(entry: dict, root: str, db_path: str | None = None, puerto=None) -> str:
+    """Vida del pedido: `vivo`, `terminal` o `desconocido`. Unico filtro del nucleo."""
+    pid, sid = entry.get("id"), entry.get("session")
+    if (entry.get("status") in ENTREGA_TERMINAL
+            or (pid and os.path.exists(os.path.join(root, ".lanzar", pid + ".delivery")))
+            or (sid and sid in inbox.devs_procesados(root))):
+        estado = "terminal"
+    else:
+        if not pid:
+            return "desconocido"  # sin id no hay observacion ni archivo fiables
         try:
-            with open(os.path.join(qdir, entry["id"] + ".delivery"), encoding="utf-8") as f:
-                if json.load(f).get("status") in ENTREGA_TERMINAL:
-                    continue
-        except (OSError, ValueError):
-            pass
-        out.append(entry)
+            if puerto is None:
+                from lanzar import _puerto  # perezoso: lanzar importa wake_nucleo
+                puerto = _puerto(entry, root, db_path=db_path)
+            estado = "vivo" if puerto.activas(root, [entry]) else "terminal"
+        except Exception:
+            return "desconocido"  # sin puerto que responda, no se inventa vida
+    return estado
+
+
+def vivo_para(estado: str, cupo: bool) -> bool:
+    """Politica fail-closed unica: `desconocido` cuenta solo para el cupo."""
+    return estado == "vivo" or (cupo and estado == "desconocido")
+
+
+def devs_sin_entregar(root: str, harness: str) -> list[dict]:
+    """Pedidos VIVOS de este harness al agotarse la cuota (criterio unico)."""
+    out = []
+    for entry in inbox.launch_records(root):
+        # Sin campo harness no sabemos de cuál es (candado HARNESS-PUERTO).
+        if entry.get("harness") != harness or not entry.get("session"):
+            continue
+        if vivo_para(estado_pedido(entry, root), cupo=False):
+            out.append(entry)
     return out
 
 

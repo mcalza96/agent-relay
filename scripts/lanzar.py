@@ -35,7 +35,7 @@ import dev_worktree  # noqa: E402
 import relay  # noqa: E402
 import wake_nucleo  # noqa: E402
 
-MAX_GLOBAL = 10
+MAX_GLOBAL = wake_nucleo.MAX_GLOBAL  # un solo tope, definido en el nucleo
 # Nombre del harness propio y observaciones que leen su DB/claims: los inyecta
 # el adapter al cargarse (ver adapters/opencode/lanzar.py). Ninguno es una
 # decisión de política: son datos y observaciones del runtime. El núcleo no
@@ -115,14 +115,8 @@ def _active_counts(root: str, db_path: str | None = None) -> tuple[int, dict[str
             entry = json.load(f)
         if entry.get("id") not in logged_ids:
             reservations.append(entry)
-    active = []
-    for entry in entries:
-        try:
-            vivos = _puerto(entry, root, db_path=db_path).activas(root, [entry])
-        except Exception:
-            # Ante un fallo del puerto, cuenta: no inventar cupos libres.
-            vivos = [entry]
-        active.extend(vivos)
+    active = [e for e in entries
+              if wake_nucleo.vivo_para(wake_nucleo.estado_pedido(e, root, db_path), cupo=True)]
     active += reservations
     counts: dict[str, int] = {}
     for e in active:
