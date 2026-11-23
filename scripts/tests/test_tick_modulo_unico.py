@@ -13,6 +13,8 @@ import sys
 import tempfile
 import unittest
 
+from integracion import integracion
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 ADAPTER = os.path.normpath(os.path.join(HERE, "../../adapters/opencode/lanzar.py"))
 
@@ -29,6 +31,7 @@ print(lanzar is sys.modules["lanzar_nucleo"], lanzar.PROPIO)
 """
 
 
+@integracion
 class TickModuloUnico(unittest.TestCase):
     def test_import_lanzar_en_el_tick_es_el_nucleo_configurado(self):
         with tempfile.TemporaryDirectory() as cwd:
