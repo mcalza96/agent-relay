@@ -20,6 +20,7 @@ import subprocess
 
 import despertar_nucleo as nucleo  # noqa: E402
 import gestion  # noqa: E402
+import harness as puerto  # noqa: E402
 import inbox  # noqa: E402
 import pm_sessions  # noqa: E402
 import umbrales  # noqa: E402
@@ -321,3 +322,139 @@ def worktrees(repo: str) -> list[str]:
                          capture_output=True, text=True).stdout
     return [os.path.realpath(line[9:]) for line in out.splitlines()
             if line.startswith("worktree ")][1:]
+
+
+# -- CUOTA-AGOTADA: pausa por harness, aviso unico y reanudacion ---------------
+# El nucleo no nombra ningun proveedor: cada adapter le entrega ya parseada la
+# hora de reanudacion y la lista de devs sin entrega. Todo lo que sigue es
+# politica comun (marca, aviso, salto, reencolado), sin texto de proveedor.
+
+CUOTA_PREFIJO = ".cuota-"
+CUOTA_DESTINATARIOS = ("claude", "PO")
+_CUOTA_ANOTADA: set[tuple] = set()  # una linea por episodio, no por buzón
+
+
+def ruta_cuota(root: str, harness: str) -> str:
+    """La marca `<buzon>/.cuota-<harness>` (el nombre viene de los datos)."""
+    if not puerto.NOMBRE_RE.match(harness or ""):
+        raise ValueError(f"harness invalido {harness!r}")
+    return os.path.join(root, CUOTA_PREFIJO + harness)
+
+
+def _comparables(hasta, ahora):
+    """Mismo tz (o mismo naive) para comparar sin sorpresas con dobles de test."""
+    if hasta.tzinfo is None and ahora.tzinfo is not None:
+        hasta = hasta.replace(tzinfo=ahora.tzinfo)
+    elif hasta.tzinfo is not None and ahora.tzinfo is None:
+        hasta = hasta.astimezone(datetime.timezone.utc).replace(tzinfo=None)
+    return hasta, ahora
+
+
+def cuota_hasta(root: str, harness: str, ahora=None):
+    """Hora vigente de la marca, o None si no hay marca o ya paso."""
+    ahora = ahora or datetime.datetime.now().astimezone()
+    try:
+        with open(ruta_cuota(root, harness), encoding="utf-8") as f:
+            hasta = datetime.datetime.fromisoformat(json.load(f)["hasta"])
+        hasta, ahora = _comparables(hasta, ahora)
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return hasta if hasta > ahora else None
+
+
+def devs_sin_entregar(root: str, harness: str) -> list[dict]:
+    """Pedidos lanzados por este harness con sesion y sin recibo `.delivery`."""
+    out = []
+    qdir = os.path.join(root, ".lanzar")
+    for entry in inbox.launch_records(root):
+        # Sin campo harness no sabemos de cuál es: el núcleo no puede nombrar
+        # el default (candado HARNESS-PUERTO); esos pedidos quedan fuera.
+        if entry.get("harness") != harness:
+            continue
+        if not entry.get("session") or not entry.get("id"):
+            continue
+        if os.path.exists(os.path.join(qdir, entry["id"] + ".delivery")):
+            continue
+        out.append(entry)
+    return out
+
+
+def texto_aviso_cuota(harness: str, hasta, sesiones) -> str:
+    """El unico texto del aviso; no trae lenguaje de ningun proveedor."""
+    hora = hasta.isoformat(timespec="seconds")
+    ids = ", ".join(s for s in sesiones if s) or "(ninguno)"
+    return (f"[aviso] cuota de {harness} agotada; se reanuda {hora}; "
+            f"{len(list(sesiones))} devs murieron sin entregar: {ids}")
+
+
+def atender_cuota(root: str, harness: str, reanudar, sesiones=None,
+                  ahora=None, enviar=None) -> bool:
+    """Escribe la marca y avisa una sola vez; True si creo la marca."""
+    enviar = enviar or inbox.send
+    with inbox.launch_lock(root):
+        ruta = ruta_cuota(root, harness)
+        if os.path.exists(ruta):
+            return False  # dos turnos fallidos, un solo aviso
+        ids = list(sesiones) if sesiones is not None else [
+            e["session"] for e in devs_sin_entregar(root, harness)]
+        marca = {"harness": harness, "hasta": reanudar.isoformat(), "sesiones": ids}
+        with open(ruta, "w", encoding="utf-8") as f:
+            json.dump(marca, f, ensure_ascii=False)
+        texto = texto_aviso_cuota(harness, reanudar, ids)
+        for dest in CUOTA_DESTINATARIOS:
+            try:
+                enviar(root, dest, "cuota", texto)
+            except Exception:
+                pass  # la marca ya impide reenviar: un solo aviso por episodio
+        return True
+
+
+def saltar_cuota(root: str, buzon: str, harness: str, ahora=None):
+    """Si la cuota sigue agotada, anota el motivo en el log y devuelve la hora.
+
+    Nunca escribe al buzón: el aviso ya salio en `atender_cuota`. Solo una linea
+    por episodio, aunque el tick mire varios buzones del mismo harness.
+    """
+    hasta = cuota_hasta(root, harness, ahora)
+    if hasta is None:
+        return None
+    clave = (os.path.abspath(root), harness, hasta.isoformat())
+    if clave not in _CUOTA_ANOTADA:
+        _CUOTA_ANOTADA.add(clave)
+        log(root, buzon, f"cuota {harness} agotada hasta "
+                         f"{hasta.isoformat(timespec='seconds')}: se omite el harness")
+    return hasta
+
+
+def reanudar_cuota(root: str, harness: str, ahora=None) -> list[str]:
+    """Al llegar la hora: borra la marca y reencola los pedidos sin `.delivery`.
+
+    Bajo el mismo candado que el encolado; la marca desaparece antes de volver
+    a encolar, asi una segunda llamada no reencola nada (exactamente una vez).
+    Devuelve los ids de pedido reencolados.
+    """
+    ahora = ahora or datetime.datetime.now().astimezone()
+    with inbox.launch_lock(root):
+        ruta = ruta_cuota(root, harness)
+        try:
+            with open(ruta, encoding="utf-8") as f:
+                hasta = datetime.datetime.fromisoformat(json.load(f)["hasta"])
+            hasta, ahora = _comparables(hasta, ahora)
+        except (OSError, ValueError, KeyError, TypeError):
+            return []
+        if hasta > ahora:
+            return []
+        os.remove(ruta)
+        qdir = os.path.join(root, ".lanzar")
+        stamp = ahora.strftime("%Y%m%d%H%M%S")
+        reencolados = []
+        for entry in devs_sin_entregar(root, harness):
+            pid = f"{entry['ticket']}--{entry.get('pm') or 'PO'}--{stamp}-cuota-{entry['id']}"
+            datos = {k: v for k, v in entry.items() if not k.startswith("_")}
+            datos.update(id=pid, status="pending", retry=True,
+                         cuota_reencolado=entry["id"])
+            datos.pop("session", None)
+            inbox.write_request(os.path.join(qdir, pid + ".json"), datos)
+            reencolados.append(entry["id"])
+        log(root, "cuota", f"reanudado {harness}; reencolados {len(reencolados)}")
+        return reencolados
