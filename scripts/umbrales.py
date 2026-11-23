@@ -100,6 +100,10 @@ POR_DEFECTO: dict[str, float] = {
     # con la lista de oportunidades cuando algo lleva quieto mas alla de esto
     # (fila reported, PR registrado, vigilancia agotada).
     "po_espera_min": 10,
+    # CUPO-OCIOSO R2 (dueño M-2610): `check` avisa al PO cuando un lanzable
+    # (motivo None en `inbox.lanzables`) lleva quieto mas de esto. La
+    # elegibilidad NO vive aquí: la decide la función única del núcleo.
+    "cupo_ocioso_min": 10,
     # M-598 (ESCALA-DUENO): pasado este numero de reenvios (wakes) de un
     # mismo sin-leer sin ack, `wake` entrega resumen en vez del cuerpo y
     # `check` marca ATASCO aunque la sesion siga activa. Vivia como
@@ -114,6 +118,15 @@ POR_DEFECTO: dict[str, float] = {
     "pt_fallos_max": 0,
     "pt_test_max_s": 10,
 }
+
+# REAP-COSTO (decision del dueno 2026-11-22): tope de duracion de una pasada del
+# reap. Fuera de POR_DEFECTO: ese dict es un candado global con la lista exacta
+# de defaults historicos y este umbral es nuevo. El mismo archivo lo lee wake.py.
+reap_alarma_s = 30
+# Intervalo efectivo del reap mientras no haya evidencia de pasadas < 5 s sobre
+# la base real: 10 min. Volver a 60 s es decision del dueno, con 3 pasadas reales
+# en reap.jsonl; no la toma el codigo ni un test.
+reap_intervalo_s = 10 * 60
 
 # Defaults for improvement-cycle snapshots; keep operational thresholds intact.
 MEJORA_POR_DEFECTO = {"intervalo_h": 1, "n_minima": 5}

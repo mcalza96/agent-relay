@@ -26,7 +26,7 @@ import { existsSync, linkSync, readFileSync, realpathSync, renameSync, rmSync, w
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { raizGestion } from "../lib/gestion.js";
+import { devWorktree, raizGestion } from "../lib/gestion.js";
 import { relayCmdPara } from "../lib/relay.js";
 
 export function createInbox(PROJECT) {
@@ -187,8 +187,12 @@ return {
       if (!existsSync(buz) || !esLider(buz)) return; // una sola instancia corre el barrido
       run("python3", LANZAR, buz, "--repo", PROJECT);   // the retry re-evaluates freed caps
       try {
-        const [cmd, ...args] = relayCmdPara(PROJECT, RELAY, "despertar", "--reap", PROJECT);
-        run(cmd, ...args); // the app repo, never the mailbox: its commits carry the candados
+        // REAP-COSTO: PROJECT es la instancia líder, a veces un worktree de dev.
+        // scrum-dev.json de ese gitdir declara el checkout principal; el reap
+        // debe mirar los commits de ESE repo, no los del worktree.
+        const repoReap = devWorktree(PROJECT)?.project || PROJECT;
+        const [cmd, ...args] = relayCmdPara(PROJECT, RELAY, "despertar", "--reap", repoReap);
+        run(cmd, ...args); // the registered app repo, never the instance folder
       } catch {}
     }, 60_000);
     await api.session.hook("context", async (req) => {

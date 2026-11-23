@@ -9,7 +9,7 @@ import os
 import re
 import sys
 from .congela import _congelado
-from .gate import _gate_registro, _previa_fusion, _rojo_sin_fix, _traer_revision
+from .gate import _gate_registro, _previa_fusion, _registrar_gate, _rojo_sin_fix, _traer_revision, _verdes, _via_sin_regate
 from .lineas import _line_requests, sync_line
 from .nucleo import DECISIONES, _ancestor, _commit, _entry, _integrated, _reporte, _ruta_ticket, _seccion, git, line, receipt
 
@@ -280,6 +280,54 @@ def _exigir_adapters_en_files(entry: dict, project: str, base: str, head: str) -
 
 
 
+def _gate_reutilizado(project: str, pr: int, head: str, main: str,
+                      gate_sha: str | None) -> dict | None:
+    """Fila `cache`/`sin-regate` si el head ya tiene gate verde sin correr suite.
+
+    Sin código nuevo de decisión: las dos vías que ya responden antes de
+    encolar son el caché por árbol de `gate()` (`scrum-gate-verde`) y
+    `_via_sin_regate` sobre el gate de `gate_sha` (el head registrado antes o
+    el commit entregado). Si ninguna responde, None y `register_pr` corre el
+    gate como siempre.
+    """
+    from datetime import datetime
+    import gestion
+    tree = git(project, "rev-parse", f"{head}^{{tree}}")
+    por_arbol = _verdes(project, tree, git=git)
+    g = None
+    if not por_arbol:
+        pasa, g, _detalle = _via_sin_regate(project, pr, head, main, gate_sha=gate_sha)
+        if not pasa:
+            return None
+    # Cita el gate de origen: la última fila verde con ese árbol o con ese SHA.
+    try:
+        ruta = Path(gestion.raiz_gestion(project), ".sesiones", "gates.jsonl")
+        filas = [json.loads(l) for l in ruta.read_text(encoding="utf-8").splitlines() if l.strip()]
+    except OSError:
+        filas = []
+
+    def verde(fila):
+        return fila.get("resultado") in ("ok", "ok-incremental") and fila.get("sha")
+
+    origen = next((f for f in reversed(filas) if verde(f) and (
+        f.get("tree") == tree if por_arbol
+        else f.get("sha") == gate_sha and f.get("gate_base") == g)), None)
+    fila = {
+        "inicio": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "proyecto": os.path.basename(os.path.abspath(project)),
+        "pr": pr, "sha": head, "tree": tree,
+        "resultado": "cache",
+        "motivo": "cache-arbol" if por_arbol else "sin-regate",
+        "origen": (origen or {}).get("sha") or gate_sha,
+    }
+    if origen and origen.get("tests"):
+        fila["tests"] = origen["tests"]
+    if g is not None:
+        fila["gate_base"] = g
+    return fila
+
+
+
 def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: bool = False,
                  sin_rojo: str | None = None) -> dict:
     import inbox
@@ -361,21 +409,32 @@ def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: boo
             f"registrar-pr no registra el PR #{pr}: {exc} Repite con "
             f"`dev_worktree.py registrar-pr {root} {via} --pr {pr} "
             "--sha <nuevo-head>`") from exc
-    try:
-        # Punto 6 (gate incremental) + MERGE-SIN-REGATE (gate_base/G): suite
-        # completa o solo los módulos afectados, con G registrado en la fila.
-        _gate_registro(entry["project"], observado["pr_head"], data.get("pr_head"),
-                       ticket=entry.get("ticket"), pr=pr, gate_base=main,
-                       clase=focus.clase_ticket(_ruta_ticket(entry)))
-    except ValueError as exc:
-        # GATE-CACHE (dueño, vía claude M-266): registrar-pr corre el gate sobre el head
-        # exacto; en rojo no registra. El verde queda en la caché por árbol
-        # (scrum-gate-verde) y el cierre lo reutiliza sin re-correr.
-        via = f"--linea {entry['linea']}" if entry.get("linea") else f"--pedido {request_id}"
-        raise ValueError(
-            f"registrar-pr no registra el PR #{pr}: gate en rojo sobre "
-            f"{observado['pr_head'][:12]} ({exc}). Corrige y vuelve a registrar con "
-            f"`dev_worktree.py registrar-pr {root} {via} --pr {pr} --sha <nuevo-head>`") from exc
+    # REGISTRO-SIN-REGATE (INTEGRAR-REGISTRA): antes de encolar, responden el
+    # caché por árbol y `_via_sin_regate` sobre el gate del head registrado
+    # antes (re-registro) o, si no hay, del commit entregado.
+    reutilizado = _gate_reutilizado(entry["project"], pr, observado["pr_head"], main,
+                                    data.get("pr_head") or data.get("commit"))
+    if reutilizado is not None:
+        # Entrega verde + sync limpia (o árbol ya verde): no corre suite; la
+        # fila `cache` cita el gate de origen. La red sigue siendo el gate
+        # post-merge sobre main.
+        _registrar_gate(entry["project"], reutilizado)
+    else:
+        try:
+            # Punto 6 (gate incremental) + MERGE-SIN-REGATE (gate_base/G): suite
+            # completa o solo los módulos afectados, con G registrado en la fila.
+            _gate_registro(entry["project"], observado["pr_head"], data.get("pr_head"),
+                           ticket=entry.get("ticket"), pr=pr, gate_base=main,
+                           clase=focus.clase_ticket(_ruta_ticket(entry)))
+        except ValueError as exc:
+            # GATE-CACHE (dueño, vía claude M-266): registrar-pr corre el gate sobre el head
+            # exacto; en rojo no registra. El verde queda en la caché por árbol
+            # (scrum-gate-verde) y el cierre lo reutiliza sin re-correr.
+            via = f"--linea {entry['linea']}" if entry.get("linea") else f"--pedido {request_id}"
+            raise ValueError(
+                f"registrar-pr no registra el PR #{pr}: gate en rojo sobre "
+                f"{observado['pr_head'][:12]} ({exc}). Corrige y vuelve a registrar con "
+                f"`dev_worktree.py registrar-pr {root} {via} --pr {pr} --sha <nuevo-head>`") from exc
     cupo = despliegue.cupo(entry["project"])
     # ROJO-EN-REGISTRO: la revalidación del head (red: gh) corre fuera del
     # candado, después del gate y antes de tomarlo; el candado no protege el
