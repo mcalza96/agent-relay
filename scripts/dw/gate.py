@@ -842,12 +842,12 @@ def _registrar_total(project: str, ticket: str | None, pr: int | None,
     miden cuántos gates se ahorran: omitido solo cuando el head atrasado
     mergeó sin regate.
     """
-    redondeo = {k: round(v, 2) for k, v in etapas.items()}
+    redondeo = {k: round(v, 6) for k, v in etapas.items()}
     fila = {
         "inicio": inicio,
         "proyecto": os.path.basename(os.path.abspath(project)),
         "ticket": ticket, "pr": pr, "etapa": "mergear-total",
-        "resultado": resultado, "total_s": round(sum(redondeo.values()), 2),
+        "resultado": resultado, "total_s": round(sum(redondeo.values()), 6),
         "etapas": redondeo,
         "carga_1m": carga}
     if motivo is not None:
