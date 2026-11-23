@@ -118,8 +118,9 @@ class GateCacheTest(DevWorktreeFixture, unittest.TestCase):
             filas = [json.loads(linea) for linea in
                      (self.root.parent / ".sesiones" / "gates.jsonl").read_text().splitlines()
                      if json.loads(linea).get("etapa") == "rojo-sin-fix"]
-            self.assertEqual(len(filas), 1)  # el segundo par igual no re-corre ni deja fila
-            self.assertEqual(filas[0]["resultado"], "rojo")
+            # ROJO-REUSO: el segundo par igual no re-corre pero deja fila auditable (exacta).
+            self.assertEqual([(f["resultado"], f["cache"]) for f in filas],
+                             [("rojo", None), ("rojo", "exacta")])
             dw_gate.gate(str(self.project), head)  # el gate sí cachea por árbol
             dw_gate.gate(str(self.project), head)
             self.assertEqual(conteo.read_text().split(), ["corrido"])
