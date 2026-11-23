@@ -69,3 +69,25 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+# Guard del reap incremental. Vive aqui y no en wake.py porque el puerto
+# opencode carga su propia instancia de wake.py: las dos comparten este modulo
+# (importado por nombre), así que la restricción de lectura llega al
+# `find_all_sessions` que usa `h.sesiones()` en producción.
+CANDIDATAS_REAP: dict = {}
+
+
+def avisar_reap_lento(root, duracion_s, umbral_s, buzon=None, send=None):
+    """Avisa al PO si la pasada tardo mas del umbral; sino no escribe nada.
+
+    `send(root, "PO", "barrido", texto)` es el unico efecto. Retorna el texto
+    del aviso, o None cuando la pasada esta dentro del umbral.
+    """
+    if duracion_s <= umbral_s:
+        return None
+    destino = buzon or root
+    texto = (f"[bloqueo] reap de {destino} tardo {duracion_s:.0f} s "
+             f"(umbral {umbral_s:g} s): la maquina quedo al 100% de CPU. "
+             f"Revisa <gestion>/.sesiones/reap.jsonl antes de bajar el intervalo a 60 s.")
+    (send or inbox.send)(root, "PO", "barrido", texto)
+    return texto
