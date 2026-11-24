@@ -459,13 +459,12 @@ class OportunidadesTest(unittest.TestCase):
         self.assertIn("lanzable: QQ-1", texto)
         self.assertIn("cierre pendiente: la linea x", texto)
         self.assertIn("--integrado", texto)
-        self.assertIn("espera: QQ-7", texto)
+        self.assertNotIn("espera: QQ-7", texto)  # LINEA-QUIETA: bucle «reported hace» borrado
         self.assertIn("traba: QQ-8", texto)
         po = self.no_leidos("PO")
         self.assertEqual(len(po), 1)
-        self.assertTrue(po[0].text.startswith("[oportunidades] (4):"))
-        for marca in ("lanzable: QQ-1", "cierre pendiente", "espera: QQ-7",
-                      "traba: QQ-8"):
+        self.assertTrue(po[0].text.startswith("[oportunidades] (3):"))
+        for marca in ("lanzable: QQ-1", "cierre pendiente", "traba: QQ-8"):
             self.assertIn(marca, po[0].text)
         self.assertEqual(len([f for f in flags if "[oportunidades]" in f]), 1)
 
@@ -484,6 +483,8 @@ class OportunidadesTest(unittest.TestCase):
     # distintos dejan UN solo mensaje (firma estable por clave, no por texto)
     def test_firma_estable_entre_barridos(self):
         inbox.send(self.root, "PM-a", "PO", '[aviso] hola', "2026-11-19 10:00 -0300")
+        self.fila("QQ-1", estado="open 2026-11-19", dep="QQ-0")  # item lanzable: firma ya no la daba «espera: reported»
+        self.ticket("QQ-1", ["scripts/a.py"])
         self.fila("QQ-7", estado="reported 2026-11-19 11:30 -0300",
                   updated="2026-11-19 11:30 -0300")
         inbox.diagnostico(self.root, today=HOY, db_path=self.db)
@@ -522,7 +523,7 @@ class OportunidadesTest(unittest.TestCase):
         self.fila("QQ-7", estado="reported 2026-11-19 11:30 -0300",
                   updated="2026-11-19 11:30 -0300")
         lineas, _ = self.diagnostico()
-        self.assertTrue(any("espera: QQ-7" in line for line in lineas))
+        self.assertFalse(any("espera: QQ-7" in line for line in lineas))
         with mock.patch.object(inbox.umbrales, "leer",
                                return_value={**umbrales.POR_DEFECTO,
                                              "po_espera_min": 10000}):
