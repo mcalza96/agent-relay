@@ -205,9 +205,8 @@ def gate(project: str, sha: str, ticket: str | None = None, pr: int | None = Non
     y, si recibe `etapa`, deja fila `cache` (cubre al post-merge).
     MERGE-ETAPAS: `etapa` (p. ej. "fusionado") marca la fila del gate que corre
     dentro de mergear, sin cambiar el veredicto.
-    Punto 6 (gate incremental): un re-registro con corrección mínima deja fila
-    `ok-incremental` con `etapa` "incremental" (ver `_gate_incremental`); esas
-    filas nunca sirven de base (la base siempre es un gate completo, sin etapa).
+    Punto 6 y DOS-NIVELES: la corrección mínima o la entrega deja fila
+    `ok-incremental` (ver `_gate_incremental`); nunca sirve de base ni marca el verde por árbol.
     """
     tip = _commit(project, sha)
     tree = git(project, "rev-parse", f"{tip}^{{tree}}")
@@ -546,11 +545,11 @@ def _seleccion_gate(project: str, base: str | None, head: str, pr: int) -> tuple
 
 def _gate_incremental(project: str, tip: str, modulos: list, base: str, ticket: str | None = None,
                        pr: int | None = None, gate_base: str | None = None, clase: str = "mejora", espera: float = 0.0) -> str:
-    """Gate incremental tras una corrección (punto 6): corre solo `modulos`.
+    """Gate incremental tras una corrección o en una entrega (dos niveles).
 
-    El head desciende del `base` con gate completo (`_seleccion_gate`); si pasa,
-    fila `ok-incremental` con `sha`/`tree`/`base`/`modulos`, si no rojo incremental.
-    Comparte la caché verde con el completo; sin JUnit la fila trae `modulos`.
+    Corre solo `modulos`; si pasa deja fila `ok-incremental`, si no rojo.
+    No marca el verde por árbol (ver `gate()`): se reserva a la suite completa,
+    así el registro siempre corre completa aunque el árbol ya pasó incremental.
     """
     import contextlib
     import gestion
@@ -608,7 +607,7 @@ def _gate_incremental(project: str, tip: str, modulos: list, base: str, ticket: 
         _anotar_conteo(fila, salida)
         _guardar_log_rojo(project, fila, salida)
         _registrar_gate(project, fila)
-    _verdes(project, tree, marcar=True)
+    # Sin marcar el verde: esa caché se reserva a la suite completa (ver `gate()`).
     return tip
 
 
