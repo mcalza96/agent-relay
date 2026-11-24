@@ -1023,31 +1023,16 @@ def _rojo_sin_fix(project: str, base: str, head: str, *, ticket: str | None = No
 
 
 
-def _base_pr(project: str, head: str) -> str:
-    """Punto de partida del PR en main: `merge-base(origin/main, head)` (tres puntos).
-
-    Lo que el PR borra se juzga contra este punto, no contra la punta de main
-    ni contra el main del gate registrado: una sincronización trae a main al
-    head y sus reescrituras de aserciones no son borrados del PR.
-    """
-    main = git(project, "rev-parse", "refs/remotes/origin/main")
-    return git(project, "merge-base", main, _commit(project, head))
-
-
 def _candados_borrados(project: str, head: str, candados_ok: str | None = None) -> str | None:
-    """El diff neto merge-base..head no debe borrar aserciones sin motivo explícito (CANDADOS-GATE, dueño M-344).
+    """El diff neto merge-base..head no debe borrar aserciones sin motivo (CANDADOS-GATE, M-344).
 
-    Reutiliza scripts/candados.py: se conecta, no se reescribe. Un solo diff
-    neto: lo borrado y reescrito dentro del PR (rework de su propio test,
-    revert revertido, merge de sincronización) no cuenta. La base la calcula
-    esta función (tres puntos contra origin/main): ningún llamador puede pasar
-    otra base (p. ej. el main del gate registrado, anterior a la
-    sincronización). Devuelve el motivo saneado (para el recibo) o None; sin
-    motivo y con borrados netos, rechaza el merge.
+    La base la calcula esta función (tres puntos contra origin/main): lo que
+    trae la sincronización no cuenta. Sin motivo y con borrados, rechaza.
     """
     import candados
     motivo = (candados_ok or "").strip()
-    base = _base_pr(project, head)
+    main = git(project, "rev-parse", "refs/remotes/origin/main")
+    base = git(project, "merge-base", main, _commit(project, head))
     borrados = candados.removed_net(project, base, _commit(project, head))
     if borrados and not motivo:
         raise ValueError(f"candados: el PR borra {candados.summary(borrados)} sin justificación. "

@@ -641,6 +641,7 @@ def _merge_pr(project: str, number: int, head, candados_ok: str | None = None, *
                                          f"#{number} ya no contiene origin/main ({g}: {detalle}). Pon la línea "
                                          "al día o reubica el pedido, vuelve a registrar el PR y repite; "
                                          "no se mergeó")
+                # La base la calcula _candados_borrados (merge-base con origin/main).
                 _candados_borrados(project, revisado, candados_ok)
                 with _etapa(etapas, "merge"):
                     try:
