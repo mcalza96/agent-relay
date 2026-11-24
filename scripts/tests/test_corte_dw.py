@@ -28,7 +28,7 @@ MODULOS = ("aprobaciones", "cierre", "entrega", "gate", "lineas", "nucleo", "pre
 # Puente para lectores en tiempo de ejecución (ver dev_worktree.py): únicos
 # patch.object(dw, ...) permitidos sobre el alias de dev_worktree.
 PUENTE = {"prepare", "metadata", "lane", "SOLO_LECTURA", "close_sin_merge_command",
-          "pm_line", "line", "gate_main_post_merge"}
+          "pm_line", "line"}
 
 
 def superficie_dev_worktree():
