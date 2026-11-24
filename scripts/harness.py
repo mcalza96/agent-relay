@@ -719,6 +719,110 @@ def sesion_actual(dir_adapters=None):
     return None
 
 
+def proceso_sesion(dir_adapters=None):
+    """Pid del proceso del harness que corre a este proceso, o None.
+
+    Pregunta a cada adapter por SU proceso (cada uno sube por sus
+    ancestros hasta su ejecutable); el puerto no nombra ejecutables:
+    solo toma el primer pid valido. Sin proceso reconocible, None.
+    """
+    if dir_adapters is None:
+        dir_adapters = os.path.normpath(os.path.join(
+            os.path.dirname(os.path.abspath(__file__)), "..", "adapters"))
+    for nombre in adaptadores(dir_adapters):
+        try:
+            mod = cargar(dir_adapters, nombre)
+        except Exception:
+            continue
+        fn = getattr(mod, "proceso_sesion", None)
+        if not callable(fn):
+            continue
+        try:
+            pid = fn()
+        except Exception:
+            continue
+        if pid is None:
+            continue
+        if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 1:
+            continue
+        return pid
+    return None
+
+
+def inicio_proceso(pid, correr=None):
+    """Hora de arranque del pid (`ps -o lstart=` en zona C), o None.
+
+    Solo lectura: distingue un pid reciclado sin tocar nada. `correr`
+    es un doble para los candados (por defecto, `subprocess.run`).
+    """
+    if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 1:
+        return None
+    if correr is None:
+        def correr(cmd, env):
+            return subprocess.run(cmd, capture_output=True, text=True, env=env)
+    try:
+        r = correr(["ps", "-p", str(pid), "-o", "lstart="],
+                   dict(os.environ, LC_ALL="C"))
+    except Exception:
+        return None
+    if getattr(r, "returncode", 1) not in (0, 1):
+        return None
+    texto = (getattr(r, "stdout", "") or "").strip()
+    return texto or None
+
+
+def _concesion_viva(concedido) -> bool:
+    """Dueño vivo: pid valido con la misma hora de arranque observada hoy."""
+    if not isinstance(concedido, dict):
+        return False
+    pid, inicio = concedido.get("pid"), concedido.get("inicio")
+    if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 1:
+        return False
+    if not isinstance(inicio, str) or not inicio:
+        return False
+    return inicio_proceso(pid) == inicio
+
+
+def _tomar_concesion(root: str, buzon: str, actual):
+    """Firma la concesión por proceso de una identidad ya verificada.
+
+    Llamar bajo el candado del registro y con la identidad verificada:
+    toma la concesión libre o muerta, rechaza ante dueño vivo ajeno sin
+    escribir, y firma ante dueño propio. Devuelve el par verificado.
+    """
+    import pm_sessions
+    registros = pm_sessions.registry(root)
+    entrada = registros.get(buzon)
+    concedido = entrada.get("proceso") if isinstance(entrada, dict) else None
+    mio = proceso_sesion()
+    if mio is None:
+        h_reg, id_reg = _registrada(root, buzon)
+        registrada = f"{h_reg} {id_reg}" if h_reg else id_reg
+        raise ValueError(
+            f"sin proceso reconocible para firmar como {buzon}: este proceso "
+            f"no expone el pid de su concesion; la registrada es {registrada}; "
+            f"solo el dueño cambia el registro; no se firmó")
+    mi_inicio = inicio_proceso(mio)
+    if not mi_inicio:
+        raise ValueError(
+            f"proceso {mio} sin hora de arranque observable para firmar "
+            f"como {buzon}: solo el dueño cambia el registro; no se firmó")
+    if (isinstance(concedido, dict) and concedido.get("pid") == mio
+            and concedido.get("inicio") == mi_inicio):
+        return actual
+    if _concesion_viva(concedido):
+        raise ValueError(
+            f"la sesión {actual[0]} {actual[1]} del buzón {buzon} ya la "
+            f"firma el proceso {concedido['pid']}: "
+            f"solo el dueño cambia el registro; no se firmó")
+    if not isinstance(entrada, dict):
+        entrada = {"harness": actual[0], "id": actual[1]}
+        registros[buzon] = entrada
+    entrada["proceso"] = {"pid": mio, "inicio": mi_inicio}
+    pm_sessions.save(root, registros)
+    return actual
+
+
 def _buzon_registrado(root: str, buzon: str) -> bool:
     """¿El registro único conoce alguna sesión para este buzón?"""
     import pm_sessions
@@ -751,6 +855,13 @@ def sesion_registrada(root: str, buzon: str):
     sesión registrada y la del proceso; solo el dueño cambia el registro
     (el llamador no escribe nada). Sin registro para el buzón
     no hay nada que verificar: devuelve None (legado).
+
+    Con la identidad verificada rige la concesión por proceso: la entrada
+    guarda `proceso: {pid, inicio}` (la hora de arranque distingue un pid
+    reciclado). Sin concesión o con dueño muerto, este proceso la toma y
+    firma; con dueño vivo y otro proceso, rechaza sin escribir y nombra
+    el pid dueño; con dueño propio, firma. Todo bajo el candado del
+    registro.
     """
     import pm_sessions
     actual = sesion_actual()
@@ -772,7 +883,21 @@ def sesion_registrada(root: str, buzon: str):
             f"la sesión {actual[0]} {actual[1]} no es la registrada "
             f"({registrada}) para el buzón {buzon}: "
             f"solo el dueño cambia el registro; no se firmó")
-    return actual
+    if not _buzon_registrado(root, buzon):
+        return None
+    with pm_sessions.locked(root):
+        if pm_sessions.sesion(root, buzon, actual[0]) != actual[1]:
+            if not _buzon_registrado(root, buzon):
+                return None
+            h_reg, id_reg = _registrada(root, buzon)
+            registrada = f"{h_reg} {id_reg}" if h_reg else id_reg
+            raise ValueError(
+                f"la sesión {actual[0]} {actual[1]} no es la registrada "
+                f"({registrada}) para el buzón {buzon}: "
+                f"solo el dueño cambia el registro; no se firmó")
+        if not _buzon_registrado(root, buzon):
+            return None
+        return _tomar_concesion(root, buzon, actual)
 
 
 def main(argv=None):
