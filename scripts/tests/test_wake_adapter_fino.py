@@ -29,6 +29,7 @@ SCRIPTS = os.path.join(HERE, "..")
 ADAPTERS = os.path.join(HERE, "../../adapters")
 sys.path.insert(0, SCRIPTS)
 sys.path.insert(0, os.path.join(HERE, "../../adapters/opencode"))
+import frontera  # noqa: E402
 import barrido  # noqa: E402
 import harness as puerto  # noqa: E402
 import inbox  # noqa: E402
@@ -341,14 +342,11 @@ class ContratoRespaldoTest(unittest.TestCase):
         self.assertIn("dispatch", llamadas)
 
     def test_frontera_sin_excepcion_muerta(self):
-        spec = importlib.util.spec_from_file_location(
-            "frontera_nucleo_cfg",
-            os.path.join(SCRIPTS, "tests", "test_frontera_nucleo.py"))
-        mod = importlib.util.module_from_spec(spec)
-        sys.modules["frontera_nucleo_cfg"] = mod
-        spec.loader.exec_module(mod)
-        self.assertNotIn(("politica", "adapters/opencode/wake.py", "reap_finished"),
-                         set(mod.EXCEPCIONES))
+        # FRONTERA-UNICA: la lista de excepciones pasó a frontera.txt; la
+        # aserción se mantiene contra la deuda congelada de la regla R4.
+        with open(os.path.join(SCRIPTS, "frontera.txt"), encoding="utf-8") as f:
+            deuda = frontera.parse_deuda(f.read())
+        self.assertNotIn(("R4", "adapters/opencode/wake.py", "reap_finished"), deuda)
 
 
 if __name__ == "__main__":
