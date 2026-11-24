@@ -45,6 +45,52 @@ def _linea_atrasada_sin_conflicto(project: str | None, head: str | None) -> str 
             "(regate incremental si hay solape). No pidas sincronizar.")
 
 
+def _decisiones_entrega(reporte: Path | None, shas: tuple = ()) -> tuple[str | None, bool]:
+    """Decisiones de la ronda del head registrado, e identificada.
+
+    AVISOS-VIEJOS: el reporte acumula rondas; la del head es la marcada con
+    el SHA de la entrega (commit entregado o pr_head, completo o prefijo) y,
+    sin marca en una ronda, la primera del reporte. Solo se cita su sección:
+    si la ronda del head no trae «Decisiones fuera del ticket» y otra sí,
+    no se cita nada ajeno (identificada False → «ver reporte»).
+    """
+    if reporte is None or not reporte.is_file():
+        return None, True
+    try:
+        texto = reporte.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None, True
+    decs = list(re.finditer(
+        rf"(?m)^#{{2,4}}\s*{re.escape(DECISIONES)}\s*\n(.*?)(?=^#{{1,4}}\s|\Z)",
+        texto, re.M | re.S))
+
+    def contenido(m) -> str | None:
+        decisiones = " ".join(m.group(1).split())[:600]
+        if re.fullmatch(r"(?i)ningun[ao]\.?", decisiones or ""):
+            return None
+        return decisiones or None
+
+    if not decs:
+        return None, True
+    marcas = set()
+    for sha in shas:
+        if isinstance(sha, str) and len(sha) >= 7:
+            marcas.update((sha, sha[:12], sha[:7]))
+    if marcas and any(m in texto for m in marcas):
+        cortes = [0] + [m.start() for m in re.finditer(r"(?m)^##\s+", texto)] + [len(texto)]
+        pos = min(texto.index(m) for m in marcas if m in texto)
+        i = max(j for j, c in enumerate(cortes) if c <= pos)
+        bloque = (cortes[i], cortes[i + 1])
+        dentro = [m for m in decs if bloque[0] <= m.start() < bloque[1]]
+        # La marca en el preámbulo (antes del primer `## `) no identifica
+        # ronda: cae a la primera del reporte.
+        if i > 0:
+            if dentro:
+                return contenido(dentro[0]), True
+            return None, False
+    return contenido(decs[0]), True
+
+
 def _avisar_pr_al_po(root: str, entry: dict, data: dict) -> str | None:
     """El aviso «PR listo» lo emite registrar-pr a quien firma, no el PM a mano (dueño, 2026-11-13).
 
@@ -67,7 +113,8 @@ def _avisar_pr_al_po(root: str, entry: dict, data: dict) -> str | None:
         return None
     reporte = _reporte(entry)
     mirar = _seccion(reporte, "Qué mirar con sesión")
-    decisiones = _seccion(reporte, DECISIONES)
+    decisiones, identificada = _decisiones_entrega(
+        reporte, (data.get("commit"), data.get("pr_head")))
     if decisiones and re.fullmatch(r"(?i)ningun[ao]\.?", decisiones):
         decisiones = None
     if entry.get("linea"):
@@ -81,7 +128,8 @@ def _avisar_pr_al_po(root: str, entry: dict, data: dict) -> str | None:
     texto = (f"[encargo] PR listo para revisión: https://github.com/{data['pr_repo']}/pull/{data['pr']} "
              f"{alcance}head {data['pr_head'][:12]}, revisado por {entry.get('pm') or 'el PM'}). "
              f"Reporte: {reporte or 'sin ticket en gestión'}. "
-             + (f"Decisiones fuera del ticket: {decisiones} " if decisiones else "")
+             + (f"Decisiones fuera del ticket: {decisiones} " if decisiones else
+                 ("" if identificada else "Decisiones fuera del ticket: ver reporte. "))
              + (f"Qué mirar con sesión: {mirar} " if mirar else "")
              + f"Preview: python3 {Path(__file__).resolve()} preview {root} --pr {data['pr']}. "
              + (f"{aviso_atrasada} " if aviso_atrasada else "")
@@ -492,6 +540,20 @@ def _gate_reutilizado(project: str, pr: int, head: str, main: str,
     if not por_arbol:
         pasa, g, _detalle = _via_sin_regate(project, pr, head, main, gate_sha=gate_sha)
         if not pasa:
+            return None
+        # LINEA-GATE-COMBINADO: el head no debe diferir del commit gateado
+        # fuera de lo que trajo main desde G (un PR de línea no hereda el
+        # verde del último entregado). Si trae archivos ajenos a M, se
+        # encola el gate como siempre.
+        efectivo = gate_sha or head
+        try:
+            m = {l for l in git(project, "diff", "--name-only", "--no-renames",
+                                 g, main).splitlines() if l.strip()}
+            d = {l for l in git(project, "diff", "--name-only", "--no-renames",
+                                 efectivo, head).splitlines() if l.strip()}
+        except ValueError:
+            return None
+        if not d <= m:
             return None
     # Cita el gate de origen: la última fila verde con ese árbol o con ese SHA.
     try:
