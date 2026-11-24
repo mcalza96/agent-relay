@@ -316,6 +316,8 @@ class WakeTest(unittest.TestCase):
 
     def test_the_po_wakes_when_it_stops_with_everything(self):
         # Dueño 2026-11-05, «vamos»: que los mensajes le lleguen cuando esté detenido, no cada 2 min.
+        # Dueño 2026-11-24 (DESPERTAR-SIN-ESPERA): ocupado no espera, registra busy y termina;
+        # el reintento lo hace la siguiente pasada, que lleva todo junto.
         self.assertFalse(any(hasattr(wake, a) for a in ("DEBOUNCE", "HOLD", "URGENT", "held")))
         self.session("ses_po", f"inbox.py read {self.root} PO", 1)
         inbox.send(self.root, "PO", "PM-ui", "[listo] SIM-1")
@@ -325,18 +327,21 @@ class WakeTest(unittest.TestCase):
         self.db.execute("update session_v2 set time_busy = 3, time_idle = 2")  # working
         self.db.commit()
         inbox.send(self.root, "PO", "PM-ui", "[aviso] rutina")
-        def sleep(_):  # while it works another arrives; then it stops
-            inbox.send(self.root, "PO", "PM-ui", "[bloqueo] falta la base")
-            self.db.execute("update session_v2 set time_busy = 3, time_idle = 4")
-            self.db.commit()
+        inbox.send(self.root, "PO", "PM-ui", "[bloqueo] falta la base")
         real = wake.time.sleep
-        wake.time.sleep = sleep
+        wake.time.sleep = lambda _: (_ for _ in ()).throw(AssertionError("no debe dormir"))
         try:
-            wake.run(self.root, "PO", send=self.send, wait=60, poll=1)
+            linea = wake.run(self.root, "PO", send=self.send, wait=60, poll=1)
         finally:
             wake.time.sleep = real
+        self.assertTrue(linea.startswith("busy: ses_po"))  # termina al tiro, sin entregar
+        self.assertEqual(self.sent, [])
+        self.assertTrue(all(m.unread for m in inbox.messages(self.root, "PO")))
+        self.db.execute("update session_v2 set time_busy = 3, time_idle = 4")  # stopped
+        self.db.commit()
+        wake.run(self.root, "PO", send=self.send, wait=0, poll=0)
         self.assertEqual(len(self.sent), 1)                 # one turn when it stopped
-        self.assertIn("M-2, M-3", self.sent[0][1])          # with what came during the wait
+        self.assertIn("M-2, M-3", self.sent[0][1])          # with everything unread
 
     def test_other_mailboxes_are_not_held(self):
         self.session("ses_ui", f"inbox.py read {self.root} PM-ui", 1)
@@ -349,7 +354,7 @@ class WakeTest(unittest.TestCase):
         wake.pm_sessions.save(self.root, {})
         self.assertTrue(self.wake().startswith("skipped: no opencode session registered"))
         self.session("ses_ui", f"inbox.py read {self.root} PM-ui", 1, busy=True)
-        self.assertTrue(self.wake().startswith("skipped: ses_ui busy"))
+        self.assertTrue(self.wake().startswith("busy: ses_ui"))
         self.db.execute("update session_v2 set time_busy = 1, time_idle = 2")
         self.db.commit()
         for i in range(3):

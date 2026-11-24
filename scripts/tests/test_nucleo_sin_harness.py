@@ -95,7 +95,7 @@ class NucleoSinHarnessTest(unittest.TestCase):
                 mensaje_sin_sesion=lambda: "skipped",
                 espera=0, intervalo=0, dormir=lambda s: None)
 
-        self.assertTrue(bucle().startswith("skipped: ses-1 busy"))
+        self.assertTrue(bucle().startswith("busy: ses-1"))
         self.assertEqual(entregados, [])
         driver["ocupada"] = False
         # Despierta una vez y el retorno final cuenta lo nuevo restante (nada).

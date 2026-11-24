@@ -134,17 +134,21 @@ class DespertarPuertoTest(unittest.TestCase):
         inbox.send(self.root, "PM-a", "PO", "[encargo] M-1 haz X")
         rc, linea = self.despierta("PM-a")
         self.assertEqual(rc, 0)
-        self.assertIn("busy for 0 min", linea)
+        self.assertEqual(linea, "busy: ses-1")
         self.assertEqual(self.falso.enviados, [])
-        self.assertIn("busy for 0 min", self.log())
+        self.assertIn("busy: ses-1", self.log())
 
-    def test_ocupada_que_se_libera_entrega(self):
+    def test_ocupada_que_se_libera_entrega_en_la_siguiente_pasada(self):
         self.registra("PM-a", "opencode", "ses-1")
-        llamadas = []
-        self.falso.ocupada = lambda sid: llamadas.append(sid) or len(llamadas) < 3
+        self.falso.ocupada = True
         inbox.send(self.root, "PM-a", "PO", "[encargo] M-1 haz X")
-        rc, linea = despertar.despertar(self.root, "PM-a", crear=self.crear,
-                                        espera=30, intervalo=0)
+        rc, linea = self.despierta("PM-a")
+        self.assertEqual(rc, 0)
+        self.assertEqual(linea, "busy: ses-1")
+        self.assertEqual(self.falso.enviados, [])
+        # Sin dormir y sin marcar nada: la siguiente pasada lo despierta.
+        self.falso.ocupada = False
+        rc, linea = self.despierta("PM-a")
         self.assertEqual(rc, 0)
         self.assertEqual(linea, "nothing new unread")
         self.assertEqual([s for s, _ in self.falso.enviados], ["ses-1"])
