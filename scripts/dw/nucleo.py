@@ -9,6 +9,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import time
 
 
 NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
@@ -382,13 +383,23 @@ def _avanzar_main(project: str, remote: str) -> None:
 
 
 
-def _traer_main(project: str) -> str:
+def _traer_main(project: str, *, reintentos: int = 3, espera: float = 0.2) -> str:
     """fetch + avance directo de main local; retorna el tip remoto.
 
     M-154: cerrar ya no exige un SHA esperado (acepta cualquier SHA de main
     que contenga la entrega), así que no se compara contra un SHA previo.
+
+    El fetch choca con otro fetch concurrente (`cannot lock ref`, PR 285):
+    se reintenta con tope corto. Otro error no reintenta.
     """
-    git(project, "fetch", "origin", "main")
+    for intento in range(reintentos):
+        try:
+            git(project, "fetch", "origin", "main")
+            break
+        except ValueError as exc:
+            if "cannot lock ref" not in str(exc) or intento == reintentos - 1:
+                raise
+            time.sleep(espera)
     remote = git(project, "rev-parse", "refs/remotes/origin/main")
     _avanzar_main(project, remote)
     return remote

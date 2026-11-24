@@ -468,7 +468,10 @@ class DecisionesTest(unittest.TestCase):
         # estado sumó un 2.º flag con el módulo nuevo). La regla queda pinada
         # por los candados sintéticos test_temporal/vigente_caduca_cumplida_flag.
         repo = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-        gestion = _modulo_repo("gestion")
+        # `import` plano: `_modulo_repo` re-ejecuta y reemplaza sys.modules en
+        # el proceso, y los tests que corren después (p. ej. GATE-ORIGEN, que
+        # parchea `gestion.raiz_gestion`) verían el módulo sin parchar.
+        import gestion
         dec = os.path.join(gestion.raiz_gestion(repo), "decisiones")
         if not os.path.isdir(dec):
             self.skipTest("sin gestion/decisiones en esta maquina")
