@@ -82,6 +82,13 @@ def sesion_actual():
     return ("claude", sid) if sid else None
 
 
+_EJECUTABLES = frozenset({"claude"})
+
+
+def proceso_sesion(**kw):
+    return puerto.proceso_por_ejecutable(_EJECUTABLES, **kw)
+
+
 def conectar_ancla(repo: str, comando: str, escribir=None) -> bool:
     """Conecta SessionStart usando la fusión común del puerto."""
     return puerto.conectar_ancla_archivo(repo, ".claude/settings.json", comando, escribir)
