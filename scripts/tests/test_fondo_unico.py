@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
-"""Candados de FONDO-UNICO fase 1: un job por máquina para todos los proyectos.
+"""Candados de FONDO-UNICO: un job por máquina para todos los proyectos.
 
-- Registro en `~/.agent-relay/proyectos.toml` (repo y gestión); instalar es registrar.
-- El job único barre todos los registrados; sin liderazgo, no hay doble barrido.
-- Proyecto registrado sin barrido en N vueltas sale en `check` (vía `revisar_fondo`).
-- Dos jobs de fondo cargados a la vez es rojo.
-- Cadencias intactas: 120 s del barrido, tope global = `gate_concurrencia` (2).
+Fase 1: registro en `~/.agent-relay/proyectos.toml`, el job único barre todos,
+sin liderazgo no hay doble barrido, sin barrido en N vueltas sale en `check`,
+dos jobs cargados es rojo, cadencias intactas (120 s, tope `gate_concurrencia`).
+
+Fase 2: el fondo drena el gate de cada gestión registrada en el mismo proceso
+(sin workers), con un solo tope global aunque haya varias gestiones.
 """
 import os
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from unittest import mock
 
@@ -18,6 +21,7 @@ sys.path.insert(0, os.path.join(HERE, ".."))
 sys.path.insert(0, os.path.join(HERE, "../../adapters/opencode"))
 import barrido  # noqa: E402
 import barrido_lider  # noqa: E402
+import gate_cola  # noqa: E402
 import proyectos  # noqa: E402
 import umbrales  # noqa: E402
 
@@ -124,7 +128,9 @@ class FondoBarreTodosTest(unittest.TestCase):
                                side_effect=lambda r: barridos.append(r) or []):
             salidas = barrido.barrer_fondo()
         self.assertEqual(sorted(barridos), sorted(self.repos))
-        self.assertEqual(len(salidas), 2)
+        # Fase 2: una línea por proyecto más la del gate drenado en la vuelta.
+        self.assertEqual(len([s for s in salidas if not s.startswith("gate:")]), 2)
+        self.assertTrue(any(s.startswith("gate:") for s in salidas))
         turno = proyectos.turno_actual()
         self.assertGreaterEqual(turno, 1)
         self.assertEqual(proyectos.sin_barrido(turno=turno), [])
@@ -244,6 +250,87 @@ class CandadosCheckTest(unittest.TestCase):
                 etiquetas=["cl.jitdata.relay.fondo", "cl.jitdata.costos.sweep"])
         self.assertEqual(len(flags), 1)
         self.assertIn("duplicado", flags[0])
+
+
+class DrenajeGateFondoTest(unittest.TestCase):
+    """Fase 2: el fondo drena el gate de cada gestión, sin workers, tope global."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir_lider = os.path.join(self.tmp.name, "lider")
+        os.makedirs(self.dir_lider)
+        self._viejos = {k: os.environ.get(k) for k in
+                        ("AGENT_RELAY_DIR", "AGENT_RELAY_BARRIDO_DIR",
+                         gate_cola.TURNOS_DIR_ENV)}
+        os.environ["AGENT_RELAY_DIR"] = os.path.join(self.tmp.name, "relay")
+        os.environ["AGENT_RELAY_BARRIDO_DIR"] = self.dir_lider
+        os.environ[gate_cola.TURNOS_DIR_ENV] = os.path.join(self.tmp.name, "turnos")
+        self.repos, self.gestiones = [], []
+        for nombre in ("a", "b"):
+            repo = os.path.realpath(os.path.join(self.tmp.name, "repo-" + nombre))
+            ges = os.path.realpath(os.path.join(self.tmp.name, "ges-" + nombre))
+            os.makedirs(os.path.join(repo, ".git"))
+            os.makedirs(os.path.join(ges, "inbox", ".sesiones"))
+            with open(os.path.join(repo, ".scrum.toml"), "w",
+                      encoding="utf-8") as f:
+                f.write(f'gestion = "{ges}"\n')
+            proyectos.registrar(repo, ges)
+            self.repos.append(repo)
+            self.gestiones.append(ges)
+
+    def tearDown(self):
+        for k, v in self._viejos.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        self.tmp.cleanup()
+
+    def _encolar(self, i, n):
+        return gate_cola.encolar(
+            self.repos[i], sha=("g%dn%d" % (i, n)).ljust(40, "x"),
+            tipo="entrega", etapa="entrega")
+
+    def test_fondo_drena_cada_gestion_registrada(self):
+        with (mock.patch.object(barrido, "barrer", return_value=[]),
+              mock.patch.object(gate_cola, "drenar",
+                                wraps=gate_cola.drenar) as drena):
+            salidas = barrido.barrer_fondo()
+        self.assertEqual(sorted(drena.call_args[0][0]), sorted(self.gestiones))
+        self.assertTrue(any("gate:" in s for s in salidas))
+
+    def test_barrido_ya_no_lanza_worker_por_gestion(self):
+        import inspect
+        self.assertNotIn("asegurar", inspect.getsource(barrido.barrer))
+        self.assertNotIn("asegurar", inspect.getsource(barrido.barrer_fondo))
+
+    def test_tope_global_entre_gestiones(self):
+        for i in range(len(self.gestiones)):
+            for n in range(2):
+                self._encolar(i, n)
+        pico = [0]
+        activos = [0]
+        cerrojo = threading.Lock()
+
+        def falso(pedido):
+            with cerrojo:
+                activos[0] += 1
+                pico[0] = max(pico[0], activos[0])
+            try:
+                time.sleep(0.02)
+                return "ok", ""
+            finally:
+                with cerrojo:
+                    activos[0] -= 1
+
+        with (mock.patch.object(barrido, "barrer", return_value=[]),
+              mock.patch.object(gate_cola, "_ejecutar", side_effect=falso)):
+            barrido.barrer_fondo()
+        self.assertGreater(pico[0], 0)
+        self.assertLessEqual(pico[0], umbrales.gate_concurrencia)
+        for ges in self.gestiones:
+            self.assertEqual([p["estado"] for p in gate_cola._leer(ges)],
+                             ["ok", "ok"])
 
 
 if __name__ == "__main__":
