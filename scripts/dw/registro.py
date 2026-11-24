@@ -15,6 +15,66 @@ from .lineas import _line_requests, sync_line
 from .nucleo import DECISIONES, _ancestor, _commit, _entry, _integrated, _reporte, _ruta_ticket, _seccion, git, line, receipt
 
 
+# TOPE-AL-MERGEAR (M-726 opción (i), M-1302/M-2): el commit que baja topes vive
+# en la rama de la PR. Los dos guardias de abajo lo reconocen sin aflojar nada.
+_TOPE_NUCLEO = "scripts/tope-nucleo.txt"
+_AJUSTE_TOPE = "Ajusta tope-nucleo"
+
+
+def _lineas_topes(texto: str) -> dict[str, int]:
+    """`ruta:tope` de un blob de tope-nucleo.txt (comentarios y vacías fuera).
+
+    Ante una entrada no reconocida levanta ValueError para que quien compara
+    decida fail-closed: nunca se exime un diff que no se pudo leer.
+    """
+    topes = {}
+    for linea in texto.splitlines():
+        linea = linea.strip()
+        if not linea or linea.startswith("#"):
+            continue
+        ruta, sep, valor = linea.rpartition(":")
+        if not sep or not valor.strip().isdigit():
+            raise ValueError(f"entrada no reconocida en tope-nucleo.txt: {linea!r}")
+        topes[ruta] = int(valor)
+    return topes
+
+
+def _solo_achica_topes(antes: str, despues: str) -> bool:
+    """True si `despues` solo baja topes y saca excepciones (tope <= 1.000).
+
+    Nunca sube, nunca agrega entradas y nunca quita un tope que no cabe en
+    1.000 (eso borraría el candado, no la excepción). Los comentarios no cuentan.
+    """
+    try:
+        base, head = _lineas_topes(antes), _lineas_topes(despues)
+    except ValueError:
+        return False
+    if any(ruta not in base or tope > base[ruta] for ruta, tope in head.items()):
+        return False
+    return all(ruta in head or tope <= 1000 for ruta, tope in base.items())
+
+
+def _tope_nucleo_solo_achica(project: str, main: str, head: str) -> bool:
+    """Compara los blobs `main`/`head` de tope-nucleo.txt; sin blob, fail-closed."""
+    try:
+        antes = git(project, "show", f"{main}:{_TOPE_NUCLEO}")
+        despues = git(project, "show", f"{head}:{_TOPE_NUCLEO}")
+    except (ValueError, OSError):
+        return False
+    return _solo_achica_topes(antes, despues)
+
+
+def _toca_solo_tope_nucleo(project: str, sha: str) -> bool:
+    """True si el commit `sha` toca únicamente tope-nucleo.txt; sin git, fail-closed."""
+    try:
+        tocados = [l.strip() for l in git(
+            project, "diff-tree", "--no-commit-id", "--name-only", "-r", sha).splitlines()
+            if l.strip()]
+    except (ValueError, OSError):
+        return False
+    return bool(tocados) and set(tocados) == {_TOPE_NUCLEO}
+
+
 
 def _linea_atrasada_sin_conflicto(project: str | None, head: str | None) -> str | None:
     """Línea del aviso «PR listo» para una PR atrasada sin conflicto, o None.
@@ -251,7 +311,8 @@ def _exigir_linea_solo_codigo(root: str, name: str) -> None:
     Solo mira la primera ascendencia (`--first-parent`): los commits de main que
     trae `linea sincronizar` entran por el segundo padre y no se revisan. `Reintegra`
     la genera el mismo `integrate` al retomar tras una pausa, así que cuenta como
-    integrar.
+    integrar. TOPE-AL-MERGEAR (M-2): se admite además UN solo prefijo de subject,
+    `Ajusta tope-nucleo`, y solo si el commit toca únicamente tope-nucleo.txt.
     """
     ln = line(root, name)
     project = ln["project"]
@@ -264,18 +325,26 @@ def _exigir_linea_solo_codigo(root: str, name: str) -> None:
             f"la línea {name} no desciende de su base {base[:12]}: ábrela de nuevo e integra "
             f"solo con `dev_worktree.py integrar` y `dev_worktree.py linea sincronizar`, y repite "
             f"`dev_worktree.py registrar-pr --linea {name} --pr <n> --sha <nuevo-head>`")
+    remedio = (f"Descarta la línea con `dev_worktree.py linea descartar {root} "
+               f"--linea {name} --motivo \"<motivo>\"`, vuelve a abrirla e integra solo con "
+               f"`dev_worktree.py integrar` y "
+               f"`dev_worktree.py linea sincronizar`, y repite "
+               f"`dev_worktree.py registrar-pr --linea {name} --pr <n> --sha <nuevo-head>`")
     for row in git(project, "log", "--first-parent", "--format=%H %s", f"{base}..{head}").splitlines():
         sha, _, subject = row.partition(" ")
         if subject.startswith(("Integra ", "Reintegra ", "Sincroniza ", "Revierte integra ")):
             continue
+        if subject.startswith(_AJUSTE_TOPE):
+            if _toca_solo_tope_nucleo(project, sha):
+                continue
+            raise ValueError(
+                f"la línea {name} trae el commit de ajuste {sha[:12]} («{subject}») que toca "
+                f"archivos además de {_TOPE_NUCLEO}: el ajuste del tope no puede mezclarse con "
+                f"código. {remedio}")
         raise ValueError(
             f"la línea {name} trae un commit directo {sha[:12]} («{subject}»): solo se admite "
             f"`Integra ... en {ln['branch']}`, `Sincroniza {ln['branch']} con main ...` o "
-            f"`Revierte integra ...`. Descarta la línea con `dev_worktree.py linea descartar {root} "
-            f"--linea {name} --motivo \"<motivo>\"`, vuelve a abrirla e integra solo con "
-            f"`dev_worktree.py integrar` y "
-            f"`dev_worktree.py linea sincronizar`, y repite "
-            f"`dev_worktree.py registrar-pr --linea {name} --pr <n> --sha <nuevo-head>`")
+            f"`Revierte integra ...`. {remedio}")
 
 
 
@@ -493,7 +562,9 @@ def _exigir_files_en_diff(entries: list[dict], root: str, project: str,
     ticket de la PR declara Files; si **ninguno** los declara (legados) se acepta
     la exención sin comparar. Una entrada con comodín cubre la ruta concreta
     (`fnmatch`, igual que `congela._congelado`) y una que termina en `/` cubre
-    todo lo que esté debajo (M-3146).
+    todo lo que esté debajo (M-3146). TOPE-AL-MERGEAR (M-2): `tope-nucleo.txt`
+    queda exento solo si los blobs `main`/`head` prueban que el diff se limita a
+    bajar topes y sacar excepciones; si sube o agrega, sigue exigiendo Files.
     """
     from lanzables import _archivos_ticket
     declarados: set[str] = set()
@@ -515,6 +586,10 @@ def _exigir_files_en_diff(entries: list[dict], root: str, project: str,
         declarados |= archivos
     cambios = {l for l in git(project, "diff", "--name-only", "--no-renames",
                               f"{main}...{head}").splitlines() if l.strip()}
+    if _TOPE_NUCLEO in cambios and _tope_nucleo_solo_achica(project, main, head):
+        # El flujo ajusta el tope en la PR: ningún dev lo declara en Files.
+        # La exención es solo para la bajada; subir o agregar sigue rechazando.
+        cambios.discard(_TOPE_NUCLEO)
     # M-3146: `removeprefix('./')` quita solo el prefijo literal; `lstrip('./')`
     # se comía el punto inicial de una ruta oculta y la dejaba sin él. Se aplica
     # a ambos lados: `## Files` puede declarar `./.gitignore` (M-3163) mientras
