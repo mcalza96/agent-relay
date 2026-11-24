@@ -172,6 +172,6 @@ R5 adapters/opencode/guard.js:852  # GUARD-PUERTO
 R5 adapters/opencode/harness.py:971  # WAKE-ADAPTER-FINO
 R5 adapters/opencode/wake.py:1929  # WAKE-ADAPTER-FINO
 R5 scripts/dream.py:1384  # ESTRUCTURA-CORTE-DREAM-INBOX
-R5 scripts/dw/cierre.py:1025  # TRANSICION-UNICA
+R5 scripts/dw/cierre.py:1027  # TRANSICION-UNICA
 R5 scripts/dw/gate.py:1154  # ESTRUCTURA-CORTE-GATE
 R5 scripts/inbox.py:1651  # ESTRUCTURA-CORTE-DREAM-INBOX
