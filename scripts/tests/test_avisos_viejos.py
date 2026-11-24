@@ -159,6 +159,19 @@ class AvisosViejosTest(unittest.TestCase):
         self.assertNotIn("A la de R3", texto)
         self.assertIn("ver reporte", texto)
 
+    # --- 4. escala muestra la clase, no la función ---
+    def test_escala_muestra_clase_y_no_function(self):
+        inbox.send(str(self.root), "PO", "PO",
+                   "[bloqueo] espero la base sin respuesta", _cuando(3))
+        pendientes = self.pendientes()
+        self.assertEqual(len(pendientes), 1)
+        al_dueno.escala(str(self.root), pendientes, HOY, "claude")
+        avisos = [m.text for m in inbox.messages(str(self.root), "claude")
+                  if m.sender == "check" and "escalar a claude" in m.text]
+        self.assertEqual(len(avisos), 1)
+        self.assertIn("bloqueo", avisos[0])
+        self.assertNotIn("<function", avisos[0])
+
 
 if __name__ == "__main__":
     unittest.main()

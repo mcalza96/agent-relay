@@ -198,12 +198,12 @@ def escala(root: str, pendientes: list, today, asis: str) -> tuple[list, list]:
         lineas.append(f"{clase} pendiente: {pm} {m.id} de {m.sender} {hace}: {m.text}")
         flags.append(f"{pm}: {clase} {m.id} pendiente {hace}")
         if age is not None and age * 60 >= umbral and not ya_escalado(root, asis, pm, m):
-            nuevos.append((pm, m, etiqueta, hace))
+            nuevos.append((pm, m, clase, hace))
     if nuevos:
         # R5 (fix 3): UN resumen por corrida hacia el asistente, con la lista.
         detalle = "; ".join(
-            f"{pm} {m.id} ({etiqueta} de {m.sender} {hace}): {m.text}"
-            for pm, m, etiqueta, hace in nuevos)
+            f"{pm} {m.id} ({clase} de {m.sender} {hace}): {m.text}"
+            for pm, m, clase, hace in nuevos)
         inbox.send(root, asis, "check",
                    f"[aviso] escalar a claude: {len(nuevos)} pendientes sin respuesta: "
                    f"{detalle}")
