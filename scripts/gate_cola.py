@@ -53,8 +53,14 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from datetime import datetime
+
+try:
+    import resource
+except ImportError:  # pragma: no cover - sin resource no hay CPU/RSS
+    resource = None  # type: ignore[assignment]
 
 COLA = "gate-cola.jsonl"
 BLOQUEO = "gate-cola.lock"
@@ -716,10 +722,74 @@ def _ejecutar(pedido: dict) -> tuple:
         return "error", str(exc).strip().splitlines()[0] if str(exc).strip() else "error"
 
 
+# COSTO-RECURSOS Parte 2: `gates.jsonl` lo escribe dw.origen, pero la suite la
+# corre este proceso. El escritor unico se decora una vez; el baseline por hilo
+# evita medir dos pedidos concurrentes juntos (dos getrusage, best-effort).
+_RECURSOS = threading.local()
+_REGISTRADOR_INSTALADO = False
+
+
+def _rss_mb(maxrss: float, plataforma: str) -> float:
+    """`ru_maxrss` a MB: bytes en Darwin, KB en Linux (criterio Parte 1)."""
+    return round(maxrss / (1024.0 * 1024.0), 3) if plataforma == "darwin" \
+        else round(maxrss / 1024.0, 3)
+
+
+def _uso_children():
+    """Snapshot de RUSAGE_CHILDREN; None si no hay resource o falla."""
+    try:
+        return resource.getrusage(resource.RUSAGE_CHILDREN) if resource else None
+    except Exception:
+        return None
+
+
+def _con_recursos(fila: dict, antes, inicio: float) -> dict:
+    """CPU/RSS de los hijos y espera; RSS solo si sube el pico, nunca lanza."""
+    try:
+        if isinstance(fila, dict) and antes is not None and resource is not None:
+            uso = resource.getrusage(resource.RUSAGE_CHILDREN)
+            cpu_ms = round(max(uso.ru_utime + uso.ru_stime
+                               - antes.ru_utime - antes.ru_stime, 0.0) * 1000.0, 3)
+            dur = fila.get("duracion_s")
+            dur_ms = float(dur) * 1000.0 if isinstance(dur, (int, float)) \
+                else (time.monotonic() - inicio) * 1000.0
+            fila["cpu_ms"] = cpu_ms
+            if uso.ru_maxrss > antes.ru_maxrss:
+                fila["rss_max_mb"] = _rss_mb(uso.ru_maxrss, sys.platform)
+            fila["espera_ms"] = round(max(dur_ms - cpu_ms, 0.0), 3)
+    except Exception:
+        pass  # la fila se escribe igual, sin los campos
+    return fila
+
+
+def _instalar_registrador() -> None:
+    """Decora una sola vez el escritor unico de `gates.jsonl`."""
+    global _REGISTRADOR_INSTALADO
+    if _REGISTRADOR_INSTALADO:
+        return
+    from dw import origen
+    original = origen._registrar_gate
+
+    def _escribir(project: str, fila: dict) -> None:
+        _con_recursos(fila, getattr(_RECURSOS, "antes", None),
+                      getattr(_RECURSOS, "inicio", 0.0))
+        original(project, fila)
+
+    for nombre, modulo in list(sys.modules.items()):
+        if nombre.startswith("dw.") and getattr(modulo, "_registrar_gate", None) is original:
+            modulo._registrar_gate = _escribir
+    _REGISTRADOR_INSTALADO = True
+
+
 def _ejecutar_con_turno(pedido: dict) -> tuple:
     """Un pedido corre con un turno del tope unico (nunca dos suites a la vez)."""
     with con_turno():
-        return _ejecutar(pedido)
+        _instalar_registrador()
+        _RECURSOS.antes, _RECURSOS.inicio = _uso_children(), time.monotonic()
+        try:
+            return _ejecutar(pedido)
+        finally:
+            _RECURSOS.antes = None
 
 
 def avanzar(gestion: str) -> list:
