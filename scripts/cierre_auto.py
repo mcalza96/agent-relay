@@ -214,39 +214,45 @@ def barrido(repo: str, en_seco: bool = False, hoy: str | None = None) -> list[st
     fetched: dict[str, bool] = {}
     mal_fetch: set[str] = set()
     for ticket in sorted(por_ticket):
-        sha = project = pedido = None
-        dentro: bool | None = None
-        for commit, proj, ped in por_ticket[ticket]:
-            if not _traer(proj, fetched):
-                if proj not in mal_fetch:
-                    mal_fetch.add(proj)
-                    lineas.append(f"cierre-auto: {proj or '(sin proyecto)'}:"
-                                  " no se pudo traer origin, se omite")
-                continue
-            if sha is None:
-                sha, project, pedido = commit, proj, ped
-            res = _en_main(proj, commit)
-            if res:
-                sha, project, pedido, dentro = commit, proj, ped, True
-                break
-            if res is False and dentro is None:
-                dentro = False
-        if sha is None:
+        # Solo la entrega vigente cierra: el recibo más nuevo (el id del
+        # pedido ordena por sello, igual que el relanzamiento que marca la
+        # anterior como superada). Una superada en main no cierra.
+        entregas = sorted(por_ticket[ticket], key=lambda e: e[2])
+        sha, project, pedido = entregas[-1]
+        if not _traer(project, fetched):
+            if project not in mal_fetch:
+                mal_fetch.add(project)
+                lineas.append(f"cierre-auto: {project or '(sin proyecto)'}:"
+                              " no se pudo traer origin, se omite")
             continue
-        assert project is not None and pedido is not None
+        dentro = _en_main(project, sha)
         if dentro is None:
             lineas.append(f"cierre-auto: {ticket} ({sha[:8]}): git no pudo comprobar"
                           f" la ascendencia en {project}, se omite")
+            continue
+        if not dentro:
+            superada = None
+            for commit, proj, _ped in reversed(entregas[:-1]):
+                if not _traer(proj, fetched):
+                    if proj not in mal_fetch:
+                        mal_fetch.add(proj)
+                        lineas.append(f"cierre-auto: {proj or '(sin proyecto)'}:"
+                                      " no se pudo traer origin, se omite")
+                    continue
+                if _en_main(proj, commit):
+                    superada = commit
+                    break
+            if superada is not None:
+                lineas.append(f"cierre-auto: {ticket} ({superada[:8]}): entrega superada"
+                              f" en main; vigente {sha[:8]} no")
+            elif en_seco:
+                lineas.append(f"{ticket} ({sha[:8]}): no está en origin/main, no se toca")
             continue
         filas = _filas(gr, ticket)
         if len(filas) > 1:
             rutas = ", ".join(r for r, _, _ in filas)
             lineas.append(f"cierre-auto: {ticket}: fila duplicada en {len(filas)}"
                           f" STATUS ({rutas}), no se cierra")
-            continue
-        if not dentro:
-            if en_seco:
-                lineas.append(f"{ticket} ({sha[:8]}): no está en origin/main, no se toca")
             continue
         if not filas:
             if en_seco:

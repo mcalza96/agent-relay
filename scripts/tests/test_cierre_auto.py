@@ -221,6 +221,49 @@ class CierreTest(unittest.TestCase):
         self.assertEqual(len(avisos), 1)
         self.assertIn("[cierre-auto] T-9 cerrado:", avisos[0])
 
+    def test_superada_en_main_no_cierra(self):
+        viejo = self.commit("entrega vieja")
+        self.push()
+        nuevo = self.commit("entrega vigente")  # sin push: la vigente no está en main
+        ruta = self.gestion_ticket("epic-a", "T-10", "reported")
+        antes = open(ruta, encoding="utf-8").read()
+        self.recibo("T-10--PM-nucleo--20261111120000-11111", viejo)
+        self.recibo("T-10--PM-nucleo--20261111130000-22222", nuevo)
+        lineas = cierre_auto.barrido(self.proj, hoy=HOY)
+        self.assertFalse(any("cerrada T-10" in l for l in lineas),
+                         f"cerró con la superada: {lineas}")
+        self.assertTrue(any("T-10" in l and "entrega superada en main" in l
+                            and f"vigente {nuevo[:8]}" in l for l in lineas),
+                        f"sin línea de superada: {lineas}")
+        self.assertEqual(open(ruta, encoding="utf-8").read(), antes)
+        self.assertEqual(self.avisos("PM-nucleo"), [])
+
+    def test_vigente_en_main_cierra_con_la_vigente(self):
+        viejo = self.commit("entrega vieja")
+        self.push()
+        nuevo = self.commit("entrega vigente")
+        self.push()
+        ruta = self.gestion_ticket("epic-a", "T-11", "reported")
+        self.recibo("T-11--PM-nucleo--20261111120000-11111", viejo)
+        self.recibo("T-11--PM-nucleo--20261111130000-22222", nuevo)
+        lineas = cierre_auto.barrido(self.proj, hoy=HOY)
+        self.assertEqual(len(lineas), 1)
+        self.assertIn(f"cerrada T-11 ({nuevo[:8]} en origin/main", lineas[0])
+        self.assertEqual(self.estado(ruta, "T-11")[3],
+                         f"closed (auto: {nuevo[:8]} en origin/main {HOY})")
+        self.assertEqual(len(self.avisos("PM-nucleo")), 1)
+
+    def test_un_solo_recibo_en_main_cierra(self):
+        sha = self.commit("entrega única")
+        self.push()
+        ruta = self.gestion_ticket("epic-a", "T-12", "reported")
+        self.recibo("T-12--PM-nucleo--20261111120000-12345", sha)
+        lineas = cierre_auto.barrido(self.proj, hoy=HOY)
+        self.assertEqual(len(lineas), 1)
+        self.assertIn(f"cerrada T-12 ({sha[:8]} en origin/main", lineas[0])
+        self.assertEqual(self.estado(ruta, "T-12")[3],
+                         f"closed (auto: {sha[:8]} en origin/main {HOY})")
+
 
 if __name__ == "__main__":
     unittest.main()
