@@ -6,12 +6,13 @@ GATE_LOCK en scripts/dw/gate.py). Sin esto, un test que corre gate() duerme
 de a 5 s en _tomar_candado() si otro gate o suite en la misma maquina tiene el
 candado tomado (asi salio el outlier de 397 s de la medicion de claude).
 
-Igual aislamiento para el turno unico (GATE-COLA rework3): despues de que
-`reclamar_turno` tome/herede el turno REAL de la suite completa, se fija
-`GATE_COLA_TURNOS_DIR` a un tempdir del proceso. Lo que corre DENTRO de los
-tests usa el temporal y nunca espera un turno de la maquina. La suite
-completa ya pidio el real antes del cambio; `soltar_turno` lo libera en su
-directorio de origen.
+Igual aislamiento para el turno unico (SUITE-UNA-VEZ, dueño M-121/M-122):
+la suite completa la corre solo el gate, una vez por arbol. Sin la marca de
+hija (`TURNO_HIJO_ENV`) la suite no corre: `reclamar_turno` sale con codigo
+distinto de cero y el mensaje que enseña, antes de aislar nada. Con filtro
+(`-p`/`-k`) no se pide nada; la hija hereda la marca sin pedir turno. Lo que
+corre DENTRO de los tests usa el temporal y nunca espera un turno de la
+maquina.
 
 Comportamiento identico salvo el aislamiento: los tests que fijan su propio
 `VERIFICAR_COMMIT_LOCK_DIR` / `GATE_COLA_TURNOS_DIR` con patch.dict lo siguen
@@ -173,14 +174,21 @@ def _resumen_globales():
 atexit.register(_resumen_tope)
 atexit.register(_resumen_globales)
 
-# GATE-COLA rework3 (dueño M-46): la suite completa manual toma turno con
-# el mismo tope del worker (`gate_cola`, un solo lugar). El reclamo va ANTES
-# de aislar el dir: la completa pide el turno real (o hereda el del gate por
-# la marca); con filtro (`-p`/`-k`) no pide nada. Lo que corre DENTRO usa el
-# temporal y nunca espera un turno de la maquina.
+# SUITE-UNA-VEZ (dueño M-121/M-122): la suite completa la corre solo el
+# gate, una vez por arbol. Sin la marca de hija (`TURNO_HIJO_ENV`) no corre:
+# `reclamar_turno` sale con codigo distinto de cero y el mensaje que enseña
+# (como iterar con `-p`/`-k` o modulos afectados, y como encolar un
+# diagnostico). Con filtro no pide nada; la hija hereda sin pedir turno.
 import gate_cola as _turnos
 
-_modo_turno, _espera_turno = _turnos.reclamar_turno(_sys.argv)
+try:
+    _modo_turno, _espera_turno = _turnos.reclamar_turno(_sys.argv)
+except SystemExit as _salida:
+    # unittest discovery traga SystemExit en un `except:` pelado
+    # (loader.py `_find_test_path`) y seguiría corriendo la suite: salida
+    # dura del proceso, sin correr tests, con el mensaje en stderr.
+    _sys.stderr.write(str(_salida.code) + "\n")
+    os._exit(1)
 
 _TURNOS_DIR = tempfile.mkdtemp(prefix="gate-cola-turnos-tests-")
 os.environ[_turnos.TURNOS_DIR_ENV] = _TURNOS_DIR
@@ -192,9 +200,7 @@ def _limpiar_turnos() -> None:
 
 atexit.register(_limpiar_turnos)
 
-if _modo_turno == "nuevo":
-    print(f"[turno-cola] turno {_espera_turno:.2f} s")
-elif _modo_turno == "heredado":
+if _modo_turno == "heredado":
     print("[turno-cola] turno heredado del gate")
 
 if _modo_turno is not None:

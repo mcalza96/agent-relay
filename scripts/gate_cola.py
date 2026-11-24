@@ -21,8 +21,10 @@ Sin duplicados: encolar dos veces el mismo (sha, etapa) devuelve el pedido
 existente. El cache por arbol (`_verdes`) y `_via_sin_regate` responden antes
 de encolar (eso lo decide cada llamador, no la cola).
 
-Turno unico (rework3): la suite completa manual toma turno con el mismo
-`gate_concurrencia` (`con_turno`/`reclamar_turno`, al final del modulo).
+Turno unico (SUITE-UNA-VEZ, dueño M-121/M-122): la suite completa la corre
+solo el gate, una vez por arbol. `con_turno` (al final del modulo) es el
+tope unico del worker; `reclamar_turno` es el guard que rechaza la suite
+manual sin marca de hija.
 
 Arranque: el barrido del nucleo asegura el worker vivo (`asegurar`: un solo
 dueno, candado de archivo) y cada `encolar` reasegura (chokepoint: quien
@@ -347,19 +349,28 @@ def _concurrencia() -> int:
         return 1
 
 
-# --- Turno unico de suites (rework3, decision del dueno M-46) ---
+# --- Turno unico de suites (SUITE-UNA-VEZ, dueño M-121/M-122) ---
 #
-# La suite completa manual (`discover` sin filtro, fuera del worker) toma
-# turno con el mismo `gate_concurrencia` del worker: un solo tope (`_cupos`
-# lee `_concurrencia`), en un solo lugar (este modulo). Las corridas con
-# filtro (`-p`/`-k`) no esperan, y la hija del gate no pide otro turno: la
-# marca (`TURNO_HIJO_ENV`, que `_correr_en_temporal` inyecta) se hereda sin
-# consumirse, asi las nietas tampoco piden. Difiere del semaforo muerto a
-# proposito: el PM ya no retiene turno (encola y vuelve), asi que no existe
-# el caso P7 (un SLOT heredado a ciegas que habia que ignorar).
+# La suite completa la corre solo el gate, una vez por arbol: el worker la
+# corre con `con_turno` (el mismo `gate_concurrencia`, un solo tope, un solo
+# lugar) y la hija trae la marca (`TURNO_HIJO_ENV`, que `_correr_en_temporal`
+# inyecta) sin pedir otro turno, asi las nietas tampoco piden. No hay via
+# manual: `reclamar_turno` rechaza la suite completa sin la marca en el acto,
+# sin tomar turno; el diagnostico que necesite una completa se encola en el
+# gate (`encolar`). No hay variable de entorno para saltarse el candado.
 TURNOS_DIR_ENV = "GATE_COLA_TURNOS_DIR"
 TURNO_HIJO_ENV = "GATE_COLA_TURNO_HIJO"
 _TURNOS: list = []
+
+# Mensaje que enseña (lo muestra el guard al rechazar la suite manual).
+MENSAJE_SUITE_MANUAL = (
+    "[suite-completa] la suite completa no se corre a mano: la corre solo el gate "
+    "al llamar a `entregar` o `registrar-pr`, una vez por arbol, y su resultado queda "
+    "en `.sesiones/gates.jsonl` sobre el arbol del commit.\n"
+    "Para iterar usa `-p <archivo>` / `-k <filtro>` o la lista de modulos afectados. "
+    "Si necesitas una suite completa fuera del gate (diagnostico), encolala en el gate "
+    "(`gate_cola.encolar`); no hay variable de entorno para saltarse este candado."
+)
 
 
 def _dir_turnos() -> str:
@@ -482,9 +493,11 @@ def es_suite_completa(argv) -> bool:
 def reclamar_turno(argv, entorno=None):
     """Guard de suite completa: (modo, espera_s).
 
-    `modo` es "nuevo" (este proceso tomo turno y debe soltarlo con
-    `soltar_turno`), "heredado" (hija del gate: trae la marca, no pide otro)
-    o None (no es suite completa: con `-p`/`-k` no se pide turno).
+    `modo` es "heredado" (hija del gate: trae la marca, no pide otro turno)
+    o None (no es suite completa: con `-p`/`-k` no se pide nada). Una suite
+    completa sin la marca no corre: sale con `SystemExit` y el mensaje que
+    enseña (SUITE-UNA-VEZ, dueño M-121/M-122). No hay modo manual ni toma de
+    turno fuera del worker.
     """
     if not es_suite_completa(argv):
         return None, 0.0
@@ -493,13 +506,11 @@ def reclamar_turno(argv, entorno=None):
     if entorno.get(TURNO_HIJO_ENV):
         _TURNOS.append((-1, False, _dir_turnos()))
         return "heredado", 0.0
-    indice, espera = adquirir_turno()
-    _TURNOS.append((indice, True, _dir_turnos()))
-    return "nuevo", espera
+    raise SystemExit(MENSAJE_SUITE_MANUAL)
 
 
 def soltar_turno() -> None:
-    """Suelta el reclamo del guard; el heredado no libera el turno ajeno."""
+    """Suelta el reclamo del guard; la hija no libera el turno ajeno."""
     if not _TURNOS:
         return
     indice, propio, directorio = _TURNOS.pop()

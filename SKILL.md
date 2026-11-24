@@ -97,9 +97,11 @@ pending → in progress → reported → closed
 1. **Evidence is literal.** Every claim in a report comes with the exact `$ command` and its
    output, pasted as is: no `...`, no hand-written diffs, no hand-written `ls -l`, no estimated
    times. Read `references/evidence.md`.
-2. **The PM re-runs and cross-checks.** The PM re-runs every pasted command and compares the
-   output. It also checks the dev's session log to see what was really run. A report is a claim,
-   not evidence.
+2. **The PM verifies tests without re-running the suite.** For tests, the PM checks the gate
+   row in `.sesiones/gates.jsonl` over the exact commit tree and does not run the suite
+   again: the full suite runs only in the gate (`entregar` or `registrar-pr`), once per
+   tree. The PM still re-runs every other pasted command and compares the output, and
+   checks the dev's session log. A report is a claim, not evidence.
 3. **Verdict rule.** Any false or unverifiable data means **returned**, even if the code is right.
    If only the form is wrong and no data is false, the verdict is **closed with notes**.
 4. **Gates don't overfit.** A change to a gate or threshold needs three things:
@@ -112,7 +114,9 @@ pending → in progress → reported → closed
    list before closing. Read `references/gates.md`.
 5. **Prompts have an addressee and stand alone.** Every prompt starts with `TO: <agent>` and
    assumes a brand-new session, with no memory of this one.
-6. **Fast, single-run tests.** A suite is run once to a file, and then that file is filtered. The
+6. **Fast, single-run tests.** The dev runs only the affected modules (`-p`/`-k` or the
+   affected-module list); the full suite belongs to the gate, which runs it once per tree.
+   A suite is run once to a file, and then that file is filtered. The
    timeout is at least as long as the command. Read `references/test-speed.md`.
 7. **Finish on purpose.** When tickets appear faster than they close, write a closing plan:
    - a result-based definition of done and a few steps;

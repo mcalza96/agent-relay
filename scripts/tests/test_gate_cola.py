@@ -230,11 +230,12 @@ class CheckColaTest(ColaBase):
         enviar.assert_not_called()
 
 
-class TurnoManualTest(ColaBase):
-    """Rework3 (dueño M-46): la suite completa manual toma el turno único.
-
-    Un solo tope (`_cupos` lee `_concurrencia`), en un solo lugar. Con
-    filtro no se pide turno; la hija del gate (marca) no pide otro.
+class TurnoSuiteTest(ColaBase):
+    """SUITE-UNA-VEZ (dueño M-121/M-122): la suite completa la corre solo el
+    gate, una vez por arbol. No hay modo manual: el worker serializa con
+    `con_turno` (un solo tope, `_cupos` lee `_concurrencia`, un solo lugar).
+    Con filtro no se pide turno; la hija del gate (marca) no pide otro.
+    El rechazo de la suite manual sin marca vive en test_suite_una_vez.py.
     """
 
     def test_completa_es_solo_discover_sin_filtro(self):
@@ -247,7 +248,7 @@ class TurnoManualTest(ColaBase):
         self.assertFalse(gate_cola.es_suite_completa(
             ["unittest", "test_x.Test.y"]))
 
-    def test_dos_manuales_con_concurrencia_1_no_corren_a_la_vez(self):
+    def test_dos_suites_del_worker_con_concurrencia_1_no_corren_a_la_vez(self):
         with mock.patch.object(umbrales, "gate_concurrencia", 1):
             self.assertEqual(gate_cola._cupos(), 1)
             tomada = threading.Event()
