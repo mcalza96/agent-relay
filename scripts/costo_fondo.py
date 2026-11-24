@@ -44,13 +44,15 @@ def ruta(root: str) -> str:
 
 
 def anotar(tarea: str, root: str, t0_ms: float, resultado: str,
-           ppid: int | None = None) -> None:
+           ppid: int | None = None, buzon: str | None = None) -> None:
     """Agrega la línea de la pasada; nunca lanza (best-effort)."""
     try:
         fila = {"tarea": tarea, "inicio_s": t0_ms / 1000.0,
                 "duracion_ms": round(ahora_ms() - t0_ms, 3),
                 "resultado": resultado,
                 "ppid": os.getppid() if ppid is None else ppid}
+        if buzon is not None:
+            fila["buzon"] = buzon
         destino = ruta(root)
         os.makedirs(os.path.dirname(destino), exist_ok=True)
         with open(destino, "a", encoding="utf-8") as f:

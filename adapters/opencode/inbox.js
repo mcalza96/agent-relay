@@ -66,6 +66,27 @@ export function debeCorrerReap(buzon) {
   } catch {}
   return true; // sin fila: el reap corre (disponibilidad manda)
 }
+
+// DESPERTAR-SIN-SESION: pre-chequeo barato antes de lanzar el proceso. Misma
+// regla que `despertar.debe_despertar` en Python (el buzon tiene sesion
+// registrada en `.pm-sessions.json` y tiene no-leidos en su `.md`): sin
+// sesion o sin no-leidos no hay proceso. `test_despertar_sin_sesion` fija
+// que ambas coinciden.
+export function debeDespertar(buzonDir, nombre) {
+  const plano = String(nombre ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  let registros;
+  try {
+    registros = JSON.parse(readFileSync(join(buzonDir, ".pm-sessions.json"), "utf8"));
+  } catch { return false; }
+  const entrada = registros?.[plano];
+  const sid = typeof entrada === "string" ? entrada : entrada?.id;
+  if (!sid) return false; // sin sesion registrada: Python diria hook+check
+  let texto;
+  try {
+    texto = readFileSync(join(buzonDir, `${plano}.md`), "utf8");
+  } catch { return false; }
+  return /\|\s*unread\s*\|/.test(texto);
+}
 function anotarTick(buzon, t0, resultado) {
   try {
     appendFileSync(join(dirname(buzon), ".sesiones", "costo-fondo.jsonl"),
@@ -164,6 +185,9 @@ function wake(file) {
   timers.set(m[1], setTimeout(() => {
     timers.delete(m[1]);
     try {
+      // La pasada que se va a omitir no arranca Python: la misma regla que
+      // `despertar.debe_despertar`, leida aqui antes de lanzar el proceso.
+      if (!debeDespertar(root(), m[1])) return;
       const [cmd, ...args] = relayCmdPara(PROJECT, RELAY, "despertar", root(), m[1]);
       spawn(cmd, args, { detached: true, stdio: "ignore",
         env: { ...process.env, [LIDER_ENV]: String(process.pid) } }).unref();
