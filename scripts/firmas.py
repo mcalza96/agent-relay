@@ -53,7 +53,7 @@ _INTERPRETES = {"python3", "python", "node", "deno", "bun", "bash", "sh"}
 # Los escritores son 15 sitios en dos archivos congelados para este ticket
 # (tocarlos lo revisa claude): `adapters/opencode/guard.js` (logBloqueo con
 # escritura-principal, subagente-rol, servidor-duplicado, tope-servidores,
-# segundo-plano, sleep-loop/sleep-umbral, git-* (GIT_RULES),
+# segundo-plano, sleep-loop/sleep-umbral, espera-vacia, git-* (GIT_RULES),
 # git-cierre-administrado, integrar-a-main, launchctl-barrido,
 # pkill-bloqueado, kill-lsof-bloqueado, kill-protegido, kill-ajeno, question;
 # logError con error-plugin) y `adapters/lib/shell_guard.js` (enforce* con
@@ -67,7 +67,8 @@ _INTERPRETES = {"python3", "python", "node", "deno", "bun", "bash", "sh"}
 REGLAS_GUARD = frozenset({
     "escritura-principal", "subagente-rol", "servidor-duplicado",
     "tope-servidores", "segundo-plano", "sleep-loop", "sleep-umbral",
-    "launchctl-barrido", "pkill-bloqueado", "kill-lsof-bloqueado",
+    "espera-vacia", "launchctl-barrido", "pkill-bloqueado",
+    "kill-lsof-bloqueado",
     "kill-protegido", "kill-ajeno", "git-stash", "git-checkout",
     "git-reset-hard", "git-clean", "git-add-todo", "git-commit-todo",
     "git-cierre-administrado", "integrar-a-main", "pm-sesion-directa",

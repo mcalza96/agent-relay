@@ -714,6 +714,46 @@ class ReapJobTest(unittest.TestCase):
         self.assertEqual(len(self.reap()), 1)
         self.assertIn("EJEC-0G terminó sin entregar", self.avisos()[0])
 
+    def test_reap_filtra_ventana_y_registro_antes_de_consultar_outcome(self):
+        self.dev("ses_reciente")
+        self.dev("ses_vieja", idle_ms_ago=31 * 60_000)
+        # Sesión reciente de otro repo: existe en SQLite, pero no en el log de este inbox.
+        self.db.execute("insert into session_v2 values ('ses_otro_repo','ses_pm','/otro',null,1,?,?,'dev EJEC-0G')",
+                        (self.now - 30_000, self.now))
+        self.db.execute("insert into session_message values ('ses_otro_repo','idle',?,?)",
+                        (self.now - 30_000, json.dumps({"outcome": "succeeded"})))
+        self.db.commit()
+
+        # Filtros del adapter antes de consultar evidencia por sesion: la ruta
+        # comun solo trae metadata y registro; el espionaje cae en el punto de
+        # consulta por sesion del adapter (trabajo pendiente por sid).
+        puerto_mod = wake._puerto_mod()
+        with mock.patch.object(puerto_mod.Opencode, "trabajo_pendiente",
+                               wraps=puerto_mod.Opencode.trabajo_pendiente) as pendiente:
+            self.assertEqual(len(self.reap()), 1)
+            self.assertEqual([call.args[0] for call in pendiente.call_args_list], ["ses_reciente"])
+        self.assertIn("EJEC-0G terminó sin entregar", self.avisos()[0])
+
+    def test_reap_sin_registro_no_consulta_outcome_ni_adivina_pertenencia(self):
+        self.db.execute("insert into session_v2 values ('ses_sin_registro','ses_pm',?,null,1,?,?,'dev EJEC-0G')",
+                        (self.project, self.now - 30_000, self.now))
+        self.db.execute("insert into session_message values ('ses_sin_registro','idle',?,?)",
+                        (self.now - 30_000, json.dumps({"outcome": "succeeded"})))
+        self.db.commit()
+
+        puerto_mod = wake._puerto_mod()
+        with mock.patch.object(puerto_mod.Opencode, "trabajo_pendiente",
+                               wraps=puerto_mod.Opencode.trabajo_pendiente) as pendiente:
+            self.assertEqual(self.reap(), [])
+            pendiente.assert_not_called()
+        self.assertEqual(self.avisos(), [])
+
+    def test_reap_repetido_no_duplica_aviso(self):
+        self.dev("ses_dev")
+        self.assertEqual(len(self.reap()), 1)
+        self.assertEqual(self.reap(), [])
+        self.assertEqual(len(self.avisos()), 1)
+
 
 class BarridoCheckTest(unittest.TestCase):
     """BARRIDO-SIN-CHECK, alcances 1-2: cada pasada del barrido corre el
