@@ -592,10 +592,12 @@ def lanzar(root: str, pm: str, ticket: str, prompt: str, sender: str | None = No
     prompt = os.path.abspath(os.path.expanduser(prompt))
     if not os.path.isfile(prompt):
         raise ValueError(f"prompt not found: {prompt}")
-    # El lanzador solo observa <buzón>/.lanzar/: un pedido encolado en otra carpeta queda varado
-    # sin error (2026-11-04: 6 pedidos en <proyecto>/.lanzar/ porque el PM pasó la raíz del
-    # proyecto). Una raíz que no existe o que contiene un inbox/ no es el buzón.
-    # Gestion-aware: detecta tanto inbox/ como gestion/inbox cuando gestion está configurado.
+    if harness is not None:  # misma regla del despacho: ruta o nombre sin adapter se rechazan al encolar
+        import harness as _puerto
+        try: _puerto.cargar(os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "adapters")), harness)
+        except (ValueError, LookupError) as exc: raise ValueError(f"harness invalido {harness!r}: usa el nombre del adapter (p. ej. opencode) o nada para el del servicio ({exc})") from exc
+    # Solo <buzón>/.lanzar/ se observa: en otra carpeta el pedido queda varado sin error (2026-11-04).
+    # Una raíz inexistente o que contiene inbox/ (o gestion/inbox) no es el buzón.
     def _is_repo_root(p: str) -> bool:
         if os.path.isdir(os.path.join(p, "inbox")):
             return True
@@ -627,10 +629,8 @@ def lanzar(root: str, pm: str, ticket: str, prompt: str, sender: str | None = No
             raise ValueError(f"la línea {linea} es de {ln['pm']} en {ln['project']}")
     qdir = os.path.join(root, ".lanzar")
     os.makedirs(qdir, exist_ok=True)
-    # un ticket no se encola dos veces mientras haya uno en cola,
-    # ya tomado (.claim) o con dev vivo (log + DB busy). Segundo intento se rechaza.
+    # un ticket no se encola dos veces (en cola, .claim o dev vivo): el segundo intento se rechaza.
     with launch_lock(root):
-        # 1) en cola o reclamado (.json y .json.claim)
         for pat in (os.path.join(qdir, "*.json"), os.path.join(qdir, "*.json.claim")):
             for p in glob.glob(pat):
                 if os.path.basename(p) == "log":
@@ -1586,7 +1586,7 @@ def main(argv: list[str] | None = None) -> int:
     g.add_argument("root")
     g.add_argument("buzon")
     g.add_argument("--harness", required=True,
-                   help="el de adapters/<harness>/ (opencode no vale aqui: usa su alta propia --pm)")
+                   help="nombre del adapter (p. ej. claude); opencode no vale aqui: usa su alta propia --pm")
     g.add_argument("--sesion", required=True, help="id de sesion en ese harness")
     lz = sub.add_parser("lanzar", help="encola un dev para el lanzador del servicio")
     lz.add_argument("root")
@@ -1596,7 +1596,7 @@ def main(argv: list[str] | None = None) -> int:
     lz.add_argument("--from", dest="sender", default=None, help="quien pide el lanzamiento (por defecto, el PM)")
     lz.add_argument("--repo", dest="project", help="repositorio de aplicación (por defecto, repo del directorio actual)")
     lz.add_argument("--linea", help="rama pm/<línea>; por defecto, la línea abierta del PM (se abre si no tiene)")
-    lz.add_argument("--harness", help="harness del dev (adapters/<harness>/harness.py); por defecto, el del servicio")
+    lz.add_argument("--harness", help="nombre del adapter (p. ej. opencode); por defecto, el del servicio")
     lz.add_argument("--retry", action="store_true", help="devolución explícita del PM tras revisar una entrega; no salta pedidos activos o inciertos")
     args = ap.parse_args(argv)
 
