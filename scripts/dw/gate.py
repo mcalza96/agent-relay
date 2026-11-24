@@ -1001,10 +1001,8 @@ def _rojo_sin_fix(project: str, base: str, head: str, *, ticket: str | None = No
 
     Devuelve None (detecta) o el motivo de excepción (refactor sin cambio de
     comportamiento, declarado con --sin-rojo en registrar-pr). Sin tests que
-    correr y sin motivo, si ningún test falla sin el fix, si la corrida
-    acotada no corrió ningún test (QTEST-4: pase vacuo), o si los tests no
-    cargan sobre la base (ROJO-IMPORT: un error de carga no es rojo), rechaza:
-    no registra.
+    correr y sin motivo, si nada falla, si nada carga (ROJO-IMPORT) o si la
+    acotada corrió 0 tests (QTEST-4: pase vacuo), rechaza: no registra.
     Un colgado (tope) no prueba nada: deja su fila y rechaza (fail-closed).
     La prosa (.md) no es producción: un PR solo de prosa no corre el rojo y devuelve None sin fila.
     """
