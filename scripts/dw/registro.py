@@ -518,6 +518,8 @@ def _gate_reutilizado(project: str, pr: int, head: str, main: str,
         fila["tests"] = origen["tests"]
     if g is not None:
         fila["gate_base"] = g
+    elif por_arbol and origen is not None and origen.get("gate_base"):
+        fila["gate_base"] = origen["gate_base"]
     return fila
 
 
