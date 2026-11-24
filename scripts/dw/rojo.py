@@ -303,7 +303,9 @@ def _carga_del_pr(project: str, base: str, head: str, salida: str) -> list:
     """
     _g = _puerta()
     ausentes = {m.group(1).split(".")[0] for m in _AUSENTE_RE.finditer(salida or "")}
-    ausentes |= {m.group(2).split(".")[-1] for m in _NOMBRE_RE.finditer(salida or "")}
+    # Ambos grupos: el 1 es el submódulo importado (lo que agrega el PR), el 2 el paquete.
+    ausentes |= {n.split(".")[-1] for m in _NOMBRE_RE.finditer(salida or "")
+                 for n in m.groups()}
     if not ausentes:
         return []
     try:
