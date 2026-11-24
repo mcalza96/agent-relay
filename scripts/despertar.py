@@ -274,6 +274,21 @@ def _con_ancla(proyecto: str, construir) -> str:
     return f"{ancla}\n\n{texto}" if ancla else texto
 
 
+def debe_despertar(root: str, buzon: str) -> bool:
+    """Pre-chequeo barato del despertar (chokepoint DESPERTAR-SIN-SESION).
+
+    Misma regla que `_despertar` decide tras arrancar Python: el buzon tiene
+    sesion registrada (`resolver`, plano o sin harness = opencode) y tiene
+    no-leidos. `inbox.js` (`debeDespertar`) la duplica para no lanzar el
+    proceso; `test_despertar_sin_sesion` fija que ambas coinciden.
+    """
+    buzon = inbox.plain(buzon)
+    harness, _ = resolver(root, buzon)
+    if harness is None:
+        return False
+    return any(m.unread for m in inbox.messages(root, buzon))
+
+
 def despertar(root: str, buzon: str, crear=None, espera: float | None = None,
               intervalo: float | None = None) -> tuple[int, str | None]:
     """(rc, linea): despierta por el puerto del buzon o explica por que no.
@@ -288,7 +303,8 @@ def despertar(root: str, buzon: str, crear=None, espera: float | None = None,
     try:
         return _despertar(root, buzon, t0, crear, espera, intervalo)
     except Exception:
-        costo_fondo.anotar("despertar", root, t0, "error")
+        costo_fondo.anotar("despertar", root, t0, "error",
+                           buzon=inbox.plain(buzon))
         raise
 
 
@@ -301,21 +317,24 @@ def _despertar(root: str, buzon: str, t0: float, crear=None,
     harness, _ = resolver(root, buzon)
     if harness is None:
         costo_fondo.anotar("despertar", root, t0,
-                           "omitido: no hay sesion registrada (hook+check)")
+                           "omitido: no hay sesion registrada (hook+check)",
+                           buzon=buzon)
         return 0, f"skipped: no hay sesion registrada para {buzon} (hook+check)"
     try:
         h = crear(harness, root) if crear is not None else _crear_puerto(harness, root)
     except (LookupError, ValueError) as e:
         what = f"skipped: {buzon} sin puerto para {harness}, cae a hook+check"
         nucleo.registrar(root, buzon, f"{what} ({e})")
-        costo_fondo.anotar("despertar", root, t0, costo_fondo.clasificar(what))
+        costo_fondo.anotar("despertar", root, t0, costo_fondo.clasificar(what),
+                           buzon=buzon)
         return 0, what
     # COSTO-FONDO: sin nada que entregar no se lee la base ni se espera: el
     # bucle diría lo mismo ("nothing new unread") tras el scan de sesiones.
     # Va tras crear el puerto para no cambiar el error "sin puerto" (lo
     # cubren test_despertar y test_despertar_puerto).
     if not any(m.unread for m in inbox.messages(root, buzon)):
-        costo_fondo.anotar("despertar", root, t0, "omitido: sin-no-leidos")
+        costo_fondo.anotar("despertar", root, t0, "omitido: sin-no-leidos",
+                           buzon=buzon)
         return 0, "nothing new unread"
     if espera is None or intervalo is None:
         u = umbrales.leer(root)
@@ -325,7 +344,8 @@ def _despertar(root: str, buzon: str, t0: float, crear=None,
     with _identidad_turno(buzon, _linea_registro(root, buzon)):
         with nucleo.candado_buzon(root, buzon) as libre:
             if not libre:
-                costo_fondo.anotar("despertar", root, t0, "omitido: another waker is on it")
+                costo_fondo.anotar("despertar", root, t0, "omitido: another waker is on it",
+                                   buzon=buzon)
                 return 0, "another waker is on it"
             proyecto = _raiz_ancla(root)
             linea = nucleo.bucle_despertar(
@@ -345,7 +365,8 @@ def _despertar(root: str, buzon: str, t0: float, crear=None,
                 avisar_sin_sesion=lambda msgs: wake_nucleo._notify_po_bloqueo(
                     root, buzon, msgs, "sin sesion"),
                 espera=espera, intervalo=intervalo, dormir=time.sleep, ahora=time.monotonic)
-    costo_fondo.anotar("despertar", root, t0, costo_fondo.clasificar(linea))
+    costo_fondo.anotar("despertar", root, t0, costo_fondo.clasificar(linea),
+                       buzon=buzon)
     return 0, linea
 
 
