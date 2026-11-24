@@ -3,9 +3,10 @@
 
 Cada tarea de fondo (tick, reap, sweep, despertar, carga) agrega una línea a
 un solo `jsonl` en `<gestion>/.sesiones/costo-fondo.jsonl` con tarea, inicio,
-duración en ms, resultado (`hizo`/`omitido`/`error`) y pid padre. `resumen` lo
-resume por tarea: llamadas/min, p50/p95 en ms y CPU total. Solo stdlib; anotar
-nunca lanza (best-effort, como `carga.registrar`).
+duración en ms, resultado (`hizo`/`omitido`/`error`), pid padre, CPU en ms
+(`cpu_ms`), pico de RSS en MB (`rss_max_mb`) y espera en ms (`espera_ms`).
+`resumen` lo resume por tarea: llamadas/min, p50/p95 en ms y CPU total. Solo
+stdlib; anotar nunca lanza (best-effort, como `carga.registrar`).
 
 Línea base por cantidad: `medir` corre 20 pasadas por tarea (tope global de
 15 min; si alguna no llega, informa su n) contra una gestión de prueba
@@ -30,6 +31,11 @@ import sys
 import tempfile
 import time
 
+try:
+    import resource
+except ImportError:  # pragma: no cover - sin resource no hay CPU/RSS
+    resource = None  # type: ignore[assignment]
+
 from umbrales import SEG_POR_MIN
 
 NOMBRE = "costo-fondo.jsonl"
@@ -49,6 +55,67 @@ def ruta(root: str) -> str:
     if os.path.basename(base) != "inbox":
         base = os.path.join(base, "inbox")
     return os.path.join(os.path.dirname(base), DIR, NOMBRE)
+
+
+def _rss_mb(maxrss: float, plataforma: str) -> float:
+    """`ru_maxrss` a MB: bytes en Darwin, KB en Linux (lo fija el test)."""
+    if plataforma == "darwin":
+        return round(maxrss / (1024.0 * 1024.0), 3)
+    return round(maxrss / 1024.0, 3)
+
+
+def _recursos() -> dict | None:
+    """CPU y RSS del proceso para la fila; None si falla (best-effort).
+
+    `cpu_ms`: usuario más sistema, propio más hijos (un `getrusage` por lado,
+    sin procesos ni lecturas nuevas; si un lado falla, el otro igual sirve). Cada pasada Python corre en un proceso
+    de un solo uso (lanzar/despertar/wake), así que el acumulado equivale a
+    la pasada. `rss_max_mb`: el mayor `ru_maxrss` (propio/hijos), normalizado.
+    """
+    try:
+        if resource is None:
+            return None
+        cpu_s, rss, ok = 0.0, 0, False
+        for quien in (resource.RUSAGE_SELF, resource.RUSAGE_CHILDREN):
+            try:
+                uso = resource.getrusage(quien)
+            except Exception:
+                continue  # un lado puede fallar: el otro igual sirve
+            ok = True
+            cpu_s += uso.ru_utime + uso.ru_stime
+            rss = max(rss, uso.ru_maxrss)
+        if not ok:
+            return None
+        return {"cpu_ms": round(cpu_s * 1000.0, 3),
+                "rss_max_mb": _rss_mb(rss, sys.platform)}
+    except Exception:
+        return None
+
+
+def _con_recursos(fila: dict) -> dict:
+    """Agrega `cpu_ms`/`rss_max_mb`/`espera_ms` a la fila; sin ellos si falla."""
+    rec = _recursos()
+    if rec is None:
+        return fila
+    fila["cpu_ms"] = rec["cpu_ms"]
+    fila["rss_max_mb"] = rec["rss_max_mb"]
+    fila["espera_ms"] = round(max(fila["duracion_ms"] - rec["cpu_ms"], 0.0), 3)
+    return fila
+
+
+def _fusiona_recursos(ultima: dict, fila: dict) -> None:
+    """Acumula recursos en una fila de conteo: CPU y espera suman, RSS es max."""
+    if "cpu_ms" not in fila:
+        return
+    ultima["cpu_ms"] = round(
+        float(ultima.get("cpu_ms", 0) or 0) + float(fila["cpu_ms"] or 0), 3)
+    if "rss_max_mb" in fila:
+        ultima["rss_max_mb"] = max(
+            float(ultima.get("rss_max_mb", 0) or 0),
+            float(fila["rss_max_mb"] or 0))
+    ultima["espera_ms"] = round(max(
+        float(ultima.get("duracion_ms", 0) or 0)
+        - float(ultima.get("cpu_ms", 0) or 0), 0.0), 3)
 
 
 def _minuto(inicio_s: float) -> int:
@@ -86,12 +153,17 @@ def anotar(tarea: str, root: str, t0_ms: float, resultado: str,
            ppid: int | None = None, buzon: str | None = None) -> None:
     """Agrega la línea de la pasada; nunca lanza (best-effort).
 
+    La fila trae `cpu_ms` (usuario+sistema, propio+hijos), `rss_max_mb`
+    (normalizado Darwin/Linux) y `espera_ms` (`duracion_ms - cpu_ms`, sin
+    bajar de 0); si `getrusage` falla, la fila se escribe sin esos campos.
+
     Una pasada con resultado `omitido…` no escribe fila propia: si la última
     fila es del mismo minuto y `(tarea, resultado, buzon)`, suma a su `n`
-    (y acumula su duración); si no, la omisión solitaria guarda la forma de
-    siempre, sin `n` (equivale a 1, como las filas viejas). Sin estado ni
-    candado: una carrera con otro escritor duplica la fila en vez de
-    perderla, y los totales siguen exactos porque `resumir` suma `n`.
+    (y acumula su duración y CPU; RSS queda en el máximo); si no, la omisión
+    solitaria guarda la forma de siempre, sin `n` (equivale a 1, como las
+    filas viejas). Sin estado ni candado: una carrera con otro escritor
+    duplica la fila en vez de perderla, y los totales siguen exactos porque
+    `resumir` suma `n`.
     Después de cada escritura recorta al tope (ver `_recorta`).
     """
     try:
@@ -101,6 +173,7 @@ def anotar(tarea: str, root: str, t0_ms: float, resultado: str,
                 "ppid": os.getppid() if ppid is None else ppid}
         if buzon is not None:
             fila["buzon"] = buzon
+        _con_recursos(fila)
         destino = ruta(root)
         os.makedirs(os.path.dirname(destino), exist_ok=True)
         if str(resultado).startswith("omitido"):
@@ -120,6 +193,7 @@ def anotar(tarea: str, root: str, t0_ms: float, resultado: str,
                     ultima["duracion_ms"] = round(
                         float(ultima.get("duracion_ms", 0) or 0)
                         + fila["duracion_ms"], 3)
+                    _fusiona_recursos(ultima, fila)
                     lineas[-1] = (json.dumps(ultima, ensure_ascii=False,
                                              sort_keys=True) + "\n")
                     try:

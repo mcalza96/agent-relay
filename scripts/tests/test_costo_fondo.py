@@ -64,8 +64,8 @@ class LineaJsonlTest(Base):
             filas = [json.loads(l) for l in f if l.strip()]
         self.assertEqual(len(filas), 2)
         for fila in filas:
-            self.assertEqual(set(fila), {"tarea", "inicio_s", "duracion_ms",
-                                         "resultado", "ppid"})
+            self.assertTrue({"tarea", "inicio_s", "duracion_ms",
+                             "resultado", "ppid"} <= set(fila))
             self.assertEqual(fila["tarea"], "reap")
             self.assertIsInstance(fila["duracion_ms"], float)
         res = costo_fondo.resumir(self.root)["reap"]
