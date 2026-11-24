@@ -468,7 +468,8 @@ class SegundoPlanoTest(unittest.TestCase):
                     "let before;await createGuard(process.argv[1]).setup({location:{directory:process.argv[1]},"
                     "tool:{hook:async(name,fn)=>{if(name==='execute.before')before=fn;}}});"
                     "const out={};for(const command of JSON.parse(process.argv[2])){"
-                    "const e={tool:'shell',input:{command}};await before(e);out[command]=e.input.background===true;}"
+                    "const e={tool:'shell',input:{command}};try{await before(e);}catch(_){}"
+                    "out[command]=e.input.background===true;}"
                     "console.log(JSON.stringify(out));")
             casos = {"npx vitest run lib/a.test.ts": True, "bash scripts/verificar-commit.sh abc": True,
                      "cd x && npx tsc --noEmit 2>&1 | tail": True, "git status": False,
@@ -495,6 +496,8 @@ class SegundoPlanoTest(unittest.TestCase):
                      "python3 -c \"print(1)\" 2>&1 | head": True,
                      "python3 scripts/medir.py 2>&1 | tail": True,
                      "TMPWT=x; python3 << 'PY'": True,
+                     # ESPERA-SIN-TURNOS: el echo literal ya no corre (espera-vacia),
+                     # así que tampoco va a segundo plano (sigue False).
                      "echo 'python3 << PY'": False,
                      # `opencode run --session` espera la respuesta (2026-11-13); --format es instantáneo.
                      "cd /tmp/w && /Users/u/.opencode/bin/opencode run --session ses_abc123 \"Tienes un encargo\" 2>&1 | tail": True,
@@ -614,6 +617,65 @@ class SondeoSleepTest(unittest.TestCase):
             out = subprocess.check_output(["node", "--input-type=module", "-e", hook, project,
                                            json.dumps(list(casos))], text=True)
             self.assertEqual(json.loads(out), casos)
+
+
+@unittest.skipUnless(shutil.which("node"), "node no está instalado")
+@salta_en_rapido
+class EsperaVaciaTest(unittest.TestCase):
+    """ESPERA-SIN-TURNOS: el turno vacío se rechaza (el aviso del runtime llega
+    solo en un turno nuevo: diagnóstico en serve con `sleep 45` en segundo plano
+    → synthetic completed + turno nuevo a los ~48 s)."""
+
+    FRASE = ("termina tu turno: opencode te entrega la salida del comando "
+             "en segundo plano cuando termine")
+
+    BLOQUEA = ["true", ":", "echo esperando", "echo ok", 'echo ""', "date",
+               "true; echo esperando", "date && true", "echo a; echo b; date",
+               "/bin/true"]
+    PASA = ['echo "$X"', "echo hola > f", "date +%s >> log",
+            "make test && echo done", "echo $(date)", "ls",
+            "sleep 30 & echo ok", "cat f", "echo *", "date -u",
+            "while true; do echo x; done"]
+
+    def correr(self, comandos):
+        with tempfile.TemporaryDirectory() as project:
+            os.makedirs(os.path.join(project, "inbox"))
+            hook = (f"const {{createGuard}}=await import({json.dumps(os.path.abspath(GUARD))});"
+                    "let before;await createGuard(process.argv[1]).setup({location:{directory:process.argv[1]},"
+                    "tool:{hook:async(name,fn)=>{if(name==='execute.before')before=fn;}}});"
+                    "const out={};for(const command of JSON.parse(process.argv[2])){"
+                    "try{await before({tool:'shell',sessionID:'s',input:{command}});out[command]=false;}"
+                    "catch(e){out[command]=e.message;}}"
+                    "console.log(JSON.stringify(out));")
+            out = subprocess.check_output(["node", "--input-type=module", "-e", hook, project,
+                                           json.dumps(comandos)], text=True)
+            log = os.path.join(project, "inbox", ".bloqueos.log")
+            lineas = []
+            if os.path.exists(log):
+                with open(log, encoding="utf-8") as f:
+                    lineas = f.read().splitlines()
+            return json.loads(out), lineas
+
+    def test_vacios_se_rechazan_con_mensaje_y_regla(self):
+        out, lineas = self.correr(self.BLOQUEA)
+        for cmd in self.BLOQUEA:
+            self.assertIn("bloqueado: espera-vacia", out[cmd], cmd)
+            self.assertIn(self.FRASE, out[cmd], cmd)
+        self.assertEqual(len(lineas), len(self.BLOQUEA))
+        for linea in lineas:
+            _, _, regla = firmas._linea_bloqueo(linea)
+            self.assertEqual(regla, "espera-vacia")
+
+    def test_reales_expansiones_y_redirecciones_pasan(self):
+        out, lineas = self.correr(self.PASA)
+        for cmd in self.PASA:
+            self.assertFalse(out[cmd], "%s bloqueado: %s" % (cmd, out[cmd]))
+        self.assertEqual(lineas, [])
+
+    def test_sleep_loop_y_umbral_no_cambian(self):
+        out, _ = self.correr(["while true; do sleep 10; done", "sleep 30; true"])
+        self.assertIn("bloqueado: sleep-loop", out["while true; do sleep 10; done"])
+        self.assertIn("bloqueado: sleep-umbral", out["sleep 30; true"])
 
 
 @salta_en_rapido
@@ -1015,7 +1077,9 @@ class PublicarSoloDuenoTest(unittest.TestCase):
                     self.assertIn("dev", r)
             permitidos = [
                 "gh release view v1 --repo x/y",
-                "echo 'relay publicar --releases x/y'",
+                # ESPERA-SIN-TURNOS: el echo literal ya es espera-vacia; la mención
+                # que no publica se prueba con printf (sigue permitido).
+                "printf 'relay publicar --releases x/y'",
                 "relay dev_worktree entregar /g/inbox --pedido x",
             ]
             res = self._corre(wt, permitidos, self._env())
