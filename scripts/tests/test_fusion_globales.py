@@ -5,8 +5,8 @@ Dos ramas verdes por separado pueden romper un candado global al fundirse.
 SOLO los módulos marcados CANDADO_GLOBAL sobre la fusión, antes del push, en
 el camino al-día y en el sin-regate. Todo con dobles (protocolo-tests M-49):
 `dw_cierre.git`, `_ancestor`, `_previa_fusion`, `_via_sin_regate`,
-`_traer_revision`, `_candados_borrados`, `_correr_en_temporal` y `pr_watch._gh`
-son falsos; reales son `_merge_pr`, `_modulos_globales`,
+`_traer_revision`, `_candados_borrados`, `_stems_globales`, `_correr_en_temporal` y `pr_watch._gh`
+son falsos; reales son `_merge_pr`,
 `_candados_globales_fusion`, `_fallos_unittest` y el registro en gates.jsonl.
 """
 import contextlib
@@ -114,6 +114,8 @@ class FusionGlobalesTest(unittest.TestCase):
             patch.object(dw_cierre, "_traer_revision", return_value=None),
             patch.object(dw_cierre, "_candados_borrados", return_value=None),
             patch.object(dw_cierre, "_correr_en_temporal", side_effect=self._correr),
+            patch.object(dw_cierre, "_stems_globales",
+                         side_effect=lambda project, revs, **kw: {"test_global_fusion"}),
             patch.object(pr_watch, "_gh", side_effect=self._gh),
         )
 

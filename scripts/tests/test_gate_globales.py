@@ -7,7 +7,6 @@ siempre. Además toda fila de gate trae `modo` y el conteo `tests` de la corrida
 Todo con dobles: sin procesos, sin red, sin la gestión real.
 """
 import ast
-import contextlib
 import io
 import json
 import os
@@ -20,7 +19,6 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from dw import gate as dw_gate  # noqa: E402
-import suite_semaforo  # noqa: E402
 import tests  # noqa: E402
 
 # Candado global: recorre todos los test_*.py; el gate incremental lo corre siempre.
@@ -111,15 +109,10 @@ class FilaTest(unittest.TestCase):
             return str(self.gitdir)
         raise AssertionError(f"git inesperado: {a!r}")
 
-    @contextlib.contextmanager
-    def _cupo(self, **_kw):
-        yield 0.0
-
     def correr(self, funcion, **parches):
         with patch.object(dw_gate, "git", side_effect=self._git), \
              patch.object(dw_gate, "_commit", side_effect=lambda p, s: s), \
              patch.object(dw_gate, "_registrar_gate", side_effect=lambda p, f: self.filas.append(f)), \
-             patch.object(suite_semaforo, "con_cupo", self._cupo), \
              patch.object(dw_gate.sys, "stdout", new=io.StringIO()):
             for nombre, valor in parches.items():
                 patch.object(dw_gate, nombre, **valor).start()

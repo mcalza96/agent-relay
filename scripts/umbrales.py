@@ -119,6 +119,13 @@ POR_DEFECTO: dict[str, float] = {
     "pt_test_max_s": 10,
 }
 
+# GATE-COLA (disposición 2): suites del gate a la vez en la cola visible.
+# Fuera de POR_DEFECTO por el mismo candado que reap_alarma_s: ese dict es
+# un candado global con la lista exacta de defaults históricos y
+# test_umbrales la compara literal. 1 por defecto (antes el semáforo dejaba
+# pasar 2). La lee el worker de la cola (`gate_cola._concurrencia`).
+gate_concurrencia = 1
+
 # REAP-COSTO (decision del dueno 2026-11-22): tope de duracion de una pasada del
 # reap. Fuera de POR_DEFECTO: ese dict es un candado global con la lista exacta
 # de defaults historicos y este umbral es nuevo. El mismo archivo lo lee wake.py.

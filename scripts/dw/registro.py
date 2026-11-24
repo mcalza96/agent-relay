@@ -10,7 +10,7 @@ import os
 import re
 import sys
 from .congela import _congelado
-from .gate import _gate_registro, _previa_fusion, _registrar_gate, _rojo_sin_fix, _traer_revision, _verdes, _via_sin_regate
+from .gate import _previa_fusion, _registrar_gate, _rojo_sin_fix, _traer_revision, _verdes, _via_sin_regate
 from .lineas import _line_requests, sync_line
 from .nucleo import DECISIONES, _ancestor, _commit, _entry, _integrated, _reporte, _ruta_ticket, _seccion, git, line, receipt
 
@@ -616,29 +616,40 @@ def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: boo
     if reutilizado is not None:
         # Entrega verde + sync limpia (o árbol ya verde): no corre suite; la
         # fila `cache` cita el gate de origen. La red sigue siendo el gate
-        # post-merge sobre main.
+        # post-merge sobre main. Se completa en el mismo proceso.
         _registrar_gate(entry["project"], reutilizado)
-    else:
-        try:
-            # Punto 6 (gate incremental) + MERGE-SIN-REGATE (gate_base/G): suite
-            # completa o solo los módulos afectados, con G registrado en la fila.
-            _gate_registro(entry["project"], observado["pr_head"], data.get("pr_head"),
-                           ticket=entry.get("ticket"), pr=pr, gate_base=main,
-                           clase=focus.clase_ticket(_ruta_ticket(entry)))
-        except ValueError as exc:
-            # GATE-CACHE (dueño, vía claude M-266): registrar-pr corre el gate sobre el head
-            # exacto; en rojo no registra. El verde queda en la caché por árbol
-            # (scrum-gate-verde) y el cierre lo reutiliza sin re-correr.
-            via = f"--linea {entry['linea']}" if entry.get("linea") else f"--pedido {request_id}"
-            raise ValueError(
-                f"registrar-pr no registra el PR #{pr}: gate en rojo sobre "
-                f"{observado['pr_head'][:12]} ({exc}). Corrige y vuelve a registrar con "
-                f"`dev_worktree.py registrar-pr {root} {via} --pr {pr} --sha <nuevo-head>`") from exc
-    cupo = despliegue.cupo(entry["project"])
-    # ROJO-EN-REGISTRO: la revalidación del head (red: gh) corre fuera del
-    # candado, después del gate y antes de tomarlo; el candado no protege el
-    # estado de GitHub. Dentro solo se compara y se escribe.
-    revalidado = pr_watch.pull_identity(entry["project"], pr)
+        reciente = pr_watch.pull_identity(entry["project"], pr)
+        return completar(root, request_id, pr=pr, observado=observado, data=data,
+                         reciente=reciente, base=main,
+                         cupo=despliegue.cupo(entry["project"]),
+                         cambia_matriz=cambia_matriz_harness, excepcion=excepcion)
+    # GATE-COLA: sin cache, el gate corre en la cola visible; vuelve de
+    # inmediato con el id y el worker completa el registro en verde.
+    import gate_cola
+    pedido = gate_cola.encolar(
+        entry["project"], sha=observado["pr_head"], tipo="registro",
+        ticket=entry.get("ticket"), pr=pr,
+        clase=focus.clase_ticket(_ruta_ticket(entry)), quien=entry.get("pm"),
+        etapa=None, gate_base=main, root=root, request_id=request_id,
+        observado=observado, data=data, base_previo=data.get("pr_head"),
+        excepcion=excepcion)
+    return {"id": request_id, "status": "gate-encolado",
+            "gate_pedido": pedido["id"], "pr": pr,
+            "pr_head": observado["pr_head"]}
+def completar(root: str, request_id: str, *, pr: int, observado: dict, data: dict,
+                reciente: dict, base: str | None, cupo, cambia_matriz: bool,
+                excepcion: str | None = None) -> dict:
+    """Fase 2 de registrar-pr: escribe el recibo bajo `launch_lock`.
+
+    La llama `register_pr` (via rapida con cache, en el mismo proceso) y el
+    worker de la cola (tras el gate verde). Revalida que nada haya cambiado
+    desde la fase 1 (entrega, head del PR, otro registro del mismo PR) y, si
+    todo sigue igual, escribe el recibo con pr/pr_head, mueve la fila a
+    reported y avisa al PO. Cualquier cambio rechaza sin registrar.
+    """
+    import inbox
+    import despliegue
+    path = receipt(root, request_id)
     with inbox.launch_lock(root):
         actual = _entry(root, request_id)
         vigente = json.loads(path.read_text())
@@ -657,19 +668,18 @@ def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: boo
         if ajenos:
             raise ValueError(f"PR #{pr} ya lo registra el pedido {ajenos[0]}; descarta uno de los dos "
                              "o junta los pedidos en una línea; no se registra")
-        reciente = revalidado
         if reciente["pr_head"] != observado["pr_head"]:
             raise ValueError(
                 f"el head del PR #{pr} cambió durante el gate (gateado {observado['pr_head'][:12]}, "
                 f"ahora {reciente['pr_head'][:12]}); revisa el nuevo head y repite "
                 "registrar-pr; no se registra")
         vigente.update(observado)
-        if cambia_matriz_harness:
+        if cambia_matriz:
             vigente["harness_matrix_gate"] = True
         if excepcion is not None:
             vigente["sin_rojo"] = excepcion
         else:
-            vigente["rojo"] = {"base": main, "head": observado["pr_head"]}
+            vigente["rojo"] = {"base": base, "head": observado["pr_head"]}
         vigente["preview_current"] = bool(vigente.get("preview") and vigente["preview"].get("sha") == vigente["pr_head"])
         vigente["cupo_despliegues"] = cupo
         inbox.write_request(str(path), vigente)

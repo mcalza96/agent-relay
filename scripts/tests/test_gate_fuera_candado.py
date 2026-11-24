@@ -17,7 +17,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "adapters/opencode"))
 from integracion import salta_en_rapido
 import test_dev_worktree as fixtures  # noqa: E402
-from dw import entrega as dw_entrega, gate as dw_gate, nucleo as dw_nucleo  # noqa: E402
+from dw import entrega as dw_entrega, gate as dw_gate, nucleo as dw_nucleo, registro as dw_registro  # noqa: E402
+import gate_cola  # noqa: E402
 import inbox  # noqa: E402
 import lanzar  # noqa: E402
 
@@ -35,38 +36,52 @@ class GateFueraCandadoTest(fixtures.DevWorktreeFixture, unittest.TestCase):
         empezado = threading.Event()
         liberado = threading.Event()
 
-        def gate_lento(project, tip, ticket=None, pr=None, *, clase="mejora", **_kw):
+        def gate_lento(project, head, base=None, **_kw):
             # ACELERAR-ESPERAS-RELOJ: espera el Event que el test libera tras
             # tomar el candado, no `time.sleep(5)`: el reloj del caso es el
             # handoff entre hilos, no 5 s reales.
             empezado.set()
             liberado.wait(10)
-            return tip
+            return head
 
-        with patch.object(dw_gate, "gate", side_effect=gate_lento):
+        # GATE-COLA: el gate corre en el worker, no en registrar-pr.
+        self.pr_number, self.pr_sha, self.pr_branch = 1, sha, e["branch"]
+        self.approve_head(1, sha)
+        with patch.object(dw_gate, "_gate_registro", side_effect=gate_lento):
+            pedido = dw_registro.register_pr(str(self.root), e["id"], 1, sha)
+            self.assertEqual(pedido["status"], "gate-encolado")
             with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
-                futuro = pool.submit(self.register_pr, e, sha)
+                futuro = pool.submit(gate_cola.avanzar, str(self.root.parent))
                 self.assertTrue(empezado.wait(10), "el gate simulado no arrancó")
                 t0 = time.monotonic()
                 with inbox.launch_lock(str(self.root)):
                     retenido = time.monotonic() - t0
                 liberado.set()
-                futuro.result(timeout=20)
+                hechos = futuro.result(timeout=20)
         self.assertLess(retenido, 4, f"el candado quedó retenido por el gate ({retenido:.1f} s)")
+        self.assertEqual(hechos, [(pedido["gate_pedido"], "ok")])
 
     def test_head_que_cambia_durante_el_gate_no_se_registra(self):
         e, sha = self._entregado()
         otro = self.commit(e, text="cambio posterior")
 
 
-        def gate_que_mueve_head(project, tip, ticket=None, pr=None, *, clase="mejora", **_kw):
+        def gate_que_mueve_head(project, head, base=None, **_kw):
 
             self.pr_sha = otro
-            return tip
+            return head
 
-        with patch.object(dw_gate, "gate", side_effect=gate_que_mueve_head):
-            with self.assertRaisesRegex(ValueError, "cambió durante el gate"):
-                self.register_pr(e, sha)
+        # GATE-COLA: la revalidación corre en el worker; el fallo queda en el
+        # pedido, no levanta en registrar-pr.
+        self.pr_number, self.pr_sha, self.pr_branch = 1, sha, e["branch"]
+        self.approve_head(1, sha)
+        with patch.object(dw_gate, "_gate_registro", side_effect=gate_que_mueve_head):
+            pedido = dw_registro.register_pr(str(self.root), e["id"], 1, sha)
+            self.assertEqual(pedido["status"], "gate-encolado")
+            hechos = gate_cola.avanzar(str(self.root.parent))
+        self.assertEqual([e_ for _, e_ in hechos], ["error"])
+        final = gate_cola._leer(str(self.root.parent))[-1]
+        self.assertIn("cambió durante el gate", final.get("detalle") or "")
         vigente = json.loads(dw_nucleo.receipt(str(self.root), e["id"]).read_text())
         self.assertNotIn("pr", vigente)
 

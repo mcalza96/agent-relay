@@ -19,7 +19,7 @@ import unicodedata
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 
-import pm_sessions
+import gate_cola, pm_sessions
 import umbrales
 from dw.congela import exigir_descongelado
 # Elegibilidad en un solo lugar (CUPO-OCIOSO R4). El tope único lo lee
@@ -1503,8 +1503,8 @@ def diagnostico(root: str, today: datetime.datetime | None = None,
             root, gestion, today, estado, lanz, filas)
         for parte in (_vigilancia(root, gestion, today, estado, filas),
                       _enjambre(root, gestion, today, db, estado, filas),
-                      _oportunidades(root, gestion, today, db, estado, filas, previo, lanz,
-                                     (cupo_detalle, cupo_firma))):
+                      _oportunidades(root, gestion, today, db, estado, filas, previo, lanz, (cupo_detalle, cupo_firma)),
+                      gate_cola.seccion_check(root, gestion, today)):
             lineas.extend(parte[0])
             flags.extend(parte[1])
         lineas.extend(cupo_lineas)
