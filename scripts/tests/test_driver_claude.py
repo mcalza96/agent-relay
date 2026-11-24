@@ -245,7 +245,7 @@ class DriverClaudeTest(unittest.TestCase):
         orig = wake.sesion_ocupada
         wake.sesion_ocupada = lambda sid, **kw: True  # noqa: E731
         try:
-            self.assertEqual(wake.run(self.root, PM, espera=0, intervalo=0),
+            self.assertEqual(wake.run(self.root, PM),
                              f"busy: {SID}")
         finally:
             wake.sesion_ocupada = orig
@@ -261,7 +261,7 @@ class DriverClaudeTest(unittest.TestCase):
         wake.sesion_ocupada = lambda sid, **kw: False  # noqa: E731
         wake.entregar_aviso = lambda r, p, s, t: entregados.append((s, t)) or True  # noqa: E731
         try:
-            self.assertEqual(wake.run(self.root, PM, espera=0, intervalo=0),
+            self.assertEqual(wake.run(self.root, PM),
                              "nothing new unread")
         finally:
             wake.entregar_aviso, wake.sesion_ocupada = orig_entregar, orig_ocupada

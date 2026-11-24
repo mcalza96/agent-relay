@@ -153,18 +153,17 @@ class CuotaAgotadaTest(unittest.TestCase):
             return doble
 
         # Control: sin marca, el despertar de codex sí invoca su runner.
-        despertar.despertar(self.root, "PM-c", crear=crear, espera=0, intervalo=0)
+        despertar.despertar(self.root, "PM-c", crear=crear)
         self.assertTrue(corridos, "el control debe invocar el runner de codex")
 
         inbox.send(self.root, "PM-c", "PO", "[encargo] M-3 haz Z")
         self.marca("codex", datetime.datetime.now(UTC) + datetime.timedelta(hours=1))
         antes = len(corridos)
-        despertar.despertar(self.root, "PM-c", crear=crear, espera=0, intervalo=0)
+        despertar.despertar(self.root, "PM-c", crear=crear)
         self.assertEqual(len(corridos), antes, "no debe invocar el binario de codex")
         self.assertIn("cuota codex agotada", self.wakes())
 
-        rc, _ = despertar.despertar(self.root, "PM-a", crear=crear,
-                                    espera=0, intervalo=0)
+        rc, _ = despertar.despertar(self.root, "PM-a", crear=crear)
         self.assertEqual(rc, 0)
         self.assertEqual([sid for sid, _ in doble.enviados], ["ses-a"])
 

@@ -17,7 +17,6 @@ scripts/inbox.py
 scripts/install.py
 scripts/pm_sessions.py
 scripts/stale_worktrees.py
-scripts/umbrales.py
 # R2 (M-432): vigilar_pty y texto_plist_barrido movidos al adapter opencode;
 # wake_nucleo.py ya no nombra ningun harness en codigo.
 # R2 (M-421, PR 171): dw/ con marca de harness en codigo (AST del candado 1):
