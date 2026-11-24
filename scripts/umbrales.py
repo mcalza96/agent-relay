@@ -46,8 +46,6 @@ POR_DEFECTO: dict[str, float] = {
     "claude_intervalo_s": 20,
     "codex_wait_s": 30 * 60,
     "codex_poll_s": 20,
-    "opencode_wait_s": 30 * 60,
-    "opencode_poll_s": 20,
     # El nucleo agnostico no trae espera propia (solo stdlib, candado EJEC-0C):
     # cada driver pasa la suya, ya resuelta del archivo del proyecto.
     # Frescura de un turno codex `inProgress` (rancio = sesion muerta).

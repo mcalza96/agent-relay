@@ -71,8 +71,6 @@ class DespertarPuertoTest(unittest.TestCase):
         self.falso.sid = sid  # el puerto vigente coincide con el registro
 
     def despierta(self, buzon, **kw):
-        kw.setdefault("espera", 0)
-        kw.setdefault("intervalo", 0)
         return despertar.despertar(self.root, buzon, crear=self.crear, **kw)
 
     def log(self):
@@ -123,7 +121,7 @@ class DespertarPuertoTest(unittest.TestCase):
 
     def test_sin_puerto_cae_a_hook_check_y_deja_linea(self):
         self.registra("PM-f", "fabuloso", "sid-1")
-        rc, linea = despertar.despertar(self.root, "PM-f", espera=0, intervalo=0)
+        rc, linea = despertar.despertar(self.root, "PM-f")
         self.assertEqual(rc, 0)
         self.assertIn("sin puerto para fabuloso", linea)
         self.assertIn("sin puerto para fabuloso", self.log())
@@ -189,14 +187,6 @@ class DespertarPuertoTest(unittest.TestCase):
         self.assertEqual((rc, linea), (0, "another waker is on it"))
         self.assertEqual(self.falso.enviados, [])
 
-    def test_espera_por_harness_sale_de_los_datos(self):
-        u = {"opencode_wait_s": 1800, "opencode_poll_s": 20,
-             "claude_espera_s": 600, "claude_intervalo_s": 20,
-             "codex_wait_s": 1800, "codex_poll_s": 20}
-        self.assertEqual(despertar._espera(u, "opencode"), (1800, 20))
-        self.assertEqual(despertar._espera(u, "claude"), (600, 20))
-        self.assertEqual(despertar._espera(u, "codex"), (1800, 20))
-        self.assertEqual(despertar._espera({}, "fabuloso"), (30 * 60, 20))
 
 
 if __name__ == "__main__":

@@ -92,8 +92,7 @@ class NucleoSinHarnessTest(unittest.TestCase):
                 construir_aviso=lambda ids: f"aviso {','.join(ids)}",
                 entregar=entregar,
                 registrar_decision=registro.append,
-                mensaje_sin_sesion=lambda: "skipped",
-                espera=0, intervalo=0, dormir=lambda s: None)
+                mensaje_sin_sesion=lambda: "skipped")
 
         self.assertTrue(bucle().startswith("busy: ses-1"))
         self.assertEqual(entregados, [])

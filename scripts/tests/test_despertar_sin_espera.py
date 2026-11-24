@@ -1,7 +1,8 @@
 """DESPERTAR-SIN-ESPERA: con la sesion ocupada el despertar registra busy y termina.
 
 Candados del ticket (dueno 2026-11-24: lanzar y terminar):
-- con la sesion ocupada, `bucle_despertar` NO llama a `dormir` y devuelve `busy: <sid>`;
+- con la sesion ocupada, `bucle_despertar` devuelve `busy: <sid>` sin
+  esperar (rework3 borro los parametros muertos espera/intervalo/dormir/ahora);
 - con la sesion libre, el despertar entrega igual que antes;
 - un buzon con no-leidos cuya sesion estaba ocupada se despierta en la
   siguiente pasada (doble del barrido, sin `sleep`): nada se marca como
@@ -30,7 +31,7 @@ class Msg:
         self.id = id
 
 
-def bucle(buzon, ocupada, entregados, registro, dormir):
+def bucle(buzon, ocupada, entregados, registro):
     anunciadas = set()  # como ids_anunciados sobre .wakes.log: lo entregado no reintenta
     # Tope del test (M-85): si el doble no avanza, fallar explicito en vez
     # de colgar con memoria creciente. Un turno sano entrega 1 vez.
@@ -53,25 +54,17 @@ def bucle(buzon, ocupada, entregados, registro, dormir):
         construir_aviso=lambda ids: f"aviso {','.join(ids)}",
         entregar=entregar,
         registrar_decision=registro.append,
-        mensaje_sin_sesion=lambda: "skipped",
-        espera=1800, intervalo=20, dormir=dormir)
+        mensaje_sin_sesion=lambda: "skipped")
 
 
 class NucleoSinEsperaTest(unittest.TestCase):
-    def test_ocupada_no_duerme_devuelve_busy_y_no_entrega(self):
-        """Rojo sin el fix: el bucle llamaba a dormir ante ocupada."""
+    def test_ocupada_devuelve_busy_y_no_entrega(self):
+        """Rojo sin el fix: el bucle esperaba ante ocupada."""
         buzon = [Msg("M-1")]
         entregados, registro = [], []
-        llamadas = []
-
-        def dormir(s):
-            llamadas.append(s)
-            raise AssertionError("no debe dormir ante ocupada")
-
         self.assertEqual(
-            bucle(buzon, lambda sid: True, entregados, registro, dormir),
+            bucle(buzon, lambda sid: True, entregados, registro),
             "busy: ses-1")
-        self.assertEqual(llamadas, [])
         self.assertEqual(entregados, [])
         self.assertEqual(registro, ["busy: ses-1"])
 
@@ -80,16 +73,10 @@ class NucleoSinEsperaTest(unittest.TestCase):
         buzon = [Msg("M-1")]
         entregados, registro = [], []
         estado = {"ocupada": True}
-
-        def prohibido(s):
-            raise AssertionError("no debe dormir ante ocupada")
-
-        bucle(buzon, lambda sid: estado["ocupada"], entregados, registro,
-              dormir=prohibido)
+        bucle(buzon, lambda sid: estado["ocupada"], entregados, registro)
         estado["ocupada"] = False
         self.assertEqual(
-            bucle(buzon, lambda sid: estado["ocupada"], entregados, registro,
-                  dormir=lambda s: None),
+            bucle(buzon, lambda sid: estado["ocupada"], entregados, registro),
             "nothing new unread")
         self.assertEqual(entregados, [("ses-1", "aviso M-1")])
 
@@ -97,8 +84,7 @@ class NucleoSinEsperaTest(unittest.TestCase):
         buzon = [Msg("M-1")]
         entregados, registro = [], []
         self.assertEqual(
-            bucle(buzon, lambda sid: False, entregados, registro,
-                  dormir=lambda s: None),
+            bucle(buzon, lambda sid: False, entregados, registro),
             "nothing new unread")
         self.assertEqual(entregados, [("ses-1", "aviso M-1")])
         self.assertIn("woke ses-1 for M-1", registro)
@@ -142,8 +128,7 @@ class BucleEstancadoTest(unittest.TestCase):
             construir_aviso=lambda ids: f"aviso {','.join(ids)}",
             entregar=lambda sid, texto: entregados.append((sid, texto)) or True,
             registrar_decision=registro.append,
-            mensaje_sin_sesion=lambda: "skipped",
-            espera=0, intervalo=0, dormir=lambda s: None)
+            mensaje_sin_sesion=lambda: "skipped")
         dt = time.monotonic() - t0
         self.assertTrue(linea.startswith("error: tope de rondas"),
                         f"sin fallo explicito: {linea!r}")

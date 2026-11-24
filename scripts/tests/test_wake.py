@@ -76,7 +76,7 @@ class WakeTest(unittest.TestCase):
         self.sent.append((sid, text))
 
     def wake(self, **kw):
-        return wake.run(self.root, "PM-ui", send=self.send, wait=0, poll=0, **kw)
+        return wake.run(self.root, "PM-ui", send=self.send, **kw)
 
     def test_alerta_rota_no_impide_despertar(self):
         from unittest.mock import patch
@@ -218,7 +218,7 @@ class WakeTest(unittest.TestCase):
     def test_accent_in_the_prompt_is_the_same_pm(self):
         self.session("ses_aud", f"inbox.py read {self.root} PM-auditoria", 1, to="PM-auditoría")
         inbox.send(self.root, "PM-auditoria", "PO", '[aviso] MON-2')
-        wake.run(self.root, "PM-auditoria", send=self.send, wait=0, poll=0)
+        wake.run(self.root, "PM-auditoria", send=self.send)
         self.assertEqual([s for s, _ in self.sent], ["ses_aud"])
 
     def test_duplicate_reader_does_not_take_registered_mailbox(self):
@@ -296,7 +296,7 @@ class WakeTest(unittest.TestCase):
         def fail(sid, text):
             raise RuntimeError("servicio no disponible")
 
-        self.assertIn("wake not sent", wake.run(self.root, "PM-ui", wait=0, send=fail))
+        self.assertIn("wake not sent", wake.run(self.root, "PM-ui", send=fail))
         self.wake()
         self.assertEqual([sid for sid, _ in self.sent], ["ses_ui"])
 
@@ -308,7 +308,7 @@ class WakeTest(unittest.TestCase):
         self.assertEqual(len(self.sent), 1)
         inbox.send(self.root, "PM-ui", "PO", '[aviso] two')
         texts = []
-        wake.run(self.root, "PM-ui", wait=0, poll=0,
+        wake.run(self.root, "PM-ui",
                  send=lambda sid, text: texts.append(text) or
                  (len(texts) == 1 and inbox.send(self.root, "PM-ui", "PO", '[aviso] three')))
         self.assertEqual(len(texts), 2)  # M-3 arrived during the M-2 turn: one more
@@ -321,7 +321,7 @@ class WakeTest(unittest.TestCase):
         self.assertFalse(any(hasattr(wake, a) for a in ("DEBOUNCE", "HOLD", "URGENT", "held")))
         self.session("ses_po", f"inbox.py read {self.root} PO", 1)
         inbox.send(self.root, "PO", "PM-ui", "[listo] SIM-1")
-        wake.run(self.root, "PO", send=self.send, wait=0, poll=0)  # idle: at once, no timer
+        wake.run(self.root, "PO", send=self.send)  # idle: at once, no timer
         self.assertEqual(len(self.sent), 1)
         self.sent.clear()
         self.db.execute("update session_v2 set time_busy = 3, time_idle = 2")  # working
@@ -331,7 +331,7 @@ class WakeTest(unittest.TestCase):
         real = wake.time.sleep
         wake.time.sleep = lambda _: (_ for _ in ()).throw(AssertionError("no debe dormir"))
         try:
-            linea = wake.run(self.root, "PO", send=self.send, wait=60, poll=1)
+            linea = wake.run(self.root, "PO", send=self.send)
         finally:
             wake.time.sleep = real
         self.assertTrue(linea.startswith("busy: ses_po"))  # termina al tiro, sin entregar
@@ -339,7 +339,7 @@ class WakeTest(unittest.TestCase):
         self.assertTrue(all(m.unread for m in inbox.messages(self.root, "PO")))
         self.db.execute("update session_v2 set time_busy = 3, time_idle = 4")  # stopped
         self.db.commit()
-        wake.run(self.root, "PO", send=self.send, wait=0, poll=0)
+        wake.run(self.root, "PO", send=self.send)
         self.assertEqual(len(self.sent), 1)                 # one turn when it stopped
         self.assertIn("M-2, M-3", self.sent[0][1])          # with everything unread
 
@@ -404,8 +404,12 @@ class WakeTest(unittest.TestCase):
         # until a message arrived.
         self.session("ses_ui", f"inbox.py read {self.root} PM-ui", 1, to="PM-ui")
         self.session("ses_dev", f"inbox.py read {self.root} dev-R-1", 2, to="dev-R-1")
-        inbox.send(self.root, "PM-ui", "PO", '[aviso] x')
-        inbox.send(self.root, "dev-R-1", "PO", '[aviso] x')
+        # El empuje itera sobre inbox.mailboxes (archivos .md): sin archivo no
+        # hay a quien empujar. Se deja el buzón creado pero sin no-leídos
+        # (solo cabecera, sin filas: el próximo send será M-1) para probar
+        # el timing puro del empuje sin que el despertar M-117 se dispare.
+        with open(os.path.join(self.root, "PM-ui.md"), "w", encoding="utf-8") as f:
+            f.write(inbox.HEADER.format(pm="PM-ui"))
         self.assertEqual(self.nudge(10), [])                  # idle 10 min: let it be
         self.assertEqual(len(self.nudge(25)), 1)               # devs are never nudged
         self.assertIn("Barrido automático: PM-ui lleva 25 min", self.sent[0][1])
@@ -418,6 +422,18 @@ class WakeTest(unittest.TestCase):
         self.db.commit()
         self.nudge(90)                                         # something happened: nudge again
         self.assertEqual(len(self.sent), 2)
+        self.db.execute("insert into session_message values ('ses_ui','user',5,?)",
+                        (json.dumps({"content": [{"type": "text", "text": self.sent[1][1]}]}),))
+        self.db.commit()
+        # M-117: con no-leídos y sesión libre el sweep despierta al tiro,
+        # sin esperar el umbral de idle (como barrer); el empuje no repite
+        # (ya avisado) y solo el despertar entrega. Los devs nunca despiertan.
+        inbox.send(self.root, "PM-ui", "PO", "[encargo] M-1 haz X")
+        inbox.send(self.root, "dev-R-1", "PO", '[aviso] x')
+        out = self.nudge(95)
+        self.assertEqual(len(self.sent), 3)
+        self.assertIn("M-1", self.sent[2][1])
+        self.assertIn("woke ses_ui for M-1", self.wakes_log())
 
     def fail_turn(self, sid, t, message="reasoning `encrypted_content` was not issued"):
         self.db.execute("insert into session_message values (?,'idle',?,?)",
@@ -433,7 +449,7 @@ class WakeTest(unittest.TestCase):
         self.session("ses_ui", f"inbox.py read {self.root} PM-ui", 1, to="PM-ui")
         inbox.send(self.root, "PM-ui", "PO", '[aviso] one')
         failing = lambda sid, text: self.sent.append(sid) or self.fail_turn(sid, 10 + len(self.sent))
-        self.assertIn("the turn failed", wake.run(self.root, "PM-ui", send=failing, wait=0, poll=0))
+        self.assertIn("the turn failed", wake.run(self.root, "PM-ui", send=failing))
         self.assertEqual(len(self.po()), 1)
         self.assertIn("PM-ui no responde", self.po()[0])
         self.assertIn("encrypted_content", self.po()[0])
@@ -478,13 +494,16 @@ class WakeTest(unittest.TestCase):
         with open(os.path.join(self.root, ".pausa"), "w") as f:
             f.write("PM-calidad ORDEN-5 filter-repo\n")
         self.assertEqual(inbox.pause(self.root), {"owner": "PM-calidad", "ticket": "ORDEN-5"})
-        self.nudge(3)
-        self.assertEqual(self.sent, [])                                        # 3 min: nobody yet
+        # M-117: el dueño con no-leídos y sesión libre despierta al tiro
+        # (el empuje de idles lo salta: 3 min < pausa_idle_s).
+        out = self.nudge(3)
+        self.assertEqual([sid for sid, _ in self.sent], ["ses_cal"])
+        self.assertIn("woke ses_cal for M-1", self.wakes_log())
         self.nudge(6)                                                          # owner: 5 min, not 20
-        self.assertEqual([sid for sid, _ in self.sent], ["ses_cal"])          # only the owner
-        self.assertIn("la pausa sigue activa (ORDEN-5)", self.sent[0][1])
+        self.assertEqual([sid for sid, _ in self.sent], ["ses_cal", "ses_cal"])  # wake + solo el dueño
+        self.assertIn("la pausa sigue activa (ORDEN-5)", self.sent[1][1])
         self.db.execute("insert into session_message values ('ses_cal','user',3,?)",
-                        (json.dumps({"content": [{"type": "text", "text": self.sent[0][1]}]}),))
+                        (json.dumps({"content": [{"type": "text", "text": self.sent[1][1]}]}),))
         self.db.commit()
         self.assertEqual(self.po(), [])
         self.nudge(16)                                                         # still idle: PO told
@@ -492,7 +511,7 @@ class WakeTest(unittest.TestCase):
         self.assertTrue(any("PM-ui ses_ui: paused" in d for d in out), out)  # idle 30 min: held
         self.assertEqual(len(self.po()), 1, self.po())
         self.assertIn("Pausa activa (ORDEN-5) y su dueño PM-calidad", self.po()[0])
-        self.assertEqual(len(self.sent), 1)
+        self.assertEqual(len(self.sent), 2)
         self.fail_turn("ses_ui", 4)                                            # paused or not:
         self.nudge(31)                                                         # a failed PM is told
         self.assertTrue(any("PM-ui no responde" in m for m in self.po()), self.po())
@@ -507,14 +526,19 @@ class WakeTest(unittest.TestCase):
         self.assertEqual(len(self.po()), 1)
         self.assertIn(".pausa no dice quién la tiene", self.po()[0])
 
-    def test_sweep_skips_busy_and_retired_pms(self):
+    def test_sweep_skips_busy_pms_but_wakes_retired_with_unread(self):
+        # M-117: busy deja línea y no entrega (el reintento lo hace la
+        # siguiente pasada); jubilada (stale) con no-leídos y sesión libre
+        # despierta igual que barrer: el tope stale solo frena el empuje.
         self.session("ses_ui", f"inbox.py read {self.root} PM-ui", 1, to="PM-ui", busy=True)
         inbox.send(self.root, "PM-ui", "PO", '[aviso] x')
-        self.assertEqual(self.nudge(25), [])
+        self.assertEqual(self.nudge(25), ["PM-ui busy: ses_ui"])
+        self.assertEqual(self.sent, [])
         self.db.execute("update session_v2 set time_busy = 1, time_idle = 2")
         self.db.commit()
-        self.assertEqual(self.nudge(13 * 60), [])             # idle 13 h: a retired PM
-        self.assertEqual(self.sent, [])
+        out = self.nudge(13 * 60)             # idle 13 h: jubilada para el empuje...
+        self.assertIn("woke ses_ui for M-1", self.wakes_log())  # ...pero despierta igual
+        self.assertEqual(len(self.sent), 1)
 
     def test_sweep_sesion_sin_idle_cuenta_desde_created(self):
         # RELEVO-SIN-WAKE: una sesión que nunca tuvo turno tiene time_idle NULL; el barrido
@@ -526,27 +550,91 @@ class WakeTest(unittest.TestCase):
         inbox.send(self.root, "PM-ui", "PO", '[aviso] x')
         out = self.nudge(60)
         self.assertTrue(any("nudged after 25 min idle" in d for d in out), out)
-        self.assertEqual(len(self.sent), 1)
+        # M-117: además del empuje, el despertar lleva lo no-leído al tiro.
+        self.assertEqual(len(self.sent), 2)
+        self.assertIn("woke ses_ui for M-1", self.wakes_log())
 
     def test_sweep_sesion_nueva_sin_idle_espera(self):
-        # Creada hace menos de idle_s: el barrido la espera, no la empuja.
+        # Creada hace menos de idle_s: el empuje la espera, no la empuja...
+        # pero con no-leídos y sesión libre despierta al tiro (M-117).
         self.session("ses_ui", f"inbox.py read {self.root} PM-ui", 1, to="PM-ui")
         self.db.execute("update session_v2 set time_busy = null, time_idle = null,"
                         " time_created = ? where id = 'ses_ui'", ((60 * 60 - 5 * 60) * 1000,))
         self.db.commit()
-        inbox.send(self.root, "PM-ui", "PO", '[aviso] x')
         self.assertEqual(self.nudge(60), [])
         self.assertEqual(self.sent, [])
+        inbox.send(self.root, "PM-ui", "PO", '[aviso] x')
+        out = self.nudge(60)
+        self.assertEqual([sid for sid, _ in self.sent], ["ses_ui"])
+        self.assertIn("woke ses_ui for M-1", self.wakes_log())
 
     def test_sweep_sin_idle_ni_created_no_parte_de_epoca(self):
-        # Sin ningún reloj la salta en vez de calcular el idle desde la época 0.
+        # Sin ningún reloj el empuje la salta en vez de calcular el idle
+        # desde la época 0; con no-leídos y sesión libre igual despierta
+        # (M-117, como barrer, que no mira relojes).
         self.session("ses_ui", f"inbox.py read {self.root} PM-ui", 1, to="PM-ui")
         self.db.execute("update session_v2 set time_busy = null, time_idle = null,"
                         " time_created = null where id = 'ses_ui'")
         self.db.commit()
         inbox.send(self.root, "PM-ui", "PO", '[aviso] x')
-        self.assertEqual(self.nudge(60), [])
+        out = self.nudge(60)
+        self.assertFalse(any("nudged" in d for d in out), out)
+        self.assertIn("woke ses_ui for M-1", self.wakes_log())
+        self.assertEqual(len(self.sent), 1)
+
+    def registra_pm(self, pm, sid):
+        wake.pm_sessions.save(self.root, {**wake.pm_sessions.registry(self.root),
+                                           pm: {"harness": "opencode", "id": sid}})
+
+    def wakes_log(self):
+        with open(os.path.join(self.root, ".wakes.log"), encoding="utf-8") as f:
+            return f.read()
+
+    def test_sweep_despierta_no_leidos_con_sesion_libre_sin_esperar_idle(self):
+        # M-117: el sweep despierta buzones registrados con no-leídos y
+        # sesión libre aunque no cumplan el umbral de idle (como barrer:
+        # el plist corre `wake.py --sweep`, que nunca llamaba al reintento).
+        # Sesión fresca (1 min): el empuje de idles la salta, el despertar
+        # la lleva al tiro, sin esperar el umbral.
+        self.session("ses_ui", f"inbox.py read {self.root} PM-ui", 1, to="PM-ui")
+        self.registra_pm("PM-ui", "ses_ui")
+        self.db.execute("update session_v2 set time_busy = null, time_idle = null,"
+                        " time_created = ? where id = 'ses_ui'", ((60 * 60 - 60) * 1000,))
+        self.db.commit()
+        inbox.send(self.root, "PM-ui", "PO", "[aviso] M-1 haz X")
+        out = self.nudge(60)
+        self.assertEqual([sid for sid, _ in self.sent], ["ses_ui"])
+        self.assertIn("woke ses_ui for M-1", self.wakes_log())
+
+    def test_sweep_sin_registro_no_despierta_no_leidos(self):
+        # Paridad con barrer: sin registro el sweep no insiste cada pasada
+        # (el empuje de idles sí corre; el despertar queda para hook+check).
+        self.session("ses_ui", f"inbox.py read {self.root} PM-ui", 1, to="PM-ui")
+        wake.pm_sessions.save(self.root, {})  # session() auto-registra: se borra a propósito
+        inbox.send(self.root, "PM-ui", "PO", "[aviso] M-1 haz X")
+        out = self.nudge(60)
+        # Sin registro no hay sesión (find_session) ni empuje ni wake.
         self.assertEqual(self.sent, [])
+        self.assertFalse(any("woke" in d for d in out), out)
+
+    def test_sweep_no_leido_con_ocupada_queda_para_el_siguiente_ciclo(self):
+        # M-117: busy deja línea y no entrega; con la sesión libre la
+        # pasada siguiente despierta con todo lo no leído junto.
+        self.session("ses_ui", f"inbox.py read {self.root} PM-ui", 59 * 60,
+                     to="PM-ui", busy=True)
+        self.registra_pm("PM-ui", "ses_ui")
+        inbox.send(self.root, "PM-ui", "PO", "[aviso] M-1 haz X")
+        out = self.nudge(60)
+        self.assertEqual(self.sent, [])
+        self.assertTrue(any("PM-ui busy: ses_ui" in d for d in out), out)
+        self.assertTrue(any(m.unread for m in inbox.messages(self.root, "PM-ui")))
+        # Sesión libre y fresca: el empuje la salta y solo el despertar entrega.
+        self.db.execute("update session_v2 set time_busy = null, time_idle = null,"
+                        " time_created = ? where id = 'ses_ui'", ((61 * 60 - 60) * 1000,))
+        self.db.commit()
+        out = self.nudge(61)
+        self.assertEqual([sid for sid, _ in self.sent], ["ses_ui"])
+        self.assertIn("woke ses_ui for M-1", self.wakes_log())
 
     def test_relevo_con_pendientes_corre_el_wake(self):
         # RELEVO-SIN-WAKE: el relevo termina corriendo el wake del buzón si tiene no leídos.
