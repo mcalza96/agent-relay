@@ -34,7 +34,6 @@ ENTORNO_SUITE = ("PATH", "HOME", "TMPDIR", "TMP", "TEMP", "LANG", "LC_ALL", "LC_
 GATES = "gates.jsonl"
 
 
-
 def _registrar_gate(project: str, fila: dict) -> None:
     """Agrega 1 fila a `<gestion>/.sesiones/gates.jsonl` (append atómico).
 
@@ -76,7 +75,6 @@ def _guardar_log_rojo(project: str, fila: dict, salida: str) -> None:
 
 def _candado_ruta() -> str:
     return os.environ.get("VERIFICAR_COMMIT_LOCK_DIR", GATE_LOCK)
-
 
 
 def _tomar_candado() -> None:
@@ -820,7 +818,7 @@ def _carga_1m():
 def _registrar_total(project: str, ticket: str | None, pr: int | None,
                      inicio: str, carga, etapas: dict,
                      resultado: str = "ok", motivo: str | None = None,
-                     regate: str | None = None) -> None:
+                     regate: str | None = None, globales_reuso: str | None = None) -> None:
     """Fila total de mergear: suma atribuida de sus etapas en `etapas`.
 
     Sin `duracion_s` a propósito: dream solo mira `duracion_s` (sanos = ok,
@@ -849,6 +847,8 @@ def _registrar_total(project: str, ticket: str | None, pr: int | None,
         fila["motivo"] = motivo
     if regate is not None:
         fila["regate"] = regate
+    if globales_reuso is not None:
+        fila["globales_reuso"] = globales_reuso
     _registrar_gate(project, fila)
 
 
