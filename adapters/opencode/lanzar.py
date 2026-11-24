@@ -3,8 +3,10 @@
 
 La política (cola, tick, cupo, recibo, CLI con sesión propia y detach) vive en
 `scripts/lanzar.py`. Aquí solo están las lecturas de la base de OpenCode y la
-reconciliación de sus claims: se inyectan en el núcleo al cargarse y el `main`
-del plugin delega en él. No hay aquí ninguna función de política.
+reconciliación de sus claims: la reconciliación se inyecta en el núcleo al
+cargarse y el `main` del plugin delega en él. No hay aquí ninguna función de
+política. El harness por defecto (`PROPIO`) vive en el núcleo desde CUPO-REAL
+(una sola fuente, igual en todo proceso): este adapter ya no lo inyecta.
 """
 from __future__ import annotations
 
@@ -28,8 +30,6 @@ if nucleo is None:
     nucleo = importlib.util.module_from_spec(_spec)
     sys.modules[_NUCLEO] = nucleo
     _spec.loader.exec_module(nucleo)
-
-PROPIO = "opencode"
 
 
 def _db_path(db_path: str | None = None) -> str:
@@ -93,12 +93,12 @@ def _reconcile_claims(root: str, db_path: str | None = None) -> None:
             nucleo._notify_launch_error(root, entry, "inicio incierto tras caída; reserva retenida, requiere reconciliación")
 
 
-nucleo.PROPIO = PROPIO
 nucleo._is_session_failed = _is_session_failed
 nucleo._fallback_session_id = _fallback_session_id
 nucleo._reconcile_claims = _reconcile_claims
 # Una sola copia de la política: `from lanzar import …` (wake_nucleo.estado_pedido)
-# debe ver este núcleo con PROPIO, no una segunda copia de scripts/lanzar.py sin él.
+# debe ver este mismo núcleo con PROPIO, no una segunda copia de scripts/lanzar.py
+# con otro valor (TICK-MODULO-UNICO; desde CUPO-REAL el valor vive en el núcleo).
 sys.modules["lanzar"] = nucleo
 
 if __name__ == "__main__":
