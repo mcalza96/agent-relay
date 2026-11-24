@@ -915,14 +915,22 @@ class BarridoCheckTest(unittest.TestCase):
 
 
 class BarridoInstaladoTest(unittest.TestCase):
-    """El job launchd entra por el barrido del núcleo, a 120 s."""
+    """FONDO-UNICO fase 1: un job por máquina; instalar es registrar."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.repo = os.path.realpath(os.path.join(self.tmp.name, "proj"))
         os.makedirs(os.path.join(self.repo, ".git"))
+        self.casa = os.path.join(self.tmp.name, "casa")
+        os.makedirs(self.casa)
+        self._viejo = os.environ.get("AGENT_RELAY_DIR")
+        os.environ["AGENT_RELAY_DIR"] = os.path.join(self.casa, ".agent-relay")
 
     def tearDown(self):
+        if self._viejo is None:
+            os.environ.pop("AGENT_RELAY_DIR", None)
+        else:
+            os.environ["AGENT_RELAY_DIR"] = self._viejo
         self.tmp.cleanup()
 
     def test_plist_igual_forma_que_el_job_operativo(self):
@@ -945,9 +953,14 @@ class BarridoInstaladoTest(unittest.TestCase):
         destino = puerto_opencode.instala_barrido(self.repo, agentes=agentes,
                                        ejecuta=llamadas.append)
         self.assertEqual(destino,
-                         os.path.join(agentes, "cl.jitdata.proj.sweep.plist"))
+                         os.path.join(agentes, "cl.jitdata.relay.fondo.plist"))
         with open(destino, encoding="utf-8") as f:
-            self.assertIn("scripts/barrido.py", f.read())
+            texto = f.read()
+        self.assertIn("--fondo", texto)
+        self.assertIn("cl.jitdata.relay.fondo", texto)
+        # Y el proyecto quedo registrado para el fondo unico.
+        import proyectos
+        self.assertIn(os.path.realpath(self.repo), proyectos.leer())
         # Descarga antes de cargar: el load sobre un job ya cargado falla.
         self.assertEqual(llamadas, [["launchctl", "unload", "-w", destino],
                                    ["launchctl", "load", "-w", destino]])
