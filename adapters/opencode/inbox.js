@@ -96,12 +96,21 @@ export function debeDespertar(buzonDir, nombre) {
 // cada minuto vía `carga.registrar` del tick líder) lo cubre.
 export function anotarTick(buzon, t0, resultado) {
   try {
+    const cpu0 = process.cpuUsage();
+    // COSTO-RECURSOS: la fila del tick trae `cpu_ms` (usuario+sistema del
+    // proceso en el intervalo antes/después, en ms). Todo el bloque es
+    // best-effort: cualquier falla no escribe y nunca bloquea el plugin.
+    const cpuMs = (a) => {
+      const b = process.cpuUsage();
+      return Math.round(((b.user - a.user + b.system - a.system) / 1000) * 1000) / 1000;
+    };
     const destino = join(dirname(buzon), ".sesiones", "costo-fondo.jsonl");
     // Sin mkdir: el plugin nunca crea carpetas (lo fija
     // test_buzon_huerfano); en producción .sesiones ya existe (la crea el
     // lado Python) y si no, el append falla en silencio (best-effort).
     const fila = { tarea: "tick", inicio_s: t0 / 1000,
-      duracion_ms: Date.now() - t0, resultado, ppid: process.ppid };
+      duracion_ms: Date.now() - t0, resultado, ppid: process.ppid,
+      cpu_ms: cpuMs(cpu0) };
     if (String(resultado).startsWith("omitido")) {
       try {
         const txt = readFileSync(destino, "utf8");
@@ -114,6 +123,9 @@ export function anotarTick(buzon, t0, resultado) {
             && minuto(ultima.inicio_s) === minuto(fila.inicio_s)) {
           ultima.n = (Number.isInteger(ultima.n) ? ultima.n : 1) + 1;
           ultima.duracion_ms = (ultima.duracion_ms || 0) + fila.duracion_ms;
+          if (typeof fila.cpu_ms === "number") {
+            ultima.cpu_ms = Math.round(((ultima.cpu_ms || 0) + fila.cpu_ms) * 1000) / 1000;
+          }
           writeFileSync(destino, txt.slice(0, ini) + JSON.stringify(ultima) + "\n");
           return;
         }
