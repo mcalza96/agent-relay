@@ -17,12 +17,14 @@ from __future__ import annotations
 
 import contextlib
 import glob
+import hashlib
 import io
 import json
 import os
 import re
 import subprocess
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import despertar_nucleo as nucleo  # noqa: E402
@@ -242,17 +244,77 @@ def _raiz_ancla(root: str) -> str:
     return foco if os.path.isfile(os.path.join(foco, "PROJECT.md")) else proyecto
 
 
-def _con_ancla(proyecto: str, construir) -> str:
-    """Antepone la salida de `relay ancla` al texto del turno, en proceso.
+def _texto_ancla(proyecto: str) -> str:
+    """La salida de `relay ancla`, en proceso.
 
     El mismo comando que usan los hooks, sin subproceso: los tests unitarios
     no lanzan procesos y el formato sigue teniendo un solo dueño.
     """
     with contextlib.redirect_stdout(io.StringIO()) as captura:
         relay.main(["ancla", proyecto])
-    ancla = captura.getvalue().rstrip()
-    texto = construir()
-    return f"{ancla}\n\n{texto}" if ancla else texto
+    return captura.getvalue().rstrip()
+
+
+ANCLA_ESTADO = ".ancla-entregada.json"
+
+
+def _huella_ancla(texto: str) -> str:
+    """Huella del ancla (condición b de ANCLA-UNA-VEZ)."""
+    return hashlib.sha256(texto.encode("utf-8")).hexdigest()
+
+
+def _anclas_entregadas(root: str) -> dict:
+    """{buzon: {sid: {huella, ts}}} del estado del despertar."""
+    try:
+        with open(os.path.join(root, ANCLA_ESTADO), encoding="utf-8") as f:
+            datos = json.load(f)
+        return datos if isinstance(datos, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _anotar_ancla(root: str, buzon: str, sid: str, huella: str, ts: float) -> None:
+    """Registra el ancla entregada al sid. Nunca impide despertar."""
+    try:
+        datos = _anclas_entregadas(root)
+        por_buzon = datos.get(buzon)
+        if not isinstance(por_buzon, dict):
+            por_buzon = {}
+            datos[buzon] = por_buzon
+        por_buzon[sid] = {"huella": huella, "ts": ts}
+        ruta = os.path.join(root, ANCLA_ESTADO)
+        tmp = ruta + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(datos, f, ensure_ascii=False, sort_keys=True)
+        os.replace(tmp, ruta)
+    except OSError:
+        pass
+
+
+def _debe_traer_ancla(h, root: str, buzon: str, sid: str, huella: str) -> bool:
+    """Una sola regla (ANCLA-UNA-VEZ): el despertar antepone el ancla solo si:
+
+    a. el sid no la recibió todavía (sin registro por buzón y sid);
+    b. la huella del ancla cambió desde la última entregada a ese sid;
+    c. el puerto informa que la sesión compactó después de la última ancla.
+
+    Con `None` (el puerto no sabe, o no trae la pregunta) (c) no aplica y el
+    ancla post-compactación queda a cargo de `conectar_ancla`.
+    """
+    registro = _anclas_entregadas(root).get(buzon)
+    previo = registro.get(sid) if isinstance(registro, dict) else None
+    if not isinstance(previo, dict):
+        return True
+    if previo.get("huella") != huella:
+        return True
+    pregunta = getattr(h, "compacto_desde", None)
+    if pregunta is None:
+        return False
+    try:
+        compacto = pregunta(sid, previo.get("ts"))
+    except Exception:
+        return False
+    return compacto is True
 
 
 def debe_despertar(root: str, buzon: str) -> bool:
@@ -321,17 +383,41 @@ def _despertar(root: str, buzon: str, t0: float, crear=None) -> tuple[int, str |
                                    buzon=buzon)
                 return 0, "another waker is on it"
             proyecto = _raiz_ancla(root)
+            vista = {"sid": None, "huella": None}
+
+            def _encontrar_con_sid():
+                sid = _encontrar(h, root, buzon)
+                vista["sid"] = sid
+                return sid
+
+            def _construir(ids):
+                base = (inbox.resumen_wake(root, buzon) or nucleo.AVISO.format(
+                    pm=buzon, ids=", ".join(ids),
+                    script=os.path.abspath(inbox.__file__), root=root))
+                ancla = _texto_ancla(proyecto)
+                vista["huella"] = None
+                if (ancla and vista["sid"]
+                        and _debe_traer_ancla(h, root, buzon, vista["sid"],
+                                              _huella_ancla(ancla))):
+                    vista["huella"] = _huella_ancla(ancla)
+                    return f"{ancla}\n\n{base}"
+                return base
+
+            def _entregar_anotando(sid, texto):
+                ok = _entregar(h, root, buzon, sid, texto)
+                if ok and vista["huella"] is not None:
+                    _anotar_ancla(root, buzon, sid, vista["huella"],
+                                  time.time() * 1000.0)
+                return ok
+
             linea = nucleo.bucle_despertar(
                 root, buzon,
                 no_leidos=lambda: [m for m in inbox.messages(root, buzon) if m.unread],
                 anunciados=lambda sid: nucleo.ids_anunciados(root, buzon, sid),
-                encontrar_sesion=lambda: _encontrar(h, root, buzon),
+                encontrar_sesion=_encontrar_con_sid,
                 ocupada=lambda sid: _ocupada(h, sid),
-                construir_aviso=lambda ids: _con_ancla(proyecto, lambda: (
-                    inbox.resumen_wake(root, buzon) or nucleo.AVISO.format(
-                        pm=buzon, ids=", ".join(ids),
-                        script=os.path.abspath(inbox.__file__), root=root))),
-                entregar=lambda sid, texto: _entregar(h, root, buzon, sid, texto),
+                construir_aviso=_construir,
+                entregar=_entregar_anotando,
                 registrar_decision=lambda what: nucleo.registrar(root, buzon, what),
                 mensaje_sin_sesion=lambda: f"skipped: no hay sesion {harness} para {buzon} (hook+check)",
                 observar_ronda=lambda msgs: wake_nucleo._stale_bloqueos(root, buzon, msgs),

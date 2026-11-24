@@ -1,6 +1,6 @@
 """Candados GATE-COLA F1: la cola visible corre por prioridad con un worker.
 
-Cubre: prioridad merge > registro > entrega > post-merge con bug primero y
+Cubre: prioridad merge > registro > entrega con bug primero y
 FIFO por nivel; dedup en (sha, etapa); `gate_concurrencia` con mock 1 sin paralelo;
 interrumpido que se re-encola una sola vez; `check` que muestra la cola y
 avisa al PO una sola vez tras `gate_tope_s`; `asegurar` con un solo dueño;
@@ -55,13 +55,13 @@ class ColaBase(unittest.TestCase):
 
 
 class PrioridadTest(ColaBase):
-    def test_merge_registro_entrega_post_merge_en_ese_orden(self):
+    def test_merge_registro_entrega_en_ese_orden(self):
         ids = {}
-        for tipo in ("post-merge", "entrega", "registro", "merge"):
+        for tipo in ("entrega", "registro", "merge"):
             ids[tipo] = self.encolo("a" * 39 + str(len(ids)), tipo)["id"]
-        orden = [gate_cola._reclamar(self.gest)["id"] for _ in range(4)]
+        orden = [gate_cola._reclamar(self.gest)["id"] for _ in range(3)]
         self.assertEqual(orden, [ids["merge"], ids["registro"],
-                                 ids["entrega"], ids["post-merge"]])
+                                 ids["entrega"]])
 
     def test_bug_primero_y_fifo_en_el_mismo_nivel(self):
         normal = self.encolo("b" * 40, "entrega", clase="mejora")
@@ -76,7 +76,7 @@ class PrioridadTest(ColaBase):
         self.assertEqual(primero["id"], otra_vez["id"])
         self.assertEqual(len(gate_cola._leer(self.gest)), 1)
         otra_etapa = gate_cola.encolar(self.project, sha="d" * 40,
-                                       tipo="entrega", etapa="post-merge")
+                                       tipo="entrega", etapa="reintento")
         self.assertNotEqual(primero["id"], otra_etapa["id"])
 
     def test_tipo_desconocido_es_error(self):
