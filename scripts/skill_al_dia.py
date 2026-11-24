@@ -1,22 +1,27 @@
 #!/usr/bin/env python3
-"""Capas 2-3 de SKILL-AL-DIA (ticket SKILL-AL-DIA-2): verificar al ejecutar y avisar del texto.
+"""Capas 2-3 de SKILL-AL-DIA: traer la skill instalada al día y avisar del texto.
 
-Capa 2: `relay` (punto de entrada único, scripts/relay.py) compara la skill
-instalada con `refs/remotes/origin/main` usando el último fetch, SIN red en
-cada llamada. Si está atrasada y el avance es fast-forward limpio, se
-actualiza sola (merge local del ref ya traído, sin fetch) y la acción sigue.
+Punto único (SKILL-SIGUE-MAIN): `sincronizar()` hace `git fetch origin main`
+en el clon de la skill y delega en `verificar()`. El barrido lo llama en cada
+pasada y `mergear` tras cada merge; `relay <módulo>` sigue llamando a
+`verificar()` solo (con el último fetch, sin red).
+
+Capa 2: `verificar()` compara la skill instalada con
+`refs/remotes/origin/main`. Si está atrasada y el avance es fast-forward
+limpio, se actualiza sola (merge local del ref ya traído) y la acción sigue.
 Si no se puede (cambios locales, otra rama, divergencia), rechaza con mensaje
-claro y avisa al PO por buzón. En modo binario (corre desde relay.pyz) no hay
-checkout que comparar: la vía es `relay update` contra la última release.
+claro y avisa al PO por buzón, una sola vez por sha de origin/main. En modo
+binario (corre desde relay.pyz) no hay checkout que comparar: la vía es
+`relay update` contra la última release.
 
 Capa 3: cuando la versión cambia, deja en el buzón de cada sesión gestionada
 activa «skill actualizada a <sha>: relee SKILL.md y <refs>», con la lista de
 .md cambiados entre las dos versiones.
 
-Todo git aquí es local (rev-parse, rev-list, status, merge de un ref ya
-traído, diff entre shas): ningún comando toca la red. Best-effort como la
-capa 1: si la skill no se puede comparar (no es clon, sin fetch previo) o no
-se resuelve el buzón, la acción sigue sin ruido.
+Solo `sincronizar()` toca la red (el fetch); `verificar()` y el resto son
+locales (rev-parse, rev-list, status, merge de un ref ya traído, diff entre
+shas). Best-effort: si la skill no se puede comparar o avisar, la acción
+sigue sin ruido.
 
 Módulo librería (sin main): no queda expuesto como subcomando de relay.
 """
@@ -34,6 +39,7 @@ REMITENTE = "relay"
 DESTINO_BLOQUEO = "PO"
 
 _MENSAJE_ATRASADA = "[bloqueo] skill atrasada en %d commits y no se puede avanzar: %s"
+_MARCA_BLOQUEO = ".skill-al-dia-bloqueo"
 
 
 class NoVerificable(Exception):
@@ -41,7 +47,7 @@ class NoVerificable(Exception):
 
 
 def _corre(skill: str, *args: str) -> str:
-    """Corre un git local en la skill; ValueError si falla (sin red en ningún caso)."""
+    """Corre un git en la skill (el fetch incluido); ValueError si falla."""
     resultado = subprocess.run(["git", "-C", skill, *args], capture_output=True,
                                text=True, timeout=120)
     if resultado.returncode:
@@ -126,7 +132,26 @@ def texto_actualizada(sha: str, mds: list) -> str:
     return "[aviso] skill actualizada a %s: relee SKILL.md (sin cambios en .md)" % sha
 
 
-def _avisar_bloqueo(enviar, raiz_buzon: str | None, mensaje: str) -> None:
+def _ya_avisado(raiz: str, sha: str) -> bool:
+    """True si el PO ya fue avisado por este sha de origin/main."""
+    try:
+        with open(os.path.join(raiz, _MARCA_BLOQUEO), encoding="utf-8") as f:
+            return f.read().strip() == sha
+    except OSError:
+        return False
+
+
+def _marcar_avisado(raiz: str, sha: str) -> None:
+    try:
+        with open(os.path.join(raiz, _MARCA_BLOQUEO), "w", encoding="utf-8") as f:
+            f.write(sha)
+    except OSError:
+        pass
+
+
+def _avisar_bloqueo(enviar, raiz_buzon: str | None, mensaje: str,
+                    sha: str | None = None) -> None:
+    """Avisa al PO una sola vez por sha (sin reintento ruidoso en cada pasada)."""
     if raiz_buzon is None:
         try:
             raiz_buzon = _raiz_buzon()
@@ -134,12 +159,16 @@ def _avisar_bloqueo(enviar, raiz_buzon: str | None, mensaje: str) -> None:
             return
     if raiz_buzon is None:
         return
+    if sha is not None and _ya_avisado(raiz_buzon, sha):
+        return
     if enviar is None:
         enviar = _enviar
     try:
         enviar(raiz_buzon, DESTINO_BLOQUEO, mensaje)
     except Exception:
-        pass
+        return
+    if sha is not None:
+        _marcar_avisado(raiz_buzon, sha)
 
 
 def _avisar_actualizada(enviar, buzones, raiz_buzon: str | None,
@@ -215,15 +244,50 @@ def verificar(git=None, skill: str | None = None, enviar=None, buzones=None,
         causa = None
     if causa is not None:
         mensaje = _MENSAJE_ATRASADA % (n, causa)
-        _avisar_bloqueo(enviar, raiz_buzon, mensaje)
+        _avisar_bloqueo(enviar, raiz_buzon, mensaje, sha=foto["remoto"])
         return mensaje
     try:
         nuevo = avanzar(_git, skill, foto["remoto"])
     except Exception as exc:
         detalle = str(exc).strip().splitlines()[0] if str(exc).strip() else "falló"
         mensaje = _MENSAJE_ATRASADA % (n, "no se pudo avanzar: %s" % detalle)
-        _avisar_bloqueo(enviar, raiz_buzon, mensaje)
+        _avisar_bloqueo(enviar, raiz_buzon, mensaje, sha=foto["remoto"])
         return mensaje
     _avisar_actualizada(enviar, buzones, raiz_buzon, _git, skill,
                         foto["head"], nuevo)
     return None
+
+
+def sincronizar(git=None, skill: str | None = None, enviar=None, buzones=None,
+                raiz_buzon: str | None = None, en_binario: bool | None = None) -> str | None:
+    """Único punto de avance de la skill instalada: fetch + `verificar()`.
+
+    Trae `origin/main` al clon de la skill y delega en `verificar()` el
+    fast-forward limpio (D-3b), los avisos a sesiones y el rechazo con aviso
+    al PO (una vez por sha). No agrega otra lógica de avance. Best-effort: si
+    el fetch falla devuelve un mensaje para el log del llamador, sin lanzar.
+    En modo binario no hay checkout que sincronizar: no-op.
+
+    Los parámetros son el punto de sutura para los tests (dobles de git y de
+    buzón, sin procesos ni red reales).
+    """
+    _git = git if git is not None else _corre
+    if en_binario is None:
+        try:
+            en_binario = _es_binario()
+        except Exception:
+            en_binario = False
+    if en_binario:
+        return None
+    if skill is None:
+        try:
+            skill = _skill_dir()
+        except Exception:
+            return None
+    try:
+        _git(skill, "fetch", "origin", "main")
+    except Exception as exc:
+        detalle = str(exc).strip().splitlines()[0] if str(exc).strip() else "falló"
+        return "skill sin sincronizar: fetch de origin/main falló (%s)" % detalle
+    return verificar(git=_git, skill=skill, enviar=enviar, buzones=buzones,
+                     raiz_buzon=raiz_buzon, en_binario=False)
