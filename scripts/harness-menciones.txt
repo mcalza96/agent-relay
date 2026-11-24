@@ -8,6 +8,11 @@
 scripts/archivo_sesiones.py
 scripts/despertar.py
 scripts/dev_worktree.py
+# CUPO-REAL (decisión del dueño, 2026-11-23): el valor por defecto del
+# harness para pedidos sin campo `harness` vive en el núcleo (PROPIO en
+# lanzar.py), una sola fuente e igual en todo proceso. El servicio
+# productivo despacha por opencode, así que el literal es ese nombre.
+scripts/lanzar.py
 scripts/inbox.py
 scripts/install.py
 scripts/pm_sessions.py
