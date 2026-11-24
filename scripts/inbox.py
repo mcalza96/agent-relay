@@ -1412,14 +1412,14 @@ def _decisiones_pendientes(root: str, corte: datetime.datetime) -> list[tuple[st
     por fila en el buzón, fecha estricta entre buzones. [respuesta] que cite
     M-X responde desde cualquier remitente, pero exige la misma cita de
     buzón (R2): ID pelado en otro buzón no responde (M-605). Solo desde el corte (R5 fix 1), de
-    PM/PO (`managed`, R5 fix 2); el sistema no responde salvo [respuesta].
+    PM/PO (`managed`, R5 fix 2); el sistema no responde salvo [respuesta]. AVISOS-VIEJOS: etiqueta inicial y PR no mergeada (al_dueno.exigente).
     """
     todas: list[tuple[str, Message]] = [(pm, m) for pm in mailboxes(root)
                                         for m in messages(root, pm)]
     orden = {(pm, m.id): i for i, (pm, m) in enumerate(todas)}
     exigentes = [(pm, m) for pm, m in todas
                  if m.sender not in SISTEMA
-                 and (DECISION_RE.search(m.text) or BLOQUEO_RE.search(m.text))
+                 and al_dueno.exigente(m, root) is not None
                  and pm_sessions.managed(m.sender)
                  and _desde_corte(m, corte)]
     pendientes = []
