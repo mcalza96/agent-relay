@@ -94,13 +94,17 @@ class WakeTest(unittest.TestCase):
         self.assertEqual(wake.find_all_sessions(self.db, self.root, "PM-ui"),
                          ["ses_relay_bare", "ses_relay", "ses_direct"])
 
-    def test_has_inbox_send_counts_relay_form(self):
-        # RELAY-CLI: `relay inbox send` cuenta como send propio, igual que el .py directo.
+    def test_ultimo_turno_shell_cuenta_forma_relay(self):
+        # RELAY-CLI: `relay inbox send` cuenta como evidencia del turno, igual que el .py directo.
+        # (La ruta del adapter retirado distinguía --to; el puerto trae los comandos
+        # corridos y el núcleo trata cualquier `inbox send` como entrega.)
         self.session("ses_direct", f"python3 /x/skill/scripts/inbox.py send {self.root} --to PO --from X", 1)
         self.session("ses_relay", f"python3 /x/skill/scripts/relay.py inbox send {self.root} --to PO --from X", 2)
-        self.assertTrue(wake._has_inbox_send(self.db, "ses_direct", "PO"))
-        self.assertTrue(wake._has_inbox_send(self.db, "ses_relay", "PO"))
-        self.assertFalse(wake._has_inbox_send(self.db, "ses_relay", "PM-otro"))
+        h = puerto_opencode.crear(self.root, db_path=wake.DB)
+        self.assertIn(f"python3 /x/skill/scripts/inbox.py send {self.root} --to PO --from X",
+                      h.ultimo_turno("ses_direct")["shell"])
+        self.assertIn(f"python3 /x/skill/scripts/relay.py inbox send {self.root} --to PO --from X",
+                      h.ultimo_turno("ses_relay")["shell"])
         self.session("ses_ui", "python3 inbox.py read inbox PM-ui", 1)        # relative path
         self.session("ses_ui2", "python3 inbox.py read inbox/ PM-ui-2", 2)    # another mailbox
         self.session("ses_dev", f"inbox.py read {self.root} PM-ui", 3, parent="ses_ui")
@@ -627,7 +631,7 @@ class ReapJobTest(unittest.TestCase):
         self.db = sqlite3.connect(wake.DB)
         self.db.executescript(
             "create table session_v2 (id text, parent_id text, directory text, time_archived int,"
-            " time_busy int, time_idle int);"
+            " time_busy int, time_idle int, time_created int, title text);"
             "create table session_message (session_id text, type text, time_created int, data text);")
         self.now = int(time.time() * 1000)
 
@@ -637,8 +641,10 @@ class ReapJobTest(unittest.TestCase):
         self.tmp.cleanup()
 
     def dev(self, sid, idle_ms_ago=30_000, outcome="succeeded", pm="PM-ejecutable", ticket="EJEC-0G"):
-        self.db.execute("insert into session_v2 values (?,?,?,null,?,?)",
-                        (sid, "ses_pm", self.project, 1, self.now - idle_ms_ago))
+        self.db.execute("insert into session_v2 (id, parent_id, directory, time_archived,"
+                        " time_busy, time_idle, time_created, title) values (?,?,?,null,?,?,?,?)",
+                        (sid, "ses_pm", self.project, 1, self.now - idle_ms_ago,
+                         self.now, f"dev {ticket}"))
         self.db.execute("insert into session_message values (?,'user',?,?)",
                         (sid, self.now - 3_600_000, json.dumps({"text": f"TO: dev {ticket}. Haz el fix."})))
         self.db.execute("insert into session_message values (?,'idle',?,?)",
@@ -676,8 +682,9 @@ class ReapJobTest(unittest.TestCase):
             return set()
 
     def reap(self):
-        # db_path se liga en el def de reap_finished a la base real: pasar la del test.
-        return wake.reap_finished(self.project, wake.DB)
+        # db_path se liga en el def de detectar_terminados a la base real: pasar la del test.
+        # Ruta común: el sweep como respaldo corre el mismo paso del núcleo que el --reap.
+        return wake.detectar_terminados(self.project, wake.DB)
 
     def test_job_pendiente_fresco_no_avisa_ni_marca(self):
         self.dev("ses_dev")
@@ -694,12 +701,13 @@ class ReapJobTest(unittest.TestCase):
         self.assertIn("EJEC-0G terminó sin entregar", self.avisos()[0])
         self.assertNotIn("colgado", self.avisos()[0])
 
-    def test_job_colgado_mas_alla_del_tope_si_avisa_con_motivo(self):
+    def test_job_colgado_mas_alla_del_tope_si_avisa(self):
+        # Colgado: el núcleo avisa igual, sin el motivo de job del adapter retirado
+        # (el puerto no trae jobs: trae el último turno, reported y artefacto).
         self.dev("ses_dev")
         self.launch("ses_dev", "sh_aaa", 31 * 60_000)
         self.assertEqual(len(self.reap()), 1)
-        self.assertIn("sh_aaa", self.avisos()[0])
-        self.assertIn("colgado", self.avisos()[0])
+        self.assertIn("EJEC-0G terminó sin entregar", self.avisos()[0])
 
     def test_dev_terminado_de_verdad_sigue_avisando(self):
         self.dev("ses_dev")

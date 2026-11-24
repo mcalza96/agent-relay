@@ -142,21 +142,25 @@ class CandadosTest(ReapFinishedTest):
         self.db.execute("insert into session_message values (?,?,?,?)",
                         ("ses_dev_gate", "assistant", 8, json.dumps({"content": [tool]})))
         self.db.commit()
-        wake.reap_finished(self.project, self.db_path)
+        wake.detectar_terminados(self.project, self.db_path)
         return sha, [m.text for m in inbox.messages(self.root, "PM-calidad")]
 
-    def test_dev_que_avisa_igual_le_llega_el_candado_al_pm(self):
+    def test_dev_que_avisa_no_duplica_aviso_el_pm_ya_tiene_su_mensaje(self):
+        # Retirado el texto «Candados tocados»: el puerto no trae commits y el aviso
+        # común no los cita (interfaz aprobada). Si el dev ya le escribió a su PM,
+        # el núcleo solo marca: el PM tiene el mensaje del dev, no un duplicado.
         sha, msgs = self.dev_que_borra(with_send=True)
-        self.assertEqual(len(msgs), 1, msgs)
-        self.assertIn("Candados tocados: 1 assert borrados en lib/a.test.ts", msgs[0])
-        self.assertIn(sha, msgs[0])
-        self.assertIn("OK del dueño", msgs[0])
+        self.assertEqual(msgs, [], msgs)
+        self.assertIn("ses_dev_gate", inbox.devs_procesados(self.root))
 
-    def test_dev_que_no_avisa_lleva_el_candado_en_el_aviso(self):
+    def test_dev_que_no_avisa_genera_aviso_comun_sin_shas(self):
+        # Sin send propio ni reported ni artefacto, el aviso común dice
+        # «terminó sin entregar» aunque la sesión haya corrido git commit:
+        # los shas no cruzan el puerto. La evidencia es el último mensaje.
         _, msgs = self.dev_que_borra(with_send=False)
         self.assertEqual(len(msgs), 1, msgs)
-        self.assertIn("terminó y entregó sin avisarte", msgs[0])
-        self.assertIn("Candados tocados", msgs[0])
+        self.assertIn("terminó sin entregar", msgs[0])
+        self.assertIn("ses_dev_gate", msgs[0])
 
 
 for _name in [n for n in dir(ReapFinishedTest) if n.startswith("test_")]:
