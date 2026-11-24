@@ -18,8 +18,6 @@ import umbrales  # noqa: E402
 import wake  # noqa: E402
 import worktree_fixture
 
-puerto_opencode = wake._puerto_mod()
-
 
 @salta_en_rapido
 class Cal29VerificaDoneTest(unittest.TestCase):
@@ -110,34 +108,38 @@ class Cal29VerificaDoneTest(unittest.TestCase):
         self.add_dev("ses_no_evid", ticket="CAL-90")
         self.write_log("ses_no_evid", ticket="CAL-90")
         # sin reported, sin archivo, sin send -> no evidencia
+        has = wake._has_delivery_evidence(self.db, "ses_no_evid", "CAL-90", self.project, self.root)
+        self.assertFalse(has, "sin evidencia no debe contar como éxito (CAL-29)")
         # reap debe avisar "terminó sin entregar" y no marcar como done
         out = wake.detectar_terminados(self.project, self.db_path)
         self.assertEqual(len(out), 1)
         self.assertIn("terminó sin entregar", inbox.messages(self.root, "PM-calidad")[0].text)
 
-    # Dueño 2026-11-04 («ok, hagamos esto»): el PM no depende de que el dev le escriba.
-    # Con la ruta común el núcleo calla si la entrega ya llegó (reported): no hay
-    # abandono que escalar, el PM tiene el reporte. Sin shas en el aviso (el puerto
-    # no trae commits): la evidencia vive en STATUS, no en el texto.
-    def test_reportado_existente_no_repite_aviso(self):
+    # Dueño 2026-11-04 («ok, hagamos esto»): el PM no depende de que el dev le escriba. Un dev
+    # que entregó (fila en reported) sin avisarle genera un [encargo] al PM, distinto de
+    # «terminó sin entregar». Antes (CAL-29) este caso no avisaba y el PM no se enteraba.
+    def test_entrego_sin_avisar_le_avisa_al_pm(self):
         with open(os.path.join(self.project, "epic-calidad", "STATUS.md"), "w", encoding="utf-8") as f:
             f.write("| Ticket | Estado |\n| CAL-91 | reported |\n")
         self.add_dev("ses_con_report", ticket="CAL-91")
         self.write_log("ses_con_report", ticket="CAL-91")
+        self.assertTrue(wake._has_delivery_evidence(self.db, "ses_con_report", "CAL-91", self.project, self.root))
         out = wake.detectar_terminados(self.project, self.db_path)
-        self.assertEqual(out, [])
-        self.assertEqual(inbox.messages(self.root, "PM-calidad"), [])
+        self.assertEqual(len(out), 1)
+        text = inbox.messages(self.root, "PM-calidad")[0].text
+        self.assertTrue(text.startswith("[encargo] CAL-91 terminó y entregó sin avisarte"), text)
+        self.assertIn("reported: sí", text)
 
-    # Un artefacto (expected del log) también es entrega: con el dev idle el núcleo
-    # calla (no abandono); la evidencia está en el archivo, no en un aviso.
-    def test_artefacto_existente_no_repite_aviso(self):
+    # Un artefacto (expected del log) también es entrega: aviso «entregó sin avisarte».
+    def test_artefacto_sin_avisar_le_avisa_al_pm(self):
         os.makedirs(os.path.join(self.project, "epic-calidad", "reports"), exist_ok=True)
         with open(os.path.join(self.project, "epic-calidad", "reports", "CAL-92.md"), "w", encoding="utf-8") as f:
             f.write("# CAL-92 reporte\n")
         self.add_dev("ses_con_file", ticket="CAL-92")
         self.write_log("ses_con_file", ticket="CAL-92", expected="epic-calidad/reports/CAL-92.md")
-        self.assertEqual(wake.detectar_terminados(self.project, self.db_path), [])
-        self.assertEqual(inbox.messages(self.root, "PM-calidad"), [])
+        self.assertTrue(wake._has_delivery_evidence(self.db, "ses_con_file", "CAL-92", self.project, self.root))
+        self.assertEqual(len(wake.detectar_terminados(self.project, self.db_path)), 1)
+        self.assertIn("entregó sin avisarte", inbox.messages(self.root, "PM-calidad")[0].text)
 
     # El dev que sí le escribió a su PM no genera aviso (el PM ya despertó con su mensaje).
     def test_dev_que_avisa_a_su_pm_no_genera_aviso(self):
@@ -146,9 +148,8 @@ class Cal29VerificaDoneTest(unittest.TestCase):
         self.assertEqual(wake.detectar_terminados(self.project, self.db_path), [])
         self.assertEqual(inbox.messages(self.root, "PM-calidad"), [])
 
-    # Leer un archivo que menciona `inbox.py send` no es avisar: cuenta solo el comando corrido
-    # (aunque vaya a otro buzón: el puerto trae los comandos y cualquier `inbox send`
-    # cuenta como entrega; el núcleo lo marca sin avisar). Caso real 2026-11-04.
+    # Leer un archivo que menciona `inbox.py send` no es avisar: cuenta solo el comando corrido,
+    # y dirigido al PM. Caso real 2026-11-04: GATE-PM-auditoria y SIM-102 contaban como avisados.
     def test_mencionar_inbox_send_no_es_avisar(self):
         self.add_dev("ses_lee", ticket="CAL-97")
         self.write_log("ses_lee", ticket="CAL-97")
@@ -159,13 +160,9 @@ class Cal29VerificaDoneTest(unittest.TestCase):
             self.db.execute("insert into session_message values (?,?,?,?)",
                             ("ses_lee", "assistant", 20 + i, json.dumps({"content": [part]})))
         self.db.commit()
-        h = puerto_opencode.crear(self.root, db_path=self.db_path)
-        shell = h.ultimo_turno("ses_lee")["shell"]
-        self.assertIn("cat templates/PROMPT.md", shell)
-        self.assertTrue(any("inbox.py send --to PO" in c for c in shell))
-        # el send a otro buzón es evidencia: se marca sin avisar al PM
-        self.assertEqual(wake.detectar_terminados(self.project, self.db_path), [])
-        self.assertEqual(inbox.messages(self.root, "PM-calidad"), [])
+        self.assertTrue(wake._has_inbox_send(self.db, "ses_lee"))
+        self.assertFalse(wake._has_inbox_send(self.db, "ses_lee", "PM-calidad"))
+        self.assertEqual(len(wake.detectar_terminados(self.project, self.db_path)), 1)
 
     # Lo que terminó antes de la ventana (umbrales.recent_ms) no se avisa como novedad (evita el aluvión del deploy).
     def test_entrega_vieja_no_se_avisa(self):
@@ -238,10 +235,22 @@ class Cal29VerificaDoneTest(unittest.TestCase):
             lines = [l.strip() for l in f if l.strip()]
         self.assertEqual(lines.count("ses_dedup"), 1)
 
-    # E1 M-70 retirado: el puerto no trae commits y el aviso común no los cita
-    # (interfaz aprobada en WAKE-PUERTO). La evidencia que el puerto sí trae
-    # (comandos del turno, reported, artefacto) la cubren test_entrego_sin_avisar,
-    # test_artefacto_sin_avisar y test_ultimo_turno_shell_cuenta_forma_relay.
+    # E1 M-70, reescrito 2026-11-04: un sha sale solo de la salida de `git commit` ("[rama sha]"),
+    # nunca de números sueltos del JSON ni de la salida de `git log` (en SIM-102 daba 12 shas basura).
+    def test_commits_of_solo_lee_salida_de_git_commit(self):
+        self.add_dev("ses_e1", ticket="CAL-29")
+        partes = [
+            {"type": "tool", "state": {"input": {"command": "git commit --only a.py -m 'x'"},
+             "content": [{"type": "text", "text": "[main abc1234] x\n 1 file changed"}]}},
+            {"type": "tool", "state": {"input": {"command": "git log --oneline -3"},
+             "content": [{"type": "text", "text": "deadbee otro\nfeedfac otro"}]}},
+            {"type": "tool", "state": {"input": {"command": "git -C /repo commit -m y"},
+             "content": [{"type": "text", "text": "[epic/x 9f8e7d6c] y"}]}},
+        ]
+        self.db.execute("insert into session_message values (?,?,?,?)",
+                        ("ses_e1", "assistant", 6, json.dumps({"content": partes, "ts": 1793725787505})))
+        self.db.commit()
+        self.assertEqual(wake._commits_of(self.db, "ses_e1"), ["abc1234", "9f8e7d6c"])
 
     # E2 M-41/M-42: carrera dedup .aviso-dev — dos detectar_terminados concurrentes misma sid
     def test_carrera_dedup_concurrente_m41_m42(self):

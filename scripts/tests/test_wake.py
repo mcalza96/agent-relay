@@ -94,6 +94,14 @@ class WakeTest(unittest.TestCase):
         self.assertEqual(wake.find_all_sessions(self.db, self.root, "PM-ui"),
                          ["ses_relay_bare", "ses_relay", "ses_direct"])
 
+    def test_has_inbox_send_counts_relay_form(self):
+        # RELAY-CLI: `relay inbox send` cuenta como send propio, igual que el .py directo.
+        self.session("ses_direct", f"python3 /x/skill/scripts/inbox.py send {self.root} --to PO --from X", 1)
+        self.session("ses_relay", f"python3 /x/skill/scripts/relay.py inbox send {self.root} --to PO --from X", 2)
+        self.assertTrue(wake._has_inbox_send(self.db, "ses_direct", "PO"))
+        self.assertTrue(wake._has_inbox_send(self.db, "ses_relay", "PO"))
+        self.assertFalse(wake._has_inbox_send(self.db, "ses_relay", "PM-otro"))
+
     def test_ultimo_turno_shell_cuenta_forma_relay(self):
         # RELAY-CLI: `relay inbox send` cuenta como evidencia del turno, igual que el .py directo.
         # (La ruta del adapter retirado distinguía --to; el puerto trae los comandos
@@ -701,13 +709,12 @@ class ReapJobTest(unittest.TestCase):
         self.assertIn("EJEC-0G terminó sin entregar", self.avisos()[0])
         self.assertNotIn("colgado", self.avisos()[0])
 
-    def test_job_colgado_mas_alla_del_tope_si_avisa(self):
-        # Colgado: el núcleo avisa igual, sin el motivo de job del adapter retirado
-        # (el puerto no trae jobs: trae el último turno, reported y artefacto).
+    def test_job_colgado_mas_alla_del_tope_si_avisa_con_motivo(self):
         self.dev("ses_dev")
         self.launch("ses_dev", "sh_aaa", 31 * 60_000)
         self.assertEqual(len(self.reap()), 1)
-        self.assertIn("EJEC-0G terminó sin entregar", self.avisos()[0])
+        self.assertIn("sh_aaa", self.avisos()[0])
+        self.assertIn("colgado", self.avisos()[0])
 
     def test_dev_terminado_de_verdad_sigue_avisando(self):
         self.dev("ses_dev")
@@ -731,7 +738,11 @@ class ReapJobTest(unittest.TestCase):
         with mock.patch.object(puerto_mod.Opencode, "trabajo_pendiente",
                                wraps=puerto_mod.Opencode.trabajo_pendiente) as pendiente:
             self.assertEqual(len(self.reap()), 1)
-            self.assertEqual([call.args[0] for call in pendiente.call_args_list], ["ses_reciente"])
+            consultados = [call.args[0] for call in pendiente.call_args_list]
+            # Solo la reciente: vieja y ajena se filtran por ventana y registro
+            # antes de consultar historial. El núcleo la vuelve a leer para el
+            # motivo colgado del aviso.
+            self.assertEqual(set(consultados), {"ses_reciente"}, consultados)
         self.assertIn("EJEC-0G terminó sin entregar", self.avisos()[0])
 
     def test_reap_sin_registro_no_consulta_outcome_ni_adivina_pertenencia(self):

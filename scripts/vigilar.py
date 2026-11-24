@@ -16,8 +16,9 @@ Cobertura (misma politica que el driver anterior, adaptada al puerto):
 - `barrer_forms_colgados`: forms con mas de `FORM_TOPE_MIN` min se cancelan
   con `cancelar_pregunta` sin cortar el turno; despues se entrega y se avisa.
 - `avisar_terminados`: el dev terminado (muerte o idle/inactiva informada
-  por el adapter) sin `.delivery` ni entrega al PM avisa `[encargo]` al PM
-  una vez (`.aviso-dev`) e incluye su ultimo mensaje.
+  por el adapter) sin `.delivery` ni entrega propia a su PM avisa `[encargo]`
+  al PM una vez (`.aviso-dev`) con su evidencia: commits que hizo, fila en
+  reported o artefacto, candados que tocó y motivo colgado con el id del job.
 - `reap_borrados`: archiva y borra devs procesados e inactivos y PMs
   reemplazados, solo sin actividad en la ventana (`inactividad_min`).
 
@@ -28,10 +29,11 @@ turno sin `cuando`) no se prueba nada: ante la duda no se toca.
 Solo stdlib mas el nucleo (`inbox`, `pm_sessions`, `umbrales`,
 `wake_nucleo`). No nombra ningun harness.
 
-La evidencia de entrega que el puerto si trae: comandos de shell del ultimo
-turno (un `inbox send` hecho por la sesion), fila en reported o artefacto
-esperado. El puerto no trae commits ni salidas de comandos: el aviso no los
-cita (consecuencia documentada de la interfaz aprobada).
+La evidencia de entrega que el puerto trae: comandos de shell del ultimo
+turno (un `inbox send --to <su PM>` hecho por la sesion), commits que hizo
+la sesion, fila en reported o artefacto esperado. El aviso los cita, con los
+candados que tocaron esos commits y el motivo colgado si un job en segundo
+plano quedo sin cierre mas alla del tope.
 """
 from __future__ import annotations
 
@@ -40,9 +42,11 @@ import fcntl
 import glob
 import json
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import candados  # noqa: E402
 import harness as puerto  # noqa: E402
 import inbox  # noqa: E402
 import pm_sessions  # noqa: E402
@@ -492,11 +496,15 @@ def _ultimo_mensaje(turno: dict) -> str:
 
 def avisar_terminados(h, root: str, en_seco: bool = False,
                       ahora_ms: int | None = None, sesiones=None) -> list[str]:
-    """Avisa al PM cuando un dev suyo termino sin entregar: sesion muerta o
-    idle/inactiva (lo que informe el adapter, sin codigo por harness), siempre
-    que no haya `.delivery` ni entrega suya al PM (`inbox send`, reported o
-    artefacto). Un solo aviso por sesion (`.aviso-dev` con flock). No edita
-    STATUS."""
+    """Avisa al PM cuando un dev suyo termino sin escribirle: sesion muerta o
+    idle/inactiva (lo que informe el adapter, sin codigo por harness), salvo
+    que el dev ya le haya escrito a SU PM (`inbox send --to <su PM>`).
+
+    El aviso dice «terminó y entregó sin avisarte» cuando hay entrega
+    verificable (commits de la sesion, fila en reported o artefacto) y
+    «terminó sin entregar» cuando no, con los commits, reported, candados
+    tocados y motivo colgado con el id del job. Un solo aviso por sesion
+    (`.aviso-dev` con flock). No edita STATUS."""
     lanzar = _lanzar_pm(root)
     if not lanzar:
         return []
@@ -510,6 +518,8 @@ def avisar_terminados(h, root: str, en_seco: bool = False,
     procesados = inbox.devs_procesados(root)
     candidatas_filtro = barrido.CANDIDATAS_REAP.get(root)
     pendientes = _pendientes(root) if candidatas_filtro is not None else set()
+    u = umbrales.leer(root)
+    ahora = _ahora(ahora_ms)
     # pedido id por sid, para mirar el recibo `.delivery` de cada dev
     ids = {e.get("session"): e.get("id") for e in inbox.launch_records(root)
            if e.get("session") and e.get("id")}
@@ -537,28 +547,76 @@ def avisar_terminados(h, root: str, en_seco: bool = False,
             turno = {}
         vivo_turno = isinstance(turno, dict) and bool(turno.get("cuando"))
         shell = (turno.get("shell") or []) if isinstance(turno, dict) else []
-        dijo = any(isinstance(c, str) and "inbox" in c and "send" in c for c in shell)
+        # Solo cuenta el send dirigido a SU PM: `--to PO` o mencionar el
+        # comando no es avisar (paridad con el reap antiguo).
+        _quiere = re.compile(rf"--to[ =]['\"]?{re.escape(buzon)}\b")
+        dijo = any(isinstance(c, str) and ("inbox.py send" in c or "inbox send" in c)
+                   and _quiere.search(c) for c in shell)
+        _commits = getattr(h, "commits", None)
+        try:
+            shas = list(_commits(sid)) if callable(_commits) else []
+        except Exception:
+            shas = []
+        shas = [c for c in shas if isinstance(c, str)]
         reportado = _reportado(ticket if ticket != "?" else None, gr)
-        entregado = dijo or reportado or _artefacto(ticket, sid, root, gr)
+        entregado = dijo or bool(shas) or reportado or _artefacto(ticket, sid, root, gr)
         pedido = ids.get(sid)
         con_recibo = bool(pedido and os.path.exists(
             os.path.join(root, ".lanzar", pedido + ".delivery")))
+        gate = ""
+        if shas:
+            try:
+                touched = candados.removed(gr, shas)
+            except Exception:
+                touched = []
+            if touched:
+                gate = (f" Candados tocados: {candados.summary(touched)} "
+                        f"({' '.join(sorted({c for c, _, _ in touched}))});"
+                        " justifícalo en el reporte o pide el OK del dueño antes de cerrar (regla 4).")
+        pend = None
+        _tp = getattr(h, "trabajo_pendiente", None)
+        if callable(_tp):
+            try:
+                pend = _tp(sid)
+            except Exception:
+                pend = None
+        colgado = ""
+        if pend is not None:
+            try:
+                ultima = pend[1] or 0
+            except (TypeError, IndexError):
+                ultima = 0
+            if ahora - ultima <= u["job_tope_ms"]:
+                continue  # job fresco: espera su suite sin avisar ni marcar
+            colgado = (f" Job {pend[0]} sin cierre hace {(ahora - ultima) / umbrales.MS_POR_MIN:.0f} min"
+                       f" (tope {u['job_tope_ms'] // umbrales.MS_POR_MIN} min): se da por colgado.")
         if en_seco:
             if estado == "muerta" or (vivo_turno and not (entregado or con_recibo)):
                 lines.append(f"avisaría {buzon} {sid} {ticket}: dev terminado "
                              f"({'entregó' if entregado else 'sin entregar'})")
             continue
-        if dijo and not reportado:
-            _marcar_procesado(root, sid)  # el dev ya le escribio a su PM: solo se marca
+        if dijo:
+            # El dev ya le escribió a su PM: solo se marca, sin duplicar el
+            # aviso; si tocó candados igual le llega el candado al PM.
+            if gate:
+                try:
+                    inbox.send(root, buzon, "lanzador",
+                               f"[encargo] {ticket}: session {sid}.{gate}")
+                except Exception:
+                    _marcar_pendiente(root, sid)
+                    continue
+            _marcar_procesado(root, sid)
             continue
-        if inactiva and (not vivo_turno or entregado or con_recibo):
-            # idle sin turno (recien lanzado) o con entrega/recibo: no abandono
+        if inactiva and (not vivo_turno or con_recibo):
+            # idle sin turno (recien lanzado) o con recibo: no abandono
             continue
         que = "terminó y entregó sin avisarte" if entregado else "terminó sin entregar"
-        texto = (f"[encargo] {ticket} {que}: session {sid} | "
+        texto = (f"[encargo] {ticket} {que}: commits {' '.join(shas) or '—'} | session {sid} | "
                  f"reported: {'sí' if reportado else 'no'} | "
                  f"último mensaje: {_ultimo_mensaje(turno)}. "
-                 f"Verifica y cierra o devuelve.")
+                 f"Verifica y cierra o devuelve.{gate}")
+        if colgado:
+            texto += colgado
         try:
             inbox.send(root, buzon, "lanzador", texto)
         except Exception:
