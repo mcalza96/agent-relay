@@ -27,6 +27,16 @@ import os
 import re
 
 ENV_VAR = "SCRUM_GESTION"
+
+# SUITE-SIN-GESTION-SUBPROCESO: la suite fija estas dos variables en su
+# chokepoint (`scripts/tests/__init__.py`) para que sus subprocesos hereden el
+# mismo aislamiento que el parche en memoria. No se usa SCRUM_GESTION: fijarlo
+# globalmente gana también a los .scrum.toml de las fixtures y rompió 99 tests
+# (PR 329). El aislamiento vale solo para el repo bajo prueba y solo si ningún
+# test ha fijado su propia gestión con SCRUM_GESTION/GESTION.
+TEST_REPO_ENV = "SCRUM_TEST_REPO"
+TEST_GESTION_ENV = "SCRUM_TEST_GESTION_DIR"
+
 CONFIG_NAMES = (".scrum.toml", "scrum.toml")  # .scrum.toml es el canónico
 _KEY_RE = re.compile(r'^\s*gestion\s*=\s*["\']([^"\']+)["\']\s*(?:#.*)?$')
 _JUNIT_RE = re.compile(r"""^\s*junit\s*=\s*(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9._/-]+))\s*(?:#.*)?$""")
@@ -149,6 +159,16 @@ def raiz_gestion(repo: str) -> str:
     # si repo apunta a un archivo .scrum.toml dentro, normaliza a su dir?
     # no: repo es siempre el root del proyecto
     raw = _from_env()
+    if raw is None:
+        # Subprocesos de la suite: no importan `tests/__init__.py`, pero heredan
+        # estas variables. Un hijo que resuelve la gestión del repo bajo prueba
+        # (p. ej. `python3 scripts/relay.py` / `roles.py` que lanza el guard JS)
+        # ve el temporal vacío en vez de la config de la gestión instalada.
+        repo_aislado = os.environ.get(TEST_REPO_ENV, "").strip()
+        gestion_aislada = os.environ.get(TEST_GESTION_ENV, "").strip()
+        if (repo_aislado and gestion_aislada
+                and os.path.realpath(base) == os.path.realpath(repo_aislado)):
+            return os.path.normpath(gestion_aislada)
     if raw is None and os.path.isfile(os.path.join(base, ".git")):
         # `dev_worktree.metadata` es solo un re-export de `dw.nucleo.metadata`.
         # Importar el fachado aquí metía un ciclo: dev_worktree -> dw.cierre ->

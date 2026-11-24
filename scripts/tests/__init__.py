@@ -44,6 +44,17 @@ _REPO_CODIGO = os.path.realpath(os.path.dirname(os.path.dirname(
     os.path.dirname(os.path.abspath(__file__)))))  # raíz del checkout bajo prueba
 _GESTION_TESTS = tempfile.mkdtemp(prefix="gestion-tests-")
 
+# SUITE-SIN-GESTION-SUBPROCESO: el parche de arriba solo alcanza a este
+# proceso. Los `python3 scripts/*.py` que lanza el guard JS (roles.py,
+# relay.py inbox relevada) son procesos nuevos: no importan este paquete,
+# pero heredan el entorno. Estas dos variables (distintas de SCRUM_GESTION,
+# que rompió 99 tests en la PR 329) les dicen a `gestion.raiz_gestion` cuál
+# es el repo bajo prueba y su gestión aislada. Un test que fija su propio
+# SCRUM_GESTION sigue ganando: `raiz_gestion` solo consulta esto si la
+# variable de gestión está vacía.
+os.environ[_gestion.TEST_REPO_ENV] = _REPO_CODIGO
+os.environ[_gestion.TEST_GESTION_ENV] = _GESTION_TESTS
+
 
 def _env_gestion():
     return ((os.environ.get(_gestion.ENV_VAR) or "").strip(),
@@ -78,6 +89,8 @@ _sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 
 def _limpiar() -> None:
+    os.environ.pop(_gestion.TEST_REPO_ENV, None)
+    os.environ.pop(_gestion.TEST_GESTION_ENV, None)
     shutil.rmtree(_LOCK_DIR, ignore_errors=True)
     shutil.rmtree(_GESTION_TESTS, ignore_errors=True)
 
