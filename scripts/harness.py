@@ -282,6 +282,24 @@ class Harness:
         exigir(self._capacidades, HISTORIAL, "ultimo_turno")
         raise NoSoportado("ultimo_turno")
 
+    def trabajo_pendiente(self, sid: str):
+        """`(job, ultima_ms)` si la sesion lanzo trabajo en segundo plano sin
+        su cierre; None si no hay nada pendiente.
+
+        Base: sin pendiente observable. Cada adapter sobrescribe con SU tabla
+        de jobs si su harness la tiene. Ausencia de la operacion (None) no
+        finge capacidad: el que no observa jobs avisa igual.
+        """
+        return None
+
+    def commits(self, sid: str) -> list:
+        """SHAs de commits que la sesion hizo, en orden; [] si no se observa ninguno.
+
+        Base: sin commits observables. Cada adapter sobrescribe con SU tabla
+        si su harness la tiene. El que no observa commits avisa igual, sin shas.
+        """
+        return []
+
     # -- control de turno -------------------------------------------------
     def interrumpir(self, sid: str) -> bool:
         """Corta el turno en curso. True si habia turno; False si ya estaba inactiva."""

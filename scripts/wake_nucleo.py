@@ -316,6 +316,25 @@ def _inside(path: str, top: str) -> bool:
     path = os.path.realpath(path)
     return path == top or path.startswith(top + os.sep)
 
+
+def detectar_terminados(h, root: str, candidatas=(), sesiones=None,
+                        en_seco: bool = False) -> list[str]:
+    """El paso comun de deteccion de devs terminados, para el sweep como respaldo.
+
+    Comparte cursor, candado y deduplicacion con el reap: el llamador (adapter)
+    ya tomo el candado anti-solape y calculo `candidatas` con el mismo cursor
+    por buzon; aqui solo se fija el filtro de la pasada y se corre el paso del
+    nucleo contra el puerto. El nucleo decide cuando y a quien avisar; el
+    adapter aporto lecturas y acciones. Sin telemetria del reap.
+    """
+    import barrido  # perezoso: barrido importa wake_nucleo
+    import vigilar  # perezoso: vigilar importa wake_nucleo
+    barrido.CANDIDATAS_REAP[root] = set(candidatas)
+    try:
+        return vigilar.avisar_terminados(h, root, en_seco=en_seco, sesiones=sesiones)
+    finally:
+        barrido.CANDIDATAS_REAP.pop(root, None)
+
 def worktrees(repo: str) -> list[str]:
     """The repo's other worktrees: a dev launched in one still works for this repo."""
     out = subprocess.run(["git", "-C", repo, "worktree", "list", "--porcelain"],
