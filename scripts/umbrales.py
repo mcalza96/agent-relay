@@ -144,6 +144,12 @@ reap_intervalo_s = 10 * 60
 # quietas por PM alimenta a MEJORA-CICLO.
 LINEA_QUIETA_MIN = 30
 
+# LANZAR-AUTO (F2 de CUPO-OCIOSO): tope de lanzamientos automaticos por tick.
+# Fuera de POR_DEFECTO por el mismo candado que reap_alarma_s/cuota_reanudar/
+# LINEA_QUIETA_MIN: ese dict es un candado global con la lista exacta de
+# defaults historicos y test_umbrales lo compara literal. Lo lee `lanzar`.
+lanzar_auto_por_tick = 1
+
 # Defaults for improvement-cycle snapshots; keep operational thresholds intact.
 MEJORA_POR_DEFECTO = {"intervalo_h": 1, "n_minima": 5}
 

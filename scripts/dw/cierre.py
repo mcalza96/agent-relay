@@ -14,7 +14,7 @@ import shlex
 import subprocess
 import sys
 import time
-from .gate import _CANDADO_GLOBAL_RE, _candados_borrados, _carga_1m, _clasificar_total, _comando_incremental, _correr_en_temporal, _fallos_unittest, _forma_descubrimiento, _gate_base_de, _modulos_afectados, _previa_fusion, _registrar_gate, _registrar_total, _rojo_sin_fix, _suite_vacia, _traer_revision, _via_sin_regate, gate
+from .gate import _CANDADO_GLOBAL_RE, _candados_borrados, _carga_1m, _clasificar_total, _comando_incremental, _correr_en_temporal, _fallos_unittest, _forma_descubrimiento, _gate_base_de, _modulos_afectados, _previa_fusion, _registrar_gate, _registrar_total, _rojo_sin_fix, _suite_vacia, _traer_revision, _via_sin_regate, GATES, gate
 from .aprobaciones import exigir as _exigir_aprobacion
 from .aprobaciones import _registrar_candados_ok, _sesion_firma
 from .lineas import _borrar_rama_remota, _line_requests, _line_path, _revertir_integra, close_line, discard_line
@@ -45,7 +45,6 @@ def _exigir_capacidades_harness(project: str, base: str, head: str) -> None:
         return out
     harness.exigir_capacidades_nuevas(base_source, head_source,
                                       fuentes(head), fuentes(base))
-
 
 
 def close_sin_merge(root: str, request_id: str, reporte: str, db_path: str) -> dict:
@@ -91,11 +90,9 @@ def close_sin_merge(root: str, request_id: str, reporte: str, db_path: str) -> d
         return data
 
 
-
 def _rebasing(directory: str) -> bool:
     return any((Path(directory) / git(directory, "rev-parse", "--git-path", name)).exists()
                for name in ("rebase-merge", "rebase-apply"))
-
 
 
 def rebase(root: str, request_id: str, db_path: str, mode: str | None = None) -> dict:
@@ -168,7 +165,6 @@ def rebase(root: str, request_id: str, db_path: str, mode: str | None = None) ->
         return data
 
 
-
 def _preview_extra(entry: dict, data: dict) -> str | None:
     """Cwd del preview cuando es un worktree detached adicional, validado."""
     preview = data.get("preview")
@@ -182,7 +178,6 @@ def _preview_extra(entry: dict, data: dict) -> str | None:
             or git(cwd, "rev-parse", "HEAD") != preview["sha"]):
         raise ValueError("el worktree de preview cambió; se conserva")
     return cwd
-
 
 
 def close_manual(root: str, request_id: str, integrated_sha: str, synchronize: bool = False) -> dict:
@@ -235,7 +230,6 @@ def close_manual(root: str, request_id: str, integrated_sha: str, synchronize: b
         return {"id": request_id, "project": project, "branch": entry["branch"],
                 "directory": directory, "base": entry["base"], "commit": tip,
                 "status": "closed", "manual": True, "verified": sha}
-
 
 
 def close(root: str, request_id: str, integrated_sha: str, db_path: str, synchronize: bool = False) -> dict:
@@ -367,7 +361,6 @@ def _al_dia(project: str, number: int, head: str, candados_ok: str | None = None
     _rojo_sin_fix(project, main, head, ticket=ticket, pr=number, sin_rojo=sin_rojo)
 
 
-
 def _ruta_log_post_merge(project: str) -> str:
     """Log del hijo post-merge (POST-MERGE-FILA punto 2): junto a gates.jsonl.
 
@@ -398,7 +391,6 @@ def _lanzar_main_post_merge(project: str, sha: str, ticket: str | None,
         subprocess.Popen([sys.executable, "-c", codigo], stdin=subprocess.DEVNULL,
                          stdout=salida, stderr=subprocess.STDOUT,
                          start_new_session=True)
-
 
 
 def _actualizar_skill_instalada(root: str, pm: str | None, ticket: str | None = None,
@@ -437,7 +429,6 @@ def _actualizar_skill_instalada(root: str, pm: str | None, ticket: str | None = 
         return None
 
 
-
 _ESPERA_REINTENTO_S = 10  # reintento corto del merge (solo ante Base branch was modified)
 
 
@@ -464,46 +455,60 @@ def _modulos_globales(project: str) -> tuple:
     return modulos, dirdesc
 
 
-def _candados_globales_fusion(project: str, main: str, head: str) -> None:
-    """Corre los CANDADO_GLOBAL sobre la fusión de `head` con `main` antes de mergear.
-
-    Cada rama puede estar verde por separado y su fusión romper un candado
-    global (choque semántico). mergear no corre suites (punto 4), pero este
-    chokepoint corre SOLO los módulos marcados CANDADO_GLOBAL — los mismos que
-    el gate incluye en la vía completa y en la incremental — sobre un worktree
-    temporal de la fusión head↔main. Lo llama `_merge_pr` antes de bifurcar,
-    así cubre el camino al-día y también el sin-regate. Rojo, tope o suite
-    vacía => ValueError con el módulo que falló; no se mergeó. Sin módulos
-    globales (o gate no reescribible) no hace nada.
+def _candados_globales_fusion(project: str, main: str, head: str, number: int | None = None,
+                              etapas: dict | None = None) -> str | None:
+    """CANDADO_GLOBAL sobre la fusión head↔main, o reúso del verde (MERGE-RAPIDO).
+    Con `number` y fila verde del PR sobre el mismo merge-tree, no corre tests:
+    deja `etapas["globales"] = 0` y devuelve el árbol para el total. Si no,
+    corre la suite como hoy bajo `etapas["globales"]` y devuelve None.
+    Sin módulos globales (o gate no reescribible) no hace nada.
     """
     modulos, dirdesc = _modulos_globales(project)
     if not modulos:
-        return
+        return None
     import contextlib
     import io
     tree = git(project, "merge-tree", "--write-tree", "--no-messages",
                main, head).splitlines()[0].strip()
-    fusion = git(project, "-c", "user.name=gate", "-c", "user.email=gate@local",
-                 "commit-tree", tree, "-p", main, "-p", head,
-                 "-m", "fusion temporal: candados globales")
-    comando = "python3 -m unittest " + " ".join(modulos)
-    anterior = os.environ.get("PYTHONPATH")
-    extra = {"PYTHONPATH": dirdesc + (os.pathsep + anterior if anterior else "")}
-    buf = io.StringIO()
-    with contextlib.redirect_stdout(buf):
-        codigo = _correr_en_temporal(project, fusion, comando, extra_env=extra)
-    salida = buf.getvalue()
-    if salida:
-        sys.stdout.write(salida)
-    if codigo == 0 and not _suite_vacia(codigo, salida):
-        return
-    fallos = _fallos_unittest(salida)
-    culpables = ", ".join(fallos) if fallos else ", ".join(modulos)
-    raise ValueError(
-        f"candado global roto por la fusión con origin/main: {culpables}. "
-        "Las ramas pasaron su gate por separado pero la fusión rompe este candado; "
-        "no se mergeó")
-
+    if number is not None:
+        import gestion
+        try:
+            with open(os.path.join(gestion.raiz_gestion(project), ".sesiones", GATES), encoding="utf-8") as f:
+                filas = f.read().splitlines()
+        except OSError:
+            filas = ()
+        for linea in filas:
+            try:
+                fila = json.loads(linea)
+            except ValueError:
+                continue
+            if (fila.get("pr") == number and fila.get("tree") == tree
+                    and fila.get("resultado") in ("ok", "ok-incremental", "cache")):
+                print(f"[globales] reuso del verde {tree[:12]}: la fusión ya pasó el gate; sin suite")
+                if etapas is not None:
+                    etapas.setdefault("globales", 0.0)
+                return tree
+    with _etapa(etapas, "globales"):
+        fusion = git(project, "-c", "user.name=gate", "-c", "user.email=gate@local",
+                     "commit-tree", tree, "-p", main, "-p", head,
+                     "-m", "fusion temporal: candados globales")
+        comando = "python3 -m unittest " + " ".join(modulos)
+        anterior = os.environ.get("PYTHONPATH")
+        extra = {"PYTHONPATH": dirdesc + (os.pathsep + anterior if anterior else "")}
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            codigo = _correr_en_temporal(project, fusion, comando, extra_env=extra)
+        salida = buf.getvalue()
+        if salida:
+            sys.stdout.write(salida)
+        if codigo == 0 and not _suite_vacia(codigo, salida):
+            return
+        fallos = _fallos_unittest(salida)
+        culpables = ", ".join(fallos) if fallos else ", ".join(modulos)
+        raise ValueError(
+            f"candado global roto por la fusión con origin/main: {culpables}. "
+            "Las ramas pasaron su gate por separado pero la fusión rompe este candado; "
+            "no se mergeó")
 
 
 @contextlib.contextmanager
@@ -517,7 +522,6 @@ def _etapa(etapas: dict | None, nombre: str):
         yield
     finally:
         etapas[nombre] = etapas.get(nombre, 0.0) + time.perf_counter() - t0
-
 
 
 def _gate_regate(project: str, number: int, head: str, main: str, g: str,
@@ -582,7 +586,6 @@ def _gate_regate(project: str, number: int, head: str, main: str, g: str,
     return head
 
 
-
 def _merge_pr(project: str, number: int, head, candados_ok: str | None = None, *,
               ticket: str | None = None, post_merge: dict | None = None,
               harness_matrix_gate: bool = False, merge_auto: bool = False,
@@ -592,9 +595,9 @@ def _merge_pr(project: str, number: int, head, candados_ok: str | None = None, *
     Punto 4: sin suites; verifica el head registrado, que no se borren tests y
     mergea con --match-head-commit (reintento ante `Base branch was modified`).
     MERGE-SIN-REGATE: si el head atrasó pero su gate sigue válido y M ∩ P = ∅
-    sin COMPARTIDOS, mergea sin regate; si con solape y `merge_auto`, corre el
-    gate incremental; si no, re-registra. Cada merge lanza el gate de main.
-    `etapas` (solo en el merge automático) mide los segundos reales por etapa."""
+    sin COMPARTIDOS, mergea sin regate; con solape corre el incremental y
+    sigue (un solo camino); si no, re-registra. Cada merge lanza el gate de
+    main. `etapas` (solo en el merge automático) mide los segundos por etapa."""
     import pr_watch
     estado = json.loads(pr_watch._gh(project, "pr", "view", str(number), "--json", "state,mergeCommit"))
     if estado.get("state") != "MERGED":
@@ -605,14 +608,13 @@ def _merge_pr(project: str, number: int, head, candados_ok: str | None = None, *
         carga = _carga_1m()
         resultado, motivo, regate, clasificado = "error", "error", "requerido", False
         solape_auto = False
+        reuso = None
         try:
             with _etapa(etapas, "fetch"):
                 git(project, "fetch", "origin", "main")
             with _etapa(etapas, "revision"):
                 _traer_revision(project, number, revisado)
             main = git(project, "rev-parse", "refs/remotes/origin/main")
-            with _etapa(etapas, "globales"):
-                _candados_globales_fusion(project, main, revisado)
             if harness_matrix_gate:
                 _exigir_capacidades_harness(project, main, revisado)
             if not _ancestor(project, main, revisado):
@@ -627,9 +629,9 @@ def _merge_pr(project: str, number: int, head, candados_ok: str | None = None, *
                                          "y repite; no se mergeó")
                     pasa, g, detalle = _via_sin_regate(project, number, revisado, main)
                 if not pasa:
-                    if merge_auto and g in ("solapamiento", "compartidos"):
-                        # MERGE-AUTO punto 3: con solape no se omite el gate;
-                        # corre el incremental de los módulos afectados y sigue.
+                    if g in ("solapamiento", "compartidos"):
+                        # Un solo camino con solape: corre el incremental y
+                        # sigue; `merge_auto` ya no decide (solo preview).
                         base_g = _gate_base_de(project, number, revisado) or main
                         with _etapa(etapas, "regate"):
                             _gate_regate(project, number, revisado, main,
@@ -643,6 +645,7 @@ def _merge_pr(project: str, number: int, head, candados_ok: str | None = None, *
                                          "no se mergeó")
                 # La base la calcula _candados_borrados (merge-base con origin/main).
                 _candados_borrados(project, revisado, candados_ok)
+                reuso = _candados_globales_fusion(project, main, revisado, number, etapas)
                 with _etapa(etapas, "merge"):
                     try:
                         pr_watch._gh(project, "pr", "merge", str(number), "--merge", "--match-head-commit", revisado)
@@ -659,6 +662,7 @@ def _merge_pr(project: str, number: int, head, candados_ok: str | None = None, *
                 if harness_matrix_gate:
                     _exigir_capacidades_harness(project, main, revisado)
                 _candados_borrados(project, revisado, candados_ok)
+                reuso = _candados_globales_fusion(project, main, revisado, number, etapas)
                 with _etapa(etapas, "merge"):
                     try:
                         pr_watch._gh(project, "pr", "merge", str(number), "--merge", "--match-head-commit", revisado)
@@ -683,13 +687,13 @@ def _merge_pr(project: str, number: int, head, candados_ok: str | None = None, *
             raise
         finally:
             _registrar_total(project, ticket, number, inicio, carga, etapas or {},
-                             resultado=resultado, motivo=motivo, regate=regate)
+                             resultado=resultado, motivo=motivo, regate=regate,
+                             globales_reuso=reuso)
     sha = (estado.get("mergeCommit") or {}).get("oid")
     if estado.get("state") != "MERGED" or not sha:
         raise ValueError(f"PR #{number} no quedó mergeado: {estado}")
     git(project, "fetch", "origin", "main")  # el merge commit nace en el remoto: el cierre lo busca aquí
     return sha
-
 
 
 def _exigir_rojo_registrado(data: dict, number: int) -> None:
@@ -706,7 +710,6 @@ def _exigir_rojo_registrado(data: dict, number: int) -> None:
     raise ValueError(
         f"el PR #{number} se registró sin rojo ni excepción --sin-rojo: vuelve a registrar-pr "
         "(o declara la excepción de refactor con OK del dueño); no se mergeó")
-
 
 
 def _cerrar_fila_tablero(gestion: str | None, ticket: str | None) -> str | None:
@@ -784,7 +787,6 @@ def _mergear_linea(root: str, name: str, pedidos: list, pr: int, db_path: str,
     return result
 
 
-
 def mergear(root: str, request_id: str | None, pr: int | None, db_path: str,
             candados_ok: str | None = None, *, sin_rojo: str | None = None,
             head: str | None = None, merge_auto: bool = False) -> dict:
@@ -856,7 +858,6 @@ def mergear(root: str, request_id: str | None, pr: int | None, db_path: str,
 TOPE_RETOQUE = 150
 
 
-
 def retoque(root: str, pr: int, candados_ok: str | None = None, *,
             sin_rojo: str | None = None) -> dict:
     """Retoque del PO: tope de líneas, gate sobre el head y merge de ese mismo head.
@@ -898,7 +899,6 @@ def retoque(root: str, pr: int, candados_ok: str | None = None, *,
             "firma": ({"buzon": firma[0], "harness": firma[1], "sesion": firma[2]}
                       if firma is not None else None),
             "despliegue": despliegue.estado(project, sha)}
-
 
 
 def _descartar_pendiente(root: str, request_id: str, motivo: str) -> dict:
