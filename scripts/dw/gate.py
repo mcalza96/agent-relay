@@ -366,14 +366,14 @@ def _forma_descubrimiento(comando: str | None) -> tuple | None:
 
 def _comando_incremental(comando: str | None, modulos: list) -> tuple | None:
     """(argv, dir_s) para correr solo `modulos`, o None si no se reescribe."""
-    for m in modulos:
-        if not m or not re.fullmatch(r"[A-Za-z_]\w*", m):
-            return None
+    utiles = [m for m in modulos if m != "__init__"]  # paquete, no módulo de test
+    if any(not m or not re.fullmatch(r"[A-Za-z_]\w*", m) for m in utiles):
+        return None
     forma = _forma_descubrimiento(comando)
     if forma is None:
         return None
     python, banderas, dirdesc = forma
-    return [python, "-m", "unittest", *banderas, *modulos], dirdesc
+    return [python, "-m", "unittest", *banderas, *utiles], dirdesc
 
 
 def _fraccion_suite(project: str, tip: str, modulos: list, dirdesc: str) -> float | None:
