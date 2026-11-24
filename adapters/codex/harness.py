@@ -40,6 +40,12 @@ CAPACIDADES = puerto.matriz(
      puerto.MODELO_POR_ROL: "HARNESS-MATRIZ-F2", puerto.CUOTA: "HARNESS-MATRIZ-F2",
      puerto.ANCLA_COMPACTACION: "HARNESS-MATRIZ-F2"},
     "scripts/tests/test_harness_contrato.py::ContratoParametrizadoTest (codex, dobles)")
+# MCP-HUERFANOS: `liberar` no aplica a este harness (los hilos los gestiona
+# Codex y nada relanza procesos al terminar; la regla por cwd del núcleo cubre
+# el retiro). `matriz` no tiene grafía para `no-soporta`, así que se declara
+# aquí con su motivo (D-41: verificado o no-soporta, nunca pendiente).
+CAPACIDADES[puerto.LIBERAR] = {"estado": "no-soporta",
+                               "motivo": "sin estado que relance procesos: la regla por cwd retira"}
 BINARIO_HUMO = "codex"
 MODELO_POR_DEFECTO = "gpt-6-luna"
 NOMBRE = "codex"

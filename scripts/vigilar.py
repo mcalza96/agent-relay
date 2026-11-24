@@ -528,6 +528,10 @@ def avisar_terminados(h, root: str, en_seco: bool = False,
     # hermano; 89c69be4). Sin project en el registro, sin alarma, como hoy.
     _repos = {e.get("session"): e.get("project") for e in _registros
               if e.get("session") and e.get("project")}
+    # worktree del dev por sid: la regla por cwd lo necesita y el adapter no
+    # siempre trae `directorio` (una sesion archivada ya no sale en sesiones).
+    _dirs = {e.get("session"): e.get("directory") for e in _registros
+             if e.get("session") and e.get("directory")}
     lines: list[str] = []
     for sid in sorted(lanzar):
         if sid in procesados:
@@ -611,7 +615,7 @@ def avisar_terminados(h, root: str, en_seco: bool = False,
                 except Exception:
                     _marcar_pendiente(root, sid)
                     continue
-            _marcar_procesado(root, sid)
+            _procesar_dev(h, root, sid, buzon, s.get("directorio") or _dirs.get(sid))
             continue
         if inactiva and (not vivo_turno or con_recibo):
             # idle sin turno (recien lanzado) o con recibo: no abandono
@@ -628,9 +632,52 @@ def avisar_terminados(h, root: str, en_seco: bool = False,
         except Exception:
             _marcar_pendiente(root, sid)
             continue  # un envio fallido sigue pendiente: se reintenta la proxima pasada
-        _marcar_procesado(root, sid)
+        _procesar_dev(h, root, sid, buzon, s.get("directorio") or _dirs.get(sid))
         lines.append(f"{buzon} {sid} {ticket}: aviso lanzador")
     return lines
+
+
+def _limpiar_dev(h, root: str, sid: str, buzon: str, directorio: str | None) -> None:
+    """Regla común por cwd + `liberar` del puerto, una vez por dev terminado.
+
+    Best-effort total: un fallo se anota en el log y nunca impide el aviso ni
+    el cierre. Lo que pasó queda en `.wakes.log`, no en las líneas del aviso.
+    """
+    if directorio:
+        try:
+            res = wake_nucleo.terminar_procesos_worktree(directorio)
+        except Exception as e:
+            wake_nucleo.log(root, buzon, f"limpieza falló {sid} (dev terminado): {e}")
+        else:
+            for pid in res.get("terminados", []):
+                wake_nucleo.log(root, buzon,
+                                 f"limpieza {sid}: terminado {pid} (cwd en worktree)")
+            for pid in res.get("siguen", []):
+                wake_nucleo.log(root, buzon, f"limpieza falló {sid}: {pid} sigue vivo")
+            for detalle in res.get("fallos", []):
+                wake_nucleo.log(root, buzon, f"limpieza falló {sid}: {detalle}")
+    try:
+        soporta = puerto.LIBERAR in (h.capacidades or frozenset())
+    except Exception:
+        soporta = False
+    if not soporta:
+        return
+    try:
+        hecho = h.liberar(sid, directorio or "")
+    except puerto.NoSoportado as e:
+        wake_nucleo.log(root, buzon, f"liberación omitida {sid}: sin soporte ({e})")
+    except Exception as e:
+        wake_nucleo.log(root, buzon,
+                         f"liberación falló {sid}: {e} (se avisa y se cierra igual)")
+    else:
+        wake_nucleo.log(root, buzon, f"liberado {sid}: {hecho if hecho else 'sin efecto'}")
+
+
+def _procesar_dev(h, root: str, sid: str, buzon: str, directorio: str | None) -> None:
+    """Limpieza y marca, una vez por dev: la regla por cwd y `liberar` corren
+    en el mismo punto donde la sesión queda procesada."""
+    _limpiar_dev(h, root, sid, buzon, directorio)
+    _marcar_procesado(root, sid)
 
 
 def _marcar_procesado(root: str, sid: str) -> None:

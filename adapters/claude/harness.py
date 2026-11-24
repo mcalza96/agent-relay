@@ -43,6 +43,12 @@ CAPACIDADES = puerto.matriz(
      puerto.ANCLA_COMPACTACION: "HARNESS-MATRIZ-F2"},
     "claude 2.1.330: stop/agents --json/rm/--bg; "
     "scripts/tests/test_puerto_adapters.py::ClaudePuertoTest (dobles)")
+# MCP-HUERFANOS: `liberar` no aplica a este harness (las sesiones viven en
+# transcripts y nada relanza procesos al terminar; la regla por cwd del núcleo
+# cubre el retiro). `matriz` no tiene grafía para `no-soporta`, así que se
+# declara aquí con su motivo (D-41: verificado o no-soporta, nunca pendiente).
+CAPACIDADES[puerto.LIBERAR] = {"estado": "no-soporta",
+                               "motivo": "sin estado que relance procesos: la regla por cwd retira"}
 BINARIO_HUMO = "claude"
 
 _WAKE = None
