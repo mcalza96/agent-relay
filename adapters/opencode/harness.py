@@ -428,6 +428,27 @@ class Opencode(puerto.Harness):
                 pass
 
     # -- historial ------------------------------------------------------
+    def commits(self, sid: str) -> list:
+        """SHAs de `git commit` en la salida del historial de la sesion.
+
+        Reusa la lectura del driver opencode (una sola implementacion, sin
+        duplicar su parseo de la base). Sin fila o sin commits: [].
+        """
+        w = _wake()
+        db = self._db()
+        try:
+            if db.execute("select 1 from session_v2 where id = ?",
+                          (sid,)).fetchone() is None:
+                return []
+            return w._commits_of(db, sid)
+        except Exception:
+            return []
+        finally:
+            try:
+                db.close()
+            except Exception:
+                pass
+
     def trabajo_pendiente(self, sid: str):
         """(jobID, ultima actividad en ms) si la sesion lanzo un job en segundo
         plano sin su synthetic de cierre; None si no hay nada pendiente.

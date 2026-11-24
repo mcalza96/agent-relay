@@ -111,9 +111,7 @@ class ReapFinishedTest(unittest.TestCase):
         txt = msgs[0].text
         self.assertIn("CAL-27", txt)
         self.assertIn("ses_dev1", txt)
-        # Sin shas en el aviso: el puerto no trae commits (interfaz aprobada);
-        # la evidencia es el último mensaje del turno y reported.
-        self.assertIn("terminó", txt)
+        self.assertIn("47f66777", txt)
         self.assertIn("reported", txt.lower())
 
     def test_segunda_llamada_no_duplica(self):

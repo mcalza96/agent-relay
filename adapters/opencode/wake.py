@@ -286,6 +286,51 @@ def _shell_calls(db: sqlite3.Connection, sid: str):
                 out = "".join(c.get("text", "") for c in out if isinstance(c, dict))
             yield cmd, out if isinstance(out, str) else ""
 
+# What `git commit` prints on success: "[main 4c60886a] subject". Only that line names a commit
+# the session made; any other hex in the session (git log, a pasted diff, a timestamp) does not.
+COMMIT_LINE = re.compile(r"^\s*\[[^\]\s]+ ([0-9a-f]{7,40})\]", re.MULTILINE)
+GIT_COMMIT = re.compile(r"\bgit\b[^|;&\n]*\bcommit\b")  # also `git -C <repo> commit`
+
+def _commits_of(db: sqlite3.Connection, sid: str) -> list[str]:
+    shas: list[str] = []
+    for cmd, out in _shell_calls(db, sid):
+        if GIT_COMMIT.search(cmd):
+            shas += [s for s in COMMIT_LINE.findall(out) if s not in shas]
+    return shas
+
+def _has_inbox_send(db: sqlite3.Connection, sid: str, to: str | None = None) -> bool:
+    """The session itself ran `inbox.py send` (to `to`, when given), not just read a file that
+    mentions it."""
+    want = re.compile(rf"--to[ =]['\"]?{re.escape(to)}\b") if to else None
+    return any(("inbox.py send" in cmd or "inbox send" in cmd) and (want is None or want.search(cmd))
+               for cmd, _ in _shell_calls(db, sid))
+
+def _has_delivery_evidence(db: sqlite3.Connection, sid: str, ticket: str | None, repo: str, root: str) -> bool:
+    """entrega verificable por script — mensaje en buzón del PM o artefacto comprometido."""
+    if not ticket or ticket == "?":
+        # ticket desconocido no puede tener reported/file, solo inbox send cuenta
+        if _has_inbox_send(db, sid):
+            return True
+        return False
+    # 1) mensaje en buzón del PM con resultado
+    if _has_inbox_send(db, sid):
+        return True
+    # 2) fila STATUS en reported
+    if wake_nucleo._is_reported(ticket, repo):
+        return True
+    # 3) artefacto archivo: expected del log o reporte canónico
+    log_expected = wake_nucleo._load_log_expected(root)
+    exp = log_expected.get(sid)
+    if exp and wake_nucleo._expected_exists(exp, repo):
+        return True
+    # reporte canónico por ticket
+    gr = gestion.raiz_gestion(repo)
+    for pat in [os.path.join(gr, "epic-*", "reports", f"{ticket}.md"),
+                os.path.join(gr, "epic-*", "reports", f"{ticket}.*")]:
+        if glob.glob(pat):
+            return True
+    return False
+
 def _resolve_pm(db: sqlite3.Connection, root: str, sid: str, title: str | None,
                 parent_id) -> str:
     # 1) inbox/.lanzar/log
@@ -582,9 +627,10 @@ def detectar_terminados(repo: str, db_path: str = DB, en_seco: bool = False) -> 
     nucleo lea historial: solo sesiones de lanzar/log de este buzon, dentro de
     la ventana (`recent_ms`) y sin job en segundo plano fresco (el puerto trae
     la tabla; fresco = espera su suite sin marcar, colgado = el nucleo avisa).
-    El nucleo decide cuando y a quien avisar, con su evidencia (ultimo mensaje
-    del turno, fila en reported o artefacto); un envio fallido queda pendiente
-    y la proxima pasada lo reintenta.
+    El nucleo decide cuando y a quien avisar, con su evidencia (commits de la
+    sesion, ultimo mensaje del turno, fila en reported o artefacto, candados
+    tocados y motivo colgado con el id del job); un envio fallido queda
+    pendiente y la proxima pasada lo reintenta.
     """
     root = gestion.inbox_root(repo)  # the app repo: its commits are where the candados live
     if not os.path.exists(db_path) or not os.path.isdir(root):  # a stale root: never recreate it
