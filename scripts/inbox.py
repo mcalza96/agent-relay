@@ -1148,14 +1148,14 @@ def _lineas_abiertas(root: str) -> list[dict]:
 
 
 def _pms_libres(root: str, db) -> list[str]:
-    """PMs que pueden lanzar: solo bloquea tener un dev corriendo.
+    """PMs que pueden lanzar: sin tope por PM (dueño 2026-11-23, CUPO-REAL).
 
-    Un PR abierto o registrado ya no cuenta como ocupacion (dueno
-    2026-11-20): con el PR en revision se congela la linea, no el trabajo.
+    El único tope es MAX_GLOBAL (lo miran `lanzables` y el lanzador). Ni PR
+    abierto (PM-SIGUE-CON-PR, 2026-11-20) ni dev corriendo ocupan: con el PR
+    en revisión se congela la línea, no el trabajo.
     """
-    ocupados = set(_devs_corriendo(root, db))
     return sorted(pm for pm in mailboxes(root)
-                  if pm != "PO" and pm_sessions.managed(pm) and pm not in ocupados)
+                  if pm != "PO" and pm_sessions.managed(pm))
 
 
 def _minutos(texto: str, today: datetime.datetime) -> float | None:

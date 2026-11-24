@@ -1,0 +1,226 @@
+"""Candados RETIRAR-SIN-ENTREGA (R1): `descartar` sin recibo delega en `entrega.abort`.
+
+1. Pedido lanzado, sesión idle y sin `.delivery`: `descartar` lo retira
+   (worktree y rama fuera) y deja el recibo descartado.
+2. Con la sesión ocupada, se rechaza sin tocar nada.
+3. DESCARTAR-PENDIENTE: pedido nunca lanzado (pending/blocked en `.lanzar`,
+   sin registro de lanzamiento) pasa a `.discarded` con su motivo, y la cola
+   ya no lo lanza.
+4. Con commits integrados en una línea, se revierte (o se rechaza) como hoy:
+   `abort` no corre sin el revert previo.
+5. Idempotente en los tres caminos.
+
+Unitarios con dobles mínimos + un camino real con git local (protocolo
+M-231/M-233): ningún gate, red ni origen remoto; solo `git worktree`. La clase
+que toca git real lleva `@integracion` (protocolo-tests, dueño 2026-11-20).
+"""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+AQUI = Path(__file__).resolve().parent
+sys.path.insert(0, str(AQUI.parent))
+
+from dw import cierre as dw_cierre  # noqa: E402
+from dw import entrega as dw_entrega  # noqa: E402
+from dw import nucleo as dw_nucleo  # noqa: E402
+import harness  # noqa: E402
+import lanzar  # noqa: E402
+from integracion import integracion  # noqa: E402
+
+
+def _git(repo, *args):
+    return subprocess.run(["git", "-C", str(repo), *args],
+                          capture_output=True, text=True, check=True).stdout.strip()
+
+
+class _BaseTemporal(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.base = Path(self.tmp.name).resolve()
+        self.root = str(self.base / "inbox")
+        os.makedirs(os.path.join(self.root, ".lanzar"))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+
+class DescartarPendienteTest(_BaseTemporal):
+    """DESCARTAR-PENDIENTE: sin registro de lanzamiento, la cola se descarta."""
+
+    ID = "T-9--PM-test--001"
+
+    def _encolar(self, estado="pending", nombre=None):
+        datos = {"id": self.ID, "pm": "PM-test", "ticket": "T-9",
+                 "prompt": "/tmp/prompt.md", "from": "PM-test",
+                 "created": "x", "status": estado, "retry": False,
+                 "project": "/tmp/app"}
+        path = os.path.join(self.root, ".lanzar", nombre or f"{self.ID}.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(datos, f)
+        return path
+
+    def test_pedido_pending_pasa_a_discarded_y_la_cola_ya_no_lo_lanza(self):
+        self._encolar("pending")
+        resultado = dw_cierre.descartar(self.root, self.ID, "ya no va", "db")
+        self.assertEqual(resultado["status"], "discarded")
+        self.assertEqual(resultado["motivo"], "ya no va")
+        self.assertTrue(resultado["fecha"])
+        self.assertFalse(os.path.exists(os.path.join(self.root, ".lanzar", f"{self.ID}.json")))
+        hecho = os.path.join(self.root, ".lanzar", f"{self.ID}.json.discarded")
+        self.assertTrue(os.path.isfile(hecho))
+        self.assertEqual(json.loads(Path(hecho).read_text())["status"], "discarded")
+        self.assertEqual([d["_path"] for d in lanzar._load_queue(self.root)], [])
+
+    def test_pedido_blocked_pasa_a_discarded(self):
+        self._encolar("blocked", f"{self.ID}.json.blocked")
+        resultado = dw_cierre.descartar(self.root, self.ID, "sin puerto", "db")
+        self.assertEqual((resultado["status"], resultado["motivo"]), ("discarded", "sin puerto"))
+        self.assertFalse(os.path.exists(os.path.join(self.root, ".lanzar", f"{self.ID}.json.blocked")))
+        self.assertTrue(os.path.isfile(os.path.join(self.root, ".lanzar", f"{self.ID}.json.discarded")))
+        self.assertEqual([d["_path"] for d in lanzar._load_queue(self.root)], [])
+
+    def test_descartar_pendiente_es_idempotente(self):
+        self._encolar("pending")
+        primero = dw_cierre.descartar(self.root, self.ID, "motivo uno", "db")
+        segundo = dw_cierre.descartar(self.root, self.ID, "motivo dos", "db")
+        self.assertEqual(segundo, primero)
+        self.assertEqual(segundo["motivo"], "motivo uno")
+
+    def test_sin_cola_ni_registro_falla_como_hoy(self):
+        with self.assertRaisesRegex(ValueError, "pedido sin lanzamiento único registrado"):
+            dw_cierre.descartar(self.root, self.ID, "nada", "db")
+
+    def test_descartar_pendiente_exige_motivo(self):
+        self._encolar("pending")
+        with self.assertRaisesRegex(ValueError, "motivo"):
+            dw_cierre.descartar(self.root, self.ID, "   ", "db")
+        self.assertTrue(os.path.isfile(os.path.join(self.root, ".lanzar", f"{self.ID}.json")))
+
+
+@integracion
+class DescartarSinReciboTest(_BaseTemporal):
+    """Sin `.delivery`, `descartar` delega en `entrega.abort` y deja recibo descartado."""
+
+    ID = "T-9--PM-test--001"
+
+    def setUp(self):
+        super().setUp()
+        self.project = self.base / "app"
+        self.project.mkdir()
+        _git(self.project, "init", "-q", "-b", "main")
+        _git(self.project, "config", "user.email", "t@example.test")
+        _git(self.project, "config", "user.name", "T")
+        (self.project / "base.txt").write_text("base\n")
+        _git(self.project, "add", ".")
+        _git(self.project, "commit", "-qm", "base")
+        self.main = _git(self.project, "rev-parse", "HEAD")
+        self.workdir = str(self.base / "wt")
+        _git(self.project, "worktree", "add", "-b", f"dev/{self.ID}", self.workdir, self.main)
+        self.entry = {"id": self.ID, "project": str(self.project), "ticket": "T-9",
+                      "pm": "PM-test", "session": "ses_x", "gestion": str(self.base),
+                      "directory": self.workdir, "branch": f"dev/{self.ID}", "base": self.main}
+        meta = {k: self.entry[k] for k in ("id", "project", "branch", "base", "gestion", "directory")}
+        gitdir = _git(self.workdir, "rev-parse", "--absolute-git-dir")
+        Path(gitdir, "scrum-dev.json").write_text(json.dumps(meta) + "\n")
+        self.estados = {"ses_x": "inactiva"}
+        self._harness = mock.patch.object(harness, "cargar", return_value=type(
+            "Cargador", (), {"crear": lambda _s, _r: type(
+                "Puerto", (), {"estado": lambda _s, sid: {"estado": self.estados[sid]}})()})())
+        self._harness.start()
+        self._entry = mock.patch.object(dw_cierre, "_entry", return_value=self.entry)
+        self._entry.start()
+        # abort resuelve `_entry` en su propio módulo (CORTE-DW): se parcha ahí también.
+        self._entry_abort = mock.patch.object(dw_entrega, "_entry", return_value=self.entry)
+        self._entry_abort.start()
+
+    def tearDown(self):
+        self._entry_abort.stop()
+        self._entry.stop()
+        self._harness.stop()
+        super().tearDown()
+
+    def _fijar_entry(self, entry):
+        """Reapunta ambos bindings de `_entry` (cierre y entrega) a `entry`."""
+        self._entry.stop()
+        self._entry_abort.stop()
+        self._entry = mock.patch.object(dw_cierre, "_entry", return_value=entry)
+        self._entry.start()
+        self._entry_abort = mock.patch.object(dw_entrega, "_entry", return_value=entry)
+        self._entry_abort.start()
+
+    def _recibo(self):
+        return dw_nucleo.receipt(self.root, self.ID)
+
+    def test_sin_recibo_retira_worktree_y_rama_y_deja_recibo_descartado(self):
+        resultado = dw_cierre.descartar(self.root, self.ID, "dev muerto sin entregar", "db")
+        self.assertEqual(resultado["status"], "descartado")
+        self.assertEqual(resultado["motivo"], "dev muerto sin entregar")
+        self.assertTrue(resultado["fecha"])
+        self.assertFalse(os.path.exists(self.workdir))
+        with self.assertRaises(subprocess.CalledProcessError):
+            _git(self.project, "rev-parse", "--verify", f"refs/heads/dev/{self.ID}")
+        guardado = json.loads(self._recibo().read_text())
+        self.assertEqual((guardado["status"], guardado["motivo"]),
+                         ("descartado", "dev muerto sin entregar"))
+
+    def test_sin_recibo_es_idempotente(self):
+        primero = dw_cierre.descartar(self.root, self.ID, "dev muerto", "db")
+        with mock.patch.object(dw_entrega, "abort",
+                               side_effect=AssertionError("abort no corre dos veces")):
+            segundo = dw_cierre.descartar(self.root, self.ID, "otro motivo", "db")
+        self.assertEqual(segundo, primero)
+        self.assertEqual(segundo["motivo"], "dev muerto")
+
+    def test_con_sesion_ocupada_se_rechaza_sin_tocar_nada(self):
+        self.estados["ses_x"] = "ocupada"
+        with self.assertRaisesRegex(ValueError, "terminada/idle"):
+            dw_cierre.descartar(self.root, self.ID, "prisa", "db")
+        self.assertFalse(self._recibo().exists())
+        self.assertTrue(os.path.exists(self.workdir))
+
+    def test_con_recibo_no_delega_en_abort(self):
+        (self.base / "wt" / "entrega.txt").write_text("entrega\n")
+        _git(self.workdir, "add", "entrega.txt")
+        _git(self.workdir, "commit", "-qm", "entrega")
+        sha = _git(self.workdir, "rev-parse", "HEAD")
+        self._recibo().write_text(json.dumps(dict(
+            {k: self.entry[k] for k in ("id", "project", "branch", "base", "gestion", "directory", "session")},
+            commit=sha, status="delivered")))
+        with mock.patch.object(dw_entrega, "abort",
+                               side_effect=AssertionError("con recibo no se aborta")):
+            resultado = dw_cierre.descartar(self.root, self.ID, "ya no va", "db")
+        self.assertEqual((resultado["status"], resultado["motivo"]), ("descartado", "ya no va"))
+        self.assertFalse(os.path.exists(self.workdir))
+
+    def test_revert_de_linea_en_conflicto_no_llega_a_abort(self):
+        entry = dict(self.entry, linea="repost")
+        self._fijar_entry(entry)
+        with mock.patch.object(dw_cierre, "_revertir_integra",
+                               side_effect=ValueError("conflicto al revertir Integra X")) as revertir, \
+             mock.patch.object(dw_entrega, "abort",
+                               side_effect=AssertionError("sin revert no hay abort")):
+            with self.assertRaisesRegex(ValueError, "conflicto al revertir"):
+                dw_cierre.descartar(self.root, self.ID, "no va", "db")
+        revertir.assert_called_once_with(self.root, entry, "cerrado sin merge")
+        self.assertFalse(self._recibo().exists())
+        self.assertTrue(os.path.exists(self.workdir))
+
+    def test_revert_de_linea_ok_delega_en_abort(self):
+        entry = dict(self.entry, linea="repost")
+        self._fijar_entry(entry)
+        with mock.patch.object(dw_cierre, "_revertir_integra", return_value="r" * 40) as revertir, \
+             mock.patch.object(dw_entrega, "abort", wraps=dw_entrega.abort) as abort:
+            resultado = dw_cierre.descartar(self.root, self.ID, "no va", "db")
+        revertir.assert_called_once_with(self.root, entry, "cerrado sin merge")
+        abort.assert_called_once_with(self.root, self.ID, "no va", "db")
+        self.assertEqual(resultado["status"], "descartado")
+
+
+if __name__ == "__main__":
+    unittest.main()
