@@ -521,8 +521,13 @@ def avisar_terminados(h, root: str, en_seco: bool = False,
     u = umbrales.leer(root)
     ahora = _ahora(ahora_ms)
     # pedido id por sid, para mirar el recibo `.delivery` de cada dev
-    ids = {e.get("session"): e.get("id") for e in inbox.launch_records(root)
+    _registros = inbox.launch_records(root)
+    ids = {e.get("session"): e.get("id") for e in _registros
            if e.get("session") and e.get("id")}
+    # repo de la app por sid, para buscar los commits donde viven (no en gr
+    # hermano; 89c69be4). Sin project en el registro, sin alarma, como hoy.
+    _repos = {e.get("session"): e.get("project") for e in _registros
+              if e.get("session") and e.get("project")}
     lines: list[str] = []
     for sid in sorted(lanzar):
         if sid in procesados:
@@ -565,8 +570,9 @@ def avisar_terminados(h, root: str, en_seco: bool = False,
             os.path.join(root, ".lanzar", pedido + ".delivery")))
         gate = ""
         if shas:
+            repo = _repos.get(sid)
             try:
-                touched = candados.removed(gr, shas)
+                touched = candados.removed(repo, shas) if repo else []
             except Exception:
                 touched = []
             if touched:

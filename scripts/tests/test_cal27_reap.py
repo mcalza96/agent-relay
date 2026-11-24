@@ -54,7 +54,7 @@ class ReapFinishedTest(unittest.TestCase):
         if lanzado:  # lanzar.py anota cada dev en el log de su buzón; sin esa línea no es de este proyecto
             os.makedirs(os.path.join(self.root, ".lanzar"), exist_ok=True)
             with open(os.path.join(self.root, ".lanzar", "log"), "a", encoding="utf-8") as f:
-                f.write(json.dumps({"session": sid, "pm": "PM-calidad"}) + "\n")
+                f.write(json.dumps({"session": sid, "pm": "PM-calidad", "project": self.project}) + "\n")
         idle = int(time.time() * 1000) if idle is None else idle
         busy = idle - 60_000 if busy is None else busy
         self.db.execute(
