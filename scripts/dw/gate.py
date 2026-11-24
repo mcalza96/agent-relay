@@ -1035,11 +1035,11 @@ def _traer_revision(project: str, number: int, head: str) -> None:
 
 
 def _gate_base_de(project: str, pr: int, head: str) -> str | None:
-    """G del head gateado: `gate_base` de su última fila verde de gate.
+    """G del head gateado: `gate_base` de su última fila que corrió (ok).
 
-    Completo (sin etapa, ok), incremental (ok-incremental) o entrega (pr null,
-    identificado por sha, ok). La entrega no exige pr: la vía de reúso tras
-    entregar necesita su G. None sin G (filas viejas o head sin gate): sin
+    Completo (sin etapa), incremental (ok-incremental) o entrega (pr null,
+    identificado por sha; la entrega no exige pr). Una `cache` nunca es G
+    (LINEA-GATE-COMBINADO). None sin G (filas viejas o head sin gate): sin
     vía rápida.
     """
     import gestion
@@ -1066,7 +1066,7 @@ def _gate_base_de(project: str, pr: int, head: str) -> str | None:
             continue
         esperado = "ok-incremental" if etapa == "incremental" else "ok"
         res, gb = fila.get("resultado"), fila.get("gate_base")
-        if (res == esperado or (res == "cache" and fila.get("pr") == pr)) and gb:
+        if res == esperado and gb:
             base = gb
     return base
 
