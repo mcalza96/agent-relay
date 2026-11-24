@@ -1232,9 +1232,8 @@ def _oportunidades(root: str, gestion: str, today: datetime.datetime, db, estado
     1. lanzables: los de `motivo` None segun la funcion unica `lanzables()`;
        sin `## Files` se lista como «sin archivos declarados», no como lanzable.
     2. cierres pendientes: linea abierta con su head ya en main.
-    3. esperas quietas mas alla de po_espera_min: fila reported, PR registrado
-       (mtime del recibo), y plazo vencido = vigilancia que ya aviso a PO y a
-       claude en corridas ANTERIORES (`previo`) y sigue igual.
+    3. PR registrado (mtime del recibo) y plazo vencido = vigilancia que ya
+       aviso a PO y a claude en corridas ANTERIORES (`previo`) y sigue igual.
     4. trabas: pending cuya dependencia murio (todas sus filas en estado
        terminal sin estar cerrada: no se va a entregar nunca).
     Un solo [oportunidades] al PO por item; solo si la firma cambia, nada si esta vacia.
@@ -1243,7 +1242,7 @@ def _oportunidades(root: str, gestion: str, today: datetime.datetime, db, estado
     por_ticket, cerrados = _lanzables_y_oportunidades_datos(filas)
     abiertas = _entregas_abiertas(root)
     from pr_watch import oportunidades_lineas_quietas  # import diferido: pr_watch importa inbox
-    items_q, flags_q = oportunidades_lineas_quietas(
+    quietas, flags_q = oportunidades_lineas_quietas(
         root, today, db, _decisiones_pendientes(root, _corte_arranque(estado, today)))
     if lanz is None:
         lanz = lanzables(gestion)
@@ -1278,16 +1277,6 @@ def _oportunidades(root: str, gestion: str, today: datetime.datetime, db, estado
 
     ahora = today.timestamp()
     mergeadas: dict = {}  # una sola consulta gh por PR durante la pasada
-    for t in sorted({t for t, cs in por_ticket.items()
-                      if any(_empieza(_estado(c), "reported") for _, c in cs)}):
-        epic, celdas = por_ticket[t][0]
-        minutos = _edad_fila(celdas, today)
-        if minutos is None or minutos <= umbral_espera:
-            continue
-        items.append(
-            (f"espera: {t} ({epic}) reported hace {minutos:.0f} min: {_estado(celdas)}. "
-             f"Accion: revisalo en STATUS y cierralo o devuelvelo", t))
-
     for pid, path, datos, _pm, ticket in abiertas:
         if "pr" not in datos:
             continue
@@ -1299,7 +1288,9 @@ def _oportunidades(root: str, gestion: str, today: datetime.datetime, db, estado
         items.append(
             _aviso_pr(root, pid, datos, ticket, quieto, mergeadas))
 
-    items.extend(items_q)
+    for texto, clave, pm in quietas:  # el aviso va al PM de la línea, no al PO
+        if not any(clave in m.text for m in messages(root, pm)):
+            send(root, pm, "check", f"[encargo] {texto} [{clave}]")
 
     vistos = estado.get("vigilancia")
     if isinstance(vistos, dict):
@@ -1331,10 +1322,10 @@ def _oportunidades(root: str, gestion: str, today: datetime.datetime, db, estado
                  f"python3 scripts/status.py marcar {gestion} {t} dropped --nota <porque>",
                  f"{t}<-{d}"))
 
-    if not items:
+    if not items and not quietas:
         lineas = ["oportunidades: ninguna"]
     else:
-        lineas = [f"oportunidad: {texto}" for texto, _ in items]
+        lineas = [f"oportunidad: {texto}" for texto, _ in items] + [f"oportunidad: {t}" for t, _, _ in quietas]
     flags: list[str] = list(flags_q)
     opo = estado.setdefault("oportunidades", {})
     if not isinstance(opo, dict):

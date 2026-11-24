@@ -451,10 +451,16 @@ class ClosureWatchTest(unittest.TestCase):
         hace=time.time()-minutos*umbrales.SEG_POR_MIN
         os.utime(self.path,(hace,hace))
 
-    def oportunidades(self,estado=None,today=None):
+    def oportunidades(self,estado=None,today=None,filas=None):
         return inbox._oportunidades(str(self.root),'',
             today or datetime.datetime.now().astimezone(),None,
-            estado if estado is not None else {},{},{},lanz=[])
+            estado if estado is not None else {},filas or {},{},lanz=[])
+
+    def lanzamiento(self,ticket,pm,linea,session):
+        entry={'id':ticket+'--001','ticket':ticket,'pm':pm,'linea':linea,
+               'session':session,'branch':'pm/'+linea}
+        with (self.root/'.lanzar'/'log').open('a') as f:
+            f.write(json.dumps(entry)+'\n')
 
     def test_linea_quieta_31_min_aviso_y_29_min_ninguno(self):
         self.closed['state']='open';self.closed.pop('merged_at',None)
@@ -477,13 +483,46 @@ class ClosureWatchTest(unittest.TestCase):
         lineas,_=self.oportunidades(estado={'corte_arranque':corte})
         self.assertFalse(any('línea quieta' in linea for linea in lineas))
 
+    # LINEA-QUIETA-POR-LINEA: rojo sin el fix; el PM tiene otro dev busy en OTRA
+    # línea, pero la entrega de urgencias-x lleva 31 min sin integrar.
+    def test_otro_dev_del_pm_no_exime_linea_con_entrega_sin_integrar(self):
+        self.closed['state']='open';self.closed.pop('merged_at',None)
+        self.delivery['commit']='c'*40;self.save()
+        self.preparar_linea(31)
+        self.lanzamiento('SIM','PM-urgencias','urgencias-x','ses-idle')
+        self.lanzamiento('OTRA','PM-urgencias','otra-linea','ses-busy')
+        filas=[('EP','SIM',['','','','in progress','',''])]
+        ocupo={'PM-urgencias':['OTRA']}  # SIM idle, OTRA busy en otra línea
+        with patch.object(inbox,'_devs_corriendo',return_value=ocupo):
+            lineas,_=self.oportunidades(filas=filas)
+        self.assertTrue(any('línea quieta: urgencias-x' in l and 'sin integrar' in l
+                            and 'descarta' not in l for l in lineas),lineas)
+        avisos=inbox.messages(str(self.root),'PM-urgencias')
+        self.assertEqual(len(avisos),1)
+        self.assertIn('entrega cccccccccccc sin integrar',avisos[0].text)
+        self.assertIn('--retry',avisos[0].text)
+        self.assertIn('[linea-quieta:urgencias-x]',avisos[0].text)
+        self.assertNotIn('descarta',avisos[0].text)
+        with patch.object(inbox,'_devs_corriendo',return_value=ocupo):
+            self.oportunidades(filas=filas)
+        self.assertEqual(len(inbox.messages(str(self.root),'PM-urgencias')),1)
+
+    def test_dev_busy_en_la_misma_linea_no_avisa(self):
+        self.closed['state']='open';self.closed.pop('merged_at',None)
+        self.preparar_linea(31)
+        self.lanzamiento('SIM','PM-urgencias','urgencias-x','ses-busy')
+        with patch.object(inbox,'_devs_corriendo',return_value={'PM-urgencias':['SIM']}):
+            lineas,_=self.oportunidades()
+        self.assertFalse(any('línea quieta' in l for l in lineas),lineas)
+        self.assertEqual(inbox.messages(str(self.root),'PM-urgencias'),[])
+
     def test_aviso_de_linea_quieta_no_se_repite_en_el_mismo_estado(self):
         self.closed['state']='open';self.closed.pop('merged_at',None)
         self.preparar_linea(31)
-        estado={}
-        self.oportunidades(estado=estado)
-        self.assertEqual(len(self.messages()),1)
-        self.oportunidades(estado=estado)
-        self.assertEqual(len(self.messages()),1)
+        self.oportunidades()
+        avisos=inbox.messages(str(self.root),'PM-urgencias')
+        self.assertEqual(len(avisos),1)
+        self.oportunidades()
+        self.assertEqual(len(inbox.messages(str(self.root),'PM-urgencias')),1)
 
 if __name__=='__main__':unittest.main()
