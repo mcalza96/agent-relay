@@ -2,38 +2,22 @@
 
 El nucleo (`scripts/despertar_nucleo.py`) solo usa stdlib y recibe las tres
 operaciones del harness inyectadas (encontrar sesion, ocupada, entregar).
-Si el nucleo vuelve a importar o nombrar algo propio de un harness, este
-test rompe. Determinista, sin fixtures.
+La parte de marcas de harness la cubre `test_frontera.py` (R2), con marcas
+derivadas del arbol en vez de una lista fija. Determinista, sin fixtures.
 """
 import ast
 import os
-import re
 import sys
 import unittest
 
 HERE = os.path.dirname(__file__)
 NUCLEO = os.path.join(HERE, "..", "despertar_nucleo.py")
 
-# Literales propios de un harness fuera de `adapters/<harness>/`.
-MARCADORES = [
-    r"opencode\.db",
-    r"session_v2",
-    r"opencode run",
-    r"claude --resume",
-    r"codex exec",
-    r"antigravity",
-]
-
 
 class NucleoSinHarnessTest(unittest.TestCase):
     def fuente(self):
         with open(NUCLEO, encoding="utf-8") as f:
             return f.read()
-
-    def test_sin_marcadores_de_harness(self):
-        src = self.fuente()
-        for patron in MARCADORES:
-            self.assertNotRegex(src, patron, f"el nucleo menciona un harness: {patron}")
 
     def test_solo_importa_stdlib(self):
         arbol = ast.parse(self.fuente())
