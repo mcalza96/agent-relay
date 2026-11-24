@@ -84,6 +84,26 @@ def _pr_abierta_de_linea(root: str, name: str) -> int | None:
 
 
 
+def _pr_sigue_abierta(project: str, pr: int) -> bool | None:
+    """True si la PR sigue abierta para revisión, False si ya se cerró o mergeó.
+
+    Una PR de un ciclo anterior de la línea (cerrada o mergeada) no es la PR
+    de la línea: `integrate` no la re-registra (LINEA-PR-CERRADA). El rework
+    de una PR en revisión sigue abierta y se re-registra igual que antes.
+    None si no se pudo verificar (sin git/gh/red): se procede como antes y
+    decide `register_pr`, que ya valida el head (fail-closed).
+    """
+    import pr_watch
+    try:
+        pr_watch.pull_identity(project, pr, require_open=True)
+    except ValueError as exc:
+        if "ya no está abierto" in str(exc):  # pr_watch.pull_identity: cerrada/mergeada
+            return False
+        return None
+    return True
+
+
+
 def _corrige_devuelto(entry: dict) -> bool:
     """True si el pedido corrige un ticket devuelto (su fila está en `returned`).
 
@@ -108,8 +128,16 @@ def _corrige_devuelto(entry: dict) -> bool:
 
 
 def _on_line(ln: dict) -> str:
+    """Valida el worktree de la línea y devuelve su HEAD.
+
+    La identidad de la línea es rama + directorio del registro
+    (LINEA-CIERRE-LIMPIO punto 2): la base cambia con cada sincronización y
+    no se compara. El directorio lo impone `metadata` (falla si el marcador
+    apunta a otro lado); aquí solo se exige la rama.
+    """
     directory = ln["directory"]
-    if metadata(directory) != {key: ln[key] for key in ("id", "linea", "pm", "project", "branch", "base", "gestion", "directory")}:
+    meta = metadata(directory)
+    if meta is None or meta.get("branch") != ln["branch"]:
         raise ValueError("metadata de la línea no coincide")
     if git(directory, "symbolic-ref", "HEAD") != f"refs/heads/{ln['branch']}":
         raise ValueError(f"el worktree de la línea no está en {ln['branch']}")
@@ -138,6 +166,10 @@ def pm_line(root: str, pm: str, project: str) -> str:
     if len(mine) > 1:
         raise ValueError(f"{pm} tiene varias líneas abiertas ({', '.join(mine)}); indica --linea")
     if mine:
+        # LINEA-CIERRE-LIMPIO punto 4: lanzar sobre una línea vieja exige que
+        # no arrastre commits de tickets dropped o closed fuera de main.
+        import lanzar as _lanzar  # tardío: lanzar importa dev_worktree
+        _lanzar.exigir_linea_para_lanzar(root, mine[0])
         return mine[0]
     return open_line(root, re.sub(r"^pm-", "", pm.lower()), pm, project)["linea"]
 
@@ -251,6 +283,12 @@ def integrate(root: str, request_id: str, db_path: str) -> dict:
     # INTEGRAR-REGISTRA: si la línea tiene PR abierta, regístrala sobre la
     # cabeza nueva con el MISMO código que `registrar-pr --linea ... --sha`.
     # El head de la PR es esta cabeza, no el commit de `entregar`.
+    # LINEA-PR-CERRADA: una PR de un ciclo anterior (cerrada o mergeada) no
+    # es la PR de la línea: se ignora y se integra igual que una línea nueva
+    # (el PM abre la PR con registrar-pr --linea). La verificación corre
+    # fuera del candado (red: gh, como el push).
+    if pr is not None and _pr_sigue_abierta(entry["project"], pr) is False:
+        pr = None
     if pr is not None:
         from . import registro as _registro  # tardío: rompe el ciclo lineas<->registro
         git(entry["project"], "push", "origin", ln["branch"])
@@ -398,6 +436,60 @@ def sync_line(root: str, name: str, *, abort_on_conflict: bool = False) -> dict:
 
 
 
+def _retirar_linea(root: str, ln: dict, estado: dict, *, forzado: bool,
+                   head: str | None = None) -> dict:
+    """Retiro común de líneas (LINEA-CIERRE-LIMPIO puntos 1 y 5): worktree con
+    unlock + remove, rama local, rama remota si existe y estado del registro.
+
+    Lo usan `cerrar` (tras el merge) y `descartar` con los mismos pasos; solo
+    cambian `estado` (closed vs discarded) y `forzado` (el cierre ya está
+    integrado; el descarte no). Idempotente: el worktree o la rama ausentes se
+    saltan (retiro a medias o a mano), y el siguiente `descartar` lo completa.
+    Con `head`, la rama local debe seguir en ese tip (detecta avances
+    concurrentes); sin `head` se retira lo que haya (registro closed con
+    restos: el merge ya quedó registrado). Asume `launch_lock` tomado.
+
+    Borra, no archiva: guarda el tip local en `sha_final` (y el remoto en
+    `sha_remoto` si difería), que basta para recuperar la rama. No crea ningún
+    ref `archive/*`. No falla si la rama remota ya no existe (GitHub la borra
+    al mergear con `delete_branch_on_merge`).
+    """
+    import inbox
+    project, directory, branch = ln["project"], ln["directory"], ln["branch"]
+    if Path(directory).exists():
+        git(project, "worktree", "unlock", directory)
+        git(project, "worktree", "remove", directory, *(["--force"] if forzado else []))
+    ref = f"refs/heads/{branch}"
+    presente = subprocess.run(["git", "-C", project, "rev-parse", "--verify", ref],
+                              capture_output=True, text=True)
+    sha_final = presente.stdout.strip() if presente.returncode == 0 else None
+    if sha_final is not None:
+        if head is not None and sha_final != head:
+            raise ValueError("la rama avanzó durante el retiro")
+        git(project, "update-ref", "-d", ref, sha_final)
+    elif head is not None:
+        sha_final = head
+    remoto = subprocess.run(
+        ["git", "-C", project, "rev-parse", "--verify", f"refs/remotes/origin/{branch}"],
+        capture_output=True, text=True)
+    sha_remoto = remoto.stdout.strip() if remoto.returncode == 0 else None
+    motivo = _borrar_rama_remota(project, branch)
+    ln.update(estado)
+    if sha_final is not None:
+        ln["sha_final"] = sha_final
+    if sha_remoto is not None and sha_remoto != sha_final:
+        ln["sha_remoto"] = sha_remoto
+    else:
+        ln.pop("sha_remoto", None)
+    if motivo:
+        ln["rama-remota"] = motivo
+    else:
+        ln.pop("rama-remota", None)
+    inbox.write_request(str(_line_path(root, ln["linea"])), ln)
+    return ln
+
+
+
 def close_line(root: str, name: str, integrated_sha: str, db_path: str, synchronize: bool = False) -> dict:
     """Tras el merge del PR de la línea: cierra cada pedido integrado y retira la línea.
 
@@ -435,16 +527,10 @@ def close_line(root: str, name: str, integrated_sha: str, db_path: str, synchron
         if Path(directory).exists():
             if _on_line(ln) != head:
                 raise ValueError("la línea avanzó durante el cierre")
-            git(project, "worktree", "unlock", directory)
-            git(project, "worktree", "remove", directory)
-        if head:
-            subprocess.run(["git", "-C", project, "update-ref", "-d", branch_ref, head], check=True)
-        motivo = _borrar_rama_remota(project, ln["branch"])
-        ln.update(status="closed", closed=sha, cerrados=closed, sin_integrar=left)
-        if motivo:
-            ln["rama-remota"] = motivo
-        inbox.write_request(str(path), ln)
-        return ln
+        return _retirar_linea(
+            root, ln, {"status": "closed", "closed": sha,
+                       "cerrados": closed, "sin_integrar": left},
+            forzado=False, head=head)
 
 
 def prune_closed_remote_branches(root: str) -> dict:
@@ -470,7 +556,15 @@ def prune_closed_remote_branches(root: str) -> dict:
 
 
 def discard_line(root: str, name: str, reason: str) -> dict:
-    """Archiva una línea sin merge: cierra su PR, conserva la rama remota y libera su nombre."""
+    """Retira una línea sin merge: borra su rama, cierra su PR y libera su nombre.
+
+    Un solo retiro con `cerrar` (LINEA-CIERRE-LIMPIO puntos 1 y 5): si el
+    registro ya está en `closed` pero quedan rama o worktree vivos, completa
+    el retiro en vez de rechazar; si un retiro anterior quedó a medias (rama
+    o worktree ausentes), lo que falte se salta y el registro se completa
+    igual. Borra, no archiva: el tip queda en `sha_final` del registro (y el
+    remoto en `sha_remoto` si difería).
+    """
     import inbox
     import pr_watch
     from datetime import datetime
@@ -482,88 +576,38 @@ def discard_line(root: str, name: str, reason: str) -> dict:
     ln = json.loads(path.read_text())
     if ln.get("status") == "discarded":
         return ln
+    if ln.get("status") == "closed":
+        # El cierre dejó rama o worktree vivos: completar el retiro, no rechazar.
+        with inbox.launch_lock(root):
+            if Path(ln["directory"]).exists():
+                _on_line(ln)  # identidad (rama) y limpieza; la base no se compara
+            return _retirar_linea(root, ln, {"status": "closed"}, forzado=True)
     if ln.get("status") != "open":
         raise ValueError(f"la línea {name} no está abierta")
     pending = _line_requests(root, name)
     integrated = [d for d in pending if d.get("linea_integrada")]
-    _on_line(ln)
+    if Path(ln["directory"]).exists():
+        _on_line(ln)  # identidad (rama + directorio) y limpieza; la base no se compara
     pr = _pr_de_linea(root, name)
     project, branch = ln["project"], ln["branch"]
-    head = git(project, "rev-parse", f"refs/heads/{branch}")
-    origin_url = git(project, "config", "--get", "remote.origin.url")
-    name_with_owner = pr_watch._origin_name(origin_url)
-    remote_url = subprocess.run(["git", "-C", project, "config", "--get", "remote.origin.pushurl"],
-                                 capture_output=True, text=True)
-    remote_url = remote_url.stdout.strip() if remote_url.returncode == 0 else origin_url
-    archived = f"archive/{branch}-{head[:8]}"
-    local_archive = f"refs/heads/{archived}"
-    existing = subprocess.run(["git", "-C", project, "rev-parse", "-q", "--verify", local_archive],
+    presente = subprocess.run(["git", "-C", project, "rev-parse", "--verify", f"refs/heads/{branch}"],
                               capture_output=True, text=True)
-    if existing.returncode == 0 and existing.stdout.strip() != head:
-        raise ValueError(f"el ref de archivo {archived} ya existe con otro SHA; línea conservada")
-    if existing.returncode != 0:
-        git(project, "update-ref", local_archive, head)
-
-    # GitHub's ref API cannot upload objects. Push both durable refs atomically,
-    # then verify them before closing the PR or removing the local line.
-    def remote_sha(ref: str) -> str | None:
-        result = subprocess.run(["git", "-C", project, "ls-remote", remote_url, f"refs/heads/{ref}"],
-                                capture_output=True, text=True)
-        if result.returncode:
-            raise ValueError(f"no se pudo verificar el ref remoto {ref}: {result.stderr.strip()}")
-        rows = result.stdout.splitlines()
-        if not rows:
-            return None
-        fields = rows[0].split()
-        if len(fields) != 2 or fields[1] != f"refs/heads/{ref}" or not re.fullmatch(r"[0-9a-f]{40}", fields[0]):
-            raise ValueError(f"origin devolvió un ref inválido para {ref}")
-        return fields[0]
-
-    original_sha = remote_sha(branch)
-    archived_sha = remote_sha(archived)
-    remote_archive = f"archive/{branch}-remote-{original_sha[:8]}" if original_sha and original_sha != head else archived
-    remote_archive_sha = remote_sha(remote_archive) if remote_archive != archived else archived_sha
-    if archived_sha is not None and archived_sha != head:
-        raise ValueError(f"el ref remoto de archivo {archived} tiene otro SHA; línea conservada")
-    if remote_archive_sha is not None and original_sha and remote_archive_sha != original_sha:
-        raise ValueError(f"el ref remoto de archivo {remote_archive} tiene otro SHA; línea conservada")
-    if original_sha is not None:
-        fetch_ref = f"refs/linea-descartar-temporal/{branch.replace('/', '-')}-{head[:8]}"
-        try:
-            fetched = subprocess.run(["git", "-C", project, "fetch", remote_url, f"refs/heads/{branch}:{fetch_ref}"], capture_output=True, text=True)
-            if fetched.returncode:
-                raise ValueError(f"no se pudo traer el historial remoto de {branch}: {fetched.stderr.strip()}")
-            fetched_sha = git(project, "rev-parse", fetch_ref)
-            if fetched_sha != original_sha:
-                raise ValueError(f"la rama remota {branch} cambió durante fetch: observado {original_sha}, fetch {fetched_sha}")
-            refs = [f"{head}:refs/heads/{archived}"]
-            if original_sha != head:
-                refs.append(f"{fetch_ref}:refs/heads/{remote_archive}")
-            refs.append(f":refs/heads/{branch}")
-            pushed = subprocess.run(["git", "-C", project, "push", "--atomic",
-                                     f"--force-with-lease=refs/heads/{branch}:{fetched_sha}",
-                                     remote_url, *refs], capture_output=True, text=True)
-            if pushed.returncode:
-                raise ValueError(f"no se pudo archivar el historial remoto: {pushed.stderr.strip()}")
-        finally:
-            subprocess.run(["git", "-C", project, "update-ref", "-d", fetch_ref], capture_output=True)
-        if remote_sha(archived) != head or (original_sha != head and remote_sha(remote_archive) != original_sha) or remote_sha(branch) is not None:
-            raise ValueError(f"el archivo remoto no conserva ambos historiales de {branch}; línea conservada")
-    elif archived_sha is None:
-        # No remote ref: a newly opened line has no unique commits; an offline
-        # local line is retained by the durable local archive ref above.
-        unique = git(project, "rev-list", "--count", f"refs/heads/main..{head}")
-        if int(unique) == 0:
-            git(project, "update-ref", "-d", local_archive, head)
-            archived = None
+    head = presente.stdout.strip() if presente.returncode == 0 else None
     if pr is not None:
+        origin_url = git(project, "config", "--get", "remote.origin.url")
+        name_with_owner = pr_watch._origin_name(origin_url)
         details = json.loads(pr_watch._gh(project, "api", f"repos/{name_with_owner}/pulls/{pr}"))
         if details.get("state") == "open" and details.get("merged") is not True:
             pr_watch._gh(project, "pr", "close", str(pr))
     with inbox.launch_lock(root):
         current = json.loads(path.read_text())
-        if current.get("status") != "open" or git(project, "rev-parse", f"refs/heads/{branch}") != head:
+        if current.get("status") != "open":
             raise ValueError("la línea cambió durante el descarte; no se retiró localmente")
+        if head is not None:
+            actual = subprocess.run(["git", "-C", project, "rev-parse", "--verify", f"refs/heads/{branch}"],
+                                    capture_output=True, text=True)
+            if actual.returncode != 0 or actual.stdout.strip() != head:
+                raise ValueError("la línea cambió durante el descarte; no se retiró localmente")
         for delivery in integrated:
             receipt_path = receipt(root, delivery["id"])
             data = json.loads(receipt_path.read_text())
@@ -571,14 +615,8 @@ def discard_line(root: str, name: str, reason: str) -> dict:
                 for key in ("linea_integrada", "pr", "pr_head", "preview"):
                     data.pop(key, None)
                 inbox.write_request(str(receipt_path), data)
-        if archived is not None and git(project, "rev-parse", local_archive) != head:
-            raise ValueError("el ref local de archivo cambió durante el descarte; línea conservada")
-        git(project, "worktree", "unlock", ln["directory"])
-        git(project, "worktree", "remove", "--force", ln["directory"])
-        git(project, "update-ref", "-d", f"refs/heads/{branch}", head)
-        ln.update(status="discarded", motivo=reason.strip(),
-                  fecha=datetime.now().astimezone().isoformat(timespec="seconds"),
-                  archivada=archived, archivo_sha=head if archived else None,
-                  devueltos=[d["id"] for d in integrated])
-        inbox.write_request(str(path), ln)
-        return ln
+        return _retirar_linea(
+            root, ln, {"status": "discarded", "motivo": reason.strip(),
+                       "fecha": datetime.now().astimezone().isoformat(timespec="seconds"),
+                       "devueltos": [d["id"] for d in integrated]},
+            forzado=True, head=head)

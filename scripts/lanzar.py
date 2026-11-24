@@ -93,6 +93,24 @@ def _puerto(pedido: dict, root: str, **opciones):
     return mod.crear(root, **kw)
 
 
+def _rechazo_sin_guard(nombre: str) -> str | None:
+    """Error visible si el harness no puede lanzar devs con guard, o None si puede.
+
+    LANZAR-SIN-GUARD (dueño 2026-11-24, candado mínimo separado del ticket del
+    guard): un harness sin GUARD declarado deja al dev sin guard. opencode
+    (PROPIO) no cambia: sus devs corren bajo el plugin con guard.js. Sin
+    variable ni opción para saltarlo.
+    """
+    if (nombre or PROPIO) == PROPIO:
+        return None
+    estado = puerto.cargar(ADAPTERS, nombre).MATRIZ.get(puerto.GUARD, {})
+    if estado.get("estado") == "verificado":
+        return None
+    ticket = estado.get("ticket") or estado.get("motivo") or "el ticket pendiente de GUARD de este adapter"
+    return (f"{nombre}: su puerto no declara la capacidad guard "
+            f"(la cubre {ticket}); no se lanza sin guard")
+
+
 def _load_queue(root: str) -> list[dict]:
     qdir = qdir_of(root)
     out = []
@@ -138,6 +156,72 @@ def _append_log(root: str, entry: dict) -> None:
     os.makedirs(qdir_of(root), exist_ok=True)
     with open(log_path(root), "a", encoding="utf-8") as f:
         f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+
+
+# LINEA-CIERRE-LIMPIO punto 4: commits de línea que nombran ticket.
+_INTEGRA_RE = re.compile(r"^(?:Reintegra|Integra|Revierte integra) ([A-Za-z0-9][A-Za-z0-9._-]*)\b")
+
+
+def _ticket_de_subject(subject: str) -> str | None:
+    """Ticket del commit de línea (`Integra T (pedido)`); None si no trae."""
+    m = _INTEGRA_RE.match(subject)
+    return m.group(1) if m else None
+
+
+def _main_linea(project: str) -> str:
+    """Main contra el que se mide «fuera de main»: el remoto si existe, si no el local."""
+    for ref in ("refs/remotes/origin/main", "refs/heads/main"):
+        done = subprocess.run(["git", "-C", project, "rev-parse", "--verify", ref],
+                              capture_output=True, text=True)
+        if done.returncode == 0:
+            return done.stdout.strip()
+    raise ValueError("sin main local ni remoto: no se puede verificar la línea")
+
+
+def exigir_linea_para_lanzar(root: str, name: str) -> dict:
+    """Antes de crear un pedido en una línea open, su rama no debe traer
+    commits de tickets `dropped` o `closed` fuera de main: es código que el
+    dueño ya descartó y la próxima PR se lo llevaría (LINEA-CIERRE-LIMPIO
+    punto 4). Si los trae, rechaza con el comando para descartar la línea.
+    Devuelve el registro de la línea.
+    """
+    import cierre_auto  # noqa: E402
+    import status  # noqa: E402
+    ln = dev_worktree.line(root, name)
+    project, branch = ln["project"], ln["branch"]
+    presente = subprocess.run(["git", "-C", project, "rev-parse", "--verify", f"refs/heads/{branch}"],
+                              capture_output=True, text=True)
+    if presente.returncode:
+        raise ValueError(
+            f"la línea {name} está abierta pero su rama {branch} no existe: "
+            f"complétala con `dev_worktree.py linea descartar {root} --linea {name} --motivo \"<motivo>\"`")
+    main = _main_linea(project)
+    log = subprocess.run(["git", "-C", project, "log", "--first-parent", "--format=%H %s", f"{main}..{branch}"],
+                         capture_output=True, text=True)
+    if log.returncode:
+        raise ValueError(f"no se pudo leer {branch} sobre main: {log.stderr.strip()}")
+    sucios = []
+    for row in log.stdout.splitlines():
+        _sha, _, subject = row.partition(" ")
+        if subject.startswith("Sincroniza "):
+            continue
+        ticket = _ticket_de_subject(subject)
+        if ticket is None:
+            continue
+        try:
+            filas = cierre_auto._filas(ln.get("gestion") or "", ticket)
+        except (OSError, ValueError):
+            continue
+        if len(filas) == 1 and status.estado_de(filas[0][2][3]) in ("dropped", "closed"):
+            sucios.append((ticket, subject))
+    if sucios:
+        detalle = ", ".join(f"{ticket} («{subject}»)" for ticket, subject in sucios)
+        raise ValueError(
+            f"la línea {name} arrastra commits de tickets {detalle} fuera de main "
+            "(están dropped o closed): no se lanza en ella. Descártala con "
+            f"`dev_worktree.py linea descartar {root} --linea {name} --motivo \"<motivo>\"`, "
+            "vuelve a abrirla y repite el lanzamiento")
+    return ln
 
 
 def _record_session(root: str, entry: dict, sid: str) -> str:
@@ -205,6 +289,16 @@ def try_launch_one(root: str, opencode_bin: str | None = None, runner=None, db_p
                     candidate.update(status="blocked", error=error)
                     inbox.write_request(candidate["_path"], candidate)
                     _notify_launch_error(root, candidate, error)
+                continue
+            # LANZAR-SIN-GUARD: un harness sin GUARD no lanza devs, antes de
+            # crear el worktree: queda blocked y avisa al PM (misma forma que
+            # el harness desconocido de arriba). opencode (PROPIO) no cambia.
+            rechazo = _rechazo_sin_guard(candidate.get("harness") or PROPIO)
+            if rechazo is not None:
+                if candidate.get("status") != "blocked" or candidate.get("error") != rechazo:
+                    candidate.update(status="blocked", error=rechazo)
+                    inbox.write_request(candidate["_path"], candidate)
+                    _notify_launch_error(root, candidate, rechazo)
                 continue
             candidate["project"] = candidate.get("project") or project
             if candidate["project"]:

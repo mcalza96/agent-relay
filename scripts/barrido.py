@@ -70,6 +70,213 @@ def _asegurar_gates(root: str) -> list[str]:
     return salidas
 
 
+# LINEA-CIERRE-LIMPIO punto 3: una línea open sin commits propios sobre main
+# (solo sincronizaciones) más vieja que esto es un resto: nadie la reclama.
+LINEA_ABANDONADA_DIAS = 3
+
+_RESTOS_AVISO = ".barrido-restos"
+
+
+def _git(project: str, *args: str) -> str | None:
+    """`git -C project ...` o None si falla (best-effort: un proyecto roto no tumba el barrido)."""
+    import subprocess
+    done = subprocess.run(["git", "-C", project, *args], capture_output=True, text=True)
+    return done.stdout.strip() if done.returncode == 0 else None
+
+
+def _proyectos_con_lineas(root: str, repo: str) -> list[str]:
+    """Proyectos con líneas que vigilar: el del barrido más los del buzón."""
+    proyectos: set[str] = set()
+
+    def _es_repo(candidato: str) -> str | None:
+        """Candidato a repo git, solo por filesystem (sin procesos).
+
+        Los tests unitarios del barrido corren `barrer()` con repos falsos y el
+        protocolo prohibe lanzar procesos reales en ellos: `git rev-parse`
+        aquí los ponía en rojo. Un checkout (o worktree) siempre trae `.git`
+        como dir o archivo; sin eso no es repo y se ignora.
+        """
+        try:
+            real = os.path.realpath(candidato)
+        except (OSError, TypeError):
+            return None
+        if not isinstance(real, str) or not real:
+            return None
+        gitdir = os.path.join(real, ".git")
+        if os.path.isdir(gitdir) or os.path.isfile(gitdir):
+            return real
+        return None
+
+    for candidato in [repo]:
+        if candidato and _es_repo(candidato):
+            proyectos.add(_es_repo(candidato))
+    try:
+        for e in inbox.launch_records(root):
+            project = (e or {}).get("project")
+            real = project and _es_repo(project)
+            if real:
+                proyectos.add(real)
+    except Exception:
+        pass
+    try:
+        import glob
+        import json
+        for path in glob.glob(os.path.join(root, ".lineas", "*.json")):
+            try:
+                with open(path, encoding="utf-8") as f:
+                    project = json.load(f).get("project")
+                real = project and _es_repo(project)
+                if real:
+                    proyectos.add(real)
+            except (OSError, ValueError):
+                continue
+    except Exception:
+        pass
+    return sorted(proyectos)
+
+
+def _registros_lineas(root: str) -> dict[str, dict]:
+    """Registros `.lineas/*.json` por nombre de línea (cualquier estado)."""
+    import glob
+    import json
+    registros = {}
+    try:
+        rutas = glob.glob(os.path.join(root, ".lineas", "*.json"))
+    except OSError:
+        return registros
+    for path in sorted(rutas):
+        try:
+            with open(path, encoding="utf-8") as f:
+                datos = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if isinstance(datos, dict) and datos.get("linea"):
+            registros[datos["linea"]] = datos
+    return registros
+
+
+def _commits_propios(project: str, branch: str, main: str) -> list[str]:
+    """Subjects propios de la rama sobre main (primera ascendencia, sin sincronizaciones)."""
+    log = _git(project, "log", "--first-parent", "--format=%s", f"{main}..{branch}")
+    if log is None:
+        return []
+    return [s for s in log.splitlines() if s and not s.startswith("Sincroniza ")]
+
+
+def _dias_quieta(root: str, name: str, project: str, branch: str) -> float | None:
+    """Días desde la última actividad de la línea (tip de la rama o registro)."""
+    import time
+    momentos = []
+    tip = _git(project, "log", "-1", "--format=%ct", branch)
+    if tip is not None:
+        try:
+            momentos.append(float(tip.splitlines()[0]))
+        except (ValueError, IndexError):
+            pass
+    try:
+        momentos.append(os.path.getmtime(os.path.join(root, ".lineas", f"{name}.json")))
+    except OSError:
+        pass
+    return (time.time() - max(momentos)) / 86400 if momentos else None
+
+
+def restos_de_lineas(root: str, repo: str) -> list[str]:
+    """Restos del ciclo de líneas (LINEA-CIERRE-LIMPIO punto 3): ramas `pm/*`
+    sin registro; registros closed o discarded con rama o worktree vivos;
+    registros open quietos sin commits propios sobre main. Solo detecta: no
+    borra nada. Cada línea trae el comando exacto para retirarla a mano.
+    """
+    dev_worktree = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dev_worktree.py")
+    registros = _registros_lineas(root)
+    por_rama = {}
+    for name, datos in registros.items():
+        if datos.get("branch"):
+            por_rama[datos["branch"]] = name
+    restos = []
+    for project in _proyectos_con_lineas(root, repo):
+        ramas = _git(project, "branch", "--list", "pm/*")
+        if ramas is None:
+            continue
+        vivas = {r.strip().removeprefix("* ").strip() for r in ramas.splitlines() if r.strip()}
+        remotas = _git(project, "branch", "--remotes", "--list", "origin/pm/*")
+        remotas_vivas = {r.strip().removeprefix("origin/") for r in (remotas or "").splitlines() if r.strip()}
+        main = _git(project, "rev-parse", "--verify", "refs/heads/main")
+        for branch in sorted(vivas):
+            name = por_rama.get(branch)
+            if name is None:
+                restos.append(
+                    f"rama huerfana {branch} en {project} (sin registro de linea): "
+                    f"retirala con `git -C {project} branch -D {branch}` "
+                    f"(si esta en un worktree, retiralo primero: `git -C {project} worktree list`)")
+                continue
+            datos = registros[name]
+            estado = datos.get("status", "open")
+            if estado in ("closed", "discarded"):
+                detalle = []
+                if os.path.isdir(datos.get("directory") or ""):
+                    detalle.append("worktree vivo")
+                if branch in remotas_vivas:
+                    detalle.append("rama remota viva")
+                else:
+                    detalle.append("rama local viva")
+                restos.append(
+                    f"linea {name} ({estado}) con restos ({', '.join(detalle)}): "
+                    f"completa el retiro con `python3 {dev_worktree} linea descartar "
+                    f"{root} --linea {name} --motivo \"retiro de restos\"`")
+            elif estado == "open" and main is not None:
+                if not _commits_propios(project, branch, main):
+                    quieta = _dias_quieta(root, name, project, branch)
+                    if quieta is not None and quieta > LINEA_ABANDONADA_DIAS:
+                        restos.append(
+                            f"linea {name} (open) sin commits propios sobre main desde hace "
+                            f"{quieta:.0f} dias: descartala con `python3 {dev_worktree} linea "
+                            f"descartar {root} --linea {name} --motivo \"linea quieta sin commits propios\"`")
+        for name, datos in sorted(registros.items()):
+            if datos.get("status") != "open":
+                continue
+            if (datos.get("branch") or "") in vivas:
+                continue
+            if datos.get("project") != project and os.path.realpath(datos.get("project") or "") != project:
+                continue
+            if os.path.isdir(datos.get("directory") or ""):
+                continue
+            restos.append(
+                f"linea {name} (open) sin rama ni worktree: el registro quedo a medias; "
+                f"complétalo con `python3 {dev_worktree} linea descartar "
+                f"{root} --linea {name} --motivo \"registro sin rama ni worktree\"`")
+    return restos
+
+
+def _avisar_restos(root: str, repo: str) -> list[str]:
+    """Avisa al PO con los restos de líneas, una sola vez por conjunto.
+
+    El barrido corre cada 2 min: sin firma, el mismo aviso llegaría cientos de
+    veces. Solo se re-avisa cuando la lista cambia (igual que `[oportunidades]`
+    con `.check-estado.json`).
+    """
+    restos = restos_de_lineas(root, repo)
+    marca = os.path.join(root, _RESTOS_AVISO)
+    texto = "[aviso] restos del ciclo de lineas (no se borra solo):\n" + "\n".join(f"- {r}" for r in restos) if restos else ""
+    try:
+        previo = open(marca, encoding="utf-8").read()
+    except OSError:
+        previo = None
+    if texto == (previo or ""):
+        return []
+    try:
+        if texto:
+            with open(marca, "w", encoding="utf-8") as f:
+                f.write(texto)
+        elif previo is not None:
+            os.remove(marca)
+    except OSError:
+        pass
+    if not restos:
+        return []
+    inbox.send(root, "PO", "barrido", texto)
+    return restos
+
+
 def barrer(repo: str) -> list[str]:
     repo = wake_nucleo.repo_arg(repo)
     root = wake_nucleo.mailbox_root(repo)
@@ -104,6 +311,7 @@ def barrer(repo: str) -> list[str]:
         propios = getattr(modulo, "propios_barrido", lambda _repo: ())(repo)
         vigilar.ciclo(h, root, propios=propios)
     salidas.extend(_asegurar_gates(root))
+    salidas.extend(f"restos: {r}" for r in _avisar_restos(root, repo))
     return salidas
 
 

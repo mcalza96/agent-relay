@@ -45,6 +45,52 @@ def _linea_atrasada_sin_conflicto(project: str | None, head: str | None) -> str 
             "(regate incremental si hay solape). No pidas sincronizar.")
 
 
+def _decisiones_entrega(reporte: Path | None, shas: tuple = ()) -> tuple[str | None, bool]:
+    """Decisiones de la ronda del head registrado, e identificada.
+
+    AVISOS-VIEJOS: el reporte acumula rondas; la del head es la marcada con
+    el SHA de la entrega (commit entregado o pr_head, completo o prefijo) y,
+    sin marca en una ronda, la primera del reporte. Solo se cita su sección:
+    si la ronda del head no trae «Decisiones fuera del ticket» y otra sí,
+    no se cita nada ajeno (identificada False → «ver reporte»).
+    """
+    if reporte is None or not reporte.is_file():
+        return None, True
+    try:
+        texto = reporte.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None, True
+    decs = list(re.finditer(
+        rf"(?m)^#{{2,4}}\s*{re.escape(DECISIONES)}\s*\n(.*?)(?=^#{{1,4}}\s|\Z)",
+        texto, re.M | re.S))
+
+    def contenido(m) -> str | None:
+        decisiones = " ".join(m.group(1).split())[:600]
+        if re.fullmatch(r"(?i)ningun[ao]\.?", decisiones or ""):
+            return None
+        return decisiones or None
+
+    if not decs:
+        return None, True
+    marcas = set()
+    for sha in shas:
+        if isinstance(sha, str) and len(sha) >= 7:
+            marcas.update((sha, sha[:12], sha[:7]))
+    if marcas and any(m in texto for m in marcas):
+        cortes = [0] + [m.start() for m in re.finditer(r"(?m)^##\s+", texto)] + [len(texto)]
+        pos = min(texto.index(m) for m in marcas if m in texto)
+        i = max(j for j, c in enumerate(cortes) if c <= pos)
+        bloque = (cortes[i], cortes[i + 1])
+        dentro = [m for m in decs if bloque[0] <= m.start() < bloque[1]]
+        # La marca en el preámbulo (antes del primer `## `) no identifica
+        # ronda: cae a la primera del reporte.
+        if i > 0:
+            if dentro:
+                return contenido(dentro[0]), True
+            return None, False
+    return contenido(decs[0]), True
+
+
 def _avisar_pr_al_po(root: str, entry: dict, data: dict) -> str | None:
     """El aviso «PR listo» lo emite registrar-pr a quien firma, no el PM a mano (dueño, 2026-11-13).
 
@@ -67,7 +113,8 @@ def _avisar_pr_al_po(root: str, entry: dict, data: dict) -> str | None:
         return None
     reporte = _reporte(entry)
     mirar = _seccion(reporte, "Qué mirar con sesión")
-    decisiones = _seccion(reporte, DECISIONES)
+    decisiones, identificada = _decisiones_entrega(
+        reporte, (data.get("commit"), data.get("pr_head")))
     if decisiones and re.fullmatch(r"(?i)ningun[ao]\.?", decisiones):
         decisiones = None
     if entry.get("linea"):
@@ -81,7 +128,8 @@ def _avisar_pr_al_po(root: str, entry: dict, data: dict) -> str | None:
     texto = (f"[encargo] PR listo para revisión: https://github.com/{data['pr_repo']}/pull/{data['pr']} "
              f"{alcance}head {data['pr_head'][:12]}, revisado por {entry.get('pm') or 'el PM'}). "
              f"Reporte: {reporte or 'sin ticket en gestión'}. "
-             + (f"Decisiones fuera del ticket: {decisiones} " if decisiones else "")
+             + (f"Decisiones fuera del ticket: {decisiones} " if decisiones else
+                 ("" if identificada else "Decisiones fuera del ticket: ver reporte. "))
              + (f"Qué mirar con sesión: {mirar} " if mirar else "")
              + f"Preview: python3 {Path(__file__).resolve()} preview {root} --pr {data['pr']}. "
              + (f"{aviso_atrasada} " if aviso_atrasada else "")
@@ -315,7 +363,8 @@ def _rechazo_congela(entry: dict, project: str, main: str, head: str) -> str | N
     return _congelado(g, archivos, t)
 
 
-def _exigir_adapters_en_files(entry: dict, project: str, base: str, head: str) -> bool:
+def _exigir_adapters_en_files(entry: dict, project: str, base: str, head: str,
+                               *, root: str | None = None) -> bool:
     # Tres puntos: diff contra el merge-base. Con dos puntos, un main que
     # avanzó tocando scripts/harness.py lo muestra como revertido por la PR
     # y la rechaza en falso «sin adapters/*/harness.py en Files» (M-2596).
@@ -326,16 +375,52 @@ def _exigir_adapters_en_files(entry: dict, project: str, base: str, head: str) -
         return False
     if not toca_puerto:
         return True
+    from lanzables import _archivos_ticket
+
+    def _declara(e: dict) -> bool:
+        _, archivos = _archivos_ticket(e.get("gestion") or "",
+                                       e.get("ticket") or e["id"].split("--")[0])
+        return "adapters/*/harness.py" in archivos
+
+    linea = entry.get("linea")
+    if linea and root is not None:
+        # LINEA-FILES-PUERTO: en una PR de línea el diff es de toda la línea,
+        # pero la exigencia se evalúa por aporte: solo el ticket cuyo aporte
+        # toca scripts/harness.py necesita declararlo. El aporte es el diff
+        # base...commit de su entrega (igual que `_cambiados` en entrega).
+        tocadores = 0
+        for d in _line_requests(root, linea):
+            pid = d.get("id")
+            commit = d.get("commit")
+            if not pid or not commit:
+                continue
+            try:
+                e = _entry(root, pid)
+            except ValueError:
+                continue
+            try:
+                aporte = git(project, "diff", "--name-only",
+                             e["base"], commit).splitlines()
+            except ValueError:
+                continue
+            if "scripts/harness.py" not in aporte:
+                continue
+            tocadores += 1
+            if _ruta_ticket(e) is None:
+                raise ValueError("ticket que modifica scripts/harness.py no tiene archivo de ticket")
+            if not _declara(e):
+                raise ValueError("registrar-pr rechaza ticket que toca el puerto sin adapters/*/harness.py en Files")
+        if tocadores:
+            return True
+        # Sin aporte que lo toque (commit directo en la línea o sin recibo):
+        # fail-closed sobre el pedido que registra, como el pedido suelto.
     ticket = _ruta_ticket(entry)
     if ticket is None:
         raise ValueError("ticket que modifica scripts/harness.py no tiene archivo de ticket")
     # FILES-EN-DIFF: la única lista de `## Files` es `_archivos_ticket` (el
     # mismo lector que usa lanzables para el choque). Antes este gate re-parseaba
     # la sección por su cuenta; se borra ese parseo para no tener dos fuentes.
-    from lanzables import _archivos_ticket
-    _, archivos = _archivos_ticket(entry.get("gestion") or "",
-                                   entry.get("ticket") or entry["id"].split("--")[0])
-    if "adapters/*/harness.py" not in archivos:
+    if not _declara(entry):
         raise ValueError("registrar-pr rechaza ticket que toca el puerto sin adapters/*/harness.py en Files")
     return True
 
@@ -493,6 +578,20 @@ def _gate_reutilizado(project: str, pr: int, head: str, main: str,
         pasa, g, _detalle = _via_sin_regate(project, pr, head, main, gate_sha=gate_sha)
         if not pasa:
             return None
+        # LINEA-GATE-COMBINADO: el head no debe diferir del commit gateado
+        # fuera de lo que trajo main desde G (un PR de línea no hereda el
+        # verde del último entregado). Si trae archivos ajenos a M, se
+        # encola el gate como siempre.
+        efectivo = gate_sha or head
+        try:
+            m = {l for l in git(project, "diff", "--name-only", "--no-renames",
+                                 g, main).splitlines() if l.strip()}
+            d = {l for l in git(project, "diff", "--name-only", "--no-renames",
+                                 efectivo, head).splitlines() if l.strip()}
+        except ValueError:
+            return None
+        if not d <= m:
+            return None
     # Cita el gate de origen: la última fila verde con ese árbol o con ese SHA.
     try:
         ruta = Path(gestion.raiz_gestion(project), ".sesiones", "gates.jsonl")
@@ -558,7 +657,7 @@ def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: boo
     git(entry["project"], "fetch", "origin", "main")
     _traer_revision(entry["project"], pr, observado["pr_head"])
     main = git(entry["project"], "rev-parse", "refs/remotes/origin/main")
-    cambia_matriz_harness = _exigir_adapters_en_files(entry, entry["project"], main, observado["pr_head"])
+    cambia_matriz_harness = _exigir_adapters_en_files(entry, entry["project"], main, observado["pr_head"], root=root)
     via = f"--linea {entry['linea']}" if entry.get("linea") else f"--pedido {request_id}"
     # CONGELA-EN-CODIGO: la PR cuyo diff toque una ruta congelada se rechaza
     # aquí, antes del gate, citando la decisión; exentos el dueño y el que
