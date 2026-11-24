@@ -101,6 +101,18 @@ class WakeTest(unittest.TestCase):
         self.assertTrue(wake._has_inbox_send(self.db, "ses_direct", "PO"))
         self.assertTrue(wake._has_inbox_send(self.db, "ses_relay", "PO"))
         self.assertFalse(wake._has_inbox_send(self.db, "ses_relay", "PM-otro"))
+
+    def test_ultimo_turno_shell_cuenta_forma_relay(self):
+        # RELAY-CLI: `relay inbox send` cuenta como evidencia del turno, igual que el .py directo.
+        # (La ruta del adapter retirado distinguía --to; el puerto trae los comandos
+        # corridos y el núcleo trata cualquier `inbox send` como entrega.)
+        self.session("ses_direct", f"python3 /x/skill/scripts/inbox.py send {self.root} --to PO --from X", 1)
+        self.session("ses_relay", f"python3 /x/skill/scripts/relay.py inbox send {self.root} --to PO --from X", 2)
+        h = puerto_opencode.crear(self.root, db_path=wake.DB)
+        self.assertIn(f"python3 /x/skill/scripts/inbox.py send {self.root} --to PO --from X",
+                      h.ultimo_turno("ses_direct")["shell"])
+        self.assertIn(f"python3 /x/skill/scripts/relay.py inbox send {self.root} --to PO --from X",
+                      h.ultimo_turno("ses_relay")["shell"])
         self.session("ses_ui", "python3 inbox.py read inbox PM-ui", 1)        # relative path
         self.session("ses_ui2", "python3 inbox.py read inbox/ PM-ui-2", 2)    # another mailbox
         self.session("ses_dev", f"inbox.py read {self.root} PM-ui", 3, parent="ses_ui")
@@ -627,7 +639,7 @@ class ReapJobTest(unittest.TestCase):
         self.db = sqlite3.connect(wake.DB)
         self.db.executescript(
             "create table session_v2 (id text, parent_id text, directory text, time_archived int,"
-            " time_busy int, time_idle int);"
+            " time_busy int, time_idle int, time_created int, title text);"
             "create table session_message (session_id text, type text, time_created int, data text);")
         self.now = int(time.time() * 1000)
 
@@ -637,8 +649,10 @@ class ReapJobTest(unittest.TestCase):
         self.tmp.cleanup()
 
     def dev(self, sid, idle_ms_ago=30_000, outcome="succeeded", pm="PM-ejecutable", ticket="EJEC-0G"):
-        self.db.execute("insert into session_v2 values (?,?,?,null,?,?)",
-                        (sid, "ses_pm", self.project, 1, self.now - idle_ms_ago))
+        self.db.execute("insert into session_v2 (id, parent_id, directory, time_archived,"
+                        " time_busy, time_idle, time_created, title) values (?,?,?,null,?,?,?,?)",
+                        (sid, "ses_pm", self.project, 1, self.now - idle_ms_ago,
+                         self.now, f"dev {ticket}"))
         self.db.execute("insert into session_message values (?,'user',?,?)",
                         (sid, self.now - 3_600_000, json.dumps({"text": f"TO: dev {ticket}. Haz el fix."})))
         self.db.execute("insert into session_message values (?,'idle',?,?)",
@@ -676,8 +690,9 @@ class ReapJobTest(unittest.TestCase):
             return set()
 
     def reap(self):
-        # db_path se liga en el def de reap_finished a la base real: pasar la del test.
-        return wake.reap_finished(self.project, wake.DB)
+        # db_path se liga en el def de detectar_terminados a la base real: pasar la del test.
+        # Ruta común: el sweep como respaldo corre el mismo paso del núcleo que el --reap.
+        return wake.detectar_terminados(self.project, wake.DB)
 
     def test_job_pendiente_fresco_no_avisa_ni_marca(self):
         self.dev("ses_dev")
@@ -705,6 +720,50 @@ class ReapJobTest(unittest.TestCase):
         self.dev("ses_dev")
         self.assertEqual(len(self.reap()), 1)
         self.assertIn("EJEC-0G terminó sin entregar", self.avisos()[0])
+
+    def test_reap_filtra_ventana_y_registro_antes_de_consultar_outcome(self):
+        self.dev("ses_reciente")
+        self.dev("ses_vieja", idle_ms_ago=31 * 60_000)
+        # Sesión reciente de otro repo: existe en SQLite, pero no en el log de este inbox.
+        self.db.execute("insert into session_v2 values ('ses_otro_repo','ses_pm','/otro',null,1,?,?,'dev EJEC-0G')",
+                        (self.now - 30_000, self.now))
+        self.db.execute("insert into session_message values ('ses_otro_repo','idle',?,?)",
+                        (self.now - 30_000, json.dumps({"outcome": "succeeded"})))
+        self.db.commit()
+
+        # Filtros del adapter antes de consultar evidencia por sesion: la ruta
+        # comun solo trae metadata y registro; el espionaje cae en el punto de
+        # consulta por sesion del adapter (trabajo pendiente por sid).
+        puerto_mod = wake._puerto_mod()
+        with mock.patch.object(puerto_mod.Opencode, "trabajo_pendiente",
+                               wraps=puerto_mod.Opencode.trabajo_pendiente) as pendiente:
+            self.assertEqual(len(self.reap()), 1)
+            consultados = [call.args[0] for call in pendiente.call_args_list]
+            # Solo la reciente: vieja y ajena se filtran por ventana y registro
+            # antes de consultar historial. El núcleo la vuelve a leer para el
+            # motivo colgado del aviso.
+            self.assertEqual(set(consultados), {"ses_reciente"}, consultados)
+        self.assertIn("EJEC-0G terminó sin entregar", self.avisos()[0])
+
+    def test_reap_sin_registro_no_consulta_outcome_ni_adivina_pertenencia(self):
+        self.db.execute("insert into session_v2 values ('ses_sin_registro','ses_pm',?,null,1,?,?,'dev EJEC-0G')",
+                        (self.project, self.now - 30_000, self.now))
+        self.db.execute("insert into session_message values ('ses_sin_registro','idle',?,?)",
+                        (self.now - 30_000, json.dumps({"outcome": "succeeded"})))
+        self.db.commit()
+
+        puerto_mod = wake._puerto_mod()
+        with mock.patch.object(puerto_mod.Opencode, "trabajo_pendiente",
+                               wraps=puerto_mod.Opencode.trabajo_pendiente) as pendiente:
+            self.assertEqual(self.reap(), [])
+            pendiente.assert_not_called()
+        self.assertEqual(self.avisos(), [])
+
+    def test_reap_repetido_no_duplica_aviso(self):
+        self.dev("ses_dev")
+        self.assertEqual(len(self.reap()), 1)
+        self.assertEqual(self.reap(), [])
+        self.assertEqual(len(self.avisos()), 1)
 
 
 class BarridoCheckTest(unittest.TestCase):

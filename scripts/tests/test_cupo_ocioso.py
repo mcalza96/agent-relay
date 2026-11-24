@@ -1,7 +1,8 @@
 """Candados CUPO-OCIOSO R2 (F1 de LANZAR-AUTO, dueño M-2610).
 
 `lanzables(gestion)` es la UNICA lista de elegibilidad: la usan el aviso de
-`check` y el lanzador F2. Bloquean marca «NO lanzar», PM ocupado/sin cupo,
+`check` y el lanzador F2. Bloquean marca «NO lanzar», sin cupo (tope único
+MAX_GLOBAL, sin tope por PM desde CUPO-REAL), dependencia abierta,
 dependencia abierta, congelamiento, solape con PR abierta/en curso y sin
 archivos declarados. `motivo` None = lanzable ya.
 """

@@ -5,7 +5,7 @@
     wake.py --sweep <repo>       run every few minutes (launchd/cron): nudges idle PMs, and reaps
                                  the repo's stale worktrees and idle agent postgres; reports open PR HEADs to PO
     wake.py --reap <repo>        run every minute by inbox.js: tells each PM that a dev of theirs
-                                 finished, unless the dev already wrote to them (reap_finished)
+                                 finished, unless the dev already wrote to them (avisar_terminados)
     wake.py --pm <inbox> [buzón [--adoptar ID | --repo REPO] [--reemplazar ID]]
     wake.py --activos <repo> [min]  the sessions with real activity in the last min minutes
                                  (default 10): the only evidence that someone is working
@@ -79,7 +79,6 @@ import archivar  # noqa: E402
 import barrido  # noqa: E402
 import barrido_lider  # noqa: E402
 import focus  # noqa: E402
-import candados  # noqa: E402
 import cierre_auto  # noqa: E402
 import gestion  # noqa: E402
 import inbox  # noqa: E402
@@ -267,11 +266,6 @@ def _ticket_from_prompt(db: sqlite3.Connection, sid: str) -> str | None:
     m2 = re.search(r"TO:\s*dev\s+([\w-]+)", raw, re.IGNORECASE)
     return m2.group(1) if m2 else None
 
-# What `git commit` prints on success: "[main 4c60886a] subject". Only that line names a commit
-# the session made; any other hex in the session (git log, a pasted diff, a timestamp) does not.
-COMMIT_LINE = re.compile(r"^\s*\[[^\]\s]+ ([0-9a-f]{7,40})\]", re.MULTILINE)
-GIT_COMMIT = re.compile(r"\bgit\b[^|;&\n]*\bcommit\b")  # also `git -C <repo> commit`
-
 def _shell_calls(db: sqlite3.Connection, sid: str):
     """Yield (command, output) for every shell call the session ran."""
     for (data,) in db.execute("select data from session_message where session_id = ?"
@@ -292,6 +286,11 @@ def _shell_calls(db: sqlite3.Connection, sid: str):
                 out = "".join(c.get("text", "") for c in out if isinstance(c, dict))
             yield cmd, out if isinstance(out, str) else ""
 
+# What `git commit` prints on success: "[main 4c60886a] subject". Only that line names a commit
+# the session made; any other hex in the session (git log, a pasted diff, a timestamp) does not.
+COMMIT_LINE = re.compile(r"^\s*\[[^\]\s]+ ([0-9a-f]{7,40})\]", re.MULTILINE)
+GIT_COMMIT = re.compile(r"\bgit\b[^|;&\n]*\bcommit\b")  # also `git -C <repo> commit`
+
 def _commits_of(db: sqlite3.Connection, sid: str) -> list[str]:
     shas: list[str] = []
     for cmd, out in _shell_calls(db, sid):
@@ -305,76 +304,6 @@ def _has_inbox_send(db: sqlite3.Connection, sid: str, to: str | None = None) -> 
     want = re.compile(rf"--to[ =]['\"]?{re.escape(to)}\b") if to else None
     return any(("inbox.py send" in cmd or "inbox send" in cmd) and (want is None or want.search(cmd))
                for cmd, _ in _shell_calls(db, sid))
-
-def _last_idle_outcome(db: sqlite3.Connection, sid: str) -> str | None:
-    row = db.execute("select data from session_message where session_id = ? and type = 'idle'"
-                     " order by time_created desc limit 1", (sid,)).fetchone()
-    if not row:
-        return None
-    try:
-        data = json.loads(row[0])
-    except ValueError:
-        return None
-    if isinstance(data, dict):
-        return data.get("outcome")
-    return None
-
-# Tope aprobado por el dueño 2026-11-18 (M-52, EJEC-0G): un job en segundo plano sin
-# cierre ni actividad nueva más allá de esto se da por colgado y el aviso procede.
-# Fundamento: suites medidas 109-192 s; los falsos avisos cayeron con idle <1-4 min;
-# 30 min ≈ 9× la suite más larga y 6 ciclos del barrido (ver umbrales.job_tope_ms).
-
-def _job_pendiente(db: sqlite3.Connection, sid: str) -> tuple[str, int] | None:
-    """(jobID, última actividad del job en ms) si la sesión lanzó un job en segundo plano
-    sin su synthetic de cierre; None si no hay nada pendiente.
-
-    Puntas (misma base, tabla session_message, campo data en JSON):
-    - lanzamiento: type='assistant', content[] con type='tool' y state.metadata.shellID;
-    - cierre: type='synthetic' con metadata.jobID (state completed/cancelled/error).
-    Sin cierre, un idle con outcome succeeded es una pausa esperando la suite, no un final
-    (2026-11-18: 13 falsos «terminó sin commit» con suites en fondo; el guard empuja todo
-    lo largo a segundo plano).
-    """
-    lanzados: dict[str, int] = {}
-    cerrados: set[str] = set()
-    ultima: dict[str, int] = {}
-    try:
-        rows = db.execute(
-            "select type, time_created, data from session_message where session_id = ?"
-            " and (data like '%shellID%' or data like '%jobID%')", (sid,)).fetchall()
-    except sqlite3.OperationalError:
-        return None
-    for tipo, creado, data in rows:
-        try:
-            d = json.loads(data)
-        except (ValueError, TypeError):
-            continue
-        if not isinstance(d, dict):
-            continue
-        if tipo == "assistant":
-            content = d.get("content")
-            if not isinstance(content, list):
-                continue
-            for part in content:
-                if not isinstance(part, dict) or part.get("type") != "tool":
-                    continue
-                state = part.get("state")
-                md = state.get("metadata") if isinstance(state, dict) else None
-                job = md.get("shellID") if isinstance(md, dict) else None
-                if isinstance(job, str) and job:
-                    if job not in lanzados:
-                        lanzados[job] = creado
-                    ultima[job] = max(ultima.get(job, creado), creado)
-        elif tipo == "synthetic":
-            md = d.get("metadata")
-            job = md.get("jobID") if isinstance(md, dict) else None
-            if isinstance(job, str) and job:
-                cerrados.add(job)
-                ultima[job] = max(ultima.get(job, creado), creado)
-    for job, primero in lanzados.items():
-        if job not in cerrados:
-            return job, ultima.get(job, primero)
-    return None
 
 def _has_delivery_evidence(db: sqlite3.Connection, sid: str, ticket: str | None, repo: str, root: str) -> bool:
     """entrega verificable por script — mensaje en buzón del PM o artefacto comprometido."""
@@ -685,150 +614,90 @@ def ciclo_incremental(repo: str, root: str, correr, db_path: str = DB,
     return {"duracion_s": duracion, "sesiones": len(candidatas), "aviso": aviso}
 
 
-def reap_finished(repo: str, db_path: str = DB) -> list[str]:
-    """Le avisa al PM cuando un dev suyo termina bien (succeeded), salvo que el dev ya le haya
-    escrito con `inbox.py send --to <PM>`: el PM no depende de que el dev se acuerde.
+def detectar_terminados(repo: str, db_path: str = DB, en_seco: bool = False) -> list[str]:
+    """El sweep como respaldo del paso comun de deteccion de devs terminados.
 
-    Solo sesiones de inbox/.lanzar/log que terminaron hace menos de la ventana
-    (umbrales.recent_ms). El aviso es un
-    [encargo] firmado `lanzador` que dice «terminó y entregó sin avisarte» (hay commit, fila en
-    reported o artefacto) o «terminó sin entregar»,
-    con los commits que la sesión hizo y si la fila está en reported. Un solo aviso por sesión
-    (dedup .aviso-dev con flock). No edita STATUS. Corre cada minuto
-    desde el plugin inbox.js (`wake.py --reap`) y cada 15 min desde el barrido.
+    Comparte cursor (`reap-cursor.json` por buzon), candado (`_reap_try_lock`:
+    si el reap esta en curso vuelve [] sin repetir la lectura de historial) y
+    deduplicacion por buzon (`.aviso-dev`) con el `--reap`. Solo corre el paso
+    del nucleo contra el puerto; conserva sus tareas de mantenimiento el sweep.
+    Sin telemetria del reap (no escribe `reap.jsonl` ni avisa reap lento).
+
+    Filtros del adapter, todos sobre metadata y registro, antes de que el
+    nucleo lea historial: solo sesiones de lanzar/log de este buzon, dentro de
+    la ventana (`recent_ms`) y sin job en segundo plano fresco (el puerto trae
+    la tabla; fresco = espera su suite sin marcar, colgado = el nucleo avisa).
+    El nucleo decide cuando y a quien avisar, con su evidencia (commits de la
+    sesion, ultimo mensaje del turno, fila en reported o artefacto, candados
+    tocados y motivo colgado con el id del job); un envio fallido queda
+    pendiente y la proxima pasada lo reintenta.
     """
     root = gestion.inbox_root(repo)  # the app repo: its commits are where the candados live
     if not os.path.exists(db_path) or not os.path.isdir(root):  # a stale root: never recreate it
         return []
-    aviso_path = os.path.join(root, ".lanzar", ".aviso-dev")
-    os.makedirs(os.path.dirname(aviso_path), exist_ok=True)
-    done: list[str] = []
-    # filtros solo lanzar/log y ventana
-    log_sids = wake_nucleo._load_log_sids(root)
-    u = umbrales.leer(root)
-    now_ms = umbrales.ahora_ms()
-    # 1) recolecta candidatos fuera del lock (DB)
-    candidates: list[tuple[str, str | None, str | None, int | None]] = []  # (sid, title, parent_id, idle)
+    candado = wake_nucleo._reap_try_lock(repo)
+    if candado is None:
+        return []  # el reap esta en curso: no se repite la lectura de historial
     try:
-        db = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
-    except Exception:
-        return []
-    try:
+        ahora_s = time.time()
+        ahora_ms = ahora_s * umbrales.MS_POR_SEG
+        u = umbrales.leer(root)
+        buzon = os.path.abspath(root)
+        cursor = _cursor_leer(root).get(buzon, 0)
         try:
-            rows = db.execute("select id, parent_id, title, time_busy, time_idle from session_v2").fetchall()
-        except sqlite3.OperationalError:
-            rows = db.execute("select id, parent_id, time_busy, time_idle from session_v2").fetchall()
-            rows = [(r[0], r[1], None, r[2], r[3]) for r in rows]
-        for sid, parent_id, title, busy, idle in rows:
-            try:
-                if (busy or 0) >= (idle or 0):
-                    continue
-            except Exception:
-                continue
-            if not wake_nucleo._is_dev(parent_id, title):
-                continue
-            out = _last_idle_outcome(db, sid)
-            if out != "succeeded":
-                continue
-            if not idle or now_ms - idle > u["recent_ms"]:  # old news: the check runs every minute
-                continue
-            # solo sesiones de lanzar/log (si hay log, filtra)
-            if sid not in log_sids:
-                continue
-            candidates.append((sid, title, parent_id, idle))
-    finally:
+            db = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+        except sqlite3.Error:
+            return []
         try:
+            candidatas, max_upd = sesiones_para_reap(
+                db, cursor, ahora_ms,
+                u["inactividad_min"] * umbrales.SEG_POR_MIN * umbrales.MS_POR_SEG,
+                root=root)
+        finally:
             db.close()
-        except Exception:
-            pass
-    if not candidates:
-        return []
-    # 2) dedup con flock y envío — verifica entrega por script
-    try:
-        db2 = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
-    except Exception:
-        return []
-    try:
-        with open(aviso_path, "a+", encoding="utf-8") as af:
+        # Solo lanzar/log de este buzon (sin registro no se consulta historial:
+        # un buzon nuevo nunca reclama devs de otro, como el reap incremental).
+        log_sids = wake_nucleo._load_log_sids(root)
+        candidatas &= log_sids
+        # Ya avisados: la dedup compartida evita repetir su historial.
+        candidatas -= inbox.devs_procesados(root)
+        if candidatas:
             try:
-                fcntl.flock(af, fcntl.LOCK_EX)
-            except Exception:
-                pass
-            af.seek(0)
-            seen = {line.strip() for line in af if line.strip()}
-            for sid, title, parent_id, idle in candidates:
-                if sid in seen:
-                    continue
-                pend = _job_pendiente(db2, sid)
-                if pend is not None:
-                    job, ultima_job = pend
-                    if now_ms - (ultima_job or 0) <= u["job_tope_ms"]:
-                        continue  # espera su suite en segundo plano: no avisar, y no marcar visto
-                    colgado = (f" Job {job} sin cierre hace {(now_ms - ultima_job) / umbrales.MS_POR_MIN:.0f} min"
-                               f" (tope {u['job_tope_ms'] // umbrales.MS_POR_MIN} min): se da por colgado.")
-                else:
-                    colgado = ""
-                pm = _resolve_pm(db2, root, sid, title, parent_id)
-                ticket = wake_nucleo._ticket_from_title(title) or _ticket_from_prompt(db2, sid) or "?"
-                entry = next((e for e in inbox.launch_records(root) if e.get("session") == sid), {})
-                isolated = entry.get("isolation") == 1
-                shas = wake_nucleo._managed_commits(root, entry) if isolated else _commits_of(db2, sid)
-                touched = candados.removed(repo, shas)
-                gate = (f" Candados tocados: {candados.summary(touched)} ({' '.join(sorted({c for c, _, _ in touched}))});"
-                        " justifícalo en el reporte o pide el OK del dueño antes de cerrar (regla 4)."
-                        ) if touched else ""
-                dw = __import__('dev_worktree')
-                if isolated and dw.lane(entry.get("gestion", ""), entry.get("ticket", "")) == dw.SOLO_LECTURA:
-                    msg = (f"[encargo] {ticket} terminó (solo lectura): worktree: {entry.get('directory')} | "
-                           f"pedido: {entry.get('id')} | session {sid}. Verifica el reporte en gestión y ciérralo sin merge: "
-                           f"{dw.close_sin_merge_command(root, entry['id'])}. Luego mueve la fila con "
-                           f"status.py marcar.{gate}")
-                elif isolated:
-                    what = "terminó con commit entregado" if shas else "terminó sin commit entregado"
-                    msg = (f"[encargo] {ticket} {what}: commits {' '.join(shas) or '—'} | "
-                           f"worktree: {entry.get('directory')} | pedido: {entry.get('id')} | session {sid}. "
-                           f"Verifica la entrega, sube la rama y abre el PR para el PO. "
-                           f"El PO presenta localhost y cambios al dueño; tras su merge apaga el preview "
-                           f"y ejecuta: {dw.close_command(root, entry['id'])}. Registra su evidencia "
-                           f"antes de marcar closed (references/pr-preview.md).{gate}")
-                elif _has_inbox_send(db2, sid, pm):  # the dev told its PM itself
-                    msg = f"[encargo] {ticket}: session {sid}.{gate}" if touched else None
-                else:
-                    known = ticket if ticket != "?" else None
-                    delivered = bool(shas) or _has_delivery_evidence(db2, sid, known, repo, root)
-                    reported_txt = "sí" if wake_nucleo._is_reported(known, repo) else "no"
-                    # "terminó sin entregar" is not "murió sin reportar" (failed)
-                    what = "terminó y entregó sin avisarte" if delivered else "terminó sin entregar"
-                    msg = (f"[encargo] {ticket} {what}: commits {' '.join(shas) or '—'} | "
-                           f"reported: {reported_txt} | session {sid}. Verifica y cierra o devuelve.{gate}")
-                if msg is None:
-                    af.write(sid + "\n")
-                    seen.add(sid)
-                    continue
-                if colgado:
-                    msg += colgado
+                db = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+            except sqlite3.Error:
+                return []
+            try:
+                marcas = {sid: (busy or 0, idle or 0) for sid, busy, idle in
+                          db.execute("select id, time_busy, time_idle from session_v2"
+                                     ).fetchall() if sid in candidatas}
+            finally:
+                db.close()
+            # Noticia vieja no avisa: fuera de la ventana no es novedad.
+            candidatas = {sid for sid in candidatas
+                          if (marcas.get(sid, (0, 0))[0] or marcas.get(sid, (0, 0))[1])
+                          and ahora_ms - max(marcas[sid]) <= u["recent_ms"]}
+        h = _puerto(root, db_path)
+        if candidatas:
+            # Job en segundo plano fresco: espera su suite sin avisar ni marcar;
+            # colgado mas alla del tope lo ve el nucleo.
+            frescos = set()
+            for sid in sorted(candidatas):
                 try:
-                    inbox.send(root, pm, "lanzador", msg)
+                    pend = h.trabajo_pendiente(sid)
                 except Exception:
-                    continue
-                af.write(sid + "\n")
-                af.flush()
-                seen.add(sid)
-                done.append(f"{pm} {sid} {ticket}: aviso lanzador")
-            try:
-                af.flush()
-            except Exception:
-                pass
-            try:
-                fcntl.flock(af, fcntl.LOCK_UN)
-            except Exception:
-                pass
+                    pend = None
+                if pend is not None and ahora_ms - (pend[1] or 0) <= u["job_tope_ms"]:
+                    frescos.add(sid)
+            candidatas -= frescos
+        lineas = wake_nucleo.detectar_terminados(h, root, candidatas=candidatas, en_seco=en_seco)
+        if not en_seco:
+            todos = _cursor_leer(root)
+            todos[buzon] = max_upd
+            _cursor_guardar(root, todos)
+        return lineas
     finally:
-        try:
-            db2.close()
-        except Exception:
-            pass
-    return done
+        candado.close()
+
 
 # VIGILANTE-TURNOS (dueño 2026-11-19 M-721, OK claude M-1): un turno dev
 # busy sin actualización de ninguna parte más allá de
@@ -1312,7 +1181,7 @@ def _activa_recientemente(db: sqlite3.Connection, sid: str, ahora_ms: float,
 
 def _dev_delete_candidates(db: sqlite3.Connection, root: str,
                            ahora_ms: float | None = None) -> list[tuple[str, str]]:
-    """(sid, pm) de devs ya procesados por reap_finished, idle, lanzados como devs y sin
+    """(sid, pm) de devs ya procesados por la detección (avisar_terminados), idle, lanzados como devs y sin
     actividad reciente.
 
     Solo devs con parent_id o registrados por lanzar.py: una sesión interactiva del dueño
@@ -1353,7 +1222,7 @@ def _dev_delete_candidates(db: sqlite3.Connection, root: str,
 def _has_live_dev_child(db: sqlite3.Connection, old: str, aviso: set[str], lanzar: set[str],
                         ahora_ms: float | None = None,
                         inactividad_min: float | None = None) -> bool:
-    """Si un dev hijo del PM viejo sigue corriendo, reap_finished aún no lo procesa o tuvo
+    """Si un dev hijo del PM viejo sigue corriendo, la detección aún no lo procesa o tuvo
     actividad en la ventana (umbrales.inactividad_min).
 
     Borrar al padre arrastra a sus hijas (`opencode session delete` borra en cascada),
@@ -1379,7 +1248,7 @@ def _has_live_dev_child(db: sqlite3.Connection, old: str, aviso: set[str], lanza
         except Exception:
             return True
         if cid in aviso:
-            continue  # reap_finished ya lo procesó
+            continue  # la detección ya lo procesó
         if wake_nucleo._is_dev(cparent, ctitle) or cid in lanzar:
             return True
     return False
@@ -1465,9 +1334,9 @@ def _borrar_sesion(sid: str, runner=None, archivo=archivo_sesiones.archivar,
 
 def reap_borrados(repo: str, db_path: str = DB, en_seco: bool = False, delete=None,
                   budget: float = 30.0) -> list[str]:
-    """Borra sesiones de opencode que ya cumplieron su función, después de reap_finished.
+    """Borra sesiones de opencode que ya cumplieron su función, después de la detección.
 
-    - Devs one-shot ya procesados por reap_finished (están en .aviso-dev), idle y con
+    - Devs one-shot ya procesados por la detección (están en .aviso-dev), idle y con
       parent_id o lanzados por lanzar.py.
     - PMs reemplazados: leyeron un buzón pero ya no son su vigente, sin devs hijos
       corriendo o sin procesar, y sin ser vigentes de otro buzón (incluido PO).
@@ -1504,7 +1373,7 @@ def reap_borrados(repo: str, db_path: str = DB, en_seco: bool = False, delete=No
     try:
         for sid, pm in devs:
             if en_seco:
-                lines.append(f"borraría dev {sid} ({pm}): dev terminado y procesado por reap_finished")
+                lines.append(f"borraría dev {sid} ({pm}): dev terminado y procesado por la detección")
                 continue
             try:
                 _borrar_sesion(sid, runner=delete, db_path=db_path, root=root)
@@ -1554,9 +1423,10 @@ def sweep(repo: str, now: float | None = None, idle: float | None = None,
         send = send_prompt
     now = time.time() if now is None else now
     done: list[str] = []
-    # aviso de dev terminado, un solo punto que cubre 100% (barrido).
+    # aviso de dev terminado: el paso comun como respaldo (mismo cursor,
+    # candado y dedup que el --reap; el sweep conserva sus tareas).
     try:
-        done.extend(reap_finished(repo, DB))
+        done.extend(detectar_terminados(repo, DB))
     except Exception:
         pass
     # cierre automático de reported con commit ya en origin/main (dueño 2026-11-11).

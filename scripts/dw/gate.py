@@ -1001,8 +1001,8 @@ def _rojo_sin_fix(project: str, base: str, head: str, *, ticket: str | None = No
 
     Devuelve None (detecta) o el motivo de excepción (refactor sin cambio de
     comportamiento, declarado con --sin-rojo en registrar-pr). Sin tests que
-    correr y sin motivo, si ningún test falla sin el fix, o si la corrida
-    acotada no corrió ningún test (QTEST-4: pase vacuo), rechaza: no registra.
+    correr y sin motivo, si nada falla, si nada carga (ROJO-IMPORT) o si la
+    acotada corrió 0 tests (QTEST-4: pase vacuo), rechaza: no registra.
     Un colgado (tope) no prueba nada: deja su fila y rechaza (fail-closed).
     La prosa (.md) no es producción: un PR solo de prosa no corre el rojo y devuelve None sin fila.
     """
@@ -1023,17 +1023,17 @@ def _rojo_sin_fix(project: str, base: str, head: str, *, ticket: str | None = No
 
 
 
-def _candados_borrados(project: str, base: str, head: str, candados_ok: str | None = None) -> str | None:
-    """El diff neto base..head no debe borrar aserciones sin motivo explícito (CANDADOS-GATE, dueño M-344).
+def _candados_borrados(project: str, head: str, candados_ok: str | None = None) -> str | None:
+    """El diff neto merge-base..head no debe borrar aserciones sin motivo (CANDADOS-GATE, M-344).
 
-    Reutiliza scripts/candados.py: se conecta, no se reescribe. Un solo diff
-    neto: lo borrado y reescrito dentro del PR (rework de su propio test,
-    revert revertido, merge de sincronización) no cuenta. Devuelve el motivo
-    saneado (para el recibo) o None; sin motivo y con borrados netos, rechaza el merge.
+    La base la calcula esta función (tres puntos contra origin/main): lo que
+    trae la sincronización no cuenta. Sin motivo y con borrados, rechaza.
     """
     import candados
     motivo = (candados_ok or "").strip()
-    borrados = candados.removed_net(project, _commit(project, base), _commit(project, head))
+    main = git(project, "rev-parse", "refs/remotes/origin/main")
+    base = git(project, "merge-base", main, _commit(project, head))
+    borrados = candados.removed_net(project, base, _commit(project, head))
     if borrados and not motivo:
         raise ValueError(f"candados: el PR borra {candados.summary(borrados)} sin justificación. "
                          'Si la baja es intencional (refactor, limpieza, cambio de comportamiento), '

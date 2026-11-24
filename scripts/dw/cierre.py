@@ -17,7 +17,7 @@ import time
 from .gate import _CANDADO_GLOBAL_RE, _candados_borrados, _carga_1m, _clasificar_total, _comando_incremental, _correr_en_temporal, _fallos_unittest, _forma_descubrimiento, _gate_base_de, _modulos_afectados, _previa_fusion, _registrar_gate, _registrar_total, _rojo_sin_fix, _suite_vacia, _traer_revision, _via_sin_regate, gate
 from .aprobaciones import exigir as _exigir_aprobacion
 from .aprobaciones import _registrar_candados_ok, _sesion_firma
-from .lineas import _line_requests, _line_path, _revertir_integra, close_line, discard_line
+from .lineas import _borrar_rama_remota, _line_requests, _line_path, _revertir_integra, close_line, discard_line
 from .nucleo import SOLO_LECTURA, _ancestor, _binding, _clean, _commit, _entry, _gitdir, _id, _idle, _integrated, _manual, _retirar_worktree, _traer_main, close_command, git, lane, metadata, receipt, sync_main
 from .registro import _pedido_de_pr, _pedidos_de_pr, _preview_pr
 
@@ -336,20 +336,9 @@ def close(root: str, request_id: str, integrated_sha: str, db_path: str, synchro
         _retirar_worktree(project, directory)
         if actual is not None:
             git(project, "update-ref", "-d", branch_ref, actual)
-        if subprocess.run(["git", "-C", project, "rev-parse", "--verify",
-                           f"refs/remotes/origin/{entry['branch']}"],
-                          capture_output=True).returncode == 0:
-            remota_sha = git(project, "rev-parse", f"refs/remotes/origin/{entry['branch']}")
-            if _en_main(remota_sha):
-                try:
-                    git(project, "push", "origin", "--delete", entry["branch"])
-                except ValueError as exc:
-                    if "does not exist" not in str(exc) and "not found" not in str(exc).lower():
-                        raise
-                subprocess.run(["git", "-C", project, "fetch", "origin", "--prune", "--quiet"],
-                               capture_output=True)
-            else:
-                data["rama-remota"] = "rama remota con commits fuera de origin/main: no se borra"
+        motivo = _borrar_rama_remota(project, entry["branch"])
+        if motivo:
+            data["rama-remota"] = motivo
         # El cierre libera recursos igual; lo que no puede pasar es que un
         # «integrado sin desplegar» (p. ej. cupo del hosting) quede invisible.
         data.update(status="closed", despliegue=estado_despliegue)
@@ -358,7 +347,6 @@ def close(root: str, request_id: str, integrated_sha: str, db_path: str, synchro
         if texto:
             print(texto, file=sys.stderr)
         return data
-
 
 
 def _al_dia(project: str, number: int, head: str, candados_ok: str | None = None, *,
@@ -374,7 +362,7 @@ def _al_dia(project: str, number: int, head: str, candados_ok: str | None = None
         raise ValueError(f"PR #{number} no está al día con main: su head {head[:12]} no contiene origin/main. "
                          "Reubícalo (dev_worktree.py reubicar, linea sincronizar o rebase del retoque), "
                          "vuelve a registrar el PR y repite")
-    _candados_borrados(project, main, head, candados_ok)
+    _candados_borrados(project, head, candados_ok)
     gate(project, head, ticket=ticket, pr=number, gate_base=main)
     _rojo_sin_fix(project, main, head, ticket=ticket, pr=number, sin_rojo=sin_rojo)
 
@@ -638,7 +626,6 @@ def _merge_pr(project: str, number: int, head, candados_ok: str | None = None, *
                                          "`dev_worktree.py linea sincronizar`; después vuelve a registrar el PR "
                                          "y repite; no se mergeó")
                     pasa, g, detalle = _via_sin_regate(project, number, revisado, main)
-                base_g = None
                 if not pasa:
                     if merge_auto and g in ("solapamiento", "compartidos"):
                         # MERGE-AUTO punto 3: con solape no se omite el gate;
@@ -654,7 +641,8 @@ def _merge_pr(project: str, number: int, head, candados_ok: str | None = None, *
                                          f"#{number} ya no contiene origin/main ({g}: {detalle}). Pon la línea "
                                          "al día o reubica el pedido, vuelve a registrar el PR y repite; "
                                          "no se mergeó")
-                _candados_borrados(project, base_g or g, revisado, candados_ok)
+                # La base la calcula _candados_borrados (merge-base con origin/main).
+                _candados_borrados(project, revisado, candados_ok)
                 with _etapa(etapas, "merge"):
                     try:
                         pr_watch._gh(project, "pr", "merge", str(number), "--merge", "--match-head-commit", revisado)
@@ -670,7 +658,7 @@ def _merge_pr(project: str, number: int, head, candados_ok: str | None = None, *
             else:
                 if harness_matrix_gate:
                     _exigir_capacidades_harness(project, main, revisado)
-                _candados_borrados(project, main, revisado, candados_ok)
+                _candados_borrados(project, revisado, candados_ok)
                 with _etapa(etapas, "merge"):
                     try:
                         pr_watch._gh(project, "pr", "merge", str(number), "--merge", "--match-head-commit", revisado)
@@ -913,14 +901,86 @@ def retoque(root: str, pr: int, candados_ok: str | None = None, *,
 
 
 
+def _descartar_pendiente(root: str, request_id: str, motivo: str) -> dict:
+    """DESCARTAR-PENDIENTE: retira de la cola un pedido nunca lanzado.
+
+    Sin registro de lanzamiento no hay worktree ni sesión que retirar: basta
+    con sacar el pedido de la cola. Se renombra a `<id>.json.discarded`
+    (paralelo a `.blocked`); `_load_queue` solo mira `*.json`, así que la cola
+    ya no lo lanza. Solo bajo `launch_lock`. Idempotente.
+    """
+    import inbox
+    from datetime import datetime
+    request_id = _id(request_id)
+    base = os.path.join(root, ".lanzar", f"{request_id}.json")
+    actual = next((c for c in (base, base + ".blocked") if os.path.isfile(c)), None)
+    if actual is None:
+        hecho = base + ".discarded"
+        if os.path.isfile(hecho):
+            return json.loads(Path(hecho).read_text())
+        raise ValueError("pedido sin lanzamiento único registrado")
+    data = json.loads(Path(actual).read_text())
+    if data.get("id") != request_id:
+        raise ValueError("el pedido en cola no corresponde")
+    if data.get("status") not in ("pending", "blocked"):
+        raise ValueError(f"el pedido en cola está en «{data.get('status')}»; "
+                         "solo pending o blocked se descarta sin lanzar")
+    data.update(status="discarded", motivo=motivo.strip(),
+                fecha=datetime.now().astimezone().isoformat(timespec="seconds"))
+    inbox.write_request(base + ".discarded", data)
+    os.remove(actual)
+    return data
+
+
 def descartar(root: str, request_id: str, motivo: str, db_path: str) -> dict:
-    """Retira una entrega que no se va a integrar o que un relanzamiento superó: apaga su preview, retira el
+    """Retira un pedido que no se va a integrar: apaga su preview, retira el
     worktree y la rama local (forzado, porque no está integrada) y marca el
-    recibo como descartado. Idempotente: sobre un recibo descartado no hace nada."""
+    recibo como descartado. Idempotente: sobre un recibo descartado no hace nada.
+
+    Sin recibo (dev muerto/idle sin entregar) delega en `entrega.abort`: valida
+    `_idle` y que no haya recibo, retira worktree y rama, y deja el recibo
+    descartado. Con recibo, igual que siempre. Sin registro de lanzamiento
+    (pending/blocked en cola) lo pasa a `.discarded` con su motivo.
+    """
     import inbox
     from datetime import datetime
     if not motivo or not motivo.strip():
         raise ValueError("descartar exige --motivo no vacío")
+    with inbox.launch_lock(root):
+        try:
+            entry = _entry(root, request_id)
+        except ValueError as exc:
+            if str(exc) != "pedido sin lanzamiento único registrado":
+                raise
+            return _descartar_pendiente(root, request_id, motivo)
+        if not receipt(root, request_id).exists():
+            # Sin recibo no hay entrega que retirar: LINEA-REVERT primero
+            # (igual que con recibo) y delegación en abort fuera del candado
+            # (abort toma su propio launch_lock).
+            _revertir_integra(root, entry, "cerrado sin merge")
+            delegar = True
+        else:
+            delegar = False
+    if delegar:
+        from . import entrega as _entrega
+        _entrega.abort(root, request_id, motivo, db_path)
+        with inbox.launch_lock(root):
+            entry = _entry(root, request_id)
+            path = receipt(root, request_id)
+            if path.exists():
+                data = json.loads(path.read_text())
+                if data.get("status") == "descartado":
+                    return data
+                raise ValueError(f"el pedido {request_id} entregó durante el retiro: "
+                                 "repite descartar o cierra la entrega")
+            data = {key: entry[key] for key in ("id", "project", "branch", "base",
+                                                "gestion", "directory", "session")}
+            if entry.get("linea"):
+                data["linea"] = entry["linea"]
+            data.update(status="descartado", motivo=motivo.strip(),
+                        fecha=datetime.now().astimezone().isoformat(timespec="seconds"))
+            inbox.write_request(str(path), data)
+            return data
     with inbox.launch_lock(root):
         entry = _entry(root, request_id)
         path = receipt(root, request_id)
