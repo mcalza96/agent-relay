@@ -8,6 +8,8 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
+import sys
 import tomllib
 
 _SHA = re.compile(r"^[0-9a-f]{40}$")
@@ -91,7 +93,69 @@ def _aviso_merge_fallido(root: str, pr: int, sha: str, error: BaseException) -> 
     return texto
 
 
-def aprobar(root: str, pr: int, sha: str, nota: str | None = None) -> dict:
+def _aviso_falta_preview(root: str, pr: int, pedidos: list) -> str | None:
+    """La firma está completa sin UI pero no hay preview registrado: avisa a PO y claude.
+
+    Sin dato de preview se sigue asumiendo UI (fail closed) y no se mergea;
+    el aviso trae el comando exacto para registrar `--sin-preview`. Si algún
+    recibo ya trae preview real, el `--sin-preview` sería falso y no se avisa.
+    """
+    import inbox
+    from .nucleo import receipt
+    linea = None
+    for pedido in pedidos:
+        try:
+            datos = json.loads(receipt(root, pedido).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if datos.get("preview"):
+            return None
+        if datos.get("linea"):
+            linea = datos["linea"]
+    if linea is not None:
+        comando = (f"python3 scripts/dev_worktree.py registrar-preview {root} "
+                   f"--linea {linea} --sin-preview")
+    else:
+        comando = (f"python3 scripts/dev_worktree.py registrar-preview {root} "
+                   f"--pedido {pedidos[0]} --sin-preview")
+    texto = (f"[aviso] la firma de la PR #{pr} está completa sin UI pero no hay "
+             f"preview registrado: sin preview se sigue asumiendo UI y no se mergea. "
+             f"Si el cambio no tiene UI, el comando es: {comando}")
+    for buzon in ("PO", "claude"):
+        try:
+            inbox.send(root, buzon, "aprobar", texto)
+        except Exception:
+            pass
+    return texto
+
+
+def _mergear_en_proceso_nuevo(root: str, pr: int, sha: str, candados_ok: str | None) -> dict:
+    """Merge + cierre en proceso nuevo con código fresco (M-3973, opción b).
+
+    `dev_worktree.py mergear --pr N --head SHA --merge-auto` es idempotente y
+    corre merge y cierre completos con los módulos recién importados (PR 282:
+    el padre con código viejo ya no cierra). Si el hijo falla, se sigue en
+    línea con lo cargado (best-effort: preserva los dobles de la suite y
+    equivale al comportamiento anterior; el error del cierre dirá qué pasó).
+    """
+    from . import cierre
+    db = os.environ.get("OPENCODE_DB", "")
+    cmd = [sys.executable, str(Path(__file__).resolve().parents[1] / "dev_worktree.py"),
+           "mergear", root, "--pr", str(pr), "--head", sha, "--merge-auto"]
+    if (candados_ok or "").strip():
+        cmd += ["--candados-ok", candados_ok]
+    try:
+        out = subprocess.check_output(cmd, text=True, timeout=600)
+        return json.loads(out.strip().splitlines()[-1])
+    except Exception as exc:
+        print(f"[aviso] merge en proceso nuevo falló ({exc}); sigo en este proceso",
+              file=sys.stderr)
+        return cierre.mergear(root, None, pr, db, candados_ok=candados_ok,
+                              head=sha, merge_auto=True)
+
+
+def aprobar(root: str, pr: int, sha: str, nota: str | None = None,
+            candados_ok: str | None = None) -> dict:
     if not isinstance(pr, int) or pr < 1:
         raise ValueError("--pr debe ser entero positivo")
     if not _SHA.fullmatch(sha):
@@ -109,6 +173,10 @@ def aprobar(root: str, pr: int, sha: str, nota: str | None = None) -> dict:
     ui = _ui_de_pr(root, pr) is not False
     if por not in politica(project, ui=ui):
         raise ValueError(f"firma {por} no exigida por la política de este PR")
+    if (candados_ok or "").strip():
+        from .registro import _pedidos_de_pr
+        for pedido in _pedidos_de_pr(root, pr):
+            _registrar_candados_ok(root, pedido, candados_ok)
     path = Path(raiz_gestion(project)) / ".sesiones/aprobaciones.jsonl"
     path.parent.mkdir(parents=True, exist_ok=True)
     fila = {"pr": pr, "sha": sha, "por": por,
@@ -126,16 +194,22 @@ def aprobar(root: str, pr: int, sha: str, nota: str | None = None) -> dict:
     if _cumple(project, root, pr, sha, ui):
         from .registro import _pedidos_de_pr
         if _pedidos_de_pr(root, pr):
-            from . import cierre
-            # `db_path` no se lee en `_idle` (el runtime lo resuelve el adapter);
-            # el CLI ya lo pasa en el camino manual, aquí basta con el entorno.
-            db = os.environ.get("OPENCODE_DB", "")
             try:
-                cierre.mergear(root, None, pr, db, head=sha, merge_auto=True)
+                _mergear_en_proceso_nuevo(root, pr, sha, candados_ok)
                 fila["merge_auto"] = {"estado": "mergeado"}
             except Exception as exc:
                 fila["merge_auto"] = {"estado": "bloqueo",
                                       "aviso": _aviso_merge_fallido(root, pr, sha, exc)}
+    elif ui and _cumple(project, root, pr, sha, False):
+        # Firma completa sin UI pero con UI asumida (fail closed) no alcanza:
+        # no se mergea y antes se salía en silencio. Avisa a PO y claude con
+        # el comando exacto; la política no cambia.
+        from .registro import _pedidos_de_pr
+        pedidos = _pedidos_de_pr(root, pr)
+        if pedidos:
+            aviso = _aviso_falta_preview(root, pr, pedidos)
+            if aviso is not None:
+                fila["aviso_preview"] = aviso
     return fila
 
 

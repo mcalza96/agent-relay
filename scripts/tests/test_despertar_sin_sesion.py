@@ -117,8 +117,7 @@ class FilaBuzonTest(Base):
             return [json.loads(l) for l in f if l.strip()]
 
     def test_despertar_sin_sesion_deja_buzon(self):
-        rc, _ = despertar.despertar(self.root, "PM-nadie", crear=None,
-                                    espera=0, intervalo=0)
+        rc, _ = despertar.despertar(self.root, "PM-nadie", crear=None)
         self.assertEqual(rc, 0)
         filas = self._filas()
         self.assertEqual(len(filas), 1)
@@ -130,8 +129,7 @@ class FilaBuzonTest(Base):
         import unittest.mock as mock
         h = mock.Mock()
         rc, linea = despertar.despertar(self.root, "PM-a",
-                                        crear=lambda *_: h,
-                                        espera=0, intervalo=0)
+                                        crear=lambda *_: h)
         self.assertEqual(rc, 0)
         self.assertEqual(linea, "nothing new unread")
         filas = self._filas()

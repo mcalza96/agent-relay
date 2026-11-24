@@ -279,7 +279,7 @@ class TrioTest(unittest.TestCase):
         wake_codex.sesion_ocupada = lambda sid, home=None, frescura_s=None: False
         wake_codex.turno_arranco = lambda *a, **k: True
         try:
-            primera = wake_codex.run(root, "PM-humo", wait=0, poll=0)
+            primera = wake_codex.run(root, "PM-humo")
         finally:
             (wake_codex.entregar_aviso, wake_codex.sesion_ocupada,
              wake_codex.turno_arranco) = antes_e, antes_o, antes_a
@@ -321,7 +321,7 @@ class TrioTest(unittest.TestCase):
             import unittest.mock as _mock
             with _mock.patch("time.sleep",
                              side_effect=AssertionError("no debe dormir ante cola rancia")):
-                resultado = wake_codex.run(root, "PM-humo", wait=1800, poll=60)
+                resultado = wake_codex.run(root, "PM-humo")
         finally:
             wake_codex.entregar_aviso, wake_codex.turno_arranco = antes_e, antes_a
         self.assertEqual(len(entregados), 1)
@@ -344,7 +344,7 @@ class TrioTest(unittest.TestCase):
         wake_codex.sesion_ocupada = lambda *a, **k: False
         wake_codex.turno_arranco = lambda *a, **k: False
         try:
-            resultado = wake_codex.run(root, "PM-humo", wait=0, poll=0)
+            resultado = wake_codex.run(root, "PM-humo")
         finally:
             (wake_codex.entregar_aviso, wake_codex.sesion_ocupada,
              wake_codex.turno_arranco) = antes_e, antes_o, antes_a
@@ -369,7 +369,7 @@ class TrioTest(unittest.TestCase):
         wake_codex.entregar_aviso = lambda *args, **kwargs: False
         wake_codex.sesion_ocupada = lambda *args, **kwargs: False
         try:
-            resultado = wake_codex.run(root, "PM-humo", wait=0, poll=0)
+            resultado = wake_codex.run(root, "PM-humo")
         finally:
             wake_codex.entregar_aviso, wake_codex.sesion_ocupada = antes_e, antes_o
         self.assertEqual(resultado, "wake not sent; mail remains unread")
