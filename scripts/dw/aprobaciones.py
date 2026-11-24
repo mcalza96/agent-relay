@@ -14,7 +14,18 @@ import sys
 import tomllib
 
 _SHA = re.compile(r"^[0-9a-f]{40}$")
-_FIRMAS = {"po": roles.po(), "tecnica": roles.tecnica()}
+_ROLES = ("po", "tecnica")
+_FIRMAS = {rol: roles.po() if rol == "po" else roles.tecnica() for rol in _ROLES}
+
+
+def _buzon_de_rol(base: str | os.PathLike | None, rol: str) -> str:
+    """Buzón que ocupa hoy `rol` (FIRMA-ROLES-UNIDOS)."""
+    return roles.po(base) if rol == "po" else roles.tecnica(base)
+
+
+def _roles_de_buzon(base: str | os.PathLike | None, buzon: str) -> frozenset[str]:
+    """Roles que ocupa hoy `buzón`: los dos cuando po y técnica coinciden."""
+    return frozenset(rol for rol in _ROLES if _buzon_de_rol(base, rol) == buzon)
 
 
 def politica(project: str, ui: bool = True) -> list[str]:
@@ -60,13 +71,18 @@ def _ui_de_pr(root: str, pr: int) -> bool | None:
     return False if encontrado else None
 
 
-def _identidad(base: str | os.PathLike | None = None) -> str:
+def _identidad(base: str | os.PathLike | None = None) -> frozenset[str]:
+    """Conjunto de roles que ocupa el buzón que firma.
+
+    La identidad es el buzón; los roles salen de él. Un buzón que ocupa po y
+    técnica a la vez devuelve los dos, así una sola firma cubre ambos roles.
+    """
     buzon = (os.environ.get("AGENT_RELAY_BUZON") or "").strip()
-    if buzon == roles.po(base):
-        return "po"
-    if buzon == roles.tecnica(base):
-        return "tecnica"
-    raise ValueError(f"sin identidad válida en AGENT_RELAY_BUZON ({roles.po(base)} o {roles.tecnica(base)})")
+    ocupados = _roles_de_buzon(base, buzon)
+    if not ocupados:
+        raise ValueError(f"sin identidad válida en AGENT_RELAY_BUZON "
+                         f"({roles.po(base)} o {roles.tecnica(base)})")
+    return ocupados
 
 
 def _cumple(project: str, root: str, pr: int, sha: str, ui: bool) -> bool:
@@ -162,7 +178,7 @@ def aprobar(root: str, pr: int, sha: str, nota: str | None = None,
         raise ValueError("--pr debe ser entero positivo")
     if not _SHA.fullmatch(sha):
         raise ValueError("--sha debe ser un SHA completo de 40 caracteres hexadecimales")
-    por = _identidad(root)
+    ocupados = _identidad(root)
     import harness as puerto
     buzon = (os.environ.get("AGENT_RELAY_BUZON") or "").strip()
     firma = puerto.sesion_registrada(root, buzon)
@@ -173,8 +189,17 @@ def aprobar(root: str, pr: int, sha: str, nota: str | None = None,
         raise ValueError(f"aprobar: el buzón no apunta a un único proyecto ({len(proyectos)})")
     project = proyectos.pop()
     ui = _ui_de_pr(root, pr) is not False
-    if por not in politica(project, ui=ui):
-        raise ValueError(f"firma {por} no exigida por la política de este PR")
+    requeridas = politica(project, ui=ui)
+    por = next(rol for rol in _ROLES if rol in ocupados)
+    if por not in requeridas:
+        # Si el buzón ocupa también un rol exigido, firma por ese: una sola
+        # firma del buzón basta (FIRMA-ROLES-UNIDOS). Con roles distintos no
+        # hay alternativa y la conducta es la de siempre.
+        alternativa = next((rol for rol in _ROLES
+                            if rol in ocupados and rol in requeridas), None)
+        if alternativa is None:
+            raise ValueError(f"firma {por} no exigida por la política de este PR")
+        por = alternativa
     if firma is not None:
         _rechazar_doble_firma(root, project, pr, sha, por, firma)
     if (candados_ok or "").strip():
@@ -340,10 +365,13 @@ def exigir(project: str, root: str, pr: int, sha: str, ui: bool | None = None) -
                 fila = json.loads(linea)
             except json.JSONDecodeError:
                 continue
-            if fila.get("pr") == pr and fila.get("por") in requeridas:
+            if fila.get("pr") == pr and fila.get("por") in _ROLES:
                 filas.append(fila)
 
-    exactas = {f["por"]: dict(f) for f in filas if f.get("sha") == sha}
+    # Las filas de todos los roles se leen para resolver la identidad del
+    # buzón; solo las exigidas cuentan como firmas directas sobre el head.
+    exactas = {f["por"]: dict(f) for f in filas
+               if f["por"] in requeridas and f.get("sha") == sha}
     usadas = list(exactas.values())
     heredadas = []
     pendientes_por_rol = sorted(requeridas - set(exactas))
@@ -367,6 +395,20 @@ def exigir(project: str, root: str, pr: int, sha: str, ui: bool | None = None) -
                         break
 
     pendientes = sorted(requeridas - {f["por"] for f in usadas})
+    if pendientes:
+        # FIRMA-ROLES-UNIDOS: la identidad es el buzón, los roles salen de él.
+        # Una fila firmada por un buzón cubre todos los roles que ese buzón
+        # ocupa hoy. Cuando po == técnica basta una firma; con roles distintos
+        # el buzón de la fila no es el del rol pendiente y no cambia nada.
+        for rol in list(pendientes):
+            for f in list(usadas) + [f for f in filas if f.get("sha") == sha]:
+                if rol not in _roles_de_buzon(root, _buzon_de_rol(root, f["por"])):
+                    continue
+                usada = dict(f)
+                usada["cubre"] = f"cubre {rol} (mismo buzón)"
+                usadas.append(usada)
+                pendientes.remove(rol)
+                break
     if pendientes:
         # PO-TECNICO: po y tecnica son la misma identidad (la ocupa una sola
         # sesión). Una firma verificada del ocupante cubre el rol pendiente:
