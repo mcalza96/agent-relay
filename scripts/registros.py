@@ -333,11 +333,65 @@ class Cursor:
             self.ultimo_t = max(sellos)
         return Lectura(eventos, rotas, False)
 
+    def _leer_cola(self, f):
+        """Lee desde el final hacia atrás, por bloques, hasta pasar `ultimo_t`.
+
+        Devuelve (datos, base, buf, buf_base): `datos` va desde el inicio de la
+        línea de ancla (o desde 0 si `ultimo_t` no aparece) hasta el final;
+        `base` es su offset absoluto y `buf` el tail leído desde `buf_base`,
+        del que se saca la firma. Con `ultimo_t` reciente cuesta UN bloque, no
+        el archivo entero: el archivo completo solo se lee en el primer anclaje
+        o cuando el ancla no aparece (se agotó el archivo hacia atrás).
+        """
+        inicio = f.seek(0, os.SEEK_END)
+        buf = b""
+        while True:
+            nuevo = max(0, inicio - BLOQUE)
+            f.seek(nuevo)
+            bloque = f.read(inicio - nuevo)
+            self.bytes_leidos += len(bloque)
+            buf = bloque + buf
+            inicio = nuevo
+            # El primer trozo de `buf` solo es una línea completa si empezamos
+            # en 0 o el byte previo era \n; si no, es un fragmento y se salta.
+            lim = inicio == 0
+            if not lim:
+                f.seek(inicio - 1)
+                byte = f.read(1)
+                self.bytes_leidos += len(byte)
+                lim = byte == b"\n"
+            lineas, fin = [], 0
+            while True:
+                salto = buf.find(b"\n", fin)
+                if salto < 0:
+                    break
+                if fin == 0 and not lim:
+                    fin = salto + 1
+                    continue
+                lineas.append((fin, buf[fin:salto]))
+                fin = salto + 1
+            corte = None
+            for rel, cruda in reversed(lineas):
+                evt, _ = _evento(
+                    self.nombre, self.esp, cruda.decode("utf-8", "replace"))
+                t = evt["t"] if evt is not None else None
+                if t is not None and t <= self.ultimo_t:
+                    corte = rel
+                    break
+            if corte is not None or inicio == 0:
+                datos = buf[corte:] if corte is not None else buf
+                return datos, inicio + (corte or 0), buf, inicio
+
     def _reanclar(self, st) -> Lectura:
         with self._apertura() as f:
-            f.seek(0)
-            datos = f.read()
-            self.bytes_leidos += len(datos)
+            if self._desde_pendiente or self.ultimo_t is None:
+                # Primer anclaje (o sin ancla que buscar): sí se lee completo.
+                f.seek(0)
+                datos = f.read()
+                self.bytes_leidos += len(datos)
+                base, buf, buf_base = 0, datos, 0
+            else:
+                datos, base, buf, buf_base = self._leer_cola(f)
         todos, _, pos, resto = self._procesar(datos)
         if self._desde_pendiente:
             eventos = [e for e in todos
@@ -351,9 +405,11 @@ class Cursor:
                     idx = i
                     break
             eventos = todos[idx + 1:] if idx is not None else todos
-        self.offset = pos
+        fin_abs = base + pos
+        self.offset = fin_abs
         self.pendiente = resto
-        self.firma = datos[max(0, pos - FIRMA):pos]
+        self.firma = buf[max(buf_base, fin_abs - FIRMA) - buf_base:
+                         fin_abs - buf_base]
         self.ino, self.mtime_ns = st.st_ino, st.st_mtime_ns
         self._desde_pendiente = False
         sellos = [e["t"] for e in eventos if e["t"] is not None]
