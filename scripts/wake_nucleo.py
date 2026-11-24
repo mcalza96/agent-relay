@@ -24,6 +24,7 @@ import despertar_nucleo as nucleo  # noqa: E402
 import gestion  # noqa: E402
 import harness as puerto  # noqa: E402
 import inbox  # noqa: E402
+import pid_vivo  # noqa: E402
 import pm_sessions  # noqa: E402
 import umbrales  # noqa: E402
 
@@ -374,32 +375,6 @@ def _tabla_cwd() -> dict[int, str]:
     return tabla
 
 
-def _vivo(pid: int) -> bool:
-    """El proceso existe (aunque no se le pueda señalizar).
-
-    Un zombi propio ya está muerto: se recoge con `waitpid` (solo funciona con
-    hijos; con el resto se sondea). Sin recogerlo, `kill(pid, 0)` lo vería vivo
-    para siempre y el KILL nunca bastaría.
-    """
-    try:
-        hecho, _ = os.waitpid(pid, os.WNOHANG)
-        if hecho == pid:
-            return False
-    except ChildProcessError:
-        pass  # no es hijo: no se puede recoger, se sondea abajo
-    except Exception:
-        pass
-    try:
-        os.kill(pid, 0)
-        return True
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    except Exception:
-        return True
-
-
 def _en_worktree(vistos: dict[int, str], top: str) -> list[int]:
     """Pids de la tabla con cwd dentro de `top` (ya con realpath)."""
     return sorted(p for p, c in vistos.items()
@@ -461,12 +436,14 @@ def terminar_procesos_worktree(directorio: str, gracia_s: float = GRACIA_TERMINO
     fallos: list[str] = []
 
     def _espera_muerte(pid: int, tope_s: float) -> bool:
+        # La prueba de vida vive en un solo punto (`pid_vivo.pid_vivo`): un
+        # zombi cuenta como muerto, sin `kill(pid, 0)` en este módulo.
         fin = time.monotonic() + tope_s
         while time.monotonic() < fin:
-            if not _vivo(pid):
+            if not pid_vivo.pid_vivo(pid):
                 return True
             duerme(0.1)
-        return not _vivo(pid)
+        return not pid_vivo.pid_vivo(pid)
 
     for pid in cands:
         try:

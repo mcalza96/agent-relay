@@ -22,6 +22,7 @@ import harness as puerto  # noqa: E402
 import inbox  # noqa: E402
 import wake_nucleo  # noqa: E402
 import vigilar  # noqa: E402
+from integracion import integracion  # noqa: E402
 from dw import nucleo as dw_nucleo  # noqa: E402
 from dw import cierre as dw_cierre  # noqa: E402
 
@@ -35,6 +36,16 @@ def _cargar_falso():
     return mod
 
 
+def _terminar_hijo(p) -> None:
+    """Cosecha un hijo spawnado por el test (best-effort, fuera de los métodos)."""
+    try:
+        if p.poll() is None:
+            p.terminate()
+            p.wait(timeout=5)
+    except Exception:
+        pass
+
+
 class ReglaCwdTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -46,12 +57,7 @@ class ReglaCwdTest(unittest.TestCase):
 
     def tearDown(self):
         for p in self.hijos:
-            try:
-                if p.poll() is None:
-                    p.terminate()
-                    p.wait(timeout=5)
-            except Exception:
-                pass
+            _terminar_hijo(p)
         self.tmp.cleanup()
 
     def _sleep_en(self, cwd):
@@ -60,6 +66,7 @@ class ReglaCwdTest(unittest.TestCase):
         self.hijos.append(p)
         return p
 
+    @integracion
     def test_mata_cwd_dentro(self):
         p = self._sleep_en(self.wt)
         res = wake_nucleo.terminar_procesos_worktree(self.wt, gracia_s=0.5)
@@ -67,6 +74,7 @@ class ReglaCwdTest(unittest.TestCase):
         self.assertEqual(res["siguen"], [])
         self.assertIsNotNone(p.poll())
 
+    @integracion
     def test_no_toca_fuera(self):
         p = self._sleep_en(self.fuera)
         res = wake_nucleo.terminar_procesos_worktree(self.wt, gracia_s=0.5)
@@ -80,6 +88,7 @@ class ReglaCwdTest(unittest.TestCase):
         self.assertEqual(res["terminados"], [])
         self.assertEqual(res["siguen"], [])
 
+    @integracion
     def test_directorio_invalido_no_toca_nada(self):
         p = self._sleep_en(self.wt)
         res = wake_nucleo.terminar_procesos_worktree("", tabla={p.pid: self.wt})
@@ -174,6 +183,7 @@ class DeteccionLimpiaTest(unittest.TestCase):
 
 
 class RetiroLimpiaTest(unittest.TestCase):
+    @integracion
     def test_retirar_mata_antes_de_fallar(self):
         import contextlib
         import io
@@ -183,16 +193,7 @@ class RetiroLimpiaTest(unittest.TestCase):
         os.makedirs(wt)
         import subprocess
         p = subprocess.Popen(["/bin/sleep", "60"], cwd=wt)
-
-        def _cosechar():
-            try:
-                if p.poll() is None:
-                    p.terminate()
-                    p.wait(timeout=5)
-            except Exception:
-                pass
-
-        self.addCleanup(_cosechar)
+        self.addCleanup(_terminar_hijo, p)
         with contextlib.redirect_stderr(io.StringIO()):
             with self.assertRaises(ValueError):
                 dw_nucleo._retirar_worktree(tmp.name, wt)
@@ -234,6 +235,42 @@ class CandadosNucleoTest(unittest.TestCase):
 
     def test_base_sin_efecto(self):
         self.assertIsNone(puerto.Harness("/tmp").liberar("sid", "/tmp/wt"))
+
+
+class OpencodeLiberarTest(unittest.TestCase):
+    def test_archiva_y_borra_con_dobles(self):
+        import sqlite3
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        project = os.path.join(tmp.name, "proj")
+        root = os.path.join(project, "inbox")
+        os.makedirs(os.path.join(root, ".lanzar"))
+        db_path = os.path.join(tmp.name, "opencode.db")
+        db = sqlite3.connect(db_path)
+        db.executescript(
+            "create table session_v2 (id text, parent_id text, title text, directory text,"
+            " time_archived int, time_busy int, time_idle int, time_created int);"
+            "create table session_message (session_id text, type text, time_created int,"
+            " time_updated int, data text);")
+        ahora = 1795217600000
+        db.execute("insert into session_v2 values (?,?,?,?,?,?,?,?)",
+                   ("ses_dev", None, "dev T-5", project, None, ahora, ahora - 1, ahora))
+        db.commit()
+        db.close()
+        spec = importlib.util.spec_from_file_location(
+            "puerto_opencode_huerfanos", os.path.join(ADAPTERS, "opencode", "harness.py"))
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules["puerto_opencode_huerfanos"] = mod
+        spec.loader.exec_module(mod)
+        borradas = []
+        h = mod.crear(root, db_path=db_path, ejecutar=lambda *a: {"ok": True},
+                      borrar_fn=borradas.append)
+        resumen = h.liberar("ses_dev", project)
+        self.assertIn("ses_dev", resumen)
+        self.assertEqual(borradas, ["ses_dev"])
+        destino = os.path.join(project, ".sesiones")
+        self.assertTrue(os.path.isdir(destino), "el transcript queda archivado")
+        self.assertIn("session delete", resumen)
 
 
 if __name__ == "__main__":
