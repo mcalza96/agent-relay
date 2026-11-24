@@ -107,8 +107,7 @@ class FocusDespertarTest(unittest.TestCase):
 
     def despierta(self, buzon):
         inbox.send(str(self.root), buzon, "PO", "[encargo] M-1 haz X")
-        return despertar.despertar(str(self.root), buzon, crear=lambda h, r: self.doble,
-                                   espera=0, intervalo=0)
+        return despertar.despertar(str(self.root), buzon, crear=lambda h, r: self.doble)
 
     def test_todo_adapter_registrado_implementa_conectar_ancla(self):
         nombres = puerto.registrados(str(ADAPTERS))
