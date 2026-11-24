@@ -43,26 +43,35 @@ class LanzarPuertoTest(unittest.TestCase):
             return lanzar.try_launch_one(self.root, runner=self._runner(), db_path=self.db, **kw)
 
     def test_harness_codex_arma_codex_exec_en_el_worktree_con_el_prompt(self):
+        # LANZAR-SIN-GUARD (dueño 2026-11-24, candado mínimo separado de
+        # GUARD-CODEX): codex no declara GUARD (pendiente GUARD-CODEX), así
+        # que el lanzador lo rechaza antes del worktree; no arma codex exec.
         qid = self.enqueue(self.root, "PM-calidad", "CAL-99", self._prompt(), harness="codex")
-        self.assertEqual(self._lanzar(), THREAD)
-        (cmd, prompt), = self.calls
-        self.assertEqual(cmd[:4], ["/fake/codex", "exec", "--json", "-m"])
-        self.assertEqual(cmd[4], "gpt-6-luna")  # modelo por defecto del puerto
-        self.assertNotIn("opencode", " ".join(cmd))
-        self.assertIn(qid, cmd[cmd.index("-C") + 1])  # el worktree del pedido, no el checkout
-        self.assertTrue(prompt.startswith("TO: dev-CAL-99") or prompt.startswith("TO: dev CAL-99"), prompt[:40])
-        self.assertIn("hello", prompt)
-        with open(os.path.join(self.root, ".lanzar", "log"), encoding="utf-8") as f:
-            (registro,) = [json.loads(l) for l in f]
-        self.assertEqual((registro["session"], registro["harness"]), (THREAD, "codex"))
+        self.assertIsNone(self._lanzar())
+        self.assertEqual(self.calls, [])
+        (ruta,) = glob.glob(os.path.join(self.root, ".lanzar", "*.json"))
+        with open(ruta, encoding="utf-8") as f:
+            pedido = json.load(f)
+        self.assertEqual(pedido["status"], "blocked")
+        self.assertIn("guard", pedido["error"])
+        self.assertIn("GUARD-CODEX", pedido["error"])
+        self.assertNotIn("directory", pedido)
+        self.assertEqual(inbox.launch_records(self.root), [])
 
     def test_modelo_sale_de_scrum_toml_del_proyecto(self):
+        # LANZAR-SIN-GUARD: aunque el proyecto configure modelo_codex, sin
+        # GUARD el pedido se rechaza antes del CLI (el modelo por harness
+        # sigue cubierto en test_modelo_por_harness_de_scrum_toml).
         with open(os.path.join(self.project, ".scrum.toml"), "a", encoding="utf-8") as f:
             f.write('\nmodelo_codex = "modelo-del-proyecto"\n')
         self.enqueue(self.root, "PM-calidad", "CAL-99", self._prompt(), harness="codex")
-        self._lanzar()
-        cmd = self.calls[0][0]
-        self.assertEqual(cmd[cmd.index("-m") + 1], "modelo-del-proyecto")
+        self.assertIsNone(self._lanzar())
+        self.assertEqual(self.calls, [])
+        (ruta,) = glob.glob(os.path.join(self.root, ".lanzar", "*.json"))
+        with open(ruta, encoding="utf-8") as f:
+            pedido = json.load(f)
+        self.assertEqual(pedido["status"], "blocked")
+        self.assertIn("GUARD-CODEX", pedido["error"])
 
     def test_sin_harness_sigue_siendo_opencode(self):
         self.enqueue(self.root, "PM-calidad", "CAL-99", self._prompt())
