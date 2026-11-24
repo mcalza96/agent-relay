@@ -1,10 +1,11 @@
-"""Candados SKILL-AL-DIA: el paso post del merge actualiza la skill instalada.
+"""Candados SKILL-AL-DIA: `mergear` actualiza la skill por el punto único.
 
-Tras mergear, `mergear` hace `git pull --ff-only` en la skill instalada (clon de
-este repo; PO M-91: estaba 59 commits atrás y bloquea todo lanzar), de modo que
-su head queda en origin/main. Si el pull falla (no es clon, diverge) avisa con
-[bloqueo] y no rompe el merge. Todo con dobles, sin procesos reales
-(protocolo-tests M-49): `dw_cierre.git`, `install.skill_dir`, `inbox.send`,
+Tras mergear, `dw/cierre.py:_actualizar_skill_instalada` delega en
+`skill_al_dia.sincronizar()` (fetch + `verificar()`): el mismo camino que el
+barrido (SKILL-SIGUE-MAIN). El rechazo y el aviso al PO los manda `verificar()`,
+una sola vez por sha; `mergear` no agrega su propio `pull` ni su aviso
+duplicado. Todo con dobles, sin procesos reales (protocolo-tests M-49):
+`skill_al_dia.sincronizar`, `dw_cierre.git`, `install.skill_dir`, `inbox.send`,
 `pr_watch._gh`, `dw_cierre._ancestor`, `dw_cierre._traer_revision` y
 `dw_cierre._candados_borrados` son falsos; reales son
 `dw_cierre._actualizar_skill_instalada`, `dw_cierre._merge_pr` y el registro en
@@ -25,6 +26,7 @@ from dw import cierre as dw_cierre  # noqa: E402
 import inbox  # noqa: E402
 import install  # noqa: E402
 import pr_watch  # noqa: E402
+import skill_al_dia  # noqa: E402
 
 
 class SkillAlDiaTest(unittest.TestCase):
@@ -41,9 +43,9 @@ class SkillAlDiaTest(unittest.TestCase):
         self.skill = str(base / "skill-instalada")
         self.head = "a" * 40  # head del PR, al día con origin/main
         self.nuevo = "f" * 40  # merge commit que nace en origin
-        self.skill_head = "9" * 40  # head de la skill tras el pull
-        self.pulls = []
-        self.pull_error = None
+        self.skill_head = "9" * 40  # head de la skill tras sincronizar
+        self.syncs = []
+        self.sync_error = None
 
     def tearDown(self):
         self.temp.cleanup()
@@ -53,11 +55,6 @@ class SkillAlDiaTest(unittest.TestCase):
     def _git(self, repo, *args):
         a = list(args)
         if repo == self.skill:
-            if a == ["pull", "--ff-only"]:
-                self.pulls.append(a)
-                if self.pull_error is not None:
-                    raise self.pull_error
-                return ""
             if a == ["rev-parse", "HEAD"]:
                 return self.skill_head
             raise AssertionError(f"git inesperado en la skill: {a!r}")
@@ -66,6 +63,15 @@ class SkillAlDiaTest(unittest.TestCase):
         if a == ["rev-parse", "refs/remotes/origin/main"]:
             return self.nuevo
         raise AssertionError(f"git inesperado en el candado: {repo!r} {a!r}")
+
+    def _sincronizar(self, raiz_buzon=None, **kw):
+        """Doble del punto único: avisa al PO si no puede, como `verificar()`."""
+        self.syncs.append(raiz_buzon)
+        if self.sync_error is not None:
+            texto = "[bloqueo] skill atrasada y no se puede avanzar"
+            inbox.send(raiz_buzon, "PO", "relay", texto)
+            return texto
+        return None
 
     def _gh(self, repo, *args):
         if args[:2] == ("pr", "merge"):
@@ -82,7 +88,8 @@ class SkillAlDiaTest(unittest.TestCase):
     def _parches_skill(self, enviar):
         return (patch.object(dw_cierre, "git", side_effect=self._git),
                 patch.object(install, "skill_dir", return_value=Path(self.skill)),
-                patch.object(inbox, "send", side_effect=enviar))
+                patch.object(inbox, "send", side_effect=enviar),
+                patch.object(skill_al_dia, "sincronizar", side_effect=self._sincronizar))
 
     def _mergea_al_dia(self):
         """_merge_pr por el camino al-día, con la skill real y el resto falso."""
@@ -99,14 +106,14 @@ class SkillAlDiaTest(unittest.TestCase):
             avisos.append((to, sender, text))
             return "M-1"
 
-        git, skill_dir, send = self._parches_skill(_send)
-        with git, skill_dir, send, \
+        git, skill_dir, send, sync = self._parches_skill(_send)
+        with git, skill_dir, send, sync, \
                 patch.object(dw_cierre, "_ancestor", return_value=True), \
                 patch.object(dw_cierre, "_traer_revision", return_value=None), \
                 patch.object(dw_cierre, "_candados_borrados", return_value=None), \
                 patch.object(pr_watch, "_gh", side_effect=self._gh):
             sha = dw_cierre._merge_pr(self.project, 1, lambda: self.head, ticket="T-1",
-                post_merge={"root": root, "pm": "PM-x"})
+                                      post_merge={"root": root, "pm": "PM-x"})
         return sha, avisos
 
     def _filas_total(self):
@@ -117,56 +124,44 @@ class SkillAlDiaTest(unittest.TestCase):
 
     # -- directo: _actualizar_skill_instalada -------------------------------
 
-    def test_pull_ok_deja_skill_al_dia_sin_bloqueo(self):
+    def test_sincroniza_ok_deja_skill_al_dia_sin_bloqueo(self):
         avisos = []
-        git, skill_dir, send = self._parches_skill(
-            lambda root, to, sender, text: avisos.append((to, text)))
-        with git, skill_dir, send:
+        git, skill_dir, send, sync = self._parches_skill(
+            lambda root, to, sender, text: avisos.append((to, sender, text)) or "M-1")
+        with git, skill_dir, send, sync:
             head = dw_cierre._actualizar_skill_instalada("r", "PM-x", ticket="T-1", pr=1)
         self.assertEqual(head, self.skill_head)
-        self.assertEqual(self.pulls, [["pull", "--ff-only"]])
+        self.assertEqual(self.syncs, ["r"])
         self.assertEqual(avisos, [])
 
-    def test_pull_falla_si_no_es_clon_avisa_bloqueo(self):
-        self.pull_error = ValueError("git pull --ff-only: not a git repository")
+    def test_sincroniza_falla_no_rompe_y_no_duplica_aviso(self):
+        self.sync_error = ValueError("git fetch: non-fast-forward")
         avisos = []
-        git, skill_dir, send = self._parches_skill(
+        git, skill_dir, send, sync = self._parches_skill(
             lambda root, to, sender, text: avisos.append((to, sender, text)) or "M-1")
-        with git, skill_dir, send:
+        with git, skill_dir, send, sync:
             head = dw_cierre._actualizar_skill_instalada("r", "PM-x", ticket="T-1", pr=1)
         self.assertIsNone(head)
-        self.assertEqual([to for to, _, _ in avisos], ["PO", "PM-x"])
-        for _, sender, text in avisos:
-            self.assertEqual(sender, "mergear")
-            self.assertIn("[bloqueo]", text)
+        self.assertEqual(self.syncs, ["r"])
+        self.assertEqual([(to, sender) for to, sender, _ in avisos], [("PO", "relay")])
+        self.assertTrue(all("[bloqueo]" in text for _, _, text in avisos))
 
-    def test_pull_diverge_avisa_bloqueo(self):
-        self.pull_error = ValueError("git pull --ff-only: non-fast-forward")
+    def test_falla_sin_pm_sigue_avisando_solo_el_punto_unico(self):
+        self.sync_error = ValueError("git fetch: diverged")
         avisos = []
-        git, skill_dir, send = self._parches_skill(
-            lambda root, to, sender, text: avisos.append((to, text)) or "M-1")
-        with git, skill_dir, send:
-            head = dw_cierre._actualizar_skill_instalada("r", "PM-x", ticket="T-1", pr=1)
-        self.assertIsNone(head)
-        self.assertEqual([to for to, _ in avisos], ["PO", "PM-x"])
-        self.assertTrue(all("[bloqueo]" in text for _, text in avisos))
-
-    def test_pull_falla_sin_pm_avisa_solo_al_po(self):
-        self.pull_error = ValueError("git pull --ff-only: diverged")
-        avisos = []
-        git, skill_dir, send = self._parches_skill(
-            lambda root, to, sender, text: avisos.append(to) or "M-1")
-        with git, skill_dir, send:
+        git, skill_dir, send, sync = self._parches_skill(
+            lambda root, to, sender, text: avisos.append((to, sender, text)) or "M-1")
+        with git, skill_dir, send, sync:
             head = dw_cierre._actualizar_skill_instalada("r", None, ticket="T-1", pr=7)
         self.assertIsNone(head)
-        self.assertEqual(avisos, ["PO"])
+        self.assertEqual([(to, sender) for to, sender, _ in avisos], [("PO", "relay")])
 
     # -- cableado: _merge_pr ------------------------------------------------
 
     def test_merge_pr_actualiza_skill_tras_mergear(self):
         sha, avisos = self._mergea_al_dia()
         self.assertEqual(sha, self.nuevo)
-        self.assertEqual(self.pulls, [["pull", "--ff-only"]])
+        self.assertEqual(self.syncs, [str(Path(self.gestion) / "inbox")])
         self.assertEqual(avisos, [])
         totales = self._filas_total()
         self.assertEqual(len(totales), 1)
@@ -174,10 +169,10 @@ class SkillAlDiaTest(unittest.TestCase):
                          ("ok", "al-dia"))
 
     def test_merge_pr_con_skill_caida_igual_mergea(self):
-        self.pull_error = ValueError("git pull --ff-only: not a git repository")
+        self.sync_error = ValueError("git fetch: not a git repository")
         sha, avisos = self._mergea_al_dia()
         self.assertEqual(sha, self.nuevo)  # el merge no se rompe
-        self.assertEqual([to for to, _, _ in avisos], ["PO", "PM-x"])
+        self.assertEqual([(to, sender) for to, sender, _ in avisos], [("PO", "relay")])
         self.assertTrue(all("[bloqueo]" in text for _, _, text in avisos))
 
 
