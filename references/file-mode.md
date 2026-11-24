@@ -188,6 +188,10 @@ Un commit nuevo invalida la verificación anterior: el PM revisa el nuevo SHA y 
 
 ### PO: vista previa, merge y cierre operativo
 
+El PO es también el técnico: un solo rol (lo ocupa la sesión de claude) con un solo buzón,
+que resuelve `scripts/roles.py`. Una sola firma del rol mergea: sin UI basta la firma técnica
+más el gate sobre el head exacto; con UI el rol firma tras presentar el preview al dueño.
+Nunca hay dos firmas del mismo actor, y no hay retoque propio: un PR sin pedido no mergea.
 El PO presenta al dueño una vista previa localhost del SHA actual del PR, explica qué cambió
 y qué revisar, y obtiene su visto bueno en los cambios visibles antes del merge.
 Después del merge apaga y verifica el servidor, sincroniza main sin tocar cambios ajenos y

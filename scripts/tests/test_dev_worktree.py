@@ -113,6 +113,24 @@ class HarnessEstadoFixture:
 _HUERFANOS_SIMULADOS = []
 
 
+def _parchear(caso, parche):
+    """Arranca un doble en `caso` y lo registra para que SIEMPRE se restaure.
+
+    Aislamiento (R3): antes los dobles se parcheaban en setUp y se restauraban
+    solo en tearDown. unittest NO llama a tearDown si setUp falló a mitad, así
+    que un doble ya arrancado (gh, gate, harness, os.environ) quedaba vivo y el
+    siguiente test leía el estado del anterior: el root del fixture es común a
+    todas las clases, de modo que un `_pedidos_de_pr` sobre entregas ajenas
+    hacía que `mergear` rechazara con «sin pedido». addCleanup corre aunque
+    setUp falle o el test lance, así que el estado global no se filtra.
+    Function de modulo: varias clases mezclan el fixture por asignación en vez
+    de heredar, y no tendrían el método.
+    """
+    doble = parche.start()
+    caso.addCleanup(parche.stop)
+    return doble
+
+
 class DevWorktreeFixture:
     """Fixture compartido sin metodos test: las clases TestCase lo mezclan.
 
@@ -130,44 +148,39 @@ class DevWorktreeFixture:
         self.pr_number = 1
         self.pr_branch = None
         self.pr_sha = None
-        self.gh_mock = patch.object(pr_watch, '_gh', side_effect=self.gh)
-        self.gh_mock.start()
+        self.gh_mock = _parchear(self, patch.object(pr_watch, '_gh', side_effect=self.gh))
         # SKILL-AL-DIA: el post del merge actualiza la skill instalada con pull;
         # en tests se espía (no se toca la skill real ni la red).
         self.skill_mock = patch.object(dw_cierre, '_actualizar_skill_instalada')
-        self.skill = self.skill_mock.start()
+        self.skill = _parchear(self, self.skill_mock)
         # ENTREGA-SUITE: entregar corre el gate sobre el commit; en tests se dobla
         # (ningún test que entrega lanza la suite; test_entrega_suite lo configura).
         self.entrega_gate_mock = patch.object(dw_entrega, '_gate')
-        self.entrega_gate = self.entrega_gate_mock.start().gate
+        self.entrega_gate = _parchear(self,self.entrega_gate_mock).gate
         self.temporal_original = dw_gate._correr_en_temporal
         def correr_temporal(*args, **kwargs):
             extras = dict(kwargs.get('extra_env') or {})
             extras.update({k: os.environ[k] for k in ('CONTEO', 'GATE_PID') if k in os.environ})
             kwargs['extra_env'] = extras
             return self.temporal_original(*args, **kwargs)
-        self.temporal_mock = patch.object(dw_gate, '_correr_en_temporal', side_effect=correr_temporal)
-        self.temporal_mock.start()
+        self.temporal_mock = _parchear(self,
+            patch.object(dw_gate, '_correr_en_temporal', side_effect=correr_temporal))
         self.database = self.base/'runtime.db'
         self.harness_estado = HarnessEstadoFixture()
-        self.harness_mock = patch.object(
+        self.harness_mock = _parchear(self, patch.object(
             harness, 'cargar',
             return_value=type('HarnessLoader', (), {
                 'CAPACIDADES': frozenset({harness.LANZAR}),
                 'crear': lambda _self, root: self.harness_estado,
             })(),
-        )
-        self.harness_mock.start()
-        self.env = patch.dict(os.environ, {'OPENCODE_DB':str(self.database)})
-        self.env.start()
+        ))
+        self.env = _parchear(self, patch.dict(os.environ, {'OPENCODE_DB':str(self.database)}))
 
     def tearDown(self):
-        self.gh_mock.stop()
-        self.skill_mock.stop()
-        self.entrega_gate_mock.stop()
-        self.temporal_mock.stop()
-        self.harness_mock.stop()
-        self.env.stop()
+        # R3: los dobles ya se restauran con addCleanup en _parchear (incluso si
+        # setUp falló a mitad). Se conserva el método porque otras clases mezclan
+        # el fixture por asignación (`tearDown = DevWorktreeFixture.tearDown`).
+        pass
 
     def gh(self, repo, *args):
         if getattr(self, 'gh_extra', None) and args[:2] in (('pr', 'view'), ('pr', 'merge')):
@@ -1342,9 +1355,10 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         self.assertEqual(g.call_count, 1)
         self.assertEqual(vigente['pr_head'], head_b)
 
-    def test_mergear_sin_pedido_es_retoque_con_tope_y_gate_sobre_el_head(self):
-        # Dueño 2026-11-16 (P2): el PO mergeaba sus retoques con gh pr merge, sin gate. Un PR sin
-        # pedido entra por mergear solo si agrega hasta TOPE_RETOQUE líneas y su head pasa el gate.
+    def test_mergear_sin_pedido_se_rechaza_y_no_hay_retoque_propio(self):
+        # PO-TECNICO punto 3 (enmienda 15:0x): se borra el retoque propio. Un PR sin
+        # pedido se rechaza con el mensaje que manda crear el pedido con un PM;
+        # ni se mide el tope ni se corre el gate sobre el head.
         e = self.launch(); head = self.commit(e)       # rama del PO; nadie la registró como pedido
         merges, self.agrega = [], dw_cierre.TOPE_RETOQUE + 1
         self.approve_head(7, head)
@@ -1358,25 +1372,29 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
                                    'mergeCommit': {'oid': self.git('rev-parse', 'main')} if merges else None})
             return json.dumps({'state': 'OPEN', 'baseRefName': 'main', 'headRefOid': head, 'additions': self.agrega})
         self.gh_extra = gh_extra
-        with self.assertRaisesRegex(ValueError, f'agrega {dw_cierre.TOPE_RETOQUE + 1} líneas'):
+        sin_pedido = 'sin pedido: no hay retoque propio; crea el pedido con un PM'
+        with self.assertRaisesRegex(ValueError, sin_pedido):          # antes: agrega 151 líneas
             dw_cierre.mergear(str(self.root), None, 7, str(self.database))
-        self.assertFalse((self.base/'gate.log').exists())   # sobre el tope ni se compila
+        self.assertFalse((self.base/'gate.log').exists())             # sin retoque: ni se compila
         self.agrega = dw_cierre.TOPE_RETOQUE
         (self.base/'gate-red').touch()
-        with self.assertRaisesRegex(ValueError, 'gate rechazado'):
+        with self.assertRaisesRegex(ValueError, sin_pedido):          # antes: gate rechazado
             dw_cierre.mergear(str(self.root), None, 7, str(self.database))
-        self.assertEqual(merges, [])                          # gate rojo: main intacto
+        self.assertEqual(merges, [])                                  # rechazado: main intacto
         (self.base/'gate-red').unlink()
         with patch.object(dw_cierre, 'sync_main'):
-            result = dw_cierre.mergear(str(self.root), None, 7, str(self.database))
-        self.assertEqual((result['retoque'], result['head'], len(merges)), (True, head, 1))
-        self.assertEqual((self.base/'gate.log').read_text().split(), [head, head])
+            with self.assertRaisesRegex(ValueError, sin_pedido):      # antes: mergeaba
+                dw_cierre.mergear(str(self.root), None, 7, str(self.database))
+        self.assertEqual(len(merges), 0)                              # antes: (True, head, 1)
+        self.assertFalse((self.base/'gate.log').exists())             # antes: gate.log == [head, head]
 
-    def test_mergear_rechaza_un_head_atrasado_y_no_recompila_un_arbol_verde(self):
-        # Dueño 2026-11-17: PR 118 (base vieja) perdió trabajo de main y 121 + 122 dejaron main roja.
+    def test_mergear_sin_pedido_rechaza_head_atrasado_y_verde(self):
+        # PO-TECNICO punto 3 (enmienda 15:0x): sin pedido no hay retoque, así que
+        # ni el head atrasado ni el head al día llegan a mergear ni a compilar.
         e = self.launch(); viejo = self.commit(e)
         (self.project/'ajeno.txt').write_text('ajeno\n')
         self.git('add', 'ajeno.txt'); self.git('commit', '-qm', 'ajeno'); self.git('push', '-q', 'origin', 'main')
+        main_antes = self.git('rev-parse', 'main')
         self.head, merges = viejo, []
         self.approve_head(7, viejo)
         def gh_extra(*args):
@@ -1388,19 +1406,20 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
                                    'mergeCommit': {'oid': self.git('rev-parse', 'main')} if merges else None})
             return json.dumps({'state': 'OPEN', 'baseRefName': 'main', 'headRefOid': self.head, 'additions': 3})
         self.gh_extra = gh_extra
-        with self.assertRaisesRegex(ValueError, 'no está al día con main'):
+        sin_pedido = 'sin pedido: no hay retoque propio; crea el pedido con un PM'
+        with self.assertRaisesRegex(ValueError, sin_pedido):     # antes: no está al día con main
             dw_cierre.mergear(str(self.root), None, 7, str(self.database))
         self.assertEqual(merges, [])
-        self.assertFalse((self.base/'gate.log').exists())     # atrasado: ni se compila
+        self.assertFalse((self.base/'gate.log').exists())       # sin retoque: ni se compila
         self.git('merge', '-q', '--no-edit', 'main', repo=e['directory'])
         self.head = self.git('rev-parse', 'HEAD', repo=e['directory'])
         self.approve_head(7, self.head)
         with patch.object(dw_cierre, 'sync_main'):
-            dw_cierre.mergear(str(self.root), None, 7, str(self.database))
-        self.assertEqual(len(merges), 1)
-        self.assertEqual(self.git('rev-parse', 'main'), self.head)
-        dw_gate.gate(str(self.project), self.git('rev-parse', 'main'))  # el cierre: mismo árbol, no recompila
-        self.assertEqual((self.base/'gate.log').read_text().split(), [self.head])
+            with self.assertRaisesRegex(ValueError, sin_pedido): # antes: mergeaba
+                dw_cierre.mergear(str(self.root), None, 7, str(self.database))
+        self.assertEqual(len(merges), 0)                         # antes: 1
+        self.assertEqual(self.git('rev-parse', 'main'), main_antes)  # antes: self.head
+        self.assertFalse((self.base/'gate.log').exists())        # antes: gate.log == [self.head]
 
     def test_mergear_rechaza_pr_que_borra_assert_sin_motivo_y_lo_acepta_con_candados_ok(self):
         # CANDADOS-GATE (dueño M-344) + CANDADOS-NETO: mergear rechaza el PR que
