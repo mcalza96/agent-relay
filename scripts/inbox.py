@@ -24,6 +24,7 @@ import umbrales
 import al_dueno
 from dw.congela import exigir_descongelado
 from dw.pr_mergeada import _aviso_pr
+from dw.lineas import quieto_en_linea
 # Elegibilidad en un solo lugar (CUPO-OCIOSO R4). El tope único lo lee
 # lanzables de wake_nucleo.MAX_GLOBAL; CUPO_TOPE_DEV se borró de aquí y de allí.
 from lanzables import (_archivos_ticket, _deps_fila,
@@ -72,12 +73,10 @@ class Message:
 def now() -> str:
     return datetime.datetime.now().astimezone().strftime(FMT)
 
-
 def path_of(root: str, pm: str) -> str:
     if not NAME.match(pm):
         raise ValueError(f"bad mailbox name {pm!r}: use the PM's name, e.g. PM-ui")
     return os.path.join(root, f"{pm}.md")
-
 
 def parse(text: str) -> list[Message]:
     found = []
@@ -1004,17 +1003,18 @@ def _vigilancia(root: str, gestion: str, today: datetime.datetime, estado: dict,
             reg = {"epic": epic, "hash": huella, "visto": ahora, "po": False, "claude": False}
             vistos[ticket] = reg
         quieto = (ahora - reg["visto"]) / 60
-        lineas.append(f"vigilancia: {ticket} ({epic}) quieto hace {quieto:.0f} min: {motivo}")
+        detalle = quieto_en_linea(root, ticket)
+        lineas.append(f"vigilancia: {ticket} ({epic}) quieto hace {quieto:.0f} min: {motivo}{detalle}")
         if quieto >= u["dp_stop_min"] and not reg.get("po"):
             send(root, roles.po(root), "check",
-                 f"[bloqueo] {ticket} ({epic}) quieto hace {quieto:.0f} min: {motivo} "
+                 f"[bloqueo] {ticket} ({epic}) quieto hace {quieto:.0f} min: {motivo}{detalle} "
                  "Revisa su STATUS o reasígnalo.")
             reg["po"] = True
             flags.append(f"PO: [bloqueo] {ticket} ({epic}) quieto hace {quieto:.0f} min")
         if quieto >= u["dp_po_claude_min"] and not reg.get("claude"):
             send(root, asis, "check",
                  f"[bloqueo] {ticket} ({epic}) quieto hace {quieto:.0f} min (ya avisado al PO): "
-                 f"{motivo} Revisa su STATUS o reasígnalo.")
+                 f"{motivo}{detalle} Revisa su STATUS o reasígnalo.")
             reg["claude"] = True
             flags.append(f"{asis}: [bloqueo] {ticket} ({epic}) quieto hace {quieto:.0f} min")
     for ticket in [t for t in vistos if t not in actuales]:

@@ -62,6 +62,57 @@ def _pr_de_linea(root: str, name: str) -> int | None:
 
 
 
+def quieto_en_linea(root: str, ticket: str) -> str:
+    """Sufijo para el aviso de ticket quieto integrado en una línea con PR abierta.
+
+    Nombra la línea, la PR, los otros pedidos que comparten esa PR y el comando
+    de un paso para sacar el pedido de la línea: `descartar --pedido`, que llega
+    a `_revertir_integra` (LINEA-REVERT). Devuelve '' si el ticket no tiene una
+    entrega integrada en una línea abierta con PR: el aviso queda como hoy.
+    Barato: solo recibos y registros en disco, sin git ni red.
+    """
+    import shlex
+    lanzar = Path(root) / ".lanzar"
+    for path in sorted(lanzar.glob("*.delivery")):
+        try:
+            data = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        if data.get("ticket") != ticket or data.get("status") != "delivered":
+            continue
+        linea = data.get("linea")
+        pedido = data.get("id")
+        if not linea or not pedido or not data.get("linea_integrada"):
+            continue
+        registro = _line_path(root, linea)
+        try:
+            abierta = registro.is_file() and json.loads(registro.read_text()).get("status") == "open"
+        except (OSError, ValueError):
+            abierta = False
+        if not abierta:
+            continue
+        pr = _pr_de_linea(root, linea)  # la PR que congela la línea
+        if pr is None:
+            continue
+        otros = []
+        for otro in sorted(lanzar.glob("*.delivery")):
+            try:
+                dato = json.loads(otro.read_text())
+            except (OSError, ValueError):
+                continue
+            if (dato.get("pr") == pr and dato.get("status") == "delivered"
+                    and dato.get("id") != pedido):
+                otros.append(dato.get("ticket") or dato.get("id"))
+        script = Path(__file__).resolve().parent.parent / "dev_worktree.py"
+        motivo = f"quieto en línea {linea} con PR #{pr}"
+        cmd = (f"python3 {shlex.quote(str(script))} descartar {shlex.quote(root)} "
+               f"--pedido {shlex.quote(pedido)} --motivo {shlex.quote(motivo)}")
+        return (" — " + f"en línea {linea}, PR #{pr} abierta"
+                + (f", compartida con {', '.join(otros)}" if otros else "")
+                + f"; sácalo en un paso: {cmd} (vía descartar, llega a _revertir_integra)")
+    return ""
+
+
 def _pr_abierta_de_linea(root: str, name: str) -> int | None:
     """PR de la línea: la registrada en cualquier recibo de ella, o None.
 
