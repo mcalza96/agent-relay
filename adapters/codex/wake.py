@@ -32,6 +32,17 @@ import wake_nucleo  # noqa: E402
 # Un turno `inProgress` sin actividad reciente es de una sesion muerta (verificado
 # 2026-11-18: el unico inProgress, 019d8731-9eba-7390-8838-d519a64cf145, es del
 # 2026-04-13 con su rollout intacto desde entonces): pasado esto, cuenta libre.
+# Una cola encolada que nadie consume tampoco ocupa (COLA-RANCIA 2026-11-21:
+# `queue --resume` avisaba y salia 0 sin arrancar turno; el item rancio dejaba
+# el buzon «ocupado» para siempre y el waker esperaba `codex_wait_s` entero):
+# solo el item mas nuevo dentro de la ventana de frescura cuenta como ocupada.
+#
+# Cuanto espera el wake a que el turno arranque tras entregar antes de
+# declarar «wake not started». Un solo intento, sin reintento. No es umbral de proyecto: vive
+# aqui, no en `umbrales.py` (ese dict es un candado literal que test_umbrales
+# compara exacto).
+ARRANQUE_ESPERA_S = 60
+ARRANQUE_POLL_S = 2
 
 TEXT = nucleo.AVISO
 _HARNESS = None
@@ -74,20 +85,48 @@ def encontrar_sesion(root: str, pm: str) -> str | None:
         return None
 
 
-def _hilos_con_cola(home: str) -> set[str]:
+def _patrones_rollout(sid: str) -> list[str]:
+    """Patrones de rollout del hilo: `.jsonl` y `.jsonl.zst`.
+
+    Codex escribia `.jsonl.zst` hasta ~2026-11-17 y desde entonces escribe
+    `.jsonl` plano (verificado 2026-11-23 en `~/.codex/sessions`): mirar solo
+    el comprimido deja ciega la deteccion de actividad reciente.
+    """
+    return [f"rollout-*-{sid}.jsonl.zst", f"rollout-*-{sid}.jsonl"]
+
+
+def _rollouts(home: str, sid: str) -> list[str]:
+    vistos: list[str] = []
+    for patron in _patrones_rollout(sid):
+        try:
+            vistos.extend(glob.glob(os.path.join(home, "sessions", "*", "*", "*", patron)))
+        except OSError:
+            continue
+    return vistos
+
+
+def _cola_reciente(home: str, sid: str, frescura_s: float | None = None) -> bool:
+    """Si el item mas nuevo del hilo en la cola esta dentro de la ventana."""
+    if frescura_s is None:
+        frescura_s = umbrales.POR_DEFECTO["codex_ocupada_frescura_s"]
+    ahora_ms = int(time.time() * umbrales.MS_POR_SEG)
     try:
         db = sqlite3.connect(f"file:{os.path.join(home, 'queue_1.sqlite')}?mode=ro", uri=True)
     except sqlite3.Error:
-        return set()
+        return False
     try:
-        return {r[0] for r in db.execute("select distinct thread_id from queued_items")}
+        filas = db.execute("select max(created_at_ms) from queued_items where thread_id = ?",
+                           (sid,)).fetchall()
     except sqlite3.Error:
-        return set()
+        return False
     finally:
         try:
             db.close()
         except Exception:
             pass
+    if not filas or filas[0][0] is None:
+        return False
+    return ahora_ms - int(filas[0][0]) < frescura_s * umbrales.MS_POR_SEG
 
 
 def _turno_en_curso(home: str, sid: str) -> bool:
@@ -116,7 +155,7 @@ def _rollout_reciente(home: str, sid: str, ahora: float | None = None,
         frescura_s = umbrales.POR_DEFECTO["codex_ocupada_frescura_s"]
     patron = os.path.join(home, "sessions", "*", "*", "*", f"rollout-*-{sid}.jsonl.zst")
     try:
-        mtimes = [os.path.getmtime(p) for p in glob.glob(patron)]
+        mtimes = [os.path.getmtime(p) for p in _rollouts(home, sid)]
     except OSError:
         return False
     return any(ahora - m < frescura_s for m in mtimes)
@@ -126,16 +165,70 @@ def sesion_ocupada(sid: str, home: str | None = None,
                    frescura_s: float | None = None) -> bool:
     """Si la sesion tiene un turno activo.
 
-    Cola pendiente en `queue_1.sqlite`, o turno `inProgress` en
-    `thread_history_1.sqlite` con rollout modificado hace poco (el `inProgress`
-    solo va rancio: 2026-11-18 el unico es de abril). Ante la duda (sin base,
-    error de lectura) cuenta libre: entregar por la cola nativa nunca interfiere
-    el turno en curso, asi que fallar-abierto no pisa nada.
+    Turno `inProgress` en `thread_history_1.sqlite` con rollout modificado hace
+    poco (el `inProgress` solo va rancio: 2026-11-18 el unico es de abril), o
+    item en `queue_1.sqlite` mas nuevo que `codex_ocupada_frescura_s`. Una cola
+    rancia sin turno en curso cuenta libre: entregar por `exec resume` nunca
+    interfiere el turno en curso, asi que fallar-abierto no pisa nada.
     """
     casa = home or codex_home()
-    if sid in _hilos_con_cola(casa):
+    if frescura_s is None:
+        frescura_s = umbrales.POR_DEFECTO["codex_ocupada_frescura_s"]
+    if _turno_en_curso(casa, sid) and _rollout_reciente(casa, sid, frescura_s=frescura_s):
         return True
-    return _turno_en_curso(casa, sid) and _rollout_reciente(casa, sid, frescura_s=frescura_s)
+    return _cola_reciente(casa, sid, frescura_s=frescura_s)
+
+
+def _rollout_novedad(home: str, sid: str, entregado_en: float) -> bool:
+    """Si el rollout del hilo tiene actividad posterior a la entrega."""
+    for p in _rollouts(home, sid):
+        try:
+            if os.path.getmtime(p) >= entregado_en - 1:
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def _turno_nuevo(home: str, sid: str, entregado_en: float) -> bool:
+    """Si `thread_turns` trae una fila del hilo iniciada tras la entrega."""
+    try:
+        db = sqlite3.connect(f"file:{os.path.join(home, 'thread_history_1.sqlite')}?mode=ro",
+                             uri=True)
+    except sqlite3.Error:
+        return False
+    try:
+        filas = db.execute("select 1 from thread_turns where thread_id = ?"
+                           " and started_at >= ? limit 1",
+                           (sid, int(entregado_en))).fetchall()
+        return bool(filas)
+    except sqlite3.Error:
+        return False
+    finally:
+        try:
+            db.close()
+        except Exception:
+            pass
+
+
+def turno_arranco(home: str, sid: str, entregado_en: float,
+                  espera_s: float = ARRANQUE_ESPERA_S,
+                  intervalo_s: float = ARRANQUE_POLL_S, dormir=None) -> bool:
+    """Si el hilo muestra un turno nuevo dentro de la espera tras la entrega.
+
+    El `Popen` de `entregar_aviso` solo dice que el proceso arranco, no que el
+    turno lo hizo (`queue --resume` salia 0 sin arrancar nada: COLA-RANCIA).
+    Sin DB o sin rollout legible cuenta como no arrancado: el wake reintenta
+    en vez de registrar «woke» en falso y el correo sigue sin leer.
+    """
+    dormir = dormir or time.sleep
+    limite = entregado_en + espera_s
+    while True:
+        if _rollout_novedad(home, sid, entregado_en) or _turno_nuevo(home, sid, entregado_en):
+            return True
+        if time.time() >= limite:
+            return False
+        dormir(intervalo_s)
 
 
 def entregar_aviso(root: str, pm: str, sid: str, texto: str, runner=None) -> bool:
@@ -185,11 +278,18 @@ def run(root: str, pm: str, wait: float | None = None, poll: float | None = None
             return "another waker is on it"
         script = os.path.abspath(inbox.__file__)
         ocupada = lambda sid: sesion_ocupada(sid, frescura_s=u["codex_ocupada_frescura_s"])
+        casa = codex_home()
         def entregar(sid, texto):
-            iniciado = entregar_aviso(root, pm, sid, texto)
-            if not iniciado:
-                nucleo.registrar(root, pm, f"wake not sent for {sid}; mail remains unread")
-            return iniciado
+            # El spawn solo dice que el proceso arranco; el turno tiene que
+            # mostrarse en el rollout. Sin arranque verificado no hay «woke»:
+            # un solo intento y el correo sigue sin leer para el proximo
+            # barrido (COLA-RANCIA: la cola rancia ya no bloquea).
+            entregado_en = time.time()
+            if entregar_aviso(root, pm, sid, texto) and turno_arranco(
+                    casa, sid, entregado_en, espera_s=ARRANQUE_ESPERA_S):
+                return True
+            nucleo.registrar(root, pm, f"wake not started for {sid}; mail remains unread")
+            return False
         return nucleo.bucle_despertar(
             root, pm,
             no_leidos=lambda: [m for m in inbox.messages(root, pm) if m.unread],
