@@ -7,8 +7,9 @@
 5. Con python3 bajo el mínimo medido (3.10) sale error claro y exit != 0.
 6. La versión sale del commit exacto; con el árbol sucio se niega.
 
-El .pyz se construye una vez por clase desde un repo git temporal con los
-scripts reales (hermético: no depende de la limpieza del checkout).
+El .pyz se construye una vez por proceso desde un repo git temporal con los
+scripts reales (hermético: no depende de la limpieza del checkout) y las dos
+clases lo comparten de solo lectura.
 
 Reparto (TESTS-DEUDA-GLOBALES): los unitarios son puros (sin procesos: leen
 el .pyz y llaman a las funciones, ≤10 ms); el cableado real vive en 2 e2e
