@@ -81,14 +81,17 @@ class Fixture(unittest.TestCase):
 
 
 class CacheArbolBaseTest(Fixture):
-    def test_cache_arbol_hereda_gate_base_y_da_via(self):
+    def test_cache_arbol_hereda_gate_base_pero_no_da_via(self):
         self._fila(resultado="ok", tree=TREE, gate_base=G)
         fila = self._reutilizado()
         self.assertIsNotNone(fila)
         self.assertEqual((fila["resultado"], fila["motivo"]), ("cache", "cache-arbol"))
         self.assertEqual(fila["origen"], ORIGEN)
         self.assertEqual(fila.get("gate_base"), G)
-        # La fila heredada alimenta la via rapida sobre main avanzado sin solape.
+        # LINEA-GATE-COMBINADO (dueño 2026-11-24): la fila heredada es
+        # `cache` y ya no alimenta la vía rápida de mergear (`sin-gate`); la
+        # herencia de `gate_base` queda como auditoría. El reúso del árbol
+        # verde sigue pasando por el caché por árbol, no por `_gate_base_de`.
         with open(self.gates, "a", encoding="utf-8") as f:
             import gestion
             nombre = os.path.basename(os.path.abspath(self.project))
@@ -99,7 +102,7 @@ class CacheArbolBaseTest(Fixture):
              patch.object(dw_gate, "_ancestor", side_effect=self._ancestor):
             pasa, g, _detalle = dw_gate._via_sin_regate(
                 self.project, self.pr, HEAD, MAIN)
-        self.assertEqual((pasa, g), (True, G))
+        self.assertEqual((pasa, g), (False, "sin-gate"))
 
     def test_origen_sin_gate_base_no_inventa(self):
         self._fila(resultado="ok", tree=TREE)
