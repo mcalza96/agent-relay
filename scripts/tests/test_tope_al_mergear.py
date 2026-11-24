@@ -18,6 +18,8 @@ y `tope-nucleo.txt` exento del files-check solo si los blobs prueban que
 baja topes y saca excepciones (nunca sube ni agrega).
 """
 import ast
+import contextlib
+import json
 import os
 import subprocess
 import sys
@@ -29,6 +31,8 @@ from unittest import mock
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import inbox  # noqa: E402
+import pr_watch  # noqa: E402
 import test_harness_tope as tope  # noqa: E402
 from dw import registro as dw_registro  # noqa: E402
 from integracion import integracion  # noqa: E402
@@ -374,6 +378,193 @@ class FilesEnDiffTopeTest(unittest.TestCase):
             raise ValueError("git roto")
         with mock.patch.object(dw_registro, "git", side_effect=git_roto):
             self.assertFalse(dw_registro._tope_nucleo_solo_achica("/repo", _MAIN, _HEAD))
+
+
+# R3 (M-770): `registrar-pr` baja los topes EN EL HEAD y registra ese head, sin
+# que ningún dev toque el txt. Ningún test lanza procesos: `git`, `line`,
+# `pr_watch` y las fases del registro se sustituyen por dobles; la línea y el
+# recibo viven en un tempdir. El candado de abajo FALLA sobre la base (sin el
+# flujo) porque el head registrado sigue siendo el de la entrega.
+_VIEJO = "b" * 40
+_NUEVO = "f" * 40
+_MAIN_R3 = "c" * 40
+_BLOB_VIEJO = "# cabecera\nscripts/chico.py:1180\nscripts/inbox.py:1660\n"
+
+
+class AjusteDeTopesTest(unittest.TestCase):
+    """Helpers puros del ajuste: bajar, sacar excepción, nunca subir, idempotente."""
+
+    def test_baja_de_1180_a_1100(self):
+        contenido, cambios = dw_registro._ajuste_topes(
+            _BLOB_VIEJO, {"scripts/chico.py": 1100, "scripts/inbox.py": 1660})
+        self.assertEqual(dw_registro._lineas_topes(contenido)["scripts/chico.py"], 1100)
+        self.assertNotIn("1180", contenido)
+        self.assertEqual(cambios, [("scripts/chico.py", 1180, 1100)])
+
+    def test_saca_excepcion_que_ya_cabe_en_mil(self):
+        contenido, cambios = dw_registro._ajuste_topes(
+            _BLOB_VIEJO, {"scripts/chico.py": 999, "scripts/inbox.py": 1660})
+        self.assertNotIn("scripts/chico.py", dw_registro._lineas_topes(contenido))
+        self.assertEqual(cambios, [("scripts/chico.py", 1180, None)])
+
+    def test_nunca_sube_tope(self):
+        contenido, cambios = dw_registro._ajuste_topes(
+            _BLOB_VIEJO, {"scripts/chico.py": 1200, "scripts/inbox.py": 1660})
+        self.assertEqual(contenido, _BLOB_VIEJO)
+        self.assertEqual(cambios, [])
+
+    def test_idempotente_cuando_ya_esta_bajado(self):
+        ajustado, _ = dw_registro._ajuste_topes(
+            _BLOB_VIEJO, {"scripts/chico.py": 1100, "scripts/inbox.py": 1660})
+        de_nuevo, cambios = dw_registro._ajuste_topes(
+            ajustado, {"scripts/chico.py": 1100, "scripts/inbox.py": 1660})
+        self.assertEqual(de_nuevo, ajustado)
+        self.assertEqual(cambios, [])
+
+    def test_ruta_que_desaparecio_no_se_borra(self):
+        contenido, cambios = dw_registro._ajuste_topes(
+            _BLOB_VIEJO, {"scripts/inbox.py": 1660})
+        self.assertEqual(contenido, _BLOB_VIEJO)
+        self.assertEqual(cambios, [])
+
+    def test_tamanos_son_del_head_no_del_disco(self):
+        def falso(project, *args):
+            if args[:2] == ("ls-tree", "-r"):
+                return "scripts/chico.py\nscripts/tests/test_x.py\nscripts/nota.md\n"
+            if args[:1] == ("show",):
+                return "\n".join(["x = 1"] * 1100)
+            raise AssertionError(f"git inesperado: {args}")
+        with mock.patch.object(dw_registro, "git", side_effect=falso):
+            self.assertEqual(dw_registro._tamanos_en_head("/repo", _VIEJO),
+                             {"scripts/chico.py": 1100})
+
+    def test_subject_aceptado_por_el_guardia_de_linea(self):
+        subject = dw_registro._subject_ajuste([("scripts/chico.py", 1180, 1100)])
+        self.assertTrue(subject.startswith(dw_registro._AJUSTE_TOPE), subject)
+
+
+class BajaTopeEnRegistroTest(unittest.TestCase):
+    """Candado M-770: 1180→1100 termina registrada con tope 1100 sin tocar el txt."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        base = Path(self.tmp.name)
+        self.root = base / "inbox"
+        (self.root / ".lanzar").mkdir(parents=True)
+        (self.root / ".lineas").mkdir()
+        self.gestion = base / "gestion"
+        (self.gestion / ".sesiones").mkdir(parents=True)
+        self.project = str(base / "app")
+        Path(self.project).mkdir()
+        self.dir_linea = base / "linea-n"
+        (self.dir_linea / "scripts").mkdir(parents=True)
+        (self.dir_linea / "scripts" / "tope-nucleo.txt").write_text(
+            _BLOB_VIEJO, encoding="utf-8")
+        self.linea = {"id": "linea-n", "linea": "n", "pm": "PM-test",
+                      "project": self.project, "branch": "pm/n", "base": "a" * 40,
+                      "gestion": str(self.gestion), "directory": str(self.dir_linea),
+                      "status": "open"}
+        (self.root / ".lineas" / "n.json").write_text(json.dumps(self.linea), encoding="utf-8")
+        self.entry = {"id": "T-N--PM-test--001", "project": self.project,
+                      "branch": "dev/T-N", "base": "a" * 40, "gestion": str(self.gestion),
+                      "directory": str(base / "wt"), "session": "ses_T-N",
+                      "linea": "n", "ticket": "T-N", "pm": "PM-test"}
+        self.observado = {"pr": 7, "pr_repo": "owner/app", "pr_branch": "pm/n",
+                          "pr_head": _VIEJO}
+        self.llamadas = []
+        self.encolar = mock.Mock(return_value={"id": "G-R3"})
+        self.sin_blob = False
+        self.local_distinto = False
+
+    def _git(self, project, *args):
+        self.llamadas.append(args)
+        if args[:1] == ("fetch",):
+            return ""
+        if args == ("rev-parse", "refs/remotes/origin/main"):
+            return _MAIN_R3
+        if args == ("rev-parse", "HEAD"):
+            return "1" * 40 if self.local_distinto else _VIEJO
+        if args == ("rev-parse", _VIEJO):
+            return _VIEJO
+        if args == ("show", f"{_VIEJO}:{dw_registro._TOPE_NUCLEO}"):
+            if self.sin_blob:
+                raise ValueError("path does not exist in head")
+            return _BLOB_VIEJO
+        if args == ("show", f"{_NUEVO}:{dw_registro._TOPE_NUCLEO}"):
+            return (self.dir_linea / "scripts" / "tope-nucleo.txt").read_text(encoding="utf-8")
+        if args[:2] == ("ls-tree", "-r"):
+            return "scripts/chico.py\nscripts/inbox.py\n"
+        if args[:1] == ("show",):
+            n = 1100 if args[1].endswith("chico.py") else 1660
+            return "\n".join(["x = 1"] * n)
+        return ""
+
+    def _registrar(self):
+        data = {k: self.entry[k] for k in
+                ("id", "project", "branch", "base", "gestion", "directory", "session")}
+        data.update(status="delivered", commit="e" * 40, linea="n")
+        inbox.write_request(str(dw_registro.receipt(str(self.root), self.entry["id"])), data)
+        parches = [
+            mock.patch.object(dw_registro, "_entry", return_value=self.entry),
+            mock.patch.object(dw_registro, "_pedidos_de_pr", return_value=[]),
+            mock.patch.object(dw_registro, "_pr_registration",
+                              return_value=dict(self.observado)),
+            mock.patch.object(dw_registro, "git", side_effect=self._git),
+            mock.patch.object(dw_registro, "_traer_revision", return_value=None),
+            mock.patch.object(dw_registro, "_exigir_linea_solo_codigo", return_value=None),
+            mock.patch.object(dw_registro, "_exigir_adapters_en_files", return_value=False),
+            mock.patch.object(dw_registro, "_rechazo_congela", return_value=None),
+            mock.patch.object(dw_registro, "_exigir_files_en_diff_de_pr", return_value=None),
+            mock.patch.object(dw_registro, "_ancestor", return_value=True),
+            mock.patch.object(dw_registro, "_solapado_con_otro_pr", return_value=None),
+            mock.patch.object(dw_registro, "_rojo_sin_fix", return_value=None),
+            mock.patch.object(dw_registro, "_gate_reutilizado", return_value=None),
+            mock.patch("gate_cola.encolar", self.encolar),
+            mock.patch("despliegue.cupo", return_value=1),
+            mock.patch.object(pr_watch, "pull_identity",
+                              return_value=dict(self.observado, pr_head=_NUEVO)),
+            mock.patch.object(inbox, "launch_lock", return_value=contextlib.nullcontext()),
+            mock.patch("despliegue.aviso", return_value=""),
+            mock.patch.object(dw_registro, "_mover_fila_reported", return_value=None),
+            mock.patch.object(dw_registro, "_avisar_pr_al_po", return_value=None),
+        ]
+        with contextlib.ExitStack() as pila:
+            for parche in parches:
+                pila.enter_context(parche)
+            return dw_registro.register_pr(str(self.root), self.entry["id"], 7, _VIEJO,
+                                           via_linea=True)
+
+    def test_archivo_baja_de_1180_a_1100_termina_registrado_con_tope_1100(self):
+        """Candado M-770: en base FALLA (registra el head viejo); con el flujo, verde."""
+        resultado = self._registrar()
+        self.assertEqual(resultado["pr_head"], _NUEVO)
+        self.assertIn(("push", "origin", "pm/n"), self.llamadas)
+        commits = [a for a in self.llamadas if a[:1] == ("commit",)]
+        self.assertEqual(len(commits), 1)
+        self.assertEqual(commits[0][1:3], ("--only", dw_registro._TOPE_NUCLEO))
+        self.assertTrue(commits[0][-1].startswith(dw_registro._AJUSTE_TOPE), commits[0])
+        # Nadie tocó el txt a mano: lo reescribió el flujo desde el blob del head.
+        ajustado = dw_registro._lineas_topes(
+            (self.dir_linea / "scripts" / "tope-nucleo.txt").read_text(encoding="utf-8"))
+        self.assertEqual(ajustado["scripts/chico.py"], 1100)
+        self.assertEqual(ajustado["scripts/inbox.py"], 1660)
+
+    def test_gate_se_encola_sobre_el_head_ajustado(self):
+        self._registrar()
+        self.encolar.assert_called_once()
+        self.assertEqual(self.encolar.call_args.kwargs["sha"], _NUEVO)
+
+    def test_sin_blob_de_topes_no_crea_commit(self):
+        self.sin_blob = True
+        resultado = self._registrar()
+        self.assertEqual(resultado["pr_head"], _VIEJO)
+        self.assertFalse([a for a in self.llamadas if a[:1] in (("commit",), ("push",))])
+
+    def test_worktree_fuera_del_head_falla_cerrado(self):
+        self.local_distinto = True
+        with self.assertRaisesRegex(ValueError, "no está en el head"):
+            self._registrar()
 
 
 if __name__ == "__main__":
