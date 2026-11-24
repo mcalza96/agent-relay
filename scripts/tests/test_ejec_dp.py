@@ -547,7 +547,7 @@ class OportunidadesTest(unittest.TestCase):
         lineas, _ = self.diagnostico()
         self.assertFalse(any("lanzable: QQ-1" in line for line in lineas))
 
-    def test_pm_con_dev_corriendo_no_es_libre(self):
+    def test_pm_con_dev_corriendo_sigue_lanzable(self):
         inbox.send(self.root, "PM-a", "PO", '[aviso] hola', "2026-11-19 10:00 -0300")
         self.fila("QQ-1", estado="open 2026-11-19", dep="QQ-0")
         self.ticket("QQ-1", ["scripts/a.py"])
@@ -558,7 +558,9 @@ class OportunidadesTest(unittest.TestCase):
             f.write(json.dumps({"pm": "PM-a", "ticket": "QQ-1",
                                 "session": "ses-A"}) + "\n")
         lineas, _ = self.diagnostico()
-        self.assertFalse(any("lanzable: QQ-1" in line for line in lineas))
+        # CUPO-REAL (dueño 2026-11-23): sin tope por PM, el dev en vuelo no
+        # bloquea el ticket siguiente (antes: no era lanzable).
+        self.assertTrue(any("lanzable: QQ-1" in line for line in lineas))
 
     def test_traba_solo_si_dependencia_murio(self):
         inbox.send(self.root, "PM-a", "PO", '[aviso] hola', "2026-11-19 10:00 -0300")

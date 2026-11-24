@@ -37,12 +37,17 @@ import relay  # noqa: E402
 import wake_nucleo  # noqa: E402
 
 MAX_GLOBAL = wake_nucleo.MAX_GLOBAL  # un solo tope, definido en el nucleo
-# Nombre del harness propio y observaciones que leen su DB/claims: los inyecta
-# el adapter al cargarse (ver adapters/opencode/lanzar.py). Ninguno es una
-# decisión de política: son datos y observaciones del runtime. El núcleo no
-# nombra ni resuelve la ruta de la base de ningún harness: `db_path` es una
-# opción opaca que el adapter acepta o resuelve por su cuenta.
-PROPIO = None
+# Harness por defecto para los pedidos sin campo `harness` (históricos y
+# reencolados viejos): una sola fuente, el mismo valor en todo proceso
+# (núcleo, `check`, `lanzables`, lanzador, tests), sin depender del orden de
+# importación. Es "opencode" porque el servicio productivo despacha por el
+# plugin de opencode (`adapters/opencode/lanzar.py`): con este valor el cupo
+# que calcula `check` coincide con el que ve el lanzador (CUPO-REAL: el
+# `None` anterior dejaba `desconocido` y un cupo fantasma de 10/10).
+# Decisión del dueño (el ticket): sin clave de configuración nueva; el
+# adapter ya no lo inyecta. Excepción al candado HARNESS-PUERTO, ver
+# `scripts/harness-menciones.txt`.
+PROPIO = "opencode"
 ADAPTERS = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "adapters"))
 
 # LANZAR-PARALELO (dueño M-1610, PO M-1612): tick.log sin rotación llegó a
