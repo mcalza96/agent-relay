@@ -150,6 +150,15 @@ def _iso(ms) -> str:
         return ""
 
 
+# DEV-TOKENS (R5): la traducción de la base vive en `detalle_sesion.py`
+# (módulo propio); acá solo se importa por ruta y se delega (D-42).
+_detalle_spec = _ilu.spec_from_file_location(
+    "opencode_detalle_sesion",
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "detalle_sesion.py"))
+_detalle_mod = _ilu.module_from_spec(_detalle_spec)
+_detalle_spec.loader.exec_module(_detalle_mod)
+
+
 def _relevos_acreditados(root: str) -> dict:
     """{id_viejo: buzon} de relevos anotados en `.wakes.log`.
 
@@ -437,6 +446,19 @@ class Opencode(puerto.Harness):
                     cuando = None
             return {"prompt": prompt, "herramientas": herramientas, "shell": shell,
                     "cuando": _iso(cuando)}
+        finally:
+            try:
+                db.close()
+            except Exception:
+                pass
+
+    # -- historial ------------------------------------------------------
+    def detalle_sesion(self, sid: str) -> dict:
+        """Turnos, contexto, tokens y herramientas (DEV-TOKENS, solo lectura)."""
+        puerto.exigir(self._capacidades, puerto.HISTORIAL, "detalle_sesion")
+        db = self._db()
+        try:
+            return _detalle_mod.detalle(db, sid)
         finally:
             try:
                 db.close()

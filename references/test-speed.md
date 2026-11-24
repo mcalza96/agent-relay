@@ -20,8 +20,8 @@ Test time must not grow with every bug. The rule is enforced in code, not in pro
 
   | Who | Runs | Budget |
   |---|---|---|
-  | Dev | unit tests of the touched module | seconds |
-  | PR gate | tests that import the change directly (full suite only for shared files or non-.py) | — |
+  | Dev | unit tests of the touched module (`-p`/`-k` or the affected-module list) | seconds |
+  | Gate (`entregar`/`registrar-pr`) | the full suite, once per tree | — |
   | main after merge | everything, non-blocking, alerts on red | 300 s at load < 10 |
 
 - **Budgets:** 0.5 s per unit test (`[presupuesto-unitario]`), 10 s per test (`[tope-por-test]`).
@@ -51,8 +51,9 @@ $ grep -n "FAIL\|ERROR" /tmp/suite.txt
 
 ## Don't repeat, don't poll
 
-- Run the full suite once per ticket, until the first green. After that, run only the files the
-  change touches, until the closing verification. The PM re-runs everything anyway.
+- The full suite runs once per tree, in the gate. The dev runs only the affected files
+  (`-p`/`-k` or the affected-module list), until the closing verification. The PM verifies
+  with the gate row and never re-runs the suite. The PM re-runs everything anyway.
 - Never wait with `sleep N` in a loop. Wait once, in the foreground: `wait <pid>`, the command
   itself with a long enough timeout, or a script that blocks on its own lock. If it takes longer
   than the timeout, raise the timeout.

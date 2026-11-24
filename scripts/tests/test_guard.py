@@ -164,7 +164,14 @@ class GuardGitTest(unittest.TestCase):
             (f"git -C {S} fetch origin && git -C {S} status --short", "", False),
             (f"cd {S} && python3 -m unittest discover -s scripts/tests", "", False),
             (f"python3 {S}/scripts/inbox.py read inbox PO", "", False),
+            (f"python3 {S}/scripts/inbox.py read inbox PO", "", False),
             ("git reset --hard origin/main", "/Users/u/.scrum-worktrees/agent-relay/x", False),
+            # GUARD-SKILL-SEGMENTO (2026-11-24): por segmento. Destructivo en un
+            # segmento y skill en otro no bloquea (falso positivo M-1161).
+            ("rm -rf inbox && python3 " + S + "/scripts/dev_worktree.py entregar /g/inbox --pedido X --commit " + "a" * 40, "", False),
+            ("rm -rf /tmp/x && echo 'skills/scrum-kanban-agents ok'", "", False),
+            (f"cd {S} && git reset --hard origin/main", "", True),
+            (f"rm -rf /tmp/x && rm -rf {S}/tmp", "", True),
         ]
         script = (
             f"const g = await import({json.dumps(os.path.abspath(GUARD))});"
@@ -176,6 +183,33 @@ class GuardGitTest(unittest.TestCase):
             text=True,
         )
         self.assertEqual(json.loads(actual), [b for _, _, b in cases])
+
+    def test_skill_instalada_mensaje_nombra_el_segmento(self):
+        # GUARD-SKILL-SEGMENTO (2026-11-24, alcance 2): el mensaje dice cuál
+        # segmento disparó la regla.
+        lib = os.path.abspath(os.path.join(os.path.dirname(GUARD), "../lib/shell_guard.js"))
+        script = (f"const g = await import({json.dumps(lib)});"
+                  "const [cmd, workdir] = JSON.parse(process.argv[1]);"
+                  "try { g.enforceSkillInstalada('/tmp/no-write', {tool:'shell',sessionID:'s',"
+                  "input:{command:cmd,workdir}}); console.log('pasa'); }"
+                  "catch(e) { console.log(e.message); }")
+        casos = [
+            ("git -C /Users/u/.claude/skills/scrum-kanban-agents reset --hard && echo ok", "",
+             "bloqueado: skill-instalada (segmento:",
+             "git -C /Users/u/.claude/skills/scrum-kanban-agents reset --hard"),
+            ("rm -rf inbox && python3 /Users/u/.claude/skills/scrum-kanban-agents/scripts/dev_worktree.py entregar /g --pedido X",
+             "", "pasa", None),
+        ]
+        for cmd, workdir, esperado, segmento in casos:
+            with self.subTest(cmd=cmd):
+                out = subprocess.check_output(
+                    ["node", "--input-type=module", "-e", script, json.dumps([cmd, workdir])],
+                    text=True)
+                if esperado == "pasa":
+                    self.assertEqual(out.strip(), "pasa")
+                else:
+                    self.assertIn(esperado, out)
+                    self.assertIn(segmento, out)
 
     def test_mensaje_buzon_con_dolar_expandido(self):
         # 2026-11-18: M-58 llegó como «US/bin/zsh,40»: el shell expandió $0 dentro de comillas dobles.
