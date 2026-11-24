@@ -34,7 +34,7 @@ class MejoraTests(unittest.TestCase):
         salida_previa = """observa: <gestion>
 1 segundo-plano: CIEGO (falta inbox/.bloqueos.log; registro mínimo: el guard ya escribe `fecha sid \"cmd\" regla`)
 2 guard-otras-reglas: CIEGO (falta inbox/.bloqueos.log; registro mínimo: el guard ya escribe `fecha sid \"cmd\" regla`)
-3 gate: gates=0 mediana_s=None max_s=None rojos=0; cache: CIEGO (falta registro de aciertos en mergear/cerrar; registro mínimo: fila en gates.jsonl con etapa=gate y cache=hit|miss)
+3 gate: gates=0 mediana_s=None max_s=None rojos=0 (sin_fallos=0 top=-); cache: CIEGO (falta registro de aciertos en mergear/cerrar; registro mínimo: fila en gates.jsonl con etapa=gate y cache=hit|miss)
 4 candado: CIEGO (falta duración de launch_lock; registro mínimo: línea por toma y suelta en .lanzar/candado.log: `<stamp> toma|suelta <pedido>`)
 5 tick: CIEGO (falta inbox/.lanzar/tick.log; registro mínimo: el lanzador ya escribe `tick omitido …`)
 6 vigilante: CIEGO (falta .vigilante-turnos.log; registro mínimo: `<stamp> destrabe|interrupcion <sesion> <ticket|motivo>` (una línea por evento))

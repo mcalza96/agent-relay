@@ -127,7 +127,7 @@ def fila_esperada():
                          "bash:pytest": {"n": 1, "s": 3.0},
                          "read": {"n": 1, "s": 0.0}},
         "shell_exit_no_cero": 1,
-        "segundo_plano_espera_s": 0,
+        "bloqueo_primera_vez": 0,
         "firmas": [{"clase": "compactacion", "clave": "compaction", "n": 1,
                     "evidencia": []}],
         "archivo": f".sesiones/{mes}/ses_dev1.jsonl.gz",
