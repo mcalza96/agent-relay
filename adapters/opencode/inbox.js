@@ -22,7 +22,7 @@
 // sobrevive al turno. Tope: 10 devs en la máquina, sin tope por PM (documentado en lanzar.py).
 import { createHash } from "node:crypto";
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, linkSync, readFileSync, realpathSync, renameSync, rmSync, watch, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, linkSync, readFileSync, realpathSync, renameSync, rmSync, watch, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -43,6 +43,35 @@ export function pidVivo(pid) {
                           { encoding: "utf8", timeout: 5000 }).trim();
   } catch { return true; } // sin ps no declaramos muerto a nadie
   return !estado.startsWith("Z");
+}
+
+// COSTO-FONDO: medición única de las tareas de fondo. Cada tick del líder
+// agrega una línea a <gestion>/.sesiones/costo-fondo.jsonl (tarea, inicio en
+// s, duración en ms, resultado, ppid); `scripts/costo_fondo.py resumen` lo
+// resume por tarea. Best-effort: nunca bloquea el plugin.
+const REAP_INTERVALO_S = 600; // = umbrales.reap_intervalo_s (test_costo_fondo lo fija)
+export function debeCorrerReap(buzon) {
+  // La pasada que se va a omitir no arranca Python: la misma regla que
+  // `wake._reap_debe_correr`, leída aquí antes de lanzar el proceso.
+  try {
+    const txt = readFileSync(join(dirname(buzon), ".sesiones", "reap.jsonl"), "utf8");
+    const lineas = txt.trim().split("\n");
+    for (let i = lineas.length - 1; i >= 0; i--) {
+      let f;
+      try { f = JSON.parse(lineas[i]); } catch { continue; }
+      if (f && f.buzon === buzon && typeof f.ts === "number") {
+        return Date.now() / 1000 - f.ts >= REAP_INTERVALO_S;
+      }
+    }
+  } catch {}
+  return true; // sin fila: el reap corre (disponibilidad manda)
+}
+function anotarTick(buzon, t0, resultado) {
+  try {
+    appendFileSync(join(dirname(buzon), ".sesiones", "costo-fondo.jsonl"),
+      JSON.stringify({ tarea: "tick", inicio_s: t0 / 1000,
+        duracion_ms: Date.now() - t0, resultado, ppid: process.ppid }) + "\n");
+  } catch {}
 }
 
 export function createInbox(PROJECT) {
@@ -194,17 +223,22 @@ return {
     arm();
     setInterval(() => {
       arm();
+      const t0 = Date.now();
       const buz = root();
-      if (!existsSync(buz) || !esLider(buz)) return; // una sola instancia corre el barrido
+      if (!existsSync(buz) || !esLider(buz)) { anotarTick(buz, t0, "omitido: no-lider"); return; } // una sola instancia corre el barrido
       run("python3", LANZAR, buz, "--repo", PROJECT);   // the retry re-evaluates freed caps
       try {
         // REAP-COSTO: PROJECT es la instancia líder, a veces un worktree de dev.
         // scrum-dev.json de ese gitdir declara el checkout principal; el reap
         // debe mirar los commits de ESE repo, no los del worktree.
+        // COSTO-FONDO: la pasada que se va a omitir no arranca Python: con el
+        // intervalo sin vencer no se lanza `despertar --reap` (ningún proceso).
+        if (!debeCorrerReap(buz)) { anotarTick(buz, t0, "hizo: reap-omitido-intervalo"); return; }
         const repoReap = devWorktree(PROJECT)?.project || PROJECT;
         const [cmd, ...args] = relayCmdPara(PROJECT, RELAY, "despertar", "--reap", repoReap);
         run(cmd, ...args); // the registered app repo, never the instance folder
       } catch {}
+      anotarTick(buz, t0, "hizo");
     }, 60_000);
     await api.session.hook("context", async (req) => {
       try {
