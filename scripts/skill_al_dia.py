@@ -14,9 +14,10 @@ claro y avisa al PO por buzón, una sola vez por sha de origin/main. En modo
 binario (corre desde relay.pyz) no hay checkout que comparar: la vía es
 `relay update` contra la última release.
 
-Capa 3: cuando la versión cambia, deja en el buzón de cada sesión gestionada
-activa «skill actualizada a <sha>: relee SKILL.md y <refs>», con la lista de
-.md cambiados entre las dos versiones.
+Capa 3: cuando la versión cambia CON .md cambiados, deja en el buzón de cada
+sesión de rol registrada (PO/PM-*, la fuente de `wake.py --pm`) «skill
+actualizada a <sha>: relee SKILL.md y <refs>», con la lista de .md cambiados.
+Sin .md cambiados no se envía nada: un avance sin texto no despierta a nadie.
 
 Solo `sincronizar()` toca la red (el fetch); `verificar()` y el resto son
 locales (rev-parse, rev-list, status, merge de un ref ya traído, diff entre
@@ -32,11 +33,12 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import roles  # noqa: E402 -- punto único de edición del buzón del rol
 
 REMOTO = "refs/remotes/origin/main"
 RAMA_ESPERADA = "main"
 REMITENTE = "relay"
-DESTINO_BLOQUEO = "PO"
+DESTINO_BLOQUEO = roles.po()
 
 _MENSAJE_ATRASADA = "[bloqueo] skill atrasada en %d commits y no se puede avanzar: %s"
 _MARCA_BLOQUEO = ".skill-al-dia-bloqueo"
@@ -78,8 +80,18 @@ def _raiz_buzon() -> str | None:
 
 
 def _buzones(raiz: str) -> list:
+    """Buzones con sesión registrada de rol: la fuente que usa `wake.py --pm`.
+
+    Solo PO/PM-* (`pm_sessions.managed`) con entrada en `.pm-sessions.json`
+    (`pm_sessions.registry`): quedan fuera los buzones de dev, los de sistema
+    y cualquier otro harness sin sesión de rol. Las sesiones sin registrar no
+    se despiertan.
+    """
     import inbox
-    return inbox.mailboxes(raiz)
+    import pm_sessions
+    registro = pm_sessions.registry(raiz)
+    return [b for b in inbox.mailboxes(raiz)
+            if pm_sessions.managed(b) and b in registro]
 
 
 def _enviar(raiz: str, to: str, texto: str) -> None:
@@ -123,13 +135,13 @@ def md_cambiados(git, skill: str, viejo: str, nuevo: str) -> list:
 
 
 def texto_actualizada(sha: str, mds: list) -> str:
-    """Aviso de capa 3 con el sha y la lista de .md cambiados."""
+    """Aviso de capa 3 con el sha y la lista de .md cambiados. '' si no hay .md."""
     resto = [m for m in mds if m != "SKILL.md"]
     if resto:
         return "[aviso] skill actualizada a %s: relee SKILL.md y %s" % (sha, ", ".join(resto))
     if "SKILL.md" in mds:
         return "[aviso] skill actualizada a %s: relee SKILL.md" % sha
-    return "[aviso] skill actualizada a %s: relee SKILL.md (sin cambios en .md)" % sha
+    return ""
 
 
 def _ya_avisado(raiz: str, sha: str) -> bool:
@@ -184,13 +196,18 @@ def _avisar_actualizada(enviar, buzones, raiz_buzon: str | None,
         enviar = _enviar
     if buzones is None:
         buzones = _buzones
+    mds = md_cambiados(git, skill, viejo, nuevo)
+    if not mds:
+        return
+    texto = texto_actualizada(nuevo, mds)
+    if not texto:
+        return
     try:
         destinos = buzones(raiz_buzon)
     except Exception:
         return
     if not destinos:
         return
-    texto = texto_actualizada(nuevo, md_cambiados(git, skill, viejo, nuevo))
     for to in destinos:
         try:
             enviar(raiz_buzon, to, texto)

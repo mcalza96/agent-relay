@@ -797,7 +797,7 @@ def mergear(root: str, request_id: str | None, pr: int | None, db_path: str,
                 raise ValueError("indica --pedido o --pr")
             found = _pedidos_de_pr(root, pr)
             if not found:
-                return retoque(root, pr, candados_ok, sin_rojo=sin_rojo)
+                raise ValueError(f"PR #{pr} sin pedido: no hay retoque propio; crea el pedido con un PM")
             lineas = {_entry(root, i).get("linea") for i in found}
             if len(lineas) == 1 and None not in lineas:
                 return _mergear_linea(root, lineas.pop(), found, pr, db_path, candados_ok, head=head, merge_auto=merge_auto, _pedido=_pedido)
@@ -828,9 +828,9 @@ def mergear(root: str, request_id: str | None, pr: int | None, db_path: str,
                                     db_path, candados_ok)
 
 
-# Dueño 2026-11-16 (P2, opción B): del 13 al 16/11 el PO hizo 13 de 28 PR con retoques propios y los
-# mergeó con gh pr merge, sin gate. Se legaliza el carril con candado: un PR sin pedido entra por
-# mergear si agrega hasta TOPE_RETOQUE líneas (las borradas no cuentan) y su head pasa el gate.
+# PO-TECNICO (dueño 2026-11-24): sin retoque propio; `mergear` rechaza el PR sin pedido
+# con un mensaje que manda a crear el pedido con un PM. `retoque()` queda sin llamadores
+# en el flujo (solo sus tests directos, fuera de Files).
 TOPE_RETOQUE = 150
 
 

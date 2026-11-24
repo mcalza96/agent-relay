@@ -22,6 +22,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import build  # noqa: E402 -- exige python3 >= mínimo antes de publicar
 import dev_worktree  # noqa: E402 -- identidad central del worktree
+import roles  # noqa: E402 -- buzón del rol PO-TECNICO
 
 RELEASES = "mcalza96/agent-relay-releases"
 
@@ -62,7 +63,7 @@ def rol_sesion(repo: Path) -> tuple[str | None, str | None]:
         except OSError:
             pass
     buzon = os.environ.get("AGENT_RELAY_BUZON", "").strip()
-    if buzon == "PO":
+    if buzon == roles.po(repo):
         return "po", "AGENT_RELAY_BUZON"
     if buzon.startswith("PM-"):
         return "pm", "AGENT_RELAY_BUZON"

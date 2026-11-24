@@ -27,6 +27,7 @@ import harness as puerto  # noqa: E402
 import inbox  # noqa: E402
 import pid_vivo  # noqa: E402
 import pm_sessions  # noqa: E402
+import roles  # noqa: E402
 import umbrales  # noqa: E402
 
 BLOQUEO_LOG = ".wake-bloqueos.log"
@@ -46,7 +47,7 @@ def _notify_po_bloqueo(root: str, pm: str, msgs: list, reason: str) -> None:
     # Solo se escala lo que el PO puede resolver: el buzón de un PM sin sesión o atrasado. Ni el PO
     # (una alerta no genera otra sobre sí misma) ni buzones sin sesión opencode por diseño
     # (claude-code, pr-watch, devs ya cerrados): 2026-11-09..13 fueron 56 alertas de ruido.
-    if pm == "PO" or not pm_sessions.managed(pm):
+    if pm == roles.po(root) or not pm_sessions.managed(pm):
         return
     with open(os.path.join(root, BLOQUEO_LOG), "a+", encoding="utf-8") as f:
         fcntl.flock(f, fcntl.LOCK_EX)
@@ -57,7 +58,7 @@ def _notify_po_bloqueo(root: str, pm: str, msgs: list, reason: str) -> None:
             if key in sent:
                 continue
             try:
-                inbox.send(root, "PO", "wake", f"[bloqueo] {pm} {m.id} {reason} ({m.sent}). "
+                inbox.send(root, roles.po(root), "wake", f"[bloqueo] {pm} {m.id} {reason} ({m.sent}). "
                            "Revisa su sesión o reasigna el mensaje.")
             except Exception as e:
                 log(root, pm, f"bloqueo PO failed {m.id}: {e}")
@@ -509,7 +510,7 @@ CUOTA_PREFIJO = ".cuota-"
 # ASISTENTE-DUENO: destinatarios fijos salvo el asistente, que se antepone
 # en `atender_cuota` desde la configuración (`al_dueno.asistente`, default
 # `claude`): aquí no hay literal del buzón del asistente.
-CUOTA_DESTINATARIOS = ("PO",)
+CUOTA_DESTINATARIOS = (roles.po(),)
 _CUOTA_ANOTADA: set[tuple] = set()  # una linea por episodio, no por buzón
 
 

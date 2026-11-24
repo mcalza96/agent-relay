@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync, statSync } from "node:fs";
-import { basename, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { devWorktree, raizGestion, sesionTokens } from "./gestion.js";
 
@@ -379,6 +379,21 @@ export function enforceSesionRelevada(root, event, projectDir) {
     `dev_worktree que muta, git push, escrituras en gestión) está bloqueado.`);
 }
 
+// PO-TECNICO: punto único de edición del buzón del rol (scripts/roles.py).
+// Se resuelve una vez por proceso y se cachea; si no se puede resolver se
+// devuelve null y esPO es falso (el guard nunca bloquea por una duda).
+let _poBuzon;
+function poBuzon(root) {
+  if (_poBuzon !== undefined) return _poBuzon;
+  _poBuzon = null;
+  try {
+    const roles = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "scripts", "roles.py");
+    const salida = execFileSync("python3", [roles, root || ""], { encoding: "utf8", timeout: 20000 }).trim();
+    if (salida) _poBuzon = salida;
+  } catch {}
+  return _poBuzon;
+}
+
 export function enforcePublicarSoloDueno(root, event, projectDir) {
   if (event.tool !== "shell" && event.tool !== "bash") return;
   const command = event.input?.command || "";
@@ -386,7 +401,8 @@ export function enforcePublicarSoloDueno(root, event, projectDir) {
   const rol = rolPregunta(event.sessionID || "unknown", projectDir, root);
   // DIST-PUBLICAR-R3: «solo el dueño publica» incluye al PO con buzón
   // (rolPregunta no lo reconoce y lo usan otras reglas: no se toca).
-  const esPO = (process.env.AGENT_RELAY_BUZON || "").trim() === "PO";
+  const po = poBuzon(root);
+  const esPO = po !== null && (process.env.AGENT_RELAY_BUZON || "").trim() === po;
   if (rol.rol !== "dev" && rol.rol !== "pm" && !esPO) return;
   const nombre = rol.rol ?? "po";
   const detalle = rol.detalle ?? "AGENT_RELAY_BUZON";
