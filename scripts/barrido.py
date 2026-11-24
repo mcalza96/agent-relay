@@ -31,6 +31,11 @@ LINEA_ABANDONADA_DIAS = 3
 
 _RESTOS_AVISO = ".barrido-restos"
 
+# FONDO-UNICO f3: el plugin deja `<buzon>/.correo-<PM>` («hay correo en <buzón>»)
+# en vez de lanzar un Python por escritura. Prefijo único, sin carpeta nueva:
+# un archivo directo en el buzón no dispara el watcher del plugin (filtro *.md).
+MARCA_CORREO = ".correo-"
+
 
 def _git(project: str, *args: str) -> str | None:
     """`git -C project ...` o None si falla (best-effort: un proyecto roto no tumba el barrido)."""
@@ -247,6 +252,43 @@ def _sincronizar_skill(root: str) -> list[str]:
     return [f"skill-al-dia: {aviso}"] if aviso else []
 
 
+def marcas_correo(root: str) -> list[str]:
+    """Buzones marcados por el plugin: `os.listdir`, sin procesos (FONDO-SUB10)."""
+    try:
+        nombres = os.listdir(root)
+    except OSError:
+        return []
+    return sorted(n[len(MARCA_CORREO):] for n in nombres
+                  if n.startswith(MARCA_CORREO) and len(n) > len(MARCA_CORREO))
+
+
+def atender_marcas_correo(root: str) -> list[str]:
+    """Atiende en la vuelta barata las marcas «hay correo en <buzón>».
+
+    Sin marca cuesta un `listdir` y 0 procesos (meta FONDO-SUB10: decidir no
+    hacer nada < 10 ms). Con marca, aplica la misma regla barata que el resto
+    del fondo (`despertar.debe_despertar`) antes de despertar **en este
+    proceso**: sin sesión o sin no-leídos no se lanza nada. La marca se consume
+    siempre, así una marca vieja no se reintenta en cada vuelta. Best-effort:
+    un buzón roto no tumba la vuelta ni el drenaje del gate.
+    """
+    atendidas = []
+    for buzon in marcas_correo(root):
+        marca = os.path.join(root, MARCA_CORREO + buzon)
+        try:
+            if despertar.debe_despertar(root, buzon):
+                despertar.despertar(root, buzon)
+                atendidas.append(buzon)
+        except (Exception, SystemExit):
+            pass
+        finally:
+            try:
+                os.remove(marca)
+            except OSError:
+                pass
+    return atendidas
+
+
 def barrer(repo: str) -> list[str]:
     repo = wake_nucleo.repo_arg(repo)
     root = wake_nucleo.mailbox_root(repo)
@@ -280,6 +322,11 @@ def barrer(repo: str) -> list[str]:
                 salidas.append(linea)
         propios = getattr(modulo, "propios_barrido", lambda _repo: ())(repo)
         vigilar.ciclo(h, root, propios=propios)
+    # FONDO-UNICO f3: las marcas del plugin se atienden aquí, en la misma
+    # vuelta barata, sin lanzar Python por cada escritura de buzón.
+    atendidas = atender_marcas_correo(root)
+    if atendidas:
+        salidas.append("correo: " + ", ".join(atendidas))
     salidas.extend(f"restos: {r}" for r in _avisar_restos(root, repo))
     return salidas
 
@@ -293,8 +340,9 @@ def barrer_fondo(casa: str | None = None) -> list[str]:
     `costo-fondo.jsonl` (best-effort, nunca tumba la vuelta). Fase 2: al final
     drena en este mismo proceso la cola del gate de cada gestion registrada,
     sin workers por gestion, con el tope global `gate_concurrencia` (un solo
-    drenador, una gestion detras de otra). Sin liderazgo de máquina, sale sin
-    barrer dos veces (dos jobs cargados a la vez).
+    drenador, una gestion detras de otra). Fase 3: en la misma pasada atiende
+    las marcas `.correo-<PM>` del plugin, sin Python por escritura de buzón.
+    Sin liderazgo de máquina, sale sin barrer dos veces (dos jobs a la vez).
     """
     import barrido_lider
     if not barrido_lider.soy_lider_fondo():

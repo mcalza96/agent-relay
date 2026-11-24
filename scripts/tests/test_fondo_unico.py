@@ -8,7 +8,10 @@ dos jobs cargados es rojo, cadencias intactas (120 s, tope `gate_concurrencia`).
 Fase 2: el fondo drena el gate de cada gestión registrada en el mismo proceso
 (sin workers), con un solo tope global aunque haya varias gestiones.
 """
+import json
 import os
+import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -19,11 +22,17 @@ from unittest import mock
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, ".."))
 sys.path.insert(0, os.path.join(HERE, "../../adapters/opencode"))
+sys.path.insert(0, HERE)
 import barrido  # noqa: E402
 import barrido_lider  # noqa: E402
+import despertar  # noqa: E402
 import gate_cola  # noqa: E402
 import proyectos  # noqa: E402
 import umbrales  # noqa: E402
+from integracion import integracion  # noqa: E402
+
+INBOX_JS = os.path.realpath(os.path.join(HERE, "../../adapters/opencode/inbox.js"))
+TIENE_NODE = shutil.which("node") is not None
 
 
 class RegistroTest(unittest.TestCase):
@@ -331,6 +340,166 @@ class DrenajeGateFondoTest(unittest.TestCase):
         for ges in self.gestiones:
             self.assertEqual([p["estado"] for p in gate_cola._leer(ges)],
                              ["ok", "ok"])
+
+
+class PluginSoloMarcaTest(unittest.TestCase):
+    """Fase 3: el plugin escribe una marca; ni un Python por escritura de buzón."""
+
+    def _js(self):
+        with open(INBOX_JS, encoding="utf-8") as f:
+            return f.read()
+
+    def test_wake_solo_escribe_la_marca(self):
+        src = self._js()
+        cuerpo = src[src.find("function wake("):src.find("function run(")]
+        self.assertIn("debeDespertar(root(), m[1])", cuerpo)
+        self.assertIn("marcarCorreo(root(), m[1])", cuerpo)
+        for prohibido in ("spawn(", "relayCmdPara(", "execFileSync("):
+            self.assertNotIn(prohibido, cuerpo)
+
+    def test_marcar_correo_no_lanza_nada(self):
+        src = self._js()
+        cuerpo = src[src.find("export function marcarCorreo("):
+                     src.find("export function createInbox(")]
+        self.assertIn("writeFileSync", cuerpo)
+        for prohibido in ("spawn(", "execFileSync(", "python3", "relayCmdPara("):
+            self.assertNotIn(prohibido, cuerpo)
+
+    def test_despertar_por_intervalo_sigue_intacto(self):
+        src = self._js()
+        self.assertIn('run("python3", LANZAR', src)
+        self.assertIn('relayCmdPara(PROJECT, RELAY, "despertar", "--reap"', src)
+        self.assertIn("setInterval(() => {", src)
+
+
+@integracion
+@unittest.skipUnless(TIENE_NODE, "sin node: no se prueba el doble de spawn")
+class PluginMarcaSpawnTest(unittest.TestCase):
+    """Doble de `spawn`: una escritura de buzón cuenta 0 Python nuevos."""
+
+    def setUp(self):
+        from pathlib import Path
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.ges = os.path.join(self.tmp.name, "ges")
+        self.root = os.path.join(self.ges, "inbox")
+        os.makedirs(self.root)
+        self._viejo = os.environ.get("GESTION")
+        os.environ["GESTION"] = self.ges
+        self.addCleanup(self._restaurar)
+        self._url = lambda p: Path(p).as_uri()
+
+    def _restaurar(self):
+        if self._viejo is None:
+            os.environ.pop("GESTION", None)
+        else:
+            os.environ["GESTION"] = self._viejo
+
+    def _modulo_doblado(self, nombre):
+        with open(INBOX_JS, encoding="utf-8") as f:
+            src = f.read()
+        doble = (
+            'import { execFileSync } from "node:child_process";\n'
+            'const spawn = (...a) => { (globalThis.__spawns ||= []).push(a); '
+            'return { unref() {} }; };'
+        )
+        self.assertIn('import { execFileSync, spawn } from "node:child_process";', src)
+        src = src.replace('import { execFileSync, spawn } from "node:child_process";', doble)
+        src = src.replace('from "../lib/gestion.js"',
+                          "from %r" % self._url(os.path.realpath(
+                              os.path.join(HERE, "../../adapters/lib/gestion.js"))))
+        src = src.replace('from "../lib/relay.js"',
+                          "from %r" % self._url(os.path.realpath(
+                              os.path.join(HERE, "../../adapters/lib/relay.js"))))
+        # `wake` vive en el closure de createInbox: se expone en el objeto que
+        # devuelve, en la copia temporal (producción no cambia).
+        self.assertIn('return {\n  id: "scrum-kanban-agents.inbox",', src)
+        src = src.replace('return {\n  id: "scrum-kanban-agents.inbox",',
+                          'return {\n  wake,\n  id: "scrum-kanban-agents.inbox",')
+        ruta = os.path.join(self.tmp.name, nombre)
+        with open(ruta, "w", encoding="utf-8") as f:
+            f.write(src)
+        return ruta
+
+    def _correr(self, modulo, buzon):
+        script = (
+            "const m = await import(%r);\n"
+            "m.default.wake(%r);\n"
+            "await new Promise(r => setTimeout(r, 2200));\n"
+            "console.log(JSON.stringify({ spawns: (globalThis.__spawns || []).length }));\n"
+        ) % (modulo, buzon + ".md")
+        done = subprocess.run(["node", "--input-type=module", "-e", script],
+                              capture_output=True, text=True, timeout=30)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return json.loads(done.stdout)
+
+    def test_escritura_con_sesion_y_no_leidos_no_crea_procesos(self):
+        with open(os.path.join(self.root, ".pm-sessions.json"), "w",
+                  encoding="utf-8") as f:
+            json.dump({"PM-a": {"harness": "opencode", "id": "ses-a"}}, f)
+        with open(os.path.join(self.root, "PM-a.md"), "a", encoding="utf-8") as f:
+            f.write("| M-1 | PO | ahora | [aviso] hola | unread |\n")
+        self.assertEqual(self._correr(self._modulo_doblado("doble.mjs"), "PM-a"),
+                         {"spawns": 0})
+        marca = os.path.join(self.root, ".correo-PM-a")
+        self.assertTrue(os.path.isfile(marca), "wake no escribió la marca")
+        with open(marca, encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["buzon"], "PM-a")
+
+    def test_escritura_sin_sesion_no_marca_ni_lanza(self):
+        with open(os.path.join(self.root, "PM-nadie.md"), "a",
+                  encoding="utf-8") as f:
+            f.write("| M-1 | PO | ahora | [aviso] hola | unread |\n")
+        self.assertEqual(self._correr(self._modulo_doblado("doble_sin.mjs"),
+                                      "PM-nadie"), {"spawns": 0})
+        self.assertFalse(os.path.exists(os.path.join(self.root, ".correo-PM-nadie")))
+
+
+class MarcaCorreoFondoTest(unittest.TestCase):
+    """Fase 3: el fondo atiende la marca en su vuelta barata, en proceso."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = os.path.join(self.tmp.name, "inbox")
+        os.makedirs(self.root)
+
+    def _marca(self, buzon):
+        ruta = os.path.join(self.root, barrido.MARCA_CORREO + buzon)
+        with open(ruta, "w", encoding="utf-8") as f:
+            f.write(json.dumps({"buzon": buzon, "ts": 1}) + "\n")
+        return ruta
+
+    def test_sin_marca_no_despierta_ni_escribe(self):
+        with mock.patch.object(despertar, "despertar") as dp:
+            self.assertEqual(barrido.atender_marcas_correo(self.root), [])
+        dp.assert_not_called()
+        self.assertEqual(os.listdir(self.root), [])
+
+    def test_marca_con_trabajo_se_atiende_y_se_consume(self):
+        ruta = self._marca("PM-a")
+        with (mock.patch.object(despertar, "debe_despertar", return_value=True),
+              mock.patch.object(despertar, "despertar", return_value=(0, "woke")) as dp):
+            self.assertEqual(barrido.atender_marcas_correo(self.root), ["PM-a"])
+        dp.assert_called_once_with(self.root, "PM-a")
+        self.assertFalse(os.path.exists(ruta))
+
+    def test_marca_sin_trabajo_no_lanza_proceso(self):
+        ruta = self._marca("PM-nadie")
+        with (mock.patch.object(despertar, "debe_despertar", return_value=False),
+              mock.patch.object(despertar, "despertar") as dp):
+            self.assertEqual(barrido.atender_marcas_correo(self.root), [])
+        dp.assert_not_called()
+        self.assertFalse(os.path.exists(ruta))
+
+    def test_varias_marcas_se_atienden_todas(self):
+        for buzon in ("PM-b", "PM-a"):
+            self._marca(buzon)
+        with (mock.patch.object(despertar, "debe_despertar", return_value=True),
+              mock.patch.object(despertar, "despertar", return_value=(0, "woke"))):
+            self.assertEqual(barrido.atender_marcas_correo(self.root),
+                             ["PM-a", "PM-b"])
+        self.assertEqual(os.listdir(self.root), [])
 
 
 if __name__ == "__main__":
