@@ -369,6 +369,7 @@ class PuertoProcesoSesionTest(unittest.TestCase):
 
     def test_cada_adapter_reconoce_su_ejecutable(self):
         casos = (("opencode", "opencode --resume ses_x"),
+                 ("opencode", "/Users/x/.opencode/bin/opencode-real serve --service"),
                  ("claude", "/usr/local/bin/Claude --resume 59e9d8b2"),
                  ("codex", "codex exec --json"))
         for nombre, comando in casos:
@@ -376,6 +377,28 @@ class PuertoProcesoSesionTest(unittest.TestCase):
                 mod = puerto.cargar(ADAPTERS, nombre)
                 tabla = {1: (0, "init"), 200: (1, comando), 300: (200, "python3 firma")}
                 self.assertEqual(mod.proceso_sesion(tabla=tabla, yo=300), 200)
+
+    def test_opencode_reconoce_serve_real_con_hijo_pty(self):
+        # Forma real medida (M-417): el PO corre bajo `opencode-real
+        # serve`; el hijo pty cuelga de ese pid.
+        mod = puerto.cargar(ADAPTERS, "opencode")
+        lineas = ["      1     0 init",
+                  "  76010     1 /Users/x/.opencode/bin/opencode-real serve --service",
+                  "  54416 76010 /Users/x/.cache/opencode/bin/opencode-pty/0.5.2/opencode-pty daemon"]
+        self.assertEqual(
+            mod.proceso_sesion(tabla=lineas, yo=54416), 76010)
+
+    def test_proceso_sesion_con_harness_solo_pregunta_a_ese_adapter(self):
+        visto = []
+        def fake_cargar(_, nombre):
+            visto.append(nombre)
+            if nombre == "claude":
+                return SimpleNamespace(proceso_sesion=lambda: 111)
+            return SimpleNamespace(proceso_sesion=lambda: 222)
+        with patch("harness.adaptadores", return_value=["opencode", "claude"]), \
+                patch("harness.cargar", side_effect=fake_cargar):
+            self.assertEqual(puerto.proceso_sesion(harness="claude"), 111)
+        self.assertEqual(visto, ["claude"])
 
 
 class InicioProcesoTest(unittest.TestCase):
@@ -538,6 +561,21 @@ class ConcesionProcesoTest(unittest.TestCase):
         entrada = self.entrada("claude")
         self.assertEqual(entrada["proceso"], {"pid": 4242, "inicio": "I-1"})
         self.assertEqual((entrada["harness"], entrada["id"]), ("opencode", "ses-1"))
+
+    def test_concesion_pregunta_solo_al_adapter_verificado(self):
+        # Sesión anidada (opencode bajo claude): el pid ajeno de otro
+        # adapter no se toma como propio.
+        self.registrar("claude", "claude", "ses-1")
+        vistos = {}
+        def fake_proceso_sesion(harness=None, **kw):
+            vistos["harness"] = harness
+            return 4242
+        with entorno_limpio(), doblar_sesion(("claude", "ses-1")), \
+                patch("harness.proceso_sesion", side_effect=fake_proceso_sesion), \
+                self.doblar_reloj({4242: "I-1"}):
+            self.assertEqual(puerto.sesion_registrada(self.root, "claude"),
+                             ("claude", "ses-1"))
+        self.assertEqual(vistos.get("harness"), "claude")
 
 
 if __name__ == "__main__":

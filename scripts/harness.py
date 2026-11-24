@@ -791,17 +791,20 @@ def proceso_por_ejecutable(ejecutables, tabla=None, yo=None, correr=None):
     return None
 
 
-def proceso_sesion(dir_adapters=None):
+def proceso_sesion(dir_adapters=None, harness=None):
     """Pid del proceso del harness que corre a este proceso, o None.
 
-    Pregunta a cada adapter por SU proceso (cada uno sube por sus
-    ancestros hasta su ejecutable); el puerto no nombra ejecutables:
-    solo toma el primer pid valido. Sin proceso reconocible, None.
+    Sin `harness` pregunta a cada adapter por SU proceso (cada uno sube
+    por sus ancestros hasta su ejecutable); con `harness` pregunta SOLO
+    al adapter de esa identidad verificada. El puerto no nombra
+    ejecutables: solo toma el primer pid valido. Sin proceso
+    reconocible, None.
     """
     if dir_adapters is None:
         dir_adapters = os.path.normpath(os.path.join(
             os.path.dirname(os.path.abspath(__file__)), "..", "adapters"))
-    for nombre in adaptadores(dir_adapters):
+    nombres = [harness] if harness else adaptadores(dir_adapters)
+    for nombre in nombres:
         try:
             mod = cargar(dir_adapters, nombre)
         except Exception:
@@ -855,6 +858,16 @@ def _concesion_viva(concedido) -> bool:
     return inicio_proceso(pid) == inicio
 
 
+def _error_sesion_distinta(root: str, buzon: str, actual):
+    """ValueError único para identidad distinta de la registrada."""
+    h_reg, id_reg = _registrada(root, buzon)
+    registrada = f"{h_reg} {id_reg}" if h_reg else id_reg
+    return ValueError(
+        f"la sesión {actual[0]} {actual[1]} no es la registrada "
+        f"({registrada}) para el buzón {buzon}: "
+        f"solo el dueño cambia el registro; no se firmó")
+
+
 def _tomar_concesion(root: str, buzon: str, actual):
     """Firma la concesión por proceso de una identidad ya verificada.
 
@@ -866,7 +879,9 @@ def _tomar_concesion(root: str, buzon: str, actual):
     registros = pm_sessions.registry(root)
     entrada = registros.get(buzon)
     concedido = entrada.get("proceso") if isinstance(entrada, dict) else None
-    mio = proceso_sesion()
+    # SOLO el adapter del harness verificado (actual[0]): una sesion
+    # anidada (un harness bajo otro) no se queda con el pid ajeno.
+    mio = proceso_sesion(harness=actual[0])
     if mio is None:
         h_reg, id_reg = _registrada(root, buzon)
         registrada = f"{h_reg} {id_reg}" if h_reg else id_reg
@@ -949,24 +964,14 @@ def sesion_registrada(root: str, buzon: str):
     if pm_sessions.sesion(root, buzon, actual[0]) != actual[1]:
         if not _buzon_registrado(root, buzon):
             return None
-        h_reg, id_reg = _registrada(root, buzon)
-        registrada = f"{h_reg} {id_reg}" if h_reg else id_reg
-        raise ValueError(
-            f"la sesión {actual[0]} {actual[1]} no es la registrada "
-            f"({registrada}) para el buzón {buzon}: "
-            f"solo el dueño cambia el registro; no se firmó")
+        raise _error_sesion_distinta(root, buzon, actual)
     if not _buzon_registrado(root, buzon):
         return None
     with pm_sessions.locked(root):
         if pm_sessions.sesion(root, buzon, actual[0]) != actual[1]:
             if not _buzon_registrado(root, buzon):
                 return None
-            h_reg, id_reg = _registrada(root, buzon)
-            registrada = f"{h_reg} {id_reg}" if h_reg else id_reg
-            raise ValueError(
-                f"la sesión {actual[0]} {actual[1]} no es la registrada "
-                f"({registrada}) para el buzón {buzon}: "
-                f"solo el dueño cambia el registro; no se firmó")
+            raise _error_sesion_distinta(root, buzon, actual)
         if not _buzon_registrado(root, buzon):
             return None
         return _tomar_concesion(root, buzon, actual)
