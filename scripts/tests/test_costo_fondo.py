@@ -71,6 +71,25 @@ class LineaJsonlTest(Base):
         res = costo_fondo.resumir(self.root)["reap"]
         self.assertEqual((res["n"], res["omitido"], res["error"]), (2, 1, 1))
 
+    def test_resumir_ignora_linea_rota_y_cuenta_las_validas(self):
+        """Rojo sin el fix: una sola línea rota vaciaba todo el resumen.
+
+        El bug de producción (43 líneas rotas de 11.000) se reproduce acá con
+        10 válidas + 1 rota: `resumir` hoy devuelve {} porque atrapa ValueError
+        y descarta todo el archivo.
+        """
+        os.makedirs(os.path.join(self.gestion, ".sesiones"), exist_ok=True)
+        base = 1_700_000_000.0
+        with open(costo_fondo.ruta(self.root), "w", encoding="utf-8") as f:
+            for i in range(10):
+                fila = {"tarea": "tick", "inicio_s": base + i * 60.0,
+                        "duracion_ms": 100.0 + i, "resultado": "hizo",
+                        "ppid": 1}
+                f.write(json.dumps(fila) + "\n")
+            f.write("{esta linea no es JSON\n")
+        res = costo_fondo.resumir(self.root)
+        self.assertEqual(res["tick"]["n"], 10)
+
     def test_resumen_p50_p95_y_llamadas_min(self):
         base = 1_700_000_000.0
         os.makedirs(os.path.join(self.gestion, ".sesiones"), exist_ok=True)
