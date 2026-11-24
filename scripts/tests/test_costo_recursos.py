@@ -1,5 +1,6 @@
-"""Candados COSTO-RECURSOS parte 1: CPU, memoria y espera en cada fila.
+"""Candados COSTO-RECURSOS: CPU, memoria y espera en cada fila.
 
+Parte 1 (`costo-fondo.jsonl`):
 - Rojo sin el fix: una fila escrita por `anotar` trae `cpu_ms`,
   `rss_max_mb` y `espera_ms`.
 - Un `anotar` con `getrusage` que falla (doble) sigue escribiendo la fila
@@ -8,9 +9,12 @@
   `sys.platform`).
 - La fila JS trae `cpu_ms` numérico.
 
-`COSTO_RECURSOS_FUENTE` / `COSTO_RECURSOS_INBOX_JS` apuntan a otra copia de
-los fuentes para el rojo-sin-fix (sin stashes, que se comparten entre
-worktrees).
+Parte 2 (`gates.jsonl`): los mismos tres campos en la fila del gate, medidos
+con `RUSAGE_CHILDREN` del proceso que corre la suite (`gate_cola`).
+
+`COSTO_RECURSOS_FUENTE` / `COSTO_RECURSOS_INBOX_JS` /
+`COSTO_RECURSOS_GATE_COLA` apuntan a otra copia de los fuentes para el
+rojo-sin-fix (sin stashes, que se comparten entre worktrees).
 """
 import json
 import os
@@ -36,6 +40,21 @@ if _FUENTE:  # rojo-sin-fix: la versión pristine de `git show HEAD:...`
 else:
     import costo_fondo  # noqa: E402
 from integracion import integracion  # noqa: E402
+
+import resource as _resource_mod  # noqa: E402
+
+_GATE_COLA = os.environ.get("COSTO_RECURSOS_GATE_COLA")
+if _GATE_COLA:  # rojo-sin-fix: copia pristine de `git show <base>:...`
+    import importlib.util
+    _spec = importlib.util.spec_from_file_location("gate_cola", _GATE_COLA)
+    gate_cola = importlib.util.module_from_spec(_spec)
+    sys.modules["gate_cola"] = gate_cola
+    _spec.loader.exec_module(gate_cola)
+else:
+    import gate_cola  # noqa: E402
+from dw import gate as dw_gate  # noqa: E402
+from dw import origen as dw_origen  # noqa: E402
+import gestion  # noqa: E402
 
 RAIZ = os.path.dirname(os.path.dirname(HERE))
 INBOX_JS = os.environ.get("COSTO_RECURSOS_INBOX_JS",
@@ -122,6 +141,88 @@ class FilaRecursosTest(Base):
         if "cpu_ms" in fila:  # solo con getrusage real
             self.assertGreaterEqual(fila["cpu_ms"], 0)
             self.assertGreaterEqual(fila.get("espera_ms", 0), 0)
+
+
+class GateFilaRecursosTest(Base):
+    """Parte 2: la fila de `gates.jsonl` trae CPU, RSS y espera de la suite.
+
+    Sin suite real ajena: el pedido se corre con un doble de `_ejecutar` que
+    escribe la fila por el escritor real (`dw.origen._registrar_gate`), igual
+    que hace el gate. Todo lo demas (gestion, origen, turnos) son dobles.
+    """
+
+    def setUp(self):
+        super().setUp()
+        os.makedirs(os.path.join(self.gestion, "inbox"), exist_ok=True)
+        self.proyecto = os.path.join(self.tmp.name, "app")
+        os.makedirs(self.proyecto)
+        self.pedido = {"tipo": "entrega", "project": self.proyecto,
+                       "sha": "a" * 40, "root": self.root, "request_id": "r"}
+        self.fila = {"inicio": "2026-11-24T16:00:00-03:00",
+                     "proyecto": "app", "sha": "a" * 40,
+                     "resultado": "ok", "duracion_s": 2}
+        self._turnos = mock.patch.dict(
+            os.environ,
+            {gate_cola.TURNOS_DIR_ENV: os.path.join(self.tmp.name, "turnos")})
+        self._turnos.start()
+        self.addCleanup(self._turnos.stop)
+        self._raiz = mock.patch.object(
+            gestion, "raiz_gestion", return_value=self.gestion)
+        self._raiz.start()
+        self.addCleanup(self._raiz.stop)
+        self._origen = mock.patch.object(
+            dw_origen, "_origen_registrado", return_value=(True, ""))
+        self._origen.start()
+        self.addCleanup(self._origen.stop)
+
+    def _correr(self):
+        def _ejecutar(pedido):
+            dw_gate._registrar_gate(pedido["project"], dict(self.fila))
+            return "ok", ""
+
+        with mock.patch.object(gate_cola, "_ejecutar", side_effect=_ejecutar):
+            gate_cola._ejecutar_con_turno(self.pedido)
+        ruta = os.path.join(self.gestion, ".sesiones", "gates.jsonl")
+        with open(ruta, encoding="utf-8") as f:
+            return [json.loads(l) for l in f if l.strip()][-1]
+
+    def test_fila_gate_trae_cpu_rss_y_espera(self):
+        """Rojo sin el fix: la fila del gate no trae los tres campos."""
+        fila = self._correr()
+        for campo in ("cpu_ms", "rss_max_mb", "espera_ms"):
+            self.assertIn(campo, fila)
+            self.assertIsInstance(fila[campo], (int, float))
+            self.assertGreaterEqual(fila[campo], 0)
+        self.assertAlmostEqual(
+            fila["espera_ms"],
+            max(fila["duracion_s"] * 1000.0 - fila["cpu_ms"], 0.0), places=2)
+
+    def test_getrusage_falla_escribe_sin_campos(self):
+        """Si falla la lectura de los hijos, la fila se escribe igual."""
+        antes = SimpleNamespace(ru_utime=0.01, ru_stime=0.02,
+                                ru_maxrss=4 * 1024 * 1024)
+        with mock.patch.object(_resource_mod, "getrusage",
+                               side_effect=[antes, OSError("sin getrusage")]) as usar:
+            fila = self._correr()
+        self.assertEqual(usar.call_count, 2)
+        for campo in ("cpu_ms", "rss_max_mb", "espera_ms"):
+            self.assertNotIn(campo, fila)
+
+    def test_conversion_ru_maxrss_darwin_y_linux(self):
+        """Doble de `sys.platform`: bytes en Darwin, KB en Linux."""
+        antes = SimpleNamespace(ru_utime=0.01, ru_stime=0.02,
+                                ru_maxrss=4 * 1024 * 1024)
+        despues = SimpleNamespace(ru_utime=0.04, ru_stime=0.05,
+                                  ru_maxrss=4 * 1024 * 1024)
+        for plataforma, esperado_mb in (("darwin", 4.0), ("linux", 4096.0)):
+            with self.subTest(plataforma=plataforma):
+                with (mock.patch.object(_resource_mod, "getrusage",
+                                        side_effect=[antes, despues]),
+                      mock.patch.object(sys, "platform", plataforma)):
+                    fila = self._correr()
+                self.assertEqual(fila["cpu_ms"], 60.0)
+                self.assertEqual(fila["rss_max_mb"], esperado_mb)
+                self.assertEqual(fila["espera_ms"], 1940.0)
 
 
 @integracion
