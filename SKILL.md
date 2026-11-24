@@ -18,6 +18,10 @@ El tablero registra el trabajo y su estado; el cierre exige una entrega verifica
 This skill is tool-agnostic. It works with any coding agent (Claude Code, opencode, Codex, Aider,
 ...) and with any board: a kanban CLI, an issue tracker, or a plain `STATUS.md` file.
 
+## Comandos de `relay`
+
+- `relay panel <gestion> [--cada S] [--json] [--una-vez] [--refrescos N]` — pulso del enjambre en vivo en la terminal.
+
 ## When to use
 
 - The work spans several sessions, several files, or several agents.
