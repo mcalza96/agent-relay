@@ -58,8 +58,10 @@ from datetime import datetime
 
 COLA = "gate-cola.jsonl"
 BLOQUEO = "gate-cola.lock"
+DRENADOR = "gate-drenador.lock"
 DIR_WORKER = "gate-worker"
 LOG_WORKER = "gate-worker.log"
+MENSAJE_DRENADOR = "la cola la drena el worker {pid}; se encola y listo"
 
 # GATE-COLA disposicion 3: la prioridad es una sola tabla en un solo lugar.
 # merge de PR con las dos firmas > registro de PR > entrega. El post-merge se
@@ -121,6 +123,46 @@ def _bloqueo(gestion: str):
             fcntl.flock(candado, fcntl.LOCK_EX)
             yield
     return _dentro()
+
+
+def _ruta_drenador(gestion: str) -> str:
+    return os.path.join(_sesiones(gestion), DRENADOR)
+
+
+@contextlib.contextmanager
+def _drenador(gestion: str):
+    """Candado exclusivo de drenado de la cola (flock no bloqueante).
+
+    Un solo proceso drena por gestion: el worker oficial y un `avanzar` a mano
+    compiten por el mismo archivo, sin flag ni variable para saltarselo. Quien
+    pierde la carrera no reclama nada: `avanzar` sale en el acto con el pid del
+    dueno en una linea visible. El flock se suelta solo si el dueno muere.
+    """
+    _sesiones(gestion)
+    descriptor = os.open(_ruta_drenador(gestion), os.O_RDWR | os.O_CREAT, 0o644)
+    with os.fdopen(descriptor, "r+") as candado:
+        try:
+            fcntl.flock(candado, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            try:
+                candado.seek(0)
+                dueno = int(candado.read().strip())
+            except (OSError, ValueError):
+                dueno = 0
+            print(MENSAJE_DRENADOR.format(pid=dueno))
+            yield None
+            return
+        try:
+            candado.seek(0)
+            candado.write(f"{os.getpid()}\n")
+            candado.truncate()
+            candado.flush()
+        except OSError:
+            pass
+        try:
+            yield os.getpid()
+        finally:
+            fcntl.flock(candado, fcntl.LOCK_UN)
 
 
 def _orden(pedido: dict) -> tuple:
@@ -682,34 +724,38 @@ def _ejecutar_con_turno(pedido: dict) -> tuple:
 def avanzar(gestion: str) -> list:
     """Procesa la cola hasta vaciarla; devuelve [(id, estado)].
 
+    Un solo drenador por gestion: si otro proceso ya drena, imprime quien lo
+    hace y sale sin reclamar nada. Con el candado libre, drena igual que hoy.
     Punto de entrada del worker y de los tests: reclama por prioridad, corre
     (hasta `gate_concurrencia` a la vez) y al terminar deja la fila de siempre
     en gates.jsonl (la escribe el gate), marca el pedido y avisa al PM.
     """
-    reclamar_huerfanos(gestion)
-    hechos = []
-    n = _concurrencia()
-    while True:
-        lote = []
-        for _ in range(n):
-            pedido = _reclamar(gestion)
-            if pedido is None:
-                break
-            lote.append(pedido)
-        if not lote:
-            return hechos
-        if len(lote) == 1:
-            resultados = [_ejecutar_con_turno(lote[0])]
-        else:
-            with concurrent.futures.ThreadPoolExecutor(max_workers=n) as pool:
-                resultados = list(pool.map(_ejecutar_con_turno, lote))
-        for pedido, (estado, detalle) in zip(lote, resultados):
-            extra = {"detalle": detalle} if detalle else None
-            final = _terminar(gestion, pedido["id"], estado, extra)
-            if pedido.get("root"):
-                _avisar(pedido["root"], pedido, estado, pedido.get("sha") or "")
-            hechos.append((pedido["id"], (final or {}).get("estado", estado)))
-    return hechos
+    with _drenador(gestion) as dueno:
+        if dueno is None:
+            return []
+        reclamar_huerfanos(gestion)
+        hechos = []
+        n = _concurrencia()
+        while True:
+            lote = []
+            for _ in range(n):
+                pedido = _reclamar(gestion)
+                if pedido is None:
+                    break
+                lote.append(pedido)
+            if not lote:
+                return hechos
+            if len(lote) == 1:
+                resultados = [_ejecutar_con_turno(lote[0])]
+            else:
+                with concurrent.futures.ThreadPoolExecutor(max_workers=n) as pool:
+                    resultados = list(pool.map(_ejecutar_con_turno, lote))
+            for pedido, (estado, detalle) in zip(lote, resultados):
+                extra = {"detalle": detalle} if detalle else None
+                final = _terminar(gestion, pedido["id"], estado, extra)
+                if pedido.get("root"):
+                    _avisar(pedido["root"], pedido, estado, pedido.get("sha") or "")
+                hechos.append((pedido["id"], (final or {}).get("estado", estado)))
 
 
 def _candado_worker(gestion: str) -> str:
