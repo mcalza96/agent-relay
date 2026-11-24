@@ -427,6 +427,66 @@ class Opencode(puerto.Harness):
             except Exception:
                 pass
 
+    # -- historial ------------------------------------------------------
+    def trabajo_pendiente(self, sid: str):
+        """(jobID, ultima actividad en ms) si la sesion lanzo un job en segundo
+        plano sin su synthetic de cierre; None si no hay nada pendiente.
+
+        Puntas (misma base, tabla session_message, campo data en JSON):
+        lanzamiento: type='assistant', content[] con type='tool' y
+        state.metadata.shellID; cierre: type='synthetic' con metadata.jobID.
+        Sin cierre, un idle con outcome succeeded es una pausa esperando la
+        suite, no un final (2026-11-18: 13 falsos «terminó sin commit» con
+        suites en fondo; el guard empuja todo lo largo a segundo plano).
+        """
+        lanzados: dict[str, int] = {}
+        cerrados: set[str] = set()
+        ultima: dict[str, int] = {}
+        db = self._db()
+        try:
+            try:
+                rows = db.execute(
+                    "select type, time_created, data from session_message where session_id = ?"
+                    " and (data like '%shellID%' or data like '%jobID%')", (sid,)).fetchall()
+            except sqlite3.OperationalError:
+                return None
+            for tipo, creado, data in rows:
+                try:
+                    d = json.loads(data)
+                except (ValueError, TypeError):
+                    continue
+                if not isinstance(d, dict):
+                    continue
+                if tipo == "assistant":
+                    content = d.get("content")
+                    if not isinstance(content, list):
+                        continue
+                    for part in content:
+                        if not isinstance(part, dict) or part.get("type") != "tool":
+                            continue
+                        state = part.get("state")
+                        md = state.get("metadata") if isinstance(state, dict) else None
+                        job = md.get("shellID") if isinstance(md, dict) else None
+                        if isinstance(job, str) and job:
+                            if job not in lanzados:
+                                lanzados[job] = creado
+                            ultima[job] = max(ultima.get(job, creado), creado)
+                elif tipo == "synthetic":
+                    md = d.get("metadata")
+                    job = md.get("jobID") if isinstance(md, dict) else None
+                    if isinstance(job, str) and job:
+                        cerrados.add(job)
+                        ultima[job] = max(ultima.get(job, creado), creado)
+            for job, primero in lanzados.items():
+                if job not in cerrados:
+                    return job, ultima.get(job, primero)
+            return None
+        finally:
+            try:
+                db.close()
+            except Exception:
+                pass
+
     # -- control de turno -----------------------------------------------
     def interrumpir(self, sid: str) -> bool:
         puerto.exigir(self._capacidades, puerto.INTERRUMPIR, "interrumpir")

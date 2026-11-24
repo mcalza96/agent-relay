@@ -54,7 +54,7 @@ class ReapFinishedTest(unittest.TestCase):
         if lanzado:  # lanzar.py anota cada dev en el log de su buzón; sin esa línea no es de este proyecto
             os.makedirs(os.path.join(self.root, ".lanzar"), exist_ok=True)
             with open(os.path.join(self.root, ".lanzar", "log"), "a", encoding="utf-8") as f:
-                f.write(json.dumps({"session": sid}) + "\n")
+                f.write(json.dumps({"session": sid, "pm": "PM-calidad"}) + "\n")
         idle = int(time.time() * 1000) if idle is None else idle
         busy = idle - 60_000 if busy is None else busy
         self.db.execute(
@@ -103,7 +103,7 @@ class ReapFinishedTest(unittest.TestCase):
         self.db.commit()
         before = inbox.messages(self.root, "PM-calidad")
         self.assertEqual(len(before), 0)
-        out = wake.reap_finished(self.project, self.db_path)
+        out = wake.detectar_terminados(self.project, self.db_path)
         self.assertEqual(len(out), 1)
         msgs = inbox.messages(self.root, "PM-calidad")
         # should have one aviso from lanzador
@@ -111,7 +111,9 @@ class ReapFinishedTest(unittest.TestCase):
         txt = msgs[0].text
         self.assertIn("CAL-27", txt)
         self.assertIn("ses_dev1", txt)
-        self.assertIn("47f66777", txt)
+        # Sin shas en el aviso: el puerto no trae commits (interfaz aprobada);
+        # la evidencia es el último mensaje del turno y reported.
+        self.assertIn("terminó", txt)
         self.assertIn("reported", txt.lower())
 
     def test_segunda_llamada_no_duplica(self):
@@ -121,8 +123,8 @@ class ReapFinishedTest(unittest.TestCase):
         self.db.execute("insert into session_message values (?,?,?,?)",
                         ("ses_parent", "user", 0, json.dumps({"text": "TO: PM-calidad"})))
         self.db.commit()
-        wake.reap_finished(self.project, self.db_path)
-        wake.reap_finished(self.project, self.db_path)
+        wake.detectar_terminados(self.project, self.db_path)
+        wake.detectar_terminados(self.project, self.db_path)
         msgs = inbox.messages(self.root, "PM-calidad")
         self.assertEqual(len([m for m in msgs if "ses_dev_dup" in m.text]), 1)
         aviso = os.path.join(self.root, ".lanzar", ".aviso-dev")
@@ -139,13 +141,13 @@ class ReapFinishedTest(unittest.TestCase):
         self.db.commit()
         mt_before = os.path.getmtime(self.status_path)
         time.sleep(0.01)
-        wake.reap_finished(self.project, self.db_path)
+        wake.detectar_terminados(self.project, self.db_path)
         mt_after = os.path.getmtime(self.status_path)
         self.assertEqual(mt_before, mt_after)
         # also STATUS-FASE2
         p2 = os.path.join(self.project, "epic-grupos", "STATUS-FASE2.md")
         mt2_before = os.path.getmtime(p2)
-        wake.reap_finished(self.project, self.db_path)
+        wake.detectar_terminados(self.project, self.db_path)
         self.assertEqual(mt2_before, os.path.getmtime(p2))
 
     def test_con_send_previo_no_avisa(self):
@@ -155,13 +157,13 @@ class ReapFinishedTest(unittest.TestCase):
         self.db.execute("insert into session_message values (?,?,?,?)",
                         ("ses_parent", "user", 0, json.dumps({"text": "TO: PM-calidad"})))
         self.db.commit()
-        out = wake.reap_finished(self.project, self.db_path)
+        out = wake.detectar_terminados(self.project, self.db_path)
         self.assertEqual(len(out), 0)
         msgs = inbox.messages(self.root, "PM-calidad")
         self.assertEqual(len(msgs), 0)
 
     def test_sweep_no_cuenta_para_cap_y_respeta_existente(self):
-        # also verify sweep calls reap_finished
+        # also verify sweep calls detectar_terminados
         self.add_session("ses_dev_sweep", title="dev CAL-29", parent="ses_parent")
         self.db.execute("insert into session_v2 (id, parent_id, title, directory, time_archived, time_busy, time_idle, time_created) values (?,?,?,?,?,?,?,?)",
                         ("ses_parent", None, "PM-calidad", self.project, None, 1, 2, 1))
@@ -190,7 +192,7 @@ class ReapFinishedTest(unittest.TestCase):
     def test_sin_log_propio_no_reclama_devs_de_otro_proyecto(self):
         # 2026-11-18: agent-relay recién creado (sin .lanzar/log) avisó por dos devs de costos.
         self.add_session("ses_ajeno", lanzado=False)
-        self.assertEqual(wake.reap_finished(self.project, self.db_path), [])
+        self.assertEqual(wake.detectar_terminados(self.project, self.db_path), [])
         self.assertFalse(os.path.exists(os.path.join(self.root, ".lanzar", ".aviso-dev")))
 
 
