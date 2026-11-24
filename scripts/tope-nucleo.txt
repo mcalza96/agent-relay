@@ -9,3 +9,7 @@
 scripts/dream.py:2075
 scripts/inbox.py:1672
 scripts/dw/gate.py:1192
+# TEMPORAL (vence con TRANSICION-UNICA): scripts/dw/cierre.py entro con 1050
+# por RETIRAR-SIN-ENTREGA; el refactor TRANSICION-UNICA reparte cierre.py y
+# saca esta excepcion.
+scripts/dw/cierre.py:1050
