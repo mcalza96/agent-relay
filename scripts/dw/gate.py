@@ -208,12 +208,16 @@ def gate(project: str, sha: str, ticket: str | None = None, pr: int | None = Non
     `espera_s`, `duracion_s`, `resultado` ok|rojo|tope, `carga_1m` al partir).
     `espera_s` es lo que el pedido espero en la cola y `duracion_s` la corrida sola (QTEST-6 paso 7: antes la duración incluía la espera).
     El registro es best-effort (ver `_registrar_gate`); con caché verde no corre la suite
-    y, si recibe `etapa`, deja fila `cache` (cubre al post-merge).
+    y, si recibe `etapa`, deja fila `cache` (cubre a la entrega).
     MERGE-ETAPAS: `etapa` (p. ej. "fusionado") marca la fila del gate que corre
     dentro de mergear, sin cambiar el veredicto.
-    Punto 6 (gate incremental): un re-registro con corrección mínima deja fila
+    Punto 6 (gate incremental) y GATE-DOS-NIVELES (entrega incremental): un
+    re-registro con corrección mínima o una entrega deja fila
     `ok-incremental` con `etapa` "incremental" (ver `_gate_incremental`); esas
-    filas nunca sirven de base (la base siempre es un gate completo, sin etapa).
+    filas nunca sirven de base (la base siempre es un gate completo, sin etapa)
+    y nunca marcan la caché verde por árbol (esa caché significa "la completa
+    pasó en este árbol": si la marcara, el registro reutilizaría el verde y
+    nunca correría la suite completa).
     """
     tip = _commit(project, sha)
     tree = git(project, "rev-parse", f"{tip}^{{tree}}")
@@ -225,7 +229,8 @@ def gate(project: str, sha: str, ticket: str | None = None, pr: int | None = Non
             **({"etapa": etapa} if etapa else {}),
             **({"gate_base": gate_base} if gate_base else {})}
     if _verdes(project, tree):
-        # Solo con etapa (post-merge) se audita; sin etapa, 0 filas nuevas.
+        # Sin etapa no se audita: 0 filas nuevas. Con etapa (entrega sobre un
+        # árbol que ya pasó la completa) deja la fila `cache`.
         if etapa is not None:
             fila.update(resultado="cache", fallos=[], espera_s=0, duracion_s=0,
                         carga_1m=_carga_1m(), modo="completa", tests=None)
@@ -516,11 +521,11 @@ def _gate_de(project: str, pr: int, base: str) -> dict | None:
 
 
 def _seleccion_gate(project: str, base: str | None, head: str, pr: int) -> tuple:
-    """("completa", motivo) o ("incremental", desde, modulos). Gate selectivo (QTEST-6 paso 8).
+    """("completa", motivo) o ("incremental", desde, modulos). Gate selectivo (GATE-DOS-NIVELES: la entrega).
 
-    Todo PR corre solo los tests que importan DIRECTO lo que cambió respecto de
+    La entrega corre solo los tests que importan DIRECTO lo que cambió respecto de
     origin/main (más los tests cambiados). La red de lo indirecto es la suite
-    completa sobre main después del merge (decisión merge-sin-regate). Suite
+    completa del registro de la PR sobre el head exacto. Suite
     completa solo si el diff toca COMPARTIDOS o algo no-.py (los tests leen
     guard.js, SKILL.md, references: dependencias invisibles al grafo, M-181),
     o si no hay módulos identificables. `base` y `pr` quedan por compatibilidad.
@@ -546,11 +551,13 @@ def _seleccion_gate(project: str, base: str | None, head: str, pr: int) -> tuple
 
 def _gate_incremental(project: str, tip: str, modulos: list, base: str, ticket: str | None = None,
                        pr: int | None = None, gate_base: str | None = None, clase: str = "mejora", espera: float = 0.0) -> str:
-    """Gate incremental tras una corrección (punto 6): corre solo `modulos`.
+    """Gate incremental tras una corrección o en una entrega (dos niveles).
 
-    El head desciende del `base` con gate completo (`_seleccion_gate`); si pasa,
-    fila `ok-incremental` con `sha`/`tree`/`base`/`modulos`, si no rojo incremental.
-    Comparte la caché verde con el completo; sin JUnit la fila trae `modulos`.
+    Corre solo `modulos`; si pasa, fila `ok-incremental` con `sha`/`tree`/
+    `base`/`modulos`, si no rojo incremental. No marca la caché verde por
+    árbol (ver `gate()`): el verde del árbol se reserva a la suite completa,
+    así el registro siempre corre completa aunque el árbol ya pasó incremental.
+    Sin JUnit la fila trae `modulos`.
     """
     import contextlib
     import gestion
@@ -608,17 +615,18 @@ def _gate_incremental(project: str, tip: str, modulos: list, base: str, ticket: 
         _anotar_conteo(fila, salida)
         _guardar_log_rojo(project, fila, salida)
         _registrar_gate(project, fila)
-    _verdes(project, tree, marcar=True)
+    # Sin marcar el verde: esa caché se reserva a la suite completa (ver `gate()`).
     return tip
 
 
 
 def _gate_registro(project: str, head: str, base: str | None, ticket: str | None = None,
                    pr: int | None = None, gate_base: str | None = None, clase: str = "mejora", espera: float = 0.0) -> str:
-    """Suite completa o incremental según `_seleccion_gate` (punto 6).
+    """Suite incremental o completa según `_seleccion_gate` (GATE-DOS-NIVELES: la entrega).
 
-    `gate_base` (MERGE-SIN-REGATE) va a la fila; `clase`/`espera` (GATE-COLA)
-    son la prioridad y lo esperado en la cola. Valen en cualquier camino.
+    El registro de la PR ya no pasa por aquí: corre la suite completa directo
+    con `gate()`. `gate_base` (MERGE-SIN-REGATE) va a la fila; `clase`/`espera`
+    (GATE-COLA) son la prioridad y lo esperado en la cola. Valen en cualquier camino.
     """
     seleccion = _seleccion_gate(project, base, head, pr)
     if seleccion[0] == "incremental":
@@ -1101,14 +1109,20 @@ def _via_sin_regate(project: str, number: int, revisado: str, main: str, gate_sh
 def _prs_tras_verde(project: str, sha: str) -> tuple:
     """(último main verde | None, [#PRs]) entrados a main desde ese verde.
 
-    El último verde es la última fila `etapa: main-post-merge` con resultado
-    ok; los PR salen de los merge commits (`pull request #N`) entre ese sha y
-    el actual. Sin verde previo, los últimos 20 merges. Best-effort: si git
-    falla, (None, []).
+    GATE-DOS-NIVELES: sin post-merge, main ya no deja fila propia. El último
+    verde es la última fila COMPLETA del registro o del retoque (etapa ausente,
+    resultado ok) cuyo árbol es el de `sha`; si ninguna fila completa trae ese
+    árbol, no hay verde y se dice (None). Los PR salen de los merge commits
+    (`pull request #N`) entre ese sha y el actual. Sin verde previo, los
+    últimos 20 merges. Best-effort: si git falla, (None, []).
     """
     import gestion
     ruta = os.path.join(gestion.raiz_gestion(project), ".sesiones", GATES)
     nombre = os.path.basename(os.path.abspath(project))
+    try:
+        arbol = git(project, "rev-parse", f"{sha}^{{tree}}")
+    except ValueError:
+        return None, []
     ultimo = None
     try:
         with open(ruta, encoding="utf-8") as f:
@@ -1120,8 +1134,9 @@ def _prs_tras_verde(project: str, sha: str) -> tuple:
             fila = json.loads(linea)
         except ValueError:
             continue
-        if (fila.get("proyecto") == nombre and fila.get("etapa") == "main-post-merge"
-                and fila.get("resultado") == "ok" and fila.get("sha")):
+        if (fila.get("proyecto") == nombre and fila.get("etapa") is None
+                and fila.get("resultado") == "ok" and fila.get("tree") == arbol
+                and fila.get("sha")):
             ultimo = fila["sha"]
     try:
         if ultimo:
@@ -1137,39 +1152,3 @@ def _prs_tras_verde(project: str, sha: str) -> tuple:
         if m and int(m.group(1)) not in prs:
             prs.append(int(m.group(1)))
     return ultimo, prs
-
-
-
-def _avisar_rojo_en_main(root: str, project: str, sha: str, ticket: str | None,
-                         pr: int | None, pm: str | None) -> str:
-    """Aviso [rojo-en-main] al PO, a claude y al PM del PR. Devuelve el texto."""
-    import inbox
-    ultimo, prs = _prs_tras_verde(project, sha)
-    base_txt = f"último main verde {ultimo[:12]}" if ultimo else "sin main verde previo registrado"
-    prs_txt = ", ".join(f"#{n}" for n in prs) if prs else "sin identificar"
-    texto = (f"[bloqueo] [rojo-en-main] {sha[:12]}: el gate de main-post-merge salió rojo "
-             f"tras el merge del PR #{pr} ({ticket or 'sin ticket'}); {base_txt}; "
-             f"PR entrados desde entonces: {prs_txt}. Revisa y revierte si corresponde.")
-    for buzon in dict.fromkeys(["PO", "claude", *([pm] if pm else [])]):
-        inbox.send(root, buzon, "mergear", texto)
-    return texto
-
-
-
-def gate_main_post_merge(project: str, sha: str, ticket: str | None = None,
-                         pr: int | None = None, root: str | None = None,
-                         pm: str | None = None) -> str:
-    """Gate de main tras el merge, sin bloquear (MERGE-SIN-REGATE punto 2).
-
-    Corre el gate sobre el nuevo origin/main y deja
-    su fila `etapa: main-post-merge`. En rojo avisa [rojo-en-main] al PO, a
-    claude y al PM del PR. Devuelve ok|rojo; no lanza (lo llama el worker de
-    la cola o un hijo en segundo plano).
-    """
-    try:
-        gate(project, sha, ticket=ticket, pr=pr, etapa="main-post-merge", gate_base=sha)
-    except ValueError:
-        if root is not None:
-            _avisar_rojo_en_main(root, project, sha, ticket, pr, pm)
-        return "rojo"
-    return "ok"

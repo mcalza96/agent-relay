@@ -45,9 +45,11 @@ class GateFueraCandadoTest(fixtures.DevWorktreeFixture, unittest.TestCase):
             return head
 
         # GATE-COLA: el gate corre en el worker, no en registrar-pr.
+        # GATE-DOS-NIVELES: el registro corre la suite completa directo con
+        # `gate()` (ya no pasa por `_gate_registro`, que es de la entrega).
         self.pr_number, self.pr_sha, self.pr_branch = 1, sha, e["branch"]
         self.approve_head(1, sha)
-        with patch.object(dw_gate, "_gate_registro", side_effect=gate_lento):
+        with patch.object(dw_gate, "gate", side_effect=gate_lento):
             pedido = dw_registro.register_pr(str(self.root), e["id"], 1, sha)
             self.assertEqual(pedido["status"], "gate-encolado")
             with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
@@ -72,10 +74,11 @@ class GateFueraCandadoTest(fixtures.DevWorktreeFixture, unittest.TestCase):
             return head
 
         # GATE-COLA: la revalidación corre en el worker; el fallo queda en el
-        # pedido, no levanta en registrar-pr.
+        # pedido, no levanta en registrar-pr. El gate doblado es `gate()` (completa
+        # del registro), no `_gate_registro` (ese es de la entrega).
         self.pr_number, self.pr_sha, self.pr_branch = 1, sha, e["branch"]
         self.approve_head(1, sha)
-        with patch.object(dw_gate, "_gate_registro", side_effect=gate_que_mueve_head):
+        with patch.object(dw_gate, "gate", side_effect=gate_que_mueve_head):
             pedido = dw_registro.register_pr(str(self.root), e["id"], 1, sha)
             self.assertEqual(pedido["status"], "gate-encolado")
             hechos = gate_cola.avanzar(str(self.root.parent))
