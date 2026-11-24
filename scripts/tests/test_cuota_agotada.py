@@ -119,9 +119,9 @@ class CuotaAgotadaTest(unittest.TestCase):
             self.root, "codex", hasta, ["sid-1"], ahora=ahora, enviar=enviar)
         self.assertTrue(primero)
         self.assertFalse(segundo)  # dos turnos fallidos, una sola marca y aviso
-        self.assertEqual(len(enviados), len(wake_nucleo.CUOTA_DESTINATARIOS))
-        self.assertEqual({to for to, _, _ in enviados},
-                         set(wake_nucleo.CUOTA_DESTINATARIOS))
+        # ASISTENTE-DUENO: el aviso va al asistente (default `claude`) y al PO
+        self.assertEqual(len(enviados), 2)
+        self.assertEqual({to for to, _, _ in enviados}, {"claude", "PO"})
         self.assertEqual(len({texto for _, _, texto in enviados}), 1)
         self.assertIn("[aviso] cuota de codex agotada", enviados[0][2])
         self.assertIn("1 devs murieron sin entregar: sid-1", enviados[0][2])
