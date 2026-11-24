@@ -301,7 +301,7 @@ class PuntoUnicoTest(unittest.TestCase):
         import tablero_dream
 
         objetivo = [
-            observa._fuentes, dream._leer_filas, dream.gates_pmpo,
+            observa._contexto, dream._leer_filas, dream.gates_pmpo,
             dream.wakes_pmpo, costo_fondo.resumir, tablero_dream.recientes,
             tablero_dream.bloqueos,
         ]

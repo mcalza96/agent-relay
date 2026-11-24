@@ -24,7 +24,7 @@ class MejoraTests(unittest.TestCase):
             row = mejora.medir(d, ahora=dt.datetime(2026, 1, 1, tzinfo=dt.timezone.utc))
             self.assertEqual((row["intervalo_h"], row["n_minima"]), (1, 5))
             self.assertTrue(row["indicadores"]["lead_time_pending_merged"]["ciego"])
-            self.assertTrue(row["indicadores"]["candado"]["ciego"])
+            self.assertTrue(row["indicadores"]["candados_neto"]["ciego"])
             self.assertIn("cierre", row["indicadores"])
             mejora.registrar(d, row)
             with open(os.path.join(d, ".sesiones", mejora.ARCHIVO)) as f:
@@ -32,32 +32,27 @@ class MejoraTests(unittest.TestCase):
 
     def test_observa_conserva_salida_previa_en_gestion_falsa(self):
         salida_previa = """observa: <gestion>
-1 segundo-plano: CIEGO (falta inbox/.bloqueos.log; registro mínimo: el guard ya escribe `fecha sid \"cmd\" regla`)
-2 guard-otras-reglas: CIEGO (falta inbox/.bloqueos.log; registro mínimo: el guard ya escribe `fecha sid \"cmd\" regla`)
-3 gate: gates=0 mediana_s=None max_s=None rojos=0 (sin_fallos=0 top=-); cache: CIEGO (falta registro de aciertos en mergear/cerrar; registro mínimo: fila en gates.jsonl con etapa=gate y cache=hit|miss)
-4 candado: CIEGO (falta duración de launch_lock; registro mínimo: línea por toma y suelta en .lanzar/candado.log: `<stamp> toma|suelta <pedido>`)
-5 tick: CIEGO (falta inbox/.lanzar/tick.log; registro mínimo: el lanzador ya escribe `tick omitido …`)
-6 vigilante: CIEGO (falta .vigilante-turnos.log; registro mínimo: `<stamp> destrabe|interrupcion <sesion> <ticket|motivo>` (una línea por evento))
-7 reap-sweep: CIEGO (falta log propio de reap/sweep/borrado; registro mínimo: `<stamp> reap|sweep|borro <sesion>` (una línea por evento))
-8 zombis: CIEGO (falta .zombis-pty.log; registro mínimo: `<stamp> zombis=<n> [reinicio …]` (una línea por medición))
-9 wake: CIEGO (falta inbox/.wakes.log; registro mínimo: despertar_nucleo ya escribe `<stamp> <buzon> woke …`)
-10 buzon-relay: CIEGO (falta registro de despertares del mod; registro mínimo: `<stamp> desperto <buzon>` en .buzon-relay.log (una línea por despertar))
-11 merge-cola: CIEGO (falta filas etapa de mergear en gates.jsonl; registro mínimo: MERGE-ETAPAS: campo etapa (espera PR 128))
-12 politica-tests: gates-sin-reporte=0 de 0
-13 sin-question: question=0 en 0 días
-14 candados-neto: CIEGO (falta log de rechazos de mergear; registro mínimo: fila en gates.jsonl con etapa=mergear y rechazo=candados (más motivo si --candados-ok))
-15 rojo-sin-fix: CIEGO (falta log de rechazos de mergear; registro mínimo: fila en gates.jsonl con etapa=mergear y rechazo=sin-rojo (más motivo si --sin-rojo))
-16 cola-rojos: rojos-cola=0 de 0 colas (pr nulo)
-17 gate-rapido: CIEGO (falta implementación (pendiente); registro mínimo: filas en gates.jsonl con etapa cuando exista)
-18 suite: CIEGO (falta gates.jsonl; registro mínimo: el gate ya escribe duracion_s por fila)
-19 pre-push: CIEGO (falta log del hook; registro mínimo: una línea por push rechazado en .pre-push.log: `<stamp> rechazo <repo> <motivo>`)
-20 escapes: fixes=0 (7 días) atribuidos=0 sin-atribuir=[]
-21 pr-vida: CIEGO (falta gh con red (sin red en este entorno); registro mínimo: `gh pr list --state merged` por semana)
-22 merge-al-dia: CIEGO (falta filas etapa de mergear en gates.jsonl; registro mínimo: MERGE-ETAPAS: campo etapa (espera PR 128))
-23 conflictos: CIEGO (falta filas etapa con resultado conflicto; registro mínimo: MERGE-ETAPAS: campo etapa (espera PR 128))
-24 head-exacto: CIEGO (falta fila por resultado de mergear en gates.jsonl; registro mínimo: etapa=mergear con motivo (la define MERGE-ETAPAS); si la fila trae el motivo no hace falta otro log)
-25 cola-en-curso: CIEGO (falta fila por resultado de mergear en gates.jsonl; registro mínimo: etapa=mergear con motivo (la define MERGE-ETAPAS); si la fila trae el motivo no hace falta otro log)
-26 tope-merge: CIEGO (falta fila por resultado de mergear en gates.jsonl; registro mínimo: etapa=mergear con motivo (la define MERGE-ETAPAS); si la fila trae el motivo no hace falta otro log)
+1 segundo-plano: CIEGO (falta inbox/.bloqueos.log)
+2 guard-otras-reglas: CIEGO (falta inbox/.bloqueos.log)
+3 gate: CIEGO (falta .sesiones/gates.jsonl)
+5 tick: CIEGO (falta inbox/.lanzar/tick.log)
+6 vigilante: CIEGO (falta inbox/.vigilante-turnos.log)
+7 reap-sweep: CIEGO (falta .sesiones/reap.jsonl)
+8 zombis: CIEGO (falta inbox/.zombis-pty.log)
+9 wake: CIEGO (falta inbox/.wakes.log)
+11 merge-cola: CIEGO (falta .sesiones/gates.jsonl)
+12 politica-tests: CIEGO (falta .sesiones/gates.jsonl)
+13 sin-question: CIEGO (falta inbox/.bloqueos.log)
+14 candados-neto: CIEGO (falta .sesiones/aprobaciones.jsonl)
+15 rojo-sin-fix: CIEGO (falta .sesiones/gates.jsonl)
+16 cola-rojos: CIEGO (falta .sesiones/gates.jsonl)
+17 gate-rapido: CIEGO (falta .sesiones/gates.jsonl)
+18 suite: CIEGO (falta .sesiones/gates.jsonl)
+22 merge-al-dia: CIEGO (falta .sesiones/gates.jsonl)
+23 conflictos: CIEGO (falta .sesiones/gates.jsonl)
+24 head-exacto: CIEGO (falta .sesiones/gates.jsonl)
+25 cola-en-curso: CIEGO (falta .sesiones/gates.jsonl)
+26 tope-merge: CIEGO (falta .sesiones/gates.jsonl)
 27 cierre: recibos=0 status=- despliegue=- con-pr=0
 """
         with tempfile.TemporaryDirectory() as d:

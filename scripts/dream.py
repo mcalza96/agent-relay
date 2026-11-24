@@ -1283,30 +1283,29 @@ def _cli_efecto(args):
 
 
 def _cli_observa(args):
-    """`observa <gestion>` o `observa devs <gestion> [--desde FECHA]`."""
-    if args[:1] == ["devs"]:
-        gestion = None
-        desde = None
-        i = 1
+    """`observa <gestion>`, `observa devs <gestion> [--desde F]` o `observa escapes <gestion>`."""
+    if args[:1] in (["devs"], ["escapes"]):
+        modo, args = args[0], args[1:]; gestion, desde, i = None, None, 0
         while i < len(args):
-            if args[i] == "--desde" and i + 1 < len(args):
-                desde = args[i + 1]
-                i += 2
+            if modo == "devs" and args[i] == "--desde" and i + 1 < len(args):
+                desde = args[i + 1]; i += 2
             elif gestion is None and not args[i].startswith("-"):
-                gestion = args[i]
-                i += 1
+                gestion = args[i]; i += 1
             else:
                 return _uso()
-        if gestion is None:
-            return _uso()
+        if gestion is None: return _uso()
         try:
-            sys.stdout.write(observa_mod.observa_devs(gestion, desde))
-        except ValueError as e:
+            if modo == "escapes":
+                fijos = observa_mod.observa_escapes(observa_mod._repo_dream())
+                sin = sorted(f["sha"][:12] for f in fijos if f["pr"] == "sin atribuir"); con = sum(1 for f in fijos if f["pr"] != "sin atribuir")
+                sys.stdout.write(f"20 escapes: fixes={len(fijos)} (7 días) atribuidos={con} sin-atribuir={sin}\n")
+            else:
+                sys.stdout.write(observa_mod.observa_devs(gestion, desde))
+        except (ValueError, OSError, subprocess.SubprocessError) as e:
             sys.stderr.write(f"dream.py: {e}\n")
             return 1
         return 0
-    if len(args) != 1:
-        return _uso()
+    if len(args) != 1: return _uso()
     sys.stdout.write(observa_mod.observa(args[0]))
     return 0
 
@@ -1330,7 +1329,7 @@ _USO_ARGS = {
     "efecto": "<gestion> <clase|clave> <merge>",
     "umbrales": "<gestion> [<gestion> ...]",
     "pmpo": "<gestion>",
-    "observa": "<gestion> | devs <gestion> [--desde FECHA]",
+    "observa": "<gestion> | devs <gestion> [--desde FECHA] | escapes <gestion>",
 }
 
 USO = "".join(
