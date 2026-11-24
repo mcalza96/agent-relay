@@ -15,16 +15,177 @@ from .lineas import _line_requests, sync_line
 from .nucleo import DECISIONES, _ancestor, _commit, _entry, _integrated, _reporte, _ruta_ticket, _seccion, git, line, receipt
 
 
+# TOPE-AL-MERGEAR (M-726 opción (i), M-1302/M-2): el commit que baja topes vive
+# en la rama de la PR. Los dos guardias de abajo lo reconocen sin aflojar nada.
+_TOPE_NUCLEO = "scripts/tope-nucleo.txt"
+_AJUSTE_TOPE = "Ajusta tope-nucleo"
+
+
+def _lineas_topes(texto: str) -> dict[str, int]:
+    """`ruta:tope` de un blob de tope-nucleo.txt (comentarios y vacías fuera).
+
+    Ante una entrada no reconocida levanta ValueError para que quien compara
+    decida fail-closed: nunca se exime un diff que no se pudo leer.
+    """
+    topes = {}
+    for linea in texto.splitlines():
+        linea = linea.strip()
+        if not linea or linea.startswith("#"):
+            continue
+        ruta, sep, valor = linea.rpartition(":")
+        if not sep or not valor.strip().isdigit():
+            raise ValueError(f"entrada no reconocida en tope-nucleo.txt: {linea!r}")
+        topes[ruta] = int(valor)
+    return topes
+
+
+def _solo_achica_topes(antes: str, despues: str) -> bool:
+    """True si `despues` solo baja topes y saca excepciones (tope <= 1.000).
+
+    Nunca sube, nunca agrega entradas y nunca quita un tope que no cabe en
+    1.000 (eso borraría el candado, no la excepción). Los comentarios no cuentan.
+    """
+    try:
+        base, head = _lineas_topes(antes), _lineas_topes(despues)
+    except ValueError:
+        return False
+    if any(ruta not in base or tope > base[ruta] for ruta, tope in head.items()):
+        return False
+    return all(ruta in head or tope <= 1000 for ruta, tope in base.items())
+
+
+def _tope_nucleo_solo_achica(project: str, main: str, head: str) -> bool:
+    """Compara los blobs `main`/`head` de tope-nucleo.txt; sin blob, fail-closed."""
+    try:
+        antes = git(project, "show", f"{main}:{_TOPE_NUCLEO}")
+        despues = git(project, "show", f"{head}:{_TOPE_NUCLEO}")
+    except (ValueError, OSError):
+        return False
+    return _solo_achica_topes(antes, despues)
+
+
+def _toca_solo_tope_nucleo(project: str, sha: str) -> bool:
+    """True si el commit `sha` toca únicamente tope-nucleo.txt; sin git, fail-closed."""
+    try:
+        tocados = [l.strip() for l in git(
+            project, "diff-tree", "--no-commit-id", "--name-only", "-r", sha).splitlines()
+            if l.strip()]
+    except (ValueError, OSError):
+        return False
+    return bool(tocados) and set(tocados) == {_TOPE_NUCLEO}
+
+
+def _tamanos_en_head(project: str, head: str) -> dict[str, int] | None:
+    """Ruta -> líneas de los .py del núcleo en el árbol de `head`; None si falla.
+
+    Lee blobs del head, no el checkout; `scripts/tests/` no cuenta (candados).
+    """
+    try:
+        rutas = git(project, "ls-tree", "-r", "--name-only", head, "--", "scripts").splitlines()
+        return {r: len(git(project, "show", f"{head}:{r}").splitlines())
+                for r in (x.strip() for x in rutas)
+                if r.endswith(".py") and not r.startswith("scripts/tests/")}
+    except (ValueError, OSError):
+        return None
+
+
+def _ajuste_topes(antes: str, tamanos: dict[str, int]) -> tuple[str, list]:
+    """Contenido nuevo del txt y cambios [(ruta, viejo, nuevo)]; puro.
+
+    Baja cada tope al tamaño real (nunca sube) y saca la excepción si ya cabe
+    en 1.000; lo demás se deja intacto: lo pone rojo el gate, no este ajuste.
+    """
+    cambios, salida = [], []
+    for linea in antes.splitlines():
+        texto = linea.strip()
+        if not texto or texto.startswith("#"):
+            salida.append(linea)
+            continue
+        ruta, sep, valor = texto.rpartition(":")
+        if not sep or not valor.isdigit():
+            salida.append(linea)
+            continue
+        viejo, n = int(valor), tamanos.get(ruta)
+        if n is None:
+            salida.append(linea)
+            continue
+        nuevo = min(viejo, n)
+        if nuevo <= 1000:
+            cambios.append((ruta, viejo, None))
+        else:
+            if nuevo < viejo:
+                cambios.append((ruta, viejo, nuevo))
+            salida.append(f"{ruta}:{nuevo}")
+    return (("\n".join(salida) + "\n", cambios) if cambios else (antes, []))
+
+
+def _subject_ajuste(cambios: list) -> str:
+    """Subject del commit de ajuste: siempre arranca con `Ajusta tope-nucleo`."""
+    bajas = [(r, v, n) for r, v, n in cambios if n is not None]
+    sacadas = [r for r, _v, n in cambios if n is None]
+    partes = []
+    if bajas:
+        partes.append(f"baja {Path(bajas[0][0]).name} {bajas[0][1]}->{bajas[0][2]}"
+                      if len(bajas) == 1 else f"baja {len(bajas)} topes")
+    if sacadas:
+        partes.append(f"saca la excepción de {Path(sacadas[0]).name}"
+                      if len(sacadas) == 1 else f"saca {len(sacadas)} excepciones")
+    return f"{_AJUSTE_TOPE}: " + ", ".join(partes)
+
+
+def _ajustar_topes_en_linea(root: str, entry: dict, observado: dict) -> dict:
+    """Baja los topes del head de la PR y devuelve la identidad del nuevo head.
+
+    `register_pr` lo llama antes de guardias/gate: se gatea ese head. Commit
+    `Ajusta tope-nucleo…` con `--only` en el worktree de la línea + push. Sin
+    cambios o sin txt devuelve `observado`; sin tamaños o worktree ajeno, falla cerrado.
+    """
+    import pr_watch
+    if not entry.get("linea"):
+        return observado
+    ln = line(root, entry["linea"])
+    project, directory, branch = ln["project"], ln["directory"], ln["branch"]
+    head = observado["pr_head"]
+    try:
+        antes = git(project, "show", f"{head}:{_TOPE_NUCLEO}")
+    except (ValueError, OSError):
+        return observado  # repo sintético sin txt en el head: no hay commit
+    try:
+        tamanos = _tamanos_en_head(project, head)
+        local = git(directory, "rev-parse", "HEAD")
+        head_local = git(project, "rev-parse", head)
+    except (ValueError, OSError):
+        raise ValueError(f"registrar-pr no puede ajustar los topes de {_TOPE_NUCLEO}: "
+                         "sin tamaños del tree o sin HEAD local; no se registra")
+    if tamanos is None or local != head_local:
+        raise ValueError(
+            f"el worktree de la línea {entry['linea']} no está en el head del PR "
+            f"{head[:12]}; ponlo en ese head antes de registrar-pr; no se registra")
+    contenido, cambios = _ajuste_topes(antes, tamanos)
+    if not cambios:
+        return observado
+    Path(directory, _TOPE_NUCLEO).write_text(contenido, encoding="utf-8")
+    git(directory, "add", _TOPE_NUCLEO)
+    git(directory, "commit", "--only", _TOPE_NUCLEO, "-m", _subject_ajuste(cambios))
+    git(project, "push", "origin", branch)
+    nuevo = pr_watch.pull_identity(project, observado["pr"])
+    if nuevo["pr_head"] == head:
+        raise ValueError(f"el ajuste no cambió el head del PR #{observado['pr']}; no se registra")
+    try:
+        subido = _lineas_topes(git(project, "show", f"{nuevo['pr_head']}:{_TOPE_NUCLEO}"))
+    except (ValueError, OSError):
+        subido = None
+    if subido != _lineas_topes(contenido):
+        raise ValueError(
+            f"el head pusheado {nuevo['pr_head'][:12]} no trae el tope ajustado; no se registra")
+    return nuevo
+
 
 def _linea_atrasada_sin_conflicto(project: str | None, head: str | None) -> str | None:
-    """Línea del aviso «PR listo» para una PR atrasada sin conflicto, o None.
+    """Aviso «PR listo» para PR atrasada sin conflicto (PR-ATRASADA-AVISO), o None.
 
-    PR-ATRASADA-AVISO: si el head registrado no contiene origin/main y la
-    fusión previa no tiene conflicto, quien firma no debe pedir sincronizar:
-    `aprobar` la mergea (regate incremental si hay solape). Con el head al
-    día o con conflicto no hay línea. Fail-safe: sin repo git, sin
-    origin/main o sin poder pre-chequear la fusión, no hay línea (el aviso
-    queda como antes).
+    Si atrasa y la fusión es limpia, quien firma no pide sincronizar: `aprobar`
+    mergea con regate. Con head al día, conflicto o sin git, no hay línea.
     """
     if not project or not head:
         return None
@@ -46,13 +207,10 @@ def _linea_atrasada_sin_conflicto(project: str | None, head: str | None) -> str 
 
 
 def _decisiones_entrega(reporte: Path | None, shas: tuple = ()) -> tuple[str | None, bool]:
-    """Decisiones de la ronda del head registrado, e identificada.
+    """Decisiones de la ronda del head registrado, e identificadas (AVISOS-VIEJOS).
 
-    AVISOS-VIEJOS: el reporte acumula rondas; la del head es la marcada con
-    el SHA de la entrega (commit entregado o pr_head, completo o prefijo) y,
-    sin marca en una ronda, la primera del reporte. Solo se cita su sección:
-    si la ronda del head no trae «Decisiones fuera del ticket» y otra sí,
-    no se cita nada ajeno (identificada False → «ver reporte»).
+    Marca SHA (completo/prefijo) o, sin marca, la primera ronda. Sin reporte,
+    (None, True); si la ronda del head no cita decisiones ajenas, no se citan.
     """
     if reporte is None or not reporte.is_file():
         return None, True
@@ -92,18 +250,11 @@ def _decisiones_entrega(reporte: Path | None, shas: tuple = ()) -> tuple[str | N
 
 
 def _avisar_pr_al_po(root: str, entry: dict, data: dict) -> str | None:
-    """El aviso «PR listo» lo emite registrar-pr a quien firma, no el PM a mano (dueño, 2026-11-13).
+    """Aviso «PR listo» a las firmas de `politica(project, ui)` vía `_FIRMAS` (TECNICA-DIRECTA).
 
-    TECNICA-DIRECTA (dueño, 2026-11-23): el `[encargo]` va a los buzones de
-    `politica(project, ui=_ui_de_pr(root, pr))` vía `_FIRMAS`. Sin UI (registro
-    con `--sin-preview`) va a `tecnica`; con UI a `po` y `tecnica`; sin dato de
-    UI (None) fail-closed a todas las firmas de `merge_autoriza`. Sin UI el PO
-    recibe además un aviso informativo (nunca un encargo). Ningún buzón literal
-    en el código: todo sale de `_FIRMAS` y la política.
-
-    Usa el mismo token que pr_watch, que así lo reconoce como entregado y no lo duplica.
-    El aviso al PO sin UI lleva el mismo token para que el barrido lo dé por
-    entregado. Idempotente: un segundo registrar-pr del mismo head no vuelve a avisar.
+    Sin UI va a `tecnica` (+ aviso informativo al PO); con UI, a `po` y
+    `tecnica`; sin dato de UI, fail-closed a todas las firmas de
+    `merge_autoriza`. Usa el token de pr_watch: idempotente, sin duplicados.
     """
     import inbox
     import pr_watch
@@ -153,16 +304,11 @@ def _avisar_pr_al_po(root: str, entry: dict, data: dict) -> str | None:
     return mid
 
 
-
 def _mover_fila_reported(gestion: str | None, ticket: str | None) -> str | None:
-    """Mueve la fila del ticket a reported al registrar el PR (TABLERO-EN-CODIGO).
+    """Mueve la fila del ticket a `reported` al registrar el PR (TABLERO-EN-CODIGO).
 
-    El tablero lo mueve el código: registrar-pr es el paso reported del flujo
-    (pending → in progress lo mueve lanzar; reported → closed lo mueve mergear;
-    FLUJO no permite in progress → closed directo). Sin ticket o sin
-    epic-*/STATUS.md no hay fila que mover (fixtures de los tests). Si la fila
-    ya está en reported no hace nada (re-registrar idempotente, como
-    _cerrar_fila_tablero con closed).
+    Sin ticket o sin `epic-*/STATUS.md` no hay fila; si ya está en reported no
+    hace nada (re-registro idempotente, como `_cerrar_fila_tablero` con closed).
     """
     import cierre_auto
     import status
@@ -176,14 +322,11 @@ def _mover_fila_reported(gestion: str | None, ticket: str | None) -> str | None:
     return status.marcar(gestion, ticket, "reported")
 
 
-
 def _pr_viejo_cerrado_sin_mergear(entry: dict, viejo: int, repo: str) -> bool:
-    """El PR viejo está CLOSED y sin mergear en GitHub (vía pr_watch).
+    """El PR viejo está CLOSED y sin mergear en GitHub (vía `pr_watch._gh`).
 
-    pull_identity descarta el estado y _merged_pull solo ve merges: no hay
-    detector que devuelva el estado sin filtrar, así que se lee el mismo
-    endpoint `pulls/{n}` con el transporte de pr_watch (`_gh`); la pertenencia
-    al repositorio de origin ya la validó pull_identity antes de llamar aquí.
+    `pull_identity` descarta el estado, así que se lee `pulls/{n}` directo;
+    la pertenencia al repo de origin ya la validó `pull_identity`.
     """
     import pr_watch
     raw = json.loads(pr_watch._gh(entry["project"], "api", f"repos/{repo}/pulls/{viejo}"))
@@ -191,7 +334,6 @@ def _pr_viejo_cerrado_sin_mergear(entry: dict, viejo: int, repo: str) -> bool:
         raise ValueError("respuesta de PR inválida")
     return (raw.get("state") == "closed" and raw.get("merged") is not True
             and not raw.get("merged_at"))
-
 
 
 def _pr_registration(entry: dict, data: dict, pr: int, sha: str | None = None,
@@ -242,16 +384,12 @@ def _pr_registration(entry: dict, data: dict, pr: int, sha: str | None = None,
     return observed
 
 
-
 def _exigir_linea_solo_codigo(root: str, name: str) -> None:
-    """Candado LINEA-SOLO-CODIGO (dueño vía claude M-697 punto 3, PO M-73): la línea
-    solo trae integrar, sincronizar o revertir. Todo otro commit directo en la rama
-    se rechaza en `registrar-pr --linea`, no en el guard.
+    """LINEA-SOLO-CODIGO: la línea solo trae integrar/sincronizar/revertir.
 
-    Solo mira la primera ascendencia (`--first-parent`): los commits de main que
-    trae `linea sincronizar` entran por el segundo padre y no se revisan. `Reintegra`
-    la genera el mismo `integrate` al retomar tras una pausa, así que cuenta como
-    integrar.
+    Solo mira `--first-parent` (los commits de main entran por el 2º padre;
+    `Reintegra` cuenta como integrar). TOPE-AL-MERGEAR (M-2): admite además
+    `Ajusta tope-nucleo` solo si el commit toca únicamente el txt.
     """
     ln = line(root, name)
     project = ln["project"]
@@ -264,27 +402,33 @@ def _exigir_linea_solo_codigo(root: str, name: str) -> None:
             f"la línea {name} no desciende de su base {base[:12]}: ábrela de nuevo e integra "
             f"solo con `dev_worktree.py integrar` y `dev_worktree.py linea sincronizar`, y repite "
             f"`dev_worktree.py registrar-pr --linea {name} --pr <n> --sha <nuevo-head>`")
+    remedio = (f"Descarta la línea con `dev_worktree.py linea descartar {root} "
+               f"--linea {name} --motivo \"<motivo>\"`, vuelve a abrirla e integra solo con "
+               f"`dev_worktree.py integrar` y "
+               f"`dev_worktree.py linea sincronizar`, y repite "
+               f"`dev_worktree.py registrar-pr --linea {name} --pr <n> --sha <nuevo-head>`")
     for row in git(project, "log", "--first-parent", "--format=%H %s", f"{base}..{head}").splitlines():
         sha, _, subject = row.partition(" ")
         if subject.startswith(("Integra ", "Reintegra ", "Sincroniza ", "Revierte integra ")):
             continue
+        if subject.startswith(_AJUSTE_TOPE):
+            if _toca_solo_tope_nucleo(project, sha):
+                continue
+            raise ValueError(
+                f"la línea {name} trae el commit de ajuste {sha[:12]} («{subject}») que toca "
+                f"archivos además de {_TOPE_NUCLEO}: el ajuste del tope no puede mezclarse con "
+                f"código. {remedio}")
         raise ValueError(
             f"la línea {name} trae un commit directo {sha[:12]} («{subject}»): solo se admite "
             f"`Integra ... en {ln['branch']}`, `Sincroniza {ln['branch']} con main ...` o "
-            f"`Revierte integra ...`. Descarta la línea con `dev_worktree.py linea descartar {root} "
-            f"--linea {name} --motivo \"<motivo>\"`, vuelve a abrirla e integra solo con "
-            f"`dev_worktree.py integrar` y "
-            f"`dev_worktree.py linea sincronizar`, y repite "
-            f"`dev_worktree.py registrar-pr --linea {name} --pr <n> --sha <nuevo-head>`")
-
+            f"`Revierte integra ...`. {remedio}")
 
 
 def _autosincronizar(root: str, entry: dict, pr: int, observado: dict) -> dict:
-    """Punto 7.1: head atrás sin conflicto → trae origin/main a la línea y devuelve la identidad re-observada.
+    """Punto 7.1: head atrás sin conflicto → `sync_line` + push; devuelve el head re-observado.
 
-    El merge es `--no-ff` en el worktree de la línea (nunca reescribe SHA
-    integrados) + push, igual que `linea sincronizar` a mano. Solo líneas: el
-    pedido suelto no tiene worktree propio del PM para fusionar.
+    `--no-ff` en el worktree de la línea (nunca reescribe SHA integrados).
+    Solo líneas: el pedido suelto no tiene worktree del PM para fusionar.
     """
     import pr_watch
     res = sync_line(root, entry["linea"])
@@ -296,15 +440,11 @@ def _autosincronizar(root: str, entry: dict, pr: int, observado: dict) -> dict:
     return nuevo
 
 
-
 def _solapado_con_otro_pr(root: str, entry: dict, project: str, pr: int, head: str, main: str) -> tuple | None:
-    """(otro_pr, [archivos]) si otro PR registrado y abierto toca los mismos archivos, o None.
+    """(otro_pr, [archivos]) si otro PR abierto toca los mismos archivos, o None (punto 7.2).
 
-    Punto 7.2: evita gates perdidos en paralelo (PR 137/138: dos gates sobre
-    los mismos archivos, uno perdido de antemano). Barato: un `gh` por
-    candidato + diffs locales por merge-base; sin suites. Solo deliveries
-    pendientes con otro PR; la propia línea se mueve junta y no se bloquea a
-    sí misma; lo cerrado o no verificable no bloquea.
+    Evita gates perdidos en paralelo; un `gh` por candidato + diffs por
+    merge-base, sin suites. La propia línea y lo cerrado no bloquean.
     """
     import pr_watch
     try:
@@ -341,12 +481,10 @@ def _solapado_con_otro_pr(root: str, entry: dict, project: str, pr: int, head: s
 
 
 def _rechazo_congela(entry: dict, project: str, main: str, head: str) -> str | None:
-    """El congelamiento declarado en decisiones/ que el diff main...head rompería, o None.
+    """Congelamiento declarado que el diff `main...head` rompería, o None (CONGELA-EN-CODIGO).
 
-    Una sola semántica en ambos lados (`congela._congelado`): `lanzar` frena el
-    pedido por sus `## Files` y aquí se frena la PR por su diff, antes del
-    gate. Exentos: el dueño y el que libera (`congela-para`). Sin gestión o
-    sin ticket no hay nada que congelar.
+    Misma semántica que `congela._congelado` en `lanzar`; exentos el dueño y
+    quien libera. Sin gestión o ticket no hay nada que congelar.
     """
     g = entry.get("gestion") or ""
     t = entry.get("ticket") or ""
@@ -479,21 +617,17 @@ def _validar_citas_ampliacion(root: str, lineas: list[str], ticket: str) -> None
         if cited is None:
             continue
         if not _decision_en_buzon(root, cited.group()):
-            raise ValueError(
-                f"registrar-pr no registra el PR: {ticket} cita `{cited.group()}` en los Files, "
-                "pero no existe en el buzón con la etiqueta `[decisión-dueño]`")
+            raise ValueError(f"registrar-pr no registra el PR: {ticket} cita `{cited.group()}` en los Files, "
+                             "pero no existe en el buzón con la etiqueta `[decisión-dueño]`")
 
 
 def _exigir_files_en_diff(entries: list[dict], root: str, project: str,
                           main: str, head: str) -> None:
     """El diff `main...head` debe caber en la unión de `## Files` de los tickets de la PR.
 
-    Fail-closed *al llamarla*: ticket sin archivo o sin `## Files` rechaza. El
-    chokepoint `_exigir_files_en_diff_de_pr` solo invoca esta función si algún
-    ticket de la PR declara Files; si **ninguno** los declara (legados) se acepta
-    la exención sin comparar. Una entrada con comodín cubre la ruta concreta
-    (`fnmatch`, igual que `congela._congelado`) y una que termina en `/` cubre
-    todo lo que esté debajo (M-3146).
+    Fail-closed al llamarla; comodín cubre la ruta, `/` cubre todo debajo (M-3146).
+    TOPE-AL-MERGEAR (M-2): `tope-nucleo.txt` queda exento solo si los blobs
+    prueban que solo baja topes y saca excepciones; subir o agregar rechaza.
     """
     from lanzables import _archivos_ticket
     declarados: set[str] = set()
@@ -515,6 +649,10 @@ def _exigir_files_en_diff(entries: list[dict], root: str, project: str,
         declarados |= archivos
     cambios = {l for l in git(project, "diff", "--name-only", "--no-renames",
                               f"{main}...{head}").splitlines() if l.strip()}
+    if _TOPE_NUCLEO in cambios and _tope_nucleo_solo_achica(project, main, head):
+        # El flujo ajusta el tope en la PR: ningún dev lo declara en Files.
+        # La exención es solo para la bajada; subir o agregar sigue rechazando.
+        cambios.discard(_TOPE_NUCLEO)
     # M-3146: `removeprefix('./')` quita solo el prefijo literal; `lstrip('./')`
     # se comía el punto inicial de una ruta oculta y la dejaba sin él. Se aplica
     # a ambos lados: `## Files` puede declarar `./.gitignore` (M-3163) mientras
@@ -538,13 +676,10 @@ def _exigir_files_en_diff(entries: list[dict], root: str, project: str,
 
 
 def _exigir_files_en_diff_de_pr(root: str, entry: dict, main: str, head: str) -> None:
-    """Tickets de la PR (una línea puede traer varios) → `_exigir_files_en_diff`.
+    """Tickets de la PR (una línea trae varios) → `_exigir_files_en_diff`.
 
-    Los tickets sin `## Files` son declaraciones heredadas sin lista que comparar
-    (no hay nada que ampliar ni citar), así que no entran en la comparación; en
-    cuanto un ticket declara Files, la restricción es fail-closed sobre todos. Si
-    **ningún** ticket de la PR declara Files se devuelve sin comparar: se acepta la
-    exención de los legados (M-3194).
+    Los tickets sin `## Files` no entran en la comparación (M-3194); si
+    **ninguno** declara Files, se acepta la exención de los legados.
     """
     if entry.get("linea"):
         ids = [d["id"] for d in _line_requests(root, entry["linea"]) if d.get("id")]
@@ -558,16 +693,12 @@ def _exigir_files_en_diff_de_pr(root: str, entry: dict, main: str, head: str) ->
     _exigir_files_en_diff(activos, root, entry["project"], main, head)
 
 
-
 def _gate_reutilizado(project: str, pr: int, head: str, main: str,
                       gate_sha: str | None) -> dict | None:
     """Fila `cache`/`sin-regate` si el head ya tiene gate verde sin correr suite.
 
-    Sin código nuevo de decisión: las dos vías que ya responden antes de
-    encolar son el caché por árbol de `gate()` (`scrum-gate-verde`) y
-    `_via_sin_regate` sobre el gate de `gate_sha` (el head registrado antes o
-    el commit entregado). Si ninguna responde, None y `register_pr` corre el
-    gate como siempre.
+    Las dos vías que responden antes de encolar son el caché por árbol de
+    `gate()` y `_via_sin_regate`; si ninguna responde, None y corre el gate.
     """
     from datetime import datetime
     import gestion
@@ -622,7 +753,6 @@ def _gate_reutilizado(project: str, pr: int, head: str, main: str,
     return fila
 
 
-
 def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: bool = False,
                  sin_rojo: str | None = None) -> dict:
     import inbox
@@ -657,6 +787,9 @@ def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: boo
     git(entry["project"], "fetch", "origin", "main")
     _traer_revision(entry["project"], pr, observado["pr_head"])
     main = git(entry["project"], "rev-parse", "refs/remotes/origin/main")
+    # R3: antes de guardias/gate, baja los topes al tamaño real del head y
+    # pushea el commit de ajuste; se gatea y registra ESE head (sin cambios, no hay commit).
+    observado = _ajustar_topes_en_linea(root, entry, observado)
     cambia_matriz_harness = _exigir_adapters_en_files(entry, entry["project"], main, observado["pr_head"], root=root)
     via = f"--linea {entry['linea']}" if entry.get("linea") else f"--pedido {request_id}"
     # CONGELA-EN-CODIGO: la PR cuyo diff toque una ruta congelada se rechaza
@@ -664,10 +797,8 @@ def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: boo
     # la libera.
     rechazo_congela = _rechazo_congela(entry, entry["project"], main, observado["pr_head"])
     if rechazo_congela is not None:
-        raise ValueError(
-            f"registrar-pr no registra el PR #{pr}: {rechazo_congela}; "
-            "espera a que caduque el congelamiento o pide al PO que lo libere; "
-            "no se corre el gate")
+        raise ValueError(f"registrar-pr no registra el PR #{pr}: {rechazo_congela}; "
+                         "espera a que caduque el congelamiento o pide al PO que lo libere; no se corre el gate")
     # FILES-EN-DIFF (M-3121): antes del gate, el diff main...head debe caber en
     # los `## Files` de los tickets de la PR; si sobra algo se nombra y se rechaza.
     _exigir_files_en_diff_de_pr(root, entry, main, observado["pr_head"])
@@ -703,10 +834,8 @@ def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: boo
                                   ticket=entry.get("ticket"), pr=pr, sin_rojo=sin_rojo)
     except ValueError as exc:
         via = f"--linea {entry['linea']}" if entry.get("linea") else f"--pedido {request_id}"
-        raise ValueError(
-            f"registrar-pr no registra el PR #{pr}: {exc} Repite con "
-            f"`dev_worktree.py registrar-pr {root} {via} --pr {pr} "
-            "--sha <nuevo-head>`") from exc
+        raise ValueError(f"registrar-pr no registra el PR #{pr}: {exc} Repite con "
+                         f"`dev_worktree.py registrar-pr {root} {via} --pr {pr} --sha <nuevo-head>`") from exc
     # REGISTRO-SIN-REGATE (INTEGRAR-REGISTRA): antes de encolar, responden el
     # caché por árbol y `_via_sin_regate` sobre el gate del head registrado
     # antes (re-registro) o, si no hay, del commit entregado.
@@ -740,11 +869,9 @@ def completar(root: str, request_id: str, *, pr: int, observado: dict, data: dic
                 excepcion: str | None = None) -> dict:
     """Fase 2 de registrar-pr: escribe el recibo bajo `launch_lock`.
 
-    La llama `register_pr` (via rapida con cache, en el mismo proceso) y el
-    worker de la cola (tras el gate verde). Revalida que nada haya cambiado
-    desde la fase 1 (entrega, head del PR, otro registro del mismo PR) y, si
-    todo sigue igual, escribe el recibo con pr/pr_head, mueve la fila a
-    reported y avisa al PO. Cualquier cambio rechaza sin registrar.
+    La llama `register_pr` (vía rápida con caché) y el worker de la cola
+    (tras gate verde). Revalida entrega/head/otro registro; cualquier cambio
+    rechaza sin registrar.
     """
     import inbox
     import despliegue
@@ -768,10 +895,8 @@ def completar(root: str, request_id: str, *, pr: int, observado: dict, data: dic
             raise ValueError(f"PR #{pr} ya lo registra el pedido {ajenos[0]}; descarta uno de los dos "
                              "o junta los pedidos en una línea; no se registra")
         if reciente["pr_head"] != observado["pr_head"]:
-            raise ValueError(
-                f"el head del PR #{pr} cambió durante el gate (gateado {observado['pr_head'][:12]}, "
-                f"ahora {reciente['pr_head'][:12]}); revisa el nuevo head y repite "
-                "registrar-pr; no se registra")
+            raise ValueError(f"el head del PR #{pr} cambió durante el gate (gateado {observado['pr_head'][:12]}, "
+                             f"ahora {reciente['pr_head'][:12]}); revisa el nuevo head y repite registrar-pr; no se registra")
         vigente.update(observado)
         if cambia_matriz:
             vigente["harness_matrix_gate"] = True
@@ -794,13 +919,10 @@ def completar(root: str, request_id: str, *, pr: int, observado: dict, data: dic
         if mid:
             print(f"aviso «PR listo» a firmas: {mid}", file=sys.stderr)
         if fila_error is not None:
-            raise ValueError(
-                f"registrado (PR #{pr} {observado['pr_head'][:12]}) pero la fila de "
-                f"{actual.get('ticket')} quedó pendiente: {fila_error}. Muévela con: "
-                f"python3 scripts/status.py marcar {actual.get('gestion')} "
-                f"{actual.get('ticket')} reported") from fila_error
+            raise ValueError(f"registrado (PR #{pr} {observado['pr_head'][:12]}) pero la fila de "
+                             f"{actual.get('ticket')} quedó pendiente: {fila_error}. Muévela con: "
+                             f"python3 scripts/status.py marcar {actual.get('gestion')} {actual.get('ticket')} reported") from fila_error
         return vigente
-
 
 
 def _preview_pr(entry, data, pr, pr_branch, *, require_open=False):
@@ -813,11 +935,9 @@ def _preview_pr(entry, data, pr, pr_branch, *, require_open=False):
     return observed
 
 
-
 def _pedidos_de_pr(root: str, pr: int) -> list:
     return [d.get("id") for d in (json.loads(p.read_text()) for p in Path(root, ".lanzar").glob("*.delivery"))
             if d.get("pr") == pr and d.get("status") == "delivered"]
-
 
 
 def _pedido_de_pr(root: str, pr: int) -> str:

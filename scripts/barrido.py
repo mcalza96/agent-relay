@@ -20,6 +20,7 @@ import harness
 import inbox
 import pm_sessions
 import proyectos
+import skill_al_dia
 import vigilar
 import wake_nucleo
 
@@ -231,6 +232,21 @@ def _avisar_restos(root: str, repo: str) -> list[str]:
     return restos
 
 
+def _sincronizar_skill(root: str) -> list[str]:
+    """SKILL-SIGUE-MAIN: una sola vez por pasada, best-effort, con línea en el log.
+
+    Sin buzón real no hay avisos que dedup ni sesiones que despertar: los
+    candados con roots falsos no lanzan git (protocolo-tests M-49).
+    """
+    if not os.path.isdir(root):
+        return []
+    try:
+        aviso = skill_al_dia.sincronizar(raiz_buzon=root)
+    except Exception as exc:
+        aviso = "falló: %s" % exc
+    return [f"skill-al-dia: {aviso}"] if aviso else []
+
+
 def barrer(repo: str) -> list[str]:
     repo = wake_nucleo.repo_arg(repo)
     root = wake_nucleo.mailbox_root(repo)
@@ -250,7 +266,7 @@ def barrer(repo: str) -> list[str]:
             continue
         por_harness.setdefault(nombre, []).append(pm)
 
-    salidas = []
+    salidas = _sincronizar_skill(root)  # una vez por pasada, no por proyecto
     for nombre, buzones in sorted(por_harness.items()):
         modulo = harness.cargar(adapters, nombre)
         h = modulo.crear(root)
