@@ -332,6 +332,18 @@ def barrer(repo: str) -> list[str]:
     return salidas
 
 
+def marcar_barrido(repo: str, casa: str | None = None) -> None:
+    """Esta pasada barrió el proyecto: cuenta para el candado sin-barrido.
+
+    Best-effort: un error al escribir el estado nunca tumba el barrido.
+    """
+    try:
+        turno = proyectos.turno_actual(casa)
+        proyectos.marcar(repo, turno=max(turno, 0), casa=casa)
+    except Exception:
+        pass
+
+
 def barrer_fondo(casa: str | None = None) -> list[str]:
     """Una vuelta del job único: barre y drena el gate de todo lo registrado.
 

@@ -223,6 +223,16 @@ class SweepMarcaFondoTest(unittest.TestCase):
                 self.assertEqual(wake.sweep_completo(self.repo), [])
         self.assertEqual(proyectos.sin_barrido([self.repo], turno=proyectos.turno_actual()), [])
 
+    def test_marcar_barrido_cuenta_para_el_candado(self):
+        # El bloque movido al nucleo marca igual que lo hacia el adapter.
+        barrido.marcar_barrido(self.repo)
+        self.assertEqual(proyectos.sin_barrido([self.repo], turno=proyectos.turno_actual()), [])
+
+    def test_marcar_barrido_es_best_effort(self):
+        # Un error al escribir el estado nunca tumba el barrido.
+        with mock.patch.object(barrido.proyectos, "marcar", side_effect=OSError("roto")):
+            self.assertIsNone(barrido.marcar_barrido(self.repo))
+
 
 class CandadosCheckTest(unittest.TestCase):
     def test_sin_barrido_en_n_vueltas_es_flag(self):
