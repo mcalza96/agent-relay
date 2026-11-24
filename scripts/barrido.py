@@ -18,6 +18,7 @@ import despertar
 import harness
 import inbox
 import pm_sessions
+import proyectos
 import vigilar
 import wake_nucleo
 
@@ -107,10 +108,44 @@ def barrer(repo: str) -> list[str]:
     return salidas
 
 
+def barrer_fondo(casa: str | None = None) -> list[str]:
+    """Una vuelta del job único: barre todos los proyectos registrados.
+
+    Por proyecto decide barato (lo mismo que `barrer`: solo despierta
+    buzones con no-leídos) y anota la vuelta que lo barrió (candado
+    «sin barrido en N vueltas»). Sin liderazgo de máquina, sale sin
+    barrer dos veces (dos jobs cargados a la vez).
+    """
+    import barrido_lider
+    if not barrido_lider.soy_lider_fondo():
+        return ["no es líder del fondo, se omite esta vuelta"]
+    turno = proyectos.avanzar_turno(casa=casa)
+    salidas = []
+    registrados = proyectos.lista(casa=casa)
+    if not registrados:
+        return [f"vuelta {turno}: sin proyectos registrados"]
+    for entry in registrados:
+        repo = entry.get("repo", "")
+        if not repo or not os.path.isdir(os.path.join(repo, ".git")):
+            salidas.append(f"{repo or '?'}: sin repo, se salta")
+            continue
+        try:
+            hechos = barrer(repo)
+        except (Exception, SystemExit) as exc:
+            salidas.append(f"{repo}: error ({exc})")
+            continue
+        proyectos.marcar(repo, turno=turno, casa=casa)
+        salidas.append(f"{repo}: " + ("; ".join(hechos) if hechos else "sin novedades"))
+    return salidas
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
+    if argv == ["--fondo"]:
+        print("\n".join(barrer_fondo()) or "sin proyectos registrados")
+        return 0
     if len(argv) != 1:
-        print("uso: barrido.py <repo>", file=sys.stderr)
+        print("uso: barrido.py [--fondo | <repo>]", file=sys.stderr)
         return 2
     print("\n".join(barrer(argv[0])) or "sin buzones con mensajes sin leer")
     return 0
