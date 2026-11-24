@@ -362,7 +362,7 @@ def _al_dia(project: str, number: int, head: str, candados_ok: str | None = None
         raise ValueError(f"PR #{number} no está al día con main: su head {head[:12]} no contiene origin/main. "
                          "Reubícalo (dev_worktree.py reubicar, linea sincronizar o rebase del retoque), "
                          "vuelve a registrar el PR y repite")
-    _candados_borrados(project, main, head, candados_ok)
+    _candados_borrados(project, head, candados_ok)
     gate(project, head, ticket=ticket, pr=number, gate_base=main)
     _rojo_sin_fix(project, main, head, ticket=ticket, pr=number, sin_rojo=sin_rojo)
 
@@ -626,7 +626,6 @@ def _merge_pr(project: str, number: int, head, candados_ok: str | None = None, *
                                          "`dev_worktree.py linea sincronizar`; después vuelve a registrar el PR "
                                          "y repite; no se mergeó")
                     pasa, g, detalle = _via_sin_regate(project, number, revisado, main)
-                base_g = None
                 if not pasa:
                     if merge_auto and g in ("solapamiento", "compartidos"):
                         # MERGE-AUTO punto 3: con solape no se omite el gate;
@@ -642,7 +641,8 @@ def _merge_pr(project: str, number: int, head, candados_ok: str | None = None, *
                                          f"#{number} ya no contiene origin/main ({g}: {detalle}). Pon la línea "
                                          "al día o reubica el pedido, vuelve a registrar el PR y repite; "
                                          "no se mergeó")
-                _candados_borrados(project, base_g or g, revisado, candados_ok)
+                # La base la calcula _candados_borrados (merge-base con origin/main).
+                _candados_borrados(project, revisado, candados_ok)
                 with _etapa(etapas, "merge"):
                     try:
                         pr_watch._gh(project, "pr", "merge", str(number), "--merge", "--match-head-commit", revisado)
@@ -658,7 +658,7 @@ def _merge_pr(project: str, number: int, head, candados_ok: str | None = None, *
             else:
                 if harness_matrix_gate:
                     _exigir_capacidades_harness(project, main, revisado)
-                _candados_borrados(project, main, revisado, candados_ok)
+                _candados_borrados(project, revisado, candados_ok)
                 with _etapa(etapas, "merge"):
                     try:
                         pr_watch._gh(project, "pr", "merge", str(number), "--merge", "--match-head-commit", revisado)
