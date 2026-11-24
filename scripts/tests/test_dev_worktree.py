@@ -1040,6 +1040,13 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
             '    def test_valor(self): self.assertEqual(prod_foo.VALOR, 1)\n')
         (self.project / 'scripts' / 'tests' / 'test_otro.py').write_text(
             'import unittest\nclass T(unittest.TestCase):\n    def test_ok(self): pass\n')
+        # M-242: el universo real tiene ~600 modulos de test; con solo 2,
+        # 1 modulo cambiado daba 1/2 = 0,5 y el gate pedia la completa.
+        # Relleno sin imports: la seleccion sigue siendo solo test_foo y la
+        # fraccion queda 1/10 < 0,5. No cambia ningun assert.
+        for i in range(8):
+            (self.project / 'scripts' / 'tests' / f'test_relleno_{i:02d}.py').write_text(
+                'import unittest\nclass T(unittest.TestCase):\n    def test_ok(self): pass\n')
         with open(self.project / '.scrum.toml', 'a', encoding='utf-8') as f:
             f.write('gate = "python3 -m unittest discover -s scripts/tests"\n')
         self.git('add', '.')
