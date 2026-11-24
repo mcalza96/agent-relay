@@ -199,8 +199,8 @@ def gate(project: str, sha: str, ticket: str | None = None, pr: int | None = Non
     vez por defecto); el gate ya no pide cupo. `espera` es lo esperado en la cola.
 
     DREAM-UMBRALES §0: cada corrida que corre deja 1 fila en `<gestion>/.sesiones/gates.jsonl` (`inicio`, `proyecto`, `ticket`, `pr`,
-    `sha` del head gateado, `gate_base` (G: el main sobre el que pasó el gate,
-    MERGE-SIN-REGATE), `tree`, `fallos` (líneas FAIL/ERROR del runner, o módulos
+    `sha` del head gateado, `gate_base` (G: merge-base del main pedido con `sha`,
+    MERGE-SIN-REGATE / GATE-BASE-REAL), `tree`, `fallos` (FAIL/ERROR o módulos
     si hay JUnit; [] si verde; None si no se identificaron), `clase` (GATE-COLA: prioridad en la cola),
     `espera_s`, `duracion_s`, `resultado` ok|rojo|tope, `carga_1m` al partir).
     `espera_s` es lo que el pedido espero en la cola y `duracion_s` la corrida sola (QTEST-6 paso 7: antes la duración incluía la espera).
@@ -218,8 +218,10 @@ def gate(project: str, sha: str, ticket: str | None = None, pr: int | None = Non
     """
     tip = _commit(project, sha)
     tree = git(project, "rev-parse", f"{tip}^{{tree}}")
-    if etapa == "entrega" and gate_base is None:
-        gate_base = git(project, "merge-base", "refs/remotes/origin/main", tip)
+    # GATE-BASE-REAL: anota el main que el árbol probado contiene, no el tip del momento.
+    base = gate_base or ("refs/remotes/origin/main" if etapa == "entrega" else None)
+    if base:
+        gate_base = git(project, "merge-base", base, tip)
     fila = {"inicio": datetime.now().astimezone().isoformat(timespec="seconds"),
             "proyecto": os.path.basename(os.path.abspath(project)),
             "ticket": ticket, "pr": pr, "clase": clase, "sha": tip, "tree": tree,
@@ -518,11 +520,8 @@ def _gate_de(project: str, pr: int, base: str) -> dict | None:
             continue
         if fila.get("proyecto") != nombre or fila.get("pr") != pr:
             continue
-        if fila.get("sha") != base or fila.get("etapa") is not None:
-            continue
-        if fila.get("resultado") not in ("ok", "rojo"):
-            continue
-        if fila.get("fallos") is None:
+        if (fila.get("sha") != base or fila.get("etapa") is not None
+                or fila.get("resultado") not in ("ok", "rojo") or fila.get("fallos") is None):
             continue
         hallada = fila
     return hallada
@@ -1044,12 +1043,9 @@ def _traer_revision(project: str, number: int, head: str) -> None:
 
 
 def _gate_base_de(project: str, pr: int, head: str) -> str | None:
-    """G del head gateado: `gate_base` de su última fila que corrió (ok).
-
-    Completo (sin etapa), incremental (ok-incremental) o entrega (pr null,
-    identificado por sha; la entrega no exige pr). Una `cache` nunca es G
-    (LINEA-GATE-COMBINADO). None sin G (filas viejas o head sin gate): sin
-    vía rápida.
+    """G del head: `gate_base` de su última fila que corrió (ok); completo,
+    incremental o entrega (pr null, por sha). Una `cache` nunca es G
+    (LINEA-GATE-COMBINADO); None sin G (filas viejas o head sin gate).
     """
     import gestion
     ruta = os.path.join(gestion.raiz_gestion(project), ".sesiones", GATES)
@@ -1066,9 +1062,8 @@ def _gate_base_de(project: str, pr: int, head: str) -> str | None:
         except ValueError:
             continue
         etapa = fila.get("etapa")
-        if fila.get("proyecto") != nombre or fila.get("sha") != head:
-            continue
-        if etapa not in (None, "incremental", "entrega"):
+        if (fila.get("proyecto") != nombre or fila.get("sha") != head
+                or etapa not in (None, "incremental", "entrega")):
             continue
         # Entrega: pr null, se identifica por sha (la vía de reúso la necesita).
         if etapa != "entrega" and fila.get("pr") != pr:
@@ -1082,13 +1077,9 @@ def _gate_base_de(project: str, pr: int, head: str) -> str | None:
 
 def _via_sin_regate(project: str, number: int, revisado: str, main: str, gate_sha: str | None = None) -> tuple:
     """(True, G, "") si el head atrasado mergea sin regate; si no, (False, causa, detalle).
-
-    G = el main sobre el que pasó su gate ok (de la fila del gate); M = los
-    archivos cambiados en main desde G; P = los del PR entre su merge-base y
-    el head. Vía rápida solo si G sigue ancestro de ambos, `git merge-tree`
-    funde limpio (lo verifica el llamador), M ∩ P = ∅ y nadie toca
-    COMPARTIDOS (la misma lista del gate incremental P6).
-    `gate_sha`: SHA del gate a buscar (default `revisado`; en registro, el entregado).
+    G = main del gate ok; M = cambios en main desde G; P = cambios del PR. Vía rápida
+    solo si G es ancestro de ambos, `git merge-tree` funde limpio, M ∩ P = ∅ y nadie
+    toca COMPARTIDOS. `gate_sha`: SHA del gate a buscar (default `revisado`).
     """
     g = _gate_base_de(project, number, gate_sha or revisado)
     if g is None:
