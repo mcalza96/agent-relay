@@ -67,7 +67,6 @@ import os
 from pathlib import Path
 import re
 import shutil
-import signal
 import sqlite3
 import subprocess
 import sys
@@ -1814,6 +1813,7 @@ def sweep_completo(repo: str) -> list[str]:
         costo_fondo.anotar("sweep", root, t0, "error")
         raise
     costo_fondo.anotar("sweep", root, t0, "hizo")
+    barrido.marcar_barrido(repo)
     return []
 
 
