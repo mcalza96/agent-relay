@@ -123,7 +123,8 @@ def lanzables(gestion: str) -> list[dict]:
     otra lista (single point of edit).
     """
     from inbox import (_empieza, _estado, _filas_status, _lineas_abiertas,
-                       launch_records, mailboxes)  # perezoso: inbox importa lanzables
+                       mailboxes)  # perezoso: inbox importa lanzables
+    from pr_watch import pedidos_vivos_por_linea  # perezoso: pr_watch importa inbox, que importa lanzables
     from wake_nucleo import MAX_GLOBAL  # perezoso: el tope vive en el nucleo, no en adapters
     root = os.path.join(gestion, "inbox")
     filas = _filas_status(gestion)
@@ -133,13 +134,15 @@ def lanzables(gestion: str) -> list[dict]:
     activos = _activos(root)
 
     # Una sola fuente de solape: los Files de los tickets con línea abierta y
-    # trabajo sin integrar. La línea abierta es la verdad (no el texto de la
-    # fila); sigue abierta mientras su trabajo no se integra. Sus tickets salen
-    # del log de lanzamientos, igual que `_activos` cuenta los devs y que
-    # `pr_watch.lineas_quietas` halla los tickets de cada línea.
+    # pedido VIVO. La línea abierta es la verdad (no el texto de la fila); sus
+    # tickets salen de la única unión `launch_records` × línea, que comparten
+    # con `pr_watch.lineas_quietas`. El filtro de pedidos vivos vive allí: un
+    # nombre reabierto (calidad → PANEL-VIVO) no hereda recibos finales
+    # closed/descartado/superseded/dropped como solapes fantasma.
     abiertas = {ln.get("linea") for ln in _lineas_abiertas(root)}
-    tickets = {e.get("ticket") for e in launch_records(root)
-               if e.get("linea") in abiertas and e.get("ticket")}
+    vivos = pedidos_vivos_por_linea(root)
+    tickets = {e.get("ticket") for nombre in abiertas
+               for e in vivos.get(nombre, []) if e.get("ticket")}
     solape: dict[str, set[str]] = {}
     for t in tickets:
         for archivo in _archivos_ticket(gestion, t)[1]:

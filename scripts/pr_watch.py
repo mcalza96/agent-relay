@@ -222,6 +222,42 @@ def _minutos_iso(texto: str, today: datetime.datetime) -> float | None:
     return (today - momento).total_seconds() / umbrales.SEG_POR_MIN
 
 
+# SOLAPE-SIN-HISTORIA: estados de recibo que cierran la vida del pedido. Un
+# nombre de línea se reusa (calidad se cerró con PR 327 y se reabrió para
+# PANEL-VIVO): el pedido viejo de la línea cerrada es historia, no trabajo en curso.
+RECIBO_FINAL = frozenset({"closed", "descartado", "superseded", "dropped"})
+
+
+def pedidos_vivos_por_linea(root: str) -> dict[str, list[dict]]:
+    """Única unión `launch_records` × nombre de línea, con pedidos vivos.
+
+    Un registro cuenta solo si su pedido sigue vivo: sin recibo (el dev corre)
+    o con un recibo cuyo `status` no es final (`RECIBO_FINAL`). Sin otra fuente:
+    el log de lanzamientos y los recibos `.lanzar/<id>.delivery`, ni STATUS ni
+    inferencias del texto. La comparten `lanzables` (solape de Files) y
+    `lineas_quietas` (actividad de la línea), para que un nombre reabierto no
+    herede pedidos muertos (SOLAPE-SIN-HISTORIA).
+    """
+    por_linea: dict[str, list[dict]] = {}
+    for entry in inbox.launch_records(root):
+        nombre = entry.get("linea")
+        if not nombre:
+            continue
+        pid = entry.get("id")
+        recibo: object = {}
+        if pid:
+            try:
+                with open(os.path.join(root, ".lanzar", pid + ".delivery"),
+                          encoding="utf-8") as f:
+                    recibo = json.load(f)
+            except (OSError, ValueError):
+                pass  # sin recibo legible: no se demuestra vida final, cuenta
+        if isinstance(recibo, dict) and recibo.get("status") in RECIBO_FINAL:
+            continue
+        por_linea.setdefault(nombre, []).append(entry)
+    return por_linea
+
+
 def lineas_quietas(root: str, today: datetime.datetime, db,
                    pendientes: list[tuple[str, object]]) -> list[tuple[str, str, float]]:
     """(linea, pm, minutos, sha) abiertas sin dev de su línea, sin espera del dueño y sin movimiento.
@@ -236,17 +272,18 @@ def lineas_quietas(root: str, today: datetime.datetime, db,
     corriendo = inbox._devs_corriendo(root, db)
     ocupados = {t for ts in corriendo.values() for t in ts}
     try:
-        registros = {e.get('id'): e for e in inbox.launch_records(root)}
+        vivos_por_linea = pedidos_vivos_por_linea(root)
     except Exception:
-        registros = {}
+        vivos_por_linea = {}
     # Un solo barrido de buzones por barrido, indexado por clave (línea/rama/ticket).
     # Antes se releían todos los mensajes de todos los buzones por cada línea.
     por_linea = []
     todas: set[str] = set()
     for linea in inbox._lineas_abiertas(root):
         nombre = linea.get('linea') or linea.get('branch') or '?'
-        tickets = {pid for pid, e in registros.items() if e.get('linea') == nombre}
-        activos = {registros[pid].get('ticket') for pid in tickets}
+        vivos = vivos_por_linea.get(nombre, [])
+        tickets = {e["id"] for e in vivos if e.get("id")}
+        activos = {e.get('ticket') for e in vivos}
         claves = {str(nombre), str(linea.get('branch') or '')} | tickets
         claves.discard('')
         por_linea.append((linea, nombre, tickets, claves, activos))
