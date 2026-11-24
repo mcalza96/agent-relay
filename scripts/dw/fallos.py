@@ -15,11 +15,23 @@ _RESUMEN_RE = re.compile(r"^(?:OK|FAILED)\b(?: \(([^)]*)\))?", re.MULTILINE)
 
 def _fallos_unittest(salida: str) -> list | None:
     """Líneas FAIL/ERROR del runner principal (el de más tests): sin JUnit el
-    conteo dice «2 fallidos» pero no dice cuáles; ignora resúmenes anidados."""
+    conteo dice «2 fallidos» pero no dice cuáles; ignora resúmenes anidados.
+
+    Si la principal cerró en OK, sus FAIL/ERROR visibles son de corridas
+    anidadas (rojos esperados que los tests capturan e imprimen): nombrarlos
+    culparía al test equivocado y el rojo real es post-suite, así que None (la
+    causa queda en el log completo que guarda el gate). Solo la principal en
+    FAILED (o sin resumen legible) nombra.
+    """
     ran = list(_RAN_RE.finditer(salida or ""))
     if not ran:
         return None
     fin = max(ran, key=lambda m: int(m.group(1))).start()
+    principal = max(ran, key=lambda m: int(m.group(1)))
+    resumen = _RESUMEN_RE.search(salida, principal.end())
+    if (resumen is not None and resumen.group(0).startswith("OK")
+            and not _RAN_RE.search(salida, principal.end(), resumen.start())):
+        return None  # la suite pasó: el rojo vino después, ver el log
     # Ancla el inicio en el encabezado real de unittest, no en el último
     # resumen: una corrida anidada puede imprimir su `OK` entre el FAIL de la
     # principal y el `Ran N` principal y, antes, eso dejaba el rango vacío.
