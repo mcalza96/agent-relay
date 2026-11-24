@@ -1,0 +1,165 @@
+"""Preguntas al dueño: entrega al asistente, alarma y modo asistente.
+
+ASISTENTE-DUENO (dueño 2026-11-23): una sola fuente para el buzón del
+asistente (`asistente_dueno` en .scrum.toml, default `claude`); la etiqueta
+`[al-dueño]` llega siempre a ese buzón; `check` le avisa pasado
+`al_dueno_min` (10) sin `[decisión-dueño]` que cite; y su despertar entrega
+la instrucción del canal directo. Núcleo puro: stdlib más
+gestion/umbrales; `inbox` solo por import diferido (como `pr_watch` en
+`inbox._oportunidades`), así que `inbox` puede importar este módulo.
+"""
+from __future__ import annotations
+
+import os
+import re
+
+import gestion
+import umbrales
+
+AL_DUENO_RE = re.compile(r"\[al-due[ñn]o\]", re.IGNORECASE)
+
+
+def asistente(root: str) -> str:
+    """Buzón del asistente del dueño: `asistente_dueno` en .scrum.toml, default `claude`.
+
+    Una sola fuente. Se busca la clave subiendo desde el buzón y luego en
+    el cwd (el checkout desde donde corre el comando); la primera que la
+    declare gana. Sin la clave, el comportamiento de hoy.
+    """
+    if gestion is not None:
+        candidatos = []
+        d = os.path.abspath(root)
+        while True:
+            candidatos.append(d)
+            padre = os.path.dirname(d)
+            if padre == d:
+                break
+            d = padre
+        cwd = os.path.abspath(os.getcwd())
+        if cwd not in candidatos:
+            candidatos.append(cwd)
+        for cand in candidatos:
+            try:
+                valor = gestion.asistente_dueno(cand)
+            except Exception:
+                continue
+            if valor:
+                return valor
+    return "claude"
+
+
+def instruccion(root: str, pm: str, noleidos: list) -> str | None:
+    """Modo asistente: si el buzón es el del asistente y tiene [al-dueño]
+    sin leer, la instrucción explícita de llevar la pregunta al dueño ahora
+    por el canal directo de su harness, con el M-NNN y las opciones."""
+    if pm != asistente(root):
+        return None
+    preguntas = [m for m in noleidos if AL_DUENO_RE.search(m.text)]
+    if not preguntas:
+        return None
+    detalle = "; ".join(f"{m.id}: {m.text}" for m in preguntas)
+    return ("asistente: lleva esta pregunta al dueño ahora por el canal "
+            "directo de tu harness (notificación al teléfono), con el M-NNN "
+            f"y las opciones: {detalle}")
+
+
+def preguntas_pendientes(root: str, corte) -> list:
+    """[al-dueño] sin un [decisión-dueño] que cite su M-NNN.
+
+    La pregunta exige y solo la respuesta del dueño la levanta (el
+    asistente pregunta y vuelve con [decisión-dueño], como hoy). Cita
+    «PM-a M-1» o ID en buzón propio/del remitente, con la misma regla de
+    posterioridad que `_decisiones_pendientes`; solo cuenta el
+    [decisión-dueño], de cualquier remitente fuera del sistema. Solo
+    desde el corte.
+    """
+    import inbox  # diferido: inbox importa este módulo
+    todas = [(pm, m) for pm in inbox.mailboxes(root)
+             for m in inbox.messages(root, pm)]
+    orden = {(pm, m.id): i for i, (pm, m) in enumerate(todas)}
+    exigentes = [(pm, m) for pm, m in todas
+                 if m.sender not in inbox.SISTEMA
+                 and AL_DUENO_RE.search(m.text)
+                 and inbox._desde_corte(m, corte)]
+    pendientes = []
+    for pm, m in exigentes:
+        pat_id = re.compile(r"\b" + re.escape(m.id) + r"\b")
+        pat_buzon_id = re.compile(r"\b" + re.escape(pm) + r"\s+" + re.escape(m.id) + r"\b")
+        respondida = any(
+            (pm2, m2) != (pm, m) and inbox.DECISION_RE.search(m2.text)
+            and m2.sender not in inbox.SISTEMA and pat_id.search(m2.text)
+            and (pat_buzon_id.search(m2.text) or pm2 in (pm, m.sender))
+            and inbox._posterior(pm2, m2, pm, m, orden)
+            for pm2, m2 in todas)
+        if not respondida:
+            pendientes.append((pm, m))
+    return pendientes
+
+
+def _ya_enviado(root: str, asis: str, pm: str, m, marca: str) -> bool:
+    """El aviso del asistente con `marca` para este par buzón+ID ya se envió."""
+    import inbox  # diferido: inbox importa este módulo
+    pat = re.compile(r"\b" + re.escape(pm) + r"\s+" + re.escape(m.id) + r"\b")
+    return any(x.sender == "check" and marca in x.text and pat.search(x.text)
+               for x in inbox.messages(root, asis))
+
+
+def ya_escalado(root: str, asis: str, pm: str, m) -> bool:
+    """El resumen de pendientes para este par buzón+ID ya se envió (sin duplicar)."""
+    return _ya_enviado(root, asis, pm, m, "escalar a claude")
+
+
+def ya_avisada(root: str, asis: str, pm: str, m) -> bool:
+    """El aviso de pregunta sin respuesta para este par ya se envió (uno solo)."""
+    return _ya_enviado(root, asis, pm, m, "pregunta al dueño sin respuesta")
+
+
+def escala(root: str, pendientes: list, today, asis: str) -> tuple[list, list]:
+    """ESCALA-DUENO: pendientes pasados dp_po_claude_min sin respuesta van al
+    asistente en UN solo resumen por corrida, con la lista (sin duplicar:
+    cada par buzón+ID ya avisado no se reenvía)."""
+    import inbox  # diferido: inbox importa este módulo
+    lineas, flags, nuevos = [], [], []
+    umbral = inbox.umbrales.leer(root).get("dp_po_claude_min", 60)
+    for pm, m in pendientes:
+        age = inbox.age_hours(m.sent, today)
+        hace = f"hace {age:.0f} h" if age is not None else "fecha ilegible"
+        etiqueta = "decisión" if inbox.DECISION_RE.search(m.text) else "bloqueo"
+        lineas.append(f"{etiqueta} pendiente: {pm} {m.id} de {m.sender} {hace}: {m.text}")
+        flags.append(f"{pm}: {etiqueta} {m.id} pendiente {hace}")
+        if age is not None and age * 60 >= umbral and not ya_escalado(root, asis, pm, m):
+            nuevos.append((pm, m, etiqueta, hace))
+    if nuevos:
+        # R5 (fix 3): UN resumen por corrida hacia el asistente, con la lista.
+        detalle = "; ".join(
+            f"{pm} {m.id} ({etiqueta} de {m.sender} {hace}): {m.text}"
+            for pm, m, etiqueta, hace in nuevos)
+        inbox.send(root, asis, "check",
+                   f"[aviso] escalar a claude: {len(nuevos)} pendientes sin respuesta: "
+                   f"{detalle}")
+        flags.append(f"{asis}: resumen {len(nuevos)} pendientes escalados")
+    return lineas, flags
+
+
+def alarma(root: str, corte, today, asis: str) -> tuple[list, list]:
+    """ALARMA: [al-dueño] sin [decisión-dueño] que cite su M-NNN pasado
+    al_dueno_min (10): UN aviso por corrida al asistente, con la lista
+    (uno solo por mensaje)."""
+    import inbox  # diferido: inbox importa este módulo
+    lineas, flags, sin_respuesta = [], [], []
+    umbral = inbox.umbrales.leer(root)["al_dueno_min"]
+    for pm, m in preguntas_pendientes(root, corte):
+        age = inbox.age_hours(m.sent, today)
+        hace = f"hace {age * 60:.0f} min" if age is not None else "fecha ilegible"
+        lineas.append(f"pregunta pendiente: {pm} {m.id} de {m.sender} {hace}: {m.text}")
+        flags.append(f"{pm}: pregunta {m.id} pendiente {hace}")
+        if age is not None and age * 60 >= umbral and not ya_avisada(root, asis, pm, m):
+            sin_respuesta.append((pm, m, hace))
+    if sin_respuesta:
+        detalle = "; ".join(
+            f"{pm} {m.id} (pregunta de {m.sender} {hace}): {m.text}"
+            for pm, m, hace in sin_respuesta)
+        inbox.send(root, asis, "check",
+                   f"[aviso] pregunta al dueño sin respuesta: {detalle}")
+        flags.append(f"{asis}: aviso {len(sin_respuesta)} preguntas sin respuesta")
+    return lineas, flags

@@ -21,6 +21,7 @@ from dataclasses import dataclass
 
 import gate_cola, pm_sessions
 import umbrales
+import al_dueno
 from dw.congela import exigir_descongelado
 # Elegibilidad en un solo lugar (CUPO-OCIOSO R4). El tope único lo lee
 # lanzables de wake_nucleo.MAX_GLOBAL; CUPO_TOPE_DEV se borró de aquí y de allí.
@@ -50,7 +51,7 @@ BLOQUEO_RE = re.compile(r"\[bloqueo\]", re.IGNORECASE)
 # (wake avisa «[bloqueo] PM-x M-N sin leer», barrido/lanzador/check también
 # emiten) nunca exigen respuesta ni responden: no se escala la escalada.
 SISTEMA = frozenset({"check", "wake", "barrido", "lanzador"})
-ETIQUETAS = frozenset("encargo|decisión-dueño|aviso|bloqueo|reporte|listo|técnica|aceptación|respuesta|oportunidades".split("|")); ETIQUETA_RE = re.compile(r"^\[([^\]]+)\](?:\s|$)")
+ETIQUETAS = frozenset("encargo|decisión-dueño|al-dueño|aviso|bloqueo|reporte|listo|técnica|aceptación|respuesta|oportunidades".split("|")); ETIQUETA_RE = re.compile(r"^\[([^\]]+)\](?:\s|$)")
 
 @dataclass
 class Message:
@@ -224,10 +225,10 @@ def send(root: str, to: str, sender: str, text: str, when: str | None = None) ->
         return old.rstrip("\n") + "\n" + row + "\n", mid
 
     mid = _locked_update(path_of(root, to), change)
-    # ESCALA-DUENO: [decisión-dueño] se entrega SIEMPRE en el buzón de claude,
-    # venga de quien venga (además del destinatario pedido).
-    if DECISION_RE.search(text) and to != "claude" and sender != "claude":
-        send(root, "claude", sender, text, when)
+    # ASISTENTE-DUENO: [decisión-dueño] y [al-dueño] llegan SIEMPRE al asistente.
+    asis = al_dueno.asistente(root)
+    if (DECISION_RE.search(text) or al_dueno.AL_DUENO_RE.search(text)) and to != asis and sender != asis:
+        send(root, asis, sender, text, when)
     return mid
 
 
@@ -838,15 +839,22 @@ def _tope_reenvios(root: str) -> float:
 def resumen_wake(root: str, pm: str) -> str | None:
     """Resumen que `wake` entrega en vez del cuerpo cuando un sin-leer supera
     el tope de reenvíos sin ack (M-598): «tienes K pendientes: M-.., haz ack».
-    None si no hay tope superado (el wake entrega normal)."""
+    ASISTENTE-DUENO (modo asistente): si el buzón es el del asistente y tiene
+    [al-dueño] sin leer, el despertar le entrega la instrucción explícita de
+    llevar la pregunta al dueño ahora por el canal directo de su harness, con
+    el M-NNN y las opciones. None si no hay nada de eso (el wake entrega normal)."""
     noleidos = [m for m in messages(root, pm) if m.unread]
     if not noleidos:
         return None
+    partes = []
+    instr = al_dueno.instruccion(root, pm, noleidos)
+    if instr:
+        partes.append(instr)
     conteos = _conteo_wakes(root, pm, [m.id for m in noleidos])
-    if not any(n > _tope_reenvios(root) for n in conteos.values()):
-        return None
-    ids = ", ".join(m.id for m in noleidos)
-    return f"tienes {len(noleidos)} pendientes: {ids}, haz ack"
+    if any(n > _tope_reenvios(root) for n in conteos.values()):
+        ids = ", ".join(m.id for m in noleidos)
+        partes.append(f"tienes {len(noleidos)} pendientes: {ids}, haz ack")
+    return " ".join(partes) if partes else None
 
 
 def _diagnostico_buzon(root: str, pm: str, noleidos: list[Message], lineas: list, sid: str | None,
@@ -974,9 +982,10 @@ def _guardar_estado(root: str, estado: dict) -> None:
 def _vigilancia(root: str, gestion: str, today: datetime.datetime, estado: dict,
                 filas: list[tuple[str, str, list[str]]]) -> tuple[list[str], list[str]]:
     """STOP/`reported` quietos: a 30 min [bloqueo] SOLO al PO, a 60 min tambien
-    a claude. Sin duplicar avisos del mismo nivel (registro en estado).
+    al asistente. Sin duplicar avisos del mismo nivel (registro en estado).
     Umbrales desde UMBRALES-UNICO (umbrales.leer)."""
     u = umbrales.leer(root)
+    asis = al_dueno.asistente(root)
     lineas, flags = [], []
     ahora = today.timestamp()
     vistos = estado.setdefault("vigilancia", {})
@@ -1002,11 +1011,11 @@ def _vigilancia(root: str, gestion: str, today: datetime.datetime, estado: dict,
             reg["po"] = True
             flags.append(f"PO: [bloqueo] {ticket} ({epic}) quieto hace {quieto:.0f} min")
         if quieto >= u["dp_po_claude_min"] and not reg.get("claude"):
-            send(root, "claude", "check",
+            send(root, asis, "check",
                  f"[bloqueo] {ticket} ({epic}) quieto hace {quieto:.0f} min (ya avisado al PO): "
                  f"{motivo} Revisa su STATUS o reasígnalo.")
             reg["claude"] = True
-            flags.append(f"claude: [bloqueo] {ticket} ({epic}) quieto hace {quieto:.0f} min")
+            flags.append(f"{asis}: [bloqueo] {ticket} ({epic}) quieto hace {quieto:.0f} min")
     for ticket in [t for t in vistos if t not in actuales]:
         del vistos[ticket]
     return lineas, flags
@@ -1431,25 +1440,18 @@ def _decisiones_pendientes(root: str, corte: datetime.datetime) -> list[tuple[st
     return pendientes
 
 
-def _ya_escalado(root: str, pm: str, m: Message) -> bool:
-    """El aviso a claude por este pendiente ya se envió (sin duplicar)."""
-    pat = re.compile(r"\b" + re.escape(pm) + r"\s+" + re.escape(m.id) + r"\b")
-    return any(x.sender == "check" and "escalar a claude" in x.text and pat.search(x.text)
-               for x in messages(root, "claude"))
-
-
 def diagnostico(root: str, today: datetime.datetime | None = None,
                 db_path: str | None = None) -> tuple[list[str], list[str]]:
     """Diagnostico EJEC-DP para `check`: por buzon (ultimo wake, actividad de
     sesion, sin-leer con conteo de wakes, veredicto) + vigilancia STOP/reported
     + alerta de enjambre ocioso + oportunidades para el PO + mensajes que exigen
     respuesta ([decisión-dueño] o [bloqueo] de un PM o el PO, leídos o no) con
-    antigüedad. Pasados dp_po_claude_min (60, el umbral que avisa a claude) sin
-    respuesta, los pendientes van al buzón de claude en UN solo resumen por
-    corrida, con la lista (sin duplicar: cada par buzón+ID ya avisado no se
-    reenvía). El corte de arranque es el momento de la primera corrida,
-    guardado como estado: la primera no escala nada previo.
-    Envía [bloqueo]/[aviso] al PO (y a claude a 60 min) sin duplicar nivel;
+    antigüedad. Pasados dp_po_claude_min (60) sin respuesta, los pendientes van
+    al asistente en UN solo resumen por corrida (detalle en `al_dueno.escala`).
+    Las [al-dueño] sin [decisión-dueño] van al asistente pasados al_dueno_min
+    (10), un aviso por mensaje (detalle en `al_dueno.alarma`). El corte es el
+    de la primera corrida, guardado: la primera no escala nada previo.
+    Envía [bloqueo]/[aviso] al PO (y al asistente) sin duplicar nivel;
     retorna (lineas, flags)."""
     today = today or datetime.datetime.now().astimezone()
     lineas: list[str] = []
@@ -1468,27 +1470,13 @@ def diagnostico(root: str, today: datetime.datetime | None = None,
             lineas.append(linea)
             if flag:
                 flags.append(flag)
-        umbral_escala = umbrales.leer(root).get("dp_po_claude_min", 60)
-        nuevos: list[tuple[str, Message, str, str]] = []
-        for pm, m in pendientes:
-            age = age_hours(m.sent, today)
-            hace = f"hace {age:.0f} h" if age is not None else "fecha ilegible"
-            etiqueta = "decisión" if DECISION_RE.search(m.text) else "bloqueo"
-            lineas.append(f"{etiqueta} pendiente: {pm} {m.id} de {m.sender} {hace}: {m.text}")
-            flags.append(f"{pm}: {etiqueta} {m.id} pendiente {hace}")
-            if age is not None and age * 60 >= umbral_escala and not _ya_escalado(root, pm, m):
-                nuevos.append((pm, m, etiqueta, hace))
-        if nuevos:
-            # R5 (fix 3): UN resumen por corrida hacia claude, con la lista
-            # (cada ítem trae su par buzón+ID: `_ya_escalado` lo reconoce y la
-            # segunda corrida no duplica).
-            detalle = "; ".join(
-                f"{pm} {m.id} ({etiqueta} de {m.sender} {hace}): {m.text}"
-                for pm, m, etiqueta, hace in nuevos)
-            send(root, "claude", "check",
-                 f"[aviso] escalar a claude: {len(nuevos)} pendientes sin respuesta: "
-                 f"{detalle}")
-            flags.append(f"claude: resumen {len(nuevos)} pendientes escalados")
+        asis = al_dueno.asistente(root)
+        le, fe = al_dueno.escala(root, pendientes, today, asis)
+        lineas.extend(le)
+        flags.extend(fe)
+        la, fa = al_dueno.alarma(root, corte, today, asis)
+        lineas.extend(la)
+        flags.extend(fa)
         gestion = _gestion_de(root)
         if not gestion:
             lineas.append("vigilancia: sin STATUS junto al buzón, solo buzón")

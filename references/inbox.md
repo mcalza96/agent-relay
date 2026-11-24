@@ -48,6 +48,23 @@ It moves and never deletes; whoever commits a `STATUS.md` or focus file commits 
 - **When it needs an answer from another PM to go on:** the question, and what waits on it.
 - A decision that belongs to the PO goes to the PO, not to another PM.
 
+## Questions to the owner go to its assistant
+
+- A question to the owner goes with `[al-dueño]`, from anyone to anyone. Prose
+  «escalated to the owner» inside another label reaches nobody: the chokepoint
+  is the label.
+- `[al-dueño]` is always delivered to the assistant's mailbox, like
+  `[decisión-dueño]`: the assistant asks and comes back with `[decisión-dueño]`.
+- The assistant's mailbox is `asistente_dueno = "<mailbox>"` in `.scrum.toml`,
+  read as the other keys; without it the default is `claude`, so nothing breaks.
+- `check` warns the assistant when an `[al-dueño]` goes more than 10 min
+  (`al_dueno_min` in `umbrales.json`) without a `[decisión-dueño]` citing its
+  M-NNN. One notice per message.
+- When the assistant wakes on an `[al-dueño]`, the wake carries the explicit
+  instruction: take the question to the owner now through its harness direct
+  channel, with the M-NNN and the options. The core only sets the priority and
+  the text; the concrete channel is set by the assistant's harness adapter.
+
 ## Devs and PMs never ask the human with a question tool
 
 No dev and no PM uses a human-question tool (`question` in opencode,
