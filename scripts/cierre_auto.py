@@ -32,6 +32,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gestion  # noqa: E402
 import inbox  # noqa: E402
+import roles  # noqa: E402
 
 TICKET_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 SHA_RE = re.compile(r"[0-9a-fA-F]{7,40}\Z")
@@ -104,7 +105,7 @@ def _buzon(root: str, celdas: list[str], pedido: str) -> str:
         real = existentes.get(inbox.plain(candidato))
         if real:
             return real
-    return "PO"
+    return roles.po(root)
 
 
 def escribir_estado(ruta: str, ticket: str, nuevo_estado: str, vigente=None,

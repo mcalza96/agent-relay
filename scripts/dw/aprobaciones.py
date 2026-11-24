@@ -8,12 +8,13 @@ import json
 import os
 from pathlib import Path
 import re
+import roles
 import subprocess
 import sys
 import tomllib
 
 _SHA = re.compile(r"^[0-9a-f]{40}$")
-_FIRMAS = {"po": "PO", "tecnica": "claude"}
+_FIRMAS = {"po": roles.po(), "tecnica": roles.tecnica()}
 
 
 def politica(project: str, ui: bool = True) -> list[str]:
@@ -59,12 +60,13 @@ def _ui_de_pr(root: str, pr: int) -> bool | None:
     return False if encontrado else None
 
 
-def _identidad() -> str:
+def _identidad(base: str | os.PathLike | None = None) -> str:
     buzon = (os.environ.get("AGENT_RELAY_BUZON") or "").strip()
-    for firma, identidad in _FIRMAS.items():
-        if buzon == identidad:
-            return firma
-    raise ValueError("sin identidad válida en AGENT_RELAY_BUZON (PO o claude)")
+    if buzon == roles.po(base):
+        return "po"
+    if buzon == roles.tecnica(base):
+        return "tecnica"
+    raise ValueError(f"sin identidad válida en AGENT_RELAY_BUZON ({roles.po(base)} o {roles.tecnica(base)})")
 
 
 def _cumple(project: str, root: str, pr: int, sha: str, ui: bool) -> bool:
@@ -78,14 +80,14 @@ def _cumple(project: str, root: str, pr: int, sha: str, ui: bool) -> bool:
 
 
 def _aviso_merge_fallido(root: str, pr: int, sha: str, error: BaseException) -> str:
-    """El merge automático falló: avisa a PO y claude sin borrar la firma."""
+    """El merge automático falló: avisa a los buzones del rol sin borrar la firma."""
     import inbox
     detalle = str(error).strip().splitlines()
     detalle = detalle[0] if detalle else "falló sin detalle"
     texto = (f"[bloqueo] falló el merge automático del PR #{pr} sobre {sha[:12]} "
              f"tras la última firma: {detalle}. La firma quedó registrada; "
              "el merge no se completó y requiere intervención.")
-    for buzon in ("PO", "claude"):
+    for buzon in roles.buzones_del_rol(root):
         try:
             inbox.send(root, buzon, "mergear", texto)
         except Exception:
@@ -94,7 +96,7 @@ def _aviso_merge_fallido(root: str, pr: int, sha: str, error: BaseException) -> 
 
 
 def _aviso_falta_preview(root: str, pr: int, pedidos: list) -> str | None:
-    """La firma está completa sin UI pero no hay preview registrado: avisa a PO y claude.
+    """La firma está completa sin UI pero no hay preview registrado: avisa al rol.
 
     Sin dato de preview se sigue asumiendo UI (fail closed) y no se mergea;
     el aviso trae el comando exacto para registrar `--sin-preview`. Si algún
@@ -121,7 +123,7 @@ def _aviso_falta_preview(root: str, pr: int, pedidos: list) -> str | None:
     texto = (f"[aviso] la firma de la PR #{pr} está completa sin UI pero no hay "
              f"preview registrado: sin preview se sigue asumiendo UI y no se mergea. "
              f"Si el cambio no tiene UI, el comando es: {comando}")
-    for buzon in ("PO", "claude"):
+    for buzon in roles.buzones_del_rol(root):
         try:
             inbox.send(root, buzon, "aprobar", texto)
         except Exception:
@@ -160,7 +162,7 @@ def aprobar(root: str, pr: int, sha: str, nota: str | None = None,
         raise ValueError("--pr debe ser entero positivo")
     if not _SHA.fullmatch(sha):
         raise ValueError("--sha debe ser un SHA completo de 40 caracteres hexadecimales")
-    por = _identidad()
+    por = _identidad(root)
     import harness as puerto
     buzon = (os.environ.get("AGENT_RELAY_BUZON") or "").strip()
     firma = puerto.sesion_registrada(root, buzon)
@@ -173,6 +175,8 @@ def aprobar(root: str, pr: int, sha: str, nota: str | None = None,
     ui = _ui_de_pr(root, pr) is not False
     if por not in politica(project, ui=ui):
         raise ValueError(f"firma {por} no exigida por la política de este PR")
+    if firma is not None:
+        _rechazar_doble_firma(root, project, pr, sha, por, firma)
     if (candados_ok or "").strip():
         from .registro import _pedidos_de_pr
         for pedido in _pedidos_de_pr(root, pr):
@@ -202,8 +206,8 @@ def aprobar(root: str, pr: int, sha: str, nota: str | None = None,
                                       "aviso": _aviso_merge_fallido(root, pr, sha, exc)}
     elif ui and _cumple(project, root, pr, sha, False):
         # Firma completa sin UI pero con UI asumida (fail closed) no alcanza:
-        # no se mergea y antes se salía en silencio. Avisa a PO y claude con
-        # el comando exacto; la política no cambia.
+        # no se mergea y antes se salía en silencio. Avisa a los buzones
+        # del rol con el comando exacto; la política no cambia.
         from .registro import _pedidos_de_pr
         pedidos = _pedidos_de_pr(root, pr)
         if pedidos:
@@ -249,6 +253,51 @@ def _registrar_candados_ok(root: str, request_id: str, motivo: str | None) -> tu
                                          "sesion": firma[2]}
         inbox.write_request(str(path), data)
     return firma
+
+
+def _sesion_de_buzon(root: str, buzon: str) -> tuple | None:
+    """(harness, sesion) registrados para el buzón, o None (chokepoint PO-TECNICO).
+
+    Lectura pura del registro único, sin concesiones ni efectos: solo dice
+    qué sesión ocupa el buzón. Sin registro para el buzón no hay nada que
+    fusionar.
+    """
+    import pm_sessions
+    try:
+        entrada = pm_sessions.registry(root).get(buzon) or {}
+    except Exception:
+        return None
+    if not isinstance(entrada, dict) or entrada.get("creating"):
+        return None
+    harness, sesion = entrada.get("harness"), entrada.get("id")
+    if not harness or not sesion:
+        return None
+    return (harness, sesion)
+
+
+def _rechazar_doble_firma(root: str, project: str, pr: int, sha: str,
+                          por: str, firma: tuple) -> None:
+    """PO-TECNICO: nunca dos firmas del mismo actor en el mismo PR y SHA.
+
+    Con la sesión verificada, si ya firmó el otro rol, se rechaza: la firma
+    del ocupante ya cubre ambos roles (ver `exigir`). Sin filas previas no
+    hace nada.
+    """
+    from gestion import raiz_gestion
+    ruta = Path(raiz_gestion(project)) / ".sesiones/aprobaciones.jsonl"
+    if not ruta.is_file():
+        return
+    for linea in ruta.read_text(encoding="utf-8").splitlines():
+        try:
+            fila = json.loads(linea)
+        except json.JSONDecodeError:
+            continue
+        if (fila.get("pr") == pr and fila.get("sha") == sha
+                and fila.get("por") != por
+                and fila.get("por") in _FIRMAS
+                and (fila.get("harness"), fila.get("sesion")) == tuple(firma)):
+            raise ValueError(f"el rol ya firmó como {fila.get('por')}: una sola firma del rol "
+                             f"por PR y SHA (nunca dos firmas del mismo actor)")
 
 
 def _patch_id(project: str, sha: str) -> str | None:
@@ -318,6 +367,25 @@ def exigir(project: str, root: str, pr: int, sha: str, ui: bool | None = None) -
                         break
 
     pendientes = sorted(requeridas - {f["por"] for f in usadas})
+    if pendientes:
+        # PO-TECNICO: po y tecnica son la misma identidad (la ocupa una sola
+        # sesión). Una firma verificada del ocupante cubre el rol pendiente:
+        # si la sesión (harness, sesion) de una fila usada es la registrada
+        # para el buzón del rol pendiente, ese rol queda cubierto sin
+        # segunda firma. Sin registro o sin harness/sesion en la fila no hay
+        # nada que fusionar (legado: comportamiento intacto).
+        for rol in list(pendientes):
+            buzon = roles.po(root) if rol == "po" else roles.tecnica(root)
+            sesion = _sesion_de_buzon(root, buzon)
+            if sesion is None:
+                continue
+            for f in usadas:
+                if (f.get("harness"), f.get("sesion")) == sesion:
+                    usada = dict(f)
+                    usada["cubre"] = f"cubre {rol} (misma sesión del rol)"
+                    usadas.append(usada)
+                    pendientes.remove(rol)
+                    break
     if pendientes:
         detalle = ""
         if heredadas:

@@ -303,6 +303,7 @@ def seccion_check(root: str, gestion: str, today: datetime) -> tuple[list[str], 
     la cola). Nunca tumba el diagnostico: sin lectura, una linea lo dice.
     """
     import inbox
+    import roles
     import umbrales
     lineas: list[str] = []
     flags: list[str] = []
@@ -333,7 +334,7 @@ def seccion_check(root: str, gestion: str, today: datetime) -> tuple[list[str], 
             texto = (f"[aviso] gate {p.get('id')} ({que}{clase}, {quien}) lleva "
                      f"{espera:.0f} s en espera sin correr (tope {tope:g} s)")
             try:
-                inbox.send(root, "PO", "check", texto)
+                inbox.send(root, roles.po(root), "check", texto)
                 _marcar_avisado(gestion, p.get("id"))
                 flags.append(f"PO: gate {p.get('id')} en espera {espera:.0f} s")
             except Exception as exc:

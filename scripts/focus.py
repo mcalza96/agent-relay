@@ -51,6 +51,7 @@ import glob
 import json
 import os
 import re
+import roles
 import sys
 from dataclasses import dataclass
 
@@ -340,7 +341,7 @@ def check_dir(root: str, max_anchor_lines: int, stale_days: int = 14,
     return flags
 
 
-CLASES_TICKET = {"clase": {"bug", "mejora"}, "clase-validada": {"PO"}}
+CLASES_TICKET = {"clase": {"bug", "mejora"}, "clase-validada": {roles.po()}}
 CABECERA_TICKET = re.compile(r"^(?:\*\*(clase(?:-validada)?):\*\*|(clase(?:-validada)?):)[ \t]*(.*)$")
 
 
@@ -371,7 +372,7 @@ def clase_ticket(path: str | os.PathLike | None) -> str:
     """Solo un ticket con cabecera válida y validación del PO tiene clase bug."""
     texto = read(path) if path is not None else None
     campos, flags = _cabecera_ticket(texto or "")
-    if not flags and campos.get("clase") == "bug" and campos.get("clase-validada") == "PO":
+    if not flags and campos.get("clase") == "bug" and campos.get("clase-validada") == roles.po():
         return "bug"
     return "mejora"
 
