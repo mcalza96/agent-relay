@@ -93,6 +93,24 @@ def _puerto(pedido: dict, root: str, **opciones):
     return mod.crear(root, **kw)
 
 
+def _rechazo_sin_guard(nombre: str) -> str | None:
+    """Error visible si el harness no puede lanzar devs con guard, o None si puede.
+
+    LANZAR-SIN-GUARD (dueño 2026-11-24, candado mínimo separado de GUARD-CODEX):
+    codex/claude no declaran GUARD (GUARD-CODEX/GUARD-PUERTO, deferred): un dev
+    ahí correría sin guard. opencode (PROPIO) no cambia: sus devs corren bajo
+    el plugin con guard.js. Sin variable ni opción para saltarlo.
+    """
+    if (nombre or PROPIO) == PROPIO:
+        return None
+    estado = puerto.cargar(ADAPTERS, nombre).MATRIZ.get(puerto.GUARD, {})
+    if estado.get("estado") == "verificado":
+        return None
+    ticket = estado.get("ticket") or estado.get("motivo") or "GUARD-CODEX"
+    return (f"{nombre}: su puerto no declara la capacidad guard "
+            f"(la cubre {ticket}); no se lanza sin guard")
+
+
 def _load_queue(root: str) -> list[dict]:
     qdir = qdir_of(root)
     out = []
@@ -205,6 +223,16 @@ def try_launch_one(root: str, opencode_bin: str | None = None, runner=None, db_p
                     candidate.update(status="blocked", error=error)
                     inbox.write_request(candidate["_path"], candidate)
                     _notify_launch_error(root, candidate, error)
+                continue
+            # LANZAR-SIN-GUARD: un harness sin GUARD no lanza devs, antes de
+            # crear el worktree: queda blocked y avisa al PM (misma forma que
+            # el harness desconocido de arriba). opencode (PROPIO) no cambia.
+            rechazo = _rechazo_sin_guard(candidate.get("harness") or PROPIO)
+            if rechazo is not None:
+                if candidate.get("status") != "blocked" or candidate.get("error") != rechazo:
+                    candidate.update(status="blocked", error=rechazo)
+                    inbox.write_request(candidate["_path"], candidate)
+                    _notify_launch_error(root, candidate, rechazo)
                 continue
             candidate["project"] = candidate.get("project") or project
             if candidate["project"]:
