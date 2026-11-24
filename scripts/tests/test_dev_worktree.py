@@ -16,6 +16,7 @@ import install
 import inbox
 import harness
 import pr_watch
+import wake_nucleo
 import worktree_fixture
 
 CANDADO_GLOBAL = True
@@ -103,6 +104,11 @@ class HarnessEstadoFixture:
         pedido["ejecutar"]([], pedido["prompt"], pedido["directorio"],
                            pedido["al_observar"],
                            lambda line: json.loads(line).get("sessionID"))
+
+
+# Servidores simulados del candado TEST-PREVIEW-HUERFANO: se guardan con
+# referencia para que el GC no emita ResourceWarning; los baja el cleanup.
+_HUERFANOS_SIMULADOS = []
 
 
 class DevWorktreeFixture:
@@ -1497,7 +1503,15 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
                 dw_preview.prepare_preview(str(self.root), e['id'], 1, 3150, None, None)
 
     def _npx_falso(self, estado):
-        """npx que sirve la portada con `estado` en el puerto pedido, como next dev."""
+        """npx que sirve la portada con `estado` en el puerto pedido, como next dev.
+
+        TEST-PREVIEW-HUERFANO rework: solo los tests que levantan el
+        servidor falso pagan el barrido `lsof`. El cleanup se registra
+        aquí (cubre cada test que usa `_npx_falso`) en vez de en `setUp`.
+        """
+        # Solo donde puede nacer un servidor: termina al cerrar el test,
+        # pase o falle, todo proceso con cwd en el temporal.
+        self.addCleanup(wake_nucleo.terminar_procesos_worktree, str(self.base))
         bin_dir = self.base / 'bin'; bin_dir.mkdir(exist_ok=True)
         npx = bin_dir / 'npx'
         npx.write_text('#!/bin/sh\nwhile [ "$1" != "--port" ]; do shift; done\n'
@@ -1556,6 +1570,39 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
                 dw_preview.preview(str(self.root), e['id'], None)
         with self.assertRaisesRegex(ValueError, 'PR #9: 0 entregas'):
             dw_preview.preview(str(self.root), None, 9)
+
+    def auxiliar_servidor_arriba_y_falla(self):
+        """Falla a propósito con un servidor con cwd en el temporal.
+
+        TEST-PREVIEW-HUERFANO: simula un test de preview fallido o cortado
+        (nadie baja el servidor que arrancó). No empieza con `test` para que
+        discovery no lo corra: solo lo corre `test_fallido_...` por dentro.
+        """
+        e = self.launch()
+        _HUERFANOS_SIMULADOS.append(subprocess.Popen(
+            [sys.executable, '-c', 'import http.server as h;'
+             'h.HTTPServer(("127.0.0.1", 0), h.SimpleHTTPRequestHandler).serve_forever()'],
+            cwd=e['directory'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+        # TEST-PREVIEW-HUERFANO rework: este auxiliar levanta un servidor
+        # crudo con Popen, así que registra el mismo cleanup que `_npx_falso`.
+        self.addCleanup(wake_nucleo.terminar_procesos_worktree, str(self.base))
+        self.fail('falla a propósito: simula un test de preview cortado con el servidor arriba')
+
+    def test_fallido_no_deja_procesos_con_cwd_en_el_temporal(self):
+        """TEST-PREVIEW-HUERFANO: un test que falla con el servidor arriba no deja huérfanos.
+
+        Corre por dentro un test que falla sin bajar su servidor y exige 0
+        procesos con cwd en el temporal después: el cleanup registrado donde
+        nace el servidor los termina, pase o falle el test.
+        """
+        interior = DevWorktreeTest('auxiliar_servidor_arriba_y_falla')
+        resultado = unittest.TestResult()
+        interior.run(resultado)
+        try:
+            self.assertEqual(len(resultado.failures), 1, 'el interior debe fallar a propósito')
+            self.assertEqual(wake_nucleo.procesos_en_worktree(str(self.base)), [])
+        finally:
+            wake_nucleo.terminar_procesos_worktree(str(self.base))
 
     def test_registrar_preview_rechaza_un_listener_publico(self):
         e = self.launch(); sha = self.commit(e)
