@@ -186,6 +186,7 @@ _PRIMITIVA_CAPACIDAD = {
     "lanzar": LANZAR,
     "liberar": LIBERAR,
     "instalar_guard": GUARD,
+    "compacto_desde": ANCLA_COMPACTACION,
 }
 
 NOMBRE_RE = re.compile(r"^[a-z][a-z0-9-]*$")
@@ -306,6 +307,16 @@ class Harness:
         si su harness la tiene. El que no observa commits avisa igual, sin shas.
         """
         return []
+
+    def compacto_desde(self, sid: str, ts):
+        """¿La sesión compactó después de `ts` (ms desde época)?
+
+        True/False si el harness lo observa, None si no sabe. Base: no
+        sabe (None), sin fingir capacidad: el núcleo trata None como "no
+        aplica" y el ancla post-compactación queda a cargo de
+        `conectar_ancla` (ANCLA-UNA-VEZ, condición c).
+        """
+        return None
 
     # -- control de turno -------------------------------------------------
     def interrumpir(self, sid: str) -> bool:
