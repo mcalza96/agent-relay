@@ -1,0 +1,466 @@
+#!/usr/bin/env python3
+"""PULSO: contrato único de métricas del enjambre, por ventanas.
+
+Funciones sobre los eventos normalizados de `registros`: sin harness, sin
+proyecto, sin escritura en la gestión y sin rutas absolutas en la foto. La
+clasificación de las filas del gate vive acá una sola vez; `observa` y `dream`
+importan estos nombres en vez de definirlos.
+
+Un `Pulso` mantiene cursores en memoria (D8: nada se persiste). Cada `foto()`
+drena solo los eventos nuevos; sin novedades no abre bytes ni reparsea buzones.
+Ventanas: `1h` deslizante y `hoy` desde la medianoche local (D3).
+"""
+from __future__ import annotations
+
+import datetime
+import glob
+import os
+import statistics
+
+import firmas
+import registros
+
+# --- Clasificación del gate (punto único; antes repartida en observa/dream) ---
+# Rojos reales: el gate falló de verdad. No cuentan `cache` (no corrió),
+# `ok-incremental` (pasó por reuso) ni `rojo-sin-fix` (ese flujo mide
+# cobertura, no el gate), ni filas sin resultado.
+_ROJOS_REALES = frozenset({"rojo", "error", "excepcion", "tope"})
+_NO_ROJO = frozenset({"ok", "cache", "ok-incremental"})
+
+
+def _es_rojo_real(fila: dict) -> bool:
+    """Falla real del gate (punto único: tabla, resumen e indicadores)."""
+    if not isinstance(fila, dict):
+        return False
+    if fila.get("etapa") == "rojo-sin-fix":
+        return False
+    resultado = fila.get("resultado")
+    if resultado in _NO_ROJO or resultado is None:
+        return False
+    return resultado in _ROJOS_REALES or isinstance(resultado, str)
+
+
+def _corridas_gate(filas: list[dict]) -> list[dict]:
+    """Solo corridas de gate: sin etapa (legado) o con etapa `fusionado`.
+
+    `gates.jsonl` mezcla la corrida con filas por etapa (MERGE-ETAPAS): su
+    `resultado` propio choca con el del gate. Solo la corrida cuenta aquí.
+    """
+    return [f for f in filas
+            if isinstance(f, dict)
+            and (f.get("etapa") or "fusionado") == "fusionado"]
+
+
+def _rojo_sin_fix_estado(fila: dict) -> str | None:
+    """Veredicto de una fila `rojo-sin-fix` en vocabulario propio.
+
+    `detecta` (rojo: el gate falló sin el fix, lo esperado), `no-detecta`
+    (ok: pasó sin el fix), `tope` (no prueba nada). None si no es de esa
+    etapa. No usa ok/rojo para no chocar con el `resultado` del gate.
+    """
+    if not isinstance(fila, dict) or fila.get("etapa") != "rojo-sin-fix":
+        return None
+    resultado = fila.get("resultado")
+    if resultado == "rojo":
+        return "detecta"
+    if resultado == "ok":
+        return "no-detecta"
+    return "tope"
+
+
+# --- Derivaciones (no hay campo `causa` en los registros) ---
+CAUSAS = ("gate-rojo", "sin-rojo", "merge", "reemplazada")
+CLASES_GATE = ("completa", "incremental", "cache")
+
+
+def _causa_devolucion(fila: dict, superseded=()) -> str | None:
+    """Causa de devolución a partir de (etapa, resultado, motivo) y recibos."""
+    if not isinstance(fila, dict):
+        return None
+    if fila.get("superseded") or (superseded and fila.get("id") in superseded):
+        return "reemplazada"
+    etapa = fila.get("etapa")
+    if etapa == "entrega" and _es_rojo_real(fila):
+        return "gate-rojo"
+    if etapa == "rojo-sin-fix" and _rojo_sin_fix_estado(fila) == "no-detecta":
+        return "sin-rojo"
+    if (etapa in ("mergear-total", "merge", "main-post-merge")
+            and fila.get("resultado") not in (None, "ok")):
+        return "merge"
+    return None
+
+
+def _clase_gate(fila: dict) -> str:
+    """Completa, incremental o cache, para una corrida de gate."""
+    if fila.get("resultado") == "cache" or fila.get("modo") == "cache":
+        return "cache"
+    if (fila.get("resultado") == "ok-incremental"
+            or fila.get("modo") == "incremental"):
+        return "incremental"
+    return "completa"
+
+
+def _p50(vals: list):
+    return statistics.median(vals) if vals else None
+
+
+def _p90(vals: list):
+    return firmas._p90(vals) if vals else None
+
+
+def _num(valor):
+    """Número limpio para la foto (sin booleanos)."""
+    if isinstance(valor, bool) or not isinstance(valor, (int, float)):
+        return None
+    return valor
+
+
+class _Serie:
+    """Contadores por cubeta de un minuto y valores crudos para percentiles."""
+
+    def __init__(self):
+        self.conteos: dict[int, dict[str, int]] = {}
+        self.crudos: dict[str, list[tuple[float, object]]] = {}
+
+    def contar(self, t: float, clave: str, n: int = 1) -> None:
+        cubeta = self.conteos.setdefault(int(t // 60), {})
+        cubeta[clave] = cubeta.get(clave, 0) + n
+
+    def valor(self, t: float, clave: str, valor) -> None:
+        self.crudos.setdefault(clave, []).append((t, valor))
+
+    def n(self, clave: str, desde: float, hasta: float) -> int:
+        return sum(c.get(clave, 0) for minuto, c in self.conteos.items()
+                   if desde <= minuto * 60 <= hasta)
+
+    def vals(self, clave: str, desde: float, hasta: float) -> list:
+        return [v for t, v in self.crudos.get(clave, ()) if desde <= t <= hasta]
+
+    def suma(self, clave: str, desde: float, hasta: float) -> float:
+        return sum(v for t, v in self.crudos.get(clave, ())
+                   if desde <= t <= hasta and isinstance(v, (int, float)))
+
+
+class Pulso:
+    """Contrato stateful: drena cursores y arma la foto con reloj inyectable."""
+
+    FUENTES = ("gates", "metricas", "costo-fondo", "carga", "wakes", "ticks")
+
+    def __init__(self, gestion: str, ahora=None, abrir=None):
+        self.gestion = gestion
+        self.abrir = abrir
+        self.ahora = (datetime.datetime.now().astimezone() if ahora is None
+                      else firmas._consciente(ahora))
+        self.ahora_ts = self.ahora.timestamp()
+        self.hoy_ts = self.ahora.replace(
+            hour=0, minute=0, second=0, microsecond=0).timestamp()
+        self.un_hora_ts = (self.ahora - datetime.timedelta(hours=1)).timestamp()
+        # Un día extra de historia: la cobertura debe ver el primer dato real
+        # del registro (puede ser de ayer), no solo lo que cae en la ventana.
+        desde = min(self.un_hora_ts, self.hoy_ts) - 86400
+        self.series = {f: _Serie() for f in self.FUENTES}
+        self.cursores = {f: registros.Cursor(gestion, f, desde=desde, abrir=abrir)
+                         for f in self.FUENTES}
+        self.cobertura = {f: {"desde": None, "rotas": 0, "ausente": True}
+                          for f in self.FUENTES}
+        self._primera: dict[str, tuple[float, bool]] = {}
+        self._ultima_carga = None
+        self._buzones: dict[str, tuple[int, list]] = {}
+        self._firma_estado = None
+        self._superseded: set[str] = set()
+        self._varados: list[dict] = []
+        self._atascos: dict = {"buzones": [], "lineas_quietas": [],
+                               "pedidos_varados": []}
+
+    # --- ingesta ---
+    def _agregar(self, fuente: str, ev: dict) -> None:
+        t = ev.get("t")
+        if t is None:
+            return
+        s = self.series[fuente]
+        if fuente == "gates":
+            self._agregar_gates(s, t, ev)
+        elif fuente == "metricas":
+            if ev.get("rol") not in (None, "dev"):
+                return
+            s.valor(t, "sesion", 1)
+            d = _num(ev.get("duracion_s"))
+            if d is not None:
+                s.valor(t, "sesion_dur", d)
+            modelo = ev.get("gen_ai.request.model")
+            if modelo:
+                s.valor(t, "modelo:" + str(modelo), 1)
+        elif fuente == "costo-fondo":
+            cpu = _num(ev.get("cpu_ms"))
+            if cpu is not None:
+                s.valor(t, "cpu:" + str(ev.get("tarea") or "?"), cpu)
+        elif fuente == "carga":
+            if self._ultima_carga is None or t >= self._ultima_carga[0]:
+                self._ultima_carga = (t, ev)
+        elif fuente == "wakes":
+            for parsed in registros.analizar_wakes(ev.get("texto", "")):
+                if parsed["woke"]:
+                    s.valor(t, "despertares", 1)
+                    s.valor(t, "buzon:" + str(parsed["buzon"]), 1)
+        elif fuente == "ticks":
+            s.valor(t, "ticks", 1)
+
+    def _agregar_gates(self, s: _Serie, t: float, ev: dict) -> None:
+        etapa = ev.get("etapa")
+        if etapa == "entrega":
+            s.valor(t, "entregas", 1)
+            pedido = ev.get("ticket") or ev.get("id") or ev.get("sha")
+            if pedido and pedido not in self._primera:
+                self._primera[pedido] = (t, ev.get("resultado") == "ok")
+                s.valor(t, "primera", 1 if ev.get("resultado") == "ok" else 0)
+        if etapa == "main-post-merge" and ev.get("sha"):
+            s.valor(t, "merge_sha", ev["sha"])
+        causa = _causa_devolucion(ev, self._superseded)
+        if causa:
+            s.valor(t, "devoluciones", 1)
+            s.valor(t, "devol:" + causa, 1)
+            if causa == "merge" and ev.get("motivo"):
+                s.valor(t, "motivo:" + str(ev["motivo"]), 1)
+        if not _corridas_gate([ev]):
+            return
+        s.valor(t, "gate:" + _clase_gate(ev), 1)
+        rojo = _es_rojo_real(ev)
+        if rojo:
+            s.valor(t, "rojos", 1)
+        s.valor(t, "gate_tree", (ev.get("tree"), rojo,
+                                 ev.get("resultado") == "ok"))
+        for clave, campo in (("espera", "espera_s"), ("duracion", "duracion_s")):
+            v = _num(ev.get(campo))
+            if v is not None:
+                s.valor(t, clave, v)
+
+    # --- estado (buzones y recibos), con guarda por mtime ---
+    def _firma_paths(self) -> tuple:
+        firma = []
+        raiz = os.path.join(self.gestion, "inbox")
+        patrones = (os.path.join(raiz, ".lanzar", "*.delivery"),
+                    os.path.join(raiz, ".lanzar", "log"),
+                    os.path.join(self.gestion, ".lineas", "*.json"),
+                    registros.ruta(self.gestion, "gate-cola"))
+        for patron in patrones:
+            for path in sorted(glob.glob(patron)):
+                try:
+                    st = os.stat(path)
+                    firma.append((path, st.st_mtime_ns, st.st_size))
+                except OSError:
+                    continue
+        return tuple(firma)
+
+    def _actualizar_estado(self) -> None:
+        import inbox as inbox_mod
+        import lanzables as lanzables_mod
+        import gate_cola as gc_mod
+        import umbrales as umbrales_mod
+
+        raiz = os.path.join(self.gestion, "inbox")
+        umb = umbrales_mod.leer(self.gestion)
+        atasco_min = umb.get("dp_atasco_min", 15)
+        quiet_min = umbrales_mod.LINEA_QUIETA_MIN
+        tope_s = umb.get("gate_tope_s", 900)
+
+        try:
+            pms = inbox_mod.mailboxes(raiz)
+        except OSError:
+            pms = []
+        buzones, quietas = [], []
+        for pm in pms:
+            try:
+                mtime = os.stat(inbox_mod.path_of(raiz, pm)).st_mtime_ns
+            except OSError:
+                continue
+            previo = self._buzones.get(pm)
+            if previo is not None and previo[0] == mtime:
+                msgs = previo[1]
+            else:
+                msgs = inbox_mod.messages(raiz, pm)
+                self._buzones[pm] = (mtime, msgs)
+            edades = [(self.ahora_ts - registros.epoch(m.sent)) / 60
+                      for m in msgs if m.unread and registros.epoch(m.sent)]
+            if edades:
+                antigua = max(edades)
+                if antigua > atasco_min:
+                    buzones.append({"buzon": pm, "sin_leer": len(edades),
+                                    "minutos": round(antigua, 1)})
+            todas = [registros.epoch(m.sent) for m in msgs if registros.epoch(m.sent)]
+            if todas:
+                inactiva = (self.ahora_ts - max(todas)) / 60
+                if inactiva > quiet_min:
+                    quietas.append({"linea": pm,
+                                    "minutos": round(inactiva, 1)})
+
+        firma = self._firma_paths()
+        if firma != self._firma_estado:
+            self._firma_estado = firma
+            try:
+                abiertas = lanzables_mod._entregas_abiertas(raiz)
+            except OSError:
+                abiertas = []
+            self._superseded = set()
+            varados = []
+            for id_, _, recibo, pm, ticket in abiertas:
+                if isinstance(recibo, dict) and recibo.get("status") == "superseded":
+                    self._superseded.add(id_)
+                ts = registros.epoch(recibo.get("ts")) if isinstance(recibo, dict) else None
+                if ts is not None and self.ahora_ts - ts > tope_s:
+                    varados.append({"id": id_, "ticket": ticket, "pm": pm,
+                                    "minutos": round((self.ahora_ts - ts) / 60, 1)})
+            try:
+                pedidos = gc_mod._leer(self.gestion)
+            except OSError:
+                pedidos = []
+            for p in pedidos:
+                if p.get("estado") not in ("encolado", "corriendo"):
+                    continue
+                ts = p.get("encolado_ts")
+                if isinstance(ts, (int, float)) and self.ahora_ts - ts > tope_s:
+                    varados.append({"id": p.get("id"), "ticket": p.get("ticket"),
+                                    "minutos": round((self.ahora_ts - ts) / 60, 1)})
+            self._varados = varados
+        self._atascos = {"buzones": buzones, "lineas_quietas": quietas,
+                         "pedidos_varados": self._varados}
+
+    # --- foto ---
+    def foto(self) -> dict:
+        self._actualizar_estado()
+        for fuente, cursor in self.cursores.items():
+            lec = cursor.leer()
+            c = self.cobertura[fuente]
+            c["rotas"] += lec.rotas
+            if not lec.ausente:
+                c["ausente"] = False
+                sellos = [e["t"] for e in lec.eventos if e["t"] is not None]
+                if sellos:
+                    c["desde"] = (min(sellos) if c["desde"] is None
+                                  else min(c["desde"], min(sellos)))
+            for ev in lec.eventos:
+                self._agregar(fuente, ev)
+        cob = self._cobertura_final()
+        return {
+            "esquema": 1,
+            "t": self.ahora_ts,
+            "ventanas": {
+                "1h": self._ventana(self.un_hora_ts, self.ahora_ts, cob),
+                "hoy": self._ventana(self.hoy_ts, self.ahora_ts, cob),
+            },
+            "ahora": {"carga": self._carga(), "atascos": self._atascos},
+            "cobertura": cob,
+        }
+
+    def _cobertura_final(self) -> dict:
+        out = {}
+        for fuente in self.FUENTES:
+            c = dict(self.cobertura[fuente])
+            c["ciego"] = bool(c["ausente"] or c["desde"] is None)
+            c["cubre_hoy"] = bool(not c["ciego"] and c["desde"] <= self.hoy_ts)
+            c["motivo"] = (f"falta registro: {fuente}" if c["ciego"] else
+                           (None if c["cubre_hoy"] else
+                            f"retención no cubre hoy (desde {c['desde']})"))
+            c["registro"] = fuente if c["ciego"] or not c["cubre_hoy"] else None
+            out[fuente] = c
+        return out
+
+    def _cubre(self, cob: dict, fuente: str, desde: float) -> bool:
+        c = cob[fuente]
+        return bool(not c["ciego"] and c["desde"] <= desde)
+
+    def _ventana(self, desde: float, hasta: float, cob: dict) -> dict:
+        g, m, f, w = (self.series[x] for x in
+                      ("gates", "metricas", "costo-fondo", "wakes"))
+        primera = [ok for t, ok in self._primera.values() if desde <= t <= hasta]
+        arboles: dict[str, dict] = {}
+        for tree, rojo, verde in g.vals("gate_tree", desde, hasta):
+            d = arboles.setdefault(str(tree), {"rojo": False, "verde": False})
+            d["rojo"] = d["rojo"] or rojo
+            d["verde"] = d["verde"] or verde
+        espera, duracion = g.vals("espera", desde, hasta), g.vals("duracion", desde, hasta)
+        modelos: dict[str, int] = {}
+        for clave, vals in m.crudos.items():
+            if clave.startswith("modelo:"):
+                n = sum(1 for t, _ in vals if desde <= t <= hasta)
+                if n:
+                    modelos[clave[len("modelo:"):]] = n
+        por_buzon: dict[str, int] = {}
+        for clave, vals in w.crudos.items():
+            if clave.startswith("buzon:"):
+                n = sum(1 for t, _ in vals if desde <= t <= hasta)
+                if n:
+                    por_buzon[clave[len("buzon:"):]] = n
+        cubre_cpu = self._cubre(cob, "costo-fondo", desde)
+        cubre_wakes = self._cubre(cob, "wakes", desde)
+        cubre_ticks = self._cubre(cob, "ticks", desde)
+        cpu = {k[len("cpu:"):]: round(f.suma(k, desde, hasta), 3)
+               for k in f.crudos if k.startswith("cpu:")}
+        return {
+            "flujo": {
+                "entregas": sum(1 for _ in g.vals("entregas", desde, hasta)),
+                "merges": len(set(g.vals("merge_sha", desde, hasta))),
+                "devoluciones": {
+                    "total": sum(1 for _ in g.vals("devoluciones", desde, hasta)),
+                    "por_causa": {c: sum(1 for _ in g.vals("devol:" + c, desde, hasta))
+                                  for c in CAUSAS},
+                },
+                "primera_pasada": {
+                    "n": len(primera), "ok": sum(primera),
+                    "tasa": round(sum(primera) / len(primera), 3) if primera else None,
+                },
+            },
+            "gate": {
+                "espera": {"p50": _p50(espera), "p90": _p90(espera)},
+                "duracion": {"p50": _p50(duracion), "p90": _p90(duracion)},
+                "rojos": sum(1 for _ in g.vals("rojos", desde, hasta)),
+                "flaky": sum(1 for d in arboles.values()
+                             if d["rojo"] and d["verde"]),
+                "incremental": sum(1 for _ in g.vals("gate:incremental", desde, hasta)),
+                "completa": sum(1 for _ in g.vals("gate:completa", desde, hasta)),
+                "cache": sum(1 for _ in g.vals("gate:cache", desde, hasta)),
+            },
+            "fondo": {
+                "despertares": {
+                    "total": sum(1 for _ in w.vals("despertares", desde, hasta))
+                    if cubre_wakes else None,
+                    "por_buzon": por_buzon if cubre_wakes else {},
+                    "cubierto": cubre_wakes,
+                    "registro": None if cubre_wakes else "wakes",
+                },
+                "ticks_omitidos": {
+                    "total": sum(1 for _ in self.series["ticks"].vals("ticks", desde, hasta))
+                    if cubre_ticks else None,
+                    "cubierto": cubre_ticks,
+                    "registro": None if cubre_ticks else "ticks",
+                },
+                "cpu": {
+                    "total": round(sum(cpu.values()), 3) if cubre_cpu else None,
+                    "por_tarea": cpu if cubre_cpu else {},
+                    "cubierto": cubre_cpu,
+                    "registro": None if cubre_cpu else "costo-fondo",
+                },
+            },
+            "devs": {
+                "sesiones": sum(1 for _ in m.vals("sesion", desde, hasta)),
+                "duracion": {
+                    "p50": _p50(m.vals("sesion_dur", desde, hasta)),
+                    "p90": _p90(m.vals("sesion_dur", desde, hasta)),
+                },
+                "modelos": modelos,
+            },
+        }
+
+    def _carga(self) -> dict:
+        if self._ultima_carga is None:
+            return {"devs": None, "suites": None, "carga_1m": None,
+                    "cubierto": False, "registro": "carga"}
+        ev = self._ultima_carga[1]
+        return {"devs": _num(ev.get("devs")), "suites": _num(ev.get("suites")),
+                "carga_1m": _num(ev.get("carga_1m")),
+                "cubierto": True, "registro": None}
+
+
+def foto(gestion: str, ahora=None, abrir=None, estado: Pulso | None = None) -> dict:
+    """Foto única. Con `estado` reutiliza cursores (la vista llama a `Pulso`)."""
+    pulso = estado or Pulso(gestion, ahora=ahora, abrir=abrir)
+    return pulso.foto()
