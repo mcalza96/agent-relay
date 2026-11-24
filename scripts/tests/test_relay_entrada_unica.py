@@ -15,16 +15,14 @@
    .py directo (código y salida), no solo --help.
 """
 import ast
+import contextlib
+import importlib
+import io
+import os
 import re
 import subprocess
 import sys
 import tempfile
-import unittest
-from pathlib import Path
-import ast
-import re
-import subprocess
-import sys
 import unittest
 from integracion import salta_en_rapido
 from pathlib import Path
@@ -74,15 +72,47 @@ def con_main(path: Path) -> bool:
                and n.name == "main" for n in arbol.body)
 
 
-def corre(*argv: str, timeout: int = 120) -> int:
-    return subprocess.run([sys.executable, *argv], capture_output=True,
-                          text=True, timeout=timeout).returncode
-
-
 def sale(*argv: str, timeout: int = 120) -> tuple:
     r = subprocess.run([sys.executable, *argv], capture_output=True,
                        text=True, timeout=timeout)
     return r.returncode, r.stdout, r.stderr
+
+
+def llama_en_proceso(func, args, programa: str = "relay") -> tuple:
+    """Corre func(args) en proceso con argv, entorno y salida aislados.
+
+    Devuelve (rc, stdout, stderr). Atrapa SystemExit (argparse lo usa para
+    --help con 0 y para el error de subcomando con 2); None cuenta como 0,
+    igual que sys.exit(main(...)) en el bloque __main__ directo. argv se
+    simula ([programa, *args]) para los main que lean sys.argv en vez del
+    parámetro. Todo se restaura en finally para no contaminar el proceso.
+    """
+    viejo_argv, viejo_environ = sys.argv, os.environ.copy()
+    sal, err = io.StringIO(), io.StringIO()
+    sys.argv = [programa, *args]
+    try:
+        with contextlib.redirect_stdout(sal), contextlib.redirect_stderr(err):
+            try:
+                rc = func(list(args))
+            except SystemExit as e:
+                rc = e.code if isinstance(e.code, int) else (0 if e.code is None else 1)
+    finally:
+        sys.argv = viejo_argv
+        os.environ.clear()
+        os.environ.update(viejo_environ)
+    return (rc if isinstance(rc, int) else 0), sal.getvalue(), err.getvalue()
+
+
+def directo_en_proceso(mod: str) -> int:
+    """rc de mod.py --help en proceso (equivale al bloque __main__: M-229)."""
+    return llama_en_proceso(importlib.import_module(mod).main, ["--help"],
+                            programa=f"{mod}.py")[0]
+
+
+def relay_en_proceso(*args: str) -> int:
+    """rc de relay <args> en proceso, por la entrada real (relay.main)."""
+    return llama_en_proceso(relay.main, list(args),
+                            programa="relay.py")[0]
 
 
 def _es_argv_sin_programa(nodo: ast.Call) -> bool:
@@ -141,23 +171,36 @@ class EntradaUnicaTest(unittest.TestCase):
     def test_todo_main_invocable_por_relay_con_igual_salida(self):
         # --help llega al módulo tal cual (los argparse imprimen ayuda con 0;
         # los manuales su uso con 2): paridad exacta sin reescribir nada.
+        # En proceso vía la entrada real (relay.main): 0 intérpretes. La
+        # puerta de skill (skill_al_dia.verificar, con git y posible
+        # auto-avance) se neutraliza aquí y se ejercita por subprocess en
+        # test_argumentos_llegan_al_modulo; la paridad que se candadea es la
+        # delegación al main() del módulo, idéntica en ambos caminos.
+        import skill_al_dia
         mods = sorted(p.stem for p in SCRIPTS.glob("*.py")
                       if p.name != "relay.py" and con_main(p))
         self.assertIn("inbox", mods)
-        for mod in mods:
-            with self.subTest(modulo=mod):
-                directo = corre(str(SCRIPTS / f"{mod}.py"), "--help")
-                por_relay = corre(str(SCRIPTS / "relay.py"), mod, "--help")
-                self.assertEqual(por_relay, directo,
-                                 f"relay {mod} --help sale {por_relay}, directo {directo}")
+        original = skill_al_dia.verificar
+        skill_al_dia.verificar = lambda *a, **k: None
+        try:
+            for mod in mods:
+                with self.subTest(modulo=mod):
+                    directo = directo_en_proceso(mod)
+                    por_relay = relay_en_proceso(mod, "--help")
+                    self.assertEqual(por_relay, directo,
+                                     f"relay {mod} --help sale {por_relay}, directo {directo}")
+        finally:
+            skill_al_dia.verificar = original
 
     def test_librerias_sin_main_no_expuestas(self):
+        # En proceso vía la entrada real (relay.main): argparse rechaza el
+        # subcomando desconocido con SystemExit(2). 0 intérpretes.
         libs = sorted(p.stem for p in SCRIPTS.glob("*.py")
                       if p.name not in ("relay.py",) and not con_main(p))
         self.assertIn("firmas", libs)
         for mod in libs:
             with self.subTest(modulo=mod):
-                rc = corre(str(SCRIPTS / "relay.py"), mod)
+                rc = relay_en_proceso(mod)
                 self.assertNotEqual(rc, 0, f"relay expone {mod} sin main")
 
     def test_sin_tabla_de_modulos_a_mano(self):
@@ -184,6 +227,9 @@ class EntradaUnicaTest(unittest.TestCase):
         # M-229: 'invocable' solo probaba --help. Con un subcomando real los
         # argumentos tienen que llegar: mismo código y misma salida que el
         # .py directo (umbrales sobre ruta inexistente sale 1, no el uso).
+        # Testigo por subprocess: ejercita la entrada real con código y
+        # salida (incluye la puerta de skill), mientras el resto va en
+        # proceso.
         with tempfile.TemporaryDirectory() as tmp:
             ausente = str(Path(tmp) / "no-existe")
             directo = sale(str(SCRIPTS / "dream.py"), "umbrales", ausente)
