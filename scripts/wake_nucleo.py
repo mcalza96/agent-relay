@@ -22,6 +22,7 @@ import time
 
 import despertar_nucleo as nucleo  # noqa: E402
 import gestion  # noqa: E402
+import al_dueno  # noqa: E402
 import harness as puerto  # noqa: E402
 import inbox  # noqa: E402
 import pid_vivo  # noqa: E402
@@ -505,7 +506,10 @@ def worktrees(repo: str) -> list[str]:
 # politica comun (marca, aviso, salto, reencolado), sin texto de proveedor.
 
 CUOTA_PREFIJO = ".cuota-"
-CUOTA_DESTINATARIOS = ("claude", "PO")
+# ASISTENTE-DUENO: destinatarios fijos salvo el asistente, que se antepone
+# en `atender_cuota` desde la configuración (`al_dueno.asistente`, default
+# `claude`): aquí no hay literal del buzón del asistente.
+CUOTA_DESTINATARIOS = ("PO",)
 _CUOTA_ANOTADA: set[tuple] = set()  # una linea por episodio, no por buzón
 
 
@@ -601,7 +605,7 @@ def atender_cuota(root: str, harness: str, reanudar, sesiones=None,
         with open(ruta, "w", encoding="utf-8") as f:
             json.dump(marca, f, ensure_ascii=False)
         texto = texto_aviso_cuota(harness, reanudar, ids)
-        for dest in CUOTA_DESTINATARIOS:
+        for dest in (al_dueno.asistente(root), *CUOTA_DESTINATARIOS):
             try:
                 enviar(root, dest, "cuota", texto)
             except Exception:
