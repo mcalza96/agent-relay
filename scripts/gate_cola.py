@@ -9,13 +9,18 @@ al harness) corre la cola por prioridad y FIFO, con concurrencia
 `suite_semaforo`: el semaforo se borro, no convive.
 
 Prioridad (una sola tabla, un solo lugar: `NIVEL`): merge con dos firmas >
-registro de PR > entrega > post-merge; dentro del mismo nivel, `bug` primero.
+registro de PR > entrega; dentro del mismo nivel, `bug` primero.
 
 Al terminar cada pedido, el worker deja la fila de siempre en `gates.jsonl`
 (misma forma: la escribe el gate, no la cola), avisa al PM dueno con
 `[aviso] gate <id> ok|rojo|tope` + SHA, y completa el paso en espera
 (recibo de entrega, registro de PR o merge + cierre) en el mismo punto, sin
 otra ronda PO-PM.
+
+Dos niveles (GATE-DOS-NIVELES): la entrega corre solo los tests afectados
+(`_gate_registro`: incremental o completa según el diff); el registro corre
+la suite completa sobre el head exacto. Ya no hay gate post-merge: main queda
+protegido por la completa del registro.
 
 Sin duplicados: encolar dos veces el mismo (sha, etapa) devuelve el pedido
 existente. El cache por arbol (`_verdes`) y `_via_sin_regate` responden antes
@@ -53,12 +58,15 @@ from datetime import datetime
 
 COLA = "gate-cola.jsonl"
 BLOQUEO = "gate-cola.lock"
+DRENADOR = "gate-drenador.lock"
 DIR_WORKER = "gate-worker"
 LOG_WORKER = "gate-worker.log"
+MENSAJE_DRENADOR = "la cola la drena el worker {pid}; se encola y listo"
 
 # GATE-COLA disposicion 3: la prioridad es una sola tabla en un solo lugar.
-# merge de PR con las dos firmas > registro de PR > entrega > post-merge.
-NIVEL = {"merge": 0, "registro": 1, "entrega": 2, "post-merge": 3}
+# merge de PR con las dos firmas > registro de PR > entrega. El post-merge se
+# borró (GATE-DOS-NIVELES): `encolar` rechaza el tipo desconocido.
+NIVEL = {"merge": 0, "registro": 1, "entrega": 2}
 
 # Estados con trabajo pendiente o en curso; el resto es terminal.
 VIVOS = ("encolado", "corriendo")
@@ -115,6 +123,46 @@ def _bloqueo(gestion: str):
             fcntl.flock(candado, fcntl.LOCK_EX)
             yield
     return _dentro()
+
+
+def _ruta_drenador(gestion: str) -> str:
+    return os.path.join(_sesiones(gestion), DRENADOR)
+
+
+@contextlib.contextmanager
+def _drenador(gestion: str):
+    """Candado exclusivo de drenado de la cola (flock no bloqueante).
+
+    Un solo proceso drena por gestion: el worker oficial y un `avanzar` a mano
+    compiten por el mismo archivo, sin flag ni variable para saltarselo. Quien
+    pierde la carrera no reclama nada: `avanzar` sale en el acto con el pid del
+    dueno en una linea visible. El flock se suelta solo si el dueno muere.
+    """
+    _sesiones(gestion)
+    descriptor = os.open(_ruta_drenador(gestion), os.O_RDWR | os.O_CREAT, 0o644)
+    with os.fdopen(descriptor, "r+") as candado:
+        try:
+            fcntl.flock(candado, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            try:
+                candado.seek(0)
+                dueno = int(candado.read().strip())
+            except (OSError, ValueError):
+                dueno = 0
+            print(MENSAJE_DRENADOR.format(pid=dueno))
+            yield None
+            return
+        try:
+            candado.seek(0)
+            candado.write(f"{os.getpid()}\n")
+            candado.truncate()
+            candado.flush()
+        except OSError:
+            pass
+        try:
+            yield os.getpid()
+        finally:
+            fcntl.flock(candado, fcntl.LOCK_UN)
 
 
 def _orden(pedido: dict) -> tuple:
@@ -537,8 +585,11 @@ def _avisar(root: str, pedido: dict, estado: str, sha: str) -> str | None:
 
 
 def _ejecutar_entrega(pedido: dict) -> tuple:
-    """Gate de entrega + recibo (dw.entrega).
+    """Gate de entrega + recibo (dw.entrega): incremental o completo según el diff.
 
+    GATE-DOS-NIVELES: la entrega usa `_gate_registro` (solo los tests
+    afectados; completa si toca COMPARTIDOS o no-.py). La fila dice
+    `modo: incremental` y los `modulos`, o `modo: completa` con el motivo.
     Rojo/tope del gate no escriben recibo; un fallo al completar (HEAD movido)
     es error, no rojo: el gate ya paso.
     """
@@ -546,11 +597,11 @@ def _ejecutar_entrega(pedido: dict) -> tuple:
     from dw import entrega as dw_entrega
     project, sha = pedido["project"], pedido["sha"]
     try:
-        dw_gate.gate(project, sha, ticket=pedido.get("ticket"),
-                     pr=pedido.get("pr"), etapa=pedido.get("etapa"),
-                     gate_base=pedido.get("gate_base"),
-                     clase=pedido.get("clase") or "mejora",
-                     espera=pedido.get("espera_s", 0.0))
+        dw_gate._gate_registro(project, sha, None, ticket=pedido.get("ticket"),
+                               pr=pedido.get("pr"),
+                               gate_base=pedido.get("gate_base"),
+                               clase=pedido.get("clase") or "mejora",
+                               espera=pedido.get("espera_s", 0.0))
     except dw_gate.TopeExcedido as exc:
         return "tope", str(exc)
     except ValueError as exc:
@@ -561,7 +612,12 @@ def _ejecutar_entrega(pedido: dict) -> tuple:
 
 
 def _ejecutar_registro(pedido: dict) -> tuple:
-    """Gate de registro + recibo con pr/pr_head (dw.registro); rojo no registra."""
+    """Gate de registro + recibo con pr/pr_head (dw.registro); rojo no registra.
+
+    GATE-DOS-NIVELES: el registro es el único punto donde corre la suite
+    completa por defecto (`gate()` directo, sin selección), aunque el diff sea
+    de un módulo. La fila queda `modo: completa`.
+    """
     import pr_watch
     import despliegue
     import focus
@@ -577,10 +633,9 @@ def _ejecutar_registro(pedido: dict) -> tuple:
     ticket = entry.get("ticket")
     pr = pedido.get("pr")
     try:
-        dw_gate._gate_registro(project, head, pedido.get("base_previo"),
-                               ticket=ticket, pr=pr, gate_base=main,
-                               clase=focus.clase_ticket(_ruta_ticket(entry)),
-                               espera=pedido.get("espera_s", 0.0))
+        dw_gate.gate(project, head, ticket=ticket, pr=pr, gate_base=main,
+                     clase=focus.clase_ticket(_ruta_ticket(entry)),
+                     espera=pedido.get("espera_s", 0.0))
     except dw_gate.TopeExcedido as exc:
         return "tope", str(exc)
     except ValueError as exc:
@@ -645,15 +700,6 @@ def _ejecutar_merge(pedido: dict) -> tuple:
     return "ok", ""
 
 
-def _ejecutar_post_merge(pedido: dict) -> tuple:
-    """Gate de main tras el merge (dw.gate); en rojo avisa [rojo-en-main]."""
-    from dw import gate as dw_gate
-    veredicto = dw_gate.gate_main_post_merge(
-        pedido["project"], pedido["sha"], ticket=pedido.get("ticket"),
-        pr=pedido.get("pr"), root=pedido.get("root"), pm=pedido.get("quien"))
-    return ("ok", "") if veredicto == "ok" else ("rojo", veredicto)
-
-
 def _ejecutar(pedido: dict) -> tuple:
     """Corre un pedido reclamado; devuelve (estado, detalle). Nunca lanza."""
     tipo = pedido.get("tipo")
@@ -664,8 +710,6 @@ def _ejecutar(pedido: dict) -> tuple:
             return _ejecutar_registro(pedido)
         if tipo == "merge":
             return _ejecutar_merge(pedido)
-        if tipo == "post-merge":
-            return _ejecutar_post_merge(pedido)
         return "error", f"tipo de gate desconocido: {tipo!r}"
     except Exception as exc:
         return "error", str(exc).strip().splitlines()[0] if str(exc).strip() else "error"
@@ -680,34 +724,38 @@ def _ejecutar_con_turno(pedido: dict) -> tuple:
 def avanzar(gestion: str) -> list:
     """Procesa la cola hasta vaciarla; devuelve [(id, estado)].
 
+    Un solo drenador por gestion: si otro proceso ya drena, imprime quien lo
+    hace y sale sin reclamar nada. Con el candado libre, drena igual que hoy.
     Punto de entrada del worker y de los tests: reclama por prioridad, corre
     (hasta `gate_concurrencia` a la vez) y al terminar deja la fila de siempre
     en gates.jsonl (la escribe el gate), marca el pedido y avisa al PM.
     """
-    reclamar_huerfanos(gestion)
-    hechos = []
-    n = _concurrencia()
-    while True:
-        lote = []
-        for _ in range(n):
-            pedido = _reclamar(gestion)
-            if pedido is None:
-                break
-            lote.append(pedido)
-        if not lote:
-            return hechos
-        if len(lote) == 1:
-            resultados = [_ejecutar_con_turno(lote[0])]
-        else:
-            with concurrent.futures.ThreadPoolExecutor(max_workers=n) as pool:
-                resultados = list(pool.map(_ejecutar_con_turno, lote))
-        for pedido, (estado, detalle) in zip(lote, resultados):
-            extra = {"detalle": detalle} if detalle else None
-            final = _terminar(gestion, pedido["id"], estado, extra)
-            if pedido.get("root"):
-                _avisar(pedido["root"], pedido, estado, pedido.get("sha") or "")
-            hechos.append((pedido["id"], (final or {}).get("estado", estado)))
-    return hechos
+    with _drenador(gestion) as dueno:
+        if dueno is None:
+            return []
+        reclamar_huerfanos(gestion)
+        hechos = []
+        n = _concurrencia()
+        while True:
+            lote = []
+            for _ in range(n):
+                pedido = _reclamar(gestion)
+                if pedido is None:
+                    break
+                lote.append(pedido)
+            if not lote:
+                return hechos
+            if len(lote) == 1:
+                resultados = [_ejecutar_con_turno(lote[0])]
+            else:
+                with concurrent.futures.ThreadPoolExecutor(max_workers=n) as pool:
+                    resultados = list(pool.map(_ejecutar_con_turno, lote))
+            for pedido, (estado, detalle) in zip(lote, resultados):
+                extra = {"detalle": detalle} if detalle else None
+                final = _terminar(gestion, pedido["id"], estado, extra)
+                if pedido.get("root"):
+                    _avisar(pedido["root"], pedido, estado, pedido.get("sha") or "")
+                hechos.append((pedido["id"], (final or {}).get("estado", estado)))
 
 
 def _candado_worker(gestion: str) -> str:

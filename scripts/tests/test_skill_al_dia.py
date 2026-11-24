@@ -1,13 +1,13 @@
-"""Candados SKILL-AL-DIA: el paso post-merge de mergear actualiza la skill instalada.
+"""Candados SKILL-AL-DIA: el paso post del merge actualiza la skill instalada.
 
 Tras mergear, `mergear` hace `git pull --ff-only` en la skill instalada (clon de
-este repo; PO M-91: estaba 59 commits atrás y bloquea todo lanzar), junto a
-`_lanzar_main_post_merge`, de modo que su head queda en origin/main. Si el pull
-falla (no es clon, diverge) avisa con [bloqueo] y no rompe el merge. Todo con
-dobles, sin procesos reales (protocolo-tests M-49): `dw_cierre.git`,
-`install.skill_dir`, `inbox.send`, `pr_watch._gh`, `dw_cierre._ancestor`,
-`dw_cierre._traer_revision`, `dw_cierre._candados_borrados` y `dw_cierre._lanzar_main_post_merge` son falsos;
-reales son `dw_cierre._actualizar_skill_instalada`, `dw_cierre._merge_pr` y el registro en
+este repo; PO M-91: estaba 59 commits atrás y bloquea todo lanzar), de modo que
+su head queda en origin/main. Si el pull falla (no es clon, diverge) avisa con
+[bloqueo] y no rompe el merge. Todo con dobles, sin procesos reales
+(protocolo-tests M-49): `dw_cierre.git`, `install.skill_dir`, `inbox.send`,
+`pr_watch._gh`, `dw_cierre._ancestor`, `dw_cierre._traer_revision` y
+`dw_cierre._candados_borrados` son falsos; reales son
+`dw_cierre._actualizar_skill_instalada`, `dw_cierre._merge_pr` y el registro en
 gates.jsonl (archivos).
 """
 import json
@@ -104,11 +104,10 @@ class SkillAlDiaTest(unittest.TestCase):
                 patch.object(dw_cierre, "_ancestor", return_value=True), \
                 patch.object(dw_cierre, "_traer_revision", return_value=None), \
                 patch.object(dw_cierre, "_candados_borrados", return_value=None), \
-                patch.object(pr_watch, "_gh", side_effect=self._gh), \
-                patch.object(dw_cierre, "_lanzar_main_post_merge") as lanzar:
+                patch.object(pr_watch, "_gh", side_effect=self._gh):
             sha = dw_cierre._merge_pr(self.project, 1, lambda: self.head, ticket="T-1",
                 post_merge={"root": root, "pm": "PM-x"})
-        return sha, lanzar, avisos
+        return sha, avisos
 
     def _filas_total(self):
         import gestion
@@ -165,9 +164,8 @@ class SkillAlDiaTest(unittest.TestCase):
     # -- cableado: _merge_pr ------------------------------------------------
 
     def test_merge_pr_actualiza_skill_tras_mergear(self):
-        sha, lanzar, avisos = self._mergea_al_dia()
+        sha, avisos = self._mergea_al_dia()
         self.assertEqual(sha, self.nuevo)
-        lanzar.assert_called_once()
         self.assertEqual(self.pulls, [["pull", "--ff-only"]])
         self.assertEqual(avisos, [])
         totales = self._filas_total()
@@ -177,9 +175,8 @@ class SkillAlDiaTest(unittest.TestCase):
 
     def test_merge_pr_con_skill_caida_igual_mergea(self):
         self.pull_error = ValueError("git pull --ff-only: not a git repository")
-        sha, lanzar, avisos = self._mergea_al_dia()
+        sha, avisos = self._mergea_al_dia()
         self.assertEqual(sha, self.nuevo)  # el merge no se rompe
-        lanzar.assert_called_once()
         self.assertEqual([to for to, _, _ in avisos], ["PO", "PM-x"])
         self.assertTrue(all("[bloqueo]" in text for _, _, text in avisos))
 

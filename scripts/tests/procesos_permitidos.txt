@@ -4,4 +4,3 @@
 test_dream_ciclo.ReworkMergeGitLog
 test_dream_pmpo.CliTest
 test_ejec_dp.OportunidadesTest
-test_guard.SinQuestionTest

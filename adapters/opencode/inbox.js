@@ -87,11 +87,75 @@ export function debeDespertar(buzonDir, nombre) {
   } catch { return false; }
   return /\|\s*unread\s*\|/.test(texto);
 }
-function anotarTick(buzon, t0, resultado) {
+// COSTO-FONDO-TOPE: una pasada con resultado `omitido…` no toca el disco
+// en el acto: se agrega en la memoria del proceso del plugin por
+// (minuto, tarea, resultado) y al cambiar de minuto (y al salir) se emite
+// UNA fila con `n` (la omisión solitaria guarda la forma de siempre, sin
+// `n`, que `resumen` cuenta como 1). Solo `appendFileSync`: nunca se lee
+// ni se reescribe el archivo, así un append ajeno (despertar, carga, reap)
+// no se puede perder y cada omitido ya no relee el archivo entero. El JS
+// escribe y nunca recorta: el recorte de la siguiente pasada Python (cada
+// minuto vía `carga.registrar` del tick líder) lo cubre.
+const _ticksPendientes = new Map();
+function _claveTick(destino, minuto, tarea, resultado) {
+  return destino + "\0" + minuto + "\0" + tarea + "\0" + resultado;
+}
+function _descargarTick(clave) {
+  const p = _ticksPendientes.get(clave);
+  if (!p) return;
+  _ticksPendientes.delete(clave);
   try {
-    appendFileSync(join(dirname(buzon), ".sesiones", "costo-fondo.jsonl"),
-      JSON.stringify({ tarea: "tick", inicio_s: t0 / 1000,
-        duracion_ms: Date.now() - t0, resultado, ppid: process.ppid }) + "\n");
+    if (p.n > 1) p.fila.n = p.n;
+    appendFileSync(p.destino, JSON.stringify(p.fila) + "\n");
+  } catch {}
+}
+function _descargarTicks(destino) {
+  for (const clave of [..._ticksPendientes.keys()]) {
+    if (destino === undefined || _ticksPendientes.get(clave).destino === destino)
+      _descargarTick(clave);
+  }
+}
+try {
+  process.on("exit", () => _descargarTicks());
+} catch {}
+export function anotarTick(buzon, t0, resultado) {
+  try {
+    const cpu0 = process.cpuUsage();
+    // COSTO-RECURSOS: la fila del tick trae `cpu_ms` (usuario+sistema del
+    // proceso en el intervalo antes/después, en ms). Todo el bloque es
+    // best-effort: cualquier falla no escribe y nunca bloquea el plugin.
+    const cpuMs = (a) => {
+      const b = process.cpuUsage();
+      return Math.round(((b.user - a.user + b.system - a.system) / 1000) * 1000) / 1000;
+    };
+    const destino = join(dirname(buzon), ".sesiones", "costo-fondo.jsonl");
+    // Sin mkdir: el plugin nunca crea carpetas (lo fija
+    // test_buzon_huerfano); en producción .sesiones ya existe (la crea el
+    // lado Python) y si no, el append falla en silencio (best-effort).
+    const tarea = "tick";
+    const fila = { tarea, inicio_s: t0 / 1000,
+      duracion_ms: Date.now() - t0, resultado, ppid: process.ppid,
+      cpu_ms: cpuMs(cpu0) };
+    if (!String(resultado).startsWith("omitido")) {
+      _descargarTicks(destino); // lo pendiente es anterior: se emite primero
+      try { appendFileSync(destino, JSON.stringify(fila) + "\n"); } catch {}
+      return;
+    }
+    const clave = _claveTick(destino, Math.floor(fila.inicio_s / 60),
+                             tarea, resultado);
+    const previo = _ticksPendientes.get(clave);
+    if (previo) {
+      previo.n += 1;
+      previo.fila.duracion_ms += fila.duracion_ms;
+      if (typeof fila.cpu_ms === "number") {
+        previo.fila.cpu_ms = Math.round(((previo.fila.cpu_ms || 0) + fila.cpu_ms) * 1000) / 1000;
+      }
+      return;
+    }
+    // Cubeta nueva (cambió el minuto o la clave): lo pendiente se emite
+    // con un append por cubeta antes de abrir la nueva.
+    _descargarTicks(destino);
+    _ticksPendientes.set(clave, { destino, fila, n: 1 });
   } catch {}
 }
 
