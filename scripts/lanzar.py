@@ -96,17 +96,17 @@ def _puerto(pedido: dict, root: str, **opciones):
 def _rechazo_sin_guard(nombre: str) -> str | None:
     """Error visible si el harness no puede lanzar devs con guard, o None si puede.
 
-    LANZAR-SIN-GUARD (dueño 2026-11-24, candado mínimo separado de GUARD-CODEX):
-    codex/claude no declaran GUARD (GUARD-CODEX/GUARD-PUERTO, deferred): un dev
-    ahí correría sin guard. opencode (PROPIO) no cambia: sus devs corren bajo
-    el plugin con guard.js. Sin variable ni opción para saltarlo.
+    LANZAR-SIN-GUARD (dueño 2026-11-24, candado mínimo separado del ticket del
+    guard): un harness sin GUARD declarado deja al dev sin guard. opencode
+    (PROPIO) no cambia: sus devs corren bajo el plugin con guard.js. Sin
+    variable ni opción para saltarlo.
     """
     if (nombre or PROPIO) == PROPIO:
         return None
     estado = puerto.cargar(ADAPTERS, nombre).MATRIZ.get(puerto.GUARD, {})
     if estado.get("estado") == "verificado":
         return None
-    ticket = estado.get("ticket") or estado.get("motivo") or "GUARD-CODEX"
+    ticket = estado.get("ticket") or estado.get("motivo") or "el ticket pendiente de GUARD de este adapter"
     return (f"{nombre}: su puerto no declara la capacidad guard "
             f"(la cubre {ticket}); no se lanza sin guard")
 
