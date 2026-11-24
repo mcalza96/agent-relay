@@ -30,6 +30,8 @@ def main(argv: list[str] | None = None) -> int:
     for action in ("entregar", "reubicar", "cerrar", "descartar", "registrar-pr", "registrar-preview", "integrar"):
         parser = sub.add_parser(action)
         parser.add_argument("root", help="directorio inbox, no su carpeta padre")
+        parser.add_argument("--completo", action="store_true",
+                            help="imprime el objeto entero, como antes del resumen corto")
         if action in ("cerrar", "registrar-pr", "registrar-preview"):
             who = parser.add_mutually_exclusive_group(required=True)
             who.add_argument("--pedido")
@@ -68,11 +70,15 @@ def main(argv: list[str] | None = None) -> int:
             parser.add_argument("--motivo", required=True)
     parser = sub.add_parser("aprobar", help="registra la firma propia sobre un HEAD exacto")
     parser.add_argument("root", help="directorio inbox, no su carpeta padre")
+    parser.add_argument("--completo", action="store_true",
+                        help="imprime el objeto entero, como antes del resumen corto")
     parser.add_argument("--pr", type=int, required=True)
     parser.add_argument("--sha", required=True, help="head exacto que se aprueba")
     parser.add_argument("--nota")
     parser = sub.add_parser("mergear", help="PO: merge del head revisado, cierre y aviso al PM en un comando")
     parser.add_argument("root", help="directorio inbox, no su carpeta padre")
+    parser.add_argument("--completo", action="store_true",
+                        help="imprime el objeto entero, como antes del resumen corto")
     who = parser.add_mutually_exclusive_group(required=True)
     who.add_argument("--pedido")
     who.add_argument("--pr", type=int, help="busca la entrega pendiente que registró este PR; "
@@ -83,12 +89,16 @@ def main(argv: list[str] | None = None) -> int:
                         "en la base (solo retoque); el motivo queda en la salida")
     parser = sub.add_parser("preview", help="PO: levanta y registra el preview de una entrega en un comando")
     parser.add_argument("root", help="directorio inbox, no su carpeta padre")
+    parser.add_argument("--completo", action="store_true",
+                        help="imprime el objeto entero, como antes del resumen corto")
     who = parser.add_mutually_exclusive_group(required=True)
     who.add_argument("--pedido")
     who.add_argument("--pr", type=int, help="busca la entrega pendiente que registró este PR")
     parser.add_argument("--espera", type=float, default=120, help="segundos máximos hasta que responda")
     parser = sub.add_parser("detener-preview", help="baja un servidor next de cualquier sesión, con motivo")
     parser.add_argument("root", help="directorio inbox, no su carpeta padre")
+    parser.add_argument("--completo", action="store_true",
+                        help="imprime el objeto entero, como antes del resumen corto")
     parser.add_argument("--pid", type=int, required=True, help="PID del listener")
     parser.add_argument("--puerto", type=int, required=True)
     parser.add_argument("--por", required=True, help="tu buzón: quién lo baja")
@@ -96,6 +106,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = sub.add_parser("linea", help="rama de integración del PM: un PR por lote")
     parser.add_argument("op", choices=("abrir", "sincronizar", "descartar", "podar-remotas"))
     parser.add_argument("root", help="directorio inbox, no su carpeta padre")
+    parser.add_argument("--completo", action="store_true",
+                        help="imprime el objeto entero, como antes del resumen corto")
     parser.add_argument("--linea")
     parser.add_argument("--pm", help="abrir: PM dueño de la línea")
     parser.add_argument("--repo", help="abrir: checkout principal de la aplicación")
@@ -162,7 +174,59 @@ def main(argv: list[str] | None = None) -> int:
     except (ValueError, OSError, KeyError) as exc:
         ap.exit(2, f"error: {exc}\nNo retires manualmente la entrega. "
                    f"Usa el inbox registrado y conserva el error completo (sin ocultarlo con tail).\n")
-    print(json.dumps(result, ensure_ascii=False))
+    def resumir(valor):
+        """Resumen corto de la salida: lo que leen los consumidores + recibo. Tope: 2 KB."""
+        if isinstance(valor, list):
+            return [resumir(v) for v in valor]
+        if not isinstance(valor, dict):
+            return valor
+        claves = ("id", "status", "linea", "pr", "pr_head", "head", "commit",
+                  "sha", "integrado", "main", "branch", "project", "directory",
+                  "cwd", "gate_pedido", "merge_auto", "motivo", "aviso",
+                  "avisos", "despliegue", "preview", "preview_current",
+                  "accion", "url", "estado_portada", "log", "reporte", "firma",
+                  "por", "harness", "sesion", "fecha", "nota", "sin_rojo",
+                  "candados_ok", "retoque", "manual", "verified", "detenido",
+                  "puerto", "borradas", "conservadas")
+        corto = {k: valor[k] for k in claves if valor.get(k) is not None}
+        if isinstance(corto.get("despliegue"), dict):
+            corto["despliegue"] = corto["despliegue"].get("estado", "desconocido")
+        if isinstance(corto.get("preview"), dict):
+            previo = corto["preview"]
+            corto["preview"] = {k: previo[k] for k in ("pid", "puerto", "port", "sha", "cwd")
+                                if previo.get(k) is not None}
+        if isinstance(corto.get("merge_auto"), dict):
+            auto = corto["merge_auto"]
+            corto["merge_auto"] = {k: auto[k] for k in ("estado", "aviso")
+                                   if auto.get(k) is not None}
+        pedido = corto.get("id")
+        if isinstance(pedido, str) and pedido:
+            corto["recibo"] = os.path.join(args.root, ".lanzar", pedido + ".delivery")
+        if "status" in corto and "estado" not in corto:
+            corto["estado"] = corto["status"]
+        if "pr_head" in corto and "head" not in corto:
+            corto["head"] = corto["pr_head"]
+        for k, v in list(corto.items()):
+            if isinstance(v, str) and len(v) > 400:
+                corto[k] = v[:397] + "..."
+        texto = json.dumps(corto, ensure_ascii=False, separators=(",", ":"))
+        while len(texto.encode("utf-8")) > 2048:
+            for k in ("preview", "despliegue", "nota", "firma", "aviso", "avisos",
+                      "motivo", "reporte", "log", "estado_portada", "url",
+                      "accion", "preview_current", "candados_ok", "sin_rojo",
+                      "fecha", "harness", "sesion", "por", "cwd", "directory",
+                      "project", "branch", "main"):
+                if k in corto:
+                    del corto[k]
+                    break
+            else:
+                break
+            texto = json.dumps(corto, ensure_ascii=False, separators=(",", ":"))
+        return corto
+    if args.completo:
+        print(json.dumps(result, ensure_ascii=False))
+    else:
+        print(json.dumps(resumir(result), ensure_ascii=False, separators=(",", ":")))
     return 0
 
 if __name__ == "__main__":
