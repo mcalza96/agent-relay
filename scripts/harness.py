@@ -41,6 +41,7 @@ INTERRUMPIR = "interrumpir"
 PREGUNTAS = "preguntas"
 BORRAR = "borrar"
 LANZAR = "lanzar"
+LIBERAR = "liberar"
 GUARD = "guard"
 ENTORNO = "entorno"
 PERMISOS_RESUME = "permisos-resume"
@@ -48,7 +49,7 @@ MODELO_POR_ROL = "modelo-por-rol"
 CUOTA = "cuota"
 ANCLA_COMPACTACION = "ancla-compactacion"
 
-CONOCIDAS = frozenset({BASICA, HISTORIAL, INTERRUMPIR, PREGUNTAS, BORRAR, LANZAR, GUARD,
+CONOCIDAS = frozenset({BASICA, HISTORIAL, INTERRUMPIR, PREGUNTAS, BORRAR, LANZAR, LIBERAR, GUARD,
                        ENTORNO, PERMISOS_RESUME, MODELO_POR_ROL, CUOTA, ANCLA_COMPACTACION})
 TODAS = frozenset(CONOCIDAS)
 
@@ -183,6 +184,7 @@ _PRIMITIVA_CAPACIDAD = {
     "archivar": BORRAR,
     "borrar": BORRAR,
     "lanzar": LANZAR,
+    "liberar": LIBERAR,
     "instalar_guard": GUARD,
 }
 
@@ -334,6 +336,18 @@ class Harness:
         rol, ticket, padre, directorio y prompt. Devuelve el sid."""
         exigir(self._capacidades, LANZAR, "lanzar")
         raise NoSoportado("lanzar")
+
+    # -- liberacion -------------------------------------------------------
+    def liberar(self, sid: str, directorio: str):
+        """Libera el estado que el harness guarda para la sesion, para que no
+        vuelva a levantar sus procesos una vez muertos por la regla del nucleo
+        (que termina por cwd y no nombra ningun harness).
+
+        Base: sin efecto (devuelve None). Cada adapter la declara `verificado`
+        solo si la sobrescribe con una via real, o `no-soporta` con su motivo;
+        nunca `pendiente` (D-41).
+        """
+        return None
 
     # -- cuota ------------------------------------------------------------
     def cuota_agotada(self, salida: str, ahora=None) -> datetime | None:
