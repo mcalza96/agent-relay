@@ -1659,18 +1659,76 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         self.assertNotIn('preview', json.loads(dw_nucleo.receipt(str(self.root), e2['id']).read_text()))
 
     def test_preview_que_no_queda_listo_se_baja_y_no_registra(self):
+        # PREVIEW-SIN-PROCESO: dobles de proceso y de portada en vez de
+        # servidor real con espera por reloj. El 500 lo da `_responde`, el
+        # arranque va a un Popen falso y `_servidores_next` es un doble
+        # (lista vacía): el test no lee el contador real de la máquina, así
+        # que otros suites con servidores vivos no lo tumban. No hay espera
+        # real (`sleep` lleva tripwire) ni servidor real (tripwire en
+        # `Popen`: solo git pasa; next/node/http revientan el test).
+        import time
+        import types
+        from unittest.mock import MagicMock
         e = self.launch(); sha = self.commit(e)
         dw_entrega.deliver(str(self.root), e['id'], sha, e['directory'])
         self.register_pr(e, sha)
-        with self._npx_falso(500):
+        PID_FALSO, PUERTO_FALSO = 999999, 3199
+        class ProcesoFalso:
+            """Doble de Popen: existe al instante y nunca termina solo."""
+            def __init__(self):
+                self.pid = PID_FALSO
+            def poll(self):
+                return None
+            def wait(self, timeout=None):
+                return 0
+        proceso = ProcesoFalso()
+        doble_popen = MagicMock()
+        arrancado = []
+        def arranca(*args, **kwargs):
+            arrancado.append(True)
+            return proceso
+        doble_popen.side_effect = arranca
+        doble_subprocess = types.SimpleNamespace(
+            Popen=doble_popen, run=subprocess.run, DEVNULL=subprocess.DEVNULL,
+            STDOUT=subprocess.STDOUT, TimeoutExpired=subprocess.TimeoutExpired)
+        def oyentes(puerto):
+            return {PID_FALSO} if arrancado else set()
+        popen_real = subprocess.Popen
+        def popen_solo_git(*args, **kwargs):
+            # Tripwire: solo git (p. ej. `pr_watch` observa el PR con git)
+            # puede lanzar procesos; un servidor (next/node/http) revienta.
+            orden = args[0] if args else kwargs.get('args')
+            texto = ' '.join(str(x) for x in orden) if isinstance(orden, (list, tuple)) else str(orden)
+            if 'next' in texto or 'node' in texto or 'http.server' in texto or 'serve_forever' in texto:
+                raise AssertionError(f'fuga: servidor real en test ({texto})')
+            return popen_real(*args, **kwargs)
+        inicio = time.monotonic()
+        with patch.object(dw_preview, 'subprocess', doble_subprocess), \
+                patch.object(dw_preview, '_responde', return_value=(500, '')), \
+                patch.object(dw_preview, '_servidores_next', return_value=[]), \
+                patch.object(dw_preview, '_puerto_libre', return_value=PUERTO_FALSO), \
+                patch('preview_process.listeners', side_effect=oyentes), \
+                patch('subprocess.Popen', side_effect=popen_solo_git), \
+                patch('time.sleep',
+                      side_effect=AssertionError('fuga: espera real en test')), \
+                patch('os.killpg') as killpg:
             with self.assertRaisesRegex(ValueError, 'respondió 500; proceso bajado'):
                 dw_preview.preview(str(self.root), None, 1, espera=20)
+        duracion = time.monotonic() - inicio
+        print(f'[preview-sin-proceso] 500 sin proceso en {duracion:.3f} s')
+        self.assertLess(duracion, 5, 'el 500 doblado responde sin espera real')
+        self.assertEqual(doble_popen.call_count, 1, 'el arranque pasa por el doble')
+        argv = doble_popen.call_args_list[0][0][0]
+        self.assertEqual(argv[:5], ['npx', 'next', 'dev', '--hostname', '127.0.0.1'])
+        killpg.assert_called_once()
+        self.assertEqual(killpg.call_args_list[0][0][0], PID_FALSO)
         self.assertNotIn('preview', json.loads(dw_nucleo.receipt(str(self.root), e['id']).read_text()))
         with patch.object(dw_preview, '_servidores_next', return_value=['1', '2', '3', '4', '5']):
             with self.assertRaisesRegex(ValueError, 'tope-servidores'):
                 dw_preview.preview(str(self.root), e['id'], None)
-        with self.assertRaisesRegex(ValueError, 'PR #9: 0 entregas'):
-            dw_preview.preview(str(self.root), None, 9)
+        with patch.object(dw_preview, '_servidores_next', return_value=[]):
+            with self.assertRaisesRegex(ValueError, 'PR #9: 0 entregas'):
+                dw_preview.preview(str(self.root), None, 9)
 
     def auxiliar_servidor_arriba_y_falla(self):
         """Falla a propósito con un servidor con cwd en el temporal.
