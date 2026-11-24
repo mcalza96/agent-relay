@@ -2,42 +2,9 @@
 """Disparo manual del dream con cursor (épica DREAM, F3). Sin cron: el dueño
 decide cuándo soñar.
 
-Uso:
-    python3 scripts/dream.py estado <gestion>    # sesiones nuevas desde el
-                                                 # cursor, firmas por clase,
-                                                 # marca las que tocan >=2 devs
-    python3 scripts/dream.py preparar <gestion>  # escribe
-                                                 # .sesiones/dream/<fecha>/
-                                                 # <desde_fila>-<hasta_fila>.json
-                                                 # y mueve el cursor
-    python3 scripts/dream.py recalcular <gestion>
-                                        # re-deriva las firmas de cada fila de
-                                        # metricas.jsonl desde su .gz con el
-                                        # firmas.py vigente y reescribe atómico
-                                        # (temporal+rename), sin tocar cursor
-                                        # ni .gz; .gz faltante/ilegible -> la
-                                        # fila queda igual y se informa
-    python3 scripts/dream.py efecto <gestion> <clase|clave> <merge>
-                                        # frecuencia por 100 sesiones de la
-                                        # firma antes/después del merge
-                                        # (<merge> = SHA del merge commit o
-                                        # fecha ISO). Si bajó: «efecto real»
-                                        # (sale 0); si no: la firma
-                                        # «vuelve al paquete» (sale 1).
-                                        # No muta nada.
-    python3 scripts/dream.py umbrales <gestion> [<gestion> ...]
-                                        # propone (sin escribir el archivo de
-                                        # umbrales) el p90 de duración de
-                                        # tickets sanos y de gates sanos por
-                                        # proyecto (n >= 20) o global; escribe
-                                        # .sesiones/dream/umbrales-propuestos.json
-                                        # y una línea por métrica en stdout.
-    python3 scripts/dream.py ciclo <gestion>
-                                        # lanzar → main por ticket con 4
-                                        # tramos (dev, espera, rework, merge):
-                                        # mediana y p90 por tramo + tabla.
-                                        # Solo lee.
-    python3 scripts/dream.py pmpo <gestion>
+Uso: `python3 scripts/dream.py <cmd> ...`; la referencia es el USO
+generado desde la tabla DESPACHO (`dream.py` sin args lo imprime).
+Este docstring no duplica la lista por comando (se desactualiza).
 
 Cursor posicional: `.sesiones/dream/cursor.json = {"filas": N}` (cantidad de
 filas de `metricas.jsonl` ya procesadas; el archivo es append-only). Las filas
@@ -1369,6 +1336,35 @@ def _cli_efecto(args):
     return 0 if real else 1
 
 
+def _cli_observa(args):
+    """`observa <gestion>` o `observa devs <gestion> [--desde FECHA]`."""
+    if args[:1] == ["devs"]:
+        gestion = None
+        desde = None
+        i = 1
+        while i < len(args):
+            if args[i] == "--desde" and i + 1 < len(args):
+                desde = args[i + 1]
+                i += 2
+            elif gestion is None and not args[i].startswith("-"):
+                gestion = args[i]
+                i += 1
+            else:
+                return _uso()
+        if gestion is None:
+            return _uso()
+        try:
+            sys.stdout.write(observa_mod.observa_devs(gestion, desde))
+        except ValueError as e:
+            sys.stderr.write(f"dream.py: {e}\n")
+            return 1
+        return 0
+    if len(args) != 1:
+        return _uso()
+    sys.stdout.write(observa_mod.observa(args[0]))
+    return 0
+
+
 DESPACHO = {
     "estado": _cli_una_gestion(estado),
     "preparar": _cli_una_gestion(preparar),
@@ -1377,7 +1373,7 @@ DESPACHO = {
     "efecto": _cli_efecto,
     "umbrales": _cli_umbrales,
     "pmpo": _cli_una_gestion(pmpo),
-    "observa": _cli_una_gestion(observa_mod.observa),
+    "observa": _cli_observa,
 }
 
 _USO_ARGS = {
@@ -1388,7 +1384,7 @@ _USO_ARGS = {
     "efecto": "<gestion> <clase|clave> <merge>",
     "umbrales": "<gestion> [<gestion> ...]",
     "pmpo": "<gestion>",
-    "observa": "<gestion>",
+    "observa": "<gestion> | devs <gestion> [--desde FECHA]",
 }
 
 USO = "".join(
