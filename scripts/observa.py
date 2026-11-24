@@ -757,3 +757,8 @@ def indicadores(gestion: str) -> dict[str, dict]:
                    "lanzamientos_bloqueados", "escaladas_repetidas_check", "intervenciones_manuales"):
         snap[nombre] = {"valor": None, "n": 0, "ciego": True}
     return snap
+
+
+# DEV-TOKENS (R5): `observa_devs` vive en `scripts/observa_devs.py` (módulo
+# propio, sin excepción en la lista); acá solo se despacha por reexportación.
+from observa_devs import observa_devs  # noqa: E402,F401
