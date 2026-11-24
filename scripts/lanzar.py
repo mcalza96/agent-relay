@@ -33,6 +33,7 @@ import gestion  # noqa: E402
 import harness as puerto  # noqa: E402
 import inbox  # noqa: E402
 import dev_worktree  # noqa: E402
+import pm_sessions  # noqa: E402
 import relay  # noqa: E402
 import wake_nucleo  # noqa: E402
 
@@ -151,7 +152,7 @@ def _record_session_locked(root: str, entry: dict, sid: str) -> None:
     if prior and prior["session"] != sid:
         raise ValueError(f"pedido {entry['id']} asociado a dos sesiones; requiere revisión")
     if not prior:
-        record = {k: entry[k] for k in ("pm", "ticket", "prompt", "from", "id", "expected", "retry", "title", "project", "directory", "branch", "base", "gestion", "isolation", "linea", "harness") if k in entry}
+        record = {k: entry[k] for k in ("pm", "ticket", "prompt", "from", "id", "expected", "retry", "title", "project", "directory", "branch", "base", "gestion", "isolation", "linea", "harness", "auto") if k in entry}
         record.update(ts=datetime.datetime.now().astimezone().isoformat(), session=sid)
         _append_log(root, record)
     try:
@@ -518,6 +519,152 @@ def _reap_failed(root: str, db_path: str | None = None) -> None:
 TICK_LOCK = ".tick.lock"
 TICK_LOG = "tick.log"
 
+# LANZAR-AUTO: apagado de emergencia del lanzamiento automático. Con este
+# archivo presente no se encola nada automático (el manual sigue igual).
+AUTO_OFF = ".lanzar-auto-off"
+
+
+def auto_apagado(root: str) -> str | None:
+    """Motivo por el que el automático no corre, o None si puede correr.
+
+    El archivo `.lanzar-auto-off` o una `.pausa` vigente lo detienen: aviso,
+    no permiso, el automático nunca discute una pausa.
+    """
+    if os.path.exists(os.path.join(root, AUTO_OFF)):
+        return f"{AUTO_OFF} presente"
+    pausa = inbox.pause(root)
+    if pausa is not None:
+        dueno = pausa.get("owner")
+        return f"pausa vigente de {dueno}" if dueno else "pausa vigente sin dueño"
+    return None
+
+
+def _harness_de_pm(root: str, pm: str) -> str | None:
+    """Harness vigente del rol (el registro de su sesión), o None (el del servicio)."""
+    entrada = pm_sessions.registry(root).get(pm)
+    if isinstance(entrada, dict):
+        return entrada.get("harness") or None
+    return None
+
+
+def _ruta_ticket(gestion_dir: str, ticket: str) -> str | None:
+    rutas = sorted(glob.glob(os.path.join(gestion_dir, "epic-*", "tickets", ticket + ".md")))
+    return rutas[0] if rutas else None
+
+
+def _prompt_propio(gestion_dir: str, ticket: str) -> str | None:
+    """Prompt propio del ticket en `prompts/` (convención `epic-*/prompts/<T>-dev.md`)."""
+    rutas = sorted(glob.glob(os.path.join(gestion_dir, "epic-*", "prompts", ticket + "-dev.md")))
+    return rutas[0] if rutas else None
+
+
+def _esperado_canonico(gestion_dir: str, ticket: str) -> str | None:
+    """Reporte esperado con la misma forma que `inbox._infer_expected`
+    (`<epic>/reports/<T>.md`, relativo a gestión)."""
+    ruta = _ruta_ticket(gestion_dir, ticket)
+    if ruta is None:
+        return None
+    return os.path.join(os.path.basename(os.path.dirname(os.path.dirname(ruta))),
+                        "reports", ticket + ".md")
+
+
+def _prompt_canonico(root: str, gestion_dir: str, ticket: str, archivos: list) -> str:
+    """Escribe el prompt canónico del lanzamiento automático y devuelve su ruta.
+
+    Lleva la ruta del ticket, el reporte esperado, D-26b y las reglas de la
+    skill. Vive en `.lanzar/prompts-auto/`: es del lanzador, no del ticket.
+    """
+    ruta_ticket = _ruta_ticket(gestion_dir, ticket) or os.path.join(gestion_dir, ticket + ".md")
+    esperado = _esperado_canonico(gestion_dir, ticket) or f"epic-?/reports/{ticket}.md"
+    raiz_repo = os.path.dirname(ADAPTERS)
+    texto = (
+        f"TO: dev-{ticket}\n\n"
+        "Sesión nueva, un solo encargo, one-shot. No tienes memoria de trabajo anterior: "
+        "todo lo que necesitas está en los archivos que cita este prompt.\n\n"
+        f"1. Lee el ticket: {ruta_ticket}. Es la única fuente de la tarea. "
+        f"Archivos de la tarea: {', '.join(archivos) if archivos else '(los que declare el ticket)'}.\n"
+        f"2. Lee las reglas de la skill en {raiz_repo}/SKILL.md y "
+        f"{raiz_repo}/references/prompts.md antes de empezar (reporte, fila reported, aviso al PM).\n"
+        "3. Entrega (D-26b): corre solo los tests de tus Files; haz commit de tus archivos; "
+        f"escribe {gestion_dir}/{esperado} citando el SHA (`git rev-parse HEAD`) y regístralo con "
+        "`dev_worktree.py entregar` antes de declarar reported; cita en el reporte la fila del gate "
+        "(gates.jsonl) con corridos, fallidos y errores. Sin el SHA y sin esa fila, la entrega no vale.\n"
+        "4. Prohibido: push, PR, merge o preview; publicar; cambiar modelo o configuración; "
+        "leer sets ocultos. Lo que necesite sesión va en `## Qué mirar con sesión` del reporte.\n"
+        "5. Al terminar avisa a tu PM por buzón citando ticket y ruta del reporte. "
+        "Si algo del gate parece necesitar cambio: STOP y reporta.\n"
+    )
+    qdir = qdir_of(root)
+    os.makedirs(os.path.join(qdir, "prompts-auto"), exist_ok=True)
+    ruta = os.path.join(qdir, "prompts-auto", ticket + "-auto.md")
+    with open(ruta, "w", encoding="utf-8") as f:
+        f.write(texto)
+    return ruta
+
+
+def lanzar_auto(root: str, project: str | None = None, db_path: str | None = None) -> list[str]:
+    """Un barrido del lanzamiento automático (LANZAR-AUTO F2).
+
+    Pide la ÚNICA lista `lanzables(gestion)` y por cada resultado con `motivo`
+    None, mientras haya cupo, encola el pedido de dev para el PM dueño, con
+    el harness vigente de su rol y prompt canónico (o el propio del ticket en
+    `prompts/`). Máximo `lanzar_auto_por_tick` por tick. Sin regla de
+    elegibilidad propia: todo filtro vive en `lanzables()`. Avisa (no pide
+    permiso) al PM dueño y al PO, y marca cada pedido con `auto: true` para
+    que quede en la fila de `.lanzar/log`. Retorna los ids encolados.
+    """
+    import lanzables  # noqa: E402  # perezoso: inbox importa lanzables, mismo patrón
+    import umbrales  # noqa: E402
+    if auto_apagado(root) is not None:
+        return []
+    gestion_dir = inbox._gestion_de(root)
+    if gestion_dir is None or not project:
+        return []
+    try:
+        candidatos = lanzables.lanzables(gestion_dir)
+    except Exception:
+        return []
+    total, _, _ = _active_counts(root, db_path)
+    encolados = []
+    for cand in candidatos:
+        if len(encolados) >= umbrales.lanzar_auto_por_tick:
+            break
+        if not isinstance(cand, dict) or cand.get("motivo") is not None:
+            continue
+        ticket, pm = cand.get("ticket"), cand.get("pm")
+        if not ticket or not pm:
+            continue
+        if total >= MAX_GLOBAL:
+            break
+        prompt = _prompt_propio(gestion_dir, ticket) or _prompt_canonico(
+            root, gestion_dir, ticket, cand.get("files") or [])
+        try:
+            qid = inbox.lanzar(root, pm, ticket, prompt, sender="lanzador",
+                               project=project, harness=_harness_de_pm(root, pm))
+        except ValueError:
+            continue  # en cola, en vuelo o congelado: el próximo tick reevalúa
+        ruta = os.path.join(qdir_of(root), qid + ".json")
+        try:
+            with open(ruta, encoding="utf-8") as f:
+                pedido = json.load(f)
+            pedido["auto"] = True
+            if not pedido.get("expected"):
+                esperado = _esperado_canonico(gestion_dir, ticket)
+                if esperado:
+                    pedido["expected"] = esperado
+            inbox.write_request(ruta, pedido)
+        except OSError:
+            pass
+        motivo = f"lanzable: PM inactivo, cupo {total}/{MAX_GLOBAL}, sin solape"
+        aviso = f"[aviso] {ticket} lanzamiento automático para {pm}: {motivo}"
+        for destino in (pm, "PO"):
+            try:
+                inbox.send(root, destino, "lanzador", aviso)
+            except Exception:
+                pass
+        encolados.append(qid)
+    return encolados
+
 
 def _candado_path(root: str) -> str:
     """El mismo archivo que protege inbox.launch_lock (sin tocar inbox.py)."""
@@ -613,6 +760,12 @@ def main(argv: list[str]) -> int:
             _tick_skip(root, "candado de lanzamientos tomado")
             return 0
         probe.close()
+        # LANZAR-AUTO: el automático encola lo lanzable antes del despacho;
+        # nunca tumba el tick manual (el automático que falla se salta).
+        try:
+            lanzar_auto(root, project=args.project)
+        except Exception:
+            pass
         # daemon: watch queue dir and launch
         # Sin sleep en loop: usa watch con polling interval del plugin; aquí solo hace un intento
         sid = try_launch_one(root, project=args.project, cuota_vista=set())
