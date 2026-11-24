@@ -48,11 +48,11 @@ def _linea_atrasada_sin_conflicto(project: str | None, head: str | None) -> str 
 def _decisiones_entrega(reporte: Path | None, shas: tuple = ()) -> tuple[str | None, bool]:
     """Decisiones de la ronda del head registrado, e identificada.
 
-    AVISOS-VIEJOS: el reporte acumula rondas; la del head es la primera del
-    reporte o la marcada con el SHA de la entrega (commit entregado o
-    pr_head, completo o prefijo). Solo se cita su sección: si no trae
-    «Decisiones fuera del ticket», no se cita nada de otra ronda
-    (identificada False → «ver reporte»). Sin rondas, vale el reporte entero.
+    AVISOS-VIEJOS: el reporte acumula rondas; la del head es la marcada con
+    el SHA de la entrega (commit entregado o pr_head, completo o prefijo) y,
+    sin marca en una ronda, la primera del reporte. Solo se cita su sección:
+    si la ronda del head no trae «Decisiones fuera del ticket» y otra sí,
+    no se cita nada ajeno (identificada False → «ver reporte»).
     """
     if reporte is None or not reporte.is_file():
         return None, True
@@ -60,25 +60,35 @@ def _decisiones_entrega(reporte: Path | None, shas: tuple = ()) -> tuple[str | N
         texto = reporte.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return None, True
-    rondas = re.split(r"(?m)^##\s+", texto)
-    if len(rondas) <= 1:
-        return _seccion(reporte, DECISIONES), True
-    bloques = rondas[1:]
+    decs = list(re.finditer(
+        rf"(?m)^#{{2,4}}\s*{re.escape(DECISIONES)}\s*\n(.*?)(?=^#{{1,4}}\s|\Z)",
+        texto, re.M | re.S))
+
+    def contenido(m) -> str | None:
+        decisiones = " ".join(m.group(1).split())[:600]
+        if re.fullmatch(r"(?i)ningun[ao]\.?", decisiones or ""):
+            return None
+        return decisiones or None
+
+    if not decs:
+        return None, True
     marcas = set()
     for sha in shas:
         if isinstance(sha, str) and len(sha) >= 7:
             marcas.update((sha, sha[:12], sha[:7]))
-    elegida = next((b for b in bloques if any(m in b for m in marcas)), bloques[0]) \
-        if marcas else bloques[0]
-    m = re.search(rf"(?m)^#{{2,4}}\s*{re.escape(DECISIONES)}\s*\n(.*?)(?=^#{{1,4}}\s|\Z)",
-                  elegida, re.M | re.S)
-    decisiones = " ".join(m.group(1).split())[:600] if m else None
-    if decisiones and re.fullmatch(r"(?i)ningun[ao]\.?", decisiones):
-        decisiones = None
-    if decisiones is not None:
-        return decisiones, True
-    otra = re.search(rf"(?m)^#{{2,4}}\s*{re.escape(DECISIONES)}\b", texto)
-    return None, otra is None
+    if marcas and any(m in texto for m in marcas):
+        cortes = [0] + [m.start() for m in re.finditer(r"(?m)^##\s+", texto)] + [len(texto)]
+        pos = min(texto.index(m) for m in marcas if m in texto)
+        i = max(j for j, c in enumerate(cortes) if c <= pos)
+        bloque = (cortes[i], cortes[i + 1])
+        dentro = [m for m in decs if bloque[0] <= m.start() < bloque[1]]
+        # La marca en el preámbulo (antes del primer `## `) no identifica
+        # ronda: cae a la primera del reporte.
+        if i > 0:
+            if dentro:
+                return contenido(dentro[0]), True
+            return None, False
+    return contenido(decs[0]), True
 
 
 def _avisar_pr_al_po(root: str, entry: dict, data: dict) -> str | None:
