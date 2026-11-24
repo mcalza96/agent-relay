@@ -19,6 +19,7 @@ import os
 import re
 import statistics
 import subprocess
+from typing import NamedTuple
 
 import firmas
 import pulso
@@ -493,238 +494,236 @@ def _por_dia(por_dia: dict) -> str:
     return ", ".join(f"{d}: {por_dia[d]}" for d in sorted(por_dia))
 
 
-def _fuentes(gestion: str) -> dict:
-    """Lee y analiza todas las fuentes compartidas por ambas vistas.
+def _ausente(gestion, nombre):
+    """¿Falta en la gestión el registro del catálogo que alimenta la fila?"""
+    return nombre is not None and not os.path.isfile(registros.ruta(gestion, nombre))
 
-    REGISTROS-LECTOR-UNICO: rutas y lectura desde el catálogo; zombis y
-    vigilante salen de `inbox/`, donde los escriben los productores (antes se
-    buscaban en la raíz y la fila 8/6 decía CIEGO con el log presente).
+
+def _contexto(gestion):
+    """Lee cada fuente UNA vez desde el catálogo, sin lanzar subprocesos.
+
+    `observa_escapes` (git log y blame) queda fuera de la tabla: vive en
+    `dream.py observa escapes`.
     """
     if not os.path.isdir(gestion):
         raise ValueError(f"sin gestión: {gestion}")
-    fuente = lambda nombre: registros.texto(gestion, nombre)
-    bloq = observa_bloqueos(fuente("bloqueos"))
-    gates = observa_gates(registros.filas_jsonl(gestion, "gates"))
-    ticks = observa_ticks(fuente("ticks"))
-    wakes = observa_wakes(fuente("wakes"))
-    wbloq = observa_wake_bloqueos(fuente("wake-bloqueos"))
-    zombis = observa_zombis(fuente("zombis"))
-    vig = observa_vigilante(fuente("vigilante"))
+    leer = lambda n: registros.texto(gestion, n)
+    gates, reap = registros.filas_jsonl(gestion, "gates"), registros.filas_jsonl(gestion, "reap")
     try:
         ack = observa_ack(gestion)
     except (ValueError, OSError):
         ack = {}
-    entregas = observa_entregas(gestion)
-    try:
-        escapes = observa_escapes(_repo_dream())
-    except (ValueError, OSError, subprocess.SubprocessError):
-        escapes = None
-    return {
-        "bloq": bloq, "gates": gates, "ticks": ticks, "wakes": wakes,
-        "wbloq": wbloq, "zombis": zombis, "vig": vig, "ack": ack,
-        "entregas": entregas, "escapes": escapes,
-    }
+    return {"gestion": gestion, "gates_ev": gates, "reap_ev": reap, "ack": ack,
+            "bloq": observa_bloqueos(leer("bloqueos")),
+            "gates": observa_gates(gates), "ticks": observa_ticks(leer("ticks")),
+            "wakes": observa_wakes(leer("wakes")),
+            "wbloq": observa_wake_bloqueos(leer("wake-bloqueos")),
+            "zombis": observa_zombis(leer("zombis")),
+            "vig": observa_vigilante(leer("vigilante")),
+            "entregas": observa_entregas(gestion)}
 
 
-def observa(gestion: str) -> str:
+# --- Tabla única de indicadores -------------------------------------------
+# Una sola declaración por indicador: número, clave del snapshot, nombre
+# visible, registro del catálogo que lo alimenta y la función que lo calcula.
+# `observa()` e `indicadores()` recorren ESTA MISMA tabla: no hay segunda
+# lista de nombres ni texto CIEGO escrito a mano.
+
+class _Ind(NamedTuple):
+    num: int | None
+    clave: str
+    nombre: str
+    registro: str | None
+    calcular: object
+
+
+def _c_segundo_plano(c):
+    b = c["bloq"]
+    return (b["segundo_plano"], b["segundo_plano"],
+            f"bloqueos={b['segundo_plano']} ({_por_dia({d: v['segundo_plano'] for d, v in b['por_dia'].items()})}); solo-lectura={b['solo_lectura']} inbox.py={b['inbox_read']} (candidatos a falso positivo)")
+
+
+def _c_guard_otras(c):
+    b = c["bloq"]; reglas = ", ".join(f"{r}={b['por_regla'][r]}" for r in sorted(b["por_regla"]) if r != "segundo-plano") or "-"
+    return (sum(v for k, v in b["por_regla"].items() if k != "segundo-plano"), b["no_parsean"], f"{reglas}; no-parsean={b['no_parsean']}")
+
+
+def _c_gate(c):
+    g = c["gates"]; cor = c["gates_ev"]
+    cache = sum(1 for e in cor if pulso._clase_gate(e) == "cache"); top = ", ".join(f"{t['test'][:60]}={t['n']}" for t in g["top_fallos"][:3]) or "-"
+    return (g["n"], cache, f"gates={g['n']} mediana_s={g['mediana_s']} max_s={g['max_s']} rojos={g['rojos']} (sin_fallos={g['sin_fallos']} top={top}); cache={cache}")
+
+
+def _c_campo(n):
+    """Clave derivada del resumen de gates (misma fila, sin segunda lista)."""
+    return lambda c: (c["gates"][n], c["gates"]["n"], f"{n}={c['gates'][n]}")
+
+
+def _c_tick(c):
+    t = c["ticks"]; r = f"{t['por_minuto']:.2f}/min" if t["por_minuto"] is not None else "s/d"
+    return (t["omitidos"], t["omitidos"], f"omitidos={t['omitidos']} ({_por_dia(t['por_dia'])}); ritmo={r}")
+
+
+def _c_vigilante(c):
+    v = c["vig"]; return (v["destrabes"], v["destrabes"] + v["interrupciones"], f"destrabes={v['destrabes']} interrupciones={v['interrupciones']} ({_por_dia(v['por_dia'])})")
+
+
+def _c_reap(c):
+    ev = c["reap_ev"]; d = sorted(e["duracion_s"] for e in ev if isinstance(e.get("duracion_s"), (int, float)) and not isinstance(e.get("duracion_s"), bool)); return (len(ev), len(ev), f"reaps={len(ev)} mediana_s={statistics.median(d) if d else None}")
+
+
+def _c_zombis(c):
+    z = c["zombis"]; return (z["total"], z["reinicios"], f"max={_por_dia(z['max_dia'])} reinicios={z['reinicios']}")
+
+
+def _c_wake(c):
+    w, a, b = c["wakes"], c["ack"], c["wbloq"]
+    pb = ", ".join(f"{k}={w['por_buzon'][k]}" for k in sorted(w["por_buzon"])) or "-"; ot = ", ".join(f"{k}={w['otras'][k]}" for k in sorted(w["otras"])) or "-"
+    la = ", ".join(f"{k}={a[k]['mediana_s']:.0f}s" for k in sorted(a)) or "s/d"
+    return (w["wakes"], w["wakes"], f"wakes={w['wakes']} lineas={w['lineas']} ({_por_dia(w['por_dia'])}); por-buzon: {pb}; otras: {ot}; bloqueados={(b['total'] if b else 0)}; ack-mediana-s: {la}")
+
+
+def _c_ack(c):
+    a = c["ack"]; m = statistics.median([x["mediana_s"] for x in a.values()]) if a else None; return (m, len(a), f"mediana_s={m}")
+
+
+def _c_wbloq(c):
+    w = c["wbloq"]; v = w["total"] if w is not None else None; return (v, v if v is not None else 0, f"bloqueados={v}")
+
+
+def _c_merge_cola(c):
+    g = c["gates"]; cor = pulso._corridas_gate(c["gates_ev"]); prs = {e.get("pr") for e in cor if e.get("pr") is not None}
+    return (len(prs), len(prs), f"colas(pr nulo)={g['cola_n']} mediana_s={g['cola_mediana_s']}; suites-por-PR: {len(prs)} PRs, {len(cor)} suites")
+
+
+def _c_politica(c):
+    g = c["gates"]; return (g["sin_reporte"], g["n"], f"gates-sin-reporte={g['sin_reporte']} de {g['n']}")
+
+
+def _c_sin_question(c):
+    b = c["bloq"]; n = b["por_regla"].get("question", 0)
+    return (n, len(b["por_dia"]), f"question={n} en {len(b['por_dia'])} días")
+
+
+def _c_rojo_sin_fix(c):
+    f = [e for e in c["gates_ev"] if e.get("etapa") == "rojo-sin-fix"]
+    d = sum(1 for e in f if pulso._rojo_sin_fix_estado(e) == "detecta"); nd = sum(1 for e in f if pulso._rojo_sin_fix_estado(e) == "no-detecta")
+    return (d if f else None, len(f), f"detecta={d} no-detecta={nd} de {len(f)}")
+
+
+def _c_cola_rojos(c):
+    g = c["gates"]; return (g["cola_rojos"], g["cola_n"], f"rojos-cola={g['cola_rojos']} de {g['cola_n']} colas (pr nulo)")
+
+
+def _c_gate_rapido(c):
+    cor = c["gates_ev"]; r = sum(1 for e in cor if pulso._clase_gate(e) == "incremental")
+    return (r if cor else None, len(cor), f"incremental={r} de {len(cor)} corridas")
+
+
+def _c_suite(c):
+    g = c["gates"]; f = f"flaky: {g['arboles_mixtos']} árboles con rojo y verde de {g['arboles']}" if g["arboles"] else "flaky: CIEGO (las filas no traen el SHA del árbol)"; return (g["mediana_s"], g["n"], f"mediana_s={g['mediana_s']} max_s={g['max_s']}; {f}")
+
+
+def _c_merge_al_dia(c):
+    f = [e for e in c["gates_ev"] if e.get("etapa") == "main-post-merge" and e.get("sha")]
+    return (len(f) if f else None, len(f), f"merges={len(f)}")
+
+
+def _c_motivo(palabras):
+    """Una fila por categoría de `motivo` en las filas `mergear-total`."""
+    def calc(c):
+        f = [e for e in c["gates_ev"] if e.get("etapa") == "mergear-total" and any(p in str(e.get("motivo") or "") for p in palabras)]
+        return (len(f) if f else None, len(f), f"motivos={len(f)}")
+    return calc
+
+
+def _c_cierre(c):
+    e = c["entregas"]; return (e["total"], e["total"], f"recibos={e['total']} status={e['por_status'] or '-'} despliegue={e['por_despliegue'] or '-'} con-pr={e['con_pr']}")
+
+
+def _c_tasa_devoluciones(c):
+    ent = [e for e in c["gates_ev"] if e.get("etapa") == "entrega"]
+    d = sum(1 for e in c["gates_ev"] if pulso._causa_devolucion(e))
+    t = round(d / len(ent), 3) if ent else None
+    return (t, len(ent), f"tasa={t} devoluciones={d} de {len(ent)} entregas")
+
+
+def _c_lead_time(c):
+    ini, fin = {}, {}
+    for e in c["gates_ev"]:
+        p = e.get("ticket") or e.get("id") or e.get("sha"); t = registros.epoch(e.get("inicio"))
+        if p is not None and t is not None: (ini if e.get("etapa") == "entrega" else fin if e.get("etapa") == "main-post-merge" else {}).setdefault(p, t)
+    l = [fin[p] - ini[p] for p in ini if p in fin and fin[p] >= ini[p]]; m = statistics.median(l) if l else None; return (m, len(l), f"mediana_s={m} de {len(l)} pedidos")
+
+
+INDICADORES = (
+    _Ind(1, "bloqueos_segundo_plano", "segundo-plano", "bloqueos", _c_segundo_plano), _Ind(2, "guard_otras_reglas", "guard-otras-reglas", "bloqueos", _c_guard_otras),
+    _Ind(3, "gate_total", "gate", "gates", _c_gate), _Ind(5, "tick_omitidos", "tick", "ticks", _c_tick),
+    _Ind(6, "vigilante_destrabes", "vigilante", "vigilante", _c_vigilante), _Ind(7, "reap_sweep", "reap-sweep", "reap", _c_reap),
+    _Ind(8, "zombis", "zombis", "zombis", _c_zombis), _Ind(9, "wake_total", "wake", "wakes", _c_wake),
+    _Ind(11, "merge_cola", "merge-cola", "gates", _c_merge_cola), _Ind(12, "politica_tests", "politica-tests", "gates", _c_politica),
+    _Ind(13, "sin_question", "sin-question", "bloqueos", _c_sin_question), _Ind(14, "candados_neto", "candados-neto", "aprobaciones", None),
+    _Ind(15, "rojo_sin_fix", "rojo-sin-fix", "gates", _c_rojo_sin_fix), _Ind(16, "cola_rojos", "cola-rojos", "gates", _c_cola_rojos),
+    _Ind(17, "gate_rapido", "gate-rapido", "gates", _c_gate_rapido), _Ind(18, "suite_mediana_s", "suite", "gates", _c_suite),
+    _Ind(22, "merge_al_dia", "merge-al-dia", "gates", _c_merge_al_dia),
+    _Ind(23, "conflictos_merge", "conflictos", "gates", _c_motivo(("conflicto", "solapamiento"))),
+    _Ind(24, "head_exacto", "head-exacto", "gates", _c_motivo(("head",))), _Ind(25, "cola_en_curso", "cola-en-curso", "gates", _c_motivo(("cola",))),
+    _Ind(26, "tope_merge", "tope-merge", "gates", _c_motivo(("tope",))), _Ind(27, "cierre", "cierre", None, _c_cierre),
+    _Ind(None, "tasa_devoluciones", "tasa-devoluciones", "gates", _c_tasa_devoluciones),
+    _Ind(None, "lead_time_pending_merged", "lead-time-pending-merged", "gates", _c_lead_time),
+    _Ind(None, "gate_rojos", "gate-rojos", "gates", _c_campo("rojos")), _Ind(None, "gate_mediana_s", "gate-mediana-s", "gates", _c_campo("mediana_s")),
+    _Ind(None, "gate_max_s", "gate-max-s", "gates", _c_campo("max_s")), _Ind(None, "ack_mediana_s", "ack-mediana-s", "wakes", _c_ack),
+    _Ind(None, "wake_bloqueados", "wake-bloqueados", "wake-bloqueos", _c_wbloq),
+    # D9: los cinco nombres que no salen de `pulso` siguen ciegos (fuera de alcance).
+    _Ind(None, "espera_decision_dueno", "espera-decision-dueno", None, None), _Ind(None, "horas_ociosas_pm", "horas-ociosas-pm", None, None),
+    _Ind(None, "lanzamientos_bloqueados", "lanzamientos-bloqueados", None, None), _Ind(None, "escaladas_repetidas_check", "escaladas-repetidas-check", None, None),
+    _Ind(None, "intervenciones_manuales", "intervenciones-manuales", None, None),
+)
+
+def _texto_ciego(ind, sin_datos=False):
+    """Texto CIEGO generado desde el catálogo, nunca escrito a mano."""
+    ruta = (registros.REGISTROS[ind.registro].ruta
+            if ind.registro in registros.REGISTROS else "sin registro")
+    nombre = f"{ind.num} {ind.nombre}" if ind.num is not None else ind.nombre
+    return f"{nombre}: CIEGO ({'sin datos en' if sin_datos else 'falta'} {ruta})"
+
+
+def observa(gestion):
     """Tabla de mecanismos con fuente + ciegos (solo mide, sale 0)."""
-    fuentes = _fuentes(gestion)
-    bloq, gates, ticks = fuentes["bloq"], fuentes["gates"], fuentes["ticks"]
-    wakes, wbloq = fuentes["wakes"], fuentes["wbloq"]
-    zombis, vig = fuentes["zombis"], fuentes["vig"]
-    ack, entregas, escapes = (fuentes["ack"], fuentes["entregas"],
-                              fuentes["escapes"])
+    c = _contexto(gestion)
     L = [f"observa: {gestion}"]
     if glob.glob(os.path.join(gestion, "epic-*", "tickets", "HARNESS-MATRIZ.md")):
         try:
             import sys
-            sys.path.insert(0, os.path.join(os.path.dirname(__file__)))
+            sys.path.insert(0, os.path.dirname(__file__))
             import harness as puerto
-            root = os.path.join(os.path.dirname(__file__), "..", "adapters")
-            for nombre in puerto.adaptadores(root):
-                m = puerto.validar_matriz(puerto.cargar(root, nombre), nombre)
-                pendientes = sum(v["estado"] == "pendiente" for v in m.values())
-                no_soporta = sum(v["estado"] == "no-soporta" for v in m.values())
-                L.append(f"harness {nombre}: pendientes={pendientes} no-soporta={no_soporta}")
+            for nombre in puerto.adaptadores(os.path.join(os.path.dirname(__file__), "..", "adapters")):
+                m = puerto.validar_matriz(puerto.cargar(os.path.join(os.path.dirname(__file__), "..", "adapters"), nombre), nombre)
+                L.append(f"harness {nombre}: pendientes={sum(v['estado'] == 'pendiente' for v in m.values())} no-soporta={sum(v['estado'] == 'no-soporta' for v in m.values())}")
         except (ImportError, OSError, ValueError):
             L.append("harness: matriz no disponible")
-    if bloq is None:
-        L.append(_ciego(1, "segundo-plano", "inbox/.bloqueos.log",
-                        "el guard ya escribe `fecha sid \"cmd\" regla`"))
-    else:
-        L.append(f"1 segundo-plano: bloqueos={bloq['segundo_plano']} "
-                 f"({_por_dia({d: v['segundo_plano'] for d, v in bloq['por_dia'].items()})}); "
-                 f"solo-lectura={bloq['solo_lectura']} "
-                 f"inbox.py={bloq['inbox_read']} (candidatos a falso positivo)")
-    if bloq is None:
-        L.append(_ciego(2, "guard-otras-reglas", "inbox/.bloqueos.log",
-                        "el guard ya escribe `fecha sid \"cmd\" regla`"))
-    else:
-        reglas = ", ".join(f"{r}={bloq['por_regla'][r]}"
-                            for r in sorted(bloq["por_regla"])
-                            if r != "segundo-plano") or "-"
-        L.append(f"2 guard-otras-reglas: {reglas}; "
-                 f"no-parsean={bloq['no_parsean']}")
-    top = ", ".join(f"{t['test'][:60]}={t['n']}"
-                    for t in gates["top_fallos"][:3]) or "-"
-    L.append(f"3 gate: gates={gates['n']} mediana_s={gates['mediana_s']} "
-             f"max_s={gates['max_s']} rojos={gates['rojos']} "
-             f"(sin_fallos={gates['sin_fallos']} top={top}); cache: CIEGO "
-             f"(falta registro de aciertos en mergear/cerrar; registro "
-             f"mínimo: fila en gates.jsonl con etapa=gate y cache=hit|miss)")
-    L.append(_ciego(4, "candado",
-                    "duración de launch_lock",
-                    "línea por toma y suelta en .lanzar/candado.log: "
-                    "`<stamp> toma|suelta <pedido>`"))
-    if ticks is None:
-        L.append(_ciego(5, "tick", "inbox/.lanzar/tick.log",
-                        "el lanzador ya escribe `tick omitido …`"))
-    else:
-        ritmo = (f"{ticks['por_minuto']:.2f}/min"
-                 if ticks["por_minuto"] is not None else "s/d")
-        L.append(f"5 tick: omitidos={ticks['omitidos']} "
-                 f"({_por_dia(ticks['por_dia'])}); ritmo={ritmo}")
-    if vig is None:
-        L.append(_ciego(6, "vigilante", ".vigilante-turnos.log",
-                        "`<stamp> destrabe|interrupcion <sesion> "
-                        "<ticket|motivo>` (una línea por evento)"))
-    else:
-        L.append(f"6 vigilante: destrabes={vig['destrabes']} "
-                 f"interrupciones={vig['interrupciones']} "
-                 f"({_por_dia(vig['por_dia'])})")
-    L.append(_ciego(7, "reap-sweep", "log propio de reap/sweep/borrado",
-                    "`<stamp> reap|sweep|borro <sesion>` "
-                    "(una línea por evento)"))
-    if zombis is None:
-        L.append(_ciego(8, "zombis", ".zombis-pty.log",
-                        "`<stamp> zombis=<n> [reinicio …]` "
-                        "(una línea por medición)"))
-    else:
-        L.append(f"8 zombis: max={_por_dia(zombis['max_dia'])} "
-                 f"reinicios={zombis['reinicios']}")
-    if wakes is None:
-        L.append(_ciego(9, "wake", "inbox/.wakes.log",
-                        "despertar_nucleo ya escribe `<stamp> <buzon> woke …`"))
-    else:
-        por_buz = ", ".join(f"{b}={wakes['por_buzon'][b]}"
-                            for b in sorted(wakes["por_buzon"])) or "-"
-        otras = ", ".join(f"{t}={wakes['otras'][t]}"
-                          for t in sorted(wakes["otras"])) or "-"
-        lat = ", ".join(f"{b}={ack[b]['mediana_s']:.0f}s"
-                        for b in sorted(ack)) or "s/d"
-        L.append(f"9 wake: wakes={wakes['wakes']} lineas={wakes['lineas']} "
-                 f"({_por_dia(wakes['por_dia'])}); por-buzon: {por_buz}; "
-                 f"otras: {otras}; "
-                 f"bloqueados={(wbloq['total'] if wbloq else 0)}; "
-                 f"ack-mediana-s: {lat}")
-    L.append(_ciego(10, "buzon-relay", "registro de despertares del mod",
-                    "`<stamp> desperto <buzon>` en .buzon-relay.log "
-                    "(una línea por despertar)"))
-    if gates["cola_n"]:
-        L.append(f"11 merge-cola: colas(pr nulo)={gates['cola_n']} "
-                 f"mediana_s={gates['cola_mediana_s']}; "
-                 f"suites-por-PR: CIEGO (falta etapa en gates.jsonl; "
-                 f"espera MERGE-ETAPAS)")
-    else:
-        L.append(_ciego(11, "merge-cola",
-                        "filas etapa de mergear en gates.jsonl",
-                        "MERGE-ETAPAS: campo etapa (espera PR 128)"))
-    L.append(f"12 politica-tests: gates-sin-reporte={gates['sin_reporte']} "
-             f"de {gates['n']}")
-    L.append(f"13 sin-question: "
-             f"question={(bloq['por_regla'].get('question', 0) if bloq else 0)} "
-             f"en {(len(bloq['por_dia']) if bloq else 0)} días")
-    L.append(_ciego(14, "candados-neto", "log de rechazos de mergear",
-                    "fila en gates.jsonl con etapa=mergear y "
-                    "rechazo=candados (más motivo si --candados-ok)"))
-    L.append(_ciego(15, "rojo-sin-fix", "log de rechazos de mergear",
-                    "fila en gates.jsonl con etapa=mergear y "
-                    "rechazo=sin-rojo (más motivo si --sin-rojo)"))
-    L.append(f"16 cola-rojos: rojos-cola={gates['cola_rojos']} "
-             f"de {gates['cola_n']} colas (pr nulo)")
-    L.append(_ciego(17, "gate-rapido", "implementación (pendiente)",
-                    "filas en gates.jsonl con etapa cuando exista"))
-    if gates["mediana_s"] is None:
-        L.append(_ciego(18, "suite", "gates.jsonl",
-                        "el gate ya escribe duracion_s por fila"))
-    elif not gates["arboles"]:
-        L.append(f"18 suite: mediana_s={gates['mediana_s']} "
-                 f"max_s={gates['max_s']}; flaky: CIEGO (las filas no traen "
-                 f"el SHA del árbol; registro mínimo: campo tree=<sha> "
-                 f"por fila en gates.jsonl)")
-    else:
-        L.append(f"18 suite: mediana_s={gates['mediana_s']} "
-                 f"max_s={gates['max_s']}; "
-                 f"flaky: {gates['arboles_mixtos']} árboles con rojo y verde "
-                 f"de {gates['arboles']}")
-    L.append(_ciego(19, "pre-push", "log del hook",
-                    "una línea por push rechazado en .pre-push.log: "
-                    "`<stamp> rechazo <repo> <motivo>`"))
-    if escapes is None:
-        L.append(_ciego(20, "escapes", "git legible del repo",
-                        "git log del repo que contiene a dream.py"))
-    else:
-        sin_atr = sorted(f["sha"][:12] for f in escapes
-                         if f["pr"] == "sin atribuir")
-        con_pr = sum(1 for f in escapes if f["pr"] != "sin atribuir")
-        L.append(f"20 escapes: fixes={len(escapes)} (7 días) "
-                 f"atribuidos={con_pr} sin-atribuir={sin_atr}")
-    L.append(_ciego(21, "pr-vida", "gh con red (sin red en este entorno)",
-                    "`gh pr list --state merged` por semana"))
-    L.append(_ciego(22, "merge-al-dia",
-                    "filas etapa de mergear en gates.jsonl",
-                    "MERGE-ETAPAS: campo etapa (espera PR 128)"))
-    L.append(_ciego(23, "conflictos",
-                    "filas etapa con resultado conflicto",
-                    "MERGE-ETAPAS: campo etapa (espera PR 128)"))
-    for num, nombre in ((24, "head-exacto"), (25, "cola-en-curso"),
-                        (26, "tope-merge")):
-        L.append(_ciego(num, nombre,
-                        "fila por resultado de mergear en gates.jsonl",
-                        "etapa=mergear con motivo (la define MERGE-ETAPAS); "
-                        "si la fila trae el motivo no hace falta otro log"))
-    L.append(f"27 cierre: recibos={entregas['total']} "
-             f"status={entregas['por_status'] or '-'} "
-             f"despliegue={entregas['por_despliegue'] or '-'} "
-             f"con-pr={entregas['con_pr']}")
+    for ind in INDICADORES:
+        if ind.num is None:
+            continue
+        if ind.calcular is None or _ausente(gestion, ind.registro):
+            L.append(_texto_ciego(ind))
+        else:
+            valor, _, texto = ind.calcular(c)
+            L.append(f"{ind.num} {ind.nombre}: {texto}" if valor is not None
+                     else _texto_ciego(ind, sin_datos=True))
     return "\n".join(L) + "\n"
 
 
-def indicadores(gestion: str) -> dict[str, dict]:
+def indicadores(gestion):
     """Snapshot estructurado; una fuente ausente se representa como ciega."""
-    fuentes = _fuentes(gestion)
-    bloq, gates, ticks = fuentes["bloq"], fuentes["gates"], fuentes["ticks"]
-    wakes, wbloq = fuentes["wakes"], fuentes["wbloq"]
-    vig, zombis = fuentes["vig"], fuentes["zombis"]
-    entregas, escapes, ack = (fuentes["entregas"], fuentes["escapes"],
-                              fuentes["ack"])
-    resultado = {
-        "gate_total": (gates["n"], gates["n"]), "gate_rojos": (gates["rojos"], gates["n"]),
-        "gate_mediana_s": (gates["mediana_s"], gates["n"]), "gate_max_s": (gates["max_s"], gates["n"]),
-        "tick_omitidos": ((ticks["omitidos"], ticks["omitidos"]) if ticks is not None else (None, 0)),
-        "wake_total": ((wakes["wakes"], wakes["wakes"]) if wakes is not None else (None, 0)),
-        "bloqueos_segundo_plano": ((bloq["segundo_plano"], bloq["segundo_plano"]) if bloq is not None else (None, 0)),
-        "guard_otras_reglas": ((sum(v for k, v in bloq["por_regla"].items() if k != "segundo-plano"), bloq["no_parsean"]) if bloq is not None else (None, 0)),
-        "candado": (None, 0),
-        "vigilante_destrabes": ((vig["destrabes"], vig["destrabes"] + vig["interrupciones"]) if vig is not None else (None, 0)),
-        "reap_sweep": (None, 0), "zombis": ((zombis["total"], zombis["reinicios"]) if zombis is not None else (None, 0)),
-        "buzon_relay": (None, 0),
-        "merge_cola": ((gates["cola_mediana_s"], gates["cola_n"]) if gates["cola_n"] else (None, 0)),
-        "politica_tests": (gates["sin_reporte"], gates["n"]),
-        "sin_question": ((bloq["por_regla"].get("question", 0), len(bloq["por_dia"])) if bloq is not None else (None, 0)),
-        "candados_neto": (None, 0), "rojo_sin_fix": (None, 0), "cola_rojos": (gates["cola_rojos"], gates["cola_n"]),
-        "gate_rapido": (None, 0), "suite_mediana_s": (gates["mediana_s"], gates["n"]), "pre_push": (None, 0),
-        "escapes": ((len(escapes), len(escapes)) if escapes is not None else (None, 0)),
-        "pr_vida": (None, 0), "merge_al_dia": (None, 0), "conflictos_merge": (None, 0),
-        "head_exacto": (None, 0), "cola_en_curso": (None, 0), "tope_merge": (None, 0),
-        "cierre": (entregas["total"], entregas["total"]),
-        "ack_mediana_s": ((statistics.median([x["mediana_s"] for x in ack.values()]), len(ack)) if ack else (None, 0)),
-        "wake_bloqueados": ((wbloq["total"], wbloq["total"]) if wbloq is not None else (None, 0)),
-    }
-    snap = {k: {"valor": valor, "n": n, "ciego": valor is None} for k, (valor, n) in resultado.items()}
-    for nombre in ("lead_time_pending_merged", "tasa_devoluciones", "espera_decision_dueno", "horas_ociosas_pm",
-                   "lanzamientos_bloqueados", "escaladas_repetidas_check", "intervenciones_manuales"):
-        snap[nombre] = {"valor": None, "n": 0, "ciego": True}
+    c = _contexto(gestion)
+    snap = {}
+    for ind in INDICADORES:
+        if ind.calcular is None or _ausente(gestion, ind.registro):
+            valor, n = None, 0
+        else:
+            valor, n, _ = ind.calcular(c)
+        snap[ind.clave] = {"valor": valor, "n": n, "ciego": valor is None}
     return snap
 
 

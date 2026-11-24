@@ -355,8 +355,13 @@ class TestCli(Base):
         self.escribir("inbox/PM-calidad.md", BUZON_PM)
         salida = observa.observa(self.gestion)
         self.assertIn("1 segundo-plano: bloqueos=3", salida)
-        self.assertIn("4 candado: CIEGO", salida)
+        # D9: 4, 10, 19 y 21 se eliminan sin renumerar el resto del catálogo.
+        for eliminado in ("candado", "buzon-relay", "pre-push", "pr-vida"):
+            self.assertNotIn(" " + eliminado + ":", salida)
+        self.assertIn("14 candados-neto: CIEGO", salida)
         self.assertIn("24 head-exacto: CIEGO", salida)
+        self.assertIn("cache=0", salida)
+        self.assertIn("suites-por-PR:", salida)
 
     def test_observa_sin_logs_sale_ciego_sin_fallar(self):
         salida = observa.observa(self.gestion)
@@ -403,16 +408,11 @@ class TestCli(Base):
         self.assertEqual(rc, 0)
         self.assertIn("1 segundo-plano: bloqueos=3", buf.getvalue())
 
-    def test_tabla_y_cli_no_consultan_historial_del_checkout(self):
-        """Candado: tabla y CLI nunca consultan el git del checkout.
-
-        Con el fixture anterior (`_repo_dream` sin aislar) es rojo: los
-        `git` corren con cwd en el checkout. Con el fixture aislado es
-        verde: todo `git` corre en el temporal sin historial.
-        """
-        aislado = os.path.realpath(self.repo_aislado)
-        self.assertEqual(os.path.realpath(observa._repo_dream()), aislado)
-        self.assertNotEqual(aislado, self.repo_checkout)
+    def test_tabla_y_cli_no_lanzan_subprocesos(self):
+        """Candado de costo: `observa()` no lanza git; `observa escapes` sí."""
+        self.escribir("inbox/.bloqueos.log", BLOQ)
+        self.escribir(".sesiones/gates.jsonl",
+                      "\n".join(json.dumps(f) for f in GATES) + "\n")
         vistos = []
         real_run = subprocess.run
 
@@ -423,25 +423,92 @@ class TestCli(Base):
                     kwargs.get("cwd") or os.getcwd()))
             return real_run(*args, **kwargs)
 
-        with mock.patch.object(subprocess, "run", side_effect=espia):
-            observa.observa(self.gestion)
-            self.escribir("inbox/.bloqueos.log", BLOQ)
-            self.escribir(".sesiones/gates.jsonl",
-                         "\n".join(json.dumps(f) for f in GATES) + "\n")
-            self.escribir("inbox/.lanzar/tick.log", TICKS)
-            self.escribir("inbox/.wakes.log", WAKES)
-            self.escribir("inbox/.wake-bloqueos.log", WAKE_BLOQ)
-            self.escribir("inbox/PM-calidad.md", BUZON_PM)
+        def prohibido(*args, **kwargs):
+            raise AssertionError("observa() lanzó un subproceso")
+
+        with mock.patch.object(subprocess, "run", side_effect=prohibido):
             observa.observa(self.gestion)
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf):
                 rc = dream.main(["observa", self.gestion])
             self.assertEqual(rc, 0)
-        self.assertEqual(len(vistos), 3)
-        for cwd in vistos:
-            self.assertEqual(cwd, aislado,
-                             f"git fuera del repo aislado: {cwd}")
+        self.assertEqual(vistos, [])
 
+        # `escapes` sí corre git, y solo en el repo aislado del fixture.
+        subprocess.run(["git", "init"], cwd=self.repo_aislado, check=True,
+                       capture_output=True)
+        subprocess.run(["git", "-c", "user.email=t@t.t", "-c", "user.name=t",
+                        "commit", "--allow-empty", "-m", "fix: base"],
+                       cwd=self.repo_aislado, check=True, capture_output=True)
+        with mock.patch.object(subprocess, "run", side_effect=espia):
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = dream.main(["observa", "escapes", self.gestion])
+            self.assertEqual(rc, 0)
+        self.assertIn("20 escapes:", buf.getvalue())
+        self.assertTrue(vistos)
+        for cwd in vistos:
+            self.assertEqual(cwd, os.path.realpath(self.repo_aislado))
+
+
+
+class TestTablaUnica(Base):
+    """Candados del refactor: una tabla, registros del catálogo, sin subprocess."""
+
+    def test_filas_alimentadas_con_sus_registros(self):
+        self.log(".sesiones/reap.jsonl", "\n".join(json.dumps(f) for f in [
+            {"ts": 1795402685.9, "duracion_s": 12, "sesiones": 3},
+            {"ts": 1795402700.1, "duracion_s": 8, "sesiones": 2},
+        ]) + "\n")
+        filas = list(GATES) + [
+            {"inicio": "2026-11-19T21:00:00-03:00", "etapa": "incremental",
+             "resultado": "ok-incremental", "modo": "incremental",
+             "duracion_s": 5},
+            {"inicio": "2026-11-19T22:00:00-03:00", "etapa": "main-post-merge",
+             "sha": "abc123", "resultado": "ok"},
+            {"inicio": "2026-11-19T23:00:00-03:00", "etapa": "rojo-sin-fix",
+             "resultado": "rojo"},
+            {"inicio": "2026-11-19T20:30:00-03:00", "etapa": "entrega",
+             "ticket": "Z", "resultado": "ok"},
+        ]
+        self.gates(filas)
+        salida = observa.observa(self.gestion)
+        for fila in ("7 reap-sweep:", "15 rojo-sin-fix:",
+                     "17 gate-rapido:", "22 merge-al-dia:"):
+            self.assertIn(fila, salida)
+            self.assertNotIn(fila + " CIEGO", salida)
+        snap = observa.indicadores(self.gestion)
+        for clave in ("reap_sweep", "rojo_sin_fix", "gate_rapido",
+                      "merge_al_dia", "tasa_devoluciones"):
+            self.assertFalse(snap[clave]["ciego"], clave)
+
+    def test_cada_indicador_se_declara_una_sola_vez(self):
+        import ast
+        ruta = os.path.join(HERE, "..", "observa.py")
+        with open(ruta, encoding="utf-8") as f:
+            arbol = ast.parse(f.read())
+        tablas = [n for n in arbol.body if isinstance(n, ast.Assign)
+                  and any(getattr(t, "id", None) == "INDICADORES"
+                          for t in n.targets)]
+        self.assertEqual(len(tablas), 1)
+        filas = [e for e in tablas[0].value.elts if isinstance(e, ast.Call)]
+        claves = [e.args[1].value for e in filas]
+        self.assertEqual(len(claves), len(set(claves)))
+        self.assertEqual(set(claves), set(observa.indicadores(self.gestion)))
+        nums = [e.args[0].value for e in filas
+                if e.args[0].value is not None]
+        self.assertEqual(len(nums), len(set(nums)))
+        self.assertNotIn(4, nums)
+        self.assertNotIn(10, nums)
+        self.assertNotIn(19, nums)
+        self.assertNotIn(21, nums)
+
+    def test_ciego_sale_del_catalogo(self):
+        salida = observa.observa(self.gestion)
+        self.assertIn("7 reap-sweep: CIEGO (falta .sesiones/reap.jsonl)", salida)
+        self.assertIn("8 zombis: CIEGO (falta inbox/.zombis-pty.log)", salida)
+        self.assertIn("6 vigilante: CIEGO (falta inbox/.vigilante-turnos.log)", salida)
+        self.assertIn("14 candados-neto: CIEGO (falta .sesiones/aprobaciones.jsonl)", salida)
 
 if __name__ == "__main__":
     unittest.main()
