@@ -24,8 +24,11 @@ CAPACIDADES = puerto.matriz(
     {puerto.ENTORNO: "HARNESS-MATRIZ-F2", puerto.PERMISOS_RESUME: "HARNESS-MATRIZ-F2",
      puerto.MODELO_POR_ROL: "HARNESS-MATRIZ-F2", puerto.CUOTA: "HARNESS-MATRIZ-F2",
      puerto.ANCLA_COMPACTACION: "HARNESS-MATRIZ-F2"},
-    "scripts/tests/test_harness_contrato.py::TestFalsoPolitica (en memoria); "
-    "liberar: scripts/tests/test_mcp_huerfanos.py (en memoria)")
+    "scripts/tests/test_harness_contrato.py::TestFalsoPolitica (en memoria)")
+# MCP-HUERFANOS: `liberar` verificado aparte (D-41: fuera del string
+# compartido de matriz para no marcar como modificadas las demás capacidades).
+CAPACIDADES[puerto.LIBERAR] = puerto.estado_verificado(
+    puerto.FECHA_EVIDENCIA, "scripts/tests/test_mcp_huerfanos.py (en memoria)")
 
 
 def crear(root: str, capacidades=None):
