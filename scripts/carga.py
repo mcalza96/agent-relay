@@ -21,6 +21,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import suite_semaforo  # noqa: E402
 from pid_vivo import pid_vivo  # noqa: E402
+import costo_fondo  # noqa: E402
 
 # 7 dias a 1 fila/min son 10 080 filas; el tope cubre mas de 7 dias.
 CARGA_MAX_LINEAS = 11_000
@@ -176,6 +177,7 @@ def muestrear(root: str) -> dict:
 
 def registrar(root: str) -> None:
     """Agrega la fila del minuto y recorta al tope; nunca levanta."""
+    t0 = costo_fondo.ahora_ms()
     try:
         fila = muestrear(root)
     except Exception:
@@ -189,3 +191,4 @@ def registrar(root: str) -> None:
         _recorta_tick_log(path, CARGA_MAX_LINEAS)
     except Exception:
         pass
+    costo_fondo.anotar("carga", root, t0, "hizo")
