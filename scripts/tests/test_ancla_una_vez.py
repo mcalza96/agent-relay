@@ -214,8 +214,10 @@ class AnclaUnaVezTest(unittest.TestCase):
         self.assertNotIn("objetivo-del-proyecto", simple.enviados[1][1])
 
     def test_base_no_sabe_compactar(self):
+        # Sin método base: el núcleo lo trata con `getattr(..., None)` como
+        # "no aplica" (igual que un None). Solo existe donde se observa.
         with tempfile.TemporaryDirectory() as root:
-            self.assertIsNone(puerto.Harness(root).compacto_desde("s", 0))
+            self.assertIsNone(getattr(puerto.Harness(root), "compacto_desde", None))
 
     def test_opencode_responde_compactacion_de_la_base(self):
         mod = puerto.cargar(ADAPTERS, "opencode")

@@ -308,16 +308,6 @@ class Harness:
         """
         return []
 
-    def compacto_desde(self, sid: str, ts):
-        """¿La sesión compactó después de `ts` (ms desde época)?
-
-        True/False si el harness lo observa, None si no sabe. Base: no
-        sabe (None), sin fingir capacidad: el núcleo trata None como "no
-        aplica" y el ancla post-compactación queda a cargo de
-        `conectar_ancla` (ANCLA-UNA-VEZ, condición c).
-        """
-        return None
-
     # -- control de turno -------------------------------------------------
     def interrumpir(self, sid: str) -> bool:
         """Corta el turno en curso. True si habia turno; False si ya estaba inactiva."""
