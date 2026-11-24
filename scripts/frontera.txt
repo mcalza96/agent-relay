@@ -61,6 +61,7 @@ R3 adapters/opencode/harness.py:archivo_sesiones  # WAKE-ADAPTER-FINO
 R3 adapters/opencode/harness.py:gestion  # WAKE-ADAPTER-FINO
 R3 adapters/opencode/harness.py:inbox  # WAKE-ADAPTER-FINO
 R3 adapters/opencode/harness.py:pm_sessions  # WAKE-ADAPTER-FINO
+R3 adapters/opencode/harness.py:proyectos  # BARRIDO-INSTALADO
 R3 adapters/opencode/harness.py:roles  # WAKE-ADAPTER-FINO
 R3 adapters/opencode/harness.py:umbrales  # WAKE-ADAPTER-FINO
 R3 adapters/opencode/harness.py:wake_nucleo  # WAKE-ADAPTER-FINO
@@ -124,7 +125,6 @@ R4 adapters/opencode/guard.js:serverDir  # GUARD-PUERTO
 R4 adapters/opencode/guard.js:serversIn  # GUARD-PUERTO
 R4 adapters/opencode/guard.js:sesionToken  # GUARD-PUERTO
 R4 adapters/opencode/guard.js:sharedCheckout  # GUARD-PUERTO
-R4 adapters/opencode/harness.py:ejecuta  # WAKE-ADAPTER-FINO
 R4 adapters/opencode/harness.py:etiqueta_barrido  # WAKE-ADAPTER-FINO
 R4 adapters/opencode/harness.py:instala_barrido  # WAKE-ADAPTER-FINO
 R4 adapters/opencode/harness.py:propios_barrido  # WAKE-ADAPTER-FINO
@@ -134,6 +134,8 @@ R4 adapters/opencode/inbox.js:anotarTick  # BUZON-PUERTO
 R4 adapters/opencode/inbox.js:createInbox  # BUZON-PUERTO
 R4 adapters/opencode/inbox.js:debeCorrerReap  # BUZON-PUERTO
 R4 adapters/opencode/inbox.js:debeDespertar  # BUZON-PUERTO
+R4 adapters/opencode/inbox.js:marcarCorreo  # BUZON-PUERTO
+R4 adapters/opencode/inbox.js:nombrePlano  # BUZON-PUERTO
 R4 adapters/opencode/inbox.js:pidVivo  # BUZON-PUERTO
 R4 adapters/opencode/wake.py:active  # WAKE-ADAPTER-FINO
 R4 adapters/opencode/wake.py:activos  # WAKE-ADAPTER-FINO
