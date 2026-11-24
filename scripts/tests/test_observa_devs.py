@@ -22,7 +22,8 @@ SCRIPTS = os.path.join(HERE, "..")
 ADAPTERS = os.path.join(HERE, "..", "..", "adapters")
 sys.path.insert(0, SCRIPTS)
 import harness as puerto  # noqa: E402
-import observa as observa_mod  # noqa: E402
+import observa as observa_mod  # noqa: E402 (despacho `dream observa`)
+import observa_devs as devs_mod  # noqa: E402 (módulo propio R5)
 
 ARCHIVO = "/repo/src/app.py"
 
@@ -145,7 +146,7 @@ def _crear(db_path: str):
 class ObservaDevsTest(unittest.TestCase):
     def _corre(self, tmp, desde=None):
         g = _gestion(tmp)
-        salida = observa_mod.observa_devs(
+        salida = devs_mod.observa_devs(
             g, desde, crear_lector=_crear(os.path.join(tmp, "opencode.db")))
         filas = {}
         with open(os.path.join(
@@ -229,7 +230,7 @@ class ObservaDevsTest(unittest.TestCase):
             self.assertIn("n=1", salida)
             g = os.path.join(tmp, "gestion")
             with self.assertRaises(ValueError):
-                observa_mod.observa_devs(
+                devs_mod.observa_devs(
                     g, "ayer",
                     crear_lector=_crear(os.path.join(tmp, "opencode.db")))
 
@@ -288,7 +289,7 @@ class EspejoViejoTest(unittest.TestCase):
                        ("c1", "ses_V", "compaction", 1600, 1600, "{}"))
             db.commit()
             db.close()
-            salida = observa_mod.observa_devs(g, None,
+            salida = devs_mod.observa_devs(g, None,
                                               crear_lector=_crear(db_path))
             (nombre,) = [n for n in os.listdir(os.path.join(g, "observabilidad"))
                          if n.startswith("devs-")]

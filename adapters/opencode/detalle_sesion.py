@@ -1,0 +1,214 @@
+"""Traducción de la base de opencode a detalle de sesión (DEV-TOKENS).
+
+Movimiento puro desde `adapters/opencode/harness.py` (R5): los ayudantes
+`_entero`, `_bytes_estado`, `_detalle_tool`, `_fila_sesion`, `_mensajes`,
+`_herramienta_parte`, `_turno_base`, `_detalle_nuevo`, `_detalle_viejo` y
+`_totales_fila` vivían en `harness.py` y se movieron acá sin cambios; allá
+queda solo el método del puerto, que importa/delega. Solo traduce la base
+a forma neutral; la agregación queda en `scripts/observa_devs.py`.
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+
+
+def _entero(valor):
+    """int sin bool, o None (los tokens ausentes no son cero)."""
+    return valor if isinstance(valor, int) and not isinstance(valor, bool) else None
+
+
+def _bytes_estado(state: dict) -> int:
+    """Bytes de la salida de una tool (lo que el modelo vuelve a leer).
+
+    Tablas nuevas: `output` (str). Espejo viejo: `content` ([{text}]).
+    Nunca trae ambas con el mismo texto, así que se suman.
+    """
+    total = 0
+    salida = state.get("output")
+    if isinstance(salida, str):
+        total += len(salida.encode("utf-8"))
+    contenido = state.get("content")
+    if isinstance(contenido, list):
+        for c in contenido:
+            if isinstance(c, dict) and isinstance(c.get("text"), str):
+                total += len(c["text"].encode("utf-8"))
+    return total
+
+
+def _detalle_tool(tool: str, entrada) -> dict:
+    """Lo mínimo para clasificar sin releer.
+
+    `read` trae archivo y si va sin rango (una sola clave: `filePath`
+    en las nuevas, `path` en el espejo viejo); `bash` trae el comando
+    recortado (igual en ambas).
+    """
+    if tool == "read" and isinstance(entrada, dict):
+        archivo = entrada.get("filePath", entrada.get("path"))
+        return {"archivo": archivo,
+                "sin_rango": set(entrada) in ({"filePath"}, {"path"})}
+    if tool in ("bash", "shell") and isinstance(entrada, dict):
+        cmd = entrada.get("command")
+        return {"comando": str(cmd)[:200] if cmd else ""}
+    return {}
+
+
+def _fila_sesion(db, tabla: str, sid: str):
+    """Fila dict de `session`/`session_v2`, o None (tabla ausente = None)."""
+    try:
+        row = db.execute(f"select * from {tabla} where id = ?", (sid,)).fetchone()
+    except sqlite3.OperationalError:
+        return None
+    if row is None:
+        return None
+    return {d[0]: v for d, v in zip(db.execute(
+        f"select * from {tabla} limit 0").description, row)}
+
+
+def _mensajes(db, tabla: str, sid: str) -> list:
+    """(id, creado, actualizado, data) ordenados, o [] sin tabla."""
+    try:
+        return db.execute(
+            f"select id, time_created, time_updated, data from {tabla}"
+            " where session_id = ? order by time_created, id",
+            (sid,)).fetchall()
+    except sqlite3.OperationalError:
+        return []
+
+
+def _herramienta_parte(parte: dict) -> dict:
+    """Evento tool canónico desde una parte nueva o vieja."""
+    state = parte.get("state") if isinstance(parte.get("state"), dict) else {}
+    nombre = parte.get("tool") or parte.get("name") or ""
+    return {"herramienta": nombre, "bytes": _bytes_estado(state),
+            "detalle": _detalle_tool(nombre, state.get("input"))}
+
+
+def _turno_base(k: int, creado, actualizado) -> dict:
+    return {"k": k, "inicio_ms": creado, "fin_ms": actualizado,
+            "contexto": None, "entrada": None, "cache": None,
+            "salida": None, "razonamiento": None, "herramientas": []}
+
+
+def _detalle_nuevo(db, sid: str, fila, mensajes: list) -> dict:
+    """Turnos con tokens por mensaje (tablas nuevas) + totales de la fila."""
+    try:
+        partes = db.execute("select message_id, data from part"
+                            " where session_id = ?", (sid,)).fetchall()
+    except sqlite3.OperationalError:
+        partes = []
+    por_mensaje: dict[str, list] = {}
+    for mid, data in partes:
+        try:
+            d = json.loads(data)
+        except (ValueError, TypeError):
+            continue
+        if isinstance(d, dict) and d.get("type") == "tool":
+            por_mensaje.setdefault(mid, []).append(d)
+    turnos = []
+    for mid, creado, actualizado, data in mensajes:
+        try:
+            d = json.loads(data)
+        except (ValueError, TypeError):
+            continue
+        if not isinstance(d, dict) or d.get("role") != "assistant":
+            continue
+        t = _turno_base(len(turnos) + 1, creado, actualizado)
+        tok = d.get("tokens") or {}
+        cache = tok.get("cache") or {}
+        t.update(contexto=_entero(tok.get("total")),
+                 entrada=_entero(tok.get("input")),
+                 cache=_entero(cache.get("read")),
+                 salida=_entero(tok.get("output")),
+                 razonamiento=_entero(tok.get("reasoning")),
+                 herramientas=[_herramienta_parte(p)
+                               for p in por_mensaje.get(mid, [])])
+        turnos.append(t)
+    compactaciones = 0
+    for _, _, _, data in mensajes:
+        try:
+            d = json.loads(data)
+        except (ValueError, TypeError):
+            continue
+        if not isinstance(d, dict) or d.get("role") != "user":
+            continue
+        s = d.get("summary") or {}
+        if isinstance(s, dict) and s.get("title"):
+            compactaciones += 1
+    return {"turnos": turnos, "compactaciones": compactaciones,
+            "totales": _totales_fila(fila)}
+
+
+def _detalle_viejo(db, sid: str, fila) -> dict:
+    """Espejo viejo: turnos y herramientas sin tokens por turno (None).
+
+    Los bytes sí están (salida de cada parte) y los totales en la fila de
+    `session_v2`; las compactaciones son filas `compaction`.
+    """
+    turnos = []
+    try:
+        filas = db.execute(
+            "select time_created, time_updated, data from session_message"
+            " where session_id = ? and type = 'assistant'"
+            " order by time_created, id", (sid,)).fetchall()
+    except sqlite3.OperationalError:
+        filas = []
+    for creado, actualizado, data in filas:
+        try:
+            datos = json.loads(data)
+        except (ValueError, TypeError):
+            continue
+        if not isinstance(datos, dict):
+            continue
+        contenido = datos.get("content")
+        if not isinstance(contenido, list):
+            continue
+        t = _turno_base(len(turnos) + 1, creado, actualizado)
+        t["herramientas"] = [
+            _herramienta_parte(p) for p in contenido
+            if isinstance(p, dict) and p.get("type") == "tool"]
+        turnos.append(t)
+    try:
+        compactaciones = db.execute(
+            "select count(*) from session_message where session_id = ?"
+            " and type = 'compaction'", (sid,)).fetchone()[0]
+    except sqlite3.OperationalError:
+        compactaciones = 0
+    return {"turnos": turnos, "compactaciones": compactaciones,
+            "totales": _totales_fila(fila)}
+
+
+def _totales_fila(fila) -> dict | None:
+    """Tokens del pedido desde la fila de la sesión, o None sin fila."""
+    if not isinstance(fila, dict):
+        return None
+    return {"entrada": _entero(fila.get("tokens_input")),
+            "cache": _entero(fila.get("tokens_cache_read")),
+            "salida": _entero(fila.get("tokens_output")),
+            "razonamiento": _entero(fila.get("tokens_reasoning"))}
+
+
+def detalle(db, sid: str) -> dict:
+    """Turnos, contexto, tokens y herramientas de la sesión (solo lectura).
+
+    Los devs lanzados por `run` escriben el espejo viejo (`session_v2` /
+    `session_message`); las sesiones interactivas, las tablas nuevas
+    (`session` / `message` / `part`). Se lee la que tenga mensajes del
+    turno para este sid: cada mensaje `assistant` es un turno y cada
+    parte `tool` trae herramienta, entrada y salida (los bytes salen de
+    la salida, nunca del modelo). Los tokens del pedido salen de la fila
+    de la sesión; el contexto por turno solo existe en las tablas nuevas
+    (el espejo viejo no lo anota: esos turnos traen None, sin inventar).
+    `compactaciones` = resúmenes titulados (nuevas) o filas `compaction`
+    (viejas). Sesión ausente en ambas: KeyError (el que llama informa
+    «sin datos»).
+    """
+    nueva = _fila_sesion(db, "session", sid)
+    vieja = _fila_sesion(db, "session_v2", sid)
+    if nueva is None and vieja is None:
+        raise KeyError(f"sesion no observada por el puerto: {sid!r}")
+    mensajes = _mensajes(db, "message", sid)
+    if mensajes:
+        return _detalle_nuevo(db, sid, nueva, mensajes)
+    return _detalle_viejo(db, sid, vieja)

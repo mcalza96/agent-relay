@@ -285,15 +285,7 @@ class Harness:
         raise NoSoportado("ultimo_turno")
 
     def detalle_sesion(self, sid: str) -> dict:
-        """Turnos, contexto, tokens y herramientas de la sesión (solo lectura).
-
-        `{"turnos": [{"k", "inicio_ms", "fin_ms", "contexto", "entrada",
-        "cache", "salida", "razonamiento", "herramientas":
-        [{"herramienta", "bytes", "detalle"}]}], "compactaciones": n}`.
-        Turnos en orden de creación (k desde 1); `detalle` trae lo mínimo
-        para clasificar sin releer (`read`: archivo y sin_rango; `bash`:
-        comando). Sin lector en el harness: NoSoportado, sin inventar nada.
-        """
+        """Turnos, contexto, tokens y herramientas de la sesión (solo lectura)."""
         exigir(self._capacidades, HISTORIAL, "detalle_sesion")
         raise NoSoportado("detalle_sesion")
 
@@ -417,8 +409,6 @@ def lanzar_proceso(pedido: dict, cmd: list, leer_sid) -> str:
 
     out, err, code = pedido["ejecutar"](cmd, pedido["prompt"], pedido["directorio"], al_ver, leer_sid)
     if not vistos:
-        # El adapter inyecta su propio reconocedor en el pedido: el núcleo no
-        # sabe qué dice cada proveedor cuando se le acaba la cuota.
         detectar = pedido.get("cuota_agotada")
         if callable(detectar):
             try:
@@ -469,8 +459,6 @@ def cargar(dir_adapters: str, nombre: str):
         raise ValueError(f"{nombre}: capacidades desconocidas {sorted(caps - CONOCIDAS)}")
     if not callable(getattr(mod, "crear", None)):
         raise ValueError(f"{nombre}: harness.py sin crear(root, capacidades=None)")
-    # N1: el modulo expone CAPACIDADES como las verificadas (in natural de
-    # frozenset) y la matriz total de estados queda en MATRIZ (dict plano).
     mod.MATRIZ = dict(matriz)
     mod.CAPACIDADES = _Verificadas(matriz)
     return mod
@@ -892,8 +880,6 @@ def _tomar_concesion(root: str, buzon: str, actual):
     registros = pm_sessions.registry(root)
     entrada = registros.get(buzon)
     concedido = entrada.get("proceso") if isinstance(entrada, dict) else None
-    # SOLO el adapter del harness verificado (actual[0]): una sesion
-    # anidada (un harness bajo otro) no se queda con el pid ajeno.
     mio = proceso_sesion(harness=actual[0])
     if mio is None:
         h_reg, id_reg = _registrada(root, buzon)

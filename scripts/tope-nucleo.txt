@@ -9,12 +9,6 @@
 scripts/dream.py:1411
 scripts/inbox.py:1660
 scripts/dw/gate.py:1192
-# DEV-TOKENS (2026-11-24): el ticket empuja harness.py (1000->1013, +13 del
-# puerto `detalle_sesion`) y observa.py (759->1071, +308 de `observa devs`)
-# sobre 1.000; entran con excepcion exacta y el trinquete impide que crezcan
-# (futura poda los baja o los saca de la lista).
-scripts/harness.py:1013
-scripts/observa.py:1071
 # TEMPORAL (vence con TRANSICION-UNICA): scripts/dw/cierre.py entro con 1050
 # por RETIRAR-SIN-ENTREGA; el refactor TRANSICION-UNICA reparte cierre.py y
 # saca esta excepcion.
