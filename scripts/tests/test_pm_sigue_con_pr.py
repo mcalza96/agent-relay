@@ -74,10 +74,11 @@ class PMSigueConPRTest(unittest.TestCase):
         self.entrega_pr("QQ-9--PM-a--20261119120000-1", "PM-a", "QQ-9")
         self.assertEqual(inbox._pms_libres(self.root, None), ["PM-a"])
 
-    def test_pm_con_dev_corriendo_no_es_libre(self):
+    def test_pm_con_dev_corriendo_sigue_libre(self):
+        # CUPO-REAL (dueño 2026-11-23): sin tope por PM, un dev corriendo no
+        # ocupa al PM (antes: no era libre).
         inbox.send(self.root, "PM-a", "PO", '[aviso] hola', "2026-11-19 10:00 -0300")
-        self.doble_devs.return_value = {"PM-a": ["QQ-1"]}
-        self.assertEqual(inbox._pms_libres(self.root, None), [])
+        self.assertEqual(inbox._pms_libres(self.root, None), ["PM-a"])
 
     def test_ticket_sin_choque_con_pr_es_lanzable(self):
         inbox.send(self.root, "PM-a", "PO", '[aviso] hola', "2026-11-19 10:00 -0300")
