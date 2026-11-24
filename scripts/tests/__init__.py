@@ -6,16 +6,16 @@ GATE_LOCK en scripts/dw/gate.py). Sin esto, un test que corre gate() duerme
 de a 5 s en _tomar_candado() si otro gate o suite en la misma maquina tiene el
 candado tomado (asi salio el outlier de 397 s de la medicion de claude).
 
-Igual aislamiento para el semaforo de suites (SEMAFORO-TESTS): despues de que
-`reclamar_para_suite` tome/herede el cupo REAL de la suite completa, se fija
-SCRUM_SUITES_DIR a un tempdir del proceso. Lo que corre DENTRO de los tests
-(register_pr -> _rojo_sin_fix -> _correr_en_temporal -> con_cupo) usa el
-temporal y nunca espera un cupo de la maquina. La suite completa ya pidio el
-real antes del cambio; `soltar_reclamo` lo libera en su directorio de origen.
+Igual aislamiento para el turno unico (GATE-COLA rework3): despues de que
+`reclamar_turno` tome/herede el turno REAL de la suite completa, se fija
+`GATE_COLA_TURNOS_DIR` a un tempdir del proceso. Lo que corre DENTRO de los
+tests usa el temporal y nunca espera un turno de la maquina. La suite
+completa ya pidio el real antes del cambio; `soltar_turno` lo libera en su
+directorio de origen.
 
 Comportamiento identico salvo el aislamiento: los tests que fijan su propio
-VERIFICAR_COMMIT_LOCK_DIR / SCRUM_SUITES_DIR con patch.dict lo siguen haciendo
-despues del import y no se ven afectados.
+`VERIFICAR_COMMIT_LOCK_DIR` / `GATE_COLA_TURNOS_DIR` con patch.dict lo siguen
+haciendo despues del import y no se ven afectados.
 """
 import atexit
 import os
@@ -25,6 +25,12 @@ import tempfile
 _LOCK_DIR = tempfile.mkdtemp(prefix="verificar-commit-tests-")
 open(os.path.join(_LOCK_DIR, "pid"), "w", encoding="utf-8").write(str(os.getpid()))
 os.environ["VERIFICAR_COMMIT_LOCK_DIR"] = _LOCK_DIR
+
+# Los tests importan `integracion` y los modulos de scripts sin importar el
+# orden de discovery: ambos dirs van al path aqui, en un solo lugar.
+import sys as _sys
+_sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+_sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 
 def _limpiar() -> None:
@@ -167,42 +173,29 @@ def _resumen_globales():
 atexit.register(_resumen_tope)
 atexit.register(_resumen_globales)
 
-# Semáforo QTEST-6 paso 7 (dueño vía claude M-901), anidación P7-R2:
-# tope de suites completas con un solo punto de entrada. Guard: la suite
-# completa (`discover` sin `-p`/`-k`, sea del gate o lanzada a mano) reclama
-# su cupo con `reclamar_para_suite`. La hija explícita del gate (marca
-# `SCRUM_SUITE_HIJA` que `_correr_en_temporal` inyecta solo en el entorno
-# del hijo) reusa el cupo del padre sin pedir otro; cualquier otra suite
-# anidada cuenta el suyo aunque el entorno traiga `SCRUM_SUITE_SLOT`
-# espurio. Corridas con filtro (`-p` de un archivo, M-909) no piden cupo:
-# iterar sobre el archivo tocado no espera.
-import sys as _sys
+# GATE-COLA rework3 (dueño M-46): la suite completa manual toma turno con
+# el mismo tope del worker (`gate_cola`, un solo lugar). El reclamo va ANTES
+# de aislar el dir: la completa pide el turno real (o hereda el del gate por
+# la marca); con filtro (`-p`/`-k`) no pide nada. Lo que corre DENTRO usa el
+# temporal y nunca espera un turno de la maquina.
+import gate_cola as _turnos
 
-_sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-import suite_semaforo as _semaforo
+_modo_turno, _espera_turno = _turnos.reclamar_turno(_sys.argv)
 
-_modo_cupo, _indice_cupo, _espera_cupo = _semaforo.reclamar_para_suite(_sys.argv)
-
-# SEMAFORO-TESTS: a partir de aqui todo lo que corra dentro de los tests usa
-# un semaforo propio. El reclamo de arriba ya se hizo contra el directorio real
-# (o heredó el del gate); por eso el cambio va DESPUES. Se registra antes que
-# `soltar_reclamo` (atexit es LIFO) para que el cupo real se suelte primero.
-_SUITES_DIR = tempfile.mkdtemp(prefix="suites-semaforo-tests-")
-os.environ[_semaforo.DIR_ENV] = _SUITES_DIR
+_TURNOS_DIR = tempfile.mkdtemp(prefix="gate-cola-turnos-tests-")
+os.environ[_turnos.TURNOS_DIR_ENV] = _TURNOS_DIR
 
 
-def _limpiar_suites() -> None:
-    shutil.rmtree(_SUITES_DIR, ignore_errors=True)
+def _limpiar_turnos() -> None:
+    shutil.rmtree(_TURNOS_DIR, ignore_errors=True)
 
 
-atexit.register(_limpiar_suites)
+atexit.register(_limpiar_turnos)
 
-if _modo_cupo == "nuevo":
-    print(f"[semaforo-suites] cupo {_indice_cupo + 1}/{_semaforo.TOPE_SUITES} "
-          f"tras espera {round(_espera_cupo, 2)} s")
-elif _modo_cupo == "heredado":
-    print(f"[semaforo-suites] cupo heredado del gate ({_indice_cupo + 1}/"
-          f"{_semaforo.TOPE_SUITES})")
+if _modo_turno == "nuevo":
+    print(f"[turno-cola] turno {_espera_turno:.2f} s")
+elif _modo_turno == "heredado":
+    print("[turno-cola] turno heredado del gate")
 
-if _modo_cupo is not None:
-    atexit.register(_semaforo.soltar_reclamo)
+if _modo_turno is not None:
+    atexit.register(_turnos.soltar_turno)

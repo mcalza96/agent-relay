@@ -38,7 +38,7 @@ class GateEntornoTest(unittest.TestCase):
                 result = gate._correr_en_temporal(str(repo), head, "true")
             self.assertEqual(result, 0)
             self.assertTrue(set(captured) <= set(gate.ENTORNO_SUITE) | {
-                "VERIFICAR_COMMIT_LOCK_DIR", "SCRUM_SUITE_SLOT", "SCRUM_SUITE_HIJA"}, captured.keys())
+                "VERIFICAR_COMMIT_LOCK_DIR", "GATE_COLA_TURNO_HIJO"}, captured.keys())
             self.assertFalse(set(keys) & captured.keys())
 
 

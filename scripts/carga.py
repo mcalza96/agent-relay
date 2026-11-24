@@ -19,7 +19,6 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import suite_semaforo  # noqa: E402
 from pid_vivo import pid_vivo  # noqa: E402
 import costo_fondo  # noqa: E402
 
@@ -120,15 +119,25 @@ def _top() -> list | None:
     return filas[:N_TOP]
 
 
-def _suites() -> int | None:
-    """Suites con turno tomado en el semaforo (cupo con dueno vivo)."""
+def _suites(root: str | None = None) -> int | None:
+    """Suites con turno tomado en la cola (pedidos corriendo con dueno vivo).
+
+    GATE-COLA: el semaforo se borro; la concurrencia la pone el worker sobre la
+    cola visible. Sin root (o sin lectura) no se sabe: None.
+    """
     try:
-        ocupadas = 0
-        for indice in range(suite_semaforo.TOPE_SUITES):
-            dueno = suite_semaforo._dueno_de(indice)
-            if dueno and pid_vivo(dueno):
-                ocupadas += 1
-        return ocupadas
+        import gate_cola
+        from pid_vivo import pid_vivo
+        if root is None:
+            return None
+        gestion = os.path.dirname(os.path.abspath(root))
+        if not os.path.isdir(os.path.join(gestion, ".sesiones")):
+            return None
+        vivas = 0
+        for p in gate_cola._leer(gestion):
+            if p.get("estado") == "corriendo" and (p.get("dueno") or 0) and pid_vivo(p["dueno"]):
+                vivas += 1
+        return vivas
     except Exception:
         return None
 
@@ -166,7 +175,7 @@ def muestrear(root: str) -> dict:
     devs = _seccion(_devs, root)
     if devs is not None:
         fila["devs"] = devs
-    suites = _seccion(_suites)
+    suites = _seccion(_suites, root)
     if suites is not None:
         fila["suites"] = suites
     top = _seccion(_top)

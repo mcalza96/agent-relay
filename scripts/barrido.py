@@ -22,6 +22,54 @@ import vigilar
 import wake_nucleo
 
 
+def _gestiones_de(root: str) -> list:
+    """Gestiones con cola de gates que este barrido debe mantener viva.
+
+    El padre del buzon (disposicion prod: <gestion>/inbox) mas la gestion de
+    cada proyecto con lanzamiento registrado. Best-effort: lo irresoluble se
+    salta sin ruido.
+    """
+    vistas = set()
+    try:
+        padre = os.path.dirname(os.path.abspath(root))
+        if os.path.isdir(os.path.join(padre, ".sesiones")):
+            vistas.add(padre)
+    except OSError:
+        pass
+    try:
+        for e in inbox.launch_records(root):
+            project = (e or {}).get("project")
+            if not project:
+                continue
+            try:
+                import gestion
+                vistas.add(gestion.raiz_gestion(project))
+            except Exception:
+                continue
+    except Exception:
+        pass
+    return sorted(vistas)
+
+
+def _asegurar_gates(root: str) -> list[str]:
+    """GATE-COLA disposicion 7: el barrido asegura el worker vivo (un solo dueno).
+
+    Best-effort: si no se puede asegurar, una linea lo dice (los gates quedan
+    en espera hasta el proximo barrido).
+    """
+    import gate_cola
+    salidas = []
+    for gestion in _gestiones_de(root):
+        try:
+            estado = gate_cola.asegurar(gestion)
+        except Exception as exc:
+            salidas.append(f"cola-gates: sin worker en {gestion} ({exc})")
+            continue
+        if estado == "arrancado":
+            salidas.append(f"cola-gates: worker arrancado en {gestion}")
+    return salidas
+
+
 def barrer(repo: str) -> list[str]:
     repo = wake_nucleo.repo_arg(repo)
     root = wake_nucleo.mailbox_root(repo)
@@ -55,6 +103,7 @@ def barrer(repo: str) -> list[str]:
                 salidas.append(linea)
         propios = getattr(modulo, "propios_barrido", lambda _repo: ())(repo)
         vigilar.ciclo(h, root, propios=propios)
+    salidas.extend(_asegurar_gates(root))
     return salidas
 
 

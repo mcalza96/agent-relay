@@ -24,7 +24,7 @@ ENTORNO_SUITE = ("PATH", "HOME", "TMPDIR", "TMP", "TEMP", "LANG", "LC_ALL", "LC_
 # Only stable execution context crosses into the suite.
 # Management, harness and test controls stay outside this allowlist.
 # The incremental selector injects its import path as an explicit argument.
-# The semaphore slot and lock directory are explicit runtime values too.
+# The gate-cola turno mark and lock directory are explicit runtime values too.
 # Keep the allowlist closed when adding test-specific controls.
 
 
@@ -201,22 +201,23 @@ def _verdes(project: str, tree: str, marcar: bool = False, *, git=None) -> bool:
 
 
 def gate(project: str, sha: str, ticket: str | None = None, pr: int | None = None, *,
-         etapa: str | None = None, gate_base: str | None = None, clase: str = "mejora") -> str:
+         etapa: str | None = None, gate_base: str | None = None, clase: str = "mejora", espera: float = 0.0) -> str:
     """Veredicto del gate sobre el SHA exacto; verde retorna el SHA, rojo es ValueError.
 
     Con `gate = "<comando>"` en .scrum.toml corre el comando con `sh -c` en un
-    worktree temporal limpio de ese SHA (con node_modules enlazados) bajo el
-    semáforo de suites (`suite_semaforo`, TOPE_SUITES cupos), y lo retira
+    worktree temporal limpio de ese SHA (con node_modules enlazados) y lo retira
     siempre. Sin `gate` corre `scripts/verificar-commit.sh <sha>` en el
-    checkout principal, igual que hoy, también bajo el semáforo.
+    checkout principal, igual que hoy.
+
+    GATE-COLA: la concurrencia la pone la cola visible (el worker corre un pedido a la
+    vez por defecto); el gate ya no pide cupo. `espera` es lo esperado en la cola.
 
     DREAM-UMBRALES §0: cada corrida que corre deja 1 fila en `<gestion>/.sesiones/gates.jsonl` (`inicio`, `proyecto`, `ticket`, `pr`,
     `sha` del head gateado, `gate_base` (G: el main sobre el que pasó el gate,
     MERGE-SIN-REGATE), `tree`, `fallos` (líneas FAIL/ERROR del runner, o módulos
-    si hay JUnit; [] si verde; None si no se identificaron), `clase` (PREFERENTES: prioridad al pedir cupo),
-    `espera_s`, `duracion_s`, `resultado`
-    ok|rojo|tope, `carga_1m` al partir).
-    `espera_s` es lo que el cupo tardó en conseguirse y `duracion_s` la corrida sola (QTEST-6 paso 7: antes la duración incluía la espera).
+    si hay JUnit; [] si verde; None si no se identificaron), `clase` (GATE-COLA: prioridad en la cola),
+    `espera_s`, `duracion_s`, `resultado` ok|rojo|tope, `carga_1m` al partir).
+    `espera_s` es lo que el pedido espero en la cola y `duracion_s` la corrida sola (QTEST-6 paso 7: antes la duración incluía la espera).
     El registro es best-effort (ver `_registrar_gate`); con caché verde no corre la suite
     y, si recibe `etapa`, deja fila `cache` (cubre al post-merge).
     MERGE-ETAPAS: `etapa` (p. ej. "fusionado") marca la fila del gate que corre
@@ -246,27 +247,21 @@ def gate(project: str, sha: str, ticket: str | None = None, pr: int | None = Non
     except OSError:
         carga = None
     t0 = time.monotonic()
-    resultado = "rojo"
-    fallos = None
-    politica = None
-    espera = 0.0
-    salida = ""
+    resultado, fallos, politica, salida = "rojo", None, None, ""
     try:
-        import suite_semaforo
-        with suite_semaforo.con_cupo(preferente=clase == "bug") as espera:
-            try:
-                codigo, politica, salida = _verificar_gate(project, tip)
-            except TopeExcedido:
-                resultado = "tope"
-                raise
-            if salida:
-                sys.stdout.write(salida)
-            if codigo:
-                resultado = "rojo"
-                fallos = _fallos_unittest(salida)
-                raise ValueError(f"gate rechazado ({codigo}); se conserva el worktree")
-            resultado = "ok"
-            fallos = []
+        try:
+            codigo, politica, salida = _verificar_gate(project, tip)
+        except TopeExcedido:
+            resultado = "tope"
+            raise
+        if salida:
+            sys.stdout.write(salida)
+        if codigo:
+            resultado = "rojo"
+            fallos = _fallos_unittest(salida)
+            raise ValueError(f"gate rechazado ({codigo}); se conserva el worktree")
+        resultado = "ok"
+        fallos = []
     finally:
         total = time.monotonic() - t0
         fila.update(fallos=fallos, espera_s=round(espera, 2),
@@ -426,6 +421,33 @@ def _imports_de(texto: str) -> set:
 _CANDADO_GLOBAL_RE = re.compile(r"^CANDADO_GLOBAL\s*=\s*True\b", re.MULTILINE)
 
 
+def _stems_globales(project: str, revs, solo_tests_bajo: str | None = None) -> set:
+    """Stems con `CANDADO_GLOBAL = True`, leidos del commit (GATE-COLA §62-67).
+
+    Unico escaneo; `revs` es commit/arbol o lista, `solo_tests_bajo` filtra
+    test*.py directos. Best-effort si un arbol no lista.
+    """
+    revs = [revs] if isinstance(revs, str) else revs
+    prefijo = "" if solo_tests_bajo in (None, ".", "./") else solo_tests_bajo.rstrip("/") + "/"
+    stems = set()
+    for rev in revs:
+        try:
+            pys = [l for l in git(project, "ls-tree", "-r", "--name-only", rev).splitlines() if l.strip().endswith(".py")]
+        except ValueError:
+            continue
+        for ruta in pys:
+            choca = ruta.startswith(prefijo) and "/" not in ruta[len(prefijo):] and Path(ruta).name.startswith("test")
+            if solo_tests_bajo is not None and not choca:
+                continue
+            try:
+                texto = git(project, "show", f"{rev}:{ruta}")
+            except ValueError:
+                continue
+            if _CANDADO_GLOBAL_RE.search(texto):
+                stems.add(Path(ruta).stem)
+    return stems
+
+
 def _modulos_afectados(project: str, base: str, head: str, dirdesc: str) -> tuple:
     """(módulos | None, motivo). Stems de tests bajo `dirdesc` que importan lo cambiado (grafo, no nombre).
 
@@ -450,15 +472,13 @@ def _modulos_afectados(project: str, base: str, head: str, dirdesc: str) -> tupl
     except ValueError:
         return None, "no se pudo listar el árbol al head"
     importa = {}
-    globales = set()
     for ruta in pys:
         try:
             texto = git(project, "show", f"{head}:{ruta}")
         except ValueError:
             continue
         importa[ruta] = _imports_de(texto)
-        if _CANDADO_GLOBAL_RE.search(texto):
-            globales.add(Path(ruta).stem)
+    globales = _stems_globales(project, head)  # unico escaneo, del commit.
     # Solo importadores DIRECTOS: el cierre transitivo elegía 60 de 71 archivos (QTEST-6 paso 8).
     alcanzados = set(anclas) | {Path(r).stem for r, imps in importa.items() if imps & anclas}
     prefijo = "" if dirdesc in (".", "./") else dirdesc.rstrip("/") + "/"
@@ -542,16 +562,12 @@ def _seleccion_gate(project: str, base: str | None, head: str, pr: int) -> tuple
 
 
 def _gate_incremental(project: str, tip: str, modulos: list, base: str, ticket: str | None = None,
-                       pr: int | None = None, gate_base: str | None = None, clase: str = "mejora") -> str:
+                       pr: int | None = None, gate_base: str | None = None, clase: str = "mejora", espera: float = 0.0) -> str:
     """Gate incremental tras una corrección (punto 6): corre solo `modulos`.
 
-    El head debe descender del `base` con gate completo (lo garantiza
-    `_seleccion_gate`). Si pasa, la fila queda `ok-incremental` con `sha`,
-    `tree`, `base` y `modulos` (referencia al gate completo base); si no,
-    rojo con etapa incremental. Comparte la caché verde por árbol con el
-    gate completo.
-    Sin JUnit: la corrida selectiva no genera el reporte completo, así que la
-    fila trae `modulos` en vez de `junit`/`avisos`.
+    El head desciende del `base` con gate completo (`_seleccion_gate`); si pasa,
+    fila `ok-incremental` con `sha`/`tree`/`base`/`modulos`, si no rojo incremental.
+    Comparte la caché verde con el completo; sin JUnit la fila trae `modulos`.
     """
     import contextlib
     import gestion
@@ -565,7 +581,7 @@ def _gate_incremental(project: str, tip: str, modulos: list, base: str, ticket: 
     reescrito = _comando_incremental(comando, modulos)
     if reescrito is None:
         print("[gate-incremental] gate no reescribible al correr: suite completa")
-        return gate(project, tip, ticket=ticket, pr=pr, gate_base=gate_base, clase=clase)
+        return gate(project, tip, ticket=ticket, pr=pr, gate_base=gate_base, clase=clase, espera=espera)
     argv, dirdesc = reescrito
     print(f"[gate-incremental] base {base[:12]}: {' '.join(modulos)}")
     inicio = datetime.now().astimezone().isoformat(timespec="seconds")
@@ -574,27 +590,22 @@ def _gate_incremental(project: str, tip: str, modulos: list, base: str, ticket: 
     except OSError:
         carga = None
     t0 = time.monotonic()
-    resultado = "rojo"
-    fallos = None
-    espera = 0.0
-    salida = ""
+    resultado, fallos, salida = "rojo", None, ""
     anterior = os.environ.get("PYTHONPATH")
     try:
-        import suite_semaforo
-        with suite_semaforo.con_cupo(preferente=clase == "bug") as espera:
-            buf = io.StringIO()
-            with contextlib.redirect_stdout(buf):
-                codigo = _correr_en_temporal(project, tip, shlex.join(argv), extra_env={
-                    "PYTHONPATH": dirdesc + (os.pathsep + anterior if anterior else "")})
-            salida = buf.getvalue()
-            if salida:
-                sys.stdout.write(salida)
-            if codigo:
-                resultado = "rojo"
-                fallos = _fallos_unittest(salida)
-                raise ValueError(f"gate incremental rechazado ({codigo}); se conserva el worktree")
-            resultado = "ok-incremental"
-            fallos = []
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            codigo = _correr_en_temporal(project, tip, shlex.join(argv), extra_env={
+                "PYTHONPATH": dirdesc + (os.pathsep + anterior if anterior else "")})
+        salida = buf.getvalue()
+        if salida:
+            sys.stdout.write(salida)
+        if codigo:
+            resultado = "rojo"
+            fallos = _fallos_unittest(salida)
+            raise ValueError(f"gate incremental rechazado ({codigo}); se conserva el worktree")
+        resultado = "ok-incremental"
+        fallos = []
     except TopeExcedido:
         resultado = "tope"
         raise
@@ -620,22 +631,19 @@ def _gate_incremental(project: str, tip: str, modulos: list, base: str, ticket: 
 
 
 def _gate_registro(project: str, head: str, base: str | None, ticket: str | None = None,
-                   pr: int | None = None, gate_base: str | None = None,
-                   clase: str = "mejora") -> str:
+                   pr: int | None = None, gate_base: str | None = None, clase: str = "mejora", espera: float = 0.0) -> str:
     """Suite completa o incremental según `_seleccion_gate` (punto 6).
 
-    `gate_base` (MERGE-SIN-REGATE) es el main sobre el que pasa el gate y
-    queda en la fila para la vía rápida; `clase` (PREFERENTES) es la prioridad
-    al pedir cupo en cualquier camino; ambos valen en cualquier camino.
+    `gate_base` (MERGE-SIN-REGATE) va a la fila; `clase`/`espera` (GATE-COLA)
+    son la prioridad y lo esperado en la cola. Valen en cualquier camino.
     """
     seleccion = _seleccion_gate(project, base, head, pr)
     if seleccion[0] == "incremental":
         _, base_sha, modulos = seleccion
         print(f"[gate-seleccion] incremental sobre {base_sha[:12]}: {' '.join(modulos)}")
-        return _gate_incremental(project, head, modulos, base_sha, ticket=ticket, pr=pr,
-                                 gate_base=gate_base, clase=clase)
+        return _gate_incremental(project, head, modulos, base_sha, ticket=ticket, pr=pr, gate_base=gate_base, clase=clase, espera=espera)
     print(f"[gate-seleccion] completa: {seleccion[1]}")
-    return gate(project, head, ticket=ticket, pr=pr, gate_base=gate_base, clase=clase)
+    return gate(project, head, ticket=ticket, pr=pr, gate_base=gate_base, clase=clase, espera=espera)
 
 
 # POLITICA-TESTS §2 (v1 solo avisa): el gate puede declarar un JUnit
@@ -734,49 +742,41 @@ def _politica_tests(project: str, temporal: str):
 
 def _correr_en_temporal(project: str, tip: str, comando: str, preparar=None, tope: int | None = None,
                         despues=None, extra_env=None):
-    """Corre `comando` en un worktree temporal limpio de `tip` (bajo el semáforo
-    de suites: un cupo por proceso, ver `suite_semaforo`) y lo retira.
+    """Corre `comando` en un worktree temporal limpio de `tip` y lo retira.
+
+    GATE-COLA rework3: la hija trae marca y no pide otro turno; el turno lo pone la cola.
     `preparar(directorio)` ajusta el árbol antes de correr; devuelve el código de salida.
     Pasado el tope (argumento `tope`, o `gate_tope_s` de umbrales) mata el process group y lanza
     TopeExcedido: el gate queda rojo y nunca se guarda verde en la caché.
     `despues(temporal)` corre antes de retirar el temporal y su retorno viaja
     con el código: sin `despues` devuelve el código; con `despues` devuelve
-    (código, retorno de `despues`).
-    El hijo hereda el cupo solo cuando el gate lo pasa explícitamente
-    (`SCRUM_SUITE_SLOT` + `SCRUM_SUITE_HIJA` inyectados en su entorno, que
-    el guard consume de un solo uso): una suite anidada que no es hija del
-    gate ve el entorno limpio y cuenta su propio cupo (P7-R2)."""
+    (código, retorno de `despues`)."""
     if tope is None:
         tope = _tope_gate(project)
-    import suite_semaforo
-    with suite_semaforo.con_cupo():
-        indice = suite_semaforo.cupo_actual()
-        base = tempfile.mkdtemp(prefix="gate-")
-        temporal = os.path.join(base, "wt")
+    base = tempfile.mkdtemp(prefix="gate-")
+    temporal = os.path.join(base, "wt")
+    try:
+        git(project, "worktree", "add", "--detach", temporal, tip)
+        _link_modules(project, temporal)
+        if preparar:
+            preparar(temporal)
+        entorno = {k: os.environ[k] for k in ENTORNO_SUITE if k in os.environ}
+        entorno["VERIFICAR_COMMIT_LOCK_DIR"] = os.path.join(base, "lock")
+        entorno.update(extra_env or {})
+        entorno["GATE_COLA_TURNO_HIJO"] = "1"  # la hija no pide otro turno
+        codigo, salida = _correr_con_tope(["sh", "-c", comando], temporal, entorno, tope)
+        if salida:
+            sys.stdout.write(salida)
+        if despues is None:
+            return codigo
+        return codigo, despues(temporal)
+    finally:
+        subprocess.run(["git", "-C", project, "worktree", "unlock", temporal], capture_output=True)
         try:
-            git(project, "worktree", "add", "--detach", temporal, tip)
-            _link_modules(project, temporal)
-            if preparar:
-                preparar(temporal)
-            entorno = {k: os.environ[k] for k in ENTORNO_SUITE if k in os.environ}
-            entorno["VERIFICAR_COMMIT_LOCK_DIR"] = os.path.join(base, "lock")
-            entorno.update(extra_env or {})
-            if indice is not None:
-                entorno[suite_semaforo.SLOT_ENV] = str(indice)
-                entorno[suite_semaforo.HIJO_ENV] = "1"
-            codigo, salida = _correr_con_tope(["sh", "-c", comando], temporal, entorno, tope)
-            if salida:
-                sys.stdout.write(salida)
-            if despues is None:
-                return codigo
-            return codigo, despues(temporal)
-        finally:
-            subprocess.run(["git", "-C", project, "worktree", "unlock", temporal], capture_output=True)
-            try:
-                git(project, "worktree", "remove", "--force", temporal)
-            except ValueError:
-                pass
-            shutil.rmtree(base, ignore_errors=True)
+            git(project, "worktree", "remove", "--force", temporal)
+        except ValueError:
+            pass
+        shutil.rmtree(base, ignore_errors=True)
 
 
 # Dueño 2026-11-17: en costos el PR 118 perdió los sub-tabs que main ya tenía (base vieja) y 121 + 122,
@@ -1178,10 +1178,10 @@ def gate_main_post_merge(project: str, sha: str, ticket: str | None = None,
                          pm: str | None = None) -> str:
     """Gate de main tras el merge, sin bloquear (MERGE-SIN-REGATE punto 2).
 
-    Corre el gate sobre el nuevo origin/main con su propio cupo del semáforo
-    (vía `gate`; el semáforo aún no tiene niveles, eso es PREFERENTES) y deja
+    Corre el gate sobre el nuevo origin/main y deja
     su fila `etapa: main-post-merge`. En rojo avisa [rojo-en-main] al PO, a
-    claude y al PM del PR. Devuelve ok|rojo; no lanza (vive en segundo plano).
+    claude y al PM del PR. Devuelve ok|rojo; no lanza (lo llama el worker de
+    la cola o un hijo en segundo plano).
     """
     try:
         gate(project, sha, ticket=ticket, pr=pr, etapa="main-post-merge", gate_base=sha)

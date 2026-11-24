@@ -197,8 +197,8 @@ class patch_registro:
             mock.patch.object(dw_registro, "_traer_revision", return_value=None),
             mock.patch.object(dw_registro, "git", side_effect=c.git_falso),
             mock.patch.object(dw_registro, "_ancestor", return_value=True),
-            mock.patch.object(dw_registro, "_gate_registro",
-                              side_effect=AssertionError("el congelado no corre el gate")),
+            mock.patch("gate_cola.encolar",
+                         side_effect=AssertionError("el congelado no corre el gate")),
         ]
         if self.mas_alla:
             self._parches.append(mock.patch.object(

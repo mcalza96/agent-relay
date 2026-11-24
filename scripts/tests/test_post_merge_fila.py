@@ -6,7 +6,6 @@ import ast
 import contextlib
 import io
 import os
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -14,7 +13,6 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-import suite_semaforo  # noqa: E402
 from dw import cierre as dw_cierre, gate as dw_gate  # noqa: E402
 
 CANDADO_GLOBAL = True  # AST de scripts/dw
@@ -70,7 +68,6 @@ class PostMergeFilaTest(unittest.TestCase):
              patch.object(dw_gate, "_verificar_gate",
                           return_value=(1, (None, ["sin junit"]), salida)), \
              patch.object(dw_gate.sys, "stdout", new=io.StringIO()), \
-             patch.object(suite_semaforo, "con_cupo", lambda **kw: contextlib.nullcontext(0.0)), \
              self.assertRaises(ValueError):
             dw_gate.gate(self.proyecto, "SHA", ticket="T-1", pr=7)
         fila = filas[-1]
@@ -86,22 +83,21 @@ class PostMergeFilaTest(unittest.TestCase):
                     if isinstance(n, ast.Constant) and n.value == "scrum-gate-verde"]
         self.assertEqual(len(hallados), 1, hallados)
 
-    def test_lanzador_captura_stdout_y_stderr_en_log(self):
-        # El hijo llama directo al gate; el log sigue capturando su salida.
-        log = self.base / "post-merge.log"
-        with patch.object(dw_cierre, "_ruta_log_post_merge", return_value=str(log)), \
-             patch.object(dw_cierre.subprocess, "Popen") as popen:
-            dw_cierre._lanzar_main_post_merge(self.proyecto, "SHA", "T-1", 7,
-                                              "/tmp/buzon", "PM-test")
-        popen.assert_called_once()
-        args, kw = popen.call_args
-        self.assertIn("gate_main_post_merge", args[0][2])
-        self.assertNotIn("_post_merge_en_hijo", args[0][2])
-        self.assertEqual((kw["stdin"], kw["stderr"], kw["start_new_session"]),
-                         (subprocess.DEVNULL, subprocess.STDOUT, True))
-        salida = kw["stdout"]
-        self.assertNotEqual(salida, subprocess.DEVNULL)
-        self.assertEqual(salida.name, str(log))
+    def test_lanzador_encola_post_merge_y_vuelve_con_el_pedido(self):
+        # GATE-COLA: ya no hay hijo detached ni log; encola el post-merge
+        # (prioridad mas baja) y vuelve de inmediato con el pedido.
+        pedido = {"id": "G-3", "tipo": "post-merge"}
+        with patch("gate_cola.encolar", return_value=pedido) as encolar, \
+             patch.object(dw_cierre.subprocess, "Popen",
+                          side_effect=AssertionError("sin hijo detached")):
+            r = dw_cierre._lanzar_main_post_merge(self.proyecto, "SHA", "T-1", 7,
+                                                 "/tmp/buzon", "PM-test")
+        self.assertIs(r, pedido)
+        _args, kw = encolar.call_args
+        self.assertEqual(kw["tipo"], "post-merge")
+        self.assertEqual((kw["sha"], kw["ticket"], kw["pr"], kw["quien"],
+                          kw["etapa"], kw["root"]),
+                         ("SHA", "T-1", 7, "PM-test", "main-post-merge", "/tmp/buzon"))
 
 
 if __name__ == "__main__":
