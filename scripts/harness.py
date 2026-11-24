@@ -186,6 +186,7 @@ _PRIMITIVA_CAPACIDAD = {
     "lanzar": LANZAR,
     "liberar": LIBERAR,
     "instalar_guard": GUARD,
+    "compacto_desde": ANCLA_COMPACTACION,
 }
 
 NOMBRE_RE = re.compile(r"^[a-z][a-z0-9-]*$")
