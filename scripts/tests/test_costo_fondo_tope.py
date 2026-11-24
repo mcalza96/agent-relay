@@ -22,6 +22,7 @@ sys.path.insert(0, HERE)
 
 import carga  # noqa: E402
 import costo_fondo  # noqa: E402
+from integracion import integracion  # noqa: E402
 
 RAIZ = os.path.dirname(os.path.dirname(HERE))
 INBOX_JS = os.path.join(RAIZ, "adapters", "opencode", "inbox.js")
@@ -128,8 +129,14 @@ class ConteoOmisionesTest(Base):
         self.assertEqual((res["n"], res["hizo"]), (1, 1))
 
 
+@integracion
 @unittest.skipUnless(TIENE_NODE, "sin node: no se prueba el escritor JS")
 class EscritorJsTest(Base):
+    def setUp(self):
+        super().setUp()
+        # El plugin nunca crea carpetas (lo fija test_buzon_huerfano): el
+        # fixture crea .sesiones, como en producción lo crea el lado Python.
+        os.makedirs(os.path.join(self.gestion, ".sesiones"), exist_ok=True)
     def _node(self, script):
         r = subprocess.run(["node", "--input-type=module", "-e", script],
                            capture_output=True, text=True, timeout=60)

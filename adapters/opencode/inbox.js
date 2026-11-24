@@ -22,7 +22,7 @@
 // sobrevive al turno. Tope: 10 devs en la máquina, sin tope por PM (documentado en lanzar.py).
 import { createHash } from "node:crypto";
 import { execFileSync, spawn } from "node:child_process";
-import { appendFileSync, existsSync, linkSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, watch, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, linkSync, readFileSync, realpathSync, renameSync, rmSync, watch, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -97,7 +97,9 @@ export function debeDespertar(buzonDir, nombre) {
 export function anotarTick(buzon, t0, resultado) {
   try {
     const destino = join(dirname(buzon), ".sesiones", "costo-fondo.jsonl");
-    try { mkdirSync(dirname(destino), { recursive: true }); } catch {}
+    // Sin mkdir: el plugin nunca crea carpetas (lo fija
+    // test_buzon_huerfano); en producción .sesiones ya existe (la crea el
+    // lado Python) y si no, el append falla en silencio (best-effort).
     const fila = { tarea: "tick", inicio_s: t0 / 1000,
       duracion_ms: Date.now() - t0, resultado, ppid: process.ppid };
     if (String(resultado).startsWith("omitido")) {
