@@ -71,8 +71,6 @@ class DespertarPuertoTest(unittest.TestCase):
         self.falso.sid = sid  # el puerto vigente coincide con el registro
 
     def despierta(self, buzon, **kw):
-        kw.setdefault("espera", 0)
-        kw.setdefault("intervalo", 0)
         return despertar.despertar(self.root, buzon, crear=self.crear, **kw)
 
     def log(self):
@@ -123,7 +121,7 @@ class DespertarPuertoTest(unittest.TestCase):
 
     def test_sin_puerto_cae_a_hook_check_y_deja_linea(self):
         self.registra("PM-f", "fabuloso", "sid-1")
-        rc, linea = despertar.despertar(self.root, "PM-f", espera=0, intervalo=0)
+        rc, linea = despertar.despertar(self.root, "PM-f")
         self.assertEqual(rc, 0)
         self.assertIn("sin puerto para fabuloso", linea)
         self.assertIn("sin puerto para fabuloso", self.log())
@@ -134,17 +132,21 @@ class DespertarPuertoTest(unittest.TestCase):
         inbox.send(self.root, "PM-a", "PO", "[encargo] M-1 haz X")
         rc, linea = self.despierta("PM-a")
         self.assertEqual(rc, 0)
-        self.assertIn("busy for 0 min", linea)
+        self.assertEqual(linea, "busy: ses-1")
         self.assertEqual(self.falso.enviados, [])
-        self.assertIn("busy for 0 min", self.log())
+        self.assertIn("busy: ses-1", self.log())
 
-    def test_ocupada_que_se_libera_entrega(self):
+    def test_ocupada_que_se_libera_entrega_en_la_siguiente_pasada(self):
         self.registra("PM-a", "opencode", "ses-1")
-        llamadas = []
-        self.falso.ocupada = lambda sid: llamadas.append(sid) or len(llamadas) < 3
+        self.falso.ocupada = True
         inbox.send(self.root, "PM-a", "PO", "[encargo] M-1 haz X")
-        rc, linea = despertar.despertar(self.root, "PM-a", crear=self.crear,
-                                        espera=30, intervalo=0)
+        rc, linea = self.despierta("PM-a")
+        self.assertEqual(rc, 0)
+        self.assertEqual(linea, "busy: ses-1")
+        self.assertEqual(self.falso.enviados, [])
+        # Sin dormir y sin marcar nada: la siguiente pasada lo despierta.
+        self.falso.ocupada = False
+        rc, linea = self.despierta("PM-a")
         self.assertEqual(rc, 0)
         self.assertEqual(linea, "nothing new unread")
         self.assertEqual([s for s, _ in self.falso.enviados], ["ses-1"])
@@ -185,14 +187,6 @@ class DespertarPuertoTest(unittest.TestCase):
         self.assertEqual((rc, linea), (0, "another waker is on it"))
         self.assertEqual(self.falso.enviados, [])
 
-    def test_espera_por_harness_sale_de_los_datos(self):
-        u = {"opencode_wait_s": 1800, "opencode_poll_s": 20,
-             "claude_espera_s": 600, "claude_intervalo_s": 20,
-             "codex_wait_s": 1800, "codex_poll_s": 20}
-        self.assertEqual(despertar._espera(u, "opencode"), (1800, 20))
-        self.assertEqual(despertar._espera(u, "claude"), (600, 20))
-        self.assertEqual(despertar._espera(u, "codex"), (1800, 20))
-        self.assertEqual(despertar._espera({}, "fabuloso"), (30 * 60, 20))
 
 
 if __name__ == "__main__":

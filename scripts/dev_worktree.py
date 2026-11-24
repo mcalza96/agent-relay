@@ -75,6 +75,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--pr", type=int, required=True)
     parser.add_argument("--sha", required=True, help="head exacto que se aprueba")
     parser.add_argument("--nota")
+    parser.add_argument("--candados-ok", metavar="MOTIVO", default=None,
+                        help="acepta que el PR borre aserciones; el motivo queda en el recibo")
     parser = sub.add_parser("mergear", help="PO: merge del head revisado, cierre y aviso al PM en un comando")
     parser.add_argument("root", help="directorio inbox, no su carpeta padre")
     parser.add_argument("--completo", action="store_true",
@@ -87,6 +89,8 @@ def main(argv: list[str] | None = None) -> int:
                         "queda en el recibo")
     parser.add_argument("--sin-rojo", metavar="MOTIVO", help="el rojo-sin-fix pasa sin probar nada o en verde "
                         "en la base (solo retoque); el motivo queda en la salida")
+    parser.add_argument("--head", default=None, help="head exacto firmado (merge automático desde aprobar)")
+    parser.add_argument("--merge-auto", action="store_true", help="merge automático tras firma completa")
     parser = sub.add_parser("preview", help="PO: levanta y registra el preview de una entrega en un comando")
     parser.add_argument("root", help="directorio inbox, no su carpeta padre")
     parser.add_argument("--completo", action="store_true",
@@ -118,7 +122,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.action == "entregar":
             result = _entrega.deliver(args.root, args.pedido, args.commit, os.getcwd())
         elif args.action == "aprobar":
-            result = _aprobaciones.aprobar(args.root, args.pr, args.sha, args.nota)
+            result = _aprobaciones.aprobar(args.root, args.pr, args.sha, args.nota,
+                                                 args.candados_ok)
         elif args.action == "reubicar":
             result = _cierre.rebase(args.root, args.pedido, db,
                 "continuar" if args.continuar else "abortar" if args.abortar else None)
@@ -154,7 +159,8 @@ def main(argv: list[str] | None = None) -> int:
                                                      args.directorio, args.sha, args.rama_pr)
             result = each(fn) if args.linea else fn(args.pedido)
         elif args.action == "mergear":
-            result = _cierre.mergear(args.root, args.pedido, args.pr, db, args.candados_ok, sin_rojo=args.sin_rojo)
+            result = _cierre.mergear(args.root, args.pedido, args.pr, db, args.candados_ok, sin_rojo=args.sin_rojo,
+                                     head=args.head, merge_auto=args.merge_auto)
         elif args.action == "preview":
             result = _preview.preview(args.root, args.pedido, args.pr, args.espera)
         elif args.action == "detener-preview":

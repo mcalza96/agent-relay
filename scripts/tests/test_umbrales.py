@@ -62,7 +62,6 @@ ESPERADOS = {
     "claude_espera_s": 600, "claude_intervalo_s": 20,
     "codex_wait_s": 1800, "codex_poll_s": 20,
     "codex_ocupada_frescura_s": 900,
-    "opencode_wait_s": 1800, "opencode_poll_s": 20,
     "idle_s": 1200, "stale_s": 43200,
     "recent_ms": 1800000, "job_tope_ms": 1800000,
     "inactividad_min": 60, "bloqueo_stale_min": 10,
@@ -146,7 +145,7 @@ class UmbralesTest(unittest.TestCase):
             self.assertEqual(umbrales.leer(tmp)["idle_s"],
                              umbrales.POR_DEFECTO["idle_s"])
 
-    def test_driver_claude_honra_archivo_del_proyecto(self):
+    def test_driver_claude_sin_espera_aunque_el_proyecto_tenga_claves_viejas(self):
         with tempfile.TemporaryDirectory() as tmp:
             gestion = os.path.join(tmp, "g")
             root = os.path.join(gestion, "inbox")
@@ -160,13 +159,14 @@ class UmbralesTest(unittest.TestCase):
             wake_claude.encontrar_sesion = lambda root, pm: "sid-x"
             wake_claude.sesion_ocupada = lambda sid, **kw: True
             try:
-                # Sin espera explicita: con defaults (600 s) esto dormiria;
-                # con el archivo del proyecto (0 s) vuelve al tiro.
+                # DESPERTAR-SIN-ESPERA rework3: ocupada nunca duerme
+                # (vuelve al tiro); las claves de espera del proyecto
+                # quedaron sin lector y no cambian nada; registra busy.
                 r = wake_claude.run(root, "PM-cc")
             finally:
                 wake_claude.encontrar_sesion = antes_e
                 wake_claude.sesion_ocupada = antes_o
-            self.assertIn("busy for 0 min", r)
+            self.assertIn("busy: sid-x", r)
 
 
 if __name__ == "__main__":

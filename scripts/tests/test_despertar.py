@@ -194,8 +194,6 @@ class RepartoTest(unittest.TestCase):
         self.falso.sid = sid  # el puerto vigente coincide con el registro
 
     def despierta(self, buzon, **kw):
-        kw.setdefault("espera", 0)
-        kw.setdefault("intervalo", 0)
         return despertar.despertar(self.root, buzon, crear=self.crear, **kw)
 
     def test_reparte_por_el_puerto_del_harness(self):
@@ -228,7 +226,7 @@ class RepartoTest(unittest.TestCase):
 
     def test_sin_puerto_cae_a_hook_check_y_deja_linea(self):
         self.registra("PM-f", "fabuloso", "sid-1")
-        rc, linea = despertar.despertar(self.root, "PM-f", espera=0, intervalo=0)
+        rc, linea = despertar.despertar(self.root, "PM-f")
         self.assertEqual(rc, 0)
         self.assertIn("sin puerto para fabuloso", linea)
         with open(os.path.join(self.root, ".wakes.log"), encoding="utf-8") as f:

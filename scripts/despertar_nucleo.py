@@ -7,12 +7,16 @@ Un driver por harness aporta tres operaciones (spec en
 - ocupada(id) -> bool
 - entregar(id, aviso) -> bool (recibo: True = el aviso salio)
 
-El nucleo decide cuando despertar: no leidos, ids ya anunciados, espera por
-ocupado y registro en `.wakes.log`. No menciona ningun harness, no lee su
+El nucleo decide cuando despertar: no leidos, ids ya anunciados, aviso
+inmediato ante ocupada (`busy`, sin esperar) y registro en `.wakes.log`.
+No menciona ningun harness, no lee su
 base ni lo invoca: todo lo propio del harness llega inyectado. Solo stdlib.
 
-Dueno 2026-11-18: cada harness conserva su espera actual; opencode la pone
-el driver (`adapters/opencode/wake.py`).
+Dueno 2026-11-18: cada harness conservaba su espera actual; dueno 2026-11-24:
+ya no hay espera en ningun harness (DESPERTAR-SIN-ESPERA rework3 la borro).
+Dueno 2026-11-24 (DESPERTAR-SIN-ESPERA): con la sesion ocupada no se espera:
+se registra `busy: <sid>` y se termina; el reintento lo hace la siguiente
+pasada del barrido o la proxima escritura del buzon.
 """
 from __future__ import annotations
 
@@ -20,9 +24,15 @@ import contextlib
 import datetime
 import fcntl
 import os
-import time
 
 FORMATO = "%Y-%m-%d %H:%M %z"
+
+# Tope anti-cuelgue del bucle (DESPERTAR-SIN-ESPERA rework M-85): si los
+# dobles o el log no avanzan, el bucle entregaria en infinito con memoria y
+# log creciendo sin cota. No es un umbral tunable (no va a umbrales.py):
+# 100 rondas esta muy por encima de cualquier turno sano (1-3) y muy por
+# debajo de un cuelgue (millones).
+TOPE_RONDAS = 100
 
 AVISO = ("Automatic wake: {pm} has unread messages ({ids}). Run "
          "`python3 {script} read {root} {pm}`, act on them as the skill says, and ack after acting. "
@@ -71,24 +81,11 @@ def candado_buzon(root: str, pm: str):
         yield True
 
 
-def esperar_libre(ocupada, sid: str, espera: float, intervalo: float,
-                  dormir=None, ahora=None) -> bool:
-    """True si la sesion quedo libre dentro de la espera. Solo stdlib."""
-    dormir = dormir or time.sleep
-    ahora = ahora or time.monotonic
-    limite = ahora() + espera
-    while ocupada(sid) and ahora() < limite:
-        dormir(intervalo)
-    return not ocupada(sid)
-
-
 def bucle_despertar(root: str, pm: str, *,
                     no_leidos, anunciados, encontrar_sesion, ocupada,
                     construir_aviso, entregar, registrar_decision,
                     mensaje_sin_sesion, observar_ronda=None,
-                    avisar_sin_sesion=None, tras_entregar=None,
-                    espera: float, intervalo: float,
-                    dormir=None, ahora=None) -> str:
+                    avisar_sin_sesion=None, tras_entregar=None) -> str:
     """Despierta la sesion del buzon mientras lleguen ids no leidos nuevos.
 
     `no_leidos()` lista mensajes con `.id`; `anunciados(sid)` los ya
@@ -96,12 +93,18 @@ def bucle_despertar(root: str, pm: str, *,
     vio tras el turno (sufijo o None). Las alertas auxiliares nunca impiden
     despertar al destinatario: si fallan, se ignoran.
 
-    `espera` e `intervalo` los pone el driver, ya resueltos del archivo del
-    proyecto (umbrales.py): el nucleo sigue siendo solo stdlib (candado
-    EJEC-0C) y no define ningun umbral propio.
+    Con la sesion ocupada no se espera: se registra `busy: <sid>` y se
+    termina de inmediato, sin dormir y sin entregar nada
+    (DESPERTAR-SIN-ESPERA, dueno 2026-11-24). El reintento queda en la
+    proxima pasada del barrido o del watcher, que vuelve a llamar con los
+    mismos no-leidos intactos.
+
+    Tope anti-cuelgue (M-85): cada entrega que no deja nada nuevo por
+    anunciar suma una ronda; al llegar a `TOPE_RONDAS` se registra y se
+    devuelve un `error:` explicito en vez de entregar en infinito. Un turno
+    sano usa 1-3 rondas; el tope solo salta si `anunciados` no avanza.
     """
-    dormir = dormir or time.sleep
-    ahora = ahora or time.monotonic
+    rondas = 0
     while True:
         msgs = no_leidos()
         ids = [m.id for m in msgs]
@@ -125,8 +128,8 @@ def bucle_despertar(root: str, pm: str, *,
         nuevos = [m for m in msgs if m.id not in anunciados(sid)]
         if not nuevos:
             return "nothing new unread"
-        if not esperar_libre(ocupada, sid, espera, intervalo, dormir, ahora):
-            what = f"skipped: {sid} busy for {espera / 60:.0f} min"
+        if ocupada(sid):
+            what = f"busy: {sid}"
             registrar_decision(what)
             return what
         ids = [m.id for m in no_leidos()]  # lo que llego durante el turno tambien
@@ -139,4 +142,10 @@ def bucle_despertar(root: str, pm: str, *,
         sufijo = tras_entregar(sid) if tras_entregar is not None else None
         if sufijo:
             return f"{what}; {sufijo}"
+        rondas += 1
+        if rondas >= TOPE_RONDAS:
+            what = (f"error: tope de rondas ({TOPE_RONDAS}): {sid} recibe "
+                    "pero anunciados no avanza")
+            registrar_decision(what)
+            return what
 
