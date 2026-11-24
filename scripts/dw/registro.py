@@ -493,6 +493,20 @@ def _gate_reutilizado(project: str, pr: int, head: str, main: str,
         pasa, g, _detalle = _via_sin_regate(project, pr, head, main, gate_sha=gate_sha)
         if not pasa:
             return None
+        # LINEA-GATE-COMBINADO: el head no debe diferir del commit gateado
+        # fuera de lo que trajo main desde G (un PR de línea no hereda el
+        # verde del último entregado). Si trae archivos ajenos a M, se
+        # encola el gate como siempre.
+        efectivo = gate_sha or head
+        try:
+            m = {l for l in git(project, "diff", "--name-only", "--no-renames",
+                                 g, main).splitlines() if l.strip()}
+            d = {l for l in git(project, "diff", "--name-only", "--no-renames",
+                                 efectivo, head).splitlines() if l.strip()}
+        except ValueError:
+            return None
+        if not d <= m:
+            return None
     # Cita el gate de origen: la última fila verde con ese árbol o con ese SHA.
     try:
         ruta = Path(gestion.raiz_gestion(project), ".sesiones", "gates.jsonl")
