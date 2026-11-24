@@ -52,8 +52,13 @@ CAPACIDADES = puerto.matriz(
      puerto.ENTORNO: "HARNESS-MATRIZ-F2", puerto.PERMISOS_RESUME: "HARNESS-MATRIZ-F2",
      puerto.MODELO_POR_ROL: "HARNESS-MATRIZ-F2", puerto.CUOTA: "HARNESS-MATRIZ-F2",
      puerto.ANCLA_COMPACTACION: "HARNESS-MATRIZ-F2"},
-    "scripts/tests/test_harness_contrato.py::ContratoParametrizadoTest (opencode, dobles); "
-    "liberar: scripts/tests/test_mcp_huerfanos.py (opencode, dobles) + reporte MCP-HUERFANOS (runtime 2026-11-24)")
+    "scripts/tests/test_harness_contrato.py::ContratoParametrizadoTest (opencode, dobles)")
+# MCP-HUERFANOS: `liberar` verificado aparte (D-41: fuera del string
+# compartido de matriz para no marcar como modificadas las demás capacidades).
+CAPACIDADES[puerto.LIBERAR] = puerto.estado_verificado(
+    puerto.FECHA_EVIDENCIA,
+    "scripts/tests/test_mcp_huerfanos.py (opencode, dobles) + "
+    "reporte MCP-HUERFANOS (runtime 2026-11-24)")
 BINARIO_HUMO = "opencode"
 NOMBRE = "opencode"
 
