@@ -925,10 +925,12 @@ class ServidorPorWorktreeTest(unittest.TestCase):
     """Un worktree, un localhost: un dev dejó 4 next dev vivos en el mismo worktree (2026-11-12).
 
     R2 (TESTS-DEUDA-GUARD): ya no son e2e sueltos; fixture compartido en
-    setUpClass (servidores reales mínimos: uno en wt + relleno hasta el tope)
-    y un proceso node por grupo de casos con el hook real. Cada test son
-    asserts Python sobre resultados precomputados, mismos casos y mismos
-    esperados que antes.
+    setUpClass y un proceso node por grupo de casos con el hook real. Cada
+    test son asserts Python sobre resultados precomputados, mismos casos y
+    mismos esperados que antes.
+    R3/M-914: el tope y el duplicado se verifican contra un doble de
+    `nextServers()` (lsof/ps falsos en PATH por lote): cero servidores
+    reales, misma condición, sin procesos que ensucien el tope de la máquina.
     """
 
     @classmethod
@@ -941,42 +943,46 @@ class ServidorPorWorktreeTest(unittest.TestCase):
         os.makedirs(cls.wt)
         os.makedirs(cls.otro)
         g = json.dumps(os.path.abspath(GUARD))
-        cls._procs = []
 
-        def _arranca_uno(cwd):
-            p = subprocess.Popen(
-                ["node", "-e", "/* next dev */ require('http').createServer().listen(0,'127.0.0.1',()=>console.log('ok'))"],
-                cwd=cwd, stdout=subprocess.PIPE, text=True)
-            p.stdout.readline()
-            return p
+        # Doble de nextServers(): lsof/ps falsos que solo responden a las
+        # 3 llamadas que hace nextServers() y delegan el resto a los reales.
+        # Cada lote configura sus servidores vía FAKE_SERVERS="pid:port:cwd,...".
+        fakebin = os.path.join(tmp, "fakebin")
+        os.makedirs(fakebin)
+        real_lsof = shutil.which("lsof") or "lsof"
+        real_ps = shutil.which("ps") or "ps"
+        with open(os.path.join(fakebin, "lsof"), "w") as f:
+            f.write("#!/bin/sh\n"
+                    "if printf '%s\\n' \"$@\" | grep -q iTCP; then\n"
+                    "  _o=\"$IFS\"; IFS=','; for e in $FAKE_SERVERS; do\n"
+                    "    pid=${e%%:*}; rest=${e#*:}; port=${rest%%:*};\n"
+                    "    printf 'p%s\\nn*:%s\\n' \"$pid\" \"$port\";\n"
+                    "  done; IFS=\"$_o\";\n"
+                    "elif printf '%s\\n' \"$@\" | grep -q cwd; then\n"
+                    "  _o=\"$IFS\"; IFS=','; for e in $FAKE_SERVERS; do\n"
+                    "    pid=${e%%:*}; cwd=${e##*:};\n"
+                    "    printf 'p%s\\nn%s\\n' \"$pid\" \"$cwd\";\n"
+                    "  done; IFS=\"$_o\";\n"
+                    "else\n  exec \"$REAL_LSOF\" \"$@\"\nfi\n")
+        with open(os.path.join(fakebin, "ps"), "w") as f:
+            f.write("#!/bin/sh\n"
+                    "case \"$*\" in *9000[1-5]*)\n"
+                    "  _o=\"$IFS\"; IFS=','; for e in $FAKE_SERVERS; do\n"
+                    "    printf '%s next dev -p x\\n' \"${e%%:*}\";\n"
+                    "  done; IFS=\"$_o\";;\n"
+                    "  *) exec \"$REAL_PS\" \"$@\";;\nesac\n")
+        os.chmod(os.path.join(fakebin, "lsof"), 0o755)
+        os.chmod(os.path.join(fakebin, "ps"), 0o755)
 
-        # Fixture compartido: 5 servidores propios (uno en wt + relleno) para no
-        # depender de la cuenta ambiente, que aparece y desaparece; bajo carga
-        # lsof/ps puede ver menos de los reales de forma transitoria, así que se
-        # espera visibilidad antes del lote (falla ruidoso, no flaky). R3: los 5
-        # arrancan en paralelo (mismos dirs, mismos servidores).
-        import time as _time
-        dirs_arranque = [cls.wt] + [os.path.join(tmp, f"relleno-{i}") for i in range(1, 5)]
-        for d in dirs_arranque[1:]:
-            os.makedirs(d, exist_ok=True)
-        with _futuros.ThreadPoolExecutor(max_workers=len(dirs_arranque)) as _ex:
-            cls._procs = list(_ex.map(_arranca_uno, dirs_arranque))
-        # R3: el mismo sondeo de visibilidad lsof, pero con paso fino (0.25 s):
-        # el reintento sale barato y la varianza entre corridas baja.
-        # Anti-cuelgue: cada sondeo acotado y presupuesto total 45 s.
-        _t0 = _time.monotonic()
-        for _ in range(60):
-            if _time.monotonic() - _t0 > 45:
-                break
-            cuenta = int(subprocess.check_output(
-                ["node", "--input-type=module", "-e",
-                 f"const m=await import({g});console.log(m.nextServers().length)"],
-                text=True, timeout=30).split()[0])
-            if cuenta >= 5:
-                break
-            _time.sleep(0.25)
-        else:
-            raise AssertionError("sin tope: nextServers() no llega a 5")
+        def _env(servidores):
+            e = dict(os.environ)
+            e["PATH"] = fakebin + os.pathsep + e.get("PATH", "")
+            e["FAKE_SERVERS"] = ",".join("%s:%s:%s" % s for s in servidores)
+            e["REAL_LSOF"] = real_lsof
+            e["REAL_PS"] = real_ps
+            return e
+
+        wt_real = os.path.realpath(cls.wt)
         # Un lote por grupo de casos con el hook real (mismo cableado que antes).
         dup_hook = (f"const {{createGuard}}=await import({g});"
                     "let before;await createGuard(process.argv[1]).setup({location:{directory:process.argv[1]},"
@@ -993,9 +999,12 @@ class ServidorPorWorktreeTest(unittest.TestCase):
                          ("grep 'next dev' package.json", cls.wt, False)]
 
         def _lote_dup():
+            # Doble con 1 servidor en wt: el duplicado bloquea, el resto pasa
+            # (1 < TOPE, no hay tope de por medio).
             return json.loads(subprocess.check_output(
                 ["node", "--input-type=module", "-e", dup_hook, cls.otro,
-                 json.dumps([[c, w] for c, w, _ in cls.dup_casos])], text=True, timeout=120))
+                 json.dumps([[c, w] for c, w, _ in cls.dup_casos])], text=True, timeout=120,
+                env=_env([(90001, 3991, wt_real)])))
         tope_hook = (f"const m = await import({g});"
                      "const tope = m.TOPE_SERVIDORES;"
                      "let before;await m.createGuard(process.argv[1]).setup({location:{directory:process.argv[1]},"
@@ -1008,8 +1017,16 @@ class ServidorPorWorktreeTest(unittest.TestCase):
         os.makedirs(cls.nuevo)
 
         def _lote_tope():
+            # Doble con 5 servidores fuera de `nuevo`: el tope bloquea sin
+            # ningún proceso real (misma condición `todos.length >= TOPE`).
+            rellenos = []
+            for i in range(5):
+                d = os.path.join(tmp, f"relleno-{i}")
+                os.makedirs(d, exist_ok=True)
+                rellenos.append((90001 + i, 3991 + i, os.path.realpath(d)))
             return json.loads(subprocess.check_output(
-                ["node", "--input-type=module", "-e", tope_hook, cls.nuevo], text=True, timeout=120))
+                ["node", "--input-type=module", "-e", tope_hook, cls.nuevo], text=True, timeout=120,
+                env=_env(rellenos)))
 
         # R3: los dos lotes leen los mismos servidores ya visibles; corren en
         # paralelo (mismo cableado, mismos casos y esperados).
@@ -1021,8 +1038,6 @@ class ServidorPorWorktreeTest(unittest.TestCase):
 
     @classmethod
     def tearDownClass(cls):
-        for p in cls._procs:
-            p.kill(); p.wait()
         cls._tmp.cleanup()
         super().tearDownClass()
 
