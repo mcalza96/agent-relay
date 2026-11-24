@@ -94,20 +94,27 @@ class EstaticoTest(unittest.TestCase):
         self.assertEqual(offenders, [], f"Rutas hardcodeadas fuera de gestion: {offenders[:10]}")
 
     def test_gestion_existe_y_resuelve_por_defecto_a_raiz(self):
-        with tempfile.TemporaryDirectory() as td:
-            self.assertEqual(gestion.raiz_gestion(td), os.path.abspath(td))
-            # con env
-            os.environ["SCRUM_GESTION"] = "gestion"
-            try:
+        # SUITE-SIN-GESTION-REAL: el chokepoint aísla la gestión del checkout
+        # bajo prueba. Se aparta aquí cualquier env SCRUM_GESTION/GESTION
+        # exterior para probar la resolución por defecto (mismo assertion de
+        # siempre), igual que test_rutas_relativas_conservan_padres.
+        sin_env = {k: v for k, v in os.environ.items()
+                   if k not in ("SCRUM_GESTION", "GESTION")}
+        with patch.dict(os.environ, sin_env, clear=True):
+            with tempfile.TemporaryDirectory() as td:
+                self.assertEqual(gestion.raiz_gestion(td), os.path.abspath(td))
+                # con env
+                os.environ["SCRUM_GESTION"] = "gestion"
+                try:
+                    self.assertTrue(gestion.raiz_gestion(td).endswith("/gestion"))
+                finally:
+                    os.environ.pop("SCRUM_GESTION", None)
+                # con .scrum.toml
+                with open(os.path.join(td, ".scrum.toml"), "w", encoding="utf-8") as f:
+                    f.write('gestion = "gestion"\n')
                 self.assertTrue(gestion.raiz_gestion(td).endswith("/gestion"))
-            finally:
-                os.environ.pop("SCRUM_GESTION", None)
-            # con .scrum.toml
-            with open(os.path.join(td, ".scrum.toml"), "w", encoding="utf-8") as f:
-                f.write('gestion = "gestion"\n')
-            self.assertTrue(gestion.raiz_gestion(td).endswith("/gestion"))
-            os.remove(os.path.join(td, ".scrum.toml"))
-            self.assertEqual(gestion.raiz_gestion(td), os.path.abspath(td))
+                os.remove(os.path.join(td, ".scrum.toml"))
+                self.assertEqual(gestion.raiz_gestion(td), os.path.abspath(td))
 
     def test_rutas_relativas_conservan_padres_y_directorios_ocultos(self):
         with tempfile.TemporaryDirectory() as td, patch.dict(os.environ, {k:v for k,v in os.environ.items() if k not in ("SCRUM_GESTION", "GESTION")}, clear=True):
