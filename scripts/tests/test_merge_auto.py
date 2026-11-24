@@ -109,7 +109,7 @@ class MergeAutoTest(unittest.TestCase):
     def test_una_firma_repetida_no_vuelve_a_mergear(self):
         self._firma("po")
         self._firma("tecnica")
-        # Caso real post-merge: el `mergear` llama a `close`, que deja la
+        # Caso real tras el merge: el `mergear` llama a `close`, que deja la
         # entrega en `closed`; `_pedidos_de_pr` ya no la lista y la guarda
         # frena la firma repetida (contrato opción (a) M-3282).
         ruta = self.root / ".lanzar" / f"{PID}.delivery"
@@ -221,7 +221,6 @@ class MergeAutoTest(unittest.TestCase):
             patch.object(dw_cierre, "_candados_borrados", return_value=None),
             patch.object(dw_cierre, "_candados_globales_fusion", return_value=None),
             patch.object(pr_watch, "_gh", side_effect=gh_doble),
-            patch.object(dw_cierre, "_lanzar_main_post_merge"),
             patch.object(dw_cierre, "_actualizar_skill_instalada", return_value=self.nuevo),
             patch.object(dw_gate, "gate", side_effect=AssertionError("omitido: sin suite")),
         ]
