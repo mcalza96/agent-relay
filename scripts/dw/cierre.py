@@ -901,14 +901,86 @@ def retoque(root: str, pr: int, candados_ok: str | None = None, *,
 
 
 
+def _descartar_pendiente(root: str, request_id: str, motivo: str) -> dict:
+    """DESCARTAR-PENDIENTE: retira de la cola un pedido nunca lanzado.
+
+    Sin registro de lanzamiento no hay worktree ni sesión que retirar: basta
+    con sacar el pedido de la cola. Se renombra a `<id>.json.discarded`
+    (paralelo a `.blocked`); `_load_queue` solo mira `*.json`, así que la cola
+    ya no lo lanza. Solo bajo `launch_lock`. Idempotente.
+    """
+    import inbox
+    from datetime import datetime
+    request_id = _id(request_id)
+    base = os.path.join(root, ".lanzar", f"{request_id}.json")
+    actual = next((c for c in (base, base + ".blocked") if os.path.isfile(c)), None)
+    if actual is None:
+        hecho = base + ".discarded"
+        if os.path.isfile(hecho):
+            return json.loads(Path(hecho).read_text())
+        raise ValueError("pedido sin lanzamiento único registrado")
+    data = json.loads(Path(actual).read_text())
+    if data.get("id") != request_id:
+        raise ValueError("el pedido en cola no corresponde")
+    if data.get("status") not in ("pending", "blocked"):
+        raise ValueError(f"el pedido en cola está en «{data.get('status')}»; "
+                         "solo pending o blocked se descarta sin lanzar")
+    data.update(status="discarded", motivo=motivo.strip(),
+                fecha=datetime.now().astimezone().isoformat(timespec="seconds"))
+    inbox.write_request(base + ".discarded", data)
+    os.remove(actual)
+    return data
+
+
 def descartar(root: str, request_id: str, motivo: str, db_path: str) -> dict:
-    """Retira una entrega que no se va a integrar o que un relanzamiento superó: apaga su preview, retira el
+    """Retira un pedido que no se va a integrar: apaga su preview, retira el
     worktree y la rama local (forzado, porque no está integrada) y marca el
-    recibo como descartado. Idempotente: sobre un recibo descartado no hace nada."""
+    recibo como descartado. Idempotente: sobre un recibo descartado no hace nada.
+
+    Sin recibo (dev muerto/idle sin entregar) delega en `entrega.abort`: valida
+    `_idle` y que no haya recibo, retira worktree y rama, y deja el recibo
+    descartado. Con recibo, igual que siempre. Sin registro de lanzamiento
+    (pending/blocked en cola) lo pasa a `.discarded` con su motivo.
+    """
     import inbox
     from datetime import datetime
     if not motivo or not motivo.strip():
         raise ValueError("descartar exige --motivo no vacío")
+    with inbox.launch_lock(root):
+        try:
+            entry = _entry(root, request_id)
+        except ValueError as exc:
+            if str(exc) != "pedido sin lanzamiento único registrado":
+                raise
+            return _descartar_pendiente(root, request_id, motivo)
+        if not receipt(root, request_id).exists():
+            # Sin recibo no hay entrega que retirar: LINEA-REVERT primero
+            # (igual que con recibo) y delegación en abort fuera del candado
+            # (abort toma su propio launch_lock).
+            _revertir_integra(root, entry, "cerrado sin merge")
+            delegar = True
+        else:
+            delegar = False
+    if delegar:
+        from . import entrega as _entrega
+        _entrega.abort(root, request_id, motivo, db_path)
+        with inbox.launch_lock(root):
+            entry = _entry(root, request_id)
+            path = receipt(root, request_id)
+            if path.exists():
+                data = json.loads(path.read_text())
+                if data.get("status") == "descartado":
+                    return data
+                raise ValueError(f"el pedido {request_id} entregó durante el retiro: "
+                                 "repite descartar o cierra la entrega")
+            data = {key: entry[key] for key in ("id", "project", "branch", "base",
+                                                "gestion", "directory", "session")}
+            if entry.get("linea"):
+                data["linea"] = entry["linea"]
+            data.update(status="descartado", motivo=motivo.strip(),
+                        fecha=datetime.now().astimezone().isoformat(timespec="seconds"))
+            inbox.write_request(str(path), data)
+            return data
     with inbox.launch_lock(root):
         entry = _entry(root, request_id)
         path = receipt(root, request_id)
