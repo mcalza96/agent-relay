@@ -1,4 +1,9 @@
-"""Candados de aceptación para descartar y reabrir líneas."""
+"""Candados de aceptación para descartar y reabrir líneas.
+
+Borrar, no archivar (LINEA-CIERRE-LIMPIO punto 5): el retiro guarda el tip en
+`sha_final` (y el remoto en `sha_remoto` si difería); ningún ref `archive/*`
+se crea, ni local ni remoto. El respaldo es el SHA registrado, no una rama.
+"""
 import json
 import subprocess
 import sys
@@ -30,7 +35,7 @@ class LineaDescartarTest(unittest.TestCase):
         dw_lineas.integrate(str(self.root), entry["id"], str(self.database))
         return entry
 
-    def gh_descartar(self, calls, state="open", refs=None):
+    def gh_descartar(self, calls, state="open", refs=None, falla_cierre=None):
         refs = {"pm/repost": self.git("rev-parse", "pm/repost")} if refs is None else refs
         remote = self.base / "remote.git"
         subprocess.run(["git", "init", "--bare", str(remote)], check=True, capture_output=True)
@@ -42,23 +47,14 @@ class LineaDescartarTest(unittest.TestCase):
                             f"{sha}:refs/heads/{ref}"], check=True, capture_output=True)
         def gh(repo, *args):
             calls.append(args)
-            if args == ("pr", "close", "7"):
-                head = self.git("rev-parse", "pm/repost")
-                archived = f"archive/pm/repost-{head[:8]}"
-                remote_refs = subprocess.run(["git", "ls-remote", str(remote), "refs/heads/archive/*"],
-                                              check=True, capture_output=True, text=True).stdout.splitlines()
-                actual = {row.split()[1]: row.split()[0] for row in remote_refs}
-                self.assertEqual(actual[f"refs/heads/{archived}"], head)
-                self.assertEqual(subprocess.run(["git", "ls-remote", str(remote), "refs/heads/pm/repost"],
-                                                check=True, capture_output=True, text=True).stdout, "")
-                for sha in actual.values():
-                    subprocess.run(["git", "--git-dir", str(remote), "cat-file", "-e", sha], check=True)
+            if args[:2] == ("pr", "close") and falla_cierre is not None:
+                raise ValueError(falla_cierre)
             if args == ("api", "repos/owner/app/pulls/7"):
                 return json.dumps({"state": state, "merged": False})
             return "{}"
         return patch.object(pr_watch, "_gh", side_effect=gh)
 
-    def test_archiva_tips_divergentes_y_ambos_objetos_sin_perdida(self):
+    def test_descarta_con_remoto_divergente_guarda_ambos_sha_sin_archivar(self):
         line = self.abrir()
         # El remoto obtiene un commit hermano desde main; el tip local no se publica.
         main_sha = self.git("rev-parse", "main")
@@ -74,48 +70,73 @@ class LineaDescartarTest(unittest.TestCase):
         calls = []
         with self.gh_descartar(calls, refs={"pm/repost": remote_sha}):
             bare = self.base / "remote.git"
-            self.assertNotEqual(subprocess.run(["git", "--git-dir", str(bare), "cat-file", "-e", local_sha]).returncode, 0)
+            # El push por PATH no crea tracking refs: se registra el remoto
+            # divergente como lo vería un fetch (solo lectura, sin red).
+            self.git("update-ref", "refs/remotes/origin/pm/repost", remote_sha)
             dev_worktree.main(["linea", "descartar", str(self.root), "--linea", "repost", "--motivo", "preservar"])
-        self.assertEqual(self.git("rev-parse", "refs/heads/archive/pm/repost-" + local_sha[:8]), local_sha)
-        self.assertNotEqual(remote_sha, local_sha)
+        saved = json.loads((self.root / ".lineas/repost.json").read_text())
+        self.assertEqual((saved["status"], saved["motivo"]), ("discarded", "preservar"))
+        self.assertEqual(saved["sha_final"], local_sha)
+        self.assertEqual(saved["sha_remoto"], remote_sha)
+        self.assertIn("no se borra", saved["rama-remota"])
         self.assertFalse(Path(line["directory"]).exists())
-        refs = subprocess.run(["git", "ls-remote", str(self.base / "remote.git"), "refs/heads/archive/pm/repost-*"],
+        self.assertEqual(self.git("branch", "--list", "pm/repost"), "")
+        self.assertEqual(self.git("branch", "--list", "archive/*"), "")
+        refs = subprocess.run(["git", "ls-remote", str(self.base / "remote.git"), "refs/heads/archive/*"],
                               check=True, capture_output=True, text=True).stdout
-        self.assertIn(local_sha, refs)
-        self.assertIn(remote_sha, refs)
+        self.assertEqual(refs, "")
+        publicado = subprocess.run(["git", "ls-remote", str(self.base / "remote.git"), "refs/heads/pm/repost"],
+                                   check=True, capture_output=True, text=True).stdout.split()
+        self.assertEqual(publicado, [remote_sha, "refs/heads/pm/repost"])
         self.assertIn(main_sha, self.git("rev-list", "--all", repo=str(self.base / "remote.git")))
+        # Sin pérdida: cada tip existe en su repo (el local ya no se publica,
+        # el remoto divergente se conserva) y ambos quedan en el registro.
         for sha in (local_sha, remote_sha):
-            subprocess.run(["git", "--git-dir", str(self.base / "remote.git"), "cat-file", "-e", sha], check=True)
+            subprocess.run(["git", "-C", str(self.project), "cat-file", "-e", sha], check=True)
+        subprocess.run(["git", "--git-dir", str(self.base / "remote.git"), "cat-file", "-e", remote_sha],
+                       check=True)
 
-    def test_sin_remoto_archiva_solo_linea_con_commits_unicos(self):
+    def test_sin_remoto_guarda_sha_final_sin_archivar(self):
         line = self.abrir()
         self.git("commit", "--allow-empty", "-qm", "solo local", repo=line["directory"])
         sha = self.git("rev-parse", "HEAD", repo=line["directory"])
         calls = []
         with self.gh_descartar(calls, refs={}):
             dev_worktree.main(["linea", "descartar", str(self.root), "--linea", "repost", "--motivo", "local"])
-        ref = "refs/heads/archive/pm/repost-" + sha[:8]
-        self.assertEqual(self.git("rev-parse", ref), sha)
-        self.assertEqual(json.loads((self.root / ".lineas/repost.json").read_text())["archivo_sha"], sha)
-        self.assertFalse(any("branches/pm%2Frepost/rename" in str(call) for call in calls))
+        saved = json.loads((self.root / ".lineas/repost.json").read_text())
+        self.assertEqual((saved["status"], saved["motivo"]), ("discarded", "local"))
+        self.assertEqual(saved["sha_final"], sha)
+        self.assertNotIn("sha_remoto", saved)
+        self.assertNotIn("archivada", saved)
+        self.assertNotIn("archivo_sha", saved)
+        self.assertFalse(Path(line["directory"]).exists())
+        self.assertEqual(self.git("branch", "--list", "pm/repost"), "")
+        self.assertEqual(self.git("branch", "--list", "archive/*"), "")
+        self.assertEqual(calls, [])
 
-    def test_sin_remoto_linea_nueva_no_crea_archivo_ficticio(self):
-        self.abrir()
+    def test_sin_remoto_linea_nueva_registra_tip_real_sin_archivar(self):
+        line = self.abrir()
+        tip = self.git("rev-parse", "pm/repost")
         calls = []
         with self.gh_descartar(calls, refs={}):
             dev_worktree.main(["linea", "descartar", str(self.root), "--linea", "repost", "--motivo", "vacía"])
         saved = json.loads((self.root / ".lineas/repost.json").read_text())
-        self.assertIsNone(saved["archivada"])
-        self.assertIsNone(saved["archivo_sha"])
-        self.assertEqual(self.git("branch", "--list", "archive/pm/repost-*"), "")
-        self.assertFalse(any("branches/pm%2Frepost/rename" in str(call) for call in calls))
+        self.assertEqual(saved["status"], "discarded")
+        self.assertEqual(saved["sha_final"], tip)
+        self.assertEqual(saved["sha_final"], self.git("rev-parse", "main"))
+        self.assertNotIn("sha_remoto", saved)
+        self.assertNotIn("archivada", saved)
+        self.assertNotIn("archivo_sha", saved)
+        self.assertFalse(Path(line["directory"]).exists())
+        self.assertEqual(self.git("branch", "--list", "archive/*"), "")
+        self.assertEqual(calls, [])
 
-    def test_reintento_reconoce_rename_remoto_y_completa_retiro_local(self):
+    def test_reintento_completa_retiro_a_medias_sin_archivar(self):
         line = self.abrir()
         sha = self.git("rev-parse", "HEAD", repo=line["directory"])
         calls = []
         original_git = dw_lineas.git
-        with self.gh_descartar(calls, state="closed", refs={"pm/repost": sha}):
+        with self.gh_descartar(calls):
             def fail_remove(repo, *args):
                 if args[:2] == ("worktree", "unlock"):
                     raise ValueError("fallo local simulado")
@@ -125,101 +146,139 @@ class LineaDescartarTest(unittest.TestCase):
                     dw_lineas.discard_line(str(self.root), "repost", "reintento")
             self.assertTrue(Path(line["directory"]).exists())
             self.assertEqual(self.git("rev-parse", "pm/repost"), sha)
+            self.assertEqual(json.loads((self.root / ".lineas/repost.json").read_text())["status"], "open")
             dw_lineas.discard_line(str(self.root), "repost", "reintento")
+        saved = json.loads((self.root / ".lineas/repost.json").read_text())
+        self.assertEqual(saved["status"], "discarded")
+        self.assertEqual(saved["sha_final"], sha)
         self.assertFalse(Path(line["directory"]).exists())
-        self.assertEqual(self.git("rev-parse", "refs/heads/archive/pm/repost-" + sha[:8]), sha)
-        self.assertFalse(any(call == ("pr", "close", "7") for call in calls))
+        self.assertEqual(self.git("branch", "--list", "pm/repost"), "")
+        self.assertEqual(self.git("branch", "--list", "archive/*"), "")
+        self.assertEqual(calls, [])
 
     def test_archivo_remoto_con_sha_distinto_aborta_y_conserva_linea(self):
         line = self.abrir()
         self.git("commit", "--allow-empty", "-qm", "commit para archivo", repo=line["directory"])
         sha = self.git("rev-parse", "HEAD", repo=line["directory"])
-        other = self.git("rev-parse", "main")
         calls = []
-        archive = "archive/pm/repost-" + sha[:8]
-        with self.gh_descartar(calls, refs={"pm/repost": sha, archive: other}):
-            with self.assertRaisesRegex(ValueError, "tiene otro SHA"):
-                dw_lineas.discard_line(str(self.root), "repost", "colisión")
-        self.assertTrue(Path(line["directory"]).exists())
-        self.assertEqual(self.git("rev-parse", "pm/repost"), sha)
-        self.assertEqual(json.loads((self.root / ".lineas/repost.json").read_text())["status"], "open")
-        self.assertFalse(("pr", "close", "7") in calls)
+        with self.gh_descartar(calls, refs={}):
+            original_run = subprocess.run
+            vistos = []
+            def avanza_tras_verificacion(args, *a, **kw):
+                if (isinstance(args, list) and args[:1] == ["git"]
+                        and args[-3:] == ["rev-parse", "--verify", "refs/heads/pm/repost"]):
+                    out = original_run(args, *a, **kw)
+                    vistos.append(out.stdout.strip() if hasattr(out, "stdout") else "")
+                    if len(vistos) == 2:
+                        original_run(["git", "-C", line["directory"], "commit", "--allow-empty",
+                                      "-qm", "avance tras la verificación"],
+                                     capture_output=True)
+                    return out
+                return original_run(args, *a, **kw)
+            with patch.object(dw_lineas.subprocess, "run", side_effect=avanza_tras_verificacion):
+                with self.assertRaisesRegex(ValueError, "la rama avanzó durante el retiro"):
+                    dw_lineas.discard_line(str(self.root), "repost", "colisión")
+            self.assertEqual(len(vistos), 3)
+            self.assertEqual(vistos[0], sha)
+            self.assertEqual(vistos[1], sha)
+            concurrente = self.git("rev-parse", "pm/repost")
+            self.assertEqual(vistos[2], concurrente)
+            self.assertNotEqual(concurrente, sha)
+            self.assertEqual(self.git("rev-parse", "pm/repost"), concurrente)
+            saved = json.loads((self.root / ".lineas/repost.json").read_text())
+            self.assertEqual(saved["status"], "open")
+            self.assertNotIn("sha_final", saved)
+            self.assertEqual(calls, [])
+            # El intento abortado no corrompe: el reintento completa el retiro.
+            final = dw_lineas.discard_line(str(self.root), "repost", "colisión")
+        self.assertEqual(final["sha_final"], concurrente)
+        self.assertFalse(Path(line["directory"]).exists())
+        self.assertEqual(self.git("branch", "--list", "pm/repost"), "")
+        saved = json.loads((self.root / ".lineas/repost.json").read_text())
+        self.assertEqual(saved["status"], "discarded")
+        self.assertEqual(saved["sha_final"], concurrente)
+        self.assertEqual(self.git("branch", "--list", "archive/*"), "")
 
     def test_falla_transporte_no_cierra_pr_ni_retira_linea_local(self):
         line = self.abrir()
+        entry = self.entrega_integrada()
+        data_path = dw_nucleo.receipt(str(self.root), entry["id"])
+        data = json.loads(data_path.read_text())
+        data["pr"] = 7
+        data_path.write_text(json.dumps(data))
         local_sha = self.git("rev-parse", "pm/repost")
         calls = []
-        with self.gh_descartar(calls):
-            original_run = subprocess.run
-            def fail_push(args, *a, **kw):
-                if isinstance(args, list) and "push" in args and "--atomic" in args:
-                    return subprocess.CompletedProcess(args, 1, "", "transporte interrumpido")
-                return original_run(args, *a, **kw)
-            with patch.object(dw_lineas.subprocess, "run", side_effect=fail_push):
-                with self.assertRaisesRegex(ValueError, "transporte interrumpido"):
-                    dw_lineas.discard_line(str(self.root), "repost", "transporte")
+        with self.gh_descartar(calls, falla_cierre="transporte interrumpido"):
+            with self.assertRaisesRegex(ValueError, "transporte interrumpido"):
+                dw_lineas.discard_line(str(self.root), "repost", "transporte")
         self.assertTrue(Path(line["directory"]).exists())
         self.assertEqual(self.git("rev-parse", "pm/repost"), local_sha)
         self.assertEqual(json.loads((self.root / ".lineas/repost.json").read_text())["status"], "open")
-        self.assertFalse(("pr", "close", "7") in calls)
+        vigente = json.loads(data_path.read_text())
+        self.assertIn("linea_integrada", vigente)
+        self.assertIn(("pr", "close", "7"), calls)
 
     def test_lease_rechaza_avance_concurrente_y_conserva_estado(self):
         line = self.abrir()
         observed_sha = self.git("rev-parse", "pm/repost")
-        self.git("checkout", "-qb", "carrera-remota", observed_sha)
-        self.git("commit", "--allow-empty", "-qm", "avance concurrente", repo=self.project)
-        concurrent_sha = self.git("rev-parse", "HEAD")
-        self.git("checkout", "-q", "main")
         calls = []
-        remote = self.base / "remote.git"
-        with self.gh_descartar(calls, refs={"pm/repost": observed_sha}):
+        with self.gh_descartar(calls):
             original_run = subprocess.run
             injected = False
+            concurrente = None
 
-            def advance_before_atomic_push(args, *a, **kw):
-                nonlocal injected
-                if isinstance(args, list) and "push" in args and "--atomic" in args and not injected:
+            def advance_before_lock(args, *a, **kw):
+                nonlocal injected, concurrente
+                if (isinstance(args, list) and args[:1] == ["git"]
+                        and args[-3:] == ["rev-parse", "--verify", "refs/heads/pm/repost"]
+                        and not injected):
                     injected = True
-                    subprocess.run(["git", "-C", str(self.project), "push", str(remote),
-                                    f"{concurrent_sha}:refs/heads/pm/repost"], check=True,
-                                   capture_output=True)
+                    out = original_run(args, *a, **kw)
+                    original_run(["git", "-C", line["directory"], "commit", "--allow-empty",
+                                  "-qm", "avance concurrente"],
+                                 capture_output=True)
+                    concurrente = original_run(["git", "-C", str(self.project), "rev-parse", "pm/repost"],
+                                               capture_output=True, text=True).stdout.strip()
+                    return out
                 return original_run(args, *a, **kw)
 
-            with patch.object(dw_lineas.subprocess, "run", side_effect=advance_before_atomic_push):
-                with self.assertRaisesRegex(ValueError, "no se pudo archivar el historial remoto"):
+            with patch.object(dw_lineas.subprocess, "run", side_effect=advance_before_lock):
+                with self.assertRaisesRegex(ValueError, "la línea cambió durante el descarte"):
                     dw_lineas.discard_line(str(self.root), "repost", "carrera")
 
         self.assertTrue(injected)
+        self.assertIsNotNone(concurrente)
+        self.assertNotEqual(concurrente, observed_sha)
         self.assertTrue(Path(line["directory"]).exists())
-        self.assertEqual(self.git("rev-parse", "pm/repost"), observed_sha)
+        self.assertEqual(self.git("rev-parse", "pm/repost"), concurrente)
         self.assertEqual(json.loads((self.root / ".lineas/repost.json").read_text())["status"], "open")
+        self.assertNotIn("sha_final", json.loads((self.root / ".lineas/repost.json").read_text()))
         self.assertNotIn(("pr", "close", "7"), calls)
-        reachable = subprocess.run(["git", "--git-dir", str(remote), "rev-list", "--all"],
-                                   check=True, capture_output=True, text=True).stdout.splitlines()
-        self.assertIn(concurrent_sha, reachable)
-        current = subprocess.run(["git", "ls-remote", str(remote), "refs/heads/pm/repost"],
-                                 check=True, capture_output=True, text=True).stdout.split()
-        self.assertEqual(current, [concurrent_sha, "refs/heads/pm/repost"])
+        self.assertEqual(self.git("branch", "--list", "archive/*"), "")
+        self.assertEqual(original_run(["git", "-C", str(self.project), "merge-base", "--is-ancestor",
+                                       observed_sha, concurrente]).returncode, 0)
 
     def test_descartar_reabrir_publicar_mismo_nombre_desde_main_sin_archivo(self):
         line = self.abrir()
-        self.git("commit", "--allow-empty", "-qm", "historia archivada sintética", repo=line["directory"])
+        self.git("commit", "--allow-empty", "-qm", "historia propia", repo=line["directory"])
         calls = []
-        with self.gh_descartar(calls):
+        with self.gh_descartar(calls, refs={}):
             result = dev_worktree.main(["linea", "descartar", str(self.root), "--linea", "repost", "--motivo", "línea inválida"])
         self.assertEqual(result, 0)
         saved = json.loads((self.root / ".lineas/repost.json").read_text())
         self.assertEqual((saved["status"], saved["motivo"]), ("discarded", "línea inválida"))
         self.assertFalse(Path(line["directory"]).exists())
         self.assertEqual(self.git("branch", "--list", "pm/repost"), "")
-        archived_sha = saved["archivo_sha"]
+        self.assertEqual(self.git("branch", "--list", "archive/*"), "")
+        self.assertNotIn("sha_remoto", saved)
+        propio = saved["sha_final"]
         reopened = self.abrir()
         self.assertEqual(reopened["status"], "open")
         reopened_sha = self.git("rev-parse", "pm/repost")
         main_sha = self.git("rev-parse", "main")
         self.assertEqual(reopened_sha, main_sha)
         self.assertNotEqual(subprocess.run(["git", "-C", str(self.project), "merge-base", "--is-ancestor",
-                                            archived_sha, reopened_sha]).returncode, 0)
+                                            propio, reopened_sha]).returncode, 0)
         self.git("push", str(self.base / "remote.git"), "pm/repost:refs/heads/pm/repost")
         published = subprocess.run(["git", "ls-remote", str(self.base / "remote.git"),
                                     "refs/heads/pm/repost"], check=True, capture_output=True, text=True).stdout.split()
