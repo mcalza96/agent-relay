@@ -85,6 +85,7 @@ import gestion  # noqa: E402
 import inbox  # noqa: E402
 import pr_watch  # noqa: E402
 import pm_sessions  # noqa: E402
+import proyectos  # noqa: E402
 import roles  # noqa: E402
 import stale_worktrees  # noqa: E402
 import despertar_nucleo as nucleo  # noqa: E402
@@ -1814,6 +1815,14 @@ def sweep_completo(repo: str) -> list[str]:
         costo_fondo.anotar("sweep", root, t0, "error")
         raise
     costo_fondo.anotar("sweep", root, t0, "hizo")
+    # FONDO-UNICO: esta pasada barrió el proyecto (sea por el job único,
+    # por --sweep-kick o a mano): cuenta para el candado «sin barrido en
+    # N vueltas». Best-effort: nunca tumba el barrido.
+    try:
+        turno = proyectos.turno_actual()
+        proyectos.marcar(repo, turno=max(turno, 0))
+    except Exception:
+        pass
     return []
 
 

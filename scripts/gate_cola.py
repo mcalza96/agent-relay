@@ -829,6 +829,26 @@ def avanzar(gestion: str) -> list:
                 hechos.append((pedido["id"], (final or {}).get("estado", estado)))
 
 
+def drenar(gestiones: list[str]) -> list:
+    """Drena en este proceso la cola de cada gestion, una detras de otra.
+
+    Sin worker propio: el drenaje corre en quien llama (el fondo), no lanza
+    `gate_cola.py worker`. Un solo tope global: `avanzar` ya corre hasta
+    `gate_concurrencia` suites a la vez por gestion; al drenar una gestion
+    despues de otra, el proceso nunca tiene mas de `gate_concurrencia` suites
+    en vuelo aunque haya varias gestiones. Best-effort: una gestion rota no
+    tumba el drenaje de las demas.
+    """
+    hechos = []
+    for gestion in gestiones:
+        try:
+            hechos.extend(avanzar(gestion))
+        except Exception as exc:
+            print(f"aviso: no se pudo drenar la cola de {gestion}: {exc}",
+                  file=sys.stderr)
+    return hechos
+
+
 def _candado_worker(gestion: str) -> str:
     return os.path.join(_sesiones(gestion), DIR_WORKER)
 
