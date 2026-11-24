@@ -344,7 +344,30 @@ class PuertoProcesoSesionTest(unittest.TestCase):
                           return_value=SimpleNamespace(proceso_sesion=lambda r=raro: r)):
                 self.assertIsNone(puerto.proceso_sesion(), raro)
 
-    def test_cada_adapter_real_sube_hasta_su_ejecutable(self):
+    def test_primitiva_sube_por_ancestros(self):
+        propios = frozenset({"miexe"})
+        tabla = {1: (0, "init"), 200: (1, "/usr/local/bin/MiExe --resume x"),
+                 300: (200, "python3 firma")}
+        self.assertEqual(puerto.proceso_por_ejecutable(propios, tabla=tabla, yo=300), 200)
+        sin_dueno = {1: (0, "init"), 300: (1, "python3 firma")}
+        self.assertIsNone(puerto.proceso_por_ejecutable(propios, tabla=sin_dueno, yo=300))
+        ajeno = {1: (0, "init"), 200: (1, "otro --resume x"), 300: (200, "python3 firma")}
+        self.assertIsNone(puerto.proceso_por_ejecutable(propios, tabla=ajeno, yo=300))
+
+    def test_primitiva_acepta_lineas_de_ps(self):
+        lineas = ["      1     0 init",
+                  "    200     1 /usr/local/bin/miexe --resume x",
+                  "    300   200 python3 firma"]
+        self.assertEqual(
+            puerto.proceso_por_ejecutable(frozenset({"miexe"}), tabla=lineas, yo=300), 200)
+
+    def test_primitiva_con_ps_roto_falla_cerrado(self):
+        def explota():
+            raise OSError("sin ps")
+        self.assertIsNone(
+            puerto.proceso_por_ejecutable(frozenset({"miexe"}), correr=explota))
+
+    def test_cada_adapter_reconoce_su_ejecutable(self):
         casos = (("opencode", "opencode --resume ses_x"),
                  ("claude", "/usr/local/bin/Claude --resume 59e9d8b2"),
                  ("codex", "codex exec --json"))
@@ -353,24 +376,6 @@ class PuertoProcesoSesionTest(unittest.TestCase):
                 mod = puerto.cargar(ADAPTERS, nombre)
                 tabla = {1: (0, "init"), 200: (1, comando), 300: (200, "python3 firma")}
                 self.assertEqual(mod.proceso_sesion(tabla=tabla, yo=300), 200)
-                sin_dueno = {1: (0, "init"), 300: (1, "python3 firma")}
-                self.assertIsNone(mod.proceso_sesion(tabla=sin_dueno, yo=300))
-
-    def test_cada_adapter_ignora_el_ejecutable_ajeno(self):
-        ajenos = {"opencode": "claude --resume x", "claude": "codex exec",
-                  "codex": "opencode run"}
-        for nombre, comando in ajenos.items():
-            with self.subTest(adapter=nombre), entorno_limpio():
-                mod = puerto.cargar(ADAPTERS, nombre)
-                tabla = {1: (0, "init"), 200: (1, comando), 300: (200, "python3 firma")}
-                self.assertIsNone(mod.proceso_sesion(tabla=tabla, yo=300))
-
-    def test_tabla_acepta_lineas_de_ps(self):
-        mod = puerto.cargar(ADAPTERS, "claude")
-        lineas = ["      1     0 init",
-                  "    200     1 /usr/local/bin/claude --resume x",
-                  "    300   200 python3 firma"]
-        self.assertEqual(mod.proceso_sesion(tabla=lineas, yo=300), 200)
 
 
 class InicioProcesoTest(unittest.TestCase):
