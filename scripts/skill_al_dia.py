@@ -33,11 +33,12 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import roles  # noqa: E402 -- punto único de edición del buzón del rol
 
 REMOTO = "refs/remotes/origin/main"
 RAMA_ESPERADA = "main"
 REMITENTE = "relay"
-DESTINO_BLOQUEO = "PO"
+DESTINO_BLOQUEO = roles.po()
 
 _MENSAJE_ATRASADA = "[bloqueo] skill atrasada en %d commits y no se puede avanzar: %s"
 _MARCA_BLOQUEO = ".skill-al-dia-bloqueo"

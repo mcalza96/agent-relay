@@ -51,6 +51,7 @@ import candados  # noqa: E402
 import harness as puerto  # noqa: E402
 import inbox  # noqa: E402
 import pm_sessions  # noqa: E402
+import roles  # noqa: E402
 import umbrales  # noqa: E402
 import wake_nucleo  # noqa: E402
 import barrido  # noqa: E402
@@ -201,7 +202,7 @@ def vigilar_turnos(h, root: str, en_seco: bool = False,
         sin_s = (ahora - cuando) / umbrales.MS_POR_SEG
         if sin_s <= umbral:
             continue  # actividad fluyendo
-        cands.append((sid, buzones.get(sid) or _lanzar_pm(root).get(sid) or "PO", sin_s))
+        cands.append((sid, buzones.get(sid) or _lanzar_pm(root).get(sid) or roles.po(root), sin_s))
     lines: list[str] = []
     for sid, pm, sin_s in cands:
         minutos = round(sin_s / umbrales.SEG_POR_MIN)
@@ -307,7 +308,7 @@ def avisar_busy_largo(h, root: str, en_seco: bool = False,
             mins = (ahora - inicio) / umbrales.MS_POR_MIN
             if mins < tope:
                 continue
-            cands.append((sid, s.get("buzon") or "PO", herr.get("tool") or "desconocida",
+            cands.append((sid, s.get("buzon") or roles.po(root), herr.get("tool") or "desconocida",
                           inicio, mins))
     asis = al_dueno.asistente(root)
     try:
@@ -332,7 +333,7 @@ def avisar_busy_largo(h, root: str, en_seco: bool = False,
                  f" (>{tope} min), el turno sigue busy. No se aborta:"
                  " revisa la sesión.")
         try:
-            inbox.send(root, "PO", "barrido", texto)
+            inbox.send(root, roles.po(root), "barrido", texto)
         except Exception as e:
             lines.append(f"aviso falló {sid} (PO): {e}")
             continue
@@ -430,7 +431,7 @@ def barrer_forms_colgados(h, root: str, en_seco: bool = False,
                 lines.append(f"avisaría {sid} ({buzon}): form hace {mins:.0f} min sin rol, sin cancelar")
                 continue
             try:
-                inbox.send(root, "PO", "barrido", texto)
+                inbox.send(root, roles.po(root), "barrido", texto)
                 inbox.send(root, asis, "barrido", texto)
             except Exception as e:
                 lines.append(f"aviso falló {sid}: {e}")
@@ -465,7 +466,7 @@ def barrer_forms_colgados(h, root: str, en_seco: bool = False,
         texto = (f"[bloqueo] {sid} ({buzon}): form {fid} hace"
                  f" {mins:.0f} min cancelado sin interrumpir el turno{entregado}.")
         try:
-            inbox.send(root, "PO", "barrido", texto)
+            inbox.send(root, roles.po(root), "barrido", texto)
             inbox.send(root, asis, "barrido", texto)
         except Exception as e:
             lines.append(f"aviso falló {sid} (PO/{asis}): {e}")
@@ -551,7 +552,7 @@ def avisar_terminados(h, root: str, en_seco: bool = False,
         if candidatas is not None and sid not in candidatas and sid not in pendientes:
             continue  # sin cambio ni reintento pendiente desde la pasada previa
         s = info.get(sid, {})
-        buzon = s.get("buzon") or lanzar.get(sid) or "PO"
+        buzon = s.get("buzon") or lanzar.get(sid) or roles.po(root)
         ticket = s.get("ticket") or "?"
         try:
             turno = h.ultimo_turno(sid)
@@ -762,7 +763,7 @@ def reap_borrados(h, root: str, en_seco: bool = False,
             continue
     vigentes: dict = {}
     for buzon in sorted({s.get("buzon") for s in sesiones if s.get("buzon")}):
-        if buzon != "PO" and not buzon.startswith("PM-"):
+        if buzon != roles.po(root) and not buzon.startswith("PM-"):
             continue
         try:
             vigentes[buzon] = h.encontrar(root, buzon)
@@ -805,7 +806,7 @@ def reap_borrados(h, root: str, en_seco: bool = False,
             continue  # alguien trabaja en ella
         if _reciente(sid):
             continue  # termino y se proceso, pero lleva trabajo actualmente
-        devs.append((sid, (info.get(sid) or {}).get("buzon") or lanzar.get(sid) or "PO"))
+        devs.append((sid, (info.get(sid) or {}).get("buzon") or lanzar.get(sid) or roles.po(root)))
     pms: list[tuple[str, str, str]] = []
     for buzon in sorted(vigentes):
         nueva = vigentes[buzon]

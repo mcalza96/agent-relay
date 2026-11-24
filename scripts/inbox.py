@@ -19,7 +19,7 @@ import unicodedata
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 
-import gate_cola, pm_sessions
+import gate_cola, pm_sessions, roles
 import umbrales
 import al_dueno
 from dw.congela import exigir_descongelado
@@ -1006,7 +1006,7 @@ def _vigilancia(root: str, gestion: str, today: datetime.datetime, estado: dict,
         quieto = (ahora - reg["visto"]) / 60
         lineas.append(f"vigilancia: {ticket} ({epic}) quieto hace {quieto:.0f} min: {motivo}")
         if quieto >= u["dp_stop_min"] and not reg.get("po"):
-            send(root, "PO", "check",
+            send(root, roles.po(root), "check",
                  f"[bloqueo] {ticket} ({epic}) quieto hace {quieto:.0f} min: {motivo} "
                  "Revisa su STATUS o reasígnalo.")
             reg["po"] = True
@@ -1085,7 +1085,7 @@ def _enjambre(root: str, gestion: str, today: datetime.datetime, db, estado: dic
     firma = "|".join(abiertos)
     if enj.get("firma") == firma:
         return [base + "; ya avisado, no se repite"], []
-    send(root, "PO", "check",
+    send(root, roles.po(root), "check",
          f"[bloqueo] enjambre ocioso: sin dev corriendo y sin actividad PM hace {quieto:.0f} min; "
          f"abiertos/pending: {', '.join(abiertos)}. Revisa las oportunidades o reasigna.")
     enj["firma"] = firma
@@ -1165,7 +1165,7 @@ def _pms_libres(root: str, db) -> list[str]:
     en revisión se congela la línea, no el trabajo.
     """
     return sorted(pm for pm in mailboxes(root)
-                  if pm != "PO" and pm_sessions.managed(pm))
+                  if pm != roles.po(root) and pm_sessions.managed(pm))
 
 
 def _minutos(texto: str, today: datetime.datetime) -> float | None:
@@ -1338,7 +1338,7 @@ def _oportunidades(root: str, gestion: str, today: datetime.datetime, db, estado
             detalle = " · ".join(texto for texto, _ in items)
             if cupo[0]:
                 detalle += f" · cupo ocioso: {cupo[0]}"
-            send(root, "PO", "check", f"[oportunidades] ({len(items)}): {detalle}")
+            send(root, roles.po(root), "check", f"[oportunidades] ({len(items)}): {detalle}")
             opo["firma"] = firma
             flags.append(f"PO: [oportunidades] {len(items)} items "
                          f"({', '.join(etiqueta for _, etiqueta in items)})")

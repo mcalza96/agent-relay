@@ -85,6 +85,7 @@ import gestion  # noqa: E402
 import inbox  # noqa: E402
 import pr_watch  # noqa: E402
 import pm_sessions  # noqa: E402
+import roles  # noqa: E402
 import stale_worktrees  # noqa: E402
 import despertar_nucleo as nucleo  # noqa: E402
 import umbrales  # noqa: E402
@@ -253,12 +254,12 @@ def alert_failed(db: sqlite3.Connection, root: str, pm: str, sid: str) -> str | 
     except FileNotFoundError:
         pass
     wake_nucleo.log(root, pm, f"{mark}: {failed[1]}")
-    if pm == "PO":
+    if pm == roles.po(root):
         # 2026-11-13..16: el PO caído se avisaba a sí mismo; cada aviso lo despertaba, el turno
         # volvía a fallar y dejó 673 «PO no responde» en su buzón. Queda en el log, nada más.
         return mark
     unread = [m.id for m in inbox.messages(root, pm) if m.unread]
-    inbox.send(root, "PO", "barrido",
+    inbox.send(root, roles.po(root), "barrido",
                f"[bloqueo] {pm} no responde: su sesión {sid} terminó su último turno con error ({failed[1]}). "
                f"Tiene {len(unread)} sin leer. Despertarla de nuevo falla igual: relánzalo en una "
                f"sesión registrada con wake.py --pm y --reemplazar {sid}.")
@@ -370,7 +371,7 @@ def _resolve_pm(db: sqlite3.Connection, root: str, sid: str, title: str | None,
     # 2) addressee del dev — solo si es PM/PO, no "dev"
     try:
         pm = addressee(db, sid)
-        if pm and (pm.startswith("PM-") or pm == "PO"):
+        if pm and (pm.startswith("PM-") or pm == roles.po(root)):
             return pm
     except Exception:
         pass
@@ -378,7 +379,7 @@ def _resolve_pm(db: sqlite3.Connection, root: str, sid: str, title: str | None,
     if parent_id:
         try:
             pm2 = addressee(db, parent_id)
-            if pm2 and (pm2.startswith("PM-") or pm2 == "PO"):
+            if pm2 and (pm2.startswith("PM-") or pm2 == roles.po(root)):
                 return pm2
         except Exception:
             pass
@@ -411,7 +412,7 @@ def _resolve_pm(db: sqlite3.Connection, root: str, sid: str, title: str | None,
                                     return m.group(0)
                 except Exception:
                     continue
-    return "PO"
+    return roles.po(root)
 
 # --- REAP-COSTO: destino, cursor incremental y registro de pasadas -----------
 
@@ -974,7 +975,7 @@ def avisar_busy_largo(repo: str, db_path: str = DB, en_seco: bool = False,
                          f" hace {mins:.0f} min, sin abortar")
             continue
         try:
-            inbox.send(root, "PO", "barrido", texto)
+            inbox.send(root, roles.po(root), "barrido", texto)
         except Exception as e:
             lines.append(f"aviso falló {sid} (PO): {e}")
             continue
@@ -1119,7 +1120,7 @@ def barrer_forms_colgados(repo: str, db_path: str = DB, en_seco: bool = False,
                     lines.append(f"avisaría {sid} ({buzon}): question hace {mins:.0f} min sin rol, sin cancelar")
                     continue
                 try:
-                    inbox.send(root, "PO", "barrido", texto)
+                    inbox.send(root, roles.po(root), "barrido", texto)
                     inbox.send(root, "claude", "barrido", texto)
                 except Exception as e:
                     lines.append(f"aviso falló {sid}: {e}")
@@ -1147,7 +1148,7 @@ def barrer_forms_colgados(repo: str, db_path: str = DB, en_seco: bool = False,
             texto = (f"[bloqueo] {sid} ({buzon}/{nomb}): form {fid} kind=question hace"
                      f" {mins:.0f} min cancelado sin interrumpir el turno; no leídos entregados.")
             try:
-                inbox.send(root, "PO", "barrido", texto)
+                inbox.send(root, roles.po(root), "barrido", texto)
                 inbox.send(root, "claude", "barrido", texto)
             except Exception as e:
                 lines.append(f"aviso falló {sid} (PO/claude): {e}")
@@ -1233,7 +1234,7 @@ def _dev_delete_candidates(db: sqlite3.Connection, root: str,
         try:
             pm = _resolve_pm(db, root, sid, title, parent)
         except Exception:
-            pm = "PO"
+            pm = roles.po(root)
         out.append((sid, pm))
     return out
 
@@ -1287,7 +1288,7 @@ def _pm_delete_candidates(db: sqlite3.Connection, root: str,
     if ahora_ms is None:
         ahora_ms = umbrales.ahora_ms()
     inactividad = umbrales.leer(root)["inactividad_min"]
-    boxes = [pm for pm in inbox.mailboxes(root) if pm == "PO" or pm.startswith("PM-")]
+    boxes = [pm for pm in inbox.mailboxes(root) if pm == roles.po(root) or pm.startswith("PM-")]
     rows = _read_rows(db)
     ident: dict = {}
     todas: dict[str, list[str]] = {}
@@ -1457,7 +1458,7 @@ def sweep(repo: str, now: float | None = None, idle: float | None = None,
         pass
     paused = inbox.pause(root)
     if paused and not paused["owner"] and wake_nucleo._once(root, f"pausa-sin-dueno {wake_nucleo._mtime(root, '.pausa')}"):
-        inbox.send(root, "PO", "barrido", "[bloqueo] inbox/.pausa no dice quién la tiene: nadie "
+        inbox.send(root, roles.po(root), "barrido", "[bloqueo] inbox/.pausa no dice quién la tiene: nadie "
                    "vigila que avance. Escribe en su primera línea `<PM> <ticket>` o quítala.")
         done.append("pause without owner, the PO was told")
     db = sqlite3.connect(f"file:{DB}?mode=ro", uri=True)
@@ -1486,7 +1487,7 @@ def sweep(repo: str, now: float | None = None, idle: float | None = None,
                 continue
             if NUDGE_MARK in last_prompt(db, sid):
                 if owner and idle_for >= pausa_alerta and wake_nucleo._once(root, f"pausa-idle {sid} {idle_since(db, sid)}"):
-                    inbox.send(root, "PO", "barrido",
+                    inbox.send(root, roles.po(root), "barrido",
                                f"[bloqueo] Pausa activa ({paused['ticket']}) y su dueño {pm} lleva "
                                f"{idle_for / umbrales.SEG_POR_MIN:.0f} min idle tras el empujón: nadie más puede "
                                f"trabajar. Revisa su sesión registrada {sid}.")
@@ -1533,14 +1534,14 @@ def sweep(repo: str, now: float | None = None, idle: float | None = None,
     for notice in pr_watch.scan(repo):
         wake_nucleo.log(root, "prs", notice)
         done.append(notice)
-    if any(m.unread for m in inbox.messages(root, "PO")):
+    if any(m.unread for m in inbox.messages(root, roles.po(root))):
         with closing(sqlite3.connect(f"file:{DB}?mode=ro", uri=True)) as check:
-            po = find_session(check, root, "PO")
+            po = find_session(check, root, roles.po(root))
             ready = po and not busy(check, po)
         if ready:
             # No retener el barrido esperando un turno. run conserva candado y dedup
             # normales; el watcher y el siguiente barrido atienden lo que llegue busy.
-            done.append("PO " + run(root, "PO", send=send))
+            done.append(roles.po(root) + " " + run(root, roles.po(root), send=send))
     return done
 
 def reap(repo: str, older: float = 24.0) -> list[str]:

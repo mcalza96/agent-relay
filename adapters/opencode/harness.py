@@ -44,6 +44,7 @@ import harness as puerto  # noqa: E402
 import archivo_sesiones  # noqa: E402
 import inbox  # noqa: E402
 import pm_sessions  # noqa: E402
+import roles  # noqa: E402
 import umbrales  # noqa: E402
 import wake_nucleo  # noqa: E402
 
@@ -332,7 +333,7 @@ class Opencode(puerto.Harness):
                     if sid not in lanzar:
                         continue  # sin registro de lanzamiento en este buzon: no es de aqui
                     rol = "dev"
-                    buzon = buzones.get(sid) or lanzamientos.get(sid, {}).get("pm") or "PO"
+                    buzon = buzones.get(sid) or lanzamientos.get(sid, {}).get("pm") or roles.po(root)
                     ticket = (wake_nucleo._ticket_from_title(titulo)
                               or lanzamientos.get(sid, {}).get("ticket"))
                 out.append({"id": sid, "rol": rol, "buzon": buzon, "ticket": ticket,
@@ -820,7 +821,7 @@ def _pty_avisar_po(root: str, pid: int, texto: str, en_seco: bool) -> str:
         return ""
     if en_seco:
         return f"pty {pid}: bloquearia al PO ({texto})"
-    inbox.send(root, "PO", "vigilante", f"[bloqueo] pty {pid}: {texto}. "
+    inbox.send(root, roles.po(root), "vigilante", f"[bloqueo] pty {pid}: {texto}. "
                "El daemon no se puede reiniciar solo: revisa la maquina.")
     with open(marca, "w", encoding="utf-8") as f:
         f.write(str(pid) + "\n")

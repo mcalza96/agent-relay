@@ -250,15 +250,24 @@ def _decisiones_entrega(reporte: Path | None, shas: tuple = ()) -> tuple[str | N
 
 
 def _avisar_pr_al_po(root: str, entry: dict, data: dict) -> str | None:
-    """Aviso «PR listo» a las firmas de `politica(project, ui)` vía `_FIRMAS` (TECNICA-DIRECTA).
+    """El aviso «PR listo» lo emite registrar-pr a quien firma, no el PM a mano (dueño, 2026-11-13).
 
-    Sin UI va a `tecnica` (+ aviso informativo al PO); con UI, a `po` y
-    `tecnica`; sin dato de UI, fail-closed a todas las firmas de
-    `merge_autoriza`. Usa el token de pr_watch: idempotente, sin duplicados.
+    TECNICA-DIRECTA (dueño, 2026-11-23): el `[encargo]` va a los buzones de
+    `politica(project, ui=_ui_de_pr(root, pr))` vía los buzones del rol
+    (`roles`). Sin UI (registro
+    con `--sin-preview`) va a `tecnica`; con UI a `po` y `tecnica`; sin dato de
+    UI (None) fail-closed a todas las firmas de `merge_autoriza`. Sin UI el PO
+    recibe además un aviso informativo (nunca un encargo). Ningún buzón literal
+    en el código: todo sale de `roles` y la política.
+
+    Usa el mismo token que pr_watch, que así lo reconoce como entregado y no lo duplica.
+    El aviso al PO sin UI lleva el mismo token para que el barrido lo dé por
+    entregado. Idempotente: un segundo registrar-pr del mismo head no vuelve a avisar.
     """
     import inbox
     import pr_watch
-    from .aprobaciones import _FIRMAS, _ui_de_pr, politica
+    from .aprobaciones import _ui_de_pr, politica
+    import roles
     token = f"[pr:{data['pr_repo']}#{data['pr']}@{data['pr_head']}]"
     if pr_watch._already_delivered(Path(root), token):
         return None
@@ -287,16 +296,17 @@ def _avisar_pr_al_po(root: str, entry: dict, data: dict) -> str | None:
              + f"Este aviso no autoriza el merge. {token}")
     ui = _ui_de_pr(root, data["pr"])
     firmas = politica(entry["project"], ui=(ui is not False))
+    buzones = {"po": roles.po(root), "tecnica": roles.tecnica(root)}
     mid = None
     for firma in firmas:
-        enviado = inbox.send(root, _FIRMAS[firma], "registrar-pr", texto)
+        enviado = inbox.send(root, buzones[firma], "registrar-pr", texto)
         if mid is None:
             mid = enviado
     if ui is False:
         # Sin UI el PO no firma ni revisa preview: solo constancia. Etiqueta
         # [aviso] (informativa, no un encargo): [estado] no existe en
         # inbox.ETIQUETAS y send la rechazaría.
-        inbox.send(root, _FIRMAS["po"], "registrar-pr",
+        inbox.send(root, roles.po(root), "registrar-pr",
                    f"[aviso] PR #{data['pr']} registrado sin UI "
                    f"{alcance}head {data['pr_head'][:12]}). "
                    f"Sin preview (--sin-preview): el encargo fue a la firma tecnica; "

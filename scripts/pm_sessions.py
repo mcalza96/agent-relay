@@ -15,6 +15,7 @@ import tempfile
 import uuid
 
 import gestion
+import roles
 
 
 def _anotar_relevo(root: str, pm: str, old: str, new: str) -> None:
@@ -29,7 +30,7 @@ REGISTRY = ".pm-sessions.json"
 
 
 def managed(pm: str) -> bool:
-    return pm == "PO" or pm.startswith("PM-")
+    return pm == roles.po() or pm.startswith("PM-")
 
 
 def registry(root: str) -> dict:

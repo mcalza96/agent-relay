@@ -32,8 +32,7 @@ human decision at every step.
 | Role | Who | Does | Does NOT |
 |---|---|---|---|
 | Stakeholder | The human | Prioritizes, decides, accepts | Edit the board rows of others |
-| Auditor | One agent session, optional, outside the flow and without a mailbox | Measures the runtime's records when the human asks (or every few hours) and reports to the human with evidence | Receive progress reports, prioritize, assign, launch devs, kill processes, edit code |
-| PO | Agente responsable del producto, bajo las decisiones del dueño | Revisa alcance, prioridad y dependencias; presenta localhost al dueño (también lo que un dev no pudo verificar sin login: `sesion-solo-po`), ejecuta merge y cierre de preview/worktree con gate integrado | Sustituir la verificación técnica del PM |
+| PO (técnico) | La sesión de claude: un solo rol de producto y técnica, bajo las decisiones del dueño | Producto y técnica: prioriza, asigna, acepta tickets, decide Files y candados, firma, presenta localhost al dueño (también lo que un dev no pudo verificar sin login: `sesion-solo-po`), ejecuta merge y cierre de preview/worktree con gate integrado | Decidir por el dueño; firmar dos veces el mismo PR |
 | PM | Sesión principal persistente e independiente (o el humano) | Escribe tickets, verifica commits y reportes, sube la rama revisada y abre el PR; actualiza closed con evidencia del cierre del PO | Implementar lo que revisa o hacer merge a main |
 | Dev | A fresh agent session for **one** task (one-shot) | Implementa, prueba, hace commits en su worktree y entrega SHA, reporte y bitácora | Hacer push, abrir PR, hacer merge o cerrar su ticket |
 | Gate | Tests, scripts, hidden evaluation sets | Mechanical verdict | Get changed by the dev it judges |
@@ -183,18 +182,18 @@ pending → in progress → reported → closed
     PR ya resuelto por línea. Luego hace push de la rama, abre el
     PR y registra su identidad/head real con `registrar-pr`: corre el gate sobre el head exacto
     y en rojo no registra; el verde por árbol lo reutiliza `mergear` sin re-correr. `registrar-pr`
-    avisa al PO (el PM no escribe ese aviso); el PO autoriza y ejecuta el merge a main.
+    avisa al PO (el PM no escribe ese aviso); el PO firma con la firma única del rol y `mergear` ejecuta el merge a main.
     El PO levanta la vista previa localhost del SHA del PR con un comando,
     `dev_worktree.py preview <gestion/inbox> --pr <N>`: reutiliza la registrada o arranca, espera y
     registra una nueva (`references/pr-preview.md`).
-    Con las firmas que exija `merge_autoriza` (mergear las verifica sobre el SHA exacto) hace merge y cierre en un comando, `dev_worktree.py mergear <gestion/inbox> --pr <N>`
+    Con la firma del rol sobre el SHA exacto (sin UI basta la firma técnica más el gate; con UI el rol firma tras presentar el preview; nunca dos firmas del mismo actor) hace merge y cierre en un comando, `dev_worktree.py mergear <gestion/inbox> --pr <N>`
     (mergea solo el head revisado, cierra y avisa al PM para marcar closed; con el PR de una línea
     cierra la línea entera). Antes del merge exige que el head contenga origin/main y pase el gate;
     si main avanzó, mergear la integra sola (fusiona main y regatea si hay solape); la PR vuelve al PM
     solo si mergear rechaza por conflicto de texto. Es la única entrada a main: la guarda bloquea `gh pr merge` y `git push`
-    a main de la aplicación. Un retoque propio del PO es un PR contra main sin pedido: `mergear --pr <N>`
-    lo integra si agrega hasta 150 líneas y su head pasa el gate; más grande, va a un PM como pedido
-    (dueño, 2026-11-16). A mano, tras el merge, apaga su
+    a main de la aplicación. No hay retoque propio: un PR sin pedido no mergea; `mergear --pr <N>`
+    sin pedido registrado rechaza y manda a crear el pedido, y todo cambio del rol va como pedido
+    a un PM (dueño, 2026-11-24). A mano, tras el merge, apaga su
     preview, sincroniza main y ejecuta
     `dev_worktree.py cerrar <gestion/inbox> --pedido <ID> --integrado <SHA> --sincronizar`:
     exige sesión idle, entrega integrada y gate verde del SHA actual antes de eliminar worktree

@@ -36,9 +36,9 @@ class RojoSinFixTest(unittest.TestCase):
             "import unittest, src\nclass B(unittest.TestCase):\n    def test_existe(self): self.assertTrue(callable(src.f))\n")})
         self.lock = patch.dict(os.environ, {"VERIFICAR_COMMIT_LOCK_DIR": str(Path(self.tmp.name) / "candado")})
         self.lock.start()
+        self.addCleanup(self.lock.stop)  # R3: se restaura aunque setUp falle después
 
     def tearDown(self):
-        self.lock.stop()
         self.tmp.cleanup()
 
     def git(self, *args):
@@ -159,9 +159,9 @@ class SinRojoSubcomandoTest(unittest.TestCase):
         self.git("remote", "add", "origin", str(self.repo))
         self.lock = patch.dict(os.environ, {"VERIFICAR_COMMIT_LOCK_DIR": str(base / "candado")})
         self.lock.start()
+        self.addCleanup(self.lock.stop)  # R3: se restaura aunque setUp falle después
 
     def tearDown(self):
-        self.lock.stop()
         self.tmp.cleanup()
 
     def git(self, *args):
@@ -217,32 +217,36 @@ class SinRojoSubcomandoTest(unittest.TestCase):
         self.base_sin_tests()
         return self.cabeza_en_rama({"src.py": "def f(): return 2\n", "testx.py": TEST_QUE_DETECTA})
 
-    def test_sin_rojo_llega_por_subcomando_base_vacia(self):
+    def test_sin_pedido_y_sin_rojo_se_rechaza_en_subcomando_base_vacia(self):
+        # PO-TECNICO punto 3 (enmienda 15:0x): sin pedido no hay retoque, así que
+        # --sin-rojo ya no llega al rojo: el subcomando rechaza antes con el
+        # mensaje que manda a crear el pedido con un PM.
         head = self.cabeza_vacia_real()
-        rc, data, _ = self.por_argv(head, ["--pr", "7", "--sin-rojo", "solo formato"])
-        self.assertEqual(rc, 0)
-        self.assertTrue(data["retoque"])
-        self.assertEqual(data["sin_rojo"], "solo formato")
+        rc, data, err = self.por_argv(head, ["--pr", "7", "--sin-rojo", "solo formato"])
+        self.assertEqual(rc, 2)                                   # antes: 0
+        self.assertIsNone(data)                                   # antes: data["retoque"] es True
+        self.assertIn("sin pedido: no hay retoque propio; crea el pedido con un PM", err)  # antes: sin_rojo == "solo formato"
 
     def test_subcomando_rechaza_base_vacia_sin_motivo(self):
         head = self.cabeza_vacia_real()
         rc, data, err = self.por_argv(head, ["--pr", "7"])
         self.assertEqual(rc, 2)
         self.assertIsNone(data)
-        self.assertRegex(err, "no agrega ni modifica tests ejecutables.*--sin-rojo")
+        self.assertIn("sin pedido: no hay retoque propio; crea el pedido con un PM", err)  # antes: "no agrega ni modifica tests ... --sin-rojo"
 
-    def test_subcomando_cubre_rojo_pasa_en_base(self):
+    def test_subcomando_cubre_rechazo_sin_pedido(self):
         head = self.cabeza_en_rama({"src.py": "def f(): return 2\n", "test_src.py": TEST_TAUTOLOGICO})
         rc, data, err = self.por_argv(head, ["--pr", "7"])
         self.assertEqual(rc, 2)
         self.assertIsNone(data)
-        self.assertIn("los tests del PR pasan sobre la base", err)
+        self.assertIn("sin pedido: no hay retoque propio; crea el pedido con un PM", err)  # antes: "los tests del PR pasan sobre la base"
 
-    def test_sin_rojo_perdona_gate_que_pasa_en_base(self):
+    def test_sin_rojo_no_perdona_rechazo_sin_pedido(self):
         head = self.cabeza_en_rama({"src.py": "def f(): return 2\n", "test_src.py": TEST_TAUTOLOGICO})
-        rc, data, _ = self.por_argv(head, ["--pr", "7", "--sin-rojo", "refactor sin cambio de comportamiento"])
-        self.assertEqual(rc, 0)
-        self.assertEqual(data["sin_rojo"], "refactor sin cambio de comportamiento")
+        rc, data, err = self.por_argv(head, ["--pr", "7", "--sin-rojo", "refactor sin cambio de comportamiento"])
+        self.assertEqual(rc, 2)                                   # antes: 0
+        self.assertIsNone(data)                                   # antes: sin_rojo == "refactor sin cambio de comportamiento"
+        self.assertIn("sin pedido: no hay retoque propio; crea el pedido con un PM", err)
 
     def test_sin_rojo_con_pedido_se_rechaza(self):
         rc, data, err = self.por_argv("0" * 40, ["--pedido", "T-1--PM-test--001", "--sin-rojo", "m"])
