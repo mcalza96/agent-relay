@@ -23,6 +23,7 @@ import gate_cola, pm_sessions
 import umbrales
 import al_dueno
 from dw.congela import exigir_descongelado
+from dw.pr_mergeada import _aviso_pr
 # Elegibilidad en un solo lugar (CUPO-OCIOSO R4). El tope único lo lee
 # lanzables de wake_nucleo.MAX_GLOBAL; CUPO_TOPE_DEV se borró de aquí y de allí.
 from lanzables import (_archivos_ticket, _deps_fila,
@@ -1276,6 +1277,7 @@ def _oportunidades(root: str, gestion: str, today: datetime.datetime, db, estado
              f"--linea {nombre} --integrado {sha_main} --sincronizar", str(nombre)))
 
     ahora = today.timestamp()
+    mergeadas: dict = {}  # una sola consulta gh por PR durante la pasada
     for t in sorted({t for t, cs in por_ticket.items()
                       if any(_empieza(_estado(c), "reported") for _, c in cs)}):
         epic, celdas = por_ticket[t][0]
@@ -1295,9 +1297,7 @@ def _oportunidades(root: str, gestion: str, today: datetime.datetime, db, estado
             continue
         if quieto <= umbral_espera: continue
         items.append(
-            (f"espera: PR #{datos['pr']} ({ticket or pid}) registrado hace {quieto:.0f} min "
-             f"sin merge. Accion: avisa a claude para que revise y mergee "
-             f"(el PO no mergea)", f"PR #{datos['pr']}"))
+            _aviso_pr(root, pid, datos, ticket, quieto, mergeadas))
 
     items.extend(items_q)
 
