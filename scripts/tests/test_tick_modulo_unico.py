@@ -6,16 +6,30 @@ Al correr `adapters/opencode/lanzar.py` como script, el núcleo se carga como
 segunda copia de scripts/lanzar.py con PROPIO = None: los pedidos sin campo
 harness quedan «desconocido», cuentan para el cupo y el tick lo ve lleno
 (medido el 2026-11-23: 10/10 con 3 devs vivos, despacho detenido).
+
+Desde este ticket el núcleo se registra a sí mismo en `sys.modules["lanzar"]`:
+el adapter ya no inyecta nada y cualquier nombre de carga da la misma copia.
+Además, el cupo lleno deja rastro en tick.log (antes salía en silencio).
 """
+import json
 import os
+import sqlite3
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
+from unittest import mock
 
 from integracion import integracion
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+SCRIPTS = os.path.abspath(os.path.join(HERE, ".."))
+sys.path.insert(0, SCRIPTS)
+sys.path.insert(0, os.path.join(HERE, "../../adapters/opencode"))  # inyecta _reconcile_claims
+import lanzar  # noqa: E402  (el adapter devuelve el núcleo)
+import wake_nucleo  # noqa: E402
+
 ADAPTER = os.path.normpath(os.path.join(HERE, "../../adapters/opencode/lanzar.py"))
 
 # Igual que el plugin: el adapter corre como __main__ y él mismo antepone scripts/.
@@ -30,6 +44,30 @@ import lanzar
 print(lanzar is sys.modules["lanzar_nucleo"], lanzar.PROPIO)
 """
 
+# Núcleo cargado como `lanzar_nucleo` SIN la línea del adapter. Si
+# `estado_pedido` resolviera `lanzar` a una segunda copia, usaría el puerto
+# real contra la DB (sesión muerta → «terminal») en vez del puerto del núcleo.
+SONDA_NUCLEO = """
+import importlib.util, json, os, sys
+sys.path.insert(0, {scripts!r})
+spec = importlib.util.spec_from_file_location(
+    "lanzar_nucleo", os.path.join({scripts!r}, "lanzar.py"))
+nucleo = importlib.util.module_from_spec(spec)
+sys.modules["lanzar_nucleo"] = nucleo
+spec.loader.exec_module(nucleo)
+
+class PuertoVivo:
+    def activas(self, root, entradas):
+        return entradas
+
+nucleo._puerto = lambda entry, root, **kw: PuertoVivo()
+
+import wake_nucleo
+with open({entrada!r}, encoding="utf-8") as f:
+    entry = json.load(f)
+print(wake_nucleo.estado_pedido(entry, {root!r}, db_path={db!r}))
+"""
+
 
 @integracion
 class TickModuloUnico(unittest.TestCase):
@@ -39,6 +77,87 @@ class TickModuloUnico(unittest.TestCase):
                                  capture_output=True, text=True, timeout=120)
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertEqual(out.stdout.strip().splitlines()[-1], "True opencode", out.stdout + out.stderr)
+
+    def test_pedido_sin_harness_en_nucleo_renombrado_no_es_desconocido(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = os.path.join(tmp.name, "inbox")
+        qdir = os.path.join(root, ".lanzar")
+        os.makedirs(qdir)
+        # Pedido histórico: sin campo `harness`, con sesión muerta en la DB.
+        entry = {"id": "p-viejo", "pm": "PM-a", "ticket": "T-viejo",
+                 "session": "ses-muerta", "title": "dev T-viejo [p-viejo]",
+                 "status": "launching"}
+        with open(os.path.join(qdir, "log"), "w", encoding="utf-8") as f:
+            f.write(json.dumps(entry) + "\n")
+        with open(os.path.join(tmp.name, "entrada.json"), "w", encoding="utf-8") as f:
+            json.dump(entry, f)
+        db = os.path.join(tmp.name, "opencode.db")
+        con = sqlite3.connect(db)
+        con.execute("CREATE TABLE session_v2 (id TEXT PRIMARY KEY, "
+                    "time_busy INTEGER, time_idle INTEGER)")
+        con.execute("INSERT INTO session_v2 VALUES ('ses-muerta', 0, 5)")
+        con.commit()
+        con.close()
+        sonda = SONDA_NUCLEO.format(scripts=SCRIPTS,
+                                   entrada=os.path.join(tmp.name, "entrada.json"),
+                                   root=root, db=db)
+        with tempfile.TemporaryDirectory() as cwd:
+            out = subprocess.run([sys.executable, "-c", sonda], cwd=cwd,
+                                 capture_output=True, text=True, timeout=120)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        # Con la segunda copia el puerto real diría «terminal»; con la copia
+        # única se usa el puerto del núcleo y el pedido queda «vivo».
+        self.assertEqual(out.stdout.strip().splitlines()[-1], "vivo",
+                         out.stdout + out.stderr)
+
+
+class CupoLlenoRastroTest(unittest.TestCase):
+    """El cupo lleno escribe el conteo en tick.log y no repite sin cambios."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = os.path.join(self.tmp.name, "inbox")
+        os.makedirs(self.root, exist_ok=True)
+        self.entradas = [{"id": f"p{i}"} for i in range(lanzar.MAX_GLOBAL)]
+        self.estados = {e["id"]: "vivo" for e in self.entradas}
+        parches = (
+            mock.patch.object(
+                lanzar, "_active_counts",
+                side_effect=lambda root, db_path=None: (len(self.entradas), {}, self.entradas)),
+            mock.patch.object(lanzar, "_reconcile_claims", return_value=None),
+            mock.patch.object(
+                wake_nucleo, "estado_pedido",
+                side_effect=lambda e, root, db_path=None, puerto=None: self.estados[e["id"]]),
+        )
+        for parche in parches:
+            parche.start()
+            self.addCleanup(parche.stop)
+
+    def _lineas(self):
+        p = Path(self.root, ".lanzar", "tick.log")
+        return p.read_text(encoding="utf-8").splitlines() if p.exists() else []
+
+    def _intenta(self):
+        return lanzar.try_launch_one(self.root, runner=lambda *a: None)
+
+    def test_tope_lleno_deja_conteo_y_no_repite_sin_cambios(self):
+        self.estados["p0"] = "desconocido"
+        self.assertIsNone(self._intenta())
+        lineas = self._lineas()
+        self.assertEqual(len(lineas), 1, lineas)
+        self.assertIn(f"cupo lleno {lanzar.MAX_GLOBAL}/{lanzar.MAX_GLOBAL}", lineas[0])
+        self.assertIn("1 en desconocido", lineas[0])
+
+        self.assertIsNone(self._intenta())
+        self.assertEqual(len(self._lineas()), 1)  # sin cambios: línea nueva no
+
+        self.estados["p1"] = "desconocido"  # cambia el conteo: sí escribe
+        self.assertIsNone(self._intenta())
+        lineas = self._lineas()
+        self.assertEqual(len(lineas), 2, lineas)
+        self.assertIn("2 en desconocido", lineas[-1])
 
 
 if __name__ == "__main__":

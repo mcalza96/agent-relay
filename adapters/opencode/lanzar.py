@@ -96,10 +96,9 @@ def _reconcile_claims(root: str, db_path: str | None = None) -> None:
 nucleo._is_session_failed = _is_session_failed
 nucleo._fallback_session_id = _fallback_session_id
 nucleo._reconcile_claims = _reconcile_claims
-# Una sola copia de la política: `from lanzar import …` (wake_nucleo.estado_pedido)
-# debe ver este mismo núcleo con PROPIO, no una segunda copia de scripts/lanzar.py
-# con otro valor (TICK-MODULO-UNICO; desde CUPO-REAL el valor vive en el núcleo).
-sys.modules["lanzar"] = nucleo
+# `sys.modules["lanzar"]` ya no se inyecta aquí: el núcleo se registra a sí
+# mismo en scripts/lanzar.py (TICK-MODULO-UNICO), así cualquier adapter puede
+# cargarlo con otro nombre sin cumplir un supuesto del núcleo.
 
 if __name__ == "__main__":
     sys.exit(nucleo.main(sys.argv[1:]))
