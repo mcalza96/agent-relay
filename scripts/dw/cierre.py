@@ -22,6 +22,7 @@ from .aprobaciones import exigir as _exigir_aprobacion
 from .aprobaciones import _registrar_candados_ok, _sesion_firma
 from .lineas import _borrar_rama_remota, _line_requests, _line_path, _revertir_integra, close_line, discard_line
 from .nucleo import SOLO_LECTURA, _ancestor, _binding, _clean, _commit, _entry, _gitdir, _id, _idle, _integrated, _manual, _retirar_worktree, _traer_main, close_command, git, lane, metadata, receipt, sync_main
+from . import pr_mergeada
 from .registro import _pedido_de_pr, _pedidos_de_pr, _preview_pr
 
 
@@ -266,6 +267,7 @@ def close(root: str, request_id: str, integrated_sha: str, db_path: str, synchro
     project = entry["project"]
     sha = _commit(project, integrated_sha)
     tip = _commit(project, data["commit"])
+    esperados = pr_mergeada._esperados_cierre(project, data, tip)
     if synchronize:
         _traer_main(project)  # M-277: fetch antes de decidir; origin/main es la única prueba
 
@@ -287,7 +289,7 @@ def close(root: str, request_id: str, integrated_sha: str, db_path: str, synchro
         if metadata(directory) != {key: entry[key] for key in ("id", "project", "branch", "base", "gestion", "directory")}:
             raise ValueError("metadata no coincide")
         cabeza = git(directory, "rev-parse", "HEAD")
-        if cabeza != tip and not (tip_en_main and _en_main(cabeza)):
+        if cabeza not in esperados and not (tip_en_main and _en_main(cabeza)):
             raise ValueError("el worktree avanzó después de entregar")
         _clean(directory)
     elif not tip_en_main and data.get("verified") != sha:
@@ -309,11 +311,11 @@ def close(root: str, request_id: str, integrated_sha: str, db_path: str, synchro
         branch_ref = f"refs/heads/{entry['branch']}"
         present = subprocess.run(["git", "-C", project, "rev-parse", "--verify", branch_ref], capture_output=True, text=True)
         actual = present.stdout.strip() if present.returncode == 0 else None
-        if actual is not None and actual != tip and not (tip_en_main and _en_main(actual)):
+        if actual is not None and actual not in esperados and not (tip_en_main and _en_main(actual)):
             raise ValueError("la rama avanzó durante el cierre")
         if Path(directory).exists():
             cabeza_cierre = git(directory, "rev-parse", "HEAD")
-            if cabeza_cierre != tip and not (tip_en_main and _en_main(cabeza_cierre)):
+            if cabeza_cierre not in esperados and not (tip_en_main and _en_main(cabeza_cierre)):
                 raise ValueError("el worktree avanzó durante el cierre")
             _clean(directory)
         preview = data.get("preview")
@@ -364,13 +366,6 @@ def _al_dia(project: str, number: int, head: str, candados_ok: str | None = None
     _rojo_sin_fix(project, main, head, ticket=ticket, pr=number, sin_rojo=sin_rojo)
 
 
-def _lanzar_main_post_merge(project: str, sha: str, ticket: str | None,
-                            pr: int | None, root: str, pm: str | None) -> dict:
-    """Encola el gate de main tras el merge, sin bloquear (GATE-COLA punto 4)."""
-    return gate_cola.encolar(project, sha=sha, tipo="post-merge", ticket=ticket, pr=pr,
-                             clase="mejora", quien=pm, etapa="main-post-merge", gate_base=sha, root=root)
-
-
 def _actualizar_skill_instalada(root: str, pm: str | None, ticket: str | None = None,
                                pr: int | None = None) -> str | None:
     """Trae la skill instalada a origin/main tras el merge (SKILL-AL-DIA).
@@ -378,7 +373,7 @@ def _actualizar_skill_instalada(root: str, pm: str | None, ticket: str | None = 
     La skill instalada es un clon de este repo; si nadie la actualiza queda
     desfasada de main y bloquea todo lanzar (PO M-91: estaba 59 commits atrás).
     Tras mergear se le hace `git pull --ff-only`, de modo que su head queda en
-    origin/main. Best-effort junto a `_lanzar_main_post_merge`: si el pull falla
+    origin/main. Best-effort tras el merge: si el pull falla
     (no es clon, diverge) avisa con [bloqueo] al PO y al PM y no rompe el merge
     (el merge ya quedó hecho). Devuelve el head de la skill tras el pull, o
     None si avisó con [bloqueo].
@@ -549,6 +544,8 @@ def _ejecutar_merge(project: str, number: int, revisado: str, main: str,
 
     GATE-COLA: la corre el PM (camino al dia o sin regate) o el worker tras el
     regate verde; el total lo escribe el llamador. Devuelve (sha, reuso).
+    GATE-DOS-NIVELES: el post ya no gatea main (sin post-merge): solo trae la
+    skill instalada al día.
     """
     _candados_borrados(project, revisado, candados_ok)
     reuso = _candados_globales_fusion(project, main, revisado, number, etapas)
@@ -564,9 +561,6 @@ def _ejecutar_merge(project: str, number: int, revisado: str, main: str,
     if post_merge is not None:
         with _etapa(etapas, "post"):
             git(project, "fetch", "origin", "main")
-            nuevo = git(project, "rev-parse", "refs/remotes/origin/main")
-            _lanzar_main_post_merge(project, nuevo, ticket, number,
-                                    post_merge["root"], post_merge.get("pm"))
             _actualizar_skill_instalada(post_merge["root"], post_merge.get("pm"),
                                        ticket=ticket, pr=number)
     sha = (estado.get("mergeCommit") or {}).get("oid")
@@ -586,7 +580,7 @@ def _merge_pr(project: str, number: int, head, candados_ok: str | None = None, *
     en la cola visible (GATE-COLA) o en línea con `_pedido`; si no, re-registra.
     Cada merge lanza el gate de main. Sin fila total en el camino encolado
     (el worker escribe su total al completar)."""
-    estado = json.loads(pr_watch._gh(project, "pr", "view", str(number), "--json", "state,mergeCommit"))
+    estado = pr_mergeada._vista_pr(project, number)
     if estado.get("state") != "MERGED":
         revisado = head()  # head cambiado: sin fila (mecanismo 24: lo dice el error)
         if post_merge is not None:
@@ -832,15 +826,13 @@ def mergear(root: str, request_id: str | None, pr: int | None, db_path: str,
         data = json.loads(receipt(root, request_id).read_text())
         if "pr" not in data:
             raise ValueError("el PM debe registrar-pr antes del merge")
-        if "preview" not in data and not merge_auto:
-            raise ValueError("registra el preview (dev_worktree.py preview) o --sin-preview antes del merge")
         number = data["pr"]
-        _exigir_rojo_registrado(data, number)
+        ya_mergeada = pr_mergeada._puerta_mergear(entry["project"], data, number, merge_auto)
         _registrar_candados_ok(root, request_id, candados_ok)
         head_fn = (lambda: head) if head is not None else (
             lambda: _preview_pr(entry, data, pr, None, require_open=True)["pr_head"])
         try:
-            sha = _merge_pr(entry["project"], number, head_fn, candados_ok, ticket=entry.get("ticket"),
+            sha = ya_mergeada if ya_mergeada is not None else _merge_pr(entry["project"], number, head_fn, candados_ok, ticket=entry.get("ticket"),
                             harness_matrix_gate=data.get("harness_matrix_gate", False),
                             post_merge={"root": root, "pm": entry["pm"]},
                             merge_auto=merge_auto, etapas={} if merge_auto else None,

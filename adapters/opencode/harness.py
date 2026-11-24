@@ -546,6 +546,41 @@ class Opencode(puerto.Harness):
             except Exception:
                 pass
 
+    def compacto_desde(self, sid: str, ts) -> bool | None:
+        """Si la sesión compactó después de `ts` (ms desde época).
+
+        Lo que el driver hacía en `_foco_pendiente` para la compactación:
+        max(time_created) de type 'compaction' para el sid. Sin tabla o sin
+        base observable: None (el núcleo lo trata como "no aplica", igual
+        que un puerto sin la pregunta).
+        """
+        try:
+            marca = float(ts or 0)
+        except (TypeError, ValueError):
+            return None
+        try:
+            db = self._db()
+        except Exception:
+            return None
+        try:
+            try:
+                row = db.execute("select max(time_created) from session_message"
+                                 " where session_id = ? and type = 'compaction'",
+                                 (sid,)).fetchone()
+            except sqlite3.OperationalError:
+                return None
+        finally:
+            try:
+                db.close()
+            except Exception:
+                pass
+        if not row or row[0] is None:
+            return False
+        try:
+            return float(row[0]) > marca
+        except (TypeError, ValueError):
+            return None
+
     # -- control de turno -----------------------------------------------
     def interrumpir(self, sid: str) -> bool:
         puerto.exigir(self._capacidades, puerto.INTERRUMPIR, "interrumpir")

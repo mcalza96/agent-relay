@@ -325,8 +325,9 @@ def completar(root: str, request_id: str, sha: str) -> dict:
 
 def deliver(root: str, request_id: str, commit: str, cwd: str) -> dict:
     import gate_cola
-    # ENTREGA-SUITE: la suite completa corre sobre el commit entregado ANTES del
-    # recibo (los devs reportaban solo sus tests y el rojo llegaba en registrar-pr).
+    # ENTREGA-DOS-NIVELES: la entrega corre solo los tests afectados
+    # (`_gate_registro` en el worker: incremental o completa según el diff),
+    # no la suite completa; el registro de la PR sí corre completa.
     # GATE-COLA: el gate corre en la cola visible; deliver encola y vuelve de
     # inmediato con el id, y el worker completa el recibo en verde. Con el
     # arbol ya verde no hay suite que esperar: se completa en el acto.

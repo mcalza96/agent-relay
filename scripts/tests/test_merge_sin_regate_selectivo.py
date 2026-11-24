@@ -6,8 +6,8 @@ traía `sha` (solo `base`, `modulos`, `gate_base`), así que `_gate_base_de`
 caía en sin-gate con regate. Todo con dobles, sin procesos reales
 (protocolo-tests M-49): `dw_nucleo.git`, `_ancestor`, `_previa_fusion`,
 `_traer_revision`, `_candados_borrados`, `pr_watch._gh`,
-`dw_gate._correr_en_temporal`, `dw_cierre._lanzar_main_post_merge` y
-`dw_cierre._actualizar_skill_instalada` son falsos; reales son `dw_gate._gate_incremental`, `dw_gate._gate_base_de`,
+`dw_gate._correr_en_temporal` y `dw_cierre._actualizar_skill_instalada` son
+falsos; reales son `dw_gate._gate_incremental`, `dw_gate._gate_base_de`,
 `dw_gate._via_sin_regate`, `dw_cierre._merge_pr` y el registro en gates.jsonl (archivos).
 """
 import json
@@ -110,8 +110,7 @@ class GateSelectivoSinRegateTest(unittest.TestCase):
                              side_effect=AssertionError("omitido: sin gate")), \
                 patch.object(dw_gate, "_rojo_sin_fix",
                              side_effect=AssertionError("omitido: sin rojo")), \
-                patch.object(dw_cierre, "_lanzar_main_post_merge") as lanzar, \
-                patch.object(dw_cierre, "_actualizar_skill_instalada"):
+                patch.object(dw_cierre, "_actualizar_skill_instalada") as skill:
             # 1. Registro con gate selectivo: la fila trae sha y tree.
             tip = dw_gate._gate_incremental(self.project, self.head, ["test_mio"],
                                        self.base_full, ticket="T-1", pr=1,
@@ -141,8 +140,7 @@ class GateSelectivoSinRegateTest(unittest.TestCase):
             self.assertEqual((totales[0]["resultado"], totales[0]["motivo"],
                               totales[0]["regate"]),
                              ("ok", "sin-solapamiento", "omitido"))
-            lanzar.assert_called_once()
-            self.assertEqual(lanzar.call_args[0][1], self.nuevo)
+            skill.assert_called_once()
 
 
 if __name__ == "__main__":

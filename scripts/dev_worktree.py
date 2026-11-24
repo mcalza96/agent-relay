@@ -15,11 +15,9 @@ from dw import registro as _registro
 # Puente para lectores en tiempo de ejecución que no se tocan en este corte:
 # adapters/opencode/lanzar.py (prepare, metadata, lane, SOLO_LECTURA,
 # close_sin_merge_command), scripts/inbox.py (pm_line, line),
-# scripts/gestion.py y scripts/stale_worktrees.py (metadata), y el hijo
-# detached de dw.cierre._lanzar_main_post_merge (gate_main_post_merge).
+# scripts/gestion.py y scripts/stale_worktrees.py (metadata).
 # No son superficie para tests: test_corte_dw.py prohíbe parchear dev_worktree.
 from dw.entrega import prepare  # noqa: F401
-from dw.gate import gate_main_post_merge  # noqa: F401
 from dw.lineas import pm_line  # noqa: F401
 from dw.nucleo import SOLO_LECTURA, close_sin_merge_command, lane, line, metadata  # noqa: F401
 
