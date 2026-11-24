@@ -87,13 +87,37 @@ export function debeDespertar(buzonDir, nombre) {
   } catch { return false; }
   return /\|\s*unread\s*\|/.test(texto);
 }
-// COSTO-FONDO-TOPE: una pasada con resultado `omitido…` no escribe fila
-// propia: suma a la última fila si es del mismo minuto y clave
-// (tarea, resultado, sin buzón), con el campo `n`. Sin estado ni candado:
-// una carrera con otro escritor duplica la fila en vez de perderla, y los
-// totales siguen exactos porque `resumen` suma `n`. El JS escribe y nunca
-// recorta: el recorte de la siguiente pasada Python (`costo_fondo.anotar`,
-// cada minuto vía `carga.registrar` del tick líder) lo cubre.
+// COSTO-FONDO-TOPE: una pasada con resultado `omitido…` no toca el disco
+// en el acto: se agrega en la memoria del proceso del plugin por
+// (minuto, tarea, resultado) y al cambiar de minuto (y al salir) se emite
+// UNA fila con `n` (la omisión solitaria guarda la forma de siempre, sin
+// `n`, que `resumen` cuenta como 1). Solo `appendFileSync`: nunca se lee
+// ni se reescribe el archivo, así un append ajeno (despertar, carga, reap)
+// no se puede perder y cada omitido ya no relee el archivo entero. El JS
+// escribe y nunca recorta: el recorte de la siguiente pasada Python (cada
+// minuto vía `carga.registrar` del tick líder) lo cubre.
+const _ticksPendientes = new Map();
+function _claveTick(destino, minuto, tarea, resultado) {
+  return destino + "\0" + minuto + "\0" + tarea + "\0" + resultado;
+}
+function _descargarTick(clave) {
+  const p = _ticksPendientes.get(clave);
+  if (!p) return;
+  _ticksPendientes.delete(clave);
+  try {
+    if (p.n > 1) p.fila.n = p.n;
+    appendFileSync(p.destino, JSON.stringify(p.fila) + "\n");
+  } catch {}
+}
+function _descargarTicks(destino) {
+  for (const clave of [..._ticksPendientes.keys()]) {
+    if (destino === undefined || _ticksPendientes.get(clave).destino === destino)
+      _descargarTick(clave);
+  }
+}
+try {
+  process.on("exit", () => _descargarTicks());
+} catch {}
 export function anotarTick(buzon, t0, resultado) {
   try {
     const cpu0 = process.cpuUsage();
@@ -108,30 +132,30 @@ export function anotarTick(buzon, t0, resultado) {
     // Sin mkdir: el plugin nunca crea carpetas (lo fija
     // test_buzon_huerfano); en producción .sesiones ya existe (la crea el
     // lado Python) y si no, el append falla en silencio (best-effort).
-    const fila = { tarea: "tick", inicio_s: t0 / 1000,
+    const tarea = "tick";
+    const fila = { tarea, inicio_s: t0 / 1000,
       duracion_ms: Date.now() - t0, resultado, ppid: process.ppid,
       cpu_ms: cpuMs(cpu0) };
-    if (String(resultado).startsWith("omitido")) {
-      try {
-        const txt = readFileSync(destino, "utf8");
-        const fin = txt.endsWith("\n") ? txt.length - 1 : txt.length;
-        const ini = txt.lastIndexOf("\n", fin - 1) + 1;
-        const ultima = JSON.parse(txt.slice(ini, fin));
-        const minuto = (s) => Math.floor(s / 60);
-        if (ultima && ultima.tarea === "tick" && ultima.resultado === resultado
-            && ultima.buzon === undefined && typeof ultima.inicio_s === "number"
-            && minuto(ultima.inicio_s) === minuto(fila.inicio_s)) {
-          ultima.n = (Number.isInteger(ultima.n) ? ultima.n : 1) + 1;
-          ultima.duracion_ms = (ultima.duracion_ms || 0) + fila.duracion_ms;
-          if (typeof fila.cpu_ms === "number") {
-            ultima.cpu_ms = Math.round(((ultima.cpu_ms || 0) + fila.cpu_ms) * 1000) / 1000;
-          }
-          writeFileSync(destino, txt.slice(0, ini) + JSON.stringify(ultima) + "\n");
-          return;
-        }
-      } catch {}
+    if (!String(resultado).startsWith("omitido")) {
+      _descargarTicks(destino); // lo pendiente es anterior: se emite primero
+      try { appendFileSync(destino, JSON.stringify(fila) + "\n"); } catch {}
+      return;
     }
-    appendFileSync(destino, JSON.stringify(fila) + "\n");
+    const clave = _claveTick(destino, Math.floor(fila.inicio_s / 60),
+                             tarea, resultado);
+    const previo = _ticksPendientes.get(clave);
+    if (previo) {
+      previo.n += 1;
+      previo.fila.duracion_ms += fila.duracion_ms;
+      if (typeof fila.cpu_ms === "number") {
+        previo.fila.cpu_ms = Math.round(((previo.fila.cpu_ms || 0) + fila.cpu_ms) * 1000) / 1000;
+      }
+      return;
+    }
+    // Cubeta nueva (cambió el minuto o la clave): lo pendiente se emite
+    // con un append por cubeta antes de abrir la nueva.
+    _descargarTicks(destino);
+    _ticksPendientes.set(clave, { destino, fila, n: 1 });
   } catch {}
 }
 
