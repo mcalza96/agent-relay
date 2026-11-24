@@ -109,10 +109,10 @@ class SesionRegistradaTest(unittest.TestCase):
             self.assertEqual(puerto.sesion_registrada(self.root, "claude"),
                              ("alguno", "ses-1"))
 
-    def test_distinta_rechaza_y_dice_como_registrarla(self):
+    def test_distinta_rechaza_y_no_sugiere_como_registrarla(self):
         self.registrar("claude", "alguno", "ses-1")
         with entorno_limpio(), doblar_sesion(("alguno", "ses-otra")):
-            with self.assertRaisesRegex(ValueError, "inbox.py registrar"):
+            with self.assertRaisesRegex(ValueError, "solo el dueño"):
                 puerto.sesion_registrada(self.root, "claude")
 
     def test_sin_sesion_con_registro_rechaza(self):
@@ -120,6 +120,38 @@ class SesionRegistradaTest(unittest.TestCase):
         with entorno_limpio(), doblar_sesion(None):
             with self.assertRaisesRegex(ValueError, "sin sesión reconocible"):
                 puerto.sesion_registrada(self.root, "claude")
+
+    def test_rechazos_nombran_registrada_y_no_sugieren_comandos(self):
+        self.registrar("claude", "alguno", "ses-1")
+        with entorno_limpio(), doblar_sesion(("alguno", "ses-otra")):
+            with self.assertRaises(ValueError) as ctx:
+                puerto.sesion_registrada(self.root, "claude")
+        distinta = str(ctx.exception)
+        self.assertIn("ses-otra", distinta)  # la del proceso
+        self.assertIn("ses-1", distinta)  # la registrada, con su id
+        self.assertIn("alguno", distinta)
+        with entorno_limpio(), doblar_sesion(None):
+            with self.assertRaises(ValueError) as ctx:
+                puerto.sesion_registrada(self.root, "claude")
+        sin_sesion = str(ctx.exception)
+        self.assertIn("ses-1", sin_sesion)
+        self.assertIn("alguno", sin_sesion)
+        for texto in (distinta, sin_sesion):
+            self.assertIn("solo el dueño", texto)
+            for prohibido in ("registrar", "--reemplazar", "--sesion"):
+                self.assertNotIn(prohibido, texto)
+
+    def test_registro_legado_sin_harness_igual_rechaza_nombrando_id(self):
+        path = Path(self.root) / ".pm-sessions.json"
+        path.write_text(json.dumps({"claude": "ses-1"}), encoding="utf-8")
+        with entorno_limpio(), doblar_sesion(("alguno", "ses-otra")):
+            with self.assertRaises(ValueError) as ctx:
+                puerto.sesion_registrada(self.root, "claude")
+        texto = str(ctx.exception)
+        self.assertIn("ses-1", texto)
+        self.assertIn("solo el dueño", texto)
+        for prohibido in ("registrar", "--reemplazar", "--sesion"):
+            self.assertNotIn(prohibido, texto)
 
     def test_sin_registro_para_el_buzon_no_hay_nada_que_verificar(self):
         with entorno_limpio(), doblar_sesion(("alguno", "ses-otra")):
@@ -162,7 +194,7 @@ class AprobarFirmaTest(unittest.TestCase):
     def test_rojo_sesion_distinta_rechaza_y_no_escribe(self):
         self.registrar("claude", "alguno", "ses-1")
         with entorno_limpio(), doblar_sesion(("alguno", "ses-otra")):
-            with self.assertRaisesRegex(ValueError, "inbox.py registrar"):
+            with self.assertRaisesRegex(ValueError, "solo el dueño"):
                 self.aprobar("claude")
         self.assertEqual(self.filas(), [])
 
@@ -223,7 +255,7 @@ class CandadosOkFirmaTest(unittest.TestCase):
         antes = self.ruta.read_bytes()
         with entorno_limpio(), doblar_sesion(("alguno", "ses-otra")), \
                 patch.dict(os.environ, {"AGENT_RELAY_BUZON": "PO"}):
-            with self.assertRaisesRegex(ValueError, "inbox.py registrar"):
+            with self.assertRaisesRegex(ValueError, "solo el dueño"):
                 aprobaciones._registrar_candados_ok(self.root, "T-1--PM-x--001", "motivo")
         self.assertEqual(self.ruta.read_bytes(), antes)
 
@@ -239,7 +271,7 @@ class CandadosOkFirmaTest(unittest.TestCase):
         self.registrar("PO", "alguno", "ses-1")
         with entorno_limpio(), doblar_sesion(("alguno", "ses-otra")), \
                 patch.dict(os.environ, {"AGENT_RELAY_BUZON": "PO"}):
-            with self.assertRaisesRegex(ValueError, "inbox.py registrar"):
+            with self.assertRaisesRegex(ValueError, "solo el dueño"):
                 dw_cierre.retoque(self.root, 7, "motivo")
 
 

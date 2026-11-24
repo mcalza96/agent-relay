@@ -8,6 +8,7 @@ import re
 import shlex
 import shutil
 import subprocess
+import sys
 
 
 NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
@@ -404,8 +405,34 @@ def sync_main(project: str, expected: str) -> None:
 
 
 
+def _limpiar_worktree(directory: str) -> None:
+    """Aplica la regla común por cwd antes de retirar el worktree.
+
+    Respaldo de la detección: un dev que el núcleo no alcanzó a avisar igual
+    queda limpio al cerrar o descartar. Best-effort: un fallo se anota en
+    stderr y nunca impide el retiro.
+    """
+    try:
+        import wake_nucleo
+    except Exception as e:
+        print(f"aviso: sin regla de limpieza para {directory}: {e}", file=sys.stderr)
+        return
+    try:
+        res = wake_nucleo.terminar_procesos_worktree(directory)
+    except Exception as e:
+        print(f"aviso: limpieza de {directory} falló: {e}", file=sys.stderr)
+        return
+    for pid in res.get("terminados", []):
+        print(f"limpieza: terminado {pid} (cwd en {directory})", file=sys.stderr)
+    for pid in res.get("siguen", []):
+        print(f"aviso: {pid} sigue vivo (cwd en {directory})", file=sys.stderr)
+    for detalle in res.get("fallos", []):
+        print(f"aviso: limpieza de {directory} falló: {detalle}", file=sys.stderr)
+
+
 def _retirar_worktree(project: str, directory: str, forzado: bool = False) -> None:
     """Retira el worktree si existe; forzado borra aunque no esté integrado."""
+    _limpiar_worktree(directory)
     if not Path(directory).exists():
         return
     if forzado:

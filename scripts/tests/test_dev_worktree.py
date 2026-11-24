@@ -16,6 +16,7 @@ import install
 import inbox
 import harness
 import pr_watch
+import wake_nucleo
 import worktree_fixture
 
 CANDADO_GLOBAL = True
@@ -103,6 +104,11 @@ class HarnessEstadoFixture:
         pedido["ejecutar"]([], pedido["prompt"], pedido["directorio"],
                            pedido["al_observar"],
                            lambda line: json.loads(line).get("sessionID"))
+
+
+# Servidores simulados del candado TEST-PREVIEW-HUERFANO: se guardan con
+# referencia para que el GC no emita ResourceWarning; los baja el cleanup.
+_HUERFANOS_SIMULADOS = []
 
 
 class DevWorktreeFixture:
@@ -812,10 +818,12 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
                              'mergeCommit': {'oid': self.git('rev-parse', 'main')} if merges else None})
         return e, sha, merges
 
-    def test_mergear_atrasado_con_solape_rechaza_sin_suites(self):
-        # MERGE-SIN-REGATE candado 2: main tocó el mismo archivo que el PR
-        # (sin conflicto de texto) → re-registra con el motivo en el mensaje
-        # y en la fila (regate requerido), sin suites y sin tocar main.
+    def test_mergear_atrasado_con_solape_mergea_con_regate(self):
+        # PR-ATRASADA-SIN-REBOTE punto 1 (reemplaza al rechazo con solape):
+        # main tocó el mismo archivo que el PR (sin conflicto de texto) →
+        # el mergear manual corre el regate incremental y mergea, sin suites
+        # completas y sin re-registrar. La fila mergear-total queda en
+        # (ok, solapamiento, requerido).
         lineas = [f'linea {i}\n' for i in range(10)]
         (self.project / 'comun.txt').write_text(''.join(lineas))
         self.git('add', 'comun.txt')
@@ -826,26 +834,44 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         def cambiar_main(p):
             texto = lineas[:]; texto[9] = 'main\n'; (p / 'comun.txt').write_text(''.join(texto))
         e, sha, merges = self._atrasado_con(cambiar_pr, cambiar_main)
+        def gh_extra(*args):
+            if args[:2] == ('pr', 'merge'):
+                self.assertEqual(args[-2:], ('--match-head-commit', sha))
+                self.git('merge', '-q', '--no-edit', '-m', 'Merge PR 1', e['branch'])
+                self.git('push', '-q', 'origin', 'main')  # como GitHub: el merge nace en el remoto
+                merges.append(args)
+                return ''
+            return json.dumps({'state': 'MERGED' if merges else 'OPEN',
+                               'mergeCommit': {'oid': self.git('rev-parse', 'main')} if merges else None})
+        self.gh_extra = gh_extra
+        regates = []
+        def regate(project, number, head, main, base, causa, detalle, ticket=None):
+            regates.append((causa, detalle))
+            return head
         with patch.object(dw_cierre, 'sync_main'), \
+                patch.object(dw_cierre, '_gate_regate', side_effect=regate), \
                 patch.object(dw_cierre, 'gate', side_effect=AssertionError('solape: sin gate')) as gate, \
                 patch.object(dw_cierre, '_rojo_sin_fix', side_effect=AssertionError('solape: sin rojo')) as rojo:
-            with self.assertRaisesRegex(ValueError, r're-registra: main avanzó.*solapamiento'):
-                dw_cierre.mergear(str(self.root), None, 1, str(self.database))
-        self.assertEqual(merges, [])
+            result = dw_cierre.mergear(str(self.root), None, 1, str(self.database))
+        self.assertEqual(result['status'], 'closed')
+        self.assertEqual(len(merges), 1)
+        self.assertEqual(len(regates), 1)
+        self.assertEqual(regates[0][0], 'solapamiento')
         gate.assert_not_called()
         rojo.assert_not_called()
-        self.assertEqual((self.base / 'gate.log').read_text().split(), [sha])
         sesiones = self.root.parent / '.sesiones' / 'gates.jsonl'
         totales = [json.loads(linea) for linea in sesiones.read_text().splitlines()
                    if json.loads(linea).get('etapa') == 'mergear-total']
         self.assertEqual(len(totales), 1)
         self.assertEqual((totales[0]['resultado'], totales[0]['motivo'], totales[0]['regate']),
-                         ('error', 'solapamiento', 'requerido'))
-        self.lanzar.assert_not_called()
+                         ('ok', 'solapamiento', 'requerido'))
+        self.lanzar.assert_called_once()
 
-    def test_mergear_atrasado_que_toca_compartidos_rechaza_sin_suites(self):
-        # MERGE-SIN-REGATE candado 3: main tocó un COMPARTIDOS
-        # (scripts/dev_worktree.py) → re-registra, sin suites.
+    def test_mergear_atrasado_que_toca_compartidos_mergea_con_regate(self):
+        # PR-ATRASADA-SIN-REBOTE punto 1 (reemplaza al rechazo con
+        # COMPARTIDOS): main tocó un COMPARTIDOS (scripts/dev_worktree.py) →
+        # el mergear manual corre el regate incremental y mergea, sin suites
+        # completas y sin re-registrar.
         def cambiar_pr(d):
             (d / 'resultado.txt').write_text('PR\n')
         def cambiar_main(p):
@@ -853,12 +879,29 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
             scripts.mkdir(exist_ok=True)
             (scripts / 'dev_worktree.py').write_text('# gate compartido\n')
         e, sha, merges = self._atrasado_con(cambiar_pr, cambiar_main)
+        def gh_extra(*args):
+            if args[:2] == ('pr', 'merge'):
+                self.assertEqual(args[-2:], ('--match-head-commit', sha))
+                self.git('merge', '-q', '--no-edit', '-m', 'Merge PR 1', e['branch'])
+                self.git('push', '-q', 'origin', 'main')  # como GitHub: el merge nace en el remoto
+                merges.append(args)
+                return ''
+            return json.dumps({'state': 'MERGED' if merges else 'OPEN',
+                               'mergeCommit': {'oid': self.git('rev-parse', 'main')} if merges else None})
+        self.gh_extra = gh_extra
+        regates = []
+        def regate(project, number, head, main, base, causa, detalle, ticket=None):
+            regates.append((causa, detalle))
+            return head
         with patch.object(dw_cierre, 'sync_main'), \
+                patch.object(dw_cierre, '_gate_regate', side_effect=regate), \
                 patch.object(dw_cierre, 'gate', side_effect=AssertionError('compartidos: sin gate')) as gate, \
                 patch.object(dw_cierre, '_rojo_sin_fix', side_effect=AssertionError('compartidos: sin rojo')) as rojo:
-            with self.assertRaisesRegex(ValueError, r're-registra: main avanzó.*compartidos'):
-                dw_cierre.mergear(str(self.root), None, 1, str(self.database))
-        self.assertEqual(merges, [])
+            result = dw_cierre.mergear(str(self.root), None, 1, str(self.database))
+        self.assertEqual(result['status'], 'closed')
+        self.assertEqual(len(merges), 1)
+        self.assertEqual(len(regates), 1)
+        self.assertEqual(regates[0][0], 'compartidos')
         gate.assert_not_called()
         rojo.assert_not_called()
         sesiones = self.root.parent / '.sesiones' / 'gates.jsonl'
@@ -866,8 +909,8 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
                    if json.loads(linea).get('etapa') == 'mergear-total']
         self.assertEqual(len(totales), 1)
         self.assertEqual((totales[0]['resultado'], totales[0]['motivo'], totales[0]['regate']),
-                         ('error', 'compartidos', 'requerido'))
-        self.lanzar.assert_not_called()
+                         ('ok', 'compartidos', 'requerido'))
+        self.lanzar.assert_called_once()
 
     def test_mergear_atrasado_sin_fila_de_gate_rechaza_sin_suites(self):
         # MERGE-SIN-REGATE: sin G registrado (filas viejas sin sha/gate_base)
@@ -1460,7 +1503,15 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
                 dw_preview.prepare_preview(str(self.root), e['id'], 1, 3150, None, None)
 
     def _npx_falso(self, estado):
-        """npx que sirve la portada con `estado` en el puerto pedido, como next dev."""
+        """npx que sirve la portada con `estado` en el puerto pedido, como next dev.
+
+        TEST-PREVIEW-HUERFANO rework: solo los tests que levantan el
+        servidor falso pagan el barrido `lsof`. El cleanup se registra
+        aquí (cubre cada test que usa `_npx_falso`) en vez de en `setUp`.
+        """
+        # Solo donde puede nacer un servidor: termina al cerrar el test,
+        # pase o falle, todo proceso con cwd en el temporal.
+        self.addCleanup(wake_nucleo.terminar_procesos_worktree, str(self.base))
         bin_dir = self.base / 'bin'; bin_dir.mkdir(exist_ok=True)
         npx = bin_dir / 'npx'
         npx.write_text('#!/bin/sh\nwhile [ "$1" != "--port" ]; do shift; done\n'
@@ -1519,6 +1570,39 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
                 dw_preview.preview(str(self.root), e['id'], None)
         with self.assertRaisesRegex(ValueError, 'PR #9: 0 entregas'):
             dw_preview.preview(str(self.root), None, 9)
+
+    def auxiliar_servidor_arriba_y_falla(self):
+        """Falla a propósito con un servidor con cwd en el temporal.
+
+        TEST-PREVIEW-HUERFANO: simula un test de preview fallido o cortado
+        (nadie baja el servidor que arrancó). No empieza con `test` para que
+        discovery no lo corra: solo lo corre `test_fallido_...` por dentro.
+        """
+        e = self.launch()
+        _HUERFANOS_SIMULADOS.append(subprocess.Popen(
+            [sys.executable, '-c', 'import http.server as h;'
+             'h.HTTPServer(("127.0.0.1", 0), h.SimpleHTTPRequestHandler).serve_forever()'],
+            cwd=e['directory'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+        # TEST-PREVIEW-HUERFANO rework: este auxiliar levanta un servidor
+        # crudo con Popen, así que registra el mismo cleanup que `_npx_falso`.
+        self.addCleanup(wake_nucleo.terminar_procesos_worktree, str(self.base))
+        self.fail('falla a propósito: simula un test de preview cortado con el servidor arriba')
+
+    def test_fallido_no_deja_procesos_con_cwd_en_el_temporal(self):
+        """TEST-PREVIEW-HUERFANO: un test que falla con el servidor arriba no deja huérfanos.
+
+        Corre por dentro un test que falla sin bajar su servidor y exige 0
+        procesos con cwd en el temporal después: el cleanup registrado donde
+        nace el servidor los termina, pase o falle el test.
+        """
+        interior = DevWorktreeTest('auxiliar_servidor_arriba_y_falla')
+        resultado = unittest.TestResult()
+        interior.run(resultado)
+        try:
+            self.assertEqual(len(resultado.failures), 1, 'el interior debe fallar a propósito')
+            self.assertEqual(wake_nucleo.procesos_en_worktree(str(self.base)), [])
+        finally:
+            wake_nucleo.terminar_procesos_worktree(str(self.base))
 
     def test_registrar_preview_rechaza_un_listener_publico(self):
         e = self.launch(); sha = self.commit(e)
