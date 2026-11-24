@@ -1,0 +1,406 @@
+#!/usr/bin/env python3
+"""Registro único de proyectos para el fondo único (FONDO-UNICO fase 1).
+
+Un job de launchd por máquina (`cl.jitdata.relay.fondo`) barre todos los
+proyectos registrados, en vez de un job por proyecto. El registro vive en
+`~/.agent-relay/proyectos.toml` (repo y gestión por proyecto); `relay init`
+registra en vez de instalar y `instala_barrido` pasó a «registrar el
+proyecto» (puerto opencode: D-42, reusa este módulo sin duplicarlo).
+
+Solo stdlib. Todo lo que toca la máquina real (`agentes`, `ejecuta`,
+`ahora`) es doble para los candados.
+"""
+from __future__ import annotations
+
+import glob
+import json
+import os
+import subprocess
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import umbrales  # noqa: E402
+
+# Directorio del registro: override solo para tests.
+DIR_ENV = "AGENT_RELAY_DIR"
+REGISTRO = "proyectos.toml"
+ESTADO = "fondo-estado.json"
+
+# El job único por máquina. La cadencia es la de siempre
+# (`umbrales.barrido_intervalo_s`, 120 s): este ticket no la redefine.
+ETIQUETA_FONDO = "cl.jitdata.relay.fondo"
+
+# Vueltas del fondo sin barrer un proyecto registrado antes de salir en
+# `check` (candado fase 1). Detección nueva, no cadencia: no cambia ni el
+# intervalo del barrido ni el del reap ni el tope de trabajo pesado.
+N_SIN_BARRIDO = 3
+
+
+def base(casa: str | None = None) -> str:
+    """`~/.agent-relay` (o `AGENT_RELAY_DIR`, solo tests)."""
+    if casa is not None:
+        return casa
+    return os.environ.get(DIR_ENV) or os.path.expanduser("~/.agent-relay")
+
+
+def ruta(casa: str | None = None) -> str:
+    return os.path.join(base(casa), REGISTRO)
+
+
+def ruta_estado(casa: str | None = None) -> str:
+    return os.path.join(base(casa), ESTADO)
+
+
+def leer(casa: str | None = None) -> dict:
+    """{repo_abs: {"repo": ..., "gestion": ...}} del registro, o {}."""
+    try:
+        with open(ruta(casa), encoding="utf-8") as f:
+            texto = f.read()
+    except OSError:
+        return {}
+    out: dict = {}
+    actual: dict | None = None
+    for linea in texto.splitlines():
+        s = linea.strip()
+        if s == "[[proyecto]]":
+            actual = {}
+            continue
+        if actual is None or "=" not in s or s.startswith("#"):
+            continue
+        clave, _, valor = s.partition("=")
+        valor = valor.strip().strip("\"'")
+        if clave.strip() in ("repo", "gestion") and valor:
+            actual[clave.strip()] = valor
+        if set(actual) == {"repo", "gestion"}:
+            out[os.path.abspath(actual["repo"])] = dict(actual)
+            actual = {}
+    if actual and set(actual) == {"repo", "gestion"}:
+        out.setdefault(os.path.abspath(actual["repo"]), dict(actual))
+    return out
+
+
+def _gestion_de(repo: str) -> str:
+    try:
+        import gestion
+        return os.path.abspath(gestion.raiz_gestion(repo))
+    except Exception:
+        return ""
+
+
+def registrar(repo: str, gestion: str | None = None,
+              casa: str | None = None) -> str:
+    """Registra el proyecto (idempotente) y devuelve su repo absoluto.
+
+    Sin gestión explícita se resuelve la que el repo declara; si no
+    declara ninguna, el registro queda pendiente de ella pero el repo
+    igual entra (el fondo lo salta con una línea hasta que declare).
+    """
+    repo = os.path.realpath(os.path.abspath(repo))
+    if gestion is None:
+        gestion = _gestion_de(repo)
+    else:
+        gestion = os.path.realpath(os.path.abspath(gestion))
+    regs = leer(casa)
+    regs[repo] = {"repo": repo, "gestion": gestion}
+    destino = ruta(casa)
+    os.makedirs(os.path.dirname(destino), exist_ok=True)
+    with open(destino, "w", encoding="utf-8") as f:
+        f.write("# generado por relay init / instala_barrido (FONDO-UNICO)\n")
+        for r in sorted(regs):
+            g = regs[r].get("gestion", "")
+            f.write(f'[[proyecto]]\nrepo = "{r}"\ngestion = "{g}"\n')
+    return repo
+
+
+def quitar(repo: str, casa: str | None = None) -> bool:
+    """Saca el proyecto del registro. True si estaba."""
+    repo = os.path.realpath(os.path.abspath(repo))
+    regs = leer(casa)
+    if repo not in regs:
+        return False
+    del regs[repo]
+    destino = ruta(casa)
+    with open(destino, "w", encoding="utf-8") as f:
+        f.write("# generado por relay init / instala_barrido (FONDO-UNICO)\n")
+        for r in sorted(regs):
+            g = regs[r].get("gestion", "")
+            f.write(f'[[proyecto]]\nrepo = "{r}"\ngestion = "{g}"\n')
+    return True
+
+
+def lista(casa: str | None = None) -> list:
+    """Proyectos registrados, ordenados por repo."""
+    return [regs for _, regs in sorted(leer(casa).items())]
+
+
+def gestiones(casa: str | None = None) -> list:
+    """Gestiones de los proyectos registrados (reales, sin duplicar).
+
+    El fondo drena la cola del gate de cada gestion registrada; la gestion es
+    la del registro, no se deduce del repo. Best-effort: una gestion que no
+    existe se salta sin ruido (no hay cola que drenar ahi).
+    """
+    vistas = set()
+    for entry in lista(casa):
+        gestion = entry.get("gestion")
+        if gestion and os.path.isdir(gestion):
+            vistas.add(os.path.realpath(gestion))
+    return sorted(vistas)
+
+
+def texto_plist_fondo(python: str | None = None, barrido_py: str | None = None,
+                      casa: str | None = None) -> str:
+    """Texto del plist del job único: `barrido.py --fondo` cada 120 s.
+
+    Puro (sin escribir ni cargar nada). `casa` es doble para los candados.
+    """
+    casa = casa or os.path.expanduser("~")
+    barrido_py = barrido_py or os.path.abspath(
+        os.path.join(os.path.dirname(__file__), "barrido.py"))
+    python = python or sys.executable
+    return f"""<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+\t<key>EnvironmentVariables</key>
+\t<dict>
+\t\t<key>PATH</key>
+\t\t<string>/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+\t</dict>
+\t<key>Label</key>
+\t<string>{ETIQUETA_FONDO}</string>
+\t<key>ProgramArguments</key>
+\t<array>
+\t\t<string>{python}</string>
+\t\t<string>{barrido_py}</string>
+\t\t<string>--fondo</string>
+\t</array>
+\t<key>RunAtLoad</key>
+\t<true/>
+\t<key>StandardErrorPath</key>
+\t<string>{casa}/Library/Logs/relay-fondo.log</string>
+\t<key>StandardOutPath</key>
+\t<string>{casa}/Library/Logs/relay-fondo.log</string>
+\t<key>StartInterval</key>
+\t<integer>{umbrales.barrido_intervalo_s}</integer>
+\t<key>WorkingDirectory</key>
+\t<string>{os.path.join(casa, ".agent-relay")}</string>
+</dict>
+</plist>
+"""
+
+
+def instala_fondo(agentes: str | None = None, ejecuta=None,
+                  casa: str | None = None) -> str:
+    """Deja el job único instalado y saca los jobs por proyecto.
+
+    Escribe el plist, lo carga con launchd y descarga + borra los
+    `cl.jitdata.*.sweep` legacy (los 3 plists por proyecto salen).
+    `agentes` y `ejecuta` son dobles para los candados. Devuelve el
+    destino del plist único.
+    """
+    if ejecuta is None:
+        def ejecuta(argv):
+            subprocess.run(argv, check=True)
+    if agentes is None:
+        agentes = os.path.expanduser("~/Library/LaunchAgents")
+    os.makedirs(agentes, exist_ok=True)
+    destino = os.path.join(agentes, ETIQUETA_FONDO + ".plist")
+    with open(destino, "w", encoding="utf-8") as f:
+        f.write(texto_plist_fondo(casa=casa))
+    for viejo in sorted(glob.glob(os.path.join(agentes, "cl.jitdata.*.sweep.plist"))):
+        if os.path.abspath(viejo) == os.path.abspath(destino):
+            continue
+        try:
+            ejecuta(["launchctl", "unload", "-w", viejo])
+        except Exception:
+            pass
+        try:
+            os.remove(viejo)
+        except OSError:
+            pass
+    try:
+        # El job puede venir ya cargado: la descarga previa lo deja idempotente.
+        ejecuta(["launchctl", "unload", "-w", destino])
+    except Exception:
+        pass
+    ejecuta(["launchctl", "load", "-w", destino])
+    return destino
+
+
+def instalar_para(repo: str, agentes: str | None = None, ejecuta=None,
+                  casa: str | None = None) -> str:
+    """«Registrar el proyecto»: registra e instala el job único.
+
+    Es lo que `instala_barrido` (puerto opencode) hace desde fase 1.
+    """
+    registrar(repo, casa=casa)
+    return instala_fondo(agentes=agentes, ejecuta=ejecuta, casa=casa)
+
+
+def _leer_estado(casa: str | None = None) -> dict:
+    try:
+        with open(ruta_estado(casa), encoding="utf-8") as f:
+            datos = json.load(f)
+        if isinstance(datos, dict):
+            return datos
+    except (OSError, ValueError):
+        pass
+    return {}
+
+
+def _guardar_estado(datos: dict, casa: str | None = None) -> None:
+    destino = ruta_estado(casa)
+    os.makedirs(os.path.dirname(destino), exist_ok=True)
+    tmp = destino + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(datos, f, ensure_ascii=False, sort_keys=True)
+    os.replace(tmp, destino)
+
+
+def marcar(repo: str, turno: int | None = None,
+           ahora: float | None = None, casa: str | None = None) -> dict:
+    """Anota la última vuelta del fondo que barrió el proyecto."""
+    repo = os.path.realpath(os.path.abspath(repo))
+    datos = _leer_estado(casa)
+    if turno is None:
+        turno = int(datos.get("turno", 0))
+    projs = datos.get("proyectos")
+    if not isinstance(projs, dict):
+        projs = datos["proyectos"] = {}
+    projs[repo] = {"turno": turno,
+                   "ts": ahora if ahora is not None else time.time()}
+    _guardar_estado(datos, casa)
+    return projs[repo]
+
+
+def turno_actual(casa: str | None = None) -> int:
+    datos = _leer_estado(casa)
+    try:
+        return int(datos.get("turno", 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+def avanzar_turno(casa: str | None = None) -> int:
+    """Suma una vuelta del fondo y la guarda. Devuelve la vuelta nueva."""
+    datos = _leer_estado(casa)
+    turno = turno_actual(casa) + 1
+    datos["turno"] = turno
+    if not isinstance(datos.get("proyectos"), dict):
+        datos["proyectos"] = {}
+    _guardar_estado(datos, casa)
+    return turno
+
+
+def sin_barrido(registrados=None, turno: int | None = None,
+                n: int = N_SIN_BARRIDO, casa: str | None = None) -> list:
+    """Repos registrados sin barrido en más de `n` vueltas (candado fase 1)."""
+    if registrados is None:
+        registrados = [e["repo"] for e in lista(casa)]
+    if turno is None:
+        turno = turno_actual(casa)
+    datos = _leer_estado(casa)
+    projs = datos.get("proyectos") if isinstance(datos.get("proyectos"), dict) else {}
+    out = []
+    for repo in registrados:
+        repo = os.path.realpath(os.path.abspath(repo))
+        marca = projs.get(repo) or {}
+        try:
+            ultima = int(marca.get("turno", 0))
+        except (TypeError, ValueError):
+            ultima = 0
+        if turno - ultima > n:
+            out.append(repo)
+    return sorted(out)
+
+
+def jobs_cargados(ejecuta=None) -> list:
+    """Etiquetas en `launchctl list` (doble `ejecuta` para los candados)."""
+    if ejecuta is None:
+        def ejecuta(argv):
+            return subprocess.run(argv, capture_output=True, text=True).stdout
+    try:
+        salida = ejecuta(["launchctl", "list"])
+    except Exception:
+        return []
+    etiquetas = []
+    for linea in str(salida or "").splitlines():
+        partes = linea.split()
+        if len(partes) < 3 or partes[0] == "PID":
+            continue
+        etiquetas.append(partes[-1])
+    return etiquetas
+
+
+def es_fondo_o_legado(etiqueta: str) -> bool:
+    """El job único o un job por proyecto (los que salen en fase 1)."""
+    return etiqueta == ETIQUETA_FONDO or (
+        etiqueta.startswith("cl.jitdata.") and etiqueta.endswith(".sweep"))
+
+
+def duplicado(etiquetas=None, ejecuta=None) -> bool:
+    """Rojo fase 1: dos jobs de fondo cargados a la vez.
+
+    Más de un job de barrido (el único + cualquier legacy por proyecto,
+    o dos legacy) cargado es rojo: barren lo mismo dos veces.
+    """
+    if etiquetas is None:
+        etiquetas = jobs_cargados(ejecuta=ejecuta)
+    vistos = {e for e in etiquetas if es_fondo_o_legado(e)}
+    return len(vistos) > 1
+
+
+def revisar_fondo(registrados=None, turno: int | None = None,
+                  n: int = N_SIN_BARRIDO, etiquetas=None, ejecuta=None,
+                  casa: str | None = None) -> tuple:
+    """(lineas, flags) para `check`: lo que el fondo único debe avisar.
+
+    Hook de una línea para `inbox check` (lo integra claude: este ticket
+    no toca inbox.py): proyecto registrado sin barrido en N vueltas y
+    jobs de fondo duplicados. Puro con dobles, sin escribir nada.
+    """
+    lineas, flags = [], []
+    for repo in sin_barrido(registrados, turno, n, casa):
+        flags.append(f"fondo: {repo} registrado sin barrido en mas de "
+                     f"{n} vueltas")
+    if etiquetas is None and ejecuta is None:
+        etiquetas = jobs_cargados()
+    elif etiquetas is None:
+        etiquetas = jobs_cargados(ejecuta=ejecuta)
+    dobles = sorted({e for e in etiquetas if es_fondo_o_legado(e)})
+    if len(dobles) > 1:
+        flags.append("fondo duplicado: dos jobs de fondo cargados a la vez "
+                     f"({', '.join(dobles)})")
+    if not flags:
+        lineas.append("fondo: un job, todos los registrados barridos")
+    return lineas, flags
+
+
+def main(argv: list[str] | None = None) -> int:
+    import argparse
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    r = sub.add_parser("registrar", help="registra el proyecto para el fondo unico")
+    r.add_argument("repo")
+    r.add_argument("--gestion", default=None)
+    l = sub.add_parser("lista", help="proyectos registrados")
+    q = sub.add_parser("quitar", help="saca el proyecto del registro")
+    q.add_argument("repo")
+    f = sub.add_parser("instalar", help="instala el job unico por maquina")
+    args = ap.parse_args(argv)
+    if args.cmd == "registrar":
+        print(registrar(args.repo, args.gestion))
+    elif args.cmd == "lista":
+        for e in lista():
+            print(f"{e['repo']} {e.get('gestion', '')}".rstrip())
+    elif args.cmd == "quitar":
+        print("quitado" if quitar(args.repo) else "no estaba registrado")
+    elif args.cmd == "instalar":
+        print(instala_fondo())
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

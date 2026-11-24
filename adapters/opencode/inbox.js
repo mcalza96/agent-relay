@@ -9,12 +9,12 @@
 // Dev sessions (subagents, with a parentID) never get it. Any failure is ignored: a plugin must
 // never block a turn. After every `opencode upgrade`, run scripts/opencode_inbox_smoke.sh.
 //
-// It also wakes idle PMs: it watches inbox/ and, on any change to a mailbox, starts the
-// dispatcher for it. `relay despertar` reads the mailbox→driver registry and calls that harness's
-// driver; with no registered session, no driver, or a desktop-app session, it logs one line
-// and does nothing (`relay inbox check` catches the unread mail: hook+check, no new mechanisms).
-// It runs here because the service outlives every turn; a waker started from a PM's shell command
-// left no trace in a real run. The dispatcher decides whether there is anything new to wake for.
+// It also marks idle PMs: it watches inbox/ and, on any change to a mailbox with unread mail,
+// writes `.correo-<PM>` (FONDO-UNICO f3). No Python per write: the single fondo process
+// (`scripts/barrido.py`) attends the mark on its next cheap turn. With no registered session or
+// no unread mail it writes nothing and launches nothing (`debeDespertar`, same rule as Python).
+// The watcher lives here because the service outlives every turn; a waker started from a PM's
+// shell command left no trace in a real run.
 //
 // Lanzador: el PM deja `relay inbox lanzar --pm PM-x --ticket CAL-n --prompt <ruta>`
 // que escribe en `inbox/.lanzar/`. El plugin observa esa carpeta y arranca la sesión del dev con
@@ -67,13 +67,17 @@ export function debeCorrerReap(buzon) {
   return true; // sin fila: el reap corre (disponibilidad manda)
 }
 
+export function nombrePlano(nombre) {
+  return String(nombre ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+}
+
 // DESPERTAR-SIN-SESION: pre-chequeo barato antes de lanzar el proceso. Misma
 // regla que `despertar.debe_despertar` en Python (el buzon tiene sesion
 // registrada en `.pm-sessions.json` y tiene no-leidos en su `.md`): sin
 // sesion o sin no-leidos no hay proceso. `test_despertar_sin_sesion` fija
 // que ambas coinciden.
 export function debeDespertar(buzonDir, nombre) {
-  const plano = String(nombre ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  const plano = nombrePlano(nombre);
   let registros;
   try {
     registros = JSON.parse(readFileSync(join(buzonDir, ".pm-sessions.json"), "utf8"));
@@ -87,6 +91,19 @@ export function debeDespertar(buzonDir, nombre) {
   } catch { return false; }
   return /\|\s*unread\s*\|/.test(texto);
 }
+
+// FONDO-UNICO f3: el plugin solo marca. Una escritura de buzón ya no lanza un
+// Python: deja `<buzon>/.correo-<PM>` («hay correo en <buzón>») y el proceso
+// único de fondo lo atiende en su próxima vuelta barata (scripts/barrido.py).
+// Sin mkdir: el buzón ya existe; `escribir` es inyectable para el candado que
+// cuenta lanzamientos (0 procesos por escritura).
+export function marcarCorreo(buzon, nombre, escribir = writeFileSync) {
+  const plano = nombrePlano(nombre);
+  const ruta = join(buzon, `.correo-${plano}`);
+  escribir(ruta, JSON.stringify({ buzon: plano, ts: Date.now() }) + "\n");
+  return ruta;
+}
+
 // COSTO-FONDO-TOPE: una pasada con resultado `omitido…` no toca el disco
 // en el acto: se agrega en la memoria del proceso del plugin por
 // (minuto, tarea, resultado) y al cambiar de minuto (y al salir) se emite
@@ -251,10 +268,10 @@ function wake(file) {
     try {
       // La pasada que se va a omitir no arranca Python: la misma regla que
       // `despertar.debe_despertar`, leida aqui antes de lanzar el proceso.
+      // FONDO-UNICO f3: el plugin ya no lanza Python por escritura de buzón;
+      // escribe una marca y el fondo la atiende en su proxima vuelta barata.
       if (!debeDespertar(root(), m[1])) return;
-      const [cmd, ...args] = relayCmdPara(PROJECT, RELAY, "despertar", root(), m[1]);
-      spawn(cmd, args, { detached: true, stdio: "ignore",
-        env: { ...process.env, [LIDER_ENV]: String(process.pid) } }).unref();
+      marcarCorreo(root(), m[1]);
     } catch {}
   }, 2000));
 }

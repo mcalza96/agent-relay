@@ -945,27 +945,15 @@ def texto_plist_barrido(repo: str, wake_py: str | None = None,
 
 def instala_barrido(repo: str, agentes: str | None = None,
                      ejecuta=None) -> str:
-    """Deja el job de barrido del proyecto instalado (alcance 3: `relay init`).
+    """Registra el proyecto para el fondo único (FONDO-UNICO fase 1).
 
-    Escribe el plist y lo carga con launchd. `agentes` y `ejecuta` son dobles
-    para los candados (por defecto, ~/Library/LaunchAgents y launchctl real).
-    Devuelve la ruta del plist.
+    Ya no instala un job por proyecto: registra el repo en
+    `~/.agent-relay/proyectos.toml` e instala el job único por máquina
+    (`cl.jitdata.relay.fondo`), que barre todos los registrados. Los
+    plists `cl.jitdata.*.sweep` legacy se descargan y borran.
+    `agentes` y `ejecuta` son dobles para los candados. Devuelve la
+    ruta del plist único.
     """
-    if ejecuta is None:
-        def ejecuta(argv):
-            subprocess.run(argv, check=True)
-    if agentes is None:
-        agentes = os.path.expanduser("~/Library/LaunchAgents")
-    os.makedirs(agentes, exist_ok=True)
-    destino = os.path.join(agentes, etiqueta_barrido(repo) + ".plist")
-    with open(destino, "w", encoding="utf-8") as f:
-        f.write(texto_plist_barrido(repo))
-    try:
-        # El job puede venir ya cargado: el load sobre un job cargado falla.
-        # Descargar primero deja la instalación idempotente (instalar dos
-        # veces no rompe); si no estaba cargado, la descarga falla y se sigue.
-        ejecuta(["launchctl", "unload", "-w", destino])
-    except Exception:
-        pass
-    ejecuta(["launchctl", "load", "-w", destino])
-    return destino
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../scripts"))
+    import proyectos
+    return proyectos.instalar_para(repo, agentes=agentes, ejecuta=ejecuta)

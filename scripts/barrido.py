@@ -15,61 +15,15 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import despertar
+import costo_fondo
 import harness
 import inbox
 import pm_sessions
+import proyectos
 import roles
 import skill_al_dia
 import vigilar
 import wake_nucleo
-
-
-def _gestiones_de(root: str) -> list:
-    """Gestiones con cola de gates que este barrido debe mantener viva.
-
-    El padre del buzon (disposicion prod: <gestion>/inbox) mas la gestion de
-    cada proyecto con lanzamiento registrado. Best-effort: lo irresoluble se
-    salta sin ruido.
-    """
-    vistas = set()
-    try:
-        padre = os.path.dirname(os.path.abspath(root))
-        if os.path.isdir(os.path.join(padre, ".sesiones")):
-            vistas.add(padre)
-    except OSError:
-        pass
-    try:
-        for e in inbox.launch_records(root):
-            project = (e or {}).get("project")
-            if not project:
-                continue
-            try:
-                import gestion
-                vistas.add(gestion.raiz_gestion(project))
-            except Exception:
-                continue
-    except Exception:
-        pass
-    return sorted(vistas)
-
-
-def _asegurar_gates(root: str) -> list[str]:
-    """GATE-COLA disposicion 7: el barrido asegura el worker vivo (un solo dueno).
-
-    Best-effort: si no se puede asegurar, una linea lo dice (los gates quedan
-    en espera hasta el proximo barrido).
-    """
-    import gate_cola
-    salidas = []
-    for gestion in _gestiones_de(root):
-        try:
-            estado = gate_cola.asegurar(gestion)
-        except Exception as exc:
-            salidas.append(f"cola-gates: sin worker en {gestion} ({exc})")
-            continue
-        if estado == "arrancado":
-            salidas.append(f"cola-gates: worker arrancado en {gestion}")
-    return salidas
 
 
 # LINEA-CIERRE-LIMPIO punto 3: una línea open sin commits propios sobre main
@@ -77,6 +31,11 @@ def _asegurar_gates(root: str) -> list[str]:
 LINEA_ABANDONADA_DIAS = 3
 
 _RESTOS_AVISO = ".barrido-restos"
+
+# FONDO-UNICO f3: el plugin deja `<buzon>/.correo-<PM>` («hay correo en <buzón>»)
+# en vez de lanzar un Python por escritura. Prefijo único, sin carpeta nueva:
+# un archivo directo en el buzón no dispara el watcher del plugin (filtro *.md).
+MARCA_CORREO = ".correo-"
 
 
 def _git(project: str, *args: str) -> str | None:
@@ -294,6 +253,43 @@ def _sincronizar_skill(root: str) -> list[str]:
     return [f"skill-al-dia: {aviso}"] if aviso else []
 
 
+def marcas_correo(root: str) -> list[str]:
+    """Buzones marcados por el plugin: `os.listdir`, sin procesos (FONDO-SUB10)."""
+    try:
+        nombres = os.listdir(root)
+    except OSError:
+        return []
+    return sorted(n[len(MARCA_CORREO):] for n in nombres
+                  if n.startswith(MARCA_CORREO) and len(n) > len(MARCA_CORREO))
+
+
+def atender_marcas_correo(root: str) -> list[str]:
+    """Atiende en la vuelta barata las marcas «hay correo en <buzón>».
+
+    Sin marca cuesta un `listdir` y 0 procesos (meta FONDO-SUB10: decidir no
+    hacer nada < 10 ms). Con marca, aplica la misma regla barata que el resto
+    del fondo (`despertar.debe_despertar`) antes de despertar **en este
+    proceso**: sin sesión o sin no-leídos no se lanza nada. La marca se consume
+    siempre, así una marca vieja no se reintenta en cada vuelta. Best-effort:
+    un buzón roto no tumba la vuelta ni el drenaje del gate.
+    """
+    atendidas = []
+    for buzon in marcas_correo(root):
+        marca = os.path.join(root, MARCA_CORREO + buzon)
+        try:
+            if despertar.debe_despertar(root, buzon):
+                despertar.despertar(root, buzon)
+                atendidas.append(buzon)
+        except (Exception, SystemExit):
+            pass
+        finally:
+            try:
+                os.remove(marca)
+            except OSError:
+                pass
+    return atendidas
+
+
 def barrer(repo: str) -> list[str]:
     repo = wake_nucleo.repo_arg(repo)
     root = wake_nucleo.mailbox_root(repo)
@@ -327,15 +323,88 @@ def barrer(repo: str) -> list[str]:
                 salidas.append(linea)
         propios = getattr(modulo, "propios_barrido", lambda _repo: ())(repo)
         vigilar.ciclo(h, root, propios=propios)
-    salidas.extend(_asegurar_gates(root))
+    # FONDO-UNICO f3: las marcas del plugin se atienden aquí, en la misma
+    # vuelta barata, sin lanzar Python por cada escritura de buzón.
+    atendidas = atender_marcas_correo(root)
+    if atendidas:
+        salidas.append("correo: " + ", ".join(atendidas))
     salidas.extend(f"restos: {r}" for r in _avisar_restos(root, repo))
+    return salidas
+
+
+def marcar_barrido(repo: str, casa: str | None = None) -> None:
+    """Esta pasada barrió el proyecto: cuenta para el candado sin-barrido.
+
+    Best-effort: un error al escribir el estado nunca tumba el barrido.
+    """
+    try:
+        turno = proyectos.turno_actual(casa)
+        proyectos.marcar(repo, turno=max(turno, 0), casa=casa)
+    except Exception:
+        pass
+
+
+def barrer_fondo(casa: str | None = None) -> list[str]:
+    """Una vuelta del job único: barre y drena el gate de todo lo registrado.
+
+    Por proyecto decide barato (lo mismo que `barrer`: solo despierta
+    buzones con no-leídos) y anota la vuelta que lo barrió (candado
+    «sin barrido en N vueltas»). M-204: registra `hizo` por proyecto en
+    `costo-fondo.jsonl` (best-effort, nunca tumba la vuelta). Fase 2: al final
+    drena en este mismo proceso la cola del gate de cada gestion registrada,
+    sin workers por gestion, con el tope global `gate_concurrencia` (un solo
+    drenador, una gestion detras de otra). Fase 3: en la misma pasada atiende
+    las marcas `.correo-<PM>` del plugin, sin Python por escritura de buzón.
+    Sin liderazgo de máquina, sale sin barrer dos veces (dos jobs a la vez).
+    """
+    import barrido_lider
+    if not barrido_lider.soy_lider_fondo():
+        return ["no es líder del fondo, se omite esta vuelta"]
+    turno = proyectos.avanzar_turno(casa=casa)
+    salidas = []
+    registrados = proyectos.lista(casa=casa)
+    if not registrados:
+        return [f"vuelta {turno}: sin proyectos registrados"]
+    for entry in registrados:
+        repo = entry.get("repo", "")
+        if not repo or not os.path.isdir(os.path.join(repo, ".git")):
+            salidas.append(f"{repo or '?'}: sin repo, se salta")
+            continue
+        t0 = costo_fondo.ahora_ms()
+        try:
+            hechos = barrer(repo)
+        except (Exception, SystemExit) as exc:
+            try:
+                costo_fondo.anotar("sweep", wake_nucleo.mailbox_root(repo),
+                                   t0, "error")
+            except (Exception, SystemExit):
+                pass
+            salidas.append(f"{repo}: error ({exc})")
+            continue
+        proyectos.marcar(repo, turno=turno, casa=casa)
+        try:
+            costo_fondo.anotar("sweep", wake_nucleo.mailbox_root(repo),
+                               t0, "hizo")
+        except (Exception, SystemExit):
+            pass
+        salidas.append(f"{repo}: " + ("; ".join(hechos) if hechos else "sin novedades"))
+    # Fase 2: el proceso único drena el gate de cada gestion registrada. No se
+    # lanza ningun worker: `gate_cola.drenar` corre en este proceso, una gestion
+    # detras de otra, con `gate_concurrencia` como tope global. Best-effort: una
+    # gestion rota no tumba la vuelta ni el drenaje de las demas.
+    import gate_cola
+    drenados = gate_cola.drenar(proyectos.gestiones(casa=casa))
+    salidas.append(f"gate: {len(drenados)} drenados")
     return salidas
 
 
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
+    if argv == ["--fondo"]:
+        print("\n".join(barrer_fondo()) or "sin proyectos registrados")
+        return 0
     if len(argv) != 1:
-        print("uso: barrido.py <repo>", file=sys.stderr)
+        print("uso: barrido.py [--fondo | <repo>]", file=sys.stderr)
         return 2
     print("\n".join(barrer(argv[0])) or "sin buzones con mensajes sin leer")
     return 0

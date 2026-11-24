@@ -40,6 +40,7 @@ TTL_S = 150  # 2,5 ticks de 60 s: un tick lento no pierde el liderazgo
 DIR_ENV = "AGENT_RELAY_BARRIDO_DIR"  # solo tests: directorio que crea el test
 LIDER_ENV = "AGENT_RELAY_LIDER_PID"
 PREFIJO = "agent-relay-barrido-lider"
+FONDO_LATIDO = "agent-relay-fondo.json"  # un solo job por máquina: latido fijo
 
 
 def ruta(buzon: str) -> str:
@@ -147,22 +148,8 @@ def _relevar(path: str, yo: int, buzon: str, ahora: float, es_vivo) -> bool:
             pass
 
 
-def soy_lider(buzon: str, *, yo: int | None = None,
-              ahora: float | None = None, es_vivo=pid_vivo) -> bool:
-    """True si esta instancia corre el barrido de `buzon` (y refresca su latido).
-
-    El líder suele ser el plugin (inbox.js), que guarda SU pid y lanza
-    `lanzar.py` / `wake.py --reap` y sus descendientes heredan
-    AGENT_RELAY_LIDER_PID del plugin: trabajan en su nombre sin tocar el latido.
-
-    `yo`/`ahora`/`es_vivo` solo existen para los tests (pids y reloj simulados).
-    """
-    yo = os.getpid() if yo is None else yo
-    ahora = time.time() if ahora is None else ahora
-    try:
-        path = ruta(buzon)
-    except OSError:
-        return True  # sin candado usable: disponibilidad manda
+def _nucleo(path: str, yo: int, buzon: str, ahora: float, es_vivo) -> bool:
+    """El protocolo sobre un latido ya resuelto (reclamo, relevo, refresco)."""
     actual = leer(path)
     if actual is not None:
         if actual["pid"] == yo:
@@ -182,3 +169,45 @@ def soy_lider(buzon: str, *, yo: int | None = None,
             return False  # hay líder vivo: no se lanzan procesos
     # Falta, corrupto, vencido o dueño muerto: relevo atómico (solo uno gana).
     return _relevar(path, yo, buzon, ahora, es_vivo)
+
+
+def soy_lider(buzon: str, *, yo: int | None = None,
+              ahora: float | None = None, es_vivo=pid_vivo) -> bool:
+    """True si esta instancia corre el barrido de `buzon` (y refresca su latido).
+
+    El líder suele ser el plugin (inbox.js), que guarda SU pid y lanza
+    `lanzar.py` / `wake.py --reap` y sus descendientes heredan
+    AGENT_RELAY_LIDER_PID del plugin: trabajan en su nombre sin tocar el latido.
+
+    `yo`/`ahora`/`es_vivo` solo existen para los tests (pids y reloj simulados).
+    """
+    yo = os.getpid() if yo is None else yo
+    ahora = time.time() if ahora is None else ahora
+    try:
+        path = ruta(buzon)
+    except OSError:
+        return True  # sin candado usable: disponibilidad manda
+    return _nucleo(path, yo, buzon, ahora, es_vivo)
+
+
+def ruta_fondo() -> str:
+    """Latido del job único por máquina (FONDO-UNICO): nombre fijo, no por buzón."""
+    base = os.environ.get(DIR_ENV) or tempfile.gettempdir()
+    return os.path.join(base, FONDO_LATIDO)
+
+
+def soy_lider_fondo(*, yo: int | None = None,
+                    ahora: float | None = None, es_vivo=pid_vivo) -> bool:
+    """True si esta instancia corre la vuelta del fondo único.
+
+    Mismo protocolo que `soy_lider` sobre el latido fijo de la máquina: si
+    dos jobs de fondo quedaron cargados (el único + un legacy por proyecto),
+    el segundo sale sin barrer dos veces.
+    """
+    yo = os.getpid() if yo is None else yo
+    ahora = time.time() if ahora is None else ahora
+    try:
+        path = ruta_fondo()
+    except OSError:
+        return True  # sin candado usable: disponibilidad manda
+    return _nucleo(path, yo, "fondo", ahora, es_vivo)
