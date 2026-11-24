@@ -31,6 +31,8 @@ import sys
 import tempfile
 import time
 
+import registros
+
 try:
     import resource
 except ImportError:  # pragma: no cover - sin resource no hay CPU/RSS
@@ -279,9 +281,10 @@ def resumir(root: str) -> dict:
     `n` suma el campo `n` de cada fila (1 por defecto): las filas de conteo
     de omisiones pesan lo que representan. p50/p95 se calculan por fila.
     """
+    # Punto único: una línea rota se cuenta y se salta, no vacía el archivo
+    # (antes un ValueError descartaba las 11.000 filas válidas).
     try:
-        with open(ruta(root), encoding="utf-8") as f:
-            filas = [json.loads(linea) for linea in f if linea.strip()]
+        filas = registros.filas_jsonl(registros.gestion_de(root), "costo-fondo")
     except (OSError, ValueError):
         filas = []
     por: dict[str, list[dict]] = {}

@@ -47,6 +47,7 @@ import archivo_sesiones
 import firmas
 import inbox as inbox_mod
 import observa as observa_mod
+import registros
 import umbrales as umbrales_mod
 
 # DREAM-PODA: punto único en `firmas` (antes copiados acá y en `observa.py`).
@@ -72,23 +73,11 @@ def _rutas(gestion: str) -> tuple[str, str, str]:
 
 
 def _leer_filas(gestion: str) -> list[dict]:
-    path, _, _ = _rutas(gestion)
-    try:
-        with open(path, encoding="utf-8") as f:
-            lineas = f.read().splitlines()
-    except OSError:
+    """Filas de `metricas.jsonl` por el punto único; ausente sigue lanzando."""
+    lectura = registros.leer(gestion, "metricas")
+    if lectura.ausente:
         raise ValueError(f"sin {METRICAS} en {gestion}/{DIR}")
-    filas = []
-    for i, linea in enumerate(lineas, 1):
-        if not linea.strip():
-            continue
-        try:
-            fila = json.loads(linea)
-        except ValueError:
-            raise ValueError(f"{METRICAS} línea {i}: JSON inválido")
-        if isinstance(fila, dict):
-            filas.append(fila)
-    return filas
+    return lectura.eventos
 
 
 def _leer_cursor(gestion: str) -> int:
@@ -1081,33 +1070,17 @@ def gates_pmpo(gestion: str) -> list[dict]:
 
     Pasa por el lector único `_corridas_gate`: sin etapa o fusionado.
     """
-    return _corridas_gate(_filas_jsonl(gestion, GATES))
+    return _corridas_gate(registros.filas_jsonl(gestion, "gates"))
 
 
 def wakes_pmpo(root: str) -> list[tuple[str, list[str]]]:
     """[(buzón, [ids])] de cada `woke` del `.wakes.log` vivo + archivo.
 
-    Misma lectura que inbox (stamp de 3 tokens, `woke <sid> for <ids>`);
-    los ids viven en el buzón de la línea (M-N se repite entre buzones).
+    El parser de wakes vive en `registros` (punto único): lo comparten esta
+    vista y `observa.observa_wakes`.
     """
-    textos = []
-    for path in ([os.path.join(root, ".wakes.log")]
-                 + sorted(glob.glob(os.path.join(root, "archivo",
-                                                 "wakes-*.log")))):
-        try:
-            with open(path, encoding="utf-8") as f:
-                textos.append(f.read())
-        except OSError:
-            continue
-    out = []
-    for texto in textos:
-        for raw in texto.splitlines():
-            partes = raw.split()
-            if len(partes) < 8:
-                continue
-            if partes[4] == "woke" and partes[6] == "for":
-                out.append((partes[3], partes[7:]))
-    return out
+    return [(e["buzon"], e["ids"])
+            for e in registros.wakes(registros.gestion_de(root)) if e["woke"]]
 
 
 def _num_pmpo(valor) -> str:

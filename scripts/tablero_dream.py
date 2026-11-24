@@ -6,7 +6,7 @@ reutiliza, no los duplica):
 
 - `epic-*/STATUS.md`: `cierre_auto._celdas` + `status.estado_de`.
 - `.sesiones/metricas.jsonl`: `dream._leer_filas` + `dream._agregar`.
-- `inbox/.wakes.log`: ruta de `despertar_nucleo.ruta_log` (mismo formato).
+- `inbox/.wakes.log`: registro `wakes` de `registros` (mismo formato).
 - `inbox/.bloqueos.log`: `firmas._linea_bloqueo`.
 - PR abiertos: `pr_watch._pulls` sobre `pr_watch._gh` (`gh` solo lectura).
 
@@ -30,10 +30,10 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cierre_auto  # noqa: E402
-import despertar_nucleo  # noqa: E402
 import dream  # noqa: E402
 import firmas  # noqa: E402
 import pr_watch  # noqa: E402
+import registros  # noqa: E402
 import status  # noqa: E402
 
 RECENTES = 20
@@ -132,22 +132,18 @@ def resumen_firmas(gestion: str) -> dict:
             "sesiones": len(filas)}
 
 
-def recientes(path: str, n: int = RECENTES) -> list[str]:
-    """Ultimas `n` lineas no vacias de un log. Falta el archivo -> _Ausente."""
-    try:
-        with open(path, encoding="utf-8") as f:
-            lineas_log = [l.rstrip("\n") for l in f if l.strip()]
-    except FileNotFoundError:
-        raise _Ausente(f"fuente ausente: {path} no existe")
-    except OSError as exc:
-        raise _Ausente(f"fuente ausente: {path} no legible ({exc})")
-    return lineas_log[-n:]
+def recientes(gestion: str, nombre: str, n: int = RECENTES) -> list[str]:
+    """Ultimas `n` lineas no vacias de un registro. Ausente -> _Ausente."""
+    texto = registros.texto(gestion, nombre)
+    if texto is None:
+        raise _Ausente(f"fuente ausente: {nombre} no existe")
+    return [l for l in texto.split("\n") if l.strip()][-n:]
 
 
-def bloqueos(path: str, n: int = RECENTES) -> list[dict]:
+def bloqueos(gestion: str, n: int = RECENTES) -> list[dict]:
     """Lineas recientes de `.bloqueos.log` parseadas con `firmas._linea_bloqueo`."""
     out = []
-    for linea in recientes(path, n):
+    for linea in recientes(gestion, "bloqueos", n):
         parsed = firmas._linea_bloqueo(linea)
         if parsed is None:
             out.append({"cruda": linea, "sid": "", "cmd": "", "regla": "?"})
@@ -277,13 +273,11 @@ def generar(gestion: str, repo: str, salida: str,
     except _Ausente as exc:
         sec_firmas = _ausente(".sesiones/metricas.jsonl", str(exc))
     try:
-        sec_wakes = _lista(recientes(despertar_nucleo.ruta_log(
-            os.path.join(gestion, "inbox")), n))
+        sec_wakes = _lista(recientes(gestion, "wakes", n))
     except _Ausente as exc:
         sec_wakes = _ausente("inbox/.wakes.log", str(exc))
     try:
-        sec_bloqueos = _tabla_bloqueos(bloqueos(
-            os.path.join(gestion, "inbox", ".bloqueos.log"), n))
+        sec_bloqueos = _tabla_bloqueos(bloqueos(gestion, n))
     except _Ausente as exc:
         sec_bloqueos = _ausente("inbox/.bloqueos.log", str(exc))
     try:
