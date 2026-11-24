@@ -595,9 +595,11 @@ def _merge_pr(project: str, number: int, head, candados_ok: str | None = None, *
     Punto 4: sin suites; verifica el head registrado, que no se borren tests y
     mergea con --match-head-commit (reintento ante `Base branch was modified`).
     MERGE-SIN-REGATE: si el head atrasó pero su gate sigue válido y M ∩ P = ∅
-    sin COMPARTIDOS, mergea sin regate; si con solape y `merge_auto`, corre el
-    gate incremental; si no, re-registra. Cada merge lanza el gate de main.
-    `etapas` (solo en el merge automático) mide los segundos reales por etapa."""
+    sin COMPARTIDOS, mergea sin regate; si con solape, corre el gate
+    incremental y sigue (PR-ATRASADA-SIN-REBOTE: un solo camino, manual y
+    automático); si no hay G o hay conflicto de texto, re-registra. Cada
+    merge lanza el gate de main. `etapas` (solo en el merge automático)
+    mide los segundos reales por etapa."""
     import pr_watch
     estado = json.loads(pr_watch._gh(project, "pr", "view", str(number), "--json", "state,mergeCommit"))
     if estado.get("state") != "MERGED":
@@ -629,9 +631,11 @@ def _merge_pr(project: str, number: int, head, candados_ok: str | None = None, *
                                          "y repite; no se mergeó")
                     pasa, g, detalle = _via_sin_regate(project, number, revisado, main)
                 if not pasa:
-                    if merge_auto and g in ("solapamiento", "compartidos"):
-                        # MERGE-AUTO punto 3: con solape no se omite el gate;
-                        # corre el incremental de los módulos afectados y sigue.
+                    if g in ("solapamiento", "compartidos"):
+                        # PR-ATRASADA-SIN-REBOTE punto 1: un solo camino con
+                        # solape; corre el incremental y sigue, igual que el
+                        # automático (`merge_auto` ya no decide el solape:
+                        # solo queda para la exigencia de preview).
                         base_g = _gate_base_de(project, number, revisado) or main
                         with _etapa(etapas, "regate"):
                             _gate_regate(project, number, revisado, main,
