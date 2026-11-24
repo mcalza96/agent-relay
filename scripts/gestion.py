@@ -150,7 +150,10 @@ def raiz_gestion(repo: str) -> str:
     # no: repo es siempre el root del proyecto
     raw = _from_env()
     if raw is None and os.path.isfile(os.path.join(base, ".git")):
-        from dev_worktree import metadata
+        # `dev_worktree.metadata` es solo un re-export de `dw.nucleo.metadata`.
+        # Importar el fachado aquí metía un ciclo: dev_worktree -> dw.cierre ->
+        # pr_watch -> relay -> skill_al_dia -> roles.po() -> raiz_gestion.
+        from dw.nucleo import metadata
         managed = metadata(base)
         if managed:
             raw = managed["gestion"]

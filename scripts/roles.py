@@ -4,14 +4,19 @@ El buzón del rol PO (producto + técnica, lo ocupa la sesión de claude) se
 resuelve aquí y en ningún otro sitio: ningún otro módulo contiene el literal.
 Lee la configuración (`[roles.po]` y `[roles.tecnica]` en
 `.agent-relay/config.toml`, y como reserva en `.scrum.toml`); sin
-configuración vale el buzón histórico. La absorción futura por ROLES-CONFIG
-mantiene esta función como fachada: solo cambia de dónde sale el valor.
+configuración vale el buzón histórico. La configuración es dato de la
+instalación: vive en la raíz de la gestión (la misma que resuelve
+`gestion.raiz_gestion`), no en el repo ni en el cwd. El repo solo cambia
+la resolución de esa raíz. La absorción futura por ROLES-CONFIG mantiene
+esta función como fachada: solo cambia de dónde sale el valor.
 """
 from __future__ import annotations
 
 import os
 import sys
 import tomllib
+
+import gestion
 
 PO_POR_DEFECTO = "PO"
 TECNICA_POR_DEFECTO = "claude"
@@ -54,10 +59,22 @@ def _tabla_roles(ruta_config: str, rol: str) -> str | None:
     return buzon
 
 
+def _raiz_por_defecto() -> str:
+    """Raíz de la gestión para quien no pasa `base` (PO-RETIRO).
+
+    Se ancla en el repo que contiene este módulo, nunca en el cwd: así la
+    resolución no cambia según desde dónde se invoque el script. La env var
+    `SCRUM_GESTION` y la metadata del worktree ganan aquí igual que en
+    `gestion.raiz_gestion`.
+    """
+    repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    return gestion.raiz_gestion(repo)
+
+
 def _localizar(base: str | os.PathLike | None, nombre: str) -> str | None:
-    """Archivo `nombre` más cercano subiendo desde `base` (o el cwd)."""
+    """Archivo `nombre` más cercano subiendo desde `base` (o la gestión)."""
     if base is None:
-        partida = os.getcwd()
+        partida = _raiz_por_defecto()
     else:
         partida = os.fspath(base)
         if os.path.isfile(partida):
