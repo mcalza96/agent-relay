@@ -114,7 +114,7 @@ class EstadoPedidoTest(unittest.TestCase):
         archivos = [raiz / n for n in ("lanzar.py", "lanzables.py", "wake_nucleo.py")]
         self.assertGreater(len(archivos), 0)  # PID-ZOMBIE: revisar mas de 0 archivos
         consumidores = {("lanzar.py", "_active_counts"),
-                        ("lanzables.py", "_activos_por_pm"),
+                        ("lanzables.py", "_activos"),
                         ("wake_nucleo.py", "devs_sin_entregar")}
         vistos, predicado = set(), ""
         for archivo in archivos:

@@ -2,9 +2,11 @@
 """Elegibilidad de tickets: la UNICA lista `lanzables(gestion)` (CUPO-OCIOSO R2/R4).
 
 Por cada fila `open`/`pending` del tablero devuelve `{ticket, pm, files, motivo}`;
-`motivo` None = lanzable ya. Bloquean, en este orden: marca «NO lanzar», PM
-ocupado/sin cupo, dependencia abierta, congelamiento, solape con trabajo en
-curso o PR abierta, y sin archivos declarados. La consumen el aviso de `check`,
+`motivo` None = lanzable ya. Bloquean, en este orden: marca «NO lanzar»,
+sin cupo, dependencia abierta, congelamiento, solape con trabajo en
+curso o PR abierta, y sin archivos declarados. El único tope es MAX_GLOBAL:
+un PM con un dev corriendo sigue teniendo lanzables (dueño 2026-11-23,
+CUPO-REAL: fuera el tope de un dev por PM). La consumen el aviso de `check`,
 el cupo ocioso y el lanzador (F2): no hay otra funcion ni otra lista.
 
 `inbox.py` importa lo que necesita de aqui. Los insumos que siguen en `inbox.py`
@@ -84,18 +86,20 @@ def _deps_fila(celdas: list[str], ticket: str) -> list[str]:
     return sorted(set(deps))
 
 
-def _activos_por_pm(root: str) -> tuple[int, set[str]]:
-    """(devs en vuelo, PMs ocupados): el predicado del nucleo mas la cola."""
+def _activos(root: str) -> int:
+    """Devs en vuelo: el predicado del nucleo sobre el log mas las reservas.
+
+    Solo cuenta; no hay conjunto de PMs ocupados desde CUPO-REAL (dueño
+    2026-11-23): el único tope es MAX_GLOBAL, sin tope por PM.
+    """
     from inbox import launch_records  # perezoso: inbox importa lanzables
     from wake_nucleo import estado_pedido, vivo_para  # perezoso: inbox importa lanzables
     registros = launch_records(root)
     ids = {e.get("id") for e in registros}
-    activos, ocupados = 0, set()
+    activos = 0
     for e in registros:
         if vivo_para(estado_pedido(e, root), cupo=True):
             activos += 1
-            if e.get("pm"):
-                ocupados.add(e["pm"])
     for patron in ("*.json", "*.json.claim"):
         for path in glob.glob(os.path.join(root, ".lanzar", patron)):
             pid = os.path.basename(path)
@@ -106,21 +110,14 @@ def _activos_por_pm(root: str) -> tuple[int, set[str]]:
             if pid in ids:
                 continue
             activos += 1
-            try:
-                with open(path, encoding="utf-8") as f:
-                    pm = json.load(f).get("pm")
-                if pm:
-                    ocupados.add(pm)
-            except (OSError, ValueError):
-                pass
-    return activos, ocupados
+    return activos
 
 
 def lanzables(gestion: str) -> list[dict]:
     """Unica lista de elegibilidad: `[{ticket, pm, files, motivo}]` por pendiente.
 
     `motivo` None = lanzable ya; si no, la razon con el estado ACTUAL: marca
-    «NO lanzar», PM ocupado/sin cupo, dependencia abierta, congelamiento,
+    «NO lanzar», sin cupo, dependencia abierta, congelamiento,
     solape de Files con trabajo en curso o PR abierta, o sin archivos
     declarados. La consumen el aviso de `check` y el lanzador (F2): no hay
     otra funcion ni otra lista (single point of edit).
@@ -132,7 +129,7 @@ def lanzables(gestion: str) -> list[dict]:
     por_ticket, cerrados = _lanzables_y_oportunidades_datos(filas)
     pms = sorted(p for p in set(mailboxes(root)) | set(pm_sessions.registry(root))
                  if pm_sessions.managed(p))
-    activos, ocupados = _activos_por_pm(root)
+    activos = _activos(root)
 
     curso: dict[str, set[str]] = {}
     for t, cs in por_ticket.items():
@@ -154,8 +151,6 @@ def lanzables(gestion: str) -> list[dict]:
             motivo = "marca «NO lanzar»"
         elif pm is None:
             motivo = "sin PM dueño para la lane"
-        elif pm in ocupados:
-            motivo = "PM ocupado"
         elif activos >= MAX_GLOBAL:
             motivo = "sin cupo"
         else:
