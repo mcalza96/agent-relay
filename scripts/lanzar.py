@@ -37,6 +37,14 @@ import pm_sessions  # noqa: E402
 import relay  # noqa: E402
 import wake_nucleo  # noqa: E402
 
+# El núcleo se registra a sí mismo bajo el nombre canónico que `wake_nucleo`
+# usa para pedir el puerto. Así, cargue este archivo como `lanzar`, como
+# `lanzar_nucleo` (adapter de opencode) o con cualquier otro nombre,
+# `from lanzar import _puerto` ve SIEMPRE esta copia configurada: no puede
+# aparecer una segunda copia de scripts/lanzar.py sin configurar
+# (TICK-MODULO-UNICO). Ningún adapter necesita inyectar `sys.modules`.
+sys.modules["lanzar"] = sys.modules[__name__]
+
 MAX_GLOBAL = wake_nucleo.MAX_GLOBAL  # un solo tope, definido en el nucleo
 # Harness por defecto para los pedidos sin campo `harness` (históricos y
 # reencolados viejos): una sola fuente, el mismo valor en todo proceso
@@ -261,9 +269,16 @@ def try_launch_one(root: str, opencode_bin: str | None = None, runner=None, db_p
     cuota_vista = cuota_vista if cuota_vista is not None else set()
     with inbox.launch_lock(root):
         _reconcile_claims(root, db_path)
-        gcount, _, _ = _active_counts(root, db_path)
+        gcount, _, active = _active_counts(root, db_path)
         paused = inbox.pause(root)
         if gcount >= MAX_GLOBAL:
+            # El tope lleno salía sin rastro: el diagnóstico del 2026-11-23
+            # tomó media hora. Anota el conteo y los «desconocido» que lo
+            # inflan, una sola vez mientras el conteo no cambie.
+            desconocidos = sum(
+                1 for e in active
+                if wake_nucleo.estado_pedido(e, root, db_path) == "desconocido")
+            _tick_cupo_lleno(root, gcount, desconocidos)
             return None
         entry = None
         for candidate in _load_queue(root):
@@ -793,6 +808,36 @@ def _tick_skip(root: str, motivo: str) -> None:
     except OSError:
         pass
     print(linea)
+
+
+# Firma del último aviso de «cupo lleno». Vive en disco, no en memoria: el
+# tick corre en un proceso nuevo cada minuto y debe reconocer su propia línea.
+CUPO_LLENO_ESTADO = ".cupo-lleno"
+
+
+def _tick_cupo_lleno(root: str, conteo: int, desconocidos: int) -> None:
+    """Anota el tope lleno en tick.log solo cuando el conteo cambió.
+
+    `try_launch_one` salía sin escribir nada cuando el cupo estaba lleno; el
+    diagnóstico del incidente del 2026-11-23 tomó media hora por eso. La firma
+    incluye los «desconocido» porque son los que inflan el conteo.
+    """
+    firma = f"{conteo}/{desconocidos}"
+    ruta = os.path.join(qdir_of(root), CUPO_LLENO_ESTADO)
+    try:
+        with open(ruta, encoding="utf-8") as f:
+            anterior = f.read().strip()
+    except OSError:
+        anterior = None
+    if anterior == firma:
+        return
+    _tick_skip(root, f"cupo lleno {conteo}/{MAX_GLOBAL}; {desconocidos} en desconocido")
+    try:
+        os.makedirs(qdir_of(root), exist_ok=True)
+        with open(ruta, "w", encoding="utf-8") as f:
+            f.write(firma)
+    except OSError:
+        pass
 
 
 def _recorta_tick_log(path: str, tope: int = TICK_LOG_MAX_LINES) -> None:
