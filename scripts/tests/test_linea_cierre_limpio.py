@@ -1,0 +1,245 @@
+"""Candados de LINEA-CIERRE-LIMPIO: un solo retiro, sin base, barrido y lanzar.
+
+Doble de git en repo temporal: registro `closed` con rama y worktree vivos,
+línea sincronizada con base vieja, rama huérfana y línea con commit de un
+ticket `dropped`. Nada de fixtures productivos.
+"""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from dw import lineas
+import barrido
+import lanzar
+from integracion import integracion
+
+
+@integracion
+class LineaCierreLimpioTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.base = Path(self.tmp.name).resolve()
+        self.repo = self.base / "repo"
+        self.bare = self.base / "origin.git"
+        self.root = self.base / "inbox"
+        self.gestion = self.base / "gestion"
+        (self.root / ".lineas").mkdir(parents=True)
+        (self.root / ".lanzar").mkdir()
+        self.gestion.mkdir()
+        self.repo.mkdir()
+        self.git("init", "-q", "-b", "main")
+        self.git("config", "user.email", "Test")
+        self.git("config", "user.name", "Test")
+        (self.repo / "f").write_text("base\n")
+        self.git("add", "f")
+        self.git("commit", "-qm", "base")
+        subprocess.run(["git", "init", "-q", "--bare", str(self.bare)],
+                       check=True, capture_output=True)
+        self.git("remote", "add", "origin", str(self.bare))
+        self.git("push", "-q", "origin", "main")
+        self.git("fetch", "-q", "origin")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def git(self, *args, env=None):
+        return subprocess.run(["git", "-C", str(self.repo), *args], check=True,
+                              text=True, capture_output=True, env=env).stdout.strip()
+
+    def line(self, name, status, **extra):
+        data = {"linea": name, "status": status, "project": str(self.repo),
+                "branch": f"pm/{name}", "directory": str(self.base / f"linea-{name}"),
+                "base": self.git("rev-parse", "refs/heads/main"),
+                "gestion": str(self.gestion)}
+        data.update(extra)
+        (self.root / ".lineas" / f"{name}.json").write_text(json.dumps(data))
+        return data
+
+    def worktree_linea(self, name, locked=True):
+        """Worktree real de la línea, con marcador como el que deja `linea abrir`."""
+        reg = json.loads((self.root / ".lineas" / f"{name}.json").read_text())
+        directory = reg["directory"]
+        Path(directory).parent.mkdir(parents=True, exist_ok=True)
+        self.git("worktree", "add", "-b", reg["branch"], directory, "main")
+        if locked:
+            self.git("worktree", "lock", "--reason", "línea abierta pendiente de su PR", directory)
+        gd = (Path(directory) / ".git").read_text().strip()
+        assert gd.startswith("gitdir: ")
+        gitdir = Path(gd[len("gitdir: "):])
+        if not gitdir.is_absolute():
+            gitdir = (Path(directory) / gitdir).resolve()
+        (gitdir / "scrum-dev.json").write_text(json.dumps(
+            {"branch": reg["branch"], "directory": str(Path(directory).resolve())},
+            ensure_ascii=False, indent=2) + "\n")
+        return reg
+
+    def commit_vacio(self, subject, fecha=None):
+        env = None
+        if fecha is not None:
+            env = dict(os.environ, GIT_AUTHOR_DATE=fecha, GIT_COMMITTER_DATE=fecha)
+        self.git("commit", "--allow-empty", "-qm", subject, env=env)
+        return self.git("rev-parse", "HEAD")
+
+    def fila_status(self, ticket, estado):
+        epic = self.gestion / "epic-x"
+        epic.mkdir(parents=True, exist_ok=True)
+        (epic / "STATUS.md").write_text(
+            "| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n"
+            "|---|---|---|---|---|---|---|\n"
+            f"| {ticket} test | ejecutable | — | {estado} | dev | — | 2026-11-24 |\n")
+
+    # Punto 1: un solo retiro. Registro `closed` con rama y worktree vivos:
+    # `descartar` los retira, no rechaza (rojo sin el fix: «no está abierta»).
+    def test_descartar_completa_retiro_de_cerrada(self):
+        reg = self.line("repost", "closed", closed=self.git("rev-parse", "main"),
+                        cerrados=[], sin_integrar=[])
+        self.worktree_linea("repost")
+        self.assertNotEqual(self.git("branch", "--list", "pm/repost"), "")
+        out = lineas.discard_line(str(self.root), "repost", "retiro de restos")
+        self.assertEqual(out["status"], "closed")
+        self.assertEqual(self.git("branch", "--list", "pm/repost"), "")
+        self.assertFalse(Path(reg["directory"]).exists())
+        self.assertEqual(json.loads((self.root / ".lineas/repost.json").read_text())["status"],
+                         "closed")
+
+    # Punto 1: retiro a medias con registro open (rama viva, worktree ausente):
+    # el siguiente `descartar` lo completa en vez de fallar por la base.
+    def test_descartar_completa_retiro_a_medias(self):
+        self.line("repost", "open")
+        self.git("branch", "pm/repost", "main")
+        out = lineas.discard_line(str(self.root), "repost", "completa")
+        self.assertEqual(out["status"], "discarded")
+        self.assertEqual(self.git("branch", "--list", "pm/repost"), "")
+
+    # Punto 2: `descartar` de una línea sincronizada funciona aunque la base
+    # del registro ya no sea la de la rama.
+    def test_descartar_linea_sincronizada(self):
+        self.line("repost", "open")
+        reg = self.worktree_linea("repost")
+        (self.repo / "g").write_text("nuevo\n")
+        self.git("add", "g")
+        self.git("commit", "-qm", "avance en main")
+        self.git("fetch", "-q", "origin")
+        self.assertNotEqual(json.loads((self.root / ".lineas/repost.json").read_text())["base"],
+                            self.git("rev-parse", "refs/heads/main"))
+        subprocess.run(["git", "-C", reg["directory"], "merge", "--no-ff", "-m",
+                        "Sincroniza pm/repost con main", "main"],
+                       check=True, capture_output=True, text=True)
+        out = lineas.discard_line(str(self.root), "repost", "sincronizada")
+        self.assertEqual(out["status"], "discarded")
+        self.assertEqual(self.git("branch", "--list", "pm/repost"), "")
+        self.assertFalse(Path(reg["directory"]).exists())
+        # Borra, no archiva: ningún ref archive/* y el SHA queda en el registro.
+        self.assertEqual(self.git("branch", "--list", "archive/*"), "")
+        self.assertIn("sha_final", out)
+        self.assertEqual(json.loads((self.root / ".lineas/repost.json").read_text())["sha_final"],
+                         out["sha_final"])
+
+    # Punto 3: una rama `pm/x` sin registro aparece en el aviso del barrido.
+    def test_barrido_avisa_rama_huerfana(self):
+        self.git("branch", "pm/x", "main")
+        restos = barrido.restos_de_lineas(str(self.root), str(self.repo))
+        huerfanas = [r for r in restos if "pm/x" in r]
+        self.assertEqual(len(huerfanas), 1)
+        self.assertIn("sin registro", huerfanas[0])
+        self.assertIn("branch -D", huerfanas[0])
+
+    # Punto 3: registro closed con rama viva aparece en el aviso del barrido.
+    def test_barrido_avisa_cerrada_con_restos(self):
+        self.line("vieja", "closed", closed=self.git("rev-parse", "main"),
+                  cerrados=[], sin_integrar=[])
+        self.git("branch", "pm/vieja", "main")
+        restos = barrido.restos_de_lineas(str(self.root), str(self.repo))
+        mias = [r for r in restos if "vieja" in r]
+        self.assertEqual(len(mias), 1)
+        self.assertIn("linea descartar", mias[0])
+
+    # Punto 3: registro open quieto sin commits propios sobre main.
+    def test_barrido_avisa_abierta_quieta_sin_propios(self):
+        vieja = "2020-01-01T00:00:00+00:00"
+        self.commit_vacio("base vieja", fecha=vieja)
+        self.line("quieta", "open")
+        reg_path = self.root / ".lineas/quieta.json"
+        viejo = time.time() - 4 * 86400
+        os.utime(reg_path, (viejo, viejo))
+        self.git("checkout", "-qb", "pm/quieta")
+        self.commit_vacio("Sincroniza pm/quieta con main abc", fecha=vieja)
+        self.git("checkout", "-q", "main")
+        self.git("branch", "pm/ocupada", "main")
+        restos = barrido.restos_de_lineas(str(self.root), str(self.repo))
+        mias = [r for r in restos if "quieta" in r]
+        self.assertEqual(len(mias), 1)
+        self.assertIn("sin commits propios", mias[0])
+        self.assertIn("linea descartar", mias[0])
+
+    # Punto 5: descartar no crea ninguna ref `archive/*` (local ni remota)
+    # y deja el SHA en el registro.
+    def test_descartar_no_crea_archive_y_guarda_sha(self):
+        self.line("repost", "open")
+        reg = self.worktree_linea("repost")
+        subprocess.run(["git", "-C", reg["directory"], "commit", "--allow-empty",
+                        "-qm", "avance de la linea"], check=True,
+                       capture_output=True, text=True)
+        head = self.git("rev-parse", "pm/repost")
+        out = lineas.discard_line(str(self.root), "repost", "borra sin archivar")
+        self.assertEqual(out["status"], "discarded")
+        self.assertEqual(out["sha_final"], head)
+        self.assertEqual(self.git("branch", "--list", "archive/*"), "")
+        remotas = subprocess.run(["git", "ls-remote", str(self.bare), "refs/heads/archive/*"],
+                                 capture_output=True, text=True).stdout.strip()
+        self.assertEqual(remotas, "")
+
+    # Punto 5: cerrar una línea cuya rama remota ya borró GitHub
+    # (`delete_branch_on_merge`) termina sin error.
+    def test_cerrar_sin_rama_remota_termina_bien(self):
+        self.line("cierra", "open")
+        reg = self.worktree_linea("cierra")
+        subprocess.run(["git", "-C", reg["directory"], "commit", "--allow-empty",
+                        "-qm", "Integra T-1 (x)"], check=True,
+                       capture_output=True, text=True)
+        tip = self.git("rev-parse", "pm/cierra")
+        self.git("push", "-q", "origin", "pm/cierra")
+        self.git("merge", "-q", "--no-ff", "-m", "Merge pm/cierra", "pm/cierra")
+        self.git("push", "-q", "origin", "main")
+        merge = self.git("rev-parse", "main")
+        # GitHub borra la rama al mergear: sale del servidor sin prune local.
+        subprocess.run(["git", "--git-dir", str(self.bare), "update-ref",
+                        "-d", "refs/heads/pm/cierra"], check=True,
+                       capture_output=True, text=True)
+        out = lineas.close_line(str(self.root), "cierra", merge,
+                                str(self.base / "db.sqlite"))
+        self.assertEqual(out["status"], "closed")
+        self.assertEqual(out["sha_final"], tip)
+        self.assertEqual(self.git("branch", "--list", "pm/cierra"), "")
+        self.assertEqual(self.git("branch", "--list", "archive/*"), "")
+
+    # Punto 4: `lanzar` sobre una línea con un commit de un ticket `dropped`
+    # fuera de main rechaza con el comando para descartar.
+    def test_lanzar_rechaza_linea_con_ticket_dropped(self):
+        self.fila_status("T-VIEJO", "dropped 2026-11-20 (sin salida)")
+        self.line("heredada", "open")
+        self.git("checkout", "-qb", "pm/heredada")
+        self.commit_vacio("Integra T-VIEJO (T-VIEJO--PM-x--001)")
+        self.git("checkout", "-q", "main")
+        with self.assertRaisesRegex(ValueError, r"linea descartar.*--linea heredada"):
+            lanzar.exigir_linea_para_lanzar(str(self.root), "heredada")
+
+    # Punto 4: línea limpia (solo sincronizaciones) deja lanzar.
+    def test_lanzar_acepta_linea_limpia(self):
+        self.line("limpia", "open")
+        self.git("checkout", "-qb", "pm/limpia")
+        self.commit_vacio("Sincroniza pm/limpia con main abc")
+        self.git("checkout", "-q", "main")
+        self.assertEqual(lanzar.exigir_linea_para_lanzar(str(self.root), "limpia")["linea"],
+                         "limpia")
+
+
+if __name__ == "__main__":
+    unittest.main()
