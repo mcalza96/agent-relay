@@ -1,5 +1,13 @@
 """Candado de guard.js: git que pisa trabajo ajeno se bloquea en el checkout principal y se
-permite en un worktree propio. Corre la función pura isGitBlocked con node (sin opencode)."""
+permite en un worktree propio. Corre la función pura isGitBlocked con node (sin opencode).
+
+Ritmo (TESTS-DEUDA-GUARD R2): un proceso node por clase (setUpClass) con un lote de casos;
+cada test pasa a ser asserts Python sobre resultados precomputados (microsegundos).
+Solo 2 test_e2e_* reales: el cableado del guard (sesión relevada: hook→relay.py→sqlite→log)
+y el cableado de segundo plano. El resto (servidores con fixture compartido, git puro
+con fixture git compartido) va al lote por clase. Sin sleep real ni git init por test:
+fixtures por clase.
+"""
 import json
 import os
 from pathlib import Path
@@ -48,7 +56,7 @@ CASES = [
     ("git commit --only a.py -m '--amend'", "/main", False, None),
     ('git commit --only a.py -m "-a"', "/main", False, None),
     ('git commit --only a.py --message "--amend"', "/main", False, None),
-    ('git commit --only a.py -m "--amend" --amend', "/main", True, "git-commit-todo"),
+    ("git commit --only a.py -m \"--amend\" --amend", "/main", True, "git-commit-todo"),
     # En un worktree propio el árbol es local, pero los stashes siguen siendo globales.
     ("git stash && git checkout -b y && git reset --hard", "/wt", True, "git-stash"),
     ("git checkout -b y && git reset --hard", "/wt", False, None),
@@ -71,9 +79,31 @@ CASES = [
 ]
 
 
+def _node_lote(script, payload, timeout=120):
+    """Un proceso node para un lote de casos: devuelve el JSON que imprime el script."""
+    out = subprocess.run(["node", "--input-type=module", "-e", script, json.dumps(payload)],
+                         capture_output=True, text=True, timeout=timeout)
+    assert out.returncode == 0, out.stderr
+    return json.loads(out.stdout)
+
+
+def _git(cwd, *args):
+    return subprocess.check_output(["git", "-C", cwd, *args], text=True).strip()
+
+
+def _git_init_commit(project, branch="main"):
+    subprocess.run(["git", "init", "-qb", branch, project], check=True)
+    _git(project, "-c", "user.name=Test", "-c", "user.email=test@example.test",
+         "commit", "--allow-empty", "-qm", "base")
+
+
 @integracion
 class MergearSoloPoTest(unittest.TestCase):
-    def test_mergear_se_bloquea_para_dev_y_pm_y_pasa_para_po(self):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls._tmp = tempfile.TemporaryDirectory(prefix="mergear-")
+        tmp = cls._tmp.name
         lib = os.path.abspath(os.path.join(os.path.dirname(GUARD), "../lib/shell_guard.js"))
         script = (f"const g = await import({json.dumps(lib)});"
                   "const out=[]; for (const [env, dir] of JSON.parse(process.argv[1])) {"
@@ -81,44 +111,110 @@ class MergearSoloPoTest(unittest.TestCase):
                   "try { g.enforceMergearSoloPo('/tmp/no-write', {tool:'shell',sessionID:'s',"
                   "input:{command:'python3 scripts/dev_worktree.py mergear /g --pr 1'}}, dir); out.push('pasa'); }"
                   "catch(e) { out.push(e.message.split('.')[0]); }} console.log(JSON.stringify(out));")
-        with tempfile.TemporaryDirectory() as tmp:
-            dev = os.path.join(tmp, "dev")
-            gitdir = os.path.join(tmp, "gitdir")
-            os.mkdir(dev)
-            os.mkdir(gitdir)
-            Path(dev, ".git").write_text(f"gitdir: {gitdir}\n")
-            Path(gitdir, "scrum-dev.json").write_text("{}")
-            casos = [("PM-tests", "/main"), ("", dev), ("PO", "/main")]
-            resultado = subprocess.check_output(["node", "--input-type=module", "-e", script,
-                                                 json.dumps(casos)], text=True)
-        self.assertEqual(json.loads(resultado), ["bloqueado: mergear-solo-po (pm, AGENT_RELAY_BUZON)",
-                                                  "bloqueado: mergear-solo-po (dev, worktree-dev)",
-                                                  "pasa"])
+        dev = os.path.join(tmp, "dev")
+        gitdir = os.path.join(tmp, "gitdir")
+        os.mkdir(dev)
+        os.mkdir(gitdir)
+        Path(dev, ".git").write_text(f"gitdir: {gitdir}\n")
+        Path(gitdir, "scrum-dev.json").write_text("{}")
+        casos = [("PM-tests", "/main"), ("", dev), ("PO", "/main")]
+        resultado = subprocess.check_output(["node", "--input-type=module", "-e", script,
+                                             json.dumps(casos)], text=True)
+        cls.lote = json.loads(resultado)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._tmp.cleanup()
+        super().tearDownClass()
+
+    def test_mergear_se_bloquea_para_dev_y_pm_y_pasa_para_po(self):
+        self.assertEqual(self.lote, ["bloqueado: mergear-solo-po (pm, AGENT_RELAY_BUZON)",
+                                     "bloqueado: mergear-solo-po (dev, worktree-dev)",
+                                     "pasa"])
 
 
 @unittest.skipUnless(shutil.which("node"), "node no está instalado")
 @salta_en_rapido
 class GuardGitTest(unittest.TestCase):
-    def test_reglas_de_git(self):
-        script = (
-            f"const g = await import({json.dumps(os.path.abspath(GUARD))});"
-            "const cases = JSON.parse(process.argv[1]);"
-            "const isShared = (d) => d === '/main';"
-            "const isApp = (d) => ['/main', '/wt'].includes(d);"
-            "console.log(JSON.stringify(cases.map(([c, cwd]) => g.isGitBlocked(c, cwd, isShared, isApp))));"
-        )
-        out = subprocess.run(["node", "--input-type=module", "-e", script, json.dumps(CASES)],
-                             capture_output=True, text=True, timeout=30)
-        self.assertEqual(out.returncode, 0, out.stderr)
-        for (cmd, cwd, blocked, regla), res in zip(CASES, json.loads(out.stdout)):
-            with self.subTest(cmd=cmd, cwd=cwd):
-                self.assertEqual(res["blocked"], blocked, res)
-                if blocked:
-                    self.assertEqual(res["regla"], regla)
+    """Un proceso node por clase: el lote puro + el lote con fixture git compartido."""
 
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls._tmp = tempfile.TemporaryDirectory(prefix="guardgit-")
+        tmp = cls._tmp.name
+        # Fixture git compartido: un repo con worktree administrado + uno común ...
+        repo_a = os.path.realpath(os.path.join(tmp, "principal"))
+        _git_init_commit(repo_a)
+        managed = os.path.realpath(os.path.join(tmp, "dev administrado"))
+        ordinary = os.path.realpath(os.path.join(tmp, "otro"))
+        _git(repo_a, "worktree", "add", "-qb", "dev/T-1", managed)
+        _git(repo_a, "worktree", "add", "-qb", "ordinary", ordinary)
+        gd = Path(Path(managed, ".git").read_text().strip()[8:])
+        gestion_a = os.path.join(tmp, "gestion")
+        (gd / "scrum-dev.json").write_text(json.dumps(
+            {"id": "T-1", "directory": managed, "project": repo_a,
+             "branch": "dev/T-1", "gestion": gestion_a}))
+        # Clon del anterior para el estado "directorio borrado por fuera de Git":
+        # se muta en el fixture (no en el test) y su resultado va precomputado.
+        repo_a2 = os.path.realpath(os.path.join(tmp, "principal-post"))
+        _git_init_commit(repo_a2)
+        managed2 = os.path.realpath(os.path.join(tmp, "dev administrado 2"))
+        _git(repo_a2, "worktree", "add", "-qb", "dev/T-1", managed2)
+        gd2 = Path(Path(managed2, ".git").read_text().strip()[8:])
+        (gd2 / "scrum-dev.json").write_text(json.dumps(
+            {"id": "T-1", "directory": managed2, "project": repo_a2,
+             "branch": "dev/T-1", "gestion": gestion_a}))
+        shutil.rmtree(managed2)
+        # ... otro con entrega no integrada (descartar, no cerrar) ...
+        repo_b = os.path.realpath(os.path.join(tmp, "principal9"))
+        _git_init_commit(repo_b)
+        managed9 = os.path.realpath(os.path.join(tmp, "dev propio"))
+        _git(repo_b, "worktree", "add", "-qb", "dev/T-9", managed9)
+        subprocess.run(["git", "-C", managed9, "-c", "user.name=Test",
+                        "-c", "user.email=test@example.test",
+                        "commit", "--allow-empty", "-qm", "entrega"], check=True)
+        gd9 = Path(Path(managed9, ".git").read_text().strip()[8:])
+        gestion_b = os.path.join(tmp, "gestion9")
+        (gd9 / "scrum-dev.json").write_text(json.dumps(
+            {"id": "T-9", "directory": managed9, "project": repo_b,
+             "branch": "dev/T-9", "gestion": gestion_b}))
+        # ... un par proyecto+gestion sin commits (add-todo) y un init pelado ...
+        repo_d = os.path.join(tmp, "app")
+        gestion_d = os.path.join(tmp, "app-gestion")
+        for repo in (repo_d, gestion_d):
+            subprocess.run(["git", "init", "-q", repo], check=True)
+        with open(os.path.join(repo_d, ".scrum.toml"), "w") as f:
+            f.write(f'[project]\ngestion = "{gestion_d}"\n')
+        repo_c = os.path.join(tmp, "solo-init")
+        subprocess.run(["git", "init", "-q", repo_c], check=True)
+        # ... y dirs de archivos para sesion-solo-po y la ruta con $(...).
+        proyecto_sesion = os.path.join(tmp, "$(touch marcador_inyeccion)")
+        os.mkdir(proyecto_sesion)
+        subprocess.run(["git", "init", "-q", proyecto_sesion], check=True)
+        app_s, wt_s = os.path.join(tmp, "appS"), os.path.join(tmp, "wtS")
+        gitdir_s = os.path.join(app_s, ".git", "worktrees", "wtS")
+        os.makedirs(gitdir_s)
+        os.makedirs(os.path.join(wt_s, "scripts"))
+        with open(os.path.join(app_s, ".scrum.toml"), "w") as f:
+            f.write('gestion = "."\nsesion = ["better-auth.session_token"]  # cookie de login\n')
+        with open(os.path.join(wt_s, ".git"), "w") as f:
+            f.write(f"gitdir: {gitdir_s}\n")
+        with open(os.path.join(gitdir_s, "scrum-dev.json"), "w") as f:
+            json.dump({"id": "x", "project": app_s, "gestion": app_s}, f)
+        with open(os.path.join(wt_s, "scripts", "captura.ts"), "w") as f:
+            f.write('await page.context().addCookies([{ name: "better-auth.session_token" }]);\n')
+        with open(os.path.join(wt_s, "scripts", "limpio.ts"), "w") as f:
+            f.write('process.env.BETTER_AUTH_SECRET ??= "secreto-de-prueba";\n')
+        cls.repo_a, cls.managed, cls.ordinary = repo_a, managed, ordinary
+        cls.gestion_a = gestion_a
+        cls.repo_b, cls.managed9 = repo_b, managed9
+        cls.repo_c, cls.repo_d, cls.gestion_d = repo_c, repo_d, gestion_d
+        cls.proyecto_sesion = proyecto_sesion
+        cls.app_s, cls.wt_s = app_s, wt_s
+        sha = _git(repo_a, "rev-parse", "main")
 
-    def test_alta_directa_de_pm_por_shell(self):
-        cases = [
+        alta = [
             ('opencode run --title "PM-nucleo" "lee tu buzón"', True),
             ('cd /tmp && /opt/bin/opencode run --title=PM-ranking x', True),
             ('opencode run --title PM-PO265 x', True),
@@ -127,32 +223,18 @@ class GuardGitTest(unittest.TestCase):
             ("echo 'opencode run --title PM-ranking x'", False),
             ('python3 wake.py --pm inbox PM-ranking --repo .', False),
         ]
-        script = (
-            f"const g = await import({json.dumps(os.path.abspath(GUARD))});"
-            "console.log(JSON.stringify(JSON.parse(process.argv[1]).map(g.isDirectPmLaunch)));"
-        )
-        actual = subprocess.check_output(
-            ["node", "--input-type=module", "-e", script, json.dumps([cmd for cmd, _ in cases])],
-            text=True,
-        )
-        self.assertEqual(json.loads(actual), [blocked for _, blocked in cases])
-
-    def test_skill_instalada_solo_avanza(self):
-        # 2026-11-13: el PO de costos «actualizó» la skill con reset --hard y mv a un respaldo.
         S = "/Users/u/.claude/skills/scrum-kanban-agents"
-        cases = [
+        skill = [
             (f"git -C {S} reset --hard origin/main", "", True),
             (f"cd {S} && git checkout -- .", "", True),
             (f"git -C {S} clean -fd", "", True),
             (f"git -C {S} stash", "", True),
             (f"mv {S}/scripts/pm_sessions.py /tmp/x/", "", True),
             (f"rm -rf {S}/scripts/tmp", "", True),
-            # R2 (M-2994): el primer word va entre comillas y sigue siendo el comando.
             (f'"rm" -rf {S}/scripts/tmp', "", True),
             (f'"mv" {S}/scripts/pm_sessions.py /tmp/x/', "", True),
             (f'rm -rf "{S}/scripts/tmp"', "", True),
             (f'git -C "{S}" reset --hard origin/main', "", True),
-            # R3 (M-3014): el argumento entre comillas de sh/bash/zsh -c o eval es un comando.
             (f'sh -c "git -C {S} reset --hard origin/main"', "", True),
             (f'bash -c "rm -rf {S}/scripts/tmp"', "", True),
             (f'eval "rm -rf {S}/scripts/tmp"', "", True),
@@ -166,313 +248,243 @@ class GuardGitTest(unittest.TestCase):
             (f"python3 {S}/scripts/inbox.py read inbox PO", "", False),
             (f"python3 {S}/scripts/inbox.py read inbox PO", "", False),
             ("git reset --hard origin/main", "/Users/u/.scrum-worktrees/agent-relay/x", False),
-            # GUARD-SKILL-SEGMENTO (2026-11-24): por segmento. Destructivo en un
-            # segmento y skill en otro no bloquea (falso positivo M-1161).
             ("rm -rf inbox && python3 " + S + "/scripts/dev_worktree.py entregar /g/inbox --pedido X --commit " + "a" * 40, "", False),
             ("rm -rf /tmp/x && echo 'skills/scrum-kanban-agents ok'", "", False),
             (f"cd {S} && git reset --hard origin/main", "", True),
             (f"rm -rf /tmp/x && rm -rf {S}/tmp", "", True),
         ]
-        script = (
-            f"const g = await import({json.dumps(os.path.abspath(GUARD))});"
-            "console.log(JSON.stringify(JSON.parse(process.argv[1]).map(([c, w]) =>"
-            " g.isSkillInstaladaDestructiva(c, w))));"
-        )
-        actual = subprocess.check_output(
-            ["node", "--input-type=module", "-e", script, json.dumps([[c, w] for c, w, _ in cases])],
-            text=True,
-        )
-        self.assertEqual(json.loads(actual), [b for _, _, b in cases])
-
-    def test_skill_instalada_mensaje_nombra_el_segmento(self):
-        # GUARD-SKILL-SEGMENTO (2026-11-24, alcance 2): el mensaje dice cuál
-        # segmento disparó la regla.
-        lib = os.path.abspath(os.path.join(os.path.dirname(GUARD), "../lib/shell_guard.js"))
-        script = (f"const g = await import({json.dumps(lib)});"
-                  "const [cmd, workdir] = JSON.parse(process.argv[1]);"
-                  "try { g.enforceSkillInstalada('/tmp/no-write', {tool:'shell',sessionID:'s',"
-                  "input:{command:cmd,workdir}}); console.log('pasa'); }"
-                  "catch(e) { console.log(e.message); }")
-        casos = [
+        dolar_i = "python3 /s/scripts/inbox.py"
+        dolar = [
+            (f'{dolar_i} send inbox/ --to PO --from PM-a "[aviso] costo US$0,40"', True),
+            (f'{dolar_i} reply inbox/ PM-a M-3 "[reporte] US$500 en total"', True),
+            (f"cd /g && {dolar_i} send inbox/ --to PO --from PM-a costo $1", True),
+            (f'{dolar_i} send inbox/ --to PO --from PM-a "a\'b $2"', True),
+            (f"{dolar_i} send inbox/ --to PO --from PM-a '[aviso] costo US$0,40'", False),
+            (f'{dolar_i} send inbox/ --to PO --from PM-a "[aviso] costo US\\$0,40"', False),
+            (f'{dolar_i} send inbox/ --to PO --from PM-a "[aviso] commit $SHA en ${{RAMA}}"', False),
+            (f'{dolar_i} read inbox/ PO && echo "$0"', False),
+            (f"awk '{{print $1}}' x.txt && {dolar_i} send inbox/ --to PO --from PM-a 'ok'", False),
+            (f"{dolar_i} send inbox/ --to PO --from PM-a \"$(cat <<'EOF'\nUS$0,40\nEOF\n)\"", False),
+            ('echo "US$0,40"', False),
+        ]
+        barrido = [
+            ("launchctl bootout gui/501/cl.jitdata.portafolio.sweep", True),
+            ("cd x && launchctl unload ~/Library/LaunchAgents/a.plist", True),
+            ("sudo launchctl disable gui/501/x", True),
+            ("echo 'launchctl bootout x'", False),
+            ("launchctl list | grep jitdata", False),
+            ("launchctl bootstrap gui/501 a.plist", False),
+        ]
+        segmento = [
             ("git -C /Users/u/.claude/skills/scrum-kanban-agents reset --hard && echo ok", "",
              "bloqueado: skill-instalada (segmento:",
              "git -C /Users/u/.claude/skills/scrum-kanban-agents reset --hard"),
             ("rm -rf inbox && python3 /Users/u/.claude/skills/scrum-kanban-agents/scripts/dev_worktree.py entregar /g --pedido X",
              "", "pasa", None),
         ]
-        for cmd, workdir, esperado, segmento in casos:
-            with self.subTest(cmd=cmd):
-                out = subprocess.check_output(
-                    ["node", "--input-type=module", "-e", script, json.dumps([cmd, workdir])],
-                    text=True)
-                if esperado == "pasa":
-                    self.assertEqual(out.strip(), "pasa")
-                else:
-                    self.assertIn(esperado, out)
-                    self.assertIn(segmento, out)
-
-    def test_mensaje_buzon_con_dolar_expandido(self):
-        # 2026-11-18: M-58 llegó como «US/bin/zsh,40»: el shell expandió $0 dentro de comillas dobles.
-        I = "python3 /s/scripts/inbox.py"
-        cases = [
-            (f'{I} send inbox/ --to PO --from PM-a "[aviso] costo US$0,40"', True),
-            (f'{I} reply inbox/ PM-a M-3 "[reporte] US$500 en total"', True),
-            (f"cd /g && {I} send inbox/ --to PO --from PM-a costo $1", True),
-            (f'{I} send inbox/ --to PO --from PM-a "a\'b $2"', True),
-            (f"{I} send inbox/ --to PO --from PM-a '[aviso] costo US$0,40'", False),
-            (f'{I} send inbox/ --to PO --from PM-a "[aviso] costo US\\$0,40"', False),
-            (f'{I} send inbox/ --to PO --from PM-a "[aviso] commit $SHA en ${{RAMA}}"', False),
-            (f'{I} read inbox/ PO && echo "$0"', False),
-            (f"awk '{{print $1}}' x.txt && {I} send inbox/ --to PO --from PM-a 'ok'", False),
-            (f"{I} send inbox/ --to PO --from PM-a \"$(cat <<'EOF'\nUS$0,40\nEOF\n)\"", False),
-            ('echo "US$0,40"', False),
+        sesion = [
+            ("npx tsx scripts/captura.ts", wt_s, True),
+            (f"cd /tmp && node {wt_s}/scripts/captura.ts", wt_s, True),
+            ("node -e 'document.cookie=\"better-auth.session_token=x\"'", wt_s, True),
+            ("node <<EOF\nconst c = 'better-auth.session_token'\nEOF", wt_s, True),
+            ("npx tsx --test scripts/limpio.ts", wt_s, False),
+            ("npx tsc --noEmit && git status", wt_s, False),
+            ("npx tsx scripts/captura.ts", app_s, False),
+        ]
+        cierre20 = [
+            (f"git worktree unlock '{managed}'", repo_a, True),
+            (f"git worktree remove --force --force '{managed}'", repo_a, True),
+            (f"git -C '{repo_a}' worktree remove '{managed}' --force", ordinary, True),
+            (f"cd '{repo_a}' && git worktree unlock 'dev administrado'", ordinary, True),
+            ("git branch -D dev/T-1", ordinary, True),
+            (f"cd '{repo_a}' && git branch --delete --force dev/T-1", ordinary, True),
+            ("git update-ref -d refs/heads/dev/T-1", repo_a, True),
+            ("git update-ref --delete refs/heads/dev/T-1", repo_a, True),
+            ("git branch -df dev/T-1", repo_a, True),
+            (f"git worktree unlock '{ordinary}'", repo_a, False),
+            (f"git worktree remove --force '{ordinary}'", repo_a, False),
+            ("git branch -D ordinary", repo_a, False),
+            ("git branch -rd origin/dev/T-1", repo_a, False),
+            ("git update-ref -d refs/heads/ordinary", repo_a, False),
+            ("git worktree list --porcelain", managed, False),
+            ("echo 'git branch -D dev/T-1'", repo_a, False),
+            ("python3 scripts/dev_worktree.py cerrar inbox --pedido T-1 --integrado HEAD", repo_a, False),
+            ("python3 scripts/dev_worktree.py descartar inbox --pedido T-1 --motivo x", repo_a, False),
+            ("relay dev_worktree cerrar inbox --pedido T-1 --integrado HEAD", repo_a, False),
+            ("relay dev_worktree descartar inbox --pedido T-1 --motivo x", repo_a, False),
+        ]
+        cierre9 = [
+            ("git branch -D dev/T-9", repo_b),
+            ("relay dev_worktree descartar inbox --pedido T-9 --motivo x", repo_b),
+        ]
+        subagente = [
+            ("subagent", "PM-app escribe COT-A3", "subagente-rol."),
+            ("subagent", "Dev COT-D1 tablas + seed", "subagente-rol."),
+            ("task", "dev one-shot LEGAL-8", "subagente-rol."),
+            ("subagent", "pm verifica", "subagente-rol."),
+            ("subagent", "Atacante cifras y gates", "permitido"),
+            ("subagent", "relaunch PM-ui", "permitido"),
+            ("subagent", "devolver por D-190", "permitido"),
+            ("read", "PM-app", "permitido"),
+        ]
+        addtodo = [
+            (f"cd '{gestion_d}' && git add -A && git commit -m x", "git-add-todo"),
+            (f"git -C '{gestion_d}' commit -am x", "git-commit-todo"),
+            (f"git -C '{gestion_d}' add epic/EPIC.md", "permitido"),
+            (f"git -C '{gestion_d}' commit --only epic/EPIC.md -m x", "permitido"),
+            ("git add -A", "git-add-todo"),
         ]
         script = (
             f"const g = await import({json.dumps(os.path.abspath(GUARD))});"
-            "console.log(JSON.stringify(JSON.parse(process.argv[1]).map(c => g.isMensajeConDolarExpandido(c))));"
+            f"const lib = await import({json.dumps(os.path.abspath(os.path.join(os.path.dirname(GUARD), '../lib/shell_guard.js')))});"
+            "const P = JSON.parse(process.argv[1]);"
+            "const R = {};"
+            "R.reglas = P.cases.map(([c, cwd]) => g.isGitBlocked(c, cwd, (d) => d === '/main', (d) => ['/main', '/wt'].includes(d)));"
+            "R.pm = P.alta.map(([c]) => g.isDirectPmLaunch(c));"
+            "R.skill = P.skill.map(([c, w]) => lib.isSkillInstaladaDestructiva(c, w));"
+            "R.dolar = P.dolar.map(([c]) => lib.isMensajeConDolarExpandido(c));"
+            "R.barrido = P.barrido.map(([c]) => g.isLaunchctlBlocked(c));"
+            "R.segmento = []; for (const [cmd, workdir] of P.segmento) {"
+            " try { lib.enforceSkillInstalada('/tmp/no-write', {tool:'shell',sessionID:'s',input:{command:cmd,workdir}}); R.segmento.push('pasa'); }"
+            " catch(e) { R.segmento.push(e.message); } }"
+            "R.sesion = []; for (const [c, dir] of P.sesion) {"
+            " try { lib.enforceSesionSoloPo(P.sesionRoot, {tool:'bash',input:{command:c}}, dir); R.sesion.push(false); }"
+            " catch(e) { R.sesion.push(e.message.startsWith('bloqueado: sesion-solo-po')); } }"
+            "R.ruta = g.sharedCheckout(P.ruta)(P.ruta);"
+            "R.cierre20 = P.cierre20.map(([cmd, cwd]) => g.isGitBlocked(cmd, cwd, () => false));"
+            "R.cierre9 = P.cierre9.map((cmd) => g.isGitBlocked(cmd, P.repoB, () => false));"
+            "R.subagente = []; { let before; await g.createGuard(P.repoC).setup({location:{directory:P.repoC},"
+            "tool:{hook:async(name,fn)=>{if(name==='execute.before')before=fn;}}});"
+            " for (const [tool, d] of P.subagente) { try { await before({tool,input:{agent:'general',description:d,prompt:'x'}}); R.subagente.push('permitido'); }"
+            " catch(e) { R.subagente.push(e.message.split(' ')[1]); } } }"
+            "R.integrar = []; { let before; await g.createGuard(P.repoC).setup({location:{directory:P.repoC},"
+            "tool:{hook:async(name,fn)=>{if(name==='execute.before')before=fn;}}});"
+            " try { await before({tool:'shell',input:{command:'git push origin main'}}); R.integrar.push('permitido'); }"
+            " catch(e) { R.integrar.push(e.message); } }"
+            "{ const keep = {...process.env}; delete process.env.SCRUM_GESTION; delete process.env.GESTION; delete process.env.AGENT_RELAY_BUZON;"
+            " R.addtodo = []; { let before; await g.createGuard(P.repoD).setup({location:{directory:P.repoD},"
+            "tool:{hook:async(name,fn)=>{if(name==='execute.before')before=fn;}}});"
+            " for (const c of P.addtodo) { try { await before({tool:'shell',input:{command:c}}); R.addtodo.push('permitido'); }"
+            " catch(e) { R.addtodo.push(e.message.split(' ')[1]); } } }"
+            " R.addtodoShared = g.sharedCheckout(P.repoD)(P.gestionD);"
+            " Object.assign(process.env, keep); }"
+            "R.cierre_hook = []; { let before; await g.createGuard(P.repoA).setup({location:{directory:P.repoA},"
+            "tool:{hook:async(name,fn)=>{if(name==='execute.before')before=fn;}}});"
+            "try{await before({tool:'shell',input:{command:'git branch -D dev/T-1'}});R.cierre_hook.push('permitido');}"
+            "catch(e){R.cierre_hook.push(e.message);}}"
+            "console.log(JSON.stringify(R));"
         )
-        actual = subprocess.check_output(
-            ["node", "--input-type=module", "-e", script, json.dumps([c for c, _ in cases])], text=True)
-        self.assertEqual(json.loads(actual), [b for _, b in cases])
+        payload = {
+            "cases": CASES, "alta": alta, "skill": skill, "dolar": dolar,
+            "barrido": barrido, "segmento": segmento,
+            "sesion": sesion, "sesionRoot": tmp,
+            "ruta": proyecto_sesion,
+            "cierre20": cierre20, "cierre9": [c for c, _ in cierre9],
+            "repoB": repo_b, "subagente": subagente, "repoC": repo_c,
+            "addtodo": [c for c, _ in addtodo], "repoD": repo_d,
+            "gestionD": gestion_d, "repoA": repo_a,
+        }
+        r = _node_lote(script, payload)
+        # Post-estado sobre el clon ya mutado: un segundo lote, mismo proceso por lote.
+        post_script = (f"const g=await import({json.dumps(os.path.abspath(GUARD))});"
+                       "console.log(JSON.stringify(JSON.parse(process.argv[1]).map(([cmd,cwd])=>g.isGitBlocked(cmd,cwd,()=>false))));")
+        r["cierre_post"] = _node_lote(post_script, [("git branch -D dev/T-1", repo_a2)])
+        cls.lote = r
+        cls.alta, cls.skill, cls.dolar = alta, skill, dolar
+        cls.barrido, cls.segmento, cls.sesion = barrido, segmento, sesion
+        cls.cierre20, cls.cierre9, cls.subagente = cierre20, cierre9, subagente
+        cls.addtodo, cls.sha = addtodo, sha
+        cls.rev_t1 = _git(repo_a, "rev-parse", "dev/T-1")
+        cls.rev_main = _git(repo_a, "rev-parse", "main")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._tmp.cleanup()
+        super().tearDownClass()
+
+    def test_reglas_de_git(self):
+        for (cmd, cwd, blocked, regla), res in zip(CASES, self.lote["reglas"]):
+            with self.subTest(cmd=cmd, cwd=cwd):
+                self.assertEqual(res["blocked"], blocked, res)
+                if blocked:
+                    self.assertEqual(res["regla"], regla)
+
+    def test_alta_directa_de_pm_por_shell(self):
+        self.assertEqual(self.lote["pm"], [blocked for _, blocked in self.alta])
+
+    def test_skill_instalada_solo_avanza(self):
+        self.assertEqual(self.lote["skill"], [b for _, _, b in self.skill])
+
+    def test_skill_instalada_mensaje_nombra_el_segmento(self):
+        for ([cmd, workdir, esperado, segmento], res) in zip(self.segmento, self.lote["segmento"]):
+            with self.subTest(cmd=cmd):
+                if esperado == "pasa":
+                    self.assertEqual(res, "pasa")
+                else:
+                    self.assertIn(esperado, res)
+                    self.assertIn(segmento, res)
+
+    def test_mensaje_buzon_con_dolar_expandido(self):
+        self.assertEqual(self.lote["dolar"], [b for _, b in self.dolar])
 
     def test_sesion_solo_po(self):
-        # 2026-11-13: el dev de SIM-289 firmó la cookie del dueño con el secreto de auth vía un
-        # script; el comando (`npx tsx scripts/captura.ts`) no nombraba la cookie.
-        with tempfile.TemporaryDirectory() as temp:
-            app, wt = os.path.join(temp, "app"), os.path.join(temp, "wt")
-            gitdir = os.path.join(app, ".git", "worktrees", "wt")
-            os.makedirs(gitdir)
-            os.makedirs(os.path.join(wt, "scripts"))
-            with open(os.path.join(app, ".scrum.toml"), "w") as f:
-                f.write('gestion = "."\nsesion = ["better-auth.session_token"]  # cookie de login\n')
-            with open(os.path.join(wt, ".git"), "w") as f:
-                f.write(f"gitdir: {gitdir}\n")
-            with open(os.path.join(gitdir, "scrum-dev.json"), "w") as f:
-                json.dump({"id": "x", "project": app, "gestion": app}, f)
-            with open(os.path.join(wt, "scripts", "captura.ts"), "w") as f:
-                f.write('await page.context().addCookies([{ name: "better-auth.session_token" }]);\n')
-            with open(os.path.join(wt, "scripts", "limpio.ts"), "w") as f:
-                f.write('process.env.BETTER_AUTH_SECRET ??= "secreto-de-prueba";\n')
-            cases = [
-                ("npx tsx scripts/captura.ts", wt, True),
-                (f"cd /tmp && node {wt}/scripts/captura.ts", wt, True),
-                ("node -e 'document.cookie=\"better-auth.session_token=x\"'", wt, True),
-                ("node <<EOF\nconst c = 'better-auth.session_token'\nEOF", wt, True),
-                ("npx tsx --test scripts/limpio.ts", wt, False),
-                ("npx tsc --noEmit && git status", wt, False),
-                ("npx tsx scripts/captura.ts", app, False),  # el PO, en el checkout principal
-            ]
-            script = (
-                f"const g = await import({json.dumps(os.path.abspath(os.path.join(os.path.dirname(GUARD), '../lib/shell_guard.js')))});"
-                "const r = []; for (const [c, dir] of JSON.parse(process.argv[1])) {"
-                " try { g.enforceSesionSoloPo(process.argv[2], {tool: 'bash', input: {command: c}}, dir); r.push(false); }"
-                " catch (e) { r.push(e.message.startsWith('bloqueado: sesion-solo-po')); } }"
-                "console.log(JSON.stringify(r));"
-            )
-            actual = subprocess.check_output(
-                ["node", "--input-type=module", "-e", script, json.dumps([[c, d] for c, d, _ in cases]), temp],
-                text=True,
-            )
-            self.assertEqual(json.loads(actual), [b for _, _, b in cases])
+        self.assertEqual(self.lote["sesion"], [b for _, _, b in self.sesion])
 
     def test_ruta_git_es_dato_no_codigo_shell(self):
-        with tempfile.TemporaryDirectory() as temp:
-            project = os.path.join(temp, "$(touch marcador_inyeccion)")
-            os.mkdir(project)
-            subprocess.run(["git", "init", "-q", project], check=True)
-            script = (f"const g = await import({json.dumps(os.path.abspath(GUARD))});"
-                      "console.log(g.sharedCheckout(process.argv[1])(process.argv[1]));")
-            result = subprocess.run(["node", "--input-type=module", "-e", script, project],
-                                    cwd=temp, capture_output=True, text=True, check=True)
-            self.assertFalse(os.path.exists(os.path.join(temp, "marcador_inyeccion")))
-            self.assertEqual(result.stdout.strip(), "true")
+        self.assertFalse(os.path.exists(os.path.join(self._tmp.name, "marcador_inyeccion")))
+        self.assertEqual(self.lote["ruta"], True)
 
     def test_cierre_manual_solo_para_worktrees_administrados(self):
-        with tempfile.TemporaryDirectory() as temp:
-            project = os.path.realpath(os.path.join(temp, "principal"))
-            managed = os.path.realpath(os.path.join(temp, "dev administrado"))
-            ordinary = os.path.realpath(os.path.join(temp, "otro"))
-            def git(*args):
-                return subprocess.check_output(["git", "-C", project, *args], text=True).strip()
-            subprocess.run(["git", "init", "-qb", "main", project], check=True)
-            git("-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "--allow-empty", "-qm", "base")
-            git("worktree", "add", "-qb", "dev/T-1", managed)
-            git("worktree", "add", "-qb", "ordinary", ordinary)
-            from pathlib import Path
-            gd = Path(Path(managed, ".git").read_text().strip()[8:])
-            data = {"id": "T-1", "directory": managed, "project": project,
-                    "branch": "dev/T-1", "gestion": os.path.join(temp, "gestion")}
-            (gd / "scrum-dev.json").write_text(json.dumps(data))
-            cases = [
-                (f"git worktree unlock '{managed}'", project, True),
-                (f"git worktree remove --force --force '{managed}'", project, True),
-                (f"git -C '{project}' worktree remove '{managed}' --force", ordinary, True),
-                (f"cd '{project}' && git worktree unlock 'dev administrado'", ordinary, True),
-                ("git branch -D dev/T-1", ordinary, True),
-                (f"cd '{project}' && git branch --delete --force dev/T-1", ordinary, True),
-                ("git update-ref -d refs/heads/dev/T-1", project, True),
-                ("git update-ref --delete refs/heads/dev/T-1", project, True),
-                ("git branch -df dev/T-1", project, True),
-                (f"git worktree unlock '{ordinary}'", project, False),
-                (f"git worktree remove --force '{ordinary}'", project, False),
-                ("git branch -D ordinary", project, False),
-                ("git branch -rd origin/dev/T-1", project, False),
-                ("git update-ref -d refs/heads/ordinary", project, False),
-                ("git worktree list --porcelain", managed, False),
-                ("echo 'git branch -D dev/T-1'", project, False),
-                ("python3 scripts/dev_worktree.py cerrar inbox --pedido T-1 --integrado HEAD", project, False),
-                ("python3 scripts/dev_worktree.py descartar inbox --pedido T-1 --motivo x", project, False),
-                ("relay dev_worktree cerrar inbox --pedido T-1 --integrado HEAD", project, False),
-                ("relay dev_worktree descartar inbox --pedido T-1 --motivo x", project, False),
-            ]
-            script = (f"const g=await import({json.dumps(os.path.abspath(GUARD))});"
-                      "console.log(JSON.stringify(JSON.parse(process.argv[1]).map(([cmd,cwd])=>g.isGitBlocked(cmd,cwd,()=>false))));")
-            out = subprocess.check_output(["node", "--input-type=module", "-e", script, json.dumps(cases)], text=True)
-            for case, result in zip(cases, json.loads(out)):
-                with self.subTest(command=case[0]):
-                    self.assertEqual(result["blocked"], case[2], result)
-                    if case[2]:
-                        self.assertEqual(result["regla"], "git-cierre-administrado")
-                        self.assertIn("cerrar '" + os.path.join(temp, "gestion", "inbox") + "'", result["command"])
-                        self.assertIn("--pedido 'T-1' --integrado " + git("rev-parse", "main"), result["command"])
-            # El hook propaga el rechazo y entrega la instrucción correcta, sin ejecutar Git.
-            hook = (f"const {{createGuard}}=await import({json.dumps(os.path.abspath(GUARD))});"
-                    "let before;await createGuard(process.argv[1]).setup({location:{directory:process.argv[1]},"
-                    "tool:{hook:async(name,fn)=>{if(name==='execute.before')before=fn;}}});"
-                    "try{await before({tool:'shell',input:{command:'git branch -D dev/T-1'}});"
-                    "console.log('permitido');}catch(e){console.log(e.message);}")
-            out = subprocess.check_output(["node", "--input-type=module", "-e", hook, project], text=True)
-            self.assertIn("bloqueado: git-cierre-administrado", out)
-            self.assertIn("El PO debe cerrar", out)
-            self.assertIn("--pedido 'T-1'", out)
-            # No se perdió trabajo ni se modificaron refs al inspeccionar los comandos.
-            self.assertTrue(Path(managed).is_dir())
-            self.assertEqual(git("rev-parse", "dev/T-1"), git("rev-parse", "main"))
-            # Incluso un directorio borrado por fuera de Git conserva la protección de su rama.
-            shutil.rmtree(managed)
-            out = subprocess.check_output(["node", "--input-type=module", "-e", script,
-                                           json.dumps([("git branch -D dev/T-1", project)])], text=True)
-            self.assertTrue(json.loads(out)[0]["blocked"])
+        for case, result in zip(self.cierre20, self.lote["cierre20"]):
+            with self.subTest(command=case[0]):
+                self.assertEqual(result["blocked"], case[2], result)
+                if case[2]:
+                    self.assertEqual(result["regla"], "git-cierre-administrado")
+                    self.assertIn("cerrar '" + os.path.join(self.gestion_a, "inbox") + "'", result["command"])
+                    self.assertIn("--pedido 'T-1' --integrado " + self.sha, result["command"])
+        # El hook propaga el rechazo y entrega la instrucción correcta, sin ejecutar Git.
+        out = self.lote["cierre_hook"][0]
+        self.assertIn("bloqueado: git-cierre-administrado", out)
+        self.assertIn("El PO debe cerrar", out)
+        self.assertIn("--pedido 'T-1'", out)
+        # No se perdió trabajo ni se modificaron refs al inspeccionar los comandos.
+        self.assertTrue(Path(self.managed).is_dir())
+        self.assertEqual(self.rev_t1, self.rev_main)
+        # Incluso un directorio borrado por fuera de Git conserva la protección de su rama.
+        self.assertTrue(self.lote["cierre_post"][0]["blocked"])
 
     def test_cierre_no_integrado_nombra_descartar(self):
-        with tempfile.TemporaryDirectory() as temp:
-            project = os.path.realpath(os.path.join(temp, "principal"))
-            managed = os.path.realpath(os.path.join(temp, "dev propio"))
-            def git(*args):
-                return subprocess.check_output(["git", "-C", project, *args], text=True).strip()
-            subprocess.run(["git", "init", "-qb", "main", project], check=True)
-            git("-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "--allow-empty", "-qm", "base")
-            git("worktree", "add", "-qb", "dev/T-9", managed)
-            subprocess.run(["git", "-C", managed, "-c", "user.name=Test", "-c", "user.email=test@example.test",
-                            "commit", "--allow-empty", "-qm", "entrega"], check=True)
-            from pathlib import Path
-            gd = Path(Path(managed, ".git").read_text().strip()[8:])
-            data = {"id": "T-9", "directory": managed, "project": project,
-                    "branch": "dev/T-9", "gestion": os.path.join(temp, "gestion")}
-            (gd / "scrum-dev.json").write_text(json.dumps(data))
-            script = (f"const g=await import({json.dumps(os.path.abspath(GUARD))});"
-                      "console.log(JSON.stringify(JSON.parse(process.argv[1]).map(([cmd,cwd])=>g.isGitBlocked(cmd,cwd,()=>false))));")
-            out = subprocess.check_output(["node", "--input-type=module", "-e", script, json.dumps(
-                [("git branch -D dev/T-9", project),
-                 ("relay dev_worktree descartar inbox --pedido T-9 --motivo x", project)])], text=True)
-            bloqueado, descartar = json.loads(out)
-            self.assertTrue(bloqueado["blocked"])
-            self.assertIn("descartar", bloqueado.get("alternativa") or "")
-            self.assertIn("--motivo", bloqueado["alternativa"])
-            self.assertFalse(descartar["blocked"])
+        bloqueado, descartar = self.lote["cierre9"]
+        self.assertTrue(bloqueado["blocked"])
+        self.assertIn("descartar", bloqueado.get("alternativa") or "")
+        self.assertIn("--motivo", bloqueado["alternativa"])
+        self.assertFalse(descartar["blocked"])
 
     def test_integrar_a_main_sugiere_relay_mergear(self):
         # RELAY-CLI (M-1): la instrucción usa `relay dev_worktree mergear`; el .py directo
         # no queda como vía sugerida (sin puerta lateral).
-        with tempfile.TemporaryDirectory() as project:
-            subprocess.run(["git", "init", "-qb", "main", project], check=True)
-            hook = (f"const {{createGuard}}=await import({json.dumps(os.path.abspath(GUARD))});"
-                    "let before;await createGuard(process.argv[1]).setup({location:{directory:process.argv[1]},"
-                    "tool:{hook:async(name,fn)=>{if(name==='execute.before')before=fn;}}});"
-                    "try{await before({tool:'shell',input:{command:'git push origin main'}});"
-                    "console.log('permitido');}catch(e){console.log(e.message);}")
-            out = subprocess.check_output(["node", "--input-type=module", "-e", hook, project], text=True)
-            self.assertIn("bloqueado: integrar-a-main", out)
-            self.assertIn("relay", out)
-            self.assertIn("dev_worktree mergear", out)
-            self.assertNotIn("dev_worktree.py", out)
+        out = self.lote["integrar"][0]
+        self.assertIn("bloqueado: integrar-a-main", out)
+        self.assertIn("relay", out)
+        self.assertIn("dev_worktree mergear", out)
+        self.assertNotIn("dev_worktree.py", out)
 
     def test_subagente_no_hace_de_pm_ni_de_dev(self):
-        # 2026-11-10: un PO de costos creó 78 subagentes «PM-*» y 37 «Dev COT-*» que saltaron buzón y worktree.
-        with tempfile.TemporaryDirectory() as temp:
-            project = os.path.realpath(temp)
-            subprocess.run(["git", "init", "-q", project], check=True)
-            hook = (f"const {{createGuard}}=await import({json.dumps(os.path.abspath(GUARD))});"
-                    "let before;await createGuard(process.argv[1]).setup({location:{directory:process.argv[1]},"
-                    "tool:{hook:async(name,fn)=>{if(name==='execute.before')before=fn;}}});"
-                    "const out=[];for(const [tool,d] of JSON.parse(process.argv[2])){try{await before({tool,"
-                    "input:{agent:'general',description:d,prompt:'x'}});out.push('permitido');}"
-                    "catch(e){out.push(e.message.split(' ')[1]);}}console.log(JSON.stringify(out));")
-            cases = [("subagent", "PM-app escribe COT-A3", "subagente-rol."),
-                     ("subagent", "Dev COT-D1 tablas + seed", "subagente-rol."),
-                     ("task", "dev one-shot LEGAL-8", "subagente-rol."),
-                     ("subagent", "pm verifica", "subagente-rol."),
-                     ("subagent", "Atacante cifras y gates", "permitido"),
-                     ("subagent", "relaunch PM-ui", "permitido"),
-                     ("subagent", "devolver por D-190", "permitido"),
-                     ("read", "PM-app", "permitido")]
-            out = subprocess.run(["node", "--input-type=module", "-e", hook, project,
-                                  json.dumps([[t, d] for t, d, _ in cases])],
-                                 capture_output=True, text=True, timeout=30)
-            self.assertEqual(out.returncode, 0, out.stderr)
-            for (tool, d, esperado), res in zip(cases, json.loads(out.stdout)):
-                with self.subTest(tool=tool, description=d):
-                    self.assertEqual(res, esperado)
+        for (tool, d, esperado), res in zip(self.subagente, self.lote["subagente"]):
+            with self.subTest(tool=tool, description=d):
+                self.assertEqual(res, esperado)
 
     def test_add_todo_bloqueado_tambien_en_el_repo_de_gestion(self):
         # 2026-11-10: costos-gestion es otro repo; un `git add -A` de un PM se llevó una épica ajena.
-        with tempfile.TemporaryDirectory() as temp:
-            temp = os.path.realpath(temp)
-            project, gestion = os.path.join(temp, "app"), os.path.join(temp, "app-gestion")
-            for repo in (project, gestion):
-                subprocess.run(["git", "init", "-q", repo], check=True)
-            with open(os.path.join(project, ".scrum.toml"), "w") as f:
-                f.write(f'[project]\ngestion = "{gestion}"\n')
-            hook = (f"const {{createGuard}}=await import({json.dumps(os.path.abspath(GUARD))});"
-                    "let before;await createGuard(process.argv[1]).setup({location:{directory:process.argv[1]},"
-                    "tool:{hook:async(name,fn)=>{if(name==='execute.before')before=fn;}}});"
-                    "const out=[];for(const c of JSON.parse(process.argv[2])){try{await before({tool:'shell',"
-                    "input:{command:c}});out.push('permitido');}catch(e){out.push(e.message.split(' ')[1]);}}"
-                    "console.log(JSON.stringify(out));")
-            cases = [(f"cd '{gestion}' && git add -A && git commit -m x", "git-add-todo"),
-                     (f"git -C '{gestion}' commit -am x", "git-commit-todo"),
-                     (f"git -C '{gestion}' add epic/EPIC.md", "permitido"),
-                     (f"git -C '{gestion}' commit --only epic/EPIC.md -m x", "permitido"),
-                     ("git add -A", "git-add-todo")]
-            env = {k: v for k, v in os.environ.items() if k not in ("SCRUM_GESTION", "GESTION")}
-            out = subprocess.run(["node", "--input-type=module", "-e", hook, project,
-                                  json.dumps([c for c, _ in cases])],
-                                 capture_output=True, text=True, timeout=30, env=env)
-            self.assertEqual(out.returncode, 0, out.stderr)
-            for (cmd, esperado), res in zip(cases, json.loads(out.stdout)):
-                with self.subTest(cmd=cmd):
-                    self.assertEqual(res, esperado)
-            # Escribir en la gestión (reportes de los devs) no se vuelve "escritura-principal".
-            script = (f"const g=await import({json.dumps(os.path.abspath(GUARD))});"
-                      "console.log(g.sharedCheckout(process.argv[1])(process.argv[2]));")
-            res = subprocess.run(["node", "--input-type=module", "-e", script, project, gestion],
-                                 capture_output=True, text=True, env=env, check=True)
-            self.assertEqual(res.stdout.strip(), "false")
+        for (cmd, esperado), res in zip(self.addtodo, self.lote["addtodo"]):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(res, esperado)
+        # Escribir en la gestión (reportes de los devs) no se vuelve "escritura-principal".
+        self.assertEqual(self.lote["addtodoShared"], False)
 
     def test_el_barrido_no_se_apaga(self):
         # 2026-11-05: el plan de pausa de ORDEN-5 hizo bootout del barrido y nadie vio al dueño parado.
-        cases = [("launchctl bootout gui/501/cl.jitdata.portafolio.sweep", True),
-                 ("cd x && launchctl unload ~/Library/LaunchAgents/a.plist", True),
-                 ("sudo launchctl disable gui/501/x", True),
-                 ("echo 'launchctl bootout x'", False),
-                 ("launchctl list | grep jitdata", False),
-                 ("launchctl bootstrap gui/501 a.plist", False)]
-        script = (f"const g = await import({json.dumps(os.path.abspath(GUARD))});"
-                  "console.log(JSON.stringify(JSON.parse(process.argv[1]).map(c => g.isLaunchctlBlocked(c))));")
-        out = subprocess.run(["node", "--input-type=module", "-e", script, json.dumps([c for c, _ in cases])],
-                             capture_output=True, text=True, timeout=30)
-        self.assertEqual(out.returncode, 0, out.stderr)
-        self.assertEqual(json.loads(out.stdout), [b for _, b in cases])
+        self.assertEqual(self.lote["barrido"], [b for _, b in self.barrido])
 
 
 @unittest.skipUnless(shutil.which("node"), "node no está instalado")
@@ -480,24 +492,109 @@ class GuardGitTest(unittest.TestCase):
 class SegundoPlanoTest(unittest.TestCase):
     """Los comandos largos corren en segundo plano: el agente no espera bloqueado (medido 2026-11-12)."""
 
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls._tmp = tempfile.TemporaryDirectory(prefix="segundoplano-")
+        project = cls._tmp.name
+        skill = os.path.realpath(os.path.join(os.path.dirname(GUARD), "../.."))
+        # SEGUNDO-PLANO-FP: otra copia byte-idéntica de los ayudantes + una a
+        # medio modificar + una relativa bajo el workdir.
+        copia = os.path.join(project, "otra-copia")
+        os.makedirs(os.path.join(copia))
+        for _f in ("inbox.py", "dev_worktree.py"):
+            shutil.copy(os.path.join(skill, "scripts", _f), os.path.join(copia, _f))
+        os.makedirs(os.path.join(copia, "scripts"))
+        shutil.copy(os.path.join(skill, "scripts", "inbox.py"),
+                    os.path.join(copia, "scripts", "inbox.py"))
+        with open(os.path.join(copia, "scripts", "inbox.py"), "a") as _fh:
+            _fh.write("\n# copia a medio modificar: ya no es el ayudante\n")
+        relscripts = os.path.join(project, "scripts")
+        os.makedirs(relscripts)
+        shutil.copy(os.path.join(skill, "scripts", "inbox.py"),
+                    os.path.join(relscripts, "inbox.py"))
+        casos = {"npx vitest run lib/a.test.ts": True, "bash scripts/verificar-commit.sh abc": True,
+                 "cd x && npx tsc --noEmit 2>&1 | tail": True, "git status": False,
+                 "grep vitest package.json": False, "npx tsc --version": False,
+                 "cd w\n/usr/bin/time -p bash -c 'X=1 npx tsx --test lib/a.test.ts 2>&1 | tail' 2>&1 | cat": True,
+                 "git -C /tmp/m push origin HEAD:main 2>&1 | tail -n 2": True,
+                 "find /Users/yo -name a.md 2>/dev/null | head": True,
+                 "find ~ -name a.md": True, "find lib -name '*.test.ts'": False,
+                 "git -C /tmp/m status": False,
+                 "./node_modules/.bin/tsx --test lib/a.test.ts 2>&1 | tail -n 30": True,
+                 "find /var/folders -name x.log 2>&1 | head": True, "find / -name x": True,
+                 "find /Users/yo/proyecto/lib -name x": False, "find . -name x": False,
+                 "/Users/u/.nvm/versions/node/v24/bin/npx tsc --noEmit 2>&1 | head": True,
+                 "npx --prefix /tmp/w tsc --noEmit 2>&1 | tail -n 5": True,
+                 "bash /tmp/w/scripts/salud.sh 2>&1 | head -n 20": True,
+                 "bash /tmp/w/scripts/limpiar-builds.sh 2>&1 | head": True,
+                 "curl -s http://localhost:3000/x 2>&1 | head": True,
+                 "curl -s https://api.github.com/x 2>&1 | head": False,
+                 "node -e \"x=setTimeout(()=>{},1000)\" 2>&1": True,
+                 "node -e \"console.log(1)\"": False,
+                 "\"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome\" --headless --screenshot=/tmp/t.png http://localhost:3000/x 2>&1 | head": True,
+                 "python3 -c \"print(1)\" 2>&1 | head": True,
+                 "python3 scripts/medir.py 2>&1 | tail": True,
+                 "TMPWT=x; python3 << 'PY'": True,
+                 "echo 'python3 << PY'": False,
+                 "cd /tmp/w && /Users/u/.opencode/bin/opencode run --session ses_abc123 \"Tienes un encargo\" 2>&1 | tail": True,
+                 "opencode run --session ses_x \"msg\"": True,
+                 "opencode run --format json --title \"dev-x\" 2>&1 | head": False,
+                 "opencode run --help 2>&1 | head": False,
+                 "npx tsx scripts/tarea-larga.ts 2>&1 | tail -n 20": True,
+                 "cd /tmp/w && npx tsx scripts/tarea-larga.ts 2>&1; echo \"EXIT:$?\"": True}
+        # 2026-11-18: los ayudantes de esta skill son de segundos; los lentos siguen afuera. (igual que antes)
+        casos.update({f"python3 {skill}/scripts/inbox.py read /g/inbox --to pm": False,
+                      f"python3 {skill}/adapters/opencode/wake.py --dry-run": False,
+                      f"cd /tmp/w && python3 {skill}/scripts/dev_worktree.py entregar /g/inbox --pedido x 2>&1 | tail": False,
+                      f"python3 {skill}/scripts/dev_worktree.py cerrar /g/inbox --pedido x": True,
+                      f"python3 {skill}/scripts/tests/test_guard.py": True,
+                      f"python3 {skill}/scripts/relay.py inbox read /g/inbox --to pm": False,
+                      "relay inbox read /g/inbox --to pm": False,
+                      f"cd /tmp/w && python3 {skill}/scripts/relay.py dev_worktree entregar /g/inbox --pedido x 2>&1 | tail": False,
+                      "relay dev_worktree entregar /g/inbox --pedido x": False,
+                      f"python3 {skill}/scripts/relay.py dev_worktree cerrar /g/inbox --pedido x": True,
+                      "relay dev_worktree cerrar /g/inbox --pedido x": True,
+                      "relay dev_worktree descartar /g/inbox --pedido x --motivo y": True,
+                      f"python3 {skill}/scripts/relay.py dev_worktree registrar-pr /g/inbox --pr 3": True,
+                      "relay dev_worktree registrar-pr /g/inbox --pr 3": True,
+                      f"python3 {skill}/scripts/dev_worktree.py registrar-pr /g/inbox --pr 3": True,
+                      f"python3 {skill}/scripts/dev_worktree.py mergear /g/inbox --pr 3": True,
+                      "relay dev_worktree mergear /g/inbox --pr 3": True,
+                      f"python3 {copia}/inbox.py read /g/inbox --to pm": False,
+                      f"python3 {copia}/dev_worktree.py entregar /g/inbox --pedido x": False,
+                      f"python3 {copia}/dev_worktree.py registrar-preview /g/inbox --pr 3 --pid 1 --puerto 2": False,
+                      f"python3 {copia}/dev_worktree.py linea sincronizar --linea ejecutable /g/inbox": False,
+                      f"python3 {copia}/dev_worktree.py cerrar /g/inbox --pedido x": True,
+                      f"python3 {copia}/dev_worktree.py registrar-pr /g/inbox --pr 3": True,
+                      f"python3 {copia}/dev_worktree.py mergear /g/inbox --pr 3": True,
+                      f"python3 {copia}/scripts/inbox.py read /g/inbox --to pm": True,
+                      "python3 scripts/inbox.py read /g/inbox --to pm": False,
+                      "python3 /tmp/otra/scripts/inbox.py read /g/inbox": True})
+        cls.casos = casos
+        # La función pura decide lo mismo que el hook (el hook la llama cuando nada
+        # anterior bloquea; estos casos no bloquean): un proceso node para todo el lote.
+        script = (f"const g = await import({json.dumps(os.path.abspath(GUARD))});"
+                  "const [base, cmds] = [process.argv[1], JSON.parse(process.argv[2])];"
+                  "console.log(JSON.stringify(cmds.map((c) => g.isLongCommand(c, base))));")
+        out = subprocess.run(["node", "--input-type=module", "-e", script, project,
+                              json.dumps(list(casos))],
+                             capture_output=True, text=True, timeout=60)
+        assert out.returncode == 0, out.stderr
+        cls.lote = dict(zip(casos, json.loads(out.stdout)))
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._tmp.cleanup()
+        super().tearDownClass()
+
     def test_hook_manda_a_segundo_plano_solo_los_comandos_largos(self):
+        self.assertEqual(self.lote, self.casos)
+
+    def test_e2e_hook_segundo_plano_cableado(self):
+        """El hook real cablea lo mismo: impone background, escribe segundo-plano y no
+        bloquea estos comandos (pasan por relevada/python real). Tiempo aparte."""
         with tempfile.TemporaryDirectory() as project:
-            skill = os.path.realpath(os.path.join(os.path.dirname(GUARD), "../.."))
-            # SEGUNDO-PLANO-FP: otra copia byte-idéntica de los ayudantes + una a
-            # medio modificar + una relativa bajo el workdir.
-            copia = os.path.join(project, "otra-copia")
-            os.makedirs(os.path.join(copia))
-            for _f in ("inbox.py", "dev_worktree.py"):
-                shutil.copy(os.path.join(skill, "scripts", _f), os.path.join(copia, _f))
-            os.makedirs(os.path.join(copia, "scripts"))
-            shutil.copy(os.path.join(skill, "scripts", "inbox.py"),
-                        os.path.join(copia, "scripts", "inbox.py"))
-            with open(os.path.join(copia, "scripts", "inbox.py"), "a") as _fh:
-                _fh.write("\n# copia a medio modificar: ya no es el ayudante\n")
-            relscripts = os.path.join(project, "scripts")
-            os.makedirs(relscripts)
-            shutil.copy(os.path.join(skill, "scripts", "inbox.py"),
-                        os.path.join(relscripts, "inbox.py"))
             hook = (f"const {{createGuard}}=await import({json.dumps(os.path.abspath(GUARD))});"
                     "let before;await createGuard(process.argv[1]).setup({location:{directory:process.argv[1]},"
                     "tool:{hook:async(name,fn)=>{if(name==='execute.before')before=fn;}}});"
@@ -505,75 +602,12 @@ class SegundoPlanoTest(unittest.TestCase):
                     "const e={tool:'shell',input:{command}};try{await before(e);}catch(_){}"
                     "out[command]=e.input.background===true;}"
                     "console.log(JSON.stringify(out));")
-            casos = {"npx vitest run lib/a.test.ts": True, "bash scripts/verificar-commit.sh abc": True,
-                     "cd x && npx tsc --noEmit 2>&1 | tail": True, "git status": False,
-                     "grep vitest package.json": False, "npx tsc --version": False,
-                     # Fugas medidas tras activarlo (2026-11-12): 15-59 s cada una sin segundo plano.
-                     "cd w\n/usr/bin/time -p bash -c 'X=1 npx tsx --test lib/a.test.ts 2>&1 | tail' 2>&1 | cat": True,
-                     "git -C /tmp/m push origin HEAD:main 2>&1 | tail -n 2": True,
-                     "find /Users/yo -name a.md 2>/dev/null | head": True,
-                     "find ~ -name a.md": True, "find lib -name '*.test.ts'": False,
-                     "git -C /tmp/m status": False,
-                     "./node_modules/.bin/tsx --test lib/a.test.ts 2>&1 | tail -n 30": True,
-                     "find /var/folders -name x.log 2>&1 | head": True, "find / -name x": True,
-                     "find /Users/yo/proyecto/lib -name x": False, "find . -name x": False,
-                     # Fugas medidas desde el gate 2026-11-12 (nombres inventados, misma forma).
-                     "/Users/u/.nvm/versions/node/v24/bin/npx tsc --noEmit 2>&1 | head": True,
-                     "npx --prefix /tmp/w tsc --noEmit 2>&1 | tail -n 5": True,
-                     "bash /tmp/w/scripts/salud.sh 2>&1 | head -n 20": True,
-                     "bash /tmp/w/scripts/limpiar-builds.sh 2>&1 | head": True,
-                     "curl -s http://localhost:3000/x 2>&1 | head": True,
-                     "curl -s https://api.github.com/x 2>&1 | head": False,
-                     "node -e \"x=setTimeout(()=>{},1000)\" 2>&1": True,
-                     "node -e \"console.log(1)\"": False,
-                     "\"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome\" --headless --screenshot=/tmp/t.png http://localhost:3000/x 2>&1 | head": True,
-                     "python3 -c \"print(1)\" 2>&1 | head": True,
-                     "python3 scripts/medir.py 2>&1 | tail": True,
-                     "TMPWT=x; python3 << 'PY'": True,
-                     # ESPERA-SIN-TURNOS: el echo literal ya no corre (espera-vacia),
-                     # así que tampoco va a segundo plano (sigue False).
-                     "echo 'python3 << PY'": False,
-                     # `opencode run --session` espera la respuesta (2026-11-13); --format es instantáneo.
-                     "cd /tmp/w && /Users/u/.opencode/bin/opencode run --session ses_abc123 \"Tienes un encargo\" 2>&1 | tail": True,
-                     "opencode run --session ses_x \"msg\"": True,
-                     "opencode run --format json --title \"dev-x\" 2>&1 | head": False,
-                     "opencode run --help 2>&1 | head": False,
-                     # `npx tsx scripts/<x>.ts` (compila+ejecuta) bloquea igual que --test.
-                     "npx tsx scripts/tarea-larga.ts 2>&1 | tail -n 20": True,
-                     "cd /tmp/w && npx tsx scripts/tarea-larga.ts 2>&1; echo \"EXIT:$?\"": True}
-            # 2026-11-18: los ayudantes de esta skill son de segundos; los lentos siguen afuera.
-            # RELAY-CLI: cada forma directa tiene su par por relay (sin puerta lateral).
-            # SEGUNDO-PLANO-FP: registrar-pr corre el gate (156 s) y mergear la cola+gate
-            # (162 s): rojos en toda copia (ticket §1: "suite, gate, mergear" son correctos).
-            # La misma ayuda byte-idéntica en otra copia o relativa vale (verde); a medio
-            # modificar o inexistente bloquea (rojo).
-            casos.update({f"python3 {skill}/scripts/inbox.py read /g/inbox --to pm": False,
-                          f"python3 {skill}/adapters/opencode/wake.py --dry-run": False,
-                          f"cd /tmp/w && python3 {skill}/scripts/dev_worktree.py entregar /g/inbox --pedido x 2>&1 | tail": False,
-                          f"python3 {skill}/scripts/dev_worktree.py cerrar /g/inbox --pedido x": True,
-                          f"python3 {skill}/scripts/tests/test_guard.py": True,
-                          f"python3 {skill}/scripts/relay.py inbox read /g/inbox --to pm": False,
-                          "relay inbox read /g/inbox --to pm": False,
-                          f"cd /tmp/w && python3 {skill}/scripts/relay.py dev_worktree entregar /g/inbox --pedido x 2>&1 | tail": False,
-                          "relay dev_worktree entregar /g/inbox --pedido x": False,
-                          f"python3 {skill}/scripts/relay.py dev_worktree cerrar /g/inbox --pedido x": True,
-                          "relay dev_worktree cerrar /g/inbox --pedido x": True,
-                          "relay dev_worktree descartar /g/inbox --pedido x --motivo y": True,
-                          f"python3 {skill}/scripts/relay.py dev_worktree registrar-pr /g/inbox --pr 3": True,
-                          "relay dev_worktree registrar-pr /g/inbox --pr 3": True,
-                          f"python3 {skill}/scripts/dev_worktree.py registrar-pr /g/inbox --pr 3": True,
-                          f"python3 {skill}/scripts/dev_worktree.py mergear /g/inbox --pr 3": True,
-                          "relay dev_worktree mergear /g/inbox --pr 3": True,
-                          f"python3 {copia}/inbox.py read /g/inbox --to pm": False,
-                          f"python3 {copia}/dev_worktree.py entregar /g/inbox --pedido x": False,
-                          f"python3 {copia}/dev_worktree.py registrar-preview /g/inbox --pr 3 --pid 1 --puerto 2": False,
-                          f"python3 {copia}/dev_worktree.py linea sincronizar --linea ejecutable /g/inbox": False,
-                          f"python3 {copia}/dev_worktree.py cerrar /g/inbox --pedido x": True,
-                          f"python3 {copia}/dev_worktree.py registrar-pr /g/inbox --pr 3": True,
-                          f"python3 {copia}/dev_worktree.py mergear /g/inbox --pr 3": True,
-                          f"python3 {copia}/scripts/inbox.py read /g/inbox --to pm": True,
-                          "python3 scripts/inbox.py read /g/inbox --to pm": False,
-                          "python3 /tmp/otra/scripts/inbox.py read /g/inbox": True})
+            casos = {"npx tsc --noEmit 2>&1 | tail": True,
+                     "git status": False,
+                     "relay dev_worktree cerrar /g/inbox --pedido x": True,
+                     "python3 scripts/dev_worktree.py cerrar /g/inbox --pedido x": True,
+                     "git push origin main": True,
+                     "printf 'relay publicar --releases x/y'": False}
             out = subprocess.check_output(["node", "--input-type=module", "-e", hook, project,
                                            json.dumps(list(casos))], text=True)
             self.assertEqual(json.loads(out), casos)
@@ -583,7 +617,7 @@ class LogBloqueoEscapeTest(unittest.TestCase):
     """DREAM-F7: logBloqueo no deja `"` literales en el campo cmd (el lector
     `"([^"]*)"` no entiende `\\"`); la regla sale bien leída. firmas intacto."""
 
-    REAL_VIEJA = ('2026-11-18T15:36:36.665Z ses_e10b44900ffe0ksUSybTH9Z5OZ "python3 -c " '
+    REAL_VIEJA = ('2026-11-18T15:36:36.665Z ses_e10b44900ffe0ksUSybTH9OZ5Z "python3 -c " '
                   "import sys, unittest from unittest.mock import patch sys.path.insert(0, 'scripts') "
                   'sys.path.insert(0, \'scri" segundo-plano')
     CMD_REAL = ('python3 -c " import sys, unittest from unittest.mock import patch '
@@ -592,7 +626,7 @@ class LogBloqueoEscapeTest(unittest.TestCase):
     def test_linea_real_vieja_regla_mal_leida(self):
         # Rojo del ticket: writer sin escape -> la regla real (segundo-plano) se pierde.
         sid, cmd, regla = firmas._linea_bloqueo(self.REAL_VIEJA)
-        self.assertEqual(sid, "ses_e10b44900ffe0ksUSybTH9Z5OZ")
+        self.assertEqual(sid, "ses_e10b44900ffe0ksUSybTH9OZ5Z")
         self.assertEqual(cmd, "python3 -c ")
         self.assertEqual(regla, "import")
         self.assertNotEqual(regla, "segundo-plano")
@@ -602,15 +636,19 @@ class LogBloqueoEscapeTest(unittest.TestCase):
     def test_logBloqueo_escapa_comillas_regla_bien_leida(self):
         lib = os.path.abspath(os.path.join(os.path.dirname(GUARD), "../lib/shell_guard.js"))
         script = (f"const g = await import({json.dumps(lib)});"
-                  "g.logBloqueo(process.argv[1], 'ses_nueva', "
-                  "JSON.parse(process.argv[2]), 'segundo-plano');")
+                  "const [root, cmd, barra] = JSON.parse(process.argv[1]);"
+                  "g.logBloqueo(root, 'ses_nueva', cmd, 'segundo-plano');"
+                  "g.logBloqueo(root, 'ses_nueva', barra, 'segundo-plano');"
+                  "console.log('ok');")
         with tempfile.TemporaryDirectory() as root:
             out = subprocess.run(["node", "--input-type=module", "-e", script,
-                                  root, json.dumps(self.CMD_REAL)],
+                                  json.dumps([root, self.CMD_REAL, "echo a\\b"])],
                                  capture_output=True, text=True, timeout=30)
             self.assertEqual(out.returncode, 0, out.stderr)
             with open(os.path.join(root, ".bloqueos.log"), encoding="utf-8") as f:
-                linea = f.read().strip()
+                lineas = f.read().strip().split("\n")
+            self.assertEqual(len(lineas), 2)
+            linea, linea_barra = lineas
         self.assertNotIn('"python3 -c "', linea)
         sid, cmd, regla = firmas._linea_bloqueo(linea)
         self.assertEqual(sid, "ses_nueva")
@@ -618,17 +656,9 @@ class LogBloqueoEscapeTest(unittest.TestCase):
         self.assertNotIn('"', cmd)
         # M-187: la `\` se conserva tal cual (sin duplicar): la clave de la
         # firma leída del log coincide con la del comando original.
-        cmd_barra = "echo a\\b"
-        with tempfile.TemporaryDirectory() as root:
-            out = subprocess.run(["node", "--input-type=module", "-e", script,
-                                  root, json.dumps(cmd_barra)],
-                                 capture_output=True, text=True, timeout=30)
-            self.assertEqual(out.returncode, 0, out.stderr)
-            with open(os.path.join(root, ".bloqueos.log"), encoding="utf-8") as f:
-                linea_barra = f.read().strip()
         _, cmd_leido, _ = firmas._linea_bloqueo(linea_barra)
         self.assertEqual(firmas.normalizar_comando(cmd_leido),
-                         firmas.normalizar_comando(cmd_barra))
+                         firmas.normalizar_comando("echo a\\b"))
 
 
 @salta_en_rapido
@@ -636,21 +666,32 @@ class SondeoSleepTest(unittest.TestCase):
     """2>&1 no es segundo plano: `sleep 30; cat <salida> 2>&1` sondeaba el comando que el candado ya
     había mandado a segundo plano y bloqueaba al agente igual (visto 2026-11-12)."""
 
+    CASOS = {"sleep 30; cat ~/.local/share/opencode/shell/x/sh_1.out 2>&1 | tail": True,
+             "sleep 10 &>/dev/null; cat x": True, "sleep 10 && cat x": True,
+             "sleep 30 & echo ok": False, "sleep 3; cat x 2>&1": False}
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls._tmp = tempfile.TemporaryDirectory(prefix="sondeo-")
+        hook = (f"const {{createGuard}}=await import({json.dumps(os.path.abspath(GUARD))});"
+                "let before;await createGuard(process.argv[1]).setup({location:{directory:process.argv[1]},"
+                "tool:{hook:async(name,fn)=>{if(name==='execute.before')before=fn;}}});"
+                "const out={};for(const command of JSON.parse(process.argv[2])){"
+                "try{await before({tool:'shell',input:{command}});out[command]=false;}"
+                "catch(e){out[command]=/sleep/.test(e.message);}}"
+                "console.log(JSON.stringify(out));")
+        out = subprocess.check_output(["node", "--input-type=module", "-e", hook, cls._tmp.name,
+                                       json.dumps(list(cls.CASOS))], text=True)
+        cls.lote = json.loads(out)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._tmp.cleanup()
+        super().tearDownClass()
+
     def test_redireccion_no_cuenta_como_segundo_plano(self):
-        with tempfile.TemporaryDirectory() as project:
-            hook = (f"const {{createGuard}}=await import({json.dumps(os.path.abspath(GUARD))});"
-                    "let before;await createGuard(process.argv[1]).setup({location:{directory:process.argv[1]},"
-                    "tool:{hook:async(name,fn)=>{if(name==='execute.before')before=fn;}}});"
-                    "const out={};for(const command of JSON.parse(process.argv[2])){"
-                    "try{await before({tool:'shell',input:{command}});out[command]=false;}"
-                    "catch(e){out[command]=/sleep/.test(e.message);}}"
-                    "console.log(JSON.stringify(out));")
-            casos = {"sleep 30; cat ~/.local/share/opencode/shell/x/sh_1.out 2>&1 | tail": True,
-                     "sleep 10 &>/dev/null; cat x": True, "sleep 10 && cat x": True,
-                     "sleep 30 & echo ok": False, "sleep 3; cat x 2>&1": False}
-            out = subprocess.check_output(["node", "--input-type=module", "-e", hook, project,
-                                           json.dumps(list(casos))], text=True)
-            self.assertEqual(json.loads(out), casos)
+        self.assertEqual(self.lote, self.CASOS)
 
 
 @unittest.skipUnless(shutil.which("node"), "node no está instalado")
@@ -671,27 +712,42 @@ class EsperaVaciaTest(unittest.TestCase):
             "sleep 30 & echo ok", "cat f", "echo *", "date -u",
             "while true; do echo x; done"]
 
-    def correr(self, comandos):
-        with tempfile.TemporaryDirectory() as project:
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls._tmp = tempfile.TemporaryDirectory(prefix="esperavacia-")
+        hook = (f"const {{createGuard}}=await import({json.dumps(os.path.abspath(GUARD))});"
+                "const grupos = JSON.parse(process.argv[1]);"
+                "const R = {}; for (const [nombre, project, comandos] of grupos) {"
+                "let before;await createGuard(project).setup({location:{directory:project},"
+                "tool:{hook:async(name,fn)=>{if(name==='execute.before')before=fn;}}});"
+                "const out={};for(const command of comandos){"
+                "try{await before({tool:'shell',sessionID:'s',input:{command}});out[command]=false;}"
+                "catch(e){out[command]=e.message;}}"
+                "let lineas=[];try{const fs=await import('node:fs');"
+                "lineas=fs.readFileSync(project+'/inbox/.bloqueos.log','utf8').split('\\n').filter(Boolean);}catch{}"
+                "R[nombre]=[out,lineas];}"
+                "console.log(JSON.stringify(R));")
+        grupos = []
+        for nombre, comandos in (("bloquea", cls.BLOQUEA),
+                                 ("pasa", cls.PASA),
+                                 ("sleep", ["while true; do sleep 10; done", "sleep 30; true"])):
+            project = os.path.join(cls._tmp.name, nombre)
             os.makedirs(os.path.join(project, "inbox"))
-            hook = (f"const {{createGuard}}=await import({json.dumps(os.path.abspath(GUARD))});"
-                    "let before;await createGuard(process.argv[1]).setup({location:{directory:process.argv[1]},"
-                    "tool:{hook:async(name,fn)=>{if(name==='execute.before')before=fn;}}});"
-                    "const out={};for(const command of JSON.parse(process.argv[2])){"
-                    "try{await before({tool:'shell',sessionID:'s',input:{command}});out[command]=false;}"
-                    "catch(e){out[command]=e.message;}}"
-                    "console.log(JSON.stringify(out));")
-            out = subprocess.check_output(["node", "--input-type=module", "-e", hook, project,
-                                           json.dumps(comandos)], text=True)
-            log = os.path.join(project, "inbox", ".bloqueos.log")
-            lineas = []
-            if os.path.exists(log):
-                with open(log, encoding="utf-8") as f:
-                    lineas = f.read().splitlines()
-            return json.loads(out), lineas
+            grupos.append([nombre, project, comandos])
+        out = subprocess.run(["node", "--input-type=module", "-e", hook,
+                              json.dumps(grupos)],
+                             capture_output=True, text=True, timeout=60)
+        assert out.returncode == 0, out.stderr
+        cls.lote = json.loads(out.stdout)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._tmp.cleanup()
+        super().tearDownClass()
 
     def test_vacios_se_rechazan_con_mensaje_y_regla(self):
-        out, lineas = self.correr(self.BLOQUEA)
+        out, lineas = self.lote["bloquea"]
         for cmd in self.BLOQUEA:
             self.assertIn("bloqueado: espera-vacia", out[cmd], cmd)
             self.assertIn(self.FRASE, out[cmd], cmd)
@@ -701,76 +757,115 @@ class EsperaVaciaTest(unittest.TestCase):
             self.assertEqual(regla, "espera-vacia")
 
     def test_reales_expansiones_y_redirecciones_pasan(self):
-        out, lineas = self.correr(self.PASA)
+        out, lineas = self.lote["pasa"]
         for cmd in self.PASA:
             self.assertFalse(out[cmd], "%s bloqueado: %s" % (cmd, out[cmd]))
         self.assertEqual(lineas, [])
 
     def test_sleep_loop_y_umbral_no_cambian(self):
-        out, _ = self.correr(["while true; do sleep 10; done", "sleep 30; true"])
+        out, _ = self.lote["sleep"]
         self.assertIn("bloqueado: sleep-loop", out["while true; do sleep 10; done"])
         self.assertIn("bloqueado: sleep-umbral", out["sleep 30; true"])
 
 
+@unittest.skipUnless(shutil.which("node"), "node no está instalado")
 @salta_en_rapido
 class ServidorPorWorktreeTest(unittest.TestCase):
-    """Un worktree, un localhost: un dev dejó 4 next dev vivos en el mismo worktree (2026-11-12)."""
+    """Un worktree, un localhost: un dev dejó 4 next dev vivos en el mismo worktree (2026-11-12).
+
+    R2 (TESTS-DEUDA-GUARD): ya no son e2e sueltos; fixture compartido en
+    setUpClass (servidores reales mínimos: uno en wt + relleno hasta el tope)
+    y un proceso node por grupo de casos con el hook real. Cada test son
+    asserts Python sobre resultados precomputados, mismos casos y mismos
+    esperados que antes.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls._tmp = tempfile.TemporaryDirectory(prefix="servidor-")
+        tmp = cls._tmp.name
+        cls.wt = os.path.join(tmp, "wt")
+        cls.otro = os.path.join(tmp, "otro")
+        os.makedirs(cls.wt)
+        os.makedirs(cls.otro)
+        g = json.dumps(os.path.abspath(GUARD))
+        cls._procs = []
+
+        def arrancar(cwd):
+            p = subprocess.Popen(
+                ["node", "-e", "/* next dev */ require('http').createServer().listen(0,'127.0.0.1',()=>console.log('ok'))"],
+                cwd=cwd, stdout=subprocess.PIPE, text=True)
+            p.stdout.readline()
+            cls._procs.append(p)
+
+        # Fixture compartido: 5 servidores propios (uno en wt + relleno) para no
+        # depender de la cuenta ambiente, que aparece y desaparece; bajo carga
+        # lsof/ps puede ver menos de los reales de forma transitoria, así que se
+        # espera visibilidad antes del lote (falla ruidoso, no flaky).
+        import time as _time
+        arrancar(cls.wt)
+        while len(cls._procs) < 5:
+            d = os.path.join(tmp, f"relleno-{len(cls._procs)}")
+            os.makedirs(d, exist_ok=True)
+            arrancar(d)
+        for _ in range(30):
+            cuenta = int(subprocess.check_output(
+                ["node", "--input-type=module", "-e",
+                 f"const m=await import({g});console.log(m.nextServers().length)"],
+                text=True).split()[0])
+            if cuenta >= 5:
+                break
+            _time.sleep(1)
+        else:
+            raise AssertionError("sin tope: nextServers() no llega a 5")
+        # Un lote por grupo de casos con el hook real (mismo cableado que antes).
+        dup_hook = (f"const {{createGuard}}=await import({g});"
+                    "let before;await createGuard(process.argv[1]).setup({location:{directory:process.argv[1]},"
+                    "tool:{hook:async(name,fn)=>{if(name==='execute.before')before=fn;}}});"
+                    "const out={};for(const [command,workdir] of JSON.parse(process.argv[2])){"
+                    "try{await before({tool:'shell',input:{command,workdir}});out[command+'@'+workdir]=false;}"
+                    "catch(e){out[command+'@'+workdir]=/servidor-duplicado/.test(e.message);}}"
+                    "console.log(JSON.stringify(out));")
+        cls.dup_casos = [(f"cd {cls.wt} && npx next dev -p 3999", cls.otro, True),
+                         ("npm run dev", cls.wt, True),
+                         ("PORT=3999 pnpm dev &", cls.wt, True),
+                         ("npx next dev -p 3999", cls.otro, False),
+                         ("npm test", cls.wt, False),
+                         ("grep 'next dev' package.json", cls.wt, False)]
+        cls.lote_dup = json.loads(subprocess.check_output(
+            ["node", "--input-type=module", "-e", dup_hook, cls.otro,
+             json.dumps([[c, w] for c, w, _ in cls.dup_casos])], text=True))
+        tope_hook = (f"const m = await import({g});"
+                     "const tope = m.TOPE_SERVIDORES;"
+                     "let before;await m.createGuard(process.argv[1]).setup({location:{directory:process.argv[1]},"
+                     "tool:{hook:async(name,fn)=>{if(name==='execute.before')before=fn;}}});"
+                     "const out=[];for(const command of ['npx next dev -p 3998','npm test']){"
+                     "try{await before({tool:'shell',input:{command,workdir:process.argv[1]}});out.push('pasa');}"
+                     "catch(e){out.push(e.message.match(/tope-servidores|detener-preview|--motivo/g).join(','));}}"
+                     "console.log(JSON.stringify([tope, out]));")
+        cls.nuevo = os.path.join(tmp, "nuevo")
+        os.makedirs(cls.nuevo)
+        cls.tope, cls.lote_tope = json.loads(subprocess.check_output(
+            ["node", "--input-type=module", "-e", tope_hook, cls.nuevo], text=True))
+
+    @classmethod
+    def tearDownClass(cls):
+        for p in cls._procs:
+            p.kill(); p.wait()
+        cls._tmp.cleanup()
+        super().tearDownClass()
 
     def test_bloquea_segundo_servidor_en_el_mismo_worktree(self):
-        with tempfile.TemporaryDirectory() as wt, tempfile.TemporaryDirectory() as otro:
-            srv = subprocess.Popen(["node", "-e", "/* next dev */ require('http').createServer().listen(0,'127.0.0.1',()=>console.log('ok'))"],
-                                   cwd=wt, stdout=subprocess.PIPE, text=True)
-            try:
-                srv.stdout.readline()
-                hook = (f"const {{createGuard}}=await import({json.dumps(os.path.abspath(GUARD))});"
-                        "let before;await createGuard(process.argv[1]).setup({location:{directory:process.argv[1]},"
-                        "tool:{hook:async(name,fn)=>{if(name==='execute.before')before=fn;}}});"
-                        "const out={};for(const [command,workdir] of JSON.parse(process.argv[2])){"
-                        "try{await before({tool:'shell',input:{command,workdir}});out[command+'@'+workdir]=false;}"
-                        "catch(e){out[command+'@'+workdir]=/servidor-duplicado/.test(e.message);}}"
-                        "console.log(JSON.stringify(out));")
-                casos = [(f"cd {wt} && npx next dev -p 3999", otro, True),
-                         ("npm run dev", wt, True),
-                         ("PORT=3999 pnpm dev &", wt, True),
-                         ("npx next dev -p 3999", otro, False),
-                         ("npm test", wt, False),
-                         ("grep 'next dev' package.json", wt, False)]
-                out = subprocess.check_output(["node", "--input-type=module", "-e", hook, otro,
-                                               json.dumps([[c, w] for c, w, _ in casos])], text=True)
-                self.assertEqual(json.loads(out), {f"{c}@{w}": e for c, w, e in casos})
-            finally:
-                srv.kill(); srv.wait()
+        self.assertEqual(self.lote_dup, {f"{c}@{w}": e for c, w, e in self.dup_casos})
 
     def test_tope_de_servidores_en_la_maquina(self):
         """18 next dev en 35 min, cada uno en otro directorio, obligaron a reiniciar (2026-11-12)."""
-        g = json.dumps(os.path.abspath(GUARD))
-        cuenta = lambda: int(subprocess.check_output(["node", "--input-type=module", "-e",
-            f"const m=await import({g});console.log(m.nextServers().length+' '+m.TOPE_SERVIDORES)"], text=True).split()[0])
-        tope = int(subprocess.check_output(["node", "--input-type=module", "-e",
-            f"console.log((await import({g})).TOPE_SERVIDORES)"], text=True))
-        self.assertEqual(tope, 5)
-        dirs, procs = [], []
-        try:
-            for _ in range(max(0, tope - cuenta())):
-                d = tempfile.TemporaryDirectory(); dirs.append(d)
-                p = subprocess.Popen(["node", "-e", "/* next dev */ require('http').createServer().listen(0,'127.0.0.1',()=>console.log('ok'))"],
-                                     cwd=d.name, stdout=subprocess.PIPE, text=True)
-                procs.append(p); p.stdout.readline()
-            with tempfile.TemporaryDirectory() as nuevo:
-                hook = (f"const {{createGuard}}=await import({g});"
-                        "let before;await createGuard(process.argv[1]).setup({location:{directory:process.argv[1]},"
-                        "tool:{hook:async(name,fn)=>{if(name==='execute.before')before=fn;}}});"
-                        "const out=[];for(const command of ['npx next dev -p 3998','npm test']){"
-                        "try{await before({tool:'shell',input:{command,workdir:process.argv[1]}});out.push('pasa');}"
-                        "catch(e){out.push(e.message.match(/tope-servidores|detener-preview|--motivo/g).join(','));}}"
-                        "console.log(JSON.stringify(out));")
-                out = json.loads(subprocess.check_output(["node", "--input-type=module", "-e", hook, nuevo], text=True))
-            self.assertEqual(out, ["tope-servidores,detener-preview,--motivo", "pasa"])
-        finally:
-            for p in procs: p.kill(); p.wait()
-            for d in dirs: d.cleanup()
+        self.assertEqual(self.tope, 5)
+        self.assertEqual(self.lote_tope, ["tope-servidores,detener-preview,--motivo", "pasa"])
 
 
+@integracion
 class SinQuestionTest(unittest.TestCase):
     """SIN-QUESTION (2026-11-20): devs y PMs no usan `question`; preguntan por buzón.
 
@@ -779,93 +874,104 @@ class SinQuestionTest(unittest.TestCase):
     nunca del título. PO y sesiones fuera de relay pasan."""
 
     HOOK = (f"const {{createGuard}}=await import({json.dumps(os.path.abspath(GUARD))});"
-            "let before;await createGuard(process.argv[1]).setup({location:{directory:process.argv[1]},"
+            "const grupos = JSON.parse(process.argv[1]);"
+            "const R = {}; for (const [nombre, project, buzon, casos] of grupos) {"
+            "if (buzon === null) delete process.env.AGENT_RELAY_BUZON;"
+            "else process.env.AGENT_RELAY_BUZON = buzon;"
+            "delete process.env.SCRUM_GESTION; delete process.env.GESTION;"
+            "let before;await createGuard(project).setup({location:{directory:project},"
             "tool:{hook:async(name,fn)=>{if(name==='execute.before')before=fn;}}});"
-            "const out=[];for(const [tool,sid] of JSON.parse(process.argv[2])){"
+            "const out=[];for(const [tool,sid] of casos){"
             "try{await before({tool,input:{},sessionID:sid});out.push('permitido');}"
-            "catch(e){out.push(e.message);}}console.log(JSON.stringify(out));")
+            "catch(e){out.push(e.message);}}"
+            "R[nombre]=out;}"
+            "console.log(JSON.stringify(R));")
 
-    def _env(self, **extra):
-        env = {k: v for k, v in os.environ.items()
-               if k not in ("SCRUM_GESTION", "GESTION", "AGENT_RELAY_BUZON")}
-        env.update(extra)
-        return env
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls._tmp = tempfile.TemporaryDirectory(prefix="sinquestion-")
+        tmp = cls._tmp.name
 
-    def _dev_project(self, temp):
-        wt = os.path.join(temp, "wt")
-        os.makedirs(os.path.join(wt, "scripts"))
-        gitdir = os.path.join(temp, "gitdir-wt")
-        os.makedirs(gitdir)
-        with open(os.path.join(wt, ".git"), "w") as f:
-            f.write(f"gitdir: {gitdir}\n")
-        gestion = os.path.join(temp, "gestion")
-        inbox = os.path.join(gestion, "inbox")
-        os.makedirs(inbox)
-        with open(os.path.join(gitdir, "scrum-dev.json"), "w") as f:
-            json.dump({"id": "SIN-QUESTION", "directory": wt, "project": temp,
-                       "branch": "dev/SIN-QUESTION", "gestion": gestion}, f)
-        return wt, inbox
+        def dev_project(base):
+            wt = os.path.join(base, "wt")
+            os.makedirs(os.path.join(wt, "scripts"))
+            gitdir = os.path.join(base, "gitdir-wt")
+            os.makedirs(gitdir)
+            with open(os.path.join(wt, ".git"), "w") as f:
+                f.write(f"gitdir: {gitdir}\n")
+            gestion = os.path.join(base, "gestion")
+            inbox = os.path.join(gestion, "inbox")
+            os.makedirs(inbox)
+            with open(os.path.join(gitdir, "scrum-dev.json"), "w") as f:
+                json.dump({"id": "SIN-QUESTION", "directory": wt, "project": base,
+                           "branch": "dev/SIN-QUESTION", "gestion": gestion}, f)
+            return wt, inbox
 
-    def _pm_project(self, temp):
-        project = os.path.join(temp, "principal")
-        os.makedirs(project)
-        gestion = os.path.join(temp, "gestion")
-        inbox = os.path.join(gestion, "inbox")
-        os.makedirs(inbox)
-        with open(os.path.join(project, ".scrum.toml"), "w") as f:
-            f.write(f'[project]\ngestion = "{gestion}"\n')
-        return project, inbox
+        def pm_project(base):
+            project = os.path.join(base, "principal")
+            os.makedirs(project)
+            gestion = os.path.join(base, "gestion")
+            inbox = os.path.join(gestion, "inbox")
+            os.makedirs(inbox)
+            with open(os.path.join(project, ".scrum.toml"), "w") as f:
+                f.write(f'[project]\ngestion = "{gestion}"\n')
+            return project, inbox
 
-    def _corre(self, project, casos, env):
-        out = subprocess.run(["node", "--input-type=module", "-e", self.HOOK, project,
-                              json.dumps(casos)],
-                             capture_output=True, text=True, timeout=30, env=env)
-        self.assertEqual(out.returncode, 0, out.stderr)
-        return json.loads(out.stdout)
+        wt_dev, inbox_dev = dev_project(os.path.join(tmp, "dev"))
+        project_pm, inbox_pm = pm_project(os.path.join(tmp, "pm"))
+        project_buzon, _ = pm_project(os.path.join(tmp, "buzon"))
+        cls.inbox_dev, cls.inbox_pm = inbox_dev, inbox_pm
+        grupos = [
+            ["dev", wt_dev, None, [["question", "ses_dev"], ["shell", "ses_dev"]]],
+            ["pm", project_pm, "PM-eje", [["question", "ses_pm"]]],
+            ["pm_po", project_pm, "PO", [["question", "ses_po"]]],
+            ["pm_fuera", project_pm, None, [["question", "ses_x"]]],
+            ["buzon", project_buzon, "PM-eje", [["question", "ses_nueva"]]],
+        ]
+        # Los grupos pm/pm_po/pm_fuera comparten proyecto e inbox: solo el primero
+        # bloquea (una línea); los otros dos pasan sin escribir.
+        out = subprocess.run(["node", "--input-type=module", "-e", cls.HOOK,
+                              json.dumps(grupos)],
+                             capture_output=True, text=True, timeout=60)
+        assert out.returncode == 0, out.stderr
+        cls.lote = json.loads(out.stdout)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._tmp.cleanup()
+        super().tearDownClass()
 
     def test_dev_question_bloqueado_con_buzon_y_linea_en_log(self):
-        with tempfile.TemporaryDirectory() as temp:
-            wt, inbox = self._dev_project(temp)
-            res = self._corre(wt, [["question", "ses_dev"]], self._env())
-            self.assertTrue(res[0].startswith("bloqueado: question (dev, worktree-dev)"), res)
-            self.assertIn("inbox send", res[0])
-            self.assertIn("--from dev-<tu ticket>", res[0])
-            self.assertIn("background", res[0])
-            with open(os.path.join(inbox, ".bloqueos.log"), encoding="utf-8") as f:
-                linea = f.read().strip()
-            sid, cmd, regla = firmas._linea_bloqueo(linea)
-            self.assertEqual(sid, "ses_dev")
-            self.assertEqual(cmd, "question")
-            self.assertEqual(regla, "question")
-            # el resto de las herramientas sigue pasando en el worktree
-            res = self._corre(wt, [["shell", "ses_dev"]], self._env())
-            self.assertEqual(res, ["permitido"])
+        res = self.lote["dev"]
+        self.assertTrue(res[0].startswith("bloqueado: question (dev, worktree-dev)"), res)
+        self.assertIn("inbox send", res[0])
+        self.assertIn("--from dev-<tu ticket>", res[0])
+        self.assertIn("background", res[0])
+        with open(os.path.join(self.inbox_dev, ".bloqueos.log"), encoding="utf-8") as f:
+            linea = f.read().strip()
+        sid, cmd, regla = firmas._linea_bloqueo(linea)
+        self.assertEqual(sid, "ses_dev")
+        self.assertEqual(cmd, "question")
+        self.assertEqual(regla, "question")
+        # el resto de las herramientas sigue pasando en el worktree
+        self.assertEqual(self.lote["dev"][1:], ["permitido"])
 
     def test_pm_por_buzon_bloqueado_po_y_fuera_de_relay_permitidos(self):
-        with tempfile.TemporaryDirectory() as temp:
-            project, inbox = self._pm_project(temp)
-            # PM: AGENT_RELAY_BUZON propio, sin leer ningún registro
-            res = self._corre(project, [["question", "ses_pm"]],
-                              self._env(AGENT_RELAY_BUZON="PM-eje"))
-            self.assertTrue(res[0].startswith("bloqueado: question (pm, AGENT_RELAY_BUZON)"), res)
-            self.assertIn("--to PO --from", res[0])
-            # PO (AGENT_RELAY_BUZON=PO) y sesión fuera de relay (sin buzón): pasan
-            res = self._corre(project, [["question", "ses_po"]],
-                              self._env(AGENT_RELAY_BUZON="PO"))
-            self.assertEqual(res, ["permitido"], res)
-            res = self._corre(project, [["question", "ses_x"]], self._env())
-            self.assertEqual(res, ["permitido"], res)
-            with open(os.path.join(inbox, ".bloqueos.log"), encoding="utf-8") as f:
-                linea = f.read().strip()
-            sid, cmd, regla = firmas._linea_bloqueo(linea)
-            self.assertEqual((sid, cmd, regla), ("ses_pm", "question", "question"))
+        res_pm = self.lote["pm"]
+        self.assertTrue(res_pm[0].startswith("bloqueado: question (pm, AGENT_RELAY_BUZON)"), res_pm)
+        self.assertIn("--to PO --from", res_pm[0])
+        # PO (AGENT_RELAY_BUZON=PO) y sesión fuera de relay (sin buzón): pasan.
+        self.assertEqual(self.lote["pm_po"], ["permitido"])
+        self.assertEqual(self.lote["pm_fuera"], ["permitido"])
+        with open(os.path.join(self.inbox_pm, ".bloqueos.log"), encoding="utf-8") as f:
+            linea = f.read().strip()
+        sid, cmd, regla = firmas._linea_bloqueo(linea)
+        self.assertEqual((sid, cmd, regla), ("ses_pm", "question", "question"))
 
     def test_buzon_en_entorno_identifica_pm_sin_registro(self):
-        with tempfile.TemporaryDirectory() as temp:
-            project, _ = self._pm_project(temp)
-            res = self._corre(project, [["question", "ses_nueva"]],
-                              self._env(AGENT_RELAY_BUZON="PM-eje"))
-            self.assertTrue(res[0].startswith("bloqueado: question (pm, AGENT_RELAY_BUZON)"), res)
+        res = self.lote["buzon"]
+        self.assertTrue(res[0].startswith("bloqueado: question (pm, AGENT_RELAY_BUZON)"), res)
 
 
 @unittest.skipUnless(shutil.which("node"), "node no está instalado")
@@ -874,90 +980,144 @@ class SesionRelevadaTest(unittest.TestCase):
     """SESION-RELEVADA (2026-11-20): una sesión de PM reemplazada no muta estado.
 
     La vieja se bloquea nombrando la vigente; la lectura, la registrada, los
-    devs y las sesiones fuera de relay pasan sin cambios."""
+    devs y las sesiones fuera de relay pasan sin cambios.
 
-    HOOK = (f"const {{createGuard}}=await import({json.dumps(os.path.abspath(GUARD))});"
-            "let before;await createGuard(process.argv[1]).setup({location:{directory:process.argv[1]},"
-            "tool:{hook:async(name,fn)=>{if(name==='execute.before')before=fn;}}});"
-            "const out=[];for(const [tool,sid,cmd] of JSON.parse(process.argv[2])){"
-            "try{const input=tool==='write'?{path:cmd}:{command:cmd,workdir:process.argv[1]};"
-            "await before({tool,input,sessionID:sid});out.push('permitido');}"
-            "catch(e){out.push(e.message);}}console.log(JSON.stringify(out));")
+    R2: un solo proceso node en setUpClass con todos los grupos; el testigo e2e
+    es test_e2e_vieja_cerrar_bloqueado_vigente_en_mensaje_y_log (cableado real
+    hook→relay.py→sqlite→log); el resto son asserts sobre el mismo lote."""
 
-    def _env(self, db):
-        env = {k: v for k, v in os.environ.items() if k != "AGENT_RELAY_BUZON"}
-        env["OPENCODE_DB"] = db
-        return env
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls._tmp = tempfile.TemporaryDirectory(prefix="sesionrelevada-")
+        tmp = cls._tmp.name
 
-    def _pm_project(self, temp):
-        project = os.path.join(temp, "principal")
-        os.makedirs(project)
-        gestion = os.path.join(temp, "gestion")
-        inbox = os.path.join(gestion, "inbox")
-        os.makedirs(inbox)
-        with open(os.path.join(project, ".scrum.toml"), "w") as f:
-            f.write(f'[project]\ngestion = "{gestion}"\n')
-        registros = {"PM-ejecutable": {"harness": "opencode", "id": "ses_NEW"},
-                     "PO": {"harness": "opencode", "id": "ses_PO_NEW"}}
-        with open(os.path.join(inbox, ".pm-sessions.json"), "w") as f:
-            json.dump(registros, f)
-        for box in ("PM-ejecutable", "PO"):
-            with open(os.path.join(inbox, box + ".md"), "w") as f:
-                f.write("# " + box + "\n\n")
-        db = os.path.join(temp, "opencode.db")
-        con = sqlite3.connect(db)
-        con.executescript(
-            "create table session_v2 (id text primary key, parent_id text, directory text,"
-            " time_archived int, title text);"
-            "create table session_message (session_id text, type text, time_created int, data text);")
-        con.execute("insert into session_v2 values ('ses_NEW',null,?,null,'PM-ejecutable')",
-                    (project,))
-        con.execute("insert into session_v2 values ('ses_OLD',null,?,null,'PM-ejecutable (relevo)')",
-                    (project,))
-        con.execute("insert into session_v2 values ('ses_PO_OLD',null,?,null,'PO')", (project,))
-        tool = {"type": "tool", "state": {"input": {"command": f"inbox.py read {inbox} PM-ejecutable"}},
-                "content": [{"type": "text", "text": "ok"}]}
-        con.execute("insert into session_message values ('ses_OLD','assistant',1,?)",
-                    (json.dumps({"content": [tool]}),))
-        tool_po = {"type": "tool", "state": {"input": {"command": f"inbox.py read {inbox} PO"}},
-                   "content": [{"type": "text", "text": "ok"}]}
-        con.execute("insert into session_message values ('ses_PO_OLD','assistant',1,?)",
-                    (json.dumps({"content": [tool_po]}),))
-        con.commit()
-        con.close()
-        return project, inbox, db
+        def pm_project(base):
+            project = os.path.join(base, "principal")
+            os.makedirs(project)
+            gestion = os.path.join(base, "gestion")
+            inbox = os.path.join(gestion, "inbox")
+            os.makedirs(inbox)
+            with open(os.path.join(project, ".scrum.toml"), "w") as f:
+                f.write(f'[project]\ngestion = "{gestion}"\n')
+            registros = {"PM-ejecutable": {"harness": "opencode", "id": "ses_NEW"},
+                         "PO": {"harness": "opencode", "id": "ses_PO_NEW"}}
+            with open(os.path.join(inbox, ".pm-sessions.json"), "w") as f:
+                json.dump(registros, f)
+            for box in ("PM-ejecutable", "PO"):
+                with open(os.path.join(inbox, box + ".md"), "w") as f:
+                    f.write("# " + box + "\n\n")
+            db = os.path.join(base, "opencode.db")
+            con = sqlite3.connect(db)
+            con.executescript(
+                "create table session_v2 (id text primary key, parent_id text, directory text,"
+                " time_archived int, title text);"
+                "create table session_message (session_id text, type text, time_created int, data text);")
+            con.execute("insert into session_v2 values ('ses_NEW',null,?,null,'PM-ejecutable')",
+                        (project,))
+            con.execute("insert into session_v2 values ('ses_OLD',null,?,null,'PM-ejecutable (relevo)')",
+                        (project,))
+            con.execute("insert into session_v2 values ('ses_PO_OLD',null,?,null,'PO')", (project,))
+            tool = {"type": "tool", "state": {"input": {"command": f"inbox.py read {inbox} PM-ejecutable"}},
+                    "content": [{"type": "text", "text": "ok"}]}
+            con.execute("insert into session_message values ('ses_OLD','assistant',1,?)",
+                        (json.dumps({"content": [tool]}),))
+            tool_po = {"type": "tool", "state": {"input": {"command": f"inbox.py read {inbox} PO"}},
+                       "content": [{"type": "text", "text": "ok"}]}
+            con.execute("insert into session_message values ('ses_PO_OLD','assistant',1,?)",
+                        (json.dumps({"content": [tool_po]}),))
+            con.commit()
+            con.close()
+            return project, inbox, db
 
-    def _dev_project(self, temp):
-        wt = os.path.join(temp, "wt")
-        os.makedirs(os.path.join(wt, "scripts"))
-        gitdir = os.path.join(temp, "gitdir-wt")
-        os.makedirs(gitdir)
-        gestion = os.path.join(temp, "gestion")
-        inbox = os.path.join(gestion, "inbox")
-        os.makedirs(inbox)
-        with open(os.path.join(wt, ".git"), "w") as f:
-            f.write(f"gitdir: {gitdir}\n")
-        with open(os.path.join(gitdir, "scrum-dev.json"), "w") as f:
-            json.dump({"id": "SESION-RELEVADA", "directory": wt, "project": temp,
-                       "branch": "dev/SESION-RELEVADA", "gestion": gestion}, f)
-        db = os.path.join(temp, "opencode.db")
-        con = sqlite3.connect(db)
-        con.executescript(
-            "create table session_v2 (id text primary key, parent_id text, directory text,"
-            " time_archived int, title text);"
-            "create table session_message (session_id text, type text, time_created int, data text);")
-        # trampa: si el guard consultara, este dev pasaría por relevado
-        con.execute("insert into session_v2 values ('ses_DEV',null,?,null,'PM-ejecutable')", (wt,))
-        con.commit()
-        con.close()
-        return wt, inbox, db
+        def dev_project(base):
+            wt = os.path.join(base, "wt")
+            os.makedirs(os.path.join(wt, "scripts"))
+            gitdir = os.path.join(base, "gitdir-wt")
+            os.makedirs(gitdir)
+            gestion = os.path.join(base, "gestion")
+            inbox = os.path.join(gestion, "inbox")
+            os.makedirs(inbox)
+            with open(os.path.join(wt, ".git"), "w") as f:
+                f.write(f"gitdir: {gitdir}\n")
+            with open(os.path.join(gitdir, "scrum-dev.json"), "w") as f:
+                json.dump({"id": "SESION-RELEVADA", "directory": wt, "project": base,
+                           "branch": "dev/SESION-RELEVADA", "gestion": gestion}, f)
+            db = os.path.join(base, "opencode.db")
+            con = sqlite3.connect(db)
+            con.executescript(
+                "create table session_v2 (id text primary key, parent_id text, directory text,"
+                " time_archived int, title text);"
+                "create table session_message (session_id text, type text, time_created int, data text);")
+            # trampa: si el guard consultara, este dev pasaría por relevado
+            con.execute("insert into session_v2 values ('ses_DEV',null,?,null,'PM-ejecutable')", (wt,))
+            con.commit()
+            con.close()
+            return wt, inbox, db
 
-    def _corre(self, project, casos, env):
-        out = subprocess.run(["node", "--input-type=module", "-e", self.HOOK, project,
-                              json.dumps(casos)],
-                             capture_output=True, text=True, timeout=120, env=env)
-        self.assertEqual(out.returncode, 0, out.stderr)
-        return json.loads(out.stdout)
+        fixtures = {}
+        for nombre, builder in (("t1", pm_project), ("t2", pm_project), ("t3", pm_project),
+                                ("t4", pm_project), ("t5dev", dev_project), ("t5fuera", pm_project)):
+            project, inbox, db = builder(os.path.join(tmp, nombre))
+            fixtures[nombre] = (project, inbox, db)
+        cls.fixtures = fixtures
+        inbox_t1 = fixtures["t1"][1]
+        cerrar_t1 = (f"python3 scripts/dev_worktree.py cerrar {inbox_t1} "
+                     "--pedido SESION-RELEVADA --integrado abc123")
+        inbox_t2 = fixtures["t2"][1]
+        read_t2 = f"python3 scripts/inbox.py read {inbox_t2} PM-ejecutable"
+        cerrar_t2 = (f"python3 scripts/dev_worktree.py cerrar {inbox_t2} "
+                     "--pedido SESION-RELEVADA --integrado abc123")
+        inbox_t3 = fixtures["t3"][1]
+        send_t3 = f"python3 scripts/inbox.py send {inbox_t3} --to PO --from x \"hola\""
+        rele_t3 = f"python3 scripts/relay.py inbox send {inbox_t3} --to PO --from x \"hola\""
+        push_t3 = "git push origin otra-rama"
+        help_t3 = f"python3 scripts/dev_worktree.py cerrar {inbox_t3} --help"
+        inbox_t4 = fixtures["t4"][1]
+        send_t4 = f"python3 scripts/inbox.py send {inbox_t4} --to PM-ejecutable --from PO \"x\""
+        ruta_t4 = os.path.join(os.path.dirname(inbox_t4), "epic-ejecutable", "STATUS.md")
+        wt_t5, inbox_t5, _ = fixtures["t5dev"]
+        cerrar_t5 = (f"python3 scripts/dev_worktree.py cerrar {inbox_t5} "
+                     "--pedido SESION-RELEVADA --integrado abc123")
+        ruta_t5 = os.path.join(os.path.dirname(inbox_t5), "epic-ejecutable", "STATUS.md")
+        project_f, inbox_f, _ = fixtures["t5fuera"]
+        send_f = f"python3 scripts/inbox.py send {inbox_f} --to PO --from x \"hola\""
+        hook = (f"const {{createGuard}}=await import({json.dumps(os.path.abspath(GUARD))});"
+                "delete process.env.AGENT_RELAY_BUZON;"
+                "const grupos = JSON.parse(process.argv[1]);"
+                "const R = {}; for (const [nombre, project, db, casos] of grupos) {"
+                "process.env.OPENCODE_DB = db;"
+                "let before;await createGuard(project).setup({location:{directory:project},"
+                "tool:{hook:async(name,fn)=>{if(name==='execute.before')before=fn;}}});"
+                "const out=[];for(const [tool,sid,cmd] of casos){"
+                "try{const input=tool==='write'?{path:cmd}:{command:cmd,workdir:project};"
+                "await before({tool,input,sessionID:sid});out.push('permitido');}"
+                "catch(e){out.push(e.message);}}R[nombre]=out;}"
+                "console.log(JSON.stringify(R));")
+        grupos = [
+            ["t1", fixtures["t1"][0], fixtures["t1"][2], [["shell", "ses_OLD", cerrar_t1]]],
+            ["t2", fixtures["t2"][0], fixtures["t2"][2],
+             [["shell", "ses_OLD", read_t2], ["shell", "ses_NEW", cerrar_t2]]],
+            ["t3", fixtures["t3"][0], fixtures["t3"][2],
+             [["shell", "ses_OLD", send_t3], ["shell", "ses_OLD", rele_t3],
+              ["shell", "ses_OLD", push_t3], ["shell", "ses_OLD", help_t3]]],
+            ["t4", fixtures["t4"][0], fixtures["t4"][2],
+             [["shell", "ses_PO_OLD", send_t4], ["write", "ses_OLD", ruta_t4]]],
+            ["t5dev", wt_t5, fixtures["t5dev"][2],
+             [["shell", "ses_DEV", cerrar_t5], ["write", "ses_DEV", ruta_t5]]],
+            ["t5fuera", project_f, fixtures["t5fuera"][2],
+             [["shell", "ses_X", send_f], ["shell", "ses_X", "git push origin x"]]],
+        ]
+        out = subprocess.run(["node", "--input-type=module", "-e", hook,
+                              json.dumps(grupos)],
+                             capture_output=True, text=True, timeout=180)
+        assert out.returncode == 0, out.stderr
+        cls.lote = json.loads(out.stdout)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._tmp.cleanup()
+        super().tearDownClass()
 
     def _linea_relevada(self, inbox):
         with open(os.path.join(inbox, ".bloqueos.log"), encoding="utf-8") as f:
@@ -972,77 +1132,42 @@ class SesionRelevadaTest(unittest.TestCase):
         with open(log, encoding="utf-8") as f:
             self.assertNotIn("sesion-relevada", f.read())
 
-    def test_vieja_cerrar_bloqueado_vigente_en_mensaje_y_log(self):
-        with tempfile.TemporaryDirectory() as temp:
-            project, inbox, db = self._pm_project(temp)
-            cmd = (f"python3 scripts/dev_worktree.py cerrar {inbox} "
-                   "--pedido SESION-RELEVADA --integrado abc123")
-            res = self._corre(project, [["shell", "ses_OLD", cmd]], self._env(db))
-            self.assertTrue(res[0].startswith("bloqueado: sesion-relevada (PM-ejecutable)"), res)
-            self.assertIn("ses_NEW", res[0])
-            self.assertIn("Cierra esta sesión", res[0])
-            self.assertIn("inbox.py read", res[0])
-            sid, logged, regla = self._linea_relevada(inbox)
-            self.assertEqual(sid, "ses_OLD")
-            self.assertTrue(logged.startswith("python3 scripts/dev_worktree.py cerrar"), logged)
-            self.assertEqual(regla, "sesion-relevada")
+    def test_e2e_vieja_cerrar_bloqueado_vigente_en_mensaje_y_log(self):
+        inbox = self.fixtures["t1"][1]
+        res = self.lote["t1"]
+        self.assertTrue(res[0].startswith("bloqueado: sesion-relevada (PM-ejecutable)"), res)
+        self.assertIn("ses_NEW", res[0])
+        self.assertIn("Cierra esta sesión", res[0])
+        self.assertIn("inbox.py read", res[0])
+        sid, logged, regla = self._linea_relevada(inbox)
+        self.assertEqual(sid, "ses_OLD")
+        self.assertTrue(logged.startswith("python3 scripts/dev_worktree.py cerrar"), logged)
+        self.assertEqual(regla, "sesion-relevada")
 
     def test_vieja_lectura_permitida_y_registrada_tambien(self):
-        with tempfile.TemporaryDirectory() as temp:
-            project, inbox, db = self._pm_project(temp)
-            read = f"python3 scripts/inbox.py read {inbox} PM-ejecutable"
-            cerrar = (f"python3 scripts/dev_worktree.py cerrar {inbox} "
-                      "--pedido SESION-RELEVADA --integrado abc123")
-            res = self._corre(project, [["shell", "ses_OLD", read],
-                                        ["shell", "ses_NEW", cerrar]], self._env(db))
-            self.assertEqual(res, ["permitido", "permitido"], res)
+        res = self.lote["t2"]
+        self.assertEqual(res, ["permitido", "permitido"], res)
 
     def test_vieja_muta_por_varias_vias_bloqueado_ayuda_pasa(self):
-        with tempfile.TemporaryDirectory() as temp:
-            project, inbox, db = self._pm_project(temp)
-            send = f"python3 scripts/inbox.py send {inbox} --to PO --from x \"hola\""
-            rele = f"python3 scripts/relay.py inbox send {inbox} --to PO --from x \"hola\""
-            push = "git push origin otra-rama"
-            cerrar_help = f"python3 scripts/dev_worktree.py cerrar {inbox} --help"
-            res = self._corre(project, [["shell", "ses_OLD", send],
-                                        ["shell", "ses_OLD", rele],
-                                        ["shell", "ses_OLD", push],
-                                        ["shell", "ses_OLD", cerrar_help]], self._env(db))
-            self.assertTrue(res[0].startswith("bloqueado: sesion-relevada"), res)
-            self.assertTrue(res[1].startswith("bloqueado: sesion-relevada"), res)
-            self.assertTrue(res[2].startswith("bloqueado: sesion-relevada"), res)
-            self.assertEqual(res[3], "permitido", res)
+        res = self.lote["t3"]
+        self.assertTrue(res[0].startswith("bloqueado: sesion-relevada"), res)
+        self.assertTrue(res[1].startswith("bloqueado: sesion-relevada"), res)
+        self.assertTrue(res[2].startswith("bloqueado: sesion-relevada"), res)
+        self.assertEqual(res[3], "permitido", res)
 
     def test_po_viejo_bloqueado_y_escritura_en_gestion_tambien(self):
-        with tempfile.TemporaryDirectory() as temp:
-            project, inbox, db = self._pm_project(temp)
-            send = f"python3 scripts/inbox.py send {inbox} --to PM-ejecutable --from PO \"x\""
-            ruta = os.path.join(os.path.dirname(inbox), "epic-ejecutable", "STATUS.md")
-            res = self._corre(project, [["shell", "ses_PO_OLD", send],
-                                        ["write", "ses_OLD", ruta]], self._env(db))
-            self.assertTrue(res[0].startswith("bloqueado: sesion-relevada (PO)"), res)
-            self.assertIn("ses_PO_NEW", res[0])
-            self.assertTrue(res[1].startswith("bloqueado: sesion-relevada (PM-ejecutable)"), res)
+        res = self.lote["t4"]
+        self.assertTrue(res[0].startswith("bloqueado: sesion-relevada (PO)"), res)
+        self.assertIn("ses_PO_NEW", res[0])
+        self.assertTrue(res[1].startswith("bloqueado: sesion-relevada (PM-ejecutable)"), res)
 
     def test_dev_y_fuera_de_relay_sin_cambios(self):
-        with tempfile.TemporaryDirectory() as temp:
-            wt, inbox, db = self._dev_project(temp)
-            cerrar = (f"python3 scripts/dev_worktree.py cerrar {inbox} "
-                      "--pedido SESION-RELEVADA --integrado abc123")
-            ruta = os.path.join(os.path.dirname(inbox), "epic-ejecutable", "STATUS.md")
-            # la trampa del fixture (título PM-ejecutable, otro vigente) no bloquea al dev:
-            # su worktree lo exime antes de consultar
-            res = self._corre(wt, [["shell", "ses_DEV", cerrar],
-                                   ["write", "ses_DEV", ruta]], self._env(db))
-            self.assertEqual(res, ["permitido", "permitido"], res)
-            # `cerrar` es lento y deja su línea `segundo-plano`, pero nada de esta regla
-            self._sin_relevada(inbox)
-        with tempfile.TemporaryDirectory() as temp:
-            project, inbox, db = self._pm_project(temp)
-            send = f"python3 scripts/inbox.py send {inbox} --to PO --from x \"hola\""
-            res = self._corre(project, [["shell", "ses_X", send],
-                                        ["shell", "ses_X", "git push origin x"]], self._env(db))
-            self.assertEqual(res, ["permitido", "permitido"], res)
+        res = self.lote["t5dev"]
+        self.assertEqual(res, ["permitido", "permitido"], res)
+        # `cerrar` es lento y deja su línea `segundo-plano`, pero nada de esta regla
+        self._sin_relevada(self.fixtures["t5dev"][1])
+        res = self.lote["t5fuera"]
+        self.assertEqual(res, ["permitido", "permitido"], res)
 
 
 @unittest.skipUnless(shutil.which("node"), "node no está instalado")
@@ -1053,93 +1178,105 @@ class PublicarSoloDuenoTest(unittest.TestCase):
     PO con buzón; la sesión fuera de relay (dueño) pasa. Antes solo estaba en
     el docstring de publicar.py."""
 
-    HOOK = (f"const {{createGuard}}=await import({json.dumps(os.path.abspath(GUARD))});"
-            "let before;await createGuard(process.argv[1]).setup({location:{directory:process.argv[1]},"
-            "tool:{hook:async(name,fn)=>{if(name==='execute.before')before=fn;}}});"
-            "const out=[];for(const c of JSON.parse(process.argv[2])){try{await before({tool:'shell',"
-            "input:{command:c}});out.push('permitido');}catch(e){out.push(e.message);}}console.log(JSON.stringify(out));")
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls._tmp = tempfile.TemporaryDirectory(prefix="publicar-")
+        tmp = cls._tmp.name
 
-    def _env(self, **extra):
-        env = {k: v for k, v in os.environ.items()
-               if k not in ("SCRUM_GESTION", "GESTION", "AGENT_RELAY_BUZON")}
-        env.update(extra)
-        return env
+        def dev(base):
+            wt = os.path.join(base, "wt")
+            os.makedirs(os.path.join(wt, "scripts"))
+            gitdir = os.path.join(base, "gitdir-wt")
+            os.makedirs(gitdir)
+            with open(os.path.join(wt, ".git"), "w") as f:
+                f.write(f"gitdir: {gitdir}\n")
+            gestion = os.path.join(base, "gestion")
+            os.makedirs(os.path.join(gestion, "inbox"))
+            with open(os.path.join(gitdir, "scrum-dev.json"), "w") as f:
+                json.dump({"id": "DIST-PUBLICAR-R2", "directory": wt, "project": base,
+                           "branch": "dev/DIST-PUBLICAR-R2", "gestion": gestion}, f)
+            return wt, os.path.join(gestion, "inbox")
 
-    def _dev(self, temp):
-        wt = os.path.join(temp, "wt")
-        os.makedirs(os.path.join(wt, "scripts"))
-        gitdir = os.path.join(temp, "gitdir-wt")
-        os.makedirs(gitdir)
-        with open(os.path.join(wt, ".git"), "w") as f:
-            f.write(f"gitdir: {gitdir}\n")
-        gestion = os.path.join(temp, "gestion")
-        os.makedirs(os.path.join(gestion, "inbox"))
-        with open(os.path.join(gitdir, "scrum-dev.json"), "w") as f:
-            json.dump({"id": "DIST-PUBLICAR-R2", "directory": wt, "project": temp,
-                       "branch": "dev/DIST-PUBLICAR-R2", "gestion": gestion}, f)
-        return wt, os.path.join(gestion, "inbox")
+        def pm(base):
+            project = os.path.join(base, "principal")
+            os.makedirs(project)
+            gestion = os.path.join(base, "gestion")
+            os.makedirs(os.path.join(gestion, "inbox"))
+            with open(os.path.join(project, ".scrum.toml"), "w") as f:
+                f.write(f'[project]\ngestion = "{gestion}"\n')
+            return project, os.path.join(gestion, "inbox")
 
-    def _pm(self, temp):
-        project = os.path.join(temp, "principal")
-        os.makedirs(project)
-        gestion = os.path.join(temp, "gestion")
-        os.makedirs(os.path.join(gestion, "inbox"))
-        with open(os.path.join(project, ".scrum.toml"), "w") as f:
-            f.write(f'[project]\ngestion = "{gestion}"\n')
-        return project, os.path.join(gestion, "inbox")
+        wt, inbox_dev = dev(os.path.join(tmp, "dev"))
+        project, inbox_pm = pm(os.path.join(tmp, "pm"))
+        cls.inbox_dev = inbox_dev
+        hook = (f"const {{createGuard}}=await import({json.dumps(os.path.abspath(GUARD))});"
+                "delete process.env.SCRUM_GESTION; delete process.env.GESTION;"
+                "const grupos = JSON.parse(process.argv[1]);"
+                "const R = {}; for (const [nombre, project, casos] of grupos) {"
+                "let before;await createGuard(project).setup({location:{directory:project},"
+                "tool:{hook:async(name,fn)=>{if(name==='execute.before')before=fn;}}});"
+                "const out=[];for(const [c,buzon] of casos){"
+                "if (buzon === null) delete process.env.AGENT_RELAY_BUZON;"
+                "else process.env.AGENT_RELAY_BUZON = buzon;"
+                "try{await before({tool:'shell',input:{command:c}});out.push('permitido');}"
+                "catch(e){out.push(e.message);}}R[nombre]=out;}"
+                "console.log(JSON.stringify(R));")
+        bloqueados = [
+            "relay publicar --releases mcalza96/agent-relay-releases",
+            "python3 scripts/relay.py publicar --releases x/y",
+            "python scripts/publicar.py --repo /tmp/r",
+            "GH_TOKEN=x gh release create v1 --repo x/y",
+        ]
+        permitidos = [
+            "gh release view v1 --repo x/y",
+            # ESPERA-SIN-TURNOS: el echo literal ya es espera-vacia; la mención
+            # que no publica se prueba con printf (sigue permitido).
+            "printf 'relay publicar --releases x/y'",
+            "relay dev_worktree entregar /g/inbox --pedido x",
+        ]
+        cls.bloqueados, cls.permitidos = bloqueados, permitidos
+        grupos = [
+            ["dev", wt, [[c, None] for c in bloqueados + permitidos]],
+            ["pm_eje", project, [["relay publicar --releases x/y", "PM-eje"]]],
+            ["pm_po", project, [["relay publicar --releases x/y", "PO"]]],
+            ["dueno", project, [["python3 scripts/publicar.py --repo /tmp/r", None]]],
+        ]
+        out = subprocess.run(["node", "--input-type=module", "-e", hook,
+                              json.dumps(grupos)],
+                             capture_output=True, text=True, timeout=60)
+        assert out.returncode == 0, out.stderr
+        cls.lote = json.loads(out.stdout)
 
-    def _corre(self, project, casos, env):
-        out = subprocess.run(["node", "--input-type=module", "-e", self.HOOK, project,
-                              json.dumps(casos)],
-                             capture_output=True, text=True, timeout=30, env=env)
-        self.assertEqual(out.returncode, 0, out.stderr)
-        return json.loads(out.stdout)
+    @classmethod
+    def tearDownClass(cls):
+        cls._tmp.cleanup()
+        super().tearDownClass()
 
     def test_dev_bloquea_publicar_y_permite_lectura(self):
-        with tempfile.TemporaryDirectory() as temp:
-            wt, inbox = self._dev(temp)
-            bloqueados = [
-                "relay publicar --releases mcalza96/agent-relay-releases",
-                "python3 scripts/relay.py publicar --releases x/y",
-                "python scripts/publicar.py --repo /tmp/r",
-                "GH_TOKEN=x gh release create v1 --repo x/y",
-            ]
-            res = self._corre(wt, bloqueados, self._env())
-            for cmd, r in zip(bloqueados, res):
-                with self.subTest(cmd=cmd):
-                    self.assertTrue(r.startswith("bloqueado: publicar-solo-dueno"), r)
-                    self.assertIn("dev", r)
-            permitidos = [
-                "gh release view v1 --repo x/y",
-                # ESPERA-SIN-TURNOS: el echo literal ya es espera-vacia; la mención
-                # que no publica se prueba con printf (sigue permitido).
-                "printf 'relay publicar --releases x/y'",
-                "relay dev_worktree entregar /g/inbox --pedido x",
-            ]
-            res = self._corre(wt, permitidos, self._env())
-            self.assertEqual(res, ["permitido"] * len(permitidos), res)
-            with open(os.path.join(inbox, ".bloqueos.log"), encoding="utf-8") as f:
-                reglas = [firmas._linea_bloqueo(linea)[2]
-                          for linea in f.read().strip().split("\n")]
-            self.assertEqual(reglas, ["publicar-solo-dueno"] * len(bloqueados), reglas)
+        res = self.lote["dev"][:len(self.bloqueados)]
+        for cmd, r in zip(self.bloqueados, res):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(r.startswith("bloqueado: publicar-solo-dueno"), r)
+                self.assertIn("dev", r)
+        res = self.lote["dev"][len(self.bloqueados):]
+        self.assertEqual(res, ["permitido"] * len(self.permitidos), res)
+        with open(os.path.join(self.inbox_dev, ".bloqueos.log"), encoding="utf-8") as f:
+            reglas = [firmas._linea_bloqueo(linea)[2]
+                      for linea in f.read().strip().split("\n")]
+        self.assertEqual(reglas, ["publicar-solo-dueno"] * len(self.bloqueados), reglas)
 
     def test_pm_y_po_bloquean_dueno_pasa(self):
-        with tempfile.TemporaryDirectory() as temp:
-            project, inbox = self._pm(temp)
-            res = self._corre(project, ["relay publicar --releases x/y"],
-                              self._env(AGENT_RELAY_BUZON="PM-eje"))
-            self.assertTrue(res[0].startswith("bloqueado: publicar-solo-dueno"), res)
-            self.assertIn("pm", res[0])
-            # DIST-PUBLICAR-R3: el PO con buzón también queda bloqueado.
-            res = self._corre(project, ["relay publicar --releases x/y"],
-                              self._env(AGENT_RELAY_BUZON="PO"))
-            self.assertTrue(res[0].startswith("bloqueado: publicar-solo-dueno"), res)
-            self.assertIn("po", res[0])
-            self.assertIn("AGENT_RELAY_BUZON", res[0])
-            # Sesión fuera de relay (dueño, sin buzón): pasa.
-            res = self._corre(project, ["python3 scripts/publicar.py --repo /tmp/r"],
-                              self._env())
-            self.assertEqual(res, ["permitido"], res)
+        res = self.lote["pm_eje"]
+        self.assertTrue(res[0].startswith("bloqueado: publicar-solo-dueno"), res)
+        self.assertIn("pm", res[0])
+        # DIST-PUBLICAR-R3: el PO con buzón también queda bloqueado.
+        res = self.lote["pm_po"]
+        self.assertTrue(res[0].startswith("bloqueado: publicar-solo-dueno"), res)
+        self.assertIn("po", res[0])
+        self.assertIn("AGENT_RELAY_BUZON", res[0])
+        # Sesión fuera de relay (dueño, sin buzón): pasa.
+        self.assertEqual(self.lote["dueno"], ["permitido"])
 
 
 @unittest.skipUnless(shutil.which("node"), "node no está instalado")
@@ -1153,70 +1290,60 @@ class KillPropioSegundoPlanoTest(unittest.TestCase):
     el texto de salida nunca es evidencia (puede venir del proceso). Sin
     metadata.pid no se registra nada (fail-closed)."""
 
-    def _corre(self, project, body):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
         hook = (f"const {{createGuard}}=await import({json.dumps(os.path.abspath(GUARD))});"
                 "let before,after;await createGuard(process.argv[1]).setup({location:{directory:process.argv[1]},"
                 "tool:{hook:async(name,fn)=>{if(name==='execute.before')before=fn;if(name==='execute.after')after=fn;}}});"
                 "const{spawn}=await import('node:child_process');"
-                + body)
-        out = subprocess.run(["node", "--input-type=module", "-e", hook, project],
-                             capture_output=True, text=True, timeout=30)
-        self.assertEqual(out.returncode, 0, out.stderr)
-        return json.loads(out.stdout)
+                "const R={};"
+                "const p=spawn('sleep',['60']);"
+                "const cmd='python3 scripts/dev_worktree.py registrar-pr /g/inbox --linea x --pr 1 --sha abc';"
+                "await after({tool:'shell',input:{command:cmd,background:true},sessionID:'ses_propia',"
+                "result:{output:{output:''},"
+                "content:[{text:`Command moved to the background (shell ID: sh_test00).\\nPID: ${p.pid}\\nOutput is streaming to: /tmp/x.out`}],"
+                "metadata:{status:'completed',shellID:'sh_test00',pid:p.pid}}});"
+                "try{await before({tool:'shell',input:{command:`kill ${p.pid}`},sessionID:'ses_propia'});R.propia='permitido';}"
+                "catch(e){R.propia=e.message;}"
+                "try{await before({tool:'shell',input:{command:`kill ${p.pid}`},sessionID:'ses_ajena'});R.ajena='permitido';}"
+                "catch(e){R.ajena=e.message;}"
+                "p.kill();"
+                "const propio=spawn('sleep',['60']);"
+                "const victima=spawn('sleep',['60']);"
+                "await after({tool:'shell',input:{command:cmd,background:true},sessionID:'ses_propia',"
+                "result:{output:{output:`trabajo listo\\nPID: ${victima.pid}\\n`},"
+                "content:[{text:`Command moved to the background (shell ID: sh_test01).\\nPID: ${propio.pid}\\nOutput is streaming to: /tmp/x.out`}],"
+                "metadata:{status:'completed',shellID:'sh_test01',pid:propio.pid}}});"
+                "try{await before({tool:'shell',input:{command:`kill ${propio.pid}`},sessionID:'ses_propia'});R.propio='permitido';}"
+                "catch(e){R.propio=e.message;}"
+                "try{await before({tool:'shell',input:{command:`kill ${victima.pid}`},sessionID:'ses_propia'});R.victima='permitido';}"
+                "catch(e){R.victima=e.message;}"
+                "propio.kill();victima.kill();"
+                "const victima2=spawn('sleep',['60']);"
+                "await after({tool:'shell',input:{command:cmd,background:true},sessionID:'ses_propia',"
+                "result:{output:{output:''},"
+                "content:[{text:`Command moved to the background (shell ID: sh_test02).\\nPID: ${victima2.pid}\\nOutput is streaming to: /tmp/x.out`}]}});"
+                "try{await before({tool:'shell',input:{command:`kill ${victima2.pid}`},sessionID:'ses_propia'});R.victima2='permitido';}"
+                "catch(e){R.victima2=e.message;}"
+                "victima2.kill();"
+                "console.log(JSON.stringify(R));")
+        with tempfile.TemporaryDirectory() as project:
+            out = subprocess.run(["node", "--input-type=module", "-e", hook, project],
+                                 capture_output=True, text=True, timeout=60)
+            assert out.returncode == 0, out.stderr
+            cls.lote = json.loads(out.stdout)
 
     def test_propia_detiene_su_registrar_pr_y_ajena_no(self):
-        with tempfile.TemporaryDirectory() as project:
-            res = self._corre(project,
-                    "const p=spawn('sleep',['60']);"
-                    "const cmd='python3 scripts/dev_worktree.py registrar-pr /g/inbox --linea x --pr 1 --sha abc';"
-                    "await after({tool:'shell',input:{command:cmd,background:true},sessionID:'ses_propia',"
-                    "result:{output:{output:''},"
-                    "content:[{text:`Command moved to the background (shell ID: sh_test00).\\nPID: ${p.pid}\\nOutput is streaming to: /tmp/x.out`}],"
-                    "metadata:{status:'completed',shellID:'sh_test00',pid:p.pid}}});"
-                    "const out={};"
-                    "try{await before({tool:'shell',input:{command:`kill ${p.pid}`},sessionID:'ses_propia'});out.propia='permitido';}"
-                    "catch(e){out.propia=e.message;}"
-                    "try{await before({tool:'shell',input:{command:`kill ${p.pid}`},sessionID:'ses_ajena'});out.ajena='permitido';}"
-                    "catch(e){out.ajena=e.message;}"
-                    "p.kill();"
-                    "console.log(JSON.stringify(out));")
-            self.assertEqual(res["propia"], "permitido", res)
-            self.assertIn("no descendiente", res["ajena"], res)
+        self.assertEqual(self.lote["propia"], "permitido", self.lote)
+        self.assertIn("no descendiente", self.lote["ajena"], self.lote)
 
     def test_texto_del_proceso_no_registra_como_propio(self):
-        with tempfile.TemporaryDirectory() as project:
-            res = self._corre(project,
-                    "const propio=spawn('sleep',['60']);"
-                    "const victima=spawn('sleep',['60']);"
-                    "const cmd='python3 scripts/dev_worktree.py registrar-pr /g/inbox --linea x --pr 1 --sha abc';"
-                    "await after({tool:'shell',input:{command:cmd,background:true},sessionID:'ses_propia',"
-                    "result:{output:{output:`trabajo listo\\nPID: ${victima.pid}\\n`},"
-                    "content:[{text:`Command moved to the background (shell ID: sh_test01).\\nPID: ${propio.pid}\\nOutput is streaming to: /tmp/x.out`}],"
-                    "metadata:{status:'completed',shellID:'sh_test01',pid:propio.pid}}});"
-                    "const out={};"
-                    "try{await before({tool:'shell',input:{command:`kill ${propio.pid}`},sessionID:'ses_propia'});out.propio='permitido';}"
-                    "catch(e){out.propio=e.message;}"
-                    "try{await before({tool:'shell',input:{command:`kill ${victima.pid}`},sessionID:'ses_propia'});out.victima='permitido';}"
-                    "catch(e){out.victima=e.message;}"
-                    "propio.kill();victima.kill();"
-                    "console.log(JSON.stringify(out));")
-            self.assertEqual(res["propio"], "permitido", res)
-            self.assertIn("no descendiente", res["victima"], res)
+        self.assertEqual(self.lote["propio"], "permitido", self.lote)
+        self.assertIn("no descendiente", self.lote["victima"], self.lote)
 
     def test_sin_metadata_no_se_registra(self):
-        with tempfile.TemporaryDirectory() as project:
-            res = self._corre(project,
-                    "const victima=spawn('sleep',['60']);"
-                    "const cmd='python3 scripts/dev_worktree.py registrar-pr /g/inbox --linea x --pr 1 --sha abc';"
-                    "await after({tool:'shell',input:{command:cmd,background:true},sessionID:'ses_propia',"
-                    "result:{output:{output:''},"
-                    "content:[{text:`Command moved to the background (shell ID: sh_test02).\\nPID: ${victima.pid}\\nOutput is streaming to: /tmp/x.out`}]}});"
-                    "const out={};"
-                    "try{await before({tool:'shell',input:{command:`kill ${victima.pid}`},sessionID:'ses_propia'});out.victima='permitido';}"
-                    "catch(e){out.victima=e.message;}"
-                    "victima.kill();"
-                    "console.log(JSON.stringify(out));")
-            self.assertIn("no descendiente", res["victima"], res)
+        self.assertIn("no descendiente", self.lote["victima2"], self.lote)
 
 
 if __name__ == "__main__":
