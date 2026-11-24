@@ -9,6 +9,7 @@ Sin Nuitka, sin CI, sin Windows (meta B).
 """
 import ast
 import os
+import re
 import shlex
 import sys
 import zipfile
@@ -149,6 +150,34 @@ def modulos() -> dict:
             if nombre != "relay" and _declara_main(texto)}
 
 
+def _lee_fuente(nombre):
+    """Texto de un solo `.py` junto a este relay, o None si no se lee.
+
+    Atajo del despacho: con un subcomando dado solo se lee y parsea el
+    módulo pedido, no todos los vecinos. Vale en el checkout y dentro
+    del zipapp. La lista completa (`_fuentes`) queda para `--help` y
+    para el error de módulo inexistente.
+    """
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", nombre or ""):
+        return None
+    if nombre == Path(__file__).stem:
+        return None
+    base = ruta().parent
+    if base.is_dir():
+        try:
+            return (base / (nombre + ".py")).read_text(encoding="utf-8")
+        except OSError:
+            return None
+    pyz = _pyz()
+    if pyz is not None:
+        try:
+            with zipfile.ZipFile(str(pyz)) as z:
+                return z.read(nombre + ".py").decode("utf-8")
+        except (KeyError, UnicodeDecodeError, zipfile.BadZipFile):
+            return None
+    return None
+
+
 def _modulo_anclas():
     """El módulo que sabe imprimir anclas, descubierto por su fuente.
 
@@ -232,9 +261,15 @@ def main(argv=None) -> int:
     import importlib
     rest = sys.argv[1:] if argv is None else list(argv)
     # Despacho directo por primer token: argparse con REMAINDER no traga
-    # `--help` (lo rechaza antes de delegar). Sin tabla a mano: el módulo se
-    # descubre igual que en build_parser; lo desconocido cae a argparse (2).
-    if rest[:1] and rest[0] not in ("-h", "--help", "--version") and rest[0] in modulos():
+    # `--help` (lo rechaza antes de delegar). Sin tabla a mano: solo se
+    # lee y parsea el módulo pedido; lo desconocido o sin main cae a
+    # argparse, que arma la lista completa para el error (2) o la ayuda.
+    pedido = None
+    if rest[:1] and not rest[0].startswith("-"):
+        texto = _lee_fuente(rest[0])
+        if texto is not None and _declara_main(texto):
+            pedido = rest[0]
+    if pedido is not None:
         # Capa 2 (SKILL-AL-DIA-2): verifica la skill instalada antes de
         # delegar; si se actualizó sola avisa a las sesiones (capa 3) y la
         # acción sigue. Silenciosa al día: no cambia salida ni código.
