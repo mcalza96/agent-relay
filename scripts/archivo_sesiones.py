@@ -21,8 +21,8 @@ Esquema de fila v1 (nombres OTel GenAI donde existen):
 - `gen_ai.conversation.compacted` (conteo de filas type='compaction'),
 - `gen_ai.invoke_agent.tool_calls`, `herramientas` ({nombre: {n, s}}),
 - `shell_exit_no_cero` (tool parts shell/bash con state.metadata.exit != 0),
-- `segundo_plano_espera_s` (F1: 0; `session_message` no trae señal de espera en
-  segundo plano y no se inventa un número),
+- `bloqueo_primera_vez` (1 si el guard bloqueó exactamente una vez: funcionó
+  a la primera, no es fricción; el paquete lo suma como tasa),
 - `firmas` (F2: `scripts/firmas.py` sobre los eventos archivados; re-calculable
   desde el .gz), `archivo` (ruta del .gz),
 - `esquema: 1`, `relay_version` (de `SKILL.md` `version:`).
@@ -273,54 +273,67 @@ def _duracion_parte(parte: dict) -> float:
 
 
 def _evento(nombre: str, parte: dict) -> dict:
-    """Evento F2 desde una parte tool: lo único que ven los detectores."""
+    """Evento F2 desde una parte tool: lo único que ven los detectores.
+
+    `herramienta` = nombre base (`edit`, `shell`, ...); `error` = mensaje de
+    `state.error` (o `metadata.error`), "" si la herramienta no falló.
+    """
     estado = parte.get("state") or {}
     entrada = estado.get("input") or {}
     meta = estado.get("metadata") or {}
     contenido = estado.get("content") or []
     salida = " ".join(c.get("text", "") for c in contenido
                       if isinstance(c, dict) and isinstance(c.get("text"), str))
+    err = estado.get("error", meta.get("error"))
+    mensaje = err.get("message") if isinstance(err, dict) else err
+    base = nombre.split(":")[0]
     cmd = entrada.get("command") if isinstance(entrada, dict) else None
-    if nombre.split(":")[0] in ("shell", "bash") and isinstance(cmd, str):
-        return {"comando": cmd, "salida": salida, "exit": meta.get("exit")}
+    if base in ("shell", "bash") and isinstance(cmd, str):
+        return {"comando": cmd, "salida": salida, "exit": meta.get("exit"),
+                "herramienta": base, "error": str(mensaje or "")}
     resumen = json.dumps(entrada, sort_keys=True, ensure_ascii=False)[:120] \
         if isinstance(entrada, dict) else ""
-    return {"comando": f"{nombre} {resumen}".strip(), "salida": salida, "exit": 0}
+    return {"comando": f"{nombre} {resumen}".strip(), "salida": salida,
+            "exit": 0, "herramienta": nombre, "error": str(mensaje or "")}
 
 
-def _firmas_sesion(db: sqlite3.Connection, sid: str, ticket: str | None,
-                   titulo: str | None, eventos: list[dict], compactados: int,
-                   raiz_gestion: str | None) -> list[dict]:
-    """Firmas F2 de una sesión (deterministas, re-calculables desde el .gz)."""
+def _errores_turno(datos: list[dict]) -> list[str]:
+    """Tipos de `data.error` de los mensajes (el turno murió): punto único."""
+    tipos = []
+    for d in datos:
+        if not isinstance(d, dict):
+            continue
+        err = d.get("error")
+        tipo = err.get("type") if isinstance(err, dict) else None
+        if isinstance(tipo, str) and tipo.strip():
+            tipos.append(tipo)
+    return tipos
+
+
+def _firmas_sesion(sid: str, eventos: list[dict], errores: list[str],
+                   compactados: int,
+                   raiz_gestion: str | None) -> tuple[list[dict], int]:
+    """Firmas F2 de una sesión (deterministas, re-calculables desde el .gz).
+
+    Devuelve (firmas, primera_vez): `primera_vez` = 1 si el guard bloqueó
+    exactamente una vez (funcionó a la primera, no es fricción).
+    """
     out: list[dict] = []
     out += firmas.repeticion(eventos)
-    out += firmas.uso_cli(eventos)
+    out += firmas.error_herramienta(eventos)
+    out += firmas.error_turno(errores)
     out += firmas.compactacion(compactados)
+    primera = 0
     if raiz_gestion:
         try:
             with open(os.path.join(raiz_gestion, "inbox", ".bloqueos.log"),
                       encoding="utf-8") as fh:
-                out += firmas.bloqueo_guard(fh.read(), sid)
+                texto = fh.read()
+            out += firmas.bloqueo_guard(texto, sid)
+            primera = firmas.bloqueo_primera_vez(texto, sid)
         except OSError:
             pass
-    if ticket:
-        try:
-            filas = db.execute("select id, title, parent_id, time_created from session_v2").fetchall()
-        except sqlite3.OperationalError:
-            filas = []
-        mismas = [oid for (oid, otitle, oparent, _) in filas
-                  if _ticket(db, oid, otitle) == ticket
-                  and _rol(db, oid, otitle, oparent) == "dev"]
-        out += firmas.relanzamiento(ticket, mismas)
-        texto = f"{titulo or ''}\n{_primer_usuario(db, sid)}"
-        base = re.sub(r"-fix\b", "", ticket)
-        creado = _fila_sesion(db, sid).get("time_created")
-        previas = [oid for (oid, otitle, _, ot) in filas
-                   if oid != sid and _ticket(db, oid, otitle) == base
-                   and (creado is None or ot is None or ot < creado)]
-        if previas and re.search(r"-fix\b|falla en preview", texto, re.IGNORECASE):
-            out += firmas.retrabajo_preview([{"ticket": base}], [texto])
-    return out
+    return out, primera
 
 
 def metricas(db: sqlite3.Connection, sid: str, raiz_gestion: str | None = None) -> dict:
@@ -380,6 +393,7 @@ def metricas(db: sqlite3.Connection, sid: str, raiz_gestion: str | None = None) 
             meta = (p.get("state") or {}).get("metadata") or {}
             if nombre.split(":")[0] in ("shell", "bash") and meta.get("exit") not in (None, 0):
                 shell_mal += 1
+    errores = _errores_turno(asistentes)
 
     if not (tok_in or tok_out or tok_reason or tok_cache):
         # la base mínima de tests no trae tokens en los mensajes: columnas de la sesión
@@ -395,6 +409,8 @@ def metricas(db: sqlite3.Connection, sid: str, raiz_gestion: str | None = None) 
         if creado else 0
     mes = datetime.datetime.fromtimestamp((creado or 0) / 1000).astimezone().strftime("%Y-%m") \
         if creado else datetime.datetime.now().astimezone().strftime("%Y-%m")
+    firmas_sesion, primera_vez = _firmas_sesion(
+        sid, eventos, errores, compactados, raiz_gestion)
 
     return {
         "gen_ai.conversation.id": sid,
@@ -415,9 +431,8 @@ def metricas(db: sqlite3.Connection, sid: str, raiz_gestion: str | None = None) 
         "gen_ai.invoke_agent.tool_calls": llamadas,
         "herramientas": herramientas,
         "shell_exit_no_cero": shell_mal,
-        "segundo_plano_espera_s": 0,
-        "firmas": _firmas_sesion(db, sid, ticket, titulo, eventos, compactados,
-                                 raiz_gestion),
+        "bloqueo_primera_vez": primera_vez,
+        "firmas": firmas_sesion,
         "archivo": f"{DIR}/{mes}/{sid}.jsonl.gz",
         "esquema": ESQUEMA,
         "relay_version": _version(),

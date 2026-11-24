@@ -66,24 +66,74 @@ class RepeticionTest(unittest.TestCase):
         self.assertEqual(firmas.repeticion(ev), [])
 
 
-class UsoCliTest(unittest.TestCase):
+class ErrorHerramientaTest(unittest.TestCase):
     CMD = "python3 scripts/dev_worktree.py entregar --pedido X --commit abc"
 
-    def test_positivo_unrecognized_arguments(self):
-        ev = [_ev(self.CMD, salida="error: unrecognized arguments: --pedido", exit=2)]
-        out = firmas.uso_cli(ev)
+    def _tool_ev(self, nombre, comando, salida="", exit=None, error=""):
+        return {"comando": comando, "salida": salida, "exit": exit,
+                "herramienta": nombre, "error": error}
+
+    def test_positivo_uso_absorbe_uso_cli(self):
+        ev = [self._tool_ev("shell", self.CMD,
+                            salida="error: unrecognized arguments: --pedido",
+                            exit=2)]
+        out = firmas.error_herramienta(ev)
         self.assertEqual(len(out), 1)
-        self.assertEqual(out[0]["clase"], "uso_cli")
-        self.assertEqual(out[0]["clave"], "dev_worktree.py entregar")
+        self.assertEqual(out[0]["clase"], "error_herramienta")
+        self.assertEqual(out[0]["clave"], "dev_worktree.py entregar:uso")
         self.assertEqual(out[0]["n"], 1)
 
-    def test_negativo_exit_cero_con_usage(self):
-        ev = [_ev(self.CMD, salida="usage: dev_worktree.py ...", exit=0)]
-        self.assertEqual(firmas.uso_cli(ev), [])
+    def test_positivo_edit_oldstring(self):
+        ev = [self._tool_ev(
+            "edit", "edit {...}",
+            error="Could not find oldString in /tmp/x.py")]
+        out = firmas.error_herramienta(ev)
+        self.assertEqual(len(out), 1)
+        self.assertEqual(out[0]["clave"], "edit:oldString")
 
-    def test_negativo_exit_no_cero_sin_patron(self):
-        ev = [_ev("pytest a.py", salida="1 failed", exit=1)]
-        self.assertEqual(firmas.uso_cli(ev), [])
+    def test_negativo_exit_no_cero_sin_error_ni_uso(self):
+        ev = [self._tool_ev("shell", "pytest a.py",
+                            salida="1 failed", exit=1)]
+        self.assertEqual(firmas.error_herramienta(ev), [])
+
+    def test_negativo_exit_cero(self):
+        ev = [self._tool_ev("shell", self.CMD,
+                            salida="usage: dev_worktree.py ...", exit=0)]
+        self.assertEqual(firmas.error_herramienta(ev), [])
+
+    def test_positivo_bloqueo_shell_da_tipo_bloqueo(self):
+        ev = [self._tool_ev("shell", "sleep 45",
+                            error="bloqueado: sleep-umbral (sleep 45 > 5)")]
+        out = firmas.error_herramienta(ev)
+        self.assertEqual(out[0]["clave"], "sleep 45:bloqueo-sleep-umbral")
+
+
+class ErrorTurnoTest(unittest.TestCase):
+    def test_positivo_cuota_agrupa_por_tipo(self):
+        out = firmas.error_turno(["provider.go-limit", "provider.go-limit",
+                                  "aborted"])
+        self.assertEqual(
+            out, [{"clase": "error_turno", "clave": "aborted",
+                   "n": 1, "evidencia": []},
+                  {"clase": "error_turno", "clave": "provider.go-limit",
+                   "n": 2, "evidencia": []}])
+
+    def test_negativo_sin_errores(self):
+        self.assertEqual(firmas.error_turno([]), [])
+        self.assertEqual(firmas.error_turno(None), [])
+
+
+class EsperaFueraDeRepeticionTest(unittest.TestCase):
+    def test_sondeo_no_da_firma_aunque_repita(self):
+        for cmd in ("true", "echo listo", "ps -p 123", "sleep 45"):
+            ev = [_ev(cmd, salida="x", exit=0) for _ in range(4)]
+            self.assertEqual(firmas.repeticion(ev), [], cmd)
+
+    def test_comando_real_sigue_dando_firma(self):
+        ev = [_ev("pytest a.py", salida="FAILED", exit=1) for _ in range(3)]
+        out = firmas.repeticion(ev)
+        self.assertEqual(len(out), 1)
+        self.assertEqual(out[0]["n"], 3)
 
 
 class BloqueoGuardTest(unittest.TestCase):
@@ -141,18 +191,20 @@ class ClaveReglaTest(unittest.TestCase):
         """Mismo patrón relanzado no duplica firma; instancias sí cuentan.
 
         Dos sesiones con la misma regla y comandos distintos agregan en
-        UNA firma (n=2, devs=2, punto crítico) vía `dream._agregar`.
+        UNA firma (n=4, devs=2, punto crítico) vía `dream._agregar`.
         """
         filas = [
             {"gen_ai.conversation.id": "ses_a", "ticket": "T1",
              "archivo": "a.gz",
              "firmas": firmas.bloqueo_guard(
-                 '2026-11-18T10:00:00 ses_a "sleep 30" sleep-umbral d\n',
+                 '2026-11-18T10:00:00 ses_a "sleep 30" sleep-umbral d\n'
+                 '2026-11-18T10:01:00 ses_a "sleep 31" sleep-umbral d\n',
                  "ses_a")},
             {"gen_ai.conversation.id": "ses_b", "ticket": "T1",
              "archivo": "b.gz",
              "firmas": firmas.bloqueo_guard(
-                 '2026-11-18T10:01:00 ses_b "sleep 60" sleep-umbral d\n',
+                 '2026-11-18T10:00:00 ses_b "sleep 30" sleep-umbral d\n'
+                 '2026-11-18T10:01:00 ses_b "sleep 32" sleep-umbral d\n',
                  "ses_b")},
         ]
         agregadas = dream._agregar(filas)
@@ -160,7 +212,7 @@ class ClaveReglaTest(unittest.TestCase):
         f = agregadas[0]
         self.assertEqual((f["clase"], f["clave"]),
                          ("bloqueo_guard", "sleep-umbral"))
-        self.assertEqual(f["n"], 2)
+        self.assertEqual(f["n"], 4)
         self.assertEqual(f["devs"], 2)
         self.assertTrue(f["punto_critico"])
 
@@ -184,15 +236,21 @@ class CatalogoReglasTest(unittest.TestCase):
         self.assertEqual(firmas.bloqueo_guard(self.LINEA_VIEJA, sid), [])
         self.assertEqual(firmas.bloqueo_no_parsean(self.LINEA_VIEJA, sid), 1)
 
-    def test_candado_linea_escapada_actual_si_parsea(self):
+    def test_candado_linea_escapada_actual_parsea_pero_una_sola_no_da_firma(self):
         sid, cmd, regla = firmas._linea_bloqueo(self.LINEA_ESCAPADA)
         self.assertEqual(sid, "ses_nueva")
         self.assertEqual(regla, "sleep-umbral")
         self.assertEqual(cmd, "python3 -c 'print(\"hola\")'")
-        out = firmas.bloqueo_guard(self.LINEA_ESCAPADA, "ses_nueva")
+        # Una sola línea es primera vez (la cuenta bloqueo_primera_vez).
+        self.assertEqual(firmas.bloqueo_guard(self.LINEA_ESCAPADA,
+                                              "ses_nueva"), [])
+        self.assertEqual(firmas.bloqueo_primera_vez(self.LINEA_ESCAPADA,
+                                                    "ses_nueva"), 1)
+        doble = (self.LINEA_ESCAPADA + "\n"
+                 + self.LINEA_ESCAPADA.replace("01:00:00", "01:01:00"))
+        out = firmas.bloqueo_guard(doble, "ses_nueva")
         self.assertEqual(len(out), 1)
-        self.assertEqual(out[0]["clave"], "sleep-umbral")
-        self.assertEqual(out[0]["n"], 1)
+        self.assertEqual(out[0]["n"], 2)
 
     def test_candado_regla_fuera_de_catalogo_no_genera_firma(self):
         log = ('2026-11-19T01:00:00Z ses_a "hace algo" regla-inventada d\n')
@@ -200,33 +258,23 @@ class CatalogoReglasTest(unittest.TestCase):
         self.assertEqual(firmas.bloqueo_no_parsean(log, "ses_a"), 1)
 
 
-class RelanzamientoTest(unittest.TestCase):
-    def test_positivo_mismo_ticket_dos_sesiones(self):
-        out = firmas.relanzamiento("T1", ["ses_a", "ses_b"])
-        self.assertEqual(out, [{"clase": "relanzamiento", "clave": "T1", "n": 2,
-                                "evidencia": ["ses_a", "ses_b"]}])
+class BloqueoPrimeraVezTest(unittest.TestCase):
+    LOG1 = '2026-11-18T10:00:00 ses_a "sleep 30" sleep-umbral d\n'
+    LOG2 = ('2026-11-18T10:00:00 ses_a "sleep 30" sleep-umbral d\n'
+            '2026-11-18T10:01:00 ses_a "sleep 60" sleep-umbral d\n')
 
-    def test_negativo_una_sesion(self):
-        self.assertEqual(firmas.relanzamiento("T1", ["ses_a"]), [])
+    def test_una_sola_linea_no_da_firma_pero_cuenta_primera_vez(self):
+        self.assertEqual(firmas.bloqueo_guard(self.LOG1, "ses_a"), [])
+        self.assertEqual(firmas.bloqueo_primera_vez(self.LOG1, "ses_a"), 1)
 
-    def test_negativo_sin_ticket(self):
-        self.assertEqual(firmas.relanzamiento(None, ["ses_a", "ses_b"]), [])
-
-
-class RetrabajoPreviewTest(unittest.TestCase):
-    METS = [{"ticket": "T1", "gen_ai.conversation.id": "ses_a"}]
-
-    def test_positivo_fix_tras_entrega(self):
-        out = firmas.retrabajo_preview(self.METS, ["encargo -fix para T1: falla en preview"])
+    def test_dos_lineas_dan_firma_y_no_primera_vez(self):
+        out = firmas.bloqueo_guard(self.LOG2, "ses_a")
         self.assertEqual(len(out), 1)
-        self.assertEqual(out[0]["clase"], "retrabajo_preview")
-        self.assertEqual(out[0]["clave"], "T1")
+        self.assertEqual(out[0]["n"], 2)
+        self.assertEqual(firmas.bloqueo_primera_vez(self.LOG2, "ses_a"), 0)
 
-    def test_negativo_sin_fix_ni_falla(self):
-        self.assertEqual(firmas.retrabajo_preview(self.METS, ["avance normal de T1"]), [])
-
-    def test_negativo_sin_entrega_previa(self):
-        self.assertEqual(firmas.retrabajo_preview([], ["encargo -fix para T9"]), [])
+    def test_sin_lineas_ni_firma_ni_primera_vez(self):
+        self.assertEqual(firmas.bloqueo_primera_vez("", "ses_a"), 0)
 
 
 class CompactacionTest(unittest.TestCase):
@@ -304,8 +352,10 @@ class HookMetricasTest(unittest.TestCase):
                 for p in archivo_sesiones._partes_tool(datos):
                     eventos.append(archivo_sesiones._evento(
                         archivo_sesiones._nombre_herramienta(p), p))
-        recalc = (firmas.repeticion(eventos) + firmas.uso_cli(eventos)
-                  + firmas.compactacion(compactados))
+        recalc = (firmas.repeticion(eventos)
+                   + firmas.error_herramienta(eventos)
+                   + firmas.error_turno([])
+                   + firmas.compactacion(compactados))
         self.assertEqual(recalc, fila["firmas"])
 
 
