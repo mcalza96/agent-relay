@@ -172,12 +172,34 @@ def _mergear_en_proceso_nuevo(root: str, pr: int, sha: str, candados_ok: str | N
                               head=sha, merge_auto=True)
 
 
+def _registrar_sin_preview(root: str, pr: int) -> None:
+    """Registra el preview vacío de los pedidos del PR por el camino de registrar-preview.
+
+    Corre antes de mirar la política: la firma que completa la política ya ve
+    el preview registrado y no dispara el aviso de olvido. Un recibo con
+    preview real se rechaza; nunca se pisa.
+    """
+    from .nucleo import receipt
+    from .preview import register_preview
+    from .registro import _pedidos_de_pr
+    pedidos = _pedidos_de_pr(root, pr)
+    if not pedidos:
+        raise ValueError(f"PR #{pr}: no hay pedidos para registrar --sin-preview")
+    for pedido in pedidos:
+        if json.loads(receipt(root, pedido).read_text(encoding="utf-8")).get("preview"):
+            raise ValueError(f"el pedido {pedido} ya tiene preview real; no se pisa con --sin-preview")
+    for pedido in pedidos:
+        register_preview(root, pedido, pr, None, None, None, None)
+
+
 def aprobar(root: str, pr: int, sha: str, nota: str | None = None,
-            candados_ok: str | None = None) -> dict:
+            candados_ok: str | None = None, sin_preview: bool = False) -> dict:
     if not isinstance(pr, int) or pr < 1:
         raise ValueError("--pr debe ser entero positivo")
     if not _SHA.fullmatch(sha):
         raise ValueError("--sha debe ser un SHA completo de 40 caracteres hexadecimales")
+    if sin_preview:
+        _registrar_sin_preview(root, pr)
     ocupados = _identidad(root)
     import harness as puerto
     buzon = (os.environ.get("AGENT_RELAY_BUZON") or "").strip()
@@ -229,7 +251,7 @@ def aprobar(root: str, pr: int, sha: str, nota: str | None = None,
             except Exception as exc:
                 fila["merge_auto"] = {"estado": "bloqueo",
                                       "aviso": _aviso_merge_fallido(root, pr, sha, exc)}
-    elif ui and _cumple(project, root, pr, sha, False):
+    elif ui and not sin_preview and _cumple(project, root, pr, sha, False):
         # Firma completa sin UI pero con UI asumida (fail closed) no alcanza:
         # no se mergea y antes se salía en silencio. Avisa a los buzones
         # del rol con el comando exacto; la política no cambia.

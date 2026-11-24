@@ -75,6 +75,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--nota")
     parser.add_argument("--candados-ok", metavar="MOTIVO", default=None,
                         help="acepta que el PR borre aserciones; el motivo queda en el recibo")
+    parser.add_argument("--sin-preview", action="store_true",
+                        help="registra el preview vacío del PR en el mismo aprobar; sin aviso de olvido")
     parser = sub.add_parser("mergear", help="PO: merge del head revisado, cierre y aviso al PM en un comando")
     parser.add_argument("root", help="directorio inbox, no su carpeta padre")
     parser.add_argument("--completo", action="store_true",
@@ -121,7 +123,7 @@ def main(argv: list[str] | None = None) -> int:
             result = _entrega.deliver(args.root, args.pedido, args.commit, os.getcwd())
         elif args.action == "aprobar":
             result = _aprobaciones.aprobar(args.root, args.pr, args.sha, args.nota,
-                                                 args.candados_ok)
+                                                 args.candados_ok, sin_preview=args.sin_preview)
         elif args.action == "reubicar":
             result = _cierre.rebase(args.root, args.pedido, db,
                 "continuar" if args.continuar else "abortar" if args.abortar else None)
