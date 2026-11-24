@@ -27,6 +27,49 @@ _LOCK_DIR = tempfile.mkdtemp(prefix="verificar-commit-tests-")
 open(os.path.join(_LOCK_DIR, "pid"), "w", encoding="utf-8").write(str(os.getpid()))
 os.environ["VERIFICAR_COMMIT_LOCK_DIR"] = _LOCK_DIR
 
+# SUITE-SIN-GESTION-REAL: un solo chokepoint para la gestion que ven los
+# tests. `roles.po()` sin `base` ancla en `gestion.raiz_gestion(repo)` del
+# checkout que contiene este paquete; ahi es donde la instalacion de la
+# maquina filtra su config. Fijar SCRUM_GESTION en el proceso entero no sirve:
+# la variable gana tambien a los .scrum.toml temporales de cada fixture y
+# rompe a test_dev_worktree, test_pr_watch, etc. (medido: 99 errores).
+# Se intercepta la resolucion SOLO para el repo bajo prueba y se devuelve un
+# directorio vacio. Los demas repos siguen resolviendo normalmente; si un
+# test cambia la variable para apuntar su propio temporal (test_po_retiro,
+# test_config_en_temporal_propia_si_se_lee), se respeta. Se limpia al salir.
+import gestion as _gestion
+from unittest import mock as _mock  # import arriba: _sin_unittest() saca `unittest` de sys.modules
+
+_REPO_CODIGO = os.path.realpath(os.path.dirname(os.path.dirname(
+    os.path.dirname(os.path.abspath(__file__)))))  # raíz del checkout bajo prueba
+_GESTION_TESTS = tempfile.mkdtemp(prefix="gestion-tests-")
+
+
+def _env_gestion():
+    return ((os.environ.get(_gestion.ENV_VAR) or "").strip(),
+            (os.environ.get("GESTION") or "").strip())
+
+
+_ENV_ARRANQUE = _env_gestion()
+_raiz_gestion_original = _gestion.raiz_gestion
+
+
+def _raiz_gestion_en_tests(repo):
+    actual = _env_gestion()
+    # El env que venia del exterior es el que hay que ignorar: es la config
+    # de la gestion instalada. Los tests que cambian la variable apuntan a su
+    # propio temporal y se respeta (test_po_retiro, test_gestion, etc.).
+    if actual == _ENV_ARRANQUE or actual == ("", ""):
+        if os.path.realpath(os.path.abspath(repo)) == _REPO_CODIGO:
+            return _GESTION_TESTS
+        # Otros repos: resuelven su .scrum.toml / metadata sin el env exterior.
+        with _mock.patch.dict(os.environ, {_gestion.ENV_VAR: "", "GESTION": ""}):
+            return _raiz_gestion_original(repo)
+    return _raiz_gestion_original(repo)
+
+
+_gestion.raiz_gestion = _raiz_gestion_en_tests
+
 # Los tests importan `integracion` y los modulos de scripts sin importar el
 # orden de discovery: ambos dirs van al path aqui, en un solo lugar.
 import sys as _sys
@@ -36,6 +79,7 @@ _sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 def _limpiar() -> None:
     shutil.rmtree(_LOCK_DIR, ignore_errors=True)
+    shutil.rmtree(_GESTION_TESTS, ignore_errors=True)
 
 
 atexit.register(_limpiar)
