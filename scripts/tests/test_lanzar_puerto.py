@@ -72,7 +72,15 @@ class LanzarPuertoTest(unittest.TestCase):
         self.assertEqual(self.calls[0][0][:2], ["/fake/opencode", "run"])
 
     def test_harness_desconocido_sigue_bloqueado(self):
-        self.enqueue(self.root, "PM-calidad", "CAL-99", self._prompt(), harness="desconocido-x")
+        # El despacho rechaza el pedido aunque llegue a mano: `lanzar` ya no
+        # deja encolar un harness inválido (LANZAR-HARNESS-NOMBRE), así que el
+        # pedido se escribe directo en la cola sin pasar por `inbox.py lanzar`.
+        pedido = {"id": "CAL-99--PM-calidad--directo", "pm": "PM-calidad", "ticket": "CAL-99",
+                  "prompt": self._prompt(), "from": "PM-calidad", "created": inbox.now(),
+                  "status": "pending", "retry": False, "project": self.project,
+                  "harness": "desconocido-x"}
+        os.makedirs(os.path.join(self.root, ".lanzar"), exist_ok=True)
+        inbox.write_request(os.path.join(self.root, ".lanzar", pedido["id"] + ".json"), pedido)
         self.assertIsNone(self._lanzar())
         self.assertEqual(self.calls, [])
         (ruta,) = glob.glob(os.path.join(self.root, ".lanzar", "*.json"))
