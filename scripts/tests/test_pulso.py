@@ -1,0 +1,288 @@
+"""PULSO-CONTRATO: contrato único de métricas por ventanas.
+
+Candados:
+- rojo sin el fix: conteos en 1h/hoy con reloj inyectado; fila de 61 min
+  sale de 1h; retención corta declara cobertura y no entrega total de hoy.
+- costo: sin eventos nuevos, 0 bytes leídos y 0 buzones reparseados.
+- punto único: los cinco nombres del gate se definen solo en `pulso`.
+- agnóstico y privacidad: sin harness/proyecto en el código ni rutas, títulos
+  o texto de mensajes en la foto serializada.
+- esquema: el conjunto de claves de `foto()` está fijado.
+"""
+import ast
+import datetime
+import json
+import os
+import re
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, ".."))
+import pulso  # noqa: E402
+import registros  # noqa: E402
+
+NOMBRES_GATE = ("_es_rojo_real", "_ROJOS_REALES", "_NO_ROJO",
+                "_corridas_gate", "_rojo_sin_fix_estado")
+AHORA = datetime.datetime(2026, 11, 24, 16, 0, 0,
+                          tzinfo=datetime.timezone(datetime.timedelta(hours=-3)))
+CLAVES = {
+    "raiz": {"esquema", "t", "ventanas", "ahora", "cobertura"},
+    "ventana": {"flujo", "gate", "fondo", "devs"},
+    "flujo": {"entregas", "merges", "devoluciones", "primera_pasada"},
+    "gate": {"espera", "duracion", "rojos", "flaky",
+             "incremental", "completa", "cache"},
+    "fondo": {"despertares", "ticks_omitidos", "cpu"},
+    "devs": {"sesiones", "duracion", "modelos"},
+    "ahora": {"carga", "atascos"},
+    "cobertura": set(pulso.Pulso.FUENTES),
+}
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.gestion = os.path.join(self.tmp.name, "gestion")
+        os.makedirs(os.path.join(self.gestion, ".sesiones"))
+        os.makedirs(os.path.join(self.gestion, "inbox", ".lanzar"))
+        self.ahora = AHORA
+        self.ts = AHORA.timestamp()
+
+    def iso(self, minutos):
+        t = self.ts - minutos * 60
+        return datetime.datetime.fromtimestamp(t, self.ahora.tzinfo).isoformat()
+
+    def escribir(self, nombre, filas):
+        path = registros.ruta(self.gestion, nombre)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("\n".join(json.dumps(x, ensure_ascii=False) for x in filas) + "\n")
+
+    def escribir_lineas(self, nombre, lineas):
+        path = registros.ruta(self.gestion, nombre)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("\n".join(lineas) + "\n")
+
+    def gate(self, minutos, **campos):
+        return dict({"inicio": self.iso(minutos)}, **campos)
+
+    def foto(self, abrir=None):
+        return pulso.foto(self.gestion, ahora=self.ahora, abrir=abrir)
+
+    def fixtures(self, *, costo_desde=5):
+        """Gestión con todas las fuentes; `costo_desde` controla retención.
+
+        Cada fuente lleva una fila de ancla del día anterior para que «hoy» esté
+        cubierta hasta la medianoche (D3); el ancla no altera los conteos que
+        se verifican salvo los declarados.
+        """
+        ancla = self.iso(970)
+        self.escribir("gates", [
+            self.gate(970, etapa="fusionado", resultado="ok-incremental"),
+            self.gate(30, etapa="entrega", ticket="A", resultado="ok"),
+            self.gate(61, etapa="entrega", ticket="B", resultado="rojo"),
+            self.gate(10, etapa="main-post-merge", sha="sha1", resultado="ok"),
+            self.gate(5, etapa="fusionado", tree="t1", resultado="ok",
+                      modo="completo", espera_s=10, duracion_s=60),
+            self.gate(15, etapa="fusionado", tree="t2", resultado="rojo",
+                      espera_s=20, duracion_s=120),
+            self.gate(20, etapa="fusionado", tree="t2", resultado="ok",
+                      espera_s=8, duracion_s=55),
+            self.gate(25, etapa="fusionado", tree="t3", resultado="cache",
+                      modo="cache"),
+            self.gate(12, etapa="rojo-sin-fix", resultado="ok"),
+            self.gate(18, etapa="mergear-total", resultado="error",
+                      motivo="compartidos"),
+        ])
+        self.escribir("metricas", [
+            dict(self.gate(970), rol="pm"),
+            self.gate(8, rol="dev", **{"gen_ai.request.model": "modelo-x",
+                                       "duracion_s": 600,
+                                       "titulo": "TITULO SECRETO"}),
+        ])
+        filas = [{"inicio_s": self.ts - 5 * 60, "cpu_ms": 100, "tarea": "tick"}]
+        filas.append(
+            {"inicio_s": self.ts - 970 * 60, "cpu_ms": 0, "tarea": "tick"}
+            if costo_desde == 5 else
+            {"inicio_s": self.ts - costo_desde * 60, "cpu_ms": 50, "tarea": "reap"})
+        self.escribir("costo-fondo", filas)
+        self.escribir("carga", [
+            {"ts": ancla, "devs": 0, "suites": 0, "carga_1m": 1.0},
+            {"ts": self.iso(2), "devs": 2, "suites": 1, "carga_1m": 5.5,
+             "buzon": "/Users/mcalzadilla/agent-relay-gestion/inbox"},
+        ])
+        self.escribir_lineas("wakes", [
+            f"{ancla.replace('T', ' ')[:16]} -0300 archivo PM-x: 1 filas leídas",
+            f"{self.iso(10).replace('T', ' ')[:16]} -0300 PM-x woke ses_1 for M-1",
+        ])
+        self.escribir_lineas("ticks", [f"{ancla} tick omitido: otro tick",
+                                       f"{self.iso(4)} tick omitido: otro tick"])
+
+
+class VentanasTest(Base):
+    def test_conteos_1h_y_hoy_con_reloj_inyectado(self):
+        self.fixtures()
+        f = self.foto()
+        uno, hoy = f["ventanas"]["1h"], f["ventanas"]["hoy"]
+        # La fila de hace 61 min sale de 1h y sigue en hoy.
+        self.assertEqual(uno["flujo"]["entregas"], 1)
+        self.assertEqual(hoy["flujo"]["entregas"], 2)
+        self.assertEqual(uno["flujo"]["devoluciones"]["por_causa"]["gate-rojo"], 0)
+        self.assertEqual(hoy["flujo"]["devoluciones"]["por_causa"]["gate-rojo"], 1)
+        self.assertEqual(hoy["flujo"]["primera_pasada"],
+                         {"n": 2, "ok": 1, "tasa": 0.5})
+        # Rojo real: solo corridas de gate; rojo-sin-fix no cuenta.
+        self.assertEqual(hoy["gate"]["rojos"], 1)
+        self.assertEqual(hoy["gate"]["flaky"], 1)
+        self.assertEqual(hoy["gate"]["cache"], 1)
+        self.assertEqual(hoy["gate"]["completa"], 3)
+        self.assertEqual(hoy["gate"]["incremental"], 0)
+        self.assertEqual(hoy["gate"]["espera"],
+                         {"p50": 10, "p90": 20})
+        self.assertEqual(hoy["gate"]["duracion"],
+                         {"p50": 60.0, "p90": 120})
+        self.assertEqual(hoy["flujo"]["merges"], 1)
+        self.assertEqual(hoy["flujo"]["devoluciones"]["total"], 3)
+        self.assertEqual(hoy["devs"]["sesiones"], 1)
+        self.assertEqual(hoy["devs"]["modelos"], {"modelo-x": 1})
+        self.assertEqual(hoy["fondo"]["despertares"]["total"], 1)
+        self.assertEqual(hoy["fondo"]["despertares"]["por_buzon"], {"PM-x": 1})
+        self.assertEqual(hoy["fondo"]["ticks_omitidos"]["total"], 1)
+        self.assertEqual(hoy["fondo"]["cpu"]["total"], 100)
+        self.assertEqual(f["ahora"]["carga"]["devs"], 2)
+        self.assertEqual(f["ahora"]["carga"]["suites"], 1)
+        self.assertEqual(f["ahora"]["carga"]["carga_1m"], 5.5)
+        self.assertTrue(all(f["cobertura"][x]["cubre_hoy"]
+                            for x in pulso.Pulso.FUENTES))
+
+    def test_retencion_corta_no_entrega_total_de_hoy(self):
+        self.fixtures(costo_desde=120)
+        f = self.foto()
+        self.assertFalse(f["cobertura"]["costo-fondo"]["cubre_hoy"])
+        self.assertEqual(f["cobertura"]["costo-fondo"]["registro"], "costo-fondo")
+        hoy = f["ventanas"]["hoy"]["fondo"]["cpu"]
+        self.assertIsNone(hoy["total"])
+        self.assertFalse(hoy["cubierto"])
+        self.assertEqual(hoy["registro"], "costo-fondo")
+        # 1h sí la cubre: el total se entrega.
+        self.assertEqual(f["ventanas"]["1h"]["fondo"]["cpu"]["total"], 100)
+
+    def test_fuente_ausente_sale_ciega_con_nombre(self):
+        self.fixtures()
+        os.remove(registros.ruta(self.gestion, "ticks"))
+        f = self.foto()
+        c = f["cobertura"]["ticks"]
+        self.assertTrue(c["ciego"])
+        self.assertEqual(c["registro"], "ticks")
+        self.assertIn("ticks", c["motivo"])
+        self.assertIsNone(f["ventanas"]["hoy"]["fondo"]["ticks_omitidos"]["total"])
+
+
+class CostoTest(Base):
+    def test_sin_eventos_nuevos_no_lee_bytes_ni_reparsea_buzones(self):
+        class AbridorContado:
+            def __init__(self):
+                self.aperturas = 0
+                self.bytes_leidos = 0
+
+            def __call__(self, path, modo="rb", *a, **k):
+                self.aperturas += 1
+                real = open(path, modo, *a, **k)
+
+                padre = self
+
+                class Contador:
+                    def read(self, n=-1):
+                        datos = real.read(n)
+                        padre.bytes_leidos += len(datos)
+                        return datos
+
+                    def seek(self, *a, **k):
+                        return real.seek(*a, **k)
+
+                    def __enter__(self):
+                        real.__enter__()
+                        return self
+
+                    def __exit__(self, *x):
+                        return real.__exit__(*x)
+
+                return Contador()
+
+        self.fixtures()
+        with open(os.path.join(self.gestion, "inbox", "PM-x.md"), "w",
+                  encoding="utf-8") as f:
+            f.write("| M-1 | PM-y | 2026-11-24 15:00 -0300 | [aviso] texto | unread |\n")
+        import inbox
+        abrir = AbridorContado()
+        estado = pulso.Pulso(self.gestion, ahora=self.ahora, abrir=abrir)
+        with patch.object(inbox, "messages", wraps=inbox.messages) as mensajes:
+            estado.foto()
+            primera = (abrir.bytes_leidos, abrir.aperturas, mensajes.call_count)
+            estado.foto()
+            self.assertGreater(primera[0], 0)      # la primera lee el historial
+            self.assertEqual(primera[2], 1)        # y parsea el buzón cambiado
+            self.assertEqual(abrir.bytes_leidos, primera[0], "0 bytes nuevos")
+            self.assertEqual(abrir.aperturas, primera[1], "0 aperturas nuevas")
+            self.assertEqual(mensajes.call_count, 1, "buzón no reparseado")
+
+
+class EstructuraTest(Base):
+    def test_punto_unico_de_clasificacion_del_gate(self):
+        raiz = Path(HERE).resolve().parents[1] / "scripts"
+
+        def definiciones(nombre):
+            arbol = ast.parse((raiz / nombre).read_text(encoding="utf-8"))
+            encontradas = set()
+            for nodo in ast.walk(arbol):
+                if isinstance(nodo, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    if nodo.name in NOMBRES_GATE:
+                        encontradas.add(nodo.name)
+                elif isinstance(nodo, (ast.Assign, ast.AnnAssign)):
+                    objetivos = nodo.targets if isinstance(nodo, ast.Assign) else [nodo.target]
+                    for objetivo in objetivos:
+                        if isinstance(objetivo, ast.Name) and objetivo.id in NOMBRES_GATE:
+                            encontradas.add(objetivo.id)
+            return encontradas
+
+        self.assertEqual(definiciones("pulso.py"), set(NOMBRES_GATE))
+        self.assertEqual(definiciones("observa.py"), set())
+        self.assertEqual(definiciones("dream.py"), set())
+
+    def test_pulso_no_nombra_harness_ni_proyecto(self):
+        src = (Path(HERE).resolve().parents[1] / "scripts" / "pulso.py").read_text()
+        for marcador in ("opencode", "session_v2", "claude", "codex",
+                         "antigravity", "agent-relay", "worktree"):
+            self.assertNotIn(marcador, src.lower())
+
+    def test_foto_sin_rutas_titulos_ni_texto_de_mensajes(self):
+        self.fixtures()
+        with open(os.path.join(self.gestion, "inbox", "PM-x.md"), "w",
+                  encoding="utf-8") as f:
+            f.write("| M-1 | PM-y | 2026-11-24 15:00 -0300 | [aviso] MENSAJE PRIVADO | unread |\n")
+        texto = json.dumps(self.foto(), ensure_ascii=False)
+        for secreto in ("/Users", "/tmp", "TITULO SECRETO", "MENSAJE PRIVADO",
+                        "agent-relay-gestion"):
+            self.assertNotIn(secreto, texto)
+        self.assertIsNone(re.search(r"(?:/Users|/home|/private/tmp)[^\s\"]*", texto))
+
+    def test_esquema_fijado(self):
+        self.fixtures()
+        f = self.foto()
+        self.assertEqual(set(f), CLAVES["raiz"])
+        for ventana in ("1h", "hoy"):
+            v = f["ventanas"][ventana]
+            self.assertEqual(set(v), CLAVES["ventana"])
+            for clave in ("flujo", "gate", "fondo", "devs"):
+                self.assertEqual(set(v[clave]), CLAVES[clave])
+        self.assertEqual(set(f["ahora"]), CLAVES["ahora"])
+        self.assertEqual(set(f["cobertura"]), CLAVES["cobertura"])
+
+
+if __name__ == "__main__":
+    unittest.main()

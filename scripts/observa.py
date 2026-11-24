@@ -21,7 +21,12 @@ import statistics
 import subprocess
 
 import firmas
+import pulso
 import registros
+
+# PULSO-CONTRATO: la clasificación del gate vive solo en `pulso`; acá se
+# importa para no romper los llamadores de `gates_resumen`/`observa_gates`.
+from pulso import _es_rojo_real, _NO_ROJO, _ROJOS_REALES  # noqa: F401
 
 # DREAM-PODA: punto único en `firmas` (antes copiados acá y en `dream.py`).
 _repo_dream = firmas._repo_dream
@@ -114,25 +119,6 @@ def observa_bloqueos(texto: str | None) -> dict | None:
     return {"segundo_plano": segundo, "por_dia": por_dia,
             "por_regla": por_regla, "solo_lectura": solo,
             "inbox_read": inbox_py, "no_parsean": noparse}
-
-
-# Rojos reales (DREAM-PODA): el gate falló de verdad. No cuentan `cache`
-# (no corrió), `ok-incremental` (pasó por reuso) ni `rojo-sin-fix` (ese
-# flujo mide cobertura, no el gate), ni filas sin resultado.
-_ROJOS_REALES = frozenset({"rojo", "error", "excepcion", "tope"})
-_NO_ROJO = frozenset({"ok", "cache", "ok-incremental"})
-
-
-def _es_rojo_real(fila: dict) -> bool:
-    """Falla real del gate (punto único: tabla, resumen e indicadores)."""
-    if not isinstance(fila, dict):
-        return False
-    if fila.get("etapa") == "rojo-sin-fix":
-        return False
-    resultado = fila.get("resultado")
-    if resultado in _NO_ROJO or resultado is None:
-        return False
-    return resultado in _ROJOS_REALES or isinstance(resultado, str)
 
 
 def gates_resumen(filas: list[dict]) -> dict:
