@@ -9,7 +9,7 @@ y el registro no repite la suite si la entrega ya fue gateada en verde.
   encolar; si responden, deja fila `cache` y no corre suite.
 
 Todo con dobles, sin procesos reales (protocolo-tests M-49): `git`, `_ancestor`,
-`_entry`, `_idle`, `line`, `_commit`, `_pr_abierta_de_linea`, `register_pr`,
+`_entry`, `_idle`, `line`, `_commit`, `_pr_abierta_de_linea`, `_pr_sigue_abierta`, `register_pr`,
 `pr_watch`, `despliegue`, `inbox.launch_lock` y las demás funciones de registro
 son falsas; reales son `integrate`, `_pr_abierta_de_linea`, `_via_sin_regate` y
 `_gate_reutilizado` (lectura de gates.jsonl y scrum-gate-verde en archivos).
@@ -202,6 +202,7 @@ class IntegrarRegistraTest(Fixture):
              patch.object(dw_lineas, "_ancestor", return_value=True), \
              patch.object(dw_lineas, "git", side_effect=self._git_integrate), \
              patch.object(dw_lineas, "_pr_abierta_de_linea", return_value=pr), \
+             patch.object(dw_lineas, "_pr_sigue_abierta", return_value=True), \
              patch.object(dw_registro, "register_pr", side_effect=falso_registro):
             data = dw_lineas.integrate(self.root, self.entry["id"], "db")
         return data, vistos

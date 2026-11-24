@@ -84,6 +84,26 @@ def _pr_abierta_de_linea(root: str, name: str) -> int | None:
 
 
 
+def _pr_sigue_abierta(project: str, pr: int) -> bool | None:
+    """True si la PR sigue abierta para revisión, False si ya se cerró o mergeó.
+
+    Una PR de un ciclo anterior de la línea (cerrada o mergeada) no es la PR
+    de la línea: `integrate` no la re-registra (LINEA-PR-CERRADA). El rework
+    de una PR en revisión sigue abierta y se re-registra igual que antes.
+    None si no se pudo verificar (sin git/gh/red): se procede como antes y
+    decide `register_pr`, que ya valida el head (fail-closed).
+    """
+    import pr_watch
+    try:
+        pr_watch.pull_identity(project, pr, require_open=True)
+    except ValueError as exc:
+        if "ya no está abierto" in str(exc):  # pr_watch.pull_identity: cerrada/mergeada
+            return False
+        return None
+    return True
+
+
+
 def _corrige_devuelto(entry: dict) -> bool:
     """True si el pedido corrige un ticket devuelto (su fila está en `returned`).
 
@@ -251,6 +271,12 @@ def integrate(root: str, request_id: str, db_path: str) -> dict:
     # INTEGRAR-REGISTRA: si la línea tiene PR abierta, regístrala sobre la
     # cabeza nueva con el MISMO código que `registrar-pr --linea ... --sha`.
     # El head de la PR es esta cabeza, no el commit de `entregar`.
+    # LINEA-PR-CERRADA: una PR de un ciclo anterior (cerrada o mergeada) no
+    # es la PR de la línea: se ignora y se integra igual que una línea nueva
+    # (el PM abre la PR con registrar-pr --linea). La verificación corre
+    # fuera del candado (red: gh, como el push).
+    if pr is not None and _pr_sigue_abierta(entry["project"], pr) is False:
+        pr = None
     if pr is not None:
         from . import registro as _registro  # tardío: rompe el ciclo lineas<->registro
         git(entry["project"], "push", "origin", ln["branch"])
