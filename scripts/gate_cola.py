@@ -744,7 +744,7 @@ def _uso_children():
 
 
 def _con_recursos(fila: dict, antes, inicio: float) -> dict:
-    """CPU/RSS de los hijos y espera = duracion_ms - cpu_ms (>= 0); nunca lanza."""
+    """CPU/RSS de los hijos y espera; RSS solo si sube el pico, nunca lanza."""
     try:
         if isinstance(fila, dict) and antes is not None and resource is not None:
             uso = resource.getrusage(resource.RUSAGE_CHILDREN)
@@ -754,7 +754,8 @@ def _con_recursos(fila: dict, antes, inicio: float) -> dict:
             dur_ms = float(dur) * 1000.0 if isinstance(dur, (int, float)) \
                 else (time.monotonic() - inicio) * 1000.0
             fila["cpu_ms"] = cpu_ms
-            fila["rss_max_mb"] = _rss_mb(uso.ru_maxrss, sys.platform)
+            if uso.ru_maxrss > antes.ru_maxrss:
+                fila["rss_max_mb"] = _rss_mb(uso.ru_maxrss, sys.platform)
             fila["espera_ms"] = round(max(dur_ms - cpu_ms, 0.0), 3)
     except Exception:
         pass  # la fila se escribe igual, sin los campos

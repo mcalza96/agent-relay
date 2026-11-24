@@ -188,7 +188,13 @@ class GateFilaRecursosTest(Base):
 
     def test_fila_gate_trae_cpu_rss_y_espera(self):
         """Rojo sin el fix: la fila del gate no trae los tres campos."""
-        fila = self._correr()
+        antes = SimpleNamespace(ru_utime=0.01, ru_stime=0.02,
+                                ru_maxrss=4 * 1024 * 1024)
+        despues = SimpleNamespace(ru_utime=0.04, ru_stime=0.05,
+                                  ru_maxrss=8 * 1024 * 1024)
+        with mock.patch.object(_resource_mod, "getrusage",
+                               side_effect=[antes, despues]):
+            fila = self._correr()
         for campo in ("cpu_ms", "rss_max_mb", "espera_ms"):
             self.assertIn(campo, fila)
             self.assertIsInstance(fila[campo], (int, float))
@@ -211,7 +217,7 @@ class GateFilaRecursosTest(Base):
     def test_conversion_ru_maxrss_darwin_y_linux(self):
         """Doble de `sys.platform`: bytes en Darwin, KB en Linux."""
         antes = SimpleNamespace(ru_utime=0.01, ru_stime=0.02,
-                                ru_maxrss=4 * 1024 * 1024)
+                                ru_maxrss=2 * 1024 * 1024)
         despues = SimpleNamespace(ru_utime=0.04, ru_stime=0.05,
                                   ru_maxrss=4 * 1024 * 1024)
         for plataforma, esperado_mb in (("darwin", 4.0), ("linux", 4096.0)):
@@ -223,6 +229,19 @@ class GateFilaRecursosTest(Base):
                 self.assertEqual(fila["cpu_ms"], 60.0)
                 self.assertEqual(fila["rss_max_mb"], esperado_mb)
                 self.assertEqual(fila["espera_ms"], 1940.0)
+
+    def test_rss_igual_al_baseline_no_escribe_campo(self):
+        """`ru_maxrss` es acumulado: si no subio, no es de este gate."""
+        antes = SimpleNamespace(ru_utime=0.01, ru_stime=0.02,
+                                ru_maxrss=4 * 1024 * 1024)
+        despues = SimpleNamespace(ru_utime=0.04, ru_stime=0.05,
+                                  ru_maxrss=4 * 1024 * 1024)
+        with mock.patch.object(_resource_mod, "getrusage",
+                               side_effect=[antes, despues]):
+            fila = self._correr()
+        self.assertNotIn("rss_max_mb", fila)
+        self.assertIn("cpu_ms", fila)
+        self.assertIn("espera_ms", fila)
 
 
 @integracion
