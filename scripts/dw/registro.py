@@ -28,12 +28,16 @@ def _linea_atrasada_sin_conflicto(project: str | None, head: str | None) -> str 
     """
     if not project or not head:
         return None
+    if not Path(project, ".git").exists():
+        # Sin repo git no hay nada que comprobar (y los unitarios con
+        # dobles nunca lanzan un proceso real): el aviso queda como antes.
+        return None
     try:
         main = git(project, "rev-parse", "refs/remotes/origin/main")
         if _ancestor(project, main, head):
             return None
         limpia, _, _ = _previa_fusion(project, main, head)
-    except ValueError:
+    except (ValueError, OSError):
         return None
     if not limpia:
         return None
