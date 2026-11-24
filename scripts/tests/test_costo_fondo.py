@@ -4,8 +4,8 @@
 - Rojo sin el fix: con un reap dentro de su intervalo se arrancan dos procesos
   Python (relay + wake); con el fix, el `reap` temprano no encadena el segundo
   (doble de `correr`/`subprocess`, sin sesiones reales ni login).
-- Un despertar sin correo pendiente termina sin esperar (el doble de `dormir`
-  levanta si se lo llama; tope real en el test, no `sleep`).
+- Un despertar sin correo pendiente termina sin esperar (rework3: el bucle ya
+  no tiene parametro dormir; el tope real del test es el tiempo, no `sleep`).
 - El intervalo del reap es uno solo: la constante JS y `umbrales` coinciden.
 """
 import json
@@ -145,28 +145,17 @@ class DespertarRapidoTest(Base):
             json.dump({"PM-X": {"harness": "opencode", "id": "ses_falsa"}}, f)
         h = self._harness_falso()
         crear = mock.Mock(return_value=h)
-        dormidas = []
-
-        def dormir(s):
-            dormidas.append(s)
-            raise AssertionError("no debe esperar")
-
-        real_bucle = despertar.nucleo.bucle_despertar
-        try:
-            despertar.nucleo.bucle_despertar = lambda *a, **k: real_bucle(
-                *a, **{**k, "dormir": dormir})
-            t0 = time.monotonic()
-            rc, linea = despertar.despertar(self.root, "PM-X", crear=crear,
-                                            espera=1800, intervalo=20)
-        finally:
-            despertar.nucleo.bucle_despertar = real_bucle
+        # DESPERTAR-SIN-ESPERA rework3: ya no hay parametro dormir que
+        # inyectar (el bucle no duerme ante ocupada); basta con que la
+        # pasada sin no-leidos termine al tiro.
+        t0 = time.monotonic()
+        rc, linea = despertar.despertar(self.root, "PM-X", crear=crear)
         self.assertEqual(rc, 0)
         self.assertEqual(linea, "nothing new unread")
         crear.assert_called_once_with("opencode", self.root)
         h.encontrar.assert_not_called()
         h.estado.assert_not_called()
         h.enviar.assert_not_called()
-        self.assertEqual(dormidas, [])
         self.assertLess(time.monotonic() - t0, 2.0)
         with open(costo_fondo.ruta(self.root), encoding="utf-8") as f:
             filas = [json.loads(l) for l in f if l.strip()]
@@ -182,8 +171,7 @@ class DespertarRapidoTest(Base):
 
     def test_sin_sesion_no_toca_puerto(self):
         crear = mock.Mock(side_effect=AssertionError("no debe crear puerto"))
-        rc, linea = despertar.despertar(self.root, "PM-Y", crear=crear,
-                                        espera=1, intervalo=1)
+        rc, linea = despertar.despertar(self.root, "PM-Y", crear=crear)
         self.assertEqual(rc, 0)
         self.assertIn("skipped", linea)
         crear.assert_not_called()
