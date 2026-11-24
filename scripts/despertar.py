@@ -27,7 +27,9 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import despertar_nucleo as nucleo  # noqa: E402
+import barrido_lider  # noqa: E402
 import harness as puerto  # noqa: E402
+import costo_fondo  # noqa: E402
 import inbox  # noqa: E402
 import pm_sessions  # noqa: E402
 import relay  # noqa: E402
@@ -282,17 +284,39 @@ def despertar(root: str, buzon: str, crear=None, espera: float | None = None,
     registro en `.wakes.log`). `crear(harness, root)` y la espera solo existen
     para los dobles de los tests (igual que el `run` de cada driver).
     """
+    t0 = costo_fondo.ahora_ms()
+    try:
+        return _despertar(root, buzon, t0, crear, espera, intervalo)
+    except Exception:
+        costo_fondo.anotar("despertar", root, t0, "error")
+        raise
+
+
+def _despertar(root: str, buzon: str, t0: float, crear=None,
+               espera: float | None = None,
+               intervalo: float | None = None) -> tuple[int, str | None]:
+    """Cuerpo de `despertar` (la envoltura anota la pasada en costo-fondo)."""
     migrar(root)
     buzon = inbox.plain(buzon)
     harness, _ = resolver(root, buzon)
     if harness is None:
+        costo_fondo.anotar("despertar", root, t0,
+                           "omitido: no hay sesion registrada (hook+check)")
         return 0, f"skipped: no hay sesion registrada para {buzon} (hook+check)"
     try:
         h = crear(harness, root) if crear is not None else _crear_puerto(harness, root)
     except (LookupError, ValueError) as e:
         what = f"skipped: {buzon} sin puerto para {harness}, cae a hook+check"
         nucleo.registrar(root, buzon, f"{what} ({e})")
+        costo_fondo.anotar("despertar", root, t0, costo_fondo.clasificar(what))
         return 0, what
+    # COSTO-FONDO: sin nada que entregar no se lee la base ni se espera: el
+    # bucle diría lo mismo ("nothing new unread") tras el scan de sesiones.
+    # Va tras crear el puerto para no cambiar el error "sin puerto" (lo
+    # cubren test_despertar y test_despertar_puerto).
+    if not any(m.unread for m in inbox.messages(root, buzon)):
+        costo_fondo.anotar("despertar", root, t0, "omitido: sin-no-leidos")
+        return 0, "nothing new unread"
     if espera is None or intervalo is None:
         u = umbrales.leer(root)
         esp, inter = _espera(u, harness)
@@ -301,6 +325,7 @@ def despertar(root: str, buzon: str, crear=None, espera: float | None = None,
     with _identidad_turno(buzon, _linea_registro(root, buzon)):
         with nucleo.candado_buzon(root, buzon) as libre:
             if not libre:
+                costo_fondo.anotar("despertar", root, t0, "omitido: another waker is on it")
                 return 0, "another waker is on it"
             proyecto = _raiz_ancla(root)
             linea = nucleo.bucle_despertar(
@@ -320,11 +345,39 @@ def despertar(root: str, buzon: str, crear=None, espera: float | None = None,
                 avisar_sin_sesion=lambda msgs: wake_nucleo._notify_po_bloqueo(
                     root, buzon, msgs, "sin sesion"),
                 espera=espera, intervalo=intervalo, dormir=time.sleep, ahora=time.monotonic)
+    costo_fondo.anotar("despertar", root, t0, costo_fondo.clasificar(linea))
     return 0, linea
 
 
 def reap(repo: str, resto: list[str], correr=None):
-    """`--reap` pasa tal cual al driver de opencode (EJEC-0G, sin cambios)."""
+    """`--reap` pasa tal cual al driver de opencode (EJEC-0G, sin cambios).
+
+    COSTO-FONDO: la pasada que se va a omitir no arranca otro Python. El
+    liderazgo y el intervalo se deciden aquí, con los mismos mensajes que
+    `wake.py --reap` escribiría; solo la pasada real (o el candado tomado,
+    que decide el segundo proceso) encadena `wake.py`.
+    """
+    t0 = costo_fondo.ahora_ms()
+    try:
+        root = raiz_buzon(repo) if os.path.isdir(repo) else None
+    except (Exception, SystemExit):
+        root = None
+    if root is not None and os.path.isdir(root):
+        try:
+            if not barrido_lider.soy_lider(root):
+                msg = "no es líder, se omite este reap"
+                wake_nucleo.log(root, "reap", msg)
+                costo_fondo.anotar("reap", root, t0, "omitido: no-lider")
+                print(msg)
+                return 0
+        except Exception:
+            pass
+        if not costo_fondo.debe_correr_reap(root):
+            msg = costo_fondo.texto_intervalo()
+            wake_nucleo.log(root, "reap", msg)
+            costo_fondo.anotar("reap", root, t0, "omitido: intervalo")
+            print(msg)
+            return 0
     cmd = [sys.executable, driver_de("opencode"), "--reap", repo] + resto
     if correr is not None:
         return correr(cmd)

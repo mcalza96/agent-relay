@@ -1,4 +1,5 @@
-"""Candados FIRMA-IDENTIDAD: una firma y un `--candados-ok` registran y verifican la sesión que los emite.
+"""Candados FIRMA-IDENTIDAD + FIRMA-PROCESO: una firma y un `--candados-ok`
+registran y verifican la sesión y el proceso que los emite.
 
 - Rojo sin el fix: con `AGENT_RELAY_BUZON=claude` y una sesión distinta de la
   registrada para claude, `aprobar` hoy escribe la fila; con el fix la rechaza
@@ -7,11 +8,18 @@
 - Sin sesión reconocible (el puerto devuelve `None`), `aprobar` rechaza.
 - `mergear --candados-ok` desde una sesión no registrada rechaza; desde la
   registrada deja `sesion` en el recibo.
+- FIRMA-PROCESO: dos procesos con la misma sesión no firman a la vez. La
+  entrada guarda `proceso: {pid, inicio}`: sin concesión o con dueño muerto
+  el proceso toma y firma; con dueño vivo ajeno se rechaza sin escribir
+  nombrando el pid dueño; con dueño propio se firma. Un pid reutilizado
+  (otra hora de arranque) no hereda. Sin proceso reconocible con buzón
+  registrado se rechaza.
 - Ninguna línea nueva del núcleo nombra un harness ni una variable de entorno
   de un harness.
 
-Unitarios puros (protocolo-tests): dobles del puerto (`harness.sesion_actual`)
-y variables de sesión del entorno limpiadas; ningún proceso real.
+Unitarios puros (protocolo-tests): dobles del puerto (`harness.sesion_actual`,
+`harness.proceso_sesion`, `harness.inicio_proceso`), del árbol de procesos y
+del reloj; variables de sesión del entorno limpiadas; ningún proceso real.
 """
 import contextlib
 import json
@@ -54,6 +62,17 @@ def entorno_limpio():
 def doblar_sesion(actual):
     """Doble del puerto: `harness.sesion_actual` devuelve `actual`."""
     return patch("harness.sesion_actual", return_value=actual)
+
+
+@contextlib.contextmanager
+def proceso_doblado(pid=4242, inicio="Sat Nov  7 23:42:58 2026"):
+    """Doble del puerto de proceso y del reloj: sin procesos reales."""
+    with patch("harness.proceso_sesion", return_value=pid), \
+         patch("harness.inicio_proceso", return_value=inicio):
+        yield
+
+
+PROHIBIDOS = ("registrar", "--reemplazar", "--sesion")
 
 
 class PuertoSesionActualTest(unittest.TestCase):
@@ -105,7 +124,7 @@ class SesionRegistradaTest(unittest.TestCase):
 
     def test_coincide_devuelve_el_par(self):
         self.registrar("claude", "alguno", "ses-1")
-        with entorno_limpio(), doblar_sesion(("alguno", "ses-1")):
+        with entorno_limpio(), doblar_sesion(("alguno", "ses-1")), proceso_doblado():
             self.assertEqual(puerto.sesion_registrada(self.root, "claude"),
                              ("alguno", "ses-1"))
 
@@ -200,7 +219,7 @@ class AprobarFirmaTest(unittest.TestCase):
 
     def test_sesion_registrada_escribe_sesion_y_harness(self):
         self.registrar("claude", "alguno", "ses-1")
-        with entorno_limpio(), doblar_sesion(("alguno", "ses-1")):
+        with entorno_limpio(), doblar_sesion(("alguno", "ses-1")), proceso_doblado():
             fila = self.aprobar("claude")
         self.assertEqual((fila["por"], fila["sesion"], fila["harness"]),
                          ("tecnica", "ses-1", "alguno"))
@@ -240,7 +259,7 @@ class CandadosOkFirmaTest(unittest.TestCase):
 
     def test_verde_guarda_motivo_y_firma(self):
         self.registrar("PO", "alguno", "ses-1")
-        with entorno_limpio(), doblar_sesion(("alguno", "ses-1")), \
+        with entorno_limpio(), doblar_sesion(("alguno", "ses-1")), proceso_doblado(), \
                 patch.dict(os.environ, {"AGENT_RELAY_BUZON": "PO"}):
             firma = aprobaciones._registrar_candados_ok(self.root, "T-1--PM-x--001",
                                                      "limpieza: el test no probaba nada")
@@ -300,6 +319,263 @@ class NucleoSinHarnessTest(unittest.TestCase):
                 self.assertNotRegex(linea, r"(?i)codex", f"{relativo}:{i}")
                 for var in VARS_SESION:
                     self.assertNotIn(var, linea, f"{relativo}:{i}")
+
+
+class PuertoProcesoSesionTest(unittest.TestCase):
+    def test_pregunta_a_cada_adapter_y_toma_el_primer_pid_valido(self):
+        sin_fn = SimpleNamespace()
+        def explota():
+            raise RuntimeError("sin puerto")
+        mod_valido = SimpleNamespace(proceso_sesion=lambda: 4242)
+        with patch("harness.adaptadores", return_value=["a", "b", "c"]), \
+                patch("harness.cargar", side_effect=[sin_fn, RuntimeError("roto"), mod_valido]):
+            self.assertEqual(puerto.proceso_sesion(), 4242)
+
+    def test_sin_proceso_reconocible_devuelve_none(self):
+        with patch("harness.adaptadores", return_value=["a"]), \
+                patch("harness.cargar",
+                      return_value=SimpleNamespace(proceso_sesion=lambda: None)):
+            self.assertIsNone(puerto.proceso_sesion())
+
+    def test_pids_invalidos_se_ignoran(self):
+        for raro in (0, 1, -5, True, "4242", 4.5, (4242,)):
+            with patch("harness.adaptadores", return_value=["a"]), \
+                    patch("harness.cargar",
+                          return_value=SimpleNamespace(proceso_sesion=lambda r=raro: r)):
+                self.assertIsNone(puerto.proceso_sesion(), raro)
+
+    def test_primitiva_sube_por_ancestros(self):
+        propios = frozenset({"miexe"})
+        tabla = {1: (0, "init"), 200: (1, "/usr/local/bin/MiExe --resume x"),
+                 300: (200, "python3 firma")}
+        self.assertEqual(puerto.proceso_por_ejecutable(propios, tabla=tabla, yo=300), 200)
+        sin_dueno = {1: (0, "init"), 300: (1, "python3 firma")}
+        self.assertIsNone(puerto.proceso_por_ejecutable(propios, tabla=sin_dueno, yo=300))
+        ajeno = {1: (0, "init"), 200: (1, "otro --resume x"), 300: (200, "python3 firma")}
+        self.assertIsNone(puerto.proceso_por_ejecutable(propios, tabla=ajeno, yo=300))
+
+    def test_primitiva_acepta_lineas_de_ps(self):
+        lineas = ["      1     0 init",
+                  "    200     1 /usr/local/bin/miexe --resume x",
+                  "    300   200 python3 firma"]
+        self.assertEqual(
+            puerto.proceso_por_ejecutable(frozenset({"miexe"}), tabla=lineas, yo=300), 200)
+
+    def test_primitiva_con_ps_roto_falla_cerrado(self):
+        def explota():
+            raise OSError("sin ps")
+        self.assertIsNone(
+            puerto.proceso_por_ejecutable(frozenset({"miexe"}), correr=explota))
+
+    def test_cada_adapter_reconoce_su_ejecutable(self):
+        casos = (("opencode", "opencode --resume ses_x"),
+                 ("opencode", "/Users/x/.opencode/bin/opencode-real serve --service"),
+                 ("claude", "/usr/local/bin/Claude --resume 59e9d8b2"),
+                 ("codex", "codex exec --json"))
+        for nombre, comando in casos:
+            with self.subTest(adapter=nombre), entorno_limpio():
+                mod = puerto.cargar(ADAPTERS, nombre)
+                tabla = {1: (0, "init"), 200: (1, comando), 300: (200, "python3 firma")}
+                self.assertEqual(mod.proceso_sesion(tabla=tabla, yo=300), 200)
+
+    def test_opencode_reconoce_serve_real_con_hijo_pty(self):
+        # Forma real medida (M-417): el PO corre bajo `opencode-real
+        # serve`; el hijo pty cuelga de ese pid.
+        mod = puerto.cargar(ADAPTERS, "opencode")
+        lineas = ["      1     0 init",
+                  "  76010     1 /Users/x/.opencode/bin/opencode-real serve --service",
+                  "  54416 76010 /Users/x/.cache/opencode/bin/opencode-pty/0.5.2/opencode-pty daemon"]
+        self.assertEqual(
+            mod.proceso_sesion(tabla=lineas, yo=54416), 76010)
+
+    def test_proceso_sesion_con_harness_solo_pregunta_a_ese_adapter(self):
+        visto = []
+        def fake_cargar(_, nombre):
+            visto.append(nombre)
+            if nombre == "claude":
+                return SimpleNamespace(proceso_sesion=lambda: 111)
+            return SimpleNamespace(proceso_sesion=lambda: 222)
+        with patch("harness.adaptadores", return_value=["opencode", "claude"]), \
+                patch("harness.cargar", side_effect=fake_cargar):
+            self.assertEqual(puerto.proceso_sesion(harness="claude"), 111)
+        self.assertEqual(visto, ["claude"])
+
+
+class InicioProcesoTest(unittest.TestCase):
+    def test_devuelve_la_hora_recortada(self):
+        vistos = {}
+        def correr(cmd, env):
+            vistos["cmd"] = cmd
+            vistos["env"] = env
+            return SimpleNamespace(returncode=0, stdout="  Sat Nov  7 23:42:58 2026\n")
+        self.assertEqual(puerto.inicio_proceso(4242, correr=correr),
+                         "Sat Nov  7 23:42:58 2026")
+        self.assertEqual(vistos["cmd"], ["ps", "-p", "4242", "-o", "lstart="])
+        self.assertEqual(vistos["env"]["LC_ALL"], "C")
+
+    def test_sin_salida_o_pid_ausente_devuelve_none(self):
+        self.assertIsNone(puerto.inicio_proceso(
+            4242, correr=lambda c, e: SimpleNamespace(returncode=0, stdout="  \n")))
+        self.assertIsNone(puerto.inicio_proceso(
+            4242, correr=lambda c, e: SimpleNamespace(returncode=1, stdout="")))
+
+    def test_error_del_ps_devuelve_none(self):
+        self.assertIsNone(puerto.inicio_proceso(
+            4242, correr=lambda c, e: SimpleNamespace(returncode=2, stdout="x")))
+        def explota(cmd, env):
+            raise OSError("sin ps")
+        self.assertIsNone(puerto.inicio_proceso(4242, correr=explota))
+
+    def test_pid_invalido_no_corre_nada(self):
+        def explota(cmd, env):
+            raise AssertionError("no debe observar nada")
+        for raro in (0, 1, -3, True, "4242", None):
+            self.assertIsNone(puerto.inicio_proceso(raro, correr=explota), raro)
+
+
+class ConcesionProcesoTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = str(Path(self.tmp.name) / "inbox")
+        os.makedirs(self.root)
+
+    def registrar(self, buzon, harness, sid, proceso=None):
+        entrada = {"harness": harness, "id": sid}
+        if proceso is not None:
+            entrada["proceso"] = proceso
+        Path(self.root, ".pm-sessions.json").write_text(
+            json.dumps({buzon: entrada}), encoding="utf-8")
+
+    def crudo(self):
+        return Path(self.root, ".pm-sessions.json").read_bytes()
+
+    def entrada(self, buzon):
+        return json.loads(Path(self.root, ".pm-sessions.json").read_text(
+            encoding="utf-8"))[buzon]
+
+    def doblar_reloj(self, mapa):
+        return patch("harness.inicio_proceso", side_effect=lambda pid: mapa.get(pid))
+
+    def test_sin_concesion_toma_y_firma(self):
+        self.registrar("claude", "alguno", "ses-1")
+        with entorno_limpio(), doblar_sesion(("alguno", "ses-1")), \
+                patch("harness.proceso_sesion", return_value=4242), \
+                self.doblar_reloj({4242: "I-1"}):
+            self.assertEqual(puerto.sesion_registrada(self.root, "claude"),
+                             ("alguno", "ses-1"))
+        self.assertEqual(self.entrada("claude")["proceso"],
+                         {"pid": 4242, "inicio": "I-1"})
+
+    def test_dueno_propio_firma_sin_reescribir(self):
+        self.registrar("claude", "alguno", "ses-1", {"pid": 4242, "inicio": "I-1"})
+        antes = self.crudo()
+        with entorno_limpio(), doblar_sesion(("alguno", "ses-1")), \
+                patch("harness.proceso_sesion", return_value=4242), \
+                self.doblar_reloj({4242: "I-1"}):
+            self.assertEqual(puerto.sesion_registrada(self.root, "claude"),
+                             ("alguno", "ses-1"))
+        self.assertEqual(self.crudo(), antes)
+
+    def test_dueno_vivo_ajeno_rechaza_sin_escribir(self):
+        self.registrar("claude", "alguno", "ses-1", {"pid": 111, "inicio": "I-VIEJO"})
+        antes = self.crudo()
+        with entorno_limpio(), doblar_sesion(("alguno", "ses-1")), \
+                patch("harness.proceso_sesion", return_value=222), \
+                self.doblar_reloj({222: "I-NUEVO", 111: "I-VIEJO"}):
+            with self.assertRaises(ValueError) as ctx:
+                puerto.sesion_registrada(self.root, "claude")
+        texto = str(ctx.exception)
+        self.assertIn("111", texto)  # nombra el pid dueño
+        self.assertIn("solo el dueño", texto)
+        for prohibido in PROHIBIDOS:
+            self.assertNotIn(prohibido, texto)
+        self.assertEqual(self.crudo(), antes)
+
+    def test_dueno_muerto_toma_concesion(self):
+        self.registrar("claude", "alguno", "ses-1", {"pid": 111, "inicio": "I-VIEJO"})
+        with entorno_limpio(), doblar_sesion(("alguno", "ses-1")), \
+                patch("harness.proceso_sesion", return_value=222), \
+                self.doblar_reloj({222: "I-NUEVO", 111: None}):
+            self.assertEqual(puerto.sesion_registrada(self.root, "claude"),
+                             ("alguno", "ses-1"))
+        self.assertEqual(self.entrada("claude")["proceso"],
+                         {"pid": 222, "inicio": "I-NUEVO"})
+
+    def test_pid_reciclado_no_hereda_concesion(self):
+        self.registrar("claude", "alguno", "ses-1", {"pid": 111, "inicio": "I-VIEJO"})
+        with entorno_limpio(), doblar_sesion(("alguno", "ses-1")), \
+                patch("harness.proceso_sesion", return_value=111), \
+                self.doblar_reloj({111: "I-NUEVO"}):
+            self.assertEqual(puerto.sesion_registrada(self.root, "claude"),
+                             ("alguno", "ses-1"))
+        self.assertEqual(self.entrada("claude")["proceso"],
+                         {"pid": 111, "inicio": "I-NUEVO"})
+
+    def test_sin_proceso_reconocible_rechaza(self):
+        self.registrar("claude", "alguno", "ses-1")
+        antes = self.crudo()
+        with entorno_limpio(), doblar_sesion(("alguno", "ses-1")), \
+                patch("harness.proceso_sesion", return_value=None):
+            with self.assertRaisesRegex(ValueError, "sin proceso reconocible"):
+                puerto.sesion_registrada(self.root, "claude")
+        self.assertEqual(self.crudo(), antes)
+
+    def test_inicio_no_observable_rechaza_sin_escribir(self):
+        self.registrar("claude", "alguno", "ses-1")
+        antes = self.crudo()
+        with entorno_limpio(), doblar_sesion(("alguno", "ses-1")), \
+                patch("harness.proceso_sesion", return_value=4242), \
+                self.doblar_reloj({4242: None}):
+            with self.assertRaises(ValueError) as ctx:
+                puerto.sesion_registrada(self.root, "claude")
+        self.assertIn("solo el dueño", str(ctx.exception))
+        self.assertEqual(self.crudo(), antes)
+
+    def test_rechazos_no_sugieren_comandos(self):
+        self.registrar("claude", "alguno", "ses-1", {"pid": 111, "inicio": "I-VIEJO"})
+        with entorno_limpio(), doblar_sesion(("alguno", "ses-1")), \
+                patch("harness.proceso_sesion", return_value=222), \
+                self.doblar_reloj({222: "I-NUEVO", 111: "I-VIEJO"}):
+            with self.assertRaises(ValueError) as ctx:
+                puerto.sesion_registrada(self.root, "claude")
+        dueno = str(ctx.exception)
+        with entorno_limpio(), doblar_sesion(("alguno", "ses-1")), \
+                patch("harness.proceso_sesion", return_value=None):
+            with self.assertRaises(ValueError) as ctx:
+                puerto.sesion_registrada(self.root, "claude")
+        sin_proceso = str(ctx.exception)
+        for texto in (dueno, sin_proceso):
+            self.assertIn("solo el dueño", texto)
+            for prohibido in PROHIBIDOS:
+                self.assertNotIn(prohibido, texto)
+
+    def test_entrada_legada_toma_concesion(self):
+        Path(self.root, ".pm-sessions.json").write_text(
+            json.dumps({"claude": "ses-1"}), encoding="utf-8")
+        with entorno_limpio(), doblar_sesion(("opencode", "ses-1")), \
+                patch("harness.proceso_sesion", return_value=4242), \
+                self.doblar_reloj({4242: "I-1"}):
+            self.assertEqual(puerto.sesion_registrada(self.root, "claude"),
+                             ("opencode", "ses-1"))
+        entrada = self.entrada("claude")
+        self.assertEqual(entrada["proceso"], {"pid": 4242, "inicio": "I-1"})
+        self.assertEqual((entrada["harness"], entrada["id"]), ("opencode", "ses-1"))
+
+    def test_concesion_pregunta_solo_al_adapter_verificado(self):
+        # Sesión anidada (opencode bajo claude): el pid ajeno de otro
+        # adapter no se toma como propio.
+        self.registrar("claude", "claude", "ses-1")
+        vistos = {}
+        def fake_proceso_sesion(harness=None, **kw):
+            vistos["harness"] = harness
+            return 4242
+        with entorno_limpio(), doblar_sesion(("claude", "ses-1")), \
+                patch("harness.proceso_sesion", side_effect=fake_proceso_sesion), \
+                self.doblar_reloj({4242: "I-1"}):
+            self.assertEqual(puerto.sesion_registrada(self.root, "claude"),
+                             ("claude", "ses-1"))
+        self.assertEqual(vistos.get("harness"), "claude")
 
 
 if __name__ == "__main__":
