@@ -16,6 +16,31 @@ from .nucleo import DECISIONES, _ancestor, _commit, _entry, _integrated, _report
 
 
 
+def _linea_atrasada_sin_conflicto(project: str | None, head: str | None) -> str | None:
+    """Línea del aviso «PR listo» para una PR atrasada sin conflicto, o None.
+
+    PR-ATRASADA-AVISO: si el head registrado no contiene origin/main y la
+    fusión previa no tiene conflicto, quien firma no debe pedir sincronizar:
+    `aprobar` la mergea (regate incremental si hay solape). Con el head al
+    día o con conflicto no hay línea. Fail-safe: sin repo git, sin
+    origin/main o sin poder pre-chequear la fusión, no hay línea (el aviso
+    queda como antes).
+    """
+    if not project or not head:
+        return None
+    try:
+        main = git(project, "rev-parse", "refs/remotes/origin/main")
+        if _ancestor(project, main, head):
+            return None
+        limpia, _, _ = _previa_fusion(project, main, head)
+    except ValueError:
+        return None
+    if not limpia:
+        return None
+    return ("atrasada sin conflicto: firma; mergear la integra "
+            "(regate incremental si hay solape). No pidas sincronizar.")
+
+
 def _avisar_pr_al_po(root: str, entry: dict, data: dict) -> str | None:
     """El aviso «PR listo» lo emite registrar-pr a quien firma, no el PM a mano (dueño, 2026-11-13).
 
@@ -48,13 +73,15 @@ def _avisar_pr_al_po(root: str, entry: dict, data: dict) -> str | None:
         alcance = f"(pedidos {', '.join(pedidos)}, " if pedidos else f"(pedido {entry['id']}, "
     else:
         alcance = f"(pedido {entry['id']}, "
+    aviso_atrasada = _linea_atrasada_sin_conflicto(entry.get("project"), data.get("pr_head"))
     texto = (f"[encargo] PR listo para revisión: https://github.com/{data['pr_repo']}/pull/{data['pr']} "
              f"{alcance}head {data['pr_head'][:12]}, revisado por {entry.get('pm') or 'el PM'}). "
              f"Reporte: {reporte or 'sin ticket en gestión'}. "
              + (f"Decisiones fuera del ticket: {decisiones} " if decisiones else "")
              + (f"Qué mirar con sesión: {mirar} " if mirar else "")
              + f"Preview: python3 {Path(__file__).resolve()} preview {root} --pr {data['pr']}. "
-             f"Este aviso no autoriza el merge. {token}")
+             + (f"{aviso_atrasada} " if aviso_atrasada else "")
+             + f"Este aviso no autoriza el merge. {token}")
     ui = _ui_de_pr(root, data["pr"])
     firmas = politica(entry["project"], ui=(ui is not False))
     mid = None
