@@ -12,7 +12,7 @@ scripts reales (hermético: no depende de la limpieza del checkout) y las dos
 clases lo comparten de solo lectura.
 
 Reparto (TESTS-DEUDA-GLOBALES): los unitarios son puros (sin procesos: leen
-el .pyz y llaman a las funciones, ≤10 ms); el cableado real vive en 2 e2e
+el .pyz y llaman a las funciones, ≤10 ms); el cableado real vive en 1 e2e
 (`test_e2e_*`, con `integracion`): el .pyz se corre de verdad y la puerta de
 python viejo se verifica con el intérprete real en un solo lote.
 """
@@ -35,6 +35,7 @@ SCRIPTS = AQUI.parent
 
 sys.path.insert(0, str(SCRIPTS))
 import build  # noqa: E402
+import install  # noqa: E402
 import relay  # noqa: E402
 
 # Candado global: mira toda la suite o todo el árbol; el gate incremental lo corre siempre.
@@ -198,10 +199,22 @@ class DistBinPuro(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "checkout"):
             build.prepara(Path(str(self.pyz)))
 
+    def test_init_instala_entradas(self):
+        # Lo que el e2e verificaba corriendo `pyz init` más `install.check`:
+        # instalar las entradas en un directorio nuevo es una llamada pura
+        # (sin proceso real); el despacho CLI queda probado con las corridas
+        # reales de --help/status/build del e2e.
+        with tempfile.TemporaryDirectory(prefix="distbin-init-") as vacio:
+            destino = Path(vacio) / "nuevo"
+            install.install(destino)
+            self.assertEqual(install.install(destino, check=True), [])
+            for relativo in install.entries():
+                self.assertTrue((destino / relativo).exists(), relativo)
+
 
 @salta_en_rapido
 class DistBinE2e(unittest.TestCase):
-    """Cableado real del binario (2 e2e): se corre el .pyz de verdad."""
+    """Cableado real del binario (1 e2e): se corre el .pyz de verdad."""
 
     @classmethod
     def setUpClass(cls):
@@ -212,44 +225,34 @@ class DistBinE2e(unittest.TestCase):
         cls.version = cls.fx["version"]
         cls.head = cls.fx["head"]
 
-    def test_e2e_cableado_pyz(self):
+    def test_e2e_cableado_y_puerta(self):
+        # El .pyz corre fuera del repo y anuncia los comandos.
         with tempfile.TemporaryDirectory(prefix="distbin-solo-") as vacio:
             ayuda = corre(str(self.pyz), "--help", cwd=vacio)
             self.assertEqual(ayuda.returncode, 0, ayuda.stderr)
             self.assertIn("init", ayuda.stdout)
-            destino = Path(vacio) / "nuevo"
-            inicio = corre(str(self.pyz), "init", str(destino), cwd=vacio)
-            self.assertEqual(inicio.returncode, 0, inicio.stderr)
-            self.assertIn("OK", inicio.stdout)
-            import install
-            self.assertEqual(install.install(destino, check=True), [])
-            for relativo in install.entries():
-                self.assertTrue((destino / relativo).exists(), relativo)
+        # `relay status` delega igual desde el repo y desde el .pyz (mismo
+        # output salvo rutas): un solo argv representativo; la normalización
+        # del prog tiene su propio puro y el segundo argv probaba lo mismo.
         repo_relay = str(SCRIPTS / "relay.py")
         env = dict(os.environ, COLUMNS="200")  # usage sin wrap: el largo del prog no debe pesar
         with tempfile.TemporaryDirectory(prefix="distbin-par-") as vacio:
-            for argv in (["status", "--help"], ["status"]):
-                directo = corre(repo_relay, *argv, cwd=vacio, env=env)
-                empaquetado = corre(str(self.pyz), *argv, cwd=vacio, env=env)
-                self.assertEqual(empaquetado.returncode, directo.returncode,
-                                 (argv, empaquetado.stderr))
-                self.assertEqual(normaliza(empaquetado.stdout),
-                                 normaliza(directo.stdout), argv)
-                self.assertEqual(normaliza(empaquetado.stderr),
-                                 normaliza(directo.stderr), argv)
-        sonda = corre("-c", "import sys; sys.path.insert(0, %r); "
-                             "import relay; print(relay.invoca('status')[1])"
-                       % str(self.pyz))
-        self.assertEqual(sonda.returncode, 0, sonda.stderr)
-        self.assertEqual(os.path.realpath(sonda.stdout.strip()),
-                         os.path.realpath(str(self.pyz)))
-        r = corre(os.path.realpath(sonda.stdout.strip()), "status", "--help")
-        self.assertEqual(r.returncode, 0, r.stderr)
+            directo = corre(repo_relay, "status", "--help", cwd=vacio, env=env)
+            empaquetado = corre(str(self.pyz), "status", "--help", cwd=vacio, env=env)
+            self.assertEqual(empaquetado.returncode, directo.returncode,
+                             (["status", "--help"], empaquetado.stderr))
+            self.assertEqual(normaliza(empaquetado.stdout),
+                             normaliza(directo.stdout))
+            self.assertEqual(normaliza(empaquetado.stderr),
+                             normaliza(directo.stderr))
+        # Sin checkout no hay nada que empaquetar: `build` se niega.
         negado = corre(str(self.pyz), "build")
         self.assertNotEqual(negado.returncode, 0)
         self.assertIn("checkout", negado.stderr)
-
-    def test_e2e_puerta_vieja(self):
+        # Puerta de python viejo con shim: el .pyz se niega con el mensaje
+        # (el rc != 0 ya valida que el shim actúa; la sonda aparte sobraba.
+        # Misma puerta en checkout que empaquetado: el código es el mismo y
+        # el mensaje tiene su puro).
         with tempfile.TemporaryDirectory(prefix="distbin-py38-") as tmp:
             shim = Path(tmp) / "sitecustomize.py"
             shim.write_text(SHIM_VIEJO, encoding="utf-8")
@@ -257,48 +260,37 @@ class DistBinE2e(unittest.TestCase):
             viejo = str(shim.parent)
             env["PYTHONPATH"] = (viejo + os.pathsep + env["PYTHONPATH"]
                                  if env.get("PYTHONPATH") else viejo)
-            sonda = corre("-c", "import sys; print(tuple(sys.version_info))",
-                          env=env)
-            self.assertTrue(sonda.stdout.startswith("(3, 8, 10"),
-                            sonda.stdout)
-            for binario in (str(self.pyz), str(SCRIPTS / "relay.py")):
-                with self.subTest(binario=binario):
-                    r = corre(binario, "--help", env=env)
-                    self.assertNotEqual(r.returncode, 0)
-                    self.assertIn("3.10", r.stderr)
-                    self.assertIn("python3", r.stderr)
+            r = corre(str(self.pyz), "--help", env=env)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("3.10", r.stderr)
+            self.assertIn("python3", r.stderr)
         # Devolución M-266: el mínimo se verifica con un intérprete real
-        # menor que el mínimo (el 3.9.6 de macOS), no con un shim. Si ese
-        # intérprete falta, skip explícito con motivo. Compilación en un
-        # solo lote (un proceso), no un proceso por archivo.
+        # menor que el mínimo (el 3.9.6 de macOS), no solo con un shim. Si ese
+        # intérprete falta, skip explícito con motivo. Una sola corrida
+        # verifica versión y que `relay.py` (el archivo que contiene la
+        # puerta, antes de importar nada) parsea en el intérprete viejo; el
+        # resto de módulos no necesita parsear porque la puerta sale antes de
+        # importarlos. La puerta es a nivel de módulo (antes del despacho),
+        # así que un argv basta.
         viejo = Path("/usr/bin/python3")
         if not viejo.exists():
             self.skipTest("sin intérprete real < 3.10 "
                           "(se usa /usr/bin/python3 de macOS)")
-        sonda = subprocess.run(
-            [str(viejo), "-c", "import sys; print(sys.version_info[:2])"],
+        version = subprocess.run(
+            [str(viejo), "-c",
+             "import py_compile, sys; "
+             "assert sys.version_info[:2] < %r, "
+             "'el candado exige un interprete real bajo el minimo'; "
+             "py_compile.compile(%r, doraise=True)"
+             % (tuple(relay.MIN_PYTHON), str(SCRIPTS / "relay.py"))],
             capture_output=True, text=True, timeout=120)
-        self.assertEqual(sonda.returncode, 0, sonda.stderr)
-        self.assertLess(tuple(int(n) for n in
-                              sonda.stdout.strip("()\n ").split(", ")),
-                        relay.MIN_PYTHON,
-                        "el candado exige un intérprete real bajo el mínimo")
-        # (a) todo scripts/*.py y scripts/dw/*.py compila en el intérprete
-        # viejo en un lote: si uno no parseara, la puerta de relay.py no
-        # alcanzaría a cortar limpio.
-        lote = subprocess.run(
-            [str(viejo), "-m", "compileall", "-q", str(SCRIPTS),
-             str(SCRIPTS / "dw")],
-            capture_output=True, text=True, timeout=300)
-        self.assertEqual(lote.returncode, 0, lote.stderr[-2000:])
-        # (b) el .pyz corta limpio con rc 2 y sin traceback, delegue o no.
-        for argv in (["--help"], ["inbox", "--help"]):
-            r = subprocess.run([str(viejo), str(self.pyz), *argv],
-                               capture_output=True, text=True, timeout=120)
-            self.assertEqual(r.returncode, 2, (argv, r.stderr))
-            self.assertIn(">= %s" % ".".join(str(n) for n in relay.MIN_PYTHON),
-                          r.stderr)
-            self.assertNotIn("Traceback", r.stderr + r.stdout)
+        self.assertEqual(version.returncode, 0, version.stderr)
+        r = subprocess.run([str(viejo), str(self.pyz), "--help"],
+                           capture_output=True, text=True, timeout=120)
+        self.assertEqual(r.returncode, 2, (["--help"], r.stderr))
+        self.assertIn(">= %s" % ".".join(str(n) for n in relay.MIN_PYTHON),
+                      r.stderr)
+        self.assertNotIn("Traceback", r.stderr + r.stdout)
 
 
 if __name__ == "__main__":

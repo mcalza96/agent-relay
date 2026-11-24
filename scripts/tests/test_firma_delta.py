@@ -9,8 +9,8 @@
 
 Reparto (TESTS-DEUDA-GLOBALES): los 6 unitarios son puros (sin git: el
 patch-id se sustituye por un doble y solo hay E/S de archivos, ≤10 ms); el
-cableado real con git vive en 2 e2e (`test_e2e_*`, con `integracion`) que
-comparten un repo plantilla por clase y copian por test.
+cableado real con git vive en 1 e2e (`test_e2e_*`, con `integracion`) que
+comparte un repo plantilla por clase y copia por test.
 """
 import json
 import os
@@ -124,7 +124,7 @@ class FirmaDeltaPuro(unittest.TestCase):
 
 @integracion
 class FirmaDeltaE2e(unittest.TestCase):
-    """Cableado real con git (2 e2e): plantilla por clase, copia por test."""
+    """Cableado real con git (1 e2e): plantilla por clase, copia por test."""
 
     @classmethod
     def setUpClass(cls):
@@ -193,7 +193,8 @@ class FirmaDeltaE2e(unittest.TestCase):
         assert r.returncode == 0, r.stderr
         return r.stdout.split()[0]
 
-    def test_e2e_herencia_mismo_delta(self):
+    def test_e2e_herencia_y_seguridad(self):
+        # Herencia con mismo delta: la firma sobre A autoriza B.
         firmar(self.gestion, self.sha_a, "po", "tecnica")
         filas = aprobaciones.exigir(str(self.project), str(self.raiz),
                                     PR, self.sha_b) or []
@@ -201,8 +202,7 @@ class FirmaDeltaE2e(unittest.TestCase):
         for fila in filas:
             self.assertEqual(fila["sha"], self.sha_a)
             self.assertIn(HEREDADA.format(self.sha_a[:12]), fila.get("heredada", ""))
-
-    def test_e2e_seguridad_linea_nueva_no_hereda(self):
+        # Seguridad: una línea más en el delta cambia el patch-id y NO hereda.
         (self.project / "delta.txt").write_text(
             "linea 1\nlinea 2\nlinea 3\n", encoding="utf-8")
         git(self.project, "add", ".")
@@ -210,7 +210,6 @@ class FirmaDeltaE2e(unittest.TestCase):
         sha_c = git(self.project, "rev-parse", "HEAD")
         self.assertNotEqual(self.patch_id(self.project, self.sha_a),
                             self.patch_id(self.project, sha_c))
-        firmar(self.gestion, self.sha_a, "po", "tecnica")
         with self.assertRaisesRegex(ValueError, "faltan aprobaciones"):
             aprobaciones.exigir(str(self.project), str(self.raiz), PR, sha_c)
 
