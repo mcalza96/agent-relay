@@ -162,6 +162,50 @@ class TestGates(Base):
         r = observa.observa_gates(GATES)
         self.assertEqual(r["sin_reporte"], 1)
 
+    def _g(self, **cambios):
+        base = {"inicio": "2026-11-19T20:14:06-03:00", "proyecto": "p",
+                "ticket": None, "pr": None, "duracion_s": 128,
+                "resultado": "rojo", "carga_1m": 3.84}
+        base.update(cambios)
+        return base
+
+    def test_cache_no_suma_rojo(self):
+        filas = [self._g(resultado="cache"), self._g(resultado="rojo")]
+        r = observa.observa_gates(filas)
+        self.assertEqual(r["rojos"], 1)
+
+    def test_ok_incremental_no_suma_rojo(self):
+        filas = [self._g(resultado="ok-incremental",
+                         etapa="incremental"),
+                 self._g(resultado="rojo")]
+        self.assertEqual(observa.observa_gates(filas)["rojos"], 1)
+
+    def test_rojo_sin_fix_no_suma_rojo(self):
+        filas = [self._g(resultado="rojo", etapa="rojo-sin-fix"),
+                 self._g(resultado="rojo")]
+        self.assertEqual(observa.observa_gates(filas)["rojos"], 1)
+
+    def test_top_fallos_y_rojos_sin_fallos(self):
+        filas = [self._g(resultado="rojo",
+                         fallos=["FAIL: test_x (t.Test.test_x)"]),
+                 self._g(resultado="rojo",
+                         fallos=["FAIL: test_x (t.Test.test_x)"]),
+                 self._g(resultado="rojo")]
+        r = observa.observa_gates(filas)
+        self.assertEqual(r["rojos"], 3)
+        self.assertEqual(r["sin_fallos"], 1)
+        self.assertEqual(r["top_fallos"],
+                         [{"test": "FAIL: test_x (t.Test.test_x)",
+                           "n": 2}])
+
+    def test_arboles_con_rojo_y_verde(self):
+        filas = [self._g(resultado="rojo", tree="aaa"),
+                 self._g(resultado="ok", tree="aaa"),
+                 self._g(resultado="ok", tree="bbb")]
+        r = observa.observa_gates(filas)
+        self.assertEqual(r["arboles"], 2)
+        self.assertEqual(r["arboles_mixtos"], 1)
+
 
 class TestTick(Base):
     def test_omitidos_por_dia_y_tasa(self):
@@ -317,6 +361,21 @@ class TestCli(Base):
     def test_observa_sin_logs_sale_ciego_sin_fallar(self):
         salida = observa.observa(self.gestion)
         self.assertIn("CIEGO", salida)
+
+    def test_observa_flaky_mide_arboles_con_rojo_y_verde(self):
+        filas = [
+            {"inicio": "2026-11-19T17:24:07-03:00", "proyecto": "p",
+             "ticket": "A", "pr": 1, "duracion_s": 100, "resultado": "ok",
+             "tree": "aaa"},
+            {"inicio": "2026-11-19T18:00:00-03:00", "proyecto": "p",
+             "ticket": "B", "pr": 2, "duracion_s": 200, "resultado": "rojo",
+             "fallos": ["FAIL: test_x"], "tree": "aaa"},
+        ]
+        self.escribir(".sesiones/gates.jsonl",
+                     "\n".join(json.dumps(f) for f in filas) + "\n")
+        salida = observa.observa(self.gestion)
+        self.assertIn("18 suite:", salida)
+        self.assertIn("flaky: 1 árboles con rojo y verde de 1", salida)
 
     def test_cli_uso(self):
         buf = io.StringIO()

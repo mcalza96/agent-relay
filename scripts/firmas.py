@@ -7,23 +7,34 @@ Cada detector recibe eventos (o filas ya archivadas) y devuelve una lista de
 `sha1(salida)[:8]` para repetición), nunca la sesión: dos sesiones con la
 misma fricción producen la misma clave y se agregan.
 
-Detectores (PLAN F2):
+Detectores (PLAN F2 + DREAM-PODA):
 
 - `repeticion`: OpenHands StuckDetector escenario 1 (misma acción + misma
-  observación, umbral 3).
-- `uso_cli`: exit != 0 y salida ~ usage|unrecognized|invalid choice.
+  observación, umbral 3). Los comandos de espera no cuentan.
+- `error_herramienta`: la herramienta falló (estado error) o mal uso
+  (exit != 0 con salida de uso); clave = herramienta + tipo. Absorbe a
+  `uso_cli`, que deja de existir como clase aparte.
+- `error_turno`: el turno murió con `data.error`; clave = tipo de error.
 - `bloqueo_guard`: líneas de `inbox/.bloqueos.log` de la sesión que no son de
-  segundo plano (el guard permite `&`: eso no es fricción).
-- `relanzamiento`: mismo ticket con >1 sesión dev.
-- `retrabajo_preview`: encargo `-fix` / "falla en preview" tras una entrega.
+  segundo plano (el guard permite `&`: eso no es fricción). Solo
+  reincidencia (n≥2); la primera vez la cuenta `bloqueo_primera_vez`
+  (0/1 por sesión, el paquete la suma).
 - `compactacion`: conteo de filas type='compaction'.
 
 `archivo_sesiones.metricas()` arma los eventos desde los mensajes archivados,
 por eso las firmas son re-calculables desde el `.gz`.
+
+Helpers compartidos (DREAM-PODA, punto único): `_repo_dream`, `_parse_iso`,
+`_consciente`, `_filas_jsonl` y `_p90` vivían copiados en `dream.py` y
+`observa.py`; quedan acá porque `firmas` ya lo importan los dos (el import
+inverso sería un ciclo).
 """
 from __future__ import annotations
 
+import datetime
 import hashlib
+import json
+import math
 import os
 import re
 import shlex
@@ -37,14 +48,79 @@ class Firma(TypedDict):
     evidencia: list[str]
 
 
+# DREAM-PODA: punto único de los 5 ayudantes que `dream.py` y `observa.py`
+# traían copiados. Se usan como `firmas._parse_iso(...)` (o alias de
+# módulo) para no tocar cada sitio de llamada.
+_DIR_SESIONES = ".sesiones"
+
+
+def _repo_dream() -> str:
+    """Repo que contiene a `scripts/dream.py` (por ruta, no por cwd)."""
+    return os.path.normpath(os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), ".."))
+
+
+def _parse_iso(texto) -> datetime.datetime | None:
+    """datetime del ISO o None si no parsea (acepta `Z` como UTC)."""
+    if not isinstance(texto, str) or not texto.strip():
+        return None
+    try:
+        return datetime.datetime.fromisoformat(
+            texto.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def _consciente(dt: datetime.datetime) -> datetime.datetime:
+    """Naive se asume UTC para poder comparar con inicios con zona."""
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=datetime.timezone.utc)
+    return dt
+
+
+def _filas_jsonl(gestion: str, nombre: str) -> list[dict]:
+    """Filas dict de un jsonl bajo `.sesiones`; ausente = sin filas (aporta 0).
+
+    La gestión sí debe existir (un typo no es «cero filas»). El JSON inválido
+    falla en voz alta, como `_leer_filas` con metricas.jsonl.
+    """
+    if not os.path.isdir(gestion):
+        raise ValueError(f"sin gestión: {gestion}")
+    try:
+        with open(os.path.join(gestion, _DIR_SESIONES, nombre),
+                  encoding="utf-8") as f:
+            lineas = f.read().splitlines()
+    except OSError:
+        return []
+    filas = []
+    for i, linea in enumerate(lineas, 1):
+        if not linea.strip():
+            continue
+        try:
+            fila = json.loads(linea)
+        except ValueError:
+            raise ValueError(f"{nombre} línea {i}: JSON inválido")
+        if isinstance(fila, dict):
+            filas.append(fila)
+    return filas
+
+
+def _p90(vals: list):
+    """p90 por rango más cercano (el elemento, sin interpolación)."""
+    s = sorted(vals)
+    k = math.ceil(0.9 * len(s)) - 1
+    return s[max(0, min(k, len(s) - 1))]
+
+
 _WT = re.compile(r"[^\s'\"]*\.scrum-worktrees/[^\s'\"]*")
 _ABS = re.compile(r"(?:/tmp|/private/tmp|/Users|/home)[^\s'\"]*")
 _USO_CLI = re.compile(
     r"usage:|unrecognized arguments|unexpected (?:positional )?argument|invalid choice",
     re.IGNORECASE,
 )
-_RETRABAJO = re.compile(r"-fix\b|falla en preview", re.IGNORECASE)
-_TICKET = re.compile(r"[\w-]+")
+# Comandos de espera (DREAM-PODA): sondear no es fricción del agente, es
+# espera. Salen de `repeticion` por primera palabra del comando.
+_ESPERA = frozenset({"true", "echo", "ps", "sleep"})
 
 _INTERPRETES = {"python3", "python", "node", "deno", "bun", "bash", "sh"}
 
@@ -112,11 +188,18 @@ def _salida(e: dict) -> str:
 
 
 def repeticion(eventos: list[dict], umbral: int = 3) -> list[Firma]:
-    """Misma acción + misma observación >= umbral (StuckDetector esc. 1)."""
+    """Misma acción + misma observación >= umbral (StuckDetector esc. 1).
+
+    Los comandos de espera (`true`, `echo`, `ps`, `sleep`) no cuentan: el
+    sondeo es espera, no un patrón que se traba.
+    """
     grupos: dict[str, list[dict]] = {}
     for e in eventos:
         cmd = e.get("comando", e.get("accion", ""))
         if not cmd:
+            continue
+        primera = str(cmd).strip().split(None, 1)
+        if primera and primera[0].split("/")[-1] in _ESPERA:
             continue
         clave = f"{normalizar_comando(str(cmd))} obs:{_obs_id(_salida(e))}"
         grupos.setdefault(clave, []).append(e)
@@ -155,23 +238,91 @@ def _clave_cli(cmd: str) -> str:
     return base
 
 
-def uso_cli(eventos: list[dict]) -> list[Firma]:
-    """Exit != 0 con salida de uso inválido; clave = binario + subcomando."""
+def _herramienta_evento(e: dict) -> str:
+    """Herramienta del evento para `error_herramienta`.
+
+    Shell: binario + subcomando (`_clave_cli`, lo que era la clave de
+    `uso_cli`); el resto: el nombre de la herramienta (`edit`, ...).
+    """
+    if (e.get("herramienta") or "").split(":")[0] in ("shell", "bash"):
+        return _clave_cli(str(e.get("comando", e.get("accion", ""))))
+    if e.get("herramienta"):
+        return str(e["herramienta"])
+    cmd = str(e.get("comando", e.get("accion", "")))
+    return cmd.strip().split(None, 1)[0] if cmd.strip() else ""
+
+
+_BLOQUEADO_RE = re.compile(r"bloqueado:\s*([A-Za-z0-9][A-Za-z0-9_-]*)")
+
+
+def _tipo_herramienta(salida: str, error: str, exit) -> str:
+    """Tipo normalizado del fallo: lo que se repite entre sesiones."""
+    texto = f"{error or ''} {salida or ''}"
+    if "Could not find oldString" in texto:
+        return "oldString"
+    if "No changes to apply" in texto:
+        return "sin-cambios"
+    if "matches for oldString" in texto:
+        return "oldstring-multiple"
+    if _USO_CLI.search(texto):
+        return "uso"
+    m = _BLOQUEADO_RE.search(texto)
+    if m:
+        return f"bloqueo-{m.group(1)}"
+    if isinstance(exit, int) and exit not in (None, 0):
+        return f"exit-{exit}"
+    return "error"
+
+
+def error_herramienta(eventos: list[dict]) -> list[Firma]:
+    """La herramienta falló: estado error, o exit != 0 con salida de uso.
+
+    Clave = herramienta + tipo. Absorbe a `uso_cli` (tipo `uso`); un
+    comando que falla (pytest rojo, exit 1) no es un fallo de la
+    herramienta y no cuenta.
+    """
     grupos: dict[str, list[dict]] = {}
     for e in eventos:
-        if e.get("exit") in (None, 0):
+        if not isinstance(e, dict):
             continue
-        if not _USO_CLI.search(_salida(e)):
+        salida = _salida(e)
+        error = e.get("error") if isinstance(e.get("error"), str) else ""
+        exit = e.get("exit")
+        if not error and not (exit not in (None, 0)
+                              and _USO_CLI.search(f"{error} {salida}")):
             continue
-        clave = _clave_cli(str(e.get("comando", e.get("accion", ""))))
-        if clave:
-            grupos.setdefault(clave, []).append(e)
+        herramienta = _herramienta_evento(e)
+        if not herramienta:
+            continue
+        clave = f"{herramienta}:{_tipo_herramienta(salida, error, exit)}"
+        grupos.setdefault(clave, []).append(e)
     return [{
-        "clase": "uso_cli",
+        "clase": "error_herramienta",
         "clave": clave,
         "n": len(items),
-        "evidencia": [_salida(i)[:120] for i in items[:3]],
+        "evidencia": [_salida(i)[:120] or
+                      (i.get("error") or "")[:120] for i in items[:3]],
     } for clave, items in sorted(grupos.items())]
+
+
+def error_turno(errores) -> list[Firma]:
+    """El turno murió con `data.error`: clave = tipo de error.
+
+    `errores` = tipos (`provider.go-limit`, `aborted`, ...) de los mensajes
+    de la sesión; cada tipo agrupa en una firma con su conteo.
+    """
+    grupos: dict[str, int] = {}
+    for err in errores or []:
+        tipo = err.get("type") if isinstance(err, dict) else err
+        if not isinstance(tipo, str) or not tipo.strip():
+            continue
+        grupos[tipo] = grupos.get(tipo, 0) + 1
+    return [{
+        "clase": "error_turno",
+        "clave": tipo,
+        "n": n,
+        "evidencia": [],
+    } for tipo, n in sorted(grupos.items())]
 
 
 _LINEA_BLOQUEO = re.compile(r'(\S+)\s+(\S+)\s+"((?:[^"\\]|\\.)*)"\s+(\S+)(.*)$')
@@ -218,7 +369,7 @@ def bloqueo_no_parsean(bloqueos_log, sid: str | None = None) -> int:
 
 
 def bloqueo_guard(bloqueos_log, sid: str | None = None) -> list[Firma]:
-    """Líneas del guard de esa sesión, sin las de regla segundo-plano.
+    """Reincidencias del guard en la sesión (n≥2), sin las de segundo plano.
 
     Clave = regla del guard (punto único: `normalizar_clave_bloqueo`).
     Solo valen reglas del catálogo (`REGLAS_GUARD`): una regla desconocida
@@ -227,6 +378,8 @@ def bloqueo_guard(bloqueos_log, sid: str | None = None) -> list[Firma]:
     El comando queda como ejemplo en la evidencia (hasta 3): cada línea
     bloqueada cuenta en `n` (instancias distintas sí cuentan), pero no
     parte la firma (el mismo patrón relanzado no la duplica).
+    Una sola línea es el guard funcionando (primera vez): no genera firma;
+    la cuenta `bloqueo_primera_vez`.
     """
     if isinstance(bloqueos_log, str):
         lineas = bloqueos_log.splitlines()
@@ -251,42 +404,36 @@ def bloqueo_guard(bloqueos_log, sid: str | None = None) -> list[Firma]:
         "clave": clave,
         "n": len(items),
         "evidencia": items[:3],
-    } for clave, items in sorted(grupos.items())]
+    } for clave, items in sorted(grupos.items()) if len(items) >= 2]
 
 
-def relanzamiento(ticket: str | None, sesiones: list) -> list[Firma]:
-    """Mismo ticket con >1 sesión dev: la clave es el ticket, no la sesión."""
-    if not ticket:
-        return []
-    ids = sorted({s.get("gen_ai.conversation.id", s) if isinstance(s, dict) else s
-                  for s in sesiones})
-    if len(ids) < 2:
-        return []
-    return [{"clase": "relanzamiento", "clave": ticket, "n": len(ids),
-             "evidencia": ids[:3]}]
-
-
-def retrabajo_preview(metricas: list[dict], reportes: list) -> list[Firma]:
-    """Encargo `-fix` / "falla en preview" tras una entrega del mismo ticket."""
-    entregados = {f.get("ticket") for f in metricas if f.get("ticket")}
-    grupos: dict[str, list[str]] = {}
-    for r in reportes:
-        texto = r.get("texto", r) if isinstance(r, dict) else r
-        texto = str(texto or "")
-        if not _RETRABAJO.search(texto):
+def _lineas_sesion(bloqueos_log, sid: str | None) -> list[tuple[str, str]]:
+    """(cmd, regla) del catálogo de la sesión, sin segundo plano."""
+    if isinstance(bloqueos_log, str):
+        lineas = bloqueos_log.splitlines()
+    else:
+        lineas = list(bloqueos_log or [])
+    out = []
+    for linea in lineas:
+        parsed = _linea_bloqueo(linea)
+        if parsed is None:
             continue
-        tickets = set(_TICKET.findall(texto)) & entregados
-        ticket = next((t for t in sorted(tickets)), None)
-        if ticket is None and len(entregados) == 1:
-            ticket = next(iter(entregados))
-        if ticket is not None:
-            grupos.setdefault(ticket, []).append(texto[:200])
-    return [{
-        "clase": "retrabajo_preview",
-        "clave": ticket,
-        "n": len(items),
-        "evidencia": items[:3],
-    } for ticket, items in sorted(grupos.items())]
+        lsid, cmd, regla = parsed
+        if sid is not None and lsid != sid:
+            continue
+        if regla == "segundo-plano" or regla not in REGLAS_GUARD:
+            continue
+        out.append((cmd, regla))
+    return out
+
+
+def bloqueo_primera_vez(bloqueos_log, sid: str | None = None) -> int:
+    """1 si la sesión tiene exactamente una línea del guard (primera vez).
+
+    El guard funcionando a la primera no es fricción: no genera firma y el
+    paquete lo suma como tasa (primera vez / sesiones).
+    """
+    return 1 if len(_lineas_sesion(bloqueos_log, sid)) == 1 else 0
 
 
 def compactacion(eventos) -> list[Firma]:
@@ -299,36 +446,3 @@ def compactacion(eventos) -> list[Firma]:
     if n < 1:
         return []
     return [{"clase": "compactacion", "clave": "compaction", "n": n, "evidencia": []}]
-
-
-# DREAM-ATIPICOS §2 (dueño, M-213): catálogo cerrado de causas de atípicos.
-# Punto único: se extiende aquí, no en cada informe. `origen_causa` deriva el
-# origen (el agente no lo escribe: un dato menos para equivocarse); `otra`
-# exige `descripcion` y queda sin origen (la clasifica el PM al crearla).
-CLASE_ATIPICO = "atipico"
-
-CAUSAS_RELAY = frozenset({
-    "candado",
-    "gate-lento-relay",
-    "wake",
-    "lanzador",
-    "carga-maquina",
-})
-
-CAUSAS_PROYECTO = frozenset({
-    "ticket-grande",
-    "tests-lentos",
-    "tests-fragiles",
-    "archivo-caliente",
-    "dependencia",
-})
-
-CAUSAS_ATIPICO = CAUSAS_RELAY | CAUSAS_PROYECTO | frozenset({"otra"})
-
-_ORIGEN_CAUSA = ({c: "agent-relay" for c in CAUSAS_RELAY}
-                 | {c: "proyecto" for c in CAUSAS_PROYECTO})
-
-
-def origen_causa(causa: str | None) -> str | None:
-    """Origen derivado de la causa, o None si no se puede derivar (`otra`)."""
-    return _ORIGEN_CAUSA.get(causa) if isinstance(causa, str) else None

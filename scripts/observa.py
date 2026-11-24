@@ -5,10 +5,9 @@ Movimiento puro desde `scripts/dream.py` (OBSERVA-TABLA, post-116): las
 funciones `observa_*` y `observa` vivían en `dream.py` y se movieron acá
 sin cambios; en `dream.py` queda solo la fila de DESPACHO. Los ayudantes
 genéricos (`_repo_dream`, `_parse_iso`, `_consciente`, `_filas_jsonl`,
-`_p90`) y las constantes (`DIR`, `GATES`) se copian tal cual de `dream.py`
-para que este módulo sea autocontenido: `dream.py` lo importa para la
-fila (`import observa as observa_mod`) y el import inverso sería un
-ciclo (el test `import observa` primero rompería la tabla).
+`_p90`) viven en `firmas.py` (punto único DREAM-PODA, antes copiados acá
+y en `dream.py`): se usan como `firmas._parse_iso(...)` (o alias de
+módulo) para no tocar cada sitio de llamada.
 """
 
 from __future__ import annotations
@@ -16,7 +15,6 @@ from __future__ import annotations
 import datetime
 import glob
 import json
-import math
 import os
 import re
 import statistics
@@ -27,62 +25,12 @@ import firmas
 DIR = ".sesiones"
 GATES = "gates.jsonl"
 
-
-def _repo_dream() -> str:
-    """Repo que contiene a `scripts/dream.py` (por ruta, no por cwd)."""
-    return os.path.normpath(os.path.join(
-        os.path.dirname(os.path.abspath(__file__)), ".."))
-
-
-def _parse_iso(texto) -> datetime.datetime | None:
-    """datetime del ISO o None si no parsea (acepta `Z` como UTC)."""
-    if not isinstance(texto, str) or not texto.strip():
-        return None
-    try:
-        return datetime.datetime.fromisoformat(
-            texto.strip().replace("Z", "+00:00"))
-    except ValueError:
-        return None
-
-
-def _consciente(dt: datetime.datetime) -> datetime.datetime:
-    """Naive se asume UTC para poder comparar con inicios con zona."""
-    if dt.tzinfo is None:
-        return dt.replace(tzinfo=datetime.timezone.utc)
-    return dt
-
-
-def _filas_jsonl(gestion: str, nombre: str) -> list[dict]:
-    """Filas dict de un jsonl bajo `.sesiones`; ausente = sin filas (aporta 0).
-
-    La gestión sí debe existir (un typo no es «cero filas»). El JSON inválido
-    falla en voz alta, como `_leer_filas` con metricas.jsonl.
-    """
-    if not os.path.isdir(gestion):
-        raise ValueError(f"sin gestión: {gestion}")
-    try:
-        with open(os.path.join(gestion, DIR, nombre), encoding="utf-8") as f:
-            lineas = f.read().splitlines()
-    except OSError:
-        return []
-    filas = []
-    for i, linea in enumerate(lineas, 1):
-        if not linea.strip():
-            continue
-        try:
-            fila = json.loads(linea)
-        except ValueError:
-            raise ValueError(f"{nombre} línea {i}: JSON inválido")
-        if isinstance(fila, dict):
-            filas.append(fila)
-    return filas
-
-
-def _p90(vals: list):
-    """p90 por rango más cercano (el elemento, sin interpolación)."""
-    s = sorted(vals)
-    k = math.ceil(0.9 * len(s)) - 1
-    return s[max(0, min(k, len(s) - 1))]
+# DREAM-PODA: punto único en `firmas` (antes copiados acá y en `dream.py`).
+_repo_dream = firmas._repo_dream
+_parse_iso = firmas._parse_iso
+_consciente = firmas._consciente
+_filas_jsonl = firmas._filas_jsonl
+_p90 = firmas._p90
 
 
 # OBSERVA § (dueño, ticket OBSERVA): `dream.py observa <gestion>` calcula los
@@ -179,8 +127,62 @@ def observa_bloqueos(texto: str | None) -> dict | None:
             "inbox_read": inbox_py, "no_parsean": noparse}
 
 
+# Rojos reales (DREAM-PODA): el gate falló de verdad. No cuentan `cache`
+# (no corrió), `ok-incremental` (pasó por reuso) ni `rojo-sin-fix` (ese
+# flujo mide cobertura, no el gate), ni filas sin resultado.
+_ROJOS_REALES = frozenset({"rojo", "error", "excepcion", "tope"})
+_NO_ROJO = frozenset({"ok", "cache", "ok-incremental"})
+
+
+def _es_rojo_real(fila: dict) -> bool:
+    """Falla real del gate (punto único: tabla, resumen e indicadores)."""
+    if not isinstance(fila, dict):
+        return False
+    if fila.get("etapa") == "rojo-sin-fix":
+        return False
+    resultado = fila.get("resultado")
+    if resultado in _NO_ROJO or resultado is None:
+        return False
+    return resultado in _ROJOS_REALES or isinstance(resultado, str)
+
+
+def gates_resumen(filas: list[dict]) -> dict:
+    """Resumen del gate para el paquete: lee `gates.jsonl`, sin copiarlo.
+
+    Rojos reales (excluye `cache`, `ok-incremental` y `rojo-sin-fix`), top
+    de tests en `fallos`, rojos sin `fallos` y árboles con rojo y verde.
+    """
+    from collections import Counter
+    rojos = [f for f in filas if _es_rojo_real(f)]
+    top: Counter = Counter()
+    sin = 0
+    for f in rojos:
+        fallos = f.get("fallos")
+        if isinstance(fallos, list) and fallos:
+            for t in fallos:
+                top[str(t)[:160]] += 1
+        else:
+            sin += 1
+    por_arbol: dict[str, dict] = {}
+    for f in filas:
+        arbol = f.get("tree") or f.get("arbol")
+        if not arbol:
+            continue
+        g = por_arbol.setdefault(str(arbol), {"ok": 0, "rojo": 0})
+        if _es_rojo_real(f):
+            g["rojo"] += 1
+        elif f.get("resultado") == "ok":
+            g["ok"] += 1
+    mixtos = sum(1 for g in por_arbol.values() if g["ok"] and g["rojo"])
+    return {"rojos": len(rojos), "sin_fallos": sin,
+            "top_fallos": [{"test": t, "n": n}
+                           for t, n in top.most_common(5)],
+            "arboles_mixtos": mixtos, "arboles": len(por_arbol)}
+
+
 def observa_gates(filas: list[dict]) -> dict:
     """Gates desde `gates.jsonl`: volumen, duración, rojos, cola y avisos."""
+    resumen = gates_resumen(filas)
     durs = sorted(f.get("duracion_s") for f in filas
                   if isinstance(f.get("duracion_s"), (int, float))
                   and not isinstance(f.get("duracion_s"), bool))
@@ -195,14 +197,18 @@ def observa_gates(filas: list[dict]) -> dict:
                   and any("sin reporte" in str(a) for a in f["avisos"]))
     return {"n": len(filas),
             "ok": sum(1 for f in filas if f.get("resultado") == "ok"),
-            "rojos": sum(1 for f in filas if f.get("resultado") != "ok"),
+            "rojos": resumen["rojos"],
             "mediana_s": statistics.median(durs) if durs else None,
             "max_s": max(durs) if durs else None,
             "cola_n": len(cola),
-            "cola_rojos": sum(1 for f in cola if f.get("resultado") != "ok"),
+            "cola_rojos": sum(1 for f in cola if _es_rojo_real(f)),
             "cola_mediana_s": (statistics.median(cola_durs)
                                if cola_durs else None),
-            "sin_reporte": sin_rep, "por_dia": por_dia}
+            "sin_reporte": sin_rep, "por_dia": por_dia,
+            "sin_fallos": resumen["sin_fallos"],
+            "top_fallos": resumen["top_fallos"],
+            "arboles_mixtos": resumen["arboles_mixtos"],
+            "arboles": resumen["arboles"]}
 
 
 def observa_ticks(texto: str | None) -> dict | None:
@@ -590,8 +596,11 @@ def observa(gestion: str) -> str:
                             if r != "segundo-plano") or "-"
         L.append(f"2 guard-otras-reglas: {reglas}; "
                  f"no-parsean={bloq['no_parsean']}")
+    top = ", ".join(f"{t['test'][:60]}={t['n']}"
+                    for t in gates["top_fallos"][:3]) or "-"
     L.append(f"3 gate: gates={gates['n']} mediana_s={gates['mediana_s']} "
-             f"max_s={gates['max_s']} rojos={gates['rojos']}; cache: CIEGO "
+             f"max_s={gates['max_s']} rojos={gates['rojos']} "
+             f"(sin_fallos={gates['sin_fallos']} top={top}); cache: CIEGO "
              f"(falta registro de aciertos en mergear/cerrar; registro "
              f"mínimo: fila en gates.jsonl con etapa=gate y cache=hit|miss)")
     L.append(_ciego(4, "candado",
@@ -669,11 +678,16 @@ def observa(gestion: str) -> str:
     if gates["mediana_s"] is None:
         L.append(_ciego(18, "suite", "gates.jsonl",
                         "el gate ya escribe duracion_s por fila"))
-    else:
+    elif not gates["arboles"]:
         L.append(f"18 suite: mediana_s={gates['mediana_s']} "
                  f"max_s={gates['max_s']}; flaky: CIEGO (las filas no traen "
-                 f"el SHA del árbol; registro mínimo: campo arbol=<sha> "
+                 f"el SHA del árbol; registro mínimo: campo tree=<sha> "
                  f"por fila en gates.jsonl)")
+    else:
+        L.append(f"18 suite: mediana_s={gates['mediana_s']} "
+                 f"max_s={gates['max_s']}; "
+                 f"flaky: {gates['arboles_mixtos']} árboles con rojo y verde "
+                 f"de {gates['arboles']}")
     L.append(_ciego(19, "pre-push", "log del hook",
                     "una línea por push rechazado en .pre-push.log: "
                     "`<stamp> rechazo <repo> <motivo>`"))
