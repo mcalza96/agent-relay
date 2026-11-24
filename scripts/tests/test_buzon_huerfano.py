@@ -136,12 +136,12 @@ class GestionEnRepoHermanoTest(unittest.TestCase):
         db.commit()
         os.makedirs(os.path.join(root, ".lanzar"), exist_ok=True)  # lanzar.py anotó al dev
         with open(os.path.join(root, ".lanzar", "log"), "w") as f:
-            f.write(json.dumps({"session": "ses_dev", "pm": "PM-calidad"}) + "\n")
+            f.write(json.dumps({"session": "ses_dev", "pm": "PM-calidad", "project": app}) + "\n")
         wake.detectar_terminados(app, db_path)
         avisos = [m.text for pm in inbox.mailboxes(root) for m in inbox.messages(root, pm)
                   if m.sender == "lanzador"]
         self.assertEqual(len(avisos), 1, avisos)
-        # Sin shas en el aviso: la resolución del repo se prueba igual, sin commits en el texto.
+        self.assertIn('Candados tocados', avisos[0])
         self.assertIn("ses_dev", avisos[0])
         self.assertIn("CAL-1", avisos[0])
         self.assertFalse(hasattr(wake, "repo_of"))  # nada vuelve a sacar el repo del buzón
