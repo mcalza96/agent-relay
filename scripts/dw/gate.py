@@ -14,6 +14,7 @@ import sys
 import tempfile
 import time
 from .nucleo import _ancestor, _commit, _link_modules, git
+from .origen import _registrar_gate  # re-export: cierre.py y registro.py lo importan de aquí
 from .fallos import _RAN_RE, _RESUMEN_RE, _fallos_unittest  # re-export: cierre.py lo importa de aquí
 from .rojo import (_correr_rojo_sin_fix, _m_p_compartidos, _responde_cache_rojo, _soltar_candado_rojo,  # re-export: los tests usan dw_gate.*
                    _tomar_candado_rojo, _veredicto_rojo_reutilizable)
@@ -32,24 +33,6 @@ ENTORNO_SUITE = ("PATH", "HOME", "TMPDIR", "TMP", "TEMP", "LANG", "LC_ALL", "LC_
 # `<gestion>/.sesiones/gates.jsonl` (NUNCA en metricas.jsonl: dream la lee por
 # posición y cada fila es una sesión; mezclar tipos rompe `_agregar` y el cursor).
 GATES = "gates.jsonl"
-
-
-def _registrar_gate(project: str, fila: dict) -> None:
-    """Agrega 1 fila a `<gestion>/.sesiones/gates.jsonl` (append atómico).
-
-    Best-effort: si falla, avisa por stderr y el gate NO falla.
-    """
-    import gestion
-    try:
-        base = os.path.join(gestion.raiz_gestion(project), ".sesiones", GATES)
-        os.makedirs(os.path.dirname(base), exist_ok=True)
-        with open(base, "a", encoding="utf-8") as f:
-            f.write(json.dumps(fila, ensure_ascii=False) + "\n")
-            f.flush()
-            os.fsync(f.fileno())
-    except Exception as exc:
-        print(f"aviso: no se pudo registrar el gate en {GATES}: {exc}",
-              file=sys.stderr)
 
 
 def _guardar_log_rojo(project: str, fila: dict, salida: str) -> None:
