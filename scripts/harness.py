@@ -716,30 +716,48 @@ def _buzon_registrado(root: str, buzon: str) -> bool:
     return False
 
 
+def _registrada(root: str, buzon: str):
+    """(harness, id) guardados para el buzón.
+
+    Harness None cuando el registro legado no lo anota (texto plano o
+    dict sin harness). Llamar solo donde ya se verificó que hay registro.
+    """
+    import pm_sessions
+    entry = pm_sessions.registry(root).get(buzon)
+    if isinstance(entry, dict):
+        return (entry.get("harness"), entry.get("id"))
+    return (None, entry if isinstance(entry, str) and entry else None)
+
+
 def sesion_registrada(root: str, buzon: str):
     """(harness, id) que firma por `buzon`, verificados contra el registro único.
 
     Falla cerrado donde el registro conoce al buzón: sin sesión
-    reconocible o con otra distinta levanta ValueError que dice cómo
-    registrarla (el llamador no escribe nada). Sin registro para el buzón
+    reconocible o con otra distinta levanta ValueError que nombra la
+    sesión registrada y la del proceso; solo el dueño cambia el registro
+    (el llamador no escribe nada). Sin registro para el buzón
     no hay nada que verificar: devuelve None (legado).
     """
     import pm_sessions
     actual = sesion_actual()
     if actual is None:
         if _buzon_registrado(root, buzon):
+            h_reg, id_reg = _registrada(root, buzon)
+            registrada = f"{h_reg} {id_reg}" if h_reg else id_reg
             raise ValueError(
                 f"sin sesión reconocible para firmar como {buzon}: este proceso "
-                f"no expone id de sesión al puerto; regístrala con `inbox.py registrar "
-                f"{root} {buzon} --harness <harness> --sesion <id>` y repite; no se firmó")
+                f"no expone id de sesión; la registrada es {registrada}; "
+                f"solo el dueño cambia el registro; no se firmó")
         return None
     if pm_sessions.sesion(root, buzon, actual[0]) != actual[1]:
         if not _buzon_registrado(root, buzon):
             return None
+        h_reg, id_reg = _registrada(root, buzon)
+        registrada = f"{h_reg} {id_reg}" if h_reg else id_reg
         raise ValueError(
-            f"la sesión {actual[0]} {actual[1]} no es la registrada para el buzón {buzon}: "
-            f"regístrala con `inbox.py registrar {root} {buzon} --harness {actual[0]} "
-            f"--sesion {actual[1]}` y repite; no se firmó")
+            f"la sesión {actual[0]} {actual[1]} no es la registrada "
+            f"({registrada}) para el buzón {buzon}: "
+            f"solo el dueño cambia el registro; no se firmó")
     return actual
 
 
