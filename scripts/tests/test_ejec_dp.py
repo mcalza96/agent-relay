@@ -289,9 +289,25 @@ class DPTest(unittest.TestCase):
                     + "| QQ-1 libre | pm/a | QQ-0 | open 2026-11-19 | — | — | 2026-11-19 |\n"
                     + "| QQ-2 atada | pm/a | QQ-9 | open 2026-11-19 | — | — | 2026-11-19 |\n"
                     + "| QQ-9 abierta | pm/a | — | open 2026-11-19 | — | — | 2026-11-19 |\n"
-                    + "| QQ-3 curso | pm/a | — | in progress 2026-11-19 | — | — | 2026-11-19 |\n"
+                    + "| QQ-3 linea | pm/a | — | open 2026-11-19 | — | — | 2026-11-19 |\n"
                     + "| QQ-4 choque | pm/a | QQ-0 | open 2026-11-19 | — | — | 2026-11-19 |\n"
                     + "| QQ-5 sinfiles | pm/a | QQ-0 | pending 2026-11-19 | — | — | 2026-11-19 |\n")
+
+    def linea_abierta(self, ticket, linea):
+        """Linea abierta con trabajo sin integrar: la fuente del solape."""
+        os.makedirs(os.path.join(self.root, ".lineas"), exist_ok=True)
+        with open(os.path.join(self.root, ".lineas", linea + ".json"), "w",
+                  encoding="utf-8") as f:
+            json.dump({"linea": linea, "pm": "PM-a", "branch": "pm/" + linea,
+                       "status": "open"}, f)
+        os.makedirs(os.path.join(self.root, ".lanzar"), exist_ok=True)
+        sesion = "ses-" + ticket
+        with open(os.path.join(self.root, ".lanzar", "log"), "a", encoding="utf-8") as f:
+            f.write(json.dumps({"id": "ped-" + ticket, "pm": "PM-a", "ticket": ticket,
+                                "session": sesion, "status": "pending",
+                                "linea": linea}) + "\n")
+        with open(os.path.join(self.root, ".lanzar", ".aviso-dev"), "a", encoding="utf-8") as f:
+            f.write(sesion + "\n")
 
     def _ticket(self, ticket, files=None):
         cuerpo = f"# {ticket}\n\nEpic Q · Depends on: —\n"
@@ -313,6 +329,7 @@ class DPTest(unittest.TestCase):
         self._ticket("QQ-3", ["scripts/x.py"])
         self._ticket("QQ-4", ["scripts/x.py"])
         self._ticket("QQ-5", [])
+        self.linea_abierta("QQ-3", "l-3")  # antes: QQ-3 «in progress» por texto de fila
         self.registro(**{"PM-a": "ses-A"})
         make_db(self.db, [("ses-A", tc_ago(1), 0, 1)])  # activa: sin ruido de enjambre
         lineas, _ = self.diagnostico()
@@ -422,10 +439,13 @@ class OportunidadesTest(unittest.TestCase):
                        "project": repo, "branch": rama, "base": base,
                        "status": "open"}, f)
 
-    def entrega(self, did, pm, ticket, pr=None, hace_min=40):
+    def entrega(self, did, pm, ticket, pr=None, hace_min=40, linea=None):
         os.makedirs(os.path.join(self.root, ".lanzar"), exist_ok=True)
+        registro = {"id": did, "pm": pm, "ticket": ticket}
+        if linea is not None:
+            registro["linea"] = linea
         with open(os.path.join(self.root, ".lanzar", "log"), "a", encoding="utf-8") as f:
-            f.write(json.dumps({"id": did, "pm": pm, "ticket": ticket}) + "\n")
+            f.write(json.dumps(registro) + "\n")
         datos = {"id": did, "status": "delivered"}
         if pr is not None:
             datos.update(pr=pr, pr_head="abc123")
@@ -434,6 +454,12 @@ class OportunidadesTest(unittest.TestCase):
             json.dump(datos, f)
         viejo = HOY.timestamp() - hace_min * 60
         os.utime(path, (viejo, viejo))
+        if linea is not None:
+            os.makedirs(os.path.join(self.root, ".lineas"), exist_ok=True)
+            with open(os.path.join(self.root, ".lineas", linea + ".json"), "w",
+                      encoding="utf-8") as f:
+                json.dump({"linea": linea, "pm": pm, "branch": "pm/" + linea,
+                           "status": "open"}, f)
 
     # candado 1: cada uno de los 4 tipos dispara el aviso
     def test_los_4_tipos_disparan(self):
@@ -544,7 +570,7 @@ class OportunidadesTest(unittest.TestCase):
         self.fila("QQ-1", estado="open 2026-11-19", dep="QQ-0")
         self.ticket("QQ-1", ["scripts/a.py"])
         self.ticket("QQ-9", ["scripts/a.py"])
-        self.entrega("QQ-9--PM-a--20261119120000-1", "PM-a", "QQ-9", pr=5)
+        self.entrega("QQ-9--PM-a--20261119120000-1", "PM-a", "QQ-9", linea="l-9")
         lineas, _ = self.diagnostico()
         self.assertFalse(any("lanzable: QQ-1" in line for line in lineas))
 
