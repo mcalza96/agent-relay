@@ -85,6 +85,9 @@ def _integrar_con(f, pr, registro):
         pila.enter_context(patch.object(dw_lineas, "_commit", return_value=COMMIT))
         pila.enter_context(patch.object(dw_lineas, "_ancestor", return_value=True))
         pila.enter_context(patch.object(dw_lineas, "_pr_abierta_de_linea", return_value=pr))
+        # LINEA-PR-CERRADA: `integrate` verifica que la PR siga abierta
+        # (red); el doble la deja vigente para no lanzar procesos reales.
+        pila.enter_context(patch.object(dw_lineas, "_pr_sigue_abierta", return_value=True))
         pila.enter_context(patch.object(dw_registro, "register_pr", side_effect=registro))
         yield
 
