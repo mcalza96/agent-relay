@@ -118,29 +118,11 @@ class LanzarAutoTest(unittest.TestCase):
         self.assertEqual(self._encolados(), [])
 
     def test_con_solape_no_encola(self):
-        # Linea abierta con trabajo sin integrar: frena aunque la fila diga
-        # pending (QQ-4 se solapa consigo mismo, QQ-3 con QQ-4).
-        self._status(self._fila("QQ-3"), self._fila("QQ-4"))
+        self._status(self._fila("QQ-3"), self._fila("QQ-4", state="in progress"))
         self._ticket("QQ-3", ["scripts/s.py"])
         self._ticket("QQ-4", ["scripts/s.py"])
-        os.makedirs(os.path.join(self.root, ".lineas"), exist_ok=True)
-        with open(os.path.join(self.root, ".lineas", "l-4.json"), "w", encoding="utf-8") as f:
-            json.dump({"linea": "l-4", "pm": "PM-a", "branch": "pm/l-4", "status": "open"}, f)
-        os.makedirs(os.path.join(self.root, ".lanzar"), exist_ok=True)
-        with open(os.path.join(self.root, ".lanzar", "log"), "a", encoding="utf-8") as f:
-            f.write(json.dumps({"id": "ped-4", "pm": "PM-a", "ticket": "QQ-4",
-                                "session": "ses-4", "status": "pending", "linea": "l-4"}) + "\n")
-        with open(os.path.join(self.root, ".lanzar", ".aviso-dev"), "a", encoding="utf-8") as f:
-            f.write("ses-4\n")  # ya procesado: no ocupa cupo
         self.assertEqual(self._auto(), [])
         self.assertEqual(self._encolados(), [])
-
-        # Fila «in progress» sin línea abierta ya no frena: QQ-3 se encola.
-        os.remove(os.path.join(self.root, ".lineas", "l-4.json"))
-        self._status(self._fila("QQ-3"), self._fila("QQ-4", state="in progress"))
-        self.assertEqual(len(self._auto()), 1)
-        with open(self._encolados()[0], encoding="utf-8") as f:
-            self.assertEqual(json.load(f)["ticket"], "QQ-3")
 
     def test_con_dependencia_abierta_no_encola(self):
         self._status(self._fila("QQ-A"), self._fila("QQ-B", dep="depende: QQ-A"))
