@@ -52,6 +52,8 @@ class RojoEnRegistroTest(unittest.TestCase):
         self.difflines = []
         self.headfiles = []
         self.corridas = []
+        self.envs = []
+        self.salida_acotada = ""
         self.codigo = 1
         self.filas = []
         git_gate = patch.object(dw_gate, "git", side_effect=self.git_falso)
@@ -89,10 +91,14 @@ class RojoEnRegistroTest(unittest.TestCase):
             return "import unittest\n"
         raise AssertionError(f"git inesperado: {args}")
 
-    def correr_falso(self, project, tip, comando, preparar=None, tope=None, despues=None):
+    def correr_falso(self, project, tip, comando, preparar=None, tope=None, despues=None,
+                     extra_env=None):
         self.corridas.append(comando)
+        self.envs.append(extra_env)
         if preparar is not None:
             preparar(str(self.temporal))
+        if self.salida_acotada:
+            sys.stdout.write(self.salida_acotada)
         return self.codigo
 
     def rojo(self, **kwargs):
@@ -176,6 +182,93 @@ class RojoEnRegistroTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "excedió el tope"):
                 self.rojo()
         self.assertEqual(len(self.filas), 2)  # el tope no se cachea: no prueba nada
+
+    def test_acotada_usa_el_dirdesc_de_la_suite(self):
+        # ROJO-IMPORT 1: lo que carga en la completa carga en la acotada. Con
+        # gate discovery sobre scripts/tests, la acotada corre el stem con
+        # PYTHONPATH=scripts/tests (no el punteado desde la raíz, que no
+        # resuelve `from integracion import ...`).
+        self.difflines = ["scripts/tests/test_x.py"]
+        self.headfiles = ["scripts/tests/test_x.py"]
+        with patch("gestion.gate",
+                   return_value="python3 -m unittest discover -s scripts/tests"):
+            self.assertIsNone(self.rojo(ticket="T-1", pr=1))
+        self.assertEqual(self.corridas, ["python3 -m unittest test_x"])
+        self.assertIn("scripts/tests", (self.envs[0] or {}).get("PYTHONPATH", ""))
+
+    def test_import_roto_no_cuenta_como_rojo(self):
+        # ROJO-IMPORT 2: un test que no carga no detecta nada. Rechaza con
+        # «el test no carga sobre la base: <error>», deja fila "carga" y no
+        # cachea (re-corre, igual que vacía y tope).
+        self.difflines = ["scripts/tests/test_x.py"]
+        self.headfiles = ["scripts/tests/test_x.py"]
+        self.salida_acotada = (
+            "ERROR: test_x (unittest.loader._FailedTest.test_x)\n"
+            "Traceback (most recent call last):\n"
+            '  File "x", line 1, in <module>\n'
+            "ModuleNotFoundError: No module named 'integracion'\n"
+            "\nRan 1 test in 0.001s\n\nFAILED (errors=1)\n")
+        with self.assertRaisesRegex(ValueError, "el test no carga sobre la base"):
+            self.rojo(ticket="T-1", pr=1)
+        with self.assertRaisesRegex(ValueError, "No module named 'integracion'"):
+            self.rojo(ticket="T-1", pr=1)
+        self.assertEqual([(f["etapa"], f["resultado"]) for f in self.filas],
+                         [("rojo-sin-fix", "carga"), ("rojo-sin-fix", "carga")])
+        self.assertEqual(len(self.corridas), 2)  # la carga no se cachea: re-corre
+
+    def test_import_del_modulo_que_agrega_el_pr_es_rojo_legitimo(self):
+        # ROJO-IMPORT 2 (carve-out): si lo ausente es justo lo que agrega el
+        # PR, sin el fix no puede cargar: rojo legítimo, se cachea y lo dice.
+        self.difflines = ["pkg/nuevo.py", "pkg/test_x.py"]
+        self.headfiles = ["pkg/nuevo.py", "pkg/test_x.py"]
+        self.salida_acotada = (
+            "ERROR: test_x (unittest.loader._FailedTest.test_x)\n"
+            "Traceback (most recent call last):\n"
+            '  File "x", line 1, in <module>\n'
+            "ModuleNotFoundError: No module named 'nuevo'\n"
+            "\nRan 1 test in 0.001s\n\nFAILED (errors=1)\n")
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            self.assertIsNone(self.rojo(ticket="T-1", pr=1))
+        self.assertIn("rojo legítimo", buf.getvalue())
+        self.assertEqual([(f["etapa"], f["resultado"], f["cache"]) for f in self.filas],
+                         [("rojo-sin-fix", "rojo", None)])
+        with patch.object(dw_gate, "_correr_en_temporal",
+                          side_effect=AssertionError("el legítimo ya se cacheó")):
+            self.assertIsNone(self.rojo(ticket="T-1", pr=1))
+
+    def test_fallo_por_asercion_sigue_siendo_rojo(self):
+        # ROJO-IMPORT 3: un test que carga y falla por aserción sí detecta.
+        self.difflines = ["pkg/test_x.py"]
+        self.headfiles = ["pkg/test_x.py"]
+        self.salida_acotada = (
+            "FAIL: test_algo (pkg.test_x.TestX.test_algo)\n"
+            "Traceback (most recent call last):\n"
+            '  File "x", line 1, in test_algo\n'
+            "AssertionError: 1 != 2\n"
+            "\nRan 1 test in 0.001s\n\nFAILED (failures=1)\n")
+        self.assertIsNone(self.rojo(ticket="T-1", pr=1))
+        self.assertEqual([(f["etapa"], f["resultado"], f["cache"]) for f in self.filas],
+                         [("rojo-sin-fix", "rojo", None)])
+
+    def test_fallo_real_mas_carga_sigue_siendo_rojo(self):
+        # Solo el error de carga puro rechaza: si otro módulo falla de verdad,
+        # el PR se detecta aunque un hermano no cargue.
+        self.difflines = ["pkg/test_x.py", "pkg/test_y.py"]
+        self.headfiles = ["pkg/test_x.py", "pkg/test_y.py"]
+        self.salida_acotada = (
+            "ERROR: test_y (unittest.loader._FailedTest.test_y)\n"
+            "Traceback (most recent call last):\n"
+            '  File "y", line 1, in <module>\n'
+            "ModuleNotFoundError: No module named 'inexistente'\n"
+            "FAIL: test_algo (pkg.test_x.TestX.test_algo)\n"
+            "Traceback (most recent call last):\n"
+            '  File "x", line 1, in test_algo\n'
+            "AssertionError: 1 != 2\n"
+            "\nRan 2 tests in 0.001s\n\nFAILED (failures=1, errors=1)\n")
+        self.assertIsNone(self.rojo(ticket="T-1", pr=1))
+        self.assertEqual([(f["etapa"], f["resultado"]) for f in self.filas],
+                         [("rojo-sin-fix", "rojo")])
 
     def test_superpone_los_tests_del_head_sobre_la_base(self):
         self.difflines = ["pkg/test_x.py", "pkg/a.py"]
