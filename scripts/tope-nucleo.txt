@@ -8,8 +8,8 @@
 # (adapters/opencode/wake.py es adapter, fuera del candado del nucleo).
 scripts/dream.py:1411
 scripts/inbox.py:1660
-scripts/dw/gate.py:1174
+scripts/dw/gate.py:1154
 # TEMPORAL (vence con TRANSICION-UNICA): scripts/dw/cierre.py entro con 1050
 # por RETIRAR-SIN-ENTREGA; el refactor TRANSICION-UNICA reparte cierre.py y
 # saca esta excepcion.
-scripts/dw/cierre.py:1050
+scripts/dw/cierre.py:1042

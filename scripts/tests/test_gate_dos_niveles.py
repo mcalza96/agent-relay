@@ -1,27 +1,23 @@
-"""Candados GATE-DOS-NIVELES (rebanada gate.py): el verde del árbol se reserva a la completa.
+"""Candados GATE-DOS-NIVELES: la entrega corre lo rápido y lo afectado; el merge corre todo.
 
-La entrega corre solo los tests afectados (`_seleccion_gate` → `_gate_registro`
-→ `_gate_incremental`); el registro corre la suite completa aunque el árbol ya
-haya pasado incremental. Eso exige que el incremental NO marque la caché verde
-por árbol: si la marcara, el registro reutilizaría el verde sin correr la
-completa. El reparto entre entrega y registro vive en `gate_cola` (otra
-rebanada); aquí solo el invariante de `gate.py`.
-
-- La entrega con diff de un módulo es incremental con sus módulos; con
-  COMPARTIDOS o no-.py cae a completa (caracterización de `_seleccion_gate`,
-  en verde antes y después).
-- `_gate_registro` despacha por esa selección sin llamar a la completa cuando
-  toca incremental (el camino de la entrega).
-- Rojo sin el fix: el incremental deja fila `ok-incremental` sin crear
-  `scrum-gate-verde`; el árbol sigue pidiendo suite completa.
-- La fila de caché por árbol la escribe `gate()` (caracterización) y el chequeo
-  de caché sigue en un solo punto de scripts/dw/.
+- La entrega con diff de un módulo corre solo sus tests (fila `modo:
+  incremental` con los `modulos`); el registro corre la suite completa aunque
+  el diff sea de un módulo (fila `modo: completa`).
+- La entrega que toca COMPARTIDOS o un no-.py corre completa.
+- Ningún camino encola `tipo="post-merge"`: el tipo ya no existe en NIVEL,
+  `encolar` lo rechaza y no quedan lectores del gate de main.
+- El último verde de main lee la fila completa del registro o del retoque
+  cuyo árbol es el de main; si no la hay, lo dice.
+- La fila de caché por árbol la escribe el gate, no el post-merge (reemplazo
+  del candado 1 de test_post_merge_fila.py) y `scrum-gate-verde` se marca en
+  un solo punto de scripts/dw (reemplazo del candado 2).
 
 Unitarios con dobles: ni un proceso real (git, el gate y Popen son dobles).
 """
 import ast
 import contextlib
 import io
+import json
 import os
 import sys
 import tempfile
@@ -31,6 +27,8 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import gate_cola  # noqa: E402
+from dw import entrega as dw_entrega  # noqa: E402
 from dw import gate as dw_gate  # noqa: E402
 
 CANDADO_GLOBAL = True  # AST de scripts/dw
@@ -101,8 +99,8 @@ class SeleccionTest(unittest.TestCase):
             yield project
 
     def test_entrega_un_modulo_corre_solo_sus_tests(self):
-        # La entrega con diff de un módulo corre solo sus tests (incremental
-        # con los módulos); si corriera la suite completa, este candado cae.
+        # Rojo sin el fix: la entrega con diff de un módulo corría la suite
+        # completa; ahora la selección es incremental con los módulos.
         with self._seleccion(["prod_foo.py"]) as project:
             seleccion = dw_gate._seleccion_gate(project, None, "a" * 40, None)
         self.assertEqual(seleccion[0], "incremental")
@@ -139,14 +137,10 @@ class SeleccionTest(unittest.TestCase):
         incremental.assert_not_called()
         completa.assert_called_once()
 
-
-class IncrementalVerdeTest(unittest.TestCase):
     def test_incremental_no_marca_el_verde_del_arbol(self):
-        # Rojo sin el fix (DOS-NIVELES): el verde por árbol se reserva a la
-        # suite completa; si el incremental lo marcara, el registro
-        # reutilizaría el verde sin correr completa.
-        base = Path(tempfile.mkdtemp())
-        self.addCleanup(lambda: __import__("shutil").rmtree(base, ignore_errors=True))
+        # El verde por árbol se reserva a la suite completa: si el incremental
+        # lo marcara, el registro reutilizaría el verde sin correr completa.
+        base = Path(self.temp.name)
         project = str(base / "app")
         os.makedirs(project)
         Path(project, ".scrum.toml").write_text(
@@ -177,10 +171,101 @@ class IncrementalVerdeTest(unittest.TestCase):
         self.assertFalse((gitdir / "scrum-gate-verde").is_file())
 
 
-class CacheTest(unittest.TestCase):
+class WorkerTest(unittest.TestCase):
+    def _pedido(self, tipo, **kw):
+        pedido = {"id": "G-1", "seq": 1, "project": "/tmp/app", "sha": "a" * 40,
+                  "ticket": "T-1", "pr": None, "clase": "mejora", "quien": "PM-x",
+                  "tipo": tipo, "etapa": "entrega" if tipo == "entrega" else None,
+                  "gate_base": None, "estado": "encolado", "root": "/tmp/gestion/inbox",
+                  "request_id": "T-1--PM-x--001",
+                  "observado": {"pr_head": "a" * 40}, "data": {},
+                  "base_previo": None, "excepcion": None}
+        pedido.update(kw)
+        return pedido
+
+    def test_entrega_del_worker_usa_seleccion_y_no_completa(self):
+        # El worker de entrega corre `_gate_registro`, no el gate completo.
+        with patch.object(dw_gate, "_gate_registro",
+                          return_value="a" * 40) as registro, \
+             patch.object(dw_gate, "gate",
+                          side_effect=AssertionError("entrega: sin suite completa")), \
+             patch.object(dw_entrega, "completar",
+                          return_value={"status": "delivered"}):
+            self.assertEqual(gate_cola._ejecutar_entrega(self._pedido("entrega")), ("ok", ""))
+        registro.assert_called_once()
+
+    def test_registro_del_worker_corre_completa_aunque_difiera_un_modulo(self):
+        # El registro es el único punto con suite completa por defecto: llama
+        # a `gate()` directo, sin pasar por la selección.
+        import despliegue
+        import focus
+        import pr_watch
+        from dw import nucleo as dw_nucleo
+        from dw import registro as dw_registro
+        pedido = self._pedido("registro", pr=7)
+        pedido["etapa"] = None
+
+        def git(repo, *args):
+            a = list(args)
+            if a[0] == "fetch":
+                return ""
+            if a == ["rev-parse", "refs/remotes/origin/main"]:
+                return "c" * 40
+            raise AssertionError(f"git inesperado: {a!r}")
+
+        with patch.object(dw_gate, "git", side_effect=git), \
+             patch.object(dw_gate, "gate",
+                          return_value="a" * 40) as completa, \
+             patch.object(dw_gate, "_gate_registro",
+                          side_effect=AssertionError("registro: sin selección")), \
+             patch.object(dw_nucleo, "_entry", return_value={"ticket": "T-1"}), \
+             patch.object(dw_nucleo, "_ruta_ticket", return_value="/tmp/t"), \
+             patch.object(focus, "clase_ticket", return_value="mejora"), \
+             patch.object(pr_watch, "pull_identity",
+                          return_value={"pr_head": "a" * 40}), \
+             patch.object(dw_registro, "completar", return_value={}), \
+             patch.object(dw_registro, "_exigir_adapters_en_files", return_value=False), \
+             patch.object(despliegue, "cupo", return_value={"estado": "ok"}):
+            self.assertEqual(gate_cola._ejecutar_registro(pedido), ("ok", ""))
+        completa.assert_called_once()
+        args, kw = completa.call_args
+        self.assertEqual((args[1], kw.get("pr"), kw.get("gate_base")),
+                         ("a" * 40, 7, "c" * 40))
+
+
+class SinPostMergeTest(unittest.TestCase):
+    def test_nivel_sin_post_merge(self):
+        self.assertEqual(gate_cola.NIVEL, {"merge": 0, "registro": 1, "entrega": 2})
+
+    def test_encolar_rechaza_post_merge(self):
+        with self.assertRaisesRegex(ValueError, "tipo de gate desconocido"):
+            gate_cola.encolar("/tmp/app", sha="a" * 40, tipo="post-merge")
+
+    def test_sin_caminos_al_gate_de_main(self):
+        # Borrado con reemplazo: ya no hay lanzador ni lector del gate de main,
+        # y ningún literal de código nombra el tipo o la etapa del post-merge
+        # (la prosa histórica de docstrings y comentarios no cuenta; el
+        # parámetro `post_merge` que sigue lleva root/pm para la skill y la
+        # aprobación, no un gate).
+        import dev_worktree  # noqa: F401
+        from dw import cierre as dw_cierre
+        for modulo, nombre in ((dw_cierre, "_lanzar_main_post_merge"),
+                               (dw_gate, "gate_main_post_merge"),
+                               (dw_gate, "_avisar_rojo_en_main"),
+                               (gate_cola, "_ejecutar_post_merge")):
+            self.assertFalse(hasattr(modulo, nombre), nombre)
+        raiz = Path(gate_cola.__file__).resolve().parent
+        candidatos = []
+        for ruta in [raiz / "gate_cola.py", *sorted((raiz / "dw").glob("*.py"))]:
+            for i, linea in enumerate(ruta.read_text(encoding="utf-8").splitlines(), 1):
+                pelada = linea.split("#", 1)[0]
+                if '"post-merge"' in pelada or "'post-merge'" in pelada:
+                    candidatos.append(f"{ruta.name}:{i}: {linea.strip()}")
+        self.assertEqual(candidatos, [])
+
     def test_cache_por_arbol_la_escribe_el_gate(self):
-        # Con el árbol ya verde, el gate deja una fila `cache` con la etapa
-        # pedida (la entrega) sin correr la suite.
+        # Reemplazo del candado 1 de test_post_merge_fila.py: con el árbol ya
+        # verde, el gate deja una fila `cache` con la etapa pedida (entrega).
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         comunes = Path(temp.name) / "comunes"
@@ -210,12 +295,72 @@ class CacheTest(unittest.TestCase):
                          ("cache", "entrega", "completa"))
 
     def test_un_solo_chequeo_de_cache_en_dw(self):
-        # Una sola cadena "scrum-gate-verde" en scripts/dw/.
+        # Reemplazo del candado 2 de test_post_merge_fila.py: una sola cadena
+        # "scrum-gate-verde" en scripts/dw/.
         dw = Path(dw_gate.__file__).parent
         hallados = [(r.name, n.lineno) for r in dw.glob("*.py")
                     for n in ast.walk(ast.parse(r.read_text(encoding="utf-8")))
                     if isinstance(n, ast.Constant) and n.value == "scrum-gate-verde"]
         self.assertEqual(len(hallados), 1, hallados)
+
+
+class PrsTrasVerdeTest(unittest.TestCase):
+    def _gestion_con(self, base: Path, filas):
+        gest = str(base / "gestion")
+        os.makedirs(os.path.join(gest, ".sesiones"), exist_ok=True)
+        with open(os.path.join(gest, ".sesiones", "gates.jsonl"), "w", encoding="utf-8") as f:
+            for fila in filas:
+                f.write(json.dumps(fila, ensure_ascii=False) + "\n")
+        return gest
+
+    def _dobles(self, gest, subjects):
+        import gestion
+
+        def git(project, *args):
+            a = list(args)
+            if a[0] == "rev-parse" and a[1].endswith("^{tree}"):
+                return "ARBOL-MAIN"
+            if a[0] == "log":
+                return "\n".join(subjects)
+            raise AssertionError(f"git inesperado: {a!r}")
+
+        return (patch.object(dw_gate, "git", side_effect=git),
+                patch.object(gestion, "raiz_gestion", return_value=gest))
+
+    def test_lee_la_completa_del_registro_con_el_arbol_de_main(self):
+        # El último verde es la fila completa (etapa ausente, ok) cuyo árbol
+        # es el de main; la incremental con el mismo árbol no vale.
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        base = Path(temp.name)
+        filas = [
+            {"proyecto": "app", "pr": 7, "sha": "i" * 40, "tree": "ARBOL-MAIN",
+             "etapa": "incremental", "resultado": "ok-incremental", "modo": "incremental"},
+            {"proyecto": "app", "pr": 8, "sha": "v" * 40, "tree": "ARBOL-MAIN",
+             "resultado": "ok", "modo": "completa"},
+        ]
+        gest = self._gestion_con(base, filas)
+        p_git, p_gest = self._dobles(
+            gest, ["Merge pull request #9 from rama", "Merge pull request #8 from otra"])
+        with p_git, p_gest:
+            ultimo, prs = dw_gate._prs_tras_verde(str(base / "app"), "m" * 40)
+        self.assertEqual(ultimo, "v" * 40)
+        self.assertEqual(prs, [9, 8])
+
+    def test_sin_fila_completa_lo_dice(self):
+        # Solo incremental sobre el árbol de main: no hay verde (None) y los
+        # PR salen de los últimos merges.
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        base = Path(temp.name)
+        filas = [{"proyecto": "app", "pr": 7, "sha": "i" * 40, "tree": "ARBOL-MAIN",
+                  "etapa": "incremental", "resultado": "ok-incremental", "modo": "incremental"}]
+        gest = self._gestion_con(base, filas)
+        p_git, p_gest = self._dobles(gest, ["Merge pull request #3 from x"])
+        with p_git, p_gest:
+            ultimo, prs = dw_gate._prs_tras_verde(str(base / "app"), "m" * 40)
+        self.assertIsNone(ultimo)
+        self.assertEqual(prs, [3])
 
 
 if __name__ == "__main__":
