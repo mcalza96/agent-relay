@@ -230,10 +230,6 @@ class DevWorktreeFixture:
         self.harness_mock.start()
         self.env = patch.dict(os.environ, {'OPENCODE_DB':str(self.database)})
         self.env.start()
-        # TEST-PREVIEW-HUERFANO: el servidor de preview que deja un test
-        # fallido o cortado no lo baja nadie (padre launchd, cwd en el
-        # temporal). Este cleanup lo termina al cerrar cada test, pase o falle.
-        self.addCleanup(_terminar_procesos_del_temporal, str(self.base))
 
     def tearDown(self):
         self.gh_mock.stop()
@@ -1575,7 +1571,15 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
                 dw_preview.prepare_preview(str(self.root), e['id'], 1, 3150, None, None)
 
     def _npx_falso(self, estado):
-        """npx que sirve la portada con `estado` en el puerto pedido, como next dev."""
+        """npx que sirve la portada con `estado` en el puerto pedido, como next dev.
+
+        TEST-PREVIEW-HUERFANO rework: solo los tests que levantan el
+        servidor falso pagan el barrido `lsof`. El cleanup se registra
+        aquí (cubre cada test que usa `_npx_falso`) en vez de en `setUp`.
+        """
+        # Solo donde puede nacer un servidor: termina al cerrar el test,
+        # pase o falle, todo proceso con cwd en el temporal.
+        self.addCleanup(_terminar_procesos_del_temporal, str(self.base))
         bin_dir = self.base / 'bin'; bin_dir.mkdir(exist_ok=True)
         npx = bin_dir / 'npx'
         npx.write_text('#!/bin/sh\nwhile [ "$1" != "--port" ]; do shift; done\n'
@@ -1647,14 +1651,17 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
             [sys.executable, '-c', 'import http.server as h;'
              'h.HTTPServer(("127.0.0.1", 0), h.SimpleHTTPRequestHandler).serve_forever()'],
             cwd=e['directory'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+        # TEST-PREVIEW-HUERFANO rework: este auxiliar levanta un servidor
+        # crudo con Popen, así que registra el mismo cleanup que `_npx_falso`.
+        self.addCleanup(_terminar_procesos_del_temporal, str(self.base))
         self.fail('falla a propósito: simula un test de preview cortado con el servidor arriba')
 
     def test_fallido_no_deja_procesos_con_cwd_en_el_temporal(self):
         """TEST-PREVIEW-HUERFANO: un test que falla con el servidor arriba no deja huérfanos.
 
         Corre por dentro un test que falla sin bajar su servidor y exige 0
-        procesos con cwd en el temporal después: el cleanup del fixture los
-        termina, pase o falle el test.
+        procesos con cwd en el temporal después: el cleanup registrado donde
+        nace el servidor los termina, pase o falle el test.
         """
         interior = DevWorktreeTest('auxiliar_servidor_arriba_y_falla')
         resultado = unittest.TestResult()
