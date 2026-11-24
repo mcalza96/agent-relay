@@ -120,15 +120,14 @@ class GateFallosTest(unittest.TestCase):
             self.assertEqual(dw_gate.gate(self.proyecto, "SHA", ticket="T-1", pr=7), "TIP")
         self.assertEqual(self.filas[-1]["fallos"], [])
 
-    def test_rojo_sin_nombre_guarda_el_tail_del_log(self):
+    def test_rojo_sin_nombre_guarda_el_log_completo(self):
         with self._dobles(SALIDA_TRONCADA, 1), self.assertRaises(ValueError):
             dw_gate.gate(self.proyecto, "SHA", ticket="T-1", pr=7)
         fila = self.filas[-1]
         self.assertIsNone(fila["fallos"])
-        ruta = Path(fila["fallos_log"])
-        self.assertEqual(ruta.name, "7-TIP.log")
+        ruta = Path(fila["log"])
+        self.assertEqual(ruta.name, "TIP.log")
         self.assertEqual(ruta.read_text(encoding="utf-8"), SALIDA_TRONCADA)
-        self.assertLessEqual(len(ruta.read_text(encoding="utf-8").splitlines()), 200)
 
 
 if __name__ == "__main__":
