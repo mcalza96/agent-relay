@@ -139,6 +139,12 @@ class TestBloqueos(Base):
         r = observa.observa_bloqueos(texto)
         self.assertEqual(r["por_regla"].get("question"), 1)
 
+    def test_espera_vacia_cuenta_como_regla(self):
+        texto = ('2026-11-19T10:00:00.000Z ses_a "true" espera-vacia true\n'
+                 + BLOQ)
+        r = observa.observa_bloqueos(texto)
+        self.assertEqual(r["por_regla"].get("espera-vacia"), 1)
+
 
 class TestGates(Base):
     def test_resumen(self):

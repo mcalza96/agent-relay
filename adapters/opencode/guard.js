@@ -1,6 +1,7 @@
 // Ningún agente duerme en un loop, mata procesos que no lanzó ni pisa el árbol compartido.
 // Plugin opencode v2: revisa cada shell antes de correr.
 // Bloquea: sleep en loop (while/until/for con sleep) o sleep N>UMBRAL,
+// comandos vacíos que llenan la espera (true, :, echo literal, date: espera-vacia),
 // kill/pkill/killall sobre PIDs no descendientes (pkill/killall siempre),
 // git que toca archivos o índice ajenos en el checkout principal (isGitBlocked),
 // `question` en sesiones dev y PM (rolPregunta: worktree dev o
@@ -116,6 +117,36 @@ function isSleepBlocked(cmd) {
     if (n > SLEEP_UMBRAL) return { blocked: true, regla: "sleep-umbral", detalle: `sleep ${n} > ${SLEEP_UMBRAL}` };
   }
   return { blocked: false };
+}
+
+function segmentoVacio(words) {
+  if (!words.length) return true; // separador de sobra (`true;`): neutral
+  const head = basename(words[0]);
+  const args = words.slice(1);
+  // expansiones, redirecciones y globs: ya no es un literal inerte
+  if (args.some(a => /[$`]/.test(a))) return false;
+  if (args.some(a => /[<>]/.test(a))) return false;
+  if (args.some(a => /[*?[]/.test(a))) return false;
+  if (head === "true" || head === ":") return !args.some(a => a.startsWith("-"));
+  if (head === "echo") return true;
+  if (head === "date") return args.every(a => a === "" || a.startsWith("+"));
+  return false;
+}
+
+// ESPERA-SIN-TURNOS (2026-11-23): las sesiones principales llenaban la espera del
+// comando en segundo plano con turnos vacíos (~19 por sesión: `true`, `echo ok`,
+// `date`). El aviso del runtime sí llega solo en un turno nuevo (diagnóstico en
+// serve: `sleep 45` en segundo plano → mensaje synthetic completed + turno nuevo
+// a los ~48 s), así que el chokepoint es el guard: un comando vacío se rechaza y
+// el agente termina su turno en vez de sondear. Todo lo que expande variables,
+// redirige o consume otra cosa (`echo "$X"`, `echo h > f`, `date +%s >> log`,
+// `make test && echo done`) sigue pasando.
+function isEsperaVaciaBlocked(cmd) {
+  const segs = shellSegments(cmd.split("<<")[0]).filter(s => s.length);
+  if (!segs.length) return { blocked: false };
+  if (!segs.every(segmentoVacio)) return { blocked: false };
+  const cabezas = [...new Set(segs.map(s => basename(s[0])))].join("+");
+  return { blocked: true, regla: "espera-vacia", detalle: cabezas };
 }
 
 function parseKillPids(cmd) {
@@ -638,6 +669,20 @@ return {
             `No se permite sleep en loop (while/until/for con sleep) ni sleep N con N>${SLEEP_UMBRAL} (umbral ${SLEEP_UMBRAL}s configurable). ` +
             `Alternativa: corre el comando en segundo plano (background: true) y sigue con otra cosa o termina el turno: opencode te despierta con la salida al terminar, no la sondees; ` +
             `o usa \`bash scripts/suite.sh --resultado\` si ya existe. Motivo: sleep en loop bloquea el turno y desperdicia 1,7 h-agente.`
+          );
+        }
+
+        // --- espera vacía ---
+        const esperaRes = isEsperaVaciaBlocked(cmd);
+        if (esperaRes.blocked) {
+          // literal, no esperaRes.regla: el candado SYNC-REGLAS
+          // (test_sync_reglas.py) solo permite sleepRes/gitRes dinámicas.
+          logBloqueo(inboxRoot, sessionID, cmd, "espera-vacia", esperaRes.detalle);
+          throw new Error(
+            `bloqueado: ${esperaRes.regla} (${esperaRes.detalle}). ` +
+            `No llenes la espera con turnos vacíos: termina tu turno: opencode te entrega ` +
+            `la salida del comando en segundo plano cuando termine. El aviso llega solo ` +
+            `en un turno nuevo, no lo sondees.`
           );
         }
 
