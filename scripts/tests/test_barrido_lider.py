@@ -144,7 +144,7 @@ class BarridoLiderTest(unittest.TestCase):
     def test_sin_lider_reap_sale_0_sin_trabajar(self):
         repo = self._repo_con_buzon()
         with mock.patch.object(barrido_lider, "soy_lider", return_value=False), \
-                mock.patch.object(wake, "reap_finished",
+                mock.patch.object(wake, "detectar_terminados",
                                   side_effect=AssertionError("sin líder no trabaja")), \
                 mock.patch.object(wake, "reap_borrados",
                                   side_effect=AssertionError("sin líder no trabaja")), \
