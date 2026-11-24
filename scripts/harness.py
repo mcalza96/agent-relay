@@ -284,6 +284,19 @@ class Harness:
         exigir(self._capacidades, HISTORIAL, "ultimo_turno")
         raise NoSoportado("ultimo_turno")
 
+    def detalle_sesion(self, sid: str) -> dict:
+        """Turnos, contexto, tokens y herramientas de la sesión (solo lectura).
+
+        `{"turnos": [{"k", "inicio_ms", "fin_ms", "contexto", "entrada",
+        "cache", "salida", "razonamiento", "herramientas":
+        [{"herramienta", "bytes", "detalle"}]}], "compactaciones": n}`.
+        Turnos en orden de creación (k desde 1); `detalle` trae lo mínimo
+        para clasificar sin releer (`read`: archivo y sin_rango; `bash`:
+        comando). Sin lector en el harness: NoSoportado, sin inventar nada.
+        """
+        exigir(self._capacidades, HISTORIAL, "detalle_sesion")
+        raise NoSoportado("detalle_sesion")
+
     def trabajo_pendiente(self, sid: str):
         """`(job, ultima_ms)` si la sesion lanzo trabajo en segundo plano sin
         su cierre; None si no hay nada pendiente.
