@@ -25,8 +25,12 @@ Turno unico (rework3): la suite completa manual toma turno con el mismo
 `gate_concurrencia` (`con_turno`/`reclamar_turno`, al final del modulo).
 
 Arranque: el barrido del nucleo asegura el worker vivo (`asegurar`: un solo
-dueno, candado de archivo). Un pedido a medio correr con dueno muerto queda
-`interrumpido` y al reiniciar se re-encola una sola vez.
+dueno, candado de archivo) y cada `encolar` reasegura (chokepoint: quien
+encola necesita un worker vivo, sin depender de la cadencia del barrido;
+bajo `unittest` no reasegura: los tests no levantan workers reales).
+Un pedido a medio correr con dueno muerto queda `interrumpido` y al
+reiniciar se re-encola una sola vez. La muerte del worker deja pid + causa
+en `gate-worker.log` antes de salir.
 
 Solo stdlib en este modulo; el trabajo pesado (suites, recibos, merges) vive
 en `dw/` y se importa tarde para no cargar el nucleo en caliente.
@@ -38,6 +42,7 @@ import contextlib
 import fcntl
 import json
 import os
+import signal
 import subprocess
 import sys
 import tempfile
@@ -136,6 +141,7 @@ def encolar(project: str, *, sha: str, tipo: str, ticket: str | None = None,
         for p in pedidos:
             if (p.get("sha") == sha and p.get("etapa") == etapa
                     and p.get("estado") in VIVOS):
+                _asegurar_best_effort(gest)
                 return p
         seq = max([p.get("seq", 0) for p in pedidos] + [0]) + 1
         pedido = {"id": f"G-{seq}", "seq": seq, "proyecto": nombre,
@@ -147,6 +153,7 @@ def encolar(project: str, *, sha: str, tipo: str, ticket: str | None = None,
         pedido.update(carga)
         pedidos.append(pedido)
         _escribir(gest, pedidos)
+        _asegurar_best_effort(gest)
         return pedido
 
 
@@ -704,6 +711,25 @@ def _dueno_worker(gestion: str) -> int:
         return 0
 
 
+def _asegurar_best_effort(gestion: str) -> None:
+    """`asegurar` sin lanzar nunca: el chokepoint no rompe a quien encola.
+
+    `asegurar` ya es best-effort por contrato; este cinturón cubre que un
+    cambio futuro lo rompa: encolar escribe la fila igual.
+    Bajo `unittest` no asegura (candado anti-fuga M-111/M-112: ningún test
+    levanta workers reales; cada test maneja la cola con dobles o `avanzar`
+    en proceso). Ningún módulo de producción importa `unittest`, así que en
+    producción el chokepoint sigue intacto.
+    """
+    if "unittest" in sys.modules:
+        return
+    try:
+        asegurar(gestion)
+    except Exception as exc:
+        print(f"aviso: encolar no pudo asegurar el worker: {exc}",
+              file=sys.stderr)
+
+
 def asegurar(gestion: str) -> str:
     """Asegura el worker vivo para esta gestion (un solo dueno).
 
@@ -721,7 +747,8 @@ def asegurar(gestion: str) -> str:
             subprocess.Popen(
                 [sys.executable, script, "worker", gestion],
                 stdin=subprocess.DEVNULL, stdout=salida, stderr=subprocess.STDOUT,
-                start_new_session=(os.name == "posix"))
+                start_new_session=(os.name == "posix"),
+                env=dict(os.environ, PYTHONUNBUFFERED="1"))
         return "arrancado"
     except Exception as exc:
         print(f"aviso: no se pudo asegurar el worker de gates de {gestion}: {exc}",
@@ -729,37 +756,98 @@ def asegurar(gestion: str) -> str:
         return "error"
 
 
-def worker_main(gestion: str, intervalo: float = 5) -> None:
-    """Bucle del worker: reclama el candado y procesa hasta que lo maten."""
-    from pid_vivo import pid_vivo
-    candado = _candado_worker(gestion)
+def _anotar(gestion: str, suceso: str) -> None:
+    """Una línea con pid + suceso en el log del worker (best-effort).
+
+    El worker redirige su stderr al log al arrancar (`asegurar`), pero con
+    buffering por bloques ese rastro se pierde si muere de golpe; esta
+    escritura abre-escribe-cierra y no depende del buffer del proceso.
+    Nunca lanza: es el último rastro, no una segunda falla.
+    """
     try:
-        os.mkdir(candado)
-    except FileExistsError:
+        log = os.path.join(_sesiones(gestion), LOG_WORKER)
+        with open(log, "a", encoding="utf-8") as f:
+            f.write(f"[gate-worker pid={os.getpid()}] {suceso}\n")
+    except Exception:
         pass
+
+
+def _salir_por_senial(gestion: str, signo: int) -> None:
+    """Rastro ante una señal capturable (separada del instalador para
+    probarla sin señales reales)."""
     try:
-        with open(os.path.join(candado, "pid"), encoding="utf-8") as f:
-            dueno = int(f.read().strip())
-    except (OSError, ValueError):
-        dueno = 0
-    if dueno and dueno != os.getpid() and pid_vivo(dueno):
-        return
-    if dueno and dueno != os.getpid():
+        nombre = signal.Signals(signo).name
+    except (ValueError, AttributeError):
+        nombre = str(signo)
+    _anotar(gestion, f"muerto por señal {nombre}")
+
+
+def _instalar_seniales(gestion: str) -> dict:
+    """TERM/INT/HUP dejan causa en el log y salen (128+signo).
+
+    Sin esto, SIGTERM mata en silencio y el log queda vacío. Devuelve lo
+    instalado (para tests). Donde no existe la señal, se salta.
+    """
+    instaladas = {}
+
+    def _manejar(signo, _marco):
+        _salir_por_senial(gestion, signo)
+        os._exit(128 + signo)
+
+    for nombre in ("SIGTERM", "SIGINT", "SIGHUP"):
+        numero = getattr(signal, nombre, None)
+        if numero is None:
+            continue
         try:
-            os.remove(os.path.join(candado, "pid"))
-        except OSError:
+            signal.signal(numero, _manejar)
+            instaladas[numero] = _manejar
+        except (OSError, ValueError):
+            continue
+    return instaladas
+
+
+def worker_main(gestion: str, intervalo: float = 5) -> None:
+    """Bucle del worker: reclama el candado y procesa hasta que lo maten.
+
+    Toda excepción que escape deja pid + causa en `gate-worker.log` antes de
+    salir (`_anotar`); las señales capturables también (`_instalar_seniales`).
+    """
+    from pid_vivo import pid_vivo
+    try:
+        _instalar_seniales(gestion)
+        candado = _candado_worker(gestion)
+        try:
+            os.mkdir(candado)
+        except FileExistsError:
             pass
-    try:
-        with open(os.path.join(candado, "pid"), "w", encoding="utf-8") as f:
-            f.write(str(os.getpid()))
-    except OSError:
-        return
-    while True:
         try:
-            avanzar(gestion)
-        except Exception as exc:
-            print(f"[gate-cola] avanzar fallo: {exc}", file=sys.stderr)
-        time.sleep(intervalo)
+            with open(os.path.join(candado, "pid"), encoding="utf-8") as f:
+                dueno = int(f.read().strip())
+        except (OSError, ValueError):
+            dueno = 0
+        if dueno and dueno != os.getpid() and pid_vivo(dueno):
+            return
+        if dueno and dueno != os.getpid():
+            try:
+                os.remove(os.path.join(candado, "pid"))
+            except OSError:
+                pass
+        try:
+            with open(os.path.join(candado, "pid"), "w", encoding="utf-8") as f:
+                f.write(str(os.getpid()))
+        except OSError:
+            _anotar(gestion, "sin candado: no se pudo escribir el pid")
+            return
+        _anotar(gestion, "arrancado")
+        while True:
+            try:
+                avanzar(gestion)
+            except Exception as exc:
+                print(f"[gate-cola] avanzar fallo: {exc}", file=sys.stderr)
+            time.sleep(intervalo)
+    except Exception as exc:
+        _anotar(gestion, f"muerto por excepción {type(exc).__name__}: {exc}")
+        raise
 
 
 def main(argv: list[str] | None = None) -> int:
