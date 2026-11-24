@@ -96,6 +96,16 @@ def modelo(repo: str, harness: str) -> str | None:
     return _valor(repo, f"modelo_{harness}")
 
 
+def asistente_dueno(repo: str) -> str | None:
+    """Buzón del asistente del dueño (`asistente_dueno = "..."` en .scrum.toml), o None.
+
+    ASISTENTE-DUENO: una sola fuente; sin la clave rige el default `claude`
+    (lo aplica el lector en inbox.py, no aquí: como `gate`/`junit`, esta
+    función devuelve el valor tal cual o None si no está).
+    """
+    return _valor(repo, "asistente_dueno")
+
+
 def modo_relay(repo: str) -> str:
     """Cómo corre este proyecto: "binario" o "codigo" (DIST-MODO).
 

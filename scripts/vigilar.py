@@ -12,7 +12,7 @@ Cobertura (misma politica que el driver anterior, adaptada al puerto):
   `dp_turno_sin_tokens_s`: primer cuelgue se corta con `interrumpir` y se
   reintenta con `enviar`; el segundo avisa `[bloqueo]` al PM sin reintentar.
 - `avisar_busy_largo`: busy con herramienta en curso mas alla de
-  `busy_largo_min`: solo avisa a PO y claude, nunca corta.
+  `busy_largo_min`: solo avisa a PO y al asistente, nunca corta.
 - `barrer_forms_colgados`: forms con mas de `FORM_TOPE_MIN` min se cancelan
   con `cancelar_pregunta` sin cortar el turno; despues se entrega y se avisa.
 - `avisar_terminados`: el dev terminado (muerte o idle/inactiva informada
@@ -46,6 +46,7 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import al_dueno  # noqa: E402
 import candados  # noqa: E402
 import harness as puerto  # noqa: E402
 import inbox  # noqa: E402
@@ -268,7 +269,7 @@ def vigilar_turnos(h, root: str, en_seco: bool = False,
 
 def avisar_busy_largo(h, root: str, en_seco: bool = False,
                       ahora_ms: int | None = None, sesiones=None) -> list[str]:
-    """Avisa a PO y claude de cada busy con herramienta en curso mas alla de
+    """Avisa a PO y al asistente de cada busy con herramienta en curso mas alla de
     `busy_largo_min`, sin abortar ni cortar nada. Un aviso por sesion/tool/
     inicio; la marca se poda cuando la sesion deja busy."""
     ahora = _ahora(ahora_ms)
@@ -308,6 +309,7 @@ def avisar_busy_largo(h, root: str, en_seco: bool = False,
                 continue
             cands.append((sid, s.get("buzon") or "PO", herr.get("tool") or "desconocida",
                           inicio, mins))
+    asis = al_dueno.asistente(root)
     try:
         with open(os.path.join(root, BUSY_LARGO_MARCA), encoding="utf-8") as f:
             vistas = {line.strip() for line in f if line.strip()}
@@ -335,14 +337,14 @@ def avisar_busy_largo(h, root: str, en_seco: bool = False,
             lines.append(f"aviso falló {sid} (PO): {e}")
             continue
         try:
-            inbox.send(root, "claude", "barrido", texto)
+            inbox.send(root, asis, "barrido", texto)
         except Exception as e:
-            lines.append(f"aviso falló {sid} (claude): {e}")
+            lines.append(f"aviso falló {sid} ({asis}): {e}")
             continue
         nuevas.append(clave)
         vistas.add(clave)
         lines.append(f"{sid} ({pm}): tool {tool} en running hace {mins:.0f} min,"
-                     " avisado a PO y claude sin abortar")
+                     f" avisado a PO y {asis} sin abortar")
     if not en_seco and (nuevas or podadas):
         try:
             with open(os.path.join(root, BUSY_LARGO_MARCA), "w", encoding="utf-8") as f:
@@ -357,7 +359,7 @@ def barrer_forms_colgados(h, root: str, en_seco: bool = False,
                           ahora_ms: int | None = None,
                           entregar=None, sesiones=None) -> list[str]:
     """Cancela forms con mas de `FORM_TOPE_MIN` min sin cortar el turno,
-    entrega los no leidos y avisa a PO y claude.
+    entrega los no leidos y avisa a PO y al asistente.
 
     Solo devs y sesiones PM registradas; otro rol no se cancela y se avisa.
     `entregar(sid, buzon)` la pone el adapter (por defecto no hay entrega: el
@@ -410,6 +412,7 @@ def barrer_forms_colgados(h, root: str, en_seco: bool = False,
         vistas = set()
     lines: list[str] = []
     nuevas: list[str] = []
+    asis = al_dueno.asistente(root)
     for sid, s, hallazgo, error in candidatas:
         if error is not None:
             lines.append(f"{sid}: {error}")
@@ -428,13 +431,13 @@ def barrer_forms_colgados(h, root: str, en_seco: bool = False,
                 continue
             try:
                 inbox.send(root, "PO", "barrido", texto)
-                inbox.send(root, "claude", "barrido", texto)
+                inbox.send(root, asis, "barrido", texto)
             except Exception as e:
                 lines.append(f"aviso falló {sid}: {e}")
                 continue
             nuevas.append(clave)
             vistas.add(clave)
-            lines.append(f"{sid} ({buzon}): form hace {mins:.0f} min sin rol, avisado a PO y claude sin cancelar")
+            lines.append(f"{sid} ({buzon}): form hace {mins:.0f} min sin rol, avisado a PO y {asis} sin cancelar")
             continue
         clave = f"cancelado {sid} {fid}"
         if clave in vistas:
@@ -463,14 +466,14 @@ def barrer_forms_colgados(h, root: str, en_seco: bool = False,
                  f" {mins:.0f} min cancelado sin interrumpir el turno{entregado}.")
         try:
             inbox.send(root, "PO", "barrido", texto)
-            inbox.send(root, "claude", "barrido", texto)
+            inbox.send(root, asis, "barrido", texto)
         except Exception as e:
-            lines.append(f"aviso falló {sid} (PO/claude): {e}")
+            lines.append(f"aviso falló {sid} (PO/{asis}): {e}")
             continue
         nuevas.append(clave)
         vistas.add(clave)
         lines.append(f"{sid} ({buzon}): form {fid} hace {mins:.0f} min cancelado,"
-                     f" avisado a PO y claude{entregado}")
+                     f" avisado a PO y {asis}{entregado}")
     if nuevas and not en_seco:
         try:
             with open(os.path.join(root, FORM_MARCA), "a", encoding="utf-8") as f:
