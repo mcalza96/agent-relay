@@ -16,6 +16,7 @@ import sqlite3
 import subprocess
 import sys
 import unittest
+import concurrent.futures as _futuros
 from integracion import integracion, salta_en_rapido
 import tempfile
 
@@ -97,6 +98,95 @@ def _git_init_commit(project, branch="main"):
          "commit", "--allow-empty", "-qm", "base")
 
 
+# R3 (TESTS-DEUDA-GUARD): los segundos se van en setUpClass, no en los tests.
+# Medido: cada `before()` con comando bloquable por relevada invoca
+# `relay.py` en python (arranque + 7 git de skill_al_dia por llamada) y cada
+# lote node suma su arranque y sus hijos (git/ps/lsof). Los casos, el
+# cableado y los esperados no cambian: el mismo trabajo se hace una vez por
+# clase, pero en paralelo en setUpModule; cada setUpClass posterior solo
+# restaura lo ya calculado (microsegundos).
+_DIR_SIN_SKILL = None
+_SKILL_PREVIA = None
+_FOTOS = {}
+
+
+def _corre_puesta(cls):
+    cls.setUpClass()
+    _FOTOS[cls.__name__] = {k: v for k, v in vars(cls).items() if k != "setUpClass"}
+
+
+def _congela(cls):
+    foto = _FOTOS[cls.__name__]
+
+    def _restaura(c):
+        for k, v in foto.items():
+            setattr(c, k, v)
+
+    cls.setUpClass = classmethod(_restaura)
+
+
+def setUpModule():
+    """Precalcula los lotes de todas las clases en paralelo (el mismo código
+    de cada setUpClass, intacto) y deja cada setUpClass como restauración
+    instantánea de lo ya calculado."""
+    global _DIR_SIN_SKILL, _SKILL_PREVIA
+    # relay.py verifica la skill instalada en CADA llamada (7 git locales);
+    # para estas pruebas la respuesta es siempre "al día, sin ruido": se
+    # apunta a un dir que no es clon y el chequeo best-effort se abstiene,
+    # con la misma salida.
+    _DIR_SIN_SKILL = tempfile.mkdtemp(prefix="sin-skill-")
+    _SKILL_PREVIA = os.environ.get("SCRUM_SKILL")
+    os.environ["SCRUM_SKILL"] = _DIR_SIN_SKILL
+    clases = (MergearSoloPoTest, GuardGitTest, SegundoPlanoTest, SondeoSleepTest,
+              EsperaVaciaTest, ServidorPorWorktreeTest, SinQuestionTest,
+              SesionRelevadaTest, PublicarSoloDuenoTest, KillPropioSegundoPlanoTest)
+    hechas = []
+    try:
+        # R3: el ancho limita la tormenta de subprocesos (node/python/git) que
+        # bajo carga convierte el paralelismo en contención; 6 rinde mejor que
+        # 10 tanto a carga media como alta (medido por worker en R3).
+        ex = _futuros.ThreadPoolExecutor(max_workers=6)
+        pendientes = {ex.submit(_corre_puesta, c): c for c in clases}
+        # Anti-cuelgue: si un lote se cuelga bajo carga, fallar ruidoso
+        # antes que el harness mate el proceso (visto: 175 s SIGTERM).
+        hechas_fut = set()
+        try:
+            for f in _futuros.as_completed(pendientes, timeout=120):
+                f.result()
+                hechas.append(pendientes[f])
+                hechas_fut.add(f)
+        finally:
+            ex.shutdown(wait=False, cancel_futures=True)
+        if len(hechas) != len(clases):
+            faltan = sorted(c.__name__ for f, c in pendientes.items() if f not in hechas_fut)
+            raise TimeoutError("setUpModule: plazo 120 s excedido, faltan: %s" % faltan)
+    except BaseException:
+        for c in hechas:
+            try:
+                c.tearDownClass()
+            except Exception:
+                pass
+        if _SKILL_PREVIA is None:
+            os.environ.pop("SCRUM_SKILL", None)
+        else:
+            os.environ["SCRUM_SKILL"] = _SKILL_PREVIA
+        shutil.rmtree(_DIR_SIN_SKILL, ignore_errors=True)
+        raise
+    for c in clases:
+        _congela(c)
+
+
+def tearDownModule():
+    global _DIR_SIN_SKILL, _SKILL_PREVIA
+    if _SKILL_PREVIA is None:
+        os.environ.pop("SCRUM_SKILL", None)
+    else:
+        os.environ["SCRUM_SKILL"] = _SKILL_PREVIA
+    if _DIR_SIN_SKILL is not None:
+        shutil.rmtree(_DIR_SIN_SKILL, ignore_errors=True)
+    _FOTOS.clear()
+
+
 @integracion
 class MergearSoloPoTest(unittest.TestCase):
     @classmethod
@@ -119,7 +209,7 @@ class MergearSoloPoTest(unittest.TestCase):
         Path(gitdir, "scrum-dev.json").write_text("{}")
         casos = [("PM-tests", "/main"), ("", dev), ("PO", "/main")]
         resultado = subprocess.check_output(["node", "--input-type=module", "-e", script,
-                                             json.dumps(casos)], text=True)
+                                             json.dumps(casos)], text=True, timeout=60)
         cls.lote = json.loads(resultado)
 
     @classmethod
@@ -143,69 +233,87 @@ class GuardGitTest(unittest.TestCase):
         super().setUpClass()
         cls._tmp = tempfile.TemporaryDirectory(prefix="guardgit-")
         tmp = cls._tmp.name
-        # Fixture git compartido: un repo con worktree administrado + uno común ...
+        # Fixture git compartido: seis construcciones independientes (repositorios
+        # y dirs distintos) en paralelo; lo que sigue las lee ya construidas.
         repo_a = os.path.realpath(os.path.join(tmp, "principal"))
-        _git_init_commit(repo_a)
         managed = os.path.realpath(os.path.join(tmp, "dev administrado"))
         ordinary = os.path.realpath(os.path.join(tmp, "otro"))
-        _git(repo_a, "worktree", "add", "-qb", "dev/T-1", managed)
-        _git(repo_a, "worktree", "add", "-qb", "ordinary", ordinary)
-        gd = Path(Path(managed, ".git").read_text().strip()[8:])
         gestion_a = os.path.join(tmp, "gestion")
-        (gd / "scrum-dev.json").write_text(json.dumps(
-            {"id": "T-1", "directory": managed, "project": repo_a,
-             "branch": "dev/T-1", "gestion": gestion_a}))
-        # Clon del anterior para el estado "directorio borrado por fuera de Git":
-        # se muta en el fixture (no en el test) y su resultado va precomputado.
         repo_a2 = os.path.realpath(os.path.join(tmp, "principal-post"))
-        _git_init_commit(repo_a2)
         managed2 = os.path.realpath(os.path.join(tmp, "dev administrado 2"))
-        _git(repo_a2, "worktree", "add", "-qb", "dev/T-1", managed2)
-        gd2 = Path(Path(managed2, ".git").read_text().strip()[8:])
-        (gd2 / "scrum-dev.json").write_text(json.dumps(
-            {"id": "T-1", "directory": managed2, "project": repo_a2,
-             "branch": "dev/T-1", "gestion": gestion_a}))
-        shutil.rmtree(managed2)
-        # ... otro con entrega no integrada (descartar, no cerrar) ...
         repo_b = os.path.realpath(os.path.join(tmp, "principal9"))
-        _git_init_commit(repo_b)
         managed9 = os.path.realpath(os.path.join(tmp, "dev propio"))
-        _git(repo_b, "worktree", "add", "-qb", "dev/T-9", managed9)
-        subprocess.run(["git", "-C", managed9, "-c", "user.name=Test",
-                        "-c", "user.email=test@example.test",
-                        "commit", "--allow-empty", "-qm", "entrega"], check=True)
-        gd9 = Path(Path(managed9, ".git").read_text().strip()[8:])
         gestion_b = os.path.join(tmp, "gestion9")
-        (gd9 / "scrum-dev.json").write_text(json.dumps(
-            {"id": "T-9", "directory": managed9, "project": repo_b,
-             "branch": "dev/T-9", "gestion": gestion_b}))
-        # ... un par proyecto+gestion sin commits (add-todo) y un init pelado ...
         repo_d = os.path.join(tmp, "app")
         gestion_d = os.path.join(tmp, "app-gestion")
-        for repo in (repo_d, gestion_d):
-            subprocess.run(["git", "init", "-q", repo], check=True)
-        with open(os.path.join(repo_d, ".scrum.toml"), "w") as f:
-            f.write(f'[project]\ngestion = "{gestion_d}"\n')
         repo_c = os.path.join(tmp, "solo-init")
-        subprocess.run(["git", "init", "-q", repo_c], check=True)
-        # ... y dirs de archivos para sesion-solo-po y la ruta con $(...).
         proyecto_sesion = os.path.join(tmp, "$(touch marcador_inyeccion)")
-        os.mkdir(proyecto_sesion)
-        subprocess.run(["git", "init", "-q", proyecto_sesion], check=True)
         app_s, wt_s = os.path.join(tmp, "appS"), os.path.join(tmp, "wtS")
-        gitdir_s = os.path.join(app_s, ".git", "worktrees", "wtS")
-        os.makedirs(gitdir_s)
-        os.makedirs(os.path.join(wt_s, "scripts"))
-        with open(os.path.join(app_s, ".scrum.toml"), "w") as f:
-            f.write('gestion = "."\nsesion = ["better-auth.session_token"]  # cookie de login\n')
-        with open(os.path.join(wt_s, ".git"), "w") as f:
-            f.write(f"gitdir: {gitdir_s}\n")
-        with open(os.path.join(gitdir_s, "scrum-dev.json"), "w") as f:
-            json.dump({"id": "x", "project": app_s, "gestion": app_s}, f)
-        with open(os.path.join(wt_s, "scripts", "captura.ts"), "w") as f:
-            f.write('await page.context().addCookies([{ name: "better-auth.session_token" }]);\n')
-        with open(os.path.join(wt_s, "scripts", "limpio.ts"), "w") as f:
-            f.write('process.env.BETTER_AUTH_SECRET ??= "secreto-de-prueba";\n')
+
+        def _bloque_a():
+            # un repo con worktree administrado + uno común ...
+            _git_init_commit(repo_a)
+            _git(repo_a, "worktree", "add", "-qb", "dev/T-1", managed)
+            _git(repo_a, "worktree", "add", "-qb", "ordinary", ordinary)
+            gd = Path(Path(managed, ".git").read_text().strip()[8:])
+            (gd / "scrum-dev.json").write_text(json.dumps(
+                {"id": "T-1", "directory": managed, "project": repo_a,
+                 "branch": "dev/T-1", "gestion": gestion_a}))
+
+        def _bloque_a2():
+            # Clon del anterior para el estado "directorio borrado por fuera de Git":
+            # se muta en el fixture (no en el test) y su resultado va precomputado.
+            _git_init_commit(repo_a2)
+            _git(repo_a2, "worktree", "add", "-qb", "dev/T-1", managed2)
+            gd2 = Path(Path(managed2, ".git").read_text().strip()[8:])
+            (gd2 / "scrum-dev.json").write_text(json.dumps(
+                {"id": "T-1", "directory": managed2, "project": repo_a2,
+                 "branch": "dev/T-1", "gestion": gestion_a}))
+            shutil.rmtree(managed2)
+
+        def _bloque_b():
+            # ... otro con entrega no integrada (descartar, no cerrar) ...
+            _git_init_commit(repo_b)
+            _git(repo_b, "worktree", "add", "-qb", "dev/T-9", managed9)
+            subprocess.run(["git", "-C", managed9, "-c", "user.name=Test",
+                            "-c", "user.email=test@example.test",
+                            "commit", "--allow-empty", "-qm", "entrega"], check=True)
+            gd9 = Path(Path(managed9, ".git").read_text().strip()[8:])
+            (gd9 / "scrum-dev.json").write_text(json.dumps(
+                {"id": "T-9", "directory": managed9, "project": repo_b,
+                 "branch": "dev/T-9", "gestion": gestion_b}))
+
+        def _bloque_d():
+            # ... un par proyecto+gestion sin commits (add-todo) y un init pelado ...
+            for repo in (repo_d, gestion_d):
+                subprocess.run(["git", "init", "-q", repo], check=True)
+            with open(os.path.join(repo_d, ".scrum.toml"), "w") as f:
+                f.write(f'[project]\ngestion = "{gestion_d}"\n')
+            subprocess.run(["git", "init", "-q", repo_c], check=True)
+
+        def _bloque_sesion():
+            # ... y dirs de archivos para sesion-solo-po y la ruta con $(...).
+            os.mkdir(proyecto_sesion)
+            subprocess.run(["git", "init", "-q", proyecto_sesion], check=True)
+
+        def _bloque_app_s():
+            gitdir_s = os.path.join(app_s, ".git", "worktrees", "wtS")
+            os.makedirs(gitdir_s)
+            os.makedirs(os.path.join(wt_s, "scripts"))
+            with open(os.path.join(app_s, ".scrum.toml"), "w") as f:
+                f.write('gestion = "."\nsesion = ["better-auth.session_token"]  # cookie de login\n')
+            with open(os.path.join(wt_s, ".git"), "w") as f:
+                f.write(f"gitdir: {gitdir_s}\n")
+            with open(os.path.join(gitdir_s, "scrum-dev.json"), "w") as f:
+                json.dump({"id": "x", "project": app_s, "gestion": app_s}, f)
+            with open(os.path.join(wt_s, "scripts", "captura.ts"), "w") as f:
+                f.write('await page.context().addCookies([{ name: "better-auth.session_token" }]);\n')
+            with open(os.path.join(wt_s, "scripts", "limpio.ts"), "w") as f:
+                f.write('process.env.BETTER_AUTH_SECRET ??= "secreto-de-prueba";\n')
+
+        with _futuros.ThreadPoolExecutor(max_workers=6) as _ex:
+            list(_ex.map(lambda fn: fn(), (_bloque_a, _bloque_a2, _bloque_b,
+                                           _bloque_d, _bloque_sesion, _bloque_app_s)))
         cls.repo_a, cls.managed, cls.ordinary = repo_a, managed, ordinary
         cls.gestion_a = gestion_a
         cls.repo_b, cls.managed9 = repo_b, managed9
@@ -334,9 +442,13 @@ class GuardGitTest(unittest.TestCase):
             (f"git -C '{gestion_d}' commit --only epic/EPIC.md -m x", "permitido"),
             ("git add -A", "git-add-todo"),
         ]
-        script = (
+        lib_guard = os.path.abspath(os.path.join(os.path.dirname(GUARD), '../lib/shell_guard.js'))
+        # R3: el lote se parte en 4 procesos node en paralelo (mismo hook real,
+        # mismos casos y esperados): puro+lib-directo, y un job por setup con
+        # sus befores. El merge conserva las mismas claves de `cls.lote`.
+        script_puro = (
             f"const g = await import({json.dumps(os.path.abspath(GUARD))});"
-            f"const lib = await import({json.dumps(os.path.abspath(os.path.join(os.path.dirname(GUARD), '../lib/shell_guard.js')))});"
+            f"const lib = await import({json.dumps(lib_guard)});"
             "const P = JSON.parse(process.argv[1]);"
             "const R = {};"
             "R.reglas = P.cases.map(([c, cwd]) => g.isGitBlocked(c, cwd, (d) => d === '/main', (d) => ['/main', '/wt'].includes(d)));"
@@ -353,6 +465,13 @@ class GuardGitTest(unittest.TestCase):
             "R.ruta = g.sharedCheckout(P.ruta)(P.ruta);"
             "R.cierre20 = P.cierre20.map(([cmd, cwd]) => g.isGitBlocked(cmd, cwd, () => false));"
             "R.cierre9 = P.cierre9.map((cmd) => g.isGitBlocked(cmd, P.repoB, () => false));"
+            "R.cierre_post = P.post.map(([cmd, cwd]) => g.isGitBlocked(cmd, cwd, () => false));"
+            "console.log(JSON.stringify(R));"
+        )
+        script_b1 = (
+            f"const g = await import({json.dumps(os.path.abspath(GUARD))});"
+            "const P = JSON.parse(process.argv[1]);"
+            "const R = {};"
             "R.subagente = []; { let before; await g.createGuard(P.repoC).setup({location:{directory:P.repoC},"
             "tool:{hook:async(name,fn)=>{if(name==='execute.before')before=fn;}}});"
             " for (const [tool, d] of P.subagente) { try { await before({tool,input:{agent:'general',description:d,prompt:'x'}}); R.subagente.push('permitido'); }"
@@ -361,6 +480,12 @@ class GuardGitTest(unittest.TestCase):
             "tool:{hook:async(name,fn)=>{if(name==='execute.before')before=fn;}}});"
             " try { await before({tool:'shell',input:{command:'git push origin main'}}); R.integrar.push('permitido'); }"
             " catch(e) { R.integrar.push(e.message); } }"
+            "console.log(JSON.stringify(R));"
+        )
+        script_b2 = (
+            f"const g = await import({json.dumps(os.path.abspath(GUARD))});"
+            "const P = JSON.parse(process.argv[1]);"
+            "const R = {};"
             "{ const keep = {...process.env}; delete process.env.SCRUM_GESTION; delete process.env.GESTION; delete process.env.AGENT_RELAY_BUZON;"
             " R.addtodo = []; { let before; await g.createGuard(P.repoD).setup({location:{directory:P.repoD},"
             "tool:{hook:async(name,fn)=>{if(name==='execute.before')before=fn;}}});"
@@ -368,27 +493,36 @@ class GuardGitTest(unittest.TestCase):
             " catch(e) { R.addtodo.push(e.message.split(' ')[1]); } } }"
             " R.addtodoShared = g.sharedCheckout(P.repoD)(P.gestionD);"
             " Object.assign(process.env, keep); }"
+            "console.log(JSON.stringify(R));"
+        )
+        script_b3 = (
+            f"const g = await import({json.dumps(os.path.abspath(GUARD))});"
+            "const P = JSON.parse(process.argv[1]);"
+            "const R = {};"
             "R.cierre_hook = []; { let before; await g.createGuard(P.repoA).setup({location:{directory:P.repoA},"
             "tool:{hook:async(name,fn)=>{if(name==='execute.before')before=fn;}}});"
             "try{await before({tool:'shell',input:{command:'git branch -D dev/T-1'}});R.cierre_hook.push('permitido');}"
             "catch(e){R.cierre_hook.push(e.message);}}"
             "console.log(JSON.stringify(R));"
         )
-        payload = {
-            "cases": CASES, "alta": alta, "skill": skill, "dolar": dolar,
-            "barrido": barrido, "segmento": segmento,
-            "sesion": sesion, "sesionRoot": tmp,
-            "ruta": proyecto_sesion,
-            "cierre20": cierre20, "cierre9": [c for c, _ in cierre9],
-            "repoB": repo_b, "subagente": subagente, "repoC": repo_c,
-            "addtodo": [c for c, _ in addtodo], "repoD": repo_d,
-            "gestionD": gestion_d, "repoA": repo_a,
-        }
-        r = _node_lote(script, payload)
-        # Post-estado sobre el clon ya mutado: un segundo lote, mismo proceso por lote.
-        post_script = (f"const g=await import({json.dumps(os.path.abspath(GUARD))});"
-                       "console.log(JSON.stringify(JSON.parse(process.argv[1]).map(([cmd,cwd])=>g.isGitBlocked(cmd,cwd,()=>false))));")
-        r["cierre_post"] = _node_lote(post_script, [("git branch -D dev/T-1", repo_a2)])
+        with _futuros.ThreadPoolExecutor(max_workers=4) as _ex:
+            fut_puro = _ex.submit(_node_lote, script_puro, {
+                "cases": CASES, "alta": alta, "skill": skill, "dolar": dolar,
+                "barrido": barrido, "segmento": segmento,
+                "sesion": sesion, "sesionRoot": tmp,
+                "ruta": proyecto_sesion,
+                "cierre20": cierre20, "cierre9": [c for c, _ in cierre9],
+                "repoB": repo_b,
+                "post": [("git branch -D dev/T-1", repo_a2)]})
+            fut_b1 = _ex.submit(_node_lote, script_b1,
+                                {"subagente": subagente, "repoC": repo_c})
+            fut_b2 = _ex.submit(_node_lote, script_b2, {
+                "addtodo": [c for c, _ in addtodo], "repoD": repo_d,
+                "gestionD": gestion_d})
+            fut_b3 = _ex.submit(_node_lote, script_b3, {"repoA": repo_a})
+            r = {}
+            for _f in (fut_puro, fut_b1, fut_b2, fut_b3):
+                r.update(_f.result())
         cls.lote = r
         cls.alta, cls.skill, cls.dolar = alta, skill, dolar
         cls.barrido, cls.segmento, cls.sesion = barrido, segmento, sesion
@@ -577,15 +711,46 @@ class SegundoPlanoTest(unittest.TestCase):
         script = (f"const g = await import({json.dumps(os.path.abspath(GUARD))});"
                   "const [base, cmds] = [process.argv[1], JSON.parse(process.argv[2])];"
                   "console.log(JSON.stringify(cmds.map((c) => g.isLongCommand(c, base))));")
-        out = subprocess.run(["node", "--input-type=module", "-e", script, project,
-                              json.dumps(list(casos))],
-                             capture_output=True, text=True, timeout=60)
-        assert out.returncode == 0, out.stderr
-        cls.lote = dict(zip(casos, json.loads(out.stdout)))
+
+        def _lote_puro():
+            out = subprocess.run(["node", "--input-type=module", "-e", script, project,
+                                  json.dumps(list(casos))],
+                                 capture_output=True, text=True, timeout=60)
+            assert out.returncode == 0, out.stderr
+            return dict(zip(casos, json.loads(out.stdout)))
+        # R3: el e2e también se precalcula aquí (mismo hook real, mismos
+        # comandos y esperados); el test solo verifica el resultado.
+        cls._e2e_tmp = tempfile.TemporaryDirectory(prefix="segundoplano-e2e-")
+        hook_e2e = (f"const {{createGuard}}=await import({json.dumps(os.path.abspath(GUARD))});"
+                    "let before;await createGuard(process.argv[1]).setup({location:{directory:process.argv[1]},"
+                    "tool:{hook:async(name,fn)=>{if(name==='execute.before')before=fn;}}});"
+                    "const out={};for(const command of JSON.parse(process.argv[2])){"
+                    "const e={tool:'shell',input:{command}};try{await before(e);}catch(_){}"
+                    "out[command]=e.input.background===true;}"
+                    "console.log(JSON.stringify(out));")
+        cls.casos_e2e = {"npx tsc --noEmit 2>&1 | tail": True,
+                         "git status": False,
+                         "relay dev_worktree cerrar /g/inbox --pedido x": True,
+                         "python3 scripts/dev_worktree.py cerrar /g/inbox --pedido x": True,
+                         "git push origin main": True,
+                         "printf 'relay publicar --releases x/y'": False}
+
+        def _lote_e2e():
+            return subprocess.check_output(
+                ["node", "--input-type=module", "-e", hook_e2e, cls._e2e_tmp.name,
+                 json.dumps(list(cls.casos_e2e))], text=True, timeout=120)
+
+        # R3: puro y e2e corren en paralelo (mismo hook real, mismos casos).
+        with _futuros.ThreadPoolExecutor(max_workers=2) as _ex:
+            fut_puro = _ex.submit(_lote_puro)
+            fut_e2e = _ex.submit(_lote_e2e)
+            cls.lote = fut_puro.result()
+            cls.lote_e2e_crudo = fut_e2e.result()
 
     @classmethod
     def tearDownClass(cls):
         cls._tmp.cleanup()
+        cls._e2e_tmp.cleanup()
         super().tearDownClass()
 
     def test_hook_manda_a_segundo_plano_solo_los_comandos_largos(self):
@@ -594,23 +759,9 @@ class SegundoPlanoTest(unittest.TestCase):
     def test_e2e_hook_segundo_plano_cableado(self):
         """El hook real cablea lo mismo: impone background, escribe segundo-plano y no
         bloquea estos comandos (pasan por relevada/python real). Tiempo aparte."""
-        with tempfile.TemporaryDirectory() as project:
-            hook = (f"const {{createGuard}}=await import({json.dumps(os.path.abspath(GUARD))});"
-                    "let before;await createGuard(process.argv[1]).setup({location:{directory:process.argv[1]},"
-                    "tool:{hook:async(name,fn)=>{if(name==='execute.before')before=fn;}}});"
-                    "const out={};for(const command of JSON.parse(process.argv[2])){"
-                    "const e={tool:'shell',input:{command}};try{await before(e);}catch(_){}"
-                    "out[command]=e.input.background===true;}"
-                    "console.log(JSON.stringify(out));")
-            casos = {"npx tsc --noEmit 2>&1 | tail": True,
-                     "git status": False,
-                     "relay dev_worktree cerrar /g/inbox --pedido x": True,
-                     "python3 scripts/dev_worktree.py cerrar /g/inbox --pedido x": True,
-                     "git push origin main": True,
-                     "printf 'relay publicar --releases x/y'": False}
-            out = subprocess.check_output(["node", "--input-type=module", "-e", hook, project,
-                                           json.dumps(list(casos))], text=True)
-            self.assertEqual(json.loads(out), casos)
+        casos = self.casos_e2e
+        out = self.lote_e2e_crudo
+        self.assertEqual(json.loads(out), casos)
 
 
 class LogBloqueoEscapeTest(unittest.TestCase):
@@ -682,7 +833,7 @@ class SondeoSleepTest(unittest.TestCase):
                 "catch(e){out[command]=/sleep/.test(e.message);}}"
                 "console.log(JSON.stringify(out));")
         out = subprocess.check_output(["node", "--input-type=module", "-e", hook, cls._tmp.name,
-                                       json.dumps(list(cls.CASOS))], text=True)
+                                       json.dumps(list(cls.CASOS))], text=True, timeout=60)
         cls.lote = json.loads(out)
 
     @classmethod
@@ -774,10 +925,12 @@ class ServidorPorWorktreeTest(unittest.TestCase):
     """Un worktree, un localhost: un dev dejó 4 next dev vivos en el mismo worktree (2026-11-12).
 
     R2 (TESTS-DEUDA-GUARD): ya no son e2e sueltos; fixture compartido en
-    setUpClass (servidores reales mínimos: uno en wt + relleno hasta el tope)
-    y un proceso node por grupo de casos con el hook real. Cada test son
-    asserts Python sobre resultados precomputados, mismos casos y mismos
-    esperados que antes.
+    setUpClass y un proceso node por grupo de casos con el hook real. Cada
+    test son asserts Python sobre resultados precomputados, mismos casos y
+    mismos esperados que antes.
+    R3/M-914: el tope y el duplicado se verifican contra un doble de
+    `nextServers()` (lsof/ps falsos en PATH por lote): cero servidores
+    reales, misma condición, sin procesos que ensucien el tope de la máquina.
     """
 
     @classmethod
@@ -790,35 +943,46 @@ class ServidorPorWorktreeTest(unittest.TestCase):
         os.makedirs(cls.wt)
         os.makedirs(cls.otro)
         g = json.dumps(os.path.abspath(GUARD))
-        cls._procs = []
 
-        def arrancar(cwd):
-            p = subprocess.Popen(
-                ["node", "-e", "/* next dev */ require('http').createServer().listen(0,'127.0.0.1',()=>console.log('ok'))"],
-                cwd=cwd, stdout=subprocess.PIPE, text=True)
-            p.stdout.readline()
-            cls._procs.append(p)
+        # Doble de nextServers(): lsof/ps falsos que solo responden a las
+        # 3 llamadas que hace nextServers() y delegan el resto a los reales.
+        # Cada lote configura sus servidores vía FAKE_SERVERS="pid:port:cwd,...".
+        fakebin = os.path.join(tmp, "fakebin")
+        os.makedirs(fakebin)
+        real_lsof = shutil.which("lsof") or "lsof"
+        real_ps = shutil.which("ps") or "ps"
+        with open(os.path.join(fakebin, "lsof"), "w") as f:
+            f.write("#!/bin/sh\n"
+                    "if printf '%s\\n' \"$@\" | grep -q iTCP; then\n"
+                    "  _o=\"$IFS\"; IFS=','; for e in $FAKE_SERVERS; do\n"
+                    "    pid=${e%%:*}; rest=${e#*:}; port=${rest%%:*};\n"
+                    "    printf 'p%s\\nn*:%s\\n' \"$pid\" \"$port\";\n"
+                    "  done; IFS=\"$_o\";\n"
+                    "elif printf '%s\\n' \"$@\" | grep -q cwd; then\n"
+                    "  _o=\"$IFS\"; IFS=','; for e in $FAKE_SERVERS; do\n"
+                    "    pid=${e%%:*}; cwd=${e##*:};\n"
+                    "    printf 'p%s\\nn%s\\n' \"$pid\" \"$cwd\";\n"
+                    "  done; IFS=\"$_o\";\n"
+                    "else\n  exec \"$REAL_LSOF\" \"$@\"\nfi\n")
+        with open(os.path.join(fakebin, "ps"), "w") as f:
+            f.write("#!/bin/sh\n"
+                    "case \"$*\" in *9000[1-5]*)\n"
+                    "  _o=\"$IFS\"; IFS=','; for e in $FAKE_SERVERS; do\n"
+                    "    printf '%s next dev -p x\\n' \"${e%%:*}\";\n"
+                    "  done; IFS=\"$_o\";;\n"
+                    "  *) exec \"$REAL_PS\" \"$@\";;\nesac\n")
+        os.chmod(os.path.join(fakebin, "lsof"), 0o755)
+        os.chmod(os.path.join(fakebin, "ps"), 0o755)
 
-        # Fixture compartido: 5 servidores propios (uno en wt + relleno) para no
-        # depender de la cuenta ambiente, que aparece y desaparece; bajo carga
-        # lsof/ps puede ver menos de los reales de forma transitoria, así que se
-        # espera visibilidad antes del lote (falla ruidoso, no flaky).
-        import time as _time
-        arrancar(cls.wt)
-        while len(cls._procs) < 5:
-            d = os.path.join(tmp, f"relleno-{len(cls._procs)}")
-            os.makedirs(d, exist_ok=True)
-            arrancar(d)
-        for _ in range(30):
-            cuenta = int(subprocess.check_output(
-                ["node", "--input-type=module", "-e",
-                 f"const m=await import({g});console.log(m.nextServers().length)"],
-                text=True).split()[0])
-            if cuenta >= 5:
-                break
-            _time.sleep(1)
-        else:
-            raise AssertionError("sin tope: nextServers() no llega a 5")
+        def _env(servidores):
+            e = dict(os.environ)
+            e["PATH"] = fakebin + os.pathsep + e.get("PATH", "")
+            e["FAKE_SERVERS"] = ",".join("%s:%s:%s" % s for s in servidores)
+            e["REAL_LSOF"] = real_lsof
+            e["REAL_PS"] = real_ps
+            return e
+
+        wt_real = os.path.realpath(cls.wt)
         # Un lote por grupo de casos con el hook real (mismo cableado que antes).
         dup_hook = (f"const {{createGuard}}=await import({g});"
                     "let before;await createGuard(process.argv[1]).setup({location:{directory:process.argv[1]},"
@@ -833,9 +997,14 @@ class ServidorPorWorktreeTest(unittest.TestCase):
                          ("npx next dev -p 3999", cls.otro, False),
                          ("npm test", cls.wt, False),
                          ("grep 'next dev' package.json", cls.wt, False)]
-        cls.lote_dup = json.loads(subprocess.check_output(
-            ["node", "--input-type=module", "-e", dup_hook, cls.otro,
-             json.dumps([[c, w] for c, w, _ in cls.dup_casos])], text=True))
+
+        def _lote_dup():
+            # Doble con 1 servidor en wt: el duplicado bloquea, el resto pasa
+            # (1 < TOPE, no hay tope de por medio).
+            return json.loads(subprocess.check_output(
+                ["node", "--input-type=module", "-e", dup_hook, cls.otro,
+                 json.dumps([[c, w] for c, w, _ in cls.dup_casos])], text=True, timeout=120,
+                env=_env([(90001, 3991, wt_real)])))
         tope_hook = (f"const m = await import({g});"
                      "const tope = m.TOPE_SERVIDORES;"
                      "let before;await m.createGuard(process.argv[1]).setup({location:{directory:process.argv[1]},"
@@ -846,13 +1015,29 @@ class ServidorPorWorktreeTest(unittest.TestCase):
                      "console.log(JSON.stringify([tope, out]));")
         cls.nuevo = os.path.join(tmp, "nuevo")
         os.makedirs(cls.nuevo)
-        cls.tope, cls.lote_tope = json.loads(subprocess.check_output(
-            ["node", "--input-type=module", "-e", tope_hook, cls.nuevo], text=True))
+
+        def _lote_tope():
+            # Doble con 5 servidores fuera de `nuevo`: el tope bloquea sin
+            # ningún proceso real (misma condición `todos.length >= TOPE`).
+            rellenos = []
+            for i in range(5):
+                d = os.path.join(tmp, f"relleno-{i}")
+                os.makedirs(d, exist_ok=True)
+                rellenos.append((90001 + i, 3991 + i, os.path.realpath(d)))
+            return json.loads(subprocess.check_output(
+                ["node", "--input-type=module", "-e", tope_hook, cls.nuevo], text=True, timeout=120,
+                env=_env(rellenos)))
+
+        # R3: los dos lotes leen los mismos servidores ya visibles; corren en
+        # paralelo (mismo cableado, mismos casos y esperados).
+        with _futuros.ThreadPoolExecutor(max_workers=2) as _ex:
+            fut_dup = _ex.submit(_lote_dup)
+            fut_tope = _ex.submit(_lote_tope)
+            cls.lote_dup = fut_dup.result()
+            cls.tope, cls.lote_tope = fut_tope.result()
 
     @classmethod
     def tearDownClass(cls):
-        for p in cls._procs:
-            p.kill(); p.wait()
         cls._tmp.cleanup()
         super().tearDownClass()
 
@@ -931,11 +1116,16 @@ class SinQuestionTest(unittest.TestCase):
         ]
         # Los grupos pm/pm_po/pm_fuera comparten proyecto e inbox: solo el primero
         # bloquea (una línea); los otros dos pasan sin escribir.
-        out = subprocess.run(["node", "--input-type=module", "-e", cls.HOOK,
-                              json.dumps(grupos)],
-                             capture_output=True, text=True, timeout=60)
-        assert out.returncode == 0, out.stderr
-        cls.lote = json.loads(out.stdout)
+        # R3: un proceso node por grupo, en paralelo (mismo hook, mismos casos;
+        # los escritores no se pisan: cada inbox la escribe un solo grupo).
+        def _un_grupo(grupo):
+            out = subprocess.run(["node", "--input-type=module", "-e", cls.HOOK,
+                                  json.dumps([grupo])],
+                                 capture_output=True, text=True, timeout=60)
+            assert out.returncode == 0, out.stderr
+            return grupo[0], json.loads(out.stdout)[grupo[0]]
+        with _futuros.ThreadPoolExecutor(max_workers=len(grupos)) as _ex:
+            cls.lote = dict(_ex.map(_un_grupo, grupos))
 
     @classmethod
     def tearDownClass(cls):
@@ -1108,11 +1298,23 @@ class SesionRelevadaTest(unittest.TestCase):
             ["t5fuera", project_f, fixtures["t5fuera"][2],
              [["shell", "ses_X", send_f], ["shell", "ses_X", "git push origin x"]]],
         ]
-        out = subprocess.run(["node", "--input-type=module", "-e", hook,
-                              json.dumps(grupos)],
-                             capture_output=True, text=True, timeout=180)
-        assert out.returncode == 0, out.stderr
-        cls.lote = json.loads(out.stdout)
+        # R3: un proceso node por caso, en paralelo (mismo hook, mismos
+        # casos y fixtures compartidas; solo cambia la concurrencia).
+        trabajos = [(nombre, project, db, caso)
+                    for nombre, project, db, casos in grupos for caso in casos]
+
+        def _un_caso(trabajo):
+            nombre, project, db, caso = trabajo
+            out = subprocess.run(["node", "--input-type=module", "-e", hook,
+                                  json.dumps([[nombre, project, db, [caso]]])],
+                                 capture_output=True, text=True, timeout=60)
+            assert out.returncode == 0, out.stderr
+            return nombre, json.loads(out.stdout)[nombre][0]
+        with _futuros.ThreadPoolExecutor(max_workers=len(trabajos)) as _ex:
+            parciales = list(_ex.map(_un_caso, trabajos))
+        cls.lote = {}
+        for (nombre, _, _, _), (_, res) in zip(trabajos, parciales):
+            cls.lote.setdefault(nombre, []).append(res)
 
     @classmethod
     def tearDownClass(cls):
