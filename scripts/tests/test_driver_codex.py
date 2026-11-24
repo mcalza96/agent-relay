@@ -327,8 +327,8 @@ class TrioTest(unittest.TestCase):
         self.assertEqual(len(entregados), 1)
         self.assertIn("nothing new unread", resultado)
 
-    def test_run_sin_arranque_usa_fallback_sin_woke_en_falso(self):
-        """COLA-RANCIA: runner que no produce turno -> fallback y nunca «woke»."""
+    def test_run_sin_arranque_un_solo_intento_sin_woke_en_falso(self):
+        """COLA-RANCIA (rework b): runner que no produce turno -> un solo intento y nunca «woke»."""
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         root = os.path.join(tmp.name, "inbox")
@@ -348,11 +348,12 @@ class TrioTest(unittest.TestCase):
         finally:
             (wake_codex.entregar_aviso, wake_codex.sesion_ocupada,
              wake_codex.turno_arranco) = antes_e, antes_o, antes_a
-        self.assertEqual(len(llamadas), 2)  # entrega + fallback por exec resume
+        self.assertEqual(len(llamadas), 1)  # un solo intento, sin reintento
         self.assertEqual(resultado, "wake not sent; mail remains unread")
         with open(os.path.join(root, ".wakes.log"), encoding="utf-8") as f:
             log = f.read()
         self.assertIn("wake not started for hilo-1", log)
+        self.assertNotIn("retrying", log)
         self.assertNotIn("woke hilo-1", log)
 
     def test_run_registra_wake_not_sent_si_no_arranca(self):
@@ -373,7 +374,7 @@ class TrioTest(unittest.TestCase):
             wake_codex.entregar_aviso, wake_codex.sesion_ocupada = antes_e, antes_o
         self.assertEqual(resultado, "wake not sent; mail remains unread")
         with open(os.path.join(root, ".wakes.log"), encoding="utf-8") as f:
-            self.assertIn("wake not sent", f.read())
+            self.assertIn("wake not started", f.read())
 
 
 if __name__ == "__main__":
