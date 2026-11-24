@@ -86,7 +86,7 @@ def preguntas_pendientes(root: str, corte) -> list:
         pat_id = re.compile(r"\b" + re.escape(m.id) + r"\b")
         pat_buzon_id = re.compile(r"\b" + re.escape(pm) + r"\s+" + re.escape(m.id) + r"\b")
         respondida = any(
-            (pm2, m2) != (pm, m) and inbox.DECISION_RE.search(m2.text)
+            (pm2, m2) != (pm, m) and inbox.etiqueta(m2) == "decision"
             and m2.sender not in inbox.SISTEMA and pat_id.search(m2.text)
             and (pat_buzon_id.search(m2.text) or pm2 in (pm, m.sender))
             and inbox._posterior(pm2, m2, pm, m, orden)
@@ -124,7 +124,7 @@ def escala(root: str, pendientes: list, today, asis: str) -> tuple[list, list]:
     for pm, m in pendientes:
         age = inbox.age_hours(m.sent, today)
         hace = f"hace {age:.0f} h" if age is not None else "fecha ilegible"
-        etiqueta = "decisión" if inbox.DECISION_RE.search(m.text) else "bloqueo"
+        etiqueta = "decisión" if inbox.etiqueta(m) == "decision" else "bloqueo"
         lineas.append(f"{etiqueta} pendiente: {pm} {m.id} de {m.sender} {hace}: {m.text}")
         flags.append(f"{pm}: {etiqueta} {m.id} pendiente {hace}")
         if age is not None and age * 60 >= umbral and not ya_escalado(root, asis, pm, m):

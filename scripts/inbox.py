@@ -47,6 +47,51 @@ FMT = "%Y-%m-%d %H:%M %z"
 AVISO_IMPERATIVOS = ("haz", "avanza", "pide", "corrige", "lanza", "revisa", "cierra")
 DECISION_RE = re.compile(r"\[decisi[oó]n-due[ñn]o\]", re.IGNORECASE)
 BLOQUEO_RE = re.compile(r"\[bloqueo\]", re.IGNORECASE)
+# AVISOS-VIEJOS: cita de PR en el cuerpo («PR N» o «pr:…#N»).
+PR_CITA_RE = re.compile(r"\bPR\s*#?\s*(\d+)\b|\bpr:[^\s]*?#(\d+)\b", re.IGNORECASE)
+
+
+def etiqueta(m: Message) -> str | None:
+    """Etiqueta inicial del mensaje, o None si no exige respuesta.
+
+    AVISOS-VIEJOS: la etiqueta es el prefijo (`re.match` tras espacios):
+    un `[bloqueo]` citado en el cuerpo de un `[aviso]` no cuenta. Un solo
+    punto: toda clasificación de pendiente pasa por aquí, sin duplicar la
+    lógica del prefijo.
+    """
+    mm = re.match(r"\s*\[(decisi[oó]n-due[ñn]o|bloqueo)\]", m.text or "",
+                  re.IGNORECASE)
+    if not mm:
+        return None
+    return "decision" if mm.group(1).lower().startswith("decisi") else "bloqueo"
+
+
+def _prs_mergeadas(root: str) -> set[int]:
+    """PRs mergeadas según el registro local, sin red nueva.
+
+    AVISOS-VIEJOS: un recibo `closed` con PR es una entrega integrada por el
+    flujo único; si el dato no está en local, se escala como hoy.
+    """
+    mergeadas: set[int] = set()
+    for path in glob.glob(os.path.join(root, ".lanzar", "*.delivery")):
+        try:
+            with open(path, encoding="utf-8") as f:
+                datos = json.load(f)
+        except (OSError, ValueError):
+            continue
+        pr = datos.get("pr") if isinstance(datos, dict) else None
+        if (isinstance(datos, dict) and datos.get("status") == "closed"
+                and isinstance(pr, int) and not isinstance(pr, bool)):
+            mergeadas.add(pr)
+    return mergeadas
+
+
+def _cita_pr_mergeada(texto: str, mergeadas: set[int]) -> bool:
+    """¿Cita el mensaje una PR mergeada en el registro local?"""
+    if not mergeadas:
+        return False
+    citas = {int(n) for par in PR_CITA_RE.findall(texto or "") for n in par if n}
+    return bool(citas & mergeadas)
 # R5 (rework claude M-679, fix 2): remitentes del sistema. Sus [bloqueo]
 # (wake avisa «[bloqueo] PM-x M-N sin leer», barrido/lanzador/check también
 # emiten) nunca exigen respuesta ni responden: no se escala la escalada.
@@ -1413,15 +1458,19 @@ def _decisiones_pendientes(root: str, corte: datetime.datetime) -> list[tuple[st
     M-X responde desde cualquier remitente, pero exige la misma cita de
     buzón (R2): ID pelado en otro buzón no responde (M-605). Solo desde el corte (R5 fix 1), de
     PM/PO (`managed`, R5 fix 2); el sistema no responde salvo [respuesta].
+    AVISOS-VIEJOS: la etiqueta es el prefijo (`etiqueta`); un pendiente que
+    cita una PR mergeada en el registro local se da por resuelto.
     """
     todas: list[tuple[str, Message]] = [(pm, m) for pm in mailboxes(root)
                                         for m in messages(root, pm)]
     orden = {(pm, m.id): i for i, (pm, m) in enumerate(todas)}
+    mergeadas = _prs_mergeadas(root)
     exigentes = [(pm, m) for pm, m in todas
                  if m.sender not in SISTEMA
-                 and (DECISION_RE.search(m.text) or BLOQUEO_RE.search(m.text))
+                 and etiqueta(m) is not None
                  and pm_sessions.managed(m.sender)
-                 and _desde_corte(m, corte)]
+                 and _desde_corte(m, corte)
+                 and not _cita_pr_mergeada(m.text, mergeadas)]
     pendientes = []
     for pm, m in exigentes:
         pat_id = re.compile(r"\b" + re.escape(m.id) + r"\b")

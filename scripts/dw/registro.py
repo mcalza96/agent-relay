@@ -45,6 +45,42 @@ def _linea_atrasada_sin_conflicto(project: str | None, head: str | None) -> str 
             "(regate incremental si hay solape). No pidas sincronizar.")
 
 
+def _decisiones_entrega(reporte: Path | None, shas: tuple = ()) -> tuple[str | None, bool]:
+    """Decisiones de la ronda del head registrado, e identificada.
+
+    AVISOS-VIEJOS: el reporte acumula rondas; la del head es la primera del
+    reporte o la marcada con el SHA de la entrega (commit entregado o
+    pr_head, completo o prefijo). Solo se cita su sección: si no trae
+    «Decisiones fuera del ticket», no se cita nada de otra ronda
+    (identificada False → «ver reporte»). Sin rondas, vale el reporte entero.
+    """
+    if reporte is None or not reporte.is_file():
+        return None, True
+    try:
+        texto = reporte.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None, True
+    rondas = re.split(r"(?m)^##\s+", texto)
+    if len(rondas) <= 1:
+        return _seccion(reporte, DECISIONES), True
+    bloques = rondas[1:]
+    marcas = set()
+    for sha in shas:
+        if isinstance(sha, str) and len(sha) >= 7:
+            marcas.update((sha, sha[:12], sha[:7]))
+    elegida = next((b for b in bloques if any(m in b for m in marcas)), bloques[0]) \
+        if marcas else bloques[0]
+    m = re.search(rf"(?m)^#{{2,4}}\s*{re.escape(DECISIONES)}\s*\n(.*?)(?=^#{{1,4}}\s|\Z)",
+                  elegida, re.M | re.S)
+    decisiones = " ".join(m.group(1).split())[:600] if m else None
+    if decisiones and re.fullmatch(r"(?i)ningun[ao]\.?", decisiones):
+        decisiones = None
+    if decisiones is not None:
+        return decisiones, True
+    otra = re.search(rf"(?m)^#{{2,4}}\s*{re.escape(DECISIONES)}\b", texto)
+    return None, otra is None
+
+
 def _avisar_pr_al_po(root: str, entry: dict, data: dict) -> str | None:
     """El aviso «PR listo» lo emite registrar-pr a quien firma, no el PM a mano (dueño, 2026-11-13).
 
@@ -67,7 +103,8 @@ def _avisar_pr_al_po(root: str, entry: dict, data: dict) -> str | None:
         return None
     reporte = _reporte(entry)
     mirar = _seccion(reporte, "Qué mirar con sesión")
-    decisiones = _seccion(reporte, DECISIONES)
+    decisiones, identificada = _decisiones_entrega(
+        reporte, (data.get("commit"), data.get("pr_head")))
     if decisiones and re.fullmatch(r"(?i)ningun[ao]\.?", decisiones):
         decisiones = None
     if entry.get("linea"):
@@ -81,7 +118,8 @@ def _avisar_pr_al_po(root: str, entry: dict, data: dict) -> str | None:
     texto = (f"[encargo] PR listo para revisión: https://github.com/{data['pr_repo']}/pull/{data['pr']} "
              f"{alcance}head {data['pr_head'][:12]}, revisado por {entry.get('pm') or 'el PM'}). "
              f"Reporte: {reporte or 'sin ticket en gestión'}. "
-             + (f"Decisiones fuera del ticket: {decisiones} " if decisiones else "")
+             + (f"Decisiones fuera del ticket: {decisiones} " if decisiones else
+                 ("" if identificada else "Decisiones fuera del ticket: ver reporte. "))
              + (f"Qué mirar con sesión: {mirar} " if mirar else "")
              + f"Preview: python3 {Path(__file__).resolve()} preview {root} --pr {data['pr']}. "
              + (f"{aviso_atrasada} " if aviso_atrasada else "")
