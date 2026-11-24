@@ -23,6 +23,7 @@ import unittest
 from unittest import mock
 
 HERE = Path(__file__).resolve().parent
+REPO = HERE.parent.parent  # raíz del checkout bajo prueba
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
 
@@ -84,6 +85,62 @@ class SuiteSinGestionRealTest(unittest.TestCase):
             corrida = subprocess.run([sys.executable, "-c", codigo], env=entorno,
                                      capture_output=True, text=True, check=True)
             self.assertEqual(corrida.stdout.splitlines()[0], "PO", corrida.stderr)
+
+    def test_chokepoint_fija_aislamiento_para_los_subprocesos(self):
+        """Las variables que lee `raiz_gestion` en los hijos salen del chokepoint."""
+        self.assertEqual(os.environ.get(gestion.TEST_REPO_ENV), os.path.realpath(str(REPO)))
+        aislada = os.environ.get(gestion.TEST_GESTION_ENV, "")
+        self.assertTrue(os.path.basename(aislada).startswith("gestion-tests-"), aislada)
+
+    def test_subproceso_sin_importar_tests_ve_la_gestion_aislada(self):
+        """Un hijo que NO importa `tests` (como los `python3 scripts/*.py` del
+        guard) hereda el aislamiento del repo bajo prueba. Sin el fix, el hijo
+        resolvería la gestión real declarada en el .scrum.toml del checkout."""
+        entorno = os.environ.copy()
+        entorno.pop("SCRUM_GESTION", None)
+        entorno.pop("GESTION", None)
+        codigo = (
+            "import sys; sys.path.insert(0, %r); "
+            "import gestion; print(gestion.raiz_gestion(%r))"
+            % (str(HERE.parent), str(REPO))
+        )
+        corrida = subprocess.run([sys.executable, "-c", codigo], env=entorno,
+                                 capture_output=True, text=True, check=True)
+        usada = corrida.stdout.strip()
+        self.assertEqual(os.path.realpath(usada),
+                         os.path.realpath(os.environ[gestion.TEST_GESTION_ENV]),
+                         corrida.stderr)
+        self.assertTrue(os.path.basename(usada).startswith("gestion-tests-"), usada)
+
+    def test_config_de_gestion_real_simulada_no_gana_en_subproceso(self):
+        """Rojo sin el fix: un repo bajo prueba declara una gestión con
+        `[roles.po] buzon = "claude"`; el hijo debe ver la gestión aislada,
+        no la declarada. Aísla el mecanismo sin tocar la gestión instalada."""
+        with tempfile.TemporaryDirectory() as base:
+            repo = Path(base) / "repo"
+            repo.mkdir()
+            declarada = Path(base) / "gestion-real"
+            conf = declarada / ".agent-relay"
+            conf.mkdir(parents=True)
+            (conf / "config.toml").write_text('[roles.po]\nbuzon = "claude"\n')
+            (repo / ".scrum.toml").write_text(f'gestion = "{declarada}"\n')
+            aislada = Path(base) / "aislada"
+            aislada.mkdir()
+
+            entorno = os.environ.copy()
+            entorno.pop("SCRUM_GESTION", None)
+            entorno.pop("GESTION", None)
+            entorno[gestion.TEST_REPO_ENV] = str(repo)
+            entorno[gestion.TEST_GESTION_ENV] = str(aislada)
+            codigo = (
+                "import sys; sys.path.insert(0, %r); "
+                "import gestion; print(gestion.raiz_gestion(%r))"
+                % (str(HERE.parent), str(repo))
+            )
+            corrida = subprocess.run([sys.executable, "-c", codigo], env=entorno,
+                                     capture_output=True, text=True, check=True)
+            self.assertEqual(os.path.realpath(corrida.stdout.strip()),
+                             os.path.realpath(str(aislada)), corrida.stderr)
 
 
 if __name__ == "__main__":
