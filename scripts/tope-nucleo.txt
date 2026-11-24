@@ -8,7 +8,7 @@
 # cortado a 150 lineas; gate.py de scripts/dw/ entro con 1246).
 # "wake" no necesita entrada: scripts/wake_nucleo.py tiene 614 lineas
 # (adapters/opencode/wake.py es adapter, fuera del candado del nucleo).
-scripts/dream.py:1357
+scripts/dream.py:1356
 scripts/inbox.py:1651
 scripts/dw/gate.py:1154
 # TEMPORAL (vence con TRANSICION-UNICA): scripts/dw/cierre.py entro con 1050
