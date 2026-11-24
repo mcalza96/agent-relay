@@ -3,7 +3,7 @@
 Cubre: prioridad merge > registro > entrega con bug primero y
 FIFO por nivel; dedup en (sha, etapa); `gate_concurrencia` con mock 1 sin paralelo;
 interrumpido que se re-encola una sola vez; `check` que muestra la cola y
-avisa al PO una sola vez tras `gate_tope_s`; `asegurar` con un solo dueño;
+avisa al PO una sola vez tras `gate_tope_s`; `drenar` con un solo dueño;
 borde (`suite_semaforo` borrado, no convive) y `_stems_globales` como único
 escaneo de CANDADO_GLOBAL; turno único rework3 (manuales por la cola, hija
 sin segundo turno, huérfano recuperado con concurrencia 1).
@@ -175,20 +175,24 @@ class HuerfanosTest(ColaBase):
         self.assertEqual(gate_cola._leer(self.gest)[0]["estado"], "corriendo")
 
 
-class AsegurarTest(ColaBase):
-    def test_dueno_vivo_no_dispara_otro_worker(self):
-        candado = Path(gate_cola._candado_worker(self.gest))
-        candado.mkdir(parents=True, exist_ok=True)
-        (candado / "pid").write_text(str(os.getpid()))
-        with mock.patch.object(gate_cola.subprocess, "Popen",
-                               side_effect=AssertionError("sin carrera")):
-            self.assertEqual(gate_cola.asegurar(self.gest), "vivo")
+class DrenarTest(ColaBase):
+    def test_drenador_ocupado_no_reclama_ni_lanza(self):
+        """Antes: con dueno vivo `asegurar` no lanzaba otro worker."""
+        self.encolo("7" * 40, "entrega")
+        with gate_cola._drenador(self.gest) as dueno:
+            self.assertEqual(dueno, os.getpid())
+            with mock.patch.object(gate_cola, "_ejecutar",
+                                   side_effect=AssertionError("sin carrera")):
+                self.assertEqual(gate_cola.drenar([self.gest]), [])
+        self.assertEqual(len(gate_cola._leer(self.gest)), 1)
 
-    def test_sin_dueno_arranca_un_worker(self):
-        with mock.patch.object(gate_cola.subprocess, "Popen") as lanzar:
-            self.assertEqual(gate_cola.asegurar(self.gest), "arrancado")
-        args = lanzar.call_args[0][0]
-        self.assertEqual(args[-2:], ["worker", self.gest])
+    def test_drenador_libre_drena_en_el_proceso(self):
+        """Antes: sin dueno arrancaba un worker con argv `worker <gestion>`."""
+        with mock.patch.object(gate_cola, "avanzar",
+                               return_value=[("G-1", "ok")]) as avanza:
+            hechos = gate_cola.drenar([self.gest])
+        self.assertEqual(hechos, [("G-1", "ok")])
+        self.assertEqual(avanza.call_args[0][0], self.gest)
 
 
 class CheckColaTest(ColaBase):
