@@ -15,6 +15,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import despertar
+import costo_fondo
 import harness
 import inbox
 import pm_sessions
@@ -113,7 +114,8 @@ def barrer_fondo(casa: str | None = None) -> list[str]:
 
     Por proyecto decide barato (lo mismo que `barrer`: solo despierta
     buzones con no-leídos) y anota la vuelta que lo barrió (candado
-    «sin barrido en N vueltas»). Sin liderazgo de máquina, sale sin
+    «sin barrido en N vueltas»). M-204: registra `hizo` por proyecto en
+    `costo-fondo.jsonl` (best-effort, nunca tumba la vuelta). Sin liderazgo de máquina, sale sin
     barrer dos veces (dos jobs cargados a la vez).
     """
     import barrido_lider
@@ -129,12 +131,23 @@ def barrer_fondo(casa: str | None = None) -> list[str]:
         if not repo or not os.path.isdir(os.path.join(repo, ".git")):
             salidas.append(f"{repo or '?'}: sin repo, se salta")
             continue
+        t0 = costo_fondo.ahora_ms()
         try:
             hechos = barrer(repo)
         except (Exception, SystemExit) as exc:
+            try:
+                costo_fondo.anotar("sweep", wake_nucleo.mailbox_root(repo),
+                                   t0, "error")
+            except (Exception, SystemExit):
+                pass
             salidas.append(f"{repo}: error ({exc})")
             continue
         proyectos.marcar(repo, turno=turno, casa=casa)
+        try:
+            costo_fondo.anotar("sweep", wake_nucleo.mailbox_root(repo),
+                               t0, "hizo")
+        except (Exception, SystemExit):
+            pass
         salidas.append(f"{repo}: " + ("; ".join(hechos) if hechos else "sin novedades"))
     return salidas
 

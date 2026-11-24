@@ -142,6 +142,25 @@ class FondoBarreTodosTest(unittest.TestCase):
         self.assertTrue(any("error" in s for s in salidas))
         self.assertTrue(any("woke x" in s for s in salidas))
 
+    def test_fondo_anota_hizo_por_proyecto_m204(self):
+        import json
+        for repo in self.repos:
+            ges = repo + "-ges"
+            os.makedirs(os.path.join(ges, "inbox", ".sesiones"), exist_ok=True)
+            with open(os.path.join(repo, ".scrum.toml"), "w",
+                      encoding="utf-8") as f:
+                f.write(f'gestion = "{ges}"\n')
+        with mock.patch.object(barrido, "barrer", return_value=[]):
+            barrido.barrer_fondo()
+        for repo in self.repos:
+            destino = os.path.join(repo + "-ges", ".sesiones",
+                                   "costo-fondo.jsonl")
+            with open(destino, encoding="utf-8") as f:
+                filas = [json.loads(l) for l in f if l.strip()]
+            self.assertTrue(any(g.get("tarea") == "sweep"
+                                and str(g.get("resultado", "")).startswith("hizo")
+                                for g in filas), destino)
+
     def test_sin_lider_no_barre_dos_veces(self):
         with (mock.patch.object(barrido_lider, "soy_lider_fondo", return_value=False),
               mock.patch.object(barrido, "barrer") as barre):
