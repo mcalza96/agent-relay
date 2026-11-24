@@ -21,9 +21,7 @@ import statistics
 import subprocess
 
 import firmas
-
-DIR = ".sesiones"
-GATES = "gates.jsonl"
+import registros
 
 # DREAM-PODA: punto único en `firmas` (antes copiados acá y en `dream.py`).
 _repo_dream = firmas._repo_dream
@@ -43,15 +41,6 @@ _ESCAPE_RE = re.compile(r"fix|revert|corrige", re.IGNORECASE)
 _PR_RE = re.compile(r"(?:pull request\s+)?#(\d+)", re.IGNORECASE)
 _ZOMBIS_RE = re.compile(r"zombis\s*=\s*(\d+)", re.IGNORECASE)
 _DIA_RE = re.compile(r"(\d{4}-\d{2}-\d{2})")
-
-
-def _leer_log(path: str) -> str | None:
-    """Texto del log o None si no existe (el mecanismo sale ciego)."""
-    try:
-        with open(path, encoding="utf-8") as f:
-            return f.read()
-    except OSError:
-        return None
 
 
 def _dia(ts: str) -> str:
@@ -250,23 +239,17 @@ def observa_wakes(texto: str | None) -> dict | None:
     por_buzon: dict[str, int] = {}
     otras: dict[str, int] = {}
     mensajes = noparse = 0
-    for linea in texto.splitlines():
-        if not linea.strip():
-            continue
-        partes = linea.split()
-        if len(partes) < 4:
+    for ev in registros.analizar_wakes(texto):
+        if not ev["valida"]:
             noparse += 1
             continue
-        if not (len(partes) >= 8 and partes[4] == "woke"
-                and partes[6] == "for"):
-            tipo = (f"{partes[3]}/{partes[4]}" if len(partes) >= 5
-                    else partes[3])
-            otras[tipo] = otras.get(tipo, 0) + 1
+        if not ev["woke"]:
+            otras[ev["tipo"]] = otras.get(ev["tipo"], 0) + 1
             continue
-        dia = _dia(" ".join(partes[:3]))
+        dia = _dia(ev["sello"])
         por_dia[dia] = por_dia.get(dia, 0) + 1
-        por_buzon[partes[3]] = por_buzon.get(partes[3], 0) + 1
-        mensajes += len(partes[7:])
+        por_buzon[ev["buzon"]] = por_buzon.get(ev["buzon"], 0) + 1
+        mensajes += len(ev["ids"])
     lineas = sum(por_dia.values()) + sum(otras.values())
     return {"wakes": sum(por_dia.values()), "lineas": lineas,
             "por_dia": por_dia, "por_buzon": por_buzon,
@@ -525,22 +508,22 @@ def _por_dia(por_dia: dict) -> str:
 
 
 def _fuentes(gestion: str) -> dict:
-    """Lee y analiza todas las fuentes compartidas por ambas vistas."""
+    """Lee y analiza todas las fuentes compartidas por ambas vistas.
+
+    REGISTROS-LECTOR-UNICO: rutas y lectura desde el catálogo; zombis y
+    vigilante salen de `inbox/`, donde los escriben los productores (antes se
+    buscaban en la raíz y la fila 8/6 decía CIEGO con el log presente).
+    """
     if not os.path.isdir(gestion):
         raise ValueError(f"sin gestión: {gestion}")
-    bloq = observa_bloqueos(_leer_log(
-        os.path.join(gestion, "inbox", ".bloqueos.log")))
-    gates = observa_gates(_filas_jsonl(gestion, GATES))
-    ticks = observa_ticks(_leer_log(
-        os.path.join(gestion, "inbox", ".lanzar", "tick.log")))
-    wakes = observa_wakes(_leer_log(
-        os.path.join(gestion, "inbox", ".wakes.log")))
-    wbloq = observa_wake_bloqueos(_leer_log(
-        os.path.join(gestion, "inbox", ".wake-bloqueos.log")))
-    zombis = observa_zombis(_leer_log(
-        os.path.join(gestion, ".zombis-pty.log")))
-    vig = observa_vigilante(_leer_log(
-        os.path.join(gestion, ".vigilante-turnos.log")))
+    fuente = lambda nombre: registros.texto(gestion, nombre)
+    bloq = observa_bloqueos(fuente("bloqueos"))
+    gates = observa_gates(registros.filas_jsonl(gestion, "gates"))
+    ticks = observa_ticks(fuente("ticks"))
+    wakes = observa_wakes(fuente("wakes"))
+    wbloq = observa_wake_bloqueos(fuente("wake-bloqueos"))
+    zombis = observa_zombis(fuente("zombis"))
+    vig = observa_vigilante(fuente("vigilante"))
     try:
         ack = observa_ack(gestion)
     except (ValueError, OSError):
