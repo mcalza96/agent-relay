@@ -25,7 +25,10 @@ import pr_watch  # noqa: E402
 import status  # noqa: E402
 from dw import cierre as dw_cierre  # noqa: E402
 from dw import entrega as dw_entrega  # noqa: E402
+from dw import gate as dw_gate  # noqa: E402
+from dw import nucleo as dw_nucleo  # noqa: E402
 from dw import registro as dw_registro  # noqa: E402
+import gate_cola  # noqa: E402
 
 CABECERA = "| Ticket | Lane | Dir | State | Agent | Report | Updated |\n|---|---|---|---|---|---|---|\n"
 
@@ -316,12 +319,19 @@ class RegistrarPrMixin:
               patch.object(dw_registro, "_ancestor", return_value=True),
               patch.object(dw_registro, "_solapado_con_otro_pr", return_value=None),
               patch.object(dw_registro, "_rojo_sin_fix", return_value=None),
-              patch.object(dw_registro, "_gate_registro", return_value=None),
+              patch.object(dw_gate, "_gate_registro", return_value=None),
+              patch.object(dw_gate, "git", side_effect=self.git_stub),
+              patch.object(dw_nucleo, "_entry", return_value=self.entry),
               patch.object(pr_watch, "pull_identity", return_value=self.observado),
               patch.object(despliegue, "cupo", return_value={"estado": "ok"}),
               patch.object(despliegue, "aviso", return_value=None),
               patch.object(dw_registro, "_avisar_pr_al_po", return_value=None)):
-            return dw_registro.register_pr(self.root, PEDIDO, 7, self.sha)
+            pedido = dw_registro.register_pr(self.root, PEDIDO, 7, self.sha)
+            # GATE-COLA: vuelve sin esperar la suite; el worker completa y reporta.
+            self.assertEqual(pedido["status"], "gate-encolado")
+            hechos = gate_cola.avanzar(self.gestion)
+            self.assertEqual(hechos, [(pedido["gate_pedido"], "ok")])
+        return json.loads(dw_nucleo.receipt(self.root, PEDIDO).read_text())
 
 
 
@@ -343,7 +353,9 @@ class RegistrarPrReportedTest(RegistrarPrMixin, unittest.TestCase):
         self.assertTrue(self.estado().startswith("closed "), self.estado())
         self.assertEqual(len(self.avisos), 1)
 
-    def test_fila_fallida_avisa_igual_y_levanta(self):
+    def test_fila_fallida_avisa_igual_y_queda_error(self):
+        # GATE-COLA: registrar-pr encola sin levantar; el fallo del cierre
+        # queda en el pedido (con aviso al PO igual que antes).
         self.tablero("pending 2026-11-20")
         avisos_po = []
         with (patch.object(dw_registro, "_entry", return_value=self.entry),
@@ -353,14 +365,20 @@ class RegistrarPrReportedTest(RegistrarPrMixin, unittest.TestCase):
               patch.object(dw_registro, "_ancestor", return_value=True),
               patch.object(dw_registro, "_solapado_con_otro_pr", return_value=None),
               patch.object(dw_registro, "_rojo_sin_fix", return_value=None),
-              patch.object(dw_registro, "_gate_registro", return_value=None),
+              patch.object(dw_gate, "_gate_registro", return_value=None),
+              patch.object(dw_gate, "git", side_effect=self.git_stub),
+              patch.object(dw_nucleo, "_entry", return_value=self.entry),
               patch.object(pr_watch, "pull_identity", return_value=self.observado),
               patch.object(despliegue, "cupo", return_value={"estado": "ok"}),
               patch.object(despliegue, "aviso", return_value=None),
               patch.object(dw_registro, "_avisar_pr_al_po",
                            side_effect=lambda *a: avisos_po.append(a) or None)):
-            with self.assertRaisesRegex(ValueError, "quedó pendiente"):
-                dw_registro.register_pr(self.root, PEDIDO, 7, self.sha)
+            pedido = dw_registro.register_pr(self.root, PEDIDO, 7, self.sha)
+            self.assertEqual(pedido["status"], "gate-encolado")
+            hechos = gate_cola.avanzar(self.gestion)
+        self.assertEqual([e for _, e in hechos], ["error"])
+        final = gate_cola._leer(self.gestion)[-1]
+        self.assertIn("quedó pendiente", final.get("detalle") or "")
         self.assertEqual(len(avisos_po), 1)
         self.assertTrue(self.estado().startswith("pending "), self.estado())
 

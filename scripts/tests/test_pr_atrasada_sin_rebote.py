@@ -87,9 +87,12 @@ class PrAtrasadaSinReboteTest(unittest.TestCase):
         with contextlib.ExitStack() as pila:
             for parche in parches:
                 pila.enter_context(parche)
+            # GATE-COLA: con solape el PM encola el regate y el worker lo
+            # completa en linea con `_pedido`; este es ese camino, con dobles.
             return dw_cierre._merge_pr(self.project, 1, lambda: self.sha,
                                        ticket="T-1",
-                                       post_merge={"root": "r", "pm": "PM-x"})
+                                       post_merge={"root": "r", "pm": "PM-x"},
+                                       _pedido={"espera_s": 0.0})
 
     def test_manual_con_solape_corre_regate_y_mergea(self):
         # Candado 1 (era rojo sin el fix: «re-registra: main avanzó»): PR

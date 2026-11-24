@@ -17,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from dw import aprobaciones  # noqa: E402
 from dw import cierre as dw_cierre  # noqa: E402
 from dw import gate as dw_gate  # noqa: E402
+import gate_cola  # noqa: E402
 import inbox  # noqa: E402
 import pr_watch  # noqa: E402
 
@@ -266,6 +267,13 @@ class MergeAutoTest(unittest.TestCase):
             for parche in parches:
                 pila.enter_context(parche)
             pila.enter_context(patch.object(dw_cierre, "_entry", side_effect=self._entry_doble))
+            resultado = dw_cierre.mergear(str(self.root), PID, PR, ":memory:",
+                                          head=self.sha, merge_auto=True)
+            # GATE-COLA: el regate se encola; el worker lo completa y mergear
+            # retoma el cierre (el merge ya quedó hecho: no relanza).
+            self.assertEqual(resultado["status"], "gate-encolado")
+            hechos = gate_cola.avanzar(str(self.gestion))
+            self.assertEqual(hechos, [(resultado["gate_pedido"], "ok")])
             dw_cierre.mergear(str(self.root), PID, PR, ":memory:",
                               head=self.sha, merge_auto=True)
         self.assertEqual(len(regates), 1)

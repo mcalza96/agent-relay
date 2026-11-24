@@ -30,6 +30,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from dw import cierre as dw_cierre, entrega as dw_entrega, gate as dw_gate, nucleo as dw_nucleo, registro as dw_registro  # noqa: E402
 import dev_worktree as dw  # noqa: E402
+import gate_cola  # noqa: E402
 import inbox  # noqa: E402
 import pr_watch  # noqa: E402
 from test_dev_worktree import DevWorktreeFixture  # noqa: E402
@@ -333,9 +334,21 @@ class RojoEnRegistroIntegracionTest(DevWorktreeFixture, unittest.TestCase):
 
         with patch.object(inbox, "launch_lock", side_effect=espiar_lock), \
                 patch.object(pr_watch, "pull_identity", side_effect=espiar_pull):
-            resultado = self.register_pr(e, sha)
-        self.assertEqual(estados, [0, 0])  # _pr_registration + revalidación, ambas fuera
+            # Fase 1 directa (sin el dren del fixture: este test observa el
+            # encolado y drena a mano para ver dónde corre cada llamada).
+            self.pr_number, self.pr_sha, self.pr_branch = 1, sha, e["branch"]
+            self.approve_head(1, sha)
+            resultado = dw_registro.register_pr(str(self.root), e["id"], 1, sha)
+        # GATE-COLA: registrar-pr encola; el registro observa y la
+        # revalidación corre en el worker, también fuera del candado.
+        self.assertEqual(resultado["status"], "gate-encolado")
         self.assertEqual(resultado["pr_head"], sha)
+        self.assertEqual(estados, [0])
+        with patch.object(inbox, "launch_lock", side_effect=espiar_lock), \
+                patch.object(pr_watch, "pull_identity", side_effect=espiar_pull):
+            hechos = gate_cola.avanzar(str(self.root.parent))
+        self.assertEqual(hechos, [(resultado["gate_pedido"], "ok")])
+        self.assertEqual(estados, [0, 0])  # registro + revalidación, ambas fuera
 
     def test_registro_sin_tests_rechaza_y_excepcion_cierra(self):
         e = self.launch()
@@ -348,8 +361,11 @@ class RojoEnRegistroIntegracionTest(DevWorktreeFixture, unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "no agrega ni modifica tests"):
             self.register_pr(e, sha)
         motivo = "refactor: movimiento puro verificado a mano"
-        resultado = dw_registro.register_pr(str(self.root), e["id"], 1, sha, sin_rojo=motivo)
-        self.assertEqual(resultado["sin_rojo"], motivo)
+        pedido = dw_registro.register_pr(str(self.root), e["id"], 1, sha, sin_rojo=motivo)
+        # GATE-COLA: la excepción cierra en el worker, no en el proceso.
+        self.assertEqual(pedido["status"], "gate-encolado")
+        hechos = gate_cola.avanzar(str(self.root.parent))
+        self.assertEqual(hechos, [(pedido["gate_pedido"], "ok")])
         recibo = json.loads(dw_nucleo.receipt(str(self.root), e["id"]).read_text())
         self.assertEqual(recibo["sin_rojo"], motivo)
         filas = [json.loads(linea) for linea in

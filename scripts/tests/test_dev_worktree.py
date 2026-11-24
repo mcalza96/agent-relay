@@ -11,7 +11,9 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from dw import cierre as dw_cierre, entrega as dw_entrega, gate as dw_gate, lineas as dw_lineas, nucleo as dw_nucleo, preview as dw_preview, registro as dw_registro
+import gate_cola  # noqa: E402
 import dev_worktree as dw
+import gate_cola
 import install
 import inbox
 import harness
@@ -187,10 +189,23 @@ class DevWorktreeFixture:
             'base': {'ref': 'main', 'repo': {'full_name': 'owner/app'}},
             'head': {'ref': self.pr_branch, 'sha': self.pr_sha, 'repo': {'full_name': 'owner/app'}}})
 
-    def register_pr(self, entry, sha, pr=1, branch=None, linea=False):
+    def register_pr(self, entry, sha, pr=1, branch=None, linea=False, sin_rojo=None):
         self.pr_number, self.pr_sha, self.pr_branch = pr, sha, branch or entry['branch']
         self.approve_head(pr, sha)
-        return dw_registro.register_pr(str(self.root), entry['id'], pr, sha, via_linea=linea)
+        resultado = dw_registro.register_pr(str(self.root), entry['id'], pr, sha,
+                                            via_linea=linea, sin_rojo=sin_rojo)
+        # GATE-COLA: el gate corre en la cola visible; el fixture drena como
+        # el worker para que el flujo (preview, mergear, cierre) siga viendo
+        # el recibo completo, igual que con el gate inline.
+        if isinstance(resultado, dict) and resultado.get("status") == "gate-encolado":
+            gestion = str(self.root.parent)
+            gate_cola.avanzar(gestion)
+            pedido = next((p for p in gate_cola._leer(gestion)
+                           if p.get("id") == resultado["gate_pedido"]), None)
+            if (pedido or {}).get("estado") != "ok":
+                raise ValueError((pedido or {}).get("detalle") or "gate en rojo")
+            return json.loads(dw_nucleo.receipt(str(self.root), entry['id']).read_text())
+        return resultado
 
     def approve_head(self, pr, sha):
         path = self.root.parent / '.sesiones' / 'aprobaciones.jsonl'
@@ -583,7 +598,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         prs = {1: {'state': 'closed', 'merged': False, 'merged_at': None, 'head': 'b' * 40, 'branch': e['branch']},
                2: {'state': 'open', 'head': sha2, 'branch': e['branch']}}
         with self._gh_con_prs(prs):
-            result = dw_registro.register_pr(str(self.root), e['id'], 2, sha2)
+            result = self.register_pr(e, sha2, pr=2)
         self.assertEqual((result['pr'], result['pr_reemplazado'], result['pr_head']), (2, 1, sha2))
         recibo = json.loads(dw_nucleo.receipt(str(self.root), e['id']).read_text())
         self.assertEqual((recibo['pr'], recibo['pr_reemplazado']), (2, 1))
@@ -637,12 +652,13 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
             self.assertEqual(result['status'], 'closed')
             self.assertEqual(len(merges), 1)
             avisos = inbox.messages(str(self.root), 'PM-test')
-            self.assertEqual(len(avisos), 1)
-            self.assertIn('T-1 integrado: PR #1 mergeado', avisos[0].text)
+            # GATE-COLA: el worker avisa su gate ok y el merge avisa el integrado.
+            self.assertEqual(sum('T-1 integrado: PR #1 mergeado' in a.text for a in avisos), 1)
             self.lanzar.assert_called_once()  # el merge lanza el gate de main sin correrlo
             self.lanzar.reset_mock()
             dw_cierre.mergear(str(self.root), e['id'], None, str(self.database))  # reintento idempotente
-        self.assertEqual((len(merges), len(inbox.messages(str(self.root), 'PM-test'))), (1, 1))
+        self.assertEqual(len(merges), 1)
+        self.assertEqual(sum('T-1 integrado' in a.text for a in inbox.messages(str(self.root), 'PM-test')), 1)
         self.lanzar.assert_not_called()  # ya mergeado: no relanza
         self.assertFalse(Path(e['directory']).exists())
 
@@ -845,7 +861,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
                                'mergeCommit': {'oid': self.git('rev-parse', 'main')} if merges else None})
         self.gh_extra = gh_extra
         regates = []
-        def regate(project, number, head, main, base, causa, detalle, ticket=None):
+        def regate(project, number, head, main, base, causa, detalle, ticket=None, espera=0.0):
             regates.append((causa, detalle))
             return head
         with patch.object(dw_cierre, 'sync_main'), \
@@ -853,6 +869,12 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
                 patch.object(dw_cierre, 'gate', side_effect=AssertionError('solape: sin gate')) as gate, \
                 patch.object(dw_cierre, '_rojo_sin_fix', side_effect=AssertionError('solape: sin rojo')) as rojo:
             result = dw_cierre.mergear(str(self.root), None, 1, str(self.database))
+            # GATE-COLA: el regate se encola; el worker lo completa y mergear retoma el cierre.
+            self.assertEqual(result['status'], 'gate-encolado')
+            hechos = gate_cola.avanzar(str(self.root.parent))
+            self.assertEqual(hechos, [(result['gate_pedido'], 'ok')])
+            # El worker ya mergeó y cerró: se retoma por pedido (idempotente).
+            result = dw_cierre.mergear(str(self.root), e['id'], None, str(self.database))
         self.assertEqual(result['status'], 'closed')
         self.assertEqual(len(merges), 1)
         self.assertEqual(len(regates), 1)
@@ -890,7 +912,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
                                'mergeCommit': {'oid': self.git('rev-parse', 'main')} if merges else None})
         self.gh_extra = gh_extra
         regates = []
-        def regate(project, number, head, main, base, causa, detalle, ticket=None):
+        def regate(project, number, head, main, base, causa, detalle, ticket=None, espera=0.0):
             regates.append((causa, detalle))
             return head
         with patch.object(dw_cierre, 'sync_main'), \
@@ -898,6 +920,12 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
                 patch.object(dw_cierre, 'gate', side_effect=AssertionError('compartidos: sin gate')) as gate, \
                 patch.object(dw_cierre, '_rojo_sin_fix', side_effect=AssertionError('compartidos: sin rojo')) as rojo:
             result = dw_cierre.mergear(str(self.root), None, 1, str(self.database))
+            # GATE-COLA: el regate se encola; el worker lo completa y mergear retoma el cierre.
+            self.assertEqual(result['status'], 'gate-encolado')
+            hechos = gate_cola.avanzar(str(self.root.parent))
+            self.assertEqual(hechos, [(result['gate_pedido'], 'ok')])
+            # El worker ya mergeó y cerró: se retoma por pedido (idempotente).
+            result = dw_cierre.mergear(str(self.root), e['id'], None, str(self.database))
         self.assertEqual(result['status'], 'closed')
         self.assertEqual(len(merges), 1)
         self.assertEqual(len(regates), 1)
@@ -1406,10 +1434,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         # nada), así que el registro exige la excepción declarada; el candado
         # de este test (el --candados-ok de mergear) queda intacto.
         dw_entrega.deliver(str(self.root), e['id'], sha, e['directory'])
-        self.pr_number, self.pr_sha, self.pr_branch = 1, sha, e['branch']
-        dw_registro.register_pr(str(self.root), e['id'], 1, sha,
-                       sin_rojo='el PR solo debilita un test sin tocar producción; lo cubre --candados-ok')
-        self.approve_head(1, sha)
+        self.register_pr(e, sha, sin_rojo='el PR solo debilita un test sin tocar producción; lo cubre --candados-ok')
         dw_preview.register_preview(str(self.root), e['id'], 1, None, None, None, None)
         merges = []
         def gh_extra(*args):
@@ -1432,8 +1457,10 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         recibo = json.loads(dw_nucleo.receipt(str(self.root), e['id']).read_text())
         self.assertEqual(recibo.get('candados_ok'), 'limpieza: el test no probaba nada')
         avisos = inbox.messages(str(self.root), 'PM-test')
-        self.assertEqual(len(avisos), 1)
-        self.assertIn('Candados-ok: limpieza: el test no probaba nada.', avisos[0].text)
+        # GATE-COLA: el worker avisa su gate ok además del aviso de integrado.
+        self.assertEqual(len(avisos), 2)
+        self.assertTrue(any(a.text.startswith('[aviso] gate ') and ' ok ' in a.text for a in avisos))
+        self.assertTrue(any('Candados-ok: limpieza: el test no probaba nada.' in a.text for a in avisos))
 
     def test_mergear_acepta_rework_del_propio_test_sin_candados_ok(self):
         # CANDADOS-NETO candado 1: agrega un test y luego cambia una aserción de
@@ -1834,8 +1861,8 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
             result = dw_cierre.mergear(str(self.root), None, 1, str(self.database))
         self.assertEqual(len(merges), 1)
         avisos = inbox.messages(str(self.root), 'PM-test')
-        self.assertEqual(len(avisos), 1)
-        self.assertIn('línea repost integrada: PR #1', avisos[0].text)
+        # GATE-COLA: el worker avisa sus gates y el merge avisa el integrado.
+        self.assertEqual(sum('línea repost integrada: PR #1' in a.text for a in avisos), 1)
         self.assertEqual(result['cerrados'], [e1['id'], e2['id']])
         self.assertEqual(result['status'], 'closed')
         self.assertFalse(Path(ln['directory']).exists())
@@ -2655,14 +2682,11 @@ def _correr_grupo(indice, casos):
     pipes de multiprocessing, que era el interbloqueo de R2/R3 bajo el gate.
     """
     os.environ['VERIFICAR_COMMIT_LOCK_DIR'] = tempfile.mkdtemp(prefix=f'dw-gate-lock-{indice}-')
-    os.environ['SCRUM_SUITES_DIR'] = tempfile.mkdtemp(prefix=f'dw-suites-{indice}-')
     # Los gates anidados reconstruyen su entorno con ENTORNO_SUITE: un centinela
     # en os.environ se pierde. La marca va en PATH, que sí se hereda, para que su
     # discover no vuelva a paralelizar.
     os.environ['DW_PARALELO_ACTIVO'] = '1'
     os.environ['PATH'] = os.environ.get('PATH', '') + os.pathsep + _MARCA_PARALELO
-    for clave in ('SCRUM_SUITE_SLOT', 'SCRUM_SUITE_HIJA'):
-        os.environ.pop(clave, None)
     desde, hasta = _RANGOS_PUERTOS[indice]
     original = dw_preview._puerto_libre
 

@@ -9,8 +9,8 @@
 4. Atrasado sin solape + fila verde de la fusión → reusa sin suite.
 
 Todo con dobles (protocolo-tests M-49): `dw_cierre.git`, `_ancestor`,
-`_previa_fusion`, `_via_sin_regate`, `_traer_revision`, `_candados_borrados`
-y `pr_watch._gh` son falsos; reales son `_merge_pr`,
+`_previa_fusion`, `_via_sin_regate`, `_traer_revision`, `_candados_borrados`,
+`_stems_globales` y `pr_watch._gh` son falsos; reales son `_merge_pr`,
 `_candados_globales_fusion` (con reúso plegado) y el registro en gates.jsonl.
 """
 import contextlib
@@ -119,6 +119,8 @@ class MergeRapidoTest(unittest.TestCase):
             patch.object(dw_cierre, "_candados_borrados",
                          side_effect=candados or (lambda *a: None)),
             patch.object(pr_watch, "_gh", side_effect=self._gh),
+            patch.object(dw_cierre, "_stems_globales",
+                         side_effect=lambda project, revs, **kw: {"test_global_rapido"}),
         )
 
     def test_al_dia_con_verde_reusa_sin_suite(self):

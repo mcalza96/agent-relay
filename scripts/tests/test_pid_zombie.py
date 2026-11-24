@@ -1,7 +1,7 @@
-"""PID-ZOMBIE · un zombie no retiene cupos ni candados (M-2949).
+"""PID-ZOMBIE · un zombie no retiene candados (M-2949).
 
-Tres candados: un zombie real cuenta como muerto, el semáforo recupera un
-`cupo-*` huérfano y ningún .py de producción vuelve a usar `os.kill(x, 0)`.
+Dos candados: un zombie real cuenta como muerto y ningún .py de producción
+vuelve a usar `os.kill(x, 0)` directo (solo `pid_vivo` lo envuelve).
 """
 import json
 import os
@@ -22,11 +22,7 @@ from integracion import integracion  # noqa: E402
 
 # Sobre main (sin el módulo nuevo) cae a la copia vieja: el rojo es por el
 # zombie, no por un ImportError del módulo que agrega este ticket.
-try:
-    from pid_vivo import pid_vivo
-except ImportError:  # pragma: no cover - solo main, sin el fix
-    from suite_semaforo import _vivo as pid_vivo
-import suite_semaforo  # noqa: E402
+from pid_vivo import pid_vivo
 
 
 def _kill0(pid: int) -> bool:
@@ -105,20 +101,6 @@ class PidZombieTest(unittest.TestCase):
         falso.getpid.return_value = os.getpid()
         with mock.patch.object(sys.modules[pid_vivo.__module__], "os", falso):
             self.assertTrue(pid_vivo(4242))  # EPERM sigue contando como vivo
-
-    def test_semaforo_recupera_cupo_de_dueno_zombie(self):
-        # Candado 2: el cupo del zombie se libera y lo toma este proceso.
-        pid = self.zombie()
-        with tempfile.TemporaryDirectory() as directorio:
-            cupo = Path(directorio, "cupo-0")
-            cupo.mkdir()
-            (cupo / "pid").write_text(str(pid))
-            self.assertTrue((cupo / "pid").exists())
-            with mock.patch.dict(os.environ, {suite_semaforo.DIR_ENV: directorio}), \
-                 mock.patch.object(suite_semaforo, "TOPE_SUITES", 1):
-                self.assertEqual(suite_semaforo.intentar(), 0)
-                self.assertEqual(suite_semaforo._dueno_de(0, directorio), os.getpid())
-                suite_semaforo.liberar(0, directorio)
 
 
 @integracion

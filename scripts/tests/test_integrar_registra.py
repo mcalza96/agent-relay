@@ -73,8 +73,7 @@ class Fixture(unittest.TestCase):
              patch.object(dw_gate, "_verdes", return_value=False), \
              patch.object(dw_gate, "_carga_1m", return_value=0.0), \
              patch.object(dw_gate, "_verificar_gate",
-                          return_value=(0, None, "Ran 10 tests in 0.001s\nOK\n")), \
-             patch("suite_semaforo.con_cupo", lambda **kw: contextlib.nullcontext(0.0)):
+                          return_value=(0, None, "Ran 10 tests in 0.001s\nOK\n")):
             dw_gate.gate(self.project, sha, ticket=self.entry["ticket"], etapa="entrega")
 
     def _recibo(self, **extra):
@@ -261,7 +260,7 @@ class RegistroSinRegateTest(Fixture):
              patch.object(dw_registro, "_solapado_con_otro_pr", return_value=None), \
              patch.object(dw_registro, "_rojo_sin_fix", return_value=None), \
              patch.object(dw_registro, "_gate_reutilizado", return_value=reutilizado) as consulta, \
-             patch.object(dw_registro, "_gate_registro", return_value=HEAD) as corre, \
+             patch("gate_cola.encolar", return_value={"id": "G-9"}) as encola, \
              patch("despliegue.cupo", return_value=1), \
              patch.object(pr_watch, "pull_identity", return_value={"pr_head": HEAD}), \
              patch.object(inbox, "launch_lock", return_value=contextlib.nullcontext()), \
@@ -270,24 +269,29 @@ class RegistroSinRegateTest(Fixture):
              patch.object(dw_registro, "_avisar_pr_al_po", return_value=None):
             data = dw_registro.register_pr(self.root, self.entry["id"], 7, HEAD,
                                            via_linea=True)
-        return data, consulta, corre
+        return data, consulta, encola
 
     def test_registro_reutiliza_y_no_encola_suite(self):
         fila = {"resultado": "cache", "motivo": "sin-regate", "origen": COMMIT}
         with patch.object(dw_registro, "_registrar_gate") as registrar:
-            data, consulta, corre = self._registrar(fila)
+            data, consulta, encola = self._registrar(fila)
         consulta.assert_called_once()
         self.assertEqual(consulta.call_args[0][:3], (self.project, 7, HEAD))
         self.assertEqual(consulta.call_args[0][4], COMMIT)  # gate del commit entregado
-        corre.assert_not_called()
+        encola.assert_not_called()
         registrar.assert_called_once()
         self.assertEqual(data["pr_head"], HEAD)
 
-    def test_registro_sin_reutilizacion_corre_el_gate_como_hoy(self):
-        data, consulta, corre = self._registrar(None)
+    def test_registro_sin_reutilizacion_encola_el_gate(self):
+        # GATE-COLA: sin cache no corre la suite en el proceso; encola y el
+        # worker completa el registro en verde.
+        data, consulta, encola = self._registrar(None)
         consulta.assert_called_once()
-        corre.assert_called_once()
-        self.assertEqual(data["pr_head"], HEAD)
+        encola.assert_called_once()
+        _args, kw = encola.call_args
+        self.assertEqual((kw["tipo"], kw["sha"], kw["pr"]), ("registro", HEAD, 7))
+        self.assertEqual((data["status"], data["gate_pedido"], data["pr_head"]),
+                         ("gate-encolado", "G-9", HEAD))
 
 
 if __name__ == "__main__":

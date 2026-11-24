@@ -294,26 +294,24 @@ def _recibo_previo(root: str, request_id: str, sha: str) -> dict | None:
     return old
 
 
-def deliver(root: str, request_id: str, commit: str, cwd: str) -> dict:
+def completar(root: str, request_id: str, sha: str) -> dict:
+    """Fase 2 de entregar: revalida el HEAD y escribe el recibo bajo `launch_lock`.
+
+    La llama `deliver` (arbol ya verde, en el mismo proceso) y el worker de la
+    cola (tras el gate verde). Idempotente por SHA (reentrega: sin gate). Las
+    validaciones de contenido (limpieza, copias de gestion, reporte) ya
+    corrieron en la fase 1: el commit es inmutable y no se repiten.
+    """
     import inbox
-    # ENTREGA-SUITE: la suite completa corre sobre el commit entregado ANTES del
-    # recibo (los devs reportaban solo sus tests y el rojo llegaba en registrar-pr).
-    # GATE-FUERA-CANDADO: el gate (minutos) corre fuera de launch_lock; dentro solo
-    # se revalida y se escribe.
-    entry, sha = _validar_entrega(root, request_id, commit, cwd)
-    old = _recibo_previo(root, request_id, sha)
-    if old is not None:
-        return old  # reentrega idempotente: sin gate
-    _avisar_base_vieja(root, entry, sha)
-    try:
-        _gate.gate(entry["project"], sha, ticket=entry.get("ticket"), etapa="entrega")
-    except ValueError as exc:
-        raise ValueError(f"entrega rechazada: gate en rojo sobre {sha[:12]}; no se escribe el recibo. "
-                         f"Corrige y repite la entrega. {exc}") from exc
+    entry = _entry(root, request_id)
+    meta = metadata(entry["directory"])
+    if not meta or any(meta.get(key) != entry.get(key) for key in meta):
+        raise ValueError("metadata no coincide con el lanzamiento")
+    sha = _commit(entry["project"], sha)
     with inbox.launch_lock(root):
-        entry, sha2 = _validar_entrega(root, request_id, commit, cwd)
-        if sha2 != sha:
+        if git(entry["directory"], "rev-parse", "HEAD") != sha or sha == entry["base"]:
             raise ValueError("el HEAD cambió durante el gate; repite la entrega")
+        git(entry["project"], "merge-base", "--is-ancestor", entry["base"], sha)
         old = _recibo_previo(root, request_id, sha)
         if old is not None:
             return old
@@ -323,6 +321,36 @@ def deliver(root: str, request_id: str, commit: str, cwd: str) -> dict:
             data["linea"] = entry["linea"]
         inbox.write_request(str(receipt(root, request_id)), data)
         return data
+
+
+def deliver(root: str, request_id: str, commit: str, cwd: str) -> dict:
+    import gate_cola
+    # ENTREGA-SUITE: la suite completa corre sobre el commit entregado ANTES del
+    # recibo (los devs reportaban solo sus tests y el rojo llegaba en registrar-pr).
+    # GATE-COLA: el gate corre en la cola visible; deliver encola y vuelve de
+    # inmediato con el id, y el worker completa el recibo en verde. Con el
+    # arbol ya verde no hay suite que esperar: se completa en el acto.
+    # GATE-FUERA-CANDADO: el gate (minutos) corre fuera de launch_lock; dentro solo
+    # se revalida y se escribe.
+    entry, sha = _validar_entrega(root, request_id, commit, cwd)
+    old = _recibo_previo(root, request_id, sha)
+    if old is not None:
+        return old  # reentrega idempotente: sin gate
+    _avisar_base_vieja(root, entry, sha)
+    tree = git(entry["project"], "rev-parse", f"{sha}^{{tree}}")
+    if _gate._verdes(entry["project"], tree):
+        try:
+            _gate.gate(entry["project"], sha, ticket=entry.get("ticket"), etapa="entrega")
+        except ValueError as exc:
+            raise ValueError(f"entrega rechazada: gate en rojo sobre {sha[:12]}; no se escribe el recibo. "
+                             f"Corrige y repite la entrega. {exc}") from exc
+        return completar(root, request_id, sha)
+    pedido = gate_cola.encolar(
+        entry["project"], sha=sha, tipo="entrega", ticket=entry.get("ticket"),
+        clase="mejora", quien=entry.get("pm"), etapa="entrega",
+        gate_base=None, root=root, request_id=request_id)
+    return {"id": request_id, "status": "gate-encolado",
+            "gate_pedido": pedido["id"], "sha": sha}
 
 
 

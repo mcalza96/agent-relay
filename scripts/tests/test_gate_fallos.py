@@ -14,7 +14,6 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import suite_semaforo  # noqa: E402
 from dw import gate as dw_gate  # noqa: E402
 
 FALLOS = "FAIL: test_rompe (test_mod.TestCase)"
@@ -88,7 +87,6 @@ class GateFallosTest(unittest.TestCase):
         with patch.multiple(dw_gate, git=self._git_doble, _commit=lambda *_: "TIP",
                             _carga_1m=lambda: 0.0,
                             _registrar_gate=lambda p, f: self.filas.append(f)), \
-             patch.object(suite_semaforo, "con_cupo", lambda **kw: contextlib.nullcontext(0.0)), \
              patch.object(dw_gate.sys, "stdout", new=io.StringIO()), \
              patch.object(dw_gate, "_verificar_gate", return_value=(codigo, None, salida)), \
              patch.object(dw_gate, "_correr_en_temporal", return_value=codigo):
