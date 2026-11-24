@@ -6,6 +6,11 @@ no daba vía rápida y `_via_sin_regate` caía en `sin-gate`. Todo con dobles,
 sin procesos reales (protocolo-tests M-49): `dw_gate.git` y
 `dw_gate._ancestor` son falsos; reales son `dw_gate._gate_base_de`,
 `dw_gate._via_sin_regate` y el registro en gates.jsonl (archivos).
+
+LINEA-GATE-COMBINADO (dueño 2026-11-24) supera la vía rápida por `cache`:
+una fila `cache` nunca es G (un verde que nunca corrió no se autorrecicla);
+el re-registro de un head con caché verde sigue pasando por el caché por
+árbol (`scrum-gate-verde`), no por `_gate_base_de`.
 """
 import json
 import os
@@ -72,14 +77,15 @@ class GateBaseCacheTest(unittest.TestCase):
             return dw_gate._via_sin_regate(self.project, self.pr,
                                            self.head, self.main)
 
-    def test_cache_con_gate_base_da_via_rapida(self):
-        # Rojo sin el fix: hoy `_gate_base_de` ignora la fila `cache` y
-        # `_via_sin_regate` responde `sin-gate`.
+    def test_cache_con_gate_base_no_da_via_rapida(self):
+        # LINEA-GATE-COMBINADO (dueño 2026-11-24): una fila `cache` nunca es
+        # G aunque traiga `gate_base`; solo cuentan las filas que corrieron
+        # (ok / ok-incremental). Supera a M-908: un verde que nunca corrió no
+        # se autorrecicla como origen de otro reúso.
         self._fila(resultado="cache", motivo="sin-regate", gate_base=self.g)
-        self.assertEqual(dw_gate._gate_base_de(self.project, self.pr,
-                                               self.head), self.g)
-        pasa, g, _detalle = self._via()
-        self.assertEqual((pasa, g), (True, self.g))
+        self.assertIsNone(dw_gate._gate_base_de(self.project, self.pr,
+                                                self.head))
+        self.assertEqual(self._via()[0:2], (False, "sin-gate"))
 
     def test_cache_sin_gate_base_sigue_sin_gate(self):
         self._fila(resultado="cache", motivo="cache-arbol")

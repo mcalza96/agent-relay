@@ -36,24 +36,30 @@ GATES = "gates.jsonl"
 
 
 def _guardar_log_rojo(project: str, fila: dict, salida: str) -> None:
-    """Sin nombre de test, deja el tail del rojo para no repetir la suite.
-
-    Best-effort como `_registrar_gate`: si falla, avisa pero el gate NO cambia.
-    """
-    if fila.get("resultado") not in ("rojo", "tope") or fila.get("fallos") is not None or not salida:
+    """En rojo o tope guarda la salida COMPLETA en gate-logs/<sha12>.log (`log`);
+    nada de tail. Sin conteo identificable deja motivo "conteo-ambiguo"."""
+    if fila.get("resultado") not in ("rojo", "tope") or not salida:
         return
     import gestion
-    pr = fila.get("pr") or "sin-pr"
     sha = (fila.get("sha") or "sin-sha")[:12]
     base = os.path.join(gestion.raiz_gestion(project), ".sesiones", "gate-logs")
     try:
         os.makedirs(base, exist_ok=True)
-        ruta = os.path.join(base, f"{pr}-{sha}.log")
+        ruta = os.path.join(base, f"{sha}.log")
         with open(ruta, "w", encoding="utf-8") as f:
-            f.writelines(salida.splitlines(keepends=True)[-200:])
-        fila["fallos_log"] = ruta
+            f.write(salida)
+        fila["log"] = ruta
     except Exception as exc:
         print(f"aviso: no se pudo guardar el log del gate rojo: {exc}", file=sys.stderr)
+        return
+    tests = fila.get("tests")
+    if tests is None:
+        if _RAN_RE.search(salida) or _RESUMEN_RE.search(salida):
+            fila.setdefault("motivo", "conteo-ambiguo")
+    elif (fila["resultado"] == "rojo" and not tests.get("fallidos")
+            and not tests.get("errores") and re.search(r"^FAILED\b", salida, re.MULTILINE)):
+        fila["tests"] = None  # el 0/0 no es del mismo flujo que ese FAILED
+        fila.setdefault("motivo", "conteo-ambiguo")
 
 
 def _candado_ruta() -> str:
@@ -294,21 +300,15 @@ def _verificar_gate(project: str, tip: str):
 
 
 def _conteo_unittest(salida: str) -> dict | None:
-    """{corridos, fallidos, errores, saltados} de la corrida principal de unittest.
-
-    La salida trae corridas anidadas (tests que lanzan subprocesos y su "Ran 1
-    test") y stdout/stderr intercalados: las anidadas pueden quedar DESPUÉS de
-    la principal. La principal es la `Ran N tests` de mayor N (contiene a las
-    demás), y el resumen es el `OK`/`FAILED (...)` que la sigue. None si no se
-    puede parsear.
-    """
+    """{corridos, fallidos, errores, saltados} de la principal: la `Ran N` mayor
+    con su resumen en el mismo flujo (Ran intercalada = sin conteo)."""
     ran = list(_RAN_RE.finditer(salida or ""))
     if not ran:
         return None
     principal = max(ran, key=lambda m: int(m.group(1)))
     resumen = _RESUMEN_RE.search(salida, principal.end())
-    if resumen is None:
-        return None
+    if resumen is None or _RAN_RE.search(salida, principal.end(), resumen.start()):
+        return None  # anidada intercalada: el resumen no es del mismo flujo
     cuentas = dict(re.findall(r"(\w+)=(\d+)", resumen.group(1) or ""))
     return {"corridos": int(principal.group(1)), "fallidos": int(cuentas.get("failures", 0)),
             "errores": int(cuentas.get("errors", 0)), "saltados": int(cuentas.get("skipped", 0))}
@@ -1035,11 +1035,11 @@ def _traer_revision(project: str, number: int, head: str) -> None:
 
 
 def _gate_base_de(project: str, pr: int, head: str) -> str | None:
-    """G del head gateado: `gate_base` de su última fila verde de gate.
+    """G del head gateado: `gate_base` de su última fila que corrió (ok).
 
-    Completo (sin etapa, ok), incremental (ok-incremental) o entrega (pr null,
-    identificado por sha, ok). La entrega no exige pr: la vía de reúso tras
-    entregar necesita su G. None sin G (filas viejas o head sin gate): sin
+    Completo (sin etapa), incremental (ok-incremental) o entrega (pr null,
+    identificado por sha; la entrega no exige pr). Una `cache` nunca es G
+    (LINEA-GATE-COMBINADO). None sin G (filas viejas o head sin gate): sin
     vía rápida.
     """
     import gestion
@@ -1066,7 +1066,7 @@ def _gate_base_de(project: str, pr: int, head: str) -> str | None:
             continue
         esperado = "ok-incremental" if etapa == "incremental" else "ok"
         res, gb = fila.get("resultado"), fila.get("gate_base")
-        if (res == esperado or (res == "cache" and fila.get("pr") == pr)) and gb:
+        if res == esperado and gb:
             base = gb
     return base
 

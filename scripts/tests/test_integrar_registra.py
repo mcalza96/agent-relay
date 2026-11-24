@@ -9,7 +9,7 @@ y el registro no repite la suite si la entrega ya fue gateada en verde.
   encolar; si responden, deja fila `cache` y no corre suite.
 
 Todo con dobles, sin procesos reales (protocolo-tests M-49): `git`, `_ancestor`,
-`_entry`, `_idle`, `line`, `_commit`, `_pr_abierta_de_linea`, `register_pr`,
+`_entry`, `_idle`, `line`, `_commit`, `_pr_abierta_de_linea`, `_pr_sigue_abierta`, `register_pr`,
 `pr_watch`, `despliegue`, `inbox.launch_lock` y las demás funciones de registro
 son falsas; reales son `integrate`, `_pr_abierta_de_linea`, `_via_sin_regate` y
 `_gate_reutilizado` (lectura de gates.jsonl y scrum-gate-verde en archivos).
@@ -86,7 +86,9 @@ class Fixture(unittest.TestCase):
 
     def _git_gate(self, m="ajeno.txt\n", p="mio.txt\n", m_base=""):
         """`m`: cambios en main desde G; `m_base`: cambios entre la base
-        atrasada de la entrega (MB) y G, que el tip de main esconde."""
+        atrasada de la entrega (MB) y G, que el tip de main esconde. D (lo que
+        el head trae además de la entrega) son los avances de main
+        (LINEA-GATE-COMBINADO: un solo pedido sincronizado no trae más)."""
         def falso(project, *args):
             if args[:1] == ("rev-parse",):
                 if args[1].endswith("^{tree}"):
@@ -100,16 +102,11 @@ class Fixture(unittest.TestCase):
             if args[:2] == ("diff", "--name-only"):
                 if args[-1] == MAIN:
                     return m if args[-2] == G else m + m_base
+                if tuple(args[-2:]) == (COMMIT, HEAD):
+                    return m + m_base
                 return p
             raise AssertionError(f"git inesperado: {args}")
         return falso
-
-    def _git_registro(self, project, *args):
-        if args[0] == "rev-parse" and args[1].endswith("^{tree}"):
-            return TREE
-        if args == ("rev-parse", "--path-format=absolute", "--git-common-dir"):
-            return self.gitdir
-        raise AssertionError(f"git inesperado: {args}")
 
 
 class ViaSinRegateTest(Fixture):
@@ -128,7 +125,7 @@ class GateReutilizadoTest(Fixture):
     def _reutilizado(self, *, m="ajeno.txt\n", p="mio.txt\n", m_base="", con_gate=True):
         if con_gate:
             self._fila_entrega(COMMIT)
-        with patch.object(dw_registro, "git", side_effect=self._git_registro), \
+        with patch.object(dw_registro, "git", side_effect=self._git_gate(m, p, m_base)), \
              patch.object(dw_gate, "git", side_effect=self._git_gate(m, p, m_base)), \
              patch.object(dw_gate, "_ancestor", return_value=True):
             return dw_registro._gate_reutilizado(self.project, 7, HEAD, MAIN, COMMIT)
@@ -154,7 +151,7 @@ class GateReutilizadoTest(Fixture):
     def test_arbol_ya_verde_no_corre_y_deja_fila_cache(self):
         self._fila_entrega(COMMIT)
         Path(self.gitdir, "scrum-gate-verde").write_text(TREE + "\n")
-        with patch.object(dw_registro, "git", side_effect=self._git_registro), \
+        with patch.object(dw_registro, "git", side_effect=self._git_gate()), \
              patch.object(dw_gate, "git", side_effect=self._git_gate()), \
              patch.object(dw_gate, "_via_sin_regate",
                           side_effect=AssertionError("el árbol responde antes")):
@@ -205,6 +202,7 @@ class IntegrarRegistraTest(Fixture):
              patch.object(dw_lineas, "_ancestor", return_value=True), \
              patch.object(dw_lineas, "git", side_effect=self._git_integrate), \
              patch.object(dw_lineas, "_pr_abierta_de_linea", return_value=pr), \
+             patch.object(dw_lineas, "_pr_sigue_abierta", return_value=True), \
              patch.object(dw_registro, "register_pr", side_effect=falso_registro):
             data = dw_lineas.integrate(self.root, self.entry["id"], "db")
         return data, vistos
