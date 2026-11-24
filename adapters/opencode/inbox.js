@@ -87,11 +87,39 @@ export function debeDespertar(buzonDir, nombre) {
   } catch { return false; }
   return /\|\s*unread\s*\|/.test(texto);
 }
-function anotarTick(buzon, t0, resultado) {
+// COSTO-FONDO-TOPE: una pasada con resultado `omitido…` no escribe fila
+// propia: suma a la última fila si es del mismo minuto y clave
+// (tarea, resultado, sin buzón), con el campo `n`. Sin estado ni candado:
+// una carrera con otro escritor duplica la fila en vez de perderla, y los
+// totales siguen exactos porque `resumen` suma `n`. El JS escribe y nunca
+// recorta: el recorte de la siguiente pasada Python (`costo_fondo.anotar`,
+// cada minuto vía `carga.registrar` del tick líder) lo cubre.
+export function anotarTick(buzon, t0, resultado) {
   try {
-    appendFileSync(join(dirname(buzon), ".sesiones", "costo-fondo.jsonl"),
-      JSON.stringify({ tarea: "tick", inicio_s: t0 / 1000,
-        duracion_ms: Date.now() - t0, resultado, ppid: process.ppid }) + "\n");
+    const destino = join(dirname(buzon), ".sesiones", "costo-fondo.jsonl");
+    // Sin mkdir: el plugin nunca crea carpetas (lo fija
+    // test_buzon_huerfano); en producción .sesiones ya existe (la crea el
+    // lado Python) y si no, el append falla en silencio (best-effort).
+    const fila = { tarea: "tick", inicio_s: t0 / 1000,
+      duracion_ms: Date.now() - t0, resultado, ppid: process.ppid };
+    if (String(resultado).startsWith("omitido")) {
+      try {
+        const txt = readFileSync(destino, "utf8");
+        const fin = txt.endsWith("\n") ? txt.length - 1 : txt.length;
+        const ini = txt.lastIndexOf("\n", fin - 1) + 1;
+        const ultima = JSON.parse(txt.slice(ini, fin));
+        const minuto = (s) => Math.floor(s / 60);
+        if (ultima && ultima.tarea === "tick" && ultima.resultado === resultado
+            && ultima.buzon === undefined && typeof ultima.inicio_s === "number"
+            && minuto(ultima.inicio_s) === minuto(fila.inicio_s)) {
+          ultima.n = (Number.isInteger(ultima.n) ? ultima.n : 1) + 1;
+          ultima.duracion_ms = (ultima.duracion_ms || 0) + fila.duracion_ms;
+          writeFileSync(destino, txt.slice(0, ini) + JSON.stringify(ultima) + "\n");
+          return;
+        }
+      } catch {}
+    }
+    appendFileSync(destino, JSON.stringify(fila) + "\n");
   } catch {}
 }
 
