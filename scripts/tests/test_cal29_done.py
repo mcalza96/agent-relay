@@ -30,7 +30,7 @@ class Cal29VerificaDoneTest(unittest.TestCase):
         os.makedirs(self.root, exist_ok=True)
         worktree_fixture.registrar_pms(self.root, 'PM-calidad', 'PM-test', 'PM-a')
         os.makedirs(os.path.join(self.project, "epic-calidad"), exist_ok=True)
-        worktree_fixture.init(self.project)
+        worktree_fixture.init_desde_plantilla(self.project)
         self.db_path = os.path.join(self.tmp.name, "opencode.db")
         wake.DB = self.db_path
         lanzar.DB = self.db_path
