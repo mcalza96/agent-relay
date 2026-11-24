@@ -24,54 +24,6 @@ import vigilar
 import wake_nucleo
 
 
-def _gestiones_de(root: str) -> list:
-    """Gestiones con cola de gates que este barrido debe mantener viva.
-
-    El padre del buzon (disposicion prod: <gestion>/inbox) mas la gestion de
-    cada proyecto con lanzamiento registrado. Best-effort: lo irresoluble se
-    salta sin ruido.
-    """
-    vistas = set()
-    try:
-        padre = os.path.dirname(os.path.abspath(root))
-        if os.path.isdir(os.path.join(padre, ".sesiones")):
-            vistas.add(padre)
-    except OSError:
-        pass
-    try:
-        for e in inbox.launch_records(root):
-            project = (e or {}).get("project")
-            if not project:
-                continue
-            try:
-                import gestion
-                vistas.add(gestion.raiz_gestion(project))
-            except Exception:
-                continue
-    except Exception:
-        pass
-    return sorted(vistas)
-
-
-def _asegurar_gates(root: str) -> list[str]:
-    """GATE-COLA disposicion 7: el barrido asegura el worker vivo (un solo dueno).
-
-    Best-effort: si no se puede asegurar, una linea lo dice (los gates quedan
-    en espera hasta el proximo barrido).
-    """
-    import gate_cola
-    salidas = []
-    for gestion in _gestiones_de(root):
-        try:
-            estado = gate_cola.asegurar(gestion)
-        except Exception as exc:
-            salidas.append(f"cola-gates: sin worker en {gestion} ({exc})")
-            continue
-        if estado == "arrancado":
-            salidas.append(f"cola-gates: worker arrancado en {gestion}")
-    return salidas
-
-
 # LINEA-CIERRE-LIMPIO punto 3: una línea open sin commits propios sobre main
 # (solo sincronizaciones) más vieja que esto es un resto: nadie la reclama.
 LINEA_ABANDONADA_DIAS = 3
@@ -312,18 +264,20 @@ def barrer(repo: str) -> list[str]:
                 salidas.append(linea)
         propios = getattr(modulo, "propios_barrido", lambda _repo: ())(repo)
         vigilar.ciclo(h, root, propios=propios)
-    salidas.extend(_asegurar_gates(root))
     salidas.extend(f"restos: {r}" for r in _avisar_restos(root, repo))
     return salidas
 
 
 def barrer_fondo(casa: str | None = None) -> list[str]:
-    """Una vuelta del job único: barre todos los proyectos registrados.
+    """Una vuelta del job único: barre y drena el gate de todo lo registrado.
 
     Por proyecto decide barato (lo mismo que `barrer`: solo despierta
     buzones con no-leídos) y anota la vuelta que lo barrió (candado
     «sin barrido en N vueltas»). M-204: registra `hizo` por proyecto en
-    `costo-fondo.jsonl` (best-effort, nunca tumba la vuelta). Sin liderazgo de máquina, sale sin
+    `costo-fondo.jsonl` (best-effort, nunca tumba la vuelta). Fase 2: al final
+    drena en este mismo proceso la cola del gate de cada gestion registrada,
+    sin workers por gestion, con el tope global `gate_concurrencia` (un solo
+    drenador, una gestion detras de otra). Sin liderazgo de máquina, sale sin
     barrer dos veces (dos jobs cargados a la vez).
     """
     import barrido_lider
@@ -357,6 +311,13 @@ def barrer_fondo(casa: str | None = None) -> list[str]:
         except (Exception, SystemExit):
             pass
         salidas.append(f"{repo}: " + ("; ".join(hechos) if hechos else "sin novedades"))
+    # Fase 2: el proceso único drena el gate de cada gestion registrada. No se
+    # lanza ningun worker: `gate_cola.drenar` corre en este proceso, una gestion
+    # detras de otra, con `gate_concurrencia` como tope global. Best-effort: una
+    # gestion rota no tumba la vuelta ni el drenaje de las demas.
+    import gate_cola
+    drenados = gate_cola.drenar(proyectos.gestiones(casa=casa))
+    salidas.append(f"gate: {len(drenados)} drenados")
     return salidas
 
 

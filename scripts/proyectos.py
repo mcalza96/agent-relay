@@ -134,6 +134,21 @@ def lista(casa: str | None = None) -> list:
     return [regs for _, regs in sorted(leer(casa).items())]
 
 
+def gestiones(casa: str | None = None) -> list:
+    """Gestiones de los proyectos registrados (reales, sin duplicar).
+
+    El fondo drena la cola del gate de cada gestion registrada; la gestion es
+    la del registro, no se deduce del repo. Best-effort: una gestion que no
+    existe se salta sin ruido (no hay cola que drenar ahi).
+    """
+    vistas = set()
+    for entry in lista(casa):
+        gestion = entry.get("gestion")
+        if gestion and os.path.isdir(gestion):
+            vistas.add(os.path.realpath(gestion))
+    return sorted(vistas)
+
+
 def texto_plist_fondo(python: str | None = None, barrido_py: str | None = None,
                       casa: str | None = None) -> str:
     """Texto del plist del job único: `barrido.py --fondo` cada 120 s.
