@@ -266,13 +266,12 @@ def entregar_aviso(root: str, pm: str, sid: str, texto: str, runner=None) -> boo
     return True
 
 
-def run(root: str, pm: str, wait: float | None = None, poll: float | None = None, send=None) -> str:
+def run(root: str, pm: str, send=None) -> str:
     """Despierta la sesion Codex del buzon mientras lleguen ids nuevos sin leer."""
-    u = umbrales.leer(root)  # igual que opencode hasta que el dueño diga otro (reporte EJEC-0E)
-    if wait is None:
-        wait = u["codex_wait_s"]
-    if poll is None:
-        poll = u["codex_poll_s"]
+    # DESPERTAR-SIN-ESPERA (dueno 2026-11-24): con la sesion ocupada el
+    # bucle registra `busy: <sid>` y termina sin dormir; el reintento lo
+    # hace la siguiente pasada.
+    u = umbrales.leer(root)  # frescura de ocupada; la espera ante ocupada ya no existe
     with nucleo.candado_buzon(root, pm) as libre:
         if not libre:
             return "another waker is on it"
@@ -300,8 +299,7 @@ def run(root: str, pm: str, wait: float | None = None, poll: float | None = None
                                                    script=script, root=root),
             entregar=entregar,
             registrar_decision=lambda what: nucleo.registrar(root, pm, what),
-            mensaje_sin_sesion=lambda: "skipped: no codex session registered for this mailbox",
-            espera=wait, intervalo=poll, dormir=time.sleep, ahora=time.monotonic)
+            mensaje_sin_sesion=lambda: "skipped: no codex session registered for this mailbox")
 
 
 def _puerto(root: str):

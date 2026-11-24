@@ -12,8 +12,8 @@ inmediato ante ocupada (`busy`, sin esperar) y registro en `.wakes.log`.
 No menciona ningun harness, no lee su
 base ni lo invoca: todo lo propio del harness llega inyectado. Solo stdlib.
 
-Dueno 2026-11-18: cada harness conserva su espera actual; opencode la pone
-el driver (`adapters/opencode/wake.py`).
+Dueno 2026-11-18: cada harness conservaba su espera actual; dueno 2026-11-24:
+ya no hay espera en ningun harness (DESPERTAR-SIN-ESPERA rework3 la borro).
 Dueno 2026-11-24 (DESPERTAR-SIN-ESPERA): con la sesion ocupada no se espera:
 se registra `busy: <sid>` y se termina; el reintento lo hace la siguiente
 pasada del barrido o la proxima escritura del buzon.
@@ -85,9 +85,7 @@ def bucle_despertar(root: str, pm: str, *,
                     no_leidos, anunciados, encontrar_sesion, ocupada,
                     construir_aviso, entregar, registrar_decision,
                     mensaje_sin_sesion, observar_ronda=None,
-                    avisar_sin_sesion=None, tras_entregar=None,
-                    espera: float = 0, intervalo: float = 0,
-                    dormir=None, ahora=None) -> str:
+                    avisar_sin_sesion=None, tras_entregar=None) -> str:
     """Despierta la sesion del buzon mientras lleguen ids no leidos nuevos.
 
     `no_leidos()` lista mensajes con `.id`; `anunciados(sid)` los ya
@@ -95,12 +93,11 @@ def bucle_despertar(root: str, pm: str, *,
     vio tras el turno (sufijo o None). Las alertas auxiliares nunca impiden
     despertar al destinatario: si fallan, se ignoran.
 
-    `espera`, `intervalo`, `dormir` y `ahora` se conservan por compatibilidad
-    con los drivers y dobles existentes, pero ya no se usan: con la sesion
-    ocupada se registra `busy: <sid>` y se termina de inmediato, sin dormir
-    y sin entregar nada (DESPERTAR-SIN-ESPERA, dueno 2026-11-24). El
-    reintento queda en la proxima pasada del barrido o del watcher, que
-    vuelve a llamar con los mismos no-leidos intactos.
+    Con la sesion ocupada no se espera: se registra `busy: <sid>` y se
+    termina de inmediato, sin dormir y sin entregar nada
+    (DESPERTAR-SIN-ESPERA, dueno 2026-11-24). El reintento queda en la
+    proxima pasada del barrido o del watcher, que vuelve a llamar con los
+    mismos no-leidos intactos.
 
     Tope anti-cuelgue (M-85): cada entrega que no deja nada nuevo por
     anunciar suma una ronda; al llegar a `TOPE_RONDAS` se registra y se
