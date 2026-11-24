@@ -127,6 +127,15 @@ POR_DEFECTO: dict[str, float] = {
 # semaforo original dejaba pasar 2). La lee el worker (`gate_cola._concurrencia`).
 gate_concurrencia = 2
 
+# GATE-INCREMENTAL-COMPLETO (ticket, 2026-11-24): si la seleccion incremental
+# cubre al menos esta fraccion de los modulos de la suite, el gate corre el
+# discover canonico en vez de la lista de modulos (evita falsos rojos de import
+# y el tope de 900 s cuando casi todo importa dev_worktree). 0,5 inicial; se
+# recalibra con filas reales. Fuera de POR_DEFECTO por el mismo candado que
+# gate_concurrencia/reap_alarma_s: ese dict es la lista literal que
+# test_umbrales compara completa.
+gate_incremental_max_frac = 0.5
+
 # REAP-COSTO (decision del dueno 2026-11-22): tope de duracion de una pasada del
 # reap. Fuera de POR_DEFECTO: ese dict es un candado global con la lista exacta
 # de defaults historicos y este umbral es nuevo. El mismo archivo lo lee wake.py.
