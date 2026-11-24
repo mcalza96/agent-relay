@@ -224,7 +224,7 @@ def _minutos_iso(texto: str, today: datetime.datetime) -> float | None:
 
 def lineas_quietas(root: str, today: datetime.datetime, db,
                    pendientes: list[tuple[str, object]]) -> list[tuple[str, str, float]]:
-    """(linea, pm, minutos) abiertas sin dev, sin espera del dueño y sin movimiento.
+    """(linea, pm, minutos, sha) abiertas sin dev de su línea, sin espera del dueño y sin movimiento.
 
     Señales ya disponibles, sin consultas a GitHub: el mtime del recibo (donde
     se escriben entrega/commit/gate/firma), la `fecha` del recibo terminal y de
@@ -234,6 +234,7 @@ def lineas_quietas(root: str, today: datetime.datetime, db,
     `inbox._oportunidades` desde su import diferido (inbox importa pr_watch).
     """
     corriendo = inbox._devs_corriendo(root, db)
+    ocupados = {t for ts in corriendo.values() for t in ts}
     try:
         registros = {e.get('id'): e for e in inbox.launch_records(root)}
     except Exception:
@@ -245,9 +246,10 @@ def lineas_quietas(root: str, today: datetime.datetime, db,
     for linea in inbox._lineas_abiertas(root):
         nombre = linea.get('linea') or linea.get('branch') or '?'
         tickets = {pid for pid, e in registros.items() if e.get('linea') == nombre}
+        activos = {registros[pid].get('ticket') for pid in tickets}
         claves = {str(nombre), str(linea.get('branch') or '')} | tickets
         claves.discard('')
-        por_linea.append((linea, nombre, tickets, claves))
+        por_linea.append((linea, nombre, tickets, claves, activos))
         todas |= claves
     indice: dict[str, list[tuple[str, object, float | None]]] = {clave: [] for clave in todas}
     if todas:
@@ -259,15 +261,16 @@ def lineas_quietas(root: str, today: datetime.datetime, db,
                 for clave in todas:
                     if clave in mensaje.text:
                         indice[clave].append((buzon, mensaje, edad))
-    quietas: list[tuple[str, str, float]] = []
-    for linea, nombre, tickets, claves in por_linea:
+    quietas: list[tuple[str, str, float, str]] = []
+    for linea, nombre, tickets, claves, activos in por_linea:
         pm = linea.get('pm') or '?'
-        if corriendo.get(pm):
+        if activos & ocupados:  # un dev vivo DE ESTA línea la exime; otro pedido del PM no
             continue
         if any(buz == pm and any(clave in mensaje.text for clave in claves)
                for buz, mensaje in pendientes):
             continue
         minutos: list[float] = []
+        sin_integrar = ''
         for path in glob.glob(os.path.join(root, '.lanzar', '*.delivery')):
             try:
                 with open(path, encoding='utf-8') as f:
@@ -276,6 +279,8 @@ def lineas_quietas(root: str, today: datetime.datetime, db,
                 continue
             if recibo.get('linea') != nombre and recibo.get('id') not in tickets:
                 continue
+            if recibo.get('status') == 'delivered' and not recibo.get('linea_integrada'):
+                sin_integrar = (recibo.get('commit') or recibo.get('pr_head') or '')[:12]
             if recibo.get('status') in ('closed', 'superseded', 'descartado') and recibo.get('fecha'):
                 edad = _minutos_iso(recibo['fecha'], today)
             else:
@@ -301,21 +306,21 @@ def lineas_quietas(root: str, today: datetime.datetime, db,
             continue
         quieto = min(minutos)
         if quieto > umbrales.LINEA_QUIETA_MIN:
-            quietas.append((nombre, pm, quieto))
+            quietas.append((nombre, pm, quieto, sin_integrar))
     return quietas
 
 
 def oportunidades_lineas_quietas(root: str, today, db, pendientes):
-    """Items y flags para `inbox._oportunidades`, con firma estable por línea."""
+    """Avisos al PM de cada línea, con firma estable `linea-quieta:<línea>`."""
     quietas = lineas_quietas(root, today, db, pendientes)
-    items = [(f"línea quieta: {nombre} (PM {pm}) hace {quieto:.0f} min sin dev ni movimiento "
-              f"(sin commits, gate, firmas ni mensajes del ticket); PR cerrada o sin avance. "
-              f"Accion: descarta la línea por el cauce si no tiene commits sin integrar",
-              f"linea-quieta:{nombre}") for nombre, pm, quieto in quietas]
-    por_pm: dict[str, int] = {}
-    for _nombre, pm, _quieto in quietas:
-        por_pm[pm] = por_pm.get(pm, 0) + 1
-    flags = [f"lineas quietas por PM: " + ", ".join(f"{pm} {n}" for pm, n in sorted(por_pm.items()))] if quietas else []
+    items = []
+    for nombre, pm, quieto, sha in quietas:
+        accion = (f"entrega {sha} sin integrar: revisa, integra o relanza con `--retry`" if sha
+                  else "descarta la línea por el cauce")
+        items.append((f"línea quieta: {nombre} (PM {pm}) hace {quieto:.0f} min sin dev ni movimiento. "
+                      f"{accion}", f"linea-quieta:{nombre}", pm))
+    flags = [f"lineas quietas por PM: " + ", ".join(
+        f"{pm} {sum(q[1] == pm for q in quietas)}" for pm in sorted({q[1] for q in quietas}))] if quietas else []
     return items, flags
 
 
