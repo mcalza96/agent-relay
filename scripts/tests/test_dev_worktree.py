@@ -105,6 +105,80 @@ class HarnessEstadoFixture:
                            lambda line: json.loads(line).get("sessionID"))
 
 
+def _pids_con_cwd_en(directorio):
+    """PIDs vivos cuyo cwd está dentro de `directorio` (una sola llamada a lsof).
+
+    TEST-PREVIEW-HUERFANO: sonda del candado; el barrido usa la misma lectura.
+    Best-effort: si lsof falla, devuelve [] en vez de romper la suite.
+    """
+    import subprocess as _sp
+    base = os.path.realpath(directorio)
+    try:
+        salida = _sp.run(['lsof', '-n', '-d', 'cwd', '-Fpn'], capture_output=True,
+                         text=True, timeout=30).stdout
+    except Exception:
+        return []
+    pids, pid = [], None
+    for linea in salida.splitlines():
+        if linea.startswith('p'):
+            try:
+                pid = int(linea[1:])
+            except ValueError:
+                pid = None
+        elif linea.startswith('n') and pid is not None and pid != os.getpid():
+            ruta = os.path.realpath(linea[1:])
+            if ruta == base or ruta.startswith(base + os.sep):
+                pids.append(pid)
+    return sorted(set(pids))
+
+
+def _terminar_procesos_del_temporal(directorio):
+    """Baja (TERM, luego KILL tras 2 s) todo proceso con cwd en el temporal.
+
+    TEST-PREVIEW-HUERFANO: el servidor de preview que deja un test fallido o
+    cortado (padre launchd, cwd en el temporal) no lo baja nadie; este es el
+    chokepoint que lo termina, pase o falle el test. Best-effort y silencioso
+    en verde: nunca rompe la suite que lo llama.
+    """
+    import signal as _signal
+    import time as _tiempo
+    try:
+        pids = [p for p in _pids_con_cwd_en(directorio) if p != os.getpid()]
+        for pid in pids:
+            try:
+                os.kill(pid, _signal.SIGTERM)
+            except (ProcessLookupError, PermissionError):
+                pass
+        limite = _tiempo.monotonic() + 2
+        while _tiempo.monotonic() < limite:
+            vivos = [p for p in pids if _sigue_vivo(p)]
+            if not vivos:
+                return
+            _tiempo.sleep(0.1)
+        for pid in vivos:
+            try:
+                os.kill(pid, _signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+    except Exception:
+        pass
+
+
+def _sigue_vivo(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+# Servidores simulados del candado TEST-PREVIEW-HUERFANO: se guardan con
+# referencia para que el GC no emita ResourceWarning; los baja el cleanup.
+_HUERFANOS_SIMULADOS = []
+
+
 class DevWorktreeFixture:
     """Fixture compartido sin metodos test: las clases TestCase lo mezclan.
 
@@ -156,6 +230,10 @@ class DevWorktreeFixture:
         self.harness_mock.start()
         self.env = patch.dict(os.environ, {'OPENCODE_DB':str(self.database)})
         self.env.start()
+        # TEST-PREVIEW-HUERFANO: el servidor de preview que deja un test
+        # fallido o cortado no lo baja nadie (padre launchd, cwd en el
+        # temporal). Este cleanup lo termina al cerrar cada test, pase o falle.
+        self.addCleanup(_terminar_procesos_del_temporal, str(self.base))
 
     def tearDown(self):
         self.gh_mock.stop()
@@ -1519,6 +1597,36 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
                 dw_preview.preview(str(self.root), e['id'], None)
         with self.assertRaisesRegex(ValueError, 'PR #9: 0 entregas'):
             dw_preview.preview(str(self.root), None, 9)
+
+    def auxiliar_servidor_arriba_y_falla(self):
+        """Falla a propósito con un servidor con cwd en el temporal.
+
+        TEST-PREVIEW-HUERFANO: simula un test de preview fallido o cortado
+        (nadie baja el servidor que arrancó). No empieza con `test` para que
+        discovery no lo corra: solo lo corre `test_fallido_...` por dentro.
+        """
+        e = self.launch()
+        _HUERFANOS_SIMULADOS.append(subprocess.Popen(
+            [sys.executable, '-c', 'import http.server as h;'
+             'h.HTTPServer(("127.0.0.1", 0), h.SimpleHTTPRequestHandler).serve_forever()'],
+            cwd=e['directory'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+        self.fail('falla a propósito: simula un test de preview cortado con el servidor arriba')
+
+    def test_fallido_no_deja_procesos_con_cwd_en_el_temporal(self):
+        """TEST-PREVIEW-HUERFANO: un test que falla con el servidor arriba no deja huérfanos.
+
+        Corre por dentro un test que falla sin bajar su servidor y exige 0
+        procesos con cwd en el temporal después: el cleanup del fixture los
+        termina, pase o falle el test.
+        """
+        interior = DevWorktreeTest('auxiliar_servidor_arriba_y_falla')
+        resultado = unittest.TestResult()
+        interior.run(resultado)
+        try:
+            self.assertEqual(len(resultado.failures), 1, 'el interior debe fallar a propósito')
+            self.assertEqual(_pids_con_cwd_en(str(self.base)), [])
+        finally:
+            _terminar_procesos_del_temporal(str(self.base))
 
     def test_registrar_preview_rechaza_un_listener_publico(self):
         e = self.launch(); sha = self.commit(e)
