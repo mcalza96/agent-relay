@@ -10,6 +10,8 @@ gestion/umbrales; `inbox` solo por import diferido (como `pr_watch` en
 """
 from __future__ import annotations
 
+import glob
+import json
 import os
 import re
 
@@ -17,6 +19,74 @@ import gestion
 import umbrales
 
 AL_DUENO_RE = re.compile(r"\[al-due[ñn]o\]", re.IGNORECASE)
+# AVISOS-VIEJOS: cita de PR en el cuerpo («PR N» o «pr:…#N»).
+PR_CITA_RE = re.compile(r"\bPR\s*#?\s*(\d+)\b|\bpr:[^\s]*?#(\d+)\b", re.IGNORECASE)
+
+_MERGEADAS_CACHE: dict = {}
+
+
+def etiqueta(m) -> str | None:
+    """Etiqueta inicial del mensaje ([decisión-dueño]/[bloqueo]), o None si no exige.
+
+    AVISOS-VIEJOS: la etiqueta es el prefijo (`re.match` tras espacios): citada
+    en el cuerpo no cuenta. Un solo punto: toda clasificación de pendiente pasa
+    por aquí (inbox._decisiones_pendientes y este módulo).
+    """
+    mm = re.match(r"\s*\[(decisi[oó]n-due[ñn]o|bloqueo)\]", m.text or "", re.IGNORECASE)
+    if not mm:
+        return None
+    return "decision" if mm.group(1).lower().startswith("decisi") else "bloqueo"
+
+
+def prs_mergeadas(root: str) -> set[int]:
+    """PRs mergeadas según el registro local, sin red nueva.
+
+    AVISOS-VIEJOS: un recibo `closed` con PR es una entrega integrada por el
+    flujo único; si el dato no está en local, se escala como hoy. Caché por
+    firmas de mtime: el barrido la pide una vez por mensaje.
+    """
+    try:
+        firmas = sorted((p, os.path.getmtime(p))
+                        for p in glob.glob(os.path.join(root, ".lanzar", "*.delivery")))
+    except OSError:
+        firmas = []
+    cache = _MERGEADAS_CACHE.get(root)
+    if cache is not None and cache[0] == firmas:
+        return cache[1]
+    mergeadas: set[int] = set()
+    for path, _mtime in firmas:
+        try:
+            with open(path, encoding="utf-8") as f:
+                datos = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if not isinstance(datos, dict):
+            continue
+        pr = datos.get("pr")
+        if datos.get("status") == "closed" and isinstance(pr, int) and not isinstance(pr, bool):
+            mergeadas.add(pr)
+    _MERGEADAS_CACHE[root] = (firmas, mergeadas)
+    return mergeadas
+
+
+def cita_pr_mergeada(texto: str | None, mergeadas: set[int]) -> bool:
+    """¿Cita el mensaje una PR mergeada en el registro local?"""
+    if not mergeadas:
+        return False
+    citas = {int(n) for par in PR_CITA_RE.findall(texto or "") for n in par if n}
+    return bool(citas & mergeadas)
+
+
+def exigente(m, root: str) -> str | None:
+    """Etiqueta del mensaje si es un pendiente vigente, o None.
+
+    AVISOS-VIEJOS: exige etiqueta inicial (`etiqueta`) y no estar resuelto: un
+    pendiente que cita una PR mergeada en el registro local se da por resuelto.
+    """
+    label = etiqueta(m)
+    if label is None:
+        return None
+    return None if cita_pr_mergeada(m.text, prs_mergeadas(root)) else label
 
 
 def asistente(root: str) -> str:
@@ -86,7 +156,7 @@ def preguntas_pendientes(root: str, corte) -> list:
         pat_id = re.compile(r"\b" + re.escape(m.id) + r"\b")
         pat_buzon_id = re.compile(r"\b" + re.escape(pm) + r"\s+" + re.escape(m.id) + r"\b")
         respondida = any(
-            (pm2, m2) != (pm, m) and inbox.DECISION_RE.search(m2.text)
+            (pm2, m2) != (pm, m) and etiqueta(m2) == "decision"
             and m2.sender not in inbox.SISTEMA and pat_id.search(m2.text)
             and (pat_buzon_id.search(m2.text) or pm2 in (pm, m.sender))
             and inbox._posterior(pm2, m2, pm, m, orden)
@@ -124,9 +194,9 @@ def escala(root: str, pendientes: list, today, asis: str) -> tuple[list, list]:
     for pm, m in pendientes:
         age = inbox.age_hours(m.sent, today)
         hace = f"hace {age:.0f} h" if age is not None else "fecha ilegible"
-        etiqueta = "decisión" if inbox.DECISION_RE.search(m.text) else "bloqueo"
-        lineas.append(f"{etiqueta} pendiente: {pm} {m.id} de {m.sender} {hace}: {m.text}")
-        flags.append(f"{pm}: {etiqueta} {m.id} pendiente {hace}")
+        clase = "decisión" if etiqueta(m) == "decision" else "bloqueo"
+        lineas.append(f"{clase} pendiente: {pm} {m.id} de {m.sender} {hace}: {m.text}")
+        flags.append(f"{pm}: {clase} {m.id} pendiente {hace}")
         if age is not None and age * 60 >= umbral and not ya_escalado(root, asis, pm, m):
             nuevos.append((pm, m, etiqueta, hace))
     if nuevos:
