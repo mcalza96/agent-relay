@@ -11,12 +11,13 @@ vive aqui; el nucleo no sabe nada de este harness.
 - entregar_aviso(root, pm, sid, texto) -> bool: lleva el aviso sin turno
   interactivo; se niega (False) ante ocupada o sesion de la app.
 
-Reglas del dueno (2026-11-18): nunca entregar a una ocupada (interfiere el
-turno en curso); espera hasta 10 min y si sigue ocupada deja linea en
-`.wakes.log` y abandona (`inbox.py check` atrapa lo no leido). Solo sesiones
-CLI: una sesion de la app de escritorio no se despierta por CLI (el turno
-cae en una rama muerta que la app no ve y gasta el turno): el driver se niega
-y cae a hook + `check` (decision 5).
+Reglas del dueno (2026-11-18, ajuste 2026-11-24): nunca entregar a una ocupada
+(interfiere el turno en curso); con la sesion ocupada se registra
+`busy: <sid>` y se termina sin esperar, y el reintento lo hace la siguiente
+pasada (DESPERTAR-SIN-ESPERA). Solo sesiones CLI: una sesion de la app de
+escritorio no se despierta por CLI (el turno cae en una rama muerta que la
+app no ve y gasta el turno): el driver se niega y cae a hook + `check`
+(decision 5).
 """
 from __future__ import annotations
 
@@ -26,13 +27,11 @@ import os
 import shutil
 import subprocess
 import sys
-import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../scripts"))
 import despertar_nucleo as nucleo  # noqa: E402
 import inbox  # noqa: E402
 import pm_sessions  # noqa: E402
-import umbrales  # noqa: E402
 import vigilar  # noqa: E402
 import wake_nucleo  # noqa: E402
 
@@ -235,13 +234,11 @@ def entregar_aviso(root: str, pm: str, sid: str, texto: str,
     return True
 
 
-def run(root: str, pm: str, espera: float | None = None,
-        intervalo: float | None = None) -> str:
+def run(root: str, pm: str) -> str:
     """Despierta la sesion CLI del buzon mientras lleguen ids nuevos."""
-    if espera is None or intervalo is None:
-        u = umbrales.leer(root)  # el dueno: hasta 10 min ante ocupada, sin excepcion
-        espera = u["claude_espera_s"] if espera is None else espera
-        intervalo = u["claude_intervalo_s"] if intervalo is None else intervalo
+    # DESPERTAR-SIN-ESPERA (dueno 2026-11-24): con la sesion ocupada el
+    # bucle registra `busy: <sid>` y termina sin dormir; el reintento lo
+    # hace la siguiente pasada.
     with nucleo.candado_buzon(root, pm) as libre:
         if not libre:
             return "another waker is on it"
@@ -257,9 +254,7 @@ def run(root: str, pm: str, espera: float | None = None,
             entregar=lambda sid, texto: entregar_aviso(root, pm, sid, texto),
             registrar_decision=lambda what: nucleo.registrar(root, pm, what),
             mensaje_sin_sesion=lambda: "skipped: no hay sesion CLI registrada "
-                                       "para este buzon",
-            espera=espera, intervalo=intervalo,
-            dormir=time.sleep, ahora=time.monotonic)
+                                       "para este buzon")
 
 
 def _puerto(root: str):
