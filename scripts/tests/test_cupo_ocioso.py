@@ -57,14 +57,26 @@ class CupoOciosoTest(unittest.TestCase):
                   "w", encoding="utf-8") as f:
             f.write(cuerpo)
 
-    def lanzamiento(self, pid, pm="PM-a", ticket="QQ-9"):
+    def lanzamiento(self, pid, pm="PM-a", ticket="QQ-9", linea=None):
         os.makedirs(os.path.join(self.root, ".lanzar"), exist_ok=True)
         sesion = "ses-" + pid
+        entry = {"id": pid, "pm": pm, "ticket": ticket,
+                 "session": sesion, "status": "pending"}
+        if linea is not None:
+            entry["linea"] = linea
         with open(os.path.join(self.root, ".lanzar", "log"), "a", encoding="utf-8") as f:
-            f.write(json.dumps({"id": pid, "pm": pm, "ticket": ticket,
-                                "session": sesion, "status": "pending"}) + "\n")
+            f.write(json.dumps(entry) + "\n")
         with open(os.path.join(self.root, ".lanzar", ".aviso-dev"), "a", encoding="utf-8") as f:
             f.write(sesion + "\n")  # ya procesado por el reap: no ocupa cupo
+
+    def linea_abierta(self, pid, ticket, linea, pm="PM-a"):
+        """Linea abierta con trabajo sin integrar: la fuente del solape."""
+        os.makedirs(os.path.join(self.root, ".lineas"), exist_ok=True)
+        with open(os.path.join(self.root, ".lineas", linea + ".json"), "w",
+                  encoding="utf-8") as f:
+            json.dump({"linea": linea, "pm": pm, "branch": "pm/" + linea,
+                       "status": "open"}, f)
+        self.lanzamiento(pid, pm=pm, ticket=ticket, linea=linea)
 
     def delivery(self, pid, pr=123):
         with open(os.path.join(self.root, ".lanzar", pid + ".delivery"), "w", encoding="utf-8") as f:
@@ -94,7 +106,7 @@ class CupoOciosoTest(unittest.TestCase):
             self.fila("QQ-1", state="pending (NO lanzar hasta OK dueño)"),
             self.fila("QQ-2"),
             self.fila("QQ-3"),
-            self.fila("QQ-4", state="in progress"),
+            self.fila("QQ-4"),  # pending: la fila ya no es la fuente del solape
             self.fila("QQ-9", state="closed"),
         ])
         for t, a in (("QQ-1", "scripts/1.py"), ("QQ-2", "scripts/2.py"),
@@ -103,22 +115,23 @@ class CupoOciosoTest(unittest.TestCase):
         self.ticket("QQ-9", ["scripts/9.py"])
         self.lanzamiento("ped-1", ticket="QQ-9")
         self.delivery("ped-1")  # PR abierta de PM-a sobre scripts/9.py
+        self.linea_abierta("ped-4", "QQ-4", "l-4")  # QQ-4: línea abierta, fila pending
         os.makedirs(os.path.join(self.gestion, "decisiones"), exist_ok=True)
         with open(os.path.join(self.gestion, "decisiones", "D.md"), "w", encoding="utf-8") as f:
             f.write("estado: vigente\n\ncongela: scripts/2.py\n")
         motivos = {r["ticket"]: r["motivo"] for r in inbox.lanzables(self.gestion)}
         self.assertEqual(motivos["QQ-1"], "marca «NO lanzar»")
         self.assertIn("congela", motivos["QQ-2"])
-        self.assertEqual(motivos["QQ-3"], "solapa con QQ-4 en curso")
+        self.assertEqual(motivos["QQ-3"], "solapa con QQ-4 en línea abierta")
 
     def test_solape_con_pr_abierta_bloquea(self):
         self.status_filas([self.fila("QQ-9", state="closed"), self.fila("QQ-1")])
         self.ticket("QQ-9", ["scripts/x.py"])
         self.ticket("QQ-1", ["scripts/x.py"])
-        self.lanzamiento("ped-1", ticket="QQ-9")
-        self.delivery("ped-1", pr=77)
+        self.linea_abierta("ped-1", "QQ-9", "l-9")  # antes: PR abierta de PM-a
+        self.delivery("ped-1", pr=77)  # el PR sigue en el fixture, ya no gobierna
         motivo = inbox.lanzables(self.gestion)[0]["motivo"]
-        self.assertEqual(motivo, "solapa con PR abierta de PM-a")
+        self.assertEqual(motivo, "solapa con QQ-9 en línea abierta")
 
     def test_sin_cupo_bloquea_y_sin_aviso(self):
         self.status_filas([self.fila("QQ-1", updated=self.hace(11))])

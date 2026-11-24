@@ -3,8 +3,8 @@
 
 Por cada fila `open`/`pending` del tablero devuelve `{ticket, pm, files, motivo}`;
 `motivo` None = lanzable ya. Bloquean, en este orden: marca «NO lanzar»,
-sin cupo, dependencia abierta, congelamiento, solape con trabajo en
-curso o PR abierta, y sin archivos declarados. El único tope es MAX_GLOBAL:
+sin cupo, dependencia abierta, congelamiento, solape con línea abierta y
+trabajo sin integrar, y sin archivos declarados. El único tope es MAX_GLOBAL:
 un PM con un dev corriendo sigue teniendo lanzables (dueño 2026-11-23,
 CUPO-REAL: fuera el tope de un dev por PM). La consumen el aviso de `check`,
 el cupo ocioso y el lanzador (F2): no hay otra funcion ni otra lista.
@@ -117,12 +117,13 @@ def lanzables(gestion: str) -> list[dict]:
     """Unica lista de elegibilidad: `[{ticket, pm, files, motivo}]` por pendiente.
 
     `motivo` None = lanzable ya; si no, la razon con el estado ACTUAL: marca
-    «NO lanzar», sin cupo, dependencia abierta, congelamiento,
-    solape de Files con trabajo en curso o PR abierta, o sin archivos
-    declarados. La consumen el aviso de `check` y el lanzador (F2): no hay
-    otra funcion ni otra lista (single point of edit).
+    «NO lanzar», sin cupo, dependencia abierta, congelamiento, solape de Files
+    con línea abierta y trabajo sin integrar, o sin archivos declarados. La
+    consumen el aviso de `check` y el lanzador (F2): no hay otra funcion ni
+    otra lista (single point of edit).
     """
-    from inbox import _empieza, _estado, _filas_status, mailboxes  # perezoso: inbox importa lanzables
+    from inbox import (_empieza, _estado, _filas_status, _lineas_abiertas,
+                       launch_records, mailboxes)  # perezoso: inbox importa lanzables
     from wake_nucleo import MAX_GLOBAL  # perezoso: el tope vive en el nucleo, no en adapters
     root = os.path.join(gestion, "inbox")
     filas = _filas_status(gestion)
@@ -131,13 +132,18 @@ def lanzables(gestion: str) -> list[dict]:
                  if pm_sessions.managed(p))
     activos = _activos(root)
 
-    curso: dict[str, set[str]] = {}
-    for t, cs in por_ticket.items():
-        if any(_empieza(_estado(c), "in progress") for _, c in cs):
-            for archivo in _archivos_ticket(gestion, t)[1]:
-                curso.setdefault(archivo, set()).add(t)
-    abiertas = _entregas_abiertas(root)
-    archivos_pr = _archivos_pr_por_pm(gestion, abiertas)
+    # Una sola fuente de solape: los Files de los tickets con línea abierta y
+    # trabajo sin integrar. La línea abierta es la verdad (no el texto de la
+    # fila); sigue abierta mientras su trabajo no se integra. Sus tickets salen
+    # del log de lanzamientos, igual que `_activos` cuenta los devs y que
+    # `pr_watch.lineas_quietas` halla los tickets de cada línea.
+    abiertas = {ln.get("linea") for ln in _lineas_abiertas(root)}
+    tickets = {e.get("ticket") for e in launch_records(root)
+               if e.get("linea") in abiertas and e.get("ticket")}
+    solape: dict[str, set[str]] = {}
+    for t in tickets:
+        for archivo in _archivos_ticket(gestion, t)[1]:
+            solape.setdefault(archivo, set()).add(t)
 
     resultado = []
     for t in sorted(t for t, cs in por_ticket.items()
@@ -156,15 +162,13 @@ def lanzables(gestion: str) -> list[dict]:
         else:
             deps = [d for d in _deps_fila(celdas, t) if d not in cerrados]
             rechazo = _congelado(gestion, archivos, t)
-            choque = sorted(archivos & set(curso))
+            choque = sorted(archivos & set(solape))
             if deps:
                 motivo = "dependencia abierta: " + ", ".join(deps)
             elif rechazo:
                 motivo = rechazo
             elif choque:
-                motivo = "solapa con " + ", ".join(sorted(curso[choque[0]])) + " en curso"
-            elif archivos & archivos_pr.get(pm, set()):
-                motivo = "solapa con PR abierta de " + pm
+                motivo = "solapa con " + ", ".join(sorted(solape[choque[0]])) + " en línea abierta"
             elif not archivos:
                 motivo = "sin archivos declarados"
         resultado.append({"ticket": t, "pm": pm, "files": sorted(archivos), "motivo": motivo})
@@ -227,13 +231,3 @@ def _entregas_abiertas(root: str) -> list[tuple[str, str, dict, str | None, str 
         abiertas.append((datos.get("id", pid), path, datos, pm,
                          entry.get("ticket")))
     return abiertas
-
-
-def _archivos_pr_por_pm(gestion: str, abiertas: list) -> dict[str, set[str]]:
-    """Archivos de los tickets con PR registrado, por PM dueno (choque de lanzables)."""
-    por_pm: dict[str, set[str]] = {}
-    for _pid, _path, datos, pm, ticket in abiertas:
-        if "pr" not in datos or not pm or not ticket:
-            continue
-        por_pm.setdefault(pm, set()).update(_archivos_ticket(gestion, ticket)[1])
-    return por_pm
