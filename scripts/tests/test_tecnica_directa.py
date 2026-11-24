@@ -155,10 +155,7 @@ class TecnicaDirectaTest(unittest.TestCase):
         self.assertEqual(patron.findall(registro), [])
         cierre = (REPO / "scripts" / "dw" / "cierre.py").read_text(encoding="utf-8")
         hallados = [(i + 1, linea) for i, linea in enumerate(cierre.splitlines()) if patron.search(linea)]
-        # Solo el preexistente de _actualizar_skill_instalada (aviso best-effort
-        # al PO y al PM tras el pull de la skill); nada nuevo en mergear.
-        self.assertEqual(len(hallados), 1)
-        self.assertIn("[pm] if pm else", hallados[0][1])
+        self.assertEqual(hallados, [])
 
     def test_doc_sin_resincronizacion_manual(self):
         skill = (REPO / "SKILL.md").read_text(encoding="utf-8")
