@@ -133,18 +133,59 @@ export function enforceMensajeBuzon(root, event) {
 const SKILL_INSTALADA = /skills\/scrum-kanban-agents(?![\w-])/;
 const DESTRUCTIVO = /\bgit\b[^;&|\n]*\b(?:reset\s+--hard|checkout\s+(?:-f\b|--\s|\.(?:\s|$))|restore\b|clean\b|stash\b)|(?:^|[\s;&|(])(?:mv|rm)\s/;
 
+// GUARD-SKILL-SEGMENTO (2026-11-24): la regla se evalúa por segmento. Antes se
+// bloqueaba si el comando ENTERO traía un destructivo en cualquier segmento y la
+// ruta de la skill en cualquier otro (falso positivo M-1161: `rm -rf inbox` del
+// dev encadenado con `dev_worktree.py entregar` de la skill). Ahora bloquea solo
+// si el MISMO segmento es destructivo y apunta a la skill, o si el workdir
+// (efectivo) es la skill y el segmento es destructivo. Un `cd <skill>` mueve el
+// workdir efectivo de los segmentos siguientes (`cd S && git checkout -- .`
+// sigue bloqueado). La detección de destructivo ignora el texto entrecomillado
+// (vía shellSegments con fueraDeComillas); la de la ruta usa el segmento crudo
+// para no perder rutas entre comillas (`rm -rf "<skill>/x"`).
+function segmentosCrudos(cmd) {
+  const segs = [];
+  let actual = "", quote = null;
+  for (let i = 0; i < cmd.length; i++) {
+    const c = cmd[i];
+    if (c === "\\" && quote !== "'") { actual += c + (cmd[i + 1] ?? ""); i++; continue; }
+    else if (quote) { actual += c; if (c === quote) quote = null; }
+    else if (c === '"' || c === "'") { quote = c; actual += c; }
+    else if (/[;&|\n]/.test(c)) { segs.push(actual); actual = ""; }
+    else actual += c;
+  }
+  segs.push(actual);
+  return segs;
+}
+
+export function segmentoSkillDisparado(cmd, workdir = "") {
+  let enSkill = SKILL_INSTALADA.test(workdir || "");
+  for (const crudo of segmentosCrudos(cmd)) {
+    const texto = crudo.trim();
+    if (!texto) continue;
+    const destructivo = shellSegments(crudo, true)
+      .some(words => DESTRUCTIVO.test(words.join(" ")));
+    if (destructivo && (SKILL_INSTALADA.test(crudo) || enSkill))
+      return texto.slice(0, 120);
+    const palabras = shellSegments(crudo, false)[0] || [];
+    if (palabras.length > 1 && basename(palabras[0]) === "cd")
+      enSkill = palabras.slice(1).some(a => SKILL_INSTALADA.test(a));
+  }
+  return null;
+}
+
 export function isSkillInstaladaDestructiva(cmd, workdir = "") {
-  const comando = shellSegments(cmd, true).map(words => words.join(" ")).join("\n");
-  if (!DESTRUCTIVO.test(comando)) return false;
-  return SKILL_INSTALADA.test(cmd) || SKILL_INSTALADA.test(workdir);
+  return segmentoSkillDisparado(cmd, workdir) !== null;
 }
 
 export function enforceSkillInstalada(root, event) {
   if (event.tool !== "shell" && event.tool !== "bash") return;
   const command = event.input?.command || "";
-  if (!isSkillInstaladaDestructiva(command, event.input?.workdir || "")) return;
+  const segmento = segmentoSkillDisparado(command, event.input?.workdir || "");
+  if (segmento === null) return;
   logBloqueo(root, event.sessionID || "unknown", command, "skill-instalada");
-  throw new Error("bloqueado: skill-instalada. La copia instalada de la skill se actualiza solo con " +
+  throw new Error(`bloqueado: skill-instalada (segmento: "${segmento.replace(/"/g, "'")}"). ` +
+    "La copia instalada de la skill se actualiza solo con " +
     "`git -C ~/.claude/skills/scrum-kanban-agents pull --ff-only`. Si falla por cambios locales, son " +
     "trabajo de otra sesión: no los borres, muevas ni resetees; avisa al dueño.");
 }
