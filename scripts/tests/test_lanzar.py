@@ -2,6 +2,7 @@ import glob
 import json
 import os
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import threading
@@ -27,7 +28,7 @@ class LanzarTest(unittest.TestCase):
         os.makedirs(self.root, exist_ok=True)
         worktree_fixture.registrar_pms(self.root, 'PM-test', 'PM-feed', 'PM-otro', 'PM-calidad', 'PM-a', 'PM-ui')
         self.project = self.tmp.name
-        worktree_fixture.init(self.project)
+        worktree_fixture.init_desde_plantilla(self.project)
         self.db = os.path.join(self.tmp.name, "opencode.db")
         # minimal DB for lanzar
         con = sqlite3.connect(self.db)
@@ -569,3 +570,48 @@ class LanzarHarnessDesconocidoTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@salta_en_rapido
+class FixtureAisladaTest(unittest.TestCase):
+    """Candado ACELERAR-FIXTURE-LANZAR: cada copia de la plantilla es un repo
+    independiente con su propio remoto bare (misma garantía que
+    test_dev_worktree, pero con copias vivas en simultáneo y origen propio)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.copia_a = os.path.join(self.tmp.name, "a")
+        self.copia_b = os.path.join(self.tmp.name, "b")
+        worktree_fixture.init_desde_plantilla(self.copia_a)
+        worktree_fixture.init_desde_plantilla(self.copia_b)
+
+    def tearDown(self):
+        worktree_fixture.cleanup(self.copia_a)
+        worktree_fixture.cleanup(self.copia_b)
+        self.tmp.cleanup()
+
+    def _git(self, repo, *args):
+        return subprocess.run(["git", "-C", repo, *args], check=True,
+                              capture_output=True, text=True).stdout.strip()
+
+    def test_copias_con_remoto_propio_no_se_ven_entre_si(self):
+        base = self._git(self.copia_a, "rev-parse", "HEAD")
+        self.assertEqual(self._git(self.copia_b, "rev-parse", "HEAD"), base)
+        url_a = self._git(self.copia_a, "remote", "get-url", "origin")
+        url_b = self._git(self.copia_b, "remote", "get-url", "origin")
+        self.assertNotEqual(url_a, url_b)
+        self.assertTrue(url_a.endswith("a-origin.git"), url_a)
+        self.assertTrue(url_b.endswith("b-origin.git"), url_b)
+        # Muta la rama en el remoto local de A y empuja.
+        with open(os.path.join(self.copia_a, "aislada.txt"), "w", encoding="utf-8") as f:
+            f.write("solo A\n")
+        self._git(self.copia_a, "add", "aislada.txt")
+        self._git(self.copia_a, "-c", "user.name=Fixture", "-c",
+                  "user.email=fixture@example.invalid", "commit", "-qm", "solo A")
+        self._git(self.copia_a, "push", "-q", "origin", "main")
+        nueva_a = self._git(self.copia_a, "rev-parse", "HEAD")
+        self.assertNotEqual(nueva_a, base)
+        # B sigue en el SHA base aunque traiga de su propio remoto.
+        self._git(self.copia_b, "fetch", "-q", "origin")
+        self.assertEqual(self._git(self.copia_b, "rev-parse", "refs/remotes/origin/main"), base)
+        self.assertEqual(self._git(self.copia_b, "rev-parse", "HEAD"), base)
