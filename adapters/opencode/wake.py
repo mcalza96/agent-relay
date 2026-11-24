@@ -22,13 +22,13 @@ PO and PM mailboxes use their registered OpenCode session. Earlier mailbox reads
 candidates for adoption. The running service accepts a prompt only for the registered ID.
 
 - No cap on wakes (owner, 2026-11-04: «quita el límite de despertares»). The busy check is what keeps a
-  session from being flooded: a busy session gets nothing; when it stops, one turn carries every
-  unread message, including those that arrived while it worked.
+  session from being flooded: a busy session gets nothing (one `busy: <sid>` line and out, no wait); when it stops, the next
+  pass carries every unread message, including those that arrived while it worked.
 - One waker per PM at a time (a lock). It loops while new unread ids keep arriving, and never wakes
   for an id an earlier wake already announced (the log says which): a PM that read a message and
   is waiting on someone is left alone, and acks, which also change the mailbox, wake nobody.
-- No session found, a session busy for more than the wait (umbrales), or no unread left: it logs and
-  stops. `inbox.py check` still catches what nobody read.
+- No session found, a busy session (launch and finish: the retry is left to the next pass,
+  owner 2026-11-24), or no unread left: it logs and stops. `inbox.py check` still catches what nobody read.
 
 - A session whose last turn ended in an error (`outcome: failed` in opencode) is reported to the PO's
   mailbox, once per failed turn, and the sweep stops nudging it. Why: on 2026-11-02 two PMs had
@@ -39,7 +39,7 @@ candidates for adoption. The running service accepts a prompt only for the regis
   2026-11-05, «vamos» to «que le lleguen cuando esté detenido en vez de cada 2 minutos»): a
   120 s debounce kept an idle PO waiting; on 12:31 it sat stopped 79 s with M-1331 unread. It
   replaced D-282's 10-minute hold of avisos, which made PMs' [listo] wait 222 minutes in all on
-  2026-11-04. The busy wait already batches what arrives during a turn.
+  2026-11-04. What arrives during a turn is carried by the next pass.
 
 Every decision is one line in inbox/.wakes.log.
 
@@ -1428,7 +1428,10 @@ def reap_borrados(repo: str, db_path: str = DB, en_seco: bool = False, delete=No
 
 def sweep(repo: str, now: float | None = None, idle: float | None = None,
           stale: float | None = None, send=None) -> list[str]:
-    """Nudge every idle PM once per idle stretch. Returns one decision per PM with a session."""
+    """Nudge every idle PM once per idle stretch, then wake every registered
+    PM mailbox with unread mail and a free session (M-117, like barrer).
+
+    Returns one decision per PM with a session."""
     root = gestion.inbox_root(repo)
     u = umbrales.leer(root)
     if idle is None:
@@ -1499,6 +1502,30 @@ def sweep(repo: str, now: float | None = None, idle: float | None = None,
                 continue
             wake_nucleo.log(root, pm, f"nudged {sid} after {idle_for / umbrales.SEG_POR_MIN:.0f} min idle")
             done.append(f"{pm} {sid}: nudged after {idle_for / umbrales.SEG_POR_MIN:.0f} min idle")
+        # DESPERTAR-SIN-ESPERA (M-117): tras el empuje de idles, despierta
+        # los buzones registrados con no-leidos y sesion libre, como hace
+        # barrer. run() reusa el bucle: busy deja linea y queda para el
+        # siguiente ciclo; la sesion que no despierta hoy no se insiste en
+        # esta pasada (sin registro o sin sesion: se salta en silencio).
+        for pm, entry in sorted(pm_sessions.registry(root).items()):
+            if not pm.startswith("PM-"):
+                continue
+            if (not isinstance(entry, dict) or entry.get("creating")
+                    or not entry.get("id")):
+                continue
+            if entry.get("harness", "opencode") != "opencode":
+                continue
+            if paused and pm != paused["owner"]:
+                continue
+            if not any(m.unread for m in inbox.messages(root, pm)):
+                continue
+            sid = find_session(db, root, pm)
+            if not sid:
+                continue
+            if alert_failed(db, root, pm, sid):
+                done.append(f"{pm} {sid}: its last turn failed, the PO was told")
+                continue
+            done.append(f"{pm} " + run(root, pm, send=send))
     finally:
         db.close()
     # GitHub no escribe al buzón por sí solo. El barrido de 5 min recupera el aviso
@@ -1513,7 +1540,7 @@ def sweep(repo: str, now: float | None = None, idle: float | None = None,
         if ready:
             # No retener el barrido esperando un turno. run conserva candado y dedup
             # normales; el watcher y el siguiente barrido atienden lo que llegue busy.
-            done.append("PO " + run(root, "PO", wait=0, send=send))
+            done.append("PO " + run(root, "PO", send=send))
     return done
 
 def reap(repo: str, older: float = 24.0) -> list[str]:
@@ -1586,13 +1613,11 @@ def entregar_aviso(db, root, pm, sid: str, texto: str, send) -> bool:
     """Lleva el aviso sin abrir un turno interactivo."""
     return dispatch(db, root, pm, sid, texto, send)
 
-def run(root: str, pm: str, wait: float | None = None, poll: float | None = None, send=None) -> str:
+def run(root: str, pm: str, send=None) -> str:
     """Wake pm's session while new unread ids arrive. Returns the last decision logged."""
-    u = umbrales.leer(root)  # seconds to wait for a busy session before giving up
-    if wait is None:
-        wait = u["opencode_wait_s"]
-    if poll is None:
-        poll = u["opencode_poll_s"]
+    # DESPERTAR-SIN-ESPERA (dueno 2026-11-24): con la sesion ocupada el
+    # bucle registra `busy: <sid>` y termina sin dormir; el reintento lo
+    # hace la siguiente pasada, que lleva todo lo no leido junto.
     if send is None:
         send = send_prompt
     with nucleo.candado_buzon(root, pm) as libre:
@@ -1604,11 +1629,11 @@ def run(root: str, pm: str, wait: float | None = None, poll: float | None = None
             return "nothing new unread"
         db = sqlite3.connect(f"file:{DB}?mode=ro", uri=True)
         try:
-            return _loop(db, root, pm, wait, poll, send)
+            return _loop(db, root, pm, send)
         finally:
             db.close()
 
-def _loop(db, root, pm, wait, poll, send) -> str:
+def _loop(db, root, pm, send) -> str:
     script = os.path.abspath(inbox.__file__)
 
     def tras(sid: str) -> str | None:
@@ -1634,8 +1659,7 @@ def _loop(db, root, pm, wait, poll, send) -> str:
                                     " on this mailbox"),
         observar_ronda=lambda msgs: wake_nucleo._stale_bloqueos(root, pm, msgs),
         avisar_sin_sesion=lambda msgs: wake_nucleo._notify_po_bloqueo(root, pm, msgs, "skipped sin sesión"),
-        tras_entregar=tras,
-        espera=wait, intervalo=poll, dormir=time.sleep, ahora=time.monotonic)
+        tras_entregar=tras)
 
 def activos(repo: str, minutes: float | None = None, db_path: str = DB, at: float | None = None) -> list[str]:
     """One line per session of repo with activity in the last minutes, newest first.

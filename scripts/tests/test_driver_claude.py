@@ -236,7 +236,7 @@ class DriverClaudeTest(unittest.TestCase):
         self.assertFalse(wake.entregar_aviso(self.root, PM, SID, "aviso",
                                              correr=lambda cmd: R()))
 
-    # run: espera y abandona ante ocupada
+    # run: registra busy y termina ante ocupada, sin esperar
 
     def test_run_abandona_ocupada_con_linea_en_log(self):
         self.registra()
@@ -245,12 +245,12 @@ class DriverClaudeTest(unittest.TestCase):
         orig = wake.sesion_ocupada
         wake.sesion_ocupada = lambda sid, **kw: True  # noqa: E731
         try:
-            self.assertEqual(wake.run(self.root, PM, espera=0, intervalo=0),
-                             f"skipped: {SID} busy for 0 min")
+            self.assertEqual(wake.run(self.root, PM),
+                             f"busy: {SID}")
         finally:
             wake.sesion_ocupada = orig
         with open(nucleo.ruta_log(self.root), encoding="utf-8") as f:
-            self.assertIn(f"skipped: {SID} busy", f.read())
+            self.assertIn(f"busy: {SID}", f.read())
 
     def test_run_entrega_a_inactiva_y_no_repite(self):
         self.registra()
@@ -261,7 +261,7 @@ class DriverClaudeTest(unittest.TestCase):
         wake.sesion_ocupada = lambda sid, **kw: False  # noqa: E731
         wake.entregar_aviso = lambda r, p, s, t: entregados.append((s, t)) or True  # noqa: E731
         try:
-            self.assertEqual(wake.run(self.root, PM, espera=0, intervalo=0),
+            self.assertEqual(wake.run(self.root, PM),
                              "nothing new unread")
         finally:
             wake.entregar_aviso, wake.sesion_ocupada = orig_entregar, orig_ocupada

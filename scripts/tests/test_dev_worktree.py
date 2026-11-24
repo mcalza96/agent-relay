@@ -1566,6 +1566,11 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
             self.assertEqual((modules / 'package.json').read_text(), '{"name":"next"}')
 
     def test_preview_en_un_comando_arranca_registra_y_reutiliza(self):
+        # PREVIEW-TEST-FLAKY: doble de proceso y de portada en vez de servidor
+        # real con espera por reloj. Con carga, el arranque real superaba el
+        # tope del preview y el gate daba ERROR sin que el diff tocara el
+        # preview. El doble responde en la primera pasada del bucle: el test
+        # no hace ninguna espera real por reloj.
         with open(self.project / '.gitignore', 'a') as f: f.write('.env\n')
         self.git('commit', '-qam', '.env ignorado'); self.git('push', '-q', 'origin', 'main')
         (self.project / '.env').write_text('X=1\n')
@@ -1573,16 +1578,85 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         e = self.launch(); sha = self.commit(e)
         dw_entrega.deliver(str(self.root), e['id'], sha, e['directory'])
         self.register_pr(e, sha)
-        with self._npx_falso(200):
-            result = dw_preview.preview(str(self.root), None, 1, espera=20)
-        try:
-            self.assertEqual(result['accion'], 'arrancado')
-            self.assertEqual(result['preview']['cwd'], e['directory'])
-            self.assertTrue((Path(e['directory']) / '.env').is_symlink())
-            again = dw_preview.preview(str(self.root), e['id'], None)
-            self.assertEqual((again['accion'], again['port']), ('reutilizar', result['preview']['port']))
-        finally:
-            os.kill(result['preview']['pid'], 15)
+        PID_FALSO, PUERTO_FALSO = 999999, 3199
+        class ProcesoFalso:
+            """Doble de Popen: existe al instante y nunca termina solo."""
+            def __init__(self):
+                self.pid = PID_FALSO
+            def poll(self):
+                return None
+            def wait(self, timeout=None):
+                return 0
+        proceso = ProcesoFalso()
+        import types
+        from unittest.mock import MagicMock
+        doble_popen = MagicMock()
+        arrancados = set()
+        def arranca(*args, **kwargs):
+            argv = args[0]
+            arrancados.add(int(argv[argv.index('--port') + 1]))
+            return proceso
+        doble_popen.side_effect = arranca
+        doble_subprocess = types.SimpleNamespace(
+            Popen=doble_popen, run=subprocess.run, DEVNULL=subprocess.DEVNULL,
+            STDOUT=subprocess.STDOUT, TimeoutExpired=subprocess.TimeoutExpired)
+        def oyentes(puerto):
+            return {PID_FALSO} if puerto in arrancados else set()
+        dobles = [patch.object(dw_preview, 'subprocess', doble_subprocess),
+                  patch.object(dw_preview, '_responde', return_value=(200, '')),
+                  patch.object(dw_preview, '_servidores_next', return_value=[]),
+                  patch.object(dw_preview, '_puerto_libre',
+                               side_effect=[PUERTO_FALSO, PUERTO_FALSO + 1]),
+                  patch('preview_process.listeners', side_effect=oyentes),
+                  patch('preview_process.loopback_listener', return_value=True),
+                  patch('preview_process.alive', return_value=True),
+                  patch('preview_process.identity',
+                        return_value={'pid': PID_FALSO, 'started': 'Sat Nov  7 23:42:58 2026',
+                                      'cwd': e['directory']})]
+        for doble in dobles:
+            doble.start()
+        self.addCleanup(lambda: [doble.stop() for doble in dobles])
+        result = dw_preview.preview(str(self.root), None, 1)
+        self.assertEqual(result['accion'], 'arrancado')
+        self.assertEqual(result['preview']['cwd'], e['directory'])
+        self.assertEqual((result['preview']['pid'], result['preview']['port']),
+                         (PID_FALSO, PUERTO_FALSO))
+        self.assertEqual(result['estado_portada'], 200)
+        self.assertTrue((Path(e['directory']) / '.env').is_symlink())
+        argv, kwargs = (doble_popen.call_args_list[0][0][0],
+                          doble_popen.call_args_list[0][1])
+        self.assertEqual(argv[:5], ['npx', 'next', 'dev', '--hostname', '127.0.0.1'])
+        self.assertEqual(argv[argv.index('--port') + 1], str(PUERTO_FALSO))
+        self.assertEqual(kwargs['cwd'], e['directory'])
+        again = dw_preview.preview(str(self.root), e['id'], None)
+        self.assertEqual((again['accion'], again['port']), ('reutilizar', PUERTO_FALSO))
+        # Sigue detectando: si lo registrado deja de estar vivo, reutilizar
+        # falla en vez de devolverlo en verde falso.
+        with patch('preview_process.alive', return_value=False):
+            with self.assertRaisesRegex(ValueError, 'obsoleto'):
+                dw_preview.preview(str(self.root), e['id'], None)
+        # Sigue detectando: si el registro falla, el arranque falla (no registra
+        # nada) y baja lo que arrancó.
+        e2 = self.launch('T-2--PM-test--002')
+        (Path(e2['directory']) / 'otro.txt').write_text('otro\n')
+        (Path(e2['directory']) / 'test_otro.py').write_text(
+            "import pathlib,unittest\nclass T(unittest.TestCase):\n"
+            "    def test_existe(self):\n"
+            "        self.assertTrue(pathlib.Path('otro.txt').is_file())\n")
+        self.git('add', 'otro.txt', 'test_otro.py', repo=e2['directory'])
+        self.git('commit', '-qm', 'Entrega del fixture', repo=e2['directory'])
+        sha2 = self.git('rev-parse', 'HEAD', repo=e2['directory'])
+        dw_entrega.deliver(str(self.root), e2['id'], sha2, e2['directory'])
+        prs = {1: {'state': 'open', 'head': sha, 'branch': e['branch']},
+               2: {'state': 'open', 'head': sha2, 'branch': e2['branch']}}
+        with self._gh_con_prs(prs):
+            self.register_pr(e2, sha2, pr=2)
+            with patch.object(dw_preview, 'register_preview', side_effect=ValueError('registro roto')):
+                with self.assertRaisesRegex(ValueError, 'preview no quedó listo: registro roto') as cm:
+                    dw_preview.preview(str(self.root), e2['id'], None)
+            self.assertIn('proceso bajado', str(cm.exception))
+        self.assertEqual(doble_popen.call_count, 2)
+        self.assertNotIn('preview', json.loads(dw_nucleo.receipt(str(self.root), e2['id']).read_text()))
 
     def test_preview_que_no_queda_listo_se_baja_y_no_registra(self):
         e = self.launch(); sha = self.commit(e)
