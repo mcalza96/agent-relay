@@ -9,13 +9,18 @@ al harness) corre la cola por prioridad y FIFO, con concurrencia
 `suite_semaforo`: el semaforo se borro, no convive.
 
 Prioridad (una sola tabla, un solo lugar: `NIVEL`): merge con dos firmas >
-registro de PR > entrega > post-merge; dentro del mismo nivel, `bug` primero.
+registro de PR > entrega; dentro del mismo nivel, `bug` primero.
 
 Al terminar cada pedido, el worker deja la fila de siempre en `gates.jsonl`
 (misma forma: la escribe el gate, no la cola), avisa al PM dueno con
 `[aviso] gate <id> ok|rojo|tope` + SHA, y completa el paso en espera
 (recibo de entrega, registro de PR o merge + cierre) en el mismo punto, sin
 otra ronda PO-PM.
+
+Dos niveles (GATE-DOS-NIVELES): la entrega corre solo los tests afectados
+(`_gate_registro`: incremental o completa según el diff); el registro corre
+la suite completa sobre el head exacto. Ya no hay gate post-merge: main queda
+protegido por la completa del registro.
 
 Sin duplicados: encolar dos veces el mismo (sha, etapa) devuelve el pedido
 existente. El cache por arbol (`_verdes`) y `_via_sin_regate` responden antes
@@ -57,8 +62,9 @@ DIR_WORKER = "gate-worker"
 LOG_WORKER = "gate-worker.log"
 
 # GATE-COLA disposicion 3: la prioridad es una sola tabla en un solo lugar.
-# merge de PR con las dos firmas > registro de PR > entrega > post-merge.
-NIVEL = {"merge": 0, "registro": 1, "entrega": 2, "post-merge": 3}
+# merge de PR con las dos firmas > registro de PR > entrega. El post-merge se
+# borró (GATE-DOS-NIVELES): `encolar` rechaza el tipo desconocido.
+NIVEL = {"merge": 0, "registro": 1, "entrega": 2}
 
 # Estados con trabajo pendiente o en curso; el resto es terminal.
 VIVOS = ("encolado", "corriendo")
@@ -537,8 +543,11 @@ def _avisar(root: str, pedido: dict, estado: str, sha: str) -> str | None:
 
 
 def _ejecutar_entrega(pedido: dict) -> tuple:
-    """Gate de entrega + recibo (dw.entrega).
+    """Gate de entrega + recibo (dw.entrega): incremental o completo según el diff.
 
+    GATE-DOS-NIVELES: la entrega usa `_gate_registro` (solo los tests
+    afectados; completa si toca COMPARTIDOS o no-.py). La fila dice
+    `modo: incremental` y los `modulos`, o `modo: completa` con el motivo.
     Rojo/tope del gate no escriben recibo; un fallo al completar (HEAD movido)
     es error, no rojo: el gate ya paso.
     """
@@ -546,11 +555,11 @@ def _ejecutar_entrega(pedido: dict) -> tuple:
     from dw import entrega as dw_entrega
     project, sha = pedido["project"], pedido["sha"]
     try:
-        dw_gate.gate(project, sha, ticket=pedido.get("ticket"),
-                     pr=pedido.get("pr"), etapa=pedido.get("etapa"),
-                     gate_base=pedido.get("gate_base"),
-                     clase=pedido.get("clase") or "mejora",
-                     espera=pedido.get("espera_s", 0.0))
+        dw_gate._gate_registro(project, sha, None, ticket=pedido.get("ticket"),
+                               pr=pedido.get("pr"),
+                               gate_base=pedido.get("gate_base"),
+                               clase=pedido.get("clase") or "mejora",
+                               espera=pedido.get("espera_s", 0.0))
     except dw_gate.TopeExcedido as exc:
         return "tope", str(exc)
     except ValueError as exc:
@@ -561,7 +570,12 @@ def _ejecutar_entrega(pedido: dict) -> tuple:
 
 
 def _ejecutar_registro(pedido: dict) -> tuple:
-    """Gate de registro + recibo con pr/pr_head (dw.registro); rojo no registra."""
+    """Gate de registro + recibo con pr/pr_head (dw.registro); rojo no registra.
+
+    GATE-DOS-NIVELES: el registro es el único punto donde corre la suite
+    completa por defecto (`gate()` directo, sin selección), aunque el diff sea
+    de un módulo. La fila queda `modo: completa`.
+    """
     import pr_watch
     import despliegue
     import focus
@@ -577,10 +591,9 @@ def _ejecutar_registro(pedido: dict) -> tuple:
     ticket = entry.get("ticket")
     pr = pedido.get("pr")
     try:
-        dw_gate._gate_registro(project, head, pedido.get("base_previo"),
-                               ticket=ticket, pr=pr, gate_base=main,
-                               clase=focus.clase_ticket(_ruta_ticket(entry)),
-                               espera=pedido.get("espera_s", 0.0))
+        dw_gate.gate(project, head, ticket=ticket, pr=pr, gate_base=main,
+                     clase=focus.clase_ticket(_ruta_ticket(entry)),
+                     espera=pedido.get("espera_s", 0.0))
     except dw_gate.TopeExcedido as exc:
         return "tope", str(exc)
     except ValueError as exc:
@@ -645,15 +658,6 @@ def _ejecutar_merge(pedido: dict) -> tuple:
     return "ok", ""
 
 
-def _ejecutar_post_merge(pedido: dict) -> tuple:
-    """Gate de main tras el merge (dw.gate); en rojo avisa [rojo-en-main]."""
-    from dw import gate as dw_gate
-    veredicto = dw_gate.gate_main_post_merge(
-        pedido["project"], pedido["sha"], ticket=pedido.get("ticket"),
-        pr=pedido.get("pr"), root=pedido.get("root"), pm=pedido.get("quien"))
-    return ("ok", "") if veredicto == "ok" else ("rojo", veredicto)
-
-
 def _ejecutar(pedido: dict) -> tuple:
     """Corre un pedido reclamado; devuelve (estado, detalle). Nunca lanza."""
     tipo = pedido.get("tipo")
@@ -664,8 +668,6 @@ def _ejecutar(pedido: dict) -> tuple:
             return _ejecutar_registro(pedido)
         if tipo == "merge":
             return _ejecutar_merge(pedido)
-        if tipo == "post-merge":
-            return _ejecutar_post_merge(pedido)
         return "error", f"tipo de gate desconocido: {tipo!r}"
     except Exception as exc:
         return "error", str(exc).strip().splitlines()[0] if str(exc).strip() else "error"

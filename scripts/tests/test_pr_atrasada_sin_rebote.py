@@ -75,7 +75,6 @@ class PrAtrasadaSinReboteTest(unittest.TestCase):
             patch.object(dw_cierre, "_candados_borrados", return_value=None),
             patch.object(dw_cierre, "_candados_globales_fusion", return_value=None),
             patch.object(pr_watch, "_gh", side_effect=gh_doble),
-            patch.object(dw_cierre, "_lanzar_main_post_merge"),
             patch.object(dw_cierre, "_actualizar_skill_instalada"),
             patch.object(dw_gate, "gate", side_effect=AssertionError("sin suite completa")),
         ]
