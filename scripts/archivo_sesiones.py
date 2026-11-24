@@ -48,6 +48,7 @@ import re
 import sqlite3
 
 import firmas
+import roles
 
 DIR = ".sesiones"
 ESQUEMA = 1
@@ -160,14 +161,14 @@ def _rol(db: sqlite3.Connection, sid: str, titulo: str | None, parent_id) -> str
     if _ticket(db, sid, titulo):
         return "dev"
     dest = _destinatario(db, sid)
-    if dest == "PO" or (titulo or "").strip() == "PO":
+    if dest == roles.po() or (titulo or "").strip() == roles.po():
         return "po"
     if dest and (dest.startswith("PM-") or dest.startswith("Director-")):
         return "pm"
     if dest == "dev":
         return "dev"
     firmas = _firmantes(db, sid)
-    if "PO" in firmas:
+    if roles.po() in firmas:
         return "po"
     if any(f.startswith("PM-") for f in firmas):
         return "pm"
@@ -180,12 +181,12 @@ def _buzon(db: sqlite3.Connection, sid: str, rol: str, raiz_gestion: str | None)
     pms = sorted(f for f in firmas if f.startswith("PM-"))
 
     def pm_o_po(nombre: str | None) -> str | None:
-        if nombre == "PO" or (nombre and nombre.startswith("PM-")):
+        if nombre == roles.po() or (nombre and nombre.startswith("PM-")):
             return nombre
         return None
 
     if rol in ("pm", "po"):
-        return pm_o_po(dest) or (pms[0] if pms else ("PO" if "PO" in firmas else None))
+        return pm_o_po(dest) or (pms[0] if pms else (roles.po() if roles.po() in firmas else None))
     # dev: 1) lanzar/log, 2) padre, 3) firmantes
     if raiz_gestion:
         try:

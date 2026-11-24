@@ -35,6 +35,7 @@ import inbox  # noqa: E402
 import dev_worktree  # noqa: E402
 import pm_sessions  # noqa: E402
 import relay  # noqa: E402
+import roles  # noqa: E402
 import wake_nucleo  # noqa: E402
 
 # El núcleo se registra a sí mismo bajo el nombre canónico que `wake_nucleo`
@@ -585,7 +586,7 @@ def _launch_entry(root: str, entry: dict, opencode_bin: str | None, runner, db_p
 
 def _notify_launch_error(root: str, entry: dict, msg: str) -> None:
     try:
-        inbox.send(root, (entry.get("pm") or "PO"), "lanzador", f"[bloqueo] {entry.get('ticket')}: {msg}")
+        inbox.send(root, (entry.get("pm") or roles.po(root)), "lanzador", f"[bloqueo] {entry.get('ticket')}: {msg}")
     except Exception:
         pass
 
@@ -613,7 +614,7 @@ def _reap_failed(root: str, db_path: str | None = None) -> None:
             continue
         err = _is_session_failed(sid, db_path)
         if err:
-            inbox.send(root, (e.get("pm") or "PO"), "lanzador", f"[bloqueo] {e.get('ticket')} dev {sid} murió sin reportar: {err}")
+            inbox.send(root, (e.get("pm") or roles.po(root)), "lanzador", f"[bloqueo] {e.get('ticket')} dev {sid} murió sin reportar: {err}")
             seen.add(sid)
     if seen:
         # persist marks
@@ -766,7 +767,7 @@ def lanzar_auto(root: str, project: str | None = None, db_path: str | None = Non
             pass
         motivo = f"lanzable: PM inactivo, cupo {total}/{MAX_GLOBAL}, sin solape"
         aviso = f"[aviso] {ticket} lanzamiento automático para {pm}: {motivo}"
-        for destino in (pm, "PO"):
+        for destino in (pm, roles.po(root)):
             try:
                 inbox.send(root, destino, "lanzador", aviso)
             except Exception:

@@ -18,6 +18,7 @@ import despertar
 import harness
 import inbox
 import pm_sessions
+import roles
 import skill_al_dia
 import vigilar
 import wake_nucleo
@@ -274,7 +275,7 @@ def _avisar_restos(root: str, repo: str) -> list[str]:
         pass
     if not restos:
         return []
-    inbox.send(root, "PO", "barrido", texto)
+    inbox.send(root, roles.po(root), "barrido", texto)
     return restos
 
 
@@ -300,7 +301,7 @@ def barrer(repo: str) -> list[str]:
     registros = pm_sessions.registry(root)
     pausa = inbox.pause(root)
     permitidos = None if pausa is None else (
-        {pausa["owner"], "PO"} if pausa["owner"] else {"PO"})
+        {pausa["owner"], roles.po(root)} if pausa["owner"] else {roles.po(root)})
 
     por_harness: dict[str, list[str]] = {}
     for pm, entry in registros.items():
@@ -353,7 +354,7 @@ CANDIDATAS_REAP: dict = {}
 def avisar_reap_lento(root, duracion_s, umbral_s, buzon=None, send=None):
     """Avisa al PO si la pasada tardo mas del umbral; sino no escribe nada.
 
-    `send(root, "PO", "barrido", texto)` es el unico efecto. Retorna el texto
+    `send(root, roles.po(root), "barrido", texto)` es el unico efecto. Retorna el texto
     del aviso, o None cuando la pasada esta dentro del umbral.
     """
     if duracion_s <= umbral_s:
@@ -362,5 +363,5 @@ def avisar_reap_lento(root, duracion_s, umbral_s, buzon=None, send=None):
     texto = (f"[bloqueo] reap de {destino} tardo {duracion_s:.0f} s "
              f"(umbral {umbral_s:g} s): la maquina quedo al 100% de CPU. "
              f"Revisa <gestion>/.sesiones/reap.jsonl antes de bajar el intervalo a 60 s.")
-    (send or inbox.send)(root, "PO", "barrido", texto)
+    (send or inbox.send)(root, roles.po(root), "barrido", texto)
     return texto
