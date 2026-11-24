@@ -20,7 +20,6 @@ EXCEPCIONES = {
     ("politica", "adapters/opencode/inbox.js", "lanzarKick"): "WAKE-PUERTO",
     ("politica", "adapters/opencode/inbox.js", "barridoRuta"): "WAKE-PUERTO",
     ("politica", "adapters/opencode/inbox.js", "pidVivo"): "WAKE-PUERTO",
-    ("politica", "adapters/opencode/wake.py", "reap_finished"): "WAKE-PUERTO",
     ("politica", "adapters/opencode/wake.py", "reap_borrados"): "WAKE-PUERTO",
     ("politica", "adapters/opencode/wake.py", "sweep"): "WAKE-PUERTO",
     ("politica", "adapters/opencode/wake.py", "reap"): "WAKE-PUERTO",
