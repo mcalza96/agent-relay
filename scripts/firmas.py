@@ -33,12 +33,13 @@ from __future__ import annotations
 
 import datetime
 import hashlib
-import json
 import math
 import os
 import re
 import shlex
 from typing import TypedDict
+
+import registros
 
 
 class Firma(TypedDict):
@@ -51,7 +52,6 @@ class Firma(TypedDict):
 # DREAM-PODA: punto único de los 5 ayudantes que `dream.py` y `observa.py`
 # traían copiados. Se usan como `firmas._parse_iso(...)` (o alias de
 # módulo) para no tocar cada sitio de llamada.
-_DIR_SESIONES = ".sesiones"
 
 
 def _repo_dream() -> str:
@@ -78,31 +78,9 @@ def _consciente(dt: datetime.datetime) -> datetime.datetime:
     return dt
 
 
-def _filas_jsonl(gestion: str, nombre: str) -> list[dict]:
-    """Filas dict de un jsonl bajo `.sesiones`; ausente = sin filas (aporta 0).
-
-    La gestión sí debe existir (un typo no es «cero filas»). El JSON inválido
-    falla en voz alta, como `_leer_filas` con metricas.jsonl.
-    """
-    if not os.path.isdir(gestion):
-        raise ValueError(f"sin gestión: {gestion}")
-    try:
-        with open(os.path.join(gestion, _DIR_SESIONES, nombre),
-                  encoding="utf-8") as f:
-            lineas = f.read().splitlines()
-    except OSError:
-        return []
-    filas = []
-    for i, linea in enumerate(lineas, 1):
-        if not linea.strip():
-            continue
-        try:
-            fila = json.loads(linea)
-        except ValueError:
-            raise ValueError(f"{nombre} línea {i}: JSON inválido")
-        if isinstance(fila, dict):
-            filas.append(fila)
-    return filas
+# REGISTROS-LECTOR-UNICO: alias de una línea al punto único. Antes había acá
+# un lector jsonl copiado; `registros` cuenta las rotas sin vaciar el resto.
+_filas_jsonl = registros.filas_jsonl
 
 
 def _p90(vals: list):

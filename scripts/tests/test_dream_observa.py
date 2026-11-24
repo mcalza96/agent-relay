@@ -377,6 +377,17 @@ class TestCli(Base):
         self.assertIn("18 suite:", salida)
         self.assertIn("flaky: 1 árboles con rojo y verde de 1", salida)
 
+    def test_zombis_en_inbox_no_sale_ciego(self):
+        """Rojo sin el fix: observa buscaba `.zombis-pty.log` en la raíz de la
+        gestión, pero el escritor lo deja en `inbox/`. La fila 8 debe medir,
+        no decir CIEGO, con el log presente en su ruta real.
+        """
+        self.escribir("inbox/.zombis-pty.log",
+                      "2026-11-20T10:00:00-03:00 zombis=15\n")
+        salida = observa.observa(self.gestion)
+        self.assertIn("8 zombis: max=", salida)
+        self.assertNotIn("8 zombis: CIEGO", salida)
+
     def test_cli_uso(self):
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
