@@ -1265,8 +1265,7 @@ def _oportunidades(root: str, gestion: str, today: datetime.datetime, db, estado
                  f"python3 scripts/status.py marcar {gestion} {t} dropped --nota <porque>", t))
 
     for ln in _lineas_abiertas(root):
-        sha_main = _linea_en_main(ln.get("project") or "", ln.get("branch") or "",
-                                  ln.get("base"))
+        sha_main = _linea_en_main(ln.get("project") or "", ln.get("branch") or "", ln.get("base"))
         if not sha_main:
             continue
         nombre = ln.get("linea") or ln.get("branch")
@@ -1285,10 +1284,11 @@ def _oportunidades(root: str, gestion: str, today: datetime.datetime, db, estado
         except OSError:
             continue
         if quieto <= umbral_espera: continue
-        items.append(
-            _aviso_pr(root, pid, datos, ticket, quieto, mergeadas))
+        items.append(_aviso_pr(root, pid, datos, ticket, quieto, mergeadas))
 
     for texto, clave, pm in quietas:  # el aviso va al PM de la línea, no al PO
+        sha = re.search(r"entrega ([0-9a-f]{12}) sin integrar", texto)
+        clave += f":{sha.group(1) if sha else 'vacía'}"  # M-775: otra entrega, otro atasco
         if not any(clave in m.text for m in messages(root, pm)):
             send(root, pm, "check", f"[encargo] {texto} [{clave}]")
 

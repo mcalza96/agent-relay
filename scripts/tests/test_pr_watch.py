@@ -501,7 +501,7 @@ class ClosureWatchTest(unittest.TestCase):
         self.assertEqual(len(avisos),1)
         self.assertIn('entrega cccccccccccc sin integrar',avisos[0].text)
         self.assertIn('--retry',avisos[0].text)
-        self.assertIn('[linea-quieta:urgencias-x]',avisos[0].text)
+        self.assertIn(f'[linea-quieta:urgencias-x:{"c"*12}]',avisos[0].text)
         self.assertNotIn('descarta',avisos[0].text)
         with patch.object(inbox,'_devs_corriendo',return_value=ocupo):
             self.oportunidades(filas=filas)
@@ -524,5 +524,32 @@ class ClosureWatchTest(unittest.TestCase):
         self.assertEqual(len(avisos),1)
         self.oportunidades()
         self.assertEqual(len(inbox.messages(str(self.root),'PM-urgencias')),1)
+
+    # M-775: la firma de dedup incluye la entrega. Primera entrega quieta -> 1
+    # aviso; repetir la pasada -> 0 nuevos; entrega nueva quieta -> 1 mas.
+    def test_clave_por_entrega_dedup_y_nueva_entrega_avisa(self):
+        self.closed['state']='open';self.closed.pop('merged_at',None)
+        self.delivery['commit']='c'*40
+        self.preparar_linea(31)
+        self.oportunidades()
+        self.assertEqual(len(inbox.messages(str(self.root),'PM-urgencias')),1)
+        self.oportunidades()
+        self.assertEqual(len(inbox.messages(str(self.root),'PM-urgencias')),1)
+        self.delivery['commit']='d'*40
+        self.preparar_linea(31)
+        self.oportunidades()
+        avisos=inbox.messages(str(self.root),'PM-urgencias')
+        self.assertEqual(len(avisos),2)  # antes la 2a entrega quedaba muda
+        self.assertIn(f'[linea-quieta:urgencias-x:{"c"*12}]',avisos[0].text)
+        self.assertIn(f'[linea-quieta:urgencias-x:{"d"*12}]',avisos[1].text)
+
+    def test_clave_por_entrega_vacia_sin_entrega_pendiente(self):
+        self.closed['state']='open';self.closed.pop('merged_at',None)
+        self.delivery['linea_integrada']=True
+        self.preparar_linea(31)
+        self.oportunidades()
+        avisos=inbox.messages(str(self.root),'PM-urgencias')
+        self.assertEqual(len(avisos),1)
+        self.assertIn('[linea-quieta:urgencias-x:vacía]',avisos[0].text)
 
 if __name__=='__main__':unittest.main()
