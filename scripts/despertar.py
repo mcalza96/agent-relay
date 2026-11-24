@@ -23,7 +23,6 @@ import os
 import re
 import subprocess
 import sys
-import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import despertar_nucleo as nucleo  # noqa: E402
@@ -33,7 +32,6 @@ import costo_fondo  # noqa: E402
 import inbox  # noqa: E402
 import pm_sessions  # noqa: E402
 import relay  # noqa: E402
-import umbrales  # noqa: E402
 import wake_nucleo  # noqa: E402
 
 try:
@@ -175,23 +173,6 @@ def _crear_puerto(harness: str, root: str):
     return puerto.cargar(_dir_adapters(), harness).crear(root)
 
 
-def _espera(u: dict, harness: str) -> tuple[float, float]:
-    """(espera, intervalo) ante ocupada para el harness, desde umbrales.
-
-    Las claves salen de los datos (`{harness}_wait_s/_poll_s` o
-    `{harness}_espera_s/_intervalo_s`); sin par conocido, el historico mas
-    comun (30 min / 20 s). Sin literales de harness en el codigo.
-    """
-    for espera_k, intervalo_k in ((f"{harness}_wait_s", f"{harness}_poll_s"),
-                                 (f"{harness}_espera_s", f"{harness}_intervalo_s")):
-        if espera_k in u and intervalo_k in u:
-            return u[espera_k], u[intervalo_k]
-    datos = u or umbrales.POR_DEFECTO
-    esperas = [v for k, v in datos.items() if k.endswith(("_wait_s", "_espera_s"))]
-    intervalos = [v for k, v in datos.items() if k.endswith(("_poll_s", "_intervalo_s"))]
-    return max(esperas), min(intervalos)
-
-
 def _encontrar(h, root: str, buzon: str):
     """El sid del buzon segun el puerto, o None (ante el error se cae a
     hook+check en vez de romper el watcher, igual que los drivers)."""
@@ -213,7 +194,7 @@ def _ocupada(h, sid: str) -> bool:
 
 
 def _entregar(h, root: str, buzon: str, sid: str, texto: str) -> bool:
-    """Lleva el aviso por el puerto. La carrera (se ocupo tras la espera) se
+    """Lleva el aviso por el puerto. La carrera (se ocupo antes de entregar) se
     niega en silencio como en los drivers; el resto deja linea y no despierta."""
     try:
         return bool(h.enviar(sid, texto))
@@ -289,28 +270,25 @@ def debe_despertar(root: str, buzon: str) -> bool:
     return any(m.unread for m in inbox.messages(root, buzon))
 
 
-def despertar(root: str, buzon: str, crear=None, espera: float | None = None,
-              intervalo: float | None = None) -> tuple[int, str | None]:
+def despertar(root: str, buzon: str, crear=None) -> tuple[int, str | None]:
     """(rc, linea): despierta por el puerto del buzon o explica por que no.
 
     Un solo nucleo contra `Harness.encontrar/estado/enviar` con el bucle de
     `despertar_nucleo` (misma politica que los drivers: sin no-leidos no hay
-    wake, dedup de anunciados, espera ante ocupada, candado por buzon,
-    registro en `.wakes.log`). `crear(harness, root)` y la espera solo existen
+    wake, dedup de anunciados, busy sin espera ante ocupada, candado por
+    buzon, registro en `.wakes.log`). `crear(harness, root)` solo existe
     para los dobles de los tests (igual que el `run` de cada driver).
     """
     t0 = costo_fondo.ahora_ms()
     try:
-        return _despertar(root, buzon, t0, crear, espera, intervalo)
+        return _despertar(root, buzon, t0, crear)
     except Exception:
         costo_fondo.anotar("despertar", root, t0, "error",
                            buzon=inbox.plain(buzon))
         raise
 
 
-def _despertar(root: str, buzon: str, t0: float, crear=None,
-               espera: float | None = None,
-               intervalo: float | None = None) -> tuple[int, str | None]:
+def _despertar(root: str, buzon: str, t0: float, crear=None) -> tuple[int, str | None]:
     """Cuerpo de `despertar` (la envoltura anota la pasada en costo-fondo)."""
     migrar(root)
     buzon = inbox.plain(buzon)
@@ -336,11 +314,6 @@ def _despertar(root: str, buzon: str, t0: float, crear=None,
         costo_fondo.anotar("despertar", root, t0, "omitido: sin-no-leidos",
                            buzon=buzon)
         return 0, "nothing new unread"
-    if espera is None or intervalo is None:
-        u = umbrales.leer(root)
-        esp, inter = _espera(u, harness)
-        espera = esp if espera is None else espera
-        intervalo = inter if intervalo is None else intervalo
     with _identidad_turno(buzon, _linea_registro(root, buzon)):
         with nucleo.candado_buzon(root, buzon) as libre:
             if not libre:
@@ -363,8 +336,7 @@ def _despertar(root: str, buzon: str, t0: float, crear=None,
                 mensaje_sin_sesion=lambda: f"skipped: no hay sesion {harness} para {buzon} (hook+check)",
                 observar_ronda=lambda msgs: wake_nucleo._stale_bloqueos(root, buzon, msgs),
                 avisar_sin_sesion=lambda msgs: wake_nucleo._notify_po_bloqueo(
-                    root, buzon, msgs, "sin sesion"),
-                espera=espera, intervalo=intervalo, dormir=time.sleep, ahora=time.monotonic)
+                    root, buzon, msgs, "sin sesion"))
     costo_fondo.anotar("despertar", root, t0, costo_fondo.clasificar(linea),
                        buzon=buzon)
     return 0, linea
