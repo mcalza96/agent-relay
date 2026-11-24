@@ -47,8 +47,12 @@ import archivo_sesiones
 import firmas
 import inbox as inbox_mod
 import observa as observa_mod
+import pulso
 import registros
 import umbrales as umbrales_mod
+
+# PULSO-CONTRATO: la clasificación del gate vive solo en `pulso`.
+from pulso import _corridas_gate, _rojo_sin_fix_estado  # noqa: F401
 
 # DREAM-PODA: punto único en `firmas` (antes copiados acá y en `observa.py`).
 _repo_dream = firmas._repo_dream
@@ -506,37 +510,6 @@ VENTANA_DIAS = 30
 # `umbrales.leer(gestion)` (chokepoint único, UMBRALES-DREAM).
 TICKET_ACTUAL = "ticket_p90_s"
 GATE_ACTUAL = "gate_p90_s"
-
-
-# DREAM-DISPATCH M-296 (claude M-889): lector único de corridas de gate.
-# `gates.jsonl` mezcla la corrida del gate con filas por etapa (MERGE-ETAPAS:
-# previa-fusion, fusionado, rojo-sin-fix, mergear-total, con `resultado`
-# propio que choca con el del gate: limpia/conflicto, total...). Solo la
-# corrida cuenta para el dream: filas sin `etapa` (legado) o con `etapa`
-# `fusionado`. Lo usan `_sanos_gate` y `rework_pmpo` (vía `gates_pmpo`).
-def _corridas_gate(filas: list[dict]) -> list[dict]:
-    """Solo corridas de gate: sin etapa o con etapa `fusionado`."""
-    return [f for f in filas
-            if isinstance(f, dict)
-            and (f.get("etapa") or "fusionado") == "fusionado"]
-
-
-def _rojo_sin_fix_estado(fila: dict) -> str | None:
-    """Veredicto de una fila `rojo-sin-fix` en vocabulario propio.
-
-    `detecta` (resultado rojo: el gate falló sin el fix, lo esperado),
-    `no-detecta` (resultado ok: pasó sin el fix, ningún test lo cubre),
-    `tope` (no prueba nada y se deja pasar). None si la fila no es
-    `rojo-sin-fix`. No usa ok/rojo: no choca con el `resultado` del gate.
-    """
-    if not isinstance(fila, dict) or fila.get("etapa") != "rojo-sin-fix":
-        return None
-    resultado = fila.get("resultado")
-    if resultado == "rojo":
-        return "detecta"
-    if resultado == "ok":
-        return "no-detecta"
-    return "tope"
 
 
 def _repo_de(gestion: str) -> str | None:
