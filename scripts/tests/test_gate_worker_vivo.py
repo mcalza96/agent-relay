@@ -1,24 +1,23 @@
-"""Candados GATE-WORKER-VIVO: encolar asegura el worker; su muerte deja rastro.
+"""Candados FONDO-UNICO f4: el drenaje corre en el proceso unico, sin worker.
 
-- Fuera de tests, `encolar` asegura el worker después de escribir la fila;
-  con dueño vivo no lanza ningún proceso (eso lo cubre `test_gate_cola` con
-  `Popen` doblado).
-- Bajo `unittest`, `encolar` NO asegura (candado anti-fuga M-111/M-112:
-  ningún test levanta `gate_cola.py worker` reales; la cola se maneja con
-  dobles o `avanzar` en proceso). `Popen` lleva tripwire: si algún camino
-  intenta lanzar un proceso real, el test revienta en vez de fugarlo.
-- `encolar` nunca lanza aunque `asegurar` falle.
-- Toda excepción que escape de `worker_main` y cada señal capturable
-  (TERM/INT/HUP) dejan pid + causa en `gate-worker.log` antes de salir.
+Reemplazo 1:1 de los candados GATE-WORKER-VIVO por su equivalente contra
+`drenar` (la fase 2 saca los workers por gestion):
+
+- `encolar` solo escribe la fila: no lanza ningun proceso (tripwire en Popen).
+- `drenar` procesa cada gestion en este proceso, una detras de otra, con el
+  mismo tope global; una gestion rota deja causa por stderr y no tumba las
+  demas. Ningun manejador de senial ni log de worker: no hay worker vivo.
+- El perdedor de la carrera por el candado no reclama nada.
 - Un pedido interrumpido se re-encola una sola vez, sin duplicar.
 
-Sin sleep ni procesos reales: las señales van con dobles, el bucle del
-worker se interrumpe con excepciones (no con espera) y los temporales se
-limpian con `addCleanup` aunque el test falle.
+Sin sleep ni procesos reales: Popen lleva tripwire y los temporales se limpian
+con `addCleanup` aunque el test falle.
 """
 import contextlib
+import io
 import os
 import signal
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -41,22 +40,6 @@ def _proyecto(base: Path):
     return project, gest
 
 
-@contextlib.contextmanager
-def _sin_unittest():
-    """Simula producción: `unittest` fuera de `sys.modules` (se restaura).
-
-    El candado anti-fuga inhibe `asegurar` solo bajo `unittest`; este
-    contexto prueba la rama de producción sin salir del runner.
-    """
-    with mock.patch.dict(sys.modules):
-        sys.modules.pop("unittest", None)
-        yield
-
-
-class _Alto(BaseException):
-    """Corta el bucle del worker en tests sin pasar por `except Exception`."""
-
-
 class BaseVivo(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -66,16 +49,11 @@ class BaseVivo(unittest.TestCase):
             os.environ, {gate_cola.TURNOS_DIR_ENV: str(Path(self.temp.name) / "turnos")})
         self._turnos.start()
         self.addCleanup(self._turnos.stop)
-        # Doble de `asegurar`: ningún test levanta workers reales (M-111/M-112).
-        self._doble = mock.patch.object(gate_cola, "asegurar",
-                                        return_value="arrancado")
-        self.asegurar_doble = self._doble.start()
-        self.addCleanup(self._doble.stop)
-        # Tripwire: si algún camino intenta un Popen real, revienta aquí.
+        # Candado anti-fuga (M-111/M-112): ningun camino lanza un proceso real.
         self._freno = mock.patch.object(
-            gate_cola.subprocess, "Popen",
+            subprocess, "Popen",
             side_effect=AssertionError("fuga: Popen real en test"))
-        self._freno.start()
+        self.popen = self._freno.start()
         self.addCleanup(self._freno.stop)
 
     def _encolo(self, sha, **kw):
@@ -83,119 +61,98 @@ class BaseVivo(unittest.TestCase):
         kw.setdefault("etapa", "entrega")
         return gate_cola.encolar(self.project, sha=sha, **kw)
 
-    def _log(self):
-        ruta = Path(self.gest) / ".sesiones" / gate_cola.LOG_WORKER
-        return ruta.read_text(encoding="utf-8") if ruta.exists() else ""
+    def _drena(self, gestiones=None):
+        gestiones = [self.gest] if gestiones is None else gestiones
+        salida = io.StringIO()
+        with contextlib.redirect_stderr(salida):
+            hechos = gate_cola.drenar(gestiones)
+        return hechos, salida.getvalue()
 
 
-class EncolarAseguraTest(BaseVivo):
-    def test_bajo_unittest_no_asegura_y_la_fila_queda(self):
+class EncolarSinWorkerTest(BaseVivo):
+    def test_encolar_no_lanza_y_la_fila_queda(self):
         pedido = self._encolo("a" * 40)
         self.assertEqual(pedido["estado"], "encolado")
-        self.asegurar_doble.assert_not_called()
+        self.popen.assert_not_called()
         self.assertEqual([p["id"] for p in gate_cola._leer(self.gest)],
                          [pedido["id"]])
 
-    def test_fuera_de_unittest_si_asegura_tras_escribir(self):
+    def test_drenar_tras_escribir_la_fila(self):
         vistos = []
 
         def _falso(gestion):
             filas = gate_cola._leer(self.gest)
             vistos.append([p["id"] for p in filas if p.get("sha") == "b" * 40])
-            return "arrancado"
+            return []
 
-        self.asegurar_doble.side_effect = _falso
-        with _sin_unittest():
-            pedido = self._encolo("b" * 40)
+        pedido = self._encolo("b" * 40)
+        with mock.patch.object(gate_cola, "avanzar", side_effect=_falso) as avanza:
+            self._drena()
         self.assertEqual(pedido["estado"], "encolado")
-        self.asegurar_doble.assert_called_once_with(self.gest)
-        # La fila ya estaba escrita cuando se aseguró el worker.
+        avanza.assert_called_once_with(self.gest)
+        # La fila ya estaba escrita cuando la dreno el proceso unico.
         self.assertEqual(vistos, [[pedido["id"]]])
 
-    def test_dedup_fuera_de_unittest_tambien_asegura(self):
-        with _sin_unittest():
-            primero = self._encolo("c" * 40)
-            otra_vez = self._encolo("c" * 40)
+    def test_dedup_drena_una_sola_gestion(self):
+        primero = self._encolo("c" * 40)
+        otra_vez = self._encolo("c" * 40)
+        with mock.patch.object(gate_cola, "avanzar", return_value=[]) as avanza:
+            self._drena()
         self.assertEqual(primero["id"], otra_vez["id"])
         self.assertEqual(len(gate_cola._leer(self.gest)), 1)
-        self.assertEqual(self.asegurar_doble.call_count, 2)
+        self.assertEqual(avanza.call_count, 1)
 
-    def test_asegurar_roto_no_rompe_encolar(self):
-        self.asegurar_doble.side_effect = RuntimeError("sin fork")
-        with _sin_unittest():
-            pedido = self._encolo("d" * 40)
-        self.assertEqual(pedido["estado"], "encolado")
+    def test_avanzar_roto_no_rompe_drenar(self):
+        self._encolo("d" * 40)
+        with mock.patch.object(gate_cola, "avanzar",
+                               side_effect=RuntimeError("sin fork")):
+            hechos, aviso = self._drena()
+        self.assertEqual(hechos, [])
+        self.assertIn("sin fork", aviso)
         self.assertEqual(len(gate_cola._leer(self.gest)), 1)
 
 
-class MuerteDejaRastroTest(BaseVivo):
-    def setUp(self):
-        super().setUp()
-        self._previas = {}
-        for nombre in ("SIGTERM", "SIGINT", "SIGHUP"):
-            numero = getattr(signal, nombre, None)
-            if numero is not None:
-                self._previas[numero] = signal.getsignal(numero)
-        self.addCleanup(self._restaurar_seniales)
+class DrenarBestEffortTest(BaseVivo):
+    def test_excepcion_deja_causa_y_no_tumba_las_demas(self):
+        otra = str(Path(self.temp.name) / "otra")
+        os.makedirs(otra)
 
-    def _restaurar_seniales(self):
-        for numero, previa in self._previas.items():
-            try:
-                signal.signal(numero, previa)
-            except (OSError, ValueError):
-                pass
+        def _falla(gestion):
+            if gestion == self.gest:
+                raise RuntimeError(f"boom-xyz-123 pid={os.getpid()}")
+            return [("G-otra", "ok")]
 
-    def test_excepcion_deja_pid_y_causa_en_el_log(self):
-        real_mkdir = os.mkdir
-        candado = str(Path(gate_cola._candado_worker(self.gest)))
+        with mock.patch.object(gate_cola, "avanzar", side_effect=_falla):
+            hechos, aviso = self._drena([self.gest, otra])
+        self.assertIn(f"pid={os.getpid()}", aviso)
+        self.assertIn("boom-xyz-123", aviso)
+        self.assertEqual(hechos, [("G-otra", "ok")])
 
-        def _falla(ruta, *args, **kw):
-            if ruta == candado:
-                raise RuntimeError("boom-xyz-123")
-            return real_mkdir(ruta, *args, **kw)
+    def test_drenar_no_instala_seniales_ni_lanza_proceso(self):
+        previas = {s: signal.getsignal(getattr(signal, s))
+                   for s in ("SIGTERM", "SIGINT", "SIGHUP")
+                   if getattr(signal, s, None) is not None}
+        with mock.patch.object(gate_cola, "avanzar", return_value=[]):
+            self._drena()
+        for nombre, previa in previas.items():
+            self.assertEqual(signal.getsignal(getattr(signal, nombre)), previa)
+        self.popen.assert_not_called()
+        self.assertFalse(hasattr(gate_cola, "worker_main"))
+        self.assertFalse(hasattr(gate_cola, "_instalar_seniales"))
 
-        with mock.patch.object(gate_cola.os, "mkdir", side_effect=_falla):
-            with self.assertRaises(RuntimeError):
-                gate_cola.worker_main(self.gest, intervalo=0)
-        linea = self._log()
-        self.assertIn(f"[gate-worker pid={os.getpid()}]", linea)
-        self.assertIn("boom-xyz-123", linea)
-
-    def test_senal_instalada_deja_causa_y_sale(self):
-        instalada = {}
-        real_signal = signal.signal
-
-        def _captura(signo, manejador):
-            instalada[signo] = manejador
-            return None
-
-        with mock.patch.object(gate_cola.signal, "signal",
-                               side_effect=_captura), \
-             mock.patch.object(gate_cola, "avanzar",
-                               side_effect=_Alto()), \
-             mock.patch.object(gate_cola.os, "_exit",
-                               side_effect=SystemExit(143)) as salir:
-            with self.assertRaises(_Alto):
-                gate_cola.worker_main(self.gest, intervalo=0)
-            self.assertIn(signal.SIGTERM, instalada)
-            with self.assertRaises(SystemExit):
-                instalada[signal.SIGTERM](signal.SIGTERM, None)
-        salir.assert_called_once_with(128 + signal.SIGTERM)
-        linea = self._log()
-        self.assertIn(f"[gate-worker pid={os.getpid()}]", linea)
-        self.assertIn("SIGTERM", linea)
-        self.assertNotEqual(real_signal, None)
-
-    def test_perdedor_de_la_carrera_sale_en_silencio_sin_log(self):
-        candado = Path(gate_cola._candado_worker(self.gest))
-        candado.mkdir(parents=True, exist_ok=True)
-        (candado / "pid").write_text("123456789")
-        with mock.patch("pid_vivo.pid_vivo", return_value=True), \
-                mock.patch.object(gate_cola, "avanzar",
-                                  side_effect=_Alto()) as _avanzar:
-            self.assertIsNone(gate_cola.worker_main(self.gest, intervalo=0))
-        _avanzar.assert_not_called()
-        self.assertEqual(self._log(), "")
+    def test_perdedor_de_la_carrera_sale_sin_reclamar_y_sin_log(self):
+        otra = str(Path(self.temp.name) / "otra")
+        os.makedirs(otra)
+        self._encolo("f" * 40)
+        with gate_cola._drenador(self.gest) as dueno:
+            self.assertEqual(dueno, os.getpid())
+            with mock.patch.object(gate_cola, "_ejecutar",
+                                   side_effect=AssertionError("sin carrera")) as ejecuta:
+                hechos, _ = self._drena([self.gest, otra])
+        ejecuta.assert_not_called()
+        self.assertEqual(hechos, [])
+        self.assertEqual(len(gate_cola._leer(self.gest)), 1)
+        self.assertFalse((Path(self.gest) / ".sesiones" / "gate-worker.log").exists())
 
 
 class InterrumpidoUnaVezTest(BaseVivo):

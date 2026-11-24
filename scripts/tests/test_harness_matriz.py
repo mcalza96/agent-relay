@@ -8,11 +8,13 @@ import copy
 import io
 import os
 import re
+import shutil
 import sys
 import tempfile
 import types
 import unittest
 from contextlib import redirect_stdout
+from unittest import mock
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "../.."))
 sys.path.insert(0, os.path.join(ROOT, "scripts"))
@@ -383,6 +385,42 @@ class FotoPendientesTest(unittest.TestCase):
         m["claude"][harness.BASICA] = {"estado": "pendiente", "ticket": "PARIDAD-CLAUDE"}
         with self.assertRaisesRegex(AssertionError, "pendientes nuevas"):
             chequear_foto(m)
+
+
+class OpencodeRespaldoSinPathTest(unittest.TestCase):
+    """Candado 2 (FONDO-UNICO f1r3, M-217): el adapter opencode resuelve su
+    binario sin depender del PATH del plist del fondo.
+
+    Con `shutil.which` doblado a None (PATH sin `.opencode/bin`), `_bin()` y
+    `lanzar()` igual resuelven el respaldo `~/.opencode/bin/opencode`.
+    Determinista, sin procesos: `lanzar_proceso` se dobla y solo se captura
+    el argv.
+    """
+
+    def test_bin_respaldo_sin_which(self):
+        opencode = harness.cargar(ADAPTERS, "opencode")
+        esperado = os.path.expanduser("~/.opencode/bin/opencode")
+        with mock.patch.object(opencode.shutil, "which", return_value=None):
+            self.assertEqual(opencode._bin(), esperado)
+
+    def test_lanzar_usa_respaldo_sin_which(self):
+        opencode = harness.cargar(ADAPTERS, "opencode")
+        esperado = os.path.expanduser("~/.opencode/bin/opencode")
+        with tempfile.TemporaryDirectory() as root:
+            h = opencode.crear(root)
+            pedido = {"titulo": "T-1", "prompt": "haz T-1", "directorio": root}
+            cmds = []
+
+            def falso_lanzar(pedido, cmd, leer_sid):
+                cmds.append(cmd)
+                return "ses_abc"
+
+            with mock.patch.object(opencode.shutil, "which", return_value=None), \
+                 mock.patch.object(opencode.puerto, "lanzar_proceso",
+                                   side_effect=falso_lanzar):
+                sid = h.lanzar(pedido)
+        self.assertEqual(sid, "ses_abc")
+        self.assertEqual(cmds[0][0], esperado)
 
 
 if __name__ == "__main__":
