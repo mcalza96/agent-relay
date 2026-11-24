@@ -1,7 +1,7 @@
 """Candados GATE-COLA F1: la cola visible corre por prioridad con un worker.
 
 Cubre: prioridad merge > registro > entrega > post-merge con bug primero y
-FIFO por nivel; dedup en (sha, etapa); `gate_concurrencia = 1` sin paralelo;
+FIFO por nivel; dedup en (sha, etapa); `gate_concurrencia` con mock 1 sin paralelo;
 interrumpido que se re-encola una sola vez; `check` que muestra la cola y
 avisa al PO una sola vez tras `gate_tope_s`; `asegurar` con un solo dueño;
 borde (`suite_semaforo` borrado, no convive) y `_stems_globales` como único
@@ -86,26 +86,27 @@ class PrioridadTest(ColaBase):
 
 class AvanzarTest(ColaBase):
     def test_uno_a_la_vez_con_concurrencia_1(self):
-        self.assertEqual(gate_cola._concurrencia(), 1)
-        for sha in ("f" * 40, "1" * 40):
-            self.encolo(sha, "entrega")
-        pico = [0]
-        activos = [0]
-        candado = threading.Lock()
+        with mock.patch.object(umbrales, "gate_concurrencia", 1):
+            self.assertEqual(gate_cola._concurrencia(), 1)
+            for sha in ("f" * 40, "1" * 40):
+                self.encolo(sha, "entrega")
+            pico = [0]
+            activos = [0]
+            candado = threading.Lock()
 
-        def _falso(pedido):
-            with candado:
-                activos[0] += 1
-                pico[0] = max(pico[0], activos[0])
-            time.sleep(0.02)
-            with candado:
-                activos[0] -= 1
-            return "ok", ""
+            def _falso(pedido):
+                with candado:
+                    activos[0] += 1
+                    pico[0] = max(pico[0], activos[0])
+                time.sleep(0.02)
+                with candado:
+                    activos[0] -= 1
+                return "ok", ""
 
-        with mock.patch.object(gate_cola, "_ejecutar", side_effect=_falso):
-            hechos = gate_cola.avanzar(self.gest)
-        self.assertEqual([e for _, e in hechos], ["ok", "ok"])
-        self.assertEqual(pico[0], 1)
+            with mock.patch.object(gate_cola, "_ejecutar", side_effect=_falso):
+                hechos = gate_cola.avanzar(self.gest)
+            self.assertEqual([e for _, e in hechos], ["ok", "ok"])
+            self.assertEqual(pico[0], 1)
 
     def test_avisa_al_pm_con_id_veredicto_y_sha(self):
         pedido = self.encolo("2" * 40, "entrega", quien="PM-x",
