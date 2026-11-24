@@ -151,7 +151,7 @@ def texto_plist_fondo(python: str | None = None, barrido_py: str | None = None,
 \t<key>EnvironmentVariables</key>
 \t<dict>
 \t\t<key>PATH</key>
-\t\t<string>{casa}/.opencode/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+\t\t<string>/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
 \t</dict>
 \t<key>Label</key>
 \t<string>{ETIQUETA_FONDO}</string>
