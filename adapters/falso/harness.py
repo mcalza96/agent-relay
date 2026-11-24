@@ -25,6 +25,10 @@ CAPACIDADES = puerto.matriz(
      puerto.MODELO_POR_ROL: "HARNESS-MATRIZ-F2", puerto.CUOTA: "HARNESS-MATRIZ-F2",
      puerto.ANCLA_COMPACTACION: "HARNESS-MATRIZ-F2"},
     "scripts/tests/test_harness_contrato.py::TestFalsoPolitica (en memoria)")
+# MCP-HUERFANOS: `liberar` verificado aparte (D-41: fuera del string
+# compartido de matriz para no marcar como modificadas las demás capacidades).
+CAPACIDADES[puerto.LIBERAR] = puerto.estado_verificado(
+    puerto.FECHA_EVIDENCIA, "scripts/tests/test_mcp_huerfanos.py (en memoria)")
 
 
 def crear(root: str, capacidades=None):
@@ -47,6 +51,7 @@ class Falso(puerto.Harness):
         self._preguntas: dict = {}
         self._archivo: dict = {}
         self._guard_en: set = set()
+        self._liberados: list = []
 
     # -- test-only --------------------------------------------------------
     def terminar(self, sid: str) -> None:
@@ -193,6 +198,13 @@ class Falso(puerto.Harness):
             "cambio": _ahora_iso(),
         }
         return sid
+
+    # -- liberacion -------------------------------------------------------
+    def liberar(self, sid: str, directorio: str):
+        """Libera el estado de la sesion (en memoria: anota y suelta)."""
+        puerto.exigir(self._capacidades, puerto.LIBERAR, "liberar")
+        self._liberados.append((sid, directorio or ""))
+        return f"liberado {sid} (en memoria)"
 
     # -- guard ------------------------------------------------------------
     def instalar_guard(self, repo: str):

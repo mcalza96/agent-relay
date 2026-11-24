@@ -16,12 +16,15 @@ import glob
 import json
 import os
 import re
+import signal
 import subprocess
+import time
 
 import despertar_nucleo as nucleo  # noqa: E402
 import gestion  # noqa: E402
 import harness as puerto  # noqa: E402
 import inbox  # noqa: E402
+import pid_vivo  # noqa: E402
 import pm_sessions  # noqa: E402
 import umbrales  # noqa: E402
 
@@ -315,6 +318,159 @@ def _reap_try_lock(repo: str):
 def _inside(path: str, top: str) -> bool:
     path = os.path.realpath(path)
     return path == top or path.startswith(top + os.sep)
+
+
+# -- PROCESOS-HUERFANOS: una sola regla por cwd, sin nombrar harnesses --------
+# Cuando el núcleo da a un dev por terminado, todo proceso con cwd dentro de
+# su worktree muere con él (sea quien sea su padre): así ningún complemento
+# por directorio se acumula. La usan la detección (`vigilar.avisar_terminados`)
+# y el retiro (`dw/nucleo._retirar_worktree`): un punto cubre ambas.
+
+GRACIA_TERMINO_S = 2.0  # entre SIGTERM y SIGKILL; se anota en el reporte, no es tope de umbrales
+
+
+def _propios_y_ancestros() -> set[int]:
+    """Este proceso y su cadena de ancestros: nunca se tocan."""
+    yo = os.getpid()
+    arbol: dict[int, int] = {}
+    try:
+        r = subprocess.run(["ps", "-A", "-o", "pid=,ppid="],
+                           capture_output=True, text=True)
+        for ln in (r.stdout or "").splitlines():
+            partes = ln.split()
+            if len(partes) != 2:
+                continue
+            try:
+                arbol[int(partes[0])] = int(partes[1])
+            except ValueError:
+                continue
+    except Exception:
+        return {yo}
+    cadena = {yo}
+    p = yo
+    while p in arbol and arbol[p] not in cadena and arbol[p] > 1:
+        p = arbol[p]
+        cadena.add(p)
+    return cadena
+
+
+def _tabla_cwd() -> dict[int, str]:
+    """{pid: cwd} de todos los procesos, en una sola llamada de solo lectura."""
+    try:
+        r = subprocess.run(["lsof", "-a", "-d", "cwd"],
+                           capture_output=True, text=True)
+    except Exception:
+        return {}
+    if r.returncode:
+        return {}
+    tabla: dict[int, str] = {}
+    for ln in (r.stdout or "").splitlines():
+        partes = ln.split(None, 8)
+        if len(partes) != 9 or partes[0] == "COMMAND" or partes[3] != "cwd":
+            continue
+        try:
+            tabla[int(partes[1])] = os.path.realpath(partes[8])
+        except ValueError:
+            continue
+    return tabla
+
+
+def _en_worktree(vistos: dict[int, str], top: str) -> list[int]:
+    """Pids de la tabla con cwd dentro de `top` (ya con realpath)."""
+    return sorted(p for p, c in vistos.items()
+                  if c == top or c.startswith(top + os.sep))
+
+
+def procesos_en_worktree(directorio: str, tabla=None) -> list[int]:
+    """Pids con cwd dentro de `directorio`; nunca fuera de él.
+
+    `tabla` ({pid: cwd}) es el doble de los tests; por defecto se lee del
+    sistema. Solo lectura: no mata nada.
+    """
+    top = os.path.realpath(directorio)
+    if tabla is None:
+        vistos = _tabla_cwd()
+    else:
+        try:
+            vistos = {int(p): os.path.realpath(c) for p, c in dict(tabla).items()}
+        except Exception:
+            return []
+    return _en_worktree(vistos, top)
+
+
+def terminar_procesos_worktree(directorio: str, gracia_s: float = GRACIA_TERMINO_S,
+                               tabla=None, matar=None, dormir=None,
+                               excluir=()) -> dict:
+    """Termina todo proceso con cwd dentro de `directorio`. Best-effort total:
+    nunca levanta; devuelve `{"terminados", "siguen", "fallos"}`.
+
+    Excluye este proceso y sus ancestros (más `excluir`) y nunca toca nada
+    fuera del worktree. SIGTERM primero y, si sigue vivo tras `gracia_s`,
+    SIGKILL. Un directorio no absoluto se rechaza sin tocar nada.
+    """
+    if not directorio or not os.path.isabs(directorio):
+        return {"terminados": [], "siguen": [],
+                "fallos": [f"directorio inválido: {directorio!r}"]}
+    mata = matar or (lambda pid, sig: os.kill(pid, sig))
+    duerme = dormir or time.sleep
+    try:
+        fuera = set(excluir) | _propios_y_ancestros()
+    except Exception:
+        fuera = set(excluir) | {os.getpid()}
+    top = os.path.realpath(directorio)
+    if tabla is None:
+        try:
+            vistos = _tabla_cwd()
+        except Exception as e:
+            return {"terminados": [], "siguen": [],
+                    "fallos": [f"no se pudo listar procesos: {e}"]}
+    else:
+        try:
+            vistos = {int(p): os.path.realpath(c) for p, c in dict(tabla).items()}
+        except Exception as e:
+            return {"terminados": [], "siguen": [],
+                    "fallos": [f"tabla inválida: {e}"]}
+    cands = [p for p in _en_worktree(vistos, top) if p not in fuera]
+    terminados: list[int] = []
+    siguen: list[int] = []
+    fallos: list[str] = []
+
+    def _espera_muerte(pid: int, tope_s: float) -> bool:
+        # La prueba de vida vive en un solo punto (`pid_vivo.pid_vivo`): un
+        # zombi cuenta como muerto, sin `kill(pid, 0)` en este módulo.
+        fin = time.monotonic() + tope_s
+        while time.monotonic() < fin:
+            if not pid_vivo.pid_vivo(pid):
+                return True
+            duerme(0.1)
+        return not pid_vivo.pid_vivo(pid)
+
+    for pid in cands:
+        try:
+            mata(pid, signal.SIGTERM)
+        except ProcessLookupError:
+            continue  # murió solo entre el listado y el TERM
+        except Exception as e:
+            fallos.append(f"{pid}: TERM falló: {e}")
+            continue
+        if _espera_muerte(pid, gracia_s):
+            terminados.append(pid)
+            continue
+        try:
+            mata(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            terminados.append(pid)
+            continue
+        except Exception as e:
+            fallos.append(f"{pid}: KILL falló: {e}")
+            siguen.append(pid)
+            continue
+        if _espera_muerte(pid, 2.0):
+            terminados.append(pid)
+        else:
+            siguen.append(pid)
+            fallos.append(f"{pid}: sigue vivo tras KILL")
+    return {"terminados": terminados, "siguen": siguen, "fallos": fallos}
 
 
 def detectar_terminados(h, root: str, candidatas=(), sesiones=None,

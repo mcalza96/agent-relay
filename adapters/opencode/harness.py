@@ -53,6 +53,12 @@ CAPACIDADES = puerto.matriz(
      puerto.MODELO_POR_ROL: "HARNESS-MATRIZ-F2", puerto.CUOTA: "HARNESS-MATRIZ-F2",
      puerto.ANCLA_COMPACTACION: "HARNESS-MATRIZ-F2"},
     "scripts/tests/test_harness_contrato.py::ContratoParametrizadoTest (opencode, dobles)")
+# MCP-HUERFANOS: `liberar` verificado aparte (D-41: fuera del string
+# compartido de matriz para no marcar como modificadas las demás capacidades).
+CAPACIDADES[puerto.LIBERAR] = puerto.estado_verificado(
+    puerto.FECHA_EVIDENCIA,
+    "scripts/tests/test_mcp_huerfanos.py (opencode, dobles) + "
+    "reporte MCP-HUERFANOS (runtime 2026-11-24)")
 BINARIO_HUMO = "opencode"
 NOMBRE = "opencode"
 
@@ -575,6 +581,29 @@ class Opencode(puerto.Harness):
         if r.returncode != 0:
             raise RuntimeError(((r.stderr or r.stdout) or f"exit {r.returncode}").strip())
         return True
+
+    def liberar(self, sid: str, directorio: str):
+        """Libera el estado de la sesion para que no vuelva a levantar procesos.
+
+        Via verificada en runtime (reporte MCP-HUERFANOS, 2026-11-24): la sesion
+        se archiva (igual que el reap, el transcript queda en `.sesiones`) y se
+        borra (`session delete`, rc=0). El par por cwd ya muerto no reaparece ni
+        con la sesion viva ni borrada, y sin fila no hay actividad futura que lo
+        relance. Best-effort por dentro y por fuera: el nucleo la llama dentro
+        de su propio try.
+        """
+        puerto.exigir(self._capacidades, puerto.LIBERAR, "liberar")
+        gr = os.path.dirname(os.path.abspath(self._root)) if os.path.basename(
+            os.path.abspath(self._root)) == "inbox" else os.path.abspath(self._root)
+        destino = os.path.join(gr, ".sesiones")
+        try:
+            self.archivar(sid, destino)
+            archivado = f"archivado en {destino}"
+        except KeyError:
+            archivado = "sin fila que archivar"
+        borrado = self.borrar(sid)
+        return (f"liberado {sid} ({directorio or '?'}): {archivado}, "
+                f"{'borrado (session delete)' if borrado else 'sin fila que borrar'}")
 
 
 # -- maquina del harness (pty y plist launchd) -------------------------------
