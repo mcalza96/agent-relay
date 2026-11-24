@@ -78,6 +78,7 @@ import archivo_sesiones  # noqa: E402
 import archivar  # noqa: E402
 import barrido  # noqa: E402
 import barrido_lider  # noqa: E402
+import costo_fondo  # noqa: E402
 import focus  # noqa: E402
 import cierre_auto  # noqa: E402
 import gestion  # noqa: E402
@@ -101,6 +102,23 @@ DB = os.environ.get("OPENCODE_DB", os.path.expanduser("~/.local/share/opencode/o
 REAP_DIR = ".sesiones"
 REAP_JSONL = "reap.jsonl"
 REAP_CURSOR = "reap-cursor.json"
+
+# COSTO-FONDO: esquema mínimo del fixture de `scripts/costo_fondo.py medir`.
+# Vive en el driver (no en el núcleo) para que scripts/ no nombre el harness.
+ESQUEMA_FIXTURE = (
+    "create table session_v2 (id text, parent_id text, title text, directory text,"
+    " time_archived int, time_busy int, time_idle int, time_created int,"
+    " time_updated int);"
+    "create table session_message (session_id text, type text, time_created int,"
+    " time_updated int, data text);")
+
+
+def crear_db_fixture(path: str) -> None:
+    """Crea el .db vacío del fixture de medición con el esquema mínimo."""
+    db = sqlite3.connect(path)
+    db.executescript(ESQUEMA_FIXTURE)
+    db.commit()
+    db.close()
 
 NUDGE_MARK = "Barrido automático"
 PAUSE_NUDGE = (NUDGE_MARK + ": la pausa sigue activa ({ticket}) y {pm} es su dueño: lleva {minutes} "
@@ -1580,6 +1598,10 @@ def run(root: str, pm: str, wait: float | None = None, poll: float | None = None
     with nucleo.candado_buzon(root, pm) as libre:
         if not libre:
             return "another waker is on it"
+        # COSTO-FONDO: sin nada que entregar no se abre la base: el bucle
+        # diría lo mismo ("nothing new unread") tras el scan de sesiones.
+        if not any(m.unread for m in inbox.messages(root, pm)):
+            return "nothing new unread"
         db = sqlite3.connect(f"file:{DB}?mode=ro", uri=True)
         try:
             return _loop(db, root, pm, wait, poll, send)
@@ -1741,10 +1763,12 @@ def sweep_completo(repo: str) -> list[str]:
     `sweep_kick`; aquí solo se decide la cadencia y se hace el trabajo.
     """
     root = wake_nucleo.mailbox_root(repo)
+    t0 = costo_fondo.ahora_ms()
     marca = os.path.join(root, BARRIDO_MARCA)
     ahora = time.time()
     try:
         if ahora - os.path.getmtime(marca) < KICK_INTERVALO_S:
+            costo_fondo.anotar("sweep", root, t0, "omitido: barrido reciente")
             return ["barrido reciente, se omite este"]
     except OSError:
         pass
@@ -1757,15 +1781,22 @@ def sweep_completo(repo: str) -> list[str]:
         print(f"inbox check: {exc}", file=sys.stderr)
     print("\n".join(sweep(repo)) or "nobody idle")
     print("paused: no reap" if inbox.pause(root) else "\n".join(reap(repo)))
-    for line in archivar.archive(repo, tables=False):
-        wake_nucleo.log(root, "archivo", line)
-        print(line)
+    try:
+        for line in archivar.archive(repo, tables=False):
+            wake_nucleo.log(root, "archivo", line)
+            print(line)
+    except Exception:
+        costo_fondo.anotar("sweep", root, t0, "error")
+        raise
+    costo_fondo.anotar("sweep", root, t0, "hizo")
     return []
 
 
 def sweep_kick(root: str) -> list[str]:
     """Solo si este proceso es el líder; la cadencia la impone `sweep_completo`."""
+    t0 = costo_fondo.ahora_ms()
     if not barrido_lider.soy_lider(root):
+        costo_fondo.anotar("sweep", root, t0, "omitido: no-lider")
         return ["no es líder, se omite este barrido"]
     project = next((e.get("project") for e in inbox.launch_records(root)
                     if e.get("project") and os.path.isdir(e["project"])), None)
@@ -1810,6 +1841,7 @@ def main(argv: list[str]) -> int:
         if len(argv) == 3 and not en_seco:
             print("uso: wake.py --reap <repo> [--en-seco]", file=sys.stderr)
             return 2
+        t0 = costo_fondo.ahora_ms()
         # DESTINO (REAP-COSTO): la instancia líder puede ser un worktree; el
         # reap corre siempre en el checkout principal que declara este buzón.
         root = wake_nucleo.mailbox_root(argv[1])
@@ -1821,20 +1853,21 @@ def main(argv: list[str]) -> int:
         if not barrido_lider.soy_lider(root):
             msg = "no es líder, se omite este reap"
             wake_nucleo.log(root, "reap", msg)
+            costo_fondo.anotar("reap", root, t0, "omitido: no-lider")
             print(msg)
             return 0
         candado = wake_nucleo._reap_try_lock(repo)
         if candado is None:
             msg = "otro reap en curso, se omite este reap"
             wake_nucleo.log(root, "reap", msg)
+            costo_fondo.anotar("reap", root, t0, "omitido: otro-reap")
             print(msg)
             return 0
         try:
             if not en_seco and not _reap_debe_correr(root):
-                msg = (f"reap omitido: intervalo de "
-                       f"{umbrales.reap_intervalo_s // umbrales.SEG_POR_MIN} min sin evidencia "
-                       f"de pasadas < 5 s en reap.jsonl")
+                msg = costo_fondo.texto_intervalo()
                 wake_nucleo.log(root, "reap", msg)
+                costo_fondo.anotar("reap", root, t0, "omitido: intervalo")
                 print(msg)
                 return 0
             def correr():
@@ -1847,8 +1880,12 @@ def main(argv: list[str]) -> int:
                     propios=[("pty", lambda: _puerto_mod().vigilar_pty(repo, en_seco=en_seco))])
 
             resultado = ciclo_incremental(repo, root, correr, db_path=DB, en_seco=en_seco)
+            costo_fondo.anotar("reap", root, t0, "hizo")
             if en_seco:
                 print(f"reap en seco: {resultado['duracion_s']:.1f} s")
+        except Exception:
+            costo_fondo.anotar("reap", root, t0, "error")
+            raise
         finally:
             candado.close()
         return 0
@@ -1857,7 +1894,10 @@ def main(argv: list[str]) -> int:
         return 2
     root, pm = wake_nucleo.mailbox_root(argv[0]), argv[1]
     inbox.path_of(root, pm)  # validates the name
-    print(run(root, pm))
+    t0 = costo_fondo.ahora_ms()
+    linea = run(root, pm)
+    costo_fondo.anotar("despertar", root, t0, costo_fondo.clasificar(linea))
+    print(linea)
     return 0
 
 if __name__ == "__main__":
