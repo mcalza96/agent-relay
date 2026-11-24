@@ -63,6 +63,21 @@ class PMSigueConPRTest(unittest.TestCase):
                   encoding="utf-8") as f:
             json.dump({"id": did, "status": "delivered", "pr": pr, "pr_head": "abc123"}, f)
 
+    def linea_abierta(self, did, pm, ticket, linea):
+        """Linea abierta con trabajo sin integrar: reemplazo 1:1 del PR."""
+        os.makedirs(os.path.join(self.root, ".lanzar"), exist_ok=True)
+        with open(os.path.join(self.root, ".lanzar", "log"), "a", encoding="utf-8") as f:
+            f.write(json.dumps({"id": did, "pm": pm, "ticket": ticket,
+                                "linea": linea}) + "\n")
+        with open(os.path.join(self.root, ".lanzar", did + ".delivery"), "w",
+                  encoding="utf-8") as f:
+            json.dump({"id": did, "status": "delivered", "linea": linea}, f)
+        os.makedirs(os.path.join(self.root, ".lineas"), exist_ok=True)
+        with open(os.path.join(self.root, ".lineas", linea + ".json"), "w",
+                  encoding="utf-8") as f:
+            json.dump({"linea": linea, "pm": pm, "branch": "pm/" + linea,
+                       "status": "open"}, f)
+
     def diagnostico(self):
         return inbox.diagnostico(self.root, today=HOY)
 
@@ -95,7 +110,7 @@ class PMSigueConPRTest(unittest.TestCase):
         self.fila("QQ-1", estado="open 2026-11-19", dep="QQ-0")
         self.ticket("QQ-1", ["scripts/a.py"])
         self.ticket("QQ-9", ["scripts/a.py"])
-        self.entrega_pr("QQ-9--PM-a--20261119120000-1", "PM-a", "QQ-9")
+        self.linea_abierta("QQ-9--PM-a--20261119120000-1", "PM-a", "QQ-9", "l-9")
         lineas, _ = self.diagnostico()
         self.assertFalse(any("lanzable: QQ-1" in line for line in lineas))
 
@@ -107,11 +122,14 @@ class PMSigueConPRTest(unittest.TestCase):
         self.fila("QQ-2", lane="pm/b", estado="open 2026-11-19", dep="QQ-0")
         self.ticket("QQ-2", ["scripts/a.py"])
         self.ticket("QQ-9", ["scripts/a.py"])
-        self.entrega_pr("QQ-9--PM-a--20261119120000-1", "PM-a", "QQ-9")
+        self.linea_abierta("QQ-9--PM-a--20261119120000-1", "PM-a", "QQ-9", "l-9")
         lineas, _ = self.diagnostico()
         texto = "\n".join(lineas)
         self.assertNotIn("lanzable: QQ-1", texto)
-        self.assertIn("lanzable: QQ-2", texto)
+        # Antes el PR era del PM-a y QQ-2 (pm/b) quedaba libre: solape por PR
+        # por línea de PM. Ahora el solape sale de los Files de QQ-9 en línea
+        # abierta y alcanza a cualquier fila que toque esos Files, también QQ-2.
+        self.assertNotIn("lanzable: QQ-2", texto)
 
 
 if __name__ == "__main__":
