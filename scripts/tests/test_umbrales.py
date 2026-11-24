@@ -159,13 +159,13 @@ class UmbralesTest(unittest.TestCase):
             wake_claude.encontrar_sesion = lambda root, pm: "sid-x"
             wake_claude.sesion_ocupada = lambda sid, **kw: True
             try:
-                # Sin espera explicita: con defaults (600 s) esto dormiria;
-                # con el archivo del proyecto (0 s) vuelve al tiro.
+                # DESPERTAR-SIN-ESPERA: ocupada nunca duerme (vuelve al tiro
+                # con defaults o con el archivo del proyecto); registra busy.
                 r = wake_claude.run(root, "PM-cc")
             finally:
                 wake_claude.encontrar_sesion = antes_e
                 wake_claude.sesion_ocupada = antes_o
-            self.assertIn("busy for 0 min", r)
+            self.assertIn("busy: sid-x", r)
 
 
 if __name__ == "__main__":

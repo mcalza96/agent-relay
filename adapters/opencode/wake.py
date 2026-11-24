@@ -22,13 +22,13 @@ PO and PM mailboxes use their registered OpenCode session. Earlier mailbox reads
 candidates for adoption. The running service accepts a prompt only for the registered ID.
 
 - No cap on wakes (owner, 2026-11-04: «quita el límite de despertares»). The busy check is what keeps a
-  session from being flooded: a busy session gets nothing; when it stops, one turn carries every
-  unread message, including those that arrived while it worked.
+  session from being flooded: a busy session gets nothing (one `busy: <sid>` line and out, no wait); when it stops, the next
+  pass carries every unread message, including those that arrived while it worked.
 - One waker per PM at a time (a lock). It loops while new unread ids keep arriving, and never wakes
   for an id an earlier wake already announced (the log says which): a PM that read a message and
   is waiting on someone is left alone, and acks, which also change the mailbox, wake nobody.
-- No session found, a session busy for more than the wait (umbrales), or no unread left: it logs and
-  stops. `inbox.py check` still catches what nobody read.
+- No session found, a busy session (launch and finish: the retry is left to the next pass,
+  owner 2026-11-24), or no unread left: it logs and stops. `inbox.py check` still catches what nobody read.
 
 - A session whose last turn ended in an error (`outcome: failed` in opencode) is reported to the PO's
   mailbox, once per failed turn, and the sweep stops nudging it. Why: on 2026-11-02 two PMs had
@@ -39,7 +39,7 @@ candidates for adoption. The running service accepts a prompt only for the regis
   2026-11-05, «vamos» to «que le lleguen cuando esté detenido en vez de cada 2 minutos»): a
   120 s debounce kept an idle PO waiting; on 12:31 it sat stopped 79 s with M-1331 unread. It
   replaced D-282's 10-minute hold of avisos, which made PMs' [listo] wait 222 minutes in all on
-  2026-11-04. The busy wait already batches what arrives during a turn.
+  2026-11-04. What arrives during a turn is carried by the next pass.
 
 Every decision is one line in inbox/.wakes.log.
 
@@ -1588,11 +1588,10 @@ def entregar_aviso(db, root, pm, sid: str, texto: str, send) -> bool:
 
 def run(root: str, pm: str, wait: float | None = None, poll: float | None = None, send=None) -> str:
     """Wake pm's session while new unread ids arrive. Returns the last decision logged."""
-    u = umbrales.leer(root)  # seconds to wait for a busy session before giving up
-    if wait is None:
-        wait = u["opencode_wait_s"]
-    if poll is None:
-        poll = u["opencode_poll_s"]
+    # `wait`/`poll` se conservan por compatibilidad con los llamados
+    # existentes, pero ya no se usan: DESPERTAR-SIN-ESPERA (dueno 2026-11-24)
+    # registra `busy: <sid>` y termina sin dormir, asi que no hay espera que
+    # resolver de umbrales ni intervalo que pasar al nucleo.
     if send is None:
         send = send_prompt
     with nucleo.candado_buzon(root, pm) as libre:
@@ -1604,11 +1603,11 @@ def run(root: str, pm: str, wait: float | None = None, poll: float | None = None
             return "nothing new unread"
         db = sqlite3.connect(f"file:{DB}?mode=ro", uri=True)
         try:
-            return _loop(db, root, pm, wait, poll, send)
+            return _loop(db, root, pm, send)
         finally:
             db.close()
 
-def _loop(db, root, pm, wait, poll, send) -> str:
+def _loop(db, root, pm, send) -> str:
     script = os.path.abspath(inbox.__file__)
 
     def tras(sid: str) -> str | None:
@@ -1634,8 +1633,7 @@ def _loop(db, root, pm, wait, poll, send) -> str:
                                     " on this mailbox"),
         observar_ronda=lambda msgs: wake_nucleo._stale_bloqueos(root, pm, msgs),
         avisar_sin_sesion=lambda msgs: wake_nucleo._notify_po_bloqueo(root, pm, msgs, "skipped sin sesión"),
-        tras_entregar=tras,
-        espera=wait, intervalo=poll, dormir=time.sleep, ahora=time.monotonic)
+        tras_entregar=tras)
 
 def activos(repo: str, minutes: float | None = None, db_path: str = DB, at: float | None = None) -> list[str]:
     """One line per session of repo with activity in the last minutes, newest first.
