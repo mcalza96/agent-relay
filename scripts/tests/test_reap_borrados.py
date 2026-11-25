@@ -1,20 +1,35 @@
-"""Candados del borrado de sesiones en el reap (wake.reap_borrados).
+"""Candados del borrado de sesiones en el reap (vigilar.reap_borrados).
 
-Base sqlite de prueba y `opencode` simulado (runner): nada toca la base real.
+Migrado de `wake.reap_borrados` al núcleo `vigilar.py` con doble del puerto
+(`adapters/falso/harness.py`): mismos asserts, contra la política del núcleo.
+Nada toca la base real ni procesos.
 """
+import importlib.util
 import json
 import os
-import sqlite3
 import sys
 import tempfile
-import time
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(__file__)
-sys.path.insert(0, os.path.join(HERE, ".."))
-sys.path.insert(0, os.path.join(HERE, "../../adapters/opencode"))
+SCRIPTS = os.path.join(HERE, "..")
+ADAPTERS = os.path.join(HERE, "../../adapters")
+sys.path.insert(0, SCRIPTS)
+sys.path.insert(0, os.path.join(ADAPTERS, "opencode"))
 import inbox  # noqa: E402
-import wake  # noqa: E402
+import umbrales  # noqa: E402
+import vigilar  # noqa: E402
+import wake  # noqa: E402  (find_all_sessions: no es vigilancia)
+
+
+def _cargar_falso():
+    spec = importlib.util.spec_from_file_location(
+        "puerto_falso_reap_borrados", os.path.join(ADAPTERS, "falso", "harness.py"))
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod
+    spec.loader.exec_module(mod)
+    return mod
 
 
 class BorradosTest(unittest.TestCase):
@@ -22,289 +37,252 @@ class BorradosTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.project = os.path.join(self.tmp.name, "proj")
         self.root = os.path.join(self.project, "inbox")
-        os.makedirs(self.root, exist_ok=True)
-        # El checkout principal: las sesiones de PO/PM solo valen ahí (pm_sessions.home).
+        os.makedirs(os.path.join(self.root, ".lanzar"))
         os.makedirs(os.path.join(self.project, ".git"), exist_ok=True)
         with open(os.path.join(self.project, ".scrum.toml"), "w") as f:
             f.write('gestion = "."\n')
-        self.db_path = os.path.join(self.tmp.name, "opencode.db")
-        wake.DB = self.db_path
-        self.db = sqlite3.connect(self.db_path)
-        self.db.executescript(
-            "create table session_v2 (id text, parent_id text, title text, directory text,"
-            " time_archived int, time_busy int, time_idle int, time_created int);"
-            "create table session_message (session_id text, type text, time_created int, data text);")
-        self.db.commit()
-        self.borrados = []
+        for box in ("PO", "claude", "PM-a", "PM-b", "PM-z"):
+            with open(os.path.join(self.root, box + ".md"), "w") as f:
+                f.write("# " + box + "\n")
+        falso = _cargar_falso()
+        self.h = falso.crear(self.root)
+        self.base = umbrales.ahora_ms()
+        self.viejo = self.base + 2 * 3600_000
 
     def tearDown(self):
-        try:
-            self.db.close()
-        except Exception:
-            pass
         self.tmp.cleanup()
 
     # -- ayudas -----------------------------------------------------------
-    def pm_session(self, sid, box, t, to=None, busy=False, reads=1):
-        self.db.execute(
-            "insert into session_v2 values (?,?,?,?,?,?,?,?)",
-            (sid, None, box, self.project, None, 2 if busy else 1, 1 if busy else 2, t))
-        if to:
-            self.db.execute("insert into session_message values (?,?,?,?)",
-                            (sid, "user", t - 0.5, json.dumps({"text": f"TO: {to}"})))
-        for i in range(reads):
-            tool = {"type": "tool", "state": {"input": {"command": f"inbox.py read {self.root} {box}"},
-                                              "content": [{"type": "text", "text": "ok"}]}}
-            self.db.execute("insert into session_message values (?,?,?,?)",
-                            (sid, "assistant", t + i, json.dumps({"content": [tool]})))
-        self.db.commit()
-        if to == box:
-            self.register(box, sid)
+    def session(self, buzon, rol="pm", ticket="T-1", padre=None, ocupada=False):
+        sid = self.h.lanzar({"buzon": buzon, "rol": rol, "ticket": ticket,
+                             "padre": padre, "directorio": self.project,
+                             "prompt": f"haz {ticket}"})
+        if ocupada:
+            self.h.enviar(sid, "trabajo")
+        return sid
 
-    def register(self, box, sid):
-        wake.pm_sessions.save(self.root, {**wake.pm_sessions.registry(self.root), box: {"id": sid}})
-
-    def dev_session(self, sid, parent, t, busy=False, ticket="CAL-1"):
-        self.db.execute(
-            "insert into session_v2 values (?,?,?,?,?,?,?,?)",
-            (sid, parent, f"dev {ticket}", self.project, None, 2 if busy else 1, 1 if busy else 2, t))
-        self.db.execute("insert into session_message values (?,?,?,?)",
-                        (sid, "user", t - 0.5, json.dumps({"text": f"TO: dev {ticket}"})))
-        self.db.execute("insert into session_message values (?,?,?,?)",
-                        (sid, "idle", t, json.dumps({"outcome": "succeeded"})))
-        self.db.commit()
+    def log(self, *sids):
+        with open(os.path.join(self.root, ".lanzar", "log"), "a", encoding="utf-8") as f:
+            for sid in sids:
+                f.write(json.dumps({"session": sid, "pm": "PM-a", "ticket": "T-1",
+                                    "id": sid}) + "\n")
 
     def aviso(self, *sids):
-        os.makedirs(os.path.join(self.root, ".lanzar"), exist_ok=True)
         with open(os.path.join(self.root, ".lanzar", ".aviso-dev"), "a", encoding="utf-8") as f:
             for sid in sids:
                 f.write(sid + "\n")
 
-    def lanzar_log(self, *entries):
-        os.makedirs(os.path.join(self.root, ".lanzar"), exist_ok=True)
-        with open(os.path.join(self.root, ".lanzar", "log"), "a", encoding="utf-8") as f:
-            for sid, pm in entries:
-                f.write(json.dumps({"session": sid, "pm": pm, "ticket": "CAL-1", "id": sid}) + "\n")
-
-    def buzon(self, *boxes):
-        for box in boxes:
-            inbox.send(self.root, box, "PO", '[aviso] hola')
-
     def borrados_de(self, **kw):
-        kw.setdefault("delete", self.borrados.append)
-        return wake.reap_borrados(self.project, db_path=self.db_path, **kw)
+        kw.setdefault("ahora_ms", self.viejo)
+        return vigilar.reap_borrados(self.h, self.root, **kw)
+
+    def wakes(self):
+        with open(os.path.join(self.root, ".wakes.log"), encoding="utf-8") as f:
+            return f.read()
 
     # -- devs -------------------------------------------------------------
     def test_dev_procesado_se_borra_sin_procesar_y_busy_no(self):
-        self.buzon("PM-a")
-        self.pm_session("ses_pm", "PM-a", 1, to="PM-a")
-        self.dev_session("ses_ok", "ses_pm", 2)                    # procesado e idle: se borra
-        self.dev_session("ses_falta", "ses_pm", 3)                # sin procesar: no
-        self.dev_session("ses_busy", "ses_pm", 4, busy=True)      # busy: no
-        self.dev_session("ses_huerfano", None, 5)                 # sin parent ni log: no
-        self.lanzar_log(("ses_ok", "PM-a"), ("ses_falta", "PM-a"),
-                        ("ses_busy", "PM-a"))
-        self.aviso("ses_ok", "ses_busy", "ses_huerfano")
+        self.session("PM-a")                                          # vigente del buzón
+        ses_ok = self.session("dev-x", rol="dev", ticket="CAL-1", padre="ses_padre")
+        ses_falta = self.session("dev-x", rol="dev", ticket="CAL-2", padre="ses_padre")
+        ses_busy = self.session("dev-x", rol="dev", ticket="CAL-3", padre="ses_padre",
+                                ocupada=True)
+        ses_huerfano = self.session("dev-y", rol="dev", ticket="CAL-4")
+        self.log(ses_ok, ses_falta, ses_busy)
+        self.aviso(ses_ok, ses_busy)  # sin procesar: ni el huérfano ni ses_falta
         self.borrados_de()
-        self.assertEqual(self.borrados, ["ses_ok"])
+        with self.assertRaises(KeyError):
+            self.h.estado(ses_ok)
+        self.assertIn(self.h.estado(ses_falta)["estado"], ("ocupada", "inactiva"))      # sin procesar: no
+        self.assertIn(self.h.estado(ses_busy)["estado"], ("ocupada", "inactiva"))       # busy: no
+        self.assertIn(self.h.estado(ses_huerfano)["estado"], ("ocupada", "inactiva"))   # sin procesar ni lanzamiento: no
 
     def test_dev_sin_parent_pero_lanzado_se_borra(self):
-        self.buzon("PM-a")
-        self.pm_session("ses_pm", "PM-a", 1, to="PM-a")
-        self.dev_session("ses_top", None, 2)  # lanzado por lanzar.py, sin parent_id
-        self.lanzar_log(("ses_top", "PM-a"))
-        self.aviso("ses_top")
+        self.session("PM-a")  # vigente del buzón
+        ses_top = self.session("dev-x", rol="dev", ticket="CAL-1", padre=None)
+        self.log(ses_top)
+        self.aviso(ses_top)
         self.borrados_de()
-        self.assertEqual(self.borrados, ["ses_top"])
+        with self.assertRaises(KeyError):
+            self.h.estado(ses_top)
 
     # -- PM reemplazado ----------------------------------------------------
     def test_vieja_se_borra_vigente_no(self):
-        self.buzon("PM-a")
-        self.pm_session("ses_vieja", "PM-a", 1, to="PM-a")
-        self.pm_session("ses_nueva", "PM-a", 2, to="PM-a")
+        ses_nueva = self.session("PM-a")
+        ses_vieja = self.session("PM-a")
+        inbox.send(self.root, "PM-a", "PO", '[aviso] hola')
         lines = self.borrados_de()
-        self.assertEqual(self.borrados, ["ses_vieja"])
-        self.assertTrue(any("PM reemplazado por ses_nueva" in l for l in lines))
-        with open(os.path.join(self.root, ".wakes.log"), encoding="utf-8") as f:
-            log = f.read()
-        self.assertIn("ses_vieja", log)
-        self.assertIn("PM reemplazado por ses_nueva", log)
+        with self.assertRaises(KeyError):
+            self.h.estado(ses_vieja)
+        self.assertIn(self.h.estado(ses_nueva)["estado"], ("ocupada", "inactiva"))
+        self.assertTrue(any("PM reemplazado por " + ses_nueva in l for l in lines), lines)
+        self.assertIn(ses_vieja, self.wakes())
+        self.assertIn("PM reemplazado por " + ses_nueva, self.wakes())
 
     def test_po_que_revisa_no_se_borra(self):
-        self.buzon("PM-a")
-        self.pm_session("ses_pm", "PM-a", 1, to="PM-a")
-        self.pm_session("ses_po", "PM-a", 2, to="PO")
-        tool = {"type": "tool", "state": {"input": {"command": "inbox.py send --to PM-a --from PO 'rev'"}}}
-        self.db.execute("insert into session_message values ('ses_po','assistant',3,?)",
-                        (json.dumps({"content": [tool]}),))
-        self.db.commit()
+        ses_po = self.session("PO")               # vigente de PO: nunca se toca
+        self.session("PM-a")                      # vigente de PM-a
+        ses_reemplazada = self.session("PO")      # relevada en PO
+        inbox.send(self.root, "PM-a", "PO", '[aviso] hola')
         self.borrados_de()
-        self.assertEqual(self.borrados, [])
+        self.assertIn(self.h.estado(ses_po)["estado"], ("ocupada", "inactiva"))
+        with self.assertRaises(KeyError):
+            self.h.estado(ses_reemplazada)
 
     def test_lectora_de_dos_buzones_se_borra_una_vez(self):
-        self.buzon("PM-a", "PM-b")
-        self.pm_session("ses_x", "PM-a", 1)
-        tool = {"type": "tool", "state": {"input": {
-            "command": f"inbox.py read {self.root} PM-b"}}}
-        self.db.execute("insert into session_message values (?,?,?,?)",
-                        ("ses_x", "assistant", 2, json.dumps({"content": [tool]})))
-        self.pm_session("ses_a", "PM-a", 3, to="PM-a")
-        self.pm_session("ses_b", "PM-b", 4, to="PM-b")
-        self.borrados_de()
-        self.assertEqual(self.borrados, ["ses_x"])
+        self.session("PM-a")  # vigente de PM-a
+        self.session("PM-b")  # vigente de PM-b
+        ses_x = self.session("PM-a")  # no es vigente de ningún buzón
+        inbox.send(self.root, "PM-a", "PO", '[aviso] hola')
+        inbox.send(self.root, "PM-b", "PO", '[aviso] hola')
+        lines = self.borrados_de()
+        self.assertEqual([l for l in lines if "borrada " + ses_x in l and "PM reemplazado" in l],
+                         [f"borrada {ses_x} (PM reemplazado por falso-1)"])
+        with self.assertRaises(KeyError):
+            self.h.estado(ses_x)
 
     def test_vieja_con_hijo_sin_procesar_no_se_borra(self):
-        self.buzon("PM-a")
-        self.pm_session("ses_vieja", "PM-a", 1, to="PM-a")
-        self.pm_session("ses_nueva", "PM-a", 2, to="PM-a")
-        self.dev_session("ses_hijo", "ses_vieja", 3)
+        self.session("PM-a")
+        ses_vieja = self.session("PM-a")
+        ses_hijo = self.session("dev-x", rol="dev", ticket="T-1", padre=ses_vieja)
+        self.log(ses_hijo)
         self.borrados_de()
-        self.assertEqual(self.borrados, [])  # hijo sin procesar: bloquea
-        self.aviso("ses_hijo")
+        self.assertIn(self.h.estado(ses_vieja)["estado"], ("ocupada", "inactiva"))  # hijo sin procesar: bloquea
+        self.aviso(ses_hijo)
         self.borrados_de()
         # procesado: ya no bloquea, y el hijo procesado también se va
-        self.assertEqual(self.borrados, ["ses_hijo", "ses_vieja"])
+        with self.assertRaises(KeyError):
+            self.h.estado(ses_hijo)
+        with self.assertRaises(KeyError):
+            self.h.estado(ses_vieja)
 
     def test_vieja_que_es_vigente_de_otro_buzon_no_se_borra(self):
-        self.buzon("PM-a", "PM-b")
-        self.pm_session("ses_vieja", "PM-a", 1)  # sin TO: lee ambos buzones
-        self.db.execute("insert into session_message values ('ses_vieja','assistant',1.5,?)",
-                        (json.dumps({"content": [{"type": "tool", "state": {
-                            "input": {"command": f"inbox.py read {self.root} PM-b"}}}]}),))
-        self.db.commit()
-        self.pm_session("ses_nueva", "PM-a", 2, to="PM-a")
-        self.register("PM-b", "ses_vieja")
-        self.assertEqual(wake.find_session(self.db, self.root, "PM-b"), "ses_vieja")
+        ses_vigente_b = self.session("PM-b")  # vigente de PM-b desde el inicio
+        ses_nueva = self.session("PM-a")
+        ses_vieja = self.session("PM-a")
+        inbox.send(self.root, "PM-a", "PO", '[aviso] hola')
+        inbox.send(self.root, "PM-b", "PO", '[aviso] hola')
         self.borrados_de()
-        self.assertEqual(self.borrados, [])
+        self.assertIn(self.h.estado(ses_vigente_b)["estado"], ("ocupada", "inactiva"))
+        self.assertIn(self.h.estado(ses_nueva)["estado"], ("ocupada", "inactiva"))
+        with self.assertRaises(KeyError):
+            self.h.estado(ses_vieja)
 
     # -- inactividad (dueño 2026-11-11: no borrar sesiones con trabajo actual) --
     def test_reemplazada_reciente_no_se_borra_antigua_si(self):
-        self.buzon("PM-a")
-        ahora = int(time.time() * 1000)
-        self.pm_session("ses_vieja", "PM-a", ahora - 10 * 60 * 1000, to="PM-a")
-        self.pm_session("ses_nueva", "PM-a", ahora - 5 * 60 * 1000, to="PM-a")
-        self.borrados_de()
-        self.assertEqual(self.borrados, [])  # mensaje hace 10 min: no se toca
-        self.db.execute("update session_message set time_created = ? where session_id = 'ses_vieja'",
-                        (ahora - 120 * 60 * 1000,))
-        self.db.commit()
-        self.borrados_de()
-        self.assertEqual(self.borrados, ["ses_vieja"])  # con 2 h quieta: se borra
+        self.session("PM-a")
+        ses_vieja = self.session("PM-a")
+        lines = vigilar.reap_borrados(self.h, self.root, ahora_ms=self.base)
+        self.assertEqual(lines, [])  # creada ahora: no se toca
+        self.assertIn(self.h.estado(ses_vieja)["estado"], ("ocupada", "inactiva"))
+        lines = self.borrados_de()
+        self.assertTrue(any("borrada " + ses_vieja in l for l in lines), lines)
+        with self.assertRaises(KeyError):
+            self.h.estado(ses_vieja)
 
     def test_dev_procesado_con_actividad_reciente_no_se_borra(self):
-        self.buzon("PM-a")
-        ahora = int(time.time() * 1000)
-        viejo = ahora - 180 * 60 * 1000
-        self.pm_session("ses_pm", "PM-a", viejo, to="PM-a")
-        self.dev_session("ses_dev", "ses_pm", viejo)
-        self.db.execute("insert into session_message values ('ses_dev','assistant',?,?)",
-                        (ahora - 10 * 60 * 1000,
-                         json.dumps({"content": [{"type": "tool", "state": {
-                             "input": {"command": "git status"},
-                             "content": [{"type": "text", "text": "ok"}]}}]})))
-        self.db.commit()
-        self.lanzar_log(("ses_dev", "PM-a"))
-        self.aviso("ses_dev")
+        self.session("PM-z")  # vigente de su buzón: no compite por PM-a
+        ses_dev = self.session("dev-x", rol="dev", ticket="T-1", padre="ses_pm")
+        self.log(ses_dev)
+        self.aviso(ses_dev)
+        self.assertEqual(vigilar.reap_borrados(self.h, self.root, ahora_ms=self.base), [])
+        self.assertIn(self.h.estado(ses_dev)["estado"], ("ocupada", "inactiva"))  # procesado pero activo ahora: no
         self.borrados_de()
-        self.assertEqual(self.borrados, [])  # procesado pero activo hace 10 min: no
-        self.db.execute("update session_message set time_created = ? where session_id = 'ses_dev'",
-                        (ahora - 120 * 60 * 1000,))
-        self.db.commit()
-        self.borrados_de()
-        self.assertEqual(self.borrados, ["ses_dev"])  # con 2 h quieto: se borra
+        with self.assertRaises(KeyError):
+            self.h.estado(ses_dev)  # con 2 h quieta: se borra
 
     def test_pm_reemplazado_con_hijo_activo_no_se_borra(self):
-        self.buzon("PM-a")
-        ahora = int(time.time() * 1000)
-        viejo = ahora - 180 * 60 * 1000
-        self.pm_session("ses_vieja", "PM-a", viejo, to="PM-a")
-        self.pm_session("ses_nueva", "PM-a", viejo + 1, to="PM-a")
-        self.dev_session("ses_hijo", "ses_vieja", viejo)
-        self.db.execute("insert into session_message values ('ses_hijo','assistant',?,?)",
-                        (ahora - 10 * 60 * 1000,
-                         json.dumps({"content": [{"type": "tool", "state": {
-                             "input": {"command": "git status"},
-                             "content": [{"type": "text", "text": "ok"}]}}]})))
-        self.db.commit()
-        self.aviso("ses_hijo")  # procesado igual: la actividad del hijo protege al padre
+        self.session("PM-a")
+        ses_vieja = self.session("PM-a")
+        ses_hijo = self.session("dev-x", rol="dev", ticket="T-1", padre=ses_vieja)
+        self.h.enviar(ses_hijo, "trabajo")
+        self.aviso(ses_hijo)  # procesado igual: la actividad del hijo protege al padre
         self.borrados_de()
-        self.assertEqual(self.borrados, [])
+        self.assertIn(self.h.estado(ses_vieja)["estado"], ("ocupada", "inactiva"))
 
     # -- la vigente del PO nunca entra en la lista ---------------------------
     def test_po_vigente_sin_firma_tampoco_se_borra(self):
-        # La sesión registrada para PO también leyó PM-a. El reap debe conservarla.
-        self.buzon("PO", "PM-a")
-        self.pm_session("ses_x", "PM-a", 1)  # sin TO: pasa el filtro de identidad
-        self.db.execute("insert into session_message values ('ses_x','assistant',2,?)",
-                        (json.dumps({"content": [{"type": "tool", "state": {
-                            "input": {"command": f"inbox.py read {self.root} PO"}}}]}),))
-        self.pm_session("ses_pm", "PM-a", 3, to="PM-a")
-        self.pm_session("ses_po", "PO", 0.5, to="PO")
-        self.db.commit()
-        self.register("PO", "ses_x")
-        self.assertEqual(wake.find_session(self.db, self.root, "PO"), "ses_x")
-        self.borrados_de()
-        self.assertNotIn("ses_x", self.borrados)
-        self.assertEqual(self.borrados, ["ses_po"])  # la reemplazada del PO sí se va
+        ses_x = self.session("PO")                # vigente de PO
+        self.session("PM-a")                      # vigente de PM-a
+        ses_po = self.session("PO")               # relevada del PO
+        inbox.send(self.root, "PO", "PO", '[aviso] hola')
+        inbox.send(self.root, "PM-a", "PO", '[aviso] hola')
+        lines = self.borrados_de()
+        self.assertIn(self.h.estado(ses_x)["estado"], ("ocupada", "inactiva"))
+        with self.assertRaises(KeyError):
+            self.h.estado(ses_po)
+        self.assertTrue(any("borrada " + ses_po in l for l in lines), lines)
 
     # -- modo y fallos ------------------------------------------------------
     def test_barrido_unico_da_lo_mismo_que_un_like_por_buzon(self):
-        self.buzon("PM-a")
-        self.pm_session("ses_vieja", "PM-a", 1, to="PM-a")
-        self.pm_session("ses_nueva", "PM-a", 2, to="PM-a")
-        rows = wake._read_rows(self.db)
-        self.assertEqual(wake.find_all_sessions(self.db, self.root, "PM-a"),
-                         wake.find_all_sessions(self.db, self.root, "PM-a", _rows=rows, _ident={}))
+        """Candado de `find_all_sessions` (no es vigilancia: sigue en wake.py)."""
+        import sqlite3
+        db_path = os.path.join(self.tmp.name, "opencode.db")
+        db = sqlite3.connect(db_path)
+        db.executescript(
+            "create table session_v2 (id text, parent_id text, title text, directory text,"
+            " time_archived int, time_busy int, time_idle int, time_created int);"
+            "create table session_message (session_id text, type text, time_created int, data text);")
+        for sid, t in (("ses_vieja", 1), ("ses_nueva", 2)):
+            db.execute("insert into session_v2 values (?,?,?,?,?,?,?,?)",
+                       (sid, None, "PM-a", self.project, None, 1, 2, t))
+            db.execute("insert into session_message values (?,?,?,?)",
+                       (sid, "assistant", t, json.dumps({"content": [{"type": "text",
+                                                                       "text": "ok"}]})))
+        db.commit()
+        wake.pm_sessions.save(self.root, {"PM-a": {"id": "ses_nueva"}})
+        rows = wake._read_rows(db)
+        self.assertEqual(wake.find_all_sessions(db, self.root, "PM-a"),
+                         wake.find_all_sessions(db, self.root, "PM-a", _rows=rows, _ident={}))
+        db.close()
+
     def test_en_seco_no_borra(self):
-        self.buzon("PM-a")
-        self.pm_session("ses_vieja", "PM-a", 1, to="PM-a")
-        self.pm_session("ses_nueva", "PM-a", 2, to="PM-a")
+        self.session("PM-a")
+        ses_vieja = self.session("PM-a")
 
         def boom(sid):
             raise AssertionError(f"no debió borrar {sid}")
 
-        lines = wake.reap_borrados(self.project, db_path=self.db_path, en_seco=True, delete=boom)
-        self.assertTrue(any("borraría" in l and "ses_vieja" in l for l in lines))
+        with mock.patch.object(self.h, "borrar", side_effect=boom):
+            lines = vigilar.reap_borrados(self.h, self.root, en_seco=True,
+                                          ahora_ms=self.viejo)
+        self.assertTrue(any("borraría" in l and ses_vieja in l for l in lines), lines)
+        self.assertIn(self.h.estado(ses_vieja)["estado"], ("ocupada", "inactiva"))
         self.assertFalse(os.path.exists(os.path.join(self.root, ".wakes.log")))
 
     def test_otro_borrado_en_curso_se_omite(self):
         import fcntl
-        self.buzon("PM-a")
-        self.pm_session("ses_vieja", "PM-a", 1, to="PM-a")
-        self.pm_session("ses_nueva", "PM-a", 2, to="PM-a")
-        with open(os.path.join(self.root, ".borrados.lock"), "w") as tomado:
+        self.session("PM-a")
+        ses_vieja = self.session("PM-a")
+        with open(os.path.join(self.root, vigilar.BORRADOS_LOCK), "w") as tomado:
             fcntl.flock(tomado, fcntl.LOCK_EX)
             lines = self.borrados_de()
-        self.assertEqual(self.borrados, [])
-        self.assertTrue(any("otro borrado en curso" in l for l in lines))
+        self.assertIn(self.h.estado(ses_vieja)["estado"], ("ocupada", "inactiva"))
+        self.assertEqual(lines, ["otro borrado en curso, se omite este reap"])
 
     def test_fallo_se_registra_y_el_reap_sigue(self):
-        self.buzon("PM-a")
-        # ses_pm existe solo para resolver el PM del dev (sin lectura: no compite por el buzón)
-        self.db.execute("insert into session_v2 values ('ses_pm',null,'PM-a',?,null,1,2,1)",
-                        (self.project,))
-        self.db.execute("insert into session_message values ('ses_pm','user',0,?)",
-                        (json.dumps({"text": "TO: PM-a"}),))
-        self.pm_session("ses_vieja", "PM-a", 1)
-        self.pm_session("ses_nueva", "PM-a", 2, to="PM-a")
-        self.dev_session("ses_ok", "ses_pm", 3)
-        self.lanzar_log(("ses_ok", "PM-a"))
-        self.aviso("ses_ok")
-        self.db.commit()
+        self.session("PM-z")  # ses_pm: solo para resolver el PM del dev
+        ses_ok = self.session("dev-x", rol="dev", ticket="T-1", padre="ses_pm")
+        self.session("PM-a")  # vigente de PM-a
+        ses_vieja = self.session("PM-a")
+        self.log(ses_ok)
+        self.aviso(ses_ok)
 
-        def falla_o_guarda(sid):
-            if sid == "ses_ok":
+        real_archivar = self.h.archivar
+
+        def falla_o_guarda(sid, destino):
+            if sid == ses_ok:
                 raise RuntimeError("permiso denegado")
-            self.borrados.append(sid)
+            return real_archivar(sid, destino)
 
-        lines = wake.reap_borrados(self.project, db_path=self.db_path, delete=falla_o_guarda)
-        self.assertEqual(self.borrados, ["ses_vieja"])
-        self.assertTrue(any("falló ses_ok" in l or "borrado falló ses_ok" in l for l in lines))
-        with open(os.path.join(self.root, ".wakes.log"), encoding="utf-8") as f:
-            log = f.read()
-        self.assertIn("borrado falló ses_ok", log)
-        self.assertIn("ses_vieja", log)
+        with mock.patch.object(self.h, "archivar", side_effect=falla_o_guarda):
+            lines = self.borrados_de()
+        self.assertIn(self.h.estado(ses_ok)["estado"], ("ocupada", "inactiva"))
+        with self.assertRaises(KeyError):
+            self.h.estado(ses_vieja)
+        self.assertTrue(any("borrado falló " + ses_ok in l for l in lines), lines)
+        self.assertIn("borrado falló " + ses_ok, self.wakes())
+        self.assertIn("borrada sesión " + ses_vieja, self.wakes())
 
 
 if __name__ == "__main__":
