@@ -690,19 +690,9 @@ def lanzar(root: str, pm: str, ticket: str, prompt: str, sender: str | None = No
         if linea:
             data["linea"] = linea
         write_request(path, data)
-        # Un relanzamiento reemplaza la entrega anterior del ticket: sin esto el recibo viejo queda
-        # en `delivered` para siempre (2026-11-10: 9 de 37 entregas abiertas eran intentos superados).
-        if retry:
-            for e in previous:
-                old = os.path.join(qdir, f"{e.get('id')}.delivery")
-                try:
-                    with open(old, encoding="utf-8") as f:
-                        receipt = json.load(f)
-                except (OSError, ValueError):
-                    continue
-                if receipt.get("status") == "delivered":
-                    receipt.update(status="superseded", superseded_by=uniq)
-                    write_request(old, receipt)
+        # SUPERSEDE-AL-ENTREGAR: el relanzamiento NO toca la entrega anterior. La transición a
+        # `superseded` la hace `dw.entrega.completar` cuando la nueva ronda entrega; si se descarta
+        # sin entregar, la anterior sigue `delivered` y su PR conserva los pedidos.
         return uniq
 
 
