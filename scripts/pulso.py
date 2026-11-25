@@ -340,6 +340,23 @@ class Pulso:
                          "pedidos_varados": self._varados}
 
     # --- foto ---
+    def ultima_carga(self) -> dict:
+        """La fila completa de `carga.jsonl` más nueva vista por este `Pulso`.
+
+        No abre nada: sale del mismo cursor de `carga` que ya drena `foto()`.
+        Sin productor devuelve solo `cubierto=False` y `registro="carga"`; el
+        panel decide entonces qué campos mostrar como CIEGO.
+        """
+        if self._ultima_carga is None:
+            return {"cubierto": False, "registro": "carga"}
+        t, ev = self._ultima_carga
+        fila = {clave: valor for clave, valor in ev.items()
+                if clave not in ("fuente", "t")}
+        fila["t"] = t
+        fila["cubierto"] = True
+        fila["registro"] = None
+        return fila
+
     def foto(self) -> dict:
         self._actualizar_estado()
         for fuente, cursor in self.cursores.items():
