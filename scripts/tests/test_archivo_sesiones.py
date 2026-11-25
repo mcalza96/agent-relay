@@ -1,9 +1,11 @@
 """DREAM-F1: archivo + métricas antes del borrado (chokepoint _borrar_sesion).
 
-Base sqlite de prueba y `delete` simulado: nada toca la base real.
+La base sqlite es solo el fixture del adapter; el núcleo recibe datos neutrales
+del puerto y es dueño de los dos archivos que se escriben. Nada toca la base real.
 """
 import datetime
 import gzip
+import importlib.util
 import json
 import os
 import sqlite3
@@ -18,11 +20,13 @@ sys.path.insert(0, os.path.join(HERE, "../../adapters/opencode"))
 import archivo_sesiones  # noqa: E402
 import wake  # noqa: E402
 
+_spec = importlib.util.spec_from_file_location(
+    "puerto_opencode_archivo", os.path.join(HERE, "../../adapters/opencode/harness.py"))
+_harness = importlib.util.module_from_spec(_spec)
+sys.modules["puerto_opencode_archivo"] = _harness
+_spec.loader.exec_module(_harness)
+
 T0 = 1795019000000  # ms fijos: el fixture es determinista en cualquier TZ
-
-
-def _msg(mid, sid, tipo, t, data):
-    return (mid, sid, tipo, 0, t, t, json.dumps(data, ensure_ascii=False))
 
 
 class Base(unittest.TestCase):
@@ -56,11 +60,17 @@ class Base(unittest.TestCase):
     def mensaje(self, sid, tipo, t, data):
         self.seq += 1
         self.db.execute("insert into session_message values (?,?,?,?,?,?,?)",
-                        _msg(f"m{self.seq}", sid, tipo, t, data))
+                        (f"m{self.seq}", sid, tipo, self.seq, t, t,
+                         json.dumps(data, ensure_ascii=False)))
         self.db.commit()
 
     def usuario(self, sid, texto, t=T0):
         self.mensaje(sid, "user", t, {"text": texto, "time": {"created": t}})
+
+    def neutral(self, sid):
+        """Lo que el puerto entrega: el adapter traduce su base al dato neutral."""
+        h = _harness.crear(self.root)
+        return h._datos_archivo(self.db, sid)
 
 
 def _tool(nombre, entrada, t0, t1, meta=None, contenido="ok"):
@@ -72,7 +82,7 @@ def _tool(nombre, entrada, t0, t1, meta=None, contenido="ok"):
 
 
 def fixture_metrica(base):
-    """Dev con 2 hijas... no: dev con métricas conocidas + padre PM."""
+    """Dev con métricas conocidas + padre PM."""
     base.sesion("ses_pm1", None, "PM-a",
                 "/tmp/x/.scrum-worktrees/costos/PM-a--1", t0=T0 - 1000)
     base.usuario("ses_pm1", "TO: PM-a lee el buzón", t=T0 - 1000)
@@ -142,7 +152,7 @@ class ArchivoAntesDeBorrarTest(Base):
         self.usuario("s1", "TO: dev T9 haz esto")
         borrados = []
 
-        def boom(db, raiz, sid):
+        def boom(sid, destino, h):
             raise RuntimeError("disco lleno")
 
         with self.assertRaises(RuntimeError):
@@ -155,7 +165,7 @@ class ArchivoAntesDeBorrarTest(Base):
         self.usuario("s1", "TO: dev T9 haz esto")
         borrados = []
         wake._borrar_sesion("s1", runner=borrados.append,
-                            archivo=archivo_sesiones.archivar,
+                            archivo=lambda sid, destino, h: h.archivar(sid, destino),
                             db_path=self.db_path, root=self.root)
         self.assertEqual(borrados, ["s1"])
         mes = datetime.datetime.fromtimestamp(T0 / 1000).astimezone().strftime("%Y-%m")
@@ -166,6 +176,7 @@ class ArchivoAntesDeBorrarTest(Base):
             filas = [json.loads(line) for line in f]
         self.assertEqual(len(filas), 1)
         self.assertEqual(filas[0]["gen_ai.conversation.id"], "s1")
+        self.assertEqual(set(filas[0]), set(archivo_sesiones.CAMPOS))
 
 
 class ArchivaHijasTest(Base):
@@ -175,14 +186,13 @@ class ArchivaHijasTest(Base):
         for h in ("hija1", "hija2"):
             self.sesion(h, "padre", "sub", "/tmp/x/p", t0=T0 + 10)
             self.usuario(h, "hola")
-        fila = archivo_sesiones.archivar(self.db, self.gestion, "padre")
+        fila = archivo_sesiones.archivar(self.neutral("padre"), self.gestion, "padre")
         self.assertEqual(fila["gen_ai.conversation.id"], "padre")
         with gzip.open(os.path.join(self.gestion, fila["archivo"]), "rt",
                        encoding="utf-8") as gz:
             lineas = [json.loads(line) for line in gz]
-        sesiones = [l["fila"]["id"] for l in lineas if l["tabla"] == "session_v2"]
+        sesiones = [l["fila"]["id"] for l in lineas if l["tabla"] == "sesion"]
         self.assertEqual(sorted(sesiones), ["hija1", "hija2", "padre"])
-        # sin razonamiento cifrado en el archivo
         self.assertNotIn("reasoningEncryptedContent", "\n".join(
             json.dumps(l) for l in lineas))
 
@@ -190,8 +200,9 @@ class ArchivaHijasTest(Base):
 class FilaMetricasTest(Base):
     def test_fila_desde_fixture_es_exacta(self):
         fixture_metrica(self)
-        fila = archivo_sesiones.metricas(self.db, "ses_dev1")
+        fila = archivo_sesiones.metricas(self.neutral("ses_dev1"))
         self.assertEqual(fila, fila_esperada())
+        self.assertEqual(set(fila), set(archivo_sesiones.CAMPOS))
 
 
 class EscalaTest(Base):
@@ -214,8 +225,9 @@ class EscalaTest(Base):
                 ],
                 "tokens": {"input": 500, "output": 300, "reasoning": 100,
                            "cache": {"read": 200}}})
+        datos = self.neutral("grande")
         t0 = time.perf_counter()
-        fila = archivo_sesiones.archivar(self.db, self.gestion, "grande")
+        fila = archivo_sesiones.archivar(datos, self.gestion, "grande")
         dt = time.perf_counter() - t0
         print(f"\narchivar 300 turnos/600 tools: {dt:.3f} s")
         self.assertEqual(fila["gen_ai.invoke_agent.tool_calls"], 600)

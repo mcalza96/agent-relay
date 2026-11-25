@@ -22,6 +22,7 @@ import inbox  # noqa: E402
 # adapters/opencode al frente: `lanzar` es el núcleo parcheado por el adapter,
 # no el de scripts/ (que no define `_reconcile_claims` y rompe módulos después).
 import lanzar  # noqa: E402
+import test_inbox  # noqa: E402  (doble del puerto, mismo que en test_inbox)
 import umbrales  # noqa: E402 (UMBRALES-UNICO: unico lugar de los dp_*)
 
 TZ = datetime.timezone(datetime.timedelta(hours=-3))
@@ -77,6 +78,7 @@ class DPTest(unittest.TestCase):
             f.write("# STATUS Q\n\n" + STATUS_HEAD
                     + "| QQ-0 base | pm/a | — | closed 2026-11-19 | — | — | 2026-11-19 |\n")
         self.db = os.path.join(self.tmp.name, "opencode.db")
+        test_inbox.patch_puerto(self, self.db)
         # PEDIDO-SIN-RECIBO: sin recibo solo cuenta si el dev sigue vivo según
         # el cupo. Los lanzamientos de este fixture son devs vivos (doble del
         # puerto), para que el choque de línea abierta siga siendo el caso vivo;
@@ -385,6 +387,7 @@ class OportunidadesTest(unittest.TestCase):
             f.write("# STATUS Q\n\n" + STATUS_HEAD
                     + "| QQ-0 base | pm/a | - | closed 2026-11-19 | - | - | 2026-11-19 |\n")
         self.db = os.path.join(self.tmp.name, "opencode.db")
+        test_inbox.patch_puerto(self, self.db)
 
     def tearDown(self):
         self.tmp.cleanup()

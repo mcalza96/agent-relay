@@ -7,8 +7,13 @@ sesion desechable real vive en el reporte, no aqui.
 import json
 import os
 import sys
+import types
 import tempfile
 import unittest
+from contextlib import redirect_stdout
+from io import StringIO
+from unittest import mock
+
 from integracion import salta_en_rapido
 
 HERE = os.path.dirname(__file__)
@@ -96,29 +101,6 @@ class DriverClaudeTest(unittest.TestCase):
         records[inbox.plain(PM)] = {"harness": "claude", "id": SID}
         with pm_sessions.locked(self.root):
             pm_sessions.save(self.root, records)
-
-    # encontrar_sesion
-
-    def test_sin_registro_no_hay_sesion(self):
-        self.escribe(user(1, "hola"))
-        self.assertIsNone(wake.encontrar_sesion(self.root, PM))
-
-    def test_registro_sin_transcript_no_hay_sesion(self):
-        self.registra()
-        self.assertIsNone(wake.encontrar_sesion(self.root, PM))
-
-    def test_registro_de_otro_harness_no_hay_sesion(self):
-        import pm_sessions
-        with pm_sessions.locked(self.root):
-            pm_sessions.save(self.root, {inbox.plain(PM): {"harness": "opencode",
-                                                           "id": SID}})
-        self.escribe(user(1, "hola"))
-        self.assertIsNone(wake.encontrar_sesion(self.root, PM))
-
-    def test_registro_mas_transcript_encuentra(self):
-        self.registra()
-        self.escribe(user(1, "hola"))
-        self.assertEqual(wake.encontrar_sesion(self.root, PM), SID)
 
     # ocupada: OR de pgrep y transcript
 
@@ -236,38 +218,25 @@ class DriverClaudeTest(unittest.TestCase):
         self.assertFalse(wake.entregar_aviso(self.root, PM, SID, "aviso",
                                              correr=lambda cmd: R()))
 
-    # run: registra busy y termina ante ocupada, sin esperar
+    # main: el bucle ya vive en el núcleo, el driver solo delega
 
-    def test_run_abandona_ocupada_con_linea_en_log(self):
-        self.registra()
-        self.escribe(user(1, "hola"))
-        inbox.send(self.root, PM, "lanzador", "[encargo] M-1 haz X")
-        orig = wake.sesion_ocupada
-        wake.sesion_ocupada = lambda sid, **kw: True  # noqa: E731
-        try:
-            self.assertEqual(wake.run(self.root, PM),
-                             f"busy: {SID}")
-        finally:
-            wake.sesion_ocupada = orig
-        with open(nucleo.ruta_log(self.root), encoding="utf-8") as f:
-            self.assertIn(f"busy: {SID}", f.read())
+    def test_main_delega_el_despertar_al_nucleo(self):
+        captura = StringIO()
+        nucleo_falso = types.SimpleNamespace(
+            despertar=mock.Mock(return_value=(0, "nothing new unread")))
+        with mock.patch.object(wake, "_nucleo_despertar", return_value=nucleo_falso), \
+                redirect_stdout(captura):
+            delegar = nucleo_falso.despertar
+            self.assertEqual(wake.main([self.root, PM]), 0)
+        delegar.assert_called_once_with(self.root, PM)
+        self.assertEqual(captura.getvalue(), "nothing new unread\n")
 
-    def test_run_entrega_a_inactiva_y_no_repite(self):
-        self.registra()
-        self.escribe(user(1, "hola"), asistant(1, "hola"))
-        inbox.send(self.root, PM, "lanzador", "[encargo] M-9 haz Y")
-        entregados = []
-        orig_entregar, orig_ocupada = wake.entregar_aviso, wake.sesion_ocupada
-        wake.sesion_ocupada = lambda sid, **kw: False  # noqa: E731
-        wake.entregar_aviso = lambda r, p, s, t: entregados.append((s, t)) or True  # noqa: E731
-        try:
-            self.assertEqual(wake.run(self.root, PM),
-                             "nothing new unread")
-        finally:
-            wake.entregar_aviso, wake.sesion_ocupada = orig_entregar, orig_ocupada
-        self.assertEqual(len(entregados), 1)
-        with open(nucleo.ruta_log(self.root), encoding="utf-8") as f:
-            self.assertIn(f"woke {SID}", f.read())
+    def test_main_reap_pasa_al_driver(self):
+        with mock.patch.object(wake.wake_nucleo, "repo_arg", return_value=self.root), \
+                mock.patch.object(wake.wake_nucleo, "mailbox_root", return_value=self.root), \
+                mock.patch.object(wake.vigilar, "ciclo") as ciclo:
+            self.assertEqual(wake.main(["--reap", self.root]), 0)
+        ciclo.assert_called_once()
 
 
 if __name__ == "__main__":
