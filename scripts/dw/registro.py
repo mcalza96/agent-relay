@@ -275,7 +275,6 @@ def _avisar_pr_al_po(root: str, entry: dict, data: dict) -> str | None:
     if pr_watch._already_delivered(Path(root), token):
         return None
     reporte = _reporte(entry)
-    mirar = _seccion(reporte, "Qué mirar con sesión")
     decisiones, _identificada = _decisiones_entrega(
         reporte, (data.get("commit"), data.get("pr_head")))
     if decisiones and re.fullmatch(r"(?i)ningun[ao]\.?", decisiones):
@@ -296,10 +295,9 @@ def _avisar_pr_al_po(root: str, entry: dict, data: dict) -> str | None:
         por_buzon.setdefault(buzones[firma], []).append(firma)
     mid = None
     for buzon, pedidas in por_buzon.items():
-        texto = "[encargo] " + linea_aviso_pr(entry, data, firmas=pedidas, reporte=reporte,
-                                    decisiones=decisiones, atrasada=aviso_atrasada,
-                                    token=token, alcance=alcance, mirar=mirar, root=root)
-        enviado = inbox.send(root, buzon, "registrar-pr", texto)
+        enviado = inbox.send(root, buzon, "registrar-pr", "[encargo] " + linea_aviso_pr(
+            entry, data, firmas=pedidas, reporte=reporte, decisiones=decisiones,
+            atrasada=aviso_atrasada, token=token, alcance=alcance))
         if mid is None:
             mid = enviado
     if ui is False:

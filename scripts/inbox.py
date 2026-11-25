@@ -1226,6 +1226,10 @@ def _linea_en_main(project: str, branch: str, base: str | None) -> str | None:
         return None
 
 
+def _orden_drop(gestion: str, t: str) -> str:
+    return f"python3 scripts/status.py marcar {gestion} {t} dropped --nota <porque>"
+
+
 def _oportunidades(root: str, gestion: str, today: datetime.datetime, db, estado: dict,
                    filas: list, previo: dict, lanz: list[dict] | None = None,
                    cupo: tuple[str, str] = ("", "")) -> tuple[list[str], list[str]]:
@@ -1246,15 +1250,13 @@ def _oportunidades(root: str, gestion: str, today: datetime.datetime, db, estado
             continue  # los bloqueos los reporta el aviso de cupo, con su motivo
         epic = por_ticket[t][0][0]
         if motivo is None:
-            items.append(
-                (f"lanzable: {t} ({epic}, {', '.join(item['files'])}). "
-                 f"Comando: python3 scripts/inbox.py lanzar {root} --pm {pm} --ticket {t} "
-                 f"--prompt <ruta-al-prompt> --repo <repo>", t))
+            items.append((f"lanzable: {t} ({epic}, {', '.join(item['files'])}). "
+                          f"Comando: python3 scripts/inbox.py lanzar {root} --pm {pm} --ticket {t} "
+                          f"--prompt <ruta-al-prompt> --repo <repo>", t))
         else:
-            items.append(
-                (f"sin archivos declarados: {t} ({epic}) no trae `## Files`, no es lanzable. "
-                 f"Accion: declara sus archivos en epic-*/tickets/{t}.md o muevelo a dropped: "
-                 f"python3 scripts/status.py marcar {gestion} {t} dropped --nota <porque>", t))
+            items.append((f"sin archivos declarados: {t} ({epic}) no trae `## Files`, no es lanzable. "
+                          f"Accion: declara sus archivos en epic-*/tickets/{t}.md o muevelo a dropped: "
+                          f"{_orden_drop(gestion, t)}", t))
 
     for ln in _lineas_abiertas(root):
         sha_main = _linea_en_main(ln.get("project") or "", ln.get("branch") or "", ln.get("base"))
@@ -1294,10 +1296,8 @@ def _oportunidades(root: str, gestion: str, today: datetime.datetime, db, estado
             if actual is None or actual[1] != reg.get("hash"):
                 continue
             quieto = (ahora - reg["visto"]) / umbrales.SEG_POR_MIN
-            items.append(
-                (f"plazo vencido: {ticket} ({actual[0]}) quieto hace {quieto:.0f} min pese a los "
-                 f"avisos a PO y claude. Accion: interven a mano (reasigna o cierra el ticket)",
-                 ticket))
+            items.append((f"plazo vencido: {ticket} ({actual[0]}) quieto hace {quieto:.0f} min pese a los "
+                          f"avisos a PO y claude. Accion: interven a mano (reasigna o cierra el ticket)", ticket))
 
     for item in lanz:
         t = item["ticket"]
@@ -1308,11 +1308,9 @@ def _oportunidades(root: str, gestion: str, today: datetime.datetime, db, estado
             estados = sorted({_estado(c).strip() for _, c in por_ticket[d]})
             if not all(_empieza(e, *OPO_TERMINAL) for e in estados):
                 continue
-            items.append(
-                (f"traba: {t} ({epic}) espera a {d} ({', '.join(estados)}), que no se va a "
-                 f"entregar. Accion: saca la dependencia o mueve {t} a dropped: "
-                 f"python3 scripts/status.py marcar {gestion} {t} dropped --nota <porque>",
-                 f"{t}<-{d}"))
+            items.append((f"traba: {t} ({epic}) espera a {d} ({', '.join(estados)}), que no se va a entregar. "
+                          f"Accion: saca la dependencia o mueve {t} a dropped: {_orden_drop(gestion, t)}",
+                          f"{t}<-{d}"))
 
     if not items and not quietas:
         lineas = ["oportunidades: ninguna"]
