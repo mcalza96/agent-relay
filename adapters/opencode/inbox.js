@@ -22,7 +22,7 @@
 // sobrevive al turno. Tope: 10 devs en la máquina, sin tope por PM (documentado en lanzar.py).
 import { createHash } from "node:crypto";
 import { execFileSync, spawn } from "node:child_process";
-import { appendFileSync, existsSync, linkSync, readFileSync, realpathSync, renameSync, rmSync, watch, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, fstatSync, linkSync, openSync, readFileSync, readSync, realpathSync, renameSync, rmSync, watch, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -71,11 +71,35 @@ export function nombrePlano(nombre) {
   return String(nombre ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
 }
 
-// DESPERTAR-SIN-SESION: pre-chequeo barato antes de lanzar el proceso. Misma
-// regla que `despertar.debe_despertar` en Python (el buzon tiene sesion
-// registrada en `.pm-sessions.json` y tiene no-leidos en su `.md`): sin
-// sesion o sin no-leidos no hay proceso. `test_despertar_sin_sesion` fija
-// que ambas coinciden.
+// FONDO-SUB10: lectura acotada del log para decidir SIN lanzar Python. 128 KiB
+// cubren ~1300 wakes; si un anuncio cae antes del corte se decide "hay trabajo"
+// y el nucleo Python lo descarta con el log completo (fail-safe).
+const IDS_ANUNCIADOS_BYTES = 128 * 1024; // = despertar.ID_ANUNCIADOS_BYTES
+const FILA_UNREAD = /^\|\s*(M-\d+)\s*\|.*\|\s*unread\s*\|\s*$/;
+
+function idsAnunciados(buzonDir, buzon, sid) {
+  const ids = new Set();
+  let fd;
+  try { fd = openSync(join(buzonDir, ".wakes.log"), "r"); } catch { return ids; }
+  try {
+    const tam = fstatSync(fd).size;
+    const buf = Buffer.alloc(Math.min(tam, IDS_ANUNCIADOS_BYTES));
+    const leidos = readSync(fd, buf, 0, buf.length, Math.max(0, tam - buf.length));
+    for (const cruda of buf.subarray(0, leidos).toString("utf8").split("\n")) {
+      const p = cruda.trim().split(/\s+/);
+      if (p.length >= 8 && p[3] === buzon && p[4] === "woke" && p[5] === sid && p[6] === "for")
+        for (const id of p.slice(7)) ids.add(id);
+    }
+  } catch {}
+  finally { try { closeSync(fd); } catch {} }
+  return ids;
+}
+
+// DESPERTAR-SIN-SESION + FONDO-SUB10: pre-chequeo barato antes de marcar/
+// lanzar. Misma regla que `despertar.debe_despertar` en Python: el buzon tiene
+// sesion registrada en `.pm-sessions.json`, tiene no-leidos en su `.md` y al
+// menos uno NO fue anunciado ya a esa sesion en `.wakes.log`. `test_fondo_sub10`
+// fija que ambas coinciden sobre la misma tabla de casos.
 export function debeDespertar(buzonDir, nombre) {
   const plano = nombrePlano(nombre);
   let registros;
@@ -89,7 +113,11 @@ export function debeDespertar(buzonDir, nombre) {
   try {
     texto = readFileSync(join(buzonDir, `${plano}.md`), "utf8");
   } catch { return false; }
-  return /\|\s*unread\s*\|/.test(texto);
+  // Solo filas cuya última celda es `unread`: las ya leídas no son trabajo.
+  const ids = texto.split("\n").map((l) => FILA_UNREAD.exec(l)?.[1]).filter(Boolean);
+  if (ids.length === 0) return false; // sin no-leidos nuevos
+  const anunciados = idsAnunciados(buzonDir, plano, sid);
+  return ids.some((id) => !anunciados.has(id)); // ya anunciados a esta sesion = nada que hacer
 }
 
 // FONDO-UNICO f3: el plugin solo marca. Una escritura de buzón ya no lanza un
