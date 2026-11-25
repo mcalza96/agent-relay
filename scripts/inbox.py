@@ -768,27 +768,26 @@ def _dev_buzon_vivo(root: str, buzon: str) -> bool:
     return False
 
 
-def _lineas_wakes(root: str) -> list[tuple[str, str, bool, list[str]]]:
-    """(linea cruda, pm, es_woke, ids) por linea bien formada de `.wakes.log`.
-
-    Formato que escribe `despertar_nucleo.registrar`: `<stamp> <pm> <what>`,
-    con stamp de 3 tokens; `woke <sid> for <ids>` anuncia no-leidos a una sesion.
-    """
+def _lineas_wakes(root: str, corte: datetime.datetime | None = None) -> list[tuple[str, str, bool, list[str]]]:
+    """(cruda, pm, woke, ids) de `.wakes.log`; con corte, solo lee el final."""
     try:
-        with open(os.path.join(root, ".wakes.log"), encoding="utf-8") as f:
-            texto = f.read()
+        with open(os.path.join(root, ".wakes.log"), "rb") as f:
+            if corte is None:
+                crudas = f.read().decode("utf-8", "replace").splitlines()
+            else:
+                pref, tam = corte.strftime("%Y-%m-%d %H:%M"), os.fstat(f.fileno()).st_size
+                f.seek(max(0, tam - 65536))
+                crudas = f.read().decode("utf-8", "replace").splitlines()
+                crudas = crudas[1:] if tam > 65536 else crudas
+                crudas = [r for r in crudas if not (r[:4].isdigit() and r[:16] < pref)]
     except OSError:
         return []
     out = []
-    for raw in texto.splitlines():
-        partes = raw.split()
-        if len(partes) < 4:
-            continue
-        ids: list[str] = []
-        woke = len(partes) >= 8 and partes[4] == "woke" and partes[6] == "for"
-        if woke:
-            ids = partes[7:]
-        out.append((raw, partes[3], woke, ids))
+    for raw in crudas:
+        p = raw.split()
+        if len(p) >= 4:
+            woke = len(p) >= 8 and p[4] == "woke" and p[6] == "for"
+            out.append((raw, p[3], woke, p[7:] if woke else []))
     return out
 
 
@@ -821,11 +820,11 @@ def _ultima_actividad(db, sid: str | None):
     return fila[0] if fila and fila[0] is not None else None
 
 
-def _conteo_wakes(root: str, pm: str, ids: list[str]) -> dict[str, int]:
-    """Reenvíos por mensaje: wakes que nombran ese id para ese buzón sin ack.
-    Lo que `wake` reenvía una y otra vez: pasado TOPE_REENVIOS, resumen + ATASCO
-    aunque la sesión esté activa (M-598)."""
-    lineas = _lineas_wakes(root)
+def _conteo_wakes(root: str, pm: str, ids: list[str],
+                  corte: datetime.datetime | None = None,
+                  lineas: list | None = None) -> dict[str, int]:
+    """Wakes que nombran ese id para ese buzón sin ack (M-598); `lineas` evita releer."""
+    lineas = lineas if lineas is not None else _lineas_wakes(root, corte)
     return {mid: sum(1 for _, p, woke, wids in lineas if woke and p == pm and mid in wids)
             for mid in ids}
 
@@ -858,8 +857,7 @@ def resumen_wake(root: str, pm: str) -> str | None:
 
 
 def _diagnostico_buzon(root: str, pm: str, noleidos: list[Message], lineas: list, sid: str | None,
-                       db, today: datetime.datetime,
-                       pendientes: list[tuple[str, Message]] | None = None) -> tuple[str, str | None]:
+                       db, today: datetime.datetime, pendientes: list[tuple[str, Message]] | None = None) -> tuple[str, str | None]:
     """(linea de diagnostico, flag de ATASCO o None) para un buzon.
 
     Atasco = sesion sin actividad hace mas de 15 min Y mismo sin-leer en 3+
@@ -872,7 +870,7 @@ def _diagnostico_buzon(root: str, pm: str, noleidos: list[Message], lineas: list
     """
     u = umbrales.leer(root)
     ultimo = next((raw for raw, p, _, _ in reversed(lineas) if p == pm), None)
-    conteos = _conteo_wakes(root, pm, [m.id for m in noleidos])
+    conteos = _conteo_wakes(root, pm, [m.id for m in noleidos], lineas=lineas)
     if sid is None:
         sesion_txt, inactiva, mins = "sin sesion registrada", False, None
     elif db is None:
@@ -1396,38 +1394,40 @@ def _fecha_estricta(m2: Message, m: Message) -> bool:
         return False
 
 
-def _decisiones_pendientes(root: str, corte: datetime.datetime) -> list[tuple[str, Message]]:
-    """Pendientes: [decisión-dueño]/[bloqueo] (R3) sin cita de respuesta.
+_CACHE_DECISIONES: dict = {}
 
-    Cita «PM-a M-1» o ID en buzón propio/del remitente (R4 fix 1); posterior
-    por fila en el buzón, fecha estricta entre buzones. [respuesta] que cite
-    M-X responde desde cualquier remitente, pero exige la misma cita de
-    buzón (R2): ID pelado en otro buzón no responde (M-605). Solo desde el corte (R5 fix 1), de
-    PM/PO (`managed`, R5 fix 2); el sistema no responde salvo [respuesta]. AVISOS-VIEJOS: etiqueta inicial y PR no mergeada (al_dueno.exigente).
-    """
+
+def _decisiones_pendientes(root: str, corte: datetime.datetime) -> list[tuple[str, Message]]:
+    """Pendientes [decisión-dueño]/[bloqueo] sin cita de respuesta (R2-R5, AVISOS-VIEJOS)."""
     todas: list[tuple[str, Message]] = [(pm, m) for pm in mailboxes(root)
                                         for m in messages(root, pm)]
+    clave = (os.path.abspath(root), corte, tuple((pm, m.id, m.text, m.unread) for pm, m in todas))
+    if clave in _CACHE_DECISIONES:
+        return _CACHE_DECISIONES[clave]
     orden = {(pm, m.id): i for i, (pm, m) in enumerate(todas)}
+    citas: dict[str, list[tuple[str, Message]]] = {}
+    for pm2, m2 in todas:
+        for cid in re.findall(r"\bM-\d+\b", m2.text):
+            citas.setdefault(cid, []).append((pm2, m2))
+    mergeadas = al_dueno.prs_mergeadas(root)
     exigentes = [(pm, m) for pm, m in todas
-                 if m.sender not in SISTEMA
-                 and al_dueno.exigente(m, root) is not None
-                 and pm_sessions.managed(m.sender)
-                 and _desde_corte(m, corte)]
+                 if m.sender not in SISTEMA and al_dueno.etiqueta(m)
+                 and not al_dueno.cita_pr_mergeada(m.text, mergeadas)
+                 and pm_sessions.managed(m.sender) and _desde_corte(m, corte)]
     pendientes = []
     for pm, m in exigentes:
-        pat_id = re.compile(r"\b" + re.escape(m.id) + r"\b")
-        pat_buzon_id = re.compile(r"\b" + re.escape(pm) + r"\s+" + re.escape(m.id) + r"\b")
-        respondida = any(
-            (pm2, m2) != (pm, m) and pat_id.search(m2.text)
-            and (pat_buzon_id.search(m2.text) or pm2 in (pm, m.sender)) and (
-                re.match(r"\[respuesta\](?:\s|$)", m2.text, re.I)
-                and (orden[(pm2, m2.id)] > orden[(pm, m.id)] if pm2 == pm
-                     else _fecha_estricta(m2, m))
-                or m2.sender not in SISTEMA
-                and _posterior(pm2, m2, pm, m, orden))
-            for pm2, m2 in todas)
-        if not respondida:
+        pat = re.compile(r"\b" + re.escape(pm) + r"\s+" + re.escape(m.id) + r"\b")
+        if not any((pm2, m2) != (pm, m)
+                   and (pat.search(m2.text) or pm2 in (pm, m.sender)) and (
+                       re.match(r"\[respuesta\](?:\s|$)", m2.text, re.I)
+                       and (orden[(pm2, m2.id)] > orden[(pm, m.id)] if pm2 == pm
+                            else _fecha_estricta(m2, m))
+                       or m2.sender not in SISTEMA
+                       and _posterior(pm2, m2, pm, m, orden))
+                   for pm2, m2 in citas.get(m.id, ())):
             pendientes.append((pm, m))
+    if len(_CACHE_DECISIONES) > 8: _CACHE_DECISIONES.clear()
+    _CACHE_DECISIONES[clave] = pendientes
     return pendientes
 
 
@@ -1451,7 +1451,7 @@ def diagnostico(root: str, today: datetime.datetime | None = None,
     try:
         estado = _cargar_estado(root)
         corte = _corte_arranque(estado, today)
-        wakes = _lineas_wakes(root)
+        wakes = _lineas_wakes(root)  # semántica legacy: cuenta todas las wakes
         pendientes = _decisiones_pendientes(root, corte)
         for pm in mailboxes(root):
             noleidos = [m for m in messages(root, pm) if m.unread]
