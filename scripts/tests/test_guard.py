@@ -1365,7 +1365,8 @@ class SesionRelevadaTest(unittest.TestCase):
 
     def test_dev_y_fuera_de_relay_sin_cambios(self):
         res = self.lote["t5dev"]
-        self.assertEqual(res, ["permitido", "permitido"], res)
+        self.assertEqual(res[0], "permitido", res)
+        self.assertTrue(res[1].startswith("bloqueado: status-solo-statuspy"), res)
         # `cerrar` es lento y deja su línea `segundo-plano`, pero nada de esta regla
         self._sin_relevada(self.fixtures["t5dev"][1])
         res = self.lote["t5fuera"]

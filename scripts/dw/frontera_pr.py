@@ -3,9 +3,10 @@
 `frontera` las reglas puras (AST y texto, sin subprocesos).
 
 R5 (M-1077): saca de `registro.py` la parte con git (`_frontera_en` y
-`_exigir_frontera`) para que el módulo de reglas siga sin subprocesos. Ambos
-llamadores (`registro.py` antes del gate, `cierre.py` en el merge) importan
-esta misma comprobación.
+`_exigir_frontera`) para que el módulo de reglas siga sin subprocesos. Fragmentado
+en FRONTERA-OK-REGISTRO: la conciliación (violación sin deuda, entrada muerta)
+la llama también `entrega.py` sin motivo; el crecimiento, que sí admite el OK
+del dueño, se mide solo en `registro.py` (registrar-pr) y `cierre.py` (merge).
 """
 from __future__ import annotations
 
@@ -36,19 +37,21 @@ def _frontera_en(project: str, head: str, base: str) -> tuple[str, set, dict, li
     `frontera.py` es solo AST y texto: el checkout temporal lo hace aquí, con
     git, sin subprocesos dentro del módulo de reglas. La regla se carga del
     propio árbol del head: una PR que la cambia se evalúa con su versión, no
-    con la de la skill instalada. Fail-closed si no se puede materializar el
-    árbol, si la base tenía frontera y el head no, o si la base tenía regla y
-    el head la borró.
+    con la de la skill instalada. La base de comparación es el merge-base de
+    `base` y `head`, no el tip de `base`: una PR atrasada no hereda la deuda
+    que main pagó después de que la PR partiera (FRONTERA-BASE-COMUN).
+    Fail-closed si no se puede materializar el árbol, si la base común tenía
+    frontera y el head no, o si la base común tenía regla y el head la borró.
     """
     import frontera
-    base_sha = _commit(project, base)
+    base_comun = git(project, "merge-base", _commit(project, base), _commit(project, head))
     try:
-        git(project, "show", f"{base_sha}:{_REGLA}")
+        git(project, "show", f"{base_comun}:{_REGLA}")
         base_con_regla = True
     except ValueError:
         base_con_regla = False
     try:
-        base_txt = git(project, "show", f"{base_sha}:{_FRONTERA}")
+        base_txt = git(project, "show", f"{base_comun}:{_FRONTERA}")
     except ValueError:
         base_txt = ""
     head_txt = ""
@@ -78,17 +81,20 @@ def _frontera_en(project: str, head: str, base: str) -> tuple[str, set, dict, li
         return "", set(), {}, []  # legado: el repo aún no tiene el mecanismo
     if not head_txt:
         raise ValueError(f"frontera: el head borró {_FRONTERA}; el mecanismo no se puede borrar")
-    return head_txt, violaciones, deuda, frontera.crece(base_txt, head_txt)
+    return head_txt, violaciones, deuda, regla.crece(base_txt, head_txt)
 
 
-def _exigir_frontera(project: str, base: str, head: str, motivo: str | None = None) -> None:
-    """Una sola comprobación para registrar-pr y para el merge de respaldo."""
-    import frontera
+def _estado_frontera(project: str, base: str, head: str):
+    """(texto, violaciones, deuda, crecimientos), o None si no hay mecanismo."""
     if not Path(project, _FRONTERA).is_file():
-        return  # repo sin el mecanismo en el checkout (legado o fixture)
+        return None  # repo sin el mecanismo en el checkout (legado o fixture)
     texto, violaciones, deuda, crecimientos = _frontera_en(project, head, base)
-    if not texto:
-        return
+    return (texto, violaciones, deuda, crecimientos) if texto else None
+
+
+def _conciliar(deuda: dict, violaciones: set) -> None:
+    """Violación sin deuda o entrada muerta: único punto de este rechazo."""
+    import frontera
     faltan, muertas = frontera.conciliar(deuda, violaciones)
     if faltan or muertas:
         detalle = ([f"violación sin deuda {r} {p}:{d}" for r, p, d in faltan]
@@ -97,6 +103,23 @@ def _exigir_frontera(project: str, base: str, head: str, motivo: str | None = No
                          + ("..." if len(detalle) > 8 else "")
                          + ". El código va en su capa (núcleo, puerto o directorio de adapter) "
                            "o se paga la deuda en la misma PR; no se corre el gate")
+
+
+def _conciliar_frontera(project: str, base: str, head: str) -> None:
+    """Solo la conciliación: la llama `entregar`, que no pasa motivo de OK."""
+    estado = _estado_frontera(project, base, head)
+    if estado is not None:
+        _conciliar(estado[2], estado[1])
+
+
+def _exigir_frontera(project: str, base: str, head: str, motivo: str | None = None) -> None:
+    """Conciliación + crecimiento: `registrar-pr` (con OK) y merge de respaldo."""
+    import frontera
+    estado = _estado_frontera(project, base, head)
+    if estado is None:
+        return
+    _texto, violaciones, deuda, crecimientos = estado
+    _conciliar(deuda, violaciones)
     if crecimientos and not frontera.ok_dueno(motivo):
         raise ValueError(f"frontera: la deuda crece sin OK del dueño ({'; '.join(crecimientos[:5])}). "
                          'Repite con --candados-ok "OK del dueño M-NNN: <motivo>" '

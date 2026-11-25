@@ -976,17 +976,13 @@ def _guardar_estado(root: str, estado: dict) -> None:
 
 def _vigilancia(root: str, gestion: str, today: datetime.datetime, estado: dict,
                 filas: list[tuple[str, str, list[str]]]) -> tuple[list[str], list[str]]:
-    """STOP/`reported` quietos: a 30 min [bloqueo] SOLO al PO, a 60 min tambien
-    al asistente. Sin duplicar avisos del mismo nivel (registro en estado).
-    Umbrales desde UMBRALES-UNICO (umbrales.leer)."""
-    u = umbrales.leer(root)
-    asis = al_dueno.asistente(root)
-    lineas, flags = [], []
-    ahora = today.timestamp()
+    """STOP/reported quietos: [bloqueo] al PO y al asistente, solo ítems nuevos."""
+    from barrido import items_nuevos
+    u, asis, buzon_po = umbrales.leer(root), al_dueno.asistente(root), roles.po(root)
+    lineas, flags, ahora = [], [], today.timestamp()
     vistos = estado.setdefault("vigilancia", {})
-    if not isinstance(vistos, dict):
-        vistos = estado["vigilancia"] = {}
-    actuales = set()
+    avisados = estado.setdefault("avisados", {})
+    actuales, candidatas_po, candidatas_asis, datos = set(), [], [], {}
     for epic, ticket, celdas in sorted(filas):
         motivo = _estado(celdas)
         if not _empieza(motivo, "stop", "reported"):
@@ -1000,18 +996,29 @@ def _vigilancia(root: str, gestion: str, today: datetime.datetime, estado: dict,
         quieto = (ahora - reg["visto"]) / 60
         detalle = quieto_en_linea(root, ticket)
         lineas.append(f"vigilancia: {ticket} ({epic}) quieto hace {quieto:.0f} min: {motivo}{detalle}")
-        if quieto >= u["dp_stop_min"] and not reg.get("po"):
-            send(root, roles.po(root), "check",
-                 f"[bloqueo] {ticket} ({epic}) quieto hace {quieto:.0f} min: {motivo}{detalle} "
-                 "Revisa su STATUS o reasígnalo.")
-            reg["po"] = True
-            flags.append(f"PO: [bloqueo] {ticket} ({epic}) quieto hace {quieto:.0f} min")
-        if quieto >= u["dp_po_claude_min"] and not reg.get("claude"):
-            send(root, asis, "check",
-                 f"[bloqueo] {ticket} ({epic}) quieto hace {quieto:.0f} min (ya avisado al PO): "
-                 f"{motivo}{detalle} Revisa su STATUS o reasígnalo.")
-            reg["claude"] = True
-            flags.append(f"{asis}: [bloqueo] {ticket} ({epic}) quieto hace {quieto:.0f} min")
+        datos[ticket] = (epic, motivo, detalle, quieto)
+        if quieto >= u["dp_stop_min"]:
+            candidatas_po.append(f"quieto:{ticket}")
+        if quieto >= u["dp_po_claude_min"]:
+            candidatas_asis.append(f"quieto:{ticket}")
+    nuevas_po = set(items_nuevos(avisados, f"vigilancia:{buzon_po}", candidatas_po))
+    nuevas_asis = (nuevas_po if asis == buzon_po else
+                   set(items_nuevos(avisados, f"vigilancia:{asis}", candidatas_asis)))
+    for ticket, (epic, motivo, detalle, quieto) in datos.items():
+        clave = f"quieto:{ticket}"
+        base = f"[bloqueo] {ticket} ({epic}) quieto hace {quieto:.0f} min"
+        texto = f"{base}: {motivo}{detalle} "
+        if clave in candidatas_po:
+            vistos[ticket]["po"] = True
+            if clave in nuevas_po:
+                send(root, buzon_po, "check", texto + "Revisa su STATUS o reasígnalo.")
+                flags.append(f"PO: {base}")
+        if clave in candidatas_asis:
+            vistos[ticket]["claude"] = True
+            if asis != buzon_po and clave in nuevas_asis:
+                aviso = texto.replace(": ", " (ya avisado al PO): ", 1)
+                send(root, asis, "check", aviso + "Revisa su STATUS o reasígnalo.")
+                flags.append(f"{asis}: {base}")
     for ticket in [t for t in vistos if t not in actuales]:
         del vistos[ticket]
     return lineas, flags
@@ -1219,20 +1226,14 @@ def _linea_en_main(project: str, branch: str, base: str | None) -> str | None:
         return None
 
 
+def _orden_drop(gestion: str, t: str) -> str:
+    return f"python3 scripts/status.py marcar {gestion} {t} dropped --nota <porque>"
+
+
 def _oportunidades(root: str, gestion: str, today: datetime.datetime, db, estado: dict,
                    filas: list, previo: dict, lanz: list[dict] | None = None,
                    cupo: tuple[str, str] = ("", "")) -> tuple[list[str], list[str]]:
-    """Lista de oportunidades para el PO (PO-PROACTIVO):
-
-    1. lanzables: los de `motivo` None segun la funcion unica `lanzables()`;
-       sin `## Files` se lista como «sin archivos declarados», no como lanzable.
-    2. cierres pendientes: linea abierta con su head ya en main.
-    3. PR registrado (mtime del recibo) y plazo vencido = vigilancia que ya
-       aviso a PO y a claude en corridas ANTERIORES (`previo`) y sigue igual.
-    4. trabas: pending cuya dependencia murio (todas sus filas en estado
-       terminal sin estar cerrada: no se va a entregar nunca).
-    Un solo [oportunidades] al PO por item; solo si la firma cambia, nada si esta vacia.
-    """
+    """Oportunidades para el PO: una línea por ítem y solo lo nuevo por buzón."""
     umbral_espera = umbrales.leer(root)["po_espera_min"]
     por_ticket, cerrados = _lanzables_y_oportunidades_datos(filas)
     abiertas = _entregas_abiertas(root)
@@ -1249,15 +1250,13 @@ def _oportunidades(root: str, gestion: str, today: datetime.datetime, db, estado
             continue  # los bloqueos los reporta el aviso de cupo, con su motivo
         epic = por_ticket[t][0][0]
         if motivo is None:
-            items.append(
-                (f"lanzable: {t} ({epic}, {', '.join(item['files'])}). "
-                 f"Comando: python3 scripts/inbox.py lanzar {root} --pm {pm} --ticket {t} "
-                 f"--prompt <ruta-al-prompt> --repo <repo>", t))
+            items.append((f"lanzable: {t} ({epic}, {', '.join(item['files'])}). "
+                          f"Comando: python3 scripts/inbox.py lanzar {root} --pm {pm} --ticket {t} "
+                          f"--prompt <ruta-al-prompt> --repo <repo>", t))
         else:
-            items.append(
-                (f"sin archivos declarados: {t} ({epic}) no trae `## Files`, no es lanzable. "
-                 f"Accion: declara sus archivos en epic-*/tickets/{t}.md o muevelo a dropped: "
-                 f"python3 scripts/status.py marcar {gestion} {t} dropped --nota <porque>", t))
+            items.append((f"sin archivos declarados: {t} ({epic}) no trae `## Files`, no es lanzable. "
+                          f"Accion: declara sus archivos en epic-*/tickets/{t}.md o muevelo a dropped: "
+                          f"{_orden_drop(gestion, t)}", t))
 
     for ln in _lineas_abiertas(root):
         sha_main = _linea_en_main(ln.get("project") or "", ln.get("branch") or "", ln.get("base"))
@@ -1297,10 +1296,8 @@ def _oportunidades(root: str, gestion: str, today: datetime.datetime, db, estado
             if actual is None or actual[1] != reg.get("hash"):
                 continue
             quieto = (ahora - reg["visto"]) / umbrales.SEG_POR_MIN
-            items.append(
-                (f"plazo vencido: {ticket} ({actual[0]}) quieto hace {quieto:.0f} min pese a los "
-                 f"avisos a PO y claude. Accion: interven a mano (reasigna o cierra el ticket)",
-                 ticket))
+            items.append((f"plazo vencido: {ticket} ({actual[0]}) quieto hace {quieto:.0f} min pese a los "
+                          f"avisos a PO y claude. Accion: interven a mano (reasigna o cierra el ticket)", ticket))
 
     for item in lanz:
         t = item["ticket"]
@@ -1311,11 +1308,9 @@ def _oportunidades(root: str, gestion: str, today: datetime.datetime, db, estado
             estados = sorted({_estado(c).strip() for _, c in por_ticket[d]})
             if not all(_empieza(e, *OPO_TERMINAL) for e in estados):
                 continue
-            items.append(
-                (f"traba: {t} ({epic}) espera a {d} ({', '.join(estados)}), que no se va a "
-                 f"entregar. Accion: saca la dependencia o mueve {t} a dropped: "
-                 f"python3 scripts/status.py marcar {gestion} {t} dropped --nota <porque>",
-                 f"{t}<-{d}"))
+            items.append((f"traba: {t} ({epic}) espera a {d} ({', '.join(estados)}), que no se va a entregar. "
+                          f"Accion: saca la dependencia o mueve {t} a dropped: {_orden_drop(gestion, t)}",
+                          f"{t}<-{d}"))
 
     if not items and not quietas:
         lineas = ["oportunidades: ninguna"]
@@ -1325,18 +1320,25 @@ def _oportunidades(root: str, gestion: str, today: datetime.datetime, db, estado
     opo = estado.setdefault("oportunidades", {})
     if not isinstance(opo, dict):
         opo = estado["oportunidades"] = {}
+    avisados = estado.setdefault("avisados", {})
+    if not isinstance(avisados, dict):
+        avisados = estado["avisados"] = {}
+    from barrido import items_nuevos
+    buzon_po = roles.po(root)
+    claves = [f"opo:{c}" for _, c in items] + ([f"cupo:{cupo[1]}"] if cupo[1] else [])
+    nuevas = set(items_nuevos(avisados, f"oportunidades:{buzon_po}", claves))
+    nuevos = [(t, e) for t, e in items if f"opo:{e}" in nuevas]
+    cupo_nuevo = bool(cupo[1] and f"cupo:{cupo[1]}" in nuevas)
+    if nuevos or cupo_nuevo:
+        detalle = " · ".join(t for t, _ in nuevos)
+        if cupo_nuevo:
+            detalle += (" · " if detalle else "") + f"cupo ocioso: {cupo[0]}"
+        send(root, buzon_po, "check", f"[oportunidades] ({len(nuevos)}): {detalle}")
+        flags.append(f"PO: [oportunidades] {len(nuevos)} items "
+                     f"({', '.join(e for _, e in nuevos)})")
+    firma = "\n".join(c for _, c in items) + (f"\ncupo:{cupo[1]}" if cupo[1] else "")
     if items:
-        firma = "\n".join(clave for _, clave in items)
-        if cupo[1]:
-            firma += "\ncupo:" + cupo[1]
-        if opo.get("firma") != firma:
-            detalle = " · ".join(texto for texto, _ in items)
-            if cupo[0]:
-                detalle += f" · cupo ocioso: {cupo[0]}"
-            send(root, roles.po(root), "check", f"[oportunidades] ({len(items)}): {detalle}")
-            opo["firma"] = firma
-            flags.append(f"PO: [oportunidades] {len(items)} items "
-                         f"({', '.join(etiqueta for _, etiqueta in items)})")
+        opo["firma"] = firma
     else:
         opo.pop("firma", None)
     return lineas, flags

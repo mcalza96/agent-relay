@@ -10,8 +10,9 @@ Capacidades verificadas contra Claude Code 2.1.330 (PARIDAD-CLAUDE):
 basica, historial, interrumpir (`stop`), preguntas (`agents --json`;
 cancelar no soportado: `stop` corta la sesion), borrar (`rm` + copia del
 transcript) y lanzar (`--bg`).
-`instalar_guard` queda `pendiente GUARD-PUERTO`: lo cubre otro ticket.
-Las demas brechas son `pendiente HARNESS-MATRIZ-F2`.
+`instalar_guard` instala solo la regla STATUS-SOLO-STATUSPY (el guard completo
+sigue `pendiente GUARD-PUERTO`: lo cubre otro ticket). Las demas brechas son
+`pendiente HARNESS-MATRIZ-F2`.
 
 La muerte la informa el adapter: registrada sin transcript es `muerta`
 (solo el adapter sabe si queda algo que reanudar).
@@ -27,9 +28,11 @@ import gzip
 import importlib.util as _ilu
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../scripts"))
 import harness as puerto  # noqa: E402
@@ -67,6 +70,36 @@ def _wake():
         spec.loader.exec_module(mod)
         _WAKE = mod
     return _WAKE
+
+
+# STATUS-SOLO-STATUSPY: el hook PreToolUse llama al MISMO código que el guard de
+# opencode (adapters/lib/shell_guard.js), sin copiar la regla. El guard completo
+# de claude sigue pendiente GUARD-PUERTO: aquí solo se instala esta una regla.
+_MARCA_HOOK_STATUS = "status-solo-statuspy"
+
+
+def _comando_hook_status() -> str:
+    lib = os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib")
+    guard = Path(os.path.join(lib, "shell_guard.js")).as_uri()
+    gestion = Path(os.path.join(lib, "gestion.js")).as_uri()
+    js = f'''// {_MARCA_HOOK_STATUS}: mismo código que adapters/lib/shell_guard.js
+const {{ enforceStatusSoloStatuspy, eventoDesdeClaude }} = await import({json.dumps(guard)});
+const {{ inboxRoot }} = await import({json.dumps(gestion)});
+let datos = "";
+process.stdin.on("data", parte => datos += parte).on("end", () => {{
+  try {{
+    const e = eventoDesdeClaude(JSON.parse(datos || "{{}}"));
+    if (!e) return;
+    let root = "";
+    try {{ root = inboxRoot(e.input.workdir || ""); }} catch (error) {{}}
+    enforceStatusSoloStatuspy(root, e);
+  }} catch (error) {{
+    console.error(String((error && error.message) || error));
+    process.exit(2);
+  }}
+}});
+'''
+    return "node --input-type=module -e " + shlex.quote(js)
 
 
 def crear(root: str, capacidades=None, proyectos=None, correr=None, ocupada_fn=None,
@@ -410,3 +443,36 @@ class Claude(puerto.Harness):
         binario = pedido.get("binario") or self._bin_cli()
         cmd = [binario, "--bg", "-n", pedido["titulo"]]
         return puerto.lanzar_proceso(pedido, cmd, _session_id)
+
+    # -- guard ------------------------------------------------------------
+    def instalar_guard(self, repo: str, reglas=None):
+        """El guard completo sigue pendiente (GUARD-PUERTO). Solo con
+        `reglas=["status-solo-statuspy"]` instala el hook PreToolUse de STATUS,
+        que llama al mismo código de adapters/lib/shell_guard.js."""
+        if reglas != [_MARCA_HOOK_STATUS]:
+            puerto.exigir(self._capacidades, puerto.GUARD, "instalar_guard")
+        # El hook se instala aquí mismo: sin función pública nueva en el adapter.
+        ruta = os.path.join(repo, ".claude", "settings.json")
+        os.makedirs(os.path.dirname(ruta), exist_ok=True)
+        datos = {}
+        if os.path.exists(ruta):
+            try:
+                with open(ruta, encoding="utf-8") as f:
+                    datos = json.load(f)
+            except (OSError, ValueError):
+                datos = {}
+        if not isinstance(datos, dict):
+            datos = {}
+        hooks = datos.setdefault("hooks", {})
+        if not isinstance(hooks, dict):
+            hooks = datos["hooks"] = {}
+        entradas = hooks.setdefault("PreToolUse", [])
+        if not isinstance(entradas, list):
+            entradas = hooks["PreToolUse"] = []
+        if not any(_MARCA_HOOK_STATUS in json.dumps(e) for e in entradas):
+            entradas.append({"matcher": "Edit|Write|MultiEdit|Bash",
+                             "hooks": [{"type": "command", "command": _comando_hook_status()}]})
+        with open(ruta, "w", encoding="utf-8") as f:
+            json.dump(datos, f, indent=2, ensure_ascii=False)
+            f.write("\n")
+        return ruta
