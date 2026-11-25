@@ -17,6 +17,7 @@ import sys
 import time
 
 import firmas
+import proyectos
 import pulso
 
 REFRESCO = 2.0       # D2
@@ -73,14 +74,19 @@ class ContadorBytes:
         return Envuelto()
 
 
-def _fijar_reloj(estado, ahora) -> None:
-    """Mueve el reloj del `Pulso` sin perder sus cursores ni series."""
+def _momento(ahora) -> datetime.datetime:
+    """Sello inyectable, consciente de zona (datetime o ISO)."""
     if isinstance(ahora, datetime.datetime):
         momento = ahora
     else:
         momento = datetime.datetime.fromisoformat(
             str(ahora).replace("Z", "+00:00"))
-    momento = firmas._consciente(momento)
+    return firmas._consciente(momento)
+
+
+def _fijar_reloj(estado, ahora) -> None:
+    """Mueve el reloj del `Pulso` sin perder sus cursores ni series."""
+    momento = _momento(ahora)
     estado.ahora = momento
     estado.ahora_ts = momento.timestamp()
     estado.hoy_ts = momento.replace(
@@ -118,6 +124,85 @@ class Panel:
             "rss_mb": _rss_mb(),
         }
         return foto
+
+
+class PanelMaquina:
+    """Un `Pulso` por gestión registrada; la máquina es la carga más nueva.
+
+    No hay lector propio de la carga: cada `Pulso` expone su última fila
+    completa (`ultima_carga`) y de ahí sale el bloque de arriba. Los bloques de
+    abajo son la misma `foto()` de siempre, instanciada una sola vez por
+    gestión y reutilizada en cada refresco.
+    """
+
+    def __init__(self, casa=None, cada=REFRESCO, abrir=None, ahora=None,
+                 registro=None):
+        self.cada = cada
+        self.contador = ContadorBytes(abrir)
+        self.registro = registro or proyectos
+        self.pulsos = []
+        for entry in self.registro.lista(casa):
+            gestion = entry.get("gestion")
+            if not gestion or not os.path.isdir(gestion):
+                continue
+            nombre = os.path.basename(os.path.normpath(entry.get("repo") or gestion))
+            self.pulsos.append((nombre, gestion,
+                                pulso.Pulso(gestion, ahora=ahora, abrir=self.contador)))
+        self.t = (_momento(ahora).timestamp() if ahora is not None
+                  else datetime.datetime.now().astimezone().timestamp())
+        self.inicio = time.perf_counter()
+        self.n = 0
+        self.arranque_ms = None
+
+    def refresco(self, ahora=None) -> dict:
+        if ahora is not None:
+            self.t = _momento(ahora).timestamp()
+            for _, _, estado in self.pulsos:
+                _fijar_reloj(estado, ahora)
+        cpu_antes, bytes_antes = _cpu_ms(), self.contador.bytes
+        detalles = []
+        for nombre, gestion, estado in self.pulsos:
+            foto = estado.foto()
+            detalles.append({"nombre": nombre, "gestion": gestion, "foto": foto,
+                             "carga": estado.ultima_carga()})
+        cpu = round(_cpu_ms() - cpu_antes, 3)
+        self.n += 1
+        if self.arranque_ms is None:
+            self.arranque_ms = round((time.perf_counter() - self.inicio) * 1000, 1)
+        cargas = [d["carga"] for d in detalles if d["carga"].get("cubierto")]
+        maquina = (max(cargas, key=lambda c: c["t"] or 0) if cargas else None)
+        return {
+            "esquema": 1,
+            "t": self.t,
+            "maquina": maquina,
+            "proyectos": [_resumen(d) for d in detalles],
+            "costo": {
+                "cpu_ms": cpu,
+                "bytes": self.contador.bytes - bytes_antes,
+                "refresco": self.n,
+                "cada_s": self.cada,
+                "arranque_ms": self.arranque_ms,
+                "rss_mb": _rss_mb(),
+            },
+        }
+
+
+def _resumen(detalle: dict) -> dict:
+    """Datos compactos de un proyecto, todos de su propia `foto()`."""
+    foto = detalle["foto"]
+    carga = foto["ahora"]["carga"]
+    flujo = foto["ventanas"]["hoy"]["flujo"]
+    entregas, merges = flujo["entregas"], flujo["merges"]
+    return {
+        "nombre": detalle["nombre"],
+        "gestion": detalle["gestion"],
+        "devs": carga["devs"],
+        "suites": carga["suites"],
+        "atascos": sum(len(v) for v in foto["ahora"]["atascos"].values()
+                       if isinstance(v, list)),
+        "prs_espera": (None if foto["cobertura"]["gates"]["ciego"]
+                       else max(0, entregas - merges)),
+    }
 
 
 # --- Formato (funciones puras de la foto y del ancho) ---
@@ -254,10 +339,13 @@ def _bloque_atascos(foto) -> list[str]:
     return filas
 
 
+def _hora(t) -> str:
+    return datetime.datetime.fromtimestamp(
+        t, datetime.timezone.utc).astimezone().strftime("%H:%M:%S")
+
+
 def _pie(foto, nombre, cada, cpu_ms) -> list[str]:
-    hora = datetime.datetime.fromtimestamp(
-        foto["t"], datetime.timezone.utc).astimezone().strftime("%H:%M:%S")
-    filas = [f"relay panel · {nombre} · {hora} · refresco {_n(cada)} s · "
+    filas = [f"relay panel · {nombre} · {_hora(foto['t'])} · refresco {_n(cada)} s · "
              f"{_n(cpu_ms)} ms CPU"]
     notas = []
     for fuente, cob in foto["cobertura"].items():
@@ -318,6 +406,63 @@ def render(foto: dict, ancho: int = 120, *, nombre: str = "gestion",
     return "\n".join(lineas).rstrip()
 
 
+def _dato_carga(valor, fmt=_n) -> str:
+    """Campo de la fila de carga: sin productor dice CIEGO, nunca cero."""
+    return "CIEGO:carga" if valor is None else fmt(valor)
+
+
+def _bloque_maquina(maquina: dict | None) -> list[str]:
+    if not maquina or not maquina.get("cubierto"):
+        maquina = {}  # sin productor: cada campo dice CIEGO, ninguno es cero
+    ncpu, total = maquina.get("ncpu"), maquina.get("mem_total_mb")
+    libre, rec = maquina.get("mem_libre_mb"), maquina.get("mem_recuperable_mb")
+    filas = [
+        f"MAQUINA · carga 1/5/15 sobre {_dato_carga(ncpu)} CPU",
+        (f"1m {_dato_carga(maquina.get('carga_1m'))}  "
+         f"5m {_dato_carga(maquina.get('carga_5m'))}  "
+         f"15m {_dato_carga(maquina.get('carga_15m'))}"),
+    ]
+    if None in (total, libre, rec):
+        filas.append("memoria CIEGO:carga")
+    else:
+        filas.append(f"mem libre {_n(libre)} / {_n(total)} MB · "
+                     f"recuperable {_n(rec)} MB")
+    top = maquina.get("top") or []
+    if top:
+        filas.append("top " + " · ".join(
+            f"{p['nombre']} {_n(p.get('cpu'))}% {_n(p.get('rss_mb'))} MB"
+            for p in top))
+    else:
+        filas.append("top CIEGO:carga")
+    return filas
+
+
+def _bloque_proyecto(resumen: dict) -> list[str]:
+    espera = resumen["prs_espera"]
+    return [
+        f"{resumen['nombre']} · {os.path.basename(os.path.normpath(resumen['gestion']))}",
+        (f"devs {_n(resumen['devs'])} · suites {_dato_carga(resumen['suites'])} · "
+         f"atascos {_n(resumen['atascos'])} · PRs en espera "
+         f"{('CIEGO:gates' if espera is None else _n(espera))}"),
+    ]
+
+
+def render_maquina(foto: dict, ancho: int = 120) -> str:
+    """Texto del panel de máquina: función pura de la foto y del ancho."""
+    ancho = max(24, int(ancho))
+    lineas = [_cortar(x, ancho) for x in _bloque_maquina(foto.get("maquina"))]
+    for resumen in foto.get("proyectos", []):
+        lineas.append("")
+        lineas += [_cortar(x, ancho) for x in _bloque_proyecto(resumen)]
+    lineas.append("")
+    cpu_ms = foto.get("costo", {}).get("cpu_ms")
+    lineas.append(_cortar(
+        f"relay panel · máquina · {_hora(foto['t'])} · refresco "
+        f"{_n(foto.get('costo', {}).get('cada_s', REFRESCO))} s · "
+        f"{_n(cpu_ms)} ms CPU", ancho))
+    return "\n".join(lineas).rstrip()
+
+
 def _ancho_terminal() -> int:
     try:
         return os.get_terminal_size(sys.stdout.fileno()).columns
@@ -325,10 +470,45 @@ def _ancho_terminal() -> int:
         return 120
 
 
-def main(argv=None, *, reloj=None, dormir=None, tty=None, salida=None) -> int:
+def _correr(estado, dibujar, *, cada, json_mode, una_vez, es_tty, limite,
+            reloj, dormir, out) -> int:
+    """Bucle de refresco compartido: JSON, foto única o pantalla alterna."""
+    hecho = 0
+    if json_mode:
+        while limite is None or hecho < limite:
+            out.write(json.dumps(estado.refresco(reloj()), ensure_ascii=False) + "\n")
+            out.flush()
+            hecho += 1
+            if limite is None or hecho < limite:
+                dormir(cada)
+        return 0
+
+    if not es_tty or una_vez:
+        out.write(dibujar(estado.refresco(reloj())) + "\n")
+        out.flush()
+        return 0
+
+    out.write("\x1b[?1049h\x1b[?25l\x1b[2J\x1b[H")
+    try:
+        while limite is None or hecho < limite:
+            out.write("\x1b[H\x1b[2J" + dibujar(estado.refresco(reloj())) + "\n")
+            out.flush()
+            hecho += 1
+            if limite is None or hecho < limite:
+                dormir(cada)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        out.write("\x1b[?25h\x1b[?1049l")
+        out.flush()
+    return 0
+
+
+def main(argv=None, *, reloj=None, dormir=None, tty=None, salida=None,
+         casa=None) -> int:
     ap = argparse.ArgumentParser(
         prog="relay panel", description="pulso del enjambre en la terminal")
-    ap.add_argument("gestion")
+    ap.add_argument("gestion", nargs="?", default=None)
     ap.add_argument("--cada", type=float, default=REFRESCO, help="segundos (mínimo 1)")
     ap.add_argument("--json", action="store_true", help="una línea JSON por refresco")
     ap.add_argument("--una-vez", action="store_true", help="una foto y sale, con TTY")
@@ -343,48 +523,28 @@ def main(argv=None, *, reloj=None, dormir=None, tty=None, salida=None) -> int:
     reloj = reloj or (lambda: datetime.datetime.now().astimezone())
     dormir = dormir or time.sleep
     ancho = _ancho_terminal()
+    limite = args.refrescos if args.refrescos > 0 else (
+        1 if args.una_vez or not es_tty else None)
+    comun = {"cada": args.cada, "json_mode": args.json, "una_vez": args.una_vez,
+             "es_tty": es_tty, "limite": limite, "reloj": reloj,
+             "dormir": dormir, "out": out}
+
+    if args.gestion is None:
+        try:
+            estado = PanelMaquina(casa=casa, cada=args.cada, ahora=reloj())
+        except (ValueError, OSError) as exc:
+            print("panel: " + str(exc), file=sys.stderr)
+            return 2
+        return _correr(estado, lambda f: render_maquina(f, ancho), **comun)
+
     nombre = os.path.basename(os.path.normpath(args.gestion))
     try:
-        panel = Panel(args.gestion, cada=args.cada, ahora=reloj())
+        estado = Panel(args.gestion, cada=args.cada, ahora=reloj())
     except (ValueError, OSError) as exc:
         print("panel: " + str(exc), file=sys.stderr)
         return 2
-
-    limite = args.refrescos if args.refrescos > 0 else (
-        1 if args.una_vez or not es_tty else None)
-    hecho = 0
-    if args.json:
-        while limite is None or hecho < limite:
-            foto = panel.refresco(reloj())
-            out.write(json.dumps(foto, ensure_ascii=False) + "\n")
-            out.flush()
-            hecho += 1
-            if limite is None or hecho < limite:
-                dormir(args.cada)
-        return 0
-
-    if not es_tty or args.una_vez:
-        foto = panel.refresco(reloj())
-        out.write(render(foto, ancho, nombre=nombre, cada=args.cada) + "\n")
-        out.flush()
-        return 0
-
-    out.write("\x1b[?1049h\x1b[?25l\x1b[2J\x1b[H")
-    try:
-        while limite is None or hecho < limite:
-            foto = panel.refresco(reloj())
-            out.write("\x1b[H\x1b[2J"
-                      + render(foto, ancho, nombre=nombre, cada=args.cada) + "\n")
-            out.flush()
-            hecho += 1
-            if limite is None or hecho < limite:
-                dormir(args.cada)
-    except KeyboardInterrupt:
-        pass
-    finally:
-        out.write("\x1b[?25h\x1b[?1049l")
-        out.flush()
-    return 0
+    return _correr(estado, lambda f: render(f, ancho, nombre=nombre, cada=args.cada),
+                   **comun)
 
 
 if __name__ == "__main__":

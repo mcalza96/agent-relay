@@ -1,0 +1,292 @@
+"""PANEL-MAQUINA: `relay panel` sin gestión muestra la máquina y los proyectos.
+
+Candados del ticket: dos gestiones falsas registradas muestran los dos
+proyectos y la memoria libre de la fila de carga más nueva; con una gestión el
+texto de `relay panel <gestion> --una-vez` no cambia; un refresco del panel de
+máquina cuesta menos de 2× el de un proyecto (sin lector nuevo de carga);
+sin productor dice CIEGO y el panel es solo vista.
+"""
+import ast
+import datetime
+import hashlib
+import io
+import json
+import os
+import re
+import shutil
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(HERE, ".."))
+import panel       # noqa: E402
+import pulso       # noqa: E402
+import registros   # noqa: E402
+from test_panel import AHORA, Base   # noqa: E402
+
+# Texto literal de `panel.render(foto, 120, nombre="gestion", cada=2.0)` sobre
+# la fixture de `test_panel.Base` ANTES del cambio (base ec61091), con el CPU
+# del pie reemplazado por «—» porque `costo` se quitó de la foto para medir.
+UNA_GESTION = """FLUJO           1h    hoy               GATE            1h    hoy           DEVS            1h    hoy
+entregas         1      2               espera p50    10 s   10 s           vivos            —      2
+merges           0      0               espera p90    20 s   20 s           suites           —      1
+devueltas        0      1               dura p50       1 m    1 m           carga 1m         —    5,5
+ gate-rojo       0      1               dura p90       2 m    2 m           sesiones         1      1
+ sin-rojo        0      0               rojos            1      1           dur p50       10 m   10 m
+1.ª pasada    100%    50%               flaky            1      1           modelo-x         —      1
+                                        incremental      0      0           one-shot   CIEGO (T-ONE-SHOT-2)
+                                        completa         3      3
+                                        cache            1      1
+
+FONDO           1h   hoy*               ATASCOS
+despertares      1      1               sin atascos
+ticks omit.      1      1
+CPU fondo        —CIEGO:costo-fondo
+
+relay panel · gestion · 16:00:00 · refresco 2 s · — ms CPU
+* costo-fondo cubre 0,1 h (retención del registro)"""
+
+
+class BaseMaquina(Base):
+    """Dos gestiones falsas registradas en un fondo aislado (`AGENT_RELAY_DIR`)."""
+
+    def setUp(self):
+        super().setUp()
+        self.casa = os.path.join(self.tmp.name, "casa")
+        os.makedirs(self.casa, exist_ok=True)
+        self.otra = os.path.join(self.tmp.name, "gestion2")
+        shutil.copytree(self.gestion, self.otra)
+
+    def registrar(self, gestiones):
+        lineas = ["# generado por el test"]
+        for repo, gestion in gestiones:
+            lineas.append(f'[[proyecto]]\nrepo = "{repo}"\ngestion = "{gestion}"')
+        with open(os.path.join(self.casa, "proyectos.toml"), "w",
+                  encoding="utf-8") as f:
+            f.write("\n".join(lineas) + "\n")
+
+    def dos(self):
+        self.registrar([("/tmp/proy-a", self.gestion),
+                        ("/tmp/proy-b", self.otra)])
+
+    def una(self):
+        self.registrar([("/tmp/proy-a", self.gestion)])
+
+    def fila_carga(self, gestion, minutos, libre, cpu=95.0, rss=200.0):
+        fila = {
+            "ts": self.iso(minutos), "buzon": gestion,
+            "carga_1m": 2.0, "carga_5m": 1.5, "carga_15m": 1.2,
+            "ncpu": 8, "mem_total_mb": 8000.0, "mem_libre_mb": libre,
+            "mem_recuperable_mb": 500.0, "devs": 2, "suites": 1,
+            "top": [{"pid": 424, "cpu": cpu, "rss_mb": rss, "nombre": "motor"}],
+        }
+        with open(registros.ruta(gestion, "carga"), "a", encoding="utf-8") as f:
+            f.write(json.dumps(fila, ensure_ascii=False) + "\n")
+
+    def panel(self, argv=(), **kwargs):
+        kwargs.setdefault("reloj", self.reloj())
+        kwargs.setdefault("dormir", lambda s: None)
+        kwargs.setdefault("tty", False)
+        kwargs.setdefault("salida", io.StringIO())
+        rc = panel.main(list(argv), casa=self.casa, **kwargs)
+        return rc, kwargs["salida"].getvalue()
+
+
+class MaquinaTest(BaseMaquina):
+    def test_dos_gestiones_muestran_los_proyectos_y_la_memoria_mas_nueva(self):
+        """Rojo sin el fix: hoy `relay panel` exige una gestión."""
+        self.fixtures()
+        self.dos()
+        self.fila_carga(self.gestion, 3, 100.0, cpu=11.0, rss=10.0)
+        self.fila_carga(self.otra, 1, 1234.5, cpu=95.0, rss=200.0)
+        rc, texto = self.panel(["--una-vez"])
+        self.assertEqual(rc, 0)
+        self.assertIn("proy-a", texto)
+        self.assertIn("proy-b", texto)
+        self.assertIn("gestion2", texto)
+        self.assertIn("mem libre 1234,5 / 8000 MB", texto)
+        self.assertNotIn("mem libre 100", texto)
+        self.assertIn("MAQUINA", texto)
+        self.assertIn("devs", texto)
+        self.assertIn("suites", texto)
+        self.assertIn("atascos", texto)
+        self.assertIn("PRs en espera", texto)
+
+    def test_la_fila_mas_nueva_trae_carga_top_y_memoria(self):
+        self.fixtures()
+        self.dos()
+        self.fila_carga(self.gestion, 4, 100.0)
+        self.fila_carga(self.otra, 1, 1234.5, cpu=95.0, rss=200.0)
+        estado = panel.PanelMaquina(casa=self.casa, ahora=AHORA)
+        foto = estado.refresco()
+        self.assertEqual(foto["maquina"]["mem_libre_mb"], 1234.5)
+        self.assertEqual(foto["maquina"]["buzon"], self.otra)
+        self.assertEqual(foto["maquina"]["carga_1m"], 2.0)
+        self.assertEqual(foto["maquina"]["ncpu"], 8)
+        self.assertEqual(foto["maquina"]["top"][0]["nombre"], "motor")
+        texto = panel.render_maquina(foto, 120)
+        self.assertIn("1m 2  5m 1,5  15m 1,2", texto)
+        self.assertIn("motor 95% 200 MB", texto)
+        self.assertIn("sobre 8 CPU", texto)
+
+    def test_carga_sin_productor_dice_ciego(self):
+        self.dos()  # dos gestiones vacías: ni carga ni gates
+        rc, texto = self.panel(["--una-vez"])
+        self.assertEqual(rc, 0)
+        self.assertIn("MAQUINA", texto)
+        self.assertIn("CIEGO:carga", texto)
+        self.assertIn("top CIEGO:carga", texto)
+        self.assertNotIn("mem libre 0", texto)
+        estado = panel.PanelMaquina(casa=self.casa, ahora=AHORA)
+        self.assertIsNone(estado.refresco()["maquina"])
+
+    def test_campo_sin_muestreo_dice_ciego_y_no_inventa_cero(self):
+        self.fixtures()
+        self.una()
+        self.fila_carga(self.gestion, 1, 1234.5)
+        path = registros.ruta(self.gestion, "carga")
+        with open(path, encoding="utf-8") as f:
+            filas = [json.loads(l) for l in f if l.strip()]
+        filas[-1]["mem_libre_mb"] = None
+        filas[-1]["top"] = None
+        with open(path, "w", encoding="utf-8") as f:
+            for fila in filas:
+                f.write(json.dumps(fila, ensure_ascii=False) + "\n")
+        texto = panel.render_maquina(
+            panel.PanelMaquina(casa=self.casa, ahora=AHORA).refresco(), 120)
+        self.assertIn("memoria CIEGO:carga", texto)
+        self.assertIn("top CIEGO:carga", texto)
+        self.assertNotIn("mem libre 0", texto)
+
+    def test_json_una_linea_por_refresco_con_esquema_y_costo(self):
+        self.fixtures()
+        self.dos()
+        self.fila_carga(self.gestion, 3, 100.0)
+        self.fila_carga(self.otra, 1, 1234.5)
+        pasos = [AHORA + datetime.timedelta(seconds=i) for i in range(2)]
+        rc, texto = self.panel(["--json", "--refrescos", "2"],
+                               reloj=self.reloj(pasos + pasos))
+        self.assertEqual(rc, 0)
+        lineas = texto.splitlines()
+        self.assertEqual(len(lineas), 2)
+        for linea in lineas:
+            foto = json.loads(linea)
+            self.assertEqual(foto["esquema"], 1)
+            self.assertEqual(foto["maquina"]["mem_libre_mb"], 1234.5)
+            self.assertEqual(len(foto["proyectos"]), 2)
+            self.assertIn("cpu_ms", foto["costo"])
+            self.assertIn("bytes", foto["costo"])
+
+    def test_sin_tty_no_emite_escapes_y_render_es_puro(self):
+        self.fixtures()
+        self.dos()
+        self.fila_carga(self.otra, 1, 1234.5)
+        rc, texto = self.panel(["--una-vez"])
+        self.assertEqual(rc, 0)
+        self.assertNotIn("\x1b", texto)
+        foto = panel.PanelMaquina(casa=self.casa, ahora=AHORA).refresco()
+        self.assertEqual(panel.render_maquina(foto, 80),
+                         panel.render_maquina(foto, 80))
+        self.assertTrue(all(len(x) <= 80
+                            for x in panel.render_maquina(foto, 80).splitlines()))
+
+
+class SinCambiosTest(BaseMaquina):
+    def test_una_gestion_el_texto_no_cambia(self):
+        self.fixtures()
+        self.una()
+        rc, texto = self.panel([self.gestion, "--una-vez"])
+        self.assertEqual(rc, 0)
+        sin_cpu = re.sub(r"[\d,]+(?:\.\d+)? ms CPU", "— ms CPU", texto).rstrip()
+        self.assertEqual(sin_cpu, UNA_GESTION)
+
+    def test_refresco_de_maquina_no_cuesta_el_doble_que_un_proyecto(self):
+        """Mismo método en ambos lados: `_cpu_ms` de un refresco, sin lector nuevo."""
+        self.fixtures()
+        self.una()  # una gestión: la máquina no debe agregar una segunda lectura
+        for _ in range(3):  # calienta importaciones y cursores
+            panel.Panel(self.gestion, ahora=AHORA).refresco()
+            panel.PanelMaquina(casa=self.casa, ahora=AHORA).refresco()
+        proyecto = min(panel.Panel(self.gestion, ahora=AHORA).refresco()[
+            "costo"]["cpu_ms"] for _ in range(7))
+        maquina = min(panel.PanelMaquina(casa=self.casa, ahora=AHORA).refresco()[
+            "costo"]["cpu_ms"] for _ in range(7))
+        self.assertGreater(proyecto, 0)
+        self.assertLess(maquina, 2 * proyecto,
+                        f"máquina {maquina} ms vs proyecto {proyecto} ms")
+
+        self.dos()  # dos gestiones: tampoco debe doblar el costo
+        dos = min(panel.PanelMaquina(casa=self.casa, ahora=AHORA).refresco()[
+            "costo"]["cpu_ms"] for _ in range(7))
+        self.assertLess(dos, 2 * proyecto,
+                        f"dos gestiones {dos} ms vs proyecto {proyecto} ms")
+
+    def test_diez_refrescos_dejan_el_arbol_byte_a_byte(self):
+        self.fixtures()
+        self.dos()
+        self.fila_carga(self.otra, 1, 1234.5)
+        estado = panel.PanelMaquina(casa=self.casa, ahora=AHORA)
+
+        def huella():
+            out = {}
+            for raiz in (self.gestion, self.otra, self.casa):
+                for carpeta, _, archivos in os.walk(raiz):
+                    for nombre in archivos:
+                        ruta = os.path.join(carpeta, nombre)
+                        with open(ruta, "rb") as f:
+                            out[os.path.relpath(ruta, self.tmp.name)] = \
+                                hashlib.sha256(f.read()).hexdigest()
+            return out
+
+        antes = huella()
+        for i in range(10):
+            estado.refresco(AHORA + datetime.timedelta(seconds=i + 1))
+        self.assertEqual(huella(), antes)
+
+
+class PulsoTest(BaseMaquina):
+    def test_ultima_carga_expone_la_fila_completa(self):
+        self.fixtures()
+        self.fila_carga(self.gestion, 3, 100.0)
+        self.fila_carga(self.gestion, 1, 1234.5)
+        estado = pulso.Pulso(self.gestion, ahora=AHORA)
+        estado.foto()
+        fila = estado.ultima_carga()
+        self.assertTrue(fila["cubierto"])
+        self.assertIsNone(fila["registro"])
+        self.assertEqual(fila["mem_libre_mb"], 1234.5)
+        self.assertEqual(fila["mem_total_mb"], 8000.0)
+        self.assertEqual(fila["mem_recuperable_mb"], 500.0)
+        self.assertEqual(fila["ncpu"], 8)
+        self.assertEqual(fila["carga_1m"], 2.0)
+        self.assertEqual(fila["carga_5m"], 1.5)
+        self.assertEqual(fila["carga_15m"], 1.2)
+        self.assertEqual(len(fila["top"]), 1)
+        self.assertEqual(fila["top"][0]["nombre"], "motor")
+        self.assertEqual(fila["devs"], 2)
+        self.assertEqual(fila["suites"], 1)
+
+    def test_sin_carga_dice_ciego(self):
+        estado = pulso.Pulso(self.gestion, ahora=AHORA)
+        estado.foto()
+        self.assertEqual(estado.ultima_carga(),
+                         {"cubierto": False, "registro": "carga"})
+
+    def test_panel_no_trae_lector_nuevo_de_carga(self):
+        fuente = os.path.join(HERE, "..", "panel.py")
+        with open(fuente, encoding="utf-8") as f:
+            arbol = ast.parse(f.read())
+        modulos = set()
+        for nodo in ast.walk(arbol):
+            if isinstance(nodo, ast.Import):
+                modulos.update(a.name.split(".")[0] for a in nodo.names)
+        self.assertNotIn("carga", modulos)
+        with open(fuente, encoding="utf-8") as f:
+            texto = f.read()
+        self.assertNotIn("carga.jsonl", texto)
+
+
+if __name__ == "__main__":
+    unittest.main()
