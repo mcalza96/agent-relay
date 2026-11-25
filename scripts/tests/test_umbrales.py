@@ -78,6 +78,10 @@ ESPERADOS = {
     "po_espera_min": 10,
     "cupo_ocioso_min": 10,
     "busy_largo_min": 20,
+    # Enmienda M-1474: refleja las 2 claves que VIGIA-MEMORIA agrega a
+    # POR_DEFECTO (point 6 del ticket); ningun historico cambia.
+    "vigia_intervalo_s": 5,
+    "vigia_huella_mb": 2048,
 }
 
 
