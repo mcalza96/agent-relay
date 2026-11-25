@@ -4,6 +4,7 @@ Rojo sin el fix (ticket PULSO-CONTEOS):
 - 3 `mergear-total` ok sin `main-post-merge` dan `merges == 3`;
 - un `mergear-total` con error no suma devoluciones;
 - 3 devs vivos en el doble de procesos o de recibos dan `devs == 3`;
+- sin recibos ni procesos, `devs == 0` aunque el evento de carga diga 2;
 - los buzones sin sesión registrada no salen en atascos, un PM con correo
   viejo sin leer sí;
 - todo evento que pulso consume tiene productor vivo en `scripts/`.
@@ -108,6 +109,12 @@ class ConteosTest(Base):
         self.escribir("carga", [
             {"ts": self.iso(2), "devs": 1, "suites": 0, "carga_1m": 1.0}])
         self.assertEqual(self.foto()["ahora"]["carga"]["devs"], 3)
+
+    def test_sin_recibos_ni_procesos_devs_cero_aunque_carga_diga_dos(self):
+        self.escribir("carga", [
+            {"ts": self.iso(2), "devs": 2, "suites": 1, "carga_1m": 5.5}])
+        carga = self.foto()["ahora"]["carga"]
+        self.assertEqual(carga["devs"], 0)
 
     def test_tres_devs_vivos_en_procesos_son_tres(self):
         procesos = [{"id": f"p{i}", "session": f"ses-{i}",
