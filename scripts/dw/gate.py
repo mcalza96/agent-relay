@@ -36,10 +36,7 @@ GATES = "gates.jsonl"
 
 
 def _guardar_log(project: str, fila: dict, salida: str) -> None:
-    """Único escritor del log del gate: TODA corrida deja su salida COMPLETA en
-    gate-logs/<sha12>.log (nada de tail), incremental o completa, roja o verde.
-    La fila cita esa ruta en `log` solo en rojo/tope, donde explica el rechazo.
-    Sin conteo identificable deja motivo "conteo-ambiguo"."""
+    """Toda corrida deja su salida en gate-logs/<sha12>.log; la fila la cita solo en rojo/tope."""
     if not salida:
         return
     import gestion
@@ -53,8 +50,7 @@ def _guardar_log(project: str, fila: dict, salida: str) -> None:
     except Exception as exc:
         print(f"aviso: no se pudo guardar el log del gate: {exc}", file=sys.stderr)
         return
-    if fila.get("resultado") not in ("rojo", "tope"):
-        return  # el archivo queda; la fila verde no lo cita
+    if fila.get("resultado") not in ("rojo", "tope"): return  # el log queda; la fila verde no lo cita
     fila["log"] = ruta
     tests = fila.get("tests")
     if tests is None:
@@ -66,17 +62,13 @@ def _guardar_log(project: str, fila: dict, salida: str) -> None:
         fila.setdefault("motivo", "conteo-ambiguo")
 
 
-# Nombre viejo conservado para los importadores del log del rojo.
 _guardar_log_rojo = _guardar_log
 
 
 def _detalle_rechazo(codigo: int, fallos: list | None, incremental: bool) -> str:
-    """Detalle del rechazo: nombra hasta 3 tests para no repetir la entrega a ciegas."""
     nombre = "gate incremental rechazado" if incremental else "gate rechazado"
     detalle = f"{nombre} ({codigo}); se conserva el worktree"
-    if fallos:
-        detalle += "; tests fallidos: " + ", ".join(str(f) for f in fallos[:3])
-    return detalle
+    return detalle + ("; tests fallidos: " + ", ".join(str(f) for f in fallos[:3]) if fallos else "")
 
 
 def _candado_ruta() -> str:
