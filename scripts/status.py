@@ -4,15 +4,18 @@
     status.py marcar <raíz> TICKET ESTADO [--nota "texto"]   # solo manuales
     status.py alta <raíz> TICKET --titulo "..." --pm PM-x [--depende "..."]
     status.py revisar <raíz>
-    status.py migrar <raíz> [--escribir]
+    status.py migrar <raíz>
 
 `alta` agrega la fila nueva (en `pending`) al STATUS de la épica del ticket;
-`marcar` y `alta` comparten la misma relectura atómica y el mismo `commitear`.
+`marcar`, `alta` y `sincronizar` comparten la misma relectura atómica y el
+mismo `commitear`. `sincronizar` es el único escritor de los derivados: lo
+llama el fondo en cada vuelta, sobre el mismo recorrido de `migrar`.
 
-`pending`, `in progress`, `reported` y `closed` NO se escriben: `estado_derivado`
-los calcula con los recibos `inbox/.lanzar/*.delivery` y el predicado de vida de
-ESTADO-PEDIDO (`wake_nucleo.vivo_para`). A mano solo quedan las decisiones
-`deferred`, `dropped` (con nota) y `returned`, además de las notas de la celda.
+`pending`, `in progress`, `reported` y `closed` los decide `estado_derivado`
+con los recibos `inbox/.lanzar/*.delivery` y el predicado de vida de
+ESTADO-PEDIDO (`wake_nucleo.vivo_para`); el fondo los escribe con `sincronizar`.
+A mano solo quedan las decisiones `deferred`, `dropped` (con nota) y
+`returned`, además de las notas de la celda.
 
 Los lectores (lanzables, check, barrido, tablero) pasan por `inbox._filas_status`,
 que sustituye la celda derivada por este resultado. `marcar` rechaza los derivados
@@ -41,6 +44,10 @@ DERIVADOS = ("pending", "in progress", "reported", "closed")
 MANUALES = ("deferred", "dropped", "returned")
 CONOCIDOS = tuple(sorted(DERIVADOS + MANUALES, key=len, reverse=True))
 CON_NOTA = {"dropped"}
+MOTIVOS = {"closed": "entrega en origin/main",
+           "reported": "PR registrada abierta en el recibo",
+           "in progress": "pedido vivo o entrega sin integrar",
+           "pending": "sin pedido vivo ni entrega en main"}
 MAX_CELDA = 200
 REINTENTOS_ALTA = 8
 SHA_RE = re.compile(r"[0-9a-fA-F]{7,40}\Z")
@@ -247,29 +254,55 @@ def _escribir_atomico(ruta: str, antes: str, lineas: list[str]) -> str:
     return "ok"
 
 
-def _escribir_celda(ruta: str, ticket: str, texto: str, actualizado: str) -> str:
-    """Escribe la celda de estado (y Updated) de UNA fila, con relectura atómica."""
+def _escribir_celdas(ruta: str, por_ticket: dict[str, tuple[str, str]]) -> str:
+    """Escribe estado y Updated de varias filas de un STATUS, con relectura atómica.
+
+    Un solo `antes` y un solo `os.replace` por archivo: las filas ajenas se
+    copian sin tocar y cualquier cambio concurrente se detecta en el candado.
+    """
     try:
         with open(ruta, encoding="utf-8") as f:
             antes = f.read()
     except OSError:
         return "error"
     lineas = antes.split("\n")
-    objetivo = None
+    indices: dict[str, int] = {}
     for i, linea in enumerate(lineas):
         celdas = cierre_auto._celdas(linea)
         if not celdas or len(celdas) < 4:
             continue
-        if celdas[0] == ticket or celdas[0].startswith(ticket + " "):
-            if objetivo is not None:
-                return "cambio"
-            objetivo = (i, celdas)
-    if objetivo is None:
+        for ticket in por_ticket:
+            if celdas[0] == ticket or celdas[0].startswith(ticket + " "):
+                if ticket in indices:
+                    return "cambio"  # apareció un duplicado
+                indices[ticket] = i
+    if len(indices) != len(por_ticket):
         return "cambio"
-    i, celdas = objetivo
-    celdas[3], celdas[6 if len(celdas) > 6 else 3] = texto, actualizado
-    lineas[i] = "| " + " | ".join(celdas) + " |"
+    for ticket, (texto, actualizado) in por_ticket.items():
+        i = indices[ticket]
+        celdas = cierre_auto._celdas(lineas[i])
+        celdas[3], celdas[6 if len(celdas) > 6 else 3] = texto, actualizado
+        lineas[i] = "| " + " | ".join(celdas) + " |"
     return _escribir_atomico(ruta, antes, lineas)
+
+
+def _escribir_celda(ruta: str, ticket: str, texto: str, actualizado: str) -> str:
+    """Escribe la celda de estado (y Updated) de UNA fila, con relectura atómica."""
+    return _escribir_celdas(ruta, {ticket: (texto, actualizado)})
+
+
+def _texto_auto(derivado: str, motivo: str, hoy: str, anterior: str) -> str:
+    """Celda derivada: `<estado> (auto: <motivo>) <fecha>`, con citas intactas."""
+    texto = f"{derivado} (auto: {motivo}) {hoy}"
+    vistas = {m.group(0) for m in _EXCEPCION_RE.finditer(texto)}
+    for cita in (m.group(0) for m in _EXCEPCION_RE.finditer(anterior)):
+        if cita not in vistas:
+            vistas.add(cita)
+            texto += f" {cita}"
+    if len(texto) > MAX_CELDA:
+        raise ValueError(f"la celda de estado quedaría en {len(texto)} caracteres"
+                         f" (máximo {MAX_CELDA}); la historia va al reporte del ticket")
+    return texto.replace("|", "\\|")
 
 
 def marcar(raiz: str, ticket: str, nuevo: str, nota: str | None = None,
@@ -383,22 +416,20 @@ def revisar(gestion_raiz: str) -> list[str]:
     return flags
 
 
-def migrar(gr: str, root: str | None = None) -> list[str]:
-    """Filas cuyo estado derivado difiere del escrito, con el motivo del cambio.
+def _diferencias(gr: str, root: str) -> list[tuple[str, str, list[str], str, str]]:
+    """`(ruta, ticket, celdas, derivado, motivo)` de cada fila desfasada.
 
-    Respeta `deferred`/`dropped`/`returned`. Solo informa: mide sin tocar la
-    gestión, para que el dev reporte el alcance real de la migración.
+    Un solo recorrido de los STATUS: lo comparten `migrar` (solo lectura) y
+    `sincronizar` (escritura). Respeta los estados a mano.
     """
-    gr = gmod.raiz_gestion(gr)
-    root = root or _root(gr)
-    cambios = []
+    diff = []
     for ruta in sorted(glob.glob(os.path.join(gr, "epic-*", "STATUS.md"))):
         try:
             with open(ruta, encoding="utf-8") as f:
                 lineas = f.read().split("\n")
         except OSError:
             continue
-        for n, linea in enumerate(lineas):
+        for linea in lineas:
             celdas = cierre_auto._celdas(linea)
             if not celdas or len(celdas) < 4 or celdas[0] in ("Ticket", ""):
                 continue
@@ -411,13 +442,66 @@ def migrar(gr: str, root: str | None = None) -> list[str]:
             derivado = estado_derivado(ticket, gr, root)
             if derivado == escrito:
                 continue
-            motivo = {"closed": "entrega en origin/main",
-                      "reported": "PR registrada abierta en el recibo",
-                      "in progress": "pedido vivo o entrega sin integrar",
-                      "pending": "sin pedido vivo ni entrega en main"}[derivado]
-            cambios.append(f"{os.path.basename(os.path.dirname(ruta))}/{ticket}:"
-                           f" {escrito or '?'} → {derivado}: {motivo}")
-    return cambios
+            diff.append((ruta, ticket, celdas, derivado, MOTIVOS[derivado]))
+    return diff
+
+
+def migrar(gr: str, root: str | None = None) -> list[str]:
+    """Filas cuyo estado derivado difiere del escrito, con el motivo del cambio.
+
+    Respeta `deferred`/`dropped`/`returned`. Solo informa: mide sin tocar la
+    gestión, para que el dev reporte el alcance real de la migración.
+    """
+    gr = gmod.raiz_gestion(gr)
+    root = root or _root(gr)
+    return [f"{os.path.basename(os.path.dirname(ruta))}/{ticket}:"
+            f" {estado_de(celdas[3]) or '?'} → {derivado}: {motivo}"
+            for ruta, ticket, celdas, derivado, motivo in _diferencias(gr, root)]
+
+
+def sincronizar(gr: str, hoy: str | None = None) -> list[str]:
+    """Escribe el estado derivado allí donde `migrar` ve diferencia.
+
+    Mismo camino atómico y mismo `commitear` que `marcar`/`alta`: relectura
+    bajo candado, solo la celda de estado y Updated de las filas afectadas,
+    y un commit por vuelta solo si algo cambió. Un cambio concurrente en otra
+    fila se conserva: el candado detecta la relectura distinta y se reintenta
+    desde cero. Devuelve las líneas de cambio, en el formato de `migrar`.
+    """
+    gr = gmod.raiz_gestion(gr)
+    hoy = hoy or datetime.date.today().isoformat()
+    root = _root(gr)
+    escritos: list[str] = []
+    informes: list[str] = []
+    for _ in range(REINTENTOS_ALTA):
+        planes: dict[str, dict[str, tuple[str, str]]] = {}
+        lineas: list[str] = []
+        for ruta, ticket, celdas, derivado, motivo in _diferencias(gr, root):
+            texto = _texto_auto(derivado, motivo, hoy, celdas[3])
+            planes.setdefault(ruta, {})[ticket] = (texto, hoy)
+            lineas.append(f"{os.path.basename(os.path.dirname(ruta))}/{ticket}:"
+                          f" {estado_de(celdas[3]) or '?'} → {derivado}: {motivo}")
+        if not planes:
+            break
+        cambio = False
+        for ruta, por_ticket in sorted(planes.items()):
+            resultado = _escribir_celdas(ruta, por_ticket)
+            if resultado == "cambio":
+                cambio = True
+                break
+            if resultado == "error":
+                raise ValueError(f"sincronizar: no se pudo escribir {ruta}")
+            rel = os.path.relpath(os.path.abspath(ruta), gr)
+            if rel not in escritos:
+                escritos.append(rel)
+        if not cambio:
+            informes.extend(lineas)
+            break
+    else:
+        raise ValueError("sincronizar: otro proceso movió el STATUS, reintenta")
+    if escritos:
+        gmod.commitear(gr, escritos, "gestion: status.py sincronizar")
+    return informes
 
 
 def main(argv: list[str] | None = None) -> int:

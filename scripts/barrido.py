@@ -755,6 +755,15 @@ def _pasada_barrido_fondo(casa: str | None) -> list[str]:
     registrados = proyectos.lista(casa=casa)
     if not registrados:
         return [f"vuelta {turno}: sin proyectos registrados"]
+    # STATUS-SINCRONIZADO: el fondo es el único escritor del estado derivado.
+    # Una gestión por vuelta, antes de barrer buzones; un fallo se informa aquí
+    # mismo y no tumba ni el barrido ni el gate.
+    import status
+    for gr in proyectos.gestiones(casa=casa):
+        try:
+            status.sincronizar(gr)
+        except (Exception, SystemExit) as exc:
+            salidas.append(f"{gr}: sincronizar: error ({exc})")
     for entry in registrados:
         repo = entry.get("repo", "")
         if not repo or not os.path.isdir(os.path.join(repo, ".git")):
