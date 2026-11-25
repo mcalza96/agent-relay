@@ -220,8 +220,18 @@ def _datos_archivo(db, sid: str, traducir) -> dict:
     cols_m = [c[1] for c in db.execute("pragma table_info(session_message)")] \
         if any(r[0] == "session_message" for r in
                db.execute("select name from sqlite_master where type='table'")) else []
+    # Solo la sesión, sus hijas (recursivo) y su padre: nunca la base entera
+    # (3,9 GB en producción; leerla por sesión dejó el reap en minutos y GB).
+    ids = [r[0] for r in db.execute(
+        "with recursive h(id) as (select ? union select s.id from session_v2 s"
+        " join h on s.parent_id = h.id) select id from h", (sid,))]
+    padre = db.execute("select parent_id from session_v2 where id = ?", (sid,)).fetchone()
+    if padre and padre[0]:
+        ids.append(padre[0])
+    marcas = ",".join("?" * len(ids))
     sesiones = [dict(zip(cols_s, r)) for r in db.execute(
-        "select * from session_v2")]
+        f"select * from session_v2 where id in ({marcas})", ids)]
     mensajes = [dict(zip(cols_m, r)) for r in db.execute(
-        "select * from session_message order by rowid")]
+        f"select * from session_message where session_id in ({marcas}) order by rowid",
+        ids)] if cols_m else []
     return traducir(sesiones, mensajes, sid)
