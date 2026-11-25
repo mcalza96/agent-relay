@@ -1,0 +1,448 @@
+#!/usr/bin/env python3
+"""Frontera núcleo/adapter: siete reglas sobre el árbol, sin subprocesos.
+
+Una sola función (`violaciones`) recorre el árbol; `crece` compara la deuda
+congelada contra la deuda de la base. Todo es AST y texto, con rutas posix
+normalizadas para que CI corra igual en Windows.
+
+Las capas se derivan de la ruta, no de listas de harness:
+`scripts/` (núcleo, con `harness.py` como puerto y `tests/` aparte) y
+`adapters/<harness>/` (adapter) / `adapters/lib/` (núcleo JS). Los directorios
+de primer nivel ajenos a ese par (`.github`, `references`, ...) no son código
+gobernado y quedan fuera.
+"""
+from __future__ import annotations
+
+import ast
+import os
+import posixpath
+import re
+import subprocess
+from pathlib import Path
+
+TOPE_NUCLEO = 1000
+TOPE_ADAPTER = 600
+# R3 (M-1466): el tope y el conjunto versionado se mueven tal cual desde
+# test_harness_tope.py, que se borra; test_tope_al_mergear solo cambia el import.
+TOPE = TOPE_NUCLEO
+SCRIPTS = str(Path(__file__).resolve().parent)
+CAPAS_NUCLEO = frozenset({"", "dw", "hooks"})
+IDENT = frozenset({"id", "name", "attr", "arg", "module"})
+_DEUDA_RE = re.compile(r"^(R[0-6])\s+(\S+)\s+#\s*(\S+)\s*$")
+_OK_DUENO = re.compile(r"(?i)\bOK\s+del\s+dueño\b")
+_CITA = re.compile(r"\bM-\d+\b", re.I)
+_JS_EXPORT = re.compile(
+    r"\bexport\s+function\s+([A-Za-z_$][\w$]*)"
+    r"|\bexport\s*\{([^}]*)\}"
+    r"|\bexport\s+default\s+([A-Za-z_$][\w$]*)")
+_JS_IMPORT = re.compile(
+    r"\bimport\s+(?:[^;\n]*?\s+from\s*)?['\"]([^'\"]+)['\"]"
+    r"|\b(?:require|import)\s*\(\s*['\"]([^'\"]+)['\"]\s*\)")
+_JS_ID = re.compile(r"[A-Za-z_$][\w$]*")
+_JS_TEXTO = re.compile(r"(['\"])([^'\"]*)\1")
+_JS_COMENTARIO = re.compile(r"/\*.*?\*/|//[^\n]*", re.S)
+
+
+def _rel(path: Path, raiz: Path) -> str:
+    return path.relative_to(raiz).as_posix()
+
+
+def _posix(texto: str) -> str:
+    return texto.replace("\\", "/")
+
+
+def _leer(path: Path) -> str:
+    return path.read_text(encoding="utf-8", errors="replace")
+
+
+def _codigo(raiz: Path):
+    """(ruta posix, Path) de .py/.js gobernados, ordenados."""
+    for base, sufijos in ((raiz / "scripts", (".py", ".js")),
+                          (raiz / "adapters", (".py", ".js"))):
+        if not base.is_dir():
+            continue
+        for path in sorted(base.rglob("*")):
+            if path.is_file() and path.suffix in sufijos:
+                yield _rel(path, raiz), path
+
+
+def _modulos_nucleo(raiz: Path) -> set[str]:
+    nombres = set()
+    scripts = raiz / "scripts"
+    if scripts.is_dir():
+        for path in scripts.rglob("*.py"):
+            rel = _rel(path, raiz)
+            if rel.startswith("scripts/tests/"):
+                continue
+            nombres.add(path.stem)
+        if (scripts / "dw" / "__init__.py").exists():
+            nombres.add("dw")
+    return nombres
+
+
+def _familias(raiz: Path) -> dict[str, bool]:
+    """Directorio de adapters -> tiene harness.py."""
+    out = {}
+    base = raiz / "adapters"
+    if base.is_dir():
+        for hijo in sorted(base.iterdir()):
+            if hijo.is_dir():
+                out[hijo.name] = (hijo / "harness.py").is_file()
+    return out
+
+
+def _docstrings(arbol: ast.AST) -> set[int]:
+    vistos = set()
+
+    def marca(nodo):
+        cuerpo = getattr(nodo, "body", None)
+        if not cuerpo:
+            return
+        primero = cuerpo[0]
+        if (isinstance(primero, ast.Expr) and isinstance(primero.value, ast.Constant)
+                and isinstance(primero.value.value, str)):
+            vistos.add(id(primero.value))
+
+    marca(arbol)
+    for nodo in ast.walk(arbol):
+        if isinstance(nodo, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            marca(nodo)
+    return vistos
+
+
+def _importaciones(node: ast.AST) -> list[str]:
+    if isinstance(node, ast.Import):
+        return [a.name for a in node.names]
+    if isinstance(node, ast.ImportFrom):
+        return [node.module or ""]
+    return []
+
+
+def _identificadores(arbol: ast.AST) -> set[str]:
+    """Cadenas de código e identificadores (sin docstrings), en minúsculas."""
+    doc = _docstrings(arbol)
+    out = set()
+    for nodo in ast.walk(arbol):
+        for campo in IDENT:
+            valor = getattr(nodo, campo, None)
+            if isinstance(valor, str) and valor:
+                out.add(valor.lower())
+        if isinstance(nodo, ast.Constant) and isinstance(nodo.value, str):
+            if id(nodo) not in doc:
+                out.add(nodo.value.lower())
+        if isinstance(nodo, ast.alias):
+            out.add(nodo.name.lower())
+    return out
+
+
+def _destino_js(path: Path, spec: str, adapters: Path) -> str | None:
+    if not spec.startswith("."):
+        return None
+    normal = Path(posixpath.normpath(_posix(str(Path(path.parent, spec)))))
+    try:
+        rel = normal.relative_to(adapters)
+    except ValueError:
+        return None
+    return rel.as_posix()
+
+
+def _marcas(raiz: Path, familias: dict[str, bool]) -> set[str]:
+    """Nombres de directorio con harness + MARCAS declaradas en cada adapter."""
+    out = {nombre.lower() for nombre, tiene in familias.items() if tiene}
+    for nombre, tiene in familias.items():
+        if not tiene:
+            continue
+        ruta = raiz / "adapters" / nombre / "harness.py"
+        try:
+            arbol = ast.parse(_leer(ruta), filename=str(ruta))
+        except (OSError, SyntaxError):
+            continue
+        for nodo in arbol.body:
+            if isinstance(nodo, ast.Assign) and any(
+                    isinstance(t, ast.Name) and t.id == "MARCAS" for t in nodo.targets):
+                valor = ast.literal_eval(nodo.value)
+                if isinstance(valor, (list, tuple, set, frozenset)):
+                    out.update(str(m).lower() for m in valor)
+    return {m for m in out if m}
+
+
+def _blanca(raiz: Path) -> set[str]:
+    """Primitivas permitidas, leídas del puerto (harness.py)."""
+    puerto = raiz / "scripts" / "harness.py"
+    out = {"crear"}
+    try:
+        arbol = ast.parse(_leer(puerto), filename=str(puerto))
+    except (OSError, SyntaxError):
+        return out
+    for nodo in ast.walk(arbol):
+        if isinstance(nodo, ast.FunctionDef) and not nodo.name.startswith("_"):
+            out.add(nodo.name)
+        if isinstance(nodo, ast.Attribute) and nodo.attr == "getattr":
+            for arg in nodo.args[1:2]:
+                if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+                    out.add(arg.value)
+        if (isinstance(nodo, ast.Assign) and any(
+                isinstance(t, ast.Name) and t.id == "_PRIMITIVA_CAPACIDAD"
+                for t in nodo.targets) and isinstance(nodo.value, ast.Dict)):
+            for clave in nodo.value.keys:
+                if isinstance(clave, ast.Constant) and isinstance(clave.value, str):
+                    out.add(clave.value)
+    return out
+
+
+def violaciones(raiz: Path | str) -> set[tuple[str, str, str]]:
+    """(regla, ruta posix, detalle) de todo lo que rompe la frontera."""
+    raiz = Path(raiz)
+    halladas: set[tuple[str, str, str]] = set()
+    familias = _familias(raiz)
+    modulos = _modulos_nucleo(raiz)
+    marcas = _marcas(raiz, familias)
+    blanca = _blanca(raiz)
+    fuentes = list(_codigo(raiz))
+
+    # R0: capa por ruta; bajo adapters/ hace falta harness.py.
+    for rel, _ in fuentes:
+        partes = rel.split("/")
+        if partes[0] == "scripts" and len(partes) > 2:
+            direct = partes[1]
+            if direct not in CAPAS_NUCLEO and direct != "tests":
+                halladas.add(("R0", "scripts/" + direct, ""))
+        elif partes[0] == "adapters":
+            if len(partes) == 2:
+                halladas.add(("R0", "adapters", ""))
+            elif not familias.get(partes[1], False) and partes[1] != "lib":
+                halladas.add(("R0", "adapters/" + partes[1], ""))
+
+    # R1: solo el puerto arma rutas o imports de adapters/.
+    propios = {"scripts/harness.py", "scripts/frontera.py"}
+    for rel, path in fuentes:
+        if not rel.startswith("scripts/") or rel.startswith("scripts/tests/") or rel in propios:
+            continue
+        if path.suffix != ".py":
+            continue
+        try:
+            arbol = ast.parse(_leer(path), filename=rel)
+        except SyntaxError:
+            continue
+        doc = _docstrings(arbol)
+        for nodo in ast.walk(arbol):
+            if isinstance(nodo, (ast.Import, ast.ImportFrom)) and any(
+                    n == "adapters" or n.startswith("adapters.")
+                    for n in _importaciones(nodo)):
+                halladas.add(("R1", rel, "adapters"))
+            if (isinstance(nodo, ast.Constant) and isinstance(nodo.value, str)
+                    and id(nodo) not in doc and re.search(r"adapters[/\\.]",
+                                                          _posix(nodo.value))):
+                halladas.add(("R1", rel, "adapters"))
+
+    # R2: el núcleo y adapters/lib no nombran un harness.
+    objetivos = [(rel, path) for rel, path in fuentes
+                 if rel.startswith("scripts/") and not rel.startswith("scripts/tests/")
+                 or rel.startswith("adapters/lib/")]
+    for rel, path in objetivos:
+        texto = _leer(path).lower()
+        if path.suffix == ".py":
+            try:
+                nombres = _identificadores(ast.parse(_leer(path), filename=rel))
+            except SyntaxError:
+                nombres = set()
+        else:
+            limpio = _JS_COMENTARIO.sub(" ", texto)
+            nombres = {m.group(2).lower() for m in _JS_TEXTO.finditer(limpio)}
+            nombres.update(x.lower() for x in _JS_ID.findall(limpio))
+        for marca in marcas:
+            if any(marca in n for n in nombres):
+                halladas.add(("R2", rel, marca))
+
+    # R3, R4, R6: imports y superficie de los adapters.
+    for rel, path in fuentes:
+        if not rel.startswith("adapters/") or rel.startswith("adapters/lib/"):
+            continue
+        familia = rel.split("/")[1]
+        if path.suffix == ".py":
+            try:
+                arbol = ast.parse(_leer(path), filename=rel)
+            except SyntaxError:
+                continue
+            for nodo in ast.walk(arbol):
+                for importado in _importaciones(nodo):
+                    primero = importado.split(".")[0]
+                    if primero == "harness":
+                        continue
+                    if primero in modulos:
+                        halladas.add(("R3", rel, primero))
+                    if primero in familias and primero != familia:
+                        halladas.add(("R6", rel, primero))
+            for nodo in ast.walk(arbol):
+                if isinstance(nodo, (ast.FunctionDef, ast.AsyncFunctionDef)) and (
+                        not nodo.name.startswith("_") and nodo.name not in blanca):
+                    halladas.add(("R4", rel, nodo.name))
+        else:
+            texto = _leer(path)
+            for m in _JS_EXPORT.finditer(texto):
+                nombres = ([m.group(1)] if m.group(1) else
+                           [p.strip().split()[-1] for p in m.group(2).split(",")
+                            if p.strip()] if m.group(2) else [m.group(3)])
+                for nombre in nombres:
+                    if nombre and not nombre.startswith("_") and nombre not in blanca:
+                        halladas.add(("R4", rel, nombre))
+            for m in _JS_IMPORT.finditer(texto):
+                spec = m.group(1) or m.group(2)
+                destino = _destino_js(path, spec, raiz / "adapters")
+                if destino and destino.split("/", 1)[0] not in (familia, "lib"):
+                    halladas.add(("R6", rel, destino))
+
+    # R5: tope por archivo, 1.000 en el núcleo y 600 en adapters.
+    for rel, path in fuentes:
+        if rel.startswith("scripts/tests/"):
+            continue  # los candados prueban, no hacen política (como en test_harness_tope)
+        n = len(_leer(path).splitlines())
+        tope = TOPE_NUCLEO if rel.startswith("scripts/") else TOPE_ADAPTER
+        if n > tope:
+            halladas.add(("R5", rel, str(n)))
+    return halladas
+
+
+def parse_deuda(texto: str | None) -> dict[tuple[str, str, str], str]:
+    """ clave (regla, ruta, detalle) -> ticket; comments y vacías fuera. """
+    deuda = {}
+    for linea in (texto or "").splitlines():
+        linea = linea.strip()
+        if not linea or linea.startswith("#"):
+            continue
+        m = _DEUDA_RE.match(linea)
+        if not m:
+            raise ValueError(f"entrada no reconocida en frontera.txt: {linea!r}")
+        regla, ruta_detalle, ticket = m.groups()
+        ruta, sep, detalle = ruta_detalle.partition(":")
+        deuda[(regla, ruta, detalle)] = ticket
+    return deuda
+
+
+def formatear_deuda(deuda: dict[tuple[str, str, str], str]) -> str:
+    lineas = []
+    for (regla, ruta, detalle), ticket in sorted(deuda.items()):
+        final = f"{ruta}:{detalle}" if detalle else ruta
+        lineas.append(f"{regla} {final}  # {ticket}")
+    return "\n".join(lineas) + ("\n" if lineas else "")
+
+
+def crece(deuda_base: str | None, deuda_head: str | None) -> list[str]:
+    """Entradas nuevas o topes más altos: deuda que crece sin OK del dueño.
+
+    Sin deuda en la base (el congelamiento inicial) no hay crecimiento: esa
+    primera frontera.txt es la línea base de la hoja de ruta.
+    """
+    base, head = parse_deuda(deuda_base), parse_deuda(deuda_head)
+    if not base:
+        return []
+    topes_base = {clave[1]: clave[2] for clave in base if clave[0] == "R5"}
+    cambios = []
+    for clave, ticket in sorted(head.items()):
+        if clave in base:
+            continue
+        if clave[0] == "R5" and clave[1] in topes_base:
+            viejo = topes_base[clave[1]]
+            if clave[2].isdigit() and viejo.isdigit() and int(clave[2]) > int(viejo):
+                cambios.append(f"tope mayor {clave[1]} {viejo}->{clave[2]}  # {ticket}")
+            continue  # achicar el tope no es crecer
+        cambios.append(f"entrada nueva {clave[0]} {clave[1]}"
+                       + (f":{clave[2]}" if clave[2] else "") + f"  # {ticket}")
+    return cambios
+
+
+def _cubre(deuda: dict[tuple[str, str, str], str], v: tuple[str, str, str]) -> bool:
+    regla, ruta, detalle = v
+    if regla == "R5" and detalle.isdigit():
+        return any(r == regla and p == ruta and t.isdigit() and int(t) >= int(detalle)
+                   for (r, p, t) in deuda)
+    return (regla, ruta, detalle) in deuda
+
+
+def conciliar(deuda: dict[tuple[str, str, str], str],
+              halladas: set[tuple[str, str, str]]) -> tuple[list, list]:
+    """(violaciones sin deuda, entradas muertas): ambas listas deben estar vacías."""
+    faltan = sorted(v for v in halladas if not _cubre(deuda, v))
+    vivas = {v[:2] for v in halladas}
+    muertas = sorted(k for k in deuda
+                     if (k[0] == "R5" and (k[0], k[1]) not in vivas
+                         or k[0] != "R5" and k not in halladas))
+    return faltan, muertas
+
+
+def ok_dueno(motivo: str | None) -> bool:
+    """El motivo del recibo trae la cita explícita del dueño (`OK del dueño M-NNN`)."""
+    texto = motivo or ""
+    return bool(_OK_DUENO.search(texto) and _CITA.search(texto))
+
+
+# --- R3 (M-1466): veredicto y archivos_nucleo, movidos tal cual de
+# --- test_harness_tope.py. `violaciones` sigue siendo solo AST/texto; el
+# --- subproceso vive aquí, fuera de los tests de frontera (que inyectan lista).
+
+
+def veredicto(topes, tamanos):
+    """Fallos del candado 3 como lista de mensajes (vacia = verde).
+
+    Puro y testeable sin disco: `topes` es ruta->tope (tope-nucleo.txt) y
+    `tamanos` es ruta->lineas. Solo falla lo que el flujo no arregla solo:
+    sobre el tope, sobre 1.000 sin excepcion, o excepcion con tope <= 1.000.
+    Quedar bajo el tope (incluido bajo 1.000 con excepcion) es verde: el
+    flujo baja el tope en la misma PR antes del gate.
+    """
+    fallos = []
+    for ruta in sorted(topes):
+        tope = topes[ruta]
+        if tope <= TOPE:
+            fallos.append(f"{ruta}: el tope {tope} ya cabe en 1.000, saca la excepcion")
+    for ruta in sorted(tamanos):
+        n = tamanos[ruta]
+        if ruta in topes:
+            if n > topes[ruta]:
+                fallos.append(f"{ruta}: {n} lineas pasan el tope {topes[ruta]}")
+        elif n > TOPE:
+            fallos.append(f"{ruta}: {n} lineas pasan de 1.000 sin excepcion")
+    return fallos
+
+
+def archivos_nucleo(scripts=SCRIPTS):
+    """Todos los .py versionados de scripts/ salvo tests/.
+
+    TOPE-AL-MERGEAR: `git ls-files`, no el walk del disco. El walk veia
+    cualquier .py no versionado que un test dejara en `scripts/` durante la
+    suite y el veredicto dejaba de ser funcion del arbol (mismo tree, rojo
+    y verde en corridas seguidas). Sin git (o si falla), cae al walk de
+    antes para no romper corridas fuera de un repo.
+    """
+    versionados = _versionados(scripts)
+    if versionados is not None:
+        repo = os.path.dirname(os.path.abspath(scripts))
+        return [os.path.join(repo, rel) for rel in versionados]
+    out = []
+    for raiz, dirs, ficheros in os.walk(scripts):
+        dirs[:] = sorted(d for d in dirs
+                         if d != "tests" and not d.startswith(".") and d != "__pycache__")
+        for fn in sorted(ficheros):
+            if fn.endswith(".py"):
+                out.append(os.path.join(raiz, fn))
+    return out
+
+
+def _versionados(scripts):
+    """Rutas `scripts/...` versionadas con .py fuera de tests/, o None sin git."""
+    try:
+        proc = subprocess.run(["git", "-C", scripts, "ls-files"],
+                              capture_output=True, text=True, timeout=60)
+    except (OSError, ValueError):
+        return None
+    if proc.returncode:
+        return None
+    rels = []
+    for linea in proc.stdout.splitlines():
+        linea = linea.strip()
+        if not linea.endswith(".py"):
+            continue
+        if linea == "tests" or linea.startswith("tests/"):
+            continue
+        rels.append("scripts/" + linea)
+    return sorted(rels)

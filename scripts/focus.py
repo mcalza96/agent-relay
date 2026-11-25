@@ -341,13 +341,13 @@ def check_dir(root: str, max_anchor_lines: int, stale_days: int = 14,
     return flags
 
 
-CLASES_TICKET = {"clase": {"bug", "mejora"}, "clase-validada": {roles.po()}}
 CABECERA_TICKET = re.compile(r"^(?:\*\*(clase(?:-validada)?):\*\*|(clase(?:-validada)?):)[ \t]*(.*)$")
 
 
 def _cabecera_ticket(text: str) -> tuple[dict[str, str], list[str]]:
     """Lee las claves de clase del primer bloque después del título."""
     campos, flags = {}, []
+    clases = {"clase": {"bug", "mejora"}, "clase-validada": {roles.po()}}
     texto = text.lstrip()
     if texto.startswith("# "):
         texto = texto.partition("\n")[2].lstrip()
@@ -359,7 +359,7 @@ def _cabecera_ticket(text: str) -> tuple[dict[str, str], list[str]]:
             continue
         clave = dato[1] or dato[2]
         valor = dato[3].strip()
-        admitidos = CLASES_TICKET[clave]
+        admitidos = clases[clave]
         if clave in campos:
             flags.append(f"cabecera {clave}: clave repetida")
         if valor not in admitidos:

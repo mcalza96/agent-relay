@@ -33,7 +33,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import inbox  # noqa: E402
 import pr_watch  # noqa: E402
-import test_harness_tope as tope  # noqa: E402
+import frontera as tope  # noqa: E402
 from dw import registro as dw_registro  # noqa: E402
 from integracion import integracion  # noqa: E402
 

@@ -29,6 +29,8 @@ CAPACIDADES = puerto.matriz(
 # compartido de matriz para no marcar como modificadas las demás capacidades).
 CAPACIDADES[puerto.LIBERAR] = puerto.estado_verificado(
     puerto.FECHA_EVIDENCIA, "scripts/tests/test_mcp_huerfanos.py (en memoria)")
+# FRONTERA-UNICA: marcas propias (el nombre del directorio ya cubre «falso»).
+MARCAS = ()
 
 
 def crear(root: str, capacidades=None):

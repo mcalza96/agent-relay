@@ -10,6 +10,7 @@ import os
 import re
 import sys
 from .congela import _congelado
+from .frontera_pr import _exigir_frontera, _frontera_en  # re-export: cierre.py lo importa de aquí
 from .gate import _previa_fusion, _registrar_gate, _rojo_sin_fix, _traer_revision, _verdes, _via_sin_regate
 from .lineas import _line_requests, sync_line
 from .nucleo import DECISIONES, _ancestor, _commit, _entry, _integrated, _reporte, _ruta_ticket, _seccion, git, line, receipt
@@ -812,6 +813,8 @@ def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: boo
     # FILES-EN-DIFF (M-3121): antes del gate, el diff main...head debe caber en
     # los `## Files` de los tickets de la PR; si sobra algo se nombra y se rechaza.
     _exigir_files_en_diff_de_pr(root, entry, main, observado["pr_head"])
+    # FRONTERA-UNICA: rechaza antes del gate, diciendo regla, archivo y capa destino.
+    _exigir_frontera(entry["project"], main, observado["pr_head"])
     if not _ancestor(entry["project"], main, observado["pr_head"]):
         limpia, _, archivos = _previa_fusion(entry["project"], main, observado["pr_head"])
         if not limpia:
