@@ -11,6 +11,7 @@ import subprocess
 import time
 from .nucleo import _clean, _commit, _entry, _gitdir, _link_modules, git, metadata, receipt
 from .registro import _pedido_de_pr, _preview_pr
+from .transicion import transicionar
 
 
 
@@ -75,43 +76,36 @@ def _preview_vigente(previo: dict | None, pr_head: str) -> bool:
 
 def register_preview(root: str, request_id: str, pr: int | None, pid: int | None, port: int | None,
                      directory: str | None, sha: str | None, pr_branch: str | None = None) -> dict:
-    import inbox
     import preview_process
-    path = receipt(root, request_id)
-    previo = json.loads(path.read_text())
+    previo = json.loads(receipt(root, request_id).read_text())
     entrada = _entry(root, request_id)
-    # GATE-FUERA-CANDADO: la observación del PR (red: gh) corre fuera del candado;
-    # dentro se revalida que el recibo no cambió y se escribe.
+    # GATE-FUERA-CANDADO: la observación del PR (red: gh) y la validación del
+    # preview corren fuera del candado; el único escritor relee antes de grabar.
     observed_pr = _preview_pr(entrada, previo, pr, pr_branch,
                               require_open=pid is not None and "preview" not in previo)
-    with inbox.launch_lock(root):
-        entry = _entry(root, request_id)
-        data = json.loads(path.read_text())
-        if data != previo:
-            raise ValueError("el pedido cambió durante la observación del PR; "
-                             "repite registrar-preview; no se registra")
-        preview = None
-        if pid is not None:
-            if directory is None or port is None or sha is None:
-                raise ValueError("preview requiere PID, puerto, directorio y SHA revisado")
-            observed = preview_process.identity(pid)
-            cwd = str(Path(directory).resolve())
-            commit = _commit(entry["project"], sha)
-            if commit != observed_pr["pr_head"]:
-                raise ValueError("preview obsoleto: SHA distinto del head real del PR")
-            if not observed or observed["cwd"] != cwd or preview_process.listeners(port) != {pid}:
-                raise ValueError("PID, cwd y listener no corresponden al preview")
-            _preview_directory(entry, cwd, commit)
-            preview = dict(observed, port=port, sha=commit)
-            if preview_process.same_identity(data.get("preview"), preview):
-                preview["started"] = data["preview"]["started"]
-        if "preview" in data and data["preview"] != preview and _preview_vigente(data["preview"], observed_pr["pr_head"]):
-            raise ValueError("ya existe un registro de preview vigente distinto; no se sobrescribe")
-        if preview and data.get("preview") != preview and not preview_process.loopback_listener(pid, port):
-            raise ValueError("el preview debe escuchar solo en loopback")
-        data.update(observed_pr, preview=preview, preview_current=bool(preview))
-        inbox.write_request(str(path), data)
-        return data
+    data = dict(previo)
+    preview = None
+    if pid is not None:
+        if directory is None or port is None or sha is None:
+            raise ValueError("preview requiere PID, puerto, directorio y SHA revisado")
+        observed = preview_process.identity(pid)
+        cwd = str(Path(directory).resolve())
+        commit = _commit(entrada["project"], sha)
+        if commit != observed_pr["pr_head"]:
+            raise ValueError("preview obsoleto: SHA distinto del head real del PR")
+        if not observed or observed["cwd"] != cwd or preview_process.listeners(port) != {pid}:
+            raise ValueError("PID, cwd y listener no corresponden al preview")
+        _preview_directory(entrada, cwd, commit)
+        preview = dict(observed, port=port, sha=commit)
+        if preview_process.same_identity(data.get("preview"), preview):
+            preview["started"] = data["preview"]["started"]
+    if "preview" in data and data["preview"] != preview and _preview_vigente(data["preview"], observed_pr["pr_head"]):
+        raise ValueError("ya existe un registro de preview vigente distinto; no se sobrescribe")
+    if preview and data.get("preview") != preview and not preview_process.loopback_listener(pid, port):
+        raise ValueError("el preview debe escuchar solo en loopback")
+    cambios = dict(observed_pr, preview=preview, preview_current=bool(preview))
+    return transicionar(root, request_id, _esperado=previo, _cambio=(
+        "el pedido cambió durante la observación del PR; repite registrar-preview; no se registra"), **cambios)
 
 
 

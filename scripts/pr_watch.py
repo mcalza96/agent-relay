@@ -16,6 +16,7 @@ import gestion
 import inbox
 import relay
 import umbrales
+from dw.transicion import escribir_estado
 
 REPOSITORY = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*")
 SHA = re.compile(r"[0-9a-f]{40}")
@@ -568,7 +569,7 @@ def scan(repo: str) -> list[str]:
                 else:
                     done.append(f"PR #{pr['number']} {sha}: aviso previo recuperado")
                 seen.add(token)
-                inbox.write_request(str(path), {'notified': sorted(seen)})
+                escribir_estado(str(path), {'notified': sorted(seen)})
             for token, message, error in _pending_closures(repo, root, name, done=done):
                 if error:
                     done.append(error)
@@ -581,7 +582,7 @@ def scan(repo: str) -> list[str]:
                 else:
                     done.append(f'Cierre pendiente: aviso previo recuperado {token}')
                 seen.add(token)
-                inbox.write_request(str(path), {'notified': sorted(seen)})
+                escribir_estado(str(path), {'notified': sorted(seen)})
             return done
     except (OSError, ValueError, TypeError, AttributeError) as exc:
         return [f'PRs: consulta/aviso falló; se reintentará: {exc}']
