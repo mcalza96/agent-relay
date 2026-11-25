@@ -290,20 +290,16 @@ def _registrar_candados_ok(root: str, request_id: str, motivo: str | None) -> tu
     Exige la misma sesión verificada que la firma y la guarda junto al
     motivo; sin motivo no hace nada.
     """
-    import inbox
-    from .nucleo import receipt
     motivo = (motivo or "").strip()
     if not motivo:
         return None
     firma = _sesion_firma(root)
-    with inbox.launch_lock(root):
-        path = receipt(root, request_id)
-        data = json.loads(path.read_text())
-        data["candados_ok"] = motivo
-        if firma is not None:
-            data["candados_ok_firma"] = {"buzon": firma[0], "harness": firma[1],
-                                         "sesion": firma[2]}
-        inbox.write_request(str(path), data)
+    cambios = {"candados_ok": motivo}
+    if firma is not None:
+        cambios["candados_ok_firma"] = {"buzon": firma[0], "harness": firma[1],
+                                        "sesion": firma[2]}
+    from .transicion import transicionar
+    transicionar(root, request_id, **cambios)
     return firma
 
 
