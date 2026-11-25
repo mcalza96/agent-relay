@@ -6,10 +6,9 @@ ejecuta leyendo la cola y el historial de Codex y entregando por
 libre (fallar-abierto): la cola nativa nunca interfiere el turno en curso,
 igual que el driver.
 
-Capacidades honestas: basica + historial. Sin `interrumpir` (sin API),
-sin `preguntas` (sin API de forms), sin `borrar` ni `archivar` (los hilos
-los gestiona Codex) y sin `lanzar`/`instalar_guard` (pasos 4-5): todo eso
-falla como no soportado y el nucleo lo dice en el log.
+Capacidades honestas: basica + historial + archivo + lanzar. `interrumpir`
+y `preguntas` quedan `no-soporta` (M-1825: `codex exec` por turno, sin
+app-server persistente); `guard` sigue pendiente de GUARD-CODEX.
 
 `crear` acepta dobles (`home`, `correr`): los unitarios nunca tocan el CLI
 real (solo leen sqlite y globs del home falso).
@@ -34,8 +33,7 @@ import umbrales  # noqa: E402
 import wake_nucleo  # noqa: E402
 
 CAPACIDADES = puerto.matriz(
-    {puerto.INTERRUMPIR: "PARIDAD-CODEX", puerto.PREGUNTAS: "PARIDAD-CODEX",
-     puerto.GUARD: "GUARD-CODEX",
+    {puerto.GUARD: "GUARD-CODEX",
      puerto.ENTORNO: "HARNESS-MATRIZ-F2", puerto.PERMISOS_RESUME: "HARNESS-MATRIZ-F2",
      puerto.MODELO_POR_ROL: "HARNESS-MATRIZ-F2", puerto.CUOTA: "HARNESS-MATRIZ-F2",
      puerto.ANCLA_COMPACTACION: "HARNESS-MATRIZ-F2"},
@@ -44,6 +42,14 @@ CAPACIDADES = puerto.matriz(
 # escritura al núcleo; se verifica con dobles, sin CLI ni red.
 CAPACIDADES[puerto.BORRAR] = puerto.estado_verificado(
     puerto.FECHA_EVIDENCIA, "scripts/tests/test_archivo_cobertura.py (codex, dobles)")
+# Decisión del dueño 2026-11-25 (M-1825): `codex exec` corre por turno, sin
+# app-server persistente; interrumpir un turno y leer preguntas pendientes
+# requieren ese cliente. Un cliente app-server persistente va en ticket aparte.
+_MOTIVO_SIN_APP_SERVER = (
+    "el adapter codex usa codex exec por turno, sin app-server persistente; "
+    "interrumpir un turno y leer preguntas pendientes requieren ese cliente")
+CAPACIDADES[puerto.INTERRUMPIR] = {"estado": "no-soporta", "motivo": _MOTIVO_SIN_APP_SERVER}
+CAPACIDADES[puerto.PREGUNTAS] = {"estado": "no-soporta", "motivo": _MOTIVO_SIN_APP_SERVER}
 # Lo que el rollout de Codex no entrega de forma fiable: el núcleo lo completa
 # con 0/None, nunca lo inventa. `usage` sí trae razonamiento y caché cuando el
 # evento `token_count` está presente, pero no en todos los rollouts.

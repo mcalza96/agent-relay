@@ -297,6 +297,25 @@ class FixtureTrinqueteTest(unittest.TestCase):
         self.assertEqual(es_lento(lento("proceso real")(lambda: None)), "proceso real")
         self.assertIsNone(es_lento(lambda: None))
 
+    def test_entorno_limpio_no_hereda_el_puente_del_gate(self):
+        """Candado: quita las variables del gate y solo el PYTHONPATH del puente."""
+        from worktree_fixture import _VARIABLES_GATE, entorno_limpio
+        with tempfile.TemporaryDirectory() as tmp:
+            puente = Path(tmp) / "puente"
+            puente.mkdir()
+            (puente / "sitecustomize.py").write_text(
+                'os.environ.get("SCRUM_TEST_DURACIONES"); instalar_cronometro()\n',
+                encoding="utf-8")
+            heredado = dict(os.environ)
+            heredado.update({nombre: f"heredada-{nombre}" for nombre in _VARIABLES_GATE})
+            heredado["PYTHONPATH"] = os.pathsep.join((str(puente), "/scripts/tests"))
+            limpio = entorno_limpio(heredado, skill="/skill-del-test", home="/home-del-test")
+        for nombre in _VARIABLES_GATE:
+            self.assertNotIn(nombre, limpio)
+        self.assertEqual(limpio["PYTHONPATH"], "/scripts/tests")
+        self.assertEqual((limpio["SCRUM_SKILL"], limpio["HOME"]),
+                         ("/skill-del-test", "/home-del-test"))
+
     def test_reloj_simulado_avanza_sin_dormir_y_espera_con_tope(self):
         from worktree_fixture import reloj_simulado
         reloj = reloj_simulado()
@@ -323,6 +342,7 @@ class FixtureTrinqueteTest(unittest.TestCase):
     @integracion
     def test_cronometro_escribe_la_duracion_en_un_solo_archivo(self):
         """Se corre aparte: el cronómetro parchea TestCase.run en el proceso."""
+        from worktree_fixture import entorno_cronometro, entorno_limpio
         with tempfile.TemporaryDirectory() as tmp:
             ruta = Path(tmp) / "duraciones.jsonl"
             codigo_suite = (
@@ -335,10 +355,14 @@ class FixtureTrinqueteTest(unittest.TestCase):
                 f"sys.path.insert(0, {str(HERE)!r})\n"
                 "from worktree_fixture import instalar_cronometro\n"
                 "instalar_cronometro()\n" + codigo_suite)
-            entorno = dict(os.environ, SCRUM_TEST_DURACIONES=str(ruta))
+            entorno = dict(entorno_limpio(), SCRUM_TEST_DURACIONES=str(ruta))
             proc = subprocess.run([sys.executable, "-c", codigo], capture_output=True,
                                   text=True, env=entorno)
             self.assertEqual(proc.returncode, 0, proc.stderr)
+            # `run` ya esperó al hijo: sin sleep, el archivo está o hay una causa
+            # real (stderr del hijo). Antes un FileNotFoundError opaco tapaba la
+            # marca heredada del gate que impedía instalar el cronómetro.
+            self.assertTrue(ruta.exists(), f"sin duraciones (rc={proc.returncode}): {proc.stderr}")
             filas = [json.loads(linea) for linea in ruta.read_text(encoding="utf-8").splitlines()]
             self.assertEqual(len(filas), 1)
             self.assertEqual(filas[0]["id"], "__main__.T.test_x")
@@ -348,15 +372,16 @@ class FixtureTrinqueteTest(unittest.TestCase):
             # no tenga scripts/tests (antes Python escribía "Error in
             # sitecustomize" a stderr y el gate lo tomaba como salida sin conteo).
             from dw import gate as dw_gate
-            from worktree_fixture import entorno_cronometro
             puente = entorno_cronometro(str(ruta))
             self.assertTrue(Path(puente["SCRUM_TEST_FUENTE_CRONOMETRO"]).is_absolute())
             self.assertTrue(Path(puente["SCRUM_TEST_FUENTE_CRONOMETRO"]).is_file())
             sin_cronometro = subprocess.run([sys.executable, "-c", codigo_suite], cwd=tmp,
-                                            capture_output=True, text=True, env=dict(os.environ))
+                                            capture_output=True, text=True, env=entorno_limpio())
+            # El puente bajo prueba se arma sobre el entorno limpio: solo este
+            # test reintroduce sus propias variables del cronómetro.
             con_cronometro = subprocess.run([sys.executable, "-c", codigo_suite], cwd=tmp,
                                             capture_output=True, text=True,
-                                            env=dict(os.environ, **puente))
+                                            env=dict(entorno_limpio(), **puente))
             # La duración que imprime unittest («Ran 1 test in 0.001s») varía entre corridas:
             # se compara la salida sin ese número.
             sin_tiempo = lambda t: re.sub(r" in \d+\.\d+s", " in Xs", t)
