@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import glob
 import json
 import os
 import sys
@@ -187,12 +188,35 @@ class PanelMaquina:
         }
 
 
+def _prs_en_espera(gestion: str) -> int:
+    """Recibos `inbox/.lanzar/*.delivery` con `pr` y `status: delivered`.
+
+    Misma fuente local que `dw/registro.py` para detectar PRs sin integrar:
+    sin red y sin depender de `gates` (cuyo `entregas` puede estar en 0). Un
+    recibo `closed` ya se integró, así que no cuenta. Los recibos rotos se
+    saltan, igual que en el registro.
+    """
+    total = 0
+    patron = os.path.join(gestion, "inbox", ".lanzar", "*.delivery")
+    for path in glob.glob(patron):
+        try:
+            with open(path, encoding="utf-8") as f:
+                datos = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if not isinstance(datos, dict):
+            continue
+        pr = datos.get("pr")
+        if (isinstance(pr, int) and not isinstance(pr, bool)
+                and datos.get("status") == "delivered"):
+            total += 1
+    return total
+
+
 def _resumen(detalle: dict) -> dict:
     """Datos compactos de un proyecto, todos de su propia `foto()`."""
     foto = detalle["foto"]
     carga = foto["ahora"]["carga"]
-    flujo = foto["ventanas"]["hoy"]["flujo"]
-    entregas, merges = flujo["entregas"], flujo["merges"]
     return {
         "nombre": detalle["nombre"],
         "gestion": detalle["gestion"],
@@ -200,8 +224,7 @@ def _resumen(detalle: dict) -> dict:
         "suites": carga["suites"],
         "atascos": sum(len(v) for v in foto["ahora"]["atascos"].values()
                        if isinstance(v, list)),
-        "prs_espera": (None if foto["cobertura"]["gates"]["ciego"]
-                       else max(0, entregas - merges)),
+        "prs_espera": _prs_en_espera(detalle["gestion"]),
     }
 
 
@@ -438,12 +461,11 @@ def _bloque_maquina(maquina: dict | None) -> list[str]:
 
 
 def _bloque_proyecto(resumen: dict) -> list[str]:
-    espera = resumen["prs_espera"]
     return [
         f"{resumen['nombre']} · {os.path.basename(os.path.normpath(resumen['gestion']))}",
         (f"devs {_n(resumen['devs'])} · suites {_dato_carga(resumen['suites'])} · "
          f"atascos {_n(resumen['atascos'])} · PRs en espera "
-         f"{('CIEGO:gates' if espera is None else _n(espera))}"),
+         f"{_n(resumen['prs_espera'])}"),
     ]
 
 

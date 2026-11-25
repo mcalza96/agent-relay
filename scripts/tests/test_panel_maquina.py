@@ -114,6 +114,23 @@ class MaquinaTest(BaseMaquina):
         self.assertIn("atascos", texto)
         self.assertIn("PRs en espera", texto)
 
+    def test_prs_en_espera_cuenta_recibos_delivered_con_pr(self):
+        """Rojo con la vieja aproximación (`entregas − merges`): sin gates,
+        daba 0/CIEGO aunque hubiera PRs registradas sin integrar."""
+        self.una()  # sin fixtures: `gates` no cubre, la vieja fórmula daba CIEGO
+        lanzar = os.path.join(self.gestion, "inbox", ".lanzar")
+        for pr, status in ((371, "delivered"), (373, "delivered"), (375, "closed")):
+            with open(os.path.join(lanzar, f"pedido-{pr}.delivery"), "w",
+                      encoding="utf-8") as f:
+                json.dump({"id": f"pedido-{pr}", "pr": pr, "status": status}, f)
+        rc, texto = self.panel(["--una-vez"])
+        self.assertEqual(rc, 0)
+        self.assertIn("PRs en espera 2", texto)
+        self.assertNotIn("PRs en espera 3", texto)
+        self.assertNotIn("PRs en espera CIEGO", texto)
+        foto = panel.PanelMaquina(casa=self.casa, ahora=AHORA).refresco()
+        self.assertEqual(foto["proyectos"][0]["prs_espera"], 2)
+
     def test_la_fila_mas_nueva_trae_carga_top_y_memoria(self):
         self.fixtures()
         self.dos()
