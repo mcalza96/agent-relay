@@ -29,6 +29,35 @@ NOMBRES_GATE = ("_es_rojo_real", "_ROJOS_REALES", "_NO_ROJO",
                 "_corridas_gate", "_rojo_sin_fix_estado")
 AHORA = datetime.datetime(2026, 11, 24, 16, 0, 0,
                           tzinfo=datetime.timezone(datetime.timedelta(hours=-3)))
+def _etapas_del_gate(texto: str) -> set:
+    """Etapas que `dw/gate.py` escribe o comprueba, leídas de su fuente (AST).
+
+    Solo lectura: el test no importa el gate, para no compartir archivo con él.
+    Un renombre de etapa cambia este conjunto y rompe el contrato.
+    """
+    etapas = set()
+    for nodo in ast.walk(ast.parse(texto)):
+        if isinstance(nodo, ast.Dict):
+            for clave, valor in zip(nodo.keys, nodo.values):
+                if (isinstance(clave, ast.Constant) and clave.value == "etapa"
+                        and isinstance(valor, ast.Constant)
+                        and isinstance(valor.value, str)):
+                    etapas.add(valor.value)
+        elif isinstance(nodo, ast.keyword) and nodo.arg == "etapa":
+            if isinstance(nodo.value, ast.Constant) and isinstance(nodo.value.value, str):
+                etapas.add(nodo.value.value)
+        elif isinstance(nodo, ast.Compare) and isinstance(nodo.left, ast.Name) \
+                and nodo.left.id == "etapa":
+            for cmp in nodo.comparators:
+                if isinstance(cmp, ast.Constant) and isinstance(cmp.value, str):
+                    etapas.add(cmp.value)
+                elif isinstance(cmp, (ast.Tuple, ast.List)):
+                    etapas.update(e.value for e in cmp.elts
+                                  if isinstance(e, ast.Constant)
+                                  and isinstance(e.value, str))
+    return etapas
+
+
 CLAVES = {
     "raiz": {"esquema", "t", "ventanas", "ahora", "cobertura"},
     "ventana": {"flujo", "gate", "fondo", "devs"},
@@ -190,6 +219,31 @@ class VentanasTest(Base):
         self.assertIsNone(f["ventanas"]["hoy"]["fondo"]["ticks_omitidos"]["total"])
 
 
+class EntregasTest(Base):
+    """PULSO-ENTREGAS: la etapa que escribe el gate de hoy también cuenta."""
+
+    def test_etapa_incremental_cuenta_entregas_y_primera_pasada(self):
+        self.escribir("gates", [
+            self.gate(970, etapa="fusionado", resultado="ok-incremental"),
+            self.gate(30, etapa="incremental", ticket="D-1",
+                      resultado="ok-incremental"),
+            self.gate(20, etapa="incremental", ticket="D-2", resultado="rojo"),
+        ])
+        flujo = self.foto()["ventanas"]["hoy"]["flujo"]
+        self.assertEqual(flujo["entregas"], 2)
+        self.assertEqual(flujo["primera_pasada"]["n"], 2)
+        self.assertEqual(flujo["primera_pasada"]["ok"], 1)
+        self.assertGreater(flujo["primera_pasada"]["tasa"], 0)
+
+    def test_etapa_historica_sigue_contando(self):
+        self.escribir("gates", [
+            self.gate(30, etapa="entrega", ticket="A", resultado="ok"),
+        ])
+        flujo = self.foto()["ventanas"]["hoy"]["flujo"]
+        self.assertEqual(flujo["entregas"], 1)
+        self.assertEqual(flujo["primera_pasada"]["n"], 1)
+
+
 class CostoTest(Base):
     def test_sin_eventos_nuevos_no_lee_bytes_ni_reparsea_buzones(self):
         class AbridorContado:
@@ -265,6 +319,20 @@ class EstructuraTest(Base):
         self.assertEqual(definiciones("pulso.py"), set(NOMBRES_GATE))
         self.assertEqual(definiciones("observa.py"), set())
         self.assertEqual(definiciones("dream.py"), set())
+
+    def test_toda_etapa_que_escribe_el_gate_esta_en_la_constante_del_pulso(self):
+        raiz = Path(HERE).resolve().parents[1] / "scripts"
+        etapas = _etapas_del_gate((raiz / "dw" / "gate.py").read_text(encoding="utf-8"))
+        self.assertIn("incremental", etapas, "el gate de hoy debe escribir `incremental`")
+        self.assertLessEqual(etapas, set(pulso.ETAPAS),
+                             f"fuera de pulso.ETAPAS: {sorted(etapas - set(pulso.ETAPAS))}")
+
+    def test_reconocimiento_de_entregas_es_unico_y_acepta_ambas_etapas(self):
+        self.assertTrue(pulso._es_entrega({"etapa": "incremental"}))
+        self.assertTrue(pulso._es_entrega({"etapa": "entrega"}))
+        self.assertFalse(pulso._es_entrega({"etapa": "fusionado"}))
+        self.assertFalse(pulso._es_entrega({"etapa": "mergear-total"}))
+        self.assertIn(pulso.ETAPA_ENTREGA_HOY, pulso.ETAPAS)
 
     def test_pulso_no_nombra_harness_ni_proyecto(self):
         src = (Path(HERE).resolve().parents[1] / "scripts" / "pulso.py").read_text()
