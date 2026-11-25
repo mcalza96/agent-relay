@@ -72,6 +72,23 @@ def _rojo_sin_fix_estado(fila: dict) -> str | None:
 CAUSAS = ("gate-rojo", "sin-rojo", "reemplazada")
 CLASES_GATE = ("completa", "incremental", "cache")
 
+# Contrato de etapas con el productor, junto a `_clase_gate` (punto único).
+# `dw/gate.py` escribe hoy `incremental` en sus entregas; la histórica es
+# `entrega`. `ETAPAS` es TODO el vocabulario que el gate puede escribir: el
+# test cruzado lee su fuente (solo lectura) y exige que cada literal esté acá,
+# de modo que un renombre futuro rompe el test sin compartir el archivo.
+ETAPAS = frozenset({"fusionado", "entrega", "incremental",
+                    "mergear-total", "rojo-sin-fix"})
+ETAPA_ENTREGA_HOY = "incremental"
+
+
+def _es_entrega(fila: dict) -> bool:
+    """Único reconocimiento de entregas: la etapa de hoy y la histórica."""
+    if not isinstance(fila, dict):
+        return False
+    etapa = fila.get("etapa")
+    return etapa == "entrega" or etapa == ETAPA_ENTREGA_HOY
+
 
 def _causa_devolucion(fila: dict, superseded=()) -> str | None:
     """Causa de devolución a partir de (etapa, resultado, motivo) y recibos.
@@ -84,7 +101,7 @@ def _causa_devolucion(fila: dict, superseded=()) -> str | None:
     if fila.get("superseded") or (superseded and fila.get("id") in superseded):
         return "reemplazada"
     etapa = fila.get("etapa")
-    if etapa == "entrega" and _es_rojo_real(fila):
+    if _es_entrega(fila) and _es_rojo_real(fila):
         return "gate-rojo"
     if etapa == "rojo-sin-fix" and _rojo_sin_fix_estado(fila) == "no-detecta":
         return "sin-rojo"
@@ -209,12 +226,15 @@ class Pulso:
 
     def _agregar_gates(self, s: _Serie, t: float, ev: dict) -> None:
         etapa = ev.get("etapa")
-        if etapa == "entrega":
+        if _es_entrega(ev):
             s.valor(t, "entregas", 1)
             pedido = ev.get("ticket") or ev.get("id") or ev.get("sha")
             if pedido and pedido not in self._primera:
-                self._primera[pedido] = (t, ev.get("resultado") == "ok")
-                s.valor(t, "primera", 1 if ev.get("resultado") == "ok" else 0)
+                # `ok-incremental` es verde para el gate (`dw.gate.verde`):
+                # la pasada de hoy también es primera pasada exitosa.
+                paso = ev.get("resultado") in ("ok", "ok-incremental")
+                self._primera[pedido] = (t, paso)
+                s.valor(t, "primera", 1 if paso else 0)
         if etapa == "mergear-total" and ev.get("resultado") == "ok":
             # Unica fuente viva: `dw.gate._registrar_total` deja esta fila en
             # cada merge que completa. `main-post-merge` dejó de escribirse.
