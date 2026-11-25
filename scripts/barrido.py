@@ -742,22 +742,14 @@ def marcar_barrido(repo: str, casa: str | None = None) -> None:
         pass
 
 
-def barrer_fondo(casa: str | None = None) -> list[str]:
-    """Una vuelta del job único: barre y drena el gate de todo lo registrado.
+def _pasada_barrido_fondo(casa: str | None) -> list[str]:
+    """Fase 1 del fondo: barrer y despertar cada proyecto registrado.
 
-    Por proyecto decide barato (lo mismo que `barrer`: solo despierta
-    buzones con no-leídos) y anota la vuelta que lo barrió (candado
-    «sin barrido en N vueltas»). M-204: registra `hizo` por proyecto en
-    `costo-fondo.jsonl` (best-effort, nunca tumba la vuelta). Fase 2: al final
-    drena en este mismo proceso la cola del gate de cada gestion registrada,
-    sin workers por gestion, con el tope global `gate_concurrencia` (un solo
-    drenador, una gestion detras de otra). Fase 3: en la misma pasada atiende
-    las marcas `.correo-<PM>` del plugin, sin Python por escritura de buzón.
-    Sin liderazgo de máquina, sale sin barrer dos veces (dos jobs a la vez).
+    Separada de `barrer_fondo` para que el hilo principal pueda repetirla
+    mientras el gate drena en el suyo. Cada pasada anota su turno: una
+    repetición equivale a la vuelta que launchd no llega a lanzar porque el
+    proceso sigue vivo drenando.
     """
-    import barrido_lider
-    if not barrido_lider.soy_lider_fondo():
-        return ["no es líder del fondo, se omite esta vuelta"]
     turno = proyectos.avanzar_turno(casa=casa)
     salidas = []
     registrados = proyectos.lista(casa=casa)
@@ -786,13 +778,71 @@ def barrer_fondo(casa: str | None = None) -> list[str]:
         except (Exception, SystemExit):
             pass
         salidas.append(f"{repo}: " + ("; ".join(hechos) if hechos else "sin novedades"))
-    # Fase 2: el proceso único drena el gate de cada gestion registrada. No se
-    # lanza ningun worker: `gate_cola.drenar` corre en este proceso, una gestion
-    # detras de otra, con `gate_concurrencia` como tope global. Best-effort: una
-    # gestion rota no tumba la vuelta ni el drenaje de las demas.
+    return salidas
+
+
+def barrer_fondo(casa: str | None = None) -> list[str]:
+    """Una vuelta del job único: barre, drena el gate y no frena los despertares.
+
+    Por proyecto decide barato (lo mismo que `barrer`: solo despierta
+    buzones con no-leídos) y anota la vuelta que lo barrió (candado
+    «sin barrido en N vueltas»). M-204: registra `hizo` por proyecto en
+    `costo-fondo.jsonl` (best-effort, nunca tumba la vuelta). Fase 3: en la
+    misma pasada atiende las marcas `.correo-<PM>` del plugin, sin Python por
+    escritura de buzón. Sin liderazgo de máquina, sale sin barrer dos veces
+    (dos jobs a la vez).
+
+    Fase 2 (GATE-SIN-FRENAR-WAKES): el drenaje corre en un hilo del mismo
+    proceso, con el mismo mecanismo `threading` que el vigía de VIGIA-MEMORIA
+    (`gate_cola.drenar` ya abre su hilo): sin segundo job, sin otro proceso y
+    sin tocar `gate_cola`. Mientras ese hilo vive, el hilo principal repite la
+    fase 1 cada `StartInterval` (`umbrales.barrido_intervalo_s`, 120 s) para
+    que un correo escrito durante una suite despierte antes de que la suite
+    termine. Al terminar el drenaje la vuelta sale como hoy. Nada cambia en el
+    gate: mismo tope `gate_concurrencia`, misma cola, mismas filas. Cada lado
+    es best-effort: una excepción en el gate no tumba los despertares y una
+    excepción en el barrido no tumba el gate.
+    """
+    import barrido_lider
+    if not barrido_lider.soy_lider_fondo():
+        return ["no es líder del fondo, se omite esta vuelta"]
+    if not proyectos.lista(casa=casa):
+        turno = proyectos.avanzar_turno(casa=casa)
+        return [f"vuelta {turno}: sin proyectos registrados"]
+
+    salidas = []
+    try:
+        salidas.extend(_pasada_barrido_fondo(casa))
+    except (Exception, SystemExit) as exc:
+        salidas.append(f"fase 1: error ({exc})")
+
+    # El drenaje corre en un hilo del mismo proceso: `gate_cola.drenar` sigue
+    # siendo el único drenador (mismo tope global, una gestión detrás de otra).
+    # Sin worker propio: un solo job de fondo, como exige FONDO-UNICO.
     import gate_cola
-    drenados = gate_cola.drenar(proyectos.gestiones(casa=casa))
-    salidas.append(f"gate: {len(drenados)} drenados")
+    import threading
+    import umbrales
+    estado: dict = {"drenados": [], "error": None}
+
+    def _drenar():
+        try:
+            estado["drenados"] = gate_cola.drenar(proyectos.gestiones(casa=casa))
+        except (Exception, SystemExit) as exc:
+            estado["error"] = str(exc)
+
+    hilo = threading.Thread(target=_drenar, name="gate-fondo", daemon=True)
+    hilo.start()
+    intervalo = umbrales.barrido_intervalo_s
+    while hilo.is_alive():
+        hilo.join(intervalo)
+        if hilo.is_alive():
+            try:
+                salidas.extend(_pasada_barrido_fondo(casa))
+            except (Exception, SystemExit) as exc:
+                salidas.append(f"fase 1: error ({exc})")
+    if estado["error"] is not None:
+        salidas.append(f"gate: error ({estado['error']})")
+    salidas.append(f"gate: {len(estado['drenados'])} drenados")
     return salidas
 
 

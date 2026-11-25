@@ -12,6 +12,7 @@ Sin adaptadores, sin proyecto y sin escritura: solo stdlib y solo lectura.
 from __future__ import annotations
 
 import datetime
+import functools
 import glob
 import json
 import os
@@ -80,21 +81,10 @@ def gestion_de(root: str) -> str:
     return os.path.dirname(base) if os.path.basename(base) == INBOX else base
 
 
-def epoch(valor) -> float | None:
-    """Epoch UTC de un sello en las tres zonas que conviven en la gestión.
-
-    Acepta `Z`, ISO con offset, local de tres tokens (`AAAA-MM-DD HH:MM -0300`)
-    y epoch numérico (`inicio_s`). Naive se asume UTC. Una fecha suelta (sin
-    hora) NO es sello: devuelve None para no confundir el primer token de
-    `.wakes.log` con el instante completo.
-    """
-    if isinstance(valor, bool) or valor is None:
-        return None
-    if isinstance(valor, (int, float)):
-        return float(valor) if valor > 0 else None
-    if not isinstance(valor, str) or not valor.strip():
-        return None
-    texto = valor.strip()
+@functools.lru_cache(maxsize=8192)
+def _epoch_texto(texto: str) -> float | None:
+    """Convierte un sello en texto; los registros repiten sellos (120k líneas,
+    5,5k distintos en `.wakes.log`), así que la conversión se paga una vez."""
     if (len(texto) == 10 and texto[4] == "-" and texto[7] == "-"
             and texto.replace("-", "").isdigit()):
         return None
@@ -119,6 +109,24 @@ def epoch(valor) -> float | None:
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=datetime.timezone.utc)
     return dt.timestamp()
+
+
+def epoch(valor) -> float | None:
+    """Epoch UTC de un sello en las tres zonas que conviven en la gestión.
+
+    Acepta `Z`, ISO con offset, local de tres tokens (`AAAA-MM-DD HH:MM -0300`)
+    y epoch numérico (`inicio_s`). Naive se asume UTC. Una fecha suelta (sin
+    hora) NO es sello: devuelve None para no confundir el primer token de
+    `.wakes.log` con el instante completo. El texto se memoiza: mismo sello,
+    mismo epoch, sin volver a parsearlo.
+    """
+    if isinstance(valor, bool) or valor is None:
+        return None
+    if isinstance(valor, (int, float)):
+        return float(valor) if valor > 0 else None
+    if not isinstance(valor, str) or not valor.strip():
+        return None
+    return _epoch_texto(valor.strip())
 
 
 def sello_linea(linea: str) -> float | None:
@@ -148,6 +156,19 @@ def _evento(nombre: str, esp: Especificacion, linea: str):
         evt["fuente"] = nombre
         return evt, False
     return {"t": sello_linea(linea), "fuente": nombre, "texto": linea}, False
+
+
+def _evt(nombre, esp, linea, cache):
+    """Mismo evento para el barrido del ancla y `_procesar` dentro de un
+    reanclaje: se paga una vez por línea, sin caché global ni copias."""
+    if cache is None:
+        return _evento(nombre, esp, linea)
+    clave = (nombre, esp.formato, esp.sello, linea)
+    val = cache.get(clave)
+    if val is None:
+        val = _evento(nombre, esp, linea)
+        cache[clave] = val
+    return val
 
 
 def leer(gestion: str, nombre: str, abrir=None) -> Lectura:
@@ -300,7 +321,7 @@ class Cursor:
                   if e["t"] is not None]
         self.ultimo_t = max(sellos) if sellos else None
 
-    def _procesar(self, datos: bytes):
+    def _procesar(self, datos: bytes, cache=None):
         """(eventos, rotas, bytes consumidos, resto sin `\\n`) de un bloque."""
         eventos, rotas, pos = [], 0, 0
         while True:
@@ -311,8 +332,8 @@ class Cursor:
             pos = fin + 1
             if not cruda.strip():
                 continue
-            evt, rota = _evento(
-                self.nombre, self.esp, cruda.decode("utf-8", "replace"))
+            evt, rota = _evt(
+                self.nombre, self.esp, cruda.decode("utf-8", "replace"), cache)
             if rota:
                 rotas += 1
             else:
@@ -333,66 +354,78 @@ class Cursor:
             self.ultimo_t = max(sellos)
         return Lectura(eventos, rotas, False)
 
-    def _leer_cola(self, f):
+    def _leer_cola(self, f, cache=None):
         """Lee desde el final hacia atrás, por bloques, hasta pasar `ultimo_t`.
 
         Devuelve (datos, base, buf, buf_base): `datos` va desde el inicio de la
         línea de ancla (o desde 0 si `ultimo_t` no aparece) hasta el final;
         `base` es su offset absoluto y `buf` el tail leído desde `buf_base`,
         del que se saca la firma. Con `ultimo_t` reciente cuesta UN bloque, no
-        el archivo entero: el archivo completo solo se lee en el primer anclaje
-        o cuando el ancla no aparece (se agotó el archivo hacia atrás).
+        el archivo entero: el archivo completo solo se lee sin ancla o cuando
+        el ancla no aparece (se agotó el archivo hacia atrás). Los bloques se
+        juntan UNA vez al final: leer hacia atrás no puede ser cuadrático en
+        el tamaño del archivo (media gestión, ~23 MB).
         """
         inicio = f.seek(0, os.SEEK_END)
-        buf = b""
+        trozos = []
         while True:
             nuevo = max(0, inicio - BLOQUE)
             f.seek(nuevo)
             bloque = f.read(inicio - nuevo)
             self.bytes_leidos += len(bloque)
-            buf = bloque + buf
+            trozos.append(bloque)
             inicio = nuevo
-            # El primer trozo de `buf` solo es una línea completa si empezamos
-            # en 0 o el byte previo era \n; si no, es un fragmento y se salta.
+            # El primer trozo solo es una línea completa si empezamos en 0 o
+            # el byte previo era \n; si no, es un fragmento y se salta.
             lim = inicio == 0
             if not lim:
                 f.seek(inicio - 1)
                 byte = f.read(1)
                 self.bytes_leidos += len(byte)
                 lim = byte == b"\n"
-            lineas, fin = [], 0
-            while True:
-                salto = buf.find(b"\n", fin)
-                if salto < 0:
-                    break
-                if fin == 0 and not lim:
-                    fin = salto + 1
-                    continue
-                lineas.append((fin, buf[fin:salto]))
-                fin = salto + 1
-            corte = None
-            for rel, cruda in reversed(lineas):
-                evt, _ = _evento(
-                    self.nombre, self.esp, cruda.decode("utf-8", "replace"))
-                t = evt["t"] if evt is not None else None
-                if t is not None and t <= self.ultimo_t:
-                    corte = rel
-                    break
+            corte = self._corte_bloque(bloque, lim, cache)
             if corte is not None or inicio == 0:
-                datos = buf[corte:] if corte is not None else buf
-                return datos, inicio + (corte or 0), buf, inicio
+                # `trozos[-1]` es el bloque más viejo leído y va primero en
+                # `buf`: el corte es su offset relativo, sin sumar los nuevos.
+                buf = b"".join(reversed(trozos))
+                rel = corte or 0
+                datos = buf[rel:]
+                return datos, inicio + rel, buf, inicio
+
+    def _corte_bloque(self, bloque: bytes, lim: bool, cache=None) -> int | None:
+        """Offset del ancla en un bloque, o None. Los fragmentos de borde se
+        saltan: si el ancla cae en la línea que cruza dos bloques, el corte
+        retrocede a la línea anterior (un bloque más de holgura, nunca menos).
+        """
+        fin = 0 if lim else bloque.find(b"\n") + 1
+        lineas = []
+        while True:
+            salto = bloque.find(b"\n", fin)
+            if salto < 0:
+                break
+            lineas.append((fin, bloque[fin:salto]))
+            fin = salto + 1
+        for rel, cruda in reversed(lineas):
+            evt, _ = _evt(self.nombre, self.esp,
+                          cruda.decode("utf-8", "replace"), cache)
+            t = evt["t"] if evt is not None else None
+            if t is not None and t <= self.ultimo_t:
+                return rel
+        return None
 
     def _reanclar(self, st) -> Lectura:
+        cache = {} if self._desde_pendiente else None
         with self._apertura() as f:
-            if self._desde_pendiente or self.ultimo_t is None:
-                # Primer anclaje (o sin ancla que buscar): sí se lee completo.
+            if self.ultimo_t is None:
+                # Sin ancla que buscar: sí se lee completo.
                 f.seek(0)
                 datos = f.read()
                 self.bytes_leidos += len(datos)
                 base, buf, buf_base = 0, datos, 0
             else:
-                datos, base, buf, buf_base = self._leer_cola(f)
-        todos, _, pos, resto = self._procesar(datos)
+                # Reanclaje: solo la cola desde `ultimo_t` (REANCLAR-POR-COLA).
+                datos, base, buf, buf_base = self._leer_cola(f, cache)
+        todos, _, pos, resto = self._procesar(datos, cache)
         if self._desde_pendiente:
             eventos = [e for e in todos
                        if e["t"] is None or e["t"] >= self.desde]
