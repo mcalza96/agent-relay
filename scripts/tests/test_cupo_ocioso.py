@@ -12,10 +12,15 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(__file__)
 sys.path.insert(0, os.path.join(HERE, ".."))
+sys.path.insert(0, os.path.join(HERE, "../../adapters/opencode"))
 import inbox  # noqa: E402
+# adapters/opencode al frente: `lanzar` es el núcleo parcheado por el adapter,
+# no el de scripts/ (que no define `_reconcile_claims` y rompe módulos después).
+import lanzar  # noqa: E402
 import umbrales  # noqa: E402
 import wake_nucleo  # noqa: E402
 
@@ -36,6 +41,15 @@ class CupoOciosoTest(unittest.TestCase):
         self.status_filas([])
         with open(os.path.join(self.root, ".pm-sessions.json"), "w", encoding="utf-8") as f:
             json.dump({"PM-a": {"id": "ses-A", "harness": "opencode"}}, f)
+        # PEDIDO-SIN-RECIBO: sin recibo solo cuenta si el dev sigue vivo según
+        # el cupo. Los lanzamientos de este fixture son devs vivos (doble del
+        # puerto), para que el solape con línea abierta siga siendo el caso
+        # vivo; un dev muerto sin recibo se prueba en test_pedido_sin_recibo.
+        doble = mock.Mock()
+        doble.activas.side_effect = lambda _root, entradas: list(entradas)
+        parche = mock.patch.object(lanzar, "_puerto", return_value=doble)
+        parche.start()
+        self.addCleanup(parche.stop)
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -58,16 +72,14 @@ class CupoOciosoTest(unittest.TestCase):
             f.write(cuerpo)
 
     def lanzamiento(self, pid, pm="PM-a", ticket="QQ-9", linea=None):
+        """Pedido del log con dev vivo según el puerto (sin recibo)."""
         os.makedirs(os.path.join(self.root, ".lanzar"), exist_ok=True)
-        sesion = "ses-" + pid
         entry = {"id": pid, "pm": pm, "ticket": ticket,
-                 "session": sesion, "status": "pending"}
+                 "session": "ses-" + pid, "status": "pending"}
         if linea is not None:
             entry["linea"] = linea
         with open(os.path.join(self.root, ".lanzar", "log"), "a", encoding="utf-8") as f:
             f.write(json.dumps(entry) + "\n")
-        with open(os.path.join(self.root, ".lanzar", ".aviso-dev"), "a", encoding="utf-8") as f:
-            f.write(sesion + "\n")  # ya procesado por el reap: no ocupa cupo
 
     def linea_abierta(self, pid, ticket, linea, pm="PM-a"):
         """Linea abierta con trabajo sin integrar: la fuente del solape."""

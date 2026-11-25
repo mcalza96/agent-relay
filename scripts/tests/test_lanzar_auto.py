@@ -123,6 +123,15 @@ class LanzarAutoTest(unittest.TestCase):
         self._status(self._fila("QQ-3"), self._fila("QQ-4"))
         self._ticket("QQ-3", ["scripts/s.py"])
         self._ticket("QQ-4", ["scripts/s.py"])
+        # PEDIDO-SIN-RECIBO: sin recibo solo cuenta si el dev sigue vivo según
+        # el cupo. El pedido de este fixture es un dev vivo (doble del puerto),
+        # para que el solape siga frenando; un dev muerto sin recibo se prueba
+        # en test_pedido_sin_recibo.
+        doble = mock.Mock()
+        doble.activas.side_effect = lambda _root, entradas: list(entradas)
+        parche = mock.patch.object(lanzar, "_puerto", return_value=doble)
+        parche.start()
+        self.addCleanup(parche.stop)
         os.makedirs(os.path.join(self.root, ".lineas"), exist_ok=True)
         with open(os.path.join(self.root, ".lineas", "l-4.json"), "w", encoding="utf-8") as f:
             json.dump({"linea": "l-4", "pm": "PM-a", "branch": "pm/l-4", "status": "open"}, f)
@@ -130,8 +139,6 @@ class LanzarAutoTest(unittest.TestCase):
         with open(os.path.join(self.root, ".lanzar", "log"), "a", encoding="utf-8") as f:
             f.write(json.dumps({"id": "ped-4", "pm": "PM-a", "ticket": "QQ-4",
                                 "session": "ses-4", "status": "pending", "linea": "l-4"}) + "\n")
-        with open(os.path.join(self.root, ".lanzar", ".aviso-dev"), "a", encoding="utf-8") as f:
-            f.write("ses-4\n")  # ya procesado: no ocupa cupo
         self.assertEqual(self._auto(), [])
         self.assertEqual(self._encolados(), [])
 
