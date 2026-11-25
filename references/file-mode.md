@@ -23,6 +23,10 @@ lines of work; `references/focus-log.md`).
 ## `STATUS.md` rules
 
 - One row per ticket, with these columns: ticket, lane, depends on, state, agent, report, updated.
+- To create a ticket, write `epic-*/tickets/<ID>.md` and add its row with
+  `scripts/status.py alta <raíz> <ID> --titulo "..." --pm PM-x [--depende "..."]`: it writes
+  `pending` with today's date, rejects an ID that already has a row in any STATUS (or has no
+  ticket file), and commits through `gestion.commitear` like `marcar`.
 - Each agent edits **only its own row**.
 - States are `pending → in progress → reported → (returned → in progress →) closed`.
   Move a row with `scripts/status.py marcar <raíz> TICKET ESTADO [--nota …]`: it accepts only these

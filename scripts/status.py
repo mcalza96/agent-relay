@@ -2,8 +2,12 @@
 """Un solo punto: el estado de una fila se deriva de recibos y de `origin/main`.
 
     status.py marcar <raíz> TICKET ESTADO [--nota "texto"]   # solo manuales
+    status.py alta <raíz> TICKET --titulo "..." --pm PM-x [--depende "..."]
     status.py revisar <raíz>
     status.py migrar <raíz> [--escribir]
+
+`alta` agrega la fila nueva (en `pending`) al STATUS de la épica del ticket;
+`marcar` y `alta` comparten la misma relectura atómica y el mismo `commitear`.
 
 `pending`, `in progress`, `reported` y `closed` NO se escriben: `estado_derivado`
 los calcula con los recibos `inbox/.lanzar/*.delivery` y el predicado de vida de
@@ -19,12 +23,14 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import fcntl
 import glob
 import json
 import os
 import re
 import subprocess
 import sys
+import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cierre_auto  # noqa: E402
@@ -36,6 +42,7 @@ MANUALES = ("deferred", "dropped", "returned")
 CONOCIDOS = tuple(sorted(DERIVADOS + MANUALES, key=len, reverse=True))
 CON_NOTA = {"dropped"}
 MAX_CELDA = 200
+REINTENTOS_ALTA = 8
 SHA_RE = re.compile(r"[0-9a-fA-F]{7,40}\Z")
 DEP_ID_RE = re.compile(r"\b[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+\b")
 PARTE_RE = re.compile(r"^##\s+Partes\b", re.IGNORECASE)
@@ -203,6 +210,43 @@ def estado_derivado(ticket: str, gr: str, root: str | None = None) -> str:
     return "pending"
 
 
+def _escribir_atomico(ruta: str, antes: str, lineas: list[str]) -> str:
+    """Relee bajo candado del directorio: `cambio` si otro movió el STATUS.
+
+    El directorio es un inode estable (el STATUS se reemplaza), así que el
+    candado cubre la relectura y el `os.replace` también entre procesos. El
+    temporal es único por llamada: dos hilos no se pisan su archivo temporal.
+    """
+    directorio = os.path.dirname(os.path.abspath(ruta))
+    try:
+        fd_candado = os.open(directorio, os.O_RDONLY)
+        try:
+            fcntl.flock(fd_candado, fcntl.LOCK_EX)
+            try:
+                with open(ruta, encoding="utf-8") as f:
+                    if f.read() != antes:
+                        return "cambio"
+                fd, tmp = tempfile.mkstemp(prefix=".tmp-status-", dir=directorio)
+                try:
+                    with os.fdopen(fd, "w", encoding="utf-8") as salida:
+                        salida.write("\n".join(lineas))
+                    os.chmod(tmp, os.stat(ruta).st_mode & 0o777)
+                    os.replace(tmp, ruta)
+                except OSError:
+                    try:
+                        os.unlink(tmp)
+                    except OSError:
+                        pass
+                    raise
+            finally:
+                fcntl.flock(fd_candado, fcntl.LOCK_UN)
+        finally:
+            os.close(fd_candado)
+    except OSError:
+        return "error"
+    return "ok"
+
+
 def _escribir_celda(ruta: str, ticket: str, texto: str, actualizado: str) -> str:
     """Escribe la celda de estado (y Updated) de UNA fila, con relectura atómica."""
     try:
@@ -225,17 +269,7 @@ def _escribir_celda(ruta: str, ticket: str, texto: str, actualizado: str) -> str
     i, celdas = objetivo
     celdas[3], celdas[6 if len(celdas) > 6 else 3] = texto, actualizado
     lineas[i] = "| " + " | ".join(celdas) + " |"
-    try:
-        with open(ruta, encoding="utf-8") as f:
-            if f.read() != antes:
-                return "cambio"
-        tmp = f"{ruta}.tmp-status-{os.getpid()}"
-        with open(tmp, "w", encoding="utf-8") as f:
-            f.write("\n".join(lineas))
-        os.replace(tmp, ruta)
-    except OSError:
-        return "error"
-    return "ok"
+    return _escribir_atomico(ruta, antes, lineas)
 
 
 def marcar(raiz: str, ticket: str, nuevo: str, nota: str | None = None,
@@ -277,6 +311,53 @@ def marcar(raiz: str, ticket: str, nuevo: str, nota: str | None = None,
     gmod.commitear(gr, [os.path.relpath(os.path.abspath(ruta), gr)],
                    f"gestion: status.py marcar {ticket} {nuevo}")
     return f"{ticket}: {actual} → {nuevo} en {ruta}"
+
+
+def alta(raiz: str, ticket: str, titulo: str, pm: str, depende: str = "—",
+         hoy: str | None = None) -> str:
+    """Agrega una fila `pending` al STATUS de la épica del ticket, con commit.
+
+    El ticket debe existir en `epic-*/tickets/<ID>.md`; el ID no puede tener fila
+    en ningún STATUS. Escribe por el mismo camino atómico de `marcar`: si otro
+    proceso tocó el tablero, relee y reintenta en vez de perder su fila.
+    """
+    if not cierre_auto.TICKET_RE.fullmatch(ticket):
+        raise ValueError(f"{ticket}: ID de ticket inválido")
+    if cierre_auto.CELDA.search(titulo):
+        raise ValueError(f"{ticket}: el título tiene un | sin escapar; escríbelo como \\|")
+    if not (pm or "").strip():
+        raise ValueError(f"{ticket}: falta --pm")
+    gr = gmod.raiz_gestion(raiz)
+    rutas = sorted(glob.glob(os.path.join(gr, "epic-*", "tickets", ticket + ".md")))
+    if not rutas:
+        raise ValueError(f"{ticket}: sin archivo epic-*/tickets/{ticket}.md")
+    if len(rutas) > 1:
+        raise ValueError(f"{ticket}: ticket duplicado en {', '.join(rutas)}")
+    ruta = os.path.join(os.path.dirname(os.path.dirname(rutas[0])), "STATUS.md")
+    hoy = hoy or datetime.date.today().isoformat()
+    fila = (f"| {ticket} {titulo} | {pm.strip()} | {depende or '—'} | pending {hoy} "
+            f"| — | {os.path.relpath(rutas[0], gr)} | {hoy} |")
+    for _ in range(REINTENTOS_ALTA):
+        try:
+            with open(ruta, encoding="utf-8") as f:
+                antes = f.read()
+        except OSError:
+            raise ValueError(f"{ticket}: no se pudo leer {ruta}") from None
+        if cierre_auto._filas(gr, ticket):
+            raise ValueError(f"{ticket}: ya tiene fila en un STATUS de {gr}")
+        lineas = antes.split("\n")
+        if lineas and lineas[-1] == "":
+            lineas.insert(len(lineas) - 1, fila)
+        else:
+            lineas.append(fila)
+        escrito = _escribir_atomico(ruta, antes, lineas)
+        if escrito == "ok":
+            gmod.commitear(gr, [os.path.relpath(os.path.abspath(ruta), gr)],
+                           f"gestion: status.py alta {ticket}")
+            return f"{ticket}: alta en {ruta} (pending {hoy})"
+        if escrito == "error":
+            raise ValueError(f"{ticket}: no se pudo reemplazar {ruta}")
+    raise ValueError(f"{ticket}: no se escribió; otro proceso movió {ruta}, reintenta")
 
 
 def revisar(gestion_raiz: str) -> list[str]:
@@ -347,6 +428,12 @@ def main(argv: list[str] | None = None) -> int:
     m.add_argument("ticket")
     m.add_argument("estado")
     m.add_argument("--nota")
+    a = sub.add_parser("alta", help="agrega una fila nueva al STATUS de la épica del ticket")
+    a.add_argument("raiz")
+    a.add_argument("ticket")
+    a.add_argument("--titulo", required=True)
+    a.add_argument("--pm", required=True)
+    a.add_argument("--depende", default="—")
     r = sub.add_parser("revisar", help="marca las filas con estado no reconocido")
     r.add_argument("raiz")
     g = sub.add_parser("migrar", help="informa las filas cuyo estado escrito difiere del derivado")
@@ -365,6 +452,13 @@ def main(argv: list[str] | None = None) -> int:
             print(cambio)
         if not cambios:
             print("ok")
+        return 0
+    if args.cmd == "alta":
+        try:
+            print(alta(args.raiz, args.ticket, args.titulo, args.pm, args.depende))
+        except ValueError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
         return 0
     try:
         print(marcar(args.raiz, args.ticket, args.estado, args.nota))
