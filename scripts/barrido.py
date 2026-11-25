@@ -10,6 +10,7 @@ envían dos veces. El adapter solo aporta sus pasos propios (reap, pty):
 """
 from __future__ import annotations
 
+import json
 import os
 import sys
 
@@ -209,33 +210,52 @@ def restos_de_lineas(root: str, repo: str) -> list[str]:
     return restos
 
 
-def _avisar_restos(root: str, repo: str) -> list[str]:
-    """Avisa al PO con los restos de líneas, una sola vez por conjunto.
+def items_nuevos(vistos: dict, buzon: str, claves: list[str]) -> list[str]:
+    """De `claves`, solo las que no estaban en el aviso anterior a `buzón`.
 
-    El barrido corre cada 2 min: sin firma, el mismo aviso llegaría cientos de
-    veces. Solo se re-avisa cuando la lista cambia (igual que `[oportunidades]`
-    con `.check-estado.json`).
+    El dedup pasa a ser por ítem: se guarda la lista actual, no una firma de la
+    lista, así un ítem nuevo se nombra sin arrastrar los fijos. Si un ítem
+    desaparece, deja de contar como avisado (igual que el dedup de lista).
+    """
+    actuales = list(dict.fromkeys(claves))
+    anteriores = set(vistos.get(buzon) or ())
+    nuevos = [c for c in actuales if c not in anteriores]
+    vistos[buzon] = actuales
+    return nuevos
+
+
+def _avisar_restos(root: str, repo: str) -> list[str]:
+    """Avisa al PO solo de los restos de líneas nuevos desde el aviso anterior.
+
+    El barrido corre cada 2 min: sin dedup por ítem, el mismo aviso llegaría
+    cientos de veces y uno nuevo arrastraría todos los fijos. La marca guarda
+    la lista anterior por buzón (`items_nuevos`), no el texto completo.
     """
     restos = restos_de_lineas(root, repo)
     marca = os.path.join(root, _RESTOS_AVISO)
-    texto = "[aviso] restos del ciclo de lineas (no se borra solo):\n" + "\n".join(f"- {r}" for r in restos) if restos else ""
+    buzon = roles.po(root)
+    vistos: dict = {}
     try:
-        previo = open(marca, encoding="utf-8").read()
-    except OSError:
-        previo = None
-    if texto == (previo or ""):
-        return []
+        with open(marca, encoding="utf-8") as f:
+            datos = json.loads(f.read())
+        if isinstance(datos, dict):
+            vistos = datos
+    except (OSError, ValueError):
+        pass
+    nuevos = items_nuevos(vistos, buzon, restos)
     try:
-        if texto:
+        if restos:
             with open(marca, "w", encoding="utf-8") as f:
-                f.write(texto)
-        elif previo is not None:
+                json.dump(vistos, f)
+        elif os.path.isfile(marca):
             os.remove(marca)
     except OSError:
         pass
-    if not restos:
+    if not nuevos:
         return []
-    inbox.send(root, roles.po(root), "barrido", texto)
+    texto = ("[aviso] restos del ciclo de lineas (no se borra solo):\n"
+             + "\n".join(f"- {r}" for r in nuevos))
+    inbox.send(root, buzon, "barrido", texto)
     return restos
 
 

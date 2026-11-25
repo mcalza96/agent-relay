@@ -250,6 +250,64 @@ def _decisiones_entrega(reporte: Path | None, shas: tuple = ()) -> tuple[str | N
     return contenido(decs[0]), True
 
 
+_TOPE_AVISO_PR = 300  # AVISOS-CORTOS: una línea, con la URL incluida
+
+
+def _gate_resumen(project: str, pr: int, head: str) -> str:
+    """`gate <resultado> <corridos>/<fallidos>/<errores>` de la fila del head.
+
+    Sin fila legible, `gate sin fila`: el aviso nunca inventa un resultado.
+    """
+    import gestion
+    ruta = Path(gestion.raiz_gestion(project), ".sesiones", "gates.jsonl")
+    try:
+        filas = [json.loads(l) for l in ruta.read_text(encoding="utf-8").splitlines() if l.strip()]
+    except (OSError, ValueError):
+        return "gate sin fila"
+    nombre = os.path.basename(os.path.abspath(project))
+    fila = next((f for f in reversed(filas)
+                 if f.get("proyecto") == nombre and f.get("pr") == pr
+                 and f.get("sha", f.get("head")) == head and isinstance(f.get("tests"), dict)), None)
+    if fila is None:
+        return "gate sin fila"
+    t = fila["tests"]
+    return (f"gate {fila.get('resultado') or '?'} "
+            f"{t.get('corridos', 0)}/{t.get('fallidos', 0)}/{t.get('errores', 0)}")
+
+
+def _aviso_pr_texto(entry: dict, data: dict, *, firmas: list[str], reporte: Path | None,
+                    decisiones: str | None, atrasada: str | None, token: str, alcance: str) -> str:
+    """Una línea con PR, head, ticket, PM, gate, firmas y ruta del reporte."""
+    url = f"https://github.com/{data['pr_repo']}/pull/{data['pr']}"
+    head = data["pr_head"][:12]
+    ticket = entry.get("ticket") or entry["id"].split("--")[0]
+    partes = ["[encargo]", f"PR #{data['pr']}", head, ticket,
+              f"PM {entry.get('pm') or '?'}",
+              _gate_resumen(entry.get("project") or "", data["pr"], data["pr_head"]),
+              f"firma {'+'.join(firmas)}", alcance,
+              f"ver reporte {reporte or '?'}", url]
+    if decisiones:
+        partes.append(f"decisiones: {decisiones}")
+    if atrasada:
+        partes.append(atrasada)
+    partes.append(token)
+    texto = " ".join(partes)
+    # AVISOS-CORTOS: el detalle está en el reporte; la línea nunca pasa de 300.
+    if len(texto) > _TOPE_AVISO_PR and alcance:
+        texto = texto.replace(f" {alcance}", "", 1)
+    if len(texto) > _TOPE_AVISO_PR and reporte is not None:
+        texto = texto.replace(str(reporte), reporte.name, 1)
+    if len(texto) > _TOPE_AVISO_PR and decisiones:
+        texto = texto.replace(f" decisiones: {decisiones}", "", 1)
+    if len(texto) > _TOPE_AVISO_PR:
+        texto = texto.replace(head, head[:7], 1)
+    if len(texto) > _TOPE_AVISO_PR:
+        # Último recurso: conserva PR/head/ticket al inicio y URL+token al final.
+        cola = f"{url} {token}"
+        texto = texto[:max(0, _TOPE_AVISO_PR - len(cola) - 1)].rstrip() + " " + cola
+    return texto[:_TOPE_AVISO_PR]
+
+
 def _avisar_pr_al_po(root: str, entry: dict, data: dict) -> str | None:
     """El aviso «PR listo» lo emite registrar-pr a quien firma, no el PM a mano (dueño, 2026-11-13).
 
@@ -257,9 +315,10 @@ def _avisar_pr_al_po(root: str, entry: dict, data: dict) -> str | None:
     `politica(project, ui=_ui_de_pr(root, pr))` vía los buzones del rol
     (`roles`). Sin UI (registro
     con `--sin-preview`) va a `tecnica`; con UI a `po` y `tecnica`; sin dato de
-    UI (None) fail-closed a todas las firmas de `merge_autoriza`. Sin UI el PO
-    recibe además un aviso informativo (nunca un encargo). Ningún buzón literal
-    en el código: todo sale de `roles` y la política.
+    UI (None) fail-closed a todas las firmas de `merge_autoriza`. AVISOS-CORTOS:
+    un solo mensaje por buzón aunque dos firmas lo ocupen, y ese mensaje nombra
+    a todas las firmas pedidas. Sin UI el PO recibe un aviso informativo solo si
+    su buzón no recibió ya el encargo. Ningún buzón literal en el código.
 
     Usa el mismo token que pr_watch, que así lo reconoce como entregado y no lo duplica.
     El aviso al PO sin UI lleva el mismo token para que el barrido lo dé por
@@ -273,8 +332,7 @@ def _avisar_pr_al_po(root: str, entry: dict, data: dict) -> str | None:
     if pr_watch._already_delivered(Path(root), token):
         return None
     reporte = _reporte(entry)
-    mirar = _seccion(reporte, "Qué mirar con sesión")
-    decisiones, identificada = _decisiones_entrega(
+    decisiones, _identificada = _decisiones_entrega(
         reporte, (data.get("commit"), data.get("pr_head")))
     if decisiones and re.fullmatch(r"(?i)ningun[ao]\.?", decisiones):
         decisiones = None
@@ -282,36 +340,35 @@ def _avisar_pr_al_po(root: str, entry: dict, data: dict) -> str | None:
         # T-CONGELA (E4: anuncio parcial con 4 tickets en la línea): el aviso
         # lista TODOS los pedidos de la línea, no solo el que registra.
         pedidos = sorted(d["id"] for d in _line_requests(root, entry["linea"]) if d.get("id"))
-        alcance = f"(pedidos {', '.join(pedidos)}, " if pedidos else f"(pedido {entry['id']}, "
+        alcance = f"(pedidos {', '.join(pedidos)})" if pedidos else f"(pedido {entry['id']},)"
     else:
-        alcance = f"(pedido {entry['id']}, "
+        alcance = f"(pedido {entry['id']},)"
     aviso_atrasada = _linea_atrasada_sin_conflicto(entry.get("project"), data.get("pr_head"))
-    texto = (f"[encargo] PR listo para revisión: https://github.com/{data['pr_repo']}/pull/{data['pr']} "
-             f"{alcance}head {data['pr_head'][:12]}, revisado por {entry.get('pm') or 'el PM'}). "
-             f"Reporte: {reporte or 'sin ticket en gestión'}. "
-             + (f"Decisiones fuera del ticket: {decisiones} " if decisiones else
-                 ("" if identificada else "Decisiones fuera del ticket: ver reporte. "))
-             + (f"Qué mirar con sesión: {mirar} " if mirar else "")
-             + f"Preview: python3 {Path(__file__).resolve()} preview {root} --pr {data['pr']}. "
-             + (f"{aviso_atrasada} " if aviso_atrasada else "")
-             + f"Este aviso no autoriza el merge. {token}")
     ui = _ui_de_pr(root, data["pr"])
     firmas = politica(entry["project"], ui=(ui is not False))
     buzones = {"po": roles.po(root), "tecnica": roles.tecnica(root)}
-    mid = None
+    por_buzon: dict[str, list[str]] = {}
     for firma in firmas:
-        enviado = inbox.send(root, buzones[firma], "registrar-pr", texto)
+        por_buzon.setdefault(buzones[firma], []).append(firma)
+    mid = None
+    for buzon, pedidas in por_buzon.items():
+        texto = _aviso_pr_texto(entry, data, firmas=pedidas, reporte=reporte,
+                                decisiones=decisiones, atrasada=aviso_atrasada,
+                                token=token, alcance=alcance)
+        enviado = inbox.send(root, buzon, "registrar-pr", texto)
         if mid is None:
             mid = enviado
     if ui is False:
         # Sin UI el PO no firma ni revisa preview: solo constancia. Etiqueta
         # [aviso] (informativa, no un encargo): [estado] no existe en
-        # inbox.ETIQUETAS y send la rechazaría.
-        inbox.send(root, roles.po(root), "registrar-pr",
-                   f"[aviso] PR #{data['pr']} registrado sin UI "
-                   f"{alcance}head {data['pr_head'][:12]}). "
-                   f"Sin preview (--sin-preview): el encargo fue a la firma tecnica; "
-                   f"sin acción requerida. {token}")
+        # inbox.ETIQUETAS y send la rechazaría. Si PO y técnica comparten buzón,
+        # ese buzón ya recibió el encargo y no recibe una segunda línea.
+        buzon_po = roles.po(root)
+        if buzon_po not in por_buzon:
+            inbox.send(root, buzon_po, "registrar-pr",
+                       f"[aviso] PR #{data['pr']} registrado sin UI {alcance} "
+                       f"head {data['pr_head'][:12]}): sin preview, el encargo fue a la "
+                       f"firma tecnica; sin acción requerida. {token}")
     return mid
 
 

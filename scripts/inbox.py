@@ -970,16 +970,23 @@ def _guardar_estado(root: str, estado: dict) -> None:
 def _vigilancia(root: str, gestion: str, today: datetime.datetime, estado: dict,
                 filas: list[tuple[str, str, list[str]]]) -> tuple[list[str], list[str]]:
     """STOP/`reported` quietos: a 30 min [bloqueo] SOLO al PO, a 60 min tambien
-    al asistente. Sin duplicar avisos del mismo nivel (registro en estado).
-    Umbrales desde UMBRALES-UNICO (umbrales.leer)."""
+    al asistente. Cada buzón recibe solo el ítem que no estaba en su aviso
+    anterior (`items_nuevos`, dedup por ítem). Umbrales desde UMBRALES-UNICO."""
+    from barrido import items_nuevos
     u = umbrales.leer(root)
     asis = al_dueno.asistente(root)
+    buzon_po = roles.po(root)
     lineas, flags = [], []
     ahora = today.timestamp()
     vistos = estado.setdefault("vigilancia", {})
     if not isinstance(vistos, dict):
         vistos = estado["vigilancia"] = {}
+    avisados = estado.setdefault("avisados", {})
+    if not isinstance(avisados, dict):
+        avisados = estado["avisados"] = {}
     actuales = set()
+    candidatas_po, candidatas_asis = [], []
+    datos: dict[str, tuple] = {}
     for epic, ticket, celdas in sorted(filas):
         motivo = _estado(celdas)
         if not _empieza(motivo, "stop", "reported"):
@@ -993,18 +1000,40 @@ def _vigilancia(root: str, gestion: str, today: datetime.datetime, estado: dict,
         quieto = (ahora - reg["visto"]) / 60
         detalle = quieto_en_linea(root, ticket)
         lineas.append(f"vigilancia: {ticket} ({epic}) quieto hace {quieto:.0f} min: {motivo}{detalle}")
-        if quieto >= u["dp_stop_min"] and not reg.get("po"):
-            send(root, roles.po(root), "check",
-                 f"[bloqueo] {ticket} ({epic}) quieto hace {quieto:.0f} min: {motivo}{detalle} "
-                 "Revisa su STATUS o reasígnalo.")
-            reg["po"] = True
-            flags.append(f"PO: [bloqueo] {ticket} ({epic}) quieto hace {quieto:.0f} min")
-        if quieto >= u["dp_po_claude_min"] and not reg.get("claude"):
-            send(root, asis, "check",
-                 f"[bloqueo] {ticket} ({epic}) quieto hace {quieto:.0f} min (ya avisado al PO): "
-                 f"{motivo}{detalle} Revisa su STATUS o reasígnalo.")
-            reg["claude"] = True
-            flags.append(f"{asis}: [bloqueo] {ticket} ({epic}) quieto hace {quieto:.0f} min")
+        datos[ticket] = (epic, motivo, detalle)
+        if quieto >= u["dp_stop_min"]:
+            candidatas_po.append(f"quieto:{ticket}")
+        if quieto >= u["dp_po_claude_min"]:
+            candidatas_asis.append(f"quieto:{ticket}")
+    clave_po, clave_asis = f"vigilancia:{buzon_po}", f"vigilancia:{asis}"
+    if clave_po == clave_asis:
+        # Un solo buzón: un solo aviso por ítem aunque cruce ambos umbrales.
+        nuevas = set(items_nuevos(avisados, clave_po,
+                                  candidatas_po + candidatas_asis))
+        nuevas_po, nuevas_asis = nuevas, nuevas
+    else:
+        nuevas_po = set(items_nuevos(avisados, clave_po, candidatas_po))
+        nuevas_asis = set(items_nuevos(avisados, clave_asis, candidatas_asis))
+    for ticket, (epic, motivo, detalle) in datos.items():
+        clave = f"quieto:{ticket}"
+        if clave in candidatas_po:
+            vistos[ticket]["po"] = True
+            if clave in nuevas_po:
+                send(root, buzon_po, "check",
+                     f"[bloqueo] {ticket} ({epic}) quieto hace "
+                     f"{(ahora - vistos[ticket]['visto']) / 60:.0f} min: {motivo}{detalle} "
+                     "Revisa su STATUS o reasígnalo.")
+                flags.append(f"PO: [bloqueo] {ticket} ({epic}) quieto hace "
+                             f"{(ahora - vistos[ticket]['visto']) / 60:.0f} min")
+        if clave in candidatas_asis:
+            vistos[ticket]["claude"] = True
+            if clave in nuevas_asis and buzon_po != asis:
+                send(root, asis, "check",
+                     f"[bloqueo] {ticket} ({epic}) quieto hace "
+                     f"{(ahora - vistos[ticket]['visto']) / 60:.0f} min (ya avisado al PO): "
+                     f"{motivo}{detalle} Revisa su STATUS o reasígnalo.")
+                flags.append(f"{asis}: [bloqueo] {ticket} ({epic}) quieto hace "
+                             f"{(ahora - vistos[ticket]['visto']) / 60:.0f} min")
     for ticket in [t for t in vistos if t not in actuales]:
         del vistos[ticket]
     return lineas, flags
@@ -1318,18 +1347,31 @@ def _oportunidades(root: str, gestion: str, today: datetime.datetime, db, estado
     opo = estado.setdefault("oportunidades", {})
     if not isinstance(opo, dict):
         opo = estado["oportunidades"] = {}
+    avisados = estado.setdefault("avisados", {})
+    if not isinstance(avisados, dict):
+        avisados = estado["avisados"] = {}
+    from barrido import items_nuevos
+    buzon_po = roles.po(root)
+    claves = [f"opo:{clave}" for _, clave in items]
+    if cupo[1]:
+        claves.append(f"cupo:{cupo[1]}")
+    nuevas = set(items_nuevos(avisados, f"oportunidades:{buzon_po}", claves))
+    nuevos = [(texto, etiqueta) for texto, etiqueta in items
+              if f"opo:{etiqueta}" in nuevas]
+    cupo_nuevo = bool(cupo[1] and f"cupo:{cupo[1]}" in nuevas)
+    if nuevos or cupo_nuevo:
+        detalle = " · ".join(texto for texto, _ in nuevos)
+        if cupo_nuevo:
+            detalle += (" · " if detalle else "") + f"cupo ocioso: {cupo[0]}"
+        send(root, buzon_po, "check", f"[oportunidades] ({len(nuevos)}): {detalle}")
+        flags.append(f"PO: [oportunidades] {len(nuevos)} items "
+                     f"({', '.join(etiqueta for _, etiqueta in nuevos)})")
+    # La firma sigue describiendo la lista completa; el envío ya no depende de ella.
+    firma = "\n".join(clave for _, clave in items)
+    if cupo[1]:
+        firma += "\ncupo:" + cupo[1]
     if items:
-        firma = "\n".join(clave for _, clave in items)
-        if cupo[1]:
-            firma += "\ncupo:" + cupo[1]
-        if opo.get("firma") != firma:
-            detalle = " · ".join(texto for texto, _ in items)
-            if cupo[0]:
-                detalle += f" · cupo ocioso: {cupo[0]}"
-            send(root, roles.po(root), "check", f"[oportunidades] ({len(items)}): {detalle}")
-            opo["firma"] = firma
-            flags.append(f"PO: [oportunidades] {len(items)} items "
-                         f"({', '.join(etiqueta for _, etiqueta in items)})")
+        opo["firma"] = firma
     else:
         opo.pop("firma", None)
     return lineas, flags
