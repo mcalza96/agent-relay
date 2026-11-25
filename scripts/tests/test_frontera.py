@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -109,6 +110,31 @@ class FronteraTest(unittest.TestCase):
             v = frontera.violaciones(raiz)
             self.assertIn(("R2", "scripts/nuevo.py", "opencode"), v)  # nuevo: rojo
             self.assertIn(("R2", "scripts/nuevo.js", "opencode"), v)  # el JS también
+
+    def test_palabra_compuesta_no_es_la_marca(self):
+        """Rojo sin el fix: «errores falsos' no nombra el harness 'falso'."""
+        temp, raiz, _ = _arbol()
+        with temp:
+            falso = raiz / "adapters" / "falso" / "harness.py"
+            falso.parent.mkdir(parents=True)
+            falso.write_text("MARCAS = ()\n", encoding="utf-8")
+            (raiz / "scripts" / "prosa.py").write_text(
+                'TEXTO = "los errores falsos del fondo"\n', encoding="utf-8")
+            v = frontera.violaciones(raiz)
+            self.assertFalse(any(r == "R2" and p == "scripts/prosa.py"
+                                 for r, p, _ in v))
+
+    def test_marca_dentro_de_palabra_o_frase_sigue_violando(self):
+        """`opencode_wrapper` y «opencode run» siguen siendo la marca opencode."""
+        temp, raiz, _ = _arbol()
+        with temp:
+            (raiz / "scripts" / "wrapper.py").write_text(
+                "opencode_wrapper = 1\n", encoding="utf-8")
+            (raiz / "scripts" / "run.py").write_text(
+                'TEXTO = "opencode run"\n', encoding="utf-8")
+            v = frontera.violaciones(raiz)
+            self.assertIn(("R2", "scripts/wrapper.py", "opencode"), v)
+            self.assertIn(("R2", "scripts/run.py", "opencode"), v)
 
     def test_excepcion_muerta_falla(self):
         deuda = {("R4", "adapters/a/wake.py", "ya_no_existe"): "WAKE-ADAPTER-FINO"}
@@ -319,8 +345,11 @@ class FixtureTrinqueteTest(unittest.TestCase):
             con_cronometro = subprocess.run([sys.executable, "-c", codigo_suite], cwd=tmp,
                                             capture_output=True, text=True,
                                             env=dict(os.environ, **puente))
-            self.assertEqual((con_cronometro.stdout, con_cronometro.stderr),
-                             (sin_cronometro.stdout, sin_cronometro.stderr))
+            # La duración que imprime unittest («Ran 1 test in 0.001s») varía entre corridas:
+            # se compara la salida sin ese número.
+            sin_tiempo = lambda t: re.sub(r" in \d+\.\d+s", " in Xs", t)
+            self.assertEqual((con_cronometro.stdout, sin_tiempo(con_cronometro.stderr)),
+                             (sin_cronometro.stdout, sin_tiempo(sin_cronometro.stderr)))
             conteo = {"corridos": 1, "fallidos": 0, "errores": 0, "saltados": 0}
             self.assertEqual(dw_gate._conteo_unittest(sin_cronometro.stderr), conteo)
             self.assertEqual(dw_gate._conteo_unittest(con_cronometro.stderr), conteo)
