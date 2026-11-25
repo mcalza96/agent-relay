@@ -21,7 +21,7 @@ import time
 from .gate import _candados_borrados, _carga_1m, _clasificar_total, _comando_incremental, _correr_en_temporal, _fallos_unittest, _forma_descubrimiento, _gate_base_de, _modulos_afectados, _previa_fusion, _registrar_gate, _registrar_total, _rojo_sin_fix, _stems_globales, _suite_vacia, _traer_revision, _via_sin_regate, GATES, gate
 from .aprobaciones import exigir as _exigir_aprobacion, _registrar_candados_ok, _sesion_firma
 from .lineas import _borrar_rama_remota, _line_requests, _line_path, _revertir_integra, close_line, discard_line
-from .nucleo import SOLO_LECTURA, _ancestor, _binding, _clean, _commit, _entry, _gitdir, _id, _idle, _integrated, _manual, _retirar_worktree, _traer_main, close_command, git, lane, metadata, receipt, sync_main
+from .nucleo import SOLO_LECTURA, _ancestor, _binding, _clean, _commit, _detener, _entry, _gitdir, _id, _idle, _integrated, _manual, _retirar_worktree, _traer_main, close_command, git, lane, metadata, receipt, sync_main
 from . import pr_mergeada
 from .registro import _exigir_frontera, _pedido_de_pr, _pedidos_de_pr, _preview_pr
 from .transicion import escribir_estado, transicionar
@@ -870,7 +870,7 @@ def _descartar_pendiente(root: str, request_id: str, motivo: str) -> dict:
     return data
 
 
-def descartar(root: str, request_id: str, motivo: str, db_path: str) -> dict:
+def descartar(root: str, request_id: str, motivo: str, db_path: str, detener: bool = False) -> dict:
     """Retira pedido no integrado: apaga preview, retira worktree y rama forzados, marca
     descartado (idempotente). Sin recibo delega en `entrega.abort`; sin lanzamiento pasa a
     `.discarded` con su motivo.
@@ -887,13 +887,13 @@ def descartar(root: str, request_id: str, motivo: str, db_path: str) -> dict:
                 raise
             return _descartar_pendiente(root, request_id, motivo)
         if not receipt(root, request_id).exists():
-            # Sin recibo no hay entrega que retirar: LINEA-REVERT primero
-            # (igual que con recibo) y delegación en abort fuera del candado
-            # (abort toma su propio launch_lock).
+            # Sin recibo: LINEA-REVERT y abort fuera del candado (abort toma launch_lock propio).
             _revertir_integra(root, entry, "cerrado sin merge")
             delegar = True
         else:
             delegar = False
+    if detener:
+        _detener(root, entry)
     if delegar:
         from . import entrega as _entrega
         _entrega.abort(root, request_id, motivo, db_path)
