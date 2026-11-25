@@ -212,3 +212,16 @@ def detalle(db, sid: str) -> dict:
     if mensajes:
         return _detalle_nuevo(db, sid, nueva, mensajes)
     return _detalle_viejo(db, sid, vieja)
+
+
+def _datos_archivo(db, sid: str, traducir) -> dict:
+    """Filas crudas → dato neutral; `traducir` lo da el núcleo (sin DB aquí)."""
+    cols_s = [c[1] for c in db.execute("pragma table_info(session_v2)")]
+    cols_m = [c[1] for c in db.execute("pragma table_info(session_message)")] \
+        if any(r[0] == "session_message" for r in
+               db.execute("select name from sqlite_master where type='table'")) else []
+    sesiones = [dict(zip(cols_s, r)) for r in db.execute(
+        "select * from session_v2")]
+    mensajes = [dict(zip(cols_m, r)) for r in db.execute(
+        "select * from session_message order by rowid")]
+    return traducir(sesiones, mensajes, sid)

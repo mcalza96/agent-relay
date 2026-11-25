@@ -35,17 +35,40 @@ import wake_nucleo  # noqa: E402
 
 CAPACIDADES = puerto.matriz(
     {puerto.INTERRUMPIR: "PARIDAD-CODEX", puerto.PREGUNTAS: "PARIDAD-CODEX",
-     puerto.BORRAR: "PARIDAD-CODEX", puerto.GUARD: "GUARD-CODEX",
+     puerto.GUARD: "GUARD-CODEX",
      puerto.ENTORNO: "HARNESS-MATRIZ-F2", puerto.PERMISOS_RESUME: "HARNESS-MATRIZ-F2",
      puerto.MODELO_POR_ROL: "HARNESS-MATRIZ-F2", puerto.CUOTA: "HARNESS-MATRIZ-F2",
      puerto.ANCLA_COMPACTACION: "HARNESS-MATRIZ-F2"},
     "scripts/tests/test_harness_contrato.py::ContratoParametrizadoTest (codex, dobles)")
+# ARCHIVO-CODEX: archivar traduce el rollout al dato neutral y delega la
+# escritura al núcleo; se verifica con dobles, sin CLI ni red.
+CAPACIDADES[puerto.BORRAR] = puerto.estado_verificado(
+    puerto.FECHA_EVIDENCIA, "scripts/tests/test_archivo_cobertura.py (codex, dobles)")
+# Lo que el rollout de Codex no entrega de forma fiable: el núcleo lo completa
+# con 0/None, nunca lo inventa. `usage` sí trae razonamiento y caché cuando el
+# evento `token_count` está presente, pero no en todos los rollouts.
+AUSENTES = (
+    "gen_ai.usage.reasoning.output_tokens",
+    "gen_ai.usage.cache_read.input_tokens",
+    "espera_primer_token_s",
+)
 # MCP-HUERFANOS: `liberar` no aplica a este harness (los hilos los gestiona
 # Codex y nada relanza procesos al terminar; la regla por cwd del núcleo cubre
 # el retiro). `matriz` no tiene grafía para `no-soporta`, así que se declara
 # aquí con su motivo (D-41: verificado o no-soporta, nunca pendiente).
 CAPACIDADES[puerto.LIBERAR] = {"estado": "no-soporta",
                                "motivo": "sin estado que relance procesos: la regla por cwd retira"}
+# El núcleo se carga por ruta: el adapter no importa módulos de `scripts/`.
+def _archivo():
+    ruta = os.path.normpath(os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), '../../scripts/archivo_sesiones.py'))
+    spec = _ilu.spec_from_file_location("nucleo_archivo_codex", ruta)
+    mod = _ilu.module_from_spec(spec)
+    sys.modules[spec.name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
 BINARIO_HUMO = "codex"
 # FRONTERA-UNICA: literales propios de este harness que R2 veta en el núcleo.
 MARCAS = ("codex exec",)
@@ -138,6 +161,59 @@ def _fecha_reanudacion(texto: str):
     return iso if iso.tzinfo else iso.astimezone()
 
 
+def _ms(valor) -> int | None:
+    """Timestamp del rollout (ISO o epoch) a ms desde época."""
+    if isinstance(valor, (int, float)) and not isinstance(valor, bool):
+        return int(valor * 1000) if valor < 1e11 else int(valor)
+    if not isinstance(valor, str) or not valor.strip():
+        return None
+    try:
+        dt = datetime.datetime.fromisoformat(valor.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=datetime.timezone.utc)
+    return int(dt.timestamp() * 1000)
+
+
+def _lineas_rollout(path: str) -> list[str]:
+    """Lee un rollout `.jsonl` o `.jsonl.zst` (stdlib 3.14, sin CLI)."""
+    if path.endswith(".zst"):
+        from compression import zstd  # verificado en runtime: Python 3.14.9
+        with zstd.open(path, "rb") as f:
+            return f.read().decode("utf-8", "replace").splitlines()
+    with open(path, encoding="utf-8") as f:
+        return f.read().splitlines()
+
+
+def _texto_rollout(contenido) -> str:
+    """Texto de un `content` de Codex (strings o partes input/output_text)."""
+    if isinstance(contenido, str):
+        return contenido
+    if not isinstance(contenido, list):
+        return ""
+    partes = []
+    for c in contenido:
+        if (isinstance(c, dict) and c.get("type") in ("input_text", "output_text", "text")
+                and isinstance(c.get("text"), str)):
+            partes.append(c["text"])
+    return "\n".join(partes)
+
+
+def _tokens_rollout(info) -> dict | None:
+    """`payload.info` de `token_count` a tokens del dato neutral."""
+    if not isinstance(info, dict):
+        return None
+    uso = info.get("last_token_usage")
+    if not isinstance(uso, dict):
+        uso = info.get("total_token_usage")
+    if not isinstance(uso, dict):
+        return None
+    return {"input": uso.get("input_tokens"), "output": uso.get("output_tokens"),
+            "reasoning": uso.get("reasoning_output_tokens"),
+            "cache": {"read": uso.get("cached_input_tokens")}}
+
+
 class Codex(puerto.Harness):
     """Ejecuta el contrato contra la cola y el historial de Codex."""
 
@@ -177,6 +253,145 @@ class Codex(puerto.Harness):
         except OSError:
             pass
         return ""
+
+    def _datos_archivo(self, sid: str) -> dict:
+        """Traduce el rollout del hilo al dato neutral del núcleo.
+
+        Sin rollout legible se entrega la sesión mínima con lo que sí está en
+        el índice y en `thread_history_1.sqlite`; lo que no hay queda en None.
+        """
+        casa = self._casa()
+        ses = {"id": sid, "parent_id": None, "titulo": None, "directorio": None,
+               "time_created": None, "time_updated": None, "model": None,
+               "tokens_input": None, "tokens_output": None,
+               "tokens_reasoning": None, "tokens_cache_read": None}
+        mensajes: list = []
+        crudos: list = []
+        for path in sorted(_wake()._rollouts(casa, sid)):
+            for linea in _lineas_rollout(path):
+                try:
+                    e = json.loads(linea)
+                except ValueError:
+                    continue
+                if isinstance(e, dict):
+                    crudos.append(e)
+        # Las salidas de herramienta van después de la llamada: se indexan
+        # primero para no perderlas al traducir cada `function_call`.
+        salidas: dict = {}
+        for e in crudos:
+            if e.get("type") == "response_item":
+                p = e.get("payload") if isinstance(e.get("payload"), dict) else {}
+                if p.get("type") == "function_call_output" and isinstance(p.get("call_id"), str):
+                    salidas[p["call_id"]] = _texto_rollout(p.get("output"))
+        modelo = None
+        tokens = None
+        for e in crudos:
+            tipo = e.get("type")
+            p = e.get("payload") if isinstance(e.get("payload"), dict) else {}
+            ts = _ms(e.get("timestamp") or p.get("timestamp"))
+            if ts is not None:
+                if ses["time_created"] is None:
+                    ses["time_created"] = ts
+                ses["time_updated"] = ts
+            if tipo in ("session_meta", "turn_context") and isinstance(p.get("cwd"), str):
+                ses["directorio"] = p["cwd"]
+            if tipo == "turn_context" and isinstance(p.get("model"), str):
+                modelo = p["model"]
+            elif tipo == "event_msg":
+                subtipo = p.get("type")
+                if subtipo == "user_message":
+                    mensajes.append({"tipo": "user", "data": {
+                        "text": _texto_rollout(p.get("message")),
+                        "time": {"created": ts}}})
+                elif subtipo == "token_count":
+                    encontrados = _tokens_rollout(p.get("info"))
+                    if encontrados is not None:
+                        tokens = encontrados
+                elif "compact" in str(subtipo).lower():
+                    mensajes.append({"tipo": "compaction", "data": p})
+            elif tipo == "response_item":
+                subtipo = p.get("type")
+                if subtipo == "message":
+                    partes = []
+                    contenido = p.get("content")
+                    if isinstance(contenido, list):
+                        for c in contenido:
+                            if (isinstance(c, dict) and c.get("type") in
+                                    ("input_text", "output_text", "text")
+                                    and isinstance(c.get("text"), str)):
+                                partes.append({"type": "text", "text": c["text"]})
+                    if isinstance(p.get("model"), str):
+                        modelo = p["model"]
+                    datos = {"content": partes, "time": {"created": ts}}
+                    if modelo:
+                        datos["model"] = modelo
+                    mensajes.append({"tipo": "assistant" if p.get("role") == "assistant"
+                                     else "user", "data": datos})
+                elif subtipo == "function_call":
+                    try:
+                        entrada = json.loads(p.get("arguments") or "{}")
+                    except (TypeError, ValueError):
+                        entrada = {}
+                    salida = salidas.get(p.get("call_id"), "")
+                    datos = {"content": [{"type": "tool",
+                                          "name": p.get("name") or "?",
+                                          "state": {
+                                              "input": entrada if isinstance(entrada, dict) else {},
+                                              "metadata": {},
+                                              "content": ([{"type": "text", "text": salida}]
+                                                          if salida else [])},
+                                          "time": {"created": ts, "completed": ts}}],
+                             "time": {"created": ts}}
+                    if modelo:
+                        datos["model"] = modelo
+                    mensajes.append({"tipo": "assistant", "data": datos})
+        if tokens is not None:
+            ses["tokens_input"] = tokens["input"]
+            ses["tokens_output"] = tokens["output"]
+            ses["tokens_reasoning"] = tokens["reasoning"]
+            ses["tokens_cache_read"] = tokens["cache"]["read"]
+            # Un solo mensaje lleva el uso acumulado: el núcleo lo suma, no
+            # debe contar el mismo `token_count` una vez por mensaje.
+            for m in reversed(mensajes):
+                if m["tipo"] == "assistant":
+                    m["data"]["tokens"] = tokens
+                    break
+        if ses["titulo"] is None or ses["time_created"] is None:
+            try:
+                with open(os.path.join(casa, "session_index.jsonl"), encoding="utf-8") as f:
+                    for line in f:
+                        try:
+                            e = json.loads(line)
+                        except ValueError:
+                            continue
+                        if isinstance(e, dict) and e.get("id") == sid:
+                            if ses["titulo"] is None and isinstance(e.get("thread_name"), str):
+                                ses["titulo"] = e["thread_name"]
+                            if ses["time_created"] is None:
+                                ses["time_created"] = _ms(e.get("updated_at"))
+                            break
+            except OSError:
+                pass
+        if ses["time_created"] is None:
+            try:
+                db = sqlite3.connect(
+                    f"file:{os.path.join(casa, 'thread_history_1.sqlite')}?mode=ro",
+                    uri=True)
+                try:
+                    fila = db.execute(
+                        "select min(started_at), max(completed_at) from thread_turns"
+                        " where thread_id = ?", (sid,)).fetchone()
+                finally:
+                    db.close()
+                if fila:
+                    ses["time_created"] = _ms(fila[0])
+                    if fila[1] is not None:
+                        ses["time_updated"] = _ms(fila[1])
+            except sqlite3.Error:
+                pass
+        ses["model"] = modelo
+        return {"id": sid, "sesion": ses, "mensajes": mensajes,
+                "hijas": [], "padres": []}
 
     # -- cuota ----------------------------------------------------------
     def cuota_agotada(self, salida: str, ahora=None):
@@ -289,6 +504,35 @@ class Codex(puerto.Harness):
                 db.close()
             except Exception:
                 pass
+
+    # -- archivo y borrado ----------------------------------------------
+    def archivar(self, sid: str, destino: str) -> str:
+        puerto.exigir(self._capacidades, puerto.BORRAR, "archivar")
+        if sid not in self._registrados():
+            try:
+                uuid.UUID(sid)
+            except (AttributeError, TypeError, ValueError):
+                raise KeyError(f"sesion desconocida {sid!r}") from None
+        raiz = os.path.dirname(os.path.abspath(destino))
+        _archivo().archivar(self._datos_archivo(sid), raiz, sid)
+        os.makedirs(destino, exist_ok=True)
+        return destino
+
+    def borrar(self, sid: str) -> bool:
+        puerto.exigir(self._capacidades, puerto.BORRAR, "borrar")
+        if sid not in self._registrados():
+            try:
+                uuid.UUID(sid)
+            except (AttributeError, TypeError, ValueError):
+                return False
+        borrados = False
+        for path in _wake()._rollouts(self._casa(), sid):
+            try:
+                os.remove(path)
+                borrados = True
+            except OSError:
+                pass
+        return borrados
 
     def lanzar(self, pedido: dict) -> str:
         puerto.exigir(self._capacidades, puerto.LANZAR, "lanzar")

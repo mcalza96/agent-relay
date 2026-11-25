@@ -305,25 +305,20 @@ def buzon_propio(root: str, titulo: str | None = None, sesion: str | None = None
 _TITULO_PM = re.compile(r"^\s*(PO|PM-[\w.-]+)")
 
 
-def _titulo_sesion(sesion: str, db_path: str | None = None) -> str | None:
-    """El buzón que la sesión reclama por su título de opencode, o None.
+def _titulo_sesion(root: str, sesion: str, db_path: str | None = None) -> str | None:
+    """El buzón que la sesión reclama por el título que entrega el puerto, o None.
 
     Solo cuenta si nombra un buzón gestionado (`PM-*`, `PO`, con sufijos como
-    `PM-auditoria (relevo)`). Sin base, sin columna o sin título, None.
+    `PM-auditoria (relevo)`). Sin puerto que conozca la sesión, None.
     """
-    import sqlite3
-    db_file = db_path or os.environ.get("OPENCODE_DB") or os.path.expanduser(
-        "~/.local/share/opencode/opencode.db")
-    if not db_file or not os.path.exists(db_file):
+    titulo = None
+    for s in _sesiones_puerto(root):
+        if s.get("id") == sesion:
+            titulo = s.get("titulo")
+            break
+    if not titulo:
         return None
-    try:
-        with closing(sqlite3.connect(f"file:{db_file}?mode=ro", uri=True)) as db:
-            fila = db.execute("select title from session_v2 where id = ?", (sesion,)).fetchone()
-    except Exception:
-        return None
-    if not fila or not fila[0]:
-        return None
-    m = _TITULO_PM.match(str(fila[0]))
+    m = _TITULO_PM.match(str(titulo))
     if not m:
         return None
     buzon = plain(m.group(1))
@@ -357,7 +352,7 @@ def relevo_estado(root: str, sesion: str, db_path: str | None = None) -> tuple[s
     if env and pm_sessions.managed(plain(env)):
         reclamos.append(plain(env))
     try:
-        titulo = _titulo_sesion(sesion, db_path)
+        titulo = _titulo_sesion(root, sesion, db_path)
     except Exception:
         titulo = None
     if titulo and titulo not in reclamos:
@@ -400,38 +395,100 @@ def plain(name: str) -> str:
     return "".join(c for c in unicodedata.normalize("NFD", name) if unicodedata.category(c) != "Mn")
 
 
+# --- Puerto de harness: el núcleo descubre los adapters por los datos del
+# directorio, nunca por un nombre escrito aquí. Ante error de un puerto se
+# sigue con los demás (el diagnóstico nunca rompe el buzón por un harness).
+_ADAPTERS = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                          "..", "adapters"))
+_PUERTOS: list | None = None
+
+
+def _puertos() -> list:
+    global _PUERTOS
+    if _PUERTOS is None:
+        import harness as puerto
+        cargados = []
+        for nombre in puerto.registrados(_ADAPTERS):
+            try:
+                cargados.append(puerto.cargar(_ADAPTERS, nombre))
+            except Exception:
+                continue
+        _PUERTOS = cargados
+    return list(_PUERTOS)
+
+
+def _sesiones_puerto(root: str) -> list[dict]:
+    sesiones: list[dict] = []
+    for mod in _puertos():
+        try:
+            sesiones.extend(mod.crear(root).sesiones(root) or [])
+        except Exception:
+            continue
+    return sesiones
+
+
+def _turno_puerto(root: str, sid: str) -> dict:
+    for mod in _puertos():
+        try:
+            turno = mod.crear(root).ultimo_turno(sid)
+        except Exception:
+            continue
+        if isinstance(turno, dict):
+            return turno
+    return {}
+
+
+def _estado_puerto(root: str, sid: str) -> str | None:
+    for mod in _puertos():
+        try:
+            est = mod.crear(root).estado(sid)
+        except Exception:
+            continue
+        if isinstance(est, dict) and est.get("estado") in ("ocupada", "inactiva", "muerta"):
+            return est["estado"]
+    return None
+
+
+def _ms_de(valor) -> float | None:
+    """Cuando del puerto (ISO o ms) a ms desde época; None si no se lee."""
+    if isinstance(valor, (int, float)) and not isinstance(valor, bool):
+        return float(valor)
+    if not isinstance(valor, str) or not valor:
+        return None
+    try:
+        return datetime.datetime.fromisoformat(valor.replace("Z", "+00:00")).timestamp() * 1000
+    except ValueError:
+        return None
+
+
 def texto_usuario(fila) -> str:
-    """El texto que la persona escribió, donde sea que opencode lo haya guardado: `text`
-    o las partes de `content`."""
+    """El texto que la persona escribió, en la forma neutral que entrega el puerto."""
     try:
         datos = json.loads(fila[0]) if fila else {}
-    except ValueError:
-        return fila[0]
+    except (ValueError, TypeError):
+        return fila[0] if fila else ""
     if not isinstance(datos, dict):
         return ""
     partes = datos.get("content") if isinstance(datos.get("content"), list) else []
     return datos.get("text") or "".join(c.get("text", "") for c in partes if isinstance(c, dict))
 
 
-def destinatario(db, sid: str) -> str | None:
-    """Identidad explícita al abrir el primer prompt: TO: <buzón> o Eres PM-<línea>."""
-    fila = db.execute("select data from session_message where session_id = ? and type = 'user'"
-                      " order by time_created limit 1", (sid,)).fetchone()
-    texto = texto_usuario(fila)
+def destinatario_de(prompt: str) -> str | None:
+    """Identidad explícita en el primer prompt: TO: <buzón> o Eres PM-<línea>."""
     token = r"[\w-]+(?:\.[\w-]+)*"
-    m = (re.match(r"[\s\"'`]*TO:\s*(" + token + r")", texto)
-         or re.match(r"[\s\"'`]*[Ee]res\s+(?:(?:el|la)\s+)?((?:PM|Director)-" + token + r"|PO)(?![\w-]|\.[\w-])", texto))
+    m = (re.match(r"[\s\"'`]*TO:\s*(" + token + r")", prompt or "")
+         or re.match(r"[\s\"'`]*[Ee]res\s+(?:(?:el|la)\s+)?((?:PM|Director)-" + token + r"|PO)(?![\w-]|\.[\w-])", prompt or ""))
     return plain(m.group(1)) if m else None
 
 
-def firmantes(db, sid: str) -> set[str]:
-    """Los nombres con que la sesión firma sus envíos (`--from <nombre>`): quién es cuando
-    ningún `TO:` lo dice. Por qué (2026-11-03): el PO, abierto a mano, leyó el buzón de
-    PM-ui y se llevó sus avisos."""
+def firmantes_de(turno: dict) -> set[str]:
+    """Nombres con que la sesión firma sus envíos, según lo que el puerto observó."""
     firma = re.compile(r"inbox\.py\s+send\b[^\n;&|]*?--from[=\s]+[\"']?([\w.-]+)")
-    filas = db.execute("select data from session_message where session_id = ? and type = 'assistant'"
-                       " and data like '%--from%'", (sid,))
-    return {plain(n) for (datos,) in filas for cmd in commands(datos) for n in firma.findall(cmd)}
+    out = set()
+    for valor in (turno.get("firmantes") or []):
+        out.update(plain(n) for n in firma.findall(valor)) if "--from" in valor \
+            else out.add(plain(valor))
+    return out
 
 
 _READ = re.compile(r"inbox\.py\s+read\s+(?P<root>\"[^\"]+\"|'[^']+'|\S+)\s+(?P<pm>[\w.-]+)(?![\w.-])")
@@ -440,49 +497,43 @@ _READ = re.compile(r"inbox\.py\s+read\s+(?P<root>\"[^\"]+\"|'[^']+'|\S+)\s+(?P<p
 def _buzon_por_sesion(root: str, sesion: str, db_path: str | None = None) -> tuple[str | None, bool]:
     """(Último buzón propio de esta raíz que la sesión leyó, identidad conocida).
 
-    Solo mensajes `assistant` de esa sesión; la ruta debe resolver a esta raíz; si leyó
-    varios, el más reciente entre los que su identidad permite. Con identidad
-    (destinatario o firmantes, la misma lectura que usa el barrido para no llevarse
-    avisos ajenos), una lectura de revisión no cuenta: se salta y se sigue hacia atrás.
-    Sin identidad, la última lectura gana. Sin base o con falla, (None, False); nunca
-    falla."""
+    Lo saca de `ultimo_turno` del puerto: su `primer_prompt` da la identidad y su
+    `shell` (de más nuevo a más viejo) las lecturas. Una lectura de revisión no
+    cuenta cuando hay identidad: se salta y se sigue hacia atrás. Sin puerto o
+    con falla, (None, False); nunca falla.
+    """
     sesion = (sesion or "").strip()
     if not sesion:
         return None, False
-    import sqlite3
-    db_file = db_path or os.environ.get("OPENCODE_DB") or os.path.expanduser("~/.local/share/opencode/opencode.db")
-    if not db_file or not os.path.exists(db_file):
+    turno = _turno_puerto(root, sesion)
+    if not turno:
         return None, False
+    a = destinatario_de(turno.get("primer_prompt") or turno.get("prompt") or "")
+    permitidos = ({a} if a else set()) | firmantes_de(turno)
     real = os.path.realpath(root)
     cajas = set(mailboxes(root))
-    with closing(sqlite3.connect(f"file:{db_file}?mode=ro", uri=True)) as db:
-        try:
-            a = destinatario(db, sesion)
-            firmas = firmantes(db, sesion)
-            rows = db.execute(
-                "select m.data, s.directory from session_message m"
-                " join session_v2 s on s.id = m.session_id"
-                " where m.session_id = ? and m.type = 'assistant'"
-                " order by m.time_created desc limit 500", (sesion,)).fetchall()
-        except sqlite3.Error:
-            return None, False
-    permitidos = ({a} if a else set()) | set(firmas or ())
-    for data, cwd in rows:
-        for cmd in reversed(commands(data)):
-            m = _READ.search(cmd)
-            if not m:
-                continue
-            pm = plain(m.group("pm"))
-            if pm not in cajas:
-                continue
-            if permitidos and pm not in permitidos:
-                continue  # leyó un buzón ajeno para revisarlo: no es el suyo
-            path = os.path.join(cwd or "", os.path.expanduser(m.group("root").strip("'\"")))
-            if real == os.path.realpath(path):
-                return pm, bool(permitidos)
-            named = named_mailbox(path)
-            if named and real == os.path.realpath(named):
-                return pm, bool(permitidos)
+    cwd = turno.get("directorio") or ""
+    for s in _sesiones_puerto(root):
+        if s.get("id") == sesion and s.get("directorio"):
+            cwd = s["directorio"]
+            break
+    for cmd in reversed(turno.get("shell") or []):
+        if not isinstance(cmd, str):
+            continue
+        m = _READ.search(cmd)
+        if not m:
+            continue
+        pm = plain(m.group("pm"))
+        if pm not in cajas:
+            continue
+        if permitidos and pm not in permitidos:
+            continue  # leyó un buzón ajeno para revisarlo: no es el suyo
+        path = os.path.join(cwd or "", os.path.expanduser(m.group("root").strip("'\"")))
+        if real == os.path.realpath(path):
+            return pm, bool(permitidos)
+        named = named_mailbox(path)
+        if named and real == os.path.realpath(named):
+            return pm, bool(permitidos)
     return None, bool(permitidos)
 
 
@@ -550,7 +601,7 @@ def launch_records(root: str) -> list[dict]:
         return []
 
 
-def _review_pending(root: str, entry: dict, db_path: str) -> bool:
+def _review_pending(root: str, entry: dict, db_path: str | None = None) -> bool:
     """Una entrega o un turno exitoso requiere devolución explícita del PM."""
     expected = entry.get("expected")
     if expected:
@@ -558,18 +609,9 @@ def _review_pending(root: str, entry: dict, db_path: str) -> bool:
         since = datetime.datetime.fromisoformat(entry["ts"]).timestamp()
         if os.path.isfile(report) and os.path.getmtime(report) >= since:
             return True
-    if os.path.isfile(db_path) and entry.get("session"):
-        import sqlite3
-        with closing(sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)) as db:
-            row = db.execute(
-                "select time_busy, time_idle from session_v2 where id = ?", (entry["session"],)
-            ).fetchone()
-            if row and (row[1] or 0) >= (row[0] or 0):
-                outcome = db.execute(
-                    "select data from session_message where session_id = ? and type = 'idle' "
-                    "order by time_created desc limit 1", (entry["session"],)
-                ).fetchone()
-                return bool(outcome and json.loads(outcome[0]).get("outcome") == "succeeded")
+    sid = entry.get("session")
+    if sid and _estado_puerto(root, sid) not in (None, "ocupada"):
+        return _turno_puerto(root, sid).get("outcome") == "succeeded"
     return False
 
 
@@ -596,7 +638,7 @@ def lanzar(root: str, pm: str, ticket: str, prompt: str, sender: str | None = No
     if harness is not None:  # misma regla del despacho: ruta o nombre sin adapter se rechazan al encolar
         import harness as _puerto
         try: _puerto.cargar(os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "adapters")), harness)
-        except (ValueError, LookupError) as exc: raise ValueError(f"harness invalido {harness!r}: usa el nombre del adapter (p. ej. opencode) o nada para el del servicio ({exc})") from exc
+        except (ValueError, LookupError) as exc: raise ValueError(f"harness invalido {harness!r}: usa el nombre de un adapter registrado o nada para el del servicio ({exc})") from exc
     # Solo <buzón>/.lanzar/ se observa: en otra carpeta el pedido queda varado sin error (2026-11-04).
     # Una raíz inexistente o que contiene inbox/ (o gestion/inbox) no es el buzón.
     def _is_repo_root(p: str) -> bool:
@@ -646,31 +688,22 @@ def lanzar(root: str, pm: str, ticket: str, prompt: str, sender: str | None = No
                 except Exception:
                     continue
         # 2) La ausencia de una sesión nueva en el runtime no demuestra que terminó.
+        # El puerto ve a cada harness; el núcleo no abre ninguna base.
         records = launch_records(root)
         previous = [e for e in records if e.get("ticket") == ticket]
-        related = [e for e in previous if e.get("harness") in (None, "opencode")]  # otro harness no está en esta DB
-        db_path = os.environ.get("OPENCODE_DB", os.path.expanduser("~/.local/share/opencode/opencode.db"))
-        if related:
-            import sqlite3
-            # El reap borra la sesión del dev ya procesado (.aviso-dev): que falte en la DB no es incierto
-            # (2026-11-17, M-525 y M-542).
+        if previous:
             reaped = devs_procesados(root)
-            if not os.path.exists(db_path):
-                if any(e.get("title") for e in related):
-                    raise ValueError(f"{ticket}: runtime no observable; reconcilia el pedido antes de reintentar")
-            else:
-                try:
-                    with closing(sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)) as db:
-                        for e in related:
-                            row = db.execute("select time_busy, time_idle from session_v2 where id = ?", (e.get("session"),)).fetchone()
-                            if row and (row[0] or 0) > (row[1] or 0):
-                                raise ValueError(f"en cola, no reintentes, mira inbox/.lanzar/log (ticket {ticket} con dev vivo {e['session']})")
-                            if row is None and e.get("title") and e.get("session") not in reaped:
-                                raise ValueError(f"{ticket}: sesión {e['session']} no observable; requiere reconciliación")
-                except sqlite3.Error as e:
-                    raise ValueError(f"{ticket}: no se pudo verificar el runtime; no se reintenta: {e}") from e
+            for e in previous:
+                sid = e.get("session")
+                if not sid:
+                    continue
+                estado = _estado_puerto(root, sid)
+                if estado == "ocupada":
+                    raise ValueError(f"en cola, no reintentes, mira inbox/.lanzar/log (ticket {ticket} con dev vivo {sid})")
+                if estado in (None, "muerta") and e.get("title") and sid not in reaped:
+                    raise ValueError(f"{ticket}: sesión {sid} no observable; requiere reconciliación")
         if previous and not retry:
-            if _review_pending(root, previous[-1], db_path):
+            if _review_pending(root, previous[-1]):
                 raise ValueError(f"{ticket} tiene una entrega pendiente de revisión; solo una devolución explícita del PM permite --retry")
         exigir_descongelado(root, project, ticket, _archivos_ticket, gestion)
         stamp = datetime.datetime.now().astimezone().strftime("%Y%m%d%H%M%S")
@@ -704,57 +737,36 @@ ESTADO_CHECK = ".check-estado.json"  # registro de enviados (sin duplicar nivel)
 TICKET_RE = re.compile(r"([A-Za-z0-9]+(?:-[A-Za-z0-9]+)*)")
 
 
-def _db_lectura(db_path: str | None = None):
-    """Conexion de solo lectura a la base de opencode, o None sin base."""
-    import sqlite3
-    path = (db_path or os.environ.get("OPENCODE_DB")
-            or os.path.expanduser("~/.local/share/opencode/opencode.db"))
-    if not path or not os.path.exists(path):
-        return None
-    try:
-        return sqlite3.connect(f"file:{path}?mode=ro", uri=True)
-    except Exception:
-        return None
-
-
 def _dev_buzon_vivo(root: str, buzon: str) -> bool:
-    """Verifica que un pedido vigente tenga una sesión activa para este buzón."""
-    import sqlite3
+    """Verifica que un pedido vigente tenga una sesión activa para este buzón.
 
-    db = _db_lectura()
-    if db is None:
-        return False
-    # verified es el paso de cierre anterior al retiro del worktree.
+    Lo que antes se deducía de la base lo entrega ahora `sesiones` y `estado`
+    del puerto; el núcleo no abre ninguna base.
+    """
     terminales = ("superseded", "finished", "closed", "descartado", "verified")
-    try:
-        with closing(db):
-            procesados = devs_procesados(root)
-            for pedido in launch_records(root):
-                sid = pedido.get("session")
-                if not sid or sid in procesados or pedido.get("status") in terminales:
-                    continue
-                activa = db.execute(
-                    "select 1 from session_v2 where id = ? and time_archived is null"
-                    " and coalesce(time_busy, 0) > coalesce(time_idle, 0)", (sid,),
-                ).fetchone()
-                if not activa:
-                    continue
-                destino = destinatario(db, sid)
-                if destino in (None, "dev") and pedido.get("ticket"):
-                    destino = f"dev-{pedido['ticket']}"
-                if destino != buzon:
-                    continue
-                if pedido.get("id"):
-                    recibo = os.path.join(root, ".lanzar", pedido["id"] + ".delivery")
-                    try:
-                        with open(recibo, encoding="utf-8") as f:
-                            if json.load(f).get("status") in terminales:
-                                continue
-                    except FileNotFoundError:
-                        pass
-                return True
-    except (OSError, ValueError, sqlite3.Error):
-        return False
+    procesados = devs_procesados(root)
+    sesiones = _sesiones_puerto(root)
+    for pedido in launch_records(root):
+        sid = pedido.get("session")
+        if not sid or sid in procesados or pedido.get("status") in terminales:
+            continue
+        if _estado_puerto(root, sid) != "ocupada":
+            continue
+        s = next((s for s in sesiones if s.get("id") == sid), {})
+        destino = s.get("buzon")
+        if destino in (None, "dev") and pedido.get("ticket"):
+            destino = f"dev-{pedido['ticket']}"
+        if destino != buzon:
+            continue
+        if pedido.get("id"):
+            recibo = os.path.join(root, ".lanzar", pedido["id"] + ".delivery")
+            try:
+                with open(recibo, encoding="utf-8") as f:
+                    if json.load(f).get("status") in terminales:
+                        continue
+            except (FileNotFoundError, ValueError):
+                pass
+        return True
     return False
 
 
@@ -798,16 +810,11 @@ def _sesion_registrada(root: str, pm: str) -> str | None:
     return None
 
 
-def _ultima_actividad(db, sid: str | None):
-    """max(time_created) de session_message en ms, o None sin datos."""
-    if db is None or not sid:
+def _ultima_actividad(root: str, sid: str | None):
+    """Última actividad del puerto en ms desde época, o None sin datos."""
+    if not sid:
         return None
-    try:
-        fila = db.execute("select max(time_created) from session_message where session_id = ?",
-                          (sid,)).fetchone()
-    except Exception:
-        return None
-    return fila[0] if fila and fila[0] is not None else None
+    return _ms_de(_turno_puerto(root, sid).get("cuando"))
 
 
 def _conteo_wakes(root: str, pm: str, ids: list[str],
@@ -847,7 +854,7 @@ def resumen_wake(root: str, pm: str) -> str | None:
 
 
 def _diagnostico_buzon(root: str, pm: str, noleidos: list[Message], lineas: list, sid: str | None,
-                       db, today: datetime.datetime, pendientes: list[tuple[str, Message]] | None = None) -> tuple[str, str | None]:
+                       today: datetime.datetime, pendientes: list[tuple[str, Message]] | None = None) -> tuple[str, str | None]:
     """(linea de diagnostico, flag de ATASCO o None) para un buzon.
 
     Atasco = sesion sin actividad hace mas de 15 min Y mismo sin-leer en 3+
@@ -863,10 +870,8 @@ def _diagnostico_buzon(root: str, pm: str, noleidos: list[Message], lineas: list
     conteos = _conteo_wakes(root, pm, [m.id for m in noleidos], lineas=lineas)
     if sid is None:
         sesion_txt, inactiva, mins = "sin sesion registrada", False, None
-    elif db is None:
-        sesion_txt, inactiva, mins = f"sesion {sid}: sin base", False, None
     else:
-        tc = _ultima_actividad(db, sid)
+        tc = _ultima_actividad(root, sid)
         if tc is None:
             sesion_txt, inactiva, mins = f"sesion {sid}: sin actividad", True, None
         else:
@@ -1024,37 +1029,28 @@ def _vigilancia(root: str, gestion: str, today: datetime.datetime, estado: dict,
     return lineas, flags
 
 
-def _devs_corriendo(root: str, db) -> dict:
-    """pm -> [tickets] con sesion busy en la base (registros de lanzamiento)."""
+def _devs_corriendo(root: str, db=None) -> dict:
+    """pm -> [tickets] con sesion ocupada según el puerto (registros de lanzamiento)."""
     corriendo: dict = {}
-    if db is None:
-        return corriendo
     try:
         registros = launch_records(root)
     except Exception:
         return corriendo
     for e in registros:
         sid = e.get("session")
-        if not sid:
-            continue
-        try:
-            fila = db.execute("select time_busy, time_idle from session_v2 where id = ?",
-                              (sid,)).fetchone()
-        except Exception:
-            continue
-        if fila and (fila[0] or 0) > (fila[1] or 0):
+        if sid and _estado_puerto(root, sid) == "ocupada":
             corriendo.setdefault(e.get("pm") or "?", []).append(e.get("ticket") or "?")
     return corriendo
 
 
-def _enjambre(root: str, gestion: str, today: datetime.datetime, db, estado: dict,
-              filas: list[tuple[str, str, list[str]]]) -> tuple[list[str], list[str]]:
+def _enjambre(root: str, gestion: str, today: datetime.datetime, db=None, estado=None,
+              filas: list[tuple[str, str, list[str]]] | None = None) -> tuple[list[str], list[str]]:
     """Sin dev corriendo + sin actividad PM en 10 min + tickets open/pending en
     algun STATUS -> aviso al PO con minutos y lista; sin repetir.
     Umbral desde UMBRALES-UNICO (umbrales.leer)."""
     u = umbrales.leer(root)
-    if db is None:
-        return ["enjambre: sin base, no se evalúa"], []
+    estado = estado if isinstance(estado, dict) else {}
+    filas = filas or []
     sids = []
     try:
         registros = pm_sessions.registry(root)
@@ -1067,11 +1063,11 @@ def _enjambre(root: str, gestion: str, today: datetime.datetime, db, estado: dic
                 sids.append(sid)
     ultima = None
     for sid in sids:
-        tc = _ultima_actividad(db, sid)
+        tc = _ultima_actividad(root, sid)
         if tc is not None and (ultima is None or tc > ultima):
             ultima = tc
     abiertos = sorted({t for _, t, c in filas if _empieza(_estado(c), "open", "pending")})
-    corriendo = _devs_corriendo(root, db)
+    corriendo = _devs_corriendo(root)
     if ultima is None:
         return ["enjambre: sin actividad PM registrada, no se evalúa"], []
     quieto = (today.timestamp() * 1000 - ultima) / umbrales.MS_POR_MIN
@@ -1446,7 +1442,7 @@ def diagnostico(root: str, today: datetime.datetime | None = None,
     today = today or datetime.datetime.now().astimezone()
     lineas: list[str] = []
     flags: list[str] = []
-    db = _db_lectura(db_path)
+    db = None  # el diagnóstico ya no abre bases: `db_path` queda por compatibilidad
     try:
         estado = _cargar_estado(root)
         corte = _corte_arranque(estado, today)
@@ -1455,7 +1451,7 @@ def diagnostico(root: str, today: datetime.datetime | None = None,
         for pm in mailboxes(root):
             noleidos = [m for m in messages(root, pm) if m.unread]
             linea, flag = _diagnostico_buzon(root, pm, noleidos, wakes,
-                                             _sesion_registrada(root, pm), db, today,
+                                             _sesion_registrada(root, pm), today,
                                              pendientes)
             lineas.append(linea)
             if flag:
@@ -1520,8 +1516,9 @@ def _kick(root: str) -> None:
     """EJEC-P3: dispara el barrido desde check/lanzar, sin Programador de tareas (D-15)."""
     if not any(e.get("project") for e in launch_records(root)):
         return  # sin repo conocido, nada que barrer
+    import lanzar  # el harness del servicio tiene una sola fuente en el núcleo
     wake = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                                         "..", "adapters", "opencode", "wake.py"))
+                                         "..", "adapters", lanzar.PROPIO, "wake.py"))
     subprocess.Popen([sys.executable, wake, "--sweep-kick", root],
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                      stderr=subprocess.DEVNULL, start_new_session=(os.name == "posix"))
@@ -1549,11 +1546,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--titulo", "--buzon", dest="titulo", default=None,
                    help="título de la sesión (el buzón solo si lo nombra exacto)")
     p.add_argument("--sesion", default=None,
-                   help="id de sesión de opencode (el último buzón que esa sesión leyó)")
+                   help="id de sesión (el último buzón que esa sesión leyó)")
     rl = sub.add_parser("relevada", help="si una sesión PM/PO fue reemplazada: vigente, relevada o ajena")
     rl.add_argument("root")
     rl.add_argument("--sesion", required=True, help="id de sesión a evaluar")
-    rl.add_argument("--db", default=None, help="base opencode (por defecto, OPENCODE_DB)")
+    rl.add_argument("--db", default=None, help="base del harness (por defecto, la del servicio)")
     c = sub.add_parser("check", help="flag messages unread for too long")
     c.add_argument("root")
     c.add_argument("--max-hours", type=float, default=4)
@@ -1565,7 +1562,7 @@ def main(argv: list[str] | None = None) -> int:
     g.add_argument("root")
     g.add_argument("buzon")
     g.add_argument("--harness", required=True,
-                   help="nombre del adapter (p. ej. claude); opencode no vale aqui: usa su alta propia --pm")
+                   help="nombre del adapter (p. ej. claude); el harness del servicio usa su alta propia --pm")
     g.add_argument("--sesion", required=True, help="id de sesion en ese harness")
     lz = sub.add_parser("lanzar", help="encola un dev para el lanzador del servicio")
     lz.add_argument("root")
@@ -1575,7 +1572,7 @@ def main(argv: list[str] | None = None) -> int:
     lz.add_argument("--from", dest="sender", default=None, help="quien pide el lanzamiento (por defecto, el PM)")
     lz.add_argument("--repo", dest="project", help="repositorio de aplicación (por defecto, repo del directorio actual)")
     lz.add_argument("--linea", help="rama pm/<línea>; por defecto, la línea abierta del PM (se abre si no tiene)")
-    lz.add_argument("--harness", help="nombre del adapter (p. ej. opencode); por defecto, el del servicio")
+    lz.add_argument("--harness", help="nombre del adapter; por defecto, el del servicio")
     lz.add_argument("--retry", action="store_true", help="devolución explícita del PM tras revisar una entrega; no salta pedidos activos o inciertos")
     args = ap.parse_args(argv)
 

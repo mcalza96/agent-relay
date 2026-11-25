@@ -6,10 +6,10 @@ puerto del harness (`Harness.encontrar/estado/enviar`, mismo bucle que los
 drivers) en vez de lanzar `adapters/<harness>/wake.py` en un subproceso: un
 solo nucleo de wake, misma politica y mismo comportamiento. Sin registro o
 sin puerto: linea en `.wakes.log` y sale 0 (hook+check, decision 5).
-`--reap` pasa tal cual al driver de opencode (0G, fuera del ticket).
+`--reap` pasa tal cual al driver propio (0G, fuera del ticket).
 
 Alta por `inbox.py registrar` (gana la ultima); `migrar()` normaliza in-situ
-(plano o sin harness = opencode) y borra los legados por harness. El unico
+(plano o sin harness = el propio) y borra los legados por harness. El unico
 reutiliza `.pm-sessions.json`: ningun dotfile nuevo. El reparto lee el
 harness de los datos, nunca de un literal en este archivo.
 """
@@ -44,11 +44,17 @@ except ImportError:
 HARNESS_RE = re.compile(r"^[a-z][a-z0-9-]*$")
 
 
+def _propio():
+    """El harness propio: una sola fuente (`lanzar.PROPIO`), importada tarde para no cerrar ciclos."""
+    import lanzar
+    return lanzar.PROPIO
+
+
 def _harness_de_legado(path: str) -> str | None:
     """El harness de un registro heredado, o None si no es uno.
 
     Generico para no nombrar harnesses: el reparto solo lee los datos. `pm`
-    nombro siempre a opencode; el resto del nombre es el harness.
+    nombro siempre al propio; el resto del nombre es el harness.
     """
     base = os.path.basename(path)
     if (base == pm_sessions.REGISTRY or not base.startswith(".")
@@ -57,7 +63,7 @@ def _harness_de_legado(path: str) -> str | None:
     stem = base[1:-len("-sessions.json")]
     if not HARNESS_RE.match(stem):
         return None
-    return "opencode" if stem == "pm" else stem
+    return _propio() if stem == "pm" else stem
 
 
 def _entradas_legado(root: str) -> list[tuple[str, str, str, str, float]]:
@@ -101,11 +107,11 @@ def migrar(root: str) -> dict:
         for buzon, entry in list(records.items()):
             if isinstance(entry, str):
                 if entry:
-                    records[buzon] = {"harness": "opencode", "id": entry}
+                    records[buzon] = {"harness": _propio(), "id": entry}
                     cambio = True
             elif (isinstance(entry, dict) and entry.get("id")
                     and "harness" not in entry):
-                entry["harness"] = "opencode"
+                entry["harness"] = _propio()
                 cambio = True
         legados = sorted(_entradas_legado(root), key=lambda e: e[4], reverse=True)
         for path, buzon, harness, sid, _ in legados:
@@ -131,8 +137,8 @@ def registrar_sesion(root: str, buzon: str, harness: str, sid: str) -> dict:
     buzon = inbox.plain((buzon or "").strip())
     inbox.path_of(root, buzon)  # valida el nombre
     harness = (harness or "").strip().lower()
-    if harness == "opencode":
-        raise ValueError(f"{buzon}: opencode se registra con wake.py --pm, no con registrar")
+    if harness == _propio():
+        raise ValueError(f"{buzon}: {_propio()} se registra con wake.py --pm, no con registrar")
     if not HARNESS_RE.match(harness):
         raise ValueError(f"harness invalido {harness!r}: usa el de adapters/<harness>/wake.py")
     sid = (sid or "").strip()
@@ -147,16 +153,16 @@ def registrar_sesion(root: str, buzon: str, harness: str, sid: str) -> dict:
 
 
 def resolver(root: str, buzon: str) -> tuple[str | None, str | None]:
-    """(harness, sid) del buzon. Plano o sin harness (legado opencode) vale opencode."""
+    """(harness, sid) del buzon. Plano o sin harness (legado) vale el propio."""
     entry = pm_sessions.registry(root).get(inbox.plain(buzon))
     if isinstance(entry, str):
-        return ("opencode", entry) if entry else (None, None)
+        return (_propio(), entry) if entry else (None, None)
     if not isinstance(entry, dict):
         return None, None
     sid = entry.get("id")
     if not sid:
         return None, None
-    return entry.get("harness") or "opencode", sid
+    return entry.get("harness") or _propio(), sid
 
 
 def driver_de(harness: str) -> str | None:
@@ -351,7 +357,7 @@ def debe_despertar(root: str, buzon: str) -> bool:
     """Pre-chequeo barato del despertar (chokepoint FONDO-SUB10).
 
     Misma regla que `_despertar` decide tras arrancar Python: el buzon tiene
-    sesion registrada (`resolver`, plano o sin harness = opencode), tiene
+    sesion registrada (`resolver`, plano o sin harness = el propio), tiene
     no-leidos y al menos uno NO fue anunciado ya a esa sesion. `inbox.js`
     (`debeDespertar`) la duplica para no marcar ni lanzar; `test_fondo_sub10`
     fija que ambas coinciden sobre la misma tabla de casos.
@@ -464,7 +470,7 @@ def _despertar(root: str, buzon: str, t0: float, crear=None) -> tuple[int, str |
 
 
 def reap(repo: str, resto: list[str], correr=None):
-    """`--reap` pasa tal cual al driver de opencode (EJEC-0G, sin cambios).
+    """`--reap` pasa tal cual al driver propio (EJEC-0G, sin cambios).
 
     COSTO-FONDO: la pasada que se va a omitir no arranca otro Python. El
     liderazgo y el intervalo se deciden aquí, con los mismos mensajes que
@@ -492,7 +498,7 @@ def reap(repo: str, resto: list[str], correr=None):
             costo_fondo.anotar("reap", root, t0, "omitido: intervalo")
             print(msg)
             return 0
-    cmd = [sys.executable, driver_de("opencode"), "--reap", repo] + resto
+    cmd = [sys.executable, driver_de(_propio()), "--reap", repo] + resto
     if correr is not None:
         return correr(cmd)
     r = subprocess.run(cmd, capture_output=True, text=True)
