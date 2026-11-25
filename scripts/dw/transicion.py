@@ -15,9 +15,34 @@ Candados en `scripts/tests/test_transicion_unica.py`.
 """
 from __future__ import annotations
 
+import contextlib
+import fcntl
 import json
+import os
+import threading
 
 from .nucleo import receipt
+
+_lock_hilo = threading.local()
+
+
+@contextlib.contextmanager
+def launch_lock_unico(root: str):
+    """El candado de lanzamientos; falla al instante si el hilo ya lo tiene.
+
+    `flock` no es reentrante: tomarlo dos veces en el mismo hilo colgaba al
+    proceso (INTEGRAR-SIN-AUTOBLOQUEO). Otros procesos siguen esperando.
+    """
+    if getattr(_lock_hilo, "activo", False):
+        raise ValueError("launch_lock ya tomado en este hilo: no es anidable")
+    os.makedirs(os.path.join(root, ".lanzar"), exist_ok=True)
+    with open(os.path.join(root, ".lanzar", ".lanzar.lock"), "a+") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        _lock_hilo.activo = True
+        try:
+            yield
+        finally:
+            _lock_hilo.activo = False
 
 
 # de -> {a: condición}. `None` es la entrega inicial (todavía sin recibo).

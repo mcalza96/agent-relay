@@ -15,7 +15,6 @@ import os
 import re
 import sys
 import subprocess
-import threading
 import unicodedata
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
@@ -25,6 +24,7 @@ import umbrales
 import al_dueno
 from dw.congela import exigir_descongelado
 from dw.pr_mergeada import _aviso_pr
+from dw.transicion import launch_lock_unico as launch_lock
 from dw.lineas import quieto_en_linea
 # Elegibilidad en un solo lugar (CUPO-OCIOSO R4). El tope único lo lee
 # lanzables de wake_nucleo.MAX_GLOBAL; CUPO_TOPE_DEV se borró de aquí y de allí.
@@ -566,29 +566,6 @@ def _infer_expected(ticket: str, prompt: str) -> str | None:
         return os.path.join(m.group(1), "reports", f"{ticket}.md") if m else None
     except Exception:
         return None
-
-
-_lock_hilo = threading.local()
-
-
-@contextmanager
-def launch_lock(root: str):
-    """El mismo candado protege encolado, reserva de cupo y registro de sesión.
-
-    TRANSICION-UNICA: `flock` no es reentrante. Tomarlo dos veces en el mismo
-    hilo bloqueaba al propio proceso (INTEGRAR-SIN-AUTOBLOQUEO); aquí falla al
-    instante en vez de colgarse. Otros procesos siguen esperando al candado.
-    """
-    if getattr(_lock_hilo, "activo", False):
-        raise ValueError("launch_lock ya tomado en este hilo: no es anidable")
-    os.makedirs(os.path.join(root, ".lanzar"), exist_ok=True)
-    with open(os.path.join(root, ".lanzar", ".lanzar.lock"), "a+") as f:
-        fcntl.flock(f, fcntl.LOCK_EX)
-        _lock_hilo.activo = True
-        try:
-            yield
-        finally:
-            _lock_hilo.activo = False
 
 
 def write_request(path: str, data: dict) -> None:
