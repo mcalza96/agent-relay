@@ -35,10 +35,9 @@ ENTORNO_SUITE = ("PATH", "HOME", "TMPDIR", "TMP", "TEMP", "LANG", "LC_ALL", "LC_
 GATES = "gates.jsonl"
 
 
-def _guardar_log_rojo(project: str, fila: dict, salida: str) -> None:
-    """En rojo o tope guarda la salida COMPLETA en gate-logs/<sha12>.log (`log`);
-    nada de tail. Sin conteo identificable deja motivo "conteo-ambiguo"."""
-    if fila.get("resultado") not in ("rojo", "tope") or not salida:
+def _guardar_log(project: str, fila: dict, salida: str) -> None:
+    """Toda corrida deja su salida en gate-logs/<sha12>.log; la fila la cita solo en rojo/tope."""
+    if not salida:
         return
     import gestion
     sha = (fila.get("sha") or "sin-sha")[:12]
@@ -48,10 +47,11 @@ def _guardar_log_rojo(project: str, fila: dict, salida: str) -> None:
         ruta = os.path.join(base, f"{sha}.log")
         with open(ruta, "w", encoding="utf-8") as f:
             f.write(salida)
-        fila["log"] = ruta
     except Exception as exc:
-        print(f"aviso: no se pudo guardar el log del gate rojo: {exc}", file=sys.stderr)
+        print(f"aviso: no se pudo guardar el log del gate: {exc}", file=sys.stderr)
         return
+    if fila.get("resultado") not in ("rojo", "tope"): return  # el log queda; la fila verde no lo cita
+    fila["log"] = ruta
     tests = fila.get("tests")
     if tests is None:
         if _RAN_RE.search(salida) or _RESUMEN_RE.search(salida):
@@ -60,6 +60,15 @@ def _guardar_log_rojo(project: str, fila: dict, salida: str) -> None:
             and not tests.get("errores") and re.search(r"^FAILED\b", salida, re.MULTILINE)):
         fila["tests"] = None  # el 0/0 no es del mismo flujo que ese FAILED
         fila.setdefault("motivo", "conteo-ambiguo")
+
+
+_guardar_log_rojo = _guardar_log
+
+
+def _detalle_rechazo(codigo: int, fallos: list | None, incremental: bool) -> str:
+    nombre = "gate incremental rechazado" if incremental else "gate rechazado"
+    detalle = f"{nombre} ({codigo}); se conserva el worktree"
+    return detalle + ("; tests fallidos: " + ", ".join(str(f) for f in fallos[:3]) if fallos else "")
 
 
 def _candado_ruta() -> str:
@@ -253,7 +262,7 @@ def gate(project: str, sha: str, ticket: str | None = None, pr: int | None = Non
         if codigo:
             resultado = "rojo"
             fallos = _fallos_unittest(salida)
-            raise ValueError(f"gate rechazado ({codigo}); se conserva el worktree")
+            raise ValueError(_detalle_rechazo(codigo, fallos, incremental=False))
         resultado = "ok"
         fallos = []
     finally:
@@ -267,7 +276,7 @@ def gate(project: str, sha: str, ticket: str | None = None, pr: int | None = Non
                 fila["junit"] = resumen
             fila["avisos"] = avisos
         _anotar_conteo(fila, salida)
-        _guardar_log_rojo(project, fila, salida)
+        _guardar_log(project, fila, salida)
         _registrar_gate(project, fila)
     _verdes(project, tree, marcar=True)
     return tip
@@ -607,7 +616,7 @@ def _gate_incremental(project: str, tip: str, modulos: list, base: str, ticket: 
         if codigo:
             resultado = "rojo"
             fallos = _fallos_unittest(salida)
-            raise ValueError(f"gate incremental rechazado ({codigo}); se conserva el worktree")
+            raise ValueError(_detalle_rechazo(codigo, fallos, incremental=True))
         resultado = "ok-incremental"
         fallos = []
     except TopeExcedido:
@@ -627,7 +636,7 @@ def _gate_incremental(project: str, tip: str, modulos: list, base: str, ticket: 
             "resultado": resultado, "fallos": fallos, "carga_1m": carga,
             "modo": "incremental"}
         _anotar_conteo(fila, salida)
-        _guardar_log_rojo(project, fila, salida)
+        _guardar_log(project, fila, salida)
         _registrar_gate(project, fila)
     # Sin marcar el verde: esa caché se reserva a la suite completa (ver `gate()`).
     return tip
