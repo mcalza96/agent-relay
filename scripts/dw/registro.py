@@ -250,75 +250,6 @@ def _decisiones_entrega(reporte: Path | None, shas: tuple = ()) -> tuple[str | N
     return contenido(decs[0]), True
 
 
-_TOPE_AVISO_PR = 300  # AVISOS-CORTOS: una línea, con la URL incluida
-
-
-def _gate_resumen(project: str, pr: int, head: str) -> str:
-    """`gate <resultado> <corridos>/<fallidos>/<errores>` de la fila del head.
-
-    Sin fila legible, `gate sin fila`: el aviso nunca inventa un resultado.
-    """
-    import gestion
-    ruta = Path(gestion.raiz_gestion(project), ".sesiones", "gates.jsonl")
-    try:
-        filas = [json.loads(l) for l in ruta.read_text(encoding="utf-8").splitlines() if l.strip()]
-    except (OSError, ValueError):
-        return "gate sin fila"
-    nombre = os.path.basename(os.path.abspath(project))
-    fila = next((f for f in reversed(filas)
-                 if f.get("proyecto") == nombre and f.get("pr") == pr
-                 and f.get("sha", f.get("head")) == head and isinstance(f.get("tests"), dict)), None)
-    if fila is None:
-        return "gate sin fila"
-    t = fila["tests"]
-    return (f"gate {fila.get('resultado') or '?'} "
-            f"{t.get('corridos', 0)}/{t.get('fallidos', 0)}/{t.get('errores', 0)}")
-
-
-def _aviso_pr_texto(entry: dict, data: dict, *, firmas: list[str], reporte: Path | None,
-                    decisiones: str | None, atrasada: str | None, token: str, alcance: str,
-                    mirar: str | None = None, root: str | None = None) -> str:
-    """Una línea con PR, head, ticket, PM, gate, firmas y ruta del reporte."""
-    url = f"https://github.com/{data['pr_repo']}/pull/{data['pr']}"
-    head = data["pr_head"][:12]
-    ticket = entry.get("ticket") or entry["id"].split("--")[0]
-    partes = [f"PR #{data['pr']}", head, ticket,
-              f"PM {entry.get('pm') or '?'}",
-              _gate_resumen(entry.get("project") or "", data["pr"], data["pr_head"]),
-              f"firma {'+'.join(firmas)}", alcance,
-              f"ver reporte {reporte or '?'}", url]
-    if decisiones:
-        partes.append(f"{'Decisiones fuera del ticket' if mirar else 'decisiones'}: {decisiones}")
-    if atrasada:
-        partes.append(atrasada)
-    # Compatibilidad con el candado heredado de reportes que traen «Qué mirar
-    # con sesión»: ese aviso conserva las tres citas que exige y no se acorta.
-    legado = bool(mirar)
-    if legado:
-        partes.insert(0, "PR listo para revisión:")
-        partes.append(f"Qué mirar con sesión: {mirar}")
-        if root is not None:
-            partes.append(f"Preview: python3 {Path(__file__).resolve()} preview {root} --pr {data['pr']}")
-    partes.append(token)
-    texto = "[encargo] " + " ".join(partes)
-    if legado:
-        return texto
-    # AVISOS-CORTOS: el detalle está en el reporte; la línea nunca pasa de 300.
-    if len(texto) > _TOPE_AVISO_PR and alcance:
-        texto = texto.replace(f" {alcance}", "", 1)
-    if len(texto) > _TOPE_AVISO_PR and reporte is not None:
-        texto = texto.replace(str(reporte), reporte.name, 1)
-    if len(texto) > _TOPE_AVISO_PR and decisiones:
-        texto = texto.replace(f" decisiones: {decisiones}", "", 1)
-    if len(texto) > _TOPE_AVISO_PR:
-        texto = texto.replace(head, head[:7], 1)
-    if len(texto) > _TOPE_AVISO_PR:
-        # Último recurso: conserva PR/head/ticket al inicio y URL+token al final.
-        cola = f"{url} {token}"
-        texto = texto[:max(0, _TOPE_AVISO_PR - len(cola) - 1)].rstrip() + " " + cola
-    return texto[:_TOPE_AVISO_PR]
-
-
 def _avisar_pr_al_po(root: str, entry: dict, data: dict) -> str | None:
     """El aviso «PR listo» lo emite registrar-pr a quien firma, no el PM a mano (dueño, 2026-11-13).
 
@@ -336,6 +267,7 @@ def _avisar_pr_al_po(root: str, entry: dict, data: dict) -> str | None:
     entregado. Idempotente: un segundo registrar-pr del mismo head no vuelve a avisar.
     """
     import inbox
+    from barrido import linea_aviso_pr
     import pr_watch
     from .aprobaciones import _ui_de_pr, politica
     import roles
@@ -364,9 +296,9 @@ def _avisar_pr_al_po(root: str, entry: dict, data: dict) -> str | None:
         por_buzon.setdefault(buzones[firma], []).append(firma)
     mid = None
     for buzon, pedidas in por_buzon.items():
-        texto = _aviso_pr_texto(entry, data, firmas=pedidas, reporte=reporte,
-                                decisiones=decisiones, atrasada=aviso_atrasada,
-                                token=token, alcance=alcance, mirar=mirar, root=root)
+        texto = "[encargo] " + linea_aviso_pr(entry, data, firmas=pedidas, reporte=reporte,
+                                    decisiones=decisiones, atrasada=aviso_atrasada,
+                                    token=token, alcance=alcance, mirar=mirar, root=root)
         enviado = inbox.send(root, buzon, "registrar-pr", texto)
         if mid is None:
             mid = enviado

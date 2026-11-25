@@ -11,6 +11,7 @@ envían dos veces. El adapter solo aporta sus pasos propios (reap, pty):
 from __future__ import annotations
 
 import json
+from pathlib import Path
 import os
 import sys
 
@@ -222,6 +223,68 @@ def items_nuevos(vistos: dict, buzon: str, claves: list[str]) -> list[str]:
     nuevos = [c for c in actuales if c not in anteriores]
     vistos[buzon] = actuales
     return nuevos
+
+
+
+
+
+
+_TOPE_AVISO_PR = 300  # AVISOS-CORTOS: una línea, con la URL incluida
+
+
+def _gate_resumen(project: str, pr: int, head: str) -> str:
+    """`gate <resultado> <corridos>/<fallidos>/<errores>` de la fila del head.
+
+    Sin fila legible, `gate sin fila`: el aviso nunca inventa un resultado.
+    """
+    import gestion
+    ruta = Path(gestion.raiz_gestion(project), ".sesiones", "gates.jsonl")
+    try:
+        filas = [json.loads(l) for l in ruta.read_text(encoding="utf-8").splitlines() if l.strip()]
+    except (OSError, ValueError):
+        return "gate sin fila"
+    nombre = os.path.basename(os.path.abspath(project))
+    fila = next((f for f in reversed(filas)
+                 if f.get("proyecto") == nombre and f.get("pr") == pr
+                 and f.get("sha", f.get("head")) == head and isinstance(f.get("tests"), dict)), None)
+    if fila is None:
+        return "gate sin fila"
+    t = fila["tests"]
+    return (f"gate {fila.get('resultado') or '?'} "
+            f"{t.get('corridos', 0)}/{t.get('fallidos', 0)}/{t.get('errores', 0)}")
+
+
+def linea_aviso_pr(entry: dict, data: dict, *, firmas: list[str], reporte: Path | None,
+                    decisiones: str | None, atrasada: str | None, token: str, alcance: str,
+                    mirar: str | None = None, root: str | None = None) -> str:
+    """El cuerpo de la línea; el `[encargo]` lo pone quien llama (AST del gate)."""
+    url = f"https://github.com/{data['pr_repo']}/pull/{data['pr']}"
+    head = data["pr_head"][:12]
+    ticket = entry.get("ticket") or entry["id"].split("--")[0]
+    partes = [f"PR #{data['pr']}", head, ticket, f"PM {entry.get('pm') or '?'}",
+              _gate_resumen(entry.get("project") or "", data["pr"], data["pr_head"]),
+              f"firma {'+'.join(firmas)}", alcance, f"ver reporte {reporte or '?'}", url]
+    if decisiones:
+        partes.append(f"{'Decisiones fuera del ticket' if mirar else 'decisiones'}: {decisiones}")
+    if atrasada:
+        partes.append(atrasada)
+    if mirar:  # heredado: conserva las tres citas, sin tope de 300
+        partes[:0] = ["PR listo para revisión:"]
+        partes.append(f"Qué mirar con sesión: {mirar}")
+        if root is not None:
+            partes.append(f"Preview: python3 {Path(__file__).resolve()} preview {root} --pr {data['pr']}")
+    partes.append(token)
+    texto = " ".join(partes)
+    if not mirar:
+        for viejo, nuevo in ((f" {alcance}", ""),
+                             (str(reporte), reporte.name) if reporte else ("\0", "\0"),
+                             (f" decisiones: {decisiones}", ""), (head, head[:7])):
+            if len(texto) > _TOPE_AVISO_PR:
+                texto = texto.replace(viejo, nuevo, 1)
+        if len(texto) > _TOPE_AVISO_PR:
+            cola = f"{url} {token}"
+            texto = texto[:max(0, _TOPE_AVISO_PR - len(cola) - 1)].rstrip() + " " + cola
+    return texto[:_TOPE_AVISO_PR] if not mirar else texto
 
 
 def _avisar_restos(root: str, repo: str) -> list[str]:
