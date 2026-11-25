@@ -676,6 +676,13 @@ class Opencode(puerto.Harness):
         return (f"liberado {sid} ({directorio or '?'}): {archivado}, "
                 f"{'borrado (session delete)' if borrado else 'sin fila que borrar'}")
 
+    def barrido_instalado(self, repo: str) -> bool:
+        """Si este harness ve cargado el barrido del repo (job único o propio)."""
+        cargados = set(proyectos.jobs_cargados())
+        if os.path.realpath(repo) in {os.path.realpath(r) for r in proyectos.leer()}:
+            return proyectos.ETIQUETA_FONDO in cargados
+        return etiqueta_barrido(repo) in cargados
+
 
 # -- maquina del harness (pty y plist launchd) -------------------------------
 # Viven en el adapter opencode (decision estructura-scripts-2026-11-21,
