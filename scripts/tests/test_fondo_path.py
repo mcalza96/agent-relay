@@ -2,7 +2,7 @@
 """Candados de FONDO-PATH: el plist del fondo hereda el PATH de quien instala.
 
 Rojo sin el fix: el PATH fijo del plist no contiene el directorio con node que
-trae quien instala, y los gates del fondo fallan con errores falsos (G-247).
+trae quien instala, y los gates del fondo fallan sin causa en el codigo (G-247).
 """
 import contextlib
 import io

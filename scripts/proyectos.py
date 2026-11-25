@@ -181,7 +181,7 @@ def aviso_path_incompleto(path: str | None = None) -> str:
     if not faltan:
         return ""
     return ("aviso: PATH del instalador sin " + " ni ".join(faltan)
-            + "; los gates del fondo pueden dar errores falsos")
+            + "; los gates del fondo pueden fallar sin causa en el codigo")
 
 
 def texto_plist_fondo(python: str | None = None, barrido_py: str | None = None,
