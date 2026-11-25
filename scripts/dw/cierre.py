@@ -12,6 +12,7 @@ import glob
 import io
 import json
 import os
+import re
 import pr_watch
 import shlex
 import subprocess
@@ -184,13 +185,8 @@ def _preview_extra(entry: dict, data: dict) -> str | None:
 
 
 def close_manual(root: str, request_id: str, integrated_sha: str, synchronize: bool = False) -> dict:
-    """Retiro post-merge sin recibo de lanzador (DREAM-R1, sesiones manuales D-12).
-
-    Mismo criterio que `close` (SHA de main que contiene la entrega, rama
-    contenida en ese SHA, worktree limpio) y mismo estado final (worktree y
-    rama retirados). M-154: sin suites, porque el código ya está en main.
-    Sin sesión que observar ni preview que apagar: no hay recibo donde
-    registrarlos, así que no se exige ninguno de los dos. No escribe recibo.
+    """Retiro post-merge sin recibo (DREAM-R1, D-12): mismo criterio y estado final que `close`,
+    sin suites (M-154), sesión ni preview; no escribe recibo.
     """
     import inbox
     request_id = _id(request_id)
@@ -236,10 +232,8 @@ def close_manual(root: str, request_id: str, integrated_sha: str, synchronize: b
 
 
 def close(root: str, request_id: str, integrated_sha: str, db_path: str, synchronize: bool = False) -> dict:
-    """Cierra una entrega integrada: verifica, apaga el preview y retira worktree y rama.
-
-    Sin suites (el gate corrió en registrar-pr). --integrado acepta cualquier
-    SHA de main que contenga la entrega; validaciones baratas van primero.
+    """Cierra entrega integrada: verifica, apaga preview y retira worktree y rama; sin suites
+    (gate en registrar-pr). --integrado acepta cualquier SHA de main con la entrega.
     """
     import inbox
     try:
@@ -662,13 +656,8 @@ def _exigir_rojo_registrado(data: dict, number: int) -> None:
 
 
 def _cerrar_fila_tablero(gestion: str | None, ticket: str | None) -> str | None:
-    """Mueve la fila del ticket a closed tras el merge (TABLERO-EN-CODIGO).
-
-    El tablero lo mueve el código: mergear ya no pide al PM que marque closed
-    en prosa. Sin ticket o sin epic-*/STATUS.md no hay fila que mover
-    (fixtures). Si la fila ya está en closed no hace nada; si falta, está
-    duplicada o fuera del flujo, levanta para que el PM la corrija a mano (el
-    merge ya quedó hecho).
+    """Mueve la fila a closed tras el merge (TABLERO-EN-CODIGO), sin pedirlo en prosa;
+    sin ticket o STATUS.md no hay fila (fixtures); si falta o está duplicada, levanta.
     """
     import cierre_auto
     import status
@@ -781,6 +770,26 @@ def _cerrar_merge_pedido(root: str, request_id: str, entry: dict, data: dict,
     return result
 
 
+# MERGE-RECHAZO-FILA: el `error:` de `mergear` deja una fila en el escritor del gate.
+_RECHAZOS_MERGE = (("sin-gate", "sin-gate"), ("candados", "candados"),
+                   ("preview", "preview"), ("solape", "solapamiento|conflicto|compartidos|solape"),
+                   ("head-atrasado", "head|ahead|reubica"), ("cola", "cola"), ("tope", "tope"))
+
+
+def _rechazo_merge(exc: BaseException, entry, data, pr, head) -> None:
+    """Fila `mergear`/`rechazo` con clave corta y detalle; best-effort, sin cambiar el rechazo."""
+    detalle = str(exc)
+    motivo = next((c for c, p in _RECHAZOS_MERGE if re.search(p, detalle, re.I)), "error")
+    proyecto = (entry or {}).get("project")
+    if not proyecto:
+        return
+    _registrar_gate(proyecto, {
+        "inicio": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "proyecto": os.path.basename(os.path.abspath(proyecto)),
+        "pr": (data or {}).get("pr", pr), "sha": head or (data or {}).get("pr_head"),
+        "etapa": "mergear", "resultado": "rechazo", "motivo": motivo, "detalle": detalle})
+
+
 def mergear(root: str, request_id: str | None, pr: int | None, db_path: str,
             candados_ok: str | None = None, *, sin_rojo: str | None = None,
             head: str | None = None, merge_auto: bool = False,
@@ -792,38 +801,42 @@ def mergear(root: str, request_id: str | None, pr: int | None, db_path: str,
     os.makedirs(os.path.join(root, ".lanzar"), exist_ok=True)
     with open(os.path.join(root, ".lanzar", ".merge.lock"), "a+") as _candado_merge:
         fcntl.flock(_candado_merge, fcntl.LOCK_EX)
-        if request_id is None:
-            if pr is None:
-                raise ValueError("indica --pedido o --pr")
-            found = _pedidos_de_pr(root, pr)
-            if not found:
-                raise ValueError(f"PR #{pr} sin pedido: no hay retoque propio; crea el pedido con un PM")
-            lineas = {_entry(root, i).get("linea") for i in found}
-            if len(lineas) == 1 and None not in lineas:
-                return _mergear_linea(root, lineas.pop(), found, pr, db_path, candados_ok, head=head, merge_auto=merge_auto, _pedido=_pedido)
-            request_id = _pedido_de_pr(root, pr)
-        if (sin_rojo or "").strip():
-            raise ValueError("--sin-rojo solo vale en el retoque del PO (mergear --pr sin pedido registrado); "
-                             "en el camino registrado el gate ya corrió en registrar-pr")
-        entry = _entry(root, request_id)
-        data = json.loads(receipt(root, request_id).read_text())
-        if "pr" not in data:
-            raise ValueError("el PM debe registrar-pr antes del merge")
-        number = data["pr"]
-        ya_mergeada = pr_mergeada._puerta_mergear(entry["project"], data, number, merge_auto)
-        _registrar_candados_ok(root, request_id, candados_ok)
-        head_fn = (lambda: head) if head is not None else (
-            lambda: _preview_pr(entry, data, pr, None, require_open=True)["pr_head"])
         try:
-            sha = ya_mergeada if ya_mergeada is not None else _merge_pr(entry["project"], number, head_fn, candados_ok, ticket=entry.get("ticket"),
-                            harness_matrix_gate=data.get("harness_matrix_gate", False),
-                            post_merge={"root": root, "pm": entry["pm"]},
-                            merge_auto=merge_auto, etapas={} if merge_auto else None,
-                            _pedido=_pedido)
-        except gate_cola._RegatePendiente as pendiente:
-            return gate_cola._encolar_regate(entry, pendiente, root=root, db_path=db_path,
-                                             candados_ok=candados_ok, merge_auto=merge_auto,
-                                             head=head, pr=number, request_id=request_id)
+            if request_id is None:
+                if pr is None:
+                    raise ValueError("indica --pedido o --pr")
+                found = _pedidos_de_pr(root, pr)
+                if not found:
+                    raise ValueError(f"PR #{pr} sin pedido: no hay retoque propio; crea el pedido con un PM")
+                lineas = {_entry(root, i).get("linea") for i in found}
+                if len(lineas) == 1 and None not in lineas:
+                    return _mergear_linea(root, lineas.pop(), found, pr, db_path, candados_ok, head=head, merge_auto=merge_auto, _pedido=_pedido)
+                request_id = _pedido_de_pr(root, pr)
+            if (sin_rojo or "").strip():
+                raise ValueError("--sin-rojo solo vale en el retoque del PO (mergear --pr sin pedido registrado); "
+                                 "en el camino registrado el gate ya corrió en registrar-pr")
+            entry = _entry(root, request_id)
+            data = json.loads(receipt(root, request_id).read_text())
+            if "pr" not in data:
+                raise ValueError("el PM debe registrar-pr antes del merge")
+            number = data["pr"]
+            ya_mergeada = pr_mergeada._puerta_mergear(entry["project"], data, number, merge_auto)
+            _registrar_candados_ok(root, request_id, candados_ok)
+            head_fn = (lambda: head) if head is not None else (
+                lambda: _preview_pr(entry, data, pr, None, require_open=True)["pr_head"])
+            try:
+                sha = ya_mergeada if ya_mergeada is not None else _merge_pr(entry["project"], number, head_fn, candados_ok, ticket=entry.get("ticket"),
+                                harness_matrix_gate=data.get("harness_matrix_gate", False),
+                                post_merge={"root": root, "pm": entry["pm"]},
+                                merge_auto=merge_auto, etapas={} if merge_auto else None,
+                                _pedido=_pedido)
+            except gate_cola._RegatePendiente as pendiente:
+                return gate_cola._encolar_regate(entry, pendiente, root=root, db_path=db_path,
+                                                 candados_ok=candados_ok, merge_auto=merge_auto,
+                                                 head=head, pr=number, request_id=request_id)
+        except (ValueError, OSError, KeyError) as exc:
+            _rechazo_merge(exc, locals().get("entry"), locals().get("data"), pr, head)
+            raise
         return _cerrar_merge_pedido(root, request_id, entry, data, number, sha,
                                     db_path, candados_ok)
 
@@ -836,12 +849,8 @@ TOPE_RETOQUE = 150
 
 def retoque(root: str, pr: int, candados_ok: str | None = None, *,
             sin_rojo: str | None = None) -> dict:
-    """Retoque del PO: tope de líneas, gate sobre el head y merge de ese mismo head.
-
-    Punto 4: el retoque no tiene registrar-pr, así que su gate vive aquí (_al_dia);
-    el camino registrado (pedido o línea) ya no corre suites en mergear.
-    `--sin-rojo "<motivo>"` perdona el rojo-sin-fix (base sin tests o gate que
-    pasa en la base) y el motivo queda en la salida.
+    """Retoque del PO: tope, gate aquí (_al_dia, sin registrar-pr) y merge del mismo head;
+    `--sin-rojo "<motivo>"` perdona el rojo-sin-fix y el motivo queda en la salida.
     """
     import inbox
     import despliegue
@@ -877,12 +886,8 @@ def retoque(root: str, pr: int, candados_ok: str | None = None, *,
 
 
 def _descartar_pendiente(root: str, request_id: str, motivo: str) -> dict:
-    """DESCARTAR-PENDIENTE: retira de la cola un pedido nunca lanzado.
-
-    Sin registro de lanzamiento no hay worktree ni sesión que retirar: basta
-    con sacar el pedido de la cola. Se renombra a `<id>.json.discarded`
-    (paralelo a `.blocked`); `_load_queue` solo mira `*.json`, así que la cola
-    ya no lo lanza. Solo bajo `launch_lock`. Idempotente.
+    """DESCARTAR-PENDIENTE: saca de la cola un pedido nunca lanzado (sin worktree ni sesión),
+    renombrándolo a `<id>.json.discarded`; bajo `launch_lock`, idempotente.
     """
     import inbox
     from datetime import datetime
@@ -908,14 +913,9 @@ def _descartar_pendiente(root: str, request_id: str, motivo: str) -> dict:
 
 
 def descartar(root: str, request_id: str, motivo: str, db_path: str) -> dict:
-    """Retira un pedido que no se va a integrar: apaga su preview, retira el
-    worktree y la rama local (forzado, porque no está integrada) y marca el
-    recibo como descartado. Idempotente: sobre un recibo descartado no hace nada.
-
-    Sin recibo (dev muerto/idle sin entregar) delega en `entrega.abort`: valida
-    `_idle` y que no haya recibo, retira worktree y rama, y deja el recibo
-    descartado. Con recibo, igual que siempre. Sin registro de lanzamiento
-    (pending/blocked en cola) lo pasa a `.discarded` con su motivo.
+    """Retira pedido no integrado: apaga preview, retira worktree y rama forzados, marca
+    descartado (idempotente). Sin recibo delega en `entrega.abort`; sin lanzamiento pasa a
+    `.discarded` con su motivo.
     """
     import inbox
     from datetime import datetime
