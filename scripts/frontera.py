@@ -198,6 +198,9 @@ def violaciones(raiz: Path | str) -> set[tuple[str, str, str]]:
     familias = _familias(raiz)
     modulos = _modulos_nucleo(raiz)
     marcas = _marcas(raiz, familias)
+    # R3: la marca también se tokeniza con `_TOKEN`; una marca de varias
+    # palabras (session_v2, opencode.db) exige que sus tokens salgan juntos.
+    marcas_tokens = {m: _TOKEN.findall(m) for m in marcas}
     blanca = _blanca(raiz)
     fuentes = list(_codigo(raiz))
 
@@ -251,9 +254,12 @@ def violaciones(raiz: Path | str) -> set[tuple[str, str, str]]:
             limpio = _JS_COMENTARIO.sub(" ", texto)
             nombres = {m.group(2).lower() for m in _JS_TEXTO.finditer(limpio)}
             nombres.update(x.lower() for x in _JS_ID.findall(limpio))
-        tokens = {tok for n in nombres for tok in _TOKEN.findall(n)}
-        for marca in marcas & tokens:
-            halladas.add(("R2", rel, marca))
+        for nombre in nombres:
+            toks = _TOKEN.findall(nombre)
+            for marca, mt in marcas_tokens.items():
+                if mt and any(toks[i:i + len(mt)] == mt
+                              for i in range(len(toks) - len(mt) + 1)):
+                    halladas.add(("R2", rel, marca))
 
     # R3, R4, R6: imports y superficie de los adapters.
     for rel, path in fuentes:
