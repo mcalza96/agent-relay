@@ -146,7 +146,7 @@ class UnaVezTest(Base):
         for bloque in BLOQUES:
             self.assertIn(bloque, texto)
         self.assertRegex(texto, r"entregas\s+\d+\s+2\b")     # hoy: 2 entregas
-        self.assertRegex(texto, r"vivos\s+—\s+2\b")           # carga.jsonl
+        self.assertIn("AHORA  vivos 2 · suites 1 · carga 5,5", texto)  # fila AHORA
         self.assertRegex(texto, r"rojos\s+\d+\s+1\b")         # hoy: 1 rojo
         self.assertNotIn("\x1b", texto)
 

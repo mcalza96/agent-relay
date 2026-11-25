@@ -315,16 +315,18 @@ def _bloque_gate(foto) -> list[str]:
 def _bloque_devs(foto) -> list[str]:
     carga = foto["ahora"]["carga"]
     uno, hoy = (foto["ventanas"][v]["devs"] for v in ("1h", "hoy"))
-    filas = [_fila("DEVS", "1h", "hoy")]
-    for titulo, clave in (("vivos", "devs"), ("suites", "suites"),
-                          ("carga 1m", "carga_1m")):
-        filas.append(_fila(titulo, "—", _celda(foto, "carga", carga[clave], "hoy")))
+    ahora = (f"AHORA  vivos {_dato_carga(carga['devs'])} · "
+             f"suites {_dato_carga(carga['suites'])} · "
+             f"carga {_dato_carga(carga['carga_1m'])}")
+    filas = [ahora, _fila("DEVS", "1h", "hoy")]
     filas.append(_fila("sesiones", _celda(foto, "metricas", uno["sesiones"], "1h"),
                        _celda(foto, "metricas", hoy["sesiones"], "hoy")))
     filas.append(_fila("dur p50", _dur(uno["duracion"]["p50"]),
                        _dur(hoy["duracion"]["p50"])))
     for modelo, cuenta in list(hoy["modelos"].items())[:2]:
-        filas.append(_fila(modelo[:11], "—", _celda(foto, "metricas", cuenta, "hoy")))
+        filas.append(_fila(modelo[:11],
+                           _celda(foto, "metricas", uno["modelos"].get(modelo), "1h"),
+                           _celda(foto, "metricas", cuenta, "hoy")))
     filas.append("one-shot   CIEGO (T-ONE-SHOT-2)")
     return filas
 

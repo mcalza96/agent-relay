@@ -13,7 +13,7 @@ import sys
 import tempfile
 import types
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from unittest import mock
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "../.."))
@@ -143,9 +143,9 @@ class AsertoresHeredadosTest(unittest.TestCase):
             self.assertEqual(set(matriz), set(harness.CONOCIDAS))
             self.assertTrue(all(v.get("ticket") for v in matriz.values()
                                 if v["estado"] == "pendiente"))
-        claude = harness.cargar(adapters, "claude").CAPACIDADES
+        claude = harness.cargar(adapters, "claude").MATRIZ
         self.assertEqual(claude[harness.INTERRUMPIR]["estado"], "verificado")
-        codex = harness.cargar(adapters, "codex").CAPACIDADES
+        codex = harness.cargar(adapters, "codex").MATRIZ
         self.assertEqual(codex[harness.INTERRUMPIR]["estado"], "no-soporta")
         self.assertEqual(codex[harness.GUARD]["ticket"], "GUARD-CODEX")
 
@@ -181,7 +181,7 @@ class MatrizTotalTest(unittest.TestCase):
         # D-QT4: la foto de brechas ya no se fija aqui; vive en FOTO_PENDIENTES
         # y la comprueba FotoPendientesTest. Las cuatro de PARIDAD-CLAUDE pasaron
         # de pendiente a verificado con prueba en runtime (reemplazo 1:1).
-        claude = harness.cargar(ADAPTERS, "claude").CAPACIDADES
+        claude = harness.cargar(ADAPTERS, "claude").MATRIZ
         for cap in _PROMOVIDAS_CAP:
             self.assertEqual(claude[cap]["estado"], "verificado")
 
@@ -278,7 +278,8 @@ class CliTest(unittest.TestCase):
     def test_verificar_humo_con_doble(self):
         out = io.StringIO()
         with redirect_stdout(out):
-            rc = harness.verificar("codex", ADAPTERS, correr=lambda cmd: _RESPUESTA)
+            rc = harness.verificar("codex", ADAPTERS, correr=lambda cmd: _RESPUESTA,
+                                   humo=lambda *a, **kw: {})
         texto = out.getvalue()
         self.assertEqual(rc, 0)
         self.assertIn("comando: codex --version", texto)
@@ -290,13 +291,15 @@ class CliTest(unittest.TestCase):
         fallo = types.SimpleNamespace(stdout="", stderr="boom", returncode=1)
         out = io.StringIO()
         with redirect_stdout(out):
-            rc = harness.verificar("opencode", ADAPTERS, correr=lambda cmd: fallo)
+            rc = harness.verificar("opencode", ADAPTERS, correr=lambda cmd: fallo,
+                                   humo=lambda *a, **kw: {})
         self.assertEqual(rc, 1)
         self.assertIn("estado: pendiente HARNESS-MATRIZ-F2", out.getvalue())
 
     def test_verificar_rechaza_adapter_sin_binario(self):
         with self.assertRaisesRegex(ValueError, "no tiene humo real"):
-            harness.verificar("falso", ADAPTERS, correr=lambda cmd: _RESPUESTA)
+            harness.verificar("falso", ADAPTERS, correr=lambda cmd: _RESPUESTA,
+                              humo=lambda *a, **kw: {})
 
 
 class PrimitivaHeredadaTest(unittest.TestCase):
@@ -440,6 +443,142 @@ class OpencodeRespaldoSinPathTest(unittest.TestCase):
                 sid = h.lanzar(pedido)
         self.assertEqual(sid, "ses_abc")
         self.assertEqual(cmds[0][0], esperado)
+
+
+class EvidenciaF2Test(unittest.TestCase):
+    """F2: `verificado` se lee de la gestion, nunca se declara en el codigo."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.gestion = self.tmp.name
+
+    def _fila(self, cap, resultado="ok", version="v1", fecha="2026-11-25"):
+        return {"fecha": fecha, "harness": "codex", "version": version,
+                "capacidad": cap, "resultado": resultado, "salida": "extracto"}
+
+    def test_guarda_y_lee_la_evidencia(self):
+        ruta = harness.escribir_evidencia(self._fila(harness.LANZAR), self.gestion)
+        self.assertTrue(ruta.endswith("/.sesiones/harness-verificacion.jsonl"))
+        filas = harness.leer_evidencia(self.gestion)
+        self.assertEqual(len(filas), 1)
+        self.assertEqual(filas[0]["capacidad"], harness.LANZAR)
+        self.assertEqual(filas[0]["resultado"], "ok")
+
+    def test_sin_evidencia_nada_es_verificado(self):
+        mod = harness.cargar(ADAPTERS, "codex")
+        estados = harness.matriz_efectiva(mod, "codex", self.gestion, version="v1")
+        self.assertEqual(estados[harness.LANZAR], {"estado": "pendiente",
+                                                   "ticket": "HARNESS-MATRIZ-F2"})
+        # Los no-soporta declarados se conservan.
+        self.assertEqual(estados[harness.INTERRUMPIR]["estado"], "no-soporta")
+
+    def test_solo_la_version_actual_acepta_la_evidencia(self):
+        for cap in (harness.LANZAR, harness.BASICA):
+            harness.escribir_evidencia(self._fila(cap), self.gestion)
+        mod = harness.cargar(ADAPTERS, "codex")
+        self.assertEqual(harness.matriz_efectiva(
+            mod, "codex", self.gestion, "v1")[harness.LANZAR]["estado"], "verificado")
+        self.assertEqual(harness.matriz_efectiva(
+            mod, "codex", self.gestion, "v2")[harness.LANZAR]["estado"], "pendiente")
+
+    def test_cambio_de_version_baja_a_pendiente_y_reverifica(self):
+        for cap in (harness.LANZAR, harness.BASICA):
+            harness.escribir_evidencia(self._fila(cap), self.gestion)
+        respuesta = types.SimpleNamespace(stdout="codex-cli 0.172.0\n", stderr="", returncode=0)
+        resultado = {cap: {"resultado": "ok", "salida": "sid/A"}
+                     for cap in harness.HUMO_CAPACIDADES}
+        rc = harness.verificar_si_cambio(
+            "codex", ADAPTERS, gestion=self.gestion, correr=lambda cmd: respuesta,
+            humo=lambda *a, **kw: resultado)
+        self.assertEqual(rc, 0)
+        filas = harness.leer_evidencia(self.gestion)
+        self.assertEqual({f["version"] for f in filas}, {"v1", "codex-cli 0.172.0"})
+        estados = harness.matriz_efectiva(
+            harness.cargar(ADAPTERS, "codex"), "codex", self.gestion,
+            "codex-cli 0.172.0")
+        self.assertEqual(estados[harness.LANZAR]["estado"], "verificado")
+        # Sin cambio de version no consume cuota ni escribe.
+        self.assertIsNone(harness.verificar_si_cambio(
+            "codex", ADAPTERS, gestion=self.gestion, correr=lambda cmd: respuesta,
+            humo=lambda *a, **kw: self.fail("no debio reverificar")))
+
+    def test_cuota_agotada_falla_visible_y_no_escribe_verificado(self):
+        agotada = types.SimpleNamespace(stdout="", stderr="usage limit reached", returncode=1)
+        err = io.StringIO()
+        with redirect_stderr(err):
+            rc = harness.verificar("codex", ADAPTERS, gestion=self.gestion,
+                                   correr=lambda cmd: agotada,
+                                   humo=lambda *a, **kw: self.fail("sin humo sin cuota"))
+        self.assertEqual(rc, 1)
+        self.assertIn("cuota agotada", err.getvalue())
+        self.assertEqual(harness.leer_evidencia(self.gestion), [])
+
+    def test_una_fila_por_capacidad_y_fallo_baja_a_pendiente(self):
+        respuesta = types.SimpleNamespace(stdout="codex-cli 0.171.0\n", stderr="", returncode=0)
+        fallo = {cap: {"resultado": "ok", "salida": "sid/A"}
+                 for cap in harness.HUMO_CAPACIDADES}
+        fallo[harness.BASICA] = {"resultado": "fallo", "salida": "boom"}
+        with redirect_stdout(io.StringIO()):
+            rc = harness.verificar("codex", ADAPTERS, gestion=self.gestion,
+                                   correr=lambda cmd: respuesta,
+                                   humo=lambda *a, **kw: fallo)
+        self.assertEqual(rc, 1)
+        filas = harness.leer_evidencia(self.gestion)
+        self.assertEqual(len(filas), len(harness.HUMO_CAPACIDADES))
+        self.assertEqual(
+            [f["capacidad"] for f in filas if f["resultado"] == "fallo"],
+            [harness.BASICA])
+        estados = harness.matriz_efectiva(
+            harness.cargar(ADAPTERS, "codex"), "codex", self.gestion,
+            "codex-cli 0.171.0")
+        self.assertEqual(estados[harness.BASICA]["estado"], "pendiente")
+
+
+class InterrumpirOpenCodeTest(unittest.TestCase):
+    """M-2445: `session.interrupt` con exito sin `data` no es un KeyError."""
+
+    def test_api_devuelve_exito_sin_campo_data(self):
+        import pm_sessions
+        sin_data = types.SimpleNamespace(stdout='{"sessionID": "ses_x"}',
+                                         stderr="", returncode=0)
+        with mock.patch.object(pm_sessions.subprocess, "run", return_value=sin_data):
+            self.assertIsNone(pm_sessions.api("binario", "session.interrupt", "ses_x"))
+
+    def test_adapter_registra_idle_interrumpida(self):
+        mod = harness.cargar(ADAPTERS, "opencode")
+        with tempfile.TemporaryDirectory() as root:
+            h = mod.crear(root)
+            resultados = h._humo_interrumpir(
+                "ses_x", api=lambda op, sid: None,
+                estado=lambda sid: {"estado": "inactiva"},
+                turno=lambda sid: {"outcome": "interrupted"})
+        self.assertEqual(resultados, {"api_sin_keyerror": True,
+                                      "idle_interrumpida": True})
+
+    def test_keyerror_distinto_de_data_sigue_siendo_fallo(self):
+        mod = harness.cargar(ADAPTERS, "opencode")
+        with tempfile.TemporaryDirectory() as root:
+            h = mod.crear(root)
+            estado = lambda sid: {"estado": "inactiva"}
+            turno = lambda sid: {"outcome": "interrupted"}
+            with self.assertRaises(KeyError):
+                h._humo_interrumpir(
+                    "ses_x", api=lambda op, sid: (_ for _ in ()).throw(KeyError("otro")),
+                    estado=estado, turno=turno)
+            # Sin `data` la llamada es un exito (devuelve None) y se acredita.
+            resultados = h._humo_interrumpir(
+                "ses_x", api=lambda op, sid: None, estado=estado, turno=turno)
+        self.assertTrue(resultados["api_sin_keyerror"])
+        self.assertTrue(resultados["idle_interrumpida"])
+
+    def test_adapter_tolera_keyerror_data_de_pm_sessions(self):
+        mod = harness.cargar(ADAPTERS, "opencode")
+        with tempfile.TemporaryDirectory() as root:
+            h = mod.crear(root)
+            with mock.patch.object(mod.pm_sessions, "api",
+                                   side_effect=KeyError("data")):
+                self.assertIsNone(h._api("session.interrupt", "ses_x"))
 
 
 if __name__ == "__main__":
