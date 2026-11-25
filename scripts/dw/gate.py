@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from datetime import datetime, timedelta
+from datetime import datetime
 import json
 import os
 import re
@@ -16,8 +16,9 @@ import time
 from .nucleo import _ancestor, _commit, _link_modules, git
 from .origen import _registrar_gate  # re-export: cierre.py y registro.py lo importan de aquí
 from .fallos import _RAN_RE, _RESUMEN_RE, _fallos_unittest  # re-export: cierre.py lo importa de aquí
-from .rojo import (_correr_rojo_sin_fix, _m_p_compartidos, _responde_cache_rojo, _soltar_candado_rojo,  # re-export: los tests usan dw_gate.*
-                   _tomar_candado_rojo, _veredicto_rojo_reutilizable)
+from .rojo import (_correr_rojo_sin_fix, _cruza_completa_pre_fix, _m_p_compartidos,  # re-export: los tests usan dw_gate.*
+                   _responde_cache_rojo, _soltar_candado_rojo, _tomar_candado_rojo,
+                   _veredicto_rojo_reutilizable, VERDE_CORTE_FIX)
 
 
 GATE_LOCK = "/private/tmp/verificar-commit.lock"
@@ -34,64 +35,9 @@ ENTORNO_SUITE = ("PATH", "HOME", "TMPDIR", "TMP", "TEMP", "LANG", "LC_ALL", "LC_
 # posición y cada fila es una sesión; mezclar tipos rompe `_agregar` y el cursor).
 GATES = "gates.jsonl"
 
-# GATE-SALIDA-POR-HILO R2: e937d03 (15:37:17-03:00) dejó de mezclar la salida
-# entre hilos. Una completa anterior al fix con el intervalo cruzado puede tener
-# el conteo de otra suite; no sirve de caché ni por árbol ni por sin-regate.
-VERDE_CORTE_FIX = "2026-11-25T15:37:17-03:00"
-
-
-def _intervalo_gate(fila: dict):
-    """[inicio, inicio + duracion_s] de una fila, o None si no se puede calcular."""
-    inicio, dur = fila.get("inicio"), fila.get("duracion_s")
-    if not inicio or dur is None:
-        return None
-    try:
-        a = datetime.fromisoformat(inicio)
-        return a, a + timedelta(seconds=float(dur))
-    except (ValueError, TypeError, OverflowError):
-        return None
-
-
-def _cruza_completa_pre_fix(fila: dict) -> bool:
-    """¿La fila es completa anterior al fix y cruza el intervalo de otra completa?
-
-    Lee gates.jsonl (ruta que la fila conoce); nunca lo reescribe. La propia
-    corrida se excluye por sha + inicio.
-    """
-    intervalo = _intervalo_gate(fila)
-    if intervalo is None or fila.get("modo") != "completa":
-        return False
-    try:
-        if intervalo[0] >= datetime.fromisoformat(VERDE_CORTE_FIX):
-            return False
-    except ValueError:
-        return False
-    gestion_dir = fila.get("gestion")
-    if not gestion_dir:
-        return False
-    try:
-        with open(os.path.join(gestion_dir, ".sesiones", GATES), encoding="utf-8") as f:
-            filas = [f for f in (json.loads(l) for l in f if l.strip())
-                     if isinstance(f, dict) and f.get("modo") == "completa"]
-    except (OSError, ValueError):
-        return False
-    a, b = intervalo
-    for otra in filas:
-        if (otra.get("sha") == fila.get("sha")
-                and otra.get("inicio") == fila.get("inicio")):
-            continue
-        otro_iv = _intervalo_gate(otra)
-        if otro_iv and a <= otro_iv[1] and otro_iv[0] <= b:
-            return True
-    return False
-
 
 def verde(fila: dict, *, exige_conteo: bool = True) -> bool:
-    """Único predicado de verde; una completa sin conteo no sirve de caché (M-566).
-
-    GATE-SALIDA-POR-HILO R2: tampoco sirve una completa anterior al fix cuyo
-    intervalo se cruza con otra completa (el conteo pudo venir de esa suite).
-    """
+    """Único predicado de verde; sin conteo ni cruce pre-fix sirve de caché (M-566, R2)."""
     return (fila.get("resultado") in ("ok", "ok-incremental") and bool(fila.get("sha"))
             and not (exige_conteo and fila.get("modo", "completa") == "completa"
                      and "tests" in fila and fila["tests"] is None)
