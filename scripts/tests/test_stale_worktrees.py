@@ -302,6 +302,7 @@ class HuerfanoReapTest(StaleWorktreesFixture, unittest.TestCase):
         self.assertIn("kept", joined)
         self.assertEqual(self.branches(), [], joined)
 
+    @lento('reap con git real: retira el worktree con candado y conserva rama y cambio')
     def test_huerfano_con_candado_se_retira_y_conserva_rama_y_cambio(self):
         path, _ = self.add_dev("huerfano-candado", "HUERFANO-2")
         with open(os.path.join(path, "cambio.txt"), "w") as f:
@@ -317,11 +318,10 @@ class HuerfanoReapTest(StaleWorktreesFixture, unittest.TestCase):
         self.assertFalse(self.locked(path), joined)
         self.assertIn("dev/HUERFANO-2", self.all_branches(), joined)
         self.assertIn("conserva/wt-huerfano-candado", self.branches(), joined)
-        files = subprocess.run(["git", "-C", self.repo, "ls-tree", "-r", "--name-only",
-                                "conserva/wt-huerfano-candado"], capture_output=True,
-                               text=True).stdout
+        files = self.archivos_de("conserva/wt-huerfano-candado")
         self.assertIn("cambio.txt", files)
 
+    @lento('reap con git real: decide kept por recibo y candado')
     def test_con_recibo_y_candado_sigue_kept_y_candado(self):
         path, lanzar = self.add_dev("recibo-candado", "RECIBO-CANDADO")
         open(os.path.join(lanzar, "RECIBO-CANDADO.delivery"), "w").close()
@@ -335,6 +335,7 @@ class HuerfanoReapTest(StaleWorktreesFixture, unittest.TestCase):
         self.assertTrue(self.locked(path), joined)
         self.assertEqual(self.branches(), [], joined)
 
+    @lento('reap con git real: worktree no dev con candado sigue kept')
     def test_worktree_no_dev_con_candado_no_se_le_quita(self):
         path = self.add("candado-no-dev")
         sh(self.repo, "git", "worktree", "lock", path)
