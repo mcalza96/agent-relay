@@ -56,6 +56,17 @@ class StaleWorktreesFixture:
                                "--format=%(refname:short)"],
                               capture_output=True, text=True).stdout.split()
 
+    def locked(self, path):
+        out = subprocess.run(["git", "-C", self.repo, "worktree", "list", "--porcelain"],
+                             capture_output=True, text=True).stdout
+        target = os.path.realpath(path)
+        for block in out.split("\n\n"):
+            lines = block.splitlines()
+            if lines and lines[0].startswith("worktree ") and \
+                    os.path.realpath(lines[0][len("worktree "):]) == target:
+                return any(l.startswith("locked") for l in lines[1:])
+        return False
+
     def branches(self):
         return subprocess.run(["git", "-C", self.repo, "branch", "--list", "conserva/*",
                                "--format=%(refname:short)"],
@@ -280,6 +291,49 @@ class HuerfanoReapTest(StaleWorktreesFixture, unittest.TestCase):
         joined = "\n".join(lines)
         self.assertTrue(os.path.exists(path), joined)
         self.assertIn("kept", joined)
+        self.assertEqual(self.branches(), [], joined)
+
+    def test_huerfano_con_candado_se_retira_y_conserva_rama_y_cambio(self):
+        path, _ = self.add_dev("huerfano-candado", "HUERFANO-2")
+        with open(os.path.join(path, "cambio.txt"), "w") as f:
+            f.write("trabajo sin commitear")
+        sh(self.repo, "git", "worktree", "lock", path)
+        self.assertTrue(self.locked(path))
+        self.age(path, 48)
+        with patch.object(wake_nucleo, "estado_pedido", return_value="terminal"):
+            lines = sw.reap(self.repo, "main", set(), older=24)
+        joined = "\n".join(lines)
+        self.assertIn("removed", joined)
+        self.assertFalse(os.path.exists(path), joined)
+        self.assertFalse(self.locked(path), joined)
+        self.assertIn("dev/HUERFANO-2", self.all_branches(), joined)
+        self.assertIn("conserva/wt-huerfano-candado", self.branches(), joined)
+        files = subprocess.run(["git", "-C", self.repo, "ls-tree", "-r", "--name-only",
+                                "conserva/wt-huerfano-candado"], capture_output=True,
+                               text=True).stdout
+        self.assertIn("cambio.txt", files)
+
+    def test_con_recibo_y_candado_sigue_kept_y_candado(self):
+        path, lanzar = self.add_dev("recibo-candado", "RECIBO-CANDADO")
+        open(os.path.join(lanzar, "RECIBO-CANDADO.delivery"), "w").close()
+        sh(self.repo, "git", "worktree", "lock", path)
+        self.age(path, 48)
+        with patch.object(wake_nucleo, "estado_pedido", return_value="terminal"):
+            lines = sw.reap(self.repo, "main", set(), older=24)
+        joined = "\n".join(lines)
+        self.assertIn("kept", joined)
+        self.assertTrue(os.path.exists(path), joined)
+        self.assertTrue(self.locked(path), joined)
+        self.assertEqual(self.branches(), [], joined)
+
+    def test_worktree_no_dev_con_candado_no_se_le_quita(self):
+        path = self.add("candado-no-dev")
+        sh(self.repo, "git", "worktree", "lock", path)
+        self.age(path, 48)
+        lines = sw.reap(self.repo, "main", set(), older=24)
+        joined = "\n".join(lines)
+        self.assertTrue(os.path.exists(path), joined)
+        self.assertTrue(self.locked(path), joined)
         self.assertEqual(self.branches(), [], joined)
 
 
