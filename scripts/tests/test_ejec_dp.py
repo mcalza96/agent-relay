@@ -15,8 +15,13 @@ import tempfile
 import unittest
 from unittest import mock
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+HERE = os.path.dirname(__file__)
+sys.path.insert(0, os.path.join(HERE, ".."))
+sys.path.insert(0, os.path.join(HERE, "../../adapters/opencode"))
 import inbox  # noqa: E402
+# adapters/opencode al frente: `lanzar` es el núcleo parcheado por el adapter,
+# no el de scripts/ (que no define `_reconcile_claims` y rompe módulos después).
+import lanzar  # noqa: E402
 import umbrales  # noqa: E402 (UMBRALES-UNICO: unico lugar de los dp_*)
 
 TZ = datetime.timezone(datetime.timedelta(hours=-3))
@@ -72,6 +77,15 @@ class DPTest(unittest.TestCase):
             f.write("# STATUS Q\n\n" + STATUS_HEAD
                     + "| QQ-0 base | pm/a | — | closed 2026-11-19 | — | — | 2026-11-19 |\n")
         self.db = os.path.join(self.tmp.name, "opencode.db")
+        # PEDIDO-SIN-RECIBO: sin recibo solo cuenta si el dev sigue vivo según
+        # el cupo. Los lanzamientos de este fixture son devs vivos (doble del
+        # puerto), para que el choque de línea abierta siga siendo el caso vivo;
+        # un dev muerto sin recibo se prueba en test_pedido_sin_recibo.
+        doble = mock.Mock()
+        doble.activas.side_effect = lambda _root, entradas: list(entradas)
+        parche = mock.patch.object(lanzar, "_puerto", return_value=doble)
+        parche.start()
+        self.addCleanup(parche.stop)
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -294,20 +308,17 @@ class DPTest(unittest.TestCase):
                     + "| QQ-5 sinfiles | pm/a | QQ-0 | pending 2026-11-19 | — | — | 2026-11-19 |\n")
 
     def linea_abierta(self, ticket, linea):
-        """Linea abierta con trabajo sin integrar: la fuente del solape."""
+        """Linea abierta con pedido vivo (doble del puerto): la fuente del solape."""
         os.makedirs(os.path.join(self.root, ".lineas"), exist_ok=True)
         with open(os.path.join(self.root, ".lineas", linea + ".json"), "w",
                   encoding="utf-8") as f:
             json.dump({"linea": linea, "pm": "PM-a", "branch": "pm/" + linea,
                        "status": "open"}, f)
         os.makedirs(os.path.join(self.root, ".lanzar"), exist_ok=True)
-        sesion = "ses-" + ticket
         with open(os.path.join(self.root, ".lanzar", "log"), "a", encoding="utf-8") as f:
             f.write(json.dumps({"id": "ped-" + ticket, "pm": "PM-a", "ticket": ticket,
-                                "session": sesion, "status": "pending",
+                                "session": "ses-" + ticket, "status": "pending",
                                 "linea": linea}) + "\n")
-        with open(os.path.join(self.root, ".lanzar", ".aviso-dev"), "a", encoding="utf-8") as f:
-            f.write(sesion + "\n")
 
     def _ticket(self, ticket, files=None):
         cuerpo = f"# {ticket}\n\nEpic Q · Depends on: —\n"

@@ -231,13 +231,16 @@ RECIBO_FINAL = frozenset({"closed", "descartado", "superseded", "dropped"})
 def pedidos_vivos_por_linea(root: str) -> dict[str, list[dict]]:
     """Única unión `launch_records` × nombre de línea, con pedidos vivos.
 
-    Un registro cuenta solo si su pedido sigue vivo: sin recibo (el dev corre)
-    o con un recibo cuyo `status` no es final (`RECIBO_FINAL`). Sin otra fuente:
-    el log de lanzamientos y los recibos `.lanzar/<id>.delivery`, ni STATUS ni
-    inferencias del texto. La comparten `lanzables` (solape de Files) y
-    `lineas_quietas` (actividad de la línea), para que un nombre reabierto no
-    herede pedidos muertos (SOLAPE-SIN-HISTORIA).
+    Un registro cuenta solo si su pedido sigue vivo. Con recibo, basta que su
+    `status` no sea final (`RECIBO_FINAL`). Sin recibo, hace falta que el dev
+    siga vivo según la MISMA fuente del cupo (`lanzables._activos`):
+    `vivo_para(estado_pedido(entry, root), cupo=True)` — claim, proceso o
+    worktree del pedido, sin criterio nuevo ni tiempo de corte. Un intento que
+    murió sin entregar deja de contar (PEDIDO-SIN-RECIBO). La comparten
+    `lanzables` (solape de Files) y `lineas_quietas` (actividad de la línea),
+    para que un nombre reabierto no herede pedidos muertos (SOLAPE-SIN-HISTORIA).
     """
+    from wake_nucleo import estado_pedido, vivo_para  # perezoso: wake_nucleo importa inbox
     por_linea: dict[str, list[dict]] = {}
     for entry in inbox.launch_records(root):
         nombre = entry.get("linea")
@@ -245,14 +248,19 @@ def pedidos_vivos_por_linea(root: str) -> dict[str, list[dict]]:
             continue
         pid = entry.get("id")
         recibo: object = {}
+        con_recibo = False
         if pid:
             try:
                 with open(os.path.join(root, ".lanzar", pid + ".delivery"),
                           encoding="utf-8") as f:
                     recibo = json.load(f)
+                con_recibo = True
             except (OSError, ValueError):
-                pass  # sin recibo legible: no se demuestra vida final, cuenta
+                pass  # recibo ilegible: no se demuestra vida final, rige el dev
         if isinstance(recibo, dict) and recibo.get("status") in RECIBO_FINAL:
+            continue
+        # Sin recibo, «el dev corre» ya no se supone: lo decide el cupo.
+        if not con_recibo and not vivo_para(estado_pedido(entry, root), cupo=True):
             continue
         por_linea.setdefault(nombre, []).append(entry)
     return por_linea
