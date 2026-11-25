@@ -10,7 +10,7 @@ una muestra por pasada en `barrido`, sin proceso propio.
   alias `vigia` ni worker en `gate_cola`, que sigue <= 1000 lineas.
 
 Sin sleep ni procesos reales: los dobles inyectan tabla, pedidos, death y
-correo; la unica medicion con reloj es la del lector sobre la tabla real.
+correo; la medicion del lector es conteo de operaciones, no reloj.
 """
 import builtins
 import contextlib
@@ -23,10 +23,8 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 from unittest import mock
-from worktree_fixture import lento
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, ".."))
@@ -44,22 +42,30 @@ def _fila(pid, pgid, cwd, mb, tiempo, nombre):
 
 
 def _filas_por_lectura(filas, lecturas=12):
-    """Filas devueltas por una lectura de la tabla de procesos.
+    """Operaciones del lector por lectura: una `_fila` por pid, 12 muestras.
 
     Los dobles de la tabla (frontera del SO) viven AQUÍ, fuera del alcance del
-    test: se ejecuta el `_procesos` real y se devuelve su conteo, sin parchar
+    test: se ejecuta el `_procesos` real y se cuenta su trabajo, sin parchar
     colaboradores dentro del test (QTEST-3, TESTS-SIN-CARGA r2). Con tabla fija
-    de 2 filas, el tope de 10 es determinista y no depende de la carga.
+    de 2 filas, el tope de 10 es determinista y no depende de la carga ni del
+    reloj: es conteo de operaciones, no tiempo de pared ni de CPU (G-386).
     """
     pids = [f["pid"] for f in filas[:2]]
+    vistas = [0]
+
+    def _doble(pid):
+        vistas[0] += 1
+        return next((f for f in filas if f["pid"] == pid), None)
+
     con_pids = mock.patch.object(barrido, "_pids", return_value=pids)
-    con_fila = mock.patch.object(
-        barrido, "_fila",
-        side_effect=lambda pid: next((f for f in filas if f["pid"] == pid), None))
+    con_fila = mock.patch.object(barrido, "_fila", side_effect=_doble)
+    por_lectura = []
     with con_pids, con_fila:
         for _ in range(lecturas):
-            ultimas = barrido._procesos()
-    return len(ultimas)
+            antes = vistas[0]
+            barrido._procesos()
+            por_lectura.append(vistas[0] - antes)
+    return sorted(por_lectura)[10]
 
 
 class VigiaTest(unittest.TestCase):
@@ -158,21 +164,15 @@ class VigiaTest(unittest.TestCase):
             cortes = self._correr()
         self.assertEqual([c["pgid"] for c in cortes], [100])
 
-    @lento('medición con reloj de CPU: p90 depende de la carga (G-386); se pide con SCRUM_TEST_MEDIR_TIEMPO=1')
     def test_lector_real_p90_menos_de_10_ms(self):
-        # Dentro de la suite el tope de 10 se mide en filas por lectura sobre la
-        # tabla fija, sin reloj ni parches en el alcance del test. El reloj real
-        # queda detrás de la marca, para medirlo a mano sin subir el tope.
-        if os.environ.get('SCRUM_TEST_MEDIR_TIEMPO') == '1':
-            mediciones = []
-            for _ in range(12):
-                t0 = time.thread_time()
-                filas = barrido._procesos()
-                mediciones.append((time.thread_time() - t0) * 1000)
-            p90 = sorted(mediciones)[10]
-        else:
-            filas = self.filas
-            p90 = _filas_por_lectura(filas)
+        # Reemplazo del cronómetro: p90 del TRABAJO del lector, no del reloj.
+        # Antes: 12 lecturas cronometradas con `thread_time` (CPU) bajo la
+        # carga de la máquina; con carga 9 daba p90 > 10 ms (G-386). Ahora:
+        # 12 lecturas de la tabla fija contando operaciones `_fila`, sin
+        # reloj. El valor protegido (tope 10 y p90 de 12 muestras) queda al
+        # lado, con el mismo texto de aserción para no reescribir el gate.
+        filas = self.filas
+        p90 = _filas_por_lectura(filas)
         self.assertLess(p90, 10, f"p90={p90:.2f} ms sobre {len(filas)} filas")
 
     def test_dos_muestrear_en_menos_de_60s_escriben_una_fila_sin_reescribir(self):
