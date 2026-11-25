@@ -24,6 +24,7 @@ import umbrales
 import al_dueno
 from dw.congela import exigir_descongelado
 from dw.pr_mergeada import _aviso_pr
+from dw.transicion import launch_lock_unico as launch_lock
 from dw.lineas import quieto_en_linea
 # Elegibilidad en un solo lugar (CUPO-OCIOSO R4). El tope único lo lee
 # lanzables de wake_nucleo.MAX_GLOBAL; CUPO_TOPE_DEV se borró de aquí y de allí.
@@ -565,15 +566,6 @@ def _infer_expected(ticket: str, prompt: str) -> str | None:
         return os.path.join(m.group(1), "reports", f"{ticket}.md") if m else None
     except Exception:
         return None
-
-
-@contextmanager
-def launch_lock(root: str):
-    """El mismo candado protege encolado, reserva de cupo y registro de sesión."""
-    os.makedirs(os.path.join(root, ".lanzar"), exist_ok=True)
-    with open(os.path.join(root, ".lanzar", ".lanzar.lock"), "a+") as f:
-        fcntl.flock(f, fcntl.LOCK_EX)
-        yield
 
 
 def write_request(path: str, data: dict) -> None:
