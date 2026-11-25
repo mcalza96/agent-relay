@@ -360,13 +360,8 @@ def _correr_rojo_sin_fix(project: str, base: str, head: str, *, ticket: str | No
         # QTEST-4 en el rojo acotado (fusión con main): la salida se captura
         # para detectar la suite vacía; un 0 tests con código 0 es un pase
         # vacuo, no un rojo confirmado.
-        import contextlib
-        import io
-        buf = io.StringIO()
-        with contextlib.redirect_stdout(buf):
-            codigo = _g._correr_en_temporal(project, base, comando, superponer,
-                                            extra_env=extra)
-        salida = buf.getvalue()
+        codigo, salida = _g._correr_en_temporal(project, base, comando, superponer,
+                                                extra_env=extra)
         if salida:
             sys.stdout.write(salida)
     except _g.TopeExcedido:
