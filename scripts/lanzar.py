@@ -272,7 +272,12 @@ def try_launch_one(root: str, opencode_bin: str | None = None, runner=None, db_p
         _reconcile_claims(root, db_path)
         gcount, _, active = _active_counts(root, db_path)
         paused = inbox.pause(root)
-        if gcount >= MAX_GLOBAL:
+        # CUPO-MAQUINA: la decisión la toma el núcleo (tope global + parte
+        # justa). `gcount` sigue siendo solo el conteo local para el log.
+        gestion = inbox._gestion_de(root) or os.path.dirname(os.path.abspath(root))
+        puede, _razon = wake_nucleo.puede_lanzar(gestion, tope=MAX_GLOBAL,
+                                                  vivos_local=gcount, db_path=db_path)
+        if not puede:
             # El tope lleno salía sin rastro: el diagnóstico del 2026-11-23
             # tomó media hora. Anota el conteo y los «desconocido» que lo
             # inflan, una sola vez mientras el conteo no cambie.
@@ -735,6 +740,7 @@ def lanzar_auto(root: str, project: str | None = None, db_path: str | None = Non
     except Exception:
         return []
     total, _, _ = _active_counts(root, db_path)
+    puede, _razon = wake_nucleo.puede_lanzar(gestion_dir, tope=MAX_GLOBAL)
     encolados = []
     for cand in candidatos:
         if len(encolados) >= umbrales.lanzar_auto_por_tick:
@@ -744,7 +750,7 @@ def lanzar_auto(root: str, project: str | None = None, db_path: str | None = Non
         ticket, pm = cand.get("ticket"), cand.get("pm")
         if not ticket or not pm:
             continue
-        if total >= MAX_GLOBAL:
+        if not puede:
             break
         prompt = _prompt_propio(gestion_dir, ticket) or _prompt_canonico(
             root, gestion_dir, ticket, cand.get("files") or [])
