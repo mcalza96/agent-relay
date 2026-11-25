@@ -20,12 +20,12 @@ from integracion import integracion  # noqa: E402
 
 CANDADO_GLOBAL = True
 
-_MARCA = "marca_tecnica"
+_MARCA = "marcatecnica"  # token único: R2 separa por '_', con guion bajo la marca no se ve
 _DEUDA = f"R2 scripts/base_marca.py:{_MARCA}  # BASE\n"
 _SIN_DEUDA = "# la regla nueva ya no ve la marca; no hay deuda que pagar\n"
 _REGLA_BASE = Path(frontera.__file__).read_text(encoding="utf-8")
-_VIEJA = "if any(marca in n for n in nombres):"
-_NUEVA = "if False and any(marca in n for n in nombres):  # R2 por token"
+_VIEJA = "for marca in marcas & tokens:"
+_NUEVA = "for marca in set():  # R2 por token: la regla no ve la marca"
 _REGLA_SIN_R2 = _REGLA_BASE.replace(_VIEJA, _NUEVA)
 assert _REGLA_SIN_R2 != _REGLA_BASE, "la regla de prueba debe cambiar R2"
 
