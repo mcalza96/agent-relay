@@ -18,7 +18,8 @@ from .origen import _registrar_gate  # re-export: cierre.py y registro.py lo imp
 from .fallos import _RAN_RE, _RESUMEN_RE, _fallos_unittest  # re-export: cierre.py lo importa de aquí
 from .rojo import (_correr_rojo_sin_fix, _cruza_completa_pre_fix, _m_p_compartidos,  # re-export: los tests usan dw_gate.*
                    _responde_cache_rojo, _soltar_candado_rojo, _tomar_candado_rojo,
-                   _veredicto_rojo_reutilizable, VERDE_CORTE_FIX)
+                   _veredicto_rojo_reutilizable)
+from .fases import correr_fases, fases_comando  # PERF-29 M-634: antes en cierre.py
 
 
 GATE_LOCK = "/private/tmp/verificar-commit.lock"
@@ -272,7 +273,7 @@ def gate(project: str, sha: str, ticket: str | None = None, pr: int | None = Non
         # Sin etapa no se audita: 0 filas nuevas. Con etapa (entrega sobre un
         # árbol que ya pasó la completa) deja la fila `cache`.
         if etapa is not None:
-            fila.update(resultado="cache", fallos=[], espera_s=0, duracion_s=0,
+            fila.update(resultado="cache", fallos=[], espera_s=0, duracion_s=0, salida_por_hilo=True,
                         carga_1m=_carga_1m(), modo="completa", tests=None)
             _registrar_gate(project, fila)
         return tip  # mismo árbol ya verde: no se recompila
@@ -308,7 +309,7 @@ def gate(project: str, sha: str, ticket: str | None = None, pr: int | None = Non
         fallos = []
     finally:
         total = time.monotonic() - t0
-        fila.update(fallos=fallos, espera_s=round(espera, 2), duracion_s=max(1, round(total)),
+        fila.update(fallos=fallos, espera_s=round(espera, 2), duracion_s=max(1, round(total)), salida_por_hilo=True,
                     resultado=resultado, carga_1m=carga, modo="completa", **({"fases": fases} if fases else {}))
         if politica is not None:
             resumen, avisos = politica
@@ -657,7 +658,7 @@ def _gate_incremental(project: str, tip: str, modulos: list, base: str, ticket: 
             "etapa": "incremental", "base": base, "modulos": modulos,
             "gate_base": gate_base,
             "espera_s": round(espera, 2),
-            "duracion_s": max(1, round(total)),
+            "duracion_s": max(1, round(total)), "salida_por_hilo": True,
             "resultado": resultado, "fallos": fallos, "carga_1m": carga,
             "modo": "incremental"}
         _anotar_conteo(fila, salida)
@@ -788,7 +789,7 @@ def _correr_en_temporal(project: str, tip: str, comando: str, preparar=None, top
     `(código, salida, retorno de despues)`. GATE-SALIDA-POR-HILO: la salida se
     devuelve en vez de escribirse en `sys.stdout` (global al proceso): así cada
     hilo se queda con la suya y el llamador decide si la reemite. Con `fases`,
-    `cierre.correr_fases` cronometra cada fase."""
+    `fases.correr_fases` cronometra cada fase."""
     if tope is None:
         tope = _tope_gate(project)
     base = tempfile.mkdtemp(prefix="gate-")
@@ -802,9 +803,8 @@ def _correr_en_temporal(project: str, tip: str, comando: str, preparar=None, top
         entorno["VERIFICAR_COMMIT_LOCK_DIR"] = os.path.join(base, "lock")
         entorno.update(extra_env or {})
         entorno["GATE_COLA_TURNO_HIJO"] = "1"  # la hija no pide otro turno
-        from dw import cierre
-        pasos = cierre.fases_comando(comando) if fases is not None else None
-        codigo, salida = cierre.correr_fases(comando, lambda p: _correr_con_tope(["sh", "-c", p], temporal, entorno, tope), fases) if pasos is not None else _correr_con_tope(["sh", "-c", comando], temporal, entorno, tope)
+        pasos = fases_comando(comando) if fases is not None else None
+        codigo, salida = correr_fases(comando, lambda p: _correr_con_tope(["sh", "-c", p], temporal, entorno, tope), fases) if pasos is not None else _correr_con_tope(["sh", "-c", comando], temporal, entorno, tope)
         if despues is None:
             return codigo, salida
         return codigo, salida, despues(temporal)
