@@ -291,7 +291,7 @@ def _verificar_gate(project: str, tip: str):
     perdía); `gate()` la reemite tal cual por stdout.
     """
     import contextlib
-    import gestion
+    import gestion, frontera  # import perezoso: el puente vive en frontera.py
     import io
     tope = _tope_gate(project)
     comando = gestion.gate(project)
@@ -307,7 +307,7 @@ def _verificar_gate(project: str, tip: str):
                 sys.stdout.write(salida)
             politica = None
         else:
-            codigo, politica = _correr_en_temporal(project, tip, comando, tope=tope,
+            codigo, politica = _correr_en_temporal(project, tip, comando, tope=tope, extra_env=frontera.entorno_duraciones(project),
                                                    despues=lambda temporal: _politica_tests(project, temporal))
     return codigo, politica, buf.getvalue()
 
