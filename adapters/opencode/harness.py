@@ -44,6 +44,7 @@ import harness as puerto  # noqa: E402
 import archivo_sesiones  # noqa: E402
 import inbox  # noqa: E402
 import pm_sessions  # noqa: E402
+import proyectos  # noqa: E402
 import roles  # noqa: E402
 import umbrales  # noqa: E402
 import wake_nucleo  # noqa: E402
@@ -910,15 +911,15 @@ def texto_plist_barrido(repo: str, wake_py: str | None = None,
     python = python or sys.executable
     casa = casa or os.path.expanduser(str(Path.home()))
     etiqueta = etiqueta_barrido(repo)
+    # El job legacy no se instala mas: mantiene su PATH curado pero el armado
+    # del bloque (y la unica clave PATH del arbol) vive en proyectos.path_launchd.
+    path_curado = f"{casa}/.opencode/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+    bloque = proyectos.bloque_path(path=path_curado)
     return f"""<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-\t<key>EnvironmentVariables</key>
-\t<dict>
-\t\t<key>PATH</key>
-\t\t<string>{casa}/.opencode/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
-\t</dict>
+{bloque}
 \t<key>Label</key>
 \t<string>{etiqueta}</string>
 \t<key>ProgramArguments</key>
