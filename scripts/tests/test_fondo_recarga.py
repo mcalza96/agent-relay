@@ -1,89 +1,92 @@
 #!/usr/bin/env python3
-"""Candado FONDO-RECARGA: el fondo se re-ejecuta si la skill cambió.
+"""Candado FONDO-RECARGA (R2): el fondo deja de drenar si la skill cambió.
 
-Rojo sin el fix (D-26b): un fondo simulado que arranca en HEAD A y ve HEAD B
-al comenzar la pasada sigue con el código cargado; no llama a `os.execv`. Con
-el fix, re-ejecuta el proceso con los mismos argumentos antes de cualquier
-trabajo. Con el mismo HEAD no se re-ejecuta.
+La foto del HEAD la toma `gate_cola` al importarse; `avanzar` la compara antes
+de reclamar cada lote. Rojo sin el fix: con 2 pedidos y `gate_concurrencia` 1,
+si el HEAD cambia mientras corre el primero, `avanzar` sigue y reclama el
+segundo con el código viejo. Con el fix, devuelve lo hecho y el segundo queda
+en la cola (launchd relanza el proceso en ≤120 s con el código nuevo). Con el
+mismo HEAD drena los dos. Sin `execv`, nunca a mitad de un gate.
 
-Unitario: doble del git de la skill y de `os.execv`; sin procesos reales
-(protocolo-tests M-49). `ReEjecutado` corta la pasada donde execv no volvería.
+Unitario: doble de `_head_skill_instalada` y de `_ejecutar`; sin procesos
+(protocolo-tests M-49). El tercer candado retira lo de R1 en `barrido.py`.
 """
 import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.join(HERE, ".."))
-sys.path.insert(0, HERE)
+SCRIPTS = Path(HERE).parents[0]
+sys.path.insert(0, str(SCRIPTS))
 
-import barrido  # noqa: E402
-import barrido_lider  # noqa: E402
-import install  # noqa: E402
-import skill_al_dia  # noqa: E402
+import gate_cola  # noqa: E402
+import umbrales  # noqa: E402
 
 HEAD_A = "a" * 40
 HEAD_B = "b" * 40
-SKILL_FALSA = "/skill/falsa"
-
-
-class ReEjecutado(Exception):
-    """Señal local: en producción `os.execv` no vuelve; aquí corta la pasada."""
 
 
 class FondoRecargaTest(unittest.TestCase):
-    def _preparar(self, head, foto=HEAD_A):
-        """Foto de arranque `foto`; el git de la skill responde `head`."""
-        self.head = head
-        self.git_llamadas = []
-        self.execs = []
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        base = Path(self.temp.name)
+        self.project = str(base / "app")
+        os.makedirs(self.project)
+        self.gest = str(base / "gestion")
+        os.makedirs(self.gest)
+        Path(self.project, ".scrum.toml").write_text(
+            'gestion = "%s"\ngate = "python3 -m unittest discover -s tests"\n'
+            % self.gest)
+        turnos = mock.patch.dict(
+            os.environ, {gate_cola.TURNOS_DIR_ENV: str(base / "turnos")})
+        turnos.start()
+        self.addCleanup(turnos.stop)
 
-        def git(skill, *args):
-            self.git_llamadas.append((str(skill), args))
-            return self.head
-
-        def execv(ruta, args):
-            self.execs.append((ruta, args))
-            raise ReEjecutado()
-
-        parches = [
-            mock.patch.object(barrido, "_HEAD_SKILL_ARRANQUE", foto, create=True),
-            mock.patch.object(install, "skill_dir", return_value=Path(SKILL_FALSA)),
-            mock.patch.object(skill_al_dia, "_corre", side_effect=git),
-            mock.patch.object(barrido.os, "execv", side_effect=execv),
-            mock.patch.object(barrido_lider, "soy_lider_fondo", return_value=False),
-            mock.patch.object(sys, "argv", ["barrido.py", "--fondo"]),
-        ]
-        for parche in parches:
+    def _preparar(self, cabeza):
+        """Foto al importar = HEAD_A; `cabeza` es lo que lee `avanzar`."""
+        for parche in (
+                mock.patch.object(gate_cola, "_HEAD_SKILL_IMPORT", HEAD_A, create=True),
+                mock.patch.object(gate_cola, "_head_skill_instalada",
+                                  side_effect=lambda: cabeza[0], create=True),
+                mock.patch.object(umbrales, "gate_concurrencia", 1)):
             parche.start()
             self.addCleanup(parche.stop)
 
-    def test_cambio_de_head_relanza_antes_de_hacer_trabajo(self):
-        self._preparar(HEAD_B)
-        with self.assertRaises(ReEjecutado):
-            barrido.barrer_fondo()
-        self.assertEqual(self.execs, [
-            (sys.executable, [sys.executable, "barrido.py", "--fondo"])])
-        self.assertEqual(self.git_llamadas, [
-            (SKILL_FALSA, ("rev-parse", "HEAD"))])
+    def _correr(self, cambia_a=None):
+        """Dos pedidos; `cambia_a` muta el HEAD desde dentro del primer gate."""
+        for i in range(2):
+            gate_cola.encolar(self.project, sha=str(i) * 40, tipo="entrega")
+        cabeza = [HEAD_A]
+        self._preparar(cabeza)
 
-    def test_mismo_head_no_relanza(self):
-        self._preparar(HEAD_A)
-        salidas = barrido.barrer_fondo()
-        self.assertEqual(self.execs, [])
-        self.assertTrue(any("no es líder" in s for s in salidas))
+        def ejecutar(pedido):
+            if cambia_a is not None:
+                cabeza[0] = cambia_a
+            return "ok", ""
 
-    def test_main_fija_la_foto_de_arranque(self):
-        """La foto de arranque la toma el job, no se inventa en el test."""
-        self._preparar(HEAD_A, foto=None)
-        salidas = []
-        with mock.patch("builtins.print", side_effect=salidas.append):
-            barrido.main(["--fondo"])
-        self.assertEqual(barrido._HEAD_SKILL_ARRANQUE, HEAD_A)
-        self.assertEqual(self.execs, [])
-        self.assertTrue(any("no es líder" in s for s in salidas))
+        with mock.patch.object(gate_cola, "_ejecutar", side_effect=ejecutar):
+            return gate_cola.avanzar(self.gest)
+
+    def test_cambio_de_head_deja_el_segundo_pedido_en_la_cola(self):
+        hechos = self._correr(cambia_a=HEAD_B)
+        self.assertEqual([e for _, e in hechos], ["ok"])
+        self.assertEqual([p["estado"] for p in gate_cola._leer(self.gest)],
+                         ["ok", "encolado"])
+
+    def test_mismo_head_drena_los_dos(self):
+        hechos = self._correr()
+        self.assertEqual([e for _, e in hechos], ["ok", "ok"])
+        self.assertEqual([p["estado"] for p in gate_cola._leer(self.gest)],
+                         ["ok", "ok"])
+
+    def test_r1_de_barrido_ya_no_esta(self):
+        fuente = (SCRIPTS / "barrido.py").read_text(encoding="utf-8")
+        self.assertNotIn("_HEAD_SKILL_ARRANQUE", fuente)
+        self.assertNotIn("_recargar_si_cambio_la_skill", fuente)
 
 
 if __name__ == "__main__":
