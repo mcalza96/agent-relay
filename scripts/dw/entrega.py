@@ -294,6 +294,31 @@ def _recibo_previo(root: str, request_id: str, sha: str) -> dict | None:
     return old
 
 
+def _superseder_entregas_anteriores(root: str, entry: dict, request_id: str) -> None:
+    """Único escritor de `superseded`: entregar el relanzamiento reemplaza al intento anterior.
+
+    SUPERSEDE-AL-ENTREGAR (incidente 2026-11-24, PR 328): marcarlo al lanzar dejaba una línea
+    con PR sin pedidos mientras la nueva ronda no entregaba, y para siempre si se descartaba.
+    Solo cuenta la entrega `delivered` del mismo ticket; `closed`, `descartado` y las ya
+    superadas se dejan intactas. Bajo `launch_lock`, igual que el recibo que originó el cambio.
+    """
+    if not entry.get("retry") or not entry.get("ticket"):
+        return
+    import inbox
+    for prev in inbox.launch_records(root):
+        pid = prev.get("id")
+        if not pid or pid == request_id or prev.get("ticket") != entry["ticket"]:
+            continue
+        path = receipt(root, pid)
+        if not path.exists():
+            continue
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if data.get("status") != "delivered":
+            continue
+        data.update(status="superseded", superseded_by=request_id)
+        inbox.write_request(str(path), data)
+
+
 def completar(root: str, request_id: str, sha: str) -> dict:
     """Fase 2 de entregar: revalida el HEAD y escribe el recibo bajo `launch_lock`.
 
@@ -320,6 +345,7 @@ def completar(root: str, request_id: str, sha: str) -> dict:
         if entry.get("linea"):
             data["linea"] = entry["linea"]
         inbox.write_request(str(receipt(root, request_id)), data)
+        _superseder_entregas_anteriores(root, entry, request_id)
         return data
 
 

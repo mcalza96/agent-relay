@@ -16,6 +16,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import inbox
+import lanzar
 import pr_watch
 import umbrales
 
@@ -159,6 +160,13 @@ class ClosureWatchTest(unittest.TestCase):
         self.path=self.root/'.lanzar/SIM-185--001.delivery'
         self.path.parent.mkdir()
         self.save()
+        # PEDIDO-SIN-RECIBO: los lanzamientos de este fixture son devs vivos
+        # según el cupo (doble del puerto), para que `lineas_quietas` siga
+        # eximiendo la línea por el dev busy de `lanzamiento`.
+        doble=SimpleNamespace(activas=lambda _root, entradas: list(entradas))
+        parche=patch.object(lanzar, '_puerto', return_value=doble)
+        parche.start()
+        self.addCleanup(parche.stop)
 
     def save(self):self.path.write_text(json.dumps(self.delivery))
 
