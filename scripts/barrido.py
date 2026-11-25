@@ -10,10 +10,15 @@ envían dos veces. El adapter solo aporta sus pasos propios (reap, pty):
 """
 from __future__ import annotations
 
+import ctypes
+import ctypes.util
+import datetime
 import json
 from pathlib import Path
 import os
+import signal
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import despertar
@@ -39,6 +44,292 @@ _RESTOS_AVISO = ".barrido-restos"
 # en vez de lanzar un Python por escritura. Prefijo único, sin carpeta nueva:
 # un archivo directo en el buzón no dispara el watcher del plugin (filtro *.md).
 MARCA_CORREO = ".correo-"
+
+
+# --- VIGIA-MEMORIA (decision del dueno 18:4x): UNA muestra por pasada -------
+# El hilo lo abre y lo cierra `gate_cola.drenar`; aqui solo vive la muestra:
+# una lectura de la tabla de procesos por pasada, sin hijos (ctypes/libproc en
+# Darwin, /proc en Linux) y un append al log con dedup de 60 s. Sin worker,
+# sin proceso propio y sin alias expuesto en gate_cola.
+
+MB = 1024 * 1024
+VENTANA_DUP_S = 60
+VIGIA_NOMBRE = "vigia.jsonl"
+
+_LIB = None
+_DARWIN = sys.platform == "darwin"
+
+
+class _VInfoStat(ctypes.Structure):
+    _fields_ = [("dev", ctypes.c_uint32), ("mode", ctypes.c_uint16),
+                ("nlink", ctypes.c_uint16), ("ino", ctypes.c_uint64),
+                ("uid", ctypes.c_uint32), ("gid", ctypes.c_uint32),
+                ("atime", ctypes.c_int64), ("atimens", ctypes.c_int64),
+                ("mtime", ctypes.c_int64), ("mtimens", ctypes.c_int64),
+                ("ctime", ctypes.c_int64), ("ctimens", ctypes.c_int64),
+                ("birthtime", ctypes.c_int64), ("birthns", ctypes.c_int64),
+                ("size", ctypes.c_int64), ("blocks", ctypes.c_int64),
+                ("blksize", ctypes.c_int32), ("flags", ctypes.c_uint32),
+                ("gen", ctypes.c_uint32), ("rdev", ctypes.c_uint32),
+                ("qspare", ctypes.c_int64 * 2)]
+
+
+class _VNodeInfo(ctypes.Structure):
+    _fields_ = [("stat", _VInfoStat), ("type", ctypes.c_int),
+                ("pad", ctypes.c_int), ("fsid", ctypes.c_int * 2)]
+
+
+class _VNodeInfoPath(ctypes.Structure):
+    _fields_ = [("vi", _VNodeInfo), ("path", ctypes.c_char * 1024)]
+
+
+class _VNodePathInfo(ctypes.Structure):
+    _fields_ = [("cdir", _VNodeInfoPath), ("rdir", _VNodeInfoPath)]
+
+
+class _BsdInfo(ctypes.Structure):
+    _fields_ = [("flags", ctypes.c_uint32), ("status", ctypes.c_uint32),
+                ("xstatus", ctypes.c_uint32), ("pid", ctypes.c_uint32),
+                ("ppid", ctypes.c_uint32), ("uid", ctypes.c_uint32),
+                ("gid", ctypes.c_uint32), ("ruid", ctypes.c_uint32),
+                ("rgid", ctypes.c_uint32), ("svuid", ctypes.c_uint32),
+                ("svgid", ctypes.c_uint32), ("rfu1", ctypes.c_uint32),
+                ("comm", ctypes.c_char * 16), ("name", ctypes.c_char * 32),
+                ("nfiles", ctypes.c_uint32), ("pgid", ctypes.c_uint32),
+                ("pjobc", ctypes.c_uint32), ("tdev", ctypes.c_uint32),
+                ("tpgid", ctypes.c_uint32), ("nice", ctypes.c_int32),
+                ("start_sec", ctypes.c_uint64), ("start_usec", ctypes.c_uint64)]
+
+
+class _Rusage0(ctypes.Structure):
+    _fields_ = [("uuid", ctypes.c_uint8 * 16), ("user_time", ctypes.c_uint64),
+                ("system_time", ctypes.c_uint64), ("pkg_idle", ctypes.c_uint64),
+                ("intr", ctypes.c_uint64), ("pageins", ctypes.c_uint64),
+                ("wired", ctypes.c_uint64), ("resident", ctypes.c_uint64),
+                ("phys_footprint", ctypes.c_uint64),
+                ("start_abs", ctypes.c_uint64), ("exit_abs", ctypes.c_uint64)]
+
+
+def _libproc():
+    global _LIB
+    if _LIB is None:
+        nombre = ctypes.util.find_library("proc") or "/usr/lib/libproc.dylib"
+        lib = ctypes.CDLL(nombre)
+        lib.proc_listpids.argtypes = [ctypes.c_uint32, ctypes.c_uint32,
+                                      ctypes.c_void_p, ctypes.c_int]
+        lib.proc_listpids.restype = ctypes.c_int
+        lib.proc_pidinfo.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_uint64,
+                                     ctypes.c_void_p, ctypes.c_int]
+        lib.proc_pidinfo.restype = ctypes.c_int
+        lib.proc_pid_rusage.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_void_p]
+        lib.proc_pid_rusage.restype = ctypes.c_int
+        _LIB = lib
+    return _LIB
+
+
+def _pids_darwin() -> list[int]:
+    try:
+        lib = _libproc()
+        tam = 40_000
+        for _ in range(4):
+            buf = ctypes.create_string_buffer(tam)
+            n = lib.proc_listpids(1, 0, buf, tam)  # PROC_ALL_PIDS
+            if n < 0:
+                return []
+            if n > tam:
+                tam = n + 4096
+                continue
+            return [int.from_bytes(buf.raw[i:i + 4], "little")
+                    for i in range(0, n, 4)
+                    if int.from_bytes(buf.raw[i:i + 4], "little") > 0]
+    except Exception:
+        return []
+
+
+def _fila_darwin(pid: int) -> dict | None:
+    try:
+        lib = _libproc()
+        bsd = _BsdInfo()
+        if lib.proc_pidinfo(pid, 3, 0, ctypes.byref(bsd), ctypes.sizeof(bsd)) != ctypes.sizeof(bsd):
+            return None
+        vn = _VNodePathInfo()
+        hay_cwd = lib.proc_pidinfo(pid, 9, 0, ctypes.byref(vn), ctypes.sizeof(vn)) > 0
+        # libproc entrega la ruta canonica del kernel: sin realpath por pid.
+        cwd = vn.cdir.path.split(b"\x00", 1)[0].decode("utf-8", "replace") if hay_cwd else ""
+        ru = _Rusage0()
+        if lib.proc_pid_rusage(pid, 0, ctypes.byref(ru)) != 0:
+            return None
+        inicio = bsd.start_sec + bsd.start_usec / 1_000_000
+        return {"pid": pid, "pgid": bsd.pgid, "ppid": bsd.ppid, "cwd": cwd,
+                "huella_mb": round(ru.phys_footprint / MB, 1),
+                "tiempo_s": round(max(0.0, time.time() - inicio), 1),
+                "nombre": os.path.basename(
+                    bsd.comm.split(b"\x00", 1)[0].decode("utf-8", "replace"))}
+    except Exception:
+        return None
+
+
+def _pids_linux() -> list[int]:
+    try:
+        return [int(n) for n in os.listdir("/proc") if n.isdigit()]
+    except OSError:
+        return []
+
+
+def _fila_linux(pid: int) -> dict | None:
+    try:
+        with open(f"/proc/{pid}/stat", encoding="utf-8") as f:
+            est = f.read()
+        comm = est.split("(", 1)[1].rsplit(")", 1)[0]
+        campos = est.rsplit(")", 1)[1].split()
+        ppid, pgid = int(campos[1]), int(campos[2])
+        inicio = int(campos[19]) / os.sysconf("SC_CLK_TCK")
+        cwd = os.readlink(f"/proc/{pid}/cwd")
+        rss = 0
+        with open(f"/proc/{pid}/status", encoding="utf-8") as f:
+            for ln in f:
+                if ln.startswith("VmRSS:"):
+                    rss = int(ln.split()[1]) * 1024
+                    break
+        with open("/proc/uptime", encoding="utf-8") as f:
+            uptime = float(f.read().split()[0])
+        return {"pid": pid, "pgid": pgid, "ppid": ppid, "cwd": cwd,
+                "huella_mb": round(rss / MB, 1),
+                "tiempo_s": round(max(0.0, uptime - inicio), 1),
+                "nombre": comm.split("\x00", 1)[0]}
+    except Exception:
+        return None
+
+
+_pids = _pids_darwin if _DARWIN else _pids_linux
+_fila = _fila_darwin if _DARWIN else _fila_linux
+
+
+def _procesos() -> list[dict]:
+    """Una sola lectura de la tabla: una fila por pid vivo, sin lanzar nada."""
+    filas = []
+    for pid in sorted(set(_pids())):
+        fila = _fila(pid)
+        if fila:
+            filas.append(fila)
+    return filas
+
+
+def _grupos(filas: list[dict]) -> list[dict]:
+    """Agrupa por pgid; el lider es el pid menor y la huella suma miembros."""
+    agrupado: dict[int, dict] = {}
+    for f in sorted(filas, key=lambda d: d["pid"]):
+        g = agrupado.setdefault(f["pgid"], {
+            "pgid": f["pgid"], "pid": f["pid"], "cwd": f.get("cwd", ""),
+            "tiempo_s": f.get("tiempo_s", 0), "nombre": f.get("nombre", ""),
+            "huella_mb": 0.0, "miembros": 0})
+        g["huella_mb"] += f.get("huella_mb") or 0.0
+        g["miembros"] += 1
+        if not g["cwd"] and f.get("cwd"):
+            g["cwd"] = f["cwd"]
+    for g in agrupado.values():
+        g["huella_mb"] = round(g["huella_mb"], 1)
+    return list(agrupado.values())
+
+
+def _dentro(path: str, top: str) -> bool:
+    path = os.path.realpath(path)
+    return path == top or path.startswith(top + os.sep)
+
+
+def ruta_vigia(gestion: str) -> str:
+    return os.path.join(gestion, ".sesiones", VIGIA_NOMBRE)
+
+
+def _ya_registrado(path: str, ahora: datetime.datetime) -> bool:
+    """Hay una fila de hace menos de `VENTANA_DUP_S`: no escribir de nuevo."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            lineas = [l for l in f if l.strip()]
+        if not lineas:
+            return False
+        ts = datetime.datetime.fromisoformat(json.loads(lineas[-1])["ts"])
+        return 0 <= (ahora - ts).total_seconds() < VENTANA_DUP_S
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
+def muestrear(gestion: str, *, filas=None, activos=None, matar=None, ahora=None,
+              avisar=None) -> list[dict]:
+    """Una pasada del vigia: corta el grupo desbocado de un pedido vivo.
+
+    El tope es `umbrales.vigia_huella_mb` (2048) y el `cwd` del lider debe caer
+    dentro del `directory` de un pedido vivo (`_active_counts`). El grupo del
+    propio proceso, `serve`, el daemon pty, PM/PO y los lideres fuera de un
+    worktree vivo quedan intactos. Una fila por corte en `.sesiones/vigia.jsonl`
+    (append, dedup de 60 s) y un `[aviso]` al PM. Los dobles son el candado.
+    """
+    import inbox
+    import roles
+    import umbrales
+    from lanzar import _active_counts
+
+    root = os.path.join(gestion, "inbox")
+    try:
+        tope = float(umbrales.leer(gestion).get("vigia_huella_mb", 2048))
+    except (TypeError, ValueError):
+        tope = 2048.0
+    ahora = ahora or datetime.datetime.now().astimezone()
+    filas = _procesos() if filas is None else filas
+    if activos is None:
+        try:
+            _, _, activos = _active_counts(root)
+        except Exception:
+            activos = []
+    vivos = [(os.path.realpath(e["directory"]), e) for e in activos or []
+             if e.get("directory") and os.path.isabs(e["directory"])]
+    if matar is None:
+        matar = lambda pgid, sig: os.killpg(pgid, sig)
+    if avisar is None:
+        avisar = lambda destino, texto: inbox.send(root, destino, "check", texto)
+    excluidos = {os.getpgrp()}
+    cortes = []
+    for g in _grupos(filas):
+        if g["huella_mb"] <= tope or g["pgid"] in excluidos or not g.get("cwd"):
+            continue
+        pedido = next((e for top, e in vivos if _dentro(g["cwd"], top)), None)
+        if pedido is None:
+            continue
+        try:
+            matar(g["pgid"], signal.SIGKILL)
+        except Exception:
+            continue
+        ticket = pedido.get("ticket") or pedido.get("id") or "?"
+        cortes.append({"ts": ahora.isoformat(timespec="seconds"),
+                       "pgid": g["pgid"], "pid": g["pid"], "ticket": ticket,
+                       "pedido": pedido.get("id"), "pm": pedido.get("pm"),
+                       "huella_mb": g["huella_mb"], "tiempo_s": g["tiempo_s"],
+                       "nombre": g["nombre"], "cwd": g["cwd"],
+                       "miembros": g["miembros"], "accion": "killpg",
+                       "senal": "SIGKILL"})
+    if not cortes:
+        return cortes
+    path = ruta_vigia(gestion)
+    if not _ya_registrado(path, ahora):
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "a", encoding="utf-8") as f:
+                for fila in cortes:
+                    f.write(json.dumps(fila, ensure_ascii=False) + "\n")
+        except Exception:
+            pass
+        for fila in cortes:
+            gb = str(round(fila["huella_mb"] / 1024, 1)).replace(".", ",")
+            minutos = str(round(fila["tiempo_s"] / 60)).replace(".", ",")
+            texto = (f"[aviso] vigía: cortó pgid {fila['pgid']} de "
+                     f"{fila['ticket']} ({gb} GB, {minutos} min, "
+                     f"{fila['nombre']}, {fila['huella_mb']:g} MB, "
+                     f"{fila['cwd']})")
+            try:
+                avisar(fila.get("pm") or roles.po(root), texto)
+            except Exception:
+                pass
+    return cortes
 
 
 def _git(project: str, *args: str) -> str | None:
