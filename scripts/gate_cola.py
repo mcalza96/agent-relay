@@ -68,6 +68,7 @@ NIVEL = {"merge": 0, "registro": 1, "entrega": 2}
 
 # Estados con trabajo pendiente o en curso; el resto es terminal.
 VIVOS = ("encolado", "corriendo")
+_REPARTO = _VUELTA = 0  # gestiones en disputa; _VUELTA rota quien parte
 
 
 def _sesiones(gestion: str) -> str:
@@ -834,7 +835,7 @@ def avanzar(gestion: str) -> list:
             return []
         reclamar_huerfanos(gestion)
         hechos = []
-        n = _concurrencia()
+        n = 1 if _REPARTO > 1 else _concurrencia()
         while True:
             actual = _head_skill_instalada()
             if (_HEAD_SKILL_IMPORT is not None and actual is not None
@@ -859,52 +860,50 @@ def avanzar(gestion: str) -> list:
                 if pedido.get("root"):
                     _avisar(pedido["root"], pedido, estado, pedido.get("sha") or "")
                 hechos.append((pedido["id"], (final or {}).get("estado", estado)))
+            if _REPARTO > 1:
+                break
+    return hechos
 
 
 def drenar(gestiones: list[str]) -> list:
-    """Drena en este proceso la cola de cada gestion, una detras de otra.
-
-    Sin worker propio: el drenaje corre en quien llama (el fondo), no lanza
-    `gate_cola.py worker`. Un solo tope global: `avanzar` ya corre hasta
-    `gate_concurrencia` suites a la vez por gestion; al drenar una gestion
-    despues de otra, el proceso nunca tiene mas de `gate_concurrencia` suites
-    en vuelo aunque haya varias gestiones. Best-effort: una gestion rota no
-    tumba el drenaje de las demas.
-
-    VIGIA-MEMORIA (decision del dueno 18:4x): el vigia es un hilo que vive solo
-    mientras `avanzar` corre las suites de esta gestion; muestrea cada
-    `vigia_intervalo_s` con `barrido.muestrear` (una muestra por pasada) y se
-    detiene al terminar. Sin alias, sin wrapper y sin proceso propio.
-    """
-    import threading
-    import barrido
-    import umbrales
-
+    """Drena intercalando lotes; el turno ocioso va al que espera sin suites."""
+    import threading, barrido, umbrales
+    global _REPARTO, _VUELTA
     try:
         intervalo = max(0.05, float(umbrales.leer().get("vigia_intervalo_s", 5)))
     except (TypeError, ValueError):
         intervalo = 5.0
-    hechos = []
-    for gestion in gestiones:
+    hechos, vigias, inicio = [], [], _VUELTA
+    for g in gestiones:
         parar = threading.Event()
-
-        def _vigia(gestion=gestion, parar=parar):
+        def _vigia(g=g, parar=parar):
             while not parar.wait(intervalo):
                 try:
-                    barrido.muestrear(gestion)
+                    barrido.muestrear(g)
                 except Exception as exc:
                     print(f"[vigía] muestreo falló: {exc}", file=sys.stderr)
-
         hilo = threading.Thread(target=_vigia, name="vigia-memoria", daemon=True)
-        hilo.start()
-        try:
-            hechos.extend(avanzar(gestion))
-        except Exception as exc:
-            print(f"aviso: no se pudo drenar la cola de {gestion}: {exc}",
-                  file=sys.stderr)
-        finally:
-            parar.set()
-            hilo.join(timeout=intervalo)
+        hilo.start(); vigias.append((parar, hilo))
+    try:
+        for vueltas, _ in enumerate(range(max([1] + [len(_leer(g)) for g in gestiones]))):
+            colas = {g: _leer(g) for g in gestiones}
+            pend = [g for g in gestiones if any(p["estado"] == "encolado" for p in colas[g])]
+            if vueltas and not pend: break
+            _REPARTO = len(pend)
+            # quien espera sin suites cobra antes; la vuelta rota por llamada
+            orden = sorted(gestiones, key=lambda g: (
+                g not in pend,
+                any(p["estado"] == "corriendo" for p in colas[g]),
+                (gestiones.index(g) - inicio) % len(gestiones)))
+            for g in orden:
+                try:
+                    hechos.extend(avanzar(g))
+                except Exception as exc:
+                    print(f"aviso: no se pudo drenar la cola de {g}: {exc}", file=sys.stderr)
+    finally:
+        _REPARTO, _VUELTA = 0, inicio + 1
+        for parar, hilo in vigias:
+            parar.set(); hilo.join(timeout=intervalo)
     return hechos
 
 
