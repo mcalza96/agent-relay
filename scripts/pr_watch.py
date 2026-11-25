@@ -232,11 +232,13 @@ def pedidos_vivos_por_linea(root: str) -> dict[str, list[dict]]:
     """Única unión `launch_records` × nombre de línea, con pedidos vivos.
 
     Un registro cuenta solo si su pedido sigue vivo. Con recibo, basta que su
-    `status` no sea final (`RECIBO_FINAL`). Sin recibo, hace falta que el dev
+    `status` no sea final (`RECIBO_FINAL`). Sin recibo, basta con que el dev
     siga vivo según la MISMA fuente del cupo (`lanzables._activos`):
-    `vivo_para(estado_pedido(entry, root), cupo=True)` — claim, proceso o
-    worktree del pedido, sin criterio nuevo ni tiempo de corte. Un intento que
-    murió sin entregar deja de contar (PEDIDO-SIN-RECIBO). La comparten
+    `vivo_para(estado_pedido(entry, root), cupo=True)`, o con que su worktree
+    administrado (`directory`) siga existiendo (PEDIDO-CON-WORKTREE): el
+    directorio se retira solo al cerrar/descartar, sin criterio de tiempo. El
+    cupo (`vivo_para`/`estado_pedido`) no cambia. Sin worktree ni proceso, un
+    intento muerto sin entregar deja de contar (PEDIDO-SIN-RECIBO). La comparten
     `lanzables` (solape de Files) y `lineas_quietas` (actividad de la línea),
     para que un nombre reabierto no herede pedidos muertos (SOLAPE-SIN-HISTORIA).
     """
@@ -259,8 +261,14 @@ def pedidos_vivos_por_linea(root: str) -> dict[str, list[dict]]:
                 pass  # recibo ilegible: no se demuestra vida final, rige el dev
         if isinstance(recibo, dict) and recibo.get("status") in RECIBO_FINAL:
             continue
-        # Sin recibo, «el dev corre» ya no se supone: lo decide el cupo.
-        if not con_recibo and not vivo_para(estado_pedido(entry, root), cupo=True):
+        # Sin recibo, «el dev corre» ya no se supone: lo decide el cupo, o un
+        # worktree administrado que sigue en pie (PEDIDO-CON-WORKTREE). Su
+        # directorio se retira solo al cerrar/descartar: basta con que exista,
+        # sin criterio de tiempo. El cupo (vivo_para/estado_pedido) no cambia.
+        if not con_recibo and not (
+            vivo_para(estado_pedido(entry, root), cupo=True)
+            or os.path.isdir(entry.get("directory") or "")
+        ):
             continue
         por_linea.setdefault(nombre, []).append(entry)
     return por_linea
