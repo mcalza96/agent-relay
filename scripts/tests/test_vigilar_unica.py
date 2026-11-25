@@ -1,0 +1,46 @@
+"""VIGILAR-UNICA: una sola vigilancia, la del núcleo (`scripts/vigilar.py`).
+
+Candado estructural: el adapter ya no define las cuatro funciones que antes
+duplicaban la política contra la base de opencode; `vigilar.ciclo` es la única
+que corre en `--reap`.
+"""
+import os
+import re
+import unittest
+
+HERE = os.path.dirname(__file__)
+RAIZ = os.path.abspath(os.path.join(HERE, "..", ".."))
+NOMBRES = ("avisar_busy_largo", "barrer_forms_colgados", "reap_borrados", "vigilar_turnos")
+
+
+def _fuente(relativo):
+    with open(os.path.join(RAIZ, relativo), encoding="utf-8") as f:
+        return f.read()
+
+
+class VigilarUnicaTest(unittest.TestCase):
+    def test_el_adapter_ya_no_define_la_vigilancia(self):
+        fuente = _fuente("adapters/opencode/wake.py")
+        for nombre in NOMBRES:
+            self.assertIsNone(re.search(r"^def " + nombre + r"\b", fuente, re.M),
+                              f"wake.py todavía define {nombre}")
+
+    def test_la_vigilancia_vive_en_el_nucleo(self):
+        fuente = _fuente("scripts/vigilar.py")
+        for nombre in NOMBRES:
+            self.assertIsNotNone(re.search(r"^def " + nombre + r"\b", fuente, re.M),
+                                 f"vigilar.py ya no define {nombre}")
+
+    def test_las_cuatro_entradas_de_deuda_bajaron(self):
+        deuda = _fuente("scripts/frontera.txt")
+        for nombre in NOMBRES:
+            self.assertNotIn("adapters/opencode/wake.py:" + nombre, deuda)
+
+    def test_el_reap_llama_al_ciclo_del_nucleo(self):
+        fuente = _fuente("adapters/opencode/wake.py")
+        self.assertIn("vigilar.ciclo(", fuente)
+        self.assertLess(fuente.index("_reap_try_lock"), fuente.index("vigilar.ciclo("))
+
+
+if __name__ == "__main__":
+    unittest.main()
