@@ -550,10 +550,31 @@ ENTREGA_TERMINAL = ("closed", "superseded", "descartado", "finished", "verified"
 
 
 def estado_pedido(entry: dict, root: str, db_path: str | None = None, puerto=None) -> str:
-    """Vida del pedido: `vivo`, `terminal` o `desconocido`. Unico filtro del nucleo."""
+    """Vida del pedido: `vivo`, `terminal` o `desconocido`. Unico filtro del nucleo.
+
+    ENTREGA-EN-COLA-VIVA: una entrega `encolado`/`corriendo` en la cola del gate
+    mantiene vivo al pedido aunque el dev ya este idle y sin recibo (el recibo
+    lo escribe el gate al terminar, como siempre). Un solo punto: lo ven el
+    cupo, `lanzables` y el PM.
+    """
     pid, sid = entry.get("id"), entry.get("session")
+    recibo = os.path.join(root, ".lanzar", pid + ".delivery") if pid else ""
+    # Antes del atajo terminal: el dev ya termino, pero su gate sigue esperando.
+    if (pid and not os.path.exists(recibo)
+            and entry.get("status") not in ENTREGA_TERMINAL):
+        try:
+            import gate_cola  # perezoso: la cola no se abre en el camino terminal
+            gestion = os.path.dirname(os.path.abspath(root))
+            viva = any(
+                p.get("tipo") == "entrega" and p.get("request_id") == pid
+                and p.get("estado") in gate_cola.VIVOS
+                for p in gate_cola._leer(gestion))
+        except Exception:
+            viva = False  # sin cola legible, no se inventa vida
+        if viva:
+            return "vivo"
     if (entry.get("status") in ENTREGA_TERMINAL
-            or (pid and os.path.exists(os.path.join(root, ".lanzar", pid + ".delivery")))
+            or (pid and os.path.exists(recibo))
             or (sid and sid in inbox.devs_procesados(root))):
         estado = "terminal"
     else:
