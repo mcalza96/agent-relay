@@ -1,9 +1,10 @@
-"""FRONTERA-EN-ENTREGAR: `entregar` corre la misma frontera que `registrar-pr`.
+"""FRONTERA-EN-ENTREGAR: `entregar` corre solo la conciliación de la frontera.
 
 Candados con dobles de git: ni git, ni gate, ni procesos reales. El rojo sin
 el fix es una entrega con un archivo del núcleo en 1001 líneas sin deuda: hoy
 se acepta; con el fix se rechaza nombrando la regla R5 y el archivo, antes del
-gate y del recibo. El árbol del head se materializa en un tempdir.
+gate y del recibo. El crecimiento (que sí admite OK del dueño) no se mide aquí:
+se mide en registrar-pr y mergear, único punto donde puede entrar el OK.
 """
 from __future__ import annotations
 
@@ -57,7 +58,7 @@ class FronteraEnEntregarTest(unittest.TestCase):
         self.exigidas = []
         self.gate_corridas = []
         self.completadas = []
-        self.real_exigir = dw_entrega._exigir_frontera
+        self.real_exigir = dw_entrega._conciliar_frontera
 
         def parchear(obj, nombre, **kw):
             p = patch.object(obj, nombre, **kw)
@@ -78,7 +79,7 @@ class FronteraEnEntregarTest(unittest.TestCase):
         parchear(dw_entrega._gate, "gate", side_effect=self.gate_falso)
         parchear(dw_entrega, "completar", side_effect=self.completar_falso)
         # Git de `frontera_pr`: materializa el head sin un solo subproceso.
-        parchear(dw_entrega, "_exigir_frontera", side_effect=self.exigir)
+        parchear(dw_entrega, "_conciliar_frontera", side_effect=self.exigir)
         parchear(dw_frontera_pr, "git", side_effect=self.git_frontera)
         parchear(dw_frontera_pr, "_commit", side_effect=self.commit_frontera)
 
@@ -149,18 +150,30 @@ class FronteraEnEntregarTest(unittest.TestCase):
         self.assertEqual(self.completadas, [(self.entry["id"], HEAD)])
         self.assertEqual(len(self.exigidas), 1)
 
-    def test_deuda_que_crece_sigue_exigiendo_ok_del_dueno(self):
-        """El dev no puede autorizarse: entregar no pasa motivo ni --candados-ok."""
+    def test_deuda_que_crece_se_entrega_y_la_rechaza_registrar_pr(self):
+        """Rojo sin el fix: la regresión de PR 362 bloqueaba también la deuda autorizada.
+
+        Entregar mide solo la conciliación; la misma frontera completa, que es la
+        que llama registrar-pr (y mergear), sigue exigiendo el OK del dueño.
+        """
         self.contenido["scripts/largo.py"] = "x = 1\n" * 1001
         self.contenido["scripts/largo2.py"] = "x = 1\n" * 1001
         self.deuda_base = "R5 scripts/largo.py:1001  # BASE\n"
         self.contenido["scripts/frontera.txt"] = (
             self.deuda_base + "R5 scripts/largo2.py:1001  # NUEVA\n")
-        with self.assertRaisesRegex(ValueError, "sin OK del dueño"):
-            dw_entrega.deliver(str(self.root), self.entry["id"], HEAD, str(self.worktree))
-        self.assertEqual(self.gate_corridas, [])
+        datos = dw_entrega.deliver(str(self.root), self.entry["id"], HEAD, str(self.worktree))
+        self.assertEqual(datos["commit"], HEAD)
+        self.assertEqual(self.gate_corridas, [(HEAD, "entrega")])
+        self.assertEqual(self.completadas, [(self.entry["id"], HEAD)])
+        # Sin motivo: entregar solo concilia, nunca mide el crecimiento.
+        self.assertEqual(len(self.exigidas), 1)
         self.assertEqual(self.exigidas[0],
                          ((str(self.project), BASE, HEAD), {}))
+        # La frontera de registrar-pr/mergear sí lo rechaza sin OK y lo acepta con él.
+        with self.assertRaisesRegex(ValueError, "sin OK del dueño"):
+            dw_frontera_pr._exigir_frontera(str(self.project), BASE, HEAD)
+        self.assertIsNone(dw_frontera_pr._exigir_frontera(
+            str(self.project), BASE, HEAD, "OK del dueño M-1: x"))
 
 
 if __name__ == "__main__":
