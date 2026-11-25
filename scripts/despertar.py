@@ -317,19 +317,54 @@ def _debe_traer_ancla(h, root: str, buzon: str, sid: str, huella: str) -> bool:
     return compacto is True
 
 
+# FONDO-SUB10: tope de lectura del log para decidir SIN arrancar el nucleo.
+# 128 KiB cubren ~1300 wakes (horas de actividad); si un anuncio cae antes del
+# corte la decision es "hay trabajo" y el nucleo lo descarta con el log completo
+# (fail-safe: nunca se pierde un despertar, solo cuesta mas en ese caso raro).
+ID_ANUNCIADOS_BYTES = 128 * 1024
+
+
+def _ids_anunciados_barato(root: str, buzon: str, sid: str) -> set[str]:
+    """Ids ya anunciados a `sid` en las ultimas lineas de `.wakes.log`.
+
+    Misma forma que `despertar_nucleo.ids_anunciados` (`woke <sid> for <ids>`),
+    pero con una lectura acotada desde el final en vez del archivo entero: la
+    decision de no hacer nada tiene que costar menos de 10 ms.
+    """
+    ids: set[str] = set()
+    try:
+        with open(nucleo.ruta_log(root), "rb") as f:
+            tam = os.fstat(f.fileno()).st_size
+            f.seek(max(0, tam - ID_ANUNCIADOS_BYTES))
+            lineas = f.read().decode("utf-8", "replace").splitlines()
+    except OSError:
+        return ids
+    for raw in lineas:
+        p = raw.split()
+        if (len(p) >= 8 and p[3] == buzon and p[4] == "woke"
+                and p[5] == sid and p[6] == "for"):
+            ids.update(p[7:])
+    return ids
+
+
 def debe_despertar(root: str, buzon: str) -> bool:
-    """Pre-chequeo barato del despertar (chokepoint DESPERTAR-SIN-SESION).
+    """Pre-chequeo barato del despertar (chokepoint FONDO-SUB10).
 
     Misma regla que `_despertar` decide tras arrancar Python: el buzon tiene
-    sesion registrada (`resolver`, plano o sin harness = opencode) y tiene
-    no-leidos. `inbox.js` (`debeDespertar`) la duplica para no lanzar el
-    proceso; `test_despertar_sin_sesion` fija que ambas coinciden.
+    sesion registrada (`resolver`, plano o sin harness = opencode), tiene
+    no-leidos y al menos uno NO fue anunciado ya a esa sesion. `inbox.js`
+    (`debeDespertar`) la duplica para no marcar ni lanzar; `test_fondo_sub10`
+    fija que ambas coinciden sobre la misma tabla de casos.
     """
     buzon = inbox.plain(buzon)
-    harness, _ = resolver(root, buzon)
-    if harness is None:
+    harness, sid = resolver(root, buzon)
+    if harness is None or not sid:
         return False
-    return any(m.unread for m in inbox.messages(root, buzon))
+    ids = [m.id for m in inbox.messages(root, buzon) if m.unread]
+    if not ids:
+        return False
+    anunciados = _ids_anunciados_barato(root, buzon, sid)
+    return any(mid not in anunciados for mid in ids)
 
 
 def despertar(root: str, buzon: str, crear=None) -> tuple[int, str | None]:
