@@ -32,7 +32,7 @@ import pm_sessions  # noqa: E402
 import umbrales  # noqa: E402
 import wake_nucleo  # noqa: E402
 
-CAPACIDADES = puerto.matriz(
+MATRIZ = puerto.matriz(
     {puerto.GUARD: "GUARD-CODEX",
      puerto.ENTORNO: "HARNESS-MATRIZ-F2", puerto.PERMISOS_RESUME: "HARNESS-MATRIZ-F2",
      puerto.MODELO_POR_ROL: "HARNESS-MATRIZ-F2", puerto.CUOTA: "HARNESS-MATRIZ-F2",
@@ -40,7 +40,7 @@ CAPACIDADES = puerto.matriz(
     "scripts/tests/test_harness_contrato.py::ContratoParametrizadoTest (codex, dobles)")
 # ARCHIVO-CODEX: archivar traduce el rollout al dato neutral y delega la
 # escritura al núcleo; se verifica con dobles, sin CLI ni red.
-CAPACIDADES[puerto.BORRAR] = puerto.estado_verificado(
+MATRIZ[puerto.BORRAR] = puerto.estado_verificado(
     puerto.FECHA_EVIDENCIA, "scripts/tests/test_archivo_cobertura.py (codex, dobles)")
 # Decisión del dueño 2026-11-25 (M-1825): `codex exec` corre por turno, sin
 # app-server persistente; interrumpir un turno y leer preguntas pendientes
@@ -48,8 +48,8 @@ CAPACIDADES[puerto.BORRAR] = puerto.estado_verificado(
 _MOTIVO_SIN_APP_SERVER = (
     "el adapter codex usa codex exec por turno, sin app-server persistente; "
     "interrumpir un turno y leer preguntas pendientes requieren ese cliente")
-CAPACIDADES[puerto.INTERRUMPIR] = {"estado": "no-soporta", "motivo": _MOTIVO_SIN_APP_SERVER}
-CAPACIDADES[puerto.PREGUNTAS] = {"estado": "no-soporta", "motivo": _MOTIVO_SIN_APP_SERVER}
+MATRIZ[puerto.INTERRUMPIR] = {"estado": "no-soporta", "motivo": _MOTIVO_SIN_APP_SERVER}
+MATRIZ[puerto.PREGUNTAS] = {"estado": "no-soporta", "motivo": _MOTIVO_SIN_APP_SERVER}
 # Lo que el rollout de Codex no entrega de forma fiable: el núcleo lo completa
 # con 0/None, nunca lo inventa. `usage` sí trae razonamiento y caché cuando el
 # evento `token_count` está presente, pero no en todos los rollouts.
@@ -62,8 +62,11 @@ AUSENTES = (
 # Codex y nada relanza procesos al terminar; la regla por cwd del núcleo cubre
 # el retiro). `matriz` no tiene grafía para `no-soporta`, así que se declara
 # aquí con su motivo (D-41: verificado o no-soporta, nunca pendiente).
-CAPACIDADES[puerto.LIBERAR] = {"estado": "no-soporta",
-                               "motivo": "sin estado que relance procesos: la regla por cwd retira"}
+MATRIZ[puerto.LIBERAR] = {"estado": "no-soporta",
+                          "motivo": "sin estado que relance procesos: la regla por cwd retira"}
+# F2 (nit PR 207): MATRIZ son estados, CAPACIDADES es la pertenencia; el
+# puerto no reasigna ninguno de los dos al cargar.
+CAPACIDADES = puerto.verificadas(MATRIZ)
 # El núcleo se carga por ruta: el adapter no importa módulos de `scripts/`.
 def _archivo():
     ruta = os.path.normpath(os.path.join(
@@ -223,7 +226,7 @@ def _tokens_rollout(info) -> dict | None:
 class Codex(puerto.Harness):
     """Ejecuta el contrato contra la cola y el historial de Codex."""
 
-    CAPACIDADES = frozenset(k for k, v in CAPACIDADES.items() if v["estado"] == "verificado")
+    CAPACIDADES = CAPACIDADES
 
     def __init__(self, root: str, capacidades=None, home=None, correr=None):
         super().__init__(root, capacidades)
