@@ -870,14 +870,41 @@ def drenar(gestiones: list[str]) -> list:
     despues de otra, el proceso nunca tiene mas de `gate_concurrencia` suites
     en vuelo aunque haya varias gestiones. Best-effort: una gestion rota no
     tumba el drenaje de las demas.
+
+    VIGIA-MEMORIA (decision del dueno 18:4x): el vigia es un hilo que vive solo
+    mientras `avanzar` corre las suites de esta gestion; muestrea cada
+    `vigia_intervalo_s` con `barrido.muestrear` (una muestra por pasada) y se
+    detiene al terminar. Sin alias, sin wrapper y sin proceso propio.
     """
+    import threading
+    import barrido
+    import umbrales
+
+    try:
+        intervalo = max(0.05, float(umbrales.leer().get("vigia_intervalo_s", 5)))
+    except (TypeError, ValueError):
+        intervalo = 5.0
     hechos = []
     for gestion in gestiones:
+        parar = threading.Event()
+
+        def _vigia(gestion=gestion, parar=parar):
+            while not parar.wait(intervalo):
+                try:
+                    barrido.muestrear(gestion)
+                except Exception as exc:
+                    print(f"[vigía] muestreo falló: {exc}", file=sys.stderr)
+
+        hilo = threading.Thread(target=_vigia, name="vigia-memoria", daemon=True)
+        hilo.start()
         try:
             hechos.extend(avanzar(gestion))
         except Exception as exc:
             print(f"aviso: no se pudo drenar la cola de {gestion}: {exc}",
                   file=sys.stderr)
+        finally:
+            parar.set()
+            hilo.join(timeout=intervalo)
     return hechos
 
 
