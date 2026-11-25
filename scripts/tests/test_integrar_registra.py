@@ -263,7 +263,6 @@ class RegistroSinRegateTest(Fixture):
              patch.object(pr_watch, "pull_identity", return_value={"pr_head": HEAD}), \
              patch.object(inbox, "launch_lock", return_value=contextlib.nullcontext()), \
              patch("despliegue.aviso", return_value=""), \
-             patch.object(dw_registro, "_mover_fila_reported", return_value=None), \
              patch.object(dw_registro, "_avisar_pr_al_po", return_value=None):
             data = dw_registro.register_pr(self.root, self.entry["id"], 7, HEAD,
                                            via_linea=True)

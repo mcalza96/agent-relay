@@ -526,7 +526,7 @@ class BajaTopeEnRegistroTest(unittest.TestCase):
                               return_value=dict(self.observado, pr_head=_NUEVO)),
             mock.patch.object(inbox, "launch_lock", return_value=contextlib.nullcontext()),
             mock.patch("despliegue.aviso", return_value=""),
-            mock.patch.object(dw_registro, "_mover_fila_reported", return_value=None),
+
             mock.patch.object(dw_registro, "_avisar_pr_al_po", return_value=None),
         ]
         with contextlib.ExitStack() as pila:

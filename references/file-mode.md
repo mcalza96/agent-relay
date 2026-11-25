@@ -128,7 +128,11 @@ línea) cambió los mismos archivos desde la base, avisa por stderr para que el 
 ### Dev: commit y entrega
 
 El dev entrega el SHA y reporte en su worktree; no hace push, abre PR ni integra a main.
-El recibo `.delivery` no cambia el estado a closed.
+El recibo `.delivery` no cambia el estado a closed *escrito*: `status.estado_derivado` lo lee y
+el tablero sale `closed` cuando la entrega está en `origin/main`, sin `status.py marcar`.
+Solo `deferred`, `dropped` (con nota) y `returned` se escriben a mano en la celda; los tickets
+con partes las declaran en `## Partes` y la parte siguiente se vuelve lanzable cuando la anterior
+está en main y sus dependencias están cerradas.
 
 ### PM: verificación, push de rama y PR (pedidos sin línea)
 

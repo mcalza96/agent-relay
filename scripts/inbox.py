@@ -933,9 +933,8 @@ def _sin_barrido(root: str, gestion: str) -> list[str]:
 
 
 def _filas_status(gestion: str) -> list[tuple[str, str, list[str]]]:
-    """[(epica, ticket, celdas)] de todos los STATUS activos. Reusa el parseo de
-    cierre_auto (una sola semantica de fila); nunca STATUS-archivo."""
-    import cierre_auto  # noqa: E402  (perezoso: cierre_auto importa inbox)
+    """[(epica, ticket, celdas)] con estado derivado: único chokepoint de lectura."""
+    import cierre_auto, status  # noqa: E402  (perezoso: se importan entre sí)
     filas = []
     for ruta in sorted(glob.glob(os.path.join(gestion, "epic-*", "STATUS.md"))):
         try:
@@ -946,13 +945,14 @@ def _filas_status(gestion: str) -> list[tuple[str, str, list[str]]]:
         epic = os.path.basename(os.path.dirname(ruta))
         for linea in texto.splitlines():
             celdas = cierre_auto._celdas(linea)
-            if not celdas or len(celdas) < 4:
-                continue
-            if celdas[0].strip().lower() == "ticket":
+            if not celdas or len(celdas) < 4 or celdas[0].strip().lower() == "ticket":
                 continue
             m = TICKET_RE.match(celdas[0].strip())
             if not m:
                 continue
+            e = status.estado_de(celdas[3])
+            if e in status.DERIVADOS:
+                celdas = list(celdas); celdas[3] = status.estado_derivado(m.group(1), gestion) + celdas[3][len(e):]
             filas.append((epic, m.group(1), celdas))
     return filas
 

@@ -53,13 +53,10 @@ def _validar_base_auto_hospedada(project: str, base: str, main: str) -> None:
 
 
 # EJEC-LF (dueño M-396, PO M-154): ningún dev sin fila en STATUS. Todo lanzamiento
-# pasa por prepare (lanzar.py, cualquier harness): antes de crear el worktree se exige UNA
-# fila del ticket en epic-*/STATUS.md en pending/open/in progress/returned. La búsqueda es la de
-# lane() (cierre_auto._filas, sin parseo nuevo); el estado se lee con el prefijo ya usado
-# en inbox (_estado/_empieza). Un reintento explícito (--retry de inbox.lanzar) salta el
-# estado pero no la fila única: los ~10 reintentos legítimos medidos en PASO 0 iban sobre
-# returned/reported/closed.
-LANZABLE = ("pending", "open", "in progress", "returned")
+# pasa por prepare: se exige UNA fila del ticket y un estado derivado lanzable.
+# `deferred`/`dropped` son decisiones a mano; `closed` se deriva de main. Un
+# reintento explícito (--retry) salta el estado pero no la fila única.
+NO_LANZABLE = ("deferred", "dropped", "closed")
 
 # LANZAR-DEPENDENCIAS (dueño 2026-11-21): la excepción se cita en la propia
 # fila del tablero: `[decisión-dueño] M-NNN` o `decisiones/<archivo>.md`.
@@ -121,12 +118,8 @@ def _exigir_predecesores_cerrados(gestion: str, entry: dict) -> None:
 def _exigir_fila_lanzable(gestion: str, entry: dict) -> None:
     """Rechaza el lanzamiento sin UNA fila lanzable en epic-*/STATUS.md.
 
-    El tablero lo mueve el código (TABLERO-EN-CODIGO): si la fila está en
-    pending o en returned (devuelta por el PO), lanzar la pasa a in progress
-    aquí mismo (el núcleo, sin tocar adapters/). Ya en in progress no hay nada
-    que mover; con --retry no se mueve nada (solo se salta la exigencia);
-    un estado heredado (open, …) lo mueve
-    la migración, no esto.
+    El estado lo deriva `status.estado_derivado`: nadie escribe la celda al
+    lanzar. Con --retry se salta el estado, nunca la exigencia de fila única.
     """
     import cierre_auto
     ticket = _ticket_de_entry(entry)
@@ -141,13 +134,11 @@ def _exigir_fila_lanzable(gestion: str, entry: dict) -> None:
         raise ValueError(f"{ticket} tiene {len(filas)} filas en epic-*/STATUS.md; lanzar exige una sola")
     if entry.get("retry"):
         return
-    import inbox
-    estado = inbox._estado(filas[0][2])
-    if not inbox._empieza(estado, *LANZABLE):
-        raise ValueError(f"la fila de {ticket} está en «{estado}»; lanzar exige pending/open/in progress")
     import status
-    if status.estado_de(estado) in ("pending", "returned"):
-        status.marcar(gestion, ticket, "in progress")
+    estado = status.estado_derivado(ticket, gestion)
+    if estado in NO_LANZABLE:
+        raise ValueError(f"la fila de {ticket} está en «{estado}»; no es lanzable"
+                         " (deferred/dropped son a mano, closed se deriva de main)")
 
 
 

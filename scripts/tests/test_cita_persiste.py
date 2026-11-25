@@ -7,7 +7,7 @@ entera, así que cada transición borraba la excepción que el lanzador exige de
 `entrega`, no se copia.
 
 Candados: (1) rojo sin el fix: fila `pending … [decisión-dueño] M-1` con un
-predecesor abierto; tras `marcar(…, "in progress")` la validación de predecesores
+predecesor abierto; tras `marcar(…, "deferred")` la validación de predecesores
 de `entrega` la sigue admitiendo; (2) la cita no se duplica si la nota la repite;
 (3) una fila sin cita queda igual que hoy.
 """
@@ -48,43 +48,43 @@ class CitaPersisteTest(unittest.TestCase):
         self.tablero([("CIT-PRED", "—", "in progress 2026-11-23"),
                       ("CIT-HIJO", "depende: CIT-PRED",
                        "pending 2026-11-23 ([decisión-dueño] M-1)")])
-        status.marcar(self.tmp.name, "CIT-HIJO", "in progress", hoy="2026-11-24")
+        status.marcar(self.tmp.name, "CIT-HIJO", "deferred", hoy="2026-11-24")
         nueva = self.celda("CIT-HIJO")
         self.assertIn("[decisión-dueño] M-1", nueva)
-        self.assertTrue(nueva.startswith("in progress 2026-11-24"))
+        self.assertTrue(nueva.startswith("deferred 2026-11-24"))
         dw_entrega._exigir_predecesores_cerrados(
             self.tmp.name, {"id": "CIT-HIJO--PM-x--001", "ticket": "CIT-HIJO"})
 
     def test_2_nota_que_repite_la_cita_no_la_duplica(self):
         self.tablero([("CIT-DUP", "—", "pending 2026-11-23 ([decisión-dueño] M-7)")])
-        status.marcar(self.tmp.name, "CIT-DUP", "in progress",
+        status.marcar(self.tmp.name, "CIT-DUP", "deferred",
                        "[decisión-dueño] M-7 avanza", hoy="2026-11-24")
         nueva = self.celda("CIT-DUP")
         self.assertEqual(nueva.count("[decisión-dueño] M-7"), 1)
-        self.assertEqual(nueva, "in progress 2026-11-24 ([decisión-dueño] M-7 avanza)")
+        self.assertEqual(nueva, "deferred 2026-11-24 ([decisión-dueño] M-7 avanza)")
 
     def test_3_fila_sin_cita_queda_igual_que_hoy(self):
         self.tablero([("CIT-LISA", "—", "pending 2026-11-23")])
-        status.marcar(self.tmp.name, "CIT-LISA", "in progress", hoy="2026-11-24")
-        self.assertEqual(self.celda("CIT-LISA"), "in progress 2026-11-24")
+        status.marcar(self.tmp.name, "CIT-LISA", "deferred", hoy="2026-11-24")
+        self.assertEqual(self.celda("CIT-LISA"), "deferred 2026-11-24")
         self.tablero([("CIT-NOTA", "—", "pending 2026-11-23")])
-        status.marcar(self.tmp.name, "CIT-NOTA", "in progress", "avanza", hoy="2026-11-24")
-        self.assertEqual(self.celda("CIT-NOTA"), "in progress 2026-11-24 (avanza)")
+        status.marcar(self.tmp.name, "CIT-NOTA", "deferred", "avanza", hoy="2026-11-24")
+        self.assertEqual(self.celda("CIT-NOTA"), "deferred 2026-11-24 (avanza)")
 
     def test_4_cita_decisiones_tambien_persiste_y_tope_sigue_rechazando(self):
         self.tablero([("CIT-DOC", "—", "pending 2026-11-23 (ver decisiones/plan-x.md)")])
-        status.marcar(self.tmp.name, "CIT-DOC", "in progress", hoy="2026-11-24")
+        status.marcar(self.tmp.name, "CIT-DOC", "deferred", hoy="2026-11-24")
         self.assertIn("decisiones/plan-x.md", self.celda("CIT-DOC"))
         larga = "x" * 195
         self.tablero([("CIT-TOPE", "—", "pending 2026-11-23 ([decisión-dueño] M-1)")])
         with self.assertRaisesRegex(ValueError, "máximo 200"):
-            status.marcar(self.tmp.name, "CIT-TOPE", "in progress", larga,
+            status.marcar(self.tmp.name, "CIT-TOPE", "deferred", larga,
                            hoy="2026-11-24")
         self.assertIn("[decisión-dueño] M-1", self.celda("CIT-TOPE"))
 
     def test_5_m1_anterior_mas_m10_en_nota_ambas_sobreviven(self):
         self.tablero([("CIT-SUB", "—", "pending 2026-11-23 ([decisión-dueño] M-1)")])
-        status.marcar(self.tmp.name, "CIT-SUB", "in progress",
+        status.marcar(self.tmp.name, "CIT-SUB", "deferred",
                        "[decisión-dueño] M-10", hoy="2026-11-24")
         nueva = self.celda("CIT-SUB")
         self.assertIn("[decisión-dueño] M-1", nueva)

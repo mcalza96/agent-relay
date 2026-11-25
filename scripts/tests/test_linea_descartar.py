@@ -303,7 +303,8 @@ class LineaDescartarTest(unittest.TestCase):
         released = json.loads(data_path.read_text())
         self.assertEqual(released["status"], "delivered")
         self.assertNotIn("linea_integrada", released)
-        self.assertIn("| T-1 test | ejecutable | — | reported ", (epic / "STATUS.md").read_text())
+        self.assertIn("| T-1 test | ejecutable | — | in progress | dev | — | 2026-11-21 |",
+                      (epic / "STATUS.md").read_text())  # nadie escribe la celda derivada
         self.assertIn(("pr", "close", "7"), calls)
         reopened = self.abrir()
         self.assertEqual(dw_lineas.integrate(str(self.root), entry["id"], str(self.database))["linea_integrada"],

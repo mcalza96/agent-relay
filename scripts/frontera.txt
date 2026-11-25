@@ -2,8 +2,8 @@
 # Una violación nueva o una entrada muerta rompe el test; subir un tope o agregar
 # entrada exige el OK explícito del dueño en el motivo de --candados-ok del recibo.
 # Rutas posix. R5 guarda el tope (nº de líneas) del archivo al congelar.
-# Reparto por regla: R0=1, R1=5, R2=27, R3=41, R4=79, R5=7
-# Total: 160 entradas.
+# Reparto por regla: R0=1, R1=5, R2=27, R3=41, R4=79, R5=6
+# Total: 159 entradas.
 R0 adapters/hermes-kanban  # ESTRUCTURA-PAQUETES
 R1 scripts/costo_fondo.py:adapters  # NUCLEO-MODULO-UNICO
 R1 scripts/despertar.py:adapters  # NUCLEO-MODULO-UNICO
@@ -161,6 +161,5 @@ R5 adapters/opencode/guard.js:852  # GUARD-PUERTO
 R5 adapters/opencode/harness.py:971  # WAKE-ADAPTER-FINO
 R5 adapters/opencode/wake.py:1929  # WAKE-ADAPTER-FINO
 R5 scripts/dream.py:1384  # ESTRUCTURA-CORTE-DREAM-INBOX
-R5 scripts/dw/cierre.py:1025  # TRANSICION-UNICA
 R5 scripts/dw/gate.py:1154  # ESTRUCTURA-CORTE-GATE
 R5 scripts/inbox.py:1651  # ESTRUCTURA-CORTE-DREAM-INBOX
