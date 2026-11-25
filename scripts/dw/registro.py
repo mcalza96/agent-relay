@@ -578,6 +578,7 @@ def _exigir_adapters_en_files(entry: dict, project: str, base: str, head: str,
 # PR #231 (2e95e99) ya trajo `_EXCEPCION_RE` a main: se importa directo, sin el
 # try/except ni el patrón duplicado del R2 (M-3194).
 from .entrega import _EXCEPCION_RE
+from .files_derivados import derivados as _derivados_de_files
 _M_NNN_RE = re.compile(r"\bM-\d+\b", re.IGNORECASE)
 _SECCION_FILES_RE = re.compile(r"^##\s+Files\b", re.IGNORECASE)
 
@@ -633,12 +634,15 @@ def _validar_citas_ampliacion(root: str, lineas: list[str], ticket: str) -> None
 
 
 def _exigir_files_en_diff(entries: list[dict], root: str, project: str,
-                          main: str, head: str) -> None:
+                          main: str, head: str,
+                          derivados_out: list[str] | None = None) -> None:
     """El diff `main...head` debe caber en la unión de `## Files` de los tickets de la PR.
 
     Fail-closed al llamarla; comodín cubre la ruta, `/` cubre todo debajo (M-3146).
     TOPE-AL-MERGEAR (M-2): `tope-nucleo.txt` queda exento solo si los blobs
     prueban que solo baja topes y saca excepciones; subir o agregar rechaza.
+    FILES-DERIVADOS: un test fuera de Files que importa un módulo declarado se
+    acepta y se devuelve en `derivados_out` para que el recibo lo liste aparte.
     """
     from lanzables import _archivos_ticket
     declarados: set[str] = set()
@@ -676,8 +680,15 @@ def _exigir_files_en_diff(entries: list[dict], root: str, project: str,
             return cambio.startswith(declarado)
         return fnmatch.fnmatchcase(cambio, declarado)
 
+    # FILES-DERIVADOS: se lee el blob del head, nunca el árbol de trabajo, para
+    # que el veredicto corresponda al commit exacto que gatea el registro.
+    derivados = _derivados_de_files(
+        cambios, declarados, cubre, lambda ruta: git(project, "show", f"{head}:{ruta}"))
+    if derivados_out is not None:
+        derivados_out.extend(derivados)
     sobrantes = sorted(c for c in cambios
-                       if not any(cubre(d, c) for d in declarados))
+                       if not any(cubre(d, c) for d in declarados)
+                       and c not in set(derivados))
     if sobrantes:
         raise ValueError(
             "registrar-pr no registra el PR: el diff toca archivos fuera de los `## Files` "
@@ -686,7 +697,8 @@ def _exigir_files_en_diff(entries: list[dict], root: str, project: str,
             "agregado; no se corre el gate")
 
 
-def _exigir_files_en_diff_de_pr(root: str, entry: dict, main: str, head: str) -> None:
+def _exigir_files_en_diff_de_pr(root: str, entry: dict, main: str, head: str,
+                                derivados_out: list[str] | None = None) -> None:
     """Tickets de la PR (una línea trae varios) → `_exigir_files_en_diff`.
 
     Los tickets sin `## Files` no entran en la comparación (M-3194); si
@@ -701,7 +713,8 @@ def _exigir_files_en_diff_de_pr(root: str, entry: dict, main: str, head: str) ->
                and _lineas_files(r) is not None]
     if not activos:
         return
-    _exigir_files_en_diff(activos, root, entry["project"], main, head)
+    _exigir_files_en_diff(activos, root, entry["project"], main, head,
+                          derivados_out=derivados_out)
 
 
 def _gate_reutilizado(project: str, pr: int, head: str, main: str,
@@ -812,7 +825,13 @@ def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: boo
                          "espera a que caduque el congelamiento o pide al PO que lo libere; no se corre el gate")
     # FILES-EN-DIFF (M-3121): antes del gate, el diff main...head debe caber en
     # los `## Files` de los tickets de la PR; si sobra algo se nombra y se rechaza.
-    _exigir_files_en_diff_de_pr(root, entry, main, observado["pr_head"])
+    # FILES-DERIVADOS: los tests derivados viajan en `observado` y `completar`
+    # los escribe en el recibo bajo `files_derivados` (no como Files declarados).
+    files_derivados: list[str] = []
+    _exigir_files_en_diff_de_pr(root, entry, main, observado["pr_head"],
+                                derivados_out=files_derivados)
+    if files_derivados:
+        observado["files_derivados"] = files_derivados
     # FRONTERA-UNICA: rechaza antes del gate, diciendo regla, archivo y capa destino.
     _exigir_frontera(entry["project"], main, observado["pr_head"])
     if not _ancestor(entry["project"], main, observado["pr_head"]):

@@ -146,9 +146,9 @@ class BarridoLiderTest(unittest.TestCase):
         with mock.patch.object(barrido_lider, "soy_lider", return_value=False), \
                 mock.patch.object(wake, "detectar_terminados",
                                   side_effect=AssertionError("sin líder no trabaja")), \
-                mock.patch.object(wake, "reap_borrados",
+                mock.patch.object(wake.vigilar, "reap_borrados",
                                   side_effect=AssertionError("sin líder no trabaja")), \
-                mock.patch.object(wake, "vigilar_turnos",
+                mock.patch.object(wake.vigilar, "vigilar_turnos",
                                   side_effect=AssertionError("sin líder no trabaja")), \
                 mock.patch.object(puerto_opencode, "vigilar_pty",
                                   side_effect=AssertionError("sin líder no trabaja")), \
