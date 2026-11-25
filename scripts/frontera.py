@@ -41,6 +41,7 @@ _JS_IMPORT = re.compile(
 _JS_ID = re.compile(r"[A-Za-z_$][\w$]*")
 _JS_TEXTO = re.compile(r"(['\"])([^'\"]*)\1")
 _JS_COMENTARIO = re.compile(r"/\*.*?\*/|//[^\n]*", re.S)
+_TOKEN = re.compile(r"[^\W_]+")  # palabra = letras/dígitos; '_' y puntuación separan
 
 
 def _rel(path: Path, raiz: Path) -> str:
@@ -250,9 +251,9 @@ def violaciones(raiz: Path | str) -> set[tuple[str, str, str]]:
             limpio = _JS_COMENTARIO.sub(" ", texto)
             nombres = {m.group(2).lower() for m in _JS_TEXTO.finditer(limpio)}
             nombres.update(x.lower() for x in _JS_ID.findall(limpio))
-        for marca in marcas:
-            if any(marca in n for n in nombres):
-                halladas.add(("R2", rel, marca))
+        tokens = {tok for n in nombres for tok in _TOKEN.findall(n)}
+        for marca in marcas & tokens:
+            halladas.add(("R2", rel, marca))
 
     # R3, R4, R6: imports y superficie de los adapters.
     for rel, path in fuentes:
