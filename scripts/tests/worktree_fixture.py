@@ -178,6 +178,54 @@ def entorno_cronometro(ruta):
             "SCRUM_TEST_FUENTE_CRONOMETRO": str(Path(__file__).resolve())}
 
 
+# TESTS-SIN-CARGA (G-386, M-418): el puente del cronómetro del gate inyecta
+# estas variables (más su directorio en PYTHONPATH) en el proceso de la suite.
+# Si un subproceso las hereda, `instalar_cronometro` ve la marca y no escribe
+# el JSONL (FileNotFoundError), y el `sitecustomize` importa módulos desde la
+# skill instalada en casa del usuario en vez del checkout bajo prueba. UN solo
+# punto limpia las variables para todos esos hijos. El 380 de main hace lo
+# mismo en `scripts/tests/__init__.py`: aquí no se duplica esa limpieza, este
+# helper es para el entorno QUE ENTREGA EL FIXTURE a sus propios hijos.
+_VARIABLES_GATE = ("SCRUM_TEST_CRONOMETRO_INSTALADO", "SCRUM_TEST_DURACIONES",
+                   "SCRUM_TEST_FUENTE_CRONOMETRO")
+
+
+def _es_puente(componente):
+    """¿Es este directorio del PYTHONPATH el `sitecustomize` del puente?"""
+    try:
+        texto = (Path(componente) / "sitecustomize.py").read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return False
+    return "SCRUM_TEST_DURACIONES" in texto and "instalar_cronometro" in texto
+
+
+def entorno_limpio(base=None, *, skill=None, home=None):
+    """Entorno sin las variables del gate para los subprocesos del fixture.
+
+    `base` deja al llamador reintroducir solo lo suyo (p. ej. el
+    `SCRUM_TEST_DURACIONES` propio del test del cronómetro). `skill` y `home`
+    fijan en el mismo punto la raíz de skills y HOME, como en install (M-418).
+    Del PYTHONPATH se quita SOLO el directorio del `sitecustomize` del puente:
+    el gate incremental necesita su propio componente (`scripts/tests`) para
+    importar los módulos que selecciona.
+    """
+    entorno = dict(os.environ if base is None else base)
+    for nombre in _VARIABLES_GATE:
+        entorno.pop(nombre, None)
+    pythonpath = entorno.get("PYTHONPATH")
+    if pythonpath:
+        partes = [p for p in pythonpath.split(os.pathsep) if p and not _es_puente(p)]
+        if partes:
+            entorno["PYTHONPATH"] = os.pathsep.join(partes)
+        else:
+            entorno.pop("PYTHONPATH", None)
+    if skill is not None:
+        entorno["SCRUM_SKILL"] = str(skill)
+    if home is not None:
+        entorno["HOME"] = str(home)
+    return entorno
+
+
 def lento(motivo):
     """Declara un test (o clase) que espera un proceso de verdad.
 
