@@ -14,6 +14,7 @@ gobernado y quedan fuera.
 from __future__ import annotations
 
 import ast
+import json
 import os
 import posixpath
 import re
@@ -22,13 +23,34 @@ from pathlib import Path
 
 TOPE_NUCLEO = 1000
 TOPE_ADAPTER = 600
+# TESTS-TRINQUETE: el método de tests se cumple solo. Mismo motor, reglas T.
+TOPE_TEST_MS = 10          # decidido por el dueño 2026-11-24 00:1x
+VENTANA_TEST = 5           # mediana de las últimas 5 corridas
 # R3 (M-1466): el tope y el conjunto versionado se mueven tal cual desde
 # test_harness_tope.py, que se borra; test_tope_al_mergear solo cambia el import.
 TOPE = TOPE_NUCLEO
 SCRIPTS = str(Path(__file__).resolve().parent)
 CAPAS_NUCLEO = frozenset({"", "dw", "hooks"})
 IDENT = frozenset({"id", "name", "attr", "arg", "module"})
-_DEUDA_RE = re.compile(r"^(R[0-6])\s+(\S+)\s+#\s*(\S+)\s*$")
+_DEUDA_RE = re.compile(r"^(R[0-6]|T[1-4])\s+(\S+)\s+#\s*(\S+)\s*$")
+
+# Enseñar en el rechazo: el mensaje dice qué usar y dónde está (alcance 4).
+# Una sola fuente: `conciliar` agrega esto al detalle de la violación sin deuda,
+# así el rechazo de `registrar-pr` lo muestra sin tocar su capa de git.
+ENSENANZA = {
+    "T1": "usa worktree_fixture() de scripts/tests/worktree_fixture.py "
+          "(repo plantilla creado una vez y clonado), no subprocess/os.system/git directo",
+    "T2": "usa reloj_simulado() de scripts/tests/worktree_fixture.py o espera un "
+          "evento con tope, no time.sleep real",
+    "T3": "declara el test con @lento('<motivo>') de "
+          "scripts/tests/worktree_fixture.py: el gate lo lee como integración",
+    "T4": "declara el test con @lento('<motivo>') de "
+          "scripts/tests/worktree_fixture.py o baja su mediana a 10 ms",
+}
+
+
+def ensenanza(regla: str) -> str:
+    return ENSENANZA.get(regla, "")
 _OK_DUENO = re.compile(r"(?i)\bOK\s+del\s+dueño\b")
 _CITA = re.compile(r"\bM-\d+\b", re.I)
 _JS_EXPORT = re.compile(
@@ -191,6 +213,81 @@ def _blanca(raiz: Path) -> set[str]:
     return out
 
 
+def _decoradores(nodo: ast.AST) -> set[str]:
+    """Nombres de decoradores, con o sin llamada (`@lento('x')`, `@integracion`)."""
+    if isinstance(nodo, ast.Name):
+        return {nodo.id}
+    if isinstance(nodo, ast.Attribute):
+        return {nodo.attr}
+    out: set[str] = set()
+    for dec in getattr(nodo, "decorator_list", []):
+        out |= _decoradores(dec)
+    if isinstance(nodo, ast.Call):
+        out |= _decoradores(nodo.func)
+    return out
+
+
+def _nombre_llamada(llamada: ast.Call) -> str:
+    func = llamada.func
+    if isinstance(func, ast.Name):
+        return func.id
+    if isinstance(func, ast.Attribute):
+        return func.attr
+    return ""
+
+
+def _violaciones_test(rel: str, path: Path) -> set[tuple[str, str, str]]:
+    """T1-T3 sobre un archivo de tests, sin ejecutarlo: solo AST.
+
+    T1: el test no llama a subprocess/os.system/git directamente (el fixture
+    común es el único que puede). T2: no usa time.sleep real. T3: un test que
+    espera un proceso (@integracion) se declara lento con @lento('motivo').
+    El detalle es `Clase.test` (o `test_x` si es función suelta), que es la
+    misma clave que usa la deuda con `ruta::Clase.test`.
+    """
+    try:
+        arbol = ast.parse(_leer(path), filename=rel)
+    except SyntaxError:
+        return set()
+    dormidas = set()  # `from time import sleep as dormir`
+    for nodo in ast.walk(arbol):
+        if isinstance(nodo, ast.ImportFrom) and nodo.module == "time":
+            dormidas.update(a.asname or a.name for a in nodo.names if a.name == "sleep")
+    halladas = set()
+    clases = [n for n in ast.walk(arbol) if isinstance(n, ast.ClassDef)]
+    sueltas = [n for n in arbol.body
+               if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+               and n.name.startswith("test")]
+    for clase in clases + [None]:
+        dec_clase = _decoradores(clase) if clase is not None else set()
+        miembros = ([n for n in clase.body
+                     if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+                     and n.name.startswith("test")] if clase is not None else sueltas)
+        for fn in miembros:
+            id_test = f"{clase.name}.{fn.name}" if clase is not None else fn.name
+            decs = _decoradores(fn) | dec_clase
+            for nodo in ast.walk(fn):
+                if not isinstance(nodo, ast.Call):
+                    continue
+                func = nodo.func
+                if (isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name)
+                        and func.value.id == "subprocess"):
+                    halladas.add(("T1", rel, id_test))
+                if (isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name)
+                        and func.value.id == "os" and func.attr == "system"):
+                    halladas.add(("T1", rel, id_test))
+                if _nombre_llamada(nodo) in ("git", "_git"):
+                    halladas.add(("T1", rel, id_test))
+                if (isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name)
+                        and func.value.id == "time" and func.attr == "sleep"):
+                    halladas.add(("T2", rel, id_test))
+                if isinstance(func, ast.Name) and func.id in dormidas:
+                    halladas.add(("T2", rel, id_test))
+            if ("integracion" in decs or "salta_en_rapido" in decs) and "lento" not in decs:
+                halladas.add(("T3", rel, id_test))
+    return halladas
+
+
 def violaciones(raiz: Path | str) -> set[tuple[str, str, str]]:
     """(regla, ruta posix, detalle) de todo lo que rompe la frontera."""
     raiz = Path(raiz)
@@ -307,11 +404,20 @@ def violaciones(raiz: Path | str) -> set[tuple[str, str, str]]:
         tope = TOPE_NUCLEO if rel.startswith("scripts/") else TOPE_ADAPTER
         if n > tope:
             halladas.add(("R5", rel, str(n)))
+
+    # T1-T3: el método de construir tests. Solo AST, sobre scripts/tests/.
+    for rel, path in fuentes:
+        if rel.startswith("scripts/tests/") and path.suffix == ".py":
+            halladas |= _violaciones_test(rel, path)
     return halladas
 
 
 def parse_deuda(texto: str | None) -> dict[tuple[str, str, str], str]:
-    """ clave (regla, ruta, detalle) -> ticket; comments y vacías fuera. """
+    """ clave (regla, ruta, detalle) -> ticket; comments y vacías fuera.
+
+    Las reglas R usan `ruta:detalle`; las T usan `ruta::Clase.test` para que el
+    nombre del test (con puntos) no se confunda con el detalle de una regla R.
+    """
     deuda = {}
     for linea in (texto or "").splitlines():
         linea = linea.strip()
@@ -321,7 +427,8 @@ def parse_deuda(texto: str | None) -> dict[tuple[str, str, str], str]:
         if not m:
             raise ValueError(f"entrada no reconocida en frontera.txt: {linea!r}")
         regla, ruta_detalle, ticket = m.groups()
-        ruta, sep, detalle = ruta_detalle.partition(":")
+        sep = "::" if regla.startswith("T") else ":"
+        ruta, _, detalle = ruta_detalle.partition(sep)
         deuda[(regla, ruta, detalle)] = ticket
     return deuda
 
@@ -329,7 +436,8 @@ def parse_deuda(texto: str | None) -> dict[tuple[str, str, str], str]:
 def formatear_deuda(deuda: dict[tuple[str, str, str], str]) -> str:
     lineas = []
     for (regla, ruta, detalle), ticket in sorted(deuda.items()):
-        final = f"{ruta}:{detalle}" if detalle else ruta
+        sep = "::" if regla.startswith("T") else ":"
+        final = f"{ruta}{sep}{detalle}" if detalle else ruta
         lineas.append(f"{regla} {final}  # {ticket}")
     return "\n".join(lineas) + ("\n" if lineas else "")
 
@@ -368,13 +476,89 @@ def _cubre(deuda: dict[tuple[str, str, str], str], v: tuple[str, str, str]) -> b
 
 def conciliar(deuda: dict[tuple[str, str, str], str],
               halladas: set[tuple[str, str, str]]) -> tuple[list, list]:
-    """(violaciones sin deuda, entradas muertas): ambas listas deben estar vacías."""
+    """(violaciones sin deuda, entradas muertas): ambas listas deben estar vacías.
+
+    T (alcance 4): el detalle de la violación sin deuda lleva la receta, así el
+    mensaje de `registrar-pr` enseña qué fixture o reloj usar y dónde está sin
+    que la capa de git tenga que cambiar. La deuda sigue con la clave canónica.
+    """
     faltan = sorted(v for v in halladas if not _cubre(deuda, v))
+    faltan = [(r, p, f"{d}  — {ensenanza(r)}" if ensenanza(r) else d)
+              for r, p, d in faltan]
     vivas = {v[:2] for v in halladas}
     muertas = sorted(k for k in deuda
                      if (k[0] == "R5" and (k[0], k[1]) not in vivas
                          or k[0] != "R5" and k not in halladas))
     return faltan, muertas
+
+
+# --- T4: tope de tiempo. El gate SOLO guarda la duración; la regla la lee aquí.
+# TESTS-TRINQUETE: hermana de `gates.jsonl`; el gate la escribe y T4 la lee.
+# El puente vive aquí (no en gate.py) para que el tope del gate no crezca.
+DURACIONES = "duraciones-tests.jsonl"
+
+
+def entorno_duraciones(project: str) -> dict:
+    """Puente al fixture que instala el cronómetro; best-effort, nunca cambia el veredicto."""
+    try:
+        import gestion
+        import importlib.util
+        ruta_modulo = Path(SCRIPTS) / "tests" / "worktree_fixture.py"
+        spec = importlib.util.spec_from_file_location("_trinquete_fixture", ruta_modulo)
+        modulo = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(modulo)
+        ruta = os.path.join(gestion.raiz_gestion(project), ".sesiones", DURACIONES)
+        return modulo.entorno_cronometro(ruta)
+    except Exception:
+        return {}
+
+
+def mediana(valores) -> float | None:
+    """Mediana de una secuencia de números, o None si está vacía."""
+    orden = sorted(float(v) for v in valores)
+    if not orden:
+        return None
+    mitad = len(orden) // 2
+    return (orden[mitad] if len(orden) % 2 else
+            (orden[mitad - 1] + orden[mitad]) / 2)
+
+
+def historial_duraciones(ruta: Path | str | None, ventana: int = VENTANA_TEST) -> dict:
+    """id `ruta::Clase.test` -> últimas `ventana` duraciones en ms del JSONL.
+
+    Una sola fuente: el archivo hermano de `gates.jsonl` que escribe el gate.
+    Sin archivo (o sin 5 corridas de un test) no hay juicio posible.
+    """
+    if not ruta or not Path(ruta).is_file():
+        return {}
+    historial: dict[str, list] = {}
+    with open(ruta, encoding="utf-8") as f:
+        for linea in f:
+            try:
+                fila = json.loads(linea)
+                id_test, ms = fila["id"], float(fila["ms"])
+            except (ValueError, KeyError, TypeError):
+                continue
+            historial.setdefault(id_test, []).append(ms)
+    return {k: v[-ventana:] for k, v in historial.items()}
+
+
+def violaciones_tiempo(historial: dict, *, tope_ms: float = TOPE_TEST_MS,
+                       ventana: int = VENTANA_TEST, lentos=()) -> set[tuple[str, str, str]]:
+    """T4: tests con `ventana` corridas y mediana sobre `tope_ms` sin @lento.
+
+    `lentos` son ids `ruta::Clase.test` declarados con `lento('motivo')`; el
+    gate los lee del marcador. Los que no juntan `ventana` corridas no se juzgan.
+    """
+    declarados = set(lentos)
+    halladas = set()
+    for id_test, valores in historial.items():
+        if id_test in declarados or len(valores) < ventana:
+            continue
+        if mediana(valores[-ventana:]) > tope_ms:
+            ruta, sep, detalle = id_test.partition("::")
+            halladas.add(("T4", ruta, detalle))
+    return halladas
 
 
 def ok_dueno(motivo: str | None) -> bool:
