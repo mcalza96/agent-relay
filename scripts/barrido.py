@@ -155,10 +155,10 @@ def restos_de_lineas(root: str, repo: str) -> list[str]:
             por_rama[datos["branch"]] = name
     restos = []
     for project in _proyectos_con_lineas(root, repo):
-        ramas = _git(project, "branch", "--list", "pm/*")
+        ramas = _git(project, "branch", "--list", "--format=%(refname:short)", "pm/*")
         if ramas is None:
             continue
-        vivas = {r.strip().removeprefix("* ").strip() for r in ramas.splitlines() if r.strip()}
+        vivas = {r.strip() for r in ramas.splitlines() if r.strip()}
         remotas = _git(project, "branch", "--remotes", "--list", "origin/pm/*")
         remotas_vivas = {r.strip().removeprefix("origin/") for r in (remotas or "").splitlines() if r.strip()}
         main = _git(project, "rev-parse", "--verify", "refs/heads/main")
