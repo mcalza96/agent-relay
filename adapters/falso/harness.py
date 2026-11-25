@@ -20,15 +20,18 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../scripts"))
 import harness as puerto  # noqa: E402
 
-CAPACIDADES = puerto.matriz(
+MATRIZ = puerto.matriz(
     {puerto.ENTORNO: "HARNESS-MATRIZ-F2", puerto.PERMISOS_RESUME: "HARNESS-MATRIZ-F2",
      puerto.MODELO_POR_ROL: "HARNESS-MATRIZ-F2", puerto.CUOTA: "HARNESS-MATRIZ-F2",
      puerto.ANCLA_COMPACTACION: "HARNESS-MATRIZ-F2"},
     "scripts/tests/test_harness_contrato.py::TestFalsoPolitica (en memoria)")
 # MCP-HUERFANOS: `liberar` verificado aparte (D-41: fuera del string
 # compartido de matriz para no marcar como modificadas las demás capacidades).
-CAPACIDADES[puerto.LIBERAR] = puerto.estado_verificado(
+MATRIZ[puerto.LIBERAR] = puerto.estado_verificado(
     puerto.FECHA_EVIDENCIA, "scripts/tests/test_mcp_huerfanos.py (en memoria)")
+# F2 (nit PR 207): el puerto no reasigna estos atributos. MATRIZ son los
+# estados declarados y CAPACIDADES la pertenencia (`puerto.verificadas`).
+CAPACIDADES = puerto.verificadas(MATRIZ)
 # FRONTERA-UNICA: marcas propias (el nombre del directorio ya cubre «falso»).
 MARCAS = ()
 
@@ -44,7 +47,7 @@ def _ahora_iso() -> str:
 class Falso(puerto.Harness):
     """Puerto en memoria con TODAS las capacidades."""
 
-    CAPACIDADES = frozenset(k for k, v in CAPACIDADES.items() if v["estado"] == "verificado")
+    CAPACIDADES = CAPACIDADES
 
     def __init__(self, root: str, capacidades=None):
         super().__init__(root, capacidades)
