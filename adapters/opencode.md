@@ -128,4 +128,3 @@ of a call from `$.state.content`. Tested on opencode 2.2.5 (2026-11-04): on SIM-
   `<buzón>/.lanzar/`; `inbox.js` observa esa carpeta y arranca `adapters/opencode/lanzar.py` en el
   servicio, que respeta el tope global (10, sin tope por PM) y la cola FIFO, y encola el aviso de falla si
   el dev muere sin reportar. Un ticket no se encola dos veces mientras haya uno en cola, tomado o con dev vivo: `lanzar` dice `en cola, no reintentes, mira <buzón>/.lanzar/log` (D-285) y un candado verifica que dos `lanzar` seguidos del mismo ticket generen un solo pedido. No toques `<buzón>/.lanzar/` a mano.
-- **Borrado en el reap.** `wake.py --reap` borra con `opencode session delete` al dev one-shot ya procesado por `reap_finished` y a la sesión de PM reemplazada por una más nueva (ver `references/inbox.md`); `--en-seco` muestra qué borraría sin borrar.
