@@ -9,6 +9,7 @@ import sys
 from . import gate as _gate
 from .frontera_pr import _conciliar_frontera
 from .nucleo import DECISIONES, MARKER, _ancestor, _binding, _clean, _commit, _entry, _gitdir, _idle, _link_modules, _location, _main_fresco, _reporte, _retirar_worktree, _seccion, git, line, metadata, receipt
+from .transicion import transicionar
 
 
 
@@ -312,8 +313,7 @@ def _superseder_entregas_anteriores(root: str, entry: dict, request_id: str) -> 
         data = json.loads(path.read_text(encoding="utf-8"))
         if data.get("status") != "delivered":
             continue
-        data.update(status="superseded", superseded_by=request_id)
-        inbox.write_request(str(path), data)
+        transicionar(root, pid, "superseded", superseded_by=request_id)
 
 
 def completar(root: str, request_id: str, sha: str) -> dict:
@@ -338,12 +338,14 @@ def completar(root: str, request_id: str, sha: str) -> dict:
         if old is not None:
             return old
         data = {key: entry[key] for key in ("id", "project", "branch", "base", "gestion", "directory", "session")}
-        data.update(commit=sha, status="delivered")
+        data.update(commit=sha)
         if entry.get("linea"):
             data["linea"] = entry["linea"]
-        inbox.write_request(str(receipt(root, request_id)), data)
-        _superseder_entregas_anteriores(root, entry, request_id)
-        return data
+    # TRANSICION-UNICA: el único escritor toma el candado, relee y valida.
+    campos = {k: v for k, v in data.items() if k != "id"}
+    vigente = transicionar(root, request_id, "delivered", _esperado={}, **campos)
+    _superseder_entregas_anteriores(root, entry, request_id)
+    return vigente
 
 
 def deliver(root: str, request_id: str, commit: str, cwd: str) -> dict:
