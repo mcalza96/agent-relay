@@ -130,8 +130,7 @@ class FilaTest(unittest.TestCase):
 
     def test_gate_incremental_trae_modo_y_conteo(self):
         def corre(*_a, **_k):
-            print(SALIDA)
-            return 1
+            return 1, SALIDA
         fila = self.correr(
             lambda: dw_gate._gate_incremental(self.project, self.sha, ["test_a"], "b" * 40),
             _correr_en_temporal={"side_effect": corre})

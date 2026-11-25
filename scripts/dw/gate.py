@@ -333,28 +333,25 @@ def _verificar_gate(project: str, tip: str, fases=None):
     No lanza por rojo (codigo != 0; el llamador decide con `fallos`); el
     TopeExcedido se propaga (el gate queda rojo por tope). Punto 6: la salida
     vuelve para identificar los módulos que fallaron (antes se imprimía y se
-    perdía); `gate()` la reemite tal cual por stdout.
+    perdía); `gate()` la reemite tal cual por stdout. GATE-SALIDA-POR-HILO: la
+    salida se toma del valor devuelto, nunca de un `redirect_stdout` de proceso
+    (dos gates en hilos se pisaban el `sys.stdout`).
     """
-    import contextlib
     import gestion, frontera  # import perezoso: el puente vive en frontera.py
-    import io
     tope = _tope_gate(project)
     comando = gestion.gate(project)
-    buf = io.StringIO()
-    with contextlib.redirect_stdout(buf):
-        if comando is None:
-            verifier = Path(project) / "scripts/verificar-commit.sh"
-            if not verifier.is_file():
-                raise ValueError('sin gate para el proyecto: declara gate = "<comando>" en .scrum.toml '
-                                 "o agrega scripts/verificar-commit.sh")
-            codigo, salida = _correr_con_tope(["bash", str(verifier), tip], project, None, tope)
-            if salida:
-                sys.stdout.write(salida)
-            politica = None
-        else:
-            codigo, politica = _correr_en_temporal(project, tip, comando, tope=tope, extra_env=frontera.entorno_duraciones(project),
-                                                   despues=lambda temporal: _politica_tests(project, temporal), fases=fases)
-    return codigo, politica, buf.getvalue()
+    if comando is None:
+        verifier = Path(project) / "scripts/verificar-commit.sh"
+        if not verifier.is_file():
+            raise ValueError('sin gate para el proyecto: declara gate = "<comando>" en .scrum.toml '
+                             "o agrega scripts/verificar-commit.sh")
+        codigo, salida = _correr_con_tope(["bash", str(verifier), tip], project, None, tope)
+        politica = None
+    else:
+        codigo, salida, politica = _correr_en_temporal(
+            project, tip, comando, tope=tope, extra_env=frontera.entorno_duraciones(project),
+            despues=lambda temporal: _politica_tests(project, temporal), fases=fases)
+    return codigo, politica, salida
 
 
 def _conteo_unittest(salida: str) -> dict | None:
@@ -601,9 +598,7 @@ def _gate_incremental(project: str, tip: str, modulos: list, base: str, ticket: 
     así el registro siempre corre completa aunque el árbol ya pasó incremental.
     Sin JUnit la fila trae `modulos`.
     """
-    import contextlib
     import gestion
-    import io
     import shlex
     import umbrales
     tip = _commit(project, tip)
@@ -633,11 +628,8 @@ def _gate_incremental(project: str, tip: str, modulos: list, base: str, ticket: 
     resultado, fallos, salida = "rojo", None, ""
     anterior = os.environ.get("PYTHONPATH")
     try:
-        buf = io.StringIO()
-        with contextlib.redirect_stdout(buf):
-            codigo = _correr_en_temporal(project, tip, shlex.join(argv), extra_env={
-                "PYTHONPATH": dirdesc + (os.pathsep + anterior if anterior else "")})
-        salida = buf.getvalue()
+        codigo, salida = _correr_en_temporal(project, tip, shlex.join(argv), extra_env={
+            "PYTHONPATH": dirdesc + (os.pathsep + anterior if anterior else "")})
         if salida:
             sys.stdout.write(salida)
         if codigo:
@@ -786,8 +778,11 @@ def _correr_en_temporal(project: str, tip: str, comando: str, preparar=None, top
     Pasado el tope (argumento `tope`, o `gate_tope_s` de umbrales) mata el process group y lanza
     TopeExcedido: el gate queda rojo y nunca se guarda verde en la caché.
     `despues(temporal)` corre antes de retirar el temporal y su retorno viaja
-    con el código: sin `despues` devuelve el código; con `despues` devuelve
-    (código, retorno de `despues`). Con `fases`, `cierre.correr_fases` cronometra cada fase."""
+    con el código: devuelve `(código, salida)`; con `despues` devuelve
+    `(código, salida, retorno de despues)`. GATE-SALIDA-POR-HILO: la salida se
+    devuelve en vez de escribirse en `sys.stdout` (global al proceso): así cada
+    hilo se queda con la suya y el llamador decide si la reemite. Con `fases`,
+    `cierre.correr_fases` cronometra cada fase."""
     if tope is None:
         tope = _tope_gate(project)
     base = tempfile.mkdtemp(prefix="gate-")
@@ -804,11 +799,9 @@ def _correr_en_temporal(project: str, tip: str, comando: str, preparar=None, top
         from dw import cierre
         pasos = cierre.fases_comando(comando) if fases is not None else None
         codigo, salida = cierre.correr_fases(comando, lambda p: _correr_con_tope(["sh", "-c", p], temporal, entorno, tope), fases) if pasos is not None else _correr_con_tope(["sh", "-c", comando], temporal, entorno, tope)
-        if salida:
-            sys.stdout.write(salida)
         if despues is None:
-            return codigo
-        return codigo, despues(temporal)
+            return codigo, salida
+        return codigo, salida, despues(temporal)
     finally:
         subprocess.run(["git", "-C", project, "worktree", "unlock", temporal], capture_output=True)
         try:

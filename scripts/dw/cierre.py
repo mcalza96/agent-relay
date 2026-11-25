@@ -9,7 +9,6 @@ import fcntl
 import gate_cola
 import gestion
 import glob
-import io
 import json
 import os
 import re
@@ -425,10 +424,7 @@ def _candados_globales_fusion(project: str, main: str, head: str, number: int | 
         comando = "python3 -m unittest " + " ".join(modulos)
         anterior = os.environ.get("PYTHONPATH")
         extra = {"PYTHONPATH": dirdesc + (os.pathsep + anterior if anterior else "")}
-        buf = io.StringIO()
-        with contextlib.redirect_stdout(buf):
-            codigo = _correr_en_temporal(project, fusion, comando, extra_env=extra)
-        salida = buf.getvalue()
+        codigo, salida = _correr_en_temporal(project, fusion, comando, extra_env=extra)
         if salida:
             sys.stdout.write(salida)
         if codigo == 0 and not _suite_vacia(codigo, salida):
@@ -521,12 +517,9 @@ def _gate_regate(project: str, number: int, head: str, main: str, g: str,
     carga, resultado, salida = _carga_1m(), "rojo", ""
     t0 = time.monotonic()
     try:
-        buf = io.StringIO()
-        with contextlib.redirect_stdout(buf):
-            codigo = _correr_en_temporal(
-                project, fusion, shlex.join(argv),
-                extra_env={"PYTHONPATH": dirdesc + (os.pathsep + anterior if anterior else "")})
-        salida = buf.getvalue()
+        codigo, salida = _correr_en_temporal(
+            project, fusion, shlex.join(argv),
+            extra_env={"PYTHONPATH": dirdesc + (os.pathsep + anterior if anterior else "")})
         if salida:
             sys.stdout.write(salida)
         if codigo or _suite_vacia(codigo, salida):
