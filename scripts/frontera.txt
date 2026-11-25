@@ -2,8 +2,8 @@
 # Una violación nueva o una entrada muerta rompe el test; subir un tope o agregar
 # entrada exige el OK explícito del dueño en el motivo de --candados-ok del recibo.
 # Rutas posix. R5 guarda el tope (nº de líneas) del archivo al congelar.
-# Reparto por regla: R0=1, R1=5, R2=30, R3=44, R4=84, R5=7
-# Total: 170 entradas.
+# Reparto por regla: R0=1, R1=5, R2=33, R3=45, R4=81, R5=6
+# Total: 171 entradas.
 R0 adapters/hermes-kanban  # ESTRUCTURA-PAQUETES
 R1 scripts/costo_fondo.py:adapters  # NUCLEO-MODULO-UNICO
 R1 scripts/despertar.py:adapters  # NUCLEO-MODULO-UNICO
@@ -15,11 +15,13 @@ R2 adapters/lib/shell_guard.js:opencode  # GUARD-PUERTO
 R2 scripts/al_dueno.py:claude  # ROLES-CONFIG
 R2 scripts/archivo_sesiones.py:session_v2  # BUZON-PUERTO
 R2 scripts/costo_fondo.py:opencode  # WAKE-ADAPTER-FINO
+R2 scripts/costo_fondo.py:opencode.db  # WAKE-ADAPTER-FINO
 R2 scripts/despertar.py:opencode  # WAKE-ADAPTER-FINO
 R2 scripts/dev_worktree.py:opencode  # NUCLEO-MODULO-UNICO
 R2 scripts/dev_worktree.py:opencode.db  # NUCLEO-MODULO-UNICO
 R2 scripts/dream.py:claude  # ROLES-CONFIG
 R2 scripts/dw/aprobaciones.py:opencode  # WAKE-ADAPTER-FINO
+R2 scripts/dw/aprobaciones.py:opencode.db  # WAKE-ADAPTER-FINO
 R2 scripts/dw/lineas.py:opencode  # WAKE-ADAPTER-FINO
 R2 scripts/dw/nucleo.py:codex  # ROLES-CONFIG
 R2 scripts/dw/nucleo.py:opencode  # WAKE-ADAPTER-FINO
@@ -36,6 +38,7 @@ R2 scripts/observa.py:falso  # WAKE-ADAPTER-FINO
 R2 scripts/pm_sessions.py:opencode  # BUZON-PUERTO
 R2 scripts/pm_sessions.py:session_v2  # BUZON-PUERTO
 R2 scripts/pr_watch.py:opencode  # WAKE-ADAPTER-FINO
+R2 scripts/pr_watch.py:opencode.db  # WAKE-ADAPTER-FINO
 R2 scripts/roles.py:claude  # ROLES-CONFIG
 R2 scripts/stale_worktrees.py:opencode  # WAKE-ADAPTER-FINO
 R2 scripts/umbrales.py:claude  # ROLES-CONFIG

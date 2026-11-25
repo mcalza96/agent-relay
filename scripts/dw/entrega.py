@@ -7,7 +7,7 @@ import json
 import re
 import sys
 from . import gate as _gate
-from .frontera_pr import _exigir_frontera
+from .frontera_pr import _conciliar_frontera
 from .nucleo import DECISIONES, MARKER, _ancestor, _binding, _clean, _commit, _entry, _gitdir, _idle, _link_modules, _location, _main_fresco, _reporte, _retirar_worktree, _seccion, git, line, metadata, receipt
 
 
@@ -273,10 +273,11 @@ def _validar_entrega(root: str, request_id: str, commit: str, cwd: str) -> tuple
     _clean(entry["directory"])
     _sin_copias_de_gestion(entry, sha)
     _reporte_cita(entry, sha)
-    # FRONTERA-EN-ENTREGAR: la misma comprobación de registrar-pr, sobre el
-    # commit entregado y la base del pedido, antes del gate y del recibo. Sin
-    # motivo: el dev no puede autorizarse a sí mismo con --candados-ok.
-    _exigir_frontera(entry["project"], entry["base"], sha)
+    # FRONTERA-EN-ENTREGAR: solo la conciliación (violación sin deuda, entrada
+    # muerta), sobre el commit entregado y la base del pedido, antes del gate y
+    # del recibo. El crecimiento se mide en registrar-pr y mergear, único punto
+    # donde puede entrar el OK del dueño: el dev no se autoriza a sí mismo.
+    _conciliar_frontera(entry["project"], entry["base"], sha)
     return entry, sha
 
 

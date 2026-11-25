@@ -42,6 +42,9 @@ def main(argv: list[str] | None = None) -> int:
             parser.add_argument("--sin-rojo", metavar="MOTIVO", default=None,
                                 help="excepción de refactor sin cambio de comportamiento: queda en el "
                                 "recibo y en gates.jsonl; mergear exige el OK del dueño")
+            parser.add_argument("--candados-ok", metavar="MOTIVO", default=None,
+                                help='OK del dueño ("OK del dueño M-NNN: <motivo>") para deuda que '
+                                "crece; el motivo queda en el recibo")
         elif action == "reubicar":
             mode = parser.add_mutually_exclusive_group()
             mode.add_argument("--continuar", action="store_true", help="tras resolver conflictos y git add")
@@ -148,7 +151,7 @@ def main(argv: list[str] | None = None) -> int:
                 result = _cierre.descartar_linea(args.root, args.linea, args.motivo, db)
         elif args.action == "registrar-pr":
             fn = lambda pedido: _registro.register_pr(args.root, pedido, args.pr, args.sha, via_linea=bool(args.linea),
-                                             sin_rojo=args.sin_rojo)
+                                             sin_rojo=args.sin_rojo, candados_ok=args.candados_ok)
             result = each(fn) if args.linea else fn(args.pedido)
         elif args.action == "registrar-preview":
             if args.preparar:
