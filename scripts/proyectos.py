@@ -15,6 +15,7 @@ from __future__ import annotations
 import glob
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -149,6 +150,40 @@ def gestiones(casa: str | None = None) -> list:
     return sorted(vistas)
 
 
+def path_launchd(path: str | None = None) -> str:
+    """PATH de los jobs de launchd: el de quien instala, sin entradas muertas.
+
+    Único punto de armado. `path` es doble para los candados (y para el plist
+    legacy curado): pasado explícitamente se usa tal cual; sin él se lee
+    `os.environ["PATH"]` y se descartan las entradas que no existen.
+    """
+    if path is not None:
+        return path
+    return os.pathsep.join(
+        entry for entry in os.environ.get("PATH", "").split(os.pathsep)
+        if entry and os.path.isdir(entry))
+
+
+def bloque_path(path: str | None = None) -> str:
+    """Bloque `EnvironmentVariables` del plist. Único `<key>PATH</key>` del árbol."""
+    return ("\t<key>EnvironmentVariables</key>\n"
+            "\t<dict>\n"
+            "\t\t<key>PATH</key>\n"
+            f"\t\t<string>{path_launchd(path)}</string>\n"
+            "\t</dict>")
+
+
+def aviso_path_incompleto(path: str | None = None) -> str:
+    """Una línea si al instalador le falta node o git; '' si están los dos."""
+    effective = path_launchd(path)
+    faltan = [nombre for nombre in ("node", "git")
+              if shutil.which(nombre, path=effective) is None]
+    if not faltan:
+        return ""
+    return ("aviso: PATH del instalador sin " + " ni ".join(faltan)
+            + "; los gates del fondo pueden dar errores falsos")
+
+
 def texto_plist_fondo(python: str | None = None, barrido_py: str | None = None,
                       casa: str | None = None) -> str:
     """Texto del plist del job único: `barrido.py --fondo` cada 120 s.
@@ -159,15 +194,12 @@ def texto_plist_fondo(python: str | None = None, barrido_py: str | None = None,
     barrido_py = barrido_py or os.path.abspath(
         os.path.join(os.path.dirname(__file__), "barrido.py"))
     python = python or sys.executable
+    bloque = bloque_path()
     return f"""<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-\t<key>EnvironmentVariables</key>
-\t<dict>
-\t\t<key>PATH</key>
-\t\t<string>/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
-\t</dict>
+{bloque}
 \t<key>Label</key>
 \t<string>{ETIQUETA_FONDO}</string>
 \t<key>ProgramArguments</key>
@@ -205,6 +237,9 @@ def instala_fondo(agentes: str | None = None, ejecuta=None,
             subprocess.run(argv, check=True)
     if agentes is None:
         agentes = os.path.expanduser("~/Library/LaunchAgents")
+    aviso = aviso_path_incompleto()
+    if aviso:
+        print(aviso, file=sys.stderr)
     os.makedirs(agentes, exist_ok=True)
     destino = os.path.join(agentes, ETIQUETA_FONDO + ".plist")
     with open(destino, "w", encoding="utf-8") as f:
