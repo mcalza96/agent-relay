@@ -12,6 +12,7 @@ Solo stdlib. Todo lo que toca la máquina real (`agentes`, `ejecuta`,
 """
 from __future__ import annotations
 
+import datetime
 import glob
 import json
 import os
@@ -53,19 +54,25 @@ def ruta_estado(casa: str | None = None) -> str:
     return os.path.join(base(casa), ESTADO)
 
 
-def leer(casa: str | None = None) -> dict:
-    """{repo_abs: {"repo": ..., "gestion": ...}} del registro, o {}."""
+def _secciones(casa: str | None = None) -> tuple[dict, set]:
+    """(proyectos, gestiones pausadas) del registro. Un solo lector del toml."""
     try:
         with open(ruta(casa), encoding="utf-8") as f:
             texto = f.read()
     except OSError:
-        return {}
-    out: dict = {}
+        return {}, set()
+    proyectos: dict = {}
+    pausadas: set = set()
     actual: dict | None = None
+    seccion = ""
     for linea in texto.splitlines():
         s = linea.strip()
-        if s == "[[proyecto]]":
+        if s in ("[[proyecto]]", "[[pausado]]"):
             actual = {}
+            seccion = s
+            continue
+        if s.startswith("[[") and s.endswith("]]"):
+            actual, seccion = None, ""
             continue
         if actual is None or "=" not in s or s.startswith("#"):
             continue
@@ -73,12 +80,27 @@ def leer(casa: str | None = None) -> dict:
         valor = valor.strip().strip("\"'")
         if clave.strip() in ("repo", "gestion") and valor:
             actual[clave.strip()] = valor
-        if set(actual) == {"repo", "gestion"}:
-            out[os.path.abspath(actual["repo"])] = dict(actual)
+        if seccion == "[[proyecto]]" and set(actual) == {"repo", "gestion"}:
+            proyectos[os.path.abspath(actual["repo"])] = dict(actual)
             actual = {}
-    if actual and set(actual) == {"repo", "gestion"}:
-        out.setdefault(os.path.abspath(actual["repo"]), dict(actual))
-    return out
+        elif seccion == "[[pausado]]" and "gestion" in actual:
+            pausadas.add(os.path.abspath(actual["gestion"]))
+            actual = {}
+    if actual and seccion == "[[proyecto]]" and set(actual) == {"repo", "gestion"}:
+        proyectos.setdefault(os.path.abspath(actual["repo"]), dict(actual))
+    elif actual and seccion == "[[pausado]]" and "gestion" in actual:
+        pausadas.add(os.path.abspath(actual["gestion"]))
+    return proyectos, pausadas
+
+
+def leer(casa: str | None = None) -> dict:
+    """{repo_abs: {"repo": ..., "gestion": ...}} del registro, o {}."""
+    return _secciones(casa)[0]
+
+
+def pausados(casa: str | None = None) -> set:
+    """Gestiones `[[pausado]]`: el fondo no las barre y `check` no las lista."""
+    return _secciones(casa)[1]
 
 
 def _gestion_de(repo: str) -> str:
@@ -148,6 +170,57 @@ def gestiones(casa: str | None = None) -> list:
         if gestion and os.path.isdir(gestion):
             vistas.add(os.path.realpath(gestion))
     return sorted(vistas)
+
+
+def _repo_de(gestion: str, raiz: str) -> str:
+    """Repo que declara `gestion` en su `.scrum.toml`, o la propia gestion."""
+    import gestion as g
+    for config in sorted(glob.glob(os.path.join(raiz, "*", ".scrum.toml"))):
+        repo = os.path.dirname(config)
+        declarada = g._from_file(repo)
+        if (declarada and os.path.realpath(os.path.join(repo, declarada))
+                == os.path.realpath(gestion)):
+            return os.path.realpath(repo)
+    return gestion
+
+
+def sin_registro(root: str, hoy=None, raiz: str | None = None,
+                 casa: str | None = None) -> list[str]:
+    """Gestiones de la maquina con correo viejo sin leer y sin registrar.
+
+    Descubre por `.sesiones/carga.jsonl`, el dato que el plugin ya escribe en
+    cada gestion que toca: no agrega lista nueva. `root` es un buzón
+    `<gestion>/inbox` y `raiz` (su directorio padre) es doble para candados.
+    Omite registradas y `[[pausado]]`. Solo lee: no registra nada.
+    """
+    import inbox
+    hoy = hoy or datetime.datetime.now().astimezone()
+    raiz = raiz or os.path.dirname(os.path.dirname(os.path.abspath(root)))
+    registradas = {os.path.realpath(e.get("gestion", "")) for e in lista(casa)}
+    excluidas = registradas | {os.path.realpath(p) for p in pausados(casa)}
+    flags = []
+    for ruta in sorted(glob.glob(os.path.join(raiz, "*", ".sesiones", "carga.jsonl"))):
+        gestion = os.path.dirname(os.path.dirname(ruta))
+        if os.path.realpath(gestion) in excluidas:
+            continue
+        buzon = os.path.join(gestion, "inbox")
+        if not os.path.isdir(buzon):
+            continue
+        viejo = None
+        for pm in inbox.mailboxes(buzon):
+            for m in inbox.messages(buzon, pm):
+                if not m.unread:
+                    continue
+                horas = inbox.age_hours(m.sent, hoy)
+                if horas is not None and horas * 60 > umbrales.LINEA_QUIETA_MIN:
+                    viejo = horas if viejo is None else max(viejo, horas)
+        if viejo is None:
+            continue
+        repo = _repo_de(gestion, raiz)
+        flags.append(
+            f"sin registro: {gestion}: correo sin leer hace {viejo:.0f} h; "
+            f'[[proyecto]] repo = "{repo}" gestion = "{gestion}"')
+    return flags
 
 
 def path_launchd(path: str | None = None) -> str:

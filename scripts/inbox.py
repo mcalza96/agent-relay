@@ -19,7 +19,7 @@ import unicodedata
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 
-import gate_cola, pm_sessions, roles
+import gate_cola, pm_sessions, proyectos, roles
 import umbrales
 import al_dueno
 from dw.congela import exigir_descongelado
@@ -1501,6 +1501,7 @@ def check(root: str, max_hours: float, today: datetime.datetime | None = None) -
                 flags.append(f"{pm}: {m.id} has an unreadable date {m.sent!r}")
             elif age > max_hours:
                 flags.append(f"{pm}: {m.id} from {m.sender} unread for {age:.0f} h")
+    flags.extend(proyectos.sin_registro(root, today))
     return flags
 
 
