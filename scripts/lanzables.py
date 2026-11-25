@@ -125,13 +125,15 @@ def lanzables(gestion: str) -> list[dict]:
     from inbox import (_empieza, _estado, _filas_status, _lineas_abiertas,
                        mailboxes)  # perezoso: inbox importa lanzables
     from pr_watch import pedidos_vivos_por_linea  # perezoso: pr_watch importa inbox, que importa lanzables
-    from wake_nucleo import MAX_GLOBAL  # perezoso: el tope vive en el nucleo, no en adapters
+    from wake_nucleo import MAX_GLOBAL, puede_lanzar  # perezoso: el tope vive en el nucleo, no en adapters
     root = os.path.join(gestion, "inbox")
     filas = _filas_status(gestion)
     por_ticket, cerrados = _lanzables_y_oportunidades_datos(filas)
     pms = sorted(p for p in set(mailboxes(root)) | set(pm_sessions.registry(root))
                  if pm_sessions.managed(p))
-    activos = _activos(root)
+    # CUPO-MAQUINA: una sola decisión por gestión, con el reparto justo del
+    # núcleo. El motivo «sin cupo» se conserva para los lectores históricos.
+    puede, razon = puede_lanzar(gestion, tope=MAX_GLOBAL)
 
     # Una sola fuente de solape: los Files de los tickets con línea abierta y
     # pedido VIVO. La línea abierta es la verdad (no el texto de la fila); sus
@@ -160,8 +162,8 @@ def lanzables(gestion: str) -> list[dict]:
             motivo = "marca «NO lanzar»"
         elif pm is None:
             motivo = "sin PM dueño para la lane"
-        elif activos >= MAX_GLOBAL:
-            motivo = "sin cupo"
+        elif not puede:
+            motivo = "sin cupo" if razon.startswith("sin cupo") else razon
         else:
             deps = [d for d in _deps_fila(celdas, t) if d not in cerrados]
             rechazo = _congelado(gestion, archivos, t)

@@ -542,7 +542,10 @@ def cuota_hasta(root: str, harness: str, ahora=None):
 
 
 # -- ESTADO-PEDIDO: un solo predicado de vida, una sola politica ---------------
-MAX_GLOBAL = 10  # el tope del cupo vive aqui: lo leen lanzar y lanzables
+# CUPO-MAQUINA: el tope dejó de ser un literal del núcleo; vive en umbrales.
+# MAX_GLOBAL queda como alias de compatibilidad para los consumidores y tests
+# que aún lo leen: la decisión la toma `puede_lanzar`, no esta constante.
+MAX_GLOBAL = umbrales.cupo_maquina
 ENTREGA_TERMINAL = ("closed", "superseded", "descartado", "finished", "verified")
 
 
@@ -569,6 +572,104 @@ def estado_pedido(entry: dict, root: str, db_path: str | None = None, puerto=Non
 def vivo_para(estado: str, cupo: bool) -> bool:
     """Politica fail-closed unica: `desconocido` cuenta solo para el cupo."""
     return estado == "vivo" or (cupo and estado == "desconocido")
+
+
+def _nombre_proyecto(gestion: str) -> str:
+    """Nombre corto de la gestión para el motivo (`costos-gestion` → `costos`)."""
+    return os.path.basename(os.path.realpath(gestion)).removesuffix("-gestion")
+
+
+def vivos_en(root: str, *, estado_pedido=None, vivo_para=None,
+             db_path: str | None = None, puerto=None) -> tuple[int, list[dict]]:
+    """Vivos de un buzón con el predicado de hoy, más las reservas sin session.
+
+    Unico conteo del cupo: `estado_pedido`/`vivo_para` (fail-closed) sobre los
+    `launch_records` y los `.json.claim` aún no logueados, igual que el
+    lanzador. Los `.json` en cola NO son vivos: no reservan cupo hasta claiming.
+    """
+    estado_pedido = estado_pedido or globals()["estado_pedido"]
+    vivo_para = vivo_para or globals()["vivo_para"]
+    registros = inbox.launch_records(root)
+    ids = {e.get("id") for e in registros}
+    kw = {}
+    if db_path is not None:
+        kw["db_path"] = db_path
+    if puerto is not None:
+        kw["puerto"] = puerto
+    activos = [e for e in registros
+               if vivo_para(estado_pedido(e, root, **kw), cupo=True)]
+    for path in glob.glob(os.path.join(root, ".lanzar", "*.json.claim")):
+        pid = os.path.basename(path)[:-len(".json.claim")]
+        if pid in ids:
+            continue
+        try:
+            with open(path, encoding="utf-8") as f:
+                activos.append(json.load(f))
+        except (OSError, ValueError):
+            continue
+    return len(activos), activos
+
+
+def _tiene_demanda(gestion: str) -> bool:
+    """Hay trabajo pendiente en el tablero de esta gestión (filas open/pending).
+
+    Demanda en crudo, sin filtrar por cupo: así `puede_lanzar` no se llama a sí
+    misma a través de `lanzables` (que sí consume `puede_lanzar`). Un ticket
+    bloqueado cuenta como demanda: eso solo retrasa un préstamo, nunca lanza
+    por encima del tope.
+    """
+    from inbox import _empieza, _estado, _filas_status  # perezoso: inbox importa lanzables
+    return any(_empieza(_estado(c), "open", "pending")
+               for _, _, c in _filas_status(gestion))
+
+
+def puede_lanzar(gestion: str, *, tope=None, estado_pedido=None, vivo_para=None,
+                 gestiones=None, tiene_demanda=None, vivos_local=None,
+                 db_path: str | None = None, puerto=None) -> tuple[bool, str | None]:
+    """`(puede, motivo)`: tope de máquina y parte justa por proyecto.
+
+    Regla del dueño (2026-11-24): el total de vivos de la máquina debe estar
+    BAJO el tope y, además, el proyecto estar bajo su parte justa (a) o no haber
+    otro proyecto con demanda bajo la suya (b): el cupo que otro no usa se
+    presta. Nunca mata ni pausa a un dev vivo para devolver un préstamo; solo
+    cuenta. Sin registro para este proyecto rige la conducta de hoy (N = 1).
+    Los parámetros son dobles para los candados; la llamada normal es
+    `puede_lanzar(gestion)`.
+    """
+    estado_pedido = estado_pedido or globals()["estado_pedido"]
+    vivo_para = vivo_para or globals()["vivo_para"]
+    tiene_demanda = tiene_demanda or _tiene_demanda
+    tope = umbrales.cupo_maquina if tope is None else tope
+    if gestiones is None:
+        try:
+            import proyectos  # perezoso: el registro lo instaló FONDO-UNICO fase 1
+            gestiones = proyectos.gestiones()
+        except Exception:
+            gestiones = []
+    gestiones = [os.path.realpath(g) for g in gestiones]
+    yo = os.path.realpath(gestion)
+    if yo not in gestiones:
+        gestiones = [yo]  # sin registro para este proyecto: N = 1, conducta de hoy
+    parte = tope / len(gestiones)
+    conteo = {g: vivos_en(os.path.join(g, "inbox"), estado_pedido=estado_pedido,
+                          vivo_para=vivo_para, db_path=db_path, puerto=puerto)[0]
+              for g in gestiones}
+    # El lanzador ya hizo este conteo para su log: lo reutiliza, no cuenta dos veces.
+    if vivos_local is not None:
+        conteo[yo] = vivos_local
+    total = sum(conteo.values())
+    if total >= tope:
+        return False, f"sin cupo de máquina ({total}/{tope})"
+    propios = conteo[yo]
+    if propios < parte:
+        return True, None
+    for otra in gestiones:
+        if otra == yo:
+            continue
+        if conteo[otra] < parte and tiene_demanda(otra):
+            return False, (f"parte justa llena ({propios:g}/{parte:g}) y "
+                           f"{_nombre_proyecto(otra)} espera")
+    return True, None
 
 
 def devs_sin_entregar(root: str, harness: str) -> list[dict]:
