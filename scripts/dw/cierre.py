@@ -541,7 +541,7 @@ def _gate_regate(project: str, number: int, head: str, main: str, g: str,
                 "etapa": "regate", "modo": "incremental", "modulos": modulos,
                 "gate_base": main, "base": g, "causa": causa, "detalle": detalle,
                 "resultado": resultado, "fallos": _fallos_unittest(salida) if resultado == "rojo" else [],
-                "espera_s": round(espera, 2), "duracion_s": round(total, 2),
+                "espera_s": round(espera, 2), "duracion_s": max(1, round(total)),
                 "carga_1m": carga}
         _registrar_gate(project, fila)
     return head
