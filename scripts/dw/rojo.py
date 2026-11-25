@@ -17,7 +17,7 @@ import shlex
 import shutil
 import sys
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 
@@ -403,3 +403,56 @@ def _correr_rojo_sin_fix(project: str, base: str, head: str, *, ticket: str | No
     raise ValueError(f"rojo sin el fix: los tests del PR pasan sobre la base ({muestra}). "
                      "Ningún test detecta el cambio: agrega uno que falle sin él, o declara "
                      'la excepción con --sin-rojo "<motivo>" en registrar-pr; no se registra')
+
+
+# GATE-SALIDA-POR-HILO R2: e937d03 (15:37:17-03:00) dejó de mezclar la salida
+# entre hilos. Una completa anterior al fix con el intervalo cruzado puede tener
+# el conteo de otra suite; no sirve de caché ni por árbol ni por sin-regate.
+VERDE_CORTE_FIX = "2026-11-25T15:37:17-03:00"
+
+
+def _intervalo_gate(fila: dict):
+    """[inicio, inicio + duracion_s] de una fila, o None si no se puede calcular."""
+    inicio, dur = fila.get("inicio"), fila.get("duracion_s")
+    if not inicio or dur is None:
+        return None
+    try:
+        a = datetime.fromisoformat(inicio)
+        return a, a + timedelta(seconds=float(dur))
+    except (ValueError, TypeError, OverflowError):
+        return None
+
+
+def _cruza_completa_pre_fix(fila: dict) -> bool:
+    """¿La fila es completa anterior al fix y cruza el intervalo de otra completa?
+
+    Lee gates.jsonl (ruta que la fila conoce); nunca lo reescribe. La propia
+    corrida se excluye por sha + inicio. Extraído de gate.py como el resto de
+    este módulo; `GATES` se toma perezoso para no crear ciclo de import.
+    """
+    intervalo = _intervalo_gate(fila)
+    if intervalo is None or fila.get("modo") != "completa":
+        return False
+    try:
+        if intervalo[0] >= datetime.fromisoformat(VERDE_CORTE_FIX):
+            return False
+    except ValueError:
+        return False
+    gestion_dir = fila.get("gestion")
+    if not gestion_dir:
+        return False
+    try:
+        with open(os.path.join(gestion_dir, ".sesiones", _puerta().GATES), encoding="utf-8") as f:
+            filas = [f for f in (json.loads(l) for l in f if l.strip())
+                     if isinstance(f, dict) and f.get("modo") == "completa"]
+    except (OSError, ValueError):
+        return False
+    a, b = intervalo
+    for otra in filas:
+        if (otra.get("sha") == fila.get("sha")
+                and otra.get("inicio") == fila.get("inicio")):
+            continue
+        otro_iv = _intervalo_gate(otra)
+        if otro_iv and a <= otro_iv[1] and otro_iv[0] <= b:
+            return True
+    return False

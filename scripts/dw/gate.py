@@ -16,8 +16,9 @@ import time
 from .nucleo import _ancestor, _commit, _link_modules, git
 from .origen import _registrar_gate  # re-export: cierre.py y registro.py lo importan de aquí
 from .fallos import _RAN_RE, _RESUMEN_RE, _fallos_unittest  # re-export: cierre.py lo importa de aquí
-from .rojo import (_correr_rojo_sin_fix, _m_p_compartidos, _responde_cache_rojo, _soltar_candado_rojo,  # re-export: los tests usan dw_gate.*
-                   _tomar_candado_rojo, _veredicto_rojo_reutilizable)
+from .rojo import (_correr_rojo_sin_fix, _cruza_completa_pre_fix, _m_p_compartidos,  # re-export: los tests usan dw_gate.*
+                   _responde_cache_rojo, _soltar_candado_rojo, _tomar_candado_rojo,
+                   _veredicto_rojo_reutilizable, VERDE_CORTE_FIX)
 
 
 GATE_LOCK = "/private/tmp/verificar-commit.lock"
@@ -36,10 +37,11 @@ GATES = "gates.jsonl"
 
 
 def verde(fila: dict, *, exige_conteo: bool = True) -> bool:
-    """Único predicado de verde; una completa sin conteo no sirve de caché (M-566)."""
+    """Único predicado de verde; sin conteo ni cruce pre-fix sirve de caché (M-566, R2)."""
     return (fila.get("resultado") in ("ok", "ok-incremental") and bool(fila.get("sha"))
             and not (exige_conteo and fila.get("modo", "completa") == "completa"
-                     and "tests" in fila and fila["tests"] is None))
+                     and "tests" in fila and fila["tests"] is None)
+            and not _cruza_completa_pre_fix(fila))
 
 
 def _gate_sabe_contar(project: str) -> bool:
@@ -52,11 +54,15 @@ def _filas_gate(project: str) -> list:
     """Filas del proyecto en gates.jsonl; único lector (solo lectura)."""
     import gestion
     nombre = os.path.basename(os.path.abspath(project))
-    ruta = os.path.join(gestion.raiz_gestion(project), ".sesiones", GATES)
+    raiz = gestion.raiz_gestion(project)
+    ruta = os.path.join(raiz, ".sesiones", GATES)
     try:
         with open(ruta, encoding="utf-8") as f:
-            return [f for f in (json.loads(l) for l in f if l.strip())
-                    if isinstance(f, dict) and f.get("proyecto") == nombre]
+            filas = [f for f in (json.loads(l) for l in f if l.strip())
+                     if isinstance(f, dict) and f.get("proyecto") == nombre]
+        for fila in filas:
+            fila.setdefault("gestion", raiz)  # en memoria: gates.jsonl no se reescribe
+        return filas
     except (OSError, ValueError):
         return []
 
@@ -1128,8 +1134,8 @@ def _prs_tras_verde(project: str, sha: str) -> tuple:
         return None, []
     exige = _gate_sabe_contar(project)
     ultimo = next((f["sha"] for f in _filas_gate(project)
-                   if f.get("etapa") is None and verde(f, exige_conteo=exige)
-                   and f.get("tree") == arbol), None)
+                   if f.get("tree") == arbol and f.get("etapa") is None
+                   and verde(f, exige_conteo=exige)), None)
     try:
         if ultimo:
             subjects = git(project, "log", "--merges", "--format=%s",

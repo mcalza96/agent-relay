@@ -12,7 +12,9 @@ devuelto por el chokepoint, no del stdout global.
 import ast
 import contextlib
 import io
+import json
 import subprocess
+from datetime import datetime, timedelta
 import sys
 import tempfile
 import threading
@@ -116,6 +118,61 @@ class EstructuraSalidaPorHiloTest(unittest.TestCase):
                         envueltos.append(f"{ruta.name}:{nodo.lineno}")
         self.assertEqual(envueltos, [],
                          f"redirect_stdout global alrededor de _correr_en_temporal: {envueltos}")
+
+
+class VerdeCrucePreFixTest(unittest.TestCase):
+    """R2: verde() no reutiliza una completa anterior al fix con intervalo cruzado.
+
+    Las filas se escriben en un gates.jsonl temporal con su `gestion` (la ruta
+    que `_filas_gate` inyecta en producción); se calcula desde el archivo, sin
+    reescribirlo. Los timestamps son literales: con los fuentes base `verde`
+    acepta las dos filas cruzadas y estos tests fallan.
+    """
+
+    CONTEO = {"corridos": 3, "fallidos": 0, "errores": 0, "saltados": 0}
+    ANTES = "2026-11-25T14:00:00-03:00"   # anterior a e937d03 (15:37:17-03:00)
+    DESPUES = "2026-11-25T16:00:00-03:00"  # posterior al fix
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.gestion = Path(self.tmp.name) / "gestion"
+        (self.gestion / ".sesiones").mkdir(parents=True)
+        self.gates = self.gestion / ".sesiones" / dw_gate.GATES
+
+    def _fila(self, *, inicio, duracion_s, sha, resultado="ok", tests=None, **campos):
+        fila = {"proyecto": "app", "sha": sha, "inicio": inicio,
+                "duracion_s": duracion_s, "resultado": resultado, "modo": "completa",
+                "gestion": str(self.gestion),
+                "tests": self.CONTEO if resultado.startswith("ok") and tests is None else tests}
+        fila.update(campos)
+        with self.gates.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(fila, ensure_ascii=False) + "\n")
+        return fila
+
+    def test_completas_anteriores_cruzadas_no_son_verdes(self):
+        a = self._fila(inicio=self.ANTES, duracion_s=60, sha="a" * 40)
+        b = self._fila(inicio=(datetime.fromisoformat(self.ANTES)
+                               + timedelta(seconds=30)).isoformat(),
+                       duracion_s=60, sha="b" * 40)
+        self.assertFalse(dw_gate.verde(a))
+        self.assertFalse(dw_gate.verde(b))
+
+    def test_completas_anteriores_sin_cruce_siguen_siendo_verdes(self):
+        a = self._fila(inicio=self.ANTES, duracion_s=60, sha="a" * 40)
+        b = self._fila(inicio=(datetime.fromisoformat(self.ANTES)
+                               + timedelta(seconds=120)).isoformat(),
+                       duracion_s=60, sha="b" * 40)
+        self.assertTrue(dw_gate.verde(a))
+        self.assertTrue(dw_gate.verde(b))
+
+    def test_completas_posteriores_cruzadas_siguen_siendo_verdes(self):
+        a = self._fila(inicio=self.DESPUES, duracion_s=60, sha="a" * 40)
+        b = self._fila(inicio=(datetime.fromisoformat(self.DESPUES)
+                               + timedelta(seconds=30)).isoformat(),
+                       duracion_s=60, sha="b" * 40)
+        self.assertTrue(dw_gate.verde(a))
+        self.assertTrue(dw_gate.verde(b))
 
 
 if __name__ == "__main__":
