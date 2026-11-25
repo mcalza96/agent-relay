@@ -21,8 +21,13 @@ from integracion import integracion  # noqa: E402
 CANDADO_GLOBAL = True
 
 _REGLA_BASE = Path(frontera.__file__).read_text(encoding="utf-8")
-# La regla del head acepta también el prefijo T1 (M-1674); la instalada no.
-_REGLA_CON_T1 = _REGLA_BASE.replace('r"^(R[0-6])', 'r"^([RT][0-6])', 1)
+# La instalada puede traer T (M-1674: `R[0-6]|T[1-4]`) o no; armamos el par
+# sin T / con T con el replace en el sentido que corresponda (M-352).
+if "[RT]" in _REGLA_BASE:
+    _REGLA_CON_T1 = _REGLA_BASE
+    _REGLA_BASE = _REGLA_BASE.replace("[RT]", "R", 1)
+else:
+    _REGLA_CON_T1 = _REGLA_BASE.replace("R[0-6]", "[RT][0-6]", 1)
 assert _REGLA_CON_T1 != _REGLA_BASE, "la regla de prueba debe aceptar T1"
 
 # main paga la primera entrada; la segunda queda para que la base no esté vacía

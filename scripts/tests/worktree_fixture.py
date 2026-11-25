@@ -134,3 +134,125 @@ def registrar_pms(root, *pms):
     import json
     Path(root).mkdir(parents=True, exist_ok=True)
     (Path(root)/'.pm-sessions.json').write_text(json.dumps({pm: {'id': f'ses_fixture_{pm}'} for pm in pms}))
+
+
+# --- TESTS-TRINQUETE: marcador único, reloj simulado y duración por test. ---
+# El fixture común de arriba (plantilla creada una vez y clonada) se reusa tal
+# cual: aquí solo se agregan las herramientas que el test debe usar en vez de
+# lanzar procesos o dormir por su cuenta.
+
+_CRONOMETRO_MARCA = "SCRUM_TEST_CRONOMETRO_INSTALADO"
+
+_SITECUSTOMIZE = '''\
+import os as _os, importlib.util as _ilu
+_ruta = _os.environ.get("SCRUM_TEST_DURACIONES")
+_fuente = _os.environ.get("SCRUM_TEST_FUENTE_CRONOMETRO")
+if _ruta and _fuente:
+    try:
+        _spec = _ilu.spec_from_file_location("_trinquete_cronometro", _fuente)
+        if _spec and _spec.loader:
+            _mod = _ilu.module_from_spec(_spec)
+            _spec.loader.exec_module(_mod)
+            _mod.instalar_cronometro(_ruta)
+    except BaseException:
+        pass  # el puente es invisible: nada a stdout/stderr, veredicto intacto
+'''
+
+
+def entorno_cronometro(ruta):
+    """Extra_env para la suite: el intérprete importa `sitecustomize` del
+    PYTHONPATH al arrancar, antes de que unittest cargue el paquete de tests.
+    Así se envuelve `TestCase.run` sin tocar `scripts/tests/__init__.py`.
+    La fuente va por variable de entorno (ruta absoluta): no depende del cwd
+    del gate y cualquier fallo del puente queda silenciado en el sitecustomize.
+    """
+    import atexit
+    os.makedirs(os.path.dirname(ruta), exist_ok=True)
+    directorio = tempfile.mkdtemp(prefix="cronometro-")
+    with open(os.path.join(directorio, "sitecustomize.py"), "w", encoding="utf-8") as f:
+        f.write(_SITECUSTOMIZE)
+    atexit.register(shutil.rmtree, directorio, ignore_errors=True)
+    anterior = os.environ.get("PYTHONPATH")
+    pythonpath = directorio + (os.pathsep + anterior if anterior else "")
+    return {"PYTHONPATH": pythonpath, "SCRUM_TEST_DURACIONES": ruta,
+            "SCRUM_TEST_FUENTE_CRONOMETRO": str(Path(__file__).resolve())}
+
+
+def lento(motivo):
+    """Declara un test (o clase) que espera un proceso de verdad.
+
+    El motivo dice por qué no cabe en el presupuesto de 10 ms. Lo lee el gate
+    con `es_lento`, sin ejecutar el test.
+    """
+    if not motivo or not str(motivo).strip():
+        raise ValueError("lento('motivo'): el motivo es obligatorio")
+
+    def decorar(obj):
+        obj._lento = str(motivo).strip()
+        return obj
+    return decorar
+
+
+def es_lento(obj):
+    """Motivo del marcador `lento`, o None (método, clase o función)."""
+    return getattr(obj, "_lento", None)
+
+
+class RelojSimulado:
+    """Reloj que avanza cuando se le dice, sin `time.sleep` real."""
+
+    def __init__(self, inicio=0.0):
+        self._ahora = float(inicio)
+
+    def ahora(self):
+        return self._ahora
+
+    def avanzar(self, segundos):
+        self._ahora += float(segundos)
+
+    def dormir(self, segundos):
+        """Duerme simuladamente: mueve el reloj, no duerme el proceso."""
+        self.avanzar(segundos)
+
+    def esperar(self, listo, tope, paso=1.0):
+        """Espera a que `listo()` sea verdad con tope, sin dormir de verdad."""
+        limite = self._ahora + float(tope)
+        while not listo() and self._ahora < limite:
+            self.avanzar(min(float(paso), limite - self._ahora))
+        return bool(listo())
+
+
+def reloj_simulado(inicio=0.0):
+    return RelojSimulado(inicio)
+
+
+def instalar_cronometro(ruta=None):
+    """Único escritor de la duración por test.
+
+    Envuelve `TestCase.run` una vez por proceso y anota una fila JSON por test
+    en `ruta` (hermana de `gates.jsonl`). La activa el gate por
+    `SCRUM_TEST_DURACIONES`; sin la variable no hace nada.
+    """
+    ruta = ruta or os.environ.get("SCRUM_TEST_DURACIONES")
+    if not ruta or os.environ.get(_CRONOMETRO_MARCA):
+        return
+    import unittest
+    from datetime import datetime, timezone
+    original = unittest.TestCase.run
+
+    def cronometrado(self, result=None):
+        inicio = time.perf_counter()
+        try:
+            return original(self, result)
+        finally:
+            ms = round((time.perf_counter() - inicio) * 1000, 3)
+            fila = {"inicio": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                    "id": self.id(), "ms": ms}
+            try:
+                with open(ruta, "a", encoding="utf-8") as f:
+                    f.write(json.dumps(fila, ensure_ascii=False) + "\n")
+            except OSError:
+                pass  # no puede cambiar el veredicto del test
+
+    unittest.TestCase.run = cronometrado
+    os.environ[_CRONOMETRO_MARCA] = "1"
