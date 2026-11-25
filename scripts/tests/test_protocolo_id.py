@@ -9,7 +9,13 @@ ambos.
 import unittest
 from unittest import mock
 
-import tests  # noqa: E402  (el paquete instala el guard al importarse)
+try:
+    import tests  # noqa: E402  (el paquete instala el guard al importarse)
+except ImportError:  # módulo suelto desde scripts/tests/: `scripts/` no está en sys.path
+    import os
+    import sys
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    import tests  # noqa: E402
 
 
 class ProtocoloIdTest(unittest.TestCase):
