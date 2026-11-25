@@ -1,0 +1,244 @@
+"""Candados VIGIA-MEMORIA (decision del dueno 18:4x): hilo dentro de `drenar`,
+una muestra por pasada en `barrido`, sin proceso propio.
+
+- Con tabla doble, solo el grupo de 3 GB cuyo lider esta en el worktree de un
+  pedido vivo recibe `killpg`; dev, MCP, `serve`, daemon pty y el grupo de 3 GB
+  con lider fuera de worktree quedan intactos.
+- `muestrear` no lanza procesos y su lectura real cuesta p90 < 10 ms.
+- Dos `muestrear` en menos de 60 s escriben una sola fila, con append.
+- El hilo vive solo mientras `drenar` corre: un muestreo por gestion, sin
+  alias `vigia` ni worker en `gate_cola`, que sigue <= 1000 lineas.
+
+Sin sleep ni procesos reales: los dobles inyectan tabla, pedidos, death y
+correo; la unica medicion con reloj es la del lector sobre la tabla real.
+"""
+import builtins
+import contextlib
+import datetime
+import io
+import json
+import os
+import signal
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from unittest import mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, ".."))
+import barrido  # noqa: E402
+import gate_cola  # noqa: E402
+import inbox  # noqa: E402
+import lanzar  # noqa: E402  (precarga: el tripwire no debe confundir import)
+
+AHORA = datetime.datetime(2026, 11, 25, 10, 0, tzinfo=datetime.timezone.utc)
+
+
+def _fila(pid, pgid, cwd, mb, tiempo, nombre):
+    return {"pid": pid, "pgid": pgid, "ppid": 1, "cwd": cwd,
+            "huella_mb": mb, "tiempo_s": tiempo, "nombre": nombre}
+
+
+class VigiaTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.gestion = os.path.join(self.tmp.name, "gestion")
+        self.root = os.path.join(self.gestion, "inbox")
+        os.makedirs(self.root)
+        self.wt = os.path.join(self.tmp.name, "worktree-pedido")
+        os.makedirs(self.wt)
+        self.otro = os.path.join(self.tmp.name, "fuera")
+        os.makedirs(self.otro)
+        self.activos = [{"id": "pedido-1", "ticket": "T-X",
+                         "pm": "PM-calidad", "directory": self.wt}]
+        # El desbocado: lider en el worktree vivo, 3 GB. El resto intacto.
+        self.filas = [
+            _fila(100, 100, self.wt, 3072, 240, "pytest"),
+            _fila(101, 100, self.wt, 0, 240, "pytest-worker"),
+            _fila(200, 200, self.wt, 300, 900, "opencode-real"),
+            _fila(210, 210, self.wt, 200, 900, "mcp-servidor"),
+            _fila(300, 300, self.otro, 100, 900, "serve"),
+            _fila(400, 400, self.otro, 100, 900, "opencode-pty"),
+            _fila(500, 500, self.otro, 3072, 240, "pytest"),
+        ]
+        self.muertos = []
+        self.avisos = []
+
+    def _correr(self, *, ahora=None, filas=None):
+        """Muestrea con dobles; devuelve los cortes."""
+        con_matar = mock.patch.object(
+            barrido.os, "killpg",
+            side_effect=lambda pgid, sig: self.muertos.append((pgid, sig)))
+        con_activos = mock.patch.object(
+            lanzar, "_active_counts", return_value=(1, {}, self.activos))
+        con_avisar = mock.patch.object(
+            inbox, "send",
+            side_effect=lambda root, dest, tipo, texto: self.avisos.append(
+                (dest, tipo, texto)))
+        with con_matar, con_activos, con_avisar:
+            return barrido.muestrear(
+                self.gestion, filas=self.filas if filas is None else filas,
+                ahora=ahora or AHORA)
+
+    def _filas_log(self):
+        path = barrido.ruta_vigia(self.gestion)
+        if not os.path.exists(path):
+            return []
+        with open(path, encoding="utf-8") as f:
+            return [json.loads(l) for l in f if l.strip()]
+
+    def test_killpg_solo_al_grupo_desbocado_del_worktree_vivo(self):
+        cortes = self._correr()
+        self.assertEqual(self.muertos, [(100, signal.SIGKILL)])
+        self.assertEqual([c["pgid"] for c in cortes], [100])
+        self.assertEqual(len(self._filas_log()), 1)
+        self.assertEqual(self._filas_log()[0]["ticket"], "T-X")
+
+    def test_dev_mcp_serve_pty_y_fuera_de_worktree_intactos(self):
+        self._correr()
+        pgids = [pgid for pgid, _ in self.muertos]
+        for pgid in (200, 210, 300, 400, 500):
+            self.assertNotIn(pgid, pgids)
+        self.assertEqual(pgids, [100])
+
+    def test_aviso_al_pm_con_comando_huella_tiempo_y_pgid(self):
+        self._correr()
+        self.assertEqual(len(self.avisos), 1)
+        destino, tipo, texto = self.avisos[0]
+        self.assertEqual(destino, "PM-calidad")
+        self.assertEqual(tipo, "check")
+        for trozo in ("pgid 100", "pytest", "4 min", "3072 MB", "T-X"):
+            self.assertIn(trozo, texto)
+
+    def test_sin_pedido_vivo_no_corta(self):
+        self.activos.clear()
+        cortes = self._correr()
+        self.assertEqual(cortes, [])
+        self.assertEqual(self.muertos, [])
+        self.assertEqual(self._filas_log(), [])
+
+    def test_una_sola_lectura_de_la_tabla_por_pasada(self):
+        with mock.patch.object(barrido, "_procesos", return_value=self.filas) as lee, \
+                mock.patch.object(lanzar, "_active_counts",
+                                  return_value=(1, {}, self.activos)), \
+                mock.patch.object(barrido.os, "killpg"), \
+                mock.patch.object(inbox, "send"):
+            barrido.muestrear(self.gestion, ahora=AHORA)
+        lee.assert_called_once_with()
+
+    def test_muestrear_sin_procesos(self):
+        def _fuga(*_a, **_kw):
+            raise AssertionError("fuga: muestrear lanzo un proceso")
+        with mock.patch.object(subprocess, "run", side_effect=_fuga), \
+                mock.patch.object(subprocess, "Popen", side_effect=_fuga):
+            cortes = self._correr()
+        self.assertEqual([c["pgid"] for c in cortes], [100])
+
+    def test_lector_real_p90_menos_de_10_ms(self):
+        mediciones = []
+        for _ in range(12):
+            t0 = time.monotonic()
+            filas = barrido._procesos()
+            mediciones.append((time.monotonic() - t0) * 1000)
+        p90 = sorted(mediciones)[10]
+        self.assertLess(p90, 10, f"p90={p90:.2f} ms sobre {len(filas)} filas")
+
+    def test_dos_muestrear_en_menos_de_60s_escriben_una_fila_sin_reescribir(self):
+        modos = []
+        real_open = builtins.open
+
+        def _registra(*a, **kw):
+            modos.append(a[1] if len(a) > 1 else kw.get("mode", "r"))
+            return real_open(*a, **kw)
+
+        with mock.patch.object(builtins, "open", _registra):
+            self._correr()
+            self._correr(ahora=AHORA + datetime.timedelta(seconds=5))
+        self.assertEqual(len(self._filas_log()), 1)
+        self.assertNotIn("w", modos)
+        self.assertIn("a", modos)
+
+
+class HiloDrenadorTest(unittest.TestCase):
+    def test_hilo_vive_solo_mientras_avanzar_corre_la_suite(self):
+        eventos = []
+
+        class _Evento:
+            def __init__(self):
+                self.esperas = 0
+                self.parado = False
+
+            def wait(self, _intervalo):
+                self.esperas += 1
+                return False if self.esperas == 1 else True
+
+            def set(self):
+                self.parado = True
+
+        class _Hilo:
+            def __init__(self, target, name=None, daemon=None):
+                self.target = target
+
+            def start(self):
+                self.target()
+
+            def join(self, timeout=None):
+                eventos.append("join")
+
+        with mock.patch.object(gate_cola.threading, "Thread", _Hilo), \
+                mock.patch.object(gate_cola.threading, "Event", _Evento), \
+                mock.patch.object(gate_cola, "avanzar",
+                                  return_value=[("G-1", "ok")]) as avanza, \
+                mock.patch.object(barrido, "muestrear", return_value=[]) as muestrea:
+            hechos = gate_cola.drenar(["/gestion-falsa"])
+        self.assertEqual(hechos, [("G-1", "ok")])
+        avanza.assert_called_once_with("/gestion-falsa")
+        muestrea.assert_called_once_with("/gestion-falsa")
+        self.assertEqual(eventos, ["join"])
+
+    def test_hilo_se_detiene_aunque_avanzar_falle(self):
+        class _Evento:
+            def __init__(self):
+                self.parado = False
+
+            def wait(self, _intervalo):
+                return not self.parado
+
+            def set(self):
+                self.parado = True
+
+        class _Hilo:
+            def __init__(self, target, name=None, daemon=None):
+                self.target = target
+
+            def start(self):
+                pass
+
+            def join(self, timeout=None):
+                pass
+
+        with mock.patch.object(gate_cola.threading, "Thread", _Hilo), \
+                mock.patch.object(gate_cola.threading, "Event", _Evento), \
+                mock.patch.object(gate_cola, "avanzar",
+                                  side_effect=RuntimeError("boom")), \
+                mock.patch.object(barrido, "muestrear", return_value=[]):
+            salida = io.StringIO()
+            with contextlib.redirect_stderr(salida):
+                hechos = gate_cola.drenar(["/gestion-falsa"])
+        self.assertEqual(hechos, [])
+        self.assertIn("boom", salida.getvalue())
+
+    def test_sin_alias_ni_worker_y_tope_de_lineas(self):
+        texto = Path(gate_cola.__file__).read_text(encoding="utf-8")
+        self.assertFalse(hasattr(gate_cola, "vigia"))
+        self.assertFalse(hasattr(gate_cola, "worker_main"))
+        self.assertNotIn("def vigia(", texto)
+        self.assertLessEqual(len(texto.splitlines()), 1000)
+
+
+if __name__ == "__main__":
+    unittest.main()

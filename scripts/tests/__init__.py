@@ -144,6 +144,11 @@ def _popen_vigilado(self, *args, **kwargs):
     test = _actual["id"]
     if test and not _actual["integracion"]:
         clase = test.rsplit(".", 1)[0]
+        # PROTOCOLO-ID: invocado como paquete el id trae `tests.` y no calza
+        # con la lista histórica (`modulo.Clase`). Se quita solo ese prefijo
+        # aquí, en el punto de comparación; la lista no se toca.
+        if clase.startswith("tests."):
+            clase = clase[len("tests."):]
         if clase not in _PERMITIDOS:
             if _CENSO:
                 with open(_CENSO, "a", encoding="utf-8") as f:
