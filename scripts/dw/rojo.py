@@ -412,12 +412,20 @@ VERDE_CORTE_FIX = "2026-11-25T15:37:17-03:00"
 
 
 def _intervalo_gate(fila: dict):
-    """[inicio, inicio + duracion_s] de una fila, o None si no se puede calcular."""
+    """Intervalo de una fila, o None si no se puede calcular.
+
+    Antes del fix la fila restaba la espera de una corrida que ya la excluía,
+    así que su `duracion_s` puede ser 0: se suma `espera_s` para cubrir la
+    corrida completa (cota superior cuando duracion_s es 0). Después del fix
+    `duracion_s` ya es la corrida sola y no se suma nada.
+    """
     inicio, dur = fila.get("inicio"), fila.get("duracion_s")
     if not inicio or dur is None:
         return None
     try:
         a = datetime.fromisoformat(inicio)
+        if a < datetime.fromisoformat(VERDE_CORTE_FIX):
+            dur = float(dur) + float(fila.get("espera_s") or 0)
         return a, a + timedelta(seconds=float(dur))
     except (ValueError, TypeError, OverflowError):
         return None
