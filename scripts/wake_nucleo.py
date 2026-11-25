@@ -507,10 +507,9 @@ def worktrees(repo: str) -> list[str]:
 # politica comun (marca, aviso, salto, reencolado), sin texto de proveedor.
 
 CUOTA_PREFIJO = ".cuota-"
-# ASISTENTE-DUENO: destinatarios fijos salvo el asistente, que se antepone
-# en `atender_cuota` desde la configuración (`al_dueno.asistente`, default
-# `claude`): aquí no hay literal del buzón del asistente.
-CUOTA_DESTINATARIOS = (roles.po(),)
+# ASISTENTE-DUENO: el asistente se antepone en `atender_cuota` desde la
+# configuración (`al_dueno.asistente`, default `claude`); el PO se resuelve
+# al avisar (`roles.po()`), nunca al importar: un cambio de config rige ya.
 _CUOTA_ANOTADA: set[tuple] = set()  # una linea por episodio, no por buzón
 
 
@@ -606,7 +605,7 @@ def atender_cuota(root: str, harness: str, reanudar, sesiones=None,
         with open(ruta, "w", encoding="utf-8") as f:
             json.dump(marca, f, ensure_ascii=False)
         texto = texto_aviso_cuota(harness, reanudar, ids)
-        for dest in (al_dueno.asistente(root), *CUOTA_DESTINATARIOS):
+        for dest in (al_dueno.asistente(root), roles.po()):
             try:
                 enviar(root, dest, "cuota", texto)
             except Exception:
