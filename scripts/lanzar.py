@@ -120,6 +120,28 @@ def _rechazo_sin_guard(nombre: str) -> str | None:
             f"(la cubre {ticket}); no se lanza sin guard")
 
 
+def _rechazo_entrega_en_cola(root: str, candidate: dict, gestion: str | None = None) -> str | None:
+    """ENTREGA-EN-COLA-VIVA: no relanzar un ticket con entrega en la cola del gate.
+
+    El recibo lo escribe el gate al terminar; mientras la fila siga
+    `encolado`/`corriendo` el pedido esta vivo para el cupo. Nombrar el `G-…`
+    evita que el PM relance a ciegas mientras el gate espera su turno.
+    """
+    ticket = candidate.get("ticket")
+    if not ticket:
+        return None
+    import gate_cola  # perezoso: la cola no se abre fuera del tick
+    gestion = gestion or inbox._gestion_de(root) or os.path.dirname(os.path.abspath(root))
+    viva = next((p for p in gate_cola._leer(gestion)
+                 if p.get("tipo") == "entrega" and p.get("ticket") == ticket
+                 and p.get("estado") in gate_cola.VIVOS), None)
+    if viva is None:
+        return None
+    return (f"en cola, no reintentes: {ticket} tiene la entrega {viva['id']} "
+            f"esperando en la cola del gate ({viva.get('estado')}); "
+            "espera a que termine antes de relanzar")
+
+
 def _load_queue(root: str) -> list[dict]:
     qdir = qdir_of(root)
     out = []
@@ -315,6 +337,13 @@ def try_launch_one(root: str, opencode_bin: str | None = None, runner=None, db_p
             # crear el worktree: queda blocked y avisa al PM (misma forma que
             # el harness desconocido de arriba). opencode (PROPIO) no cambia.
             rechazo = _rechazo_sin_guard(candidate.get("harness") or PROPIO)
+            if rechazo is not None:
+                if candidate.get("status") != "blocked" or candidate.get("error") != rechazo:
+                    candidate.update(status="blocked", error=rechazo)
+                    inbox.write_request(candidate["_path"], candidate)
+                    _notify_launch_error(root, candidate, rechazo)
+                continue
+            rechazo = _rechazo_entrega_en_cola(root, candidate, gestion)
             if rechazo is not None:
                 if candidate.get("status") != "blocked" or candidate.get("error") != rechazo:
                     candidate.update(status="blocked", error=rechazo)
