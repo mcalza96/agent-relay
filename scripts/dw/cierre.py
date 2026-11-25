@@ -776,18 +776,18 @@ _RECHAZOS_MERGE = (("sin-gate", "sin-gate"), ("candados", "candados"),
                    ("head-atrasado", "head|ahead|reubica"), ("cola", "cola"), ("tope", "tope"))
 
 
-def _rechazo_merge(exc: BaseException, entry, data, pr, head) -> None:
-    """Fila `mergear`/`rechazo` con clave corta y detalle; best-effort, sin cambiar el rechazo."""
-    detalle = str(exc)
-    motivo = next((c for c, p in _RECHAZOS_MERGE if re.search(p, detalle, re.I)), "error")
-    proyecto = (entry or {}).get("project")
-    if not proyecto:
-        return
-    _registrar_gate(proyecto, {
-        "inicio": datetime.now().astimezone().isoformat(timespec="seconds"),
-        "proyecto": os.path.basename(os.path.abspath(proyecto)),
-        "pr": (data or {}).get("pr", pr), "sha": head or (data or {}).get("pr_head"),
-        "etapa": "mergear", "resultado": "rechazo", "motivo": motivo, "detalle": detalle})
+def _rechazo_merge(exc: BaseException, entry, data, pr, head, root) -> None:
+    """Fila `mergear`/`rechazo`; resuelve el proyecto sin `entry` (línea y sin pedido)."""
+    detalle = str(exc); motivo = next((c for c, p in _RECHAZOS_MERGE if re.search(p, detalle, re.I)), "error")
+    proyecto = (entry or {}).get("project") or (data or {}).get("project")
+    if not proyecto:  # recibo del pedido de la PR: el mismo dato que usa `_mergear_linea`
+        proyecto = next((p for i in _pedidos_de_pr(root, pr) if (p := json.loads(receipt(root, i).read_text()).get("project"))), None)
+    if not proyecto: import proyectos; proyecto = next((r for r, d in proyectos.leer().items() if d.get("gestion") and os.path.realpath(d["gestion"]) == os.path.realpath(os.path.dirname(os.path.abspath(root)))), None)
+    if not proyecto: print(f"rechazo de merge PR #{pr}: sin proyecto; no se registra la fila del gate", file=sys.stderr); return
+    _registrar_gate(proyecto, dict(inicio=datetime.now().astimezone().isoformat(timespec="seconds"),
+        proyecto=os.path.basename(os.path.abspath(proyecto)), pr=(data or {}).get("pr", pr),
+        sha=head or (data or {}).get("pr_head"), etapa="mergear", resultado="rechazo",
+        motivo=motivo, detalle=detalle))
 
 
 def mergear(root: str, request_id: str | None, pr: int | None, db_path: str,
@@ -835,7 +835,7 @@ def mergear(root: str, request_id: str | None, pr: int | None, db_path: str,
                                                  candados_ok=candados_ok, merge_auto=merge_auto,
                                                  head=head, pr=number, request_id=request_id)
         except (ValueError, OSError, KeyError) as exc:
-            _rechazo_merge(exc, locals().get("entry"), locals().get("data"), pr, head)
+            _rechazo_merge(exc, locals().get("entry"), locals().get("data"), pr, head, root)
             raise
         return _cerrar_merge_pedido(root, request_id, entry, data, number, sha,
                                     db_path, candados_ok)

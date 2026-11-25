@@ -191,6 +191,79 @@ export function enforceSkillInstalada(root, event) {
 }
 
 
+// STATUS-SOLO-STATUSPY (2026-11-24, candado complemento de GESTION-COMMITEADA):
+// el único escritor del tablero es `scripts/status.py`. La red real que recupera
+// lo que se pierde es GESTION-COMMITEADA; aquí solo se frena la escritura directa
+// a `epic-*/STATUS.md` con Edit, Write o un shell que redirija / abra para
+// escribir / haga `sed -i`. La regla vive UNA vez, junto a DESTRUCTIVO: el guard
+// de opencode y el hook PreToolUse de claude la llaman con el mismo evento.
+// Detección por patrón (límite declarado en el ticket): no interpreta el shell,
+// solo sus segmentos; menciones y lecturas (cat, grep, sed -n) pasan.
+const RUTA_STATUS = /(?:^|\/)epic-[^/\s"'`<>|;&]+?\/STATUS\.md$/;
+
+export function esRutaStatus(path) {
+  return RUTA_STATUS.test(String(path || "").replace(/\\/g, "/"));
+}
+
+function rutasStatus(texto) {
+  const fx = /epic-[^\s"'`<>|;&]+?\/STATUS\.md/g;
+  return [...String(texto).matchAll(fx)].map(m => m[0]);
+}
+
+// Devuelve el fragmento que disparó, o null. `status.py` es la única excepción:
+// su invocación se permite, pero una redirección propia a un STATUS sí se frena.
+export function statusSoloStatuspy(cmd, workdir = "") {
+  const efectivo = String(cmd || "").split("<<")[0];
+  for (const palabras of shellSegments(efectivo)) {
+    const texto = palabras.join(" ");
+    if (!rutasStatus(texto).length) continue;
+    const recorte = texto.slice(0, 120);
+    for (const m of texto.matchAll(/(?:^|\s)(?:&?\d*)?>>?\s*([^\s;&|]+)/g)) {
+      if (rutasStatus(m[1]).length) return recorte;
+    }
+    const bases = palabras.map(w => basename(w));
+    if (bases.includes("status.py")) continue;
+    if (bases.includes("tee")) return recorte;
+    if (bases.includes("sed") && palabras.some(w => /(?:^|\s)-[^\s]*i/.test(w))) return recorte;
+    if (/\bopen\s*\(/.test(texto) && /['"][wax+]+['"]/.test(texto)) return recorte;
+    if (/\.(?:write_text|write_bytes|write)\s*\(/.test(texto)) return recorte;
+  }
+  return null;
+}
+
+export function statusSoloStatuspyEvento(event) {
+  const tool = String(event?.tool || "").toLowerCase();
+  if (tool === "write" || tool === "edit") {
+    const path = event.input?.path || event.input?.filePath || event.input?.file_path;
+    return esRutaStatus(path) ? String(path) : null;
+  }
+  if (tool === "shell" || tool === "bash") {
+    return statusSoloStatuspy(event.input?.command || "", event.input?.workdir || "");
+  }
+  return null;
+}
+
+// El hook PreToolUse de claude entrega {tool_name, tool_input, cwd, session_id}.
+// Traducirlo al evento del guard también vive aquí: el hook no tiene lógica propia.
+export function eventoDesdeClaude(payload) {
+  const nombre = String(payload?.tool_name || "").toLowerCase();
+  const tool = ["shell", "bash", "edit", "write"].includes(nombre) ? nombre : "";
+  if (!tool) return null;
+  const input = Object.assign({}, payload.tool_input || {});
+  if ((tool === "shell" || tool === "bash") && payload.cwd && !input.workdir) input.workdir = payload.cwd;
+  return { tool, input, sessionID: payload.session_id || "unknown" };
+}
+
+export function enforceStatusSoloStatuspy(root, event) {
+  const disparo = statusSoloStatuspyEvento(event);
+  if (disparo === null) return;
+  logBloqueo(root, event.sessionID || "unknown", String(disparo), "status-solo-statuspy");
+  throw new Error(`bloqueado: status-solo-statuspy (${disparo.replace(/"/g, "'")}). ` +
+    "El tablero lo escribe solo `python3 scripts/status.py marcar <raíz> <ticket> <estado>`. " +
+    "La red para recuperar lo que se pierda es GESTION-COMMITEADA.");
+}
+
+
 // 2026-11-13: el dev de SIM-289 firmó una cookie de sesión del dueño con el secreto de auth y
 // sacó capturas contra producción; otros cinco scripts captura-*.ts hacían lo mismo. Un dev no
 // verifica con login: se lo pasa al PO, que levanta un localhost para el dueño. Se mira el

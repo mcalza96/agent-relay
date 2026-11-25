@@ -128,6 +128,7 @@ REGLAS_GUARD = frozenset({
     "git-cierre-administrado", "integrar-a-main", "pm-sesion-directa",
     "mensaje-dolar", "skill-instalada", "sesion-solo-po", "error-plugin",
     "question", "sesion-relevada", "publicar-solo-dueno", "mergear-solo-po",
+    "status-solo-statuspy",
 })
 
 
