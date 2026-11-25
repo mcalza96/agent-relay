@@ -566,10 +566,11 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         avisos = inbox.messages(str(self.root), 'PO')
         self.assertEqual(len(avisos), 1)
         texto = avisos[0].text
-        for parte in ('PR listo para revisión', e['id'], 'Qué mirar con sesión: - el feed en /simulador',
-                      'Decisiones fuera del ticket: - jszip pasa a dependencia directa',
-                      f'preview {self.root} --pr 1', f'[pr:owner/app#1@{sha}]'):
+        for parte in ('PR #1', e['id'].split('--')[0], 'ver reporte T-1.md',
+                      'decisiones: - jszip pasa a dependencia directa', f'[pr:owner/app#1@{sha}]'):
             self.assertIn(parte, texto)
+        self.assertLessEqual(len(texto), 300)
+        self.assertNotIn('Qué mirar con sesión', texto)
         self.assertNotIn('Logbook', texto)
         self.assertTrue(pr_watch._already_delivered(self.root, f'[pr:owner/app#1@{sha}]'))
         self.register_pr(e, sha)

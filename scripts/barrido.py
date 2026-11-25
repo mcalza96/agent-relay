@@ -10,6 +10,8 @@ envían dos veces. El adapter solo aporta sus pasos propios (reap, pty):
 """
 from __future__ import annotations
 
+import json
+from pathlib import Path
 import os
 import sys
 
@@ -209,33 +211,114 @@ def restos_de_lineas(root: str, repo: str) -> list[str]:
     return restos
 
 
-def _avisar_restos(root: str, repo: str) -> list[str]:
-    """Avisa al PO con los restos de líneas, una sola vez por conjunto.
+def items_nuevos(vistos: dict, buzon: str, claves: list[str]) -> list[str]:
+    """De `claves`, solo las que no estaban en el aviso anterior a `buzón`.
 
-    El barrido corre cada 2 min: sin firma, el mismo aviso llegaría cientos de
-    veces. Solo se re-avisa cuando la lista cambia (igual que `[oportunidades]`
-    con `.check-estado.json`).
+    El dedup pasa a ser por ítem: se guarda la lista actual, no una firma de la
+    lista, así un ítem nuevo se nombra sin arrastrar los fijos. Si un ítem
+    desaparece, deja de contar como avisado (igual que el dedup de lista).
+    """
+    actuales = list(dict.fromkeys(claves))
+    anteriores = set(vistos.get(buzon) or ())
+    nuevos = [c for c in actuales if c not in anteriores]
+    vistos[buzon] = actuales
+    return nuevos
+
+
+
+
+
+
+_TOPE_AVISO_PR = 300  # AVISOS-CORTOS: una línea, con la URL incluida
+
+
+def _gate_resumen(project: str, pr: int, head: str) -> str:
+    """`gate <resultado> <corridos>/<fallidos>/<errores>` de la fila del head.
+
+    Sin fila legible, `gate sin fila`: el aviso nunca inventa un resultado.
+    """
+    import gestion
+    ruta = Path(gestion.raiz_gestion(project), ".sesiones", "gates.jsonl")
+    try:
+        filas = [json.loads(l) for l in ruta.read_text(encoding="utf-8").splitlines() if l.strip()]
+    except (OSError, ValueError):
+        return "gate sin fila"
+    nombre = os.path.basename(os.path.abspath(project))
+    fila = next((f for f in reversed(filas)
+                 if f.get("proyecto") == nombre and f.get("pr") == pr
+                 and f.get("sha", f.get("head")) == head and isinstance(f.get("tests"), dict)), None)
+    if fila is None:
+        return "gate sin fila"
+    t = fila["tests"]
+    return (f"gate {fila.get('resultado') or '?'} "
+            f"{t.get('corridos', 0)}/{t.get('fallidos', 0)}/{t.get('errores', 0)}")
+
+
+def linea_aviso_pr(entry: dict, data: dict, *, firmas: list[str], reporte: Path | None,
+                    decisiones: str | None, atrasada: str | None, token: str, alcance: str,
+                    mirar: str | None = None, root: str | None = None) -> str:
+    """El cuerpo de la línea; el `[encargo]` lo pone quien llama (AST del gate)."""
+    url = f"https://github.com/{data['pr_repo']}/pull/{data['pr']}"
+    head = data["pr_head"][:12]
+    ticket = entry.get("ticket") or entry["id"].split("--")[0]
+    partes = [f"PR #{data['pr']}", head, ticket, f"PM {entry.get('pm') or '?'}",
+              _gate_resumen(entry.get("project") or "", data["pr"], data["pr_head"]),
+              f"firma {'+'.join(firmas)}", alcance, f"ver reporte {reporte or '?'}", url]
+    if decisiones:
+        partes.append(f"{'Decisiones fuera del ticket' if mirar else 'decisiones'}: {decisiones}")
+    if atrasada:
+        partes.append(atrasada)
+    if mirar:  # heredado: conserva las tres citas, sin tope de 300
+        partes[:0] = ["PR listo para revisión:"]
+        partes.append(f"Qué mirar con sesión: {mirar}")
+        if root is not None:
+            partes.append(f"Preview: python3 {Path(__file__).resolve()} preview {root} --pr {data['pr']}")
+    partes.append(token)
+    texto = " ".join(partes)
+    if not mirar:
+        for viejo, nuevo in ((f" {alcance}", ""),
+                             (str(reporte), reporte.name) if reporte else ("\0", "\0"),
+                             (f" decisiones: {decisiones}", ""), (head, head[:7])):
+            if len(texto) > _TOPE_AVISO_PR:
+                texto = texto.replace(viejo, nuevo, 1)
+        if len(texto) > _TOPE_AVISO_PR:
+            cola = f"{url} {token}"
+            texto = texto[:max(0, _TOPE_AVISO_PR - len(cola) - 1)].rstrip() + " " + cola
+    return texto[:_TOPE_AVISO_PR] if not mirar else texto
+
+
+def _avisar_restos(root: str, repo: str) -> list[str]:
+    """Avisa al PO solo de los restos de líneas nuevos desde el aviso anterior.
+
+    El barrido corre cada 2 min: sin dedup por ítem, el mismo aviso llegaría
+    cientos de veces y uno nuevo arrastraría todos los fijos. La marca guarda
+    la lista anterior por buzón (`items_nuevos`), no el texto completo.
     """
     restos = restos_de_lineas(root, repo)
     marca = os.path.join(root, _RESTOS_AVISO)
-    texto = "[aviso] restos del ciclo de lineas (no se borra solo):\n" + "\n".join(f"- {r}" for r in restos) if restos else ""
+    buzon = roles.po(root)
+    vistos: dict = {}
     try:
-        previo = open(marca, encoding="utf-8").read()
-    except OSError:
-        previo = None
-    if texto == (previo or ""):
-        return []
+        with open(marca, encoding="utf-8") as f:
+            datos = json.loads(f.read())
+        if isinstance(datos, dict):
+            vistos = datos
+    except (OSError, ValueError):
+        pass
+    nuevos = items_nuevos(vistos, buzon, restos)
     try:
-        if texto:
+        if restos:
             with open(marca, "w", encoding="utf-8") as f:
-                f.write(texto)
-        elif previo is not None:
+                json.dump(vistos, f)
+        elif os.path.isfile(marca):
             os.remove(marca)
     except OSError:
         pass
-    if not restos:
+    if not nuevos:
         return []
-    inbox.send(root, roles.po(root), "barrido", texto)
+    texto = ("[aviso] restos del ciclo de lineas (no se borra solo):\n"
+             + "\n".join(f"- {r}" for r in nuevos))
+    inbox.send(root, buzon, "barrido", texto)
     return restos
 
 
