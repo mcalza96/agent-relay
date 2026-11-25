@@ -67,6 +67,18 @@ def worktrees(repo: str) -> list[str]:
     return paths[1:]  # the first one is the main worktree
 
 
+def locked(repo: str, path: str) -> bool:
+    """True si git tiene candado sobre ese worktree (`locked` en worktree list --porcelain)."""
+    out = git(repo, "worktree", "list", "--porcelain").stdout
+    target = os.path.realpath(path)
+    for block in out.split("\n\n"):
+        lines = block.splitlines()
+        if lines and lines[0].startswith("worktree "):
+            if os.path.realpath(lines[0][len("worktree "):]) == target:
+                return any(l.startswith("locked") for l in lines[1:])
+    return False
+
+
 def in_use() -> set[str]:
     """Directories some process has as its cwd (lsof; empty if it is missing)."""
     try:
@@ -151,7 +163,8 @@ def reap(repo: str, base: str, busy: set[str], older: float, now: float | None =
     done = []
     for path in worktrees(repo):
         meta = dev_worktree.metadata(path)
-        if meta and not dev_huerfano(meta):
+        huerfano = bool(meta) and dev_huerfano(meta)
+        if meta and not huerfano:
             done.append(f"kept {path}: entrega aislada pendiente de cierre verificado")
             continue
         try:
@@ -177,6 +190,13 @@ def reap(repo: str, base: str, busy: set[str], older: float, now: float | None =
                                         else conserve(repo, path))
             except RuntimeError as e:
                 done.append(f"FAILED {path}: {e}")
+                continue
+        # El candado de un dev protege una integracion pendiente: solo se levanta
+        # para el huergano sin recibo, despues de conservar su trabajo y antes de borrar.
+        if huerfano and not dry and locked(repo, path):
+            u = git(repo, "worktree", "unlock", path)
+            if u.returncode != 0:
+                done.append(f"FAILED {path}: {u.stderr.strip()}")
                 continue
         r = None if dry else git(repo, "worktree", "remove", "--force", path)
         if r is not None and r.returncode != 0:
