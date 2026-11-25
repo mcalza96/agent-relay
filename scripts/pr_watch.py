@@ -233,15 +233,16 @@ def pedidos_vivos_por_linea(root: str) -> dict[str, list[dict]]:
     """Única unión `launch_records` × nombre de línea, con pedidos vivos.
 
     Un registro cuenta solo si su pedido sigue vivo. Con recibo, basta que su
-    `status` no sea final (`RECIBO_FINAL`). Sin recibo, basta con que el dev
-    siga vivo según la MISMA fuente del cupo (`lanzables._activos`):
-    `vivo_para(estado_pedido(entry, root), cupo=True)`, o con que su worktree
-    administrado (`directory`) siga existiendo (PEDIDO-CON-WORKTREE): el
-    directorio se retira solo al cerrar/descartar, sin criterio de tiempo. El
-    cupo (`vivo_para`/`estado_pedido`) no cambia. Sin worktree ni proceso, un
-    intento muerto sin entregar deja de contar (PEDIDO-SIN-RECIBO). La comparten
-    `lanzables` (solape de Files) y `lineas_quietas` (actividad de la línea),
-    para que un nombre reabierto no herede pedidos muertos (SOLAPE-SIN-HISTORIA).
+    `status` no sea final (`RECIBO_FINAL`). Sin recibo, rige UN SOLO criterio,
+    la MISMA fuente del cupo (`lanzables._activos`):
+    `vivo_para(estado_pedido(entry, root), cupo=True)`. Ese predicado ya cubre
+    el arranque (pedido lanzado, sin fila de sesión aún: `activas` lo cuenta)
+    y retira al pedido muerto sin entregar (PEDIDO-SIN-RECIBO). La existencia
+    del worktree (`directory`) NO da vida: se retiene tras el cierre y dejaría
+    110 pedidos terminales bloqueando líneas y solapando Files (regresión de
+    la PR 365, PEDIDO-VIVO-UNICO). La comparten `lanzables` (solape de Files)
+    y `lineas_quietas` (actividad de la línea), para que un nombre reabierto
+    no herede pedidos muertos (SOLAPE-SIN-HISTORIA).
     """
     from wake_nucleo import estado_pedido, vivo_para  # perezoso: wake_nucleo importa inbox
     por_linea: dict[str, list[dict]] = {}
@@ -262,14 +263,10 @@ def pedidos_vivos_por_linea(root: str) -> dict[str, list[dict]]:
                 pass  # recibo ilegible: no se demuestra vida final, rige el dev
         if isinstance(recibo, dict) and recibo.get("status") in RECIBO_FINAL:
             continue
-        # Sin recibo, «el dev corre» ya no se supone: lo decide el cupo, o un
-        # worktree administrado que sigue en pie (PEDIDO-CON-WORKTREE). Su
-        # directorio se retira solo al cerrar/descartar: basta con que exista,
-        # sin criterio de tiempo. El cupo (vivo_para/estado_pedido) no cambia.
-        if not con_recibo and not (
-            vivo_para(estado_pedido(entry, root), cupo=True)
-            or os.path.isdir(entry.get("directory") or "")
-        ):
+        # Sin recibo, «el dev corre» lo decide UN solo predicado: el cupo.
+        # `estado_pedido` ya mira la sesión/claim del arranque; el worktree no
+        # se consulta (PEDIDO-VIVO-UNICO: su existencia no prueba vida).
+        if not con_recibo and not vivo_para(estado_pedido(entry, root), cupo=True):
             continue
         por_linea.setdefault(nombre, []).append(entry)
     return por_linea
