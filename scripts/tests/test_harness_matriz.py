@@ -89,13 +89,18 @@ FOTO_PENDIENTES = {
        for nombre in ("claude", "codex", "falso", "opencode") for cap in _NUEVAS},
     **{("claude", cap): "PARIDAD-CLAUDE" for cap in _PROMOVIDAS_CAP},
 }
+# Decisión del dueño 2026-11-25 (M-1825, enmienda M-1827): `codex exec` corre
+# por turno, sin app-server persistente; interrumpir un turno y leer preguntas
+# pendientes requieren ese cliente. SOLO estas dos claves pueden pasar de
+# `pendiente` a `no-soporta`; cualquier otra `no-soporta` sigue siendo rojo.
+NO_SOPORTA_APROBADAS = {("codex", harness.INTERRUMPIR), ("codex", harness.PREGUNTAS)}
 
 
 def chequear_foto(matrices):
-    """Sube la foto: pendiente -> verificado, nunca al revés ni otro ticket.
+    """Sube la foto: pendiente -> verificado (o no-soporta aprobada), nunca al revés.
 
     Lanza AssertionError ante cualquier pendiente nueva, cambio de ticket,
-    retroceso de una promovida o promoción a un estado que no es verificado.
+    retroceso de una promovida o promoción a un estado no permitido.
     """
     actuales = {(nombre, cap): reg["ticket"]
                 for nombre, matriz in matrices.items()
@@ -111,8 +116,11 @@ def chequear_foto(matrices):
                        if FOTO_PENDIENTES.get(k) != ticket)
     if cambiadas:
         raise AssertionError(f"ticket cambiado: {cambiadas}")
+    aprobadas = {k for k in NO_SOPORTA_APROBADAS
+                 if matrices[k[0]][k[1]]["estado"] == "no-soporta"}
     ilegales = sorted(k for k in FOTO_PENDIENTES
                       if k not in actuales and k not in PROMOVIDAS
+                      and k not in aprobadas
                       and matrices[k[0]][k[1]]["estado"] != "verificado")
     if ilegales:
         raise AssertionError(f"pendiente promovida a estado invalido: {ilegales}")
@@ -138,7 +146,7 @@ class AsertoresHeredadosTest(unittest.TestCase):
         claude = harness.cargar(adapters, "claude").CAPACIDADES
         self.assertEqual(claude[harness.INTERRUMPIR]["estado"], "verificado")
         codex = harness.cargar(adapters, "codex").CAPACIDADES
-        self.assertEqual(codex[harness.INTERRUMPIR]["ticket"], "PARIDAD-CODEX")
+        self.assertEqual(codex[harness.INTERRUMPIR]["estado"], "no-soporta")
         self.assertEqual(codex[harness.GUARD]["ticket"], "GUARD-CODEX")
 
 
@@ -263,7 +271,7 @@ class CliTest(unittest.TestCase):
         texto = out.getvalue()
         self.assertEqual(rc, 0)
         self.assertIn("capacidad | claude | codex | falso | opencode", texto)
-        self.assertIn("pendiente PARIDAD-CODEX", texto)
+        self.assertIn("no-soporta", texto)
         self.assertIn("pendiente GUARD-PUERTO", texto)
         self.assertIn("pendiente HARNESS-MATRIZ-F2", texto)
 
@@ -385,6 +393,17 @@ class FotoPendientesTest(unittest.TestCase):
         m["claude"][harness.BASICA] = {"estado": "pendiente", "ticket": "PARIDAD-CLAUDE"}
         with self.assertRaisesRegex(AssertionError, "pendientes nuevas"):
             chequear_foto(m)
+
+    def test_no_soporta_fuera_de_la_lista_aprobada_sigue_rojo(self):
+        base = self._matrices()
+        # M-1827: la enmienda cubre SOLO las dos de codex aprobadas por el dueño.
+        # Un `no-soporta` en cualquier otra clave de la foto sigue siendo rojo.
+        for adapter, cap in (("codex", harness.GUARD), ("codex", harness.BORRAR)):
+            with self.subTest(adapter=adapter, cap=cap):
+                m = copy.deepcopy(base)
+                m[adapter][cap] = {"estado": "no-soporta", "motivo": "motivo de prueba"}
+                with self.assertRaisesRegex(AssertionError, "estado invalido"):
+                    chequear_foto(m)
 
 
 class OpencodeRespaldoSinPathTest(unittest.TestCase):
