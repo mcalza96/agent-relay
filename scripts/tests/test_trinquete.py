@@ -63,6 +63,18 @@ class TrinqueteTest(unittest.TestCase):
         self.assertEqual(self.suite(log, self.file(""), *args), 1)
 
 
+    def test_colored_output_is_read_like_plain(self):
+        # G-47 costos 2026-11-25: vitest con color (FORCE_COLOR en el entorno del gate)
+        # escribe "\x1b[2m Test Files \x1b[22m..." y " \x1b[31mFAIL\x1b[39m  x"; sin
+        # quitar los códigos ANSI el resumen no matchea y se rechaza una suite completa.
+        e = "\x1b"
+        log = (f" {e}[41m{e}[1m FAIL {e}[22m{e}[49m  a.test.ts > caso viejo\n"
+               f" FAIL  a.test.ts > caso viejo\n"
+               f"{e}[2m Test Files {e}[22m {e}[1m{e}[31m1 failed{e}[39m{e}[22m (1)\n")
+        args = ["--fail-re", r"^ FAIL  (.*)$", "--summary-re", r"^ Test Files  "]
+        self.assertEqual(self.suite(log, self.file("a.test.ts > caso viejo\n"), *args), 0)
+        self.assertEqual(self.suite(log, self.file(""), *args), 1)
+
 @salta_en_rapido
 class PrePushTest(unittest.TestCase):
     def git(self, cwd, *args):
