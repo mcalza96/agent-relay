@@ -133,6 +133,18 @@ class FronteraTest(unittest.TestCase):
             self.assertIn(("R2", "scripts/wrapper.py", "opencode"), v)
             self.assertIn(("R2", "scripts/run.py", "opencode"), v)
 
+    def test_marca_varias_palabras_viola_por_tokens_contiguos(self):
+        """R3: `session_v2` se tokeniza y viola si sus tokens salen juntos."""
+        temp, raiz, _ = _arbol()
+        with temp:
+            marca = raiz / "adapters" / "sesiones" / "harness.py"
+            marca.parent.mkdir(parents=True)
+            marca.write_text("MARCAS = ('session_v2',)\n", encoding="utf-8")
+            (raiz / "scripts" / "sesiones.py").write_text(
+                "from session_v2 import filas\n", encoding="utf-8")
+            v = frontera.violaciones(raiz)
+            self.assertIn(("R2", "scripts/sesiones.py", "session_v2"), v)
+
     def test_excepcion_muerta_falla(self):
         deuda = {("R4", "adapters/a/wake.py", "ya_no_existe"): "WAKE-ADAPTER-FINO"}
         faltan, muertas = frontera.conciliar(deuda, set())
