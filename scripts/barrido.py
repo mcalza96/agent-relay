@@ -686,6 +686,32 @@ def atender_marcas_correo(root: str) -> list[str]:
     return atendidas
 
 
+def verificar_harnesses(repo: str, *, correr=None, humo=None, crear=None,
+                        gestion_dir=None) -> list[str]:
+    """F2: humo por capacidad SOLO si cambio la version del binario.
+
+    `correr`, `humo` y `crear` son los dobles de los candados. Nunca corre en
+    el gate: la suite fija `gestion.TEST_REPO_ENV` y aqui se sale sin lanzar
+    ningun proceso. El estado se escribe en `<gestion>/.sesiones/`.
+    """
+    if os.environ.get(gestion.TEST_REPO_ENV, "").strip():
+        return []
+    root = wake_nucleo.mailbox_root(repo)
+    gestion_dir = gestion_dir or os.path.dirname(os.path.abspath(root))
+    adapters = os.path.abspath(os.path.join(os.path.dirname(__file__), "../adapters"))
+    salidas = []
+    for nombre in harness.registrados(adapters):
+        try:
+            rc = harness.verificar_si_cambio(nombre, adapters, gestion=gestion_dir,
+                                             correr=correr, humo=humo, crear=crear)
+        except (OSError, ValueError, LookupError) as exc:
+            salidas.append(f"{nombre}: verificacion: error ({exc})")
+            continue
+        if rc is not None:
+            salidas.append(f"{nombre}: verificacion: {'ok' if rc == 0 else 'pendiente'}")
+    return salidas
+
+
 def barrer(repo: str) -> list[str]:
     repo = wake_nucleo.repo_arg(repo)
     root = wake_nucleo.mailbox_root(repo)
@@ -706,6 +732,7 @@ def barrer(repo: str) -> list[str]:
         por_harness.setdefault(nombre, []).append(pm)
 
     salidas = _sincronizar_skill(root)  # una vez por pasada, no por proyecto
+    salidas.extend(verificar_harnesses(repo))
     for nombre, buzones in sorted(por_harness.items()):
         modulo = harness.cargar(adapters, nombre)
         h = modulo.crear(root)
