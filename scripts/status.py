@@ -169,7 +169,12 @@ def estado_derivado(ticket: str, gr: str, root: str | None = None) -> str:
     if escrito in MANUALES:
         return escrito
     root = root or _root(gr)
-    entregas = recibos(ticket, root)
+    # Un recibo terminal sin entrega en main (descartado, superseded) no decide
+    # el vigente ni cuenta como parte. La definición de estados finales es la
+    # constante del núcleo: no se duplica aquí. `closed` en main sí es entrega.
+    entregas = [e for e in recibos(ticket, root)
+                if not (e[1].get("status") in wake_nucleo.ENTREGA_TERMINAL
+                        and not en_main(e[1]))]
     vivos = []
     ids = {pid for pid, _, _ in entregas}
     import inbox  # perezoso: inbox importa status
