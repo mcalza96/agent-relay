@@ -127,7 +127,6 @@ class FronteraOkRegistroTest(unittest.TestCase):
             mock.patch.object(pr_watch, "pull_identity", return_value={"pr_head": HEAD}),
             mock.patch.object(inbox, "launch_lock", return_value=contextlib.nullcontext()),
             mock.patch.object(dw_aprobaciones, "_sesion_firma", return_value=None),
-            mock.patch.object(dw_registro, "_mover_fila_reported", return_value=None),
             mock.patch.object(dw_registro, "_avisar_pr_al_po", return_value=None),
             mock.patch.object(dw_frontera_pr, "git", side_effect=self.git_frontera),
             mock.patch.object(dw_frontera_pr, "_commit", side_effect=lambda _p, r: r),
