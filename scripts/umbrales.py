@@ -118,6 +118,10 @@ POR_DEFECTO: dict[str, float] = {
     # lectores propios: se leen con leer(), igual que el resto).
     "pt_fallos_max": 0,
     "pt_test_max_s": 10,
+    # VIGIA-MEMORIA (decision del dueno 18:4x): cadencia del hilo del vigia
+    # mientras corre una suite y tope de huella del grupo (MB) para killpg.
+    "vigia_intervalo_s": 5,
+    "vigia_huella_mb": 2048,
 }
 
 # GATE-COLA (disposicion 2 del dueno 2026-11-24, M-4005): 2 suites del gate
