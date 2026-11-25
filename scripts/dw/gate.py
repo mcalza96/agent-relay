@@ -242,7 +242,7 @@ def gate(project: str, sha: str, ticket: str | None = None, pr: int | None = Non
     MERGE-SIN-REGATE / GATE-BASE-REAL), `tree`, `fallos` (FAIL/ERROR o módulos
     si hay JUnit; [] si verde; None si no se identificaron), `clase` (GATE-COLA: prioridad en la cola),
     `espera_s`, `duracion_s`, `resultado` ok|rojo|tope, `carga_1m` al partir).
-    `espera_s` es lo esperado en la cola y `duracion_s` la corrida sola (QTEST-6 paso 7: antes la duración incluía la espera).
+    `espera_s` es lo esperado en la cola y `duracion_s` la corrida sola (QTEST-6 paso 7: antes la duración incluía la espera); entero, mínimo 1 para que una corrida real nunca registre 0.
     El registro es best-effort (ver `_registrar_gate`); con caché verde no corre la suite
     y, si recibe `etapa`, deja fila `cache` (cubre a la entrega).
     MERGE-ETAPAS: `etapa` (p. ej. "fusionado") marca la fila del gate que corre
@@ -302,7 +302,7 @@ def gate(project: str, sha: str, ticket: str | None = None, pr: int | None = Non
         fallos = []
     finally:
         total = time.monotonic() - t0
-        fila.update(fallos=fallos, espera_s=round(espera, 2), duracion_s=round(total, 2),
+        fila.update(fallos=fallos, espera_s=round(espera, 2), duracion_s=max(1, round(total)),
                     resultado=resultado, carga_1m=carga, modo="completa", **({"fases": fases} if fases else {}))
         if politica is not None:
             resumen, avisos = politica
@@ -651,7 +651,7 @@ def _gate_incremental(project: str, tip: str, modulos: list, base: str, ticket: 
             "etapa": "incremental", "base": base, "modulos": modulos,
             "gate_base": gate_base,
             "espera_s": round(espera, 2),
-            "duracion_s": round(total, 2),
+            "duracion_s": max(1, round(total)),
             "resultado": resultado, "fallos": fallos, "carga_1m": carga,
             "modo": "incremental"}
         _anotar_conteo(fila, salida)
