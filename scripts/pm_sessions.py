@@ -1,8 +1,8 @@
 """Identidad persistente de las sesiones principales de Agent Relay.
 
 Registro unico (EJEC-0H): buzon -> {harness, id} en `.pm-sessions.json`.
-Opencode escribe aqui con harness opencode; otros harnesses por `registrar`.
-Plano o sin harness (legado) se lee como opencode.
+El propio escribe aqui con su harness; otros harnesses por `registrar`.
+Plano o sin harness (legado) se lee como el propio.
 """
 from contextlib import contextmanager
 import fcntl
@@ -21,12 +21,18 @@ import roles
 def _anotar_relevo(root: str, pm: str, old: str, new: str) -> None:
     """El relevo deja en `.wakes.log` el ID anterior y el nuevo (SESION-RELEVADA):
     es la trazabilidad de qué sesión quedó vigente. Importación tardía: este
-    módulo lo usa el driver opencode y `despertar_nucleo` es solo stdlib."""
+    módulo lo usa el driver propio y `despertar_nucleo` es solo stdlib."""
     import despertar_nucleo
     despertar_nucleo.registrar(root, pm, f"relevo {old} -> {new}")
 
 
 REGISTRY = ".pm-sessions.json"
+
+
+def _propio():
+    """El harness propio: una sola fuente (`lanzar.PROPIO`), importada tarde para no cerrar ciclos."""
+    import lanzar
+    return lanzar.PROPIO
 
 
 def managed(pm: str) -> bool:
@@ -94,13 +100,13 @@ def current(db, root: str, pm: str) -> str | None:
 def sesion(root: str, pm: str, harness: str) -> str | None:
     """Id de la sesion del buzon en ese harness, o None (chokepoint EJEC-0H).
 
-    Plano o sin harness = opencode.
+    Plano o sin harness = el propio.
     """
     entry = registry(root).get(pm)
     if isinstance(entry, str):
-        return entry if harness == "opencode" and entry else None
+        return entry if harness == _propio() and entry else None
     if (not isinstance(entry, dict) or entry.get("creating")
-            or entry.get("harness", "opencode") != harness):
+            or entry.get("harness", _propio()) != harness):
         return None
     return entry.get("id") or None
 
@@ -157,14 +163,14 @@ def configure(db, root, pm, *, create, candidates, busy, adopt=None, replace=Non
                                  + " ".join(readers))
             retry = entry.get("creating") and (replace is None or entry.get("replaces") == replace)
             sid = previous if retry else "ses_" + uuid.uuid4().hex
-            records[pm] = {"id": sid, "harness": "opencode", "creating": True,
+            records[pm] = {"id": sid, "harness": _propio(), "creating": True,
                            "replaces": replace or entry.get("replaces")}
             save(root, records)
             if not eligible(db, root, sid):
                 create(sid, pm)
             if not eligible(db, root, sid):
                 raise RuntimeError(f"alta pendiente para {sid}. Repite el mismo comando para verificarla")
-        records[pm] = {"id": sid, "harness": "opencode"}
+        records[pm] = {"id": sid, "harness": _propio()}
         save(root, records)
         if replace is not None:
             _anotar_relevo(root, pm, replace, sid)

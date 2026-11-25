@@ -8,6 +8,7 @@ import sqlite3
 import sys
 import tempfile
 import threading
+import types
 import unittest
 from unittest import mock
 
@@ -15,11 +16,144 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import inbox  # noqa: E402
 
 T0 = "2026-10-30 00:40 -0300"
+DB_PATH = None  # la base del fixture la lee el adapter falso, no el núcleo
+
+
+def _db_de_prueba():
+    return os.environ.get("OPENCODE_DB") or DB_PATH
+
+
+class PuertoFalso:
+    """Doble del puerto sobre la base del fixture: el núcleo solo ve el contrato."""
+
+    def __init__(self, root):
+        self.root = root
+
+    def _connect(self):
+        path = _db_de_prueba()
+        if not path or not os.path.exists(path):
+            return None
+        return sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+
+    @staticmethod
+    def _comandos(data):
+        try:
+            contenido = json.loads(data).get("content") or []
+        except (ValueError, AttributeError):
+            return []
+        return [c["state"]["input"]["command"] for c in contenido
+                if isinstance(c, dict) and (c.get("state") or {}).get("input")]
+
+    def sesiones(self, root):
+        db = self._connect()
+        if db is None:
+            return []
+        out = []
+        try:
+            cols = {c[1] for c in db.execute("pragma table_info(session_v2)")}
+            for fila in db.execute("select * from session_v2"):
+                ses = dict(zip([c[1] for c in db.execute("pragma table_info(session_v2)")], fila))
+                sid = ses.get("id")
+                buzon = None
+                for (data,) in db.execute("select data from session_message where session_id=?"
+                                          " and type='assistant' order by time_created desc", (sid,)):
+                    for cmd in self._comandos(data):
+                        m = re.search(r"inbox\.py\s+read\s+\S+\s+([\w.-]+)", cmd)
+                        if m:
+                            buzon = m.group(1)
+                            break
+                    if buzon:
+                        break
+                out.append({"id": sid, "rol": "pm" if ses.get("parent_id") is None else "dev",
+                            "buzon": buzon, "ticket": None, "padre": ses.get("parent_id"),
+                            "directorio": ses.get("directory"),
+                            "titulo": ses.get("title") if "title" in cols else None})
+        except sqlite3.Error:
+            return []
+        finally:
+            db.close()
+        return out
+
+    def estado(self, sid):
+        db = self._connect()
+        if db is None:
+            return {"estado": "muerta", "desde": ""}
+        try:
+            cols = {c[1] for c in db.execute("pragma table_info(session_v2)")}
+            fila = db.execute("select * from session_v2 where id=?", (sid,)).fetchone()
+            if fila is None:
+                return {"estado": "muerta", "desde": ""}
+            ses = dict(zip([c[1] for c in db.execute("pragma table_info(session_v2)")], fila))
+            if "time_busy" in cols and (ses.get("time_busy") or 0) > (ses.get("time_idle") or 0):
+                return {"estado": "ocupada", "desde": ""}
+            return {"estado": "inactiva", "desde": ""}
+        except sqlite3.Error:
+            return {"estado": "muerta", "desde": ""}
+        finally:
+            db.close()
+
+    def ultimo_turno(self, sid):
+        db = self._connect()
+        if db is None:
+            return {}
+        try:
+            cols = {c[1] for c in db.execute("pragma table_info(session_v2)")}
+            fila = db.execute("select directory from session_v2 where id=?", (sid,)).fetchone() \
+                if "directory" in cols else None
+            usuarios = [r[0] for r in db.execute("select data from session_message"
+                                                 " where session_id=? and type='user'"
+                                                 " order by time_created", (sid,))]
+            asistentes = [r[0] for r in db.execute("select data from session_message"
+                                                   " where session_id=? and type='assistant'"
+                                                   " order by time_created", (sid,))]
+            shell = [cmd for data in asistentes for cmd in self._comandos(data)]
+            cuando = db.execute("select max(time_created) from session_message"
+                                " where session_id=?", (sid,)).fetchone()[0]
+            idle = db.execute("select data from session_message where session_id=?"
+                              " and type='idle' order by time_created desc limit 1", (sid,)).fetchone()
+            try:
+                outcome = json.loads(idle[0]).get("outcome") if idle else None
+            except (ValueError, TypeError):
+                outcome = None
+
+            def texto(row):
+                try:
+                    d = json.loads(row)
+                    return d.get("text") or "".join(c.get("text", "") for c in d.get("content", [])
+                                                    if isinstance(c, dict))
+                except (ValueError, AttributeError):
+                    return row or ""
+
+            return {"prompt": texto(usuarios[-1]) if usuarios else "",
+                    "primer_prompt": texto(usuarios[0]) if usuarios else "",
+                    "herramientas": [], "shell": shell, "cuando": cuando,
+                    "firmantes": [c for c in shell if "--from" in c],
+                    "directorio": fila[0] if fila else "", "outcome": outcome}
+        except sqlite3.Error:
+            return {}
+        finally:
+            db.close()
+
+
+PUERTO_FALSO = types.SimpleNamespace(crear=lambda root: PuertoFalso(root))
+
+
+def patch_puerto(caso, db=None):
+    """El núcleo descubre el adapter falso por datos, igual que en producción."""
+    parche = mock.patch.object(inbox, "_puertos", return_value=[PUERTO_FALSO])
+    parche.start()
+    caso.addCleanup(parche.stop)
+    if db is not None:
+        parche_db = mock.patch.object(sys.modules[__name__], "DB_PATH", db)
+        parche_db.start()
+        caso.addCleanup(parche_db.stop)
 
 
 def make_opencode_db(path, sessions):
     """Base sqlite mínima de opencode: sessions es [(sid, root, pm, t, parent)] donde cada
     sesión top-level corrió `inbox.py read <root> <pm>` (misma forma que wake espera)."""
+    global DB_PATH
+    DB_PATH = path
     db = sqlite3.connect(path)
     db.executescript(
         "create table session_v2 (id text, parent_id text, directory text, time_archived int,"
@@ -62,6 +196,7 @@ class InboxTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = os.path.join(self.tmp.name, "inbox")
+        patch_puerto(self)
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -209,6 +344,8 @@ class InboxTest(unittest.TestCase):
         inbox.send(self.root, "rev-a", "X", '[aviso] x', T0)
         inbox.send(self.root, "rev-b", "X", '[aviso] y', T0)
         db_path = os.path.join(self.tmp.name, "opencode.db")
+        global DB_PATH
+        DB_PATH = db_path
         db = sqlite3.connect(db_path)
         db.executescript(
             "create table session_v2 (id text, parent_id text, directory text, time_archived int,"
@@ -248,6 +385,7 @@ class InboxTest(unittest.TestCase):
             self.assertEqual(inbox.buzon_propio(self.root, sesion="ses-PM", db_path=db_path), "rev-a")
         # firmada rev-po sin haber leído rev-po nunca: nada, nunca rev-a
         db_path2 = os.path.join(self.tmp.name, "opencode2.db")
+        DB_PATH = db_path2
         db = sqlite3.connect(db_path2)
         db.executescript(
             "create table session_v2 (id text, parent_id text, directory text, time_archived int,"
@@ -538,11 +676,14 @@ class RelevadaTest(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.root = os.path.join(self.tmp.name, "inbox")
         os.makedirs(self.root)
+        patch_puerto(self)
         with open(os.path.join(self.root, ".pm-sessions.json"), "w", encoding="utf-8") as f:
             json.dump({"PM-ejecutable": {"harness": "opencode", "id": "ses_NEW"}}, f)
         with open(os.path.join(self.root, "PM-ejecutable.md"), "w", encoding="utf-8") as f:
             f.write(inbox.HEADER.format(pm="PM-ejecutable"))
         self.db = os.path.join(self.tmp.name, "opencode.db")
+        global DB_PATH
+        DB_PATH = self.db
         db = sqlite3.connect(self.db)
         db.executescript(
             "create table session_v2 (id text primary key, parent_id text, directory text,"

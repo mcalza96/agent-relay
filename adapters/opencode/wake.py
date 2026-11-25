@@ -71,7 +71,6 @@ import sys
 import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../scripts"))
-import archivo_sesiones  # noqa: E402
 import archivar  # noqa: E402
 import barrido  # noqa: E402
 import barrido_lider  # noqa: E402
@@ -132,10 +131,29 @@ TEXT = nucleo.AVISO
 # igual que el job operativo cl.jitdata.<repo>.sweep.
 
 commands = inbox.commands  # el parseo vive en inbox.py; wake lo reusa sin duplicarlo
-addressee = inbox.destinatario  # la identidad vive en inbox.py; wake la reusa sin duplicarla
-signers = inbox.firmantes
 message_text = inbox.texto_usuario
 plain = inbox.plain  # la normalización vive en inbox.py; wake la reusa sin duplicarla
+
+# La identidad se lee aquí, en el adapter: la base es propia de este harness y
+# el núcleo solo consume lo que el puerto entrega (sin consultas a la base).
+_FIRMA = re.compile(r"inbox\.py\s+send\b[^\n;&|]*?--from[=\s]+[\"']?([\w.-]+)")
+
+
+def _addressee(db: sqlite3.Connection, sid: str) -> str | None:
+    fila = db.execute("select data from session_message where session_id = ? and type = 'user'"
+                      " order by time_created limit 1", (sid,)).fetchone()
+    texto = message_text(fila)
+    token = r"[\w-]+(?:\.[\w-]+)*"
+    m = (re.match(r"[\s\"'`]*TO:\s*(" + token + r")", texto)
+         or re.match(r"[\s\"'`]*[Ee]res\s+(?:(?:el|la)\s+)?((?:PM|Director)-" + token + r"|PO)(?![\w-]|\.[\w-])", texto))
+    return plain(m.group(1)) if m else None
+
+
+def _signers(db: sqlite3.Connection, sid: str) -> set[str]:
+    filas = db.execute("select data from session_message where session_id = ? and type = 'assistant'"
+                       " and data like '%--from%'", (sid,))
+    return {plain(n) for (datos,) in filas for cmd in commands(datos)
+            for n in _FIRMA.findall(cmd)}
 
 def _read_rows(db: sqlite3.Connection):
     """Todas las lecturas de buzón de sesiones top-level no archivadas, de nueva a vieja.
@@ -155,7 +173,7 @@ def _identidad(db: sqlite3.Connection, sid: str, cache: dict | None) -> tuple:
     """(addressee, signers) de la sesión, memoizados dentro de un mismo barrido."""
     if cache is not None and sid in cache:
         return cache[sid]
-    ident = (addressee(db, sid), signers(db, sid))
+    ident = (_addressee(db, sid), _signers(db, sid))
     if cache is not None:
         cache[sid] = ident
     return ident
@@ -367,7 +385,7 @@ def _resolve_pm(db: sqlite3.Connection, root: str, sid: str, title: str | None,
         pass
     # 2) addressee del dev — solo si es PM/PO, no "dev"
     try:
-        pm = addressee(db, sid)
+        pm = _addressee(db, sid)
         if pm and (pm.startswith("PM-") or pm == roles.po(root)):
             return pm
     except Exception:
@@ -375,7 +393,7 @@ def _resolve_pm(db: sqlite3.Connection, root: str, sid: str, title: str | None,
     # 3) parent
     if parent_id:
         try:
-            pm2 = addressee(db, parent_id)
+            pm2 = _addressee(db, parent_id)
             if pm2 and (pm2.startswith("PM-") or pm2 == roles.po(root)):
                 return pm2
         except Exception:
@@ -385,7 +403,7 @@ def _resolve_pm(db: sqlite3.Connection, root: str, sid: str, title: str | None,
 
     # 4) signers
     try:
-        s = signers(db, sid)
+        s = _signers(db, sid)
         for n in s:
             if n.startswith("PM-"):
                 return n
@@ -720,25 +738,31 @@ def interrumpir_turno(sid: str):
     return pm_sessions.api(opencode(), "session.interrupt", sid)
 
 
-def _borrar_sesion(sid: str, runner=None, archivo=archivo_sesiones.archivar,
-                   db_path: str | None = None, root: str | None = None) -> None:
-    """Borra la sesión después de archivarla (DREAM-F1: nunca se pierde una sesión sin archivo).
+def _puerto_local(root: str, db_path: str | None = None):
+    """El puerto de este harness (harness.py hermano), cargado por ruta."""
+    import importlib.util
+    ruta = os.path.join(os.path.dirname(os.path.abspath(__file__)), "harness.py")
+    spec = importlib.util.spec_from_file_location("puerto_opencode_local", ruta)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["puerto_opencode_local"] = mod
+    spec.loader.exec_module(mod)
+    return mod.crear(root, db_path=db_path)
 
-    Archiva primero con `archivo(db, raiz_gestion, sid)`; si archivar lanza, el
-    `delete` real no se corre y el reap registra «borrado falló» y sigue.
-    `raiz_gestion` sale de `root` (<gestion>/inbox → <gestion>/.sesiones).
+
+def _borrar_sesion(sid: str, runner=None, archivo=None,
+                   db_path: str | None = None, root: str | None = None) -> None:
+    """Borra la sesión después de archivarla por el puerto (nunca se pierde una sesión sin archivo).
+
+    `archivo(sid, destino, h)` es el punto de archivo; por defecto usa el puerto.
+    Si archivar lanza, el `delete` real no se corre y el reap sigue.
     """
     if root is None:
         raise RuntimeError(f"sin buzón no se archiva ni se borra {sid}")
-    db_file = db_path or DB
-    db = sqlite3.connect(f"file:{db_file}?mode=ro", uri=True)
-    try:
-        archivo(db, os.path.dirname(root), sid)
-    finally:
-        try:
-            db.close()
-        except Exception:
-            pass
+    h = _puerto_local(root, db_path=db_path)
+    if archivo is None:
+        archivo = lambda sid_, destino, h_: h_.archivar(sid_, destino)
+    destino = os.path.join(os.path.dirname(os.path.abspath(root)), ".sesiones")
+    archivo(sid, destino, h)
     if runner is not None:
         runner(sid)
         return

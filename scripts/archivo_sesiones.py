@@ -1,42 +1,30 @@
 #!/usr/bin/env python3
-"""Archivo de sesiones opencode antes del borrado (épica DREAM, F1).
+"""Archivo de sesiones del núcleo, antes del borrado (épica DREAM, F1).
 
-`archivar(db, raiz_gestion, sid)` escribe `.sesiones/AAAA-MM/<sid>.jsonl.gz` con la
-sesión pedida más todas sus hijas (recursivo por `session_v2.parent_id`; `opencode
-session delete` borra en cascada, así que lo que no se archive aquí se pierde) y
-agrega 1 fila a `.sesiones/metricas.jsonl`.
+El núcleo es dueño de los DOS archivos que se escriben al archivar:
 
-Si algo falla, lanza la excepción: quien llama NO borra (nunca se pierde una
-sesión sin archivo). El enganche vive en `_borrar_sesion`
-(`adapters/opencode/wake.py`): archiva primero y solo borra si archivar no lanzó.
+- `.sesiones/AAAA-MM/<id>.jsonl.gz`: las filas de la sesión y sus hijas, en un
+  formato neutral (`{"tabla": ..., "fila": ...}`) que el dream ya sabe leer.
+- `.sesiones/metricas.jsonl`: UNA fila con las MISMAS claves para todos los
+  harness, con `esquema: 1`.
 
-Esquema de fila v1 (nombres OTel GenAI donde existen):
+Los adapters solo traducen su formato al dato neutral que entrega el puerto
+(base, transcript `.jsonl` o rollout); ninguna consulta ni nombre de harness
+vive aquí. Lo que un harness no puede entregar se deja en `null` (nunca se
+inventa) y se declara en su `AUSENTES`. Si algo falla, la excepción sube: quien
+llama NO borra, para que no se pierda una sesión sin archivo.
 
-- `gen_ai.conversation.id`, `titulo`, `rol` (dev|pm|po), `ticket`, `buzon`,
-  `proyecto`, `gen_ai.request.model`, `inicio` (ISO), `duracion_s`,
-- `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`,
-  `gen_ai.usage.reasoning.output_tokens`, `gen_ai.usage.cache_read.input_tokens`,
-- `espera_primer_token_s` (Σ time.firstToken − time.created de los mensajes
-  assistant, ~ gen_ai.response.time_to_first_chunk),
-- `gen_ai.conversation.compacted` (conteo de filas type='compaction'),
-- `gen_ai.invoke_agent.tool_calls`, `herramientas` ({nombre: {n, s}}),
-- `shell_exit_no_cero` (tool parts shell/bash con state.metadata.exit != 0),
-- `bloqueo_primera_vez` (1 si el guard bloqueó exactamente una vez: funcionó
-  a la primera, no es fricción; el paquete lo suma como tasa),
-- `firmas` (F2: `scripts/firmas.py` sobre los eventos archivados; re-calculable
-  desde el .gz), `archivo` (ruta del .gz),
-- `esquema: 1`, `relay_version` (de `SKILL.md` `version:`).
+Formato del dato neutral:
 
-El razonamiento cifrado no se archiva (D-4: no es legible y no comprime): se
-quita toda clave `reasoningEncryptedContent` del .gz (los conteos de
-`gen_ai.usage.reasoning.output_tokens` igual vienen de `tokens.reasoning`).
+```
+{"id": sid, "sesion": {"id", "parent_id", "titulo", "directorio",
+                       "time_created", "time_updated", "model", "tokens_*"},
+ "mensajes": [{"tipo": "user|assistant|compaction|...", "data": {...}}],
+ "hijas": [{"id", "sesion": {...}, "mensajes": [...]}, ...]}
+```
 
-Los tokens se suman de los mensajes (`tokens.input/output/reasoning`,
-`tokens.cache.read`); si los mensajes no traen tokens se usan las columnas
-`tokens_*` de `session_v2` cuando existen (la base mínima de los tests no las
-tiene). `metricas(db, sid, raiz_gestion=None)`: sin `raiz_gestion` el buzón de un
-dev se resuelve por la sesión padre; con `raiz_gestion` se consulta además
-`<raiz>/inbox/.lanzar/log` (sesión → PM que la lanzó).
+`tiempos` son milisegundos desde época, como los ven los adapters; `data` es
+ya un objeto JSON (cada adapter decodifica su propio formato).
 """
 from __future__ import annotations
 
@@ -45,7 +33,6 @@ import gzip
 import json
 import os
 import re
-import sqlite3
 
 import firmas
 import roles
@@ -57,35 +44,16 @@ _TO_DEV = re.compile(r"TO:\s*dev\s+([\w-]+)", re.IGNORECASE)
 _TITLE_DEV = re.compile(r"dev\s+([\w-]+)", re.IGNORECASE)
 _VERSION = re.compile(r"^\s*version:\s*(\S+)", re.MULTILINE)
 
-
-def _tablas(db: sqlite3.Connection) -> set[str]:
-    return {r[0] for r in db.execute("select name from sqlite_master where type='table'")}
-
-
-def _columnas(db: sqlite3.Connection, tabla: str) -> list[str]:
-    return [c[1] for c in db.execute(f"pragma table_info({tabla})")]
-
-
-def _hijas(db: sqlite3.Connection, sid: str) -> list[str]:
-    return [r[0] for r in db.execute(
-        "with recursive h(id) as (select id from session_v2 where parent_id=? "
-        "union all select s.id from session_v2 s join h on s.parent_id=h.id) "
-        "select id from h", (sid,))]
-
-
-def _fila_sesion(db: sqlite3.Connection, sid: str) -> dict:
-    cols = _columnas(db, "session_v2")
-    row = db.execute("select * from session_v2 where id=?", (sid,)).fetchone()
-    if row is None:
-        raise ValueError(f"sesión desconocida: {sid}")
-    return dict(zip(cols, row))
-
-
-def _mensajes(db: sqlite3.Connection, sid: str) -> tuple[list, list]:
-    cols = _columnas(db, "session_message")
-    orden = "seq" if "seq" in cols else "rowid"
-    return db.execute(
-        f"select * from session_message where session_id=? order by {orden}", (sid,)).fetchall(), cols
+# Claves canónicas: la fila las tiene TODAS, para cualquier harness.
+CAMPOS = (
+    "gen_ai.conversation.id", "titulo", "rol", "ticket", "buzon",
+    "proyecto", "gen_ai.request.model", "inicio", "duracion_s",
+    "gen_ai.usage.input_tokens", "gen_ai.usage.output_tokens",
+    "gen_ai.usage.reasoning.output_tokens", "gen_ai.usage.cache_read.input_tokens",
+    "espera_primer_token_s", "gen_ai.conversation.compacted",
+    "gen_ai.invoke_agent.tool_calls", "herramientas", "shell_exit_no_cero",
+    "bloqueo_primera_vez", "firmas", "archivo", "esquema", "relay_version",
+)
 
 
 def _quitar_cifrado(obj):
@@ -97,46 +65,39 @@ def _quitar_cifrado(obj):
     return obj
 
 
-def _texto_usuario(data: str) -> str:
+def _texto_usuario(data) -> str:
     try:
-        datos = json.loads(data)
-    except ValueError:
-        return data
+        datos = data if isinstance(data, dict) else json.loads(data)
+    except (ValueError, TypeError):
+        return data if isinstance(data, str) else ""
     if not isinstance(datos, dict):
         return ""
     partes = datos.get("content") if isinstance(datos.get("content"), list) else []
     return datos.get("text") or "".join(c.get("text", "") for c in partes if isinstance(c, dict))
 
 
-def _primer_usuario(db: sqlite3.Connection, sid: str) -> str:
-    try:
-        row = db.execute("select data from session_message where session_id=? and type='user'"
-                         " order by time_created limit 1", (sid,)).fetchone()
-    except sqlite3.OperationalError:
-        return ""
-    return _texto_usuario(row[0]) if row else ""
+def _primer_usuario(mensajes: list) -> str:
+    for m in mensajes:
+        if m.get("tipo") == "user":
+            return _texto_usuario(m.get("data"))
+    return ""
 
 
-def _destinatario(db: sqlite3.Connection, sid: str) -> str | None:
-    texto = _primer_usuario(db, sid)
+def _destinatario(mensajes: list) -> str | None:
+    texto = _primer_usuario(mensajes)
     m = re.match(r"[\s\"'`]*TO:\s*([\w-]+(?:\.[\w-]+)*)", texto) or \
         re.match(r"[\s\"'`]*[Ee]res\s+(?:(?:el|la)\s+)?((?:PM|Director)-[\w.-]+|PO)(?![\w-]|\.[\w-])", texto)
     return m.group(1) if m else None
 
 
-def _firmantes(db: sqlite3.Connection, sid: str) -> set[str]:
+def _firmantes(mensajes: list) -> set[str]:
     firma = re.compile(r"inbox\.py\s+send\b[^\n;&|]*?--from[=\s]+[\"']?([\w.-]+)")
-    try:
-        filas = db.execute("select data from session_message where session_id=? and type='assistant'"
-                           " and data like '%--from%'", (sid,))
-    except sqlite3.OperationalError:
-        return set()
     out: set[str] = set()
-    for (datos,) in filas:
-        try:
-            contenido = json.loads(datos).get("content") or []
-        except (ValueError, AttributeError):
+    for m in mensajes:
+        if m.get("tipo") != "assistant":
             continue
+        datos = m.get("data")
+        contenido = datos.get("content") if isinstance(datos, dict) else None
         for c in contenido if isinstance(contenido, list) else []:
             cmd = ((c.get("state") or {}).get("input") or {}).get("command") \
                 if isinstance(c, dict) else None
@@ -145,40 +106,42 @@ def _firmantes(db: sqlite3.Connection, sid: str) -> set[str]:
     return out
 
 
-def _ticket(db: sqlite3.Connection, sid: str, titulo: str | None) -> str | None:
-    m = _TITLE_DEV.search(titulo or "")
+def _ticket(ses: dict, mensajes: list) -> str | None:
+    m = _TITLE_DEV.search(ses.get("titulo") or "")
     if m:
         return m.group(1)
-    m = _TO_DEV.search(_primer_usuario(db, sid))
+    m = _TO_DEV.search(_primer_usuario(mensajes))
     return m.group(1) if m else None
 
 
-def _rol(db: sqlite3.Connection, sid: str, titulo: str | None, parent_id) -> str:
-    if parent_id is not None:
+def _rol(ses: dict, mensajes: list) -> str:
+    if ses.get("parent_id") is not None:
         return "dev"
+    titulo = ses.get("titulo")
     if titulo and titulo.strip().lower().startswith("dev"):
         return "dev"
-    if _ticket(db, sid, titulo):
+    if _ticket(ses, mensajes):
         return "dev"
-    dest = _destinatario(db, sid)
+    dest = _destinatario(mensajes)
     if dest == roles.po() or (titulo or "").strip() == roles.po():
         return "po"
     if dest and (dest.startswith("PM-") or dest.startswith("Director-")):
         return "pm"
     if dest == "dev":
         return "dev"
-    firmas = _firmantes(db, sid)
-    if roles.po() in firmas:
+    firmas_ = _firmantes(mensajes)
+    if roles.po() in firmas_:
         return "po"
-    if any(f.startswith("PM-") for f in firmas):
+    if any(f.startswith("PM-") for f in firmas_):
         return "pm"
     return "pm"
 
 
-def _buzon(db: sqlite3.Connection, sid: str, rol: str, raiz_gestion: str | None) -> str | None:
-    dest = _destinatario(db, sid)
-    firmas = _firmantes(db, sid)
-    pms = sorted(f for f in firmas if f.startswith("PM-"))
+def _buzon(ses: dict, mensajes: list, rol: str, raiz_gestion: str | None,
+           padres: list | None = None) -> str | None:
+    dest = _destinatario(mensajes)
+    firmas_ = _firmantes(mensajes)
+    pms = sorted(f for f in firmas_ if f.startswith("PM-"))
 
     def pm_o_po(nombre: str | None) -> str | None:
         if nombre == roles.po() or (nombre and nombre.startswith("PM-")):
@@ -186,8 +149,8 @@ def _buzon(db: sqlite3.Connection, sid: str, rol: str, raiz_gestion: str | None)
         return None
 
     if rol in ("pm", "po"):
-        return pm_o_po(dest) or (pms[0] if pms else (roles.po() if roles.po() in firmas else None))
-    # dev: 1) lanzar/log, 2) padre, 3) firmantes
+        return pm_o_po(dest) or (pms[0] if pms else (roles.po() if roles.po() in firmas_ else None))
+    # dev: 1) registro de lanzamiento, 2) sesión padre, 3) firmantes
     if raiz_gestion:
         try:
             with open(os.path.join(raiz_gestion, "inbox", ".lanzar", "log"), encoding="utf-8") as f:
@@ -196,20 +159,16 @@ def _buzon(db: sqlite3.Connection, sid: str, rol: str, raiz_gestion: str | None)
                         e = json.loads(line)
                     except ValueError:
                         continue
-                    if e.get("session") == sid and e.get("pm"):
+                    if e.get("session") == ses.get("id") and e.get("pm"):
                         return e["pm"]
         except OSError:
             pass
-    try:
-        cols = _columnas(db, "session_v2")
-        parent = _fila_sesion(db, sid).get("parent_id") if "parent_id" in cols else None
-    except ValueError:
-        parent = None
-    if parent:
-        try:
-            return pm_o_po(_destinatario(db, parent)) or _buzon(db, parent, "pm", None)
-        except Exception:
-            pass
+    if ses.get("parent_id"):
+        candidatos = [h for h in (padres or []) if h.get("id") == ses["parent_id"]]
+        if candidatos:
+            padre = candidatos[0]
+            return pm_o_po(_destinatario(padre.get("mensajes") or [])) \
+                or _buzon(padre.get("sesion") or {}, padre.get("mensajes") or [], "pm", None)
     return pms[0] if pms else None
 
 
@@ -219,10 +178,7 @@ def _proyecto(directory: str | None) -> str | None:
     partes = [p for p in directory.split(os.sep) if p]
     if ".scrum-worktrees" in partes:
         i = partes.index(".scrum-worktrees")
-        if i + 2 < len(partes):
-            return partes[i + 1]
-        if i + 1 < len(partes):
-            return partes[i + 1]
+        return partes[i + 1] if i + 1 < len(partes) else None
     return partes[-1] if partes else None
 
 
@@ -242,7 +198,7 @@ def _iso(ms) -> str | None:
         return None
     try:
         return datetime.datetime.fromtimestamp(ms / 1000).astimezone().isoformat(timespec="seconds")
-    except (ValueError, OSError, OverflowError):
+    except (ValueError, OSError, OverflowError, TypeError):
         return None
 
 
@@ -274,11 +230,7 @@ def _duracion_parte(parte: dict) -> float:
 
 
 def _evento(nombre: str, parte: dict) -> dict:
-    """Evento F2 desde una parte tool: lo único que ven los detectores.
-
-    `herramienta` = nombre base (`edit`, `shell`, ...); `error` = mensaje de
-    `state.error` (o `metadata.error`), "" si la herramienta no falló.
-    """
+    """Evento F2 desde una parte tool: lo único que ven los detectores."""
     estado = parte.get("state") or {}
     entrada = estado.get("input") or {}
     meta = estado.get("metadata") or {}
@@ -312,13 +264,8 @@ def _errores_turno(datos: list[dict]) -> list[str]:
 
 
 def _firmas_sesion(sid: str, eventos: list[dict], errores: list[str],
-                   compactados: int,
-                   raiz_gestion: str | None) -> tuple[list[dict], int]:
-    """Firmas F2 de una sesión (deterministas, re-calculables desde el .gz).
-
-    Devuelve (firmas, primera_vez): `primera_vez` = 1 si el guard bloqueó
-    exactamente una vez (funcionó a la primera, no es fricción).
-    """
+                   compactados: int, raiz_gestion: str | None) -> tuple[list[dict], int]:
+    """Firmas F2 de una sesión (deterministas, re-calculables desde el .gz)."""
     out: list[dict] = []
     out += firmas.repeticion(eventos)
     out += firmas.error_herramienta(eventos)
@@ -337,31 +284,14 @@ def _firmas_sesion(sid: str, eventos: list[dict], errores: list[str],
     return out, primera
 
 
-def metricas(db: sqlite3.Connection, sid: str, raiz_gestion: str | None = None) -> dict:
-    """Fila v1 de métricas de la sesión (sin hijas; el .gz sí las trae)."""
-    ses = _fila_sesion(db, sid)
-    titulo = ses.get("title")
-    parent_id = ses.get("parent_id")
-    ticket = _ticket(db, sid, titulo)
-    rol = _rol(db, sid, titulo, parent_id)
-
-    filas, mcols = _mensajes(db, sid)
-    i_data = mcols.index("data") if "data" in mcols else -1
-    i_type = mcols.index("type") if "type" in mcols else -1
-    datos: list[dict] = []
-    asistentes: list[dict] = []
-    compactados = 0
-    for r in filas:
-        try:
-            d = json.loads(r[i_data]) if i_data >= 0 else {}
-            d = d if isinstance(d, dict) else {}
-        except (ValueError, TypeError):
-            d = {}
-        datos.append(d)
-        if i_type < 0 or r[i_type] == "assistant":
-            asistentes.append(d)
-        elif r[i_type] == "compaction":
-            compactados += 1
+def metricas(datos: dict, raiz_gestion: str | None = None) -> dict:
+    """Fila v1 con TODAS las claves, desde lo que el puerto entregó."""
+    ses = datos.get("sesion") if isinstance(datos.get("sesion"), dict) else {}
+    mensajes = [m for m in (datos.get("mensajes") or []) if isinstance(m, dict)]
+    asistentes = [m.get("data") for m in mensajes
+                  if m.get("tipo") == "assistant" and isinstance(m.get("data"), dict)]
+    compactados = sum(1 for m in mensajes if m.get("tipo") == "compaction")
+    sid = ses.get("id") or datos.get("id")
 
     modelos: dict[str, int] = {}
     tok_in = tok_out = tok_reason = tok_cache = 0
@@ -394,10 +324,9 @@ def metricas(db: sqlite3.Connection, sid: str, raiz_gestion: str | None = None) 
             meta = (p.get("state") or {}).get("metadata") or {}
             if nombre.split(":")[0] in ("shell", "bash") and meta.get("exit") not in (None, 0):
                 shell_mal += 1
-    errores = _errores_turno(asistentes)
 
     if not (tok_in or tok_out or tok_reason or tok_cache):
-        # la base mínima de tests no trae tokens en los mensajes: columnas de la sesión
+        # los mensajes pueden no traer tokens: columnas de la sesión, si las hay
         tok_in = ses.get("tokens_input") or 0
         tok_out = ses.get("tokens_output") or 0
         tok_reason = ses.get("tokens_reasoning") or 0
@@ -410,16 +339,24 @@ def metricas(db: sqlite3.Connection, sid: str, raiz_gestion: str | None = None) 
         if creado else 0
     mes = datetime.datetime.fromtimestamp((creado or 0) / 1000).astimezone().strftime("%Y-%m") \
         if creado else datetime.datetime.now().astimezone().strftime("%Y-%m")
+    titulo = ses.get("titulo")
+    rol = datos.get("rol") or _rol(ses, mensajes)
+    ticket = datos.get("ticket", None)
+    if ticket is None:
+        ticket = _ticket(ses, mensajes)
+    buzon = datos.get("buzon", None)
+    if buzon is None:
+        buzon = _buzon(ses, mensajes, rol, raiz_gestion, datos.get("padres"))
     firmas_sesion, primera_vez = _firmas_sesion(
-        sid, eventos, errores, compactados, raiz_gestion)
+        sid, eventos, _errores_turno(asistentes), compactados, raiz_gestion)
 
     return {
         "gen_ai.conversation.id": sid,
         "titulo": titulo,
         "rol": rol,
         "ticket": ticket,
-        "buzon": _buzon(db, sid, rol, raiz_gestion),
-        "proyecto": _proyecto(ses.get("directory")),
+        "buzon": buzon,
+        "proyecto": _proyecto(ses.get("directorio")),
         "gen_ai.request.model": modelo,
         "inicio": _iso(creado),
         "duracion_s": duracion,
@@ -440,6 +377,78 @@ def metricas(db: sqlite3.Connection, sid: str, raiz_gestion: str | None = None) 
     }
 
 
+def datos_desde_tablas(sesiones: list[dict], mensajes: list[dict], sid: str) -> dict:
+    """Traducción genérica de filas de tabla al dato neutral (lo hace el adapter).
+
+    `sesiones` y `mensajes` son listas de dicts con las columnas crudas que el
+    harness expone; aquí solo se reordenan, sin nombrar ningún harness ni tabla.
+    """
+    por_sesion: dict = {}
+    for m in mensajes:
+        por_sesion.setdefault(m.get("session_id"), []).append(m)
+
+    def neutral(s):
+        sid_ = s.get("id")
+        return {"id": sid_, "sesion": {
+            "id": sid_, "parent_id": s.get("parent_id"), "titulo": s.get("title"),
+            "directorio": s.get("directory"), "time_created": s.get("time_created"),
+            "time_updated": s.get("time_updated"), "model": s.get("model"),
+            "tokens_input": s.get("tokens_input"), "tokens_output": s.get("tokens_output"),
+            "tokens_reasoning": s.get("tokens_reasoning"),
+            "tokens_cache_read": s.get("tokens_cache_read")},
+            "mensajes": [{"tipo": m.get("type"), "data": _json(m.get("data"))}
+                         for m in por_sesion.get(sid_, [])]}
+
+    todas = [neutral(s) for s in sesiones if isinstance(s, dict)]
+    indexed = {p["id"]: p for p in todas}
+    for p in todas:
+        padre = p["sesion"].get("parent_id")
+        p["padres"] = [indexed[padre]] if padre in indexed else []
+    actual = indexed.get(sid)
+    if actual is None:
+        raise KeyError(f"sesión desconocida: {sid}")
+    datos = dict(actual)
+    # Hijas recursivas, como el archivo de antes del puerto (nietas incluidas).
+    hijas, frente = [], [sid]
+    while frente:
+        frente = [p["id"] for p in todas if p["sesion"].get("parent_id") in frente
+                  and p["id"] != sid and p not in hijas]
+        hijas += [indexed[i] for i in frente]
+    datos["hijas"] = hijas
+    return datos
+
+
+def _json(valor):
+    if isinstance(valor, str):
+        try:
+            return json.loads(valor)
+        except ValueError:
+            return valor
+    return valor
+
+
+def _lineas(datos: dict) -> list[str]:
+    """Filas neutrales del .gz: la sesión pedida y todas sus hijas."""
+    out: list[str] = []
+    partes = [datos] + [h for h in (datos.get("hijas") or []) if isinstance(h, dict)]
+
+    def una(parte):
+        ses = parte.get("sesion") if isinstance(parte.get("sesion"), dict) else {}
+        sid = ses.get("id") or parte.get("id")
+        out.append(json.dumps({"tabla": "sesion", "fila": ses}, ensure_ascii=False))
+        for m in parte.get("mensajes") or []:
+            if not isinstance(m, dict):
+                continue
+            fila = {"session_id": sid, "type": m.get("tipo"),
+                    "data": _quitar_cifrado(m.get("data"))}
+            out.append(json.dumps({"tabla": "session_message", "fila": fila},
+                                  ensure_ascii=False))
+
+    for parte in partes:
+        una(parte)
+    return out
+
+
 def _append_atomico(path: str, fila: dict) -> None:
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "a", encoding="utf-8") as f:
@@ -448,40 +457,14 @@ def _append_atomico(path: str, fila: dict) -> None:
         os.fsync(f.fileno())
 
 
-def archivar(db: sqlite3.Connection, raiz_gestion: str, sid: str) -> dict:
-    """Archiva la sesión + hijas y agrega 1 fila a metricas.jsonl. Si falla, lanza."""
-    if "session_v2" not in _tablas(db):
-        raise ValueError("base sin tabla session_v2")
-    _fila_sesion(db, sid)  # ValueError si no existe: no se borra nada
-    ids = [sid] + _hijas(db, sid)
-
-    cols_s = _columnas(db, "session_v2")
-    tiene_msg = "session_message" in _tablas(db)
-    cols_m = _columnas(db, "session_message") if tiene_msg else []
-
-    lineas: list[str] = []
-    for i in ids:
-        fila = dict(zip(cols_s, db.execute("select * from session_v2 where id=?", (i,)).fetchone()))
-        lineas.append(json.dumps({"tabla": "session_v2", "fila": fila}, ensure_ascii=False))
-        if tiene_msg:
-            orden = "seq" if "seq" in cols_m else "rowid"
-            for m in db.execute(f"select * from session_message where session_id=? order by {orden}",
-                                (i,)):
-                f = dict(zip(cols_m, m))
-                if isinstance(f.get("data"), str):
-                    try:
-                        f["data"] = _quitar_cifrado(json.loads(f["data"]))
-                    except ValueError:
-                        pass
-                lineas.append(json.dumps({"tabla": "session_message", "fila": f},
-                                         ensure_ascii=False))
-
-    fila = metricas(db, sid, raiz_gestion)
+def archivar(datos: dict, raiz_gestion: str, sid: str) -> dict:
+    """Escribe el .gz y la fila de métricas. Si falla, lanza (no se borra nada)."""
+    fila = metricas(datos, raiz_gestion)
     destino = os.path.join(raiz_gestion, fila["archivo"])
     os.makedirs(os.path.dirname(destino), exist_ok=True)
     tmp = destino + ".tmp"
     with gzip.open(tmp, "wt", encoding="utf-8") as gz:
-        gz.write("\n".join(lineas) + "\n")
+        gz.write("\n".join(_lineas(datos)) + "\n")
     os.replace(tmp, destino)
 
     _append_atomico(os.path.join(raiz_gestion, DIR, "metricas.jsonl"), fila)

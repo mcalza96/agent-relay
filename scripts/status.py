@@ -1,64 +1,254 @@
 #!/usr/bin/env python3
-"""Mueve la fila de un ticket en su STATUS por la máquina de estados del flujo.
+"""Un solo punto: el estado de una fila se deriva de recibos y de `origin/main`.
 
-    status.py marcar <raíz> TICKET ESTADO [--nota "texto"]
+    status.py marcar <raíz> TICKET ESTADO [--nota "texto"]   # solo manuales
+    status.py revisar <raíz>
+    status.py migrar <raíz> [--escribir]
 
-`<raíz>` es el repo de la app o la carpeta de gestión (la resuelve `gestion.raiz_gestion`).
-Escribe `ESTADO AAAA-MM-DD (nota)` en la celda de estado y la fecha en `Updated`.
+`pending`, `in progress`, `reported` y `closed` NO se escriben: `estado_derivado`
+los calcula con los recibos `inbox/.lanzar/*.delivery` y el predicado de vida de
+ESTADO-PEDIDO (`wake_nucleo.vivo_para`). A mano solo quedan las decisiones
+`deferred`, `dropped` (con nota) y `returned`, además de las notas de la celda.
 
-Por qué (2026-11-17, épica TEMPORIZADORES de costos): a mano, las filas quedaron en
-«descartado» y «done», que ningún lector del flujo conoce (cierre_auto, el tablero).
-Aquí solo entran los estados de SKILL.md y references/file-mode.md, y solo por sus flechas.
-Una fila que ya está fuera del flujo no se mueve: se corrige a mano una vez.
+Los lectores (lanzables, check, barrido, tablero) pasan por `inbox._filas_status`,
+que sustituye la celda derivada por este resultado. `marcar` rechaza los derivados
+con un mensaje que lo dice. Sin red: la ascendencia se mira en el ref local
+`origin/main`, sin fetch.
 """
 from __future__ import annotations
 
 import argparse
 import datetime
 import glob
+import json
 import os
 import re
+import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cierre_auto  # noqa: E402
-import gestion  # noqa: E402
+import gestion as gmod  # noqa: E402
 from dw.entrega import _EXCEPCION_RE  # noqa: E402 (un solo regex: no se copia)
 
-# `dropped` (dueño 2026-11-17, «Sí, agrégalo»): el ticket se abandona sin entrega. Es final como
-# closed y exige --nota con el porqué; «superseded» y «descartado» se corrigen a mano a dropped.
-FLUJO = {
-    "pending": ("in progress", "deferred", "dropped"),
-    "in progress": ("reported", "deferred", "dropped"),
-    "reported": ("closed", "returned", "dropped"),
-    "returned": ("in progress",),
-    "deferred": ("pending", "dropped"),
-    "closed": (),
-    "dropped": (),
-}
+DERIVADOS = ("pending", "in progress", "reported", "closed")
+MANUALES = ("deferred", "dropped", "returned")
+CONOCIDOS = tuple(sorted(DERIVADOS + MANUALES, key=len, reverse=True))
 CON_NOTA = {"dropped"}
-
-# La celda State lleva el estado (+ fecha y una referencia corta); la historia
-# va al reporte del ticket (TABLERO-EN-CODIGO, dueño M-1579): antes, celdas de
-# más de 200 caracteres hacían de bitácora y nadie las leía.
 MAX_CELDA = 200
+SHA_RE = re.compile(r"[0-9a-fA-F]{7,40}\Z")
+DEP_ID_RE = re.compile(r"\b[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+\b")
+PARTE_RE = re.compile(r"^##\s+Partes\b", re.IGNORECASE)
 
 
 def estado_de(celda: str) -> str | None:
-    """El estado del flujo con que abre la celda (`closed (auto: …)` → closed), o None."""
+    """El estado con que abre la celda (`closed (auto: …)` → `closed`), o None."""
     texto = celda.strip().strip("*").strip()
-    for estado in sorted(FLUJO, key=len, reverse=True):
+    for estado in CONOCIDOS:
         if re.match(re.escape(estado) + r"(?![\w-])", texto):
             return estado
     return None
 
 
-def marcar(raiz: str, ticket: str, nuevo: str, nota: str | None = None, hoy: str | None = None) -> str:
-    if nuevo not in FLUJO:
-        raise ValueError(f"«{nuevo}» no es un estado del flujo; usa uno de: {', '.join(FLUJO)}")
+def es_manual(celda: str) -> bool:
+    return estado_de(celda) in MANUALES
+
+
+def _root(gr: str) -> str:
+    return os.path.join(gmod.raiz_gestion(gr), "inbox")
+
+
+def en_main(datos: dict) -> bool:
+    """¿El commit del recibo es ancestro del `origin/main` local? Sin fetch."""
+    sha, project = datos.get("commit"), datos.get("project")
+    if not isinstance(sha, str) or not SHA_RE.fullmatch(sha) or not project:
+        return False
+    # Los dobles de los tests unitarios apuntan a rutas sin git: ni subprocess
+    # ni red. Si no hay repo, la entrega no está en main (fail-closed).
+    if not os.path.exists(os.path.join(project, ".git")):
+        return False
+    try:
+        ret = subprocess.run(["git", "-C", project, "merge-base", "--is-ancestor",
+                              sha, "origin/main"], capture_output=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return ret.returncode == 0
+
+
+def recibos(ticket: str, root: str) -> list[tuple[str, dict, dict]]:
+    """(id, recibo, registro de lanzamiento) vigentes del ticket, por pedido."""
+    import inbox  # perezoso: inbox importa status vía _filas_status
+
+    try:
+        por_id = {e.get("id"): e for e in inbox.launch_records(root)}
+    except Exception:
+        por_id = {}
+    salida = []
+    for path in sorted(glob.glob(os.path.join(root, ".lanzar", "*.delivery"))):
+        try:
+            with open(path, encoding="utf-8") as f:
+                datos = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if not isinstance(datos, dict) or datos.get("status") in ("superseded", "dropped"):
+            continue
+        pid = datos.get("id") or os.path.basename(path)[:-len(".delivery")]
+        if datos.get("ticket") != ticket and cierre_auto.ticket_de_pedido(pid) != ticket:
+            continue
+        salida.append((pid, datos, por_id.get(pid) or {}))
+    return salida
+
+
+def partes(gr: str, ticket: str) -> list[tuple[str, list[str]]]:
+    """Partes declaradas en `## Partes` del ticket: `(nombre, dependencias)`.
+
+    Acepta viñetas (`- p2 — depende: OTRO-TICKET`) y filas de tabla
+    (`| p2 | depende: OTRO-TICKET |`). Solo IDs con guion cuentan como
+    dependencias: las decisiones `M-NNN`/`D-NN` citadas en prosa no lo son.
+    """
+    rutas = sorted(glob.glob(os.path.join(gmod.raiz_gestion(gr), "epic-*",
+                                          "tickets", ticket + ".md")))
+    if not rutas:
+        return []
+    try:
+        with open(rutas[0], encoding="utf-8") as f:
+            lineas = f.read().splitlines()
+    except OSError:
+        return []
+    dentro, salida = False, []
+    for linea in lineas:
+        if PARTE_RE.match(linea):
+            dentro = True
+            continue
+        if dentro and re.match(r"^##\s+", linea):
+            break
+        if not dentro:
+            continue
+        viñeta = re.match(r"\s*[-*]\s+([A-Za-z0-9][\w.-]*)\b(.*)", linea)
+        if viñeta:
+            nombre, resto = viñeta.group(1), viñeta.group(2)
+        else:
+            celdas = cierre_auto._celdas(linea)
+            if celdas and len(celdas) >= 2 and re.fullmatch(r"[A-Za-z0-9][\w.-]*", celdas[0]):
+                nombre, resto = celdas[0], " ".join(celdas[1:])
+            else:
+                continue
+        salida.append((nombre, sorted(set(DEP_ID_RE.findall(resto)))))
+    return salida
+
+
+def siguiente_parte(ticket: str, gr: str, root: str | None = None
+                    ) -> tuple[str | None, bool, list[str]]:
+    """`(parte siguiente, anterior en main, dependencias de la parte siguiente)`.
+
+    Una entrega por parte, en orden de declaración. Sin `## Partes` no hay
+    bloqueo de parte. Con todas las partes entregadas, no hay siguiente.
+    """
+    declaradas = partes(gr, ticket)
+    if not declaradas:
+        return None, True, []
+    entregas = recibos(ticket, root or _root(gr))
+    i = len(entregas)
+    if i >= len(declaradas):
+        return None, True, []
+    anterior = not entregas or en_main(entregas[-1][1])
+    return declaradas[i][0], anterior, declaradas[i][1]
+
+
+def estado_derivado(ticket: str, gr: str, root: str | None = None) -> str:
+    """Único cálculo del estado de un ticket, desde recibos y `origin/main`.
+
+    `in progress`: pedido vivo (ESTADO-PEDIDO) o entrega sin integrar y sin PR;
+    `reported`: PR registrada abierta; `closed`: última parte en main;
+    `pending`: ninguna. Un estado manual escrito a mano gana siempre.
+    """
+    import wake_nucleo  # perezoso: el predicado de vida vive en el núcleo
+
+    filas = cierre_auto._filas(gmod.raiz_gestion(gr), ticket)
+    escrito = estado_de(filas[0][2][3]) if filas else None
+    if escrito in MANUALES:
+        return escrito
+    root = root or _root(gr)
+    # Un recibo terminal sin entrega en main (descartado, superseded) no decide
+    # el vigente ni cuenta como parte. La definición de estados finales es la
+    # constante del núcleo: no se duplica aquí. `closed` en main sí es entrega.
+    entregas = [e for e in recibos(ticket, root)
+                if not (e[1].get("status") in wake_nucleo.ENTREGA_TERMINAL
+                        and not en_main(e[1]))]
+    vivos = []
+    ids = {pid for pid, _, _ in entregas}
+    import inbox  # perezoso: inbox importa status
+    for entry in inbox.launch_records(root):
+        if entry.get("ticket") != ticket or entry.get("id") in ids:
+            continue
+        if wake_nucleo.vivo_para(wake_nucleo.estado_pedido(entry, root), cupo=False):
+            vivos.append(entry)
+    if vivos:
+        return "in progress"
+    if entregas:
+        vigente = entregas[-1][1]
+        puesto = en_main(vigente)
+        if not puesto and "pr" not in vigente:
+            return "in progress"
+        if not puesto and "pr" in vigente:
+            return "reported"
+        declaradas = partes(gr, ticket)
+        if puesto and len(entregas) >= (len(declaradas) or 1):
+            return "closed"
+    # Gracia de migración: sin ningún recibo ni pedido vivo, un `closed` o
+    # `reported` escrito no se deshace (sus recibos pudieron archivarse).
+    # `in progress`/`pending` sí se recalculan: no retienen archivos muertos.
+    if not entregas and not vivos and escrito in ("closed", "reported"):
+        return escrito
+    return "pending"
+
+
+def _escribir_celda(ruta: str, ticket: str, texto: str, actualizado: str) -> str:
+    """Escribe la celda de estado (y Updated) de UNA fila, con relectura atómica."""
+    try:
+        with open(ruta, encoding="utf-8") as f:
+            antes = f.read()
+    except OSError:
+        return "error"
+    lineas = antes.split("\n")
+    objetivo = None
+    for i, linea in enumerate(lineas):
+        celdas = cierre_auto._celdas(linea)
+        if not celdas or len(celdas) < 4:
+            continue
+        if celdas[0] == ticket or celdas[0].startswith(ticket + " "):
+            if objetivo is not None:
+                return "cambio"
+            objetivo = (i, celdas)
+    if objetivo is None:
+        return "cambio"
+    i, celdas = objetivo
+    celdas[3], celdas[6 if len(celdas) > 6 else 3] = texto, actualizado
+    lineas[i] = "| " + " | ".join(celdas) + " |"
+    try:
+        with open(ruta, encoding="utf-8") as f:
+            if f.read() != antes:
+                return "cambio"
+        tmp = f"{ruta}.tmp-status-{os.getpid()}"
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write("\n".join(lineas))
+        os.replace(tmp, ruta)
+    except OSError:
+        return "error"
+    return "ok"
+
+
+def marcar(raiz: str, ticket: str, nuevo: str, nota: str | None = None,
+           hoy: str | None = None) -> str:
+    """Escribe SOLO una decisión a mano; los estados derivados se rechazan."""
+    if nuevo in DERIVADOS:
+        raise ValueError(f"{ticket}: {nuevo} se deriva de los recibos y de main; no se escribe a mano")
+    if nuevo not in MANUALES:
+        raise ValueError(f"«{nuevo}» no es un estado a mano; usa uno de: {', '.join(MANUALES)}"
+                         f" ({', '.join(DERIVADOS)} se derivan)")
     if nuevo in CON_NOTA and not (nota or "").strip():
         raise ValueError(f"{ticket}: {nuevo} exige --nota con el porqué")
-    filas = cierre_auto._filas(gestion.raiz_gestion(raiz), ticket)
+    filas = cierre_auto._filas(gmod.raiz_gestion(raiz), ticket)
     if not filas:
         raise ValueError(f"{ticket}: sin fila en los epic-*/STATUS.md")
     if len(filas) > 1:
@@ -67,15 +257,13 @@ def marcar(raiz: str, ticket: str, nuevo: str, nota: str | None = None, hoy: str
     actual = estado_de(celdas[3])
     if actual is None:
         raise ValueError(f"{ticket}: la fila dice «{celdas[3]}», fuera del flujo; corrígela a mano"
-                         f" a uno de: {', '.join(FLUJO)}")
-    if nuevo not in FLUJO[actual]:
-        permitidos = ", ".join(FLUJO[actual]) or "ninguno (es final)"
-        raise ValueError(f"{ticket}: {actual} → {nuevo} no está en el flujo; desde {actual}: {permitidos}")
+                         f" a uno de: {', '.join(CONOCIDOS)}")
+    if actual == "dropped":
+        raise ValueError(f"{ticket}: dropped es final (los derivados se recalculan, no se escriben)")
     hoy = hoy or datetime.date.today().isoformat()
-    anterior = celdas[3]
     base = " ".join((nota or "").split())
     vistas = {m.group(0) for m in _EXCEPCION_RE.finditer(f"{nuevo} {hoy} {base}")}
-    for cita in (m.group(0) for m in _EXCEPCION_RE.finditer(anterior)):
+    for cita in (m.group(0) for m in _EXCEPCION_RE.finditer(celdas[3])):
         if cita not in vistas:
             vistas.add(cita)
             base = f"{base} {cita}".strip()
@@ -83,25 +271,17 @@ def marcar(raiz: str, ticket: str, nuevo: str, nota: str | None = None, hoy: str
     if len(texto) > MAX_CELDA:
         raise ValueError(f"{ticket}: la celda State quedaría en {len(texto)} caracteres"
                          f" (máximo {MAX_CELDA}); la historia va al reporte del ticket, no a la celda")
-    resultado = cierre_auto.escribir_estado(ruta, ticket, texto.replace("|", "\\|"),
-                                            vigente=lambda c: estado_de(c) == actual, actualizado=hoy)
-    if resultado != "ok":
-        raise ValueError(f"{ticket}: no se escribió ({resultado}); otro proceso movió {ruta}, reintenta")
-    # GESTION-COMMITEADA: la fila queda commiteada en el acto, por el punto único.
-    # `commitear` nunca lanza: si falla deja línea en el log y la fila sigue viva.
-    gr = gestion.raiz_gestion(raiz)
-    gestion.commitear(gr, [os.path.relpath(os.path.abspath(ruta), gr)],
-                      f"gestion: status.py marcar {ticket} {nuevo}")
+    if _escribir_celda(ruta, ticket, texto.replace("|", "\\|"), hoy) != "ok":
+        raise ValueError(f"{ticket}: no se escribió; otro proceso movió {ruta}, reintenta")
+    gr = gmod.raiz_gestion(raiz)
+    gmod.commitear(gr, [os.path.relpath(os.path.abspath(ruta), gr)],
+                   f"gestion: status.py marcar {ticket} {nuevo}")
     return f"{ticket}: {actual} → {nuevo} en {ruta}"
 
 
 def revisar(gestion_raiz: str) -> list[str]:
-    """Filas de los epic-*/STATUS.md con estado fuera del flujo (TABLERO-EN-CODIGO).
-
-    El tablero lo mueve el código: `check` (focus.py) marca estas filas y no se
-    mergea encima de un tablero desfasado. Ignora la cabecera y el separador.
-    """
-    gr = gestion.raiz_gestion(gestion_raiz)
+    """Filas de los epic-*/STATUS.md con estado no reconocido (TABLERO-EN-CODIGO)."""
+    gr = gmod.raiz_gestion(gestion_raiz)
     flags: list[str] = []
     for ruta in sorted(glob.glob(os.path.join(gr, "epic-*", "STATUS.md"))):
         try:
@@ -118,20 +298,59 @@ def revisar(gestion_raiz: str) -> list[str]:
             if estado_de(celdas[3]) is None:
                 flags.append(f"{ruta}:{n}: {celdas[0][:40].strip()}: la fila dice"
                              f" «{celdas[3].strip()[:80]}», fuera del flujo"
-                             f" (usa uno de: {', '.join(FLUJO)})")
+                             f" (usa uno de: {', '.join(CONOCIDOS)})")
     return flags
+
+
+def migrar(gr: str, root: str | None = None) -> list[str]:
+    """Filas cuyo estado derivado difiere del escrito, con el motivo del cambio.
+
+    Respeta `deferred`/`dropped`/`returned`. Solo informa: mide sin tocar la
+    gestión, para que el dev reporte el alcance real de la migración.
+    """
+    gr = gmod.raiz_gestion(gr)
+    root = root or _root(gr)
+    cambios = []
+    for ruta in sorted(glob.glob(os.path.join(gr, "epic-*", "STATUS.md"))):
+        try:
+            with open(ruta, encoding="utf-8") as f:
+                lineas = f.read().split("\n")
+        except OSError:
+            continue
+        for n, linea in enumerate(lineas):
+            celdas = cierre_auto._celdas(linea)
+            if not celdas or len(celdas) < 4 or celdas[0] in ("Ticket", ""):
+                continue
+            if all(re.fullmatch(r"-+", c.strip()) for c in celdas):
+                continue
+            ticket = celdas[0].split(" ", 1)[0]
+            escrito = estado_de(celdas[3])
+            if escrito in MANUALES:
+                continue
+            derivado = estado_derivado(ticket, gr, root)
+            if derivado == escrito:
+                continue
+            motivo = {"closed": "entrega en origin/main",
+                      "reported": "PR registrada abierta en el recibo",
+                      "in progress": "pedido vivo o entrega sin integrar",
+                      "pending": "sin pedido vivo ni entrega en main"}[derivado]
+            cambios.append(f"{os.path.basename(os.path.dirname(ruta))}/{ticket}:"
+                           f" {escrito or '?'} → {derivado}: {motivo}")
+    return cambios
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="cmd", required=True)
-    m = sub.add_parser("marcar", help="mueve la fila de TICKET a ESTADO")
+    m = sub.add_parser("marcar", help="escribe una decisión a mano (deferred/dropped/returned)")
     m.add_argument("raiz")
     m.add_argument("ticket")
     m.add_argument("estado")
     m.add_argument("--nota")
-    r = sub.add_parser("revisar", help="marca las filas con estado fuera del flujo")
+    r = sub.add_parser("revisar", help="marca las filas con estado no reconocido")
     r.add_argument("raiz")
+    g = sub.add_parser("migrar", help="informa las filas cuyo estado escrito difiere del derivado")
+    g.add_argument("raiz")
     args = parser.parse_args(argv)
     if args.cmd == "revisar":
         flags = revisar(args.raiz)
@@ -140,6 +359,13 @@ def main(argv: list[str] | None = None) -> int:
         if not flags:
             print("ok")
         return 1 if flags else 0
+    if args.cmd == "migrar":
+        cambios = migrar(args.raiz)
+        for cambio in cambios:
+            print(cambio)
+        if not cambios:
+            print("ok")
+        return 0
     try:
         print(marcar(args.raiz, args.ticket, args.estado, args.nota))
     except ValueError as exc:

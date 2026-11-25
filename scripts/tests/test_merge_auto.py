@@ -128,7 +128,6 @@ class MergeAutoTest(unittest.TestCase):
              patch.object(dw_cierre, "_merge_pr", return_value=self.nuevo), \
              patch.object(dw_cierre, "close_line", return_value={
                  "cerrados": [PID], "sin_integrar": []}) as cerrar, \
-             patch.object(dw_cierre, "_cerrar_fila_tablero", return_value=None), \
              patch.object(inbox, "send", return_value="M-1"):
             resultado = dw_cierre.mergear(str(self.root), None, PR, ":memory:",
                                           head=self.sha, merge_auto=True)
@@ -173,7 +172,6 @@ class MergeAutoTest(unittest.TestCase):
         with patch.object(dw_cierre, "_entry", side_effect=self._entry_doble), \
              patch.object(dw_cierre, "_merge_pr", return_value=self.nuevo) as merge_pr, \
              patch.object(dw_cierre, "close", return_value={"status": "closed"}) as close, \
-             patch.object(dw_cierre, "_cerrar_fila_tablero", return_value=None), \
              patch.object(inbox, "send", return_value="M-1"):
             dw_cierre.mergear(str(self.root), PID, PR, ":memory:",
                               head=self.sha, merge_auto=True)
@@ -235,7 +233,6 @@ class MergeAutoTest(unittest.TestCase):
             _exigir_aprobacion=lambda *_a: [])
         with contextlib.ExitStack() as pila, \
              patch.object(dw_cierre, "close", return_value={"status": "closed"}), \
-             patch.object(dw_cierre, "_cerrar_fila_tablero", return_value=None), \
              patch.object(inbox, "send", return_value="M-1"):
             for parche in parches:
                 pila.enter_context(parche)
@@ -261,7 +258,6 @@ class MergeAutoTest(unittest.TestCase):
         regates = []
         with contextlib.ExitStack() as pila, \
              patch.object(dw_cierre, "close", return_value={"status": "closed"}), \
-             patch.object(dw_cierre, "_cerrar_fila_tablero", return_value=None), \
              patch.object(inbox, "send", return_value="M-1"):
             for parche in parches:
                 pila.enter_context(parche)

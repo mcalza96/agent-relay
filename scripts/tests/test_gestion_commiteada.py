@@ -87,7 +87,7 @@ class GestionCommiteadaTest(unittest.TestCase):
 
     def test_marcar_commitea_la_fila_en_el_acto(self):
         self._base({"epic-x/STATUS.md": CABECERA + FILA})
-        status.marcar(self.gr, "T-1", "in progress", hoy="2026-11-24")
+        status.marcar(self.gr, "T-1", "deferred", hoy="2026-11-24")
         self.assertEqual(_git(self.gr, "status", "--porcelain"), "")
         self.assertIn("epic-x/STATUS.md", self._nombres("HEAD"))
 

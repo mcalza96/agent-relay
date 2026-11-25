@@ -18,6 +18,9 @@ copies of the main tree's. Without --reap nothing is removed; the PM removes wha
 
 - A worktree goes when nothing runs in it and git saw no activity in it (commit, add, checkout)
   for --older-than hours. A younger one stays, because its dev may come back to it between runs.
+- A dev worktree with metadata is reaped by the same rule ONLY when its pedido has no `.delivery`
+  and `wake_nucleo.estado_pedido` says `terminal` (a dead dev, no hand-off). With a receipt, a live
+  pedido or no launch record it stays «kept». `git worktree remove` never deletes the branch.
 - Before a DIRTY or AHEAD one goes, its whole state (commits, tracked changes and untracked files,
   never ignored ones) is saved as branch `conserva/wt-<name>`, without touching any index.
   `git worktree add <dir> conserva/wt-<name>` brings it back. MISSING ones are pruned.
@@ -122,12 +125,33 @@ def conserve(repo: str, path: str) -> str:
     return f"{branch} {commit[:8]}"
 
 
+def dev_huerfano(meta: dict) -> bool:
+    """Worktree de dev sin recibo cuyo pedido `wake_nucleo` da por terminal.
+
+    Con recibo, sin registro de lanzamiento o sin gestion no se inventa la muerte
+    del pedido: se conserva (fail closed). Solo el predicado unico de vida decide.
+    """
+    root = os.path.join(meta["gestion"], "inbox") if meta.get("gestion") else ""
+    pid = meta.get("id")
+    if not root or not pid or not os.path.isdir(root):
+        return False
+    if os.path.exists(os.path.join(root, ".lanzar", pid + ".delivery")):
+        return False
+    import inbox
+    import wake_nucleo
+    entry = next((e for e in inbox.launch_records(root) if e.get("id") == pid), None)
+    if entry is None:
+        return False
+    return wake_nucleo.estado_pedido(entry, root) == "terminal"
+
+
 def reap(repo: str, base: str, busy: set[str], older: float, now: float | None = None,
          dry: bool = False) -> list[str]:
     now = time.time() if now is None else now
     done = []
     for path in worktrees(repo):
-        if dev_worktree.metadata(path):
+        meta = dev_worktree.metadata(path)
+        if meta and not dev_huerfano(meta):
             done.append(f"kept {path}: entrega aislada pendiente de cierre verificado")
             continue
         try:

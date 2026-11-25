@@ -1,7 +1,7 @@
-"""Candados de `scripts/status.py marcar`: solo estados del flujo y solo por sus flechas.
+"""Candados de `scripts/status.py marcar`: solo decisiones a mano se escriben.
 
-Por qué (2026-11-17, TEMPORIZADORES en costos): a mano las filas quedaron en «descartado» y
-«done», que ningún lector del flujo reconoce.
+Los estados derivados (`pending`, `in progress`, `reported`, `closed`) se
+rechazan con un mensaje que lo explica; los calcula `estado_derivado`.
 """
 import os
 import sys
@@ -38,51 +38,53 @@ class MarcarTest(unittest.TestCase):
         celdas = cierre_auto._celdas(fila)
         return celdas[3], celdas[6]
 
-    def test_avanza_por_el_flujo_y_escribe_fecha_y_nota(self):
-        self.tablero("pending")
-        status.marcar(self.tmp.name, "TMP-1", "in progress", hoy="2026-11-17")
-        status.marcar(self.tmp.name, "TMP-1", "reported", "da09add | 3 filas", hoy="2026-11-17")
-        self.assertEqual(self.estado(1), ("reported 2026-11-17 (da09add \\| 3 filas)", "2026-11-17"))
-        status.marcar(self.tmp.name, "TMP-1", "closed", hoy="2026-11-18")
-        self.assertEqual(self.estado(1), ("closed 2026-11-18", "2026-11-18"))
+    def test_rechaza_los_cuatro_derivados_y_no_toca_la_celda(self):
+        self.tablero("pending", "in progress", "reported", "closed")
+        for i, derivado in enumerate(status.DERIVADOS, 1):
+            with self.subTest(derivado=derivado):
+                with self.assertRaisesRegex(ValueError, "se deriva de los recibos y de main"):
+                    status.marcar(self.tmp.name, f"TMP-{i}", derivado)
+        self.assertEqual([self.estado(i)[0] for i in (1, 2, 3, 4)],
+                         ["pending", "in progress", "reported", "closed"])
 
     def test_rechaza_vocabulario_fuera_del_flujo(self):
         self.tablero("reported")
         for malo in ("descartado", "done", "todo", "merged"):
-            with self.assertRaisesRegex(ValueError, "no es un estado del flujo"):
+            with self.assertRaisesRegex(ValueError, "no es un estado a mano"):
                 status.marcar(self.tmp.name, "TMP-1", malo)
         self.assertEqual(self.estado(1)[0], "reported")
 
-    def test_rechaza_saltos_y_salir_de_closed(self):
-        self.tablero("pending", "closed (auto: e7557e40 en origin/main 2026-11-17)")
-        with self.assertRaisesRegex(ValueError, "pending → closed no está en el flujo"):
-            status.marcar(self.tmp.name, "TMP-1", "closed")
-        with self.assertRaisesRegex(ValueError, "es final"):
-            status.marcar(self.tmp.name, "TMP-2", "in progress")
+    def test_rechaza_reescribir_un_derivado_y_salir_de_dropped(self):
+        self.tablero("pending", "dropped 2026-11-01 (ya no)")
+        with self.assertRaisesRegex(ValueError, "se deriva"):
+            status.marcar(self.tmp.name, "TMP-1", "in progress")
+        with self.assertRaisesRegex(ValueError, "dropped es final"):
+            status.marcar(self.tmp.name, "TMP-2", "deferred")
 
-    def test_dropped_desde_los_cuatro_estados_vivos_con_nota_y_es_final(self):
+    def test_dropped_de_cualquier_vivo_con_nota_y_es_final(self):
         self.tablero("pending", "in progress", "deferred (sin cupo)", "reported", "closed 2026-11-01")
         for n in (1, 2, 3, 4):
             with self.assertRaisesRegex(ValueError, "exige --nota"):
                 status.marcar(self.tmp.name, f"TMP-{n}", "dropped", "  ")
             status.marcar(self.tmp.name, f"TMP-{n}", "dropped", "lo cubre TMP-9", hoy="2026-11-17")
             self.assertEqual(self.estado(n), ("dropped 2026-11-17 (lo cubre TMP-9)", "2026-11-17"))
-        with self.assertRaisesRegex(ValueError, "closed → dropped no está en el flujo"):
-            status.marcar(self.tmp.name, "TMP-5", "dropped", "tarde")
-        with self.assertRaisesRegex(ValueError, "es final"):
+        status.marcar(self.tmp.name, "TMP-5", "dropped", "ya cubierto", hoy="2026-11-17")
+        with self.assertRaisesRegex(ValueError, "dropped es final"):
+            status.marcar(self.tmp.name, "TMP-5", "dropped", "otra vez")
+        with self.assertRaisesRegex(ValueError, "se deriva"):
             status.marcar(self.tmp.name, "TMP-1", "pending")
         for malo in ("superseded", "descartado"):
-            with self.assertRaisesRegex(ValueError, "no es un estado del flujo"):
-                status.marcar(self.tmp.name, "TMP-1", malo, "x")
+            with self.assertRaisesRegex(ValueError, "no es un estado a mano"):
+                status.marcar(self.tmp.name, f"TMP-{malo.count('s') + 1}", malo, "x")
 
     def test_fila_ya_fuera_del_flujo_no_se_mueve(self):
         self.tablero("done 2026-11-17 (PM: 6 filas)")
         with self.assertRaisesRegex(ValueError, "fuera del flujo; corrígela a mano"):
-            status.marcar(self.tmp.name, "TMP-1", "closed")
+            status.marcar(self.tmp.name, "TMP-1", "deferred")
 
     def test_cli_sale_con_2_y_explica(self):
         self.tablero("reported")
-        self.assertEqual(status.main(["marcar", self.tmp.name, "TMP-1", "descartado"]), 2)
+        self.assertEqual(status.main(["marcar", self.tmp.name, "TMP-1", "closed"]), 2)
         self.assertEqual(status.main(["marcar", self.tmp.name, "TMP-1", "returned", "--nota", "M-9"]), 0)
         self.assertTrue(self.estado(1)[0].startswith("returned "))
 

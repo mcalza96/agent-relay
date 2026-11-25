@@ -259,9 +259,22 @@ class ClaudePuertoTest(unittest.TestCase):
         self.assertEqual(h.preguntas(self.SID), [])
 
     def test_archivar_y_borrar(self):
+        import archivo_sesiones
         destino = os.path.join(self.tmp.name, "archivo")
         self.assertEqual(self.h.archivar(self.SID, destino), destino)
-        self.assertTrue(os.path.exists(os.path.join(destino, self.SID + ".jsonl.gz")))
+        gestion = os.path.dirname(os.path.abspath(destino))
+        ruta = os.path.join(gestion, archivo_sesiones.DIR)
+        archivos = []
+        for carpeta, _, nombres in os.walk(ruta):
+            archivos.extend(os.path.join(carpeta, n) for n in nombres)
+        self.assertTrue(any(n.endswith(self.SID + ".jsonl.gz") for n in archivos))
+        with open(os.path.join(ruta, "metricas.jsonl"), encoding="utf-8") as f:
+            fila = json.loads(f.readline())
+        self.assertEqual(set(fila), set(archivo_sesiones.CAMPOS))
+        self.assertEqual(fila["gen_ai.conversation.id"], self.SID)
+        # La traducción del transcript llegó al núcleo: tool_use -> herramienta.
+        self.assertEqual(fila["gen_ai.invoke_agent.tool_calls"], 1)
+        self.assertEqual(fila["herramientas"]["Bash"]["n"], 1)
         with self.assertRaises(KeyError):
             self.h.archivar("ses_nadie", destino)
         h = self._con_agente(ocupada=False)
@@ -372,11 +385,39 @@ class CodexPuertoTest(unittest.TestCase):
         for llamada in (lambda: self.h.interrumpir(self.SID),
                         lambda: self.h.preguntas(self.SID),
                         lambda: self.h.cancelar_pregunta(self.SID, "q"),
-                        lambda: self.h.archivar(self.SID, "/tmp/x"),
-                        lambda: self.h.borrar(self.SID),
                         lambda: self.h.instalar_guard(self.tmp.name)):
             with self.assertRaises(puerto.NoSoportado):
                 llamada()
+
+    def test_archiva_rollout_y_borra(self):
+        import archivo_sesiones
+        # Rollout falso en el home: ni CLI ni red, solo el archivo leído por
+        # el adapter y entregado al chokepoint del núcleo.
+        roll = os.path.join(self.home, "sessions", "2026", "11", "18",
+                           f"rollout-2026-11-18T00-00-00-{self.SID}.jsonl")
+        os.makedirs(os.path.dirname(roll))
+        with open(roll, "w", encoding="utf-8") as f:
+            f.write(json.dumps({"type": "session_meta", "payload": {
+                "id": self.SID, "timestamp": "2026-11-18T20:00:00Z",
+                "cwd": "/tmp/wt"}}) + "\n")
+            f.write(json.dumps({"type": "event_msg", "payload": {
+                "type": "user_message", "message": "hola"}}) + "\n")
+        destino = os.path.join(self.tmp.name, "archivo")
+        self.assertEqual(self.h.archivar(self.SID, destino), destino)
+        ruta = os.path.join(self.tmp.name, archivo_sesiones.DIR)
+        with open(os.path.join(ruta, "metricas.jsonl"), encoding="utf-8") as f:
+            fila = json.loads(f.readline())
+        self.assertEqual(set(fila), set(archivo_sesiones.CAMPOS))
+        self.assertEqual(fila["gen_ai.conversation.id"], self.SID)
+        # Sin rollout con mensajes, el índice aporta título y fecha (sin inventar).
+        self.assertEqual(fila["titulo"], "hilo")
+        self.assertTrue(fila["inicio"])
+        self.assertTrue(os.path.isfile(os.path.join(self.tmp.name, fila["archivo"])))
+        with self.assertRaises(KeyError):
+            self.h.archivar("hilo-nadie", destino)
+        self.assertTrue(self.h.borrar(self.SID))
+        self.assertFalse(os.path.exists(roll))
+        self.assertFalse(self.h.borrar("hilo-nadie"))
 
 
 if __name__ == "__main__":

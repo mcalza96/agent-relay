@@ -232,11 +232,13 @@ def pedidos_vivos_por_linea(root: str) -> dict[str, list[dict]]:
     """Única unión `launch_records` × nombre de línea, con pedidos vivos.
 
     Un registro cuenta solo si su pedido sigue vivo. Con recibo, basta que su
-    `status` no sea final (`RECIBO_FINAL`). Sin recibo, hace falta que el dev
+    `status` no sea final (`RECIBO_FINAL`). Sin recibo, basta con que el dev
     siga vivo según la MISMA fuente del cupo (`lanzables._activos`):
-    `vivo_para(estado_pedido(entry, root), cupo=True)` — claim, proceso o
-    worktree del pedido, sin criterio nuevo ni tiempo de corte. Un intento que
-    murió sin entregar deja de contar (PEDIDO-SIN-RECIBO). La comparten
+    `vivo_para(estado_pedido(entry, root), cupo=True)`, o con que su worktree
+    administrado (`directory`) siga existiendo (PEDIDO-CON-WORKTREE): el
+    directorio se retira solo al cerrar/descartar, sin criterio de tiempo. El
+    cupo (`vivo_para`/`estado_pedido`) no cambia. Sin worktree ni proceso, un
+    intento muerto sin entregar deja de contar (PEDIDO-SIN-RECIBO). La comparten
     `lanzables` (solape de Files) y `lineas_quietas` (actividad de la línea),
     para que un nombre reabierto no herede pedidos muertos (SOLAPE-SIN-HISTORIA).
     """
@@ -259,20 +261,28 @@ def pedidos_vivos_por_linea(root: str) -> dict[str, list[dict]]:
                 pass  # recibo ilegible: no se demuestra vida final, rige el dev
         if isinstance(recibo, dict) and recibo.get("status") in RECIBO_FINAL:
             continue
-        # Sin recibo, «el dev corre» ya no se supone: lo decide el cupo.
-        if not con_recibo and not vivo_para(estado_pedido(entry, root), cupo=True):
+        # Sin recibo, «el dev corre» ya no se supone: lo decide el cupo, o un
+        # worktree administrado que sigue en pie (PEDIDO-CON-WORKTREE). Su
+        # directorio se retira solo al cerrar/descartar: basta con que exista,
+        # sin criterio de tiempo. El cupo (vivo_para/estado_pedido) no cambia.
+        if not con_recibo and not (
+            vivo_para(estado_pedido(entry, root), cupo=True)
+            or os.path.isdir(entry.get("directory") or "")
+        ):
             continue
         por_linea.setdefault(nombre, []).append(entry)
     return por_linea
 
 
 def lineas_quietas(root: str, today: datetime.datetime, db,
-                   pendientes: list[tuple[str, object]]) -> list[tuple[str, str, float]]:
-    """(linea, pm, minutos, sha) abiertas sin dev de su línea, sin espera del dueño y sin movimiento.
+                   pendientes: list[tuple[str, object]]) -> list[tuple[str, str, float, str, tuple | None]]:
+    """(linea, pm, minutos, sha, registro) abiertas sin dev de su línea, sin espera del dueño y sin movimiento.
 
-    Señales ya disponibles, sin consultas a GitHub: el mtime del recibo (donde
-    se escriben entrega/commit/gate/firma), la `fecha` del recibo terminal y de
-    la línea, y los mensajes de personas que nombren la línea o su ticket. Un
+    `registro` es (pr, motivo) del último rechazo local de `registrar-pr` de la
+    línea (fila de gates.jsonl / su cola), o None. Señales ya disponibles, sin
+    consultas a GitHub: el mtime del recibo (donde se escriben
+    entrega/commit/gate/firma), la `fecha` del recibo terminal y de la línea, y
+    los mensajes de personas que nombren la línea o su ticket. Un
     `[decisión-dueño]` o escalada sin respuesta deja la línea fuera: esa espera
     la mide el indicador de MEJORA-CICLO, no este aviso. Lo consume
     `inbox._oportunidades` desde su import diferido (inbox importa pr_watch).
@@ -306,7 +316,26 @@ def lineas_quietas(root: str, today: datetime.datetime, db,
                 for clave in todas:
                     if clave in mensaje.text:
                         indice[clave].append((buzon, mensaje, edad))
-    quietas: list[tuple[str, str, float, str]] = []
+    # LINEA-QUIETA-CON-PR: un `registrar-pr` rechazado deja el recibo sin `pr`,
+    # pero la corrida del registro sí deja fila en `.sesiones/gates.jsonl` (y en
+    # su cola). Mismo dato local, sin gh: se leen UNA vez y se emparejan por
+    # rama, pedido/ticket, SHA o número de PR de la línea.
+    sesiones = os.path.join(os.path.dirname(os.path.abspath(root)), '.sesiones')
+    filas_registro: list[dict] = []
+    for archivo in ('gates.jsonl', 'gate-cola.jsonl'):
+        try:
+            with open(os.path.join(sesiones, archivo), encoding='utf-8') as f:
+                crudas = f.read().splitlines()
+        except (OSError, UnicodeError):
+            continue
+        for cruda in crudas:
+            try:
+                fila = json.loads(cruda)
+            except ValueError:
+                continue
+            if isinstance(fila, dict):
+                filas_registro.append(fila)
+    quietas: list[tuple[str, str, float, str, tuple[int, str] | None]] = []
     for linea, nombre, tickets, claves, activos in por_linea:
         pm = linea.get('pm') or '?'
         if activos & ocupados:  # un dev vivo DE ESTA línea la exime; otro pedido del PM no
@@ -316,6 +345,14 @@ def lineas_quietas(root: str, today: datetime.datetime, db,
             continue
         minutos: list[float] = []
         sin_integrar = ''
+        ids_linea = {pid for pid in tickets if isinstance(pid, str)}
+        tickets_linea = {t for t in activos if isinstance(t, str)} | {
+            pid.split('--')[0] for pid in ids_linea}
+        shas_linea: set[str] = set()
+        prs_linea: set[int] = set()
+        pr_linea = linea.get('pr')
+        if isinstance(pr_linea, int) and not isinstance(pr_linea, bool):
+            prs_linea.add(pr_linea)
         for path in glob.glob(os.path.join(root, '.lanzar', '*.delivery')):
             try:
                 with open(path, encoding='utf-8') as f:
@@ -324,6 +361,20 @@ def lineas_quietas(root: str, today: datetime.datetime, db,
                 continue
             if recibo.get('linea') != nombre and recibo.get('id') not in tickets:
                 continue
+            pid = recibo.get('id')
+            if isinstance(pid, str):
+                ids_linea.add(pid)
+                tickets_linea.add(pid.split('--')[0])
+            ticket = recibo.get('ticket')
+            if isinstance(ticket, str):
+                tickets_linea.add(ticket)
+            for clave in ('commit', 'pr_head', 'linea_integrada'):
+                valor = recibo.get(clave)
+                if isinstance(valor, str) and valor:
+                    shas_linea.add(valor)
+            pr_recibo = recibo.get('pr')
+            if isinstance(pr_recibo, int) and not isinstance(pr_recibo, bool):
+                prs_linea.add(pr_recibo)
             if recibo.get('status') == 'delivered' and not recibo.get('linea_integrada'):
                 sin_integrar = (recibo.get('commit') or recibo.get('pr_head') or '')[:12]
             if recibo.get('status') in ('closed', 'superseded', 'descartado') and recibo.get('fecha'):
@@ -351,7 +402,35 @@ def lineas_quietas(root: str, today: datetime.datetime, db,
             continue
         quieto = min(minutos)
         if quieto > umbrales.LINEA_QUIETA_MIN:
-            quietas.append((nombre, pm, quieto, sin_integrar))
+            registro: tuple[int, str] | None = None
+            rama_esperada = {str(nombre), f'pm/{nombre}'}
+            if linea.get('branch'):
+                rama_esperada.add(str(linea['branch']))
+            claves_linea = rama_esperada | tickets_linea | ids_linea | shas_linea | prs_linea
+            for fila in filas_registro:
+                estado = fila.get('estado') or fila.get('resultado')
+                if estado in ('ok', 'ok-incremental', 'cache', 'verde'):
+                    continue
+                if fila.get('etapa') not in (None, 'registro', 'rojo-sin-fix'):
+                    continue
+                pr = fila.get('pr')
+                if not isinstance(pr, int) or isinstance(pr, bool) or pr < 1:
+                    continue
+                observado = fila.get('observado') if isinstance(fila.get('observado'), dict) else {}
+                datos = fila.get('data') if isinstance(fila.get('data'), dict) else {}
+                rama_fila = fila.get('rama') or fila.get('branch') or observado.get('pr_branch')
+                candidatas = {v for v in (rama_fila, fila.get('ticket'), fila.get('request_id'),
+                                          datos.get('linea'), fila.get('sha'), fila.get('head'), pr)
+                              if isinstance(v, (str, int)) and not isinstance(v, bool)}
+                if not claves_linea & candidatas:
+                    continue
+                motivo = (fila.get('detalle') or fila.get('motivo')
+                          or '; '.join(f for f in (fila.get('fallos') or []) if isinstance(f, str))
+                          or estado or 'sin motivo')
+                if not isinstance(motivo, str):
+                    motivo = str(motivo)
+                registro = (pr, motivo.strip() or 'sin motivo')  # la última fila gana
+            quietas.append((nombre, pm, quieto, sin_integrar, registro))
     return quietas
 
 
@@ -359,9 +438,13 @@ def oportunidades_lineas_quietas(root: str, today, db, pendientes):
     """Avisos al PM de cada línea, con firma estable `linea-quieta:<línea>`."""
     quietas = lineas_quietas(root, today, db, pendientes)
     items = []
-    for nombre, pm, quieto, sha in quietas:
-        accion = (f"entrega {sha} sin integrar: revisa, integra o relanza con `--retry`" if sha
-                  else "descarta la línea por el cauce")
+    for nombre, pm, quieto, sha, registro in quietas:
+        if registro:
+            pr, motivo = registro
+            accion = f"PR {pr} rechazada en registro: {motivo}; re-registra o resuelve el rechazo"
+        else:
+            accion = (f"entrega {sha} sin integrar: revisa, integra o relanza con `--retry`" if sha
+                      else "descarta la línea por el cauce")
         items.append((f"línea quieta: {nombre} (PM {pm}) hace {quieto:.0f} min sin dev ni movimiento. "
                       f"{accion}", f"linea-quieta:{nombre}", pm))
     flags = [f"lineas quietas por PM: " + ", ".join(

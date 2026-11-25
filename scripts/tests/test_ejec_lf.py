@@ -54,7 +54,7 @@ class EjecLfTest(DevWorktreeFixture, unittest.TestCase):
 
     def test_fila_closed_rechaza(self):
         self.fila("epic-x", "LF-CER", "closed 2026-11-19 (merge abc)")
-        with self.assertRaisesRegex(ValueError, re.escape("la fila de LF-CER está en «closed 2026-11-19 (merge abc)»; lanzar exige pending/open/in progress")):
+        with self.assertRaisesRegex(ValueError, re.escape("la fila de LF-CER está en «closed»; no es lanzable")):
             self.preparar("LF-CER")
         self.assertNotIn(self.rama("LF-CER"), self.git("branch", "--list"))
 

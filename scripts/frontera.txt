@@ -2,8 +2,8 @@
 # Una violación nueva o una entrada muerta rompe el test; subir un tope o agregar
 # entrada exige el OK explícito del dueño en el motivo de --candados-ok del recibo.
 # Rutas posix. R5 guarda el tope (nº de líneas) del archivo al congelar.
-# Reparto por regla: R0=1, R1=5, R2=30, R3=44, R4=84, R5=7
-# Total: 171 entradas.
+# Reparto por regla: R0=1, R1=5, R2=27, R3=41, R4=79, R5=6
+# Total: 159 entradas.
 R0 adapters/hermes-kanban  # ESTRUCTURA-PAQUETES
 R1 scripts/costo_fondo.py:adapters  # NUCLEO-MODULO-UNICO
 R1 scripts/despertar.py:adapters  # NUCLEO-MODULO-UNICO
@@ -13,13 +13,13 @@ R1 scripts/install.py:adapters  # NUCLEO-MODULO-UNICO
 R2 adapters/lib/shell_guard.js:claude  # GUARD-PUERTO
 R2 adapters/lib/shell_guard.js:opencode  # GUARD-PUERTO
 R2 scripts/al_dueno.py:claude  # ROLES-CONFIG
-R2 scripts/archivo_sesiones.py:session_v2  # BUZON-PUERTO
 R2 scripts/costo_fondo.py:opencode  # WAKE-ADAPTER-FINO
-R2 scripts/despertar.py:opencode  # WAKE-ADAPTER-FINO
+R2 scripts/costo_fondo.py:opencode.db  # WAKE-ADAPTER-FINO
 R2 scripts/dev_worktree.py:opencode  # NUCLEO-MODULO-UNICO
 R2 scripts/dev_worktree.py:opencode.db  # NUCLEO-MODULO-UNICO
 R2 scripts/dream.py:claude  # ROLES-CONFIG
 R2 scripts/dw/aprobaciones.py:opencode  # WAKE-ADAPTER-FINO
+R2 scripts/dw/aprobaciones.py:opencode.db  # WAKE-ADAPTER-FINO
 R2 scripts/dw/lineas.py:opencode  # WAKE-ADAPTER-FINO
 R2 scripts/dw/nucleo.py:codex  # ROLES-CONFIG
 R2 scripts/dw/nucleo.py:opencode  # WAKE-ADAPTER-FINO
@@ -27,15 +27,12 @@ R2 scripts/dw/pr_mergeada.py:claude  # ROLES-CONFIG
 R2 scripts/focus.py:claude  # ROLES-CONFIG
 R2 scripts/harness.py:falso  # WAKE-ADAPTER-FINO
 R2 scripts/inbox.py:claude  # ROLES-CONFIG
-R2 scripts/inbox.py:opencode  # BUZON-PUERTO
-R2 scripts/inbox.py:opencode.db  # BUZON-PUERTO
-R2 scripts/inbox.py:session_v2  # BUZON-PUERTO
 R2 scripts/install.py:opencode  # WAKE-ADAPTER-FINO
 R2 scripts/lanzar.py:opencode  # LANZAR-PUERTO
 R2 scripts/observa.py:falso  # WAKE-ADAPTER-FINO
-R2 scripts/pm_sessions.py:opencode  # BUZON-PUERTO
 R2 scripts/pm_sessions.py:session_v2  # BUZON-PUERTO
 R2 scripts/pr_watch.py:opencode  # WAKE-ADAPTER-FINO
+R2 scripts/pr_watch.py:opencode.db  # WAKE-ADAPTER-FINO
 R2 scripts/roles.py:claude  # ROLES-CONFIG
 R2 scripts/stale_worktrees.py:opencode  # WAKE-ADAPTER-FINO
 R2 scripts/umbrales.py:claude  # ROLES-CONFIG
@@ -43,8 +40,6 @@ R2 scripts/umbrales.py:codex  # ROLES-CONFIG
 R3 adapters/claude/harness.py:inbox  # BUZON-PUERTO
 R3 adapters/claude/harness.py:pm_sessions  # BUZON-PUERTO
 R3 adapters/claude/wake.py:despertar_nucleo  # WAKE-ADAPTER-FINO
-R3 adapters/claude/wake.py:inbox  # WAKE-ADAPTER-FINO
-R3 adapters/claude/wake.py:pm_sessions  # WAKE-ADAPTER-FINO
 R3 adapters/claude/wake.py:vigilar  # WAKE-ADAPTER-FINO
 R3 adapters/claude/wake.py:wake_nucleo  # WAKE-ADAPTER-FINO
 R3 adapters/codex/harness.py:inbox  # BUZON-PUERTO
@@ -57,7 +52,6 @@ R3 adapters/codex/wake.py:pm_sessions  # WAKE-ADAPTER-FINO
 R3 adapters/codex/wake.py:umbrales  # WAKE-ADAPTER-FINO
 R3 adapters/codex/wake.py:vigilar  # WAKE-ADAPTER-FINO
 R3 adapters/codex/wake.py:wake_nucleo  # WAKE-ADAPTER-FINO
-R3 adapters/opencode/harness.py:archivo_sesiones  # WAKE-ADAPTER-FINO
 R3 adapters/opencode/harness.py:gestion  # WAKE-ADAPTER-FINO
 R3 adapters/opencode/harness.py:inbox  # WAKE-ADAPTER-FINO
 R3 adapters/opencode/harness.py:pm_sessions  # WAKE-ADAPTER-FINO
@@ -68,7 +62,6 @@ R3 adapters/opencode/harness.py:wake_nucleo  # WAKE-ADAPTER-FINO
 R3 adapters/opencode/lanzar.py:inbox  # LANZAR-PUERTO
 R3 adapters/opencode/lanzar.py:pid_vivo  # LANZAR-PUERTO
 R3 adapters/opencode/wake.py:archivar  # WAKE-ADAPTER-FINO
-R3 adapters/opencode/wake.py:archivo_sesiones  # WAKE-ADAPTER-FINO
 R3 adapters/opencode/wake.py:barrido  # WAKE-ADAPTER-FINO
 R3 adapters/opencode/wake.py:barrido_lider  # WAKE-ADAPTER-FINO
 R3 adapters/opencode/wake.py:cierre_auto  # WAKE-ADAPTER-FINO
@@ -87,11 +80,9 @@ R3 adapters/opencode/wake.py:vigilar  # WAKE-ADAPTER-FINO
 R3 adapters/opencode/wake.py:wake_nucleo  # WAKE-ADAPTER-FINO
 R4 adapters/claude/wake.py:claude  # WAKE-ADAPTER-FINO
 R4 adapters/claude/wake.py:dir_proyectos  # WAKE-ADAPTER-FINO
-R4 adapters/claude/wake.py:encontrar_sesion  # WAKE-ADAPTER-FINO
 R4 adapters/claude/wake.py:entradas  # WAKE-ADAPTER-FINO
 R4 adapters/claude/wake.py:entregar_aviso  # WAKE-ADAPTER-FINO
 R4 adapters/claude/wake.py:es_de_app  # WAKE-ADAPTER-FINO
-R4 adapters/claude/wake.py:run  # WAKE-ADAPTER-FINO
 R4 adapters/claude/wake.py:ruta_jsonl  # WAKE-ADAPTER-FINO
 R4 adapters/claude/wake.py:sesion_ocupada  # WAKE-ADAPTER-FINO
 R4 adapters/claude/wake.py:ultimo_usuario  # WAKE-ADAPTER-FINO
@@ -170,6 +161,5 @@ R5 adapters/opencode/guard.js:852  # GUARD-PUERTO
 R5 adapters/opencode/harness.py:971  # WAKE-ADAPTER-FINO
 R5 adapters/opencode/wake.py:1929  # WAKE-ADAPTER-FINO
 R5 scripts/dream.py:1384  # ESTRUCTURA-CORTE-DREAM-INBOX
-R5 scripts/dw/cierre.py:1025  # TRANSICION-UNICA
 R5 scripts/dw/gate.py:1154  # ESTRUCTURA-CORTE-GATE
 R5 scripts/inbox.py:1651  # ESTRUCTURA-CORTE-DREAM-INBOX

@@ -323,8 +323,23 @@ class HookMetricasTest(unittest.TestCase):
         self.db.close()
         self.tmp.cleanup()
 
+    def _neutral(self):
+        """Dato neutral que el puerto entrega al núcleo (sin consultar la base aquí)."""
+        mensajes = [{"tipo": "user", "data": {"text": "TO: dev T2 haz esto"}}]
+        for i in range(3):
+            mensajes.append({"tipo": "assistant", "data": {
+                "time": {"created": T0 + i}, "model": {"id": "m1"},
+                "content": [_shell("pytest a.py", salida="FAILED", exit=1, t0=T0 + i)],
+                "tokens": {}}})
+        mensajes.append({"tipo": "compaction", "data": {}})
+        return {"id": "ses_r", "sesion": {
+            "id": "ses_r", "parent_id": None, "titulo": "dev T2 [T2--x]",
+            "directorio": "/tmp/x/.scrum-worktrees/costos/T2--PM-a--1",
+            "time_created": T0, "time_updated": T0, "model": None},
+            "mensajes": mensajes}
+
     def test_metricas_llena_repeticion_y_compactacion(self):
-        fila = archivo_sesiones.metricas(self.db, "ses_r")
+        fila = archivo_sesiones.metricas(self._neutral())
         clases = sorted(f["clase"] for f in fila["firmas"])
         self.assertEqual(clases, ["compactacion", "repeticion"])
         rep = next(f for f in fila["firmas"] if f["clase"] == "repeticion")
@@ -332,7 +347,7 @@ class HookMetricasTest(unittest.TestCase):
         self.assertNotIn("ses_r", rep["clave"])
 
     def test_firmas_recalculables_desde_el_gz(self):
-        fila = archivo_sesiones.archivar(self.db, self.gestion, "ses_r")
+        fila = archivo_sesiones.archivar(self._neutral(), self.gestion, "ses_r")
         with gzip.open(os.path.join(self.gestion, fila["archivo"]), "rt",
                        encoding="utf-8") as gz:
             lineas = [json.loads(line) for line in gz]

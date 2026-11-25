@@ -655,51 +655,19 @@ def _exigir_rojo_registrado(data: dict, number: int) -> None:
         "(o declara la excepción de refactor con OK del dueño); no se mergeó")
 
 
-def _cerrar_fila_tablero(gestion: str | None, ticket: str | None) -> str | None:
-    """Mueve la fila a closed tras el merge (TABLERO-EN-CODIGO), sin pedirlo en prosa;
-    sin ticket o STATUS.md no hay fila (fixtures); si falta o está duplicada, levanta.
-    """
-    import cierre_auto
-    import status
-    if not gestion or not ticket:
-        return None
-    if not glob.glob(os.path.join(gestion, "epic-*", "STATUS.md")):
-        return None
-    filas = cierre_auto._filas(gestion, ticket)
-    if not filas:
-        raise ValueError(f"{ticket}: sin fila en los epic-*/STATUS.md")
-    if len(filas) > 1:
-        raise ValueError(f"{ticket}: fila duplicada en {', '.join(r for r, _, _ in filas)}")
-    actual = status.estado_de(filas[0][2][3])
-    if actual is None:
-        raise ValueError(f"{ticket}: la fila dice «{filas[0][2][3].strip()}», fuera del flujo")
-    if actual == "closed":
-        return None
-    return status.marcar(gestion, ticket, "closed")
-
-
 def _cerrar_merge_linea(root: str, name: str, entradas: list, result: dict,
                         pedidos: list, pr: int, sha: str,
                         candados_ok: str | None = None) -> dict:
     """Cierre de la linea tras el merge + aviso al PM (la llama el PM o el worker)."""
     import inbox
-    for entry, _data in entradas:
-        try:
-            _cerrar_fila_tablero(entry.get("gestion"), entry.get("ticket"))
-        except ValueError as exc:
-            remedio = (f"merge hecho ({sha[:12]}) pero la fila de {entry.get('ticket')} quedó"
-                       f" pendiente: {exc}. Ciérrala con: python3 scripts/status.py marcar"
-                       f" {entry.get('gestion')} {entry.get('ticket')} closed")
-            inbox.send(root, entry["pm"], "mergear",
-                       f"[encargo] línea {name} integrada: PR #{pr} mergeado en main {sha[:12]}; "
-                       f"cerrados {', '.join(i.split('--')[0] for i in result['cerrados'])}. {remedio}")
-            raise ValueError(remedio) from exc
-    inbox.send(root, entry["pm"], "mergear",
+    if not entradas:
+        return result
+    inbox.send(root, entradas[0][0]["pm"], "mergear",
                f"[encargo] línea {name} integrada: PR #{pr} mergeado en main {sha[:12]}; cerrados "
                f"{', '.join(i.split('--')[0] for i in result['cerrados'])}"
                f"{'; sin integrar: ' + ', '.join(result['sin_integrar']) if result['sin_integrar'] else ''}. "
                f"{'Candados-ok: ' + candados_ok.strip() + '. ' if (candados_ok or '').strip() else ''}"
-               "Filas en closed.")
+               "El tablero deriva el estado de los recibos.")
     return result
 
 
@@ -749,16 +717,6 @@ def _cerrar_merge_pedido(root: str, request_id: str, entry: dict, data: dict,
     except ValueError as exc:
         raise ValueError(f"merge hecho ({sha[:12]}) pero el cierre quedó pendiente: {exc}. "
                          f"Cuando se resuelva: {close_command(root, request_id, sha)}") from exc
-    try:
-        fila = _cerrar_fila_tablero(entry.get("gestion"), entry.get("ticket"))
-    except ValueError as exc:
-        remedio = (f"merge hecho ({sha[:12]}) pero la fila de {entry.get('ticket')} quedó"
-                   f" pendiente: {exc}. Ciérrala con: python3 scripts/status.py marcar"
-                   f" {entry.get('gestion')} {entry.get('ticket')} closed")
-        inbox.send(root, entry["pm"], "mergear",
-                   f"[encargo] {entry['id'].split('--')[0]} integrado: PR #{number} mergeado en main {sha[:12]} "
-                   f"(pedido {request_id}); preview apagado, worktree y rama retirados. {remedio}")
-        raise ValueError(remedio) from exc
     if data.get("status") == "closed":  # reintento de algo ya cerrado: el PM ya fue avisado
         return result
     despliegue = (result.get("despliegue") or {}).get("estado", "desconocido")
@@ -766,7 +724,7 @@ def _cerrar_merge_pedido(root: str, request_id: str, entry: dict, data: dict,
                f"[encargo] {entry['id'].split('--')[0]} integrado: PR #{number} mergeado en main {sha[:12]} "
                f"(pedido {request_id}); preview apagado, worktree y rama retirados, despliegue {despliegue}. "
                f"{'Candados-ok: ' + candados_ok.strip() + '. ' if (candados_ok or '').strip() else ''}"
-               f"{fila + '.' if fila else 'Fila ya estaba en closed.'}")
+               "El tablero deriva el estado de los recibos.")
     return result
 
 
@@ -1011,15 +969,4 @@ def descartar_linea(root: str, name: str, motivo: str, db_path: str) -> dict:
     for entry in deliveries:
         if entry.get("linea_integrada"):
             _idle(root, _entry(root, entry["id"]), db_path)
-    result = discard_line(root, name, motivo)
-    import cierre_auto, gestion, status
-    for delivery in deliveries:
-        if not delivery.get("linea_integrada"):
-            continue
-        ticket = delivery.get("ticket") or cierre_auto.ticket_de_pedido(delivery["id"])
-        if not ticket or not delivery.get("gestion"):
-            continue
-        filas = cierre_auto._filas(gestion.raiz_gestion(delivery["gestion"]), ticket)
-        if len(filas) == 1 and status.estado_de(filas[0][2][3]) == "in progress":
-            status.marcar(delivery["gestion"], ticket, "reported")
-    return result
+    return discard_line(root, name, motivo)

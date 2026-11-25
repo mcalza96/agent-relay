@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
 """Driver Claude Code para despertar sesiones inactivas (EJEC-0D).
 
-Tres operaciones (spec `decisiones/despertar-multi-harness-2026-11-18.md`);
-el bucle vive en `scripts/despertar_nucleo.py` y este driver solo le inyecta
-estas operaciones. Todo lo que invoca al CLI de Claude o lee su transcript
-vive aqui; el nucleo no sabe nada de este harness.
+Dos operaciones (spec `decisiones/despertar-multi-harness-2026-11-18.md`);
+el bucle vive en `scripts/despertar.py` y `main` le delega el despertar. Todo
+lo que invoca al CLI de Claude o lee su transcript vive aqui; el nucleo no
+sabe nada de este harness.
 
-- encontrar_sesion(root, pm) -> id | None: del buzon a la sesion CLI.
 - sesion_ocupada(sid) -> bool: True si tiene un turno activo.
 - entregar_aviso(root, pm, sid, texto) -> bool: lleva el aviso sin turno
   interactivo; se niega (False) ante ocupada o sesion de la app.
@@ -30,8 +29,6 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../scripts"))
 import despertar_nucleo as nucleo  # noqa: E402
-import inbox  # noqa: E402
-import pm_sessions  # noqa: E402
 import vigilar  # noqa: E402
 import wake_nucleo  # noqa: E402
 
@@ -188,17 +185,6 @@ def sesion_ocupada(sid: str, procesos: list[str] | None = None,
     return _jsonl_abierto(path)
 
 
-def encontrar_sesion(root: str, pm: str) -> str | None:
-    """Del buzon a la sesion CLI del unico; solo harness claude, nunca otro."""
-    try:
-        sid = pm_sessions.sesion(root, inbox.plain(pm), "claude")
-    except (OSError, ValueError):
-        return None
-    if not sid or not ruta_jsonl(sid):
-        return None
-    return sid
-
-
 def entregar_aviso(root: str, pm: str, sid: str, texto: str,
                    correr=None) -> bool:
     """Lleva el aviso a una sesion CLI inactiva. Nunca a ocupada ni a app.
@@ -234,27 +220,16 @@ def entregar_aviso(root: str, pm: str, sid: str, texto: str,
     return True
 
 
-def run(root: str, pm: str) -> str:
-    """Despierta la sesion CLI del buzon mientras lleguen ids nuevos."""
-    # DESPERTAR-SIN-ESPERA (dueno 2026-11-24): con la sesion ocupada el
-    # bucle registra `busy: <sid>` y termina sin dormir; el reintento lo
-    # hace la siguiente pasada.
-    with nucleo.candado_buzon(root, pm) as libre:
-        if not libre:
-            return "another waker is on it"
-        return nucleo.bucle_despertar(
-            root, pm,
-            no_leidos=lambda: [m for m in inbox.messages(root, pm) if m.unread],
-            anunciados=lambda sid: nucleo.ids_anunciados(root, pm, sid),
-            encontrar_sesion=lambda: encontrar_sesion(root, pm),
-            ocupada=sesion_ocupada,
-            construir_aviso=lambda ids: nucleo.AVISO.format(
-                pm=pm, ids=", ".join(ids),
-                script=os.path.abspath(inbox.__file__), root=root),
-            entregar=lambda sid, texto: entregar_aviso(root, pm, sid, texto),
-            registrar_decision=lambda what: nucleo.registrar(root, pm, what),
-            mensaje_sin_sesion=lambda: "skipped: no hay sesion CLI registrada "
-                                       "para este buzon")
+def _nucleo_despertar():
+    """El núcleo del despertar, cargado por ruta (sin importar `scripts/`)."""
+    import importlib.util
+    ruta = os.path.normpath(os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), '../../scripts/despertar.py'))
+    spec = importlib.util.spec_from_file_location("nucleo_despertar_claude", ruta)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod
+    spec.loader.exec_module(mod)
+    return mod
 
 
 def _puerto(root: str):
@@ -281,8 +256,10 @@ def main(argv: list[str]) -> int:
     if len(argv) != 2:
         print("uso: wake.py <buzon> <PM>", file=sys.stderr)
         return 2
-    print(run(os.path.abspath(argv[0]), argv[1]))
-    return 0
+    rc, linea = _nucleo_despertar().despertar(os.path.abspath(argv[0]), argv[1])
+    if linea is not None:
+        print(linea)
+    return rc
 
 
 if __name__ == "__main__":
