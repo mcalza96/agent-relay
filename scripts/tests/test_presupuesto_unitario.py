@@ -66,7 +66,13 @@ class PresupuestoUnitarioTest(unittest.TestCase):
         self.assertEqual(tope, [])
 
     def test_unitario_lento_aparece_en_el_aviso(self):
-        base = len(tests._unitarios_lentos)
+        # G-412: bajo carga hay 21+ unitarios reales sobre 0,5 s y el resumen
+        # global ordena alfabéticamente y corta en 20. Aísla la lista para que
+        # el aviso comprobado sea solo el de este test, sin depender del orden
+        # ni de cuántos unitarios acumule el resto de la suite.
+        anteriores = list(tests._unitarios_lentos)
+        tests._unitarios_lentos.clear()
+        base = 0
         ticks = iter([1000.0, 1000.75])
         real = tests._ahora
         tests._ahora = lambda: next(ticks)
@@ -88,7 +94,7 @@ class PresupuestoUnitarioTest(unittest.TestCase):
             self.assertIn("[presupuesto-unitario]", buf.getvalue())
             self.assertIn(test_id, buf.getvalue())
         finally:
-            del tests._unitarios_lentos[base:]
+            tests._unitarios_lentos[:] = anteriores
 
     def test_integracion_lenta_no_entra_en_presupuesto(self):
         resultado, unitarios, tope = self._corre_con_reloj(
