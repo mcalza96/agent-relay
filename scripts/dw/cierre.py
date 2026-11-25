@@ -24,6 +24,11 @@ from .lineas import _borrar_rama_remota, _line_requests, _line_path, _revertir_i
 from .nucleo import SOLO_LECTURA, _ancestor, _binding, _clean, _commit, _entry, _gitdir, _id, _idle, _integrated, _manual, _retirar_worktree, _traer_main, close_command, git, lane, metadata, receipt, sync_main
 from . import pr_mergeada
 from .registro import _exigir_frontera, _pedido_de_pr, _pedidos_de_pr, _preview_pr
+from .transicion import escribir_estado, transicionar
+
+
+def _transicionar(root, pedido, a=None, **datos):
+    return transicionar(root, pedido, a, _path=receipt(root, pedido), **datos)
 
 
 def _exigir_capacidades_harness(project: str, base: str, head: str) -> None:
@@ -53,11 +58,11 @@ def _exigir_capacidades_harness(project: str, base: str, head: str) -> None:
 
 def close_sin_merge(root: str, request_id: str, reporte: str, db_path: str) -> dict:
     """Cierra un pedido de solo lectura: retira worktree y rama ancla sin merge. La fila la mueve status.py."""
-    import inbox
     entry = _entry(root, request_id)
     path = receipt(root, request_id)
     keys = ("id", "project", "branch", "base", "gestion", "directory", "session")
-    data = json.loads(path.read_text()) if path.exists() else {key: entry.get(key) for key in keys}
+    tenia_recibo = path.exists()
+    data = json.loads(path.read_text()) if tenia_recibo else {key: entry.get(key) for key in keys}
     if any(data.get(key) != entry.get(key) for key in keys):
         raise ValueError("el recibo no corresponde al lanzamiento")
     if data.get("status") == "closed":
@@ -72,26 +77,25 @@ def close_sin_merge(root: str, request_id: str, reporte: str, db_path: str) -> d
         raise ValueError("--reporte debe ser un archivo no vacío dentro de la carpeta de gestión")
     project, directory = entry["project"], entry["directory"]
     branch_ref = f"refs/heads/{entry['branch']}"
-    with inbox.launch_lock(root):
-        _idle(root, entry, db_path)
-        # LINEA-REVERT: si el pedido está integrado en su línea, se saca revirtiendo
-        # antes de retirar nada; el revert también cubre la pausa (mismo chokepoint).
-        revertido = _revertir_integra(root, entry, "cerrado sin merge")
-        if Path(directory).exists():
-            if metadata(directory) != {key: entry[key] for key in keys if key != "session"}:
-                raise ValueError("metadata no coincide")
-            _clean(directory)
-        present = subprocess.run(["git", "-C", project, "rev-parse", "--verify", branch_ref],
-                                 capture_output=True, text=True)
-        tip = present.stdout.strip() if present.returncode == 0 else None
-        if tip and not revertido and subprocess.run(["git", "-C", project, "diff", "--quiet", entry["base"], tip]).returncode:
-            raise ValueError("la rama trae cambios; un ticket de solo lectura no deja commits (usa el cierre con merge)")
-        _retirar_worktree(project, directory, forzado=True)
-        if tip:
-            git(project, "update-ref", "-d", branch_ref, tip)
-        data.update(status="closed", sin_merge=True, reporte=str(report))
-        inbox.write_request(str(path), data)
-        return data
+    _idle(root, entry, db_path)
+    # LINEA-REVERT: si el pedido está integrado en su línea, se saca revirtiendo
+    # antes de retirar nada; el revert también cubre la pausa (mismo chokepoint).
+    revertido = _revertir_integra(root, entry, "cerrado sin merge")
+    if Path(directory).exists():
+        if metadata(directory) != {key: entry[key] for key in keys if key != "session"}:
+            raise ValueError("metadata no coincide")
+        _clean(directory)
+    present = subprocess.run(["git", "-C", project, "rev-parse", "--verify", branch_ref],
+                             capture_output=True, text=True)
+    tip = present.stdout.strip() if present.returncode == 0 else None
+    if tip and not revertido and subprocess.run(["git", "-C", project, "diff", "--quiet", entry["base"], tip]).returncode:
+        raise ValueError("la rama trae cambios; un ticket de solo lectura no deja commits (usa el cierre con merge)")
+    _retirar_worktree(project, directory, forzado=True)
+    if tip:
+        git(project, "update-ref", "-d", branch_ref, tip)
+    campos = {k: v for k, v in data.items() if k not in ("id", "status")}
+    return _transicionar(root, request_id, "closed", _esperado=data if tenia_recibo else None,
+                        sin_merge=True, reporte=str(report), **campos)
 
 
 def _rebasing(directory: str) -> bool:
@@ -101,72 +105,71 @@ def _rebasing(directory: str) -> bool:
 
 def rebase(root: str, request_id: str, db_path: str, mode: str | None = None) -> dict:
     """Lleva la entrega al main actual; solo pedidos sin línea (los de línea, `integrar`)."""
-    import inbox
-    with inbox.launch_lock(root):
-        entry = _entry(root, request_id)
-        path = receipt(root, request_id)
-        if not path.exists():
-            raise ValueError("falta una entrega con commit")
-        data = json.loads(path.read_text())
-        if any(data.get(key) != entry.get(key) for key in ("id", "project", "branch", "base", "gestion", "directory", "session")):
-            raise ValueError("la entrega no corresponde al lanzamiento")
-        if data.get("status") != "delivered":
-            raise ValueError("solo una entrega pendiente admite reubicar")
-        if entry.get("linea"):
-            raise ValueError(
-                f"el pedido {request_id} está en la línea {entry['linea']}: no se reubica por pedido; "
-                f"el PM lo integra con `dev_worktree.py integrar {root} --pedido {request_id}` y pone "
-                f"la línea al día con `dev_worktree.py linea sincronizar {root} --linea {entry['linea']}`")
-        _idle(root, entry, db_path)
-        directory, project = entry["directory"], entry["project"]
-        if metadata(directory) != {key: entry[key] for key in ("id", "project", "branch", "base", "gestion", "directory")}:
-            raise ValueError("metadata no coincide")
-        pending = data.get("reubicando")
-        if mode is None:
-            if pending:
-                raise ValueError("reubicación en curso; usa --continuar o --abortar")
-            if git(directory, "rev-parse", "HEAD") != data["commit"]:
-                raise ValueError("el worktree avanzó después de entregar")
-            _clean(directory)
-            target = "refs/heads/main"
-            onto = git(project, "rev-parse", target)
-            if subprocess.run(["git", "-C", project, "merge-base", "--is-ancestor", onto, data["commit"]]).returncode == 0:
-                return data
-            pending = data["reubicando"] = {"desde": data["commit"], "sobre": onto}
-            inbox.write_request(str(path), data)
-            if subprocess.run(["git", "-C", directory, "rebase", onto], capture_output=True).returncode:
-                raise ValueError(f"conflicto al reubicar sobre {target[11:]} {onto[:12]}: resuélvelo en {directory}, "
-                                 "haz git add y repite con --continuar (o --abortar)")
-        elif not pending:
-            raise ValueError("no hay reubicación en curso")
-        elif mode == "abortar":
-            if _rebasing(directory):
-                git(directory, "rebase", "--abort")
-            if git(directory, "rev-parse", "HEAD") != pending["desde"]:
-                raise ValueError("el worktree no volvió a la entrega original; requiere revisión")
-            del data["reubicando"]
-            inbox.write_request(str(path), data)
-            return data
-        else:
-            unresolved = git(directory, "diff", "--name-only", "--diff-filter=U")
-            if unresolved:
-                raise ValueError("conflictos sin resolver: " + ", ".join(unresolved.splitlines()))
-            if _rebasing(directory):
-                done = subprocess.run(["git", "-C", directory, "-c", "core.editor=true", "rebase", "--continue"],
-                                      capture_output=True, text=True)
-                if done.returncode:
-                    raise ValueError(f"git rebase --continue: {(done.stderr or done.stdout).strip()}")
-        head = git(directory, "rev-parse", "HEAD")
-        if git(directory, "symbolic-ref", "HEAD") != f"refs/heads/{entry['branch']}":
-            raise ValueError("el worktree no quedó en la rama del pedido")
-        git(project, "merge-base", "--is-ancestor", pending["sobre"], head)
+    entry = _entry(root, request_id)
+    path = receipt(root, request_id)
+    if not path.exists():
+        raise ValueError("falta una entrega con commit")
+    data = json.loads(path.read_text())
+    if any(data.get(key) != entry.get(key) for key in ("id", "project", "branch", "base", "gestion", "directory", "session")):
+        raise ValueError("la entrega no corresponde al lanzamiento")
+    if data.get("status") != "delivered":
+        raise ValueError("solo una entrega pendiente admite reubicar")
+    if entry.get("linea"):
+        raise ValueError(
+            f"el pedido {request_id} está en la línea {entry['linea']}: no se reubica por pedido; "
+            f"el PM lo integra con `dev_worktree.py integrar {root} --pedido {request_id}` y pone "
+            f"la línea al día con `dev_worktree.py linea sincronizar {root} --linea {entry['linea']}`")
+    _idle(root, entry, db_path)
+    directory, project = entry["directory"], entry["project"]
+    if metadata(directory) != {key: entry[key] for key in ("id", "project", "branch", "base", "gestion", "directory")}:
+        raise ValueError("metadata no coincide")
+    pending = data.get("reubicando")
+    if mode is None:
+        if pending:
+            raise ValueError("reubicación en curso; usa --continuar o --abortar")
+        if git(directory, "rev-parse", "HEAD") != data["commit"]:
+            raise ValueError("el worktree avanzó después de entregar")
         _clean(directory)
-        del data["reubicando"]
-        data.update(commit=head, reubicada=data.get("reubicada", []) + [pending])
-        if "preview_current" in data:
-            data["preview_current"] = False
-        inbox.write_request(str(path), data)
+        target = "refs/heads/main"
+        onto = git(project, "rev-parse", target)
+        if subprocess.run(["git", "-C", project, "merge-base", "--is-ancestor", onto, data["commit"]]).returncode == 0:
+            return data
+        pending = {"desde": data["commit"], "sobre": onto}
+        _transicionar(root, request_id, _esperado=data, reubicando=pending)
+        data = dict(data, reubicando=pending)
+        if subprocess.run(["git", "-C", directory, "rebase", onto], capture_output=True).returncode:
+            raise ValueError(f"conflicto al reubicar sobre {target[11:]} {onto[:12]}: resuélvelo en {directory}, "
+                             "haz git add y repite con --continuar (o --abortar)")
+    elif not pending:
+        raise ValueError("no hay reubicación en curso")
+    elif mode == "abortar":
+        if _rebasing(directory):
+            git(directory, "rebase", "--abort")
+        if git(directory, "rev-parse", "HEAD") != pending["desde"]:
+            raise ValueError("el worktree no volvió a la entrega original; requiere revisión")
+        _transicionar(root, request_id, _esperado=data, _quitar=("reubicando",))
+        data = dict(data)
+        data.pop("reubicando", None)
         return data
+    else:
+        unresolved = git(directory, "diff", "--name-only", "--diff-filter=U")
+        if unresolved:
+            raise ValueError("conflictos sin resolver: " + ", ".join(unresolved.splitlines()))
+        if _rebasing(directory):
+            done = subprocess.run(["git", "-C", directory, "-c", "core.editor=true", "rebase", "--continue"],
+                                  capture_output=True, text=True)
+            if done.returncode:
+                raise ValueError(f"git rebase --continue: {(done.stderr or done.stdout).strip()}")
+    head = git(directory, "rev-parse", "HEAD")
+    if git(directory, "symbolic-ref", "HEAD") != f"refs/heads/{entry['branch']}":
+        raise ValueError("el worktree no quedó en la rama del pedido")
+    git(project, "merge-base", "--is-ancestor", pending["sobre"], head)
+    _clean(directory)
+    cambios = {"commit": head, "reubicada": data.get("reubicada", []) + [pending]}
+    if "preview_current" in data:
+        cambios["preview_current"] = False
+    _transicionar(root, request_id, _esperado=data, _quitar=("reubicando",), **cambios)
+    return {**{k: v for k, v in data.items() if k != "reubicando"}, **cambios}
 
 
 def _preview_extra(entry: dict, data: dict) -> str | None:
@@ -235,7 +238,6 @@ def close(root: str, request_id: str, integrated_sha: str, db_path: str, synchro
     """Cierra entrega integrada: verifica, apaga preview y retira worktree y rama; sin suites
     (gate en registrar-pr). --integrado acepta cualquier SHA de main con la entrega.
     """
-    import inbox
     try:
         entry = _entry(root, request_id)
     except ValueError as exc:
@@ -297,48 +299,47 @@ def close(root: str, request_id: str, integrated_sha: str, db_path: str, synchro
     if not _ancestor(project, sha, git(project, "rev-parse", "refs/heads/main")):
         raise ValueError(f"--integrado {sha[:12]} no está en main: usa un SHA de main que contenga "
                          "la entrega (el tip actual o un ancestro posterior al merge) y repite el cierre")
-    with inbox.launch_lock(root):
-        _idle(root, entry, db_path)
-        if not _ancestor(project, sha, git(project, "rev-parse", "refs/heads/main")):
-            raise ValueError("main cambió y --integrado ya no está en main; repite con el SHA actual")
-        branch_ref = f"refs/heads/{entry['branch']}"
-        present = subprocess.run(["git", "-C", project, "rev-parse", "--verify", branch_ref], capture_output=True, text=True)
-        actual = present.stdout.strip() if present.returncode == 0 else None
-        if actual is not None and actual not in esperados and not (tip_en_main and _en_main(actual)):
-            raise ValueError("la rama avanzó durante el cierre")
-        if Path(directory).exists():
-            cabeza_cierre = git(directory, "rev-parse", "HEAD")
-            if cabeza_cierre not in esperados and not (tip_en_main and _en_main(cabeza_cierre)):
-                raise ValueError("el worktree avanzó durante el cierre")
-            _clean(directory)
-        preview = data.get("preview")
-        extra = _preview_extra(entry, data)
-        if extra is not None:
-            _integrated(entry, sha, preview["sha"])
-            _clean(extra)
-        if preview:
-            import preview_process
-            preview_process.stop(preview)
-        data.update(verified=sha, status="verified")
-        if relajado:
-            data["cerrado-por"] = f"integracion-en-main {sha}"
-        inbox.write_request(str(path), data)
-        if extra is not None and Path(extra).exists():
-            git(project, "worktree", "remove", extra)
-        _retirar_worktree(project, directory)
-        if actual is not None:
-            git(project, "update-ref", "-d", branch_ref, actual)
-        motivo = _borrar_rama_remota(project, entry["branch"])
-        if motivo:
-            data["rama-remota"] = motivo
-        # El cierre libera recursos igual; lo que no puede pasar es que un
-        # «integrado sin desplegar» (p. ej. cupo del hosting) quede invisible.
-        data.update(status="closed", despliegue=estado_despliegue)
-        inbox.write_request(str(path), data)
-        texto = despliegue.aviso(data["despliegue"])
-        if texto:
-            print(texto, file=sys.stderr)
-        return data
+    _idle(root, entry, db_path)
+    if not _ancestor(project, sha, git(project, "rev-parse", "refs/heads/main")):
+        raise ValueError("main cambió y --integrado ya no está en main; repite con el SHA actual")
+    branch_ref = f"refs/heads/{entry['branch']}"
+    present = subprocess.run(["git", "-C", project, "rev-parse", "--verify", branch_ref], capture_output=True, text=True)
+    actual = present.stdout.strip() if present.returncode == 0 else None
+    if actual is not None and actual not in esperados and not (tip_en_main and _en_main(actual)):
+        raise ValueError("la rama avanzó durante el cierre")
+    if Path(directory).exists():
+        cabeza_cierre = git(directory, "rev-parse", "HEAD")
+        if cabeza_cierre not in esperados and not (tip_en_main and _en_main(cabeza_cierre)):
+            raise ValueError("el worktree avanzó durante el cierre")
+        _clean(directory)
+    preview = data.get("preview")
+    extra = _preview_extra(entry, data)
+    if extra is not None:
+        _integrated(entry, sha, preview["sha"])
+        _clean(extra)
+    if preview:
+        import preview_process
+        preview_process.stop(preview)
+    cambios = {"verified": sha}
+    if relajado:
+        cambios["cerrado-por"] = f"integracion-en-main {sha}"
+    data = _transicionar(root, request_id, "verified", _esperado=data, **cambios)
+    if extra is not None and Path(extra).exists():
+        git(project, "worktree", "remove", extra)
+    _retirar_worktree(project, directory)
+    if actual is not None:
+        git(project, "update-ref", "-d", branch_ref, actual)
+    motivo = _borrar_rama_remota(project, entry["branch"])
+    cierre = {"despliegue": estado_despliegue}
+    if motivo:
+        cierre["rama-remota"] = motivo
+    # El cierre libera recursos igual; lo que no puede pasar es que un
+    # «integrado sin desplegar» (p. ej. cupo del hosting) quede invisible.
+    data = _transicionar(root, request_id, "closed", **cierre)
+    texto = despliegue.aviso(data["despliegue"])
+    if texto:
+        print(texto, file=sys.stderr)
+    return data
 
 
 def _al_dia(project: str, number: int, head: str, candados_ok: str | None = None, *,
@@ -847,7 +848,6 @@ def _descartar_pendiente(root: str, request_id: str, motivo: str) -> dict:
     """DESCARTAR-PENDIENTE: saca de la cola un pedido nunca lanzado (sin worktree ni sesión),
     renombrándolo a `<id>.json.discarded`; bajo `launch_lock`, idempotente.
     """
-    import inbox
     from datetime import datetime
     request_id = _id(request_id)
     base = os.path.join(root, ".lanzar", f"{request_id}.json")
@@ -865,7 +865,7 @@ def _descartar_pendiente(root: str, request_id: str, motivo: str) -> dict:
                          "solo pending o blocked se descarta sin lanzar")
     data.update(status="discarded", motivo=motivo.strip(),
                 fecha=datetime.now().astimezone().isoformat(timespec="seconds"))
-    inbox.write_request(base + ".discarded", data)
+    escribir_estado(base + ".discarded", data)
     os.remove(actual)
     return data
 
@@ -897,68 +897,62 @@ def descartar(root: str, request_id: str, motivo: str, db_path: str) -> dict:
     if delegar:
         from . import entrega as _entrega
         _entrega.abort(root, request_id, motivo, db_path)
-        with inbox.launch_lock(root):
-            entry = _entry(root, request_id)
-            path = receipt(root, request_id)
-            if path.exists():
-                data = json.loads(path.read_text())
-                if data.get("status") == "descartado":
-                    return data
-                raise ValueError(f"el pedido {request_id} entregó durante el retiro: "
-                                 "repite descartar o cierra la entrega")
-            data = {key: entry[key] for key in ("id", "project", "branch", "base",
-                                                "gestion", "directory", "session")}
-            if entry.get("linea"):
-                data["linea"] = entry["linea"]
-            data.update(status="descartado", motivo=motivo.strip(),
-                        fecha=datetime.now().astimezone().isoformat(timespec="seconds"))
-            inbox.write_request(str(path), data)
-            return data
-    with inbox.launch_lock(root):
         entry = _entry(root, request_id)
         path = receipt(root, request_id)
-        if not path.exists():
-            raise ValueError("falta una entrega con commit")
-        data = json.loads(path.read_text())
-        if any(data.get(key) != entry.get(key) for key in ("id", "project", "branch", "base", "gestion", "directory", "session")):
-            raise ValueError("la entrega no corresponde al lanzamiento")
-        if data.get("status") == "descartado":
-            return data
-        if data.get("status") == "closed":
-            raise ValueError("la entrega ya está cerrada; no se descarta")
-        # Una entrega superada por un relanzamiento (inbox.py) no se cierra nunca: su worktree solo
-        # sale por aquí, aunque el reintento haya llevado su commit a main.
-        if data.get("status") not in ("delivered", "superseded"):
-            raise ValueError("solo una entrega pendiente o superada se descarta")
-        project = entry["project"]
-        tip = _commit(project, data["commit"])
-        if data["status"] == "delivered" and _ancestor(project, tip, git(project, "rev-parse", "refs/heads/main")):
-            raise ValueError("el commit entregado ya está integrado en main: usa cerrar")
-        _idle(root, entry, db_path)
-        # LINEA-REVERT: si el pedido está integrado en su línea, se saca revirtiendo
-        # antes de retirar nada; conflicto ⇒ aborta, línea intacta y [bloqueo] al PM.
-        _revertir_integra(root, entry, "cerrado sin merge")
-        directory = entry["directory"]
-        if Path(directory).exists():
-            if metadata(directory) != {key: entry[key] for key in ("id", "project", "branch", "base", "gestion", "directory")}:
-                raise ValueError("metadata no coincide")
-        extra = _preview_extra(entry, data)
-        if data.get("preview"):
-            import preview_process
-            preview_process.stop(data["preview"])
-        _retirar_worktree(project, directory, forzado=True)
-        if extra is not None:
-            _retirar_worktree(project, extra, forzado=True)
-        branch_ref = f"refs/heads/{entry['branch']}"
-        present = subprocess.run(["git", "-C", project, "rev-parse", "--verify", branch_ref],
-                                 capture_output=True, text=True)
-        if present.returncode == 0:
-            git(project, "update-ref", "-d", branch_ref, tip)
-        data.update(status="descartado", motivo=motivo.strip(),
-                    fecha=datetime.now().astimezone().isoformat(timespec="seconds"))
-        inbox.write_request(str(path), data)
+        if path.exists():
+            data = json.loads(path.read_text())
+            if data.get("status") == "descartado":
+                return data
+            raise ValueError(f"el pedido {request_id} entregó durante el retiro: "
+                             "repite descartar o cierra la entrega")
+        campos = {key: entry[key] for key in ("id", "project", "branch", "base",
+                                              "gestion", "directory", "session")}
+        if entry.get("linea"):
+            campos["linea"] = entry["linea"]
+        campos.update(motivo=motivo.strip(),
+                      fecha=datetime.now().astimezone().isoformat(timespec="seconds"))
+        campos.pop("id")  # el único escritor lo toma del argumento `id`
+        return _transicionar(root, request_id, "descartado", **campos)
+    entry = _entry(root, request_id)
+    path = receipt(root, request_id)
+    if not path.exists():
+        raise ValueError("falta una entrega con commit")
+    data = json.loads(path.read_text())
+    if any(data.get(key) != entry.get(key) for key in ("id", "project", "branch", "base", "gestion", "directory", "session")):
+        raise ValueError("la entrega no corresponde al lanzamiento")
+    if data.get("status") == "descartado":
         return data
-
+    if data.get("status") == "closed":
+        raise ValueError("la entrega ya está cerrada; no se descarta")
+    # Una entrega superada por un relanzamiento (inbox.py) no se cierra nunca: su worktree solo
+    # sale por aquí, aunque el reintento haya llevado su commit a main.
+    if data.get("status") not in ("delivered", "superseded"):
+        raise ValueError("solo una entrega pendiente o superada se descarta")
+    project = entry["project"]
+    tip = _commit(project, data["commit"])
+    if data["status"] == "delivered" and _ancestor(project, tip, git(project, "rev-parse", "refs/heads/main")):
+        raise ValueError("el commit entregado ya está integrado en main: usa cerrar")
+    _idle(root, entry, db_path)
+    _revertir_integra(root, entry, "cerrado sin merge")
+    directory = entry["directory"]
+    if Path(directory).exists():
+        if metadata(directory) != {key: entry[key] for key in ("id", "project", "branch", "base", "gestion", "directory")}:
+            raise ValueError("metadata no coincide")
+    extra = _preview_extra(entry, data)
+    if data.get("preview"):
+        import preview_process
+        preview_process.stop(data["preview"])
+    _retirar_worktree(project, directory, forzado=True)
+    if extra is not None:
+        _retirar_worktree(project, extra, forzado=True)
+    branch_ref = f"refs/heads/{entry['branch']}"
+    present = subprocess.run(["git", "-C", project, "rev-parse", "--verify", branch_ref],
+                             capture_output=True, text=True)
+    if present.returncode == 0:
+        git(project, "update-ref", "-d", branch_ref, tip)
+    return _transicionar(root, request_id, "descartado", _esperado=data,
+                        motivo=motivo.strip(),
+                        fecha=datetime.now().astimezone().isoformat(timespec="seconds"))
 
 def descartar_linea(root: str, name: str, motivo: str, db_path: str) -> dict:
     """Descarta una línea y devuelve a reported las entregas que se reintegrarán."""
