@@ -15,12 +15,16 @@ import tomllib
 
 _SHA = re.compile(r"^[0-9a-f]{40}$")
 _ROLES = ("po", "tecnica")
-_FIRMAS = {rol: roles.po() if rol == "po" else roles.tecnica() for rol in _ROLES}
 
 
 def _buzon_de_rol(base: str | os.PathLike | None, rol: str) -> str:
     """Buzón que ocupa hoy `rol` (FIRMA-ROLES-UNIDOS)."""
     return roles.po(base) if rol == "po" else roles.tecnica(base)
+
+
+def _firmas() -> dict[str, str]:
+    """Buzones de los roles al usarlos (ROLES-AL-LLAMAR), sin caché de módulo."""
+    return {rol: _buzon_de_rol(None, rol) for rol in _ROLES}
 
 
 def _roles_de_buzon(base: str | os.PathLike | None, buzon: str) -> frozenset[str]:
@@ -38,8 +42,9 @@ def politica(project: str, ui: bool = True) -> list[str]:
     config = tomllib.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
     clave = "merge_autoriza" if ui else "merge_autoriza_sin_ui"
     firmas = config.get(clave, ["po"] if ui else ["tecnica"])
+    validas = _firmas()
     if (not isinstance(firmas, list) or not firmas or
-            any(not isinstance(f, str) or f not in _FIRMAS for f in firmas) or
+            any(not isinstance(f, str) or f not in validas for f in firmas) or
             len(set(firmas)) != len(firmas)):
         raise ValueError(f'.scrum.toml: {clave} debe ser una lista no vacía de "po" y/o "tecnica"')
     return firmas
@@ -332,6 +337,7 @@ def _rechazar_doble_firma(root: str, project: str, pr: int, sha: str,
     """
     from gestion import raiz_gestion
     ruta = Path(raiz_gestion(project)) / ".sesiones/aprobaciones.jsonl"
+    validas = _firmas()
     if not ruta.is_file():
         return
     for linea in ruta.read_text(encoding="utf-8").splitlines():
@@ -341,7 +347,7 @@ def _rechazar_doble_firma(root: str, project: str, pr: int, sha: str,
             continue
         if (fila.get("pr") == pr and fila.get("sha") == sha
                 and fila.get("por") != por
-                and fila.get("por") in _FIRMAS
+                and fila.get("por") in validas
                 and (fila.get("harness"), fila.get("sesion")) == tuple(firma)):
             raise ValueError(f"el rol ya firmó como {fila.get('por')}: una sola firma del rol "
                              f"por PR y SHA (nunca dos firmas del mismo actor)")
