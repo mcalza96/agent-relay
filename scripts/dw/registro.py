@@ -777,7 +777,7 @@ def _gate_reutilizado(project: str, pr: int, head: str, main: str,
 
 
 def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: bool = False,
-                 sin_rojo: str | None = None) -> dict:
+                 sin_rojo: str | None = None, candados_ok: str | None = None) -> dict:
     import inbox
     import despliegue
     import focus
@@ -831,8 +831,15 @@ def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: boo
                                 derivados_out=files_derivados)
     if files_derivados:
         observado["files_derivados"] = files_derivados
+    # FRONTERA-OK-REGISTRO: el OK del dueño entra solo por --candados-ok. El
+    # mismo chokepoint de mergear deja el motivo (y su firma) en el recibo; se
+    # recarga `data` para que la fase 2 no lo tome por un cambio durante el gate.
+    if (candados_ok or "").strip():
+        from .aprobaciones import _registrar_candados_ok
+        _registrar_candados_ok(root, request_id, candados_ok)
+        data = json.loads(path.read_text())
     # FRONTERA-UNICA: rechaza antes del gate, diciendo regla, archivo y capa destino.
-    _exigir_frontera(entry["project"], main, observado["pr_head"])
+    _exigir_frontera(entry["project"], main, observado["pr_head"], candados_ok)
     if not _ancestor(entry["project"], main, observado["pr_head"]):
         limpia, _, archivos = _previa_fusion(entry["project"], main, observado["pr_head"])
         if not limpia:
