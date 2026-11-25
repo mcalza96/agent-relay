@@ -21,6 +21,7 @@ from dw import transicion  # noqa: E402
 import inbox  # noqa: E402
 
 SCRIPTS = Path(__file__).resolve().parents[1]
+CANDADO_GLOBAL = True  # recorre `scripts/`: el gate incremental lo corre siempre
 SHA = "a" * 40
 
 
