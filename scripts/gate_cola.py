@@ -49,6 +49,7 @@ import tempfile
 import threading
 import time
 from datetime import datetime
+from pathlib import Path
 
 try:
     import resource
@@ -781,6 +782,40 @@ def _ejecutar_con_turno(pedido: dict) -> tuple:
             _RECURSOS.antes = None
 
 
+# FONDO-RECARGA (R2): la foto del HEAD de la skill se toma al importar este
+# modulo, que es cuando el proceso carga el codigo. `avanzar` la compara antes
+# de reclamar cada lote: si la skill cambio, devuelve lo hecho y el proceso
+# termina (launchd lo relanza con el codigo nuevo en <=120 s). Sin execv, sin
+# recargar modulos y nunca a mitad de un gate: el lote en curso termina.
+def _head_skill_instalada() -> str | None:
+    """HEAD de la skill instalada ahora; None si no se puede leer.
+
+    Sin procesos: `avanzar` corre en tests unitarios, donde el protocolo
+    prohibe lanzar git. Lee `.git/HEAD` (y su ref) con stdlib.
+    """
+    try:
+        import install
+        raiz = Path(str(install.skill_dir()))
+        gitdir = raiz / ".git"
+        if gitdir.is_file():  # worktree: "gitdir: <ruta>"
+            primero = gitdir.read_text(encoding="utf-8").strip()
+            if not primero.startswith("gitdir:"):
+                return None
+            gitdir = Path(primero.split(":", 1)[1].strip())
+            if not gitdir.is_absolute():
+                gitdir = raiz / gitdir
+        head = (gitdir / "HEAD").read_text(encoding="utf-8").strip()
+        if head.startswith("ref:"):
+            ref = head.split(":", 1)[1].strip()
+            return (gitdir / ref).read_text(encoding="utf-8").strip() or None
+        return head or None
+    except Exception:
+        return None
+
+
+_HEAD_SKILL_IMPORT = _head_skill_instalada()
+
+
 def avanzar(gestion: str) -> list:
     """Procesa la cola hasta vaciarla; devuelve [(id, estado)].
 
@@ -789,6 +824,10 @@ def avanzar(gestion: str) -> list:
     Punto de entrada del worker y de los tests: reclama por prioridad, corre
     (hasta `gate_concurrencia` a la vez) y al terminar deja la fila de siempre
     en gates.jsonl (la escribe el gate), marca el pedido y avisa al PM.
+
+    FONDO-RECARGA: antes de reclamar cada lote compara el HEAD actual con la
+    foto del import. Si cambio, devuelve lo hecho sin reclamar mas: el proceso
+    termina y launchd lo relanza con el codigo nuevo.
     """
     with _drenador(gestion) as dueno:
         if dueno is None:
@@ -797,6 +836,10 @@ def avanzar(gestion: str) -> list:
         hechos = []
         n = _concurrencia()
         while True:
+            actual = _head_skill_instalada()
+            if (_HEAD_SKILL_IMPORT is not None and actual is not None
+                    and actual != _HEAD_SKILL_IMPORT):
+                return hechos
             lote = []
             for _ in range(n):
                 pedido = _reclamar(gestion)
