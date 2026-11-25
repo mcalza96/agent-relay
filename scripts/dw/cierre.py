@@ -18,12 +18,11 @@ import subprocess
 import sys
 import time
 from .gate import _candados_borrados, _carga_1m, _clasificar_total, _comando_incremental, _correr_en_temporal, _fallos_unittest, _forma_descubrimiento, _gate_base_de, _modulos_afectados, _previa_fusion, _registrar_gate, _registrar_total, _rojo_sin_fix, _stems_globales, _suite_vacia, _traer_revision, _via_sin_regate, GATES, gate
-from .aprobaciones import exigir as _exigir_aprobacion
-from .aprobaciones import _registrar_candados_ok, _sesion_firma
+from .aprobaciones import exigir as _exigir_aprobacion, _registrar_candados_ok, _sesion_firma
 from .lineas import _borrar_rama_remota, _line_requests, _line_path, _revertir_integra, close_line, discard_line
 from .nucleo import SOLO_LECTURA, _ancestor, _binding, _clean, _commit, _entry, _gitdir, _id, _idle, _integrated, _manual, _retirar_worktree, _traer_main, close_command, git, lane, metadata, receipt, sync_main
 from . import pr_mergeada
-from .registro import _pedido_de_pr, _pedidos_de_pr, _preview_pr
+from .registro import _exigir_frontera, _pedido_de_pr, _pedidos_de_pr, _preview_pr
 
 
 def _exigir_capacidades_harness(project: str, base: str, head: str) -> None:
@@ -527,10 +526,11 @@ def _ejecutar_merge(project: str, number: int, revisado: str, main: str,
 
     GATE-COLA: la corre el PM (camino al dia o sin regate) o el worker tras el
     regate verde; el total lo escribe el llamador. Devuelve (sha, reuso).
-    GATE-DOS-NIVELES: el post ya no gatea main (sin post-merge): solo trae la
-    skill instalada al día.
+    GATE-DOS-NIVELES: el post ya no gatea main (sin post-merge); solo trae la skill instalada al día.
     """
     _candados_borrados(project, revisado, candados_ok)
+    # FRONTERA-UNICA: respaldo del chequeo de registrar-pr, sobre el mismo head.
+    _exigir_frontera(project, main, revisado, candados_ok)
     reuso = _candados_globales_fusion(project, main, revisado, number, etapas)
     with _etapa(etapas, "merge"):
         try:

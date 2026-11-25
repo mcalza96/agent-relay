@@ -38,7 +38,6 @@ import roles  # noqa: E402 -- punto único de edición del buzón del rol
 REMOTO = "refs/remotes/origin/main"
 RAMA_ESPERADA = "main"
 REMITENTE = "relay"
-DESTINO_BLOQUEO = roles.po()
 
 _MENSAJE_ATRASADA = "[bloqueo] skill atrasada en %d commits y no se puede avanzar: %s"
 _MARCA_BLOQUEO = ".skill-al-dia-bloqueo"
@@ -176,7 +175,7 @@ def _avisar_bloqueo(enviar, raiz_buzon: str | None, mensaje: str,
     if enviar is None:
         enviar = _enviar
     try:
-        enviar(raiz_buzon, DESTINO_BLOQUEO, mensaje)
+        enviar(raiz_buzon, roles.po(), mensaje)
     except Exception:
         return
     if sha is not None:

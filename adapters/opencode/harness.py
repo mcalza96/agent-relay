@@ -63,6 +63,8 @@ CAPACIDADES[puerto.LIBERAR] = puerto.estado_verificado(
     "reporte MCP-HUERFANOS (runtime 2026-11-24)")
 BINARIO_HUMO = "opencode"
 NOMBRE = "opencode"
+# FRONTERA-UNICA: literales propios de este harness que R2 veta en el núcleo.
+MARCAS = ("session_v2", "opencode.db", "opencode run")
 
 DB = os.environ.get("OPENCODE_DB", os.path.expanduser("~/.local/share/opencode/opencode.db"))
 
