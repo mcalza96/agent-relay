@@ -24,6 +24,8 @@ import sys
 
 NODE_FAIL = r"^\s*✖ (.*?)(?: \([0-9.]+m?s\))?$"
 NODE_SUMMARY = r"^ℹ tests [0-9]+"
+# Códigos ANSI (color, negrita): un runner con FORCE_COLOR los intercala y rompe los regex.
+ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 
 
 def known(path):
@@ -70,7 +72,7 @@ def main(argv=None):
         return reject("the known-failures list can only shrink; this commit adds:", added) if added else 0
 
     with open(a.log, encoding="utf-8", errors="replace") as f:
-        log = f.read()
+        log = ANSI.sub("", f.read())
     if not re.search(a.summary_re, log, re.M):
         return reject("the suite never reached its summary; rejected. Last lines:", log.splitlines()[-5:])
     fails, ok = failing(log, a.fail_re), known(a.list)
