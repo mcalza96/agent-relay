@@ -166,6 +166,14 @@ class VerdeCrucePreFixTest(unittest.TestCase):
         self.assertTrue(dw_gate.verde(a))
         self.assertTrue(dw_gate.verde(b))
 
+    def test_fila_con_espera_dos_veces_detecta_cruce(self):
+        """Enmienda 3: duracion_s 0 con espera_s 390 (G-461) sí cruza con la siguiente."""
+        inicio_b = (datetime.fromisoformat(self.ANTES) + timedelta(seconds=100)).isoformat()
+        a = self._fila(inicio=self.ANTES, duracion_s=0, espera_s=390, sha="a" * 40)
+        b = self._fila(inicio=inicio_b, duracion_s=120, espera_s=0, sha="b" * 40)
+        self.assertFalse(dw_gate.verde(a))
+        self.assertFalse(dw_gate.verde(b))
+
     def test_completas_posteriores_cruzadas_siguen_siendo_verdes(self):
         a = self._fila(inicio=self.DESPUES, duracion_s=60, sha="a" * 40)
         b = self._fila(inicio=(datetime.fromisoformat(self.DESPUES)
