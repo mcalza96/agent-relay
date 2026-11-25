@@ -9,6 +9,7 @@ import re
 import subprocess
 from urllib.parse import quote
 from .nucleo import MARKER, _ancestor, _binding, _clean, _commit, _entry, _gitdir, _idle, _line_path, _link_modules, _main_fresco, _traer_main, git, line, metadata, receipt
+from .transicion import escribir_estado, transicionar
 
 
 
@@ -264,7 +265,7 @@ def open_line(root: str, name: str, pm: str, project: str) -> dict:
         (gd / MARKER).write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n")
         _link_modules(project, directory)
         path.parent.mkdir(exist_ok=True)
-        inbox.write_request(str(path), dict(data, status="open"))
+        escribir_estado(str(path), dict(data, status="open"))
         return dict(data, status="open")
 
 
@@ -292,41 +293,45 @@ def integrate(root: str, request_id: str, db_path: str) -> dict:
                 f"la línea {ln['linea']} está congelada por el PR #{congelado} registrado: "
                 f"no se integra hasta el merge o la cancelación del PR (ver `dev_worktree.py "
                 f"cerrar {root} --linea {ln['linea']} --integrado <SHA>` tras el merge)")
-        tip = _commit(entry["project"], data["commit"])
-        directory = ln["directory"]
+    # TRANSICION-UNICA: el merge (largo) corre fuera del candado; el único
+    # escritor relee y valida al final. INTEGRAR-SIN-AUTOBLOQUEO: push y
+    # registro también corren fuera del launch_lock.
+    tip = _commit(entry["project"], data["commit"])
+    directory = ln["directory"]
+    head = git(directory, "rev-parse", "HEAD")
+    if not _ancestor(entry["project"], tip, head):
+        head = _on_line(ln)
+        busy = [d["id"] for d in _line_requests(root, ln["linea"]) if d.get("linea_integrada")]
+        if len(busy) >= TOPE_LINEA:
+            raise ValueError(f"la línea {ln['linea']} llegó al tope de {TOPE_LINEA} pedidos: abre su PR, "
+                             "mergéalo y ciérrala con cerrar --linea antes de integrar más")
+        done = subprocess.run(["git", "-C", directory, "merge", "--no-ff", "-m",
+                               f"Integra {entry.get('ticket', request_id)} ({request_id}) en {ln['branch']}", tip],
+                              capture_output=True, text=True)
+        if done.returncode:
+            raise ValueError(f"conflicto al integrar en {ln['branch']}: resuélvelo en {directory}, "
+                             "haz git add y git commit, y repite integrar")
         head = git(directory, "rev-parse", "HEAD")
-        if not _ancestor(entry["project"], tip, head):
+    else:
+        # Retomar tras una pausa: la integra se revirtió pero el tip sigue siendo
+        # ancestro, así que el merge sería un no-op y el contenido quedaría fuera.
+        # Se restaura revirtiendo el revierte, por este mismo flujo (LINEA-REVERT).
+        objetivo, accion = _aplicado_en_linea(directory, entry["id"])
+        if objetivo is not None and accion == "restaurar":
             head = _on_line(ln)
-            busy = [d["id"] for d in _line_requests(root, ln["linea"]) if d.get("linea_integrada")]
-            if len(busy) >= TOPE_LINEA:
-                raise ValueError(f"la línea {ln['linea']} llegó al tope de {TOPE_LINEA} pedidos: abre su PR, "
-                                 "mergéalo y ciérrala con cerrar --linea antes de integrar más")
-            done = subprocess.run(["git", "-C", directory, "merge", "--no-ff", "-m",
-                                   f"Integra {entry.get('ticket', request_id)} ({request_id}) en {ln['branch']}", tip],
-                                  capture_output=True, text=True)
-            if done.returncode:
-                raise ValueError(f"conflicto al integrar en {ln['branch']}: resuélvelo en {directory}, "
-                                 "haz git add y git commit, y repite integrar")
-            head = git(directory, "rev-parse", "HEAD")
-        else:
-            # Retomar tras una pausa: la integra se revirtió pero el tip sigue siendo
-            # ancestro, así que el merge sería un no-op y el contenido quedaría fuera.
-            # Se restaura revirtiendo el revierte, por este mismo flujo (LINEA-REVERT).
-            objetivo, accion = _aplicado_en_linea(directory, entry["id"])
-            if objetivo is not None and accion == "restaurar":
-                head = _on_line(ln)
-                ticket = entry.get("ticket") or request_id
-                try:
-                    head = _revertir_commit(directory, objetivo,
-                                            f"Reintegra {ticket} ({request_id}) en {ln['branch']}")
-                except _ConflictoRevert as exc:
-                    _bloqueo_revert(root, entry, ln, exc.archivos, f"reintegra de {request_id}")
-                    raise ValueError(f"conflicto al reintegrar {request_id} en {ln['branch']} "
-                                     f"({', '.join(exc.archivos) if exc.archivos else 'sin archivos listados'}): "
-                                     "revert abortado, línea intacta, PM avisado con [bloqueo]") from exc
-        data["linea_integrada"] = head
-        inbox.write_request(str(path), data)
-        pr = _pr_abierta_de_linea(root, entry["linea"])
+            ticket = entry.get("ticket") or request_id
+            try:
+                head = _revertir_commit(directory, objetivo,
+                                        f"Reintegra {ticket} ({request_id}) en {ln['branch']}")
+            except _ConflictoRevert as exc:
+                _bloqueo_revert(root, entry, ln, exc.archivos, f"reintegra de {request_id}")
+                raise ValueError(f"conflicto al reintegrar {request_id} en {ln['branch']} "
+                                 f"({', '.join(exc.archivos) if exc.archivos else 'sin archivos listados'}): "
+                                 "revert abortado, línea intacta, PM avisado con [bloqueo]") from exc
+    campos = {k: v for k, v in data.items() if k not in ("id", "status", "linea_integrada")}
+    transicionar(root, request_id, _esperado=data, linea_integrada=head, **campos)
+    data = dict(data, linea_integrada=head)
+    pr = _pr_abierta_de_linea(root, entry["linea"])
 
     # INTEGRAR-SIN-AUTOBLOQUEO: push y registro corren FUERA del launch_lock.
     # register_pr toma el mismo candado; hacerlo dentro bloqueaba al propio
@@ -536,7 +541,7 @@ def _retirar_linea(root: str, ln: dict, estado: dict, *, forzado: bool,
         ln["rama-remota"] = motivo
     else:
         ln.pop("rama-remota", None)
-    inbox.write_request(str(_line_path(root, ln["linea"])), ln)
+    escribir_estado(str(_line_path(root, ln["linea"])), ln)
     return ln
 
 
@@ -602,7 +607,7 @@ def prune_closed_remote_branches(root: str) -> dict:
         else:
             ln.pop("rama-remota", None)
             borradas.append(ln["linea"])
-        inbox.write_request(str(path), ln)
+        escribir_estado(str(path), ln)
     return {"borradas": borradas, "conservadas": conservadas}
 
 
@@ -659,15 +664,16 @@ def discard_line(root: str, name: str, reason: str) -> dict:
                                     capture_output=True, text=True)
             if actual.returncode != 0 or actual.stdout.strip() != head:
                 raise ValueError("la línea cambió durante el descarte; no se retiró localmente")
-        for delivery in integrated:
-            receipt_path = receipt(root, delivery["id"])
-            data = json.loads(receipt_path.read_text())
-            if data.get("status") == "delivered":
-                for key in ("linea_integrada", "pr", "pr_head", "preview"):
-                    data.pop(key, None)
-                inbox.write_request(str(receipt_path), data)
-        return _retirar_linea(
+        # Los recibos devueltos se escriben después: transicionar toma el mismo
+        # candado, así que llamarlo aquí lo anidaría.
+        devueltos = [d["id"] for d in integrated]
+        resultado = _retirar_linea(
             root, ln, {"status": "discarded", "motivo": reason.strip(),
                        "fecha": datetime.now().astimezone().isoformat(timespec="seconds"),
-                       "devueltos": [d["id"] for d in integrated]},
+                       "devueltos": devueltos},
             forzado=True, head=head)
+    for pid in devueltos:
+        data = json.loads(receipt(root, pid).read_text())
+        if data.get("status") == "delivered":
+            transicionar(root, pid, _quitar=("linea_integrada", "pr", "pr_head", "preview"))
+    return resultado

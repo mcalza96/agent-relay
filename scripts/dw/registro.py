@@ -13,6 +13,7 @@ from .frontera_pr import _exigir_frontera, _frontera_en  # re-export: cierre.py 
 from .gate import _previa_fusion, _registrar_gate, _rojo_sin_fix, _traer_revision, _verdes, _via_sin_regate
 from .lineas import _line_requests, sync_line
 from .nucleo import DECISIONES, _ancestor, _commit, _entry, _integrated, _reporte, _ruta_ticket, _seccion, git, line, receipt
+from .transicion import transicionar
 
 
 # TOPE-AL-MERGEAR (M-726 opción (i), M-1302/M-2): el commit que baja topes vive
@@ -886,53 +887,50 @@ def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: boo
 def completar(root: str, request_id: str, *, pr: int, observado: dict, data: dict,
                 reciente: dict, base: str | None, cupo, cambia_matriz: bool,
                 excepcion: str | None = None) -> dict:
-    """Fase 2 de registrar-pr: escribe el recibo bajo `launch_lock`.
+    """Fase 2 de registrar-pr: valida y deja la escritura al único punto.
 
     La llama `register_pr` (vía rápida con caché) y el worker de la cola
     (tras gate verde). Revalida entrega/head/otro registro; cualquier cambio
-    rechaza sin registrar.
+    rechaza sin registrar. `transicionar` vuelve a releer bajo el candado.
     """
-    import inbox
     import despliegue
-    path = receipt(root, request_id)
-    with inbox.launch_lock(root):
-        actual = _entry(root, request_id)
-        vigente = json.loads(path.read_text())
-        if any(vigente.get(key) != actual.get(key) for key in
-               ("id", "project", "branch", "base", "gestion", "directory", "session")):
-            raise ValueError("la entrega ya no corresponde al lanzamiento; revisa y repite "
-                             "registrar-pr; no se registra")
-        if vigente.get("status") != "delivered":
-            raise ValueError(f"el pedido cambió de estado durante el gate (ahora {vigente.get('status')}); "
-                             "revisa y repite registrar-pr; no se registra")
-        if vigente != data:
-            raise ValueError("el pedido cambió durante el gate; revisa y repite "
-                             "registrar-pr; no se registra")
-        ajenos = [i for i in _pedidos_de_pr(root, pr) if i != request_id
-                  and (actual.get("linea") is None or _entry(root, i).get("linea") != actual.get("linea"))]
-        if ajenos:
-            raise ValueError(f"PR #{pr} ya lo registra el pedido {ajenos[0]}; descarta uno de los dos "
-                             "o junta los pedidos en una línea; no se registra")
-        if reciente["pr_head"] != observado["pr_head"]:
-            raise ValueError(f"el head del PR #{pr} cambió durante el gate (gateado {observado['pr_head'][:12]}, "
-                             f"ahora {reciente['pr_head'][:12]}); revisa el nuevo head y repite registrar-pr; no se registra")
-        vigente.update(observado)
-        if cambia_matriz:
-            vigente["harness_matrix_gate"] = True
-        if excepcion is not None:
-            vigente["sin_rojo"] = excepcion
-        else:
-            vigente["rojo"] = {"base": base, "head": observado["pr_head"]}
-        vigente["preview_current"] = bool(vigente.get("preview") and vigente["preview"].get("sha") == vigente["pr_head"])
-        vigente["cupo_despliegues"] = cupo
-        inbox.write_request(str(path), vigente)
-        texto = despliegue.aviso(vigente["cupo_despliegues"])
-        if texto:
-            print(texto, file=sys.stderr)
-        mid = _avisar_pr_al_po(root, actual, vigente)
-        if mid:
-            print(f"aviso «PR listo» a firmas: {mid}", file=sys.stderr)
-        return vigente
+    actual = _entry(root, request_id)
+    vigente = json.loads(receipt(root, request_id).read_text())
+    if any(vigente.get(key) != actual.get(key) for key in
+           ("id", "project", "branch", "base", "gestion", "directory", "session")):
+        raise ValueError("la entrega ya no corresponde al lanzamiento; revisa y repite "
+                         "registrar-pr; no se registra")
+    if vigente.get("status") != "delivered":
+        raise ValueError(f"el pedido cambió de estado durante el gate (ahora {vigente.get('status')}); "
+                         "revisa y repite registrar-pr; no se registra")
+    if vigente != data:
+        raise ValueError("el pedido cambió durante el gate; revisa y repite "
+                         "registrar-pr; no se registra")
+    ajenos = [i for i in _pedidos_de_pr(root, pr) if i != request_id
+              and (actual.get("linea") is None or _entry(root, i).get("linea") != actual.get("linea"))]
+    if ajenos:
+        raise ValueError(f"PR #{pr} ya lo registra el pedido {ajenos[0]}; descarta uno de los dos "
+                         "o junta los pedidos en una línea; no se registra")
+    if reciente["pr_head"] != observado["pr_head"]:
+        raise ValueError(f"el head del PR #{pr} cambió durante el gate (gateado {observado['pr_head'][:12]}, "
+                         f"ahora {reciente['pr_head'][:12]}); revisa el nuevo head y repite registrar-pr; no se registra")
+    cambios = dict(observado)
+    if cambia_matriz:
+        cambios["harness_matrix_gate"] = True
+    if excepcion is not None:
+        cambios["sin_rojo"] = excepcion
+    else:
+        cambios["rojo"] = {"base": base, "head": observado["pr_head"]}
+    cambios["preview_current"] = bool(vigente.get("preview") and vigente["preview"].get("sha") == observado["pr_head"])
+    cambios["cupo_despliegues"] = cupo
+    vigente = transicionar(root, request_id, _esperado=data, **cambios)
+    texto = despliegue.aviso(vigente["cupo_despliegues"])
+    if texto:
+        print(texto, file=sys.stderr)
+    mid = _avisar_pr_al_po(root, actual, vigente)
+    if mid:
+        print(f"aviso «PR listo» a firmas: {mid}", file=sys.stderr)
+    return vigente
 
 
 def _preview_pr(entry, data, pr, pr_branch, *, require_open=False):

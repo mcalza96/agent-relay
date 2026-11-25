@@ -15,6 +15,7 @@ import os
 import re
 import sys
 import subprocess
+import threading
 import unicodedata
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
@@ -567,13 +568,27 @@ def _infer_expected(ticket: str, prompt: str) -> str | None:
         return None
 
 
+_lock_hilo = threading.local()
+
+
 @contextmanager
 def launch_lock(root: str):
-    """El mismo candado protege encolado, reserva de cupo y registro de sesión."""
+    """El mismo candado protege encolado, reserva de cupo y registro de sesión.
+
+    TRANSICION-UNICA: `flock` no es reentrante. Tomarlo dos veces en el mismo
+    hilo bloqueaba al propio proceso (INTEGRAR-SIN-AUTOBLOQUEO); aquí falla al
+    instante en vez de colgarse. Otros procesos siguen esperando al candado.
+    """
+    if getattr(_lock_hilo, "activo", False):
+        raise ValueError("launch_lock ya tomado en este hilo: no es anidable")
     os.makedirs(os.path.join(root, ".lanzar"), exist_ok=True)
     with open(os.path.join(root, ".lanzar", ".lanzar.lock"), "a+") as f:
         fcntl.flock(f, fcntl.LOCK_EX)
-        yield
+        _lock_hilo.activo = True
+        try:
+            yield
+        finally:
+            _lock_hilo.activo = False
 
 
 def write_request(path: str, data: dict) -> None:
