@@ -35,6 +35,32 @@ ENTORNO_SUITE = ("PATH", "HOME", "TMPDIR", "TMP", "TEMP", "LANG", "LC_ALL", "LC_
 GATES = "gates.jsonl"
 
 
+def verde(fila: dict, *, exige_conteo: bool = True) -> bool:
+    """Único predicado de verde; una completa sin conteo no sirve de caché (M-566)."""
+    return (fila.get("resultado") in ("ok", "ok-incremental") and bool(fila.get("sha"))
+            and not (exige_conteo and fila.get("modo", "completa") == "completa"
+                     and "tests" in fila and fila["tests"] is None))
+
+
+def _gate_sabe_contar(project: str) -> bool:
+    """Decisión B (M-566): solo `_forma_descubrimiento` unittest sabe contar."""
+    import gestion
+    return _forma_descubrimiento(gestion.gate(project)) is not None
+
+
+def _filas_gate(project: str) -> list:
+    """Filas del proyecto en gates.jsonl; único lector (solo lectura)."""
+    import gestion
+    nombre = os.path.basename(os.path.abspath(project))
+    ruta = os.path.join(gestion.raiz_gestion(project), ".sesiones", GATES)
+    try:
+        with open(ruta, encoding="utf-8") as f:
+            return [f for f in (json.loads(l) for l in f if l.strip())
+                    if isinstance(f, dict) and f.get("proyecto") == nombre]
+    except (OSError, ValueError):
+        return []
+
+
 def _guardar_log(project: str, fila: dict, salida: str) -> None:
     """Toda corrida deja su salida en gate-logs/<sha12>.log; la fila la cita solo en rojo/tope."""
     if not salida:
@@ -182,14 +208,18 @@ def _correr_con_tope(args: list, cwd: str, env: dict | None, tope: int) -> tuple
 
 
 def _verdes(project: str, tree: str, marcar: bool = False, *, git=None) -> bool:
-    """Único punto de caché por árbol: dice si ya pasó y, con `marcar`, lo anota."""
+    """Caché por árbol con el mismo `verde` que la vía sin regate."""
     git = git or globals()["git"]  # el llamador puede pasar su `git` (tests con dobles)
     ruta = Path(git(project, "rev-parse", "--path-format=absolute", "--git-common-dir")) / "scrum-gate-verde"
-    verde = ruta.is_file() and tree in ruta.read_text().split()
-    if marcar and not verde:
+    en_arbol = ruta.is_file() and tree in ruta.read_text().split()
+    if en_arbol:
+        exige, propias = _gate_sabe_contar(project), [f for f in _filas_gate(project) if f.get("tree") == tree]
+        if propias and not any(verde(f, exige_conteo=exige) for f in propias):
+            en_arbol = False
+    if marcar and not en_arbol:
         with ruta.open("a") as f:
             f.write(tree + "\n")
-    return verde
+    return en_arbol
 
 
 def gate(project: str, sha: str, ticket: str | None = None, pr: int | None = None, *,
@@ -217,13 +247,8 @@ def gate(project: str, sha: str, ticket: str | None = None, pr: int | None = Non
     y, si recibe `etapa`, deja fila `cache` (cubre a la entrega).
     MERGE-ETAPAS: `etapa` (p. ej. "fusionado") marca la fila del gate que corre
     dentro de mergear, sin cambiar el veredicto.
-    Punto 6 (gate incremental) y GATE-DOS-NIVELES (entrega incremental): un
-    re-registro con corrección mínima o una entrega deja fila
-    `ok-incremental` con `etapa` "incremental" (ver `_gate_incremental`); esas
-    filas nunca sirven de base (la base siempre es un gate completo, sin etapa)
-    y nunca marcan la caché verde por árbol (esa caché significa "la completa
-    pasó en este árbol": si la marcara, el registro reutilizaría el verde y
-    nunca correría la suite completa).
+    Punto 6: las incrementales (`ok-incremental`, etapa "incremental") no marcan
+    la caché verde ni sirven de base: solo la completa pasó en este árbol.
     """
     tip = _commit(project, sha)
     tree = git(project, "rev-parse", f"{tip}^{{tree}}")
@@ -263,6 +288,16 @@ def gate(project: str, sha: str, ticket: str | None = None, pr: int | None = Non
             resultado = "rojo"
             fallos = _fallos_unittest(salida)
             raise ValueError(_detalle_rechazo(codigo, fallos, incremental=False))
+        # Decisión B (M-566): solo quien sabe contar se rechaza por no contar.
+        if _gate_sabe_contar(project) and _conteo_unittest(salida) is None:
+            causa = "salida vacía del gate" if not salida else "no se pudo leer el conteo de tests de la salida"
+            repetido = any(f.get("resultado") == "sin-conteo" and f.get("tree") == tree
+                           for f in _filas_gate(project))
+            prefijo = f"{fila['motivo']}; " if fila.get("motivo") else ""
+            fila["motivo"] = prefijo + ("sin-conteo-repetido: " if repetido else "sin-conteo: ") + causa
+            resultado = "rojo" if repetido else "sin-conteo"
+            raise ValueError(f"gate sin conteo de tests: {causa}"
+                             + ("; segunda vez sobre el mismo árbol" if repetido else "; se re-encola una vez"))
         resultado = "ok"
         fallos = []
     finally:
@@ -278,7 +313,18 @@ def gate(project: str, sha: str, ticket: str | None = None, pr: int | None = Non
         _anotar_conteo(fila, salida)
         _guardar_log(project, fila, salida)
         _registrar_gate(project, fila)
-    _verdes(project, tree, marcar=True)
+        if resultado == "sin-conteo":
+            import gestion, gate_cola
+            gest = gestion.raiz_gestion(project)
+            for pedido in gate_cola._leer(gest):
+                if (pedido.get("sha") == sha and pedido.get("estado") in gate_cola.VIVOS
+                        and not pedido.get("reencolado")):
+                    try:
+                        gate_cola._reencolar(gest, pedido)
+                    except OSError as exc:
+                        print(f"aviso: no se pudo re-encolar el gate sin conteo: {exc}", file=sys.stderr)
+                    break
+    _verdes(project, tree, marcar=verde(fila, exige_conteo=_gate_sabe_contar(project)))
     return tip
 
 
@@ -328,11 +374,7 @@ def _conteo_unittest(salida: str) -> dict | None:
 
 
 def _anotar_conteo(fila: dict, salida: str) -> None:
-    """Agrega `tests` (conteo de la corrida principal) a la fila.
-
-    Sin conteo: null, y un aviso si hubo salida que no se pudo leer (salida vacía: tope o
-    comando que no emite unittest; no hay nada que avisar).
-    """
+    """Agrega `tests` (conteo de la principal); la causa del sin-conteo va en `motivo`."""
     fila["tests"] = _conteo_unittest(salida)
     if fila["tests"] is None and salida:
         fila.setdefault("avisos", []).append("no se pudo leer el conteo de tests de la salida")
@@ -513,23 +555,9 @@ def _gate_de(project: str, pr: int, base: str) -> dict | None:
     anteriores al punto 6 no traen `sha`/`fallos` y se ignoran, igual que las
     de tope (fallos None) → suite completa.
     """
-    import gestion
-    ruta = os.path.join(gestion.raiz_gestion(project), ".sesiones", GATES)
-    nombre = os.path.basename(os.path.abspath(project))
-    try:
-        with open(ruta, encoding="utf-8") as f:
-            lineas = f.read().splitlines()
-    except OSError:
-        return None
     hallada = None
-    for linea in lineas:
-        try:
-            fila = json.loads(linea)
-        except ValueError:
-            continue
-        if fila.get("proyecto") != nombre or fila.get("pr") != pr:
-            continue
-        if (fila.get("sha") != base or fila.get("etapa") is not None
+    for fila in _filas_gate(project):
+        if (fila.get("pr") != pr or fila.get("sha") != base or fila.get("etapa") is not None
                 or fila.get("resultado") not in ("ok", "rojo") or fila.get("fallos") is None):
             continue
         hallada = fila
@@ -1056,30 +1084,14 @@ def _gate_base_de(project: str, pr: int, head: str) -> str | None:
     incremental o entrega (pr null, por sha). Una `cache` nunca es G
     (LINEA-GATE-COMBINADO); None sin G (filas viejas o head sin gate).
     """
-    import gestion
-    ruta = os.path.join(gestion.raiz_gestion(project), ".sesiones", GATES)
-    nombre = os.path.basename(os.path.abspath(project))
-    try:
-        with open(ruta, encoding="utf-8") as f:
-            lineas = f.read().splitlines()
-    except OSError:
-        return None
-    base = None
-    for linea in lineas:
-        try:
-            fila = json.loads(linea)
-        except ValueError:
-            continue
+    base, exige = None, _gate_sabe_contar(project)
+    for fila in _filas_gate(project):
         etapa = fila.get("etapa")
-        if (fila.get("proyecto") != nombre or fila.get("sha") != head
-                or etapa not in (None, "incremental", "entrega")):
+        if (fila.get("sha") != head or etapa not in (None, "incremental", "entrega")
+                or (etapa != "entrega" and fila.get("pr") != pr)):
             continue
-        # Entrega: pr null, se identifica por sha (la vía de reúso la necesita).
-        if etapa != "entrega" and fila.get("pr") != pr:
-            continue
-        esperado = "ok-incremental" if etapa == "incremental" else "ok"
-        res, gb = fila.get("resultado"), fila.get("gate_base")
-        if res == esperado and gb:
+        gb = fila.get("gate_base")
+        if verde(fila, exige_conteo=exige) and gb:  # el mismo predicado que el árbol
             base = gb
     return base
 
@@ -1116,28 +1128,14 @@ def _prs_tras_verde(project: str, sha: str) -> tuple:
     (`pull request #N`) entre ese sha y el actual. Sin verde previo, los
     últimos 20 merges. Best-effort: si git falla, (None, []).
     """
-    import gestion
-    ruta = os.path.join(gestion.raiz_gestion(project), ".sesiones", GATES)
-    nombre = os.path.basename(os.path.abspath(project))
     try:
         arbol = git(project, "rev-parse", f"{sha}^{{tree}}")
     except ValueError:
         return None, []
-    ultimo = None
-    try:
-        with open(ruta, encoding="utf-8") as f:
-            lineas = f.read().splitlines()
-    except OSError:
-        lineas = []
-    for linea in lineas:
-        try:
-            fila = json.loads(linea)
-        except ValueError:
-            continue
-        if (fila.get("proyecto") == nombre and fila.get("etapa") is None
-                and fila.get("resultado") == "ok" and fila.get("tree") == arbol
-                and fila.get("sha")):
-            ultimo = fila["sha"]
+    exige = _gate_sabe_contar(project)
+    ultimo = next((f["sha"] for f in _filas_gate(project)
+                   if f.get("etapa") is None and verde(f, exige_conteo=exige)
+                   and f.get("tree") == arbol), None)
     try:
         if ultimo:
             subjects = git(project, "log", "--merges", "--format=%s",
