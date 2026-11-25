@@ -60,8 +60,7 @@ class FilaLanzableMensajesTest(unittest.TestCase):
         self.fila("epic-x", "MSG-CER", "closed 2026-11-19 (merge abc)")
         with self.assertRaises(ValueError) as ctx:
             self.exigir("MSG-CER")
-        self.assertIn("la fila de MSG-CER está en «closed 2026-11-19 (merge abc)»; "
-                      "lanzar exige pending/open/in progress", str(ctx.exception))
+        self.assertIn("la fila de MSG-CER está en «closed»; no es lanzable", str(ctx.exception))
 
 
 class BloqueoAvisaPmTest(unittest.TestCase):

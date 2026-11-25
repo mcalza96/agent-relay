@@ -94,16 +94,16 @@ class RevisarTest(unittest.TestCase):
         with open(self.ruta, "w", encoding="utf-8") as f:
             f.write(tablero(["reported"]))
         with self.assertRaisesRegex(ValueError, "la historia va al reporte del ticket"):
-            status.marcar(self.tmp.name, "TMP-1", "closed", "x" * 300)
+            status.marcar(self.tmp.name, "TMP-1", "dropped", "x" * 300)
         self.assertEqual(estado_de(self.ruta, 1), "reported")
 
     def test_marcar_falla_con_estado_fuera_del_flujo(self):
-        # Candado R5: un STATUS con un estado fuera de status.FLUJO no se mueve
+        # Candado R5: un STATUS con un estado fuera de los conocidos no se mueve
         # (el tablero lo corrige a mano una vez; `check` lo marca).
         with open(self.ruta, "w", encoding="utf-8") as f:
             f.write(tablero(["launched 2026-11-21 (pedido en curso)"]))
         with self.assertRaisesRegex(ValueError, "fuera del flujo"):
-            status.marcar(self.tmp.name, "TMP-1", "closed")
+            status.marcar(self.tmp.name, "TMP-1", "deferred")
         self.assertEqual(estado_de(self.ruta, 1), "launched 2026-11-21 (pedido en curso)")
 
 
@@ -176,17 +176,17 @@ class MergearCierraFilaTest(unittest.TestCase):
         with open(self.ruta, "w", encoding="utf-8") as f:
             f.write(CABECERA + f"| TAB-1 el tablero lo mueve el código | lane | — | {estado} | — | — | 2026-11-20 |\n")
 
-    def test_mergear_deja_la_fila_en_closed(self):
+    def test_mergear_no_escribe_la_fila_y_el_aviso_dice_que_se_deriva(self):
         self.tablero("reported 2026-11-20")
         result = dw_cierre.mergear(self.root, PEDIDO, None, ":memory:")
         self.assertEqual(result["status"], "closed")
         with open(self.ruta, encoding="utf-8") as f:
             fila = [l for l in f if l.startswith("| TAB-1 ")][0]
         celdas = cierre_auto._celdas(fila)
-        self.assertTrue(celdas[3].startswith("closed "), celdas[3])
+        self.assertTrue(celdas[3].startswith("reported "), celdas[3])
         self.assertEqual(len(self.avisos), 1)
         texto = self.avisos[0][3]
-        self.assertIn("closed", texto)
+        self.assertIn("recibos", texto)
         self.assertNotIn("Marca closed en STATUS.md", texto)
 
     def test_reintento_con_fila_cerrada_no_reavisa(self):
@@ -206,14 +206,14 @@ class MergearCierraFilaTest(unittest.TestCase):
         self.assertEqual(result["status"], "closed")
         self.assertEqual(len(self.avisos), 1)
 
-    def test_fila_fuera_del_flujo_avisa_al_pm_y_levanta(self):
+    def test_fila_no_escrita_avisa_al_pm_y_no_levanta(self):
         self.tablero("pending 2026-11-20")
-        with self.assertRaisesRegex(ValueError, "quedó pendiente"):
-            dw_cierre.mergear(self.root, PEDIDO, None, ":memory:")
+        result = dw_cierre.mergear(self.root, PEDIDO, None, ":memory:")
+        self.assertEqual(result["status"], "closed")
         self.assertEqual(len(self.avisos), 1)
         texto = self.avisos[0][3]
-        self.assertIn("python3 scripts/status.py marcar", texto)
-        self.assertIn("closed", texto)
+        self.assertNotIn("python3 scripts/status.py marcar", texto)
+        self.assertIn("recibos", texto)
         with open(self.ruta, encoding="utf-8") as f:
             fila = [l for l in f if l.startswith("| TAB-1 ")][0]
         self.assertTrue(cierre_auto._celdas(fila)[3].startswith("pending "))
@@ -245,25 +245,27 @@ class LanzarMueveAInProgressTest(unittest.TestCase):
             fila = [l for l in f if l.startswith("| LANZ-1 ")][0]
         return cierre_auto._celdas(fila)[3]
 
-    def test_pending_pasa_a_in_progress(self):
+    def test_pending_no_escribe_la_celda(self):
         self.fila("pending")
         self.exigir()
-        self.assertTrue(self.estado().startswith("in progress "), self.estado())
+        self.assertEqual(self.estado(), "pending")
 
-    def test_in_progress_ya_movida_no_falla(self):
+    def test_in_progress_ya_derivada_no_falla(self):
         self.fila("in progress 2026-11-20")
         self.exigir()
         self.assertTrue(self.estado().startswith("in progress "), self.estado())
 
     def test_reintento_sobre_closed_no_mueve(self):
         self.fila("closed 2026-11-19 (merge abc)")
-        self.exigir(retry=True)
+        with patch.object(status, "estado_derivado", return_value="closed"):
+            self.exigir(retry=True)
         self.assertTrue(self.estado().startswith("closed "), self.estado())
 
     def test_closed_sin_reintento_rechaza_y_no_mueve(self):
         self.fila("closed 2026-11-19 (merge abc)")
-        with self.assertRaisesRegex(ValueError, "lanzar exige pending/open/in progress"):
-            self.exigir()
+        with patch.object(status, "estado_derivado", return_value="closed"):
+            with self.assertRaisesRegex(ValueError, "no es lanzable"):
+                self.exigir()
         self.assertTrue(self.estado().startswith("closed "), self.estado())
 
 
@@ -342,7 +344,8 @@ class RegistrarPrReportedTest(RegistrarPrMixin, unittest.TestCase):
         self.tablero("in progress 2026-11-20")
         vigente = self.registrar()
         self.assertEqual(vigente["pr"], 7)
-        self.assertTrue(self.estado().startswith("reported "), self.estado())
+        self.assertEqual(status.estado_derivado("TAB-1", self.gestion), "reported")
+        self.assertTrue(self.estado().startswith("in progress "), self.estado())
         with (patch.object(dw_cierre, "_entry", return_value=self.entry),
               patch.object(dw_cierre, "_merge_pr", return_value=self.sha),
               patch.object(dw_cierre, "close",
@@ -350,7 +353,7 @@ class RegistrarPrReportedTest(RegistrarPrMixin, unittest.TestCase):
               patch.object(inbox, "send", side_effect=lambda *a: self.avisos.append(a) or None)):
             result = dw_cierre.mergear(self.root, PEDIDO, None, ":memory:")
         self.assertEqual(result["status"], "closed")
-        self.assertTrue(self.estado().startswith("closed "), self.estado())
+        self.assertTrue(self.estado().startswith("in progress "), self.estado())
         self.assertEqual(len(self.avisos), 1)
 
     def test_fila_fallida_avisa_igual_y_queda_error(self):
@@ -376,9 +379,9 @@ class RegistrarPrReportedTest(RegistrarPrMixin, unittest.TestCase):
             pedido = dw_registro.register_pr(self.root, PEDIDO, 7, self.sha)
             self.assertEqual(pedido["status"], "gate-encolado")
             hechos = gate_cola.avanzar(self.gestion)
-        self.assertEqual([e for _, e in hechos], ["error"])
+        self.assertEqual([e for _, e in hechos], ["ok"])
         final = gate_cola._leer(self.gestion)[-1]
-        self.assertIn("quedó pendiente", final.get("detalle") or "")
+        self.assertNotIn("quedó pendiente", final.get("detalle") or "")
         self.assertEqual(len(avisos_po), 1)
         self.assertTrue(self.estado().startswith("pending "), self.estado())
 
@@ -405,31 +408,31 @@ class CicloConDevolucionTest(RegistrarPrMixin, unittest.TestCase):
 
     def test_re_registrar_en_reported_no_falla(self):
         self.tablero("reported 2026-11-20")
-        self.assertIsNone(dw_registro._mover_fila_reported(self.gestion, "TAB-1"))
+        self.assertEqual(status.estado_derivado("TAB-1", self.gestion), "reported")
         self.assertTrue(self.estado().startswith("reported "), self.estado())
 
-    def test_lanzar_desde_returned_pasa_a_in_progress(self):
+    def test_lanzar_desde_returned_no_escribe_la_celda(self):
         self.tablero("returned 2026-11-20 (PO: falta reporte)")
         self.exigir()
-        self.assertTrue(self.estado().startswith("in progress "), self.estado())
+        self.assertTrue(self.estado().startswith("returned "), self.estado())
 
     def test_ciclo_completo_con_devolucion_termina_en_closed(self):
         self.tablero("pending")
-        self.exigir()  # lanzar: pending → in progress
-        self.assertTrue(self.estado().startswith("in progress "), self.estado())
-        self.registrar()  # registrar: in progress → reported
-        self.assertTrue(self.estado().startswith("reported "), self.estado())
-        status.marcar(self.gestion, "TAB-1", "returned")  # devolver (el PO): reported → returned
+        self.exigir()  # lanzar: la celda no se escribe
+        self.assertEqual(self.estado(), "pending")
+        self.registrar()  # registrar-pr: reported se deriva del recibo
+        self.assertEqual(status.estado_derivado("TAB-1", self.gestion), "reported")
+        status.marcar(self.gestion, "TAB-1", "returned")  # devolver (el PO): decisión a mano
         self.assertTrue(self.estado().startswith("returned "), self.estado())
-        self.exigir()  # relanzar: returned → in progress
-        self.assertTrue(self.estado().startswith("in progress "), self.estado())
-        self.registrar()  # registrar: in progress → reported
-        self.assertTrue(self.estado().startswith("reported "), self.estado())
+        self.exigir()  # relanzar: la celda sigue siendo la decisión del PO
+        self.assertTrue(self.estado().startswith("returned "), self.estado())
+        self.registrar()
+        self.assertEqual(status.estado_derivado("TAB-1", self.gestion), "returned")
         self.registrar()  # re-registrar: idempotente, sin ERROR
-        self.assertTrue(self.estado().startswith("reported "), self.estado())
-        result = self.mergear()  # mergear: reported → closed
+        self.assertEqual(status.estado_derivado("TAB-1", self.gestion), "returned")
+        result = self.mergear()  # mergear: cierra la entrega, no la fila
         self.assertEqual(result["status"], "closed")
-        self.assertTrue(self.estado().startswith("closed "), self.estado())
+        self.assertTrue(self.estado().startswith("returned "), self.estado())
 
 
 if __name__ == "__main__":

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from pathlib import Path
 import fnmatch
-import glob
 import json
 import os
 import re
@@ -312,24 +311,6 @@ def _avisar_pr_al_po(root: str, entry: dict, data: dict) -> str | None:
                        f"head {data['pr_head'][:12]}): sin preview, el encargo fue a la "
                        f"firma tecnica; sin acción requerida. {token}")
     return mid
-
-
-def _mover_fila_reported(gestion: str | None, ticket: str | None) -> str | None:
-    """Mueve la fila del ticket a `reported` al registrar el PR (TABLERO-EN-CODIGO).
-
-    Sin ticket o sin `epic-*/STATUS.md` no hay fila; si ya está en reported no
-    hace nada (re-registro idempotente, como `_cerrar_fila_tablero` con closed).
-    """
-    import cierre_auto
-    import status
-    if not gestion or not ticket:
-        return None
-    if not glob.glob(os.path.join(gestion, "epic-*", "STATUS.md")):
-        return None
-    filas = cierre_auto._filas(gestion, ticket)
-    if len(filas) == 1 and status.estado_de(filas[0][2][3]) == "reported":
-        return None
-    return status.marcar(gestion, ticket, "reported")
 
 
 def _pr_viejo_cerrado_sin_mergear(entry: dict, viejo: int, repo: str) -> bool:
@@ -941,18 +922,9 @@ def completar(root: str, request_id: str, *, pr: int, observado: dict, data: dic
         texto = despliegue.aviso(vigente["cupo_despliegues"])
         if texto:
             print(texto, file=sys.stderr)
-        fila_error = None
-        try:
-            _mover_fila_reported(actual.get("gestion"), actual.get("ticket"))
-        except ValueError as exc:
-            fila_error = exc
         mid = _avisar_pr_al_po(root, actual, vigente)
         if mid:
             print(f"aviso «PR listo» a firmas: {mid}", file=sys.stderr)
-        if fila_error is not None:
-            raise ValueError(f"registrado (PR #{pr} {observado['pr_head'][:12]}) pero la fila de "
-                             f"{actual.get('ticket')} quedó pendiente: {fila_error}. Muévela con: "
-                             f"python3 scripts/status.py marcar {actual.get('gestion')} {actual.get('ticket')} reported") from fila_error
         return vigente
 
 

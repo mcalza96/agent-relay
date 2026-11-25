@@ -159,7 +159,6 @@ class FilesDerivadosTest(unittest.TestCase):
              mock.patch("despliegue.aviso", return_value=""), \
              mock.patch.object(pr_watch, "pull_identity", return_value={"pr_head": HEAD}), \
              mock.patch.object(inbox, "launch_lock", return_value=contextlib.nullcontext()), \
-             mock.patch.object(dw_registro, "_mover_fila_reported", return_value=None), \
              mock.patch.object(dw_registro, "_avisar_pr_al_po", return_value=None):
             recibo = dw_registro.register_pr(str(self.root), self.entry["id"], 7, HEAD)
         self.assertEqual(recibo["files_derivados"], ["scripts/tests/test_x.py"])
