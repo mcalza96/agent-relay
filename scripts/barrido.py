@@ -16,6 +16,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import despertar
 import costo_fondo
+import gestion
 import harness
 import inbox
 import pm_sessions
@@ -253,6 +254,27 @@ def _sincronizar_skill(root: str) -> list[str]:
     return [f"skill-al-dia: {aviso}"] if aviso else []
 
 
+def _commitear_pendiente(repo: str) -> list[str]:
+    """GESTION-COMMITEADA: una pasada deja la gestión sin cambios sin commitear.
+
+    Best-effort: el barrido nunca se cae por un commit fallido (`commitear` ya
+    dejó la línea en el log). Con un repo falso de tests no hay `.git` y no se
+    lanza ningún proceso.
+    """
+    try:
+        gr = gestion.raiz_gestion(repo)
+        rutas = gestion.pendientes(gr)
+    except Exception:
+        return []
+    if not rutas:
+        return []
+    sha = gestion.commitear(gr, rutas,
+                            f"gestion: snapshot del barrido ({len(rutas)} rutas)")
+    if sha:
+        return [f"gestion: {len(rutas)} rutas commiteadas en {sha[:8]}"]
+    return ["gestion: commit pendiente sin lograr (ver inbox/commitear.log)"]
+
+
 def marcas_correo(root: str) -> list[str]:
     """Buzones marcados por el plugin: `os.listdir`, sin procesos (FONDO-SUB10)."""
     try:
@@ -329,6 +351,8 @@ def barrer(repo: str) -> list[str]:
     if atendidas:
         salidas.append("correo: " + ", ".join(atendidas))
     salidas.extend(f"restos: {r}" for r in _avisar_restos(root, repo))
+    # GESTION-COMMITEADA: al final de la pasada, después de todos los escritos.
+    salidas.extend(_commitear_pendiente(repo))
     return salidas
 
 

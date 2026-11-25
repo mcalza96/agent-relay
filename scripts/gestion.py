@@ -23,10 +23,23 @@ Uso:
 """
 from __future__ import annotations
 
+import datetime
 import os
 import re
+import subprocess
+import sys
+import time
 
 ENV_VAR = "SCRUM_GESTION"
+
+# GESTION-COMMITEADA: un solo punto de commit para toda la gestión. Reintentos
+# cortos ante index.lock (otro commit en curso) y nunca lanza: si falla, deja
+# una línea en el log y sigue. El log vive dentro de inbox/, que ya está en
+# .gitignore, para que el propio barrido no lo vuelva a commitear.
+COMMIT_REINTENTOS = 8
+COMMIT_ESPERA_S = 0.1
+LOG_COMMIT = "commitear.log"
+RUTAS_IGNORADAS = ("inbox", ".sesiones")
 
 # SUITE-SIN-GESTION-SUBPROCESO: la suite fija estas dos variables en su
 # chokepoint (`scripts/tests/__init__.py`) para que sus subprocesos hereden el
@@ -269,3 +282,128 @@ def junit(repo: str) -> str | None:
         except OSError:
             continue
     return None
+
+
+def _es_repo(raiz: str) -> bool:
+    """¿`raiz` es un repo git? Sin procesos: un checkout trae `.git` dir o archivo."""
+    gitdir = os.path.join(raiz, ".git")
+    return os.path.isdir(gitdir) or os.path.isfile(gitdir)
+
+
+def _corre_git(raiz: str, *args: str) -> tuple[int, str, str]:
+    """(código, stdout, stderr) de `git -C raiz ...`; errores de proceso como fallo."""
+    try:
+        done = subprocess.run(["git", "-C", raiz, *args],
+                              capture_output=True, text=True, timeout=30)
+        return done.returncode, done.stdout, done.stderr
+    except (OSError, subprocess.SubprocessError) as exc:
+        return 1, "", str(exc)
+
+
+def _log_fallo(raiz: str, mensaje: str) -> None:
+    """Una línea en el log (y en stderr), sin lanzar nunca."""
+    sello = datetime.datetime.now().astimezone().strftime("%Y-%m-%d %H:%M %z")
+    linea = f"{sello} commitear: {mensaje}\n"
+    try:
+        print(linea.rstrip(), file=sys.stderr)
+    except Exception:
+        pass
+    try:
+        buzon = os.path.join(raiz, "inbox")  # ignorado por git, no se commitea
+        if os.path.isdir(buzon):
+            with open(os.path.join(buzon, LOG_COMMIT), "a", encoding="utf-8") as f:
+                f.write(linea)
+    except OSError:
+        pass
+
+
+def commitear(raiz: str, rutas, mensaje: str) -> str | None:
+    """Commitea SOLO `rutas` en la gestión (`git commit --only -- <rutas>`).
+
+    Reintenta si `index.lock` está tomado y nunca lanza: si falla, deja una línea
+    en el log y sigue. Devuelve la sha del commit, o None si no hubo commit.
+    `rutas` puede ser una ruta o un iterable de rutas, relativas a `raiz` o
+    absolutas dentro de ella. Las rutas ajenas y lo ignorado nunca se arrastran.
+    """
+    try:
+        raiz = os.path.abspath(raiz)
+        if not _es_repo(raiz):
+            return None
+        if isinstance(rutas, str):
+            rutas = [rutas]
+        limpias: list[str] = []
+        for ruta in rutas:
+            if not isinstance(ruta, str) or not ruta.strip():
+                continue
+            absruta = ruta if os.path.isabs(ruta) else os.path.join(raiz, ruta)
+            rel = os.path.relpath(os.path.normpath(absruta), raiz)
+            if rel == ".." or rel.startswith(".." + os.sep) or rel == ".":
+                continue
+            if rel not in limpias:
+                limpias.append(rel)
+        if not limpias:
+            return None
+        texto = str(mensaje or "gestion: snapshot automatico").strip()
+        texto = texto or "gestion: snapshot automatico"
+        for intento in range(COMMIT_REINTENTOS):
+            # `commit --only` no conoce untracked: `add -N` les da entrada en el
+            # index sin escalar contenido ni tocar rutas ajenas.
+            codigo, _out, err = _corre_git(raiz, "add", "-N", "--", *limpias)
+            if codigo == 0:
+                codigo, out, err = _corre_git(
+                    raiz, "commit", "--only", "-m", texto, "--", *limpias)
+            else:
+                out = ""
+            if codigo == 0:
+                # `[main 47f6677] mensaje con espacios`: la sha es el último
+                # token entre corchetes, no la última palabra del mensaje.
+                encontrado = re.search(r"\[[^\]]*?([0-9a-f]{7,40})\]", out)
+                return encontrado.group(1) if encontrado else None
+            err = (err or out or "git falló sin detalle").strip()
+            if "index.lock" in err.lower() and intento + 1 < COMMIT_REINTENTOS:
+                time.sleep(COMMIT_ESPERA_S)
+                continue
+            if "nothing to commit" in err.lower() or "no changes added to commit" in err.lower():
+                return None  # otro proceso ya lo commiteó: no es un fallo
+            _log_fallo(raiz, f"falló tras {intento + 1} intento(s): {err[:300]}")
+            return None
+    except Exception as exc:
+        try:
+            _log_fallo(raiz, f"falló: {exc}")
+        except Exception:
+            pass
+    return None
+
+
+def pendientes(raiz: str) -> list[str]:
+    """Rutas con cambios sin commitear en `raiz`, sin lo ignorado por git.
+
+    `porcelain -z` evita las comillas de rutas con espacios. Lo que está en
+    .gitignore (inbox, .sesiones) no aparece; además se filtra por prefijo para
+    que una gestión sin .gitignore tampoco lo arrastre.
+    """
+    if not _es_repo(raiz):
+        return []
+    codigo, out, _err = _corre_git(raiz, "status", "--porcelain=v1", "-z",
+                                   "--untracked-files=all")
+    if codigo != 0 or not out:
+        return []
+    rutas: list[str] = []
+    campos = out.split("\0")
+    i = 0
+    while i < len(campos):
+        entrada = campos[i]
+        i += 1
+        if not entrada:
+            continue
+        estado, ruta = entrada[:2], entrada[3:]
+        if "R" in estado or "C" in estado:  # rename/copy: el campo siguiente es el destino
+            if i >= len(campos):
+                break
+            ruta = campos[i]
+            i += 1
+        if any(ruta == ig or ruta.startswith(ig + "/") for ig in RUTAS_IGNORADAS):
+            continue
+        if ruta not in rutas:
+            rutas.append(ruta)
+    return rutas

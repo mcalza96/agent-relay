@@ -87,6 +87,11 @@ def marcar(raiz: str, ticket: str, nuevo: str, nota: str | None = None, hoy: str
                                             vigente=lambda c: estado_de(c) == actual, actualizado=hoy)
     if resultado != "ok":
         raise ValueError(f"{ticket}: no se escribió ({resultado}); otro proceso movió {ruta}, reintenta")
+    # GESTION-COMMITEADA: la fila queda commiteada en el acto, por el punto único.
+    # `commitear` nunca lanza: si falla deja línea en el log y la fila sigue viva.
+    gr = gestion.raiz_gestion(raiz)
+    gestion.commitear(gr, [os.path.relpath(os.path.abspath(ruta), gr)],
+                      f"gestion: status.py marcar {ticket} {nuevo}")
     return f"{ticket}: {actual} → {nuevo} en {ruta}"
 
 
