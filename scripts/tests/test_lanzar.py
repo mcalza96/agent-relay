@@ -41,6 +41,8 @@ class LanzarTest(unittest.TestCase):
         # La ruta la resuelve el adapter de opencode: se la inyectamos a él por
         # su variable de entorno, no al núcleo (que no conoce esa base).
         self.env = mock.patch.dict(os.environ, {"OPENCODE_DB": self.db})
+        import test_inbox  # import perezoso: respeta qué `lanzar` se importó
+        test_inbox.patch_puerto(self)
         self.env.start()
         self.addCleanup(self.env.stop)
         # patch max for tests? use defaults 1/4
