@@ -16,6 +16,7 @@ from unittest import mock
 HERE = os.path.dirname(__file__)
 sys.path.insert(0, os.path.join(HERE, ".."))
 import inbox  # noqa: E402
+import lanzar  # noqa: E402
 import pr_watch  # noqa: E402
 
 TZ = datetime.timezone(datetime.timedelta(hours=-3))
@@ -35,6 +36,15 @@ class SolapeSinHistoriaTest(unittest.TestCase):
         self.status_filas([])
         with open(os.path.join(self.root, ".pm-sessions.json"), "w", encoding="utf-8") as f:
             json.dump({"PM-a": {"id": "ses-A", "harness": "opencode"}}, f)
+        # PEDIDO-SIN-RECIBO: sin recibo solo cuenta si el dev sigue vivo según
+        # el cupo. Los lanzamientos de este fixture son devs vivos (doble del
+        # puerto), para que «sin recibo sigue bloqueando» siga siendo el caso
+        # vivo; un dev muerto sin recibo se prueba en test_pedido_sin_recibo.
+        doble = mock.Mock()
+        doble.activas.side_effect = lambda _root, entradas: list(entradas)
+        parche = mock.patch.object(lanzar, "_puerto", return_value=doble)
+        parche.start()
+        self.addCleanup(parche.stop)
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -66,15 +76,13 @@ class SolapeSinHistoriaTest(unittest.TestCase):
             json.dump(datos, f)
 
     def lanzamiento(self, pid, ticket, linea="x"):
-        """Pedido del log, ya procesado por el reap: no ocupa cupo."""
+        """Pedido del log con dev vivo según el puerto (sin recibo)."""
         os.makedirs(os.path.join(self.root, ".lanzar"), exist_ok=True)
         sesion = "ses-" + pid
         with open(os.path.join(self.root, ".lanzar", "log"), "a", encoding="utf-8") as f:
             f.write(json.dumps({"id": pid, "pm": "PM-a", "ticket": ticket,
                                 "session": sesion, "status": "pending",
                                 "linea": linea}) + "\n")
-        with open(os.path.join(self.root, ".lanzar", ".aviso-dev"), "a", encoding="utf-8") as f:
-            f.write(sesion + "\n")
 
     def recibo(self, pid, status):
         os.makedirs(os.path.join(self.root, ".lanzar"), exist_ok=True)

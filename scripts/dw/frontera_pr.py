@@ -18,23 +18,43 @@ from .nucleo import _commit, git
 
 
 _FRONTERA = "scripts/frontera.txt"
+_REGLA = "scripts/frontera.py"
+
+
+def _regla_del_arbol(ruta: Path):
+    """Carga `frontera.py` del head con nombre propio, sin pisar el `frontera` importado."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("_frontera_del_head", ruta)
+    modulo = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(modulo)
+    return modulo
 
 
 def _frontera_en(project: str, head: str, base: str) -> tuple[str, set, dict, list]:
     """(texto head, violaciones, deuda, crecimientos) del árbol de `head`.
 
     `frontera.py` es solo AST y texto: el checkout temporal lo hace aquí, con
-    git, sin subprocesos dentro del módulo de reglas. Fail-closed si no se
-    puede materializar el árbol o si la base tenía frontera y el head no.
+    git, sin subprocesos dentro del módulo de reglas. La regla se carga del
+    propio árbol del head: una PR que la cambia se evalúa con su versión, no
+    con la de la skill instalada. Fail-closed si no se puede materializar el
+    árbol, si la base tenía frontera y el head no, o si la base tenía regla y
+    el head la borró.
     """
     import frontera
+    base_sha = _commit(project, base)
     try:
-        base_txt = git(project, "show", f"{_commit(project, base)}:{_FRONTERA}")
+        git(project, "show", f"{base_sha}:{_REGLA}")
+        base_con_regla = True
+    except ValueError:
+        base_con_regla = False
+    try:
+        base_txt = git(project, "show", f"{base_sha}:{_FRONTERA}")
     except ValueError:
         base_txt = ""
     head_txt = ""
     deuda = {}
     violaciones = set()
+    regla = frontera  # legado: el head no trae regla propia
     temporal = tempfile.mkdtemp(prefix="frontera-")
     try:
         arbol = os.path.join(temporal, "wt")
@@ -43,8 +63,13 @@ def _frontera_en(project: str, head: str, base: str) -> tuple[str, set, dict, li
             raiz = Path(arbol)
             ruta = raiz / _FRONTERA
             head_txt = ruta.read_text(encoding="utf-8") if ruta.is_file() else ""
-            deuda = frontera.parse_deuda(head_txt)
-            violaciones = frontera.violaciones(raiz)
+            ruta_regla = raiz / _REGLA
+            if ruta_regla.is_file():
+                regla = _regla_del_arbol(ruta_regla)
+            elif base_con_regla:
+                raise ValueError(f"frontera: el head borró {_REGLA}; la regla no se puede borrar")
+            deuda = regla.parse_deuda(head_txt)
+            violaciones = regla.violaciones(raiz)
         finally:
             git(project, "worktree", "remove", "--force", arbol)
     finally:

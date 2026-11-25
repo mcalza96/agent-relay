@@ -535,6 +535,10 @@ class _Ind(NamedTuple):
     nombre: str
     registro: str | None
     calcular: object
+    # MERGE-RECHAZO-FILA: fuente real de los datos, cuando no es la del catálogo
+    # (14 lee rechazos de gates.jsonl, pero el catálogo sigue nombrando
+    # aprobaciones.jsonl en el texto CIEGO de «falta»).
+    fuente: str | None = None
 
 
 def _c_segundo_plano(c):
@@ -629,11 +633,29 @@ def _c_merge_al_dia(c):
     return (len(f) if f else None, len(f), f"merges={len(f)}")
 
 
+def _rechazos(c, palabras=()):
+    """Rechazos de `mergear` (filas `mergear`/`rechazo`, antes `mergear-total`)."""
+    return [e for e in c["gates_ev"]
+            if ((e.get("etapa") == "mergear" and e.get("resultado") == "rechazo")
+                or (e.get("etapa") == "mergear-total" and e.get("resultado") == "error"))
+            and (not palabras or any(p in str(e.get("motivo") or "") for p in palabras))]
+
+
+def _c_candados(c):
+    """14 candados-neto: rechazos de `mergear` por motivo «candados»."""
+    rechazos = _rechazos(c, ("candados",))
+    n = len(rechazos)
+    texto = f"candados={n} de {len(_rechazos(c))} rechazos de mergear"
+    return (n if n else None, n, texto)
+
+
 def _c_motivo(palabras):
-    """Una fila por categoría de `motivo` en las filas `mergear-total`."""
+    """Conteo de rechazos de `mergear` por categoría de `motivo`."""
     def calc(c):
-        f = [e for e in c["gates_ev"] if e.get("etapa") == "mergear-total" and any(p in str(e.get("motivo") or "") for p in palabras)]
-        return (len(f) if f else None, len(f), f"motivos={len(f)}")
+        f = _rechazos(c, palabras)
+        n = len(f)
+        return (n if n else None, n,
+                f"{'+'.join(palabras)}={n} de {len(_rechazos(c))} rechazos de mergear")
     return calc
 
 
@@ -662,12 +684,12 @@ INDICADORES = (
     _Ind(6, "vigilante_destrabes", "vigilante", "vigilante", _c_vigilante), _Ind(7, "reap_sweep", "reap-sweep", "reap", _c_reap),
     _Ind(8, "zombis", "zombis", "zombis", _c_zombis), _Ind(9, "wake_total", "wake", "wakes", _c_wake),
     _Ind(11, "merge_cola", "merge-cola", "gates", _c_merge_cola), _Ind(12, "politica_tests", "politica-tests", "gates", _c_politica),
-    _Ind(13, "sin_question", "sin-question", "bloqueos", _c_sin_question), _Ind(14, "candados_neto", "candados-neto", "aprobaciones", None),
+    _Ind(13, "sin_question", "sin-question", "bloqueos", _c_sin_question), _Ind(14, "candados_neto", "candados-neto", "aprobaciones", _c_candados, "gates"),
     _Ind(15, "rojo_sin_fix", "rojo-sin-fix", "gates", _c_rojo_sin_fix), _Ind(16, "cola_rojos", "cola-rojos", "gates", _c_cola_rojos),
     _Ind(17, "gate_rapido", "gate-rapido", "gates", _c_gate_rapido), _Ind(18, "suite_mediana_s", "suite", "gates", _c_suite),
     _Ind(22, "merge_al_dia", "merge-al-dia", "gates", _c_merge_al_dia),
     _Ind(23, "conflictos_merge", "conflictos", "gates", _c_motivo(("conflicto", "solapamiento"))),
-    _Ind(24, "head_exacto", "head-exacto", "gates", _c_motivo(("head",))), _Ind(25, "cola_en_curso", "cola-en-curso", "gates", _c_motivo(("cola",))),
+    _Ind(24, "head_exacto", "head-exacto", "gates", _c_motivo(("head", "sin-gate"))), _Ind(25, "cola_en_curso", "cola-en-curso", "gates", _c_motivo(("cola",))),
     _Ind(26, "tope_merge", "tope-merge", "gates", _c_motivo(("tope",))), _Ind(27, "cierre", "cierre", None, _c_cierre),
     _Ind(None, "tasa_devoluciones", "tasa-devoluciones", "gates", _c_tasa_devoluciones),
     _Ind(None, "lead_time_pending_merged", "lead-time-pending-merged", "gates", _c_lead_time),
@@ -680,10 +702,22 @@ INDICADORES = (
     _Ind(None, "intervenciones_manuales", "intervenciones-manuales", None, None),
 )
 
+def _sin_fuente(gestion, ind):
+    """¿Faltan todas las fuentes del indicador? (`registro` y su `fuente` real)."""
+    fuentes = [nombre for nombre in (ind.registro, ind.fuente) if nombre]
+    return bool(fuentes) and all(_ausente(gestion, nombre) for nombre in fuentes)
+
+
 def _texto_ciego(ind, sin_datos=False):
-    """Texto CIEGO generado desde el catálogo, nunca escrito a mano."""
-    ruta = (registros.REGISTROS[ind.registro].ruta
-            if ind.registro in registros.REGISTROS else "sin registro")
+    """Texto CIEGO generado desde el catálogo, nunca escrito a mano.
+
+    Con `'falta'` nombra el registro del catálogo; con `'sin datos en'` nombra
+    la fuente real de la que no hay filas (MERGE-RECHAZO-FILA: el 14 lee
+    gates.jsonl, no el aprobaciones.jsonl que ya existe).
+    """
+    nombre_registro = (ind.fuente if sin_datos and ind.fuente else ind.registro)
+    ruta = (registros.REGISTROS[nombre_registro].ruta
+            if nombre_registro in registros.REGISTROS else "sin registro")
     nombre = f"{ind.num} {ind.nombre}" if ind.num is not None else ind.nombre
     return f"{nombre}: CIEGO ({'sin datos en' if sin_datos else 'falta'} {ruta})"
 
@@ -705,7 +739,7 @@ def observa(gestion):
     for ind in INDICADORES:
         if ind.num is None:
             continue
-        if ind.calcular is None or _ausente(gestion, ind.registro):
+        if ind.calcular is None or _sin_fuente(gestion, ind):
             L.append(_texto_ciego(ind))
         else:
             valor, _, texto = ind.calcular(c)
@@ -719,7 +753,7 @@ def indicadores(gestion):
     c = _contexto(gestion)
     snap = {}
     for ind in INDICADORES:
-        if ind.calcular is None or _ausente(gestion, ind.registro):
+        if ind.calcular is None or _sin_fuente(gestion, ind):
             valor, n = None, 0
         else:
             valor, n, _ = ind.calcular(c)

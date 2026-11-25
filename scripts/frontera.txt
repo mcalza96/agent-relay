@@ -135,8 +135,6 @@ R4 adapters/opencode/inbox.js:pidVivo  # BUZON-PUERTO
 R4 adapters/opencode/wake.py:active  # WAKE-ADAPTER-FINO
 R4 adapters/opencode/wake.py:activos  # WAKE-ADAPTER-FINO
 R4 adapters/opencode/wake.py:alert_failed  # WAKE-ADAPTER-FINO
-R4 adapters/opencode/wake.py:avisar_busy_largo  # WAKE-ADAPTER-FINO
-R4 adapters/opencode/wake.py:barrer_forms_colgados  # WAKE-ADAPTER-FINO
 R4 adapters/opencode/wake.py:busy  # WAKE-ADAPTER-FINO
 R4 adapters/opencode/wake.py:ciclo_incremental  # WAKE-ADAPTER-FINO
 R4 adapters/opencode/wake.py:crear_db_fixture  # WAKE-ADAPTER-FINO
@@ -154,7 +152,6 @@ R4 adapters/opencode/wake.py:last_prompt  # WAKE-ADAPTER-FINO
 R4 adapters/opencode/wake.py:manage_pm  # WAKE-ADAPTER-FINO
 R4 adapters/opencode/wake.py:opencode  # WAKE-ADAPTER-FINO
 R4 adapters/opencode/wake.py:reap  # WAKE-ADAPTER-FINO
-R4 adapters/opencode/wake.py:reap_borrados  # WAKE-ADAPTER-FINO
 R4 adapters/opencode/wake.py:repo_principal  # WAKE-ADAPTER-FINO
 R4 adapters/opencode/wake.py:run  # WAKE-ADAPTER-FINO
 R4 adapters/opencode/wake.py:send_prompt  # WAKE-ADAPTER-FINO
@@ -164,7 +161,6 @@ R4 adapters/opencode/wake.py:sweep  # WAKE-ADAPTER-FINO
 R4 adapters/opencode/wake.py:sweep_completo  # WAKE-ADAPTER-FINO
 R4 adapters/opencode/wake.py:sweep_kick  # WAKE-ADAPTER-FINO
 R4 adapters/opencode/wake.py:tras  # WAKE-ADAPTER-FINO
-R4 adapters/opencode/wake.py:vigilar_turnos  # WAKE-ADAPTER-FINO
 R5 adapters/opencode/guard.js:852  # GUARD-PUERTO
 R5 adapters/opencode/harness.py:971  # WAKE-ADAPTER-FINO
 R5 adapters/opencode/wake.py:1929  # WAKE-ADAPTER-FINO
