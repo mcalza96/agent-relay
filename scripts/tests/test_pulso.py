@@ -116,6 +116,13 @@ class Base(unittest.TestCase):
             {"ts": self.iso(2), "devs": 2, "suites": 1, "carga_1m": 5.5,
              "buzon": "/Users/mcalzadilla/agent-relay-gestion/inbox"},
         ])
+        # M-993: `devs` sale del cupo (`lanzables._activos`), no del evento de
+        # carga: dos recibos vivos en `.lanzar` mantienen el `devs == 2` del
+        # aserto sin tocar el candado.
+        for id_ in ("dev-1", "dev-2"):
+            with open(os.path.join(self.gestion, "inbox", ".lanzar", id_ + ".json"),
+                      "w", encoding="utf-8") as f:
+                json.dump({"id": id_, "ticket": "T-" + id_}, f)
         self.escribir_lineas("wakes", [
             f"{ancla.replace('T', ' ')[:16]} -0300 archivo PM-x: 1 filas leídas",
             f"{self.iso(10).replace('T', ' ')[:16]} -0300 PM-x woke ses_1 for M-1",

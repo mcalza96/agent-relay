@@ -166,8 +166,7 @@ class Pulso:
                           for f in self.FUENTES}
         self._primera: dict[str, tuple[float, bool]] = {}
         self._ultima_carga = None
-        self._devs_vivos: int | None = None
-        self._hay_devs_vivos = False
+        self._devs_vivos = 0
         self._buzones: dict[str, tuple[int, list]] = {}
         self._firma_estado = None
         self._superseded: set[str] = set()
@@ -309,16 +308,9 @@ class Pulso:
         firma = self._firma_paths()
         if firma != self._firma_estado:
             self._firma_estado = firma
-            # Devs vivos: la misma fuente que el cupo (`lanzables._activos`),
-            # no el último evento de carga. Sin ningún lanzamiento registrado
-            # la fuente no observa nada y el evento sigue siendo la foto.
-            lanzar_dir = os.path.join(raiz, ".lanzar")
-            self._hay_devs_vivos = bool(
-                inbox_mod.launch_records(raiz)
-                or glob.glob(os.path.join(lanzar_dir, "*.json"))
-                or glob.glob(os.path.join(lanzar_dir, "*.json.claim")))
-            self._devs_vivos = (lanzables_mod._activos(raiz)
-                                if self._hay_devs_vivos else None)
+            # Devs vivos: siempre la fuente del cupo (`lanzables._activos`),
+            # nunca el evento de carga. Sin recibos ni procesos da 0.
+            self._devs_vivos = lanzables_mod._activos(raiz)
             try:
                 abiertas = lanzables_mod._entregas_abiertas(raiz)
             except OSError:
@@ -474,13 +466,13 @@ class Pulso:
         }
 
     def _carga(self) -> dict:
-        # `devs` sale del cupo vivo; `suites` y `carga_1m` siguen viniendo del
-        # evento de carga. Sin fuente de lanzamientos se conserva el evento.
+        # `devs` sale siempre del cupo vivo (`lanzables._activos`); `suites`
+        # y `carga_1m` siguen viniendo del evento de carga.
+        devs = self._devs_vivos
         if self._ultima_carga is None:
-            return {"devs": self._devs_vivos, "suites": None, "carga_1m": None,
+            return {"devs": devs, "suites": None, "carga_1m": None,
                     "cubierto": False, "registro": "carga"}
         ev = self._ultima_carga[1]
-        devs = self._devs_vivos if self._hay_devs_vivos else _num(ev.get("devs"))
         return {"devs": devs, "suites": _num(ev.get("suites")),
                 "carga_1m": _num(ev.get("carga_1m")),
                 "cubierto": True, "registro": None}
