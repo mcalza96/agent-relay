@@ -18,7 +18,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { raizGestion } from "../lib/gestion.js";
 import { relayCmdPara } from "../lib/relay.js";
-import { enforceMensajeBuzon, enforcePmSession, enforcePublicarSoloDueno, enforceMergearSoloPo, enforceSesionRelevada, enforceSesionSoloPo, enforceSkillInstalada, logBloqueo, rolPregunta, shellSegments } from "../lib/shell_guard.js";
+import { enforceMensajeBuzon, enforcePmSession, enforcePublicarSoloDueno, enforceMergearSoloPo, enforceSesionRelevada, enforceSesionSoloPo, enforceSkillInstalada, enforceStatusSoloStatuspy, logBloqueo, rolPregunta, shellSegments } from "../lib/shell_guard.js";
 export { isDirectPmLaunch, isMensajeConDolarExpandido, isPublicarBlocked, isSkillInstaladaDestructiva, rolPregunta, sesionToken } from "../lib/shell_guard.js";
 
 const SLEEP_UMBRAL = 5; // segundos, configurable por dueño
@@ -564,8 +564,8 @@ return {
             logBloqueo(inboxRoot, event.sessionID || "unknown", path, "escritura-principal");
             throw new Error("bloqueado: escritura-principal. Este dev trabaja en su worktree; usa la ruta de su encargo.");
           }
-          // SESION-RELEVADA (2026-11-20): una sesión de PM reemplazada no escribe en la gestión.
           enforceSesionRelevada(inboxRoot, event, projectDir);
+          enforceStatusSoloStatuspy(inboxRoot, event);
           return;
         }
         if (isSubagentRolBlocked(event.tool, event.input)) {
@@ -605,10 +605,10 @@ return {
         enforceSkillInstalada(inboxRoot, event);
         enforceSesionSoloPo(inboxRoot, event, projectDir);
         enforceMensajeBuzon(inboxRoot, event);
-        // SESION-RELEVADA (2026-11-20): una sesión de PM reemplazada no muta estado.
         enforceSesionRelevada(inboxRoot, event, projectDir);
         enforcePublicarSoloDueno(inboxRoot, event, projectDir);
         enforceMergearSoloPo(inboxRoot, event, projectDir);
+        enforceStatusSoloStatuspy(inboxRoot, event);
         const dirServidor = serverDir(cmd, (event.input && event.input.workdir) || projectDir);
         const todos = dirServidor ? nextServers() : [];
         const vivos = dirServidor ? serversIn(dirServidor, todos) : [];

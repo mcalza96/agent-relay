@@ -127,6 +127,14 @@ POR_DEFECTO: dict[str, float] = {
 # semaforo original dejaba pasar 2). La lee el worker (`gate_cola._concurrencia`).
 gate_concurrencia = 2
 
+# CUPO-MAQUINA (dueño 2026-11-24): tope de devs vivos en la máquina, repartido
+# en partes justas entre los proyectos registrados (12/3 = 4). Fuera de
+# POR_DEFECTO por el mismo candado que gate_concurrencia/reap_alarma_s: ese
+# dict es la lista literal que test_umbrales compara completa. Lo lee
+# wake_nucleo.puede_lanzar y, a través de él, lanzables y lanzar. El 12 es el
+# ejemplo del dueño, no un literal del núcleo (antes MAX_GLOBAL = 10).
+cupo_maquina = 12
+
 # GATE-INCREMENTAL-COMPLETO (ticket, 2026-11-24): si la seleccion incremental
 # cubre al menos esta fraccion de los modulos de la suite, el gate corre el
 # discover canonico en vez de la lista de modulos (evita falsos rojos de import
