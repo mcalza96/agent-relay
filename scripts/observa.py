@@ -678,6 +678,68 @@ def _c_lead_time(c):
     l = [fin[p] - ini[p] for p in ini if p in fin and fin[p] >= ini[p]]; m = statistics.median(l) if l else None; return (m, len(l), f"mediana_s={m} de {len(l)} pedidos")
 
 
+def _pendientes_espera(gestion, today=None):
+    """Edades (h) de los `[decisión-dueño]`/`[bloqueo]` sin responder.
+
+    Un solo lector: `inbox._decisiones_pendientes`, el mismo con que
+    `inbox.diagnostico`/`check` arman «decisión pendiente … hace N h». No se
+    abre un segundo parseo de buzones. `observa` solo mide: el corte se calcula
+    sobre una copia del estado, sin escribir `.check-estado.json`. Si el corte
+    aún no se fijó, se toma el origen de los tiempos para no perder pendientes
+    anteriores a la primera corrida de `check`.
+    """
+    import inbox  # diferido: `inbox` importa módulos que importan `observa`
+    today = today or datetime.datetime.now().astimezone()
+    root = os.path.join(gestion, "inbox")
+    estado = inbox._cargar_estado(root)
+    corte = inbox._corte_arranque(
+        dict(estado), datetime.datetime(1970, 1, 1, tzinfo=datetime.timezone.utc))
+    vistos, edades = set(), []
+    for _pm, m in inbox._decisiones_pendientes(root, corte):
+        clave = (m.id, m.sender, m.sent, m.text)  # la copia del dueño no suma dos veces
+        if clave in vistos:
+            continue
+        vistos.add(clave)
+        age = inbox.age_hours(m.sent, today)
+        if age is not None:
+            edades.append(age)
+    return edades
+
+
+def _c_espera_decision_dueno(c):
+    edades = _pendientes_espera(c["gestion"])
+    p50 = statistics.median(edades) if edades else 0.0
+    maxh = max(edades) if edades else 0.0
+    return (p50, len(edades),
+            f"p50={p50:.1f}h max={maxh:.1f}h de {len(edades)} pendientes")
+
+
+def _blocked_edades(gestion, ahora=None):
+    """Antigüedad (h) de `inbox/.lanzar/*.blocked` por `ts` (o mtime)."""
+    ahora = ahora if ahora is not None else datetime.datetime.now().astimezone().timestamp()
+    edades = []
+    for path in glob.glob(os.path.join(gestion, "inbox", ".lanzar", "*.blocked")):
+        ts = None
+        try:
+            with open(path, encoding="utf-8") as f:
+                ts = registros.epoch(json.load(f).get("ts"))
+        except (OSError, ValueError, AttributeError):
+            ts = None
+        if ts is None:
+            try:
+                ts = os.path.getmtime(path)
+            except OSError:
+                continue
+        edades.append(max(0.0, (ahora - ts) / 3600))
+    return edades
+
+
+def _c_lanzamientos_bloqueados(c):
+    edades = _blocked_edades(c["gestion"])
+    return (len(edades), len(edades),
+            f"bloqueados={len(edades)} mas-viejo={max(edades) if edades else 0.0:.1f}h")
+
+
 INDICADORES = (
     _Ind(1, "bloqueos_segundo_plano", "segundo-plano", "bloqueos", _c_segundo_plano), _Ind(2, "guard_otras_reglas", "guard-otras-reglas", "bloqueos", _c_guard_otras),
     _Ind(3, "gate_total", "gate", "gates", _c_gate), _Ind(5, "tick_omitidos", "tick", "ticks", _c_tick),
@@ -696,10 +758,10 @@ INDICADORES = (
     _Ind(None, "gate_rojos", "gate-rojos", "gates", _c_campo("rojos")), _Ind(None, "gate_mediana_s", "gate-mediana-s", "gates", _c_campo("mediana_s")),
     _Ind(None, "gate_max_s", "gate-max-s", "gates", _c_campo("max_s")), _Ind(None, "ack_mediana_s", "ack-mediana-s", "wakes", _c_ack),
     _Ind(None, "wake_bloqueados", "wake-bloqueados", "wake-bloqueos", _c_wbloq),
-    # D9: los cinco nombres que no salen de `pulso` siguen ciegos (fuera de alcance).
-    _Ind(None, "espera_decision_dueno", "espera-decision-dueno", None, None), _Ind(None, "horas_ociosas_pm", "horas-ociosas-pm", None, None),
-    _Ind(None, "lanzamientos_bloqueados", "lanzamientos-bloqueados", None, None), _Ind(None, "escaladas_repetidas_check", "escaladas-repetidas-check", None, None),
-    _Ind(None, "intervenciones_manuales", "intervenciones-manuales", None, None),
+    # D9: los dos indicadores que sí tienen fuente se alimentan; los otros
+    # tres nombres se borran (sin renumerar).
+    _Ind(None, "espera_decision_dueno", "espera-decision-dueno", None, _c_espera_decision_dueno),
+    _Ind(None, "lanzamientos_bloqueados", "lanzamientos-bloqueados", None, _c_lanzamientos_bloqueados),
 )
 
 def _sin_fuente(gestion, ind):
