@@ -920,6 +920,13 @@ def _gestion_de(root: str) -> str | None:
     return None
 
 
+def _sin_barrido(root: str, gestion: str) -> list[str]:
+    import proyectos, harness as puerto
+    rs = [e["repo"] for e in proyectos.lista() if os.path.realpath(e.get("gestion", "")) == os.path.realpath(gestion)]
+    return [f"sin barrido instalado: {r}; corre wake.py --instala-barrido {r}"
+            for r in rs if puerto.barrido_instalado(root, r) is False]
+
+
 def _filas_status(gestion: str) -> list[tuple[str, str, list[str]]]:
     """[(epica, ticket, celdas)] de todos los STATUS activos. Reusa el parseo de
     cierre_auto (una sola semantica de fila); nunca STATUS-archivo."""
@@ -1481,6 +1488,7 @@ def diagnostico(root: str, today: datetime.datetime | None = None,
             lineas.extend(parte[0])
             flags.extend(parte[1])
         lineas.extend(cupo_lineas)
+        lineas.extend(_sin_barrido(root, gestion))
         _guardar_estado(root, estado)
     finally:
         try:

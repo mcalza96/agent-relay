@@ -335,23 +335,29 @@ return {
   setup: async (api) => {
     // Watch the mailbox and its launch queue; every minute re-read .scrum.toml and re-arm the
     // watchers if the mailbox moved. A folder that does not exist is not watched or written.
-    let armed = null, watchers = [];
+    let armed = null, watchers = [], cola = null;
+    // CARGA-BUCLE: la raíz ve `.lanzar` cuando el lanzador escribe dentro;
+    // solo la cola patea, así su propia escritura no se re-patea (987/30 min).
+    const armarCola = (r) => {
+      const qdir = join(r, ".lanzar");
+      if (cola === qdir || !existsSync(qdir)) return;
+      try {
+        watchers.push(watch(qdir, (_, f) => {
+          if (typeof f === "string" && f.endsWith(".json")) lanzarKick();
+        }));
+        cola = qdir;
+        lanzarKick(); // pedidos ya presentes, o el primero escrito al crear la cola
+      } catch {}
+    };
     const arm = () => {
       const r = root();
-      if (r === armed) return;
+      if (r === armed) { armarCola(r); return; }
       for (const w of watchers) try { w.close(); } catch {}
-      watchers = [];
+      watchers = []; cola = null;
       armed = existsSync(r) ? r : null;
       if (!armed) return;
-      try { watchers.push(watch(r, (_, file) => { wake(file); if (file === ".lanzar") lanzarKick(); })); } catch {}
-      const qdir = join(r, ".lanzar");
-      // Solo los pedidos (*.json) patean el lanzador: tick.log, claims y
-      // bloqueos también cambian esta carpeta, y patear por ellos armaba un
-      // auto-bucle (medido: 1641 ticks omitidos/min en agent-relay).
-      try { if (existsSync(qdir)) watchers.push(watch(qdir, (_, f) => {
-        if (typeof f === "string" && f.endsWith(".json")) lanzarKick();
-      })); } catch {}
-      lanzarKick(); // a queue left from before the restart or the move
+      try { watchers.push(watch(r, (_, file) => { wake(file); armarCola(r); })); } catch {}
+      armarCola(r);
     };
     arm();
     setInterval(() => {

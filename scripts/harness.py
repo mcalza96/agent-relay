@@ -13,13 +13,11 @@ sin su capacidad falla con `NoSoportado`, y el nucleo lo trata como "no
 soportado" y lo dice en el log. Nunca se finge. `estado` siempre informa
 `muerta`: solo el adapter sabe si el proceso existe.
 
-Extiende el embrion existente (`despertar.driver_de(harness)` localiza el
-driver por datos, nunca por literal; la triada
-encontrar_sesion/sesion_ocupada/entregar_aviso sigue viva en cada driver):
-este modulo fija las firmas y las capacidades para que el paso 3
-(WAKE-PUERTO) pase la vigilancia al nucleo contra el puerto.
+Extiende el embrion (`despertar.driver_de(harness)` localiza el driver por
+datos; la triada encontrar_sesion/sesion_ocupada/entregar_aviso sigue viva):
+fija firmas y capacidades para pasar la vigilancia al nucleo por el puerto.
 
-Solo stdlib. No nombra ningun harness.
+Solo stdlib, sin nombres de harness.
 """
 from __future__ import annotations
 
@@ -89,14 +87,11 @@ def verificadas(matriz):
 
 
 class _Verificadas(frozenset):
-    """Las verificadas, con `in` natural de frozenset y acceso a los estados.
+    """Las verificadas, con `in` de frozenset y acceso a los estados.
 
-    Sustituye a la vieja `Matriz` (subclase de `dict` con `__contains__`
-    reescrito: `in` filtraba por `verificado` mientras `keys()` traia todo).
-    Aqui `in` significa exactamente «capacidad ejecutable» y la matriz de
-    estados completa vive aparte, en `MATRIZ` del modulo y en el dict plano
-    que devuelve `matriz()`. `__getitem__` solo conserva la lectura de
-    estados que hacia el contrato existente (`CAPACIDADES[cap]["estado"]`).
+    Sustituye a la vieja `Matriz`: `in` filtraba por `verificado` mientras
+    `keys()` traia todo. Los estados viven en `MATRIZ`/`matriz()`;
+    `__getitem__` conserva `CAPACIDADES[cap]["estado"]`.
     """
     def __new__(cls, matriz):
         obj = super().__new__(cls, verificadas(matriz))
@@ -108,11 +103,9 @@ class _Verificadas(frozenset):
 
 
 def matriz(pendientes=None, evidencia=None, fecha=FECHA_EVIDENCIA):
-    """Matriz total: verificado con evidencia concreta, salvo brechas con ticket.
+    """Matriz total: verificado con evidencia concreta, salvo brechas.
 
-    Sin valor por defecto de evidencia: un adapter que no cite la prueba real
-    que acredita cada capacidad falla al cargar. Así ningún `verificado` se
-    sostiene sobre «contrato local» ni «adapter existente».
+    Sin evidencia real que cite, `verificado` falla al cargar.
     """
     pendientes = pendientes or {}
     desconocidos = set(pendientes) - set(CONOCIDAS)
@@ -291,12 +284,10 @@ class Harness:
         raise NoSoportado("detalle_sesion")
 
     def trabajo_pendiente(self, sid: str):
-        """`(job, ultima_ms)` si la sesion lanzo trabajo en segundo plano sin
-        su cierre; None si no hay nada pendiente.
+        """`(job, ultima_ms)` si hay trabajo en segundo plano sin cierre.
 
-        Base: sin pendiente observable. Cada adapter sobrescribe con SU tabla
-        de jobs si su harness la tiene. Ausencia de la operacion (None) no
-        finge capacidad: el que no observa jobs avisa igual.
+        Base sin pendiente: cada adapter sobrescribe con SU tabla. No finge
+        capacidad: el que no observa jobs avisa igual.
         """
         return None
 
@@ -345,13 +336,10 @@ class Harness:
 
     # -- liberacion -------------------------------------------------------
     def liberar(self, sid: str, directorio: str):
-        """Libera el estado que el harness guarda para la sesion, para que no
-        vuelva a levantar sus procesos una vez muertos por la regla del nucleo
-        (que termina por cwd y no nombra ningun harness).
+        """Libera el estado del harness para que no levante procesos muertos.
 
-        Base: sin efecto (devuelve None). Cada adapter la declara `verificado`
-        solo si la sobrescribe con una via real, o `no-soporta` con su motivo;
-        nunca `pendiente` (D-41).
+        Base sin efecto: `verificado` solo si se sobrescribe, `no-soporta`
+        con motivo, nunca `pendiente` (D-41).
         """
         return None
 
@@ -473,6 +461,18 @@ def registrados(dir_adapters: str) -> list:
     """
     return [nombre for nombre in adaptadores(dir_adapters)
             if getattr(cargar(dir_adapters, nombre), "BINARIO_HUMO", None)]
+
+
+def barrido_instalado(root: str, repo: str) -> bool | None:
+    """Opcional: respuesta del puerto; None si nadie observa el job."""
+    bases = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", "adapters"))
+    for nombre in registrados(bases):
+        preguntar = getattr(cargar(bases, nombre).crear(root), "barrido_instalado", None)
+        if callable(preguntar):
+            respuesta = preguntar(repo)
+            if respuesta is not None:
+                return respuesta
+    return None
 
 
 def conectar_ancla_archivo(repo: str, relativo: str, comando: str, escribir=None) -> bool:

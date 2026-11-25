@@ -36,19 +36,21 @@ def _frontera_en(project: str, head: str, base: str) -> tuple[str, set, dict, li
     `frontera.py` es solo AST y texto: el checkout temporal lo hace aquí, con
     git, sin subprocesos dentro del módulo de reglas. La regla se carga del
     propio árbol del head: una PR que la cambia se evalúa con su versión, no
-    con la de la skill instalada. Fail-closed si no se puede materializar el
-    árbol, si la base tenía frontera y el head no, o si la base tenía regla y
-    el head la borró.
+    con la de la skill instalada. La base de comparación es el merge-base de
+    `base` y `head`, no el tip de `base`: una PR atrasada no hereda la deuda
+    que main pagó después de que la PR partiera (FRONTERA-BASE-COMUN).
+    Fail-closed si no se puede materializar el árbol, si la base común tenía
+    frontera y el head no, o si la base común tenía regla y el head la borró.
     """
     import frontera
-    base_sha = _commit(project, base)
+    base_comun = git(project, "merge-base", _commit(project, base), _commit(project, head))
     try:
-        git(project, "show", f"{base_sha}:{_REGLA}")
+        git(project, "show", f"{base_comun}:{_REGLA}")
         base_con_regla = True
     except ValueError:
         base_con_regla = False
     try:
-        base_txt = git(project, "show", f"{base_sha}:{_FRONTERA}")
+        base_txt = git(project, "show", f"{base_comun}:{_FRONTERA}")
     except ValueError:
         base_txt = ""
     head_txt = ""
@@ -78,7 +80,7 @@ def _frontera_en(project: str, head: str, base: str) -> tuple[str, set, dict, li
         return "", set(), {}, []  # legado: el repo aún no tiene el mecanismo
     if not head_txt:
         raise ValueError(f"frontera: el head borró {_FRONTERA}; el mecanismo no se puede borrar")
-    return head_txt, violaciones, deuda, frontera.crece(base_txt, head_txt)
+    return head_txt, violaciones, deuda, regla.crece(base_txt, head_txt)
 
 
 def _exigir_frontera(project: str, base: str, head: str, motivo: str | None = None) -> None:
