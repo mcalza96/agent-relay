@@ -184,9 +184,26 @@ def muestrear(root: str) -> dict:
     return fila
 
 
+def _marca(root: str) -> str:
+    """Marca de minuto del propio registro, junto al jsonl (un archivo)."""
+    return os.path.join(os.path.dirname(ruta(root)), ".carga-minuto")
+
+
 def registrar(root: str) -> None:
-    """Agrega la fila del minuto y recorta al tope; nunca levanta."""
+    """Agrega la fila del minuto y recorta al tope; nunca levanta.
+
+    CARGA-BUCLE: una sola fila por minuto aunque el watcher patee
+    `lanzar.py` N veces; la marca la escribe esta función, no el tick.
+    """
     t0 = costo_fondo.ahora_ms()
+    minuto = str(int(t0 // 60_000))
+    marca = _marca(root)
+    try:
+        with open(marca, encoding="utf-8") as f:
+            if f.read().strip() == minuto:
+                return
+    except OSError:
+        pass
     try:
         fila = muestrear(root)
     except Exception:
@@ -198,6 +215,8 @@ def registrar(root: str) -> None:
             f.write(json.dumps(fila, ensure_ascii=False) + "\n")
         from lanzar import _recorta_tick_log
         _recorta_tick_log(path, CARGA_MAX_LINEAS)
+        with open(marca, "w", encoding="utf-8") as f:
+            f.write(minuto)
     except Exception:
         pass
     costo_fondo.anotar("carga", root, t0, "hizo")
