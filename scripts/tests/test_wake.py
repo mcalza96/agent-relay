@@ -146,7 +146,7 @@ class WakeTest(unittest.TestCase):
             self.db.execute("insert into session_message values (?,'user',1,?)",
                             (str(i), json.dumps({"text": text})))
             with self.subTest(text=text):
-                self.assertEqual(wake.addressee(self.db, str(i)), expected)
+                self.assertEqual(wake._addressee(self.db, str(i)), expected)
 
     def test_relevo_eres_no_se_apropia_de_otro_buzon(self):
         self.session("ses_ui", f"inbox.py read {self.root} PM-ui", 1, to="PM-ui")
@@ -154,7 +154,7 @@ class WakeTest(unittest.TestCase):
         self.db.execute("insert into session_message values ('ses_aud','user',1.5,?)",
                         (json.dumps({"text": '\"Eres PM-auditoría. Ejecuta: inbox.py read inbox PM-auditoria\"'}),))
         self.db.commit()
-        self.assertEqual(wake.addressee(self.db, "ses_aud"), "PM-auditoria")
+        self.assertEqual(wake._addressee(self.db, "ses_aud"), "PM-auditoria")
         self.assertEqual(wake.find_all_sessions(self.db, self.root, "PM-ui"), ["ses_ui"])
         self.db.execute("insert into session_message values ('ses_aud','assistant',3,?)",
                         (json.dumps({"content": [{"type":"tool", "state":{"input":{"command":f"inbox.py read {self.root} PM-auditoria"}}}]}),))

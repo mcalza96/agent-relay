@@ -22,6 +22,7 @@ import re
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(__file__)
 sys.path.insert(0, os.path.join(HERE, ".."))
@@ -154,18 +155,25 @@ class UmbralesTest(unittest.TestCase):
                 json.dump({"claude_espera_s": 0,
                            "claude_intervalo_s": 0}, f)
             inbox.send(root, "PM-cc", "dev", '[aviso] hola')
-            antes_e, antes_o = (wake_claude.encontrar_sesion,
-                                wake_claude.sesion_ocupada)
-            wake_claude.encontrar_sesion = lambda root, pm: "sid-x"
-            wake_claude.sesion_ocupada = lambda sid, **kw: True
-            try:
-                # DESPERTAR-SIN-ESPERA rework3: ocupada nunca duerme
-                # (vuelve al tiro); las claves de espera del proyecto
-                # quedaron sin lector y no cambian nada; registra busy.
-                r = wake_claude.run(root, "PM-cc")
-            finally:
-                wake_claude.encontrar_sesion = antes_e
-                wake_claude.sesion_ocupada = antes_o
+            # El bucle ya vive en el núcleo; claude solo aporta su puerto.
+            import despertar
+
+            class PuertoOcupado:
+                def encontrar(self, _root, _pm):
+                    return "sid-x"
+
+                def estado(self, _sid):
+                    return {"estado": "ocupada", "desde": ""}
+
+            with mock.patch.object(despertar, "_crear_puerto",
+                                   return_value=PuertoOcupado()), \
+                    mock.patch.object(despertar, "migrar"), \
+                    mock.patch("pm_sessions.registry",
+                               return_value={"PM-cc": {"harness": "claude",
+                                                       "id": "sid-x"}}):
+                rc, r = despertar.despertar(root, "PM-cc")
+            # DESPERTAR-SIN-ESPERA: ocupada nunca duerme, registra busy y vuelve.
+            self.assertEqual(rc, 0)
             self.assertIn("busy: sid-x", r)
 
 

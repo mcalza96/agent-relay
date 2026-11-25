@@ -6,25 +6,15 @@ ejecuta leyendo el transcript del CLI y mandando comandos al CLI
 Solo sesiones CLI: una sesion de app no se despierta ni se informa como
 viva (el driver ya se negaba ante ellas).
 
-Capacidades verificadas contra Claude Code 2.1.330 (PARIDAD-CLAUDE):
-basica, historial, interrumpir (`stop`), preguntas (`agents --json`;
-cancelar no soportado: `stop` corta la sesion), borrar (`rm` + copia del
-transcript) y lanzar (`--bg`).
-`instalar_guard` instala solo la regla STATUS-SOLO-STATUSPY (el guard completo
-sigue `pendiente GUARD-PUERTO`: lo cubre otro ticket). Las demas brechas son
-`pendiente HARNESS-MATRIZ-F2`.
+Capacidades verificadas (PARIDAD-CLAUDE): basica, historial, interrumpir,
+preguntas (cancelar no soportado), borrar y lanzar. Guard completo pendiente.
 
-La muerte la informa el adapter: registrada sin transcript es `muerta`
-(solo el adapter sabe si queda algo que reanudar).
-
-`crear` acepta dobles (`proyectos`, `correr`, `ocupada_fn`, `binario`):
-los unitarios nunca tocan el CLI real ni `pgrep`.
+La muerte la informa el adapter. `crear` acepta dobles para los tests.
 """
 from __future__ import annotations
 
 import datetime
 import glob
-import gzip
 import importlib.util as _ilu
 import json
 import os
@@ -52,9 +42,28 @@ CAPACIDADES = puerto.matriz(
 # declara aquí con su motivo (D-41: verificado o no-soporta, nunca pendiente).
 CAPACIDADES[puerto.LIBERAR] = {"estado": "no-soporta",
                                "motivo": "sin estado que relance procesos: la regla por cwd retira"}
+# El núcleo se carga por ruta: el adapter no importa módulos de `scripts/`.
+def _archivo():
+    ruta = os.path.normpath(os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), '../../scripts/archivo_sesiones.py'))
+    spec = _ilu.spec_from_file_location("nucleo_archivo_claude", ruta)
+    mod = _ilu.module_from_spec(spec)
+    sys.modules[spec.name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
 BINARIO_HUMO = "claude"
 # FRONTERA-UNICA: literales propios de este harness que R2 veta en el núcleo.
 MARCAS = ("claude --resume",)
+# Lo que el transcript de Claude no entrega: el núcleo lo deja en 0/None sin
+# inventarlo. `usage` trae input/output y a veces caché, nunca razonamiento ni
+# el instante del primer token.
+AUSENTES = (
+    "gen_ai.usage.reasoning.output_tokens",
+    "gen_ai.usage.cache_read.input_tokens",
+    "espera_primer_token_s",
+)
 
 _WAKE = None
 
@@ -76,7 +85,6 @@ def _wake():
 # opencode (adapters/lib/shell_guard.js), sin copiar la regla. El guard completo
 # de claude sigue pendiente GUARD-PUERTO: aquí solo se instala esta una regla.
 _MARCA_HOOK_STATUS = "status-solo-statuspy"
-
 
 def _comando_hook_status() -> str:
     lib = os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib")
@@ -109,10 +117,7 @@ def crear(root: str, capacidades=None, proyectos=None, correr=None, ocupada_fn=N
 
 
 def sesion_actual():
-    """(harness, id) de la sesión que corre este proceso, o None.
-
-    Lee lo que este harness expone; sin sesión reconocible, None.
-    """
+    """(harness, id) de la sesión que corre este proceso, o None."""
     sid = (os.environ.get("CLAUDE_CODE_SESSION_ID") or "").strip()
     return ("claude", sid) if sid else None
 
@@ -195,6 +200,124 @@ def _texto(e) -> str:
         return "".join(c.get("text", "") for c in contenido
                        if isinstance(c, dict) and c.get("type") == "text")
     return ""
+
+
+def _ms(ts) -> int | None:
+    """Timestamp ISO del transcript a ms desde época."""
+    if isinstance(ts, (int, float)) and not isinstance(ts, bool):
+        return int(ts * 1000) if ts < 1e11 else int(ts)
+    if not isinstance(ts, str) or not ts.strip():
+        return None
+    try:
+        dt = datetime.datetime.fromisoformat(ts.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=datetime.timezone.utc)
+    return int(dt.timestamp() * 1000)
+
+
+def _tokens(usage) -> dict | None:
+    """`message.usage` de Claude a la forma que entiende el núcleo."""
+    if not isinstance(usage, dict):
+        return None
+    toks = {"input": usage.get("input_tokens"),
+            "output": usage.get("output_tokens"), "reasoning": None,
+            "cache": {"read": usage.get("cache_read_input_tokens")}}
+    if all(toks[k] is None for k in ("input", "output")) \
+            and toks["cache"]["read"] is None:
+        return None
+    return toks
+
+
+def _parte_claude(c, creado) -> dict | None:
+    """Una parte de `message.content` a una parte del dato neutral."""
+    if not isinstance(c, dict):
+        return None
+    tipo = c.get("type")
+    if tipo == "text":
+        return {"type": "text", "text": c.get("text") or ""}
+    if tipo == "tool_use":
+        entrada = c.get("input") if isinstance(c.get("input"), dict) else {}
+        # Claude no fecha cada herramienta: el turno es su única marca temporal.
+        return {"type": "tool", "name": c.get("name") or "?",
+                "state": {"input": entrada, "metadata": {}, "content": []},
+                "time": {"created": creado, "completed": creado}}
+    if tipo == "tool_result":
+        contenido = c.get("content")
+        if isinstance(contenido, list):
+            texto = "".join(p.get("text", "") for p in contenido
+                            if isinstance(p, dict) and isinstance(p.get("text"), str))
+        else:
+            texto = contenido if isinstance(contenido, str) else ""
+        return {"type": "text", "text": texto}
+    return None
+
+
+def _datos_archivo(path: str, sid: str) -> dict:
+    """Traduce el transcript `.jsonl` de Claude al dato neutral del núcleo."""
+    ses = {"id": sid, "parent_id": None, "titulo": None, "directorio": None,
+           "time_created": None, "time_updated": None, "model": None,
+           "tokens_input": None, "tokens_output": None,
+           "tokens_reasoning": None, "tokens_cache_read": None}
+    mensajes: list = []
+    modelo = None
+    for e in _entradas(path):
+        creado = _ms(e.get("timestamp"))
+        if creado is not None:
+            if ses["time_created"] is None:
+                ses["time_created"] = creado
+            ses["time_updated"] = creado
+        if ses["directorio"] is None and isinstance(e.get("cwd"), str):
+            ses["directorio"] = e["cwd"]
+        if e.get("type") == "summary" and ses["titulo"] is None:
+            titulo = e.get("summary") or e.get("title")
+            if isinstance(titulo, str) and titulo:
+                ses["titulo"] = titulo
+        tipo = e.get("type")
+        if tipo not in ("user", "assistant"):
+            continue
+        msg = e.get("message") if isinstance(e.get("message"), dict) else {}
+        contenido = msg.get("content")
+        if tipo == "user":
+            if isinstance(contenido, str):
+                texto = contenido
+            elif isinstance(contenido, list):
+                textos = []
+                for c in contenido:
+                    p = _parte_claude(c, creado)
+                    if p and p.get("type") == "text" and p.get("text"):
+                        textos.append(p["text"])
+                texto = "\n".join(textos)
+            else:
+                texto = ""
+            mensajes.append({"tipo": "user",
+                             "data": {"text": texto, "time": {"created": creado}}})
+            continue
+        partes = []
+        if isinstance(contenido, list):
+            for c in contenido:
+                p = _parte_claude(c, creado)
+                if p is not None:
+                    partes.append(p)
+        elif isinstance(contenido, str):
+            partes.append({"type": "text", "text": contenido})
+        m = msg.get("model")
+        if isinstance(m, str) and m:
+            modelo = m
+        datos = {"content": partes, "time": {"created": creado}}
+        if modelo:
+            datos["model"] = modelo
+        toks = _tokens(msg.get("usage"))
+        if toks is not None:
+            datos["tokens"] = toks
+            ses["tokens_input"] = toks["input"]
+            ses["tokens_output"] = toks["output"]
+            ses["tokens_cache_read"] = toks["cache"]["read"]
+        mensajes.append({"tipo": "assistant", "data": datos})
+    ses["model"] = modelo
+    return {"id": sid, "sesion": ses, "mensajes": mensajes,
+            "hijas": [], "padres": []}
 
 
 class Claude(puerto.Harness):
@@ -424,10 +547,9 @@ class Claude(puerto.Harness):
         path = self._transcript(sid)
         if path is None:
             raise KeyError(f"sesion desconocida {sid!r}")
+        raiz = os.path.dirname(os.path.abspath(destino))
+        _archivo().archivar(_datos_archivo(path, sid), raiz, sid)
         os.makedirs(destino, exist_ok=True)
-        with open(path, "rb") as origen, gzip.open(
-                os.path.join(destino, sid + ".jsonl.gz"), "wb") as copia:
-            shutil.copyfileobj(origen, copia)
         return destino
 
     def borrar(self, sid: str) -> bool:

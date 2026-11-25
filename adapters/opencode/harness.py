@@ -11,15 +11,10 @@ Lecturas abren la base en modo solo-lectura; las escrituras van por el CLI
 turno en curso: ante ocupada levanta `SesionOcupada`. La muerte la informa
 el adapter: sin fila (o archivada) es `muerta`.
 
-`ultimo_turno` devuelve `{"prompt", "herramientas", "shell", "cuando"}`:
-las herramientas son las que siguen en `running` en el ultimo mensaje
-(con su inicio como `desde`), `shell` los comandos que corrio la sesion y
-`cuando` la ultima actividad. `preguntas` trae solo forms de
-`metadata.kind == question` (los que el barrido cancela); su `desde` es el
-inicio del turno en curso, igual que antes (el form no trae reloj propio).
+`ultimo_turno` devuelve prompt, herramientas, shell y cuando (mas identidad
+para el buzón). `preguntas` trae solo forms `metadata.kind == question`.
 
-`crear` acepta dobles para los tests (`db_path`, `ejecutar`, `borrar_fn`):
-los unitarios nunca tocan el CLI real.
+`crear` acepta dobles (`db_path`, `ejecutar`, `borrar_fn`) para los tests.
 """
 from __future__ import annotations
 
@@ -41,7 +36,6 @@ from pathlib import Path
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../scripts"))
 import gestion  # noqa: E402
 import harness as puerto  # noqa: E402
-import archivo_sesiones  # noqa: E402
 import inbox  # noqa: E402
 import pm_sessions  # noqa: E402
 import proyectos  # noqa: E402
@@ -61,15 +55,24 @@ CAPACIDADES[puerto.LIBERAR] = puerto.estado_verificado(
     puerto.FECHA_EVIDENCIA,
     "scripts/tests/test_mcp_huerfanos.py (opencode, dobles) + "
     "reporte MCP-HUERFANOS (runtime 2026-11-24)")
+# El núcleo se carga por ruta: el adapter no importa módulos de `scripts/`.
+def _archivo():
+    ruta = os.path.normpath(os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), '../../scripts/archivo_sesiones.py'))
+    spec = _ilu.spec_from_file_location("nucleo_archivo_opencode", ruta)
+    mod = _ilu.module_from_spec(spec)
+    sys.modules[spec.name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
 BINARIO_HUMO = "opencode"
-NOMBRE = "opencode"
+NOMBRE = BINARIO_HUMO
 # FRONTERA-UNICA: literales propios de este harness que R2 veta en el núcleo.
 MARCAS = ("session_v2", "opencode.db", "opencode run")
 
 DB = os.environ.get("OPENCODE_DB", os.path.expanduser("~/.local/share/opencode/opencode.db"))
 
 _WAKE = None
-
 
 def _wake():
     """El driver opencode (reuso, sin duplicar su lectura de la base)."""
@@ -83,11 +86,9 @@ def _wake():
         _WAKE = mod
     return _WAKE
 
-
 def crear(root: str, capacidades=None, db_path=None, ejecutar=None, borrar_fn=None):
     return Opencode(root, capacidades, db_path=db_path, ejecutar=ejecutar,
                     borrar_fn=borrar_fn)
-
 
 def sesion_actual():
     """(harness, id) de la sesión que corre este proceso, o None.
@@ -97,16 +98,13 @@ def sesion_actual():
     sid = (os.environ.get("OPENCODE_SESSION_ID") or "").strip()
     return (NOMBRE, sid) if sid else None
 
-
 # En esta máquina el binario real es `opencode-real`: lo instala el
 # wrapper del candado de modelo; `~/.opencode/bin/opencode` es un script
 # que hace exec al real; el PO corre bajo `opencode-real serve`.
 _EJECUTABLES = frozenset({"opencode", "opencode-real"})
 
-
 def proceso_sesion(**kw):
     return puerto.proceso_por_ejecutable(_EJECUTABLES, **kw)
-
 
 def conectar_ancla(repo: str, comando: str, **_) -> bool:
     """No se finge una conexión que el plugin no puede acreditar.
@@ -119,7 +117,6 @@ def conectar_ancla(repo: str, comando: str, **_) -> bool:
     """
     return False
 
-
 def propios_barrido(repo: str) -> tuple:
     """Pasos periódicos exclusivos de este harness, llamados por el núcleo.
 
@@ -130,7 +127,6 @@ def propios_barrido(repo: str) -> tuple:
     return (("reap", lambda: _wake().reap(repo)),
             ("pty", lambda: vigilar_pty(repo)))
 
-
 def _session_id(linea: str) -> str | None:
     try:
         evento = json.loads(linea)
@@ -139,10 +135,8 @@ def _session_id(linea: str) -> str | None:
     except ValueError:
         return None
 
-
 def _bin() -> str:
     return shutil.which("opencode") or os.path.expanduser("~/.opencode/bin/opencode")
-
 
 def _iso(ms) -> str:
     if ms is None:
@@ -153,7 +147,6 @@ def _iso(ms) -> str:
     except (OverflowError, OSError, ValueError):
         return ""
 
-
 # DEV-TOKENS (R5): la traducción de la base vive en `detalle_sesion.py`
 # (módulo propio); acá solo se importa por ruta y se delega (D-42).
 _detalle_spec = _ilu.spec_from_file_location(
@@ -161,7 +154,6 @@ _detalle_spec = _ilu.spec_from_file_location(
     os.path.join(os.path.dirname(os.path.abspath(__file__)), "detalle_sesion.py"))
 _detalle_mod = _ilu.module_from_spec(_detalle_spec)
 _detalle_spec.loader.exec_module(_detalle_mod)
-
 
 def _relevos_acreditados(root: str) -> dict:
     """{id_viejo: buzon} de relevos anotados en `.wakes.log`.
@@ -182,7 +174,6 @@ def _relevos_acreditados(root: str) -> dict:
     except OSError:
         pass
     return out
-
 
 class Opencode(puerto.Harness):
     """Ejecuta el contrato contra la base y el CLI de opencode."""
@@ -340,7 +331,7 @@ class Opencode(puerto.Harness):
                     ticket = (wake_nucleo._ticket_from_title(titulo)
                               or lanzamientos.get(sid, {}).get("ticket"))
                 out.append({"id": sid, "rol": rol, "buzon": buzon, "ticket": ticket,
-                            "padre": padre, "directorio": directorio})
+                            "padre": padre, "directorio": directorio, "titulo": titulo})
             return out
         finally:
             try:
@@ -431,6 +422,26 @@ class Opencode(puerto.Harness):
                 prompt = inbox.texto_usuario(row) if row else ""
             except Exception:
                 prompt = wake_nucleo.prompt_text(row) if row else ""
+            primero = db.execute("select data from session_message where session_id = ?"
+                                 " and type = 'user' order by time_created limit 1",
+                                 (sid,)).fetchone()
+            try:
+                primer_prompt = inbox.texto_usuario(primero) if primero else prompt
+            except Exception:
+                primer_prompt = prompt
+            firmantes = list(w._signers(db, sid))
+            try:
+                directorio = db.execute(
+                    "select directory from session_v2 where id = ?", (sid,)).fetchone()[0]
+            except (TypeError, sqlite3.OperationalError):
+                directorio = ""
+            idle = db.execute("select data from session_message where session_id = ?"
+                              " and type = 'idle' order by time_created desc limit 1",
+                              (sid,)).fetchone()
+            try:
+                outcome = json.loads(idle[0]).get("outcome") if idle else None
+            except (ValueError, TypeError):
+                outcome = None
             tool, inicio = self._tool_en_curso(sid)
             herramientas = [{"tool": tool, "inicio": _iso(inicio)}] if tool else []
             try:
@@ -449,7 +460,8 @@ class Opencode(puerto.Harness):
                 except sqlite3.OperationalError:
                     cuando = None
             return {"prompt": prompt, "herramientas": herramientas, "shell": shell,
-                    "cuando": _iso(cuando)}
+                    "cuando": _iso(cuando), "primer_prompt": primer_prompt,
+                    "firmantes": firmantes, "directorio": directorio, "outcome": outcome}
         finally:
             try:
                 db.close()
@@ -492,16 +504,11 @@ class Opencode(puerto.Harness):
                 pass
 
     def trabajo_pendiente(self, sid: str):
-        """(jobID, ultima actividad en ms) si la sesion lanzo un job en segundo
-        plano sin su synthetic de cierre; None si no hay nada pendiente.
+        """(jobID, ultima actividad en ms) de un job sin synthetic de cierre.
 
-        Puntas (misma base, tabla session_message, campo data en JSON):
-        lanzamiento: type='assistant', content[] con type='tool' y
-        state.metadata.shellID; cierre: type='synthetic' con metadata.jobID.
-        Sin cierre, un idle con outcome succeeded es una pausa esperando la
-        suite, no un final (2026-11-18: 13 falsos «terminó sin commit» con
-        suites en fondo; el guard empuja todo lo largo a segundo plano).
+        Puntas: `shellID` en una tool assistant y `jobID` en un synthetic.
         """
+
         lanzados: dict[str, int] = {}
         cerrados: set[str] = set()
         ultima: dict[str, int] = {}
@@ -623,20 +630,24 @@ class Opencode(puerto.Harness):
         self._api("session.form.cancel", sid, params={"formID": qid})
         return True
 
+    def _datos_archivo(self, db, sid: str) -> dict:
+        """Traduce la base a datos neutrales: el núcleo escribe los archivos."""
+        return _detalle_mod._datos_archivo(
+            db, sid, _archivo().datos_desde_tablas)
+
     # -- archivo y borrado ----------------------------------------------
     def archivar(self, sid: str, destino: str) -> str:
         puerto.exigir(self._capacidades, puerto.BORRAR, "archivar")
-        if self._fila(sid) is None:
-            raise KeyError(f"sesion desconocida {sid!r}")
         gr = os.path.dirname(os.path.abspath(destino))
         db = self._db()
         try:
-            archivo_sesiones.archivar(db, gr, sid)
+            datos = self._datos_archivo(db, sid)
         finally:
             try:
                 db.close()
             except Exception:
                 pass
+        _archivo().archivar(datos, gr, sid)
         os.makedirs(destino, exist_ok=True)
         return destino
 
@@ -683,7 +694,6 @@ class Opencode(puerto.Harness):
             return proyectos.ETIQUETA_FONDO in cargados
         return etiqueta_barrido(repo) in cargados
 
-
 # -- maquina del harness (pty y plist launchd) -------------------------------
 # Viven en el adapter opencode (decision estructura-scripts-2026-11-21,
 # punto 2): el daemon opencode-pty y el PATH .opencode/bin son de este
@@ -698,15 +708,10 @@ PTY_TOPE_BLOQUEO = 1800
 PTY_LOG = ".zombis-pty.log"
 PTY_AVISO = ".zombis-pty-avisado"
 
-
 def _pty_daemons(patron: str = PTY_PATRON, lineas=None,
                  yo: int | None = None) -> list[int]:
-    """Pids cuyo comando contiene el patron. claude M-2 usa `pgrep -f`, pero
-    verificado en runtime 2026-11-20: pgrep no ve al daemon desde un hijo
-    suyo (excluye ancestros; el --reap tambien se corre a mano desde un
-    shell pty), mientras `ps` lo ve desde cualquier contexto. Se excluye la
-    propia cadena de ancestros (la proteccion que pgrep trae de fabrica):
-    un shell que menciona al patron no es el daemon."""
+    """Pids con el patron en `ps` (verificado: `pgrep -f` no ve al daemon
+    desde un hijo); se excluye la propia cadena de ancestros."""
     if lineas is None:
         r = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,command="],
                            capture_output=True, text=True)
@@ -734,9 +739,7 @@ def _pty_daemons(patron: str = PTY_PATRON, lineas=None,
     return [pid for pid in candidatos if pid not in ancestros]
 
 def _pty_hijos(pid: int, lineas=None) -> tuple[int, int]:
-    """(zombis, vivos) hijos directos del daemon: STAT con Z vs sin Z, con
-    `ps -A -o ppid=,stat=` (metodo exacto de claude M-2). Los nietos no
-    cuentan. «Trabajo vivo» = vivos > 0: cualquier comando pty en curso."""
+    """(zombis, vivos) hijos directos del daemon por STAT; los nietos no cuentan."""
     if lineas is None:
         r = subprocess.run(["ps", "-A", "-o", "ppid=,stat="],
                            capture_output=True, text=True)
@@ -759,16 +762,14 @@ def _pty_hijos(pid: int, lineas=None) -> tuple[int, int]:
     return zombis, vivos
 
 def _pty_muerto(pid: int) -> bool:
-    """El daemon ya no corre: desaparecio o quedo zombi (un zombi no ejecuta
-    nada y sus hijos ya fueron readoptados). Solo lectura."""
+    """El daemon murio (desaparecio o zombi); solo lectura."""
     r = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)],
                        capture_output=True, text=True)
     estado = (r.stdout or "").strip()
     return not estado or "Z" in estado
 
 def _pty_anotar(root: str, estado: str, pid: int, zombis: int, vivos: int) -> None:
-    """Una linea en UTC por cambio de estado (claude M-1: sin el ruido de
-    anotar cada chequeo)."""
+    """Una linea en UTC por cambio de estado (no cada chequeo)."""
     ts = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     with open(os.path.join(root, PTY_LOG), "a", encoding="utf-8") as f:
         fcntl.flock(f, fcntl.LOCK_EX)
@@ -953,15 +954,7 @@ def texto_plist_barrido(repo: str, wake_py: str | None = None,
 
 def instala_barrido(repo: str, agentes: str | None = None,
                      ejecuta=None) -> str:
-    """Registra el proyecto para el fondo único (FONDO-UNICO fase 1).
-
-    Ya no instala un job por proyecto: registra el repo en
-    `~/.agent-relay/proyectos.toml` e instala el job único por máquina
-    (`cl.jitdata.relay.fondo`), que barre todos los registrados. Los
-    plists `cl.jitdata.*.sweep` legacy se descargan y borran.
-    `agentes` y `ejecuta` son dobles para los candados. Devuelve la
-    ruta del plist único.
-    """
+    """Registra el repo para el fondo único; dobles: `agentes`, `ejecuta`."""
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../scripts"))
     import proyectos
     return proyectos.instalar_para(repo, agentes=agentes, ejecuta=ejecuta)
