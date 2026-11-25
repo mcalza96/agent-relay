@@ -23,6 +23,23 @@ import os
 import shutil
 import tempfile
 
+# TESTS-SIN-CARGA: el puente del cronómetro del gate (sitecustomize por
+# PYTHONPATH) ya envolvió TestCase.run en ESTE proceso antes de importar el
+# paquete; sus variables no deben llegar a los subprocesos que lanzan los tests
+# (fixtures, unittest anidado), que las heredaban y fallaban solo dentro del
+# gate. Un solo punto: se quitan del entorno del proceso de la suite.
+_PUENTE = ("SCRUM_TEST_CRONOMETRO_INSTALADO", "SCRUM_TEST_DURACIONES",
+           "SCRUM_TEST_FUENTE_CRONOMETRO")
+if os.environ.get("SCRUM_TEST_FUENTE_CRONOMETRO"):
+    _rutas = [r for r in os.environ.get("PYTHONPATH", "").split(os.pathsep)
+              if r and not os.path.isfile(os.path.join(r, "sitecustomize.py"))]
+    if _rutas:
+        os.environ["PYTHONPATH"] = os.pathsep.join(_rutas)
+    else:
+        os.environ.pop("PYTHONPATH", None)
+for _variable in _PUENTE:
+    os.environ.pop(_variable, None)
+
 _LOCK_DIR = tempfile.mkdtemp(prefix="verificar-commit-tests-")
 open(os.path.join(_LOCK_DIR, "pid"), "w", encoding="utf-8").write(str(os.getpid()))
 os.environ["VERIFICAR_COMMIT_LOCK_DIR"] = _LOCK_DIR
