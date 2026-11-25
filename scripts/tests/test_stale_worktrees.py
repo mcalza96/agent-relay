@@ -1,5 +1,6 @@
 import contextlib
 import io
+import json
 import os
 import subprocess
 import sys
@@ -11,6 +12,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import stale_worktrees as sw  # noqa: E402
+import wake_nucleo  # noqa: E402
 
 
 def sh(cwd, *args):
@@ -48,6 +50,34 @@ class StaleWorktreesFixture:
 
     def state(self, path, busy=frozenset()):
         return sw.classify(self.repo, path, "main", set(busy))
+
+    def all_branches(self):
+        return subprocess.run(["git", "-C", self.repo, "branch", "--list",
+                               "--format=%(refname:short)"],
+                              capture_output=True, text=True).stdout.split()
+
+    def branches(self):
+        return subprocess.run(["git", "-C", self.repo, "branch", "--list", "conserva/*",
+                               "--format=%(refname:short)"],
+                              capture_output=True, text=True).stdout.split()
+
+    def add_dev(self, name, pid, *, session="s-1", registrar=True):
+        """Worktree con metadata de dev y su registro de lanzamiento en el buzón."""
+        branch = f"dev/{pid}"
+        path = self.add(name, branch=branch)
+        gd = subprocess.run(["git", "-C", path, "rev-parse", "--absolute-git-dir"],
+                            capture_output=True, text=True).stdout.strip()
+        gestion = os.path.join(self.tmp.name, "gestion")
+        lanzar = os.path.join(gestion, "inbox", ".lanzar")
+        os.makedirs(lanzar, exist_ok=True)
+        meta = {"id": pid, "project": self.repo, "branch": branch, "base": "main",
+                "gestion": gestion, "directory": os.path.realpath(path), "session": session}
+        with open(os.path.join(gd, "scrum-dev.json"), "w") as f:
+            json.dump(meta, f)
+        if registrar:
+            with open(os.path.join(lanzar, "log"), "a") as f:
+                f.write(json.dumps({"id": pid, "session": session, "status": "pending"}) + "\n")
+        return path, lanzar
 
 @salta_en_rapido
 class StaleWorktreesTest(StaleWorktreesFixture, unittest.TestCase):
@@ -89,11 +119,6 @@ class ReapTest(StaleWorktreesFixture, unittest.TestCase):
         for f in ("HEAD", "index", os.path.join("logs", "HEAD")):
             if os.path.exists(os.path.join(gitdir, f)):
                 os.utime(os.path.join(gitdir, f), (old, old))
-
-    def branches(self):
-        return subprocess.run(["git", "-C", self.repo, "branch", "--list", "conserva/*",
-                               "--format=%(refname:short)"],
-                              capture_output=True, text=True).stdout.split()
 
     def test_stale_ones_go_and_their_work_survives_as_a_branch(self):
         clean, dirty, recent, busy = (self.add(n) for n in ("clean", "dirty", "recent", "busy"))
@@ -194,6 +219,68 @@ class ReapTest(StaleWorktreesFixture, unittest.TestCase):
                  (40, 1, f"{pg} -D {outside} -p 4")]
         found = sw.idle_postgres(root, older=24, procs=procs)
         self.assertEqual(found, [("/opt/pg/bin/pg_ctl", dirs["idle"])])
+
+
+@salta_en_rapido
+class HuerfanoReapTest(StaleWorktreesFixture, unittest.TestCase):
+    """El barrido retira el worktree de un dev muerto sin entrega y conserva su rama."""
+
+    def age(self, path, hours):
+        gitdir = subprocess.run(["git", "-C", path, "rev-parse", "--absolute-git-dir"],
+                                capture_output=True, text=True).stdout.strip()
+        old = time.time() - hours * 3600
+        for f in ("HEAD", "index", os.path.join("logs", "HEAD")):
+            if os.path.exists(os.path.join(gitdir, f)):
+                os.utime(os.path.join(gitdir, f), (old, old))
+
+    def test_sin_recibo_y_terminal_se_retira_y_conserva_cambio_y_rama(self):
+        path, _ = self.add_dev("huerfano", "HUERFANO-1")
+        cambio = os.path.join(path, "cambio.txt")
+        with open(cambio, "w") as f:
+            f.write("trabajo sin commitear")
+        self.age(path, 48)
+        with patch.object(wake_nucleo, "estado_pedido", return_value="terminal"):
+            lines = sw.reap(self.repo, "main", set(), older=24)
+        joined = "\n".join(lines)
+        self.assertIn("removed", joined)
+        self.assertFalse(os.path.exists(path), joined)
+        self.assertFalse(os.path.exists(cambio), joined)
+        self.assertIn("dev/HUERFANO-1", self.all_branches(), joined)
+        self.assertIn("conserva/wt-huerfano", self.branches(), joined)
+        files = subprocess.run(["git", "-C", self.repo, "ls-tree", "-r", "--name-only",
+                                "conserva/wt-huerfano"], capture_output=True, text=True).stdout
+        self.assertIn("cambio.txt", files)
+
+    def test_con_recibo_delivered_sigue_kept(self):
+        path, lanzar = self.add_dev("con-recibo", "CON-RECIBO")
+        open(os.path.join(lanzar, "CON-RECIBO.delivery"), "w").close()
+        self.age(path, 48)
+        with patch.object(wake_nucleo, "estado_pedido", return_value="terminal"):
+            lines = sw.reap(self.repo, "main", set(), older=24)
+        joined = "\n".join(lines)
+        self.assertTrue(os.path.exists(path), joined)
+        self.assertIn("kept", joined)
+        self.assertEqual(self.branches(), [], joined)
+
+    def test_con_pedido_vivo_sigue_kept(self):
+        path, _ = self.add_dev("vivo", "VIVO-1")
+        self.age(path, 48)
+        with patch.object(wake_nucleo, "estado_pedido", return_value="vivo"):
+            lines = sw.reap(self.repo, "main", set(), older=24)
+        joined = "\n".join(lines)
+        self.assertTrue(os.path.exists(path), joined)
+        self.assertIn("kept", joined)
+        self.assertEqual(self.branches(), [], joined)
+
+    def test_sin_registro_de_lanzamiento_no_se_retira(self):
+        path, _ = self.add_dev("sin-registro", "SIN-REG", registrar=False)
+        self.age(path, 48)
+        with patch.object(wake_nucleo, "estado_pedido", return_value="terminal"):
+            lines = sw.reap(self.repo, "main", set(), older=24)
+        joined = "\n".join(lines)
+        self.assertTrue(os.path.exists(path), joined)
+        self.assertIn("kept", joined)
+        self.assertEqual(self.branches(), [], joined)
 
 
 if __name__ == "__main__":
