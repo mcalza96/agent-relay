@@ -383,7 +383,9 @@ def datos_desde_tablas(sesiones: list[dict], mensajes: list[dict], sid: str) -> 
     `sesiones` y `mensajes` son listas de dicts con las columnas crudas que el
     harness expone; aquí solo se reordenan, sin nombrar ningún harness ni tabla.
     """
-    por_id = {s.get("id"): s for s in sesiones if isinstance(s, dict)}
+    por_sesion: dict = {}
+    for m in mensajes:
+        por_sesion.setdefault(m.get("session_id"), []).append(m)
 
     def neutral(s):
         sid_ = s.get("id")
@@ -395,7 +397,7 @@ def datos_desde_tablas(sesiones: list[dict], mensajes: list[dict], sid: str) -> 
             "tokens_reasoning": s.get("tokens_reasoning"),
             "tokens_cache_read": s.get("tokens_cache_read")},
             "mensajes": [{"tipo": m.get("type"), "data": _json(m.get("data"))}
-                         for m in mensajes if m.get("session_id") == sid_]}
+                         for m in por_sesion.get(sid_, [])]}
 
     todas = [neutral(s) for s in sesiones if isinstance(s, dict)]
     indexed = {p["id"]: p for p in todas}
@@ -406,7 +408,13 @@ def datos_desde_tablas(sesiones: list[dict], mensajes: list[dict], sid: str) -> 
     if actual is None:
         raise KeyError(f"sesión desconocida: {sid}")
     datos = dict(actual)
-    datos["hijas"] = [p for p in todas if p["sesion"].get("parent_id") == sid]
+    # Hijas recursivas, como el archivo de antes del puerto (nietas incluidas).
+    hijas, frente = [], [sid]
+    while frente:
+        frente = [p["id"] for p in todas if p["sesion"].get("parent_id") in frente
+                  and p["id"] != sid and p not in hijas]
+        hijas += [indexed[i] for i in frente]
+    datos["hijas"] = hijas
     return datos
 
 
