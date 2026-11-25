@@ -236,3 +236,29 @@ class EscalaTest(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ArchivoPorSesion(Base):
+    """Candado: archivar una sesión lee solo su familia, nunca la base entera."""
+
+    def test_lee_solo_la_familia_e_incluye_nietas(self):
+        self.sesion("ses_padre", None, "PM", "/r")
+        self.sesion("ses_a", "ses_padre", "dev", "/r")
+        self.sesion("ses_hija", "ses_a", "sub", "/r")
+        self.sesion("ses_nieta", "ses_hija", "subsub", "/r")
+        self.sesion("ses_ajena", None, "otra", "/r")
+        for sid in ("ses_padre", "ses_a", "ses_hija", "ses_nieta", "ses_ajena"):
+            self.usuario(sid, f"hola {sid}")
+        sql = []
+        self.db.set_trace_callback(sql.append)
+        datos = self.neutral("ses_a")
+        self.db.set_trace_callback(None)
+        self.assertEqual(datos["id"], "ses_a")
+        self.assertEqual(sorted(h["id"] for h in datos["hijas"]), ["ses_hija", "ses_nieta"])
+        self.assertEqual([p["id"] for p in datos["padres"]], ["ses_padre"])
+        textos = json.dumps(datos, ensure_ascii=False)
+        self.assertNotIn("ses_ajena", textos)
+        sin_filtro = [q for q in sql if q.lower().lstrip().startswith("select")
+                      and ("from session_v2" in q or "from session_message" in q)
+                      and " where " not in q.lower()]
+        self.assertEqual(sin_filtro, [])
