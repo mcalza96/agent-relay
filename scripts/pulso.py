@@ -69,12 +69,16 @@ def _rojo_sin_fix_estado(fila: dict) -> str | None:
 
 
 # --- Derivaciones (no hay campo `causa` en los registros) ---
-CAUSAS = ("gate-rojo", "sin-rojo", "merge", "reemplazada")
+CAUSAS = ("gate-rojo", "sin-rojo", "reemplazada")
 CLASES_GATE = ("completa", "incremental", "cache")
 
 
 def _causa_devolucion(fila: dict, superseded=()) -> str | None:
-    """Causa de devolución a partir de (etapa, resultado, motivo) y recibos."""
+    """Causa de devolución a partir de (etapa, resultado, motivo) y recibos.
+
+    Un `mergear-total` con error es un rechazo de merge, no trabajo devuelto:
+    esa fila la clasifica MERGE-RECHAZO-FILA, no esta derivación.
+    """
     if not isinstance(fila, dict):
         return None
     if fila.get("superseded") or (superseded and fila.get("id") in superseded):
@@ -84,9 +88,6 @@ def _causa_devolucion(fila: dict, superseded=()) -> str | None:
         return "gate-rojo"
     if etapa == "rojo-sin-fix" and _rojo_sin_fix_estado(fila) == "no-detecta":
         return "sin-rojo"
-    if (etapa in ("mergear-total", "merge", "main-post-merge")
-            and fila.get("resultado") not in (None, "ok")):
-        return "merge"
     return None
 
 
@@ -165,6 +166,8 @@ class Pulso:
                           for f in self.FUENTES}
         self._primera: dict[str, tuple[float, bool]] = {}
         self._ultima_carga = None
+        self._devs_vivos: int | None = None
+        self._hay_devs_vivos = False
         self._buzones: dict[str, tuple[int, list]] = {}
         self._firma_estado = None
         self._superseded: set[str] = set()
@@ -213,8 +216,11 @@ class Pulso:
             if pedido and pedido not in self._primera:
                 self._primera[pedido] = (t, ev.get("resultado") == "ok")
                 s.valor(t, "primera", 1 if ev.get("resultado") == "ok" else 0)
-        if etapa == "main-post-merge" and ev.get("sha"):
-            s.valor(t, "merge_sha", ev["sha"])
+        if etapa == "mergear-total" and ev.get("resultado") == "ok":
+            # Unica fuente viva: `dw.gate._registrar_total` deja esta fila en
+            # cada merge que completa. `main-post-merge` dejó de escribirse.
+            s.valor(t, "merge_ok", (ev.get("ticket"), ev.get("pr"),
+                                    ev.get("inicio")))
         causa = _causa_devolucion(ev, self._superseded)
         if causa:
             s.valor(t, "devoluciones", 1)
@@ -240,6 +246,8 @@ class Pulso:
         raiz = os.path.join(self.gestion, "inbox")
         patrones = (os.path.join(raiz, ".lanzar", "*.delivery"),
                     os.path.join(raiz, ".lanzar", "log"),
+                    os.path.join(raiz, ".lanzar", "*.json"),
+                    os.path.join(raiz, ".lanzar", "*.json.claim"),
                     os.path.join(self.gestion, ".lineas", "*.json"),
                     registros.ruta(self.gestion, "gate-cola"))
         for patron in patrones:
@@ -269,6 +277,11 @@ class Pulso:
             pms = []
         buzones, quietas = [], []
         for pm in pms:
+            # Criterio único de `inbox.py check`: sin sesión registrada el
+            # veredicto es «sin sesion», no atasco. Sin lista nueva de nombres:
+            # solo cuentan los buzones con sesión registrada en el catálogo.
+            if inbox_mod._sesion_registrada(raiz, pm) is None:
+                continue
             try:
                 mtime = os.stat(inbox_mod.path_of(raiz, pm)).st_mtime_ns
             except OSError:
@@ -296,6 +309,16 @@ class Pulso:
         firma = self._firma_paths()
         if firma != self._firma_estado:
             self._firma_estado = firma
+            # Devs vivos: la misma fuente que el cupo (`lanzables._activos`),
+            # no el último evento de carga. Sin ningún lanzamiento registrado
+            # la fuente no observa nada y el evento sigue siendo la foto.
+            lanzar_dir = os.path.join(raiz, ".lanzar")
+            self._hay_devs_vivos = bool(
+                inbox_mod.launch_records(raiz)
+                or glob.glob(os.path.join(lanzar_dir, "*.json"))
+                or glob.glob(os.path.join(lanzar_dir, "*.json.claim")))
+            self._devs_vivos = (lanzables_mod._activos(raiz)
+                                if self._hay_devs_vivos else None)
             try:
                 abiertas = lanzables_mod._entregas_abiertas(raiz)
             except OSError:
@@ -398,7 +421,7 @@ class Pulso:
         return {
             "flujo": {
                 "entregas": sum(1 for _ in g.vals("entregas", desde, hasta)),
-                "merges": len(set(g.vals("merge_sha", desde, hasta))),
+                "merges": len(set(g.vals("merge_ok", desde, hasta))),
                 "devoluciones": {
                     "total": sum(1 for _ in g.vals("devoluciones", desde, hasta)),
                     "por_causa": {c: sum(1 for _ in g.vals("devol:" + c, desde, hasta))
@@ -451,11 +474,14 @@ class Pulso:
         }
 
     def _carga(self) -> dict:
+        # `devs` sale del cupo vivo; `suites` y `carga_1m` siguen viniendo del
+        # evento de carga. Sin fuente de lanzamientos se conserva el evento.
         if self._ultima_carga is None:
-            return {"devs": None, "suites": None, "carga_1m": None,
+            return {"devs": self._devs_vivos, "suites": None, "carga_1m": None,
                     "cubierto": False, "registro": "carga"}
         ev = self._ultima_carga[1]
-        return {"devs": _num(ev.get("devs")), "suites": _num(ev.get("suites")),
+        devs = self._devs_vivos if self._hay_devs_vivos else _num(ev.get("devs"))
+        return {"devs": devs, "suites": _num(ev.get("suites")),
                 "carga_1m": _num(ev.get("carga_1m")),
                 "cubierto": True, "registro": None}
 

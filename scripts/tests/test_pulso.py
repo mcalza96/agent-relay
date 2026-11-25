@@ -86,7 +86,7 @@ class Base(unittest.TestCase):
             self.gate(970, etapa="fusionado", resultado="ok-incremental"),
             self.gate(30, etapa="entrega", ticket="A", resultado="ok"),
             self.gate(61, etapa="entrega", ticket="B", resultado="rojo"),
-            self.gate(10, etapa="main-post-merge", sha="sha1", resultado="ok"),
+            self.gate(10, etapa="mergear-total", ticket="C", pr=7, resultado="ok"),
             self.gate(5, etapa="fusionado", tree="t1", resultado="ok",
                       modo="completo", espera_s=10, duracion_s=60),
             self.gate(15, etapa="fusionado", tree="t2", resultado="rojo",
@@ -147,7 +147,7 @@ class VentanasTest(Base):
         self.assertEqual(hoy["gate"]["duracion"],
                          {"p50": 60.0, "p90": 120})
         self.assertEqual(hoy["flujo"]["merges"], 1)
-        self.assertEqual(hoy["flujo"]["devoluciones"]["total"], 3)
+        self.assertEqual(hoy["flujo"]["devoluciones"]["total"], 2)
         self.assertEqual(hoy["devs"]["sesiones"], 1)
         self.assertEqual(hoy["devs"]["modelos"], {"modelo-x": 1})
         self.assertEqual(hoy["fondo"]["despertares"]["total"], 1)
@@ -218,6 +218,11 @@ class CostoTest(Base):
         with open(os.path.join(self.gestion, "inbox", "PM-x.md"), "w",
                   encoding="utf-8") as f:
             f.write("| M-1 | PM-y | 2026-11-24 15:00 -0300 | [aviso] texto | unread |\n")
+        # El filtro de atascos exige sesión registrada (`inbox.py check`):
+        # sin este registro el buzón es «sin sesion» y ni se parsea.
+        with open(os.path.join(self.gestion, "inbox", ".pm-sessions.json"), "w",
+                  encoding="utf-8") as f:
+            f.write('{"PM-x": "ses-1"}\n')
         import inbox
         abrir = AbridorContado()
         estado = pulso.Pulso(self.gestion, ahora=self.ahora, abrir=abrir)
