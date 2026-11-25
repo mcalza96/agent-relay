@@ -502,7 +502,7 @@ class LanzarTest(unittest.TestCase):
         self.assertTrue(json.loads(request.read_text())["retry"])
         self.assertNotEqual(retry, inbox.launch_records(self.root)[0]["id"])
 
-    def test_relanzar_marca_superada_la_entrega_anterior(self):
+    def test_relanzar_no_toca_la_entrega_anterior_hasta_entregar(self):
         pr = self._prompt()
         self.enqueue(self.root, "PM-calidad", "CAL-99", pr)
         lanzar.try_launch_one(self.root, runner=self._runner_once("ses_ok"))
@@ -514,9 +514,10 @@ class LanzarTest(unittest.TestCase):
         closed = Path(self.root, ".lanzar", "otro-cerrado.delivery")
         closed.write_text(json.dumps({"id": "otro-cerrado", "status": "closed"}))
         with mock.patch.dict(os.environ, {"OPENCODE_DB": self.db}):
-            retry = self.enqueue(self.root, "PM-calidad", "CAL-99", pr, retry=True)
+            self.enqueue(self.root, "PM-calidad", "CAL-99", pr, retry=True)
         data = json.loads(old.read_text())
-        self.assertEqual((data["status"], data["superseded_by"], data["commit"]), ("superseded", retry, "a" * 40))
+        self.assertEqual((data["status"], data.get("superseded_by"), data["commit"]),
+                         ("delivered", None, "a" * 40))
         self.assertEqual(json.loads(closed.read_text())["status"], "closed")
 
     def test_lanzar_sin_retry_no_toca_recibos(self):
