@@ -45,6 +45,7 @@ class EstadoDerivadoTest(unittest.TestCase):
         self.proj = os.path.join(self.tmp.name, "proj")
         os.makedirs(os.path.join(self.proj, ".git"))  # marcador de repo para el doble de git
         self.en_main, self.contador, self.ultimo = set(), 0, None
+        self.n_recibos = 0
         git = patch.object(status.subprocess, "run", side_effect=self._git)
         git.start()
         self.addCleanup(git.stop)
@@ -74,10 +75,11 @@ class EstadoDerivadoTest(unittest.TestCase):
                   "w", encoding="utf-8") as f:
             f.write(cuerpo)
 
-    def recibo(self, ticket, commit, *, pr=False, terminado=False):
-        pid = f"{ticket}--PM-a--20261125120000-{len(ticket)}"
+    def recibo(self, ticket, commit, *, pr=False, terminado=False, estado="delivered"):
+        self.n_recibos += 1
+        pid = f"{ticket}--PM-a--20261125120000-{self.n_recibos}"
         datos = {"id": pid, "ticket": ticket, "project": self.proj,
-                 "commit": commit, "status": "delivered", "gestion": self.gestion}
+                 "commit": commit, "status": estado, "gestion": self.gestion}
         if pr:
             datos["pr"] = 42
         with open(os.path.join(self.root, ".lanzar", pid + ".delivery"),
@@ -204,6 +206,36 @@ class EstadoDerivadoTest(unittest.TestCase):
         self.recibo("T-11", sha)
         self.assertEqual(status.estado_derivado("T-10", self.gestion), "reported")
         self.assertEqual(status.estado_derivado("T-11", self.gestion), "in progress")
+
+    def test_recibo_descartado_despues_de_entrega_en_main_no_la_desplaza(self):
+        sha = self.commit("entrega cerrada en main")
+        self.push()
+        self.tablero(fila("FRONTERA-UNICA", "in progress"))
+        self.recibo("FRONTERA-UNICA", sha, pr=True, estado="closed")
+        self.recibo("FRONTERA-UNICA", None, estado="descartado")
+        self.assertEqual(status.estado_derivado("FRONTERA-UNICA", self.gestion), "closed")
+        self.assertEqual(dict((f["ticket"], f["motivo"]) for f in
+                              lanzables.lanzables(self.gestion)).get("FRONTERA-UNICA"), None)
+
+    def test_solo_recibo_descartado_y_fila_pending_sigue_pending(self):
+        self.tablero(fila("T-13", "pending"))
+        self.recibo("T-13", None, estado="descartado")
+        self.assertEqual(status.estado_derivado("T-13", self.gestion), "pending")
+
+    def test_todos_descartados_con_fila_closed_aplica_gracia_de_migracion(self):
+        self.tablero(fila("T-14", "closed"))
+        self.recibo("T-14", None, estado="descartado")
+        self.assertEqual(status.estado_derivado("T-14", self.gestion), "closed")
+
+    def test_recibo_superseded_no_cuenta_como_parte_ni_como_vigente(self):
+        sha = self.commit("entrega superada")
+        self.push()
+        self.tablero(fila("T-15", "pending"))
+        self.ticket("T-15", "# T-15\n\n## Partes\n\n- p1 — depende: —\n"
+                             "- p2 — depende: —\n")
+        self.recibo("T-15", sha, estado="superseded")
+        self.assertEqual(status.estado_derivado("T-15", self.gestion), "pending")
+        self.assertEqual(status.siguiente_parte("T-15", self.gestion), ("p1", True, []))
 
 
 if __name__ == "__main__":
