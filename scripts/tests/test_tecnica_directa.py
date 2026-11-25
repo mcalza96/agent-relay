@@ -2,7 +2,7 @@
 
 Todo con dobles (protocolo-tests M-49): `inbox.send`,
 `pr_watch._already_delivered`, `dw_cierre._entry`, `dw_cierre._merge_pr`,
-`dw_cierre.close` y `dw_cierre._cerrar_fila_tablero` son falsos; reales son
+`dw_cierre.close` es falso; reales son
 `_avisar_pr_al_po`, `politica`, `_ui_de_pr`, `mergear` (cuerpo entero bajo el lock)
 y el texto de SKILL.md.
 """
@@ -136,7 +136,6 @@ class TecnicaDirectaTest(unittest.TestCase):
         with patch.object(dw_cierre, "_entry", side_effect=lambda r, i: entradas[i]), \
                 patch.object(dw_cierre, "_merge_pr", side_effect=merge_falso), \
                 patch.object(dw_cierre, "close", return_value={"status": "closed"}), \
-                patch.object(dw_cierre, "_cerrar_fila_tablero", return_value=None), \
                 patch.object(inbox, "send", return_value="M-1"):
             with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
                 futuros = [pool.submit(correr, pr) for pr in prs]

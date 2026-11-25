@@ -165,10 +165,14 @@ def lanzables(gestion: str) -> list[dict]:
         elif not puede:
             motivo = "sin cupo" if razon.startswith("sin cupo") else razon
         else:
-            deps = [d for d in _deps_fila(celdas, t) if d not in cerrados]
+            import status  # perezoso: status importa cierre_auto
+            siguiente, anterior, dep_parte = status.siguiente_parte(t, gestion, root)
+            deps = [d for d in _deps_fila(celdas, t) + dep_parte if d not in cerrados]
             rechazo = _congelado(gestion, archivos, t)
             choque = sorted(archivos & set(solape))
-            if deps:
+            if siguiente and not anterior:
+                motivo = "parte anterior sin integrar: " + siguiente
+            elif deps:
                 motivo = "dependencia abierta: " + ", ".join(deps)
             elif rechazo:
                 motivo = rechazo

@@ -74,21 +74,19 @@ sesión o hay una identidad ambigua, informa el bloqueo al dueño.
 
 Both modes share everything below.
 
-## Ticket lifecycle
+## Ticket lifecycle (estado derivado)
 
-```
-pending → in progress → reported → closed
-                           ↓
-                       returned → in progress (new session)
-```
+`pending → in progress → reported → closed` NO se escribe: `status.estado_derivado` lo calcula
+desde los recibos `inbox/.lanzar/*.delivery` (con `wake_nucleo.vivo_para`) y desde `origin/main`.
+Los lectores pasan por `inbox._filas_status`; un ticket con entrega integrada sale `closed` sin
+que nadie toque la celda. Las PR abiertas salen `reported`; una entrega sin integrar, `in progress`.
 
-- Only the PM sets `closed`, `returned`, or `dropped` (abandoned without delivery: final, reached from
-  pending, in progress, deferred or reported, always with `status.py marcar … dropped --nota "<why>"`). Para entregas de código, un PR abierto o aprobado
-  sigue en `reported`: el PM marca closed después de recibir del PO evidencia del merge,
-  gate integrado, localhost apagado y retiro verificado. Excepción (dueño 2026-11-11): el barrido
-  también cierra la fila `reported` cuyo commit entregado ya está en `origin/main`
-  (`closed (auto: …)`), sin esperar el mensaje del PO. El flujo Git y sus evidencias están en `references/file-mode.md`.
-  Cada PM trabaja en su línea (`pm/<línea>`, tope 5, un solo PR y un solo localhost; una línea puede cerrarse con 1 pedido): `lanzar` la usa por defecto y la abre si falta. Con PR en revisión se congela la línea, no el trabajo: el PM sigue lanzando los tickets siguientes sin choque y los integra después del merge (`scripts/inbox.py`: `_pms_libres`, `_oportunidades`). Ver `references/file-mode.md`, «Línea».
+A mano solo quedan las decisiones: `deferred`, `dropped` (final, siempre con
+`status.py marcar … dropped --nota "<porqué>"`) y `returned`, además de las notas de la celda.
+`status.py marcar … in progress|reported|closed|pending` se rechaza y dice que se derivan.
+El barrido ya no cierra filas: `cierre_auto.barrido` es un no-op. El flujo Git y sus evidencias
+están en `references/file-mode.md`.
+Cada PM trabaja en su línea (`pm/<línea>`, tope 5, un solo PR y un solo localhost; una línea puede cerrarse con 1 pedido): `lanzar` la usa por defecto y la abre si falta. Con PR en revisión se congela la línea, no el trabajo: el PM sigue lanzando los tickets siguientes sin choque y los integra después del merge (`scripts/inbox.py`: `_pms_libres`, `_oportunidades`). Ver `references/file-mode.md`, «Línea».
 - Each dev edits only its own row on the board.
 - A return goes to a **new dev session**, with a self-contained prompt that lists only what must be
   fixed (`references/prompts.md`).

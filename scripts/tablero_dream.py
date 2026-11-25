@@ -4,7 +4,7 @@
 Solo stdlib, sin servidor. Lee con los MISMOS parsers del flujo (los
 reutiliza, no los duplica):
 
-- `epic-*/STATUS.md`: `cierre_auto._celdas` + `status.estado_de`.
+- `epic-*/STATUS.md`: `cierre_auto._celdas` + `status.estado_derivado` (la fila no se escribe).
 - `.sesiones/metricas.jsonl`: `dream._leer_filas` + `dream._agregar`.
 - `inbox/.wakes.log`: registro `wakes` de `registros` (mismo formato).
 - `inbox/.bloqueos.log`: `firmas._linea_bloqueo`.
@@ -88,7 +88,7 @@ def lineas(gestion: str) -> tuple[list[dict], list[str]]:
                 continue
             if celdas[0].strip().lower() == "ticket":
                 continue
-            flujo = status.estado_de(celdas[3])
+            flujo = status.estado_derivado(celdas[0].split(" ", 1)[0], gestion)
             actualizado = celdas[6] if len(celdas) > 6 else ""
             filas.append({
                 "ticket": celdas[0],
