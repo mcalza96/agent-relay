@@ -451,6 +451,38 @@ def marcar_barrido(repo: str, casa: str | None = None) -> None:
         pass
 
 
+# FONDO-RECARGA: foto del HEAD de la skill instalada al arrancar el proceso. La
+# fija `main` una sola vez; cada pasada la compara con el HEAD actual y, si el
+# código cambió, se re-ejecuta antes de cualquier trabajo. Un solo punto: al
+# comienzo de la pasada, nunca a mitad de un gate.
+_HEAD_SKILL_ARRANQUE: str | None = None
+
+
+def _head_skill_instalada() -> str | None:
+    """HEAD de la skill instalada en este instante; None si no se puede leer."""
+    try:
+        return skill_al_dia._corre(skill_al_dia._skill_dir(), "rev-parse", "HEAD")
+    except Exception:
+        return None
+
+
+def _recargar_si_cambio_la_skill() -> bool:
+    """Al comienzo de una pasada, re-ejecuta el proceso si la skill cambió.
+
+    `os.execv` con los mismos argumentos: el proceso nuevo carga el código
+    nuevo desde cero (sin recargar módulos uno por uno). Devuelve True si mandó
+    re-ejecutar; en producción execv no vuelve. Sin foto de arranque (llamada
+    directa a la pasada, no el job del fondo) no comprueba nada.
+    """
+    if _HEAD_SKILL_ARRANQUE is None:
+        return False
+    actual = _head_skill_instalada()
+    if actual is None or actual == _HEAD_SKILL_ARRANQUE:
+        return False
+    os.execv(sys.executable, [sys.executable, *sys.argv])
+    return True
+
+
 def barrer_fondo(casa: str | None = None) -> list[str]:
     """Una vuelta del job único: barre y drena el gate de todo lo registrado.
 
@@ -464,6 +496,9 @@ def barrer_fondo(casa: str | None = None) -> list[str]:
     las marcas `.correo-<PM>` del plugin, sin Python por escritura de buzón.
     Sin liderazgo de máquina, sale sin barrer dos veces (dos jobs a la vez).
     """
+    # FONDO-RECARGA: primer acto de la pasada, antes de cualquier trabajo. Si la
+    # skill cambió desde el arranque, execv reemplaza este proceso (no vuelve).
+    _recargar_si_cambio_la_skill()
     import barrido_lider
     if not barrido_lider.soy_lider_fondo():
         return ["no es líder del fondo, se omite esta vuelta"]
@@ -506,8 +541,10 @@ def barrer_fondo(casa: str | None = None) -> list[str]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    global _HEAD_SKILL_ARRANQUE
     argv = sys.argv[1:] if argv is None else argv
     if argv == ["--fondo"]:
+        _HEAD_SKILL_ARRANQUE = _head_skill_instalada()  # foto al arrancar el job
         print("\n".join(barrer_fondo()) or "sin proyectos registrados")
         return 0
     if len(argv) != 1:
