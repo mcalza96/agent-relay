@@ -242,7 +242,7 @@ def gate(project: str, sha: str, ticket: str | None = None, pr: int | None = Non
     MERGE-SIN-REGATE / GATE-BASE-REAL), `tree`, `fallos` (FAIL/ERROR o módulos
     si hay JUnit; [] si verde; None si no se identificaron), `clase` (GATE-COLA: prioridad en la cola),
     `espera_s`, `duracion_s`, `resultado` ok|rojo|tope, `carga_1m` al partir).
-    `espera_s` es lo que el pedido espero en la cola y `duracion_s` la corrida sola (QTEST-6 paso 7: antes la duración incluía la espera).
+    `espera_s` es lo esperado en la cola y `duracion_s` la corrida sola (QTEST-6 paso 7: antes la duración incluía la espera).
     El registro es best-effort (ver `_registrar_gate`); con caché verde no corre la suite
     y, si recibe `etapa`, deja fila `cache` (cubre a la entrega).
     MERGE-ETAPAS: `etapa` (p. ej. "fusionado") marca la fila del gate que corre
@@ -275,10 +275,10 @@ def gate(project: str, sha: str, ticket: str | None = None, pr: int | None = Non
     except OSError:
         carga = None
     t0 = time.monotonic()
-    resultado, fallos, politica, salida = "rojo", None, None, ""
+    resultado, fallos, politica, salida, fases = "rojo", None, None, "", {}
     try:
         try:
-            codigo, politica, salida = _verificar_gate(project, tip)
+            codigo, politica, salida = _verificar_gate(project, tip, fases=fases)
         except TopeExcedido:
             resultado = "tope"
             raise
@@ -302,9 +302,8 @@ def gate(project: str, sha: str, ticket: str | None = None, pr: int | None = Non
         fallos = []
     finally:
         total = time.monotonic() - t0
-        fila.update(fallos=fallos, espera_s=round(espera, 2),
-                    duracion_s=round(max(total - espera, 0.0)),
-                    resultado=resultado, carga_1m=carga, modo="completa")
+        fila.update(fallos=fallos, espera_s=round(espera, 2), duracion_s=round(total, 2),
+                    resultado=resultado, carga_1m=carga, modo="completa", **({"fases": fases} if fases else {}))
         if politica is not None:
             resumen, avisos = politica
             if resumen is not None:
@@ -328,7 +327,7 @@ def gate(project: str, sha: str, ticket: str | None = None, pr: int | None = Non
     return tip
 
 
-def _verificar_gate(project: str, tip: str):
+def _verificar_gate(project: str, tip: str, fases=None):
     """(codigo, politica, salida): corre el gate y devuelve la salida combinada.
 
     No lanza por rojo (codigo != 0; el llamador decide con `fallos`); el
@@ -354,7 +353,7 @@ def _verificar_gate(project: str, tip: str):
             politica = None
         else:
             codigo, politica = _correr_en_temporal(project, tip, comando, tope=tope, extra_env=frontera.entorno_duraciones(project),
-                                                   despues=lambda temporal: _politica_tests(project, temporal))
+                                                   despues=lambda temporal: _politica_tests(project, temporal), fases=fases)
     return codigo, politica, buf.getvalue()
 
 
@@ -660,7 +659,7 @@ def _gate_incremental(project: str, tip: str, modulos: list, base: str, ticket: 
             "etapa": "incremental", "base": base, "modulos": modulos,
             "gate_base": gate_base,
             "espera_s": round(espera, 2),
-            "duracion_s": round(max(total - espera, 0.0)),
+            "duracion_s": round(total, 2),
             "resultado": resultado, "fallos": fallos, "carga_1m": carga,
             "modo": "incremental"}
         _anotar_conteo(fila, salida)
@@ -779,7 +778,7 @@ def _politica_tests(project: str, temporal: str):
 
 
 def _correr_en_temporal(project: str, tip: str, comando: str, preparar=None, tope: int | None = None,
-                        despues=None, extra_env=None):
+                        despues=None, extra_env=None, fases: dict | None = None):
     """Corre `comando` en un worktree temporal limpio de `tip` y lo retira.
 
     GATE-COLA rework3: la hija trae marca y no pide otro turno; el turno lo pone la cola.
@@ -788,7 +787,7 @@ def _correr_en_temporal(project: str, tip: str, comando: str, preparar=None, top
     TopeExcedido: el gate queda rojo y nunca se guarda verde en la caché.
     `despues(temporal)` corre antes de retirar el temporal y su retorno viaja
     con el código: sin `despues` devuelve el código; con `despues` devuelve
-    (código, retorno de `despues`)."""
+    (código, retorno de `despues`). Con `fases`, `cierre.correr_fases` cronometra cada fase."""
     if tope is None:
         tope = _tope_gate(project)
     base = tempfile.mkdtemp(prefix="gate-")
@@ -802,7 +801,9 @@ def _correr_en_temporal(project: str, tip: str, comando: str, preparar=None, top
         entorno["VERIFICAR_COMMIT_LOCK_DIR"] = os.path.join(base, "lock")
         entorno.update(extra_env or {})
         entorno["GATE_COLA_TURNO_HIJO"] = "1"  # la hija no pide otro turno
-        codigo, salida = _correr_con_tope(["sh", "-c", comando], temporal, entorno, tope)
+        from dw import cierre
+        pasos = cierre.fases_comando(comando) if fases is not None else None
+        codigo, salida = cierre.correr_fases(comando, lambda p: _correr_con_tope(["sh", "-c", p], temporal, entorno, tope), fases) if pasos is not None else _correr_con_tope(["sh", "-c", comando], temporal, entorno, tope)
         if salida:
             sys.stdout.write(salida)
         if despues is None:
