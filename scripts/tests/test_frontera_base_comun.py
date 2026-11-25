@@ -90,7 +90,7 @@ class BaseComunTest(unittest.TestCase):
     def test_head_atrasado_sin_tocar_frontera_pasa(self):
         """Rojo sin el fix: hoy levanta 'la deuda crece' por comparar contra main."""
         main_tip, pr_head = self._atrasada()
-        dw_frontera_pr._exigir_frontera(str(self.project), main_tip, pr_head)
+        self.assertIsNone(dw_frontera_pr._exigir_frontera(str(self.project), main_tip, pr_head))
 
     def test_head_atrasado_que_agrega_entrada_exige_ok(self):
         """La deuda nueva de la PR sigue exigiendo OK aunque main ya pagó otra."""
