@@ -121,17 +121,17 @@ class EstructuraSalidaPorHiloTest(unittest.TestCase):
 
 
 class VerdeCrucePreFixTest(unittest.TestCase):
-    """R2: verde() no reutiliza una completa anterior al fix con intervalo cruzado.
+    """R4: verde() no reutiliza una completa SIN `salida_por_hilo` que se cruza.
 
-    Las filas se escriben en un gates.jsonl temporal con su `gestion` (la ruta
-    que `_filas_gate` inyecta en producción); se calcula desde el archivo, sin
-    reescribirlo. Los timestamps son literales: con los fuentes base `verde`
-    acepta las dos filas cruzadas y estos tests fallan.
+    El campo lo escribe el código nuevo; no hay corte de tiempo. Las filas se
+    escriben en un gates.jsonl temporal con su `gestion` (la ruta que
+    `_filas_gate` inyecta en producción); se calcula desde el archivo, sin
+    reescribirlo. Con los fuentes base `verde` acepta las filas cruzadas.
     """
 
     CONTEO = {"corridos": 3, "fallidos": 0, "errores": 0, "saltados": 0}
-    ANTES = "2026-11-25T14:00:00-03:00"   # anterior a e937d03 (15:37:17-03:00)
-    DESPUES = "2026-11-25T16:00:00-03:00"  # posterior al fix
+    ANTES = "2026-11-25T14:00:00-03:00"   # sin campo: pasa por el cruce
+    DESPUES = "2026-11-25T16:00:00-03:00"  # sin campo: también pasa por el cruce
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -174,13 +174,114 @@ class VerdeCrucePreFixTest(unittest.TestCase):
         self.assertFalse(dw_gate.verde(a))
         self.assertFalse(dw_gate.verde(b))
 
-    def test_completas_posteriores_cruzadas_siguen_siendo_verdes(self):
+    def test_fila_con_espera_dos_veces_detecta_cruce(self):
+        """Enmienda 3: duracion_s 0 con espera_s 390 (G-461) sí cruza con la siguiente."""
+        inicio_b = (datetime.fromisoformat(self.ANTES) + timedelta(seconds=100)).isoformat()
+        a = self._fila(inicio=self.ANTES, duracion_s=0, espera_s=390, sha="a" * 40)
+        b = self._fila(inicio=inicio_b, duracion_s=120, sha="b" * 40)
+        self.assertFalse(dw_gate.verde(a))
+        self.assertFalse(dw_gate.verde(b))
+
+    def test_fila_nueva_con_campo_cruzada_sigue_siendo_verde(self):
+        """El campo, no la fecha, decide: las filas del código nuevo se exceptúan."""
+        a = self._fila(inicio=self.ANTES, duracion_s=60, sha="a" * 40, salida_por_hilo=True)
+        b = self._fila(inicio=(datetime.fromisoformat(self.ANTES)
+                               + timedelta(seconds=30)).isoformat(),
+                       duracion_s=60, sha="b" * 40, salida_por_hilo=True)
+        self.assertTrue(dw_gate.verde(a))
+        self.assertTrue(dw_gate.verde(b))
+
+    def test_fila_posterior_sin_campo_cruza_y_no_es_verde(self):
+        """M-627: sin corte de tiempo, una fila tardía sin el campo también se rechaza."""
         a = self._fila(inicio=self.DESPUES, duracion_s=60, sha="a" * 40)
         b = self._fila(inicio=(datetime.fromisoformat(self.DESPUES)
                                + timedelta(seconds=30)).isoformat(),
                        duracion_s=60, sha="b" * 40)
-        self.assertTrue(dw_gate.verde(a))
-        self.assertTrue(dw_gate.verde(b))
+        self.assertFalse(dw_gate.verde(a))
+        self.assertFalse(dw_gate.verde(b))
+
+    def test_filas_reales_contaminadas_dejan_de_ser_verdes(self):
+        """M-627: G-445, G-463 y G-464 (gates.jsonl real) dejan de ser verdes."""
+        g444 = self._fila(inicio="2026-11-25T15:15:02-03:00", duracion_s=92,
+                          espera_s=195.99, sha="43414889" + "a" * 32)
+        g445 = self._fila(inicio="2026-11-25T15:18:08-03:00", duracion_s=16,
+                          espera_s=192.35, sha="02164acc" + "b" * 32)
+        g461 = self._fila(inicio="2026-11-25T16:16:18-03:00", duracion_s=0,
+                          espera_s=390.64, sha="063f6be3" + "c" * 32)
+        g463_otra = self._fila(inicio="2026-11-25T16:20:38-03:00", duracion_s=0,
+                               espera_s=612.46, sha="5b90aa5d" + "d" * 32)
+        g463 = self._fila(inicio="2026-11-25T16:20:39-03:00", duracion_s=140,
+                          espera_s=195.37, sha="774ec779" + "e" * 32)
+        g464 = self._fila(inicio="2026-11-25T16:29:22-03:00", duracion_s=18,
+                          espera_s=283.31, sha="77c9d2bb" + "f" * 32)
+        self.assertFalse(dw_gate.verde(g445))
+        self.assertFalse(dw_gate.verde(g463))
+        self.assertFalse(dw_gate.verde(g464))
+        # Las contrapartes con las que se cruzan también quedan fuera de caché.
+        self.assertFalse(dw_gate.verde(g444))
+        self.assertFalse(dw_gate.verde(g463_otra))
+        self.assertFalse(dw_gate.verde(g461))
+
+
+@lento('gate() con git real y sin suite: comprueba la fila que escribe')
+@integracion
+class FilaSalidaPorHiloTest(unittest.TestCase):
+    """R4: el código nuevo deja constancia del fix en la fila que escribe."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.repo = Path(self.tmp.name) / "repo"
+        self.repo.mkdir()
+        subprocess.run(["git", "init", "-q", str(self.repo)], check=True)
+        subprocess.run(["git", "-C", str(self.repo), "-c", "user.name=t", "-c",
+                        "user.email=t@t", "commit", "--allow-empty", "-qm", "base"], check=True)
+        self.tip = subprocess.run(["git", "-C", str(self.repo), "rev-parse", "HEAD"],
+                                  check=True, capture_output=True, text=True).stdout.strip()
+
+    def _correr_gate(self, *, etapa=None):
+        registrada = []
+        salida = "Ran 7 tests in 0.001s\n\nOK\n"
+        with patch.object(dw_gate, "_verificar_gate", return_value=(0, None, salida)), \
+             patch.object(dw_gate, "_gate_sabe_contar", return_value=False), \
+             patch.object(dw_gate, "_registrar_gate",
+                          side_effect=lambda _p, fila: registrada.append(dict(fila))), \
+             patch.object(dw_gate, "_guardar_log", side_effect=lambda *_a: None), \
+             patch.object(dw_gate, "_verdes", return_value=False), \
+             contextlib.redirect_stdout(io.StringIO()):
+            dw_gate.gate(str(self.repo), self.tip, etapa=etapa)
+        return registrada
+
+    def test_gate_completo_escribe_el_campo(self):
+        registrada = self._correr_gate()
+        self.assertEqual(len(registrada), 1)
+        self.assertIs(registrada[0].get("salida_por_hilo"), True)
+        self.assertIsInstance(registrada[0]["duracion_s"], int)
+
+    def test_fila_de_cache_escribe_el_campo(self):
+        registrada = self._correr_gate(etapa="cache")
+        self.assertEqual(len(registrada), 1)
+        self.assertIs(registrada[0].get("salida_por_hilo"), True)
+
+
+class FasesEnDwFasesTest(unittest.TestCase):
+    """R5 (PERF-29 M-634): las fases viven en `dw.fases`, no en `dw.cierre`."""
+
+    def test_fases_se_importan_de_dw_fases_y_cierre_no_las_define(self):
+        from dw import fases as dw_fases  # import perezoso: rojo si no existe el módulo
+
+        self.assertEqual(dw_fases.fases_comando("echo a && echo b"), ["echo a", "echo b"])
+        self.assertIsNone(dw_fases.fases_comando("echo a; echo b"))
+        medido = {}
+        codigo, salida = dw_fases.correr_fases(
+            "echo a && echo b", lambda paso: (0, paso + "\n"), medido)
+        self.assertEqual((codigo, salida), (0, "echo a\necho b\n"))
+        self.assertEqual(len(medido), 2)
+
+        fuente = (Path(__file__).resolve().parents[1] / "dw" / "cierre.py").read_text(encoding="utf-8")
+        definidas = {nodo.name for nodo in ast.walk(ast.parse(fuente))
+                     if isinstance(nodo, (ast.FunctionDef, ast.AsyncFunctionDef))}
+        self.assertFalse({"fases_comando", "correr_fases"} & definidas)
 
 
 if __name__ == "__main__":

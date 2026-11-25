@@ -405,46 +405,35 @@ def _correr_rojo_sin_fix(project: str, base: str, head: str, *, ticket: str | No
                      'la excepción con --sin-rojo "<motivo>" en registrar-pr; no se registra')
 
 
-# GATE-SALIDA-POR-HILO R2: e937d03 (15:37:17-03:00) dejó de mezclar la salida
-# entre hilos. Una completa anterior al fix con el intervalo cruzado puede tener
-# el conteo de otra suite; no sirve de caché ni por árbol ni por sin-regate.
-VERDE_CORTE_FIX = "2026-11-25T15:37:17-03:00"
-
-
 def _intervalo_gate(fila: dict):
-    """Intervalo de una fila, o None si no se puede calcular.
+    """[inicio, inicio + duracion_s + espera_s] de una fila, o None si no se puede.
 
-    Antes del fix la fila restaba la espera de una corrida que ya la excluía,
-    así que su `duracion_s` puede ser 0: se suma `espera_s` para cubrir la
-    corrida completa (cota superior cuando duracion_s es 0). Después del fix
-    `duracion_s` ya es la corrida sola y no se suma nada.
+    El código viejo restaba la espera de una corrida que ya la excluía, así que
+    `duracion_s` puede ser 0: sumar `espera_s` cubre la corrida y, cuando vale 0,
+    es cota superior (falla hacia cerrado). Lo que distingue una fila nueva no
+    es su fecha sino el campo `salida_por_hilo`, así que no hay corte de tiempo.
     """
     inicio, dur = fila.get("inicio"), fila.get("duracion_s")
     if not inicio or dur is None:
         return None
     try:
         a = datetime.fromisoformat(inicio)
-        if a < datetime.fromisoformat(VERDE_CORTE_FIX):
-            dur = float(dur) + float(fila.get("espera_s") or 0)
-        return a, a + timedelta(seconds=float(dur))
+        return a, a + timedelta(seconds=float(dur) + float(fila.get("espera_s") or 0))
     except (ValueError, TypeError, OverflowError):
         return None
 
 
 def _cruza_completa_pre_fix(fila: dict) -> bool:
-    """¿La fila es completa anterior al fix y cruza el intervalo de otra completa?
+    """¿Fila completa sin `salida_por_hilo` que cruza otra completa?
 
     Lee gates.jsonl (ruta que la fila conoce); nunca lo reescribe. La propia
     corrida se excluye por sha + inicio. Extraído de gate.py como el resto de
     este módulo; `GATES` se toma perezoso para no crear ciclo de import.
     """
-    intervalo = _intervalo_gate(fila)
-    if intervalo is None or fila.get("modo") != "completa":
+    if fila.get("salida_por_hilo") or fila.get("modo") != "completa":
         return False
-    try:
-        if intervalo[0] >= datetime.fromisoformat(VERDE_CORTE_FIX):
-            return False
-    except ValueError:
+    intervalo = _intervalo_gate(fila)
+    if intervalo is None:
         return False
     gestion_dir = fila.get("gestion")
     if not gestion_dir:
