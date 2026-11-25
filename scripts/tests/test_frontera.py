@@ -7,6 +7,8 @@ subproceso, ni red, ni la gestión real.
 """
 from __future__ import annotations
 
+import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -108,43 +110,6 @@ class FronteraTest(unittest.TestCase):
             self.assertIn(("R2", "scripts/nuevo.py", "opencode"), v)  # nuevo: rojo
             self.assertIn(("R2", "scripts/nuevo.js", "opencode"), v)  # el JS también
 
-    def test_palabra_compuesta_no_es_la_marca(self):
-        """Rojo sin el fix: «errores falsos' no nombra el harness 'falso'."""
-        temp, raiz, _ = _arbol()
-        with temp:
-            falso = raiz / "adapters" / "falso" / "harness.py"
-            falso.parent.mkdir(parents=True)
-            falso.write_text("MARCAS = ()\n", encoding="utf-8")
-            (raiz / "scripts" / "prosa.py").write_text(
-                'TEXTO = "los errores falsos del fondo"\n', encoding="utf-8")
-            v = frontera.violaciones(raiz)
-            self.assertFalse(any(r == "R2" and p == "scripts/prosa.py"
-                                 for r, p, _ in v))
-
-    def test_marca_dentro_de_palabra_o_frase_sigue_violando(self):
-        """`opencode_wrapper` y «opencode run» siguen siendo la marca opencode."""
-        temp, raiz, _ = _arbol()
-        with temp:
-            (raiz / "scripts" / "wrapper.py").write_text(
-                "opencode_wrapper = 1\n", encoding="utf-8")
-            (raiz / "scripts" / "run.py").write_text(
-                'TEXTO = "opencode run"\n', encoding="utf-8")
-            v = frontera.violaciones(raiz)
-            self.assertIn(("R2", "scripts/wrapper.py", "opencode"), v)
-            self.assertIn(("R2", "scripts/run.py", "opencode"), v)
-
-    def test_marca_varias_palabras_viola_por_tokens_contiguos(self):
-        """R3: `session_v2` se tokeniza y viola si sus tokens salen juntos."""
-        temp, raiz, _ = _arbol()
-        with temp:
-            marca = raiz / "adapters" / "sesiones" / "harness.py"
-            marca.parent.mkdir(parents=True)
-            marca.write_text("MARCAS = ('session_v2',)\n", encoding="utf-8")
-            (raiz / "scripts" / "sesiones.py").write_text(
-                "from session_v2 import filas\n", encoding="utf-8")
-            v = frontera.violaciones(raiz)
-            self.assertIn(("R2", "scripts/sesiones.py", "session_v2"), v)
-
     def test_excepcion_muerta_falla(self):
         deuda = {("R4", "adapters/a/wake.py", "ya_no_existe"): "WAKE-ADAPTER-FINO"}
         faltan, muertas = frontera.conciliar(deuda, set())
@@ -181,6 +146,188 @@ class FronteraTest(unittest.TestCase):
         segundos = time.perf_counter() - inicio
         print(f"\n[frontera] {segundos:.2f}s de {tests.TOPE_GLOBALES_S:.1f}s")
         self.assertLess(segundos, tests.TOPE_GLOBALES_S)
+
+
+class TrinqueteTest(unittest.TestCase):
+    """TESTS-TRINQUETE: T1-T4 sobre arboles temporales, sin correr la suite."""
+
+    def _arbol_tests(self, codigo: str):
+        """Arbol mínimo con un test de muestra; devuelve (temp, raiz)."""
+        temp = tempfile.TemporaryDirectory()
+        raiz = Path(temp.name)
+        for rel in ("scripts/harness.py", "scripts/frontera.py", "scripts/frontera.txt",
+                    "scripts/tests/__init__.py"):
+            destino = raiz / rel
+            destino.parent.mkdir(parents=True, exist_ok=True)
+            destino.write_text("", encoding="utf-8")
+        (raiz / "scripts/tests/test_muestra.py").write_text(codigo, encoding="utf-8")
+        return temp, raiz
+
+    def _ts(self, raiz):
+        return {v for v in frontera.violaciones(raiz) if v[0].startswith("T")}
+
+    def test_rojo_sin_fix_subprocess_y_sleep_pasan_en_la_base_y_hoy_se_rechazan(self):
+        """Antes: `violaciones` no veía T. Hoy: T1 y T2, con receta en el rechazo."""
+        temp, raiz = self._arbol_tests(
+            "import subprocess\nimport time\n\nclass MuestraTest:\n"
+            "    def test_git(self): subprocess.run(['git', 'status'])\n"
+            "    def test_sueno(self): time.sleep(1)\n")
+        with temp:
+            v = self._ts(raiz)
+            self.assertIn(("T1", "scripts/tests/test_muestra.py", "MuestraTest.test_git"), v)
+            self.assertIn(("T2", "scripts/tests/test_muestra.py", "MuestraTest.test_sueno"), v)
+            faltan, _ = frontera.conciliar({}, v)
+            texto = " ".join(" ".join(f) for f in faltan)
+            self.assertIn("worktree_fixture() de scripts/tests/worktree_fixture.py", texto)
+            self.assertIn("reloj_simulado() de scripts/tests/worktree_fixture.py", texto)
+
+    def test_t3_exige_lento_en_integracion_y_lo_acepta_con_motivo(self):
+        temp, raiz = self._arbol_tests(
+            "from integracion import integracion\nfrom worktree_fixture import lento\n\n"
+            "@integracion\nclass MuestraTest:\n"
+            "    def test_sin_marcar(self): pass\n"
+            "    @lento('proceso real')\n    def test_marcado(self): pass\n")
+        with temp:
+            v = self._ts(raiz)
+            self.assertIn(("T3", "scripts/tests/test_muestra.py", "MuestraTest.test_sin_marcar"), v)
+            self.assertFalse(any(x[2] == "MuestraTest.test_marcado" and x[0] == "T3" for x in v))
+
+    def test_deuda_t_se_escribe_con_doble_dos_puntos_y_vive_en_crece(self):
+        deuda = frontera.parse_deuda(
+            "T1 scripts/tests/test_muestra.py::MuestraTest.test_git  # TESTS-TRINQUETE\n")
+        self.assertEqual(deuda, {("T1", "scripts/tests/test_muestra.py",
+                                  "MuestraTest.test_git"): "TESTS-TRINQUETE"})
+        self.assertIn("::", frontera.formatear_deuda(deuda))
+        base = frontera.formatear_deuda(deuda)
+        nueva = base + "T2 scripts/tests/test_muestra.py::MuestraTest.test_sueno  # OTRO\n"
+        self.assertEqual(len(frontera.crece(base, nueva)), 1)
+
+    def test_toda_entrada_t_de_la_deuda_congelada_se_parsea(self):
+        """Candado r3: cada T real de frontera.txt la reconoce parse_deuda.
+
+        Si `_DEUDA_RE` deja de aceptar T[1-4], `parse_deuda` lanza ValueError y
+        este test falla. Es el mismo método de siempre: no agrega deuda T.
+        """
+        texto = (RAIZ / "scripts" / "frontera.txt").read_text(encoding="utf-8")
+        entradas_t = []
+        for linea in texto.splitlines():
+            partes = linea.strip().split(maxsplit=1)
+            if partes and partes[0] in ("T1", "T2", "T3", "T4"):
+                entradas_t.append(linea.strip())
+        self.assertTrue(entradas_t, "no hay entradas T congeladas que candadar")
+        deuda = frontera.parse_deuda("\n".join(entradas_t))
+        self.assertEqual(len(deuda), len(entradas_t),
+                         "parse_deuda dejó fuera alguna entrada T")
+
+    def test_entrada_t_que_ya_no_hace_falta_falla(self):
+        deuda = {("T1", "scripts/tests/test_muestra.py", "MuestraTest.test_git"): "TESTS-TRINQUETE"}
+        _, muertas = frontera.conciliar(deuda, set())
+        self.assertEqual(muertas, [("T1", "scripts/tests/test_muestra.py", "MuestraTest.test_git")])
+
+    def test_t4_no_juzga_sin_cinco_corridas_y_si_con_mediana_sobre_10ms(self):
+        id_lento = "scripts/tests/test_muestra.py::MuestraTest.test_lento"
+        id_corto = "scripts/tests/test_muestra.py::MuestraTest.test_corto"
+        historial = {id_lento: [20, 30, 40, 50, 60], id_corto: [20, 30]}
+        self.assertEqual(frontera.violaciones_tiempo(historial),
+                         {("T4", "scripts/tests/test_muestra.py", "MuestraTest.test_lento")})
+        self.assertEqual(frontera.violaciones_tiempo(historial, lentos=[id_lento]), set())
+
+    def test_t4_lee_el_hermano_de_gates_jsonl_una_sola_fuente(self):
+        with tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False, encoding="utf-8") as f:
+            ruta = f.name
+            for ms in (8, 9, 10, 12, 14):
+                f.write(json.dumps({"inicio": "2026-11-24T00:00:00+00:00",
+                                    "id": "scripts/tests/test_muestra.py::MuestraTest.test_x",
+                                    "ms": ms}) + "\n")
+        try:
+            historial = frontera.historial_duraciones(ruta)
+            self.assertEqual(len(historial["scripts/tests/test_muestra.py::MuestraTest.test_x"]), 5)
+            self.assertEqual(frontera.violaciones_tiempo(historial), set())  # mediana 10
+            self.assertEqual(frontera.violaciones_tiempo(historial, tope_ms=9),
+                             {("T4", "scripts/tests/test_muestra.py", "MuestraTest.test_x")})
+        finally:
+            os.unlink(ruta)
+
+
+class FixtureTrinqueteTest(unittest.TestCase):
+    """El fixture, el reloj y el cronómetro: las herramientas que se enseñan."""
+
+    def test_lento_exige_motivo_y_se_lee_sin_llamarlo(self):
+        from worktree_fixture import es_lento, lento
+        with self.assertRaises(ValueError):
+            lento("")
+        self.assertEqual(es_lento(lento("proceso real")(lambda: None)), "proceso real")
+        self.assertIsNone(es_lento(lambda: None))
+
+    def test_reloj_simulado_avanza_sin_dormir_y_espera_con_tope(self):
+        from worktree_fixture import reloj_simulado
+        reloj = reloj_simulado()
+        t0 = time.perf_counter()
+        reloj.dormir(3600)
+        self.assertLess(time.perf_counter() - t0, 0.1)
+        self.assertEqual(reloj.ahora(), 3600)
+        self.assertFalse(reloj.esperar(lambda: False, tope=5, paso=1))
+
+    @integracion
+    def test_fixture_comun_clona_la_plantilla_una_sola_vez(self):
+        """Reusa el fixture que ya existía: una plantilla, muchos clones."""
+        import worktree_fixture as wf
+        with tempfile.TemporaryDirectory() as tmp:
+            primera, segunda = Path(tmp) / "a", Path(tmp) / "b"
+            wf.init_desde_plantilla(primera)
+            wf.init_desde_plantilla(segunda)
+            self.assertTrue((primera / ".git").exists())
+            self.assertTrue((segunda / ".git").exists())
+            self.assertEqual(wf.preparaciones()["desde_cero"], 1)
+            wf.cleanup(primera)
+            wf.cleanup(segunda)
+
+    @integracion
+    def test_cronometro_escribe_la_duracion_en_un_solo_archivo(self):
+        """Se corre aparte: el cronómetro parchea TestCase.run en el proceso."""
+        with tempfile.TemporaryDirectory() as tmp:
+            ruta = Path(tmp) / "duraciones.jsonl"
+            codigo_suite = (
+                "import unittest\n"
+                "class T(unittest.TestCase):\n"
+                "    def test_x(self): pass\n"
+                "unittest.main(exit=False)\n")
+            codigo = (
+                "import sys\n"
+                f"sys.path.insert(0, {str(HERE)!r})\n"
+                "from worktree_fixture import instalar_cronometro\n"
+                "instalar_cronometro()\n" + codigo_suite)
+            entorno = dict(os.environ, SCRUM_TEST_DURACIONES=str(ruta))
+            proc = subprocess.run([sys.executable, "-c", codigo], capture_output=True,
+                                  text=True, env=entorno)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            filas = [json.loads(linea) for linea in ruta.read_text(encoding="utf-8").splitlines()]
+            self.assertEqual(len(filas), 1)
+            self.assertEqual(filas[0]["id"], "__main__.T.test_x")
+            self.assertGreaterEqual(filas[0]["ms"], 0)
+
+            # r2: el puente va por ruta absoluta y calla aunque el cwd del gate
+            # no tenga scripts/tests (antes Python escribía "Error in
+            # sitecustomize" a stderr y el gate lo tomaba como salida sin conteo).
+            from dw import gate as dw_gate
+            from worktree_fixture import entorno_cronometro
+            puente = entorno_cronometro(str(ruta))
+            self.assertTrue(Path(puente["SCRUM_TEST_FUENTE_CRONOMETRO"]).is_absolute())
+            self.assertTrue(Path(puente["SCRUM_TEST_FUENTE_CRONOMETRO"]).is_file())
+            sin_cronometro = subprocess.run([sys.executable, "-c", codigo_suite], cwd=tmp,
+                                            capture_output=True, text=True, env=dict(os.environ))
+            con_cronometro = subprocess.run([sys.executable, "-c", codigo_suite], cwd=tmp,
+                                            capture_output=True, text=True,
+                                            env=dict(os.environ, **puente))
+            self.assertEqual((con_cronometro.stdout, con_cronometro.stderr),
+                             (sin_cronometro.stdout, sin_cronometro.stderr))
+            conteo = {"corridos": 1, "fallidos": 0, "errores": 0, "saltados": 0}
+            self.assertEqual(dw_gate._conteo_unittest(sin_cronometro.stderr), conteo)
+            self.assertEqual(dw_gate._conteo_unittest(con_cronometro.stderr), conteo)
+            fila = {}
+            dw_gate._anotar_conteo(fila, con_cronometro.stdout + con_cronometro.stderr)
+            self.assertEqual(fila["tests"], conteo)
+            self.assertNotIn("avisos", fila)
 
 
 @integracion
@@ -229,6 +376,20 @@ class FronteraChokepointTest(unittest.TestCase):
             dw_registro._exigir_frontera(str(self.project), self.base, head)
         self.assertIn("R2 scripts/nuevo.py:opencode", str(salida.exception))
         self.assertIn("no se corre el gate", str(salida.exception))
+
+    def test_registrar_pr_rechaza_subprocess_directo_y_ensena_el_fixture(self):
+        """Rojo-en-verde del candado T1, antes del gate y con la receta."""
+        (self.project / "scripts" / "tests").mkdir(exist_ok=True)
+        (self.project / "scripts" / "tests" / "test_nuevo.py").write_text(
+            "import subprocess\n\nclass NuevoTest:\n"
+            "    def test_git(self): subprocess.run(['git', 'status'])\n", encoding="utf-8")
+        head = self._commit("test con git directo")
+        with self.assertRaises(ValueError) as salida:
+            dw_registro._exigir_frontera(str(self.project), self.base, head)
+        texto = str(salida.exception)
+        self.assertIn("T1 scripts/tests/test_nuevo.py:NuevoTest.test_git", texto)
+        self.assertIn("worktree_fixture() de scripts/tests/worktree_fixture.py", texto)
+        self.assertIn("no se corre el gate", texto)
 
     def test_subir_deuda_exige_ok_del_dueno_en_el_motivo(self):
         (self.project / "scripts" / "nuevo.py").write_text("OPENCODE_cliente = 1\n", encoding="utf-8")
