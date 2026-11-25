@@ -47,6 +47,8 @@ CAPACIDADES = puerto.matriz(
 CAPACIDADES[puerto.LIBERAR] = {"estado": "no-soporta",
                                "motivo": "sin estado que relance procesos: la regla por cwd retira"}
 BINARIO_HUMO = "codex"
+# FRONTERA-UNICA: literales propios de este harness que R2 veta en el núcleo.
+MARCAS = ("codex exec",)
 MODELO_POR_DEFECTO = "gpt-6-luna"
 NOMBRE = "codex"
 

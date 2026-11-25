@@ -50,6 +50,8 @@ CAPACIDADES = puerto.matriz(
 CAPACIDADES[puerto.LIBERAR] = {"estado": "no-soporta",
                                "motivo": "sin estado que relance procesos: la regla por cwd retira"}
 BINARIO_HUMO = "claude"
+# FRONTERA-UNICA: literales propios de este harness que R2 veta en el núcleo.
+MARCAS = ("claude --resume",)
 
 _WAKE = None
 
