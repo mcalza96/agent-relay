@@ -20,6 +20,7 @@ import json
 import os
 import sys
 import time
+import tomllib
 
 ARCHIVO = "umbrales.json"
 
@@ -130,6 +131,59 @@ POR_DEFECTO: dict[str, float] = {
 # historicos y test_umbrales la compara literal. 2 por defecto (antes 1; el
 # semaforo original dejaba pasar 2). La lee el worker (`gate_cola._concurrencia`).
 gate_concurrencia = 2
+
+# GATE-CONCURRENCIA-3 (dueño 11:4x): el valor efectivo se lee de config, no se
+# cambia la constante de arriba. Nivel máquina (`~/.agent-relay/config.toml`,
+# sección `[topes]`) porque los turnos del gate son globales. `AGENT_RELAY_DIR`
+# es el mismo override de solo-tests que usa `proyectos.base`. Sin caché: se
+# relee en cada llamada para que un cambio no exija reiniciar el worker.
+CONFIG_NOMBRE = "config.toml"
+
+
+def ruta_config() -> str:
+    """Ruta del config.toml de la máquina (override `AGENT_RELAY_DIR` en tests)."""
+    base = os.environ.get("AGENT_RELAY_DIR") or os.path.expanduser("~/.agent-relay")
+    return os.path.join(base, CONFIG_NOMBRE)
+
+
+def _aviso_config(ruta: str, motivo: str) -> None:
+    try:
+        print(f"[bloqueo] {ruta}: {motivo}; "
+              f"gate_concurrencia = {gate_concurrencia}", file=sys.stderr)
+    except OSError:
+        pass
+
+
+def gate_concurrencia_efectiva() -> int:
+    """Suites del gate: `[topes].gate_concurrencia` de config.toml, o el default.
+
+    Relee el archivo en cada llamada (sin caché), así que cambiar el config se
+    ve en el próximo reclamo sin reiniciar. Nunca lanza: sin archivo rige el
+    default `gate_concurrencia`; si está roto o el valor no es un entero >= 1,
+    avisa por stderr y usa el default.
+    """
+    ruta = ruta_config()
+    try:
+        with open(ruta, "rb") as f:
+            datos = tomllib.load(f)
+    except FileNotFoundError:
+        return gate_concurrencia
+    except (OSError, tomllib.TOMLDecodeError) as exc:
+        _aviso_config(ruta, f"config.toml ilegible ({exc})")
+        return gate_concurrencia
+    topes = datos.get("topes")
+    if topes is None:
+        return gate_concurrencia
+    if not isinstance(topes, dict):
+        _aviso_config(ruta, "[topes] no es una tabla")
+        return gate_concurrencia
+    valor = topes.get("gate_concurrencia")
+    if valor is None:
+        return gate_concurrencia
+    if isinstance(valor, bool) or not isinstance(valor, int) or valor < 1:
+        _aviso_config(ruta, f"gate_concurrencia inválido ({valor!r})")
+        return gate_concurrencia
+    return valor
 
 # CUPO-MAQUINA (dueño 2026-11-24): tope de devs vivos en la máquina, repartido
 # en partes justas entre los proyectos registrados (12/3 = 4). Fuera de

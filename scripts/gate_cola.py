@@ -386,12 +386,12 @@ def reclamar_huerfanos(gestion: str) -> list:
 
 
 def _concurrencia() -> int:
-    """Suites a la vez: `gate_concurrencia` de umbrales (1 por defecto)."""
+    """Suites a la vez: lector único de umbrales, que relee el config cada vez."""
     import umbrales
     try:
-        return max(1, int(umbrales.gate_concurrencia))
+        return max(1, int(umbrales.gate_concurrencia_efectiva()))
     except (AttributeError, TypeError, ValueError):
-        return 1
+        return max(1, int(umbrales.gate_concurrencia))
 
 
 # --- Turno unico de suites (SUITE-UNA-VEZ, dueño M-121/M-122) ---
@@ -425,7 +425,7 @@ def _dir_turnos() -> str:
 
 
 def _cupos() -> int:
-    """El tope unico: el mismo numero que corre el worker."""
+    """El tope unico: relee el config en cada reclamo de turno."""
     return _concurrencia()
 
 

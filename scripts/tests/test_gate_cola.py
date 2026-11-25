@@ -86,7 +86,7 @@ class PrioridadTest(ColaBase):
 
 class AvanzarTest(ColaBase):
     def test_uno_a_la_vez_con_concurrencia_1(self):
-        with mock.patch.object(umbrales, "gate_concurrencia", 1):
+        with mock.patch.object(umbrales, "gate_concurrencia_efectiva", return_value=1):
             self.assertEqual(gate_cola._concurrencia(), 1)
             for sha in ("f" * 40, "1" * 40):
                 self.encolo(sha, "entrega")
@@ -253,7 +253,7 @@ class TurnoSuiteTest(ColaBase):
             ["unittest", "test_x.Test.y"]))
 
     def test_dos_suites_del_worker_con_concurrencia_1_no_corren_a_la_vez(self):
-        with mock.patch.object(umbrales, "gate_concurrencia", 1):
+        with mock.patch.object(umbrales, "gate_concurrencia_efectiva", return_value=1):
             self.assertEqual(gate_cola._cupos(), 1)
             tomada = threading.Event()
             suelta = threading.Event()
@@ -279,7 +279,7 @@ class TurnoSuiteTest(ColaBase):
             gate_cola.liberar_turno(segundo)
 
     def test_con_filtro_no_espera_aunque_no_haya_turno(self):
-        with mock.patch.object(umbrales, "gate_concurrencia", 1):
+        with mock.patch.object(umbrales, "gate_concurrencia_efectiva", return_value=1):
             cupo = gate_cola.intentar_turno()
             self.assertIsNotNone(cupo)
             try:
@@ -292,7 +292,7 @@ class TurnoSuiteTest(ColaBase):
                 gate_cola.liberar_turno(cupo)
 
     def test_hija_del_gate_no_espera_a_su_propio_worker(self):
-        with mock.patch.object(umbrales, "gate_concurrencia", 1):
+        with mock.patch.object(umbrales, "gate_concurrencia_efectiva", return_value=1):
             cupo = gate_cola.intentar_turno()
             self.assertIsNotNone(cupo)
             try:
@@ -308,7 +308,7 @@ class TurnoHuerfanoTest(ColaBase):
     def test_con_concurrencia_1_el_turno_huerfano_se_recupera(self):
         # Reemplazo del 120 (M-46): muerto el semáforo, el turno único
         # también recupera el cupo de dueño muerto en vez de trabarse.
-        with mock.patch.object(umbrales, "gate_concurrencia", 1), \
+        with mock.patch.object(umbrales, "gate_concurrencia_efectiva", return_value=1), \
                 mock.patch("pid_vivo.pid_vivo", return_value=False):
             self.assertEqual(gate_cola._cupos(), 1)
             ruta = gate_cola._ruta_turno(0)
