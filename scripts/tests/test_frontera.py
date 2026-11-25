@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -344,8 +345,11 @@ class FixtureTrinqueteTest(unittest.TestCase):
             con_cronometro = subprocess.run([sys.executable, "-c", codigo_suite], cwd=tmp,
                                             capture_output=True, text=True,
                                             env=dict(os.environ, **puente))
-            self.assertEqual((con_cronometro.stdout, con_cronometro.stderr),
-                             (sin_cronometro.stdout, sin_cronometro.stderr))
+            # La duración que imprime unittest («Ran 1 test in 0.001s») varía entre corridas:
+            # se compara la salida sin ese número.
+            sin_tiempo = lambda t: re.sub(r" in \d+\.\d+s", " in Xs", t)
+            self.assertEqual((con_cronometro.stdout, sin_tiempo(con_cronometro.stderr)),
+                             (sin_cronometro.stdout, sin_tiempo(sin_cronometro.stderr)))
             conteo = {"corridos": 1, "fallidos": 0, "errores": 0, "saltados": 0}
             self.assertEqual(dw_gate._conteo_unittest(sin_cronometro.stderr), conteo)
             self.assertEqual(dw_gate._conteo_unittest(con_cronometro.stderr), conteo)
