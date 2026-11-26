@@ -208,10 +208,10 @@ T1 scripts/tests/test_dev_worktree.py::DevWorktreeTest.test_preparacion_rechaza_
 T1 scripts/tests/test_dev_worktree.py::DevWorktreeTest.test_preview_con_commit_unico_no_se_retira  # TESTS-TRINQUETE
 T1 scripts/tests/test_dev_worktree.py::DevWorktreeTest.test_preview_en_un_comando_arranca_registra_y_reutiliza  # TESTS-TRINQUETE
 T1 scripts/tests/test_dev_worktree.py::DevWorktreeTest.test_preview_real_se_apaga_y_retira_worktree_adicional  # TESTS-TRINQUETE
-T1 scripts/tests/test_dev_worktree.py::DevWorktreeTest.test_registrar_pr_autosincroniza_linea_atrasada_sin_conflicto  # TESTS-TRINQUETE
+T1 scripts/tests/test_dev_worktree.py::DevWorktreeTest.test_registrar_pr_linea_atrasada_sin_conflicto_no_sincroniza  # TESTS-TRINQUETE
 T1 scripts/tests/test_dev_worktree.py::DevWorktreeTest.test_registrar_pr_linea_atrasada_con_conflicto_rechaza_sin_gate  # TESTS-TRINQUETE
 T1 scripts/tests/test_dev_worktree.py::DevWorktreeTest.test_registrar_pr_por_pedido_con_linea_rechaza_y_deriva_a_linea  # TESTS-TRINQUETE
-T1 scripts/tests/test_dev_worktree.py::DevWorktreeTest.test_registrar_pr_rechaza_head_atrasado  # TESTS-TRINQUETE
+T1 scripts/tests/test_dev_worktree.py::DevWorktreeTest.test_registrar_pr_head_atrasado_limpio_se_registra_tal_cual  # TESTS-TRINQUETE
 T1 scripts/tests/test_dev_worktree.py::DevWorktreeTest.test_registro_completo_aunque_main_avance_con_ajeno  # TESTS-TRINQUETE
 T1 scripts/tests/test_dev_worktree.py::DevWorktreeTest.test_reubicar_con_conflicto_lo_resuelve_el_pm_y_cierra_sin_rama_paralela  # TESTS-TRINQUETE
 T1 scripts/tests/test_dev_worktree.py::DevWorktreeTest.test_reubicar_sin_conflicto_y_abortar_restaura_la_entrega  # TESTS-TRINQUETE
@@ -503,12 +503,12 @@ T3 scripts/tests/test_dev_worktree.py::DevWorktreeTest.test_preview_que_no_queda
 T3 scripts/tests/test_dev_worktree.py::DevWorktreeTest.test_preview_que_no_termina_conserva_entrega  # TESTS-TRINQUETE
 T3 scripts/tests/test_dev_worktree.py::DevWorktreeTest.test_preview_real_se_apaga_y_retira_worktree_adicional  # TESTS-TRINQUETE
 T3 scripts/tests/test_dev_worktree.py::DevWorktreeTest.test_recibo_closed_reverifica_preview  # TESTS-TRINQUETE
-T3 scripts/tests/test_dev_worktree.py::DevWorktreeTest.test_registrar_pr_autosincroniza_linea_atrasada_sin_conflicto  # TESTS-TRINQUETE
+T3 scripts/tests/test_dev_worktree.py::DevWorktreeTest.test_registrar_pr_linea_atrasada_sin_conflicto_no_sincroniza  # TESTS-TRINQUETE
 T3 scripts/tests/test_dev_worktree.py::DevWorktreeTest.test_registrar_pr_avisa_al_po_una_vez_con_reporte_decisiones_y_que_mirar  # TESTS-TRINQUETE
 T3 scripts/tests/test_dev_worktree.py::DevWorktreeTest.test_registrar_pr_incremental_compartidos_suite_completa  # TESTS-TRINQUETE
 T3 scripts/tests/test_dev_worktree.py::DevWorktreeTest.test_registrar_pr_linea_atrasada_con_conflicto_rechaza_sin_gate  # TESTS-TRINQUETE
 T3 scripts/tests/test_dev_worktree.py::DevWorktreeTest.test_registrar_pr_por_pedido_con_linea_rechaza_y_deriva_a_linea  # TESTS-TRINQUETE
-T3 scripts/tests/test_dev_worktree.py::DevWorktreeTest.test_registrar_pr_rechaza_head_atrasado  # TESTS-TRINQUETE
+T3 scripts/tests/test_dev_worktree.py::DevWorktreeTest.test_registrar_pr_head_atrasado_limpio_se_registra_tal_cual  # TESTS-TRINQUETE
 T3 scripts/tests/test_dev_worktree.py::DevWorktreeTest.test_registrar_pr_rechaza_reemplazo_si_el_viejo_esta_mergeado  # TESTS-TRINQUETE
 T3 scripts/tests/test_dev_worktree.py::DevWorktreeTest.test_registrar_pr_rechaza_reemplazo_si_el_viejo_sigue_abierto  # TESTS-TRINQUETE
 T3 scripts/tests/test_dev_worktree.py::DevWorktreeTest.test_registrar_pr_reemplaza_pr_viejo_cerrado_sin_mergear  # TESTS-TRINQUETE
