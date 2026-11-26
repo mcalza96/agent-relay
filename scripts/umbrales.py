@@ -216,6 +216,11 @@ gate_incremental_max_frac = 0.5
 # de defaults historicos y este umbral es nuevo. El mismo archivo lo lee wake.py.
 reap_alarma_s = 30
 
+# TICKET-PREVIO (mejora, OK dueno 2026-11-23): margen minimo (tope - lineas) para
+# que `lanzables` avise de un archivo de Files que ya casi no cabe. Fuera de
+# POR_DEFECTO por el mismo candado literal que reap_alarma_s; lo lee lanzables.
+margen_alerta = 25
+
 # PULSO-DEVUELTAS (enmienda del PO 2026-11-25, M-1145): ventana de ±30 min
 # para decidir si un test fallido en el rojo de otro ticket dentro de ese
 # margen hace infra los dos rojos. Fuera de POR_DEFECTO por el mismo candado
