@@ -533,7 +533,6 @@ def cuota_hasta(root: str, harness: str, ahora=None):
 # MAX_GLOBAL queda como alias de compatibilidad para los consumidores y tests
 # que aún lo leen: la decisión la toma `puede_lanzar`, no esta constante.
 MAX_GLOBAL = umbrales.cupo_maquina
-ENTREGA_TERMINAL = ("closed", "superseded", "descartado", "finished", "verified")
 
 
 def _rechazo_entrega_en_cola(root: str, candidate: dict, gestion: str | None = None) -> str | None:
@@ -570,7 +569,7 @@ def estado_pedido(entry: dict, root: str, db_path: str | None = None, puerto=Non
     recibo = os.path.join(root, ".lanzar", pid + ".delivery") if pid else ""
     # Antes del atajo terminal: el dev ya termino, pero su gate sigue esperando.
     if (pid and not os.path.exists(recibo)
-            and entry.get("status") not in ENTREGA_TERMINAL):
+            and entry.get("status") not in dw_nucleo.FINAL):
         try:
             import gate_cola  # perezoso: la cola no se abre en el camino terminal
             gestion = os.path.dirname(os.path.abspath(root))
@@ -582,7 +581,7 @@ def estado_pedido(entry: dict, root: str, db_path: str | None = None, puerto=Non
             viva = False  # sin cola legible, no se inventa vida
         if viva:
             return "vivo"
-    if (entry.get("status") in ENTREGA_TERMINAL
+    if (entry.get("status") in dw_nucleo.FINAL
             or (pid and os.path.exists(recibo))
             or (sid and sid in inbox.devs_procesados(root))):
         estado = "terminal"

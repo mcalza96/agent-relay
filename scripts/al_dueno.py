@@ -10,13 +10,12 @@ gestion/umbrales; `inbox` solo por import diferido (como `pr_watch` en
 """
 from __future__ import annotations
 
-import glob
-import json
 import os
 import re
 
 import gestion
 import umbrales
+from dw.nucleo import recibos as leer_recibos
 
 AL_DUENO_RE = re.compile(r"\[al-due[ñn]o\]", re.IGNORECASE)
 # AVISOS-VIEJOS: cita de PR en el cuerpo («PR N» o «pr:…#N»).
@@ -45,26 +44,17 @@ def prs_mergeadas(root: str) -> set[int]:
     flujo único; si el dato no está en local, se escala como hoy. Caché por
     firmas de mtime: el barrido la pide una vez por mensaje.
     """
+    recibos = list(leer_recibos(root))
     try:
-        firmas = sorted((p, os.path.getmtime(p))
-                        for p in glob.glob(os.path.join(root, ".lanzar", "*.delivery")))
+        firmas = sorted((str(path), path.stat().st_mtime) for _, _, path in recibos)
     except OSError:
         firmas = []
     cache = _MERGEADAS_CACHE.get(root)
     if cache is not None and cache[0] == firmas:
         return cache[1]
-    mergeadas: set[int] = set()
-    for path, _mtime in firmas:
-        try:
-            with open(path, encoding="utf-8") as f:
-                datos = json.load(f)
-        except (OSError, ValueError):
-            continue
-        if not isinstance(datos, dict):
-            continue
-        pr = datos.get("pr")
-        if datos.get("status") == "closed" and isinstance(pr, int) and not isinstance(pr, bool):
-            mergeadas.add(pr)
+    mergeadas = {d["pr"] for _, d, _ in recibos
+                 if d.get("status") == "closed" and isinstance(d.get("pr"), int)
+                 and not isinstance(d.get("pr"), bool)}
     _MERGEADAS_CACHE[root] = (firmas, mergeadas)
     return mergeadas
 
