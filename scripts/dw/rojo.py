@@ -246,10 +246,15 @@ def _seleccion_tests(project: str, rutas: list) -> tuple:
     archivo, sin mirar el lenguaje, para superponerlas y pasarlas al comando.
     """
     import gestion
-    plantilla = gestion.rojo(project)
+    # Un proceso puede traer un `gestion` viejo sin los lectores nuevos y los
+    # fixtures usan stubs sin ellos: sin lector rige el default de hoy.
+    lector = getattr(gestion, "rojo", None)
+    plantilla = lector(project) if lector is not None else None
     if plantilla is None:
         return sorted(p[:-3].replace("/", ".") for p in rutas if p.endswith(".py")), None
-    globs = (gestion.tests_glob(project) or "scripts/tests/test_*.py").split(",")
+    lector_glob = getattr(gestion, "tests_glob", None)
+    valor_glob = lector_glob(project) if lector_glob is not None else None
+    globs = (valor_glob or "scripts/tests/test_*.py").split(",")
     patrones = [g.strip() for g in globs if g.strip()]
     return sorted(p for p in rutas if any(fnmatch.fnmatch(p, g) for g in patrones)), plantilla
 
@@ -282,7 +287,8 @@ def _argv_rojo(project: str, rutas: list) -> tuple:
             if reescrito is not None:
                 argv, dd = reescrito
                 anterior = os.environ.get("PYTHONPATH")
-                extra = {"PYTHONPATH": dd + (os.pathsep + anterior if anterior else "")}
+                partes = [p for p in (anterior or "").split(os.pathsep) if p and p != dd]
+                extra = {"PYTHONPATH": os.pathsep.join([dd] + partes)}
                 return shlex.join(argv), extra, stems
     return "python3 -m unittest " + " ".join(modulos), None, modulos
 
@@ -373,7 +379,8 @@ def _correr_rojo_sin_fix(project: str, base: str, head: str, *, ticket: str | No
     # ROJO-SIN-FIX-GENERICO: con `rojo` se superponen los tests elegidos, sin
     # mirar el lenguaje; sin la clave se conserva la superposición .py de hoy.
     import gestion
-    generico = gestion.rojo(project) is not None
+    lector = getattr(gestion, "rojo", None)
+    generico = lector is not None and lector(project) is not None
     a_superponer = corridos if generico else [r for r in rutas if r.endswith(".py")]
 
     def superponer(directorio: str) -> None:

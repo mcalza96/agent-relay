@@ -6,6 +6,7 @@ comando: la fila es `rojo`/`ok` (detecta/no-detecta), nunca `excepcion`. Sin la
 clave, agent-relay sigue con `python3 -m unittest` y módulos punteados.
 """
 import contextlib
+import importlib.util
 import io
 import json
 import os
@@ -16,12 +17,18 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+_AQUI = Path(__file__).resolve().parent
+sys.path.insert(0, str(_AQUI))
+sys.path.insert(0, str(_AQUI.parent))
 from integracion import salta_en_rapido  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
 
-import gestion  # noqa: E402
+# El proceso del gate puede traer un `gestion` viejo (sin los lectores) y los
+# fixtures usan stubs: cargo el del árbol por ruta, sin depender del orden.
+_espec = importlib.util.spec_from_file_location("gestion", _AQUI.parent / "gestion.py")
+gestion = importlib.util.module_from_spec(_espec)
+_espec.loader.exec_module(gestion)
+
 from dw import gate as dw_gate  # noqa: E402
 from dw import rojo as dw_rojo  # noqa: E402
 
@@ -38,7 +45,8 @@ class SinClaveTest(unittest.TestCase):
     """Sin `rojo`: el caso conocido de agent-relay da exactamente lo de hoy."""
 
     def test_lectores_y_argv_sin_clave(self):
-        with tempfile.TemporaryDirectory() as td:
+        with tempfile.TemporaryDirectory() as td, \
+                patch.dict(sys.modules, {"gestion": gestion}):
             Path(td, ".scrum.toml").write_text(
                 'gate = "python3 -m unittest discover -s scripts/tests"\n')
             self.assertIsNone(gestion.rojo(td))
@@ -47,9 +55,7 @@ class SinClaveTest(unittest.TestCase):
             self.assertEqual(dw_gate._modulos_unittest(td, rutas), ["scripts.tests.test_x"])
             tests, plantilla = dw_rojo._seleccion_tests(td, rutas)
             self.assertEqual((tests, plantilla), (["scripts.tests.test_x"], None))
-            # La suite del gate ya trae PYTHONPATH; este caso parte de uno vacío.
-            with patch.dict(os.environ, {"PYTHONPATH": ""}), \
-                    patch("gestion.gate", return_value="python3 -m unittest discover -s scripts/tests"):
+            with patch("gestion.gate", return_value="python3 -m unittest discover -s scripts/tests"):
                 comando, extra, corridos = dw_rojo._argv_rojo(td, ["scripts/tests/test_x.py"])
             self.assertEqual((comando, extra, corridos),
                              ("python3 -m unittest test_x",
@@ -62,6 +68,9 @@ class RojoGenericoTest(unittest.TestCase):
     """Proyecto fixture con rojo propio y un test `.ts` falso (git y `sh` reales)."""
 
     def setUp(self):
+        self.gestiones = patch.dict(sys.modules, {"gestion": gestion})
+        self.gestiones.start()
+        self.addCleanup(self.gestiones.stop)
         self.tmp = tempfile.TemporaryDirectory()
         base = Path(self.tmp.name)
         self.repo = base / "app"
