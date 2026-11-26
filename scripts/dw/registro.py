@@ -541,8 +541,13 @@ def _gate_reutilizado(project: str, pr: int, head: str, main: str,
         "motivo": "cache-arbol" if por_arbol else "sin-regate",
         "origen": (origen or {}).get("sha") or gate_sha,
     }
-    if origen and origen.get("tests"):
-        fila["tests"] = origen["tests"]
+    # GATE-NO-REPITE enmienda 1: el conteo es del ÁRBOL ACTUAL, no del head
+    # viejo que originó el reúso. Sin fila para ese árbol, se declara heredado.
+    tests = next((f["tests"] for f in reversed(filas)
+                  if f.get("tree") == tree and f.get("tests") is not None), None)
+    fila["tests"] = tests
+    if tests is None:
+        fila["conteo"] = "heredado"
     if g is not None:
         fila["gate_base"] = g
     elif por_arbol and origen is not None and origen.get("gate_base"):
@@ -551,7 +556,8 @@ def _gate_reutilizado(project: str, pr: int, head: str, main: str,
 
 
 def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: bool = False,
-                 sin_rojo: str | None = None, candados_ok: str | None = None, estado_ok: str | None = None) -> dict:
+                 sin_rojo: str | None = None, candados_ok: str | None = None, estado_ok: str | None = None,
+                 regate: str | None = None) -> dict:
     import inbox
     import despliegue
     import focus
@@ -648,8 +654,9 @@ def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: boo
     # REGISTRO-SIN-REGATE (INTEGRAR-REGISTRA): antes de encolar, responden el
     # caché por árbol y `_via_sin_regate` sobre el gate del head registrado
     # antes (re-registro) o, si no hay, del commit entregado.
-    reutilizado = _gate_reutilizado(entry["project"], pr, observado["pr_head"], main,
-                                    data.get("pr_head") or data.get("commit"))
+    reutilizado = None if regate else _gate_reutilizado(
+        entry["project"], pr, observado["pr_head"], main,
+        data.get("pr_head") or data.get("commit"))
     if reutilizado is not None:
         # Entrega verde + sync limpia (o árbol ya verde): no corre suite; la
         # fila `cache` cita el gate de origen. La red de lo indirecto la cubre
@@ -669,7 +676,7 @@ def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: boo
         clase=focus.clase_ticket(_ruta_ticket(entry)), quien=entry.get("pm"),
         etapa=None, gate_base=main, root=root, request_id=request_id,
         observado=observado, data=data, base_previo=data.get("pr_head"),
-        excepcion=excepcion, estado_ok=estado_ok)
+        excepcion=excepcion, estado_ok=estado_ok, regate=regate)
     return {"id": request_id, "status": "gate-encolado",
             "gate_pedido": pedido["id"], "pr": pr,
             "pr_head": observado["pr_head"]}

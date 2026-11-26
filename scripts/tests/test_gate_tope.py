@@ -20,6 +20,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_dev_worktree import DevWorktreeFixture  # noqa: E402
+import _junit_falso  # noqa: E402
 from dw import gate as dw_gate  # noqa: E402
 import dev_worktree as dw  # noqa: E402 -- hasattr sobre el CLI delgado (puente runtime)
 import umbrales  # noqa: E402
@@ -102,7 +103,8 @@ class GateTopeTest(DevWorktreeFixture, unittest.TestCase):
         sha = self.commit(e)
         pidfile = self.base / "gate.pid"
         # Gate falso con sleep configurable: duerme 60 s con tope de 1 s.
-        self.con_gate_y_tope('echo $$ > "$GATE_PID"; sleep 60 & echo $! >> "$GATE_PID"; wait', 1)
+        self.con_gate_y_tope(f'{_junit_falso.comando()}; echo $$ > "$GATE_PID"; '
+                             'sleep 60 & echo $! >> "$GATE_PID"; wait', 1)
         with patch.dict(os.environ, {"GATE_PID": str(pidfile)}):
             inicio = time.monotonic()
             with self.assertRaisesRegex(
@@ -147,7 +149,8 @@ class GateTopeTest(DevWorktreeFixture, unittest.TestCase):
         # cadena del gate falso) y rechaza `time.sleep(>= 1)`; los 60 s viven
         # en el comando falso, no en el test, así que van con alias `t.sleep`.
         with open(self.project / ".scrum.toml", "a", encoding="utf-8") as f:
-            f.write("gate = \"python3 -c 'import os,time as t; os.setsid(); t.sleep(60)' & sleep 60\"\n")
+            f.write(f"gate = \"{_junit_falso.comando()}; "
+                    "python3 -c 'import os,time as t; os.setsid(); t.sleep(60)' & sleep 60\"\n")
         with open(self.root.parent / "umbrales.json", "w", encoding="utf-8") as f:
             json.dump({"gate_tope_s": TOPE}, f)
         # Reloj inyectado: el segundo `communicate(timeout=5)` de producción
@@ -168,7 +171,7 @@ class GateTopeTest(DevWorktreeFixture, unittest.TestCase):
     def test_gate_rapido_pasa_con_tope_configurado(self):
         e = self.launch()
         sha = self.commit(e)
-        self.con_gate_y_tope("echo cola-del-log; exit 0", 30)
+        self.con_gate_y_tope(f"{_junit_falso.comando()}; echo cola-del-log; exit 0", 30)
         self.assertEqual(dw_gate.gate(str(self.project), sha), sha)
 
 

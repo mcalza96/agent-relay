@@ -43,7 +43,11 @@ SIN = {
 }
 
 TABLA_RENUNCIA = "gate_sin"
-CLAVES = frozenset(c for claves in CAPACIDADES.values() for c in claves)
+TABLA_PROYECTO = "project"  # JUNIT-TABLA: tabla, no clave; sus claves valen como si fueran raíz
+# VEREDICTO-UN-JUEZ: claves que una capacidad acepta sin exigirlas para quedar declarada.
+OPCIONALES = {"resultados": ("fallos_conocidos",)}
+
+CLAVES = frozenset(c for grupo in (CAPACIDADES, OPCIONALES) for claves in grupo.values() for c in claves)
 
 
 def leer(proyecto):
@@ -51,9 +55,12 @@ def leer(proyecto):
     ruta = os.path.join(proyecto, ".scrum.toml")
     try:
         with open(ruta, "rb") as f:
-            return tomllib.load(f)
+            datos = tomllib.load(f)
     except (OSError, tomllib.TOMLDecodeError):
         return {}
+    # JUNIT-TABLA (M-4228): costos declara sus claves bajo [project]; gestion.py siempre las leyó ahí.
+    tabla = datos.get(TABLA_PROYECTO)
+    return {**tabla, **datos} if isinstance(tabla, dict) else datos
 
 
 def estado_declarada(valores):
@@ -77,7 +84,8 @@ def matriz(proyecto):
         if capacidad in sin:
             estados[capacidad] = estado_no_soporta(sin[capacidad])
         elif all(c in datos for c in claves):
-            estados[capacidad] = estado_declarada({c: datos[c] for c in claves})
+            estados[capacidad] = estado_declarada({c: datos[c] for c in claves + OPCIONALES.get(capacidad, ())
+                                                   if c in datos})
         else:
             estados[capacidad] = estado_pendiente(PENDIENTES[capacidad])
     return estados
@@ -95,6 +103,15 @@ def junit(proyecto):
     valor = registro["valores"].get("junit")
     if valor and (os.path.isabs(valor) or ".." in valor.split("/")):
         raise ValueError(f"junit debe ser relativo dentro del árbol del gate: {valor!r}")
+    return valor or None
+
+
+def fallos_conocidos(proyecto):
+    """Ruta relativa de la lista de fallos conocidos (capacidad `resultados`), o None."""
+    registro = matriz(proyecto)["resultados"]
+    valor = registro.get("valores", {}).get("fallos_conocidos")
+    if valor and (os.path.isabs(valor) or ".." in valor.split("/")):
+        raise ValueError(f"fallos_conocidos debe ser relativo dentro del árbol del gate: {valor!r}")
     return valor or None
 
 

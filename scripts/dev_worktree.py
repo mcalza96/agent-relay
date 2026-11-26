@@ -45,6 +45,8 @@ def main(argv: list[str] | None = None) -> int:
             parser.add_argument("--candados-ok", metavar="MOTIVO", default=None,
                                 help='OK del dueño ("OK del dueño M-NNN: <motivo>") para deuda que '
                                 "crece; el motivo queda en el recibo")
+            parser.add_argument("--regate", metavar="MOTIVO", default=None,
+                                help="fuerza correr la suite aunque haya rojo cacheado; el motivo queda en la fila")
         elif action == "reubicar":
             mode = parser.add_mutually_exclusive_group()
             mode.add_argument("--continuar", action="store_true", help="tras resolver conflictos y git add")
@@ -62,6 +64,9 @@ def main(argv: list[str] | None = None) -> int:
             parser.add_argument("--rama-pr", help="rama real del PR si el PM transplantó el commit")
         elif action in ("entregar", "cerrar"):
             parser.add_argument("--commit" if action == "entregar" else "--integrado", required=action == "entregar")
+            if action == "entregar":
+                parser.add_argument("--regate", metavar="MOTIVO", default=None,
+                                    help="fuerza correr la suite aunque haya rojo cacheado; el motivo queda en la fila")
             if action == "cerrar":
                 parser.add_argument("--sincronizar", action="store_true")
                 parser.add_argument("--sin-merge", action="store_true",
@@ -125,7 +130,7 @@ def main(argv: list[str] | None = None) -> int:
     each = lambda fn: [fn(d["id"]) for d in _lineas._line_requests(args.root, args.linea) if d.get("linea_integrada")]
     try:
         if args.action == "entregar":
-            result = _entrega.deliver(args.root, args.pedido, args.commit, os.getcwd())
+            result = _entrega.deliver(args.root, args.pedido, args.commit, os.getcwd(), regate=args.regate)
         elif args.action == "aprobar":
             result = _aprobaciones.aprobar(args.root, args.pr, args.sha, args.nota,
                                                  args.candados_ok, sin_preview=args.sin_preview)
@@ -153,7 +158,7 @@ def main(argv: list[str] | None = None) -> int:
                 result = _cierre.descartar_linea(args.root, args.linea, args.motivo, db)
         elif args.action == "registrar-pr":
             fn = lambda pedido: _registro.register_pr(args.root, pedido, args.pr, args.sha, via_linea=bool(args.linea),
-                                             sin_rojo=args.sin_rojo, candados_ok=args.candados_ok)
+                                             sin_rojo=args.sin_rojo, candados_ok=args.candados_ok, regate=args.regate)
             result = each(fn) if args.linea else fn(args.pedido)
         elif args.action == "registrar-preview":
             if args.preparar:
