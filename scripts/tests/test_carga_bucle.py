@@ -57,15 +57,14 @@ class BucleTest(unittest.TestCase):
 
 
 class WatcherTest(unittest.TestCase):
-    def test_raiz_no_patea_lanzador_y_cola_si(self):
+    def test_raiz_solo_despierta_y_no_hay_cola_de_lanzamiento(self):
         with open(INBOX_JS, encoding="utf-8") as f:
             texto = f.read()
         raiz = texto.split("watch(r, (_, file) => {", 1)[1].split("}));", 1)[0]
         self.assertIn("wake(file)", raiz)
-        self.assertNotIn("lanzarKick", raiz)
-        cola = texto.split("watch(qdir, (_, f) => {", 1)[1].split("}));", 1)[0]
-        self.assertIn('endsWith(".json")', cola)
-        self.assertIn("lanzarKick", cola)
+        # PLUGIN-NO-LANZA: la cola `.lanzar/` la atiende el fondo, no el plugin.
+        self.assertNotIn("watch(qdir", texto)
+        self.assertNotIn("lanzarKick", texto)
 
 
 if __name__ == "__main__":

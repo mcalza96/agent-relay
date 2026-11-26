@@ -120,11 +120,15 @@ of a call from `$.state.content`. Tested on opencode 2.2.5 (2026-11-04): on SIM-
 - A detached process started from a session's shell tool did not survive the command in a real
   run (2026-10-30: two sends, no line in the log; the cause was not isolated). Work that must
   outlive a turn starts from a plugin, which runs in the service (`inbox.js` starts `wake.py`).
-- **Lanzador de devs (CAL-25).** `opencode run --title "dev <ticket>"` crea la sesión del dev;
+- **Lanzador de devs (CAL-25, mudado al fondo en LANZADOR-EN-FONDO).** `opencode run --title "dev <ticket>"` crea la sesión del dev;
   flags `--model` y `--agent` fijan el modelo/agente si hiciera falta (verificados con
   `opencode run --help`), pero por defecto se usan los del servicio. No hay flag `--parent` para
   fijar el padre; la trazabilidad dev→PM queda en `<buzón>/.lanzar/log` y en el título `dev <ticket>`
   (que `medir-agentes.py` ya reconoce). El PM encola con `inbox.py lanzar` que escribe en
-  `<buzón>/.lanzar/`; `inbox.js` observa esa carpeta y arranca `adapters/opencode/lanzar.py` en el
-  servicio, que respeta el tope global (10, sin tope por PM) y la cola FIFO, y encola el aviso de falla si
+  `<buzón>/.lanzar/`. **El plugin ya no observa esa carpeta ni arranca nada (PLUGIN-NO-LANZA):
+  el tick del núcleo lo corre el fondo único** (`scripts/barrido.py`), un solo lanzador por máquina
+  que respeta el tope global (10, sin tope por PM) y la cola FIFO, y encola el aviso de falla si
   el dev muere sin reportar. Un ticket no se encola dos veces mientras haya uno en cola, tomado o con dev vivo: `lanzar` dice `en cola, no reintentes, mira <buzón>/.lanzar/log` (D-285) y un candado verifica que dos `lanzar` seguidos del mismo ticket generen un solo pedido. No toques `<buzón>/.lanzar/` a mano.
+- **Lo que sigue en el plugin.** El despertar inmediato del PM al llegar un mensaje a su buzón
+  (`debeDespertar` + marca `.correo-<PM>`, que atiende el fondo). El reap sigue disparándose desde
+  el `setInterval` de 60 s hasta REAP-EN-FONDO; `wake.py --reap` revalida el liderazgo en Python.
