@@ -49,7 +49,7 @@ class ReturnedNoPegaTest(unittest.TestCase):
         self.addCleanup(git.stop)
 
     def _git(self, args, **kw):
-        self.assertIn("merge-base", args)  # nunca fetch: sin red
+        self.assertNotIn("fetch", args)  # nunca fetch: sin red (merge-tree de RECIBO-CERRADO-DERIVA falla aquí)
         return type("R", (), {"returncode": 0 if args[-2] in self.en_main else 1})()
 
     def commit(self):
