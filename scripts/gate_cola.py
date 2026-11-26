@@ -538,14 +538,14 @@ def soltar_turno() -> None:
 def _avisar(root: str, pedido: dict, estado: str, sha: str,
             causa: str = "") -> str | None:
     """[aviso] al PM dueno con el id, el veredicto y el SHA (best-effort)."""
-    if estado == "ok" and pedido.get("tipo") != "merge" and not pedido.get("excepcion"): return None  # AVISO-ACCIONABLE
+    if estado == "ok" and pedido.get("tipo") == "registro" and not pedido.get("excepcion"): return None  # AVISO-ACCIONABLE; PM-DESPIERTA: el dev ya salió al entregar
     quien = pedido.get("quien")
     if not quien: return None
     import inbox
     pr_txt = f" PR #{pedido['pr']}" if pedido.get("pr") is not None else ""
     ticket_txt = f" {pedido['ticket']}" if pedido.get("ticket") else ""
     texto = (f"[aviso] gate {pedido['id']} {estado}{pr_txt}{ticket_txt}: "
-             f"{pedido.get('tipo')} sobre {sha[:12]}")
+             f"{pedido.get('tipo')} sobre {sha[:12]}" + (": integra y lanza el siguiente" if estado == "ok" and pedido.get("tipo") == "entrega" else ""))
     if causa:
         texto += f" ({causa})"
     try:
