@@ -133,10 +133,10 @@ class GateOkConFallosTest(unittest.TestCase):
 
     def test_conteo_toma_la_principal_del_log_de_la_pr364(self):
         self.assertEqual(dw_gate._conteo_unittest(LOG_PR364), CONTEO_PR364)
-        self.assertTrue(dw_gate._conteo_con_fallos(LOG_PR364))
+        self.assertTrue(dw_gate._conteo_con_fallos(dw_gate._conteo_unittest(LOG_PR364)))
         # Los únicos FAILED son los anidados: la principal cerró OK.
         self.assertEqual(dw_gate._conteo_unittest(SALIDA_ANIDADA), CONTEO_VERDE)
-        self.assertFalse(dw_gate._conteo_con_fallos(SALIDA_ANIDADA))
+        self.assertFalse(dw_gate._conteo_con_fallos(dw_gate._conteo_unittest(SALIDA_ANIDADA)))
 
 
 if __name__ == "__main__":
