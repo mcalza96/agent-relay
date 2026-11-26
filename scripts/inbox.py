@@ -1233,7 +1233,7 @@ def _oportunidades(root: str, gestion: str, today: datetime.datetime, db, estado
                    cupo: tuple[str, str] = ("", "")) -> tuple[list[str], list[str]]:
     """Oportunidades para el PO: una línea por ítem y solo lo nuevo por buzón."""
     umbral_espera = umbrales.leer(root)["po_espera_min"]
-    por_ticket, cerrados = _lanzables_y_oportunidades_datos(filas)
+    por_ticket, cerrados = _lanzables_y_oportunidades_datos(filas, root)
     abiertas = _entregas_abiertas(root)
     from pr_watch import oportunidades_lineas_quietas  # import diferido: pr_watch importa inbox
     quietas, flags_q = oportunidades_lineas_quietas(
