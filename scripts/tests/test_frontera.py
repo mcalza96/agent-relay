@@ -15,13 +15,14 @@ import sys
 import tempfile
 import time
 import unittest
+from collections import Counter
 from pathlib import Path
+from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 RAIZ = HERE.parents[1]
 sys.path.insert(0, str(HERE.parent))
 import frontera  # noqa: E402
-import tests  # noqa: E402
 from dw import registro as dw_registro  # noqa: E402
 from integracion import integracion  # noqa: E402
 import repo_base  # noqa: E402
@@ -238,11 +239,17 @@ class FronteraTest(unittest.TestCase):
         self.assertTrue(all(clave[0] == "R7" for clave in deuda))
 
     def test_cabe_en_el_presupuesto_de_candados_globales(self):
-        inicio = time.perf_counter()
-        frontera.violaciones(RAIZ)
-        segundos = time.perf_counter() - inicio
-        print(f"\n[frontera] {segundos:.2f}s de {tests.TOPE_GLOBALES_S:.1f}s")
-        self.assertLess(segundos, tests.TOPE_GLOBALES_S)
+        """FRONTERA-POR-CONTEO (dueño 2026-11-26): el costo se mide en trabajo,
+        no en segundos; un tope de reloj salía rojo con la máquina cargada
+        (G-624, G-668). Lineal = cada archivo se lee y se parsea un número fijo
+        de veces; una pasada cuadrática rompe esto con cualquier carga."""
+        lecturas, parses = Counter(), Counter()
+        leer, parse = frontera._leer, frontera.ast.parse
+        with patch.object(frontera, "_leer", lambda p: lecturas.update([p]) or leer(p)), \
+                patch.object(frontera.ast, "parse", lambda src, *a, **k: parses.update([k.get("filename")]) or parse(src, *a, **k)):
+            frontera.violaciones(RAIZ)
+        self.assertLessEqual(max(lecturas.values()), 4, lecturas.most_common(3))
+        self.assertLessEqual(max(parses.values()), 2, parses.most_common(3))
 
 
 class TrinqueteTest(unittest.TestCase):

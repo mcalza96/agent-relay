@@ -8,8 +8,8 @@ Candados:
   preview ni candados; sin segundo merge).
 - `mergear --pr N` con la PR OPEN y sin rojo sigue rechazando igual que hoy.
 
-Rework3: la lógica vive en `dw/pr_mergeada.py` (módulo propio sin tope;
-`cierre.py` e `inbox.py` están al tope de `tope-nucleo.txt`). Los dobles de
+Rework3: la lógica vive en `dw/pr_mergeada.py` (módulo propio sin deuda R5;
+`cierre.py` e `inbox.py` están al tope de `frontera.txt`). Los dobles de
 `gh` se parchan en `dw.pr_mergeada._vista_pr`, el único puerto de consulta.
 """
 import datetime

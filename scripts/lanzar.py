@@ -71,8 +71,9 @@ TICK_LOG_MAX_LINES = 2000
 # Para no releer el archivo en cada tick: solo se cuenta cuando supera este tamaño.
 _TICK_LOG_TRIM_BYTES = 256 * 1024
 
-# Límite de vida del CLI (preexistente: antes lo imponía el Timer en _stream_run;
-# ahora lo impone el proceso separado que drena el stream).
+# Plazo del ARRANQUE del CLI (_stream_run): si en 300 s no anuncia su sessionID,
+# se mata para no retener el turno. El drenador separado NO aplica este plazo:
+# un dev sano dura 10-60 min y debe correr hasta EOF (DRENADOR-PLAZO).
 _LIMITE_CLI_S = 300
 
 
@@ -137,26 +138,6 @@ def _load_queue(root: str) -> list[dict]:
             continue
     out.sort(key=lambda d: d["_mtime"])
     return out
-
-
-def _active_counts(root: str, db_path: str | None = None) -> tuple[int, dict[str, int], list[dict]]:
-    """Cupo: sesiones vivas según el puerto de cada harness + reservas sin sesión."""
-    entries = inbox.launch_records(root)
-    reservations = []
-    logged_ids = {e.get("id") for e in entries}
-    for path in glob.glob(os.path.join(qdir_of(root), "*.json.claim")):
-        with open(path, encoding="utf-8") as f:
-            entry = json.load(f)
-        if entry.get("id") not in logged_ids:
-            reservations.append(entry)
-    active = [e for e in entries
-              if wake_nucleo.vivo_para(wake_nucleo.estado_pedido(e, root, db_path), cupo=True)]
-    active += reservations
-    counts: dict[str, int] = {}
-    for e in active:
-        pm = e.get("pm", "")
-        counts[pm] = counts.get(pm, 0) + 1
-    return len(active), counts, active
 
 
 def _append_log(root: str, entry: dict) -> None:
@@ -254,6 +235,21 @@ def _record_session_locked(root: str, entry: dict, sid: str) -> None:
         pass
 
 
+def _adapter_propio() -> None:
+    """Carga una vez el lanzar.py del harness PROPIO para que inyecte su reconciliación.
+
+    TICK-CARGA-ADAPTER (2026-11-26): desde PLUGIN-NO-LANZA el fondo importa el
+    núcleo sin pasar por el adapter y cada tick moría con NameError.
+    """
+    if "_reconcile_claims" in globals():
+        return
+    import importlib.util
+    sys.modules.setdefault("lanzar_nucleo", sys.modules[__name__])  # el adapter inyecta en esta copia
+    spec = importlib.util.spec_from_file_location(
+        "lanzar_" + PROPIO, os.path.join(ADAPTERS, PROPIO, "lanzar.py"))
+    spec.loader.exec_module(importlib.util.module_from_spec(spec))
+
+
 def try_launch_one(root: str, opencode_bin: str | None = None, runner=None, db_path: str | None = None, project: str | None = None, cuota_vista=None) -> str | None:
     """Reserva bajo candado; ejecutar y esperar al CLI nunca retiene ese candado."""
     if not os.path.isdir(root):
@@ -268,9 +264,10 @@ def try_launch_one(root: str, opencode_bin: str | None = None, runner=None, db_p
         nombre = os.path.basename(path)[len(wake_nucleo.CUOTA_PREFIJO):]
         wake_nucleo.reanudar_cuota(root, nombre)
     cuota_vista = cuota_vista if cuota_vista is not None else set()
+    _adapter_propio()
     with inbox.launch_lock(root):
         _reconcile_claims(root, db_path)
-        gcount, _, active = _active_counts(root, db_path)
+        gcount, active = wake_nucleo.vivos_en(root, db_path=db_path)
         paused = inbox.pause(root)
         # CUPO-MAQUINA: la decisión la toma el núcleo (tope global + parte
         # justa). `gcount` sigue siendo solo el conteo local para el log.
@@ -376,9 +373,8 @@ def _stream_run(cmd: list[str], text: str, repo: str, on_session, parse) -> tupl
     # retener TICK_LOCK ni ningún fd del lanzador. El recibo (entrada del log
     # + baja de la cola) se escribe al observar el sessionID, que es lo que
     # libera el cupo y marca "lanzado"; el separado solo evita el SIGPIPE y el
-    # zombi, y conserva el límite de vida del CLI. Sin sessionID el CLI ya
+    # zombi, y deja vivir al dev hasta EOF, sin plazo. Sin sessionID el CLI ya
     # terminó: devuelve ("", err, code) para la vía de fallback (base/incierto).
-    started = time.monotonic()
     # stderr va a un archivo temporal para no bloquearse si su pipe se llena.
     with tempfile.TemporaryFile(mode="w+", encoding="utf-8") as errors:
         proc = subprocess.Popen(cmd + [text], cwd=repo, stdin=subprocess.DEVNULL,
@@ -396,7 +392,7 @@ def _stream_run(cmd: list[str], text: str, repo: str, on_session, parse) -> tupl
                     on_session(sid)
                     timer.cancel()
                     timer.join()  # sin hilos vivos antes del fork: evita deadlock en el hijo
-                    _detach_reap(proc, errors, started)
+                    _detach_reap(proc, errors)
                     # La copia del padre se cierra al salir el proceso, de
                     # vida corta; el nieto drena con la suya (cerrarla aquí
                     # cerraría también la suya: mismo file descriptor).
@@ -414,9 +410,12 @@ def _stream_run(cmd: list[str], text: str, repo: str, on_session, parse) -> tupl
         return "", errors.read(), code
 
 
-def _detach_reap(proc, errors, started: float) -> None:
+def _detach_reap(proc, errors) -> None:
     """El stream del CLI sigue en un proceso separado: drena stdout hasta EOF
-    y cosecha el proceso, sin retener el turno ni ningún candado del padre."""
+    y cosecha el proceso, sin retener el turno ni ningún candado del padre.
+    Sin plazo: el timer que aquí se armaba nunca mataba al dev (el Popen es
+    hijo del padre, no del nieto, y poll() confunde ECHILD con "ya murió"),
+    y si funcionara mataría devs sanos de 10-60 min (DRENADOR-PLAZO)."""
     out_fd = proc.stdout.fileno()
     err_fd = errors.fileno()
     pid = os.fork()
@@ -446,23 +445,17 @@ def _detach_reap(proc, errors, started: float) -> None:
                 os.close(fd)
             except OSError:
                 pass
-        restante = max(1.0, _LIMITE_CLI_S - (time.monotonic() - started))
-        timer = threading.Timer(restante, proc.kill)
-        timer.start()
-        try:
-            # Con iter y centinela a propósito: el candado estático de
-            # test_lanzar rechaza el bucle con espera en este archivo; así se
-            # bloquea en os.read sin pausas.
-            def _trozo():
-                try:
-                    return os.read(out_fd, 65536)
-                except OSError:
-                    return b""
-            for _ in iter(_trozo, b""):
-                pass
-            proc.wait()
-        finally:
-            timer.cancel()
+        # Con iter y centinela a propósito: el candado estático de
+        # test_lanzar rechaza el bucle con espera en este archivo; así se
+        # bloquea en os.read sin pausas.
+        def _trozo():
+            try:
+                return os.read(out_fd, 65536)
+            except OSError:
+                return b""
+        for _ in iter(_trozo, b""):
+            pass
+        proc.wait()
     finally:
         os._exit(0)
 
@@ -735,7 +728,7 @@ def lanzar_auto(root: str, project: str | None = None, db_path: str | None = Non
         candidatos = lanzables.lanzables(gestion_dir)
     except Exception:
         return []
-    total, _, _ = _active_counts(root, db_path)
+    total, _ = wake_nucleo.vivos_en(root, db_path=db_path)
     puede, _razon = wake_nucleo.puede_lanzar(gestion_dir, tope=MAX_GLOBAL)
     encolados = []
     for cand in candidatos:
@@ -866,6 +859,34 @@ def _recorta_tick_log(path: str, tope: int = TICK_LOG_MAX_LINES) -> None:
             pass
 
 
+def tick(root: str, project: str | None = None) -> str | None:
+    """Un tick bajo el mismo `.tick.lock`; lo llaman el CLI y el fondo."""
+    # GATE-FUERA-CANDADO: sale sin esperar; el candado lo toma try_launch_one a trozos.
+    os.makedirs(qdir_of(root), exist_ok=True)
+    resultado = tick_plazo.adquirir_tick(
+        root, avisar=lambda motivo: _tick_skip(root, motivo),
+        tomar_flock=lambda: _try_flock(os.path.join(qdir_of(root), TICK_LOCK)))
+    if resultado is None:
+        return None
+    fin, guard = resultado
+    try:
+        probe = _try_flock(_candado_path(root))
+        if probe is None:
+            _tick_skip(root, "candado de lanzamientos tomado")
+            return None
+        probe.close()
+        # LANZAR-AUTO: encola lo lanzable; un fallo del automático no tumba el tick.
+        try:
+            lanzar_auto(root, project=project)
+        except Exception:
+            pass
+        return try_launch_one(root, project=project, cuota_vista=set())
+    finally:
+        tick_plazo.borrar_arriendo(root, os.getpid(), fin)
+        if guard is not None:
+            guard.close()
+
+
 def main(argv: list[str]) -> int:
     import argparse
     parser = argparse.ArgumentParser(description=__doc__)
@@ -875,48 +896,16 @@ def main(argv: list[str]) -> int:
     root = os.path.abspath(args.root)
     if not os.path.isdir(root):
         raise FileNotFoundError(f"no existe el buzón {root}")
-    # LANZAR-LIDER: una sola instancia corre el barrido. Sin liderazgo no se
-    # encola detrás de ningún candado: sale enseguida con 0 y lo anota.
+    # LANZAR-LIDER: solo el plugin pasa por aquí; el fondo llama a `tick` directo.
     if not barrido_lider.soy_lider(root):
         _tick_skip(root, "no es líder: otra instancia corre el barrido")
         return 0
-    # CARGA-MAQUINA: el líder anota una fila por minuto (también cuando el
-    # tick sale por otro tick en curso o candado tomado); nunca rompe el tick.
+    # CARGA-MAQUINA: una fila por minuto, también si el tick se omite.
     try:
         carga.registrar(root)
     except Exception:
         pass
-    # GATE-FUERA-CANDADO: el tick no se encola detrás del candado. Si otro tick
-    # trabaja en este repo o el candado está tomado, sale enseguida con 0 (como
-    # --reap con _reap_try_lock) y lo anota en el log; nunca más de un proceso
-    # esperando por repo. El candado en sí lo toma try_launch_one en tramos
-    # cortos: ninguna suite, gate ni llamada de red lo retiene (ver dev_worktree).
-    os.makedirs(qdir_of(root), exist_ok=True)
-    resultado = tick_plazo.adquirir_tick(
-        root, avisar=lambda motivo: _tick_skip(root, motivo),
-        tomar_flock=lambda: _try_flock(os.path.join(qdir_of(root), TICK_LOCK)))
-    if resultado is None:
-        return 0
-    fin, guard = resultado
-    try:
-        probe = _try_flock(_candado_path(root))
-        if probe is None:
-            _tick_skip(root, "candado de lanzamientos tomado")
-            return 0
-        probe.close()
-        # LANZAR-AUTO: el automático encola lo lanzable antes del despacho;
-        # nunca tumba el tick manual (el automático que falla se salta).
-        try:
-            lanzar_auto(root, project=args.project)
-        except Exception:
-            pass
-        # daemon: watch queue dir and launch
-        # Sin sleep en loop: usa watch con polling interval del plugin; aquí solo hace un intento
-        sid = try_launch_one(root, project=args.project, cuota_vista=set())
-    finally:
-        tick_plazo.borrar_arriendo(root, os.getpid(), fin)
-        if guard is not None:
-            guard.close()
+    sid = tick(root, project=args.project)
     if sid:
         print(sid)
     else:

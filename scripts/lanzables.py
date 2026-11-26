@@ -58,19 +58,21 @@ def _archivos_ticket(gestion: str, ticket: str) -> tuple[bool, set[str]]:
 
 
 def _topes_de(gestion: str) -> tuple[str, dict[str, int]]:
-    """(repo, `ruta:tope`) de la gestion (tope-nucleo.txt); ('', {}) si no aplica."""
+    """(repo, `ruta:tope`) de las entradas R5 de `frontera.txt`; ('', {}) si no aplica."""
+    import frontera
     import proyectos
-    from dw.registro import _lineas_topes
     g = os.path.realpath(gestion)
     repo = next((e["repo"] for e in proyectos.leer().values()
                  if os.path.realpath(e.get("gestion", "")) == g), None)
     if not repo:
         return "", {}
     try:
-        with open(os.path.join(repo, "scripts", "tope-nucleo.txt"), encoding="utf-8") as f:
-            return repo, _lineas_topes(f.read())
+        with open(os.path.join(repo, "scripts", "frontera.txt"), encoding="utf-8") as f:
+            deuda = frontera.parse_deuda(f.read())
     except (OSError, ValueError):
         return "", {}
+    return repo, {ruta: int(detalle) for (regla, ruta, detalle) in deuda
+                  if regla == "R5" and detalle.isdigit()}
 
 
 def _alertas_margen(repo: str, topes: dict[str, int], archivos: set[str]) -> list[str]:
@@ -170,33 +172,6 @@ def _deps_fila(celdas: list[str], ticket: str) -> list[str]:
         if tok and tok.group(1) != ticket:
             deps.append(tok.group(1))
     return sorted(set(deps))
-
-
-def _activos(root: str) -> int:
-    """Devs en vuelo: el predicado del nucleo sobre el log mas las reservas.
-
-    Solo cuenta; no hay conjunto de PMs ocupados desde CUPO-REAL (dueño
-    2026-11-23): el único tope es MAX_GLOBAL, sin tope por PM.
-    """
-    from inbox import launch_records  # perezoso: inbox importa lanzables
-    from wake_nucleo import estado_pedido, vivo_para  # perezoso: inbox importa lanzables
-    registros = launch_records(root)
-    ids = {e.get("id") for e in registros}
-    activos = 0
-    for e in registros:
-        if vivo_para(estado_pedido(e, root), cupo=True):
-            activos += 1
-    for patron in ("*.json", "*.json.claim"):
-        for path in glob.glob(os.path.join(root, ".lanzar", patron)):
-            pid = os.path.basename(path)
-            for sufijo in (".json.claim", ".json"):
-                if pid.endswith(sufijo):
-                    pid = pid[:-len(sufijo)]
-                    break
-            if pid in ids:
-                continue
-            activos += 1
-    return activos
 
 
 def _evaluar_sin_cupo(gestion: str) -> list[dict]:

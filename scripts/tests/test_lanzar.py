@@ -17,6 +17,7 @@ sys.path.insert(0, os.path.join(HERE, ".."))
 sys.path.insert(0, os.path.join(HERE, "../../adapters/opencode"))
 import inbox  # noqa: E402
 import lanzar  # noqa: E402
+import wake_nucleo  # noqa: E402
 import worktree_fixture
 
 
@@ -255,7 +256,7 @@ class LanzarTest(unittest.TestCase):
             lanzar._append_log(self.root, {"pm": "PM-calidad", "ticket": "CAL-99", "id": sid,
                                            "session": sid, "title": f"dev CAL-99 [{sid}]"})
         Path(self.root, ".lanzar", ".aviso-dev").write_text("ses_borrada\n")
-        activos = lanzar._active_counts(self.root)[2]
+        activos = wake_nucleo.vivos_en(self.root)[1]
         self.assertEqual([e["session"] for e in activos], ["ses_naciendo"])
 
     def test_cupo_pregunta_al_puerto_y_no_a_la_db(self):
@@ -274,12 +275,15 @@ class LanzarTest(unittest.TestCase):
 
         adaptador = Adaptador()
         with mock.patch.object(lanzar, "_puerto", return_value=adaptador):
-            total, counts, activos = lanzar._active_counts(self.root)
+            total, activos = wake_nucleo.vivos_en(self.root)
+        counts: dict[str, int] = {}
+        for activo in activos:
+            counts[activo.get("pm", "")] = counts.get(activo.get("pm", ""), 0) + 1
         self.assertEqual(adaptador.visto, [entry])
         self.assertEqual((total, counts, activos), (1, {"PM-calidad": 1}, [entry]))
         adaptador.vivos = []
         with mock.patch.object(lanzar, "_puerto", return_value=adaptador):
-            self.assertEqual(lanzar._active_counts(self.root)[0], 0)
+            self.assertEqual(wake_nucleo.vivos_en(self.root)[0], 0)
 
     def test_sin_id_no_reencola_ni_repite_y_conserva_reserva(self):
         self.enqueue(self.root, "PM-calidad", "CAL-99", self._prompt())
@@ -288,7 +292,7 @@ class LanzarTest(unittest.TestCase):
         self.assertEqual(len(list(Path(self.root, ".lanzar").glob("*.json"))), 0)
         claims = list(Path(self.root, ".lanzar").glob("*.claim"))
         self.assertEqual(json.loads(claims[0].read_text())["status"], "uncertain")
-        self.assertEqual(lanzar._active_counts(self.root)[0], 1)
+        self.assertEqual(wake_nucleo.vivos_en(self.root)[0], 1)
         self.assertIsNone(lanzar.try_launch_one(self.root, runner=runner))
         self.assertEqual(runner.call_count, 1)
         self.assertEqual(len(inbox.messages(self.root, "PM-calidad")), 1)
@@ -375,7 +379,7 @@ class LanzarTest(unittest.TestCase):
                 self.assertFalse(worker.is_alive(), "el turno debe soltarse al sessionID")
                 self.assertEqual(results, ["ses_stream"])
                 self.assertEqual(inbox.launch_records(self.root)[0]["session"], "ses_stream")
-                self.assertEqual(lanzar._active_counts(self.root)[0], 1)
+                self.assertEqual(wake_nucleo.vivos_en(self.root)[0], 1)
             finally:
                 os.write(fd, b"x")
                 worker.join(5)
@@ -457,7 +461,7 @@ class LanzarTest(unittest.TestCase):
             lanzar.try_launch_one(self.root, runner=runner)
         runner.assert_not_called()
         self.assertEqual(json.loads(claim.read_text())["status"], "uncertain")
-        self.assertEqual(lanzar._active_counts(self.root)[0], 1)
+        self.assertEqual(wake_nucleo.vivos_en(self.root)[0], 1)
         self.assertEqual(len(inbox.messages(self.root, "PM-calidad")), 1)
 
     def test_reporte_entregado_bloquea_relanzar_aunque_runtime_no_tenga_fila(self):
@@ -532,9 +536,9 @@ class LanzarTest(unittest.TestCase):
     def test_estatico_inbox_js_lanza_solo_desde_servicio_y_no_hay_sleep_en_loop(self):
         p = os.path.join(HERE, "../../adapters/opencode/inbox.js")
         txt = open(p, encoding="utf-8").read()
-        # debe lanzar desde servicio (spawn lanzar.py) y no desde shell del PM
-        self.assertIn("lanzar.py", txt)
-        self.assertIn("spawn", txt)
+        # PLUGIN-NO-LANZA: el plugin ya no lanza; el tick lo corre el fondo único.
+        # El candado del lanzamiento vive en test_plugin_no_lanza.py.
+        self.assertNotIn("lanzar.py", txt)
         # no hay `sleep` en un loop (el candado estático del ticket)
         # buscamos sleep dentro de un while/for
         import re

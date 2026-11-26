@@ -180,7 +180,6 @@ class BarridoLiderTest(unittest.TestCase):
         reap.assert_called_once()
 
     def test_plugin_sin_agentes_opencode_no_toma_lease(self):
-        import re
         with open(os.path.join(self.buzon, ".pm-sessions.json"), "w", encoding="utf-8") as f:
             json.dump({"PM-codex": {"harness": "codex", "id": "hilo-1"}}, f)
         core = os.path.join(HERE, "../barrido_lider.py")
@@ -190,35 +189,28 @@ class BarridoLiderTest(unittest.TestCase):
         js_path = os.path.join(HERE, "../../adapters/opencode/inbox.js")
         with open(js_path, encoding="utf-8") as f:
             js = f.read()
-        self.assertIn("function tieneAgentesOpenCode(buzon)", js)
-        self.assertIn('join(buzon, ".pm-sessions.json")', js)
-        body = re.search(r"function esLider\(buzon\) \{(.*?)\n\}", js, re.S).group(1)
-        self.assertLess(body.index("tieneAgentesOpenCode(buzon)"), body.index("reclamar()"))
+        # PLUGIN-NO-LANZA: el liderazgo por buzón sale del plugin; `wake.py --reap`
+        # lo revalida en Python hasta REAP-EN-FONDO.
+        for prohibido in ("tieneAgentesOpenCode", "esLider(", "barridoRuta",
+                          "agent-relay-barrido-lider-", 'join(buzon, ".pm-sessions.json")'):
+            self.assertNotIn(prohibido, js)
 
-    def test_inbox_js_filtra_el_barrido_sin_lanzar(self):
+    def test_inbox_js_ya_no_toma_lease_y_pasa_el_reap_a_python(self):
         p = os.path.join(HERE, "../../adapters/opencode/inbox.js")
         with open(p, encoding="utf-8") as f:
             js = f.read()
-        # el tick y el kick consultan el liderazgo en proceso, antes de spawn
-        self.assertIn("esLider(", js)
-        self.assertIn("linkSync", js)  # reclamo atómico, igual que link en Python
-        self.assertIn('endsWith(".json")', js)  # el watcher ya no patea por tick.log
-        # opción c: latido directo en el temporal, sin crear nada
+        self.assertNotIn("esLider(", js)
+        self.assertNotIn("linkSync", js)
+        self.assertNotIn("BARRIDO_TTL_S", js)
+        self.assertIn('relayCmdPara(PROJECT, RELAY, "despertar", "--reap"', js)
+        # opción c: el plugin no crea directorios ni latidos; el latido lo
+        # escribe Python, con el mismo sello (sha1 del realpath, 16 hex).
         self.assertNotIn("mkdirSync", js, "el plugin no crea directorios")
-        self.assertIn("agent-relay-barrido-lider-", js)
         import hashlib
-        import re
-        ttl_py = barrido_lider.TTL_S
-        m = re.search(r"BARRIDO_TTL_S\s*=\s*(\d+)", js)
-        self.assertIsNotNone(m, "inbox.js no declara BARRIDO_TTL_S")
-        self.assertEqual(int(m.group(1)), ttl_py, "TTL distinto entre inbox.js y barrido_lider.py")
-        # paridad de ruta: mismo sello (sha1 del realpath, 16 hex) y mismo
-        # nombre directo en el directorio (el test lo crea; el plugin no)
         real = os.path.realpath(os.path.abspath(self.buzon))
         sello = hashlib.sha1(real.encode()).hexdigest()[:16]
         self.assertEqual(barrido_lider.ruta(self.buzon),
                          os.path.join(self.dir, f"agent-relay-barrido-lider-{sello}.json"))
-        self.assertIn("tmpdir()", js)
 
 
 if __name__ == "__main__":

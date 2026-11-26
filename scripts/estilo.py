@@ -181,3 +181,54 @@ def barra(valor, total, *, color=None, modo=None, ancho=8) -> str:
         vacia = "." * (ancho - llenos)
     return (pintar(llena, color=color, modo=modo)
             + pintar(vacia, atenuado=True, modo=modo))
+
+
+def tabla(columnas, filas, ancho, *, separador="", modo=None):
+    """Une celdas alineadas sobre texto visible; suelta columnas por prioridad.
+
+    `columnas` es una secuencia de `(clave, ancho, alinea)` en orden de
+    prioridad: la primera nunca se suelta, la última cae primero. `filas` es una
+    secuencia de dicts `clave -> texto`; una celda puede ser una lista de
+    líneas, para poner bloques enteros lado a lado. El ancho se mide sin
+    escapes: pintar antes o después no cambia el resultado. Ninguna línea
+    devuelta pasa de `ancho` columnas visibles.
+    """
+    sep = ancho_visible(separador)
+
+    def anchos_de(cols):
+        """El ancho declarado es un mínimo: una celda más larga lo ensancha."""
+        medida = []
+        for clave, base, _ in cols:
+            visibles = [base]
+            for fila in filas:
+                valor = fila.get(clave, "")
+                if isinstance(valor, (list, tuple)):
+                    visibles += [ancho_visible(v) for v in valor]
+                else:
+                    visibles.append(ancho_visible(valor))
+            medida.append(max(visibles))
+        return medida
+
+    while len(columnas) > 1:
+        if sum(anchos_de(columnas)) + sep * (len(columnas) - 1) <= ancho:
+            break
+        columnas = columnas[:-1]
+    anchos = anchos_de(columnas)
+    if len(anchos) == 1:
+        anchos = [min(anchos[0], ancho)]
+    salida = []
+    for fila in filas:
+        crudas = []
+        for clave, _, _ in columnas:
+            valor = fila.get(clave, "")
+            crudas.append(list(valor) if isinstance(valor, (list, tuple)) else [valor])
+        alto = max((len(c) for c in crudas), default=1) or 1
+        for i in range(alto):
+            celdas = []
+            for (_, _, alinea), ancho_col, lineas in zip(columnas, anchos, crudas):
+                texto = cortar(lineas[i] if i < len(lineas) else "",
+                               ancho_col, modo=modo)
+                relleno = " " * max(0, ancho_col - ancho_visible(texto))
+                celdas.append(relleno + texto if alinea == ">" else texto + relleno)
+            salida.append(rstrip_visible(separador.join(celdas)))
+    return salida

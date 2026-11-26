@@ -149,11 +149,11 @@ class Base(unittest.TestCase):
             {"ts": self.iso(2), "devs": 2, "suites": 1, "carga_1m": 5.5,
              "buzon": "/Users/mcalzadilla/agent-relay-gestion/inbox"},
         ])
-        # M-993: `devs` sale del cupo (`lanzables._activos`), no del evento de
-        # carga: dos recibos vivos en `.lanzar` mantienen el `devs == 2` del
-        # aserto sin tocar el candado.
+        # M-993: `devs` sale del cupo (`wake_nucleo.vivos_en`), no del evento de
+        # carga: dos reservas reclamadas en `.lanzar` mantienen el `devs == 2`
+        # del aserto sin tocar el candado (un `.json` en cola no cuenta).
         for id_ in ("dev-1", "dev-2"):
-            with open(os.path.join(self.gestion, "inbox", ".lanzar", id_ + ".json"),
+            with open(os.path.join(self.gestion, "inbox", ".lanzar", id_ + ".json.claim"),
                       "w", encoding="utf-8") as f:
                 json.dump({"id": id_, "ticket": "T-" + id_}, f)
         self.escribir_lineas("wakes", [
