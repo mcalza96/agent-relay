@@ -15,10 +15,12 @@ from __future__ import annotations
 import datetime
 import glob
 import os
+import re
 import statistics
 
 import firmas
 import registros
+import umbrales
 
 # --- Clasificación del gate (punto único; antes repartida en observa/dream) ---
 # Rojos reales: el gate falló de verdad. No cuentan `cache` (no corrió),
@@ -69,8 +71,55 @@ def _rojo_sin_fix_estado(fila: dict) -> str | None:
 
 
 # --- Derivaciones (no hay campo `causa` en los registros) ---
-CAUSAS = ("gate-rojo", "sin-rojo", "reemplazada")
+# Una devolución por entrega. `rojo-infra` es costo del gate, no del dev: va
+# en su propia fila del GATE y no entra en `devueltas` ni en la 1.ª pasada.
+CAUSA_DEV = "rojo-dev"
+CAUSA_INFRA = "rojo-infra"
+CAUSAS = (CAUSA_DEV, "sin-rojo", CAUSA_INFRA, "reemplazada")
+CAUSAS_FLUJO = (CAUSA_DEV, "sin-rojo")
+CAUSAS_GATE = (CAUSA_INFRA,)
 CLASES_GATE = ("completa", "incremental", "cache")
+
+_MOTIVOS_INFRA = ("sin-conteo", "conteo-ambiguo", "tope", "error")
+_FALLO_RE = re.compile(r"^(?:FAIL|ERROR):\s*")
+
+
+def _tests_fallidos(fila: dict) -> frozenset:
+    """Tests fallidos normalizados: sin el prefijo FAIL/ERROR del runner."""
+    fallos = fila.get("fallos")
+    if not isinstance(fallos, (list, tuple)):
+        return frozenset()
+    sal = set()
+    for fallo in fallos:
+        if isinstance(fallo, str):
+            nombre = _FALLO_RE.sub("", fallo.strip())
+            if nombre:
+                sal.add(nombre)
+    return frozenset(sal)
+
+
+def _motivo_infra(fila: dict) -> bool:
+    motivo = fila.get("motivo")
+    return isinstance(motivo, str) and any(m in motivo for m in _MOTIVOS_INFRA)
+
+
+def _es_infra(fila: dict, t, rojos=()) -> bool:
+    """¿Rojo de infraestructura? Sin fallos, motivo de gate o test compartido.
+
+    `rojos` son (t, ticket, tests) de las entregas rojas: un test en común con
+    el rojo de OTRO ticket dentro de la ventana de `umbrales` hace infra los
+    dos.
+    """
+    tests = _tests_fallidos(fila)
+    if not tests or _motivo_infra(fila):
+        return True
+    if t is None:
+        return False
+    ticket = fila.get("ticket") or fila.get("id")
+    return any(otro != ticket and abs(t - momento) <= umbrales.rojo_infra_ventana_s
+               and tests & otros_tests
+               for momento, otro, otros_tests in rojos)
+
 
 # Contrato de etapas con el productor, junto a `_clase_gate` (punto único).
 # `dw/gate.py` escribe hoy `incremental` en sus entregas; la histórica es
@@ -90,11 +139,12 @@ def _es_entrega(fila: dict) -> bool:
     return etapa == "entrega" or etapa == ETAPA_ENTREGA_HOY
 
 
-def _causa_devolucion(fila: dict, superseded=()) -> str | None:
+def _causa_devolucion(fila: dict, superseded=(), rojos=(), t=None) -> str | None:
     """Causa de devolución a partir de (etapa, resultado, motivo) y recibos.
 
     Un `mergear-total` con error es un rechazo de merge, no trabajo devuelto:
-    esa fila la clasifica MERGE-RECHAZO-FILA, no esta derivación.
+    esa fila la clasifica MERGE-RECHAZO-FILA, no esta derivación. `rojos` y `t`
+    dan el contexto de otras entregas rojas para separar infra de dev.
     """
     if not isinstance(fila, dict):
         return None
@@ -102,7 +152,7 @@ def _causa_devolucion(fila: dict, superseded=()) -> str | None:
         return "reemplazada"
     etapa = fila.get("etapa")
     if _es_entrega(fila) and _es_rojo_real(fila):
-        return "gate-rojo"
+        return CAUSA_INFRA if _es_infra(fila, t, rojos) else CAUSA_DEV
     if etapa == "rojo-sin-fix" and _rojo_sin_fix_estado(fila) == "no-detecta":
         return "sin-rojo"
     return None
@@ -187,6 +237,7 @@ class Pulso:
         self._buzones: dict[str, tuple[int, list]] = {}
         self._firma_estado = None
         self._superseded: set[str] = set()
+        self._gate_eventos: list[tuple[float, dict]] = []
         self._varados: list[dict] = []
         self._atascos: dict = {"buzones": [], "lineas_quietas": [],
                                "pedidos_varados": []}
@@ -225,27 +276,15 @@ class Pulso:
             s.valor(t, "ticks", 1)
 
     def _agregar_gates(self, s: _Serie, t: float, ev: dict) -> None:
+        self._gate_eventos.append((t, ev))
         etapa = ev.get("etapa")
         if _es_entrega(ev):
             s.valor(t, "entregas", 1)
-            pedido = ev.get("ticket") or ev.get("id") or ev.get("sha")
-            if pedido and pedido not in self._primera:
-                # `ok-incremental` es verde para el gate (`dw.gate.verde`):
-                # la pasada de hoy también es primera pasada exitosa.
-                paso = ev.get("resultado") in ("ok", "ok-incremental")
-                self._primera[pedido] = (t, paso)
-                s.valor(t, "primera", 1 if paso else 0)
         if etapa == "mergear-total" and ev.get("resultado") == "ok":
             # Unica fuente viva: `dw.gate._registrar_total` deja esta fila en
             # cada merge que completa. `main-post-merge` dejó de escribirse.
             s.valor(t, "merge_ok", (ev.get("ticket"), ev.get("pr"),
                                     ev.get("inicio")))
-        causa = _causa_devolucion(ev, self._superseded)
-        if causa:
-            s.valor(t, "devoluciones", 1)
-            s.valor(t, "devol:" + causa, 1)
-            if causa == "merge" and ev.get("motivo"):
-                s.valor(t, "motivo:" + str(ev["motivo"]), 1)
         if not _corridas_gate([ev]):
             return
         s.valor(t, "gate:" + _clase_gate(ev), 1)
@@ -258,6 +297,50 @@ class Pulso:
             v = _num(ev.get(campo))
             if v is not None:
                 s.valor(t, clave, v)
+
+    def _derivar(self) -> None:
+        """Una devolución por entrega, rojo-infra aparte y sin 1.ª pasada.
+
+        Recalcula las series derivadas sobre TODO el historial del cursor: un
+        rojo puede volverse infra cuando llega el rojo del otro ticket que
+        comparte el test (ventana de `umbrales`), así que la clasificación no
+        es incremental.
+        """
+        s = self.series["gates"]
+        for clave in [c for c in s.crudos
+                      if c in ("primera", "devoluciones")
+                      or c.startswith("devol:")]:
+            s.crudos.pop(clave, None)
+        entregas = [(t, ev) for t, ev in self._gate_eventos if _es_entrega(ev)]
+        rojos = [(t, ev.get("ticket") or ev.get("id"), _tests_fallidos(ev))
+                 for t, ev in entregas if _es_rojo_real(ev)]
+        vistos = set()
+        for t, ev in self._gate_eventos:
+            causa = _causa_devolucion(ev, self._superseded, rojos, t)
+            if causa is None:
+                continue
+            sha = ev.get("sha")
+            ticket = ev.get("ticket") or ev.get("id")
+            dia = datetime.datetime.fromtimestamp(t, self.ahora.tzinfo).date()
+            clave = (ticket, ("sha", sha) if sha else ("dia", dia))
+            if (clave, causa) in vistos:
+                continue
+            vistos.add((clave, causa))
+            s.valor(t, "devol:" + causa, 1)
+            if causa != CAUSA_INFRA:
+                s.valor(t, "devoluciones", 1)
+        self._primera = {}
+        for t, ev in sorted(entregas, key=lambda par: par[0]):
+            pedido = ev.get("ticket") or ev.get("id") or ev.get("sha")
+            if not pedido or pedido in self._primera:
+                continue
+            if _es_rojo_real(ev) and _es_infra(ev, t, rojos):
+                continue  # un rojo de infra no baja la 1.ª pasada
+            # `ok-incremental` es verde para el gate (`dw.gate.verde`):
+            # la pasada de hoy también es primera pasada exitosa.
+            paso = ev.get("resultado") in ("ok", "ok-incremental")
+            self._primera[pedido] = (t, paso)
+            s.valor(t, "primera", 1 if paso else 0)
 
     # --- estado (buzones y recibos), con guarda por mtime ---
     def _firma_paths(self) -> tuple:
@@ -391,6 +474,7 @@ class Pulso:
                                   else min(c["desde"], min(sellos)))
             for ev in lec.eventos:
                 self._agregar(fuente, ev)
+        self._derivar()
         cob = self._cobertura_final()
         return {
             "esquema": 1,
