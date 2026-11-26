@@ -71,8 +71,9 @@ TICK_LOG_MAX_LINES = 2000
 # Para no releer el archivo en cada tick: solo se cuenta cuando supera este tamaño.
 _TICK_LOG_TRIM_BYTES = 256 * 1024
 
-# Límite de vida del CLI (preexistente: antes lo imponía el Timer en _stream_run;
-# ahora lo impone el proceso separado que drena el stream).
+# Plazo del ARRANQUE del CLI (_stream_run): si en 300 s no anuncia su sessionID,
+# se mata para no retener el turno. El drenador separado NO aplica este plazo:
+# un dev sano dura 10-60 min y debe correr hasta EOF (DRENADOR-PLAZO).
 _LIMITE_CLI_S = 300
 
 
@@ -356,9 +357,8 @@ def _stream_run(cmd: list[str], text: str, repo: str, on_session, parse) -> tupl
     # retener TICK_LOCK ni ningún fd del lanzador. El recibo (entrada del log
     # + baja de la cola) se escribe al observar el sessionID, que es lo que
     # libera el cupo y marca "lanzado"; el separado solo evita el SIGPIPE y el
-    # zombi, y conserva el límite de vida del CLI. Sin sessionID el CLI ya
+    # zombi, y deja vivir al dev hasta EOF, sin plazo. Sin sessionID el CLI ya
     # terminó: devuelve ("", err, code) para la vía de fallback (base/incierto).
-    started = time.monotonic()
     # stderr va a un archivo temporal para no bloquearse si su pipe se llena.
     with tempfile.TemporaryFile(mode="w+", encoding="utf-8") as errors:
         proc = subprocess.Popen(cmd + [text], cwd=repo, stdin=subprocess.DEVNULL,
@@ -376,7 +376,7 @@ def _stream_run(cmd: list[str], text: str, repo: str, on_session, parse) -> tupl
                     on_session(sid)
                     timer.cancel()
                     timer.join()  # sin hilos vivos antes del fork: evita deadlock en el hijo
-                    _detach_reap(proc, errors, started)
+                    _detach_reap(proc, errors)
                     # La copia del padre se cierra al salir el proceso, de
                     # vida corta; el nieto drena con la suya (cerrarla aquí
                     # cerraría también la suya: mismo file descriptor).
@@ -394,9 +394,12 @@ def _stream_run(cmd: list[str], text: str, repo: str, on_session, parse) -> tupl
         return "", errors.read(), code
 
 
-def _detach_reap(proc, errors, started: float) -> None:
+def _detach_reap(proc, errors) -> None:
     """El stream del CLI sigue en un proceso separado: drena stdout hasta EOF
-    y cosecha el proceso, sin retener el turno ni ningún candado del padre."""
+    y cosecha el proceso, sin retener el turno ni ningún candado del padre.
+    Sin plazo: el timer que aquí se armaba nunca mataba al dev (el Popen es
+    hijo del padre, no del nieto, y poll() confunde ECHILD con "ya murió"),
+    y si funcionara mataría devs sanos de 10-60 min (DRENADOR-PLAZO)."""
     out_fd = proc.stdout.fileno()
     err_fd = errors.fileno()
     pid = os.fork()
@@ -426,23 +429,17 @@ def _detach_reap(proc, errors, started: float) -> None:
                 os.close(fd)
             except OSError:
                 pass
-        restante = max(1.0, _LIMITE_CLI_S - (time.monotonic() - started))
-        timer = threading.Timer(restante, proc.kill)
-        timer.start()
-        try:
-            # Con iter y centinela a propósito: el candado estático de
-            # test_lanzar rechaza el bucle con espera en este archivo; así se
-            # bloquea en os.read sin pausas.
-            def _trozo():
-                try:
-                    return os.read(out_fd, 65536)
-                except OSError:
-                    return b""
-            for _ in iter(_trozo, b""):
-                pass
-            proc.wait()
-        finally:
-            timer.cancel()
+        # Con iter y centinela a propósito: el candado estático de
+        # test_lanzar rechaza el bucle con espera en este archivo; así se
+        # bloquea en os.read sin pausas.
+        def _trozo():
+            try:
+                return os.read(out_fd, 65536)
+            except OSError:
+                return b""
+        for _ in iter(_trozo, b""):
+            pass
+        proc.wait()
     finally:
         os._exit(0)
 
@@ -846,6 +843,34 @@ def _recorta_tick_log(path: str, tope: int = TICK_LOG_MAX_LINES) -> None:
             pass
 
 
+def tick(root: str, project: str | None = None) -> str | None:
+    """Un tick bajo el mismo `.tick.lock`; lo llaman el CLI y el fondo."""
+    # GATE-FUERA-CANDADO: sale sin esperar; el candado lo toma try_launch_one a trozos.
+    os.makedirs(qdir_of(root), exist_ok=True)
+    resultado = tick_plazo.adquirir_tick(
+        root, avisar=lambda motivo: _tick_skip(root, motivo),
+        tomar_flock=lambda: _try_flock(os.path.join(qdir_of(root), TICK_LOCK)))
+    if resultado is None:
+        return None
+    fin, guard = resultado
+    try:
+        probe = _try_flock(_candado_path(root))
+        if probe is None:
+            _tick_skip(root, "candado de lanzamientos tomado")
+            return None
+        probe.close()
+        # LANZAR-AUTO: encola lo lanzable; un fallo del automático no tumba el tick.
+        try:
+            lanzar_auto(root, project=project)
+        except Exception:
+            pass
+        return try_launch_one(root, project=project, cuota_vista=set())
+    finally:
+        tick_plazo.borrar_arriendo(root, os.getpid(), fin)
+        if guard is not None:
+            guard.close()
+
+
 def main(argv: list[str]) -> int:
     import argparse
     parser = argparse.ArgumentParser(description=__doc__)
@@ -855,48 +880,16 @@ def main(argv: list[str]) -> int:
     root = os.path.abspath(args.root)
     if not os.path.isdir(root):
         raise FileNotFoundError(f"no existe el buzón {root}")
-    # LANZAR-LIDER: una sola instancia corre el barrido. Sin liderazgo no se
-    # encola detrás de ningún candado: sale enseguida con 0 y lo anota.
+    # LANZAR-LIDER: solo el plugin pasa por aquí; el fondo llama a `tick` directo.
     if not barrido_lider.soy_lider(root):
         _tick_skip(root, "no es líder: otra instancia corre el barrido")
         return 0
-    # CARGA-MAQUINA: el líder anota una fila por minuto (también cuando el
-    # tick sale por otro tick en curso o candado tomado); nunca rompe el tick.
+    # CARGA-MAQUINA: una fila por minuto, también si el tick se omite.
     try:
         carga.registrar(root)
     except Exception:
         pass
-    # GATE-FUERA-CANDADO: el tick no se encola detrás del candado. Si otro tick
-    # trabaja en este repo o el candado está tomado, sale enseguida con 0 (como
-    # --reap con _reap_try_lock) y lo anota en el log; nunca más de un proceso
-    # esperando por repo. El candado en sí lo toma try_launch_one en tramos
-    # cortos: ninguna suite, gate ni llamada de red lo retiene (ver dev_worktree).
-    os.makedirs(qdir_of(root), exist_ok=True)
-    resultado = tick_plazo.adquirir_tick(
-        root, avisar=lambda motivo: _tick_skip(root, motivo),
-        tomar_flock=lambda: _try_flock(os.path.join(qdir_of(root), TICK_LOCK)))
-    if resultado is None:
-        return 0
-    fin, guard = resultado
-    try:
-        probe = _try_flock(_candado_path(root))
-        if probe is None:
-            _tick_skip(root, "candado de lanzamientos tomado")
-            return 0
-        probe.close()
-        # LANZAR-AUTO: el automático encola lo lanzable antes del despacho;
-        # nunca tumba el tick manual (el automático que falla se salta).
-        try:
-            lanzar_auto(root, project=args.project)
-        except Exception:
-            pass
-        # daemon: watch queue dir and launch
-        # Sin sleep en loop: usa watch con polling interval del plugin; aquí solo hace un intento
-        sid = try_launch_one(root, project=args.project, cuota_vista=set())
-    finally:
-        tick_plazo.borrar_arriendo(root, os.getpid(), fin)
-        if guard is not None:
-            guard.close()
+    sid = tick(root, project=args.project)
     if sid:
         print(sid)
     else:

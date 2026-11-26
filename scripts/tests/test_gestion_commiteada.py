@@ -173,5 +173,29 @@ class GestionCommiteadaTest(unittest.TestCase):
         self.assertCountEqual([n[0] for n in por_commit], ["a.txt", "b.txt"])
 
 
+class ChoqueDeRefTest(unittest.TestCase):
+    def test_choque_de_ref_head_se_reintenta_y_no_pierde_el_commit(self):
+        # GESTION-COMMIT-FLOCK: «cannot lock ref 'HEAD'» (otro commit movió HEAD) devolvía None
+        # al primer intento y el commit se perdía en silencio (G-670). Git simulado, sin procesos.
+        commits = []
+
+        def git(raiz, *args):
+            if args[0] == "rev-parse":
+                return 0, os.path.join(raiz, ".git") + "\n", ""
+            if args[0] == "commit":
+                commits.append(args)
+                if len(commits) == 1:
+                    return 128, "", "fatal: cannot lock ref 'HEAD': is at 4a91415 but expected 606aff1"
+                return 0, "[main 1234abc] tras choque\n", ""
+            return 0, "", ""
+
+        with tempfile.TemporaryDirectory() as raiz:
+            os.mkdir(os.path.join(raiz, ".git"))
+            with (mock.patch.object(gestion, "_corre_git", side_effect=git),
+                  mock.patch.object(gestion, "COMMIT_ESPERA_S", 0)):
+                self.assertEqual(gestion.commitear(raiz, ["a.txt"], "tras choque"), "1234abc")
+        self.assertEqual(len(commits), 2)
+
+
 if __name__ == "__main__":
     unittest.main()
