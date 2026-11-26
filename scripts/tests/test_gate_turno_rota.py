@@ -28,10 +28,10 @@ class TurnoRotaBase(unittest.TestCase):
             os.environ, {gate_cola.TURNOS_DIR_ENV: str(Path(self.tmp.name) / "turnos")})
         self._turnos.start()
         self.addCleanup(self._turnos.stop)
-        # La rotación es estado de módulo: cada test arranca de la misma vuelta.
-        self.addCleanup(setattr, gate_cola, "_VUELTA", getattr(gate_cola, "_VUELTA", 0))
-        self.addCleanup(setattr, gate_cola, "_REPARTO", getattr(gate_cola, "_REPARTO", 0))
-        gate_cola._VUELTA = gate_cola._REPARTO = 0
+        # La rotación vive en drenar._vuelta: cada test arranca de la misma vuelta.
+        self.addCleanup(setattr, gate_cola.drenar, "_vuelta",
+                        getattr(gate_cola.drenar, "_vuelta", 0))
+        gate_cola.drenar._vuelta = 0
         self.proyectos, self.gestiones = {}, {}
         for letra in ("A", "B"):
             proy = Path(self.tmp.name) / letra
@@ -86,6 +86,14 @@ class TurnoRotaTest(TurnoRotaBase):
         self.encolar("B", 3)
         self.drena(["A", "B"], 1)
         self.assertEqual(self.orden, ["A", "B", "A", "B", "A", "B"])
+
+    def test_primera_vuelta_usa_un_solo_pool(self):
+        """Con cupo 2, A1 y B1 corren juntos en el primer lote."""
+        self.encolar("A", 2)
+        self.encolar("B", 2)
+        self.drena(["A", "B"], 2)
+        self.assertEqual(sorted(self.orden[:2]), ["A", "B"])
+        self.assertEqual(self.pico[0], 2)
 
     def test_una_sola_gestion_no_cambia_el_orden(self):
         self.encolar("A", 3)
