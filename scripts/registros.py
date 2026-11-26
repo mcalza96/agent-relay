@@ -154,7 +154,17 @@ def _evento(nombre: str, esp: Especificacion, linea: str):
         if not isinstance(fila, dict):
             return None, True
         evt = dict(fila)
-        evt["t"] = epoch(fila.get(esp.sello)) if esp.sello else sello_linea(linea)
+        t = epoch(fila.get(esp.sello)) if esp.sello else sello_linea(linea)
+        if t is None and esp.sello:
+            # Fila vieja: escrita antes de que el productor sellara el cierre.
+            # El instante se reconstruye desde el inicio y la duración, sin
+            # leer el registro completo ni reescribir la fila.
+            inicio = epoch(fila.get("inicio"))
+            dur = fila.get("duracion_s")
+            if (inicio is not None and isinstance(dur, (int, float))
+                    and not isinstance(dur, bool)):
+                t = inicio + dur
+        evt["t"] = t
         evt["fuente"] = nombre
         return evt, False
     return {"t": sello_linea(linea), "fuente": nombre, "texto": linea}, False
