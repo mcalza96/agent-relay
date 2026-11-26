@@ -119,6 +119,18 @@ def _already_delivered(root: Path, token: str) -> bool:
     return False
 
 
+def _aviso_pr_ya_emitido(root: Path, token: str) -> bool:
+    """AVISO-ACCIONABLE: «PR listo» ya llegó a alguna firma con este token por head.
+
+    `registrar-pr` avisa a las firmas de `politica`, no siempre al buzón PO que
+    mira `_already_delivered`: buscar solo en PO duplicaba el mismo hecho.
+    """
+    return _already_delivered(root, token) or any(
+        token in message.text
+        for buzon in inbox.mailboxes(str(root))
+        for message in inbox.messages(str(root), buzon))
+
+
 def _pulls_de_entrega(repo: str, name: str, delivery: dict) -> list[dict]:
     """PR registrado (o rama de la entrega histórica), validado; UNA consulta."""
     number = delivery.get('pr')
@@ -556,15 +568,19 @@ def scan(repo: str) -> list[str]:
                 token = f"[pr:{name}#{pr['number']}@{sha}]"
                 if token in seen:
                     continue
-                # Recupera el envío si el proceso cayó antes de persistir su marcador.
-                if not _already_delivered(root, token):
-                    mid = inbox.send(str(root), 'PO', 'pr-watch',
-                        f"[encargo] PR listo para revisión: {pr['html_url']} — {pr['title']}. "
-                        f"HEAD {sha}. Revisa checks y evidencia, prepara localhost y explica los cambios "
-                        f"si es revisable en navegador. Este aviso no autoriza el merge. {token}")
-                    done.append(f"PR #{pr['number']} {sha}: PO avisado ({mid})")
-                else:
-                    done.append(f"PR #{pr['number']} {sha}: aviso previo recuperado")
+                # AVISO-ACCIONABLE: con el token por head ya avisado por
+                # registrar-pr no se envía el mismo «PR listo» dos veces.
+                # Sin ese aviso (PM abrió la PR sin registrar) sí se rescata.
+                if _aviso_pr_ya_emitido(root, token):
+                    done.append(f"PR #{pr['number']} {sha}: aviso previo recuperado; sin duplicar")
+                    seen.add(token)
+                    escribir_estado(str(path), {'notified': sorted(seen)})
+                    continue
+                mid = inbox.send(str(root), 'PO', 'pr-watch',
+                    f"[encargo] PR listo para revisión: {pr['html_url']} — {pr['title']}. "
+                    f"HEAD {sha}. Revisa checks y evidencia, prepara localhost y explica los cambios "
+                    f"si es revisable en navegador. Este aviso no autoriza el merge. {token}")
+                done.append(f"PR #{pr['number']} {sha}: PO avisado ({mid})")
                 seen.add(token)
                 escribir_estado(str(path), {'notified': sorted(seen)})
             for token, message, error in _pending_closures(repo, root, name, done=done):

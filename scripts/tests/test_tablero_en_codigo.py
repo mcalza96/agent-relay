@@ -45,6 +45,15 @@ def estado_de(ruta, n):
     return cierre_auto._celdas(fila)[3]
 
 
+def _doblar_cola(caso):
+    """GATE-PROCESO-POR-PEDIDO: dobles en proceso, sin hijo ni drenaje al encolar."""
+    for parche in (patch.object(gate_cola, "_correr_hijo",
+                                side_effect=lambda g, p: gate_cola._ejecutar(p)),
+                   patch.object(gate_cola, "_despertar", lambda g: None)):
+        parche.start()
+        caso.addCleanup(parche.stop)
+
+
 class RevisarTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -142,6 +151,7 @@ PEDIDO = "TAB-1--PM-tests--000001"
 
 class MergearCierraFilaTest(unittest.TestCase):
     def setUp(self):
+        _doblar_cola(self)
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         base = Path(self.tmp.name)
@@ -273,6 +283,7 @@ class RegistrarPrMixin:
     """Fixture de registrar-pr sin test_*: la comparten las dos clases sin que discovery repita métodos."""
 
     def setUp(self):
+        _doblar_cola(self)
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         base = Path(self.tmp.name)

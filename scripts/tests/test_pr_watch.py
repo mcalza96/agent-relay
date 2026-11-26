@@ -12,6 +12,7 @@ import time
 from types import SimpleNamespace
 import unittest
 from integracion import salta_en_rapido
+from worktree_fixture import lento  # noqa: E402
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -76,6 +77,20 @@ class PRWatchTest(unittest.TestCase):
         self.scan()
         self.assertEqual(len(self.messages()),2)
         self.assertIn('b'*40,self.messages()[-1].text)
+
+    @lento('git real: el fixture crea el repo y la lectura de buzones usa el token del head')
+    def test_head_avisado_por_registrar_pr_no_duplica(self):
+        # AVISO-ACCIONABLE: registrar-pr avisa a las firmas (claude cuando la
+        # política no incluye al PO); pr-watch no retransmite el mismo token.
+        token=f'[pr:owner/app#1@{"a"*40}]'
+        inbox.send(str(self.root),'claude','registrar-pr',f'[encargo] PR listo {token}')
+        resultado=self.scan()
+        self.assertTrue(any('sin duplicar' in linea for linea in resultado),resultado)
+        self.assertEqual(self.messages(),[])
+        self.pages=[[pull(sha='b'*40)]]
+        self.scan()  # rescate: head sin registrar-pr sí avisa al PO
+        self.assertEqual(len(self.messages()),1)
+        self.assertIn('b'*40,self.messages()[0].text)
 
     def test_concurrencia_solo_entrega_un_aviso(self):
         results=[]
