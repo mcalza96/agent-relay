@@ -189,10 +189,15 @@ FINAL = SIN_ENTREGA | {"closed"}
 def recibos(root: str, ilegibles: list | None = None):
     """Único lector de `inbox/.lanzar/*.delivery`: (id, datos, ruta) por recibo legible.
 
-    `ilegibles`, si se pasa, recibe las rutas que no se pudieron interpretar:
-    el lector decide quién entrega, pero no calla el recibo roto.
+    PODA-LANZAR mueve los recibos terminales a `.lanzar/archivo/AAAA-MM/`: el
+    lector único decide mirar también el archivo, así el estado derivado no
+    cambia por podar. `ilegibles`, si se pasa, recibe las rutas que no se
+    pudieron interpretar: el lector decide quién entrega, pero no calla el
+    recibo roto.
     """
-    for path in sorted((Path(root) / ".lanzar").glob("*.delivery")):
+    vivos = Path(root) / ".lanzar"
+    rutas = list(vivos.glob("*.delivery")) + list((vivos / "archivo").rglob("*.delivery"))
+    for path in sorted(set(rutas)):
         try:
             datos = json.loads(path.read_text())
         except (OSError, ValueError):

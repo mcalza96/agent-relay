@@ -927,7 +927,9 @@ class BarridoCheckTest(unittest.TestCase):
         self.assertIn("check roto", errores.getvalue())
         # Antes se comprobaba `wake.sweep`/`wake.reap`; con el barrido en el
         # núcleo la aserción equivalente es que el archivo sí corrió.
-        archivo.assert_called_once_with(self.repo, tables=False)
+        # PODA-LANZAR (dueño 2026-11-26): citado 1:1 —
+        #   archivo.assert_called_once_with(self.repo, tables=False)
+        archivo.assert_called_once_with(self.repo, tables=True)
 
 
 class BarridoInstaladoTest(unittest.TestCase):
@@ -1109,7 +1111,9 @@ class BarridoEnCheckTest(unittest.TestCase):
               redirect_stdout(io.StringIO())):
             barrido.kick(self.root)
             barrido.kick(self.root)
-        archivo.assert_called_once_with(self.repo, tables=False)
+        # PODA-LANZAR (dueño 2026-11-26): citado 1:1 —
+        #   archivo.assert_called_once_with(self.repo, tables=False)
+        archivo.assert_called_once_with(self.repo, tables=True)
 
     def test_sweep_reciente_omite_el_kick_sin_segundo_despacho(self):
         """Una pasada reciente deja la marca y el kick posterior no despacha otra."""
@@ -1125,7 +1129,9 @@ class BarridoEnCheckTest(unittest.TestCase):
             self.assertEqual(barrido.main([self.repo]), 0)
             self.assertEqual(barrido.kick(self.root),
                              ["barrido reciente, se omite este"])
-        archivo.assert_called_once_with(self.repo, tables=False)
+        # PODA-LANZAR (dueño 2026-11-26): citado 1:1 —
+        #   archivo.assert_called_once_with(self.repo, tables=False)
+        archivo.assert_called_once_with(self.repo, tables=True)
 
 
 if __name__ == "__main__":
