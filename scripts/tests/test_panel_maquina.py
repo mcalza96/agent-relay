@@ -36,7 +36,7 @@ merges           0      0               espera p90    20 s   20 s           sesi
 devueltas        0      0               dura p50       1 m    1 m           dur p50       10 m   10 m
  rojo-dev        0      0               dura p90       2 m    2 m           modelo-x         1      1
  sin-rojo        0      0               rojos            1      1           one-shot   CIEGO (T-ONE-SHOT-2)
-1.ª pasada    100%   100%               flaky            1      1
+1.ª pasada    100%   100% ████████      flaky          ▲ 1    ▲ 1
                                         incremental      0      0
                                         completa         3      3
                                         cache            1      1
@@ -45,7 +45,7 @@ devueltas        0      0               dura p50       1 m    1 m           dur 
 FONDO           1h   hoy*               ATASCOS
 despertares      1      1               sin atascos
 ticks omit.      1      1
-CPU fondo        —CIEGO:costo-fondo
+CPU fondo        —  ciego
 
 relay panel · gestion · 16:00:00 · refresco 2 s · — ms CPU
 * costo-fondo cubre 0,1 h (retención del registro)"""
