@@ -85,8 +85,7 @@ class MergeRapidoTest(unittest.TestCase):
 
     def _corre(self, project, tip, comando, **kw):
         self.corridas.append((tip, comando))
-        sys.stdout.write("Ran 1 test in 0.001s\n\nOK\n")
-        return 0
+        return 0, "Ran 1 test in 0.001s\n\nOK\n"
 
     def _verde(self, tree, resultado="ok"):
         import gestion

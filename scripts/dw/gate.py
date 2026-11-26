@@ -16,8 +16,10 @@ import time
 from .nucleo import _ancestor, _commit, _link_modules, git
 from .origen import _registrar_gate  # re-export: cierre.py y registro.py lo importan de aquí
 from .fallos import _RAN_RE, _RESUMEN_RE, _fallos_unittest  # re-export: cierre.py lo importa de aquí
-from .rojo import (_correr_rojo_sin_fix, _m_p_compartidos, _responde_cache_rojo, _soltar_candado_rojo,  # re-export: los tests usan dw_gate.*
-                   _tomar_candado_rojo, _veredicto_rojo_reutilizable)
+from .rojo import (_correr_rojo_sin_fix, _cruza_completa_pre_fix, _m_p_compartidos,  # re-export: los tests usan dw_gate.*
+                   _responde_cache_rojo, _soltar_candado_rojo, _tomar_candado_rojo,
+                   _veredicto_rojo_reutilizable)
+from .fases import correr_fases, fases_comando  # PERF-29 M-634: antes en cierre.py
 
 
 GATE_LOCK = "/private/tmp/verificar-commit.lock"
@@ -36,10 +38,11 @@ GATES = "gates.jsonl"
 
 
 def verde(fila: dict, *, exige_conteo: bool = True) -> bool:
-    """Único predicado de verde; una completa sin conteo no sirve de caché (M-566)."""
+    """Único predicado de verde; sin conteo ni cruce pre-fix sirve de caché (M-566, R2)."""
     return (fila.get("resultado") in ("ok", "ok-incremental") and bool(fila.get("sha"))
             and not (exige_conteo and fila.get("modo", "completa") == "completa"
-                     and "tests" in fila and fila["tests"] is None))
+                     and "tests" in fila and fila["tests"] is None)
+            and not _cruza_completa_pre_fix(fila))
 
 
 def _gate_sabe_contar(project: str) -> bool:
@@ -52,11 +55,15 @@ def _filas_gate(project: str) -> list:
     """Filas del proyecto en gates.jsonl; único lector (solo lectura)."""
     import gestion
     nombre = os.path.basename(os.path.abspath(project))
-    ruta = os.path.join(gestion.raiz_gestion(project), ".sesiones", GATES)
+    raiz = gestion.raiz_gestion(project)
+    ruta = os.path.join(raiz, ".sesiones", GATES)
     try:
         with open(ruta, encoding="utf-8") as f:
-            return [f for f in (json.loads(l) for l in f if l.strip())
-                    if isinstance(f, dict) and f.get("proyecto") == nombre]
+            filas = [f for f in (json.loads(l) for l in f if l.strip())
+                     if isinstance(f, dict) and f.get("proyecto") == nombre]
+        for fila in filas:
+            fila.setdefault("gestion", raiz)  # en memoria: gates.jsonl no se reescribe
+        return filas
     except (OSError, ValueError):
         return []
 
@@ -242,7 +249,7 @@ def gate(project: str, sha: str, ticket: str | None = None, pr: int | None = Non
     MERGE-SIN-REGATE / GATE-BASE-REAL), `tree`, `fallos` (FAIL/ERROR o módulos
     si hay JUnit; [] si verde; None si no se identificaron), `clase` (GATE-COLA: prioridad en la cola),
     `espera_s`, `duracion_s`, `resultado` ok|rojo|tope, `carga_1m` al partir).
-    `espera_s` es lo que el pedido espero en la cola y `duracion_s` la corrida sola (QTEST-6 paso 7: antes la duración incluía la espera).
+    `espera_s` es lo esperado en la cola y `duracion_s` la corrida sola (QTEST-6 paso 7: antes la duración incluía la espera); entero, mínimo 1 para que una corrida real nunca registre 0.
     El registro es best-effort (ver `_registrar_gate`); con caché verde no corre la suite
     y, si recibe `etapa`, deja fila `cache` (cubre a la entrega).
     MERGE-ETAPAS: `etapa` (p. ej. "fusionado") marca la fila del gate que corre
@@ -266,7 +273,7 @@ def gate(project: str, sha: str, ticket: str | None = None, pr: int | None = Non
         # Sin etapa no se audita: 0 filas nuevas. Con etapa (entrega sobre un
         # árbol que ya pasó la completa) deja la fila `cache`.
         if etapa is not None:
-            fila.update(resultado="cache", fallos=[], espera_s=0, duracion_s=0,
+            fila.update(resultado="cache", fallos=[], espera_s=0, duracion_s=0, salida_por_hilo=True,
                         carga_1m=_carga_1m(), modo="completa", tests=None)
             _registrar_gate(project, fila)
         return tip  # mismo árbol ya verde: no se recompila
@@ -275,10 +282,10 @@ def gate(project: str, sha: str, ticket: str | None = None, pr: int | None = Non
     except OSError:
         carga = None
     t0 = time.monotonic()
-    resultado, fallos, politica, salida = "rojo", None, None, ""
+    resultado, fallos, politica, salida, fases = "rojo", None, None, "", {}
     try:
         try:
-            codigo, politica, salida = _verificar_gate(project, tip)
+            codigo, politica, salida = _verificar_gate(project, tip, fases=fases)
         except TopeExcedido:
             resultado = "tope"
             raise
@@ -302,9 +309,8 @@ def gate(project: str, sha: str, ticket: str | None = None, pr: int | None = Non
         fallos = []
     finally:
         total = time.monotonic() - t0
-        fila.update(fallos=fallos, espera_s=round(espera, 2),
-                    duracion_s=round(max(total - espera, 0.0)),
-                    resultado=resultado, carga_1m=carga, modo="completa")
+        fila.update(fallos=fallos, espera_s=round(espera, 2), duracion_s=max(1, round(total)), salida_por_hilo=True,
+                    resultado=resultado, carga_1m=carga, modo="completa", **({"fases": fases} if fases else {}))
         if politica is not None:
             resumen, avisos = politica
             if resumen is not None:
@@ -328,34 +334,31 @@ def gate(project: str, sha: str, ticket: str | None = None, pr: int | None = Non
     return tip
 
 
-def _verificar_gate(project: str, tip: str):
+def _verificar_gate(project: str, tip: str, fases=None):
     """(codigo, politica, salida): corre el gate y devuelve la salida combinada.
 
     No lanza por rojo (codigo != 0; el llamador decide con `fallos`); el
     TopeExcedido se propaga (el gate queda rojo por tope). Punto 6: la salida
     vuelve para identificar los módulos que fallaron (antes se imprimía y se
-    perdía); `gate()` la reemite tal cual por stdout.
+    perdía); `gate()` la reemite tal cual por stdout. GATE-SALIDA-POR-HILO: la
+    salida se toma del valor devuelto, nunca de un `redirect_stdout` de proceso
+    (dos gates en hilos se pisaban el `sys.stdout`).
     """
-    import contextlib
     import gestion, frontera  # import perezoso: el puente vive en frontera.py
-    import io
     tope = _tope_gate(project)
     comando = gestion.gate(project)
-    buf = io.StringIO()
-    with contextlib.redirect_stdout(buf):
-        if comando is None:
-            verifier = Path(project) / "scripts/verificar-commit.sh"
-            if not verifier.is_file():
-                raise ValueError('sin gate para el proyecto: declara gate = "<comando>" en .scrum.toml '
-                                 "o agrega scripts/verificar-commit.sh")
-            codigo, salida = _correr_con_tope(["bash", str(verifier), tip], project, None, tope)
-            if salida:
-                sys.stdout.write(salida)
-            politica = None
-        else:
-            codigo, politica = _correr_en_temporal(project, tip, comando, tope=tope, extra_env=frontera.entorno_duraciones(project),
-                                                   despues=lambda temporal: _politica_tests(project, temporal))
-    return codigo, politica, buf.getvalue()
+    if comando is None:
+        verifier = Path(project) / "scripts/verificar-commit.sh"
+        if not verifier.is_file():
+            raise ValueError('sin gate para el proyecto: declara gate = "<comando>" en .scrum.toml '
+                             "o agrega scripts/verificar-commit.sh")
+        codigo, salida = _correr_con_tope(["bash", str(verifier), tip], project, None, tope)
+        politica = None
+    else:
+        codigo, salida, politica = _correr_en_temporal(
+            project, tip, comando, tope=tope, extra_env=frontera.entorno_duraciones(project),
+            despues=lambda temporal: _politica_tests(project, temporal), fases=fases)
+    return codigo, politica, salida
 
 
 def _conteo_unittest(salida: str) -> dict | None:
@@ -602,9 +605,7 @@ def _gate_incremental(project: str, tip: str, modulos: list, base: str, ticket: 
     así el registro siempre corre completa aunque el árbol ya pasó incremental.
     Sin JUnit la fila trae `modulos`.
     """
-    import contextlib
     import gestion
-    import io
     import shlex
     import umbrales
     tip = _commit(project, tip)
@@ -634,11 +635,8 @@ def _gate_incremental(project: str, tip: str, modulos: list, base: str, ticket: 
     resultado, fallos, salida = "rojo", None, ""
     anterior = os.environ.get("PYTHONPATH")
     try:
-        buf = io.StringIO()
-        with contextlib.redirect_stdout(buf):
-            codigo = _correr_en_temporal(project, tip, shlex.join(argv), extra_env={
-                "PYTHONPATH": dirdesc + (os.pathsep + anterior if anterior else "")})
-        salida = buf.getvalue()
+        codigo, salida = _correr_en_temporal(project, tip, shlex.join(argv), extra_env={
+            "PYTHONPATH": dirdesc + (os.pathsep + anterior if anterior else "")})
         if salida:
             sys.stdout.write(salida)
         if codigo:
@@ -660,7 +658,7 @@ def _gate_incremental(project: str, tip: str, modulos: list, base: str, ticket: 
             "etapa": "incremental", "base": base, "modulos": modulos,
             "gate_base": gate_base,
             "espera_s": round(espera, 2),
-            "duracion_s": round(max(total - espera, 0.0)),
+            "duracion_s": max(1, round(total)), "salida_por_hilo": True,
             "resultado": resultado, "fallos": fallos, "carga_1m": carga,
             "modo": "incremental"}
         _anotar_conteo(fila, salida)
@@ -779,7 +777,7 @@ def _politica_tests(project: str, temporal: str):
 
 
 def _correr_en_temporal(project: str, tip: str, comando: str, preparar=None, tope: int | None = None,
-                        despues=None, extra_env=None):
+                        despues=None, extra_env=None, fases: dict | None = None):
     """Corre `comando` en un worktree temporal limpio de `tip` y lo retira.
 
     GATE-COLA rework3: la hija trae marca y no pide otro turno; el turno lo pone la cola.
@@ -787,8 +785,11 @@ def _correr_en_temporal(project: str, tip: str, comando: str, preparar=None, top
     Pasado el tope (argumento `tope`, o `gate_tope_s` de umbrales) mata el process group y lanza
     TopeExcedido: el gate queda rojo y nunca se guarda verde en la caché.
     `despues(temporal)` corre antes de retirar el temporal y su retorno viaja
-    con el código: sin `despues` devuelve el código; con `despues` devuelve
-    (código, retorno de `despues`)."""
+    con el código: devuelve `(código, salida)`; con `despues` devuelve
+    `(código, salida, retorno de despues)`. GATE-SALIDA-POR-HILO: la salida se
+    devuelve en vez de escribirse en `sys.stdout` (global al proceso): así cada
+    hilo se queda con la suya y el llamador decide si la reemite. Con `fases`,
+    `fases.correr_fases` cronometra cada fase."""
     if tope is None:
         tope = _tope_gate(project)
     base = tempfile.mkdtemp(prefix="gate-")
@@ -802,12 +803,11 @@ def _correr_en_temporal(project: str, tip: str, comando: str, preparar=None, top
         entorno["VERIFICAR_COMMIT_LOCK_DIR"] = os.path.join(base, "lock")
         entorno.update(extra_env or {})
         entorno["GATE_COLA_TURNO_HIJO"] = "1"  # la hija no pide otro turno
-        codigo, salida = _correr_con_tope(["sh", "-c", comando], temporal, entorno, tope)
-        if salida:
-            sys.stdout.write(salida)
+        pasos = fases_comando(comando) if fases is not None else None
+        codigo, salida = correr_fases(comando, lambda p: _correr_con_tope(["sh", "-c", p], temporal, entorno, tope), fases) if pasos is not None else _correr_con_tope(["sh", "-c", comando], temporal, entorno, tope)
         if despues is None:
-            return codigo
-        return codigo, despues(temporal)
+            return codigo, salida
+        return codigo, salida, despues(temporal)
     finally:
         subprocess.run(["git", "-C", project, "worktree", "unlock", temporal], capture_output=True)
         try:
@@ -1134,8 +1134,8 @@ def _prs_tras_verde(project: str, sha: str) -> tuple:
         return None, []
     exige = _gate_sabe_contar(project)
     ultimo = next((f["sha"] for f in _filas_gate(project)
-                   if f.get("etapa") is None and verde(f, exige_conteo=exige)
-                   and f.get("tree") == arbol), None)
+                   if f.get("tree") == arbol and f.get("etapa") is None
+                   and verde(f, exige_conteo=exige)), None)
     try:
         if ultimo:
             subjects = git(project, "log", "--merges", "--format=%s",

@@ -157,8 +157,7 @@ class SeleccionTest(unittest.TestCase):
             raise AssertionError(f"git inesperado: {a!r}")
 
         def corre(*_a, **_k):
-            print("Ran 1 test in 0.001s\n\nOK\n")
-            return 0
+            return 0, "Ran 1 test in 0.001s\n\nOK\n"
 
         filas = []
         with patch.object(dw_gate, "git", side_effect=git), \

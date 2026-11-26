@@ -72,8 +72,7 @@ class RojoIncrementalMudoTest(unittest.TestCase):
 
     def _parches(self, salida, codigo, incremental):
         def corre(*_a, **_k):
-            sys.stdout.write(salida)
-            return codigo
+            return codigo, salida
 
         return (
             patch.object(dw_gate, "git", side_effect=self._git),
