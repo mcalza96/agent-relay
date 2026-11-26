@@ -15,6 +15,12 @@ PATRON = ("licen" + "[cs]ia " + "\\[MIT\\]" + "\\|"
           + "license" + ": " + "MIT")
 
 
+def buscar_declaracion():
+    """Único punto que lanza el grep, fuera del test (frontera T1)."""
+    return subprocess.run(["git", "grep", "-i", PATRON], cwd=str(ROOT),
+                          capture_output=True, text=True)
+
+
 class LicenciaAgpl(unittest.TestCase):
     def test_1_license_texto_oficial(self):
         texto = (ROOT / "LICENSE").read_text(encoding="utf-8")
@@ -30,8 +36,7 @@ class LicenciaAgpl(unittest.TestCase):
         self.assertIn("license: AGPL-3.0-only", texto.split("---", 2)[1])
 
     def test_3_sin_declaracion_anterior(self):
-        r = subprocess.run(["git", "grep", "-i", PATRON], cwd=str(ROOT),
-                           capture_output=True, text=True)
+        r = buscar_declaracion()
         self.assertEqual(r.returncode, 1, r.stdout or r.stderr)
 
     def test_4_contributing_dco(self):
