@@ -523,8 +523,41 @@ def _retirar_linea(root: str, ln: dict, estado: dict, *, forzado: bool,
 
 
 
-def close_line(root: str, name: str, integrated_sha: str, db_path: str, synchronize: bool = False) -> dict:
+def _vivos_tras_head(root: str, name: str, project: str, pr_head: str | None) -> list[str]:
+    """Pedidos vivos de `name` cuyo trabajo NO está en el head de la PR mergeada.
+
+    Lo que la PR integró tiene `linea_integrada` ancestro de `pr_head`; un pedido
+    lanzado después sigue vivo (sesión del dev, sin integrar) y no aparece en ese
+    head. Esos pedidos no se cierran con el merge: la línea queda abierta para su
+    entrega (decisión del dueño 2026-11-26: «mergear respeta pedidos vivos»).
+    """
+    if not pr_head:
+        return []
+    import pr_watch
+    vivos = pr_watch.pedidos_vivos_por_linea(root).get(name, [])
+    if not vivos:
+        return []
+    por_id = {d.get("id"): d for d in _line_requests(root, name)}
+    tras = []
+    for entry in vivos:
+        pid = entry.get("id")
+        if not pid:
+            continue
+        recibo = por_id.get(pid, entry)
+        integrada = recibo.get("linea_integrada")
+        if integrada and _ancestor(project, integrada, pr_head):
+            continue  # integrado en la PR: se cierra con ella
+        tras.append(pid)
+    return tras
+
+
+def close_line(root: str, name: str, integrated_sha: str, db_path: str, synchronize: bool = False,
+               *, pr_head: str | None = None) -> dict:
     """Tras el merge del PR de la línea: cierra cada pedido integrado y retira la línea.
+
+    Con `pr_head` (camino de `mergear`), cierra SOLO lo que la PR integró. Si la
+    línea tiene pedidos vivos lanzados después de ese head, deja la línea abierta
+    para ellos y no los cierra; `cierre._cerrar_merge_linea` avisa al PM.
 
     M-154: sin suites (el gate único corrió en registrar-pr). Todas las
     validaciones baratas (SHA, estado) van antes de cualquier trabajo
@@ -553,8 +586,29 @@ def close_line(root: str, name: str, integrated_sha: str, db_path: str, synchron
         raise ValueError(f"--integrado {sha[:12]} no está en main: usa un SHA de main que contenga "
                          "el merge (el tip actual o un ancestro posterior al merge) y repite el cierre")
     pending = _line_requests(root, name)
-    closed = [_cierre.close(root, d["id"], sha, db_path)["id"] for d in pending if d.get("linea_integrada")]
-    left = [d["id"] for d in pending if not d.get("linea_integrada")]
+    vivos_tras = _vivos_tras_head(root, name, project, pr_head)
+
+    def en_pr(dato: dict) -> bool:
+        """Lo que la PR integró: sin head registrado se cierra todo como siempre."""
+        if not pr_head:
+            return True
+        integrada = dato.get("linea_integrada")
+        return bool(integrada) and _ancestor(project, integrada, pr_head)
+
+    closed = [_cierre.close(root, d["id"], sha, db_path)["id"]
+              for d in pending if en_pr(d) and d.get("id") not in vivos_tras]
+    left = [d["id"] for d in pending if not en_pr(d) or d.get("id") in vivos_tras]
+    if vivos_tras:
+        # LINEA-PEDIDOS-VIVOS: el merge respeta los pedidos lanzados después del
+        # head de la PR. No se retira la línea: sigue abierta para su entrega.
+        with inbox.launch_lock(root):
+            actual = json.loads(path.read_text())
+            if actual.get("status") != "open":
+                raise ValueError("la línea cambió durante el cierre parcial")
+            actual.update(cerrados=closed, sin_integrar=left, vivos=vivos_tras)
+            escribir_estado(str(path), actual)
+        return dict(actual, status="open", cerrados=closed,
+                    sin_integrar=left, vivos=vivos_tras)
     with inbox.launch_lock(root):
         directory = ln["directory"]
         if Path(directory).exists():
