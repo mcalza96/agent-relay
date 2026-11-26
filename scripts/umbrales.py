@@ -40,6 +40,19 @@ MIN_POR_HORA = 60
 # tope de cadencia del job, no un umbral que un proyecto pueda sobrescribir.
 barrido_intervalo_s = 120
 
+# BARRIDO-MAQUINA (decision del dueno 2026-11-24, "hazlo con tus recomendaciones";
+# P y minimo aprobados por el dueno 2026-11-26 05:3x): presupuesto `P` de una
+# pasada y piso por proyecto con trabajo. Del perfil medido en el ticket: una
+# pasada normal tarda 148-182 s, el reap 0,4-6,1 s y la pasada colgada de 754 s
+# es la que hay que cortar. Con P=300 un proyecto solo agota una pasada normal,
+# el outlier vence y se anota; con tres proyectos con trabajo el reparto inicial
+# es de 100 s y lo que uno no usa pasa a los siguientes. El piso de 60 s evita
+# que un proyecto con trabajo quede en cero. Viven aqui, fuera de POR_DEFECTO,
+# por la misma razon que el intervalo: son topes de la maquina, no umbrales que
+# un proyecto pueda sobrescribir.
+barrido_presupuesto_s = 300
+barrido_cuota_minima_s = 60
+
 # CONFIRMACION-ARRANQUE (WAKE-ARRANQUE, decision wake-agnostico 2026-11-21):
 # tras `enviar`, el nucleo consulta `estado(sid)` hasta `arranque_espera_s`;
 # si la sesion no queda `ocupada`, reintenta `enviar` una sola vez con la
