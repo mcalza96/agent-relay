@@ -2,16 +2,10 @@
 """Cola visible de gates: encolar sin bloquear; solo el fondo drena por prioridad.
 
 `entregar`, `registrar-pr` y el regate de `mergear` encolan en `<gestion>/.sesiones/
-gate-cola.jsonl` y vuelven. Cada pedido corre en su hijo (`ejecutar <gestion> <id>`)
-hasta `gate_concurrencia`; el padre cosecha `(estado, detalle)`, llama a `_terminar`/
-`_avisar` y reclama el siguiente, sin barrera por lotes.
-
-`NIVEL` es la unica tabla de prioridad (merge > registro > entrega, `bug` primero);
-sin duplicados por (sha, etapa) vivo; fila de `gates.jsonl` y aviso salen del mismo punto.
-Dos niveles (SUITE-AL-MERGEAR): entrega y registro = seleccion sobre el head exacto,
-la completa en mergear, sin gate post-merge. Turno unico (SUITE-UNA-VEZ): la completa
-la corre solo el gate, una vez por arbol; `con_turno` el tope, `reclamar_turno` el guard.
-Un pedido con dueno muerto queda `interrumpido` y se re-encola una vez. Solo stdlib.
+gate-cola.jsonl` y vuelven; cada pedido corre en su hijo y el padre cosecha el
+veredicto sin barrera por lotes. `NIVEL` es la única tabla de prioridad, sin
+duplicados por (sha, etapa) vivo. Entrega y registro corren la selección sobre
+el head exacto; la completa va en mergear. Turno único: una completa por árbol.
 """
 from __future__ import annotations
 
@@ -594,7 +588,7 @@ def _ejecutar_entrega(pedido: dict) -> tuple:
                                pr=pedido.get("pr"),
                                gate_base=pedido.get("gate_base"),
                                clase=pedido.get("clase") or "mejora",
-                               espera=pedido.get("espera_s", 0.0))
+                               espera=pedido.get("espera_s", 0.0), regate=pedido.get("regate"))
     except dw_gate.TopeExcedido as exc:
         return "tope", str(exc)
     except ValueError as exc:
@@ -605,10 +599,8 @@ def _ejecutar_entrega(pedido: dict) -> tuple:
 
 
 def _ejecutar_registro(pedido: dict) -> tuple:
-    """Gate de registro + recibo con pr/pr_head (dw.registro); rojo no registra.
-
-    SUITE-AL-MERGEAR: el registro despacha la selección de la entrega sobre el
-    head exacto; la completa va en mergear. El freno corre con `pedido["root"]`.
+    """Gate de registro + recibo (dw.registro); rojo no registra. La completa
+    va en mergear; el freno corre con `pedido["root"]`.
     """
     import pr_watch, despliegue, focus, status
     from dw import gate as dw_gate
@@ -623,14 +615,16 @@ def _ejecutar_registro(pedido: dict) -> tuple:
     resultado, nota = status.frenar(project, head, pedido["root"], main, pedido.get("estado_ok"))
     if resultado != "ok": return resultado, nota
     pr = pedido.get("pr")
+    regate = pedido.get("regate")
     try:
-        sel = dw_gate._seleccion_gate(project, main, head, pr)
+        sel = ("completa", f"regate: {regate}") if regate else dw_gate._seleccion_gate(project, main, head, pr)
+        dw_gate.verificar_head(pedido)  # GATE-FAIL-FAST: tras la selección
         kw = dict(ticket=entry.get("ticket"), pr=pr, gate_base=main,
                   clase=focus.clase_ticket(_ruta_ticket(entry)), espera=pedido.get("espera_s", 0.0))
         if sel[0] == "incremental":
             dw_gate._gate_incremental(project, head, sel[2], sel[1], **kw)
         else:
-            dw_gate.gate(project, head, motivo=nota, **kw)
+            dw_gate.gate(project, head, motivo=nota, regate=regate, **kw)
     except dw_gate.TopeExcedido as exc:
         return "tope", str(exc)
     except ValueError as exc:
@@ -638,15 +632,16 @@ def _ejecutar_registro(pedido: dict) -> tuple:
                         f"{head[:12]} ({exc}). Corrige y vuelve a registrar")
     reciente = pr_watch.pull_identity(project, pr)
     if reciente["pr_head"] != head:
+        with contextlib.suppress(dw_gate.HeadMovido):
+            dw_gate.verificar_head(pedido, actual=reciente["pr_head"])
         return "error", (f"el head del PR #{pr} cambió durante el gate ({head[:12]} → "
                          f"{reciente['pr_head'][:12]}); repite registrar-pr; no se registra")
-    vigente = dw_registro.completar(
+    dw_registro.completar(
         pedido["root"], pedido["request_id"], pr=pr, observado=observado,
         data=pedido["data"], reciente=reciente, base=main,
         cupo=despliegue.cupo(project),
         cambia_matriz=dw_registro._exigir_adapters_en_files(entry, project, main, head),
         excepcion=pedido.get("excepcion"))
-    _ = vigente
     return "ok", ""
 
 
@@ -696,8 +691,10 @@ def _ejecutar_merge(pedido: dict) -> tuple:
 
 def _ejecutar(pedido: dict) -> tuple:
     """Corre un pedido reclamado; devuelve (estado, detalle). Nunca lanza."""
+    from dw import gate as dw_gate
     tipo = pedido.get("tipo")
     try:
+        dw_gate.verificar_head(pedido)  # antes de cada fase; el cupo se libera al volver
         if tipo == "entrega":
             return _ejecutar_entrega(pedido)
         if tipo == "registro":
@@ -705,6 +702,8 @@ def _ejecutar(pedido: dict) -> tuple:
         if tipo == "merge":
             return _ejecutar_merge(pedido)
         return "error", f"tipo de gate desconocido: {tipo!r}"
+    except dw_gate.HeadMovido as exc:
+        return "reemplazado", str(exc)
     except Exception as exc:
         return "error", str(exc).strip().splitlines()[0] if str(exc).strip() else "error"
 
