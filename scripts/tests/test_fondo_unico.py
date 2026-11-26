@@ -425,6 +425,15 @@ class PluginMarcaSpawnTest(unittest.TestCase):
         self.assertIn('return {\n  id: "scrum-kanban-agents.inbox",', src)
         src = src.replace('return {\n  id: "scrum-kanban-agents.inbox",',
                           'return {\n  wake,\n  id: "scrum-kanban-agents.inbox",')
+        # Reloj inyectado SOLO en la copia: el debounce de 2 s de producción
+        # se vuelve parámetro. La regla (debeDespertar/marcarCorreo) no cambia.
+        self.assertIn("  }, 2000));", src)
+        src = src.replace("  }, 2000));",
+                          "  }, globalThis.__WAKE_DEBOUNCE_MS ?? 2000));")
+        # Evento: la copia avisa cuando el callback terminó, sin dormir 2,2 s.
+        self.assertIn("timers.delete(m[1]);", src)
+        src = src.replace("timers.delete(m[1]);",
+                          "timers.delete(m[1]); globalThis.__wakeListo = true;")
         ruta = os.path.join(self.tmp.name, nombre)
         with open(ruta, "w", encoding="utf-8") as f:
             f.write(src)
@@ -432,9 +441,13 @@ class PluginMarcaSpawnTest(unittest.TestCase):
 
     def _correr(self, modulo, buzon):
         script = (
+            "globalThis.__WAKE_DEBOUNCE_MS = 0;\n"
             "const m = await import(%r);\n"
             "m.default.wake(%r);\n"
-            "await new Promise(r => setTimeout(r, 2200));\n"
+            "const fin = Date.now() + 500;\n"
+            "while (!globalThis.__wakeListo && Date.now() < fin) "
+            "await new Promise(r => setTimeout(r, 1));\n"
+            "if (!globalThis.__wakeListo) { console.error('wake no corrio en el tope de 500 ms'); process.exit(2); }\n"
             "console.log(JSON.stringify({ spawns: (globalThis.__spawns || []).length }));\n"
         ) % (modulo, buzon + ".md")
         done = subprocess.run(["node", "--input-type=module", "-e", script],

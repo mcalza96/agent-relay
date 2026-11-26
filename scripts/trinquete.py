@@ -6,6 +6,8 @@
                                               test in <list> no longer fails (remove it, so it
                                               cannot come back), or if the suite never reached
                                               its summary
+    trinquete.py suite --junit <ruta> <list>  same, reading failures from a JUnit XML instead of
+                                              a log with regexes (runner-agnostic)
 
 <list> is versioned with the code (e.g. scripts/fallos-conocidos.txt): one test name per line,
 blank lines and `#` comments ignored. The gate reads it from the commit under test, and checks it
@@ -21,6 +23,8 @@ every PM closed with «the failures are someone else's». With nine red, a tenth
 import argparse
 import re
 import sys
+
+from dw.fallos import _leer_junit_xml  # único lector del JUnit, compartido con el gate
 
 NODE_FAIL = r"^\s*✖ (.*?)(?: \([0-9.]+m?s\))?$"
 NODE_SUMMARY = r"^ℹ tests [0-9]+"
@@ -61,8 +65,9 @@ def main(argv=None):
     pl.add_argument("list")
     pl.add_argument("parent")
     ps = sub.add_parser("suite")
-    ps.add_argument("log")
-    ps.add_argument("list")
+    ps.add_argument("log", nargs="?")
+    ps.add_argument("list", nargs="?")
+    ps.add_argument("--junit", metavar="RUTA")
     ps.add_argument("--fail-re", default=NODE_FAIL)
     ps.add_argument("--summary-re", default=NODE_SUMMARY)
     a = p.parse_args(argv)
@@ -71,11 +76,22 @@ def main(argv=None):
         added = known(a.list) - known(a.parent)
         return reject("the known-failures list can only shrink; this commit adds:", added) if added else 0
 
-    with open(a.log, encoding="utf-8", errors="replace") as f:
-        log = ANSI.sub("", f.read())
-    if not re.search(a.summary_re, log, re.M):
-        return reject("the suite never reached its summary; rejected. Last lines:", log.splitlines()[-5:])
-    fails, ok = failing(log, a.fail_re), known(a.list)
+    if a.junit:
+        lista = a.list or a.log
+        if not lista:
+            p.error("suite --junit necesita la lista de fallos conocidos")
+        resumen, aviso = _leer_junit_xml(a.junit)
+        if resumen is None:
+            return reject(f"the suite never reached its summary; {aviso}", [])
+        fails, ok = set(resumen["nombres"]), known(lista)
+    else:
+        if not a.log or not a.list:
+            p.error("suite necesita <log> y <list> (o --junit)")
+        with open(a.log, encoding="utf-8", errors="replace") as f:
+            log = ANSI.sub("", f.read())
+        if not re.search(a.summary_re, log, re.M):
+            return reject("the suite never reached its summary; rejected. Last lines:", log.splitlines()[-5:])
+        fails, ok = failing(log, a.fail_re), known(a.list)
     if fails - ok:
         return reject("new failures, not in the known-failures list:", fails - ok)
     if ok - fails:

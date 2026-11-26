@@ -312,6 +312,32 @@ def _idle(root: str, entry: dict, db_path: str) -> None:
 
 
 
+def _detener(root: str, entry: dict) -> None:
+    """Interrumpe el turno del dev por el puerto y relee el estado una sola vez.
+
+    El núcleo no nombra harnesses: la identidad y el id salen del lanzamiento y
+    todo pasa por `harness.cargar(...).crear(root)`. Sin esperas ni umbrales: si
+    tras interrumpir la sesión sigue ocupada, o el puerto no declara
+    `INTERRUMPIR`, falla con un mensaje que manda repetir; nunca se señala un
+    pid a mano.
+    """
+    import harness
+    nombre, sid = entry.get("harness") or "opencode", entry["session"]
+    try:
+        port = harness.cargar(ADAPTERS, nombre).crear(root)
+        port.interrumpir(sid)
+        estado = port.estado(sid)["estado"]
+    except harness.NoSoportado as exc:
+        raise ValueError(
+            f"no se pudo detener la sesión {sid} del pedido {entry['id']}: "
+            f"el harness no soporta interrumpir ({exc}); repite") from exc
+    if estado == "ocupada":
+        raise ValueError(
+            f"no se pudo detener la sesión {sid} del pedido {entry['id']}: "
+            "sigue ocupada tras interrumpirla; repite")
+
+
+
 def _integrated(entry: dict, sha: str, tip: str) -> None:
     result = subprocess.run(["git", "-C", entry["project"], "merge-base", "--is-ancestor", tip, sha],
                             capture_output=True)
