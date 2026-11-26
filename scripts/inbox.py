@@ -1022,7 +1022,13 @@ def _vigilancia(root: str, gestion: str, today: datetime.datetime, estado: dict,
 
 
 def _devs_corriendo(root: str, db=None) -> dict:
-    """pm -> [tickets] con sesion ocupada según el puerto (registros de lanzamiento)."""
+    """pm -> [tickets] con dev vivo: puerto ocupado o proceso en su worktree.
+
+    LINEA-QUIETA-DEV-VIVO: el puerto dice 'inactiva' mientras el `run` sigue vivo.
+    La vida del proceso sale del registro existente (`wake_nucleo`, una lectura
+    de lsof por el directory del pedido): sin `ps` nuevo y sin tocar `lanzar.py`.
+    """
+    import wake_nucleo  # diferido: wake_nucleo importa inbox
     corriendo: dict = {}
     try:
         registros = launch_records(root)
@@ -1030,7 +1036,10 @@ def _devs_corriendo(root: str, db=None) -> dict:
         return corriendo
     for e in registros:
         sid = e.get("session")
-        if sid and _estado_puerto(root, sid) == "ocupada":
+        directorio = e.get("directory")
+        if sid and (_estado_puerto(root, sid) == "ocupada"
+                    or (directorio and os.path.isdir(directorio)
+                        and wake_nucleo.procesos_en_worktree(directorio))):
             corriendo.setdefault(e.get("pm") or "?", []).append(e.get("ticket") or "?")
     return corriendo
 
