@@ -83,6 +83,21 @@ def matriz(proyecto):
     return estados
 
 
+def junit(proyecto):
+    """Ruta relativa del JUnit declarado, o None si la capacidad no está declarada.
+
+    Reemplaza al lector de `gestion.py`: una ruta absoluta o con `..` es un
+    error de configuración (el reporte debe vivir dentro del árbol del gate).
+    """
+    registro = matriz(proyecto)["resultados"]
+    if registro["estado"] != "declarada":
+        return None
+    valor = registro["valores"].get("junit")
+    if valor and (os.path.isabs(valor) or ".." in valor.split("/")):
+        raise ValueError(f"junit debe ser relativo dentro del árbol del gate: {valor!r}")
+    return valor or None
+
+
 def _detalle(registro):
     estado = registro["estado"]
     if estado == "pendiente":

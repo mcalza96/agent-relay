@@ -86,7 +86,7 @@ class SalidaPorHiloTest(unittest.TestCase):
         salida = "Ran 7 tests in 0.001s\n\nOK\n"
         capturado = io.StringIO()
         with patch.object(dw_gate, "_verificar_gate", return_value=(0, None, salida)), \
-             patch.object(dw_gate, "_gate_sabe_contar", return_value=False), \
+             patch.object(dw_gate, "_declara_resultados", return_value=False), \
              patch.object(dw_gate, "_registrar_gate", side_effect=lambda *a: None), \
              patch.object(dw_gate, "_guardar_log", side_effect=lambda *a: None), \
              contextlib.redirect_stdout(capturado):
@@ -243,7 +243,7 @@ class FilaSalidaPorHiloTest(unittest.TestCase):
         registrada = []
         salida = "Ran 7 tests in 0.001s\n\nOK\n"
         with patch.object(dw_gate, "_verificar_gate", return_value=(0, None, salida)), \
-             patch.object(dw_gate, "_gate_sabe_contar", return_value=False), \
+             patch.object(dw_gate, "_declara_resultados", return_value=False), \
              patch.object(dw_gate, "_registrar_gate",
                           side_effect=lambda _p, fila: registrada.append(dict(fila))), \
              patch.object(dw_gate, "_guardar_log", side_effect=lambda *_a: None), \
