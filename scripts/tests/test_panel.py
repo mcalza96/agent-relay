@@ -69,8 +69,8 @@ class Base(unittest.TestCase):
              "modo": "cache"},
         ])
         self.escribir("metricas", [
-            {"inicio": ancla, "rol": "pm"},
-            {"inicio": self.iso(970), "rol": "dev", "gen_ai.request.model": "modelo-x",
+            {"inicio": ancla, "rol": "pm", "fin": ancla},
+            {"inicio": self.iso(20), "rol": "dev", "gen_ai.request.model": "modelo-x",
              "duracion_s": 600},
         ])
         self.escribir("costo-fondo", [
