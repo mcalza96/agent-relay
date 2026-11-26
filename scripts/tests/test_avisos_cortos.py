@@ -57,7 +57,7 @@ class AvisosCortosTest(unittest.TestCase):
         self.data = {"pr_repo": "owner/app", "pr": 7, "pr_head": HEAD, "commit": HEAD}
 
     def _roles(self, po, tecnica):
-        cfg = self.root / ".agent-relay" / "config.toml"
+        cfg = self.root / ".agent-relay" / "proyecto.toml"
         cfg.parent.mkdir(exist_ok=True)
         cfg.write_text(f'[roles.po]\nbuzon = "{po}"\n'
                        f'[roles.tecnica]\nbuzon = "{tecnica}"\n', encoding="utf-8")

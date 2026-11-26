@@ -37,7 +37,7 @@ class ResolucionDesdeGestionTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             gestion = os.path.join(tmp, "gestion")
             os.makedirs(os.path.join(gestion, ".agent-relay"))
-            with open(os.path.join(gestion, ".agent-relay", "config.toml"),
+            with open(os.path.join(gestion, ".agent-relay", "proyecto.toml"),
                       "w", encoding="utf-8") as f:
                 f.write('[roles.po]\nbuzon = "claude"\n')
             cwd_ajeno = os.path.join(tmp, "cwd-ajeno")

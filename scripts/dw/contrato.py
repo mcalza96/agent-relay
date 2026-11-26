@@ -44,34 +44,49 @@ SIN = {
 
 TABLA_RENUNCIA = "gate_sin"
 TABLA_PROYECTO = "project"  # JUNIT-TABLA: tabla, no clave; sus claves valen como si fueran raíz
+# Enmienda 19:4x: único archivo de configuración y único lugar que lo abre.
+RUTA_CONFIG = ".agent-relay/proyecto.toml"
+RUTA_RESERVA = ".scrum.toml"
+NOMBRES = (RUTA_CONFIG, RUTA_RESERVA)
 # VEREDICTO-UN-JUEZ: claves que una capacidad acepta sin exigirlas para quedar declarada.
 OPCIONALES = {"resultados": ("fallos_conocidos",)}
 
 CLAVES = frozenset(c for grupo in (CAPACIDADES, OPCIONALES) for claves in grupo.values() for c in claves)
 
 
-def leer(proyecto):
-    """Único lugar que lee la configuración. Sin archivo o TOML roto: vacío.
+def ruta(proyecto):
+    """Archivo de configuración vigente, o None si no hay ninguno.
 
-    Manda `.agent-relay/proyecto.toml`; si no existe se lee `.scrum.toml`
-    con aviso (compatibilidad hasta que ROLES-CONFIG lo borre). Las claves
-    bajo `[project]` valen como raíz (JUNIT-TABLA).
+    El nombre del archivo (y el de la reserva) se decide solo aquí: nadie más
+    conoce `.scrum.toml` como fuente de configuración del proyecto.
     """
-    for nombre in (".agent-relay/proyecto.toml", ".scrum.toml"):
-        ruta = os.path.join(proyecto, nombre)
-        if not os.path.isfile(ruta):
-            continue
-        if nombre != ".agent-relay/proyecto.toml":
-            print(f"[aviso] .agent-relay/proyecto.toml no existe; leyendo {nombre} ({ruta}).",
-                  file=sys.stderr)
-        try:
-            with open(ruta, "rb") as f:
-                datos = tomllib.load(f)
-        except (OSError, tomllib.TOMLDecodeError):
-            return {}
-        tabla = datos.get(TABLA_PROYECTO)
-        return {**tabla, **datos} if isinstance(tabla, dict) else datos
-    return {}
+    for nombre in NOMBRES:
+        candidato = os.path.join(proyecto, nombre)
+        if os.path.isfile(candidato):
+            return candidato
+    return None
+
+
+def leer(proyecto):
+    """Único lugar que abre la configuración. Sin archivo o TOML roto: vacío.
+
+    Manda `RUTA_CONFIG`; si no existe se lee la reserva con aviso. `.agent-relay/config.toml`
+    ya no se crea ni se lee: solo se nombra en el aviso para orientar la migración.
+    Las claves bajo `[project]` valen como raíz (JUNIT-TABLA).
+    """
+    origen = ruta(proyecto)
+    if origen is None:
+        return {}
+    if not origen.endswith(RUTA_CONFIG):
+        print(f"[aviso] {RUTA_CONFIG} (antes .agent-relay/config.toml) no existe; "
+              f"leyendo {RUTA_RESERVA} ({origen}).", file=sys.stderr)
+    try:
+        with open(origen, "rb") as f:
+            datos = tomllib.load(f)
+    except (OSError, tomllib.TOMLDecodeError):
+        return {}
+    tabla = datos.get(TABLA_PROYECTO)
+    return {**tabla, **datos} if isinstance(tabla, dict) else datos
 
 
 def estado_declarada(valores):
