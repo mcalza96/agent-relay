@@ -69,6 +69,7 @@ class ArchivadoConcurrenteTest(unittest.TestCase):
                                return_value=types.SimpleNamespace(crear=lambda _r: object())),
                   patch.object(barrido.despertar, 'despertar', return_value=(0, None)),
                   patch.object(barrido.vigilar, 'ciclo'),
+                  patch.object(barrido, '_avisar_restos', return_value=[]),
                   contextlib.redirect_stdout(io.StringIO())):
                 self.assertEqual(barrido.main([temp]), 0)
             self.assertEqual(archivar.main([temp]),0)

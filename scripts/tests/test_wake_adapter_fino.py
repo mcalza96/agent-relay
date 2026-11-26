@@ -42,6 +42,9 @@ import wake_nucleo  # noqa: E402
 
 puerto_opencode = wake._puerto_mod()
 
+# Candado global: recorre adapters/ y scripts/; el gate incremental lo corre siempre.
+CANDADO_GLOBAL = True
+
 
 def _cargar_falso():
     spec = importlib.util.spec_from_file_location(

@@ -900,6 +900,7 @@ class BarridoCheckTest(unittest.TestCase):
                                 return_value=types.SimpleNamespace(crear=lambda _r: object())),
               mock.patch.object(barrido.despertar, "despertar", return_value=(0, None)),
               mock.patch.object(barrido.vigilar, "ciclo"),
+              mock.patch.object(barrido, "_avisar_restos", return_value=[]),
               mock.patch.object(barrido.archivar, "archive", return_value=[])):
             for _ in range(2):
                 # Cada pasada es una cadencia distinta: la marca la pone
@@ -919,6 +920,7 @@ class BarridoCheckTest(unittest.TestCase):
                                 return_value=types.SimpleNamespace(crear=lambda _r: object())),
               mock.patch.object(barrido.despertar, "despertar", return_value=(0, None)),
               mock.patch.object(barrido.vigilar, "ciclo"),
+              mock.patch.object(barrido, "_avisar_restos", return_value=[]),
               mock.patch.object(barrido.archivar, "archive", return_value=[]) as archivo,
               redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as errores):
             self.assertEqual(barrido.main([self.repo]), 0)
@@ -1070,6 +1072,7 @@ class BarridoEnCheckTest(unittest.TestCase):
                                 return_value=types.SimpleNamespace(crear=lambda _r: object())),
               mock.patch.object(barrido.despertar, "despertar", return_value=(0, None)),
               mock.patch.object(barrido.vigilar, "ciclo"),
+              mock.patch.object(barrido, "_avisar_restos", return_value=[]),
               mock.patch.object(barrido.archivar, "archive", return_value=[]),
               redirect_stdout(io.StringIO())):
             self.assertEqual(barrido.main([self.repo]), 0)
@@ -1101,6 +1104,7 @@ class BarridoEnCheckTest(unittest.TestCase):
                                 return_value=types.SimpleNamespace(crear=lambda _r: object())),
               mock.patch.object(barrido.despertar, "despertar", return_value=(0, None)),
               mock.patch.object(barrido.vigilar, "ciclo"),
+              mock.patch.object(barrido, "_avisar_restos", return_value=[]),
               mock.patch.object(barrido.archivar, "archive", return_value=[]) as archivo,
               redirect_stdout(io.StringIO())):
             barrido.kick(self.root)
@@ -1115,6 +1119,7 @@ class BarridoEnCheckTest(unittest.TestCase):
                                 return_value=types.SimpleNamespace(crear=lambda _r: object())),
               mock.patch.object(barrido.despertar, "despertar", return_value=(0, None)),
               mock.patch.object(barrido.vigilar, "ciclo"),
+              mock.patch.object(barrido, "_avisar_restos", return_value=[]),
               mock.patch.object(barrido.archivar, "archive", return_value=[]) as archivo,
               redirect_stdout(io.StringIO())):
             self.assertEqual(barrido.main([self.repo]), 0)
