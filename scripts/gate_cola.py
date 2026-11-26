@@ -637,7 +637,7 @@ def _ejecutar_registro(pedido: dict) -> tuple:
         pedido["root"], pedido["request_id"], pr=pr, observado=observado,
         data=pedido["data"], reciente=reciente, base=main,
         cupo=despliegue.cupo(project),
-        cambia_matriz=dw_registro._exigir_adapters_en_files(entry, project, main, head),
+        cambia_matriz=dw_registro._cambia_matriz_harness(project, main, head),
         excepcion=pedido.get("excepcion"))
     return "ok", ""
 

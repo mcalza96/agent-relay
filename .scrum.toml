@@ -4,3 +4,8 @@
 # vive en .agent-relay/proyecto.toml; [roles] es dato de la instalación y
 # vive en su .agent-relay/config.toml. Reserva del candado 4 (M-1511).
 gestion = "/Users/mcalzadilla/agent-relay-gestion"
+gate = "python3 adapters/gate/python_unittest.py correr --junit reports/junit.xml -- discover -s scripts/tests"
+junit = "reports/junit.xml"
+rojo = "python3 adapters/gate/python_unittest.py rojo {tests}"
+tests_glob = "scripts/tests/test_*.py"
+merge_autoriza = ["po", "tecnica"]

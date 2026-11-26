@@ -121,11 +121,14 @@ class RojoSinFixTest(unittest.TestCase):
         self.assertNotIn("discover", comando)
 
     def test_clasifica_tests_de_varios_lenguajes(self):
-        tests = ["scripts/tests/x.py", "test_a.py", "a_test.go", "lib/a.test.ts", "b.spec.js",
-                 "src/__tests__/c.js", "FooTest.java", "a_spec.rb", "spec/x.rb"]
-        produccion = ["src/a.py", "lib/a.ts", "contest.py", "latest.go", "README.md"]
-        self.assertEqual([p for p in tests if not dw_gate.ES_TEST.search(p)], [])
-        self.assertEqual([p for p in produccion if dw_gate.ES_TEST.search(p)], [])
+        # ROJO-POR-CONTRATO: el juez único es `tests_glob` del contrato.
+        from dw import contrato
+        with tempfile.TemporaryDirectory() as td:
+            tests = ["scripts/tests/x.py", "test_a.py", "a_test.go", "lib/a.test.ts", "b.spec.js",
+                     "src/__tests__/c.js", "FooTest.java", "a_spec.rb", "spec/x.rb"]
+            produccion = ["src/a.py", "lib/a.ts", "contest.py", "latest.go", "README.md"]
+            self.assertEqual([p for p in tests if not contrato.es_test(td, p)], [])
+            self.assertEqual([p for p in produccion if contrato.es_test(td, p)], [])
 
 
 @salta_en_rapido

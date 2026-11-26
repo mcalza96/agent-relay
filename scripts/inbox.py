@@ -830,6 +830,21 @@ def resumen_wake(root: str, pm: str) -> str | None:
     return " ".join(partes) if partes else None
 
 
+def _despertar_falla(ultimo: str | None) -> bool:
+    """La última línea del buzón en `.wakes.log` es un despertar que no entregó."""
+    p = (ultimo or "").split()
+    return p[4:6] == ["wake", "failed"] or p[4:5] == ["skipped:"]
+
+
+def _min_desde(enviado: str, today: datetime.datetime) -> float:
+    """Minutos desde el sello `YYYY-MM-DD HH:MM -0300` de un mensaje; 0 si no se lee."""
+    try:
+        t = datetime.datetime.strptime(enviado.strip(), "%Y-%m-%d %H:%M %z")
+    except ValueError:
+        return 0.0
+    return (today - t).total_seconds() / 60
+
+
 def _diagnostico_buzon(root: str, pm: str, noleidos: list[Message], lineas: list, sid: str | None,
                        today: datetime.datetime, pendientes: list[tuple[str, Message]] | None = None) -> tuple[str, str | None]:
     """(linea, flag de ATASCO o None) del buzon: inactividad + 3 wakes, o
@@ -873,6 +888,11 @@ def _diagnostico_buzon(root: str, pm: str, noleidos: list[Message], lineas: list
         detalle = ", ".join(f"{mid} en {conteos[mid]} wakes" for mid in topados)
         veredicto = f"ATASCO (reenvíos sin ack: {detalle}; supera tope {u['dp_tope_reenvios']})"
         flag = f"{pm}: ATASCO reenvíos sin ack ({detalle})"
+    elif noleidos and _despertar_falla(ultimo) and _min_desde(noleidos[0].sent, today) > u["dp_atasco_min"]:
+        # DESPERTAR-FALLA: 1048 «wake failed» seguidos (23→26-11) con 66 sin leer
+        # daban «sin atasco»: un despertar que no entrega no cuenta como wake.
+        veredicto = f"ATASCO (el despertar falla: {ultimo})"
+        flag = f"{pm}: ATASCO el despertar falla y hay {len(noleidos)} sin leer desde {noleidos[0].sent}"
     elif sid is None:
         veredicto, flag = "sin sesion", None
     elif inactiva and repetidos:

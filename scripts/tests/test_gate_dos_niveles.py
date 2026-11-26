@@ -230,7 +230,7 @@ class WorkerTest(unittest.TestCase):
              patch.object(pr_watch, "pull_identity",
                           return_value={"pr_head": "a" * 40}), \
              patch.object(dw_registro, "completar", return_value={}), \
-             patch.object(dw_registro, "_exigir_adapters_en_files", return_value=False), \
+             patch.object(dw_registro, "_cambia_matriz_harness", return_value=False), \
              patch.object(despliegue, "cupo", return_value={"estado": "ok"}):
             self.assertEqual(gate_cola._ejecutar_registro(pedido), ("ok", ""))
         seleccion.assert_called_once()

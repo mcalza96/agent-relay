@@ -1,17 +1,21 @@
 """Contrato del gate: capacidades, su estado en .scrum.toml y qué se pierde.
 
-F0 del plan núcleo-testing. Solo informa: el bloqueo de D3 llega en GATE-NUCLEO
-y ningún módulo del núcleo consume esto todavía. Sin imports relativos para que
-`python3 scripts/dw/contrato.py <proyecto>` corra directo desde cualquier cwd.
+F0 del plan núcleo-testing; F3 (ROJO-POR-CONTRATO) lo hace lector único de
+`rojo`/`tests_glob` y juez de «qué es un test». El bloqueo de D3 llega en
+GATE-NUCLEO. Sin importar gate al cargar: el módulo corre directo por ruta.
 
 Los estados siguen el vocabulario de harness.py: `declarada` (la clave está),
 `pendiente` (con ticket) y `no-soporta` (con motivo en `[gate_sin]`).
 """
 from __future__ import annotations
 
+import fnmatch
 import os
+import re
+import shlex
 import sys
 import tomllib
+from pathlib import Path
 
 # Capacidad -> clave(s) en .scrum.toml. `rojo` necesita el comando y el glob
 # de selección; es la única capacidad con dos claves (plan, sección 2.1).
@@ -52,6 +56,16 @@ NOMBRES = (RUTA_CONFIG, RUTA_RESERVA)
 OPCIONALES = {"resultados": ("fallos_conocidos",)}
 
 CLAVES = frozenset(c for grupo in (CAPACIDADES, OPCIONALES) for claves in grupo.values() for c in claves)
+
+# ROJO-POR-CONTRATO: un solo valor por defecto para «qué es un test». Cubre los
+# patrones que antes estaban repetidos en gate.ES_TEST y candados.TEST_PATH.
+TESTS_GLOB_DEFAULT = (
+    "*/tests/*,tests/*,*/test/*,test/*,*/__tests__/*,__tests__/*,"
+    "*/spec/*,spec/*,*/test_*,test_*,*_test.*,*.test.*,*.spec.*,*Test.java,*_spec.rb"
+)
+# Proyección del mismo default para lectores que aún no pasan proyecto: no es
+# una segunda lista, sale de TESTS_GLOB_DEFAULT (candados y gate la comparten).
+ES_TEST = re.compile("|".join(fnmatch.translate(g) for g in TESTS_GLOB_DEFAULT.split(",")))
 
 
 def ruta(proyecto):
@@ -139,6 +153,61 @@ def fallos_conocidos(proyecto):
     if valor and (os.path.isabs(valor) or ".." in valor.split("/")):
         raise ValueError(f"fallos_conocidos debe ser relativo dentro del árbol del gate: {valor!r}")
     return valor or None
+
+
+def rojo(proyecto):
+    """Comando `rojo = "<cmd> {tests}"`, o None si no está declarado o se renunció.
+
+    Con renuncia en `[gate_sin]` no se corre el rojo (la fila lleva `sin:
+    ["rojo"]`, punto 4). Sin clave rige el default de hoy, que arma `comando_rojo`.
+    """
+    if matriz(proyecto)["rojo"]["estado"] == "no-soporta":
+        return None
+    return leer(proyecto).get("rojo") or None
+
+
+def tests_glob(proyecto):
+    """Patrones de test separados por coma; uno solo por defecto (los de hoy)."""
+    return leer(proyecto).get("tests_glob") or TESTS_GLOB_DEFAULT
+
+
+def es_test(proyecto, ruta):
+    """Único juez de «qué es un test»: lo usan gate y candados."""
+    return any(fnmatch.fnmatch(ruta, g.strip())
+               for g in tests_glob(proyecto).split(",") if g.strip())
+
+
+def comando_rojo(proyecto, rutas):
+    """(comando, extra_env, tests) del rojo acotado; un solo punto de decisión.
+
+    Con `rojo` declarado manda la plantilla: el proyecto decide cómo pasar de
+    rutas a módulos (en agent-relay lo hace `adapters/gate/python_unittest.py`).
+    Sin la clave sigue el default del punto 4 hasta que GATE-NUCLEO active D3.
+    """
+    rutas = sorted(p for p in rutas if es_test(proyecto, p))
+    plantilla = rojo(proyecto)
+    if plantilla is not None:
+        prueba = " ".join(shlex.quote(p) for p in rutas)
+        return plantilla.replace("{tests}", prueba), None, list(rutas)
+    from . import gate
+    import gestion
+    comando_gate = gestion.gate(proyecto)
+    forma = gate._forma_descubrimiento(comando_gate)
+    modulos = sorted(p[:-3].replace("/", ".") for p in rutas if p.endswith(".py"))
+    pys = [r for r in rutas if r.endswith(".py")]
+    if forma is not None:
+        dirdesc = forma[2]
+        pref = "" if dirdesc in (".", "./") else dirdesc.rstrip("/") + "/"
+        if pys and all(r.startswith(pref) and "/" not in r[len(pref):] for r in pys):
+            stems = sorted(Path(r).stem for r in pys)
+            reescrito = gate._comando_incremental(comando_gate, stems)
+            if reescrito is not None:
+                argv, dd = reescrito
+                anterior = os.environ.get("PYTHONPATH", "")
+                partes = [p for p in anterior.split(os.pathsep) if p and p != dd]
+                extra = {"PYTHONPATH": os.pathsep.join([dd] + partes)}
+                return shlex.join(argv), extra, stems
+    return "python3 -m unittest " + " ".join(modulos), None, modulos
 
 
 def _detalle(registro):

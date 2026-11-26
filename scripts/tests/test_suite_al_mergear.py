@@ -69,7 +69,7 @@ class RegistroSeleccionTest(unittest.TestCase):
             pila.enter_context(patch.object(pr_watch, "pull_identity",
                                             return_value={"pr_head": HEAD}))
             pila.enter_context(patch.object(dw_registro, "completar", return_value={}))
-            pila.enter_context(patch.object(dw_registro, "_exigir_adapters_en_files",
+            pila.enter_context(patch.object(dw_registro, "_cambia_matriz_harness",
                                             return_value=False))
             pila.enter_context(patch.object(despliegue, "cupo", return_value={"estado": "ok"}))
             estado = gate_cola._ejecutar_registro(pedido)

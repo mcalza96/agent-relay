@@ -69,7 +69,6 @@ def _ruta_config(repo: str, nombre: str) -> str:
     return ruta
 _KEY_RE = re.compile(r'^\s*gestion\s*=\s*["\']([^"\']+)["\']\s*(?:#.*)?$')
 _GATE_RE = re.compile(r"""^\s*gate\s*=\s*(?:"([^"]+)"|'([^']+)')\s*(?:#.*)?$""")
-_ROJO_RE = re.compile(r"""^\s*rojo\s*=\s*(?:"([^"]+)"|'([^']+)')\s*(?:#.*)?$""")
 
 BINARIO = "relay.pyz"  # el binario vive en la raíz del proyecto (DIST-MODO)
 
@@ -267,31 +266,6 @@ def gate(repo: str) -> str | None:
         except OSError:
             continue
     return None
-
-
-def rojo(repo: str) -> str | None:
-    """Comando del rojo-sin-fix (`rojo = "<cmd> {tests}"` en .scrum.toml), o None.
-
-    Sin la clave rige el default de siempre (`python3 -m unittest {tests}`), que
-    aplica `dw.rojo`, no aquí: esta función solo devuelve el valor tal cual.
-    """
-    for name in CONFIG_NAMES:
-        try:
-            with open(_ruta_config(repo, name), encoding="utf-8") as f:
-                for line in f:
-                    m = _ROJO_RE.match(line)
-                    if m:
-                        valor = (m.group(1) or m.group(2)).strip()
-                        if valor:
-                            return valor
-        except OSError:
-            continue
-    return None
-
-
-def tests_glob(repo: str) -> str | None:
-    """Patrones de test (`tests_glob = "a/*.ts,b/*.py"`), o None si no está."""
-    return _valor(repo, "tests_glob")
 
 
 def _es_repo(raiz: str) -> bool:

@@ -29,6 +29,7 @@ import argparse
 import os
 import sys
 import time
+import tomllib
 import unittest
 import xml.etree.ElementTree as ET
 
@@ -149,13 +150,52 @@ def _correr(argv: list) -> int:
     return 0 if resultado.wasSuccessful() else 1
 
 
+def _junit_de_config(raiz: str) -> str | None:
+    """La ruta del JUnit del contrato; la lee el adaptador, no el núcleo."""
+    for nombre in (".scrum.toml", "scrum.toml"):
+        try:
+            with open(os.path.join(raiz, nombre), "rb") as f:
+                datos = tomllib.load(f)
+        except (OSError, tomllib.TOMLDecodeError):
+            continue
+        tabla = datos.get("project")
+        if isinstance(tabla, dict):
+            datos = {**tabla, **datos}
+        return datos.get("junit") or None
+    return None
+
+
+def _modulo(ruta: str) -> str:
+    """Ruta de test → módulo punteado (ROJO-POR-CONTRATO)."""
+    return (ruta[:-3] if ruta.endswith(".py") else ruta).lstrip("./").replace("/", ".")
+
+
+def _rojo(rutas: list) -> int:
+    """`rojo {tests}`: corre los tests del PR sobre la base y deja el JUnit del contrato."""
+    junit = _junit_de_config(os.getcwd())
+    if junit is None:
+        print("rojo: junit no declarado en .scrum.toml", file=sys.stderr)
+        return 2
+    # Mismo descubrimiento que `python3 -m unittest`: el cwd es raíz de imports,
+    # y los subprocesos heredan la ruta (lo que antes armaba `dw.rojo._argv_rojo`).
+    os.environ["PYTHONPATH"] = os.pathsep.join(
+        [p for p in [os.getcwd(), os.environ.get("PYTHONPATH", "")] if p])
+    modulos = [_modulo(r) for r in rutas]
+    return _correr(["--junit", junit, "--", *modulos])
+
+
 def _main(argv=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
-    if not argv or argv[0] != "correr":
+    if not argv:
         print("uso: python_unittest.py correr --junit RUTA -- discover -s DIR | modulos...",
               file=sys.stderr)
         return 2
-    return _correr(argv[1:])
+    if argv[0] == "correr":
+        return _correr(argv[1:])
+    if argv[0] == "rojo":
+        return _rojo(argv[1:])
+    print("uso: python_unittest.py correr ... | rojo {tests}", file=sys.stderr)
+    return 2
 
 
 if __name__ == "__main__":
