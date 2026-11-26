@@ -168,16 +168,14 @@ function parseKillPids(cmd) {
 
 function getPsTree() {
   try {
-    const out = execSync("ps -A -o pid,ppid,command 2>/dev/null || ps -o pid,ppid,command -x 2>/dev/null || ps -o pid,ppid,command 2>/dev/null", { encoding: "utf8", timeout: 2000 });
+    const out = execSync("ps -A -o pid,ppid,command 2>/dev/null || ps -o pid,ppid,command -x 2>/dev/null || ps -o pid,ppid,command 2>/dev/null", { encoding: "utf8", timeout: GIT_PLAZO_MS });
     const map = new Map(); // pid -> {ppid, cmd}
     for (const line of out.split("\n")) {
       const m = line.trim().match(/^(\d+)\s+(\d+)\s+(.*)$/);
       if (m) map.set(m[1], { ppid: m[2], cmd: m[3] });
     }
     return map;
-  } catch {
-    return new Map();
-  }
+  } catch (e) { throw new Error(`bloqueado: sin árbol de procesos no se verifica el kill (${vencido(e) ? "ps vencido" : e.message}). Reintenta.`); }
 }
 
 function isProtectedCommand(cmd) {
@@ -217,9 +215,11 @@ const GIT_RULES = [
   [/^commit\b.*(\s-[a-zA-Z]*a[a-zA-Z]*\b|\s--all\b|\s--amend\b)/, "git-commit-todo"],
 ];
 
+// GUARD-FALLA-CERRADO (2026-11-26): el plazo es para un git/ps/lsof colgado; si vence, se bloquea.
+const GIT_PLAZO_MS = 10000, vencido = e => e?.code === "ETIMEDOUT" || e?.signal === "SIGTERM";
 function gitPaths(dir) {
   return execFileSync("git", ["-C", dir, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir"],
-    { encoding: "utf8", timeout: 2000, stdio: ["ignore", "pipe", "ignore"] }).trim().split("\n");
+    { encoding: "utf8", timeout: GIT_PLAZO_MS, stdio: ["ignore", "pipe", "ignore"] }).trim().split("\n");
 }
 
 // El árbol compartido es el checkout principal del repo del proyecto: un worktree propio o un repo
@@ -230,20 +230,18 @@ function gitPaths(dir) {
 export function sharedCheckout(projectDir, gestion = false) {
   let mains; // se calcula solo cuando una regla de git calza: el resto de los comandos no paga git
   const memo = new Map();
-  const mainOf = (dir) => { try { return dirname(gitPaths(dir)[1]); } catch { return null; } };
+  const mainOf = (dir) => { try { return dirname(gitPaths(dir)[1]); } catch (e) { if (vencido(e)) throw e; return null; } };
   return (dir) => {
-    if (mains === undefined) {
-      mains = new Set([mainOf(projectDir)]);
-      if (gestion) mains.add(mainOf(raizGestion(projectDir)));
-      mains.delete(null);
-    }
-    if (!mains.size) return false;
-    if (!memo.has(dir)) {
-      let top = null;
-      try { top = gitPaths(dir)[0]; } catch {}
-      memo.set(dir, mains.has(top));
-    }
-    return memo.get(dir);
+    try {
+      mains ??= new Set([mainOf(projectDir), gestion ? mainOf(raizGestion(projectDir)) : null].filter(Boolean));
+      if (!mains.size) return false;
+      if (!memo.has(dir)) {
+        let top = null;
+        try { top = gitPaths(dir)[0]; } catch (e) { if (vencido(e)) throw e; }
+        memo.set(dir, mains.has(top));
+      }
+      return memo.get(dir);
+    } catch { return true; } // solo un git vencido llega aquí: falla cerrado, sin memo
   };
 }
 
@@ -496,7 +494,9 @@ export const TOPE_SERVIDORES = 5;
 // Servidores next escuchando en la máquina: { pid, port, cwd }.
 export function nextServers() {
   const real = p => { try { return realpathSync(p); } catch { return p; } };
-  const run = args => spawnSync(args[0], args.slice(1), { encoding: "utf8", timeout: 3000 }).stdout || "";
+  const run = args => { const r = spawnSync(args[0], args.slice(1), { encoding: "utf8", timeout: GIT_PLAZO_MS });
+    if (vencido(r.error) || r.signal === "SIGTERM") throw new Error(`bloqueado: ${args[0]} vencido; no se mide el tope de servidores. Reintenta.`);
+    return r.stdout || ""; };
   const ports = new Map();
   let pid = null;
   for (const l of run(["lsof", "-nP", "-iTCP", "-sTCP:LISTEN", "-Fpn"]).split("\n")) {
