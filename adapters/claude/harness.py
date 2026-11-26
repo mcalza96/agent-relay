@@ -212,6 +212,69 @@ def _tokens(usage) -> dict | None:
     return toks
 
 
+def _entero(v):
+    """int sin bool, o None (un token ausente nunca es cero)."""
+    return v if isinstance(v, int) and not isinstance(v, bool) else None
+
+
+def _firma(path: str):
+    """Identidad del archivo para la caché de muestras (ruta, tamaño, mtime)."""
+    st = os.stat(path)
+    return (path, st.st_size, st.st_mtime_ns)
+
+
+# PULSO-TOKENS: el fondo muestrea cada 10 min. La firma del archivo evita
+# releer un transcript que no cambió entre muestras; se recuerda la forma ya
+# traducida, no el archivo crudo. Tope pequeño: son PM/PO, no devs.
+_CACHE_TOKENS: dict = {}
+
+
+def _detalle_tokens_claude(path: str) -> dict:
+    """Totales acumulados y modelo de un transcript (solo lectura).
+
+    Cada mensaje `assistant` trae su `usage` por llamada: se suman para llegar
+    al total de la sesión. `entrada` incluye la creación de caché (otro costo
+    de entrada); `cache` es solo la lectura de caché, igual que en opencode.
+    Sin `usage` observable los totales son None, nunca ceros.
+    """
+    try:
+        firma = _firma(path)
+    except OSError:
+        raise KeyError(f"transcript sin firma {path!r}") from None
+    if firma in _CACHE_TOKENS:
+        d = _CACHE_TOKENS[firma]
+        return {**d, "totales": dict(d["totales"]) if d["totales"] else None}
+    entrada = cache = salida = 0
+    modelo = None
+    visto = False
+    with open(path, encoding="utf-8") as f:
+        for linea in f:
+            try:
+                e = json.loads(linea)
+            except ValueError:
+                continue
+            if not isinstance(e, dict) or e.get("type") != "assistant":
+                continue
+            msg = e.get("message") if isinstance(e.get("message"), dict) else {}
+            if isinstance(msg.get("model"), str) and msg["model"]:
+                modelo = msg["model"]
+            toks = _tokens(msg.get("usage"))
+            if toks is None:
+                continue
+            visto = True
+            creacion = _entero((msg["usage"]).get("cache_creation_input_tokens"))
+            entrada += (_entero(toks["input"]) or 0) + (creacion or 0)
+            cache += _entero(toks["cache"]["read"]) or 0
+            salida += _entero(toks["output"]) or 0
+    detalle = {"totales": ({"entrada": entrada, "cache": cache, "salida": salida,
+                            "razonamiento": None} if visto else None),
+               "modelo": modelo, "turnos": [], "compactaciones": 0}
+    if len(_CACHE_TOKENS) >= 256:
+        _CACHE_TOKENS.clear()
+    _CACHE_TOKENS[firma] = detalle
+    return {**detalle, "totales": dict(detalle["totales"]) if detalle["totales"] else None}
+
+
 def _parte_claude(c, creado) -> dict | None:
     """Una parte de `message.content` a una parte del dato neutral."""
     if not isinstance(c, dict):
@@ -499,6 +562,17 @@ class Claude(puerto.Harness):
                 cuando = ""
         return {"prompt": prompt, "herramientas": herramientas, "shell": shell,
                 "cuando": cuando}
+
+    # -- historial ------------------------------------------------------
+    def detalle_sesion(self, sid: str) -> dict:
+        """Totales y modelo del transcript de Claude (PULSO-TOKENS, solo lectura)."""
+        puerto.exigir(self._capacidades, puerto.HISTORIAL, "detalle_sesion")
+        if sid not in self._registrados():
+            raise KeyError(f"sesion desconocida {sid!r}")
+        path = self._transcript(sid)
+        if path is None:
+            raise KeyError(f"sesion sin transcript {sid!r}")
+        return _detalle_tokens_claude(path)
 
     # -- control de turno -----------------------------------------------
     def interrumpir(self, sid: str) -> bool:

@@ -243,6 +243,65 @@ def _tokens_rollout(info) -> dict | None:
             "cache": {"read": uso.get("cached_input_tokens")}}
 
 
+def _entero(v):
+    """int sin bool, o None (un token ausente nunca es cero)."""
+    return v if isinstance(v, int) and not isinstance(v, bool) else None
+
+
+def _firma(path: str):
+    """Identidad del rollout para la caché de muestras (ruta, tamaño, mtime)."""
+    st = os.stat(path)
+    return (path, st.st_size, st.st_mtime_ns)
+
+
+# PULSO-TOKENS: el fondo muestrea cada 10 min. La firma de los rollouts evita
+# releerlos si no cambiaron; se guarda la forma traducida, no el archivo crudo.
+_CACHE_TOKENS: dict = {}
+
+
+def _detalle_tokens_codex(paths: list[str]) -> dict:
+    """Último `total_token_usage` y modelo de los rollouts (solo lectura).
+
+    Codex acumula en cada evento `token_count`: vale el último, no la suma.
+    El modelo viene del `turn_context` más reciente. Sin evento observable
+    los totales son None, nunca ceros.
+    """
+    try:
+        firma = tuple(_firma(p) for p in paths)
+    except OSError:
+        raise KeyError("rollout sin firma") from None
+    if firma in _CACHE_TOKENS:
+        d = _CACHE_TOKENS[firma]
+        return {**d, "totales": dict(d["totales"]) if d["totales"] else None}
+    totales = None
+    modelo = None
+    for path in paths:
+        for linea in _lineas_rollout(path):
+            try:
+                e = json.loads(linea)
+            except ValueError:
+                continue
+            if not isinstance(e, dict):
+                continue
+            p = e.get("payload") if isinstance(e.get("payload"), dict) else {}
+            if e.get("type") == "turn_context" and isinstance(p.get("model"), str):
+                modelo = p["model"]
+            elif e.get("type") == "event_msg" and p.get("type") == "token_count":
+                info = p.get("info") if isinstance(p.get("info"), dict) else {}
+                uso = info.get("total_token_usage")
+                if isinstance(uso, dict):
+                    totales = {"entrada": _entero(uso.get("input_tokens")),
+                               "cache": _entero(uso.get("cached_input_tokens")),
+                               "salida": _entero(uso.get("output_tokens")),
+                               "razonamiento": _entero(uso.get("reasoning_output_tokens"))}
+    detalle = {"totales": totales, "modelo": modelo,
+               "turnos": [], "compactaciones": 0}
+    if len(_CACHE_TOKENS) >= 256:
+        _CACHE_TOKENS.clear()
+    _CACHE_TOKENS[firma] = detalle
+    return {**detalle, "totales": dict(detalle["totales"]) if detalle["totales"] else None}
+
+
 class Codex(puerto.Harness):
     """Ejecuta el contrato contra la cola y el historial de Codex."""
 
@@ -533,6 +592,19 @@ class Codex(puerto.Harness):
                 db.close()
             except Exception:
                 pass
+
+    # -- historial ------------------------------------------------------
+    def detalle_sesion(self, sid: str) -> dict:
+        """Totales y modelo del rollout de Codex (PULSO-TOKENS, solo lectura).
+
+        Acepta cualquier UUID: el PO Codex aún no está en `pm_sessions` y el
+        registro se hace por `wake.py --pm` en el checkout principal, no aquí.
+        """
+        puerto.exigir(self._capacidades, puerto.HISTORIAL, "detalle_sesion")
+        paths = sorted(_wake()._rollouts(self._casa(), sid))
+        if not paths:
+            raise KeyError(f"sesion sin rollout {sid!r}")
+        return _detalle_tokens_codex(paths)
 
     # -- archivo y borrado ----------------------------------------------
     def archivar(self, sid: str, destino: str) -> str:

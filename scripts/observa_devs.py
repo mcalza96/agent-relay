@@ -262,24 +262,34 @@ def _dev_tabla(gestion: str, filas: list[dict], ruta_detalle: str,
     return "\n".join(L) + "\n"
 
 
-def totales_sesion(lector, sid: str) -> dict | None:
-    """Totales de tokens de UNA sesión, leídos por el puerto del harness.
+def _detalle_tokens(lector, sid: str) -> tuple[dict | None, str | None]:
+    """Totales y modelo de UNA sesión, en una sola lectura del puerto.
 
-    Punto único de lectura expuesto al fondo (PULSO-TOKENS): el muestreador
-    de PO/PM llama aquí en vez de abrir la base. Sin capacidad, sin sesión o
-    sin totales devuelve `None` — nunca ceros inventados. El `lector` lo da
-    el puerto; los tests lo reemplazan por un doble.
+    Punto único de lectura del fondo (PULSO-TOKENS): ni el panel ni el
+    muestreador abren la base ni el transcript. Sin capacidad, sin sesión,
+    sin totales o sin modelo devuelve `(None, None)` — nunca ceros ni un
+    modelo inventado. El `lector` lo da el puerto; los tests usan un doble.
     """
     try:
         detalle = lector.detalle_sesion(sid) or {}
     except Exception:
-        return None
+        return None, None
     brutos = detalle.get("totales") or {}
     claves = ("entrada", "cache", "salida")
-    if not all(isinstance(brutos.get(c), int)
-               and not isinstance(brutos.get(c), bool) for c in claves):
-        return None
-    return {c: brutos[c] for c in claves}
+    totales = ({c: brutos[c] for c in claves}
+               if all(isinstance(brutos.get(c), int)
+                      and not isinstance(brutos.get(c), bool) for c in claves)
+               else None)
+    modelo = detalle.get("modelo")
+    return totales, modelo if isinstance(modelo, str) and modelo else None
+
+
+def totales_sesion(lector, sid: str) -> dict | None:
+    """Totales de tokens de UNA sesión, leídos por el puerto del harness.
+
+    Envoltura del punto único para los llamadores que solo quieren números.
+    """
+    return _detalle_tokens(lector, sid)[0]
 
 
 def observa_devs(gestion: str, desde: str | None = None,
@@ -406,8 +416,8 @@ def muestrear_tokens(gestion: str, *, ahora=None, crear_lector=None) -> list[dic
             except Exception as exc:
                 lectores[nombre] = exc
         lector = lectores[nombre]
-        totales = (None if isinstance(lector, Exception)
-                   else totales_sesion(lector, sid))
+        totales, modelo_detalle = ((None, None) if isinstance(lector, Exception)
+                                   else _detalle_tokens(lector, sid))
         base = (anterior or {}).get("totales")
         dif = None
         if (isinstance(base, dict) and isinstance(totales, dict)
@@ -422,7 +432,8 @@ def muestrear_tokens(gestion: str, *, ahora=None, crear_lector=None) -> list[dic
         escritas.append({
             "ts": ahora.isoformat(timespec="seconds"),
             "rol": "po" if buzon == roles.po(root) else "pm",
-            "buzon": buzon, "harness": nombre, "modelo": entry.get("modelo"),
+            "buzon": buzon, "harness": nombre,
+            "modelo": entry.get("modelo") or modelo_detalle,
             "sesion": sid, "tokens": dif, "totales": totales,
         })
     if muestras:
