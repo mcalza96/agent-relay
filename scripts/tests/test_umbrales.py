@@ -29,6 +29,7 @@ sys.path.insert(0, os.path.join(HERE, ".."))
 sys.path.insert(0, os.path.join(HERE, "../../adapters/claude"))
 import inbox  # noqa: E402
 import umbrales  # noqa: E402
+from dw import contrato  # noqa: E402
 
 # Candado global: mira toda la suite o todo el árbol; el gate incremental lo corre siempre.
 CANDADO_GLOBAL = True
@@ -82,6 +83,9 @@ ESPERADOS = {
     # POR_DEFECTO (point 6 del ticket); ningun historico cambia.
     "vigia_intervalo_s": 5,
     "vigia_huella_mb": 2048,
+    # PULSO-RELOJES (enmienda 19:4x): los relojes viven en POR_DEFECTO.
+    "barrido_intervalo_s": 120,
+    "kick_intervalo_s": 300,
 }
 
 
@@ -179,6 +183,53 @@ class UmbralesTest(unittest.TestCase):
             # DESPERTAR-SIN-ESPERA: ocupada nunca duerme, registra busy y vuelve.
             self.assertEqual(rc, 0)
             self.assertIn("busy: sid-x", r)
+
+
+class ConfigUnicaTopesTest(unittest.TestCase):
+    """Enmienda 19:4x: `[topes]` se lee via `contrato.leer`, nunca a mano."""
+
+    def test_topes_del_config_sobrescriben_el_default(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            os.makedirs(os.path.join(tmp, ".agent-relay"))
+            with open(os.path.join(tmp, contrato.RUTA_CONFIG), "w") as f:
+                f.write("[topes]\nclaude_espera_s = 42\nbarrido_intervalo_s = 7\n")
+            u = umbrales.leer(tmp)
+            self.assertEqual(u["claude_espera_s"], 42)
+            self.assertEqual(u["barrido_intervalo_s"], 7)
+            self.assertEqual(u["codex_wait_s"],
+                             umbrales.POR_DEFECTO["codex_wait_s"])
+
+    def test_topes_invalidos_caen_a_defaults_con_aviso(self):
+        casos = ("[topes]\nclaude_espera_s = 'mucho'\n",
+                 "[topes]\ninexistente = 1\n",
+                 "[topes]\ncodex_wait_s = -5\n",
+                 "[topes]\nbarrido_intervalo_s = true\n")
+        for texto in casos:
+            with tempfile.TemporaryDirectory() as tmp:
+                os.makedirs(os.path.join(tmp, ".agent-relay"))
+                with open(os.path.join(tmp, contrato.RUTA_CONFIG), "w") as f:
+                    f.write(texto)
+                with contextlib.redirect_stderr(io.StringIO()) as ruido:
+                    self.assertEqual(umbrales.leer(tmp),
+                                     umbrales.POR_DEFECTO, msg=texto)
+                aviso = ruido.getvalue()
+                self.assertIn("proyecto.toml", aviso, msg=texto)
+                self.assertIn("[bloqueo]", aviso, msg=texto)
+
+    def test_sin_seccion_topes_rigen_defaults_en_silencio(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            os.makedirs(os.path.join(tmp, ".agent-relay"))
+            with open(os.path.join(tmp, contrato.RUTA_CONFIG), "w") as f:
+                f.write("[project]\njunit = 'x.xml'\n")
+            with contextlib.redirect_stderr(io.StringIO()) as ruido:
+                self.assertEqual(umbrales.leer(tmp), umbrales.POR_DEFECTO)
+            self.assertEqual(ruido.getvalue(), "")
+
+    def test_relojes_tienen_un_solo_registro_en_por_defecto(self):
+        self.assertEqual(umbrales.POR_DEFECTO["barrido_intervalo_s"], 120)
+        self.assertEqual(umbrales.POR_DEFECTO["kick_intervalo_s"], 300)
+        self.assertEqual(umbrales.barrido_intervalo_s,
+                         umbrales.POR_DEFECTO["barrido_intervalo_s"])
 
 
 if __name__ == "__main__":
