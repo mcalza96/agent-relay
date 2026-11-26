@@ -20,7 +20,7 @@ import unicodedata
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 
-import gate_cola, pm_sessions, proyectos, roles
+import gate_cola, harness, pm_sessions, proyectos, roles
 import umbrales
 import al_dueno
 from dw.congela import exigir_descongelado
@@ -136,10 +136,9 @@ def _archived_max(root: str, pm: str) -> int:
 
 
 def mailbox_arg(arg: str, create: bool = False) -> str:
-    """The mailbox for a CLI argument: the repo (its .scrum.toml names the mailbox) or the folder.
+    """The mailbox for a CLI argument: the repo (its .scrum.toml names it) or the folder.
 
-    A wrong path must fail, never read as an empty mailbox: on 2026-11-05 `read <repo> PO` answered
-    «no unread messages» while the PO had mail in gestion/inbox.
+    A wrong path must fail, never read as an empty mailbox (2026-11-05).
     """
     arg = os.path.abspath(arg)
     if gestion and os.path.exists(os.path.join(arg, ".git")):
@@ -150,11 +149,9 @@ def mailbox_arg(arg: str, create: bool = False) -> str:
 
 
 def ensure_mailbox(folder: str) -> None:
-    """Create a missing mailbox folder only if it is the one its repo's .scrum.toml names.
+    """Create a missing folder only if its repo's .scrum.toml names it.
 
-    A stale path (a long-running service, a plist, a prompt from before a move) would otherwise
-    recreate the old folder and leave an orphan mailbox nobody reads: on 2026-11-05 it happened
-    twice, at the repo root in the morning and in portafolio/gestion/ after the move at 12:54.
+    A stale path would recreate an orphan mailbox nobody reads (2026-11-05).
     """
     folder = os.path.abspath(folder)
     if os.path.isdir(folder):
@@ -166,11 +163,10 @@ def ensure_mailbox(folder: str) -> None:
 
 
 def pause(root: str) -> dict | None:
-    """The pause in force, or None. `inbox/.pausa` holds `<owner PM> <ticket> [why]` on its first
-    line. While it exists nobody launches devs or nudges PMs except the owner's, and the sweep keeps
-    running: it is what notices the owner stopped. An empty file is a pause without owner, which the
-    sweep reports to the PO. 2026-11-05: ORDEN-5 paused by bootout of the sweep; PM-calidad stopped
-    with the pause on and nobody noticed for an hour."""
+    """The pause in force, or None: `inbox/.pausa` = `<owner PM> <ticket> [why]`.
+
+    Only the owner's devs/nudges run; the sweep keeps running to notice the owner stopped.
+    """
     try:
         with open(os.path.join(root, ".pausa"), encoding="utf-8") as f:
             words = (f.readline().split() + [None, None])[:2]
@@ -181,10 +177,9 @@ def pause(root: str) -> dict | None:
 
 
 def named_mailbox(path: str) -> str | None:
-    """The mailbox that the .scrum.toml of the repo holding path names, even if path is gone.
+    """The mailbox named by the .scrum.toml of the repo holding path, even if gone.
 
-    A path from before a move (portafolio/gestion/inbox) still names today's mailbox through its
-    repo; None outside a repo or without gestion.py.
+    None outside a repo or without gestion.py.
     """
     repo = os.path.abspath(path)
     while not os.path.isdir(repo):
@@ -307,10 +302,9 @@ _TITULO_PM = re.compile(r"^\s*(PO|PM-[\w.-]+)")
 
 
 def _titulo_sesion(root: str, sesion: str, db_path: str | None = None) -> str | None:
-    """El buzón que la sesión reclama por el título que entrega el puerto, o None.
+    """El buzón que la sesión reclama por su título, o None.
 
-    Solo cuenta si nombra un buzón gestionado (`PM-*`, `PO`, con sufijos como
-    `PM-auditoria (relevo)`). Sin puerto que conozca la sesión, None.
+    Solo cuenta si nombra un buzón gestionado (`PM-*`, `PO`).
     """
     titulo = None
     for s in _sesiones_puerto(root):
@@ -718,11 +712,7 @@ TICKET_RE = re.compile(r"([A-Za-z0-9]+(?:-[A-Za-z0-9]+)*)")
 
 
 def _dev_buzon_vivo(root: str, buzon: str) -> bool:
-    """Verifica que un pedido vigente tenga una sesión activa para este buzón.
-
-    Lo que antes se deducía de la base lo entrega ahora `sesiones` y `estado`
-    del puerto; el núcleo no abre ninguna base.
-    """
+    """Pedido vigente con sesión activa para este buzón, según `sesiones`/`estado` del puerto."""
     terminales = FINAL | {"finished", "verified"}  # legados sin recibo real
     procesados = devs_procesados(root)
     sesiones = _sesiones_puerto(root)
@@ -774,10 +764,9 @@ def _lineas_wakes(root: str, corte: datetime.datetime | None = None) -> list[tup
 
 
 def _sesion_registrada(root: str, pm: str) -> str | None:
-    """Id de sesion del buzon en `.pm-sessions.json` (cualquier harness), o None.
+    """Id de sesión del buzón en el registro (cualquier harness), o None.
 
-    Sin sesion registrada = sin sesion, distinto de atasco. No exige elegibilidad
-    de checkout: el diagnostico mide actividad, no vigencia.
+    Sin registro es «sin sesión», no atasco: mide actividad, no vigencia.
     """
     try:
         entrada = pm_sessions.registry(root).get(pm)
@@ -1002,9 +991,7 @@ def _vigilancia(root: str, gestion: str, today: datetime.datetime, estado: dict,
 def _devs_corriendo(root: str, db=None) -> dict:
     """pm -> [tickets] con dev vivo: puerto ocupado o proceso en su worktree.
 
-    LINEA-QUIETA-DEV-VIVO: el puerto dice 'inactiva' mientras el `run` sigue vivo.
-    La vida del proceso sale del registro existente (`wake_nucleo`, una lectura
-    de lsof por el directory del pedido): sin `ps` nuevo y sin tocar `lanzar.py`.
+    LINEA-QUIETA-DEV-VIVO: `inactiva` con el `run` vivo; la vida sale de `wake_nucleo`.
     """
     import wake_nucleo  # diferido: wake_nucleo importa inbox
     corriendo: dict = {}
@@ -1131,11 +1118,9 @@ def _lineas_abiertas(root: str) -> list[dict]:
 
 
 def _pms_libres(root: str, db) -> list[str]:
-    """PMs que pueden lanzar: sin tope por PM (dueño 2026-11-23, CUPO-REAL).
+    """PMs que pueden lanzar: sin tope por PM (CUPO-REAL); solo MAX_GLOBAL.
 
-    El único tope es MAX_GLOBAL (lo miran `lanzables` y el lanzador). Ni PR
-    abierto (PM-SIGUE-CON-PR, 2026-11-20) ni dev corriendo ocupan: con el PR
-    en revisión se congela la línea, no el trabajo.
+    Ni PR abierto ni dev corriendo ocupan: se congela la línea, no el trabajo.
     """
     return sorted(pm for pm in mailboxes(root)
                   if pm != roles.po(root) and pm_sessions.managed(pm))
@@ -1246,10 +1231,7 @@ def _oportunidades(root: str, gestion: str, today: datetime.datetime, db, estado
 
 
 def _corte_arranque(estado: dict, today: datetime.datetime) -> datetime.datetime:
-    """R5 (fix 1): el corte es el momento de la primera corrida, guardado
-    como estado (`corte_arranque` en `.check-estado.json`). Sin estado previo
-    la primera corrida lo fija a su propio momento: todo lo previo queda bajo
-    el corte y la primera no escala nada. Valor ilegible: se refija a hoy."""
+    """Corte = primera corrida guardada en el estado; sin estado, la fija hoy."""
     raw = estado.get("corte_arranque") if isinstance(estado, dict) else None
     if isinstance(raw, str):
         try:
@@ -1404,8 +1386,7 @@ def alarma_fondo(root: str, hoy: datetime.datetime | None = None,
                  casa: str | None = None, enviar=None) -> list[str]:
     """FLAG si no hubo pasada en 3 × StartInterval; un [bloqueo] por caída.
 
-    La marca vive en el mismo estado del fondo: evita un bloqueo por check y
-    una pasada nueva la borra para que la caída siguiente avise de nuevo.
+    La marca vive en el estado del fondo y una pasada nueva la borra.
     """
     ahora = (hoy or datetime.datetime.now().astimezone()).timestamp()
     datos = proyectos._leer_estado(casa)
@@ -1427,6 +1408,88 @@ def alarma_fondo(root: str, hoy: datetime.datetime | None = None,
     return [f]
 
 
+# HARNESS-FRESCO: frescura del servicio; reloj/tabla/mtime inyectados y alarma en el estado del fondo.
+ESTADO_SERVICIO = "servicio_obsoleto"
+
+
+def lstart_epoch(texto, ahora=None):
+    """Arranque de `ps -o lstart=` (locale C) como epoch."""
+    if isinstance(texto, (int, float)) and not isinstance(texto, bool): return float(texto)
+    if not isinstance(texto, str) or not texto.strip(): return None
+    try:
+        c = datetime.datetime.strptime(texto.strip(), "%a %b %d %H:%M:%S %Y")
+        z = ahora.tzinfo if isinstance(ahora, datetime.datetime) and ahora.tzinfo else None
+        return (c.replace(tzinfo=z) if z else c.astimezone()).timestamp()
+    except (ValueError, OSError, OverflowError, AttributeError): return None
+
+
+def servicio_obsoleto(inicio, archivos, mtime=None, ahora=None):
+    """True si algún archivo cargado es más nuevo que el arranque del pid."""
+    arranque = lstart_epoch(inicio, ahora)
+    if arranque is None: return False
+    for ruta in archivos or ():
+        try: toque = mtime(ruta) if mtime is not None else os.path.getmtime(ruta)
+        except (OSError, TypeError, ValueError): continue
+        if isinstance(toque, (int, float)) and not isinstance(toque, bool) and toque > arranque: return True
+    return False
+
+
+def _alarma_servicio(casa, nombre, fila=None):
+    """Escribe/borra la alarma; True si el episodio es nuevo."""
+    datos = proyectos._leer_estado(casa)
+    actual = datos.setdefault(ESTADO_SERVICIO, {})
+    if fila is None: actual.pop(nombre, None); nuevo = False
+    else: nuevo = nombre not in actual; actual[nombre] = dict(fila, avisado=True)
+    proyectos._guardar_estado(datos, casa)
+    return nuevo
+
+
+def alarma_servicio(casa=None):
+    """Flag de `check`: obsoleto con devs vivos nunca se reinicia solo."""
+    datos = proyectos._leer_estado(casa)
+    return [f"servicio {n} obsoleto (pid {f.get('pid')}) con {f.get('vivos')} devs vivos: "
+            "sin reinicio, se reintenta en la próxima pasada"
+            for n, f in sorted((datos.get(ESTADO_SERVICIO) or {}).items())]
+
+
+def revision_servicio(root, nombre, modulo, h, *, ahora=None, tabla=None, correr=None,
+                      mtime=None, entradas=None, enviar=None, registrar=None, casa=None):
+    """Una pasada: reinicia el servicio solo con 0 devs vivos."""
+    import gestion
+    if os.environ.get(gestion.TEST_REPO_ENV, "").strip() and not (tabla or correr or mtime): return []
+    declarar = getattr(modulo, "servicio", None) or getattr(h, "servicio", None)
+    if not callable(declarar): return []
+    declarado = declarar(tabla=tabla)
+    if not declarado: _alarma_servicio(casa, nombre); return []
+    pid, archivos = declarado
+    if not servicio_obsoleto(harness.inicio_proceso(pid, correr=correr), archivos, mtime, ahora):
+        _alarma_servicio(casa, nombre); return []
+    if entradas is None: entradas = [e for e in launch_records(root) if e.get("harness", nombre) == nombre]
+    try: vivos = h.activas(root, entradas)
+    except Exception: vivos = entradas or [{"sin-cupo": True}]
+    if registrar is None:
+        import wake_nucleo
+        registrar = lambda r, pm, que: wake_nucleo.log(r, pm, que)
+    if vivos:
+        fila = {"pid": pid, "vivos": len(vivos),
+                "desde": (ahora or datetime.datetime.now(datetime.timezone.utc)).timestamp()}
+        if _alarma_servicio(casa, nombre, fila):
+            (enviar or send)(root, roles.po(root), "barrido",
+                             f"[bloqueo] servicio {nombre} obsoleto (pid {pid}) con {len(vivos)} devs vivos: "
+                             "sin reinicio, se reintenta en la próxima pasada")
+        return [f"{nombre}: servicio {pid} obsoleto con {len(vivos)} devs vivos: sin reinicio"]
+    reiniciar = getattr(modulo, "reiniciar_servicio", None) or getattr(h, "reiniciar_servicio", None)
+    try:
+        if callable(reiniciar): reiniciar()
+    except Exception as exc:
+        _alarma_servicio(casa, nombre, {"pid": pid, "vivos": 0, "fallo": str(exc)})
+        registrar(root, nombre, f"servicio {nombre}: reinicio falló ({exc})")
+        return [f"{nombre}: reinicio falló ({exc})"]
+    registrar(root, nombre, f"servicio {nombre}: reiniciado (pid {pid}, obsoleto)")
+    _alarma_servicio(casa, nombre)
+    return [f"{nombre}: servicio {pid} obsoleto sin devs vivos: reiniciado"]
+
+
 def check(root: str, max_hours: float, today: datetime.datetime | None = None) -> list[str]:
     today = today or datetime.datetime.now().astimezone()
     flags = []
@@ -1445,6 +1508,7 @@ def check(root: str, max_hours: float, today: datetime.datetime | None = None) -
                 flags.append(f"{pm}: {m.id} from {m.sender} unread for {age:.0f} h")
     flags.extend(proyectos.sin_registro(root, today))
     flags.extend(alarma_fondo(root, hoy=today))
+    flags.extend(alarma_servicio())
     return flags
 
 
