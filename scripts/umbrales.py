@@ -40,6 +40,15 @@ MIN_POR_HORA = 60
 # tope de cadencia del job, no un umbral que un proyecto pueda sobrescribir.
 barrido_intervalo_s = 120
 
+# CONFIRMACION-ARRANQUE (WAKE-ARRANQUE, decision wake-agnostico 2026-11-21):
+# tras `enviar`, el nucleo consulta `estado(sid)` hasta `arranque_espera_s`;
+# si la sesion no queda `ocupada`, reintenta `enviar` una sola vez con la
+# misma espera. Viven aqui y no como literales en `despertar.py` (el mismo
+# patron que `barrido_intervalo_s`: constantes del archivo unico, fuera de
+# POR_DEFECTO, que es un candado con la lista exacta de defaults historicos).
+arranque_espera_s = 60
+arranque_poll_s = 2
+
 # Defaults globales = valores historicos (no cambiar sin decision del dueno).
 POR_DEFECTO: dict[str, float] = {
     # Espera ante sesion ocupada por harness (el dueno: claude 10, resto 30).
