@@ -16,6 +16,7 @@ import datetime
 import json
 from pathlib import Path
 import os
+import shutil
 import signal
 import sys
 import time
@@ -45,6 +46,84 @@ _RESTOS_AVISO = ".barrido-restos"
 # en vez de lanzar un Python por escritura. Prefijo único, sin carpeta nueva:
 # un archivo directo en el buzón no dispara el watcher del plugin (filtro *.md).
 MARCA_CORREO = ".correo-"
+
+
+# --- LOG-FONDO-ROTA (decision del dueno 2026-11-26): 10 MB, un solo `.1` ----
+# launchd abre `relay-fondo.log` al lanzar, pero el fondo vive horas drenando
+# el gate y hereda su stderr. Rotar por rename dejaria al proceso vivo
+# escribiendo en el `.1`; se copia a `.1` y se trunca el vivo (mismo inode, los
+# fd en append siguen cayendo en el vivo). Los tres logs sin escritor se mueven
+# una sola vez a `archivo/` junto a cada uno: mover, nunca borrar.
+LOG_FONDO = "relay-fondo.log"
+TOPE_LOG_FONDO = 10 * 1024 * 1024
+LOGS_MUERTOS = ("gate-worker.log", "post-merge.log", "agent-relay-sweep.log")
+MARCA_LOGS_MUERTOS = ".logs-muertos-movidos"
+
+
+def _raiz_logs(casa: str | None) -> str:
+    return os.path.join(casa or os.path.expanduser("~"), "Library", "Logs")
+
+
+def mover_logs_muertos(raices, *, marca_nombre=MARCA_LOGS_MUERTOS) -> list[str]:
+    """Mueve una sola vez los logs sin escritor a `archivo/` junto a cada uno.
+
+    La marca por raiz congela la mudanza: aunque un nombre reaparezca, no se
+    rehace. Best-effort: un error de FS nunca tumba la pasada del fondo.
+    """
+    salidas = []
+    for raiz in raices:
+        raiz = str(raiz)
+        marca = os.path.join(raiz, marca_nombre)
+        if os.path.exists(marca):
+            continue
+        archivo = os.path.join(raiz, "archivo")
+        movidos = []
+        for nombre in LOGS_MUERTOS:
+            origen = os.path.join(raiz, nombre)
+            if not os.path.isfile(origen):
+                continue
+            try:
+                os.makedirs(archivo, exist_ok=True)
+                shutil.move(origen, os.path.join(archivo, nombre))
+                movidos.append(nombre)
+            except OSError:
+                pass
+        try:
+            with open(marca, "w", encoding="utf-8") as f:
+                f.write("\n".join(movidos) + "\n")
+        except OSError:
+            pass
+        if movidos:
+            salidas.append(f"logs muertos: {', '.join(movidos)} -> {archivo}")
+    return salidas
+
+
+def rotar_log_fondo(casa: str | None = None, *, raices_muertas=None) -> list[str]:
+    """Copia el vivo a `.1` y lo trunca si supera el tope; mueve los muertos.
+
+    Nunca rename: truncar in place conserva el inode, asi un descriptor ya
+    abierto en modo append sigue escribiendo en el vivo, no en `.1`.
+    """
+    logs = _raiz_logs(casa)
+    vivo = os.path.join(logs, LOG_FONDO)
+    salidas = []
+    try:
+        if os.path.getsize(vivo) > TOPE_LOG_FONDO:
+            shutil.copyfile(vivo, vivo + ".1")
+            with open(vivo, "w", encoding="utf-8"):
+                pass
+            salidas.append(f"log-fondo: rotado a {LOG_FONDO}.1")
+    except OSError:
+        pass
+    if raices_muertas is None:
+        raices_muertas = [logs]
+        try:
+            raices_muertas += [os.path.join(g, ".sesiones")
+                               for g in proyectos.gestiones(casa=casa)]
+        except (Exception, SystemExit):
+            pass
+    salidas.extend(mover_logs_muertos(raices_muertas))
+    return salidas
 
 
 # --- VIGIA-MEMORIA (decision del dueno 18:4x): UNA muestra por pasada -------
@@ -910,6 +989,10 @@ def barrer_fondo(casa: str | None = None) -> list[str]:
     import barrido_lider
     if not barrido_lider.soy_lider_fondo():
         return ["no es líder del fondo, se omite esta vuelta"]
+    # LOG-FONDO-ROTA: al inicio de la pasada, antes de que esta escriba nada.
+    # La suite fija HOME temporal y SCRUM_TEST_REPO: nunca toca el log real.
+    if not os.environ.get(gestion.TEST_REPO_ENV, "").strip():
+        rotar_log_fondo(casa)
     if not proyectos.lista(casa=casa):
         turno = proyectos.avanzar_turno(casa=casa)
         return [f"vuelta {turno}: sin proyectos registrados"]
