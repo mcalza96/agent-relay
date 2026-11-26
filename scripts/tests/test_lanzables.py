@@ -107,7 +107,7 @@ class LanzablesTest(unittest.TestCase):
         self.linea("l-b")
         self.lanzamiento("ped-b", ticket="QQ-B", linea="l-b")
         self.delivery("ped-b")  # entrega sin integrar, sin PR
-        self.assertEqual(self.motivos()["QQ-A"], "solapa con QQ-B en línea abierta")
+        self.assertEqual(self.motivos()["QQ-A"], "espera a QQ-B en la línea l-b")
 
     def test_pr_sin_linea_abierta_ya_no_frena(self):
         self.status_filas([self.fila("QQ-9", state="closed"), self.fila("QQ-1")])

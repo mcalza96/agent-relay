@@ -251,20 +251,12 @@ def _decisiones_entrega(reporte: Path | None, shas: tuple = ()) -> tuple[str | N
 
 
 def _avisar_pr_al_po(root: str, entry: dict, data: dict) -> str | None:
-    """El aviso «PR listo» lo emite registrar-pr a quien firma, no el PM a mano (dueño, 2026-11-13).
-
-    TECNICA-DIRECTA (dueño, 2026-11-23): el `[encargo]` va a los buzones de
-    `politica(project, ui=_ui_de_pr(root, pr))` vía los buzones del rol
-    (`roles`). Sin UI (registro
-    con `--sin-preview`) va a `tecnica`; con UI a `po` y `tecnica`; sin dato de
-    UI (None) fail-closed a todas las firmas de `merge_autoriza`. AVISOS-CORTOS:
-    un solo mensaje por buzón aunque dos firmas lo ocupen, y ese mensaje nombra
-    a todas las firmas pedidas. Sin UI el PO recibe un aviso informativo solo si
-    su buzón no recibió ya el encargo. Ningún buzón literal en el código.
-
-    Usa el mismo token que pr_watch, que así lo reconoce como entregado y no lo duplica.
-    El aviso al PO sin UI lleva el mismo token para que el barrido lo dé por
-    entregado. Idempotente: un segundo registrar-pr del mismo head no vuelve a avisar.
+    """El aviso «PR listo» lo emite registrar-pr, no el PM a mano (dueño 2026-11-13).
+    TECNICA-DIRECTA (dueño 2026-11-23): `[encargo]` a los buzones de `politica`
+    por rol; sin UI a `tecnica`, con UI a `po` y `tecnica`, sin dato fail-closed.
+    AVISOS-CORTOS: un mensaje por buzón que nombra todas las firmas; sin UI el PO
+    recibe constancia solo si su buzón no tuvo el encargo. Ningún buzón literal.
+    Mismo token que pr_watch (idempotente) para que el barrido no lo duplique.
     """
     import inbox
     from barrido import linea_aviso_pr
@@ -811,6 +803,11 @@ def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: boo
     files_derivados: list[str] = []
     _exigir_files_en_diff_de_pr(root, entry, main, observado["pr_head"],
                                 derivados_out=files_derivados)
+    # ADAPTERS-EQUILIBRIO: la compuerta D-41 del merge corre antes del gate,
+    # sobre el mismo conjunto que FILES-EN-DIFF ya marcó como tocado.
+    if cambia_matriz_harness:
+        from .cierre import _exigir_capacidades_harness
+        _exigir_capacidades_harness(entry["project"], main, observado["pr_head"])
     if files_derivados:
         observado["files_derivados"] = files_derivados
     # FRONTERA-OK-REGISTRO: el OK del dueño entra solo por --candados-ok. El
