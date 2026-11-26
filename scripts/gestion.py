@@ -24,6 +24,7 @@ Uso:
 from __future__ import annotations
 
 import datetime
+import fcntl
 import os
 import re
 import subprocess
@@ -314,7 +315,9 @@ def _log_fallo(raiz: str, mensaje: str) -> None:
 def commitear(raiz: str, rutas, mensaje: str) -> str | None:
     """Commitea SOLO `rutas` en la gestión (`git commit --only -- <rutas>`).
 
-    Reintenta si `index.lock` está tomado y nunca lanza: si falla, deja una línea
+    Un flock por repo serializa a los llamadores (GESTION-COMMIT-FLOCK: dos commits a la vez
+    perdían uno con «cannot lock ref HEAD»); si igual choca con un git externo, reintenta
+    ante cualquier lock de git. Nunca lanza: si falla, deja una línea
     en el log y sigue. Devuelve la sha del commit, o None si no hubo commit.
     `rutas` puede ser una ruta o un iterable de rutas, relativas a `raiz` o
     absolutas dentro de ella. Las rutas ajenas y lo ignorado nunca se arrastran.
@@ -339,28 +342,34 @@ def commitear(raiz: str, rutas, mensaje: str) -> str | None:
             return None
         texto = str(mensaje or "gestion: snapshot automatico").strip()
         texto = texto or "gestion: snapshot automatico"
-        for intento in range(COMMIT_REINTENTOS):
-            # `commit --only` no conoce untracked: `add -N` les da entrada en el
-            # index sin escalar contenido ni tocar rutas ajenas.
-            codigo, _out, err = _corre_git(raiz, "add", "-N", "--", *limpias)
-            if codigo == 0:
-                codigo, out, err = _corre_git(
-                    raiz, "commit", "--only", "-m", texto, "--", *limpias)
-            else:
-                out = ""
-            if codigo == 0:
-                # `[main 47f6677] mensaje con espacios`: la sha es el último
-                # token entre corchetes, no la última palabra del mensaje.
-                encontrado = re.search(r"\[[^\]]*?([0-9a-f]{7,40})\]", out)
-                return encontrado.group(1) if encontrado else None
-            err = (err or out or "git falló sin detalle").strip()
-            if "index.lock" in err.lower() and intento + 1 < COMMIT_REINTENTOS:
-                time.sleep(COMMIT_ESPERA_S)
-                continue
-            if "nothing to commit" in err.lower() or "no changes added to commit" in err.lower():
-                return None  # otro proceso ya lo commiteó: no es un fallo
-            _log_fallo(raiz, f"falló tras {intento + 1} intento(s): {err[:300]}")
+        codigo, gitdir, err = _corre_git(raiz, "rev-parse", "--absolute-git-dir")
+        if codigo != 0:
+            _log_fallo(raiz, f"sin git dir: {(err or '').strip()[:300]}")
             return None
+        with open(os.path.join(gitdir.strip(), "commitear.lock"), "a") as candado:
+            fcntl.flock(candado, fcntl.LOCK_EX)
+            for intento in range(COMMIT_REINTENTOS):
+                # `commit --only` no conoce untracked: `add -N` les da entrada en el
+                # index sin escalar contenido ni tocar rutas ajenas.
+                codigo, _out, err = _corre_git(raiz, "add", "-N", "--", *limpias)
+                if codigo == 0:
+                    codigo, out, err = _corre_git(
+                        raiz, "commit", "--only", "-m", texto, "--", *limpias)
+                else:
+                    out = ""
+                if codigo == 0:
+                    # `[main 47f6677] mensaje con espacios`: la sha es el último
+                    # token entre corchetes, no la última palabra del mensaje.
+                    encontrado = re.search(r"\[[^\]]*?([0-9a-f]{7,40})\]", out)
+                    return encontrado.group(1) if encontrado else None
+                err = (err or out or "git falló sin detalle").strip()
+                if "lock" in err.lower() and intento + 1 < COMMIT_REINTENTOS:  # index.lock o «cannot lock ref»
+                    time.sleep(COMMIT_ESPERA_S)
+                    continue
+                if "nothing to commit" in err.lower() or "no changes added to commit" in err.lower():
+                    return None  # otro proceso ya lo commiteó: no es un fallo
+                _log_fallo(raiz, f"falló tras {intento + 1} intento(s): {err[:300]}")
+                return None
     except Exception as exc:
         try:
             _log_fallo(raiz, f"falló: {exc}")
