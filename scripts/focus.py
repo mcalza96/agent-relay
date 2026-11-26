@@ -132,26 +132,32 @@ def focus_dir(path: str) -> str:
 
 
 def pm_lines(root: str, pm: str) -> list[str]:
-    """Las líneas de pm: las que declaran `**PM:** pm`; si ninguna, la que se llama como pm sin
-    «PM-» y no declara otro dueño (dueño, 2026-11-17)."""
+    """Las líneas de un buzón según el registro de `focus/lines`: las que declaran
+    `**PM:** pm`; si ninguna, la que se llama como pm tras el guion del rol
+    (dueño, 2026-11-17). El prefijo del buzón no decide la identidad."""
     declared, by_name = [], []
     for f in sorted(glob.glob(os.path.join(focus_dir(root), "lines", "*.md"))):
         name = os.path.basename(f)[:-3]
-        m = re.search(r"^\*\*PM:\*\*\s*(PM-[\w-]+)", read(f) or "", re.M)
+        m = re.search(r"^\*\*PM:\*\*\s*([\w.-]+)", read(f) or "", re.M)
         if m and m.group(1) == pm:
             declared.append(name)
-        elif not m and f"PM-{name}" == pm:
+        elif not m and (pm == name or pm.endswith("-" + name)):
             by_name.append(name)
     return declared or by_name
 
 
 def anchor_pm(root: str, pm: str) -> str:
-    """Las anclas de un buzón: el proyecto y sus líneas. El PO no tiene línea; un PM sin línea
-    recibe el proyecto y el aviso para declararla."""
-    lines = pm_lines(root, pm) if pm.startswith("PM-") else []
+    """Las anclas de un buzón: el proyecto y sus líneas.
+
+    El PO se resuelve por `roles`, no por su nombre: no tiene línea y recibe
+    solo el proyecto. Un PM se resuelve por el registro de líneas; sin línea,
+    recibe el proyecto y el aviso para declararla.
+    """
+    es_po = pm == roles.po(root)
+    lines = [] if es_po else pm_lines(root, pm)
     if not lines:
         out = anchor(root)
-        if pm.startswith("PM-"):
+        if not es_po:
             out = (f"[focus] {pm} no tiene línea: agrega `**PM:** {pm}` a su archivo en "
                    "focus/lines/ o pide al PO que la cree.\n\n" + out)
         return out
