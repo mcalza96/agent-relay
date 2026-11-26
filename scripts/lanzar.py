@@ -71,8 +71,9 @@ TICK_LOG_MAX_LINES = 2000
 # Para no releer el archivo en cada tick: solo se cuenta cuando supera este tamaño.
 _TICK_LOG_TRIM_BYTES = 256 * 1024
 
-# Límite de vida del CLI (preexistente: antes lo imponía el Timer en _stream_run;
-# ahora lo impone el proceso separado que drena el stream).
+# Plazo del ARRANQUE del CLI (_stream_run): si en 300 s no anuncia su sessionID,
+# se mata para no retener el turno. El drenador separado NO aplica este plazo:
+# un dev sano dura 10-60 min y debe correr hasta EOF (DRENADOR-PLAZO).
 _LIMITE_CLI_S = 300
 
 
@@ -356,9 +357,8 @@ def _stream_run(cmd: list[str], text: str, repo: str, on_session, parse) -> tupl
     # retener TICK_LOCK ni ningún fd del lanzador. El recibo (entrada del log
     # + baja de la cola) se escribe al observar el sessionID, que es lo que
     # libera el cupo y marca "lanzado"; el separado solo evita el SIGPIPE y el
-    # zombi, y conserva el límite de vida del CLI. Sin sessionID el CLI ya
+    # zombi, y deja vivir al dev hasta EOF, sin plazo. Sin sessionID el CLI ya
     # terminó: devuelve ("", err, code) para la vía de fallback (base/incierto).
-    started = time.monotonic()
     # stderr va a un archivo temporal para no bloquearse si su pipe se llena.
     with tempfile.TemporaryFile(mode="w+", encoding="utf-8") as errors:
         proc = subprocess.Popen(cmd + [text], cwd=repo, stdin=subprocess.DEVNULL,
@@ -376,7 +376,7 @@ def _stream_run(cmd: list[str], text: str, repo: str, on_session, parse) -> tupl
                     on_session(sid)
                     timer.cancel()
                     timer.join()  # sin hilos vivos antes del fork: evita deadlock en el hijo
-                    _detach_reap(proc, errors, started)
+                    _detach_reap(proc, errors)
                     # La copia del padre se cierra al salir el proceso, de
                     # vida corta; el nieto drena con la suya (cerrarla aquí
                     # cerraría también la suya: mismo file descriptor).
@@ -394,9 +394,12 @@ def _stream_run(cmd: list[str], text: str, repo: str, on_session, parse) -> tupl
         return "", errors.read(), code
 
 
-def _detach_reap(proc, errors, started: float) -> None:
+def _detach_reap(proc, errors) -> None:
     """El stream del CLI sigue en un proceso separado: drena stdout hasta EOF
-    y cosecha el proceso, sin retener el turno ni ningún candado del padre."""
+    y cosecha el proceso, sin retener el turno ni ningún candado del padre.
+    Sin plazo: el timer que aquí se armaba nunca mataba al dev (el Popen es
+    hijo del padre, no del nieto, y poll() confunde ECHILD con "ya murió"),
+    y si funcionara mataría devs sanos de 10-60 min (DRENADOR-PLAZO)."""
     out_fd = proc.stdout.fileno()
     err_fd = errors.fileno()
     pid = os.fork()
@@ -426,23 +429,17 @@ def _detach_reap(proc, errors, started: float) -> None:
                 os.close(fd)
             except OSError:
                 pass
-        restante = max(1.0, _LIMITE_CLI_S - (time.monotonic() - started))
-        timer = threading.Timer(restante, proc.kill)
-        timer.start()
-        try:
-            # Con iter y centinela a propósito: el candado estático de
-            # test_lanzar rechaza el bucle con espera en este archivo; así se
-            # bloquea en os.read sin pausas.
-            def _trozo():
-                try:
-                    return os.read(out_fd, 65536)
-                except OSError:
-                    return b""
-            for _ in iter(_trozo, b""):
-                pass
-            proc.wait()
-        finally:
-            timer.cancel()
+        # Con iter y centinela a propósito: el candado estático de
+        # test_lanzar rechaza el bucle con espera en este archivo; así se
+        # bloquea en os.read sin pausas.
+        def _trozo():
+            try:
+                return os.read(out_fd, 65536)
+            except OSError:
+                return b""
+        for _ in iter(_trozo, b""):
+            pass
+        proc.wait()
     finally:
         os._exit(0)
 
