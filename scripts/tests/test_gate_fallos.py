@@ -113,10 +113,11 @@ class GateFallosTest(unittest.TestCase):
         self.assertEqual(self.filas[-1]["fallos"], [])
 
     def test_rojo_sin_nombre_guarda_el_log_completo(self):
-        with self._dobles(SALIDA_TRONCADA, 1, self.politica(junit(nombre="otro"))), \
+        with self._dobles(SALIDA_TRONCADA, 1, self.politica(junit(fallidos=0))), \
              self.assertRaises(ValueError):
             dw_gate.gate(self.proyecto, "SHA", ticket="T-1", pr=7)
         fila = self.filas[-1]
+        self.assertIsNone(fila["fallos"])
         ruta = Path(fila["log"])
         self.assertEqual(ruta.name, "TIP.log")
         self.assertEqual(ruta.read_text(encoding="utf-8"), SALIDA_TRONCADA)

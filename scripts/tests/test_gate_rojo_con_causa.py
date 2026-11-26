@@ -86,12 +86,14 @@ class GateRojoConCausaTest(unittest.TestCase):
         self.assertEqual(avisos, ["conteo-ambiguo"])
 
     def test_doble_ambiguo_deja_motivo_y_log_en_fila(self):
-        fila = self._corre_rojo(AMBIGUO, AMBIGUO, "amb.xml")
+        fila = self._corre_rojo("Ran 5 tests in 0.1s\n\nOK\nRan 5 tests in 0.2s\n\nFAILED (failures=1)\n",
+                                AMBIGUO, "amb.xml")
         self.assertIsNone(fila["tests"])
+        self.assertIsNone(fila["fallos"])  # sin lectura única no se nombra ningún test
         self.assertEqual(fila["motivo"], "conteo-ambiguo")
         ruta = Path(fila["log"])
         self.assertEqual(ruta.name, "TIP.log")
-        self.assertIn("testsuite", ruta.read_text(encoding="utf-8"))
+        self.assertIn("Ran 5 tests", ruta.read_text(encoding="utf-8"))
 
     def test_principal_ok_no_nombra_fallos_anidados(self):
         resumen, _ = self.conjunto(PRINCIPAL_OK, "ok.xml")
@@ -105,6 +107,7 @@ class GateRojoConCausaTest(unittest.TestCase):
         self.assertEqual(fila["tests"], {"corridos": 1070, "fallidos": 0,
                                           "errores": 0, "saltados": 1})
         self.assertNotEqual(fila.get("motivo"), "conteo-ambiguo")
+        self.assertIn("FAILED (failures=1)", Path(fila["log"]).read_text(encoding="utf-8"))
         self.assertIsNone(fila["fallos"])
         self.assertIn("Ran 1070 tests", Path(fila["log"]).read_text(encoding="utf-8"))
 

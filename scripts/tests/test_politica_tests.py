@@ -210,8 +210,10 @@ class PoliticaTestsTest(unittest.TestCase):
 
     def test_declarado_ausente_es_rojo_sin_resultados(self):
         sha = self.commit_texto(mode="ausente")
-        with self.assertRaises(ValueError):
-            self.corre_gate(sha)
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf), self.assertRaises(ValueError):
+            dw_gate.gate(str(self.repo), sha)
+        self.assertIn("[politica-tests]", buf.getvalue())
         fila = self.filas()[-1]
         self.assertEqual(fila["resultado"], "rojo")
         self.assertEqual(fila["motivo"], "sin-resultados")

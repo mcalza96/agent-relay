@@ -430,7 +430,7 @@ def _candados_globales_fusion(project: str, main: str, head: str, number: int | 
         if salida:
             sys.stdout.write(salida)
         resumen = politica[0] if politica else None
-        if codigo == 0 and not _suite_vacia(resumen): return
+        if codigo == 0 and not _suite_vacia(project, resumen): return
         culpables = ", ".join((resumen or {}).get("nombres") or modulos)
         raise ValueError(
             f"candado global roto por la fusión con origin/main: {culpables}. "
@@ -489,7 +489,7 @@ def _gate_regate(project: str, number: int, head: str, main: str, g: str,
             extra_env={"PYTHONPATH": dirdesc + (os.pathsep + anterior if anterior else "")}))
         if salida: sys.stdout.write(salida)
         resumen = politica[0] if politica else None; fallos = (resumen or {}).get("nombres") or []
-        if codigo or _suite_vacia(resumen):
+        if codigo or _suite_vacia(project, resumen):
             raise ValueError(f"regate incremental rechazado ({causa}: {detalle}): "
                              f"{', '.join(fallos or modulos)}; no se mergeó")
         resultado = "ok"

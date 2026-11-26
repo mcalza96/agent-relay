@@ -407,7 +407,7 @@ def _correr_rojo_sin_fix(project: str, base: str, head: str, *, ticket: str | No
                          "y no se registra") from None
     resumen = politica[0] if politica else None
     # Sin capacidad `resultados`, el rojo acotado sigue juzgando por la salida.
-    vacia = (_g._suite_vacia(resumen) if resumen is not None
+    vacia = (_g._suite_vacia(project, resumen) if resumen is not None
              else codigo == 5 or "Ran 0 tests" in (salida or ""))
     if vacia:
         _g._fila_rojo(project, ticket, pr, inicio, carga, time.monotonic() - t0, "vacia",

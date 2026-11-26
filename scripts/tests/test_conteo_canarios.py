@@ -89,8 +89,11 @@ class ConteoCanariosTest(unittest.TestCase):
         self.assertEqual(fila["resultado"], "rojo")
         self.assertEqual(fila["tests"], {"corridos": 2225, "fallidos": 0,
                                          "errores": 0, "saltados": 1})
+        self.assertNotEqual(fila.get("motivo"), "conteo-ambiguo")
         self.assertIsNone(fila["fallos"])
-        self.assertIn("Ran 2225 tests", Path(fila["log"]).read_text(encoding="utf-8"))
+        log = Path(fila["log"]).read_text(encoding="utf-8")
+        self.assertIn("Ran 2225 tests", log)
+        self.assertIn("FAILED (failures=1)", log)  # la causa ajena queda en el log, no en el motivo
 
     def test_rojo_real_cuenta_y_nombra_solo_sus_fallos(self):
         politica = self.conjunto(self.junit(12, 2, nombres=("test_uno", "test_dos")))

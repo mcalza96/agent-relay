@@ -881,9 +881,9 @@ def _previa_fusion(project: str, main: str, head: str) -> tuple:
                      "no se mergeó")
 
 
-def _suite_vacia(resumen: dict | None) -> bool:
-    """Suite vacía = 0 `testcase` en el JUnit (antes, código 5 o marcador en la salida)."""
-    return resumen is None or resumen["tests"] == 0
+def _suite_vacia(project: str, resumen: dict | None) -> bool:
+    """Suite vacía = 0 `testcase` en el JUnit; sin `junit` declarado no hay cómo saberlo."""
+    return _declara_resultados(project) and (resumen is None or resumen["tests"] == 0)
 
 
 def _tests_del_pr(project: str, base: str, head: str) -> list:

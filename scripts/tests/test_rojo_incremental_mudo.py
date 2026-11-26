@@ -16,7 +16,7 @@ from dw import gate as dw_gate  # noqa: E402
 from dw import fallos  # noqa: E402
 
 FALLOS = ["test_a.A > test_uno", "test_a.A > test_dos", "test_a.A > test_tres"]
-SALIDA_ROJA = ("..F.FE.\nRan 2079 tests in 3.210s\n\nFAILED (failures=2, errors=1)\n")
+SALIDA_ROJA = ("..F.FE.\nFAIL: test_uno (test_a.A.test_uno)\nFAIL: test_dos (test_a.A.test_dos)\nERROR: test_tres (test_a.A.test_tres)\nRan 2079 tests in 3.210s\n\nFAILED (failures=2, errors=1)\n")
 SALIDA_VERDE = "Ran 2079 tests in 3.210s\n\nOK\n"
 CONTEO_ROJO = {"corridos": 2079, "fallidos": 2, "errores": 1, "saltados": 0}
 CONTEO_VERDE = {"corridos": 2079, "fallidos": 0, "errores": 0, "saltados": 0}
@@ -129,6 +129,8 @@ class RojoIncrementalMudoTest(unittest.TestCase):
         self.assertEqual(fila["tests"], CONTEO_ROJO)
         self.assertEqual(fila["modo"], "incremental")
         texto = self._ruta_log().read_text(encoding="utf-8")
+        for linea in ("FAIL: test_uno", "FAIL: test_dos", "ERROR: test_tres"):
+            self.assertIn(linea, texto)
         self.assertIn("Ran 2079 tests", texto)
         self.assertEqual(fila["log"], str(self._ruta_log()))
 
