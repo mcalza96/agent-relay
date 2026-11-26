@@ -760,6 +760,8 @@ def _correr_en_temporal(project: str, tip: str, comando: str, preparar=None, top
     try:
         git(project, "worktree", "add", "--detach", temporal, tip)
         _link_modules(project, temporal)
+        from . import contrato  # JUNIT-CREA-DIR: el temporal no trae el directorio del JUnit
+        if contrato.junit(project): os.makedirs(os.path.join(temporal, os.path.dirname(contrato.junit(project))), exist_ok=True)
         if preparar:
             preparar(temporal)
         entorno = {k: os.environ[k] for k in ENTORNO_SUITE if k in os.environ}

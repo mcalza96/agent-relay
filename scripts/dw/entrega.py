@@ -251,11 +251,16 @@ def _avisar_base_vieja(root: str, entry: dict, sha: str) -> None:
               f"Revisa si tu cambio sigue vigente; el PM lo lleva con {via}.", file=sys.stderr)
 
 
-def _validar_entrega(root: str, request_id: str, commit: str, cwd: str) -> tuple[dict, str]:
+def pedido_vivo(root: str, request_id: str) -> dict:
+    """El pedido sigue lanzado y su worktree es el del lanzamiento; si no, ValueError."""
     entry = _entry(root, request_id)
-    meta = metadata(entry["directory"])
-    if not meta or any(meta.get(key) != entry.get(key) for key in meta):
+    if not (meta := metadata(entry["directory"])) or any(meta.get(k) != entry.get(k) for k in meta):
         raise ValueError("metadata no coincide con el lanzamiento")
+    return entry
+
+
+def _validar_entrega(root: str, request_id: str, commit: str, cwd: str) -> tuple[dict, str]:
+    entry = pedido_vivo(root, request_id)
     if Path(cwd).resolve() != Path(entry["directory"]).resolve():
         raise ValueError("la entrega debe ejecutarse desde el worktree del pedido")
     sha = _commit(entry["project"], commit)
@@ -313,10 +318,7 @@ def completar(root: str, request_id: str, sha: str) -> dict:
     corrieron en la fase 1: el commit es inmutable y no se repiten.
     """
     import inbox
-    entry = _entry(root, request_id)
-    meta = metadata(entry["directory"])
-    if not meta or any(meta.get(key) != entry.get(key) for key in meta):
-        raise ValueError("metadata no coincide con el lanzamiento")
+    entry = pedido_vivo(root, request_id)
     sha = _commit(entry["project"], sha)
     with inbox.launch_lock(root):
         if git(entry["directory"], "rev-parse", "HEAD") != sha or sha == entry["base"]:
@@ -401,9 +403,7 @@ def abort(root: str, request_id: str, motivo: str, db_path: str) -> dict:
         directory = entry["directory"]
         if not Path(directory).exists():
             raise ValueError("el pedido no tiene worktree: nada que abortar")
-        meta = metadata(directory)
-        if not meta or any(meta.get(key) != entry.get(key) for key in meta):
-            raise ValueError("metadata no coincide con el lanzamiento")
+        pedido_vivo(root, request_id)
         _retirar_worktree(entry["project"], directory, forzado=True)
         try:
             tip = git(entry["project"], "rev-parse", f"refs/heads/{entry['branch']}^{{commit}}")
