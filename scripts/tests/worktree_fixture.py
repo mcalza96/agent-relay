@@ -9,7 +9,9 @@ import tempfile
 import time
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0,str(Path(__file__).resolve().parent))
 import install
+import repo_base
 
 
 def _origin_de(project):
@@ -95,18 +97,14 @@ def init_desde_plantilla(project):
     project = Path(project)
     if (project / '.git').exists():
         shutil.rmtree(project / '.git')
-    if project.exists():
-        # El proyecto puede ser el temporal mismo (ya trae buzón, db,
-        # prompts): fusiona la plantilla sin tocar lo existente.
-        shutil.copytree(repo_plantilla, project, symlinks=True, dirs_exist_ok=True)
-    else:
-        shutil.copytree(repo_plantilla, project, symlinks=True)
+    # El proyecto puede ser el temporal mismo (ya trae buzón, db, prompts):
+    # el clon fusiona la plantilla sin tocar lo existente.
+    repo_base.clonar(project, origen=repo_plantilla, sha=sha)
     origin = _origin_de(project)
     if origin.exists():
         shutil.rmtree(origin)
-    shutil.copytree(origin_plantilla, origin, symlinks=True)
-    subprocess.run(['git', '-C', str(project), 'remote', 'set-url', 'origin', str(origin)],
-                   check=True, capture_output=True)
+    repo_base.clonar(origin, origen=origin_plantilla)
+    repo_base.configurar_remote(project, origin)
     _anotar('plantilla', time.monotonic() - inicio)
     return sha
 

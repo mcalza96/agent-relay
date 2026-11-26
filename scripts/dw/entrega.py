@@ -375,8 +375,8 @@ def deliver(root: str, request_id: str, commit: str, cwd: str) -> dict:
         entry["project"], sha=sha, tipo="entrega", ticket=entry.get("ticket"),
         clase="mejora", quien=entry.get("pm"), etapa="entrega",
         gate_base=None, root=root, request_id=request_id)
-    return {"id": request_id, "status": "gate-encolado",
-            "gate_pedido": pedido["id"], "sha": sha}
+    return {"id": request_id, "status": "gate-encolado", "sha": sha, "gate_pedido": pedido["id"],
+            "siguiente": "avisa a tu PM y termina; el veredicto del gate le llega al PM"}
 
 
 

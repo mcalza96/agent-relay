@@ -700,12 +700,12 @@ def _prompt_canonico(root: str, gestion_dir: str, ticket: str, archivos: list) -
         f"2. Lee las reglas de la skill en {raiz_repo}/SKILL.md y "
         f"{raiz_repo}/references/prompts.md antes de empezar (reporte, fila reported, aviso al PM).\n"
         "3. Entrega (D-26b): corre solo los tests de tus Files; haz commit de tus archivos; "
-        f"escribe {gestion_dir}/{esperado} citando el SHA (`git rev-parse HEAD`) y regístralo con "
-        "`dev_worktree.py entregar` antes de declarar reported; cita en el reporte la fila del gate "
-        "(gates.jsonl) con corridos, fallidos y errores. Sin el SHA y sin esa fila, la entrega no vale.\n"
+        f"escribe {gestion_dir}/{esperado} citando el SHA (`git rev-parse HEAD`); regístralo con "
+        "`dev_worktree.py entregar` antes de declarar reported. Sin el SHA la entrega no vale.\n"
         "4. Prohibido: push, PR, merge o preview; publicar; cambiar modelo o configuración; "
         "leer sets ocultos. Lo que necesite sesión va en `## Qué mirar con sesión` del reporte.\n"
-        "5. Al terminar avisa a tu PM por buzón citando ticket y ruta del reporte. "
+        "5. Después de entregar avisa a tu PM por buzón con el ticket, el reporte y el `gate_pedido`, "
+        "y termina: no esperes el gate; el veredicto del gate le llega al PM. "
         "Si algo del gate parece necesitar cambio: STOP y reporta.\n"
     )
     qdir = qdir_of(root)
