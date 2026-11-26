@@ -297,7 +297,7 @@ def gate(project: str, sha: str, ticket: str | None = None, pr: int | None = Non
             raise
         if salida:
             sys.stdout.write(salida)
-        if codigo:
+        if _conteo_con_fallos(_anotar_conteo(fila, salida)) or codigo:
             resultado = "rojo"
             fallos = _fallos(salida, politica)
             raise ValueError(_detalle_rechazo(codigo, fallos, incremental=False))
@@ -326,7 +326,6 @@ def gate(project: str, sha: str, ticket: str | None = None, pr: int | None = Non
                 if resumen["flaky"]:
                     fila["flaky"] = resumen["flaky"]
             fila["avisos"] = avisos
-        _anotar_conteo(fila, salida)
         _guardar_log(project, fila, salida)
         _registrar_gate(project, fila)
         if resultado == "sin-conteo":
@@ -392,11 +391,22 @@ def _conteo_unittest(salida: str) -> dict | None:
             "errores": int(cuentas.get("errors", 0)), "saltados": int(cuentas.get("skipped", 0))}
 
 
-def _anotar_conteo(fila: dict, salida: str) -> None:
-    """Agrega `tests` (conteo de la principal); la causa del sin-conteo va en `motivo`."""
+def _conteo_con_fallos(conteo: dict | None) -> bool:
+    """Único punto del veredicto por conteo, completo e incremental.
+
+    GATE-OK-CON-FALLOS: rojo aunque el comando saliera con 0 si la corrida
+    principal trae fallidos o errores. Los `FAILED` de fixtures anidados no
+    cuentan (los resuelve el conteo de la principal).
+    """
+    return bool(conteo and (conteo["fallidos"] or conteo["errores"]))
+
+
+def _anotar_conteo(fila: dict, salida: str) -> dict | None:
+    """Agrega `tests` (conteo de la principal) y lo devuelve; el sin-conteo va en `motivo`."""
     fila["tests"] = _conteo_unittest(salida)
     if fila["tests"] is None and salida:
         fila.setdefault("avisos", []).append("no se pudo leer el conteo de tests de la salida")
+    return fila["tests"]
 
 
 def _forma_descubrimiento(comando: str | None) -> tuple | None:
@@ -650,12 +660,23 @@ def _gate_incremental(project: str, tip: str, modulos: list, base: str, ticket: 
     t0 = time.monotonic()
     resultado, fallos, salida = "rojo", None, ""
     anterior = os.environ.get("PYTHONPATH")
+    fila = {
+        "inicio": inicio,
+        "proyecto": os.path.basename(os.path.abspath(project)),
+        "ticket": ticket, "pr": pr, "clase": clase,
+        "sha": tip, "tree": tree,
+        "etapa": "incremental", "base": base, "modulos": modulos,
+        "gate_base": gate_base,
+        "espera_s": round(espera, 2),
+        "duracion_s": 0, "salida_por_hilo": True,
+        "resultado": resultado, "fallos": fallos, "carga_1m": carga,
+        "modo": "incremental"}
     try:
         codigo, salida = _correr_en_temporal(project, tip, shlex.join(argv), extra_env={
             "PYTHONPATH": dirdesc + (os.pathsep + anterior if anterior else "")})
         if salida:
             sys.stdout.write(salida)
-        if codigo:
+        if _conteo_con_fallos(_anotar_conteo(fila, salida)) or codigo:
             resultado = "rojo"
             fallos = _fallos_unittest(salida)
             raise ValueError(_detalle_rechazo(codigo, fallos, incremental=True))
@@ -666,18 +687,7 @@ def _gate_incremental(project: str, tip: str, modulos: list, base: str, ticket: 
         raise
     finally:
         total = time.monotonic() - t0
-        fila = {
-            "inicio": inicio,
-            "proyecto": os.path.basename(os.path.abspath(project)),
-            "ticket": ticket, "pr": pr, "clase": clase,
-            "sha": tip, "tree": tree,
-            "etapa": "incremental", "base": base, "modulos": modulos,
-            "gate_base": gate_base,
-            "espera_s": round(espera, 2),
-            "duracion_s": max(1, round(total)), "salida_por_hilo": True,
-            "resultado": resultado, "fallos": fallos, "carga_1m": carga,
-            "modo": "incremental"}
-        _anotar_conteo(fila, salida)
+        fila.update(duracion_s=max(1, round(total)), resultado=resultado, fallos=fallos)
         _guardar_log(project, fila, salida)
         _registrar_gate(project, fila)
     # Sin marcar el verde: esa caché se reserva a la suite completa (ver `gate()`).
@@ -775,9 +785,10 @@ def _correr_en_temporal(project: str, tip: str, comando: str, preparar=None, top
 # origin/main produce un merge con su mismo árbol: el gate del head es el gate de main.
 # QTEST-2 (dueño, 2026-11-18): la debilidad típica del test escrito por IA es pasar aunque el código
 # esté mal. Antes del merge, el gate se corre con la producción de la entrega revertida a la base:
-# tiene que fallar. Un cambio sin comportamiento nuevo (refactor, docs) se salta con motivo explícito.
+# tiene que fallar. Un cambio sin comportamiento nuevo (refactor, docs) se salta con motivo explícito. ROJO-SIN-FIX-INIT: los `__init__` y `conftest` de tests son soporte, cuentan como producción.
 ES_TEST = re.compile(r"(^|/)(tests?|__tests__|spec)/|(^|/)test_[^/]*$|_test\.[^/.]+$"
                      r"|\.(test|spec)\.[^/]+$|Test\.java$|_spec\.rb$")
+ES_SOPORTE = re.compile(r"(^|/)(__init__|conftest)\.[^/]+$")
 ES_PROSA = re.compile(r"\.md$")  # ROJO-PROSA: la prosa no es producción (un solo punto, junto a ES_TEST).
 
 
@@ -903,7 +914,7 @@ def _tests_del_pr(project: str, base: str, head: str) -> list:
     """
     diff = git(project, "diff", "--name-only", "--no-renames", "--diff-filter=AM",
                base, head).splitlines()
-    candidatos = sorted(p for p in diff if ES_TEST.search(p))
+    candidatos = sorted(p for p in diff if ES_TEST.search(p) and not ES_SOPORTE.search(p))
     if not candidatos:
         return []
     en_head = set(git(project, "ls-tree", "-r", "--name-only", head).splitlines())

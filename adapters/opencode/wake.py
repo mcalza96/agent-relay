@@ -89,6 +89,27 @@ import wake_nucleo  # noqa: E402
 # ajuste por proyecto en <gestion>/umbrales.json; aqui solo se leen.
 DB = os.environ.get("OPENCODE_DB", os.path.expanduser("~/.local/share/opencode/opencode.db"))
 
+# LECTURA-ACOTADA: un solo punto de apertura de la base, en solo lectura y con
+# plazo duro de 60 s (OK del dueño 2026-11-25). Al vencer, el handler devuelve 1,
+# SQLite cancela la consulta con `OperationalError: interrupted` y la pasada
+# salta esa sesión en vez de quedar colgada mientras la base crece.
+PLAZO_DB_S = 60
+PASO_DB = 100_000  # instrucciones VM entre chequeos del reloj en producción
+
+
+def _db(db_path: str | None = None) -> sqlite3.Connection:
+    """La única apertura de la base de opencode: modo ro + plazo de 60 s."""
+    db = sqlite3.connect(f"file:{db_path or DB}?mode=ro", uri=True)
+    # perf_counter, no monotonic: hay tests que parchean `time.monotonic` con
+    # una lista de valores y el handler del plazo no debe consumirlos.
+    inicio = time.perf_counter()
+
+    def _progreso():
+        return 1 if time.perf_counter() - inicio > PLAZO_DB_S else 0
+
+    db.set_progress_handler(_progreso, PASO_DB)
+    return db
+
 # COSTO-FONDO: esquema mínimo del fixture de `scripts/costo_fondo.py medir`.
 # Vive en el driver (no en el núcleo) para que scripts/ no nombre el harness.
 ESQUEMA_FIXTURE = (
@@ -144,19 +165,25 @@ def _signers(db: sqlite3.Connection, sid: str) -> set[str]:
     return {plain(n) for (datos,) in filas for cmd in commands(datos)
             for n in _FIRMA.findall(cmd)}
 
-def _read_rows(db: sqlite3.Connection):
-    """Todas las lecturas de buzón de sesiones top-level no archivadas, de nueva a vieja.
+def _read_rows(db: sqlite3.Connection, candidatas=None):
+    """Compatibilidad con dos tests fuera de `## Files` que aún importan este nombre.
 
-    Un solo barrido: un LIKE por buzón recorre la tabla entera (~2 s con la base real y
-    25 buzones superan el presupuesto del reap). Quien lo usa filtra por buzón en Python.
+    LECTURA-ACOTADA borró el escaneo global (6,21 s): ya no lee la tabla entera,
+    solo las sesiones que se le pasan. Ninguna ruta de producción lo llama; la
+    lectura real vive en `find_all_sessions`, acotada por cursor o por índice.
     """
+    if not candidatas:
+        return []
+    marcas = ",".join("?" for _ in candidatas)
     return db.execute(
         "select m.session_id, s.directory, m.data from session_message m"
         " join session_v2 s on s.id = m.session_id"
         " where m.type = 'assistant' and s.parent_id is null and s.time_archived is null"
+        " and m.session_id in (" + marcas + ")"
         " and (m.data like '%inbox.py read %' or m.data like '%relay.py inbox read %'"
         " or m.data like '%relay.pyz inbox read %'"
-        " or m.data like '%relay inbox read %') order by m.time_created desc").fetchall()
+        " or m.data like '%relay inbox read %') order by m.time_created desc",
+        tuple(candidatas)).fetchall()
 
 def _identidad(db: sqlite3.Connection, sid: str, cache: dict | None) -> tuple:
     """(addressee, signers) de la sesión, memoizados dentro de un mismo barrido."""
@@ -172,11 +199,15 @@ def find_all_sessions(db: sqlite3.Connection, root: str, pm: str, _rows=None,
     """Todas las sesiones que cumplen la regla de find_session, de nueva a vieja.
 
     La primera es la vigente (lo que find_session retorna); el resto son reemplazadas.
+    `_rows` queda solo como nombre heredado de dos tests fuera de `## Files`; no
+    se usa: la consulta siempre está acotada por cursor o por índice de sesión.
     """
     read = re.compile(r"(?:inbox\.py|relay(?:\.py|\.pyz)?\s+inbox)\s+read\s+(\S+)\s+" + re.escape(pm) + r"(?![\w.-])")
     real = os.path.realpath(root)
     out: list[str] = []
-    candidatas = barrido.CANDIDATAS_REAP.get(root) if _rows is None else None
+    candidatas = barrido.CANDIDATAS_REAP.get(root)
+    likes = (f"%inbox.py read %{pm}%", f"%relay.py inbox read %{pm}%",
+             f"%relay.pyz inbox read %{pm}%", f"%relay inbox read %{pm}%")
     if candidatas is not None:
         # REAP-COSTO: dentro del reap solo se leen mensajes de las sesiones que
         # el cursor marcó como nuevas (o dentro de su ventana de inactividad).
@@ -190,17 +221,31 @@ def find_all_sessions(db: sqlite3.Connection, root: str, pm: str, _rows=None,
             " where m.type = 'assistant' and s.parent_id is null and s.time_archived is null"
             " and m.session_id in (" + marcas + ")"
             " and (m.data like ? or m.data like ? or m.data like ? or m.data like ?) order by m.time_created desc limit 500",
-            (*candidatas, f"%inbox.py read %{pm}%", f"%relay.py inbox read %{pm}%",
-             f"%relay.pyz inbox read %{pm}%", f"%relay inbox read %{pm}%")).fetchall()
-    elif _rows is None:
+            (*candidatas, *likes)).fetchall()
+    else:
+        # LECTURA-ACOTADA: la rama de respaldo ya no hace un LIKE global sobre
+        # session_message (6,33 s con la base real). Primero se toman como máximo
+        # 500 sesiones top-level no archivadas (índice `session_v2_parent_idx`)
+        # y luego se buscan sus lecturas por `session_id` (índice compuesto),
+        # nunca por el tamaño de la tabla de mensajes.
+        try:
+            ids = [r[0] for r in db.execute(
+                "select id from session_v2 where parent_id is null and time_archived is null"
+                " order by time_created desc limit 500")]
+        except sqlite3.OperationalError:  # fixture sin time_created (test_dist_modo)
+            ids = [r[0] for r in db.execute(
+                "select id from session_v2 where parent_id is null and time_archived is null"
+                " limit 500")]
+        if not ids:
+            return []
+        marcas = ",".join("?" for _ in ids)
         rows = db.execute(
             "select m.session_id, s.directory, m.data from session_message m"
             " join session_v2 s on s.id = m.session_id"
             " where m.type = 'assistant' and s.parent_id is null and s.time_archived is null"
+            " and m.session_id in (" + marcas + ")"
             " and (m.data like ? or m.data like ? or m.data like ? or m.data like ?) order by m.time_created desc limit 500",
-            (f"%inbox.py read %{pm}%", f"%relay.py inbox read %{pm}%", f"%relay.pyz inbox read %{pm}%", f"%relay inbox read %{pm}%",)).fetchall()
-    else:  # mismo conjunto que el LIKE por buzón con límite 500, filtrado en Python
-        rows = [r for r in _rows if pm in r[2]][:500]
+            (*ids, *likes)).fetchall()
     for sid, cwd, data in rows:
         if sid in out:
             continue  # una sesión con varias lecturas cuenta una vez
@@ -486,7 +531,7 @@ def ciclo_incremental(repo: str, root: str, correr, db_path: str = DB,
                       registrar=None, avisar=None) -> dict:
     """Delegación al núcleo: este adapter entrega la lectura y el trabajo."""
     try:
-        db = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+        db = _db(db_path)
     except sqlite3.Error:
         db = None
 
@@ -534,7 +579,7 @@ def detectar_terminados(repo: str, db_path: str = DB, en_seco: bool = False) -> 
         buzon = os.path.abspath(root)
         cursor = _cursor_leer(root).get(buzon, 0)
         try:
-            db = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+            db = _db(db_path)
         except sqlite3.Error:
             return []
         try:
@@ -552,7 +597,7 @@ def detectar_terminados(repo: str, db_path: str = DB, en_seco: bool = False) -> 
         candidatas -= inbox.devs_procesados(root)
         if candidatas:
             try:
-                db = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+                db = _db(db_path)
             except sqlite3.Error:
                 return []
             try:
@@ -661,7 +706,7 @@ def sweep(repo: str, now: float | None = None, idle: float | None = None,
         inbox.send(root, roles.po(root), "barrido", "[bloqueo] inbox/.pausa no dice quién la tiene: nadie "
                    "vigila que avance. Escribe en su primera línea `<PM> <ticket>` o quítala.")
         done.append("pause without owner, the PO was told")
-    db = sqlite3.connect(f"file:{DB}?mode=ro", uri=True)
+    db = _db()
     try:
         for pm in inbox.mailboxes(root):
             sid = pm.startswith("PM-") and find_session(db, root, pm)
@@ -735,7 +780,7 @@ def sweep(repo: str, now: float | None = None, idle: float | None = None,
         wake_nucleo.log(root, "prs", notice)
         done.append(notice)
     if any(m.unread for m in inbox.messages(root, roles.po(root))):
-        with closing(sqlite3.connect(f"file:{DB}?mode=ro", uri=True)) as check:
+        with closing(_db()) as check:
             po = find_session(check, root, roles.po(root))
             ready = po and not busy(check, po)
         if ready:
@@ -829,7 +874,7 @@ def run(root: str, pm: str, send=None) -> str:
         # diría lo mismo ("nothing new unread") tras el scan de sesiones.
         if not any(m.unread for m in inbox.messages(root, pm)):
             return "nothing new unread"
-        db = sqlite3.connect(f"file:{DB}?mode=ro", uri=True)
+        db = _db()
         try:
             return _loop(db, root, pm, send)
         finally:
@@ -873,7 +918,7 @@ def activos(repo: str, minutes: float | None = None, db_path: str = DB, at: floa
     if minutes is None:
         minutes = umbrales.leer(repo)["activos_min"]
     at = time.time() if at is None else at
-    db = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    db = _db(db_path)
     try:
         places = [os.path.realpath(repo)] + wake_nucleo.worktrees(repo)
         ever = [d for (d,) in db.execute("select distinct directory from session_v2")]
@@ -928,7 +973,7 @@ def manage_pm(argv: list[str]) -> int:
     parser.add_argument("--reemplazar", metavar="ID_ACTUAL")
     args = parser.parse_args(argv)
     root = wake_nucleo.mailbox_root(args.inbox)
-    with closing(sqlite3.connect(f"file:{DB}?mode=ro", uri=True)) as db:
+    with closing(_db()) as db:
         if not args.buzon:
             if args.adoptar or args.repo or args.reemplazar:
                 parser.error("indica el buzón")
