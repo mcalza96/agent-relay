@@ -386,7 +386,7 @@ def _conteo_con_fallos(salida: str) -> bool:
 
     GATE-OK-CON-FALLOS: rojo aunque el comando saliera con 0 si la corrida
     principal trae fallidos o errores. Los `FAILED` de fixtures anidados no
-    cuentan (los resuelve `_conteo_unittest`).
+    cuentan (los resuelve el conteo de la principal).
     """
     conteo = _conteo_unittest(salida)
     return bool(conteo and (conteo["fallidos"] or conteo["errores"]))
@@ -775,7 +775,7 @@ def _correr_en_temporal(project: str, tip: str, comando: str, preparar=None, top
 # origin/main produce un merge con su mismo árbol: el gate del head es el gate de main.
 # QTEST-2 (dueño, 2026-11-18): la debilidad típica del test escrito por IA es pasar aunque el código
 # esté mal. Antes del merge, el gate se corre con la producción de la entrega revertida a la base:
-# tiene que fallar. Un cambio sin comportamiento nuevo (refactor, docs) se salta con motivo explícito. ROJO-SIN-FIX-INIT: `__init__.py`/`conftest.py` de tests son soporte, cuentan como producción.
+# tiene que fallar. Un cambio sin comportamiento nuevo (refactor, docs) se salta con motivo explícito. ROJO-SIN-FIX-INIT: los `__init__` y `conftest` de tests son soporte, cuentan como producción.
 ES_TEST = re.compile(r"(^|/)(tests?|__tests__|spec)/(?!.*(?:__init__|conftest)\.py$)|(^|/)test_[^/]*$|_test\.[^/.]+$"
                      r"|\.(test|spec)\.[^/]+$|Test\.java$|_spec\.rb$")
 ES_PROSA = re.compile(r"\.md$")  # ROJO-PROSA: la prosa no es producción (un solo punto, junto a ES_TEST).
