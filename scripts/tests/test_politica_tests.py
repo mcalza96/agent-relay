@@ -126,20 +126,14 @@ class PoliticaTestsTest(unittest.TestCase):
         return "gate-" not in self.git("worktree", "list")
 
     def test_sin_junit_fila_sin_campos_y_veredicto_igual(self):
-        #alcance 4: sin `junit` declarado la fila dice `sin: ["resultados"]`;
-        # el veredicto sigue intacto (no hay aviso de capacidad ausente).
+        # Candado 1 JUNIT-OBLIGATORIO: sin `junit` declarado el gate termina en
+        # error con el mensaje, sin veredicto ni fila de resultado.
         (self.repo / ".scrum.toml").write_text(
             f'gestion = "{self.gestion}"\ngate = "python3 gen.py"\n')
         sha = self.commit_texto()
-        salido, out = self.corre_gate(sha)
-        self.assertEqual(salido, sha)
-        self.assertEqual(len(self.filas()), 1)
-        fila = self.filas()[0]
-        self.assertEqual(fila["resultado"], "ok")
-        self.assertEqual(fila["sin"], ["resultados"])
-        self.assertNotIn("junit", fila)
-        self.assertEqual(fila["avisos"], [])
-        self.assertNotIn("[politica-tests]", out)
+        with self.assertRaisesRegex(ValueError, "junit"):
+            self.corre_gate(sha)
+        self.assertEqual(self.filas(), [])
         self.assertTrue(self.sin_temporales())
 
     def test_junit_cero_tests_avisa(self):

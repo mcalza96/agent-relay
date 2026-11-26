@@ -19,7 +19,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from dw import cierre as dw_cierre, gate as dw_gate, nucleo as dw_nucleo  # noqa: E402
+import _junit_falso  # noqa: E402
 import pr_watch  # noqa: E402
 
 
@@ -32,7 +34,8 @@ class GateSelectivoSinRegateTest(unittest.TestCase):
         gestion = str(base / "gestion")
         os.makedirs(gestion)
         Path(self.project, ".scrum.toml").write_text(
-            'gestion = "%s"\ngate = "python3 -m unittest discover -s tests"\nmerge_autoriza = ["po"]\n' % gestion)
+            'gestion = "%s"\ngate = "python3 -m unittest discover -s tests"\n'
+            'junit = "reports/junit.xml"\nmerge_autoriza = ["po"]\n' % gestion)
         self.gitdir = str(base / "gitdir")
         os.makedirs(self.gitdir)
         self.head = "a" * 40  # head del PR, gateado con gate selectivo
@@ -104,7 +107,8 @@ class GateSelectivoSinRegateTest(unittest.TestCase):
                 patch.object(dw_cierre, "_previa_fusion", return_value=(True, 0.0, [])), \
                 patch.object(dw_cierre, "_traer_revision", return_value=None), \
                 patch.object(dw_cierre, "_candados_borrados", return_value=None), \
-                patch.object(dw_gate, "_correr_en_temporal", return_value=(0, "")), \
+                patch.object(dw_gate, "_correr_en_temporal",
+                             return_value=(0, "", (_junit_falso.resumen(), []))), \
                 patch.object(pr_watch, "_gh", side_effect=self._gh), \
                 patch.object(dw_gate, "gate",
                              side_effect=AssertionError("omitido: sin gate")), \

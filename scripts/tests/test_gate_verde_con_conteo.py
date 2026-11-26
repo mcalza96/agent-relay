@@ -2,8 +2,8 @@
 
 Un solo predicado (`dw_gate.verde`) para la caché por árbol y la vía sin
 regate: una completa con `tests: null` y `junit` declarado no marca ni se
-reutiliza. Un proyecto sin `junit` lo dice con `sin: ["resultados"]` y su
-veredicto sigue intacto. Todo con dobles: ni suite real ni gestión real.
+reutiliza. Sin `junit` el gate da error y no deja veredicto (JUNIT-OBLIGATORIO).
+Todo con dobles: ni suite real ni gestión real.
 """
 import io
 import json
@@ -76,6 +76,8 @@ class Fixture(unittest.TestCase):
         return fila
 
     def _filas(self):
+        if not self.gates.is_file():
+            return []  # el error de configuración no deja fila de resultado
         return [json.loads(l) for l in self.gates.read_text(encoding="utf-8").splitlines() if l.strip()]
 
     def _correr(self, codigo=0, politica=None, salida=""):
@@ -89,7 +91,8 @@ class Fixture(unittest.TestCase):
                 mensaje = None
             except ValueError as exc:
                 mensaje = str(exc)
-        return mensaje, self._filas()[-1]
+        filas = self._filas()
+        return mensaje, (filas[-1] if filas else None)
 
 
 class PredicadoTest(Fixture):
@@ -132,14 +135,13 @@ class ContratoTest(Fixture):
         self.assertFalse(dw_gate._declara_resultados(self.project))
         self.assertEqual(contrato.junit(self.project), None)
 
-    def test_sin_junit_pasa_pero_marca_la_capacidad(self):
+    def test_sin_junit_es_error_y_no_deja_resultado(self):
+        # Candado 1 JUNIT-OBLIGATORIO: sin capacidad el gate no dice ok/rojo.
         self.config(junit=False)
-        mensaje, fila = self._correr(0, None, "cola del log\n")
-        self.assertIsNone(mensaje)
-        self.assertEqual(fila["resultado"], "ok")
-        self.assertEqual(fila["sin"], ["resultados"])
-        self.assertIsNone(fila["tests"])
-        self.assertNotIn("motivo", fila)
+        mensaje, _ = self._correr(0, None, "cola del log\n")
+        self.assertIn("junit", mensaje)
+        self.assertIn(".scrum.toml", mensaje)
+        self.assertEqual(self._filas(), [])
 
 
 class ReutilizacionTest(Fixture):
