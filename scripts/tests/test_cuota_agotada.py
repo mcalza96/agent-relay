@@ -11,6 +11,7 @@ import os
 import sys
 import tempfile
 import unittest
+import unittest.mock  # noqa: F401 (doble de la confirmación de arranque)
 from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -153,7 +154,11 @@ class CuotaAgotadaTest(unittest.TestCase):
             return doble
 
         # Control: sin marca, el despertar de codex sí invoca su runner.
-        despertar.despertar(self.root, "PM-c", crear=crear)
+        # WAKE-ARRANQUE: `correr` es un doble que no crea turno real, así que
+        # `estado()` no confirmaría el arranque; se dobla esa confirmación.
+        with unittest.mock.patch.object(despertar, "esperar_arranque",
+                                        return_value=True):
+            despertar.despertar(self.root, "PM-c", crear=crear)
         self.assertTrue(corridos, "el control debe invocar el runner de codex")
 
         inbox.send(self.root, "PM-c", "PO", "[encargo] M-3 haz Z")
