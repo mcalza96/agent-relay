@@ -88,7 +88,8 @@ def lineas(gestion: str) -> tuple[list[dict], list[str]]:
                 continue
             if celdas[0].strip().lower() == "ticket":
                 continue
-            flujo = status.estado_derivado(celdas[0].split(" ", 1)[0], gestion)
+            flujo = status.estado_derivado(celdas[0].split(" ", 1)[0], gestion,
+                                          celda=celdas[3])
             actualizado = celdas[6] if len(celdas) > 6 else ""
             filas.append({
                 "ticket": celdas[0],
