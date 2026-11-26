@@ -64,6 +64,15 @@ class _Resultado(unittest.TextTestResult):
         super().addUnexpectedSuccess(test)
         self._caso(test, "failure", "unexpected success")
 
+    def _subtest(self, test, subtest, err):
+        # TextTestResult.addSubTest cuenta el fallo en self.failures/errors sin
+        # pasar por addFailure/addError: sin esto el JUnit no tiene el caso.
+        super().addSubTest(test, subtest, err)
+        if err is not None:
+            estado = ("failure" if issubclass(err[0], subtest.failureException)
+                      else "error")
+            self._caso(subtest, estado, err[1], err[2])
+
     def _escribir(self, ruta: str) -> None:
         raiz = ET.Element("testsuite", tests=str(self.testsRun),
                           failures=str(len(self.failures) + len(self.unexpectedSuccesses)),
@@ -79,6 +88,7 @@ class _Resultado(unittest.TextTestResult):
     addSkip = _salto
     addExpectedFailure = _esperado
     addUnexpectedSuccess = _inesperado
+    addSubTest = _subtest
     escribir = _escribir
 
 

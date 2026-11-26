@@ -21,8 +21,9 @@ class AnchoTest(Base):
     def test_dos_devs_vivos_sin_guion_y_con_el_dos_en_ahora(self):
         """Rojo sin el fix: los valores de ahora estaban en «hoy» y «1h» decía «—»."""
         self.fixtures()
+        ahora = panel._ahora(self.foto())[0]
+        self.assertIn("AHORA  vivos 2 · suites 1 · carga 5,5", ahora)
         filas = panel._bloque_devs(self.foto())
-        self.assertIn("AHORA  vivos 2 · suites 1 · carga 5,5", filas)
         self.assertFalse(any("—" in fila for fila in filas), filas)
 
     def test_modelo_con_tres_sesiones_en_1h_muestra_tres(self):
@@ -41,12 +42,12 @@ class AnchoTest(Base):
         """Alcance 3: sin fila de carga, CIEGO; nunca «—» ni un cero inventado."""
         self.fixtures()
         os.remove(registros.ruta(self.gestion, "carga"))
-        filas = panel._bloque_devs(self.foto())
-        ahora = next(f for f in filas if f.startswith("AHORA"))
+        ahora = panel._ahora(self.foto())[0]
         self.assertIn("vivos 2", ahora)
         self.assertIn("suites CIEGO:carga", ahora)
         self.assertIn("carga CIEGO:carga", ahora)
         self.assertNotIn("—", ahora)
+        self.assertFalse(any("—" in f for f in panel._bloque_devs(self.foto())))
 
 
 if __name__ == "__main__":
