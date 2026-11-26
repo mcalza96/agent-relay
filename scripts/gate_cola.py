@@ -164,8 +164,10 @@ def _drenador(gestion: str):
 
 
 def _orden(pedido: dict) -> tuple:
-    """Clave de prioridad y FIFO: nivel, bug primero, encolado, secuencia."""
-    return (NIVEL[pedido["tipo"]], 0 if pedido.get("clase") == "bug" else 1,
+    """Nivel, bug primero, encolado, secuencia; entrega vieja sube a registro."""
+    import umbrales
+    tipo = "registro" if umbrales.entrega_sube_a_registro(pedido) else pedido["tipo"]
+    return (NIVEL[tipo], 0 if pedido.get("clase") == "bug" else 1,
             pedido.get("encolado_ts", 0), pedido.get("seq", 0))
 
 
