@@ -229,12 +229,12 @@ class HiloDrenadorTest(unittest.TestCase):
                                             "estado": "encolado", "sha": "a" * 40,
                                             "encolado_ts": 0, "seq": 1}])
             with mock.patch.object(gate_cola, "threading", _Threading), \
-                    mock.patch.object(gate_cola, "_ejecutar",
-                                      return_value=("ok", "")) as ejecuta, \
+                    mock.patch.object(gate_cola, "_correr_hijo",
+                                      return_value=("ok", "")) as hijo, \
                     mock.patch.object(barrido, "muestrear", return_value=[]) as muestrea:
                 hechos = gate_cola.drenar([gest])
         self.assertEqual(hechos, [("G-1", "ok")])
-        ejecuta.assert_called_once()
+        hijo.assert_called_once()
         muestrea.assert_called_once_with(gest)
         self.assertEqual(eventos, ["join"])
 
@@ -268,7 +268,7 @@ class HiloDrenadorTest(unittest.TestCase):
                                             "encolado_ts": 0, "seq": 1}])
             with mock.patch.object(gate_cola.threading, "Thread", _Hilo), \
                     mock.patch.object(gate_cola.threading, "Event", _Evento), \
-                    mock.patch.object(gate_cola, "_reclamar_lote",
+                    mock.patch.object(gate_cola, "_reclamar",
                                       side_effect=RuntimeError("boom")), \
                     mock.patch.object(barrido, "muestrear", return_value=[]):
                 salida = io.StringIO()

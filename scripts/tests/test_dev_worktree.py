@@ -155,6 +155,12 @@ class DevWorktreeFixture:
         self.pr_branch = None
         self.pr_sha = None
         self.gh_mock = _parchear(self, patch.object(pr_watch, '_gh', side_effect=self.gh))
+        # GATE-PROCESO-POR-PEDIDO: el gate corre en un hijo, pero estos dobles
+        # viven en este proceso; se dobla el lanzador y se desactiva el disparo
+        # al encolar para que ningún hilo de fondo drene antes del test.
+        _parchear(self, patch.object(gate_cola, '_correr_hijo',
+                                     side_effect=lambda g, p: gate_cola._ejecutar(p)))
+        _parchear(self, patch.object(gate_cola, '_despertar', lambda g: None))
         # SKILL-AL-DIA: el post del merge actualiza la skill instalada con pull;
         # en tests se espía (no se toca la skill real ni la red).
         self.skill_mock = patch.object(dw_cierre, '_actualizar_skill_instalada')
