@@ -10,6 +10,7 @@ vía `_puerta()` para no crear un ciclo y para que los dobles que parchean
 """
 from __future__ import annotations
 
+import fnmatch
 import json
 import os
 import re
@@ -237,18 +238,39 @@ _AUSENTE_RE = re.compile(r"No module named '([\w.]+)'")
 _NOMBRE_RE = re.compile(r"cannot import name '([\w.]+)' from '([\w.]+)'")
 
 
+def _seleccion_tests(project: str, rutas: list) -> tuple:
+    """(tests, plantilla): con `rojo`, los que matcheen `tests_glob`; sin él, los de hoy.
+
+    Sin la clave rige el default `python3 -m unittest {tests}` y se devuelven
+    módulos punteados: agent-relay no cambia. Con `rojo` se entregan rutas de
+    archivo, sin mirar el lenguaje, para superponerlas y pasarlas al comando.
+    """
+    import gestion
+    plantilla = gestion.rojo(project)
+    if plantilla is None:
+        return sorted(p[:-3].replace("/", ".") for p in rutas if p.endswith(".py")), None
+    globs = (gestion.tests_glob(project) or "scripts/tests/test_*.py").split(",")
+    patrones = [g.strip() for g in globs if g.strip()]
+    return sorted(p for p in rutas if any(fnmatch.fnmatch(p, g) for g in patrones)), plantilla
+
+
 def _argv_rojo(project: str, rutas: list) -> tuple:
     """(comando, extra_env, corridos): la acotada con el dirdesc de la suite.
 
     Si el gate es discovery reescribible y todas las rutas del PR cuelgan
     directo del dirdesc, corre sus stems con `PYTHONPATH=dirdesc` (lo que
     carga en la completa carga en la acotada); si no, cae al punteado desde
-    la raíz, como antes.
+    la raíz, como antes. Con `rojo` en la config, la plantilla manda.
     """
     _g = _puerta()
     import gestion
+    modulos, plantilla = _seleccion_tests(project, rutas)
+    if plantilla is not None:
+        prueba = " ".join(shlex.quote(m) for m in modulos)
+        if "{tests}" in plantilla:
+            return plantilla.replace("{tests}", prueba), None, modulos
+        return plantilla + (" " + prueba if prueba else ""), None, modulos
     comando_gate = gestion.gate(project)
-    modulos = _g._modulos_unittest(rutas)
     forma = _g._forma_descubrimiento(comando_gate)
     if forma is not None:
         dirdesc = forma[2]
@@ -336,7 +358,7 @@ def _correr_rojo_sin_fix(project: str, base: str, head: str, *, ticket: str | No
         _g._cachear_rojo(project, base, head, "excepcion", motivo)
         return motivo
     rutas = _g._tests_del_pr(project, base, head)
-    modulos = _g._modulos_unittest(rutas)
+    modulos = _g._modulos_unittest(project, rutas)
     if not modulos:
         if _g._solo_prosa(project, base, head): return None  # ROJO-PROSA: solo prosa, no corre el rojo
         raise ValueError(
@@ -348,10 +370,14 @@ def _correr_rojo_sin_fix(project: str, base: str, head: str, *, ticket: str | No
     comando, extra, corridos = _argv_rojo(project, rutas)
     muestra = ", ".join(corridos[:3]) + (" …" if len(corridos) > 3 else "")
 
+    # ROJO-SIN-FIX-GENERICO: con `rojo` se superponen los tests elegidos, sin
+    # mirar el lenguaje; sin la clave se conserva la superposición .py de hoy.
+    import gestion
+    generico = gestion.rojo(project) is not None
+    a_superponer = corridos if generico else [r for r in rutas if r.endswith(".py")]
+
     def superponer(directorio: str) -> None:
-        for ruta in rutas:
-            if not ruta.endswith(".py"):
-                continue
+        for ruta in a_superponer:
             destino = Path(directorio, ruta)
             destino.parent.mkdir(parents=True, exist_ok=True)
             destino.write_text(_g.git(project, "show", f"{head}:{ruta}"))

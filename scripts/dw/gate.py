@@ -957,9 +957,9 @@ def _tests_del_pr(project: str, base: str, head: str) -> list:
     return [p for p in candidatos if p in en_head]
 
 
-def _modulos_unittest(rutas: list) -> list:
-    """Solo .py: es lo que `python3 -m unittest` sabe correr en este repo."""
-    return sorted(p[:-3].replace("/", ".") for p in rutas if p.endswith(".py"))
+def _modulos_unittest(project: str, rutas: list) -> list:
+    from .rojo import _seleccion_tests  # `tests_glob` con `rojo`; .py sin la clave
+    return _seleccion_tests(project, rutas)[0]
 
 
 def _solo_prosa(project: str, base: str, head: str) -> bool:
