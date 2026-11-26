@@ -610,11 +610,9 @@ def _ejecutar_registro(pedido: dict) -> tuple:
 
     GATE-DOS-NIVELES: el registro es el único punto donde corre la suite
     completa por defecto (`gate()` directo, sin selección), aunque el diff sea
-    de un módulo. La fila queda `modo: completa`.
+    de un módulo (`modo: completa`). El freno corre con `pedido["root"]`.
     """
-    import pr_watch
-    import despliegue
-    import focus
+    import pr_watch, despliegue, focus, status
     from dw import gate as dw_gate
     from dw import registro as dw_registro
     from dw.nucleo import _entry, _ruta_ticket
@@ -624,12 +622,15 @@ def _ejecutar_registro(pedido: dict) -> tuple:
     head = observado["pr_head"]
     dw_gate.git(project, "fetch", "origin", "main")
     main = dw_gate.git(project, "rev-parse", "refs/remotes/origin/main")
-    ticket = entry.get("ticket")
+    resultado, nota = status.frenar(project, head, pedido["root"], main,
+                                    pedido.get("estado_ok"))
+    if resultado != "ok":
+        return resultado, nota
     pr = pedido.get("pr")
     try:
-        dw_gate.gate(project, head, ticket=ticket, pr=pr, gate_base=main,
+        dw_gate.gate(project, head, ticket=entry.get("ticket"), pr=pr, gate_base=main,
                      clase=focus.clase_ticket(_ruta_ticket(entry)),
-                     espera=pedido.get("espera_s", 0.0))
+                     espera=pedido.get("espera_s", 0.0), motivo=nota)
     except dw_gate.TopeExcedido as exc:
         return "tope", str(exc)
     except ValueError as exc:
@@ -637,9 +638,8 @@ def _ejecutar_registro(pedido: dict) -> tuple:
                         f"{head[:12]} ({exc}). Corrige y vuelve a registrar")
     reciente = pr_watch.pull_identity(project, pr)
     if reciente["pr_head"] != head:
-        return "error", (f"el head del PR #{pr} cambió durante el gate (gateado "
-                         f"{head[:12]}, ahora {reciente['pr_head'][:12]}); revisa el "
-                         "nuevo head y repite registrar-pr; no se registra")
+        return "error", (f"el head del PR #{pr} cambió durante el gate ({head[:12]} → "
+                         f"{reciente['pr_head'][:12]}); repite registrar-pr; no se registra")
     vigente = dw_registro.completar(
         pedido["root"], pedido["request_id"], pr=pr, observado=observado,
         data=pedido["data"], reciente=reciente, base=main,
