@@ -70,7 +70,7 @@ class Base(unittest.TestCase):
         ])
         self.escribir("metricas", [
             {"inicio": ancla, "rol": "pm"},
-            {"inicio": self.iso(8), "rol": "dev", "gen_ai.request.model": "modelo-x",
+            {"inicio": self.iso(970), "rol": "dev", "gen_ai.request.model": "modelo-x",
              "duracion_s": 600},
         ])
         self.escribir("costo-fondo", [
