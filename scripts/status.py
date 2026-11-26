@@ -35,6 +35,8 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+from contextlib import contextmanager
+from contextvars import ContextVar
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cierre_auto  # noqa: E402
@@ -118,23 +120,43 @@ def en_main(datos: dict) -> bool:
     return ret.returncode == 0
 
 
-def recibos(ticket: str, root: str) -> list[tuple[str, dict, dict]]:
-    """(id, recibo, registro de lanzamiento) vigentes del ticket, por pedido."""
-    import inbox  # perezoso: inbox importa status vía _filas_status
-    from dw.nucleo import SIN_ENTREGA, recibos as leer_recibos
+_indice_recibos = ContextVar("status_indice_recibos", default=None)
 
+
+@contextmanager
+def con_indice_recibos(indice):
+    """Comparte el índice de una evaluación con quien no lo recibe explícitamente.
+
+    `inbox._filas_status` llama a `estado_derivado` sin argumentos de índice:
+    aquí es donde ese lector ve el mismo índice que `_integrados_en_linea`,
+    sin tocar `inbox.py`. El contexto es por tarea y solo aplica a la raíz que
+    construyó el índice.
+    """
+    token = _indice_recibos.set(indice)
     try:
-        por_id = {e.get("id"): e for e in inbox.launch_records(root)}
-    except Exception:
-        por_id = {}
-    salida = []
-    for pid, datos, _ in leer_recibos(root):
-        if datos.get("status") in SIN_ENTREGA:
-            continue
-        if datos.get("ticket") != ticket and cierre_auto.ticket_de_pedido(pid) != ticket:
-            continue
-        salida.append((pid, datos, por_id.get(pid) or {}))
-    return salida
+        yield
+    finally:
+        _indice_recibos.reset(token)
+
+
+def _indice_para(root: str, indice=None):
+    if indice is None:
+        indice = _indice_recibos.get()
+    if indice is not None and os.path.realpath(indice.root) == os.path.realpath(root):
+        return indice
+    return None
+
+
+def recibos(ticket: str, root: str, indice=None) -> list[tuple[str, dict, dict]]:
+    """(id, recibo, registro de lanzamiento) vigentes del ticket, por pedido.
+
+    Con índice compartido es una búsqueda. Sin él, construye uno (una sola
+    lectura de recibos y de log) para conservar la conducta de las llamadas
+    aisladas.
+    """
+    from dw.nucleo import IndiceRecibos  # perezoso: dw.nucleo no importa status
+
+    return (_indice_para(root, indice) or IndiceRecibos(root)).entregas_de(ticket)
 
 
 def partes(gr: str, ticket: str) -> list[tuple[str, list[str]]]:
@@ -175,7 +197,7 @@ def partes(gr: str, ticket: str) -> list[tuple[str, list[str]]]:
     return salida
 
 
-def siguiente_parte(ticket: str, gr: str, root: str | None = None
+def siguiente_parte(ticket: str, gr: str, root: str | None = None, indice=None
                     ) -> tuple[str | None, bool, list[str]]:
     """`(parte siguiente, anterior en main, dependencias de la parte siguiente)`.
 
@@ -185,7 +207,7 @@ def siguiente_parte(ticket: str, gr: str, root: str | None = None
     declaradas = partes(gr, ticket)
     if not declaradas:
         return None, True, []
-    entregas = recibos(ticket, root or _root(gr))
+    entregas = recibos(ticket, root or _root(gr), indice)
     i = len(entregas)
     if i >= len(declaradas):
         return None, True, []
@@ -193,7 +215,7 @@ def siguiente_parte(ticket: str, gr: str, root: str | None = None
     return declaradas[i][0], anterior, declaradas[i][1]
 
 
-def estado_derivado(ticket: str, gr: str, root: str | None = None) -> str:
+def estado_derivado(ticket: str, gr: str, root: str | None = None, indice=None) -> str:
     """Único cálculo del estado de un ticket, desde recibos y `origin/main`.
 
     `in progress`: pedido vivo (ESTADO-PEDIDO) o entrega sin integrar y sin PR;
@@ -211,9 +233,10 @@ def estado_derivado(ticket: str, gr: str, root: str | None = None) -> str:
     if escrito in ("deferred", "dropped"):
         return escrito
     root = root or _root(gr)
+    idx = _indice_para(root, indice)
     # `recibos` ya devuelve solo entregas: `[-1]` y `len()` valen por construcción.
-    entregas = recibos(ticket, root)
-    lanzamientos = inbox.launch_records(root)
+    entregas = recibos(ticket, root, idx)
+    lanzamientos = idx.lanzamientos if idx is not None else inbox.launch_records(root)
     if escrito == "returned":
         # Un merge en main es posterior a cualquier devolución vigente, aunque
         # no haya fecha comparable en la celda ni en el pedido.
@@ -452,6 +475,9 @@ def _diferencias(gr: str, root: str) -> list[tuple[str, str, list[str], str, str
     Un solo recorrido de los STATUS: lo comparten `migrar` (solo lectura) y
     `sincronizar` (escritura). Respeta los estados a mano.
     """
+    from dw.nucleo import IndiceRecibos  # perezoso: dw.nucleo no importa status
+
+    indice = IndiceRecibos(root)
     diff = []
     for ruta in sorted(glob.glob(os.path.join(gr, "epic-*", "STATUS.md"))):
         try:
@@ -469,7 +495,7 @@ def _diferencias(gr: str, root: str) -> list[tuple[str, str, list[str], str, str
             escrito = estado_de(celdas[3])
             if escrito in MANUALES:
                 continue
-            derivado = estado_derivado(ticket, gr, root)
+            derivado = estado_derivado(ticket, gr, root, indice)
             if derivado == escrito:
                 continue
             diff.append((ruta, ticket, celdas, derivado, MOTIVOS[derivado]))
