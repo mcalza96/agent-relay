@@ -227,6 +227,8 @@ class MergeAutoTest(unittest.TestCase):
             patch.object(pr_watch, "_gh", side_effect=gh_doble),
             patch.object(dw_cierre, "_actualizar_skill_instalada", return_value=self.nuevo),
             patch.object(dw_gate, "gate", side_effect=AssertionError("omitido: sin suite")),
+            # SUITE-AL-MERGEAR: la completa se pide en el chokepoint de merge.
+            patch.object(dw_cierre, "gate", return_value=self.sha),
         ]
         parches += [patch.object(dw_cierre, k, v) for k, v in Overrides.items()]
         return parches, merges
