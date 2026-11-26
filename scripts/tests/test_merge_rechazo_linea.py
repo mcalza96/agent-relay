@@ -104,13 +104,15 @@ class MergeRechazoLineaTest(unittest.TestCase):
     def test_camino_por_pedido_sigue_igual(self):
         """Candado 3: con `--pedido` la fila se escribe como siempre."""
         self._entrega()
-        mensaje = "sin-gate: sin gate registrado para este head; no se mergeó"
+        # MERGE-FUSION: `sin-gate` ya no rechaza (gatea la fusión); el camino
+        # por pedido se cubre con otro rechazo real de `_RECHAZOS_MERGE`.
+        mensaje = "cola: no hay turno disponible; no se mergeó"
         self._mergear_rechaza(mensaje, pedido=PEDIDO, pr=None)
         rechazos = self._rechazos()
         self.assertEqual(len(rechazos), 1)
         fila = rechazos[0]
         self.assertEqual(fila["resultado"], "rechazo")
-        self.assertEqual(fila["motivo"], "sin-gate")
+        self.assertEqual(fila["motivo"], "cola")
         self.assertEqual((fila["pr"], fila["sha"]), (PR, SHA))
 
     def test_sin_proyecto_lo_dice_por_stderr(self):

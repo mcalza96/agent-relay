@@ -381,6 +381,14 @@ def _actualizar_skill_instalada(root: str, pm: str | None, ticket: str | None = 
 _ESPERA_REINTENTO_S = 10  # reintento corto del merge (solo ante Base branch was modified)
 
 
+def _fusion_temporal(project: str, main: str, head: str, motivo: str) -> tuple:
+    """(tree, commit) de la fusión head↔main, sin tocar índice ni worktree."""
+    tree = git(project, "merge-tree", "--write-tree", "--no-messages", main, head).splitlines()[0].strip()
+    fusion = git(project, "-c", "user.name=gate", "-c", "user.email=gate@local", "commit-tree",
+                 tree, "-p", main, "-p", head, "-m", f"fusion temporal: {motivo}")
+    return tree, fusion
+
+
 def _candados_globales_fusion(project: str, main: str, head: str, number: int | None = None,
                               etapas: dict | None = None) -> str | None:
     """CANDADO_GLOBAL sobre la fusión head↔main, o reúso del verde (MERGE-RAPIDO).
@@ -394,8 +402,7 @@ def _candados_globales_fusion(project: str, main: str, head: str, number: int | 
     # Sonda head+main (commits, no checkout): sin globales no se toca merge-tree.
     if not _stems_globales(project, [head, main], solo_tests_bajo=dirdesc):
         return None
-    tree = git(project, "merge-tree", "--write-tree", "--no-messages",
-               main, head).splitlines()[0].strip()
+    tree, fusion = _fusion_temporal(project, main, head, "candados globales")
     if number is not None:
         try:
             with open(os.path.join(gestion.raiz_gestion(project), ".sesiones", GATES), encoding="utf-8") as f:
@@ -418,9 +425,6 @@ def _candados_globales_fusion(project: str, main: str, head: str, number: int | 
     if not modulos:
         return None
     with _etapa(etapas, "globales"):
-        fusion = git(project, "-c", "user.name=gate", "-c", "user.email=gate@local",
-                     "commit-tree", tree, "-p", main, "-p", head,
-                     "-m", "fusion temporal: candados globales")
         argv, dirdesc = _comando_incremental(gestion.gate(project), modulos)
         anterior = os.environ.get("PYTHONPATH")
         extra = {"PYTHONPATH": dirdesc + (os.pathsep + anterior if anterior else "")}
@@ -473,11 +477,7 @@ def _gate_regate(project: str, number: int, head: str, main: str, g: str,
     if not modulos:
         return gate(project, head, ticket=ticket, pr=number, gate_base=main, espera=espera)
     modulos = sorted(modulos)
-    tree = git(project, "merge-tree", "--write-tree", "--no-messages",
-               main, head).splitlines()[0].strip()
-    fusion = git(project, "-c", "user.name=gate", "-c", "user.email=gate@local",
-                 "commit-tree", tree, "-p", main, "-p", head,
-                 "-m", "fusion temporal: regate")
+    tree, fusion = _fusion_temporal(project, main, head, "regate")
     argv, dirdesc = _comando_incremental(comando, modulos)
     anterior = os.environ.get("PYTHONPATH")
     inicio = datetime.now().astimezone().isoformat(timespec="seconds")
@@ -560,6 +560,7 @@ def _merge_pr(project: str, number: int, head, candados_ok: str | None = None, *
         carga = _carga_1m()
         resultado, motivo, regate, clasificado = "error", "error", "requerido", False
         solape_auto, reuso, totalizar = False, None, True
+        a_gatear = revisado  # sin G: la completa corre sobre la fusión, no el head
         try:
             with _etapa(etapas, "fetch"):
                 git(project, "fetch", "origin", "main")
@@ -595,11 +596,9 @@ def _merge_pr(project: str, number: int, head, candados_ok: str | None = None, *
                         else:
                             raise gate_cola._RegatePendiente(base_g, g, detalle, main, revisado)
                     else:
-                        resultado, motivo, clasificado = "error", g, True
-                        raise ValueError(f"re-registra: main avanzó; el head registrado {revisado[:12]} del PR "
-                                         f"#{number} ya no contiene origin/main ({g}: {detalle}). Pon la línea "
-                                         "al día o reubica el pedido, vuelve a registrar el PR y repite; "
-                                         "no se mergeó")
+                        # MERGE-FUSION: sin G y fusión limpia, no rebota al PM:
+                        # la completa corre sobre la fusión, en línea.
+                        _, a_gatear = _fusion_temporal(project, main, revisado, "mergear")
                 if solape_auto:
                     resultado, motivo = "ok", g
                 else:
@@ -607,7 +606,7 @@ def _merge_pr(project: str, number: int, head, candados_ok: str | None = None, *
             else:
                 resultado, motivo = "ok", "al-dia"
             # SUITE-AL-MERGEAR: completa una vez por arbol; en rojo no mergea.
-            gate(project, revisado, ticket=ticket, pr=number, gate_base=main, etapa="mergear")
+            gate(project, a_gatear, ticket=ticket, pr=number, gate_base=main, etapa="mergear")
             sha, reuso = _ejecutar_merge(project, number, revisado, main, candados_ok,
                                          ticket=ticket, post_merge=post_merge,
                                          etapas=etapas)
