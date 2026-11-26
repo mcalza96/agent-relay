@@ -1,8 +1,9 @@
 """MERGE-RECHAZO-FILA · cada rechazo de `mergear` deja fila con su motivo.
 
-Rojo sin el fix: un `mergear` rechazado por sin-gate no dejaba ninguna fila.
-Con el fix deja una `etapa="mergear"`, `resultado="rechazo"`, `motivo="sin-gate"`
-y `observa` cuenta los rechazos en 14/24 en vez de decir CIEGO.
+Rojo sin el fix: un `mergear` rechazado no dejaba ninguna fila. Con el fix
+deja una `etapa="mergear"`, `resultado="rechazo"` con su motivo (MERGE-FUSION
+quitó el rechazo `sin-gate`: esa fusión limpia se gatea y mergea) y `observa`
+cuenta los rechazos en 14/24 en vez de decir CIEGO.
 
 Todo con dobles: ni git, ni gh, ni suites reales. Lo real es `mergear`, el
 escritor de `gates.jsonl` y `observa`.
@@ -66,18 +67,6 @@ class MergeRechazoFilaTest(unittest.TestCase):
                 pila.enter_context(parche)
             with self.assertRaisesRegex(ValueError, re.escape(mensaje)):
                 dw_cierre.mergear(str(self.root), PEDIDO, None, ":memory:")
-
-    def test_rechazo_sin_gate_deja_fila(self):
-        mensaje = ("re-registra: main avanzó; el head registrado ya no contiene "
-                   "origin/main (sin-gate: sin gate registrado para este head); no se mergeó")
-        self._mergear_rechaza(mensaje)
-        rechazos = [f for f in self._filas() if f.get("etapa") == "mergear"]
-        self.assertEqual(len(rechazos), 1)
-        fila = rechazos[0]
-        self.assertEqual(fila["resultado"], "rechazo")
-        self.assertEqual(fila["motivo"], "sin-gate")
-        self.assertEqual((fila["pr"], fila["sha"]), (PR, SHA))
-        self.assertEqual(fila["detalle"], mensaje)
 
     def test_rechazo_candados_deja_fila(self):
         mensaje = "candados: el PR borra aserciones sin justificación; no se mergeó"
