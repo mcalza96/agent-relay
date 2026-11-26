@@ -16,10 +16,12 @@ import datetime
 import glob
 import json
 import os
+import plistlib
 import shutil
 import subprocess
 import sys
 import time
+from xml.sax.saxutils import escape
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import umbrales  # noqa: E402
@@ -237,12 +239,21 @@ def path_launchd(path: str | None = None) -> str:
         if entry and os.path.isdir(entry))
 
 
-def bloque_path(path: str | None = None) -> str:
-    """Bloque `EnvironmentVariables` del plist. Único `<key>PATH</key>` del árbol."""
+def bloque_path(path: str | None = None, entorno: dict | None = None) -> str:
+    """Bloque `EnvironmentVariables` del plist. Único `<key>PATH</key>` del árbol.
+
+    `entorno` son las variables del plist anterior (p. ej. SCRUM_SELF_HOSTED):
+    se conservan; PATH se rearma con el de quien instala (FONDO-PATH).
+    """
+    conservadas = "".join(
+        f"\t\t<key>{escape(str(clave))}</key>\n"
+        f"\t\t<string>{escape(str(valor))}</string>\n"
+        for clave, valor in sorted((entorno or {}).items()) if clave != "PATH")
     return ("\t<key>EnvironmentVariables</key>\n"
             "\t<dict>\n"
             "\t\t<key>PATH</key>\n"
             f"\t\t<string>{path_launchd(path)}</string>\n"
+            + conservadas +
             "\t</dict>")
 
 
@@ -258,16 +269,17 @@ def aviso_path_incompleto(path: str | None = None) -> str:
 
 
 def texto_plist_fondo(python: str | None = None, barrido_py: str | None = None,
-                      casa: str | None = None) -> str:
+                      casa: str | None = None, entorno: dict | None = None) -> str:
     """Texto del plist del job único: `barrido.py --fondo` cada 120 s.
 
-    Puro (sin escribir ni cargar nada). `casa` es doble para los candados.
+    Puro (sin escribir ni cargar nada). `casa` y `entorno` son dobles para
+    los candados; `entorno` conserva las variables del plist anterior.
     """
     casa = casa or os.path.expanduser("~")
     barrido_py = barrido_py or os.path.abspath(
         os.path.join(os.path.dirname(__file__), "barrido.py"))
     python = python or sys.executable
-    bloque = bloque_path()
+    bloque = bloque_path(entorno=entorno)
     return f"""<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -296,6 +308,45 @@ def texto_plist_fondo(python: str | None = None, barrido_py: str | None = None,
 """
 
 
+def _entorno_plist_anterior(destino: str) -> dict:
+    """Variables del plist anterior; {} si no hay plist o no se puede leer."""
+    try:
+        with open(destino, "rb") as f:
+            datos = plistlib.load(f)
+    except Exception:
+        return {}
+    if not isinstance(datos, dict):
+        return {}
+    entorno = datos.get("EnvironmentVariables")
+    return dict(entorno) if isinstance(entorno, dict) else {}
+
+
+def _exige_barrido_de_skill(agentes: str) -> None:
+    """Fail-closed: el plist real solo puede apuntar al barrido de la skill.
+
+    Un `agentes` distinto del `~/Library/LaunchAgents` es un doble: no se
+    escribe el plist real y se respeta. Si es el real, `barrido.py` debe vivir
+    dentro de la skill instalada (la ruta canónica de `install.py`), nunca en
+    un worktree, un test o un checkout de desarrollo.
+    """
+    real = os.path.realpath(os.path.expanduser("~/Library/LaunchAgents"))
+    if os.path.realpath(agentes) != real:
+        return
+    barrido = os.path.realpath(os.path.abspath(
+        os.path.join(os.path.dirname(__file__), "barrido.py")))
+    import install
+    skill = os.path.realpath(str(install.skill_dir()))
+    try:
+        dentro = os.path.commonpath([barrido, skill]) == skill
+    except ValueError:
+        dentro = False
+    if not dentro:
+        raise ValueError(
+            "fondo: rechazada la instalación del plist real "
+            f"{os.path.join(agentes, ETIQUETA_FONDO + '.plist')}: "
+            f"barrido.py={barrido} está fuera de la skill {skill}")
+
+
 def instala_fondo(agentes: str | None = None, ejecuta=None,
                   casa: str | None = None) -> str:
     """Deja el job único instalado y saca los jobs por proyecto.
@@ -303,20 +354,24 @@ def instala_fondo(agentes: str | None = None, ejecuta=None,
     Escribe el plist, lo carga con launchd y descarga + borra los
     `cl.jitdata.*.sweep` legacy (los 3 plists por proyecto salen).
     `agentes` y `ejecuta` son dobles para los candados. Devuelve el
-    destino del plist único.
+    destino del plist único. Con el `agentes` real, falla cerrado si el
+    barrido no sale de la skill instalada; conserva las EnvironmentVariables
+    del plist anterior.
     """
     if ejecuta is None:
         def ejecuta(argv):
             subprocess.run(argv, check=True)
     if agentes is None:
         agentes = os.path.expanduser("~/Library/LaunchAgents")
+    _exige_barrido_de_skill(agentes)
     aviso = aviso_path_incompleto()
     if aviso:
         print(aviso, file=sys.stderr)
     os.makedirs(agentes, exist_ok=True)
     destino = os.path.join(agentes, ETIQUETA_FONDO + ".plist")
+    entorno = _entorno_plist_anterior(destino)
     with open(destino, "w", encoding="utf-8") as f:
-        f.write(texto_plist_fondo(casa=casa))
+        f.write(texto_plist_fondo(casa=casa, entorno=entorno))
     for viejo in sorted(glob.glob(os.path.join(agentes, "cl.jitdata.*.sweep.plist"))):
         if os.path.abspath(viejo) == os.path.abspath(destino):
             continue

@@ -3,8 +3,8 @@
 
 Por cada fila `open`/`pending` del tablero devuelve `{ticket, pm, files, motivo}`;
 `motivo` None = lanzable ya. Bloquean, en este orden: marca «NO lanzar»,
-sin cupo, dependencia abierta, congelamiento, solape con línea abierta y
-trabajo sin integrar, y sin archivos declarados. El único tope es MAX_GLOBAL:
+dependencia abierta, congelamiento, solape con línea abierta, trabajo sin
+integrar y sin archivos; el cupo va al final. El único tope es MAX_GLOBAL:
 un PM con un dev corriendo sigue teniendo lanzables (dueño 2026-11-23,
 CUPO-REAL: fuera el tope de un dev por PM). La consumen el aviso de `check`,
 el cupo ocioso y el lanzador (F2): no hay otra funcion ni otra lista.
@@ -161,19 +161,13 @@ def _activos(root: str) -> int:
     return activos
 
 
-def lanzables(gestion: str) -> list[dict]:
-    """Unica lista de elegibilidad: `[{ticket, pm, files, motivo}]` por pendiente.
+def _evaluar_sin_cupo(gestion: str) -> list[dict]:
+    """Motivos sin cupo: None = lanzable salvo por el cupo.
 
-    `motivo` None = lanzable ya; si no, la razon con el estado ACTUAL: marca
-    «NO lanzar», sin cupo, dependencia abierta, congelamiento, solape de Files
-    con línea abierta y trabajo sin integrar, o sin archivos declarados. La
-    consumen el aviso de `check` y el lanzador (F2): no hay otra funcion ni
-    otra lista (single point of edit).
-    """
+    La usan `lanzables` y `_tiene_demanda`; sin `puede_lanzar`, sin recursión."""
     from inbox import (_empieza, _estado, _filas_status, _lineas_abiertas,
                        mailboxes)  # perezoso: inbox importa lanzables
     from pr_watch import pedidos_vivos_por_linea  # perezoso: pr_watch importa inbox, que importa lanzables
-    from wake_nucleo import MAX_GLOBAL, puede_lanzar  # perezoso: el tope vive en el nucleo, no en adapters
     root = os.path.join(gestion, "inbox")
     filas = _filas_status(gestion)
     lineas_abiertas = _lineas_abiertas(root)
@@ -181,10 +175,6 @@ def lanzables(gestion: str) -> list[dict]:
         filas, root, [ln.get("linea") for ln in lineas_abiertas])
     pms = sorted(p for p in set(mailboxes(root)) | set(pm_sessions.registry(root))
                  if pm_sessions.managed(p))
-    # CUPO-MAQUINA: una sola decisión por gestión, con el reparto justo del
-    # núcleo. El motivo «sin cupo» se conserva para los lectores históricos.
-    puede, razon = puede_lanzar(gestion, tope=MAX_GLOBAL)
-
     # Una sola fuente de solape: los Files de los tickets con línea abierta y
     # pedido VIVO, indexados por línea. La línea abierta es la verdad (no el
     # texto de la fila); sus tickets salen de la única unión `launch_records` ×
@@ -220,8 +210,6 @@ def lanzables(gestion: str) -> list[dict]:
             motivo = "marca «NO lanzar»"
         elif pm is None:
             motivo = "sin PM dueño para la lane"
-        elif not puede:
-            motivo = "sin cupo" if razon.startswith("sin cupo") else razon
         else:
             import status  # perezoso: status importa cierre_auto
             siguiente, anterior, dep_parte = status.siguiente_parte(t, gestion, root)
@@ -257,6 +245,19 @@ def lanzables(gestion: str) -> list[dict]:
                 motivo = "sin archivos declarados"
         resultado.append({"ticket": t, "pm": pm, "files": sorted(archivos),
                           "motivo": motivo, "linea": linea})
+    return resultado
+
+
+def lanzables(gestion: str) -> list[dict]:
+    """Única lista: evalúa sin cupo y aplica el cupo como último filtro."""
+    from wake_nucleo import MAX_GLOBAL, puede_lanzar  # perezoso: el tope vive en el núcleo
+    puede, razon = puede_lanzar(gestion, tope=MAX_GLOBAL)
+    motivo = None if puede else ("sin cupo" if razon.startswith("sin cupo") else razon)
+    resultado = _evaluar_sin_cupo(gestion)
+    if motivo is not None:
+        for fila in resultado:
+            if fila["motivo"] is None:
+                fila["motivo"] = motivo
     return resultado
 
 
