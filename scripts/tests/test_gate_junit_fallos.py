@@ -87,9 +87,9 @@ class GateJUnitFallosTest(unittest.TestCase):
              patch.object(dw_gate, "_correr_en_temporal", return_value=codigo):
             yield
 
-    def _corre(self, codigo, salida, politica):
+    def _corre(self, codigo, salida, politica, fallos=False):
         with self._dobles(codigo, salida, politica):
-            if codigo:
+            if codigo or fallos:
                 with self.assertRaises(ValueError):
                     dw_gate.gate(str(self.proyecto), "SHA")
             else:
@@ -103,19 +103,19 @@ class GateJUnitFallosTest(unittest.TestCase):
         self.assertEqual(fila["fallos"], NOMBRES)
         self.assertEqual(fila["junit"]["fallos"], 2)
 
-    def test_verde_con_fallos_conocidos_nombra_y_cuenta(self):
-        fila = self._corre(0, SALIDA_VERDE, self._politica(DOS))
-        self.assertEqual(fila["resultado"], "ok")
+    def test_cero_con_fallos_del_junit_nombra_y_cuenta(self):
+        fila = self._corre(0, SALIDA_VERDE, self._politica(DOS), fallos=True)
+        self.assertEqual(fila["resultado"], "rojo")
         self.assertEqual(fila["fallos"], NOMBRES)
         self.assertEqual(fila["junit"]["fallos"], 2)
 
     def test_flaky_suma_aviso_sin_cambiar_veredicto(self):
-        fila = self._corre(0, SALIDA_VERDE, self._politica(FLAKY))
-        self.assertEqual(fila["resultado"], "ok")
+        fila = self._corre(0, SALIDA_VERDE, self._politica(FLAKY), fallos=True)
+        self.assertEqual(fila["resultado"], "rojo")
         self.assertEqual(fila["junit"]["flaky"], 1)
         self.assertEqual(fila["flaky"], 1)
         self.assertTrue(any("flaky: 1" in a for a in fila["avisos"]))
-        sin_flaky = self._corre(0, SALIDA_VERDE, self._politica(UNO))
+        sin_flaky = self._corre(0, SALIDA_VERDE, self._politica(UNO), fallos=True)
         self.assertEqual(fila["resultado"], sin_flaky["resultado"])
         self.assertEqual(fila["fallos"], sin_flaky["fallos"])
 

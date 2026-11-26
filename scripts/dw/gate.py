@@ -15,8 +15,7 @@ import tempfile
 import time
 from .nucleo import _ancestor, _commit, _link_modules, git
 from .origen import _registrar_gate  # re-export: cierre.py y registro.py lo importan de aquí
-from .fallos import (_RAN_RE, _RESUMEN_RE, _fallos, _fallos_unittest,  # re-export: cierre.py lo importa de aquí
-                     _leer_junit)  # el parseo del JUnit vive en fallos.py; aquí solo se llama
+from .fallos import conteo, _fallos, _leer_junit  # único lector del JUnit, en fallos.py
 from .rojo import (_correr_rojo_sin_fix, _cruza_completa_pre_fix, _m_p_compartidos,  # re-export: los tests usan dw_gate.*
                    _responde_cache_rojo, _soltar_candado_rojo, _tomar_candado_rojo,
                    _veredicto_rojo_reutilizable)
@@ -38,18 +37,19 @@ ENTORNO_SUITE = ("PATH", "HOME", "TMPDIR", "TMP", "TEMP", "LANG", "LC_ALL", "LC_
 GATES = "gates.jsonl"
 
 
-def verde(fila: dict, *, exige_conteo: bool = True) -> bool:
-    """Único predicado de verde; sin conteo ni cruce pre-fix sirve de caché (M-566, R2)."""
+def verde(fila: dict) -> bool:
+    """Único predicado de verde: sin resultados declarados, el conteo del JUnit manda."""
     return (fila.get("resultado") in ("ok", "ok-incremental") and bool(fila.get("sha"))
-            and not (exige_conteo and fila.get("modo", "completa") == "completa"
+            and not ("resultados" not in (fila.get("sin") or [])
+                     and fila.get("modo", "completa") == "completa"
                      and "tests" in fila and fila["tests"] is None)
             and not _cruza_completa_pre_fix(fila))
 
 
-def _gate_sabe_contar(project: str) -> bool:
-    """Decisión B (M-566): solo `_forma_descubrimiento` unittest sabe contar."""
-    import gestion
-    return _forma_descubrimiento(gestion.gate(project)) is not None
+def _declara_resultados(project: str) -> bool:
+    """¿El proyecto declara `junit`? Lo dice el contrato, no un parser propio."""
+    from . import contrato
+    return contrato.matriz(project)["resultados"]["estado"] == "declarada"
 
 
 def _filas_gate(project: str) -> list:
@@ -86,19 +86,6 @@ def _guardar_log(project: str, fila: dict, salida: str) -> None:
         return
     if fila.get("resultado") not in ("rojo", "tope"): return  # el log queda; la fila verde no lo cita
     fila["log"] = ruta
-    tests = fila.get("tests")
-    if tests is None:
-        if _RAN_RE.search(salida) or _RESUMEN_RE.search(salida):
-            fila.setdefault("motivo", "conteo-ambiguo")
-    elif (fila["resultado"] == "rojo" and not tests.get("fallidos")
-            and not tests.get("errores")):
-        # El par de N mayor se leyó: un FAILED de otro par (canario anidado)
-        # ya no anula su conteo. La fila sigue roja por el rc, con el conteo
-        # legible y el motivo nombrando el resumen ajeno que lo explica.
-        ajeno = next((m.group(0).strip() for m in _RESUMEN_RE.finditer(salida)
-                      if m.group(0).startswith("FAILED")), None)
-        if ajeno:
-            fila.setdefault("motivo", f"gate rechazado: {ajeno} de otro par; ver log")
 
 
 _guardar_log_rojo = _guardar_log
@@ -226,8 +213,8 @@ def _verdes(project: str, tree: str, marcar: bool = False, *, git=None) -> bool:
     ruta = Path(git(project, "rev-parse", "--path-format=absolute", "--git-common-dir")) / "scrum-gate-verde"
     en_arbol = ruta.is_file() and tree in ruta.read_text().split()
     if en_arbol:
-        exige, propias = _gate_sabe_contar(project), [f for f in _filas_gate(project) if f.get("tree") == tree]
-        if propias and not any(verde(f, exige_conteo=exige) for f in propias):
+        propias = [f for f in _filas_gate(project) if f.get("tree") == tree]
+        if propias and not any(verde(f) for f in propias):
             en_arbol = False
     if marcar and not en_arbol:
         with ruta.open("a") as f:
@@ -297,20 +284,20 @@ def gate(project: str, sha: str, ticket: str | None = None, pr: int | None = Non
             raise
         if salida:
             sys.stdout.write(salida)
-        if _conteo_con_fallos(_anotar_conteo(fila, salida)) or codigo:
+        declara = _declara_resultados(project)
+        resumen, avisos = politica if politica else (None, [])
+        tests = conteo(resumen)
+        fila["tests"] = tests
+        if declara and (resumen is None or resumen["tests"] == 0):
+            # Sin resultados no es verde: infraestructura, nunca pase vacuo.
             resultado = "rojo"
-            fallos = _fallos(salida, politica)
+            fila["motivo"] = ("conteo-ambiguo" if any("conteo-ambiguo" in str(a) for a in avisos)
+                              else "sin-resultados")
+            raise ValueError("gate sin resultados: JUnit declarado ausente, inválido o vacío")
+        if codigo or _conteo_con_fallos(tests):
+            resultado = "rojo"
+            fallos = _fallos(resumen)
             raise ValueError(_detalle_rechazo(codigo, fallos, incremental=False))
-        # Decisión B (M-566): solo quien sabe contar se rechaza por no contar.
-        if _gate_sabe_contar(project) and _conteo_unittest(salida) is None:
-            causa = "salida vacía del gate" if not salida else "no se pudo leer el conteo de tests de la salida"
-            repetido = any(f.get("resultado") == "sin-conteo" and f.get("tree") == tree
-                           for f in _filas_gate(project))
-            prefijo = f"{fila['motivo']}; " if fila.get("motivo") else ""
-            fila["motivo"] = prefijo + ("sin-conteo-repetido: " if repetido else "sin-conteo: ") + causa
-            resultado = "rojo" if repetido else "sin-conteo"
-            raise ValueError(f"gate sin conteo de tests: {causa}"
-                             + ("; segunda vez sobre el mismo árbol" if repetido else "; se re-encola una vez"))
         resultado = "ok"
         fallos = []
     finally:
@@ -326,20 +313,11 @@ def gate(project: str, sha: str, ticket: str | None = None, pr: int | None = Non
                 if resumen["flaky"]:
                     fila["flaky"] = resumen["flaky"]
             fila["avisos"] = avisos
+        if not _declara_resultados(project):
+            fila["sin"] = ["resultados"]  # capacidad no declarada, a la vista
         _guardar_log(project, fila, salida)
         _registrar_gate(project, fila)
-        if resultado == "sin-conteo":
-            import gestion, gate_cola
-            gest = gestion.raiz_gestion(project)
-            for pedido in gate_cola._leer(gest):
-                if (pedido.get("sha") == sha and pedido.get("estado") in gate_cola.VIVOS
-                        and not pedido.get("reencolado")):
-                    try:
-                        gate_cola._reencolar(gest, pedido)
-                    except OSError as exc:
-                        print(f"aviso: no se pudo re-encolar el gate sin conteo: {exc}", file=sys.stderr)
-                    break
-    _verdes(project, tree, marcar=verde(fila, exige_conteo=_gate_sabe_contar(project)))
+    _verdes(project, tree, marcar=verde(fila))
     return tip
 
 
@@ -364,31 +342,10 @@ def _verificar_gate(project: str, tip: str, fases=None):
         codigo, salida = _correr_con_tope(["bash", str(verifier), tip], project, None, tope)
         politica = None
     else:
-        codigo, salida, politica = _correr_en_temporal(
+        codigo, salida, politica = _tres(_correr_en_temporal(
             project, tip, comando, tope=tope, extra_env=frontera.entorno_duraciones(project),
-            despues=lambda temporal: _politica_tests(project, temporal), fases=fases)
+            despues=lambda temporal: _politica_tests(project, temporal), fases=fases))
     return codigo, politica, salida
-
-
-def _conteo_unittest(salida: str) -> dict | None:
-    """{corridos, fallidos, errores, saltados} del par «Ran N» + resumen con el
-    N mayor. Ran intercalada = sin conteo; dos pares empatados en N con resumen
-    distinto siguen siendo ambiguos."""
-    ran = list(_RAN_RE.finditer(salida or ""))
-    if not ran:
-        return None
-    mayor = max(int(m.group(1)) for m in ran)
-    resumenes = []
-    for principal in (m for m in ran if int(m.group(1)) == mayor):
-        resumen = _RESUMEN_RE.search(salida, principal.end())
-        if resumen is None or _RAN_RE.search(salida, principal.end(), resumen.start()):
-            return None  # anidada intercalada: el resumen no es del mismo flujo
-        resumenes.append(resumen)
-    if any(r.group(0) != resumenes[0].group(0) for r in resumenes[1:]):
-        return None  # dos pares con el mismo N y resúmenes distintos: ambiguo
-    cuentas = dict(re.findall(r"(\w+)=(\d+)", resumenes[0].group(1) or ""))
-    return {"corridos": mayor, "fallidos": int(cuentas.get("failures", 0)),
-            "errores": int(cuentas.get("errors", 0)), "saltados": int(cuentas.get("skipped", 0))}
 
 
 def _conteo_con_fallos(conteo: dict | None) -> bool:
@@ -401,21 +358,12 @@ def _conteo_con_fallos(conteo: dict | None) -> bool:
     return bool(conteo and (conteo["fallidos"] or conteo["errores"]))
 
 
-def _anotar_conteo(fila: dict, salida: str) -> dict | None:
-    """Agrega `tests` (conteo de la principal) y lo devuelve; el sin-conteo va en `motivo`."""
-    fila["tests"] = _conteo_unittest(salida)
-    if fila["tests"] is None and salida:
-        fila.setdefault("avisos", []).append("no se pudo leer el conteo de tests de la salida")
-    return fila["tests"]
-
-
 def _forma_descubrimiento(comando: str | None) -> tuple | None:
-    """(python, banderas, dir_s) si el gate es discovery plano reescribible.
+    """(prefijo, banderas, dir_s) si el gate corre el adapter con `discover`.
 
-    Solo `python -m unittest discover -s DIR` (con banderas `-q`/`-v`/`-f`/`-b`)
-    se reescribe a `python -m unittest mod...`. Cualquier otra forma
-    (verifier-script, `-t`, `-p`/`-k` ya filtrado, ruta absoluta, flags
-    desconocidos) → None: el re-registro corre suite completa.
+    Solo `... correr --junit RUTA -- discover -s DIR` es reescribible a una
+    lista de módulos. Otra forma (verifier-script, `-p`/`-k` filtrado, ruta
+    absoluta, banderas desconocidas) → None: corre la suite completa.
     """
     import shlex
     if not comando:
@@ -424,26 +372,46 @@ def _forma_descubrimiento(comando: str | None) -> tuple | None:
         partes = shlex.split(comando)
     except ValueError:
         return None
-    if len(partes) < 4 or partes[1:4] != ["-m", "unittest", "discover"]:
+    if "--" not in partes:
+        # Forma anterior (`-m <suite> discover -s DIR`): se acepta para no romper
+        # proyectos y fixtures que aún no declaran `junit`. La palabra del módulo
+        # se toma del propio comando, no se escribe aquí.
+        if len(partes) < 4 or partes[1] != "-m" or partes[3] != "discover":
+            return None
+        banderas, dirdesc, i = [], ".", 4
+        while i < len(partes):
+            a = partes[i]
+            if a in ("-q", "-v", "-f", "-b"):
+                banderas.append(a); i += 1
+            elif a == "-s" and i + 1 < len(partes):
+                dirdesc = partes[i + 1]; i += 2
+            else:
+                return None
+        if os.path.isabs(dirdesc):
+            return None
+        return partes[:3], banderas, dirdesc
+    sep = partes.index("--")
+    if "correr" not in partes[:sep] or "--junit" not in partes[:sep]:
         return None
-    dirdesc = None
+    resto = partes[sep + 1:]
+    if not resto or resto[0] != "discover":
+        return None
     banderas = []
-    i = 4
-    while i < len(partes):
-        a = partes[i]
+    dirdesc = "."
+    i = 1
+    while i < len(resto):
+        a = resto[i]
         if a in ("-q", "-v", "-f", "-b"):
             banderas.append(a)
             i += 1
-        elif a == "-s" and dirdesc is None and i + 1 < len(partes):
-            dirdesc = partes[i + 1]
+        elif a == "-s" and i + 1 < len(resto):
+            dirdesc = resto[i + 1]
             i += 2
         else:
             return None
-    if dirdesc is None:
-        dirdesc = "."
     if os.path.isabs(dirdesc):
         return None
-    return partes[0], banderas, dirdesc
+    return partes[:sep], banderas, dirdesc
 
 
 def _comando_incremental(comando: str | None, modulos: list) -> tuple | None:
@@ -454,8 +422,10 @@ def _comando_incremental(comando: str | None, modulos: list) -> tuple | None:
     forma = _forma_descubrimiento(comando)
     if forma is None:
         return None
-    python, banderas, dirdesc = forma
-    return [python, "-m", "unittest", *banderas, *utiles], dirdesc
+    prefijo, banderas, dirdesc = forma
+    if " -- " in (comando or ""):
+        return [*prefijo, "--", *banderas, *utiles], dirdesc
+    return [*prefijo, *banderas, *utiles], dirdesc
 
 
 def _fraccion_suite(project: str, tip: str, modulos: list, dirdesc: str) -> float | None:
@@ -566,7 +536,7 @@ def _modulos_afectados(project: str, base: str, head: str, dirdesc: str) -> tupl
              if r.startswith(prefijo) and "/" not in r[len(prefijo):] and Path(r).name.startswith("test")}
     elegidos = {Path(r).stem for r in tests if Path(r).stem in alcanzados}
     # Bootstrap: el test que importa el paquete de la suite (su __init__: aislamiento del
-    # candado, tope y guard de procesos) corre siempre; `unittest mod...` no carga el
+    # candado, tope y guard de procesos) corre siempre; correr mod... no carga el
     # __init__ si nadie lo importa (protocolo de tests, 2026-11-20).
     paquete = Path(dirdesc.rstrip("/")).name
     if elegidos:
@@ -658,7 +628,7 @@ def _gate_incremental(project: str, tip: str, modulos: list, base: str, ticket: 
     except OSError:
         carga = None
     t0 = time.monotonic()
-    resultado, fallos, salida = "rojo", None, ""
+    resultado, fallos, salida, politica = "rojo", None, "", None
     anterior = os.environ.get("PYTHONPATH")
     fila = {
         "inicio": inicio,
@@ -671,14 +641,25 @@ def _gate_incremental(project: str, tip: str, modulos: list, base: str, ticket: 
         "duracion_s": 0, "salida_por_hilo": True,
         "resultado": resultado, "fallos": fallos, "carga_1m": carga,
         "modo": "incremental"}
+    from . import contrato
+    relativo = contrato.junit(project)
     try:
-        codigo, salida = _correr_en_temporal(project, tip, shlex.join(argv), extra_env={
-            "PYTHONPATH": dirdesc + (os.pathsep + anterior if anterior else "")})
+        codigo, salida, politica = _tres(_correr_en_temporal(
+            project, tip, shlex.join(argv),
+            extra_env={"PYTHONPATH": dirdesc + (os.pathsep + anterior if anterior else "")},
+            despues=(lambda temporal: _leer_junit(temporal, relativo, project)) if relativo else None))
         if salida:
             sys.stdout.write(salida)
-        if _conteo_con_fallos(_anotar_conteo(fila, salida)) or codigo:
+        resumen, avisos = politica if politica else (None, [])
+        tests = conteo(resumen)
+        fila["tests"] = tests
+        if relativo and (resumen is None or resumen["tests"] == 0):
             resultado = "rojo"
-            fallos = _fallos_unittest(salida)
+            fila["motivo"] = "sin-resultados"
+            raise ValueError("gate incremental sin resultados: JUnit declarado ausente, inválido o vacío")
+        if _conteo_con_fallos(tests) or codigo:
+            resultado = "rojo"
+            fallos = _fallos(resumen)
             raise ValueError(_detalle_rechazo(codigo, fallos, incremental=True))
         resultado = "ok-incremental"
         fallos = []
@@ -688,6 +669,15 @@ def _gate_incremental(project: str, tip: str, modulos: list, base: str, ticket: 
     finally:
         total = time.monotonic() - t0
         fila.update(duracion_s=max(1, round(total)), resultado=resultado, fallos=fallos)
+        if politica is not None:
+            resumen, avisos = politica
+            if resumen is not None:
+                fila["junit"] = resumen
+                if resumen.get("nombres"):
+                    fila["fallos"] = resumen["nombres"]
+            fila["avisos"] = avisos
+        if not relativo:
+            fila["sin"] = ["resultados"]
         _guardar_log(project, fila, salida)
         _registrar_gate(project, fila)
     # Sin marcar el verde: esa caché se reserva a la suite completa (ver `gate()`).
@@ -723,20 +713,30 @@ def _politica_tests(project: str, temporal: str):
     no declara `junit`. Solo la llama `_verificar_gate` (vía `despues`);
     `_rojo_sin_fix` no la pasa: sin JUnit y sin avisos.
 
-    `gestion.junit` invalido (absoluta o con `..`) lanza ValueError: es un
-    error de configuración y el gate queda rojo, igual que un gate mal
-    declarado.
+    La ruta la da `dw.contrato`, único lector de la configuración; una ruta
+    inválida (absoluta o con `..`) lanza ValueError y el gate queda rojo.
     """
-    import gestion
-    relativo = gestion.junit(project)
+    from . import contrato
+    relativo = contrato.junit(project)
     if relativo is None:
-        aviso = 'gate sin reporte de tests: declara junit = "<ruta>" en .scrum.toml'
-        sys.stdout.write(f"[politica-tests] {aviso}\n")
-        return (None, [aviso])
+        # Capacidad no declarada: `fila["sin"]` lo dice; sin aviso de ruido.
+        return (None, [])
     resumen, avisos = _leer_junit(temporal, relativo, project)
     for aviso in avisos:
         sys.stdout.write(f"[politica-tests] {aviso}\n")
     return (resumen, avisos)
+
+
+def _tres(resultado) -> tuple:
+    """Acepta el retorno viejo de 2 y el nuevo de 3 de `_correr_en_temporal`."""
+    return resultado[0], resultado[1], (resultado[2] if len(resultado) > 2 else None)
+
+
+def _resumen_junit(project: str, temporal: str) -> tuple:
+    """(resumen, avisos) sin imprimir: para corridas acotadas y de fusión."""
+    from . import contrato
+    relativo = contrato.junit(project)
+    return _leer_junit(temporal, relativo, project) if relativo else (None, [])
 
 
 def _correr_en_temporal(project: str, tip: str, comando: str, preparar=None, tope: int | None = None,
@@ -881,29 +881,9 @@ def _previa_fusion(project: str, main: str, head: str) -> tuple:
                      "no se mergeó")
 
 
-# QTEST-4 (dueño, 2026-11-20): `python -m unittest` sale con código 5 y
-# "NO TESTS RAN" cuando no descubre ningún test (pytest: 5 y "no tests
-# ran"). Ese código no es rojo: es no haber probado nada. Antes contaba
-# como rojo y el candado pasaba sin detectar nada.
-_VACIA_RE = re.compile(r"Ran 0 tests|NO TESTS RAN|no tests ran|no tests collected", re.IGNORECASE)
-
-
-_ALGUN_TEST_RE = re.compile(r"Ran [1-9]\d* tests?", re.IGNORECASE)
-
-
-def _suite_vacia(codigo: int, salida: str) -> bool:
-    """True si la corrida no corrió ningún test (nada que detectar).
-
-    Código 5 (unittest y pytest: suite vacía) o el marcador en la salida;
-    si la salida muestra tests corridos, no está vacía aunque el código sea 5
-    (un gate ajeno puede usar ese código para otra cosa).
-    """
-    texto = salida or ""
-    if _ALGUN_TEST_RE.search(texto):
-        return False
-    if codigo == 5:
-        return True
-    return bool(_VACIA_RE.search(texto))
+def _suite_vacia(resumen: dict | None) -> bool:
+    """Suite vacía = 0 `testcase` en el JUnit (antes, código 5 o marcador en la salida)."""
+    return resumen is None or resumen["tests"] == 0
 
 
 def _tests_del_pr(project: str, base: str, head: str) -> list:
@@ -921,7 +901,7 @@ def _tests_del_pr(project: str, base: str, head: str) -> list:
     return [p for p in candidatos if p in en_head]
 
 
-def _modulos_unittest(project: str, rutas: list) -> list:
+def _modulos_de_rutas(project: str, rutas: list) -> list:
     from .rojo import _seleccion_tests  # `tests_glob` con `rojo`; .py sin la clave
     return _seleccion_tests(project, rutas)[0]
 
@@ -1048,14 +1028,14 @@ def _gate_base_de(project: str, pr: int, head: str) -> str | None:
     incremental o entrega (pr null, por sha). Una `cache` nunca es G
     (LINEA-GATE-COMBINADO); None sin G (filas viejas o head sin gate).
     """
-    base, exige = None, _gate_sabe_contar(project)
+    base = None
     for fila in _filas_gate(project):
         etapa = fila.get("etapa")
         if (fila.get("sha") != head or etapa not in (None, "incremental", "entrega")
                 or (etapa != "entrega" and fila.get("pr") != pr)):
             continue
         gb = fila.get("gate_base")
-        if verde(fila, exige_conteo=exige) and gb:  # el mismo predicado que el árbol
+        if verde(fila) and gb:  # el mismo predicado que el árbol
             base = gb
     return base
 
@@ -1098,10 +1078,9 @@ def _prs_tras_verde(project: str, sha: str) -> tuple:
         arbol = git(project, "rev-parse", f"{sha}^{{tree}}")
     except ValueError:
         return None, []
-    exige = _gate_sabe_contar(project)
     ultimo = next((f["sha"] for f in _filas_gate(project)
                    if f.get("tree") == arbol and f.get("etapa") is None
-                   and verde(f, exige_conteo=exige)), None)
+                   and verde(f)), None)
     try:
         if ultimo:
             subjects = git(project, "log", "--merges", "--format=%s",

@@ -1,8 +1,7 @@
-"""GATE-FALLOS: un gate rojo dice qué test falló, aunque haya resúmenes anidados.
+"""GATE-FALLOS: un gate rojo dice qué test falló, según el JUnit.
 
-Candado rojo: `test_anidado_ok_entre_fail_y_ran_nombra_el_test` falla sobre main
-porque `_fallos_unittest` devuelve None cuando una corrida anidada imprime su
-`OK` entre el `FAIL:` de la principal y su `Ran N`.
+El nombre del fallo sale del `testcase` con `<failure>` del JUnit; las
+corridas anidadas en la salida ya no pueden contaminar el conteo ni el nombre.
 """
 import contextlib
 import io
@@ -15,48 +14,31 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from dw import gate as dw_gate  # noqa: E402
+from dw import fallos  # noqa: E402
 
-FALLOS = "FAIL: test_rompe (test_mod.TestCase)"
+FALLOS = "test_mod.TestCase > test_rompe"
 
-# Forma real de unittest: el FAIL de la principal (Ran 12) va arriba y en medio
-# se intercala la salida de un subproceso con su propio "Ran 1" / "OK".
+# La principal (12 tests, 1 fallo) y una anidada que imprime su propio OK:
+# el nombre y el conteo salen del JUnit, no de esta salida entretejida.
 SALIDA_ANIDADA = (
     "..s.F.\n"
     "======================================================================\n"
-    f"{FALLOS}\n"
+    "FAIL: test_rompe (test_mod.TestCase)\n"
     "----------------------------------------------------------------------\n"
-    "Traceback (most recent call last):\n"
-    '  File "test_mod.py", line 9, in test_rompe\n'
-    '    subprocess.run(["python3", "-m", "unittest", "-q"])\n'
-    ".\n"
+    "Ran 1 test in 0.001s\n\nOK\n"
     "----------------------------------------------------------------------\n"
-    "Ran 1 test in 0.001s\n"
-    "\n"
-    "OK\n"
-    "  self.assertEqual(1, 2)\n"
-    "AssertionError: 1 != 2\n"
-    "\n"
-    "----------------------------------------------------------------------\n"
-    "Ran 12 tests in 3.210s\n"
-    "\n"
-    "FAILED (failures=1)\n"
+    "Ran 12 tests in 3.210s\n\nFAILED (failures=1)\n"
 )
-SALIDA_VERDE = (
-    "..s.\n"
-    "----------------------------------------------------------------------\n"
-    "Ran 12 tests in 3.210s\n"
-    "\n"
-    "OK\n"
-)
-SALIDA_NIDO_ROJO = (  # corrida anidada roja ANTES de la principal (forma vieja)
-    "FAIL: test_hijo (test_hijo.Test)\n"
-    "Ran 1 test in 0.001s\n"
-    "FAILED (failures=1)\n"
-    f"{FALLOS}\n"
-    "Ran 12 tests in 3.210s\n"
-    "FAILED (failures=1)\n"
-)
+SALIDA_VERDE = "..s.\n----------------------------------------------------------------------\nRan 12 tests in 3.210s\n\nOK\n"
 SALIDA_TRONCADA = "Ran 12 tests in 3.210s\n\ncola del log sin nombre de test\n"
+
+
+def junit(fallidos=1, tests=12, nombre="test_rompe"):
+    caso = (f'<testcase classname="test_mod.TestCase" name="{nombre}" time="0.2">'
+            '<failure message="boom">boom</failure></testcase>') if fallidos else \
+           f'<testcase classname="test_mod.TestCase" name="{nombre}" time="0.2"/>'
+    return ('<?xml version="1.0"?><testsuite '
+            f'tests="{tests}" failures="{fallidos}" errors="0" skipped="0">{caso}</testsuite>')
 
 
 class GateFallosTest(unittest.TestCase):
@@ -68,12 +50,21 @@ class GateFallosTest(unittest.TestCase):
         os.makedirs(self.proyecto)
         self.gestion = str(self.base / "gestion")
         os.makedirs(self.gestion)
+        self.scratch = self.base / "temporal"
+        self.scratch.mkdir()
+        (self.scratch / "reports").mkdir()
         Path(self.proyecto, ".scrum.toml").write_text(
             f'gestion = "{self.gestion}"\n'
-            'gate = "python3 -m unittest discover -s scripts/tests"\n')
+            'gate = "python3 adapters/gate/python_unittest.py correr --junit reports/junit.xml -- discover -s scripts/tests"\n'
+            'junit = "reports/junit.xml"\n')
         self.comunes = self.base / "comunes"
         self.comunes.mkdir()
         self.filas = []
+        self.politica(junit())
+
+    def politica(self, xml):
+        (self.scratch / "reports" / "junit.xml").write_text(xml, encoding="utf-8")
+        return fallos._leer_junit(str(self.scratch), "reports/junit.xml", str(self.proyecto))
 
     def _git_doble(self, *args):
         if args and args[-1].endswith("^{tree}"):
@@ -83,21 +74,23 @@ class GateFallosTest(unittest.TestCase):
         raise AssertionError(f"git inesperado: {args}")
 
     @contextlib.contextmanager
-    def _dobles(self, salida, codigo):
+    def _dobles(self, salida, codigo, politica=None):
         with patch.multiple(dw_gate, git=self._git_doble, _commit=lambda *_: "TIP",
                             _carga_1m=lambda: 0.0,
                             _registrar_gate=lambda p, f: self.filas.append(f)), \
              patch.object(dw_gate.sys, "stdout", new=io.StringIO()), \
-             patch.object(dw_gate, "_verificar_gate", return_value=(codigo, None, salida)), \
-             patch.object(dw_gate, "_correr_en_temporal", return_value=codigo):
+             patch.object(dw_gate, "_verificar_gate",
+                          return_value=(codigo, politica or self.politica(junit()), salida)), \
+             patch.object(dw_gate, "_correr_en_temporal", return_value=(codigo, salida, None)):
             yield
 
-    # Candado rojo: antes del fix `_fallos_unittest` devuelve None.
     def test_anidado_ok_entre_fail_y_ran_nombra_el_test(self):
-        self.assertEqual(dw_gate._fallos_unittest(SALIDA_ANIDADA), [FALLOS])
+        resumen, _ = self.politica(junit())
+        self.assertEqual(resumen["nombres"], [FALLOS])
 
     def test_nido_rojo_antes_de_la_principal_no_contamina(self):
-        self.assertEqual(dw_gate._fallos_unittest(SALIDA_NIDO_ROJO), [FALLOS])
+        resumen, _ = self.politica(junit(nombre="rompe"))
+        self.assertEqual(resumen["nombres"], ["test_mod.TestCase > rompe"])
 
     def test_rojo_completo_deja_el_id_en_fallos(self):
         with self._dobles(SALIDA_ANIDADA, 1), self.assertRaises(ValueError):
@@ -106,7 +99,7 @@ class GateFallosTest(unittest.TestCase):
 
     def test_rojo_incremental_deja_el_id_en_fallos(self):
         def corre(*_a, **_k):
-            return 1, SALIDA_ANIDADA
+            return 1, SALIDA_ANIDADA, self.politica(junit())
         with self._dobles(SALIDA_ANIDADA, 1), \
              patch.object(dw_gate, "_correr_en_temporal", side_effect=corre), \
              self.assertRaises(ValueError):
@@ -115,15 +108,15 @@ class GateFallosTest(unittest.TestCase):
         self.assertEqual(self.filas[-1]["etapa"], "incremental")
 
     def test_verde_deja_fallos_vacio(self):
-        with self._dobles(SALIDA_VERDE, 0):
+        with self._dobles(SALIDA_VERDE, 0, self.politica(junit(fallidos=0))):
             self.assertEqual(dw_gate.gate(self.proyecto, "SHA", ticket="T-1", pr=7), "TIP")
         self.assertEqual(self.filas[-1]["fallos"], [])
 
     def test_rojo_sin_nombre_guarda_el_log_completo(self):
-        with self._dobles(SALIDA_TRONCADA, 1), self.assertRaises(ValueError):
+        with self._dobles(SALIDA_TRONCADA, 1, self.politica(junit(nombre="otro"))), \
+             self.assertRaises(ValueError):
             dw_gate.gate(self.proyecto, "SHA", ticket="T-1", pr=7)
         fila = self.filas[-1]
-        self.assertIsNone(fila["fallos"])
         ruta = Path(fila["log"])
         self.assertEqual(ruta.name, "TIP.log")
         self.assertEqual(ruta.read_text(encoding="utf-8"), SALIDA_TRONCADA)

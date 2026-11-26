@@ -7,7 +7,7 @@ el camino al-día y en el sin-regate. Todo con dobles (protocolo-tests M-49):
 `dw_cierre.git`, `_ancestor`, `_previa_fusion`, `_via_sin_regate`,
 `_traer_revision`, `_candados_borrados`, `_stems_globales`, `_correr_en_temporal` y `pr_watch._gh`
 son falsos; reales son `_merge_pr`,
-`_candados_globales_fusion`, `_fallos_unittest` y el registro en gates.jsonl.
+`_candados_globales_fusion`, el lector del JUnit y el registro en gates.jsonl.
 """
 import contextlib
 import io
@@ -21,6 +21,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from dw import cierre as dw_cierre  # noqa: E402
+from dw import fallos  # noqa: E402
 import pr_watch  # noqa: E402
 
 
@@ -33,8 +34,11 @@ class FusionGlobalesTest(unittest.TestCase):
         self.gestion = str(base / "gestion")
         os.makedirs(self.gestion)
         Path(self.project, ".scrum.toml").write_text(
-            'gestion = "%s"\ngate = "python3 -m unittest discover -s scripts/tests"\n'
-            'merge_autoriza = ["po"]\n' % self.gestion)
+            'gestion = "%s"\ngate = "python3 adapters/gate/python_unittest.py correr '
+            '--junit reports/junit.xml -- discover -s scripts/tests"\n'
+            'junit = "reports/junit.xml"\nmerge_autoriza = ["po"]\n' % self.gestion)
+        self.scratch = base / "temporal"
+        (self.scratch / "reports").mkdir(parents=True)
         # Un módulo global de verdad en el checkout (el gate lo incluye siempre).
         tests = Path(self.project, "scripts", "tests")
         tests.mkdir(parents=True)
@@ -83,9 +87,23 @@ class FusionGlobalesTest(unittest.TestCase):
             return json.dumps({"state": "OPEN", "mergeCommit": None})
         raise AssertionError(f"gh inesperado en el candado: {args!r}")
 
+    def _junit(self):
+        if self.codigo:
+            xml = ('<?xml version="1.0"?><testsuite tests="1" failures="1" errors="0" skipped="0">'
+                   '<testcase classname="test_global_fusion" name="choque" time="0.1">'
+                   '<failure message="boom">boom</failure></testcase></testsuite>')
+        elif "Ran 0 tests" in self.salida:
+            xml = ('<?xml version="1.0"?><testsuite tests="0" failures="0" errors="0" '
+                   'skipped="0"></testsuite>')
+        else:
+            xml = ('<?xml version="1.0"?><testsuite tests="1" failures="0" errors="0" '
+                   'skipped="0"></testsuite>')
+        (self.scratch / "reports" / "junit.xml").write_text(xml, encoding="utf-8")
+        return fallos._leer_junit(str(self.scratch), "reports/junit.xml", str(self.project))
+
     def _correr(self, project, tip, comando, **kw):
         self.corridas.append((tip, comando, kw.get("extra_env")))
-        return self.codigo, self.salida
+        return self.codigo, self.salida, self._junit()
 
     def _filas(self):
         import gestion
@@ -132,7 +150,8 @@ class FusionGlobalesTest(unittest.TestCase):
         self.assertEqual(len(self.corridas), 1)
         self.assertEqual(self.corridas[0][0], self.fusion)
         self.assertEqual(self.corridas[0][1],
-                         "python3 -m unittest test_global_fusion")
+                         "python3 adapters/gate/python_unittest.py correr --junit "
+                         "reports/junit.xml -- test_global_fusion")
         totales = [f for f in self._filas() if f.get("etapa") == "mergear-total"]
         self.assertEqual(len(totales), 1)
         self.assertEqual(totales[0]["resultado"], "error")

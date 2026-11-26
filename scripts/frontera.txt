@@ -6,6 +6,7 @@
 # duraciones-tests.jsonl; sin 5 corridas el test no se juzga.
 # Reparto real (árbol portado): R0=1, R1=5, R2=27, R3=41, R4=79, R5=6 (159 entradas R); T1=210, T2=10, T3=713 (933 entradas T).
 R0 adapters/hermes-kanban  # ESTRUCTURA-PAQUETES
+R0 adapters/gate  # GATE-RESULTADO-UNICO
 R1 scripts/costo_fondo.py:adapters  # NUCLEO-MODULO-UNICO
 R1 scripts/despertar.py:adapters  # NUCLEO-MODULO-UNICO
 R1 scripts/dw/lineas.py:adapters  # NUCLEO-MODULO-UNICO
@@ -859,8 +860,8 @@ T3 scripts/tests/test_pipeline_worktree.py::PipelineTest.test_preflight_fallido_
 T3 scripts/tests/test_pipeline_worktree.py::PipelineTest.test_reporte_solo_no_es_entrega_y_recibo_de_otro_pedido_tampoco  # TESTS-TRINQUETE
 T3 scripts/tests/test_pipeline_worktree.py::PipelineTest.test_rutas_relativas_de_gestion_llegan_absolutas_y_las_del_codigo_no  # TESTS-TRINQUETE
 T3 scripts/tests/test_pipeline_worktree.py::PipelineTest.test_ticket_solo_lectura_recibe_cierre_sin_merge_y_no_entregar  # TESTS-TRINQUETE
-T3 scripts/tests/test_politica_tests.py::PoliticaTestsTest.test_declarado_ausente_avisa_veredicto_intacto  # TESTS-TRINQUETE
-T3 scripts/tests/test_politica_tests.py::PoliticaTestsTest.test_fallo_con_gate_verde_avisa_y_sigue_verde  # TESTS-TRINQUETE
+T3 scripts/tests/test_politica_tests.py::PoliticaTestsTest.test_declarado_ausente_es_rojo_sin_resultados  # TESTS-TRINQUETE
+T3 scripts/tests/test_politica_tests.py::PoliticaTestsTest.test_fallo_con_gate_verde_avisa_y_no_sigue_verde  # TESTS-TRINQUETE
 T3 scripts/tests/test_politica_tests.py::PoliticaTestsTest.test_junit_cero_tests_avisa  # TESTS-TRINQUETE
 T3 scripts/tests/test_politica_tests.py::PoliticaTestsTest.test_junit_con_tests_sin_estos_avisos  # TESTS-TRINQUETE
 T3 scripts/tests/test_politica_tests.py::PoliticaTestsTest.test_lento_12s_con_tope_10_avisa  # TESTS-TRINQUETE

@@ -17,7 +17,7 @@ import shlex
 import subprocess
 import sys
 import time
-from .gate import _candados_borrados, _carga_1m, _clasificar_total, _comando_incremental, _correr_en_temporal, _fallos_unittest, _forma_descubrimiento, _gate_base_de, _modulos_afectados, _previa_fusion, _registrar_gate, _registrar_total, _rojo_sin_fix, _stems_globales, _suite_vacia, _traer_revision, _via_sin_regate, GATES, gate
+from .gate import _candados_borrados, _carga_1m, _clasificar_total, _comando_incremental, _correr_en_temporal, _forma_descubrimiento, _gate_base_de, _modulos_afectados, _previa_fusion, _registrar_gate, _registrar_total, _resumen_junit, _tres, _rojo_sin_fix, _stems_globales, _suite_vacia, _traer_revision, _via_sin_regate, GATES, gate
 from .aprobaciones import exigir as _exigir_aprobacion, _registrar_candados_ok, _sesion_firma
 from .lineas import _borrar_rama_remota, _line_requests, _line_path, _revertir_integra, close_line, discard_line
 from .nucleo import SOLO_LECTURA, _ancestor, _binding, _clean, _commit, _detener, _entry, _gitdir, _id, _idle, _integrated, _manual, _retirar_worktree, _traer_main, close_command, git, lane, metadata, receipt, sync_main
@@ -421,16 +421,17 @@ def _candados_globales_fusion(project: str, main: str, head: str, number: int | 
         fusion = git(project, "-c", "user.name=gate", "-c", "user.email=gate@local",
                      "commit-tree", tree, "-p", main, "-p", head,
                      "-m", "fusion temporal: candados globales")
-        comando = "python3 -m unittest " + " ".join(modulos)
+        argv, dirdesc = _comando_incremental(gestion.gate(project), modulos)
         anterior = os.environ.get("PYTHONPATH")
         extra = {"PYTHONPATH": dirdesc + (os.pathsep + anterior if anterior else "")}
-        codigo, salida = _correr_en_temporal(project, fusion, comando, extra_env=extra)
+        codigo, salida, politica = _tres(_correr_en_temporal(
+            project, fusion, shlex.join(argv), extra_env=extra,
+            despues=lambda t: _resumen_junit(project, t)))
         if salida:
             sys.stdout.write(salida)
-        if codigo == 0 and not _suite_vacia(codigo, salida):
-            return
-        fallos = _fallos_unittest(salida)
-        culpables = ", ".join(fallos) if fallos else ", ".join(modulos)
+        resumen = politica[0] if politica else None
+        if codigo == 0 and not _suite_vacia(resumen): return
+        culpables = ", ".join((resumen or {}).get("nombres") or modulos)
         raise ValueError(
             f"candado global roto por la fusión con origin/main: {culpables}. "
             "Las ramas pasaron su gate por separado pero la fusión rompe este candado; "
@@ -480,16 +481,15 @@ def _gate_regate(project: str, number: int, head: str, main: str, g: str,
     argv, dirdesc = _comando_incremental(comando, modulos)
     anterior = os.environ.get("PYTHONPATH")
     inicio = datetime.now().astimezone().isoformat(timespec="seconds")
-    carga, resultado, salida = _carga_1m(), "rojo", ""
+    carga, resultado, salida, politica, fallos = _carga_1m(), "rojo", "", None, []
     t0 = time.monotonic()
     try:
-        codigo, salida = _correr_en_temporal(
-            project, fusion, shlex.join(argv),
-            extra_env={"PYTHONPATH": dirdesc + (os.pathsep + anterior if anterior else "")})
-        if salida:
-            sys.stdout.write(salida)
-        if codigo or _suite_vacia(codigo, salida):
-            fallos = _fallos_unittest(salida)
+        codigo, salida, politica = _tres(_correr_en_temporal(
+            project, fusion, shlex.join(argv), despues=lambda t: _resumen_junit(project, t),
+            extra_env={"PYTHONPATH": dirdesc + (os.pathsep + anterior if anterior else "")}))
+        if salida: sys.stdout.write(salida)
+        resumen = politica[0] if politica else None; fallos = (resumen or {}).get("nombres") or []
+        if codigo or _suite_vacia(resumen):
             raise ValueError(f"regate incremental rechazado ({causa}: {detalle}): "
                              f"{', '.join(fallos or modulos)}; no se mergeó")
         resultado = "ok"
@@ -499,7 +499,7 @@ def _gate_regate(project: str, number: int, head: str, main: str, g: str,
                 "ticket": ticket, "pr": number, "sha": head, "tree": tree,
                 "etapa": "regate", "modo": "incremental", "modulos": modulos,
                 "gate_base": main, "base": g, "causa": causa, "detalle": detalle,
-                "resultado": resultado, "fallos": _fallos_unittest(salida) if resultado == "rojo" else [],
+                "resultado": resultado, "fallos": fallos or [],
                 "espera_s": round(espera, 2), "duracion_s": max(1, round(total)), "salida_por_hilo": True,
                 "carga_1m": carga}
         _registrar_gate(project, fila)

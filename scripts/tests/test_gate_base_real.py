@@ -53,7 +53,7 @@ class GateBaseRealTest(unittest.TestCase):
         git(self.project, "config", "user.name", "t")
         git(self.project, "config", "user.email", "t@t")
         Path(self.project, ".scrum.toml").write_text(
-            'gestion = "%s"\n' % self.gestion, encoding="utf-8")
+            'gestion = "%s"\njunit = "reports/junit.xml"\n' % self.gestion, encoding="utf-8")
         self.base = commit(self.project, {"mio.txt": "mio\n", "otro.txt": "otro\n"}, "base")
         git(self.project, "update-ref", "refs/remotes/origin/main", self.base)
 
@@ -73,7 +73,7 @@ class GateBaseRealTest(unittest.TestCase):
         """El gate real escribe la fila; la suite se dobla (Ran 3, OK)."""
         with patch.object(dw_gate, "_verdes", return_value=False), \
              patch.object(dw_gate, "_verificar_gate",
-                          return_value=(0, None, "Ran 3 tests in 0.001s\nOK\n")):
+                          return_value=(0, ({"tests": 3, "fallos": 0, "fallidos": 0, "errores": 0, "saltados": 0, "nombres": [], "flaky": 0, "lentos": []}, []), "Ran 3 tests in 0.001s\nOK\n")):
             dw_gate.gate(self.project, head, ticket="T-1", pr=7, gate_base=main)
         ruta = self.gestion / ".sesiones" / "gates.jsonl"
         filas = [json.loads(linea) for linea in ruta.read_text(encoding="utf-8").splitlines()]
