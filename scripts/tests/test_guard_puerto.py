@@ -103,11 +103,14 @@ class DeclaracionCodexTest(unittest.TestCase):
             self.assertFalse(Path(repo, ".codex", "hooks.json").exists())
 
     def test_matrices_no_se_promueven_en_este_ticket(self):
-        # Carga directa por ruta: `CAPACIDADES` es la matriz de estados antes
-        # de que `puerto.cargar` separe las verificadas (lo que hace `MATRIZ`).
-        self.assertEqual(claude.CAPACIDADES[puerto.GUARD],
+        # API real (F2): `CAPACIDADES` es el frozenset de verificadas
+        # (pertenencia); el dict de estados es `MATRIZ`. GUARD no se promueve:
+        # no entra en las verificadas y su estado conserva el ticket literal.
+        self.assertNotIn(puerto.GUARD, claude.CAPACIDADES)
+        self.assertEqual(claude.MATRIZ[puerto.GUARD],
                          {"estado": "pendiente", "ticket": "GUARD-PUERTO"})
-        self.assertEqual(codex.CAPACIDADES[puerto.GUARD],
+        self.assertNotIn(puerto.GUARD, codex.CAPACIDADES)
+        self.assertEqual(codex.MATRIZ[puerto.GUARD],
                          {"estado": "pendiente", "ticket": "GUARD-CODEX"})
 
 
