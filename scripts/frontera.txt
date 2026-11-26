@@ -62,7 +62,6 @@ R3 adapters/opencode/harness.py:umbrales  # WAKE-ADAPTER-FINO
 R3 adapters/opencode/harness.py:wake_nucleo  # WAKE-ADAPTER-FINO
 R3 adapters/opencode/lanzar.py:inbox  # LANZAR-PUERTO
 R3 adapters/opencode/lanzar.py:pid_vivo  # LANZAR-PUERTO
-R3 adapters/opencode/wake.py:archivar  # WAKE-ADAPTER-FINO
 R3 adapters/opencode/wake.py:barrido  # WAKE-ADAPTER-FINO
 R3 adapters/opencode/wake.py:barrido_lider  # WAKE-ADAPTER-FINO
 R3 adapters/opencode/wake.py:cierre_auto  # WAKE-ADAPTER-FINO
@@ -117,10 +116,8 @@ R4 adapters/opencode/guard.js:serverDir  # GUARD-PUERTO
 R4 adapters/opencode/guard.js:serversIn  # GUARD-PUERTO
 R4 adapters/opencode/guard.js:sesionToken  # GUARD-PUERTO
 R4 adapters/opencode/guard.js:sharedCheckout  # GUARD-PUERTO
-R4 adapters/opencode/harness.py:etiqueta_barrido  # WAKE-ADAPTER-FINO
 R4 adapters/opencode/harness.py:instala_barrido  # WAKE-ADAPTER-FINO
 R4 adapters/opencode/harness.py:propios_barrido  # WAKE-ADAPTER-FINO
-R4 adapters/opencode/harness.py:texto_plist_barrido  # WAKE-ADAPTER-FINO
 R4 adapters/opencode/harness.py:vigilar_pty  # WAKE-ADAPTER-FINO
 R4 adapters/opencode/inbox.js:anotarTick  # BUZON-PUERTO
 R4 adapters/opencode/inbox.js:createInbox  # BUZON-PUERTO
@@ -155,8 +152,6 @@ R4 adapters/opencode/wake.py:send_prompt  # WAKE-ADAPTER-FINO
 R4 adapters/opencode/wake.py:sesion_ocupada  # WAKE-ADAPTER-FINO
 R4 adapters/opencode/wake.py:sesiones_para_reap  # WAKE-ADAPTER-FINO
 R4 adapters/opencode/wake.py:sweep  # WAKE-ADAPTER-FINO
-R4 adapters/opencode/wake.py:sweep_completo  # WAKE-ADAPTER-FINO
-R4 adapters/opencode/wake.py:sweep_kick  # WAKE-ADAPTER-FINO
 R4 adapters/opencode/wake.py:tras  # WAKE-ADAPTER-FINO
 R5 adapters/opencode/guard.js:852  # GUARD-PUERTO
 R5 adapters/opencode/harness.py:971  # WAKE-ADAPTER-FINO

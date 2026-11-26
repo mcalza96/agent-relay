@@ -212,15 +212,14 @@ class SweepMarcaFondoTest(unittest.TestCase):
             os.environ["AGENT_RELAY_DIR"] = self._viejo
         self.tmp.cleanup()
 
-    def test_sweep_completo_marca_el_proyecto(self):
-        import wake
+    def test_pasada_del_nucleo_marca_el_proyecto(self):
+        # Antes `wake.sweep_completo`; ahora el check+archivo viven en barrido.
         import inbox
+        root = os.path.join(self.repo, "gestion", "inbox")
         with (mock.patch.object(inbox, "main", return_value=0),
-              mock.patch.object(wake, "sweep", return_value=[]),
-              mock.patch.object(wake, "reap", return_value=[]),
-              mock.patch.object(wake.archivar, "archive", return_value=[])):
+              mock.patch.object(barrido.archivar, "archive", return_value=[])):
             with open(os.devnull, "w") as nulo, mock.patch("sys.stdout", nulo):
-                self.assertEqual(wake.sweep_completo(self.repo), [])
+                self.assertEqual(barrido.check_y_archivar(self.repo, root), [])
         self.assertEqual(proyectos.sin_barrido([self.repo], turno=proyectos.turno_actual()), [])
 
     def test_marcar_barrido_cuenta_para_el_candado(self):
