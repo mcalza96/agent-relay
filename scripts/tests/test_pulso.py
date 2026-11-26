@@ -3,6 +3,10 @@
 Candados:
 - rojo sin el fix: conteos en 1h/hoy con reloj inyectado; fila de 61 min
   sale de 1h; retención corta declara cobertura y no entrega total de hoy.
+- una devolución por entrega: 5 `rojo-sin-fix` del mismo ticket sin sha dan 1;
+  rojo con `fallos` vacío/None o motivo de gate es infra y no baja la 1.ª
+  pasada; mismo test en otro ticket a 10 min es infra, a 2 h es dev; test
+  único es dev; la ventana sale de `umbrales`, no de un literal del pulso.
 - costo: sin eventos nuevos, 0 bytes leídos y 0 buzones reparseados.
 - punto único: los cinco nombres del gate se definen solo en `pulso`.
 - agnóstico y privacidad: sin harness/proyecto en el código ni rutas, títulos
@@ -168,10 +172,13 @@ class VentanasTest(Base):
         # La fila de hace 61 min sale de 1h y sigue en hoy.
         self.assertEqual(uno["flujo"]["entregas"], 1)
         self.assertEqual(hoy["flujo"]["entregas"], 2)
-        self.assertEqual(uno["flujo"]["devoluciones"]["por_causa"]["gate-rojo"], 0)
-        self.assertEqual(hoy["flujo"]["devoluciones"]["por_causa"]["gate-rojo"], 1)
+        self.assertEqual(uno["flujo"]["devoluciones"]["por_causa"]["rojo-dev"], 0)
+        self.assertEqual(hoy["flujo"]["devoluciones"]["por_causa"]["rojo-dev"], 0)
+        # El rojo de entrega sin `fallos` es infra: no es devolución ni pasada.
+        self.assertEqual(hoy["flujo"]["devoluciones"]["por_causa"]["rojo-infra"], 1)
+        self.assertEqual(hoy["flujo"]["devoluciones"]["por_causa"]["sin-rojo"], 1)
         self.assertEqual(hoy["flujo"]["primera_pasada"],
-                         {"n": 2, "ok": 1, "tasa": 0.5})
+                         {"n": 1, "ok": 1, "tasa": 1.0})
         # Rojo real: solo corridas de gate; rojo-sin-fix no cuenta.
         self.assertEqual(hoy["gate"]["rojos"], 1)
         self.assertEqual(hoy["gate"]["flaky"], 1)
@@ -183,7 +190,7 @@ class VentanasTest(Base):
         self.assertEqual(hoy["gate"]["duracion"],
                          {"p50": 60.0, "p90": 120})
         self.assertEqual(hoy["flujo"]["merges"], 1)
-        self.assertEqual(hoy["flujo"]["devoluciones"]["total"], 2)
+        self.assertEqual(hoy["flujo"]["devoluciones"]["total"], 1)
         self.assertEqual(hoy["devs"]["sesiones"], 1)
         self.assertEqual(hoy["devs"]["modelos"], {"modelo-x": 1})
         self.assertEqual(hoy["fondo"]["despertares"]["total"], 1)
@@ -231,9 +238,9 @@ class EntregasTest(Base):
         ])
         flujo = self.foto()["ventanas"]["hoy"]["flujo"]
         self.assertEqual(flujo["entregas"], 2)
-        self.assertEqual(flujo["primera_pasada"]["n"], 2)
-        self.assertEqual(flujo["primera_pasada"]["ok"], 1)
-        self.assertGreater(flujo["primera_pasada"]["tasa"], 0)
+        # D-2 es rojo sin `fallos`: infra, la decide la siguiente corrida.
+        self.assertEqual(flujo["primera_pasada"],
+                         {"n": 1, "ok": 1, "tasa": 1.0})
 
     def test_etapa_historica_sigue_contando(self):
         self.escribir("gates", [
@@ -242,6 +249,112 @@ class EntregasTest(Base):
         flujo = self.foto()["ventanas"]["hoy"]["flujo"]
         self.assertEqual(flujo["entregas"], 1)
         self.assertEqual(flujo["primera_pasada"]["n"], 1)
+
+
+class DevolucionesTest(Base):
+    """PULSO-DEVUELTAS: una entrega, una devolución; el rojo de infra aparte."""
+
+    def devoluciones(self):
+        return self.foto()["ventanas"]["hoy"]["flujo"]["devoluciones"]
+
+    def test_cinco_rojo_sin_fix_son_una_devolucion(self):
+        self.escribir("gates", [
+            self.gate(m, etapa="rojo-sin-fix", ticket="T-1", resultado="ok")
+            for m in (5, 10, 15, 20, 25)
+        ])
+        d = self.devoluciones()
+        self.assertEqual(d["total"], 1)
+        self.assertEqual(d["por_causa"]["sin-rojo"], 1)
+
+    def test_misma_causa_en_misma_entrega_no_suma(self):
+        self.escribir("gates", [
+            self.gate(40, etapa="entrega", ticket="T-1", sha="s",
+                      resultado="rojo", fallos=["test_x.T.test_a"]),
+            self.gate(39, etapa="entrega", ticket="T-1", sha="s",
+                      resultado="rojo", fallos=["test_x.T.test_a"]),
+        ])
+        d = self.devoluciones()
+        self.assertEqual(d["total"], 1)
+        self.assertEqual(d["por_causa"]["rojo-dev"], 1)
+
+    def test_fallos_none_es_infra_y_no_baja_la_primera_pasada(self):
+        self.escribir("gates", [
+            self.gate(40, etapa="entrega", ticket="T-2", sha="s1",
+                      resultado="rojo", fallos=None),
+            self.gate(10, etapa="entrega", ticket="T-2", sha="s2",
+                      resultado="ok", fallos=[]),
+        ])
+        flujo = self.foto()["ventanas"]["hoy"]["flujo"]
+        d = flujo["devoluciones"]
+        self.assertEqual(d["por_causa"]["rojo-infra"], 1)
+        self.assertEqual(d["total"], 0)
+        self.assertEqual(flujo["primera_pasada"],
+                         {"n": 1, "ok": 1, "tasa": 1.0})
+
+    def test_motivo_de_gate_es_infra(self):
+        self.escribir("gates", [
+            self.gate(40 - 10 * i, etapa="entrega", ticket=f"T-{i}",
+                      sha=f"s{i}", resultado="rojo",
+                      fallos=[f"test_{i}.T.test_a"], motivo=motivo)
+            for i, motivo in enumerate(("sin-conteo", "conteo-ambiguo",
+                                        "tope", "error"))
+        ])
+        d = self.devoluciones()
+        self.assertEqual(d["por_causa"]["rojo-infra"], 4)
+        self.assertEqual(d["por_causa"]["rojo-dev"], 0)
+        self.assertEqual(d["total"], 0)
+
+    def test_mismo_test_en_otro_ticket_a_10_min_es_infra_a_2h_es_dev(self):
+        self.escribir("gates", [
+            self.gate(60, etapa="entrega", ticket="T-1", sha="a1",
+                      resultado="rojo", fallos=["FAIL: test_x.T.test_a"]),
+            self.gate(50, etapa="entrega", ticket="T-2", sha="b1",
+                      resultado="rojo", fallos=["ERROR: test_x.T.test_a"]),
+            self.gate(150, etapa="entrega", ticket="T-3", sha="c1",
+                      resultado="rojo", fallos=["test_y.T.test_b"]),
+            self.gate(30, etapa="entrega", ticket="T-4", sha="d1",
+                      resultado="rojo", fallos=["test_y.T.test_b"]),
+        ])
+        d = self.devoluciones()
+        self.assertEqual(d["por_causa"]["rojo-infra"], 2)
+        self.assertEqual(d["por_causa"]["rojo-dev"], 2)
+        self.assertEqual(d["total"], 2)
+
+    def test_test_unico_es_rojo_dev(self):
+        self.escribir("gates", [
+            self.gate(20, etapa="entrega", ticket="T-1", sha="a",
+                      resultado="rojo", fallos=["test_unico.T.test_ok"]),
+        ])
+        d = self.devoluciones()
+        self.assertEqual(d["por_causa"]["rojo-dev"], 1)
+        self.assertEqual(d["por_causa"]["rojo-infra"], 0)
+        self.assertEqual(d["total"], 1)
+
+    def test_ventana_de_infra_viene_de_umbrales(self):
+        import umbrales
+        self.escribir("gates", [
+            self.gate(60, etapa="entrega", ticket="T-1", sha="a",
+                      resultado="rojo", fallos=["test_x.T.test_a"]),
+            self.gate(50, etapa="entrega", ticket="T-2", sha="b",
+                      resultado="rojo", fallos=["test_x.T.test_a"]),
+        ])
+        self.assertEqual(self.devoluciones()["por_causa"]["rojo-infra"], 2)
+        # Acortar la ventana en `umbrales` (sin tocar el pulso) rompe el
+        # compartido: los mismos dos rojos pasan a ser rojo-dev.
+        with patch.object(umbrales, "rojo_infra_ventana_s", 60):
+            d = self.devoluciones()
+        self.assertEqual(d["por_causa"]["rojo-infra"], 0)
+        self.assertEqual(d["por_causa"]["rojo-dev"], 2)
+        src = (Path(HERE).resolve().parents[1] / "scripts" / "pulso.py").read_text()
+        self.assertIn("umbrales.rojo_infra_ventana_s", src)
+        self.assertNotIn("30 * 60", src)
+
+    def test_refrescos_repetidos_no_duplican_devoluciones(self):
+        self.fixtures()
+        estado = pulso.Pulso(self.gestion, ahora=self.ahora)
+        primera = estado.foto()["ventanas"]["hoy"]["flujo"]["devoluciones"]
+        segunda = estado.foto()["ventanas"]["hoy"]["flujo"]["devoluciones"]
+        self.assertEqual(segunda, primera)
 
 
 class CostoTest(Base):
