@@ -262,6 +262,26 @@ def _dev_tabla(gestion: str, filas: list[dict], ruta_detalle: str,
     return "\n".join(L) + "\n"
 
 
+def totales_sesion(lector, sid: str) -> dict | None:
+    """Totales de tokens de UNA sesión, leídos por el puerto del harness.
+
+    Punto único de lectura expuesto al fondo (PULSO-TOKENS): el muestreador
+    de PO/PM llama aquí en vez de abrir la base. Sin capacidad, sin sesión o
+    sin totales devuelve `None` — nunca ceros inventados. El `lector` lo da
+    el puerto; los tests lo reemplazan por un doble.
+    """
+    try:
+        detalle = lector.detalle_sesion(sid) or {}
+    except Exception:
+        return None
+    brutos = detalle.get("totales") or {}
+    claves = ("entrada", "cache", "salida")
+    if not all(isinstance(brutos.get(c), int)
+               and not isinstance(brutos.get(c), bool) for c in claves):
+        return None
+    return {c: brutos[c] for c in claves}
+
+
 def observa_devs(gestion: str, desde: str | None = None,
                  crear_lector=None) -> str:
     """`observa devs <gestion> [--desde FECHA]`: gasto por pedido del dev.
@@ -334,3 +354,89 @@ def observa_devs(gestion: str, desde: str | None = None,
     return _dev_tabla(gestion, filas, rel,
                       desde=fecha_desde.date().isoformat()
                       if fecha_desde is not None else None)
+
+
+# PULSO-TOKENS (enmienda del dueño): PO/PM no cierran, así que el fondo toma
+# totales cada 10 min como máximo y escribe la diferencia contra la muestra
+# anterior en `.sesiones/tokens.jsonl`. El último total vive en un estado
+# aparte; sin dato la fila dice `null`, nunca 0.
+MUESTRA_INTERVALO_S = 600
+TOKEN_CLAVES = ("entrada", "cache", "salida")
+
+
+def ruta_muestras(gestion: str) -> str:
+    return os.path.join(gestion, ".sesiones", "tokens-muestras.json")
+
+
+def muestrear_tokens(gestion: str, *, ahora=None, crear_lector=None) -> list[dict]:
+    """Una pasada del muestreador de PO/PM; devuelve las filas escritas.
+
+    La fase 1 del fondo (`barrido`) la invoca por gestión. `crear_lector` y
+    `ahora` son los dobles de los candados.
+    """
+    import pm_sessions
+    import registros
+    import roles
+    ahora = ahora or datetime.datetime.now().astimezone()
+    ts, root = ahora.timestamp(), os.path.join(gestion, "inbox")
+    estado = ruta_muestras(gestion)
+    try:
+        with open(estado, encoding="utf-8") as f:
+            muestras = json.load(f)
+        if not isinstance(muestras, dict):
+            muestras = {}
+    except (OSError, ValueError):
+        muestras = {}
+    crear = crear_lector or _dev_lector_puerto
+    lectores: dict = {}
+    escritas: list[dict] = []
+    for buzon, entry in sorted(pm_sessions.registry(root).items()):
+        if not isinstance(entry, dict) or entry.get("creating"):
+            continue
+        sid, nombre = entry.get("id"), entry.get("harness")
+        if not sid or not nombre:
+            continue
+        anterior = muestras.get(sid)
+        if (isinstance(anterior, dict)
+                and ts - (anterior.get("ts") or 0) < MUESTRA_INTERVALO_S):
+            continue
+        if nombre not in lectores:
+            try:
+                lectores[nombre] = crear(nombre, root)
+            except Exception as exc:
+                lectores[nombre] = exc
+        lector = lectores[nombre]
+        totales = (None if isinstance(lector, Exception)
+                   else totales_sesion(lector, sid))
+        base = (anterior or {}).get("totales")
+        dif = None
+        if (isinstance(base, dict) and isinstance(totales, dict)
+                and all(isinstance(base.get(c), int) for c in TOKEN_CLAVES)):
+            d = {c: totales[c] - base[c] for c in TOKEN_CLAVES}
+            dif = d if all(v >= 0 for v in d.values()) else None
+        muestras[sid] = {"ts": ts, "totales": totales}
+        if anterior is None and totales is not None:
+            continue  # primera muestra con dato: solo línea base
+        if totales is None and base is None and anterior is not None:
+            continue  # ya se informó CIEGO para esta sesión
+        escritas.append({
+            "ts": ahora.isoformat(timespec="seconds"),
+            "rol": "po" if buzon == roles.po(root) else "pm",
+            "buzon": buzon, "harness": nombre, "modelo": entry.get("modelo"),
+            "sesion": sid, "tokens": dif, "totales": totales,
+        })
+    if muestras:
+        os.makedirs(os.path.dirname(estado), exist_ok=True)
+        tmp = estado + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(muestras, f, ensure_ascii=False, sort_keys=True)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, estado)
+    if escritas:
+        ruta = registros.ruta(gestion, "tokens")
+        os.makedirs(os.path.dirname(ruta), exist_ok=True)
+        with open(ruta, "a", encoding="utf-8") as f:
+            for fila in escritas:
+                f.write(json.dumps(fila, ensure_ascii=False, sort_keys=True) + "\n")
+    return escritas

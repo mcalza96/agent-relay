@@ -849,6 +849,16 @@ def _pasada_barrido_fondo(casa: str | None) -> list[str]:
             status.sincronizar(gr)
         except (Exception, SystemExit) as exc:
             salidas.append(f"{gr}: sincronizar: error ({exc})")
+        # PULSO-TOKENS: una muestra de PO/PM por gestión, con dedup de 10 min
+        # dentro del propio muestreador. Best-effort: un lector que falla no
+        # tumba la fase 1 ni el drenaje del gate.
+        try:
+            import observa_devs
+            filas = observa_devs.muestrear_tokens(gr)
+            if filas:
+                salidas.append(f"tokens: {len(filas)} filas en {gr}")
+        except (Exception, SystemExit) as exc:
+            salidas.append(f"{gr}: tokens: error ({exc})")
     for entry in registrados:
         repo = entry.get("repo", "")
         if not repo or not os.path.isdir(os.path.join(repo, ".git")):
