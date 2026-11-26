@@ -303,10 +303,6 @@ def _es_solo_carga(salida: str, resumen: dict | None) -> bool:
         return False
     fallos = (resumen or {}).get("nombres") or []
     if not fallos:
-        # Sin `junit` declarado, el rojo acotado sigue leyendo los encabezados
-        # del propio log para no confundir una aserción con un error de carga.
-        fallos = re.findall(r"^(?:FAIL|ERROR): .+$", salida or "", re.MULTILINE)
-    if not fallos:
         return True
     return all("_FailedTest" in f for f in fallos)
 

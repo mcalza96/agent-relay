@@ -52,6 +52,20 @@ def _declara_resultados(project: str) -> bool:
     return contrato.matriz(project)["resultados"]["estado"] == "declarada"
 
 
+SIN_JUNIT = ('gate sin junit: declara junit = "reports/junit.xml" en .scrum.toml '
+             'y emite un JUnit con la suite; sin resultados el gate no da veredicto')
+
+
+def _exigir_junit(project: str) -> None:
+    """JUNIT-OBLIGATORIO, alcance 1: sin `junit` el gate es error, no veredicto.
+
+    Un solo punto para la completa y la incremental: ni verde, ni rojo con
+    conteo inventado, ni excepción por test en el núcleo.
+    """
+    if not _declara_resultados(project):
+        raise ValueError(SIN_JUNIT)
+
+
 def _filas_gate(project: str) -> list:
     """Filas del proyecto en gates.jsonl; único lector (solo lectura)."""
     import gestion
@@ -250,6 +264,7 @@ def gate(project: str, sha: str, ticket: str | None = None, pr: int | None = Non
     Punto 6: las incrementales (`ok-incremental`, etapa "incremental") no marcan
     la caché verde ni sirven de base: solo la completa pasó en este árbol.
     """
+    _exigir_junit(project)
     tip = _commit(project, sha)
     tree = git(project, "rev-parse", f"{tip}^{{tree}}")
     # GATE-BASE-REAL: anota el main que el árbol probado contiene, no el tip del momento.
@@ -284,11 +299,10 @@ def gate(project: str, sha: str, ticket: str | None = None, pr: int | None = Non
             raise
         if salida:
             sys.stdout.write(salida)
-        declara = _declara_resultados(project)
         resumen, avisos = politica if politica else (None, [])
         tests = conteo(resumen)
         fila["tests"] = tests
-        if declara and (resumen is None or resumen["tests"] == 0):
+        if resumen is None or resumen["tests"] == 0:
             # Sin resultados no es verde: infraestructura, nunca pase vacuo.
             resultado = "rojo"
             fila["motivo"] = ("conteo-ambiguo" if any("conteo-ambiguo" in str(a) for a in avisos)
@@ -313,8 +327,6 @@ def gate(project: str, sha: str, ticket: str | None = None, pr: int | None = Non
                 if resumen["flaky"]:
                     fila["flaky"] = resumen["flaky"]
             fila["avisos"] = avisos
-        if not _declara_resultados(project):
-            fila["sin"] = ["resultados"]  # capacidad no declarada, a la vista
         _guardar_log(project, fila, salida)
         _registrar_gate(project, fila)
     _verdes(project, tree, marcar=verde(fila))
@@ -340,7 +352,9 @@ def _verificar_gate(project: str, tip: str, fases=None):
             raise ValueError('sin gate para el proyecto: declara gate = "<comando>" en .scrum.toml '
                              "o agrega scripts/verificar-commit.sh")
         codigo, salida = _correr_con_tope(["bash", str(verifier), tip], project, None, tope)
-        politica = None
+        # El verifier corre en el proyecto (sin temporal): el JUnit declarado
+        # se lee de la misma raíz, con el lector único de siempre.
+        politica = _politica_tests(project, project)
     else:
         codigo, salida, politica = _tres(_correr_en_temporal(
             project, tip, comando, tope=tope, extra_env=frontera.entorno_duraciones(project),
@@ -604,6 +618,7 @@ def _gate_incremental(project: str, tip: str, modulos: list, base: str, ticket: 
     import gestion
     import shlex
     import umbrales
+    _exigir_junit(project)
     tip = _commit(project, tip)
     tree = git(project, "rev-parse", f"{tip}^{{tree}}")
     if _verdes(project, tree):
@@ -653,7 +668,7 @@ def _gate_incremental(project: str, tip: str, modulos: list, base: str, ticket: 
         resumen, avisos = politica if politica else (None, [])
         tests = conteo(resumen)
         fila["tests"] = tests
-        if relativo and (resumen is None or resumen["tests"] == 0):
+        if resumen is None or resumen["tests"] == 0:
             resultado = "rojo"
             fila["motivo"] = "sin-resultados"
             raise ValueError("gate incremental sin resultados: JUnit declarado ausente, inválido o vacío")
@@ -676,8 +691,6 @@ def _gate_incremental(project: str, tip: str, modulos: list, base: str, ticket: 
                 if resumen.get("nombres"):
                     fila["fallos"] = resumen["nombres"]
             fila["avisos"] = avisos
-        if not relativo:
-            fila["sin"] = ["resultados"]
         _guardar_log(project, fila, salida)
         _registrar_gate(project, fila)
     # Sin marcar el verde: esa caché se reserva a la suite completa (ver `gate()`).
