@@ -17,7 +17,7 @@ import shlex
 import shutil
 import sys
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 
@@ -360,13 +360,8 @@ def _correr_rojo_sin_fix(project: str, base: str, head: str, *, ticket: str | No
         # QTEST-4 en el rojo acotado (fusión con main): la salida se captura
         # para detectar la suite vacía; un 0 tests con código 0 es un pase
         # vacuo, no un rojo confirmado.
-        import contextlib
-        import io
-        buf = io.StringIO()
-        with contextlib.redirect_stdout(buf):
-            codigo = _g._correr_en_temporal(project, base, comando, superponer,
-                                            extra_env=extra)
-        salida = buf.getvalue()
+        codigo, salida = _g._correr_en_temporal(project, base, comando, superponer,
+                                                extra_env=extra)
         if salida:
             sys.stdout.write(salida)
     except _g.TopeExcedido:
@@ -408,3 +403,53 @@ def _correr_rojo_sin_fix(project: str, base: str, head: str, *, ticket: str | No
     raise ValueError(f"rojo sin el fix: los tests del PR pasan sobre la base ({muestra}). "
                      "Ningún test detecta el cambio: agrega uno que falle sin él, o declara "
                      'la excepción con --sin-rojo "<motivo>" en registrar-pr; no se registra')
+
+
+def _intervalo_gate(fila: dict):
+    """[inicio, inicio + duracion_s + espera_s] de una fila, o None si no se puede.
+
+    El código viejo restaba la espera de una corrida que ya la excluía, así que
+    `duracion_s` puede ser 0: sumar `espera_s` cubre la corrida y, cuando vale 0,
+    es cota superior (falla hacia cerrado). Lo que distingue una fila nueva no
+    es su fecha sino el campo `salida_por_hilo`, así que no hay corte de tiempo.
+    """
+    inicio, dur = fila.get("inicio"), fila.get("duracion_s")
+    if not inicio or dur is None:
+        return None
+    try:
+        a = datetime.fromisoformat(inicio)
+        return a, a + timedelta(seconds=float(dur) + float(fila.get("espera_s") or 0))
+    except (ValueError, TypeError, OverflowError):
+        return None
+
+
+def _cruza_completa_pre_fix(fila: dict) -> bool:
+    """¿Fila completa sin `salida_por_hilo` que cruza otra completa?
+
+    Lee gates.jsonl (ruta que la fila conoce); nunca lo reescribe. La propia
+    corrida se excluye por sha + inicio. Extraído de gate.py como el resto de
+    este módulo; `GATES` se toma perezoso para no crear ciclo de import.
+    """
+    if fila.get("salida_por_hilo") or fila.get("modo") != "completa":
+        return False
+    intervalo = _intervalo_gate(fila)
+    if intervalo is None:
+        return False
+    gestion_dir = fila.get("gestion")
+    if not gestion_dir:
+        return False
+    try:
+        with open(os.path.join(gestion_dir, ".sesiones", _puerta().GATES), encoding="utf-8") as f:
+            filas = [f for f in (json.loads(l) for l in f if l.strip())
+                     if isinstance(f, dict) and f.get("modo") == "completa"]
+    except (OSError, ValueError):
+        return False
+    a, b = intervalo
+    for otra in filas:
+        if (otra.get("sha") == fila.get("sha")
+                and otra.get("inicio") == fila.get("inicio")):
+            continue
+        otro_iv = _intervalo_gate(otra)
+        if otro_iv and a <= otro_iv[1] and otro_iv[0] <= b:
+            return True
+    return False
