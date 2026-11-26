@@ -24,6 +24,7 @@ import harness as puerto  # noqa: E402
 import inbox  # noqa: E402
 import pm_sessions  # noqa: E402
 import proyectos  # noqa: E402
+import servicio_fresco  # noqa: E402
 import vigilar  # noqa: E402
 
 AHORA = datetime.datetime(2026, 11, 26, 17, 0,
@@ -68,7 +69,7 @@ class FrescoBase(unittest.TestCase):
                         registrar=lambda root, pm, que: self.lineas.append((pm, que)),
                         casa=self.casa)
         opciones.update(kw)
-        return inbox.revision_servicio(self.root, "opencode", self.puerto_mod, self.h, **opciones)
+        return servicio_fresco.revision_servicio(self.root, "opencode", self.puerto_mod, self.h, **opciones)
 
 
 class CandadoTresCasosTest(FrescoBase):
@@ -78,7 +79,7 @@ class CandadoTresCasosTest(FrescoBase):
         self.assertEqual(self.reinicios, ["reiniciado"])
         self.assertEqual(len(self.lineas), 1)
         self.assertIn("reiniciado", self.lineas[0][1])
-        self.assertEqual(inbox.alarma_servicio(casa=self.casa), [])
+        self.assertEqual(servicio_fresco.alarma_servicio(casa=self.casa), [])
         self.assertEqual(self.avisos, [])
 
     def test_archivo_mas_nuevo_con_un_dev_no_reinicia_y_check_alarma(self):
@@ -88,7 +89,7 @@ class CandadoTresCasosTest(FrescoBase):
                          ["opencode: servicio 4242 obsoleto con 1 devs vivos: sin reinicio"])
         self.assertEqual(self.reinicios, [])
         self.assertTrue(all("reiniciado" not in q for _, q in self.lineas))
-        flags = inbox.alarma_servicio(casa=self.casa)
+        flags = servicio_fresco.alarma_servicio(casa=self.casa)
         self.assertEqual(len(flags), 1)
         self.assertIn("sin reinicio", flags[0])
         self.assertIn(flags[0], inbox.check(self.root, 4, today=AHORA))
@@ -104,23 +105,23 @@ class CandadoTresCasosTest(FrescoBase):
         self.assertEqual(self.reinicios, [])
         self.assertEqual(self.lineas, [])
         self.assertEqual(self.avisos, [])
-        self.assertEqual(inbox.alarma_servicio(casa=self.casa), [])
+        self.assertEqual(servicio_fresco.alarma_servicio(casa=self.casa), [])
         self.assertEqual(inbox.check(self.root, 4, today=AHORA), [])
 
     def test_la_alarma_se_cierra_cuando_el_servicio_ya_no_esta_obsoleto(self):
         self.vivos = [{"id": "pedido-1"}]
         self._pasar(ARRANQUE + 60)
-        self.assertEqual(len(inbox.alarma_servicio(casa=self.casa)), 1)
+        self.assertEqual(len(servicio_fresco.alarma_servicio(casa=self.casa)), 1)
         self.vivos = []
         self._pasar(ARRANQUE - 60)
-        self.assertEqual(inbox.alarma_servicio(casa=self.casa), [])
+        self.assertEqual(servicio_fresco.alarma_servicio(casa=self.casa), [])
         self.assertEqual(self.reinicios, [])  # ya fresco: nada que reiniciar
 
     def test_duda_en_el_cupo_cuenta_como_dev_vivo(self):
         self.h.activas = lambda root, entradas: (_ for _ in ()).throw(RuntimeError("sin cupo"))
         self._pasar(ARRANQUE + 60)
         self.assertEqual(self.reinicios, [])
-        self.assertEqual(len(inbox.alarma_servicio(casa=self.casa)), 1)
+        self.assertEqual(len(servicio_fresco.alarma_servicio(casa=self.casa)), 1)
 
 
 class CapacidadOpcionalTest(FrescoBase):
@@ -128,7 +129,7 @@ class CapacidadOpcionalTest(FrescoBase):
         base = puerto.Harness(self.root)
         self.assertIsNone(base.servicio())
         self.assertFalse(base.reiniciar_servicio())
-        salida = inbox.revision_servicio(self.root, "sin-servicio", types.SimpleNamespace(),
+        salida = servicio_fresco.revision_servicio(self.root, "sin-servicio", types.SimpleNamespace(),
                                         base, ahora=AHORA, casa=self.casa)
         self.assertEqual(salida, [])
         self.assertEqual(self.reinicios, [])
@@ -138,16 +139,16 @@ class CapacidadOpcionalTest(FrescoBase):
         self.assertEqual(self.reinicios, [])
 
     def test_lstart_de_ps_c_se_interpreta_con_el_reloj_inyectado(self):
-        self.assertEqual(inbox.lstart_epoch("Thu Nov 26 16:00:00 2026", AHORA), ARRANQUE)
-        self.assertEqual(inbox.lstart_epoch(ARRANQUE), ARRANQUE)
-        self.assertIsNone(inbox.lstart_epoch("fecha rara", AHORA))
+        self.assertEqual(servicio_fresco.lstart_epoch("Thu Nov 26 16:00:00 2026", AHORA), ARRANQUE)
+        self.assertEqual(servicio_fresco.lstart_epoch(ARRANQUE), ARRANQUE)
+        self.assertIsNone(servicio_fresco.lstart_epoch("fecha rara", AHORA))
 
     def test_reinicio_fallido_no_escribe_reiniciado_ni_cierra_alarma(self):
         self.puerto_mod.reiniciar_servicio = lambda: (_ for _ in ()).throw(RuntimeError("no mató"))
         salida = self._pasar(ARRANQUE + 60)
         self.assertIn("reinicio falló", salida[0])
         self.assertIn("falló", self.lineas[0][1])
-        self.assertEqual(len(inbox.alarma_servicio(casa=self.casa)), 1)
+        self.assertEqual(len(servicio_fresco.alarma_servicio(casa=self.casa)), 1)
 
 
 class AdapterOpencodeTest(FrescoBase):
@@ -190,7 +191,7 @@ class BarridoUnaPasadaTest(FrescoBase):
             mock.patch.object(barrido.harness, "cargar",
                               return_value=types.SimpleNamespace(crear=lambda r: object())),
             mock.patch.object(vigilar, "ciclo"),
-            mock.patch.object(inbox, "revision_servicio",
+            mock.patch.object(servicio_fresco, "revision_servicio",
                               side_effect=lambda *a, **kw: vistos.append(kw) or []),
         ]
         for p in parches:

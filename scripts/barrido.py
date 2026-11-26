@@ -30,6 +30,7 @@ import inbox
 import pm_sessions
 import proyectos
 import roles
+import servicio_fresco
 import skill_al_dia
 import vigilar
 import wake_nucleo
@@ -779,12 +780,10 @@ def barrer(repo: str, *, ahora=None, tabla=None, correr=None, mtime=None, send=N
             continue
         por_harness.setdefault(nombre, []).append(pm)
 
-    salidas = _sincronizar_skill(root)  # una vez por pasada, no por proyecto
-    salidas.extend(verificar_harnesses(repo))
+    salidas = _sincronizar_skill(root) + verificar_harnesses(repo)  # una vez por pasada
     for nombre, buzones in sorted(por_harness.items()):
-        modulo = harness.cargar(adapters, nombre)
-        h = modulo.crear(root)
-        salidas.extend(inbox.revision_servicio(root, nombre, modulo, h, ahora=ahora, tabla=tabla, correr=correr, mtime=mtime, enviar=send, casa=casa))
+        h = (modulo := harness.cargar(adapters, nombre)).crear(root)
+        salidas.extend(servicio_fresco.revision_servicio(root, nombre, modulo, h, ahora=ahora, tabla=tabla, correr=correr, mtime=mtime, enviar=send, casa=casa))
         for pm in buzones:
             if permitidos is not None and pm not in permitidos:
                 continue
