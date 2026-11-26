@@ -14,6 +14,7 @@ gobernado y quedan fuera.
 from __future__ import annotations
 
 import ast
+import json
 import os
 import posixpath
 import re
@@ -531,6 +532,31 @@ def mediana(valores) -> float | None:
             (orden[mitad - 1] + orden[mitad]) / 2)
 
 
+def _ventana_por_id(datos: dict, ventana: int) -> dict:
+    """Últimas `ventana` entradas por clave: única definición de la ventana."""
+    return {k: v[-ventana:] for k, v in datos.items()}
+
+
+def indices_ventana_duraciones(lineas, ventana: int = VENTANA_TEST) -> set[int]:
+    """Índices de las últimas `ventana` líneas por id de un JSONL de duraciones.
+
+    La misma ventana que `historial_duraciones`, sobre líneas crudas: el
+    recorte descarta lo que el tope por test nunca mira. Una línea sin `id`
+    legible no es corrida de ningún test y también se descarta.
+    """
+    por_id: dict[str, list[int]] = {}
+    for i, linea in enumerate(lineas):
+        try:
+            id_test = json.loads(linea)["id"]
+        except (ValueError, KeyError, TypeError):
+            continue
+        if not isinstance(id_test, str):
+            continue
+        por_id.setdefault(id_test, []).append(i)
+    return {i for indices in _ventana_por_id(por_id, ventana).values()
+            for i in indices}
+
+
 def historial_duraciones(ruta: Path | str | None, ventana: int = VENTANA_TEST) -> dict:
     """id `ruta::Clase.test` -> últimas `ventana` duraciones en ms.
 
@@ -541,7 +567,7 @@ def historial_duraciones(ruta: Path | str | None, ventana: int = VENTANA_TEST) -
     """
     if not ruta or not Path(ruta).is_file():
         return {}
-    return {k: v[-ventana:] for k, v in fallos.tiempos(str(ruta)).items()}
+    return _ventana_por_id(fallos.tiempos(str(ruta)), ventana)
 
 
 def violaciones_tiempo(historial: dict, *, tope_ms: float = TOPE_TEST_MS,

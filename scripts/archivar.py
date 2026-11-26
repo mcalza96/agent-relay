@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Move what is done out of the files agents read every turn. It moves, never deletes.
+"""Move what is done out of the files agents read every turn. It moves, never deletes,
+salvo la ventana de duraciones, que se descarta por decisión del dueño.
 
     archivar.py <repo>              archiva buzones y logs, una línea por movimiento
     archivar.py <repo> --tableros   incluye STATUS/focus; ejecutar sin editores activos
@@ -10,6 +11,9 @@
   never moves, and neither does the newest row: `send` numbers from the highest id in the file, so
   keeping it keeps ids from being handed out twice.
 - `inbox/.wakes.log`: lines older than WAKES_DAYS go to `inbox/archivo/wakes-AAAA-MM.log`.
+- `.sesiones/duraciones-tests.jsonl`: se recorta a las últimas `VENTANA_TEST`
+  corridas por test; lo recortado se DESCARTA (decisión del dueño 2026-11-26),
+  sin archivo mensual. El tope por test no mira la historia.
 - `epic-*/STATUS.md`: `closed` rows go to `STATUS-archivo.md` next to it, except the KEEP_CLOSED
   most recently updated, which stay as context.
 - `focus/**/*.md`: directives whose status starts with `executed` or `superseded` move from the
@@ -38,6 +42,7 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import frontera  # noqa: E402
 import inbox  # noqa: E402
 import gestion  # noqa: E402
 
@@ -344,6 +349,38 @@ def directives(repo: str, dry: bool) -> list[str]:
     return done
 
 
+def duraciones(repo: str, dry: bool = False) -> list[str]:
+    """Recorta `.sesiones/duraciones-tests.jsonl` a la ventana por test.
+
+    Decisión del dueño 2026-11-26: lo recortado se DESCARTA; no hay archivo
+    mensual. El tope por test solo mira las últimas `VENTANA_TEST` corridas,
+    así que `frontera.historial_duraciones` devuelve lo mismo. Mismo inode y
+    candado que el `append` del cronómetro (`dw.fallos._registrar_tiempos`).
+    """
+    ruta = os.path.join(gestion.raiz_gestion(repo), ".sesiones", frontera.DURACIONES)
+    try:
+        f = open(ruta, "r" if dry else "r+", encoding="utf-8")
+    except FileNotFoundError:
+        return []
+    with f:
+        fcntl.flock(f, fcntl.LOCK_SH if dry else fcntl.LOCK_EX)
+        try:
+            lineas = f.read().splitlines(keepends=True)
+            conservar = frontera.indices_ventana_duraciones(lineas)
+            quedan = [lineas[i] for i in sorted(conservar)]
+            recortadas = len(lineas) - len(quedan)
+            if recortadas and not dry:
+                f.seek(0)
+                f.write("".join(quedan))
+                f.truncate()
+        finally:
+            fcntl.flock(f, fcntl.LOCK_UN)
+    if not recortadas:
+        return []
+    return [f"{frontera.DURACIONES}: {recortadas} líneas recortadas "
+            f"({len(lineas)} → {len(quedan)}, ventana {frontera.VENTANA_TEST})"]
+
+
 def archive(repo: str, now: datetime.datetime | None = None, dry: bool = False,
             tables: bool = False) -> list[str]:
     now = now or datetime.datetime.now().astimezone()
@@ -355,7 +392,7 @@ def archive(repo: str, now: datetime.datetime | None = None, dry: bool = False,
         # Primero el STATUS: una fila que sale en esta pasada deja su recibo
         # elegible para la poda del mismo ciclo.
         done += statuses(repo, dry) + directives(repo, dry)
-    return done + lanzar(repo, now, dry)
+    return done + lanzar(repo, now, dry) + duraciones(repo, dry)
 
 
 def main(argv: list[str]) -> int:
