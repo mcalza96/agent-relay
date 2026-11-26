@@ -37,6 +37,8 @@ import pm_sessions  # noqa: E402
 import relay  # noqa: E402
 import roles  # noqa: E402
 import wake_nucleo  # noqa: E402
+import tick_plazo  # noqa: E402
+from tick_plazo import _json_acotado  # noqa: E402,F401  (lo usa el adapter vía núcleo)
 
 # El núcleo se registra a sí mismo bajo el nombre canónico que `wake_nucleo`
 # usa para pedir el puerto. Así, cargue este archivo como `lanzar`, como
@@ -597,12 +599,7 @@ def _notify_launch_error(root: str, entry: dict, msg: str) -> None:
 
 def _reap_failed(root: str, db_path: str | None = None) -> None:
     """Si una sesión activa terminó failed sin mandar buzón, avisa al PM."""
-    lp = log_path(root)
-    try:
-        with open(lp, encoding="utf-8") as f:
-            entries = [json.loads(l) for l in f if l.strip()]
-    except FileNotFoundError:
-        return
+    entries = tick_plazo._leer_log_acotado(log_path(root))
     # dedup by checking inbox/.lanzar/.failed sentinel
     failed_mark = os.path.join(qdir_of(root), ".failed")
     seen = set()
@@ -895,10 +892,12 @@ def main(argv: list[str]) -> int:
     # esperando por repo. El candado en sí lo toma try_launch_one en tramos
     # cortos: ninguna suite, gate ni llamada de red lo retiene (ver dev_worktree).
     os.makedirs(qdir_of(root), exist_ok=True)
-    guard = _try_flock(os.path.join(qdir_of(root), TICK_LOCK))
-    if guard is None:
-        _tick_skip(root, "otro tick en curso")
+    resultado = tick_plazo.adquirir_tick(
+        root, avisar=lambda motivo: _tick_skip(root, motivo),
+        tomar_flock=lambda: _try_flock(os.path.join(qdir_of(root), TICK_LOCK)))
+    if resultado is None:
         return 0
+    fin, guard = resultado
     try:
         probe = _try_flock(_candado_path(root))
         if probe is None:
@@ -915,7 +914,9 @@ def main(argv: list[str]) -> int:
         # Sin sleep en loop: usa watch con polling interval del plugin; aquí solo hace un intento
         sid = try_launch_one(root, project=args.project, cuota_vista=set())
     finally:
-        guard.close()
+        tick_plazo.borrar_arriendo(root, os.getpid(), fin)
+        if guard is not None:
+            guard.close()
     if sid:
         print(sid)
     else:

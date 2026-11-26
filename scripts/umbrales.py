@@ -301,6 +301,24 @@ LINEA_QUIETA_MIN = 30
 # defaults historicos y test_umbrales lo compara literal. Lo lee `lanzar`.
 lanzar_auto_por_tick = 1
 
+# TICK-PLAZO (dueño M-929, OK al plazo duro 2026-11-26): plazo duro de un tick
+# del lanzador. VALOR PROPUESTO por el dev, no definitivo: el dueño decide antes
+# del merge. Medición estable (ver reports/TICK-PLAZO.md): el incidente duró
+# 46 min = 2760 s (ticket), la lectura de DB ya está acotada a 60 s
+# (`PLAZO_DB_S`) y el límite del CLI es 300 s (`_LIMITE_CLI_S`). 180 s = 3 × el
+# plazo de DB, por debajo del límite del CLI y 1/15 del incidente: deja holgura
+# para un tick lento sin repetir el bloqueo de 46 min.
+# Fuera de POR_DEFECTO por el mismo candado que lanzar_auto_por_tick.
+tick_plazo_s = 180
+
+# TICK-PLAZO (alcance 1): tope de una lectura JSON del tick, tanto por línea
+# individual como por la cola en bytes del `.lanzar/log` que lee `_reap_failed`.
+# El log real crece sin cota (673 KB / 775 líneas el 2026-11-26) y cada línea se
+# parseaba con `json.loads` en un bucle (`_json.scanner_call`). Solo importan las
+# entradas recientes, así que se lee la cola y se descarta cualquier línea mayor
+# que el tope. Fuera de POR_DEFECTO por el mismo candado que tick_plazo_s.
+tick_json_max_bytes = 256 * 1024
+
 # Defaults for improvement-cycle snapshots; keep operational thresholds intact.
 MEJORA_POR_DEFECTO = {"intervalo_h": 1, "n_minima": 5}
 
