@@ -228,4 +228,4 @@ adapters/      integración con los runtimes y tableros disponibles
 ## Contribuir
 
 Trae el caso observado, el comando, su salida y la verificación del cambio.
-[Formato de lecciones](references/lessons.md). Licencia [MIT](LICENSE).
+[Formato de lecciones](references/lessons.md). Licencia [AGPL-3.0-only](LICENSE); contribuciones en [CONTRIBUTING.md](CONTRIBUTING.md).
