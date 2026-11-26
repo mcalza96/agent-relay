@@ -1,17 +1,7 @@
-"""Puerto Codex: las primitivas de vigilancia contra el CLI (paso 3).
+"""Puerto Codex: lee cola e historial; falla abierto sin interferir el turno.
 
-El nucleo (`scripts/vigilar.py`) decide la politica; este adapter solo la
-ejecuta leyendo la cola y el historial de Codex y entregando por
-`codex queue --thread <id> --message <txt> --resume`. Ante la duda cuenta
-libre (fallar-abierto): la cola nativa nunca interfiere el turno en curso,
-igual que el driver.
-
-Capacidades honestas: basica + historial + archivo + lanzar. `interrumpir`
-y `preguntas` quedan `no-soporta` (M-1825: `codex exec` por turno, sin
-app-server persistente); `guard` sigue pendiente de GUARD-CODEX.
-
-`crear` acepta dobles (`home`, `correr`): los unitarios nunca tocan el CLI
-real (solo leen sqlite y globs del home falso).
+Basica + historial + archivo + lanzar; sin app-server, interrumpir/preguntas y
+guard son no-soporta (M-1825, GUARD-CODEX). `crear` acepta dobles home/correr.
 """
 from __future__ import annotations
 
@@ -34,41 +24,29 @@ import umbrales  # noqa: E402
 import wake_nucleo  # noqa: E402
 
 MATRIZ = puerto.matriz(
-    {puerto.GUARD: "GUARD-CODEX",
-     puerto.ENTORNO: "HARNESS-MATRIZ-F2", puerto.PERMISOS_RESUME: "HARNESS-MATRIZ-F2",
-     puerto.MODELO_POR_ROL: "HARNESS-MATRIZ-F2", puerto.CUOTA: "HARNESS-MATRIZ-F2",
-     puerto.ANCLA_COMPACTACION: "HARNESS-MATRIZ-F2"},
+    {puerto.GUARD: "GUARD-CODEX", puerto.ENTORNO: "HARNESS-MATRIZ-F2",
+     puerto.PERMISOS_RESUME: "HARNESS-MATRIZ-F2", puerto.MODELO_POR_ROL: "HARNESS-MATRIZ-F2",
+     puerto.CUOTA: "HARNESS-MATRIZ-F2", puerto.ANCLA_COMPACTACION: "HARNESS-MATRIZ-F2"},
     "scripts/tests/test_harness_contrato.py::ContratoParametrizadoTest (codex, dobles)")
-# ARCHIVO-CODEX: archivar traduce el rollout al dato neutral y delega la
-# escritura al núcleo; se verifica con dobles, sin CLI ni red.
+# ARCHIVO-CODEX: traduce el rollout y delega la escritura; sin CLI ni red.
 MATRIZ[puerto.BORRAR] = puerto.estado_verificado(
     puerto.FECHA_EVIDENCIA, "scripts/tests/test_archivo_cobertura.py (codex, dobles)")
-# Decisión del dueño 2026-11-25 (M-1825): `codex exec` corre por turno, sin
-# app-server persistente; interrumpir un turno y leer preguntas pendientes
-# requieren ese cliente. Un cliente app-server persistente va en ticket aparte.
+# M-1825 (dueño): codex exec por turno; el app-server va en ticket aparte.
 _MOTIVO_SIN_APP_SERVER = (
     "el adapter codex usa codex exec por turno, sin app-server persistente; "
     "interrumpir un turno y leer preguntas pendientes requieren ese cliente")
 MATRIZ[puerto.INTERRUMPIR] = {"estado": "no-soporta", "motivo": _MOTIVO_SIN_APP_SERVER}
 MATRIZ[puerto.PREGUNTAS] = {"estado": "no-soporta", "motivo": _MOTIVO_SIN_APP_SERVER}
-# Lo que el rollout de Codex no entrega de forma fiable: el núcleo lo completa
-# con 0/None, nunca lo inventa. `usage` sí trae razonamiento y caché cuando el
-# evento `token_count` está presente, pero no en todos los rollouts.
+# Ausente cuando no hay `token_count`; el núcleo lo deja en None, no lo inventa.
 AUSENTES = (
     "gen_ai.usage.reasoning.output_tokens",
     "gen_ai.usage.cache_read.input_tokens",
     "espera_primer_token_s",
 )
-# MCP-HUERFANOS: `liberar` no aplica a este harness (los hilos los gestiona
-# Codex y nada relanza procesos al terminar; la regla por cwd del núcleo cubre
-# el retiro). `matriz` no tiene grafía para `no-soporta`, así que se declara
-# aquí con su motivo (D-41: verificado o no-soporta, nunca pendiente).
+# MCP-HUERFANOS: sin proceso que relanzar; la regla por cwd del núcleo retira.
 MATRIZ[puerto.LIBERAR] = {"estado": "no-soporta",
                           "motivo": "sin estado que relance procesos: la regla por cwd retira"}
-# F2 (nit PR 207): MATRIZ son estados, CAPACIDADES es la pertenencia; el
-# puerto no reasigna ninguno de los dos al cargar.
 CAPACIDADES = puerto.verificadas(MATRIZ)
-# El núcleo se carga por ruta: el adapter no importa módulos de `scripts/`.
 def _archivo():
     ruta = os.path.normpath(os.path.join(
         os.path.dirname(os.path.abspath(__file__)), '../../scripts/archivo_sesiones.py'))
@@ -85,9 +63,7 @@ MARCAS = ("codex exec",)
 MODELO_POR_DEFECTO = "gpt-6-luna"
 NOMBRE = "codex"
 
-# LECTURA-ACOTADA: un solo punto de apertura de las bases de codex (solo lectura
-# y plazo duro de 60 s). Al vencer, SQLite lanza `OperationalError: interrupted`
-# y el vigilante salta ese hilo en lugar de colgarse.
+# LECTURA-ACOTADA: única apertura ro, plazo de 60 s; al vencer se salta el hilo.
 PLAZO_DB_S = 60
 PASO_DB = 100_000
 
@@ -243,63 +219,8 @@ def _tokens_rollout(info) -> dict | None:
             "cache": {"read": uso.get("cached_input_tokens")}}
 
 
-def _entero(v):
-    """int sin bool, o None (un token ausente nunca es cero)."""
-    return v if isinstance(v, int) and not isinstance(v, bool) else None
-
-
-def _firma(path: str):
-    """Identidad del rollout para la caché de muestras (ruta, tamaño, mtime)."""
-    st = os.stat(path)
-    return (path, st.st_size, st.st_mtime_ns)
-
-
-# PULSO-TOKENS: el fondo muestrea cada 10 min. La firma de los rollouts evita
-# releerlos si no cambiaron; se guarda la forma traducida, no el archivo crudo.
+# PULSO-TOKENS: cache por firma de los rollouts; el fondo muestrea cada 10 min.
 _CACHE_TOKENS: dict = {}
-
-
-def _detalle_tokens_codex(paths: list[str]) -> dict:
-    """Último `total_token_usage` y modelo de los rollouts (solo lectura).
-
-    Codex acumula en cada evento `token_count`: vale el último, no la suma.
-    El modelo viene del `turn_context` más reciente. Sin evento observable
-    los totales son None, nunca ceros.
-    """
-    try:
-        firma = tuple(_firma(p) for p in paths)
-    except OSError:
-        raise KeyError("rollout sin firma") from None
-    if firma in _CACHE_TOKENS:
-        d = _CACHE_TOKENS[firma]
-        return {**d, "totales": dict(d["totales"]) if d["totales"] else None}
-    totales = None
-    modelo = None
-    for path in paths:
-        for linea in _lineas_rollout(path):
-            try:
-                e = json.loads(linea)
-            except ValueError:
-                continue
-            if not isinstance(e, dict):
-                continue
-            p = e.get("payload") if isinstance(e.get("payload"), dict) else {}
-            if e.get("type") == "turn_context" and isinstance(p.get("model"), str):
-                modelo = p["model"]
-            elif e.get("type") == "event_msg" and p.get("type") == "token_count":
-                info = p.get("info") if isinstance(p.get("info"), dict) else {}
-                uso = info.get("total_token_usage")
-                if isinstance(uso, dict):
-                    totales = {"entrada": _entero(uso.get("input_tokens")),
-                               "cache": _entero(uso.get("cached_input_tokens")),
-                               "salida": _entero(uso.get("output_tokens")),
-                               "razonamiento": _entero(uso.get("reasoning_output_tokens"))}
-    detalle = {"totales": totales, "modelo": modelo,
-               "turnos": [], "compactaciones": 0}
-    if len(_CACHE_TOKENS) >= 256:
-        _CACHE_TOKENS.clear()
-    _CACHE_TOKENS[firma] = detalle
-    return {**detalle, "totales": dict(detalle["totales"]) if detalle["totales"] else None}
 
 
 class Codex(puerto.Harness):
@@ -312,7 +233,6 @@ class Codex(puerto.Harness):
         self._home = home
         self._correr = correr
 
-    # -- internas -------------------------------------------------------
     def _casa(self) -> str:
         return self._home or os.environ.get("CODEX_HOME") or os.path.expanduser("~/.codex")
 
@@ -483,7 +403,6 @@ class Codex(puerto.Harness):
         return {"id": sid, "sesion": ses, "mensajes": mensajes,
                 "hijas": [], "padres": []}
 
-    # -- cuota ----------------------------------------------------------
     def cuota_agotada(self, salida: str, ahora=None):
         """Hora de reanudación si ESTE proveedor dice que se le acabó la cuota.
 
@@ -501,7 +420,6 @@ class Codex(puerto.Harness):
         # Sin hora en el mensaje: umbral único del proyecto.
         return ahora + datetime.timedelta(minutes=umbrales.cuota_reanudar)
 
-    # -- basica ---------------------------------------------------------
     def sesiones(self, root: str) -> list:
         self._pide("sesiones", root)
         return [{"id": sid, "rol": "pm", "buzon": buzon, "ticket": None,
@@ -562,7 +480,6 @@ class Codex(puerto.Harness):
         """Cupo de Codex: regla común del puerto sobre el estado del hilo."""
         return puerto.vivas_por_estado(self, root, entradas)
 
-    # -- historial ------------------------------------------------------
     def ultimo_turno(self, sid: str) -> dict:
         puerto.exigir(self._capacidades, puerto.HISTORIAL, "ultimo_turno")
         if sid not in self._registrados():
@@ -593,7 +510,6 @@ class Codex(puerto.Harness):
             except Exception:
                 pass
 
-    # -- historial ------------------------------------------------------
     def detalle_sesion(self, sid: str) -> dict:
         """Totales y modelo del rollout de Codex (PULSO-TOKENS, solo lectura).
 
@@ -604,9 +520,31 @@ class Codex(puerto.Harness):
         paths = sorted(_wake()._rollouts(self._casa(), sid))
         if not paths:
             raise KeyError(f"sesion sin rollout {sid!r}")
-        return _detalle_tokens_codex(paths)
+        if (k := tuple((p, os.stat(p).st_size, os.stat(p).st_mtime_ns)
+                       for p in paths)) in _CACHE_TOKENS:
+            return _CACHE_TOKENS[k]
+        totales = modelo = None
+        for path in paths:
+            for linea in _lineas_rollout(path):
+                try:
+                    e = json.loads(linea)
+                except ValueError:
+                    continue
+                p = e.get("payload") if isinstance(e, dict) else {}
+                if e.get("type") == "turn_context":
+                    modelo = p.get("model") or modelo
+                elif e.get("type") == "event_msg" and p.get("type") == "token_count":
+                    u = (p.get("info") or {}).get("total_token_usage") or {}
+                    totales = {"entrada": u.get("input_tokens"),
+                               "cache": u.get("cached_input_tokens"),
+                               "salida": u.get("output_tokens"),
+                               "razonamiento": u.get("reasoning_output_tokens")}
+        d = {"totales": totales, "modelo": modelo, "turnos": [], "compactaciones": 0}
+        if len(_CACHE_TOKENS) >= 256:
+            _CACHE_TOKENS.clear()
+        _CACHE_TOKENS[k] = d
+        return d
 
-    # -- archivo y borrado ----------------------------------------------
     def archivar(self, sid: str, destino: str) -> str:
         puerto.exigir(self._capacidades, puerto.BORRAR, "archivar")
         if sid not in self._registrados():
@@ -646,7 +584,6 @@ class Codex(puerto.Harness):
         pedido["cuota_agotada"] = self.cuota_agotada
         return puerto.lanzar_proceso(pedido, cmd, _session_id)
 
-    # -- guard ------------------------------------------------------------
     def instalar_guard(self, repo: str, reglas=None):
         """Declara el guard ausente en este adapter: no instala nada.
 
