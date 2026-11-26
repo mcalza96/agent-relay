@@ -287,7 +287,7 @@ def _bloque_flujo(foto) -> list[str]:
     filas.append(_fila("devueltas",
                        _celda(foto, "gates", uno["devoluciones"]["total"], "1h"),
                        _celda(foto, "gates", hoy["devoluciones"]["total"], "hoy")))
-    for causa in pulso.CAUSAS[:2]:
+    for causa in pulso.CAUSAS_FLUJO:
         filas.append(_fila(" " + causa,
                            _celda(foto, "gates", uno["devoluciones"]["por_causa"][causa], "1h"),
                            _celda(foto, "gates", hoy["devoluciones"]["por_causa"][causa], "hoy")))
@@ -309,6 +309,12 @@ def _bloque_gate(foto) -> list[str]:
                           ("cache", "cache")):
         filas.append(_fila(titulo, _celda(foto, "gates", uno[clave], "1h"),
                            _celda(foto, "gates", hoy[clave], "hoy")))
+    flujo_uno = foto["ventanas"]["1h"]["flujo"]["devoluciones"]["por_causa"]
+    flujo_hoy = foto["ventanas"]["hoy"]["flujo"]["devoluciones"]["por_causa"]
+    for causa in pulso.CAUSAS_GATE:
+        filas.append(_fila(causa,
+                           _celda(foto, "gates", flujo_uno[causa], "1h"),
+                           _celda(foto, "gates", flujo_hoy[causa], "hoy")))
     return filas
 
 
