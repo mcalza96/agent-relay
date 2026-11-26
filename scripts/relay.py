@@ -16,6 +16,10 @@ import zipfile
 from pathlib import Path
 
 MIN_PYTHON = (3, 10)
+# Comandos con parser propio en este relay. El resto se delega por descubrimiento
+# de `main()` en los módulos de `scripts/` (sin tabla a mano): cada módulo trae
+# su propio argparse, así que sus opciones llegan sin que este archivo las nombre.
+PROPIOS = ("init", "ancla")
 
 
 def _revisa_python(actual=None):
@@ -256,6 +260,8 @@ def build_parser(mods=None):
                    help="raíz del proyecto (por defecto, el directorio actual)")
     p.set_defaults(func=cmd_ancla)
     for name in mods:
+        if name in PROPIOS:
+            continue  # ya tiene parser propio arriba
         q = sub.add_parser(name, help=f"delega en scripts/{name}.py",
                            add_help=False)
         q.add_argument("resto", nargs=argparse.REMAINDER,
@@ -271,7 +277,7 @@ def main(argv=None) -> int:
     # lee y parsea el módulo pedido; lo desconocido o sin main cae a
     # argparse, que arma la lista completa para el error (2) o la ayuda.
     pedido = None
-    if rest[:1] and not rest[0].startswith("-"):
+    if rest[:1] and rest[0] not in PROPIOS and not rest[0].startswith("-"):
         texto = _lee_fuente(rest[0])
         if texto is not None and _declara_main(texto):
             pedido = rest[0]

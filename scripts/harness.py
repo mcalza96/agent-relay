@@ -478,7 +478,11 @@ def barrido_instalado(root: str, repo: str) -> bool | None:
 
 
 def conectar_ancla_archivo(repo: str, relativo: str, comando: str, escribir=None) -> bool:
-    """Fusiona SessionStart conservando los hooks ajenos y el JSON existente."""
+    """Fusiona SessionStart conservando TODOS los hooks ajenos y el JSON existente.
+
+    El hook de buzón de este repo (`inbox.py hook` con `AGENT_RELAY_BUZON=`)
+    es ajeno: quitarlo al conectar el ancla dejaba al PO/PM sin buzón.
+    """
     ruta = os.path.join(repo, relativo)
     try:
         with open(ruta, encoding="utf-8") as f:
@@ -493,11 +497,6 @@ def conectar_ancla_archivo(repo: str, relativo: str, comando: str, escribir=None
     if not isinstance(hooks, dict):
         hooks = {}
         datos["hooks"] = hooks
-    for evento, entradas in list(hooks.items()):
-        if isinstance(entradas, list):
-            hooks[evento] = [e for e in entradas if not any(
-                isinstance(h, dict) and "AGENT_RELAY_BUZON=" in str(h.get("command", ""))
-                for h in (e.get("hooks", []) if isinstance(e, dict) else []))]
     sesion = hooks.get("SessionStart")
     if not isinstance(sesion, list):
         sesion = hooks["SessionStart"] = []
