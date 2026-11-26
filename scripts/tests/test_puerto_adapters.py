@@ -32,6 +32,16 @@ def _cargar(nombre, harness):
     return mod
 
 
+def _cargar_wake(nombre):
+    """El driver opencode, que es donde vive la única `_db()` y find_all_sessions."""
+    spec = importlib.util.spec_from_file_location(
+        f"wake_{nombre}_test", os.path.join(ADAPTERS, "opencode", "wake.py"))
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[f"wake_{nombre}_test"] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
 class OpencodePuertoTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -418,6 +428,299 @@ class CodexPuertoTest(unittest.TestCase):
         self.assertTrue(self.h.borrar(self.SID))
         self.assertFalse(os.path.exists(roll))
         self.assertFalse(self.h.borrar("hilo-nadie"))
+
+
+# --- LECTURA-ACOTADA: candado de complejidad por sid ------------------------
+# Una sola regla para todos los adapters: la misma primitiva corre con N y con
+# 10N sesiones ajenas y el conteo de instrucciones VM de SQLite no cambia.
+# Cada adapter aporta solo su contador (cómo envolver sus conexiones) y su
+# fixture; no hay una copia del test por adapter.
+
+class _Instrucciones:
+    """Contador de instrucciones VM de las conexiones que abre el adapter.
+
+    Envuelve el `set_progress_handler` del plazo sin quitarlo: con paso 1 cada
+    instrucción cuenta una vez. Parchea `sqlite3.connect` solo dentro del contexto.
+    """
+
+    def __enter__(self):
+        self._real = sqlite3.connect
+        self.conexiones = []
+        exterior = self
+
+        class Conteo(sqlite3.Connection):
+            def __init__(self, *args, **kw):
+                super().__init__(*args, **kw)
+                self.instrucciones = 0
+                # Un adapter sin `_db()` (el código anterior al fix) no pone
+                # handler: el contador se instala igual, para que el candado
+                # también pueda fallar en rojo, no solo medir el árbol arreglado.
+                super().set_progress_handler(self._cuenta, 1)
+
+            def _cuenta(self):
+                self.instrucciones += 1
+                return 0
+
+            def set_progress_handler(self, cb, pasos):
+                def medido():
+                    self.instrucciones += 1
+                    return cb() if cb else 0
+
+                super().set_progress_handler(medido, 1)
+
+        def conecta(*args, **kw):
+            kw["factory"] = Conteo
+            db = exterior._real(*args, **kw)
+            exterior.conexiones.append(db)
+            return db
+
+        sqlite3.connect = conecta
+        return self
+
+    def __exit__(self, *exc):
+        sqlite3.connect = self._real
+
+    def total(self):
+        return sum(getattr(c, "instrucciones", 0) for c in self.conexiones)
+
+
+_ESQUEMA_OPENCODE = (
+    "create table session_v2 (id text primary key, parent_id text, title text,"
+    " directory text, time_archived int, time_busy int, time_idle int, time_created int);"
+    "create table session_message (id text primary key, session_id text, type text,"
+    " seq int, time_created int, time_updated int, data text);"
+    # índices de producción (verificados en ~/.local/share/opencode/opencode.db):
+    # sin ellos una consulta acotada también escalaría y el candado no mediría
+    # la forma de la consulta sino el esquema del fixture.
+    "create index session_v2_parent_idx on session_v2(parent_id);"
+    "create unique index session_message_session_seq_idx on session_message(session_id, seq);"
+    "create index session_message_session_type_seq_idx on session_message(session_id, type, seq);"
+    "create index session_message_session_time_created_id_idx"
+    " on session_message(session_id, time_created, id);"
+    "create index session_message_time_created_idx on session_message(time_created);")
+
+_ESQUEMA_CODEX = (
+    "create table queued_items (id text primary key, thread_id text, payload text,"
+    " queue_order integer, created_at_ms integer);"
+    "create unique index queued_items_thread_order_idx on queued_items(thread_id, queue_order);"
+    "create table thread_turns (thread_id text, turn_id text, rollout_ordinal integer,"
+    " status text, started_at integer, completed_at integer, primary key(thread_id, turn_id));"
+    "create unique index idx_thread_turns_page on thread_turns(thread_id, rollout_ordinal);")
+
+_SID = {"opencode": "ses_objetivo", "codex": "hilo-objetivo"}
+
+
+def _fixture_opencode(n, tmp=None):
+    """N sesiones ajenas top-level con mensajes; la objetivo tiene su historial."""
+    tmp = tmp or tempfile.TemporaryDirectory()
+    project = os.path.join(tmp.name, "proj")
+    root = os.path.join(project, "inbox")
+    os.makedirs(os.path.join(root, ".lanzar"))
+    os.makedirs(os.path.join(project, ".git"))
+    with open(os.path.join(project, ".scrum.toml"), "w") as f:
+        f.write('gestion = "."\n')
+    pm_sessions.save(root, {"PM-x": {"harness": "opencode", "id": _SID["opencode"]}})
+    dbp = os.path.join(tmp.name, "opencode.db")
+    db = sqlite3.connect(dbp)
+    db.executescript(_ESQUEMA_OPENCODE)
+    ahora = 1795217600000
+    db.execute("insert into session_v2 values (?,?,?,?,?,?,?,?)",
+               (_SID["opencode"], None, "PM-x", project, None, 1, 2, ahora))
+    db.execute("insert into session_message values (?,?,?,?,?,?,?)",
+               ("m1", _SID["opencode"], "user", 0, ahora, ahora,
+                json.dumps({"text": "TO: PM-x"})))
+    db.execute("insert into session_message values (?,?,?,?,?,?,?)",
+               ("m2", _SID["opencode"], "assistant", 1, ahora, ahora,
+                json.dumps({"content": [{"type": "tool", "tool": "Bash",
+                                          "state": {"status": "running",
+                                                    "input": {"command": "sleep 60"}}}]})))
+    for i in range(n):
+        sid = f"ses_ajena{i}"
+        db.execute("insert into session_v2 values (?,?,?,?,?,?,?,?)",
+                   (sid, None, "otra", project, None, 0, 1, ahora - i))
+        db.execute("insert into session_message values (?,?,?,?,?,?,?)",
+                   (f"ma{i}", sid, "assistant", 0, ahora - i, ahora - i,
+                    json.dumps({"content": [{"type": "text", "text": "hola"}]})))
+    db.commit()
+    db.close()
+    mod = _cargar("opencode_complejidad", "opencode")
+    h = mod.crear(root, db_path=dbp, ejecutar=lambda *a, **k: {"ok": True},
+                  borrar_fn=lambda *_: None)
+    return h, tmp.cleanup, os.path.join(tmp.name, "archivo")
+
+
+def _fixture_codex(n, tmp=None):
+    """N hilos ajenos con turnos y cola; el objetivo tiene un turno completado."""
+    tmp = tmp or tempfile.TemporaryDirectory()
+    root = os.path.join(tmp.name, "inbox")
+    home = os.path.join(tmp.name, "codex")
+    os.makedirs(root)
+    os.makedirs(home)
+    pm_sessions.save(root, {"PM-cx": {"harness": "codex", "id": _SID["codex"]}})
+    dbq = sqlite3.connect(os.path.join(home, "queue_1.sqlite"))
+    dbq.executescript(_ESQUEMA_CODEX.split("create table thread_turns")[0])
+    dbq.commit()
+    dbq.close()
+    dbt = sqlite3.connect(os.path.join(home, "thread_history_1.sqlite"))
+    dbt.executescript(_ESQUEMA_CODEX.split("create table queued_items")[0] +
+                      "create table thread_turns (thread_id text, turn_id text,"
+                      " rollout_ordinal integer, status text, started_at integer,"
+                      " completed_at integer, primary key(thread_id, turn_id));"
+                      "create unique index idx_thread_turns_page"
+                      " on thread_turns(thread_id, rollout_ordinal);")
+    dbt.execute("insert into thread_turns values (?,?,?,?,?,?)",
+                (_SID["codex"], "t1", 1, "completed", None, None))
+    for i in range(n):
+        dbt.execute("insert into thread_turns values (?,?,?,?,?,?)",
+                    (f"hilo_ajeno{i}", f"u{i}", 1, "completed", None, None))
+    dbt.commit()
+    dbt.close()
+    # Sin `updated_at`: `_datos_archivo` cae a thread_turns (consulta sqlite).
+    with open(os.path.join(home, "session_index.jsonl"), "w", encoding="utf-8") as f:
+        f.write(json.dumps({"id": _SID["codex"], "thread_name": "hilo"}) + "\n")
+    anterior = os.environ.get("CODEX_BIN")
+    os.environ["CODEX_BIN"] = "/bin/false"
+
+    def limpiar():
+        if anterior is None:
+            os.environ.pop("CODEX_BIN", None)
+        else:
+            os.environ["CODEX_BIN"] = anterior
+        tmp.cleanup()
+
+    mod = _cargar("codex_complejidad", "codex")
+
+    class R:
+        returncode = 0
+        stdout = ""
+        stderr = ""
+
+    h = mod.crear(root, home=home, correr=lambda *a, **k: R())
+    return h, limpiar, os.path.join(tmp.name, "archivo")
+
+
+class ComplejidadPorSidTest(unittest.TestCase):
+    N = 20
+    ADAPTERS = {
+        "opencode": (_fixture_opencode,
+                     ("estado", "ultimo_turno", "detalle_sesion", "commits", "archivar")),
+        "codex": (_fixture_codex, ("estado", "ultimo_turno", "archivar")),
+    }
+
+    def _medir(self, nombre, primitiva, n):
+        fixture = self.ADAPTERS[nombre][0]
+        h, limpiar, destino = fixture(n)
+        try:
+            with _Instrucciones() as contador:
+                args = (_SID[nombre], destino) if primitiva == "archivar" else (_SID[nombre],)
+                getattr(h, primitiva)(*args)
+            return contador.total()
+        finally:
+            limpiar()
+
+    def test_instrucciones_no_cambian_con_10n_sesiones_ajenas(self):
+        for nombre, (_, primitivas) in self.ADAPTERS.items():
+            for primitiva in primitivas:
+                with self.subTest(adapter=nombre, primitiva=primitiva):
+                    base = self._medir(nombre, primitiva, self.N)
+                    grande = self._medir(nombre, primitiva, 10 * self.N)
+                    self.assertEqual(base, grande,
+                                     f"{nombre}.{primitiva}: {base} con N, {grande} con 10N")
+
+
+class PlazoLecturaTest(unittest.TestCase):
+    def test_consulta_larga_se_corta_y_la_pasada_sigue(self):
+        mod = _cargar_wake("plazo")
+        tmp = tempfile.TemporaryDirectory()
+        dbp = os.path.join(tmp.name, "opencode.db")
+        db = sqlite3.connect(dbp)
+        db.execute("create table t (id text primary key, data text)")
+        db.executemany("insert into t values (?,?)",
+                       [(str(i), "x" * 200) for i in range(40000)])
+        db.commit()
+        db.close()
+        mod.PLAZO_DB_S = 0.01  # 40k filas con LIKE tardan ~0,04 s con paso 1
+        mod.PASO_DB = 1
+        vistas = []
+        try:
+            for sid, consulta in (("larga", "select * from t where data like '%x%'"),
+                                  ("corta", "select id from t where id = '1'")):
+                conex = mod._db(dbp)
+                try:
+                    conex.execute(consulta).fetchall()
+                    vistas.append(sid)
+                except sqlite3.OperationalError as exc:
+                    self.assertEqual(str(exc), "interrupted")
+                finally:
+                    conex.close()
+            # La consulta cortada no detuvo la pasada: siguió con la siguiente.
+            self.assertEqual(vistas, ["corta"])
+        finally:
+            mod.PLAZO_DB_S = 60
+            mod.PASO_DB = 100_000
+            tmp.cleanup()
+
+
+class FallbackFindAllTest(unittest.TestCase):
+    """La rama de respaldo no mide el tamaño de session_message."""
+
+    def test_instrucciones_no_cambian_con_10n_ajenas(self):
+        mod = _cargar_wake("fallback")
+        tmp = tempfile.TemporaryDirectory()
+        root = os.path.join(tmp.name, "inbox")
+        os.makedirs(root)
+        dbp = os.path.join(tmp.name, "opencode.db")
+        db = sqlite3.connect(dbp)
+        db.executescript(_ESQUEMA_OPENCODE)
+        ahora = 1795217600000
+        db.execute("insert into session_v2 values (?,?,?,?,?,?,?,?)",
+                   ("objetivo", None, "PM-x", root, None, 0, 1, ahora))
+        db.execute("insert into session_message values (?,?,?,?,?,?,?)",
+                   ("m1", "objetivo", "assistant", 0, ahora, ahora,
+                    json.dumps({"content": [{"type": "tool", "tool": "Bash",
+                                             "state": {"input": {
+                                                 "command":
+                                                 f"python3 inbox.py read {root} PM-x"}}}]})))
+        db.commit()
+
+        ya = 0
+
+        def medir(n):
+            nonlocal ya
+            for i in range(ya, n):
+                sid = f"ajena{i}"
+                db.execute("insert into session_v2 values (?,?,?,?,?,?,?,?)",
+                           (sid, "objetivo", "hija", root, None, 0, 1, ahora))
+                db.execute("insert into session_message values (?,?,?,?,?,?,?)",
+                           (f"a{i}", sid, "assistant", 0, ahora, ahora,
+                            json.dumps({"content": [{"type": "text", "text": "hola"}]})))
+            ya = n
+            db.commit()
+            contador = [0]
+
+            def progreso():
+                contador[0] += 1
+                return 0
+
+            db.set_progress_handler(progreso, 1)
+            try:
+                sids = mod.find_all_sessions(db, root, "PM-x")
+            finally:
+                db.set_progress_handler(None, 0)
+            self.assertEqual(sids, ["objetivo"])
+            return contador[0]
+
+        try:
+            base = medir(20)
+            grande = medir(180)
+            # El plan de SQLite puede cambiar de índice al crecer la tabla
+            # (verificado: 63 -> 48 instrucciones con el mismo `session_id`);
+            # lo prohibido es crecer con la base, no esa variación de plan.
+            self.assertLess(max(base, grande), 2 * min(base, grande),
+                            f"fallback: {base} instrucciones con N, {grande} con 10N")
+        finally:
+            db.close()
+            tmp.cleanup()
 
 
 if __name__ == "__main__":
