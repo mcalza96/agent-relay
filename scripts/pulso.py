@@ -183,6 +183,48 @@ def _num(valor):
     return valor
 
 
+# PULSO-TOKENS: mismas claves de `gen_ai.usage.*` que escribe
+# `archivo_sesiones`. Una fila sin alguna de ellas no trae tokens: CIEGO,
+# nunca cero. El resto viaja con la sesión para el bloque ROLES.
+_USO_TOKEN = ("gen_ai.usage.input_tokens", "gen_ai.usage.cache_read.input_tokens",
+              "gen_ai.usage.output_tokens")
+
+
+def _tokens_de_metrica(ev):
+    vals = [ev.get(c) for c in _USO_TOKEN]
+    if not all(isinstance(v, int) and not isinstance(v, bool) for v in vals):
+        return None
+    return (ev.get("gen_ai.request.model"), vals[0], vals[1], vals[2],
+            ev.get("buzon"), ev.get("harness"))
+
+
+def _resumen_tokens(vals: list) -> dict:
+    """n, total, p50 y % de caché de una lista de (entrada, caché, salida)."""
+    buenos = [v for v in vals if isinstance(v, (tuple, list)) and len(v) >= 3
+              and all(isinstance(x, int) and not isinstance(x, bool) for x in v[:3])]
+    if not buenos:
+        return {"n": 0, "total": None, "tok_p50": None, "cache_pct": None}
+    totales = [sum(v[:3]) for v in buenos]
+    entrada = sum(v[0] for v in buenos)
+    cache = sum(v[1] for v in buenos)
+    den = entrada + cache
+    mediana = statistics.median(totales)
+    if isinstance(mediana, float) and mediana.is_integer():
+        mediana = int(mediana)  # la mediana de n par no debe ensuciar la celda
+    return {"n": len(buenos), "total": sum(totales),
+            "tok_p50": _num(mediana),
+            "cache_pct": round(100 * cache / den) if den else None}
+
+
+def _tokens_de_fila(tok) -> tuple | None:
+    if not isinstance(tok, dict):
+        return None
+    vals = [tok.get(c) for c in ("entrada", "cache", "salida")]
+    if not all(isinstance(v, int) and not isinstance(v, bool) for v in vals):
+        return None
+    return tuple(vals)
+
+
 class _Serie:
     """Contadores por cubeta de un minuto y valores crudos para percentiles."""
 
@@ -229,6 +271,12 @@ class Pulso:
         self.series = {f: _Serie() for f in self.FUENTES}
         self.cursores = {f: registros.Cursor(gestion, f, desde=desde, abrir=abrir)
                          for f in self.FUENTES}
+        # Fuente propia de tokens: va fuera de `FUENTES` para no cambiar la
+        # forma de `foto()` (los consumidores actuales fijan su esquema).
+        self.cursor_tokens = registros.Cursor(gestion, "tokens", desde=desde,
+                                              abrir=abrir)
+        self._tokens_eventos: list[tuple[float, dict]] = []
+        self._tokens_cobertura = {"desde": None, "ausente": True}
         self.cobertura = {f: {"desde": None, "rotas": 0, "ausente": True}
                           for f in self.FUENTES}
         self._primera: dict[str, tuple[float, bool]] = {}
@@ -260,6 +308,9 @@ class Pulso:
             modelo = ev.get("gen_ai.request.model")
             if modelo:
                 s.valor(t, "modelo:" + str(modelo), 1)
+            tok = _tokens_de_metrica(ev)
+            if tok is not None:
+                s.valor(t, "token_sesion", tok)
         elif fuente == "costo-fondo":
             cpu = _num(ev.get("cpu_ms"))
             if cpu is not None:
@@ -474,6 +525,16 @@ class Pulso:
                                   else min(c["desde"], min(sellos)))
             for ev in lec.eventos:
                 self._agregar(fuente, ev)
+        lec_tokens = self.cursor_tokens.leer()
+        if not lec_tokens.ausente:
+            self._tokens_cobertura["ausente"] = False
+            sellos = [e["t"] for e in lec_tokens.eventos if e["t"] is not None]
+            if sellos:
+                actual = self._tokens_cobertura["desde"]
+                self._tokens_cobertura["desde"] = (
+                    min(sellos) if actual is None else min(actual, min(sellos)))
+        self._tokens_eventos.extend(
+            (ev["t"], ev) for ev in lec_tokens.eventos if ev["t"] is not None)
         self._derivar()
         cob = self._cobertura_final()
         return {
@@ -485,6 +546,64 @@ class Pulso:
             },
             "ahora": {"carga": self._carga(), "atascos": self._atascos},
             "cobertura": cob,
+        }
+
+    def tokens(self) -> dict:
+        """Indicadores de tokens sobre los mismos cursores que drenó `foto()`.
+
+        Devs: una sesión cerrada por fila de `metricas` (p50 por entrega y %
+        de caché, por modelo). PO/PM: diferencias de `tokens.jsonl`. No abre
+        ningún archivo: el panel lo llama justo después de `foto()`, y la
+        forma de la foto queda intacta para los consumidores actuales.
+        """
+        devs: dict = {}
+        roles: dict = {}
+        for ventana, desde in (("1h", self.un_hora_ts), ("hoy", self.hoy_ts)):
+            sesiones = self.series["metricas"].vals(
+                "token_sesion", desde, self.ahora_ts)
+            devs[ventana] = _resumen_tokens([f[1:4] for f in sesiones])
+            devs[ventana]["por_modelo"] = {}
+            for fila in sesiones:
+                modelo = str(fila[0]) if fila[0] else "—"
+                devs[ventana]["por_modelo"].setdefault(modelo, []).append(fila[1:4])
+                clave = ("dev", modelo, None, fila[5])
+                roles.setdefault(clave, {"1h": [], "hoy": []})[ventana].append(fila[1:4])
+            for t, ev in self._tokens_eventos:
+                if not desde <= t <= self.ahora_ts:
+                    continue
+                clave = (ev.get("rol") or "pm", ev.get("modelo"),
+                         ev.get("buzon"), ev.get("harness"))
+                roles.setdefault(clave, {"1h": [], "hoy": []})[ventana].append(
+                    _tokens_de_fila(ev.get("tokens")))
+        for modelo, vals in devs["hoy"]["por_modelo"].items():
+            if modelo in devs["1h"]["por_modelo"]:
+                continue
+            devs["1h"]["por_modelo"][modelo] = []
+        for clave, ventanas in devs["1h"]["por_modelo"].items():
+            devs["1h"]["por_modelo"][clave] = _resumen_tokens(ventanas)
+        for clave, ventanas in devs["hoy"]["por_modelo"].items():
+            devs["hoy"]["por_modelo"][clave] = _resumen_tokens(ventanas)
+        filas = []
+        for (rol, modelo, buzon, harness), ventanas in sorted(
+                roles.items(), key=lambda par: (str(par[0][0]), str(par[0][2]))):
+            u, h = _resumen_tokens(ventanas["1h"]), _resumen_tokens(ventanas["hoy"])
+            filas.append({
+                "rol": rol, "buzon": buzon, "harness": harness, "modelo": modelo,
+                "n": h["n"] or u["n"],
+                "1h": {"tokens": u["total"], "cache_pct": u["cache_pct"]},
+                "hoy": {"tokens": h["total"], "cache_pct": h["cache_pct"]},
+                "ciego": u["total"] is None and h["total"] is None,
+            })
+        cob = self._tokens_cobertura
+        return {
+            "devs": devs,
+            "roles": filas,
+            "cobertura": {
+                "tokens": {
+                    "ciego": bool(cob["ausente"] or cob["desde"] is None),
+                    "registro": "tokens",
+                },
+            },
         }
 
     def _cobertura_final(self) -> dict:
