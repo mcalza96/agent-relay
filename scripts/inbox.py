@@ -926,7 +926,7 @@ def _sin_barrido(root: str, gestion: str) -> list[str]:
 
 
 def _filas_status(gestion: str) -> list[tuple[str, str, list[str]]]:
-    """[(epica, ticket, celdas)] con estado derivado: único chokepoint de lectura."""
+    """[(epica, ticket, celdas)]; en el fondo vale la celda que él escribió."""
     import cierre_auto, status  # noqa: E402  (perezoso: se importan entre sí)
     filas = []
     for ruta in sorted(glob.glob(os.path.join(gestion, "epic-*", "STATUS.md"))):
@@ -944,8 +944,8 @@ def _filas_status(gestion: str) -> list[tuple[str, str, list[str]]]:
             if not m:
                 continue
             e = status.estado_de(celdas[3])
-            if e in status.DERIVADOS:
-                celdas = list(celdas); celdas[3] = status.estado_derivado(m.group(1), gestion) + celdas[3][len(e):]
+            if not status.en_fondo() and e in status.DERIVADOS:
+                celdas = list(celdas); celdas[3] = status.estado_derivado(m.group(1), gestion, celda=celdas[3]) + celdas[3][len(e):]
             filas.append((epic, m.group(1), celdas))
     return filas
 
@@ -1228,93 +1228,26 @@ def _orden_drop(gestion: str, t: str) -> str:
     return f"python3 scripts/status.py marcar {gestion} {t} dropped --nota <porque>"
 
 
+def _previo_vigilancia(estado: dict) -> dict:
+    """Vigilancia previa: único punto para el cálculo de oportunidades."""
+    return {t: (bool(r.get("po")), bool(r.get("claude")))
+            for t, r in ((estado.get("vigilancia") or {}).items())
+            if isinstance(r, dict)}
+
+
 def _oportunidades(root: str, gestion: str, today: datetime.datetime, db, estado: dict,
                    filas: list, previo: dict, lanz: list[dict] | None = None,
                    cupo: tuple[str, str] = ("", "")) -> tuple[list[str], list[str]]:
-    """Oportunidades para el PO: una línea por ítem y solo lo nuevo por buzón."""
-    umbral_espera = umbrales.leer(root)["po_espera_min"]
-    por_ticket, cerrados = _lanzables_y_oportunidades_datos(filas, root)
-    abiertas = _entregas_abiertas(root)
-    from pr_watch import oportunidades_lineas_quietas  # import diferido: pr_watch importa inbox
-    quietas, flags_q = oportunidades_lineas_quietas(
-        root, today, db, _decisiones_pendientes(root, _corte_arranque(estado, today)))
-    if lanz is None:
-        lanz = lanzables(gestion)
-    items: list[tuple[str, str]] = []  # (linea del mensaje, etiqueta corta)
-
-    for item in lanz:
-        t, pm, motivo = item["ticket"], item["pm"], item["motivo"]
-        if motivo not in (None, "sin archivos declarados"):
-            continue  # los bloqueos los reporta el aviso de cupo, con su motivo
-        epic = por_ticket[t][0][0]
-        if motivo is None:
-            destino = f" --linea {item['linea']}" if item.get("linea") else ""
-            items.append((f"lanzable: {t} ({epic}, {', '.join(item['files'])}). "
-                          f"Comando: python3 scripts/inbox.py lanzar {root} --pm {pm} --ticket {t}"
-                          f"{destino} --prompt <ruta-al-prompt> --repo <repo>", t))
-        else:
-            items.append((f"sin archivos declarados: {t} ({epic}) no trae `## Files`, no es lanzable. "
-                          f"Accion: declara sus archivos en epic-*/tickets/{t}.md o muevelo a dropped: "
-                          f"{_orden_drop(gestion, t)}", t))
-
-    for ln in _lineas_abiertas(root):
-        sha_main = _linea_en_main(ln.get("project") or "", ln.get("branch") or "", ln.get("base"))
-        if not sha_main:
-            continue
-        nombre = ln.get("linea") or ln.get("branch")
-        items.append(
-            (f"cierre pendiente: la linea {nombre} ({ln.get('pm') or '?'}) ya esta en main "
-             f"({sha_main[:12]}). Comando: python3 scripts/dev_worktree.py cerrar {root} "
-             f"--linea {nombre} --integrado {sha_main} --sincronizar", str(nombre)))
-
-    ahora = today.timestamp()
-    mergeadas: dict = {}  # una sola consulta gh por PR durante la pasada
-    for pid, path, datos, _pm, ticket in abiertas:
-        if "pr" not in datos:
-            continue
-        try:
-            quieto = (ahora - os.path.getmtime(path)) / umbrales.SEG_POR_MIN
-        except OSError:
-            continue
-        if quieto <= umbral_espera: continue
-        items.append(_aviso_pr(root, pid, datos, ticket, quieto, mergeadas))
-
+    """Aviso de oportunidades: cálculo compartido y solo lo nuevo por buzón."""
+    from pendientes import oportunidades_items, oportunidades_lineas
+    items, quietas, flags_q = oportunidades_items(
+        root, gestion, today, filas, previo, lanz, _corte_arranque(estado, today), db, estado)
     for texto, clave, pm in quietas:  # el aviso va al PM de la línea, no al PO
         sha = re.search(r"entrega ([0-9a-f]{12}) sin integrar", texto)
         clave += f":{sha.group(1) if sha else 'vacía'}"  # M-775: otra entrega, otro atasco
         if not any(clave in m.text for m in messages(root, pm)):
             send(root, pm, "check", f"[encargo] {texto} [{clave}]")
-
-    vistos = estado.get("vigilancia")
-    if isinstance(vistos, dict):
-        actuales = {ticket: (epic, "|".join(celdas)) for epic, ticket, celdas in filas}
-        for ticket, reg in sorted(vistos.items()):
-            if not isinstance(reg, dict) or not previo.get(ticket, (False, False)) == (True, True):
-                continue
-            actual = actuales.get(ticket)
-            if actual is None or actual[1] != reg.get("hash"):
-                continue
-            quieto = (ahora - reg["visto"]) / umbrales.SEG_POR_MIN
-            items.append((f"plazo vencido: {ticket} ({actual[0]}) quieto hace {quieto:.0f} min pese a los "
-                          f"avisos a PO y claude. Accion: interven a mano (reasigna o cierra el ticket)", ticket))
-
-    for item in lanz:
-        t = item["ticket"]
-        epic, celdas = por_ticket[t][0]
-        for d in _deps_fila(celdas, t):
-            if d not in por_ticket or d in cerrados:
-                continue
-            estados = sorted({_estado(c).strip() for _, c in por_ticket[d]})
-            if not all(_empieza(e, *OPO_TERMINAL) for e in estados):
-                continue
-            items.append((f"traba: {t} ({epic}) espera a {d} ({', '.join(estados)}), que no se va a entregar. "
-                          f"Accion: saca la dependencia o mueve {t} a dropped: {_orden_drop(gestion, t)}",
-                          f"{t}<-{d}"))
-
-    if not items and not quietas:
-        lineas = ["oportunidades: ninguna"]
-    else:
-        lineas = [f"oportunidad: {texto}" for texto, _ in items] + [f"oportunidad: {t}" for t, _, _ in quietas]
+    lineas = oportunidades_lineas(items, quietas)
     flags: list[str] = list(flags_q)
     opo = estado.setdefault("oportunidades", {})
     if not isinstance(opo, dict):
@@ -1472,9 +1405,7 @@ def diagnostico(root: str, today: datetime.datetime | None = None,
             _guardar_estado(root, estado)  # R5 fix 1: persiste el corte aunque no haya STATUS
             return lineas, flags
         filas = _filas_status(gestion)
-        previo = {t: (bool(r.get("po")), bool(r.get("claude")))
-                  for t, r in ((estado.get("vigilancia") or {}).items())
-                  if isinstance(r, dict)}
+        previo = _previo_vigilancia(estado)
         lanz = lanzables(gestion)  # una sola lista: check, cupo ocioso y F2
         cupo_lineas, cupo_detalle, cupo_firma = _cupo_ocioso(
             root, gestion, today, estado, lanz, filas)
