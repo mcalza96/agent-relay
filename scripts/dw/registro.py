@@ -751,11 +751,11 @@ def _gate_reutilizado(project: str, pr: int, head: str, main: str,
 
 
 def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: bool = False,
-                 sin_rojo: str | None = None, candados_ok: str | None = None) -> dict:
+                 sin_rojo: str | None = None, candados_ok: str | None = None, estado_ok: str | None = None) -> dict:
     import inbox
     import despliegue
     import focus
-    import pr_watch
+    import pr_watch, status
     # GATE-FUERA-CANDADO: el gate (suite de minutos), la observación del PR y el
     # cupo (red: gh) corren FUERA del candado; retenerlo aquí frenaba todo el
     # sistema (194 lanzar.py en espera). Dentro solo se revalida y se escribe.
@@ -817,6 +817,9 @@ def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: boo
         from .aprobaciones import _registrar_candados_ok
         _registrar_candados_ok(root, request_id, candados_ok)
         data = json.loads(path.read_text())
+    if (estado_ok or "").strip():  # ESTADO-SIN-RETROCESO: ack firmado
+        status.registrar_ack(root, request_id, "estado_ok", estado_ok)
+        data = json.loads(path.read_text())
     # FRONTERA-UNICA: rechaza antes del gate, diciendo regla, archivo y capa destino.
     _exigir_frontera(entry["project"], main, observado["pr_head"], candados_ok)
     if not _ancestor(entry["project"], main, observado["pr_head"]):
@@ -877,7 +880,7 @@ def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: boo
         clase=focus.clase_ticket(_ruta_ticket(entry)), quien=entry.get("pm"),
         etapa=None, gate_base=main, root=root, request_id=request_id,
         observado=observado, data=data, base_previo=data.get("pr_head"),
-        excepcion=excepcion)
+        excepcion=excepcion, estado_ok=estado_ok)
     return {"id": request_id, "status": "gate-encolado",
             "gate_pedido": pedido["id"], "pr": pr,
             "pr_head": observado["pr_head"]}
