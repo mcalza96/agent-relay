@@ -170,8 +170,11 @@ class CompactoTest(unittest.TestCase):
             resumen = panel._resumen({"nombre": "app", "gestion": gestion,
                                       "foto": foto})
             self.assertEqual(resumen["suites"], 3)
-            texto = "\n".join(panel._bloque_proyectos([resumen], 120, PLANO))
-            self.assertIn("suites 3", texto)
+            lineas = [l for l in panel._bloque_proyectos([resumen], 120, PLANO)
+                      if l.strip()]
+            cabecera, fila = lineas[0], lineas[1]
+            col = cabecera.index("suites")       # la cabecera rotula; el valor va pelado
+            self.assertEqual(fila[col:col + len("suites")].strip(), "3", fila)
 
 
 if __name__ == "__main__":
