@@ -191,12 +191,9 @@ def _matar(pid):
 
 
 def _despertar(gestion: str) -> None:
-    """Drena al encolar; el `flock` evita un segundo drenador."""
-    with _drenador(gestion) as dueno:
-        if dueno is None:
-            return
-    threading.Thread(target=avanzar, args=(gestion,), daemon=True,
-                     name="gate-al-encolar").start()
+    """GATE-AL-ENCOLAR: encolar despierta al fondo, único drenador; el hilo de antes moría con el CLI."""
+    import proyectos
+    proyectos.despertar_fondo()
 
 
 class _RegatePendiente(Exception):

@@ -667,9 +667,8 @@ def _bloque_proyectos(resumenes: list, ancho: int, modo=None) -> list[str]:
             (c[0] for c in cols),
             (estilo.pintar(r["nombre"], color=estilo.ACENTO, negrita=True, modo=modo)
              + " · " + os.path.basename(os.path.normpath(r["gestion"])),
-             "devs " + _n(r["devs"]), "suites " + _dato_carga(r["suites"]),
-             "atascos " + _n(r["atascos"]), "PRs en espera " + _n(r["prs_espera"]),
-             "mergeadas hoy " + _n(r["merges_hoy"]), estilo.barra(
+             _n(r["devs"]), _dato_carga(r["suites"]),  # la cabecera ya rotula
+             _n(r["atascos"]), _n(r["prs_espera"]), _n(r["merges_hoy"]), estilo.barra(
                  r["devs"], umbrales.cupo_maquina, color=estilo.ACENTO, modo=modo)))))
     return [""] + estilo.tabla(cols, filas, ancho, separador=" ", modo=modo)
 
