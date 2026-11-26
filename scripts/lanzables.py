@@ -82,6 +82,12 @@ def _integrados_en_linea(root: str, tickets, lineas) -> set[str]:
     return integrados
 
 
+def _linea_llena(root: str, nombre: str) -> bool:
+    """¿La línea llegó al tope de 5 pedidos integrados? Mismo recibo que `dw.lineas`."""
+    from dw.lineas import TOPE_LINEA, _line_requests  # perezoso: dw.lineas importa lanzables
+    return sum(1 for d in _line_requests(root, nombre) if d.get("linea_integrada")) >= TOPE_LINEA
+
+
 def _lanzables_y_oportunidades_datos(filas: list[tuple[str, str, list[str]]],
                                      root: str | None = None, lineas=(),
                                      *, entry: dict | None = None,
@@ -180,19 +186,26 @@ def lanzables(gestion: str) -> list[dict]:
     puede, razon = puede_lanzar(gestion, tope=MAX_GLOBAL)
 
     # Una sola fuente de solape: los Files de los tickets con línea abierta y
-    # pedido VIVO. La línea abierta es la verdad (no el texto de la fila); sus
-    # tickets salen de la única unión `launch_records` × línea, que comparten
-    # con `pr_watch.lineas_quietas`. El filtro de pedidos vivos vive allí: un
-    # nombre reabierto (calidad → PANEL-VIVO) no hereda recibos finales
-    # closed/descartado/superseded/dropped como solapes fantasma.
-    abiertas = {ln.get("linea") for ln in lineas_abiertas}
+    # pedido VIVO, indexados por línea. La línea abierta es la verdad (no el
+    # texto de la fila); sus tickets salen de la única unión `launch_records` ×
+    # línea, que comparten con `pr_watch.lineas_quietas`. El filtro de pedidos
+    # vivos vive allí: un nombre reabierto no hereda recibos finales como
+    # solapes fantasma. Indexar por línea deja que «una sola línea» se encole
+    # en ella y que «varias líneas» siga bloqueado, sin ramas paralelas.
+    duenos = {ln["linea"]: ln.get("pm") for ln in lineas_abiertas if ln.get("linea")}
     vivos = pedidos_vivos_por_linea(root)
-    tickets = {e.get("ticket") for nombre in abiertas
-               for e in vivos.get(nombre, []) if e.get("ticket")}
-    solape: dict[str, set[str]] = {}
-    for t in tickets:
-        for archivo in _archivos_ticket(gestion, t)[1]:
-            solape.setdefault(archivo, set()).add(t)
+    solape: dict[str, dict[str, set[str]]] = {}
+    for nombre, pedidos in vivos.items():
+        if nombre not in duenos:
+            continue
+        for e in pedidos:
+            t = e.get("ticket")
+            if not t:
+                continue
+            for archivo in _archivos_ticket(gestion, t)[1]:
+                solape.setdefault(archivo, {}).setdefault(nombre, set()).add(t)
+    integrados = {nombre: _integrados_en_linea(root, por_ticket, [nombre])
+                  for nombre in duenos}
 
     resultado = []
     for t in sorted(t for t, cs in por_ticket.items()
@@ -201,6 +214,7 @@ def lanzables(gestion: str) -> list[dict]:
                       if _empieza(_estado(c), "open", "pending"))
         _, archivos = _archivos_ticket(gestion, t)
         pm = _pm_de_lane(celdas[1] if len(celdas) > 1 else "", pms)
+        linea = next((n for n, d in sorted(duenos.items()) if d == pm), None)
         motivo = None
         if NO_LANZAR_RE.search(" ".join(celdas)):
             motivo = "marca «NO lanzar»"
@@ -221,10 +235,28 @@ def lanzables(gestion: str) -> list[dict]:
             elif rechazo:
                 motivo = rechazo
             elif choque:
-                motivo = "solapa con " + ", ".join(sorted(solape[choque[0]])) + " en línea abierta"
+                por_linea: dict[str, set[str]] = {}
+                for a in choque:
+                    for nombre, ts in solape[a].items():
+                        por_linea.setdefault(nombre, set()).update(ts)
+                if len(por_linea) > 1:
+                    motivo = "solapa en líneas abiertas " + ", ".join(sorted(por_linea))
+                else:
+                    nombre = next(iter(por_linea))
+                    espera = sorted(por_linea[nombre] - integrados[nombre])
+                    if espera:
+                        motivo = f"espera a {espera[0]} en la línea {nombre}"
+                    elif _linea_llena(root, nombre):
+                        motivo = f"línea {nombre} llena"
+                    else:
+                        # El archivo decide la línea: se encola en ella aunque
+                        # la fila diga otro PM.
+                        pm = duenos.get(nombre) or pm
+                        linea = nombre
             elif not archivos:
                 motivo = "sin archivos declarados"
-        resultado.append({"ticket": t, "pm": pm, "files": sorted(archivos), "motivo": motivo})
+        resultado.append({"ticket": t, "pm": pm, "files": sorted(archivos),
+                          "motivo": motivo, "linea": linea})
     return resultado
 
 
