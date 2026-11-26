@@ -61,7 +61,7 @@ class EstadoPedidoTest(unittest.TestCase):
         self.registro("sin-harness", "ses-n", harness=None)
         self.registro("vivo", "ses-v")
         self.vivos = {"ses-d", "ses-r", "ses-v"}  # el puerto ve vivos a los viejos
-        total, _, activos = lanzar._active_counts(self.root)
+        total, activos = wake_nucleo.vivos_en(self.root)
         self.assertEqual(total, 1)
         self.assertEqual([e["id"] for e in activos], ["vivo"])
         vivos = wake_nucleo.devs_sin_entregar(self.root, HARNESS)
@@ -72,7 +72,7 @@ class EstadoPedidoTest(unittest.TestCase):
         self.registro("vivo", "ses-v")
         self.sin_responder = {"ses-x"}
         self.vivos = {"ses-v"}
-        self.assertEqual(lanzar._active_counts(self.root)[0], 2)
+        self.assertEqual(wake_nucleo.vivos_en(self.root)[0], 2)
         vivos = wake_nucleo.devs_sin_entregar(self.root, HARNESS)
         self.assertEqual([e["id"] for e in vivos], ["vivo"])
 
@@ -113,8 +113,7 @@ class EstadoPedidoTest(unittest.TestCase):
         raiz = Path(__file__).resolve().parents[1]
         archivos = [raiz / n for n in ("lanzar.py", "lanzables.py", "wake_nucleo.py")]
         self.assertGreater(len(archivos), 0)  # PID-ZOMBIE: revisar mas de 0 archivos
-        consumidores = {("lanzar.py", "_active_counts"),
-                        ("lanzables.py", "_activos"),
+        consumidores = {("wake_nucleo.py", "vivos_en"),
                         ("wake_nucleo.py", "devs_sin_entregar")}
         vistos, predicado = set(), ""
         for archivo in archivos:

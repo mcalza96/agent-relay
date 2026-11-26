@@ -131,10 +131,8 @@ class CupoRealTest(unittest.TestCase):
         self.registro("e4", "s4", harness="inexistente-jamas")
         self.vivos = {"s1"}
         import lanzables
-        por_lanzables = lanzables._activos(self.root)
-        total, _cuentas, activos = lanzar._active_counts(self.root)
-        self.assertEqual(por_lanzables, 2)  # e1 vivo + e4 desconocido
-        self.assertEqual(total, 2)
+        por_el_cupo, activos = wake_nucleo.vivos_en(self.root)
+        self.assertEqual(por_el_cupo, 2)  # e1 vivo + e4 desconocido
         self.assertEqual({e["id"] for e in activos}, {"e1", "e4"})
 
     def test_pm_con_dev_corriendo_tiene_lanzable(self):
