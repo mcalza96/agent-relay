@@ -1,0 +1,32 @@
+# Config del PROYECTO (versionada). NO contiene [roles]: los roles son dato de
+# la instalación y viven en `.agent-relay/config.toml` de la gestión (M-1511).
+# Sin datos privados: aquí no van IDs de sesión ni rutas absolutas; la ruta de
+# la gestión sigue en `.scrum.toml` (dato de instalación, reserva del candado 4).
+
+gate = "python3 adapters/gate/python_unittest.py correr --junit reports/junit.xml -- discover -s scripts/tests"
+junit = "reports/junit.xml"
+merge_autoriza = ["po", "tecnica"]
+
+# Harness, modelo y permisos por defecto: se usan solo cuando la config de la
+# instalación no los declara para ese rol. Sin buzones: quién ocupa cada rol
+# lo decide la instalación.
+[por_defecto.po]
+harness = "codex"
+modelo = "gpt-6.2-sol"
+acciones = ["aprobar:po", "asignar"]
+
+[por_defecto.tecnica]
+harness = "claude"
+acciones = ["aprobar:tecnica", "mergear", "cerrar"]
+
+[por_defecto.pm]
+harness = "codex"
+modelo = "gpt-6-luna"
+acciones = ["asignar"]
+
+[por_defecto.dev]
+harness = "opencode"
+modelo = "gpt-6-luna"
+
+[por_defecto.dueno]
+acciones = ["sin-rojo", "candados-ok"]

@@ -77,6 +77,16 @@ _TICK_LOG_TRIM_BYTES = 256 * 1024
 _LIMITE_CLI_S = 300
 
 
+def _dev_config(project: str | None = None) -> tuple[str, str | None]:
+    """Harness y modelo del rol dev (ROLES-CONFIG candado 3).
+
+    Un pedido que declara `harness` gana; sin él rige el rol dev (config de la
+    instalación o defaults de proyecto.toml). `PROPIO` es la reserva histórica.
+    """
+    harness, modelo = roles.harness_modelo("dev", project)
+    return harness or PROPIO, modelo
+
+
 def qdir_of(root: str) -> str:
     return os.path.join(root, ".lanzar")
 
@@ -91,7 +101,7 @@ def _puerto(pedido: dict, root: str, **opciones):
     `opciones` (p. ej. la DB de prueba) se pasa solo al `crear` que la acepta:
     el núcleo no conoce la firma de cada adapter.
     """
-    nombre = pedido.get("harness") or PROPIO
+    nombre = pedido.get("harness") or _dev_config(pedido.get("project") or root)[0]
     mod = puerto.cargar(ADAPTERS, nombre)
     if puerto.LANZAR not in mod.CAPACIDADES:
         raise LookupError(f"{nombre}: su puerto no declara la capacidad lanzar")
@@ -532,11 +542,15 @@ def _launch_entry(root: str, entry: dict, opencode_bin: str | None, runner, db_p
                             "el dev conserva su worktree hasta ese cierre y no crea previews duplicados. "
                             "Los stashes se comparten entre worktrees: no los uses.\n")
         harness = _puerto(entry, root)
+        _harness = entry.get("harness") or _dev_config(entry["project"])[0]
+        _modelo = gestion.modelo(entry["project"], _harness)
+        if not entry.get("harness"):
+            _modelo = _modelo or _dev_config(entry["project"])[1]
         pedido = {"buzon": f"dev-{entry['ticket']}", "rol": "dev", "ticket": entry["ticket"], "padre": None,
                    "directorio": entry["directory"], "prompt": prompt_text, "titulo": entry["title"],
-                   "modelo": gestion.modelo(entry["project"], entry.get("harness") or PROPIO),
+                   "modelo": _modelo,
                    "binario": opencode_bin, "al_observar": observed,
-                   "harness": entry.get("harness") or PROPIO,
+                   "harness": _harness,
                    "ejecutar": _leyendo_salida(
                        _stream_run if runner is None else lambda cmd, text, repo, on, parse: runner(cmd, text))}
         cli_attempted = True
