@@ -1,0 +1,93 @@
+"""ESTADO-UNA-LECTURA: contar devs vivos abre la cola del gate una sola vez.
+
+Rojo sin el fix: `wake_nucleo.estado_pedido` abria `gate-cola.jsonl` por cada
+lanzamiento sin recibo (137 aperturas sobre la gestion real). El arreglo vive en
+el punto unico `wake_nucleo.vivos_en`, que lee la cola una vez y se la pasa al
+predicado. Se cuentan APERTURAS, no milisegundos. Tests unitarios: dobles del
+puerto y de `_leer`, sin cola real ni procesos.
+"""
+import json
+import os
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, ".."))
+sys.path.insert(0, os.path.join(HERE, "../../adapters/opencode"))  # inyecta _reconcile_claims
+import gate_cola  # noqa: E402
+import lanzar  # noqa: E402
+import wake_nucleo  # noqa: E402
+
+LANZAMIENTOS = 50
+
+
+class UnaLecturaTest(unittest.TestCase):
+    def setUp(self):
+        temporal = tempfile.TemporaryDirectory()
+        self.addCleanup(temporal.cleanup)
+        self.gestion = os.path.join(temporal.name, "gestion")
+        self.root = os.path.join(self.gestion, "inbox")
+        self.qdir = os.path.join(self.root, ".lanzar")
+        os.makedirs(self.qdir)
+        os.makedirs(os.path.join(self.gestion, ".sesiones"))
+        self.entradas = []
+        for i in range(LANZAMIENTOS):
+            entrada = {"id": f"p{i}", "session": f"ses-{i}", "ticket": f"T-{i}",
+                       "pm": "PM-a", "status": "launching", "harness": "falso"}
+            self.entradas.append(entrada)
+        with open(os.path.join(self.qdir, "log"), "w", encoding="utf-8") as f:
+            f.write("\n".join(json.dumps(e) for e in self.entradas) + "\n")
+        self.puerto = mock.Mock()
+        self.puerto.activas.return_value = []
+
+    def _contar_aperturas(self):
+        """Envuelve `_leer` sin cambiar lo que lee: solo cuenta las aperturas."""
+        real = gate_cola._leer
+        leidas = []
+
+        def contar(gestion):
+            leidas.append(gestion)
+            return real(gestion)
+
+        return leidas, mock.patch.object(gate_cola, "_leer", side_effect=contar)
+
+    def test_cincuenta_lanzamientos_abren_la_cola_a_lo_mas_una_vez(self):
+        leidas, parche = self._contar_aperturas()
+        with parche, mock.patch.object(lanzar, "_puerto", return_value=self.puerto):
+            total, activos = wake_nucleo.vivos_en(self.root)
+        self.assertEqual(len(leidas), 1)
+        self.assertEqual(leidas, [self.gestion])
+        # Ningun lanzamiento sin recibo cuenta por proceso: el doble no ve vivos.
+        self.assertEqual((total, activos), (0, []))
+
+    def test_una_linea_en_cola_da_vida_a_su_pedido_con_una_sola_apertura(self):
+        ruta = os.path.join(self.gestion, ".sesiones", "gate-cola.jsonl")
+        with open(ruta, "w", encoding="utf-8") as f:
+            f.write(json.dumps({"id": "G-1", "tipo": "entrega", "ticket": "T-7",
+                                "request_id": "p7", "estado": "encolado"}) + "\n")
+        leidas, parche = self._contar_aperturas()
+        with parche, mock.patch.object(lanzar, "_puerto", return_value=self.puerto):
+            total, activos = wake_nucleo.vivos_en(self.root)
+        self.assertEqual(len(leidas), 1)
+        self.assertEqual([e["id"] for e in activos], ["p7"])
+        self.assertEqual(total, 1)
+        # El predicado sigue funcionando suelto: abre la cola cuando nadie se la pasa.
+        with parche, mock.patch.object(lanzar, "_puerto", return_value=self.puerto):
+            self.assertEqual(wake_nucleo.estado_pedido(self.entradas[7], self.root), "vivo")
+        self.assertEqual(len(leidas), 2)  # 1 de la pasada + 1 de la llamada suelta
+
+    def test_predicado_con_cola_ya_leida_no_vuelve_a_abrir(self):
+        fila = {"id": "G-1", "tipo": "entrega", "ticket": "T-7",
+                "request_id": "p7", "estado": "encolado"}
+        with mock.patch.object(gate_cola, "_leer") as leer, \
+                mock.patch.object(lanzar, "_puerto", return_value=self.puerto):
+            self.assertEqual(
+                wake_nucleo.estado_pedido(self.entradas[7], self.root, pedidos=[fila]),
+                "vivo")
+        leer.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()

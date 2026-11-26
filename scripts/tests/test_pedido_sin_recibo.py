@@ -2,7 +2,7 @@
 
 Un intento que murió sin entregar no puede frenar lanzamientos ajenos para
 siempre. `pr_watch.pedidos_vivos_por_linea` debe usar la MISMA fuente que
-`lanzables._activos` (`vivo_para(estado_pedido(...), cupo=True)`), sin criterio
+`wake_nucleo.vivos_en` (`vivo_para(estado_pedido(...), cupo=True)`), sin criterio
 nuevo ni tiempo de corte. Con recibo rige `RECIBO_FINAL` como siempre.
 """
 import datetime

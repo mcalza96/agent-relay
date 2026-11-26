@@ -557,13 +557,15 @@ def _rechazo_entrega_en_cola(root: str, candidate: dict, gestion: str | None = N
             "espera a que termine antes de relanzar")
 
 
-def estado_pedido(entry: dict, root: str, db_path: str | None = None, puerto=None) -> str:
+def estado_pedido(entry: dict, root: str, db_path: str | None = None, puerto=None,
+                  pedidos=None) -> str:
     """Vida del pedido: `vivo`, `terminal` o `desconocido`. Unico filtro del nucleo.
 
     ENTREGA-EN-COLA-VIVA: una entrega `encolado`/`corriendo` en la cola del gate
     mantiene vivo al pedido aunque el dev ya este idle y sin recibo (el recibo
     lo escribe el gate al terminar, como siempre). Un solo punto: lo ven el
-    cupo, `lanzables` y el PM.
+    cupo, `lanzables` y el PM. `pedidos` es la cola ya leida por `vivos_en`:
+    una sola apertura para toda la pasada, no una por lanzamiento.
     """
     pid, sid = entry.get("id"), entry.get("session")
     recibo = os.path.join(root, ".lanzar", pid + ".delivery") if pid else ""
@@ -572,11 +574,13 @@ def estado_pedido(entry: dict, root: str, db_path: str | None = None, puerto=Non
             and entry.get("status") not in dw_nucleo.FINAL):
         try:
             import gate_cola  # perezoso: la cola no se abre en el camino terminal
-            gestion = os.path.dirname(os.path.abspath(root))
+            if pedidos is None:  # llamada suelta: el solicitante abre la cola
+                gestion = os.path.dirname(os.path.abspath(root))
+                pedidos = gate_cola._leer(gestion)
             viva = any(
                 p.get("tipo") == "entrega" and p.get("request_id") == pid
                 and p.get("estado") in gate_cola.VIVOS
-                for p in gate_cola._leer(gestion))
+                for p in pedidos)
         except Exception:
             viva = False  # sin cola legible, no se inventa vida
         if viva:
@@ -620,13 +624,20 @@ def vivos_en(root: str, *, estado_pedido=None, vivo_para=None,
     vivo_para = vivo_para or globals()["vivo_para"]
     registros = inbox.launch_records(root)
     ids = {e.get("id") for e in registros}
+    # ESTADO-UNA-LECTURA: una sola apertura de la cola del gate por pasada,
+    # compartida por todos los pedidos; el predicado no la vuelve a abrir.
+    try:
+        import gate_cola  # perezoso: la cola no se abre en el camino terminal
+        pedidos = gate_cola._leer(os.path.dirname(os.path.abspath(root)))
+    except Exception:
+        pedidos = []
     kw = {}
     if db_path is not None:
         kw["db_path"] = db_path
     if puerto is not None:
         kw["puerto"] = puerto
     activos = [e for e in registros
-               if vivo_para(estado_pedido(e, root, **kw), cupo=True)]
+               if vivo_para(estado_pedido(e, root, pedidos=pedidos, **kw), cupo=True)]
     for path in glob.glob(os.path.join(root, ".lanzar", "*.json.claim")):
         pid = os.path.basename(path)[:-len(".json.claim")]
         if pid in ids:
