@@ -753,11 +753,9 @@ def check_y_archivar(repo: str, root: str) -> list[str]:
 
 
 def kick(root: str) -> list[str]:
-    """Disparo desde check/lanzar: tick de la gestión en el acto; barrido con cadencia."""
-    project = next((e.get("project") for e in inbox.launch_records(root)
-                    if e.get("project") and os.path.isdir(e["project"])), None)
-    # LANZADOR-EN-FONDO: encolar a mano despacha el tick en el acto, sin esperar al fondo.
-    if project:
+    """Disparo desde check/lanzar: tick en el acto; barrido con cadencia."""
+    if (project := next((e.get("project") for e in inbox.launch_records(root)
+                         if e.get("project") and os.path.isdir(e["project"])), None)):
         _tick_gestion(root, project)
     import barrido_lider  # perezoso: el fondo ya lo importa en su propia ruta
     if not barrido_lider.soy_lider(root):
@@ -831,7 +829,6 @@ def marcar_barrido(repo: str, casa: str | None = None) -> None:
 
 
 def _tick_gestion(root: str, project: str) -> list[str]:
-    """Tick en serie, bajo el mismo `.tick.lock`; best-effort para el barrido."""
     import lanzar  # perezoso: el núcleo no se importa para barrer sin tick
     try:
         sid = lanzar.tick(root, project=project)
@@ -841,30 +838,20 @@ def _tick_gestion(root: str, project: str) -> list[str]:
 
 
 def _pasada_barrido_fondo(casa: str | None) -> list[str]:
-    """Fase 1 del fondo: barrer y despertar cada proyecto registrado.
-
-    Separada de `barrer_fondo` para que el hilo principal pueda repetirla
-    mientras el gate drena en el suyo. Cada pasada anota su turno: una
-    repetición equivale a la vuelta que launchd no llega a lanzar porque el
-    proceso sigue vivo drenando.
-    """
+    """Fase 1: barrer y despertar cada proyecto, anotando el turno de la pasada."""
     turno = proyectos.avanzar_turno(casa=casa)
     salidas = []
     registrados = proyectos.lista(casa=casa)
     if not registrados:
         return [f"vuelta {turno}: sin proyectos registrados"]
-    # STATUS-SINCRONIZADO: el fondo es el único escritor del estado derivado.
-    # Una gestión por vuelta, antes de barrer buzones; un fallo se informa aquí
-    # mismo y no tumba ni el barrido ni el gate.
+    # STATUS-SINCRONIZADO: el fondo escribe el estado; un fallo no tumba la pasada.
     import status
     for gr in proyectos.gestiones(casa=casa):
         try:
             status.sincronizar(gr)
         except (Exception, SystemExit) as exc:
             salidas.append(f"{gr}: sincronizar: error ({exc})")
-        # PULSO-TOKENS: una muestra de PO/PM por gestión, con dedup de 10 min
-        # dentro del propio muestreador. Best-effort: un lector que falla no
-        # tumba la fase 1 ni el drenaje del gate.
+        # PULSO-TOKENS: muestra por gestión, best-effort, no tumba la pasada.
         try:
             import observa_devs
             filas = observa_devs.muestrear_tokens(gr)
@@ -895,10 +882,8 @@ def _pasada_barrido_fondo(casa: str | None) -> list[str]:
         except (Exception, SystemExit):
             pass
         salidas.append(f"{repo}: " + ("; ".join(hechos) if hechos else "sin novedades"))
-        # LANZADOR-EN-FONDO: un tick por gestión, en serie, con el repo del registro.
         gestion = entry.get("gestion", "")
-        buzon = os.path.join(gestion, "inbox") if gestion else ""
-        if buzon and os.path.isdir(buzon):
+        if gestion and os.path.isdir(buzon := os.path.join(gestion, "inbox")):
             salidas.extend(f"{repo}: {linea}" for linea in _tick_gestion(buzon, repo))
     return salidas
 
