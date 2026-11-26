@@ -197,7 +197,9 @@ class Opencode(puerto.Harness):
 
     # -- internas -------------------------------------------------------
     def _db(self):
-        return sqlite3.connect(f"file:{self._db_path}?mode=ro", uri=True)
+        # LECTURA-ACOTADA: la única apertura (solo lectura, plazo de 60 s) vive
+        # en el driver; el puerto no abre otra conexión.
+        return _wake()._db(self._db_path)
 
     def _api(self, operacion, sid=None, datos=None, params=None):
         if self._ejecutar is not None:
