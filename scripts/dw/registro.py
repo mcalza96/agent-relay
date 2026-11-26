@@ -11,7 +11,7 @@ import sys
 from .congela import _congelado
 from .frontera_pr import _exigir_frontera, _frontera_en  # re-export: cierre.py lo importa de aquí
 from .gate import _previa_fusion, _registrar_gate, _rojo_sin_fix, _traer_revision, _verdes, _via_sin_regate
-from .lineas import _line_requests, sync_line
+from .lineas import _line_requests
 from .nucleo import DECISIONES, _ancestor, _commit, _entry, _integrated, _reporte, _ruta_ticket, _seccion, git, line, receipt, recibos as leer_recibos
 from .transicion import transicionar
 
@@ -408,22 +408,6 @@ def _exigir_linea_solo_codigo(root: str, name: str) -> None:
             f"`Revierte integra ...`. {remedio}")
 
 
-def _autosincronizar(root: str, entry: dict, pr: int, observado: dict) -> dict:
-    """Punto 7.1: head atrás sin conflicto → `sync_line` + push; devuelve el head re-observado.
-
-    `--no-ff` en el worktree de la línea (nunca reescribe SHA integrados).
-    Solo líneas: el pedido suelto no tiene worktree del PM para fusionar.
-    """
-    import pr_watch
-    res = sync_line(root, entry["linea"])
-    git(entry["project"], "push", "origin", line(root, entry["linea"])["branch"])
-    nuevo = pr_watch.pull_identity(entry["project"], pr)
-    if nuevo["pr_head"] != res["head"]:
-        raise ValueError(f"el head del PR #{pr} cambió tras sincronizar (local {res['head'][:12]}, "
-                         f"remoto {nuevo['pr_head'][:12]}); revisa y repite registrar-pr; no se registra")
-    return nuevo
-
-
 def _solapado_con_otro_pr(root: str, entry: dict, project: str, pr: int, head: str, main: str) -> tuple | None:
     """(otro_pr, [archivos]) si otro PR abierto toca los mismos archivos, o None (punto 7.2).
 
@@ -772,11 +756,10 @@ def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: boo
         raise ValueError(f"PR #{pr} ya lo registra el pedido {ajenos[0]}; descarta uno de los dos "
                          "o junta los pedidos en una línea")
     observado = _pr_registration(entry, data, pr, sha)
-    # Punto 7.1 (auto-sync): el head tiene que contener origin/main. Si atrasa
-    # y la fusión no tiene conflicto, se sincroniza la línea con main (merge +
-    # push) y se registra el head resultante. Con conflicto se rechaza en
-    # segundos con la lista de archivos, sin gate. El pedido suelto no tiene
-    # worktree propio del PM para fusionar: mantiene el rechazo con remedio.
+    # SYNC-SOLO-CONFLICTO: un head atrasado con fusión limpia se registra tal
+    # cual (mergear lo integra por `sin-solapamiento`); solo el conflicto
+    # rechaza, en segundos y sin gate. Sincronizar sin conflicto creaba un
+    # head nuevo y un gate de más por cada merge ajeno.
     git(entry["project"], "fetch", "origin", "main")
     _traer_revision(entry["project"], pr, observado["pr_head"])
     main = git(entry["project"], "rev-parse", "refs/remotes/origin/main")
@@ -826,13 +809,6 @@ def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: boo
                 f"registrar-pr no registra el PR #{pr}: atrasa origin/main con conflicto "
                 f"en ({lista}). Resuélvelo en la línea y repite con `dev_worktree.py "
                 f"registrar-pr {root} {via} --pr {pr} --sha <nuevo-head>`; no se corre el gate")
-        if not entry.get("linea"):
-            raise ValueError(
-                f"registrar-pr no registra el PR #{pr}: su head {observado['pr_head'][:12]} no contiene "
-                "origin/main. Reubica el pedido con `dev_worktree.py reubicar` y abre el PR desde la rama "
-                f"del pedido, después vuelve a registrar con `dev_worktree.py registrar-pr {root} {via} "
-                f"--pr {pr} --sha <nuevo-head>`; no se registra")
-        observado = _autosincronizar(root, entry, pr, observado)
     # Punto 7.2 (espera por solapamiento): otro PR registrado y abierto sobre
     # los mismos archivos → rechazo rápido sin gate (sin encolar: no se agrega
     # un proceso vivo esperando).

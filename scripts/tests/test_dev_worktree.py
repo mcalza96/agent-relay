@@ -1038,9 +1038,9 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
                          ('error', 'conflicto', 'requerido'))
         self.skill.assert_not_called()
 
-    def test_registrar_pr_rechaza_head_atrasado(self):
-        # Punto 4 (gate único): registrar-pr exige que el head contenga
-        # origin/main; si main avanzó, rechaza con la instrucción y no gatea.
+    def test_registrar_pr_head_atrasado_limpio_se_registra_tal_cual(self):
+        # SYNC-SOLO-CONFLICTO (reemplaza el rechazo del punto 4): main avanzó
+        # sin conflicto → el pedido suelto se registra con su head, sin reubicar.
         e = self.launch(); sha = self.commit(e)
         dw_entrega.deliver(str(self.root), e['id'], sha, e['directory'])
         self.register_pr(e, sha)
@@ -1049,10 +1049,8 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         self.git('commit', '-qm', 'main avanza')
         self.git('push', '-q', 'origin', 'main')
         sha2 = self.commit(e, 'segunda')
-        corridas = (self.base / 'gate.log').read_text().split()
-        with self.assertRaisesRegex(ValueError, 'no contiene origin/main'):
-            self.register_pr(e, sha2)
-        self.assertEqual((self.base / 'gate.log').read_text().split(), corridas)  # sin gate nuevo
+        self.assertEqual(self.register_pr(e, sha2)['pr_head'], sha2)
+        self.assertNotEqual(self.git('merge-base', 'origin/main', sha2), self.git('rev-parse', 'origin/main'))
 
     def _proyecto_descubrimiento(self):
         # Punto 6: gate por descubrimiento + 2 módulos sintéticos (test_foo
@@ -1279,10 +1277,10 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         dw_lineas.integrate(str(self.root), e['id'], str(self.database))
         return e, self.git('rev-parse', f'pm/{name}')
 
-    def test_registrar_pr_autosincroniza_linea_atrasada_sin_conflicto(self):
-        # Punto 7.1, candado 1: head atrasado sin conflicto → se sincroniza la
-        # línea con main (merge + push) y se registra el head resultante, con
-        # 0 rechazos.
+    def test_registrar_pr_linea_atrasada_sin_conflicto_no_sincroniza(self):
+        # SYNC-SOLO-CONFLICTO (reemplaza el punto 7.1): head atrasado sin
+        # conflicto → se registra el head tal cual; la rama no recibe merge de
+        # main ni push (sincronizar creaba un head nuevo y un gate de más).
         e, base = self._linea_con_entrega('repost', 'T-1--PM-test--001', 'comun.txt', 'uno\n')
         self._mock_varios_prs({1: {'branch': 'pm/repost',
                                    'sha': lambda: self.git('rev-parse', 'pm/repost')}})
@@ -1297,14 +1295,11 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         head_viejo = self.git('rev-parse', 'pm/repost')
         with patch.object(dw_registro, '_rojo_sin_fix', return_value=None):
             vigente = self.register_pr(e, head_viejo, branch='pm/repost', linea=True)
-        nuevo = self.git('rev-parse', 'pm/repost')
-        self.assertNotEqual(nuevo, head_viejo)
-        self.assertEqual(vigente['pr_head'], nuevo)
-        self.assertIn('Sincroniza pm/repost con main',
-                      self.git('log', '--format=%s', '-n', '1', 'pm/repost'))
-        for sha in (head_viejo, self.git('rev-parse', 'origin/main')):
-            self.git('merge-base', '--is-ancestor', sha, nuevo)
-        self.assertEqual(self.git('rev-parse', 'origin/pm/repost'), nuevo)
+        self.assertEqual(vigente['pr_head'], head_viejo)
+        self.assertEqual(self.git('rev-parse', 'pm/repost'), head_viejo)
+        self.assertNotIn('Sincroniza pm/repost con main',
+                         self.git('log', '--format=%s', '-n', '1', 'pm/repost'))
+        self.assertEqual(self.git('for-each-ref', 'refs/remotes/origin/pm/repost'), '')  # sin push
 
     def test_registrar_pr_linea_atrasada_con_conflicto_rechaza_sin_gate(self):
         # Punto 7.1, candado 2: head atrasado con conflicto → rechazo rápido
