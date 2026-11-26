@@ -170,10 +170,11 @@ class GateRegistroTest(DevWorktreeFixture, unittest.TestCase):
         e = self.launch()
         sha = self.commit(e)
         self.deliver(e, sha)
-        fila = self.filas()[-1]
-        self.assertEqual(fila["ticket"], "T-1")
-        self.assertEqual(fila["pr"], 1)
-        self.assertEqual(fila["resultado"], "ok")
+        # MERGE-AL-REGISTRAR (#485) agrega al final la fila `mergear` del merge
+        # automático: toda fila, también el rechazo, lleva ticket y PR.
+        filas = self.filas()
+        self.assertEqual({(f.get("ticket"), f.get("pr")) for f in filas}, {("T-1", 1)})
+        self.assertIn("ok", [f["resultado"] for f in filas])
 
 
 @salta_en_rapido
