@@ -213,7 +213,9 @@ def _sin_copias_de_gestion(entry: dict, sha: str) -> None:
     gestion = Path(entry["gestion"]).resolve()
     if gestion == Path(entry["project"]).resolve():
         return
-    copias = [p for p in _cambiados(entry, sha) if (gestion / p).is_file()]
+    blob = lambda *a: git(entry["project"], *a)  # COPIA-POR-HASH (M-4220): copia = misma ruta y mismo contenido
+    copias = [p for p in _cambiados(entry, sha)
+              if (gestion / p).is_file() and blob("ls-tree", "--object-only", sha, "--", p) == blob("hash-object", str(gestion / p))]
     if copias:
         raise ValueError("la rama trae copias de archivos de gestión: " + ", ".join(copias[:5]) +
                          ". Los reportes y capturas viven solo en gestión; sácalos de la rama con git rm.")
