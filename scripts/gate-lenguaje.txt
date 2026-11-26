@@ -5,4 +5,4 @@ scripts/dw/registro.py 31
 scripts/dw/entrega.py 6
 scripts/dw/fallos.py 7
 scripts/dw/fases.py 2
-scripts/gate_cola.py 4
+scripts/gate_cola.py 3
