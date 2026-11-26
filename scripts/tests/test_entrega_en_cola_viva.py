@@ -125,14 +125,14 @@ class EntregaEnColaVivaTest(unittest.TestCase):
         entrada = self.registro("ped-1")
         self.en_cola(pid="ped-otro")
         self.assertEqual(wake_nucleo.estado_pedido(entrada, self.root), "terminal")
-        self.assertIsNone(lanzar._rechazo_entrega_en_cola(
+        self.assertIsNone(wake_nucleo._rechazo_entrega_en_cola(
             self.root, self.candidato("OTRO")))
 
     def test_cola_de_registro_no_da_vida(self):
         entrada = self.registro("ped-1")
         self.en_cola(tipo="registro")
         self.assertEqual(wake_nucleo.estado_pedido(entrada, self.root), "terminal")
-        self.assertIsNone(lanzar._rechazo_entrega_en_cola(self.root, self.candidato()))
+        self.assertIsNone(wake_nucleo._rechazo_entrega_en_cola(self.root, self.candidato()))
 
     # --- cuando la entrega termina, sigue la regla de hoy ---
 
@@ -146,7 +146,7 @@ class EntregaEnColaVivaTest(unittest.TestCase):
         self.sesiones_vivas.add("ses-ped-1")
         with mock.patch.object(inbox, "devs_procesados", return_value=set()):
             self.assertEqual(wake_nucleo.estado_pedido(entrada, self.root), "vivo")
-        self.assertIsNone(lanzar._rechazo_entrega_en_cola(self.root, self.candidato()))
+        self.assertIsNone(wake_nucleo._rechazo_entrega_en_cola(self.root, self.candidato()))
 
     def test_recibo_no_reabre_la_cola(self):
         entrada = self.registro("ped-1")
