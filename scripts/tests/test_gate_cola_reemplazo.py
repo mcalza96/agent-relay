@@ -112,6 +112,7 @@ class RojoCacheTest(ColaBase):
                 "resultado": "rojo", "fallos": ["tests.test_x"], "sha": "7" * 40}
         with mock.patch.object(dw_entrega, "pedido_vivo"), \
              mock.patch.object(dw_gate, "git", side_effect=self._git), \
+             mock.patch.object(dw_gate, "con_main", side_effect=lambda p, sha: sha), \
              mock.patch.object(dw_gate, "_filas_gate", return_value=[roja]), \
              mock.patch.object(dw_gate, "_registrar_gate") as registrar, \
              mock.patch.object(dw_gate, "_gate_registro") as registro:
@@ -130,6 +131,7 @@ class RojoCacheTest(ColaBase):
                 "resultado": "rojo", "fallos": ["tests.test_x"]}
         with mock.patch.object(dw_entrega, "pedido_vivo"), \
              mock.patch.object(dw_gate, "git", side_effect=self._git), \
+             mock.patch.object(dw_gate, "con_main", side_effect=lambda p, sha: sha), \
              mock.patch.object(dw_gate, "_filas_gate", return_value=[roja]), \
              mock.patch.object(dw_gate, "_registrar_gate"), \
              mock.patch.object(dw_gate, "_gate_registro", return_value="arbol-rojo") as registro, \
