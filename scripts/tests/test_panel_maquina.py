@@ -2,8 +2,8 @@
 
 Candados del ticket: dos gestiones falsas registradas muestran los dos
 proyectos y la memoria libre de la fila de carga más nueva; con una gestión el
-texto de `relay panel <gestion> --una-vez` no cambia; un refresco del panel de
-máquina cuesta menos de 2× el de un proyecto (sin lector nuevo de carga);
+texto de `relay panel <gestion> --una-vez` no cambia; el refresco de máquina no
+agrega lecturas (conteo determinista de aperturas del lector, no `cpu_ms`);
 sin productor dice CIEGO y el panel es solo vista.
 """
 import ast
@@ -24,7 +24,7 @@ sys.path.insert(0, os.path.join(HERE, ".."))
 import panel       # noqa: E402
 import pulso       # noqa: E402
 import registros   # noqa: E402
-from test_panel import AHORA, Base   # noqa: E402
+from test_panel import AHORA, Base, AbridorContado   # noqa: E402
 
 # Texto literal de `panel.render(foto, 120, nombre="gestion", cada=2.0)` sobre
 # la fixture de `test_panel.Base` DESPUÉS de PANEL-ANCHO, con el CPU del pie
@@ -222,25 +222,33 @@ class SinCambiosTest(BaseMaquina):
         self.assertEqual(sin_cpu, UNA_GESTION)
 
     def test_refresco_de_maquina_no_cuesta_el_doble_que_un_proyecto(self):
-        """Mismo método en ambos lados: `_cpu_ms` de un refresco, sin lector nuevo."""
+        """Conteo determinista de lecturas, no milisegundos de CPU.
+
+        Rojo sin el fix: si `PanelMaquina.refresco` agregara un lector nuevo de
+        la misma gestión, las aperturas del doble crecen y el candado cae sin
+        depender de la carga de la máquina. `cpu_ms` sigue en la salida, pero
+        ningún test lo compara.
+        """
         self.fixtures()
         self.una()  # una gestión: la máquina no debe agregar una segunda lectura
-        for _ in range(3):  # calienta importaciones y cursores
-            panel.Panel(self.gestion, ahora=AHORA).refresco()
-            panel.PanelMaquina(casa=self.casa, ahora=AHORA).refresco()
-        proyecto = min(panel.Panel(self.gestion, ahora=AHORA).refresco()[
-            "costo"]["cpu_ms"] for _ in range(7))
-        maquina = min(panel.PanelMaquina(casa=self.casa, ahora=AHORA).refresco()[
-            "costo"]["cpu_ms"] for _ in range(7))
-        self.assertGreater(proyecto, 0)
-        self.assertLess(maquina, 2 * proyecto,
-                        f"máquina {maquina} ms vs proyecto {proyecto} ms")
+        abrir_proyecto = AbridorContado()
+        panel.Panel(self.gestion, abrir=abrir_proyecto, ahora=AHORA).refresco()
+        self.assertGreater(abrir_proyecto.aperturas, 0)
 
-        self.dos()  # dos gestiones: tampoco debe doblar el costo
-        dos = min(panel.PanelMaquina(casa=self.casa, ahora=AHORA).refresco()[
-            "costo"]["cpu_ms"] for _ in range(7))
-        self.assertLess(dos, 2 * proyecto,
-                        f"dos gestiones {dos} ms vs proyecto {proyecto} ms")
+        abrir_maquina = AbridorContado()
+        panel.PanelMaquina(casa=self.casa, abrir=abrir_maquina,
+                           ahora=AHORA).refresco()
+        self.assertLessEqual(abrir_maquina.aperturas, abrir_proyecto.aperturas,
+                             f"una gestión {abrir_maquina.aperturas} aperturas vs "
+                             f"proyecto {abrir_proyecto.aperturas} aperturas")
+
+        self.dos()  # dos gestiones: tampoco debe duplicar la lectura
+        abrir_dos = AbridorContado()
+        panel.PanelMaquina(casa=self.casa, abrir=abrir_dos,
+                           ahora=AHORA).refresco()
+        self.assertLess(abrir_dos.aperturas, 2 * abrir_proyecto.aperturas,
+                        f"dos gestiones {abrir_dos.aperturas} aperturas vs "
+                        f"proyecto {abrir_proyecto.aperturas} aperturas")
 
     def test_diez_refrescos_dejan_el_arbol_byte_a_byte(self):
         self.fixtures()
