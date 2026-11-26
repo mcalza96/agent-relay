@@ -174,24 +174,52 @@ def _en_main_conjunto(sha: str, project: str, ascendientes: _Ascendientes) -> bo
     return sha.lower() in conjunto
 
 
-def en_main(datos: dict) -> bool:
-    """¿El commit del recibo es ancestro del `origin/main` local? Sin fetch.
-
-    Dentro de `con_ascendientes` consulta el conjunto de ancestros del repo
-    (una sola lectura de git por evaluación); fuera de él mantiene el
-    `merge-base --is-ancestor` de siempre para las llamadas aisladas.
-    """
-    sha, project = datos.get("commit"), datos.get("project")
-    if not isinstance(sha, str) or not SHA_RE.fullmatch(sha) or not project:
-        return False
-    # Los dobles de los tests unitarios apuntan a rutas sin git: ni subprocess
-    # ni red. Si no hay repo, la entrega no está en main (fail-closed).
-    if not os.path.exists(os.path.join(project, ".git")):
+def _sha_en_main(sha, project: str) -> bool:
+    if not isinstance(sha, str) or not SHA_RE.fullmatch(sha):
         return False
     ascendientes = _ASCENDIENTES.get()
     if ascendientes is not None:
         return _en_main_conjunto(sha, project, ascendientes)
     return _en_main_merge_base(sha, project)
+
+
+def _fusion_sin_aporte(sha, project: str) -> bool:
+    """La entrega fusionada con `origin/main` deja el tree de main: ya no aporta nada."""
+    if not isinstance(sha, str) or not SHA_RE.fullmatch(sha):
+        return False
+    try:
+        fusion = subprocess.run(["git", "-C", project, "merge-tree", "--write-tree", "origin/main", sha],
+                                capture_output=True, text=True, timeout=30)
+        if fusion.returncode != 0:
+            return False
+        main = subprocess.run(["git", "-C", project, "rev-parse", "origin/main^{tree}"],
+                              capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    arbol = fusion.stdout.split("\n", 1)[0].strip()
+    return main.returncode == 0 and bool(arbol) and arbol == main.stdout.strip()
+
+
+def en_main(datos: dict) -> bool:
+    """¿El recibo ya está puesto en `origin/main` local? Sin fetch. Único predicado.
+
+    RECIBO-CERRADO-DERIVA: puesto si el cierre verificado lo cerró (comprobó la
+    integración antes de escribir), si su `commit` o su `integrado` es ancestro
+    de main (el commit pudo reescribirse al reubicarse), o si su fusión con main
+    deja el tree de main (entrega vacía sobre algo ya integrado).
+    Dentro de `con_ascendientes` usa el conjunto ya leído (una lectura por evaluación).
+    """
+    from dw.nucleo import FINAL, SIN_ENTREGA  # perezoso: dw.nucleo no importa status
+    if datos.get("status") in FINAL - SIN_ENTREGA:
+        return True
+    project = datos.get("project")
+    # Los dobles de los tests unitarios apuntan a rutas sin git: ni subprocess
+    # ni red. Si no hay repo, la entrega no está en main (fail-closed).
+    if not project or not os.path.exists(os.path.join(project, ".git")):
+        return False
+    return (_sha_en_main(datos.get("commit"), project)
+            or _sha_en_main(datos.get("integrado"), project)
+            or _fusion_sin_aporte(datos.get("commit"), project))
 
 
 _indice_recibos = ContextVar("status_indice_recibos", default=None)
@@ -630,9 +658,7 @@ def _diferencias(gr: str, root: str) -> list[tuple[str, str, list[str], str, str
                 if all(re.fullmatch(r"-+", c.strip()) for c in celdas):
                     continue
                 ticket = celdas[0].split(" ", 1)[0]
-                escrito = estado_de(celdas[3])
-                if escrito in MANUALES:
-                    continue
+                escrito = estado_de(celdas[3])  # returned caducado incluido: decide estado_derivado
                 derivado = estado_derivado(ticket, gr, root, indice, celda=celdas[3])
                 if derivado == escrito:
                     continue
