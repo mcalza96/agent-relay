@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
-"""Entrada del plugin de OpenCode: solo lo propio de este harness.
+"""Lo propio del harness de OpenCode para el núcleo del lanzador.
 
-La política (cola, tick, cupo, recibo, CLI con sesión propia y detach) vive en
-`scripts/lanzar.py`. Aquí solo están las lecturas de la base de OpenCode y la
-reconciliación de sus claims: la reconciliación se inyecta en el núcleo al
-cargarse y el `main` del plugin delega en él. No hay aquí ninguna función de
+PLUGIN-NO-LANZA: el plugin ya no invoca este adapter; el tick lo corre el fondo
+único (`scripts/barrido.py`) sobre el núcleo de `scripts/lanzar.py`. Aquí solo
+quedan las lecturas de la base de OpenCode y la reconciliación de sus claims,
+que se inyectan en el núcleo al cargarse. No hay aquí ninguna función de
 política. El harness por defecto (`PROPIO`) vive en el núcleo desde CUPO-REAL
 (una sola fuente, igual en todo proceso): este adapter ya no lo inyecta.
+
+El `if __name__ == "__main__"` se conserva para invocaciones a mano y para el
+candado TICK-MODULO-UNICO, no como entrada del plugin.
 """
 from __future__ import annotations
 
@@ -120,6 +123,6 @@ nucleo._reconcile_claims = _reconcile_claims
 if __name__ == "__main__":
     sys.exit(nucleo.main(sys.argv[1:]))
 else:
-    # Entrada del plugin: `import lanzar` desde esta ruta y desde scripts/
-    # debe devolver el mismo módulo de política (parches y tests existentes).
+    # `import lanzar` desde esta ruta y desde scripts/ debe devolver el mismo
+    # módulo de política (parches y tests existentes), ahora sin el plugin.
     sys.modules[__name__] = nucleo
