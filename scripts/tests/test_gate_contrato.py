@@ -17,6 +17,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 from xml.etree import ElementTree
 
 HERE = Path(__file__).resolve().parent
@@ -76,6 +77,16 @@ class ContratoEcoFalsoTest(unittest.TestCase):
             self.assertEqual(done.returncode, 0, done.stderr)
             self.assertTrue((Path(tmp) / "resultados.xml").is_file())
 
+    def _assert_resultados(self, junit, nombres, bueno, malo):
+        """Los mismos asserts para el ecosistema falso y para el adapter."""
+        casos = {c.get("name"): c for c in ElementTree.parse(junit).iter("testcase")}
+        self.assertEqual(set(casos), nombres)
+        for caso in casos.values():
+            self.assertTrue(caso.get("classname"))
+            self.assertTrue(caso.get("time"))
+        self.assertIsNone(casos[bueno].find("failure"))
+        self.assertIsNotNone(casos[malo].find("failure"))
+
     @lento('gate real sobre ecosistema falso: corre el runner sh y lee el JUnit')
     def test_resultados(self):
         import dw.contrato as contrato
@@ -85,13 +96,27 @@ class ContratoEcoFalsoTest(unittest.TestCase):
             done = self.corre_gate(estados["completa"]["valores"]["gate"])
             self.assertEqual(done.returncode, 0, done.stderr)
             junit = Path(tmp) / estados["resultados"]["valores"]["junit"]
-            casos = {c.get("name"): c for c in ElementTree.parse(junit).iter("testcase")}
-            self.assertEqual(set(casos), {"ejemplo_ok", "ejemplo_falla"})
-            for caso in casos.values():
-                self.assertTrue(caso.get("classname"))
-                self.assertTrue(caso.get("time"))
-            self.assertIsNone(casos["ejemplo_ok"].find("failure"))
-            self.assertIsNotNone(casos["ejemplo_falla"].find("failure"))
+            self._assert_resultados(junit, {"ejemplo_ok", "ejemplo_falla"},
+                                    "ejemplo_ok", "ejemplo_falla")
+
+    @lento('mismo caso resultados contra el adapter de unittest')
+    def test_resultados_con_el_adapter(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "test_ejemplo.py").write_text(
+                "import unittest\n"
+                "class T(unittest.TestCase):\n"
+                "    def test_ejemplo_ok(self): pass\n"
+                "    def test_ejemplo_falla(self): self.fail('boom')\n", encoding="utf-8")
+            sys.path.insert(0, str(SCRIPTS.parent / "adapters" / "gate"))
+            import python_unittest
+            junit = Path(tmp) / "resultados.xml"
+            argv = [str(SCRIPTS.parent / "adapters" / "gate" / "python_unittest.py"),
+                    "correr", "--junit", str(junit), "--", "test_ejemplo"]
+            with patch.object(sys, "argv", argv), \
+                 patch.object(python_unittest.os, "getcwd", return_value=tmp):
+                self.assertEqual(python_unittest._main(), 1)
+            self._assert_resultados(junit, {"test_ejemplo_ok", "test_ejemplo_falla"},
+                                    "test_ejemplo_ok", "test_ejemplo_falla")
 
 
 class ContratoPendienteTest(unittest.TestCase):
