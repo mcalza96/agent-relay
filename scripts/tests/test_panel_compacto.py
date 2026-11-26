@@ -141,6 +141,38 @@ class CompactoTest(unittest.TestCase):
         self.assertEqual(texto.count("CIEGO:carga"), 4)
         self.assertTrue(all(estilo.ancho_visible(x) <= 80 for x in lineas))
 
+    def test_suites_del_proyecto_es_la_cola_no_el_evento_de_carga(self):
+        """Enmienda 2 (M-1540): 3 `corriendo` y 0 procesos de suite dan 3."""
+        import datetime
+        import json
+        import tempfile
+        import pulso
+        import registros
+
+        ahora = datetime.datetime(2026, 11, 26, 15, 30,
+                                  tzinfo=datetime.timezone.utc)
+        with tempfile.TemporaryDirectory() as gestion:
+            os.makedirs(os.path.join(gestion, ".sesiones"))
+            os.makedirs(os.path.join(gestion, "inbox", ".lanzar"))
+            with open(registros.ruta(gestion, "gate-cola"), "w",
+                      encoding="utf-8") as f:
+                for n in range(3):
+                    f.write(json.dumps({"id": f"ped-{n}", "ticket": f"T-{n}",
+                                        "estado": "corriendo"}) + "\n")
+            with open(registros.ruta(gestion, "carga"), "w",
+                      encoding="utf-8") as f:
+                f.write(json.dumps({"ts": ahora.isoformat(), "devs": 0,
+                                    "suites": 0, "carga_1m": 0.0}) + "\n")
+
+            foto = pulso.foto(gestion, ahora=ahora)
+            self.assertEqual(foto["ahora"]["carga"]["suites"], 0)  # sin procesos
+            self.assertEqual(foto["ahora"]["carga"]["suites_cola"], 3)
+            resumen = panel._resumen({"nombre": "app", "gestion": gestion,
+                                      "foto": foto})
+            self.assertEqual(resumen["suites"], 3)
+            texto = "\n".join(panel._bloque_proyectos([resumen], 120, PLANO))
+            self.assertIn("suites 3", texto)
+
 
 if __name__ == "__main__":
     unittest.main()

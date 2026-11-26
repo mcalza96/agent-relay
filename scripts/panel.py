@@ -219,7 +219,9 @@ def _resumen(detalle: dict) -> dict:
         "nombre": detalle["nombre"],
         "gestion": detalle["gestion"],
         "devs": carga["devs"],
-        "suites": carga["suites"],
+        # Enmienda 2: el proyecto cuenta pedidos `corriendo` de su cola; la
+        # fila AHORA sigue mostrando el `suites` del evento de carga.
+        "suites": carga.get("suites_cola", carga["suites"]),
         "atascos": sum(len(v) for v in foto["ahora"]["atascos"].values()
                        if isinstance(v, list)),
         "prs_espera": _prs_en_espera(detalle["gestion"]),
