@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import datetime
 import fcntl
-import glob
 import json
 import os
 from pathlib import Path
@@ -16,6 +15,7 @@ import gestion
 import inbox
 import relay
 import umbrales
+from dw.nucleo import FINAL, recibos as leer_recibos
 from dw.transicion import escribir_estado
 
 REPOSITORY = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*")
@@ -235,17 +235,11 @@ def _minutos_iso(texto: str, today: datetime.datetime) -> float | None:
     return (today - momento).total_seconds() / umbrales.SEG_POR_MIN
 
 
-# SOLAPE-SIN-HISTORIA: estados de recibo que cierran la vida del pedido. Un
-# nombre de línea se reusa (calidad se cerró con PR 327 y se reabrió para
-# PANEL-VIVO): el pedido viejo de la línea cerrada es historia, no trabajo en curso.
-RECIBO_FINAL = frozenset({"closed", "descartado", "superseded", "dropped"})
-
-
 def pedidos_vivos_por_linea(root: str) -> dict[str, list[dict]]:
     """Única unión `launch_records` × nombre de línea, con pedidos vivos.
 
     Un registro cuenta solo si su pedido sigue vivo. Con recibo, basta que su
-    `status` no sea final (`RECIBO_FINAL`). Sin recibo, rige UN SOLO criterio,
+    `status` no sea final (`FINAL`). Sin recibo, rige UN SOLO criterio,
     la MISMA fuente del cupo (`lanzables._activos`):
     `vivo_para(estado_pedido(entry, root), cupo=True)`. Ese predicado ya cubre
     el arranque (pedido lanzado, sin fila de sesión aún: `activas` lo cuenta)
@@ -273,7 +267,7 @@ def pedidos_vivos_por_linea(root: str) -> dict[str, list[dict]]:
                 con_recibo = True
             except (OSError, ValueError):
                 pass  # recibo ilegible: no se demuestra vida final, rige el dev
-        if isinstance(recibo, dict) and recibo.get("status") in RECIBO_FINAL:
+        if isinstance(recibo, dict) and recibo.get("status") in FINAL:
             continue
         # Sin recibo, «el dev corre» lo decide UN solo predicado: el cupo.
         # `estado_pedido` ya mira la sesión/claim del arranque; el worktree no
@@ -363,12 +357,7 @@ def lineas_quietas(root: str, today: datetime.datetime, db,
         pr_linea = linea.get('pr')
         if isinstance(pr_linea, int) and not isinstance(pr_linea, bool):
             prs_linea.add(pr_linea)
-        for path in glob.glob(os.path.join(root, '.lanzar', '*.delivery')):
-            try:
-                with open(path, encoding='utf-8') as f:
-                    recibo = json.load(f)
-            except (OSError, ValueError):
-                continue
+        for _pid, recibo, path in leer_recibos(root):
             if recibo.get('linea') != nombre and recibo.get('id') not in tickets:
                 continue
             pid = recibo.get('id')
@@ -387,11 +376,11 @@ def lineas_quietas(root: str, today: datetime.datetime, db,
                 prs_linea.add(pr_recibo)
             if recibo.get('status') == 'delivered' and not recibo.get('linea_integrada'):
                 sin_integrar = (recibo.get('commit') or recibo.get('pr_head') or '')[:12]
-            if recibo.get('status') in ('closed', 'superseded', 'descartado') and recibo.get('fecha'):
+            if recibo.get('status') in FINAL and recibo.get('fecha'):
                 edad = _minutos_iso(recibo['fecha'], today)
             else:
                 try:
-                    edad = (today.timestamp() - os.path.getmtime(path)) / umbrales.SEG_POR_MIN
+                    edad = (today.timestamp() - path.stat().st_mtime) / umbrales.SEG_POR_MIN
                 except OSError:
                     edad = None
             if edad is not None and edad >= 0:
@@ -476,11 +465,11 @@ def _pending_closures(repo: str, root: Path, name: str, gracia_min: float | None
         done = []
     if gracia_min is None:
         gracia_min = umbrales.leer(repo)["gracia_cierre_min"]
-    for path in sorted((root/'.lanzar').glob('*.delivery')):
+    ilegibles: list = []
+    for _pid, data, path in leer_recibos(str(root), ilegibles):
         try:
-            data = json.loads(path.read_text())
             request = path.stem
-            if (not isinstance(data, dict) or data.get('id') != request
+            if (data.get('id') != request
                     or Path(data.get('project', '')).resolve() != Path(repo).resolve()
                     or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]*', request)):
                 raise ValueError('identidad de entrega inválida')
@@ -537,6 +526,8 @@ def _pending_closures(repo: str, root: Path, name: str, gracia_min: float | None
             yield token, text, None
         except (OSError, ValueError, KeyError, TypeError, AttributeError, ImportError) as exc:
             yield None, None, f'Cierre {path.name}: no verificable; se conserva: {exc}'
+    for path in ilegibles:
+        yield None, None, f'Cierre {path.name}: no verificable; se conserva: JSON ilegible'
 
 
 def scan(repo: str) -> list[str]:
