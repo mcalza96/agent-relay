@@ -45,8 +45,8 @@ class GateFueraCandadoTest(fixtures.DevWorktreeFixture, unittest.TestCase):
             return head
 
         # GATE-COLA: el gate corre en el worker, no en registrar-pr.
-        # GATE-DOS-NIVELES: el registro corre la suite completa directo con
-        # `gate()` (ya no pasa por `_gate_registro`, que es de la entrega).
+        # SUITE-AL-MERGEAR: el registro pasa por `_gate_registro` (selección);
+        # el doble cae a `gate()` porque aquí el gate no es reescribible.
         self.pr_number, self.pr_sha, self.pr_branch = 1, sha, e["branch"]
         self.approve_head(1, sha)
         with patch.object(dw_gate, "gate", side_effect=gate_lento):
@@ -74,8 +74,8 @@ class GateFueraCandadoTest(fixtures.DevWorktreeFixture, unittest.TestCase):
             return head
 
         # GATE-COLA: la revalidación corre en el worker; el fallo queda en el
-        # pedido, no levanta en registrar-pr. El gate doblado es `gate()` (completa
-        # del registro), no `_gate_registro` (ese es de la entrega).
+        # pedido, no levanta en registrar-pr. El doble cae a `gate()` desde
+        # `_gate_registro` (selección del registro, sin gate reescribible).
         self.pr_number, self.pr_sha, self.pr_branch = 1, sha, e["branch"]
         self.approve_head(1, sha)
         with patch.object(dw_gate, "gate", side_effect=gate_que_mueve_head):

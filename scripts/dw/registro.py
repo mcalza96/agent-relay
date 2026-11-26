@@ -427,8 +427,8 @@ def _autosincronizar(root: str, entry: dict, pr: int, observado: dict) -> dict:
 def _solapado_con_otro_pr(root: str, entry: dict, project: str, pr: int, head: str, main: str) -> tuple | None:
     """(otro_pr, [archivos]) si otro PR abierto toca los mismos archivos, o None (punto 7.2).
 
-    Evita gates perdidos en paralelo; un `gh` por candidato + diffs por
-    merge-base, sin suites. La propia línea y lo cerrado no bloquean.
+    Un `gh` y diffs por candidato, sin suites. No bloquean la propia línea, lo cerrado ni
+    un registro viejo (head registrado ≠ head actual; si no, PR 422↔424 se trababan).
     """
     import pr_watch
     try:
@@ -460,7 +460,7 @@ def _solapado_con_otro_pr(root: str, entry: dict, project: str, pr: int, head: s
         solape = sorted(propios & {l for l in git(
             project, "diff", "--name-only", "--no-renames",
             base_otra, identidad["pr_head"]).splitlines() if l.strip()})
-        if solape:
+        if solape and data.get("pr_head") in (None, identidad["pr_head"]):
             return otro, solape
 
 
@@ -863,8 +863,8 @@ def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: boo
                                     data.get("pr_head") or data.get("commit"))
     if reutilizado is not None:
         # Entrega verde + sync limpia (o árbol ya verde): no corre suite; la
-        # fila `cache` cita el gate de origen. La red de lo indirecto es la
-        # suite completa de este registro. Se completa en el mismo proceso.
+        # fila `cache` cita el gate de origen. La red de lo indirecto la cubre
+        # la completa de mergear. Se completa en el mismo proceso.
         _registrar_gate(entry["project"], reutilizado)
         reciente = pr_watch.pull_identity(entry["project"], pr)
         return completar(root, request_id, pr=pr, observado=observado, data=data,

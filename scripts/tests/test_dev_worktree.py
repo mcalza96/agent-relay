@@ -750,8 +750,8 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         self.skill.assert_called_once()  # al día también trae la skill al día
 
     def test_merge_pr_no_llama_a_gate_ni_rojo(self):
-        # Punto 4, candado fino: la fase de merge (_merge_pr) no llama a gate
-        # ni a _rojo_sin_fix aunque se le espíe con mocks.
+        # SUITE-AL-MERGEAR: la fase de merge corre la completa sobre el head
+        # revisado (una vez; el reuso por árbol lo hace gate()), sin rojo.
         e = self.launch(); sha = self.commit(e)
         dw_entrega.deliver(str(self.root), e['id'], sha, e['directory'])
         self.register_pr(e, sha)
@@ -765,16 +765,16 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
             return json.dumps({'state': 'MERGED' if merges else 'OPEN',
                                'mergeCommit': {'oid': self.git('rev-parse', 'main')} if merges else None})
         self.gh_extra = gh_extra
-        with patch.object(dw_cierre, 'gate',
-                          side_effect=AssertionError('_merge_pr no corre el gate')) as gate, \
+        with patch.object(dw_cierre, 'gate', return_value=sha) as gate, \
                 patch.object(dw_cierre, '_rojo_sin_fix',
                              side_effect=AssertionError('_merge_pr no corre el rojo')) as rojo:
             fusionado = dw_cierre._merge_pr(str(self.project), 1, lambda: sha, ticket='T-1')
         self.assertEqual(len(merges), 1)
         self.assertEqual(self.git('rev-parse', 'main'), fusionado)
-        gate.assert_not_called()
+        gate.assert_called_once()
+        self.assertEqual((gate.call_args[0][1], gate.call_args[1]['etapa']), (sha, 'mergear'))
         rojo.assert_not_called()
-        self.skill.assert_not_called()  # sin post_merge no hay post: ni gate ni skill
+        self.skill.assert_not_called()  # sin post_merge no hay post: ni skill
 
     def test_mergear_atrasado_sin_solape_mergea_sin_regate(self):
         # MERGE-SIN-REGATE candado 1: main avanzó en archivos que el PR no
@@ -811,12 +811,13 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
                                'mergeCommit': {'oid': self.git('rev-parse', 'main')} if merges else None})
         self.gh_extra = gh_extra
         with patch.object(dw_cierre, 'sync_main'), \
-                patch.object(dw_cierre, 'gate', side_effect=AssertionError('omitido: sin gate')) as gate, \
+                patch.object(dw_cierre, 'gate', return_value=sha) as gate, \
                 patch.object(dw_cierre, '_rojo_sin_fix', side_effect=AssertionError('omitido: sin rojo')) as rojo:
             result = dw_cierre.mergear(str(self.root), None, 1, str(self.database))
         self.assertEqual(result['status'], 'closed')
         self.assertEqual(len(merges), 1)
-        gate.assert_not_called()
+        gate.assert_called_once()  # la completa se pide; gate() reusa el árbol ya verde
+        self.assertEqual(gate.call_args[1]['etapa'], 'mergear')
         rojo.assert_not_called()
         self.assertEqual((self.base / 'gate.log').read_text().split(), [sha])  # sin gate nuevo
         sesiones = self.root.parent / '.sesiones' / 'gates.jsonl'
@@ -856,9 +857,9 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
     def test_mergear_atrasado_con_solape_mergea_con_regate(self):
         # PR-ATRASADA-SIN-REBOTE punto 1 (reemplaza al rechazo con solape):
         # main tocó el mismo archivo que el PR (sin conflicto de texto) →
-        # el mergear manual corre el regate incremental y mergea, sin suites
-        # completas y sin re-registrar. La fila mergear-total queda en
-        # (ok, solapamiento, requerido).
+        # el mergear manual corre el regate incremental y mergea, sin
+        # re-registrar; la completa se pide en el chokepoint de merge. La fila
+        # mergear-total queda en (ok, solapamiento, requerido).
         lineas = [f'linea {i}\n' for i in range(10)]
         (self.project / 'comun.txt').write_text(''.join(lineas))
         self.git('add', 'comun.txt')
@@ -885,7 +886,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
             return head
         with patch.object(dw_cierre, 'sync_main'), \
                 patch.object(dw_cierre, '_gate_regate', side_effect=regate), \
-                patch.object(dw_cierre, 'gate', side_effect=AssertionError('solape: sin gate')) as gate, \
+                patch.object(dw_cierre, 'gate', return_value=sha) as gate, \
                 patch.object(dw_cierre, '_rojo_sin_fix', side_effect=AssertionError('solape: sin rojo')) as rojo:
             result = dw_cierre.mergear(str(self.root), None, 1, str(self.database))
             # GATE-COLA: el regate se encola; el worker lo completa y mergear retoma el cierre.
@@ -898,7 +899,8 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         self.assertEqual(len(merges), 1)
         self.assertEqual(len(regates), 1)
         self.assertEqual(regates[0][0], 'solapamiento')
-        gate.assert_not_called()
+        gate.assert_called_once()  # completa tras el regate, una sola vez
+        self.assertEqual(gate.call_args[1]['etapa'], 'mergear')
         rojo.assert_not_called()
         sesiones = self.root.parent / '.sesiones' / 'gates.jsonl'
         totales = [json.loads(linea) for linea in sesiones.read_text().splitlines()
@@ -936,7 +938,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
             return head
         with patch.object(dw_cierre, 'sync_main'), \
                 patch.object(dw_cierre, '_gate_regate', side_effect=regate), \
-                patch.object(dw_cierre, 'gate', side_effect=AssertionError('compartidos: sin gate')) as gate, \
+                patch.object(dw_cierre, 'gate', return_value=sha) as gate, \
                 patch.object(dw_cierre, '_rojo_sin_fix', side_effect=AssertionError('compartidos: sin rojo')) as rojo:
             result = dw_cierre.mergear(str(self.root), None, 1, str(self.database))
             # GATE-COLA: el regate se encola; el worker lo completa y mergear retoma el cierre.
@@ -949,7 +951,8 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         self.assertEqual(len(merges), 1)
         self.assertEqual(len(regates), 1)
         self.assertEqual(regates[0][0], 'compartidos')
-        gate.assert_not_called()
+        gate.assert_called_once()  # completa tras el regate, una sola vez
+        self.assertEqual(gate.call_args[1]['etapa'], 'mergear')
         rojo.assert_not_called()
         sesiones = self.root.parent / '.sesiones' / 'gates.jsonl'
         totales = [json.loads(linea) for linea in sesiones.read_text().splitlines()
@@ -1132,26 +1135,25 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
                          ('ok-incremental', 'incremental', ['test_foo']))
 
     def test_registro_siempre_completo_aunque_diff_de_un_modulo(self):
-        # GATE-DOS-NIVELES (invierte QTEST-6 paso 8): el registro corre la
-        # suite completa aunque el diff sea de un módulo; la selectividad vive
-        # en la entrega.
+        # SUITE-AL-MERGEAR (invierte GATE-DOS-NIVELES): el registro corre la
+        # selección de la entrega sobre el head exacto; la completa en mergear.
         self._proyecto_descubrimiento()
         e, sha = self._entrega_solo_py()
-        with patch.object(dw_gate, '_gate_incremental',
-                          side_effect=AssertionError('registro: suite completa')) as inc, \
+        with patch.object(dw_gate, 'gate',
+                          side_effect=AssertionError('registro: suite completa')) as completa, \
              patch.object(dw_registro, '_rojo_sin_fix', return_value=None):
             vigente = self.register_pr(e, sha)
-        inc.assert_not_called()
+        completa.assert_not_called()
         self.assertEqual(vigente['pr_head'], sha)
-        completas = [f for f in self._filas_gate()
-                     if f.get('sha') == sha and f.get('etapa') is None]
-        self.assertEqual(len(completas), 1)
-        self.assertEqual((completas[0]['resultado'], completas[0]['modo']),
-                         ('ok', 'completa'))
+        inc = [f for f in self._filas_gate()
+               if f.get('sha') == sha and f.get('etapa') == 'incremental']
+        self.assertEqual(len(inc), 1)
+        self.assertEqual((inc[0]['resultado'], inc[0]['modo']),
+                         ('ok-incremental', 'incremental'))
 
     def test_registro_completo_aunque_main_avance_con_ajeno(self):
-        # Main avanzó con algo ajeno y la rama lo trajo: el registro sigue
-        # corriendo la suite completa (la selección solo vive en la entrega).
+        # Main avanzó con algo ajeno y la rama lo trajo: el registro corre la
+        # selección sobre el head ya sincronizado; la completa queda en mergear.
         self._proyecto_descubrimiento()
         e, _ = self._entrega_solo_py()
         (self.project / 'ajeno.txt').write_text('ajeno\n')
@@ -1160,17 +1162,17 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         self.git('push', '-q', 'origin', 'main')
         self.git('merge', '-q', '--no-edit', 'origin/main', repo=e['directory'])
         head = self.git('rev-parse', 'HEAD', repo=e['directory'])
-        with patch.object(dw_gate, '_gate_incremental',
-                          side_effect=AssertionError('registro: suite completa')) as inc, \
+        with patch.object(dw_gate, 'gate',
+                          side_effect=AssertionError('registro: suite completa')) as completa, \
              patch.object(dw_registro, '_rojo_sin_fix', return_value=None):
             vigente = self.register_pr(e, head)
-        inc.assert_not_called()
+        completa.assert_not_called()
         self.assertEqual(vigente['pr_head'], head)
-        completas = [f for f in self._filas_gate()
-                     if f.get('sha') == head and f.get('etapa') is None]
-        self.assertEqual(len(completas), 1)
-        self.assertEqual((completas[0]['resultado'], completas[0]['modo']),
-                         ('ok', 'completa'))
+        inc = [f for f in self._filas_gate()
+               if f.get('sha') == head and f.get('etapa') == 'incremental']
+        self.assertEqual(len(inc), 1)
+        self.assertEqual((inc[0]['resultado'], inc[0]['modo']),
+                         ('ok-incremental', 'incremental'))
 
     def test_seleccion_gate_solo_importadores_directos(self):
         # Paso 8: el cierre transitivo elegía 60 de 71 archivos. test_baz importa

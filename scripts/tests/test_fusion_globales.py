@@ -1,7 +1,7 @@
 """Candado FUSION-GLOBALES-R2: los CANDADO_GLOBAL corren sobre la fusión head↔main.
 
 Dos ramas verdes por separado pueden romper un candado global al fundirse.
-`_merge_pr` no corre suites (punto 4), pero `_candados_globales_fusion` corre
+`_merge_pr` corre la completa (SUITE-AL-MERGEAR); `_candados_globales_fusion` corre
 SOLO los módulos marcados CANDADO_GLOBAL sobre la fusión, antes del push, en
 el camino al-día y en el sin-regate. Todo con dobles (protocolo-tests M-49):
 `dw_cierre.git`, `_ancestor`, `_previa_fusion`, `_via_sin_regate`,
@@ -110,6 +110,7 @@ class FusionGlobalesTest(unittest.TestCase):
             patch.object(dw_cierre, "_via_sin_regate",
                          return_value=(True, self.otra, "")),
             patch.object(dw_cierre, "_traer_revision", return_value=None),
+            patch.object(dw_cierre, "gate", return_value=self.head),
             patch.object(dw_cierre, "_candados_borrados", return_value=None),
             patch.object(dw_cierre, "_correr_en_temporal", side_effect=self._correr),
             patch.object(dw_cierre, "_stems_globales",
