@@ -341,37 +341,32 @@ def _reencolar(gestion: str, pedido: dict) -> dict:
 
 
 def reclamar_huerfanos(gestion: str) -> list:
-    """Pedidos corriendo con dueno muerto: interrumpido + re-encola una vez.
-
-    Solo re-encola si el pedido no es ya un re-encolado (una sola vez).
-    Devuelve [(id, estado_final)].
-    """
+    """Corriendo con dueno muerto: cosecha el veredicto que el hijo dejó (GATE-COSECHA:
+    un gate terminado no se repite) o interrumpido + re-encola una vez. [(id, estado)]."""
     from pid_vivo import pid_vivo
-    hechos = []
+    muertos, cosechados = [], []
     with _bloqueo(gestion):
         pedidos = _leer(gestion)
         for p in pedidos:
-            if p.get("estado") != "corriendo":
-                continue
             dueno = p.get("dueno") or 0
-            if dueno and pid_vivo(dueno):
+            if p.get("estado") != "corriendo" or (dueno and pid_vivo(dueno)):
                 continue
-            p["estado"] = "interrumpido"
-            p["fin"] = _ahora_iso()
-            p["motivo"] = "worker muerto a mitad de corrida"
-            hechos.append((p.get("id"), "interrumpido"))
-        if hechos:
-            _escribir(gestion, pedidos)
-    for pid, _ in hechos:
+            if (v := _veredicto_hijo(gestion, p)): cosechados.append((dict(p), *v)); continue
+            p.update(estado="interrumpido", fin=_ahora_iso(), motivo="worker muerto a mitad de corrida")
+            muertos.append(p.get("id"))
+        if muertos: _escribir(gestion, pedidos)
+    hechos = [(pid, "interrumpido") for pid in muertos]
+    for p, estado, detalle in cosechados:  # fuera del bloqueo: _terminar lo toma
+        _terminar(gestion, p["id"], estado, {"detalle": detalle} if detalle else None)
+        if p.get("root"): _avisar(p["root"], p, estado, p.get("sha") or "")
+        hechos.append((p["id"], estado))
+    for pid in muertos:
         original = next((p for p in _leer(gestion) if p.get("id") == pid), None)
-        if original is None:
-            continue
+        if original is None: continue
         if original.get("reencolado"):
             _avisar(original.get("root") or "", original, "interrumpido",
                     original.get("sha") or "", original.get("motivo") or "muerto")
-        else:
-            nuevo = _reencolar(gestion, original)
-            hechos.append((nuevo["id"], "encolado"))
+        else: hechos.append((_reencolar(gestion, original)["id"], "encolado"))
     return hechos
 
 
@@ -796,12 +791,17 @@ def _correr_hijo(gestion: str, pedido: dict) -> tuple:
     proc = subprocess.Popen([sys.executable, os.path.abspath(__file__),
                              "ejecutar", gestion, pedido["id"]])
     proc.wait()
+    return _veredicto_hijo(gestion, pedido) or ("error", f"hijo {proc.pid}: sin veredicto")
+
+
+def _veredicto_hijo(gestion: str, pedido: dict) -> tuple | None:
+    """(estado, detalle) que el hijo dejó en ESTA corrida (mtime ≥ inicio), o None."""
     ruta = os.path.join(_sesiones(gestion), f"gate-resultado-{pedido['id']}.json")
     try:
+        if os.path.getmtime(ruta) < (pedido.get("inicio_ts") or 0): return None
         with open(ruta, encoding="utf-8") as f: res = json.load(f)
         return res["estado"], res.get("detalle", "")
-    except (OSError, ValueError, KeyError) as exc:
-        return "error", f"hijo {proc.pid}: {exc}"
+    except (OSError, ValueError, KeyError): return None
 
 
 def _ejecutar_hijo(gestion: str, pedido_id: str) -> None:
@@ -862,9 +862,9 @@ def drenar(gestiones: list[str], *, fondo: bool = True) -> list:
             while True:
                 colas = {g: _leer(g) for g in gestiones}
                 actual = _head_skill_instalada()
-                if (_HEAD_SKILL_IMPORT is not None and actual is not None
-                        and actual != _HEAD_SKILL_IMPORT): break
-                while len(futuros) < n:
+                vieja = (_HEAD_SKILL_IMPORT is not None and actual is not None
+                         and actual != _HEAD_SKILL_IMPORT)  # GATE-COSECHA: no reclama, cosecha lo que corre
+                while not vieja and len(futuros) < n:
                     pend = [g for g in gestiones if g not in fallidas
                             and any(p["estado"] == "encolado" for p in colas[g])]
                     if not pend: break

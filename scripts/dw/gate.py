@@ -1069,6 +1069,8 @@ def _via_sin_regate(project: str, number: int, revisado: str, main: str, gate_sh
     g = _gate_base_de(project, number, gate_sha or revisado)
     if g is None:
         return False, "sin-gate", "sin gate registrado para este head"
+    if not _ancestor(project, g, revisado):  # SYNC-SOLO-CONFLICTO: head atrasado gateado con
+        g = git(project, "merge-base", g, revisado)  # gate_base=main; G = el main que contiene
     if not _ancestor(project, g, main) or not _ancestor(project, g, revisado):
         return False, "sin-gate", "el main del gate ya no es ancestro"
     base = git(project, "merge-base", main, revisado)
