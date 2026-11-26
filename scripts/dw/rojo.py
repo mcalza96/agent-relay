@@ -338,7 +338,7 @@ def _carga_del_pr(project: str, base: str, head: str, salida: str) -> list:
         return []
     try:
         diff = _g.git(project, "diff", "--name-only", "--no-renames",
-                      "--diff-filter=AM", base, head).splitlines()
+                      "--diff-filter=AM", f"{base}...{head}").splitlines()
     except ValueError:
         return []
     agregados = {Path(l.strip()).stem for l in diff if l.strip().endswith(".py")}

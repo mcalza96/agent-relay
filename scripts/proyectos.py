@@ -20,6 +20,7 @@ import plistlib
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from xml.sax.saxutils import escape
 
@@ -54,6 +55,32 @@ def ruta(casa: str | None = None) -> str:
 
 def ruta_estado(casa: str | None = None) -> str:
     return os.path.join(base(casa), ESTADO)
+
+
+def _es_temporal(ruta: str) -> bool:
+    """¿Vive `ruta` en el temporal del sistema (carpeta de tests)?
+
+    Los temporales de `tempfile` y los de `/tmp` son los que la suite crea y
+    olvida; son exactamente los que inchaban el registro real (REGISTRO-SIN-
+    TEMPORALES). Se compara por realpath para no confundir `/tmp` con su
+    destino real en macOS (`/private/tmp`).
+    """
+    real = os.path.realpath(os.path.abspath(ruta))
+    temporales = {os.path.realpath(tempfile.gettempdir()),
+                  os.path.realpath("/tmp")}
+    for temporal in temporales:
+        try:
+            if os.path.commonpath([real, temporal]) == temporal:
+                return True
+        except ValueError:
+            continue
+    return False
+
+
+def _es_registro_real(casa: str | None = None) -> bool:
+    """¿Apunta `casa` al registro real del dueño (`~/.agent-relay`)?"""
+    destino = os.path.realpath(os.path.dirname(ruta(casa)))
+    return destino == os.path.realpath(os.path.expanduser("~/.agent-relay"))
 
 
 def _secciones(casa: str | None = None) -> tuple[dict, set]:
@@ -120,12 +147,16 @@ def registrar(repo: str, gestion: str | None = None,
     Sin gestión explícita se resuelve la que el repo declara; si no
     declara ninguna, el registro queda pendiente de ella pero el repo
     igual entra (el fondo lo salta con una línea hasta que declare).
+    El registro real no acepta carpetas temporales: `relay init` desde un
+    test no deja entradas. Un `casa` explícito (doble de los candados) sí.
     """
     repo = os.path.realpath(os.path.abspath(repo))
     if gestion is None:
         gestion = _gestion_de(repo)
     else:
         gestion = os.path.realpath(os.path.abspath(gestion))
+    if _es_registro_real(casa) and (_es_temporal(repo) or _es_temporal(gestion)):
+        return repo
     regs = leer(casa)
     regs[repo] = {"repo": repo, "gestion": gestion}
     destino = ruta(casa)
@@ -164,13 +195,21 @@ def gestiones(casa: str | None = None) -> list:
 
     El fondo drena la cola del gate de cada gestion registrada; la gestion es
     la del registro, no se deduce del repo. Best-effort: una gestion que no
-    existe se salta sin ruido (no hay cola que drenar ahi).
+    existe se salta sin ruido (no hay cola que drenar ahi). En el registro
+    real se saltan las entradas cuyo repo es temporal (las que deja la
+    suite): no deben repartir el cupo del lanzador. El temporal se mira en
+    el repo, no en la gestion: la gestion viva del worktree del gate tambien
+    vive bajo TMPDIR y si se filtrara por su ruta se perderia del cupo.
     """
+    real = _es_registro_real(casa)
     vistas = set()
     for entry in lista(casa):
         gestion = entry.get("gestion")
-        if gestion and os.path.isdir(gestion):
-            vistas.add(os.path.realpath(gestion))
+        if not gestion or not os.path.isdir(gestion):
+            continue
+        if real and _es_temporal(entry.get("repo", "")):
+            continue
+        vistas.add(os.path.realpath(gestion))
     return sorted(vistas)
 
 

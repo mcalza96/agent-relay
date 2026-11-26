@@ -12,6 +12,7 @@ import subprocess
 from urllib.parse import quote, urlsplit
 
 import gestion
+import roles
 import inbox
 import relay
 import umbrales
@@ -109,11 +110,11 @@ def _pulls(repo: str, expected: str) -> tuple[str, list[dict]]:
 
 
 def _already_delivered(root: Path, token: str) -> bool:
-    if any(token in message.text for message in inbox.messages(str(root), 'PO')):
+    if any(token in message.text for message in inbox.messages(str(root), roles.po(str(root)))):
         return True
     for path in (root/'archivo').glob('*.md'):
         match = inbox.ARCHIVED.fullmatch(path.name)
-        if match and match.group('pm') == 'PO':
+        if match and match.group('pm') == roles.po(str(root)):
             if any(token in message.text for message in inbox.parse(path.read_text())):
                 return True
     return False
@@ -567,7 +568,7 @@ def scan(repo: str) -> list[str]:
                     seen.add(token)
                     escribir_estado(str(path), {'notified': sorted(seen)})
                     continue
-                mid = inbox.send(str(root), 'PO', 'pr-watch',
+                mid = inbox.send(str(root), roles.po(str(root)), 'pr-watch',
                     f"[encargo] PR listo para revisión: {pr['html_url']} — {pr['title']}. "
                     f"HEAD {sha}. Revisa checks y evidencia, prepara localhost y explica los cambios "
                     f"si es revisable en navegador. Este aviso no autoriza el merge. {token}")
@@ -581,7 +582,7 @@ def scan(repo: str) -> list[str]:
                 if token in seen:
                     continue
                 if not _already_delivered(root, token):
-                    mid = inbox.send(str(root), 'PO', 'pr-watch', '[encargo] ' + message)
+                    mid = inbox.send(str(root), roles.po(str(root)), 'pr-watch', '[encargo] ' + message)
                     done.append(f'Cierre pendiente: PO avisado ({mid}) {token}')
                 else:
                     done.append(f'Cierre pendiente: aviso previo recuperado {token}')

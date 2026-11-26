@@ -913,7 +913,7 @@ def _tests_del_pr(project: str, base: str, head: str) -> list:
     para un solo diff neto (igual que `_candados_borrados`).
     """
     diff = git(project, "diff", "--name-only", "--no-renames", "--diff-filter=AM",
-               base, head).splitlines()
+               f"{base}...{head}").splitlines()
     candidatos = sorted(p for p in diff if ES_TEST.search(p) and not ES_SOPORTE.search(p))
     if not candidatos:
         return []
@@ -928,7 +928,7 @@ def _modulos_unittest(project: str, rutas: list) -> list:
 
 def _solo_prosa(project: str, base: str, head: str) -> bool:
     """True si el diff base..head solo toca prosa (.md)."""
-    cambiados = [l.strip() for l in git(project, "diff", "--name-only", "--no-renames", base, head).splitlines()
+    cambiados = [l.strip() for l in git(project, "diff", "--name-only", "--no-renames", f"{base}...{head}").splitlines()
                  if l.strip()]
     return bool(cambiados) and all(ES_PROSA.search(p) for p in cambiados)
 
@@ -1069,6 +1069,8 @@ def _via_sin_regate(project: str, number: int, revisado: str, main: str, gate_sh
     g = _gate_base_de(project, number, gate_sha or revisado)
     if g is None:
         return False, "sin-gate", "sin gate registrado para este head"
+    if not _ancestor(project, g, revisado):  # SYNC-SOLO-CONFLICTO: head atrasado gateado con
+        g = git(project, "merge-base", g, revisado)  # gate_base=main; G = el main que contiene
     if not _ancestor(project, g, main) or not _ancestor(project, g, revisado):
         return False, "sin-gate", "el main del gate ya no es ancestro"
     base = git(project, "merge-base", main, revisado)

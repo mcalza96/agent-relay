@@ -187,8 +187,8 @@ class AsistenteDuenoTest(unittest.TestCase):
                         dest = nodo.args[1]
                     else:
                         dest = None
-                    if (isinstance(dest, ast.Constant) and dest.value == "claude"):
-                        hallados.append(f"{os.path.relpath(ruta, SCRIPTS)}: destino 'claude'")
+                    if (isinstance(dest, ast.Constant) and dest.value in ("claude", "PO")):
+                        hallados.append(f"{os.path.relpath(ruta, SCRIPTS)}: destino {dest.value!r}")
                 for nodo in arbol.body:
                     if (isinstance(nodo, ast.Assign)
                             and any(isinstance(t, ast.Name) and t.id.isupper()

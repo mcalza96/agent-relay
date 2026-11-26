@@ -741,7 +741,7 @@ def check_y_archivar(repo: str, root: str) -> list[str]:
         print(f"inbox check: {exc}", file=sys.stderr)
     salidas: list[str] = []
     try:
-        for linea in archivar.archive(repo, tables=False):
+        for linea in archivar.archive(repo, tables=True):
             wake_nucleo.log(root, "archivo", linea)
             salidas.append(linea)
     except (Exception, SystemExit):
@@ -961,9 +961,8 @@ def main(argv: list[str] | None = None) -> int:
     if not argv or any(a.startswith("-") for a in argv):
         print("uso: barrido.py [--fondo | --kick <buzon> | <repo> ...]", file=sys.stderr)
         return 2
-    # Un plist por máquina con lista de repos (BARRIDO-MAQUINA): en serie.
-    for repo in argv:
-        print("\n".join(barrer(repo)) or "sin buzones con mensajes sin leer")
+    import barrido_maquina  # BARRIDO-MAQUINA: una pasada con cuota por proyecto
+    print("\n".join(barrido_maquina.barrer_maquina(argv)) or "sin proyectos con trabajo")
     return 0
 
 

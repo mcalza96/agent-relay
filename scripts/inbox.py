@@ -76,9 +76,9 @@ def now() -> str:
     return datetime.datetime.now().astimezone().strftime(FMT)
 
 def path_of(root: str, pm: str) -> str:
-    if not NAME.match(pm):
-        raise ValueError(f"bad mailbox name {pm!r}: use the PM's name, e.g. PM-ui")
-    return os.path.join(root, f"{pm}.md")
+    if not NAME.match(pm): raise ValueError(f"bad mailbox name {pm!r}: use the PM's name, e.g. PM-ui")
+    import roles  # PO-ALIAS: «PO» es el rol, no un buzón; lo ocupa quien diga la configuración
+    return os.path.join(root, f"{roles.po(root) if pm == roles.PO_POR_DEFECTO else pm}.md")
 
 def parse(text: str) -> list[Message]:
     found = []

@@ -92,7 +92,7 @@ def _alertas_margen(repo: str, topes: dict[str, int], archivos: set[str]) -> lis
     return alertas
 
 
-def _integrados_en_linea(root: str, tickets, lineas) -> set[str]:
+def _integrados_en_linea(root: str, tickets, lineas, indice=None) -> set[str]:
     """Tickets con recibo `linea_integrada` en alguna de `lineas`, si sigue open.
 
     La fila del predecesor llega a closed recién al merge a main: mientras tanto
@@ -114,7 +114,7 @@ def _integrados_en_linea(root: str, tickets, lineas) -> set[str]:
             continue
         integrados |= {t for t in tickets
                        if any(r.get("linea") == linea and r.get("linea_integrada")
-                              for _, r, _ in recibos(t, root))}
+                              for _, r, _ in recibos(t, root, indice))}
     return integrados
 
 
@@ -127,7 +127,7 @@ def _linea_llena(root: str, nombre: str) -> bool:
 def _lanzables_y_oportunidades_datos(filas: list[tuple[str, str, list[str]]],
                                      root: str | None = None, lineas=(),
                                      *, entry: dict | None = None,
-                                     gestion: str | None = None):
+                                     gestion: str | None = None, indice=None):
     """Mapa comun de tickets: por_ticket + cerrados (filas closed y integrados en línea).
 
     PREDECESOR-EN-LINEA: el conjunto `cerrados` se amplía solo con los
@@ -147,7 +147,7 @@ def _lanzables_y_oportunidades_datos(filas: list[tuple[str, str, list[str]]],
     if root:
         # PREDECESOR-EN-LINEA: el mismo conjunto `cerrados`, ampliado solo para
         # las líneas abiertas que se pasan. Sin línea, queda la regla de hoy.
-        cerrados |= _integrados_en_linea(root, por_ticket, lineas)
+        cerrados |= _integrados_en_linea(root, por_ticket, lineas, indice)
     return por_ticket, cerrados
 
 
@@ -198,9 +198,22 @@ def _activos(root: str) -> int:
 
 
 def _evaluar_sin_cupo(gestion: str) -> list[dict]:
-    """Motivos sin cupo: None = lanzable salvo por el cupo.
+    """Motivos sin cupo: una sola lectura de recibos para toda la evaluación.
 
-    La usan `lanzables` y `_tiene_demanda`; sin `puede_lanzar`, sin recursión."""
+    La usan `lanzables` y `_tiene_demanda`; sin `puede_lanzar`, sin recursión.
+    El índice se comparte con `estado_derivado` (vía `_filas_status`) y se pasa
+    explícito a `_integrados_en_linea` y a `siguiente_parte`.
+    """
+    from dw.nucleo import IndiceRecibos  # perezoso: dw.nucleo no importa lanzables
+    from status import con_indice_recibos  # perezoso: status importa cierre_auto
+
+    indice = IndiceRecibos(os.path.join(gestion, "inbox"))
+    with con_indice_recibos(indice):
+        return _evaluar_con_indice(gestion, indice)
+
+
+def _evaluar_con_indice(gestion: str, indice) -> list[dict]:
+    """El cuerpo de `_evaluar_sin_cupo` sobre el índice ya construido."""
     from inbox import (_empieza, _estado, _filas_status, _lineas_abiertas,
                        mailboxes)  # perezoso: inbox importa lanzables
     from pr_watch import pedidos_vivos_por_linea  # perezoso: pr_watch importa inbox, que importa lanzables
@@ -209,7 +222,7 @@ def _evaluar_sin_cupo(gestion: str) -> list[dict]:
     repo, topes = _topes_de(gestion)
     lineas_abiertas = _lineas_abiertas(root)
     por_ticket, cerrados = _lanzables_y_oportunidades_datos(
-        filas, root, [ln.get("linea") for ln in lineas_abiertas])
+        filas, root, [ln.get("linea") for ln in lineas_abiertas], indice=indice)
     pms = sorted(p for p in set(mailboxes(root)) | set(pm_sessions.registry(root))
                  if pm_sessions.managed(p))
     # Una sola fuente de solape: los Files de los tickets con línea abierta y
@@ -231,7 +244,7 @@ def _evaluar_sin_cupo(gestion: str) -> list[dict]:
                 continue
             for archivo in _archivos_ticket(gestion, t)[1]:
                 solape.setdefault(archivo, {}).setdefault(nombre, set()).add(t)
-    integrados = {nombre: _integrados_en_linea(root, por_ticket, [nombre])
+    integrados = {nombre: _integrados_en_linea(root, por_ticket, [nombre], indice)
                   for nombre in duenos}
 
     resultado = []
@@ -249,7 +262,7 @@ def _evaluar_sin_cupo(gestion: str) -> list[dict]:
             motivo = "sin PM dueño para la lane"
         else:
             import status  # perezoso: status importa cierre_auto
-            siguiente, anterior, dep_parte = status.siguiente_parte(t, gestion, root)
+            siguiente, anterior, dep_parte = status.siguiente_parte(t, gestion, root, indice)
             deps = [d for d in _deps_fila(celdas, t) + dep_parte if d not in cerrados]
             rechazo = _congelado(gestion, archivos, t)
             choque = sorted(archivos & set(solape))

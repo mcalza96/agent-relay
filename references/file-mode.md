@@ -141,7 +141,7 @@ está en main y sus dependencias están cerradas.
 ### PM: verificación, push de rama y PR (pedidos sin línea)
 
 Los pedidos con línea no pasan por aquí: se integran a la línea con `integrar`, la línea se
-pone al día con `linea sincronizar` y el PR se registra con `registrar-pr --linea` (ver «Línea»).
+registra con `registrar-pr --linea` (atrasada con fusión limpia se registra tal cual) (ver «Línea»).
 `registrar-pr --pedido` rechaza un pedido con línea y muestra el comando `--linea` exacto.
 
 El PM comprueba el recibo, el diff y los candados del SHA entregado; no corre la suite a mano
@@ -217,7 +217,7 @@ Los inicios inciertos después de intentar el CLI conservan su reserva y no se r
 ## Línea: una rama y un localhost por PM (obligatoria)
 
 Línea obligatoria (dueño, vía claude M-251.1, PO M-115): el PM integra a sus devs (`integrar`),
-pone la línea al día con main (`linea sincronizar`) y abre UN solo PR ya resuelto por línea; una
+abre UN solo PR por línea (`linea sincronizar` solo si la fusión con main tiene conflicto); una
 línea puede cerrarse con 1 pedido. `registrar-pr --pedido` rechaza un pedido que tiene línea y
 muestra el comando `registrar-pr --linea` exacto; `reubicar` también lo rechaza y deriva a
 `integrar` + `linea sincronizar`. Sin línea quedan los caminos de siempre: entregar → `reubicar`
@@ -248,7 +248,7 @@ dev_worktree.py cerrar inbox/ --linea repost --integrado <SHA-main> --sincroniza
   `git commit`, y repite `integrar`.
 - **Tope: 5 pedidos; mínimo 1.** El PR de la línea se abre al cerrarla o al llegar a 5, lo que ocurra primero;
   `integrar` rechaza el sexto hasta que la línea se cierre (dueño, 2026-11-10).
-- Antes de abrir el PR, `linea sincronizar`. El PR se mergea con **merge commit**: con squash o
+- No sincronices por rutina: `registrar-pr` y `mergear` aceptan la línea atrasada con fusión limpia; `linea sincronizar` solo ante conflicto. El PR se mergea con **merge commit**: con squash o
   rebase los SHA de los devs dejan de estar en main y `cerrar --linea` se niega a cerrar.
 - `cerrar --linea` cierra cada pedido integrado con el gate de siempre y retira el worktree y la
   rama de la línea (vale con 1 pedido integrado). Una entrega no integrada queda abierta y se informa en `sin_integrar`.
