@@ -18,6 +18,7 @@ sys.path.insert(0, str(_AQUI.parent))
 
 from integracion import salta_en_rapido  # noqa: E402
 import repo_base  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 from dw import gate as dw_gate  # noqa: E402
 
 F_INICIAL = "def f(): return 1\n"
@@ -51,6 +52,7 @@ class ClasificacionTest(unittest.TestCase):
 
 
 @salta_en_rapido
+@lento('fixture git real con worktree temporal y unittest anidado')
 class RojoConSoporteTest(unittest.TestCase):
     """Fixture git real: el head cambia `tests/__init__.py` y agrega un test que depende de él."""
 
