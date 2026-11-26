@@ -2,6 +2,7 @@
 """Lectura de fallos del gate: salida unittest y reportes JUnit (lector único)."""
 from __future__ import annotations
 
+import json
 import os
 import re
 import xml.etree.ElementTree as ET
@@ -47,6 +48,55 @@ def _fallos_unittest(salida: str) -> list | None:
 
 
 JUNIT_TOPE_BYTES = 20 * 1024 * 1024
+
+
+def tiempos(ruta: str) -> dict[str, list[float]]:
+    """Historial de tiempos en ms por id, desde un JUnit o desde un JSONL.
+
+    Lector único de tiempos (GATE-JUNIT-FALLOS), hermano del lector de fallos:
+    toma `time` de cada `testcase` (segundos) o `ms` de cada fila del JSONL que
+    escribe el cronómetro. El id `archivo::test` conserva el archivo y el test.
+    Nunca lanza: lo que no se puede leer simplemente no aporta tiempos.
+    """
+    historial: dict[str, list[float]] = {}
+    try:
+        if str(ruta).endswith(".xml"):
+            for caso in ET.parse(ruta).getroot().iter("testcase"):
+                try:
+                    ms = round(float(caso.get("time", 0) or 0) * 1000, 3)
+                except (TypeError, ValueError):
+                    continue
+                id_test = caso.get("name") or "?"
+                if caso.get("classname"):
+                    id_test = f"{caso.get('classname')}::{id_test}"
+                historial.setdefault(id_test, []).append(ms)
+        elif os.path.isfile(ruta):
+            with open(ruta, encoding="utf-8") as f:
+                for linea in f:
+                    try:
+                        fila = json.loads(linea)
+                        id_test, ms = fila["id"], float(fila["ms"])
+                    except (ValueError, KeyError, TypeError):
+                        continue
+                    historial.setdefault(id_test, []).append(ms)
+    except (OSError, ET.ParseError, ValueError):
+        return {}
+    return historial
+
+
+def _registrar_tiempos(ruta: str, corrida: dict[str, list[float]]) -> None:
+    """Anexa al JSONL los tiempos de una corrida, sin cambiar el veredicto."""
+    if not corrida:
+        return
+    try:
+        os.makedirs(os.path.dirname(ruta), exist_ok=True)
+        with open(ruta, "a", encoding="utf-8") as f:
+            for id_test, valores in corrida.items():
+                for ms in valores:
+                    f.write(json.dumps({"id": id_test, "ms": ms},
+                                       ensure_ascii=False) + "\n")
+    except OSError:
+        pass
 
 
 def _leer_junit_xml(ruta: str, test_max_s: float = 0) -> tuple:
@@ -130,6 +180,18 @@ def _leer_junit(temporal: str, relativo: str, project: str) -> tuple:
         tope_txt = str(int(test_max_s)) if float(test_max_s) == int(test_max_s) else str(test_max_s)
         detalle = ", ".join(f"{d['nombre']} ({d['segundos']:.1f} s)" for d in resumen["lentos"])
         avisos.append(f"{len(resumen['lentos'])} tests sobre {tope_txt} s: {detalle}")
+    # TIEMPOS-JUNIT (solo aviso): el mismo lector acumula los tiempos del
+    # JUnit en el JSONL hermano de `gates.jsonl`; `frontera` juzga la mediana
+    # de las últimas 5 corridas. Ningún fallo aquí cambia el veredicto.
+    try:
+        import frontera
+        import gestion
+        ruta = os.path.join(gestion.raiz_gestion(project), ".sesiones", frontera.DURACIONES)
+        corrida = tiempos(os.path.join(temporal, relativo))
+        _registrar_tiempos(ruta, corrida)
+        avisos.extend(frontera.avisos_tiempo(tiempos(ruta), project))
+    except Exception:
+        pass
     return resumen, avisos
 
 
