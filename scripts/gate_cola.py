@@ -1,24 +1,17 @@
 #!/usr/bin/env python3
-"""Cola visible de gates (GATE-COLA F1): encolar sin bloquear, el fondo drena por prioridad.
+"""Cola visible de gates: encolar sin bloquear; solo el fondo drena por prioridad.
 
-`entregar`, `registrar-pr` y el regate de `mergear` encolan en
-`<gestion>/.sesiones/gate-cola.jsonl` y vuelven de inmediato. Cada pedido se
-corre en su propio proceso hijo (`ejecutar <gestion> <id>`), hasta
-`gate_concurrencia` a la vez; el padre solo cosecha `(estado, detalle)`,
-llama a `_terminar`/`_avisar` y reclama el siguiente, sin barrera por lotes.
-`suite_semaforo` se borro, no convive.
+`entregar`, `registrar-pr` y el regate de `mergear` encolan en `<gestion>/.sesiones/
+gate-cola.jsonl` y vuelven. Cada pedido corre en su hijo (`ejecutar <gestion> <id>`)
+hasta `gate_concurrencia`; el padre cosecha `(estado, detalle)`, llama a `_terminar`/
+`_avisar` y reclama el siguiente, sin barrera por lotes.
 
-Prioridad (una sola tabla: `NIVEL`): merge > registro > entrega, `bug`
-primero. Sin duplicados: el mismo (sha, etapa) vivo devuelve el pedido
-existente. Al terminar, la fila de `gates.jsonl` y el aviso al PM dueno salen
-del mismo punto, sin otra ronda PO-PM.
-
-Dos niveles (SUITE-AL-MERGEAR): entrega y registro = seleccion sobre el head
-exacto; la completa corre en mergear. No hay gate post-merge.
-
-Turno unico (SUITE-UNA-VEZ, M-121/M-122): la completa la corre solo el gate,
-una vez por arbol; `con_turno` el tope, `reclamar_turno` el guard manual. Un
-pedido con dueno muerto queda `interrumpido` y se re-encola una vez. Solo stdlib aqui.
+`NIVEL` es la unica tabla de prioridad (merge > registro > entrega, `bug` primero);
+sin duplicados por (sha, etapa) vivo; fila de `gates.jsonl` y aviso salen del mismo punto.
+Dos niveles (SUITE-AL-MERGEAR): entrega y registro = seleccion sobre el head exacto,
+la completa en mergear, sin gate post-merge. Turno unico (SUITE-UNA-VEZ): la completa
+la corre solo el gate, una vez por arbol; `con_turno` el tope, `reclamar_turno` el guard.
+Un pedido con dueno muerto queda `interrumpido` y se re-encola una vez. Solo stdlib.
 """
 from __future__ import annotations
 
@@ -833,8 +826,11 @@ def _ejecutar_hijo(gestion: str, pedido_id: str) -> None:
         json.dump({"estado": estado, "detalle": detalle}, f)
 
 
-def drenar(gestiones: list[str]) -> list:
+def drenar(gestiones: list[str], *, fondo: bool = True) -> list:
     """Drena en continuo: un hijo por pedido, sin barrera entre pedidos."""
+    from drenaje_fondo import rechazar
+    if not rechazar(fondo):
+        return []
     import barrido
     import umbrales
     try: intervalo = max(0.05, float(umbrales.leer().get("vigia_intervalo_s", 5)))
@@ -900,8 +896,8 @@ def drenar(gestiones: list[str]) -> list:
     return hechos
 
 
-def avanzar(gestion: str) -> list:
-    return drenar([gestion])
+def avanzar(gestion: str, *, fondo: bool = True) -> list:
+    return drenar([gestion], fondo=fondo)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -912,6 +908,9 @@ def main(argv: list[str] | None = None) -> int:
     if len(argv) != 2 or argv[0] != "avanzar":
         print("uso: gate_cola.py avanzar <gestion> | ejecutar <gestion> <id>",
               file=sys.stderr)
+        return 2
+    from drenaje_fondo import es_fondo, rechazar
+    if not rechazar(es_fondo()):
         return 2
     for pid, estado in avanzar(argv[1]):
         print(f"{pid} {estado}")
