@@ -235,6 +235,21 @@ def _record_session_locked(root: str, entry: dict, sid: str) -> None:
         pass
 
 
+def _adapter_propio() -> None:
+    """Carga una vez el lanzar.py del harness PROPIO para que inyecte su reconciliación.
+
+    TICK-CARGA-ADAPTER (2026-11-26): desde PLUGIN-NO-LANZA el fondo importa el
+    núcleo sin pasar por el adapter y cada tick moría con NameError.
+    """
+    if "_reconcile_claims" in globals():
+        return
+    import importlib.util
+    sys.modules.setdefault("lanzar_nucleo", sys.modules[__name__])  # el adapter inyecta en esta copia
+    spec = importlib.util.spec_from_file_location(
+        "lanzar_" + PROPIO, os.path.join(ADAPTERS, PROPIO, "lanzar.py"))
+    spec.loader.exec_module(importlib.util.module_from_spec(spec))
+
+
 def try_launch_one(root: str, opencode_bin: str | None = None, runner=None, db_path: str | None = None, project: str | None = None, cuota_vista=None) -> str | None:
     """Reserva bajo candado; ejecutar y esperar al CLI nunca retiene ese candado."""
     if not os.path.isdir(root):
@@ -249,6 +264,7 @@ def try_launch_one(root: str, opencode_bin: str | None = None, runner=None, db_p
         nombre = os.path.basename(path)[len(wake_nucleo.CUOTA_PREFIJO):]
         wake_nucleo.reanudar_cuota(root, nombre)
     cuota_vista = cuota_vista if cuota_vista is not None else set()
+    _adapter_propio()
     with inbox.launch_lock(root):
         _reconcile_claims(root, db_path)
         gcount, active = wake_nucleo.vivos_en(root, db_path=db_path)
