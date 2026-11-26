@@ -771,22 +771,20 @@ def _instalar_registrador() -> None:
     _REGISTRADOR_INSTALADO = True
 
 
-def _ejecutar_con_turno(pedido: dict) -> tuple:
+def _ejecutar_con_turno(pedido: dict, arranque=None) -> tuple:
     """Un pedido corre con un turno del tope unico (nunca dos suites a la vez)."""
     with con_turno():
         _instalar_registrador()
         _RECURSOS.antes, _RECURSOS.inicio = _uso_children(), time.monotonic()
+        if arranque is not None: arranque.set()
         try:
             return _ejecutar(pedido)
         finally:
             _RECURSOS.antes = None
 
 
-# FONDO-RECARGA (R2): la foto del HEAD de la skill se toma al importar este
-# modulo, que es cuando el proceso carga el codigo. `avanzar` la compara antes
-# de reclamar cada lote: si la skill cambio, devuelve lo hecho y el proceso
-# termina (launchd lo relanza con el codigo nuevo en <=120 s). Sin execv, sin
-# recargar modulos y nunca a mitad de un gate: el lote en curso termina.
+# FONDO-RECARGA (R2): foto del HEAD al importar; `drenar` la compara antes de
+# cada lote, sin execv ni recarga a mitad de un gate (launchd relanza en <=120 s).
 def _head_skill_instalada() -> str | None:
     """HEAD de la skill instalada ahora; None si no se puede leer.
 
@@ -816,79 +814,43 @@ def _head_skill_instalada() -> str | None:
 _HEAD_SKILL_IMPORT = _head_skill_instalada()
 
 
-def avanzar(gestion: str) -> list:
-    """Procesa la cola hasta vaciarla; devuelve [(id, estado)].
+def _correr(lote: list[tuple[str, dict]]) -> list:
+    pedidos = [p for _, p in lote]
+    arranque = threading.Event()
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(pedidos)) as pool:
+        primero = pool.submit(_ejecutar_con_turno, pedidos[0], arranque)
+        arranque.wait()
+        resto = [pool.submit(_ejecutar_con_turno, p) for p in pedidos[1:]]
+        resultados = [primero.result()] + [f.result() for f in resto]
+    hechos = []
+    for (g, pedido), (estado, detalle) in zip(lote, resultados):
+        final = _terminar(g, pedido["id"], estado,
+                          {"detalle": detalle} if detalle else None)
+        if pedido.get("root"):
+            _avisar(pedido["root"], pedido, estado, pedido.get("sha") or "")
+        hechos.append((pedido["id"], (final or {}).get("estado", estado)))
+    return hechos
 
-    Un solo drenador por gestion: si otro proceso ya drena, imprime quien lo
-    hace y sale sin reclamar nada. Con el candado libre, drena igual que hoy.
-    Punto de entrada del worker y de los tests: reclama por prioridad, corre
-    (hasta `gate_concurrencia` a la vez) y al terminar deja la fila de siempre
-    en gates.jsonl (la escribe el gate), marca el pedido y avisa al PM.
 
-    FONDO-RECARGA: antes de reclamar cada lote compara el HEAD actual con la
-    foto del import. Si cambio, devuelve lo hecho sin reclamar mas: el proceso
-    termina y launchd lo relanza con el codigo nuevo.
-    """
-    with _drenador(gestion) as dueno:
-        if dueno is None:
-            return []
-        reclamar_huerfanos(gestion)
-        hechos = []
-        n = _concurrencia()
-        while True:
-            actual = _head_skill_instalada()
-            if (_HEAD_SKILL_IMPORT is not None and actual is not None
-                    and actual != _HEAD_SKILL_IMPORT):
-                return hechos
-            lote = []
-            for _ in range(n):
-                pedido = _reclamar(gestion)
-                if pedido is None:
-                    break
-                lote.append(pedido)
-            if not lote:
-                return hechos
-            if len(lote) == 1:
-                resultados = [_ejecutar_con_turno(lote[0])]
-            else:
-                with concurrent.futures.ThreadPoolExecutor(max_workers=n) as pool:
-                    resultados = list(pool.map(_ejecutar_con_turno, lote))
-            for pedido, (estado, detalle) in zip(lote, resultados):
-                extra = {"detalle": detalle} if detalle else None
-                final = _terminar(gestion, pedido["id"], estado, extra)
-                if pedido.get("root"):
-                    _avisar(pedido["root"], pedido, estado, pedido.get("sha") or "")
-                hechos.append((pedido["id"], (final or {}).get("estado", estado)))
+def _reclamar_lote(gestion: str, tope: int) -> list:
+    reclamar_huerfanos(gestion)
+    return [(gestion, p) for _ in range(tope)
+            if (p := _reclamar(gestion)) is not None]
 
 
 def drenar(gestiones: list[str]) -> list:
-    """Drena en este proceso la cola de cada gestion, una detras de otra.
-
-    Sin worker propio: el drenaje corre en quien llama (el fondo), no lanza
-    `gate_cola.py worker`. Un solo tope global: `avanzar` ya corre hasta
-    `gate_concurrencia` suites a la vez por gestion; al drenar una gestion
-    despues de otra, el proceso nunca tiene mas de `gate_concurrencia` suites
-    en vuelo aunque haya varias gestiones. Best-effort: una gestion rota no
-    tumba el drenaje de las demas.
-
-    VIGIA-MEMORIA (decision del dueno 18:4x): el vigia es un hilo que vive solo
-    mientras `avanzar` corre las suites de esta gestion; muestrea cada
-    `vigia_intervalo_s` con `barrido.muestrear` (una muestra por pasada) y se
-    detiene al terminar. Sin alias, sin wrapper y sin proceso propio.
-    """
-    import threading
+    """Un lote comun por ronda; las suites corren con los drenadores tomados."""
     import barrido
     import umbrales
-
     try:
         intervalo = max(0.05, float(umbrales.leer().get("vigia_intervalo_s", 5)))
     except (TypeError, ValueError):
         intervalo = 5.0
-    hechos = []
-    for gestion in gestiones:
+    hechos, vigias = [], []
+    for g in gestiones:
         parar = threading.Event()
 
-        def _vigia(gestion=gestion, parar=parar):
+        def _vigia(gestion=g, parar=parar):
             while not parar.wait(intervalo):
                 try:
                     barrido.muestrear(gestion)
@@ -897,15 +859,51 @@ def drenar(gestiones: list[str]) -> list:
 
         hilo = threading.Thread(target=_vigia, name="vigia-memoria", daemon=True)
         hilo.start()
-        try:
-            hechos.extend(avanzar(gestion))
-        except Exception as exc:
-            print(f"aviso: no se pudo drenar la cola de {gestion}: {exc}",
-                  file=sys.stderr)
-        finally:
-            parar.set()
-            hilo.join(timeout=intervalo)
+        vigias.append((parar, hilo))
+    with contextlib.ExitStack() as pila:
+        for parar, hilo in vigias:
+            pila.callback(hilo.join, intervalo)
+            pila.callback(parar.set)
+        if any(pila.enter_context(_drenador(g)) is None for g in gestiones):
+            return hechos
+        ruta = os.path.join(gestiones[0], ".sesiones", "gate-turno-rota.json")
+        inicio = 0
+        with contextlib.suppress(OSError, ValueError, TypeError, AttributeError):
+            with open(ruta, encoding="utf-8") as f:
+                inicio = int(json.load(f).get("vuelta", 0))
+        n, vuelta = _concurrencia(), 0
+        while True:
+            colas = {g: _leer(g) for g in gestiones}
+            pend = [g for g in gestiones if any(p["estado"] == "encolado" for p in colas[g])]
+            if not pend: break
+            actual = _head_skill_instalada()
+            if (_HEAD_SKILL_IMPORT is not None and actual is not None
+                    and actual != _HEAD_SKILL_IMPORT):
+                break
+            orden = sorted(pend, key=lambda g: (
+                any(p["estado"] == "corriendo" for p in colas[g]),
+                (gestiones.index(g) - inicio - vuelta) % len(gestiones)))
+            lote = []
+            for g in orden:
+                if len(lote) >= n: break
+                try:
+                    lote.extend(_reclamar_lote(g, max(1, n // len(pend))))
+                except Exception as exc:
+                    print(f"aviso: no se pudo drenar la cola de {g}: {exc}", file=sys.stderr)
+            if not lote: break
+            try:
+                hechos.extend(_correr(lote))
+            except Exception as exc:
+                print(f"aviso: no se pudo correr el lote: {exc}", file=sys.stderr)
+            vuelta += 1
+        with contextlib.suppress(OSError):
+            with open(ruta, "w", encoding="utf-8") as f:
+                json.dump({"vuelta": inicio + 1}, f)
     return hechos
+
+
+def avanzar(gestion: str) -> list:
+    return drenar([gestion])
 
 
 def main(argv: list[str] | None = None) -> int:
