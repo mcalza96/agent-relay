@@ -23,6 +23,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from dw import gate as dw_gate  # noqa: E402
+import _junit_falso  # noqa: E402
 
 SALIDA_VERDE = "Ran 4 tests in 0.002s\n\nOK\n"
 
@@ -47,6 +48,7 @@ class FraccionTest(unittest.TestCase):
         os.makedirs(self.gestion)
         Path(self.project, ".scrum.toml").write_text(
             f'gestion = "{self.gestion}"\n'
+            'junit = "reports/junit.xml"\n'
             'gate = "python3 adapters/gate/python_unittest.py correr --junit reports/junit.xml -- discover -s tests"\n')
         self.gitdir = base / "gitdir"
         self.gitdir.mkdir()
@@ -72,7 +74,7 @@ class FraccionTest(unittest.TestCase):
         with patch.object(dw_gate, "git", side_effect=self._git), \
              patch.object(dw_gate, "_commit", side_effect=lambda p, s: s), \
              patch.object(dw_gate, "_registrar_gate", side_effect=lambda p, f: self.filas.append(f)), \
-             patch.object(dw_gate, "_verificar_gate", return_value=(0, None, SALIDA_VERDE)) as completa, \
+             patch.object(dw_gate, "_verificar_gate", return_value=(0, (_junit_falso.resumen(), []), SALIDA_VERDE)) as completa, \
              patch.object(dw_gate, "_correr_en_temporal",
                           side_effect=AssertionError("incremental: no debe correr la lista de módulos")), \
              patch.object(dw_gate.sys, "stdout", new=io.StringIO()):
@@ -88,7 +90,7 @@ class FraccionTest(unittest.TestCase):
         # 1 de 10 módulos = 0,1 < 0,5: sigue el runner por lista y NO llama al
         # gate completo; la fila sigue siendo `ok-incremental` sin motivo.
         def corre(*_a, **_k):
-            return 0, SALIDA_VERDE, None
+            return 0, SALIDA_VERDE, (_junit_falso.resumen(), [])
 
         with patch.object(dw_gate, "git", side_effect=self._git), \
              patch.object(dw_gate, "_commit", side_effect=lambda p, s: s), \

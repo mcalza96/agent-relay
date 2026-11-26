@@ -43,6 +43,7 @@ SIN = {
 }
 
 TABLA_RENUNCIA = "gate_sin"
+TABLA_PROYECTO = "project"  # JUNIT-TABLA: tabla, no clave; sus claves valen como si fueran raíz
 CLAVES = frozenset(c for claves in CAPACIDADES.values() for c in claves)
 
 
@@ -51,9 +52,12 @@ def leer(proyecto):
     ruta = os.path.join(proyecto, ".scrum.toml")
     try:
         with open(ruta, "rb") as f:
-            return tomllib.load(f)
+            datos = tomllib.load(f)
     except (OSError, tomllib.TOMLDecodeError):
         return {}
+    # JUNIT-TABLA (M-4228): costos declara sus claves bajo [project]; gestion.py siempre las leyó ahí.
+    tabla = datos.get(TABLA_PROYECTO)
+    return {**tabla, **datos} if isinstance(tabla, dict) else datos
 
 
 def estado_declarada(valores):
