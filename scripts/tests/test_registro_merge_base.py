@@ -1,6 +1,6 @@
 """Candado REGISTRO-MERGE-BASE: los diffs de registro van contra el merge-base.
 
-- `_exigir_adapters_en_files` (registro.py) y `_rechazo_congela` (registro.py)
+- `_cambia_matriz_harness` (registro.py) y `_rechazo_congela` (registro.py)
   diffean `base...head` (tres puntos). Con dos puntos, un main que avanzó
   tocando `scripts/harness.py` lo muestra como revertido por la PR y la rechaza
   en falso «sin adapters/*/harness.py en Files» (M-2596, PR #212).
@@ -65,23 +65,21 @@ class RegistroMergeBaseTest(unittest.TestCase):
         # PR atrasada: por merge-base solo tocó docs; main avanzó tocando el puerto.
         with mock.patch.object(dw_registro, "git", side_effect=self.git(["docs/algo.md"])):
             self.assertFalse(
-                dw_registro._exigir_adapters_en_files(self.entry, "/repo", MAIN, HEAD))
+                dw_registro._cambia_matriz_harness("/repo", MAIN, HEAD))
 
-    def test_rechaza_revertido_real_del_puerto(self):
-        # La PR realmente revierte scripts/harness.py y no declara el adapter en Files.
+    def test_revertido_real_del_puerto_corre_la_matriz(self):
+        # FILES-NO-JUEZ: tocar el puerto ya no exige declararlo en Files; corre la matriz D-41.
         with mock.patch.object(dw_registro, "git", side_effect=self.git([PUERTO])):
-            with self.assertRaisesRegex(
-                    ValueError, r"sin adapters/\*/harness\.py en Files"):
-                dw_registro._exigir_adapters_en_files(self.entry, "/repo", MAIN, HEAD)
+            self.assertTrue(dw_registro._cambia_matriz_harness("/repo", MAIN, HEAD))
 
     def test_pasa_adapter_sin_exigir_ticket(self):
         with mock.patch.object(dw_registro, "git", side_effect=self.git([ADAPTER])):
             self.assertTrue(
-                dw_registro._exigir_adapters_en_files(self.entry, "/repo", MAIN, HEAD))
+                dw_registro._cambia_matriz_harness("/repo", MAIN, HEAD))
 
     def test_exige_forma_de_tres_puntos(self):
         with mock.patch.object(dw_registro, "git", side_effect=self.git([])) as g:
-            dw_registro._exigir_adapters_en_files(self.entry, "/repo", MAIN, HEAD)
+            dw_registro._cambia_matriz_harness("/repo", MAIN, HEAD)
         g.assert_called_once_with("/repo", "diff", "--name-only", f"{MAIN}...{HEAD}")
 
     def test_congela_diffea_contra_merge_base(self):

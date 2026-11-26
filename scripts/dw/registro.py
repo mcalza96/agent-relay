@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from pathlib import Path
-import fnmatch
 import json
 import os
 import re
@@ -291,203 +290,15 @@ def _rechazo_congela(entry: dict, project: str, main: str, head: str) -> str | N
     return _congelado(g, archivos, t)
 
 
-def _exigir_adapters_en_files(entry: dict, project: str, base: str, head: str,
-                               *, root: str | None = None) -> bool:
-    # Tres puntos: diff contra el merge-base. Con dos puntos, un main que
-    # avanzó tocando scripts/harness.py lo muestra como revertido por la PR
-    # y la rechaza en falso «sin adapters/*/harness.py en Files» (M-2596).
+def _cambia_matriz_harness(project: str, base: str, head: str) -> bool:
+    """El diff `base...head` toca el puerto o un adapter: corre la matriz D-41.
+
+    Tres puntos: diff contra el merge-base (M-2596). FILES-NO-JUEZ: ya no se exige
+    declarar `adapters/*/harness.py` en el ticket; lo juzga la matriz.
+    """
     cambios = git(project, "diff", "--name-only", f"{base}...{head}").splitlines()
-    toca_puerto = "scripts/harness.py" in cambios
-    toca_adapter = any(re.fullmatch(r"adapters/[^/]+/harness\.py", ruta) for ruta in cambios)
-    if not toca_puerto and not toca_adapter:
-        return False
-    if not toca_puerto:
-        return True
-    from lanzables import _archivos_ticket
-
-    def _declara(e: dict) -> bool:
-        _, archivos = _archivos_ticket(e.get("gestion") or "",
-                                       e.get("ticket") or e["id"].split("--")[0])
-        return "adapters/*/harness.py" in archivos
-
-    linea = entry.get("linea")
-    if linea and root is not None:
-        # LINEA-FILES-PUERTO: en una PR de línea el diff es de toda la línea,
-        # pero la exigencia se evalúa por aporte: solo el ticket cuyo aporte
-        # toca scripts/harness.py necesita declararlo. El aporte es el diff
-        # base...commit de su entrega (igual que `_cambiados` en entrega).
-        tocadores = 0
-        for d in _line_requests(root, linea):
-            pid = d.get("id")
-            commit = d.get("commit")
-            if not pid or not commit:
-                continue
-            try:
-                e = _entry(root, pid)
-            except ValueError:
-                continue
-            try:
-                aporte = git(project, "diff", "--name-only",
-                             e["base"], commit).splitlines()
-            except ValueError:
-                continue
-            if "scripts/harness.py" not in aporte:
-                continue
-            tocadores += 1
-            if _ruta_ticket(e) is None:
-                raise ValueError("ticket que modifica scripts/harness.py no tiene archivo de ticket")
-            if not _declara(e):
-                raise ValueError("registrar-pr rechaza ticket que toca el puerto sin adapters/*/harness.py en Files")
-        if tocadores:
-            return True
-        # Sin aporte que lo toque (commit directo en la línea o sin recibo):
-        # fail-closed sobre el pedido que registra, como el pedido suelto.
-    ticket = _ruta_ticket(entry)
-    if ticket is None:
-        raise ValueError("ticket que modifica scripts/harness.py no tiene archivo de ticket")
-    # FILES-EN-DIFF: la única lista de `## Files` es `_archivos_ticket` (el
-    # mismo lector que usa lanzables para el choque). Antes este gate re-parseaba
-    # la sección por su cuenta; se borra ese parseo para no tener dos fuentes.
-    if not _declara(entry):
-        raise ValueError("registrar-pr rechaza ticket que toca el puerto sin adapters/*/harness.py en Files")
-    return True
-
-
-# FILES-EN-DIFF (dueño M-3121): formato de cita de una ampliación de `## Files`.
-# PR #231 (2e95e99) ya trajo `_EXCEPCION_RE` a main: se importa directo, sin el
-# try/except ni el patrón duplicado del R2 (M-3194).
-from .entrega import _EXCEPCION_RE
-from .files_derivados import derivados as _derivados_de_files
-_M_NNN_RE = re.compile(r"\bM-\d+\b", re.IGNORECASE)
-_SECCION_FILES_RE = re.compile(r"^##\s+Files\b", re.IGNORECASE)
-
-
-def _lineas_files(ruta: Path) -> list[str] | None:
-    """Líneas de la sección `## Files` (sin el encabezado), o None si no existe."""
-    dentro, lineas = False, []
-    for linea in ruta.read_text(encoding="utf-8").splitlines():
-        if _SECCION_FILES_RE.match(linea):
-            dentro = True
-            continue
-        if dentro and re.match(r"^##\s+", linea):
-            break
-        if dentro:
-            lineas.append(linea)
-    return lineas if dentro else None
-
-
-def _decision_en_buzon(root: str, mid: str) -> bool:
-    """`mid` existe en el buzón (cajas vivas + archivo) y lleva `[decisión-dueño]`."""
-    import inbox
-
-    def _busca(texto: str) -> bool:
-        return any(m.id == mid and inbox.DECISION_RE.search(m.text)
-                   for m in inbox.parse(texto))
-
-    def _lee(path: Path) -> bool:
-        try:
-            return _busca(path.read_text(encoding="utf-8"))
-        except OSError:
-            return False
-
-    return (any(_lee(Path(root, f"{pm}.md")) for pm in inbox.mailboxes(root))
-            or any(_lee(p) for p in Path(root, "archivo").glob("*.md")))
-
-
-def _validar_citas_ampliacion(root: str, lineas: list[str], ticket: str) -> None:
-    """Solo valida la línea con `[decisión-dueño] M-NNN`: esa cita debe existir en el buzón.
-
-    Un `M-NNN` sin esa etiqueta es prosa y se ignora (M-3194): lo que impone la
-    regla es `files ⊆ declarados`, no la prosa.
-    """
-    for linea in lineas:
-        excepcion = _EXCEPCION_RE.search(linea)
-        if excepcion is None:
-            continue
-        cited = _M_NNN_RE.search(excepcion.group())
-        if cited is None:
-            continue
-        if not _decision_en_buzon(root, cited.group()):
-            raise ValueError(f"registrar-pr no registra el PR: {ticket} cita `{cited.group()}` en los Files, "
-                             "pero no existe en el buzón con la etiqueta `[decisión-dueño]`")
-
-
-def _exigir_files_en_diff(entries: list[dict], root: str, project: str,
-                          main: str, head: str,
-                          derivados_out: list[str] | None = None) -> None:
-    """El diff `main...head` debe caber en la unión de `## Files` de los tickets de la PR.
-
-    Fail-closed al llamarla; comodín cubre la ruta, `/` cubre todo debajo (M-3146).
-    FILES-DERIVADOS: un test fuera de Files que importa un módulo declarado se
-    acepta y se devuelve en `derivados_out` para que el recibo lo liste aparte.
-    """
-    from lanzables import _archivos_ticket
-    declarados: set[str] = set()
-    for entry in entries:
-        ticket = entry.get("ticket") or entry["id"].split("--")[0]
-        ruta = _ruta_ticket(entry)
-        if ruta is None:
-            raise ValueError(
-                f"registrar-pr no registra el PR: el pedido {entry['id']} no tiene archivo de ticket {ticket}")
-        lineas = _lineas_files(ruta)
-        if lineas is None:
-            raise ValueError(
-                f"registrar-pr no registra el PR: el ticket {ticket} no tiene `## Files` (fail-closed)")
-        _validar_citas_ampliacion(root, lineas, ticket)
-        encontrado, archivos = _archivos_ticket(entry.get("gestion") or "", ticket)
-        if not encontrado:
-            raise ValueError(
-                f"registrar-pr no registra el PR: el ticket {ticket} no tiene archivo en gestión")
-        declarados |= archivos
-    cambios = {l for l in git(project, "diff", "--name-only", "--no-renames",
-                              f"{main}...{head}").splitlines() if l.strip()}
-    # M-3146: `removeprefix('./')` quita solo el prefijo literal; `lstrip('./')`
-    # se comía el punto inicial de una ruta oculta y la dejaba sin él. Se aplica
-    # a ambos lados: `## Files` puede declarar `./.gitignore` (M-3163) mientras
-    # `git diff` entrega `.gitignore`. Una entrada que termina en '/' cubre todo
-    # lo que esté debajo, no solo la ruta exacta (carpetas de tests y adapters).
-    def cubre(declarado: str, cambio: str) -> bool:
-        declarado = declarado.removeprefix("./")
-        cambio = cambio.removeprefix("./")
-        if declarado.endswith("/"):
-            return cambio.startswith(declarado)
-        return fnmatch.fnmatchcase(cambio, declarado)
-
-    # FILES-DERIVADOS: se lee el blob del head, nunca el árbol de trabajo, para
-    # que el veredicto corresponda al commit exacto que gatea el registro.
-    derivados = _derivados_de_files(
-        cambios, declarados, cubre, lambda ruta: git(project, "show", f"{head}:{ruta}"))
-    if derivados_out is not None:
-        derivados_out.extend(derivados)
-    sobrantes = sorted(c for c in cambios
-                       if not any(cubre(d, c) for d in declarados)
-                       and c not in set(derivados))
-    if sobrantes:
-        raise ValueError(
-            "registrar-pr no registra el PR: el diff toca archivos fuera de los `## Files` "
-            f"de los tickets de la PR ({', '.join(sobrantes)}). Amplía los `## Files` del ticket "
-            "en gestión con un `[decisión-dueño] M-NNN` real en la misma línea del archivo "
-            "agregado; no se corre el gate")
-
-
-def _exigir_files_en_diff_de_pr(root: str, entry: dict, main: str, head: str,
-                                derivados_out: list[str] | None = None) -> None:
-    """Tickets de la PR (una línea trae varios) → `_exigir_files_en_diff`.
-
-    Los tickets sin `## Files` no entran en la comparación (M-3194); si
-    **ninguno** declara Files, se acepta la exención de los legados.
-    """
-    if entry.get("linea"):
-        ids = [d["id"] for d in _line_requests(root, entry["linea"]) if d.get("id")]
-    else:
-        ids = [entry["id"]]
-    entries = [_entry(root, i) for i in ids]
-    activos = [e for e in entries if (r := _ruta_ticket(e)) is not None
-               and _lineas_files(r) is not None]
-    if not activos:
-        return
-    _exigir_files_en_diff(activos, root, entry["project"], main, head,
-                          derivados_out=derivados_out)
+    return any(r == "scripts/harness.py" or re.fullmatch(r"adapters/[^/]+/harness\.py", r)
+               for r in cambios)
 
 
 def _gate_reutilizado(project: str, pr: int, head: str, main: str,
@@ -589,7 +400,7 @@ def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: boo
     git(entry["project"], "fetch", "origin", "main")
     _traer_revision(entry["project"], pr, observado["pr_head"])
     main = git(entry["project"], "rev-parse", "refs/remotes/origin/main")
-    cambia_matriz_harness = _exigir_adapters_en_files(entry, entry["project"], main, observado["pr_head"], root=root)
+    cambia_matriz_harness = _cambia_matriz_harness(entry["project"], main, observado["pr_head"])
     via = f"--linea {entry['linea']}" if entry.get("linea") else f"--pedido {request_id}"
     # CONGELA-EN-CODIGO: la PR cuyo diff toque una ruta congelada se rechaza
     # aquí, antes del gate, citando la decisión; exentos el dueño y el que
@@ -598,20 +409,16 @@ def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: boo
     if rechazo_congela is not None:
         raise ValueError(f"registrar-pr no registra el PR #{pr}: {rechazo_congela}; "
                          "espera a que caduque el congelamiento o pide al PO que lo libere; no se corre el gate")
-    # FILES-EN-DIFF (M-3121): antes del gate, el diff main...head debe caber en
-    # los `## Files` de los tickets de la PR; si sobra algo se nombra y se rechaza.
-    # FILES-DERIVADOS: los tests derivados viajan en `observado` y `completar`
-    # los escribe en el recibo bajo `files_derivados` (no como Files declarados).
-    files_derivados: list[str] = []
-    _exigir_files_en_diff_de_pr(root, entry, main, observado["pr_head"],
-                                derivados_out=files_derivados)
+    # FILES-NO-JUEZ (dueño 2026-11-26): `## Files` ya no juzga la PR; el recibo
+    # lista los archivos del diff para que el PM vea el alcance real.
+    observado["archivos_diff"] = sorted(
+        l for l in git(entry["project"], "diff", "--name-only", "--no-renames",
+                       f"{main}...{observado['pr_head']}").splitlines() if l.strip())
     # ADAPTERS-EQUILIBRIO: la compuerta D-41 del merge corre antes del gate,
-    # sobre el mismo conjunto que FILES-EN-DIFF ya marcó como tocado.
+    # sobre el diff de la PR.
     if cambia_matriz_harness:
         from .cierre import _exigir_capacidades_harness
         _exigir_capacidades_harness(entry["project"], main, observado["pr_head"])
-    if files_derivados:
-        observado["files_derivados"] = files_derivados
     # FRONTERA-OK-REGISTRO: el OK del dueño entra solo por --candados-ok. El
     # mismo chokepoint de mergear deja el motivo (y su firma) en el recibo; se
     # recarga `data` para que la fase 2 no lo tome por un cambio durante el gate.
