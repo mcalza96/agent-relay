@@ -396,13 +396,19 @@ def violaciones(raiz: Path | str) -> set[tuple[str, str, str]]:
                 if destino and destino.split("/", 1)[0] not in (familia, "lib"):
                     halladas.add(("R6", rel, destino))
 
-    # R5: tope por archivo, 1.000 en el núcleo y 600 en adapters.
+    # R5: tope por archivo, 1.000 en el núcleo y 600 en adapters. Un archivo con
+    # entrada R5 en frontera.txt emite siempre su violación con el conteo actual,
+    # aunque esté bajo el tope (REFACTOR-NO-CRECE): así el refactor que lo reparte
+    # ve el crecimiento y borra la entrada cuando termina.
+    ruta_deuda = raiz / "scripts" / "frontera.txt"
+    con_entrada = {r for (reg, r, _det) in parse_deuda(
+        _leer(ruta_deuda) if ruta_deuda.is_file() else None) if reg == "R5"}
     for rel, path in fuentes:
         if rel.startswith("scripts/tests/"):
             continue  # los candados prueban, no hacen política (como en test_harness_tope)
         n = len(_leer(path).splitlines())
         tope = TOPE_NUCLEO if rel.startswith("scripts/") else TOPE_ADAPTER
-        if n > tope:
+        if n > tope or rel in con_entrada:
             halladas.add(("R5", rel, str(n)))
 
     # T1-T3: el método de construir tests. Solo AST, sobre scripts/tests/.

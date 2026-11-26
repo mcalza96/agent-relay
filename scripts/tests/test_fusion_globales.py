@@ -85,9 +85,7 @@ class FusionGlobalesTest(unittest.TestCase):
 
     def _correr(self, project, tip, comando, **kw):
         self.corridas.append((tip, comando, kw.get("extra_env")))
-        if self.salida:
-            sys.stdout.write(self.salida)
-        return self.codigo
+        return self.codigo, self.salida
 
     def _filas(self):
         import gestion
