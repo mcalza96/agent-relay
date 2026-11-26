@@ -134,8 +134,9 @@ class StatusSincronizadoTest(unittest.TestCase):
         self.tablero(fila("M-1", "deferred (espera dueño)"),
                      fila("M-2", "dropped 2026-11-01 (lo cubre OTRO)"),
                      fila("M-3", "returned"))
-        for t in ("M-1", "M-2", "M-3"):
+        for t in ("M-1", "M-2"):
             self.recibo(t, sha)
+        self.recibo("M-3", self.commit("entrega M-3 sin push"))  # returned vigente: su entrega no está en main
         antes = [self.celda(t) for t in ("M-1", "M-2", "M-3")]
         n = self.commits_gestion()
 
