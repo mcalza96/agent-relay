@@ -23,7 +23,6 @@ HERE = Path(__file__).resolve().parent
 SCRIPTS = HERE.parent
 sys.path.insert(0, str(SCRIPTS))
 sys.path.insert(0, str(HERE))
-import dw.contrato as contrato  # noqa: E402
 from integracion import integracion  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
 
@@ -68,6 +67,7 @@ class ContratoEcoFalsoTest(unittest.TestCase):
 
     @lento('gate real sobre ecosistema falso: corre el runner sh y escribe el JUnit')
     def test_completa(self):
+        import dw.contrato as contrato
         with tempfile.TemporaryDirectory() as tmp:
             _proyecto(tmp)
             estado = contrato.matriz(tmp)["completa"]
@@ -78,6 +78,7 @@ class ContratoEcoFalsoTest(unittest.TestCase):
 
     @lento('gate real sobre ecosistema falso: corre el runner sh y lee el JUnit')
     def test_resultados(self):
+        import dw.contrato as contrato
         with tempfile.TemporaryDirectory() as tmp:
             _proyecto(tmp)
             estados = contrato.matriz(tmp)
@@ -97,6 +98,7 @@ class ContratoPendienteTest(unittest.TestCase):
     """Las tres capacidades sin entregar: estado y ticket, sin fingir soporte."""
 
     def _estado(self, capacidad):
+        import dw.contrato as contrato
         with tempfile.TemporaryDirectory() as tmp:
             _proyecto(tmp, con_resultados=False)
             return contrato.matriz(tmp)[capacidad]
@@ -114,6 +116,7 @@ class ContratoPendienteTest(unittest.TestCase):
                          {"estado": "pendiente", "ticket": "ROJO-POR-CONTRATO"})
 
     def test_sin_junit_nombre_resultados_y_que_se_pierde(self):
+        import dw.contrato as contrato
         with tempfile.TemporaryDirectory() as tmp:
             _proyecto(tmp, con_resultados=False)
             salida = io.StringIO()
@@ -125,6 +128,7 @@ class ContratoPendienteTest(unittest.TestCase):
             self.assertIn(contrato.SIN["resultados"], texto)
 
     def test_no_soporta_lee_motivo_de_gate_sin(self):
+        import dw.contrato as contrato
         with tempfile.TemporaryDirectory() as tmp:
             _proyecto(tmp, con_resultados=False, sin={"resultados": "costos corre su runner"})
             self.assertEqual(contrato.matriz(tmp)["resultados"],
@@ -133,12 +137,14 @@ class ContratoPendienteTest(unittest.TestCase):
 
 class MetaContratoTest(unittest.TestCase):
     def test_casos_igual_a_capacidades(self):
+        import dw.contrato as contrato
         self.assertEqual(set(CASOS), set(contrato.CAPACIDADES))
         for capacidad, metodo in CASOS.items():
             self.assertTrue(hasattr(ContratoEcoFalsoTest, metodo) or
                             hasattr(ContratoPendienteTest, metodo), capacidad)
 
     def test_claves_leidas_pertenecen_a_capacidades(self):
+        import dw.contrato as contrato
         arbol = ast.parse((SCRIPTS / "dw" / "contrato.py").read_text(encoding="utf-8"))
         leidas = set()
         for nodo in ast.walk(arbol):
@@ -154,6 +160,7 @@ class MetaContratoTest(unittest.TestCase):
         self.assertLessEqual(leidas, contrato.CLAVES | {contrato.TABLA_RENUNCIA})
 
     def test_lector_ignora_claves_ajenas(self):
+        import dw.contrato as contrato
         with tempfile.TemporaryDirectory() as tmp:
             lineas = [f'{c} = "valor"' for c in contrato.CLAVES]
             lineas.append('clave_fantasma = "no"')
