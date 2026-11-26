@@ -50,7 +50,22 @@ RUTAS_IGNORADAS = ("inbox", ".sesiones")
 TEST_REPO_ENV = "SCRUM_TEST_REPO"
 TEST_GESTION_ENV = "SCRUM_TEST_GESTION_DIR"
 
-CONFIG_NAMES = (".scrum.toml", "scrum.toml")  # .scrum.toml es el canónico
+# ROLES-CONFIG: `.agent-relay/config.toml` es la fuente canónica y versionada;
+# `.scrum.toml` sigue leyéndose como reserva con aviso (candado 4).
+CONFIG_NAMES = (".agent-relay/config.toml", ".scrum.toml", "scrum.toml")
+_RESERVA_AVISADA: set[str] = set()
+
+
+def _ruta_config(repo: str, nombre: str) -> str:
+    """Ruta de config; avisa una vez si se cae a `.scrum.toml` sin config.toml."""
+    ruta = os.path.join(repo, nombre)
+    if (nombre != CONFIG_NAMES[0] and os.path.isfile(ruta)
+            and not os.path.isfile(os.path.join(repo, CONFIG_NAMES[0]))
+            and ruta not in _RESERVA_AVISADA):
+        _RESERVA_AVISADA.add(ruta)
+        print(f"[aviso] {CONFIG_NAMES[0]} no existe; leyendo {nombre} ({ruta}). "
+              f"Migra la configuración a {CONFIG_NAMES[0]}.", file=sys.stderr)
+    return ruta
 _KEY_RE = re.compile(r'^\s*gestion\s*=\s*["\']([^"\']+)["\']\s*(?:#.*)?$')
 _GATE_RE = re.compile(r"""^\s*gate\s*=\s*(?:"([^"]+)"|'([^']+)')\s*(?:#.*)?$""")
 _ROJO_RE = re.compile(r"""^\s*rojo\s*=\s*(?:"([^"]+)"|'([^']+)')\s*(?:#.*)?$""")
@@ -68,7 +83,7 @@ def _from_env() -> str | None:
 
 def _from_file(repo: str) -> str | None:
     for name in CONFIG_NAMES:
-        path = os.path.join(repo, name)
+        path = _ruta_config(repo, name)
         try:
             with open(path, encoding="utf-8") as f:
                 for line in f:
@@ -97,7 +112,7 @@ def _valor(repo: str, clave: str) -> str | None:
                         + r"""\s*=\s*(?:"([^"]+)"|'([^']+)'|([/]?[A-Za-z0-9._/-]+))\s*(?:#.*)?$""")
     for name in CONFIG_NAMES:
         try:
-            with open(os.path.join(repo, name), encoding="utf-8") as f:
+            with open(_ruta_config(repo, name), encoding="utf-8") as f:
                 for line in f:
                     m = patron.match(line)
                     if m:
@@ -216,7 +231,7 @@ def preview_env(repo: str) -> list[str]:
     rx = re.compile(r"""^\s*preview_env\s*=\s*\[([^\]]*)\]\s*(?:#.*)?$""")
     for name in CONFIG_NAMES:
         try:
-            with open(os.path.join(repo, name), encoding="utf-8") as f:
+            with open(_ruta_config(repo, name), encoding="utf-8") as f:
                 for line in f:
                     m = rx.match(line)
                     if m:
@@ -233,7 +248,7 @@ def gate(repo: str) -> str | None:
     ignora las secciones y solo exige `gate = "<comando>"` entre comillas.
     """
     for name in CONFIG_NAMES:
-        path = os.path.join(repo, name)
+        path = _ruta_config(repo, name)
         try:
             with open(path, encoding="utf-8") as f:
                 for line in f:
@@ -261,7 +276,7 @@ def rojo(repo: str) -> str | None:
     """
     for name in CONFIG_NAMES:
         try:
-            with open(os.path.join(repo, name), encoding="utf-8") as f:
+            with open(_ruta_config(repo, name), encoding="utf-8") as f:
                 for line in f:
                     m = _ROJO_RE.match(line)
                     if m:

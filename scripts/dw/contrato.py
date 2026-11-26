@@ -47,13 +47,25 @@ CLAVES = frozenset(c for claves in CAPACIDADES.values() for c in claves)
 
 
 def leer(proyecto):
-    """Único lugar que lee .scrum.toml. Sin archivo o TOML roto: configuración vacía."""
-    ruta = os.path.join(proyecto, ".scrum.toml")
-    try:
-        with open(ruta, "rb") as f:
-            return tomllib.load(f)
-    except (OSError, tomllib.TOMLDecodeError):
-        return {}
+    """Único lugar que lee la configuración. Sin archivo o TOML roto: vacío.
+
+    Manda `.agent-relay/config.toml`; si solo existe `.scrum.toml` se lee con
+    aviso (ROLES-CONFIG candado 4).
+    """
+    for nombre in (".agent-relay/config.toml", ".scrum.toml", "scrum.toml"):
+        ruta = os.path.join(proyecto, nombre)
+        if not os.path.isfile(ruta):
+            continue
+        if nombre != ".agent-relay/config.toml":
+            import sys
+            print(f"[aviso] .agent-relay/config.toml no existe; leyendo {nombre} ({ruta}).",
+                  file=sys.stderr)
+        try:
+            with open(ruta, "rb") as f:
+                return tomllib.load(f)
+        except (OSError, tomllib.TOMLDecodeError):
+            return {}
+    return {}
 
 
 def estado_declarada(valores):

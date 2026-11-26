@@ -1,18 +1,22 @@
-"""Punto único de edición del rol PO-TECNICO (PO-TECNICO).
+"""Punto único de edición de roles, harness, modelo y permisos.
 
-El buzón del rol PO (producto + técnica, lo ocupa la sesión de claude) se
-resuelve aquí y en ningún otro sitio: ningún otro módulo contiene el literal.
-Lee la configuración (`[roles.po]` y `[roles.tecnica]` en
-`.agent-relay/config.toml`, y como reserva en `.scrum.toml`); sin
-configuración vale el buzón histórico. La configuración es dato de la
-instalación: vive en la raíz de la gestión (la misma que resuelve
-`gestion.raiz_gestion`), no en el repo ni en el cwd. El repo solo cambia
-la resolución de esa raíz. La absorción futura por ROLES-CONFIG mantiene
-esta función como fachada: solo cambia de dónde sale el valor.
+La fuente es `.agent-relay/config.toml` (sección `[roles]`), versionada en el
+repo. Como reserva se lee `.scrum.toml` con un aviso (ROLES-CONFIG candado 4):
+los proyectos consumidores que todavía no migraron siguen funcionando. Si
+existen los dos, manda `.agent-relay/config.toml`.
+
+Este módulo responde las dos preguntas del ticket:
+
+  * ¿este buzón puede ejecutar X?  -> `puede` / `exigir`
+  * ¿qué harness y modelo usa el rol R? -> `harness` / `modelo` / `harness_modelo`
+
+Ningún otro módulo del núcleo debe contener un buzón de rol como literal: los
+nombres históricos viven aquí (`PO_POR_DEFECTO`, `TECNICA_POR_DEFECTO`).
 """
 from __future__ import annotations
 
 import os
+import re
 import sys
 import tomllib
 
@@ -20,11 +24,42 @@ import gestion
 
 PO_POR_DEFECTO = "PO"
 TECNICA_POR_DEFECTO = "claude"
+DEV_HARNESS_POR_DEFECTO = "opencode"
 
-# Prioridad de fuentes (ROLES-CONFIG candado 4): si existen los dos, manda
-# `.agent-relay/config.toml`; si solo existe `.scrum.toml`, se lee con aviso.
-_CONFIG_NOMBRES = (".agent-relay/config.toml", ".scrum.toml")
+CONFIG_PRIMARIA = ".agent-relay/config.toml"
+CONFIG_RESERVA = ".scrum.toml"
+# Prioridad de fuentes (ROLES-CONFIG candado 4). El tercer nombre es el
+# legado sin punto de los proyectos antiguos.
+_CONFIG_NOMBRES = (CONFIG_PRIMARIA, CONFIG_RESERVA, "scrum.toml")
 _TOPE_NIVELES = 6
+
+# Lista cerrada del ticket. Una acción fuera de aquí es error de configuración.
+ACCIONES = frozenset({
+    "aprobar:tecnica", "aprobar:po", "mergear", "cerrar",
+    "asignar", "sin-rojo", "candados-ok",
+})
+# Un harness es conocido si su puerto existe bajo `adapters/`. Así la lista no
+# es un literal que haya que editar cuando entra un harness nuevo.
+_ADAPTERS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "adapters")
+try:
+    HARNESS_CONOCIDOS = frozenset(
+        nombre for nombre in os.listdir(_ADAPTERS)
+        if os.path.isfile(os.path.join(_ADAPTERS, nombre, "wake.py")))
+except OSError:  # instalación sin adapters: no se valida contra una lista vacía
+    HARNESS_CONOCIDOS = frozenset({"codex", "claude", "opencode", "hermes"})
+
+_ROLES_BASE = {"po": PO_POR_DEFECTO, "tecnica": TECNICA_POR_DEFECTO}
+_avisado: set[str] = set()
+
+# Candado 1: excepciones explícitas y justificadas al «ningún buzón de rol como
+# literal fuera de roles.py». Ninguna es el buzón de un rol del [roles]:
+EXCEPCIONES_LITERALES = {
+    "adapters/claude/harness.py": "'claude' es el nombre del harness (binario y puerto), no un buzón de rol.",
+    "adapters/claude/wake.py": "'claude' es el ejecutable del harness, no un buzón de rol.",
+    "scripts/al_dueno.py": "default histórico del asistente del dueño, no el buzón de un rol de [roles].",
+    "scripts/dream.py": "'claude' filtra el remitente de un evento, no resuelve un rol.",
+    "scripts/inbox.py": "'claude'/'po' son claves de un contador de vistos por ticket, no buzones.",
+}
 
 
 def _es_buzon_valido(nombre: str) -> bool:
@@ -34,38 +69,21 @@ def _es_buzon_valido(nombre: str) -> bool:
             and all(c.isalnum() or c in "._-" for c in nombre))
 
 
-def _tabla_roles(ruta_config: str, rol: str) -> str | None:
-    """Buzón de `rol` en el archivo de configuración, o None si no lo declara."""
-    try:
-        with open(ruta_config, encoding="utf-8") as f:
-            texto = f.read()
-    except OSError:
-        return None
-    try:
-        datos = tomllib.loads(texto)
-    except (OSError, tomllib.TOMLDecodeError):
-        return None
-    seccion = datos.get("roles") or {}
-    if not isinstance(seccion, dict):
-        return None
-    entrada = seccion.get(rol) or {}
-    if not isinstance(entrada, dict):
-        return None
-    buzon = entrada.get("buzon")
-    if buzon is None:
-        return None
-    if not _es_buzon_valido(buzon):
-        raise ValueError(f"{ruta_config}: [roles.{rol}].buzon inválido ({buzon!r})")
-    return buzon
+def _avisar_reserva(ruta: str) -> None:
+    """Aviso único por proceso cuando se lee `.scrum.toml` sin config.toml."""
+    if ruta in _avisado:
+        return
+    _avisado.add(ruta)
+    print(f"[aviso] {CONFIG_PRIMARIA} no existe; leyendo {CONFIG_RESERVA} "
+          f"({ruta}). Migra la configuración a {CONFIG_PRIMARIA}.",
+          file=sys.stderr)
 
 
 def _raiz_por_defecto() -> str:
     """Raíz de la gestión para quien no pasa `base` (PO-RETIRO).
 
     Se ancla en el repo que contiene este módulo, nunca en el cwd: así la
-    resolución no cambia según desde dónde se invoque el script. La env var
-    `SCRUM_GESTION` y la metadata del worktree ganan aquí igual que en
-    `gestion.raiz_gestion`.
+    resolución no cambia según desde dónde se invoque el script.
     """
     repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     return gestion.raiz_gestion(repo)
@@ -91,12 +109,89 @@ def _localizar(base: str | os.PathLike | None, nombre: str) -> str | None:
     return None
 
 
+def ruta_config(base: str | os.PathLike | None = None) -> str | None:
+    """Archivo de configuración vigente: `.agent-relay/config.toml` manda."""
+    for nombre in _CONFIG_NOMBRES:
+        ruta = _localizar(base, nombre)
+        if ruta is not None:
+            if nombre != CONFIG_PRIMARIA:
+                _avisar_reserva(ruta)
+            return ruta
+    return None
+
+
+def _validar(datos: dict, ruta: str | None) -> dict:
+    """Valida la sección `[roles]`: acciones y harness cerrados (candado 5)."""
+    roles = datos.get("roles") or {}
+    if not isinstance(roles, dict):
+        raise ValueError(f"{ruta or CONFIG_PRIMARIA}: [roles] debe ser una tabla")
+    origen = ruta or CONFIG_PRIMARIA
+    for rol, entrada in roles.items():
+        if not isinstance(entrada, dict):
+            raise ValueError(f"{origen}: [roles.{rol}] debe ser una tabla")
+        buzon = entrada.get("buzon")
+        if buzon is not None and not _es_buzon_valido(buzon):
+            raise ValueError(f"{origen}: [roles.{rol}].buzon inválido ({buzon!r})")
+        acciones = entrada.get("acciones", [])
+        if not isinstance(acciones, (list, tuple)):
+            raise ValueError(f"{origen}: [roles.{rol}].acciones debe ser una lista")
+        for accion in acciones:
+            if accion not in ACCIONES:
+                raise ValueError(f"{origen}: [roles.{rol}] acción desconocida {accion!r}")
+        harness = entrada.get("harness")
+        if harness is not None and harness not in HARNESS_CONOCIDOS:
+            raise ValueError(f"{origen}: [roles.{rol}] harness desconocido {harness!r}")
+        modelo = entrada.get("modelo")
+        if modelo is not None and (not isinstance(modelo, str) or not modelo.strip()):
+            raise ValueError(f"{origen}: [roles.{rol}].modelo debe ser una cadena no vacía")
+    return roles
+
+
+def config(base: str | os.PathLike | None = None) -> dict:
+    """Configuración vigente y validada. `ruta` es None si no hay archivo."""
+    ruta = ruta_config(base)
+    datos: dict = {}
+    if ruta is not None:
+        try:
+            with open(ruta, encoding="utf-8") as f:
+                datos = tomllib.loads(f.read())
+        except (OSError, tomllib.TOMLDecodeError) as exc:
+            raise ValueError(f"configuración inválida en {ruta}: {exc}") from exc
+    if not isinstance(datos, dict):
+        raise ValueError(f"{ruta or CONFIG_PRIMARIA}: la configuración debe ser una tabla")
+    roles = _validar(datos, ruta)
+    return {"roles": roles, "datos": datos, "ruta": ruta}
+
+
+def _tabla_roles(ruta_config_: str, rol: str) -> str | None:
+    """Buzón de `rol` en un archivo dado, o None si no lo declara (legado)."""
+    try:
+        with open(ruta_config_, encoding="utf-8") as f:
+            datos = tomllib.loads(f.read())
+    except (OSError, tomllib.TOMLDecodeError):
+        return None
+    seccion = datos.get("roles") or {}
+    if not isinstance(seccion, dict):
+        return None
+    entrada = seccion.get(rol) or {}
+    if not isinstance(entrada, dict):
+        return None
+    buzon = entrada.get("buzon")
+    if buzon is None:
+        return None
+    if not _es_buzon_valido(buzon):
+        raise ValueError(f"{ruta_config_}: [roles.{rol}].buzon inválido ({buzon!r})")
+    return buzon
+
+
 def _buzon(base: str | os.PathLike | None, rol: str, defecto: str) -> str:
     """Buzón del `rol`: primera fuente que lo declare, o el histórico."""
     for nombre in _CONFIG_NOMBRES:
         ruta = _localizar(base, nombre)
         if ruta is None:
             continue
+        if nombre != CONFIG_PRIMARIA:
+            _avisar_reserva(ruta)
         buzon = _tabla_roles(ruta, rol)
         if buzon is not None:
             return buzon
@@ -113,9 +208,143 @@ def tecnica(base: str | os.PathLike | None = None) -> str:
     return _buzon(base, "tecnica", TECNICA_POR_DEFECTO)
 
 
+def roles_de_buzon(buzon: str, base: str | os.PathLike | None = None) -> frozenset[str]:
+    """Roles que ocupa hoy `buzón` (po y técnica pueden coincidir)."""
+    declarados = set(config(base)["roles"]) | set(_ROLES_BASE)
+    return frozenset(rol for rol in sorted(declarados)
+                     if buzon_de_rol(rol, base) == buzon)
+
+
 def buzones_del_rol(base: str | os.PathLike | None = None) -> list:
     """Buzones del rol sin duplicados (para avisos a quien firma)."""
     return list(dict.fromkeys([po(base), tecnica(base)]))
+
+
+def buzon_de_rol(rol: str, base: str | os.PathLike | None = None) -> str | None:
+    """Buzón declarado para `rol`, o None si el rol no tiene buzón."""
+    if rol == "po":
+        return po(base)
+    if rol == "tecnica":
+        return tecnica(base)
+    return (config(base)["roles"].get(rol) or {}).get("buzon")
+
+
+def acciones(rol: str, base: str | os.PathLike | None = None) -> tuple[str, ...]:
+    """Lista cerrada de acciones permitidas al `rol`."""
+    return tuple((config(base)["roles"].get(rol) or {}).get("acciones", ()))
+
+
+def puede(buzon: str, accion: str, base: str | os.PathLike | None = None) -> bool:
+    """¿Puede este buzón ejecutar `accion`?
+
+    Sin archivo de configuración vale el comportamiento histórico (todo
+    permitido) para no romper proyectos consumidores que aún no migraron. Con
+    configuración, una acción no listada para el rol del buzón se rechaza.
+    """
+    cfg = config(base)
+    if cfg["ruta"] is None:
+        return True
+    if accion not in ACCIONES:
+        return False
+    roles = cfg["roles"]
+    if not roles:
+        return True
+    # Config heredada (p. ej. la que solo declara `[roles.po].buzon`): antes
+    # de ROLES-CONFIG no existían `acciones`, así que no puede clausurar todo.
+    if not any((entrada.get("acciones") or []) for entrada in roles.values()
+               if isinstance(entrada, dict)):
+        return True
+    for rol, entrada in roles.items():
+        if accion not in (entrada.get("acciones") or ()):
+            continue
+        if buzon_de_rol(rol, base) == buzon:
+            return True
+    return False
+
+
+def exigir(buzon: str, accion: str, base: str | os.PathLike | None = None) -> None:
+    """Rechaza con mensaje claro si el buzón no puede ejecutar `accion`."""
+    if not puede(buzon, accion, base):
+        raise ValueError(f"el buzón {buzon!r} no tiene la acción {accion!r} "
+                         f"en [roles] ({ruta_config(base) or CONFIG_PRIMARIA})")
+
+
+def harness(rol: str, base: str | os.PathLike | None = None) -> str | None:
+    """Harness del `rol`, o None si la configuración no lo declara."""
+    return (config(base)["roles"].get(rol) or {}).get("harness")
+
+
+def modelo(rol: str, base: str | os.PathLike | None = None) -> str | None:
+    """Modelo del `rol`, o None si la configuración no lo declara."""
+    return (config(base)["roles"].get(rol) or {}).get("modelo")
+
+
+def harness_modelo(rol: str, base: str | os.PathLike | None = None) -> tuple[str | None, str | None]:
+    """(harness, modelo) del `rol` para el lanzador y el despertar."""
+    return harness(rol, base), modelo(rol, base)
+
+
+_ID_DECISION = re.compile(r"\b(?:M|D)-\d+\b")
+
+
+def decision_citada(root: str | os.PathLike | None, accion: str, motivo: str = "") -> bool:
+    """¿Hay una decisión del dueño que cite `accion`?
+
+    Se busca en `decisiones/*.md` de la gestión o en una sección
+    `[decisión-dueño]` del buzón. El motivo de la CLI puede traer un id
+    (`M-NNN`); si lo trae, la decisión debe contener ese id.
+    """
+    if not (motivo or "").strip():
+        return False
+    gestion_root = os.fspath(root) if root is not None else _raiz_por_defecto()
+    token = accion.replace("--", "")
+    ids = set(_ID_DECISION.findall(motivo))
+    # El motivo debe citar la decisión (p. ej. "OK del dueño M-NNN: ..."): un
+    # motivo sin id no puede acreditarla aunque exista un archivo que hable
+    # de la acción.
+    if not ids:
+        return False
+    archivos: list[str] = []
+    decisiones = os.path.join(gestion_root, "decisiones")
+    if os.path.isdir(decisiones):
+        archivos += [os.path.join(decisiones, n) for n in sorted(os.listdir(decisiones))
+                     if n.endswith(".md")]
+    inbox_dir = os.path.join(gestion_root, "inbox")
+    if os.path.isdir(inbox_dir):
+        archivos += [os.path.join(inbox_dir, n) for n in sorted(os.listdir(inbox_dir))
+                     if n.endswith(".md")]
+    for archivo in archivos:
+        try:
+            texto = open(archivo, encoding="utf-8").read()
+        except OSError:
+            continue
+        if token not in texto and accion not in texto:
+            continue
+        if ids and not any(i in texto for i in ids):
+            continue
+        return True
+    return False
+
+
+def exigir_decision_dueno(buzon: str, accion: str, motivo: str = "",
+                          root: str | os.PathLike | None = None,
+                          base: str | os.PathLike | None = None) -> None:
+    """Una acción de `roles.dueno` exige decisión registrada que la cite.
+
+    Solo rige cuando la configuración declara la acción: sin configuración
+    (proyectos que aún no migraron) el comportamiento es el histórico.
+    """
+    cfg = config(base)
+    if cfg["ruta"] is None:
+        return
+    declarada = any(accion in (entrada.get("acciones") or ())
+                    for entrada in cfg["roles"].values() if isinstance(entrada, dict))
+    if not declarada:  # configuración heredada: la acción aún no está bajo [roles]
+        return
+    exigir(buzon, accion, base)
+    if not decision_citada(root, accion, motivo):
+        raise ValueError(f"{accion} exige una decisión del dueño que lo cite "
+                         f"(p. ej. 'OK del dueño M-NNN: motivo')")
 
 
 if __name__ == "__main__":

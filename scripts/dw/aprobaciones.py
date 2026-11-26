@@ -35,18 +35,18 @@ def _roles_de_buzon(base: str | os.PathLike | None, buzon: str) -> frozenset[str
 def politica(project: str, ui: bool = True) -> list[str]:
     """La única regla de firmas: con UI las de `merge_autoriza`, sin UI `tecnica`.
 
-    `ui` es un dato del PR (su preview real registrado), no un nombre de
+    La configuración la resuelve `roles.config` (`.agent-relay/config.toml`
+    manda, `.scrum.toml` es reserva). `ui` es un dato del PR, no un nombre de
     archivo. Sin dato se asume UI (fail closed: se exigen todas).
     """
-    path = Path(project) / ".scrum.toml"
-    config = tomllib.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
     clave = "merge_autoriza" if ui else "merge_autoriza_sin_ui"
+    config = roles.config(project)["datos"]
     firmas = config.get(clave, ["po"] if ui else ["tecnica"])
     validas = _firmas()
     if (not isinstance(firmas, list) or not firmas or
             any(not isinstance(f, str) or f not in validas for f in firmas) or
             len(set(firmas)) != len(firmas)):
-        raise ValueError(f'.scrum.toml: {clave} debe ser una lista no vacía de "po" y/o "tecnica"')
+        raise ValueError(f'configuración: {clave} debe ser una lista no vacía de roles de firma')
     return firmas
 
 
