@@ -289,6 +289,31 @@ def siguiente_parte(ticket: str, gr: str, root: str | None = None, indice=None
     return declaradas[i][0], anterior, declaradas[i][1]
 
 
+def _filas_derivadas(gr: str, ticket: str) -> list[tuple[str, int, list[str]]]:
+    """Filas del ticket, vivas o ya archivadas (PODA-LANZAR mueve las `closed`).
+
+    STATUS-archivo es historia, no deja de existir para quien deriva: sin este
+    respaldo, una fila recién archivada cambiaría de `closed` a `pending` aunque
+    sus recibos sigan intactos. La fila viva gana si el ticket está en ambos.
+    """
+    filas = cierre_auto._filas(gr, ticket)
+    if filas:
+        return filas
+    for ruta in sorted(glob.glob(os.path.join(gr, "epic-*", "STATUS-archivo.md"))):
+        try:
+            with open(ruta, encoding="utf-8") as f:
+                texto = f.read()
+        except OSError:
+            continue
+        for i, linea in enumerate(texto.split("\n")):
+            celdas = cierre_auto._celdas(linea)
+            if not celdas or len(celdas) < 4:
+                continue
+            if celdas[0] == ticket or celdas[0].startswith(ticket + " "):
+                filas.append((ruta, i, celdas))
+    return filas
+
+
 def estado_derivado(ticket: str, gr: str, root: str | None = None, indice=None) -> str:
     """Único cálculo del estado de un ticket, desde recibos y `origin/main`.
 
@@ -301,7 +326,7 @@ def estado_derivado(ticket: str, gr: str, root: str | None = None, indice=None) 
     import wake_nucleo  # perezoso: el predicado de vida vive en el núcleo
     import inbox  # perezoso: inbox importa status vía _filas_status
 
-    filas = cierre_auto._filas(gmod.raiz_gestion(gr), ticket)
+    filas = _filas_derivadas(gmod.raiz_gestion(gr), ticket)
     celda = filas[0][2][3] if filas else ""
     escrito = estado_de(celda) if filas else None
     if escrito in ("deferred", "dropped"):
@@ -379,6 +404,20 @@ def _escribir_atomico(ruta: str, antes: str, lineas: list[str]) -> str:
     except OSError:
         return "error"
     return "ok"
+
+
+def archivar_filas(ruta: str, lineas: list[str]) -> str:
+    """Reemplaza un STATUS por el mismo candado de `marcar`/`alta` (PODA-LANZAR).
+
+    `archivar.statuses` elige qué filas salen; el write lo hace aquí, bajo el
+    flock del directorio y con relectura atómica. Nunca se reescribe a mano.
+    """
+    try:
+        with open(ruta, encoding="utf-8") as f:
+            antes = f.read()
+    except OSError:
+        return "error"
+    return _escribir_atomico(ruta, antes, lineas)
 
 
 def _escribir_celdas(ruta: str, por_ticket: dict[str, tuple[str, str]]) -> str:

@@ -741,7 +741,7 @@ def check_y_archivar(repo: str, root: str) -> list[str]:
         print(f"inbox check: {exc}", file=sys.stderr)
     salidas: list[str] = []
     try:
-        for linea in archivar.archive(repo, tables=False):
+        for linea in archivar.archive(repo, tables=True):
             wake_nucleo.log(root, "archivo", linea)
             salidas.append(linea)
     except (Exception, SystemExit):
