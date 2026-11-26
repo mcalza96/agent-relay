@@ -35,11 +35,11 @@ entregas         1      2               espera p50    10 s   10 s           DEVS
 merges           0      0               espera p90    20 s   20 s           sesiones         1      1
 devueltas        0      0               dura p50       1 m    1 m           dur p50       10 m   10 m
  rojo-dev        0      0               dura p90       2 m    2 m           modelo-x         1      1
- sin-rojo        0      0               rojos            1      1           one-shot   CIEGO (T-ONE-SHOT-2)
-1.ª pasada    100%   100% ████████      flaky          ▲ 1    ▲ 1
-                                        incremental      0      0
-                                        completa         3      3
-                                        cache            1      1
+ sin-rojo        0      0               rojos            1      1           tok/entr.    ciego  ciego
+1.ª pasada    100%   100% ████████      flaky          ▲ 1    ▲ 1           caché        ciego  ciego
+                                        incremental      0      0            modelo-x    ciego  ciego
+                                        completa         3      3             caché      ciego  ciego
+                                        cache            1      1           one-shot   CIEGO (T-ONE-SHOT-2)
                                         rojo-infra       0      1
 
 FONDO           1h   hoy*               ATASCOS
