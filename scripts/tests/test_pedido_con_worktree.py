@@ -123,7 +123,7 @@ class PedidoConWorktreeTest(unittest.TestCase):
         self.assertEqual([e["id"] for e in self.vivos_por_linea().get("x", [])],
                          ["ped-worktree"])
         self.assertEqual(self.motivos()["QQ-NUEVO"],
-                         "solapa con QQ-VIEJO en línea abierta")
+                         "espera a QQ-VIEJO en la línea x")
 
     # --- candado 2: el candado de PEDIDO-SIN-RECIBO no cambia ---
 
