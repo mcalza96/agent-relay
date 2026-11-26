@@ -200,7 +200,7 @@ class HiloDrenadorTest(unittest.TestCase):
                 self.esperas = 0
                 self.parado = False
 
-            def wait(self, _intervalo):
+            def wait(self, _intervalo=None):
                 self.esperas += 1
                 return False if self.esperas == 1 else True
 
@@ -217,15 +217,25 @@ class HiloDrenadorTest(unittest.TestCase):
             def join(self, timeout=None):
                 eventos.append("join")
 
-        with mock.patch.object(gate_cola.threading, "Thread", _Hilo), \
-                mock.patch.object(gate_cola.threading, "Event", _Evento), \
-                mock.patch.object(gate_cola, "avanzar",
-                                  return_value=[("G-1", "ok")]) as avanza, \
-                mock.patch.object(barrido, "muestrear", return_value=[]) as muestrea:
-            hechos = gate_cola.drenar(["/gestion-falsa"])
+        class _Threading:
+            Thread = _Hilo
+            Event = _Evento
+
+        with tempfile.TemporaryDirectory() as temporal:
+            gest = str(Path(temporal) / "gestion")
+            os.makedirs(os.path.join(gest, ".sesiones"))
+            with gate_cola._bloqueo(gest):
+                gate_cola._escribir(gest, [{"id": "G-1", "tipo": "entrega",
+                                            "estado": "encolado", "sha": "a" * 40,
+                                            "encolado_ts": 0, "seq": 1}])
+            with mock.patch.object(gate_cola, "threading", _Threading), \
+                    mock.patch.object(gate_cola, "_ejecutar",
+                                      return_value=("ok", "")) as ejecuta, \
+                    mock.patch.object(barrido, "muestrear", return_value=[]) as muestrea:
+                hechos = gate_cola.drenar([gest])
         self.assertEqual(hechos, [("G-1", "ok")])
-        avanza.assert_called_once_with("/gestion-falsa")
-        muestrea.assert_called_once_with("/gestion-falsa")
+        ejecuta.assert_called_once()
+        muestrea.assert_called_once_with(gest)
         self.assertEqual(eventos, ["join"])
 
     def test_hilo_se_detiene_aunque_avanzar_falle(self):
@@ -249,14 +259,21 @@ class HiloDrenadorTest(unittest.TestCase):
             def join(self, timeout=None):
                 pass
 
-        with mock.patch.object(gate_cola.threading, "Thread", _Hilo), \
-                mock.patch.object(gate_cola.threading, "Event", _Evento), \
-                mock.patch.object(gate_cola, "avanzar",
-                                  side_effect=RuntimeError("boom")), \
-                mock.patch.object(barrido, "muestrear", return_value=[]):
-            salida = io.StringIO()
-            with contextlib.redirect_stderr(salida):
-                hechos = gate_cola.drenar(["/gestion-falsa"])
+        with tempfile.TemporaryDirectory() as temporal:
+            gest = str(Path(temporal) / "gestion")
+            os.makedirs(os.path.join(gest, ".sesiones"))
+            with gate_cola._bloqueo(gest):
+                gate_cola._escribir(gest, [{"id": "G-1", "tipo": "entrega",
+                                            "estado": "encolado", "sha": "a" * 40,
+                                            "encolado_ts": 0, "seq": 1}])
+            with mock.patch.object(gate_cola.threading, "Thread", _Hilo), \
+                    mock.patch.object(gate_cola.threading, "Event", _Evento), \
+                    mock.patch.object(gate_cola, "_reclamar_lote",
+                                      side_effect=RuntimeError("boom")), \
+                    mock.patch.object(barrido, "muestrear", return_value=[]):
+                salida = io.StringIO()
+                with contextlib.redirect_stderr(salida):
+                    hechos = gate_cola.drenar([gest])
         self.assertEqual(hechos, [])
         self.assertIn("boom", salida.getvalue())
 
