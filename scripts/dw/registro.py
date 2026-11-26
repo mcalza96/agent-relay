@@ -12,7 +12,7 @@ from .congela import _congelado
 from .frontera_pr import _exigir_frontera, _frontera_en  # re-export: cierre.py lo importa de aquí
 from .gate import _previa_fusion, _registrar_gate, _rojo_sin_fix, _traer_revision, _verdes, _via_sin_regate
 from .lineas import _line_requests, sync_line
-from .nucleo import DECISIONES, _ancestor, _commit, _entry, _integrated, _reporte, _ruta_ticket, _seccion, git, line, receipt
+from .nucleo import DECISIONES, _ancestor, _commit, _entry, _integrated, _reporte, _ruta_ticket, _seccion, git, line, receipt, recibos as leer_recibos
 from .transicion import transicionar
 
 
@@ -427,8 +427,8 @@ def _autosincronizar(root: str, entry: dict, pr: int, observado: dict) -> dict:
 def _solapado_con_otro_pr(root: str, entry: dict, project: str, pr: int, head: str, main: str) -> tuple | None:
     """(otro_pr, [archivos]) si otro PR abierto toca los mismos archivos, o None (punto 7.2).
 
-    Evita gates perdidos en paralelo; un `gh` por candidato + diffs por
-    merge-base, sin suites. La propia línea y lo cerrado no bloquean.
+    Un `gh` y diffs por candidato, sin suites. No bloquean la propia línea, lo cerrado ni
+    un registro viejo (head registrado ≠ head actual; si no, PR 422↔424 se trababan).
     """
     import pr_watch
     try:
@@ -439,11 +439,7 @@ def _solapado_con_otro_pr(root: str, entry: dict, project: str, pr: int, head: s
                                base_propia, head).splitlines() if l.strip()}
     if not propios:
         return None
-    for path in sorted((Path(root) / ".lanzar").glob("*.delivery")):
-        try:
-            data = json.loads(path.read_text())
-        except (OSError, ValueError):
-            continue
+    for _pid, data, _ in leer_recibos(root):
         otro = data.get("pr")
         if not isinstance(otro, int) or isinstance(otro, bool) or otro == pr:
             continue
@@ -460,7 +456,7 @@ def _solapado_con_otro_pr(root: str, entry: dict, project: str, pr: int, head: s
         solape = sorted(propios & {l for l in git(
             project, "diff", "--name-only", "--no-renames",
             base_otra, identidad["pr_head"]).splitlines() if l.strip()})
-        if solape:
+        if solape and data.get("pr_head") in (None, identidad["pr_head"]):
             return otro, solape
 
 
@@ -863,8 +859,8 @@ def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: boo
                                     data.get("pr_head") or data.get("commit"))
     if reutilizado is not None:
         # Entrega verde + sync limpia (o árbol ya verde): no corre suite; la
-        # fila `cache` cita el gate de origen. La red de lo indirecto es la
-        # suite completa de este registro. Se completa en el mismo proceso.
+        # fila `cache` cita el gate de origen. La red de lo indirecto la cubre
+        # la completa de mergear. Se completa en el mismo proceso.
         _registrar_gate(entry["project"], reutilizado)
         reciente = pr_watch.pull_identity(entry["project"], pr)
         return completar(root, request_id, pr=pr, observado=observado, data=data,
@@ -944,7 +940,7 @@ def _preview_pr(entry, data, pr, pr_branch, *, require_open=False):
 
 
 def _pedidos_de_pr(root: str, pr: int) -> list:
-    return [d.get("id") for d in (json.loads(p.read_text()) for p in Path(root, ".lanzar").glob("*.delivery"))
+    return [d.get("id") for _, d, _ in leer_recibos(root)
             if d.get("pr") == pr and d.get("status") == "delivered"]
 
 

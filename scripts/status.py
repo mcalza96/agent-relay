@@ -121,21 +121,16 @@ def en_main(datos: dict) -> bool:
 def recibos(ticket: str, root: str) -> list[tuple[str, dict, dict]]:
     """(id, recibo, registro de lanzamiento) vigentes del ticket, por pedido."""
     import inbox  # perezoso: inbox importa status vía _filas_status
+    from dw.nucleo import SIN_ENTREGA, recibos as leer_recibos
 
     try:
         por_id = {e.get("id"): e for e in inbox.launch_records(root)}
     except Exception:
         por_id = {}
     salida = []
-    for path in sorted(glob.glob(os.path.join(root, ".lanzar", "*.delivery"))):
-        try:
-            with open(path, encoding="utf-8") as f:
-                datos = json.load(f)
-        except (OSError, ValueError):
+    for pid, datos, _ in leer_recibos(root):
+        if datos.get("status") in SIN_ENTREGA:
             continue
-        if not isinstance(datos, dict) or datos.get("status") in ("superseded", "dropped"):
-            continue
-        pid = datos.get("id") or os.path.basename(path)[:-len(".delivery")]
         if datos.get("ticket") != ticket and cierre_auto.ticket_de_pedido(pid) != ticket:
             continue
         salida.append((pid, datos, por_id.get(pid) or {}))
@@ -216,20 +211,15 @@ def estado_derivado(ticket: str, gr: str, root: str | None = None) -> str:
     if escrito in ("deferred", "dropped"):
         return escrito
     root = root or _root(gr)
-    todos = recibos(ticket, root)
+    # `recibos` ya devuelve solo entregas: `[-1]` y `len()` valen por construcción.
+    entregas = recibos(ticket, root)
     lanzamientos = inbox.launch_records(root)
     if escrito == "returned":
         # Un merge en main es posterior a cualquier devolución vigente, aunque
         # no haya fecha comparable en la celda ni en el pedido.
-        if (not any(en_main(datos) for _, datos, _ in todos)
+        if (not any(en_main(datos) for _, datos, _ in entregas)
                 and not _pedido_posterior(celda, ticket, lanzamientos)):
             return "returned"
-    # Un recibo terminal sin entrega en main (descartado, superseded) no decide
-    # el vigente ni cuenta como parte. La definición de estados finales es la
-    # constante del núcleo: no se duplica aquí. `closed` en main sí es entrega.
-    entregas = [e for e in todos
-                if not (e[1].get("status") in wake_nucleo.ENTREGA_TERMINAL
-                        and not en_main(e[1]))]
     vivos = []
     ids = {pid for pid, _, _ in entregas}
     for entry in lanzamientos:
