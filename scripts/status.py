@@ -499,7 +499,9 @@ def _escribir_celdas(ruta: str, por_ticket: dict[str, tuple[str, str]]) -> str:
     for ticket, (texto, actualizado) in por_ticket.items():
         i = indices[ticket]
         celdas = cierre_auto._celdas(lineas[i])
-        celdas[3], celdas[6 if len(celdas) > 6 else 3] = texto, actualizado
+        celdas[3] = texto
+        if len(celdas) > 6:  # STATUS-NO-PISA: sin columna Updated no se toca otra celda
+            celdas[6] = actualizado
         lineas[i] = "| " + " | ".join(celdas) + " |"
     return _escribir_atomico(ruta, antes, lineas)
 
@@ -651,11 +653,15 @@ def _diferencias(gr: str, root: str) -> list[tuple[str, str, list[str], str, str
                     lineas = f.read().split("\n")
             except OSError:
                 continue
+            columna_estado = False  # STATUS-NO-PISA: solo bajo una cabecera con State/Estado en la 4.ª
             for linea in lineas:
                 celdas = cierre_auto._celdas(linea)
-                if not celdas or len(celdas) < 4 or celdas[0] in ("Ticket", ""):
+                if not celdas or len(celdas) < 4:
                     continue
-                if all(re.fullmatch(r"-+", c.strip()) for c in celdas):
+                if celdas[0].strip().lower() == "ticket":
+                    columna_estado = celdas[3].strip().lower() in ("state", "estado")
+                    continue
+                if not columna_estado or not celdas[0] or all(re.fullmatch(r"-+", c.strip()) for c in celdas):
                     continue
                 ticket = celdas[0].split(" ", 1)[0]
                 escrito = estado_de(celdas[3])  # returned caducado incluido: decide estado_derivado
