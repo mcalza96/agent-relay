@@ -23,6 +23,7 @@ import gate_cola, pm_sessions, proyectos, roles
 import umbrales
 import al_dueno
 from dw.congela import exigir_descongelado
+from dw.nucleo import FINAL
 from dw.pr_mergeada import _aviso_pr
 from dw.transicion import launch_lock_unico as launch_lock
 from dw.lineas import quieto_en_linea
@@ -735,7 +736,7 @@ def _dev_buzon_vivo(root: str, buzon: str) -> bool:
     Lo que antes se deducía de la base lo entrega ahora `sesiones` y `estado`
     del puerto; el núcleo no abre ninguna base.
     """
-    terminales = ("superseded", "finished", "closed", "descartado", "verified")
+    terminales = FINAL | {"finished", "verified"}  # legados sin recibo real
     procesados = devs_procesados(root)
     sesiones = _sesiones_puerto(root)
     for pedido in launch_records(root):
