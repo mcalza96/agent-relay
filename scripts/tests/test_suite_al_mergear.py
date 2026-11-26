@@ -1,7 +1,7 @@
 """Candados SUITE-AL-MERGEAR: la selección corre en registrar-pr, la completa en mergear.
 
-- El worker de registro pasa por `_gate_registro` (selección de la entrega
-  sobre el head exacto) y nunca llama al `gate()` directo: un diff de un módulo
+- El worker de registro despacha la selección de la entrega sobre el head
+  exacto y nunca pide la suite completa directo: un diff de un módulo
   ya no paga la suite completa, ni la paga un re-registro tras sincronizar main.
 - `_merge_pr` corre la completa una vez sobre el head revisado, con `etapa=
   "mergear"` (el reuso por árbol lo hace `gate()`); en rojo no llama a
@@ -50,13 +50,16 @@ class RegistroSeleccionTest(unittest.TestCase):
                 return MAIN
             raise AssertionError(f"git inesperado: {args!r}")
 
-        con_registro = (patch.object(dw_gate, "_gate_registro", side_effect=seleccion)
-                        if seleccion is not None else
-                        patch.object(dw_gate, "_gate_registro", return_value=HEAD))
+        def por_defecto(project, base, head, pr):
+            return ("incremental", "b" * 40, ["test_foo"])
+
         with contextlib.ExitStack() as pila:
             pila.enter_context(patch.object(dw_gate, "git", side_effect=git))
             pila.enter_context(patch.object(status, "frenar", return_value=("ok", "")))
-            registro = pila.enter_context(con_registro)
+            sel = pila.enter_context(patch.object(dw_gate, "_seleccion_gate",
+                                                  side_effect=seleccion or por_defecto))
+            inc = pila.enter_context(patch.object(dw_gate, "_gate_incremental",
+                                                  return_value=HEAD))
             completa = pila.enter_context(patch.object(
                 dw_gate, "gate", side_effect=AssertionError("registro: sin suite completa")))
             pila.enter_context(patch.object(dw_nucleo, "_entry",
@@ -70,29 +73,31 @@ class RegistroSeleccionTest(unittest.TestCase):
                                             return_value=False))
             pila.enter_context(patch.object(despliegue, "cupo", return_value={"estado": "ok"}))
             estado = gate_cola._ejecutar_registro(pedido)
-        return estado, registro, completa
+        return estado, sel, inc, completa
 
     def test_worker_registro_usa_seleccion_y_no_completa(self):
         # Rojo sin el fix: el worker llamaba a `gate()` directo aunque el diff
-        # fuera de un módulo (`modo: completa`). Ahora despacha `_gate_registro`.
-        estado, registro, completa = self._worker(self._pedido())
+        # fuera de un módulo (`modo: completa`). Ahora despacha la selección.
+        estado, sel, inc, completa = self._worker(self._pedido())
         self.assertEqual(estado, ("ok", ""))
-        registro.assert_called_once()
+        sel.assert_called_once()
+        inc.assert_called_once()
         completa.assert_not_called()
-        args, kw = registro.call_args
-        self.assertEqual((args[1], args[2], kw.get("pr"), kw.get("gate_base")),
-                         (HEAD, MAIN, 7, MAIN))
+        args, kw = inc.call_args
+        self.assertEqual((args[1], args[2], args[3], kw.get("pr")),
+                         (HEAD, ["test_foo"], "b" * 40, 7))
 
     def test_registro_sobre_el_head_exacto_no_pide_completa_tras_sync(self):
         # La selección se calcula sobre el head registrado; tras sincronizar
         # main sigue siendo incremental y el worker nunca pide la completa.
-        def seleccion(project, head, base, **kw):
-            self.assertEqual((head, base), (HEAD, MAIN))
-            return HEAD
+        def seleccion(project, base, head, pr):
+            self.assertEqual((base, head, pr), (MAIN, HEAD, 7))
+            return ("incremental", "b" * 40, ["test_foo"])
 
-        estado, registro, completa = self._worker(self._pedido(), seleccion=seleccion)
+        estado, sel, inc, completa = self._worker(self._pedido(), seleccion=seleccion)
         self.assertEqual(estado, ("ok", ""))
-        registro.assert_called_once()
+        sel.assert_called_once()
+        inc.assert_called_once()
         completa.assert_not_called()
 
 

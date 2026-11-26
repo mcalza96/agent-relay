@@ -213,8 +213,10 @@ class WorkerTest(unittest.TestCase):
             raise AssertionError(f"git inesperado: {a!r}")
 
         with patch.object(dw_gate, "git", side_effect=git), \
-             patch.object(dw_gate, "_gate_registro",
-                          return_value="a" * 40) as seleccion, \
+             patch.object(dw_gate, "_seleccion_gate",
+                          return_value=("incremental", "b" * 40, ["test_foo"])) as seleccion, \
+             patch.object(dw_gate, "_gate_incremental",
+                          return_value="a" * 40) as incremental, \
              patch.object(dw_gate, "gate",
                           side_effect=AssertionError("registro: sin suite completa")), \
              patch.object(dw_nucleo, "_entry", return_value={"ticket": "T-1"}), \
@@ -227,9 +229,10 @@ class WorkerTest(unittest.TestCase):
              patch.object(despliegue, "cupo", return_value={"estado": "ok"}):
             self.assertEqual(gate_cola._ejecutar_registro(pedido), ("ok", ""))
         seleccion.assert_called_once()
-        args, kw = seleccion.call_args
-        self.assertEqual((args[1], args[2], kw.get("pr"), kw.get("gate_base")),
-                         ("a" * 40, "c" * 40, 7, "c" * 40))
+        incremental.assert_called_once()
+        args, kw = incremental.call_args
+        self.assertEqual((args[1], args[2], args[3], kw.get("pr")),
+                         ("a" * 40, ["test_foo"], "b" * 40, 7))
 
 
 class SinPostMergeTest(unittest.TestCase):
