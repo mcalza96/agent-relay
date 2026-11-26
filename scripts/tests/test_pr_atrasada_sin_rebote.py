@@ -77,6 +77,8 @@ class PrAtrasadaSinReboteTest(unittest.TestCase):
             patch.object(pr_watch, "_gh", side_effect=gh_doble),
             patch.object(dw_cierre, "_actualizar_skill_instalada"),
             patch.object(dw_gate, "gate", side_effect=AssertionError("sin suite completa")),
+            # SUITE-AL-MERGEAR: la completa la pide mergear (aquí doblada).
+            patch.object(dw_cierre, "gate", return_value=self.sha),
         ]
         if regate is not None:
             parches.append(patch.object(dw_cierre, "_gate_regate", side_effect=regate))
