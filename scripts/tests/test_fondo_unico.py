@@ -295,6 +295,16 @@ class DrenajeGateFondoTest(unittest.TestCase):
             proyectos.registrar(repo, ges)
             self.repos.append(repo)
             self.gestiones.append(ges)
+        # La suite corre en un hijo; en el unitario se dobla el lanzador y se
+        # desactiva el drenaje desacoplado que dispara `encolar`.
+        self._hijo = mock.patch.object(
+            gate_cola, "_correr_hijo",
+            side_effect=lambda g, p: gate_cola._ejecutar(p))
+        self._hijo.start()
+        self.addCleanup(self._hijo.stop)
+        self._despierta = mock.patch.object(gate_cola, "_despertar", lambda g: None)
+        self._despierta.start()
+        self.addCleanup(self._despierta.stop)
 
     def tearDown(self):
         for k, v in self._viejos.items():
