@@ -91,9 +91,14 @@ def _guardar_log(project: str, fila: dict, salida: str) -> None:
         if _RAN_RE.search(salida) or _RESUMEN_RE.search(salida):
             fila.setdefault("motivo", "conteo-ambiguo")
     elif (fila["resultado"] == "rojo" and not tests.get("fallidos")
-            and not tests.get("errores") and re.search(r"^FAILED\b", salida, re.MULTILINE)):
-        fila["tests"] = None  # el 0/0 no es del mismo flujo que ese FAILED
-        fila.setdefault("motivo", "conteo-ambiguo")
+            and not tests.get("errores")):
+        # El par de N mayor se leyó: un FAILED de otro par (canario anidado)
+        # ya no anula su conteo. La fila sigue roja por el rc, con el conteo
+        # legible y el motivo nombrando el resumen ajeno que lo explica.
+        ajeno = next((m.group(0).strip() for m in _RESUMEN_RE.finditer(salida)
+                      if m.group(0).startswith("FAILED")), None)
+        if ajeno:
+            fila.setdefault("motivo", f"gate rechazado: {ajeno} de otro par; ver log")
 
 
 _guardar_log_rojo = _guardar_log
@@ -367,17 +372,23 @@ def _verificar_gate(project: str, tip: str, fases=None):
 
 
 def _conteo_unittest(salida: str) -> dict | None:
-    """{corridos, fallidos, errores, saltados} de la principal: la `Ran N` mayor
-    con su resumen en el mismo flujo (Ran intercalada = sin conteo)."""
+    """{corridos, fallidos, errores, saltados} del par «Ran N» + resumen con el
+    N mayor. Ran intercalada = sin conteo; dos pares empatados en N con resumen
+    distinto siguen siendo ambiguos."""
     ran = list(_RAN_RE.finditer(salida or ""))
     if not ran:
         return None
-    principal = max(ran, key=lambda m: int(m.group(1)))
-    resumen = _RESUMEN_RE.search(salida, principal.end())
-    if resumen is None or _RAN_RE.search(salida, principal.end(), resumen.start()):
-        return None  # anidada intercalada: el resumen no es del mismo flujo
-    cuentas = dict(re.findall(r"(\w+)=(\d+)", resumen.group(1) or ""))
-    return {"corridos": int(principal.group(1)), "fallidos": int(cuentas.get("failures", 0)),
+    mayor = max(int(m.group(1)) for m in ran)
+    resumenes = []
+    for principal in (m for m in ran if int(m.group(1)) == mayor):
+        resumen = _RESUMEN_RE.search(salida, principal.end())
+        if resumen is None or _RAN_RE.search(salida, principal.end(), resumen.start()):
+            return None  # anidada intercalada: el resumen no es del mismo flujo
+        resumenes.append(resumen)
+    if any(r.group(0) != resumenes[0].group(0) for r in resumenes[1:]):
+        return None  # dos pares con el mismo N y resúmenes distintos: ambiguo
+    cuentas = dict(re.findall(r"(\w+)=(\d+)", resumenes[0].group(1) or ""))
+    return {"corridos": mayor, "fallidos": int(cuentas.get("failures", 0)),
             "errores": int(cuentas.get("errors", 0)), "saltados": int(cuentas.get("skipped", 0))}
 
 
