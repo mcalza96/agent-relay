@@ -276,11 +276,20 @@ class RojoEnRegistroTest(unittest.TestCase):
         self.assertTrue((self.temporal / "pkg" / "test_x.py").is_file())
         self.assertFalse((self.temporal / "pkg" / "a.py").exists())  # producción no se superpone
 
-    def test_mergear_sin_rojo_es_opcion_desconocida(self):
-        with contextlib.redirect_stderr(io.StringIO()):
-            with self.assertRaises(SystemExit) as ctx:
-                dw.main(["mergear", "inbox", "--pr", "1", "--sin-rojo", "x"])
-        self.assertEqual(ctx.exception.code, 2)
+    def test_mergear_acciones_dueno_sin_decision_rechaza(self):
+        # Reemplaza al obsoleto `test_mergear_sin_rojo_es_opcion_desconocida`:
+        # `mergear` ya declara `--sin-rojo`/`--candados-ok` (enmienda D-51).
+        # Con el permiso del dueño declarado pero sin decisión que lo cite,
+        # el comando rechaza con el error de `roles.exigir_decision_dueno`.
+        config = self.temporal / ".agent-relay" / "config.toml"
+        config.parent.mkdir(parents=True, exist_ok=True)
+        config.write_text('[roles.dueno]\nbuzon = "dueno"\n'
+                          'acciones = ["sin-rojo", "candados-ok"]\n')
+        with patch.dict(os.environ, {"AGENT_RELAY_BUZON": "dueno"}):
+            for flag in ("--sin-rojo", "--candados-ok"):
+                with self.assertRaisesRegex(ValueError, "exige una decisión del dueño"):
+                    dw.main(["mergear", str(self.temporal), "--pr", "1",
+                             flag, "M-42: motivo sin decisión registrada"])
 
     def test_registrar_pr_declara_sin_rojo(self):
         buf = io.StringIO()

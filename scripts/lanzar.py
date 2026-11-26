@@ -78,11 +78,7 @@ _LIMITE_CLI_S = 300
 
 
 def _dev_config(project: str | None = None) -> tuple[str, str | None]:
-    """Harness y modelo del rol dev (ROLES-CONFIG candado 3).
-
-    Un pedido que declara `harness` gana; sin él rige el rol dev (config de la
-    instalación o defaults de proyecto.toml). `PROPIO` es la reserva histórica.
-    """
+    """Harness/modelo del rol dev: gana el pedido; sin él, PROPIO si no hay config."""
     harness, modelo = roles.harness_modelo("dev", project)
     return harness or PROPIO, modelo
 
