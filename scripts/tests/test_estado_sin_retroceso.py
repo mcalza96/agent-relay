@@ -58,7 +58,18 @@ VIEJO = '''def estado_derivado(ticket: str, gr: str, root: str | None = None) ->
     if escrito in MANUALES:
         return escrito
     root = root or _root(gr)
-    entregas = recibos(ticket, root)
+    # API nueva de `status.recibos`: triple (id, datos, lanzamiento) y solo
+    # entregas. Para simular 1d9e0ea se necesita el recibo `descartado` que la
+    # API nueva ya no devuelve: se reconstruye con el lector único del núcleo
+    # y los dos filtros que aplicaba el `recibos` de esa ref.
+    from dw.nucleo import recibos as _leer
+    entregas = []
+    for pid, datos, _ in _leer(root):
+        if datos.get("status") in ("superseded", "dropped"):
+            continue
+        if datos.get("ticket") != ticket and cierre_auto.ticket_de_pedido(pid) != ticket:
+            continue
+        entregas.append((pid, datos, {}))
     vivos = []
     ids = {pid for pid, _, _ in entregas}
     import inbox  # perezoso: inbox importa status

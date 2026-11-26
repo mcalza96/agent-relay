@@ -98,7 +98,8 @@ def _integrados_en_linea(root: str, tickets, lineas) -> set[str]:
     La fila del predecesor llega a closed recién al merge a main: mientras tanto
     un recibo integrado en la misma línea abierta ya lo pone dentro del
     lanzamiento. Sin `linea_integrada`, con la línea cerrada o en otra línea no
-    aplica: rige la regla de hoy. Un recibo descartado revirtió la integra.
+    aplica: rige la regla de hoy. El lector único ya excluye los recibos sin
+    entrega, así que no se filtran aquí.
     """
     from dw.nucleo import _line_path  # perezoso: dw.entrega importa lanzables
     from status import recibos  # perezoso: status importa dw.entrega
@@ -113,7 +114,6 @@ def _integrados_en_linea(root: str, tickets, lineas) -> set[str]:
             continue
         integrados |= {t for t in tickets
                        if any(r.get("linea") == linea and r.get("linea_integrada")
-                              and r.get("status") != "descartado"
                               for _, r, _ in recibos(t, root))}
     return integrados
 
@@ -326,6 +326,8 @@ def _entregas_abiertas(root: str) -> list[tuple[str, str, dict, str | None, str 
             registros = {e.get("id"): e for e in map(json.loads, f)}
     except (OSError, ValueError):
         registros = {}
+    from dw.nucleo import FINAL, recibos as leer_recibos
+
     duenas: dict[str, str] = {}
     try:
         rutas = sorted(glob.glob(os.path.join(root, ".lineas", "*.json")))
@@ -341,17 +343,10 @@ def _entregas_abiertas(root: str) -> list[tuple[str, str, dict, str | None, str 
                 and datos.get("linea") and datos.get("pm")):
             duenas[datos["linea"]] = datos["pm"]
     abiertas = []
-    for path in sorted(glob.glob(os.path.join(root, ".lanzar", "*.delivery"))):
-        try:
-            with open(path, encoding="utf-8") as f:
-                datos = json.load(f)
-        except (OSError, ValueError):
+    for pid, datos, path in leer_recibos(root):
+        if datos.get("status") in FINAL:
             continue
-        if datos.get("status") in ("closed", "superseded", "descartado"):
-            continue
-        pid = os.path.basename(path)[:-len(".delivery")]
         entry = registros.get(datos.get("id", pid)) or {}
         pm = entry.get("pm") or duenas.get(datos.get("linea"))
-        abiertas.append((datos.get("id", pid), path, datos, pm,
-                         entry.get("ticket")))
+        abiertas.append((pid, str(path), datos, pm, entry.get("ticket")))
     return abiertas

@@ -180,6 +180,30 @@ def receipt(root: str, request_id: str) -> Path:
     return Path(root) / ".lanzar" / f"{_id(request_id)}.delivery"
 
 
+# RECIBOS-VIGENTES: un solo lector y una sola definición de «terminal».
+# `SIN_ENTREGA` son los estados que nunca entregaron; `FINAL` les agrega `closed`.
+SIN_ENTREGA = frozenset({"descartado", "superseded", "dropped"})
+FINAL = SIN_ENTREGA | {"closed"}
+
+
+def recibos(root: str, ilegibles: list | None = None):
+    """Único lector de `inbox/.lanzar/*.delivery`: (id, datos, ruta) por recibo legible.
+
+    `ilegibles`, si se pasa, recibe las rutas que no se pudieron interpretar:
+    el lector decide quién entrega, pero no calla el recibo roto.
+    """
+    for path in sorted((Path(root) / ".lanzar").glob("*.delivery")):
+        try:
+            datos = json.loads(path.read_text())
+        except (OSError, ValueError):
+            if ilegibles is not None:
+                ilegibles.append(path)
+            continue
+        if isinstance(datos, dict):
+            yield datos.get("id") or path.stem, datos, path
+        elif ilegibles is not None:
+            ilegibles.append(path)
+
 
 def _entry(root: str, request_id: str) -> dict:
     import inbox
@@ -216,8 +240,9 @@ def _proyectos_del_buzon(root: str) -> list[str]:
 
     for record in inbox.launch_records(root):
         _agrega(record.get("project"))
-    lanzar = Path(root) / ".lanzar"
-    for path in sorted(lanzar.glob("*.delivery")) + sorted(lanzar.glob("*.json")):
+    for _, datos, _ in recibos(root):
+        _agrega(datos.get("project"))
+    for path in sorted((Path(root) / ".lanzar").glob("*.json")):
         try:
             _agrega(json.loads(path.read_text()).get("project"))
         except (OSError, ValueError):
