@@ -18,6 +18,7 @@ from __future__ import annotations
 import concurrent.futures
 import contextlib
 import fcntl
+import install
 import json
 import os
 import signal
@@ -589,7 +590,7 @@ def _ejecutar_entrega(pedido: dict) -> tuple:
             "duracion_s": 0, "salida_por_hilo": True})
         return ROJO_CACHE, detalle
     try:
-        dw_gate._gate_registro(project, sha, None, ticket=pedido.get("ticket"),
+        dw_gate._gate_registro(project, dw_gate.con_main(project, sha), None, ticket=pedido.get("ticket"),
                                pr=pedido.get("pr"),
                                gate_base=pedido.get("gate_base"),
                                clase=pedido.get("clase") or "mejora",
@@ -766,7 +767,6 @@ def _ejecutar_medido(pedido: dict) -> tuple:
 def _head_skill_instalada() -> str | None:
     """HEAD de la skill instalada desde `.git/HEAD`, sin lanzar git."""
     try:
-        import install
         raiz = Path(str(install.skill_dir()))
         gitdir = raiz / ".git"
         if gitdir.is_file():  # worktree: "gitdir: <ruta>"
@@ -861,8 +861,8 @@ def drenar(gestiones: list[str], *, fondo: bool = True) -> list:
             while True:
                 colas = {g: _leer(g) for g in gestiones}
                 actual = _head_skill_instalada()
-                vieja = (_HEAD_SKILL_IMPORT is not None and actual is not None
-                         and actual != _HEAD_SKILL_IMPORT)  # GATE-COSECHA: no reclama, cosecha lo que corre
+                vieja = (_HEAD_SKILL_IMPORT is not None and actual is not None and actual != _HEAD_SKILL_IMPORT
+                         and not install.cambio_ajeno(_HEAD_SKILL_IMPORT, actual))  # GATE-COSECHA, COSECHA-SIN-HUECO
                 while not vieja and len(futuros) < n:
                     pend = [g for g in gestiones if g not in fallidas
                             and any(p["estado"] == "encolado" for p in colas[g])]

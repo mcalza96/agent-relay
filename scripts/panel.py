@@ -158,8 +158,8 @@ class PanelMaquina:
             if not gestion or not os.path.isdir(gestion):
                 continue
             nombre = os.path.basename(os.path.normpath(entry.get("repo") or gestion))
-            self.pulsos.append((nombre, gestion,
-                                pulso.Pulso(gestion, ahora=ahora, abrir=self.contador)))
+            self.pulsos.append((nombre, gestion, pulso.Pulso(
+                gestion, ahora=ahora, abrir=self.contador, repo=entry.get("repo"))))
         self.t = (_momento(ahora).timestamp() if ahora is not None
                   else datetime.datetime.now().astimezone().timestamp())
         self.inicio = time.perf_counter()
@@ -242,6 +242,7 @@ def _resumen(detalle: dict) -> dict:
         "atascos": sum(len(v) for v in foto["ahora"]["atascos"].values()
                        if isinstance(v, list)),
         "prs_espera": _prs_en_espera(detalle["gestion"]),
+        "merges_hoy": foto["ventanas"]["hoy"]["flujo"]["merges"],
     }
 
 
@@ -625,18 +626,22 @@ def _bloque_maquina(maquina: dict | None, modo=None) -> list[str]:
     return filas
 
 
-def _bloque_proyecto(resumen: dict, ancho: int, modo=None) -> list[str]:
-    bar = estilo.barra(resumen["devs"], umbrales.cupo_maquina,
-                       color=estilo.ACENTO, modo=modo)
-    filas = [
-        estilo.pintar(resumen["nombre"], color=estilo.ACENTO, negrita=True, modo=modo)
-        + f" · {os.path.basename(os.path.normpath(resumen['gestion']))}",
-        (f"devs {_n(resumen['devs'])} · suites {_dato_carga(resumen['suites'])} · "
-         f"atascos {_n(resumen['atascos'])} · PRs en espera "
-         f"{_n(resumen['prs_espera'])}") + ("  " + bar if bar else ""),
-    ]
-    return estilo.tabla((("texto", ancho, "<"),), [{"texto": x} for x in filas],
-                        ancho, modo=modo)
+def _bloque_proyectos(resumenes: list, ancho: int, modo=None) -> list[str]:
+    """PROYECTOS como tabla: una fila por proyecto, alineada por `estilo.tabla`."""
+    cols = (("proyecto", 16, "<"), ("devs", 5, ">"), ("suites", 6, ">"),
+            ("atascos", 8, ">"), ("PRs en espera", 14, ">"),
+            ("mergeadas hoy", 14, ">"), ("barra devs/cupo", 9, "<"))
+    filas = [{c[0]: c[0] for c in cols}]   # rótulo de la barra en la cabecera
+    for r in resumenes:
+        filas.append(dict(zip(
+            (c[0] for c in cols),
+            (estilo.pintar(r["nombre"], color=estilo.ACENTO, negrita=True, modo=modo)
+             + " · " + os.path.basename(os.path.normpath(r["gestion"])),
+             "devs " + _n(r["devs"]), "suites " + _dato_carga(r["suites"]),
+             "atascos " + _n(r["atascos"]), "PRs en espera " + _n(r["prs_espera"]),
+             "mergeadas hoy " + _n(r["merges_hoy"]), estilo.barra(
+                 r["devs"], umbrales.cupo_maquina, color=estilo.ACENTO, modo=modo)))))
+    return [""] + estilo.tabla(cols, filas, ancho, separador=" ", modo=modo)
 
 
 def render_maquina(foto: dict, ancho: int = 120, modo=None) -> str:
@@ -644,10 +649,8 @@ def render_maquina(foto: dict, ancho: int = 120, modo=None) -> str:
     ancho = max(24, int(ancho))
     lineas = [_cortar(x, ancho, modo=modo)
               for x in _bloque_maquina(foto.get("maquina"), modo)]
-    for resumen in foto.get("proyectos", []):
-        lineas.append("")
-        lineas += [_cortar(x, ancho, modo=modo)
-                   for x in _bloque_proyecto(resumen, ancho, modo)]
+    lineas += [_cortar(x, ancho, modo=modo)
+               for x in _bloque_proyectos(foto.get("proyectos", []), ancho, modo)]
     lineas.append("")
     cpu_ms = foto.get("costo", {}).get("cpu_ms")
     lineas.append(_cortar(
