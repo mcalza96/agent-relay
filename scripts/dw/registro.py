@@ -863,8 +863,8 @@ def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: boo
                                     data.get("pr_head") or data.get("commit"))
     if reutilizado is not None:
         # Entrega verde + sync limpia (o árbol ya verde): no corre suite; la
-        # fila `cache` cita el gate de origen. La red de lo indirecto es la
-        # suite completa de este registro. Se completa en el mismo proceso.
+        # fila `cache` cita el gate de origen. La red de lo indirecto la cubre
+        # la completa de mergear. Se completa en el mismo proceso.
         _registrar_gate(entry["project"], reutilizado)
         reciente = pr_watch.pull_identity(entry["project"], pr)
         return completar(root, request_id, pr=pr, observado=observado, data=data,

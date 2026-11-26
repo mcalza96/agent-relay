@@ -1,8 +1,8 @@
 """Candados GATE-DOS-NIVELES: la entrega corre lo rápido y lo afectado; el merge corre todo.
 
 - La entrega con diff de un módulo corre solo sus tests (fila `modo:
-  incremental` con los `modulos`); el registro corre la suite completa aunque
-  el diff sea de un módulo (fila `modo: completa`).
+  incremental` con los `modulos`); el registro corre la misma selección sobre
+  el head exacto (SUITE-AL-MERGEAR) y la completa la corre mergear.
 - La entrega que toca COMPARTIDOS o un no-.py corre completa.
 - Ningún camino encola `tipo="post-merge"`: el tipo ya no existe en NIVEL,
   `encolar` lo rechaza y no quedan lectores del gate de main.
@@ -193,9 +193,9 @@ class WorkerTest(unittest.TestCase):
             self.assertEqual(gate_cola._ejecutar_entrega(self._pedido("entrega")), ("ok", ""))
         registro.assert_called_once()
 
-    def test_registro_del_worker_corre_completa_aunque_difiera_un_modulo(self):
-        # El registro es el único punto con suite completa por defecto: llama
-        # a `gate()` directo, sin pasar por la selección.
+    def test_registro_del_worker_corre_seleccion_aunque_difiera_un_modulo(self):
+        # SUITE-AL-MERGEAR: el registro pasa por `_gate_registro` (selección de
+        # la entrega sobre el head exacto); la completa la corre mergear.
         import despliegue
         import focus
         import pr_watch
@@ -213,10 +213,10 @@ class WorkerTest(unittest.TestCase):
             raise AssertionError(f"git inesperado: {a!r}")
 
         with patch.object(dw_gate, "git", side_effect=git), \
-             patch.object(dw_gate, "gate",
-                          return_value="a" * 40) as completa, \
              patch.object(dw_gate, "_gate_registro",
-                          side_effect=AssertionError("registro: sin selección")), \
+                          return_value="a" * 40) as seleccion, \
+             patch.object(dw_gate, "gate",
+                          side_effect=AssertionError("registro: sin suite completa")), \
              patch.object(dw_nucleo, "_entry", return_value={"ticket": "T-1"}), \
              patch.object(dw_nucleo, "_ruta_ticket", return_value="/tmp/t"), \
              patch.object(focus, "clase_ticket", return_value="mejora"), \
@@ -226,10 +226,10 @@ class WorkerTest(unittest.TestCase):
              patch.object(dw_registro, "_exigir_adapters_en_files", return_value=False), \
              patch.object(despliegue, "cupo", return_value={"estado": "ok"}):
             self.assertEqual(gate_cola._ejecutar_registro(pedido), ("ok", ""))
-        completa.assert_called_once()
-        args, kw = completa.call_args
-        self.assertEqual((args[1], kw.get("pr"), kw.get("gate_base")),
-                         ("a" * 40, 7, "c" * 40))
+        seleccion.assert_called_once()
+        args, kw = seleccion.call_args
+        self.assertEqual((args[1], args[2], kw.get("pr"), kw.get("gate_base")),
+                         ("a" * 40, "c" * 40, 7, "c" * 40))
 
 
 class SinPostMergeTest(unittest.TestCase):

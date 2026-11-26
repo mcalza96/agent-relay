@@ -108,6 +108,7 @@ class GateSelectivoSinRegateTest(unittest.TestCase):
                 patch.object(pr_watch, "_gh", side_effect=self._gh), \
                 patch.object(dw_gate, "gate",
                              side_effect=AssertionError("omitido: sin gate")), \
+                patch.object(dw_cierre, "gate", return_value=self.head), \
                 patch.object(dw_gate, "_rojo_sin_fix",
                              side_effect=AssertionError("omitido: sin rojo")), \
                 patch.object(dw_cierre, "_actualizar_skill_instalada") as skill:

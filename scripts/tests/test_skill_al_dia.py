@@ -111,6 +111,7 @@ class SkillAlDiaTest(unittest.TestCase):
         with git, skill_dir, send, sync, \
                 patch.object(dw_cierre, "_ancestor", return_value=True), \
                 patch.object(dw_cierre, "_traer_revision", return_value=None), \
+                patch.object(dw_cierre, "gate", return_value=self.head), \
                 patch.object(dw_cierre, "_candados_borrados", return_value=None), \
                 patch.object(pr_watch, "_gh", side_effect=self._gh):
             sha = dw_cierre._merge_pr(self.project, 1, lambda: self.head, ticket="T-1",

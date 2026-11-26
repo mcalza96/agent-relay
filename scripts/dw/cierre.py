@@ -546,7 +546,7 @@ def _merge_pr(project: str, number: int, head, candados_ok: str | None = None, *
               harness_matrix_gate: bool = False, merge_auto: bool = False,
               etapas: dict | None = None, _pedido: dict | None = None) -> str:
     """Mergea solo el head dado (función: se evalúa si falta el merge) y cierra el total.
-    Sin suites; verifica head y borrados, mergea con --match-head-commit.
+    Corre la completa una vez sobre el head revisado (reuso por árbol); en rojo no mergea.
     MERGE-SIN-REGATE: sin solape mergea sin regate; con solape el regate corre
     en la cola visible (GATE-COLA) o en línea con `_pedido`; si no, re-registra.
     Cada merge lanza el gate de main. Sin fila total en el camino encolado
@@ -559,9 +559,7 @@ def _merge_pr(project: str, number: int, head, candados_ok: str | None = None, *
         inicio = datetime.now().astimezone().isoformat(timespec="seconds")
         carga = _carga_1m()
         resultado, motivo, regate, clasificado = "error", "error", "requerido", False
-        solape_auto = False
-        reuso = None
-        totalizar = True
+        solape_auto, reuso, totalizar = False, None, True
         try:
             with _etapa(etapas, "fetch"):
                 git(project, "fetch", "origin", "main")
@@ -608,6 +606,8 @@ def _merge_pr(project: str, number: int, head, candados_ok: str | None = None, *
                     resultado, motivo, regate = "ok", "sin-solapamiento", "omitido"
             else:
                 resultado, motivo = "ok", "al-dia"
+            # SUITE-AL-MERGEAR: completa una vez por arbol; en rojo no mergea.
+            gate(project, revisado, ticket=ticket, pr=number, gate_base=main, etapa="mergear")
             sha, reuso = _ejecutar_merge(project, number, revisado, main, candados_ok,
                                          ticket=ticket, post_merge=post_merge,
                                          etapas=etapas)
@@ -748,8 +748,8 @@ def mergear(root: str, request_id: str | None, pr: int | None, db_path: str,
             _pedido: dict | None = None) -> dict:
     """Merge del head revisado + cierre + aviso al PM (--match-head-commit, bajo `.lanzar/.merge.lock`).
 
-    Sin suites en el camino al dia; con solape el regate se encola (GATE-COLA)
-    y el worker completa aqui mismo; si ya está mergeado, retoma el cierre."""
+    La completa corre en `_merge_pr` sobre el head revisado; con solape el regate
+    se encola (GATE-COLA) y el worker completa aqui mismo; si ya está mergeado, retoma el cierre."""
     os.makedirs(os.path.join(root, ".lanzar"), exist_ok=True)
     with open(os.path.join(root, ".lanzar", ".merge.lock"), "a+") as _candado_merge:
         fcntl.flock(_candado_merge, fcntl.LOCK_EX)

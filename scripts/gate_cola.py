@@ -13,8 +13,8 @@ primero. Sin duplicados: el mismo (sha, etapa) vivo devuelve el pedido
 existente. Al terminar, la fila de `gates.jsonl` y el aviso al PM dueno salen
 del mismo punto, sin otra ronda PO-PM.
 
-Dos niveles (GATE-DOS-NIVELES): entrega = tests afectados; registro =
-completa sobre el head exacto. No hay gate post-merge.
+Dos niveles (SUITE-AL-MERGEAR): entrega y registro = seleccion sobre el head
+exacto; la completa corre en mergear. No hay gate post-merge.
 
 Turno unico (SUITE-UNA-VEZ, M-121/M-122): la completa la corre solo el gate,
 una vez por arbol; `con_turno` es el tope unico, `reclamar_turno` el guard de
@@ -608,9 +608,9 @@ def _ejecutar_entrega(pedido: dict) -> tuple:
 def _ejecutar_registro(pedido: dict) -> tuple:
     """Gate de registro + recibo con pr/pr_head (dw.registro); rojo no registra.
 
-    GATE-DOS-NIVELES: el registro es el único punto donde corre la suite
-    completa por defecto (`gate()` directo, sin selección), aunque el diff sea
-    de un módulo (`modo: completa`). El freno corre con `pedido["root"]`.
+    SUITE-AL-MERGEAR: el registro corre la selección de la entrega sobre el
+    head exacto (`_gate_registro`); la completa la corre `mergear`. El freno
+    corre con `pedido["root"]`.
     """
     import pr_watch, despliegue, focus, status
     from dw import gate as dw_gate
@@ -628,9 +628,9 @@ def _ejecutar_registro(pedido: dict) -> tuple:
         return resultado, nota
     pr = pedido.get("pr")
     try:
-        dw_gate.gate(project, head, ticket=entry.get("ticket"), pr=pr, gate_base=main,
-                     clase=focus.clase_ticket(_ruta_ticket(entry)),
-                     espera=pedido.get("espera_s", 0.0), motivo=nota)
+        dw_gate._gate_registro(project, head, main, ticket=entry.get("ticket"), pr=pr,
+                               gate_base=main, clase=focus.clase_ticket(_ruta_ticket(entry)),
+                               espera=pedido.get("espera_s", 0.0))
     except dw_gate.TopeExcedido as exc:
         return "tope", str(exc)
     except ValueError as exc:
