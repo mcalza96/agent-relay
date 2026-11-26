@@ -139,26 +139,6 @@ def _load_queue(root: str) -> list[dict]:
     return out
 
 
-def _active_counts(root: str, db_path: str | None = None) -> tuple[int, dict[str, int], list[dict]]:
-    """Cupo: sesiones vivas según el puerto de cada harness + reservas sin sesión."""
-    entries = inbox.launch_records(root)
-    reservations = []
-    logged_ids = {e.get("id") for e in entries}
-    for path in glob.glob(os.path.join(qdir_of(root), "*.json.claim")):
-        with open(path, encoding="utf-8") as f:
-            entry = json.load(f)
-        if entry.get("id") not in logged_ids:
-            reservations.append(entry)
-    active = [e for e in entries
-              if wake_nucleo.vivo_para(wake_nucleo.estado_pedido(e, root, db_path), cupo=True)]
-    active += reservations
-    counts: dict[str, int] = {}
-    for e in active:
-        pm = e.get("pm", "")
-        counts[pm] = counts.get(pm, 0) + 1
-    return len(active), counts, active
-
-
 def _append_log(root: str, entry: dict) -> None:
     if not os.path.isdir(root):  # a stale root: never recreate it
         raise FileNotFoundError(f"no existe el buzón {root}")
@@ -270,7 +250,7 @@ def try_launch_one(root: str, opencode_bin: str | None = None, runner=None, db_p
     cuota_vista = cuota_vista if cuota_vista is not None else set()
     with inbox.launch_lock(root):
         _reconcile_claims(root, db_path)
-        gcount, _, active = _active_counts(root, db_path)
+        gcount, active = wake_nucleo.vivos_en(root, db_path=db_path)
         paused = inbox.pause(root)
         # CUPO-MAQUINA: la decisión la toma el núcleo (tope global + parte
         # justa). `gcount` sigue siendo solo el conteo local para el log.
@@ -735,7 +715,7 @@ def lanzar_auto(root: str, project: str | None = None, db_path: str | None = Non
         candidatos = lanzables.lanzables(gestion_dir)
     except Exception:
         return []
-    total, _, _ = _active_counts(root, db_path)
+    total, _ = wake_nucleo.vivos_en(root, db_path=db_path)
     puede, _razon = wake_nucleo.puede_lanzar(gestion_dir, tope=MAX_GLOBAL)
     encolados = []
     for cand in candidatos:

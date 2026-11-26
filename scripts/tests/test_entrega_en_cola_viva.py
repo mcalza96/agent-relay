@@ -91,7 +91,7 @@ class EntregaEnColaVivaTest(unittest.TestCase):
             wake_nucleo.estado_pedido(entrada, self.root), cupo=True))
         self.assertTrue(wake_nucleo.vivo_para(
             wake_nucleo.estado_pedido(entrada, self.root), cupo=False))
-        total, _, activos = lanzar._active_counts(self.root)
+        total, activos = wake_nucleo.vivos_en(self.root)
         self.assertEqual(total, 1)
         self.assertEqual([e["id"] for e in activos], ["ped-1"])
         # El predicado no escribe recibo: eso lo hace el gate al terminar.
