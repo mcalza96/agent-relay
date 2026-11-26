@@ -4,8 +4,8 @@ Candados (dobles, sin suite real):
 - G-414: principal de 2225 tests con canarios anidados en la salida → rojo
   legible, con el conteo del JUnit y la salida completa en el log.
 - un rojo real con fallos propios conserva su conteo y nombra solo sus fallos.
-- dos suites empatadas en N con resumen distinto → sin conteo, `motivo`
-  `conteo-ambiguo` (lectura del JUnit, antes del par «Ran N»).
+- dos suites empatadas en N con resumen distinto → se cuentan sus casos
+  (VEREDICTO-UN-JUEZ: no hay ambigüedad en el JUnit).
 """
 import contextlib
 import io
@@ -30,6 +30,11 @@ EMPATE = ('<?xml version="1.0"?><testsuites>'
           '<testsuite tests="5" failures="0" errors="0"><testcase name="a"/></testsuite>'
           '<testsuite tests="5" failures="1" errors="0"><testcase name="b"><failure/></testcase></testsuite>'
           '</testsuites>')
+# JUNIT-POR-ARCHIVO (M-4240): vitest emite una suite por archivo; empatan en N pero la raíz trae el total.
+POR_ARCHIVO = ('<?xml version="1.0"?><testsuites tests="4" failures="1" errors="0">'
+               '<testsuite tests="2" failures="0" errors="0"><testcase name="a"/><testcase name="b"/></testsuite>'
+               '<testsuite tests="2" failures="1" errors="0"><testcase name="c"/>'
+               '<testcase name="d"><failure/></testcase></testsuite></testsuites>')
 
 
 class ConteoCanariosTest(unittest.TestCase):
@@ -103,13 +108,16 @@ class ConteoCanariosTest(unittest.TestCase):
                                          "errores": 0, "saltados": 0})
         self.assertEqual(fila["fallos"], ["suite > test_uno", "suite > test_dos"])
 
-    def test_empate_de_n_con_resumen_distinto_es_ambiguo(self):
+    def test_suites_por_archivo_que_cuadran_con_el_total_no_son_ambiguas(self):
+        resumen, avisos = self.conjunto(POR_ARCHIVO, "por_archivo.xml")
+        self.assertEqual((resumen["tests"], resumen["fallos"]), (4, 1))
+        self.assertNotIn("conteo-ambiguo", avisos)
+
+    def test_empate_de_n_con_resumen_distinto_cuenta_sus_casos(self):
         resumen, avisos = self.conjunto(EMPATE, "empate.xml")
-        self.assertIsNone(resumen)
-        self.assertEqual(avisos, ["conteo-ambiguo"])
         fila = self._corre(EMPATE, (resumen, avisos))
-        self.assertIsNone(fila["tests"])
-        self.assertEqual(fila["motivo"], "conteo-ambiguo")
+        self.assertEqual(fila["tests"], {"corridos": 2, "fallidos": 1, "errores": 0, "saltados": 0})
+        self.assertEqual(fila["resultado"], "rojo")
 
 
 if __name__ == "__main__":
