@@ -16,6 +16,7 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, ".."))
+import estilo          # noqa: E402
 import panel           # noqa: E402
 import teclado as teclado_mod  # noqa: E402
 from test_panel import AHORA  # noqa: E402
@@ -160,7 +161,10 @@ class PestanasTest(BaseMaquina):
         self.assertEqual(rc, 0)
         sin_cpu = re.sub(r"[\d,]+(?:\.\d+)? ms CPU", "— ms CPU",
                          salida.getvalue()).rstrip()
-        self.assertEqual(sin_cpu, UNA_GESTION)
+        # Con TTY el panel ya emite color (PANEL-ESTILO): se comprueba el MISMO
+        # marco quitando escapes, y que los escapes están presentes.
+        self.assertEqual(estilo.quitar_escapes(sin_cpu), UNA_GESTION)
+        self.assertIn("\x1b[", salida.getvalue())
         self.assertNotIn("▌", salida.getvalue())
 
     def test_excepcion_en_bucle_restaura_la_terminal(self):
