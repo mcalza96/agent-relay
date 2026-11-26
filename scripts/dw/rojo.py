@@ -293,17 +293,19 @@ def _argv_rojo(project: str, rutas: list) -> tuple:
     return "python3 -m unittest " + " ".join(modulos), None, modulos
 
 
-def _es_solo_carga(salida: str) -> bool:
+def _es_solo_carga(salida: str, resumen: dict | None) -> bool:
     """True si la corrida no cargó módulos y ningún test falló de verdad.
 
-    Solo los FAIL/ERROR sin `_FailedTest` son fallos reales (una aserción
-    que falla sí detecta el cambio aunque otro módulo no cargue). Sin
-    `_FailedTest` en la salida nunca es solo-carga.
+    Los nombres de fallos salen del JUnit leído por ellector único.
     """
     _g = _puerta()
     if "_FailedTest" not in (salida or ""):
         return False
-    fallos = _g._fallos_unittest(salida) or []
+    fallos = (resumen or {}).get("nombres") or []
+    if not fallos:
+        # Sin `junit` declarado, el rojo acotado sigue leyendo los encabezados
+        # del propio log para no confundir una aserción con un error de carga.
+        fallos = re.findall(r"^(?:FAIL|ERROR): .+$", salida or "", re.MULTILINE)
     if not fallos:
         return True
     return all("_FailedTest" in f for f in fallos)
@@ -364,7 +366,7 @@ def _correr_rojo_sin_fix(project: str, base: str, head: str, *, ticket: str | No
         _g._cachear_rojo(project, base, head, "excepcion", motivo)
         return motivo
     rutas = _g._tests_del_pr(project, base, head)
-    modulos = _g._modulos_unittest(project, rutas)
+    modulos = _g._modulos_de_rutas(project, rutas)
     if not modulos:
         if _g._solo_prosa(project, base, head): return None  # ROJO-PROSA: solo prosa, no corre el rojo
         raise ValueError(
@@ -393,8 +395,9 @@ def _correr_rojo_sin_fix(project: str, base: str, head: str, *, ticket: str | No
         # QTEST-4 en el rojo acotado (fusión con main): la salida se captura
         # para detectar la suite vacía; un 0 tests con código 0 es un pase
         # vacuo, no un rojo confirmado.
-        codigo, salida = _g._correr_en_temporal(project, base, comando, superponer,
-                                                extra_env=extra)
+        codigo, salida, politica = _g._tres(_g._correr_en_temporal(
+            project, base, comando, superponer, extra_env=extra,
+            despues=lambda temporal: _g._resumen_junit(project, temporal)))
         if salida:
             sys.stdout.write(salida)
     except _g.TopeExcedido:
@@ -402,7 +405,11 @@ def _correr_rojo_sin_fix(project: str, base: str, head: str, *, ticket: str | No
                       base=base, head=head, cache=None)
         raise ValueError("rojo sin el fix: la corrida acotada excedió el tope; no prueba nada "
                          "y no se registra") from None
-    if _g._suite_vacia(codigo, salida):
+    resumen = politica[0] if politica else None
+    # Sin capacidad `resultados`, el rojo acotado sigue juzgando por la salida.
+    vacia = (_g._suite_vacia(project, resumen) if resumen is not None
+             else codigo == 5 or "Ran 0 tests" in (salida or ""))
+    if vacia:
         _g._fila_rojo(project, ticket, pr, inicio, carga, time.monotonic() - t0, "vacia",
                       base=base, head=head, cache=None)
         raise ValueError(
@@ -410,7 +417,7 @@ def _correr_rojo_sin_fix(project: str, base: str, head: str, *, ticket: str | No
             f"(código {codigo}) sobre ({muestra}): el candado pasaría sin haber probado nada. "
             "Agrega un test que detecte el cambio, o declara la excepción con "
             '--sin-rojo "<motivo>" en registrar-pr; no se registra')
-    if codigo != 0 and _es_solo_carga(salida):
+    if codigo != 0 and _es_solo_carga(salida, resumen):
         # ROJO-IMPORT: un test que no carga no detecta nada. Salvo que lo
         # ausente sea justo lo que agrega el PR: sin el fix no puede cargar
         # (rojo legítimo, y lo dice).

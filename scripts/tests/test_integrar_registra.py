@@ -49,7 +49,7 @@ class Fixture(unittest.TestCase):
         (self.gestion / ".sesiones").mkdir(parents=True)
         self.project = str(base / "app")
         Path(self.project).mkdir()
-        Path(self.project, ".scrum.toml").write_text(f'gestion = "{self.gestion}"\n')
+        Path(self.project, ".scrum.toml").write_text(f'gestion = "{self.gestion}"\njunit = "reports/junit.xml"\n')
         self.gitdir = str(base / "gitdir")
         Path(self.gitdir).mkdir()
         self.linea = {"id": "linea-n", "linea": "n", "pm": "PM-test",
@@ -73,7 +73,7 @@ class Fixture(unittest.TestCase):
              patch.object(dw_gate, "_verdes", return_value=False), \
              patch.object(dw_gate, "_carga_1m", return_value=0.0), \
              patch.object(dw_gate, "_verificar_gate",
-                          return_value=(0, None, "Ran 10 tests in 0.001s\nOK\n")):
+                          return_value=(0, ({"tests": 10, "fallos": 0, "fallidos": 0, "errores": 0, "saltados": 0, "nombres": [], "flaky": 0, "lentos": []}, []), "Ran 10 tests in 0.001s\nOK\n")):
             dw_gate.gate(self.project, sha, ticket=self.entry["ticket"], etapa="entrega")
 
     def _recibo(self, **extra):

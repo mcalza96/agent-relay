@@ -53,7 +53,7 @@ class SinClaveTest(unittest.TestCase):
             self.assertIsNone(gestion.rojo(td))
             self.assertIsNone(gestion.tests_glob(td))
             rutas = ["scripts/tests/test_x.py", "lib/a.test.ts"]
-            self.assertEqual(dw_gate._modulos_unittest(td, rutas), ["scripts.tests.test_x"])
+            self.assertEqual(dw_gate._modulos_de_rutas(td, rutas), ["scripts.tests.test_x"])
             tests, plantilla = dw_rojo._seleccion_tests(td, rutas)
             self.assertEqual((tests, plantilla), (["scripts.tests.test_x"], None))
             with patch("gestion.gate", return_value="python3 -m unittest discover -s scripts/tests"):

@@ -19,6 +19,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from dw import gate as dw_gate  # noqa: E402
+from dw import fallos  # noqa: E402
 import tests  # noqa: E402
 
 # Candado global: recorre todos los test_*.py; el gate incremental lo corre siempre.
@@ -91,12 +92,22 @@ class FilaTest(unittest.TestCase):
         os.makedirs(self.project)
         gestion = base / "gestion"
         gestion.mkdir()
+        self.scratch = base / "temporal"
+        (self.scratch / "reports").mkdir(parents=True)
         Path(self.project, ".scrum.toml").write_text(
-            'gestion = "%s"\ngate = "python3 -m unittest discover -s tests"\n' % gestion)
+            'gestion = "%s"\ngate = "python3 adapters/gate/python_unittest.py correr --junit reports/junit.xml -- discover -s tests"\n'
+            'junit = "reports/junit.xml"\n' % gestion)
         self.gitdir = base / "gitdir"
         self.gitdir.mkdir()
         self.sha = "a" * 40
         self.filas = []
+
+    def politica(self, xml):
+        (self.scratch / "reports" / "junit.xml").write_text(xml, encoding="utf-8")
+        return fallos._leer_junit(str(self.scratch), "reports/junit.xml", str(self.project))
+
+    JUNIT_ROJO = ('<?xml version="1.0"?><testsuite tests="12" failures="1" errors="1" '
+                  'skipped="1"></testsuite>')
 
     def tearDown(self):
         self.temp.cleanup()
@@ -124,34 +135,33 @@ class FilaTest(unittest.TestCase):
         return self.filas[-1]
 
     def test_gate_completo_trae_modo_y_conteo(self):
+        politica = self.politica(self.JUNIT_ROJO)
         fila = self.correr(lambda: dw_gate.gate(self.project, self.sha),
-                           _verificar_gate={"return_value": (1, None, SALIDA)})
+                           _verificar_gate={"return_value": (1, politica, SALIDA)})
         self.assertEqual((fila["modo"], fila["tests"]), ("completa", CONTEO))
 
     def test_gate_incremental_trae_modo_y_conteo(self):
+        politica = self.politica(self.JUNIT_ROJO)
+
         def corre(*_a, **_k):
-            return 1, SALIDA
+            return 1, SALIDA, politica
+
         fila = self.correr(
             lambda: dw_gate._gate_incremental(self.project, self.sha, ["test_a"], "b" * 40),
             _correr_en_temporal={"side_effect": corre})
         self.assertEqual((fila["modo"], fila["tests"], fila["etapa"]),
                          ("incremental", CONTEO, "incremental"))
 
-    def test_ok_con_saltados_y_salida_ilegible(self):
-        self.assertEqual(dw_gate._conteo_unittest("Ran 3 tests in 0.1s\n\nOK (skipped=2)\n"),
-                         {"corridos": 3, "fallidos": 0, "errores": 0, "saltados": 2})
-        self.assertIsNone(dw_gate._conteo_unittest("sin resumen"))
-        # Salida real del gate: stdout/stderr intercalados dejan corridas anidadas
-        # DESPUÉS de la principal (gate de claude/gate-globales, 2026-11-21: daba corridos=1).
-        intercalada = ("Ran 1070 tests in 188.9s\n\nOK (skipped=1)\n"
-                       "Ran 1 test in 0.000s\n\nFAILED (failures=1)\n"
-                       "Ran 1 test in 0.000s\n\nOK\n")
-        self.assertEqual(dw_gate._conteo_unittest(intercalada),
-                         {"corridos": 1070, "fallidos": 0, "errores": 0, "saltados": 1})
+    def test_ok_con_saltados_y_junit_ausente(self):
+        resumen, _ = self.politica(
+            '<?xml version="1.0"?><testsuite tests="3" failures="0" errors="0" skipped="2"></testsuite>')
+        self.assertEqual(fallos.conteo(resumen), {"corridos": 3, "fallidos": 0,
+                                                 "errores": 0, "saltados": 2})
         fila = self.correr(lambda: dw_gate.gate(self.project, self.sha),
-                           _verificar_gate={"return_value": (1, None, "sin resumen")})
+                           _verificar_gate={"return_value": (
+                               1, (None, ["junit declarado y no generado"]), "sin resumen")})
         self.assertIsNone(fila["tests"])
-        self.assertTrue(any("conteo" in a for a in fila["avisos"]))
+        self.assertEqual(fila["motivo"], "sin-resultados")
 
 
 def _globales_sin_marca():
