@@ -33,7 +33,7 @@ CASOS = {
     "resultados": "test_resultados",
     "afectados": "test_afectados_pendiente",
     "compartidos": "test_compartidos_pendiente",
-    "rojo": "test_rojo_pendiente",
+    "rojo": "test_rojo",
 }
 NUCLEO = (
     "scripts/dw/gate.py", "scripts/dw/rojo.py", "scripts/dw/cierre.py",
@@ -43,12 +43,15 @@ NUCLEO = (
 TOKEN = re.compile(r"unittest|pytest|PYTHONPATH|python3|\.py\b|node_modules|_FailedTest|No module named")
 
 
-def _proyecto(destino, *, con_resultados=True, sin=None):
-    """Proyecto temporal que declara el runner sh, con JUnit opcional."""
+def _proyecto(destino, *, con_resultados=True, sin=None, rojo=None):
+    """Proyecto temporal que declara el runner sh, con JUnit y rojo opcionales."""
     gate = f"sh {shlex.quote(str(FIXTURA / 'correr.sh'))} {shlex.quote(str(destino))}"
     lineas = [f"gate = \"{gate}\""]
     if con_resultados:
         lineas.append('junit = "resultados.xml"')
+    if rojo is not None:
+        lineas.append(f'rojo = "{rojo}"')
+        lineas.append('tests_glob = "*.prueba"')
     if sin:
         lineas.append("[gate_sin]")
         lineas += [f'{cap} = "{motivo}"' for cap, motivo in sin.items()]
@@ -117,6 +120,24 @@ class ContratoEcoFalsoTest(unittest.TestCase):
                 self.assertEqual(python_unittest._main(), 1)
             self._assert_resultados(junit, {"test_ejemplo_ok", "test_ejemplo_falla"},
                                     "test_ejemplo_ok", "test_ejemplo_falla")
+
+    @lento('rojo real sobre ecosistema falso: el comando declarado deja el JUnit')
+    def test_rojo(self):
+        import dw.contrato as contrato
+        with tempfile.TemporaryDirectory() as tmp:
+            runner = shlex.quote(str(FIXTURA / "correr.sh"))
+            _proyecto(tmp, rojo=f"sh {runner} {shlex.quote(tmp)} {{tests}}")
+            estado = contrato.matriz(tmp)["rojo"]
+            self.assertEqual(estado["estado"], "declarada")
+            comando = contrato.rojo(tmp)
+            self.assertIn("correr.sh", comando)
+            done = self.corre_gate(comando.replace("{tests}", ""))
+            self.assertEqual(done.returncode, 0, done.stderr)
+            junit = Path(tmp) / "resultados.xml"
+            casos = {c.get("name"): c for c in ElementTree.parse(junit).iter("testcase")}
+            self.assertEqual(set(casos), {"ejemplo_ok", "ejemplo_falla"})
+            self.assertIsNone(casos["ejemplo_ok"].find("failure"))
+            self.assertIsNotNone(casos["ejemplo_falla"].find("failure"))
 
 
 class ContratoPendienteTest(unittest.TestCase):

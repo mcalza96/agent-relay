@@ -816,8 +816,10 @@ def _correr_en_temporal(project: str, tip: str, comando: str, preparar=None, top
 # QTEST-2 (dueño, 2026-11-18): la debilidad típica del test escrito por IA es pasar aunque el código
 # esté mal. Antes del merge, el gate se corre con la producción de la entrega revertida a la base:
 # tiene que fallar. Un cambio sin comportamiento nuevo (refactor, docs) se salta con motivo explícito. ROJO-SIN-FIX-INIT: los `__init__` y `conftest` de tests son soporte, cuentan como producción.
-ES_TEST = re.compile(r"(^|/)(tests?|__tests__|spec)/|(^|/)test_[^/]*$|_test\.[^/.]+$"
-                     r"|\.(test|spec)\.[^/]+$|Test\.java$|_spec\.rb$")
+# ROJO-POR-CONTRATO: «qué es un test» lo decide el único `tests_glob` de
+# dw.contrato; ES_TEST es solo su proyección para lectores sin proyecto.
+# Queda el filtro de soporte: `__init__`/`conftest` son el paquete, no tests.
+from .contrato import ES_TEST  # noqa: E402  (re-export; una sola lista)
 ES_SOPORTE = re.compile(r"(^|/)(__init__|conftest)\.[^/]+$")
 ES_PROSA = re.compile(r"\.md$")  # ROJO-PROSA: la prosa no es producción (un solo punto, junto a ES_TEST).
 
@@ -939,18 +941,15 @@ def _tests_del_pr(project: str, base: str, head: str) -> list:
     `--diff-filter=AM`: un test borrado no se puede correr. `--no-renames`
     para un solo diff neto (igual que `_candados_borrados`).
     """
+    from . import contrato
     diff = git(project, "diff", "--name-only", "--no-renames", "--diff-filter=AM",
                f"{base}...{head}").splitlines()
-    candidatos = sorted(p for p in diff if ES_TEST.search(p) and not ES_SOPORTE.search(p))
+    candidatos = sorted(p for p in diff
+                        if contrato.es_test(project, p) and not ES_SOPORTE.search(p))
     if not candidatos:
         return []
     en_head = set(git(project, "ls-tree", "-r", "--name-only", head).splitlines())
     return [p for p in candidatos if p in en_head]
-
-
-def _modulos_de_rutas(project: str, rutas: list) -> list:
-    from .rojo import _seleccion_tests  # `tests_glob` con `rojo`; .py sin la clave
-    return _seleccion_tests(project, rutas)[0]
 
 
 def _solo_prosa(project: str, base: str, head: str) -> bool:
