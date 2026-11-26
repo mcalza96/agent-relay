@@ -12,7 +12,6 @@ from .nucleo import DECISIONES, MARKER, _ancestor, _binding, _clean, _commit, _e
 from .transicion import transicionar
 
 
-
 def _blob(project: str, base: str, relative: str) -> str:
     """Contenido de una entrada en el commit base; falta equivale a no commiteada."""
     try:
@@ -21,14 +20,12 @@ def _blob(project: str, base: str, relative: str) -> str:
         raise ValueError(f"la entrada canónica debe estar commiteada en main: {relative}") from None
 
 
-
 def _validar_base_consumidor(project: str, main: str) -> None:
     """Consumidores (D-12): los stubs siguen pasando la validación sin cambios."""
     import install
     for relative, expected in install.entries(install.modo(project)).items():
         if _blob(project, main, relative) != expected.strip():
             raise ValueError(f"la entrada canónica debe estar commiteada en main: {relative}")
-
 
 
 def _validar_base_auto_hospedada(project: str, base: str, main: str) -> None:
@@ -115,7 +112,6 @@ def _exigir_predecesores_cerrados(gestion: str, entry: dict) -> None:
             "o espera a que cierre")
 
 
-
 def _exigir_fila_lanzable(gestion: str, entry: dict) -> None:
     """Rechaza el lanzamiento sin UNA fila lanzable en epic-*/STATUS.md.
 
@@ -140,7 +136,6 @@ def _exigir_fila_lanzable(gestion: str, entry: dict) -> None:
     if estado in NO_LANZABLE:
         raise ValueError(f"la fila de {ticket} está en «{estado}»; no es lanzable"
                          " (deferred/dropped son a mano, closed se deriva de main)")
-
 
 
 def _exigir_linea_al_dia(root: str, entry: dict, project: str, main: str) -> None:
@@ -214,7 +209,6 @@ def _cambiados(entry: dict, sha: str) -> list:
     return git(entry["project"], "diff", "--name-only", entry["base"], sha).splitlines()
 
 
-
 def _sin_copias_de_gestion(entry: dict, sha: str) -> None:
     gestion = Path(entry["gestion"]).resolve()
     if gestion == Path(entry["project"]).resolve():
@@ -223,7 +217,6 @@ def _sin_copias_de_gestion(entry: dict, sha: str) -> None:
     if copias:
         raise ValueError("la rama trae copias de archivos de gestión: " + ", ".join(copias[:5]) +
                          ". Los reportes y capturas viven solo en gestión; sácalos de la rama con git rm.")
-
 
 
 def _reporte_cita(entry: dict, sha: str) -> None:
@@ -238,7 +231,6 @@ def _reporte_cita(entry: dict, sha: str) -> None:
     if _seccion(reporte, DECISIONES) is None:
         raise ValueError(f"el reporte {reporte} no trae `## {DECISIONES}`: lista lo que decidiste sin que "
                          "el ticket lo pidiera (dependencias, compatibilidad, alcance) o escribe «Ninguna».")
-
 
 
 def _avisar_base_vieja(root: str, entry: dict, sha: str) -> None:
@@ -259,7 +251,6 @@ def _avisar_base_vieja(root: str, entry: dict, sha: str) -> None:
               f"Revisa si tu cambio sigue vigente; el PM lo lleva con {via}.", file=sys.stderr)
 
 
-
 def _validar_entrega(root: str, request_id: str, commit: str, cwd: str) -> tuple[dict, str]:
     entry = _entry(root, request_id)
     meta = metadata(entry["directory"])
@@ -274,10 +265,8 @@ def _validar_entrega(root: str, request_id: str, commit: str, cwd: str) -> tuple
     _clean(entry["directory"])
     _sin_copias_de_gestion(entry, sha)
     _reporte_cita(entry, sha)
-    # FRONTERA-EN-ENTREGAR: solo la conciliación (violación sin deuda, entrada
-    # muerta), sobre el commit entregado y la base del pedido, antes del gate y
-    # del recibo. El crecimiento se mide en registrar-pr y mergear, único punto
-    # donde puede entrar el OK del dueño: el dev no se autoriza a sí mismo.
+    # FRONTERA-EN-ENTREGAR: solo conciliar (violación sin deuda, entrada muerta)
+    # sobre el commit y su base; crecer se mide en registrar-pr, no aquí.
     _conciliar_frontera(entry["project"], entry["base"], sha)
     return entry, sha
 
@@ -293,12 +282,11 @@ def _recibo_previo(root: str, request_id: str, sha: str) -> dict | None:
 
 
 def _superseder_entregas_anteriores(root: str, entry: dict, request_id: str) -> None:
-    """Único escritor de `superseded`: entregar el relanzamiento reemplaza al intento anterior.
+    """Único escritor de `superseded`: el relanzamiento reemplaza al intento anterior.
 
-    SUPERSEDE-AL-ENTREGAR (incidente 2026-11-24, PR 328): marcarlo al lanzar dejaba una línea
-    con PR sin pedidos mientras la nueva ronda no entregaba, y para siempre si se descartaba.
-    Solo cuenta la entrega `delivered` del mismo ticket; `closed`, `descartado` y las ya
-    superadas se dejan intactas. Bajo `launch_lock`, igual que el recibo que originó el cambio.
+    SUPERSEDE-AL-ENTREGAR (PR 328): marcarlo al lanzar dejaba una línea con PR
+    sin pedidos. Solo la entrega `delivered` del mismo ticket cuenta; las demás
+    se dejan intactas, bajo el mismo `launch_lock` que el recibo.
     """
     if not entry.get("retry") or not entry.get("ticket"):
         return
@@ -350,14 +338,10 @@ def completar(root: str, request_id: str, sha: str) -> dict:
 
 def deliver(root: str, request_id: str, commit: str, cwd: str) -> dict:
     import gate_cola
-    # ENTREGA-DOS-NIVELES: la entrega corre solo los tests afectados
-    # (`_gate_registro` en el worker: incremental o completa según el diff),
-    # no la suite completa; el registro de la PR sí corre completa.
-    # GATE-COLA: el gate corre en la cola visible; deliver encola y vuelve de
-    # inmediato con el id, y el worker completa el recibo en verde. Con el
-    # arbol ya verde no hay suite que esperar: se completa en el acto.
-    # GATE-FUERA-CANDADO: el gate (minutos) corre fuera de launch_lock; dentro solo
-    # se revalida y se escribe.
+    # ENTREGA-DOS-NIVELES + GATE-COLA: solo tests afectados, en la cola visible;
+    # deliver encola y vuelve con el id, el worker escribe el recibo en verde.
+    # Con el árbol ya verde se completa en el acto. El gate corre fuera del
+    # launch_lock: dentro solo se revalida y se escribe.
     entry, sha = _validar_entrega(root, request_id, commit, cwd)
     old = _recibo_previo(root, request_id, sha)
     if old is not None:
@@ -379,15 +363,30 @@ def deliver(root: str, request_id: str, commit: str, cwd: str) -> dict:
             "siguiente": "avisa a tu PM y termina; el veredicto del gate le llega al PM"}
 
 
+def _sin_vivos(root: str, entry: dict, resultado: dict) -> dict:
+    """LINEA-HUERFANA: retira la línea al quedar sin pedidos vivos ni PR abierta."""
+    nombre = entry.get("linea")
+    if not nombre:
+        return resultado
+    from . import lineas
+    import pr_watch
+    try:
+        abierta = json.loads(lineas._line_path(root, nombre).read_text()).get("status") == "open"
+    except (OSError, ValueError):
+        abierta = False
+    vivos = pr_watch.pedidos_vivos_por_linea(root).get(nombre)
+    pr = lineas._pr_abierta_de_linea(root, nombre)
+    if (abierta and not vivos
+            and (pr is None or lineas._pr_sigue_abierta(entry["project"], pr) is False)):
+        lineas.discard_line(root, nombre, "sin pedidos vivos")
+    return resultado
+
 
 def abort(root: str, request_id: str, motivo: str, db_path: str) -> dict:
-    """Salida pre-entrega del ciclo de vida: detiene el dev y libera el pedido sin entrega.
+    """Salida pre-entrega: detiene el dev y libera el pedido sin entrega.
 
-    CUELLOS.md 2026-11-21: `reubicar`/`descartar` exigen una entrega con commit,
-    así que un dev lanzado sobre una base vieja no tenía salida (decisión del
-    dueño: matar y relanzar). Solo pre-entrega: con recibo se rechaza y se deriva
-    a descartar/cerrar. Exige el dev detenido (sesión idle, igual que descartar)
-    y retira worktree + rama; sin recibo la línea queda reutilizable.
+    CUELLOS.md: `reubicar`/`descartar` exigen commit, así que una base vieja no
+    tenía salida. Con recibo se rechaza; exige dev idle y retira worktree/rama.
     """
     import inbox
     from datetime import datetime
@@ -412,6 +411,7 @@ def abort(root: str, request_id: str, motivo: str, db_path: str) -> dict:
             tip = None
         if tip is not None:
             git(entry["project"], "update-ref", "-d", f"refs/heads/{entry['branch']}", tip)
-        return {"id": request_id, "status": "abortado", "motivo": motivo.strip(),
-                "fecha": datetime.now().astimezone().isoformat(timespec="seconds"),
-                "directory": directory, "branch": entry["branch"]}
+        resultado = {"id": request_id, "status": "abortado", "motivo": motivo.strip(),
+                     "fecha": datetime.now().astimezone().isoformat(timespec="seconds"),
+                     "directory": directory, "branch": entry["branch"]}
+    return _sin_vivos(root, entry, resultado)
