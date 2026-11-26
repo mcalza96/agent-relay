@@ -1,7 +1,7 @@
 """Candados TICKET-PREVIO: aviso de margen bajo el tope y línea huérfana.
 
 1. `lanzables()` agrega `alertas` (informativas, `motivo` intacto): una por
-   archivo de Files listado en `tope-nucleo.txt` con margen bajo el umbral.
+   archivo de Files listado en una entrada R5 de `frontera.txt` con margen bajo el umbral.
 2. Al retirar el último pedido vivo de una línea (`descartar`/`abort`) sin PR
    abierta, la línea queda `discarded` con motivo «sin pedidos vivos», desde el
    mismo chokepoint; `pm_line` abre una línea nueva. Con pedido vivo no se toca.
@@ -77,7 +77,7 @@ class MargenTopeTest(unittest.TestCase):
         (self.gestion / "epic-Q" / "tickets" / (ticket + ".md")).write_text(cuerpo)
 
     def _lineas(self, texto):
-        (self.repo / "scripts" / "tope-nucleo.txt").write_text(texto)
+        (self.repo / "scripts" / "frontera.txt").write_text(texto)
 
     def _archivo(self, ruta, n):
         destino = self.repo / ruta
@@ -88,7 +88,7 @@ class MargenTopeTest(unittest.TestCase):
         return {r["ticket"]: r for r in lanzables.lanzables(str(self.gestion))}[ticket]
 
     def test_archivo_a_diez_lineas_del_tope_produce_alerta_que_lo_nombra(self):
-        self._lineas("scripts/app.py:20\n")
+        self._lineas("R5 scripts/app.py:20  # T-1\n")
         self._archivo("scripts/app.py", 10)  # margen 10 < umbrales.margen_alerta
         self._ticket("QQ-A", ["scripts/app.py"])
         self._status(["QQ-A"])
@@ -102,20 +102,20 @@ class MargenTopeTest(unittest.TestCase):
         self.assertIsNone(fila["motivo"])
 
     def test_margen_amplio_no_alerta(self):
-        self._lineas("scripts/app.py:200\n")
+        self._lineas("R5 scripts/app.py:200  # T-1\n")
         self._archivo("scripts/app.py", 10)  # margen 190
         self._ticket("QQ-A", ["scripts/app.py"])
         self._status(["QQ-A"])
         self.assertEqual(self._fila()["alertas"], [])
 
     def test_archivo_fuera_de_tope_no_alerta(self):
-        self._lineas("scripts/otro.py:20\n")
+        self._lineas("R5 scripts/otro.py:20  # T-1\n")
         self._archivo("scripts/app.py", 10)
         self._ticket("QQ-A", ["scripts/app.py"])
         self._status(["QQ-A"])
         self.assertEqual(self._fila()["alertas"], [])
 
-    def test_sin_tope_nucleo_no_alerta_ni_rompe(self):
+    def test_sin_frontera_no_alerta_ni_rompe(self):
         self._archivo("scripts/app.py", 10)
         self._ticket("QQ-A", ["scripts/app.py"])
         self._status(["QQ-A"])
