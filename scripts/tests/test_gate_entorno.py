@@ -55,6 +55,17 @@ class GateEntornoTest(unittest.TestCase):
                 codigo, _ = gate._correr_en_temporal(str(repo), head, "test -d reports")
             self.assertEqual(codigo, 0)
 
+    @lento("worktree temporal real de git: el gate corre el adapter de la skill")
+    def test_el_adapter_del_gate_sale_de_la_skill(self):
+        """ADAPTER-DESDE-SKILL: rojo sin el fix; el gate corría el adapter del árbol
+        probado y una rama sin él daba «can't open file» (G-653 a G-656, 2026-11-26)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "repo"
+            head = init_desde_plantilla(repo)
+            self.addCleanup(cleanup, repo)
+            codigo, _ = gate._correr_en_temporal(str(repo), head, "test -f adapters/gate/python_unittest.py")
+            self.assertEqual(codigo, 0)
+
 
 if __name__ == "__main__":
     unittest.main()
