@@ -241,7 +241,7 @@ _NOMBRE_RE = re.compile(r"cannot import name '([\w.]+)' from '([\w.]+)'")
 def _seleccion_tests(project: str, rutas: list) -> tuple:
     """(tests, plantilla): con `rojo`, los que matcheen `tests_glob`; sin él, los de hoy.
 
-    Sin la clave rige el default `python3 -m unittest {tests}` y se devuelven
+    Sin la clave rige el comando por defecto y se devuelven
     módulos punteados: agent-relay no cambia. Con `rojo` se entregan rutas de
     archivo, sin mirar el lenguaje, para superponerlas y pasarlas al comando.
     """
@@ -263,7 +263,7 @@ def _argv_rojo(project: str, rutas: list) -> tuple:
     """(comando, extra_env, corridos): la acotada con el dirdesc de la suite.
 
     Si el gate es discovery reescribible y todas las rutas del PR cuelgan
-    directo del dirdesc, corre sus stems con `PYTHONPATH=dirdesc` (lo que
+    directo del dirdesc, corre sus stems con la ruta del dirdesc (lo que
     carga en la completa carga en la acotada); si no, cae al punteado desde
     la raíz, como antes. Con `rojo` en la config, la plantilla manda.
     """
@@ -377,7 +377,7 @@ def _correr_rojo_sin_fix(project: str, base: str, head: str, *, ticket: str | No
     muestra = ", ".join(corridos[:3]) + (" …" if len(corridos) > 3 else "")
 
     # ROJO-SIN-FIX-GENERICO: con `rojo` se superponen los tests elegidos, sin
-    # mirar el lenguaje; sin la clave se conserva la superposición .py de hoy.
+    # mirar el lenguaje; sin la clave se conserva la superposición de hoy.
     import gestion
     lector = getattr(gestion, "rojo", None)
     generico = lector is not None and lector(project) is not None
