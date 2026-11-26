@@ -20,7 +20,7 @@ import unicodedata
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 
-import gate_cola, pm_sessions, proyectos, roles
+import gate_cola, pm_sessions, proyectos, roles, destino_valido
 import umbrales
 import al_dueno
 from dw.congela import exigir_descongelado
@@ -205,6 +205,7 @@ def _locked_update(path: str, change) -> str:
 
 
 def send(root: str, to: str, sender: str, text: str, when: str | None = None) -> str:
+    destino_valido.validar(root, to)  # antes de crear el archivo
     text = " ".join(text.split()).replace("|", "\\|")
     if not text:
         raise ValueError("empty message")
@@ -1524,8 +1525,7 @@ def main(argv: list[str] | None = None) -> int:
         elif args.cmd == "send":
             if (args.msg is None) == (args.text is None):
                 raise ValueError("send necesita el texto posicional o --msg, no ambos ni ninguno")
-            if args.to.startswith("dev-") and not _dev_buzon_vivo(args.root, args.to):
-                raise ValueError("dev terminado: usa inbox.py lanzar")
+            destino_valido.validar_cli(args.root, args.to)
             print(send(args.root, args.to, args.sender,
                        args.msg if args.msg is not None else args.text))
         elif args.cmd == "read":
