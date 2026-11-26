@@ -227,6 +227,7 @@ def send(root: str, to: str, sender: str, text: str, when: str | None = None) ->
         return old.rstrip("\n") + "\n" + row + "\n", mid
 
     mid = _locked_update(path_of(root, to), change)
+    proyectos.avisar_correo(root, to)  # SEND-DESPIERTA: el fondo atiende ya, sin esperar su vuelta
     # ASISTENTE-DUENO: [decisión-dueño] y [al-dueño] llegan SIEMPRE al asistente.
     asis = al_dueno.asistente(root)
     if (DECISION_RE.search(text) or al_dueno.AL_DUENO_RE.search(text)) and to != asis and sender != asis:

@@ -529,6 +529,16 @@ def despertar_fondo(ejecuta=subprocess.run) -> None:
                 capture_output=True, timeout=10)
 
 
+def avisar_correo(root: str, buzon: str) -> None:
+    """SEND-DESPIERTA: marca «hay correo en <buzón>» (la que lee el fondo) y lo despierta ya."""
+    import barrido, gestion
+    if os.environ.get(gestion.TEST_REPO_ENV):  # la suite nunca despierta al fondo real
+        return
+    with contextlib.suppress(OSError):
+        open(os.path.join(root, barrido.MARCA_CORREO + buzon), "w").close()
+    despertar_fondo()
+
+
 def jobs_cargados(ejecuta=None) -> list:
     """Etiquetas en `launchctl list` (doble `ejecuta` para los candados)."""
     if ejecuta is None:
