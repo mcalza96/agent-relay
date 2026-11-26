@@ -200,5 +200,26 @@ class GateSinFrenarWakesTest(unittest.TestCase):
         drena.assert_not_called()
 
 
+    def test_gate_arranca_antes_de_la_fase_1(self):
+        """GATE-PRIMERO: rojo si la fase 1 corre antes de que el gate tome cupo."""
+        orden = []
+        drenando = threading.Event()
+
+        def falso_drenar(gestiones):
+            orden.append("gate")
+            drenando.set()
+            return []
+
+        def falso_barrer(repo):
+            drenando.wait(timeout=2)
+            orden.append("fase 1")
+            return []
+
+        with (mock.patch.object(barrido, "barrer", side_effect=falso_barrer),
+              mock.patch.object(gate_cola, "drenar", side_effect=falso_drenar)):
+            barrido.barrer_fondo(casa=self.casa)
+        self.assertEqual(orden[:2], ["gate", "fase 1"])
+
+
 if __name__ == "__main__":
     unittest.main()
