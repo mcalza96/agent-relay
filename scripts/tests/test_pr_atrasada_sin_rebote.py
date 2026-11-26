@@ -52,6 +52,10 @@ class PrAtrasadaSinReboteTest(unittest.TestCase):
                 return self.nuevo if merges else self.main
             if a and a[0] == "rev-parse" and a[1].endswith("^{commit}"):
                 return a[1][:-9]
+            if a and a[0] == "merge-tree":
+                return "f" * 40 + "\n"  # tree de la fusión (MERGE-FUSION)
+            if "commit-tree" in a:
+                return "9" * 40  # commit temporal de la fusión (con -c user.name/email)
             raise AssertionError(f"git inesperado: {a!r}")
 
         def gh_doble(repo, *args):
@@ -144,24 +148,18 @@ class PrAtrasadaSinReboteTest(unittest.TestCase):
         self.assertEqual((totales[0]["resultado"], totales[0]["motivo"], totales[0]["regate"]),
                          ("error", "conflicto", "requerido"))
 
-    def test_manual_sin_g_rechaza_sin_mergear(self):
-        # Sin G registrado no hay vía rápida: re-registra como antes, con el
-        # motivo sin-gate en el mensaje y en la fila.
+    def test_manual_sin_g_gatea_la_fusion_y_mergea(self):
+        # MERGE-FUSION: sin G registrado ya no re-registra; la fusión limpia
+        # corre la completa y mergea como cualquier otra PR atrasada.
         parches, merges = self._dobles(
             previa=(True, 0.0, []),
             via=(False, "sin-gate", "sin gate registrado para este head"))
-        with contextlib.ExitStack() as pila:
-            for parche in parches:
-                pila.enter_context(parche)
-            with pila.enter_context(
-                    patch.object(dw_cierre, "_gate_base_de", return_value=None)):
-                with self.assertRaisesRegex(ValueError, r"re-registra: main avanzó.*sin-gate"):
-                    dw_cierre._merge_pr(self.project, 1, lambda: self.sha, ticket="T-1",
-                                        post_merge={"root": "r", "pm": "PM-x"})
-        self.assertEqual(merges, [])
+        sha = self._mergear_manual(parches)
+        self.assertEqual(sha, self.nuevo)
+        self.assertEqual(len(merges), 1)
         totales = [f for f in self._filas() if f.get("etapa") == "mergear-total"]
         self.assertEqual((totales[0]["resultado"], totales[0]["motivo"]),
-                         ("error", "sin-gate"))
+                         ("ok", "sin-solapamiento"))
 
 
 if __name__ == "__main__":
