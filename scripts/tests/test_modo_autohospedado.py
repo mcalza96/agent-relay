@@ -15,6 +15,7 @@ import sys
 import tempfile
 import unittest
 from integracion import salta_en_rapido
+from worktree_fixture import lento
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -148,6 +149,23 @@ class ModoAutoHospedadoTest(unittest.TestCase):
         try:
             self.assertTrue(Path(data["directory"]).is_dir())
             self.assertEqual(data["base"], self.git("rev-parse", "pm/base"))
+        finally:
+            self.cleanup_worktree(data["directory"])
+
+    @lento("prepare real: fetch de origin y worktree")
+    def test_checkout_atrasado_con_skill_al_dia_lanza(self):
+        """CHECKOUT-NO-EXIGIDO: main avanzó por un merge externo (GitHub) y la
+        skill ya está en origin/main, pero el checkout principal no se
+        sincronizó. Rojo sin el fix: «instala las entradas canónicas antes de
+        lanzar: scripts/archivar.py» (ROLES-CONFIG y PANEL-TABLA, 2026-11-26)."""
+        self.init_repo(auto=False, fuentes=True)
+        self.autorizar(self.project)
+        # El checkout trae el archivar.py de antes del merge; skill = origin/main.
+        with open(self.project / "scripts" / "archivar.py", "a", encoding="utf-8") as f:
+            f.write("\n# version previa al merge externo\n")
+        data = dw_entrega.prepare(str(self.root), self.entry())
+        try:
+            self.assertTrue(Path(data["directory"]).is_dir())
         finally:
             self.cleanup_worktree(data["directory"])
 

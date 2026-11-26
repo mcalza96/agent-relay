@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 from integracion import integracion
+from worktree_fixture import cleanup, init_desde_plantilla, lento
 
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -40,6 +41,30 @@ class GateEntornoTest(unittest.TestCase):
             self.assertTrue(set(captured) <= set(gate.ENTORNO_SUITE) | {
                 "VERIFICAR_COMMIT_LOCK_DIR", "GATE_COLA_TURNO_HIJO"}, captured.keys())
             self.assertFalse(set(keys) & captured.keys())
+
+    @lento("worktree temporal real de git: el gate crea ahí el directorio del JUnit")
+    def test_el_temporal_trae_el_directorio_del_junit(self):
+        """JUNIT-CREA-DIR: rojo sin el fix; el checkout del gate no traía `reports/`
+        y todo gate incremental salía `sin-resultados` (G-653 a G-656, 2026-11-26)."""
+        from dw import contrato
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "repo"
+            head = init_desde_plantilla(repo)
+            self.addCleanup(cleanup, repo)
+            with patch.object(contrato, "junit", return_value="reports/junit.xml"):
+                codigo, _ = gate._correr_en_temporal(str(repo), head, "test -d reports")
+            self.assertEqual(codigo, 0)
+
+    @lento("worktree temporal real de git: el gate corre el adapter de la skill")
+    def test_el_adapter_del_gate_sale_de_la_skill(self):
+        """ADAPTER-DESDE-SKILL: rojo sin el fix; el gate corría el adapter del árbol
+        probado y una rama sin él daba «can't open file» (G-653 a G-656, 2026-11-26)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "repo"
+            head = init_desde_plantilla(repo)
+            self.addCleanup(cleanup, repo)
+            codigo, _ = gate._correr_en_temporal(str(repo), head, "test -f adapters/gate/python_unittest.py")
+            self.assertEqual(codigo, 0)
 
 
 if __name__ == "__main__":

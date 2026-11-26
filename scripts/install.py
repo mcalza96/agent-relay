@@ -180,9 +180,7 @@ def install(project, check=False, replace=False, modo=None):
         if old == content:
             continue
         if auto and relative.startswith("scripts/") and relative[8:-3] in MODULOS_FUENTE:
-            fuente = contenido_fuente(relative[8:-3])
-            if fuente is not None and old == fuente:
-                continue
+            continue  # CHECKOUT-NO-EXIGIDO: fuente del proyecto; skill vs origin/main lo valida entrega
         if check or (old is not None and "Generado por scrum-kanban-agents/scripts/install.py" not in old and "Generado por relay init" not in old and not replace):
             errors.append(relative)
             continue

@@ -189,7 +189,8 @@ class WorkerTest(unittest.TestCase):
              patch.object(dw_gate, "gate",
                           side_effect=AssertionError("entrega: sin suite completa")), \
              patch.object(dw_entrega, "completar",
-                          return_value={"status": "delivered"}):
+                          return_value={"status": "delivered"}), \
+             patch.object(dw_entrega, "pedido_vivo", return_value={}):
             self.assertEqual(gate_cola._ejecutar_entrega(self._pedido("entrega")), ("ok", ""))
         registro.assert_called_once()
 
