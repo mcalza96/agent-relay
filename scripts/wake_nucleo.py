@@ -24,6 +24,7 @@ import pid_vivo  # noqa: E402
 import pm_sessions  # noqa: E402
 import roles  # noqa: E402
 import umbrales  # noqa: E402
+from dw import nucleo as dw_nucleo  # noqa: E402
 
 BLOQUEO_LOG = ".wake-bloqueos.log"
 
@@ -269,15 +270,14 @@ def _git_common_dir(repo: str) -> str:
 
     Si git no lo resuelve, cae a repo/.git: el reap sigue igual.
     """
+    # Una sola lectura por repo: `dw.nucleo.git` recuerda `--git-common-dir`.
     try:
-        r = subprocess.run(["git", "-C", repo, "rev-parse", "--git-common-dir"],
-                           capture_output=True, text=True)
-        d = (r.stdout or "").strip()
-        if r.returncode == 0 and d:
-            return d if os.path.isabs(d) else os.path.normpath(os.path.join(repo, d))
+        d = dw_nucleo.git(repo, "rev-parse", "--git-common-dir")
+        if not d:
+            return os.path.join(repo, ".git")
+        return d if os.path.isabs(d) else os.path.normpath(os.path.join(repo, d))
     except Exception:
-        pass
-    return os.path.join(repo, ".git")
+        return os.path.join(repo, ".git")
 
 def reap_lock_path(repo: str) -> str:
     """El candado anti-solape del repo: vive en git-common-dir, así dos worktrees

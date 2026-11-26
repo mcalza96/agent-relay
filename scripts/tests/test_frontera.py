@@ -24,6 +24,7 @@ import frontera  # noqa: E402
 import tests  # noqa: E402
 from dw import registro as dw_registro  # noqa: E402
 from integracion import integracion  # noqa: E402
+import repo_base  # noqa: E402
 
 CANDADO_GLOBAL = True
 
@@ -414,7 +415,7 @@ class FronteraChokepointTest(unittest.TestCase):
             "R2 scripts/base_marca.py:opencode  # BASE\n", encoding="utf-8")
         (self.project / "adapters" / "opencode" / "harness.py").write_text(
             "MARCAS = ()\ndef crear(root): pass\n", encoding="utf-8")
-        self._git("init", "-qb", "main")
+        repo_base.clonar(self.project)
         self._git("add", ".")
         subprocess.run(["git", "-C", str(self.project), "-c", "user.name=T",
                         "-c", "user.email=t@x", "commit", "-qm", "base"],
