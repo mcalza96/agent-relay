@@ -146,6 +146,30 @@ class ResultadoUnicoTest(unittest.TestCase):
         despues = jsonl.read_text(encoding="utf-8") if jsonl.exists() else ""
         self.assertEqual(despues, antes)  # ni un tiempo nuevo del XML grande
 
+    def test_un_solo_parseo_por_corrida(self):
+        # Enmienda 1: resultado y tiempos salen de UN parseo del JUnit.
+        llamadas = []
+        parse = fallos.ET.parse
+
+        def contando(ruta, *a, **k):
+            llamadas.append(ruta)
+            return parse(ruta, *a, **k)
+
+        with patch.object(fallos.ET, "parse", side_effect=contando):
+            resumen, _ = self.conjunto("uno", VERDE)
+        self.assertEqual(resumen["tests"], 3)
+        self.assertEqual(len(llamadas), 1, llamadas)
+
+    def test_barrido_muestra_el_conteo_del_junit(self):
+        # Alcance 5: la fila de costos trae `junit` aunque `tests` venga vacío.
+        import barrido
+        fila = {"proyecto": self.proyecto.name, "pr": 7, "sha": "H", "resultado": "ok",
+                "tests": None, "junit": {"tests": 3, "fallidos": 0, "errores": 0}}
+        ruta = self.gestion / ".sesiones" / "gates.jsonl"
+        ruta.parent.mkdir(parents=True, exist_ok=True)
+        ruta.write_text(json.dumps(fila) + "\n", encoding="utf-8")
+        self.assertEqual(barrido._gate_resumen(str(self.proyecto), 7, "H"), "gate ok 3/0/0")
+
 
 if __name__ == "__main__":
     unittest.main()
