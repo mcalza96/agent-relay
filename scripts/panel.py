@@ -17,10 +17,12 @@ import os
 import sys
 import time
 
+import estilo
 import firmas
 import proyectos
 import pulso
 import teclado as teclado_mod
+import umbrales
 
 REFRESCO = 2.0       # D2
 MIN_REFRESCO = 1.0
@@ -288,110 +290,201 @@ def _pct(tasa) -> str:
     return "—" if not isinstance(tasa, (int, float)) else f"{round(tasa * 100)}%"
 
 
+# --- Estilo: alinear primero sobre texto plano, pintar después ---
+
+def _nivel(clave, valor):
+    """Nivel de la tabla única; el panel no lleva números de umbral."""
+    return umbrales.nivel(clave, valor)
+
+
+def _minutos(segundos):
+    return None if not isinstance(segundos, (int, float)) else segundos / 60
+
+
+def _nivel_atasco(minutos, clase):
+    """Razón minutos/umbral sobre el umbral existente, sin crear uno nuevo."""
+    umbral = (umbrales.POR_DEFECTO["dp_atasco_min"] if clase == "buzon"
+              else umbrales.LINEA_QUIETA_MIN)
+    return _nivel("atasco", None if minutos is None else minutos / umbral)
+
+
+def _alinear(texto, ancho, *, alinea=">", modo=None, color=None,
+             negrita=False, atenuado=False) -> str:
+    """Recorta y rellena el texto plano; solo después le pone escapes."""
+    plano = texto[:ancho]
+    plano = plano.rjust(ancho) if alinea == ">" else plano.ljust(ancho)
+    return estilo.pintar(plano, color=color, negrita=negrita,
+                         atenuado=atenuado, modo=modo)
+
+
+def _con_marca(texto, nivel, modo=None) -> str:
+    señal = estilo.marca(nivel, modo=modo)
+    return (señal + " " + texto) if señal else texto
+
+
+def _color_nivel(nivel):
+    return estilo.COLOR_NIVEL.get(nivel)
+
+
 def _celda(foto, fuente, valor, ventana, fmt=_n) -> str:
+    """Celda de ancho fijo: dice `ciego`, nunca `CIEGO:<registro>` pegado.
+
+    El motivo va al pie (`_pie`), que ya lo escribe. Así `558` y `ciego` no se
+    pegan en `558CIEGO:ticks` cuando el ancho de columna es 7.
+    """
     cob = foto["cobertura"].get(fuente, {})
     ciego = bool(cob.get("ciego") or (ventana == "hoy" and not cob.get("cubre_hoy", True)))
     if not ciego:
         return fmt(valor)
     if valor is None:
-        return "CIEGO:" + str(cob.get("registro") or fuente)
+        return "ciego"
     return fmt(valor) + "*"
 
 
-def _fila(titulo, uno, hoy) -> str:
-    return f"{titulo:<11}{_n(uno):>7}{_n(hoy):>7}"
+def _fila(titulo, uno, hoy, *, niveles=(None, None), modo=None,
+          acento=False, negrita=False, barra="") -> str:
+    """Tres celdas alineadas en texto plano y pintadas después.
+
+    `acento` marca la cabecera de bloque: título en cian negrita y columnas
+    atenuadas. Los números con semáforo llevan su color y su marca; `ciego`
+    queda atenuado, nunca rojo.
+    """
+    if acento:
+        niveles = ("cabecera", "cabecera")
+    u, h = niveles
+    aten_u = u in ("cabecera", "ciego") or uno == "ciego"
+    aten_h = h in ("cabecera", "ciego") or hoy == "ciego"
+    return (_alinear(titulo, 11, alinea="<", modo=modo,
+                     color=estilo.ACENTO if acento else None,
+                     negrita=acento, atenuado=not acento)
+            + _alinear(_con_marca(uno, u, modo), 7, modo=modo,
+                       color=_color_nivel(u), negrita=negrita, atenuado=aten_u)
+            + _alinear(_con_marca(hoy, h, modo), 7, modo=modo,
+                       color=_color_nivel(h), negrita=negrita, atenuado=aten_h)
+            + barra)
 
 
-def _bloque_flujo(foto) -> list[str]:
+def _bloque_flujo(foto, modo=None) -> list[str]:
     uno = foto["ventanas"]["1h"]["flujo"]
     hoy = foto["ventanas"]["hoy"]["flujo"]
-    filas = [_fila("FLUJO", "1h", "hoy")]
+    filas = [_fila("FLUJO", "1h", "hoy", acento=True, modo=modo)]
     for titulo, clave in (("entregas", "entregas"), ("merges", "merges")):
         filas.append(_fila(titulo, _celda(foto, "gates", uno[clave], "1h"),
-                           _celda(foto, "gates", hoy[clave], "hoy")))
+                           _celda(foto, "gates", hoy[clave], "hoy"), modo=modo))
     filas.append(_fila("devueltas",
                        _celda(foto, "gates", uno["devoluciones"]["total"], "1h"),
-                       _celda(foto, "gates", hoy["devoluciones"]["total"], "hoy")))
+                       _celda(foto, "gates", hoy["devoluciones"]["total"], "hoy"),
+                       modo=modo))
     for causa in pulso.CAUSAS_FLUJO:
         filas.append(_fila(" " + causa,
                            _celda(foto, "gates", uno["devoluciones"]["por_causa"][causa], "1h"),
-                           _celda(foto, "gates", hoy["devoluciones"]["por_causa"][causa], "hoy")))
+                           _celda(foto, "gates", hoy["devoluciones"]["por_causa"][causa], "hoy"),
+                           modo=modo))
+    u_tasa = uno["primera_pasada"]["tasa"]
+    h_tasa = hoy["primera_pasada"]["tasa"]
+    u_n = _nivel("primera_pasada", None if u_tasa is None else u_tasa * 100)
+    h_n = _nivel("primera_pasada", None if h_tasa is None else h_tasa * 100)
+    bar = estilo.barra(h_tasa, 1, color=_color_nivel(h_n), modo=modo)
     filas.append(_fila("1.ª pasada",
-                       _celda(foto, "gates", _pct(uno["primera_pasada"]["tasa"]), "1h"),
-                       _celda(foto, "gates", _pct(hoy["primera_pasada"]["tasa"]), "hoy")))
+                       _celda(foto, "gates", _pct(u_tasa), "1h"),
+                       _celda(foto, "gates", _pct(h_tasa), "hoy"),
+                       niveles=(u_n, h_n),
+                       barra=(" " + bar if bar else ""), modo=modo))
     return filas
 
 
-def _bloque_gate(foto) -> list[str]:
+def _bloque_gate(foto, modo=None) -> list[str]:
     uno, hoy = (foto["ventanas"][v]["gate"] for v in ("1h", "hoy"))
-    filas = [_fila("GATE", "1h", "hoy")]
-    for titulo, clave in (("espera p50", "espera"), ("espera p90", "espera"),
-                          ("dura p50", "duracion"), ("dura p90", "duracion")):
-        cual = "p50" if "50" in titulo else "p90"
-        filas.append(_fila(titulo, _dur(uno[clave][cual]), _dur(hoy[clave][cual])))
+    filas = [_fila("GATE", "1h", "hoy", acento=True, modo=modo)]
+    for titulo, clave, cual, umbral in (
+            ("espera p50", "espera", "p50", "gate_espera_p50"),
+            ("espera p90", "espera", "p90", "gate_espera_p90"),
+            ("dura p50", "duracion", "p50", "gate_dura_p50"),
+            ("dura p90", "duracion", "p90", "gate_dura_p90")):
+        niveles = (_nivel(umbral, _minutos(uno[clave][cual])),
+                   _nivel(umbral, _minutos(hoy[clave][cual])))
+        filas.append(_fila(titulo, _dur(uno[clave][cual]), _dur(hoy[clave][cual]),
+                           niveles=niveles, modo=modo))
     for titulo, clave in (("rojos", "rojos"), ("flaky", "flaky"),
                           ("incremental", "incremental"), ("completa", "completa"),
                           ("cache", "cache")):
+        niveles = ((_nivel("flaky", uno["flaky"]), _nivel("flaky", hoy["flaky"]))
+                   if clave == "flaky" else (None, None))
         filas.append(_fila(titulo, _celda(foto, "gates", uno[clave], "1h"),
-                           _celda(foto, "gates", hoy[clave], "hoy")))
+                           _celda(foto, "gates", hoy[clave], "hoy"),
+                           niveles=niveles, modo=modo))
     flujo_uno = foto["ventanas"]["1h"]["flujo"]["devoluciones"]["por_causa"]
     flujo_hoy = foto["ventanas"]["hoy"]["flujo"]["devoluciones"]["por_causa"]
     for causa in pulso.CAUSAS_GATE:
         filas.append(_fila(causa,
                            _celda(foto, "gates", flujo_uno[causa], "1h"),
-                           _celda(foto, "gates", flujo_hoy[causa], "hoy")))
+                           _celda(foto, "gates", flujo_hoy[causa], "hoy"), modo=modo))
     return filas
 
 
-def _bloque_devs(foto) -> list[str]:
+def _bloque_devs(foto, modo=None) -> list[str]:
     carga = foto["ahora"]["carga"]
     uno, hoy = (foto["ventanas"][v]["devs"] for v in ("1h", "hoy"))
-    ahora = (f"AHORA  vivos {_dato_carga(carga['devs'])} · "
-             f"suites {_dato_carga(carga['suites'])} · "
-             f"carga {_dato_carga(carga['carga_1m'])}")
-    filas = [ahora, _fila("DEVS", "1h", "hoy")]
+    ahora = (estilo.pintar("AHORA", color=estilo.ACENTO, negrita=True, modo=modo)
+             + estilo.pintar(
+                 f"  vivos {_dato_carga(carga['devs'])} · "
+                 f"suites {_dato_carga(carga['suites'])} · "
+                 f"carga {_dato_carga(carga['carga_1m'])}",
+                 negrita=True, modo=modo))
+    filas = [ahora, _fila("DEVS", "1h", "hoy", acento=True, modo=modo)]
     filas.append(_fila("sesiones", _celda(foto, "metricas", uno["sesiones"], "1h"),
-                       _celda(foto, "metricas", hoy["sesiones"], "hoy")))
+                       _celda(foto, "metricas", hoy["sesiones"], "hoy"), modo=modo))
+    niveles = (_nivel("dur_sesion_p50", _minutos(uno["duracion"]["p50"])),
+               _nivel("dur_sesion_p50", _minutos(hoy["duracion"]["p50"])))
     filas.append(_fila("dur p50", _dur(uno["duracion"]["p50"]),
-                       _dur(hoy["duracion"]["p50"])))
+                       _dur(hoy["duracion"]["p50"]), niveles=niveles, modo=modo))
     for modelo, cuenta in list(hoy["modelos"].items())[:2]:
         filas.append(_fila(modelo[:11],
                            _celda(foto, "metricas", uno["modelos"].get(modelo), "1h"),
-                           _celda(foto, "metricas", cuenta, "hoy")))
-    filas.append("one-shot   CIEGO (T-ONE-SHOT-2)")
+                           _celda(foto, "metricas", cuenta, "hoy"), modo=modo))
+    filas.append(estilo.pintar("one-shot   CIEGO (T-ONE-SHOT-2)",
+                               atenuado=True, modo=modo))
     return filas
 
 
-def _bloque_fondo(foto) -> list[str]:
+def _bloque_fondo(foto, modo=None) -> list[str]:
     uno, hoy = (foto["ventanas"][v]["fondo"] for v in ("1h", "hoy"))
     marcas = []
     for fuente in ("wakes", "ticks", "costo-fondo"):
         if foto["cobertura"][fuente]["ciego"] or not foto["cobertura"][fuente]["cubre_hoy"]:
             marcas.append("*")
-    filas = [_fila("FONDO", "1h", "hoy" + ("".join(marcas) if marcas else ""))]
+    filas = [_fila("FONDO", "1h", "hoy" + ("".join(marcas) if marcas else ""),
+                   acento=True, modo=modo)]
     for titulo, clave, fuente in (("despertares", "despertares", "wakes"),
                                   ("ticks omit.", "ticks_omitidos", "ticks")):
         filas.append(_fila(titulo,
                            _celda(foto, fuente, uno[clave]["total"], "1h"),
-                           _celda(foto, fuente, hoy[clave]["total"], "hoy")))
+                           _celda(foto, fuente, hoy[clave]["total"], "hoy"), modo=modo))
     filas.append(_fila("CPU fondo",
                        _celda(foto, "costo-fondo", uno["cpu"]["total"], "1h", _ms),
-                       _celda(foto, "costo-fondo", hoy["cpu"]["total"], "hoy", _ms)))
+                       _celda(foto, "costo-fondo", hoy["cpu"]["total"], "hoy", _ms),
+                       modo=modo))
     return filas
 
 
-def _bloque_atascos(foto) -> list[str]:
+def _bloque_atascos(foto, modo=None) -> list[str]:
     ata = foto["ahora"]["atascos"]
-    filas = ["ATASCOS"]
+    filas = [estilo.pintar("ATASCOS", color=estilo.ACENTO, negrita=True, modo=modo)]
     for item in ata["buzones"]:
-        filas.append(f"buzón {item['buzon']}: {item['sin_leer']} sin leer "
-                     f"{_n(item['minutos'])} min")
+        nivel = _nivel_atasco(item["minutos"], "buzon")
+        filas.append(_con_marca(
+            f"buzón {item['buzon']}: {item['sin_leer']} sin leer "
+            f"{_n(item['minutos'])} min", nivel, modo))
     for item in ata["lineas_quietas"]:
-        filas.append(f"línea {item['linea']} quieta {_n(item['minutos'])} min")
+        nivel = _nivel_atasco(item["minutos"], "linea")
+        filas.append(_con_marca(
+            f"línea {item['linea']} quieta {_n(item['minutos'])} min", nivel, modo))
     for item in ata["pedidos_varados"]:
-        filas.append(f"pedido {item['id']} {_n(item['minutos'])} min")
+        nivel = _nivel_atasco(item["minutos"], "linea")
+        filas.append(_con_marca(
+            f"pedido {item['id']} {_n(item['minutos'])} min", nivel, modo))
     if len(filas) == 1:
-        filas.append("sin atascos")
+        filas.append(estilo.pintar("sin atascos", atenuado=True, modo=modo))
     return filas
 
 
@@ -400,7 +493,7 @@ def _hora(t) -> str:
         t, datetime.timezone.utc).astimezone().strftime("%H:%M:%S")
 
 
-def _pie(foto, nombre, cada, cpu_ms) -> list[str]:
+def _pie(foto, nombre, cada, cpu_ms, modo=None) -> list[str]:
     filas = [f"relay panel · {nombre} · {_hora(foto['t'])} · refresco {_n(cada)} s · "
              f"{_n(cpu_ms)} ms CPU"]
     notas = []
@@ -413,11 +506,12 @@ def _pie(foto, nombre, cada, cpu_ms) -> list[str]:
                          "(retención del registro)")
     if notas:
         filas.append(" · ".join(notas))
-    return filas
+    return [estilo.pintar(x, atenuado=True, modo=modo) for x in filas]
 
 
-def _cortar(texto: str, ancho: int) -> str:
-    return texto[:ancho]
+def _cortar(texto: str, ancho: int, *, modo=None) -> str:
+    """Recorta por columnas visibles: el ancho se mide sin escapes."""
+    return estilo.cortar(texto, ancho, modo=modo)
 
 
 def _anchos(ancho: int, partes: tuple[int, ...]) -> list[int]:
@@ -427,38 +521,41 @@ def _anchos(ancho: int, partes: tuple[int, ...]) -> list[int]:
     return crudos
 
 
-def _rejilla(bloques: list[list[str]], anchos: list[int]) -> list[str]:
+def _rejilla(bloques: list[list[str]], anchos: list[int], *, modo=None) -> list[str]:
+    """Cada celda se alinea sobre texto plano y después se pinta."""
     alto = max(len(b) for b in bloques)
     salida = []
     for i in range(alto):
         celdas = []
         for bloque, ancho in zip(bloques, anchos):
             texto = bloque[i] if i < len(bloque) else ""
-            celdas.append(_cortar(texto, ancho).ljust(ancho))
-        salida.append("  ".join(celdas).rstrip())
+            celdas.append(estilo.rellenar(
+                estilo.cortar(texto, ancho, modo=modo), ancho, modo=modo))
+        salida.append(estilo.rstrip_visible("  ".join(celdas)))
     return salida
 
 
 def render(foto: dict, ancho: int = 120, *, nombre: str = "gestion",
-           cada: float = REFRESCO) -> str:
+           cada: float = REFRESCO, modo=None) -> str:
     """Texto de la foto: función pura de la foto, el ancho y la etiqueta."""
     ancho = max(24, int(ancho))
-    bloques = (_bloque_flujo(foto), _bloque_gate(foto), _bloque_devs(foto),
-               _bloque_fondo(foto), _bloque_atascos(foto))
-    pie = _pie(foto, nombre, cada, foto.get("costo", {}).get("cpu_ms"))
+    bloques = (_bloque_flujo(foto, modo), _bloque_gate(foto, modo),
+               _bloque_devs(foto, modo), _bloque_fondo(foto, modo),
+               _bloque_atascos(foto, modo))
+    pie = _pie(foto, nombre, cada, foto.get("costo", {}).get("cpu_ms"), modo)
     if ancho < ANCHO_APILADO:
         lineas: list[str] = []
         for bloque in bloques:
-            lineas += [_cortar(x, ancho) for x in bloque]
+            lineas += [_cortar(x, ancho, modo=modo) for x in bloque]
             lineas.append("")
     else:
         anchos = _anchos(ancho, (33, 30, 37))
-        lineas = _rejilla(list(bloques[:3]), anchos)
+        lineas = _rejilla(list(bloques[:3]), anchos, modo=modo)
         lineas.append("")
         anchos = _anchos(ancho, (33, 67))
-        lineas += _rejilla(list(bloques[3:]), anchos)
+        lineas += _rejilla(list(bloques[3:]), anchos, modo=modo)
         lineas.append("")
-    lineas += [_cortar(x, ancho) for x in pie]
+    lineas += [_cortar(x, ancho, modo=modo) for x in pie]
     return "\n".join(lineas).rstrip()
 
 
@@ -467,22 +564,31 @@ def _dato_carga(valor, fmt=_n) -> str:
     return "CIEGO:carga" if valor is None else fmt(valor)
 
 
-def _bloque_maquina(maquina: dict | None) -> list[str]:
+def _bloque_maquina(maquina: dict | None, modo=None) -> list[str]:
     if not maquina or not maquina.get("cubierto"):
         maquina = {}  # sin productor: cada campo dice CIEGO, ninguno es cero
     ncpu, total = maquina.get("ncpu"), maquina.get("mem_total_mb")
     libre, rec = maquina.get("mem_libre_mb"), maquina.get("mem_recuperable_mb")
+    carga = maquina.get("carga_1m")
+    n_carga = _nivel("carga", None if carga is None or not ncpu else carga / ncpu)
+    bar_carga = estilo.barra(carga, ncpu, color=_color_nivel(n_carga), modo=modo)
     filas = [
-        f"MAQUINA · carga 1/5/15 sobre {_dato_carga(ncpu)} CPU",
+        estilo.pintar("MAQUINA", color=estilo.ACENTO, negrita=True, modo=modo)
+        + f" · carga 1/5/15 sobre {_dato_carga(ncpu)} CPU",
         (f"1m {_dato_carga(maquina.get('carga_1m'))}  "
          f"5m {_dato_carga(maquina.get('carga_5m'))}  "
          f"15m {_dato_carga(maquina.get('carga_15m'))}"),
     ]
+    if bar_carga:
+        filas[1] += "  " + bar_carga
     if None in (total, libre, rec):
         filas.append("memoria CIEGO:carga")
     else:
+        disp = (libre + rec) / total * 100 if total else None
+        bar_mem = estilo.barra(disp, 100, color=_color_nivel(_nivel("memoria", disp)),
+                               modo=modo)
         filas.append(f"mem libre {_n(libre)} / {_n(total)} MB · "
-                     f"recuperable {_n(rec)} MB")
+                     f"recuperable {_n(rec)} MB" + ("  " + bar_mem if bar_mem else ""))
     top = maquina.get("top") or []
     if top:
         filas.append("top " + " · ".join(
@@ -493,59 +599,74 @@ def _bloque_maquina(maquina: dict | None) -> list[str]:
     return filas
 
 
-def _bloque_proyecto(resumen: dict) -> list[str]:
+def _bloque_proyecto(resumen: dict, modo=None) -> list[str]:
+    bar = estilo.barra(resumen["devs"], umbrales.cupo_maquina,
+                       color=estilo.ACENTO, modo=modo)
     return [
-        f"{resumen['nombre']} · {os.path.basename(os.path.normpath(resumen['gestion']))}",
+        estilo.pintar(resumen["nombre"], color=estilo.ACENTO, negrita=True, modo=modo)
+        + f" · {os.path.basename(os.path.normpath(resumen['gestion']))}",
         (f"devs {_n(resumen['devs'])} · suites {_dato_carga(resumen['suites'])} · "
          f"atascos {_n(resumen['atascos'])} · PRs en espera "
-         f"{_n(resumen['prs_espera'])}"),
+         f"{_n(resumen['prs_espera'])}") + ("  " + bar if bar else ""),
     ]
 
 
-def render_maquina(foto: dict, ancho: int = 120) -> str:
+def render_maquina(foto: dict, ancho: int = 120, modo=None) -> str:
     """Texto del panel de máquina: función pura de la foto y del ancho."""
     ancho = max(24, int(ancho))
-    lineas = [_cortar(x, ancho) for x in _bloque_maquina(foto.get("maquina"))]
+    lineas = [_cortar(x, ancho, modo=modo)
+              for x in _bloque_maquina(foto.get("maquina"), modo)]
     for resumen in foto.get("proyectos", []):
         lineas.append("")
-        lineas += [_cortar(x, ancho) for x in _bloque_proyecto(resumen)]
+        lineas += [_cortar(x, ancho, modo=modo)
+                   for x in _bloque_proyecto(resumen, modo)]
     lineas.append("")
     cpu_ms = foto.get("costo", {}).get("cpu_ms")
     lineas.append(_cortar(
-        f"relay panel · máquina · {_hora(foto['t'])} · refresco "
-        f"{_n(foto.get('costo', {}).get('cada_s', REFRESCO))} s · "
-        f"{_n(cpu_ms)} ms CPU", ancho))
+        estilo.pintar(
+            f"relay panel · máquina · {_hora(foto['t'])} · refresco "
+            f"{_n(foto.get('costo', {}).get('cada_s', REFRESCO))} s · "
+            f"{_n(cpu_ms)} ms CPU", atenuado=True, modo=modo), ancho, modo=modo))
     return "\n".join(lineas).rstrip()
 
 
-def _bloque_roles(foto: dict, ancho: int) -> list[str]:
+def _bloque_roles(foto: dict, ancho: int, modo=None) -> list[str]:
     """ROLES de todos los proyectos, sobre la foto de máquina ya en memoria."""
-    lineas = ["", "ROLES           modelo · harness      ses 1h  ses hoy   tok/caché"]
+    lineas = ["", estilo.pintar(
+        "ROLES           modelo · harness      ses 1h  ses hoy   tok/caché",
+        color=estilo.ACENTO, negrita=True, modo=modo)]
     for proyecto in foto.get("roles", []):
-        lineas.append(_cortar(proyecto["nombre"], ancho))
+        lineas.append(_cortar(proyecto["nombre"], ancho, modo=modo))
         modelos = proyecto["modelos"] or [{"modelo": None, "1h": None, "hoy": None}]
         for m in modelos:
-            lineas.append(_cortar(
+            lineas.append(_cortar(estilo.pintar(
                 f"  dev  {_n(m['1h']):>5} {_n(m['hoy']):>5}  "
-                f"{str(m['modelo'] or '—')[:14]:<14} · ciego   ciego", ancho))
+                f"{str(m['modelo'] or '—')[:14]:<14} · ciego   ciego",
+                atenuado=True, modo=modo), ancho, modo=modo))
     return lineas
 
 
-def render_global(foto: dict, ancho: int = 120) -> str:
+def render_global(foto: dict, ancho: int = 120, modo=None) -> str:
     """Pestaña Global: la vista de máquina más los ROLES de cada proyecto."""
     ancho = max(24, int(ancho))
-    return "\n".join([render_maquina(foto, ancho)] +
-                     _bloque_roles(foto, ancho)).rstrip()
+    return "\n".join([render_maquina(foto, ancho, modo)] +
+                     _bloque_roles(foto, ancho, modo)).rstrip()
 
 
-def _barra_pestanas(nombres: list[str], activa: int, ancho: int) -> str:
+def _barra_pestanas(nombres: list[str], activa: int, ancho: int, modo=None) -> str:
     partes = []
     for i, nombre in enumerate(nombres):
         etiqueta = f"{i + 1} {nombre}" if i < 9 else f"   {nombre}"
         if i == activa:
-            etiqueta = "▌" + etiqueta + "▐"
-        partes.append(etiqueta)
-    return _cortar("  ".join(partes), ancho)
+            if modo is not None and not modo.unicode:
+                etiqueta = "[" + etiqueta + "]"
+            else:
+                etiqueta = "▌" + etiqueta + "▐"
+            partes.append(estilo.pintar(etiqueta, color=estilo.ACENTO,
+                                        negrita=True, modo=modo))
+        else:
+            partes.append(estilo.pintar(etiqueta, atenuado=True, modo=modo))
+    return _cortar("  ".join(partes), ancho, modo=modo)
 
 
 class PanelPestanas:
@@ -604,19 +725,20 @@ class PanelPestanas:
                 self.activa = indice
         return None
 
-    def dibujar(self, ancho: int = 120) -> str:
-        barra = _barra_pestanas(self.nombres, self.activa, ancho)
+    def dibujar(self, ancho: int = 120, modo=None) -> str:
+        barra = _barra_pestanas(self.nombres, self.activa, ancho, modo)
         if not self.fotos:
             return barra
         if self.activa == 0:
-            cuerpo = render_global(self.fotos[0], ancho)
+            cuerpo = render_global(self.fotos[0], ancho, modo)
         else:
-            cuerpo = render(self.fotos[self.activa], ancho,
+            cuerpo = render(self.fotos[self.activa], ancho, modo=modo,
                             nombre=self.nombres[self.activa], cada=self.cada)
         return barra + "\n" + cuerpo
 
 
-def _correr_pestanas(pestanas, *, cada, limite, reloj, teclado, out, ancho) -> int:
+def _correr_pestanas(pestanas, *, cada, limite, reloj, teclado, out, ancho,
+                     modo=None) -> int:
     """Bucle con teclado: `leer` reemplaza al `sleep` y la terminal se restaura."""
     out.write("\x1b[?1049h\x1b[?25l\x1b[2J\x1b[H")
     hecho = 0
@@ -624,7 +746,7 @@ def _correr_pestanas(pestanas, *, cada, limite, reloj, teclado, out, ancho) -> i
         teclado.activar()
         pestanas.refresco(reloj())
         while limite is None or hecho < limite:
-            out.write("\x1b[H\x1b[2J" + pestanas.dibujar(ancho) + "\n")
+            out.write("\x1b[H\x1b[2J" + pestanas.dibujar(ancho, modo) + "\n")
             out.flush()
             hecho += 1
             if limite is not None and hecho >= limite:
@@ -701,6 +823,9 @@ def main(argv=None, *, reloj=None, dormir=None, tty=None, salida=None,
 
     out = salida if salida is not None else sys.stdout
     es_tty = sys.stdout.isatty() if tty is None else tty
+    # Una sola detección al partir: sin TTY, NO_COLOR, TERM=dumb o --json,
+    # texto plano. El modo viaja hasta el render; las barras y marcas siguen.
+    modo = estilo.detectar(salida=out, json_mode=args.json, tty=es_tty)
     reloj = reloj or (lambda: datetime.datetime.now().astimezone())
     dormir = dormir or time.sleep
     ancho = _ancho_terminal()
@@ -721,7 +846,8 @@ def main(argv=None, *, reloj=None, dormir=None, tty=None, salida=None,
             return 2
         teclado = teclado or teclado_mod.Teclado(espera=args.cada)
         return _correr_pestanas(pestanas, cada=args.cada, limite=limite,
-                                reloj=reloj, teclado=teclado, out=out, ancho=ancho)
+                                reloj=reloj, teclado=teclado, out=out, ancho=ancho,
+                                modo=modo)
 
     if args.gestion is None:
         try:
@@ -729,7 +855,7 @@ def main(argv=None, *, reloj=None, dormir=None, tty=None, salida=None,
         except (ValueError, OSError) as exc:
             print("panel: " + str(exc), file=sys.stderr)
             return 2
-        return _correr(estado, lambda f: render_maquina(f, ancho), **comun)
+        return _correr(estado, lambda f: render_maquina(f, ancho, modo), **comun)
 
     nombre = os.path.basename(os.path.normpath(args.gestion))
     try:
@@ -737,7 +863,8 @@ def main(argv=None, *, reloj=None, dormir=None, tty=None, salida=None,
     except (ValueError, OSError) as exc:
         print("panel: " + str(exc), file=sys.stderr)
         return 2
-    return _correr(estado, lambda f: render(f, ancho, nombre=nombre, cada=args.cada),
+    return _correr(estado,
+                   lambda f: render(f, ancho, nombre=nombre, cada=args.cada, modo=modo),
                    **comun)
 
 
