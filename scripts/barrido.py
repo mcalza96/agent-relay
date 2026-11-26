@@ -753,7 +753,12 @@ def check_y_archivar(repo: str, root: str) -> list[str]:
 
 
 def kick(root: str) -> list[str]:
-    """Disparo desde check/lanzar: solo el líder y respetando la cadencia."""
+    """Disparo desde check/lanzar: tick de la gestión en el acto; barrido con cadencia."""
+    project = next((e.get("project") for e in inbox.launch_records(root)
+                    if e.get("project") and os.path.isdir(e["project"])), None)
+    # LANZADOR-EN-FONDO: encolar a mano despacha el tick en el acto, sin esperar al fondo.
+    if project:
+        _tick_gestion(root, project)
     import barrido_lider  # perezoso: el fondo ya lo importa en su propia ruta
     if not barrido_lider.soy_lider(root):
         return ["no es líder, se omite este barrido"]
@@ -762,8 +767,6 @@ def kick(root: str) -> list[str]:
             return ["barrido reciente, se omite este"]
     except OSError:
         pass
-    project = next((e.get("project") for e in inbox.launch_records(root)
-                    if e.get("project") and os.path.isdir(e["project"])), None)
     if not project:
         return []
     return [f"barrido disparado: {project}"] + barrer(project)
@@ -827,6 +830,16 @@ def marcar_barrido(repo: str, casa: str | None = None) -> None:
         pass
 
 
+def _tick_gestion(root: str, project: str) -> list[str]:
+    """Tick en serie, bajo el mismo `.tick.lock`; best-effort para el barrido."""
+    import lanzar  # perezoso: el núcleo no se importa para barrer sin tick
+    try:
+        sid = lanzar.tick(root, project=project)
+    except (Exception, SystemExit) as exc:
+        return [f"tick: error ({exc})"]
+    return [f"tick: {sid}"] if sid else []
+
+
 def _pasada_barrido_fondo(casa: str | None) -> list[str]:
     """Fase 1 del fondo: barrer y despertar cada proyecto registrado.
 
@@ -882,6 +895,11 @@ def _pasada_barrido_fondo(casa: str | None) -> list[str]:
         except (Exception, SystemExit):
             pass
         salidas.append(f"{repo}: " + ("; ".join(hechos) if hechos else "sin novedades"))
+        # LANZADOR-EN-FONDO: un tick por gestión, en serie, con el repo del registro.
+        gestion = entry.get("gestion", "")
+        buzon = os.path.join(gestion, "inbox") if gestion else ""
+        if buzon and os.path.isdir(buzon):
+            salidas.extend(f"{repo}: {linea}" for linea in _tick_gestion(buzon, repo))
     return salidas
 
 
