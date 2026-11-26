@@ -9,7 +9,7 @@ import os
 import re
 import subprocess
 import time
-from .nucleo import _clean, _commit, _entry, _gitdir, _link_modules, git, metadata, receipt
+from .nucleo import _clean, _commit, _entry, _gitdir, _link_modules, git, metadata, receipt, recibos as leer_recibos
 from .registro import _pedido_de_pr, _preview_pr
 from .transicion import transicionar
 
@@ -264,8 +264,7 @@ def stop_preview(root: str, pid: int, port: int, motivo: str, por: str) -> dict:
                                 "--git-common-dir"], capture_output=True, text=True).stdout.split()
     if len(principal) == 2 and principal[0] == principal[1]:
         raise ValueError("es el checkout principal: ese localhost es del dueño")
-    for path in Path(root, ".lanzar").glob("*.delivery"):
-        data = json.loads(path.read_text())
+    for _pid, data, _ in leer_recibos(root):
         if (data.get("preview") or {}).get("pid") == pid and data.get("status") in ("delivered", "verified"):
             raise ValueError(f"preview registrado en la entrega abierta {data.get('id')}; se apaga con cerrar")
     preview_process.stop(dict(observed, port=port))

@@ -170,12 +170,9 @@ def gates(gestion):
 
 def recibos(gestion):
     """id de pedido -> recibo .delivery, si existe."""
-    out = {}
-    for ruta in sorted(glob.glob(os.path.join(gestion, "inbox", ".lanzar", "*.delivery"))):
-        dato = _json(ruta)
-        if dato and dato.get("id"):
-            out[str(dato["id"])] = dato
-    return out
+    from dw.nucleo import recibos as leer_recibos
+    root = os.path.join(gestion, "inbox")
+    return {str(pid): dato for pid, dato, _ in leer_recibos(root) if dato.get("id")}
 
 
 def _tokens_de_fila(fila):
