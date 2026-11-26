@@ -147,6 +147,18 @@ class AvanzarTest(ColaBase):
         self.assertIn(f"[aviso] gate {pedido['id']} rojo", texto)
         self.assertIn("333333333333", texto)
 
+    def test_entrega_ok_despierta_al_pm(self):
+        # PM-DESPIERTA (costos 2026-11-26, M-4195): el dev sale al entregar, así
+        # que nadie más le avisa al PM; sin este aviso la línea quedaba 20-40 min sin dev.
+        pedido = self.encolo("6" * 40, "entrega", quien="PM-x", ticket="T-9", root="/r")
+        with mock.patch.object(inbox, "send", return_value="M-1") as enviar, \
+             mock.patch.object(gate_cola, "_ejecutar", return_value=("ok", "")):
+            gate_cola.avanzar(self.gest)
+        (root, quien, _origen, texto), _ = enviar.call_args
+        self.assertEqual((root, quien), ("/r", "PM-x"))
+        self.assertIn(f"[aviso] gate {pedido['id']} ok", texto)
+        self.assertIn("integra y lanza el siguiente", texto)
+
     def test_ok_no_avisa_y_error_si(self):
         # AVISO-ACCIONABLE: el ok ya lo lleva el portador del flujo; rojo y
         # error siguen exigiendo un aviso.

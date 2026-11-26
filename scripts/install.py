@@ -76,6 +76,22 @@ def skill_dir() -> Path:
     return Path(os.path.expanduser("~/.agents/skills/scrum-kanban-agents"))
 
 
+def cambio_ajeno(viejo: str, nuevo: str) -> bool:
+    """COSECHA-SIN-HUECO: ¿el diff viejo..nuevo de la skill evita todo módulo
+    cargado en este proceso? Fail-closed: si git falla, False."""
+    import subprocess
+    raiz = skill_dir().resolve()
+    cargados = set()
+    for modulo in list(sys.modules.values()):
+        try:
+            cargados.add(Path(modulo.__file__).resolve().relative_to(raiz).as_posix())
+        except (AttributeError, TypeError, ValueError):
+            pass
+    r = subprocess.run(["git", "-C", str(raiz), "diff", "--name-only", viejo, nuevo],
+                       capture_output=True, text=True)
+    return r.returncode == 0 and not cargados & set(r.stdout.split())
+
+
 def _separar_rutas(crudo: str) -> list:
     """Parte el valor en rutas sin romper la letra de unidad (E4, D-8).
 

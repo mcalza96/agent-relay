@@ -1,8 +1,8 @@
 """Candados GATE-RESULTADO-UNICO: conteo y fallos salen de un solo lector.
 
-Sin JUnit declarado la fila dice `sin: ["resultados"]`; con `junit` declarado,
-ausente/inválido/vacío es rojo de infraestructura (`sin-resultados`), nunca
-verde. Un rojo del gate nombra los fallos y trae el conteo del JUnit.
+Sin JUnit declarado el gate da error y no deja fila (JUNIT-OBLIGATORIO);
+con `junit` declarado, ausente/inválido/vacío es rojo de infraestructura
+(`sin-resultados`), nunca verde. Un rojo nombra los fallos del JUnit.
 """
 import io
 import json
@@ -124,14 +124,13 @@ class ResultadoUnicoTest(unittest.TestCase):
         self.assertEqual((fila["resultado"], fila["tests"]), ("ok", CONTEO))
         self.assertTrue(dw_gate.verde(fila))
 
-    def test_sin_junit_marca_la_capacidad_ausente(self):
+    def test_sin_junit_es_error_y_no_deja_resultado(self):
+        # Candado 1 JUNIT-OBLIGATORIO: ni verde ni rojo con conteo inventado.
         self.config(junit=False)
-        self.assertIsNone(self._corre(0))
-        fila = self.filas[-1]
-        self.assertEqual(fila["resultado"], "ok")
-        self.assertEqual(fila["sin"], ["resultados"])
-        self.assertIsNone(fila["tests"])
-        self.assertTrue(dw_gate.verde(fila))
+        mensaje = self._corre(0)
+        self.assertIn("junit", mensaje)
+        self.assertIn(".scrum.toml", mensaje)
+        self.assertEqual(self.filas, [])
 
     def test_junit_sobre_el_tope_no_aporta_tiempos(self):
         grande = ('<testsuite tests="1" failures="0" errors="0" skipped="0">'

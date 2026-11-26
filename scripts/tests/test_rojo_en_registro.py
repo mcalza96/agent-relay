@@ -55,6 +55,7 @@ class RojoEnRegistroTest(unittest.TestCase):
         self.corridas = []
         self.envs = []
         self.salida_acotada = ""
+        self.politica = None  # resumen del JUnit de la corrida acotada
         self.codigo = 1
         self.filas = []
         git_gate = patch.object(dw_gate, "git", side_effect=self.git_falso)
@@ -98,7 +99,7 @@ class RojoEnRegistroTest(unittest.TestCase):
         self.envs.append(extra_env)
         if preparar is not None:
             preparar(str(self.temporal))
-        return self.codigo, self.salida_acotada
+        return self.codigo, self.salida_acotada, self.politica
 
     def rojo(self, **kwargs):
         return dw_gate._rojo_sin_fix("proyecto", BASE, HEAD, **kwargs)
@@ -252,9 +253,15 @@ class RojoEnRegistroTest(unittest.TestCase):
 
     def test_fallo_real_mas_carga_sigue_siendo_rojo(self):
         # Solo el error de carga puro rechaza: si otro módulo falla de verdad,
-        # el PR se detecta aunque un hermano no cargue.
+        # el PR se detecta aunque un hermano no cargue. El error de carga y el
+        # fallo real llegan en el JUnit (enmienda 2): el gate ya no lee FAIL/
+        # ERROR del log. El aserto de rojo queda intacto.
         self.difflines = ["pkg/test_x.py", "pkg/test_y.py"]
         self.headfiles = ["pkg/test_x.py", "pkg/test_y.py"]
+        self.politica = ({"tests": 2, "fallos": 2, "fallidos": 1, "errores": 1,
+                          "saltados": 0, "flaky": 0, "lentos": [],
+                          "nombres": ["test_y (unittest.loader._FailedTest.test_y)",
+                                      "test_algo (pkg.test_x.TestX.test_algo)"]}, [])
         self.salida_acotada = (
             "ERROR: test_y (unittest.loader._FailedTest.test_y)\n"
             "Traceback (most recent call last):\n"

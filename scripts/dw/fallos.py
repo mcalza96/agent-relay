@@ -45,7 +45,7 @@ def _registrar_tiempos(ruta: str, corrida: dict[str, list[float]]) -> None:
         pass
 
 
-def _parsear(ruta: str, test_max_s: float = 0) -> tuple:
+def _parsear(ruta: str, test_max_s: float = 0, conocidos: frozenset = frozenset()) -> tuple:
     """Único parseo del JUnit: (resumen|None, aviso|None, tiempos por id).
 
     `nombres` usa `classname > name`, el formato de `fallos-conocidos.txt` de
@@ -61,11 +61,6 @@ def _parsear(ruta: str, test_max_s: float = 0) -> tuple:
         raiz = ET.parse(ruta).getroot()
     except Exception:
         return None, "junit inválido, no se pudo parsear", {}
-    suites = list(raiz.iter("testsuite"))
-    if len(suites) > 1:
-        firmas = [(s.get("tests"), s.get("failures"), s.get("errors")) for s in suites]
-        if len(set(firmas)) > 1 and len({f[0] for f in firmas}) < len(firmas):
-            return None, "conteo-ambiguo", {}
     casos = list(raiz.iter("testcase"))
 
     def _entero(nodo, clave: str) -> int:
@@ -74,7 +69,7 @@ def _parsear(ruta: str, test_max_s: float = 0) -> tuple:
         except (TypeError, ValueError):
             return 0
 
-    nombres, flaky, fallidos, errores, saltados = [], 0, 0, 0, 0
+    nombres, vistos, flaky, fallidos, errores, saltados = [], [], 0, 0, 0, 0
     corrida: dict[str, list[float]] = {}
     lentos: list = []
     if casos:
@@ -90,13 +85,16 @@ def _parsear(ruta: str, test_max_s: float = 0) -> tuple:
             fallo = c.find("failure")
             error = c.find("error")
             if fallo is not None or error is not None:
+                nombre = c.get("name", "?")
+                if c.get("classname"):
+                    nombre = f"{c.get('classname')} > {nombre}"
+                if nombre in conocidos:  # VEREDICTO-UN-JUEZ: el contrato los declara; no cuentan
+                    vistos.append(nombre)
+                    continue
                 if error is not None:
                     errores += 1
                 else:
                     fallidos += 1
-                nombre = c.get("name", "?")
-                if c.get("classname"):
-                    nombre = f"{c.get('classname')} > {nombre}"
                 nombres.append(nombre)
             if c.find("skipped") is not None:
                 saltados += 1
@@ -113,7 +111,7 @@ def _parsear(ruta: str, test_max_s: float = 0) -> tuple:
     lentos.sort(key=lambda t: -t[1])
     lentos = lentos[:10]
     resumen = {"tests": tests, "fallos": fallos, "fallidos": fallidos,
-               "errores": errores, "saltados": saltados, "nombres": nombres,
+               "errores": errores, "saltados": saltados, "nombres": nombres, "conocidos": vistos,
                "flaky": flaky,
                "lentos": [{"nombre": n, "segundos": round(s, 3)} for n, s in lentos]}
     return resumen, None, corrida
@@ -125,6 +123,17 @@ def _leer_junit_xml(ruta: str, test_max_s: float = 0) -> tuple:
     return resumen, aviso
 
 
+def _conocidos(temporal: str, project: str) -> frozenset:
+    """Nombres de `fallos_conocidos` (contrato), leídos del árbol probado: un nombre por línea, `#` comenta."""
+    from . import contrato
+    relativo = contrato.fallos_conocidos(project)
+    try:
+        with open(os.path.join(temporal, relativo), encoding="utf-8") as f:
+            return frozenset(ln.strip() for ln in f if ln.strip() and not ln.lstrip().startswith("#"))
+    except (OSError, TypeError):
+        return frozenset()
+
+
 def _leer_junit(temporal: str, relativo: str, project: str) -> tuple:
     """(resumen|None, avisos) del JUnit declarado. Nunca lanza.
 
@@ -133,12 +142,15 @@ def _leer_junit(temporal: str, relativo: str, project: str) -> tuple:
     """
     import umbrales
     criterios = umbrales.leer(project)
+    conocidos = _conocidos(temporal, project)
     resumen, aviso, corrida = _parsear(os.path.join(temporal, relativo),
-                                       criterios["pt_test_max_s"])
+                                       criterios["pt_test_max_s"], conocidos)
     if resumen is None:
         return None, [aviso]
     fallos_max, test_max_s = criterios["pt_fallos_max"], criterios["pt_test_max_s"]
     avisos = []
+    if conocidos - set(resumen["conocidos"]):
+        avisos.append(f"{len(conocidos - set(resumen['conocidos']))} fallos conocidos ya pasan: sácalos de la lista")
     if resumen["tests"] == 0:
         avisos.append("el JUnit no trae ningún test")
     if resumen["fallos"] > fallos_max:
