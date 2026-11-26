@@ -50,8 +50,40 @@ def copiar(origen, destino):
     shutil.copytree(origen, destino, symlinks=True, dirs_exist_ok=True)
 
 
-def clonar(destino):
-    """Copia aislada de la plantilla en `destino`; devuelve el SHA base."""
-    base, sha = plantilla()
-    copiar(base, destino)
+def clonar(destino, origen=None, sha=None):
+    """Copia aislada en `destino`; por defecto desde la plantilla del proceso.
+
+    `origen` permite clonar la plantilla propia de un fixture (con Relay
+    instalado y su remoto) sin pagar otro `git init`. `sha` evita un
+    `rev-parse` cuando el llamador ya lo tiene.
+    """
+    if origen is None:
+        origen, sha = plantilla()
+    copiar(origen, destino)
     return sha
+
+
+def escribir_config(repo, bloque):
+    """Anexa un bloque literal a `.git/config` sin lanzar `git config`."""
+    with open(Path(repo) / '.git' / 'config', 'a', encoding='utf-8') as f:
+        f.write(bloque.rstrip('\n') + '\n')
+
+
+def configurar_remote(repo, url):
+    """Fija `remote.origin.url` en `.git/config` sin lanzar `git remote`."""
+    cfg = Path(repo) / '.git' / 'config'
+    salida, en_remote, puesto = [], False, False
+    for linea in cfg.read_text(encoding='utf-8').splitlines():
+        if linea.strip().startswith('[remote "origin"]'):
+            en_remote = True
+        elif en_remote and linea.startswith('['):
+            en_remote = False
+        if en_remote and not puesto and linea.strip().startswith('url ='):
+            salida.append('\turl = ' + str(url))
+            puesto = True
+        else:
+            salida.append(linea)
+    if not puesto:
+        salida += ['[remote "origin"]', '\turl = ' + str(url),
+                   '\tfetch = +refs/heads/*:refs/remotes/origin/*']
+    cfg.write_text('\n'.join(salida) + '\n', encoding='utf-8')

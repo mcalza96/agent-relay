@@ -99,13 +99,12 @@ def init_desde_plantilla(project):
         shutil.rmtree(project / '.git')
     # El proyecto puede ser el temporal mismo (ya trae buzón, db, prompts):
     # el clon fusiona la plantilla sin tocar lo existente.
-    repo_base.copiar(repo_plantilla, project)
+    repo_base.clonar(project, origen=repo_plantilla, sha=sha)
     origin = _origin_de(project)
     if origin.exists():
         shutil.rmtree(origin)
-    repo_base.copiar(origin_plantilla, origin)
-    subprocess.run(['git', '-C', str(project), 'remote', 'set-url', 'origin', str(origin)],
-                   check=True, capture_output=True)
+    repo_base.clonar(origin, origen=origin_plantilla)
+    repo_base.configurar_remote(project, origin)
     _anotar('plantilla', time.monotonic() - inicio)
     return sha
 

@@ -47,10 +47,16 @@ def _construir_base(base):
                               capture_output=True, text=True, check=True).stdout.strip()
 
     git('init', '-q', '-b', 'main')
-    git('remote', 'add', 'origin', 'https://github.com/owner/app.git')
-    git('config', 'user.email', 'fixture@example.test')
-    git('config', 'user.name', 'Fixture')
-    git('config', 'core.hooksPath', '/dev/null')
+    # Config y remote se escriben en .git/config: son archivos, no procesos.
+    repo_base.escribir_config(project, f'''[user]
+\temail = fixture@example.test
+\tname = Fixture
+[core]
+\thooksPath = /dev/null
+[remote "origin"]
+\turl = https://github.com/owner/app.git
+\tfetch = +refs/heads/*:refs/remotes/origin/*
+''')
     (project / '.scrum.toml').write_text(f'gestion = "{root.parent}"\nmerge_autoriza = ["po", "tecnica"]\n')
     (project / '.gitignore').write_text('node_modules/\n')
     install.install(project)
@@ -64,7 +70,7 @@ test ! -e "{base}/gate-red"
     # Los worktrees nacen de origin/main recién traído: el fixture trae su origin bare local.
     bare = base / 'origin.git'
     subprocess.run(['git', 'init', '-q', '--bare', str(bare)], check=True, capture_output=True)
-    git('config', f'url.{bare}.insteadOf', 'https://github.com/owner/app.git')
+    repo_base.escribir_config(project, f'[url "{bare}"]\n\tinsteadOf = https://github.com/owner/app.git\n')
     git('push', '-q', 'origin', 'main')
 
 
@@ -77,8 +83,7 @@ def _fixture_base():
         base = Path(base_temp.name).resolve()
         plantilla = Path(plantilla_temp.name).resolve()
         _construir_base(base)
-        shutil.rmtree(plantilla)
-        repo_base.copiar(base, plantilla)
+        repo_base.clonar(plantilla, origen=base)
         _BASE, _PLANTILLA = base, plantilla
         _FIXTURE_TEMPS.extend((base_temp, plantilla_temp))
     return _BASE, _PLANTILLA
@@ -86,7 +91,7 @@ def _fixture_base():
 
 def _restaurar_copia(base, plantilla):
     shutil.rmtree(base)
-    repo_base.copiar(plantilla, base)
+    repo_base.clonar(base, origen=plantilla)
 
 
 class HarnessEstadoFixture:
