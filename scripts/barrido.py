@@ -260,7 +260,7 @@ def muestrear(gestion: str, *, filas=None, activos=None, matar=None, ahora=None,
     """Una pasada del vigia: corta el grupo desbocado de un pedido vivo.
 
     El tope es `umbrales.vigia_huella_mb` (2048) y el `cwd` del lider debe caer
-    dentro del `directory` de un pedido vivo (`_active_counts`). El grupo del
+    dentro del `directory` de un pedido vivo (`wake_nucleo.vivos_en`). El grupo del
     propio proceso, `serve`, el daemon pty, PM/PO y los lideres fuera de un
     worktree vivo quedan intactos. Una fila por corte en `.sesiones/vigia.jsonl`
     (append, dedup de 60 s) y un `[aviso]` al PM. Los dobles son el candado.
@@ -268,7 +268,7 @@ def muestrear(gestion: str, *, filas=None, activos=None, matar=None, ahora=None,
     import inbox
     import roles
     import umbrales
-    from lanzar import _active_counts
+    import wake_nucleo
 
     root = os.path.join(gestion, "inbox")
     try:
@@ -279,7 +279,7 @@ def muestrear(gestion: str, *, filas=None, activos=None, matar=None, ahora=None,
     filas = _procesos() if filas is None else filas
     if activos is None:
         try:
-            _, _, activos = _active_counts(root)
+            _, activos = wake_nucleo.vivos_en(root)
         except Exception:
             activos = []
     vivos = [(os.path.realpath(e["directory"]), e) for e in activos or []

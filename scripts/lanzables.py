@@ -170,33 +170,6 @@ def _deps_fila(celdas: list[str], ticket: str) -> list[str]:
     return sorted(set(deps))
 
 
-def _activos(root: str) -> int:
-    """Devs en vuelo: el predicado del nucleo sobre el log mas las reservas.
-
-    Solo cuenta; no hay conjunto de PMs ocupados desde CUPO-REAL (dueño
-    2026-11-23): el único tope es MAX_GLOBAL, sin tope por PM.
-    """
-    from inbox import launch_records  # perezoso: inbox importa lanzables
-    from wake_nucleo import estado_pedido, vivo_para  # perezoso: inbox importa lanzables
-    registros = launch_records(root)
-    ids = {e.get("id") for e in registros}
-    activos = 0
-    for e in registros:
-        if vivo_para(estado_pedido(e, root), cupo=True):
-            activos += 1
-    for patron in ("*.json", "*.json.claim"):
-        for path in glob.glob(os.path.join(root, ".lanzar", patron)):
-            pid = os.path.basename(path)
-            for sufijo in (".json.claim", ".json"):
-                if pid.endswith(sufijo):
-                    pid = pid[:-len(sufijo)]
-                    break
-            if pid in ids:
-                continue
-            activos += 1
-    return activos
-
-
 def _evaluar_sin_cupo(gestion: str) -> list[dict]:
     """Motivos sin cupo: una sola lectura de recibos para toda la evaluación.
 

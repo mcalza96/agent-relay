@@ -415,6 +415,7 @@ class Pulso:
     def _actualizar_estado(self) -> None:
         import inbox as inbox_mod
         import lanzables as lanzables_mod
+        import wake_nucleo as wake_nucleo_mod
         import gate_cola as gc_mod
         import umbrales as umbrales_mod
 
@@ -462,9 +463,9 @@ class Pulso:
         firma = self._firma_paths()
         if firma != self._firma_estado:
             self._firma_estado = firma
-            # Devs vivos: siempre la fuente del cupo (`lanzables._activos`),
+            # Devs vivos: siempre la fuente del cupo (`wake_nucleo.vivos_en`),
             # nunca el evento de carga. Sin recibos ni procesos da 0.
-            self._devs_vivos = lanzables_mod._activos(raiz)
+            self._devs_vivos = wake_nucleo_mod.vivos_en(raiz)[0]
             try:
                 abiertas = lanzables_mod._entregas_abiertas(raiz)
             except OSError:
@@ -706,7 +707,7 @@ class Pulso:
         }
 
     def _carga(self) -> dict:
-        # `devs` sale siempre del cupo vivo (`lanzables._activos`); `suites`
+        # `devs` sale siempre del cupo vivo (`wake_nucleo.vivos_en`); `suites`
         # y `carga_1m` siguen viniendo del evento de carga.
         devs = self._devs_vivos
         if self._ultima_carga is None:

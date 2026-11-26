@@ -124,12 +124,12 @@ class CupoLlenoRastroTest(unittest.TestCase):
         self.estados = {e["id"]: "vivo" for e in self.entradas}
         parches = (
             mock.patch.object(
-                lanzar, "_active_counts",
-                side_effect=lambda root, db_path=None: (len(self.entradas), {}, self.entradas)),
+                wake_nucleo, "vivos_en",
+                side_effect=lambda root, **kw: (len(self.entradas), self.entradas)),
             mock.patch.object(lanzar, "_reconcile_claims", return_value=None),
             mock.patch.object(
                 wake_nucleo, "estado_pedido",
-                side_effect=lambda e, root, db_path=None, puerto=None: self.estados[e["id"]]),
+                side_effect=lambda e, root, db_path=None, puerto=None, pedidos=None: self.estados[e["id"]]),
         )
         for parche in parches:
             parche.start()

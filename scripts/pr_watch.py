@@ -241,7 +241,7 @@ def pedidos_vivos_por_linea(root: str) -> dict[str, list[dict]]:
 
     Un registro cuenta solo si su pedido sigue vivo. Con recibo, basta que su
     `status` no sea final (`FINAL`). Sin recibo, rige UN SOLO criterio,
-    la MISMA fuente del cupo (`lanzables._activos`):
+    la MISMA fuente del cupo (`wake_nucleo.vivos_en`):
     `vivo_para(estado_pedido(entry, root), cupo=True)`. Ese predicado ya cubre
     el arranque (pedido lanzado, sin fila de sesión aún: `activas` lo cuenta)
     y retira al pedido muerto sin entregar (PEDIDO-SIN-RECIBO). La existencia
