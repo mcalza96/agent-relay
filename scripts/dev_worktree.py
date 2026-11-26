@@ -20,6 +20,27 @@ from dw import registro as _registro
 from dw.entrega import prepare  # noqa: F401
 from dw.lineas import pm_line  # noqa: F401
 from dw.nucleo import SOLO_LECTURA, close_sin_merge_command, lane, line, metadata  # noqa: F401
+import roles as _roles
+
+
+def _exigir_acciones_dueno(args) -> None:
+    """ROLES-CONFIG: `--sin-rojo` y `--candados-ok` son del dueño.
+
+    Cada uno exige una decisión registrada que lo cite. Sin `[roles.dueno]`
+    en la configuración rige el comportamiento histórico (proyectos que aún
+    no migraron).
+    """
+    buzon = (os.environ.get("AGENT_RELAY_BUZON") or "").strip()
+    pares = []
+    if args.action in ("registrar-pr", "mergear"):
+        pares.append(("sin-rojo", getattr(args, "sin_rojo", None)))
+    if args.action in ("registrar-pr", "aprobar", "mergear"):
+        pares.append(("candados-ok", getattr(args, "candados_ok", None)))
+    for accion, motivo in pares:
+        if (motivo or "").strip():
+            _roles.exigir_decision_dueno(buzon, accion, motivo,
+                                         root=args.root, base=args.root)
+
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
@@ -122,6 +143,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--repo", help="abrir: checkout principal de la aplicación")
     parser.add_argument("--motivo", help="descartar: por qué se abandona esta línea")
     args = ap.parse_args(argv)
+    _exigir_acciones_dueno(args)
     each = lambda fn: [fn(d["id"]) for d in _lineas._line_requests(args.root, args.linea) if d.get("linea_integrada")]
     try:
         if args.action == "entregar":

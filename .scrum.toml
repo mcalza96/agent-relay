@@ -1,4 +1,5 @@
+# Dato de instalación (ruta absoluta): no va en .agent-relay/config.toml
+# porque esa configuración es versionada y no debe contener rutas privadas.
+# El resto de la configuración (roles, gate, junit, merge_autoriza) vive en
+# .agent-relay/config.toml; este archivo se conserva como reserva (candado 4).
 gestion = "/Users/mcalzadilla/agent-relay-gestion"
-gate = "python3 adapters/gate/python_unittest.py correr --junit reports/junit.xml -- discover -s scripts/tests"
-junit = "reports/junit.xml"
-merge_autoriza = ["po", "tecnica"]
