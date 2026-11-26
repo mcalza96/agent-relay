@@ -106,9 +106,11 @@ def _fijar_reloj(estado, ahora) -> None:
 class Panel:
     """Estado del refresco: un `Pulso`, un contador de bytes y su CPU."""
 
-    def __init__(self, gestion, cada=REFRESCO, abrir=None, ahora=None):
+    def __init__(self, gestion, cada=REFRESCO, abrir=None, ahora=None,
+                 casa=None):
         self.gestion = gestion
         self.cada = cada
+        self.casa = casa
         self.contador = ContadorBytes(abrir)
         self.estado = pulso.Pulso(gestion, ahora=ahora, abrir=self.contador)
         self.inicio = time.perf_counter()
@@ -123,6 +125,7 @@ class Panel:
         # Enriquecimiento de vista: `pulso.foto()` conserva su esquema; los
         # indicadores de tokens salen de los MISMOS cursores ya drenados.
         foto["tokens"] = self.estado.tokens()
+        _enriquecer_fondo(foto, self.casa, self.estado.ahora_ts)
         cpu = round(_cpu_ms() - cpu_antes, 3)
         self.n += 1
         if self.arranque_ms is None:
@@ -150,6 +153,7 @@ class PanelMaquina:
     def __init__(self, casa=None, cada=REFRESCO, abrir=None, ahora=None,
                  registro=None):
         self.cada = cada
+        self.casa = casa
         self.contador = ContadorBytes(abrir)
         self.registro = registro or proyectos
         self.pulsos = []
@@ -177,6 +181,7 @@ class PanelMaquina:
         detalles = []
         for nombre, gestion, estado in self.pulsos:
             foto = estado.foto()
+            _enriquecer_fondo(foto, self.casa, self.t)
             detalles.append({"nombre": nombre, "gestion": gestion, "foto": foto,
                              "carga": estado.ultima_carga(),
                              "tokens": estado.tokens()})
@@ -476,6 +481,26 @@ def _bloque_devs(foto, modo=None) -> list[str]:
     return _tabla(filas, modo)
 
 
+def _antiguedad_fondo(casa: str | None, ahora_ts: float) -> float | None:
+    """Segundos desde la última pasada del fondo; None si aún no hay marca."""
+    datos = proyectos._leer_estado(casa)
+    pasada = datos.get("ultima_pasada")
+    if not isinstance(pasada, dict):
+        return None
+    epoch = pasada.get("epoch")
+    if not isinstance(epoch, (int, float)) or isinstance(epoch, bool):
+        return None
+    return max(0.0, ahora_ts - epoch)
+
+
+def _enriquecer_fondo(foto: dict, casa: str | None, ahora_ts: float) -> dict:
+    """Agrega la antigüedad a la foto sin inventar marca cuando no hay datos."""
+    edad = _antiguedad_fondo(casa, ahora_ts)
+    if edad is not None:
+        foto["ultima_pasada"] = {"edad_s": edad}
+    return foto
+
+
 def _bloque_fondo(foto, modo=None) -> list[str]:
     uno, hoy = (foto["ventanas"][v]["fondo"] for v in ("1h", "hoy"))
     marcas = []
@@ -493,6 +518,11 @@ def _bloque_fondo(foto, modo=None) -> list[str]:
                        _celda(foto, "costo-fondo", uno["cpu"]["total"], "1h", _ms),
                        _celda(foto, "costo-fondo", hoy["cpu"]["total"], "hoy", _ms),
                        modo=modo))
+    marca = foto.get("ultima_pasada")
+    if isinstance(marca, dict) and isinstance(marca.get("edad_s"), (int, float)):
+        filas.append({"titulo": estilo.pintar(
+            f"última pasada hace {_dur(marca['edad_s'])}",
+            atenuado=True, modo=modo)})
     return _tabla(filas, modo)
 
 
@@ -925,7 +955,7 @@ def main(argv=None, *, reloj=None, dormir=None, tty=None, salida=None,
 
     nombre = os.path.basename(os.path.normpath(args.gestion))
     try:
-        estado = Panel(args.gestion, cada=args.cada, ahora=reloj())
+        estado = Panel(args.gestion, cada=args.cada, ahora=reloj(), casa=casa)
     except (ValueError, OSError) as exc:
         print("panel: " + str(exc), file=sys.stderr)
         return 2
