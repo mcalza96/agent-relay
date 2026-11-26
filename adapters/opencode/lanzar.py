@@ -14,7 +14,6 @@ import glob
 import importlib.util
 import json
 import os
-import sqlite3
 import sys
 
 _RAIZ = os.path.dirname(os.path.abspath(__file__))
@@ -38,13 +37,28 @@ def _db_path(db_path: str | None = None) -> str:
             or os.path.expanduser("~/.local/share/opencode/opencode.db"))
 
 
+_WAKE = None
+
+
+def _db(ruta: str):
+    """LECTURA-ACOTADA: reusa la única apertura del driver (ro + plazo de 60 s)."""
+    global _WAKE
+    if _WAKE is None:
+        spec = importlib.util.spec_from_file_location("lanzar_opencode_wake",
+                                                      os.path.join(_RAIZ, "wake.py"))
+        _WAKE = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = _WAKE
+        spec.loader.exec_module(_WAKE)
+    return _WAKE._db(ruta)
+
+
 def _is_session_failed(sid: str, db_path: str | None = None) -> str | None:
     """Si la última vuelta terminó failed, retorna el mensaje de error, si no None."""
     ruta = _db_path(db_path)
     if not os.path.exists(ruta):
         return None
     try:
-        db = sqlite3.connect(f"file:{ruta}?mode=ro", uri=True)
+        db = _db(ruta)
         row = db.execute(
             "select data from session_message where session_id = ? and type = 'idle' order by time_created desc limit 1",
             (sid,),
@@ -65,7 +79,7 @@ def _fallback_session_id(db_path: str | None, entry: dict) -> str | None:
     ruta = _db_path(db_path)
     if not entry.get("title") or not os.path.exists(ruta):
         return None
-    db = sqlite3.connect(f"file:{ruta}?mode=ro", uri=True)
+    db = _db(ruta)
     try:
         rows = db.execute("select id from session_v2 where title = ?", (entry["title"],)).fetchall()
         if len(rows) > 1:
