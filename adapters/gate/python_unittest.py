@@ -133,14 +133,14 @@ def _suite(resto: list) -> tuple:
     return cargador.loadTestsFromNames([a for a in resto if a not in banderas]), banderas
 
 
-def _correr(argv: list) -> int:
+def _correr(argv: list, suite=None) -> int:
     parser = argparse.ArgumentParser(prog="python_unittest correr")
     parser.add_argument("--junit", required=True, help="ruta del XML a escribir")
     parser.add_argument("resto", nargs=argparse.REMAINDER)
     args = parser.parse_args(argv)
     sys.path.insert(0, os.getcwd())  # igual que `python3 -m unittest`: el cwd es raíz de imports
     resto = args.resto[1:] if args.resto and args.resto[0] == "--" else args.resto
-    suite, banderas = _suite(resto)
+    suite, banderas = (suite, []) if suite is not None else _suite(resto)
     verbosidad = 2 if "-v" in banderas else (0 if "-q" in banderas else 1)
     resultado = unittest.TextTestRunner(stream=sys.stdout, verbosity=verbosidad,
                                         resultclass=_Resultado).run(suite)
@@ -165,11 +165,6 @@ def _junit_de_config(raiz: str) -> str | None:
     return None
 
 
-def _modulo(ruta: str) -> str:
-    """Ruta de test → módulo punteado (ROJO-POR-CONTRATO)."""
-    return (ruta[:-3] if ruta.endswith(".py") else ruta).lstrip("./").replace("/", ".")
-
-
 def _rojo(rutas: list) -> int:
     """`rojo {tests}`: corre los tests del PR sobre la base y deja el JUnit del contrato."""
     junit = _junit_de_config(os.getcwd())
@@ -180,8 +175,13 @@ def _rojo(rutas: list) -> int:
     # y los subprocesos heredan la ruta (lo que antes armaba `dw.rojo._argv_rojo`).
     os.environ["PYTHONPATH"] = os.pathsep.join(
         [p for p in [os.getcwd(), os.environ.get("PYTHONPATH", "")] if p])
-    modulos = [_modulo(r) for r in rutas]
-    return _correr(["--junit", junit, "--", *modulos])
+    # ROJO-COMO-DISCOVER: cada test se carga como lo carga el gate canónico
+    # (`discover -s <su carpeta>`), no como `scripts.tests.X`: el paquete
+    # ejecutaría `tests/__init__.py`, que el gate nunca importa (M-4287).
+    cargador = unittest.TestLoader()
+    suite = unittest.TestSuite(cargador.discover(os.path.dirname(r) or ".", os.path.basename(r))
+                               for r in rutas)
+    return _correr(["--junit", junit], suite)
 
 
 def _main(argv=None) -> int:
