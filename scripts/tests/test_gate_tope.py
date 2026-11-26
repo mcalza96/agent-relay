@@ -10,6 +10,7 @@ se guarda verde en la caché. Sin regla AST: es comportamiento del runner.
 """
 import os
 import json
+import subprocess
 import sys
 import time
 import unittest
@@ -32,6 +33,38 @@ def _existe(pid):
     except ProcessLookupError:
         return False
     return True
+
+
+class _PopenConRelojInyectado:
+    """Envuelve el Popen del gate para acortar sus `communicate`, no los de git.
+
+    Solo toca el proceso del gate (`start_new_session=True`). Exige tope en
+    ambas esperas: sin el segundo, un hijo en setsid hereda el stdout y cuelga.
+    """
+
+    def __init__(self, real, tope):
+        self._real, self._tope = real, tope
+
+    def communicate(self, timeout=None, **kw):
+        if timeout is None:
+            raise AssertionError("communicate sin tope: el gate puede colgarse")
+        return self._real.communicate(timeout=min(timeout, self._tope), **kw)
+
+    def __getattr__(self, nombre):
+        return getattr(self._real, nombre)
+
+
+def _inyectar_reloj(tope):
+    """Parche de prueba: topes cortos en `communicate`, producción intacta."""
+    real = subprocess.Popen
+
+    def fabrica(*args, **kwargs):
+        proc = real(*args, **kwargs)
+        if kwargs.get("start_new_session"):
+            return _PopenConRelojInyectado(proc, tope)
+        return proc
+
+    return patch.object(dw_gate.subprocess, "Popen", fabrica)
 
 
 @salta_en_rapido
@@ -117,6 +150,13 @@ class GateTopeTest(DevWorktreeFixture, unittest.TestCase):
             f.write("gate = \"python3 -c 'import os,time as t; os.setsid(); t.sleep(60)' & sleep 60\"\n")
         with open(self.root.parent / "umbrales.json", "w", encoding="utf-8") as f:
             json.dump({"gate_tope_s": TOPE}, f)
+        # Reloj inyectado: el segundo `communicate(timeout=5)` de producción
+        # se acorta a 0,2 s en el doble de Popen. El hijo setsid sigue vivo y
+        # la rama de descarte se ejercita igual; ningún tope de producción
+        # cambia (TOPE y MARGEN siguen siendo 0,1 y 10).
+        reloj = _inyectar_reloj(0.2)
+        reloj.start()
+        self.addCleanup(reloj.stop)
         inicio = time.monotonic()
         with self.assertRaisesRegex(
                 ValueError, r"gate excedio el tope de 0\.1 s; probable test colgado"):
