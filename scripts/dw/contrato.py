@@ -49,16 +49,16 @@ CLAVES = frozenset(c for claves in CAPACIDADES.values() for c in claves)
 def leer(proyecto):
     """Único lugar que lee la configuración. Sin archivo o TOML roto: vacío.
 
-    Manda `.agent-relay/config.toml`; si solo existe `.scrum.toml` se lee con
-    aviso (ROLES-CONFIG candado 4).
+    Manda `.agent-relay/proyecto.toml`; si solo existe `.scrum.toml` se lee con
+    aviso (ROLES-CONFIG candado 4, enmienda M-1511).
     """
-    for nombre in (".agent-relay/config.toml", ".scrum.toml", "scrum.toml"):
+    for nombre in (".agent-relay/proyecto.toml", ".scrum.toml", "scrum.toml"):
         ruta = os.path.join(proyecto, nombre)
         if not os.path.isfile(ruta):
             continue
         if nombre != ".agent-relay/config.toml":
             import sys
-            print(f"[aviso] .agent-relay/config.toml no existe; leyendo {nombre} ({ruta}).",
+            print(f"[aviso] .agent-relay/proyecto.toml no existe; leyendo {nombre} ({ruta}).",
                   file=sys.stderr)
         try:
             with open(ruta, "rb") as f:

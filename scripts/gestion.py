@@ -50,9 +50,9 @@ RUTAS_IGNORADAS = ("inbox", ".sesiones")
 TEST_REPO_ENV = "SCRUM_TEST_REPO"
 TEST_GESTION_ENV = "SCRUM_TEST_GESTION_DIR"
 
-# ROLES-CONFIG: `.agent-relay/config.toml` es la fuente canónica y versionada;
-# `.scrum.toml` sigue leyéndose como reserva con aviso (candado 4).
-CONFIG_NAMES = (".agent-relay/config.toml", ".scrum.toml", "scrum.toml")
+# ROLES-CONFIG (M-1511): `.agent-relay/proyecto.toml` es la config del proyecto
+# versionada; `.scrum.toml` sigue leyéndose como reserva con aviso (candado 4).
+CONFIG_NAMES = (".agent-relay/proyecto.toml", ".scrum.toml", "scrum.toml")
 _RESERVA_AVISADA: set[str] = set()
 
 

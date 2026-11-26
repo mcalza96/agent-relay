@@ -1,10 +1,11 @@
-"""ROLES-CONFIG: fuente única de roles, permisos, harness y modelo."""
+"""ROLES-CONFIG: [roles] de la instalación + defaults del proyecto (M-1511)."""
 import contextlib
 import io
 import os
 from pathlib import Path
 import sys
 import tempfile
+import tomllib
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -15,7 +16,8 @@ class RolesTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.base = Path(self.tmp.name)
-        self.config = self.base / ".agent-relay" / "config.toml"
+        self.config = self.base / ".agent-relay" / "config.toml"  # instalación: [roles]
+        self.proyecto = self.base / ".agent-relay" / "proyecto.toml"  # repo: defaults
         self.config.parent.mkdir()
 
     def tearDown(self):
@@ -24,22 +26,44 @@ class RolesTest(unittest.TestCase):
     def escribir(self, texto):
         self.config.write_text(texto, encoding="utf-8")
 
+    def escribir_proyecto(self, texto):
+        self.proyecto.write_text(texto, encoding="utf-8")
+
     def test_sin_config_vale_el_buzon_historico(self):
         self.assertEqual(roles.po(str(self.base)), "PO")
         self.assertEqual(roles.tecnica(str(self.base)), "claude")
         self.assertTrue(roles.puede("PM-x", "cerrar", str(self.base)))
 
     def test_config_toml_manda_si_existen_los_dos(self):
+        # [roles] sigue viniendo de config.toml (instalación), no de la reserva.
         self.escribir('[roles.po]\nbuzon = "desde-config"\n')
         (self.base / ".scrum.toml").write_text('[roles.po]\nbuzon = "desde-reserva"\n')
         self.assertEqual(roles.po(str(self.base)), "desde-config")
 
+    def test_proyecto_toml_manda_sobre_reserva_sin_aviso(self):
+        # Candado 4 con la ruta de la enmienda: proyecto.toml, no config.toml.
+        self.escribir('[roles.po]\nbuzon = "desde-config"\n')
+        self.escribir_proyecto('merge_autoriza = ["tecnica"]\n')
+        (self.base / ".scrum.toml").write_text(
+            'merge_autoriza = ["po"]\n[roles.po]\nbuzon = "desde-reserva"\n')
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            cfg = roles.config(str(self.base))
+        self.assertEqual(cfg["datos"]["merge_autoriza"], ["tecnica"])
+        self.assertEqual(err.getvalue(), "")
+
     def test_solo_scrum_toml_se_lee_con_aviso(self):
-        (self.base / ".scrum.toml").write_text('[roles.po]\nbuzon = "reserva"\n')
+        (self.base / ".scrum.toml").write_text(
+            'merge_autoriza = ["po"]\n[roles.po]\nbuzon = "reserva"\n')
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
             self.assertEqual(roles.po(str(self.base)), "reserva")
-        self.assertIn("config.toml", err.getvalue())
+        self.assertIn("config.toml", err.getvalue())  # fuente de [roles]
+        err2 = io.StringIO()
+        with contextlib.redirect_stderr(err2):
+            cfg = roles.config(str(self.base))
+        self.assertEqual(cfg["datos"]["merge_autoriza"], ["po"])
+        self.assertIn("proyecto.toml", err2.getvalue())  # candado 4
 
     def test_accion_desconocida_falla_la_validacion(self):
         self.escribir('[roles.po]\nacciones = ["aprobar:po", "hacer-cafe"]\n')
@@ -65,6 +89,15 @@ class RolesTest(unittest.TestCase):
         self.assertEqual(roles.harness_modelo("dev", str(self.base)),
                          ("opencode", "un-modelo"))
 
+    def test_defaults_del_proyecto_completan_la_instalacion(self):
+        self.escribir('[roles.po]\nbuzon = "claude"\n')
+        self.escribir_proyecto('[por_defecto.po]\nharness = "codex"\n'
+                               'modelo = "gpt-6.2-sol"\nacciones = ["aprobar:po"]\n')
+        self.assertEqual(roles.harness_modelo("po", str(self.base)),
+                         ("codex", "gpt-6.2-sol"))
+        self.assertTrue(roles.puede("claude", "aprobar:po", str(self.base)))
+        self.assertFalse(roles.puede("claude", "mergear", str(self.base)))
+
     def test_decision_dueño_citada(self):
         self.escribir('[roles.dueno]\nbuzon = "dueno"\nacciones = ["sin-rojo"]\n')
         decisiones = self.base / "decisiones"
@@ -76,17 +109,23 @@ class RolesTest(unittest.TestCase):
             roles.exigir_decision_dueno("dueno", "sin-rojo", "sin motivo",
                                         root=str(self.base), base=str(self.base))
 
-    def test_politica_lee_merge_autoriza_de_config_toml(self):
+    def test_politica_lee_merge_autoriza_de_proyecto_toml(self):
         from dw import aprobaciones
-        self.escribir('merge_autoriza = ["tecnica"]\n'
-                      '[roles.po]\nbuzon = "PO"\n'
-                      '[roles.tecnica]\nbuzon = "claude"\n')
+        self.escribir('[roles.po]\nbuzon = "PO"\n[roles.tecnica]\nbuzon = "claude"\n')
+        self.escribir_proyecto('merge_autoriza = ["tecnica"]\n')
         (self.base / ".scrum.toml").write_text('merge_autoriza = ["po"]\n')
         self.assertEqual(aprobaciones.politica(str(self.base)), ["tecnica"])
 
     def test_config_heredada_sin_acciones_no_clausura(self):
         self.escribir('[roles.po]\nbuzon = "PO"\n')
         self.assertTrue(roles.puede("cualquiera", "cerrar", str(self.base)))
+
+    def test_repo_versiona_proyecto_toml_sin_roles(self):
+        raiz = Path(__file__).resolve().parents[2]
+        datos = tomllib.loads((raiz / ".agent-relay" / "proyecto.toml").read_text(encoding="utf-8"))
+        self.assertNotIn("roles", datos)
+        self.assertIn("por_defecto", datos)
+        self.assertFalse((raiz / ".agent-relay" / "config.toml").exists())
 
 
 if __name__ == "__main__":

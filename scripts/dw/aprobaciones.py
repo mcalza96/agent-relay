@@ -35,7 +35,7 @@ def _roles_de_buzon(base: str | os.PathLike | None, buzon: str) -> frozenset[str
 def politica(project: str, ui: bool = True) -> list[str]:
     """La única regla de firmas: con UI las de `merge_autoriza`, sin UI `tecnica`.
 
-    La configuración la resuelve `roles.config` (`.agent-relay/config.toml`
+    La configuración la resuelve `roles.config` (`.agent-relay/proyecto.toml`
     manda, `.scrum.toml` es reserva). `ui` es un dato del PR, no un nombre de
     archivo. Sin dato se asume UI (fail closed: se exigen todas).
     """

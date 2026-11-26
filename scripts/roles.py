@@ -1,9 +1,14 @@
 """Punto único de edición de roles, harness, modelo y permisos.
 
-La fuente es `.agent-relay/config.toml` (sección `[roles]`), versionada en el
-repo. Como reserva se lee `.scrum.toml` con un aviso (ROLES-CONFIG candado 4):
-los proyectos consumidores que todavía no migraron siguen funcionando. Si
-existen los dos, manda `.agent-relay/config.toml`.
+Dos fuentes separadas (enmienda M-1511): los roles son dato de la instalación
+y se leen de `.agent-relay/config.toml` (sección `[roles]`) de la gestión; el
+repo versiona solo la config del proyecto en `.agent-relay/proyecto.toml`
+(harness, modelo y permisos por defecto, SIN `[roles]` ni buzones). Los valores
+del proyecto completan lo que la instalación no declara.
+
+Como reserva se lee `.scrum.toml` con un aviso (ROLES-CONFIG candado 4): los
+proyectos consumidores que todavía no migraron siguen funcionando. Si existen
+los dos, manda `.agent-relay/proyecto.toml`.
 
 Este módulo responde las dos preguntas del ticket:
 
@@ -24,13 +29,15 @@ import gestion
 
 PO_POR_DEFECTO = "PO"
 TECNICA_POR_DEFECTO = "claude"
-DEV_HARNESS_POR_DEFECTO = "opencode"
 
-CONFIG_PRIMARIA = ".agent-relay/config.toml"
+CONFIG_ROLES = ".agent-relay/config.toml"      # dato de la instalación (gestión)
+CONFIG_PROYECTO = ".agent-relay/proyecto.toml"  # versionado, sin [roles]
 CONFIG_RESERVA = ".scrum.toml"
-# Prioridad de fuentes (ROLES-CONFIG candado 4). El tercer nombre es el
+# [roles] se lee de la instalación; la reserva es solo para proyectos legados.
+_ROLES_NOMBRES = (CONFIG_ROLES, CONFIG_RESERVA, "scrum.toml")
+# Candado 4: proyecto.toml manda sobre .scrum.toml. El tercer nombre es el
 # legado sin punto de los proyectos antiguos.
-_CONFIG_NOMBRES = (CONFIG_PRIMARIA, CONFIG_RESERVA, "scrum.toml")
+_PROYECTO_NOMBRES = (CONFIG_PROYECTO, CONFIG_RESERVA, "scrum.toml")
 _TOPE_NIVELES = 6
 
 # Lista cerrada del ticket. Una acción fuera de aquí es error de configuración.
@@ -38,24 +45,26 @@ ACCIONES = frozenset({
     "aprobar:tecnica", "aprobar:po", "mergear", "cerrar",
     "asignar", "sin-rojo", "candados-ok",
 })
-# Un harness es conocido si su puerto existe bajo `adapters/`. Así la lista no
-# es un literal que haya que editar cuando entra un harness nuevo.
+# Un harness es conocido si su puerto existe en el directorio de adapters: la
+# lista la descubre el filesystem, no un literal que haya que editar. Sin
+# puertos instalados no se valida (comportamiento histórico).
 _ADAPTERS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "adapters")
 try:
     HARNESS_CONOCIDOS = frozenset(
         nombre for nombre in os.listdir(_ADAPTERS)
         if os.path.isfile(os.path.join(_ADAPTERS, nombre, "wake.py")))
-except OSError:  # instalación sin adapters: no se valida contra una lista vacía
-    HARNESS_CONOCIDOS = frozenset({"codex", "claude", "opencode", "hermes"})
+except OSError:
+    HARNESS_CONOCIDOS = frozenset()
 
 _ROLES_BASE = {"po": PO_POR_DEFECTO, "tecnica": TECNICA_POR_DEFECTO}
 _avisado: set[str] = set()
 
 # Candado 1: excepciones explícitas y justificadas al «ningún buzón de rol como
-# literal fuera de roles.py». Ninguna es el buzón de un rol del [roles]:
+# literal fuera de roles.py». Rutas relativas al puerto; ninguna es el buzón de
+# un rol del [roles]:
 EXCEPCIONES_LITERALES = {
-    "adapters/claude/harness.py": "'claude' es el nombre del harness (binario y puerto), no un buzón de rol.",
-    "adapters/claude/wake.py": "'claude' es el ejecutable del harness, no un buzón de rol.",
+    "claude/harness.py": "'claude' es el nombre del harness (binario y puerto), no un buzón de rol.",
+    "claude/wake.py": "'claude' es el ejecutable del harness, no un buzón de rol.",
     "scripts/al_dueno.py": "default histórico del asistente del dueño, no el buzón de un rol de [roles].",
     "scripts/dream.py": "'claude' filtra el remitente de un evento, no resuelve un rol.",
     "scripts/inbox.py": "'claude'/'po' son claves de un contador de vistos por ticket, no buzones.",
@@ -69,13 +78,14 @@ def _es_buzon_valido(nombre: str) -> bool:
             and all(c.isalnum() or c in "._-" for c in nombre))
 
 
-def _avisar_reserva(ruta: str) -> None:
-    """Aviso único por proceso cuando se lee `.scrum.toml` sin config.toml."""
-    if ruta in _avisado:
+def _avisar_reserva(ruta: str, primaria: str) -> None:
+    """Aviso único por proceso cuando se lee `.scrum.toml` sin la primaria."""
+    clave = (primaria, ruta)
+    if clave in _avisado:
         return
-    _avisado.add(ruta)
-    print(f"[aviso] {CONFIG_PRIMARIA} no existe; leyendo {CONFIG_RESERVA} "
-          f"({ruta}). Migra la configuración a {CONFIG_PRIMARIA}.",
+    _avisado.add(clave)
+    print(f"[aviso] {primaria} no existe; leyendo {CONFIG_RESERVA} "
+          f"({ruta}). Migra la configuración a {primaria}.",
           file=sys.stderr)
 
 
@@ -110,22 +120,45 @@ def _localizar(base: str | os.PathLike | None, nombre: str) -> str | None:
 
 
 def ruta_config(base: str | os.PathLike | None = None) -> str | None:
-    """Archivo de configuración vigente: `.agent-relay/config.toml` manda."""
-    for nombre in _CONFIG_NOMBRES:
+    """Config del proyecto vigente (candado 4): `.agent-relay/proyecto.toml` manda."""
+    for nombre in _PROYECTO_NOMBRES:
         ruta = _localizar(base, nombre)
         if ruta is not None:
-            if nombre != CONFIG_PRIMARIA:
-                _avisar_reserva(ruta)
+            if nombre != CONFIG_PROYECTO:
+                _avisar_reserva(ruta, CONFIG_PROYECTO)
             return ruta
     return None
+
+
+def ruta_roles(base: str | os.PathLike | None = None) -> str | None:
+    """`[roles]` de la instalación: `.agent-relay/config.toml` de la gestión."""
+    for nombre in _ROLES_NOMBRES:
+        ruta = _localizar(base, nombre)
+        if ruta is not None:
+            if nombre != CONFIG_ROLES:
+                _avisar_reserva(ruta, CONFIG_ROLES)
+            return ruta
+    return None
+
+
+def _leer(ruta: str | None) -> dict:
+    """TOML de `ruta`, o {} si no hay archivo; error de sintaxis se propaga."""
+    if ruta is None:
+        return {}
+    try:
+        with open(ruta, encoding="utf-8") as f:
+            datos = tomllib.loads(f.read())
+    except (OSError, tomllib.TOMLDecodeError) as exc:
+        raise ValueError(f"configuración inválida en {ruta}: {exc}") from exc
+    return datos if isinstance(datos, dict) else {}
 
 
 def _validar(datos: dict, ruta: str | None) -> dict:
     """Valida la sección `[roles]`: acciones y harness cerrados (candado 5)."""
     roles = datos.get("roles") or {}
     if not isinstance(roles, dict):
-        raise ValueError(f"{ruta or CONFIG_PRIMARIA}: [roles] debe ser una tabla")
-    origen = ruta or CONFIG_PRIMARIA
+        raise ValueError(f"{ruta or CONFIG_ROLES}: [roles] debe ser una tabla")
+    origen = ruta or CONFIG_ROLES
     for rol, entrada in roles.items():
         if not isinstance(entrada, dict):
             raise ValueError(f"{origen}: [roles.{rol}] debe ser una tabla")
@@ -139,7 +172,7 @@ def _validar(datos: dict, ruta: str | None) -> dict:
             if accion not in ACCIONES:
                 raise ValueError(f"{origen}: [roles.{rol}] acción desconocida {accion!r}")
         harness = entrada.get("harness")
-        if harness is not None and harness not in HARNESS_CONOCIDOS:
+        if harness is not None and HARNESS_CONOCIDOS and harness not in HARNESS_CONOCIDOS:
             raise ValueError(f"{origen}: [roles.{rol}] harness desconocido {harness!r}")
         modelo = entrada.get("modelo")
         if modelo is not None and (not isinstance(modelo, str) or not modelo.strip()):
@@ -148,19 +181,33 @@ def _validar(datos: dict, ruta: str | None) -> dict:
 
 
 def config(base: str | os.PathLike | None = None) -> dict:
-    """Configuración vigente y validada. `ruta` es None si no hay archivo."""
+    """Configuración vigente y validada (M-1511).
+
+    `ruta` es la config del proyecto y `ruta_roles` la de la instalación
+    (None si no hay). `[por_defecto]` del proyecto completa lo que `[roles]`
+    de la instalación no declara; la instalación gana en caso de solape.
+    """
     ruta = ruta_config(base)
-    datos: dict = {}
-    if ruta is not None:
-        try:
-            with open(ruta, encoding="utf-8") as f:
-                datos = tomllib.loads(f.read())
-        except (OSError, tomllib.TOMLDecodeError) as exc:
-            raise ValueError(f"configuración inválida en {ruta}: {exc}") from exc
-    if not isinstance(datos, dict):
-        raise ValueError(f"{ruta or CONFIG_PRIMARIA}: la configuración debe ser una tabla")
-    roles = _validar(datos, ruta)
-    return {"roles": roles, "datos": datos, "ruta": ruta}
+    ruta_roles_ = ruta_roles(base)
+    datos = _leer(ruta)
+    datos_roles = _leer(ruta_roles_)
+    por_defecto = datos.get("por_defecto") or {}
+    if not isinstance(por_defecto, dict):
+        raise ValueError(f"{ruta or CONFIG_PROYECTO}: [por_defecto] debe ser una tabla")
+    declarados = datos_roles.get("roles") or {}
+    if not isinstance(declarados, dict):
+        raise ValueError(f"{ruta_roles_ or CONFIG_ROLES}: [roles] debe ser una tabla")
+    roles: dict = {}
+    for rol in dict.fromkeys([*por_defecto, *declarados]):
+        defecto = por_defecto.get(rol) or {}
+        if not isinstance(defecto, dict):
+            raise ValueError(f"{ruta or CONFIG_PROYECTO}: [por_defecto.{rol}] debe ser una tabla")
+        declarado = declarados.get(rol) or {}
+        if not isinstance(declarado, dict):
+            raise ValueError(f"{ruta_roles_ or CONFIG_ROLES}: [roles.{rol}] debe ser una tabla")
+        roles[rol] = {**defecto, **declarado}
+    roles = _validar({"roles": roles}, ruta_roles_ or ruta)
+    return {"roles": roles, "datos": datos, "ruta": ruta, "ruta_roles": ruta_roles_}
 
 
 def _tabla_roles(ruta_config_: str, rol: str) -> str | None:
@@ -186,12 +233,12 @@ def _tabla_roles(ruta_config_: str, rol: str) -> str | None:
 
 def _buzon(base: str | os.PathLike | None, rol: str, defecto: str) -> str:
     """Buzón del `rol`: primera fuente que lo declare, o el histórico."""
-    for nombre in _CONFIG_NOMBRES:
+    for nombre in _ROLES_NOMBRES:
         ruta = _localizar(base, nombre)
         if ruta is None:
             continue
-        if nombre != CONFIG_PRIMARIA:
-            _avisar_reserva(ruta)
+        if nombre != CONFIG_ROLES:
+            _avisar_reserva(ruta, CONFIG_ROLES)
         buzon = _tabla_roles(ruta, rol)
         if buzon is not None:
             return buzon
@@ -242,7 +289,7 @@ def puede(buzon: str, accion: str, base: str | os.PathLike | None = None) -> boo
     configuración, una acción no listada para el rol del buzón se rechaza.
     """
     cfg = config(base)
-    if cfg["ruta"] is None:
+    if cfg["ruta_roles"] is None:
         return True
     if accion not in ACCIONES:
         return False
@@ -266,7 +313,7 @@ def exigir(buzon: str, accion: str, base: str | os.PathLike | None = None) -> No
     """Rechaza con mensaje claro si el buzón no puede ejecutar `accion`."""
     if not puede(buzon, accion, base):
         raise ValueError(f"el buzón {buzon!r} no tiene la acción {accion!r} "
-                         f"en [roles] ({ruta_config(base) or CONFIG_PRIMARIA})")
+                         f"en [roles] ({ruta_roles(base) or CONFIG_ROLES})")
 
 
 def harness(rol: str, base: str | os.PathLike | None = None) -> str | None:
@@ -335,7 +382,7 @@ def exigir_decision_dueno(buzon: str, accion: str, motivo: str = "",
     (proyectos que aún no migraron) el comportamiento es el histórico.
     """
     cfg = config(base)
-    if cfg["ruta"] is None:
+    if cfg["ruta_roles"] is None:
         return
     declarada = any(accion in (entrada.get("acciones") or ())
                     for entrada in cfg["roles"].values() if isinstance(entrada, dict))

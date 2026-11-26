@@ -26,9 +26,8 @@ import roles as _roles
 def _exigir_acciones_dueno(args) -> None:
     """ROLES-CONFIG: `--sin-rojo` y `--candados-ok` son del dueño.
 
-    Cada uno exige una decisión registrada que lo cite. Sin `[roles.dueno]`
-    en la configuración rige el comportamiento histórico (proyectos que aún
-    no migraron).
+    Cada uno exige una decisión registrada que lo cite. Sin el permiso del
+    dueño declarado rige el comportamiento histórico (proyectos sin migrar).
     """
     buzon = (os.environ.get("AGENT_RELAY_BUZON") or "").strip()
     pares = []

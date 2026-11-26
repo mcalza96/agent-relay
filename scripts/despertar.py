@@ -155,7 +155,7 @@ def registrar_sesion(root: str, buzon: str, harness: str, sid: str) -> dict:
 
 
 def config_de_buzon(root: str, buzon: str) -> tuple[str | None, str | None]:
-    """(harness, modelo) que `[roles]` declara para el rol que ocupa `buzon`."""
+    """(harness, modelo) del rol que ocupa `buzon` (instalación o proyecto)."""
     for rol in sorted(_roles.roles_de_buzon(buzon, root)):
         h, m = _roles.harness_modelo(rol, root)
         if h:
