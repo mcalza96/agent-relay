@@ -20,6 +20,8 @@ from .rojo import (_correr_rojo_sin_fix, _cruza_completa_pre_fix, _m_p_compartid
                    _responde_cache_rojo, _soltar_candado_rojo, _tomar_candado_rojo,
                    _veredicto_rojo_reutilizable)
 from .fases import correr_fases, fases_comando  # PERF-29 M-634: antes en cierre.py
+from .repite import (HeadMovido, _cachear_rojo, _rojo_cacheado, _ruta_cache_rojo,  # re-export
+                     rojo_en_arbol, verificar_head)  # GATE-NO-REPITE
 
 
 GATE_LOCK = "/private/tmp/verificar-commit.lock"
@@ -100,9 +102,6 @@ def _guardar_log(project: str, fila: dict, salida: str) -> None:
         return
     if fila.get("resultado") not in ("rojo", "tope"): return  # el log queda; la fila verde no lo cita
     fila["log"] = ruta
-
-
-_guardar_log_rojo = _guardar_log
 
 
 def _detalle_rechazo(codigo: int, fallos: list | None, incremental: bool) -> str:
@@ -238,7 +237,7 @@ def _verdes(project: str, tree: str, marcar: bool = False, *, git=None) -> bool:
 
 def gate(project: str, sha: str, ticket: str | None = None, pr: int | None = None, *,
          etapa: str | None = None, gate_base: str | None = None, clase: str = "mejora", espera: float = 0.0,
-         motivo: str | None = None) -> str:
+         motivo: str | None = None, regate: str | None = None) -> str:
     """Veredicto del gate sobre el SHA exacto; verde retorna el SHA, rojo es ValueError.
 
     `motivo` deja constancia en la fila de por qué se corrió la completa.
@@ -271,13 +270,26 @@ def gate(project: str, sha: str, ticket: str | None = None, pr: int | None = Non
     base = gate_base or ("refs/remotes/origin/main" if etapa == "entrega" else None)
     if base:
         gate_base = git(project, "merge-base", base, tip)
+    if regate:
+        motivo = f"regate: {regate}"
     fila = {"inicio": datetime.now().astimezone().isoformat(timespec="seconds"),
             "proyecto": os.path.basename(os.path.abspath(project)),
             "ticket": ticket, "pr": pr, "clase": clase, "sha": tip, "tree": tree,
             **({"etapa": etapa} if etapa else {}),
             **({"gate_base": gate_base} if gate_base else {}),
-            **({"motivo": motivo} if motivo else {})}
-    if _verdes(project, tree):
+            **({"motivo": motivo} if motivo else {}),
+            **({"regate": regate} if regate else {})}
+    # GATE-NO-REPITE: un rojo real sobre este árbol responde sin suite; `--regate`
+    # es el escape y también vence la caché verde de `_verdes`.
+    origen = None if regate else rojo_en_arbol(project, tree)
+    if origen is not None:
+        fila.update(resultado="rojo", modo="cache", origen=origen.get("sha"),
+                    tests=origen.get("tests"), fallos=origen.get("fallos"),
+                    duracion_s=0, espera_s=0, salida_por_hilo=True)
+        _registrar_gate(project, fila)
+        raise ValueError(f"gate en rojo cacheado sobre {tree[:12]} "
+                         f"(origen {str(origen.get('sha'))[:12]})")
+    if not regate and _verdes(project, tree):
         # Sin etapa no se audita: 0 filas nuevas. Con etapa (entrega sobre un
         # árbol que ya pasó la completa) deja la fila `cache`.
         if etapa is not None:
@@ -698,20 +710,21 @@ def _gate_incremental(project: str, tip: str, modulos: list, base: str, ticket: 
 
 
 def _gate_registro(project: str, head: str, base: str | None, ticket: str | None = None,
-                   pr: int | None = None, gate_base: str | None = None, clase: str = "mejora", espera: float = 0.0) -> str:
+                   pr: int | None = None, gate_base: str | None = None, clase: str = "mejora", espera: float = 0.0,
+                   regate: str | None = None) -> str:
     """Suite incremental o completa según `_seleccion_gate` (GATE-DOS-NIVELES: la entrega).
 
     El registro de la PR ya no pasa por aquí: corre la suite completa directo
     con `gate()`. `gate_base` (MERGE-SIN-REGATE) va a la fila; `clase`/`espera`
     (GATE-COLA) son la prioridad y lo esperado en la cola. Valen en cualquier camino.
     """
-    seleccion = _seleccion_gate(project, base, head, pr)
+    seleccion = ("completa", f"regate: {regate}") if regate else _seleccion_gate(project, base, head, pr)
     if seleccion[0] == "incremental":
         _, base_sha, modulos = seleccion
         print(f"[gate-seleccion] incremental sobre {base_sha[:12]}: {' '.join(modulos)}")
         return _gate_incremental(project, head, modulos, base_sha, ticket=ticket, pr=pr, gate_base=gate_base, clase=clase, espera=espera)
     print(f"[gate-seleccion] completa: {seleccion[1]}")
-    return gate(project, head, ticket=ticket, pr=pr, gate_base=gate_base, clase=clase, espera=espera)
+    return gate(project, head, ticket=ticket, pr=pr, gate_base=gate_base, clase=clase, espera=espera, regate=regate)
 
 
 # POLITICA-TESTS §2 (v1 solo avisa): el gate puede declarar un JUnit
@@ -945,33 +958,6 @@ def _solo_prosa(project: str, base: str, head: str) -> bool:
     cambiados = [l.strip() for l in git(project, "diff", "--name-only", "--no-renames", f"{base}...{head}").splitlines()
                  if l.strip()]
     return bool(cambiados) and all(ES_PROSA.search(p) for p in cambiados)
-
-
-def _ruta_cache_rojo(project: str) -> Path:
-    return Path(git(project, "rev-parse", "--path-format=absolute", "--git-common-dir")) / "scrum-rojo-verde"
-
-
-def _rojo_cacheado(project: str, base: str, head: str) -> str | None:
-    """Veredicto cacheado para el par (base, head), o None si nunca corrió."""
-    ruta = _ruta_cache_rojo(project)
-    if not ruta.is_file():
-        return None
-    for linea in ruta.read_text().splitlines():
-        try:
-            fila = json.loads(linea)
-        except ValueError:
-            continue
-        if isinstance(fila, dict) and fila.get("base") == base and fila.get("head") == head:
-            return fila.get("veredicto")
-    return None
-
-
-def _cachear_rojo(project: str, base: str, head: str, veredicto: str, motivo: str | None = None) -> None:
-    fila: dict = {"base": base, "head": head, "veredicto": veredicto}
-    if motivo is not None:
-        fila["motivo"] = motivo
-    with _ruta_cache_rojo(project).open("a") as f:
-        f.write(json.dumps(fila, ensure_ascii=False) + "\n")
 
 
 def _fila_rojo(project: str, ticket: str | None, pr: int | None, inicio: str,
