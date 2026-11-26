@@ -41,6 +41,12 @@ class MergeAutoTest(unittest.TestCase):
             f'gestion = "{self.gestion}"\n'
             'gate = "python3 -m unittest discover -s scripts/tests"\n'
             'merge_autoriza = ["po", "tecnica"]\n', encoding="utf-8")
+        # GATE-PROCESO-POR-PEDIDO: los dobles del gate viven en este proceso.
+        for parche in (patch.object(gate_cola, "_correr_hijo",
+                                    side_effect=lambda g, p: gate_cola._ejecutar(p)),
+                       patch.object(gate_cola, "_despertar", lambda g: None)):
+            parche.start()
+            self.addCleanup(parche.stop)
         self.sha, self.otro = "a" * 40, "b" * 40
         self.g, self.main, self.nuevo = "c" * 40, "d" * 40, "e" * 40
         self.tree = "f" * 40
