@@ -656,10 +656,14 @@ def _cerrar_merge_linea(root: str, name: str, entradas: list, result: dict,
     import inbox
     if not entradas:
         return result
+    vivos = result.get("vivos") or []
+    tras = (f"; queda abierta con pedidos vivos posteriores al head: {', '.join(vivos)}, "
+            f"su entrega entra a la línea" if vivos else "")
     inbox.send(root, entradas[0][0]["pm"], "mergear",
                f"[encargo] línea {name} integrada: PR #{pr} mergeado en main {sha[:12]}; cerrados "
                f"{', '.join(i.split('--')[0] for i in result['cerrados'])}"
-               f"{'; sin integrar: ' + ', '.join(result['sin_integrar']) if result['sin_integrar'] else ''}. "
+               f"{'; sin integrar: ' + ', '.join(result['sin_integrar']) if result['sin_integrar'] else ''}"
+               f"{tras}. "
                f"{'Candados-ok: ' + candados_ok.strip() + '. ' if (candados_ok or '').strip() else ''}"
                "El tablero deriva el estado de los recibos.")
     return result
@@ -692,8 +696,11 @@ def _mergear_linea(root: str, name: str, pedidos: list, pr: int, db_path: str,
     except gate_cola._RegatePendiente as pendiente:
         return gate_cola._encolar_regate(entry, pendiente, root=root, db_path=db_path, candados_ok=candados_ok,
                                          merge_auto=merge_auto, head=head, pr=pr, linea=name)
+    # LINEA-PEDIDOS-VIVOS: el head registrado distingue lo que la PR integró de
+    # los pedidos lanzados después, que deben seguir vivos en la línea.
+    pr_head = head or next((d["pr_head"] for _, d in entradas if d.get("pr_head")), None)
     try:
-        result = close_line(root, name, sha, db_path, synchronize=True)
+        result = close_line(root, name, sha, db_path, synchronize=True, pr_head=pr_head)
     except ValueError as exc:
         raise ValueError(f"merge hecho ({sha[:12]}) pero el cierre de la línea quedó pendiente: {exc}. "
                          f"Cuando se resuelva: dev_worktree.py cerrar {root} --linea {name} --integrado {sha} "
