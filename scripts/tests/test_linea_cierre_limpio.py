@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from dw import lineas
 import barrido
 import lanzar
+import repo_base
 from integracion import integracion
 
 
@@ -33,10 +34,7 @@ class LineaCierreLimpioTest(unittest.TestCase):
         (self.root / ".lineas").mkdir(parents=True)
         (self.root / ".lanzar").mkdir()
         self.gestion.mkdir()
-        self.repo.mkdir()
-        self.git("init", "-q", "-b", "main")
-        self.git("config", "user.email", "Test")
-        self.git("config", "user.name", "Test")
+        repo_base.clonar(self.repo)
         (self.repo / "f").write_text("base\n")
         self.git("add", "f")
         self.git("commit", "-qm", "base")

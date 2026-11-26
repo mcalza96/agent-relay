@@ -20,6 +20,7 @@ import harness
 import pr_watch
 import wake_nucleo
 import worktree_fixture
+import repo_base
 
 CANDADO_GLOBAL = True
 
@@ -77,7 +78,7 @@ def _fixture_base():
         plantilla = Path(plantilla_temp.name).resolve()
         _construir_base(base)
         shutil.rmtree(plantilla)
-        shutil.copytree(base, plantilla, symlinks=True)
+        repo_base.copiar(base, plantilla)
         _BASE, _PLANTILLA = base, plantilla
         _FIXTURE_TEMPS.extend((base_temp, plantilla_temp))
     return _BASE, _PLANTILLA
@@ -85,7 +86,7 @@ def _fixture_base():
 
 def _restaurar_copia(base, plantilla):
     shutil.rmtree(base)
-    shutil.copytree(plantilla, base, symlinks=True)
+    repo_base.copiar(plantilla, base)
 
 
 class HarnessEstadoFixture:
