@@ -364,6 +364,10 @@ class Harness:
         exigir(self._capacidades, GUARD, "instalar_guard")
         raise NoSoportado("instalar_guard")
 
+    # HARNESS-FRESCO: capacidad opcional; un adapter sin servicio no la declara.
+    def servicio(self, tabla=None): return None
+    def reiniciar_servicio(self, ejecutar=None): return False
+
 
 def vivas_por_estado(h, root: str, entradas: list[dict]) -> list[dict]:
     """Cupo del puerto: solo `ocupada` consume; `inactiva`/`muerta` libera y un
@@ -385,11 +389,8 @@ def vivas_por_estado(h, root: str, entradas: list[dict]) -> list[dict]:
 
 
 def lanzar_proceso(pedido: dict, cmd: list, leer_sid) -> str:
-    """Cuerpo común de `lanzar` para un harness que arranca un CLI con el prompt.
-
-    La política pone en el pedido `ejecutar(cmd, prompt, directorio, al_ver, leer)`
-    (corre el CLI, suelta el turno al primer id) y `al_observar(sid)` (el recibo).
-    El adapter solo aporta `cmd` y cómo leer el id de una línea del stream.
+    """Cuerpo común de `lanzar`: `ejecutar(cmd, prompt, directorio, al_ver, leer)`
+    corre el CLI, suelta el turno al primer id y `al_observar(sid)` es el recibo.
     """
     vistos = []
 
