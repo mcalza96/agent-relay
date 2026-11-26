@@ -726,6 +726,14 @@ def completar(root: str, request_id: str, *, pr: int, observado: dict, data: dic
     mid = _avisar_pr_al_po(root, actual, vigente)
     if mid:
         print(f"aviso «PR listo» a firmas: {mid}", file=sys.stderr)
+    # MERGE-AL-REGISTRAR: si la firma llegó antes del registro, nadie volvía a
+    # evaluar la política. Aquí, tras el gate verde, se cierra ese orden.
+    # `avisar=False`: el aviso «PR listo» ya se mandó arriba, un fallo del merge
+    # no debe duplicarlo. El resultado queda registrado por stderr.
+    from .aprobaciones import merge_si_cumple
+    merge_auto = merge_si_cumple(root, pr, observado["pr_head"], avisar=False)
+    if merge_auto:
+        print(f"merge automático al registrar: {merge_auto['estado']}", file=sys.stderr)
     return vigente
 
 
