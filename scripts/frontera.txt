@@ -162,7 +162,7 @@ R5 scripts/dw/cierre.py:966  # REFACTOR-NO-CRECE
 R5 scripts/dw/entrega.py:417  # REFACTOR-NO-CRECE
 R5 scripts/dw/gate.py:1154  # ESTRUCTURA-CORTE-GATE
 R5 scripts/dw/registro.py:955  # REFACTOR-NO-CRECE
-R5 scripts/gate_cola.py:922  # REFACTOR-NO-CRECE
+R5 scripts/gate_cola.py:917  # REFACTOR-NO-CRECE
 R5 scripts/inbox.py:1651  # ESTRUCTURA-CORTE-DREAM-INBOX
 R5 scripts/lanzar.py:928  # REFACTOR-NO-CRECE
 R7 adapters/opencode/inbox.js:2  # LANZAR-LECTOR-CANDADO

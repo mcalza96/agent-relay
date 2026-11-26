@@ -12,6 +12,7 @@ Solo stdlib. Todo lo que toca la máquina real (`agentes`, `ejecuta`,
 """
 from __future__ import annotations
 
+import contextlib
 import datetime
 import glob
 import json
@@ -516,6 +517,16 @@ def sin_barrido(registrados=None, turno: int | None = None,
         if turno - ultima > n:
             out.append(repo)
     return sorted(out)
+
+
+def despertar_fondo(ejecuta=subprocess.run) -> None:
+    """GATE-AL-ENCOLAR: el fondo corre ya; `kickstart` sin -k no corta una pasada en curso."""
+    import gestion
+    if os.environ.get(gestion.TEST_REPO_ENV):  # la suite nunca despierta al fondo real
+        return
+    with contextlib.suppress(Exception):  # sin launchd (otra plataforma) queda la vuelta del job
+        ejecuta(["launchctl", "kickstart", f"gui/{os.getuid()}/{ETIQUETA_FONDO}"],
+                capture_output=True, timeout=10)
 
 
 def jobs_cargados(ejecuta=None) -> list:
