@@ -1,10 +1,10 @@
 """GATE-ROJO-CON-CAUSA: un rojo del gate siempre deja su causa legible.
 
 Candados (dobles, sin suite real):
-- rojo-sin-fix: con una salida doble que intercala una anidada `OK` después
-  de la principal `FAILED (failures=1)`, el conteo actual da 0 fallidos; con
-  el fix da 1 o `conteo-ambiguo` (esta doble da ambiguo: tests null + motivo).
-- un rojo deja un log con la línea `Ran N` de la principal (doble de proceso).
+- dos suites empatadas en N con resumen distinto → `tests: null` y
+  `motivo: conteo-ambiguo` (leído del JUnit, no del par «Ran N»);
+- una principal verde con fallos anidados en la salida conserva su conteo;
+- el rojo guarda la salida COMPLETA en gate-logs/<sha12>.log.
 """
 import contextlib
 import io
@@ -17,87 +17,47 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from dw import gate as dw_gate  # noqa: E402
+from dw import fallos  # noqa: E402
 
-FALLOS = "FAIL: test_rompe (test_mod.TestCase)"
+AMBIGUO = ('<?xml version="1.0"?><testsuites>'
+           '<testsuite tests="5" failures="0" errors="0"><testcase name="a"/></testsuite>'
+           '<testsuite tests="5" failures="1" errors="0"><testcase name="b"><failure/></testcase></testsuite>'
+           '</testsuites>')
+PRINCIPAL_OK = ('<?xml version="1.0"?><testsuite tests="1070" failures="0" errors="0" '
+                'skipped="1"></testsuite>')
+PRINCIPAL_ROJA = ('<?xml version="1.0"?><testsuite tests="12" failures="1" errors="0" skipped="0">'
+                  '<testcase classname="test_mod.TestCase" name="rompe" time="0.2">'
+                  '<failure message="boom">boom</failure></testcase></testsuite>')
+FALLOS = ["test_mod.TestCase > rompe"]
 
-# Doble del candado: la anidada (Ran 1 + OK) se intercala entre la Ran 5
-# principal y su FAILED. Sin el fix el conteo da 0 fallidos (toma el OK
-# anidado); con el fix no hay conteo (el resumen no es del mismo flujo).
-DOBLE_AMBIGUA = (
-    "..F.\n"
-    "======================================================================\n"
-    f"{FALLOS}\n"
-    "----------------------------------------------------------------------\n"
-    "Traceback (most recent call last):\n"
-    '  File "test_mod.py", line 9, in test_rompe\n'
-    "    self.assertEqual(1, 2)\n"
-    "AssertionError: 1 != 2\n"
-    "\n"
-    "----------------------------------------------------------------------\n"
-    "Ran 5 tests in 3.210s\n"
-    "\n"
-    "Ran 1 test in 0.001s\n"
-    "\n"
-    "OK\n"
-    "----------------------------------------------------------------------\n"
-    "FAILED (failures=1)\n"
-)
-
-# Principal verde primero y anidadas después: el conteo sigue siendo el de la
-# principal (no todo lo múltiple es ambiguo).
-DOBLE_PRINCIPAL_OK = (
-    "FAIL: test_hijo (test_hijo.Test)\n"
-    "Traceback (most recent call last):\n"
-    '  File "x", line 1, in test_hijo\n'
-    "AssertionError: 3 != 4\n"
-    "\n"
-    "----------------------------------------------------------------------\n"
-    "Ran 1070 tests in 188.9s\n"
-    "\n"
-    "OK (skipped=1)\n"
-    "Ran 1 test in 0.000s\n"
-    "FAILED (failures=1)\n"
-    "Ran 1 test in 0.000s\n"
-    "OK\n"
-)
-
-# Principal roja clásica con anidada entremedio (ancla de regresión).
-DOBLE_PRINCIPAL_ROJA = (
-    "..s.F.\n"
-    "======================================================================\n"
-    f"{FALLOS}\n"
-    "----------------------------------------------------------------------\n"
-    "Traceback (most recent call last):\n"
-    '  File "test_mod.py", line 9, in test_rompe\n'
-    "    self.assertEqual(1, 2)\n"
-    "AssertionError: 1 != 2\n"
-    "\n"
-    "----------------------------------------------------------------------\n"
-    "Ran 1 test in 0.001s\n"
-    "\n"
-    "OK\n"
-    "----------------------------------------------------------------------\n"
-    "Ran 12 tests in 3.210s\n"
-    "\n"
-    "FAILED (failures=1)\n"
-)
+SALIDA_OK_ANIDADA = ("FAIL: test_hijo (test_hijo.Test)\nRan 1070 tests in 188.9s\n\n"
+                     "OK (skipped=1)\nRan 1 test in 0.000s\n\nFAILED (failures=1)\n")
+SALIDA_ROJA = ("..s.F.\nFAIL: test_rompe (test_mod.TestCase)\n"
+               "Ran 12 tests in 3.210s\n\nFAILED (failures=1)\n")
 
 
 class GateRojoConCausaTest(unittest.TestCase):
     def setUp(self):
         temporal = tempfile.TemporaryDirectory()
         self.addCleanup(temporal.cleanup)
-        self.base = Path(temporal.name)
-        self.proyecto = str(self.base / "app")
+        base = Path(temporal.name)
+        self.proyecto = str(base / "app")
         os.makedirs(self.proyecto)
-        self.gestion = str(self.base / "gestion")
+        self.gestion = str(base / "gestion")
         os.makedirs(self.gestion)
+        self.scratch = base / "temporal"
+        (self.scratch / "reports").mkdir(parents=True)
         Path(self.proyecto, ".scrum.toml").write_text(
             f'gestion = "{self.gestion}"\n'
-            'gate = "python3 -m unittest discover -s scripts/tests"\n')
-        self.comunes = self.base / "comunes"
+            'gate = "python3 adapters/gate/python_unittest.py correr --junit reports/junit.xml -- discover -s scripts/tests"\n'
+            'junit = "reports/junit.xml"\n')
+        self.comunes = base / "comunes"
         self.comunes.mkdir()
         self.filas = []
+
+    def conjunto(self, xml, nombre):
+        (self.scratch / "reports" / nombre).write_text(xml, encoding="utf-8")
+        return fallos._leer_junit(str(self.scratch), f"reports/{nombre}", str(self.proyecto))
 
     def _git_doble(self, *args):
         if args and args[-1].endswith("^{tree}"):
@@ -107,61 +67,60 @@ class GateRojoConCausaTest(unittest.TestCase):
         raise AssertionError(f"git inesperado: {args}")
 
     @contextlib.contextmanager
-    def _dobles(self, salida, codigo):
+    def _dobles(self, salida, codigo, politica):
         with patch.multiple(dw_gate, git=self._git_doble, _commit=lambda *_: "TIP",
                             _carga_1m=lambda: 0.0,
                             _registrar_gate=lambda p, f: self.filas.append(f)), \
              patch.object(dw_gate.sys, "stdout", new=io.StringIO()), \
-             patch.object(dw_gate, "_verificar_gate", return_value=(codigo, None, salida)):
+             patch.object(dw_gate, "_verificar_gate", return_value=(codigo, politica, salida)):
             yield
 
-    def _corre_rojo(self, salida):
-        with self._dobles(salida, 1), self.assertRaises(ValueError):
+    def _corre_rojo(self, salida, xml, nombre="junit.xml"):
+        with self._dobles(salida, 1, self.conjunto(xml, nombre)), self.assertRaises(ValueError):
             dw_gate.gate(self.proyecto, "SHA", ticket="T-1", pr=7)
         return self.filas[-1]
 
-    # Candado rojo-sin-fix: la doble ambigua no finge un 0/0 verde.
     def test_doble_ambiguo_no_da_conteo(self):
-        self.assertIsNone(dw_gate._conteo_unittest(DOBLE_AMBIGUA))
+        resumen, avisos = self.conjunto(AMBIGUO, "amb.xml")
+        self.assertIsNone(resumen)
+        self.assertEqual(avisos, ["conteo-ambiguo"])
 
     def test_doble_ambiguo_deja_motivo_y_log_en_fila(self):
-        fila = self._corre_rojo(DOBLE_AMBIGUA)
+        fila = self._corre_rojo("Ran 5 tests in 0.1s\n\nOK\nRan 5 tests in 0.2s\n\nFAILED (failures=1)\n",
+                                AMBIGUO, "amb.xml")
         self.assertIsNone(fila["tests"])
+        self.assertIsNone(fila["fallos"])  # sin lectura única no se nombra ningún test
         self.assertEqual(fila["motivo"], "conteo-ambiguo")
-        self.assertEqual(fila["fallos"], [FALLOS])
         ruta = Path(fila["log"])
         self.assertEqual(ruta.name, "TIP.log")
         self.assertIn("Ran 5 tests", ruta.read_text(encoding="utf-8"))
 
-    # No todo lo múltiple es ambiguo: principal OK adyacente se lee.
-    def test_principal_ok_adyacente_se_lee(self):
-        self.assertEqual(dw_gate._conteo_unittest(DOBLE_PRINCIPAL_OK),
-                         {"corridos": 1070, "fallidos": 0, "errores": 0, "saltados": 1})
-
     def test_principal_ok_no_nombra_fallos_anidados(self):
-        self.assertIsNone(dw_gate._fallos_unittest(DOBLE_PRINCIPAL_OK))
+        resumen, _ = self.conjunto(PRINCIPAL_OK, "ok.xml")
+        self.assertEqual(fallos.conteo(resumen), {"corridos": 1070, "fallidos": 0,
+                                                 "errores": 0, "saltados": 1})
+        self.assertIsNone(fallos._fallos(resumen))
 
     def test_cero_cero_con_failed_no_finge_verde(self):
-        fila = self._corre_rojo(DOBLE_PRINCIPAL_OK)
+        fila = self._corre_rojo(SALIDA_OK_ANIDADA, PRINCIPAL_OK, "ok.xml")
         self.assertEqual(fila["resultado"], "rojo")
         self.assertEqual(fila["tests"], {"corridos": 1070, "fallidos": 0,
-                                         "errores": 0, "saltados": 1})
+                                          "errores": 0, "saltados": 1})
         self.assertNotEqual(fila.get("motivo"), "conteo-ambiguo")
-        self.assertIn("FAILED (failures=1)", fila["motivo"])
+        self.assertIn("FAILED (failures=1)", Path(fila["log"]).read_text(encoding="utf-8"))
         self.assertIsNone(fila["fallos"])
         self.assertIn("Ran 1070 tests", Path(fila["log"]).read_text(encoding="utf-8"))
 
     def test_principal_roja_nombra_y_cuenta(self):
-        self.assertEqual(dw_gate._conteo_unittest(DOBLE_PRINCIPAL_ROJA),
-                         {"corridos": 12, "fallidos": 1, "errores": 0, "saltados": 0})
-        self.assertEqual(dw_gate._fallos_unittest(DOBLE_PRINCIPAL_ROJA), [FALLOS])
+        resumen, _ = self.conjunto(PRINCIPAL_ROJA, "roja.xml")
+        self.assertEqual(fallos.conteo(resumen), {"corridos": 12, "fallidos": 1,
+                                                 "errores": 0, "saltados": 0})
+        self.assertEqual(fallos._fallos(resumen), FALLOS)
 
-    # Candado del log: el rojo guarda la salida COMPLETA (nada de tail) en
-    # gate-logs/<sha12>.log y la fila cita esa ruta en `log`.
     def test_rojo_guarda_log_completo_con_ran_principal(self):
         cuerpo = "".join(f"linea {i} de relleno para pasar las 200\n" for i in range(300))
         salida = "Ran 12 tests in 3.210s\n\n" + cuerpo + "FAILED (failures=1)\n"
-        fila = self._corre_rojo(salida)
+        fila = self._corre_rojo(salida, PRINCIPAL_ROJA, "roja.xml")
         ruta = Path(fila["log"])
         self.assertEqual(ruta.name, "TIP.log")
         texto = ruta.read_text(encoding="utf-8")
@@ -171,8 +130,8 @@ class GateRojoConCausaTest(unittest.TestCase):
         self.assertNotIn("fallos_log", fila)
 
     def test_verde_no_guarda_log_ni_motivo(self):
-        salida = "Ran 12 tests in 3.210s\n\nOK\n"
-        with self._dobles(salida, 0):
+        politica = self.conjunto(PRINCIPAL_OK, "ok.xml")
+        with self._dobles("Ran 12 tests in 3.210s\n\nOK\n", 0, politica):
             self.assertEqual(dw_gate.gate(self.proyecto, "SHA", ticket="T-1", pr=7), "TIP")
         fila = self.filas[-1]
         self.assertNotIn("log", fila)

@@ -538,12 +538,12 @@ def _gate_resumen(project: str, pr: int, head: str) -> str:
     nombre = os.path.basename(os.path.abspath(project))
     fila = next((f for f in reversed(filas)
                  if f.get("proyecto") == nombre and f.get("pr") == pr
-                 and f.get("sha", f.get("head")) == head and isinstance(f.get("tests"), dict)), None)
+                 and f.get("sha", f.get("head")) == head and isinstance(f.get("junit") or f.get("tests"), dict)), None)
     if fila is None:
         return "gate sin fila"
-    t = fila["tests"]
+    t = fila.get("junit") or fila["tests"]  # el JUnit es el resultado único; `tests` es su conteo
     return (f"gate {fila.get('resultado') or '?'} "
-            f"{t.get('corridos', 0)}/{t.get('fallidos', 0)}/{t.get('errores', 0)}")
+            f"{t.get('tests', t.get('corridos', 0))}/{t.get('fallidos', 0)}/{t.get('errores', 0)}")
 
 
 def linea_aviso_pr(entry: dict, data: dict, *, firmas: list[str], reporte: Path | None,

@@ -1,0 +1,134 @@
+#!/usr/bin/env python3
+"""Runner de unittest que deja un JUnit XML (solo biblioteca estándar).
+
+`correr --junit RUTA -- discover -s DIR` (o una lista de módulos) corre unittest
+con el mismo descubrimiento y orden que `python3 -m unittest`, y escribe un
+`testsuite` con un `testcase` por test. El código de salida es el de unittest.
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+import time
+import unittest
+import xml.etree.ElementTree as ET
+
+
+class _Resultado(unittest.TextTestResult):
+    """TextTestResult que acumula casos para volcarlos a JUnit."""
+
+    def __init__(self, stream, descriptions, verbosity):
+        super().__init__(stream, descriptions, verbosity)
+        self.casos: list = []
+        self._inicio: dict = {}
+
+    def _comenzar(self, test):
+        super().startTest(test)
+        self._inicio[test] = time.monotonic()
+
+    def _caso(self, test, estado=None, mensaje=None, texto=None):
+        nombre = test.id().rsplit(".", 1)[-1]
+        clase = test.id().rsplit(".", 1)[0] if "." in test.id() else ""
+        seg = time.monotonic() - self._inicio.get(test, time.monotonic())
+        caso = ET.Element("testcase", name=nombre, classname=clase, time=f"{seg:.3f}")
+        if estado:
+            nodo = ET.SubElement(caso, estado)
+            if mensaje:
+                nodo.set("message", str(mensaje))
+            if texto:
+                nodo.text = str(texto)
+        self.casos.append(caso)
+
+    def _ok(self, test):
+        super().addSuccess(test)
+        self._caso(test)
+
+    def _fallo(self, test, err):
+        super().addFailure(test, err)
+        self._caso(test, "failure", err[1], err[2])
+
+    def _error(self, test, err):
+        super().addError(test, err)
+        self._caso(test, "error", err[1], err[2])
+
+    def _salto(self, test, reason):
+        super().addSkip(test, reason)
+        self._caso(test, "skipped", reason)
+
+    def _esperado(self, test, err):
+        super().addExpectedFailure(test, err)
+        self._caso(test, "skipped", err[1])
+
+    def _inesperado(self, test):
+        super().addUnexpectedSuccess(test)
+        self._caso(test, "failure", "unexpected success")
+
+    def _escribir(self, ruta: str) -> None:
+        raiz = ET.Element("testsuite", tests=str(self.testsRun),
+                          failures=str(len(self.failures) + len(self.unexpectedSuccesses)),
+                          errors=str(len(self.errors)),
+                          skipped=str(len(self.skipped)))
+        raiz.extend(self.casos)
+        ET.ElementTree(raiz).write(ruta, encoding="utf-8", xml_declaration=True)
+
+    startTest = _comenzar
+    addSuccess = _ok
+    addFailure = _fallo
+    addError = _error
+    addSkip = _salto
+    addExpectedFailure = _esperado
+    addUnexpectedSuccess = _inesperado
+    escribir = _escribir
+
+
+def _suite(resto: list) -> tuple:
+    """Igual que `python3 -m unittest`: discover -s DIR o lista de módulos."""
+    cargador = unittest.TestLoader()
+    if resto and resto[0] == "discover":
+        directorio, patron = ".", "test*.py"
+        i = 1
+        while i < len(resto):
+            a = resto[i]
+            if a in ("-s", "-t", "-p") and i + 1 < len(resto):
+                if a == "-s":
+                    directorio = resto[i + 1]
+                elif a == "-p":
+                    patron = resto[i + 1]
+                i += 2
+            else:
+                i += 1
+        banderas = [a for a in resto if a in ("-q", "-v", "-f", "-b")]
+        return cargador.discover(directorio, patron), banderas
+    banderas = [a for a in resto if a in ("-q", "-v", "-f", "-b")]
+    return cargador.loadTestsFromNames([a for a in resto if a not in banderas]), banderas
+
+
+def _correr(argv: list) -> int:
+    parser = argparse.ArgumentParser(prog="python_unittest correr")
+    parser.add_argument("--junit", required=True, help="ruta del XML a escribir")
+    parser.add_argument("resto", nargs=argparse.REMAINDER)
+    args = parser.parse_args(argv)
+    sys.path.insert(0, os.getcwd())  # igual que `python3 -m unittest`: el cwd es raíz de imports
+    resto = args.resto[1:] if args.resto and args.resto[0] == "--" else args.resto
+    suite, banderas = _suite(resto)
+    verbosidad = 2 if "-v" in banderas else (0 if "-q" in banderas else 1)
+    resultado = unittest.TextTestRunner(stream=sys.stdout, verbosity=verbosidad,
+                                        resultclass=_Resultado).run(suite)
+    resultado.escribir(args.junit)
+    if resultado.testsRun == 0:
+        return 5  # el mismo código que `python3 -m unittest` con suite vacía
+    return 0 if resultado.wasSuccessful() else 1
+
+
+def _main(argv=None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if not argv or argv[0] != "correr":
+        print("uso: python_unittest.py correr --junit RUTA -- discover -s DIR | modulos...",
+              file=sys.stderr)
+        return 2
+    return _correr(argv[1:])
+
+
+if __name__ == "__main__":
+    raise SystemExit(_main())
