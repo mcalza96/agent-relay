@@ -19,6 +19,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_dev_worktree import DevWorktreeFixture  # noqa: E402
+import _junit_falso  # noqa: E402
 from dw import gate as dw_gate  # noqa: E402
 from integracion import salta_en_rapido  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
@@ -47,7 +48,7 @@ class GateFasesTest(DevWorktreeFixture, unittest.TestCase):
     def test_duracion_real_aunque_la_cola_supere_a_la_corrida(self):
         e = self.launch()
         sha = self.commit(e)
-        self.con_gate("echo verde && exit 0")
+        self.con_gate(f"{_junit_falso.comando()} && echo verde && exit 0")
         antes = _filas(self.root.parent)
         dw_gate.gate(str(self.project), sha, espera=30.0)
         fila = _filas(self.root.parent)[len(antes)]
@@ -58,7 +59,9 @@ class GateFasesTest(DevWorktreeFixture, unittest.TestCase):
     def test_fases_por_paso_con_tiempos_que_suman_el_total(self):
         e = self.launch()
         sha = self.commit(e)
-        self.con_gate("echo uno && sleep 0.3 && echo dos")
+        # El JUnit va dentro de la primera fase para no cambiar el número de
+        # fases; comillas dobles adentro para no cerrar el literal TOML de gate.
+        self.con_gate(f'sh -c "{_junit_falso.comando()} && echo uno" && sleep 0.3 && echo dos')
         antes = _filas(self.root.parent)
         dw_gate.gate(str(self.project), sha)
         fila = _filas(self.root.parent)[len(antes)]
@@ -73,7 +76,7 @@ class GateFasesTest(DevWorktreeFixture, unittest.TestCase):
     def test_operador_no_separable_cae_a_corrida_unica(self):
         e = self.launch()
         sha = self.commit(e)
-        self.con_gate("echo a; echo b")
+        self.con_gate(f"{_junit_falso.comando()}; echo a; echo b")
         antes = _filas(self.root.parent)
         self.assertEqual(dw_gate.gate(str(self.project), sha), sha)
         fila = _filas(self.root.parent)[len(antes)]
