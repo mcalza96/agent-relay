@@ -380,3 +380,55 @@ def leer(origen: str | None = None) -> dict:
 def ahora_ms() -> int:
     """Ahora en ms de epoch (la unidad que comparan recent/job)."""
     return int(time.time() * MS_POR_SEG)
+
+
+# PANEL-ESTILO (decisión del dueño 2026-11-25, recalibrada con siete días de
+# datos): tabla única del semáforo del panel. Vive fuera de POR_DEFECTO por el
+# mismo candado que `gate_concurrencia`: ese dict es la lista literal que
+# `test_umbrales` compara completa. `panel.py` no lleva ningún número de
+# umbral; todos los límites se leen de aquí con `nivel(clave, valor)`.
+#
+# `sentido="menor"`: bueno si valor <= bueno, regular si <= regular, malo si no.
+# `sentido="mayor"`: bueno si valor >= bueno, regular si >= regular, malo si no.
+# Las unidades son las de la tabla de la propuesta: carga por núcleo, porcentaje
+# de memoria disponible, minutos en los gate y en la duración de sesión,
+# millones de tokens por entrega y porcentaje de caché.
+SEMAFORO: dict[str, dict] = {
+    "carga":           {"bueno": 0.75, "regular": 1.5,  "sentido": "menor"},
+    "memoria":         {"bueno": 45,   "regular": 25,   "sentido": "mayor"},
+    "gate_espera_p50": {"bueno": 1,    "regular": 3,    "sentido": "menor"},
+    "gate_espera_p90": {"bueno": 3,    "regular": 10,   "sentido": "menor"},
+    "gate_dura_p50":   {"bueno": 3,    "regular": 5,    "sentido": "menor"},
+    "gate_dura_p90":   {"bueno": 5,    "regular": 10,   "sentido": "menor"},
+    "flaky":           {"bueno": 0,    "regular": 2,    "sentido": "menor"},
+    "primera_pasada":  {"bueno": 70,   "regular": 50,   "sentido": "mayor"},
+    "dur_sesion_p50":  {"bueno": 12,   "regular": 20,   "sentido": "menor"},
+    "tok_entrega_p50": {"bueno": 5,    "regular": 10,   "sentido": "menor"},
+    "cache":           {"bueno": 95,   "regular": 90,   "sentido": "mayor"},
+    # atasco: el umbral real vive en `dp_atasco_min` / `LINEA_QUIETA_MIN` (no
+    # se crea uno nuevo). `valor` es la razón minutos/umbral: <= 1 sin alerta,
+    # > 1 sobre el umbral, > 2 sobre el doble. No se lee config aquí.
+    "atasco":          {"bueno": 1,    "regular": 2,    "sentido": "menor"},
+    "cpu_panel":       {"bueno": 50,   "regular": 100,  "sentido": "menor"},
+}
+
+BUENO, REGULAR, MALO, CIEGO = "bueno", "regular", "malo", "ciego"
+
+
+def nivel(clave: str, valor) -> str:
+    """Nivel del semáforo para un valor ya en las unidades de `SEMAFORO`.
+
+    Sin dato (None, bool) da `ciego`: falta de dato no es dato malo. Quien
+    consume el JSON puede llamar a esta función; el nivel no va en `--json`.
+    """
+    if valor is None or isinstance(valor, bool) or not isinstance(valor, (int, float)):
+        return CIEGO
+    regla = SEMAFORO[clave]
+    bueno, regular = regla["bueno"], regla["regular"]
+    if regla["sentido"] == "mayor":
+        if valor >= bueno:
+            return BUENO
+        return REGULAR if valor >= regular else MALO
+    if valor <= bueno:
+        return BUENO
+    return REGULAR if valor <= regular else MALO
