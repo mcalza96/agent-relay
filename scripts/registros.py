@@ -35,7 +35,7 @@ class Especificacion(NamedTuple):
 REGISTROS = {
     "gates":         Especificacion(f"{SES}/gates.jsonl", "jsonl", "inicio", "append"),
     "gate-cola":     Especificacion(f"{SES}/gate-cola.jsonl", "jsonl", "encolado_ts", "append"),
-    "metricas":      Especificacion(f"{SES}/metricas.jsonl", "jsonl", "inicio", "append"),
+    "metricas":      Especificacion(f"{SES}/metricas.jsonl", "jsonl", "fin", "append"),
     # PULSO-TOKENS: muestras de PO/PM (diferencia contra la muestra anterior).
     "tokens":        Especificacion(f"{SES}/tokens.jsonl", "jsonl", "ts", "append"),
     "costo-fondo":   Especificacion(f"{SES}/costo-fondo.jsonl", "jsonl", "inicio_s", "recorte"),
