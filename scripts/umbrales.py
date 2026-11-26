@@ -146,12 +146,35 @@ def ruta_config() -> str:
     return os.path.join(base, CONFIG_NOMBRE)
 
 
-def _aviso_config(ruta: str, motivo: str) -> None:
+def _aviso_config(ruta: str, motivo: str, nombre: str = "gate_concurrencia",
+                  valor=gate_concurrencia) -> None:
     try:
-        print(f"[bloqueo] {ruta}: {motivo}; "
-              f"gate_concurrencia = {gate_concurrencia}", file=sys.stderr)
+        print(f"[bloqueo] {ruta}: {motivo}; {nombre} = {valor}", file=sys.stderr)
     except OSError:
         pass
+
+
+def _topes_config(ruta: str, nombre: str, valor):
+    """La tabla [topes] de config.toml, o None si no aplica; nunca lanza.
+
+    Unico lector del config de máquina: lo comparten los topes del gate
+    (GATE-CONCURRENCIA-3 y ENTREGA-SIN-INANICION).
+    """
+    try:
+        with open(ruta, "rb") as f:
+            datos = tomllib.load(f)
+    except FileNotFoundError:
+        return None
+    except (OSError, tomllib.TOMLDecodeError) as exc:
+        _aviso_config(ruta, f"config.toml ilegible ({exc})", nombre, valor)
+        return None
+    topes = datos.get("topes")
+    if topes is None:
+        return None
+    if not isinstance(topes, dict):
+        _aviso_config(ruta, "[topes] no es una tabla", nombre, valor)
+        return None
+    return topes
 
 
 def gate_concurrencia_efectiva() -> int:
@@ -163,19 +186,8 @@ def gate_concurrencia_efectiva() -> int:
     avisa por stderr y usa el default.
     """
     ruta = ruta_config()
-    try:
-        with open(ruta, "rb") as f:
-            datos = tomllib.load(f)
-    except FileNotFoundError:
-        return gate_concurrencia
-    except (OSError, tomllib.TOMLDecodeError) as exc:
-        _aviso_config(ruta, f"config.toml ilegible ({exc})")
-        return gate_concurrencia
-    topes = datos.get("topes")
+    topes = _topes_config(ruta, "gate_concurrencia", gate_concurrencia)
     if topes is None:
-        return gate_concurrencia
-    if not isinstance(topes, dict):
-        _aviso_config(ruta, "[topes] no es una tabla")
         return gate_concurrencia
     valor = topes.get("gate_concurrencia")
     if valor is None:
@@ -184,6 +196,41 @@ def gate_concurrencia_efectiva() -> int:
         _aviso_config(ruta, f"gate_concurrencia inválido ({valor!r})")
         return gate_concurrencia
     return valor
+
+
+# ENTREGA-SIN-INANICION (dueño 2026-11-25, aceptó 10 min): una entrega en la
+# cola con más de esta espera sube al nivel de `registro`, para no inanirse
+# detrás de registros nuevos. Fuera de POR_DEFECTO por el mismo candado que
+# gate_concurrencia: ese dict es la lista literal que test_umbrales compara.
+gate_entrega_max_espera_s = 10 * SEG_POR_MIN
+
+
+def gate_entrega_max_espera_s_efectiva() -> float:
+    """Espera máxima de una entrega antes de subir de nivel, desde config.toml.
+
+    Mismo lector y misma regla que `gate_concurrencia_efectiva`: relee en cada
+    llamada; sin archivo o con valor inválido rige el default y avisa por
+    stderr. Acepta números >= 0 (`bool` no cuenta como número).
+    """
+    ruta = ruta_config()
+    topes = _topes_config(ruta, "gate_entrega_max_espera_s",
+                          gate_entrega_max_espera_s)
+    if topes is None:
+        return gate_entrega_max_espera_s
+    valor = topes.get("gate_entrega_max_espera_s")
+    if valor is None:
+        return gate_entrega_max_espera_s
+    if isinstance(valor, bool) or not isinstance(valor, (int, float)) or valor < 0:
+        _aviso_config(ruta, f"gate_entrega_max_espera_s inválido ({valor!r})",
+                      "gate_entrega_max_espera_s", gate_entrega_max_espera_s)
+        return gate_entrega_max_espera_s
+    return valor
+
+
+def entrega_sube_a_registro(pedido: dict) -> bool:
+    """ENTREGA-SIN-INANICION: ¿esta entrega ya esperó más que el umbral?"""
+    return (pedido.get("tipo") == "entrega" and time.time()
+            - pedido.get("encolado_ts", time.time()) > gate_entrega_max_espera_s_efectiva())
 
 # CUPO-MAQUINA (dueño 2026-11-24): tope de devs vivos en la máquina, repartido
 # en partes justas entre los proyectos registrados (12/3 = 4). Fuera de
