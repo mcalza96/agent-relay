@@ -17,6 +17,7 @@ from dw import gate as dw_gate  # noqa: E402
 from dw import rojo as dw_rojo  # noqa: E402
 from integracion import integracion  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
+from unittest import mock  # noqa: E402
 
 
 @integracion
@@ -60,6 +61,12 @@ class HeadAtrasadoTest(unittest.TestCase):
 
     def test_solo_prosa_mira_solo_el_pr(self):
         self.assertTrue(dw_gate._solo_prosa(self.repo, self.main, self.prosa))
+
+    def test_mergear_acepta_el_gate_de_un_head_atrasado(self):
+        # registrar-pr gatea el head atrasado con gate_base=main (no ancestro del
+        # head): la vía sin regate toma G = merge-base y no rebota «sin-gate» (PR 432).
+        with mock.patch.object(dw_gate, "_gate_base_de", return_value=self.main):
+            self.assertTrue(dw_gate._via_sin_regate(self.repo, 7, self.head, self.main)[0])
 
     def test_rojo_reusa_el_mismo_diff(self):
         fuente = Path(dw_rojo.__file__).read_text()
