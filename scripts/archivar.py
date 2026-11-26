@@ -16,9 +16,10 @@
   table above `## Archived` to the table below it, which focus.py never loads.
 
 The archive is written before the live file, and a row already in the archive is not written
-again, so a crash or a second run leaves a duplicate at worst, never a loss. Nothing is committed:
-whoever commits a file commits its archive too. The sweep (adapters/opencode/wake.py --sweep) runs
-it. Why (D-283, 2026-11-03): inbox/PO.md held 107 KB with no unread row, and agents read STATUS.md
+again, so a crash or a second run leaves a duplicate at worst, never a loss. In buzones the dedup
+is by id; in `.wakes.log` two identical lines are legitimate and are both written. Nothing is
+committed: whoever commits a file commits its archive too. The barrido del núcleo runs it. Why
+(D-283, 2026-11-03): inbox/PO.md held 107 KB with no unread row, and agents read STATUS.md
 555 times in 24 hours, most of it closed rows.
 """
 from __future__ import annotations
@@ -46,14 +47,15 @@ def cells(line: str) -> list[str]:
     return [c.strip() for c in inbox.CELL.split(line.strip()[1:-1])]
 
 
-def append_new(path: str, lines: list[str], header: str, dry: bool) -> int:
-    """Append the lines not already in path, creating it with header. Returns how many."""
+def append_new(path: str, lines: list[str], header: str, dry: bool,
+               dedup: bool = True) -> int:
+    """Append the lines not already in path; `dedup=False` keeps identical log lines."""
     try:
         with open(path, encoding="utf-8") as f:
             have = set(f.read().splitlines())
     except FileNotFoundError:
         have = None
-    new = [l for l in lines if l not in (have or set())]
+    new = [l for l in lines if not dedup or l not in (have or set())]
     if new and not dry:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "a", encoding="utf-8") as f:
@@ -110,13 +112,18 @@ def wakes(root: str, now: datetime.datetime, dry: bool) -> list[str]:
         by_month: dict[str, list[str]] = {}
         for line in moving:
             by_month.setdefault(line[:7], []).append(line)
+        escritas = 0
         for month, rows in by_month.items():
-            append_new(os.path.join(root, "archivo", f"wakes-{month}.log"), rows, "", dry)
+            # En un log dos líneas iguales son dos decisiones: no se deduplica.
+            # El candado de este archivo evita el choque entre pasadas.
+            escritas += append_new(os.path.join(root, "archivo", f"wakes-{month}.log"),
+                                   rows, "", dry, dedup=False)
         if not dry:
             f.seek(0)
             f.write("\n".join(line for line in lines if not old(line)) + "\n")
             f.truncate()
-    return [f".wakes.log: {len(moving)} líneas a inbox/archivo/"]
+        return [f".wakes.log: {escritas} líneas a inbox/archivo/"]
+    return []
 
 
 def statuses(repo: str, dry: bool) -> list[str]:

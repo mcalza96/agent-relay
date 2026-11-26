@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { devWorktree, raizGestion, sesionTokens } from "./gestion.js";
+import { devWorktree, inboxRoot, raizGestion, sesionTokens } from "./gestion.js";
 
 // Formato de `.bloqueos.log`: `fecha sid "cmd" regla [extra]`.
 // El lector es `scripts/firmas.py::_linea_bloqueo` (`"([^"]*)"`): no entiende
@@ -505,4 +505,60 @@ export function enforceMergearSoloPo(root, event, projectDir) {
   if (rol.rol !== "dev" && rol.rol !== "pm") return;
   logBloqueo(root, event.sessionID || "unknown", command, "mergear-solo-po", rol.detalle);
   throw new Error(`bloqueado: mergear-solo-po (${rol.rol}, ${rol.detalle}). Solo PO/dueño ejecuta mergear.`);
+}
+
+// GUARD-PUERTO: despachante de las reglas compartidas. Lo llama el hook
+// PreToolUse que instala `adapters/claude/harness.py`; el guard de opencode
+// invoca los mismos `enforce*` uno por uno. No define reglas nuevas ni copia
+// texto de las existentes: solo las ejecuta en el mismo orden que guard.js,
+// para que un evento equivalente tenga el mismo veredicto en ambos harness.
+// El nombre no empieza con `enforce` a propósito: `test_sync_reglas.py` exige
+// que cada `enforce*` emita su propia regla literal; aquí solo se delega.
+export function aplicarReglasCompartidas(root, event, projectDir = "") {
+  const dir = projectDir || event?.input?.workdir || process.cwd();
+  if (event?.tool === "write" || event?.tool === "edit") {
+    enforceSesionRelevada(root, event, dir);
+    enforceStatusSoloStatuspy(root, event);
+    return;
+  }
+  if (event?.tool !== "shell" && event?.tool !== "bash") return;
+  enforcePmSession(root, event);
+  enforceSkillInstalada(root, event);
+  enforceSesionSoloPo(root, event, dir);
+  enforceMensajeBuzon(root, event);
+  enforceSesionRelevada(root, event, dir);
+  enforcePublicarSoloDueno(root, event, dir);
+  enforceMergearSoloPo(root, event, dir);
+  enforceStatusSoloStatuspy(root, event);
+}
+
+// Entrada del hook PreToolUse de Claude Code: payload por stdin -> evento del
+// guard. El adapter solo invoca una de estas dos funciones; la traducción y
+// las reglas no se copian en Python ni en el command del hook.
+function hookClaude(aplicar) {
+  let datos = "";
+  process.stdin.on("data", parte => datos += parte).on("end", () => {
+    try {
+      aplicar(JSON.parse(datos || "{}"));
+    } catch (error) {
+      console.error(String((error && error.message) || error));
+      process.exit(2);
+    }
+  });
+}
+
+export function hookClaudeStatus() {
+  hookClaude(payload => {
+    const e = eventoDesdeClaude(payload);
+    if (e) enforceStatusSoloStatuspy(inboxRoot(e.input.workdir || ""), e);
+  });
+}
+
+export function hookClaudeGuard() {
+  hookClaude(payload => {
+    const e = eventoDesdeClaude(payload);
+    if (!e) return;
+    const dir = payload.cwd || e.input.workdir || "";
+    aplicarReglasCompartidas(inboxRoot(dir), e, dir);
+  });
 }
