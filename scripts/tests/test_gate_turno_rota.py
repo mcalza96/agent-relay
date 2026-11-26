@@ -4,6 +4,9 @@ Sin procesos reales: dos gestiones falsas con colas en disco, `_ejecutar` doblad
 para medir orden de ejecución y pico de concurrencia. El cupo sigue siendo uno
 solo (`gate_concurrencia`); el vigía y el candado de drenador no se tocan.
 """
+import contextlib
+import io
+import json
 import os
 import sys
 import tempfile
@@ -28,10 +31,6 @@ class TurnoRotaBase(unittest.TestCase):
             os.environ, {gate_cola.TURNOS_DIR_ENV: str(Path(self.tmp.name) / "turnos")})
         self._turnos.start()
         self.addCleanup(self._turnos.stop)
-        # La rotación vive en drenar._vuelta: cada test arranca de la misma vuelta.
-        self.addCleanup(setattr, gate_cola.drenar, "_vuelta",
-                        getattr(gate_cola.drenar, "_vuelta", 0))
-        gate_cola.drenar._vuelta = 0
         self.proyectos, self.gestiones = {}, {}
         for letra in ("A", "B"):
             proy = Path(self.tmp.name) / letra
@@ -127,6 +126,48 @@ class TurnoRotaTest(TurnoRotaBase):
         self.encolar("B", 1, tag="2")
         self.drena(["A", "B"], 1)
         self.assertEqual(self.orden, ["A", "B", "B", "A"])
+
+    def test_avanzar_durante_el_lote_imprime_mensaje_y_no_reclama(self):
+        """R5: drenar tiene todos los candados tomados mientras corre el lote."""
+        self.encolar("A", 2)
+        dentro, liberar = threading.Event(), threading.Event()
+
+        def bloqueante(pedido):
+            dentro.set()
+            self.assertTrue(liberar.wait(5))
+            return "ok", ""
+
+        hechos, salida, hilo = [], io.StringIO(), None
+        with mock.patch.object(umbrales, "gate_concurrencia", 1), \
+                mock.patch.object(gate_cola, "_ejecutar", side_effect=bloqueante):
+            try:
+                hilo = threading.Thread(
+                    target=lambda: hechos.extend(gate_cola.drenar([self.gestiones["A"]])))
+                hilo.start()
+                self.assertTrue(dentro.wait(5))
+                with contextlib.redirect_stdout(salida):
+                    reclamados = gate_cola.avanzar(self.gestiones["A"])
+                self.assertEqual(reclamados, [])
+                self.assertIn(gate_cola.MENSAJE_DRENADOR.format(pid=os.getpid()),
+                              salida.getvalue())
+            finally:
+                liberar.set()
+                if hilo is not None: hilo.join(timeout=5)
+        self.assertFalse(hilo.is_alive())
+        self.assertEqual(len(hechos), 2)
+        self.assertEqual([p["estado"] for p in gate_cola._leer(self.gestiones["A"])],
+                         ["ok", "ok"])
+
+    def test_reparto_sin_atributos_de_funcion_y_rotacion_en_estado(self):
+        for funcion, atributo in ((gate_cola.avanzar, "_lote"),
+                                  (gate_cola.avanzar, "_tope"),
+                                  (gate_cola.drenar, "_vuelta")):
+            self.assertFalse(hasattr(funcion, atributo))
+        self.encolar("A", 1)
+        self.encolar("B", 1)
+        self.drena(["A", "B"], 1)
+        estado = Path(self.gestiones["A"]) / ".sesiones" / "gate-turno-rota.json"
+        self.assertEqual(json.loads(estado.read_text(encoding="utf-8"))["vuelta"], 1)
 
 
 if __name__ == "__main__":
