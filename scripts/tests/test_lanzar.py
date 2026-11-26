@@ -536,9 +536,9 @@ class LanzarTest(unittest.TestCase):
     def test_estatico_inbox_js_lanza_solo_desde_servicio_y_no_hay_sleep_en_loop(self):
         p = os.path.join(HERE, "../../adapters/opencode/inbox.js")
         txt = open(p, encoding="utf-8").read()
-        # debe lanzar desde servicio (spawn lanzar.py) y no desde shell del PM
-        self.assertIn("lanzar.py", txt)
-        self.assertIn("spawn", txt)
+        # PLUGIN-NO-LANZA: el plugin ya no lanza; el tick lo corre el fondo único.
+        # El candado del lanzamiento vive en test_plugin_no_lanza.py.
+        self.assertNotIn("lanzar.py", txt)
         # no hay `sleep` en un loop (el candado estático del ticket)
         # buscamos sleep dentro de un while/for
         import re
