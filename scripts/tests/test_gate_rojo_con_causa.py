@@ -143,8 +143,11 @@ class GateRojoConCausaTest(unittest.TestCase):
 
     def test_cero_cero_con_failed_no_finge_verde(self):
         fila = self._corre_rojo(DOBLE_PRINCIPAL_OK)
-        self.assertIsNone(fila["tests"])
-        self.assertEqual(fila["motivo"], "conteo-ambiguo")
+        self.assertEqual(fila["resultado"], "rojo")
+        self.assertEqual(fila["tests"], {"corridos": 1070, "fallidos": 0,
+                                         "errores": 0, "saltados": 1})
+        self.assertNotEqual(fila.get("motivo"), "conteo-ambiguo")
+        self.assertIn("FAILED (failures=1)", fila["motivo"])
         self.assertIsNone(fila["fallos"])
         self.assertIn("Ran 1070 tests", Path(fila["log"]).read_text(encoding="utf-8"))
 
