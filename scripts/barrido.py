@@ -761,7 +761,7 @@ def kick(root: str) -> list[str]:
     return [f"barrido disparado: {project}"] + barrer(project)
 
 
-def barrer(repo: str, *, ahora=None, tabla=None, correr=None, mtime=None, send=None, casa=None) -> list[str]:
+def barrer(repo: str, *, ahora=None, tabla=None, leer=None, send=None, casa=None) -> list[str]:
     repo = wake_nucleo.repo_arg(repo)
     root = wake_nucleo.mailbox_root(repo)
     adapters = os.path.abspath(os.path.join(os.path.dirname(__file__), "../adapters"))
@@ -783,7 +783,7 @@ def barrer(repo: str, *, ahora=None, tabla=None, correr=None, mtime=None, send=N
     salidas = _sincronizar_skill(root) + verificar_harnesses(repo)  # una vez por pasada
     for nombre, buzones in sorted(por_harness.items()):
         h = (modulo := harness.cargar(adapters, nombre)).crear(root)
-        salidas.extend(servicio_fresco.revision_servicio(root, nombre, modulo, h, ahora=ahora, tabla=tabla, correr=correr, mtime=mtime, enviar=send, casa=casa))
+        salidas.extend(servicio_fresco.revision_servicio(root, nombre, modulo, h, ahora=ahora, tabla=tabla, leer=leer, enviar=send, casa=casa))
         for pm in buzones:
             if permitidos is not None and pm not in permitidos:
                 continue

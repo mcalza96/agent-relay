@@ -4,37 +4,37 @@ Salió de inbox.py (tope R5): el fondo llama `revision_servicio` una vez por
 pasada y `check` muestra `alarma_servicio`.
 """
 import datetime
+import hashlib
 import os
 
-import harness
 import proyectos
 import roles
 from inbox import launch_records, send
 
 
-# Reloj, tabla de procesos y mtime inyectados; la alarma vive en el estado del fondo.
+# Tabla de procesos y lector inyectados; huella y alarma viven en el estado del fondo.
 ESTADO_SERVICIO = "servicio_obsoleto"
+ESTADO_HUELLA = "servicio_huella"
 
 
-def lstart_epoch(texto, ahora=None):
-    """Arranque de `ps -o lstart=` (locale C) como epoch."""
-    if isinstance(texto, (int, float)) and not isinstance(texto, bool): return float(texto)
-    if not isinstance(texto, str) or not texto.strip(): return None
-    try:
-        c = datetime.datetime.strptime(texto.strip(), "%a %b %d %H:%M:%S %Y")
-        z = ahora.tzinfo if isinstance(ahora, datetime.datetime) and ahora.tzinfo else None
-        return (c.replace(tzinfo=z) if z else c.astimezone()).timestamp()
-    except (ValueError, OSError, OverflowError, AttributeError): return None
+def huella(archivos, leer=None):
+    """sha256 del contenido de los archivos cargados (uno ilegible cuenta vacío)."""
+    h = hashlib.sha256()
+    for ruta in sorted(archivos or ()):
+        try: h.update(leer(ruta) if leer else open(ruta, "rb").read())
+        except (OSError, TypeError): pass
+        h.update(b"\0")
+    return h.hexdigest()
 
 
-def servicio_obsoleto(inicio, archivos, mtime=None, ahora=None):
-    """True si algún archivo cargado es más nuevo que el arranque del pid."""
-    arranque = lstart_epoch(inicio, ahora)
-    if arranque is None: return False
-    for ruta in archivos or ():
-        try: toque = mtime(ruta) if mtime is not None else os.path.getmtime(ruta)
-        except (OSError, TypeError, ValueError): continue
-        if isinstance(toque, (int, float)) and not isinstance(toque, bool) and toque > arranque: return True
+def servicio_obsoleto(casa, nombre, pid, archivos, leer=None):
+    """Dueño 2026-11-26 («sí al hash»): obsoleto si el contenido cambió desde que
+    se vio este pid. Un pid nuevo (arranque o reinicio) fija su huella y no es obsoleto."""
+    actual, datos = huella(archivos, leer), proyectos._leer_estado(casa)
+    previa = datos.setdefault(ESTADO_HUELLA, {}).get(nombre) or {}
+    if previa.get("pid") == pid: return previa.get("huella") != actual
+    datos[ESTADO_HUELLA][nombre] = {"pid": pid, "huella": actual}
+    proyectos._guardar_estado(datos, casa)
     return False
 
 
@@ -56,17 +56,17 @@ def alarma_servicio(casa=None):
             for n, f in sorted((datos.get(ESTADO_SERVICIO) or {}).items())]
 
 
-def revision_servicio(root, nombre, modulo, h, *, ahora=None, tabla=None, correr=None,
-                      mtime=None, entradas=None, enviar=None, registrar=None, casa=None):
+def revision_servicio(root, nombre, modulo, h, *, ahora=None, tabla=None, leer=None,
+                      entradas=None, enviar=None, registrar=None, casa=None):
     """Una pasada: reinicia el servicio solo con 0 devs vivos."""
     import gestion
-    if os.environ.get(gestion.TEST_REPO_ENV, "").strip() and not (tabla or correr or mtime): return []
+    if os.environ.get(gestion.TEST_REPO_ENV, "").strip() and not (tabla or leer): return []
     declarar = getattr(modulo, "servicio", None) or getattr(h, "servicio", None)
     if not callable(declarar): return []
     declarado = declarar(tabla=tabla)
     if not declarado: _alarma_servicio(casa, nombre); return []
     pid, archivos = declarado
-    if not servicio_obsoleto(harness.inicio_proceso(pid, correr=correr), archivos, mtime, ahora):
+    if not servicio_obsoleto(casa, nombre, pid, archivos, leer):
         _alarma_servicio(casa, nombre); return []
     if entradas is None: entradas = [e for e in launch_records(root) if e.get("harness", nombre) == nombre]
     try: vivos = h.activas(root, entradas)
