@@ -124,8 +124,6 @@ def _load_queue(root: str) -> list[dict]:
     qdir = qdir_of(root)
     out = []
     for p in glob.glob(os.path.join(qdir, "*.json")):
-        if os.path.basename(p) == "log":
-            continue
         try:
             with open(p, encoding="utf-8") as f:
                 d = json.load(f)
@@ -314,12 +312,13 @@ def try_launch_one(root: str, opencode_bin: str | None = None, runner=None, db_p
             # LANZAR-SIN-GUARD: un harness sin GUARD no lanza devs, antes de
             # crear el worktree: queda blocked y avisa al PM (misma forma que
             # el harness desconocido de arriba). opencode (PROPIO) no cambia.
-            rechazo = _rechazo_sin_guard(candidate.get("harness") or PROPIO)
-            if rechazo is not None:
-                if candidate.get("status") != "blocked" or candidate.get("error") != rechazo:
-                    candidate.update(status="blocked", error=rechazo)
+            error = error or (_rechazo_sin_guard(candidate.get("harness") or PROPIO)
+                              or wake_nucleo._rechazo_entrega_en_cola(root, candidate, gestion))
+            if error:
+                if candidate.get("status") != "blocked" or candidate.get("error") != error:
+                    candidate.update(status="blocked", error=error)
                     inbox.write_request(candidate["_path"], candidate)
-                    _notify_launch_error(root, candidate, rechazo)
+                    _notify_launch_error(root, candidate, error)
                 continue
             candidate["project"] = candidate.get("project") or project
             if candidate["project"]:

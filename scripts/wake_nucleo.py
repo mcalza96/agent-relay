@@ -549,11 +549,54 @@ MAX_GLOBAL = umbrales.cupo_maquina
 ENTREGA_TERMINAL = ("closed", "superseded", "descartado", "finished", "verified")
 
 
+def _rechazo_entrega_en_cola(root: str, candidate: dict, gestion: str | None = None) -> str | None:
+    """ENTREGA-EN-COLA-VIVA: no relanzar un ticket con entrega en la cola del gate.
+
+    El recibo lo escribe el gate al terminar; mientras la fila siga
+    `encolado`/`corriendo` el pedido esta vivo para el cupo. Nombrar el `G-…`
+    evita que el PM relance a ciegas mientras el gate espera su turno.
+    """
+    ticket = candidate.get("ticket")
+    if not ticket:
+        return None
+    import gate_cola  # perezoso: la cola no se abre fuera del tick
+    gestion = gestion or inbox._gestion_de(root) or os.path.dirname(os.path.abspath(root))
+    viva = next((p for p in gate_cola._leer(gestion)
+                 if p.get("tipo") == "entrega" and p.get("ticket") == ticket
+                 and p.get("estado") in gate_cola.VIVOS), None)
+    if viva is None:
+        return None
+    return (f"en cola, no reintentes: {ticket} tiene la entrega {viva['id']} "
+            f"esperando en la cola del gate ({viva.get('estado')}); "
+            "espera a que termine antes de relanzar")
+
+
 def estado_pedido(entry: dict, root: str, db_path: str | None = None, puerto=None) -> str:
-    """Vida del pedido: `vivo`, `terminal` o `desconocido`. Unico filtro del nucleo."""
+    """Vida del pedido: `vivo`, `terminal` o `desconocido`. Unico filtro del nucleo.
+
+    ENTREGA-EN-COLA-VIVA: una entrega `encolado`/`corriendo` en la cola del gate
+    mantiene vivo al pedido aunque el dev ya este idle y sin recibo (el recibo
+    lo escribe el gate al terminar, como siempre). Un solo punto: lo ven el
+    cupo, `lanzables` y el PM.
+    """
     pid, sid = entry.get("id"), entry.get("session")
+    recibo = os.path.join(root, ".lanzar", pid + ".delivery") if pid else ""
+    # Antes del atajo terminal: el dev ya termino, pero su gate sigue esperando.
+    if (pid and not os.path.exists(recibo)
+            and entry.get("status") not in ENTREGA_TERMINAL):
+        try:
+            import gate_cola  # perezoso: la cola no se abre en el camino terminal
+            gestion = os.path.dirname(os.path.abspath(root))
+            viva = any(
+                p.get("tipo") == "entrega" and p.get("request_id") == pid
+                and p.get("estado") in gate_cola.VIVOS
+                for p in gate_cola._leer(gestion))
+        except Exception:
+            viva = False  # sin cola legible, no se inventa vida
+        if viva:
+            return "vivo"
     if (entry.get("status") in ENTREGA_TERMINAL
-            or (pid and os.path.exists(os.path.join(root, ".lanzar", pid + ".delivery")))
+            or (pid and os.path.exists(recibo))
             or (sid and sid in inbox.devs_procesados(root))):
         estado = "terminal"
     else:
