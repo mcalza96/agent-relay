@@ -763,7 +763,7 @@ def reap_borrados(h, root: str, en_seco: bool = False,
             continue
     vigentes: dict = {}
     for buzon in sorted({s.get("buzon") for s in sesiones if s.get("buzon")}):
-        if buzon != roles.po(root) and not buzon.startswith("PM-"):
+        if not roles.es_pm(buzon, root):
             continue
         try:
             vigentes[buzon] = h.encontrar(root, buzon)

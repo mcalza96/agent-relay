@@ -36,7 +36,8 @@ def _propio():
 
 
 def managed(pm: str) -> bool:
-    return pm == roles.po() or pm.startswith("PM-")
+    """Predicado «es PM»: vive en `roles.py`, aquí solo se delega."""
+    return roles.es_pm(pm)
 
 
 def registry(root: str) -> dict:

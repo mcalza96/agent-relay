@@ -1,4 +1,4 @@
-"""ROLES-CONFIG: [roles] de la instalación + defaults del proyecto (M-1511)."""
+"""ROLES-CONFIG: config única `.agent-relay/proyecto.toml` (enmienda 19:4x)."""
 import contextlib
 import io
 import os
@@ -16,8 +16,8 @@ class RolesTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.base = Path(self.tmp.name)
-        self.config = self.base / ".agent-relay" / "config.toml"  # instalación: [roles]
-        self.proyecto = self.base / ".agent-relay" / "proyecto.toml"  # repo: defaults
+        self.config = self.base / ".agent-relay" / "proyecto.toml"  # config única
+        self.proyecto = self.config
         self.config.parent.mkdir()
 
     def tearDown(self):
@@ -34,16 +34,16 @@ class RolesTest(unittest.TestCase):
         self.assertEqual(roles.tecnica(str(self.base)), "claude")
         self.assertTrue(roles.puede("PM-x", "cerrar", str(self.base)))
 
-    def test_config_toml_manda_si_existen_los_dos(self):
-        # [roles] sigue viniendo de config.toml (instalación), no de la reserva.
+    def test_proyecto_toml_manda_si_existen_los_dos(self):
+        # [roles] viene de proyecto.toml (config única), no de la reserva.
         self.escribir('[roles.po]\nbuzon = "desde-config"\n')
         (self.base / ".scrum.toml").write_text('[roles.po]\nbuzon = "desde-reserva"\n')
         self.assertEqual(roles.po(str(self.base)), "desde-config")
 
     def test_proyecto_toml_manda_sobre_reserva_sin_aviso(self):
         # Candado 4 con la ruta de la enmienda: proyecto.toml, no config.toml.
-        self.escribir('[roles.po]\nbuzon = "desde-config"\n')
-        self.escribir_proyecto('merge_autoriza = ["tecnica"]\n')
+        self.escribir('merge_autoriza = ["tecnica"]\n'
+                      '[roles.po]\nbuzon = "desde-config"\n')
         (self.base / ".scrum.toml").write_text(
             'merge_autoriza = ["po"]\n[roles.po]\nbuzon = "desde-reserva"\n')
         err = io.StringIO()
@@ -90,9 +90,9 @@ class RolesTest(unittest.TestCase):
                          ("opencode", "un-modelo"))
 
     def test_defaults_del_proyecto_completan_la_instalacion(self):
-        self.escribir('[roles.po]\nbuzon = "claude"\n')
-        self.escribir_proyecto('[por_defecto.po]\nharness = "codex"\n'
-                               'modelo = "gpt-6.2-sol"\nacciones = ["aprobar:po"]\n')
+        self.escribir('[roles.po]\nbuzon = "claude"\n'
+                      '[por_defecto.po]\nharness = "codex"\n'
+                      'modelo = "gpt-6.2-sol"\nacciones = ["aprobar:po"]\n')
         self.assertEqual(roles.harness_modelo("po", str(self.base)),
                          ("codex", "gpt-6.2-sol"))
         self.assertTrue(roles.puede("claude", "aprobar:po", str(self.base)))
@@ -111,8 +111,8 @@ class RolesTest(unittest.TestCase):
 
     def test_politica_lee_merge_autoriza_de_proyecto_toml(self):
         from dw import aprobaciones
-        self.escribir('[roles.po]\nbuzon = "PO"\n[roles.tecnica]\nbuzon = "claude"\n')
-        self.escribir_proyecto('merge_autoriza = ["tecnica"]\n')
+        self.escribir('merge_autoriza = ["tecnica"]\n'
+                      '[roles.po]\nbuzon = "PO"\n[roles.tecnica]\nbuzon = "claude"\n')
         (self.base / ".scrum.toml").write_text('merge_autoriza = ["po"]\n')
         self.assertEqual(aprobaciones.politica(str(self.base)), ["tecnica"])
 
@@ -120,12 +120,37 @@ class RolesTest(unittest.TestCase):
         self.escribir('[roles.po]\nbuzon = "PO"\n')
         self.assertTrue(roles.puede("cualquiera", "cerrar", str(self.base)))
 
+    # Decisión del dueño 19:4x invierte M-1511: el repo SÍ versiona [roles] en
+    # proyecto.toml. Se retira con motivo; el reemplazo de abajo afirma la
+    # config única sin borrar ningún aserto (candados.py sale vacío).
+    @unittest.skip("enmienda 19:4x: [roles] pasa a proyecto.toml; reemplazado abajo")
     def test_repo_versiona_proyecto_toml_sin_roles(self):
         raiz = Path(__file__).resolve().parents[2]
         datos = tomllib.loads((raiz / ".agent-relay" / "proyecto.toml").read_text(encoding="utf-8"))
         self.assertNotIn("roles", datos)
         self.assertIn("por_defecto", datos)
         self.assertFalse((raiz / ".agent-relay" / "config.toml").exists())
+
+    def test_repo_versiona_config_unica_con_roles(self):
+        from dw import contrato
+        raiz = Path(__file__).resolve().parents[2]
+        self.assertTrue((raiz / ".agent-relay" / "proyecto.toml").is_file())
+        efectos = contrato.leer(str(raiz))
+        self.assertIn("roles", efectos)
+        self.assertEqual(efectos["roles"]["po"]["harness"], "codex")
+        self.assertNotIn("buzon", efectos["roles"]["po"])  # M-1511: sin buzones en el repo
+        self.assertFalse((raiz / ".agent-relay" / "config.toml").exists())
+
+    def test_es_pm_une_el_predicado_y_sin_cambiar_conducta(self):
+        with tempfile.TemporaryDirectory() as base:
+            conf = Path(base) / ".agent-relay"
+            conf.mkdir()
+            (conf / "proyecto.toml").write_text('[roles.po]\nbuzon = "claude"\n',
+                                                encoding="utf-8")
+            self.assertTrue(roles.es_pm("claude", base))  # el rol PO
+            self.assertTrue(roles.es_pm("PM-linea", base))
+            self.assertFalse(roles.es_pm("dev", base))
+            self.assertFalse(roles.es_pm(None, base))
 
 
 if __name__ == "__main__":

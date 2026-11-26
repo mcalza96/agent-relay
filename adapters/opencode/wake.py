@@ -400,7 +400,7 @@ def _resolve_pm(db: sqlite3.Connection, root: str, sid: str, title: str | None,
     # 2) addressee del dev — solo si es PM/PO, no "dev"
     try:
         pm = _addressee(db, sid)
-        if pm and (pm.startswith("PM-") or pm == roles.po(root)):
+        if pm and roles.es_pm(pm, root):
             return pm
     except Exception:
         pass
@@ -408,7 +408,7 @@ def _resolve_pm(db: sqlite3.Connection, root: str, sid: str, title: str | None,
     if parent_id:
         try:
             pm2 = _addressee(db, parent_id)
-            if pm2 and (pm2.startswith("PM-") or pm2 == roles.po(root)):
+            if pm2 and roles.es_pm(pm2, root):
                 return pm2
         except Exception:
             pass

@@ -288,7 +288,7 @@ class RojoEnRegistroTest(unittest.TestCase):
         # `mergear` ya declara `--sin-rojo`/`--candados-ok` (enmienda D-51).
         # Con el permiso del dueño declarado pero sin decisión que lo cite,
         # el comando rechaza con el error de `roles.exigir_decision_dueno`.
-        config = self.temporal / ".agent-relay" / "config.toml"
+        config = self.temporal / ".agent-relay" / "proyecto.toml"
         config.parent.mkdir(parents=True, exist_ok=True)
         config.write_text('[roles.dueno]\nbuzon = "dueno"\n'
                           'acciones = ["sin-rojo", "candados-ok"]\n')

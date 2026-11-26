@@ -49,7 +49,7 @@ class FirmaRolesUnidosTest(unittest.TestCase):
         """Configura el buzón claude para po y técnica (caso de producción)."""
         conf = self.root / ".agent-relay"
         conf.mkdir(exist_ok=True)
-        (conf / "config.toml").write_text(
+        (conf / "proyecto.toml").write_text(
             '[roles.po]\nbuzon = "claude"\n[roles.tecnica]\nbuzon = "claude"\n',
             encoding="utf-8")
 
