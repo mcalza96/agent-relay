@@ -4,7 +4,7 @@
 Un recibo cuya PR ya está MERGED no se avisa como pendiente y se cierra sin
 revisar firmas, rojo, preview ni candados (el merge ya ocurrió). Vive aquí y
 no en `cierre.py`/`inbox.py` porque esos archivos están al tope de
-`scripts/tope-nucleo.txt` y el candado solo puede achicarse (claude M-155):
+`scripts/frontera.txt` (R5) y la deuda solo puede achicarse (claude M-155):
 el glue en cada uno es de neto cero (una importación, una línea de llamada y
 las líneas que reemplaza).
 

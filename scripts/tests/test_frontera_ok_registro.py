@@ -110,7 +110,6 @@ class FronteraOkRegistroTest(unittest.TestCase):
             mock.patch.object(dw_registro, "_pr_registration", return_value=self.observado),
             mock.patch.object(dw_registro, "git", side_effect=self.git_registro),
             mock.patch.object(dw_registro, "_traer_revision", return_value=None),
-            mock.patch.object(dw_registro, "_ajustar_topes_en_linea", return_value=self.observado),
             mock.patch.object(dw_registro, "_exigir_adapters_en_files", return_value=False),
             mock.patch.object(dw_registro, "_rechazo_congela", return_value=None),
             mock.patch.object(dw_registro, "_exigir_files_en_diff_de_pr", return_value=None),

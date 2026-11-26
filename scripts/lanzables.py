@@ -58,19 +58,21 @@ def _archivos_ticket(gestion: str, ticket: str) -> tuple[bool, set[str]]:
 
 
 def _topes_de(gestion: str) -> tuple[str, dict[str, int]]:
-    """(repo, `ruta:tope`) de la gestion (tope-nucleo.txt); ('', {}) si no aplica."""
+    """(repo, `ruta:tope`) de las entradas R5 de `frontera.txt`; ('', {}) si no aplica."""
+    import frontera
     import proyectos
-    from dw.registro import _lineas_topes
     g = os.path.realpath(gestion)
     repo = next((e["repo"] for e in proyectos.leer().values()
                  if os.path.realpath(e.get("gestion", "")) == g), None)
     if not repo:
         return "", {}
     try:
-        with open(os.path.join(repo, "scripts", "tope-nucleo.txt"), encoding="utf-8") as f:
-            return repo, _lineas_topes(f.read())
+        with open(os.path.join(repo, "scripts", "frontera.txt"), encoding="utf-8") as f:
+            deuda = frontera.parse_deuda(f.read())
     except (OSError, ValueError):
         return "", {}
+    return repo, {ruta: int(detalle) for (regla, ruta, detalle) in deuda
+                  if regla == "R5" and detalle.isdigit()}
 
 
 def _alertas_margen(repo: str, topes: dict[str, int], archivos: set[str]) -> list[str]:
