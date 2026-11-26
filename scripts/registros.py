@@ -34,14 +34,14 @@ class Especificacion(NamedTuple):
 # Catálogo: cada registro se nombra y se ubica UNA sola vez.
 REGISTROS = {
     "gates":         Especificacion(f"{SES}/gates.jsonl", "jsonl", "inicio", "append"),
-    "gate-cola":     Especificacion(f"{SES}/gate-cola.jsonl", "jsonl", "ts", "append"),
-    "metricas":      Especificacion(f"{SES}/metricas.jsonl", "jsonl", "inicio", "append"),
+    "gate-cola":     Especificacion(f"{SES}/gate-cola.jsonl", "jsonl", "encolado_ts", "append"),
+    "metricas":      Especificacion(f"{SES}/metricas.jsonl", "jsonl", "fin", "append"),
     # PULSO-TOKENS: muestras de PO/PM (diferencia contra la muestra anterior).
     "tokens":        Especificacion(f"{SES}/tokens.jsonl", "jsonl", "ts", "append"),
     "costo-fondo":   Especificacion(f"{SES}/costo-fondo.jsonl", "jsonl", "inicio_s", "recorte"),
     "carga":         Especificacion(f"{SES}/carga.jsonl", "jsonl", "ts", "recorte"),
     "reap":          Especificacion(f"{SES}/reap.jsonl", "jsonl", "ts", "append"),
-    "aprobaciones":  Especificacion(f"{SES}/aprobaciones.jsonl", "jsonl", "ts", "append"),
+    "aprobaciones":  Especificacion(f"{SES}/aprobaciones.jsonl", "jsonl", "fecha", "append"),
     "wakes":         Especificacion(f"{INBOX}/.wakes.log", "linea", "", "recorte"),
     "ticks":         Especificacion(f"{INBOX}/.lanzar/tick.log", "linea", "", "recorte"),
     "bloqueos":      Especificacion(f"{INBOX}/.bloqueos.log", "linea", "", "append"),
@@ -364,12 +364,15 @@ class Cursor:
         `base` es su offset absoluto y `buf` el tail leído desde `buf_base`,
         del que se saca la firma. Con `ultimo_t` reciente cuesta UN bloque, no
         el archivo entero: el archivo completo solo se lee sin ancla o cuando
-        el ancla no aparece (se agotó el archivo hacia atrás). Los bloques se
-        juntan UNA vez al final: leer hacia atrás no puede ser cuadrático en
-        el tamaño del archivo (media gestión, ~23 MB).
+        el ancla no aparece (se agotó el archivo hacia atrás, p. ej. una ventana
+        sin filas). Los bloques se juntan UNA vez al final: leer hacia atrás no
+        puede ser cuadrático en el tamaño del archivo (media gestión, ~23 MB).
+        Una fila vieja suelta al final se salta; el ancla es la frontera antes
+        de la primera fila nueva, no esa cola desordenada.
         """
         inicio = f.seek(0, os.SEEK_END)
         trozos = []
+        visto_nuevos = False
         while True:
             nuevo = max(0, inicio - BLOQUE)
             f.seek(nuevo)
@@ -385,7 +388,8 @@ class Cursor:
                 byte = f.read(1)
                 self.bytes_leidos += len(byte)
                 lim = byte == b"\n"
-            corte = self._corte_bloque(bloque, lim, cache)
+            corte, visto_nuevos = self._corte_bloque(
+                bloque, lim, cache, visto_nuevos)
             if corte is not None or inicio == 0:
                 # `trozos[-1]` es el bloque más viejo leído y va primero en
                 # `buf`: el corte es su offset relativo, sin sumar los nuevos.
@@ -394,10 +398,17 @@ class Cursor:
                 datos = buf[rel:]
                 return datos, inicio + rel, buf, inicio
 
-    def _corte_bloque(self, bloque: bytes, lim: bool, cache=None) -> int | None:
-        """Offset del ancla en un bloque, o None. Los fragmentos de borde se
-        saltan: si el ancla cae en la línea que cruza dos bloques, el corte
-        retrocede a la línea anterior (un bloque más de holgura, nunca menos).
+    def _corte_bloque(self, bloque: bytes, lim: bool, cache=None,
+                      visto_nuevos: bool = False):
+        """(offset del ancla en el bloque, si ya se vieron filas nuevas).
+
+        Los fragmentos de borde se saltan: si el ancla cae en la línea que
+        cruza dos bloques, el corte retrocede a la línea anterior (un bloque
+        más de holgura, nunca menos). `visto_nuevos` se arrastra entre bloques:
+        una fila vieja suelta al final NO es el ancla (sesiones que se escriben
+        al cerrar con un sello anterior a la ventana). El ancla es la primera
+        fila vieja DESPUÉS de la primera nueva; las viejas que preceden a todas
+        las nuevas se saltan sin confundir el corte.
         """
         fin = 0 if lim else bloque.find(b"\n") + 1
         lineas = []
@@ -411,9 +422,15 @@ class Cursor:
             evt, _ = _evt(self.nombre, self.esp,
                           cruda.decode("utf-8", "replace"), cache)
             t = evt["t"] if evt is not None else None
-            if t is not None and t <= self.ultimo_t:
-                return rel
-        return None
+            if t is None:
+                continue
+            if t > self.ultimo_t:
+                visto_nuevos = True
+                continue
+            if visto_nuevos:
+                return rel, True
+            # Vieja sin ninguna nueva detrás: cola desordenada, no es ancla.
+        return None, visto_nuevos
 
     def _reanclar(self, st) -> Lectura:
         cache = {} if self._desde_pendiente else None
