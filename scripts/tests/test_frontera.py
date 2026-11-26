@@ -238,6 +238,20 @@ class FronteraTest(unittest.TestCase):
         self.assertEqual(len(deuda), len(entradas), "parse_deuda dejó fuera alguna R7")
         self.assertTrue(all(clave[0] == "R7" for clave in deuda))
 
+    def test_deuda_r7_coteja_exacto_con_el_arbol_real(self):
+        """R2: el gate concilia con la regla del skill, que coteja R7 por clave
+        exacta (sin el trinquete numérico del repo). Si un lector mueve
+        ocurrencias del literal, la deuda vieja deja «violación sin deuda» y
+        «entrada muerta» aunque `conciliar` del repo diga que la cubre.
+        Regenerar desde `violaciones` restaura el cotejo por (regla, ruta,
+        detalle) sin tocar el trinquete ni la base de comparación."""
+        texto = (RAIZ / "scripts" / "frontera.txt").read_text(encoding="utf-8")
+        en_deuda = {k for k in frontera.parse_deuda(texto) if k[0] == "R7"}
+        reales = {v for v in frontera.violaciones(RAIZ) if v[0] == "R7"}
+        self.assertEqual(en_deuda, reales,
+                         f"solo en deuda: {sorted(en_deuda - reales)}; "
+                         f"solo en el árbol: {sorted(reales - en_deuda)}")
+
     def test_cabe_en_el_presupuesto_de_candados_globales(self):
         """FRONTERA-POR-CONTEO (dueño 2026-11-26): el costo se mide en trabajo,
         no en segundos; un tope de reloj salía rojo con la máquina cargada
