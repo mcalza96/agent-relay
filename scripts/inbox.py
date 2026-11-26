@@ -12,6 +12,7 @@ import fcntl
 import glob
 import json
 import os
+import plistlib
 import re
 import sys
 import subprocess
@@ -272,12 +273,9 @@ def read(root: str, pm: str) -> str:
 
 def buzon_propio(root: str, titulo: str | None = None, sesion: str | None = None,
                  db_path: str | None = None) -> str | None:
-    """AGENT_RELAY_BUZON, el buzón propio de esta sesión, o el título si nombra un buzón
-    exacto. Con identidad conocida (destinatario o firmantes) el candidato tiene que estar
-    entre ellos y el título no vale como respaldo: una sesión firmada PO que leyó PM-a
-    para revisarlo recibe el aviso de PO si alguna vez lo leyó, o nada; nunca PM-a. Sin
-    identidad conocida, la última lectura de la sesión y luego el título. Sin base o con
-    falla, cae al título y luego a nada."""
+    """Buzón propio: AGENT_RELAY_BUZON o el título exacto; con identidad conocida
+    el candidato debe estar entre destinatarios/firmantes, sin ella la última
+    lectura y luego el título."""
     env = (os.environ.get("AGENT_RELAY_BUZON") or "").strip()
     if env:
         return env
@@ -328,17 +326,9 @@ def _titulo_sesion(root: str, sesion: str, db_path: str | None = None) -> str | 
 
 
 def relevo_estado(root: str, sesion: str, db_path: str | None = None) -> tuple[str, str | None, str | None]:
-    """(estado, buzon, vigente) de una sesión frente al registro de PM/PO.
-
-    - `vigente`: la sesión ES la registrada para su buzón.
-    - `relevada`: reclama un buzón gestionado con registro a nombre de otra
-      sesión (`vigente` trae ese ID para el mensaje del guard).
-    - `ajena`: no reclama ningún buzón gestionado con registro (dev, fuera de
-      relay, buzón sin alta): el guard la deja pasar.
-    El reclamo sale de `AGENT_RELAY_BUZON`, el título o la última lectura
-    (misma base que `buzon_propio`); el registro decide. Nunca falla: sin
-    base o con falla, `ajena`.
-    """
+    """(estado, buzon, vigente): `vigente`, `relevada` (otra sesión en su buzón)
+    o `ajena`. El reclamo sale de `AGENT_RELAY_BUZON`, el título o la última
+    lectura; el registro decide. Sin base o con falla, `ajena`."""
     sesion = (sesion or "").strip()
     if not sesion:
         return ("ajena", None, None)
@@ -497,13 +487,9 @@ _READ = re.compile(r"inbox\.py\s+read\s+(?P<root>\"[^\"]+\"|'[^']+'|\S+)\s+(?P<p
 
 
 def _buzon_por_sesion(root: str, sesion: str, db_path: str | None = None) -> tuple[str | None, bool]:
-    """(Último buzón propio de esta raíz que la sesión leyó, identidad conocida).
-
-    Lo saca de `ultimo_turno` del puerto: su `primer_prompt` da la identidad y su
-    `shell` (de más nuevo a más viejo) las lecturas. Una lectura de revisión no
-    cuenta cuando hay identidad: se salta y se sigue hacia atrás. Sin puerto o
-    con falla, (None, False); nunca falla.
-    """
+    """(último buzón propio leído, identidad conocida) desde `ultimo_turno` del
+    puerto; una lectura de revisión no cuenta si hay identidad. Sin puerto,
+    (None, False)."""
     sesion = (sesion or "").strip()
     if not sesion:
         return None, False
@@ -826,12 +812,9 @@ def _tope_reenvios(root: str) -> float:
 
 
 def resumen_wake(root: str, pm: str) -> str | None:
-    """Resumen que `wake` entrega en vez del cuerpo cuando un sin-leer supera
-    el tope de reenvíos sin ack (M-598): «tienes K pendientes: M-.., haz ack».
-    ASISTENTE-DUENO (modo asistente): si el buzón es el del asistente y tiene
-    [al-dueño] sin leer, el despertar le entrega la instrucción explícita de
-    llevar la pregunta al dueño ahora por el canal directo de su harness, con
-    el M-NNN y las opciones. None si no hay nada de eso (el wake entrega normal)."""
+    """Resumen del wake al superar el tope de reenvíos (M-598), o la instrucción
+    ASISTENTE-DUENO si el buzón del asistente tiene [al-dueño] sin leer. None si
+    no hay nada (el wake entrega el cuerpo normal)."""
     noleidos = [m for m in messages(root, pm) if m.unread]
     if not noleidos:
         return None
@@ -848,16 +831,9 @@ def resumen_wake(root: str, pm: str) -> str | None:
 
 def _diagnostico_buzon(root: str, pm: str, noleidos: list[Message], lineas: list, sid: str | None,
                        today: datetime.datetime, pendientes: list[tuple[str, Message]] | None = None) -> tuple[str, str | None]:
-    """(linea de diagnostico, flag de ATASCO o None) para un buzon.
-
-    Atasco = sesion sin actividad hace mas de 15 min Y mismo sin-leer en 3+
-    wakes (ambas; una sola no basta), o cualquier sin-leer con mas de
-    dp_tope_reenvios wakes aunque la sesion este activa (M-598). Sin sesion
-    registrada = sin sesion. Umbrales desde UMBRALES-UNICO (umbrales.leer).
-    «Bloqueado por» = el PM tiene [bloqueo] ENVIADO por él y sin responder
-    en cualquier buzón (R3: el [bloqueo] de un PM vive en el buzón del PO,
-    no en mensajes propios).
-    """
+    """(linea, flag de ATASCO o None) del buzon: inactividad + 3 wakes, o
+    dp_tope_reenvios wakes (M-598); umbrales de UMBRALES-UNICO. «Bloqueado por»
+    = [bloqueo] enviado por el PM y sin responder en cualquier buzón."""
     u = umbrales.leer(root)
     ultimo = next((raw for raw, p, _, _ in reversed(lineas) if p == pm), None)
     conteos = _conteo_wakes(root, pm, [m.id for m in noleidos], lineas=lineas)
@@ -1096,12 +1072,8 @@ def _enjambre(root: str, gestion: str, today: datetime.datetime, db=None, estado
 def _cupo_ocioso(root: str, gestion: str, today: datetime.datetime, estado: dict,
                  lanz: list[dict], filas: list[tuple[str, str, list[str]]]
                  ) -> tuple[list[str], str, str]:
-    """Seccion de cupo del UNICO aviso: solo `motivo` None y quietud > umbral.
-
-    No envia mensaje propio: `diagnostico` se lo pasa a `_oportunidades` para
-    que viaje en el mismo `[oportunidades]` por periodo (sin mensaje paralelo).
-    La firma es el conjunto de tickets, estable entre barridos.
-    """
+    """Sección de cupo del aviso único (`motivo` None, quietud > umbral): no envía
+    mensaje propio, viaja en `[oportunidades]` con firma de tickets estable."""
     u = umbrales.leer(root)
     celdas_por_ticket = {t: c for _, t, c in filas}
     quietos = []
@@ -1195,12 +1167,8 @@ def _edad_fila(celdas: list[str], today: datetime.datetime) -> float | None:
 
 
 def _linea_en_main(project: str, branch: str, base: str | None) -> str | None:
-    """SHA del main local si el head de la rama ya esta ahi, o None.
-
-    Sin red (sin fetch): si el head es ancestro del main local, el merge ya
-    ocurrio; un main local atrasado solo retrasa el aviso, nunca lo inventa.
-    Sin trabajo propio (head == base) no hay nada que cerrar.
-    """
+    """SHA del main local si el head ya está ahí (sin fetch); un main atrasado
+    solo retrasa el aviso. Sin trabajo propio (head == base), None."""
     if not project or not branch:
         return None
     try:
@@ -1431,17 +1399,9 @@ def _decisiones_pendientes(root: str, corte: datetime.datetime) -> list[tuple[st
 
 def diagnostico(root: str, today: datetime.datetime | None = None,
                 db_path: str | None = None) -> tuple[list[str], list[str]]:
-    """Diagnostico EJEC-DP para `check`: por buzon (ultimo wake, actividad de
-    sesion, sin-leer con conteo de wakes, veredicto) + vigilancia STOP/reported
-    + alerta de enjambre ocioso + oportunidades para el PO + mensajes que exigen
-    respuesta ([decisión-dueño] o [bloqueo] de un PM o el PO, leídos o no) con
-    antigüedad. Pasados dp_po_claude_min (60) sin respuesta, los pendientes van
-    al asistente en UN solo resumen por corrida (detalle en `al_dueno.escala`).
-    Las [al-dueño] sin [decisión-dueño] van al asistente pasados al_dueno_min
-    (10), un aviso por mensaje (detalle en `al_dueno.alarma`). El corte es el
-    de la primera corrida, guardado: la primera no escala nada previo.
-    Envía [bloqueo]/[aviso] al PO (y al asistente) sin duplicar nivel;
-    retorna (lineas, flags)."""
+    """Diagnóstico EJEC-DP para `check`: buzon, vigilancia, enjambre y opportunities.
+    Escala pendientes y [al-dueño] al asistente (`al_dueno.escala`/`alarma`); el
+    corte de la primera corrida evita escalar lo previo. Retorna (lineas, flags)."""
     today = today or datetime.datetime.now().astimezone()
     lineas: list[str] = []
     flags: list[str] = []
@@ -1496,6 +1456,45 @@ def diagnostico(root: str, today: datetime.datetime | None = None,
     return lineas, flags
 
 
+def intervalo_fondo(agentes: str | None = None) -> int | None:
+    """`StartInterval` del plist del fondo, o None si no se puede leer."""
+    p = os.path.join(agentes or os.path.expanduser("~/Library/LaunchAgents"),
+                     proyectos.ETIQUETA_FONDO + ".plist")
+    try:
+        with open(p, "rb") as f:
+            v = int(plistlib.load(f)["StartInterval"])
+    except (OSError, ValueError, TypeError, KeyError):
+        return None
+    return v if v > 0 else None
+
+
+def alarma_fondo(root: str, hoy: datetime.datetime | None = None,
+                 casa: str | None = None, enviar=None) -> list[str]:
+    """FLAG si no hubo pasada en 3 × StartInterval; un [bloqueo] por caída.
+
+    La marca vive en el mismo estado del fondo: evita un bloqueo por check y
+    una pasada nueva la borra para que la caída siguiente avise de nuevo.
+    """
+    ahora = (hoy or datetime.datetime.now().astimezone()).timestamp()
+    datos = proyectos._leer_estado(casa)
+    pasada = datos.get("ultima_pasada")
+    e = pasada.get("epoch") if isinstance(pasada, dict) else None
+    if not isinstance(e, (int, float)) or isinstance(e, bool):
+        return []
+    u = 3 * (intervalo_fondo() or umbrales.barrido_intervalo_s)
+    edad = ahora - e
+    if edad <= u:
+        return []
+    f = f"fondo sin pasada hace {edad:.0f} s (umbral {u:.0f} s = 3 × StartInterval)"
+    a = datos.get("alarma_fondo")
+    if not isinstance(a, dict) or a.get("epoch") != e:
+        (enviar or send)(root, roles.po(root), "barrido",
+                         f"[bloqueo] {f}: revisa {proyectos.ETIQUETA_FONDO}")
+        datos["alarma_fondo"] = {"epoch": e}
+        proyectos._guardar_estado(datos, casa)
+    return [f]
+
+
 def check(root: str, max_hours: float, today: datetime.datetime | None = None) -> list[str]:
     today = today or datetime.datetime.now().astimezone()
     flags = []
@@ -1513,6 +1512,7 @@ def check(root: str, max_hours: float, today: datetime.datetime | None = None) -
             elif age > max_hours:
                 flags.append(f"{pm}: {m.id} from {m.sender} unread for {age:.0f} h")
     flags.extend(proyectos.sin_registro(root, today))
+    flags.extend(alarma_fondo(root, hoy=today))
     return flags
 
 
