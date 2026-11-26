@@ -317,8 +317,7 @@ def gate(project: str, sha: str, ticket: str | None = None, pr: int | None = Non
         if resumen is None or resumen["tests"] == 0:
             # Sin resultados no es verde: infraestructura, nunca pase vacuo.
             resultado = "rojo"
-            fila["motivo"] = ("conteo-ambiguo" if any("conteo-ambiguo" in str(a) for a in avisos)
-                              else "sin-resultados")
+            fila["motivo"] = "sin-resultados"
             raise ValueError("gate sin resultados: JUnit declarado ausente, inválido o vacío")
         if codigo or _conteo_con_fallos(tests):
             resultado = "rojo"

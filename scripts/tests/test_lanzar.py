@@ -549,6 +549,28 @@ class LanzarTest(unittest.TestCase):
         self.assertNotIn("time.sleep", py)
         self.assertIsNone(re.search(r"\bwhile\b.*\bsleep\b", py, re.I | re.S))
 
+    @worktree_fixture.lento('usa el fixture de worktree con git real (init_desde_plantilla)')
+    def test_tick_con_cupo_lleno_pregunta_puede_lanzar_una_sola_vez(self):
+        # LANZAR-BLOQUEO-UNO: `lanzables()` ya aplica el cupo. `lanzar_auto` no
+        # debe volver a preguntarlo: en el tick completo la única evaluación
+        # es la del despacho (`try_launch_one`).
+        import lanzables
+        epic = os.path.join(self.tmp.name, "epic-Q")
+        os.makedirs(os.path.join(epic, "tickets"), exist_ok=True)
+        with open(os.path.join(epic, "STATUS.md"), "w", encoding="utf-8") as f:
+            f.write("| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n"
+                    "|---|---|---|---|---|---|---|\n"
+                    "| QQ-1 algo | pm/a | - | pending | - | - | 2026-11-26 |\n")
+        with mock.patch.object(
+                lanzables, "lanzables",
+                return_value=[{"ticket": "QQ-1", "pm": "PM-a", "files": ["scripts/a.py"],
+                               "motivo": "sin cupo"}]), \
+             mock.patch.object(wake_nucleo, "puede_lanzar",
+                               return_value=(False, "sin cupo de máquina (1/1)")) as cupo:
+            self.assertIsNone(lanzar.tick(self.root, project=self.project))
+        self.assertEqual(cupo.call_count, 1)
+        self.assertEqual(glob.glob(os.path.join(self.root, ".lanzar", "*.json")), [])
+
 
 
 @salta_en_rapido

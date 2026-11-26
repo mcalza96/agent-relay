@@ -70,6 +70,12 @@ The fix is a ratchet, enforced by the gate and not by discussion:
 4. The PO splits the list among the owners. An empty list is the end state, and then the ratchet
    is plain exit 0.
 
+**One judge (VEREDICTO-UN-JUEZ, 2026-11-26).** Declare the list in the contract,
+`fallos_conocidos = "scripts/fallos-conocidos.txt"` next to `junit`, and the core judges: a
+failing JUnit case whose `classname > name` is listed does not count, an unlisted one turns the
+gate red, and a listed one that passes is a warning. The project's `gate` command only produces
+the report; it does not run its own ratchet, or there are two judges and they disagree.
+
 Seed the list from a run on a clean checkout of HEAD, never from the working tree. Test the
 ratchet by mutation: removing any of the three rules must break its lock.
 

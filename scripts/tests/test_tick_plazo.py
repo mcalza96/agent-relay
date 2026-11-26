@@ -122,7 +122,6 @@ class TickPlazoTest(unittest.TestCase):
                 mock.patch.object(tick_plazo, "borrar_arriendo") as borrar, \
                 mock.patch.object(lanzar, "_try_flock", return_value=mock.MagicMock()), \
                 mock.patch.object(lanzar.barrido_lider, "soy_lider", return_value=True), \
-                mock.patch.object(lanzar.carga, "registrar"), \
                 mock.patch.object(lanzar, "lanzar_auto"), \
                 mock.patch.object(lanzar, "try_launch_one", return_value=None):
             self.assertEqual(lanzar.main([self.root]), 0)
