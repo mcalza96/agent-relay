@@ -33,6 +33,7 @@ import os
 import re
 import subprocess
 import sys
+import tarfile
 import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -543,6 +544,178 @@ def sincronizar(gr: str, hoy: str | None = None) -> list[str]:
     return informes
 
 
+# ESTADO-SIN-RETROCESO: el freno vive en `registrar-pr`. Deriva los estados dos
+# veces sobre la MISMA foto de la gestión (recibos y STATUS intactos): una con
+# el código de `origin/main`, otra con el del head. Un ticket que era `closed`
+# con main y deja de serlo con el head es un retroceso.
+
+
+def _gestion_de_root(root: str) -> tuple[str, str]:
+    """`(gr, inbox)` desde la raíz que trae el pedido (inbox o gestión)."""
+    base = os.path.abspath(root)
+    if os.path.basename(base) == "inbox":
+        return os.path.dirname(base), base
+    return base, os.path.join(base, "inbox")
+
+
+def _tickets_sin_pedido_vivo(gr: str, root: str) -> list[str]:
+    """Tickets de los STATUS sin pedido vivo en la foto: un pedido que cambia
+    entre las dos derivaciones no debe dar un falso rojo."""
+    import inbox
+    import wake_nucleo
+
+    vivos = set()
+    for entry in inbox.launch_records(root):
+        try:
+            vivo = wake_nucleo.vivo_para(
+                wake_nucleo.estado_pedido(entry, root), cupo=False)
+        except Exception:
+            vivo = True  # duda: se excluye del paralelo, nunca falso rojo
+        if vivo:
+            vivos.add(entry.get("ticket"))
+    tickets = set()
+    for ruta in sorted(glob.glob(os.path.join(gr, "epic-*", "STATUS.md"))):
+        try:
+            with open(ruta, encoding="utf-8") as f:
+                lineas = f.read().split("\n")
+        except OSError:
+            continue
+        for linea in lineas:
+            celdas = cierre_auto._celdas(linea)
+            if not celdas or len(celdas) < 4 or celdas[0] in ("Ticket", ""):
+                continue
+            if all(re.fullmatch(r"-+", c.strip()) for c in celdas):
+                continue
+            ticket = celdas[0].split(" ", 1)[0]
+            if ticket in vivos or estado_de(celdas[3]) in MANUALES:
+                continue
+            tickets.add(ticket)
+    return sorted(tickets)
+
+
+def _codigo_ref(project: str, ref: str, destino: str) -> str:
+    """Materializa `scripts/` de `ref` en `destino`; devuelve esa raíz."""
+    with tempfile.NamedTemporaryFile(suffix=".tar") as tar:
+        subprocess.run(["git", "-C", project, "archive", "--format=tar",
+                        ref, "scripts"], stdout=tar, check=True, timeout=60)
+        tar.seek(0)
+        with tarfile.open(fileobj=tar) as tf:
+            try:
+                tf.extractall(destino, filter="data")
+            except TypeError:  # Python < 3.12
+                tf.extractall(destino)
+    return os.path.join(destino, "scripts")
+
+
+def _tiene_comando(codigo: str) -> bool:
+    """¿Ese código trae el modo `sin-retroceso`? (primera vez: no lo trae)."""
+    try:
+        with open(os.path.join(codigo, "status.py"), encoding="utf-8") as f:
+            fuente = f.read()
+    except OSError:
+        return False
+    return ("def sin_retroceso(" in fuente
+            and 'add_parser("sin-retroceso"' in fuente)
+
+
+_HIJO_DERIVAR = (
+    "import json, sys, status\n"
+    "tickets = json.load(sys.stdin)\n"
+    "print(json.dumps({t: status.estado_derivado(t, sys.argv[1], sys.argv[2])"
+    " for t in tickets}))\n"
+)
+
+
+def _derivar_en(codigo: str, gr: str, root: str, tickets: list[str]) -> dict[str, str]:
+    """Deriva los estados con el código materializado en `codigo`."""
+    env = os.environ.copy()
+    env["PYTHONPATH"] = codigo + os.pathsep + env.get("PYTHONPATH", "")
+    env["SCRUM_GESTION"] = gr
+    for clave in (gmod.TEST_REPO_ENV, gmod.TEST_GESTION_ENV):
+        env.pop(clave, None)
+    hijo = subprocess.run([sys.executable, "-c", _HIJO_DERIVAR, gr, root],
+                          input=json.dumps(tickets), capture_output=True,
+                          text=True, env=env, cwd=os.path.dirname(codigo),
+                          timeout=120)
+    if hijo.returncode:
+        raise ValueError(f"derivación falló con {codigo}: {hijo.stderr.strip()[:300]}")
+    return json.loads(hijo.stdout)
+
+
+def registrar_ack(root: str, request_id: str, clave: str, motivo: str) -> None:
+    """Deja `clave` y su firma en el recibo, con el chokepoint de los candados."""
+    from dw.aprobaciones import _sesion_firma
+    from dw.transicion import transicionar
+    firma = _sesion_firma(root)
+    cambios = {clave: motivo.strip()}
+    if firma is not None:
+        cambios[clave + "_firma"] = dict(zip(("buzon", "harness", "sesion"), firma))
+    transicionar(root, request_id, **cambios)
+
+
+def _nota_revision(r: dict) -> str:
+    """La fila del gate: conteos, IDs, omisión y ack del PO, en un solo punto."""
+    nota = (f"ESTADO-SIN-RETROCESO: comparados={r['comparados']} "
+            f"retrocedidos={len(r['retrocedidos'])}")
+    if r["omitido"]:
+        nota += f" omitido={r['omitido']}"
+    if r["retrocedidos"]:
+        nota += f" ({', '.join(r['retrocedidos'])})"
+    if r["estado_ok"]:
+        nota += f" estado-ok={r['estado_ok']}"
+    return nota
+
+
+def sin_retroceso(project: str, head: str, root: str, *,
+                  main_ref: str = "origin/main", estado_ok: str | None = None) -> dict:
+    """Compara las dos derivaciones sobre la misma foto y devuelve la fila del gate.
+
+    Los tickets con pedido vivo y los estados a mano quedan fuera: un pedido que
+    cambia entre corridas no da falso rojo. Sin tickets, verde con 0 comparados;
+    sin comando en main (primera vez), `omitido`. `rojo` solo con retroceso sin ack.
+    """
+    gr, root = _gestion_de_root(root)
+    tickets = _tickets_sin_pedido_vivo(gr, root)
+    r = {"comparados": len(tickets), "retrocedidos": [], "omitido": None,
+         "estado_ok": (estado_ok or "").strip()}
+    if not tickets:
+        r["nota"], r["rojo"] = _nota_revision(r), False
+        return r
+    if not os.path.exists(os.path.join(project, ".git")):
+        # Sin repo no hay dos refs que comparar (fixtures con dobles, o un
+        # project ya retirado). Se omite con constancia, sin lanzar git.
+        r["comparados"], r["omitido"] = 0, f"{project} no es repo git; se omite"
+        r["nota"], r["rojo"] = _nota_revision(r), False
+        return r
+    with tempfile.TemporaryDirectory(prefix="status-sin-retroceso-") as tmp:
+        codigo_main = _codigo_ref(project, main_ref, os.path.join(tmp, "main"))
+        if not _tiene_comando(codigo_main):
+            r["comparados"], r["omitido"] = 0, (f"{main_ref} no trae status.py "
+                                               "sin-retroceso (primera vez)")
+            r["nota"], r["rojo"] = _nota_revision(r), False
+            return r
+        codigo_head = _codigo_ref(project, head, os.path.join(tmp, "head"))
+        estados_main = _derivar_en(codigo_main, gr, root, tickets)
+        estados_head = _derivar_en(codigo_head, gr, root, tickets)
+    r["retrocedidos"] = [t for t in tickets if estados_main.get(t) == "closed"
+                         and estados_head.get(t) != "closed"]
+    r["nota"] = _nota_revision(r)
+    r["rojo"] = bool(r["retrocedidos"]) and not r["estado_ok"]
+    return r
+
+
+def frenar(project: str, head: str, root: str, main_ref: str,
+           estado_ok: str | None) -> tuple[str, str]:
+    """`(ok|rojo|error, nota)` para la fila del gate; concentra el freno y su ack."""
+    try:
+        r = sin_retroceso(project, head, root, main_ref=main_ref, estado_ok=estado_ok)
+    except Exception as exc:
+        return "error", f"ESTADO-SIN-RETROCESO: {exc}"
+    if r["rojo"]:
+        return "rojo", r["nota"] + ": repite con --estado-ok del PO"
+    return "ok", r["nota"]
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -561,6 +734,11 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("raiz")
     g = sub.add_parser("migrar", help="informa las filas cuyo estado escrito difiere del derivado")
     g.add_argument("raiz")
+    s = sub.add_parser("sin-retroceso", help="deriva con origin/main y con el head sobre la misma gestión")
+    s.add_argument("project")
+    s.add_argument("head")
+    s.add_argument("root", help="raíz de gestión del pedido (inbox)")
+    s.add_argument("--main", default="origin/main")
     args = parser.parse_args(argv)
     if args.cmd == "revisar":
         flags = revisar(args.raiz)
@@ -576,6 +754,17 @@ def main(argv: list[str] | None = None) -> int:
         if not cambios:
             print("ok")
         return 0
+    if args.cmd == "sin-retroceso":
+        try:
+            resultado = sin_retroceso(args.project, args.head, args.root,
+                                      main_ref=args.main)
+        except (ValueError, OSError, subprocess.SubprocessError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        print(resultado["nota"])
+        for ticket in resultado["retrocedidos"]:
+            print(f"RETROCESO {ticket}")
+        return 1 if resultado["retrocedidos"] else 0
     if args.cmd == "alta":
         try:
             print(alta(args.raiz, args.ticket, args.titulo, args.pm, args.depende))
