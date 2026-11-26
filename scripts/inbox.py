@@ -1247,9 +1247,10 @@ def _oportunidades(root: str, gestion: str, today: datetime.datetime, db, estado
             continue  # los bloqueos los reporta el aviso de cupo, con su motivo
         epic = por_ticket[t][0][0]
         if motivo is None:
+            destino = f" --linea {item['linea']}" if item.get("linea") else ""
             items.append((f"lanzable: {t} ({epic}, {', '.join(item['files'])}). "
-                          f"Comando: python3 scripts/inbox.py lanzar {root} --pm {pm} --ticket {t} "
-                          f"--prompt <ruta-al-prompt> --repo <repo>", t))
+                          f"Comando: python3 scripts/inbox.py lanzar {root} --pm {pm} --ticket {t}"
+                          f"{destino} --prompt <ruta-al-prompt> --repo <repo>", t))
         else:
             items.append((f"sin archivos declarados: {t} ({epic}) no trae `## Files`, no es lanzable. "
                           f"Accion: declara sus archivos en epic-*/tickets/{t}.md o muevelo a dropped: "
