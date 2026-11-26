@@ -99,7 +99,7 @@ def _exigir_predecesores_cerrados(gestion: str, entry: dict) -> None:
     if any(_EXCEPCION_RE.search(" ".join(celdas)) for celdas in propias):
         return
     from lanzables import _lanzables_y_oportunidades_datos
-    por_ticket, cerrados = _lanzables_y_oportunidades_datos(filas)
+    por_ticket, cerrados = _lanzables_y_oportunidades_datos(filas, entry=entry, gestion=gestion)
     # Las referencias no son dependencias; lo que queda debe ser un ticket real.
     deps = sorted({d for celdas in propias
                    for d in inbox._deps_fila(celdas, ticket)

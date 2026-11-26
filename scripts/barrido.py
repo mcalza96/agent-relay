@@ -21,6 +21,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import archivar
 import despertar
 import costo_fondo
 import gestion
@@ -712,6 +713,62 @@ def verificar_harnesses(repo: str, *, correr=None, humo=None, crear=None,
     return salidas
 
 
+# La cadencia del check y el archivo la imponía el barrido del adapter; vive aquí
+# desde que el barrido lo corre todo el núcleo (WAKE-ADAPTER-FINO P1).
+BARRIDO_MARCA = ".barrido-check"
+KICK_INTERVALO_S = 300
+
+
+def check_y_archivar(repo: str, root: str) -> list[str]:
+    """Check con `--sin-barrido` y archivo, una vez por cadencia; nunca tumba el barrido."""
+    if not os.path.isdir(root):  # dobles de test y buzones mudos: sin marca ni efectos
+        return []
+    t0 = costo_fondo.ahora_ms()
+    marca = os.path.join(root, BARRIDO_MARCA)
+    try:
+        if time.time() - os.path.getmtime(marca) < KICK_INTERVALO_S:
+            costo_fondo.anotar("sweep", root, t0, "omitido: barrido reciente")
+            return []
+    except OSError:
+        pass
+    try:
+        open(marca, "w").close()
+    except OSError:
+        pass
+    try:
+        inbox.main(["check", root, "--sin-barrido"])
+    except (Exception, SystemExit) as exc:
+        print(f"inbox check: {exc}", file=sys.stderr)
+    salidas: list[str] = []
+    try:
+        for linea in archivar.archive(repo, tables=False):
+            wake_nucleo.log(root, "archivo", linea)
+            salidas.append(linea)
+    except (Exception, SystemExit):
+        costo_fondo.anotar("sweep", root, t0, "error")
+        raise
+    costo_fondo.anotar("sweep", root, t0, "hizo")
+    marcar_barrido(repo)
+    return salidas
+
+
+def kick(root: str) -> list[str]:
+    """Disparo desde check/lanzar: solo el líder y respetando la cadencia."""
+    import barrido_lider  # perezoso: el fondo ya lo importa en su propia ruta
+    if not barrido_lider.soy_lider(root):
+        return ["no es líder, se omite este barrido"]
+    try:
+        if time.time() - os.path.getmtime(os.path.join(root, BARRIDO_MARCA)) < KICK_INTERVALO_S:
+            return ["barrido reciente, se omite este"]
+    except OSError:
+        pass
+    project = next((e.get("project") for e in inbox.launch_records(root)
+                    if e.get("project") and os.path.isdir(e["project"])), None)
+    if not project:
+        return []
+    return [f"barrido disparado: {project}"] + barrer(project)
+
+
 def barrer(repo: str) -> list[str]:
     repo = wake_nucleo.repo_arg(repo)
     root = wake_nucleo.mailbox_root(repo)
@@ -754,6 +811,7 @@ def barrer(repo: str) -> list[str]:
     salidas.extend(f"restos: {r}" for r in _avisar_restos(root, repo))
     # GESTION-COMMITEADA: al final de la pasada, después de todos los escritos.
     salidas.extend(_commitear_pendiente(repo))
+    salidas.extend(check_y_archivar(repo, root))
     return salidas
 
 
@@ -887,10 +945,15 @@ def main(argv: list[str] | None = None) -> int:
     if argv == ["--fondo"]:
         print("\n".join(barrer_fondo()) or "sin proyectos registrados")
         return 0
-    if len(argv) != 1:
-        print("uso: barrido.py [--fondo | <repo>]", file=sys.stderr)
+    if len(argv) == 2 and argv[0] == "--kick":
+        print("\n".join(kick(argv[1])))
+        return 0
+    if not argv or any(a.startswith("-") for a in argv):
+        print("uso: barrido.py [--fondo | --kick <buzon> | <repo> ...]", file=sys.stderr)
         return 2
-    print("\n".join(barrer(argv[0])) or "sin buzones con mensajes sin leer")
+    # Un plist por máquina con lista de repos (BARRIDO-MAQUINA): en serie.
+    for repo in argv:
+        print("\n".join(barrer(repo)) or "sin buzones con mensajes sin leer")
     return 0
 
 

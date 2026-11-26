@@ -699,11 +699,8 @@ class Opencode(puerto.Harness):
                 f"{'borrado (session delete)' if borrado else 'sin fila que borrar'}")
 
     def barrido_instalado(self, repo: str) -> bool:
-        """Si este harness ve cargado el barrido del repo (job único o propio)."""
-        cargados = set(proyectos.jobs_cargados())
-        if os.path.realpath(repo) in {os.path.realpath(r) for r in proyectos.leer()}:
-            return proyectos.ETIQUETA_FONDO in cargados
-        return etiqueta_barrido(repo) in cargados
+        """Si el job único de la máquina está cargado para el repo registrado."""
+        return proyectos.ETIQUETA_FONDO in set(proyectos.jobs_cargados())
 
 # -- maquina del harness (pty y plist launchd) -------------------------------
 # Viven en el adapter opencode (decision estructura-scripts-2026-11-21,
@@ -711,7 +708,6 @@ class Opencode(puerto.Harness):
 # harness, no del nucleo. Movidos sin cambio de conducta desde
 # scripts/wake_nucleo.py.
 
-BARRIDO_INTERVALO_S = umbrales.barrido_intervalo_s
 
 PTY_PATRON = "opencode-pty daemon"
 PTY_TOPE_ZOMBIS = 800
@@ -907,61 +903,6 @@ def vigilar_pty(repo: str, en_seco: bool = False, descubrir=None, contar=None,
             if aviso:
                 lines.append(aviso)
     return lines
-
-def etiqueta_barrido(repo: str) -> str:
-    """Etiqueta launchd del job de barrido de un proyecto (alcance 3).
-
-    Igual forma que el job operativo (`cl.jitdata.<repo>.sweep`): el nombre
-    del repo saneado, sin espacios que rompan `launchctl`.
-    """
-    nombre = re.sub(r"[^A-Za-z0-9_.-]", "-", os.path.basename(os.path.abspath(repo)))
-    return f"cl.jitdata.{nombre}.sweep"
-
-def texto_plist_barrido(repo: str, wake_py: str | None = None,
-                        python: str | None = None, casa: str | None = None) -> str:
-    """Texto del plist launchd que corre el barrido del núcleo cada 120 s.
-
-    Puro (sin escribir ni cargar nada): `instala_barrido` lo deja en
-    ~/Library/LaunchAgents para que `relay init` lo deje instalado.
-    `casa` es doble para los candados (por defecto, la casa actual).
-    """
-    repo = os.path.abspath(repo)
-    nombre = os.path.basename(repo)
-    wake_py = wake_py or os.path.abspath(
-        os.path.join(os.path.dirname(__file__), "../../scripts/barrido.py"))
-    python = python or sys.executable
-    casa = casa or os.path.expanduser(str(Path.home()))
-    etiqueta = etiqueta_barrido(repo)
-    # El job legacy no se instala mas: mantiene su PATH curado pero el armado
-    # del bloque (y la unica clave PATH del arbol) vive en proyectos.path_launchd.
-    path_curado = f"{casa}/.opencode/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
-    bloque = proyectos.bloque_path(path=path_curado)
-    return f"""<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-{bloque}
-\t<key>Label</key>
-\t<string>{etiqueta}</string>
-\t<key>ProgramArguments</key>
-\t<array>
-\t\t<string>{python}</string>
-\t\t<string>{wake_py}</string>
-\t\t<string>{repo}</string>
-\t</array>
-\t<key>RunAtLoad</key>
-\t<true/>
-\t<key>StandardErrorPath</key>
-\t<string>{casa}/Library/Logs/{nombre}-sweep.log</string>
-\t<key>StandardOutPath</key>
-\t<string>{casa}/Library/Logs/{nombre}-sweep.log</string>
-\t<key>StartInterval</key>
-\t<integer>{BARRIDO_INTERVALO_S}</integer>
-\t<key>WorkingDirectory</key>
-\t<string>{repo}</string>
-</dict>
-</plist>
-"""
 
 def instala_barrido(repo: str, agentes: str | None = None,
                      ejecuta=None) -> str:
