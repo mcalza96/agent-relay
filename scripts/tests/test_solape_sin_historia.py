@@ -120,13 +120,13 @@ class SolapeSinHistoriaTest(unittest.TestCase):
     def test_pedido_sin_recibo_sigue_bloqueando(self):
         self.escenario_reabierta()  # sin .delivery: el dev corre
         self.assertEqual(self.motivos()["QQ-NUEVO"],
-                         "solapa con QQ-VIEJO en línea abierta")
+                         "espera a QQ-VIEJO en la línea x")
 
     def test_recibo_delivered_sigue_bloqueando(self):
         self.escenario_reabierta()
         self.recibo("ped-viejo", "delivered")
         self.assertEqual(self.motivos()["QQ-NUEVO"],
-                         "solapa con QQ-VIEJO en línea abierta")
+                         "espera a QQ-VIEJO en la línea x")
 
     # --- un solo filtro: la unión la comparten lanzables y lineas_quietas ---
 
