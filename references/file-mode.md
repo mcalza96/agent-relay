@@ -145,9 +145,10 @@ pone al día con `linea sincronizar` y el PR se registra con `registrar-pr --lin
 `registrar-pr --pedido` rechaza un pedido con línea y muestra el comando `--linea` exacto.
 
 El PM comprueba el recibo, el diff y los candados del SHA entregado; no corre la suite a mano
-para verificar el PR: `registrar-pr` corre el gate sobre el head exacto y en rojo no registra. Si hay errores
-que requieren cambiar código, devuelve el trabajo a una nueva sesión de dev; no implementa lo que
-después revisará.
+para verificar el PR: `registrar-pr` corre la selección de la entrega sobre el head exacto y en rojo
+no registra; `mergear` corre la completa una vez sobre el head revisado (reuso por árbol) y en rojo
+no mergea. Si hay errores que requieren cambiar código, devuelve el trabajo a una nueva sesión de dev;
+no implementa lo que después revisará.
 
 Si main avanzó y la entrega (sin línea) quedó atrás o choca con otro PR, el PM la reubica **en el worktree
 del pedido**, nunca en una rama o worktree paralelo (`/tmp/wt-*-pr`, cherry-pick a mano): la cabeza
