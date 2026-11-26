@@ -26,8 +26,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import gate_cola  # noqa: E402
+import _junit_falso  # noqa: E402
 from dw import entrega as dw_entrega  # noqa: E402
 from dw import gate as dw_gate  # noqa: E402
 
@@ -144,7 +146,8 @@ class SeleccionTest(unittest.TestCase):
         project = str(base / "app")
         os.makedirs(project)
         Path(project, ".scrum.toml").write_text(
-            'gate = "python3 -m unittest discover -s tests"\n')
+            'gate = "python3 -m unittest discover -s tests"\n'
+            'junit = "reports/junit.xml"\n')
         gitdir = base / "gitdir"
         gitdir.mkdir()
 
@@ -157,7 +160,7 @@ class SeleccionTest(unittest.TestCase):
             raise AssertionError(f"git inesperado: {a!r}")
 
         def corre(*_a, **_k):
-            return 0, "Ran 1 test in 0.001s\n\nOK\n"
+            return 0, "Ran 1 test in 0.001s\n\nOK\n", (_junit_falso.resumen(), [])
 
         filas = []
         with patch.object(dw_gate, "git", side_effect=git), \
@@ -289,6 +292,7 @@ class SinPostMergeTest(unittest.TestCase):
         with patch.multiple(dw_gate, git=git, _commit=lambda *_: "TIP",
                              _carga_1m=lambda: 0.0,
                              _registrar_gate=lambda p, f: filas.append(f)), \
+             patch.object(dw_gate, "_declara_resultados", return_value=True), \
              patch.object(dw_gate, "_verificar_gate",
                           side_effect=AssertionError("no debe correr")), \
              patch.object(dw_gate.sys, "stdout", new=io.StringIO()):

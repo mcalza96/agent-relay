@@ -4,6 +4,24 @@
 `correr --junit RUTA -- discover -s DIR` (o una lista de módulos) corre unittest
 con el mismo descubrimiento y orden que `python3 -m unittest`, y escribe un
 `testsuite` con un `testcase` por test. El código de salida es el de unittest.
+
+Cómo emitir JUnit (JUNIT-OBLIGATORIO, alcance 3)
+------------------------------------------------
+El gate exige la capacidad `resultados`: declara en `.scrum.toml` la MISMA ruta
+que pasas a `--junit`. Sin `junit` el gate termina en error aunque la suite
+pase; con `junit` declarado, un XML ausente, inválido o vacío es rojo de
+infraestructura, nunca verde:
+
+    # .scrum.toml
+    gate = "python3 adapters/gate/python_unittest.py correr --junit reports/junit.xml -- discover -s scripts/tests"
+    junit = "reports/junit.xml"
+
+    $ python3 adapters/gate/python_unittest.py correr --junit reports/junit.xml -- discover -s scripts/tests
+
+El XML se escribe al terminar la corrida, con `failure`/`error` por caso
+fallido; el gate lee ahí el conteo y los nombres, no las líneas `FAIL:`/`ERROR:`
+del log. Un proyecto sin JUnit nativo debe usar este adapter (o emitir el mismo
+contrato XML) para que el gate pueda dar un veredicto.
 """
 from __future__ import annotations
 

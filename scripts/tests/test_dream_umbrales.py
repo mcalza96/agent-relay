@@ -26,7 +26,9 @@ from unittest.mock import patch
 
 HERE = os.path.dirname(__file__)
 sys.path.insert(0, os.path.join(HERE, ".."))
+sys.path.insert(0, HERE)
 from test_dev_worktree import DevWorktreeFixture  # noqa: E402
+import _junit_falso  # noqa: E402
 from dw import gate as dw_gate  # noqa: E402
 import dream  # noqa: E402
 import gestion  # noqa: E402
@@ -132,7 +134,7 @@ class GateRegistroTest(DevWorktreeFixture, unittest.TestCase):
             dw_gate.gate(str(self.project), sha)
         (self.base / "gate-red").unlink()
         with open(self.project / ".scrum.toml", "a", encoding="utf-8") as f:
-            f.write("gate = 'sleep 60'\n")
+            f.write(f"gate = '{_junit_falso.comando()} && sleep 60'\n")
         with open(self.root.parent / "umbrales.json", "w",
                   encoding="utf-8") as f:
             json.dump({"gate_tope_s": 1}, f)

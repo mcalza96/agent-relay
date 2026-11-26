@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_dev_worktree import DevWorktreeFixture  # noqa: E402
+import _junit_falso  # noqa: E402
 from dw import cierre as dw_cierre, entrega as dw_entrega, gate as dw_gate, lineas as dw_lineas, nucleo as dw_nucleo, preview as dw_preview  # noqa: E402
 
 
@@ -110,7 +111,8 @@ class GateCacheTest(DevWorktreeFixture, unittest.TestCase):
         head = self.git("rev-parse", "HEAD", repo=e["directory"])
         conteo = self.base / "conteo-gate.log"
         with open(self.project / ".scrum.toml", "a", encoding="utf-8") as f:
-            f.write('gate = \'echo corrido >> "$CONTEO"; python3 -m unittest -q >/dev/null 2>&1\'\n')
+            f.write(f'gate = \'{_junit_falso.comando()}; echo corrido >> "$CONTEO"; '
+                    'python3 -m unittest -q >/dev/null 2>&1\'\n')
         with patch.dict(os.environ, {"CONTEO": str(conteo),
                                      "VERIFICAR_COMMIT_LOCK_DIR": str(self.base / "candado")}):
             dw_gate._rojo_sin_fix(str(self.project), e["base"], head)
