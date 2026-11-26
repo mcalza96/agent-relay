@@ -8,7 +8,7 @@ import os
 import re
 import subprocess
 from urllib.parse import quote
-from .nucleo import MARKER, _ancestor, _binding, _clean, _commit, _entry, _gitdir, _idle, _line_path, _link_modules, _main_fresco, _traer_main, git, line, metadata, receipt
+from .nucleo import FINAL, MARKER, _ancestor, _binding, _clean, _commit, _entry, _gitdir, _idle, _line_path, _link_modules, _main_fresco, _traer_main, git, line, metadata, receipt, recibos as leer_recibos
 from .transicion import escribir_estado, transicionar
 
 
@@ -39,15 +39,8 @@ def _borrar_rama_remota(project: str, rama: str) -> str | None:
 
 
 def _line_requests(root: str, name: str) -> list[dict]:
-    found = []
-    for path in sorted((Path(root) / ".lanzar").glob("*.delivery")):
-        try:
-            data = json.loads(path.read_text())
-        except (OSError, ValueError):
-            continue
-        if data.get("linea") == name and data.get("status") not in ("closed", "superseded", "descartado"):
-            found.append(data)
-    return found
+    return [data for _pid, data, _ in leer_recibos(root)
+            if data.get("linea") == name and data.get("status") not in FINAL]
 
 
 
@@ -73,12 +66,7 @@ def quieto_en_linea(root: str, ticket: str) -> str:
     Barato: solo recibos y registros en disco, sin git ni red.
     """
     import shlex
-    lanzar = Path(root) / ".lanzar"
-    for path in sorted(lanzar.glob("*.delivery")):
-        try:
-            data = json.loads(path.read_text())
-        except (OSError, ValueError):
-            continue
+    for _pid, data, _ in leer_recibos(root):
         if data.get("ticket") != ticket or data.get("status") != "delivered":
             continue
         linea = data.get("linea")
@@ -95,15 +83,10 @@ def quieto_en_linea(root: str, ticket: str) -> str:
         pr = _pr_de_linea(root, linea)  # la PR que congela la línea
         if pr is None:
             continue
-        otros = []
-        for otro in sorted(lanzar.glob("*.delivery")):
-            try:
-                dato = json.loads(otro.read_text())
-            except (OSError, ValueError):
-                continue
-            if (dato.get("pr") == pr and dato.get("status") == "delivered"
-                    and dato.get("id") != pedido):
-                otros.append(dato.get("ticket") or dato.get("id"))
+        otros = [dato.get("ticket") or dato.get("id")
+                 for _pid, dato, _ in leer_recibos(root)
+                 if (dato.get("pr") == pr and dato.get("status") == "delivered"
+                     and dato.get("id") != pedido)]
         script = Path(__file__).resolve().parent.parent / "dev_worktree.py"
         motivo = f"quieto en línea {linea} con PR #{pr}"
         cmd = (f"python3 {shlex.quote(str(script))} descartar {shlex.quote(root)} "
@@ -122,16 +105,10 @@ def _pr_abierta_de_linea(root: str, name: str) -> int | None:
     `_line_requests`, pero su `pr` sigue en disco. Si ningún recibo de la línea
     registró PR, no hay PR que re-registrar y el recibo queda como hoy.
     """
-    recientes = []
-    for path in (Path(root) / ".lanzar").glob("*.delivery"):
-        try:
-            data = json.loads(path.read_text())
-        except (OSError, ValueError):
-            continue
-        pr = data.get("pr")
-        if data.get("linea") != name or not isinstance(pr, int) or isinstance(pr, bool):
-            continue
-        recientes.append((path.stat().st_mtime, pr))
+    recientes = [(path.stat().st_mtime, data["pr"])
+                 for _pid, data, path in leer_recibos(root)
+                 if data.get("linea") == name and isinstance(data.get("pr"), int)
+                 and not isinstance(data.get("pr"), bool)]
     return max(recientes)[1] if recientes else None
 
 
