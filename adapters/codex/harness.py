@@ -23,6 +23,7 @@ import os
 import re
 import sqlite3
 import sys
+import time
 import uuid
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../scripts"))
@@ -83,6 +84,25 @@ BINARIO_HUMO = "codex"
 MARCAS = ("codex exec",)
 MODELO_POR_DEFECTO = "gpt-6-luna"
 NOMBRE = "codex"
+
+# LECTURA-ACOTADA: un solo punto de apertura de las bases de codex (solo lectura
+# y plazo duro de 60 s). Al vencer, SQLite lanza `OperationalError: interrupted`
+# y el vigilante salta ese hilo en lugar de colgarse.
+PLAZO_DB_S = 60
+PASO_DB = 100_000
+
+
+def _db(ruta: str) -> sqlite3.Connection:
+    """La única apertura de una base de codex: modo ro + plazo de 60 s."""
+    db = sqlite3.connect(f"file:{ruta}?mode=ro", uri=True)
+    # perf_counter, no monotonic: hay tests que parchean `time.monotonic`.
+    inicio = time.perf_counter()
+
+    def _progreso():
+        return 1 if time.perf_counter() - inicio > PLAZO_DB_S else 0
+
+    db.set_progress_handler(_progreso, PASO_DB)
+    return db
 
 
 def sandbox_flags() -> list[str]:
@@ -237,6 +257,10 @@ class Codex(puerto.Harness):
     def _casa(self) -> str:
         return self._home or os.environ.get("CODEX_HOME") or os.path.expanduser("~/.codex")
 
+    def _db(self) -> sqlite3.Connection:
+        """El historial del hilo, por la única apertura con plazo del adapter."""
+        return _db(os.path.join(self._casa(), "thread_history_1.sqlite"))
+
     def _registrados(self) -> dict:
         """{sid: buzon} registrados para este harness."""
         out = {}
@@ -383,9 +407,7 @@ class Codex(puerto.Harness):
                 pass
         if ses["time_created"] is None:
             try:
-                db = sqlite3.connect(
-                    f"file:{os.path.join(casa, 'thread_history_1.sqlite')}?mode=ro",
-                    uri=True)
+                db = _db(os.path.join(casa, "thread_history_1.sqlite"))
                 try:
                     fila = db.execute(
                         "select min(started_at), max(completed_at) from thread_turns"
@@ -488,9 +510,7 @@ class Codex(puerto.Harness):
             raise KeyError(f"sesion desconocida {sid!r}")
         vacio: dict = {"prompt": "", "herramientas": [], "shell": [], "cuando": ""}
         try:
-            db = sqlite3.connect(
-                f"file:{os.path.join(self._casa(), 'thread_history_1.sqlite')}?mode=ro",
-                uri=True)
+            db = self._db()
         except sqlite3.Error:
             return vacio
         try:
