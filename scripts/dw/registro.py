@@ -16,172 +16,6 @@ from .nucleo import DECISIONES, _ancestor, _commit, _entry, _integrated, _report
 from .transicion import transicionar
 
 
-# TOPE-AL-MERGEAR (M-726 opción (i), M-1302/M-2): el commit que baja topes vive
-# en la rama de la PR. Los dos guardias de abajo lo reconocen sin aflojar nada.
-_TOPE_NUCLEO = "scripts/tope-nucleo.txt"
-_AJUSTE_TOPE = "Ajusta tope-nucleo"
-
-
-def _lineas_topes(texto: str) -> dict[str, int]:
-    """`ruta:tope` de un blob de tope-nucleo.txt (comentarios y vacías fuera).
-
-    Ante una entrada no reconocida levanta ValueError para que quien compara
-    decida fail-closed: nunca se exime un diff que no se pudo leer.
-    """
-    topes = {}
-    for linea in texto.splitlines():
-        linea = linea.strip()
-        if not linea or linea.startswith("#"):
-            continue
-        ruta, sep, valor = linea.rpartition(":")
-        if not sep or not valor.strip().isdigit():
-            raise ValueError(f"entrada no reconocida en tope-nucleo.txt: {linea!r}")
-        topes[ruta] = int(valor)
-    return topes
-
-
-def _solo_achica_topes(antes: str, despues: str) -> bool:
-    """True si `despues` solo baja topes y saca excepciones (tope <= 1.000).
-
-    Nunca sube, nunca agrega entradas y nunca quita un tope que no cabe en
-    1.000 (eso borraría el candado, no la excepción). Los comentarios no cuentan.
-    """
-    try:
-        base, head = _lineas_topes(antes), _lineas_topes(despues)
-    except ValueError:
-        return False
-    if any(ruta not in base or tope > base[ruta] for ruta, tope in head.items()):
-        return False
-    return all(ruta in head or tope <= 1000 for ruta, tope in base.items())
-
-
-def _tope_nucleo_solo_achica(project: str, main: str, head: str) -> bool:
-    """Compara los blobs `main`/`head` de tope-nucleo.txt; sin blob, fail-closed."""
-    try:
-        antes = git(project, "show", f"{main}:{_TOPE_NUCLEO}")
-        despues = git(project, "show", f"{head}:{_TOPE_NUCLEO}")
-    except (ValueError, OSError):
-        return False
-    return _solo_achica_topes(antes, despues)
-
-
-def _toca_solo_tope_nucleo(project: str, sha: str) -> bool:
-    """True si el commit `sha` toca únicamente tope-nucleo.txt; sin git, fail-closed."""
-    try:
-        tocados = [l.strip() for l in git(
-            project, "diff-tree", "--no-commit-id", "--name-only", "-r", sha).splitlines()
-            if l.strip()]
-    except (ValueError, OSError):
-        return False
-    return bool(tocados) and set(tocados) == {_TOPE_NUCLEO}
-
-
-def _tamanos_en_head(project: str, head: str) -> dict[str, int] | None:
-    """Ruta -> líneas de los .py del núcleo en el árbol de `head`; None si falla.
-
-    Lee blobs del head, no el checkout; `scripts/tests/` no cuenta (candados).
-    """
-    try:
-        rutas = git(project, "ls-tree", "-r", "--name-only", head, "--", "scripts").splitlines()
-        return {r: len(git(project, "show", f"{head}:{r}").splitlines())
-                for r in (x.strip() for x in rutas)
-                if r.endswith(".py") and not r.startswith("scripts/tests/")}
-    except (ValueError, OSError):
-        return None
-
-
-def _ajuste_topes(antes: str, tamanos: dict[str, int]) -> tuple[str, list]:
-    """Contenido nuevo del txt y cambios [(ruta, viejo, nuevo)]; puro.
-
-    Baja cada tope al tamaño real (nunca sube) y saca la excepción si ya cabe
-    en 1.000; lo demás se deja intacto: lo pone rojo el gate, no este ajuste.
-    """
-    cambios, salida = [], []
-    for linea in antes.splitlines():
-        texto = linea.strip()
-        if not texto or texto.startswith("#"):
-            salida.append(linea)
-            continue
-        ruta, sep, valor = texto.rpartition(":")
-        if not sep or not valor.isdigit():
-            salida.append(linea)
-            continue
-        viejo, n = int(valor), tamanos.get(ruta)
-        if n is None:
-            salida.append(linea)
-            continue
-        nuevo = min(viejo, n)
-        if nuevo <= 1000:
-            cambios.append((ruta, viejo, None))
-        else:
-            if nuevo < viejo:
-                cambios.append((ruta, viejo, nuevo))
-            salida.append(f"{ruta}:{nuevo}")
-    return (("\n".join(salida) + "\n", cambios) if cambios else (antes, []))
-
-
-def _subject_ajuste(cambios: list) -> str:
-    """Subject del commit de ajuste: siempre arranca con `Ajusta tope-nucleo`."""
-    bajas = [(r, v, n) for r, v, n in cambios if n is not None]
-    sacadas = [r for r, _v, n in cambios if n is None]
-    partes = []
-    if bajas:
-        partes.append(f"baja {Path(bajas[0][0]).name} {bajas[0][1]}->{bajas[0][2]}"
-                      if len(bajas) == 1 else f"baja {len(bajas)} topes")
-    if sacadas:
-        partes.append(f"saca la excepción de {Path(sacadas[0]).name}"
-                      if len(sacadas) == 1 else f"saca {len(sacadas)} excepciones")
-    return f"{_AJUSTE_TOPE}: " + ", ".join(partes)
-
-
-def _ajustar_topes_en_linea(root: str, entry: dict, observado: dict) -> dict:
-    """Baja los topes del head de la PR y devuelve la identidad del nuevo head.
-
-    `register_pr` lo llama antes de guardias/gate: se gatea ese head. Commit
-    `Ajusta tope-nucleo…` con `--only` en el worktree de la línea + push. Sin
-    cambios o sin txt devuelve `observado`; sin tamaños o worktree ajeno, falla cerrado.
-    """
-    import pr_watch
-    if not entry.get("linea"):
-        return observado
-    ln = line(root, entry["linea"])
-    project, directory, branch = ln["project"], ln["directory"], ln["branch"]
-    head = observado["pr_head"]
-    try:
-        antes = git(project, "show", f"{head}:{_TOPE_NUCLEO}")
-    except (ValueError, OSError):
-        return observado  # repo sintético sin txt en el head: no hay commit
-    try:
-        tamanos = _tamanos_en_head(project, head)
-        local = git(directory, "rev-parse", "HEAD")
-        head_local = git(project, "rev-parse", head)
-    except (ValueError, OSError):
-        raise ValueError(f"registrar-pr no puede ajustar los topes de {_TOPE_NUCLEO}: "
-                         "sin tamaños del tree o sin HEAD local; no se registra")
-    if tamanos is None or local != head_local:
-        raise ValueError(
-            f"el worktree de la línea {entry['linea']} no está en el head del PR "
-            f"{head[:12]}; ponlo en ese head antes de registrar-pr; no se registra")
-    contenido, cambios = _ajuste_topes(antes, tamanos)
-    if not cambios:
-        return observado
-    Path(directory, _TOPE_NUCLEO).write_text(contenido, encoding="utf-8")
-    git(directory, "add", _TOPE_NUCLEO)
-    git(directory, "commit", "--only", _TOPE_NUCLEO, "-m", _subject_ajuste(cambios))
-    git(project, "push", "origin", branch)
-    nuevo = pr_watch.pull_identity(project, observado["pr"])
-    if nuevo["pr_head"] == head:
-        raise ValueError(f"el ajuste no cambió el head del PR #{observado['pr']}; no se registra")
-    try:
-        subido = _lineas_topes(git(project, "show", f"{nuevo['pr_head']}:{_TOPE_NUCLEO}"))
-    except (ValueError, OSError):
-        subido = None
-    if subido != _lineas_topes(contenido):
-        raise ValueError(
-            f"el head pusheado {nuevo['pr_head'][:12]} no trae el tope ajustado; no se registra")
-    return nuevo
-
-
 def _linea_atrasada_sin_conflicto(project: str | None, head: str | None) -> str | None:
     """Aviso «PR listo» para PR atrasada sin conflicto (PR-ATRASADA-AVISO), o None.
 
@@ -372,8 +206,7 @@ def _exigir_linea_solo_codigo(root: str, name: str) -> None:
     """LINEA-SOLO-CODIGO: la línea solo trae integrar/sincronizar/revertir.
 
     Solo mira `--first-parent` (los commits de main entran por el 2º padre;
-    `Reintegra` cuenta como integrar). TOPE-AL-MERGEAR (M-2): admite además
-    `Ajusta tope-nucleo` solo si el commit toca únicamente el txt.
+    `Reintegra` cuenta como integrar).
     """
     ln = line(root, name)
     project = ln["project"]
@@ -395,13 +228,6 @@ def _exigir_linea_solo_codigo(root: str, name: str) -> None:
         sha, _, subject = row.partition(" ")
         if subject.startswith(("Integra ", "Reintegra ", "Sincroniza ", "Revierte integra ")):
             continue
-        if subject.startswith(_AJUSTE_TOPE):
-            if _toca_solo_tope_nucleo(project, sha):
-                continue
-            raise ValueError(
-                f"la línea {name} trae el commit de ajuste {sha[:12]} («{subject}») que toca "
-                f"archivos además de {_TOPE_NUCLEO}: el ajuste del tope no puede mezclarse con "
-                f"código. {remedio}")
         raise ValueError(
             f"la línea {name} trae un commit directo {sha[:12]} («{subject}»): solo se admite "
             f"`Integra ... en {ln['branch']}`, `Sincroniza {ln['branch']} con main ...` o "
@@ -592,8 +418,6 @@ def _exigir_files_en_diff(entries: list[dict], root: str, project: str,
     """El diff `main...head` debe caber en la unión de `## Files` de los tickets de la PR.
 
     Fail-closed al llamarla; comodín cubre la ruta, `/` cubre todo debajo (M-3146).
-    TOPE-AL-MERGEAR (M-2): `tope-nucleo.txt` queda exento solo si los blobs
-    prueban que solo baja topes y saca excepciones; subir o agregar rechaza.
     FILES-DERIVADOS: un test fuera de Files que importa un módulo declarado se
     acepta y se devuelve en `derivados_out` para que el recibo lo liste aparte.
     """
@@ -617,10 +441,6 @@ def _exigir_files_en_diff(entries: list[dict], root: str, project: str,
         declarados |= archivos
     cambios = {l for l in git(project, "diff", "--name-only", "--no-renames",
                               f"{main}...{head}").splitlines() if l.strip()}
-    if _TOPE_NUCLEO in cambios and _tope_nucleo_solo_achica(project, main, head):
-        # El flujo ajusta el tope en la PR: ningún dev lo declara en Files.
-        # La exención es solo para la bajada; subir o agregar sigue rechazando.
-        cambios.discard(_TOPE_NUCLEO)
     # M-3146: `removeprefix('./')` quita solo el prefijo literal; `lstrip('./')`
     # se comía el punto inicial de una ruta oculta y la dejaba sin él. Se aplica
     # a ambos lados: `## Files` puede declarar `./.gitignore` (M-3163) mientras
@@ -763,9 +583,6 @@ def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: boo
     git(entry["project"], "fetch", "origin", "main")
     _traer_revision(entry["project"], pr, observado["pr_head"])
     main = git(entry["project"], "rev-parse", "refs/remotes/origin/main")
-    # R3: antes de guardias/gate, baja los topes al tamaño real del head y
-    # pushea el commit de ajuste; se gatea y registra ESE head (sin cambios, no hay commit).
-    observado = _ajustar_topes_en_linea(root, entry, observado)
     cambia_matriz_harness = _exigir_adapters_en_files(entry, entry["project"], main, observado["pr_head"], root=root)
     via = f"--linea {entry['linea']}" if entry.get("linea") else f"--pedido {request_id}"
     # CONGELA-EN-CODIGO: la PR cuyo diff toque una ruta congelada se rechaza
