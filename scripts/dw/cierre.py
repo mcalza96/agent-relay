@@ -870,6 +870,7 @@ def descartar(root: str, request_id: str, motivo: str, db_path: str, detener: bo
     """
     import inbox
     from datetime import datetime
+    from .entrega import _sin_vivos
     if not motivo or not motivo.strip():
         raise ValueError("descartar exige --motivo no vacío")
     with inbox.launch_lock(root):
@@ -905,7 +906,7 @@ def descartar(root: str, request_id: str, motivo: str, db_path: str, detener: bo
         campos.update(motivo=motivo.strip(),
                       fecha=datetime.now().astimezone().isoformat(timespec="seconds"))
         campos.pop("id")  # el único escritor lo toma del argumento `id`
-        return _transicionar(root, request_id, "descartado", **campos)
+        return _sin_vivos(root, entry, _transicionar(root, request_id, "descartado", **campos))
     entry = _entry(root, request_id)
     path = receipt(root, request_id)
     if not path.exists():
@@ -917,8 +918,7 @@ def descartar(root: str, request_id: str, motivo: str, db_path: str, detener: bo
         return data
     if data.get("status") == "closed":
         raise ValueError("la entrega ya está cerrada; no se descarta")
-    # Una entrega superada por un relanzamiento (inbox.py) no se cierra nunca: su worktree solo
-    # sale por aquí, aunque el reintento haya llevado su commit a main.
+    # Entrega superada: su worktree solo sale aquí, aunque el reintento llegara a main.
     if data.get("status") not in ("delivered", "superseded"):
         raise ValueError("solo una entrega pendiente o superada se descarta")
     project = entry["project"]
@@ -943,9 +943,9 @@ def descartar(root: str, request_id: str, motivo: str, db_path: str, detener: bo
                              capture_output=True, text=True)
     if present.returncode == 0:
         git(project, "update-ref", "-d", branch_ref, tip)
-    return _transicionar(root, request_id, "descartado", _esperado=data,
-                        motivo=motivo.strip(),
-                        fecha=datetime.now().astimezone().isoformat(timespec="seconds"))
+    return _sin_vivos(root, entry, _transicionar(root, request_id, "descartado", _esperado=data,
+                      motivo=motivo.strip(),
+                      fecha=datetime.now().astimezone().isoformat(timespec="seconds")))
 
 def descartar_linea(root: str, name: str, motivo: str, db_path: str) -> dict:
     """Descarta una línea y devuelve a reported las entregas que se reintegrarán."""
