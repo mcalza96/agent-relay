@@ -18,6 +18,7 @@ from __future__ import annotations
 import concurrent.futures
 import contextlib
 import fcntl
+import install
 import json
 import os
 import subprocess
@@ -765,7 +766,6 @@ def _ejecutar_medido(pedido: dict) -> tuple:
 def _head_skill_instalada() -> str | None:
     """HEAD de la skill instalada; lee `.git/HEAD` con stdlib, sin lanzar git."""
     try:
-        import install
         raiz = Path(str(install.skill_dir()))
         gitdir = raiz / ".git"
         if gitdir.is_file():  # worktree: "gitdir: <ruta>"
@@ -863,8 +863,8 @@ def drenar(gestiones: list[str], *, fondo: bool = True) -> list:
             while True:
                 colas = {g: _leer(g) for g in gestiones}
                 actual = _head_skill_instalada()
-                vieja = (_HEAD_SKILL_IMPORT is not None and actual is not None
-                         and actual != _HEAD_SKILL_IMPORT)  # GATE-COSECHA: no reclama, cosecha lo que corre
+                vieja = (_HEAD_SKILL_IMPORT is not None and actual is not None and actual != _HEAD_SKILL_IMPORT
+                         and not install.cambio_ajeno(_HEAD_SKILL_IMPORT, actual))  # GATE-COSECHA, COSECHA-SIN-HUECO
                 while not vieja and len(futuros) < n:
                     pend = [g for g in gestiones if g not in fallidas
                             and any(p["estado"] == "encolado" for p in colas[g])]
