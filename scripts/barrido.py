@@ -942,9 +942,10 @@ def barrer_fondo(casa: str | None = None) -> list[str]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    import barrido_maquina  # BARRIDO-MAQUINA: una pasada con cuota por proyecto
     argv = sys.argv[1:] if argv is None else argv
     if argv == ["--fondo"]:
-        print("\n".join(barrer_fondo()) or "sin proyectos registrados")
+        print("\n".join(barrido_maquina.en_celda(barrer_fondo)) or "sin proyectos registrados")
         return 0
     if len(argv) == 2 and argv[0] == "--kick":
         print("\n".join(kick(argv[1])))
@@ -952,7 +953,6 @@ def main(argv: list[str] | None = None) -> int:
     if not argv or any(a.startswith("-") for a in argv):
         print("uso: barrido.py [--fondo | --kick <buzon> | <repo> ...]", file=sys.stderr)
         return 2
-    import barrido_maquina  # BARRIDO-MAQUINA: una pasada con cuota por proyecto
     print("\n".join(barrido_maquina.barrer_maquina(argv)) or "sin proyectos con trabajo")
     return 0
 
