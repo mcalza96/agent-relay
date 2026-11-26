@@ -106,8 +106,7 @@ class GateFallosTest(unittest.TestCase):
 
     def test_rojo_incremental_deja_el_id_en_fallos(self):
         def corre(*_a, **_k):
-            sys.stdout.write(SALIDA_ANIDADA)
-            return 1
+            return 1, SALIDA_ANIDADA
         with self._dobles(SALIDA_ANIDADA, 1), \
              patch.object(dw_gate, "_correr_en_temporal", side_effect=corre), \
              self.assertRaises(ValueError):
