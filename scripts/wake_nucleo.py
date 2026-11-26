@@ -641,16 +641,13 @@ def vivos_en(root: str, *, estado_pedido=None, vivo_para=None,
 
 
 def _tiene_demanda(gestion: str) -> bool:
-    """Hay trabajo pendiente en el tablero de esta gestión (filas open/pending).
+    """Demanda real: un ticket lanzable salvo por el cupo, desde la única lista.
 
-    Demanda en crudo, sin filtrar por cupo: así `puede_lanzar` no se llama a sí
-    misma a través de `lanzables` (que sí consume `puede_lanzar`). Un ticket
-    bloqueado cuenta como demanda: eso solo retrasa un préstamo, nunca lanza
-    por encima del tope.
+    Misma evaluación que `lanzables`, sin el cupo: no lee filas crudas ni llama
+    a `puede_lanzar` (CUPO-DEMANDA-REAL).
     """
-    from inbox import _empieza, _estado, _filas_status  # perezoso: inbox importa lanzables
-    return any(_empieza(_estado(c), "open", "pending")
-               for _, _, c in _filas_status(gestion))
+    from lanzables import _evaluar_sin_cupo  # perezoso: lanzables importa el núcleo
+    return any(f["motivo"] is None for f in _evaluar_sin_cupo(gestion))
 
 
 def puede_lanzar(gestion: str, *, tope=None, estado_pedido=None, vivo_para=None,
