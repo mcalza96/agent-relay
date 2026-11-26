@@ -45,6 +45,16 @@ class DrenadorBase(unittest.TestCase):
             os.environ, {gate_cola.TURNOS_DIR_ENV: str(Path(self.temp.name) / "turnos")})
         self._turnos.start()
         self.addCleanup(self._turnos.stop)
+        # Sin procesos reales: el doble de `_ejecutar` corre tras el seam del
+        # lanzador; `encolar` no arranca al drenador en segundo plano.
+        self._hijo = mock.patch.object(
+            gate_cola, "_correr_hijo",
+            side_effect=lambda g, p: gate_cola._ejecutar(p))
+        self._hijo.start()
+        self.addCleanup(self._hijo.stop)
+        self._despierta = mock.patch.object(gate_cola, "_despertar", lambda g: None)
+        self._despierta.start()
+        self.addCleanup(self._despierta.stop)
 
     def encolo(self, n):
         return gate_cola.encolar(self.project, sha=str(n) * 40, tipo="entrega",

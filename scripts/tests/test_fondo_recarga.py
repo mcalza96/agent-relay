@@ -45,6 +45,16 @@ class FondoRecargaTest(unittest.TestCase):
             os.environ, {gate_cola.TURNOS_DIR_ENV: str(base / "turnos")})
         turnos.start()
         self.addCleanup(turnos.stop)
+        # El gate corre en un hijo: en el unitario el doble de `_ejecutar`
+        # se invoca a través del seam que reemplaza al lanzador.
+        self._hijo = mock.patch.object(
+            gate_cola, "_correr_hijo",
+            side_effect=lambda g, p: gate_cola._ejecutar(p))
+        self._hijo.start()
+        self.addCleanup(self._hijo.stop)
+        self._despierta = mock.patch.object(gate_cola, "_despertar", lambda g: None)
+        self._despierta.start()
+        self.addCleanup(self._despierta.stop)
 
     def _preparar(self, cabeza):
         """Foto al importar = HEAD_A; `cabeza` es lo que lee `avanzar`."""

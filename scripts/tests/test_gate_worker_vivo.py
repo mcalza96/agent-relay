@@ -55,6 +55,16 @@ class BaseVivo(unittest.TestCase):
             side_effect=AssertionError("fuga: Popen real en test"))
         self.popen = self._freno.start()
         self.addCleanup(self._freno.stop)
+        # La suite corre en un hijo: el doble de `_ejecutar` se cuelga del seam
+        # del lanzador, y `encolar` no arranca un drenador en segundo plano.
+        self._hijo = mock.patch.object(
+            gate_cola, "_correr_hijo",
+            side_effect=lambda g, p: gate_cola._ejecutar(p))
+        self._hijo.start()
+        self.addCleanup(self._hijo.stop)
+        self._despierta = mock.patch.object(gate_cola, "_despertar", lambda g: None)
+        self._despierta.start()
+        self.addCleanup(self._despierta.stop)
 
     def _encolo(self, sha, **kw):
         kw.setdefault("tipo", "entrega")
@@ -105,7 +115,7 @@ class EncolarSinWorkerTest(BaseVivo):
 
     def test_avanzar_roto_no_rompe_drenar(self):
         self._encolo("d" * 40)
-        with mock.patch.object(gate_cola, "_reclamar_lote",
+        with mock.patch.object(gate_cola, "_reclamar",
                                side_effect=RuntimeError("sin fork")):
             hechos, aviso = self._drena()
         self.assertEqual(hechos, [])
@@ -123,12 +133,14 @@ class DrenarBestEffortTest(BaseVivo):
                                         "estado": "encolado", "sha": "z" * 40,
                                         "encolado_ts": 0, "seq": 1}])
 
-        def _falla(gestion, tope):
+        real = gate_cola._reclamar
+
+        def _falla(gestion):
             if gestion == self.gest:
                 raise RuntimeError(f"boom-xyz-123 pid={os.getpid()}")
-            return [(gestion, {"id": "G-otra"})]
+            return real(gestion)
 
-        with (mock.patch.object(gate_cola, "_reclamar_lote", side_effect=_falla),
+        with (mock.patch.object(gate_cola, "_reclamar", side_effect=_falla),
               mock.patch.object(gate_cola, "_ejecutar", return_value=("ok", ""))):
             hechos, aviso = self._drena([self.gest, otra])
         self.assertIn(f"pid={os.getpid()}", aviso)
@@ -139,8 +151,7 @@ class DrenarBestEffortTest(BaseVivo):
         previas = {s: signal.getsignal(getattr(signal, s))
                    for s in ("SIGTERM", "SIGINT", "SIGHUP")
                    if getattr(signal, s, None) is not None}
-        with mock.patch.object(gate_cola, "_reclamar_lote", return_value=[]):
-            self._drena()
+        self._drena()
         for nombre, previa in previas.items():
             self.assertEqual(signal.getsignal(getattr(signal, nombre)), previa)
         self.popen.assert_not_called()

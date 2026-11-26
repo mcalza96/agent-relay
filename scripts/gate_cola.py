@@ -1,41 +1,25 @@
 #!/usr/bin/env python3
 """Cola visible de gates (GATE-COLA F1): encolar sin bloquear, el fondo drena por prioridad.
 
-`entregar`, `registrar-pr` y el regate de `mergear` no corren la suite en el
-proceso del PM: encolan un pedido en `<gestion>/.sesiones/gate-cola.jsonl` y
-vuelven de inmediato con el id. El proceso unico del fondo (agnostico
-al harness) corre la cola por prioridad y FIFO, con concurrencia
-`gate_concurrencia` de umbrales (1 por defecto). Reemplaza a
-`suite_semaforo`: el semaforo se borro, no convive.
+`entregar`, `registrar-pr` y el regate de `mergear` encolan en
+`<gestion>/.sesiones/gate-cola.jsonl` y vuelven de inmediato. Cada pedido se
+corre en su propio proceso hijo (`ejecutar <gestion> <id>`), hasta
+`gate_concurrencia` a la vez; el padre solo cosecha `(estado, detalle)`,
+llama a `_terminar`/`_avisar` y reclama el siguiente, sin barrera por lotes.
+`suite_semaforo` se borro, no convive.
 
-Prioridad (una sola tabla, un solo lugar: `NIVEL`): merge con dos firmas >
-registro de PR > entrega; dentro del mismo nivel, `bug` primero.
+Prioridad (una sola tabla: `NIVEL`): merge > registro > entrega, `bug`
+primero. Sin duplicados: el mismo (sha, etapa) vivo devuelve el pedido
+existente. Al terminar, la fila de `gates.jsonl` y el aviso al PM dueno salen
+del mismo punto, sin otra ronda PO-PM.
 
-Al terminar cada pedido, el drenador deja la fila de siempre en `gates.jsonl`
-(misma forma: la escribe el gate, no la cola), avisa al PM dueno con
-`[aviso] gate <id> ok|rojo|tope` + SHA, y completa el paso en espera
-(recibo de entrega, registro de PR o merge + cierre) en el mismo punto, sin
-otra ronda PO-PM.
+Dos niveles (GATE-DOS-NIVELES): entrega = tests afectados; registro =
+completa sobre el head exacto. No hay gate post-merge.
 
-Dos niveles (GATE-DOS-NIVELES): la entrega corre solo los tests afectados
-(`_gate_registro`: incremental o completa según el diff); el registro corre
-la suite completa sobre el head exacto. Ya no hay gate post-merge: main queda
-protegido por la completa del registro.
-
-Sin duplicados: encolar dos veces el mismo (sha, etapa) devuelve el pedido
-existente. El cache por arbol (`_verdes`) y `_via_sin_regate` responden antes
-de encolar (eso lo decide cada llamador, no la cola).
-
-Turno unico (SUITE-UNA-VEZ, dueño M-121/M-122): la suite completa la corre
-solo el gate, una vez por arbol. `con_turno` (al final del modulo) es el
-tope unico del drenador; `reclamar_turno` es el guard que rechaza la suite
-manual sin marca de hija.
-
-Un pedido a medio correr con dueno muerto queda `interrumpido` y al
-reiniciar se re-encola una sola vez.
-
-Solo stdlib en este modulo; el trabajo pesado (suites, recibos, merges) vive
-en `dw/` y se importa tarde para no cargar el nucleo en caliente.
+Turno unico (SUITE-UNA-VEZ, M-121/M-122): la completa la corre solo el gate,
+una vez por arbol; `con_turno` es el tope unico, `reclamar_turno` el guard de
+la suite manual. Un pedido con dueno muerto queda `interrumpido` y se
+re-encola una sola vez. Solo stdlib aqui; `dw/` se importa tarde.
 """
 from __future__ import annotations
 
@@ -44,6 +28,7 @@ import contextlib
 import fcntl
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import threading
@@ -129,12 +114,9 @@ def _ruta_drenador(gestion: str) -> str:
 
 @contextlib.contextmanager
 def _drenador(gestion: str):
-    """Candado exclusivo de drenado de la cola (flock no bloqueante).
-
-    Un solo proceso drena por gestion: el worker oficial y un `avanzar` a mano
-    compiten por el mismo archivo, sin flag ni variable para saltarselo. Quien
-    pierde la carrera no reclama nada: `avanzar` sale en el acto con el pid del
-    dueno en una linea visible. El flock se suelta solo si el dueno muere.
+    """Candado exclusivo de drenado (flock no bloqueante): un solo drenador por
+    gestion, sin flag que lo salte. Quien pierde no reclama y sale con el pid
+    del dueno; el flock se suelta solo si el dueno muere.
     """
     _sesiones(gestion)
     descriptor = os.open(_ruta_drenador(gestion), os.O_RDWR | os.O_CREAT, 0o644)
@@ -202,7 +184,21 @@ def encolar(project: str, *, sha: str, tipo: str, ticket: str | None = None,
         pedido.update(carga)
         pedidos.append(pedido)
         _escribir(gest, pedidos)
-        return pedido
+    _despertar(gest)
+    return pedido
+
+
+def _despertar(gestion: str) -> None:
+    """Drena apenas se encola, en un hilo del proceso; sin segundo drenador.
+
+    El `flock` de `_drenador` decide: si ya hay un drenador vivo, este hilo no
+    reclama nada y sale. No se lanza ningún proceso de fondo nuevo.
+    """
+    with _drenador(gestion) as dueno:
+        if dueno is None:
+            return
+    threading.Thread(target=avanzar, args=(gestion,), daemon=True,
+                     name="gate-al-encolar").start()
 
 
 class _RegatePendiente(Exception):
@@ -258,12 +254,7 @@ def _reclamar(gestion: str) -> dict | None:
         if not vivos:
             return None
         elegido = vivos[0]
-        ahora = time.time()
         elegido["estado"] = "corriendo"
-        elegido["inicio_ts"] = ahora
-        elegido["inicio"] = _ahora_iso()
-        elegido["dueno"] = os.getpid()
-        elegido["espera_s"] = round(ahora - elegido.get("encolado_ts", ahora), 2)
         _escribir(gestion, pedidos)
         return dict(elegido)
 
@@ -381,7 +372,12 @@ def reclamar_huerfanos(gestion: str) -> list:
             _escribir(gestion, pedidos)
     for pid, _ in hechos:
         original = next((p for p in _leer(gestion) if p.get("id") == pid), None)
-        if original is not None and not original.get("reencolado"):
+        if original is None:
+            continue
+        if original.get("reencolado"):
+            _avisar(original.get("root") or "", original, "interrumpido",
+                    original.get("sha") or "", original.get("motivo") or "muerto")
+        else:
             nuevo = _reencolar(gestion, original)
             hechos.append((nuevo["id"], "encolado"))
     return hechos
@@ -565,7 +561,8 @@ def soltar_turno() -> None:
         liberar_turno(indice, directorio)
 
 
-def _avisar(root: str, pedido: dict, estado: str, sha: str) -> str | None:
+def _avisar(root: str, pedido: dict, estado: str, sha: str,
+            causa: str = "") -> str | None:
     """[aviso] al PM dueno con el id, el veredicto y el SHA (best-effort)."""
     if estado == "ok" and pedido.get("tipo") != "merge" and not pedido.get("excepcion"): return None  # AVISO-ACCIONABLE
     quien = pedido.get("quien")
@@ -576,6 +573,8 @@ def _avisar(root: str, pedido: dict, estado: str, sha: str) -> str | None:
     ticket_txt = f" {pedido['ticket']}" if pedido.get("ticket") else ""
     texto = (f"[aviso] gate {pedido['id']} {estado}{pr_txt}{ticket_txt}: "
              f"{pedido.get('tipo')} sobre {sha[:12]}")
+    if causa:
+        texto += f" ({causa})"
     try:
         return inbox.send(root, quien, "gate-cola", texto)
     except Exception as exc:
@@ -585,13 +584,8 @@ def _avisar(root: str, pedido: dict, estado: str, sha: str) -> str | None:
 
 
 def _ejecutar_entrega(pedido: dict) -> tuple:
-    """Gate de entrega + recibo (dw.entrega): incremental o completo según el diff.
-
-    GATE-DOS-NIVELES: la entrega usa `_gate_registro` (solo los tests
-    afectados; completa si toca COMPARTIDOS o no-.py). La fila dice
-    `modo: incremental` y los `modulos`, o `modo: completa` con el motivo.
-    Rojo/tope del gate no escriben recibo; un fallo al completar (HEAD movido)
-    es error, no rojo: el gate ya paso.
+    """Entrega + recibo: `_gate_registro`, incremental según el diff. Rojo/tope
+    no escriben recibo; fallar al completar (HEAD movido) es error, no rojo.
     """
     from dw import gate as dw_gate
     from dw import entrega as dw_entrega
@@ -715,11 +709,9 @@ def _ejecutar(pedido: dict) -> tuple:
         return "error", str(exc).strip().splitlines()[0] if str(exc).strip() else "error"
 
 
-# COSTO-RECURSOS Parte 2: `gates.jsonl` lo escribe dw.origen, pero la suite la
-# corre este proceso. El escritor unico se decora una vez; el baseline por hilo
-# evita medir dos pedidos concurrentes juntos (dos getrusage, best-effort).
-_RECURSOS = threading.local()
-_REGISTRADOR_INSTALADO = False
+# COSTO-RECURSOS Parte 2: la mide el hijo, un pedido por proceso. Sin
+# `threading.local` ni flag de instalación: el baseline es del proceso.
+_MEDICION: tuple = (None, 0.0)
 
 
 def _rss_mb(maxrss: float, plataforma: str) -> float:
@@ -756,44 +748,33 @@ def _con_recursos(fila: dict, antes, inicio: float) -> dict:
 
 
 def _instalar_registrador() -> None:
-    """Decora una sola vez el escritor unico de `gates.jsonl`."""
-    global _REGISTRADOR_INSTALADO
-    if _REGISTRADOR_INSTALADO:
-        return
+    """El hijo decora el escritor de `gates.jsonl` con su propio baseline."""
+    global _MEDICION
+    _MEDICION = _uso_children(), time.monotonic()
     from dw import origen
     original = origen._registrar_gate
+    if getattr(original, "_medido", False): return
 
-    def _escribir(project: str, fila: dict) -> None:
-        _con_recursos(fila, getattr(_RECURSOS, "antes", None),
-                      getattr(_RECURSOS, "inicio", 0.0))
+    def _escribir_fila(project: str, fila: dict) -> None:
+        _con_recursos(fila, *_MEDICION)
         original(project, fila)
-
+    _escribir_fila._medido = True
     for nombre, modulo in list(sys.modules.items()):
         if nombre.startswith("dw.") and getattr(modulo, "_registrar_gate", None) is original:
-            modulo._registrar_gate = _escribir
-    _REGISTRADOR_INSTALADO = True
+            modulo._registrar_gate = _escribir_fila
 
 
-def _ejecutar_con_turno(pedido: dict, arranque=None) -> tuple:
-    """Un pedido corre con un turno del tope unico (nunca dos suites a la vez)."""
+def _ejecutar_medido(pedido: dict) -> tuple:
+    """Un pedido corre en este proceso (hijo) con un turno del tope unico."""
     with con_turno():
         _instalar_registrador()
-        _RECURSOS.antes, _RECURSOS.inicio = _uso_children(), time.monotonic()
-        if arranque is not None: arranque.set()
-        try:
-            return _ejecutar(pedido)
-        finally:
-            _RECURSOS.antes = None
+        return _ejecutar(pedido)
 
 
 # FONDO-RECARGA (R2): foto del HEAD al importar; `drenar` la compara antes de
 # cada lote, sin execv ni recarga a mitad de un gate (launchd relanza en <=120 s).
 def _head_skill_instalada() -> str | None:
-    """HEAD de la skill instalada ahora; None si no se puede leer.
-
-    Sin procesos: `avanzar` corre en tests unitarios, donde el protocolo
-    prohibe lanzar git. Lee `.git/HEAD` (y su ref) con stdlib.
-    """
+    """HEAD de la skill instalada; lee `.git/HEAD` con stdlib, sin lanzar git."""
     try:
         import install
         raiz = Path(str(install.skill_dir()))
@@ -817,56 +798,60 @@ def _head_skill_instalada() -> str | None:
 _HEAD_SKILL_IMPORT = _head_skill_instalada()
 
 
-def _correr(lote: list[tuple[str, dict]]) -> list:
-    pedidos = [p for _, p in lote]
-    arranque = threading.Event()
-    with concurrent.futures.ThreadPoolExecutor(max_workers=len(pedidos)) as pool:
-        primero = pool.submit(_ejecutar_con_turno, pedidos[0], arranque)
-        arranque.wait()
-        resto = [pool.submit(_ejecutar_con_turno, p) for p in pedidos[1:]]
-        resultados = [primero.result()] + [f.result() for f in resto]
-    hechos = []
-    for (g, pedido), (estado, detalle) in zip(lote, resultados):
-        final = _terminar(g, pedido["id"], estado,
-                          {"detalle": detalle} if detalle else None)
-        if pedido.get("root"):
-            _avisar(pedido["root"], pedido, estado, pedido.get("sha") or "")
-        hechos.append((pedido["id"], (final or {}).get("estado", estado)))
-    return hechos
+def _correr_hijo(gestion: str, pedido: dict) -> tuple:
+    """Lanza `ejecutar <gestion> <id>` y cosecha (estado, detalle); nunca corre la suite."""
+    proc = subprocess.Popen([sys.executable, os.path.abspath(__file__),
+                             "ejecutar", gestion, pedido["id"]])
+    proc.wait()
+    ruta = os.path.join(_sesiones(gestion), f"gate-resultado-{pedido['id']}.json")
+    try:
+        with open(ruta, encoding="utf-8") as f: res = json.load(f)
+        return res["estado"], res.get("detalle", "")
+    except (OSError, ValueError, KeyError) as exc:
+        return "error", f"hijo {proc.pid}: {exc}"
 
 
-def _reclamar_lote(gestion: str, tope: int) -> list:
-    reclamar_huerfanos(gestion)
-    return [(gestion, p) for _ in range(tope)
-            if (p := _reclamar(gestion)) is not None]
+def _ejecutar_hijo(gestion: str, pedido_id: str) -> None:
+    """Hijo: toma turno, fija `inicio` y corre la suite; deja el veredicto."""
+    with con_turno():
+        ahora = time.time()
+        with _bloqueo(gestion):
+            pedidos = _leer(gestion)
+            for p in pedidos:
+                if p.get("id") == pedido_id:
+                    p.update(dueno=os.getpid(), inicio=_ahora_iso(), inicio_ts=ahora,
+                             espera_s=round(ahora - p.get("encolado_ts", ahora), 2))
+                    pedido = dict(p)
+                    break
+            else:
+                pedido = None
+            _escribir(gestion, pedidos)
+        _instalar_registrador()
+        estado, detalle = _ejecutar(pedido) if pedido else ("error", "pedido ausente")
+    ruta = os.path.join(_sesiones(gestion), f"gate-resultado-{pedido_id}.json")
+    with open(ruta, "w", encoding="utf-8") as f:
+        json.dump({"estado": estado, "detalle": detalle}, f)
 
 
 def drenar(gestiones: list[str]) -> list:
-    """Un lote comun por ronda; las suites corren con los drenadores tomados."""
+    """Drena en continuo: un hijo por pedido, sin barrera entre pedidos."""
     import barrido
     import umbrales
-    try:
-        intervalo = max(0.05, float(umbrales.leer().get("vigia_intervalo_s", 5)))
-    except (TypeError, ValueError):
-        intervalo = 5.0
+    try: intervalo = max(0.05, float(umbrales.leer().get("vigia_intervalo_s", 5)))
+    except (TypeError, ValueError): intervalo = 5.0
     hechos, vigias = [], []
     for g in gestiones:
         parar = threading.Event()
-
-        def _vigia(gestion=g, parar=parar):
+        def _vigia(gestion=g):
             while not parar.wait(intervalo):
-                try:
-                    barrido.muestrear(gestion)
-                except Exception as exc:
-                    print(f"[vigía] muestreo falló: {exc}", file=sys.stderr)
-
-        hilo = threading.Thread(target=_vigia, name="vigia-memoria", daemon=True)
+                try: barrido.muestrear(gestion)
+                except Exception as exc: print(f"[vigía] muestreo falló: {exc}", file=sys.stderr)
+        hilo = threading.Thread(target=_vigia, daemon=True)
         hilo.start()
         vigias.append((parar, hilo))
     with contextlib.ExitStack() as pila:
         for parar, hilo in vigias:
-            pila.callback(hilo.join, intervalo)
-            pila.callback(parar.set)
+            pila.callback(hilo.join, intervalo); pila.callback(parar.set)
         if any(pila.enter_context(_drenador(g)) is None for g in gestiones):
             return hechos
         ruta = os.path.join(gestiones[0], ".sesiones", "gate-turno-rota.json")
@@ -874,31 +859,41 @@ def drenar(gestiones: list[str]) -> list:
         with contextlib.suppress(OSError, ValueError, TypeError, AttributeError):
             with open(ruta, encoding="utf-8") as f:
                 inicio = int(json.load(f).get("vuelta", 0))
-        n, vuelta = _concurrencia(), 0
-        while True:
-            colas = {g: _leer(g) for g in gestiones}
-            pend = [g for g in gestiones if any(p["estado"] == "encolado" for p in colas[g])]
-            if not pend: break
-            actual = _head_skill_instalada()
-            if (_HEAD_SKILL_IMPORT is not None and actual is not None
-                    and actual != _HEAD_SKILL_IMPORT):
-                break
-            orden = sorted(pend, key=lambda g: (
-                any(p["estado"] == "corriendo" for p in colas[g]),
-                (gestiones.index(g) - inicio - vuelta) % len(gestiones)))
-            lote = []
-            for g in orden:
-                if len(lote) >= n: break
-                try:
-                    lote.extend(_reclamar_lote(g, max(1, n // len(pend))))
-                except Exception as exc:
-                    print(f"aviso: no se pudo drenar la cola de {g}: {exc}", file=sys.stderr)
-            if not lote: break
-            try:
-                hechos.extend(_correr(lote))
-            except Exception as exc:
-                print(f"aviso: no se pudo correr el lote: {exc}", file=sys.stderr)
-            vuelta += 1
+        n, vuelta, fallidas = _concurrencia(), 0, set()
+        for g in gestiones: reclamar_huerfanos(g)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=n) as pool:
+            futuros = {}
+            while True:
+                colas = {g: _leer(g) for g in gestiones}
+                actual = _head_skill_instalada()
+                if (_HEAD_SKILL_IMPORT is not None and actual is not None
+                        and actual != _HEAD_SKILL_IMPORT): break
+                while len(futuros) < n:
+                    pend = [g for g in gestiones if g not in fallidas
+                            and any(p["estado"] == "encolado" for p in colas[g])]
+                    if not pend: break
+                    g = sorted(pend, key=lambda x: (
+                        any(p["estado"] == "corriendo" for p in colas[x]),
+                        (gestiones.index(x) - inicio - vuelta) % len(gestiones)))[0]
+                    try: pedido = _reclamar(g)
+                    except Exception as exc:
+                        fallidas.add(g)
+                        print(f"aviso: no se pudo drenar la cola de {g}: {exc}", file=sys.stderr)
+                        continue
+                    if pedido is None: break
+                    futuros[pool.submit(_correr_hijo, g, pedido)] = (g, pedido)
+                    vuelta += 1
+                if not futuros: break
+                listos, _ = concurrent.futures.wait(futuros, 0.05, concurrent.futures.FIRST_COMPLETED)
+                for futuro in listos:
+                    g, pedido = futuros.pop(futuro)
+                    try: estado, detalle = futuro.result()
+                    except Exception as exc: estado, detalle = "error", str(exc)
+                    final = _terminar(g, pedido["id"], estado,
+                                      {"detalle": detalle} if detalle else None)
+                    if pedido.get("root"):
+                        _avisar(pedido["root"], pedido, estado, pedido.get("sha") or "")
+                    hechos.append((pedido["id"], (final or {}).get("estado", estado)))
         with contextlib.suppress(OSError):
             with open(ruta, "w", encoding="utf-8") as f:
                 json.dump({"vuelta": inicio + 1}, f)
@@ -911,8 +906,12 @@ def avanzar(gestion: str) -> list:
 
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
+    if len(argv) == 3 and argv[0] == "ejecutar":
+        _ejecutar_hijo(argv[1], argv[2])
+        return 0
     if len(argv) != 2 or argv[0] != "avanzar":
-        print("uso: gate_cola.py avanzar <gestion>", file=sys.stderr)
+        print("uso: gate_cola.py avanzar <gestion> | ejecutar <gestion> <id>",
+              file=sys.stderr)
         return 2
     for pid, estado in avanzar(argv[1]):
         print(f"{pid} {estado}")
