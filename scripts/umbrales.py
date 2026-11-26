@@ -62,6 +62,15 @@ barrido_cuota_minima_s = 60
 arranque_espera_s = 60
 arranque_poll_s = 2
 
+# ANCLA-CON-PENDIENTES (D4, decision del dueno 2026-11-26): tope de tiempo
+# para calcular el bloque de pendientes que `relay ancla` agrega al ancla.
+# El VALOR lo fija el dueno: el dev deja solo el nombre, sin inventar numero.
+# `None` = sin tope acordado todavia (sin deadline activo); el PO lleva la
+# constante al dueno y la completa cuando decida el valor. Fuera de
+# POR_DEFECTO por el mismo candado que las constantes de maquina: ese dict
+# es la lista exacta de defaults historicos y test_umbrales lo compara literal.
+pendientes_tope_s = None
+
 # Defaults globales = valores historicos (no cambiar sin decision del dueno).
 POR_DEFECTO: dict[str, float] = {
     # Espera ante sesion ocupada por harness (el dueno: claude 10, resto 30).
