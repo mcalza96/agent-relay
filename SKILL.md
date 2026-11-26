@@ -1,7 +1,7 @@
 ---
 name: scrum-kanban-agents
 description: "Agent Relay coordina entregas de software entre agentes dev, PM y PO: tickets, worktrees aislados, verificación de commits, PR, revisión humana en localhost y cierre comprobado tras el merge. Úsala para trabajo de desarrollo que requiere coordinación entre sesiones o agentes."
-license: MIT
+license: AGPL-3.0-only
 metadata:
   version: 0.10.0
   tags: [scrum, kanban, pm, agents, verification, delegation, evaluation]
