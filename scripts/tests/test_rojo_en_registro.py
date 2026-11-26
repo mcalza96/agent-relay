@@ -98,9 +98,7 @@ class RojoEnRegistroTest(unittest.TestCase):
         self.envs.append(extra_env)
         if preparar is not None:
             preparar(str(self.temporal))
-        if self.salida_acotada:
-            sys.stdout.write(self.salida_acotada)
-        return self.codigo
+        return self.codigo, self.salida_acotada
 
     def rojo(self, **kwargs):
         return dw_gate._rojo_sin_fix("proyecto", BASE, HEAD, **kwargs)
