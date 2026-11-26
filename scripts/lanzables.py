@@ -83,9 +83,20 @@ def _integrados_en_linea(root: str, tickets, lineas) -> set[str]:
 
 
 def _lanzables_y_oportunidades_datos(filas: list[tuple[str, str, list[str]]],
-                                     root: str | None = None, lineas=()):
-    """Mapa comun de tickets: por_ticket + cerrados (filas closed y integrados en línea)."""
+                                     root: str | None = None, lineas=(),
+                                     *, entry: dict | None = None,
+                                     gestion: str | None = None):
+    """Mapa comun de tickets: por_ticket + cerrados (filas closed y integrados en línea).
+
+    PREDECESOR-EN-LINEA: el conjunto `cerrados` se amplía solo con los
+    predecesores integrados en la línea abierta del pedido que se lanza; en otra
+    línea o sin línea rige la regla de hoy.
+    """
     from inbox import _empieza, _estado  # perezoso: inbox importa lanzables
+    if gestion is not None:
+        root = os.path.join(gestion, "inbox")
+    if entry is not None:
+        lineas = [entry["linea"]] if entry.get("linea") else []
     por_ticket: dict[str, list] = {}
     for epic, ticket, celdas in filas:
         por_ticket.setdefault(ticket, []).append((epic, celdas))
