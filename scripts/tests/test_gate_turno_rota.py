@@ -42,6 +42,16 @@ class TurnoRotaBase(unittest.TestCase):
             self.gestiones[letra] = str(ges)
         self.orden, self.activos, self.pico = [], [0], [0]
         self.cerrojo = threading.Lock()
+        # Un pedido corre en un hijo; el unitario dobla el lanzador para que
+        # el doble de `_ejecutar` se corra en este proceso, sin subprocess.
+        self._hijo = mock.patch.object(
+            gate_cola, "_correr_hijo",
+            side_effect=lambda g, p: gate_cola._ejecutar(p))
+        self._hijo.start()
+        self.addCleanup(self._hijo.stop)
+        self._despierta = mock.patch.object(gate_cola, "_despertar", lambda g: None)
+        self._despierta.start()
+        self.addCleanup(self._despierta.stop)
 
     def encolar(self, letra, n, tag=""):
         for i in range(n):

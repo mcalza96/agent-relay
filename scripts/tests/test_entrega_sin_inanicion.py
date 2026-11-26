@@ -36,6 +36,11 @@ class EntregaSinInanicionTest(unittest.TestCase):
         entorno = mock.patch.dict(os.environ, {"AGENT_RELAY_DIR": self.dir_cfg})
         entorno.start()
         self.addCleanup(entorno.stop)
+        # Estos candados solo miden prioridad: `encolar` no debe arrancar un
+        # drenaje en segundo plano que cambie las filas bajo el test.
+        self._despierta = mock.patch.object(gate_cola, "_despertar", lambda g: None)
+        self._despierta.start()
+        self.addCleanup(self._despierta.stop)
 
     def config(self, texto):
         os.makedirs(self.dir_cfg, exist_ok=True)
