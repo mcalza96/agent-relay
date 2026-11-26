@@ -135,10 +135,12 @@ class ZombisPtyTest(unittest.TestCase):
     def test_espera_la_ventana_y_reinicia(self):
         """Con zombis altos y un vivo que termina, pilla la ventana (cada 5 s)
         y reinicia en el mismo barrido."""
-        p = self.doble(zombis=2, vivo_s=2)
+        # Topes cortos por parámetro: los defaults de producción (5 s / 45 s)
+        # no se tocan; el vivo termina rápido y la ventana se sondea rápido.
+        p = self.doble(zombis=2, vivo_s=0.05)
         lines = puerto_opencode.vigilar_pty(self.project, descubrir=lambda: [p.pid],
-                                 tope_zombis=2, espera_s=0.5,
-                                 tope_espera_s=10)
+                                 tope_zombis=2, espera_s=0.01,
+                                 tope_espera_s=1)
         self.assertEqual(len(lines), 1)
         self.assertIn("reiniciado", lines[0])
         p.wait(timeout=10)
