@@ -171,5 +171,26 @@ class ResultadoUnicoTest(unittest.TestCase):
         self.assertEqual(barrido._gate_resumen(str(self.proyecto), 7, "H"), "gate ok 3/0/0")
 
 
+class AdapterCreaDirectorioTest(unittest.TestCase):
+    def test_junit_en_directorio_inexistente_se_escribe(self):
+        """Rojo sin el fix: el checkout temporal del gate no trae `reports/` y todo
+        gate incremental salía `sin-resultados` (G-653 a G-656, 2026-11-26)."""
+        import contextlib
+        import importlib.util
+        adapter = Path(__file__).resolve().parents[2] / "adapters" / "gate" / "python_unittest.py"
+        spec = importlib.util.spec_from_file_location("adapter_python_unittest", adapter)
+        modulo = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(modulo)
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "tests").mkdir()
+            Path(tmp, "tests", "test_gru_uno.py").write_text(
+                "import unittest\nclass T(unittest.TestCase):\n    def test_a(self): pass\n")
+            junit = str(Path(tmp, "reports", "junit.xml"))
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                rc = modulo._main(["correr", "--junit", junit, "--", "discover", "-s", str(Path(tmp, "tests"))])
+            self.assertEqual(rc, 0)
+            self.assertIn('tests="1"', Path(junit).read_text())
+
+
 if __name__ == "__main__":
     unittest.main()

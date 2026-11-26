@@ -70,6 +70,7 @@ class _Resultado(unittest.TextTestResult):
                           errors=str(len(self.errors)),
                           skipped=str(len(self.skipped)))
         raiz.extend(self.casos)
+        os.makedirs(os.path.dirname(ruta) or ".", exist_ok=True)  # el checkout del gate no trae reports/
         ET.ElementTree(raiz).write(ruta, encoding="utf-8", xml_declaration=True)
 
     startTest = _comenzar
