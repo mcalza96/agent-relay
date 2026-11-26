@@ -126,6 +126,19 @@ class LanzablesTest(unittest.TestCase):
         self.delivery("ped-b", pr=77, integrada=True)
         self.assertIsNone(self.motivos()["QQ-A"])
 
+    def test_linea_abierta_ya_entera_en_main_no_frena(self):
+        # LINEA-EN-MAIN (2026-11-26): las PRs mergeadas a mano dejaban la línea open
+        # y bloqueaban 6 tickets por solape; una línea ya en main no frena.
+        from unittest import mock
+        self.status_filas([self.fila("QQ-A"), self.fila("QQ-B")])
+        for t in ("QQ-A", "QQ-B"):
+            self.ticket(t, ["scripts/a.py"])
+        self.linea("l-b")
+        self.lanzamiento("ped-b", ticket="QQ-B", linea="l-b")
+        self.delivery("ped-b")
+        with mock.patch.object(inbox, "_linea_en_main", return_value="f" * 40):
+            self.assertIsNone(self.motivos()["QQ-A"])
+
     # --- resto de razones: igual que antes, 1:1 ---
 
     def test_dependencia_abierta_bloquea_y_cierra_desbloquea(self):

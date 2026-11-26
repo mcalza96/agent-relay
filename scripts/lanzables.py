@@ -191,13 +191,15 @@ def _evaluar_sin_cupo(gestion: str) -> list[dict]:
 
 def _evaluar_con_indice(gestion: str, indice) -> list[dict]:
     """El cuerpo de `_evaluar_sin_cupo` sobre el índice ya construido."""
-    from inbox import (_empieza, _estado, _filas_status, _lineas_abiertas,
+    from inbox import (_empieza, _estado, _filas_status, _linea_en_main, _lineas_abiertas,
                        mailboxes)  # perezoso: inbox importa lanzables
     from pr_watch import pedidos_vivos_por_linea  # perezoso: pr_watch importa inbox, que importa lanzables
     root = os.path.join(gestion, "inbox")
     filas = _filas_status(gestion)
     repo, topes = _topes_de(gestion)
-    lineas_abiertas = _lineas_abiertas(root)
+    # LINEA-EN-MAIN (dueño 2026-11-26): una línea ya entera en main no bloquea; su cierre físico es aviso aparte.
+    lineas_abiertas = [ln for ln in _lineas_abiertas(root)
+                       if not _linea_en_main(ln.get("project") or "", ln.get("branch") or "", ln.get("base"))]
     por_ticket, cerrados = _lanzables_y_oportunidades_datos(
         filas, root, [ln.get("linea") for ln in lineas_abiertas], indice=indice)
     pms = sorted(p for p in set(mailboxes(root)) | set(pm_sessions.registry(root))
