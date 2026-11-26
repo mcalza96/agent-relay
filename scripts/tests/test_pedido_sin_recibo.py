@@ -122,7 +122,7 @@ class PedidoSinReciboTest(unittest.TestCase):
         self.sesiones_vivas.add(sesion)  # claim/proceso/worktree observado por el cupo
         self.assertEqual([e["id"] for e in self.vivos_por_linea().get("x", [])], ["ped-vivo"])
         self.assertEqual(self.motivos()["QQ-NUEVO"],
-                         "solapa con QQ-VIEJO en línea abierta")
+                         "espera a QQ-VIEJO en la línea x")
 
     # --- candado 3: lineas_quietas usa la misma unión ---
 
@@ -145,7 +145,7 @@ class PedidoSinReciboTest(unittest.TestCase):
         self.lanzamiento("ped-entregado")
         self.recibo("ped-entregado", "delivered")
         self.assertEqual(self.motivos()["QQ-NUEVO"],
-                         "solapa con QQ-VIEJO en línea abierta")
+                         "espera a QQ-VIEJO en la línea x")
 
 
 if __name__ == "__main__":

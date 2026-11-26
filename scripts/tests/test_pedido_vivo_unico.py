@@ -136,7 +136,7 @@ class PedidoVivoUnicoTest(unittest.TestCase):
         self.assertEqual([e["id"] for e in self.vivos_por_linea().get("x", [])],
                          ["ped-naciendo"])
         self.assertEqual(self.motivos()["QQ-NUEVO"],
-                         "solapa con QQ-VIEJO en línea abierta")
+                         "espera a QQ-VIEJO en la línea x")
 
     # --- el predicado único sigue con lo demás igual ---
 
@@ -147,14 +147,14 @@ class PedidoVivoUnicoTest(unittest.TestCase):
         self.assertEqual([e["id"] for e in self.vivos_por_linea().get("x", [])],
                          ["ped-vivo"])
         self.assertEqual(self.motivos()["QQ-NUEVO"],
-                         "solapa con QQ-VIEJO en línea abierta")
+                         "espera a QQ-VIEJO en la línea x")
 
     def test_recibo_no_final_sigue_bloqueando(self):
         self.escenario()
         self.lanzamiento("ped-entregado")
         self.recibo("ped-entregado", "delivered")
         self.assertEqual(self.motivos()["QQ-NUEVO"],
-                         "solapa con QQ-VIEJO en línea abierta")
+                         "espera a QQ-VIEJO en la línea x")
 
     def test_un_solo_criterio_en_el_codigo(self):
         """Regla de vida única: pr_watch no vuelve a mirar `directory`."""
