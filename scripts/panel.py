@@ -287,7 +287,7 @@ def _bloque_flujo(foto) -> list[str]:
     filas.append(_fila("devueltas",
                        _celda(foto, "gates", uno["devoluciones"]["total"], "1h"),
                        _celda(foto, "gates", hoy["devoluciones"]["total"], "hoy")))
-    for causa in pulso.CAUSAS[:2]:
+    for causa in pulso.CAUSAS_FLUJO:
         filas.append(_fila(" " + causa,
                            _celda(foto, "gates", uno["devoluciones"]["por_causa"][causa], "1h"),
                            _celda(foto, "gates", hoy["devoluciones"]["por_causa"][causa], "hoy")))
@@ -309,22 +309,30 @@ def _bloque_gate(foto) -> list[str]:
                           ("cache", "cache")):
         filas.append(_fila(titulo, _celda(foto, "gates", uno[clave], "1h"),
                            _celda(foto, "gates", hoy[clave], "hoy")))
+    flujo_uno = foto["ventanas"]["1h"]["flujo"]["devoluciones"]["por_causa"]
+    flujo_hoy = foto["ventanas"]["hoy"]["flujo"]["devoluciones"]["por_causa"]
+    for causa in pulso.CAUSAS_GATE:
+        filas.append(_fila(causa,
+                           _celda(foto, "gates", flujo_uno[causa], "1h"),
+                           _celda(foto, "gates", flujo_hoy[causa], "hoy")))
     return filas
 
 
 def _bloque_devs(foto) -> list[str]:
     carga = foto["ahora"]["carga"]
     uno, hoy = (foto["ventanas"][v]["devs"] for v in ("1h", "hoy"))
-    filas = [_fila("DEVS", "1h", "hoy")]
-    for titulo, clave in (("vivos", "devs"), ("suites", "suites"),
-                          ("carga 1m", "carga_1m")):
-        filas.append(_fila(titulo, "—", _celda(foto, "carga", carga[clave], "hoy")))
+    ahora = (f"AHORA  vivos {_dato_carga(carga['devs'])} · "
+             f"suites {_dato_carga(carga['suites'])} · "
+             f"carga {_dato_carga(carga['carga_1m'])}")
+    filas = [ahora, _fila("DEVS", "1h", "hoy")]
     filas.append(_fila("sesiones", _celda(foto, "metricas", uno["sesiones"], "1h"),
                        _celda(foto, "metricas", hoy["sesiones"], "hoy")))
     filas.append(_fila("dur p50", _dur(uno["duracion"]["p50"]),
                        _dur(hoy["duracion"]["p50"])))
     for modelo, cuenta in list(hoy["modelos"].items())[:2]:
-        filas.append(_fila(modelo[:11], "—", _celda(foto, "metricas", cuenta, "hoy")))
+        filas.append(_fila(modelo[:11],
+                           _celda(foto, "metricas", uno["modelos"].get(modelo), "1h"),
+                           _celda(foto, "metricas", cuenta, "hoy")))
     filas.append("one-shot   CIEGO (T-ONE-SHOT-2)")
     return filas
 

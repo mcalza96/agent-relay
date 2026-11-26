@@ -1,20 +1,8 @@
-"""Puerto opencode: las primitivas de vigilancia contra la base real (paso 3).
+"""Puerto opencode: primitivas de vigilancia contra su base y CLI.
 
-El nucleo (`scripts/vigilar.py`) decide la politica; este adapter solo la
-ejecuta contra la base de opencode y su CLI. `lanzar` esta verificado;
-`instalar_guard` queda `pendiente GUARD-PUERTO` (no se implementa aqui) y
-falla como no soportado, igual que cualquier capacidad no verificada.
-
-Lecturas abren la base en modo solo-lectura; las escrituras van por el CLI
-(`session.prompt`, `session.interrupt`, `session.form.list`,
-`session.form.cancel`, `session.delete`). `enviar` nunca interfiere un
-turno en curso: ante ocupada levanta `SesionOcupada`. La muerte la informa
-el adapter: sin fila (o archivada) es `muerta`.
-
-`ultimo_turno` devuelve prompt, herramientas, shell y cuando (mas identidad
-para el buzón). `preguntas` trae solo forms `metadata.kind == question`.
-
-`crear` acepta dobles (`db_path`, `ejecutar`, `borrar_fn`) para los tests.
+`instalar_guard` queda `pendiente GUARD-PUERTO`; lecturas en solo-lectura,
+escrituras por CLI (`session.prompt`, `session.interrupt`, `session.form.*`,
+`session.delete`). `crear` acepta dobles (`db_path`, `ejecutar`, `borrar_fn`).
 """
 from __future__ import annotations
 
@@ -26,7 +14,6 @@ import os
 import re
 import shutil
 import signal
-import shutil
 import sqlite3
 import subprocess
 import sys
@@ -43,7 +30,7 @@ import roles  # noqa: E402
 import umbrales  # noqa: E402
 import wake_nucleo  # noqa: E402
 
-CAPACIDADES = puerto.matriz(
+MATRIZ = puerto.matriz(
     {puerto.GUARD: "GUARD-PUERTO",
      puerto.ENTORNO: "HARNESS-MATRIZ-F2", puerto.PERMISOS_RESUME: "HARNESS-MATRIZ-F2",
      puerto.MODELO_POR_ROL: "HARNESS-MATRIZ-F2", puerto.CUOTA: "HARNESS-MATRIZ-F2",
@@ -51,10 +38,11 @@ CAPACIDADES = puerto.matriz(
     "scripts/tests/test_harness_contrato.py::ContratoParametrizadoTest (opencode, dobles)")
 # MCP-HUERFANOS: `liberar` verificado aparte (D-41: fuera del string
 # compartido de matriz para no marcar como modificadas las demás capacidades).
-CAPACIDADES[puerto.LIBERAR] = puerto.estado_verificado(
+MATRIZ[puerto.LIBERAR] = puerto.estado_verificado(
     puerto.FECHA_EVIDENCIA,
     "scripts/tests/test_mcp_huerfanos.py (opencode, dobles) + "
     "reporte MCP-HUERFANOS (runtime 2026-11-24)")
+CAPACIDADES = puerto.verificadas(MATRIZ)
 # El núcleo se carga por ruta: el adapter no importa módulos de `scripts/`.
 def _archivo():
     ruta = os.path.normpath(os.path.join(
@@ -178,7 +166,7 @@ def _relevos_acreditados(root: str) -> dict:
 class Opencode(puerto.Harness):
     """Ejecuta el contrato contra la base y el CLI de opencode."""
 
-    CAPACIDADES = frozenset(k for k, v in CAPACIDADES.items() if v["estado"] == "verificado")
+    CAPACIDADES = CAPACIDADES
 
     # -- cuota ----------------------------------------------------------
     def cuota_agotada(self, salida: str, ahora=None):
@@ -214,7 +202,30 @@ class Opencode(puerto.Harness):
     def _api(self, operacion, sid=None, datos=None, params=None):
         if self._ejecutar is not None:
             return self._ejecutar(operacion, sid, datos, params)
-        return pm_sessions.api(_bin(), operacion, sid, datos, params)
+        try:
+            return pm_sessions.api(_bin(), operacion, sid, datos, params)
+        except KeyError as exc:
+            # M-2445: `session.interrupt` responde éxito sin el campo `data`.
+            # Es un éxito, no un error: devolver None conserva la semántica
+            # (`interrumpir` solo necesita que la llamada no haya fallado).
+            if operacion == "session.interrupt" and exc.args == ("data",):
+                return None
+            raise
+
+    def _humo_interrumpir(self, sid, api=None, estado=None, turno=None):
+        """M-2445: api sin KeyError('data') y runtime idle/interrupted."""
+        try:
+            (api or self._api)("session.interrupt", sid)
+            ok = True
+        except KeyError as exc:
+            if exc.args != ("data",):
+                raise
+            ok = False
+        e = (estado or self.estado)(sid)
+        r = (turno or self.ultimo_turno)(sid)
+        return {"api_sin_keyerror": ok,
+                "idle_interrumpida": e["estado"] == "inactiva"
+                and r.get("outcome") == "interrupted"}
 
     def _fila(self, sid: str):
         db = self._db()

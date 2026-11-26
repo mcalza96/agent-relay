@@ -69,6 +69,8 @@ def main(argv: list[str] | None = None) -> int:
                 parser.add_argument("--reporte", help="con --sin-merge: el reporte en gestión")
         elif action == "descartar":
             parser.add_argument("--motivo", required=True)
+            parser.add_argument("--detener", action="store_true",
+                                help="interrumpe la sesión del dev por el puerto antes de descartar")
     parser = sub.add_parser("aprobar", help="registra la firma propia sobre un HEAD exacto")
     parser.add_argument("root", help="directorio inbox, no su carpeta padre")
     parser.add_argument("--completo", action="store_true",
@@ -169,7 +171,7 @@ def main(argv: list[str] | None = None) -> int:
         elif args.action == "detener-preview":
             result = _preview.stop_preview(args.root, args.pid, args.puerto, args.motivo, args.por)
         elif args.action == "descartar":
-            result = _cierre.descartar(args.root, args.pedido, args.motivo, db)
+            result = _cierre.descartar(args.root, args.pedido, args.motivo, db, detener=args.detener)
         elif args.sin_merge:
             if not args.pedido or not args.reporte or args.integrado:
                 raise ValueError("--sin-merge exige --pedido y --reporte, y no lleva --integrado")

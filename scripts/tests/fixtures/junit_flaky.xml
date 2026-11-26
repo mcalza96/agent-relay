@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites tests="2" failures="1" errors="0" skipped="0">
+  <testsuite name="a.test.ts" tests="2" failures="1" errors="0" skipped="0" time="0.3">
+    <testcase classname="a.test.ts" name="pasa" time="0.1"/>
+    <testcase classname="a.test.ts" name="caso viejo" time="0.2">
+      <flakyFailure message="primer intento">reintentado</flakyFailure>
+      <failure message="boom">fallo conocido</failure>
+    </testcase>
+  </testsuite>
+</testsuites>

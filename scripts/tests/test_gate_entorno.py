@@ -35,8 +35,8 @@ class GateEntornoTest(unittest.TestCase):
                 return original(args, cwd, env, tope)
             out = io.StringIO()
             with patch.dict(os.environ, injected), patch.object(gate, "_correr_con_tope", side_effect=inspecciona), contextlib.redirect_stdout(out):
-                result = gate._correr_en_temporal(str(repo), head, "true")
-            self.assertEqual(result, 0)
+                codigo, salida = gate._correr_en_temporal(str(repo), head, "true")
+            self.assertEqual(codigo, 0)
             self.assertTrue(set(captured) <= set(gate.ENTORNO_SUITE) | {
                 "VERIFICAR_COMMIT_LOCK_DIR", "GATE_COLA_TURNO_HIJO"}, captured.keys())
             self.assertFalse(set(keys) & captured.keys())

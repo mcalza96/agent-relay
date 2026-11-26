@@ -122,7 +122,10 @@ def api(binary, operation, sid=None, data=None, params=None):
     result = subprocess.run(args, capture_output=True, text=True, timeout=30)
     if result.returncode:
         raise RuntimeError(f"{operation}: {result.stderr.strip() or result.returncode}")
-    return json.loads(result.stdout)["data"]
+    # M-2445 (HARNESS-MATRIZ-F2): `session.interrupt` responde éxito sin el
+    # campo `data`. Indexarlo levantaba KeyError('data') y convertía un éxito
+    # en fallo; las operaciones sin payload devuelven None.
+    return json.loads(result.stdout).get("data")
 
 
 def configure(db, root, pm, *, create, candidates, busy, adopt=None, replace=None):

@@ -1,15 +1,8 @@
-"""Puerto Claude Code: las primitivas de vigilancia contra el CLI.
+"""Puerto Claude Code: primitivas de vigilancia contra el CLI.
 
-El nucleo (`scripts/vigilar.py`) decide la politica; este adapter solo la
-ejecuta leyendo el transcript del CLI y mandando comandos al CLI
-(`claude stop`, `claude agents --json`, `claude rm`, `claude --bg`).
-Solo sesiones CLI: una sesion de app no se despierta ni se informa como
-viva (el driver ya se negaba ante ellas).
-
-Capacidades verificadas (PARIDAD-CLAUDE): basica, historial, interrumpir,
-preguntas (cancelar no soportado), borrar y lanzar. Guard completo pendiente.
-
-La muerte la informa el adapter. `crear` acepta dobles para los tests.
+Lee el transcript y manda comandos (`claude stop`, `agents --json`, `rm`, `--bg`).
+Solo sesiones CLI: una de app no se despierta ni se informa como viva.
+Capacidades PARIDAD-CLAUDE verificadas; guard pendiente. `crear` acepta dobles.
 """
 from __future__ import annotations
 
@@ -29,7 +22,7 @@ import harness as puerto  # noqa: E402
 import inbox  # noqa: E402
 import pm_sessions  # noqa: E402
 
-CAPACIDADES = puerto.matriz(
+MATRIZ = puerto.matriz(
     {puerto.GUARD: "GUARD-PUERTO",
      puerto.ENTORNO: "HARNESS-MATRIZ-F2", puerto.PERMISOS_RESUME: "HARNESS-MATRIZ-F2",
      puerto.MODELO_POR_ROL: "HARNESS-MATRIZ-F2", puerto.CUOTA: "HARNESS-MATRIZ-F2",
@@ -40,8 +33,9 @@ CAPACIDADES = puerto.matriz(
 # transcripts y nada relanza procesos al terminar; la regla por cwd del núcleo
 # cubre el retiro). `matriz` no tiene grafía para `no-soporta`, así que se
 # declara aquí con su motivo (D-41: verificado o no-soporta, nunca pendiente).
-CAPACIDADES[puerto.LIBERAR] = {"estado": "no-soporta",
-                               "motivo": "sin estado que relance procesos: la regla por cwd retira"}
+MATRIZ[puerto.LIBERAR] = {"estado": "no-soporta",
+                          "motivo": "sin estado que relance procesos: la regla por cwd retira"}
+CAPACIDADES = puerto.verificadas(MATRIZ)
 # El núcleo se carga por ruta: el adapter no importa módulos de `scripts/`.
 def _archivo():
     ruta = os.path.normpath(os.path.join(
@@ -311,7 +305,7 @@ def _datos_archivo(path: str, sid: str) -> dict:
 class Claude(puerto.Harness):
     """Ejecuta el contrato contra transcripts y CLI de Claude Code."""
 
-    CAPACIDADES = frozenset(k for k, v in CAPACIDADES.items() if v["estado"] == "verificado")
+    CAPACIDADES = CAPACIDADES
 
     def __init__(self, root: str, capacidades=None, proyectos=None, correr=None,
                  ocupada_fn=None, binario=None):

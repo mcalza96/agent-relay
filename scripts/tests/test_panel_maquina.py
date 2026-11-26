@@ -27,18 +27,20 @@ import registros   # noqa: E402
 from test_panel import AHORA, Base   # noqa: E402
 
 # Texto literal de `panel.render(foto, 120, nombre="gestion", cada=2.0)` sobre
-# la fixture de `test_panel.Base` ANTES del cambio (base ec61091), con el CPU
-# del pie reemplazado por «—» porque `costo` se quitó de la foto para medir.
-UNA_GESTION = """FLUJO           1h    hoy               GATE            1h    hoy           DEVS            1h    hoy
-entregas         1      2               espera p50    10 s   10 s           vivos            —      2
-merges           0      0               espera p90    20 s   20 s           suites           —      1
-devueltas        0      1               dura p50       1 m    1 m           carga 1m         —    5,5
- gate-rojo       0      1               dura p90       2 m    2 m           sesiones         1      1
- sin-rojo        0      0               rojos            1      1           dur p50       10 m   10 m
-1.ª pasada    100%    50%               flaky            1      1           modelo-x         —      1
-                                        incremental      0      0           one-shot   CIEGO (T-ONE-SHOT-2)
+# la fixture de `test_panel.Base` DESPUÉS de PANEL-ANCHO, con el CPU del pie
+# reemplazado por «—» porque `costo` se quitó de la foto para medir. La fila
+# AHORA sustituye a las tres filas de «ahora» que antes iban en la tabla.
+UNA_GESTION = """FLUJO           1h    hoy               GATE            1h    hoy           AHORA  vivos 2 · suites 1 · carga 5,5
+entregas         1      2               espera p50    10 s   10 s           DEVS            1h    hoy
+merges           0      0               espera p90    20 s   20 s           sesiones         1      1
+devueltas        0      0               dura p50       1 m    1 m           dur p50       10 m   10 m
+ rojo-dev        0      0               dura p90       2 m    2 m           modelo-x         1      1
+ sin-rojo        0      0               rojos            1      1           one-shot   CIEGO (T-ONE-SHOT-2)
+1.ª pasada    100%   100%               flaky            1      1
+                                        incremental      0      0
                                         completa         3      3
                                         cache            1      1
+                                        rojo-infra       0      1
 
 FONDO           1h   hoy*               ATASCOS
 despertares      1      1               sin atascos
