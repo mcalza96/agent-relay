@@ -579,7 +579,7 @@ def _ejecutar_entrega(pedido: dict) -> tuple:
     project, sha = pedido["project"], pedido["sha"]
     dw_entrega.pedido_vivo(pedido["root"], pedido["request_id"])  # GATE-PEDIDO-VIVO: sin suite si ya no está
     try:
-        dw_gate._gate_registro(project, sha, None, ticket=pedido.get("ticket"),
+        dw_gate._gate_registro(project, dw_gate.con_main(project, sha), None, ticket=pedido.get("ticket"),
                                pr=pedido.get("pr"),
                                gate_base=pedido.get("gate_base"),
                                clase=pedido.get("clase") or "mejora",

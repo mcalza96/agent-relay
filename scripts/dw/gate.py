@@ -861,6 +861,23 @@ def _clasificar_total(exc: BaseException) -> tuple:
     return "error", "error"
 
 
+def con_main(project: str, sha: str) -> str:
+    """ENTREGA-SOBRE-FUSION: el commit que prueba la entrega, fusionado con `origin/main`.
+
+    Es el árbol que probará mergear (MERGE-FUSION): un cambio de main ya no
+    tumba una entrega atrasada ni obliga a sincronizar. Con main ya contenido,
+    con conflicto o sin main local se prueba `sha` (el PM resuelve al integrar).
+    """
+    from .cierre import _fusion_temporal  # perezoso: cierre importa gate
+    try:
+        main = git(project, "rev-parse", "refs/remotes/origin/main")
+        if git(project, "merge-base", main, sha) == main:
+            return sha
+        return _fusion_temporal(project, main, sha, f"entrega {sha[:12]}")[1]
+    except ValueError:
+        return sha
+
+
 def _previa_fusion(project: str, main: str, head: str) -> tuple:
     """Chequeo previo de la fusión con `git merge-tree` (rescate M-152).
 

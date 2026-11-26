@@ -186,6 +186,7 @@ class WorkerTest(unittest.TestCase):
         # El worker de entrega corre `_gate_registro`, no el gate completo.
         with patch.object(dw_gate, "_gate_registro",
                           return_value="a" * 40) as registro, \
+             patch.object(dw_gate, "con_main", side_effect=lambda p, sha: sha), \
              patch.object(dw_gate, "gate",
                           side_effect=AssertionError("entrega: sin suite completa")), \
              patch.object(dw_entrega, "completar",
