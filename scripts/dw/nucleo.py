@@ -205,6 +205,41 @@ def recibos(root: str, ilegibles: list | None = None):
             ilegibles.append(path)
 
 
+class IndiceRecibos:
+    """Una lectura de `.lanzar/log` y de los `*.delivery`, indexada por ticket.
+
+    `recibos()` sigue siendo el único lector de archivos: esto solo recorre su
+    resultado una vez y lo reparte por ticket. `entregas_de` devuelve la misma
+    triple que devolvía `status.recibos` (id, recibo, lanzamiento) en el mismo
+    orden, de modo que los lectores no cambian de resultado.
+    """
+
+    def __init__(self, root: str):
+        import cierre_auto  # perezoso: cierre_auto importa inbox, que importa dw.nucleo
+        import inbox  # perezoso: mismo ciclo
+
+        self.root = root
+        try:  # el `recibos` anterior toleraba un log ilegible: sin lanzamientos
+            self.lanzamientos = inbox.launch_records(root)
+        except Exception:
+            self.lanzamientos = []
+        por_id = {e.get("id"): e for e in self.lanzamientos}
+        self.por_ticket: dict[str, list[tuple[str, dict, dict]]] = {}
+        for pid, datos, _ in recibos(root):
+            if datos.get("status") in SIN_ENTREGA:
+                continue
+            triple = (pid, datos, por_id.get(pid) or {})
+            # `status.recibos` admitía el recibo si su ticket O el prefijo del
+            # id coincidían. Indexar por ambos conserva esa doble pertenencia
+            # sin duplicar el recibo cuando los dos coinciden.
+            for ticket in {datos.get("ticket"), cierre_auto.ticket_de_pedido(pid)}:
+                if ticket:
+                    self.por_ticket.setdefault(ticket, []).append(triple)
+
+    def entregas_de(self, ticket: str) -> list[tuple[str, dict, dict]]:
+        return list(self.por_ticket.get(ticket, ()))
+
+
 def _entry(root: str, request_id: str) -> dict:
     import inbox
     request_id = _id(request_id)
