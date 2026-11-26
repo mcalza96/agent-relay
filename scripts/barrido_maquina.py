@@ -25,6 +25,18 @@ import umbrales
 import wake_nucleo
 
 
+def en_celda(fn, *args, **kwargs):
+    """Corre una pasada del fondo con la celda que `sincronizar` acaba de escribir.
+
+    `check` y `lanzables` leen esa celda (desfase de a lo más una vuelta) en vez
+    de derivar de nuevo. El ámbito vive aquí y no en `barrido.py`: la deuda R5
+    no sube y el núcleo se queda en 983 líneas (M-907/M-921).
+    """
+    import status
+    with status.con_fondo():
+        return fn(*args, **kwargs)
+
+
 def tiene_trabajo(repo: str, *, root: str | None = None, debe=None) -> bool:
     """¿Hay trabajo en este proyecto? Regla barata de FONDO-SUB10, sin procesos.
 
