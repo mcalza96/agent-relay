@@ -67,6 +67,18 @@ class ArchivarTest(unittest.TestCase):
         self.assertIn("M-2", self.read("inbox", ".wakes.log"))
         self.assertIn("M-1", self.read("inbox", "archivo", f"wakes-{stamp(9)[:7]}.log"))
 
+    def test_wakes_log_no_deduplica_lineas_identicas_y_cuenta_lo_escrito(self):
+        # Cinco decisiones iguales son cinco líneas: el dedup por id es de buzones.
+        linea = f"{stamp(9)} PO woke ses_a for M-1"
+        archivo = os.path.join(self.root, "archivo", f"wakes-{stamp(9)[:7]}.log")
+        for _ in range(2):  # dos pasadas, cinco líneas idénticas cada una
+            self.write("\n".join([linea] * 5) + "\n", "inbox", ".wakes.log")
+            self.assertEqual(archivar.archive(self.repo, NOW),
+                             [f".wakes.log: 5 líneas a inbox/archivo/"])
+        self.assertEqual(_r(archivo).count(linea), 10)
+        # Los buzones sí deduplican por id.
+        self.assertEqual(archivar.append_new(archivo, [linea], "", False), 0)
+
     def test_status_keeps_the_five_newest_closed_and_every_open_row(self):
         head = "| Ticket | Lane | State | Updated |\n|---|---|---|---|\n"
         rows = [f"| T-{n} | x | closed | 2026-11-{n:02d} |" for n in range(1, 9)]

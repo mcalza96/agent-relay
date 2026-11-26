@@ -33,7 +33,7 @@ MOVIDOS = (
     "_accion_previa", "_registrar_vigilante", "_form_kind", "_pty_daemons",
     "_pty_hijos", "_pty_muerto", "_pty_anotar", "_pty_ultimo_estado",
     "_pty_terminar", "_pty_avisar_po", "vigilar_pty", "_lanzar_sids",
-    "etiqueta_barrido", "texto_plist_barrido", "instala_barrido",
+    "instala_barrido",
     "_git_common_dir", "reap_lock_path", "_reap_try_lock", "_inside",
     "worktrees", "BLOQUEO_LOG", "VIGILANTE_LOG", "PTY_PATRON",
     "PTY_TOPE_ZOMBIS", "PTY_TOPE_BLOQUEO", "PTY_LOG", "PTY_AVISO",

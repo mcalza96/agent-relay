@@ -14,7 +14,7 @@ For every worktree except the main one it prints one line:
 Ignored files (node_modules, .next, .env) don't count as changes: they are regenerated, or are
 copies of the main tree's. Without --reap nothing is removed; the PM removes what the line says.
 
---reap does it, and is what the opencode sweep runs (`wake.py --sweep`):
+--reap does it, and the barrido del núcleo runs it:
 
 - A worktree goes when nothing runs in it and git saw no activity in it (commit, add, checkout)
   for --older-than hours. A younger one stays, because its dev may come back to it between runs.
