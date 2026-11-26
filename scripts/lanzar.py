@@ -294,47 +294,37 @@ def try_launch_one(root: str, opencode_bin: str | None = None, runner=None, db_p
                     cuota_vista.add(nombre)
                     _tick_skip(root, f"cuota {nombre} agotada; se omite el harness")
                 continue
-            # Un harness sin puerto que sepa lanzar no lanza: queda blocked y avisa al PM.
+            # Un solo bloque de rechazo: cada guardia calcula `error` y el
+            # bloque de abajo marca, escribe y avisa una sola vez.
             error = None
             try:
                 _puerto(candidate, root)
             except (LookupError, ValueError) as exc:
                 error = (f"harness desconocido {candidate.get('harness')!r}: {exc}; "
                          "reencola el pedido sin harness o con uno que tenga puerto")
+            if error is None:
+                # LANZAR-SIN-GUARD: un harness sin GUARD no lanza devs, antes de
+                # crear el worktree: queda blocked y avisa al PM (misma forma que
+                # el harness desconocido de arriba). opencode (PROPIO) no cambia.
+                error = (_rechazo_sin_guard(candidate.get("harness") or PROPIO)
+                         or wake_nucleo._rechazo_entrega_en_cola(root, candidate, gestion))
+            if error is None:
+                candidate["project"] = candidate.get("project") or project
+                if candidate["project"]:
+                    try:
+                        candidate["_prompt_text"] = inbox.read_dev_prompt(candidate["prompt"], candidate["ticket"])
+                    except (KeyError, OSError, ValueError) as exc:
+                        error = str(exc)
+                else:
+                    error = "pedido anterior sin proyecto: requiere --repo explícito; no se lanza en gestión"
             if error:
                 if candidate.get("status") != "blocked" or candidate.get("error") != error:
                     candidate.update(status="blocked", error=error)
                     inbox.write_request(candidate["_path"], candidate)
                     _notify_launch_error(root, candidate, error)
                 continue
-            # LANZAR-SIN-GUARD: un harness sin GUARD no lanza devs, antes de
-            # crear el worktree: queda blocked y avisa al PM (misma forma que
-            # el harness desconocido de arriba). opencode (PROPIO) no cambia.
-            error = error or (_rechazo_sin_guard(candidate.get("harness") or PROPIO)
-                              or wake_nucleo._rechazo_entrega_en_cola(root, candidate, gestion))
-            if error:
-                if candidate.get("status") != "blocked" or candidate.get("error") != error:
-                    candidate.update(status="blocked", error=error)
-                    inbox.write_request(candidate["_path"], candidate)
-                    _notify_launch_error(root, candidate, error)
-                continue
-            candidate["project"] = candidate.get("project") or project
-            if candidate["project"]:
-                try:
-                    candidate["_prompt_text"] = inbox.read_dev_prompt(candidate["prompt"], candidate["ticket"])
-                except (KeyError, OSError, ValueError) as exc:
-                    error = str(exc)
-                    if candidate.get("status") != "blocked" or candidate.get("error") != error:
-                        candidate.update(status="blocked", error=error)
-                        inbox.write_request(candidate["_path"], candidate)
-                        _notify_launch_error(root, candidate, error)
-                    continue
-                entry = candidate
-                break
-            if candidate.get("status") != "blocked":
-                candidate["status"] = "blocked"
-                inbox.write_request(candidate["_path"], candidate)
-                _notify_launch_error(root, candidate, "pedido anterior sin proyecto: requiere --repo explícito; no se lanza en gestión")
+            entry = candidate
+            break
         if entry is None:
             return None
         claimed = entry["_path"] + ".claim"
@@ -728,7 +718,10 @@ def lanzar_auto(root: str, project: str | None = None, db_path: str | None = Non
     except Exception:
         return []
     total, _ = wake_nucleo.vivos_en(root, db_path=db_path)
-    puede, _razon = wake_nucleo.puede_lanzar(gestion_dir, tope=MAX_GLOBAL)
+    # Sin cupo ni siquiera se lee STATUS: el conteo ya está hecho y `lanzables()`
+    # conserva la decisión fina (parte justa y demanda de otras gestiones).
+    if total >= MAX_GLOBAL:
+        return []
     encolados = []
     for cand in candidatos:
         if len(encolados) >= umbrales.lanzar_auto_por_tick:
@@ -738,8 +731,6 @@ def lanzar_auto(root: str, project: str | None = None, db_path: str | None = Non
         ticket, pm = cand.get("ticket"), cand.get("pm")
         if not ticket or not pm:
             continue
-        if not puede:
-            break
         prompt = _prompt_propio(gestion_dir, ticket) or _prompt_canonico(
             root, gestion_dir, ticket, cand.get("files") or [])
         try:
