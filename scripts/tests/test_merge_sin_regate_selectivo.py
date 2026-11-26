@@ -104,7 +104,7 @@ class GateSelectivoSinRegateTest(unittest.TestCase):
                 patch.object(dw_cierre, "_previa_fusion", return_value=(True, 0.0, [])), \
                 patch.object(dw_cierre, "_traer_revision", return_value=None), \
                 patch.object(dw_cierre, "_candados_borrados", return_value=None), \
-                patch.object(dw_gate, "_correr_en_temporal", return_value=0), \
+                patch.object(dw_gate, "_correr_en_temporal", return_value=(0, "")), \
                 patch.object(pr_watch, "_gh", side_effect=self._gh), \
                 patch.object(dw_gate, "gate",
                              side_effect=AssertionError("omitido: sin gate")), \

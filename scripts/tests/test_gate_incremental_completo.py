@@ -88,8 +88,7 @@ class FraccionTest(unittest.TestCase):
         # 1 de 10 módulos = 0,1 < 0,5: sigue el runner por lista y NO llama al
         # gate completo; la fila sigue siendo `ok-incremental` sin motivo.
         def corre(*_a, **_k):
-            print(SALIDA_VERDE)
-            return 0
+            return 0, SALIDA_VERDE
 
         with patch.object(dw_gate, "git", side_effect=self._git), \
              patch.object(dw_gate, "_commit", side_effect=lambda p, s: s), \
