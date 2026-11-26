@@ -100,6 +100,8 @@ class FronteraOkRegistroTest(unittest.TestCase):
             return ""
         if args == ("rev-parse", "refs/remotes/origin/main"):
             return MAIN
+        if args[:2] == ("diff", "--name-only"):  # FILES-NO-JUEZ: archivos del recibo
+            return ""
         raise AssertionError(f"git inesperado en registro: {args}")
 
     def _registrar(self, motivo):
@@ -110,9 +112,8 @@ class FronteraOkRegistroTest(unittest.TestCase):
             mock.patch.object(dw_registro, "_pr_registration", return_value=self.observado),
             mock.patch.object(dw_registro, "git", side_effect=self.git_registro),
             mock.patch.object(dw_registro, "_traer_revision", return_value=None),
-            mock.patch.object(dw_registro, "_exigir_adapters_en_files", return_value=False),
+            mock.patch.object(dw_registro, "_cambia_matriz_harness", return_value=False),
             mock.patch.object(dw_registro, "_rechazo_congela", return_value=None),
-            mock.patch.object(dw_registro, "_exigir_files_en_diff_de_pr", return_value=None),
             mock.patch.object(dw_registro, "_exigir_frontera", side_effect=self.exigir),
             mock.patch.object(dw_registro, "_ancestor", return_value=True),
             mock.patch.object(dw_registro, "_solapado_con_otro_pr", return_value=None),
@@ -141,6 +142,7 @@ class FronteraOkRegistroTest(unittest.TestCase):
         recibo = self._registrar(OK)
         self.assertEqual(recibo["pr_head"], HEAD)
         self.assertEqual(recibo["candados_ok"], OK)
+        self.assertEqual(recibo["archivos_diff"], [])  # FILES-NO-JUEZ: alcance visible
         guardado = json.loads(dw_nucleo.receipt(self.root, self.entry["id"]).read_text())
         self.assertEqual(guardado["candados_ok"], OK)
         self.assertEqual(len(self.exigidas), 1)
