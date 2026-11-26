@@ -41,7 +41,7 @@ class ArchivadosCerradosTest(unittest.TestCase):
                 f.write(CAB + "| VIEJO-A hecho | PM-a | — | closed 2026-11-25 | — | — | 2026-11-25 |\n")
             with open(os.path.join(epic, "STATUS.md"), "w") as f:
                 f.write(CAB + "| HIJO-B nuevo | PM-a | depende: VIEJO-A | pending 2026-11-26 | — | — | 2026-11-26 |\n")
-            entrega._exigir_predecesores_cerrados(g, {"id": "HIJO-B--PM-a--1", "ticket": "HIJO-B"})
+            self.assertIsNone(entrega._exigir_predecesores_cerrados(g, {"id": "HIJO-B--PM-a--1", "ticket": "HIJO-B"}))
 
 
 if __name__ == "__main__":
