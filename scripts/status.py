@@ -14,8 +14,8 @@ llama el fondo en cada vuelta, sobre el mismo recorrido de `migrar`.
 `pending`, `in progress`, `reported` y `closed` los decide `estado_derivado`
 con los recibos `inbox/.lanzar/*.delivery` y el predicado de vida de
 ESTADO-PEDIDO (`wake_nucleo.vivo_para`); el fondo los escribe con `sincronizar`.
-A mano solo quedan las decisiones `deferred`, `dropped` (con nota) y
-`returned`, además de las notas de la celda.
+A mano quedan `deferred`, `dropped` (con nota) y `returned`: esta última caduca
+cuando hay pedido posterior o entrega en main. También las notas de la celda.
 
 Los lectores (lanzables, check, barrido, tablero) pasan por `inbox._filas_status`,
 que sustituye la celda derivada por este resultado. `marcar` rechaza los derivados
@@ -53,6 +53,7 @@ REINTENTOS_ALTA = 8
 SHA_RE = re.compile(r"[0-9a-fA-F]{7,40}\Z")
 DEP_ID_RE = re.compile(r"\b[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+\b")
 PARTE_RE = re.compile(r"^##\s+Partes\b", re.IGNORECASE)
+FECHA_MARCA_RE = re.compile(r"\breturned\s+(\d{4}-\d{2}-\d{2})(?!\d)")
 
 
 def estado_de(celda: str) -> str | None:
@@ -66,6 +67,33 @@ def estado_de(celda: str) -> str | None:
 
 def es_manual(celda: str) -> bool:
     return estado_de(celda) in MANUALES
+
+
+def _fecha_iso(valor) -> str | None:
+    """`AAAA-MM-DD` inicial del `ts` de un pedido, si lo hay."""
+    if not isinstance(valor, str):
+        return None
+    m = re.match(r"(\d{4}-\d{2}-\d{2})(?!\d)", valor.strip())
+    return m.group(1) if m else None
+
+
+def _pedido_posterior(celda: str, ticket: str, lanzamientos: list[dict]) -> bool:
+    """¿Se lanzó un pedido del ticket después del `returned AAAA-MM-DD` de la celda?
+
+    La fecha del pedido es el `ts` de su registro de lanzamiento (el que el
+    recibo referencia por id). Sin fecha comparable en la celda o en el pedido
+    no hay evidencia por aquí: la entrega en main se mira aparte y gana igual.
+    """
+    fecha_marca = FECHA_MARCA_RE.search(celda)
+    if not fecha_marca:
+        return False
+    for entry in lanzamientos:
+        if entry.get("ticket") != ticket:
+            continue
+        fecha = _fecha_iso(entry.get("ts"))
+        if fecha and fecha > fecha_marca.group(1):
+            return True
+    return False
 
 
 def _root(gr: str) -> str:
@@ -174,25 +202,36 @@ def estado_derivado(ticket: str, gr: str, root: str | None = None) -> str:
 
     `in progress`: pedido vivo (ESTADO-PEDIDO) o entrega sin integrar y sin PR;
     `reported`: PR registrada abierta; `closed`: última parte en main;
-    `pending`: ninguna. Un estado manual escrito a mano gana siempre.
+    `pending`: ninguna. `deferred`/`dropped` son finales a mano. `returned` es a
+    mano pero caduca: con pedido posterior o entrega en main se deriva igual que
+    cualquier fila.
     """
     import wake_nucleo  # perezoso: el predicado de vida vive en el núcleo
+    import inbox  # perezoso: inbox importa status vía _filas_status
 
     filas = cierre_auto._filas(gmod.raiz_gestion(gr), ticket)
-    escrito = estado_de(filas[0][2][3]) if filas else None
-    if escrito in MANUALES:
+    celda = filas[0][2][3] if filas else ""
+    escrito = estado_de(celda) if filas else None
+    if escrito in ("deferred", "dropped"):
         return escrito
     root = root or _root(gr)
+    todos = recibos(ticket, root)
+    lanzamientos = inbox.launch_records(root)
+    if escrito == "returned":
+        # Un merge en main es posterior a cualquier devolución vigente, aunque
+        # no haya fecha comparable en la celda ni en el pedido.
+        if (not any(en_main(datos) for _, datos, _ in todos)
+                and not _pedido_posterior(celda, ticket, lanzamientos)):
+            return "returned"
     # Un recibo terminal sin entrega en main (descartado, superseded) no decide
     # el vigente ni cuenta como parte. La definición de estados finales es la
     # constante del núcleo: no se duplica aquí. `closed` en main sí es entrega.
-    entregas = [e for e in recibos(ticket, root)
+    entregas = [e for e in todos
                 if not (e[1].get("status") in wake_nucleo.ENTREGA_TERMINAL
                         and not en_main(e[1]))]
     vivos = []
     ids = {pid for pid, _, _ in entregas}
-    import inbox  # perezoso: inbox importa status
-    for entry in inbox.launch_records(root):
+    for entry in lanzamientos:
         if entry.get("ticket") != ticket or entry.get("id") in ids:
             continue
         if wake_nucleo.vivo_para(wake_nucleo.estado_pedido(entry, root), cupo=False):
