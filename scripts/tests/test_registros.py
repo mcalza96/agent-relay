@@ -204,6 +204,19 @@ class LecturaTest(Base):
         self.jsonl("gates", [{"inicio": "2026-11-19T17:24:07-03:00"}])
         self.assertEqual(len(registros.filas_jsonl(self.gestion, "gates")), 1)
 
+    def test_fila_vieja_sin_fin_usa_inicio_mas_duracion(self):
+        inicio = "2026-11-25T10:00:00-03:00"
+        self.jsonl("metricas", [
+            {"inicio": inicio, "duracion_s": 42, "rol": "dev"},
+            {"inicio": inicio, "duracion_s": 42, "rol": "dev",
+             "fin": "2026-11-25T11:00:00-03:00"},
+        ])
+        eventos = registros.leer(self.gestion, "metricas").eventos
+        self.assertEqual(eventos[0]["t"], registros.epoch(inicio) + 42)
+        # La fila que ya trae `fin` usa el cierre escrito, no la suma vieja.
+        self.assertEqual(eventos[1]["t"],
+                         registros.epoch("2026-11-25T11:00:00-03:00"))
+
 
 class WakesTest(Base):
     def test_parser_de_wakes_compartido(self):
