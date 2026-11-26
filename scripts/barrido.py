@@ -910,6 +910,10 @@ def barrer_fondo(casa: str | None = None) -> list[str]:
     import barrido_lider
     if not barrido_lider.soy_lider_fondo():
         return ["no es líder del fondo, se omite esta vuelta"]
+    # LOG-FONDO-ROTA: al inicio de la pasada; la suite no toca el log real.
+    if not os.environ.get(gestion.TEST_REPO_ENV, "").strip():
+        import log_fondo_rota
+        log_fondo_rota.rotar_log_fondo(casa)
     if not proyectos.lista(casa=casa):
         turno = proyectos.avanzar_turno(casa=casa)
         return [f"vuelta {turno}: sin proyectos registrados"]
