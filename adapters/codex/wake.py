@@ -111,7 +111,7 @@ def _cola_reciente(home: str, sid: str, frescura_s: float | None = None) -> bool
         frescura_s = umbrales.POR_DEFECTO["codex_ocupada_frescura_s"]
     ahora_ms = int(time.time() * umbrales.MS_POR_SEG)
     try:
-        db = sqlite3.connect(f"file:{os.path.join(home, 'queue_1.sqlite')}?mode=ro", uri=True)
+        db = _harness()._db(os.path.join(home, "queue_1.sqlite"))
     except sqlite3.Error:
         return False
     try:
@@ -131,8 +131,7 @@ def _cola_reciente(home: str, sid: str, frescura_s: float | None = None) -> bool
 
 def _turno_en_curso(home: str, sid: str) -> bool:
     try:
-        db = sqlite3.connect(f"file:{os.path.join(home, 'thread_history_1.sqlite')}?mode=ro",
-                             uri=True)
+        db = _harness()._db(os.path.join(home, "thread_history_1.sqlite"))
     except sqlite3.Error:
         return False
     try:
@@ -193,8 +192,7 @@ def _rollout_novedad(home: str, sid: str, entregado_en: float) -> bool:
 def _turno_nuevo(home: str, sid: str, entregado_en: float) -> bool:
     """Si `thread_turns` trae una fila del hilo iniciada tras la entrega."""
     try:
-        db = sqlite3.connect(f"file:{os.path.join(home, 'thread_history_1.sqlite')}?mode=ro",
-                             uri=True)
+        db = _harness()._db(os.path.join(home, "thread_history_1.sqlite"))
     except sqlite3.Error:
         return False
     try:
