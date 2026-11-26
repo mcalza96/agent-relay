@@ -101,7 +101,7 @@ def _exigir_predecesores_cerrados(gestion: str, entry: dict) -> None:
     deps = sorted({d for celdas in propias
                    for d in inbox._deps_fila(celdas, ticket)
                    if not _REFERENCIA_RE.fullmatch(d)})
-    inexistentes = [d for d in deps if d not in por_ticket]
+    inexistentes = [d for d in deps if d not in por_ticket and d not in cerrados]  # archivada = existe y cerrada
     if inexistentes:
         raise ValueError(f"dependencia inexistente {inexistentes[0]}: corrige la fila")
     abiertos = [d for d in deps if d not in cerrados]

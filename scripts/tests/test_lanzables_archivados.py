@@ -29,5 +29,20 @@ class ArchivadosCerradosTest(unittest.TestCase):
         self.assertNotIn("VIVO-B", cerrados)
 
 
+    def test_el_lanzador_no_llama_inexistente_a_una_dependencia_archivada(self):
+        """Rojo sin el fix: TOPE-HUERFANO rechazado con «dependencia inexistente
+        RECIBOS-UNA-PASADA» aunque estaba closed en STATUS-archivo (2026-11-26)."""
+        from dw import entrega
+        with tempfile.TemporaryDirectory() as g:
+            epic = os.path.join(g, "epic-x")
+            os.makedirs(epic)
+            os.makedirs(os.path.join(g, "inbox"))
+            with open(os.path.join(epic, "STATUS-archivo.md"), "w") as f:
+                f.write(CAB + "| VIEJO-A hecho | PM-a | — | closed 2026-11-25 | — | — | 2026-11-25 |\n")
+            with open(os.path.join(epic, "STATUS.md"), "w") as f:
+                f.write(CAB + "| HIJO-B nuevo | PM-a | depende: VIEJO-A | pending 2026-11-26 | — | — | 2026-11-26 |\n")
+            entrega._exigir_predecesores_cerrados(g, {"id": "HIJO-B--PM-a--1", "ticket": "HIJO-B"})
+
+
 if __name__ == "__main__":
     unittest.main()
