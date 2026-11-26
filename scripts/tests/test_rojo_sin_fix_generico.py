@@ -46,7 +46,8 @@ class SinClaveTest(unittest.TestCase):
 
     def test_lectores_y_argv_sin_clave(self):
         with tempfile.TemporaryDirectory() as td, \
-                patch.dict(sys.modules, {"gestion": gestion}):
+                patch.dict(sys.modules, {"gestion": gestion}), \
+                patch.dict(os.environ, {"PYTHONPATH": "/falso/wt/scripts"}):
             Path(td, ".scrum.toml").write_text(
                 'gate = "python3 -m unittest discover -s scripts/tests"\n')
             self.assertIsNone(gestion.rojo(td))
@@ -59,7 +60,8 @@ class SinClaveTest(unittest.TestCase):
                 comando, extra, corridos = dw_rojo._argv_rojo(td, ["scripts/tests/test_x.py"])
             self.assertEqual((comando, extra, corridos),
                              ("python3 -m unittest test_x",
-                              {"PYTHONPATH": "scripts/tests"}, ["test_x"]))
+                              {"PYTHONPATH": "scripts/tests" + os.pathsep + "/falso/wt/scripts"},
+                              ["test_x"]))
 
 
 @salta_en_rapido
