@@ -36,6 +36,8 @@ REGISTROS = {
     "gates":         Especificacion(f"{SES}/gates.jsonl", "jsonl", "inicio", "append"),
     "gate-cola":     Especificacion(f"{SES}/gate-cola.jsonl", "jsonl", "ts", "append"),
     "metricas":      Especificacion(f"{SES}/metricas.jsonl", "jsonl", "inicio", "append"),
+    # PULSO-TOKENS: muestras de PO/PM (diferencia contra la muestra anterior).
+    "tokens":        Especificacion(f"{SES}/tokens.jsonl", "jsonl", "ts", "append"),
     "costo-fondo":   Especificacion(f"{SES}/costo-fondo.jsonl", "jsonl", "inicio_s", "recorte"),
     "carga":         Especificacion(f"{SES}/carga.jsonl", "jsonl", "ts", "recorte"),
     "reap":          Especificacion(f"{SES}/reap.jsonl", "jsonl", "ts", "append"),
