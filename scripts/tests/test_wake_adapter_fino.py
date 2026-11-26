@@ -19,6 +19,7 @@ import sqlite3
 import sys
 import tempfile
 import time
+import types
 import unittest
 from unittest import mock
 
@@ -33,6 +34,7 @@ import frontera  # noqa: E402
 import barrido  # noqa: E402
 import harness as puerto  # noqa: E402
 import inbox  # noqa: E402
+import pm_sessions  # noqa: E402
 import umbrales  # noqa: E402
 import wake  # noqa: E402
 import wake_nucleo  # noqa: E402
@@ -347,6 +349,157 @@ class ContratoRespaldoTest(unittest.TestCase):
         with open(os.path.join(SCRIPTS, "frontera.txt"), encoding="utf-8") as f:
             deuda = frontera.parse_deuda(f.read())
         self.assertNotIn(("R4", "adapters/opencode/wake.py", "reap_finished"), deuda)
+
+
+class SuperficieAdapterTest(unittest.TestCase):
+    """Rol por construcción: la superficie pública sale del puerto y de la deuda."""
+
+    def test_adapters_no_exponen_politica_nueva(self):
+        import inbox  # noqa: F401  (asegura el mismo orden de imports del módulo)
+        puerto_src = os.path.join(SCRIPTS, "harness.py")
+        permitidas = {"crear", "run", "main"}
+        with open(puerto_src, encoding="utf-8") as f:
+            arbol = ast.parse(f.read())
+        permitidas |= {n.name for n in ast.walk(arbol)
+                       if isinstance(n, ast.FunctionDef) and not n.name.startswith("_")}
+        with open(os.path.join(SCRIPTS, "frontera.txt"), encoding="utf-8") as f:
+            deuda = frontera.parse_deuda(f.read())
+        for nombre in sorted(os.listdir(ADAPTERS)):
+            carpeta = os.path.join(ADAPTERS, nombre)
+            if not os.path.isdir(carpeta):
+                continue
+            ruta = os.path.join(carpeta, "wake.py")
+            if not os.path.isfile(ruta):
+                continue
+            with open(ruta, encoding="utf-8") as f:
+                arbol = ast.parse(f.read())
+            publicas = {n.name for n in arbol.body
+                        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+                        and not n.name.startswith("_")}
+            declaradas = {det for (reg, path, det) in deuda
+                          if reg == "R4" and path == f"adapters/{nombre}/wake.py"}
+            extras = publicas - permitidas - declaradas
+            self.assertEqual(extras, set(), f"{nombre}/wake.py expone {sorted(extras)}")
+            for prohibida in ("sweep_completo", "sweep_kick"):
+                self.assertNotIn(prohibida, publicas, f"{nombre}/wake.py: {prohibida}")
+
+    def test_frontera_nucleo_sin_archivo_ni_cadencia_en_adapter(self):
+        for nombre in sorted(os.listdir(ADAPTERS)):
+            carpeta = os.path.join(ADAPTERS, nombre)
+            if not os.path.isdir(carpeta):
+                continue
+            ruta = os.path.join(carpeta, "wake.py")
+            if not os.path.isfile(ruta):
+                continue
+            with open(ruta, encoding="utf-8") as f:
+                src = f.read()
+            self.assertNotIn("import archivar", src, f"{nombre}: archivar es del núcleo")
+            self.assertNotIn("BARRIDO_MARCA", src, f"{nombre}: la cadencia es del núcleo")
+            lineas = src.splitlines()
+            for i, linea in enumerate(lineas):
+                if "otro reap en curso, se omite este reap" in linea:
+                    vecinas = "\n".join(lineas[max(0, i - 3):i + 4])
+                    self.assertNotIn("wake_nucleo.log", vecinas,
+                                     f"{nombre}: el reap omitido no se anota en .wakes.log")
+        for nombre in sorted(os.listdir(os.path.join(SCRIPTS))):
+            if not nombre.endswith(".py"):
+                continue
+            ruta = os.path.join(SCRIPTS, nombre)
+            with open(ruta, encoding="utf-8") as f:
+                self.assertNotIn("wake.py --sweep", f.read(), ruta)
+
+
+class BarridoAgnosticoTest(unittest.TestCase):
+    """Sin opencode instalado: solo dobles de claude/codex, check y archivo."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.repo = os.path.join(self.tmp.name, "app")
+        self.root = os.path.join(self.repo, "inbox")
+        os.makedirs(os.path.join(self.repo, ".git"))
+        os.makedirs(self.root)
+        self.checks = []
+        self.ciclos = []
+        self.despiertes = []
+
+    def barrer(self):
+        registros = {"PM-c": {"id": "c", "harness": "claude"},
+                     "PM-x": {"id": "x", "harness": "codex"}}
+        mensaje = types.SimpleNamespace(id="M-1", unread=True)
+        parches = [
+            mock.patch.object(pm_sessions, "registry", return_value=registros),
+            mock.patch.object(inbox, "messages", return_value=[mensaje]),
+            mock.patch.object(inbox, "pause", return_value=None),
+            mock.patch.object(barrido.harness, "cargar",
+                              return_value=types.SimpleNamespace(
+                                  crear=lambda _r: object())),
+            mock.patch.object(barrido.despertar, "despertar",
+                              side_effect=lambda root, pm: self.despiertes.append(pm) or (0, None)),
+            mock.patch.object(barrido.vigilar, "ciclo",
+                              side_effect=lambda h, root, **kw: self.ciclos.append(root)),
+            mock.patch.object(inbox, "main",
+                              side_effect=lambda argv: self.checks.append(argv) or 0),
+            mock.patch.object(barrido.archivar, "archive",
+                              return_value=["PM-c: 1 filas leídas a inbox/archivo/"]),
+            mock.patch.object(barrido, "_sincronizar_skill", return_value=[]),
+            mock.patch.object(barrido, "verificar_harnesses", return_value=[]),
+            mock.patch.object(barrido, "atender_marcas_correo", return_value=[]),
+            mock.patch.object(barrido, "_avisar_restos", return_value=[]),
+            mock.patch.object(barrido, "_commitear_pendiente", return_value=[]),
+            mock.patch.object(barrido, "marcar_barrido"),
+        ]
+        for parche in parches:
+            parche.start()
+            self.addCleanup(parche.stop)
+        return barrido.barrer(self.repo)
+
+    def test_despierta_y_archiva_sin_opencode(self):
+        salidas = self.barrer()
+        self.assertEqual(self.despiertes, ["PM-c", "PM-x"])
+        self.assertEqual(len(self.ciclos), 2)  # una vigilancia por harness
+        self.assertEqual(self.checks, [["check", self.root, "--sin-barrido"]])
+        self.assertIn("PM-c: 1 filas leídas a inbox/archivo/", salidas)
+        with open(wake_nucleo.log_path(self.root), encoding="utf-8") as f:
+            self.assertIn("archivo", f.read())
+
+    def test_archiva_fila_leida_de_hace_mas_de_48h(self):
+        import datetime
+        viejo = (datetime.datetime.now().astimezone() - datetime.timedelta(days=5)).strftime(inbox.FMT)
+        inbox.send(self.root, "PO", "PM-c", "[aviso] viejo", when=viejo)
+        inbox.send(self.root, "PO", "PM-c", "[aviso] último")  # el id más alto nunca se mueve
+        inbox.ack(self.root, "PO", ["M-1"], when=viejo)
+        with (mock.patch.object(inbox, "main", return_value=0),
+              mock.patch.object(barrido, "marcar_barrido")):
+            salidas = barrido.check_y_archivar(self.repo, self.root)
+        self.assertTrue(any("PO: 1 filas leídas" in s for s in salidas), salidas)
+        import glob
+        self.assertTrue(glob.glob(os.path.join(self.root, "archivo", "PO-*.md")))
+
+    def test_plist_unico_apunta_al_nucleo(self):
+        import proyectos
+        texto = proyectos.texto_plist_fondo(python="/usr/bin/python3", casa=self.tmp.name)
+        self.assertIn("barrido.py", texto)
+        self.assertIn("--fondo", texto)
+        self.assertNotIn("adapters/", texto)
+
+    def test_relay_init_agrega_el_repo_y_reinstala(self):
+        import contextlib
+        import io
+        import gestion
+        import proyectos
+        import relay
+        viejo = os.environ.pop(gestion.TEST_REPO_ENV, None)
+        try:
+            with (mock.patch.object(relay, "instalar", return_value=[]),
+                  mock.patch.object(proyectos, "instalar_para") as instala,
+                  contextlib.redirect_stdout(io.StringIO())):
+                rc = relay.cmd_init(types.SimpleNamespace(project=self.repo))
+            self.assertEqual(rc, 0)
+            instala.assert_called_once_with(os.path.realpath(self.repo))
+        finally:
+            if viejo is not None:
+                os.environ[gestion.TEST_REPO_ENV] = viejo
 
 
 if __name__ == "__main__":
