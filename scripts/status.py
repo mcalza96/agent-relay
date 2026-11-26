@@ -3,6 +3,7 @@
 
     status.py marcar <raíz> TICKET ESTADO [--nota "texto"]   # solo manuales
     status.py alta <raíz> TICKET --titulo "..." --pm PM-x [--depende "..."]
+    status.py depende <raíz> TICKET <deps>                   # A,B o — si no tiene
     status.py revisar <raíz>
     status.py migrar <raíz>
 
@@ -105,13 +106,8 @@ def _root(gr: str) -> str:
 
 
 class _Ascendientes:
-    """Ancestros de `origin/main` de cada repo, leídos una vez por evaluación.
-
-    Un repo se lee a lo sumo una vez: el conjunto se comparte entre todas las
-    filas de la evaluación. `None` significa que la lectura agrupada no está
-    disponible (sin ref, git ausente o un doble que solo conoce `merge-base`):
-    en ese caso `en_main` conserva el veredicto de siempre.
-    """
+    """Ancestros de `origin/main` por repo, leídos una vez por evaluación.
+    `None` (sin ref, git ausente o doble sin `rev-list`): `en_main` usa su veredicto de siempre."""
 
     def __init__(self):
         self._por_repo: dict[str, set[str] | None] = {}
@@ -139,11 +135,7 @@ _ASCENDIENTES = ContextVar("status_ascendientes", default=None)
 
 @contextmanager
 def con_ascendientes():
-    """Ámbito de una evaluación: una lectura de `origin/main` por repo.
-
-    Si ya hay un ámbito activo se reutiliza, así un lector anidado no vuelve a
-    lanzar git. Es el mismo patrón que `con_indice_recibos`.
-    """
+    """Una lectura de `origin/main` por repo; si ya hay ámbito activo se reutiliza."""
     if _ASCENDIENTES.get() is not None:
         yield
         return
@@ -201,13 +193,11 @@ def _fusion_sin_aporte(sha, project: str) -> bool:
 
 
 def en_main(datos: dict) -> bool:
-    """¿El recibo ya está puesto en `origin/main` local? Sin fetch. Único predicado.
+    """¿El recibo ya está en `origin/main` local? Sin fetch. Único predicado.
 
-    RECIBO-CERRADO-DERIVA: puesto si el cierre verificado lo cerró (comprobó la
-    integración antes de escribir), si su `commit` o su `integrado` es ancestro
-    de main (el commit pudo reescribirse al reubicarse), o si su fusión con main
-    deja el tree de main (entrega vacía sobre algo ya integrado).
-    Dentro de `con_ascendientes` usa el conjunto ya leído (una lectura por evaluación).
+    RECIBO-CERRADO-DERIVA: cierre verificado, `commit`/`integrado` ancestro de main,
+    o fusión que deja el tree de main (entrega vacía). Con `con_ascendientes`
+    reusa el conjunto ya leído.
     """
     from dw.nucleo import FINAL, SIN_ENTREGA  # perezoso: dw.nucleo no importa status
     if datos.get("status") in FINAL - SIN_ENTREGA:
@@ -227,13 +217,7 @@ _indice_recibos = ContextVar("status_indice_recibos", default=None)
 
 @contextmanager
 def con_indice_recibos(indice):
-    """Comparte el índice de una evaluación con quien no lo recibe explícitamente.
-
-    `inbox._filas_status` llama a `estado_derivado` sin argumentos de índice:
-    aquí es donde ese lector ve el mismo índice que `_integrados_en_linea`,
-    sin tocar `inbox.py`. El contexto es por tarea y solo aplica a la raíz que
-    construyó el índice.
-    """
+    """Comparte el índice de una evaluación con `inbox._filas_status` (por tarea y raíz)."""
     with con_ascendientes():
         token = _indice_recibos.set(indice)
         try:
@@ -251,24 +235,15 @@ def _indice_para(root: str, indice=None):
 
 
 def recibos(ticket: str, root: str, indice=None) -> list[tuple[str, dict, dict]]:
-    """(id, recibo, registro de lanzamiento) vigentes del ticket, por pedido.
-
-    Con índice compartido es una búsqueda. Sin él, construye uno (una sola
-    lectura de recibos y de log) para conservar la conducta de las llamadas
-    aisladas.
-    """
+    """(id, recibo, registro de lanzamiento) vigentes del ticket, por pedido."""
     from dw.nucleo import IndiceRecibos  # perezoso: dw.nucleo no importa status
 
     return (_indice_para(root, indice) or IndiceRecibos(root)).entregas_de(ticket)
 
 
 def partes(gr: str, ticket: str) -> list[tuple[str, list[str]]]:
-    """Partes declaradas en `## Partes` del ticket: `(nombre, dependencias)`.
-
-    Acepta viñetas (`- p2 — depende: OTRO-TICKET`) y filas de tabla
-    (`| p2 | depende: OTRO-TICKET |`). Solo IDs con guion cuentan como
-    dependencias: las decisiones `M-NNN`/`D-NN` citadas en prosa no lo son.
-    """
+    """Partes de `## Partes`: `(nombre, dependencias)`. Viñetas o filas de tabla;
+    solo IDs con guion cuentan (no las decisiones `M-NNN`/`D-NN` citadas en prosa)."""
     rutas = sorted(glob.glob(os.path.join(gmod.raiz_gestion(gr), "epic-*",
                                           "tickets", ticket + ".md")))
     if not rutas:
@@ -348,11 +323,8 @@ _fondo = ContextVar("status_fondo", default=False)
 
 @contextmanager
 def con_fondo():
-    """Ámbito de una pasada del fondo: vale la celda que escribió `sincronizar`.
-
-    `inbox._filas_status` deja de derivar aquí: `check` y `lanzables` leen esa
-    celda, con desfase de a lo más una vuelta. Fuera, cada lector deriva.
-    """
+    """Pasada del fondo: vale la celda escrita por `sincronizar` (desfase de una
+    vuelta); fuera, cada lector deriva."""
     token = _fondo.set(True)
     try:
         yield
@@ -366,13 +338,10 @@ def en_fondo() -> bool:
 
 def estado_derivado(ticket: str, gr: str, root: str | None = None, indice=None,
                     celda: str | None = None) -> str:
-    """Único cálculo del estado de un ticket, desde recibos y `origin/main`.
-
-    `in progress`: pedido vivo (ESTADO-PEDIDO) o entrega sin integrar y sin PR;
-    `reported`: PR registrada abierta; `closed`: última parte en main;
-    `pending`: ninguna. `deferred`/`dropped` son finales a mano. `returned` es a
-    mano pero caduca: con pedido posterior o entrega en main se deriva igual que
-    cualquier fila.
+    """Único cálculo del estado, desde recibos y `origin/main`: in progress si
+    pedido vivo o entrega sin integrar sin PR; reported si PR abierta; closed si
+    última parte en main; pending si nada. `deferred`/`dropped` finales a mano;
+    `returned` caduca y se deriva igual que cualquier fila.
     """
     import wake_nucleo  # perezoso: el predicado de vida vive en el núcleo
     import inbox  # perezoso: inbox importa status vía _filas_status
@@ -566,6 +535,57 @@ def marcar(raiz: str, ticket: str, nuevo: str, nota: str | None = None,
     return f"{ticket}: {actual} → {nuevo} en {ruta}"
 
 
+def _deps_de_argumento(ticket: str, deps: str) -> list[str]:
+    """IDs de `A,B,C` (o `—`/vacío = ninguna), en orden y sin repetidos."""
+    if not deps or not deps.strip() or deps.strip() in ("—", "-"): return []
+    ids: list[str] = []
+    for parte in re.split(r"[,;]", deps):
+        tok = parte.strip()
+        if tok and not DEP_ID_RE.fullmatch(tok):
+            raise ValueError(f"{ticket}: «{tok}» no es un ID de ticket válido")
+        if tok and tok not in ids: ids.append(tok)
+    return ids
+
+
+def _escribir_depende(ruta: str, ticket: str, valor: str) -> str:
+    """Reemplaza solo la celda 2: mismo flock y escritor que `marcar`."""
+    try:
+        with open(ruta, encoding="utf-8") as f: antes = f.read()
+    except OSError: return "error"
+    lineas = antes.split("\n")
+    idx = [i for i, ln in enumerate(lineas)
+           if (c := cierre_auto._celdas(ln)) and len(c) >= 4
+           and (c[0] == ticket or c[0].startswith(ticket + " "))]
+    if len(idx) != 1: return "cambio"
+    tubos = [m.start() for m in cierre_auto.CELDA.finditer(lineas[idx[0]])]
+    if len(tubos) < 4: return "cambio"
+    ini, fin = tubos[2] + 1, tubos[3]
+    vieja = lineas[idx[0]][ini:fin]
+    izq, der = vieja[:len(vieja) - len(vieja.lstrip())], vieja[len(vieja.rstrip()):]
+    fila = lineas[idx[0]]
+    lineas[idx[0]] = fila[:ini] + izq + valor + der + fila[fin:]
+    return _escribir_atomico(ruta, antes, lineas)
+
+
+def depende(raiz: str, ticket: str, deps: str) -> str:
+    """Reemplaza la celda «Depende»; mismo camino atómico y commit que `marcar`."""
+    gr = gmod.raiz_gestion(raiz)
+    filas = cierre_auto._filas(gr, ticket)
+    if not filas: raise ValueError(f"{ticket}: sin fila en los epic-*/STATUS.md")
+    if len(filas) > 1: raise ValueError(f"{ticket}: fila duplicada en {', '.join(r for r, _, _ in filas)}")
+    ruta, _, celdas = filas[0]
+    ids = _deps_de_argumento(ticket, deps)
+    if ticket in ids: raise ValueError(f"{ticket}: ciclo directo: no puede depender de sí mismo")
+    for dep in ids:
+        if not _filas_derivadas(gr, dep): raise ValueError(f"{ticket}: dependencia inexistente {dep}")
+    valor = ",".join(ids) if ids else "—"
+    if _escribir_depende(ruta, ticket, valor) != "ok":
+        raise ValueError(f"{ticket}: no se escribió; otro proceso movió {ruta}, reintenta")
+    gmod.commitear(gr, [os.path.relpath(os.path.abspath(ruta), gr)],
+                   f"gestion: status.py depende {ticket}")
+    return f"{ticket}: Depende «{celdas[2]}» → «{valor}» en {ruta}"
+
+
 def alta(raiz: str, ticket: str, titulo: str, pm: str, depende: str = "—",
          hoy: str | None = None) -> str:
     """Agrega una fila `pending` al STATUS de la épica del ticket, con commit.
@@ -686,13 +706,10 @@ def migrar(gr: str, root: str | None = None) -> list[str]:
 
 
 def sincronizar(gr: str, hoy: str | None = None) -> list[str]:
-    """Escribe el estado derivado allí donde `migrar` ve diferencia.
-
-    Mismo camino atómico y mismo `commitear` que `marcar`/`alta`: relectura
-    bajo candado, solo la celda de estado y Updated de las filas afectadas,
-    y un commit por vuelta solo si algo cambió. Un cambio concurrente en otra
-    fila se conserva: el candado detecta la relectura distinta y se reintenta
-    desde cero. Devuelve las líneas de cambio, en el formato de `migrar`.
+    """Escribe donde `migrar` ve diferencia: mismo camino atómico y commit que
+    `marcar`/`alta`, solo estado y Updated de las filas afectadas, un commit por
+    vuelta si cambió algo. Cambio concurrente en otra fila: se reintenta desde
+    cero. Devuelve las líneas en formato `migrar`.
     """
     gr = gmod.raiz_gestion(gr)
     hoy = hoy or datetime.date.today().isoformat()
@@ -916,6 +933,10 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("--titulo", required=True)
     a.add_argument("--pm", required=True)
     a.add_argument("--depende", default="—")
+    d = sub.add_parser("depende", help="reemplaza la celda «Depende» de una fila")
+    d.add_argument("raiz")
+    d.add_argument("ticket")
+    d.add_argument("deps", help="IDs separados por comas, o — para ninguna")
     r = sub.add_parser("revisar", help="marca las filas con estado no reconocido")
     r.add_argument("raiz")
     g = sub.add_parser("migrar", help="informa las filas cuyo estado escrito difiere del derivado")
@@ -954,6 +975,13 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "alta":
         try:
             print(alta(args.raiz, args.ticket, args.titulo, args.pm, args.depende))
+        except ValueError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        return 0
+    if args.cmd == "depende":
+        try:
+            print(depende(args.raiz, args.ticket, args.deps))
         except ValueError as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 2
