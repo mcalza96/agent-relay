@@ -20,6 +20,7 @@ sys.path.insert(0, os.path.join(HERE, "../../adapters/opencode"))
 import gestion  # noqa: E402
 import inbox  # noqa: E402
 import lanzar  # noqa: E402
+import wake_nucleo  # noqa: E402
 import test_lanzar  # noqa: E402
 
 THREAD = "01a1fe38-bfbc-7e10-86a5-5d1b385346a3"
@@ -106,7 +107,7 @@ class LanzarPuertoTest(unittest.TestCase):
             wake = mock.Mock(sesion_ocupada=mock.Mock(return_value=ocupada))
             with mock.patch.dict(type(adaptador).estado.__globals__, {"_wake": lambda: wake}), \
                     mock.patch.object(lanzar, "_puerto", return_value=adaptador):
-                self.assertEqual(len(lanzar._active_counts(self.root, self.db)[2]), int(ocupada))
+                self.assertEqual(len(wake_nucleo.vivos_en(self.root, db_path=self.db)[1]), int(ocupada))
 
     def test_modelo_por_harness_de_scrum_toml(self):
         with open(os.path.join(self.project, ".scrum.toml"), "a", encoding="utf-8") as f:
