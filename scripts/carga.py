@@ -145,9 +145,8 @@ def _suites(root: str | None = None) -> int | None:
 def _devs(root: str) -> int | None:
     """Devs vivos segun el puerto de cada pedido, como cuenta el cupo."""
     try:
-        from lanzar import _active_counts
-        total, _, _ = _active_counts(root)
-        return total
+        import wake_nucleo
+        return wake_nucleo.vivos_en(root)[0]
     except Exception:
         return None
 

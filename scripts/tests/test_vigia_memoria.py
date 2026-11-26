@@ -32,6 +32,7 @@ import barrido  # noqa: E402
 import gate_cola  # noqa: E402
 import inbox  # noqa: E402
 import lanzar  # noqa: E402  (precarga: el tripwire no debe confundir import)
+import wake_nucleo  # noqa: E402
 
 AHORA = datetime.datetime(2026, 11, 25, 10, 0, tzinfo=datetime.timezone.utc)
 
@@ -100,7 +101,7 @@ class VigiaTest(unittest.TestCase):
             barrido.os, "killpg",
             side_effect=lambda pgid, sig: self.muertos.append((pgid, sig)))
         con_activos = mock.patch.object(
-            lanzar, "_active_counts", return_value=(1, {}, self.activos))
+            wake_nucleo, "vivos_en", return_value=(1, self.activos))
         con_avisar = mock.patch.object(
             inbox, "send",
             side_effect=lambda root, dest, tipo, texto: self.avisos.append(
@@ -149,8 +150,8 @@ class VigiaTest(unittest.TestCase):
 
     def test_una_sola_lectura_de_la_tabla_por_pasada(self):
         with mock.patch.object(barrido, "_procesos", return_value=self.filas) as lee, \
-                mock.patch.object(lanzar, "_active_counts",
-                                  return_value=(1, {}, self.activos)), \
+                mock.patch.object(wake_nucleo, "vivos_en",
+                                  return_value=(1, self.activos)), \
                 mock.patch.object(barrido.os, "killpg"), \
                 mock.patch.object(inbox, "send"):
             barrido.muestrear(self.gestion, ahora=AHORA)
