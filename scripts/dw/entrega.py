@@ -87,9 +87,6 @@ def _exigir_predecesores_cerrados(gestion: str, entry: dict) -> None:
     en ningún STATUS, la fila está mal: fail-closed pidiendo corregirla. Abierto
     = no tener todas sus filas en closed; al cerrar la del predecesor, el mismo
     pedido pasa sin cambios. La cita de una excepción en la fila lo admite igual.
-    PREDECESOR-EN-LINEA: el conjunto `cerrados` se amplía solo con los
-    predecesores integrados en la línea abierta del pedido que se lanza; en otra
-    línea o sin línea rige la regla de hoy.
     """
     import inbox
     ticket = _ticket_de_entry(entry)
@@ -102,10 +99,7 @@ def _exigir_predecesores_cerrados(gestion: str, entry: dict) -> None:
     if any(_EXCEPCION_RE.search(" ".join(celdas)) for celdas in propias):
         return
     from lanzables import _lanzables_y_oportunidades_datos
-    root = str(Path(gestion) / "inbox")
-    linea = entry.get("linea")
-    por_ticket, cerrados = _lanzables_y_oportunidades_datos(
-        filas, root, [linea] if linea else ())
+    por_ticket, cerrados = _lanzables_y_oportunidades_datos(filas, entry=entry, gestion=gestion)
     # Las referencias no son dependencias; lo que queda debe ser un ticket real.
     deps = sorted({d for celdas in propias
                    for d in inbox._deps_fila(celdas, ticket)
