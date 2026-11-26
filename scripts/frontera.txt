@@ -450,12 +450,8 @@ T3 scripts/tests/test_candados_base_pr.py::CandadosBasePrTest.test_borrado_propi
 T3 scripts/tests/test_candados_base_pr.py::CandadosBasePrTest.test_diagnostico_base_vieja_lista_lo_que_trajo_la_sincronizacion  # TESTS-TRINQUETE
 T3 scripts/tests/test_candados_base_pr.py::CandadosBasePrTest.test_ningun_llamador_pasa_base  # TESTS-TRINQUETE
 T3 scripts/tests/test_candados_base_pr.py::CandadosBasePrTest.test_sincronizada_con_reescritura_de_main_no_rechaza  # TESTS-TRINQUETE
-T3 scripts/tests/test_carga_maquina.py::TickLiderTest.test_candado_tomado_tambien_escribe  # TESTS-TRINQUETE
-T3 scripts/tests/test_carga_maquina.py::TickLiderTest.test_error_en_registro_no_rompe_el_tick  # TESTS-TRINQUETE
-T3 scripts/tests/test_carga_maquina.py::TickLiderTest.test_lider_escribe_exactamente_una_fila  # TESTS-TRINQUETE
+T3 scripts/tests/test_carga_maquina.py::TickLiderTest.test_registrar_escribe_exactamente_una_fila  # TESTS-TRINQUETE
 T3 scripts/tests/test_carga_maquina.py::TickLiderTest.test_muestra_real_no_levanta  # TESTS-TRINQUETE
-T3 scripts/tests/test_carga_maquina.py::TickLiderTest.test_no_lider_no_escribe  # TESTS-TRINQUETE
-T3 scripts/tests/test_carga_maquina.py::TickLiderTest.test_otro_tick_en_curso_tambien_escribe  # TESTS-TRINQUETE
 T3 scripts/tests/test_check_report.py::Rerun.test_all_match  # TESTS-TRINQUETE
 T3 scripts/tests/test_check_report.py::Rerun.test_edited_output_differs  # TESTS-TRINQUETE
 T3 scripts/tests/test_check_report.py::Rerun.test_mask_hides_volatile_parts  # TESTS-TRINQUETE
