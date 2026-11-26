@@ -115,6 +115,9 @@ class Panel:
             _fijar_reloj(self.estado, ahora)
         cpu_antes, bytes_antes = _cpu_ms(), self.contador.bytes
         foto = self.estado.foto()
+        # Enriquecimiento de vista: `pulso.foto()` conserva su esquema; los
+        # indicadores de tokens salen de los MISMOS cursores ya drenados.
+        foto["tokens"] = self.estado.tokens()
         cpu = round(_cpu_ms() - cpu_antes, 3)
         self.n += 1
         if self.arranque_ms is None:
@@ -170,7 +173,8 @@ class PanelMaquina:
         for nombre, gestion, estado in self.pulsos:
             foto = estado.foto()
             detalles.append({"nombre": nombre, "gestion": gestion, "foto": foto,
-                             "carga": estado.ultima_carga()})
+                             "carga": estado.ultima_carga(),
+                             "tokens": estado.tokens()})
         cpu = round(_cpu_ms() - cpu_antes, 3)
         self.n += 1
         if self.arranque_ms is None:
@@ -239,9 +243,9 @@ def _resumen(detalle: dict) -> dict:
 def _roles(detalle: dict) -> dict:
     """Modelos y sesiones del proyecto, de su propia `foto()` ya calculada.
 
-    Hasta PULSO-TOKENS la foto no trae tokens por rol: las columnas de tokens
-    y caché se dibujan `ciego`, nunca con un cero inventado. Es dato derivado
-    de las mismas ventanas que ya leyó `foto()`: no abre nada.
+    Los tokens por rol vienen del mismo `Pulso` que ya drenó la foto: el
+    harness y el modelo son datos de la fila, nunca literales de `panel.py`.
+    Un rol sin tokens lleva `ciego`: la vista no inventa un cero.
     """
     foto = detalle["foto"]
     uno = foto["ventanas"]["1h"]["devs"]
@@ -252,6 +256,7 @@ def _roles(detalle: dict) -> dict:
         "sesiones": {"1h": uno["sesiones"], "hoy": hoy["sesiones"]},
         "modelos": [{"modelo": m, "1h": uno["modelos"].get(m, 0),
                      "hoy": hoy["modelos"].get(m, 0)} for m in modelos],
+        "filas": (detalle.get("tokens") or {}).get("roles", []),
     }
 
 
@@ -442,6 +447,24 @@ def _bloque_devs(foto, modo=None) -> list[str]:
         filas.append(_fila(modelo[:11],
                            _celda(foto, "metricas", uno["modelos"].get(modelo), "1h"),
                            _celda(foto, "metricas", cuenta, "hoy"), modo=modo))
+    tok = foto.get("tokens", {}).get("devs", {})
+    tu, th = tok.get("1h", {}), tok.get("hoy", {})
+    # Un dev sin tokens dice ciego en las dos columnas; nunca un cero.
+    filas.append(_fila("tok/entr.",
+                       _dato_token(tu.get("tok_p50")),
+                       _dato_token(th.get("tok_p50")), modo=modo))
+    filas.append(_fila("caché", _dato_token(tu.get("cache_pct"), _pct_token),
+                       _dato_token(th.get("cache_pct"), _pct_token), modo=modo))
+    for modelo in list(hoy["modelos"])[:2]:
+        pm_u = tu.get("por_modelo", {}).get(modelo, {})
+        pm_h = th.get("por_modelo", {}).get(modelo, {})
+        filas.append(_fila(" " + modelo[:10],
+                           _dato_token(pm_u.get("tok_p50")),
+                           _dato_token(pm_h.get("tok_p50")), modo=modo))
+        filas.append(_fila("  caché",
+                           _dato_token(pm_u.get("cache_pct"), _pct_token),
+                           _dato_token(pm_h.get("cache_pct"), _pct_token),
+                           modo=modo))
     filas.append(estilo.pintar("one-shot   CIEGO (T-ONE-SHOT-2)",
                                atenuado=True, modo=modo))
     return filas
@@ -564,6 +587,16 @@ def _dato_carga(valor, fmt=_n) -> str:
     return "CIEGO:carga" if valor is None else fmt(valor)
 
 
+def _pct_token(valor) -> str:
+    """`cache_pct` ya viene en porcentaje; `_pct` espera una tasa 0-1."""
+    return _pct(None if valor is None else valor / 100)
+
+
+def _dato_token(valor, fmt=_n) -> str:
+    """Celda de tokens: sin dato dice `ciego`, atenuado, nunca 0."""
+    return "ciego" if valor is None else fmt(valor)
+
+
 def _bloque_maquina(maquina: dict | None, modo=None) -> list[str]:
     if not maquina or not maquina.get("cubierto"):
         maquina = {}  # sin productor: cada campo dice CIEGO, ninguno es cero
@@ -631,18 +664,53 @@ def render_maquina(foto: dict, ancho: int = 120, modo=None) -> str:
 
 
 def _bloque_roles(foto: dict, ancho: int, modo=None) -> list[str]:
-    """ROLES de todos los proyectos, sobre la foto de máquina ya en memoria."""
+    """ROLES de todos los proyectos, sobre la foto de máquina ya en memoria.
+
+    Forma de la propuesta de Fable: `rol · harness · modelo`, tokens 1h/hoy
+    con barra de parte sobre el total del día y % de caché. Un rol sin tokens
+    muestra `ciego` en las tres columnas y no dibuja barra. Harness y modelo
+    son datos de la fila, nunca nombres escritos aquí.
+    """
     lineas = ["", estilo.pintar(
-        "ROLES           modelo · harness      ses 1h  ses hoy   tok/caché",
+        "ROLES       rol · harness · modelo  tok 1h  tok hoy         caché",
         color=estilo.ACENTO, negrita=True, modo=modo)]
     for proyecto in foto.get("roles", []):
         lineas.append(_cortar(proyecto["nombre"], ancho, modo=modo))
-        modelos = proyecto["modelos"] or [{"modelo": None, "1h": None, "hoy": None}]
-        for m in modelos:
+        filas = proyecto.get("filas") or []
+        if not filas:
             lineas.append(_cortar(estilo.pintar(
-                f"  dev  {_n(m['1h']):>5} {_n(m['hoy']):>5}  "
-                f"{str(m['modelo'] or '—')[:14]:<14} · ciego   ciego",
-                atenuado=True, modo=modo), ancho, modo=modo))
+                "  sin roles con dato de tokens", atenuado=True, modo=modo),
+                ancho, modo=modo))
+            continue
+        total = sum(f["hoy"]["tokens"] or 0 for f in filas
+                    if not f.get("ciego"))
+        for fila in filas:
+            ciego = bool(fila.get("ciego"))
+            if fila["rol"] == "dev":
+                etiqueta = f"dev ×{fila['n']}"
+            elif fila["rol"] == "po":
+                etiqueta = "PO"
+            else:
+                etiqueta = str(fila.get("buzon") or fila["rol"])
+            detalle = f"{fila.get('harness') or '—'} · {fila.get('modelo') or '—'}"
+            if ciego:
+                base = (_alinear(etiqueta, 12, alinea="<", atenuado=True, modo=modo)
+                        + _alinear(detalle, 21, alinea="<", atenuado=True, modo=modo)
+                        + _alinear("ciego", 7, atenuado=True, modo=modo) + " "
+                        + _alinear("ciego", 7, atenuado=True, modo=modo) + " "
+                        + " " * 8 + " "
+                        + _alinear("ciego", 6, atenuado=True, modo=modo))
+            else:
+                barra = estilo.barra(fila["hoy"]["tokens"], total,
+                                     color=estilo.ACENTO, modo=modo)
+                base = (_alinear(etiqueta, 12, alinea="<", modo=modo)
+                        + _alinear(detalle, 21, alinea="<", modo=modo)
+                        + _alinear(_n(fila["1h"]["tokens"]), 7, modo=modo) + " "
+                        + _alinear(_n(fila["hoy"]["tokens"]), 7, modo=modo) + " "
+                        + barra + " "
+                        + _alinear(_pct_token(fila["hoy"]["cache_pct"]),
+                                   6, modo=modo))
+            lineas.append(_cortar(base, ancho, modo=modo))
     return lineas
 
 

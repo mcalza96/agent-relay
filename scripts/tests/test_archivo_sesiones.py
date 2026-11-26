@@ -122,6 +122,9 @@ def fila_esperada():
         "rol": "dev",
         "ticket": "T1",
         "buzon": "PM-a",
+        # PULSO-TOKENS (enmienda): sin registro de lanzamiento ni sesión PO/PM
+        # en el fixture, no hay dato de harness: null, nunca un nombre inventado.
+        "harness": None,
         "proyecto": "costos",
         "gen_ai.request.model": "m1",
         "inicio": archivo_sesiones._iso(T0),
