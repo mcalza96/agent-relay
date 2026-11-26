@@ -17,6 +17,7 @@ import glob
 import os
 import re
 import statistics
+import subprocess
 
 import firmas
 import registros
@@ -183,6 +184,55 @@ def _num(valor):
     return valor
 
 
+# PULSO-MERGES-REALES: única fuente de merges, los commits de primer padre de
+# `origin/main` (incluye los hechos a mano, que nunca escriben `mergear-total`).
+# La fila `mergear-total` solo nombra el ticket de un PR ya mergeado: no suma.
+_PR_MERGE_RE = re.compile(r"(?:merge pull request|pull request)\s+#(\d+)", re.I)
+_PR_SQUASH_RE = re.compile(r"\(#(\d+)\)")
+
+
+def _pr_de_merge(asunto: str) -> int | None:
+    """PR de un merge de GitHub: `Merge pull request #N` o squash `(#N)`."""
+    m = _PR_MERGE_RE.search(asunto) or _PR_SQUASH_RE.search(asunto)
+    return int(m.group(1)) if m else None
+
+
+def _merges_de_main(repo: str, desde: float, hasta: float, git=None) -> dict:
+    """{pr: sello} de merges en la historia de primer padre de `origin/main`.
+
+    Lee el ref remoto que ya trae el repo: la vista no pide un fetch nuevo.
+    `git` es inyectable (tests); sin repo o con git roto, no hay merges. Un
+    repo registrado que no existe en disco (tests de vista) no lanza git.
+    """
+    if not repo or not os.path.exists(os.path.join(repo, ".git")):
+        return {}
+    try:
+        salida = (git or _git_salida)(repo, "log", "--first-parent",
+                                      "--format=%ct%x09%s", "origin/main")
+    except (OSError, ValueError):
+        return {}
+    merges = {}
+    for linea in salida.splitlines():
+        sello, _, asunto = linea.partition("\t")
+        try:
+            t = int(sello)
+        except ValueError:
+            continue
+        pr = _pr_de_merge(asunto)
+        if pr is not None and desde <= t <= hasta:
+            merges.setdefault(pr, t)   # un PR repetido cuenta una sola vez
+    return merges
+
+
+def _git_salida(repo: str, *args: str) -> str:
+    """Salida de git en texto; fallo en ValueError, como `dw.nucleo.git`."""
+    done = subprocess.run(["git", "-C", repo, *args], capture_output=True,
+                          text=True)
+    if done.returncode:
+        raise ValueError(done.stderr.strip())
+    return done.stdout.strip()
+
+
 # PULSO-TOKENS: mismas claves de `gen_ai.usage.*` que escribe
 # `archivo_sesiones`. Una fila sin alguna de ellas no trae tokens: CIEGO,
 # nunca cero. El resto viaja con la sesión para el bloque ROLES.
@@ -256,8 +306,10 @@ class Pulso:
 
     FUENTES = ("gates", "metricas", "costo-fondo", "carga", "wakes", "ticks")
 
-    def __init__(self, gestion: str, ahora=None, abrir=None):
+    def __init__(self, gestion: str, ahora=None, abrir=None, repo=None, git=None):
         self.gestion = gestion
+        self.repo = repo
+        self._git = git
         self.abrir = abrir
         self.ahora = (datetime.datetime.now().astimezone() if ahora is None
                       else firmas._consciente(ahora))
@@ -624,6 +676,16 @@ class Pulso:
         c = cob[fuente]
         return bool(not c["ciego"] and c["desde"] <= desde)
 
+    def _merges(self, desde: float, hasta: float) -> int:
+        """PRs mergeados en la ventana: git con repo, registro sin él.
+
+        Sin repo no hay `origin/main` que mirar (PULSO-CONTEOS usa gestiones
+        solas): ahí el registro local sigue siendo la fuente disponible.
+        """
+        if self.repo:
+            return len(_merges_de_main(self.repo, desde, hasta, self._git))
+        return len(set(self.series["gates"].vals("merge_ok", desde, hasta)))
+
     def _ventana(self, desde: float, hasta: float, cob: dict) -> dict:
         g, m, f, w = (self.series[x] for x in
                       ("gates", "metricas", "costo-fondo", "wakes"))
@@ -654,7 +716,7 @@ class Pulso:
         return {
             "flujo": {
                 "entregas": sum(1 for _ in g.vals("entregas", desde, hasta)),
-                "merges": len(set(g.vals("merge_ok", desde, hasta))),
+                "merges": self._merges(desde, hasta),
                 "devoluciones": {
                     "total": sum(1 for _ in g.vals("devoluciones", desde, hasta)),
                     "por_causa": {c: sum(1 for _ in g.vals("devol:" + c, desde, hasta))
@@ -719,7 +781,8 @@ class Pulso:
                 "cubierto": True, "registro": None}
 
 
-def foto(gestion: str, ahora=None, abrir=None, estado: Pulso | None = None) -> dict:
+def foto(gestion: str, ahora=None, abrir=None, estado: Pulso | None = None,
+         repo: str | None = None, git=None) -> dict:
     """Foto única. Con `estado` reutiliza cursores (la vista llama a `Pulso`)."""
-    pulso = estado or Pulso(gestion, ahora=ahora, abrir=abrir)
+    pulso = estado or Pulso(gestion, ahora=ahora, abrir=abrir, repo=repo, git=git)
     return pulso.foto()
