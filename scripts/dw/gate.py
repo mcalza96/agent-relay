@@ -292,7 +292,7 @@ def gate(project: str, sha: str, ticket: str | None = None, pr: int | None = Non
             raise
         if salida:
             sys.stdout.write(salida)
-        if codigo:
+        if codigo or _conteo_con_fallos(salida):
             resultado = "rojo"
             fallos = _fallos(salida, politica)
             raise ValueError(_detalle_rechazo(codigo, fallos, incremental=False))
@@ -379,6 +379,17 @@ def _conteo_unittest(salida: str) -> dict | None:
     cuentas = dict(re.findall(r"(\w+)=(\d+)", resumen.group(1) or ""))
     return {"corridos": int(principal.group(1)), "fallidos": int(cuentas.get("failures", 0)),
             "errores": int(cuentas.get("errors", 0)), "saltados": int(cuentas.get("skipped", 0))}
+
+
+def _conteo_con_fallos(salida: str) -> bool:
+    """Único punto del veredicto por conteo, completo e incremental.
+
+    GATE-OK-CON-FALLOS: rojo aunque el comando saliera con 0 si la corrida
+    principal trae fallidos o errores. Los `FAILED` de fixtures anidados no
+    cuentan (los resuelve `_conteo_unittest`).
+    """
+    conteo = _conteo_unittest(salida)
+    return bool(conteo and (conteo["fallidos"] or conteo["errores"]))
 
 
 def _anotar_conteo(fila: dict, salida: str) -> None:
@@ -644,7 +655,7 @@ def _gate_incremental(project: str, tip: str, modulos: list, base: str, ticket: 
             "PYTHONPATH": dirdesc + (os.pathsep + anterior if anterior else "")})
         if salida:
             sys.stdout.write(salida)
-        if codigo:
+        if codigo or _conteo_con_fallos(salida):
             resultado = "rojo"
             fallos = _fallos_unittest(salida)
             raise ValueError(_detalle_rechazo(codigo, fallos, incremental=True))
