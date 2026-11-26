@@ -22,7 +22,7 @@ sys.path.insert(0, os.path.join(HERE, ".."))
 import registros  # noqa: E402
 
 NOMBRES = frozenset({
-    "gates", "gate-cola", "metricas", "costo-fondo", "carga", "reap",
+    "gates", "gate-cola", "metricas", "tokens", "costo-fondo", "carga", "reap",
     "aprobaciones", "wakes", "ticks", "bloqueos", "wake-bloqueos",
     "zombis", "vigilante",
 })
@@ -90,7 +90,7 @@ class AbridorContado:
 
 
 class CatalogoTest(unittest.TestCase):
-    def test_catalogo_es_el_unico_y_tiene_los_13(self):
+    def test_catalogo_es_el_unico_y_tiene_los_14(self):
         self.assertEqual(set(registros.REGISTROS), NOMBRES)
 
     def test_rutas_relativas_a_la_gestion(self):
@@ -98,6 +98,7 @@ class CatalogoTest(unittest.TestCase):
             "gates": ".sesiones/gates.jsonl",
             "gate-cola": ".sesiones/gate-cola.jsonl",
             "metricas": ".sesiones/metricas.jsonl",
+            "tokens": ".sesiones/tokens.jsonl",
             "costo-fondo": ".sesiones/costo-fondo.jsonl",
             "carga": ".sesiones/carga.jsonl",
             "reap": ".sesiones/reap.jsonl",
