@@ -519,6 +519,22 @@ class OportunidadesTest(unittest.TestCase):
         self.assertEqual(len(self.no_leidos("PO")), 1)
         self.assertEqual([f for f in flags if "[oportunidades]" in f], [])
 
+    # AVISO-ACCIONABLE: la lista que gana un ítem manda solo ese ítem.
+    def test_lista_que_gana_item_manda_solo_ese_item(self):
+        inbox.send(self.root, "PM-a", "PO", '[aviso] hola', "2026-11-19 10:00 -0300")
+        self.fila("QQ-1", estado="open 2026-11-19", dep="QQ-0")
+        self.ticket("QQ-1", ["scripts/a.py"])
+        self.diagnostico()
+        self.fila("QQ-2", estado="open 2026-11-19", dep="QQ-0")
+        self.ticket("QQ-2", ["scripts/b.py"])
+        self.diagnostico()
+        po = self.no_leidos("PO")
+        self.assertEqual(len(po), 2)
+        self.assertIn("lanzable: QQ-1", po[0].text)
+        self.assertNotIn("QQ-2", po[0].text)
+        self.assertIn("lanzable: QQ-2", po[1].text)
+        self.assertNotIn("lanzable: QQ-1", po[1].text)
+
     # candado F1: dos barridos seguidos con la misma lista y minutos
     # distintos dejan UN solo mensaje (firma estable por clave, no por texto)
     def test_firma_estable_entre_barridos(self):

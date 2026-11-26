@@ -131,12 +131,43 @@ class AvanzarTest(ColaBase):
                              ticket="T-9", root="/r", pr=3)
         with mock.patch.object(inbox, "send",
                                return_value="M-1") as enviar, \
-             mock.patch.object(gate_cola, "_ejecutar", return_value=("ok", "")):
+             mock.patch.object(gate_cola, "_ejecutar", return_value=("rojo", "no paso")):
             gate_cola.avanzar(self.gest)
         (root, quien, _origen, texto), _ = enviar.call_args
         self.assertEqual((root, quien), ("/r", "PM-x"))
-        self.assertIn(f"[aviso] gate {pedido['id']} ok", texto)
+        self.assertIn(f"[aviso] gate {pedido['id']} rojo", texto)
         self.assertIn("333333333333", texto)
+
+    def test_ok_no_avisa_y_error_si(self):
+        # AVISO-ACCIONABLE: el ok ya lo lleva el portador del flujo; rojo y
+        # error siguen exigiendo un aviso.
+        self.encolo("8" * 40, "registro", quien="PM-x", ticket="T-9", root="/r", pr=3)
+        with mock.patch.object(inbox, "send", return_value="M-1") as enviar, \
+             mock.patch.object(gate_cola, "_ejecutar", return_value=("ok", "")):
+            gate_cola.avanzar(self.gest)
+        enviar.assert_not_called()
+        # La excepcion de candados no la lleva el «PR listo»: ese ok se conserva.
+        excepcion = self.encolo("a" * 40, "registro", quien="PM-x", ticket="T-9",
+                                root="/r", pr=3, excepcion="candados: test debilitado")
+        with mock.patch.object(inbox, "send", return_value="M-1") as enviar, \
+             mock.patch.object(gate_cola, "_ejecutar", return_value=("ok", "")):
+            gate_cola.avanzar(self.gest)
+        (root, quien, _origen, texto), _ = enviar.call_args
+        self.assertIn(f"[aviso] gate {excepcion['id']} ok", texto)
+        pedido = self.encolo("9" * 40, "registro", quien="PM-x",
+                             ticket="T-9", root="/r", pr=3)
+        with mock.patch.object(inbox, "send", return_value="M-1") as enviar, \
+             mock.patch.object(gate_cola, "_ejecutar", return_value=("error", "fallo")):
+            gate_cola.avanzar(self.gest)
+        (root, quien, _origen, texto), _ = enviar.call_args
+        self.assertEqual((root, quien), ("/r", "PM-x"))
+        self.assertIn(f"[aviso] gate {pedido['id']} error", texto)
+        merge = self.encolo("7" * 40, "merge", quien="PM-x", root="/r", pr=3)
+        with mock.patch.object(inbox, "send", return_value="M-1") as enviar, \
+             mock.patch.object(gate_cola, "_ejecutar", return_value=("ok", "")):
+            gate_cola.avanzar(self.gest)
+        (root, quien, _origen, texto), _ = enviar.call_args
+        self.assertIn(f"[aviso] gate {merge['id']} ok", texto)
 
 
 class HuerfanosTest(ColaBase):

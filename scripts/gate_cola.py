@@ -567,6 +567,7 @@ def soltar_turno() -> None:
 
 def _avisar(root: str, pedido: dict, estado: str, sha: str) -> str | None:
     """[aviso] al PM dueno con el id, el veredicto y el SHA (best-effort)."""
+    if estado == "ok" and pedido.get("tipo") != "merge" and not pedido.get("excepcion"): return None  # AVISO-ACCIONABLE
     quien = pedido.get("quien")
     if not quien:
         return None
