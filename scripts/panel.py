@@ -88,8 +88,7 @@ def _momento(ahora) -> datetime.datetime:
     if isinstance(ahora, datetime.datetime):
         momento = ahora
     else:
-        momento = datetime.datetime.fromisoformat(
-            str(ahora).replace("Z", "+00:00"))
+        momento = datetime.datetime.fromisoformat(str(ahora).replace("Z", "+00:00"))
     return firmas._consciente(momento)
 
 
@@ -122,8 +121,7 @@ class Panel:
         self.n += 1
         if self.arranque_ms is None:
             self.arranque_ms = round((time.perf_counter() - self.inicio) * 1000, 1)
-        foto["costo"] = {"cpu_ms": cpu,
-                         "bytes": self.contador.bytes - bytes_antes,
+        foto["costo"] = {"cpu_ms": cpu, "bytes": self.contador.bytes - bytes_antes,
                          "refresco": self.n, "cada_s": self.cada,
                          "arranque_ms": self.arranque_ms, "rss_mb": _rss_mb()}
         return foto
@@ -166,8 +164,7 @@ class PanelMaquina:
         for nombre, gestion, estado in self.pulsos:
             foto = estado.foto()
             detalles.append({"nombre": nombre, "gestion": gestion, "foto": foto,
-                             "carga": estado.ultima_carga(),
-                             "tokens": estado.tokens()})
+                             "carga": estado.ultima_carga(), "tokens": estado.tokens()})
         cpu = round(_cpu_ms() - cpu_antes, 3)
         self.n += 1
         if self.arranque_ms is None:
@@ -181,8 +178,7 @@ class PanelMaquina:
                        "costo": {"cpu_ms": cpu,
                                  "bytes": self.contador.bytes - bytes_antes,
                                  "refresco": self.n, "cada_s": self.cada,
-                                 "arranque_ms": self.arranque_ms,
-                                 "rss_mb": _rss_mb()}}
+                                 "arranque_ms": self.arranque_ms, "rss_mb": _rss_mb()}}
         return self.ultima
 
 
@@ -569,8 +565,7 @@ def _bloque_maquina(maquina: dict | None, modo=None) -> list[str]:
     carga = maquina.get("carga_1m")
     n = _nivel("carga", None if carga is None or not ncpu else carga / ncpu)
     bar = estilo.barra(carga, ncpu, color=_color_nivel(n), modo=modo)
-    plano = lambda v: ("—" if v is None else
-                       f"{v:.1f}".replace(".", ",").rstrip("0").rstrip(","))
+    plano = lambda v: ("—" if v is None else f"{v:.1f}".replace(".", ",").rstrip("0").rstrip(","))
     filas = [estilo.pintar("MAQUINA", color=estilo.ACENTO, negrita=True, modo=modo)
              + f" · carga 1/5/15 sobre {_dato(ncpu)} CPU",
              f"1m {_dato(carga)}  5m {_dato(maquina.get('carga_5m'))}  "
@@ -760,8 +755,7 @@ class PanelPestanas:
                     nombre = os.path.basename(os.path.normpath(gestion))
                     self.maquina.pulsos.append((
                         nombre, gestion,
-                        pulso.Pulso(gestion, ahora=ahora,
-                                    abrir=self.maquina.contador)))
+                        pulso.Pulso(gestion, ahora=ahora, abrir=self.maquina.contador)))
                     self.nombres.append(nombre)
                     self.gestiones.append(gestion)
                     self.activa = len(self.nombres) - 1
@@ -904,8 +898,7 @@ def main(argv=None, *, reloj=None, dormir=None, tty=None, salida=None,
     limite = args.refrescos if args.refrescos > 0 else (
         1 if args.una_vez or not es_tty else None)
     comun = {"cada": args.cada, "json_mode": args.json, "una_vez": args.una_vez,
-             "es_tty": es_tty, "limite": limite, "reloj": reloj,
-             "dormir": dormir, "out": out}
+             "es_tty": es_tty, "limite": limite, "reloj": reloj, "dormir": dormir, "out": out}
 
     # Con TTY, sin JSON y sin foto única hay pestañas y teclado. El JSON y
     # todos los caminos sin TTY siguen por `_correr`, con el contrato de hoy.
@@ -918,8 +911,7 @@ def main(argv=None, *, reloj=None, dormir=None, tty=None, salida=None,
             return 2
         teclado = teclado or teclado_mod.Teclado(espera=args.cada)
         return _correr_pestanas(pestanas, cada=args.cada, limite=limite,
-                                reloj=reloj, teclado=teclado, out=out, ancho=ancho,
-                                modo=modo)
+                                reloj=reloj, teclado=teclado, out=out, ancho=ancho, modo=modo)
 
     if args.gestion is None:
         try:
