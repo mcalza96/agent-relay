@@ -154,13 +154,12 @@ class JsChokepointTest(unittest.TestCase):
         self.assertGreater(i_spawn, 0)
         self.assertLess(i_guard, i_spawn)
 
-    def test_con_sesion_y_no_leido_sigue_lanzando(self):
-        """El camino al `spawn` sigue abierto cuando hay que despertar."""
+    def test_con_sesion_y_no_leido_sigue_despertando(self):
+        """El camino a la marca sigue abierto cuando hay que despertar."""
         src = _lee_js()
-        i_wake = src.find("function wake(")
-        cuerpo = src[i_wake:src.find("function lanzarKick(")]
-        self.assertIn("spawn(cmd, args", cuerpo)
-        self.assertNotIn("return;", cuerpo.split("debeDespertar(root(), m[1])")[0][-200:])
+        cuerpo = src[src.find("function wake("):src.find("function run(")]
+        self.assertIn("marcarCorreo(root(), m[1])", cuerpo)
+        self.assertNotIn("spawn(", cuerpo)
 
     def test_js_lee_sesion_y_no_leidos(self):
         src = _lee_js()

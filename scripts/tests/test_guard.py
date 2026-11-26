@@ -1549,5 +1549,50 @@ class KillPropioSegundoPlanoTest(unittest.TestCase):
         self.assertIn("no descendiente", self.lote["victima2"], self.lote)
 
 
+class GuardFallaCerradoTest(unittest.TestCase):
+    """GUARD-FALLA-CERRADO (2026-11-26): con la máquina cargada `git rev-parse` pasaba el plazo, el
+    catch devolvía null y sharedCheckout decía «no compartido»: `git add -A` pasaba en el checkout
+    compartido (G-667). Un git o lsof que muere por el plazo (SIGTERM) se simula sin dormir."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls._tmp = tempfile.TemporaryDirectory(prefix="falla-cerrado-")
+        tmp = cls._tmp.name
+        bins = {}
+        for nombre, cuerpo in (("vencido", "kill -TERM $$\n"), ("ajeno", "exit 128\n")):
+            d = os.path.join(tmp, nombre)
+            os.makedirs(d)
+            for herramienta in ("git", "lsof"):
+                with open(os.path.join(d, herramienta), "w") as f:
+                    f.write("#!/bin/sh\n" + cuerpo)
+                os.chmod(os.path.join(d, herramienta), 0o755)
+            bins[nombre] = d
+        prog = (f"const g=await import({json.dumps(os.path.abspath(GUARD))});const d=process.argv[1];"
+                "let servidores;try{servidores=g.nextServers().length;}catch(e){servidores=e.message;}"
+                "console.log(JSON.stringify({compartido:g.sharedCheckout(d,true)(d),servidores}));")
+
+        def correr(nombre):
+            env = dict(os.environ, PATH=bins[nombre] + os.pathsep + os.environ.get("PATH", ""))
+            out = subprocess.run(["node", "--input-type=module", "-e", prog, tmp],
+                                 capture_output=True, text=True, timeout=60, env=env)
+            assert out.returncode == 0, out.stderr
+            return json.loads(out.stdout)
+        cls.lote = {n: correr(n) for n in bins}
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._tmp.cleanup()
+
+    def test_git_vencido_trata_el_directorio_como_compartido(self):
+        self.assertIs(self.lote["vencido"]["compartido"], True, self.lote)
+
+    def test_fuera_de_un_repo_no_es_compartido(self):
+        self.assertIs(self.lote["ajeno"]["compartido"], False, self.lote)
+
+    def test_lsof_vencido_bloquea_en_vez_de_contar_cero_servidores(self):
+        self.assertIn("bloqueado:", str(self.lote["vencido"]["servidores"]), self.lote)
+        self.assertEqual(self.lote["ajeno"]["servidores"], 0, self.lote)
+
+
 if __name__ == "__main__":
     unittest.main()

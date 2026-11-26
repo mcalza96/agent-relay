@@ -386,7 +386,9 @@ class PluginSoloMarcaTest(unittest.TestCase):
 
     def test_despertar_por_intervalo_sigue_intacto(self):
         src = self._js()
-        self.assertIn('run("python3", LANZAR', src)
+        # PLUGIN-NO-LANZA: el intervalo ya no lanza el núcleo (lo hace el fondo);
+        # sigue el reap hasta REAP-EN-FONDO y el despertar por mensaje.
+        self.assertNotIn('run("python3", LANZAR', src)
         self.assertIn('relayCmdPara(PROJECT, RELAY, "despertar", "--reap"', src)
         self.assertIn("setInterval(() => {", src)
 

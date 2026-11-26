@@ -16,14 +16,12 @@
 // The watcher lives here because the service outlives every turn; a waker started from a PM's
 // shell command left no trace in a real run.
 //
-// Lanzador: el PM deja `relay inbox lanzar --pm PM-x --ticket CAL-n --prompt <ruta>`
-// que escribe en `inbox/.lanzar/`. El plugin observa esa carpeta y arranca la sesión del dev con
-// `opencode run`. Vive en el servicio (igual que wake.py) porque un hijo del shell del PM no
-// sobrevive al turno. Tope: 10 devs en la máquina, sin tope por PM (documentado en lanzar.py).
-import { createHash } from "node:crypto";
+// El plugin ya no lanza devs (PLUGIN-NO-LANZA): la cola `inbox/.lanzar/` la atiende el
+// fondo único (`scripts/barrido.py` → tick del núcleo en `scripts/`), un solo lanzador por
+// máquina. Aquí queda el despertar inmediato del PM por correo nuevo y, hasta
+// REAP-EN-FONDO, el disparo del reap; `wake.py --reap` decide el liderazgo en Python.
 import { execFileSync, spawn } from "node:child_process";
-import { appendFileSync, closeSync, existsSync, fstatSync, linkSync, openSync, readFileSync, readSync, realpathSync, renameSync, rmSync, watch, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { appendFileSync, closeSync, existsSync, fstatSync, openSync, readFileSync, readSync, watch, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { devWorktree, raizGestion } from "../lib/gestion.js";
@@ -211,81 +209,7 @@ export function createInbox(PROJECT) {
 const root = () => join(raizGestion(PROJECT), "inbox");
 const SCRIPTS = dirname(fileURLToPath(new URL("../../scripts/relay.py", import.meta.url)));
 const RELAY = process.env.RELAY_PY || join(SCRIPTS, "relay.py");
-const LANZAR = join(SCRIPTS, "../adapters/opencode/lanzar.py");
 const timers = new Map();
-let lanzarTimer = null;
-
-// LANZAR-LIDER: una sola instancia corre el barrido (lanzar.py + --reap cada
-// 60 s); las demás no lanzan procesos. Mismo protocolo que
-// scripts/barrido_lider.py (TTL_S, nombre de archivo, forma del JSON): este
-// lado decide SIN lanzar procesos (lee el archivo y prueba el pid con
-// pidVivo, que descarta zombies); lanzar.py y wake.py --reap lo revalidan en Python por si alguien
-// los invoca a mano. Un buzón = un líder: buzones distintos barren en
-// paralelo sin bloquearse entre sí.
-const BARRIDO_TTL_S = 150; // 2,5 ticks: un tick lento no pierde el liderazgo
-const BARRIDO_ENV = "AGENT_RELAY_BARRIDO_DIR"; // solo tests: aísla el candado
-const LIDER_ENV = "AGENT_RELAY_LIDER_PID";
-
-function tieneAgentesOpenCode(buzon) {
-  try {
-    const registros = JSON.parse(readFileSync(join(buzon, ".pm-sessions.json"), "utf8"));
-    return registros && typeof registros === "object" && Object.values(registros).some((r) =>
-      r && typeof r === "object" && (r.harness ?? "opencode") === "opencode");
-  } catch { return false; }
-}
-
-function barridoRuta(buzon) {
-  let real;
-  try { real = realpathSync(buzon); } catch { return null; }
-  // Opción c: latido directo en el temporal del sistema, sin subdirectorio y
-  // sin crear nada (crear directorios tripea test_buzon_huerfano). AGENT_RELAY_BARRIDO_DIR
-  // apunta a un directorio que crea el test; en producción es tmpdir(), que existe.
-  const sello = createHash("sha1").update(real).digest("hex").slice(0, 16);
-  return join(process.env[BARRIDO_ENV] || tmpdir(), `agent-relay-barrido-lider-${sello}.json`);
-}
-
-function esLider(buzon) {
-  if (!tieneAgentesOpenCode(buzon)) return false;
-  const ruta = barridoRuta(buzon);
-  if (!ruta) return false;
-  const yo = process.pid;
-  const ahora = Date.now() / 1000;
-  const latido = () => JSON.stringify({ pid: yo, proyecto: buzon, ts: ahora });
-  const reclamar = () => {
-    // tmp + link atómico: uno gana la carrera; quien lee ve el latido entero o nada
-    const tmp = `${ruta}.${yo}.${Date.now()}.tmp`;
-    try {
-      writeFileSync(tmp, latido());
-      try { linkSync(tmp, ruta); return true; }
-      catch { return false; } // otro ganó la carrera: no se lanzan procesos
-    } catch { return false; }
-    finally { try { rmSync(tmp, { force: true }); } catch {} }
-  };
-  let actual = null;
-  try { actual = JSON.parse(readFileSync(ruta, "utf8")); } catch {} // sin latido o corrupto
-  const vigente = (a) => a && typeof a.pid === "number" && typeof a.ts === "number"
-    && a.pid !== yo && ahora - a.ts < BARRIDO_TTL_S && pidVivo(a.pid);
-  if (actual && typeof actual.pid === "number" && typeof actual.ts === "number") {
-    if (actual.pid === yo) {
-      const tmp = `${ruta}.${yo}.tmp`;
-      try { writeFileSync(tmp, latido()); renameSync(tmp, ruta); } catch {}
-      return true;
-    }
-    if (vigente(actual)) return false; // hay líder vivo: no se lanzan procesos
-  }
-  // Sin líder vigente: reclamo directo por link (nunca se borra antes de
-  // reclamar: eso duplicaba líderes). Si otro reclamó entre medio, se
-  // revalida; solo el relevo de un resto toma el archivo con rename atómico.
-  if (reclamar()) return true; // nadie reclamaba: el link decidió
-  try { actual = JSON.parse(readFileSync(ruta, "utf8")); } catch { actual = null; }
-  if (vigente(actual)) return false; // otro reclamó entre medio y está vigente
-  const respaldo = `${ruta}.relevo-${yo}-${Date.now()}`;
-  try { renameSync(ruta, respaldo); } // toma atómica del resto: solo uno gana
-  catch { return false; } // otro relevó antes
-  const gane = reclamar();
-  try { rmSync(respaldo, { force: true }); } catch {}
-  return gane;
-}
 
 function wake(file) {
   const m = /^([A-Za-z0-9][A-Za-z0-9._-]*)\.md$/.exec(file ?? "");
@@ -304,19 +228,13 @@ function wake(file) {
   }, 2000));
 }
 
+// El único spawn que queda es el reap (hasta REAP-EN-FONDO): el núcleo Python
+// revalida el liderazgo con `barrido_lider.soy_lider`. Ningún lanzamiento.
+const LIDER_ENV = "AGENT_RELAY_LIDER_PID";
 function run(cmd, ...args) {
   if (!existsSync(root())) return; // a stale mailbox: never recreate it
   try { spawn(cmd, args, { detached: true, stdio: "ignore",
     env: { ...process.env, [LIDER_ENV]: String(process.pid) } }).unref(); } catch {}
-}
-
-function lanzarKick() {
-  if (lanzarTimer) clearTimeout(lanzarTimer);
-  lanzarTimer = setTimeout(() => {
-    lanzarTimer = null;
-    if (!esLider(root())) return; // solo el líder lanza procesos
-    run("python3", LANZAR, root(), "--repo", PROJECT);
-  }, 800);
 }
 
 function pending(title, sessionID) {
@@ -333,45 +251,33 @@ function pending(title, sessionID) {
 return {
   id: "scrum-kanban-agents.inbox",
   setup: async (api) => {
-    // Watch the mailbox and its launch queue; every minute re-read .scrum.toml and re-arm the
-    // watchers if the mailbox moved. A folder that does not exist is not watched or written.
-    let armed = null, watchers = [], cola = null;
-    // CARGA-BUCLE: la raíz ve `.lanzar` cuando el lanzador escribe dentro;
-    // solo la cola patea, así su propia escritura no se re-patea (987/30 min).
-    const armarCola = (r) => {
-      const qdir = join(r, ".lanzar");
-      if (cola === qdir || !existsSync(qdir)) return;
-      try {
-        watchers.push(watch(qdir, (_, f) => {
-          if (typeof f === "string" && f.endsWith(".json")) lanzarKick();
-        }));
-        cola = qdir;
-        lanzarKick(); // pedidos ya presentes, o el primero escrito al crear la cola
-      } catch {}
-    };
+    // Watch the mailbox; every minute re-read .scrum.toml and re-arm the watcher if the mailbox
+    // moved. A folder that does not exist is not watched or written. La cola `.lanzar/` no se
+    // observa: la atiende el fondo (PLUGIN-NO-LANZA), no este servicio.
+    let armed = null, watchers = [];
     const arm = () => {
       const r = root();
-      if (r === armed) { armarCola(r); return; }
+      if (r === armed) return;
       for (const w of watchers) try { w.close(); } catch {}
-      watchers = []; cola = null;
+      watchers = [];
       armed = existsSync(r) ? r : null;
       if (!armed) return;
-      try { watchers.push(watch(r, (_, file) => { wake(file); armarCola(r); })); } catch {}
-      armarCola(r);
+      try { watchers.push(watch(r, (_, file) => { wake(file); })); } catch {}
     };
     arm();
     setInterval(() => {
       arm();
       const t0 = Date.now();
       const buz = root();
-      if (!existsSync(buz) || !esLider(buz)) { anotarTick(buz, t0, "omitido: no-lider"); return; } // una sola instancia corre el barrido
-      run("python3", LANZAR, buz, "--repo", PROJECT);   // the retry re-evaluates freed caps
+      if (!existsSync(buz)) return;
       try {
-        // REAP-COSTO: PROJECT es la instancia líder, a veces un worktree de dev.
+        // REAP-COSTO: PROJECT es la instancia que reporta, a veces un worktree de dev.
         // scrum-dev.json de ese gitdir declara el checkout principal; el reap
         // debe mirar los commits de ESE repo, no los del worktree.
         // COSTO-FONDO: la pasada que se va a omitir no arranca Python: con el
         // intervalo sin vencer no se lanza `despertar --reap` (ningún proceso).
+        // REAP-EN-FONDO moverá el reap al fondo; hasta entonces `wake.py --reap`
+        // decide el liderazgo en Python (`barrido_lider.soy_lider`).
         if (!debeCorrerReap(buz)) { anotarTick(buz, t0, "hizo: reap-omitido-intervalo"); return; }
         const repoReap = devWorktree(PROJECT)?.project || PROJECT;
         const [cmd, ...args] = relayCmdPara(PROJECT, RELAY, "despertar", "--reap", repoReap);
