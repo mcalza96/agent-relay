@@ -66,7 +66,10 @@ def _is_session_failed(sid: str, db_path: str | None = None) -> str | None:
         db.close()
         if not row:
             return None
-        data = json.loads(row[0])
+        # TICK-PLAZO: el `data` de un mensaje idle puede crecer sin tope y es
+        # lo que el sample dejaba en `_json.scanner_call` (46 min al 100 %).
+        # El parser acotado del núcleo no mete blobs grandes en json.loads.
+        data = nucleo._json_acotado(row[0])
         if not isinstance(data, dict) or data.get("outcome") != "failed":
             return None
         err = data.get("error") or {}
