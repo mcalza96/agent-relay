@@ -103,8 +103,83 @@ def _root(gr: str) -> str:
     return os.path.join(gmod.raiz_gestion(gr), "inbox")
 
 
+class _Ascendientes:
+    """Ancestros de `origin/main` de cada repo, leídos una vez por evaluación.
+
+    Un repo se lee a lo sumo una vez: el conjunto se comparte entre todas las
+    filas de la evaluación. `None` significa que la lectura agrupada no está
+    disponible (sin ref, git ausente o un doble que solo conoce `merge-base`):
+    en ese caso `en_main` conserva el veredicto de siempre.
+    """
+
+    def __init__(self):
+        self._por_repo: dict[str, set[str] | None] = {}
+
+    def conjunto(self, project: str) -> set[str] | None:
+        if project not in self._por_repo:
+            self._por_repo[project] = self._leer(project)
+        return self._por_repo[project]
+
+    @staticmethod
+    def _leer(project: str) -> set[str] | None:
+        try:
+            ret = subprocess.run(["git", "-C", project, "rev-list", "origin/main"],
+                                 capture_output=True, text=True, timeout=30)
+        except Exception:
+            return None
+        if ret.returncode != 0 or not hasattr(ret, "stdout"):
+            return None
+        return {linea.strip().lower() for linea in (ret.stdout or "").splitlines()
+                if SHA_RE.fullmatch(linea.strip())}
+
+
+_ASCENDIENTES = ContextVar("status_ascendientes", default=None)
+
+
+@contextmanager
+def con_ascendientes():
+    """Ámbito de una evaluación: una lectura de `origin/main` por repo.
+
+    Si ya hay un ámbito activo se reutiliza, así un lector anidado no vuelve a
+    lanzar git. Es el mismo patrón que `con_indice_recibos`.
+    """
+    if _ASCENDIENTES.get() is not None:
+        yield
+        return
+    token = _ASCENDIENTES.set(_Ascendientes())
+    try:
+        yield
+    finally:
+        _ASCENDIENTES.reset(token)
+
+
+def _en_main_merge_base(sha: str, project: str) -> bool:
+    """Veredicto de un solo SHA con `merge-base` (camino aislado y reserva)."""
+    try:
+        ret = subprocess.run(["git", "-C", project, "merge-base", "--is-ancestor",
+                              sha, "origin/main"], capture_output=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return ret.returncode == 0
+
+
+def _en_main_conjunto(sha: str, project: str, ascendientes: _Ascendientes) -> bool:
+    """Pertenenencia al conjunto ya leído; resuelve abreviados por prefijo."""
+    conjunto = ascendientes.conjunto(project)
+    if conjunto is None:
+        return _en_main_merge_base(sha, project)
+    if len(sha) < 40:  # SHA abreviado: el mismo prefijo, sin ambigüedad
+        return sum(1 for c in conjunto if c.startswith(sha.lower())) == 1
+    return sha.lower() in conjunto
+
+
 def en_main(datos: dict) -> bool:
-    """¿El commit del recibo es ancestro del `origin/main` local? Sin fetch."""
+    """¿El commit del recibo es ancestro del `origin/main` local? Sin fetch.
+
+    Dentro de `con_ascendientes` consulta el conjunto de ancestros del repo
+    (una sola lectura de git por evaluación); fuera de él mantiene el
+    `merge-base --is-ancestor` de siempre para las llamadas aisladas.
+    """
     sha, project = datos.get("commit"), datos.get("project")
     if not isinstance(sha, str) or not SHA_RE.fullmatch(sha) or not project:
         return False
@@ -112,12 +187,10 @@ def en_main(datos: dict) -> bool:
     # ni red. Si no hay repo, la entrega no está en main (fail-closed).
     if not os.path.exists(os.path.join(project, ".git")):
         return False
-    try:
-        ret = subprocess.run(["git", "-C", project, "merge-base", "--is-ancestor",
-                              sha, "origin/main"], capture_output=True, timeout=30)
-    except (OSError, subprocess.SubprocessError):
-        return False
-    return ret.returncode == 0
+    ascendientes = _ASCENDIENTES.get()
+    if ascendientes is not None:
+        return _en_main_conjunto(sha, project, ascendientes)
+    return _en_main_merge_base(sha, project)
 
 
 _indice_recibos = ContextVar("status_indice_recibos", default=None)
@@ -132,11 +205,12 @@ def con_indice_recibos(indice):
     sin tocar `inbox.py`. El contexto es por tarea y solo aplica a la raíz que
     construyó el índice.
     """
-    token = _indice_recibos.set(indice)
-    try:
-        yield
-    finally:
-        _indice_recibos.reset(token)
+    with con_ascendientes():
+        token = _indice_recibos.set(indice)
+        try:
+            yield
+        finally:
+            _indice_recibos.reset(token)
 
 
 def _indice_para(root: str, indice=None):
@@ -477,29 +551,30 @@ def _diferencias(gr: str, root: str) -> list[tuple[str, str, list[str], str, str
     """
     from dw.nucleo import IndiceRecibos  # perezoso: dw.nucleo no importa status
 
-    indice = IndiceRecibos(root)
-    diff = []
-    for ruta in sorted(glob.glob(os.path.join(gr, "epic-*", "STATUS.md"))):
-        try:
-            with open(ruta, encoding="utf-8") as f:
-                lineas = f.read().split("\n")
-        except OSError:
-            continue
-        for linea in lineas:
-            celdas = cierre_auto._celdas(linea)
-            if not celdas or len(celdas) < 4 or celdas[0] in ("Ticket", ""):
+    with con_ascendientes():
+        indice = IndiceRecibos(root)
+        diff = []
+        for ruta in sorted(glob.glob(os.path.join(gr, "epic-*", "STATUS.md"))):
+            try:
+                with open(ruta, encoding="utf-8") as f:
+                    lineas = f.read().split("\n")
+            except OSError:
                 continue
-            if all(re.fullmatch(r"-+", c.strip()) for c in celdas):
-                continue
-            ticket = celdas[0].split(" ", 1)[0]
-            escrito = estado_de(celdas[3])
-            if escrito in MANUALES:
-                continue
-            derivado = estado_derivado(ticket, gr, root, indice)
-            if derivado == escrito:
-                continue
-            diff.append((ruta, ticket, celdas, derivado, MOTIVOS[derivado]))
-    return diff
+            for linea in lineas:
+                celdas = cierre_auto._celdas(linea)
+                if not celdas or len(celdas) < 4 or celdas[0] in ("Ticket", ""):
+                    continue
+                if all(re.fullmatch(r"-+", c.strip()) for c in celdas):
+                    continue
+                ticket = celdas[0].split(" ", 1)[0]
+                escrito = estado_de(celdas[3])
+                if escrito in MANUALES:
+                    continue
+                derivado = estado_derivado(ticket, gr, root, indice)
+                if derivado == escrito:
+                    continue
+                diff.append((ruta, ticket, celdas, derivado, MOTIVOS[derivado]))
+        return diff
 
 
 def migrar(gr: str, root: str | None = None) -> list[str]:
