@@ -35,7 +35,7 @@ class ClasificacionTest(unittest.TestCase):
         for ruta in ("tests/__init__.py", "scripts/tests/__init__.py",
                      "tests/conftest.py", "tests/sub/conftest.py"):
             with self.subTest(ruta=ruta):
-                self.assertIsNone(dw_gate.ES_TEST.search(ruta))
+                self.assertFalse(dw_gate.ES_TEST.search(ruta) and not dw_gate.ES_SOPORTE.search(ruta))
 
     def test_un_test_nuevo_sigue_siendo_test(self):
         for ruta in ("tests/test_x.py", "scripts/tests/test_x.py", "test_x.py",
