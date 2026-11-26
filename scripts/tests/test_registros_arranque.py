@@ -136,6 +136,24 @@ class ArranqueTest(Base):
         self.assertEqual(abridor.bytes_leidos, leidos)
         self.assertEqual(abridor.aperturas, 1)
 
+    def test_ultima_fila_vieja_no_ciega_la_ventana(self):
+        # Una sesión escrita al cerrar con `inicio` de ayer se agrega al final
+        # de hoy. El ancla debe caer antes de la primera fila de hoy, no en
+        # esa cola: se entregan las 1000 de hoy y no se leen los dos días.
+        tamano, ancho, hoy_off = self.escribir(2)
+        bytes_hoy = tamano - hoy_off
+        ayer = (HOY.replace(hour=0, minute=0, second=0, microsecond=0)
+                - datetime.timedelta(days=1)).timestamp()
+        vieja = json.dumps({"inicio": ayer, "etapa": "vieja",
+                            "ticket": "vieja", "relleno": "R" * RELLENO})
+        with open(self.path, "a", encoding="utf-8") as f:
+            f.write(vieja + "\n")
+
+        _, abridor, lec = self.arranque()
+        tickets = [e["ticket"] for e in lec.eventos]
+        self.assertEqual(tickets, [f"1-{i:03d}" for i in range(LINEAS_POR_DIA)])
+        self.assertLessEqual(abridor.bytes_leidos, bytes_hoy + 2 * registros.BLOQUE)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -123,6 +123,39 @@ class CatalogoTest(unittest.TestCase):
             self.assertTrue(
                 registros.REGISTROS[nombre].ruta.startswith("inbox/"))
 
+    def test_cada_jsonl_declara_el_sello_que_escribe_su_productor(self):
+        # (archivo del productor, campo del sello, fila de muestra que escribe).
+        # La muestra es la forma real de la fila: `gate-cola` trae
+        # `encolado_ts` y `aprobaciones` trae `fecha`, no `ts`. Rojo sin el fix.
+        muestras = {
+            "gates": ("dw/gate.py", "inicio",
+                      {"inicio": "2026-11-25T10:00:00-03:00"}),
+            "gate-cola": ("gate_cola.py", "encolado_ts",
+                          {"encolado_ts": 1_700_000_000.0}),
+            "metricas": ("archivo_sesiones.py", "inicio",
+                         {"inicio": "2026-11-25T10:00:00-03:00",
+                          "duracion_s": 42}),
+            "tokens": ("observa_devs.py", "ts",
+                       {"ts": "2026-11-25T10:00:00-03:00"}),
+            "costo-fondo": ("costo_fondo.py", "inicio_s",
+                            {"inicio_s": 1_700_000_000.0}),
+            "carga": ("carga.py", "ts",
+                      {"ts": "2026-11-25T10:00:00-03:00"}),
+            "reap": ("wake_nucleo.py", "ts", {"ts": 1_700_000_000.0}),
+            "aprobaciones": ("dw/aprobaciones.py", "fecha",
+                             {"fecha": "2026-11-25T10:00:00-03:00"}),
+        }
+        for nombre, esp in registros.REGISTROS.items():
+            if esp.formato != "jsonl":
+                continue
+            self.assertIn(nombre, muestras, nombre)
+            productor, campo, fila = muestras[nombre]
+            self.assertEqual(esp.sello, campo, nombre)
+            self.assertIn(campo, fila, nombre)
+            with open(os.path.join(HERE, "..", productor),
+                      encoding="utf-8") as f:
+                self.assertIn('"%s"' % campo, f.read(), productor)
+
 
 class LecturaTest(Base):
     def test_linea_rota_no_vacia_el_resto(self):
@@ -291,6 +324,22 @@ class CursorTest(Base):
         self.assertEqual(len(entrega), 2)
         self.assertIn("kill-ajeno", entrega[0])
         self.assertIn("question", entrega[1])
+        self.assertEqual(cur.leer().eventos, [])
+
+    def test_fila_vieja_al_final_no_deja_ciego_el_desde(self):
+        # Tres filas dentro de la ventana y una última anterior a `desde`:
+        # el ancla no puede caer en la cola desordenada. Rojo hoy: entrega 0.
+        base = 1_700_000_000.0
+        filas = [
+            {"tarea": "tick", "inicio_s": base + 2, "resultado": "a"},
+            {"tarea": "tick", "inicio_s": base + 3, "resultado": "b"},
+            {"tarea": "tick", "inicio_s": base + 4, "resultado": "c"},
+            {"tarea": "tick", "inicio_s": base - 3600, "resultado": "vieja"},
+        ]
+        self.jsonl("costo-fondo", filas)
+        cur = registros.Cursor(self.gestion, "costo-fondo", desde=base + 1)
+        self.assertEqual([e["resultado"] for e in cur.leer().eventos],
+                         ["a", "b", "c"])
         self.assertEqual(cur.leer().eventos, [])
 
 
