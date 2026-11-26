@@ -783,11 +783,8 @@ def _ejecutar_con_turno(pedido: dict, arranque=None) -> tuple:
             _RECURSOS.antes = None
 
 
-# FONDO-RECARGA (R2): la foto del HEAD de la skill se toma al importar este
-# modulo, que es cuando el proceso carga el codigo. `avanzar` la compara antes
-# de reclamar cada lote: si la skill cambio, devuelve lo hecho y el proceso
-# termina (launchd lo relanza con el codigo nuevo en <=120 s). Sin execv, sin
-# recargar modulos y nunca a mitad de un gate: el lote en curso termina.
+# FONDO-RECARGA (R2): foto del HEAD al importar; `drenar` la compara antes de
+# cada lote, sin execv ni recarga a mitad de un gate (launchd relanza en <=120 s).
 def _head_skill_instalada() -> str | None:
     """HEAD de la skill instalada ahora; None si no se puede leer.
 
@@ -835,76 +832,78 @@ def _correr(lote: list[tuple[str, dict]]) -> list:
     return hechos
 
 
-def avanzar(gestion: str) -> list:
-    """Procesa la cola hasta vaciarla; devuelve [(id, estado)]."""
-    comun = getattr(avanzar, "_lote", None)
-    with _drenador(gestion) as dueno:
-        if dueno is None: return []
-        reclamar_huerfanos(gestion)
-        hechos = []
-        while True:
-            actual = _head_skill_instalada()
-            if (_HEAD_SKILL_IMPORT is not None and actual is not None
-                    and actual != _HEAD_SKILL_IMPORT):
-                return hechos
-            lote = []
-            for _ in range(getattr(avanzar, "_tope", 0) or _concurrencia()):
-                pedido = _reclamar(gestion)
-                if pedido is None: break
-                lote.append((gestion, pedido))
-            if not lote: return hechos
-            if comun is not None:
-                comun.extend(lote)
-                return hechos
-            hechos.extend(_correr(lote))
-    return hechos
+def _reclamar_lote(gestion: str, tope: int) -> list:
+    reclamar_huerfanos(gestion)
+    return [(gestion, p) for _ in range(tope)
+            if (p := _reclamar(gestion)) is not None]
 
 
 def drenar(gestiones: list[str]) -> list:
-    """Ronda entre gestiones: el turno ocioso va a quien espera sin suites."""
+    """Un lote comun por ronda; las suites corren con los drenadores tomados."""
     import barrido
     import umbrales
     try:
         intervalo = max(0.05, float(umbrales.leer().get("vigia_intervalo_s", 5)))
     except (TypeError, ValueError):
         intervalo = 5.0
-    hechos, vigias, inicio, n = [], [], getattr(drenar, "_vuelta", 0), _concurrencia()
+    hechos, vigias = [], []
     for g in gestiones:
         parar = threading.Event()
-        def _vigia(g=g, parar=parar):
+
+        def _vigia(gestion=g, parar=parar):
             while not parar.wait(intervalo):
                 try:
-                    barrido.muestrear(g)
+                    barrido.muestrear(gestion)
                 except Exception as exc:
                     print(f"[vigía] muestreo falló: {exc}", file=sys.stderr)
+
         hilo = threading.Thread(target=_vigia, name="vigia-memoria", daemon=True)
         hilo.start()
         vigias.append((parar, hilo))
-    avanzar._lote, avanzar._tope = [], 0
-    try:
-        for vuelta in range(max(1, sum(len(_leer(g)) for g in gestiones))):
+    with contextlib.ExitStack() as pila:
+        for parar, hilo in vigias:
+            pila.callback(hilo.join, intervalo)
+            pila.callback(parar.set)
+        if any(pila.enter_context(_drenador(g)) is None for g in gestiones):
+            return hechos
+        ruta = os.path.join(gestiones[0], ".sesiones", "gate-turno-rota.json")
+        inicio = 0
+        with contextlib.suppress(OSError, ValueError, TypeError, AttributeError):
+            with open(ruta, encoding="utf-8") as f:
+                inicio = int(json.load(f).get("vuelta", 0))
+        n, vuelta = _concurrencia(), 0
+        while True:
             colas = {g: _leer(g) for g in gestiones}
             pend = [g for g in gestiones if any(p["estado"] == "encolado" for p in colas[g])]
-            orden = sorted(gestiones, key=lambda g: (
-                g not in pend,
+            if not pend: break
+            actual = _head_skill_instalada()
+            if (_HEAD_SKILL_IMPORT is not None and actual is not None
+                    and actual != _HEAD_SKILL_IMPORT):
+                break
+            orden = sorted(pend, key=lambda g: (
                 any(p["estado"] == "corriendo" for p in colas[g]),
                 (gestiones.index(g) - inicio - vuelta) % len(gestiones)))
-            avanzar._lote.clear()
-            avanzar._tope = max(1, n // max(1, len(pend)))
+            lote = []
             for g in orden:
-                if len(avanzar._lote) == n: break
+                if len(lote) >= n: break
                 try:
-                    hechos.extend(avanzar(g))
+                    lote.extend(_reclamar_lote(g, max(1, n // len(pend))))
                 except Exception as exc:
                     print(f"aviso: no se pudo drenar la cola de {g}: {exc}", file=sys.stderr)
-            if avanzar._lote: hechos.extend(_correr(avanzar._lote))
-    finally:
-        avanzar._lote, avanzar._tope = None, 0
-        drenar._vuelta = inicio + 1
-        for parar, hilo in vigias:
-            parar.set()
-            hilo.join(timeout=intervalo)
+            if not lote: break
+            try:
+                hechos.extend(_correr(lote))
+            except Exception as exc:
+                print(f"aviso: no se pudo correr el lote: {exc}", file=sys.stderr)
+            vuelta += 1
+        with contextlib.suppress(OSError):
+            with open(ruta, "w", encoding="utf-8") as f:
+                json.dump({"vuelta": inicio + 1}, f)
     return hechos
+
+
+def avanzar(gestion: str) -> list:
+    return drenar([gestion])
 
 
 def main(argv: list[str] | None = None) -> int:

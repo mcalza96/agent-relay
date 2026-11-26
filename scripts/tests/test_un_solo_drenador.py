@@ -1,8 +1,8 @@
 """UN-SOLO-DRENADOR: un solo proceso drena la cola del gate por gestión.
 
-El candado es de drenador (no de escritura de la cola): `avanzar` lo toma con
-`flock` no bloqueante y el drenaje del fondo (`drenar`) pasa por el mismo
-`avanzar`. Dos drenadores a la vez duplicaban la carga (hasta 4 suites con
+El candado es de drenador (no de escritura de la cola): `drenar` lo toma con
+`flock` no bloqueante y lo mantiene mientras corren las suites; `avanzar(g)` es
+`drenar([g])`. Dos drenadores a la vez duplicaban la carga (hasta 4 suites con
 `gate_concurrencia = 2`).
 
 Sin procesos reales: dos hilos con `flock` sobre la misma gestión simulan dos
@@ -132,8 +132,8 @@ class UnSoloDrenadorTest(DrenadorBase):
             self.assertEqual([e for _, e in hechos], ["ok", "ok"])
             self.assertEqual([p["estado"] for p in gate_cola._leer(self.gest)], ["ok", "ok"])
 
-    def test_drenar_pasa_por_avanzar_y_no_hay_variable_para_saltar(self):
-        """El drenaje del fondo no tiene atajo: llama al mismo `avanzar`."""
+    def test_drenar_toma_el_candado_y_avanzar_delega_en_el(self):
+        """El drenaje del fondo no tiene atajo: `avanzar(g)` es `drenar([g])`."""
         arbol = ast.parse(Path(gate_cola.__file__).read_text(encoding="utf-8"))
         funciones = {n.name: n for n in arbol.body if isinstance(n, ast.FunctionDef)}
 
@@ -141,8 +141,8 @@ class UnSoloDrenadorTest(DrenadorBase):
             return {c.func.id for c in ast.walk(nodo)
                     if isinstance(c, ast.Call) and isinstance(c.func, ast.Name)}
 
-        self.assertIn("_drenador", llamadas(funciones["avanzar"]))
-        self.assertIn("avanzar", llamadas(funciones["drenar"]))
+        self.assertIn("_drenador", llamadas(funciones["drenar"]))
+        self.assertIn("drenar", llamadas(funciones["avanzar"]))
         self.assertEqual([a.arg for a in funciones["avanzar"].args.args], ["gestion"])
         leidas = set()
         for nodo in ast.walk(arbol):
