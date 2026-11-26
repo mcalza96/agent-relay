@@ -15,7 +15,8 @@ import tempfile
 import time
 from .nucleo import _ancestor, _commit, _link_modules, git
 from .origen import _registrar_gate  # re-export: cierre.py y registro.py lo importan de aquí
-from .fallos import _RAN_RE, _RESUMEN_RE, _fallos_unittest  # re-export: cierre.py lo importa de aquí
+from .fallos import (_RAN_RE, _RESUMEN_RE, _fallos, _fallos_unittest,  # re-export: cierre.py lo importa de aquí
+                     _leer_junit)  # el parseo del JUnit vive en fallos.py; aquí solo se llama
 from .rojo import (_correr_rojo_sin_fix, _cruza_completa_pre_fix, _m_p_compartidos,  # re-export: los tests usan dw_gate.*
                    _responde_cache_rojo, _soltar_candado_rojo, _tomar_candado_rojo,
                    _veredicto_rojo_reutilizable)
@@ -293,7 +294,7 @@ def gate(project: str, sha: str, ticket: str | None = None, pr: int | None = Non
             sys.stdout.write(salida)
         if codigo:
             resultado = "rojo"
-            fallos = _fallos_unittest(salida)
+            fallos = _fallos(salida, politica)
             raise ValueError(_detalle_rechazo(codigo, fallos, incremental=False))
         # Decisión B (M-566): solo quien sabe contar se rechaza por no contar.
         if _gate_sabe_contar(project) and _conteo_unittest(salida) is None:
@@ -315,6 +316,10 @@ def gate(project: str, sha: str, ticket: str | None = None, pr: int | None = Non
             resumen, avisos = politica
             if resumen is not None:
                 fila["junit"] = resumen
+                if resumen.get("nombres"):
+                    fila["fallos"] = resumen["nombres"]
+                if resumen["flaky"]:
+                    fila["flaky"] = resumen["flaky"]
             fila["avisos"] = avisos
         _anotar_conteo(fila, salida)
         _guardar_log(project, fila, salida)
@@ -686,71 +691,8 @@ def _gate_registro(project: str, head: str, base: str | None, ticket: str | None
 
 
 # POLITICA-TESTS §2 (v1 solo avisa): el gate puede declarar un JUnit
-# (`junit = "reports/junit.xml"` en .scrum.toml). Se lee en este chokepoint,
-# se reduce a resumen, se compara contra pt_* de umbrales y solo avisa:
-# nunca cambia el veredicto ni manda mensajes.
-JUNIT_TOPE_BYTES = 20 * 1024 * 1024
-
-
-def _leer_junit(temporal: str, relativo: str, project: str) -> tuple:
-    """(resumen|None, avisos) del JUnit declarado. Nunca lanza: lo que falte
-    o no se pueda leer es un aviso, no un rojo."""
-    import xml.etree.ElementTree as ET
-    ruta = os.path.join(temporal, relativo)
-    if not os.path.isfile(ruta) or os.path.getsize(ruta) == 0:
-        return None, ["junit declarado y no generado"]
-    if os.path.getsize(ruta) > JUNIT_TOPE_BYTES:
-        return None, ["reporte demasiado grande, no se parsea"]
-    try:
-        raiz = ET.parse(ruta).getroot()
-    except Exception:
-        return None, ["junit inválido, no se pudo parsear"]
-    casos = list(raiz.iter("testcase"))
-
-    def _entero(nodo, clave: str) -> int:
-        try:
-            return int(float(nodo.get(clave, 0)))
-        except (TypeError, ValueError):
-            return 0
-
-    if casos:
-        tests = len(casos)
-        fallos = sum(1 for c in casos
-                     if c.find("failure") is not None or c.find("error") is not None)
-        saltados = sum(1 for c in casos if c.find("skipped") is not None)
-    else:
-        tests = _entero(raiz, "tests")
-        fallos = _entero(raiz, "failures") + _entero(raiz, "errors")
-        saltados = _entero(raiz, "skipped")
-    import umbrales
-    criterios = umbrales.leer(project)
-    fallos_max, test_max_s = criterios["pt_fallos_max"], criterios["pt_test_max_s"]
-    lentos: list = []
-    if casos and test_max_s > 0:
-        for c in casos:
-            try:
-                seg = float(c.get("time", 0) or 0)
-            except (TypeError, ValueError):
-                continue
-            if seg > test_max_s:
-                nombre = c.get("name", "?")
-                if c.get("classname"):
-                    nombre = f"{c.get('classname')}::{nombre}"
-                lentos.append((nombre, seg))
-        lentos.sort(key=lambda t: -t[1])
-        lentos = lentos[:10]
-    resumen = {"tests": tests, "fallos": fallos, "saltados": saltados,
-               "lentos": [{"nombre": n, "segundos": round(s, 3)} for n, s in lentos]}
-    avisos = []
-    if tests == 0:
-        avisos.append("el JUnit no trae ningún test")
-    if fallos > fallos_max:
-        avisos.append(f"gate verde con {fallos} tests fallando en el JUnit")
-    if lentos:
-        tope_txt = str(int(test_max_s)) if float(test_max_s) == int(test_max_s) else str(test_max_s)
-        detalle = ", ".join(f"{n} ({s:.1f} s)" for n, s in lentos)
-        avisos.append(f"{len(lentos)} tests sobre {tope_txt} s: {detalle}")
-    return resumen, avisos
+# (`junit = "reports/junit.xml"` en .scrum.toml). Se lee en este chokepoint
+# con el lector único de `fallos.py`; solo avisa, nunca cambia el veredicto.
 
 
 def _politica_tests(project: str, temporal: str):
