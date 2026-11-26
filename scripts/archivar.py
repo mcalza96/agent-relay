@@ -14,6 +14,11 @@
   most recently updated, which stay as context.
 - `focus/**/*.md`: directives whose status starts with `executed` or `superseded` move from the
   table above `## Archived` to the table below it, which focus.py never loads.
+- `inbox/.lanzar/*.delivery`: terminal receipts whose ticket is in `STATUS-archivo.md` and not in
+  `STATUS.md` move to `.lanzar/archivo/AAAA-MM/`, with their `.lanzar/log` line. `*.blocked` follow
+  the same ticket criterion or age out after BLOCKED_DAYS. The single reader (`dw.nucleo.recibos`)
+  also sees the archive, and removing the log line keeps an archived request out of the cupo when
+  the harness port is down. Move, never delete.
 
 The archive is written before the live file, and a row already in the archive is not written
 again, so a crash or a second run leaves a duplicate at worst, never a loss. In buzones the dedup
@@ -27,6 +32,7 @@ from __future__ import annotations
 import datetime
 import fcntl
 import glob
+import json
 import os
 import re
 import sys
@@ -38,9 +44,11 @@ import gestion  # noqa: E402
 INBOX_HOURS = 48     # owner decision
 WAKES_DAYS = 7
 KEEP_CLOSED = 5
+BLOCKED_DAYS = 7
 DONE = re.compile(r"^(executed|superseded)", re.IGNORECASE)
 ROW = re.compile(r"^\|.*\|\s*$")
 STAMP = re.compile(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}")
+TICKET_RE = re.compile(r"^[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+(?:\s|\Z)")
 
 
 def cells(line: str) -> list[str]:
@@ -161,10 +169,151 @@ def statuses(repo: str, dry: bool) -> list[str]:
                   f"salieron de STATUS.md. Nunca se editan.\n\n{lines[head]}\n{lines[head + 1]}\n")
         append_new(archive, [lines[i] for i in moving], header, dry)
         if not dry:
+            import status
             gone = set(moving)
-            with open(path, "w", encoding="utf-8") as f:
-                f.write("\n".join(l for i, l in enumerate(lines) if i not in gone) + "\n")
+            quedan = [l for i, l in enumerate(lines) if i not in gone]
+            if text.endswith("\n"):
+                quedan.append("")
+            if status.archivar_filas(path, quedan) != "ok":
+                print(f"warn: {path}: STATUS movido por otro proceso; se reintenta en la próxima pasada",
+                      file=sys.stderr)
+                continue
         done.append(f"{os.path.relpath(path, repo)}: {len(moving)} filas closed a STATUS-archivo.md")
+    return done
+
+
+def _tickets_de_status(repo: str) -> tuple[set[str], set[str]]:
+    """(tickets en STATUS-archivo, tickets en STATUS vivo) de todas las épicas."""
+    gr = gestion.raiz_gestion(repo)
+    archivados: set[str] = set()
+    vivos: set[str] = set()
+    for path in sorted(glob.glob(os.path.join(gr, "epic-*", "STATUS*.md"))):
+        if path.endswith("-archivo.md"):
+            destino = archivados
+        elif os.path.basename(path) == "STATUS.md":
+            destino = vivos
+        else:
+            continue  # STATUS-FASE2.md y variantes no son el tablero vivo
+        with open(path, encoding="utf-8") as f:
+            for linea in f:
+                if not ROW.match(linea):
+                    continue
+                m = TICKET_RE.match(cells(linea)[0])
+                if m:
+                    destino.add(m.group(0).rstrip())
+    return archivados, vivos
+
+
+def _mes(sello, path: str, now: datetime.datetime) -> str:
+    import registros
+    ep = None if sello is None else registros.epoch(sello)
+    if ep is None:
+        ep = os.path.getmtime(path)
+    return datetime.datetime.fromtimestamp(ep, now.tzinfo).strftime("%Y-%m")
+
+
+def _id_de(linea: str) -> str | None:
+    try:
+        datos = json.loads(linea)
+    except (OSError, ValueError):
+        return None
+    return datos.get("id") if isinstance(datos, dict) else None
+
+
+def lanzar(repo: str, now: datetime.datetime, dry: bool) -> list[str]:
+    """Poda `.lanzar`: recibos terminales de tickets archivados y su línea del log.
+
+    Mover, nunca borrar: si el destino ya existe se deja el origen (un duplicado
+    es el peor caso, nunca una pérdida). La línea del log se archiva con el
+    recibo porque `estado_pedido` usa su existencia como atajo a terminal: sin
+    ella, con el puerto caído el pedido daría `desconocido` y subiría el cupo.
+    """
+    from dw.nucleo import FINAL
+
+    root = os.path.join(gestion.raiz_gestion(repo), "inbox")
+    qdir = os.path.join(root, ".lanzar")
+    if not os.path.isdir(qdir):
+        return []
+    archivados, vivos = _tickets_de_status(repo)
+    objetivo = archivados - vivos
+
+    log = os.path.join(qdir, "log")
+    try:
+        with open(log, encoding="utf-8") as f:
+            lineas_log = f.read().splitlines()
+    except OSError:
+        lineas_log = []
+    por_id = {}
+    for linea in lineas_log:
+        pid = _id_de(linea)
+        if pid:
+            por_id[pid] = json.loads(linea)
+
+    # (origen, destino, mes, id del pedido) para cada registro que sale.
+    salidas: list[tuple[str, str, str, str]] = []
+    for path in sorted(glob.glob(os.path.join(qdir, "*.delivery"))):
+        try:
+            with open(path, encoding="utf-8") as f:
+                datos = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if not isinstance(datos, dict) or datos.get("status") not in FINAL:
+            continue
+        pid = datos.get("id") or os.path.basename(path)[:-len(".delivery")]
+        ticket = datos.get("ticket") or str(pid).split("--", 1)[0]
+        if ticket not in objetivo:
+            continue
+        mes = _mes((por_id.get(pid) or {}).get("ts"), path, now)
+        salidas.append((path, os.path.join(qdir, "archivo", mes, os.path.basename(path)), mes, pid))
+
+    import registros
+    for path in sorted(glob.glob(os.path.join(qdir, "*.blocked"))):
+        try:
+            with open(path, encoding="utf-8") as f:
+                datos = json.load(f)
+        except (OSError, ValueError):
+            datos = {}
+        if not isinstance(datos, dict):
+            datos = {}
+        pid = datos.get("id") or os.path.basename(path).split("--", 1)[0].removesuffix(".json")
+        ticket = datos.get("ticket") or str(pid).split("--", 1)[0]
+        sello = datos.get("ts") or datos.get("created")
+        ep = None if sello is None else registros.epoch(sello)
+        viejo = ep is not None and (now.timestamp() - ep) > BLOCKED_DAYS * 86400
+        if ticket not in objetivo and not viejo:
+            continue
+        mes = _mes(sello, path, now)
+        salidas.append((path, os.path.join(qdir, "archivo", mes, os.path.basename(path)), mes, pid))
+
+    movidos: dict[str, str] = {}  # id → mes de los que efectivamente se movieron
+    for src, dst, mes, pid in salidas:
+        if os.path.exists(dst):
+            continue  # el archivo ya tiene ese registro: no se sobrescribe nada
+        if not dry:
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            os.replace(src, dst)
+        movidos[pid] = mes
+
+    if not movidos:
+        return []
+    done = [f".lanzar: {len(movidos)} registros a .lanzar/archivo/AAAA-MM/"]
+    quedan = [linea for linea in lineas_log if _id_de(linea) not in movidos]
+    archivadas = [linea for linea in lineas_log if _id_de(linea) in movidos]
+    for mes in sorted(set(movidos.values())):
+        lineas = [l for l in archivadas if movidos.get(_id_de(l)) == mes]
+        append_new(os.path.join(qdir, "archivo", mes, "log"), lineas, "", dry)
+    if not dry and archivadas:
+        with open(log, "r+", encoding="utf-8") as f:
+            fcntl.flock(f, fcntl.LOCK_EX)
+            try:
+                actuales = f.read().splitlines()
+                finales = [l for l in actuales if _id_de(l) not in movidos]
+                f.seek(0)
+                f.write("\n".join(finales) + ("\n" if finales else ""))
+                f.truncate()
+            finally:
+                fcntl.flock(f, fcntl.LOCK_UN)
+    done.append(f".lanzar/log: {len(archivadas)} líneas a .lanzar/archivo/AAAA-MM/log")
     return done
 
 
@@ -202,7 +351,11 @@ def archive(repo: str, now: datetime.datetime | None = None, dry: bool = False,
     done = []
     if os.path.isdir(root):
         done += mailboxes(root, now, dry) + wakes(root, now, dry)
-    return done + (statuses(repo, dry) + directives(repo, dry) if tables else [])
+    if tables:
+        # Primero el STATUS: una fila que sale en esta pasada deja su recibo
+        # elegible para la poda del mismo ciclo.
+        done += statuses(repo, dry) + directives(repo, dry)
+    return done + lanzar(repo, now, dry)
 
 
 def main(argv: list[str]) -> int:

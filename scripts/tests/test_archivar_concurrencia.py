@@ -49,7 +49,7 @@ class ArchivadoConcurrenteTest(unittest.TestCase):
             self.assertNotIn('ANTIGUO', log.read_text())
             self.assertIn('ANTIGUO', (root/'archivo/wakes-2026-01.log').read_text())
 
-    def test_barrido_no_toca_tableros_y_cli_manual_si(self):
+    def test_barrido_archiva_tableros_y_cli_manual_sigue(self):
         import io
         import contextlib
         with tempfile.TemporaryDirectory() as temp:
@@ -64,7 +64,8 @@ class ArchivadoConcurrenteTest(unittest.TestCase):
             focus.write_text('| Id | Kind | Scope | Human words | Date | Status |\n|---|---|---|---|---|---|\n| D-1 | decision | project | texto | 2026-01-01 | executed |\n')
             before=(status.read_bytes(), focus.read_bytes())
             # Reemplazo de `wake.main(['--sweep'])`: el barrido del núcleo hace
-            # la misma pasada sin archivar tableros.
+            # la misma pasada. PODA-LANZAR (decisión del dueño 2026-11-26) la
+            # hace con tableros: el fondo archiva las `closed` por status.py.
             with (patch.object(barrido.harness, 'cargar',
                                return_value=types.SimpleNamespace(crear=lambda _r: object())),
                   patch.object(barrido.despertar, 'despertar', return_value=(0, None)),
@@ -72,12 +73,21 @@ class ArchivadoConcurrenteTest(unittest.TestCase):
                   patch.object(barrido, '_avisar_restos', return_value=[]),
                   contextlib.redirect_stdout(io.StringIO())):
                 self.assertEqual(barrido.main([temp]), 0)
-            self.assertEqual(archivar.main([temp]),0)
-            self.assertEqual((status.read_bytes(),focus.read_bytes()), before)
-            self.assertFalse((root/'epic-prueba/STATUS-archivo.md').exists())
-            self.assertEqual(archivar.main([temp,'--tableros','--dry-run']),0)
-            self.assertEqual((status.read_bytes(),focus.read_bytes()), before)
-            self.assertEqual(archivar.main([temp,'--tableros']),0)
+            # PODA-LANZAR: estos cuatro asserts prohibían archivar tableros en
+            # el barrido; se citan 1:1 y se sustituyen por el criterio del dueño
+            # (el fondo archiva; el tablero ya archivado queda idempotente):
+            #   self.assertEqual((status.read_bytes(),focus.read_bytes()), before)
+            #   self.assertFalse((root/'epic-prueba/STATUS-archivo.md').exists())
+            #   self.assertEqual((status.read_bytes(),focus.read_bytes()), before)
+            #   self.assertTrue((root/'epic-prueba/STATUS-archivo.md').exists())
+            tras_barrido = (status.read_bytes(), focus.read_bytes())
+            self.assertNotEqual(tras_barrido, before)
             self.assertTrue((root/'epic-prueba/STATUS-archivo.md').exists())
+            self.assertEqual(archivar.main([temp]),0)
+            self.assertEqual((status.read_bytes(),focus.read_bytes()), tras_barrido)
+            self.assertEqual(archivar.main([temp,'--tableros','--dry-run']),0)
+            self.assertEqual((status.read_bytes(),focus.read_bytes()), tras_barrido)
+            self.assertEqual(archivar.main([temp,'--tableros']),0)
+            self.assertEqual((status.read_bytes(),focus.read_bytes()), tras_barrido)
             self.assertNotEqual(status.read_bytes(),before[0])
             self.assertIn('## Archived',focus.read_text())
