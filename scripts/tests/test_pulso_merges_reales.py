@@ -27,6 +27,7 @@ import panel        # noqa: E402
 import pulso        # noqa: E402
 import registros    # noqa: E402
 from integracion import integracion  # noqa: E402  (repo git real)
+from worktree_fixture import lento  # noqa: E402  (frontera: declara el proceso)
 
 AHORA = datetime.datetime(2026, 11, 26, 16, 0, 0,
                           tzinfo=datetime.timezone(datetime.timedelta(hours=-3)))
@@ -97,6 +98,7 @@ class Base(unittest.TestCase):
 
 
 @integracion
+@lento('git real: el candado exige commits con fecha en un repo temporal')
 class MergesTest(Base):
     def test_tres_merges_hoy_incluido_el_hecho_a_mano(self):
         """Candado 1: dos por `mergear` y uno directo dan 3, no 2."""
@@ -166,6 +168,7 @@ class MergesTest(Base):
 
 
 @integracion
+@lento('git real: la tabla de PROYECTOS lee los merges del repo temporal')
 class ProyectosTest(Base):
     def test_columna_mergeadas_hoy_alineada_con_la_tabla_unica(self):
         """Candado 3: PROYECTOS trae la columna y pasa por `estilo.tabla`."""
