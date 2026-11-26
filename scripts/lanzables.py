@@ -148,6 +148,8 @@ def _lanzables_y_oportunidades_datos(filas: list[tuple[str, str, list[str]]],
         # PREDECESOR-EN-LINEA: el mismo conjunto `cerrados`, ampliado solo para
         # las líneas abiertas que se pasan. Sin línea, queda la regla de hoy.
         cerrados |= _integrados_en_linea(root, por_ticket, lineas, indice)
+        from archivar import _tickets_de_status  # PODA-LANZAR archiva las closed: siguen cerradas; la fila viva gana
+        cerrados |= _tickets_de_status(os.path.dirname(root))[0] - set(por_ticket)
     return por_ticket, cerrados
 
 
