@@ -21,6 +21,7 @@ import os
 import re
 
 import pm_sessions
+import umbrales
 from dw.congela import _congelado
 
 # Dependencias y elegibilidad (antes en inbox.py; viven con la funcion unica).
@@ -54,6 +55,41 @@ def _archivos_ticket(gestion: str, ticket: str) -> tuple[bool, set[str]]:
                 if "/" in m:
                     archivos.add(m.strip())
     return True, archivos
+
+
+def _topes_de(gestion: str) -> tuple[str, dict[str, int]]:
+    """(repo, `ruta:tope`) de la gestion (tope-nucleo.txt); ('', {}) si no aplica."""
+    import proyectos
+    from dw.registro import _lineas_topes
+    g = os.path.realpath(gestion)
+    repo = next((e["repo"] for e in proyectos.leer().values()
+                 if os.path.realpath(e.get("gestion", "")) == g), None)
+    if not repo:
+        return "", {}
+    try:
+        with open(os.path.join(repo, "scripts", "tope-nucleo.txt"), encoding="utf-8") as f:
+            return repo, _lineas_topes(f.read())
+    except (OSError, ValueError):
+        return "", {}
+
+
+def _alertas_margen(repo: str, topes: dict[str, int], archivos: set[str]) -> list[str]:
+    """Aviso por archivo de Files con margen (tope - lineas) bajo el umbral."""
+    alertas = []
+    for archivo in sorted(archivos):
+        ruta = archivo.removeprefix("./")
+        tope = topes.get(ruta)
+        if tope is None:
+            continue
+        try:
+            with open(os.path.join(repo, ruta), encoding="utf-8") as f:
+                actual = len(f.read().splitlines())
+        except OSError:
+            continue
+        margen = tope - actual
+        if margen < umbrales.margen_alerta:
+            alertas.append(f"{ruta}: {actual} lineas, tope {tope} (margen {margen})")
+    return alertas
 
 
 def _integrados_en_linea(root: str, tickets, lineas) -> set[str]:
@@ -170,6 +206,7 @@ def _evaluar_sin_cupo(gestion: str) -> list[dict]:
     from pr_watch import pedidos_vivos_por_linea  # perezoso: pr_watch importa inbox, que importa lanzables
     root = os.path.join(gestion, "inbox")
     filas = _filas_status(gestion)
+    repo, topes = _topes_de(gestion)
     lineas_abiertas = _lineas_abiertas(root)
     por_ticket, cerrados = _lanzables_y_oportunidades_datos(
         filas, root, [ln.get("linea") for ln in lineas_abiertas])
@@ -244,7 +281,8 @@ def _evaluar_sin_cupo(gestion: str) -> list[dict]:
             elif not archivos:
                 motivo = "sin archivos declarados"
         resultado.append({"ticket": t, "pm": pm, "files": sorted(archivos),
-                          "motivo": motivo, "linea": linea})
+                          "motivo": motivo, "linea": linea,
+                          "alertas": _alertas_margen(repo, topes, archivos)})
     return resultado
 
 
