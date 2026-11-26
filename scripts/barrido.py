@@ -538,12 +538,12 @@ def _gate_resumen(project: str, pr: int, head: str) -> str:
     nombre = os.path.basename(os.path.abspath(project))
     fila = next((f for f in reversed(filas)
                  if f.get("proyecto") == nombre and f.get("pr") == pr
-                 and f.get("sha", f.get("head")) == head and isinstance(f.get("tests"), dict)), None)
+                 and f.get("sha", f.get("head")) == head and isinstance(f.get("junit") or f.get("tests"), dict)), None)
     if fila is None:
         return "gate sin fila"
-    t = fila["tests"]
+    t = fila.get("junit") or fila["tests"]  # el JUnit es el resultado único; `tests` es su conteo
     return (f"gate {fila.get('resultado') or '?'} "
-            f"{t.get('corridos', 0)}/{t.get('fallidos', 0)}/{t.get('errores', 0)}")
+            f"{t.get('tests', t.get('corridos', 0))}/{t.get('fallidos', 0)}/{t.get('errores', 0)}")
 
 
 def linea_aviso_pr(entry: dict, data: dict, *, firmas: list[str], reporte: Path | None,
@@ -903,12 +903,8 @@ def barrer_fondo(casa: str | None = None) -> list[str]:
         return [f"vuelta {turno}: sin proyectos registrados"]
 
     salidas = []
-    try:
-        salidas.extend(_pasada_barrido_fondo(casa))
-    except (Exception, SystemExit) as exc:
-        salidas.append(f"fase 1: error ({exc})")
-
-    # El drenaje corre en un hilo del mismo proceso: `gate_cola.drenar` sigue
+    # GATE-PRIMERO: el gate arranca antes de la fase 1 (el 53 % de la espera era
+    # con cupo libre, Fable 2026-11-26). El drenaje corre en un hilo del mismo proceso: `gate_cola.drenar` sigue
     # siendo el único drenador (mismo tope global, una gestión detrás de otra).
     # Sin worker propio: un solo job de fondo, como exige FONDO-UNICO.
     import gate_cola
@@ -924,14 +920,14 @@ def barrer_fondo(casa: str | None = None) -> list[str]:
 
     hilo = threading.Thread(target=_drenar, name="gate-fondo", daemon=True)
     hilo.start()
-    intervalo = umbrales.barrido_intervalo_s
-    while hilo.is_alive():
-        hilo.join(intervalo)
-        if hilo.is_alive():
-            try:
-                salidas.extend(_pasada_barrido_fondo(casa))
-            except (Exception, SystemExit) as exc:
-                salidas.append(f"fase 1: error ({exc})")
+    while True:  # fase 1 al menos una vez, y otra cada intervalo mientras drena
+        try:
+            salidas.extend(_pasada_barrido_fondo(casa))
+        except (Exception, SystemExit) as exc:
+            salidas.append(f"fase 1: error ({exc})")
+        hilo.join(umbrales.barrido_intervalo_s)
+        if not hilo.is_alive():
+            break
     if estado["error"] is not None:
         salidas.append(f"gate: error ({estado['error']})")
     salidas.append(f"gate: {len(estado['drenados'])} drenados")

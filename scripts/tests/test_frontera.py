@@ -388,13 +388,17 @@ class FixtureTrinqueteTest(unittest.TestCase):
             sin_tiempo = lambda t: re.sub(r" in \d+\.\d+s", " in Xs", t)
             self.assertEqual((con_cronometro.stdout, sin_tiempo(con_cronometro.stderr)),
                              (sin_cronometro.stdout, sin_tiempo(sin_cronometro.stderr)))
-            conteo = {"corridos": 1, "fallidos": 0, "errores": 0, "saltados": 0}
-            self.assertEqual(dw_gate._conteo_unittest(sin_cronometro.stderr), conteo)
-            self.assertEqual(dw_gate._conteo_unittest(con_cronometro.stderr), conteo)
-            fila = {}
-            dw_gate._anotar_conteo(fila, con_cronometro.stdout + con_cronometro.stderr)
-            self.assertEqual(fila["tests"], conteo)
-            self.assertNotIn("avisos", fila)
+            # El conteo lo da el JUnit por el lector único, no la salida.
+            from dw import fallos
+            scratch = Path(tmp) / "scratch"
+            (scratch / "reports").mkdir(parents=True, exist_ok=True)
+            (scratch / "reports" / "junit.xml").write_text(
+                '<?xml version="1.0"?><testsuite tests="1" failures="0" errors="0" skipped="0">'
+                '<testcase classname="__main__.T" name="test_x" time="0.001"/></testsuite>',
+                encoding="utf-8")
+            resumen, _ = fallos._leer_junit(str(scratch), "reports/junit.xml", str(Path(tmp)))
+            self.assertEqual(fallos.conteo(resumen),
+                             {"corridos": 1, "fallidos": 0, "errores": 0, "saltados": 0})
 
 
 @integracion
