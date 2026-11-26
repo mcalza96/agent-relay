@@ -888,24 +888,12 @@ def _pasada_barrido_fondo(casa: str | None) -> list[str]:
 def barrer_fondo(casa: str | None = None) -> list[str]:
     """Una vuelta del job único: barre, drena el gate y no frena los despertares.
 
-    Por proyecto decide barato (lo mismo que `barrer`: solo despierta
-    buzones con no-leídos) y anota la vuelta que lo barrió (candado
-    «sin barrido en N vueltas»). M-204: registra `hizo` por proyecto en
-    `costo-fondo.jsonl` (best-effort, nunca tumba la vuelta). Fase 3: en la
-    misma pasada atiende las marcas `.correo-<PM>` del plugin, sin Python por
-    escritura de buzón. Sin liderazgo de máquina, sale sin barrer dos veces
-    (dos jobs a la vez).
-
-    Fase 2 (GATE-SIN-FRENAR-WAKES): el drenaje corre en un hilo del mismo
-    proceso, con el mismo mecanismo `threading` que el vigía de VIGIA-MEMORIA
-    (`gate_cola.drenar` ya abre su hilo): sin segundo job, sin otro proceso y
-    sin tocar `gate_cola`. Mientras ese hilo vive, el hilo principal repite la
-    fase 1 cada `StartInterval` (`umbrales.barrido_intervalo_s`, 120 s) para
-    que un correo escrito durante una suite despierte antes de que la suite
-    termine. Al terminar el drenaje la vuelta sale como hoy. Nada cambia en el
-    gate: mismo tope `gate_concurrencia`, misma cola, mismas filas. Cada lado
-    es best-effort: una excepción en el gate no tumba los despertares y una
-    excepción en el barrido no tumba el gate.
+    Fase 1 (como `barrer`): despierta solo buzones con no-leídos, anota la vuelta,
+    registra `hizo` en `costo-fondo.jsonl` (M-204) y atiende las marcas
+    `.correo-<PM>` del plugin; sin liderazgo de máquina, sale. Fase 2
+    (GATE-SIN-FRENAR-WAKES): drena el gate en un hilo del mismo proceso y, mientras
+    vive, repite la fase 1 cada `umbrales.barrido_intervalo_s`; cada lado es
+    best-effort y la excepción de uno no tumba al otro.
     """
     import barrido_lider
     if not barrido_lider.soy_lider_fondo():
