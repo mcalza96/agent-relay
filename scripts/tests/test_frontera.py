@@ -179,6 +179,64 @@ class FronteraTest(unittest.TestCase):
         self.assertFalse(frontera.ok_dueno("M-1234"))
         self.assertTrue(frontera.ok_dueno("OK del dueño M-1234: sube el tope de dream"))
 
+    def test_r7_congela_el_literal_de_la_cola_fuera_de_lector_y_lanzador(self):
+        """Rojo-sin-fix: un archivo nuevo que nombra la cola entra como R7.
+
+        El lector (`dw/nucleo.py`), el lanzador (`lanzar.py`), los tests y las
+        llamadas a metodos `lanzar` quedan fuera: ninguno es un lector nuevo.
+        """
+        temp, raiz, _ = _arbol()
+        with temp:
+            (raiz / "scripts" / "lector_nuevo.py").write_text(
+                "LOG = '.lanzar/log'\nRECIBO = '.lanzar/x.delivery'\n", encoding="utf-8")
+            (raiz / "scripts" / "dw").mkdir()
+            (raiz / "scripts" / "dw" / "nucleo.py").write_text(
+                "LOG = '.lanzar/log'\n", encoding="utf-8")
+            (raiz / "scripts" / "lanzar.py").write_text(
+                "LOG = '.lanzar/log'\n", encoding="utf-8")
+            (raiz / "scripts" / "tests").mkdir()
+            (raiz / "scripts" / "tests" / "test_fixture.py").write_text(
+                "LOG = '.lanzar/log'\n", encoding="utf-8")
+            (raiz / "scripts" / "metodo.py").write_text(
+                "sid = h.lanzar(pedido)\nsid = p.lanzar_proceso(pedido)\n", encoding="utf-8")
+            v = frontera.violaciones(raiz)
+            self.assertIn(("R7", "scripts/lector_nuevo.py", "2"), v)
+            exentos = ("scripts/dw/nucleo.py", "scripts/lanzar.py",
+                       "scripts/tests/test_fixture.py", "scripts/metodo.py")
+            self.assertFalse(any(r == "R7" and p in exentos for r, p, _ in v))
+
+    def test_r7_deuda_solo_achica_y_cubre_conteo_menor(self):
+        base = "R7 scripts/lector.py:4  # LANZAR-LECTOR-CANDADO\n"
+        self.assertEqual(frontera.crece(base, base), [])
+        mayor = "R7 scripts/lector.py:5  # LANZAR-LECTOR-CANDADO\n"
+        self.assertIn("tope mayor", frontera.crece(base, mayor)[0])
+        nueva = base + "R7 scripts/otro.py:1  # LANZAR-LECTOR-CANDADO\n"
+        self.assertIn("entrada nueva", frontera.crece(base, nueva)[0])
+        achica = "R7 scripts/lector.py:2  # LANZAR-LECTOR-CANDADO\n"
+        self.assertEqual(frontera.crece(base, achica), [])
+        deuda = frontera.parse_deuda(base)
+        self.assertTrue(frontera._cubre(deuda, ("R7", "scripts/lector.py", "2")))
+        _, muertas = frontera.conciliar(deuda, {("R7", "scripts/lector.py", "2")})
+        self.assertEqual(muertas, [])
+        _, muertas = frontera.conciliar(deuda, set())
+        self.assertEqual(muertas, [("R7", "scripts/lector.py", "4")])
+
+    def test_r7_no_se_confunde_con_el_tope_r5_del_mismo_archivo(self):
+        """El trinquete distingue regla y ruta: R7 no hereda el tope R5."""
+        base = "R5 scripts/lector.py:100  # CORTE\n"
+        nueva = base + "R7 scripts/lector.py:1  # LANZAR-LECTOR-CANDADO\n"
+        self.assertIn("entrada nueva", frontera.crece(base, nueva)[0])
+
+    def test_toda_entrada_r7_de_la_deuda_congelada_se_parsea(self):
+        """Candado del formato: `_DEUDA_RE` sigue aceptando R7 al congelar."""
+        texto = (RAIZ / "scripts" / "frontera.txt").read_text(encoding="utf-8")
+        entradas = [linea.strip() for linea in texto.splitlines()
+                    if linea.strip().startswith("R7 ")]
+        self.assertTrue(entradas, "no hay entradas R7 congeladas que candadar")
+        deuda = frontera.parse_deuda("\n".join(entradas))
+        self.assertEqual(len(deuda), len(entradas), "parse_deuda dejó fuera alguna R7")
+        self.assertTrue(all(clave[0] == "R7" for clave in deuda))
+
     def test_cabe_en_el_presupuesto_de_candados_globales(self):
         inicio = time.perf_counter()
         frontera.violaciones(RAIZ)
