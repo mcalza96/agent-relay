@@ -1509,10 +1509,9 @@ def _kick(root: str) -> None:
     """EJEC-P3: dispara el barrido desde check/lanzar, sin Programador de tareas (D-15)."""
     if not any(e.get("project") for e in launch_records(root)):
         return  # sin repo conocido, nada que barrer
-    import lanzar  # el harness del servicio tiene una sola fuente en el núcleo
-    wake = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                                         "..", "adapters", lanzar.PROPIO, "wake.py"))
-    subprocess.Popen([sys.executable, wake, "--sweep-kick", root],
+    # El barrido es del núcleo: no depende de qué harness esté usando el buzón.
+    barrido = os.path.join(os.path.dirname(os.path.abspath(__file__)), "barrido.py")
+    subprocess.Popen([sys.executable, barrido, "--kick", root],
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                      stderr=subprocess.DEVNULL, start_new_session=(os.name == "posix"))
 
@@ -1548,7 +1547,7 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("root")
     c.add_argument("--max-hours", type=float, default=4)
     c.add_argument("--sin-barrido", action="store_true",
-                   help="no dispara el barrido (lo usa `wake.py --sweep`)")
+                   help="no dispara el barrido (lo usa `barrido.py`)")
     h = sub.add_parser("hook", help="for a Claude Code hook: prints `pending`, never fails")
     h.add_argument("root")
     g = sub.add_parser("registrar", help="da de alta la sesion de este buzon en su harness")

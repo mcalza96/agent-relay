@@ -231,6 +231,12 @@ def cmd_init(args) -> int:
     if errors:
         print("Entradas ausentes o replicadas: " + ", ".join(errors), file=sys.stderr)
         return 1
+    # Un plist por máquina: este repo entra en la lista y se reinstala, sin
+    # depender de qué harness use. La suite aísla la gestión y no toca launchd.
+    import gestion
+    if not os.environ.get(gestion.TEST_REPO_ENV, "").strip():
+        import proyectos
+        proyectos.instalar_para(str(project))
     print("OK: entradas canónicas instaladas")
     return 0
 
