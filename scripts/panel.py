@@ -688,8 +688,6 @@ def _bloque_roles(foto: dict, ancho: int, modo=None) -> list[str]:
             ciego = bool(fila.get("ciego"))
             if fila["rol"] == "dev":
                 etiqueta = f"dev ×{fila['n']}"
-            elif fila["rol"] == "po":
-                etiqueta = "PO"
             else:
                 etiqueta = str(fila.get("buzon") or fila["rol"])
             detalle = f"{fila.get('harness') or '—'} · {fila.get('modelo') or '—'}"
