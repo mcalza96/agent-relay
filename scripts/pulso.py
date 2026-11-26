@@ -74,6 +74,7 @@ def _rojo_sin_fix_estado(fila: dict) -> str | None:
 # --- Derivaciones (no hay campo `causa` en los registros) ---
 # Una devolución por entrega. `rojo-infra` es costo del gate, no del dev: va
 # en su propia fila del GATE y no entra en `devueltas` ni en la 1.ª pasada.
+CARGA_VIGENCIA_S = 300  # CARGA-EN-FONDO: ~2 pasadas del fondo (120 s) y margen
 CAUSA_DEV = "rojo-dev"
 CAUSA_INFRA = "rojo-infra"
 CAUSAS = (CAUSA_DEV, "sin-rojo", CAUSA_INFRA, "reemplazada")
@@ -554,7 +555,7 @@ class Pulso:
         Sin productor devuelve solo `cubierto=False` y `registro="carga"`; el
         panel decide entonces qué campos mostrar como CIEGO.
         """
-        if self._ultima_carga is None:
+        if self._carga_vigente() is None:
             return {"cubierto": False, "registro": "carga"}
         t, ev = self._ultima_carga
         fila = {clave: valor for clave, valor in ev.items()
@@ -768,11 +769,16 @@ class Pulso:
             },
         }
 
+    def _carga_vigente(self):
+        """CARGA-EN-FONDO: una fila de carga más vieja que CARGA_VIGENCIA_S no es «ahora»: CIEGO."""
+        fila = self._ultima_carga
+        return fila if fila and fila[0] is not None and self.ahora_ts - fila[0] <= CARGA_VIGENCIA_S else None
+
     def _carga(self) -> dict:
         # `devs` sale siempre del cupo vivo (`wake_nucleo.vivos_en`); `suites`
         # y `carga_1m` siguen viniendo del evento de carga.
         devs = self._devs_vivos
-        if self._ultima_carga is None:
+        if self._carga_vigente() is None:
             return {"devs": devs, "suites": None, "carga_1m": None,
                     "cubierto": False, "registro": "carga"}
         ev = self._ultima_carga[1]

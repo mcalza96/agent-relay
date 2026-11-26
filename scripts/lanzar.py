@@ -28,7 +28,6 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import barrido_lider  # noqa: E402
-import carga  # noqa: E402
 import gestion  # noqa: E402
 import harness as puerto  # noqa: E402
 import inbox  # noqa: E402
@@ -900,11 +899,6 @@ def main(argv: list[str]) -> int:
     if not barrido_lider.soy_lider(root):
         _tick_skip(root, "no es líder: otra instancia corre el barrido")
         return 0
-    # CARGA-MAQUINA: una fila por minuto, también si el tick se omite.
-    try:
-        carga.registrar(root)
-    except Exception:
-        pass
     sid = tick(root, project=args.project)
     if sid:
         print(sid)

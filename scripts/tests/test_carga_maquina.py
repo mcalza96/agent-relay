@@ -11,14 +11,12 @@
 - ningún archivo nuevo del núcleo nombra un harness;
 - la muestra tarda menos de 0,5 s (con dobles, no con la máquina real).
 """
-import fcntl
 import json
 import os
 import sys
 import tempfile
 import time
 import unittest
-from pathlib import Path
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -158,7 +156,7 @@ class RapidezTest(unittest.TestCase):
 
 @salta_en_rapido
 class TickLiderTest(unittest.TestCase):
-    """El tick real escribe la fila solo cuando es líder (usa `ps` real)."""
+    """`carga.registrar` escribe la fila completa (usa `ps` real); la llama el fondo."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -181,8 +179,10 @@ class TickLiderTest(unittest.TestCase):
         with open(path, encoding="utf-8") as f:
             return [json.loads(l) for l in f if l.strip()]
 
-    def test_lider_escribe_exactamente_una_fila(self):
-        self.assertEqual(lanzar.main([self.root]), 0)
+    def test_registrar_escribe_exactamente_una_fila(self):
+        # CARGA-EN-FONDO: el productor es el fondo (`barrido.py`), no `lanzar.main`;
+        # los casos líder/candado/tick del camino del plugin ya no aplican.
+        carga.registrar(self.root)
         filas = self._filas()
         self.assertEqual(len(filas), 1)
         for campo in CAMPOS:
@@ -192,30 +192,6 @@ class TickLiderTest(unittest.TestCase):
             self.assertLessEqual(len(filas[0]["top"]), 5)
             for proc in filas[0]["top"]:
                 self.assertNotIn("/", proc["nombre"])
-
-    def test_no_lider_no_escribe(self):
-        with mock.patch.object(barrido_lider, "soy_lider", return_value=False):
-            self.assertEqual(lanzar.main([self.root]), 0)
-        self.assertEqual(self._filas(), [])
-
-    def test_otro_tick_en_curso_tambien_escribe(self):
-        os.makedirs(lanzar.qdir_of(self.root), exist_ok=True)
-        with open(os.path.join(lanzar.qdir_of(self.root), lanzar.TICK_LOCK), "a+") as fh:
-            fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            self.assertEqual(lanzar.main([self.root]), 0)
-        filas = self._filas()
-        self.assertEqual(len(filas), 1)
-        tick = Path(self.root, ".lanzar", "tick.log").read_text(encoding="utf-8")
-        self.assertIn("otro tick en curso", tick)
-
-    def test_candado_tomado_tambien_escribe(self):
-        with inbox.launch_lock(self.root):
-            self.assertEqual(lanzar.main([self.root]), 0)
-        self.assertEqual(len(self._filas()), 1)
-
-    def test_error_en_registro_no_rompe_el_tick(self):
-        with mock.patch.object(carga, "registrar", side_effect=RuntimeError("disco lleno")):
-            self.assertEqual(lanzar.main([self.root]), 0)
 
     def test_muestra_real_no_levanta(self):
         fila = carga.muestrear(self.root)
