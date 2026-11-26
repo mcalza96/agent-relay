@@ -129,9 +129,10 @@ class MaquinaTest(BaseMaquina):
                 json.dump({"id": f"pedido-{pr}", "pr": pr, "status": status}, f)
         rc, texto = self.panel(["--una-vez"])
         self.assertEqual(rc, 0)
-        self.assertIn("PRs en espera 2", texto)
-        self.assertNotIn("PRs en espera 3", texto)
-        self.assertNotIn("PRs en espera CIEGO", texto)
+        fila = next(l for l in texto.splitlines() if l.startswith("proy-a · "))
+        self.assertEqual(fila.split()[6], "2", fila)  # columna PRs en espera
+        for rotulo in ("devs", "suites", "atascos", "PRs en espera", "mergeadas hoy"):
+            self.assertNotIn(rotulo, fila)  # PANEL-SIN-ROTULO: la cabecera ya rotula
         foto = panel.PanelMaquina(casa=self.casa, ahora=AHORA).refresco()
         self.assertEqual(foto["proyectos"][0]["prs_espera"], 2)
 
