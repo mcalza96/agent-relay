@@ -99,7 +99,7 @@ def _exigir_predecesores_cerrados(gestion: str, entry: dict) -> None:
     if any(_EXCEPCION_RE.search(" ".join(celdas)) for celdas in propias):
         return
     from lanzables import _lanzables_y_oportunidades_datos
-    por_ticket, cerrados = _lanzables_y_oportunidades_datos(filas)
+    por_ticket, cerrados = _lanzables_y_oportunidades_datos(filas, entry=entry, gestion=gestion)
     # Las referencias no son dependencias; lo que queda debe ser un ticket real.
     deps = sorted({d for celdas in propias
                    for d in inbox._deps_fila(celdas, ticket)
@@ -375,8 +375,8 @@ def deliver(root: str, request_id: str, commit: str, cwd: str) -> dict:
         entry["project"], sha=sha, tipo="entrega", ticket=entry.get("ticket"),
         clase="mejora", quien=entry.get("pm"), etapa="entrega",
         gate_base=None, root=root, request_id=request_id)
-    return {"id": request_id, "status": "gate-encolado",
-            "gate_pedido": pedido["id"], "sha": sha}
+    return {"id": request_id, "status": "gate-encolado", "sha": sha, "gate_pedido": pedido["id"],
+            "siguiente": "avisa a tu PM y termina; el veredicto del gate le llega al PM"}
 
 
 

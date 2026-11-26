@@ -1,12 +1,7 @@
-"""Nucleo agnostico del wake: lo que no toca el harness (paso 1 WAKE-NUCLEO).
+"""Nucleo agnostico del wake: lo que no toca el harness (WAKE-NUCLEO, WAKE-ADAPTER-FINO).
 
-Movimiento puro desde `adapters/opencode/wake.py` (decision
-`decisiones/wake-agnostico-2026-11-21.md`, paso 1): log, filas de logs,
-identidad de tickets, carga de logs esperados, etiquetas y plist del
-barrido, pty, candado anti-solape y utilidades de repo/buzon. Sin
-cambio de conducta: el driver opencode importa de aqui y sigue
-funcionando igual. No menciona el harness opencode: ni su base de sesiones,
-ni su CLI, ni la variable de entorno de su base.
+Log, identidad, cursor/reap, evidencia, dispatch, vigilancia y cupo viven aqui;
+el adapter entrega la base y ejecuta. No nombra ningun harness.
 """
 from __future__ import annotations
 
@@ -29,6 +24,7 @@ import pid_vivo  # noqa: E402
 import pm_sessions  # noqa: E402
 import roles  # noqa: E402
 import umbrales  # noqa: E402
+from dw import nucleo as dw_nucleo  # noqa: E402
 
 BLOQUEO_LOG = ".wake-bloqueos.log"
 
@@ -79,13 +75,10 @@ def woken_ids(root: str, pm: str, sid: str) -> set[str]:
     return nucleo.ids_anunciados(root, pm, sid)
 
 def repo_arg(arg: str) -> str:
-    """--sweep and --reap take the app repo, never the mailbox: the mailbox may live in another repo
-    (.scrum.toml), and from it there is no way back to the app whose commits and worktrees they check.
-    2026-11-05: with the mailbox in portafolio-gestion, the candado alarm looked for app commits there
-    and stayed silent, and the reap looked at the worktrees of the gestion repo."""
+    """El repo de la app, nunca el buzón: puede vivir en otro repo (.scrum.toml)."""
     repo = os.path.abspath(arg)
     if not os.path.exists(os.path.join(repo, ".git")):
-        raise SystemExit(f"{arg}: not a repo (no .git); --sweep and --reap take the app repo")
+        raise SystemExit(f"{arg}: no es un repo (sin .git); el barrido toma el repo de la app")
     return repo
 
 def mailbox_root(arg: str) -> str:
@@ -277,15 +270,14 @@ def _git_common_dir(repo: str) -> str:
 
     Si git no lo resuelve, cae a repo/.git: el reap sigue igual.
     """
+    # Una sola lectura por repo: `dw.nucleo.git` recuerda `--git-common-dir`.
     try:
-        r = subprocess.run(["git", "-C", repo, "rev-parse", "--git-common-dir"],
-                           capture_output=True, text=True)
-        d = (r.stdout or "").strip()
-        if r.returncode == 0 and d:
-            return d if os.path.isabs(d) else os.path.normpath(os.path.join(repo, d))
+        d = dw_nucleo.git(repo, "rev-parse", "--git-common-dir")
+        if not d:
+            return os.path.join(repo, ".git")
+        return d if os.path.isabs(d) else os.path.normpath(os.path.join(repo, d))
     except Exception:
-        pass
-    return os.path.join(repo, ".git")
+        return os.path.join(repo, ".git")
 
 def reap_lock_path(repo: str) -> str:
     """El candado anti-solape del repo: vive en git-common-dir, así dos worktrees
@@ -403,12 +395,10 @@ def procesos_en_worktree(directorio: str, tabla=None) -> list[int]:
 def terminar_procesos_worktree(directorio: str, gracia_s: float = GRACIA_TERMINO_S,
                                tabla=None, matar=None, dormir=None,
                                excluir=()) -> dict:
-    """Termina todo proceso con cwd dentro de `directorio`. Best-effort total:
-    nunca levanta; devuelve `{"terminados", "siguen", "fallos"}`.
+    """Termina procesos con cwd en `directorio`; devuelve terminados/siguen/fallos.
 
-    Excluye este proceso y sus ancestros (más `excluir`) y nunca toca nada
-    fuera del worktree. SIGTERM primero y, si sigue vivo tras `gracia_s`,
-    SIGKILL. Un directorio no absoluto se rechaza sin tocar nada.
+    Excluye este proceso y sus ancestros; SIGTERM y luego SIGKILL. Nada fuera
+    del directorio; una ruta no absoluta se rechaza sin tocar nada.
     """
     if not directorio or not os.path.isabs(directorio):
         return {"terminados": [], "siguen": [],
@@ -477,13 +467,10 @@ def terminar_procesos_worktree(directorio: str, gracia_s: float = GRACIA_TERMINO
 
 def detectar_terminados(h, root: str, candidatas=(), sesiones=None,
                         en_seco: bool = False) -> list[str]:
-    """El paso comun de deteccion de devs terminados, para el sweep como respaldo.
+    """Paso común de detección para el barrido: comparte cursor y dedup con el reap.
 
-    Comparte cursor, candado y deduplicacion con el reap: el llamador (adapter)
-    ya tomo el candado anti-solape y calculo `candidatas` con el mismo cursor
-    por buzon; aqui solo se fija el filtro de la pasada y se corre el paso del
-    nucleo contra el puerto. El nucleo decide cuando y a quien avisar; el
-    adapter aporto lecturas y acciones. Sin telemetria del reap.
+    El llamador tomó el candado y calculó `candidatas`; aquí solo corre el paso
+    del núcleo contra el puerto. Sin telemetría del reap.
     """
     import barrido  # perezoso: barrido importa wake_nucleo
     import vigilar  # perezoso: vigilar importa wake_nucleo
@@ -671,13 +658,9 @@ def puede_lanzar(gestion: str, *, tope=None, estado_pedido=None, vivo_para=None,
                  db_path: str | None = None, puerto=None) -> tuple[bool, str | None]:
     """`(puede, motivo)`: tope de máquina y parte justa por proyecto.
 
-    Regla del dueño (2026-11-24): el total de vivos de la máquina debe estar
-    BAJO el tope y, además, el proyecto estar bajo su parte justa (a) o no haber
-    otro proyecto con demanda bajo la suya (b): el cupo que otro no usa se
-    presta. Nunca mata ni pausa a un dev vivo para devolver un préstamo; solo
-    cuenta. Sin registro para este proyecto rige la conducta de hoy (N = 1).
-    Los parámetros son dobles para los candados; la llamada normal es
-    `puede_lanzar(gestion)`.
+    El cupo que otro no usa se presta; nunca se mata a un dev vivo para
+    devolverlo. Sin registro para este proyecto rige N = 1. Los parámetros
+    son dobles para los candados.
     """
     estado_pedido = estado_pedido or globals()["estado_pedido"]
     vivo_para = vivo_para or globals()["vivo_para"]
@@ -772,6 +755,152 @@ def saltar_cuota(root: str, buzon: str, harness: str, ahora=None):
         log(root, buzon, f"cuota {harness} agotada hasta "
                          f"{hasta.isoformat(timespec='seconds')}: se omite el harness")
     return hasta
+
+
+# -- REAP: cursor por buzón, lectura incremental y registro (P1) ----------------
+# Política del núcleo; el adapter solo entrega la base y el trabajo a correr.
+REAP_DIR = ".sesiones"
+REAP_JSONL = "reap.jsonl"
+REAP_CURSOR = "reap-cursor.json"
+
+
+def _ruta_reap(root: str, nombre: str) -> str:
+    """`<gestion>/.sesiones/<nombre>`; root siempre es `<gestion>/inbox`."""
+    return os.path.join(os.path.dirname(os.path.abspath(root)), REAP_DIR, nombre)
+
+
+def _cursor_leer(root: str) -> dict:
+    try:
+        with open(_ruta_reap(root, REAP_CURSOR), encoding="utf-8") as f:
+            datos = json.load(f)
+        if isinstance(datos, dict):
+            return {str(k): float(v) for k, v in datos.items()}
+    except (OSError, ValueError, TypeError):
+        pass
+    return {}
+
+
+def _cursor_guardar(root: str, cursor: dict) -> None:
+    destino = _ruta_reap(root, REAP_CURSOR)
+    os.makedirs(os.path.dirname(destino), exist_ok=True)
+    tmp = destino + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(cursor, f, ensure_ascii=False, sort_keys=True)
+    os.replace(tmp, destino)
+
+
+def _reap_ultima(root: str, buzon: str) -> dict | None:
+    """Última fila real de reap.jsonl de este buzón."""
+    try:
+        with open(_ruta_reap(root, REAP_JSONL), encoding="utf-8") as f:
+            filas = [json.loads(linea) for linea in f if linea.strip()]
+    except (OSError, ValueError):
+        return None
+    for fila in reversed(filas):
+        if isinstance(fila, dict) and fila.get("buzon") == buzon:
+            return fila
+    return None
+
+
+def _reap_debe_correr(root: str, ahora: float | None = None,
+                      intervalo: float | None = None) -> bool:
+    ahora = time.time() if ahora is None else ahora
+    intervalo = umbrales.reap_intervalo_s if intervalo is None else intervalo
+    ultima = _reap_ultima(root, os.path.abspath(root))
+    return ultima is None or (ahora - float(ultima.get("ts", 0))) >= intervalo
+
+
+def _reap_registrar(root: str, repo: str, duracion_s: float, sesiones: int,
+                    ahora: float | None = None, ruta: str | None = None) -> dict:
+    ahora = time.time() if ahora is None else ahora
+    fila = {"ts": ahora, "buzon": os.path.abspath(root), "repo": os.path.abspath(repo),
+            "duracion_s": round(duracion_s, 3), "sesiones": sesiones}
+    destino = ruta or _ruta_reap(root, REAP_JSONL)
+    os.makedirs(os.path.dirname(destino), exist_ok=True)
+    with open(destino, "a", encoding="utf-8") as f:
+        f.write(json.dumps(fila, ensure_ascii=False, sort_keys=True) + "\n")
+    return fila
+
+
+def _ex_pms_pendientes(root: str | None) -> set:
+    """Ex-PMs que el reap todavía puede borrar (relevo en registro o log)."""
+    if not root:
+        return set()
+    ids: set = set()
+    for entry in pm_sessions.registry(root).values():
+        if isinstance(entry, dict) and entry.get("replaces"):
+            ids.add(entry["replaces"])
+    try:
+        with open(nucleo.ruta_log(root), encoding="utf-8") as f:
+            for line in f:
+                match = re.search(r"\brelevo\s+(\S+)\s*->\s*(\S+)", line)
+                if match:
+                    ids.add(match.group(1))
+    except OSError:
+        pass
+    return ids
+
+
+def ciclo_incremental(repo: str, root: str, correr, candidatas_fn,
+                      en_seco: bool = False, ahora: float | None = None,
+                      registrar=None, avisar=None) -> dict:
+    """Una pasada: cursor, selección que entrega el adapter, registro y aviso."""
+    import barrido  # perezoso: barrido importa wake_nucleo
+    t0 = time.monotonic()
+    ahora_s = time.time() if ahora is None else ahora
+    u = umbrales.leer(root)
+    buzon = os.path.abspath(root)
+    cursor = _cursor_leer(root).get(buzon, 0)
+    candidatas, max_upd = candidatas_fn(
+        cursor, ahora_s * umbrales.MS_POR_SEG,
+        u["inactividad_min"] * umbrales.SEG_POR_MIN * umbrales.MS_POR_SEG)
+    barrido.CANDIDATAS_REAP[root] = candidatas
+    aviso = None
+    try:
+        correr()
+    finally:
+        barrido.CANDIDATAS_REAP.pop(root, None)
+    duracion = time.monotonic() - t0
+    if not en_seco:
+        todos = _cursor_leer(root)
+        todos[buzon] = max_upd
+        _cursor_guardar(root, todos)
+        (registrar or _reap_registrar)(root, repo, duracion, len(candidatas), ahora_s)
+        aviso = (avisar or barrido.avisar_reap_lento)(
+            root, duracion, umbrales.reap_alarma_s, buzon=os.path.basename(root))
+        if aviso:
+            log(root, "reap", aviso)
+    return {"duracion_s": duracion, "sesiones": len(candidatas), "aviso": aviso}
+
+
+def evidencia_entrega(sid: str, ticket: str | None, repo: str, root: str,
+                      tiene_inbox_send) -> bool:
+    """Entrega verificable: mensaje al PM, fila reported o artefacto esperado."""
+    if not ticket or ticket == "?":
+        return bool(tiene_inbox_send())
+    if tiene_inbox_send() or _is_reported(ticket, repo):
+        return True
+    exp = _load_log_expected(root).get(sid)
+    if exp and _expected_exists(exp, repo):
+        return True
+    gr = gestion.raiz_gestion(repo)
+    return any(glob.glob(os.path.join(gr, "epic-*", "reports", f"{ticket}.{ext}"))
+               for ext in ("md", "*"))
+
+
+# -- DISPATCH: quién recibe y cuándo, sin conocer el harness (P1) -------------
+def dispatch(root: str, pm: str, sid: str, text: str, *, encontrar, ocupada,
+             enviar, preparar=None, registrar=None) -> bool:
+    """Un turno por destinatario; el adapter entrega encontrar/ocupada/enviar."""
+    try:
+        with pm_sessions.locked(root):
+            if encontrar(pm) != sid or ocupada(sid):
+                return False
+            enviar(sid, preparar(text) if preparar else text)
+            return True
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+        (registrar or log)(root, pm, f"wake failed for {sid}: {exc}")
+        return False
 
 
 def reanudar_cuota(root: str, harness: str, ahora=None) -> list[str]:

@@ -20,6 +20,7 @@ import time
 import firmas
 import proyectos
 import pulso
+import teclado as teclado_mod
 
 REFRESCO = 2.0       # D2
 MIN_REFRESCO = 1.0
@@ -154,6 +155,8 @@ class PanelMaquina:
         self.inicio = time.perf_counter()
         self.n = 0
         self.arranque_ms = None
+        self.detalles = []           # fotos ya calculadas, para las pestañas
+        self.ultima = None
 
     def refresco(self, ahora=None) -> dict:
         if ahora is not None:
@@ -172,11 +175,13 @@ class PanelMaquina:
             self.arranque_ms = round((time.perf_counter() - self.inicio) * 1000, 1)
         cargas = [d["carga"] for d in detalles if d["carga"].get("cubierto")]
         maquina = (max(cargas, key=lambda c: c["t"] or 0) if cargas else None)
-        return {
+        self.detalles = detalles
+        self.ultima = {
             "esquema": 1,
             "t": self.t,
             "maquina": maquina,
             "proyectos": [_resumen(d) for d in detalles],
+            "roles": [_roles(d) for d in detalles],
             "costo": {
                 "cpu_ms": cpu,
                 "bytes": self.contador.bytes - bytes_antes,
@@ -186,6 +191,7 @@ class PanelMaquina:
                 "rss_mb": _rss_mb(),
             },
         }
+        return self.ultima
 
 
 def _prs_en_espera(gestion: str) -> int:
@@ -225,6 +231,25 @@ def _resumen(detalle: dict) -> dict:
         "atascos": sum(len(v) for v in foto["ahora"]["atascos"].values()
                        if isinstance(v, list)),
         "prs_espera": _prs_en_espera(detalle["gestion"]),
+    }
+
+
+def _roles(detalle: dict) -> dict:
+    """Modelos y sesiones del proyecto, de su propia `foto()` ya calculada.
+
+    Hasta PULSO-TOKENS la foto no trae tokens por rol: las columnas de tokens
+    y caché se dibujan `ciego`, nunca con un cero inventado. Es dato derivado
+    de las mismas ventanas que ya leyó `foto()`: no abre nada.
+    """
+    foto = detalle["foto"]
+    uno = foto["ventanas"]["1h"]["devs"]
+    hoy = foto["ventanas"]["hoy"]["devs"]
+    modelos = sorted(set(uno["modelos"]) | set(hoy["modelos"]))
+    return {
+        "nombre": detalle["nombre"],
+        "sesiones": {"1h": uno["sesiones"], "hoy": hoy["sesiones"]},
+        "modelos": [{"modelo": m, "1h": uno["modelos"].get(m, 0),
+                     "hoy": hoy["modelos"].get(m, 0)} for m in modelos],
     }
 
 
@@ -287,7 +312,7 @@ def _bloque_flujo(foto) -> list[str]:
     filas.append(_fila("devueltas",
                        _celda(foto, "gates", uno["devoluciones"]["total"], "1h"),
                        _celda(foto, "gates", hoy["devoluciones"]["total"], "hoy")))
-    for causa in pulso.CAUSAS[:2]:
+    for causa in pulso.CAUSAS_FLUJO:
         filas.append(_fila(" " + causa,
                            _celda(foto, "gates", uno["devoluciones"]["por_causa"][causa], "1h"),
                            _celda(foto, "gates", hoy["devoluciones"]["por_causa"][causa], "hoy")))
@@ -309,6 +334,12 @@ def _bloque_gate(foto) -> list[str]:
                           ("cache", "cache")):
         filas.append(_fila(titulo, _celda(foto, "gates", uno[clave], "1h"),
                            _celda(foto, "gates", hoy[clave], "hoy")))
+    flujo_uno = foto["ventanas"]["1h"]["flujo"]["devoluciones"]["por_causa"]
+    flujo_hoy = foto["ventanas"]["hoy"]["flujo"]["devoluciones"]["por_causa"]
+    for causa in pulso.CAUSAS_GATE:
+        filas.append(_fila(causa,
+                           _celda(foto, "gates", flujo_uno[causa], "1h"),
+                           _celda(foto, "gates", flujo_hoy[causa], "hoy")))
     return filas
 
 
@@ -487,6 +518,132 @@ def render_maquina(foto: dict, ancho: int = 120) -> str:
     return "\n".join(lineas).rstrip()
 
 
+def _bloque_roles(foto: dict, ancho: int) -> list[str]:
+    """ROLES de todos los proyectos, sobre la foto de máquina ya en memoria."""
+    lineas = ["", "ROLES           modelo · harness      ses 1h  ses hoy   tok/caché"]
+    for proyecto in foto.get("roles", []):
+        lineas.append(_cortar(proyecto["nombre"], ancho))
+        modelos = proyecto["modelos"] or [{"modelo": None, "1h": None, "hoy": None}]
+        for m in modelos:
+            lineas.append(_cortar(
+                f"  dev  {_n(m['1h']):>5} {_n(m['hoy']):>5}  "
+                f"{str(m['modelo'] or '—')[:14]:<14} · ciego   ciego", ancho))
+    return lineas
+
+
+def render_global(foto: dict, ancho: int = 120) -> str:
+    """Pestaña Global: la vista de máquina más los ROLES de cada proyecto."""
+    ancho = max(24, int(ancho))
+    return "\n".join([render_maquina(foto, ancho)] +
+                     _bloque_roles(foto, ancho)).rstrip()
+
+
+def _barra_pestanas(nombres: list[str], activa: int, ancho: int) -> str:
+    partes = []
+    for i, nombre in enumerate(nombres):
+        etiqueta = f"{i + 1} {nombre}" if i < 9 else f"   {nombre}"
+        if i == activa:
+            etiqueta = "▌" + etiqueta + "▐"
+        partes.append(etiqueta)
+    return _cortar("  ".join(partes), ancho)
+
+
+class PanelPestanas:
+    """Una foto de máquina y una por proyecto, todas calculadas en `refresco()`.
+
+    `cambiar()` solo mueve el índice: la foto activa ya está en memoria, así
+    que redibujar no lee nada. `relay panel <gestion>` abre en la pestaña de
+    ese proyecto; si no está registrado, se agrega con su propio `Pulso`.
+    """
+
+    def __init__(self, casa=None, cada=REFRESCO, abrir=None, ahora=None,
+                 gestion=None, registro=None):
+        self.maquina = PanelMaquina(casa=casa, cada=cada, abrir=abrir,
+                                    ahora=ahora, registro=registro)
+        self.cada = cada
+        self.nombres = ["Global"] + [n for n, _, _ in self.maquina.pulsos]
+        self.gestiones = [None] + [g for _, g, _ in self.maquina.pulsos]
+        self.activa = 0
+        if gestion is not None:
+            objetivo = os.path.realpath(gestion)
+            for i, g in enumerate(self.gestiones[1:], 1):
+                if os.path.realpath(g) == objetivo:
+                    self.activa = i
+                    break
+            else:
+                if os.path.isdir(gestion):
+                    nombre = os.path.basename(os.path.normpath(gestion))
+                    self.maquina.pulsos.append((
+                        nombre, gestion,
+                        pulso.Pulso(gestion, ahora=ahora,
+                                    abrir=self.maquina.contador)))
+                    self.nombres.append(nombre)
+                    self.gestiones.append(gestion)
+                    self.activa = len(self.nombres) - 1
+        self.fotos = []
+
+    def refresco(self, ahora=None):
+        """Calcula todas las fotos una vez; devuelve la activa."""
+        self.maquina.refresco(ahora)
+        self.fotos = ([self.maquina.ultima] +
+                      [d["foto"] for d in self.maquina.detalles])
+        return self.fotos[self.activa]
+
+    def cambiar(self, tecla) -> str | None:
+        """Aplica una tecla sin leer nada. Devuelve 'salir' o None."""
+        if tecla in ("q", "Q", "\x03"):
+            return "salir"
+        n = len(self.nombres)
+        if tecla in ("→", "\t"):
+            self.activa = (self.activa + 1) % n
+        elif tecla == "←":
+            self.activa = (self.activa - 1) % n
+        elif isinstance(tecla, str) and tecla.isdigit():
+            indice = int(tecla) - 1
+            if 0 <= indice < n:
+                self.activa = indice
+        return None
+
+    def dibujar(self, ancho: int = 120) -> str:
+        barra = _barra_pestanas(self.nombres, self.activa, ancho)
+        if not self.fotos:
+            return barra
+        if self.activa == 0:
+            cuerpo = render_global(self.fotos[0], ancho)
+        else:
+            cuerpo = render(self.fotos[self.activa], ancho,
+                            nombre=self.nombres[self.activa], cada=self.cada)
+        return barra + "\n" + cuerpo
+
+
+def _correr_pestanas(pestanas, *, cada, limite, reloj, teclado, out, ancho) -> int:
+    """Bucle con teclado: `leer` reemplaza al `sleep` y la terminal se restaura."""
+    out.write("\x1b[?1049h\x1b[?25l\x1b[2J\x1b[H")
+    hecho = 0
+    try:
+        teclado.activar()
+        pestanas.refresco(reloj())
+        while limite is None or hecho < limite:
+            out.write("\x1b[H\x1b[2J" + pestanas.dibujar(ancho) + "\n")
+            out.flush()
+            hecho += 1
+            if limite is not None and hecho >= limite:
+                break
+            tecla = teclado.leer(cada)
+            if tecla is None:
+                pestanas.refresco(reloj())     # venció el intervalo: lee lo nuevo
+            elif pestanas.cambiar(tecla) == "salir":
+                break
+            # cambio de pestaña: redibuja la foto en memoria, sin leer nada
+    except KeyboardInterrupt:
+        pass
+    finally:
+        teclado.cerrar()
+        out.write("\x1b[?25h\x1b[?1049l")
+        out.flush()
+    return 0
+
+
 def _ancho_terminal() -> int:
     try:
         return os.get_terminal_size(sys.stdout.fileno()).columns
@@ -529,7 +686,7 @@ def _correr(estado, dibujar, *, cada, json_mode, una_vez, es_tty, limite,
 
 
 def main(argv=None, *, reloj=None, dormir=None, tty=None, salida=None,
-         casa=None) -> int:
+         casa=None, teclado=None) -> int:
     ap = argparse.ArgumentParser(
         prog="relay panel", description="pulso del enjambre en la terminal")
     ap.add_argument("gestion", nargs="?", default=None)
@@ -552,6 +709,19 @@ def main(argv=None, *, reloj=None, dormir=None, tty=None, salida=None,
     comun = {"cada": args.cada, "json_mode": args.json, "una_vez": args.una_vez,
              "es_tty": es_tty, "limite": limite, "reloj": reloj,
              "dormir": dormir, "out": out}
+
+    # Con TTY, sin JSON y sin foto única hay pestañas y teclado. El JSON y
+    # todos los caminos sin TTY siguen por `_correr`, con el contrato de hoy.
+    if es_tty and not args.json and not args.una_vez and limite is None:
+        try:
+            pestanas = PanelPestanas(casa=casa, cada=args.cada, ahora=reloj(),
+                                     gestion=args.gestion)
+        except (ValueError, OSError) as exc:
+            print("panel: " + str(exc), file=sys.stderr)
+            return 2
+        teclado = teclado or teclado_mod.Teclado(espera=args.cada)
+        return _correr_pestanas(pestanas, cada=args.cada, limite=limite,
+                                reloj=reloj, teclado=teclado, out=out, ancho=ancho)
 
     if args.gestion is None:
         try:

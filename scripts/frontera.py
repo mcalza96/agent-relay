@@ -14,12 +14,14 @@ gobernado y quedan fuera.
 from __future__ import annotations
 
 import ast
-import json
 import os
 import posixpath
 import re
 import subprocess
+import tomllib
 from pathlib import Path
+
+from dw import fallos  # lector único de tiempos (JUnit y JSONL)
 
 TOPE_NUCLEO = 1000
 TOPE_ADAPTER = 600
@@ -530,23 +532,16 @@ def mediana(valores) -> float | None:
 
 
 def historial_duraciones(ruta: Path | str | None, ventana: int = VENTANA_TEST) -> dict:
-    """id `ruta::Clase.test` -> últimas `ventana` duraciones en ms del JSONL.
+    """id `ruta::Clase.test` -> últimas `ventana` duraciones en ms.
 
-    Una sola fuente: el archivo hermano de `gates.jsonl` que escribe el gate.
-    Sin archivo (o sin 5 corridas de un test) no hay juicio posible.
+    Una sola fuente, leída por el lector único (`dw.fallos.tiempos`): el
+    JSONL hermano de `gates.jsonl`, alimentado tanto por el cronómetro de
+    unittest como por el `time` de los `testcase` del JUnit. Sin archivo (o
+    sin `ventana` corridas de un test) no hay juicio posible.
     """
     if not ruta or not Path(ruta).is_file():
         return {}
-    historial: dict[str, list] = {}
-    with open(ruta, encoding="utf-8") as f:
-        for linea in f:
-            try:
-                fila = json.loads(linea)
-                id_test, ms = fila["id"], float(fila["ms"])
-            except (ValueError, KeyError, TypeError):
-                continue
-            historial.setdefault(id_test, []).append(ms)
-    return {k: v[-ventana:] for k, v in historial.items()}
+    return {k: v[-ventana:] for k, v in fallos.tiempos(str(ruta)).items()}
 
 
 def violaciones_tiempo(historial: dict, *, tope_ms: float = TOPE_TEST_MS,
@@ -565,6 +560,57 @@ def violaciones_tiempo(historial: dict, *, tope_ms: float = TOPE_TEST_MS,
             ruta, sep, detalle = id_test.partition("::")
             halladas.add(("T4", ruta, detalle))
     return halladas
+
+
+def topes_tiempo(proyecto: str | None = None) -> dict:
+    """Topes de tiempo desde `[tiempos]` del `.scrum.toml` del proyecto.
+
+    Sin configuración rige `TOPE_TEST_MS` (el tope propio de agent-relay): el
+    núcleo no sube ningún tope por su cuenta. `por_clase` lleva fragmentos del
+    id `archivo::test` → ms (D-12/D-13: lógica 10 ms, pantallas 100 ms); gana
+    el fragmento más específico. Una config rota cae al tope propio sin tumbar
+    el gate, igual que `umbrales.leer`.
+    """
+    topes: dict = {"defecto": TOPE_TEST_MS, "por_clase": {}}
+    if not proyecto:
+        return topes
+    try:
+        with open(Path(proyecto) / ".scrum.toml", "rb") as f:
+            cfg = tomllib.load(f).get("tiempos", {})
+        if "tope_ms" in cfg:
+            topes["defecto"] = float(cfg["tope_ms"])
+        por_clase = cfg.get("por_clase", {})
+        if isinstance(por_clase, dict):
+            topes["por_clase"] = {str(k): float(v) for k, v in por_clase.items()}
+    except (OSError, ValueError, TypeError):
+        pass
+    return topes
+
+
+def avisos_tiempo(historial: dict, proyecto: str | None = None, *,
+                  ventana: int = VENTANA_TEST, topes: dict | None = None) -> list[str]:
+    """Avisos (nunca rojo) por test con mediana de `ventana` sobre su tope.
+
+    Con menos de `ventana` corridas no hay juicio posible: no hay aviso. El
+    mensaje trae el id `archivo::test` (nombre y archivo), la mediana y el tope.
+    """
+    topes = topes_tiempo(proyecto) if topes is None else topes
+    defecto = float(topes.get("defecto", TOPE_TEST_MS))
+    por_clase = topes.get("por_clase", {}) or {}
+    avisos = []
+    for id_test, valores in sorted(historial.items()):
+        if len(valores) < ventana:
+            continue
+        media = mediana(valores[-ventana:])
+        tope = defecto
+        for clave in sorted(por_clase, key=len, reverse=True):
+            if clave in id_test:
+                tope = float(por_clase[clave])
+                break
+        if media > tope:
+            avisos.append(f"{id_test}: mediana {media:g} ms en {ventana} corridas "
+                          f"sobre {tope:g} ms")
+    return avisos
 
 
 def ok_dueno(motivo: str | None) -> bool:

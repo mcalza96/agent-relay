@@ -553,3 +553,19 @@ class Codex(puerto.Harness):
         pedido.setdefault("harness", NOMBRE)
         pedido["cuota_agotada"] = self.cuota_agotada
         return puerto.lanzar_proceso(pedido, cmd, _session_id)
+
+    # -- guard ------------------------------------------------------------
+    def instalar_guard(self, repo: str, reglas=None):
+        """Declara el guard ausente en este adapter: no instala nada.
+
+        `codex exec` corre por turno (M-1825), sin app-server persistente y sin
+        confianza de hook registrada por el dueño: enganchar un PreToolUse aquí
+        sería fingir protección. La cubre el hook global de git de
+        `decisiones/control-git-2026-11-20.md` (pre-push y `--no-verify`); la
+        matriz GUARD sigue `pendiente GUARD-CODEX` hasta que el dueño autorice
+        promoverla, que es otro ticket con sus propios candados.
+        """
+        raise puerto.NoSoportado(
+            "codex: guard ausente (codex exec por turno, sin app-server persistente "
+            "ni hook confiable); lo cubre el hook global de git de "
+            "decisiones/control-git-2026-11-20.md")

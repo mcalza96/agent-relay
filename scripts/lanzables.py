@@ -56,14 +56,56 @@ def _archivos_ticket(gestion: str, ticket: str) -> tuple[bool, set[str]]:
     return True, archivos
 
 
-def _lanzables_y_oportunidades_datos(filas: list[tuple[str, str, list[str]]]):
-    """Mapa comun de tickets: por_ticket + cerrados (todas sus filas closed)."""
+def _integrados_en_linea(root: str, tickets, lineas) -> set[str]:
+    """Tickets con recibo `linea_integrada` en alguna de `lineas`, si sigue open.
+
+    La fila del predecesor llega a closed recién al merge a main: mientras tanto
+    un recibo integrado en la misma línea abierta ya lo pone dentro del
+    lanzamiento. Sin `linea_integrada`, con la línea cerrada o en otra línea no
+    aplica: rige la regla de hoy. Un recibo descartado revirtió la integra.
+    """
+    from dw.nucleo import _line_path  # perezoso: dw.entrega importa lanzables
+    from status import recibos  # perezoso: status importa dw.entrega
+    integrados = set()
+    for linea in lineas:
+        if not linea:
+            continue
+        try:
+            if json.loads(_line_path(root, linea).read_text()).get("status", "open") != "open":
+                continue
+        except (OSError, ValueError):
+            continue
+        integrados |= {t for t in tickets
+                       if any(r.get("linea") == linea and r.get("linea_integrada")
+                              and r.get("status") != "descartado"
+                              for _, r, _ in recibos(t, root))}
+    return integrados
+
+
+def _lanzables_y_oportunidades_datos(filas: list[tuple[str, str, list[str]]],
+                                     root: str | None = None, lineas=(),
+                                     *, entry: dict | None = None,
+                                     gestion: str | None = None):
+    """Mapa comun de tickets: por_ticket + cerrados (filas closed y integrados en línea).
+
+    PREDECESOR-EN-LINEA: el conjunto `cerrados` se amplía solo con los
+    predecesores integrados en la línea abierta del pedido que se lanza; en otra
+    línea o sin línea rige la regla de hoy.
+    """
     from inbox import _empieza, _estado  # perezoso: inbox importa lanzables
+    if gestion is not None:
+        root = os.path.join(gestion, "inbox")
+    if entry is not None:
+        lineas = [entry["linea"]] if entry.get("linea") else []
     por_ticket: dict[str, list] = {}
     for epic, ticket, celdas in filas:
         por_ticket.setdefault(ticket, []).append((epic, celdas))
     cerrados = {t for t, cs in por_ticket.items()
                 if all(_empieza(_estado(c), "closed") for _, c in cs)}
+    if root:
+        # PREDECESOR-EN-LINEA: el mismo conjunto `cerrados`, ampliado solo para
+        # las líneas abiertas que se pasan. Sin línea, queda la regla de hoy.
+        cerrados |= _integrados_en_linea(root, por_ticket, lineas)
     return por_ticket, cerrados
 
 
@@ -128,7 +170,9 @@ def lanzables(gestion: str) -> list[dict]:
     from wake_nucleo import MAX_GLOBAL, puede_lanzar  # perezoso: el tope vive en el nucleo, no en adapters
     root = os.path.join(gestion, "inbox")
     filas = _filas_status(gestion)
-    por_ticket, cerrados = _lanzables_y_oportunidades_datos(filas)
+    lineas_abiertas = _lineas_abiertas(root)
+    por_ticket, cerrados = _lanzables_y_oportunidades_datos(
+        filas, root, [ln.get("linea") for ln in lineas_abiertas])
     pms = sorted(p for p in set(mailboxes(root)) | set(pm_sessions.registry(root))
                  if pm_sessions.managed(p))
     # CUPO-MAQUINA: una sola decisión por gestión, con el reparto justo del
@@ -141,7 +185,7 @@ def lanzables(gestion: str) -> list[dict]:
     # con `pr_watch.lineas_quietas`. El filtro de pedidos vivos vive allí: un
     # nombre reabierto (calidad → PANEL-VIVO) no hereda recibos finales
     # closed/descartado/superseded/dropped como solapes fantasma.
-    abiertas = {ln.get("linea") for ln in _lineas_abiertas(root)}
+    abiertas = {ln.get("linea") for ln in lineas_abiertas}
     vivos = pedidos_vivos_por_linea(root)
     tickets = {e.get("ticket") for nombre in abiertas
                for e in vivos.get(nombre, []) if e.get("ticket")}

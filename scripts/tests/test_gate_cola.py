@@ -188,11 +188,12 @@ class DrenarTest(ColaBase):
 
     def test_drenador_libre_drena_en_el_proceso(self):
         """Antes: sin dueno arrancaba un worker con argv `worker <gestion>`."""
-        with mock.patch.object(gate_cola, "avanzar",
-                               return_value=[("G-1", "ok")]) as avanza:
+        self.encolo("1" * 40, "entrega")
+        with mock.patch.object(gate_cola, "_ejecutar",
+                               return_value=("ok", "")) as ejecuta:
             hechos = gate_cola.drenar([self.gest])
         self.assertEqual(hechos, [("G-1", "ok")])
-        self.assertEqual(avanza.call_args[0][0], self.gest)
+        ejecuta.assert_called_once()
 
 
 class CheckColaTest(ColaBase):

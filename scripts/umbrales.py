@@ -207,6 +207,13 @@ gate_incremental_max_frac = 0.5
 # de defaults historicos y este umbral es nuevo. El mismo archivo lo lee wake.py.
 reap_alarma_s = 30
 
+# PULSO-DEVUELTAS (enmienda del PO 2026-11-25, M-1145): ventana de ±30 min
+# para decidir si un test fallido en el rojo de otro ticket dentro de ese
+# margen hace infra los dos rojos. Fuera de POR_DEFECTO por el mismo candado
+# que reap_alarma_s: ese dict es la lista literal que test_umbrales compara
+# completa. Lo lee `pulso._es_infra` en cada clasificación (no como literal).
+rojo_infra_ventana_s = 30 * 60
+
 # CUOTA-AGOTADA (ticket aprobado 2026-11-21): si el mensaje del proveedor no
 # trae hora de reanudación, se pausa el harness este número de minutos. Vive
 # fuera de POR_DEFECTO por el mismo motivo que reap_alarma_s: ese dict es un
