@@ -13,7 +13,8 @@ llama el fondo en cada vuelta, sobre el mismo recorrido de `migrar`.
 
 `pending`, `in progress`, `reported` y `closed` los decide `estado_derivado`
 con los recibos `inbox/.lanzar/*.delivery` y el predicado de vida de
-ESTADO-PEDIDO (`wake_nucleo.vivo_para`); el fondo los escribe con `sincronizar`.
+ESTADO-PEDIDO (`wake_nucleo.vivo_para`); el fondo los escribe con `sincronizar`,
+y en su pasada `check` y `lanzables` leen esa celda sin derivar de nuevo.
 A mano quedan `deferred`, `dropped` (con nota) y `returned`: esta última caduca
 cuando hay pedido posterior o entrega en main. También las notas de la celda.
 
@@ -314,7 +315,29 @@ def _filas_derivadas(gr: str, ticket: str) -> list[tuple[str, int, list[str]]]:
     return filas
 
 
-def estado_derivado(ticket: str, gr: str, root: str | None = None, indice=None) -> str:
+_fondo = ContextVar("status_fondo", default=False)
+
+
+@contextmanager
+def con_fondo():
+    """Ámbito de una pasada del fondo: vale la celda que escribió `sincronizar`.
+
+    `inbox._filas_status` deja de derivar aquí: `check` y `lanzables` leen esa
+    celda, con desfase de a lo más una vuelta. Fuera, cada lector deriva.
+    """
+    token = _fondo.set(True)
+    try:
+        yield
+    finally:
+        _fondo.reset(token)
+
+
+def en_fondo() -> bool:
+    return _fondo.get()
+
+
+def estado_derivado(ticket: str, gr: str, root: str | None = None, indice=None,
+                    celda: str | None = None) -> str:
     """Único cálculo del estado de un ticket, desde recibos y `origin/main`.
 
     `in progress`: pedido vivo (ESTADO-PEDIDO) o entrega sin integrar y sin PR;
@@ -326,9 +349,10 @@ def estado_derivado(ticket: str, gr: str, root: str | None = None, indice=None) 
     import wake_nucleo  # perezoso: el predicado de vida vive en el núcleo
     import inbox  # perezoso: inbox importa status vía _filas_status
 
-    filas = _filas_derivadas(gmod.raiz_gestion(gr), ticket)
-    celda = filas[0][2][3] if filas else ""
-    escrito = estado_de(celda) if filas else None
+    if celda is None:  # llamada aislada: no hay lector que traiga la celda
+        filas = _filas_derivadas(gmod.raiz_gestion(gr), ticket)
+        celda = filas[0][2][3] if filas else ""
+    escrito = estado_de(celda)
     if escrito in ("deferred", "dropped"):
         return escrito
     root = root or _root(gr)
@@ -609,7 +633,7 @@ def _diferencias(gr: str, root: str) -> list[tuple[str, str, list[str], str, str
                 escrito = estado_de(celdas[3])
                 if escrito in MANUALES:
                     continue
-                derivado = estado_derivado(ticket, gr, root, indice)
+                derivado = estado_derivado(ticket, gr, root, indice, celda=celdas[3])
                 if derivado == escrito:
                     continue
                 diff.append((ruta, ticket, celdas, derivado, MOTIVOS[derivado]))
