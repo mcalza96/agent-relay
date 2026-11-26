@@ -334,6 +334,7 @@ class Pulso:
         self._primera: dict[str, tuple[float, bool]] = {}
         self._ultima_carga = None
         self._devs_vivos = 0
+        self._corriendo = 0
         self._buzones: dict[str, tuple[int, list]] = {}
         self._firma_estado = None
         self._superseded: set[str] = set()
@@ -535,6 +536,10 @@ class Pulso:
                 pedidos = gc_mod._leer(self.gestion)
             except OSError:
                 pedidos = []
+            # Enmienda 2: la cola ya leída aquí da el `suites` del proyecto.
+            # Sin lectura nueva: comparte firma y guarda con `_devs_vivos`.
+            self._corriendo = sum(1 for p in pedidos
+                                  if p.get("estado") == "corriendo")
             for p in pedidos:
                 if p.get("estado") not in ("encolado", "corriendo"):
                     continue
@@ -770,13 +775,17 @@ class Pulso:
 
     def _carga(self) -> dict:
         # `devs` sale siempre del cupo vivo (`wake_nucleo.vivos_en`); `suites`
-        # y `carga_1m` siguen viniendo del evento de carga.
+        # y `carga_1m` siguen viniendo del evento de carga para la fila AHORA.
+        # El `suites` de la fila del proyecto sale de la cola ya leída y viaja
+        # en `carga["suites_cola"]` (enmienda 2); el esquema de `ahora` sigue
+        # siendo `{carga, atascos}`.
         devs = self._devs_vivos
         if self._ultima_carga is None:
-            return {"devs": devs, "suites": None, "carga_1m": None,
-                    "cubierto": False, "registro": "carga"}
+            return {"devs": devs, "suites": None, "suites_cola": self._corriendo,
+                    "carga_1m": None, "cubierto": False, "registro": "carga"}
         ev = self._ultima_carga[1]
         return {"devs": devs, "suites": _num(ev.get("suites")),
+                "suites_cola": self._corriendo,
                 "carga_1m": _num(ev.get("carga_1m")),
                 "cubierto": True, "registro": None}
 

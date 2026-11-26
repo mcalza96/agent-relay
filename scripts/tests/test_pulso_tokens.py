@@ -217,8 +217,11 @@ class PanelTest(Base):
                 "ciego": True}
         texto = "\n".join(panel._bloque_roles(
             {"roles": [{"nombre": "app", "filas": [fila]}]}, 120))
-        self.assertIn("sin-lector", texto)
-        self.assertEqual(texto.count("ciego"), 3)
+        fila_pm = next(x for x in texto.splitlines() if "PM+" in x)
+        # Render compacto: el bucket del rol dice ciego en 1h/hoy/caché, sin barra;
+        # el harness ya no se imprime en la fila agregada.
+        self.assertNotIn("sin-lector", texto)
+        self.assertEqual(fila_pm.count("ciego"), 3)
         self.assertNotIn("█", texto)
         self.assertNotIn("░", texto)
 
@@ -238,10 +241,13 @@ class PanelTest(Base):
         self.assertIn(("po", "h-po"), nombres)
         self.assertEqual(next(f for f in filas if f["rol"] == "po")
                          ["hoy"]["tokens"], 60)
-        texto = "\n".join(panel._bloque_roles(
-            {"roles": [{"nombre": "app", "filas": filas}]}, 120))
-        self.assertIn("h-po", texto)
-        self.assertIn("modelo-a", texto)
+        roles = {"roles": [{"nombre": "app", "filas": filas}]}
+        # El bucket PO agregado muestra «—»; harness y modelo pasan a las filas
+        # de detalle al expandir (PO: h-po · —; DEV: h · modelo-a).
+        detalle_po = "\n".join(panel._bloque_roles(roles, 120, abierta=0))
+        detalle_dev = "\n".join(panel._bloque_roles(roles, 120, abierta=2))
+        self.assertIn("h-po", detalle_po)
+        self.assertIn("modelo-a", detalle_dev)
 
     def test_costo_del_refresco_dentro_del_tope_y_sin_lecturas_nuevas(self):
         self.escribir("metricas", self.defDevs)
