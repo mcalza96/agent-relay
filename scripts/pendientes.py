@@ -22,7 +22,7 @@ import lanzables
 import roles
 import umbrales
 from inbox import (_aviso_pr, _decisiones_pendientes, _deps_fila, _empieza,
-                   _entregas_abiertas, _estado, _linea_en_main, _lineas_abiertas,
+                   _entregas_abiertas, _estado,
                    _lanzables_y_oportunidades_datos, _orden_drop, OPO_TERMINAL)
 
 try:
@@ -81,16 +81,6 @@ def oportunidades_items(root: str, gestion: str, today: datetime.datetime,
             items.append((f"sin archivos declarados: {t} ({epic}) no trae `## Files`, no es lanzable. "
                           f"Accion: declara sus archivos en epic-*/tickets/{t}.md o muevelo a dropped: "
                           f"{_orden_drop(gestion, t)}", t))
-
-    for ln in _lineas_abiertas(root):
-        sha_main = _linea_en_main(ln.get("project") or "", ln.get("branch") or "", ln.get("base"))
-        if not sha_main:
-            continue
-        nombre = ln.get("linea") or ln.get("branch")
-        items.append(
-            (f"cierre pendiente: la linea {nombre} ({ln.get('pm') or '?'}) ya esta en main "
-             f"({sha_main[:12]}). Comando: python3 scripts/dev_worktree.py cerrar {root} "
-             f"--linea {nombre} --integrado {sha_main} --sincronizar", str(nombre)))
 
     ahora = today.timestamp()
     mergeadas: dict = {}  # una sola consulta gh por PR durante la pasada
