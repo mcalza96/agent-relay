@@ -24,8 +24,6 @@ import wake_nucleo
 import worktree_fixture
 import repo_base
 
-CANDADO_GLOBAL = True
-
 
 # Un repo plantilla por suite, no por test. El repo base (con su remoto bare y su
 # gestión) se arma una vez; cada test arranca de una copia de esa plantilla en el
@@ -1725,7 +1723,6 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
             if 'next' in texto or 'node' in texto or 'http.server' in texto or 'serve_forever' in texto:
                 raise AssertionError(f'fuga: servidor real en test ({texto})')
             return popen_real(*args, **kwargs)
-        inicio = time.monotonic()
         with patch.object(dw_preview, 'subprocess', doble_subprocess), \
                 patch.object(dw_preview, '_responde', return_value=(500, '')), \
                 patch.object(dw_preview, '_servidores_next', return_value=[]), \
@@ -1737,9 +1734,8 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
                 patch('os.killpg') as killpg:
             with self.assertRaisesRegex(ValueError, 'respondió 500; proceso bajado'):
                 dw_preview.preview(str(self.root), None, 1, espera=20)
-        duracion = time.monotonic() - inicio
-        print(f'[preview-sin-proceso] 500 sin proceso en {duracion:.3f} s')
-        self.assertLess(duracion, 5, 'el 500 doblado responde sin espera real')
+        # Sin reloj: el doble de `time.sleep` revienta cualquier espera real y
+        # el trabajo se cuenta en arranques (uno, por el doble de Popen).
         self.assertEqual(doble_popen.call_count, 1, 'el arranque pasa por el doble')
         argv = doble_popen.call_args_list[0][0][0]
         self.assertEqual(argv[:5], ['npx', 'next', 'dev', '--hostname', '127.0.0.1'])
@@ -2776,11 +2772,35 @@ class _TestId:
         return self._id
 
 
+# MEDIR-PROCESOS/G3: el mismo objeto por id para que el adapter de JUnit
+# (`_Resultado._inicio[test]`) asocie `start` con `addSuccess` del caso, y las
+# duraciones reales que el hijo ya mide con perf_counter.
+_CASOS_REPRODUCIDOS = {}
+_DURACIONES_REPRODUCIDAS = {}
+
+
+def _duraciones_eventos(eventos):
+    """{id: segundos} del par `start`/`stop` con perf_counter que emite el hijo."""
+    inicios, duraciones = {}, {}
+    for evento in eventos:
+        if evento[0] == 'start':
+            inicios[evento[1]] = evento[2]
+        elif evento[0] == 'stop' and evento[1] in inicios:
+            duraciones[evento[1]] = max(0.0, evento[2] - inicios[evento[1]])
+    return duraciones
+
+
 def _reproducir(result, evento):
     tipo = evento[0]
-    caso = _TestId(evento[1])
+    caso = _CASOS_REPRODUCIDOS.setdefault(evento[1], _TestId(evento[1]))
     if tipo == 'start':
         result.startTest(caso)
+        seg = _DURACIONES_REPRODUCIDAS.get(evento[1])
+        if seg is not None and hasattr(result, '_inicio'):
+            # El adapter calcula `time.monotonic() - _inicio[test]` al cerrar el
+            # caso. Anclamos `_inicio` al reloj del padre para que esa resta dé
+            # la duración real que midió el hijo, no el ~0 s del replay en lote.
+            result._inicio[caso] = _tiempo.monotonic() - seg
         if hasattr(result, '_startTime'):
             result._startTime = evento[2]
     elif tipo == 'stop':
@@ -2883,7 +2903,9 @@ class _SuiteParalela(unittest.TestSuite):
                     raise AssertionError(f'worker {indice} colgado; ver {registro}') from None
                 if codigo != 0 or not salida.exists():
                     raise AssertionError(f'worker {indice} falló ({codigo}); ver {registro}')
-                for evento in json.loads(salida.read_text(encoding='utf-8')):
+                eventos = json.loads(salida.read_text(encoding='utf-8'))
+                _DURACIONES_REPRODUCIDAS.update(_duraciones_eventos(eventos))
+                for evento in eventos:
                     _reproducir(result, evento)
         return result
 
@@ -2905,3 +2927,34 @@ def load_tests(loader, tests, pattern):
 
     aplanar(tests)
     return _SuiteParalela(casos)
+
+
+class ReproducirDuracionJUnitTest(unittest.TestCase):
+    """Candado 2 de MEDIR-PROCESOS: el JUnit hereda el perf_counter del hijo."""
+
+    def test_las_filas_de_test_dev_worktree_duran_mas_que_cero(self):
+        import io
+        import xml.etree.ElementTree as ET
+        raiz = str(_SCRIPTS.parent)
+        if raiz not in sys.path:
+            sys.path.insert(0, raiz)
+        from adapters.gate import python_unittest as adaptador
+
+        id_caso = ('test_dev_worktree.ReproducirDuracionJUnitTest.'
+                   'test_las_filas_de_test_dev_worktree_duran_mas_que_cero')
+        eventos = [('start', id_caso, 100.0), ('success', id_caso),
+                   ('stop', id_caso, 100.25)]
+        duraciones = _duraciones_eventos(eventos)
+        self.assertEqual(duraciones, {id_caso: 0.25})
+        resultado = adaptador._Resultado(io.StringIO(), False, 0)
+        with patch.dict(_DURACIONES_REPRODUCIDAS, duraciones, clear=True):
+            for evento in eventos:
+                _reproducir(resultado, evento)
+        with tempfile.TemporaryDirectory(prefix='dw-junit-duracion-') as temporal:
+            junit = Path(temporal) / 'junit.xml'
+            resultado.escribir(str(junit))
+            casos = list(ET.parse(junit).iter('testcase'))
+        self.assertEqual(len(casos), 1)
+        self.assertEqual(casos[0].get('name'),
+                         'test_las_filas_de_test_dev_worktree_duran_mas_que_cero')
+        self.assertGreaterEqual(float(casos[0].get('time')), 0.2)

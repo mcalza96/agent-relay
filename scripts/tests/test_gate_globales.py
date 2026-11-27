@@ -27,6 +27,7 @@ CANDADO_GLOBAL = True
 
 AQUI = Path(__file__).resolve().parent
 MARCA = re.compile(r"^CANDADO_GLOBAL\s*=\s*True\b", re.MULTILINE)
+MOTIVO = re.compile(r'^MOTIVO_GLOBAL\s*=\s*["\'][^"\']+["\']', re.MULTILINE)
 
 # Un nested "Ran 1 test" (test que lanza un subproceso) antes del resumen de la corrida principal.
 SALIDA = """\
@@ -167,24 +168,43 @@ class FilaTest(unittest.TestCase):
         self.assertEqual(fila["motivo"], "sin-resultados")
 
 
-def _globales_sin_marca():
-    """test_*.py que recorren la suite o el árbol (glob/listdir/walk/discover) sin declararse globales."""
+def _recorridos(texto):
+    """Líneas que recorren tests/ o scripts/ (glob/listdir/walk/discover)."""
     # Solo cuenta lo que apunta a tests/ o scripts/ (por nombre de ruta o patrón); un tmp propio no.
     apunta = re.compile(r"AQUI|HERE|SCRIPTS|RAIZ|ROOT|REPO|__file__|test_\*|scripts|discover")
+    lineas = []
+    for n in ast.walk(ast.parse(texto)):
+        if not isinstance(n, ast.Call):
+            continue
+        f = n.func
+        nombre = f.attr if isinstance(f, ast.Attribute) else getattr(f, "id", "")
+        es_os_walk = nombre == "walk" and getattr(getattr(f, "value", None), "id", "") == "os"
+        if (nombre in ("glob", "rglob", "listdir", "iterdir", "scandir", "discover") or es_os_walk) \
+                and apunta.search(ast.get_source_segment(texto, n) or ""):
+            lineas.append(n.lineno)
+    return lineas
+
+
+def _globales_sin_marca():
+    """test_*.py que recorren la suite o el árbol sin declararse globales."""
     culpables = []
     for ruta in sorted(AQUI.glob("test_*.py")):
         texto = ruta.read_text(encoding="utf-8")
         if MARCA.search(texto):
             continue
-        for n in ast.walk(ast.parse(texto)):
-            if not isinstance(n, ast.Call):
-                continue
-            f = n.func
-            nombre = f.attr if isinstance(f, ast.Attribute) else getattr(f, "id", "")
-            es_os_walk = nombre == "walk" and getattr(getattr(f, "value", None), "id", "") == "os"
-            if (nombre in ("glob", "rglob", "listdir", "iterdir", "scandir", "discover") or es_os_walk) \
-                    and apunta.search(ast.get_source_segment(texto, n) or ""):
-                culpables.append(f"{ruta.name}:{n.lineno}")
+        culpables.extend(f"{ruta.name}:{n}" for n in _recorridos(texto))
+    return culpables
+
+
+def _globales_sin_motivo():
+    """Detector inverso: CANDADO_GLOBAL sin recorrido detectable ni MOTIVO_GLOBAL."""
+    culpables = []
+    for ruta in sorted(AQUI.glob("test_*.py")):
+        texto = ruta.read_text(encoding="utf-8")
+        marca = MARCA.search(texto)
+        if not marca or _recorridos(texto) or MOTIVO.search(texto):
+            continue
+        culpables.append(f"{ruta.name}:{texto.count(chr(10), 0, marca.start()) + 1}")
     return culpables
 
 
@@ -202,6 +222,77 @@ class MarcaObligatoriaTest(unittest.TestCase):
                 'glob.glob(os.path.join(AQUI, "test_*.py"))\n')
             with patch.object(sys.modules[__name__], "AQUI", Path(d)):
                 self.assertEqual(_globales_sin_marca(), ["test_nuevo.py:3"])
+
+
+class DetectorInversoTest(unittest.TestCase):
+    """Candado 1: ninguna marca global por inercia: recorrido o MOTIVO_GLOBAL."""
+
+    def _detectar(self, textos):
+        with tempfile.TemporaryDirectory() as d:
+            for nombre, texto in textos.items():
+                Path(d, nombre).write_text(texto, encoding="utf-8")
+            with patch.object(sys.modules[__name__], "AQUI", Path(d)):
+                return _globales_sin_motivo()
+
+    def test_global_sin_recorrido_ni_motivo_falla(self):
+        self.assertEqual(self._detectar({"test_injustificado.py": "CANDADO_GLOBAL = True\n"}),
+                         ["test_injustificado.py:1"])
+
+    def test_global_con_motivo_pasa(self):
+        texto = 'CANDADO_GLOBAL = True\nMOTIVO_GLOBAL = "integracion con git real"\n'
+        self.assertEqual(self._detectar({"test_motivado.py": texto}), [])
+
+    def test_global_con_recorrido_pasa(self):
+        texto = ('import glob, os\nCANDADO_GLOBAL = True\n'
+                 'AQUI = os.path.dirname(__file__)\n'
+                 'glob.glob(os.path.join(AQUI, "test_*.py"))\n')
+        self.assertEqual(self._detectar({"test_recorre.py": texto}), [])
+
+    def test_dev_worktree_ya_no_es_global_injustificado(self):
+        # La marca de 17ba1b6d entró sin recorrido ni motivo: no debe volver.
+        culpables = [c for c in _globales_sin_motivo()
+                     if c.startswith("test_dev_worktree.py:")]
+        self.assertEqual(culpables, [])
+
+
+class SeleccionDevWorktreeTest(unittest.TestCase):
+    """Candados 2 y 3: test_dev_worktree se elige por imports, no por ser global."""
+
+    def setUp(self):
+        # El contenido real del módulo: así la marca global dejaría de elegirlo
+        # (o volvería a elegirlo) en cuanto se tocara este archivo.
+        real = (AQUI / "test_dev_worktree.py").read_text(encoding="utf-8")
+        self.arbol = {
+            "scripts/carga.py": "x = 1\n",
+            "scripts/dw/entrega.py": "def entregar(): pass\n",
+            "scripts/tests/__init__.py": "",
+            "scripts/tests/test_carga.py": "import carga\n",
+            "scripts/tests/test_dev_worktree.py": real,
+        }
+
+    def seleccion(self, *cambiados):
+        from dw import contrato
+
+        def git(project, *args):
+            if args[0] == "diff":
+                return "\n".join(cambiados) + "\n"
+            if args[0] == "ls-tree":
+                return "\n".join(self.arbol) + "\n"
+            if args[0] == "show":
+                return self.arbol[args[1].split(":", 1)[1]]
+            raise AssertionError(f"git inesperado: {args!r}")
+
+        with patch.object(dw_gate, "git", side_effect=git), \
+             patch.object(contrato, "compartidos", return_value=set()):
+            modulos, motivo = dw_gate._modulos_afectados("p", "base", "head", "scripts/tests")
+        self.assertIsNone(motivo)
+        return modulos
+
+    def test_diff_solo_carga_no_elige_test_dev_worktree(self):
+        self.assertEqual(self.seleccion("scripts/carga.py"), ["test_carga"])
+
+    def test_diff_entrega_elige_test_dev_worktree(self):
+        self.assertIn("test_dev_worktree", self.seleccion("scripts/dw/entrega.py"))
 
 
 class PresupuestoGlobalesTest(unittest.TestCase):
@@ -236,6 +327,42 @@ class PresupuestoGlobalesTest(unittest.TestCase):
             del tests._unitarios_lentos[lentos:]  # el reloj simulado no es un unitario lento real
             tests._tiempo_globales.clear()
             tests._tiempo_globales.update(antes)
+
+
+class PresupuestoProcesosTest(unittest.TestCase):
+    """Candado 1 de MEDIR-PROCESOS: conteo por test y formato exacto del aviso."""
+
+    def test_formato_top_10_exacto(self):
+        conteos = {"test_a": 5, "test_b": 3, "test_c": 1}
+        self.assertEqual(
+            tests._linea_procesos(conteos),
+            "[presupuesto-procesos] top 10 tests por procesos (9): "
+            "test_a (5), test_b (3), test_c (1)")
+
+    def test_sin_procesos_no_imprime_y_top_10_recorta(self):
+        self.assertIsNone(tests._linea_procesos({}))
+        conteos = {f"test_{i:02d}": i for i in range(12)}
+        linea = tests._linea_procesos(conteos)
+        self.assertIn("(66)", linea)  # N es el total de procesos, no el de tests
+        self.assertNotIn("test_00", linea)
+        self.assertIn("test_11 (11)", linea)
+
+    def test_popen_doble_cuenta_por_test(self):
+        guardado = dict(tests._procesos_por_test)
+        try:
+            tests._procesos_por_test.clear()
+            with patch.dict(tests._actual,
+                            {"id": "mod.Caso.test", "integracion": True}, clear=True), \
+                 patch.object(tests, "_popen_original", lambda self, *a, **k: None):
+                tests._popen_vigilado(object(), "git")
+                tests._popen_vigilado(object(), "git")
+            self.assertEqual(tests._procesos_por_test, {"mod.Caso.test": 2})
+            self.assertEqual(
+                tests._linea_procesos(tests._procesos_por_test),
+                "[presupuesto-procesos] top 10 tests por procesos (2): mod.Caso.test (2)")
+        finally:
+            tests._procesos_por_test.clear()
+            tests._procesos_por_test.update(guardado)
 
 
 class Global(unittest.TestCase):

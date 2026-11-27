@@ -13,7 +13,6 @@ import os
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -296,11 +295,10 @@ class FetchConReintentoTest(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             repo, remoto = self._repo(Path(tmp))
-            t0 = time.monotonic()
             with patch.object(dw_nucleo, "git", side_effect=doble):
                 self.assertEqual(dw_nucleo._traer_main(str(repo), espera=0), remoto)
+        # El reintento se cuenta: una sola llamada fallida, sin espera a tiempo.
         self.assertEqual(len(llamadas), 1)
-        self.assertLess(time.monotonic() - t0, 5)
 
     @salta_en_rapido
     def test_cierre_con_lock_una_vez_deja_el_recibo_cerrado(self):

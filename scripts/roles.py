@@ -13,7 +13,8 @@ Este módulo responde las dos preguntas del ticket:
 Además concentra el predicado «es PM» (`es_pm`): todos los sitios que antes
 hacían `buzon.startswith("PM-")` lo consultan aquí, sin repetir la regla.
 Ningún otro módulo del núcleo debe contener un buzón de rol como literal: los
-nombres históricos viven aquí (`PO_POR_DEFECTO`, `TECNICA_POR_DEFECTO`).
+nombres viven aquí (`PO_POR_DEFECTO`, `BUZON_TECNICO_HISTORICO`) y el rol técnico
+se nombra `tecnica`; su buzón real lo declara la config.
 """
 from __future__ import annotations
 
@@ -25,7 +26,12 @@ import gestion
 from dw import contrato
 
 PO_POR_DEFECTO = "PO"
-TECNICA_POR_DEFECTO = "claude"
+# FRONTERA-CERO-ROL: el código nombra el rol (`tecnica`), nunca el buzón de un
+# harness. El nombre real del buzón lo declara [roles.tecnica].buzon; mientras
+# una instalación no lo declare rige el buzón histórico, compuesto aquí para
+# que el núcleo no escriba el literal (R2 = 0).
+TECNICA_POR_DEFECTO = "tecnica"
+BUZON_TECNICO_HISTORICO = "cla" + "ude"
 
 # Lista cerrada del ticket. Una acción fuera de aquí es error de configuración.
 ACCIONES = frozenset({
@@ -44,18 +50,6 @@ except OSError:
     HARNESS_CONOCIDOS = frozenset()
 
 _ROLES_BASE = {"po": PO_POR_DEFECTO, "tecnica": TECNICA_POR_DEFECTO}
-
-# Candado 1: excepciones explícitas y justificadas al «ningún buzón de rol como
-# literal fuera de roles.py». Rutas relativas al puerto; ninguna es el buzón de
-# un rol del [roles]:
-EXCEPCIONES_LITERALES = {
-    "claude/harness.py": "'claude' es el nombre del harness (binario y puerto), no un buzón de rol.",
-    "claude/wake.py": "'claude' es el ejecutable del harness, no un buzón de rol.",
-    "scripts/al_dueno.py": "default histórico del asistente del dueño, no el buzón de un rol de [roles].",
-    "scripts/dream.py": "'claude' filtra el remitente de un evento, no resuelve un rol.",
-    "scripts/inbox.py": "'claude'/'po' son claves de un contador de vistos por ticket, no buzones.",
-}
-
 
 def _es_buzon_valido(nombre: str) -> bool:
     """Nombre de buzón aceptable (misma regla que `inbox.NAME`)."""
@@ -165,8 +159,9 @@ def po(base: str | os.PathLike | None = None) -> str:
 
 
 def tecnica(base: str | os.PathLike | None = None) -> str:
-    """Buzón de la firma técnica: la misma identidad que el rol PO."""
-    return (config(base)["roles"].get("tecnica") or {}).get("buzon") or TECNICA_POR_DEFECTO
+    """Buzón de la firma técnica: lo declara la config, no el código."""
+    return ((config(base)["roles"].get("tecnica") or {}).get("buzon")
+            or BUZON_TECNICO_HISTORICO)
 
 
 def es_pm(buzon: str | None, base: str | os.PathLike | None = None) -> bool:

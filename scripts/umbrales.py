@@ -8,7 +8,7 @@ parcial heredado, para no cambiar conducta fuera del cambio de fuente. Lo leen
 los 3 `wake.py` (`adapters/*/wake.py`), las alertas del barrido (`reap_finished`,
 bloqueos, `pr_watch`) y el gate de `dev_worktree` (`gate_tope_s`); las
 claves `dp_*` quedan reservadas para EJEC-DP
-(encolado: STOP 30 min solo al PO, 60 min tambien a claude, enjambre 10 min,
+(encolado: STOP 30 min solo al PO, 60 min tambien al rol tecnico, enjambre 10 min,
 atasco 15 min + 3 wakes), que las leera cuando se implemente.
 
 Solo stdlib. `leer()` nunca muta la cache: retorna una copia. Sin archivo rigen
@@ -39,9 +39,14 @@ MS_POR_SEG = 1000
 MS_POR_MIN = 60_000
 MIN_POR_HORA = 60
 
+# PULSO-RELOJES (dueño 2026-11-26 14:2x): fracción máxima del CPU del resto
+# del fondo que PULSO puede gastar en una hora. Fuera de POR_DEFECTO: ese dict
+# es el candado con la lista exacta de defaults históricos.
+pulso_tope_fraccion = 0.10
+
 # DESPERTAR-POR-EVENTO (dueño 2026-11-26, opción a): con el PM ocupado, el
 # proceso que nació con el mensaje vuelve a mirar cada tanto (el mismo paso de
-# los drivers claude/codex) hasta `dp_turno_sin_tokens_s`, y sale.
+# los drivers del proyecto) hasta `dp_turno_sin_tokens_s`, y sale.
 despertar_poll_s = 20
 
 # BARRIDO-MAQUINA (decision del dueno 2026-11-24, "hazlo con tus recomendaciones";
@@ -87,9 +92,6 @@ class _Umbrales(dict):
 
 # Defaults globales = valores historicos (no cambiar sin decision del dueno).
 POR_DEFECTO: dict[str, float] = _Umbrales({
-    # Espera ante sesion ocupada por harness (el dueno: claude 10, resto 30).
-    "claude_espera_s": 10 * 60,
-    "claude_intervalo_s": 20,
     # El nucleo agnostico no trae espera propia (solo stdlib, candado EJEC-0C):
     # cada driver pasa la suya, ya resuelta del archivo del proyecto.
     # Frescura de un turno `inProgress` (rancio = sesion muerta). El adapter la
@@ -126,9 +128,9 @@ POR_DEFECTO: dict[str, float] = _Umbrales({
     # Ventana por defecto de `wake.py --activos`.
     "activos_min": 10,
     # Reservadas para EJEC-DP (encolado): STOP sin cambio 30 min solo al PO,
-    # 60 min tambien a claude; enjambre ocioso 10 min; atasco 15 min + 3 wakes.
+    # 60 min tambien al rol tecnico; enjambre 10 min; atasco 15 min + 3 wakes.
     "dp_stop_min": 30,
-    "dp_po_claude_min": 60,
+    "dp_po_tecnica_min": 60,
     "dp_enjambre_min": 10,
     "dp_atasco_min": 15,
     "dp_atasco_wakes": 3,
@@ -174,6 +176,19 @@ POR_DEFECTO: dict[str, float] = _Umbrales({
     "barrido_intervalo_s": 120,
     "kick_intervalo_s": 300,
 })
+
+# PULSO-RELOJES (enmienda 19:4x): un solo registro. No es un dict nuevo: son
+# las claves de intervalo de POR_DEFECTO; el período se lee de ahí, sin copias.
+RELOJES = tuple(k for k in POR_DEFECTO if k.endswith("_intervalo_s"))
+
+# Correspondencia entre la clave del reloj y la `tarea` del jsonl (el período
+# sigue viviendo solo en POR_DEFECTO). La consume la tabla de PULSO; `None` es
+# un reloj sin productor en costo-fondo (se muestra «sin corridas»).
+TAREA_DE_RELOJ = {
+    "barrido_intervalo_s": "sweep",
+    "kick_intervalo_s": "tick",
+    "vigia_intervalo_s": None,
+}
 
 # Alias derivados: el valor vive solo en POR_DEFECTO; los lectores que ya usan
 # `umbrales.barrido_intervalo_s` siguen funcionando sin cambiar conducta.
@@ -510,6 +525,9 @@ SEMAFORO: dict[str, dict] = {
     # se crea uno nuevo). `valor` es la razón minutos/umbral: <= 1 sin alerta,
     # > 1 sobre el umbral, > 2 sobre el doble. No se lee config aquí.
     "atasco":          {"bueno": 1,    "regular": 2,    "sentido": "menor"},
+    # atraso: razón atraso/período (la misma regla que atasco, sin número
+    # nuevo). > 1 amarillo, > 2 rojo; lo calcula `pulso.relojes`.
+    "atraso":          {"bueno": 1,    "regular": 2,    "sentido": "menor"},
     "cpu_panel":       {"bueno": 50,   "regular": 100,  "sentido": "menor"},
 }
 
