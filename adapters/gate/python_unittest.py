@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import importlib
 import os
 import re
 import subprocess
@@ -123,26 +124,45 @@ class _Resultado(unittest.TextTestResult):
     escribir = _escribir
 
 
+def _cargar_paquete(directorio: str) -> None:
+    """Importa el paquete de tests por su nombre, antes que ningún módulo."""
+    nombre = os.path.basename(os.path.normpath(directorio))
+    if nombre in sys.modules or not os.path.isfile(os.path.join(directorio, "__init__.py")):
+        return
+    sys.path.insert(0, os.path.dirname(os.path.abspath(directorio)))  # M-4287: el padre
+    importlib.import_module(nombre)
+
+
 def _suite(resto: list) -> tuple:
-    """Igual que `python3 -m unittest`: discover -s DIR o lista de módulos."""
+    """Como `python3 -m unittest`, sin `scripts.tests.X` (M-4287)."""
     cargador = unittest.TestLoader()
-    if resto and resto[0] == "discover":
+    banderas = [a for a in resto if a in ("-q", "-v", "-f")]
+    args = [a for a in resto if a not in banderas]
+    if args and args[0] == "discover":
         directorio, patron = ".", "test*.py"
         i = 1
-        while i < len(resto):
-            a = resto[i]
-            if a in ("-s", "-t", "-p") and i + 1 < len(resto):
+        while i < len(args):
+            a = args[i]
+            if a in ("-s", "-t", "-p") and i + 1 < len(args):
                 if a == "-s":
-                    directorio = resto[i + 1]
+                    directorio = args[i + 1]
                 elif a == "-p":
-                    patron = resto[i + 1]
+                    patron = args[i + 1]
                 i += 2
             else:
                 i += 1
-        banderas = [a for a in resto if a in ("-q", "-v", "-f")]
+        _cargar_paquete(directorio)
         return cargador.discover(directorio, patron), banderas
-    banderas = [a for a in resto if a in ("-q", "-v", "-f")]
-    return cargador.loadTestsFromNames([a for a in resto if a not in banderas]), banderas
+    rutas = [a for a in args if a.endswith(".py")]
+    if not rutas:
+        rutas = [os.path.join(b, a + ".py") for a in args for b in sys.path
+                 if os.path.isfile(os.path.join(b, a + ".py"))][:len(args)]
+        if not rutas:
+            return cargador.loadTestsFromNames(args), banderas
+    for ruta in rutas:
+        _cargar_paquete(os.path.dirname(ruta))
+    return unittest.TestSuite(cargador.discover(os.path.dirname(r) or ".", os.path.basename(r))
+                              for r in rutas), banderas
 
 
 def _correr(argv: list, suite=None) -> int:
@@ -187,20 +207,7 @@ def _rojo(rutas: list) -> int:
     # y los subprocesos heredan la ruta (lo que antes armaba `dw.rojo._argv_rojo`).
     os.environ["PYTHONPATH"] = os.pathsep.join(
         [p for p in [os.getcwd(), os.environ.get("PYTHONPATH", "")] if p])
-    return _correr(["--junit", junit], _como_discover(rutas))
-
-
-def _como_discover(rutas: list):
-    """Cada test como lo carga el gate canónico (`discover -s <su carpeta>`).
-
-    ROJO-COMO-DISCOVER: nunca como `scripts.tests.X` (el paquete ejecutaría
-    `tests/__init__.py`, que el gate nunca importa, M-4287). AFECTADOS-DEL-ARBOL:
-    nunca por nombre suelto en `sys.path`, que puede apuntar a otro árbol (la
-    skill instalada) y no traer el módulo nuevo de la PR (G-789).
-    """
-    cargador = unittest.TestLoader()
-    return unittest.TestSuite(cargador.discover(os.path.dirname(r) or ".", os.path.basename(r))
-                              for r in rutas)
+    return _correr(["--junit", junit, "--", *rutas])
 
 
 # ---------------------------------------------------------------------------
@@ -382,6 +389,9 @@ def _modulos_afectados(project: str, base: str, head: str, dirdesc: str) -> tupl
     elegidos = {Path(r).stem for r in tests if Path(r).stem in alcanzados}
     paquete = Path(dirdesc.rstrip("/")).name
     if elegidos:
+        # BOOTSTRAP-SELECCION: `test_dev_worktree.py` fija que la selección
+        # incluya el módulo que importa el paquete; el chokepoint ya carga el
+        # paquete por su cuenta, pero quitar esto rompe ese candado (G-898).
         elegidos |= {Path(r).stem for r, imps in tests.items() if paquete in imps}
         elegidos |= {Path(r).stem for r in tests if Path(r).stem in globales}
     return sorted(elegidos), None
@@ -406,8 +416,8 @@ def _afectados(argv: list) -> int:
         print(f"[afectados] {motivo or 'sin módulos afectados'}: suite completa")
         return _correr(["--junit", args.junit, "--", "discover", "-s", args.dir])
     print(f"[afectados] {' '.join(elegidos)}")
-    return _correr(["--junit", args.junit],
-                   _como_discover([os.path.join(args.dir, f"{m}.py") for m in elegidos]))
+    rutas = [os.path.join(args.dir, f"{m}.py") for m in elegidos]
+    return _correr(["--junit", args.junit, "--", *rutas])
 
 
 def _main(argv=None) -> int:
