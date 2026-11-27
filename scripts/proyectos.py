@@ -566,17 +566,17 @@ def sin_barrido(registrados=None, turno: int | None = None,
 
 
 def suelto(modulo: str, *args: str, lanzar=None) -> None:
-    """FONDO-A-EVENTOS: el evento lanza `relay <modulo> <args>` en su propio proceso
-    (sesión nueva) y vuelve; sin marca ni fondo. Lo usan el envío (`despertar`)
-    y los cierres y el fin de un dev (`lanzar`). La suite nunca lanza procesos."""
-    import gestion
-    if gestion.en_suite():
-        return
+    """FONDO-A-EVENTOS: todo evento entra por la primitiva (`asegurar`), que
+    incrementa la generación y lanza solo si el consumidor está libre."""
+    import consumidor
     import relay  # el mismo relay (checkout o .pyz) que corre este evento
-    with contextlib.suppress(OSError):
-        (lanzar or subprocess.Popen)(
-            relay.invoca(modulo, *args), stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    # El lanzador conserva su candado en su directorio; el evento mira ese mismo.
+    candado = None
+    if modulo == "lanzar":
+        import lanzar as modulo_lanzar
+        candado = os.path.join(modulo_lanzar.qdir_of(args[0]), modulo_lanzar.TICK_LOCK)
+    consumidor.asegurar(modulo, args[0], relay.invoca(modulo, *args),
+                        popen=lanzar, ruta_candado=candado)
 
 
 def jobs_cargados(ejecuta=None) -> list:

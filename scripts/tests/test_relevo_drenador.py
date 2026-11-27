@@ -16,6 +16,7 @@ Candados (rojos sin el fix):
    `AGENT_RELAY_BUZON` ni el id de sesión del harness que encola (G-798).
 Unitarios: sin procesos (dobles del hijo y del lanzador).
 """
+import fcntl
 import os
 import sys
 import tempfile
@@ -25,10 +26,20 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import consumidor  # noqa: E402
 import drenaje_fondo  # noqa: E402
 import gate_cola  # noqa: E402
 import umbrales  # noqa: E402
 from test_gate_cola import ColaBase  # noqa: E402
+
+
+def _libre(candado):
+    try:
+        with open(candado, "a+") as f:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return True
+    except OSError:
+        return False
 
 
 class RelevoTest(ColaBase):
@@ -44,8 +55,8 @@ class RelevoTest(ColaBase):
             lanzado.wait(5)  # el relevo ocurre con los dos gates aún en curso
             return "ok", ""
 
-        def lanzar(sesiones, popen=None):
-            libre_al_lanzar.append(drenaje_fondo.libre(self.gest))  # el nuevo podrá drenar
+        def asegurar(nombre, raiz, argv, **kw):
+            libre_al_lanzar.append(_libre(gate_cola._ruta_drenador(self.gest)))
             lanzado.set()
 
         with mock.patch.object(gate_cola, "_HEAD_SKILL_IMPORT", "a" * 40), \
@@ -53,10 +64,10 @@ class RelevoTest(ColaBase):
              mock.patch.object(gate_cola.install, "cambio_ajeno", return_value=False), \
              mock.patch.object(umbrales, "gate_concurrencia_efectiva", return_value=2), \
              mock.patch.object(gate_cola, "_concurrencia", return_value=2), \
-             mock.patch.object(drenaje_fondo, "lanzar", side_effect=lanzar) as lanza, \
+             mock.patch.object(consumidor, "asegurar", side_effect=asegurar) as asegura, \
              mock.patch.object(gate_cola, "_correr_hijo", side_effect=hijo):
             hechos = gate_cola.drenar([self.gest])
-        lanza.assert_called_once_with(gate_cola._sesiones(self.gest), None)
+        asegura.assert_called_once()
         self.assertEqual(libre_al_lanzar, [True])
         self.assertEqual(sorted(e for _, e in hechos), ["ok", "ok"])
         self.assertEqual(sorted(p["estado"] for p in gate_cola._leer(self.gest)),
@@ -66,10 +77,10 @@ class RelevoTest(ColaBase):
         candados = mock.Mock()
         with mock.patch.object(gate_cola, "_HEAD_SKILL_IMPORT", "a" * 40), \
              mock.patch.object(gate_cola, "_head_skill_instalada", lambda: "a" * 40), \
-             mock.patch.object(drenaje_fondo, "lanzar") as lanza:
+             mock.patch.object(consumidor, "asegurar") as asegura:
             self.assertFalse(drenaje_fondo.relevar(candados, [self.gest]))
         candados.close.assert_not_called()
-        lanza.assert_not_called()
+        asegura.assert_not_called()
 
 
 class HuerfanoConDrenadorVivoTest(ColaBase):
@@ -105,8 +116,10 @@ class DrenadorSinIdentidadTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as ses, \
              mock.patch.dict(os.environ, entorno, clear=True), \
              mock.patch.object(gestion, "en_suite", return_value=False), \
-             mock.patch.object(harness, "sesion_actual", return_value=("falso", "s-123")):
-            drenaje_fondo.lanzar(ses, popen=lambda argv, **kw: llamadas.append(kw["env"]))
+             mock.patch.object(harness, "sesion_actual", return_value=("falso", "s-123")), \
+             mock.patch.object(consumidor, "asegurar",
+                               side_effect=lambda *a, **kw: llamadas.append(kw["env"])):
+            drenaje_fondo.despertar(ses)
         (env,), = [llamadas]
         self.assertNotIn("AGENT_RELAY_BUZON", env)
         self.assertNotIn("SESION_FALSA", env)

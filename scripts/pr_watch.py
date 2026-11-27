@@ -319,6 +319,10 @@ def lineas_quietas(root: str, today: datetime.datetime, db,
     # su cola). Mismo dato local, sin gh: se leen UNA vez y se emparejan por
     # rama, pedido/ticket, SHA o número de PR de la línea.
     sesiones = os.path.join(os.path.dirname(os.path.abspath(root)), '.sesiones')
+    import gate_cola, lanzar  # el estado vigente lo da la cola; los pedidos, su único lector
+    cola = gate_cola._leer(os.path.dirname(os.path.abspath(root)))
+    vigentes = {p.get('id'): p.get('estado') for p in cola}
+    pedidos = lanzar._load_queue(str(root))
     filas_registro: list[dict] = []
     for archivo in ('gates.jsonl', 'gate-cola.jsonl'):
         try:
@@ -391,18 +395,25 @@ def lineas_quietas(root: str, today: datetime.datetime, db,
                 vistos.add(id(mensaje))
                 if edad is not None and edad >= 0:
                     minutos.append(edad)
+        claves_linea = {c for c in ({str(nombre), f'pm/{nombre}', str(linea.get('branch') or '')} | tickets_linea | ids_linea | shas_linea | prs_linea) if c}
+        if any(vigentes.get(p.get('id')) in gate_cola.VIVOS and claves_linea & {v for v in (p.get('ticket'), p.get('request_id'), p.get('linea'), p.get('pr')) if isinstance(v, (str, int)) and not isinstance(v, bool)} for p in cola):
+            continue
+        if any(d.get('status') in ('pending', 'launching') and (d.get('linea') == nombre or d.get('ticket') in tickets_linea) for d in pedidos):
+            continue
+        if linea.get('project') and linea.get('branch'):
+            try:
+                ct = int(subprocess.check_output(['git', '-C', str(linea['project']), 'log', '-1', '--format=%ct', f"refs/heads/{linea['branch']}"], stderr=subprocess.DEVNULL, text=True, timeout=5))
+                minutos.append((today.timestamp() - ct) / umbrales.SEG_POR_MIN)
+            except (ValueError, OSError, subprocess.SubprocessError):
+                pass
         if not minutos:
             continue
         quieto = min(minutos)
         if quieto > umbrales.LINEA_QUIETA_MIN:
             registro: tuple[int, str] | None = None
-            rama_esperada = {str(nombre), f'pm/{nombre}'}
-            if linea.get('branch'):
-                rama_esperada.add(str(linea['branch']))
-            claves_linea = rama_esperada | tickets_linea | ids_linea | shas_linea | prs_linea
             for fila in filas_registro:
                 estado = fila.get('estado') or fila.get('resultado')
-                if estado in ('ok', 'ok-incremental', 'cache', 'verde'):
+                if estado in ('ok', 'ok-incremental', 'cache', 'verde') or estado in gate_cola.VIVOS or vigentes.get(fila.get('id')) in gate_cola.VIVOS:
                     continue
                 if fila.get('etapa') not in (None, 'registro', 'rojo-sin-fix'):
                     continue
@@ -437,7 +448,7 @@ def oportunidades_lineas_quietas(root: str, today, db, pendientes):
             accion = f"PR {pr} rechazada en registro: {motivo}; re-registra o resuelve el rechazo"
         else:
             accion = (f"entrega {sha} sin integrar: revisa, integra o relanza con `--retry`" if sha
-                      else "descarta la línea por el cauce")
+                      else "revisa la línea: sin dev, sin gate ni pedido en cola; si ya no sirve, descártala por el cauce")
         items.append((f"línea quieta: {nombre} (PM {pm}) hace {quieto:.0f} min sin dev ni movimiento. "
                       f"{accion}", f"linea-quieta:{nombre}", pm))
     flags = [f"lineas quietas por PM: " + ", ".join(

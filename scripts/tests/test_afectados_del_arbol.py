@@ -20,6 +20,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 SCRIPTS = Path(__file__).resolve().parents[1]
@@ -30,6 +31,61 @@ import worktree_fixture  # noqa: E402
 
 _PASA = "import unittest\nclass T(unittest.TestCase):\n    def test_ok(self):\n        pass\n"
 _FALLA = "import unittest\nclass T(unittest.TestCase):\n    def test_ok(self):\n        self.fail('árbol ajeno')\n"
+
+
+def _git_doble(arbol, cambiado):
+    """Cuenta procesos git y sirve `diff`, `ls-tree` y un solo `cat-file --batch`."""
+    procesos = []
+
+    def falso_run(cmd, **kw):
+        procesos.append(cmd)
+        args = cmd[3:]
+        if args[:2] == ["diff", "--name-only"]:
+            return SimpleNamespace(returncode=0, stdout=cambiado, stderr="")
+        if args[:3] == ["ls-tree", "-r", "--name-only"]:
+            return SimpleNamespace(returncode=0, stdout="\n".join(arbol) + "\n", stderr="")
+        if args[:2] == ["cat-file", "--batch"]:
+            salida = bytearray()
+            for linea in kw["input"].decode().splitlines():
+                dato = arbol.get(linea.split(":", 1)[1])
+                if dato is None:
+                    salida += b"falta missing\n"
+                else:
+                    contenido = dato.encode()
+                    salida += b"abc blob " + str(len(contenido)).encode() + b"\n" + contenido + b"\n"
+            return SimpleNamespace(returncode=0, stdout=bytes(salida), stderr=b"")
+        raise AssertionError(args)
+
+    return falso_run, procesos
+
+
+class SeleccionEnLoteTest(unittest.TestCase):
+    """SELECCION-EN-LOTE: un solo `cat-file --batch` y submódulos de `from pkg import mod`."""
+
+    def test_50_py_lanzan_tres_procesos_git(self):
+        arbol = {"scripts/tests/__init__.py": ""}
+        for i in range(48):
+            arbol[f"scripts/mod_{i:02d}.py"] = "VALOR = 1\n"
+        arbol["scripts/tests/test_mod_00.py"] = "import mod_00\n"
+        falso_run, procesos = _git_doble(arbol, "scripts/mod_00.py\n")
+        with patch.object(python_unittest.subprocess, "run", side_effect=falso_run), \
+             patch.object(python_unittest, "_compartidos", return_value=set()):
+            elegidos, motivo = python_unittest._modulos_afectados("p", "base", "head", "scripts/tests")
+        self.assertIsNone(motivo)
+        self.assertEqual(elegidos, ["test_mod_00"])
+        self.assertLessEqual(len(procesos), 3)
+
+    def test_cambio_en_dw_entrega_elige_from_dw_import_entrega(self):
+        arbol = {"scripts/dw/entrega.py": "VALOR = 1\n",
+                 "scripts/tests/test_solo.py": "from dw import entrega\n",
+                 "scripts/tests/test_otro.py": "import unittest\n"}
+        falso_run, procesos = _git_doble(arbol, "scripts/dw/entrega.py\n")
+        with patch.object(python_unittest.subprocess, "run", side_effect=falso_run), \
+             patch.object(python_unittest, "_compartidos", return_value=set()):
+            elegidos, motivo = python_unittest._modulos_afectados("p", "base", "head", "scripts/tests")
+        self.assertIsNone(motivo)
+        self.assertEqual(elegidos, ["test_solo"])
+        self.assertEqual(len([c for c in procesos if c[3:5] == ["cat-file", "--batch"]]), 1)
 
 
 class AfectadosDelArbolTest(unittest.TestCase):

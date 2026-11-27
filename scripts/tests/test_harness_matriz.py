@@ -64,6 +64,14 @@ ADAPTER_HEAD_MODIFICADO = '''
 import harness as puerto
 CAPACIDADES = puerto.matriz({puerto.HISTORIAL: "T-HISTORIAL"}, "evidencia-test-real")
 '''
+# D41: puerto idéntico en base y head; la misma firma (pendiente incluida) se
+# muda de carpeta. Sin emparejar por renombre, la carpeta nueva parece adapter
+# nuevo y todas sus capacidades se marcan modificadas.
+PUERTO_RENOMBRE = '''
+BASICA = "basica"
+NUEVA = "nueva"
+CONOCIDAS = frozenset({BASICA, NUEVA})
+'''
 
 _NUEVAS = (harness.ENTORNO, harness.PERMISOS_RESUME, harness.MODELO_POR_ROL,
            harness.CUOTA, harness.ANCLA_COMPACTACION)
@@ -261,6 +269,40 @@ class CompuertaMergeTest(unittest.TestCase):
     def test_brecha_previa_no_bloquea(self):
         self.assertIsNone(harness.exigir_capacidades_nuevas(
             PUERTO_BASE, PUERTO_BASE, {"codex": ADAPTER_PENDIENTE}))
+
+    def test_renombrado_puro_no_exige(self):
+        # D41 candado 1: `falso` -> `ficticio`, misma firma; `claude` arrastra
+        # la misma brecha en base y head. Sin el emparejamiento lanza.
+        self.assertIsNone(harness.exigir_capacidades_nuevas(
+            PUERTO_RENOMBRE, PUERTO_RENOMBRE,
+            {"ficticio": ADAPTER_PENDIENTE, "claude": ADAPTER_PENDIENTE},
+            {"falso": ADAPTER_PENDIENTE, "claude": ADAPTER_PENDIENTE},
+            {"ficticio": "falso"}))
+
+    def test_adapter_nuevo_de_verdad_sigue_exigiendo(self):
+        # D41 candado 2 (no regresión): no hay desaparecido, así que el emparejo
+        # no se aplica; la capacidad pendiente del nuevo sigue nombrándose.
+        with self.assertRaises(ValueError) as ctx:
+            harness.exigir_capacidades_nuevas(
+                PUERTO_RENOMBRE, PUERTO_RENOMBRE,
+                {"claude": ADAPTER_PENDIENTE, "nuevo": ADAPTER_PENDIENTE},
+                {"claude": ADAPTER_PENDIENTE})
+        mensaje = str(ctx.exception)
+        self.assertIn("nuevo", mensaje)
+        self.assertIn("nueva", mensaje)
+
+    def test_renombrado_que_cambia_capacidad_exige_solo_esa(self):
+        # D41 candado 3: emparejado, pero `historial` pasa a pendiente. Debe
+        # nombrar `historial` y no arrastrar `basica` (que quedó verificado).
+        with self.assertRaises(ValueError) as ctx:
+            harness.exigir_capacidades_nuevas(
+                PUERTO_BASE, PUERTO_BASE,
+                {"ficticio": ADAPTER_HEAD_MODIFICADO},
+                {"falso": ADAPTER_BASE_OK},
+                {"ficticio": "falso"})
+        mensaje = str(ctx.exception)
+        self.assertIn("historial", mensaje)
+        self.assertNotIn("basica", mensaje)
 
 
 class CliTest(unittest.TestCase):

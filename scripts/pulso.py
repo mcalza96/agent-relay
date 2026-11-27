@@ -1,17 +1,6 @@
 #!/usr/bin/env python3
-"""PULSO: contrato único de métricas del enjambre, por ventanas.
-
-Funciones sobre los eventos normalizados de `registros`: sin harness, sin
-proyecto, sin escritura en la gestión y sin rutas absolutas en la foto. La
-clasificación de las filas del gate vive acá una sola vez; `observa` y `dream`
-importan estos nombres en vez de definirlos.
-
-Un `Pulso` mantiene cursores en memoria (D8: nada se persiste). Cada `foto()`
-drena solo los eventos nuevos; sin novedades no abre bytes ni reparsea buzones.
-Ventanas: `1h` deslizante y `hoy` desde la medianoche local (D3).
-"""
+"""PULSO: contrato único de métricas del enjambre, por ventanas (1h, hoy)."""
 from __future__ import annotations
-
 import datetime
 import glob
 import json
@@ -19,20 +8,17 @@ import os
 import re
 import statistics
 import subprocess
-
+import costo_fondo
 import firmas
 import registros
 import umbrales
 from dw import contrato
-
 # --- Clasificación del gate (punto único; antes repartida en observa/dream) ---
 # Rojos reales: el gate falló de verdad. No cuentan `cache` (no corrió),
 # `ok-incremental` (pasó por reuso) ni `rojo-sin-fix` (ese flujo mide
 # cobertura, no el gate), ni filas sin resultado.
 _ROJOS_REALES = frozenset({"rojo", "error", "excepcion", "tope"})
 _NO_ROJO = frozenset({"ok", "cache", "ok-incremental"})
-
-
 def _es_rojo_real(fila: dict) -> bool:
     """Falla real del gate (punto único: tabla, resumen e indicadores)."""
     if not isinstance(fila, dict):
@@ -44,25 +30,12 @@ def _es_rojo_real(fila: dict) -> bool:
         return False
     return resultado in _ROJOS_REALES or isinstance(resultado, str)
 
-
 def _corridas_gate(filas: list[dict]) -> list[dict]:
-    """Solo corridas de gate: sin etapa (legado) o con etapa `fusionado`.
-
-    `gates.jsonl` mezcla la corrida con filas por etapa (MERGE-ETAPAS): su
-    `resultado` propio choca con el del gate. Solo la corrida cuenta aquí.
-    """
     return [f for f in filas
             if isinstance(f, dict)
             and (f.get("etapa") or "fusionado") == "fusionado"]
 
-
 def _rojo_sin_fix_estado(fila: dict) -> str | None:
-    """Veredicto de una fila `rojo-sin-fix` en vocabulario propio.
-
-    `detecta` (rojo: el gate falló sin el fix, lo esperado), `no-detecta`
-    (ok: pasó sin el fix), `tope` (no prueba nada). None si no es de esa
-    etapa. No usa ok/rojo para no chocar con el `resultado` del gate.
-    """
     if not isinstance(fila, dict) or fila.get("etapa") != "rojo-sin-fix":
         return None
     resultado = fila.get("resultado")
@@ -71,7 +44,6 @@ def _rojo_sin_fix_estado(fila: dict) -> str | None:
     if resultado == "ok":
         return "no-detecta"
     return "tope"
-
 
 # --- Derivaciones (no hay campo `causa` en los registros) ---
 # Una devolución por entrega. `rojo-infra` es costo del gate, no del dev: va
@@ -86,7 +58,6 @@ CLASES_GATE = ("completa", "incremental", "cache")
 _MOTIVOS_INFRA = ("sin-conteo", "conteo-ambiguo", "tope", "error")
 _FALLO_RE = re.compile(r"^(?:FAIL|ERROR):\s*")
 
-
 def _tests_fallidos(fila: dict) -> frozenset:
     """Tests fallidos normalizados: sin el prefijo FAIL/ERROR del runner."""
     fallos = fila.get("fallos")
@@ -100,19 +71,11 @@ def _tests_fallidos(fila: dict) -> frozenset:
                 sal.add(nombre)
     return frozenset(sal)
 
-
 def _motivo_infra(fila: dict) -> bool:
     motivo = fila.get("motivo")
     return isinstance(motivo, str) and any(m in motivo for m in _MOTIVOS_INFRA)
 
-
 def _es_infra(fila: dict, t, rojos=()) -> bool:
-    """¿Rojo de infraestructura? Sin fallos, motivo de gate o test compartido.
-
-    `rojos` son (t, ticket, tests) de las entregas rojas: un test en común con
-    el rojo de OTRO ticket dentro de la ventana de `umbrales` hace infra los
-    dos.
-    """
     tests = _tests_fallidos(fila)
     if not tests or _motivo_infra(fila):
         return True
@@ -123,7 +86,6 @@ def _es_infra(fila: dict, t, rojos=()) -> bool:
                and tests & otros_tests
                for momento, otro, otros_tests in rojos)
 
-
 # Contrato de etapas con el productor, junto a `_clase_gate` (punto único).
 # `dw/gate.py` escribe hoy `incremental` en sus entregas; la histórica es
 # `entrega`. `ETAPAS` es TODO el vocabulario que el gate puede escribir: el
@@ -132,12 +94,10 @@ def _es_infra(fila: dict, t, rojos=()) -> bool:
 ETAPAS = frozenset({"fusionado", "entrega", "incremental",
                     "mergear-total", "rojo-sin-fix"})
 ETAPA_ENTREGA_HOY = "incremental"
-
 # PULSO-EN-CURSO: urgencia de las filas abiertas (maqueta Fable, §2). El orden
 # es dato, no un semáforo nuevo: lo comparten la derivación y la vista.
 ETAPAS_EN_CURSO = ("devuelta", "gate cola", "gate corre", "revisión",
                    "dev", "por lanzar", "buzón", "línea")
-
 
 def _es_entrega(fila: dict) -> bool:
     """Único reconocimiento de entregas: la etapa de hoy y la histórica."""
@@ -146,14 +106,7 @@ def _es_entrega(fila: dict) -> bool:
     etapa = fila.get("etapa")
     return etapa == "entrega" or etapa == ETAPA_ENTREGA_HOY
 
-
 def _causa_devolucion(fila: dict, superseded=(), rojos=(), t=None) -> str | None:
-    """Causa de devolución a partir de (etapa, resultado, motivo) y recibos.
-
-    Un `mergear-total` con error es un rechazo de merge, no trabajo devuelto:
-    esa fila la clasifica MERGE-RECHAZO-FILA, no esta derivación. `rojos` y `t`
-    dan el contexto de otras entregas rojas para separar infra de dev.
-    """
     if not isinstance(fila, dict):
         return None
     if fila.get("superseded") or (superseded and fila.get("id") in superseded):
@@ -165,7 +118,6 @@ def _causa_devolucion(fila: dict, superseded=(), rojos=(), t=None) -> str | None
         return "sin-rojo"
     return None
 
-
 def _clase_gate(fila: dict) -> str:
     """Completa, incremental o cache, para una corrida de gate."""
     if fila.get("resultado") == "cache" or fila.get("modo") == "cache":
@@ -175,21 +127,24 @@ def _clase_gate(fila: dict) -> str:
         return "incremental"
     return "completa"
 
-
 def _p50(vals: list):
     return statistics.median(vals) if vals else None
-
 
 def _p90(vals: list):
     return firmas._p90(vals) if vals else None
 
+# PULSO-CICLO: sin columna `1h` en el ciclo (decisión 7).
+TRAMOS_CICLO = ("lanzar_entrega", "entrega_aprobada", "aprobada_main", "total")
+
+def _p50_n(vals):
+    mediana = _p50(vals)
+    return {"p50": int(mediana) if isinstance(mediana, float) and mediana.is_integer()
+            else mediana, "n": len(vals)}
 
 def _num(valor):
-    """Número limpio para la foto (sin booleanos)."""
     if isinstance(valor, bool) or not isinstance(valor, (int, float)):
         return None
     return valor
-
 
 # PULSO-MERGES-REALES: única fuente de merges, los commits de primer padre de
 # `origin/main` (incluye los hechos a mano, que nunca escriben `mergear-total`).
@@ -197,20 +152,13 @@ def _num(valor):
 _PR_MERGE_RE = re.compile(r"(?:merge pull request|pull request)\s+#(\d+)", re.I)
 _PR_SQUASH_RE = re.compile(r"\(#(\d+)\)")
 
-
 def _pr_de_merge(asunto: str) -> int | None:
     """PR de un merge de GitHub: `Merge pull request #N` o squash `(#N)`."""
     m = _PR_MERGE_RE.search(asunto) or _PR_SQUASH_RE.search(asunto)
     return int(m.group(1)) if m else None
 
-
 def _merges_de_main(repo: str, desde: float, hasta: float, git=None) -> dict:
-    """{pr: sello} de merges en la historia de primer padre de `origin/main`.
-
-    Lee el ref remoto que ya trae el repo: la vista no pide un fetch nuevo.
-    `git` es inyectable (tests); sin repo o con git roto, no hay merges. Un
-    repo registrado que no existe en disco (tests de vista) no lanza git.
-    """
+    """{pr: sello} de merges en `origin/main`; git inyectable, sin fetch."""
     if not repo or not os.path.exists(os.path.join(repo, ".git")):
         return {}
     try:
@@ -230,7 +178,6 @@ def _merges_de_main(repo: str, desde: float, hasta: float, git=None) -> dict:
             merges.setdefault(pr, t)   # un PR repetido cuenta una sola vez
     return merges
 
-
 def _git_salida(repo: str, *args: str) -> str:
     """Salida de git en texto; fallo en ValueError, como `dw.nucleo.git`."""
     done = subprocess.run(["git", "-C", repo, *args], capture_output=True,
@@ -239,13 +186,11 @@ def _git_salida(repo: str, *args: str) -> str:
         raise ValueError(done.stderr.strip())
     return done.stdout.strip()
 
-
 # PULSO-TOKENS: mismas claves de `gen_ai.usage.*` que escribe
 # `archivo_sesiones`. Una fila sin alguna de ellas no trae tokens: CIEGO,
 # nunca cero. El resto viaja con la sesión para el bloque ROLES.
 _USO_TOKEN = ("gen_ai.usage.input_tokens", "gen_ai.usage.cache_read.input_tokens",
               "gen_ai.usage.output_tokens")
-
 
 def _tokens_de_metrica(ev):
     vals = [ev.get(c) for c in _USO_TOKEN]
@@ -253,7 +198,6 @@ def _tokens_de_metrica(ev):
         return None
     return (ev.get("gen_ai.request.model"), vals[0], vals[1], vals[2],
             ev.get("buzon"), ev.get("harness"))
-
 
 def _resumen_tokens(vals: list) -> dict:
     """n, total, p50, % de caché y los tres sumandos de cada (in, cache, out)."""
@@ -275,7 +219,6 @@ def _resumen_tokens(vals: list) -> dict:
             "cache_pct": round(100 * cache / den) if den else None,
             "entrada": entrada, "cache": cache, "salida": salida}
 
-
 def _tarifa(precios: dict, modelo):
     """Solo una tarifa completa y numérica; incompleta es CIEGO, nunca 0."""
     if not isinstance(modelo, str) or not modelo:
@@ -287,14 +230,12 @@ def _tarifa(precios: dict, modelo):
         return None
     return t
 
-
 def _costo(resumen: dict, tarifa) -> float | None:
     """USD de un resumen por tarifa; sin tarifa o sin sumandos, None (CIEGO)."""
     claves = ("entrada", "cache", "salida")
     if tarifa is None or any(resumen.get(c) is None for c in claves):
         return None
     return round(sum(resumen[c] * tarifa[c] for c in claves) / 1_000_000, 6)
-
 
 def _tokens_de_fila(tok) -> tuple | None:
     if not isinstance(tok, dict):
@@ -304,38 +245,34 @@ def _tokens_de_fila(tok) -> tuple | None:
         return None
     return tuple(vals)
 
-
 class _Serie:
     """Contadores por cubeta de un minuto y valores crudos para percentiles."""
-
     def __init__(self):
         self.conteos: dict[int, dict[str, int]] = {}
         self.crudos: dict[str, list[tuple[float, object]]] = {}
-
     def contar(self, t: float, clave: str, n: int = 1) -> None:
         cubeta = self.conteos.setdefault(int(t // 60), {})
         cubeta[clave] = cubeta.get(clave, 0) + n
-
     def valor(self, t: float, clave: str, valor) -> None:
         self.crudos.setdefault(clave, []).append((t, valor))
-
     def n(self, clave: str, desde: float, hasta: float) -> int:
         return sum(c.get(clave, 0) for minuto, c in self.conteos.items()
                    if desde <= minuto * 60 <= hasta)
-
     def vals(self, clave: str, desde: float, hasta: float) -> list:
         return [v for t, v in self.crudos.get(clave, ()) if desde <= t <= hasta]
-
     def suma(self, clave: str, desde: float, hasta: float) -> float:
         return sum(v for t, v in self.crudos.get(clave, ())
                    if desde <= t <= hasta and isinstance(v, (int, float)))
 
+# PULSO-RELOJES (enmienda 19:4x): `umbrales.RELOJES` da las claves de intervalo
+# de POR_DEFECTO y `umbrales.TAREA_DE_RELOJ` su correspondencia con el jsonl;
+# el PERÍODO se lee del registro (nunca se copia). PULSO no nombra harnesses.
+PULSO_RELOJ = "pulso"
 
 class Pulso:
     """Contrato stateful: drena cursores y arma la foto con reloj inyectable."""
 
     FUENTES = ("gates", "metricas", "costo-fondo", "carga", "wakes", "ticks")
-
     def __init__(self, gestion: str, ahora=None, abrir=None, repo=None, git=None):
         self.gestion = gestion
         self.repo = repo
@@ -352,6 +289,9 @@ class Pulso:
         # del registro (puede ser de ayer), no solo lo que cae en la ventana.
         desde = min(self.un_hora_ts, self.hoy_ts) - 86400
         self.series = {f: _Serie() for f in self.FUENTES}
+        # PULSO-RELOJES: filas crudas ya leídas por el cursor de costo-fondo
+        # (sin abrir nada nuevo) para la tabla de relojes.
+        self._costo_eventos: list[tuple[float, dict]] = []
         self.cursores = {f: registros.Cursor(gestion, f, desde=desde, abrir=abrir)
                          for f in self.FUENTES}
         # Fuente propia de tokens: va fuera de `FUENTES` para no cambiar la
@@ -365,7 +305,7 @@ class Pulso:
         self._primera: dict[str, tuple[float, bool]] = {}
         self._ultima_carga = None
         self._devs_vivos = 0
-        self._corriendo = 0
+        self._corriendo = 0; self._gates_ciego = False
         self._buzones: dict[str, tuple[int, list]] = {}
         self._firma_estado = None
         self._superseded: set[str] = set()
@@ -383,7 +323,6 @@ class Pulso:
         self._por_lanzar: list = []
         self._lanzamientos: dict = {}
         self._rutas_estado: list[list[str]] = []
-
     # --- ingesta ---
     def _agregar(self, fuente: str, ev: dict) -> None:
         t = ev.get("t")
@@ -406,6 +345,7 @@ class Pulso:
             if tok is not None:
                 s.valor(t, "token_sesion", tok)
         elif fuente == "costo-fondo":
+            self._costo_eventos.append((t, ev))
             cpu = _num(ev.get("cpu_ms"))
             if cpu is not None:
                 s.valor(t, "cpu:" + str(ev.get("tarea") or "?"), cpu)
@@ -419,7 +359,6 @@ class Pulso:
                     s.valor(t, "buzon:" + str(parsed["buzon"]), 1)
         elif fuente == "ticks":
             s.valor(t, "ticks", 1)
-
     def _agregar_gates(self, s: _Serie, t: float, ev: dict) -> None:
         self._gate_eventos.append((t, ev))
         etapa = ev.get("etapa")
@@ -442,15 +381,8 @@ class Pulso:
             v = _num(ev.get(campo))
             if v is not None:
                 s.valor(t, clave, v)
-
     def _derivar(self) -> None:
-        """Una devolución por entrega, rojo-infra aparte y sin 1.ª pasada.
-
-        Recalcula las series derivadas sobre TODO el historial del cursor: un
-        rojo puede volverse infra cuando llega el rojo del otro ticket que
-        comparte el test (ventana de `umbrales`), así que la clasificación no
-        es incremental.
-        """
+        """Devolución por entrega, rojo-infra aparte; recalcula sobre el historial."""
         s = self.series["gates"]
         for clave in [c for c in s.crudos
                       if c in ("primera", "devoluciones")
@@ -486,7 +418,6 @@ class Pulso:
             paso = ev.get("resultado") in ("ok", "ok-incremental")
             self._primera[pedido] = (t, paso)
             s.valor(t, "primera", 1 if paso else 0)
-
     # --- estado (buzones y recibos), con guarda por mtime ---
     def _firma_paths(self) -> tuple:
         firma = []
@@ -508,7 +439,6 @@ class Pulso:
                 except OSError:
                     continue
         return tuple(firma)
-
     def _actualizar_estado(self) -> None:
         import inbox as inbox_mod
         import lanzables as lanzables_mod
@@ -603,8 +533,9 @@ class Pulso:
                                     "minutos": round((self.ahora_ts - ts) / 60, 1)})
             try:
                 pedidos = gc_mod._leer(self.gestion)
-            except OSError:
-                pedidos = []
+                self._gates_ciego = False
+            except (OSError, ValueError):
+                pedidos, self._gates_ciego = [], True
             self._pedidos = pedidos
             # Enmienda 2: la cola ya leída aquí da el `suites` del proyecto.
             # Sin lectura nueva: comparte firma y guarda con `_devs_vivos`.
@@ -620,7 +551,6 @@ class Pulso:
             self._varados = varados
         self._atascos = {"buzones": buzones, "lineas_quietas": quietas,
                          "pedidos_varados": self._varados}
-
     # --- foto ---
     def ultima_carga(self) -> dict:
         """Historia: la fila más nueva, con su hora; nunca la carga de ahora."""
@@ -636,7 +566,50 @@ class Pulso:
         fila["cubierto"] = True
         fila["registro"] = None
         return fila
+    def relojes(self) -> list[dict]:
+        """Tabla RELOJES sobre los eventos ya drenados de costo-fondo.
 
+        La lista la dan `umbrales.RELOJES` (más `pulso`), no las filas: un
+        reloj sin corridas en 1 h se muestra, nunca se oculta.
+        """
+        ahora, desde, hoy = self.ahora_ts, self.un_hora_ts, self.hoy_ts
+        por_tarea: dict[str, list] = {}
+        for t, ev in self._costo_eventos:
+            por_tarea.setdefault(str(ev.get("tarea") or ""), []).append((t, ev))
+        cpu_resto = sum(_num(ev.get("cpu_ms")) or 0 for t, ev in self._costo_eventos
+                        if desde <= t <= ahora and ev.get("tarea") != PULSO_RELOJ)
+        salida = []
+        for clave in (*umbrales.RELOJES, PULSO_RELOJ):
+            tarea = (PULSO_RELOJ if clave == PULSO_RELOJ
+                     else umbrales.TAREA_DE_RELOJ.get(clave))
+            evs = por_tarea.get(tarea, [])
+            uno = [(t, ev) for t, ev in evs if desde <= t <= ahora]
+            de_hoy = [(t, ev) for t, ev in evs if hoy <= t <= ahora]
+            ultima = max((t for t, _ in evs), default=None)
+            periodo = None if clave == PULSO_RELOJ else umbrales.POR_DEFECTO[clave]
+            atraso = (None if ultima is None or periodo is None
+                      else ahora - ultima - periodo)
+            razon = None if atraso is None else atraso / periodo
+            cpu_1h = sum(_num(ev.get("cpu_ms")) or 0 for _, ev in uno)
+            cpu_hoy = sum(_num(ev.get("cpu_ms")) or 0 for _, ev in de_hoy)
+            fraccion = cpu_1h / cpu_resto if clave == PULSO_RELOJ and cpu_resto else None
+            excedido = (fraccion is not None
+                        and fraccion > umbrales.pulso_tope_fraccion)
+            durs = [float(ev.get("duracion_ms", 0) or 0) for _, ev in uno]
+            nivel = "malo" if excedido else umbrales.nivel("atraso", razon)
+            salida.append({
+                "reloj": PULSO_RELOJ if clave == PULSO_RELOJ
+                         else clave.removesuffix("_intervalo_s"),
+                "clave": clave, "tarea": tarea, "cada": periodo,
+                "ultima": ultima, "atraso": atraso, "nivel": nivel,
+                "corridas": sum(costo_fondo._n(ev) for _, ev in uno) if uno else None,
+                "p50": _p50(durs), "p90": _p90(durs),
+                "omitidas": sum(costo_fondo._n(ev) for _, ev in uno
+                                if str(ev.get("resultado", "")).startswith("omitido"))
+                             if uno else None,
+                "cpu_ms": round(cpu_hoy, 3), "fraccion": fraccion,
+                "excedido": excedido})
+        return salida
     def foto(self) -> dict:
         self._actualizar_estado()
         for fuente, cursor in self.cursores.items():
@@ -676,15 +649,8 @@ class Pulso:
             "ahora": {"carga": self._carga(), "atascos": self._atascos},
             "cobertura": cob,
         }
-
     def tokens(self) -> dict:
-        """Indicadores de tokens sobre los mismos cursores que drenó `foto()`.
-
-        Devs: una sesión cerrada por fila de `metricas` (p50 por entrega y %
-        de caché, por modelo). PO/PM: diferencias de `tokens.jsonl`. No abre
-        ningún archivo: el panel lo llama justo después de `foto()`, y la
-        forma de la foto queda intacta para los consumidores actuales.
-        """
+        """Tokens de devs (metricas) y de PO/PM (tokens.jsonl), sin abrir archivos."""
         devs: dict = {}
         roles: dict = {}
         for ventana, desde in (("1h", self.un_hora_ts), ("hoy", self.hoy_ts)):
@@ -717,15 +683,13 @@ class Pulso:
                 roles.items(), key=lambda par: (str(par[0][0]), str(par[0][2]))):
             u, h = _resumen_tokens(ventanas["1h"]), _resumen_tokens(ventanas["hoy"])
             tarifa = _tarifa(self.precios, modelo)
-            filas.append({
-                "rol": rol, "buzon": buzon, "harness": harness, "modelo": modelo,
-                "n": h["n"] or u["n"],
+            filas.append({"rol": rol, "buzon": buzon, "harness": harness,
+                "modelo": modelo, "n": h["n"] or u["n"],
                 "1h": {"tokens": u["total"], "cache_pct": u["cache_pct"],
                        "costo_usd": _costo(u, tarifa)},
                 "hoy": {"tokens": h["total"], "cache_pct": h["cache_pct"],
                         "costo_usd": _costo(h, tarifa)},
-                "ciego": u["total"] is None and h["total"] is None,
-            })
+                "ciego": u["total"] is None and h["total"] is None})
         cob = self._tokens_cobertura
         return {
             "devs": devs,
@@ -737,19 +701,76 @@ class Pulso:
                 },
             },
         }
-
+    def lineas(self) -> dict:
+        """LÍNEAS por PM: lanz, relanz, merges y tokens, sobre lo ya drenado."""
+        ahora, lanz, pms = self.ahora_ts, {}, set()
+        for e in self._lanzamientos.values():
+            t = registros.epoch(e.get("ts") or e.get("created"))
+            if t is not None: lanz[id(e)] = (t, e)
+        pms.update(e["pm"] for t, e in lanz.values() if e.get("pm"))
+        pms.update(d["pm"] for d in self._por_lanzar if d.get("pm"))
+        pms.update(pm for _, _, _, pm, _ in self._abiertas if pm)
+        pms.update(ev["buzon"] for _, ev in self._tokens_eventos if ev.get("buzon"))
+        pms.update(v[4] for v in self.series["metricas"].vals("token_sesion", ahora - 86400, ahora) if v[4])
+        por_ticket = {e["ticket"]: e["pm"] for t, e in sorted(lanz.values(), key=lambda p: p[0])
+                      if e.get("ticket") and e.get("pm")}
+        cob = self._tokens_cobertura
+        out = {"cobertura": {"tokens": {"ciego": bool(cob["ausente"] or cob["desde"] is None),
+                                        "registro": "tokens"}}}
+        for ventana, desde in (("1h", self.un_hora_ts), ("hoy", self.hoy_ts)):
+            filas = []
+            for pm in sorted(pms, key=str):
+                propios = [(t, e) for t, e in lanz.values() if desde <= t <= ahora and e.get("pm") == pm]
+                relanz = sum(1 for t, e in propios if isinstance(e.get("retry"), int)
+                             and not isinstance(e.get("retry"), bool) and e["retry"] > 0)
+                ses = [v[1:4] for v in self.series["metricas"].vals("token_sesion", desde, ahora) if v[4] == pm]
+                tok_d = _resumen_tokens(ses)["total"]
+                mues = [_tokens_de_fila(ev.get("tokens")) for t, ev in self._tokens_eventos
+                        if desde <= t <= ahora and ev.get("buzon") == pm]
+                tok_p = _resumen_tokens([m for m in mues if m])["total"]
+                merges = sum(1 for t, ev in self._gate_eventos if desde <= t <= ahora
+                             and ev.get("etapa") == "mergear-total" and ev.get("resultado") == "ok"
+                             and (por_ticket.get(ev.get("ticket")) or ev.get("pm")) == pm)
+                despi = self.series["wakes"].vals("buzon:" + str(pm), desde, ahora)
+                harness = next((str(ev.get("harness")) for t, ev in self._tokens_eventos
+                                if ev.get("buzon") == pm and ev.get("harness")), None)
+                filas.append({"pm": pm, "harness": harness,
+                              "desp": ahora - max(despi) if despi else None,
+                              "lanz": len(propios), "relanz": relanz, "merges": merges,
+                              "tok_devs": tok_d, "tok_pm": tok_p,
+                              "tok_por_merge": round(tok_d / merges) if tok_d is not None and merges else None})
+            out[ventana] = filas
+        return out
+    def razones(self, foto):
+        """Razones de GATE y FONDO sobre la foto; sin cola hoy, no hay bloque."""
+        hoy = [p for p in self._pedidos if (f := registros.epoch(p.get("fin")))
+               and self.hoy_ts <= f <= self.ahora_ts]
+        if not hoy:
+            return None
+        out = {}
+        for v in ("1h", "hoy"):
+            g = foto["ventanas"][v]["gate"]
+            corr, ped = g["completa"] + g["incremental"], 0
+            ped = corr + g["cache"]
+            out[v] = {"rojas": (g["rojos"], corr,
+                                round(g["rojos"] / corr * 100) if corr else None),
+                      "cache": (g["cache"], ped,
+                                round(g["cache"] / ped * 100) if ped else None)}
+        largas = [(registros.epoch(p["fin"]) - registros.epoch(p["inicio_ts"]),
+                   p.get("ticket") or p.get("id")) for p in hoy
+                  if registros.epoch(p.get("inicio_ts"))]
+        out["larga"] = max(largas) if largas else None
+        cpu = foto["ventanas"]["1h"]["fondo"]["cpu"]
+        mayor = max(cpu["por_tarea"].items(), key=lambda kv: kv[1], default=None)
+        out["cpu"] = None if not cpu["cubierto"] or not cpu["total"] else (
+            round(cpu["total"] / 36000), mayor[0] if mayor else None,
+            round(mayor[1] / cpu["total"] * 100) if mayor else None)
+        return out
     def en_curso(self) -> list[dict]:
-        """Una fila por pedido abierto, en orden de urgencia (PULSO-EN-CURSO).
-
-        Reutiliza lo que `_actualizar_estado` ya guardó más el cursor de
-        `aprobaciones`. Sin sello de entrada `minutos` es None: la vista dice
-        `—` en `hace`, nunca cero. No abre archivos: el panel la llama justo
-        después de `foto()`, como `tokens()`.
-        """
+        """Una fila por pedido abierto, en urgencia; sin sello, `—` en `hace`."""
         ahora = self.ahora_ts
         filas: list[dict] = []
         claves: set[tuple] = set()
-
         def alta(ticket, pr, pm, fase, sello, nota=None, minutos=None):
             if (ticket is not None and ("ticket", ticket) in claves
                     or pr is not None and ("pr", pr) in claves):
@@ -822,7 +843,52 @@ class Pulso:
         filas.sort(key=lambda r: (orden.get(r["etapa"], 99),
                                   -(r["minutos"] or 0)))
         return filas
-
+    def _ayer_ventana(self):
+        d = self.hoy_ts - 86400
+        return d, d + self.ahora_ts - self.hoy_ts
+    def _ciclo_ventana(self, desde, hasta):
+        merges = [(e.get("pr"), e.get("ticket"), registros.epoch(e.get("inicio")))
+                  for t, e in self._gate_eventos
+                  if desde <= t <= hasta and e.get("etapa") == "mergear-total"
+                  and e.get("resultado") == "ok" and e.get("pr") is not None]
+        lanz, verde, aprob = {}, {}, {}
+        for e in self._lanzamientos.values():
+            t, k = registros.epoch(e.get("ts") or e.get("created")), e.get("ticket")
+            if k and t: lanz[k] = min(t, lanz.get(k, t))
+        for p in self._pedidos:
+            fin = registros.epoch(p.get("fin"))
+            if p.get("tipo") == "entrega" and p.get("estado") == "ok" and fin:
+                for k in (p.get("pr"), p.get("ticket")):
+                    if k: verde[k] = fin
+        for t, e in self._aprobaciones:
+            if e.get("pr"): aprob[e["pr"]] = min(t, aprob.get(e["pr"], t))
+        tramos = {c: [] for c in TRAMOS_CICLO}
+        for pr, tk, main in merges:
+            a, v, b = lanz.get(tk), verde.get(pr) or verde.get(tk), aprob.get(pr)
+            if not all((a, v, b, main)) or not a <= v <= b <= main: continue
+            for c, d in (("lanzar_entrega", v - a), ("entrega_aprobada", b - v),
+                         ("aprobada_main", main - b), ("total", main - a)):
+                tramos[c].append(d)
+        return {"n": len(tramos["total"]),
+                **{c: _p50_n(v) for c, v in tramos.items()}}
+    def ciclo(self):
+        desde, hasta = self._ayer_ventana()
+        por_hora = [0] * (self.ahora.hour + 1)
+        for t, e in self._gate_eventos:
+            if (self.hoy_ts <= t <= self.ahora_ts and e.get("etapa") == "mergear-total"
+                    and e.get("resultado") == "ok"):
+                i = int((t - self.hoy_ts) // 3600)
+                if 0 <= i < len(por_hora): por_hora[i] += 1
+        return {"hoy": self._ciclo_ventana(self.hoy_ts, self.ahora_ts),
+                "ayer": self._ciclo_ventana(desde, hasta), "merges_por_hora": por_hora}
+    def ayer_a_esta_hora(self):
+        desde, hasta = self._ayer_ventana()
+        g = self.series["gates"]
+        esp = g.vals("espera", desde, hasta)
+        return {"desde": desde, "hasta": hasta, "merges": self._merges(desde, hasta),
+                "entregas": sum(1 for _ in g.vals("entregas", desde, hasta)),
+                "rojos": sum(1 for _ in g.vals("rojos", desde, hasta)),
+                "espera": {"p50": _p50(esp), "p90": _p90(esp)}}
     def _cobertura_final(self) -> dict:
         out = {}
         for fuente in self.FUENTES:
@@ -835,21 +901,14 @@ class Pulso:
             c["registro"] = fuente if c["ciego"] or not c["cubre_hoy"] else None
             out[fuente] = c
         return out
-
     def _cubre(self, cob: dict, fuente: str, desde: float) -> bool:
         c = cob[fuente]
         return bool(not c["ciego"] and c["desde"] <= desde)
-
     def _merges(self, desde: float, hasta: float) -> int:
-        """PRs mergeados en la ventana: git con repo, registro sin él.
-
-        Sin repo no hay `origin/main` que mirar (PULSO-CONTEOS usa gestiones
-        solas): ahí el registro local sigue siendo la fuente disponible.
-        """
+        """PRs mergeados en la ventana: git con repo, registro local sin él."""
         if self.repo:
             return len(_merges_de_main(self.repo, desde, hasta, self._git))
         return len(set(self.series["gates"].vals("merge_ok", desde, hasta)))
-
     def _ventana(self, desde: float, hasta: float, cob: dict) -> dict:
         g, m, f, w = (self.series[x] for x in
                       ("gates", "metricas", "costo-fondo", "wakes"))
@@ -881,72 +940,53 @@ class Pulso:
             "flujo": {
                 "entregas": sum(1 for _ in g.vals("entregas", desde, hasta)),
                 "merges": self._merges(desde, hasta),
-                "devoluciones": {
-                    "total": sum(1 for _ in g.vals("devoluciones", desde, hasta)),
+                "devoluciones": {"total": sum(1 for _ in g.vals("devoluciones", desde, hasta)),
                     "por_causa": {c: sum(1 for _ in g.vals("devol:" + c, desde, hasta))
-                                  for c in CAUSAS},
-                },
-                "primera_pasada": {
-                    "n": len(primera), "ok": sum(primera),
-                    "tasa": round(sum(primera) / len(primera), 3) if primera else None,
-                },
-            },
+                                  for c in CAUSAS}},
+                "primera_pasada": {"n": len(primera), "ok": sum(primera),
+                    "tasa": round(sum(primera) / len(primera), 3) if primera else None}},
             "gate": {
                 "espera": {"p50": _p50(espera), "p90": _p90(espera)},
                 "duracion": {"p50": _p50(duracion), "p90": _p90(duracion)},
                 "rojos": sum(1 for _ in g.vals("rojos", desde, hasta)),
-                "flaky": sum(1 for d in arboles.values()
-                             if d["rojo"] and d["verde"]),
+                "flaky": sum(1 for d in arboles.values() if d["rojo"] and d["verde"]),
                 "incremental": sum(1 for _ in g.vals("gate:incremental", desde, hasta)),
                 "completa": sum(1 for _ in g.vals("gate:completa", desde, hasta)),
-                "cache": sum(1 for _ in g.vals("gate:cache", desde, hasta)),
-            },
+                "cache": sum(1 for _ in g.vals("gate:cache", desde, hasta))},
             "fondo": {
-                "despertares": {
-                    "total": sum(1 for _ in w.vals("despertares", desde, hasta))
-                    if cubre_wakes else None,
-                    "por_buzon": por_buzon if cubre_wakes else {},
-                    "cubierto": cubre_wakes,
-                    "registro": None if cubre_wakes else "wakes",
-                },
-                "ticks_omitidos": {
-                    "total": sum(1 for _ in self.series["ticks"].vals("ticks", desde, hasta))
-                    if cubre_ticks else None,
-                    "cubierto": cubre_ticks,
-                    "registro": None if cubre_ticks else "ticks",
-                },
-                "cpu": {
-                    "total": round(sum(cpu.values()), 3) if cubre_cpu else None,
-                    "por_tarea": cpu if cubre_cpu else {},
-                    "cubierto": cubre_cpu,
-                    "registro": None if cubre_cpu else "costo-fondo",
-                },
-            },
-            "devs": {
-                "sesiones": sum(1 for _ in m.vals("sesion", desde, hasta)),
-                "duracion": {
-                    "p50": _p50(m.vals("sesion_dur", desde, hasta)),
-                    "p90": _p90(m.vals("sesion_dur", desde, hasta)),
-                },
-                "modelos": modelos,
-            },
-        }
+                "despertares": {"total": sum(1 for _ in w.vals("despertares", desde, hasta))
+                    if cubre_wakes else None, "por_buzon": por_buzon if cubre_wakes else {},
+                    "cubierto": cubre_wakes, "registro": None if cubre_wakes else "wakes"},
+                "ticks_omitidos": {"total": sum(1 for _ in self.series["ticks"].vals(
+                    "ticks", desde, hasta)) if cubre_ticks else None,
+                    "cubierto": cubre_ticks, "registro": None if cubre_ticks else "ticks"},
+                "cpu": {"total": round(sum(cpu.values()), 3) if cubre_cpu else None,
+                    "por_tarea": cpu if cubre_cpu else {}, "cubierto": cubre_cpu,
+                    "registro": None if cubre_cpu else "costo-fondo"}},
+            "devs": {"sesiones": sum(1 for _ in m.vals("sesion", desde, hasta)),
+                "duracion": {"p50": _p50(m.vals("sesion_dur", desde, hasta)),
+                             "p90": _p90(m.vals("sesion_dur", desde, hasta))},
+                "modelos": modelos}}
 
     def _carga(self) -> dict:
-        # `devs` es el cupo vivo; `suites_cola` sale de la cola leída. La fila
-        # de carga es historia: lleva su hora y el panel la mide en vivo.
+        # `devs` del cupo vivo; `suites`/`carga_1m` del evento con su hora; `suites_cola` y `gates` de la cola leída.
         devs = self._devs_vivos
+        encol = [p for p in self._pedidos if p.get("estado") == "encolado"]
+        edades = [max(0.0, (self.ahora_ts - p["encolado_ts"]) / 60) for p in encol if isinstance(p.get("encolado_ts"), (int, float))]
+        gates = {"corriendo": self._corriendo, "encolados": len(encol), "ciego": self._gates_ciego, "antiguo_min": round(max(edades), 1) if edades else None}
         if self._ultima_carga is None:
-            return {"devs": devs, "suites": None, "suites_cola": self._corriendo,
-                    "carga_1m": None, "cubierto": False, "registro": "carga"}
+            return {"devs": devs, "suites": None, "suites_cola": self._corriendo, "carga_1m": None, "cubierto": False, "registro": "carga", "gates": gates}
         t, ev = self._ultima_carga
-        return {"devs": devs, "suites": _num(ev.get("suites")),
-                "suites_cola": self._corriendo,
-                "carga_1m": _num(ev.get("carga_1m")),
-                "hora": datetime.datetime.fromtimestamp(
-                    t, self.ahora.tzinfo).strftime("%H:%M"),
-                "cubierto": True, "registro": None}
+        return {"devs": devs, "suites": _num(ev.get("suites")), "suites_cola": self._corriendo, "carga_1m": _num(ev.get("carga_1m")),
+                "hora": datetime.datetime.fromtimestamp(t, self.ahora.tzinfo).strftime("%H:%M"), "cubierto": True, "registro": None, "gates": gates}
 
+def factor_de_tope(foto: dict) -> int:
+    """El intervalo siguiente se duplica mientras PULSO esté sobre el tope."""
+    return 2 if any(r.get("excedido") for r in foto.get("relojes", ())) else 1
+
+def anotar_pintada(gestion: str, t0_ms) -> None:
+    """Cada pintada escribe su costo con el mismo escritor del fondo."""
+    costo_fondo.anotar(PULSO_RELOJ, gestion, t0_ms, "hizo")
 
 def foto(gestion: str, ahora=None, abrir=None, estado: Pulso | None = None,
          repo: str | None = None, git=None) -> dict:

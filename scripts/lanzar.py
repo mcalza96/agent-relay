@@ -14,7 +14,6 @@ resuelve por su cuenta.
 from __future__ import annotations
 
 import datetime
-import fcntl
 import glob
 import inspect
 import json
@@ -628,7 +627,7 @@ def _reap_failed(root: str, db_path: str | None = None) -> None:
             pass
 
 
-TICK_LOCK = ".tick.lock"
+TICK_LOCK = "lanzar.lock"  # ahora es el candado del consumidor de la primitiva
 TICK_LOG = "tick.log"
 
 # LANZAR-AUTO: apagado de emergencia del lanzamiento automático. Con este
@@ -786,18 +785,9 @@ def _candado_path(root: str) -> str:
 
 
 def _try_flock(path: str):
-    """Candado no bloqueante sobre `path`: el archivo abierto con el candado
-    tomado, o None si otro proceso lo tiene (el que llega no espera)."""
-    try:
-        fh = open(path, "a+")
-    except OSError:
-        return None
-    try:
-        fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        fh.close()
-        return None
-    return fh
+    """Alias fino al flock NB de la primitiva; lo dobla `test_tick_plazo`."""
+    import consumidor
+    return consumidor.try_flock(path)
 
 
 def _tick_skip(root: str, motivo: str) -> None:
@@ -869,9 +859,10 @@ def _recorta_tick_log(path: str, tope: int = TICK_LOG_MAX_LINES) -> None:
 
 
 def tick(root: str, project: str | None = None) -> str | None:
-    """Un tick bajo el mismo `.tick.lock`; lo llaman el CLI y el fondo."""
-    # GATE-FUERA-CANDADO: sale sin esperar; el candado lo toma try_launch_one a trozos.
+    """El consumidor 'lanzar' corre bajo la primitiva; lo llaman CLI y fondo."""
+    import consumidor
     os.makedirs(qdir_of(root), exist_ok=True)
+    # El arriendo es el plazo; el flock del consumidor se toma una sola vez.
     resultado = tick_plazo.adquirir_tick(
         root, avisar=lambda motivo: _tick_skip(root, motivo),
         tomar_flock=lambda: _try_flock(os.path.join(qdir_of(root), TICK_LOCK)))
@@ -879,21 +870,35 @@ def tick(root: str, project: str | None = None) -> str | None:
         return None
     fin, guard = resultado
     try:
-        probe = _try_flock(_candado_path(root))
-        if probe is None:
+        sonda = _try_flock(_candado_path(root))  # M-1004: nunca re-adquiere
+        if sonda is None:
             _tick_skip(root, "candado de lanzamientos tomado")
             return None
-        probe.close()
-        # LANZAR-AUTO: encola lo lanzable; un fallo del automático no tumba el tick.
-        try:
-            lanzar_auto(root, project=project)
-        except Exception:
-            pass
-        return try_launch_one(root, project=project, cuota_vista=set())
+        sonda.close()
+
+        def trabajar():
+            # LANZAR-AUTO: encola lo lanzable; un fallo del automático no tumba la pasada.
+            try:
+                lanzar_auto(root, project=project)
+            except Exception:
+                pass
+            sid = None  # drena mientras haya cupo; sin esperar al dev
+            while True:
+                nuevo = try_launch_one(root, project=project, cuota_vista=set())
+                if not nuevo:
+                    return sid
+                sid = nuevo
+
+        return consumidor.correr(
+            "lanzar", root, trabajar,
+            relanzar=lambda: proyectos.suelto("lanzar", root),
+            ruta_candado=os.path.join(qdir_of(root), TICK_LOCK),
+            log=os.path.join(qdir_of(root), TICK_LOG),
+            ocupado="otro tick en curso",
+            soltar=guard.close if guard is not None else None)
     finally:
         tick_plazo.borrar_arriendo(root, os.getpid(), fin)
-        if guard is not None:
-            guard.close()
+        if guard is not None: guard.close()
 
 
 def main(argv: list[str]) -> int:
@@ -905,8 +910,8 @@ def main(argv: list[str]) -> int:
     root = os.path.abspath(args.root)
     if not os.path.isdir(root):
         raise FileNotFoundError(f"no existe el buzón {root}")
-    # FONDO-A-EVENTOS: lo lanza cada evento (`proyectos.suelto`), sin líder: el tick
-    # ya es exclusivo por su flock y su arriendo. Un lanzamiento es otro evento.
+    # FONDO-A-EVENTOS: lo lanza cada evento (`proyectos.suelto`); el flock del
+    # consumidor es el único exclusor. Los lanzamientos los encadena `correr`.
     project = args.project or next((e["project"] for e in inbox.launch_records(root)
                                     if os.path.isdir(e.get("project") or "")), None)
     try:  # decisión del dueño (c): sincroniza STATUS antes del tick
@@ -915,10 +920,7 @@ def main(argv: list[str]) -> int:
         carga.registrar(root)  # historia de carga: solo en el lanzamiento
     except (Exception, SystemExit) as exc:
         print(f"sincronizar: error ({exc})", file=sys.stderr)
-    sid = tick(root, project=project)
-    print(sid or "nada para lanzar o topes llenos")
-    if sid:
-        proyectos.suelto("lanzar", root)
+    print(tick(root, project=project) or "nada para lanzar o topes llenos")
     return 0
 
 

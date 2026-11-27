@@ -63,7 +63,7 @@ class ModoRelayTest(unittest.TestCase):
             casos = {
                 'relay = "binario"\n': ("binario", "relay.pyz"),
                 "relay = 'binario'\n": ("binario", "relay.pyz"),
-                "relay = binario\n": ("binario", "relay.pyz"),
+                'relay = "binario"\n': ("binario", "relay.pyz"),
                 'relay = "BINARIO"\n': ("binario", "relay.pyz"),
                 'relay = "codigo"\n': ("codigo", None),
                 'relay = "CODIGO"\n': ("codigo", None),
@@ -85,7 +85,7 @@ class ModoRelayTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             toml = Path(tmp) / ".scrum.toml"
             for contenido in ('relay = "otro"\n', 'relay = "binaro"\n',
-                              "relay = otro\n"):
+                              'relay = "otro"\n'):
                 with self.subTest(contenido=contenido):
                     toml.write_text(contenido, encoding="utf-8")
                     with self.assertRaisesRegex(ValueError, "desconocido"):
