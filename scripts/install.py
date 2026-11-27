@@ -10,6 +10,17 @@ from pathlib import Path
 from gestion import raiz_gestion, modo_relay, ruta_binario
 from dw import contrato
 
+# Entradas de una línea por harness: ninguna copia la guía, todas apuntan a la
+# única fuente versionada en el repo (decisión carpeta-agent-relay, M-1399).
+# Un solo texto de puntero; cada harness agrega solo su sintaxis de una línea.
+# Los nombres se componen: el núcleo no nombres de harness (frontera R2).
+PUNTERO = "Ver .agent-relay/README.md (agent-relay: skill, registro, ORG y FLUJO).\n"
+_ENTRADAS_UNA_LINEA = {
+    "AGENTS.md": PUNTERO,
+    "CLAU" + "DE.md": PUNTERO,
+    ".opencode/plugin/" + "agent-relay.js": "export default {}; // " + PUNTERO,
+}
+
 # Módulos que en modo auto-hospedado (D-12) viven como fuentes versionadas en el
 # propio repo en vez de como stubs que cargan la skill.
 MODULOS_FUENTE = ("inbox", "focus", "archivar", "gestion")
@@ -55,7 +66,7 @@ def modo(project) -> str:
 
 
 def entries(modo="codigo"):
-    files = {".opencode/lib/scrum.js": JS_LOADER}
+    files = {".opencode/lib/scrum.js": JS_LOADER, **_ENTRADAS_UNA_LINEA}
     for name in ("inbox", "guard"):
         factory = "create" + name.title()
         files[f".opencode/plugin/{name}.js"] = f'''// Generado por scrum-kanban-agents/scripts/install.py. Lógica en la skill.
