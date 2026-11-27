@@ -459,25 +459,19 @@ def _gate_regate(project: str, number: int, head: str, main: str, g: str,
                  causa: str, detalle: str, ticket: str | None = None,
                  espera: float = 0.0) -> str:
     """Gate incremental del regate con solape (MERGE-AUTO punto 3).
-    Solo módulos afectados por main desde G y por el PR, sobre la fusión
-    temporal; sin selección reescribible cae a la suite completa. `espera`
-    es lo esperado en la cola y queda en la fila.
+    Una sola lista desde el merge-base, sobre la fusión que se ejecuta; sin
+    selección reescribible cae a la suite completa. `espera` es lo esperado.
     """
+    base = git(project, "merge-base", main, head)
+    tree, fusion = _fusion_temporal(project, main, head, "regate")
     comando = gestion.gate(project)
     forma = _forma_descubrimiento(comando)
     if forma is None:
-        return gate(project, head, ticket=ticket, pr=number, gate_base=main, espera=espera)
-    base = git(project, "merge-base", main, head)
-    modulos = set()
-    for desde, hasta in ((g, main), (base, head)):
-        elegidos, _ = _modulos_afectados(project, desde, hasta, forma[2])
-        if elegidos is None:
-            return gate(project, head, ticket=ticket, pr=number, gate_base=main, espera=espera)
-        modulos.update(elegidos)
-    if not modulos:
-        return gate(project, head, ticket=ticket, pr=number, gate_base=main, espera=espera)
+        return gate(project, fusion, ticket=ticket, pr=number, gate_base=main, espera=espera)
+    modulos, motivo = _modulos_afectados(project, base, fusion, forma[2])
+    if modulos is None or not modulos:
+        return gate(project, fusion, ticket=ticket, pr=number, gate_base=main, espera=espera)
     modulos = sorted(modulos)
-    tree, fusion = _fusion_temporal(project, main, head, "regate")
     argv, dirdesc = _comando_incremental(comando, modulos)
     anterior = os.environ.get("PYTHONPATH")
     inicio = datetime.now().astimezone().isoformat(timespec="seconds")

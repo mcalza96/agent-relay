@@ -604,6 +604,44 @@ def launch_records(root: str) -> list[dict]:
         return []
 
 
+def pedido_abierto(root: str, ticket: str, *, retry: bool = False,
+                   registros: list[dict] | None = None) -> str | None:
+    """Id del primer pedido de `ticket` que no está en estado final (chokepoint).
+
+    Cuenta los archivos de `.lanzar/` (`.json`, `.json.claim`, `.json.blocked`) y
+    los registros del log: con recibo no final basta el recibo, salvo en `--retry`
+    (el PM pidió relanzar a propósito); sin recibo rige el predicado único del
+    núcleo, fail-closed con `desconocido`. `FINAL` (descartado, superseded,
+    dropped, closed) sigue sin bloquear (M-4349). `registros` es la lectura ya
+    hecha del log en una pasada (el índice del evaluador): se reutiliza en vez de
+    reabrirlo por candidato.
+    """
+    from lanzar import qdir_of  # perezoso: lanzar importa inbox; único lector de la cola
+    qdir = qdir_of(root)
+    for patron in ("*.json", "*.json.claim", "*.json.blocked"):
+        for p in sorted(glob.glob(os.path.join(qdir, patron))):
+            try:
+                with open(p, encoding="utf-8") as f:
+                    datos = json.load(f)
+            except (OSError, ValueError):
+                continue
+            if datos.get("ticket") == ticket:
+                return (datos.get("id") or os.path.basename(p)
+                        .removesuffix(".json.blocked").removesuffix(".json.claim")
+                        .removesuffix(".json"))
+    from wake_nucleo import estado_pedido, vivo_para
+    for e in registros if registros is not None else launch_records(root):
+        if e.get("ticket") != ticket:
+            continue
+        pid = e.get("id")
+        recibo = status_recibo(root, pid) if pid else None
+        if recibo in FINAL:
+            continue
+        if (recibo is not None and not retry) or vivo_para(estado_pedido(e, root), cupo=True):
+            return pid
+    return None
+
+
 def _review_pending(root: str, entry: dict, db_path: str | None = None) -> bool:
     """Una entrega o un turno exitoso requiere devolución explícita del PM."""
     expected = entry.get("expected")
@@ -675,42 +713,25 @@ def lanzar(root: str, pm: str, ticket: str, prompt: str, sender: str | None = No
             raise ValueError(f"la línea {linea} es de {ln['pm']} en {ln['project']}")
     qdir = os.path.join(root, ".lanzar")
     os.makedirs(qdir, exist_ok=True)
-    # un ticket no se encola dos veces (en cola, .claim o dev vivo): el segundo intento se rechaza.
+    # Un ticket no se encola dos veces: un solo predicado decide qué pedido
+    # está abierto (cola, claim, blocked y registro vivo del núcleo).
     with launch_lock(root):
-        for pat in (os.path.join(qdir, "*.json"), os.path.join(qdir, "*.json.claim")):
-            for p in glob.glob(pat):
-                if os.path.basename(p) == "log":
-                    continue
-                try:
-                    with open(p, encoding="utf-8") as f:
-                        d = json.load(f)
-                    if d.get("ticket") == ticket:
-                        raise ValueError(f"en cola, no reintentes, mira inbox/.lanzar/log (ticket {ticket} ya en {os.path.basename(p)})")
-                except ValueError:
-                    raise
-                except Exception:
-                    continue
-        # 2) La ausencia de una sesión nueva en el runtime no demuestra que terminó.
-        # El puerto ve a cada harness; el núcleo no abre ninguna base.
+        abierto = pedido_abierto(root, ticket, retry=retry)
+        if abierto:
+            # Solo nombra al pedido que frena; las frases históricas se conservan
+            # en el mensaje. La decisión ya la tomó `pedido_abierto`.
+            sid = next((e.get("session") for e in launch_records(root)
+                        if e.get("id") == abierto), None)
+            estado = _estado_puerto(root, sid) if sid else None
+            detalle = (f" con dev vivo {sid}" if estado == "ocupada"
+                       else " no observable" if estado in (None, "muerta") else "")
+            raise ValueError(f"en cola, no reintentes, mira inbox/.lanzar/log "
+                             f"(ticket {ticket} abierto: {abierto}{detalle})")
         records = launch_records(root)
-        # Un pedido descartado/cerrado no bloquea: su sesión puede seguir «ocupada»
-        # en el puerto porque `--detener` la cortó a mitad de turno (M-4349).
         previous = [e for e in records if e.get("ticket") == ticket
                     and status_recibo(root, e.get("id") or "") not in FINAL]
-        if previous:
-            reaped = devs_procesados(root)
-            for e in previous:
-                sid = e.get("session")
-                if not sid:
-                    continue
-                estado = _estado_puerto(root, sid)
-                if estado == "ocupada":
-                    raise ValueError(f"en cola, no reintentes, mira inbox/.lanzar/log (ticket {ticket} con dev vivo {sid})")
-                if estado in (None, "muerta") and e.get("title") and sid not in reaped:
-                    raise ValueError(f"{ticket}: sesión {sid} no observable; requiere reconciliación")
-        if previous and not retry:
-            if _review_pending(root, previous[-1]):
-                raise ValueError(f"{ticket} tiene una entrega pendiente de revisión; solo una devolución explícita del PM permite --retry")
+        if previous and not retry and _review_pending(root, previous[-1]):
+            raise ValueError(f"{ticket} tiene una entrega pendiente de revisión; solo una devolución explícita del PM permite --retry")
         exigir_descongelado(root, project, ticket, _archivos_ticket, gestion)
         stamp = datetime.datetime.now().astimezone().strftime("%Y%m%d%H%M%S")
         uniq = f"{ticket}--{pm}--{stamp}-{os.getpid()}"
