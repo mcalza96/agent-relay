@@ -46,7 +46,7 @@ import time
 import dev_worktree
 
 CLIENT = re.compile(r"\(\d+\)|\[local\]")
-PG_ROOT = os.path.join(tempfile.gettempdir(), "opencode")  # where opencode agents start postgres
+PG_ROOT = None  # lo entrega el puerto del harness o se recibe por --pg-root
 
 
 def git(repo: str, *args: str, env: dict | None = None) -> subprocess.CompletedProcess:
@@ -222,6 +222,12 @@ def ps() -> list[tuple[int, int, str]]:
 def idle_postgres(pg_root: str, older: float, now: float | None = None,
                   procs: list[tuple[int, int, str]] | None = None) -> list[tuple[str, str]]:
     """(pg_ctl, datadir) of every postmaster under pg_root with no client and no recent WAL."""
+    if not pg_root:  # lo entrega el puerto; el núcleo no nombra su directorio
+        import harness as puerto
+        from dw.nucleo import ADAPTERS
+        nombres = puerto.registrados(ADAPTERS)
+        if len(nombres) != 1: raise ValueError("indica --pg-root: no hay un solo puerto que lo declare")
+        pg_root = os.path.join(tempfile.gettempdir(), nombres[0])
     now = time.time() if now is None else now
     procs = ps() if procs is None else procs
     root = os.path.realpath(pg_root) + os.sep
@@ -263,7 +269,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--base", default="main")
     ap.add_argument("--reap", action="store_true")
     ap.add_argument("--older-than", type=float, default=24.0, metavar="HOURS")
-    ap.add_argument("--pg-root", default=PG_ROOT)
+    ap.add_argument("--pg-root", default=None)
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args(argv)
     if git(args.repo, "rev-parse", "--verify", "-q", args.base).returncode != 0:

@@ -157,7 +157,7 @@ def _aviso_falta_preview(root: str, pr: int, pedidos: list) -> str | None:
     return texto
 
 
-def encolar_merge(entry: dict, *, root: str, db_path: str, candados_ok: str | None,
+def encolar_merge(entry: dict, *, root: str, candados_ok: str | None,
                   head: str, pr: int, linea: str | None = None,
                   request_id: str | None = None, merge_auto: bool = True,
                   sin_rojo: str | None = None) -> dict:
@@ -174,7 +174,7 @@ def encolar_merge(entry: dict, *, root: str, db_path: str, candados_ok: str | No
         entry["project"], sha=head, tipo="merge",
         ticket=entry.get("ticket"), pr=pr,
         clase=focus.clase_ticket(_ruta_ticket(entry)), quien=entry.get("pm"),
-        etapa="merge", root=root, db_path=db_path,
+        etapa="merge", root=root, db_path="",
         candados_ok=candados_ok, merge_auto=merge_auto, sin_rojo=sin_rojo,
         head=head,
         origen={"linea": linea, "pr": pr} if linea is not None
@@ -182,7 +182,7 @@ def encolar_merge(entry: dict, *, root: str, db_path: str, candados_ok: str | No
     return {"estado": "merge-encolado", "gate_pedido": pedido["id"]}
 
 
-def _mergear_encolado(root, request_id, pr, db_path, candados_ok, *, sin_rojo=None,
+def _mergear_encolado(root, request_id, pr, candados_ok, *, sin_rojo=None,
                       head=None, merge_auto=False) -> dict:
     """MERGE-EN-COLA punto 3: `mergear` de la CLI encola; el worker completa con turno.
 
@@ -199,7 +199,7 @@ def _mergear_encolado(root, request_id, pr, db_path, candados_ok, *, sin_rojo=No
         lineas = {_cierre._entry(root, i).get("linea") for i in found}
         if len(lineas) == 1 and None not in lineas:
             return encolar_merge(
-                _cierre._entry(root, found[0]), root=root, db_path=db_path,
+                _cierre._entry(root, found[0]), root=root,
                 candados_ok=candados_ok, head=head, pr=pr, linea=lineas.pop(),
                 merge_auto=merge_auto)
         request_id = _cierre._pedido_de_pr(root, pr)
@@ -208,7 +208,7 @@ def _mergear_encolado(root, request_id, pr, db_path, candados_ok, *, sin_rojo=No
     if (sin_rojo or "").strip():
         raise ValueError(MSJ_SIN_ROJO_CON_PEDIDO)
     return encolar_merge(
-        _cierre._entry(root, request_id), root=root, db_path=db_path,
+        _cierre._entry(root, request_id), root=root,
         candados_ok=candados_ok, head=head, pr=pr, request_id=request_id,
         merge_auto=merge_auto)
 
@@ -255,7 +255,7 @@ def merge_si_cumple(root: str, pr: int, sha: str, *, avisar: bool = True) -> dic
              "ticket": lanzamiento.get("ticket") or datos.get("ticket"),
              "pm": lanzamiento.get("pm")}
     linea = datos.get("linea")
-    return encolar_merge(entry, root=root, db_path=os.environ.get("OPENCODE_DB", ""),
+    return encolar_merge(entry, root=root,
                          candados_ok=candados_ok, head=sha, pr=pr,
                          linea=linea, request_id=None if linea else pedidos[0])
 

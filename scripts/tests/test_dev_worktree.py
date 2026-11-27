@@ -2107,7 +2107,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
     def test_pm_sin_sesion_registrada_recibe_el_comando_que_la_crea(self):
         # 2026-11-18: el PO creyó que solo podía adoptar sesiones y le pidió al dueño abrir un PM.
         import inbox
-        crear = r'Créala tú, no se le pide al dueño: python3 adapters/opencode/wake\.py --pm .* PM-nuevo --repo '
+        crear = r'Créala tú, no se le pide al dueño: python3 .* wake --pm .* PM-nuevo --repo '
         with self.assertRaisesRegex(ValueError, crear):
             dw_lineas.open_line(str(self.root), 'nueva', 'PM-nuevo', str(self.project))
         prompt = self.base/'prompt.md'; prompt.write_text('TO: dev T-1\nhaz T-1\n')
@@ -2158,28 +2158,21 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         return entry
 
     def test_legada_codex_dev_registra_cierra(self):
-        """Candado 2026-11-11: una entrega viva con rama codex/dev/ se registra y se cierra."""
+        """Candado 2026-11-27: codex/dev/ no es rama administrada; no se entrega."""
         e = self.launch_legacy()
         sha = self.commit(e)
-        data = dw_entrega.deliver(str(self.root), e['id'], sha, e['directory'])
-        self.assertEqual(data['branch'], e['branch'])
-        self.register_pr(e, sha)
-        dw_preview.register_preview(str(self.root), e['id'], 1, None, None, None, None)
-        self.integrate(e)
-        result = self.close(e)
-        self.assertEqual(result['status'], 'closed')
-        self.assertFalse(Path(e['directory']).exists())
-        self.assertNotIn(e['branch'], self.git('branch', '--list'))
+        with self.assertRaisesRegex(ValueError, 'worktree administrado verificable'):
+            dw_entrega.deliver(str(self.root), e['id'], sha, e['directory'])
+        self.assertTrue(Path(e['directory']).exists())
+        self.assertIn(e['branch'], self.git('branch', '--list'))
 
     def test_legada_codex_dev_se_descarta(self):
-        """Candado 2026-11-11: una entrega viva con rama codex/dev/ se descarta."""
+        """Candado 2026-11-27: codex/dev/ no se descarta por el cauce administrado."""
         e = self.launch_legacy('T-8--PM-test--legada')
-        sha = self.commit(e)
-        dw_entrega.deliver(str(self.root), e['id'], sha, e['directory'])
-        result = dw_cierre.descartar(str(self.root), e['id'], 'reemplazada por D-2', str(self.database))
-        self.assertEqual(result['status'], 'descartado')
-        self.assertFalse(Path(e['directory']).exists())
-        self.assertNotIn(e['branch'], self.git('branch', '--list'))
+        with self.assertRaisesRegex(ValueError, 'worktree administrado verificable'):
+            dw_cierre.descartar(str(self.root), e['id'], 'reemplazada por D-2', str(self.database))
+        self.assertTrue(Path(e['directory']).exists())
+        self.assertIn(e['branch'], self.git('branch', '--list'))
 
     def test_line_requests_descartado_no_bloquea_cierre(self):
         """D-319: un recibo descartado con linea_integrada no cuenta como pendiente y no bloquea busy ni close_line."""

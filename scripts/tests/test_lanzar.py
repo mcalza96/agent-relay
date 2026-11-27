@@ -109,14 +109,14 @@ class LanzarTest(unittest.TestCase):
             f.write("PM-calidad ORDEN-5\n")
         self.enqueue(self.root, "PM-ui", "UI-1", self._prompt("TO: dev UI-1\nx"))
         runner = self._runner_once("ses_ui")
-        self.assertIsNone(lanzar.try_launch_one(self.root, opencode_bin="/fake/opencode", runner=runner))
+        self.assertIsNone(lanzar.try_launch_one(self.root, binario="/fake/opencode", runner=runner))
         self.assertEqual(self.calls, [])
         self.assertEqual(len(glob.glob(os.path.join(self.root, ".lanzar", "*.json"))), 1)  # sigue en cola
         self.enqueue(self.root, "PM-calidad", "ORDEN-5", self._prompt("TO: dev ORDEN-5\nx"))
-        self.assertEqual(lanzar.try_launch_one(self.root, opencode_bin="/fake/opencode",
+        self.assertEqual(lanzar.try_launch_one(self.root, binario="/fake/opencode",
                                                runner=self._runner_once("ses_cal")), "ses_cal")
         os.remove(os.path.join(self.root, ".pausa"))                                        # se levanta
-        self.assertEqual(lanzar.try_launch_one(self.root, opencode_bin="/fake/opencode",
+        self.assertEqual(lanzar.try_launch_one(self.root, binario="/fake/opencode",
                                                runner=self._runner_once("ses_ui")), "ses_ui")
 
     def test_un_pedido_produce_exactamente_una_llamada(self):
@@ -126,7 +126,7 @@ class LanzarTest(unittest.TestCase):
         qfiles = glob.glob(os.path.join(self.root, ".lanzar", "*.json"))
         self.assertEqual(len(qfiles), 1)
         runner = self._runner_once("ses_one")
-        sid = lanzar.try_launch_one(self.root, opencode_bin="/fake/opencode", runner=runner)
+        sid = lanzar.try_launch_one(self.root, binario="/fake/opencode", runner=runner)
         self.assertEqual(sid, "ses_one")
         self.assertEqual(len(self.calls), 1)
         # El ticket sigue visible y el pedido identifica la sesión sin confundir devoluciones.
@@ -135,7 +135,7 @@ class LanzarTest(unittest.TestCase):
         qfiles2 = glob.glob(os.path.join(self.root, ".lanzar", "*.json"))
         self.assertEqual(len(qfiles2), 0)
         # second call without new enqueue does nothing
-        sid2 = lanzar.try_launch_one(self.root, opencode_bin="/fake/opencode", runner=runner)
+        sid2 = lanzar.try_launch_one(self.root, binario="/fake/opencode", runner=runner)
         self.assertIsNone(sid2)
         self.assertEqual(len(self.calls), 1)
         # log has one entry with pm->session
@@ -161,14 +161,14 @@ class LanzarTest(unittest.TestCase):
         lanzar.MAX_GLOBAL = 2
         try:
             for n in (10, 11):
-                sid = lanzar.try_launch_one(self.root, opencode_bin="/fake/opencode",
+                sid = lanzar.try_launch_one(self.root, binario="/fake/opencode",
                                             runner=self._runner_once(f"ses_{n}"))
                 self.assertEqual(sid, f"ses_{n}")
                 con = sqlite3.connect(self.db)
                 con.execute("insert into session_v2 values (?,?,?,?)", (f"ses_{n}", f"dev CAL-{n}", 2, 1))
                 con.commit()
                 con.close()
-            self.assertIsNone(lanzar.try_launch_one(self.root, opencode_bin="/fake/opencode",
+            self.assertIsNone(lanzar.try_launch_one(self.root, binario="/fake/opencode",
                                                     runner=self._runner_once("ses_12")))
             qfiles = glob.glob(os.path.join(self.root, ".lanzar", "*.json"))
             self.assertEqual(len(qfiles), 1)
@@ -177,7 +177,7 @@ class LanzarTest(unittest.TestCase):
             con.execute("update session_v2 set time_busy=1, time_idle=2 where id='ses_10'")
             con.commit()
             con.close()
-            self.assertEqual(lanzar.try_launch_one(self.root, opencode_bin="/fake/opencode",
+            self.assertEqual(lanzar.try_launch_one(self.root, binario="/fake/opencode",
                                                    runner=self._runner_once("ses_12")), "ses_12")
         finally:
             lanzar.MAX_GLOBAL = old
@@ -187,7 +187,7 @@ class LanzarTest(unittest.TestCase):
         pr = self._prompt()
         self.enqueue(self.root, "PM-calidad", "CAL-12", pr)
         runner = self._runner_once("ses_fail")
-        sid = lanzar.try_launch_one(self.root, opencode_bin="/fake/opencode", runner=runner)
+        sid = lanzar.try_launch_one(self.root, binario="/fake/opencode", runner=runner)
         self.assertEqual(sid, "ses_fail")
         # insert failed idle message
         con = sqlite3.connect(self.db)
@@ -214,7 +214,7 @@ class LanzarTest(unittest.TestCase):
         pr = self._prompt("TO: dev CAL-99\nsin bloque")
         self.enqueue(self.root, "PM-calidad", "CAL-99", pr)
         runner = self._runner_once("ses_close")
-        sid = lanzar.try_launch_one(self.root, opencode_bin="/fake/opencode", runner=runner)
+        sid = lanzar.try_launch_one(self.root, binario="/fake/opencode", runner=runner)
         self.assertEqual(sid, "ses_close")
         self.assertEqual(len(self.calls), 1)
         prompt_enviado = self.calls[0][1]
@@ -234,7 +234,7 @@ class LanzarTest(unittest.TestCase):
         pr = self._prompt(f"TO: dev CAL-99\nhola\npython3 inbox.py send --to PM-calidad --from dev-CAL-99 {self.root} aviso")
         self.enqueue(self.root, "PM-calidad", "CAL-99", pr)
         runner = self._runner_once("ses_ok")
-        sid = lanzar.try_launch_one(self.root, opencode_bin="/fake/opencode", runner=runner)
+        sid = lanzar.try_launch_one(self.root, binario="/fake/opencode", runner=runner)
         self.assertEqual(sid, "ses_ok")
         prompt_enviado = self.calls[0][1]
         self.assertEqual(prompt_enviado.count("inbox.py send"), 1)
@@ -244,7 +244,7 @@ class LanzarTest(unittest.TestCase):
         pr = self._prompt(f"TO: dev CAL-99\nhola\n{bloque}")
         self.enqueue(self.root, "PM-calidad", "CAL-99", pr)
         runner = self._runner_once("ses_ok2")
-        sid = lanzar.try_launch_one(self.root, opencode_bin="/fake/opencode", runner=runner)
+        sid = lanzar.try_launch_one(self.root, binario="/fake/opencode", runner=runner)
         self.assertEqual(sid, "ses_ok2")
         prompt_enviado = self.calls[0][1]
         self.assertEqual(prompt_enviado.count("inbox send"), 1)
@@ -371,7 +371,7 @@ class LanzarTest(unittest.TestCase):
             return sid
         with mock.patch.object(lanzar, "_record_session", side_effect=record):
             worker = threading.Thread(target=lambda: results.append(lanzar.try_launch_one(
-                self.root, opencode_bin=str(binary))))
+                self.root, binario=str(binary))))
             worker.start()
             try:
                 self.assertTrue(recorded.wait(3), "el ID debe registrarse mientras el proceso sigue vivo")
@@ -407,7 +407,7 @@ class LanzarTest(unittest.TestCase):
             self.enqueue(self.root, "PM-calidad", f"PAR-{n}", self._prompt(f"TO: dev PAR-{n}\nx"))
             time.sleep(0.01)
         inicio = time.monotonic()
-        sids = [lanzar.try_launch_one(self.root, opencode_bin=str(binario))
+        sids = [lanzar.try_launch_one(self.root, binario=str(binario))
                 for _ in range(3)]
         transcurrido = time.monotonic() - inicio
         self.assertEqual(len(set(sids)), 3)

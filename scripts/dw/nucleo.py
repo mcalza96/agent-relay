@@ -252,10 +252,9 @@ def _entry(root: str, request_id: str) -> dict:
     expected, _ = _location(entry.get("project", ""), request_id)
     if entry.get("directory") != expected or not entry.get("base"):
         raise ValueError("pedido sin worktree administrado verificable")
-    # codex/dev/ solo identifica entregas anteriores al 2026-11-11 (dueño: Codex
-    # fuera de la skill); las nuevas usan dev/. Se valida contra la rama
-    # registrada en el lanzamiento, no contra el prefijo.
-    if entry.get("branch") not in (f"dev/{request_id}", f"codex/dev/{request_id}"):
+    # Toda entrega administrada usa dev/<id>: la rama legada se borró (cero
+    # usos en los datos). Se valida contra la rama registrada en el lanzamiento.
+    if entry.get("branch") != f"dev/{request_id}":
         raise ValueError("pedido sin worktree administrado verificable")
     _binding(root, entry["project"])
     return entry
@@ -336,6 +335,13 @@ def _reporte(entry: dict) -> Path | None:
 
 ADAPTERS = Path(__file__).resolve().parents[2] / "adapters"
 
+
+def es_de_adapter(ruta: str) -> bool:
+    from dw import contrato
+    return re.fullmatch(rf"(?:scripts|{ADAPTERS.name}/[^/]+)/{re.escape(contrato.HARNESS)}",
+                        str(ruta).replace("\\", "/")) is not None
+
+
 # Las devoluciones de C2-E1 (jszip) y C2-D3b (compatibilidad 2-arg) salieron de decisiones del dev
 # que el ticket no pedía; con esta sección el PM las ve antes de registrar-pr (dueño, 2026-11-13).
 DECISIONES = "Decisiones fuera del ticket"
@@ -352,13 +358,14 @@ def _seccion(reporte: Path | None, titulo: str) -> str | None:
 
 
 
-def _idle(root: str, entry: dict, db_path: str) -> None:
+def _idle(root: str, entry: dict, db_path: str = "") -> None:
     """La sesión del dev terminó: el adapter de su harness la informa inactiva o muerta, o ya la procesó
     el reap, que es el único que la borra; una sesión que el adapter no conoce sin ese registro no
-    prueba nada y sigue bloqueando. El runtime lo resuelve el adapter (db_path ya no se lee aquí)."""
+    prueba nada y sigue bloqueando. El runtime lo resuelve el adapter (sin base en el núcleo)."""
+    import lanzar
     import harness
     import inbox
-    nombre, sid = entry.get("harness") or "opencode", entry["session"]
+    nombre, sid = entry.get("harness") or lanzar.propio(entry.get("project")), entry["session"]
     try:
         estado = harness.cargar(ADAPTERS, nombre).crear(root).estado(sid)["estado"]
     except harness.NoSoportado as exc:
@@ -383,8 +390,9 @@ def _detener(root: str, entry: dict) -> None:
     `INTERRUMPIR`, falla con un mensaje que manda repetir; nunca se señala un
     pid a mano.
     """
+    import lanzar
     import harness
-    nombre, sid = entry.get("harness") or "opencode", entry["session"]
+    nombre, sid = entry.get("harness") or lanzar.propio(entry.get("project")), entry["session"]
     try:
         port = harness.cargar(ADAPTERS, nombre).crear(root)
         port.interrumpir(sid)
