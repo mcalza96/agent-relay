@@ -1,17 +1,11 @@
 #!/usr/bin/env python3
-"""Nucleo unico del despertar contra el puerto (paso 3 WAKE-PUERTO, R2 M-432).
+"""Nucleo unico del despertar contra el puerto (WAKE-PUERTO, R2 M-432).
 
-Lee el unico buzon->{harness, id} (`.pm-sessions.json`) y despierta por el
-puerto del harness (`Harness.encontrar/estado/enviar`, mismo bucle que los
-drivers) en vez de lanzar `adapters/<harness>/wake.py` en un subproceso: un
-solo nucleo de wake, misma politica y mismo comportamiento. Sin registro o
-sin puerto: linea en `.wakes.log` y sale 0 (hook+check, decision 5).
-`--reap` pasa tal cual al driver propio (0G, fuera del ticket).
+Lee `.pm-sessions.json` y despierta por `Harness.encontrar/estado/enviar`
+(mismo bucle que los drivers, sin subprocesos). Sin registro o sin puerto:
+linea en `.wakes.log` y sale 0 (hook+check). `--reap` pasa al driver propio.
 
-Alta por `inbox.py registrar` (gana la ultima); `migrar()` normaliza in-situ
-(plano o sin harness = el propio) y borra los legados por harness. El unico
-reutiliza `.pm-sessions.json`: ningun dotfile nuevo. El reparto lee el
-harness de los datos, nunca de un literal en este archivo.
+`migrar()` normaliza y borra legados; el harness se lee de los datos.
 """
 from __future__ import annotations
 
@@ -201,14 +195,10 @@ def _encontrar(h, root: str, buzon: str):
 
 
 def _ocupada(h, sid: str) -> bool:
-    """Si la sesion tiene un turno activo. Ante la duda cuenta libre: el
-    puerto prohibe interferir por construccion (`enviar` se niega ante
-    ocupada), igual que los drivers."""
-    try:
-        est = h.estado(sid)
-    except Exception:
-        return False
-    return isinstance(est, dict) and est.get("estado") == "ocupada"
+    """Ante la duda cuenta libre: `enviar` se niega ante ocupada por construccion."""
+    with contextlib.suppress(Exception):
+        return h.estado(sid).get("estado") == "ocupada"
+    return False
 
 
 def esperar_arranque(h, sid: str, espera_s: float | None = None,
@@ -447,6 +437,15 @@ def _despertar(root: str, buzon: str, t0: float, crear=None) -> tuple[int, str |
             proyecto = _raiz_ancla(root)
             vista = {"sid": None, "huella": None}
             decisiones: list[str] = []
+            estados: dict = {}
+
+            def _estado(sid):
+                # Una lectura del puerto: ocupada y despertable van juntos.
+                if sid not in estados:
+                    estados[sid] = {}
+                    with contextlib.suppress(Exception):
+                        estados[sid] = h.estado(sid)
+                return estados[sid]
 
             def _encontrar_con_sid():
                 sid = _encontrar(h, root, buzon)
@@ -518,7 +517,8 @@ def _despertar(root: str, buzon: str, t0: float, crear=None) -> tuple[int, str |
                 no_leidos=lambda: [m for m in inbox.messages(root, buzon) if m.unread],
                 anunciados=lambda sid: nucleo.ids_anunciados(root, buzon, sid),
                 encontrar_sesion=_encontrar_con_sid,
-                ocupada=lambda sid: _ocupada(h, sid),
+                ocupada=lambda sid: _estado(sid).get("estado") == "ocupada",
+                despertable=lambda sid: _estado(sid).get("despertable", True) is not False,
                 construir_aviso=_construir,
                 entregar=_entregar_confirmando,
                 registrar_decision=lambda what: (decisiones.append(what), nucleo.registrar(root, buzon, what)),
