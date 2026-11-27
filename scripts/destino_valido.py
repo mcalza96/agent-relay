@@ -73,6 +73,11 @@ def validar(root: str, to: str) -> None:
 def validar_cli(root: str, to: str) -> None:
     """Chokepoint de la CLI: roles/sesiones/devs vivos; el resto no se escribe."""
     import inbox
+    # Los remitentes de sistema no tienen buzón al que contestar: falla al
+    # tiro, antes de abrir el registro o consultar devs (M-4380/M-4384, #520).
+    if to in inbox.SISTEMA:
+        raise ValueError(f"{to} es un remitente de sistema y no recibe mensajes; "
+                         f"escribe a {roles.po(root)}")
     if to.startswith("dev-"):
         if not inbox._dev_buzon_vivo(root, to):
             raise ValueError("dev terminado: usa inbox.py lanzar")
