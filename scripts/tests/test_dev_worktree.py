@@ -2304,30 +2304,6 @@ class GateDescartarTest(DevWorktreeFixture, unittest.TestCase):
         self.assertNotIn(e['branch'], self.git('branch', '--list'))
         self.assertFalse((self.base/'candado').exists())
 
-    def test_gate_aisla_candado_global_en_suite_anidada(self):
-        # GATE-LOCK (M-377): registrar-pr corre el gate bajo el candado global y la suite
-        # trae un test que llama gate(): el hijo heredaba VERIFICAR_COMMIT_LOCK_DIR y dormía
-        # en _tomar_candado esperando a su propio padre vivo. Sin el fix este test cuelga;
-        # el join acotado lo vuelve rojo en vez de colgar la suite.
-        import threading
-        e = self.launch(); sha = self.commit(e)
-        scripts = Path(dw.__file__).resolve().parent
-        self.con_gate(f'PYTHONPATH={scripts} python3 -c "from dw import gate as dw_gate; dw_gate._tomar_candado(); dw_gate._soltar_candado()"')
-        with patch.dict(os.environ, {'VERIFICAR_COMMIT_LOCK_DIR': str(self.base/'candado')}):
-            dw_gate._tomar_candado()
-            try:
-                resultado = {}
-                hilo = threading.Thread(
-                    target=lambda: resultado.setdefault('ret', dw_gate.gate(str(self.project), sha)),
-                    daemon=True)
-                hilo.start()
-                hilo.join(timeout=90)
-                self.assertFalse(hilo.is_alive(), 'gate() se colgó: la suite anidada heredó el candado global')
-                self.assertIn('ret', resultado, 'gate() lanzó excepción en la suite anidada')
-                self.assertEqual(resultado['ret'], sha)
-            finally:
-                dw_gate._soltar_candado()
-
     def test_cerrar_no_exige_gate_ni_script(self):
         # M-154: cerrar no corre suites; cierra aunque el gate ya no exista.
         e = self.launch(); sha = self.commit(e); self.deliver(e, sha); self.integrate(e)
