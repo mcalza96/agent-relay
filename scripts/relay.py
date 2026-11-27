@@ -214,8 +214,40 @@ def ancla_texto(proyecto=None) -> str:
     return modulo.anchor(root)
 
 
+def raiz_pendientes(proyecto=None) -> str:
+    """La carpeta `inbox` de la gestión, derivada de la raíz del proyecto.
+
+    El ancla se pide con la raíz del proyecto (o su `focus`); los pendientes se
+    leen de la gestión que ese proyecto declara. Sin tabla de rutas ni nombres
+    de módulo a mano: `gestion` resuelve la raíz y su carpeta de buzones.
+    """
+    import gestion
+    base = Path(proyecto).resolve() if proyecto else Path.cwd()
+    nombres = gestion._nombres_config()  # API vigente: antes gestion.CONFIG_NAMES
+    for candidata in (base, *base.parents):
+        if any((candidata / nombre).is_file() for nombre in nombres):
+            return gestion.inbox_root(str(candidata))
+    return gestion.inbox_root(str(base))
+
+
+def pendientes_bloque(proyecto=None, buzon=None, root=None) -> str:
+    """El bloque acotado que se agrega al ancla (mismo formato en todos lados)."""
+    import pendientes as proy
+    return proy.bloque(root or raiz_pendientes(proyecto), buzon=buzon)
+
+
+def ancla_con_pendientes(proyecto=None) -> str:
+    """El ancla estática más el bloque de pendientes del turno.
+
+    La huella del despertar se calcula sobre `ancla_texto`, NO sobre esta
+    salida: cambiar una fila de STATUS no debe reenviar los 16 KB del ancla.
+    """
+    buzon = os.environ.get("AGENT_RELAY_BUZON", "").strip() or None
+    return ancla_texto(proyecto) + "\n\n" + pendientes_bloque(proyecto, buzon)
+
+
 def cmd_ancla(args) -> int:
-    print(ancla_texto(args.proyecto))
+    print(ancla_con_pendientes(args.proyecto))
     return 0
 
 
