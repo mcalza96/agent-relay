@@ -23,7 +23,7 @@ import gate_cola, pm_sessions, proyectos, roles, destino_valido
 import umbrales
 import al_dueno
 from dw.congela import exigir_descongelado
-from dw.nucleo import FINAL, receipt
+from dw.nucleo import FINAL, launch_records, receipt
 from dw.pr_mergeada import _aviso_pr
 from dw.transicion import launch_lock_unico as launch_lock
 from dw.lineas import quieto_en_linea
@@ -593,14 +593,6 @@ def status_recibo(root: str, pedido_id: str) -> str | None:
             return json.load(f).get("status")
     except (OSError, ValueError, AttributeError):
         return None
-
-
-def launch_records(root: str) -> list[dict]:
-    try:
-        with open(os.path.join(root, ".lanzar", "log"), encoding="utf-8") as f:
-            return [json.loads(line) for line in f if line.strip()]
-    except FileNotFoundError:
-        return []
 
 
 def pedido_abierto(root: str, ticket: str, *, retry: bool = False,
