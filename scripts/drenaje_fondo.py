@@ -60,7 +60,7 @@ def lanzar(sesiones: str, popen=None) -> None:
     """Lanza `gate_cola.py drenar` como líder de su propia sesión; la suite nunca."""
     import subprocess
     import gestion
-    if os.environ.get(gestion.TEST_REPO_ENV):
+    if gestion.en_suite():
         return
     try:
         with open(os.path.join(sesiones, "gate-drenador.log"), "ab") as log:

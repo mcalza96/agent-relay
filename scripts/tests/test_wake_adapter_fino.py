@@ -501,17 +501,13 @@ class BarridoAgnosticoTest(unittest.TestCase):
         import gestion
         import proyectos
         import relay
-        viejo = os.environ.pop(gestion.TEST_REPO_ENV, None)
-        try:
-            with (mock.patch.object(relay, "instalar", return_value=[]),
-                  mock.patch.object(proyectos, "instalar_para") as instala,
-                  contextlib.redirect_stdout(io.StringIO())):
-                rc = relay.cmd_init(types.SimpleNamespace(project=self.repo))
-            self.assertEqual(rc, 0)
-            instala.assert_called_once_with(os.path.realpath(self.repo))
-        finally:
-            if viejo is not None:
-                os.environ[gestion.TEST_REPO_ENV] = viejo
+        with (mock.patch.object(gestion, "en_suite", return_value=False),
+              mock.patch.object(relay, "instalar", return_value=[]),
+              mock.patch.object(proyectos, "instalar_para") as instala,
+              contextlib.redirect_stdout(io.StringIO())):
+            rc = relay.cmd_init(types.SimpleNamespace(project=self.repo))
+        self.assertEqual(rc, 0)
+        instala.assert_called_once_with(os.path.realpath(self.repo))
 
 
 if __name__ == "__main__":
