@@ -1494,8 +1494,9 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         recibo = json.loads(dw_nucleo.receipt(str(self.root), e['id']).read_text())
         self.assertEqual(recibo.get('candados_ok'), 'limpieza: el test no probaba nada')
         avisos = inbox.messages(str(self.root), 'PM-test')
-        # GATE-COLA: el worker avisa su gate ok además del aviso de integrado.
-        self.assertEqual(len(avisos), 2)
+        # GATE-COLA: el worker avisa el gate ok del registro y el del merge
+        # (ahora también encolado), además del aviso de integrado.
+        self.assertEqual(len(avisos), 3)
         self.assertTrue(any(a.text.startswith('[aviso] gate ') and ' ok ' in a.text for a in avisos))
         self.assertTrue(any('Candados-ok: limpieza: el test no probaba nada.' in a.text for a in avisos))
 
