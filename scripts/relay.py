@@ -21,7 +21,7 @@ MIN_PYTHON = (3, 10)
 # Comandos con parser propio en este relay. El resto se delega por descubrimiento
 # de `main()` en los módulos de `scripts/` (sin tabla a mano): cada módulo trae
 # su propio argparse, así que sus opciones llegan sin que este archivo las nombre.
-PROPIOS = ("init", "ancla", "generar", "registrar")
+PROPIOS = ("init", "ancla", "generar", "registrar", "quien")
 
 # `.agent-relay/` se GENERA desde lo versionado: config vigente (contrato.leer)
 # y roles. Tres archivos versionados, sin datos privados y con hash reproducible.
@@ -545,6 +545,18 @@ def cmd_ancla(args) -> int:
     return 0
 
 
+def cmd_quien(args) -> int:
+    """IDENTIDAD-POR-REGISTRO: carpeta de buzones y buzón de la sesión, en JSON."""
+    import inbox
+    try:
+        root, buzon = inbox.identidad(os.path.abspath(args.cwd or os.getcwd()), args.sesion)
+    except (ValueError, OSError) as exc:
+        print("relay quien: " + str(exc), file=sys.stderr)
+        return 1
+    print(json.dumps({"inbox": root, "buzon": buzon}))
+    return 0
+
+
 def cmd_init(args) -> int:
     project = Path(args.project).resolve() if args.project else Path.cwd()
     pyz = _pyz()
@@ -597,6 +609,11 @@ def build_parser(mods=None):
     p.add_argument("proyecto", nargs="?", default=None,
                    help="raíz del proyecto (por defecto, el directorio actual)")
     p.set_defaults(func=cmd_registrar)
+    p = sub.add_parser("quien", help="imprime {inbox, buzon} de la sesión que vive en cwd")
+    p.add_argument("cwd", nargs="?", default=None,
+                   help="directorio de la sesión (por defecto, el actual)")
+    p.add_argument("--sesion", default=None, help="id de sesión (registro .pm-sessions.json)")
+    p.set_defaults(func=cmd_quien)
     for name in mods:
         if name in PROPIOS:
             continue  # ya tiene parser propio arriba

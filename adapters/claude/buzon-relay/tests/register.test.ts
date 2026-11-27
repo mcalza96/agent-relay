@@ -2,13 +2,16 @@ import { expect, mock, test } from 'claude-code/testing'
 
 // Doble del buzón: ni relay.py ni procesos reales. Todo se mockea en el kit.
 const RAIZ = '/fixture/proyecto'
-const BUZON = `${RAIZ}/inbox/PM-prueba.md`
+const INBOX = '/fixture/proyecto-gestion/inbox'  // la gestión no cuelga del cwd
+const BUZON = `${INBOX}/PM-prueba.md`
 const ARGV = JSON.stringify(['python3', '/fixture/skill/scripts/relay.py'])
 const origen = { cwd: RAIZ, surface: null, isInteractive: true }
 
 type Opciones = {
   sinRelay?: boolean
-  buzon?: string | undefined
+  buzon?: string | null  // lo que `relay quien` resuelve; null = sin buzón
+  quienFalla?: boolean
+  quienArgv?: unknown[][]
   mtime: () => number
   ids?: string[]
   argv: unknown[][]
@@ -18,9 +21,8 @@ type Opciones = {
 
 function preparar(on: any, o: Opciones) {
   const reloj = mock.clock(on)
-  const entorno: Record<string, string> = {
-    AGENT_RELAY_BUZON: o.buzon === undefined ? 'PM-prueba' : o.buzon,
-  }
+  // Sin AGENT_RELAY_BUZON a propósito: el plugin ya no depende de esa variable.
+  const entorno: Record<string, string> = {}
   if (!o.sinRelay) entorno.AGENT_RELAY_RELAY = ARGV
   mock.env(on, entorno)
   on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
@@ -32,6 +34,17 @@ function preparar(on: any, o: Opciones) {
     value: { kind: 'file', size: 10, mtimeMs: o.mtime(), isLink: false },
   }))
   on('process.run', (_: any, e: any) => {
+    if (e.argv.includes('quien')) {
+      o.quienArgv?.push(e.argv)
+      const buzon = o.buzon === undefined ? 'PM-prueba' : o.buzon
+      return {
+        value: {
+          exitCode: o.quienFalla ? 1 : 0,
+          stdout: o.quienFalla ? '' : JSON.stringify({ inbox: INBOX, buzon }),
+          stderr: '', isStdoutTruncated: false, isStderrTruncated: false,
+        },
+      }
+    }
     o.argv.push(e.argv)
     const ids = o.ids ?? []
     const cuerpo = ids.map(id => `${id} · from fixture`).join('\n')
@@ -119,7 +132,61 @@ test('P0: declara watchPaths del buzón para despertar por evento', async ($, on
   preparar(on, { mtime: () => 1000, argv, avisos })
   await $.session.start(origen)
   const vigilado = await $.classic.SessionStart({ source: 'clear', cwd: RAIZ })
-  expect(vigilado.watchPaths).toEqual([
-    `${RAIZ}/inbox`, BUZON,
+  expect(vigilado.watchPaths).toEqual([BUZON])
+})
+
+test('Candado 2: cwd en el checkout, watchPaths es solo el buzón de la gestión y quien recibe cwd y sesión', async ($, on) => {
+  const argv: unknown[][] = []
+  const quienArgv: unknown[][] = []
+  const avisos: string[] = []
+  preparar(on, { mtime: () => 1000, argv, avisos, quienArgv })
+  await $.session.start(origen)
+  const vigilado = await $.classic.SessionStart({
+    source: 'startup', cwd: RAIZ, session_id: 'ses_1',
+  })
+  expect(vigilado.watchPaths).toEqual([`${INBOX}/PM-prueba.md`])
+  expect(quienArgv.at(-1)).toEqual([
+    'python3', '/fixture/skill/scripts/relay.py', 'quien', RAIZ, '--sesion', 'ses_1',
   ])
+})
+
+test('Candado 2: un cambio en el buzón de otro no dispara inbox read', async ($, on) => {
+  const argv: unknown[][] = []
+  const avisos: string[] = []
+  let mtimeMs = 1000
+  const reloj = preparar(on, { mtime: () => mtimeMs, argv, avisos, ids: ['M-9'] })
+  await $.session.start(origen)
+  mtimeMs = 2000
+  await $.classic.FileChanged({ file_path: `${INBOX}/PM-otro.md`, event: 'change' })
+  await reloj.settle()
+  expect(argv).toEqual([])
+  expect(avisos).toEqual([])
+  await cambio($, reloj)
+  expect(argv).toHaveLength(1)
+  expect(argv[0]).toContain(INBOX)
+})
+
+test('Candado 3: sin buzón resuelto no hay watchPaths y queda una línea de estado', async ($, on) => {
+  const argv: unknown[][] = []
+  const avisos: string[] = []
+  const estados: string[] = []
+  const reloj = preparar(on, { mtime: () => 1000, argv, avisos, estados, buzon: null })
+  await $.session.start(origen)
+  const vigilado = await $.classic.SessionStart({ source: 'startup', cwd: RAIZ })
+  expect(vigilado.watchPaths).toEqual(undefined)
+  expect(estados).toContain('buzón: sin buzón resuelto')
+  await $.classic.FileChanged({ file_path: `${INBOX}/PM-prueba.md`, event: 'change' })
+  await reloj.settle()
+  expect(argv).toEqual([])
+})
+
+test('Candado 3: si quien falla tampoco vigila nada', async ($, on) => {
+  const argv: unknown[][] = []
+  const avisos: string[] = []
+  const estados: string[] = []
+  preparar(on, { mtime: () => 1000, argv, avisos, estados, quienFalla: true })
+  await $.session.start(origen)
+  const vigilado = await $.classic.SessionStart({ source: 'startup', cwd: RAIZ })
+  expect(vigilado.watchPaths).toEqual(undefined)
+  expect(estados).toContain('buzón: relay quien falló')
 })
