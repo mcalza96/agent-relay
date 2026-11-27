@@ -105,10 +105,7 @@ def line(root: str, name: str) -> dict:
     path = _line_path(root, name)
     if not path.is_file():
         raise ValueError(f"la línea {name} no existe; ábrela con dev_worktree.py linea abrir")
-    data = json.loads(path.read_text())
-    if data.get("status") != "open":
-        raise ValueError(f"la línea {name} está cerrada; ábrela de nuevo con linea abrir")
-    return data
+    return json.loads(path.read_text())
 
 
 
