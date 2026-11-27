@@ -19,6 +19,7 @@ import estilo
 import firmas
 import proyectos
 import pulso
+import roles
 import teclado as teclado_mod
 import umbrales
 
@@ -666,13 +667,12 @@ def _bloque_roles(foto: dict, ancho: int, modo=None, seleccion=0,
             ("hoy", 7, ">"), ("barra", 7, "<"), ("caché", 6, ">"))
     i = 0
     for proyecto in foto.get("roles", []):
-        lineas.append(estilo.pintar(proyecto["nombre"], color=estilo.ACENTO,
-                                    negrita=True, modo=modo))
+        lineas.append(estilo.pintar(proyecto["nombre"], color=estilo.ACENTO, negrita=True, modo=modo))
         filas = proyecto.get("filas") or []
-        grupos = {r: [] for r in ("PO", "PM", "DEV")}
+        grupos = {r: [] for r in (roles.PO_POR_DEFECTO, "PM", "DEV")}
         for fila in filas:
             rol = str(fila.get("rol") or "").lower()
-            clave = "PO" if rol.startswith("po") else "PM" if rol.startswith("pm") else "DEV"
+            clave = roles.PO_POR_DEFECTO if rol.startswith("po") else "PM" if rol.startswith("pm") else "DEV"
             grupos[clave].append(fila)
         total = suma(filas, "hoy")
         tabla_filas = []
