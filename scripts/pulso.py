@@ -22,6 +22,7 @@ import subprocess
 import firmas
 import registros
 import umbrales
+from dw import contrato
 
 # --- Clasificación del gate (punto único; antes repartida en observa/dream) ---
 # Rojos reales: el gate falló de verdad. No cuentan `cache` (no corrió),
@@ -250,21 +251,44 @@ def _tokens_de_metrica(ev):
 
 
 def _resumen_tokens(vals: list) -> dict:
-    """n, total, p50 y % de caché de una lista de (entrada, caché, salida)."""
+    """n, total, p50, % de caché y los tres sumandos de cada (in, cache, out)."""
     buenos = [v for v in vals if isinstance(v, (tuple, list)) and len(v) >= 3
               and all(isinstance(x, int) and not isinstance(x, bool) for x in v[:3])]
     if not buenos:
-        return {"n": 0, "total": None, "tok_p50": None, "cache_pct": None}
+        return {"n": 0, "total": None, "tok_p50": None, "cache_pct": None,
+                "entrada": None, "cache": None, "salida": None}
     totales = [sum(v[:3]) for v in buenos]
     entrada = sum(v[0] for v in buenos)
     cache = sum(v[1] for v in buenos)
+    salida = sum(v[2] for v in buenos)
     den = entrada + cache
     mediana = statistics.median(totales)
     if isinstance(mediana, float) and mediana.is_integer():
         mediana = int(mediana)  # la mediana de n par no debe ensuciar la celda
     return {"n": len(buenos), "total": sum(totales),
             "tok_p50": _num(mediana),
-            "cache_pct": round(100 * cache / den) if den else None}
+            "cache_pct": round(100 * cache / den) if den else None,
+            "entrada": entrada, "cache": cache, "salida": salida}
+
+
+def _tarifa(precios: dict, modelo):
+    """Solo una tarifa completa y numérica; incompleta es CIEGO, nunca 0."""
+    if not isinstance(modelo, str) or not modelo:
+        return None
+    t = precios.get(modelo)
+    if not isinstance(t, dict) or not all(
+            isinstance(t.get(c), (int, float)) and not isinstance(t.get(c), bool)
+            for c in ("entrada", "cache", "salida")):
+        return None
+    return t
+
+
+def _costo(resumen: dict, tarifa) -> float | None:
+    """USD de un resumen por tarifa; sin tarifa o sin sumandos, None (CIEGO)."""
+    claves = ("entrada", "cache", "salida")
+    if tarifa is None or any(resumen.get(c) is None for c in claves):
+        return None
+    return round(sum(resumen[c] * tarifa[c] for c in claves) / 1_000_000, 6)
 
 
 def _tokens_de_fila(tok) -> tuple | None:
@@ -311,6 +335,7 @@ class Pulso:
         self.gestion = gestion
         self.repo = repo
         self._git = git
+        self.precios = contrato.precios(gestion)
         self.abrir = abrir
         self.ahora = (datetime.datetime.now().astimezone() if ahora is None
                       else firmas._consciente(ahora))
@@ -646,11 +671,14 @@ class Pulso:
         for (rol, modelo, buzon, harness), ventanas in sorted(
                 roles.items(), key=lambda par: (str(par[0][0]), str(par[0][2]))):
             u, h = _resumen_tokens(ventanas["1h"]), _resumen_tokens(ventanas["hoy"])
+            tarifa = _tarifa(self.precios, modelo)
             filas.append({
                 "rol": rol, "buzon": buzon, "harness": harness, "modelo": modelo,
                 "n": h["n"] or u["n"],
-                "1h": {"tokens": u["total"], "cache_pct": u["cache_pct"]},
-                "hoy": {"tokens": h["total"], "cache_pct": h["cache_pct"]},
+                "1h": {"tokens": u["total"], "cache_pct": u["cache_pct"],
+                       "costo_usd": _costo(u, tarifa)},
+                "hoy": {"tokens": h["total"], "cache_pct": h["cache_pct"],
+                        "costo_usd": _costo(h, tarifa)},
                 "ciego": u["total"] is None and h["total"] is None,
             })
         cob = self._tokens_cobertura

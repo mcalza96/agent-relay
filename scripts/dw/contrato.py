@@ -56,7 +56,8 @@ NOMBRES = (RUTA_CONFIG, RUTA_RESERVA)
 # del fondo se llenaba con una línea por llamada a `leer`).
 _RESERVA_AVISADA: set[str] = set()
 # VEREDICTO-UN-JUEZ: claves que una capacidad acepta sin exigirlas para quedar declarada.
-OPCIONALES = {"resultados": ("fallos_conocidos",)}
+# `precios` es observabilidad, no capacidad de gate: entra aquí para que CLAVES la conozca.
+OPCIONALES = {"resultados": ("fallos_conocidos",), "precios": ("precios",)}
 
 CLAVES = frozenset(c for grupo in (CAPACIDADES, OPCIONALES) for claves in grupo.values() for c in claves)
 
@@ -136,6 +137,13 @@ def leer(proyecto):
                       f"leyendo {RUTA_RESERVA} ({clave}).", file=sys.stderr)
         return reserva or {}
     return _fusionar(reserva or {}, config)
+
+
+def precios(proyecto):
+    """Tarifas por modelo (USD por millón); tabla opcional, vacía si falta."""
+    datos = leer(proyecto)
+    tabla = datos.get("precios")
+    return tabla if isinstance(tabla, dict) else {}
 
 
 def estado_declarada(valores):

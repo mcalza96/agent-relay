@@ -26,9 +26,7 @@ import umbrales
 REFRESCO = 2.0       # D2
 MIN_REFRESCO = 1.0
 ANCHO_APILADO = 100
-# Una sola definición de columnas para todos los bloques de tabla: el orden es
-# la prioridad (la primera nunca se suelta). El ancho es un mínimo: `tabla`
-# ensancha la columna si una celda como «✖ 15,2 m» no cabe en siete.
+# Columnas por prioridad (la primera nunca se suelta); el ancho es un mínimo.
 TABLA_COLS = (("titulo", 11, "<"), ("1h", 7, ">"), ("hoy", 7, ">"),
               ("barra", 9, "<"))
 
@@ -227,12 +225,7 @@ def _resumen(detalle: dict) -> dict:
 
 
 def _roles(detalle: dict) -> dict:
-    """Modelos y sesiones del proyecto, de su propia `foto()` ya calculada.
-
-    Los tokens por rol vienen del mismo `Pulso` que ya drenó la foto: el
-    harness y el modelo son datos de la fila, nunca literales de `panel.py`.
-    Un rol sin tokens lleva `ciego`: la vista no inventa un cero.
-    """
+    """Modelos y sesiones del proyecto; tokens del mismo `Pulso` ya drenado."""
     foto = detalle["foto"]
     uno = foto["ventanas"]["1h"]["devs"]
     hoy = foto["ventanas"]["hoy"]["devs"]
@@ -555,6 +548,8 @@ def _dato(valor, fmt=_n, ciego="CIEGO:carga") -> str:
 def _dato_carga(valor, fmt=_n): return _dato(valor, fmt)
 def _dato_token(valor, fmt=_n): return _dato(valor, fmt, "ciego")
 
+def _usd(valor): return "CIEGO" if valor is None else "$" + _n(valor)
+
 
 def _pct_token(valor) -> str:
     """`cache_pct` ya viene en porcentaje; `_pct` espera una tasa 0-1."""
@@ -661,10 +656,13 @@ def _bloque_roles(foto: dict, ancho: int, modo=None, seleccion=0,
                   abierta=None) -> list[str]:
     """ROLES en 3 filas por proyecto; ↑↓ elige, Enter abre/contrae el detalle."""
     suma = lambda fs, v: sum(f[v]["tokens"] or 0 for f in fs if not f.get("ciego"))
+    usd = lambda fs: _usd(sum(f["hoy"]["costo_usd"] for f in fs)
+                          if fs and all(f["hoy"].get("costo_usd") is not None for f in fs) else None)
     lineas = ["", estilo.pintar("ROLES  ↑↓ elige · Enter expande",
                                 color=estilo.ACENTO, negrita=True, modo=modo)]
     cols = (("rol", 11, "<"), ("detalle", 22, "<"), ("1h", 7, ">"),
-            ("hoy", 7, ">"), ("barra", 7, "<"), ("caché", 6, ">"))
+            ("hoy", 7, ">"), ("barra", 7, "<"), ("caché", 6, ">"),
+            ("USD hoy", 8, ">"))
     i = 0
     for proyecto in foto.get("roles", []):
         lineas.append(estilo.pintar(proyecto["nombre"], color=estilo.ACENTO, negrita=True, modo=modo))
@@ -689,6 +687,7 @@ def _bloque_roles(foto: dict, ancho: int, modo=None, seleccion=0,
                 "barra": barra,
                 "caché": "ciego" if ciego else _pct_token(next(
                     (f["hoy"]["cache_pct"] for f in detalle_filas if not f.get("ciego")), None)),
+                "USD hoy": usd(detalle_filas),
             })
             if i == abierta:
                 for f in detalle_filas:
@@ -697,6 +696,7 @@ def _bloque_roles(foto: dict, ancho: int, modo=None, seleccion=0,
                         "detalle": f"{f.get('harness') or '—'} · {f.get('modelo') or '—'}",
                         "1h": _n(f["1h"]["tokens"]), "hoy": _n(f["hoy"]["tokens"]),
                         "caché": _pct_token(f["hoy"]["cache_pct"]),
+                        "USD hoy": usd([f]),
                     })
             i += 1
         lineas += [_cortar(x, ancho, modo=modo) for x in estilo.tabla(
