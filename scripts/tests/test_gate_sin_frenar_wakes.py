@@ -67,6 +67,7 @@ class GateSinFrenarWakesTest(unittest.TestCase):
         pasos = []
         hilos_drenaje = []
         gestiones_vistas = []
+        pasada = []
 
         def falso_barrer(repo):
             with self.cerrojo:
@@ -82,6 +83,9 @@ class GateSinFrenarWakesTest(unittest.TestCase):
             gestiones_vistas.append(list(gestiones))
             if not tercera.wait(timeout=2):
                 raise AssertionError("la fase 1 no se repitió durante el drenaje")
+            # PASADA-VIVA (M-4290): con el gate aún drenando, la fase 1 ya dejó
+            # `ultima_pasada`; antes solo se anotaba al terminar y check alarmaba.
+            pasada.append(proyectos._leer_estado(self.casa).get("ultima_pasada"))
             terminado.set()
             return ["G-1"]
 
@@ -96,6 +100,7 @@ class GateSinFrenarWakesTest(unittest.TestCase):
         self.assertEqual([vivo for _, _, vivo in pasos], [False, False, False])
         self.assertEqual(gestiones_vistas, [[self.ges]])
         self.assertEqual(salidas[-1], "gate: 1 drenados")
+        self.assertIsNotNone(pasada[0])
         # El gate no se tocó: mismo tope, misma cola, una sola llamada.
         self.assertEqual(umbrales.gate_concurrencia, 2)
         import inspect
