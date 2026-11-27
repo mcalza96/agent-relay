@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Cola visible de gates: encolar sin bloquear; solo el fondo drena por prioridad.
+"""Cola visible de gates: encolar sin bloquear y lanzar el drenador único, por prioridad.
 
 `entregar`, `registrar-pr` y el regate de `mergear` encolan en `<gestion>/.sesiones/
 gate-cola.jsonl` y vuelven; cada pedido corre en su hijo y el padre cosecha el
@@ -185,9 +185,9 @@ def _matar(pid):
 
 
 def _despertar(gestion: str) -> None:
-    """GATE-AL-ENCOLAR: encolar despierta al fondo, único drenador; el hilo de antes moría con el CLI."""
-    import proyectos
-    proyectos.despertar_fondo()
+    """DRENADOR-POR-EVENTO: encolar lanza ya el drenador en su propia sesión."""
+    import drenaje_fondo
+    drenaje_fondo.lanzar(_sesiones(gestion))
 
 
 class _RegatePendiente(Exception):
@@ -900,11 +900,12 @@ def main(argv: list[str] | None = None) -> int:
     if len(argv) == 3 and argv[0] == "ejecutar":
         _ejecutar_hijo(argv[1], argv[2])
         return 0
+    from drenaje_fondo import es_fondo, rechazar, drenar_suelto
+    if argv[:1] == ["drenar"]:
+        return drenar_suelto(argv[1:])
     if len(argv) != 2 or argv[0] != "avanzar":
-        print("uso: gate_cola.py avanzar <gestion> | ejecutar <gestion> <id>",
-              file=sys.stderr)
+        print("uso: gate_cola.py avanzar <gestion> | ejecutar <gestion> <id>", file=sys.stderr)
         return 2
-    from drenaje_fondo import es_fondo, rechazar
     if not rechazar(es_fondo()):
         return 2
     for pid, estado in avanzar(argv[1]):
