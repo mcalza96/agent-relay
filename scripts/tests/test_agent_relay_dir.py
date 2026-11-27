@@ -8,11 +8,13 @@ import contextlib
 import importlib.util
 import io
 import json
+import os
 import sys
 import tempfile
 import tomllib
 import unittest
 from pathlib import Path
+from unittest import mock
 
 _TESTS = Path(__file__).resolve().parent
 _SCRIPTS = _TESTS.parent
@@ -171,6 +173,137 @@ class AgentRelayDirTest(unittest.TestCase):
             self.assertIn(ruta, entries)
             self.assertEqual(len(entries[ruta].splitlines()), 1)
             self.assertIn(".agent-relay/README.md", entries[ruta])
+
+    # CANDADOS ENTRADA-CONTIENE-PUNTERO (nivel install, sin git ni sesión).
+    def _proyecto_de_entradas(self, nombre, agentes=None, claude=None):
+        inst = _install_del_repo()
+        proyecto = self.base / nombre
+        proyecto.mkdir()
+        for nombre_archivo, texto in (("AGENTS.md", agentes), ("CLAUDE.md", claude)):
+            if texto is not None:
+                (proyecto / nombre_archivo).write_text(texto, encoding="utf-8")
+        return inst, proyecto
+
+    @staticmethod
+    def _ajeno(n=33, final=""):
+        return "".join(f"línea ajena {i}\n" for i in range(n)) + final
+
+    def test_candado_1_puntero_con_contenido_propio_pasa_check(self):
+        inst, p = self._proyecto_de_entradas("c1")
+        (p / "AGENTS.md").write_text(self._ajeno(final=inst.PUNTERO), encoding="utf-8")
+        (p / "CLAUDE.md").write_text(self._ajeno(3) + inst.PUNTERO, encoding="utf-8")
+        original = (p / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertEqual(inst.install(p), [])  # crea el resto; no toca lo ajeno
+        self.assertEqual((p / "AGENTS.md").read_text(encoding="utf-8"), original)
+        self.assertEqual(inst.install(p, check=True), [])
+
+    def test_candado_2_sin_puntero_falla_check(self):
+        inst, p = self._proyecto_de_entradas("c2")
+        inst.install(p)  # crea el resto con entradas canónicas
+        casi = self._ajeno(final="Ver .agent-relay/README.md sin el resto\n")
+        (p / "AGENTS.md").write_text(casi, encoding="utf-8")
+        self.assertIn("AGENTS.md", inst.install(p, check=True))
+        self.assertFalse(inst.entrada_vigente("AGENTS.md", casi, inst.PUNTERO))
+
+    def test_candado_3_agrega_puntero_sin_borrar_y_es_idempotente(self):
+        inst, p = self._proyecto_de_entradas("c3")
+        original = self._ajeno()
+        (p / "AGENTS.md").write_text(original, encoding="utf-8")
+        self.assertNotIn("AGENTS.md", inst.install(p))
+        final = (p / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertTrue(final.startswith(original))
+        self.assertIn("\n\n" + inst.PUNTERO, final)
+        self.assertTrue(final.endswith(inst.PUNTERO))
+        self.assertEqual(final.count(inst.PUNTERO.strip()), 1)
+        inst.install(p)
+        self.assertEqual((p / "AGENTS.md").read_text(encoding="utf-8"), final)
+        (p / "AGENTS.md").write_text(original, encoding="utf-8")
+        inst.install(p, replace=True)
+        self.assertTrue((p / "AGENTS.md").read_text(encoding="utf-8").startswith(original))
+
+    def test_candado_4_generado_alterado_sigue_fallando(self):
+        inst, p = self._proyecto_de_entradas("c4")
+        inst.install(p)
+        plugin = ".opencode/plugin/agent-relay.js"
+        ruta = p / plugin
+        ruta.write_text(ruta.read_text() + inst.PUNTERO + "// código ajeno\n", encoding="utf-8")
+        self.assertIn(plugin, inst.install(p, check=True))
+        stub = "scripts/inbox.py"
+        ruta = p / stub
+        ruta.write_text(ruta.read_text() + "# ajeno\n", encoding="utf-8")
+        self.assertIn(stub, inst.install(p, check=True))
+
+    def test_candado_6_un_solo_punto_de_comparacion(self):
+        for relativo in ("install.py", "dw/entrega.py"):
+            texto = (_SCRIPTS / relativo).read_text(encoding="utf-8")
+            self.assertNotIn("old == content", texto, relativo)
+            self.assertNotIn("!= expected.strip()", texto, relativo)
+
+    def _validar_con_blob(self, inst, proyecto, cambios=None, fuentes=None, auto=False):
+        """Blob de main simulado: canónico salvo lo que el caso cambia (sin git)."""
+        from dw import entrega as dw_entrega
+        canonico = inst.entries()
+        cambios, fuentes = cambios or {}, fuentes or {}
+
+        def blob(project, ref, relative):
+            if relative.startswith("scripts/") and relative[8:] in fuentes:
+                return fuentes[relative[8:]].strip()
+            return cambios.get(relative, canonico.get(relative, "")).strip()
+
+        with mock.patch.object(dw_entrega, "_blob", side_effect=blob):
+            if auto:
+                dw_entrega._validar_base_auto_hospedada(str(proyecto), "HEAD", "HEAD")
+            else:
+                dw_entrega._validar_base_consumidor(str(proyecto), "HEAD")
+
+    def test_candado_1_base_acepta_contenido_propio_con_puntero(self):
+        inst, p = self._proyecto_de_entradas("c1b")
+        inst.install(p)
+        ajeno = self._ajeno(final=inst.PUNTERO)
+        (p / "AGENTS.md").write_text(ajeno, encoding="utf-8")
+        self.assertEqual(inst.install(p, check=True), [])
+        self._validar_con_blob(inst, p, {"AGENTS.md": ajeno})
+
+    def test_candado_2_base_sin_puntero_lanza(self):
+        inst, p = self._proyecto_de_entradas("c2b")
+        inst.install(p)
+        casi = self._ajeno(final="Ver .agent-relay/README.md sin el resto\n")
+        (p / "AGENTS.md").write_text(casi, encoding="utf-8")
+        self.assertIn("AGENTS.md", inst.install(p, check=True))
+        with self.assertRaisesRegex(ValueError, "entrada canónica"):
+            self._validar_con_blob(inst, p, {"AGENTS.md": casi})
+
+    def test_candado_4_base_rechaza_generado_con_puntero_y_codigo(self):
+        inst, p = self._proyecto_de_entradas("c4b")
+        inst.install(p)
+        plugin = ".opencode/plugin/agent-relay.js"
+        alterado = inst.entries()[plugin] + inst.PUNTERO + "// código ajeno\n"
+        (p / plugin).write_text(alterado, encoding="utf-8")
+        self.assertIn(plugin, inst.install(p, check=True))
+        with self.assertRaisesRegex(ValueError, "entrada canónica"):
+            self._validar_con_blob(inst, p, {plugin: alterado})
+
+    def test_candado_5_base_auto_hospedada_acepta_contenido_propio(self):
+        inst, p = self._proyecto_de_entradas("c5")
+        inst.install(p)
+        ajeno = self._ajeno(final=inst.PUNTERO)
+        (p / "AGENTS.md").write_text(ajeno, encoding="utf-8")
+        self.assertTrue(inst.entrada_vigente("AGENTS.md", ajeno, inst.PUNTERO))
+        fuentes = {f"{name}.py": (_SCRIPTS / f"{name}.py").read_text(encoding="utf-8")
+                   for name in inst.MODULOS_FUENTE}
+        for nombre, texto in fuentes.items():
+            (p / "scripts" / nombre).write_text(texto, encoding="utf-8")
+        previos = {c: os.environ.get(c) for c in ("SCRUM_SELF_HOSTED", "SCRUM_SKILL")}
+        os.environ["SCRUM_SELF_HOSTED"] = str(p.resolve())
+        os.environ["SCRUM_SKILL"] = str(_SCRIPTS.parent)
+        try:
+            self._validar_con_blob(inst, p, {"AGENTS.md": ajeno}, fuentes=fuentes, auto=True)
+        finally:
+            for clave, valor in previos.items():
+                if valor is None:
+                    os.environ.pop(clave, None)
+                else:
+                    os.environ[clave] = valor
 
 
 if __name__ == "__main__":
