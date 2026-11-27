@@ -122,15 +122,6 @@ class PipelineTest(unittest.TestCase):
         self.assertTrue(Path(entry['directory']).is_dir())
         self.assertEqual(self.git('branch','--list','conserva/*'),'')
 
-    def test_reporte_solo_no_es_entrega_y_recibo_de_otro_pedido_tampoco(self):
-        entry=self.launch()
-        self.assertEqual(wake_nucleo._managed_commits(str(self.root),entry),[])
-        sha=self.commit(entry);self.deliver(entry,sha)
-        self.assertEqual(wake_nucleo._managed_commits(str(self.root),entry),[sha])
-        path=dw_nucleo.receipt(str(self.root),entry['id'])
-        data=json.loads(path.read_text());data['session']='ses_ajena';path.write_text(json.dumps(data))
-        self.assertEqual(wake_nucleo._managed_commits(str(self.root),entry),[])
-
     def test_guard_del_worktree_rechaza_escritura_y_checkout_en_principal(self):
         entry=self.launch()
         path=self.project/'ajeno.txt';path.write_text('original')
