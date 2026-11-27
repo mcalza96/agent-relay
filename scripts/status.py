@@ -41,7 +41,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import cierre_auto  # noqa: E402
+import cierre_auto, cierra_trailer  # noqa: E401,E402
 import gestion as gmod  # noqa: E402
 from dw.entrega import _EXCEPCION_RE  # noqa: E402 (un solo regex: no se copia)
 
@@ -382,6 +382,8 @@ def estado_derivado(ticket: str, gr: str, root: str | None = None, indice=None,
         declaradas = partes(gr, ticket)
         if puesto and len(entregas) >= (len(declaradas) or 1):
             return "closed"
+    if cierra_trailer.cerrado(ticket, gr, _ASCENDIENTES.get()):
+        return "closed"
     # Gracia de migración: sin ningún recibo ni pedido vivo, un `closed` o
     # `reported` escrito no se deshace (sus recibos pudieron archivarse).
     # `in progress`/`pending` sí se recalculan: no retienen archivos muertos.
