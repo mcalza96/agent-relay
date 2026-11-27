@@ -142,6 +142,7 @@ def fila_esperada():
         "gen_ai.request.model": "m1",
         "inicio": archivo_sesiones._iso(T0),
         "duracion_s": 1274,
+        "fin": archivo_sesiones._iso(T0 + 1274 * 1000),
         "gen_ai.usage.input_tokens": 110,
         "gen_ai.usage.output_tokens": 220,
         "gen_ai.usage.reasoning.output_tokens": 55,

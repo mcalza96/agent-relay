@@ -17,6 +17,7 @@ import time
 TRAMO_WINDOWS = 0.1
 FLECHAS = {"A": "↑", "B": "↓", "C": "→", "D": "←"}
 FLECHAS_WIN = {"M": "→", "K": "←", "H": "↑", "P": "↓"}
+ENTER = ("\n", "\r")     # Unix y Windows, para expandir/contraer filas
 
 
 def _modulo(nombre):

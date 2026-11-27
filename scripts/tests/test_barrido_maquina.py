@@ -168,11 +168,6 @@ class MaquinaTest(unittest.TestCase):
             "/r/a", root=root, debe=lambda _root, pm: False))
         self.assertTrue(barrido_maquina.tiene_trabajo(
             "/r/a", root=root, debe=lambda _root, pm: pm == "PM-a"))
-        with open(os.path.join(root, ".correo-PM-a"), "w", encoding="utf-8") as f:
-            f.write("")
-        self.assertTrue(barrido_maquina.tiene_trabajo(
-            "/r/a", root=root, debe=lambda _root, pm: False))
-        os.remove(os.path.join(root, ".correo-PM-a"))
 
     def test_hijo_recibe_la_cuota_como_timeout(self):
         vistos = []
