@@ -88,34 +88,51 @@ def git(repo: str, *args: str) -> str:
 def _blobs_en_lote(project: str, base: str, relativos) -> dict:
     """Contenido de varias entradas de un commit con un solo `cat-file --batch`.
 
-    Devuelve `{relativo: texto | None}`; None significa «no commiteada».
+    Devuelve `{relativo: texto | None}`; None significa «no commiteada». El
+    protocolo se consume en bytes: cortar `tamano` bytes sobre texto ya
+    decodificado descuadra con cualquier no-ASCII y una línea de contenido
+    termina parseada como cabecera.
     """
     nombres = [f"{base}:{r}" for r in relativos]
     result = subprocess.run(["git", "-C", project, "cat-file", "--batch"],
-                            input="\n".join(nombres) + "\n", capture_output=True, text=True)
+                            input=("\n".join(nombres) + "\n").encode(), capture_output=True)
     if result.returncode:
-        raise ValueError("no se pudieron leer las entradas de main con cat-file --batch")
+        raise ValueError("no se pudieron leer las entradas de main con git cat-file")
     out, pos, stdout = {}, 0, result.stdout
     for _nombre, relativo in zip(nombres, relativos):
-        fin = stdout.find("\n", pos)
-        cabecera = stdout[pos:fin] if fin >= 0 else ""
+        fin = stdout.find(b"\n", pos)
+        cabecera = stdout[pos:fin] if fin >= 0 else b""
         pos = fin + 1
         campos = cabecera.split()
         if len(campos) == 3:
             tamano = int(campos[2])
-            out[relativo] = stdout[pos:pos + tamano].strip()
+            contenido = stdout[pos:pos + tamano].decode("utf-8")
+            out[relativo] = contenido.strip()
             pos += tamano + 1  # `--batch` agrega un salto de línea tras el contenido
         else:
             out[relativo] = None
     return out
 
 
+_LOTES: dict = {}
+
+
+def _lote_de(project: str, base: str) -> dict:
+    """Un solo `cat-file --batch` por (project, SHA resuelto), compartido por las entradas."""
+    sha = git(project, "rev-parse", f"{base}^{{commit}}")
+    clave = (project, sha)
+    if clave not in _LOTES:
+        import install
+        _LOTES[clave] = _blobs_en_lote(project, sha, install.entries(install.modo(project)))
+    return _LOTES[clave]
+
+
 def _validar_blobs(project: str, base: str, entradas: dict) -> None:
-    """Una sola lectura en lote para todas las entradas canónicas del commit base."""
+    """Cada entrada se lee por la costura `_blob`, que agrupa el lote en su interior."""
+    from . import entrega
     import install
-    blobs = _blobs_en_lote(project, base, entradas)
     for relative, expected in entradas.items():
-        if not install.entrada_vigente(relative, blobs[relative], expected):
+        if not install.entrada_vigente(relative, entrega._blob(project, base, relative), expected):
             raise ValueError(f"la entrada canónica debe estar commiteada en main: {relative}")
 
 
