@@ -49,7 +49,9 @@ class Fixture(unittest.TestCase):
         (self.gestion / ".sesiones").mkdir(parents=True)
         self.project = str(base / "app")
         Path(self.project).mkdir()
-        Path(self.project, ".scrum.toml").write_text(f'gestion = "{self.gestion}"\njunit = "reports/junit.xml"\n')
+        Path(self.project, ".scrum.toml").write_text(
+            f'gestion = "{self.gestion}"\njunit = "reports/junit.xml"\n'
+            'compartidos = ["scripts/dev_worktree.py"]\n')
         self.gitdir = str(base / "gitdir")
         Path(self.gitdir).mkdir()
         self.linea = {"id": "linea-n", "linea": "n", "pm": "PM-test",

@@ -156,7 +156,7 @@ def main(argv: list[str] | None = None) -> int:
             result = _lineas.integrate(args.root, args.pedido, db)
         elif args.action == "linea":
             if args.op == "podar-remotas":
-                result = _lineas.prune_closed_remote_branches(args.root)
+                result = _lineas.prune_closed_remote_branches(args.root, args.linea)
             elif args.op == "abrir":
                 if not args.linea or not args.pm or not args.repo:
                     raise ValueError("linea abrir requiere --pm y --repo")

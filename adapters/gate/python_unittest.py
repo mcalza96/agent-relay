@@ -22,16 +22,28 @@ El XML se escribe al terminar la corrida, con `failure`/`error` por caso
 fallido; el gate lee ahí el conteo y los nombres, no las líneas `FAIL:`/`ERROR:`
 del log. Un proyecto sin JUnit nativo debe usar este adapter (o emitir el mismo
 contrato XML) para que el gate pueda dar un veredicto.
+
+Selección (GATE-FAIL-FAST, enmienda 2)
+--------------------------------------
+`afectados --junit RUTA --base SHA --head SHA --dir DIR` es el contrato
+`gate_entrega`: corre los módulos que importan lo cambiado más los
+`CANDADO_GLOBAL` y deja el JUnit de esa selección. Lee `GATE_BASE` y
+`GATE_HEAD` del entorno cuando no se dan `--base`/`--head`. La suite completa
+la corre `gate` en mergear, como ya hacía main.
 """
 from __future__ import annotations
 
 import argparse
+import ast
 import os
+import re
+import subprocess
 import sys
 import time
 import tomllib
 import unittest
 import xml.etree.ElementTree as ET
+from pathlib import Path
 
 
 class _Resultado(unittest.TextTestResult):
@@ -184,17 +196,227 @@ def _rojo(rutas: list) -> int:
     return _correr(["--junit", junit], suite)
 
 
+# ---------------------------------------------------------------------------
+# Selección de Python (GATE-FAIL-FAST enmienda 2): mudada de `dw/gate.py` sin
+# cambiar su lógica. `git` y el lector de `.scrum.toml` son locales porque este
+# adapter es un ejecutable autónomo, sin imports relativos del núcleo.
+# ---------------------------------------------------------------------------
+
+
+def _git(project, *args):
+    hecho = subprocess.run(["git", "-C", project, *args], capture_output=True, text=True)
+    if hecho.returncode:
+        raise ValueError(f"git {' '.join(args)}: {hecho.stderr.strip()}")
+    return hecho.stdout.strip()
+
+
+def _forma_descubrimiento(comando: str | None) -> tuple | None:
+    """(prefijo, banderas, dir_s) si el gate corre el adapter con `discover`."""
+    import shlex
+    if not comando:
+        return None
+    try:
+        partes = shlex.split(comando)
+    except ValueError:
+        return None
+    if "--" not in partes:
+        if len(partes) < 4 or partes[1] != "-m" or partes[3] != "discover":
+            return None
+        banderas, dirdesc, i = [], ".", 4
+        while i < len(partes):
+            a = partes[i]
+            if a in ("-q", "-v", "-f", "-b"):
+                banderas.append(a); i += 1
+            elif a == "-s" and i + 1 < len(partes):
+                dirdesc = partes[i + 1]; i += 2
+            else:
+                return None
+        if os.path.isabs(dirdesc):
+            return None
+        return partes[:3], banderas, dirdesc
+    sep = partes.index("--")
+    if "correr" not in partes[:sep] or "--junit" not in partes[:sep]:
+        return None
+    resto = partes[sep + 1:]
+    if not resto or resto[0] != "discover":
+        return None
+    banderas = []
+    dirdesc = "."
+    i = 1
+    while i < len(resto):
+        a = resto[i]
+        if a in ("-q", "-v", "-f", "-b"):
+            banderas.append(a)
+            i += 1
+        elif a == "-s" and i + 1 < len(resto):
+            dirdesc = resto[i + 1]
+            i += 2
+        else:
+            return None
+    if os.path.isabs(dirdesc):
+        return None
+    return partes[:sep], banderas, dirdesc
+
+
+def _comando_incremental(comando: str | None, modulos: list) -> tuple | None:
+    """(argv, dir_s) para correr solo `modulos`, o None si no se reescribe."""
+    utiles = [m for m in modulos if m != "__init__"]
+    if any(not m or not re.fullmatch(r"[A-Za-z_]\w*", m) for m in utiles):
+        return None
+    forma = _forma_descubrimiento(comando)
+    if forma is None:
+        return None
+    prefijo, banderas, dirdesc = forma
+    if " -- " in (comando or ""):
+        return [*prefijo, "--", *banderas, *utiles], dirdesc
+    return [*prefijo, *banderas, *utiles], dirdesc
+
+
+def _fraccion_suite(project: str, tip: str, modulos: list, dirdesc: str) -> float | None:
+    """Fracción de la suite cubierta por `modulos`, o None si no se puede saber."""
+    try:
+        pys = _git(project, "ls-tree", "-r", "--name-only", tip).splitlines()
+    except Exception:
+        return None
+    pref = "" if dirdesc in (".", "./") else dirdesc.rstrip("/") + "/"
+    total = {Path(r).stem for r in pys if r.endswith(".py") and r.startswith(pref)
+             and "/" not in r[len(pref):] and Path(r).name.startswith("test")}
+    return len(set(modulos) & total) / len(total) if total else None
+
+
+def _imports_de(texto: str) -> set:
+    """Top-level importados por un .py (ast; ante error de sintaxis: vacío)."""
+    try:
+        arbol = ast.parse(texto)
+    except (SyntaxError, ValueError):
+        return set()
+    nombres = set()
+    for nodo in ast.walk(arbol):
+        if isinstance(nodo, ast.Import):
+            for alias in nodo.names:
+                nombres.add(alias.name.split(".")[0])
+        elif isinstance(nodo, ast.ImportFrom):
+            if nodo.level:
+                if nodo.module:
+                    nombres.add(nodo.module.split(".")[0])
+                else:
+                    for alias in nodo.names:
+                        nombres.add(alias.name.split(".")[0])
+            elif nodo.module:
+                nombres.add(nodo.module.split(".")[0])
+    return nombres
+
+
+_CANDADO_GLOBAL_RE = re.compile(r"^CANDADO_GLOBAL\s*=\s*True\b", re.MULTILINE)
+
+
+def _stems_globales(project: str, revs, solo_tests_bajo: str | None = None) -> set:
+    """Stems con `CANDADO_GLOBAL = True`, leidos del commit."""
+    revs = [revs] if isinstance(revs, str) else revs
+    prefijo = "" if solo_tests_bajo in (None, ".", "./") else solo_tests_bajo.rstrip("/") + "/"
+    stems = set()
+    for rev in revs:
+        try:
+            pys = [l for l in _git(project, "ls-tree", "-r", "--name-only", rev).splitlines()
+                   if l.strip().endswith(".py")]
+        except ValueError:
+            continue
+        for ruta in pys:
+            choca = ruta.startswith(prefijo) and "/" not in ruta[len(prefijo):] and Path(ruta).name.startswith("test")
+            if solo_tests_bajo is not None and not choca:
+                continue
+            try:
+                texto = _git(project, "show", f"{rev}:{ruta}")
+            except ValueError:
+                continue
+            if _CANDADO_GLOBAL_RE.search(texto):
+                stems.add(Path(ruta).stem)
+    return stems
+
+
+def _compartidos(project: str) -> set:
+    """Globs declarados en `compartidos` de `.scrum.toml`; sin valor oculto."""
+    import tomllib
+    try:
+        with open(os.path.join(project, ".scrum.toml"), "rb") as f:
+            datos = tomllib.load(f)
+    except (OSError, tomllib.TOMLDecodeError):
+        return set()
+    datos = {**(datos.get("project") or {}), **datos}
+    return set(datos.get("compartidos") or ())
+
+
+def _modulos_afectados(project: str, base: str, head: str, dirdesc: str) -> tuple:
+    """(módulos | None, motivo). Igual que en `dw/gate.py` antes de la mudanza."""
+    cambiados = [l for l in _git(project, "diff", "--name-only", "--no-renames", base, head).splitlines()
+                 if l.strip()]
+    if any(c in _compartidos(project) for c in cambiados):
+        return None, "el diff toca COMPARTIDOS"
+    if any(not c.endswith(".py") for c in cambiados):
+        return None, "el diff toca no-.py"
+    anclas = {Path(c).stem for c in cambiados}
+    try:
+        pys = [l for l in _git(project, "ls-tree", "-r", "--name-only", head).splitlines()
+               if l.strip().endswith(".py")]
+    except ValueError:
+        return None, "no se pudo listar el árbol al head"
+    importa = {}
+    for ruta in pys:
+        try:
+            texto = _git(project, "show", f"{head}:{ruta}")
+        except ValueError:
+            continue
+        importa[ruta] = _imports_de(texto)
+    globales = _stems_globales(project, head)
+    alcanzados = set(anclas) | {Path(r).stem for r, imps in importa.items() if imps & anclas}
+    prefijo = "" if dirdesc in (".", "./") else dirdesc.rstrip("/") + "/"
+    tests = {r: imps for r, imps in importa.items()
+             if r.startswith(prefijo) and "/" not in r[len(prefijo):] and Path(r).name.startswith("test")}
+    elegidos = {Path(r).stem for r in tests if Path(r).stem in alcanzados}
+    paquete = Path(dirdesc.rstrip("/")).name
+    if elegidos:
+        elegidos |= {Path(r).stem for r, imps in tests.items() if paquete in imps}
+        elegidos |= {Path(r).stem for r in tests if Path(r).stem in globales}
+    return sorted(elegidos), None
+
+
+def _afectados(argv: list) -> int:
+    parser = argparse.ArgumentParser(prog="python_unittest afectados")
+    parser.add_argument("--junit", required=True)
+    parser.add_argument("--base", default=None)
+    parser.add_argument("--head", default=None)
+    parser.add_argument("--dir", default="scripts/tests")
+    args = parser.parse_args(argv)
+    base = args.base or os.environ.get("GATE_BASE")
+    head = args.head or os.environ.get("GATE_HEAD")
+    if not base or not head:
+        print("afectados: GATE_BASE y GATE_HEAD son obligatorios", file=sys.stderr)
+        return 2
+    sys.path.insert(0, os.getcwd())
+    elegidos, motivo = _modulos_afectados(os.getcwd(), base, head, args.dir)
+    if elegidos is None or not elegidos:
+        # Sin selección posible (compartido o no-.py) o sin módulos elegidos:
+        # suite completa. Nunca un verde vacío.
+        print(f"[afectados] {motivo or 'sin módulos afectados'}: suite completa")
+        return _correr(["--junit", args.junit, "--", "discover", "-s", args.dir])
+    print(f"[afectados] {' '.join(elegidos)}")
+    return _correr(["--junit", args.junit, "--", *elegidos])
+
+
 def _main(argv=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     if not argv:
-        print("uso: python_unittest.py correr --junit RUTA -- discover -s DIR | modulos...",
-              file=sys.stderr)
+        print("uso: python_unittest.py correr --junit RUTA -- discover -s DIR | "
+              "afectados --junit RUTA | rojo {tests}", file=sys.stderr)
         return 2
-    if argv[0] == "correr":
-        return _correr(argv[1:])
-    if argv[0] == "rojo":
-        return _rojo(argv[1:])
-    print("uso: python_unittest.py correr ... | rojo {tests}", file=sys.stderr)
+    modo, resto = argv[0], argv[1:]
+    if modo == "correr":
+        return _correr(resto)
+    if modo == "afectados":
+        return _afectados(resto)
+    if modo == "rojo":
+        return _rojo(resto)
+    print(f"modo desconocido: {modo}", file=sys.stderr)
     return 2
 
 
