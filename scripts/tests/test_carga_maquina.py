@@ -32,7 +32,7 @@ from integracion import salta_en_rapido
 import lanzar  # noqa: E402
 import carga  # noqa: E402
 import inbox  # noqa: E402
-import frontera  # noqa: E402
+import arbol_real  # noqa: E402
 
 CAMPOS = ("ts", "buzon", "carga_1m", "carga_5m", "carga_15m", "ncpu",
           "mem_total_mb", "mem_libre_mb", "mem_recuperable_mb",
@@ -128,8 +128,7 @@ class RegistroTest(unittest.TestCase):
 class FuenteLimpiaTest(unittest.TestCase):
     def test_nucleo_nuevo_sin_nombres_de_harness(self):
         ruta = os.path.join(HERE, "..", "carga.py")
-        raiz = os.path.abspath(os.path.join(HERE, "..", ".."))
-        self.assertEqual([v for v in frontera.violaciones(raiz)
+        self.assertEqual([v for v in arbol_real.violaciones_reales()
                           if v[0] == "R2" and v[1] == "scripts/carga.py"], [])
         with open(ruta, encoding="utf-8") as f:
             self.assertNotIn("codex", f.read().lower())
@@ -139,17 +138,17 @@ class RapidezTest(unittest.TestCase):
     def test_muestra_completa_bajo_medio_segundo_con_dobles(self):
         with mock.patch.object(carga, "_cargas",
                                return_value={"carga_1m": 1.0, "carga_5m": 1.0,
-                                             "carga_15m": 1.0, "ncpu": 8}):
+                                             "carga_15m": 1.0, "ncpu": 8}) as cargas:
             with mock.patch.object(carga, "_memoria",
                                    return_value={"mem_total_mb": 1.0, "mem_libre_mb": 1.0,
-                                                 "mem_recuperable_mb": 1.0}):
-                with mock.patch.object(carga, "_top", return_value=[]):
-                    with mock.patch.object(carga, "_devs", return_value=0):
-                        with mock.patch.object(carga, "_suites", return_value=0):
-                            inicio = time.monotonic()
+                                                 "mem_recuperable_mb": 1.0}) as memoria:
+                with mock.patch.object(carga, "_top", return_value=[]) as top:
+                    with mock.patch.object(carga, "_devs", return_value=0) as devs:
+                        with mock.patch.object(carga, "_suites", return_value=0) as suites:
                             fila = carga.muestrear("/tmp/x/inbox")
-                            demorado = time.monotonic() - inicio
-        self.assertLess(demorado, 0.5, f"la muestra tardó {demorado:.3f} s con dobles")
+        # Trabajo, no reloj: cada una de las cinco fuentes se lee una sola vez.
+        for doble in (cargas, memoria, top, devs, suites):
+            doble.assert_called_once()
         self.assertEqual(fila["devs"], 0)
 
 

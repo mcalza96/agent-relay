@@ -30,10 +30,22 @@ REGISTRY = ".pm-sessions.json"
 
 
 def _propio():
-    """El harness propio: una sola fuente (`lanzar.PROPIO`), importada tarde para no cerrar ciclos."""
+    """Harness declarado en la config, importado tarde para no cerrar ciclos."""
     import lanzar
-    return lanzar.PROPIO
+    return lanzar.propio()
 
+_TABLA = None
+
+def _tabla_sesiones():
+    """Tabla declarada por las MARCAS del puerto del harness propio."""
+    global _TABLA
+    if _TABLA is None:
+        import harness as puerto
+        from dw.nucleo import ADAPTERS
+        _TABLA = next((str(m) for m in getattr(puerto.cargar(ADAPTERS, _propio()), "MARCAS", ())
+                       if re.fullmatch(r"session_[a-z0-9_]+", str(m))), None)
+        if not _TABLA: raise ValueError("sin tabla de sesiones declarada por el puerto")
+    return _TABLA
 
 def managed(pm: str) -> bool:
     """Predicado «es PM»: vive en `roles.py`, aquí solo se delega."""
@@ -82,12 +94,12 @@ def home(directory, root: str) -> bool:
 
 
 def exists(db, sid: str) -> bool:
-    return db.execute("select 1 from session_v2 where id = ? and parent_id is null "
+    return db.execute(f"select 1 from {_tabla_sesiones()} where id = ? and parent_id is null "
                       "and time_archived is null", (sid,)).fetchone() is not None
 
 
 def eligible(db, root: str, sid: str) -> bool:
-    row = db.execute("select directory from session_v2 where id = ? and parent_id is null "
+    row = db.execute(f"select directory from {_tabla_sesiones()} where id = ? and parent_id is null "
                      "and time_archived is null", (sid,)).fetchone()
     return row is not None and home(row[0], root)
 

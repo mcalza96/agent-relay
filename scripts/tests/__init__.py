@@ -1,14 +1,8 @@
-"""Aislamiento del turno unico para toda la suite (SUITE-UNA-VEZ, dueño M-121/M-122):
-la suite completa la corre solo el gate, una vez por arbol. Sin la marca de
-hija (`TURNO_HIJO_ENV`) la suite no corre: `reclamar_turno` sale con codigo
-distinto de cero y el mensaje que enseña, antes de aislar nada. Con filtro
-(`-p`/`-k`) no se pide nada; la hija hereda la marca sin pedir turno. Lo que
-corre DENTRO de los tests usa el temporal y nunca espera un turno de la
-maquina.
-
-Comportamiento identico salvo el aislamiento: los tests que fijan su propio
-`GATE_COLA_TURNOS_DIR` con patch.dict lo siguen haciendo despues del import y
-no se ven afectados.
+"""Turno unico de la suite (SUITE-UNA-VEZ, dueño M-121/M-122): la corre solo el
+gate, una vez por arbol. Sin la marca `TURNO_HIJO_ENV`, `reclamar_turno_con_salida`
+sale duro con el mensaje que enseña. `-k` y pocos módulos son acotados; `-p` con
+patrón ancho es suite completa. Lo que corre dentro de los tests usa el temporal.
+Los tests que fijan su propio `GATE_COLA_TURNOS_DIR` siguen igual tras el import.
 """
 import atexit
 import os
@@ -153,6 +147,8 @@ import subprocess as _procesos
 _PRESUPUESTO_UNITARIO_S = 0.5
 _unitarios_lentos = []
 _actual = {"id": None, "integracion": False}
+# MEDIR-PROCESOS: mismo chokepoint, ahora también censo de procesos por test.
+_procesos_por_test = {}
 _ruta_permitidos = os.path.join(os.path.dirname(os.path.abspath(__file__)), "procesos_permitidos.txt")
 try:
     with open(_ruta_permitidos, encoding="utf-8") as _f:
@@ -165,6 +161,8 @@ _popen_original = _procesos.Popen.__init__
 
 def _popen_vigilado(self, *args, **kwargs):
     test = _actual["id"]
+    if test:
+        _procesos_por_test[test] = _procesos_por_test.get(test, 0) + 1
     if test and not _actual["integracion"]:
         clase = test.rsplit(".", 1)[0]
         # PROTOCOLO-ID: invocado como paquete el id trae `tests.` y no calza
@@ -256,24 +254,33 @@ def _resumen_globales():
         print(linea)
 
 
+def _linea_procesos(conteos, tope=10):
+    """`[presupuesto-procesos] top 10 tests por procesos (N)`; None si no hubo procesos.
+
+    N es el total de procesos del censo; el detalle ordena por procesos y recorta
+    a `tope`. Es solo aviso, igual que `[presupuesto-unitario]`.
+    """
+    if not conteos:
+        return None
+    total = sum(conteos.values())
+    ordenados = sorted(conteos.items(), key=lambda kv: -kv[1])[:tope]
+    return (f"[presupuesto-procesos] top 10 tests por procesos ({total}): "
+            + ", ".join(f"{i} ({n})" for i, n in ordenados))
+
+
+def _resumen_procesos():
+    linea = _linea_procesos(_procesos_por_test)
+    if linea:
+        print(linea)
+
+
 atexit.register(_resumen_tope)
 atexit.register(_resumen_globales)
+atexit.register(_resumen_procesos)
 
-# SUITE-UNA-VEZ (dueño M-121/M-122): la suite completa la corre solo el
-# gate, una vez por arbol. Sin la marca de hija (`TURNO_HIJO_ENV`) no corre:
-# `reclamar_turno` sale con codigo distinto de cero y el mensaje que enseña
-# (como iterar con `-p`/`-k` o modulos afectados, y como encolar un
-# diagnostico). Con filtro no pide nada; la hija hereda sin pedir turno.
 import gate_cola as _turnos
 
-try:
-    _modo_turno, _espera_turno = _turnos.reclamar_turno(_sys.argv)
-except SystemExit as _salida:
-    # unittest discovery traga SystemExit en un `except:` pelado
-    # (loader.py `_find_test_path`) y seguiría corriendo la suite: salida
-    # dura del proceso, sin correr tests, con el mensaje en stderr.
-    _sys.stderr.write(str(_salida.code) + "\n")
-    os._exit(1)
+_modo_turno, _espera_turno = _turnos.reclamar_turno_con_salida(_sys.argv)
 
 _TURNOS_DIR = tempfile.mkdtemp(prefix="gate-cola-turnos-tests-")
 os.environ[_turnos.TURNOS_DIR_ENV] = _TURNOS_DIR

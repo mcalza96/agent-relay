@@ -23,7 +23,7 @@ import gate_cola, pm_sessions, proyectos, roles, destino_valido
 import umbrales
 import al_dueno
 from dw.congela import exigir_descongelado
-from dw.nucleo import FINAL, receipt
+from dw.nucleo import FINAL, launch_records, receipt
 from dw.pr_mergeada import _aviso_pr
 from dw.transicion import launch_lock_unico as launch_lock
 from dw.lineas import quieto_en_linea
@@ -595,14 +595,6 @@ def status_recibo(root: str, pedido_id: str) -> str | None:
         return None
 
 
-def launch_records(root: str) -> list[dict]:
-    try:
-        with open(os.path.join(root, ".lanzar", "log"), encoding="utf-8") as f:
-            return [json.loads(line) for line in f if line.strip()]
-    except FileNotFoundError:
-        return []
-
-
 def pedido_abierto(root: str, ticket: str, *, retry: bool = False,
                    registros: list[dict] | None = None) -> str | None:
     """Id del primer pedido de `ticket` que no está en estado final (chokepoint).
@@ -1021,7 +1013,7 @@ def _vigilancia(root: str, gestion: str, today: datetime.datetime, estado: dict,
         huella = "|".join(celdas)
         reg = vistos.get(ticket)
         if not isinstance(reg, dict) or reg.get("hash") != huella:
-            reg = {"epic": epic, "hash": huella, "visto": ahora, "po": False, "claude": False}
+            reg = {"epic": epic, "hash": huella, "visto": ahora, "po": False, "tecnica": False}
             vistos[ticket] = reg
         quieto = (ahora - reg["visto"]) / 60
         detalle = quieto_en_linea(root, ticket)
@@ -1029,7 +1021,7 @@ def _vigilancia(root: str, gestion: str, today: datetime.datetime, estado: dict,
         datos[ticket] = (epic, motivo, detalle, quieto)
         if quieto >= u["dp_stop_min"]:
             candidatas_po.append(f"quieto:{ticket}")
-        if quieto >= u["dp_po_claude_min"]:
+        if quieto >= u["dp_po_tecnica_min"]:
             candidatas_asis.append(f"quieto:{ticket}")
     nuevas_po = set(items_nuevos(avisados, f"vigilancia:{buzon_po}", candidatas_po))
     nuevas_asis = (nuevas_po if asis == buzon_po else
@@ -1044,7 +1036,7 @@ def _vigilancia(root: str, gestion: str, today: datetime.datetime, estado: dict,
                 send(root, buzon_po, "check", texto + "Revisa su STATUS o reasígnalo.")
                 flags.append(f"PO: {base}")
         if clave in candidatas_asis:
-            vistos[ticket]["claude"] = True
+            vistos[ticket]["tecnica"] = True
             if asis != buzon_po and clave in nuevas_asis:
                 aviso = texto.replace(": ", " (ya avisado al PO): ", 1)
                 send(root, asis, "check", aviso + "Revisa su STATUS o reasígnalo.")
@@ -1257,9 +1249,14 @@ def _orden_drop(gestion: str, t: str) -> str:
     return f"python3 scripts/status.py marcar {gestion} {t} dropped --nota <porque>"
 
 
+def _visto_tecnico(reg: dict) -> bool:
+    """Visto del técnico: clave neutral, con la histórica como reserva de lectura."""
+    return bool(reg.get("tecnica", reg.get(roles.BUZON_TECNICO_HISTORICO, False)))
+
+
 def _previo_vigilancia(estado: dict) -> dict:
     """Vigilancia previa: único punto para el cálculo de oportunidades."""
-    return {t: (bool(r.get("po")), bool(r.get("claude")))
+    return {t: (bool(r.get("po")), _visto_tecnico(r))
             for t, r in ((estado.get("vigilancia") or {}).items())
             if isinstance(r, dict)}
 
@@ -1510,13 +1507,13 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--max-hours", type=float, default=4)
     c.add_argument("--sin-barrido", action="store_true",
                    help="no dispara el barrido (lo usa `barrido.py`)")
-    h = sub.add_parser("hook", help="for a Claude Code hook: prints `pending`, never fails")
+    h = sub.add_parser("hook", help="for a harness hook: prints `pending`, never fails")
     h.add_argument("root")
     g = sub.add_parser("registrar", help="da de alta la sesion de este buzon en su harness")
     g.add_argument("root")
     g.add_argument("buzon")
     g.add_argument("--harness", required=True,
-                   help="nombre del adapter (p. ej. claude); el harness del servicio usa su alta propia --pm")
+                   help="nombre del adapter; el harness del servicio usa su alta propia --pm")
     g.add_argument("--sesion", required=True, help="id de sesion en ese harness")
     lz = sub.add_parser("lanzar", help="encola un dev para el lanzador del servicio")
     lz.add_argument("root")
@@ -1585,7 +1582,7 @@ def main(argv: list[str] | None = None) -> int:
             except ValueError:
                 pass
             try:
-                buzon = buzon_propio(args.root)  # hook de Claude Code: solo la variable de entorno
+                buzon = buzon_propio(args.root)  # hook del harness: solo la variable de entorno
                 out = pending(mailbox_arg(args.root), buzon) if buzon else ""
             except Exception as e:  # a hook must never block the session
                 out = f"[inbox] error: {e}"

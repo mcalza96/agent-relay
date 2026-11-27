@@ -4,6 +4,7 @@ import json
 import io
 import os
 import re
+import shutil
 import sys
 import tempfile
 import unittest
@@ -237,6 +238,7 @@ class ClaimTest(unittest.TestCase):
 
     def setUp(self):
         self.repo = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.repo, True)
         for path in ["epic-a/tickets/SIM-77.md", "epic-b/reports/SIM-80b.md",
                      "db/migrations/126_search_cache.sql", "node_modules/x/SIM-999.md"]:
             os.makedirs(os.path.join(self.repo, os.path.dirname(path)), exist_ok=True)

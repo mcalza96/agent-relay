@@ -49,6 +49,7 @@ import inbox as inbox_mod
 import observa as observa_mod
 import pulso
 import registros
+import roles
 import umbrales as umbrales_mod
 
 # PULSO-CONTRATO: la clasificación del gate vive solo en `pulso`.
@@ -707,22 +708,10 @@ def umbrales(gestiones: list[str]) -> str:
 
 
 def _ciclo_lanzamientos(gestion: str) -> dict:
-    """(ts, id) por ticket desde inbox/.lanzar/log; líneas rotas se saltan."""
+    """(ts, id) por ticket desde el lector canónico del log; rotas se saltan."""
     out: dict = {}
-    try:
-        with open(os.path.join(gestion, "inbox", ".lanzar", "log"),
-                  encoding="utf-8") as f:
-            lineas = f.read().splitlines()
-    except OSError:
-        return out
-    for linea in lineas:
-        if not linea.strip():
-            continue
-        try:
-            e = json.loads(linea)
-        except ValueError:
-            continue
-        if not isinstance(e, dict) or not e.get("ticket"):
+    for e in inbox_mod.launch_records(os.path.join(gestion, "inbox")):
+        if not e.get("ticket"):
             continue
         ts = _parse_iso(e.get("ts"))
         rid = e.get("id") if isinstance(e.get("id"), str) else None
@@ -1131,19 +1120,21 @@ def bloqueos_pmpo(grupos: dict[str, list]) -> list[dict]:
 
 
 def rework_pmpo(grupos: dict[str, list], gates: list[dict],
-               tickets: set[str]) -> list[dict]:
-    """Por ticket: devoluciones de claude con etiqueta inicial
+               tickets: set[str], base=None) -> list[dict]:
+    """Por ticket: devoluciones del técnico con etiqueta inicial
     `[devuelto]`/`[bloqueo]` que lo nombran +
     corridas de gate no-ok (`_corridas_gate`) de tickets del conjunto.
 
     Solo tickets con al menos una vuelta (un gate ok solo no es rework);
     `prs` = PRs con gate no-ok ordenados (vacío si solo hubo devolución).
-    Un [aviso] de claude que nombra el ticket no es devolución.
+    Un [aviso] del técnico que nombra el ticket no es devolución. El buzón
+    del técnico lo resuelve `roles.tecnica(base)`.
     """
+    tecnico = roles.tecnica(base)
     devol: dict[str, int] = {}
     for msgs in grupos.values():
         for m in msgs:
-            if m.sender != "claude":
+            if m.sender != tecnico:
                 continue
             if not _es_devolucion_pmpo(m.text):
                 continue
@@ -1204,7 +1195,7 @@ def pmpo(gestion: str) -> str:
     tickets = tickets_pmpo(gestion)
     resp = respuesta_pmpo(grupos)
     bloq = bloqueos_pmpo(grupos)
-    rewr = rework_pmpo(grupos, gates_pmpo(gestion), tickets)
+    rewr = rework_pmpo(grupos, gates_pmpo(gestion), tickets, base=root)
     cost = costo_pmpo(grupos, wakes_pmpo(root), tickets,
                       cerrados_pmpo(grupos, gestion, tickets))
     n_msgs = sum(len(v) for v in grupos.values())
@@ -1234,7 +1225,7 @@ def pmpo(gestion: str) -> str:
                           f"{_num_pmpo(b['segundos'])} s | "
                           f"resuelto por {b['resuelto_por']}")
     lineas.append("rework por ticket "
-                  "(devoluciones claude + gates rojos):")
+                  "(devoluciones del técnico + gates rojos):")
     if not rewr:
         lineas.append("sin rework")
     for r in rewr:

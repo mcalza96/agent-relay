@@ -38,7 +38,6 @@ from __future__ import annotations
 import datetime
 import fcntl
 import glob
-import json
 import os
 import re
 import sys
@@ -81,23 +80,6 @@ def _gestion(root: str) -> str:
         os.path.abspath(root)) == "inbox" else os.path.abspath(root)
 
 
-def _lanzar_pm(root: str) -> dict:
-    """{sid: pm} del log de lanzamientos de este buzon (sin el, nada es de aqui)."""
-    out: dict = {}
-    try:
-        with open(os.path.join(root, ".lanzar", "log"), encoding="utf-8") as f:
-            for line in f:
-                try:
-                    e = json.loads(line.strip())
-                except ValueError:
-                    continue
-                if isinstance(e, dict) and e.get("session"):
-                    out[e["session"]] = e.get("pm")
-    except FileNotFoundError:
-        pass
-    return out
-
-
 def _registradas(root: str) -> dict:
     """{sid: buzon} de las sesiones principales registradas (nunca se tocan)."""
     return {e["id"]: pm for pm, e in pm_sessions.registry(root).items()
@@ -128,8 +110,8 @@ def _artefacto(ticket: str | None, sid: str, root: str, gr: str) -> bool:
                     os.path.join(gr, "epic-*", "reports", f"{ticket}.*")):
             if glob.glob(pat):
                 return True
-    for sid_, exp in wake_nucleo._load_log_expected(root).items():
-        if sid_ != sid or not exp:
+    for entry in inbox.launch_records(root):
+        if entry.get("session") != sid or not (exp := entry.get("expected")):
             continue
         if "*" in exp:
             if glob.glob(os.path.join(gr, exp)):
@@ -294,7 +276,8 @@ def avisar_terminados(h, root: str, en_seco: bool = False,
     «terminó sin entregar» cuando no, con los commits, reported, candados
     tocados y motivo colgado con el id del job. Un solo aviso por sesion
     (`.aviso-dev` con flock). No edita STATUS."""
-    lanzar = _lanzar_pm(root)
+    _registros = inbox.launch_records(root)
+    lanzar = {e.get("session"): e.get("pm") for e in _registros if e.get("session")}
     if not lanzar:
         return []
     try:
@@ -310,7 +293,6 @@ def avisar_terminados(h, root: str, en_seco: bool = False,
     u = umbrales.leer(root)
     ahora = _ahora(ahora_ms)
     # pedido id por sid, para mirar el recibo `.delivery` de cada dev
-    _registros = inbox.launch_records(root)
     ids = {e.get("session"): e.get("id") for e in _registros
            if e.get("session") and e.get("id")}
     # repo de la app por sid, para buscar los commits donde viven (no en gr
@@ -536,7 +518,8 @@ def reap_borrados(h, root: str, en_seco: bool = False,
     inactividad = umbrales.leer(root)["inactividad_min"]
     gr = _gestion(root)
     destino = os.path.join(gr, ".sesiones")
-    lanzar = _lanzar_pm(root)
+    lanzar = {e.get("session"): e.get("pm") for e in inbox.launch_records(root)
+              if e.get("session")}
     try:
         if sesiones is None:
             sesiones = h.sesiones(root)

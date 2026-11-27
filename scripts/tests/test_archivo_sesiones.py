@@ -11,8 +11,8 @@ import os
 import sqlite3
 import sys
 import tempfile
-import time
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(__file__)
 sys.path.insert(0, os.path.join(HERE, ".."))
@@ -243,12 +243,19 @@ class EscalaTest(Base):
                 "tokens": {"input": 500, "output": 300, "reasoning": 100,
                            "cache": {"read": 200}}})
         datos = self.neutral("grande")
-        t0 = time.perf_counter()
-        fila = archivo_sesiones.archivar(datos, self.gestion, "grande")
-        dt = time.perf_counter() - t0
-        print(f"\narchivar 300 turnos/600 tools: {dt:.3f} s")
+        # C2-A33 escala en TRABAJO: 300 turnos x 2 herramientas debe producir
+        # 600 eventos, sin cronómetro de pared (la carga de la máquina no cuenta).
+        eventos = [0]
+        real_evento = archivo_sesiones._evento
+
+        def contar_evento(nombre, parte):
+            eventos[0] += 1
+            return real_evento(nombre, parte)
+
+        with mock.patch.object(archivo_sesiones, "_evento", side_effect=contar_evento):
+            fila = archivo_sesiones.archivar(datos, self.gestion, "grande")
+        self.assertEqual(eventos[0], 600)
         self.assertEqual(fila["gen_ai.invoke_agent.tool_calls"], 600)
-        self.assertLess(dt, 1.0)
 
 
 if __name__ == "__main__":

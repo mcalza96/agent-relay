@@ -376,7 +376,8 @@ CABECERA_TICKET = re.compile(r"^(?:\*\*(clase(?:-validada)?):\*\*|(clase(?:-vali
 def _cabecera_ticket(text: str) -> tuple[dict[str, str], list[str]]:
     """Lee las claves de clase del primer bloque después del título."""
     campos, flags = {}, []
-    clases = {"clase": {"bug", "mejora"}, "clase-validada": {roles.po()}}
+    clases = {"clase": {"bug", "mejora"},
+              "clase-validada": set(roles.buzones_del_rol())}
     texto = text.lstrip()
     if texto.startswith("# "):
         texto = texto.partition("\n")[2].lstrip()
@@ -401,7 +402,8 @@ def clase_ticket(path: str | os.PathLike | None) -> str:
     """Solo un ticket con cabecera válida y validación del PO tiene clase bug."""
     texto = read(path) if path is not None else None
     campos, flags = _cabecera_ticket(texto or "")
-    if not flags and campos.get("clase") == "bug" and campos.get("clase-validada") == roles.po():
+    if (not flags and campos.get("clase") == "bug"
+            and campos.get("clase-validada") in roles.buzones_del_rol()):
         return "bug"
     return "mejora"
 
@@ -697,7 +699,7 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("path", help="the focus folder (PROJECT.md, lines/), or one file")
     a.add_argument("--line", default=relay.linea_turno(),
                    help="the line of work this PM runs (default: the turn's line)")
-    h = sub.add_parser("hook", help="for Claude Code's SessionStart hook: reads the event's JSON "
+    h = sub.add_parser("hook", help="for the harness SessionStart hook: reads the event's JSON "
                                     "on stdin")
     h.add_argument("path", help="the focus folder")
     c = sub.add_parser("check", help="flag what lets the objective drift")

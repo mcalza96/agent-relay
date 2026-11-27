@@ -8,7 +8,7 @@ parcial heredado, para no cambiar conducta fuera del cambio de fuente. Lo leen
 los 3 `wake.py` (`adapters/*/wake.py`), las alertas del barrido (`reap_finished`,
 bloqueos, `pr_watch`) y el gate de `dev_worktree` (`gate_tope_s`); las
 claves `dp_*` quedan reservadas para EJEC-DP
-(encolado: STOP 30 min solo al PO, 60 min tambien a claude, enjambre 10 min,
+(encolado: STOP 30 min solo al PO, 60 min tambien al rol tecnico, enjambre 10 min,
 atasco 15 min + 3 wakes), que las leera cuando se implemente.
 
 Solo stdlib. `leer()` nunca muta la cache: retorna una copia. Sin archivo rigen
@@ -41,7 +41,7 @@ MIN_POR_HORA = 60
 
 # DESPERTAR-POR-EVENTO (dueño 2026-11-26, opción a): con el PM ocupado, el
 # proceso que nació con el mensaje vuelve a mirar cada tanto (el mismo paso de
-# los drivers claude/codex) hasta `dp_turno_sin_tokens_s`, y sale.
+# los drivers del proyecto) hasta `dp_turno_sin_tokens_s`, y sale.
 despertar_poll_s = 20
 
 # BARRIDO-MAQUINA (decision del dueno 2026-11-24, "hazlo con tus recomendaciones";
@@ -75,17 +75,23 @@ arranque_poll_s = 2
 # es la lista exacta de defaults historicos y test_umbrales lo compara literal.
 pendientes_tope_s = None
 
+# Los lectores externos al puerto aún piden la clave con prefijo de harness;
+# una regla comun resuelve por sufijo, sin que el nucleo nombre a ninguno.
+class _Umbrales(dict):
+    def __missing__(self, clave):
+        comun = clave.partition("_")[2] if isinstance(clave, str) else ""
+        if comun in self:
+            return self[comun]
+        raise KeyError(clave)
+
+
 # Defaults globales = valores historicos (no cambiar sin decision del dueno).
-POR_DEFECTO: dict[str, float] = {
-    # Espera ante sesion ocupada por harness (el dueno: claude 10, resto 30).
-    "claude_espera_s": 10 * 60,
-    "claude_intervalo_s": 20,
-    "codex_wait_s": 30 * 60,
-    "codex_poll_s": 20,
+POR_DEFECTO: dict[str, float] = _Umbrales({
     # El nucleo agnostico no trae espera propia (solo stdlib, candado EJEC-0C):
     # cada driver pasa la suya, ya resuelta del archivo del proyecto.
-    # Frescura de un turno codex `inProgress` (rancio = sesion muerta).
-    "codex_ocupada_frescura_s": 15 * 60,
+    # Frescura de un turno `inProgress` (rancio = sesion muerta). El adapter la
+    # recibe del puerto con este nombre neutral (FRONTERA-CERO-PUERTO).
+    "ocupada_frescura_s": 15 * 60,
     # Barrido: nudge tras IDLE, jubilada tras STALE.
     "idle_s": 20 * 60,
     "stale_s": 12 * 3600,
@@ -117,9 +123,9 @@ POR_DEFECTO: dict[str, float] = {
     # Ventana por defecto de `wake.py --activos`.
     "activos_min": 10,
     # Reservadas para EJEC-DP (encolado): STOP sin cambio 30 min solo al PO,
-    # 60 min tambien a claude; enjambre ocioso 10 min; atasco 15 min + 3 wakes.
+    # 60 min tambien al rol tecnico; enjambre 10 min; atasco 15 min + 3 wakes.
     "dp_stop_min": 30,
-    "dp_po_claude_min": 60,
+    "dp_po_tecnica_min": 60,
     "dp_enjambre_min": 10,
     "dp_atasco_min": 15,
     "dp_atasco_wakes": 3,
@@ -164,7 +170,7 @@ POR_DEFECTO: dict[str, float] = {
     # a los literales que reemplazan.
     "barrido_intervalo_s": 120,
     "kick_intervalo_s": 300,
-}
+})
 
 # Alias derivados: el valor vive solo en POR_DEFECTO; los lectores que ya usan
 # `umbrales.barrido_intervalo_s` siguen funcionando sin cambiar conducta.
@@ -186,9 +192,9 @@ CONFIG_NOMBRE = "config.toml"
 
 
 def ruta_config() -> str:
-    """Ruta del config.toml de la máquina (override `AGENT_RELAY_DIR` en tests)."""
-    base = os.environ.get("AGENT_RELAY_DIR") or os.path.expanduser("~/.agent-relay")
-    return os.path.join(base, CONFIG_NOMBRE)
+    """Ruta del config.toml de la máquina: el resolvedor es `proyectos.base`."""
+    from proyectos import base  # perezoso: proyectos ya importa umbrales
+    return os.path.join(base(), CONFIG_NOMBRE)
 
 
 def _aviso_config(ruta: str, motivo: str, nombre: str = "gate_concurrencia",

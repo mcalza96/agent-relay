@@ -8,7 +8,7 @@ import sys
 from . import gate as _gate
 from . import contrato as _contrato
 from .frontera_pr import _conciliar_frontera
-from .nucleo import DECISIONES, MARKER, _ancestor, _binding, _clean, _commit, _entry, _gitdir, _idle, _link_modules, _location, _main_fresco, _reporte, _retirar_worktree, _seccion, git, line, metadata, receipt
+from .nucleo import DECISIONES, MARKER, _ancestor, _binding, _clean, _commit, _entry, _gitdir, _idle, _estado, _location, _main_fresco, _reporte, _retirar_worktree, _seccion, git, line, metadata, receipt
 from .transicion import transicionar
 
 
@@ -24,7 +24,7 @@ def _validar_base_consumidor(project: str, main: str) -> None:
     """Consumidores (D-12): los stubs siguen pasando la validación sin cambios."""
     import install
     for relative, expected in install.entries(install.modo(project)).items():
-        if _blob(project, main, relative) != expected.strip():
+        if not install.entrada_vigente(relative, _blob(project, main, relative), expected):
             raise ValueError(f"la entrada canónica debe estar commiteada en main: {relative}")
 
 
@@ -40,7 +40,7 @@ def _validar_base_auto_hospedada(project: str, base: str, main: str) -> None:
     """
     import install
     for relative, expected in install.entradas_plugins().items():
-        if _blob(project, base, relative) != expected.strip():
+        if not install.entrada_vigente(relative, _blob(project, base, relative), expected):
             raise ValueError(f"la entrada canónica debe estar commiteada en main: {relative}")
     for name in install.MODULOS_FUENTE:
         fuente = install.contenido_fuente(name)
@@ -198,7 +198,7 @@ def prepare(root: str, entry: dict) -> dict:
     gd = _gitdir(directory)
     assert gd is not None
     (gd / MARKER).write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n")
-    _link_modules(project, directory)
+    _estado(project, directory)
     return data
 
 

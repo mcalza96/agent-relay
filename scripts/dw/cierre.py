@@ -16,7 +16,7 @@ import shlex
 import subprocess
 import sys
 import time
-from .gate import _candados_borrados, _carga_1m, _clasificar_total, _comando_incremental, _correr_en_temporal, _forma_descubrimiento, _gate_base_de, _modulos_afectados, _previa_fusion, _registrar_gate, _registrar_total, _resumen_junit, _tres, _rojo_sin_fix, _stems_globales, _suite_vacia, _traer_revision, _via_sin_regate, GATES, gate
+from .gate import _candados_borrados, _carga_1m, _clasificar_total, _comando_incremental, _correr_en_temporal, _forma_descubrimiento, _gate_base_de, _modulos_afectados, _previa_fusion, _registrar_gate, _registrar_total, _resumen_junit, _tres, _rojo_sin_fix, _stems_globales, _suite_vacia, _traer_revision, _via_sin_regate, GATES, SOLO_TESTS, gate
 from .aprobaciones import exigir as _exigir_aprobacion, _registrar_candados_ok, _sesion_firma, MSJ_SIN_ROJO_CON_PEDIDO
 from .lineas import _borrar_rama_remota, _line_requests, _line_path, _revertir_integra, close_line, discard_line
 from .nucleo import SOLO_LECTURA, _ancestor, _binding, _clean, _commit, _detener, _entry, _gitdir, _id, _idle, _integrated, _manual, _retirar_worktree, _traer_main, close_command, git, lane, metadata, receipt, sync_main
@@ -76,7 +76,7 @@ def close_sin_merge(root: str, request_id: str, reporte: str, db_path: str) -> d
         raise ValueError("--reporte debe ser un archivo no vacío dentro de la carpeta de gestión")
     project, directory = entry["project"], entry["directory"]
     branch_ref = f"refs/heads/{entry['branch']}"
-    _idle(root, entry, db_path)
+    _idle(root, entry)
     # LINEA-REVERT: si el pedido está integrado en su línea, se saca revirtiendo
     # antes de retirar nada; el revert también cubre la pausa (mismo chokepoint).
     revertido = _revertir_integra(root, entry, "cerrado sin merge")
@@ -118,7 +118,7 @@ def rebase(root: str, request_id: str, db_path: str, mode: str | None = None) ->
             f"el pedido {request_id} está en la línea {entry['linea']}: no se reubica por pedido; "
             f"el PM lo integra con `{_contrato.HERRAMIENTA} integrar {root} --pedido {request_id}` y pone "
             f"la línea al día con `{_contrato.HERRAMIENTA} linea sincronizar {root} --linea {entry['linea']}`")
-    _idle(root, entry, db_path)
+    _idle(root, entry)
     directory, project = entry["directory"], entry["project"]
     if metadata(directory) != {key: entry[key] for key in ("id", "project", "branch", "base", "gestion", "directory")}:
         raise ValueError("metadata no coincide")
@@ -257,7 +257,7 @@ def close(root: str, request_id: str, integrated_sha: str, db_path: str, synchro
             import preview_process
             preview_process.stop(data["preview"])
         return data
-    _idle(root, entry, db_path)
+    _idle(root, entry)
     project = entry["project"]
     sha = _commit(project, integrated_sha)
     tip = _commit(project, data["commit"])
@@ -298,7 +298,7 @@ def close(root: str, request_id: str, integrated_sha: str, db_path: str, synchro
     if not _ancestor(project, sha, git(project, "rev-parse", "refs/heads/main")):
         raise ValueError(f"--integrado {sha[:12]} no está en main: usa un SHA de main que contenga "
                          "la entrega (el tip actual o un ancestro posterior al merge) y repite el cierre")
-    _idle(root, entry, db_path)
+    _idle(root, entry)
     if not _ancestor(project, sha, git(project, "rev-parse", "refs/heads/main")):
         raise ValueError("main cambió y --integrado ya no está en main; repite con el SHA actual")
     branch_ref = f"refs/heads/{entry['branch']}"
@@ -627,11 +627,10 @@ def _merge_pr(project: str, number: int, head, candados_ok: str | None = None, *
 
 
 def _exigir_rojo_registrado(data: dict, number: int) -> None:
-    """El PR debe traer el rojo de registrar-pr o la excepción declarada.
+    """El PR trae el rojo de registrar-pr o una excepción; `SOLO_TESTS` se acepta sola.
 
-    Cierre de la salvedad --sin-rojo (ROJO-EN-REGISTRO): sin rojo verde sobre
-    el head registrado (recibo `rojo`) y sin excepción (`sin_rojo` con motivo
-    y OK del dueño, igual que --candados-ok), no se mergea: re-registra.
+    El --sin-rojo manual exige la decisión del dueño en el CLI; la excepción
+    automática de tests no la pide. Sin una ni otra, re-registra.
     """
     if (data.get("rojo") or {}).get("head") == data.get("pr_head"):
         return
@@ -765,7 +764,7 @@ def mergear(root: str, request_id: str | None, pr: int | None, db_path: str,
                 if len(lineas) == 1 and None not in lineas:
                     return _mergear_linea(root, lineas.pop(), found, pr, db_path, candados_ok, head=head, merge_auto=merge_auto, _pedido=_pedido)
                 request_id = _pedido_de_pr(root, pr)
-            if (sin_rojo or "").strip():
+            if (sin_rojo or "").strip() and sin_rojo.strip() != SOLO_TESTS:
                 raise ValueError(MSJ_SIN_ROJO_CON_PEDIDO)
             entry = _entry(root, request_id)
             data = json.loads(receipt(root, request_id).read_text())
@@ -926,7 +925,7 @@ def descartar(root: str, request_id: str, motivo: str, db_path: str, detener: bo
     tip = _commit(project, data["commit"])
     if data["status"] == "delivered" and _ancestor(project, tip, git(project, "rev-parse", "refs/heads/main")):
         raise ValueError("el commit entregado ya está integrado en main: usa cerrar")
-    _idle(root, entry, db_path)
+    _idle(root, entry)
     _revertir_integra(root, entry, "cerrado sin merge")
     directory = entry["directory"]
     if Path(directory).exists():
@@ -956,5 +955,5 @@ def descartar_linea(root: str, name: str, motivo: str, db_path: str) -> dict:
     deliveries = _line_requests(root, name)
     for entry in deliveries:
         if entry.get("linea_integrada"):
-            _idle(root, _entry(root, entry["id"]), db_path)
+            _idle(root, _entry(root, entry["id"]))
     return discard_line(root, name, motivo)
