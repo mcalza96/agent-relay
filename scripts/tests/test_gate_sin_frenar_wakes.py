@@ -3,10 +3,10 @@
 
 FONDO-UNICO prohíbe dos jobs de fondo: el drenaje se separa con un hilo del
 mismo proceso, no con otro launchd. Mientras ese hilo vive, el hilo principal
-repite la fase 1 (barrido y despertares) cada `StartInterval`. Todo es unitario:
-el drenaje, el barrido y el despertar son dobles; ningún test lanza procesos.
+repite la fase 1 (barrido) cada `StartInterval`. El despertar ya no pasa por
+el fondo (DESPERTAR-POR-EVENTO). Todo es unitario: el drenaje y el barrido son
+dobles; ningún test lanza procesos.
 """
-import json
 import os
 import sys
 import tempfile
@@ -19,7 +19,6 @@ sys.path.insert(0, os.path.join(HERE, ".."))
 sys.path.insert(0, HERE)
 import barrido  # noqa: E402
 import barrido_lider  # noqa: E402
-import despertar  # noqa: E402
 import gate_cola  # noqa: E402
 import proyectos  # noqa: E402
 import umbrales  # noqa: E402
@@ -53,12 +52,6 @@ class GateSinFrenarWakesTest(unittest.TestCase):
                 os.environ.pop(clave, None)
             else:
                 os.environ[clave] = valor
-
-    def _marca(self, buzon):
-        ruta = os.path.join(self.root, barrido.MARCA_CORREO + buzon)
-        with open(ruta, "w", encoding="utf-8") as f:
-            f.write(json.dumps({"buzon": buzon, "ts": 1}) + "\n")
-        return ruta
 
     def test_drenaje_en_hilo_y_fase_1_se_repite(self):
         """Rojo sin el fix: hoy una suite de >2 vueltas deja pasar los wakes."""
@@ -108,56 +101,11 @@ class GateSinFrenarWakesTest(unittest.TestCase):
         for prohibido in ("subprocess", "Popen", "launchctl"):
             self.assertNotIn(prohibido, fuente)
 
-    def test_correo_durante_drenaje_despierta_antes_de_terminar(self):
-        """El correo escrito mientras corre una suite genera su wake ya."""
-        señal = threading.Event()
-        drenaje_vivo = threading.Event()
-        drenaje_vivo.set()
-        despertares = []
+    def test_excepcion_en_gate_no_tumba_la_fase_1(self):
         pasos = []
-
-        def falso_barrer(repo):
-            with self.cerrojo:
-                n = len(pasos) + 1
-                pasos.append(n)
-            if n == 2:
-                self._marca("PM-x")
-            # La fase 1 atiende la marca en este mismo proceso, como `barrer`.
-            barrido.atender_marcas_correo(self.root)
-            if n == 2:
-                señal.set()
-            return []
-
-        def falso_drenar(gestiones):
-            if not señal.wait(timeout=2):
-                raise AssertionError("no hubo segunda pasada durante el drenaje")
-            drenaje_vivo.clear()
-            return ["G-1"]
-
-        def falso_despertar(root, buzon):
-            despertares.append((buzon, drenaje_vivo.is_set()))
-            return 0, "woke"
-
-        with (mock.patch.object(umbrales, "barrido_intervalo_s", 0.01),
-              mock.patch.object(barrido, "barrer", side_effect=falso_barrer),
-              mock.patch.object(gate_cola, "drenar", side_effect=falso_drenar),
-              mock.patch.object(despertar, "debe_despertar", return_value=True),
-              mock.patch.object(despertar, "despertar", side_effect=falso_despertar)):
-            salidas = barrido.barrer_fondo(casa=self.casa)
-
-        self.assertIn(("PM-x", True), despertares,
-                      "el correo del drenaje despertó después de que terminara el gate")
-        self.assertGreaterEqual(len(pasos), 2)
-        self.assertTrue(any(s.startswith("gate: 1 drenados") for s in salidas))
-
-    def test_excepcion_en_gate_no_tumba_despertares(self):
-        self._marca("PM-y")
-        pasos = []
-        despertares = []
 
         def falso_barrer(repo):
             pasos.append(1)
-            barrido.atender_marcas_correo(self.root)
             return []
 
         def falso_drenar(gestiones):
@@ -165,15 +113,10 @@ class GateSinFrenarWakesTest(unittest.TestCase):
 
         with (mock.patch.object(umbrales, "barrido_intervalo_s", 0.01),
               mock.patch.object(barrido, "barrer", side_effect=falso_barrer),
-              mock.patch.object(gate_cola, "drenar", side_effect=falso_drenar),
-              mock.patch.object(despertar, "debe_despertar", return_value=True),
-              mock.patch.object(despertar, "despertar",
-                                side_effect=lambda root, buzon: despertares.append(buzon)
-                                or (0, "woke"))):
+              mock.patch.object(gate_cola, "drenar", side_effect=falso_drenar)):
             salidas = barrido.barrer_fondo(casa=self.casa)
 
         self.assertEqual(pasos, [1])
-        self.assertEqual(despertares, ["PM-y"])
         self.assertTrue(any("gate: error (gate roto)" in s for s in salidas))
         self.assertEqual(salidas[-1], "gate: 0 drenados")
 

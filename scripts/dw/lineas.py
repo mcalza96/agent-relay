@@ -620,11 +620,10 @@ def close_line(root: str, name: str, integrated_sha: str, db_path: str, synchron
             forzado=False, head=head)
 
 
-def prune_closed_remote_branches(root: str) -> dict:
-    """Borra ramas remotas integradas de líneas closed; nunca examina otras."""
-    import inbox
+def prune_closed_remote_branches(root: str, linea: str | None = None) -> dict:
+    """Borra ramas remotas integradas de líneas closed; con `linea`, solo la suya."""
     borradas, conservadas = [], []
-    for path in sorted((Path(root) / ".lineas").glob("*.json")):
+    for path in sorted((Path(root) / ".lineas").glob(f"{linea or '*'}.json")):
         try:
             ln = json.loads(path.read_text())
         except (OSError, ValueError):

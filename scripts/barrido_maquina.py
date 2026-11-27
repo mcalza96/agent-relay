@@ -42,8 +42,7 @@ def tiene_trabajo(repo: str, *, root: str | None = None, debe=None) -> bool:
 
     `despertar.debe_despertar` decide por buzón (sesión + no-leídos + no
     anunciados). Un buzón sin sesión registrada también cuenta: su correo
-    huérfano sigue necesitando el check y el archivo de esta pasada. Las marcas
-    `.correo-<PM>` del plugin cuentan como trabajo.
+    huérfano sigue necesitando el check y el archivo de esta pasada.
     """
     root = root if root is not None else wake_nucleo.mailbox_root(repo)
     debe = debe if debe is not None else despertar.debe_despertar
@@ -54,8 +53,6 @@ def tiene_trabajo(repo: str, *, root: str | None = None, debe=None) -> bool:
                 return True
         except (Exception, SystemExit):
             continue
-    if barrido.marcas_correo(root):
-        return True
     for pm in inbox.mailboxes(root):
         if pm in registros:
             continue

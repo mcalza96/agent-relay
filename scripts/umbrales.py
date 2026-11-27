@@ -39,6 +39,11 @@ MS_POR_SEG = 1000
 MS_POR_MIN = 60_000
 MIN_POR_HORA = 60
 
+# DESPERTAR-POR-EVENTO (dueño 2026-11-26, opción a): con el PM ocupado, el
+# proceso que nació con el mensaje vuelve a mirar cada tanto (el mismo paso de
+# los drivers claude/codex) hasta `dp_turno_sin_tokens_s`, y sale.
+despertar_poll_s = 20
+
 # BARRIDO-MAQUINA (decision del dueno 2026-11-24, "hazlo con tus recomendaciones";
 # P y minimo aprobados por el dueno 2026-11-26 05:3x): presupuesto `P` de una
 # pasada y piso por proyecto con trabajo. Del perfil medido en el ticket: una
