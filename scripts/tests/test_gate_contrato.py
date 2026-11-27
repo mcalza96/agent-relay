@@ -20,6 +20,8 @@ from pathlib import Path
 from unittest.mock import patch
 from xml.etree import ElementTree
 
+CANDADO_GLOBAL = True
+
 HERE = Path(__file__).resolve().parent
 SCRIPTS = HERE.parent
 sys.path.insert(0, str(SCRIPTS))
@@ -34,6 +36,7 @@ CASOS = {
     "afectados": "test_afectados",
     "compartidos": "test_compartidos",
     "rojo": "test_rojo",
+    "estado": "test_estado",
 }
 NUCLEO = (
     "scripts/dw/gate.py", "scripts/dw/rojo.py", "scripts/dw/cierre.py",
@@ -179,13 +182,45 @@ class ContratoEcoFalsoTest(unittest.TestCase):
             self.assertEqual(estado["estado"], "declarada")
             self.assertEqual(contrato.compartidos(tmp), {"config.txt"})
 
+    def preparar_repo_estado(self, destino):  # T1: git vive fuera del test
+        import dw.contrato as contrato
+        p = Path(destino) / "app"; p.mkdir()
+        (p / "vendor").mkdir(); (p / "vendor" / "v.txt").write_text("original\n")
+        (p / ".gitignore").write_text("vendor/\ncache/\n"); (p / "lock.txt").write_text("v1\n")
+        cfg = p / contrato.RUTA_RESERVA
+        cfg.write_text('[estado]\ndependencias = ["vendor"]\ncaches = ["cache"]\nclave = ["lock.txt"]\n')
+        g = lambda *a: subprocess.run(["git", "-C", str(p), *a], check=True, capture_output=True)
+        s = lambda: subprocess.run(["git", "-C", str(p), "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+        g("init", "-qb", "main"); g("add", ".")
+        c = ["-c", "user.name=F", "-c", "user.email=f@x", "commit", "-qm"]
+        g(*c, "base"); sha1 = s(); (p / "lock.txt").write_text("v2\n"); g("add", "."); g(*c, "v2"); sha2 = s()
+        return str(p), cfg, sha1, sha2
+
+    @lento('gate real con [estado]: clona, publica cachés con clave y no publica en rojo')
+    def test_estado(self):
+        import dw.gate as dw_gate
+        with tempfile.TemporaryDirectory() as tmp:
+            p, cfg, sha1, sha2 = self.preparar_repo_estado(tmp)
+            correr = lambda cmd, sha=sha1, **kw: dw_gate._correr_en_temporal(p, sha, cmd, **kw)[0]
+            codigo, _, visto = dw_gate._correr_en_temporal(
+                p, sha1, "sh -c 'test -f vendor/v.txt && mkdir -p cache && printf y > cache/y && printf m > vendor/v.txt'",
+                despues=lambda d: ((Path(d) / "vendor" / "v.txt").is_file(), (Path(d) / "vendor").is_symlink(),
+                                   (Path(d) / "vendor" / "v.txt").read_text(), (Path(p) / "vendor" / "v.txt").read_text()))
+            clon, simbolico, escrito, original = visto
+            self.assertEqual((codigo, clon, escrito, original), (0, True, "m", "original\n"))
+            if sys.platform == "darwin": self.assertFalse(simbolico)
+            for cmd, esperado, sha in (("sh -c 'test -f cache/y'", 0, sha1), ("sh -c 'test ! -f cache/y'", 0, sha2),
+                                       ("sh -c 'mkdir -p cache && printf z > cache/z && exit 1'", 1, sha1), ("sh -c 'test ! -f cache/z'", 0, sha1)):
+                self.assertEqual(bool(correr(cmd, sha)), bool(esperado))
+            cfg.write_text(""); self.assertEqual(correr("sh -c 'test ! -e vendor/v.txt'"), 0)
+
 
 class ContratoSinDeclararTest(unittest.TestCase):
     """Sin `junit` la matriz nombra la capacidad no declarada y qué se pierde.
 
-    El kit ya no tiene casos `pendiente`: las cinco capacidades tienen su caso
+    El kit ya no tiene casos `pendiente`: las seis capacidades tienen su caso
     real en `ContratoEcoFalsoTest` (cerrado por GATE-RESULTADO-UNICO,
-    GATE-FAIL-FAST y ROJO-POR-CONTRATO).
+    GATE-FAIL-FAST, ROJO-POR-CONTRATO y GATE-ESTADO-DECLARADO).
     """
 
     def _estado(self, capacidad):
@@ -254,6 +289,8 @@ class NucleoSinLenguajeTest(unittest.TestCase):
         for ruta in NUCLEO:
             fuente = (SCRIPTS.parent / ruta).read_text(encoding="utf-8")
             self.assertEqual(TOKEN.findall(fuente), [], ruta)
+        rutas = re.compile(r"node_modules|\.venv\b|tsbuildinfo|\.next\b")
+        for fuente in sorted((SCRIPTS / "dw").glob("*.py")): self.assertEqual(rutas.findall(fuente.read_text(encoding="utf-8")), [], str(fuente))
 
 
 if __name__ == "__main__":
