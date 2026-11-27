@@ -156,7 +156,7 @@ class AvisosCortosTest(unittest.TestCase):
         for epic, ticket, celdas in filas:
             estado["vigilancia"][ticket] = {
                 "epic": epic, "hash": "|".join(celdas),
-                "visto": HOY.timestamp() - 40 * 60, "po": False, "claude": False}
+                "visto": HOY.timestamp() - 40 * 60, "po": False, "tecnica": False}
         vistos = []
 
         def corrida():
@@ -165,7 +165,7 @@ class AvisosCortosTest(unittest.TestCase):
                               or f"M-{len(vistos)}"), \
                     patch.object(inbox, "quieto_en_linea", return_value=""), \
                     patch.object(inbox.umbrales, "leer",
-                                 return_value={"dp_stop_min": 30, "dp_po_claude_min": 60}):
+                                 return_value={"dp_stop_min": 30, "dp_po_tecnica_min": 60}):
                 return inbox._vigilancia(str(self.root), str(self.gestion), HOY, estado, filas)
 
         def al_po():
@@ -180,7 +180,7 @@ class AvisosCortosTest(unittest.TestCase):
         celdas = self._fila("T-3", "STOP: viejo")
         estado["vigilancia"]["T-3"] = {
             "epic": "epic-A", "hash": "|".join(celdas[2]),
-            "visto": HOY.timestamp() - 40 * 60, "po": False, "claude": False}
+            "visto": HOY.timestamp() - 40 * 60, "po": False, "tecnica": False}
         filas.append(celdas)
         corrida()
         self.assertEqual(len(al_po()), 3)
