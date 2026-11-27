@@ -136,10 +136,9 @@ def _archived_max(root: str, pm: str) -> int:
 
 
 def mailbox_arg(arg: str, create: bool = False) -> str:
-    """The mailbox for a CLI argument: the repo (its .scrum.toml names the mailbox) or the folder.
+    """The mailbox for a CLI argument: the repo (its .scrum.toml names it) or the folder.
 
-    A wrong path must fail, never read as an empty mailbox: on 2026-11-05 `read <repo> PO` answered
-    «no unread messages» while the PO had mail in gestion/inbox.
+    A wrong path must fail, never read as an empty mailbox (2026-11-05).
     """
     arg = os.path.abspath(arg)
     if gestion and os.path.exists(os.path.join(arg, ".git")):
@@ -150,11 +149,9 @@ def mailbox_arg(arg: str, create: bool = False) -> str:
 
 
 def ensure_mailbox(folder: str) -> None:
-    """Create a missing mailbox folder only if it is the one its repo's .scrum.toml names.
+    """Create a missing folder only if its repo's .scrum.toml names it.
 
-    A stale path (a long-running service, a plist, a prompt from before a move) would otherwise
-    recreate the old folder and leave an orphan mailbox nobody reads: on 2026-11-05 it happened
-    twice, at the repo root in the morning and in portafolio/gestion/ after the move at 12:54.
+    A stale path would recreate an orphan mailbox nobody reads (2026-11-05).
     """
     folder = os.path.abspath(folder)
     if os.path.isdir(folder):
@@ -166,11 +163,10 @@ def ensure_mailbox(folder: str) -> None:
 
 
 def pause(root: str) -> dict | None:
-    """The pause in force, or None. `inbox/.pausa` holds `<owner PM> <ticket> [why]` on its first
-    line. While it exists nobody launches devs or nudges PMs except the owner's, and the sweep keeps
-    running: it is what notices the owner stopped. An empty file is a pause without owner, which the
-    sweep reports to the PO. 2026-11-05: ORDEN-5 paused by bootout of the sweep; PM-calidad stopped
-    with the pause on and nobody noticed for an hour."""
+    """The pause in force, or None: `inbox/.pausa` = `<owner PM> <ticket> [why]`.
+
+    Only the owner's devs/nudges run; the sweep keeps running to notice the owner stopped.
+    """
     try:
         with open(os.path.join(root, ".pausa"), encoding="utf-8") as f:
             words = (f.readline().split() + [None, None])[:2]
@@ -181,10 +177,9 @@ def pause(root: str) -> dict | None:
 
 
 def named_mailbox(path: str) -> str | None:
-    """The mailbox that the .scrum.toml of the repo holding path names, even if path is gone.
+    """The mailbox named by the .scrum.toml of the repo holding path, even if gone.
 
-    A path from before a move (portafolio/gestion/inbox) still names today's mailbox through its
-    repo; None outside a repo or without gestion.py.
+    None outside a repo or without gestion.py.
     """
     repo = os.path.abspath(path)
     while not os.path.isdir(repo):
@@ -307,10 +302,9 @@ _TITULO_PM = re.compile(r"^\s*(PO|PM-[\w.-]+)")
 
 
 def _titulo_sesion(root: str, sesion: str, db_path: str | None = None) -> str | None:
-    """El buzón que la sesión reclama por el título que entrega el puerto, o None.
+    """El buzón que la sesión reclama por su título, o None.
 
-    Solo cuenta si nombra un buzón gestionado (`PM-*`, `PO`, con sufijos como
-    `PM-auditoria (relevo)`). Sin puerto que conozca la sesión, None.
+    Solo cuenta si nombra un buzón gestionado (`PM-*`, `PO`).
     """
     titulo = None
     for s in _sesiones_puerto(root):
@@ -718,11 +712,7 @@ TICKET_RE = re.compile(r"([A-Za-z0-9]+(?:-[A-Za-z0-9]+)*)")
 
 
 def _dev_buzon_vivo(root: str, buzon: str) -> bool:
-    """Verifica que un pedido vigente tenga una sesión activa para este buzón.
-
-    Lo que antes se deducía de la base lo entrega ahora `sesiones` y `estado`
-    del puerto; el núcleo no abre ninguna base.
-    """
+    """Pedido vigente con sesión activa para este buzón, según `sesiones`/`estado` del puerto."""
     terminales = FINAL | {"finished", "verified"}  # legados sin recibo real
     procesados = devs_procesados(root)
     sesiones = _sesiones_puerto(root)
@@ -774,10 +764,9 @@ def _lineas_wakes(root: str, corte: datetime.datetime | None = None) -> list[tup
 
 
 def _sesion_registrada(root: str, pm: str) -> str | None:
-    """Id de sesion del buzon en `.pm-sessions.json` (cualquier harness), o None.
+    """Id de sesión del buzón en el registro (cualquier harness), o None.
 
-    Sin sesion registrada = sin sesion, distinto de atasco. No exige elegibilidad
-    de checkout: el diagnostico mide actividad, no vigencia.
+    Sin registro es «sin sesión», no atasco: mide actividad, no vigencia.
     """
     try:
         entrada = pm_sessions.registry(root).get(pm)
@@ -830,6 +819,21 @@ def resumen_wake(root: str, pm: str) -> str | None:
     return " ".join(partes) if partes else None
 
 
+def _despertar_falla(ultimo: str | None) -> bool:
+    """La última línea del buzón en `.wakes.log` es un despertar que no entregó."""
+    p = (ultimo or "").split()
+    return p[4:6] == ["wake", "failed"] or p[4:5] == ["skipped:"]
+
+
+def _min_desde(enviado: str, today: datetime.datetime) -> float:
+    """Minutos desde el sello `YYYY-MM-DD HH:MM -0300` de un mensaje; 0 si no se lee."""
+    try:
+        t = datetime.datetime.strptime(enviado.strip(), "%Y-%m-%d %H:%M %z")
+    except ValueError:
+        return 0.0
+    return (today - t).total_seconds() / 60
+
+
 def _diagnostico_buzon(root: str, pm: str, noleidos: list[Message], lineas: list, sid: str | None,
                        today: datetime.datetime, pendientes: list[tuple[str, Message]] | None = None) -> tuple[str, str | None]:
     """(linea, flag de ATASCO o None) del buzon: inactividad + 3 wakes, o
@@ -873,6 +877,11 @@ def _diagnostico_buzon(root: str, pm: str, noleidos: list[Message], lineas: list
         detalle = ", ".join(f"{mid} en {conteos[mid]} wakes" for mid in topados)
         veredicto = f"ATASCO (reenvíos sin ack: {detalle}; supera tope {u['dp_tope_reenvios']})"
         flag = f"{pm}: ATASCO reenvíos sin ack ({detalle})"
+    elif noleidos and _despertar_falla(ultimo) and _min_desde(noleidos[0].sent, today) > u["dp_atasco_min"]:
+        # DESPERTAR-FALLA: 1048 «wake failed» seguidos (23→26-11) con 66 sin leer
+        # daban «sin atasco»: un despertar que no entrega no cuenta como wake.
+        veredicto = f"ATASCO (el despertar falla: {ultimo})"
+        flag = f"{pm}: ATASCO el despertar falla y hay {len(noleidos)} sin leer desde {noleidos[0].sent}"
     elif sid is None:
         veredicto, flag = "sin sesion", None
     elif inactiva and repetidos:
@@ -1002,9 +1011,7 @@ def _vigilancia(root: str, gestion: str, today: datetime.datetime, estado: dict,
 def _devs_corriendo(root: str, db=None) -> dict:
     """pm -> [tickets] con dev vivo: puerto ocupado o proceso en su worktree.
 
-    LINEA-QUIETA-DEV-VIVO: el puerto dice 'inactiva' mientras el `run` sigue vivo.
-    La vida del proceso sale del registro existente (`wake_nucleo`, una lectura
-    de lsof por el directory del pedido): sin `ps` nuevo y sin tocar `lanzar.py`.
+    LINEA-QUIETA-DEV-VIVO: `inactiva` con el `run` vivo; la vida sale de `wake_nucleo`.
     """
     import wake_nucleo  # diferido: wake_nucleo importa inbox
     corriendo: dict = {}
@@ -1131,11 +1138,9 @@ def _lineas_abiertas(root: str) -> list[dict]:
 
 
 def _pms_libres(root: str, db) -> list[str]:
-    """PMs que pueden lanzar: sin tope por PM (dueño 2026-11-23, CUPO-REAL).
+    """PMs que pueden lanzar: sin tope por PM (CUPO-REAL); solo MAX_GLOBAL.
 
-    El único tope es MAX_GLOBAL (lo miran `lanzables` y el lanzador). Ni PR
-    abierto (PM-SIGUE-CON-PR, 2026-11-20) ni dev corriendo ocupan: con el PR
-    en revisión se congela la línea, no el trabajo.
+    Ni PR abierto ni dev corriendo ocupan: se congela la línea, no el trabajo.
     """
     return sorted(pm for pm in mailboxes(root)
                   if pm != roles.po(root) and pm_sessions.managed(pm))
@@ -1246,10 +1251,7 @@ def _oportunidades(root: str, gestion: str, today: datetime.datetime, db, estado
 
 
 def _corte_arranque(estado: dict, today: datetime.datetime) -> datetime.datetime:
-    """R5 (fix 1): el corte es el momento de la primera corrida, guardado
-    como estado (`corte_arranque` en `.check-estado.json`). Sin estado previo
-    la primera corrida lo fija a su propio momento: todo lo previo queda bajo
-    el corte y la primera no escala nada. Valor ilegible: se refija a hoy."""
+    """Corte = primera corrida guardada en el estado; sin estado, la fija hoy."""
     raw = estado.get("corte_arranque") if isinstance(estado, dict) else None
     if isinstance(raw, str):
         try:
@@ -1404,8 +1406,7 @@ def alarma_fondo(root: str, hoy: datetime.datetime | None = None,
                  casa: str | None = None, enviar=None) -> list[str]:
     """FLAG si no hubo pasada en 3 × StartInterval; un [bloqueo] por caída.
 
-    La marca vive en el mismo estado del fondo: evita un bloqueo por check y
-    una pasada nueva la borra para que la caída siguiente avise de nuevo.
+    La marca vive en el estado del fondo y una pasada nueva la borra.
     """
     ahora = (hoy or datetime.datetime.now().astimezone()).timestamp()
     datos = proyectos._leer_estado(casa)
@@ -1445,6 +1446,8 @@ def check(root: str, max_hours: float, today: datetime.datetime | None = None) -
                 flags.append(f"{pm}: {m.id} from {m.sender} unread for {age:.0f} h")
     flags.extend(proyectos.sin_registro(root, today))
     flags.extend(alarma_fondo(root, hoy=today))
+    import servicio_fresco  # diferido: servicio_fresco importa inbox
+    flags.extend(servicio_fresco.alarma_servicio())
     return flags
 
 

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import datetime
 import fcntl
+import glob
 import importlib.util as _ilu
 import json
 import os
@@ -142,6 +143,49 @@ _detalle_spec = _ilu.spec_from_file_location(
     os.path.join(os.path.dirname(os.path.abspath(__file__)), "detalle_sesion.py"))
 _detalle_mod = _ilu.module_from_spec(_detalle_spec)
 _detalle_spec.loader.exec_module(_detalle_mod)
+# HARNESS-FRESCO: capacidad opcional de servicio de vida larga. `tabla`,
+# `ejecutar` y `binario` son dobles para los candados (sin procesos reales).
+def _servicio_vivo(tabla=None):
+    """(pid, archivos) del `serve --service` vivo, o None."""
+    if isinstance(tabla, dict):
+        t = tabla
+    else:
+        lineas = (tabla if tabla is not None else subprocess.run(
+            ["ps", "-A", "-o", "pid=,ppid=,command="], capture_output=True, text=True).stdout.splitlines())
+        t = {}
+        for ln in lineas:
+            p = ln.split(None, 2)
+            if len(p) == 3:
+                try:
+                    t[int(p[0])] = (int(p[1]), p[2])
+                except ValueError:
+                    pass
+    pid = next((p for p, (_, cmd) in sorted(t.items())
+                if puerto._base_ejecutable(cmd) in _EJECUTABLES
+                and "serve" in cmd.split() and "--service" in cmd.split()), None)
+    if pid is None:
+        return None
+    base = os.path.dirname(os.path.abspath(__file__))
+    archivos = [os.path.join(base, "inbox.js")]
+    archivos += sorted(glob.glob(os.path.join(os.path.dirname(base), "lib", "*.js")))
+    return (pid, [a for a in archivos if os.path.isfile(a)])
+
+
+def _servicio_reiniciar(ejecutar=None, binario=None):
+    """`opencode service restart`; un solo reinicio."""
+    cmd = [binario or _bin(), "service", "restart"]
+    if ejecutar is None:
+        r = subprocess.run(cmd, capture_output=True, text=True)
+        rc, salida = r.returncode, (r.stderr or r.stdout or "")
+    else:
+        rc, salida = ejecutar(cmd)
+    if rc != 0:
+        raise RuntimeError((salida or f"exit {rc}").strip())
+    return True
+
+
+servicio = _servicio_vivo
+reiniciar_servicio = _servicio_reiniciar
 
 def _relevos_acreditados(root: str) -> dict:
     """{id_viejo: buzon} de relevos anotados en `.wakes.log`.

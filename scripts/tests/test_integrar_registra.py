@@ -252,7 +252,7 @@ class RegistroSinRegateTest(Fixture):
              patch.object(dw_registro, "_pr_registration", return_value=observado), \
              patch.object(dw_registro, "git", return_value=""), \
              patch.object(dw_registro, "_traer_revision", return_value=None), \
-             patch.object(dw_registro, "_exigir_adapters_en_files", return_value=False), \
+             patch.object(dw_registro, "_cambia_matriz_harness", return_value=False), \
              patch.object(dw_registro, "_rechazo_congela", return_value=None), \
              patch.object(dw_registro, "_ancestor", return_value=True), \
              patch.object(dw_registro, "_solapado_con_otro_pr", return_value=None), \

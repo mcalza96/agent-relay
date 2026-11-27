@@ -29,6 +29,7 @@ import argparse
 import os
 import sys
 import time
+import tomllib
 import unittest
 import xml.etree.ElementTree as ET
 
@@ -132,14 +133,14 @@ def _suite(resto: list) -> tuple:
     return cargador.loadTestsFromNames([a for a in resto if a not in banderas]), banderas
 
 
-def _correr(argv: list) -> int:
+def _correr(argv: list, suite=None) -> int:
     parser = argparse.ArgumentParser(prog="python_unittest correr")
     parser.add_argument("--junit", required=True, help="ruta del XML a escribir")
     parser.add_argument("resto", nargs=argparse.REMAINDER)
     args = parser.parse_args(argv)
     sys.path.insert(0, os.getcwd())  # igual que `python3 -m unittest`: el cwd es raíz de imports
     resto = args.resto[1:] if args.resto and args.resto[0] == "--" else args.resto
-    suite, banderas = _suite(resto)
+    suite, banderas = (suite, []) if suite is not None else _suite(resto)
     verbosidad = 2 if "-v" in banderas else (0 if "-q" in banderas else 1)
     resultado = unittest.TextTestRunner(stream=sys.stdout, verbosity=verbosidad,
                                         resultclass=_Resultado).run(suite)
@@ -149,13 +150,52 @@ def _correr(argv: list) -> int:
     return 0 if resultado.wasSuccessful() else 1
 
 
+def _junit_de_config(raiz: str) -> str | None:
+    """La ruta del JUnit del contrato; la lee el adaptador, no el núcleo."""
+    for nombre in (".scrum.toml", "scrum.toml"):
+        try:
+            with open(os.path.join(raiz, nombre), "rb") as f:
+                datos = tomllib.load(f)
+        except (OSError, tomllib.TOMLDecodeError):
+            continue
+        tabla = datos.get("project")
+        if isinstance(tabla, dict):
+            datos = {**tabla, **datos}
+        return datos.get("junit") or None
+    return None
+
+
+def _rojo(rutas: list) -> int:
+    """`rojo {tests}`: corre los tests del PR sobre la base y deja el JUnit del contrato."""
+    junit = _junit_de_config(os.getcwd())
+    if junit is None:
+        print("rojo: junit no declarado en .scrum.toml", file=sys.stderr)
+        return 2
+    # Mismo descubrimiento que `python3 -m unittest`: el cwd es raíz de imports,
+    # y los subprocesos heredan la ruta (lo que antes armaba `dw.rojo._argv_rojo`).
+    os.environ["PYTHONPATH"] = os.pathsep.join(
+        [p for p in [os.getcwd(), os.environ.get("PYTHONPATH", "")] if p])
+    # ROJO-COMO-DISCOVER: cada test se carga como lo carga el gate canónico
+    # (`discover -s <su carpeta>`), no como `scripts.tests.X`: el paquete
+    # ejecutaría `tests/__init__.py`, que el gate nunca importa (M-4287).
+    cargador = unittest.TestLoader()
+    suite = unittest.TestSuite(cargador.discover(os.path.dirname(r) or ".", os.path.basename(r))
+                               for r in rutas)
+    return _correr(["--junit", junit], suite)
+
+
 def _main(argv=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
-    if not argv or argv[0] != "correr":
+    if not argv:
         print("uso: python_unittest.py correr --junit RUTA -- discover -s DIR | modulos...",
               file=sys.stderr)
         return 2
-    return _correr(argv[1:])
+    if argv[0] == "correr":
+        return _correr(argv[1:])
+    if argv[0] == "rojo":
+        return _rojo(argv[1:])
+    print("uso: python_unittest.py correr ... | rojo {tests}", file=sys.stderr)
+    return 2
 
 
 if __name__ == "__main__":
