@@ -1125,8 +1125,14 @@ def _cupo_ocioso(root: str, gestion: str, today: datetime.datetime, estado: dict
 OPO_TERMINAL = ("closed", "dropped", "descartado", "fusionado")
 
 
+def _linea_activa(ln: dict) -> bool:
+    """Único predicado: `_linea_en_main` es None ⇒ activa (o duda, fail-closed)."""
+    return _linea_en_main(ln.get("project") or "", ln.get("branch") or "",
+                          ln.get("base")) is None
+
+
 def _lineas_abiertas(root: str) -> list[dict]:
-    """Lineas con `status` open de `.lineas/*.json` (las que el PM aun no cierra)."""
+    """Líneas activas de `.lineas/*.json`, según su rama contra origin/main."""
     try:
         rutas = sorted(glob.glob(os.path.join(root, ".lineas", "*.json")))
     except OSError:
@@ -1138,8 +1144,7 @@ def _lineas_abiertas(root: str) -> list[dict]:
                 datos = json.load(f)
         except (OSError, ValueError):
             continue
-        if (isinstance(datos, dict) and datos.get("status", "open") == "open"
-                and datos.get("branch")):
+        if isinstance(datos, dict) and datos.get("branch") and _linea_activa(datos):
             lineas.append(datos)
     return lineas
 
@@ -1180,15 +1185,19 @@ def _edad_fila(celdas: list[str], today: datetime.datetime) -> float | None:
 
 
 def _linea_en_main(project: str, branch: str, base: str | None) -> str | None:
-    """SHA del main local si el head ya está ahí (sin fetch); un main atrasado
-    solo retrasa el aviso. Sin trabajo propio (head == base), None."""
+    """SHA de main si el head ya está ahí; None si activo, '' si la rama no existe."""
     if not project or not branch:
         return None
     try:
-        head = subprocess.run(["git", "-C", project, "rev-parse", branch],
-                              capture_output=True, text=True).stdout.strip()
-        if not head or (base and head == base):
-            return None
+        rama = subprocess.run(["git", "-C", project, "rev-parse", "--verify", branch],
+                              capture_output=True, text=True)
+        if rama.returncode:
+            return ""  # rama retirada: no está activa, aunque quede el registro
+        head = rama.stdout.strip()
+        if not head:
+            return ""
+        if base and head == base:
+            return None  # recién abierta: activa sin commits propios
         main = None
         for ref in ("refs/heads/main", "refs/remotes/origin/main"):
             r = subprocess.run(["git", "-C", project, "rev-parse", ref],

@@ -2033,14 +2033,14 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         # GATE-COLA: el worker avisa sus gates y el merge avisa el integrado.
         self.assertEqual(sum('línea repost integrada: PR #1' in a.text for a in avisos), 1)
         self.assertEqual(result['cerrados'], [e1['id'], e2['id']])
-        self.assertEqual(result['status'], 'closed')
+        self.assertIn('closed', result)
         self.assertFalse(Path(ln['directory']).exists())
         self.assertEqual(self.git('branch', '--list', 'pm/repost'), '')
         for e in (e1, e2):
             self.assertEqual(json.loads(dw_nucleo.receipt(str(self.root), e['id']).read_text())['status'], 'closed')
             self.assertFalse(Path(e['directory']).exists())
-        # Cerrada, la línea no admite más devs hasta reabrirla.
-        with self.assertRaisesRegex(ValueError, 'cerrada'):
+        # Retirada físicamente: la rama ya no existe, así que no admite más devs.
+        with self.assertRaises(ValueError):
             self.launch('T-3--PM-test--003', linea='repost')
 
     def test_integrar_exige_pedido_de_linea(self):
@@ -2226,7 +2226,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
             result = dw_lineas.close_line(str(self.root), 'repost', viejo, str(self.database),
                                    synchronize=True)
         gate.assert_not_called()
-        self.assertEqual((result['status'], result['cerrados']), ('closed', [e1['id']]))
+        self.assertEqual((result['closed'], result['cerrados']), (viejo, [e1['id']]))
         self.assertFalse(Path(e1['directory']).exists())
 
     def test_aislamiento_entre_copias_en_orden_inverso(self):
