@@ -57,8 +57,13 @@ async function quien(
   }
 }
 
-const idSesion = (e: any): string | undefined =>
-  [e?.sessionId, e?.session_id].find(x => typeof x === 'string' && x) as string | undefined
+// El evento puede no traer id (session.start, classic.SessionStart): cae a la
+// variable CLAUDE_CODE_SESSION_ID del entorno de la sesión.
+async function idSesion($: any, e: any): Promise<string | undefined> {
+  const delEvento = [e?.sessionId, e?.session_id].find(x => typeof x === 'string' && x)
+  if (delEvento) return delEvento as string
+  return (await $.env.get('CLAUDE_CODE_SESSION_ID'))?.trim() || undefined
+}
 
 export const register: Register = on => {
   on('turn.start', async ($, e, next) => {
@@ -80,7 +85,7 @@ export const register: Register = on => {
     const r = (await next(e)) ?? {}
     const argv = await argvDe($)
     if (!argv) return r
-    const q = await quien($, argv, e.cwd.replace(/[\\/]+$/, ''), idSesion(e))
+    const q = await quien($, argv, e.cwd.replace(/[\\/]+$/, ''), await idSesion($, e))
     if (!q?.buzon) {
       $.ui.status(q ? 'buzón: sin buzón resuelto' : 'buzón: relay quien falló')
       return r
@@ -100,7 +105,7 @@ export const register: Register = on => {
       return next(e)
     }
 
-    const q = await quien($, argv, e.cwd.replace(/[\\/]+$/, ''), idSesion(e))
+    const q = await quien($, argv, e.cwd.replace(/[\\/]+$/, ''), await idSesion($, e))
     if (!q?.buzon) {
       $.ui.status(q ? 'buzón: sin buzón resuelto' : 'buzón: relay quien falló')
       return next(e)
