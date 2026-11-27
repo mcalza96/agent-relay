@@ -35,7 +35,6 @@ class MejoraTests(unittest.TestCase):
 1 segundo-plano: CIEGO (falta inbox/.bloqueos.log)
 2 guard-otras-reglas: CIEGO (falta inbox/.bloqueos.log)
 3 gate: CIEGO (falta .sesiones/gates.jsonl)
-5 tick: CIEGO (falta inbox/.lanzar/tick.log)
 6 vigilante: CIEGO (falta inbox/.vigilante-turnos.log)
 7 reap-sweep: CIEGO (falta .sesiones/reap.jsonl)
 8 zombis: CIEGO (falta inbox/.zombis-pty.log)

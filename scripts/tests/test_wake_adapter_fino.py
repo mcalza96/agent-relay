@@ -24,6 +24,7 @@ import unittest
 from unittest import mock
 
 from integracion import salta_en_rapido
+from worktree_fixture import lento  # noqa: E402
 
 HERE = os.path.dirname(__file__)
 SCRIPTS = os.path.join(HERE, "..")
@@ -217,6 +218,19 @@ class DeteccionComunTest(unittest.TestCase):
         out = self.detectar()
         self.assertEqual(len(out), 1, out)
         self.assertIn("T-6 terminó sin entregar", self.avisos()[0])
+
+    @lento("sqlite real del puerto opencode, como el resto de la clase")
+    def test_eof_del_drenador_cita_el_job_fresco_sin_esperarlo(self):
+        # FONDO-A-EVENTOS decisión (b): el EOF del drenador no espera la suite
+        # (no hay reloj que vuelva a mirar); avisa y cita el job pendiente.
+        self.dev("ses_job", ticket="T-6")
+        self.launch("ses_job", "sh_fino", 60_000)
+        ses = [{"id": "ses_job", "buzon": "PM-x", "ticket": "T-6"}]
+        out = wake_nucleo.detectar_terminados(self.h(), self.root, candidatas={"ses_job"},
+                                              sesiones=ses, esperar_job=False)
+        self.assertEqual(len(out), 1, out)
+        self.assertIn("Job sh_fino sin cierre", self.avisos()[0])
+        self.assertIn("el dev terminó sin esperarlo", self.avisos()[0])
 
     def test_ventana_y_registro_antes_de_historial(self):
         # Propiedad de FILTRO sobre la ruta común: noticia vieja (25 h) y sesión
