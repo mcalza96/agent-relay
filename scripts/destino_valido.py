@@ -32,12 +32,17 @@ def sesion_de(entrada) -> str | None:
     return None
 
 
-def nombres_validos(root: str, registros: dict) -> set[str]:
-    """Buzones escribibles: roles, sesiones registradas y devs con pedido vivo."""
+def nombres_validos(root: str, registros: dict, *, devs: bool = True) -> set[str]:
+    """Buzones escribibles: roles, sesiones registradas y devs con pedido vivo.
+
+    `devs=False` omite los devs: cada uno consulta el puerto, y con decenas de
+    buzones `dev-*` un `send` a un PM tardaba minutos (2026-11-26 22:3x)."""
     import inbox
     validos = {roles.PO_POR_DEFECTO, roles.po(root), roles.tecnica(root),
                al_dueno.asistente(root)}
     validos.update(pm for pm, e in registros.items() if sesion_de(e))
+    if not devs:
+        return validos
     for buzon in inbox.mailboxes(root):
         if buzon.startswith("dev-") and inbox._dev_buzon_vivo(root, buzon):
             validos.add(buzon)
@@ -82,11 +87,10 @@ def validar_cli(root: str, to: str) -> None:
             raise ValueError("dev terminado: usa inbox.py lanzar")
         return
     registros = registro(root)
-    validos = nombres_validos(root, registros)
-    if to in validos or to.startswith("PM-"):
+    if to.startswith("PM-") or to in nombres_validos(root, registros, devs=False):
         return
     # Sin registro no hay manera de distinguir un buzón propio legítimo de un
     # fantasma: conserva los buzones libres de siempre, menos los alias de rol.
     if not registros and not alias_de_rol(to, root):
         return
-    raise error(to, validos)
+    raise error(to, nombres_validos(root, registros))  # los devs, solo para sugerir

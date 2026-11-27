@@ -66,6 +66,18 @@ class SendDestinoValidoTest(unittest.TestCase):
         self.assertEqual((code, err), (0, ""))
         self.assertEqual([m.sender for m in inbox.messages(self.root, "dev-X-1")], ["PM-x"])
 
+    def test_send_a_pm_o_rol_no_consulta_ningun_dev(self):
+        """Rojo sin el fix: con 49 buzones dev-* cada send a un PM consultaba el
+        puerto por cada uno y tardaba minutos (2026-11-26 22:3x)."""
+        self.registrar({"PM-urgencias": {"id": "ses-pm"}})
+        for i in range(3):
+            open(os.path.join(self.root, f"dev-T-{i}.md"), "w").close()
+        prohibido = AssertionError("send a un PM/rol no debe consultar devs")
+        with mock.patch.object(inbox, "_dev_buzon_vivo", side_effect=prohibido):
+            for to in ("PM-urgencias", "PO"):
+                with self.subTest(to=to):
+                    self.assertEqual(self.cli(to), (0, ""))
+
     def test_sin_pedido_vivo_el_dev_se_rechaza(self):
         code, err = self.cli("dev-X-1")
         self.assertNotEqual(code, 0)
