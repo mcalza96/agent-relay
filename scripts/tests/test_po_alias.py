@@ -20,7 +20,7 @@ class PoAliasTest(unittest.TestCase):
         self.addCleanup(__import__("shutil").rmtree, tmp, True)
         if config is not None:
             os.makedirs(os.path.join(tmp, ".agent-relay"))
-            with open(os.path.join(tmp, ".agent-relay", "config.toml"), "w") as f:
+            with open(os.path.join(tmp, ".agent-relay", "proyecto.toml"), "w") as f:
                 f.write(config)
         root = os.path.join(tmp, "inbox")
         os.makedirs(root)

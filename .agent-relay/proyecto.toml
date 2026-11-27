@@ -1,0 +1,30 @@
+# Config única del PROYECTO (versionada, enmienda 19:4x). La abre SOLO
+# `scripts/dw/contrato.py`; `roles.py` lee `[roles]` del dict que devuelve
+# `contrato.leer`. Ni IDs de sesión ni buzones ni rutas absolutas: los buzones
+# siguen siendo dato de instalación (M-1511) y la ruta de la gestión vive en
+# `.scrum.toml`. `.agent-relay/config.toml` ya no se crea ni se lee.
+
+gate = "python3 adapters/gate/python_unittest.py correr --junit reports/junit.xml -- discover -s scripts/tests"
+junit = "reports/junit.xml"
+merge_autoriza = ["po", "tecnica"]
+
+[roles.po]
+harness = "codex"
+modelo = "gpt-6.2-sol"
+acciones = ["aprobar:po", "asignar"]
+
+[roles.tecnica]
+harness = "claude"
+acciones = ["aprobar:tecnica", "mergear", "cerrar"]
+
+[roles.pm]
+harness = "codex"
+modelo = "gpt-6-luna"
+acciones = ["asignar"]
+
+[roles.dev]
+harness = "opencode"
+modelo = "gpt-6-luna"
+
+[roles.dueno]
+acciones = ["sin-rojo", "candados-ok"]
