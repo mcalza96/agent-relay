@@ -113,15 +113,28 @@ def init_desde_plantilla(project):
     return sha
 
 
+def _bajo_temporal(project):
+    """¿El proyecto vive bajo el temporal del test y no es un checkout operativo?"""
+    try:
+        return Path(project).resolve().is_relative_to(Path(tempfile.gettempdir()).resolve())
+    except (OSError, ValueError):
+        return False
+
+
 def cleanup(project):
     crudo=Path(project)
     project=crudo.resolve()
-    r=subprocess.run(['git','-C',str(project),'worktree','list','--porcelain'],capture_output=True,text=True)
-    for line in r.stdout.splitlines():
-        if line.startswith('worktree ') and Path(line[9:]).resolve()!=project:
-            subprocess.run(['git','-C',str(project),'worktree','unlock',line[9:]],capture_output=True)
-            subprocess.run(['git','-C',str(project),'worktree','remove','--force',line[9:]],capture_output=True)
     container=project.parent/'.scrum-worktrees'/project.name
+    if _bajo_temporal(project):
+        # Los worktrees del fixture viven bajo `container`, dentro del temporal:
+        # los borra el filesystem, sin lanzar git ni desregistrarlos (candado 3).
+        if container.exists(): shutil.rmtree(container, ignore_errors=True)
+    else:
+        r=subprocess.run(['git','-C',str(project),'worktree','list','--porcelain'],capture_output=True,text=True)
+        for line in r.stdout.splitlines():
+            if line.startswith('worktree ') and Path(line[9:]).resolve()!=project:
+                subprocess.run(['git','-C',str(project),'worktree','unlock',line[9:]],capture_output=True)
+                subprocess.run(['git','-C',str(project),'worktree','remove','--force',line[9:]],capture_output=True)
     if container.exists(): shutil.rmtree(container)
     # El bare propio de la copia (init e init_desde_plantilla lo dejan como
     # hermano `<nombre>-origin.git`): también es de la prueba.
@@ -129,6 +142,12 @@ def cleanup(project):
                       project.parent / f'{project.name}-origin.git'):
         if candidato.name.endswith('-origin.git') and candidato.exists():
             shutil.rmtree(candidato, ignore_errors=True)
+
+
+def crear_worktree(project, directorio, rama, base):
+    """Crea un worktree del fixture por el helper git del núcleo (regla T1)."""
+    from dw import nucleo as dw_nucleo
+    dw_nucleo.git(str(project), 'worktree', 'add', '-b', rama, str(directorio), base)
 
 
 def registrar_pms(root, *pms):
