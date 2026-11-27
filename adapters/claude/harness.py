@@ -235,8 +235,7 @@ def _datos_archivo(path: str, sid: str) -> dict:
     for e in _entradas(path):
         creado = _ms(e.get("timestamp"))
         if creado is not None:
-            if ses["time_created"] is None:
-                ses["time_created"] = creado
+            ses["time_created"] = ses["time_created"] or creado
             ses["time_updated"] = creado
         if ses["directorio"] is None and isinstance(e.get("cwd"), str):
             ses["directorio"] = e["cwd"]
@@ -330,19 +329,21 @@ class Claude(puerto.Harness):
 
     def _id_corto(self, sid: str) -> str:
         """El id que `stop`/`rm` entienden (8 chars) desde el sessionId completo."""
-        for agente in self._agentes():
-            if agente.get("sessionId") == sid and agente.get("id"):
-                return agente["id"]
-        return sid
+        return next((a["id"] for a in self._agentes()
+                     if a.get("sessionId") == sid and a.get("id")), sid)
+
+    def _situacion(self, sid: str) -> dict:
+        """Sin transcript es muerta; con app no es despertable por CLI."""
+        path = self._transcript(sid) if sid in self._registrados() else None
+        return {"path": path, "muerta": path is None,
+                "ocupada": bool(path) and self._ocupada(sid),
+                "despertable": bool(path) and not _wake().es_de_app(sid, path)}
 
     def _viva(self, sid: str) -> str:
-        """Transcript de una sesion CLI viva; si no, SesionMuerta."""
-        if sid not in self._registrados():
+        s = self._situacion(sid)
+        if s["muerta"] or not s["despertable"]:
             raise puerto.SesionMuerta(f"sesion muerta {sid!r}")
-        path = self._transcript(sid)
-        if path is None or _wake().es_de_app(sid, path):
-            raise puerto.SesionMuerta(f"sesion muerta {sid!r}")
-        return path
+        return s["path"]
 
     def _registrados(self) -> dict:
         """{sid: buzon} registrados para este harness."""
@@ -360,9 +361,8 @@ class Claude(puerto.Harness):
         return hits[0] if hits else None
 
     def _ocupada(self, sid: str) -> bool:
-        if self._ocupada_fn is not None:
-            return bool(self._ocupada_fn(sid))
-        return bool(_wake().sesion_ocupada(sid))
+        """Un doble inyectado o la señal del transcript, en un solo punto."""
+        return bool((self._ocupada_fn or _wake().sesion_ocupada)(sid))
 
     def sesiones(self, root: str) -> list:
         self._pide("sesiones", root)
@@ -396,21 +396,21 @@ class Claude(puerto.Harness):
         puerto.exigir(self._capacidades, puerto.BASICA, "estado")
         if sid not in self._registrados():
             raise KeyError(f"sesion desconocida {sid!r}")
-        path = self._transcript(sid)
-        if path is None or _wake().es_de_app(sid, path):
+        s = self._situacion(sid)
+        if s["muerta"]:
             return {"estado": "muerta", "desde": ""}
-        desde = _iso(os.path.getmtime(path)) if os.path.exists(path) else ""
-        return {"estado": "ocupada" if self._ocupada(sid) else "inactiva",
-                "desde": desde}
+        desde = _iso(os.path.getmtime(s["path"])) if os.path.exists(s["path"]) else ""
+        out = {"estado": "ocupada" if s["ocupada"] else "inactiva", "desde": desde}
+        return out if s["despertable"] else {**out, "despertable": False}
 
     def enviar(self, sid: str, texto: str) -> bool:
         puerto.exigir(self._capacidades, puerto.BASICA, "enviar")
         if sid not in self._registrados():
             raise KeyError(f"sesion desconocida {sid!r}")
-        path = self._transcript(sid)
-        if path is None or _wake().es_de_app(sid, path):
+        s = self._situacion(sid)
+        if s["muerta"]:
             raise puerto.SesionMuerta(f"sesion muerta {sid!r}")
-        if self._ocupada(sid):
+        if s["ocupada"]:
             raise puerto.SesionOcupada(f"sesion ocupada {sid!r}: el turno no se interfiere")
         buzon = self._registrados()[sid]
         w = _wake()

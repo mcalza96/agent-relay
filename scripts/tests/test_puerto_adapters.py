@@ -236,10 +236,29 @@ class ClaudePuertoTest(unittest.TestCase):
                            ocupada_fn=lambda sid: True)
         with self.assertRaises(puerto.SesionOcupada):
             h.enviar(self.SID, "hola")
-        pm_sessions.save(self.root, {"PM-cc": {"harness": "claude", "id": "ses_app"}})
+        pm_sessions.save(self.root, {
+            "PM-cc": {"harness": "claude", "id": "ses_app"},
+            "PM-sin": {"harness": "claude", "id": "ses_sin_transcript"}})
         with self.assertRaises(puerto.SesionMuerta):
-            h.enviar("ses_app", "hola")
-        self.assertEqual(h.estado("ses_app"), {"estado": "muerta", "desde": ""})
+            h.enviar("ses_sin_transcript", "hola")
+        self.assertEqual(h.estado("ses_sin_transcript"), {"estado": "muerta", "desde": ""})
+        # Transcript interactivo (entrypoint=cli, turnOrigin=human): viva,
+        # pero no se puede despertar por CLI. Reemplaza 1:1 el assert de muerta.
+        user = {"type": "user", "uuid": "u2", "timestamp": "2026-11-27T10:00:01Z",
+                "entrypoint": "cli", "turnOrigin": "human", "promptSource": "typed",
+                "cwd": "/tmp/costos", "sessionId": "ses_app",
+                "message": {"role": "user", "content": "hola"}}
+        with open(os.path.join(self.proyectos, "surf", "ses_app.jsonl"),
+                  "w", encoding="utf-8") as f:
+            f.write(json.dumps(user) + "\n")
+        estado = h.estado("ses_app")
+        self.assertEqual({k: v for k, v in estado.items() if k != "desde"},
+                         {"estado": "ocupada", "despertable": False})
+        # `enviar` ya no levanta SesionMuerta ante un transcript de app.
+        try:
+            self.h.enviar("ses_app", "hola")
+        except puerto.SesionMuerta:
+            self.fail("enviar no debe levantar SesionMuerta con transcript de app")
         with self.assertRaises(KeyError):
             h.estado("ses_nadie")
 
