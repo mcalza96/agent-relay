@@ -603,12 +603,13 @@ def _correr_en_temporal(project: str, tip: str, comando: str, preparar=None, top
             preparar(temporal)
         entorno = {k: os.environ[k] for k in ENTORNO_SUITE if k in os.environ}
         entorno.update(extra_env or {})
-        # MERGE-EN-COLA: la marca de heredero solo la reenvía quien tiene turno
-        # (worker de la cola o hijo con marca). Sin turno, la suite completa en
-        # la hija la rechaza `reclamar_turno` con MENSAJE_SUITE_MANUAL.
-        import gate_cola
-        if gate_cola._TURNOS or os.environ.get(gate_cola.TURNO_HIJO_ENV):
-            entorno[gate_cola.TURNO_HIJO_ENV] = "1"
+        # MERGE-EN-COLA: la marca de heredero solo la reenvía quien tiene turno.
+        # Viaja en el ambiente del proceso, que es único: ni `_TURNOS` ni
+        # `import gate_cola` (el hijo corre como `__main__` y esa copia tiene su
+        # propia lista). Sin marca, `reclamar_turno` rechaza la suite completa.
+        marca = "GATE_COLA_TURNO_HIJO"
+        if os.environ.get(marca):
+            entorno[marca] = "1"
         codigo, salida = correr_fases(comando, lambda p: _correr_con_tope(["sh", "-c", p], temporal, entorno, tope), fases)
         if despues is None:
             return codigo, salida
