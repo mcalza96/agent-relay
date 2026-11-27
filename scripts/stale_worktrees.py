@@ -46,7 +46,6 @@ import time
 import dev_worktree
 
 CLIENT = re.compile(r"\(\d+\)|\[local\]")
-PG_ROOT = None  # lo entrega el puerto del harness o se recibe por --pg-root
 
 
 def git(repo: str, *args: str, env: dict | None = None) -> subprocess.CompletedProcess:
@@ -219,15 +218,11 @@ def ps() -> list[tuple[int, int, str]]:
     return rows
 
 
-def idle_postgres(pg_root: str, older: float, now: float | None = None,
+def idle_postgres(pg_root: str | None, older: float, now: float | None = None,
                   procs: list[tuple[int, int, str]] | None = None) -> list[tuple[str, str]]:
     """(pg_ctl, datadir) of every postmaster under pg_root with no client and no recent WAL."""
-    if not pg_root:  # lo entrega el puerto; el núcleo no nombra su directorio
-        import harness as puerto
-        from dw.nucleo import ADAPTERS
-        nombres = puerto.registrados(ADAPTERS)
-        if len(nombres) != 1: raise ValueError("indica --pg-root: no hay un solo puerto que lo declare")
-        pg_root = os.path.join(tempfile.gettempdir(), nombres[0])
+    if not pg_root:  # sin raíz no hay postgres que detener: el núcleo no adivina
+        return []
     now = time.time() if now is None else now
     procs = ps() if procs is None else procs
     root = os.path.realpath(pg_root) + os.sep
