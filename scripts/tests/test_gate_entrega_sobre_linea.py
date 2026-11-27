@@ -9,6 +9,7 @@ import os
 import sys
 import tempfile
 import unittest
+from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
@@ -152,14 +153,16 @@ class HerenciaTest(EntregaBase):
 
 
 class LogTest(EntregaBase):
-    def test_el_log_del_gate_se_nombra_por_el_sha_del_dev(self):
+    def test_el_log_del_gate_se_nombra_por_el_sha_del_dev_y_el_inicio(self):
+        inicio = "2026-11-27T00:52:03+00:00"
         with mock.patch.object(gestion, "raiz_gestion", return_value=self.gest):
             dw_gate._guardar_log(self.project,
                                  {"sha": self.fusion, "sha_dev": self.sha,
-                                  "resultado": "rojo"}, "salida del gate\n")
+                                  "inicio": inicio, "resultado": "rojo"}, "salida del gate\n")
         logs = Path(self.gest, ".sesiones", "gate-logs")
-        self.assertTrue((logs / f"{self.sha[:12]}.log").is_file())
-        self.assertFalse((logs / f"{self.fusion[:12]}.log").exists())
+        compacto = datetime.fromisoformat(inicio).strftime("%Y%m%d%H%M%S")
+        self.assertTrue((logs / f"{self.sha[:12]}-{compacto}.log").is_file())
+        self.assertFalse((logs / f"{self.fusion[:12]}-{compacto}.log").exists())
 
 
 if __name__ == "__main__":

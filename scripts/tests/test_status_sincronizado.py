@@ -16,7 +16,6 @@ from unittest import mock
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, ".."))
 import barrido  # noqa: E402
-import barrido_lider  # noqa: E402
 import cierre_auto  # noqa: E402
 import gate_cola  # noqa: E402
 import gestion  # noqa: E402
@@ -200,12 +199,10 @@ class StatusSincronizadoTest(unittest.TestCase):
         repo = os.path.realpath(os.path.join(self.tmp.name, "repo"))
         os.makedirs(os.path.join(repo, ".git"))
         os.makedirs(os.path.join(self.ges, "inbox", ".sesiones"), exist_ok=True)
-        os.makedirs(os.path.join(self.tmp.name, "lider"), exist_ok=True)
         proyectos.registrar(repo, self.ges, casa=casa)
-        claves = ("AGENT_RELAY_DIR", "AGENT_RELAY_BARRIDO_DIR")
+        claves = ("AGENT_RELAY_DIR",)
         viejos = {k: os.environ.get(k) for k in claves}
         os.environ["AGENT_RELAY_DIR"] = os.path.join(self.tmp.name, "relay")
-        os.environ["AGENT_RELAY_BARRIDO_DIR"] = os.path.join(self.tmp.name, "lider")
 
         def restaurar():
             for k, v in viejos.items():
@@ -215,8 +212,7 @@ class StatusSincronizadoTest(unittest.TestCase):
                     os.environ[k] = v
 
         self.addCleanup(restaurar)
-        with (mock.patch.object(barrido_lider, "soy_lider_fondo", return_value=True),
-              mock.patch.object(barrido, "barrer", return_value=[]),
+        with (mock.patch.object(barrido, "barrer", return_value=[]),
               mock.patch.object(gate_cola, "drenar", return_value=[]),
               mock.patch.object(status, "sincronizar",
                                 side_effect=RuntimeError("sync rota"))):

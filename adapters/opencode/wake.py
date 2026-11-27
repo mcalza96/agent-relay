@@ -69,7 +69,6 @@ import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../scripts"))
 import barrido  # noqa: E402
-import barrido_lider  # noqa: E402
 import costo_fondo  # noqa: E402
 import focus  # noqa: E402
 import gestion  # noqa: E402
@@ -1024,15 +1023,6 @@ def main(argv: list[str]) -> int:
         root = wake_nucleo.mailbox_root(argv[1])
         repo = repo_principal(argv[1], root)
         root = wake_nucleo.mailbox_root(repo)
-        # LANZAR-LIDER: un solo --reap por buzón y por minuto. Sin liderazgo se
-        # omite antes de tocar ningún candado (el plugin ya filtra sin lanzar
-        # procesos; esto cubre la invocación a mano).
-        if not barrido_lider.soy_lider(root):
-            msg = "no es líder, se omite este reap"
-            wake_nucleo.log(root, "reap", msg)
-            costo_fondo.anotar("reap", root, t0, "omitido: no-lider")
-            print(msg)
-            return 0
         candado = wake_nucleo._reap_try_lock(repo)
         if candado is None:
             msg = "otro reap en curso, se omite este reap"

@@ -9,6 +9,7 @@ import os
 import sys
 import tempfile
 import unittest
+from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
 
@@ -119,7 +120,7 @@ class GateFallosTest(unittest.TestCase):
         fila = self.filas[-1]
         self.assertIsNone(fila["fallos"])
         ruta = Path(fila["log"])
-        self.assertEqual(ruta.name, "TIP.log")
+        self.assertEqual(ruta.name, "TIP-" + datetime.fromisoformat(fila["inicio"]).strftime("%Y%m%d%H%M%S") + ".log")
         self.assertEqual(ruta.read_text(encoding="utf-8"), SALIDA_TRONCADA)
 
 

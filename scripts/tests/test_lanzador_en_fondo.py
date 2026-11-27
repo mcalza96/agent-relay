@@ -24,7 +24,6 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, ".."))
 sys.path.insert(0, HERE)
 import barrido  # noqa: E402
-import barrido_lider  # noqa: E402
 import lanzar  # noqa: E402
 import proyectos  # noqa: E402
 
@@ -99,10 +98,8 @@ class LanzadorEnFondoTest(unittest.TestCase):
             vistos.append((os.path.realpath(r), project))
 
         with (mock.patch.object(lanzar, "tick", side_effect=falso_tick),
-              mock.patch.object(barrido_lider, "soy_lider", return_value=False),
-              mock.patch.object(barrido, "barrer",
-                                side_effect=AssertionError("no debe barrer"))):
-            barrido.kick(root)  # sin líder: igual despacha el tick de su gestión
+              mock.patch.object(barrido, "barrer", return_value=[])):
+            barrido.kick(root)  # el tick va primero, sin consultar a nadie
 
         self.assertEqual(vistos, [(os.path.realpath(root), repo)])
 

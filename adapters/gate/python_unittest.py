@@ -139,9 +139,9 @@ def _suite(resto: list) -> tuple:
                 i += 2
             else:
                 i += 1
-        banderas = [a for a in resto if a in ("-q", "-v", "-f", "-b")]
+        banderas = [a for a in resto if a in ("-q", "-v", "-f")]
         return cargador.discover(directorio, patron), banderas
-    banderas = [a for a in resto if a in ("-q", "-v", "-f", "-b")]
+    banderas = [a for a in resto if a in ("-q", "-v", "-f")]
     return cargador.loadTestsFromNames([a for a in resto if a not in banderas]), banderas
 
 
@@ -154,8 +154,8 @@ def _correr(argv: list, suite=None) -> int:
     resto = args.resto[1:] if args.resto and args.resto[0] == "--" else args.resto
     suite, banderas = (suite, []) if suite is not None else _suite(resto)
     verbosidad = 2 if "-v" in banderas else (0 if "-q" in banderas else 1)
-    resultado = unittest.TextTestRunner(stream=sys.stdout, verbosity=verbosidad,
-                                        resultclass=_Resultado).run(suite)
+    resultado = unittest.TextTestRunner(stream=sys.stdout, verbosity=verbosidad, buffer=True,
+                                        failfast="-f" in banderas, resultclass=_Resultado).run(suite)
     resultado.escribir(args.junit)
     if resultado.testsRun == 0:
         return 5  # el mismo código que `python3 -m unittest` con suite vacía
@@ -232,7 +232,7 @@ def _forma_descubrimiento(comando: str | None) -> tuple | None:
         banderas, dirdesc, i = [], ".", 4
         while i < len(partes):
             a = partes[i]
-            if a in ("-q", "-v", "-f", "-b"):
+            if a in ("-q", "-v", "-f"):
                 banderas.append(a); i += 1
             elif a == "-s" and i + 1 < len(partes):
                 dirdesc = partes[i + 1]; i += 2
@@ -252,7 +252,7 @@ def _forma_descubrimiento(comando: str | None) -> tuple | None:
     i = 1
     while i < len(resto):
         a = resto[i]
-        if a in ("-q", "-v", "-f", "-b"):
+        if a in ("-q", "-v", "-f"):
             banderas.append(a)
             i += 1
         elif a == "-s" and i + 1 < len(resto):
