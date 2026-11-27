@@ -290,16 +290,6 @@ def formato(resumen: dict) -> str:
     return "\n".join(lineas)
 
 
-def _dir_driver() -> str:
-    """Dir del driver que implementa la pasada de tick (hoy el único con lanzar.py)."""
-    base = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "adapters")
-    cands = sorted(d for d in os.listdir(base)
-                   if os.path.isfile(os.path.join(base, d, "lanzar.py")))
-    if not cands:
-        raise RuntimeError("sin driver con lanzar.py en adapters/")
-    return os.path.join(base, cands[0])
-
-
 def medir(n: int = N_POR_TAREA, tope_s: float = TOPE_S) -> int:
     """20 pasadas por tarea contra una gestión de prueba; imprime el resumen.
 
@@ -307,7 +297,11 @@ def medir(n: int = N_POR_TAREA, tope_s: float = TOPE_S) -> int:
     (sin marca de cadencia entre pasadas), despertar y carga en proceso.
     """
     aqui = os.path.dirname(os.path.abspath(__file__))
-    adapt = _dir_driver()
+    sys.path.insert(0, aqui)
+    import lanzar, harness as puerto  # noqa: E402
+    from dw import nucleo as nucleo_dw  # noqa: E402
+    nombre = lanzar.propio()
+    adapt = os.path.dirname(puerto.cargar(nucleo_dw.ADAPTERS, nombre).__file__)
     tmp = tempfile.mkdtemp(prefix="costo-fondo-")
     app = os.path.join(tmp, "app")
     ges = os.path.join(tmp, "gestion")
@@ -321,13 +315,14 @@ def medir(n: int = N_POR_TAREA, tope_s: float = TOPE_S) -> int:
         # (pm_sessions.sesion y tieneAgentesOpenCode en inbox.js).
         json.dump({"PM-X": {"id": "ses_falsa"}}, f)
     db_path = os.path.join(tmp, "medir.db")
-    env = dict(os.environ, OPENCODE_DB=db_path)
+    # El entorno de medición lo decide el puerto: ni la variable ni la ruta
+    # se nombran en el núcleo.
+    env = dict(os.environ, **{f"{nombre.upper().replace('-', '_')}_DB": db_path})
     for var in ("AGENT_RELAY_GESTION", "GESTION",
                 "SCRUM_GESTION", "RELAY_PY"):
         env.pop(var, None)
     marca = os.path.join(root, ".barrido-check")
 
-    sys.path.insert(0, aqui)
     sys.path.insert(0, adapt)
     import despertar  # noqa: E402
     import carga  # noqa: E402
