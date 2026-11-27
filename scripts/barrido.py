@@ -854,10 +854,9 @@ def _pasada_barrido_fondo(casa: str | None) -> list[str]:
             status.sincronizar(gr)
         except (Exception, SystemExit) as exc:
             salidas.append(f"{gr}: sincronizar: error ({exc})")
-        # PULSO-TOKENS y CARGA-EN-FONDO (único productor): best-effort, no tumban la pasada.
+        # PULSO-TOKENS: best-effort, no tumba la pasada.
         try:
-            import carga, observa_devs  # noqa: E401
-            carga.registrar(os.path.join(gr, "inbox"))  # nunca levanta
+            import observa_devs
             filas = observa_devs.muestrear_tokens(gr)
             if filas:
                 salidas.append(f"tokens: {len(filas)} filas en {gr}")
