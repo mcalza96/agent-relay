@@ -142,6 +142,51 @@ def _suites(root: str | None = None) -> int | None:
         return None
 
 
+def _nucleos_rendimiento() -> int:
+    """Núcleos de rendimiento (P-cores), no el total de lógicos.
+
+    Apple Silicon los expone en `hw.perflevel0.physicalcpu`; en otras
+    plataformas no hay distinción y el total es la única cifra honesta.
+    """
+    if sys.platform == "darwin":
+        for clave in ("hw.perflevel0.physicalcpu", "hw.physicalcpu"):
+            try:
+                salida = subprocess.run(["sysctl", "-n", clave], capture_output=True,
+                                        text=True, check=True, timeout=5).stdout.strip()
+                numero = int(salida)
+                if numero > 0:
+                    return numero
+            except (OSError, subprocess.SubprocessError, ValueError):
+                continue
+    return os.cpu_count() or 1
+
+
+def workers(root: str | None = None, *, nucleos=None, carga=None, suites=None) -> int:
+    """N de intérpretes para la suite: `min(4, P-cores libres)`, 1 si hay gate.
+
+    Decisión del dueño (2026-11-27): un gate a la vez con paralelismo interno.
+    La carga 1m se mide sobre TODOS los núcleos, así que los núcleos de
+    rendimiento libres son `P-cores - floor(carga)`. Con otro gate corriendo
+    (_suites > 0) N es 1: dos gates con N alto reparten los mismos P-cores y
+    empeoran (SUITE-CUELLOS §1.2). Los tres insumos son inyectables para que
+    la regla sea probada sin procesos ni sesión.
+    """
+    perf = nucleos if nucleos is not None else _nucleos_rendimiento()
+    try:
+        perf = max(1, int(perf))
+    except (TypeError, ValueError):
+        perf = 1
+    carga_1m = carga if carga is not None else _seccion(_cargas)
+    try:
+        ocupados = max(0, int(float((carga_1m or {}).get("carga_1m", 0))))
+    except (TypeError, ValueError):
+        ocupados = 0
+    corriendo = suites if suites is not None else _seccion(_suites, root)
+    if corriendo:
+        return 1
+    return max(1, min(4, perf - ocupados))
+
+
 def _devs(root: str) -> int | None:
     """Devs vivos segun el puerto de cada pedido, como cuenta el cupo."""
     try:

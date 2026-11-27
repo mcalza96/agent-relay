@@ -1,0 +1,199 @@
+"""Candados de SUITE-PARALELA-EN-GATE: el reparto vive en el adapter.
+
+Los tests puros no lanzan procesos; el candado 1 (mismo conteo y mismos fallos
+con `--workers 1` y `--workers 3`) está marcado de integración porque corre un
+árbol de muestra en intérpretes nuevos.
+"""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+RAIZ = Path(__file__).resolve().parents[2]
+for _ruta in (str(RAIZ), str(RAIZ / "scripts"), str(Path(__file__).resolve().parent)):
+    if _ruta not in sys.path:
+        sys.path.insert(0, _ruta)
+
+from integracion import integracion
+from worktree_fixture import lento
+import carga
+import suite_paralela as nucleo
+
+ADAPTER = RAIZ / "adapters" / "gate" / "python_unittest.py"
+DW = RAIZ / "scripts" / "tests" / "test_dev_worktree.py"
+
+
+class _CasoA(unittest.TestCase):
+    # Fixtures del reparto: no son casos, por eso no llevan el prefijo `test`.
+    def caso_uno(self):
+        pass
+
+
+class _CasoB(unittest.TestCase):
+    def caso_dos(self):
+        pass
+
+
+def _casos_de_junit(ruta):
+    raiz = ET.parse(ruta).getroot()
+    return [(c.get("classname"), c.get("name"), float(c.get("time", 0) or 0),
+             c.find("failure") is not None or c.find("error") is not None)
+            for c in raiz.iter("testcase")]
+
+
+class RepartoTest(unittest.TestCase):
+    def test_lpt_balancea_y_es_determinista(self):
+        unidades = [("a", 9.0), ("b", 7.0), ("c", 5.0), ("d", 3.0), ("e", 1.0)]
+        grupos = nucleo.repartir_lpt(unidades, 3)
+        self.assertEqual(grupos, nucleo.repartir_lpt(unidades, 3))
+        self.assertEqual(sorted(x for g in grupos for x in g), ["a", "b", "c", "d", "e"])
+        cargas = [sum(dict(unidades)[x] for x in g) for g in grupos]
+        self.assertLess(max(cargas) - min(cargas), 6.0)
+
+    def test_el_modulo_gigante_se_ofrece_por_clase(self):
+        casos = [_CasoA("caso_uno"), _CasoB("caso_dos")]
+        por_modulo = nucleo._unidades(casos)
+        modulos = list(por_modulo)
+        self.assertEqual(len(modulos), 1)
+        self.assertEqual(sorted(por_modulo[modulos[0]]), ["_CasoA", "_CasoB"])
+
+    def test_medianas_usan_solo_la_ventana(self):
+        with tempfile.TemporaryDirectory(prefix="suite-medianas-") as temporal:
+            ruta = Path(temporal) / "duraciones-tests.jsonl"
+            filas = [{"id": "m.C::t", "ms": ms} for ms in (1, 2, 3, 4, 5, 100)]
+            ruta.write_text("".join(json.dumps(f) + "\n" for f in filas), encoding="utf-8")
+            self.assertEqual(nucleo.medianas_duraciones(str(ruta)), {"m.C::t": 4.0})
+
+    def test_juntar_junit_suma_casos_y_fallos(self):
+        def parcial(ruta, nombre, con_fallo):
+            caso = ('<testcase name="t" classname="' + nombre + '" time="0.2">'
+                    + ('<failure message="roto"/>' if con_fallo else '') + '</testcase>')
+            Path(ruta).write_text('<testsuite tests="1" failures="1" errors="0" skipped="0">'
+                                  + caso + '</testsuite>', encoding="utf-8")
+        with tempfile.TemporaryDirectory(prefix="suite-junit-") as temporal:
+            base = Path(temporal)
+            parcial(base / "a.xml", "A", False)
+            parcial(base / "b.xml", "B", True)
+            destino = base / "junit.xml"
+            self.assertEqual(nucleo.juntar_junit([base / "a.xml", base / "b.xml"], str(destino)),
+                             (2, 1, 0))
+            self.assertEqual([(c.get("classname"), c.get("name"))
+                              for c in ET.parse(destino).iter("testcase")],
+                             [("A", "t"), ("B", "t")])
+
+    def test_sumar_presupuestos_no_pierde_modulos(self):
+        lineas = [
+            "[presupuesto-unitario] 2 unitarios sobre 0.5 s: modA.Case.test (0.6 s)",
+            "[presupuesto-unitario] 1 unitarios sobre 0.5 s: modB.Case.test (0.7 s)",
+            "[presupuesto-globales] 7.0 s de 10.0 s",
+            "[presupuesto-globales] 5.0 s de 10.0 s",
+            "[presupuesto-procesos] top 10 tests por procesos (4): modA.Case.test (2)",
+            "[presupuesto-procesos] top 10 tests por procesos (3): modB.Case.test (1)",
+        ]
+        salida = "\n".join(nucleo.sumar_presupuestos(lineas))
+        self.assertIn("[presupuesto-unitario] 3 unitarios sobre 0.5 s:", salida)
+        for modulo in ("modA.Case.test", "modB.Case.test"):
+            self.assertIn(modulo, salida)
+        self.assertIn("[presupuesto-globales] 12.0 s de 10.0 s", salida)
+        self.assertIn("[presupuesto-procesos] top 10 tests por procesos (7)", salida)
+
+    def test_dev_worktree_ya_no_paraleliza_el_modulo(self):
+        fuente = DW.read_text(encoding="utf-8")
+        self.assertNotIn("_SuiteParalela", fuente)
+        self.assertNotIn("def load_tests(", fuente)
+
+
+class CargaWorkersTest(unittest.TestCase):
+    def test_workers_es_min_4_y_p_cores_libres(self):
+        self.assertEqual(carga.workers(nucleos=4, carga={"carga_1m": 1.3}, suites=0), 3)
+        self.assertEqual(carga.workers(nucleos=8, carga={"carga_1m": 0.0}, suites=0), 4)
+
+    def test_workers_es_1_si_hay_otro_gate(self):
+        self.assertEqual(carga.workers(nucleos=8, carga={"carga_1m": 0.0}, suites=1), 1)
+
+    def test_workers_es_1_si_no_quedan_nucleos(self):
+        self.assertEqual(carga.workers(nucleos=4, carga={"carga_1m": 4.0}, suites=0), 1)
+
+
+@integracion
+class SuiteParalelaEnGateTest(unittest.TestCase):
+    """Candado 1: mismo conteo y mismos fallos en serie y en paralelo."""
+
+    def _arbol(self, base):
+        tests = Path(base) / "tests"
+        tests.mkdir()
+        # El mismo chokepoint de presupuesto de scripts/tests/__init__.py, en
+        # miniatura: cada intérprete emite su línea al salir y el adapter debe
+        # sumarlas sin perder módulos.
+        (tests / "__init__.py").write_text(
+            "import atexit, time, unittest\n"
+            "_lentos = []\n"
+            "_run = unittest.TestCase.run\n"
+            "def _cronometrado(self, result=None):\n"
+            "    inicio = time.monotonic()\n"
+            "    try:\n"
+            "        return _run(self, result)\n"
+            "    finally:\n"
+            "        seg = time.monotonic() - inicio\n"
+            "        if seg > 0.5:\n"
+            "            _lentos.append((self.id(), round(seg, 1)))\n"
+            "unittest.TestCase.run = _cronometrado\n"
+            "@atexit.register\n"
+            "def _resumen():\n"
+            "    if _lentos:\n"
+            "        print('[presupuesto-unitario] %d unitarios sobre 0.5 s: ' % len(_lentos)\n"
+            "              + ', '.join('%s (%s s)' % par for par in _lentos), flush=True)\n",
+            encoding="utf-8")
+        for modulo in ("test_mod_a", "test_mod_b", "test_mod_c"):
+            fallo = ("    def test_falla(self):\n        self.fail('fallo plantado')\n"
+                     if modulo == "test_mod_b" else "")
+            (tests / f"{modulo}.py").write_text(
+                "import time\nimport unittest\n\n"
+                f"class Caso{modulo[-1].upper()}(unittest.TestCase):\n"
+                "    def test_rapido(self):\n"
+                "        self.assertTrue(True)\n"
+                f"{fallo}"
+                "    def test_lento(self):\n"
+                "        time.sleep(0.6)\n"
+                "        self.assertTrue(True)\n",
+                encoding="utf-8")
+        return tests
+
+    def _correr(self, workers, junit, tests):
+        return subprocess.run(
+            [sys.executable, str(ADAPTER), "correr", "--junit", str(junit),
+             "--workers", str(workers), "--", "discover", "-s", str(tests)],
+            cwd=str(RAIZ), capture_output=True, text=True, timeout=180)
+
+    @lento("dos corridas con intérpretes reales sobre un árbol de muestra con fallo plantado")
+    def test_mismo_conteo_y_fallos_con_1_y_3_workers(self):
+        with tempfile.TemporaryDirectory(prefix="suite-paralela-") as temporal:
+            base = Path(temporal)
+            tests = self._arbol(base)
+            junit1, junit3 = base / "uno.xml", base / "tres.xml"
+            serie = self._correr(1, junit1, tests)
+            paralelo = self._correr(3, junit3, tests)
+            self.assertEqual(serie.returncode, 1, serie.stdout + serie.stderr)
+            self.assertEqual(paralelo.returncode, 1, paralelo.stdout + paralelo.stderr)
+            casos_serie, casos_paralelo = _casos_de_junit(junit1), _casos_de_junit(junit3)
+            self.assertEqual(len(casos_serie), 7)
+            self.assertEqual(len(casos_serie), len(casos_paralelo))
+            fallos = lambda casos: sorted(c[1] for c in casos if c[3])
+            self.assertEqual(fallos(casos_serie), fallos(casos_paralelo))
+            self.assertEqual(fallos(casos_paralelo), ["test_falla"])
+            # Candado de duraciones del viejo `_SuiteParalela`, ahora en el JUnit del adapter.
+            lentos = [c[2] for c in casos_paralelo if c[1] == "test_lento"]
+            self.assertEqual(len(lentos), 3)
+            self.assertTrue(all(s > 0.2 for s in lentos), lentos)
+            # Candado 2 en la corrida real: ningún módulo se pierde al sumar.
+            self.assertIn("[presupuesto-unitario]", paralelo.stdout)
+            for modulo in ("test_mod_a", "test_mod_b", "test_mod_c"):
+                self.assertIn(modulo, paralelo.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()
