@@ -421,8 +421,12 @@ class FixtureTrinqueteTest(unittest.TestCase):
 
     @integracion
     def test_cronometro_escribe_la_duracion_en_un_solo_archivo(self):
-        """Se corre aparte: el cronómetro parchea TestCase.run en el proceso."""
-        from worktree_fixture import entorno_cronometro, entorno_limpio
+        """El cronómetro se fue: nadie escribe el JSONL de duraciones.
+
+        El nombre sigue congelado en `frontera.txt` (T1/T3); el cuerpo vigila
+        que no se reintroduzca el puente. Los tiempos siguen saliendo del JUnit.
+        """
+        from worktree_fixture import entorno_limpio
         with tempfile.TemporaryDirectory() as tmp:
             ruta = Path(tmp) / "duraciones.jsonl"
             codigo_suite = (
@@ -430,44 +434,14 @@ class FixtureTrinqueteTest(unittest.TestCase):
                 "class T(unittest.TestCase):\n"
                 "    def test_x(self): pass\n"
                 "unittest.main(exit=False)\n")
-            codigo = (
-                "import sys\n"
-                f"sys.path.insert(0, {str(HERE)!r})\n"
-                "from worktree_fixture import instalar_cronometro\n"
-                "instalar_cronometro()\n" + codigo_suite)
             entorno = dict(entorno_limpio(), SCRUM_TEST_DURACIONES=str(ruta))
-            proc = subprocess.run([sys.executable, "-c", codigo], capture_output=True,
-                                  text=True, env=entorno)
+            proc = subprocess.run([sys.executable, "-c", codigo_suite], cwd=tmp,
+                                  capture_output=True, text=True, env=entorno)
             self.assertEqual(proc.returncode, 0, proc.stderr)
-            # `run` ya esperó al hijo: sin sleep, el archivo está o hay una causa
-            # real (stderr del hijo). Antes un FileNotFoundError opaco tapaba la
-            # marca heredada del gate que impedía instalar el cronómetro.
-            self.assertTrue(ruta.exists(), f"sin duraciones (rc={proc.returncode}): {proc.stderr}")
-            filas = [json.loads(linea) for linea in ruta.read_text(encoding="utf-8").splitlines()]
-            self.assertEqual(len(filas), 1)
-            self.assertEqual(filas[0]["id"], "__main__.T.test_x")
-            self.assertGreaterEqual(filas[0]["ms"], 0)
+            self.assertFalse(ruta.exists(), "el cronómetro volvió a escribir duraciones")
 
-            # r2: el puente va por ruta absoluta y calla aunque el cwd del gate
-            # no tenga scripts/tests (antes Python escribía "Error in
-            # sitecustomize" a stderr y el gate lo tomaba como salida sin conteo).
-            from dw import gate as dw_gate
-            puente = entorno_cronometro(str(ruta))
-            self.assertTrue(Path(puente["SCRUM_TEST_FUENTE_CRONOMETRO"]).is_absolute())
-            self.assertTrue(Path(puente["SCRUM_TEST_FUENTE_CRONOMETRO"]).is_file())
-            sin_cronometro = subprocess.run([sys.executable, "-c", codigo_suite], cwd=tmp,
-                                            capture_output=True, text=True, env=entorno_limpio())
-            # El puente bajo prueba se arma sobre el entorno limpio: solo este
-            # test reintroduce sus propias variables del cronómetro.
-            con_cronometro = subprocess.run([sys.executable, "-c", codigo_suite], cwd=tmp,
-                                            capture_output=True, text=True,
-                                            env=dict(entorno_limpio(), **puente))
-            # La duración que imprime unittest («Ran 1 test in 0.001s») varía entre corridas:
-            # se compara la salida sin ese número.
-            sin_tiempo = lambda t: re.sub(r" in \d+\.\d+s", " in Xs", t)
-            self.assertEqual((con_cronometro.stdout, sin_tiempo(con_cronometro.stderr)),
-                             (sin_cronometro.stdout, sin_tiempo(sin_cronometro.stderr)))
-            # El conteo lo da el JUnit por el lector único, no la salida.
+            # Una sola fuente de tiempos y conteo: el JUnit, leído por el lector
+            # único. Este assert se conserva del caso original.
             from dw import fallos
             scratch = Path(tmp) / "scratch"
             (scratch / "reports").mkdir(parents=True, exist_ok=True)

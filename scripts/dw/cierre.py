@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Cierre, merge, retoque, rebase y descarte de pedidos."""
 from __future__ import annotations
 
@@ -21,6 +20,7 @@ from .gate import _candados_borrados, _carga_1m, _clasificar_total, _comando_inc
 from .aprobaciones import exigir as _exigir_aprobacion, _registrar_candados_ok, _sesion_firma, MSJ_SIN_ROJO_CON_PEDIDO
 from .lineas import _borrar_rama_remota, _line_requests, _line_path, _revertir_integra, close_line, discard_line
 from .nucleo import SOLO_LECTURA, _ancestor, _binding, _clean, _commit, _detener, _entry, _gitdir, _id, _idle, _integrated, _manual, _retirar_worktree, _traer_main, close_command, git, lane, metadata, receipt, sync_main
+from . import contrato as _contrato
 from . import pr_mergeada
 from .registro import _exigir_frontera, _pedido_de_pr, _pedidos_de_pr, _preview_pr
 from .transicion import escribir_estado, transicionar
@@ -33,8 +33,8 @@ def _transicionar(root, pedido, a=None, **datos):
 def _exigir_capacidades_harness(project: str, base: str, head: str) -> None:
     import harness
     try:
-        base_source = git(project, "show", f"{base}:scripts/harness.py")
-        head_source = git(project, "show", f"{head}:scripts/harness.py")
+        base_source = git(project, "show", f"{base}:scripts/{_contrato.HARNESS}")
+        head_source = git(project, "show", f"{head}:scripts/{_contrato.HARNESS}")
     except ValueError:
         return  # repo sin puerto (fixtures): no hay matriz que verificar
     # Decisión del dueño (2026-11-22 16:5x): la compuerta entra a main junto
@@ -48,7 +48,7 @@ def _exigir_capacidades_harness(project: str, base: str, head: str) -> None:
         out = {}
         rutas = git(project, "ls-tree", "-r", "--name-only", ref, "adapters").splitlines()
         for ruta in rutas:
-            if ruta.endswith("/harness.py"):
+            if ruta.endswith("/" + _contrato.HARNESS):
                 out[ruta.split("/")[1]] = git(project, "show", f"{ref}:{ruta}")
         return out
     harness.exigir_capacidades_nuevas(base_source, head_source,
@@ -56,7 +56,7 @@ def _exigir_capacidades_harness(project: str, base: str, head: str) -> None:
 
 
 def close_sin_merge(root: str, request_id: str, reporte: str, db_path: str) -> dict:
-    """Cierra un pedido de solo lectura: retira worktree y rama ancla sin merge. La fila la mueve status.py."""
+    """Cierra un pedido de solo lectura: retira worktree y rama ancla sin merge. La fila la mueve el módulo de estado."""
     entry = _entry(root, request_id)
     path = receipt(root, request_id)
     keys = ("id", "project", "branch", "base", "gestion", "directory", "session")
@@ -116,8 +116,8 @@ def rebase(root: str, request_id: str, db_path: str, mode: str | None = None) ->
     if entry.get("linea"):
         raise ValueError(
             f"el pedido {request_id} está en la línea {entry['linea']}: no se reubica por pedido; "
-            f"el PM lo integra con `dev_worktree.py integrar {root} --pedido {request_id}` y pone "
-            f"la línea al día con `dev_worktree.py linea sincronizar {root} --linea {entry['linea']}`")
+            f"el PM lo integra con `{_contrato.HERRAMIENTA} integrar {root} --pedido {request_id}` y pone "
+            f"la línea al día con `{_contrato.HERRAMIENTA} linea sincronizar {root} --linea {entry['linea']}`")
     _idle(root, entry, db_path)
     directory, project = entry["directory"], entry["project"]
     if metadata(directory) != {key: entry[key] for key in ("id", "project", "branch", "base", "gestion", "directory")}:
@@ -352,7 +352,7 @@ def _al_dia(project: str, number: int, head: str, candados_ok: str | None = None
     main = git(project, "rev-parse", "refs/remotes/origin/main")
     if not _ancestor(project, main, head):
         raise ValueError(f"PR #{number} no está al día con main: su head {head[:12]} no contiene origin/main. "
-                         "Reubícalo (dev_worktree.py reubicar, linea sincronizar o rebase del retoque), "
+                         f"Reubícalo ({_contrato.HERRAMIENTA} reubicar, linea sincronizar o rebase del retoque), "
                          "vuelve a registrar el PR y repite")
     _candados_borrados(project, head, candados_ok)
     gate(project, head, ticket=ticket, pr=number, gate_base=main)
@@ -426,8 +426,8 @@ def _candados_globales_fusion(project: str, main: str, head: str, number: int | 
         return None
     with _etapa(etapas, "globales"):
         argv, dirdesc = _comando_incremental(gestion.gate(project), modulos)
-        anterior = os.environ.get("PYTHONPATH")
-        extra = {"PYTHONPATH": dirdesc + (os.pathsep + anterior if anterior else "")}
+        anterior = os.environ.get(_contrato.CLAVE_RUTA)
+        extra = {_contrato.CLAVE_RUTA: dirdesc + (os.pathsep + anterior if anterior else "")}
         codigo, salida, politica = _tres(_correr_en_temporal(
             project, fusion, shlex.join(argv), extra_env=extra,
             despues=lambda t: _resumen_junit(project, t)))
@@ -473,14 +473,14 @@ def _gate_regate(project: str, number: int, head: str, main: str, g: str,
         return gate(project, fusion, ticket=ticket, pr=number, gate_base=main, espera=espera)
     modulos = sorted(modulos)
     argv, dirdesc = _comando_incremental(comando, modulos)
-    anterior = os.environ.get("PYTHONPATH")
+    anterior = os.environ.get(_contrato.CLAVE_RUTA)
     inicio = datetime.now().astimezone().isoformat(timespec="seconds")
     carga, resultado, salida, politica, fallos = _carga_1m(), "rojo", "", None, []
     t0 = time.monotonic()
     try:
         codigo, salida, politica = _tres(_correr_en_temporal(
             project, fusion, shlex.join(argv), despues=lambda t: _resumen_junit(project, t),
-            extra_env={"PYTHONPATH": dirdesc + (os.pathsep + anterior if anterior else "")}))
+            extra_env={_contrato.CLAVE_RUTA: dirdesc + (os.pathsep + anterior if anterior else "")}))
         if salida: sys.stdout.write(salida)
         resumen = politica[0] if politica else None; fallos = (resumen or {}).get("nombres") or []
         if codigo or _suite_vacia(project, resumen):
@@ -570,8 +570,8 @@ def _merge_pr(project: str, number: int, head, candados_ok: str | None = None, *
                         resultado, motivo, clasificado = "error", "conflicto", True
                         raise ValueError(f"el PR #{number} atrasa origin/main con conflictos de texto: "
                                          "no se tocó main ni la rama. Si el pedido no está en línea, reubícalo "
-                                         "con `dev_worktree.py reubicar`; si está en línea, ponla al día con "
-                                         "`dev_worktree.py linea sincronizar`; después vuelve a registrar el PR "
+                                         f"con `{_contrato.HERRAMIENTA} reubicar`; si está en línea, ponla al día con "
+                                         f"`{_contrato.HERRAMIENTA} linea sincronizar`; después vuelve a registrar el PR "
                                          "y repite; no se mergeó")
                     pasa, g, detalle = _via_sin_regate(project, number, revisado, main)
                 if not pasa:
@@ -697,7 +697,7 @@ def _mergear_linea(root: str, name: str, pedidos: list, pr: int, db_path: str,
         result = close_line(root, name, sha, db_path, synchronize=True, pr_head=pr_head)
     except ValueError as exc:
         raise ValueError(f"merge hecho ({sha[:12]}) pero el cierre de la línea quedó pendiente: {exc}. "
-                         f"Cuando se resuelva: dev_worktree.py cerrar {root} --linea {name} --integrado {sha} "
+                         f"Cuando se resuelva: {_contrato.HERRAMIENTA} cerrar {root} --linea {name} --integrado {sha} "
                          "--sincronizar") from exc
     return _cerrar_merge_linea(root, name, entradas, result, pedidos, pr, sha, candados_ok)
 

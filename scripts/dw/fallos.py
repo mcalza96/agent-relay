@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Lector único del JUnit del gate: conteo, nombres y tiempos en un solo parseo."""
 from __future__ import annotations
 

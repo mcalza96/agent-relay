@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Registro de PR y helpers de preview previo al merge."""
 from __future__ import annotations
 
@@ -7,8 +6,9 @@ import json
 import os
 import re
 import sys
+from . import contrato as _contrato
 from .congela import _congelado
-from .frontera_pr import _exigir_frontera, _frontera_en  # re-export: cierre.py lo importa de aquí
+from .frontera_pr import _exigir_frontera, _frontera_en  # re-export: el módulo de cierre lo importa de aquí
 from .gate import _previa_fusion, _registrar_gate, _rojo_sin_fix, _traer_revision, _verdes, _via_sin_regate
 from .lineas import _line_requests
 from .nucleo import DECISIONES, _ancestor, _commit, _entry, _integrated, _reporte, _ruta_ticket, _seccion, git, line, receipt, recibos as leer_recibos
@@ -194,9 +194,9 @@ def _pr_registration(entry: dict, data: dict, pr: int, sha: str | None = None,
         if entry.get("linea"):
             raise ValueError(
                 f"el head del PR no contiene la entrega {entry['id']}; intégrala a la línea "
-                f"{entry['linea']} con `dev_worktree.py integrar` y registra el PR por línea con "
-                f"`dev_worktree.py registrar-pr --linea {entry['linea']}`") from exc
-        raise ValueError("el head del PR no contiene la entrega; reubícala con dev_worktree.py reubicar "
+                f"{entry['linea']} con `{_contrato.HERRAMIENTA} integrar` y registra el PR por línea con "
+                f"`{_contrato.HERRAMIENTA} registrar-pr --linea {entry['linea']}`") from exc
+        raise ValueError(f"el head del PR no contiene la entrega; reubícala con {_contrato.HERRAMIENTA} reubicar "
                          "y abre el PR desde la rama del pedido") from exc
     return observed
 
@@ -216,13 +216,13 @@ def _exigir_linea_solo_codigo(root: str, name: str) -> None:
     if not _ancestor(project, base, head):
         raise ValueError(
             f"la línea {name} no desciende de su base {base[:12]}: ábrela de nuevo e integra "
-            f"solo con `dev_worktree.py integrar` y `dev_worktree.py linea sincronizar`, y repite "
-            f"`dev_worktree.py registrar-pr --linea {name} --pr <n> --sha <nuevo-head>`")
-    remedio = (f"Descarta la línea con `dev_worktree.py linea descartar {root} "
+            f"solo con `{_contrato.HERRAMIENTA} integrar` y `{_contrato.HERRAMIENTA} linea sincronizar`, y repite "
+            f"`{_contrato.HERRAMIENTA} registrar-pr --linea {name} --pr <n> --sha <nuevo-head>`")
+    remedio = (f"Descarta la línea con `{_contrato.HERRAMIENTA} linea descartar {root} "
                f"--linea {name} --motivo \"<motivo>\"`, vuelve a abrirla e integra solo con "
-               f"`dev_worktree.py integrar` y "
-               f"`dev_worktree.py linea sincronizar`, y repite "
-               f"`dev_worktree.py registrar-pr --linea {name} --pr <n> --sha <nuevo-head>`")
+               f"`{_contrato.HERRAMIENTA} integrar` y "
+               f"`{_contrato.HERRAMIENTA} linea sincronizar`, y repite "
+               f"`{_contrato.HERRAMIENTA} registrar-pr --linea {name} --pr <n> --sha <nuevo-head>`")
     for row in git(project, "log", "--first-parent", "--format=%H %s", f"{base}..{head}").splitlines():
         sha, _, subject = row.partition(" ")
         if subject.startswith(("Integra ", "Reintegra ", "Sincroniza ", "Revierte integra ")):
@@ -294,11 +294,10 @@ def _cambia_matriz_harness(project: str, base: str, head: str) -> bool:
     """El diff `base...head` toca el puerto o un adapter: corre la matriz D-41.
 
     Tres puntos: diff contra el merge-base (M-2596). FILES-NO-JUEZ: ya no se exige
-    declarar `adapters/*/harness.py` en el ticket; lo juzga la matriz.
+    declarar `adapters/*/harness` en el ticket; lo juzga la matriz.
     """
     cambios = git(project, "diff", "--name-only", f"{base}...{head}").splitlines()
-    return any(r == "scripts/harness.py" or re.fullmatch(r"adapters/[^/]+/harness\.py", r)
-               for r in cambios)
+    return any(r == f"scripts/{_contrato.HARNESS}" or re.fullmatch(r"adapters/[^/]+/" + re.escape(_contrato.HARNESS), r) for r in cambios)
 
 
 def _gate_reutilizado(project: str, pr: int, head: str, main: str,
@@ -375,12 +374,12 @@ def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: boo
     import pr_watch, status
     # GATE-FUERA-CANDADO: el gate (suite de minutos), la observación del PR y el
     # cupo (red: gh) corren FUERA del candado; retenerlo aquí frenaba todo el
-    # sistema (194 lanzar.py en espera). Dentro solo se revalida y se escribe.
+    # sistema (194 lanzadores en espera). Dentro solo se revalida y se escribe.
     entry = _entry(root, request_id)
     if entry.get("linea") and not via_linea:
         raise ValueError(
             f"el pedido {request_id} está en la línea {entry['linea']}: no se registra PR por pedido; "
-            f"el PM integra y abre un solo PR por línea: python3 {Path(__file__).resolve()} "
+            f"el PM integra y abre un solo PR por línea: {_contrato.INTERPRETE} {Path(__file__).resolve()} "
             f"registrar-pr {root} --linea {entry['linea']} --pr {pr} --sha {sha}")
     if via_linea and entry.get("linea"):
         _exigir_linea_solo_codigo(root, entry["linea"])
@@ -437,7 +436,7 @@ def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: boo
             lista = ", ".join(archivos) if archivos else "sin archivos listados"
             raise ValueError(
                 f"registrar-pr no registra el PR #{pr}: atrasa origin/main con conflicto "
-                f"en ({lista}). Resuélvelo en la línea y repite con `dev_worktree.py "
+                f"en ({lista}). Resuélvelo en la línea y repite con `{_contrato.HERRAMIENTA} "
                 f"registrar-pr {root} {via} --pr {pr} --sha <nuevo-head>`; no se corre el gate")
     # Punto 7.2 (espera por solapamiento): otro PR registrado y abierto sobre
     # los mismos archivos → rechazo rápido sin gate (sin encolar: no se agrega
@@ -457,7 +456,7 @@ def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: boo
     except ValueError as exc:
         via = f"--linea {entry['linea']}" if entry.get("linea") else f"--pedido {request_id}"
         raise ValueError(f"registrar-pr no registra el PR #{pr}: {exc} Repite con "
-                         f"`dev_worktree.py registrar-pr {root} {via} --pr {pr} --sha <nuevo-head>`") from exc
+                         f"`{_contrato.HERRAMIENTA} registrar-pr {root} {via} --pr {pr} --sha <nuevo-head>`") from exc
     # REGISTRO-SIN-REGATE (INTEGRAR-REGISTRA): antes de encolar, responden el
     # caché por árbol y `_via_sin_regate` sobre el gate del head registrado
     # antes (re-registro) o, si no hay, del commit entregado.
