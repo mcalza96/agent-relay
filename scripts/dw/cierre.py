@@ -16,7 +16,7 @@ import shlex
 import subprocess
 import sys
 import time
-from .gate import _candados_borrados, _carga_1m, _clasificar_total, _comando_incremental, _correr_en_temporal, _forma_descubrimiento, _gate_base_de, _modulos_afectados, _previa_fusion, _registrar_gate, _registrar_total, _resumen_junit, _tres, _rojo_sin_fix, _stems_globales, _suite_vacia, _traer_revision, _via_sin_regate, GATES, gate
+from .gate import _candados_borrados, _carga_1m, _clasificar_total, _comando_incremental, _correr_en_temporal, _forma_descubrimiento, _gate_base_de, _modulos_afectados, _previa_fusion, _registrar_gate, _registrar_total, _resumen_junit, _tres, _rojo_sin_fix, _stems_globales, _suite_vacia, _traer_revision, _via_sin_regate, GATES, SOLO_TESTS, gate
 from .aprobaciones import exigir as _exigir_aprobacion, _registrar_candados_ok, _sesion_firma, MSJ_SIN_ROJO_CON_PEDIDO
 from .lineas import _borrar_rama_remota, _line_requests, _line_path, _revertir_integra, close_line, discard_line
 from .nucleo import SOLO_LECTURA, _ancestor, _binding, _clean, _commit, _detener, _entry, _gitdir, _id, _idle, _integrated, _manual, _retirar_worktree, _traer_main, close_command, git, lane, metadata, receipt, sync_main
@@ -628,11 +628,10 @@ def _merge_pr(project: str, number: int, head, candados_ok: str | None = None, *
 
 
 def _exigir_rojo_registrado(data: dict, number: int) -> None:
-    """El PR debe traer el rojo de registrar-pr o la excepción declarada.
+    """El PR trae el rojo de registrar-pr o una excepción; `SOLO_TESTS` se acepta sola.
 
-    Cierre de la salvedad --sin-rojo (ROJO-EN-REGISTRO): sin rojo verde sobre
-    el head registrado (recibo `rojo`) y sin excepción (`sin_rojo` con motivo
-    y OK del dueño, igual que --candados-ok), no se mergea: re-registra.
+    El --sin-rojo manual exige la decisión del dueño en el CLI; la excepción
+    automática de tests no la pide. Sin una ni otra, re-registra.
     """
     if (data.get("rojo") or {}).get("head") == data.get("pr_head"):
         return
@@ -766,7 +765,7 @@ def mergear(root: str, request_id: str | None, pr: int | None, db_path: str,
                 if len(lineas) == 1 and None not in lineas:
                     return _mergear_linea(root, lineas.pop(), found, pr, db_path, candados_ok, head=head, merge_auto=merge_auto, _pedido=_pedido)
                 request_id = _pedido_de_pr(root, pr)
-            if (sin_rojo or "").strip():
+            if (sin_rojo or "").strip() and sin_rojo.strip() != SOLO_TESTS:
                 raise ValueError(MSJ_SIN_ROJO_CON_PEDIDO)
             entry = _entry(root, request_id)
             data = json.loads(receipt(root, request_id).read_text())

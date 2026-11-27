@@ -643,6 +643,7 @@ def _correr_en_temporal(project: str, tip: str, comando: str, preparar=None, top
 from .contrato import ES_TEST  # noqa: E402  (re-export; una sola lista)
 ES_SOPORTE = re.compile(r"(^|/)(__init__|conftest)\.[^/]+$")
 ES_PROSA = re.compile(r"\.md$")  # ROJO-PROSA: la prosa no es producción (un solo punto, junto a ES_TEST).
+SOLO_TESTS = "solo tests: sin delta de producción"  # ROJO-SOLO-TESTS: excepción automática, sin OK del dueño.
 
 
 def _carga_1m():
@@ -845,27 +846,23 @@ def _fila_rojo(project: str, ticket: str | None, pr: int | None, inicio: str,
 
 def _rojo_sin_fix(project: str, base: str, head: str, *, ticket: str | None = None,
                   pr: int | None = None, sin_rojo: str | None = None) -> str | None:
-    """El rojo corre en `registrar-pr`, acotado a los tests que toca el PR (ROJO-EN-REGISTRO).
+    """Rojo acotado en `registrar-pr` (ROJO-EN-REGISTRO): solo tests del PR, sobre la base.
 
-    Solo los módulos de test que el PR agrega o modifica sobre la base, nunca la
-    suite completa: segundos, no minutos. Se corren sobre el árbol base con los
-    tests del head superpuestos: si al menos uno falla, el PR lo detecta (rojo
-    confirmado). Caché por (base, head): un par que ya corrió no vuelve a correr.
-    ROJO-REUSO: un veredicto cacheado (B0, H0) vale para (B1, H1) si los tests
-    no cambiaron y main avanzó sin tocar el PR (M ∩ P = ∅); y un solo registro
-    a la vez por head (candado propio `.sesiones/rojo-<sha12>.lock`): el segundo
-    espera y lee la caché del primero en vez de correr otra vez.
-
-    Devuelve None (detecta) o el motivo de excepción (refactor sin cambio de
-    comportamiento, declarado con --sin-rojo en registrar-pr). Sin tests que
-    correr y sin motivo, si nada falla, si nada carga (ROJO-IMPORT) o si la
-    acotada corrió 0 tests (QTEST-4: pase vacuo), rechaza: no registra.
-    Un colgado (tope) no prueba nada: deja su fila y rechaza (fail-closed).
-    La prosa (.md) no es producción: un PR solo de prosa no corre el rojo y devuelve None sin fila.
+    Con un test que falla sin el fix detecta; caché por (base, head) y un registro
+    por head (`.sesiones/rojo-<sha12>.lock`). ROJO-REUSO: (B0,H0) vale para (B1,H1)
+    si los tests no cambiaron y main avanzó sin tocar el PR (M ∩ P = ∅).
+    Devuelve None (detecta) o el motivo de excepción (--sin-rojo en registrar-pr).
+    Sin tests, si nada falla, si no carga o si corrió 0 tests (QTEST-4), rechaza;
+    un tope deja fila y rechaza (fail-closed). La prosa no corre el rojo y devuelve
+    None sin fila; un PR solo de tests declarados devuelve `SOLO_TESTS`.
     """
     motivo = (sin_rojo or "").strip() or None
     base = _commit(project, base)
     head = _commit(project, head)
+    if motivo is None and "tests_glob" in _contrato.leer(project):
+        cambiados = [l.strip() for l in git(project, "diff", "--name-only", "--no-renames", f"{base}...{head}").splitlines() if l.strip()]
+        if cambiados and all(_contrato.es_test(project, p) for p in cambiados):
+            return SOLO_TESTS  # ROJO-SOLO-TESTS: camino de la prosa, sin clasificador nuevo
     listo, respuesta = _responde_cache_rojo(project, base, head, ticket=ticket, pr=pr, motivo=motivo)
     if listo:
         return respuesta

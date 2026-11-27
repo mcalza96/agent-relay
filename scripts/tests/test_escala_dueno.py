@@ -5,7 +5,7 @@
    respuesta (`[decisión-dueño]` o `[bloqueo]`, leídos o no) hasta responderse
    con cita inequívoca (buzón+ID) o cita del ID en su propio buzón; un número
    pelado en otro buzón no responde (IDs repetidos entre buzones). Pasados
-   60 min (`dp_po_claude_min`, el umbral que avisa a claude) sin respuesta,
+   60 min (`dp_po_tecnica_min`, el umbral que avisa al técnico) sin respuesta,
    el pendiente llega al buzón de claude como [aviso], sin duplicar.
 2. PM con `[bloqueo]` ENVIADO por él y sin responder en CUALQUIER buzón
    (el suyo vive en el del PO) está «bloqueado por», no ATASCO; uno recibido
@@ -237,8 +237,8 @@ class EscalaDuenoTest(unittest.TestCase):
         self.assertTrue(any("ATASCO" in f for f in flags))
 
     def test_escalacion_umbral_60_desde_umbrales(self):
-        # El umbral que avisa a claude sale de umbrales (dp_po_claude_min).
-        self.assertEqual(inbox.umbrales.POR_DEFECTO["dp_po_claude_min"], 60)
+        # El umbral que avisa al técnico sale de umbrales (dp_po_tecnica_min).
+        self.assertEqual(inbox.umbrales.POR_DEFECTO["dp_po_tecnica_min"], 60)
         inbox.send(self.root, "PO", "PM-a", "[bloqueo] espero la base",
                    "2026-11-19 11:00 -0300")  # justo 60 min antes de HOY
         inbox.send(self.root, "PO", "PM-b", "[bloqueo] otro",

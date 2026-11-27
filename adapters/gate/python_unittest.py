@@ -446,5 +446,14 @@ def _main(argv=None) -> int:
     return 2
 
 
+def __getattr__(nombre):
+    """PEP 562: compatibilidad con el consumidor externo que aún pide
+    `adaptador._Resultado` (scripts/tests/test_dev_worktree.py). Perezoso:
+    unittest se importa solo al acceder al nombre, nunca al importar el módulo."""
+    if nombre == "_Resultado":
+        return _clase_resultado()
+    raise AttributeError(f"module {__name__!r} has no attribute {nombre!r}")
+
+
 if __name__ == "__main__":
     raise SystemExit(_main())
