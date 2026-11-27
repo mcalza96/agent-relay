@@ -28,6 +28,7 @@ import threading
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import carga  # noqa: E402
 import gestion  # noqa: E402
 import harness as puerto  # noqa: E402
 import inbox  # noqa: E402
@@ -908,9 +909,10 @@ def main(argv: list[str]) -> int:
     # ya es exclusivo por su flock y su arriendo. Un lanzamiento es otro evento.
     project = args.project or next((e["project"] for e in inbox.launch_records(root)
                                     if os.path.isdir(e.get("project") or "")), None)
-    try:  # decisión del dueño (c): el mismo evento sincroniza STATUS antes del tick
+    try:  # decisión del dueño (c): sincroniza STATUS antes del tick
         import status
         status.sincronizar(os.path.dirname(root))
+        carga.registrar(root)  # historia de carga: solo en el lanzamiento
     except (Exception, SystemExit) as exc:
         print(f"sincronizar: error ({exc})", file=sys.stderr)
     sid = tick(root, project=project)

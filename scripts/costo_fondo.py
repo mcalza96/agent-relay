@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Medición única de las tareas de fondo (COSTO-FONDO).
 
-Cada tarea de fondo (sweep, despertar, carga) agrega una línea a
+Cada tarea de fondo (sweep, despertar) agrega una línea a
 un solo `jsonl` en `<gestion>/.sesiones/costo-fondo.jsonl` con tarea, inicio,
 duración en ms, resultado (`hizo`/`omitido`/`error`), pid padre, CPU en ms
 (`cpu_ms`), pico de RSS en MB (`rss_max_mb`) y espera en ms (`espera_ms`).
 `resumen` lo resume por tarea: llamadas/min, p50/p95 en ms y CPU total. Solo
-stdlib; anotar nunca lanza (best-effort, como `carga.registrar`).
+stdlib; anotar nunca lanza (best-effort).
 
 Línea base por cantidad: `medir` corre 20 pasadas por tarea (tope global de
 15 min; si alguna no llega, informa su n) contra una gestión de prueba
@@ -42,7 +42,7 @@ from umbrales import SEG_POR_MIN
 
 NOMBRE = "costo-fondo.jsonl"
 DIR = ".sesiones"
-TAREAS = ("sweep", "despertar", "carga")
+TAREAS = ("sweep", "despertar")
 N_POR_TAREA = 20
 TOPE_S = 15 * SEG_POR_MIN
 
@@ -140,8 +140,7 @@ def _recorta(destino: str) -> None:
 
     Reutiliza la constante y la función que ya existen (import diferido: este
     módulo lo importa `carga`, así que no puede importarlas arriba). El JS
-    escribe y nunca recorta; el recorte de la siguiente pasada Python lo cubre
-    (el tick líder corre `carga.registrar` → `anotar` cada minuto).
+    escribe y nunca recorta; el recorte de la siguiente pasada Python lo cubre.
     """
     try:
         from carga import CARGA_MAX_LINEAS
@@ -294,7 +293,7 @@ def medir(n: int = N_POR_TAREA, tope_s: float = TOPE_S) -> int:
     """20 pasadas por tarea contra una gestión de prueba; imprime el resumen.
 
     Mismo método antes y después del fix: sweep real en subproceso
-    (sin marca de cadencia entre pasadas), despertar y carga en proceso.
+    (sin marca de cadencia entre pasadas) y despertar en proceso.
     """
     aqui = os.path.dirname(os.path.abspath(__file__))
     sys.path.insert(0, aqui)
@@ -325,7 +324,6 @@ def medir(n: int = N_POR_TAREA, tope_s: float = TOPE_S) -> int:
 
     sys.path.insert(0, adapt)
     import despertar  # noqa: E402
-    import carga  # noqa: E402
     import wake  # noqa: E402
 
     wake.crear_db_fixture(db_path)
@@ -350,11 +348,6 @@ def medir(n: int = N_POR_TAREA, tope_s: float = TOPE_S) -> int:
                 break
             despertar.despertar(root, "PM-X")
             hechas["despertar"] = hechas.get("despertar", 0) + 1
-        for _ in range(n):
-            if time.monotonic() > limite:
-                break
-            carga.registrar(root)
-            hechas["carga"] = hechas.get("carga", 0) + 1
     finally:
         wake.DB = viejo
     print(formato(resumir(root)))

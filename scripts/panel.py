@@ -110,6 +110,8 @@ class Panel:
         # Enriquecimiento de vista: `pulso.foto()` conserva su esquema.
         foto["tokens"] = self.estado.tokens()
         foto["ahora"]["en_curso"] = self.estado.en_curso()
+        # La carga de ahora se mide al mostrar, nunca se lee del registro.
+        foto["ahora"]["carga"]["en_vivo"] = carga.maquina()
         cpu = round(_cpu_ms() - cpu_antes, 3)
         self.n += 1
         if self.arranque_ms is None:
@@ -382,12 +384,13 @@ def _bloque_gate(foto, modo=None) -> list[str]:
 
 def _ahora(foto, modo=None) -> list[str]:
     """AHORA abre el cuadro, fuera de la tabla de DEVS."""
-    carga = foto["ahora"]["carga"]
+    actual = foto["ahora"]["carga"]
+    texto_carga = carga.texto_ahora(actual, _dato)
     return [estilo.pintar("AHORA", color=estilo.ACENTO, negrita=True, modo=modo)
             + estilo.pintar(
-                f"  vivos {_dato(carga['devs'])} · "
-                f"suites {_dato(carga['suites'])} · "
-                f"carga {_dato(carga['carga_1m'])}",
+                f"  vivos {_dato(actual['devs'])} · "
+                f"suites {_dato(actual['suites'])} · "
+                f"{texto_carga}",
                 negrita=True, modo=modo)]
 
 

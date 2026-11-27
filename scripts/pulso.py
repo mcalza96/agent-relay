@@ -76,7 +76,6 @@ def _rojo_sin_fix_estado(fila: dict) -> str | None:
 # --- Derivaciones (no hay campo `causa` en los registros) ---
 # Una devolución por entrega. `rojo-infra` es costo del gate, no del dev: va
 # en su propia fila del GATE y no entra en `devueltas` ni en la 1.ª pasada.
-CARGA_VIGENCIA_S = 300  # CARGA-EN-FONDO: ~2 pasadas del fondo (120 s) y margen
 CAUSA_DEV = "rojo-dev"
 CAUSA_INFRA = "rojo-infra"
 CAUSAS = (CAUSA_DEV, "sin-rojo", CAUSA_INFRA, "reemplazada")
@@ -624,18 +623,16 @@ class Pulso:
 
     # --- foto ---
     def ultima_carga(self) -> dict:
-        """La fila completa de `carga.jsonl` más nueva vista por este `Pulso`.
-
-        No abre nada: sale del mismo cursor de `carga` que ya drena `foto()`.
-        Sin productor devuelve solo `cubierto=False` y `registro="carga"`; el
-        panel decide entonces qué campos mostrar como CIEGO.
-        """
-        if self._carga_vigente() is None:
+        """Historia: la fila más nueva, con su hora; nunca la carga de ahora."""
+        if self._ultima_carga is None:
             return {"cubierto": False, "registro": "carga"}
         t, ev = self._ultima_carga
         fila = {clave: valor for clave, valor in ev.items()
                 if clave not in ("fuente", "t")}
         fila["t"] = t
+        fila["hora"] = datetime.datetime.fromtimestamp(
+            t, self.ahora.tzinfo).strftime("%H:%M")
+        fila["es_actual"] = False
         fila["cubierto"] = True
         fila["registro"] = None
         return fila
@@ -935,25 +932,19 @@ class Pulso:
             },
         }
 
-    def _carga_vigente(self):
-        """CARGA-EN-FONDO: una fila de carga más vieja que CARGA_VIGENCIA_S no es «ahora»: CIEGO."""
-        fila = self._ultima_carga
-        return fila if fila and fila[0] is not None and self.ahora_ts - fila[0] <= CARGA_VIGENCIA_S else None
-
     def _carga(self) -> dict:
-        # `devs` sale siempre del cupo vivo (`wake_nucleo.vivos_en`); `suites`
-        # y `carga_1m` siguen viniendo del evento de carga para la fila AHORA.
-        # El `suites` de la fila del proyecto sale de la cola ya leída y viaja
-        # en `carga["suites_cola"]` (enmienda 2); el esquema de `ahora` sigue
-        # siendo `{carga, atascos}`.
+        # `devs` es el cupo vivo; `suites_cola` sale de la cola leída. La fila
+        # de carga es historia: lleva su hora y el panel la mide en vivo.
         devs = self._devs_vivos
-        if self._carga_vigente() is None:
+        if self._ultima_carga is None:
             return {"devs": devs, "suites": None, "suites_cola": self._corriendo,
                     "carga_1m": None, "cubierto": False, "registro": "carga"}
-        ev = self._ultima_carga[1]
+        t, ev = self._ultima_carga
         return {"devs": devs, "suites": _num(ev.get("suites")),
                 "suites_cola": self._corriendo,
                 "carga_1m": _num(ev.get("carga_1m")),
+                "hora": datetime.datetime.fromtimestamp(
+                    t, self.ahora.tzinfo).strftime("%H:%M"),
                 "cubierto": True, "registro": None}
 
 

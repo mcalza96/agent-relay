@@ -200,6 +200,19 @@ def maquina(reloj=None) -> dict:
     return fila
 
 
+def texto_ahora(fila: dict, fmt) -> str:
+    """El fragmento `carga …` de AHORA: historia con hora y medida en vivo.
+
+    `fmt` es el formateador del panel: la coma decimal sigue viviendo allí.
+    """
+    valor = fila["carga_1m"] if fila.get("cubierto") else None
+    hist = f" (hist {fila['hora']})" if valor is not None and fila.get("hora") else ""
+    vivo = fila.get("en_vivo") or {}
+    en_vivo = (f" · en vivo {fmt(vivo.get('carga_1m'))}"
+               if vivo.get("cubierto") else "")
+    return f"carga {fmt(valor)}{hist}{en_vivo}"
+
+
 def _marca(root: str) -> str:
     """Marca de minuto del propio registro, junto al jsonl (un archivo)."""
     return os.path.join(os.path.dirname(ruta(root)), ".carga-minuto")
