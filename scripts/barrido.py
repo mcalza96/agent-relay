@@ -615,19 +615,48 @@ def _avisar_restos(root: str, repo: str) -> list[str]:
     return restos
 
 
-def _sincronizar_skill(root: str) -> list[str]:
-    """SKILL-SIGUE-MAIN: una sola vez por pasada, best-effort, con línea en el log.
+def _avanzar_checkout_registrado(repo: str, casa: str | None = None) -> list[str]:
+    """CHECKOUT-AL-DIA: el checkout de main sigue a origin/main en esta pasada.
 
-    Sin buzón real no hay avisos que dedup ni sesiones que despertar: los
-    candados con roots falsos no lanzan git (protocolo-tests M-49).
+    Llama al mismo punto que `mergear`/`cerrar` (`dw.nucleo._traer_main`,
+    fetch + `_avanzar_main`): avance directo, sin reescribir historia. Con
+    cambios con seguimiento o main divergente `_avanzar_main` se niega; aquí
+    eso se convierte en un aviso para el log/panel, nunca en un mensaje a
+    buzones ni en una excepción que tumbe el barrido.
     """
-    if not os.path.isdir(root):
+    if not repo:
+        return []
+    registrados = {os.path.realpath(r) for r in proyectos.leer(casa=casa)}
+    if os.path.realpath(os.path.abspath(repo)) not in registrados:
         return []
     try:
-        aviso = skill_al_dia.sincronizar(raiz_buzon=root)
+        from dw import nucleo as dw_nucleo
+        dw_nucleo._traer_main(repo)
     except Exception as exc:
-        aviso = "falló: %s" % exc
-    return [f"skill-al-dia: {aviso}"] if aviso else []
+        detalle = str(exc).strip().splitlines()[0] if str(exc).strip() else "sin causa"
+        return [f"checkout-al-dia: {repo}: no se tocó ({detalle})"]
+    return []
+
+
+def _sincronizar_skill(root: str, repo: str | None = None,
+                       casa: str | None = None) -> list[str]:
+    """SKILL-SIGUE-MAIN + CHECKOUT-AL-DIA: una vez por pasada, best-effort.
+
+    Sin buzón real no hay avisos que dedup ni sesiones que despertar: los
+    candados con roots falsos no lanzan git (protocolo-tests M-49). El checkout
+    solo se toca si el repo está registrado (el fondo llama a `barrer` una vez
+    por proyecto registrado).
+    """
+    salidas: list[str] = []
+    if os.path.isdir(root):
+        try:
+            aviso = skill_al_dia.sincronizar(raiz_buzon=root)
+        except Exception as exc:
+            aviso = "falló: %s" % exc
+        if aviso:
+            salidas.append(f"skill-al-dia: {aviso}")
+    salidas.extend(_avanzar_checkout_registrado(repo, casa=casa))
+    return salidas
 
 
 def _commitear_pendiente(repo: str) -> list[str]:
@@ -750,7 +779,7 @@ def barrer(repo: str, *, ahora=None, tabla=None, leer=None, send=None, casa=None
             continue
         por_harness.setdefault(nombre, []).append(pm)
 
-    salidas = _sincronizar_skill(root) + verificar_harnesses(repo)  # una vez por pasada
+    salidas = _sincronizar_skill(root, repo, casa=casa) + verificar_harnesses(repo)  # una vez por pasada
     for nombre, buzones in sorted(por_harness.items()):
         h = (modulo := harness.cargar(adapters, nombre)).crear(root)
         salidas.extend(servicio_fresco.revision_servicio(root, nombre, modulo, h, ahora=ahora, tabla=tabla, leer=leer, enviar=send, casa=casa))

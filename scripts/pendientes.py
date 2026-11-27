@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import glob
 import os
 import queue
 import re
@@ -18,6 +19,7 @@ import sys
 import threading
 
 import al_dueno
+import focus
 import gate_cola
 import inbox
 import lanzables
@@ -179,8 +181,38 @@ def _cola_gates(gestion: str | None, today: datetime.datetime) -> list[str]:
     return lineas
 
 
+def _planes(gestion: str | None, filas: list, lanz: list[dict]) -> list[str]:
+    """Avance de los planes declarados en decisiones/ (`tickets: A, B, C`).
+
+    Solo lectura: ni el lint ni la proyección escriben el tablero. El motivo del
+    ticket que sigue es el de `lanzables` (una sola fuente de motivos); si no
+    tiene fila, se usa la celda del estado.
+    """
+    if not gestion:
+        return []
+    dec = os.path.join(gestion, "decisiones")
+    if not os.path.isdir(dec):
+        return []
+    estados = {t: inbox._estado(celdas) for _, t, celdas in filas}
+    motivos = {f["ticket"]: f.get("motivo") for f in lanz if f.get("motivo")}
+    lineas = []
+    for ruta in sorted(glob.glob(os.path.join(dec, "*.md"))):
+        with open(ruta, encoding="utf-8") as f:
+            tickets = focus.tickets_header(f.read())
+        if not tickets:
+            continue
+        av = focus.avance_plan(tickets, estados, motivos)
+        nombre = os.path.basename(ruta)
+        if av["sigue"] is None:
+            lineas.append(f"plan {nombre}: {av['main']}/{av['total']} en main; archívalo")
+        else:
+            lineas.append(f"plan {nombre}: {av['main']}/{av['total']} en main; "
+                          f"sigue {av['sigue']} ({av['motivo']})")
+    return lineas
+
+
 def _po(root: str, gestion: str | None, today: datetime.datetime, estado: dict) -> list[str]:
-    """Oportunidades, decisiones sin respuesta, cola de gates y sin recibo."""
+    """Oportunidades, decisiones sin respuesta, cola de gates, planes y sin recibo."""
     filas = inbox._filas_status(gestion) if gestion else []
     lanz = lanzables.lanzables(gestion) if gestion else []
     corte = _corte(estado, today)
@@ -195,6 +227,7 @@ def _po(root: str, gestion: str | None, today: datetime.datetime, estado: dict) 
     for pm, mensaje in _decisiones_pendientes(root, corte):
         lineas.append(f"decision sin respuesta: {pm} {mensaje.id}: {mensaje.text}")
     lineas.extend(_cola_gates(gestion, today))
+    lineas.extend(_planes(gestion, filas, lanz))
     lineas.extend(_sin_recibo_en_main(gestion, filas))
     return lineas
 

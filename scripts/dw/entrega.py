@@ -311,7 +311,7 @@ def _superseder_entregas_anteriores(root: str, entry: dict, request_id: str) -> 
         transicionar(root, pid, "superseded", superseded_by=request_id)
 
 
-def completar(root: str, request_id: str, sha: str) -> dict:
+def completar(root: str, request_id: str, sha: str, rojo_heredado: list | None = None) -> dict:
     """Fase 2 de entregar: revalida el HEAD y escribe el recibo bajo `launch_lock`.
 
     La llama `deliver` (arbol ya verde, en el mismo proceso) y el worker de la
@@ -330,7 +330,7 @@ def completar(root: str, request_id: str, sha: str) -> dict:
         if old is not None:
             return old
         data = {key: entry[key] for key in ("id", "project", "branch", "base", "gestion", "directory", "session")}
-        data.update(commit=sha)
+        data.update(commit=sha, **({"rojo_heredado": rojo_heredado} if rojo_heredado else {}))
         if entry.get("linea"):
             data["linea"] = entry["linea"]
     # TRANSICION-UNICA: el único escritor toma el candado, relee y valida.
@@ -362,7 +362,7 @@ def deliver(root: str, request_id: str, commit: str, cwd: str, *, regate: str | 
     pedido = gate_cola.encolar(
         entry["project"], sha=sha, tipo="entrega", ticket=entry.get("ticket"),
         clase="mejora", quien=entry.get("pm"), etapa="entrega",
-        gate_base=None, root=root, request_id=request_id, regate=regate)
+        gate_base=_gate._destino_entrega(root, entry), root=root, request_id=request_id, regate=regate)
     return {"id": request_id, "status": "gate-encolado", "sha": sha, "gate_pedido": pedido["id"],
             "siguiente": "avisa a tu PM y termina; el veredicto del gate le llega al PM"}
 

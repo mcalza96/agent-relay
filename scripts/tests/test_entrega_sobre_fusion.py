@@ -58,6 +58,16 @@ class EntregaSobreFusionTest(unittest.TestCase):
         self.escribir(nombre, texto)
         return self.commit("main avanza")
 
+    def rama_desde(self, nombre, desde, archivo, texto):
+        _git(self.repo, "checkout", "-q", "-b", nombre, desde)
+        self.escribir(archivo, texto)
+        return self.commit(nombre)
+
+    def avanzar_rama(self, nombre, archivo, texto):
+        _git(self.repo, "checkout", "-q", nombre)
+        self.escribir(archivo, texto)
+        return self.commit(f"{nombre} avanza")
+
     def padres(self, sha):
         return _git(self.repo, "rev-list", "--parents", "-n1", sha).split()[1:]
 
@@ -88,12 +98,26 @@ class EntregaSobreFusionTest(unittest.TestCase):
         dev = self.rama_dev("dev.txt", "cambio\n")
         self.assertEqual(dw_gate.con_main(self.repo, dev), dev)
 
+    def test_entrega_de_linea_se_prueba_con_el_head_de_la_linea_no_main(self):
+        # Rojo sin el fix: con_main siempre fusionaba con origin/main, así que
+        # el gate probaba main+sha y no el árbol que integrar produce (línea+sha).
+        linea = self.rama_desde("pm/x", self.base, "linea.txt", "de la línea\n")
+        dev = self.rama_desde("dev", linea, "dev.txt", "cambio\n")
+        linea = self.avanzar_rama("pm/x", "linea2.txt", "otro ticket\n")
+        main = self.avanzar_main("main.txt", "nuevo\n")
+        self.main_en(main)
+        probado = dw_gate.con_main(self.repo, dev, "refs/heads/pm/x")
+        self.assertEqual(self.padres(probado), [linea, dev])
+        self.assertEqual(self.archivos(probado),
+                         {"comun.txt", "linea.txt", "linea2.txt", "dev.txt"})
+        self.assertNotIn("main.txt", self.archivos(probado))
+
     def test_la_cola_gatea_la_fusion_y_el_recibo_queda_en_el_commit(self):
         dev = self.rama_dev("dev.txt", "cambio\n")
         main = self.avanzar_main("main.txt", "nuevo\n")
         self.main_en(main)
         pedido = {"project": self.repo, "sha": dev, "root": "/r", "request_id": "R-1", "ticket": "T"}
-        with mock.patch("dw.entrega.pedido_vivo"), \
+        with mock.patch("dw.entrega.pedido_vivo", return_value={}), \
                 mock.patch("dw.entrega.completar") as completar, \
                 mock.patch.object(dw_gate, "_gate_registro") as gate:
             self.assertEqual(gate_cola._ejecutar_entrega(pedido), ("ok", ""))

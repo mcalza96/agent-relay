@@ -1,0 +1,176 @@
+#!/usr/bin/env python3
+"""CHECKOUT-AL-DIA: el checkout principal avanza con la sincronización de la skill.
+
+Candados deterministas con git real en repos temporales (un bare como origin,
+sin red y sin tocar el registro ni la skill del dueño): remoto adelantado con
+checkout limpio, cambio con seguimiento, sin seguimiento sin choque y main
+divergente. El avance pasa por `dw.nucleo._traer_main` (fetch + `_avanzar_main`),
+el mismo punto que ya usan `mergear`/`cerrar`; aquí no se copia esa lógica.
+"""
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, ".."))
+sys.path.insert(0, HERE)
+
+import barrido  # noqa: E402
+import proyectos  # noqa: E402
+import skill_al_dia  # noqa: E402
+import wake_nucleo  # noqa: E402
+from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
+
+PREFIJO = "checkout-al-dia:"
+
+
+@integracion
+@lento('git real: repos temporales con bare como origin y checkout de main')
+class CheckoutAlDiaTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        base = self.tmp.name
+        self.proj = os.path.join(base, "proj")
+        self.origin = os.path.join(base, "origin.git")
+        self.casa = os.path.join(base, "casa")
+        self.ges = os.path.join(base, "gestion")
+        self.root = os.path.join(self.ges, "inbox")
+        os.makedirs(self.root)
+        os.makedirs(self.casa)
+
+        self.git(base, "init", "--bare", "-q", "origin.git")
+        self.git(self.origin, "symbolic-ref", "HEAD", "refs/heads/main")
+        self.git(base, "init", "-q", "-b", "main", "proj")
+        self.git(self.proj, "config", "user.name", "t")
+        self.git(self.proj, "config", "user.email", "t@t")
+        self._escribir("app.txt", "base\n")
+        self.git(self.proj, "add", "app.txt")
+        self.git(self.proj, "commit", "-qm", "base")
+        self.git(self.proj, "remote", "add", "origin", self.origin)
+        self.git(self.proj, "push", "-q", "-u", "origin", "main")
+        self.base_sha = self.head()
+
+        proyectos.registrar(self.proj, self.ges, casa=self.casa)
+        self.assertIn(os.path.realpath(self.proj), proyectos.leer(casa=self.casa))
+        # La skill instalada no se toca: este ticket solo mira el checkout.
+        parche = mock.patch.object(skill_al_dia, "sincronizar", return_value=None)
+        parche.start()
+        self.addCleanup(parche.stop)
+
+    def git(self, cwd, *args):
+        return subprocess.run(["git", "-C", cwd, *args], check=True,
+                              capture_output=True, text=True).stdout.strip()
+
+    def _escribir(self, nombre, texto, anexar=False):
+        modo = "a" if anexar else "w"
+        with open(os.path.join(self.proj, nombre), modo, encoding="utf-8") as f:
+            f.write(texto)
+
+    def head(self):
+        return self.git(self.proj, "rev-parse", "HEAD")
+
+    def _subir_commit(self, texto):
+        """Deja origin/main adelantado y el checkout en el SHA anterior."""
+        self._escribir("app.txt", texto + "\n")
+        self.git(self.proj, "add", "app.txt")
+        self.git(self.proj, "commit", "-qm", texto)
+        nuevo = self.head()
+        self.git(self.proj, "push", "-q", "origin", "main")
+        self.git(self.proj, "reset", "--hard", "-q", self.base_sha)
+        self.assertEqual(self.head(), self.base_sha)
+        return nuevo
+
+    def _pasada(self):
+        return barrido._sincronizar_skill(self.root, self.proj, casa=self.casa)
+
+    def _avisos(self, salidas):
+        return [s for s in salidas if s.startswith(PREFIJO)]
+
+    # -- candado 1: remoto adelantado + checkout limpio -> HEAD = remoto ------
+
+    def test_remoto_adelantado_y_checkout_limpio_head_igual_al_remoto(self):
+        remoto = self._subir_commit("del remoto")
+        self.assertEqual(self._pasada(), [])
+        self.assertEqual(self.head(), remoto)
+
+    # -- candado 2: cambio con seguimiento -> no se toca + aviso -------------
+
+    def test_cambio_con_seguimiento_no_se_toca_y_deja_aviso_sin_buzon(self):
+        remoto = self._subir_commit("del remoto")
+        self._escribir("app.txt", "cambio local\n", anexar=True)
+        with mock.patch.object(barrido.inbox, "send") as enviar:
+            salidas = self._pasada()
+        self.assertEqual(self.head(), self.base_sha)
+        self.assertNotEqual(self.head(), remoto)
+        avisos = self._avisos(salidas)
+        self.assertEqual(len(avisos), 1, salidas)
+        self.assertIn("cambios", avisos[0])
+        self.assertIn("checkout", avisos[0])
+        enviar.assert_not_called()  # aviso al log/panel, nunca a buzones por pasada
+
+    # -- candado 3: sin seguimiento sin choque -> avanza igual --------------
+
+    def test_sin_seguimiento_sin_choque_avanza_igual(self):
+        remoto = self._subir_commit("del remoto")
+        self._escribir("notas.txt", "nota local\n")
+        self.assertEqual(self._pasada(), [])
+        self.assertEqual(self.head(), remoto)
+        self.assertTrue(os.path.isfile(os.path.join(self.proj, "notas.txt")))
+
+    # -- criterio 2: main divergente -> no se reescribe historia -------------
+
+    def _commit_local(self, texto):
+        self._escribir("app.txt", texto)
+        self.git(self.proj, "add", "app.txt")
+        self.git(self.proj, "commit", "-qm", texto)
+        return self.head()
+
+    def _subir_commit_desde_clon(self):
+        otro = os.path.join(self.tmp.name, "otro")
+        self.git(self.tmp.name, "clone", "-q", self.origin, "otro")
+        self.git(otro, "config", "user.name", "t")
+        self.git(otro, "config", "user.email", "t@t")
+        with open(os.path.join(otro, "otro.txt"), "w", encoding="utf-8") as f:
+            f.write("otro\n")
+        self.git(otro, "add", "otro.txt")
+        self.git(otro, "commit", "-qm", "otro")
+        self.git(otro, "push", "-q", "origin", "main")
+
+    def test_main_divergente_no_se_toca_y_deja_aviso(self):
+        local = self._commit_local("local\n")
+        self._subir_commit_desde_clon()
+
+        avisos = self._avisos(self._pasada())
+        self.assertEqual(self.head(), local)
+        self.assertEqual(len(avisos), 1, avisos)
+        self.assertIn("diverge", avisos[0])
+
+    # -- enganche: corre en la misma pasada que sincroniza la skill ---------
+
+    def test_barrer_llama_al_punto_unico_con_el_repo_de_la_pasada(self):
+        parches = [
+            mock.patch.object(wake_nucleo, "repo_arg", side_effect=lambda p: p),
+            mock.patch.object(wake_nucleo, "mailbox_root", return_value=self.root),
+            mock.patch.object(barrido.pm_sessions, "registry", return_value={}),
+            mock.patch.object(barrido, "verificar_harnesses", return_value=[]),
+            mock.patch.object(barrido, "recoger_lineas", return_value=[]),
+            mock.patch.object(barrido, "_avisar_restos", return_value=[]),
+            mock.patch.object(barrido, "_commitear_pendiente", return_value=[]),
+            mock.patch.object(barrido, "check_y_archivar", return_value=[]),
+        ]
+        for parche in parches:
+            parche.start()
+            self.addCleanup(parche.stop)
+        with mock.patch.object(barrido, "_avanzar_checkout_registrado",
+                               return_value=[]) as avanzar:
+            barrido.barrer(self.proj)
+        avanzar.assert_called_once_with(self.proj, casa=None)
+
+
+if __name__ == "__main__":
+    unittest.main()
