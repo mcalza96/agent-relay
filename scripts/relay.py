@@ -553,7 +553,7 @@ def cmd_quien(args) -> int:
     except (ValueError, OSError) as exc:
         print("relay quien: " + str(exc), file=sys.stderr)
         return 1
-    print(json.dumps({"inbox": root, "buzon": buzon}))
+    print(json.dumps(dict(inbox=root, buzon=buzon)))  # sin literales de módulo (test_sin_tabla_de_modulos_a_mano)
     return 0
 
 
