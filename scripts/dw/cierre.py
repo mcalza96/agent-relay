@@ -694,11 +694,9 @@ def _mergear_linea(root: str, name: str, pedidos: list, pr: int, db_path: str,
     except gate_cola._RegatePendiente as pendiente:
         return gate_cola._encolar_regate(entry, pendiente, root=root, db_path=db_path, candados_ok=candados_ok,
                                          merge_auto=merge_auto, head=head, pr=pr, linea=name)
-    # LINEA-PEDIDOS-VIVOS: el head registrado distingue lo que la PR integró de
-    # los pedidos lanzados después, que deben seguir vivos en la línea.
-    pr_head = head or next((d["pr_head"] for _, d in entradas if d.get("pr_head")), None)
+    # `close_line` deriva el head de los recibos; aquí solo el head firmado.
     try:
-        result = close_line(root, name, sha, db_path, synchronize=True, pr_head=pr_head)
+        result = close_line(root, name, sha, db_path, synchronize=True, pr_head=head)
     except ValueError as exc:
         raise ValueError(f"merge hecho ({sha[:12]}) pero el cierre de la línea quedó pendiente: {exc}. "
                          f"Cuando se resuelva: {_contrato.HERRAMIENTA} cerrar {root} --linea {name} --integrado {sha} "
