@@ -183,6 +183,23 @@ def muestrear(root: str) -> dict:
     return fila
 
 
+_TOP_CADA_S = 30  # el `ps` del top es lo único caro: el panel lo repite cada 30 s
+_top_memo: list = [None, None]  # (monotonic de la medición, filas)
+
+
+def maquina(reloj=None) -> dict:
+    """La máquina ahora, medida por quien la muestra (dueño 2026-11-26): el panel
+    no espera al fondo, cuyas pasadas tardan más que la vigencia de una fila."""
+    import time
+    t = (reloj or time.monotonic)()
+    if _top_memo[0] is None or t - _top_memo[0] >= _TOP_CADA_S:
+        _top_memo[:] = [t, _seccion(_top)]
+    fila = {"cubierto": True, "registro": None, "top": _top_memo[1]}
+    for fn in (_cargas, _memoria):
+        fila.update(_seccion(fn) or {})
+    return fila
+
+
 def _marca(root: str) -> str:
     """Marca de minuto del propio registro, junto al jsonl (un archivo)."""
     return os.path.join(os.path.dirname(ruta(root)), ".carga-minuto")
