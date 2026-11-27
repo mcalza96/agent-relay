@@ -298,5 +298,24 @@ class AvisoSoloMDTest(unittest.TestCase):
         self._sin_red(git)
 
 
+class ReconciliarFondoSkillTest(unittest.TestCase):
+    """FONDO-PLIST-AL-DIA: el reconciliador es una costura y nunca va en suite."""
+
+    def test_sincronizar_pasa_la_costura_al_verificar(self):
+        reconciliar = lambda argv: None
+        with patch.object(skill_al_dia, "verificar", return_value=None) as verificar:
+            self.assertIsNone(skill_al_dia.sincronizar(
+                git=lambda skill, *args: "", skill="/skill-instalada",
+                en_binario=False, reconciliar=reconciliar))
+        self.assertIs(verificar.call_args.kwargs["reconciliar"], reconciliar)
+
+    def test_reconciliador_por_defecto_no_lanza_proceso_en_suite(self):
+        # Bajo unittest, `gestion.en_suite()` corta antes de tocar Popen.
+        with patch.object(skill_al_dia.subprocess, "Popen",
+                          side_effect=AssertionError("proceso suelto")):
+            self.assertIsNone(skill_al_dia._reconciliar(
+                ["python", "proyectos.py", "reconciliar"]))
+
+
 if __name__ == "__main__":
     unittest.main()
