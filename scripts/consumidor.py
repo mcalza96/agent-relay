@@ -75,7 +75,7 @@ def asegurar(nombre, raiz, argv, *, log=None, env=None, popen=None, ruta_candado
     with contextlib.suppress(OSError):
         (popen or subprocess.Popen)(argv, stdin=subprocess.DEVNULL,
                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                    start_new_session=True, env=env)
+                                    start_new_session=True, env=env, cwd=raiz)  # CWD-NEUTRO: nunca el del llamador
         _linea(log, f"lanza g={g}")
 
 
