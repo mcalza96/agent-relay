@@ -6,7 +6,6 @@ texto de `relay panel <gestion> --una-vez` no cambia; el refresco de máquina no
 agrega lecturas (conteo determinista de aperturas del lector, no `cpu_ms`);
 sin productor dice CIEGO y el panel es solo vista.
 """
-import ast
 import datetime
 import hashlib
 import io
@@ -53,11 +52,21 @@ relay panel · gestion · 16:00:00 · refresco 2 s · — ms CPU
 * costo-fondo cubre 0,1 h (retención del registro)"""
 
 
+# Lo que mide el panel (`carga.maquina`), fijo para que el texto sea determinista.
+MEDIDA = {"cubierto": True, "registro": None, "carga_1m": 2.0, "carga_5m": 1.5,
+          "carga_15m": 1.2, "ncpu": 8, "mem_total_mb": 8000.0, "mem_libre_mb": 1234.5,
+          "mem_recuperable_mb": 500.0,
+          "top": [{"pid": 424, "cpu": 95.0, "rss_mb": 200.0, "nombre": "motor"}]}
+
+
 class BaseMaquina(Base):
     """Dos gestiones falsas registradas en un fondo aislado (`AGENT_RELAY_DIR`)."""
 
     def setUp(self):
         super().setUp()
+        self.medir_real = medir = panel.carga.maquina
+        panel.carga.maquina = lambda: dict(MEDIDA)
+        self.addCleanup(setattr, panel.carga, "maquina", medir)
         self.casa = os.path.join(self.tmp.name, "casa")
         os.makedirs(self.casa, exist_ok=True)
         self.otra = os.path.join(self.tmp.name, "gestion2")
@@ -104,13 +113,12 @@ class MaquinaTest(BaseMaquina):
         self.fixtures()
         self.dos()
         self.fila_carga(self.gestion, 3, 100.0, cpu=11.0, rss=10.0)
-        self.fila_carga(self.otra, 1, 1234.5, cpu=95.0, rss=200.0)
         rc, texto = self.panel(["--una-vez"])
         self.assertEqual(rc, 0)
         self.assertIn("proy-a", texto)
         self.assertIn("proy-b", texto)
         self.assertIn("gestion2", texto)
-        self.assertIn("mem libre 1234,5 / 8000 MB", texto)
+        self.assertIn("mem libre 1234,5 / 8000 MB", texto)  # el medidor, no la fila
         self.assertNotIn("mem libre 100", texto)
         self.assertIn("MAQUINA", texto)
         self.assertIn("devs", texto)
@@ -136,15 +144,15 @@ class MaquinaTest(BaseMaquina):
         foto = panel.PanelMaquina(casa=self.casa, ahora=AHORA).refresco()
         self.assertEqual(foto["proyectos"][0]["prs_espera"], 2)
 
-    def test_la_fila_mas_nueva_trae_carga_top_y_memoria(self):
+    def test_maquina_sale_del_medidor_aunque_el_registro_este_vencido(self):
+        """Rojo sin el fix: con la última fila de carga de hace 60 min, MAQUINA
+        decía CIEGO aunque el panel pudiera medir la máquina (dueño 2026-11-26)."""
         self.fixtures()
         self.dos()
-        self.fila_carga(self.gestion, 4, 100.0)
-        self.fila_carga(self.otra, 1, 1234.5, cpu=95.0, rss=200.0)
+        self.fila_carga(self.gestion, 60, 100.0)
         estado = panel.PanelMaquina(casa=self.casa, ahora=AHORA)
         foto = estado.refresco()
         self.assertEqual(foto["maquina"]["mem_libre_mb"], 1234.5)
-        self.assertEqual(foto["maquina"]["buzon"], self.otra)
         self.assertEqual(foto["maquina"]["carga_1m"], 2.0)
         self.assertEqual(foto["maquina"]["ncpu"], 8)
         self.assertEqual(foto["maquina"]["top"][0]["nombre"], "motor")
@@ -154,7 +162,10 @@ class MaquinaTest(BaseMaquina):
         self.assertIn("sobre 8 CPU", texto)
 
     def test_carga_sin_productor_dice_ciego(self):
-        self.dos()  # dos gestiones vacías: ni carga ni gates
+        self.dos()  # dos gestiones vacías y un medidor que no logra medir
+        medir = panel.carga.maquina
+        panel.carga.maquina = lambda: {"cubierto": False}
+        self.addCleanup(setattr, panel.carga, "maquina", medir)
         rc, texto = self.panel(["--una-vez"])
         self.assertEqual(rc, 0)
         self.assertIn("MAQUINA", texto)
@@ -162,22 +173,14 @@ class MaquinaTest(BaseMaquina):
         self.assertIn("top CIEGO:carga", texto)
         self.assertNotIn("mem libre 0", texto)
         estado = panel.PanelMaquina(casa=self.casa, ahora=AHORA)
-        self.assertIsNone(estado.refresco()["maquina"])
+        self.assertFalse(estado.refresco()["maquina"]["cubierto"])
 
     def test_campo_sin_muestreo_dice_ciego_y_no_inventa_cero(self):
         self.fixtures()
         self.una()
-        self.fila_carga(self.gestion, 1, 1234.5)
-        path = registros.ruta(self.gestion, "carga")
-        with open(path, encoding="utf-8") as f:
-            filas = [json.loads(l) for l in f if l.strip()]
-        filas[-1]["mem_libre_mb"] = None
-        filas[-1]["top"] = None
-        with open(path, "w", encoding="utf-8") as f:
-            for fila in filas:
-                f.write(json.dumps(fila, ensure_ascii=False) + "\n")
-        texto = panel.render_maquina(
-            panel.PanelMaquina(casa=self.casa, ahora=AHORA).refresco(), 120)
+        fila = dict(MEDIDA, mem_libre_mb=None, top=None)
+        texto = panel.render_maquina(panel.PanelMaquina(
+            casa=self.casa, ahora=AHORA, medir=lambda: fila).refresco(), 120)
         self.assertIn("memoria CIEGO:carga", texto)
         self.assertIn("top CIEGO:carga", texto)
         self.assertNotIn("mem libre 0", texto)
@@ -186,7 +189,6 @@ class MaquinaTest(BaseMaquina):
         self.fixtures()
         self.dos()
         self.fila_carga(self.gestion, 3, 100.0)
-        self.fila_carga(self.otra, 1, 1234.5)
         pasos = [AHORA + datetime.timedelta(seconds=i) for i in range(2)]
         rc, texto = self.panel(["--json", "--refrescos", "2"],
                                reloj=self.reloj(pasos + pasos))
@@ -304,18 +306,27 @@ class PulsoTest(BaseMaquina):
         self.assertEqual(estado.ultima_carga(),
                          {"cubierto": False, "registro": "carga"})
 
-    def test_panel_no_trae_lector_nuevo_de_carga(self):
+    def test_panel_mide_la_maquina_sin_leer_el_registro_de_carga(self):
         fuente = os.path.join(HERE, "..", "panel.py")
-        with open(fuente, encoding="utf-8") as f:
-            arbol = ast.parse(f.read())
-        modulos = set()
-        for nodo in ast.walk(arbol):
-            if isinstance(nodo, ast.Import):
-                modulos.update(a.name.split(".")[0] for a in nodo.names)
-        self.assertNotIn("carga", modulos)
         with open(fuente, encoding="utf-8") as f:
             texto = f.read()
         self.assertNotIn("carga.jsonl", texto)
+        self.assertNotIn("ultima_carga", texto)  # MAQUINA no vuelve al registro vencible
+        self.assertIn("carga.maquina", texto)
+
+    def test_medidor_repite_el_ps_del_top_solo_cada_30_s(self):
+        import carga
+        llamadas, t = [], [1000.0]
+        top = carga._top
+        carga._top = lambda: llamadas.append(1) or []
+        self.addCleanup(setattr, carga, "_top", top)
+        carga._top_memo[:] = [None, None]
+        for dt in (0, 10, 29.9, 30, 31):
+            t[0] = 1000.0 + dt
+            fila = self.medir_real(reloj=lambda: t[0])
+            self.assertTrue(fila["cubierto"])
+            self.assertIn("carga_1m", fila)
+        self.assertEqual(len(llamadas), 2)
 
 
 if __name__ == "__main__":
