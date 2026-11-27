@@ -233,6 +233,51 @@ def _git(project, *args):
     return hecho.stdout.strip()
 
 
+def _lote_cat_file(project, rev, rutas):
+    """Un solo `git cat-file --batch`: {ruta: texto} de las rutas que existen."""
+    hecho = subprocess.run(["git", "-C", project, "cat-file", "--batch"],
+                           input="".join(f"{rev}:{r}\n" for r in rutas).encode(),
+                           capture_output=True)
+    if hecho.returncode:
+        raise ValueError("git cat-file --batch: " + hecho.stderr.decode(errors="replace").strip())
+    salida, i, blobs = hecho.stdout, 0, {}
+    for ruta in rutas:
+        fin = salida.find(b"\n", i)
+        if fin < 0:
+            break
+        cabecera = salida[i:fin]
+        i = fin + 1
+        if cabecera.endswith(b" missing"):
+            continue
+        tam = int(cabecera.rsplit(b" ", 1)[1])
+        blobs[ruta] = salida[i:i + tam].decode("utf-8", "replace").strip()
+        i += tam + 1
+    return blobs
+
+
+def _blobs(project, rev, rutas):
+    """Blobs de `rev` en un solo `cat-file --batch`; {ruta: texto}.
+
+    Ante un `git` doble que solo entiende `show` (tests de selección que
+    inyectan su árbol), las lecturas siguen pasando por `_git`.
+    """
+    rutas = list(dict.fromkeys(rutas))
+    if not rutas:
+        return {}
+    try:
+        return _lote_cat_file(project, rev, rutas)
+    except (OSError, ValueError, AssertionError):
+        # `_git` doble o protocolo de tests sin procesos reales: sirve `_git`.
+        pass
+    blobs = {}
+    for ruta in rutas:
+        try:
+            blobs[ruta] = _git(project, "show", f"{rev}:{ruta}")
+        except ValueError:
+            continue
+    return blobs
+
+
 def _forma_descubrimiento(comando: str | None) -> tuple | None:
     """(prefijo, banderas, dir_s) si el gate corre el adapter con `discover`."""
     import shlex
@@ -319,38 +364,45 @@ def _imports_de(texto: str) -> set:
             for alias in nodo.names:
                 nombres.add(alias.name.split(".")[0])
         elif isinstance(nodo, ast.ImportFrom):
-            if nodo.level:
-                if nodo.module:
-                    nombres.add(nodo.module.split(".")[0])
-                else:
-                    for alias in nodo.names:
-                        nombres.add(alias.name.split(".")[0])
-            elif nodo.module:
+            if nodo.module:
                 nombres.add(nodo.module.split(".")[0])
+            if not nodo.level or not nodo.module:
+                for alias in nodo.names:
+                    nombres.add(alias.name.split(".")[0])
     return nombres
 
 
 _CANDADO_GLOBAL_RE = re.compile(r"^CANDADO_GLOBAL\s*=\s*True\b", re.MULTILINE)
 
 
-def _stems_globales(project: str, revs, solo_tests_bajo: str | None = None) -> set:
+def _stems_globales(project: str, revs, solo_tests_bajo: str | None = None,
+                    blobs=None, pys=None) -> set:
     """Stems con `CANDADO_GLOBAL = True`, leidos del commit."""
     revs = [revs] if isinstance(revs, str) else revs
     prefijo = "" if solo_tests_bajo in (None, ".", "./") else solo_tests_bajo.rstrip("/") + "/"
+
+    def _test_bajo(ruta):
+        return (ruta.startswith(prefijo) and "/" not in ruta[len(prefijo):]
+                and Path(ruta).name.startswith("test"))
+
     stems = set()
     for rev in revs:
-        try:
-            pys = [l for l in _git(project, "ls-tree", "-r", "--name-only", rev).splitlines()
-                   if l.strip().endswith(".py")]
-        except ValueError:
-            continue
-        for ruta in pys:
-            choca = ruta.startswith(prefijo) and "/" not in ruta[len(prefijo):] and Path(ruta).name.startswith("test")
-            if solo_tests_bajo is not None and not choca:
-                continue
+        if blobs is not None and len(revs) == 1:
+            listado, contenido = pys or [], blobs
+        else:
             try:
-                texto = _git(project, "show", f"{rev}:{ruta}")
+                listado = [l for l in _git(project, "ls-tree", "-r", "--name-only", rev).splitlines()
+                           if l.strip().endswith(".py")]
             except ValueError:
+                continue
+            if solo_tests_bajo is not None:
+                listado = [r for r in listado if _test_bajo(r)]
+            contenido = _blobs(project, rev, listado)
+        for ruta in listado:
+            if solo_tests_bajo is not None and not _test_bajo(ruta):
+                continue
+            texto = contenido.get(ruta)
+            if texto is None:
                 continue
             if _CANDADO_GLOBAL_RE.search(texto):
                 stems.add(Path(ruta).stem)
@@ -383,14 +435,9 @@ def _modulos_afectados(project: str, base: str, head: str, dirdesc: str) -> tupl
                if l.strip().endswith(".py")]
     except ValueError:
         return None, "no se pudo listar el árbol al head"
-    importa = {}
-    for ruta in pys:
-        try:
-            texto = _git(project, "show", f"{head}:{ruta}")
-        except ValueError:
-            continue
-        importa[ruta] = _imports_de(texto)
-    globales = _stems_globales(project, head)
+    blobs = _blobs(project, head, pys)
+    importa = {ruta: _imports_de(texto) for ruta, texto in blobs.items()}
+    globales = _stems_globales(project, head, blobs=blobs, pys=pys)
     alcanzados = set(anclas) | {Path(r).stem for r, imps in importa.items() if imps & anclas}
     prefijo = "" if dirdesc in (".", "./") else dirdesc.rstrip("/") + "/"
     tests = {r: imps for r, imps in importa.items()
