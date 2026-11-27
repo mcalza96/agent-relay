@@ -15,7 +15,7 @@ path parameter); los reales son `session.form.list` (GET, sessionID por
 --param) y `session.form.cancel` (DELETE, sessionID + formID por --param).
 
 Migrado a `vigilar.barrer_forms_colgados`
-con doble del puerto (`adapters/falso/harness.py`). Candados unitarios con
+con doble del puerto (`adapters/ficticio/harness.py`). Candados unitarios con
 dobles, sin procesos reales (protocolo M-49).
 """
 import datetime
@@ -36,11 +36,12 @@ import inbox  # noqa: E402
 import pm_sessions  # noqa: E402
 import umbrales  # noqa: E402
 import vigilar  # noqa: E402
+from doble_ficticio import con_controles
 
 
 def _cargar_falso():
     spec = importlib.util.spec_from_file_location(
-        "puerto_falso_turno_trabado_b", os.path.join(ADAPTERS, "falso", "harness.py"))
+        "puerto_ficticio_turno_trabado_b", os.path.join(ADAPTERS, "ficticio", "harness.py"))
     mod = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = mod
     spec.loader.exec_module(mod)
@@ -67,7 +68,7 @@ class FormColgadoMixin:
             with open(os.path.join(self.root, box + ".md"), "w") as f:
                 f.write("# " + box + "\n")
         falso = _cargar_falso()
-        self.h = falso.crear(self.root)
+        self.h = con_controles(falso).crear(self.root)
         self.base = umbrales.ahora_ms()
         self.canceladas = []
         self.entregas = []
@@ -116,7 +117,7 @@ class FormColgadoMixin:
         return [m.text for m in inbox.messages(self.root, box) if m.unread]
 
     def registro_pm(self, buzon, sid):
-        pm_sessions.save(self.root, {buzon: {"harness": "falso", "id": sid}})
+        pm_sessions.save(self.root, {buzon: {"harness": "ficticio", "id": sid}})
 
     def log_lanzar(self, sid, pm):
         os.makedirs(os.path.join(self.root, ".lanzar"), exist_ok=True)

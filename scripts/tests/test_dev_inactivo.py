@@ -1,6 +1,6 @@
 """Candado DEV-INACTIVO: aviso al PM cuando un dev termina sin entregar.
 
-Dobles en memoria (`adapters/falso`): sin procesos ni API. Cubre codex
+Dobles en memoria (`adapters/ficticio`): sin procesos ni API. Cubre codex
 («inactiva») y opencode (idle -> «inactiva») con la misma logica del nucleo,
 sin codigo especifico por harness. Determinista y sin suite completa.
 """
@@ -17,13 +17,14 @@ ADAPTERS = os.path.join(HERE, "../../adapters")
 sys.path.insert(0, SCRIPTS)
 import inbox  # noqa: E402
 import vigilar  # noqa: E402
+from doble_ficticio import con_controles
 
 
 def _cargar_falso():
     spec = importlib.util.spec_from_file_location(
-        "puerto_falso_dev_inactivo", os.path.join(ADAPTERS, "falso", "harness.py"))
+        "puerto_ficticio_dev_inactivo", os.path.join(ADAPTERS, "ficticio", "harness.py"))
     mod = importlib.util.module_from_spec(spec)
-    sys.modules["puerto_falso_dev_inactivo"] = mod
+    sys.modules[spec.name] = mod
     spec.loader.exec_module(mod)
     return mod
 
@@ -57,7 +58,7 @@ class DevInactivoTest(unittest.TestCase):
         with open(os.path.join(self.root, "PM-t.md"), "w") as f:
             f.write("# PM-t\n")
         self.mod = _cargar_falso()
-        self.h = self.mod.crear(self.root)
+        self.h = con_controles(self.mod).crear(self.root)
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -110,7 +111,7 @@ class DevInactivoTest(unittest.TestCase):
 
     # -- candado 3 --------------------------------------------------------
     def _doble_sin_delivery_un_aviso(self, nombre):
-        falso = self.mod.crear(self.root)
+        falso = con_controles(self.mod).crear(self.root)
         h = DobleHarness(nombre, falso)
         sid = falso.lanzar({"buzon": "PM-t", "rol": "dev", "ticket": "T-1",
                             "directorio": "/tmp/wt-1", "prompt": "haz T-1"})

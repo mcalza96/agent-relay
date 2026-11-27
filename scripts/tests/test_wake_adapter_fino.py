@@ -43,15 +43,17 @@ import wake_nucleo  # noqa: E402
 
 puerto_opencode = wake._puerto_mod()
 
+from doble_ficticio import con_controles
+
 # Candado global: recorre adapters/ y scripts/; el gate incremental lo corre siempre.
 CANDADO_GLOBAL = True
 
 
 def _cargar_falso():
     spec = importlib.util.spec_from_file_location(
-        "puerto_falso_fino", os.path.join(ADAPTERS, "falso", "harness.py"))
+        "puerto_ficticio_fino", os.path.join(ADAPTERS, "ficticio", "harness.py"))
     mod = importlib.util.module_from_spec(spec)
-    sys.modules["puerto_falso_fino"] = mod
+    sys.modules[spec.name] = mod
     spec.loader.exec_module(mod)
     return mod
 
@@ -256,7 +258,7 @@ class DeteccionComunTest(unittest.TestCase):
     def test_puerto_falso_detecta_sin_opencode(self):
         # El candado del puerto corre contra el falso, sin base de opencode.
         falso = _cargar_falso()
-        h = falso.crear(self.root)
+        h = con_controles(falso).crear(self.root)
         sid = h.lanzar({"buzon": "PM-x", "rol": "dev", "ticket": "T-11",
                         "directorio": "/tmp/wt-1", "prompt": "haz T-11"})
         os.makedirs(os.path.join(self.root, ".lanzar"), exist_ok=True)
@@ -313,7 +315,7 @@ class TrabajoPendientePuertoTest(unittest.TestCase):
 
     def test_todos_los_harness_traen_la_operacion(self):
         with tempfile.TemporaryDirectory() as root:
-            for nombre in ("falso", "opencode", "codex", "claude"):
+            for nombre in ("ficticio", "opencode", "codex", "claude"):
                 mod = puerto.cargar(ADAPTERS, nombre)
                 h = mod.crear(root) if nombre != "opencode" else mod.crear(
                     root, db_path=self.db_path)

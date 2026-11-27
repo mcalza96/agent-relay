@@ -237,8 +237,8 @@ def exigir(capacidades, capacidad: str, primitiva: str) -> None:
 class Harness:
     """Base del contrato: cada primitiva exige su capacidad.
 
-    Un adapter real hereda y ejecuta contra su harness; el falso
-    (`adapters/falso/harness.py`) lo hace en memoria con TODAS.
+    Un adapter real hereda y ejecuta contra su harness; el doble
+    (`adapters/ficticio/harness.py`) lo hace en memoria con TODAS.
     `root` es la carpeta del buzon; `capacidades` permite a los tests
     ejercer un adapter parcial (lo no declarado falla como no soportado).
     """
