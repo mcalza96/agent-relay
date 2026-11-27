@@ -10,6 +10,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import roles
+from dw import contrato
 
 
 class RolesTest(unittest.TestCase):
@@ -19,6 +20,7 @@ class RolesTest(unittest.TestCase):
         self.config = self.base / ".agent-relay" / "proyecto.toml"  # config única
         self.proyecto = self.config
         self.config.parent.mkdir()
+        getattr(contrato, "_RESERVA_AVISADA", set()).clear()  # aviso virgen
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -59,6 +61,7 @@ class RolesTest(unittest.TestCase):
         with contextlib.redirect_stderr(err):
             self.assertEqual(roles.po(str(self.base)), "reserva")
         self.assertIn("config.toml", err.getvalue())  # fuente de [roles]
+        getattr(contrato, "_RESERVA_AVISADA", set()).clear()  # 2a lectura: otro proceso
         err2 = io.StringIO()
         with contextlib.redirect_stderr(err2):
             cfg = roles.config(str(self.base))
@@ -140,6 +143,46 @@ class RolesTest(unittest.TestCase):
         self.assertEqual(efectos["roles"]["po"]["harness"], "codex")
         self.assertNotIn("buzon", efectos["roles"]["po"])  # M-1511: sin buzones en el repo
         self.assertFalse((raiz / ".agent-relay" / "config.toml").exists())
+
+    # R6 (M-4288): la matriz del contrato es igual antes y después de migrar.
+    # Sin la fusión de la reserva, `rojo` cae a `pendiente` y esto falla.
+    def test_matriz_igual_antes_y_despues_de_la_migracion(self):
+        reserva = (
+            'gestion = "/tmp/gestion"\n'
+            'gate = "gate versionado"\n'
+            'merge_autoriza = ["po"]\n'
+            'junit = "junit.xml"\n'
+            'rojo = "rojo {tests}"\n'
+            'tests_glob = "scripts/tests/test_*.py"\n'
+            '[project]\n'
+            'compartidos = "de-la-reserva"\n'
+        )
+        self.config.unlink(missing_ok=True)
+        (self.base / ".scrum.toml").write_text(reserva, encoding="utf-8")
+        with contextlib.redirect_stderr(io.StringIO()):
+            antes = contrato.matriz(str(self.base))
+
+        self.config.write_text(
+            'gate = "gate versionado"\n'
+            'merge_autoriza = ["tecnica"]\n'
+            '[project]\n'
+            'junit = "junit.xml"\n'
+            '[roles.po]\n'
+            'buzon = "desde-config"\n',
+            encoding="utf-8")
+        (self.base / ".scrum.toml").write_text(
+            reserva + '[roles.po]\nbuzon = "desde-reserva"\n', encoding="utf-8")
+        despues = contrato.matriz(str(self.base))
+
+        self.assertEqual(despues, antes)
+        efectos = contrato.leer(str(self.base))
+        self.assertEqual(efectos["rojo"], "rojo {tests}")
+        self.assertEqual(efectos["tests_glob"], "scripts/tests/test_*.py")
+        self.assertEqual(efectos["gate"], "gate versionado")  # config manda
+        self.assertEqual(efectos["merge_autoriza"], ["tecnica"])  # config gana a la reserva
+        self.assertEqual(efectos["compartidos"], "de-la-reserva")  # [project] reserva
+        self.assertEqual(efectos["junit"], "junit.xml")  # [project] config
+        self.assertEqual(efectos["roles"]["po"]["buzon"], "desde-config")
 
     def test_es_pm_une_el_predicado_y_sin_cambiar_conducta(self):
         with tempfile.TemporaryDirectory() as base:
