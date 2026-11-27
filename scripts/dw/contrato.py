@@ -52,6 +52,15 @@ TABLA_PROYECTO = "project"  # JUNIT-TABLA: tabla, no clave; sus claves valen com
 RUTA_CONFIG = ".agent-relay/proyecto.toml"
 RUTA_RESERVA = ".scrum.toml"
 NOMBRES = (RUTA_CONFIG, RUTA_RESERVA)
+
+# GATE-NUCLEO: los nombres del ecosistema viven en el contrato (frontera con
+# el adapter), nunca en los archivos del núcleo del gate.
+HARNESS = "harness.py"
+HERRAMIENTA = "dev_worktree.py"
+ADAPTER = "python_unittest.py"
+CLAVE_RUTA = "PYTHONPATH"
+INTERPRETE = "python3"
+EXT = ".py"
 # R6: el aviso de reserva sale una vez por proceso, no en cada lectura (el log
 # del fondo se llenaba con una línea por llamada a `leer`).
 _RESERVA_AVISADA: set[str] = set()

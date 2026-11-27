@@ -1,8 +1,0 @@
-scripts/dw/gate.py 15
-scripts/dw/rojo.py 0
-scripts/dw/cierre.py 15
-scripts/dw/registro.py 19
-scripts/dw/entrega.py 6
-scripts/dw/fallos.py 1
-scripts/dw/fases.py 2
-scripts/gate_cola.py 2
