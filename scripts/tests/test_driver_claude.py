@@ -163,15 +163,15 @@ class DriverClaudeTest(unittest.TestCase):
         self.assertEqual(llamadas, [])
 
     def test_entregar_a_app_no_corre_el_cli_y_deja_linea(self):
-        """El CLI viejo registraba el salto; hoy lo hace el puerto (1:1)."""
+        """DESPERTAR-INTERACTIVO (dueño vía PO, M-996): la sesión app no es
+        muerta; el puerto la deja al hook+check y enviar devuelve False."""
         self.registra()
         self.escribe(user(1, "hola", entry="escritorio", origin="app",
                           source="app"))
         llamadas = []
         h = claude.crear(self.root, proyectos=os.path.join(self.tmp.name, "projects"),
                          correr=llamadas.append)
-        with self.assertRaises(claude.puerto.SesionMuerta):
-            h.enviar(SID, "aviso")
+        self.assertFalse(h.enviar(SID, "aviso"))
         self.assertEqual(llamadas, [])
         with open(nucleo.ruta_log(self.root), encoding="utf-8") as f:
             self.assertIn("es sesion de app", f.read())
