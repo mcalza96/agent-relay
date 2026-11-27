@@ -50,19 +50,20 @@ from tick_plazo import _json_acotado  # noqa: E402,F401  (lo usa el adapter vía
 sys.modules["lanzar"] = sys.modules[__name__]
 
 MAX_GLOBAL = wake_nucleo.MAX_GLOBAL  # un solo tope, definido en el nucleo
-# Harness por defecto para los pedidos sin campo `harness` (históricos y
-# reencolados viejos): una sola fuente, el mismo valor en todo proceso
-# (núcleo, `check`, `lanzables`, lanzador, tests), sin depender del orden de
-# importación. Es "opencode" porque el servicio productivo despacha por el
-# plugin de opencode (`adapters/opencode/lanzar.py`): con este valor el cupo
-# que calcula `check` coincide con el que ve el lanzador (CUPO-REAL: el
-# `None` anterior dejaba `desconocido` y un cupo fantasma de 10/10).
-# Decisión del dueño (el ticket): sin clave de configuración nueva; el
-# adapter ya no lo inyecta. Excepción al candado HARNESS-PUERTO, ver
-# `scripts/harness-menciones.txt`.
-PROPIO = "opencode"
-ADAPTERS = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "adapters"))
+_REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ADAPTERS = os.path.join(_REPO, "adapters")
+def propio(project: str | None = None) -> str:
+    """Harness por defecto: lo declara la config; sin declaración, falla cerrado."""
+    nombre = roles.harness("dev", project or _REPO) or roles.harness("dev", _REPO)
+    if not nombre:
+        raise ValueError("harness por defecto del rol dev no declarado en la config del proyecto")
+    return nombre
+class _PorDefecto(str):
+    """PROPIO como texto, resuelto de la config al importar."""
+    def __new__(cls):
+        return super().__new__(cls, propio())
 
+PROPIO = _PorDefecto()
 # LANZAR-PARALELO (dueño M-1610, PO M-1612): tick.log sin rotación llegó a
 # 1.025.714 líneas / 61 MB ("no es líder" a cientos por minuto). N = 2000:
 # el plugin corre 1 tick cada 60 s (inbox.js), así que 2000 líneas ≈ 33 h de
@@ -79,9 +80,10 @@ _LIMITE_CLI_S = 300
 
 
 def _dev_config(project: str | None = None) -> tuple[str, str | None]:
-    """Harness/modelo del rol dev: gana el pedido; sin él, PROPIO si no hay config."""
+    """Harness/modelo del rol dev: gana el pedido; sin él, el de la config."""
     harness, modelo = roles.harness_modelo("dev", project)
-    return harness or PROPIO, modelo
+    defecto = PROPIO if type(PROPIO) is str else propio(project)
+    return harness or defecto, modelo
 
 
 def qdir_of(root: str) -> str:
@@ -112,15 +114,10 @@ def _puerto(pedido: dict, root: str, **opciones):
     return mod.crear(root, **kw)
 
 
-def _rechazo_sin_guard(nombre: str) -> str | None:
-    """Error visible si el harness no puede lanzar devs con guard, o None si puede.
-
-    LANZAR-SIN-GUARD (dueño 2026-11-24, candado mínimo separado del ticket del
-    guard): un harness sin GUARD declarado deja al dev sin guard. opencode
-    (PROPIO) no cambia: sus devs corren bajo el plugin con guard.js. Sin
-    variable ni opción para saltarlo.
-    """
-    if (nombre or PROPIO) == PROPIO:
+def _rechazo_sin_guard(nombre: str, project: str | None = None) -> str | None:
+    """Harness sin GUARD: rechaza; el declarado en la config no cambia."""
+    defecto = PROPIO if type(PROPIO) is str else propio(project)
+    if (nombre or defecto) == defecto:
         return None
     estado = puerto.cargar(ADAPTERS, nombre).MATRIZ.get(puerto.GUARD, {})
     if estado.get("estado") == "verificado":
@@ -252,13 +249,15 @@ def _adapter_propio() -> None:
         return
     import importlib.util
     sys.modules.setdefault("lanzar_nucleo", sys.modules[__name__])  # el adapter inyecta en esta copia
+    nombre = PROPIO if type(PROPIO) is str else propio()
     spec = importlib.util.spec_from_file_location(
-        "lanzar_" + PROPIO, os.path.join(ADAPTERS, PROPIO, "lanzar.py"))
+        "lanzar_" + nombre, os.path.join(ADAPTERS, nombre, "lanzar.py"))
     spec.loader.exec_module(importlib.util.module_from_spec(spec))
 
 
-def try_launch_one(root: str, opencode_bin: str | None = None, runner=None, db_path: str | None = None, project: str | None = None, cuota_vista=None) -> str | None:
+def try_launch_one(root: str, binario: str | None = None, runner=None, db_path: str | None = None, project: str | None = None, cuota_vista=None, **legado) -> str | None:
     """Reserva bajo candado; ejecutar y esperar al CLI nunca retiene ese candado."""
+    binario = binario or next(iter(legado.values()), None)  # alias del nombre anterior
     if not os.path.isdir(root):
         raise FileNotFoundError(f"no existe el buzón {root}")
     managed = dev_worktree.metadata(project) if project else None
@@ -296,7 +295,7 @@ def try_launch_one(root: str, opencode_bin: str | None = None, runner=None, db_p
                 continue
             # Con la cuota agotada el harness se omite sin invocarlo; el motivo
             # va al log una vez por tick, nunca al buzón (el aviso ya salió).
-            nombre = candidate.get("harness") or PROPIO
+            nombre = candidate.get("harness") or propio(candidate.get("project") or project or root)
             if wake_nucleo.cuota_hasta(root, nombre) is not None:
                 if nombre not in cuota_vista:
                     cuota_vista.add(nombre)
@@ -313,8 +312,9 @@ def try_launch_one(root: str, opencode_bin: str | None = None, runner=None, db_p
             if error is None:
                 # LANZAR-SIN-GUARD: un harness sin GUARD no lanza devs, antes de
                 # crear el worktree: queda blocked y avisa al PM (misma forma que
-                # el harness desconocido de arriba). opencode (PROPIO) no cambia.
-                error = (_rechazo_sin_guard(candidate.get("harness") or PROPIO)
+                # el harness desconocido de arriba). El de la config no cambia.
+                error = (_rechazo_sin_guard(candidate.get("harness") or nombre,
+                                            candidate.get("project") or project)
                          or wake_nucleo._rechazo_entrega_en_cola(root, candidate, gestion))
             if error is None:
                 candidate["project"] = candidate.get("project") or project
@@ -342,7 +342,7 @@ def try_launch_one(root: str, opencode_bin: str | None = None, runner=None, db_p
         os.rename(entry["_path"], claimed)
         entry["_path"] = claimed
     _reap_failed(root, db_path)
-    return _launch_entry(root, entry, opencode_bin, runner, db_path)
+    return _launch_entry(root, entry, binario, runner, db_path)
 
 
 def _has_close_block(text: str, pm: str) -> bool:
@@ -490,7 +490,7 @@ def _leyendo_salida(ejecutar):
     return corre
 
 
-def _launch_entry(root: str, entry: dict, opencode_bin: str | None, runner, db_path: str | None = None) -> str | None:
+def _launch_entry(root: str, entry: dict, binario: str | None, runner, db_path: str | None = None) -> str | None:
     sid = None
     cli_attempted = False
 
@@ -541,7 +541,7 @@ def _launch_entry(root: str, entry: dict, opencode_bin: str | None, runner, db_p
         pedido = {"buzon": f"dev-{entry['ticket']}", "rol": "dev", "ticket": entry["ticket"], "padre": None,
                    "directorio": entry["directory"], "prompt": prompt_text, "titulo": entry["title"],
                    "modelo": _modelo,
-                   "binario": opencode_bin, "al_observar": observed,
+                   "binario": binario, "al_observar": observed,
                    "harness": _harness,
                    "ejecutar": _leyendo_salida(lambda cmd, text, repo, on, parse: _stream_run(
                        cmd, text, repo, on, parse, vigia=drenador_dev.Vigia(root, entry, harness, lambda: sid))
@@ -552,7 +552,7 @@ def _launch_entry(root: str, entry: dict, opencode_bin: str | None, runner, db_p
         except puerto.CuotaAgotada as e:
             # El CLI ni arrancó: devolver el pedido a la cola y pausar el
             # harness. Al vencerse la marca se reencola con su línea y prompt.
-            nombre = e.harness or entry.get("harness") or PROPIO
+            nombre = e.harness or entry.get("harness") or _dev_config(entry.get("project"))[0]
             with inbox.launch_lock(root):
                 entry.update(status="pending", error=None)
                 entry.pop("launcher_pid", None)

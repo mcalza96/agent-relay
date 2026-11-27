@@ -129,9 +129,10 @@ def _estado_de(celda):
 
 
 def pedidos(gestion):
-    """Solo pedidos de dev del log de lanzamiento."""
+    """Solo pedidos de dev del log de lanzamiento, por el lector canónico."""
+    import inbox
     out = []
-    for fila in _jsonl(os.path.join(gestion, "inbox", ".lanzar", "log")):
+    for fila in inbox.launch_records(os.path.join(gestion, "inbox")):
         titulo = str(fila.get("title") or "")
         if _RE_DEV.match(titulo) or str(fila.get("rol") or "").lower() == "dev":
             out.append(fila)

@@ -707,22 +707,10 @@ def umbrales(gestiones: list[str]) -> str:
 
 
 def _ciclo_lanzamientos(gestion: str) -> dict:
-    """(ts, id) por ticket desde inbox/.lanzar/log; líneas rotas se saltan."""
+    """(ts, id) por ticket desde el lector canónico del log; rotas se saltan."""
     out: dict = {}
-    try:
-        with open(os.path.join(gestion, "inbox", ".lanzar", "log"),
-                  encoding="utf-8") as f:
-            lineas = f.read().splitlines()
-    except OSError:
-        return out
-    for linea in lineas:
-        if not linea.strip():
-            continue
-        try:
-            e = json.loads(linea)
-        except ValueError:
-            continue
-        if not isinstance(e, dict) or not e.get("ticket"):
+    for e in inbox_mod.launch_records(os.path.join(gestion, "inbox")):
+        if not e.get("ticket"):
             continue
         ts = _parse_iso(e.get("ts"))
         rid = e.get("id") if isinstance(e.get("id"), str) else None
