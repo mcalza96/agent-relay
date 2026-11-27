@@ -309,20 +309,17 @@ def aviso_path_incompleto(path: str | None = None) -> str:
 
 
 def texto_plist_fondo(python: str | None = None, barrido_py: str | None = None,
-                      casa: str | None = None, entorno: dict | None = None,
-                      path: str | None = None) -> str:
+                      casa: str | None = None, entorno: dict | None = None) -> str:
     """Texto del plist del job único: `barrido.py --fondo` una vez al cargar.
 
-    Puro (sin escribir ni cargar nada). `casa`, `entorno` y `path` son dobles
-    para los candados; `entorno` conserva las variables del plist anterior y
-    `path` se usa tal cual (FONDO-PLIST-AL-DIA: al reconciliar se conserva el
-    PATH del plist instalado, no el de quien llama).
+    Puro (sin escribir ni cargar nada). `casa` y `entorno` son dobles para
+    los candados; `entorno` conserva las variables del plist anterior.
     """
     casa = casa or os.path.expanduser("~")
     barrido_py = barrido_py or os.path.abspath(
         os.path.join(os.path.dirname(__file__), "barrido.py"))
     python = python or sys.executable
-    bloque = bloque_path(path=path, entorno=entorno)
+    bloque = bloque_path(entorno=entorno)
     return f"""<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -390,13 +387,14 @@ def _exige_barrido_de_skill(agentes: str) -> None:
 
 def instala_fondo(agentes: str | None = None, ejecuta=None,
                   casa: str | None = None) -> str:
-    """Deja el job único instalado: escribe el plist y lo carga con launchd.
+    """Deja el job único instalado y saca los jobs por proyecto.
 
+    Escribe el plist, lo carga con launchd y descarga + borra los
+    `cl.jitdata.*.sweep` legacy (los 3 plists por proyecto salen).
     `agentes` y `ejecuta` son dobles para los candados. Devuelve el
     destino del plist único. Con el `agentes` real, falla cerrado si el
     barrido no sale de la skill instalada; conserva las EnvironmentVariables
-    del plist anterior. Siempre reescribe y hace unload + load: un `instalar`
-    explícito fuerza la recarga (FONDO-PLIST-AL-DIA).
+    del plist anterior.
     """
     if ejecuta is None:
         def ejecuta(argv):
@@ -412,6 +410,17 @@ def instala_fondo(agentes: str | None = None, ejecuta=None,
     entorno = _entorno_plist_anterior(destino)
     with open(destino, "w", encoding="utf-8") as f:
         f.write(texto_plist_fondo(casa=casa, entorno=entorno))
+    for viejo in sorted(glob.glob(os.path.join(agentes, "cl.jitdata.*.sweep.plist"))):
+        if os.path.abspath(viejo) == os.path.abspath(destino):
+            continue
+        try:
+            ejecuta(["launchctl", "unload", "-w", viejo])
+        except Exception:
+            pass
+        try:
+            os.remove(viejo)
+        except OSError:
+            pass
     try:
         # El job puede venir ya cargado: la descarga previa lo deja idempotente.
         ejecuta(["launchctl", "unload", "-w", destino])
@@ -419,48 +428,6 @@ def instala_fondo(agentes: str | None = None, ejecuta=None,
         pass
     ejecuta(["launchctl", "load", "-w", destino])
     return destino
-
-
-def reconciliar_fondo(agentes: str | None = None, ejecuta=None,
-                      casa: str | None = None) -> str:
-    """Deja el plist instalado al día con el código de esta skill.
-
-    Lee el plist instalado, regenera el texto con el MISMO python
-    (`ProgramArguments[0]`) y el MISMO PATH/entorno del plist instalado y
-    compara. Si es igual, devuelve "al día" sin escribir ni llamar a
-    `ejecuta`. Si difiere o no hay plist, llama a `instala_fondo` (con su
-    fail-closed intacto) y devuelve "reinstalado". `agentes`, `ejecuta` y
-    `casa` son dobles para los candados.
-    """
-    if agentes is None:
-        agentes = os.path.expanduser("~/Library/LaunchAgents")
-    destino = os.path.join(agentes, ETIQUETA_FONDO + ".plist")
-    python = None
-    entorno = {}
-    path = None
-    try:
-        with open(destino, "rb") as f:
-            datos = plistlib.load(f)
-        if isinstance(datos, dict):
-            program = datos.get("ProgramArguments")
-            if isinstance(program, list) and program:
-                python = str(program[0])
-            previo = datos.get("EnvironmentVariables")
-            if isinstance(previo, dict):
-                entorno = dict(previo)
-                path = entorno.get("PATH")
-    except Exception:
-        pass
-    texto = texto_plist_fondo(python=python, casa=casa, entorno=entorno, path=path)
-    try:
-        with open(destino, encoding="utf-8") as f:
-            actual = f.read()
-    except OSError:
-        actual = None
-    if actual == texto:
-        return "al día"
-    instala_fondo(agentes=agentes, ejecuta=ejecuta, casa=casa)
-    return "reinstalado"
 
 
 def instalar_para(repo: str, agentes: str | None = None, ejecuta=None,
@@ -637,7 +604,6 @@ def main(argv: list[str] | None = None) -> int:
     q = sub.add_parser("quitar", help="saca el proyecto del registro")
     q.add_argument("repo")
     f = sub.add_parser("instalar", help="instala el job unico por maquina")
-    c = sub.add_parser("reconciliar", help="deja el plist al dia con esta skill")
     args = ap.parse_args(argv)
     if args.cmd == "registrar":
         print(registrar(args.repo, args.gestion))
@@ -648,8 +614,6 @@ def main(argv: list[str] | None = None) -> int:
         print("quitado" if quitar(args.repo) else "no estaba registrado")
     elif args.cmd == "instalar":
         print(instala_fondo())
-    elif args.cmd == "reconciliar":
-        print(reconciliar_fondo())
     return 0
 
 

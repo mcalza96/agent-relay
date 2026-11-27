@@ -98,32 +98,6 @@ def _enviar(raiz: str, to: str, texto: str) -> None:
     inbox.send(raiz, to, REMITENTE, texto)
 
 
-def _log_fondo() -> str:
-    """Log del reconciliador desacoplado (el mismo del plist del fondo)."""
-    return os.path.join(os.path.expanduser("~"), "Library", "Logs",
-                        "relay-fondo.log")
-
-
-def _reconciliar(argv: list[str]) -> None:
-    """Lanza `proyectos.py reconciliar` en proceso nuevo y desacoplado.
-
-    Proceso nuevo para que compare con el código recién mergeado, y
-    `start_new_session` para que sobreviva si el `unload` mata al job que lo
-    lanzó. Best-effort: nunca bloquea la acción que avanzó la skill. No se
-    lanza en la suite (SUITE-SIN-HIJOS).
-    """
-    import gestion
-    if gestion.en_suite():
-        return
-    try:
-        destino = _log_fondo()
-        os.makedirs(os.path.dirname(destino), exist_ok=True)
-        with open(destino, "ab") as log:
-            subprocess.Popen(argv, stdout=log, stderr=log, start_new_session=True)
-    except Exception:
-        return
-
-
 def estado(git, skill: str) -> dict:
     """Foto local de la skill. Lanza NoVerificable si no se puede comparar."""
     try:
@@ -241,8 +215,7 @@ def _avisar_actualizada(enviar, buzones, raiz_buzon: str | None,
 
 
 def verificar(git=None, skill: str | None = None, enviar=None, buzones=None,
-              raiz_buzon: str | None = None, en_binario: bool | None = None,
-              reconciliar=None) -> str | None:
+              raiz_buzon: str | None = None, en_binario: bool | None = None) -> str | None:
     """Puerta de capa 2 (+ capa 3 al actualizar). None = la acción puede correr.
 
     Compara la skill instalada con refs/remotes/origin/main sin red. Si está
@@ -254,8 +227,7 @@ def verificar(git=None, skill: str | None = None, enviar=None, buzones=None,
 
     Los parámetros son el punto de sutura para los tests (dobles, sin
     procesos reales): `git(skill, *args) -> salida`, `enviar(raiz, to, texto)`,
-    `buzones(raiz) -> [nombres]` y `reconciliar(argv)`, que tras un avance
-    exitoso lanza el plist al día en un proceso nuevo y desacoplado.
+    `buzones(raiz) -> [nombres]`.
     """
     _git = git if git is not None else _corre
     if en_binario is None:
@@ -299,14 +271,6 @@ def verificar(git=None, skill: str | None = None, enviar=None, buzones=None,
         return mensaje
     _avisar_actualizada(enviar, buzones, raiz_buzon, _git, skill,
                         foto["head"], nuevo)
-    if reconciliar is None:
-        reconciliar = _reconciliar
-    argv = [sys.executable, os.path.join(skill, "scripts", "proyectos.py"),
-            "reconciliar"]
-    try:
-        reconciliar(argv)
-    except Exception:
-        pass
     return None
 
 
