@@ -60,6 +60,17 @@ EXCEPCIONES_RELOJ = {
         ("mide que `reloj.dormir(3600)` del reloj SIMULADO no duerme de verdad: "
          "comprobarlo contra el reloj real es el propósito del caso, no una "
          "medición de carga; es el falso positivo citado en el ticket."),
+    # Fuera de Files: test_ancla_con_pendientes.py no está en el ticket, así que
+    # se registra aquí (no se edita ese archivo). El caso fija que
+    # `pendientes.bloque(tope=0.01)` NO bloquea aunque el doble espere 5 s:
+    # `assertLess(transcurrido, 1.0)` comprueba que se respeta el plazo de
+    # PRODUCCIÓN (el tope), no la carga de la máquina. Válido por eso, con
+    # alcance estrecho a este archivo y método.
+    ("test_ancla_con_pendientes.py", "test_tope_de_tiempo_lo_fija_el_dueno_y_no_bloquea"):
+        ("verifica que el tope de producción impide el bloqueo: el doble "
+         "`lento` espera 5 s en un Event, `bloque(tope=0.01)` debe devolver "
+         "`NO_CALCULADO` en < 1 s. Es una comprobación del plazo de producción, "
+         "no una medición de carga de la máquina."),
 }
 
 
