@@ -115,10 +115,8 @@ class BucleEstancadoTest(unittest.TestCase):
     rondas, no en tiempo."""
 
     def test_doble_estancado_corta_con_error_y_acotado(self):
-        import time
         buzon = [Msg("M-1")]
         entregados, registro = [], []
-        t0 = time.monotonic()
         linea = nucleo.bucle_despertar(
             "/tmp", "PM-x",
             no_leidos=lambda: list(buzon),
@@ -129,12 +127,12 @@ class BucleEstancadoTest(unittest.TestCase):
             entregar=lambda sid, texto: entregados.append((sid, texto)) or True,
             registrar_decision=registro.append,
             mensaje_sin_sesion=lambda: "skipped")
-        dt = time.monotonic() - t0
         self.assertTrue(linea.startswith("error: tope de rondas"),
                         f"sin fallo explicito: {linea!r}")
+        # El tope se cuenta en rondas, no en segundos: trabajo, no reloj.
         self.assertEqual(len(entregados), nucleo.TOPE_RONDAS)
+        self.assertEqual(len(registro), nucleo.TOPE_RONDAS + 1)  # rondas + el error final
         self.assertIn("error: tope de rondas", registro[-1])
-        self.assertLess(dt, 5, f"tardo {dt:.1f}s: sin tope efectivo")
 
 
 class ReintentoSiguientePasadaTest(unittest.TestCase):
