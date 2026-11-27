@@ -96,7 +96,7 @@ def _fusionar(base: dict, nuevo: dict) -> dict:
 
 
 def leer(proyecto):
-    """Único lugar que abre la configuración. Sin archivos o TOML roto: vacío.
+    """Único lugar que abre la configuración. Sin archivos: vacío; TOML roto: ValueError.
 
     Se leen AMBOS: `RUTA_CONFIG` manda por clave y `RUTA_RESERVA` rellena las
     que falten (R6, M-4288). `[project]` se aplana en cada uno antes de fusionar
@@ -119,8 +119,10 @@ def leer(proyecto):
         try:
             with open(camino, "rb") as f:
                 actual = tomllib.load(f)
-        except (OSError, tomllib.TOMLDecodeError):
+        except OSError:
             continue
+        except tomllib.TOMLDecodeError as exc:  # CONFIG-HUERFANA: roto no es vacío
+            raise ValueError(f"{camino}: TOML roto ({exc})") from exc
         tabla = actual.get(TABLA_PROYECTO)
         leidos[nombre] = {**tabla, **actual} if isinstance(tabla, dict) else actual
     config = leidos.get(RUTA_CONFIG)
