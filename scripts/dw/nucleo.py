@@ -184,8 +184,38 @@ def _binding(root: str, project: str) -> str:
 
 
 
+LANZAR_DIR = ".lanzar"   # única definición del directorio de la cola de lanzamientos
+
+
 def receipt(root: str, request_id: str) -> Path:
-    return Path(root) / ".lanzar" / f"{_id(request_id)}.delivery"
+    return Path(root) / LANZAR_DIR / f"{_id(request_id)}.delivery"
+
+
+def launch_records(root: str) -> list[dict]:
+    """Único lector de `inbox/.lanzar/log`: la línea rota se salta.
+
+    Acepta el buzón o la gestión. PODA-LANZAR decide qué líneas se archivan
+    junto con su recibo; este lector no cambia esa política. El log NO entra al
+    catálogo de `registros`: como `append`, el podador genérico lo recortaría
+    antes de `_poda_recibos` y vaciaría el vivo.
+    """
+    import registros
+    path = Path(registros.gestion_de(root)) / registros.INBOX / LANZAR_DIR / "log"
+    out: list[dict] = []
+    try:
+        lineas = path.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeError):
+        return out
+    for linea in lineas:
+        if not linea.strip():
+            continue
+        try:
+            entrada = json.loads(linea)
+        except ValueError:
+            continue
+        if isinstance(entrada, dict):
+            out.append(entrada)
+    return out
 
 
 # RECIBOS-VIGENTES: un solo lector y una sola definición de «terminal».
@@ -229,13 +259,9 @@ class IndiceRecibos:
 
     def __init__(self, root: str):
         import cierre_auto  # perezoso: cierre_auto importa inbox, que importa dw.nucleo
-        import inbox  # perezoso: mismo ciclo
 
         self.root = root
-        try:  # el `recibos` anterior toleraba un log ilegible: sin lanzamientos
-            self.lanzamientos = inbox.launch_records(root)
-        except Exception:
-            self.lanzamientos = []
+        self.lanzamientos = launch_records(root)
         por_id = {e.get("id"): e for e in self.lanzamientos}
         self.por_ticket: dict[str, list[tuple[str, dict, dict]]] = {}
         for pid, datos, _ in recibos(root):
@@ -254,9 +280,8 @@ class IndiceRecibos:
 
 
 def _entry(root: str, request_id: str) -> dict:
-    import inbox
     request_id = _id(request_id)
-    found = [entry for entry in inbox.launch_records(root) if entry.get("id") == request_id]
+    found = [entry for entry in launch_records(root) if entry.get("id") == request_id]
     if len(found) != 1:
         raise ValueError("pedido sin lanzamiento único registrado")
     entry = found[0]
@@ -279,14 +304,13 @@ def _proyectos_del_buzon(root: str) -> list[str]:
     Un worktree manual no trae project en el pedido, pero vive en uno de estos
     proyectos: el buzón solo atiende a uno normalmente. Sin tocar prepare ni gate.
     """
-    import inbox
     proyectos: list[str] = []
 
     def _agrega(project: object) -> None:
         if isinstance(project, str) and project and project not in proyectos:
             proyectos.append(project)
 
-    for record in inbox.launch_records(root):
+    for record in launch_records(root):
         _agrega(record.get("project"))
     for _, datos, _ in recibos(root):
         _agrega(datos.get("project"))

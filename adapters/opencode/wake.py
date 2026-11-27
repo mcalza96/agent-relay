@@ -378,22 +378,10 @@ def _has_delivery_evidence(db: sqlite3.Connection, sid: str, ticket: str | None,
 
 def _resolve_pm(db: sqlite3.Connection, root: str, sid: str, title: str | None,
                 parent_id) -> str:
-    # 1) inbox/.lanzar/log
-    lp = os.path.join(root, ".lanzar", "log")
-    try:
-        with open(lp, encoding="utf-8") as f:
-            for line in f:
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    e = json.loads(line)
-                except ValueError:
-                    continue
-                if e.get("session") == sid and e.get("pm"):
-                    return e["pm"]
-    except FileNotFoundError:
-        pass
+    # 1) registro de lanzamiento (inbox/.lanzar/log), por el lector canónico
+    for e in inbox.launch_records(root):
+        if e.get("session") == sid and e.get("pm"):
+            return e["pm"]
     # 2) addressee del dev — solo si es PM/PO, no "dev"
     try:
         pm = _addressee(db, sid)
@@ -585,9 +573,9 @@ def detectar_terminados(repo: str, db_path: str = DB, en_seco: bool = False) -> 
                 root=root)
         finally:
             db.close()
-        # Solo lanzar/log de este buzon (sin registro no se consulta historial:
+        # Solo lanzamientos de este buzon (sin registro no se consulta historial:
         # un buzon nuevo nunca reclama devs de otro, como el reap incremental).
-        log_sids = wake_nucleo._load_log_sids(root)
+        log_sids = {e["session"] for e in inbox.launch_records(root) if e.get("session")}
         candidatas &= log_sids
         # Ya avisados: la dedup compartida evita repetir su historial.
         candidatas -= inbox.devs_procesados(root)
