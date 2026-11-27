@@ -1,12 +1,9 @@
-"""Candados GATE-VERDE-CON-CONTEO: sin conteo no es verde.
+"""Candados GATE-RESULTADO-UNICO: sin resultados no es verde, con JUnit declarado.
 
 Un solo predicado (`dw_gate.verde`) para la caché por árbol y la vía sin
-regate; una completa con `tests: null` no marca ni se reutiliza. Decisión B
-(M-566): el rechazo `sin-conteo` aplica solo si el gate sabe contar
-(`_forma_descubrimiento` unittest); los gates falsos y los no-unittest pasan
-como hoy. Todo con dobles, sin procesos reales: `git`, `_commit` y
-`_verificar_gate` son falsos; reales son `gate()`, `_verdes`, `_gate_base_de`,
-`_via_sin_regate` y la lectura de `gates.jsonl` / `gate-cola.jsonl` en archivos.
+regate: una completa con `tests: null` y `junit` declarado no marca ni se
+reutiliza. Sin `junit` el gate da error y no deja veredicto (JUNIT-OBLIGATORIO).
+Todo con dobles: ni suite real ni gestión real.
 """
 import io
 import json
@@ -19,6 +16,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from dw import gate as dw_gate  # noqa: E402
+from dw import contrato  # noqa: E402
 import gate_cola  # noqa: E402
 
 SHA = "a" * 40
@@ -27,7 +25,6 @@ G = "b" * 40
 MAIN = "c" * 40
 MB = "1" * 40
 CONTEO = {"corridos": 3, "fallidos": 0, "errores": 0, "saltados": 0}
-VERDE = "Ran 3 tests in 0.001s\n\nOK\n"
 
 
 class Fixture(unittest.TestCase):
@@ -39,14 +36,19 @@ class Fixture(unittest.TestCase):
         (self.gestion / ".sesiones").mkdir(parents=True)
         self.project = str(base / "app")
         Path(self.project).mkdir()
-        Path(self.project, ".scrum.toml").write_text(
-            f'gestion = "{self.gestion}"\n'
-            'gate = "python3 -m unittest discover -s scripts/tests"\n')
+        self.config(junit=True)
         self.gitdir = base / "gitdir"
         self.gitdir.mkdir()
         self.gates = self.gestion / ".sesiones" / dw_gate.GATES
         self.cola = self.gestion / ".sesiones" / gate_cola.COLA
         self.pr = 371
+
+    def config(self, junit=True):
+        lineas = [f'gestion = "{self.gestion}"',
+                  'gate = "python3 -m unittest discover -s scripts/tests"']
+        if junit:
+            lineas.append('junit = "reports/junit.xml"')
+        Path(self.project, ".scrum.toml").write_text("\n".join(lineas) + "\n")
 
     def _git(self, project, *args):
         a = list(args)
@@ -74,105 +76,72 @@ class Fixture(unittest.TestCase):
         return fila
 
     def _filas(self):
+        if not self.gates.is_file():
+            return []  # el error de configuración no deja fila de resultado
         return [json.loads(l) for l in self.gates.read_text(encoding="utf-8").splitlines() if l.strip()]
 
-    def _correr(self, salida="", codigo=0):
+    def _correr(self, codigo=0, politica=None, salida=""):
         """Corre el gate real con la suite doblada; devuelve (mensaje, fila)."""
         with patch.object(dw_gate, "git", side_effect=self._git), \
              patch.object(dw_gate, "_commit", side_effect=lambda _p, s: s), \
-             patch.object(dw_gate, "_verificar_gate", return_value=(codigo, None, salida)), \
+             patch.object(dw_gate, "_verificar_gate", return_value=(codigo, politica, salida)), \
              patch.object(dw_gate.sys, "stdout", new=io.StringIO()):
-            with self.assertRaises(ValueError) as ctx:
-                dw_gate.gate(self.project, SHA, ticket="GATE-VERDE-CON-CONTEO", pr=self.pr)
-        return str(ctx.exception), self._filas()[-1]
-
-    def _pedido(self):
-        fila = {"id": "G-360", "seq": 1, "proyecto": "app", "project": self.project,
-                "sha": SHA, "pr": self.pr, "tipo": "registro", "estado": "corriendo",
-                "reintentos": 0}
-        self.cola.write_text(json.dumps(fila) + "\n", encoding="utf-8")
-        return fila
-
-    def _cola(self):
-        return [json.loads(l) for l in self.cola.read_text(encoding="utf-8").splitlines() if l.strip()]
+            try:
+                dw_gate.gate(self.project, SHA, ticket="GATE-RESULTADO-UNICO", pr=self.pr)
+                mensaje = None
+            except ValueError as exc:
+                mensaje = str(exc)
+        filas = self._filas()
+        return mensaje, (filas[-1] if filas else None)
 
 
 class PredicadoTest(Fixture):
-    def test_verde_rechaza_solo_la_fila_con_conteo_vacio(self):
+    def test_verde_rechaza_completa_sin_conteo_y_acepta_sin_capacidad(self):
         self.assertTrue(dw_gate.verde({"resultado": "ok", "sha": SHA,
                                        "modo": "completa", "tests": CONTEO}))
         self.assertTrue(dw_gate.verde({"resultado": "ok-incremental", "sha": SHA,
                                        "tests": CONTEO}))
+        self.assertTrue(dw_gate.verde({"resultado": "ok", "sha": SHA,
+                                       "modo": "completa", "tests": None,
+                                       "sin": ["resultados"]}))
         self.assertFalse(dw_gate.verde({"resultado": "ok", "sha": SHA,
                                         "modo": "completa", "tests": None}))
         self.assertFalse(dw_gate.verde({"resultado": "cache", "sha": SHA, "tests": CONTEO}))
         self.assertFalse(dw_gate.verde({"resultado": "rojo", "sha": SHA, "tests": CONTEO}))
         self.assertFalse(dw_gate.verde({"resultado": "ok", "tests": CONTEO}))
 
-    def test_salida_vacia_con_codigo_cero_no_es_ok(self):
-        self._pedido()
-        mensaje, fila = self._correr("")
-        self.assertEqual(fila["resultado"], "sin-conteo")
-        self.assertEqual(fila["modo"], "completa")
+    def test_junit_ausente_es_rojo_sin_resultados(self):
+        mensaje, fila = self._correr(0, (None, ["junit declarado y no generado"]))
+        self.assertIn("sin resultados", mensaje)
+        self.assertEqual(fila["resultado"], "rojo")
+        self.assertEqual(fila["motivo"], "sin-resultados")
         self.assertIsNone(fila["tests"])
-        self.assertNotIn("avisos", fila)  # salida vacía no genera aviso (como hoy)
-        self.assertIn("salida vacía del gate", fila["motivo"])
-        self.assertIn("salida vacía del gate", mensaje)
         self.assertFalse(dw_gate.verde(fila))
         self.assertFalse((self.gitdir / "scrum-gate-verde").exists())
 
-    def test_salida_con_conteo_sigue_siendo_ok(self):
-        self._pedido()
-        with patch.object(dw_gate, "git", side_effect=self._git), \
-             patch.object(dw_gate, "_commit", side_effect=lambda _p, s: s), \
-             patch.object(dw_gate, "_verificar_gate", return_value=(0, None, VERDE)), \
-             patch.object(dw_gate.sys, "stdout", new=io.StringIO()):
-            self.assertEqual(dw_gate.gate(self.project, SHA), SHA)
-        fila = self._filas()[-1]
+    def test_verde_toma_el_conteo_del_junit(self):
+        resumen = {"tests": 3, "fallos": 0, "fallidos": 0, "errores": 0, "saltados": 0,
+                   "nombres": [], "flaky": 0, "lentos": []}
+        mensaje, fila = self._correr(0, (resumen, []))
+        self.assertIsNone(mensaje)
         self.assertEqual((fila["resultado"], fila["tests"]), ("ok", CONTEO))
         self.assertIn(TREE, (self.gitdir / "scrum-gate-verde").read_text().split())
-        self.assertEqual(len(self._cola()), 1)  # sin re-encolado
-
-    def test_repeticion_queda_rojo_con_causa(self):
-        self._pedido()
-        primero, primera = self._correr("")
-        segundo, segunda = self._correr("")
-        self.assertEqual(primera["resultado"], "sin-conteo")
-        self.assertEqual(segunda["resultado"], "rojo")
-        self.assertIn("sin-conteo-repetido", segunda["motivo"])
-        self.assertIn("salida vacía del gate", segunda["motivo"])
-        self.assertIn("segunda vez", segundo)
-        self.assertEqual(len(self._cola()), 2)  # no re-encola dos veces
 
 
-class DecisionBTest(Fixture):
-    """M-566: solo rechaza por sin conteo a quien sabe contar."""
+class ContratoTest(Fixture):
+    def test_declara_resultados_solo_con_junit(self):
+        self.assertTrue(dw_gate._declara_resultados(self.project))
+        self.config(junit=False)
+        self.assertFalse(dw_gate._declara_resultados(self.project))
+        self.assertEqual(contrato.junit(self.project), None)
 
-    def _gate(self, comando):
-        Path(self.project, ".scrum.toml").write_text(
-            f'gestion = "{self.gestion}"\ngate = "{comando}"\n')
-
-    def test_sabe_contar_distingue_unittest_de_falsos_y_costos(self):
-        self.assertTrue(dw_gate._gate_sabe_contar(self.project))
-        for comando in ("exit 3", "test -f x", "echo cola-del-log",
-                        "python3 -c print(1)", "npx tsc --noEmit"):
-            with self.subTest(comando=comando):
-                self._gate(comando)
-                self.assertFalse(dw_gate._gate_sabe_contar(self.project))
-
-    def test_sin_conteo_en_gate_que_no_sabe_contar_pasa_como_hoy(self):
-        self._pedido()
-        self._gate("echo cola-del-log")
-        with patch.object(dw_gate, "git", side_effect=self._git), \
-             patch.object(dw_gate, "_commit", side_effect=lambda _p, s: s), \
-             patch.object(dw_gate, "_verificar_gate", return_value=(0, None, "cola del log\n")), \
-             patch.object(dw_gate.sys, "stdout", new=io.StringIO()):
-            self.assertEqual(dw_gate.gate(self.project, SHA), SHA)
-        fila = self._filas()[-1]
-        self.assertEqual(fila["resultado"], "ok")
-        self.assertIsNone(fila["tests"])
-        self.assertNotIn("motivo", fila)
-        self.assertEqual(len(self._cola()), 1)  # ni se re-encola ni se rechaza
+    def test_sin_junit_es_error_y_no_deja_resultado(self):
+        # Candado 1 JUNIT-OBLIGATORIO: sin capacidad el gate no dice ok/rojo.
+        self.config(junit=False)
+        mensaje, _ = self._correr(0, None, "cola del log\n")
+        self.assertIn("junit", mensaje)
+        self.assertIn(".scrum.toml", mensaje)
+        self.assertEqual(self._filas(), [])
 
 
 class ReutilizacionTest(Fixture):

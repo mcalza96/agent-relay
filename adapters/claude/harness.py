@@ -1,16 +1,4 @@
-"""Puerto Claude Code: las primitivas de vigilancia contra el CLI.
-
-El nucleo (`scripts/vigilar.py`) decide la politica; este adapter solo la
-ejecuta leyendo el transcript del CLI y mandando comandos al CLI
-(`claude stop`, `claude agents --json`, `claude rm`, `claude --bg`).
-Solo sesiones CLI: una sesion de app no se despierta ni se informa como
-viva (el driver ya se negaba ante ellas).
-
-Capacidades verificadas (PARIDAD-CLAUDE): basica, historial, interrumpir,
-preguntas (cancelar no soportado), borrar y lanzar. Guard completo pendiente.
-
-La muerte la informa el adapter. `crear` acepta dobles para los tests.
-"""
+"""Puerto Claude Code: transcript + stop/agents/rm/--bg; solo CLI, con dobles."""
 from __future__ import annotations
 
 import datetime
@@ -29,20 +17,15 @@ import harness as puerto  # noqa: E402
 import inbox  # noqa: E402
 import pm_sessions  # noqa: E402
 
-CAPACIDADES = puerto.matriz(
-    {puerto.GUARD: "GUARD-PUERTO",
-     puerto.ENTORNO: "HARNESS-MATRIZ-F2", puerto.PERMISOS_RESUME: "HARNESS-MATRIZ-F2",
-     puerto.MODELO_POR_ROL: "HARNESS-MATRIZ-F2", puerto.CUOTA: "HARNESS-MATRIZ-F2",
-     puerto.ANCLA_COMPACTACION: "HARNESS-MATRIZ-F2"},
-    "claude 2.1.330: stop/agents --json/rm/--bg; "
-    "scripts/tests/test_puerto_adapters.py::ClaudePuertoTest (dobles)")
-# MCP-HUERFANOS: `liberar` no aplica a este harness (las sesiones viven en
-# transcripts y nada relanza procesos al terminar; la regla por cwd del núcleo
-# cubre el retiro). `matriz` no tiene grafía para `no-soporta`, así que se
-# declara aquí con su motivo (D-41: verificado o no-soporta, nunca pendiente).
-CAPACIDADES[puerto.LIBERAR] = {"estado": "no-soporta",
-                               "motivo": "sin estado que relance procesos: la regla por cwd retira"}
-# El núcleo se carga por ruta: el adapter no importa módulos de `scripts/`.
+MATRIZ = puerto.matriz(
+    {puerto.GUARD: "GUARD-PUERTO", puerto.ENTORNO: "HARNESS-MATRIZ-F2",
+     puerto.PERMISOS_RESUME: "HARNESS-MATRIZ-F2", puerto.MODELO_POR_ROL: "HARNESS-MATRIZ-F2",
+     puerto.CUOTA: "HARNESS-MATRIZ-F2", puerto.ANCLA_COMPACTACION: "HARNESS-MATRIZ-F2"},
+    "claude 2.1.330: stop/agents --json/rm/--bg; scripts/tests/test_puerto_adapters.py::ClaudePuertoTest (dobles)")
+# MCP-HUERFANOS: sin proceso que relanzar; la regla por cwd del núcleo retira.
+MATRIZ[puerto.LIBERAR] = {"estado": "no-soporta",
+                          "motivo": "sin estado que relance procesos: la regla por cwd retira"}
+CAPACIDADES = puerto.verificadas(MATRIZ)
 def _archivo():
     ruta = os.path.normpath(os.path.join(
         os.path.dirname(os.path.abspath(__file__)), '../../scripts/archivo_sesiones.py'))
@@ -54,11 +37,8 @@ def _archivo():
 
 
 BINARIO_HUMO = "claude"
-# FRONTERA-UNICA: literales propios de este harness que R2 veta en el núcleo.
+# FRONTERA-UNICA: literales propios (R2 los veta en el núcleo); sin razonamiento.
 MARCAS = ("claude --resume",)
-# Lo que el transcript de Claude no entrega: el núcleo lo deja en 0/None sin
-# inventarlo. `usage` trae input/output y a veces caché, nunca razonamiento ni
-# el instante del primer token.
 AUSENTES = (
     "gen_ai.usage.reasoning.output_tokens",
     "gen_ai.usage.cache_read.input_tokens",
@@ -81,32 +61,18 @@ def _wake():
     return _WAKE
 
 
-# STATUS-SOLO-STATUSPY: el hook PreToolUse llama al MISMO código que el guard de
-# opencode (adapters/lib/shell_guard.js), sin copiar la regla. El guard completo
-# de claude sigue pendiente GUARD-PUERTO: aquí solo se instala esta una regla.
+# GUARD-PUERTO: reglas en adapters/lib/shell_guard.js; GUARD sigue pendiente.
 _MARCA_HOOK_STATUS = "status-solo-statuspy"
+_MARCA_HOOK_GUARD = "guard-puerto"
+_HOOK_URI = json.dumps(Path(os.path.normpath(os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "..", "lib", "shell_guard.js"))).as_uri())
 
-def _comando_hook_status() -> str:
-    lib = os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib")
-    guard = Path(os.path.join(lib, "shell_guard.js")).as_uri()
-    gestion = Path(os.path.join(lib, "gestion.js")).as_uri()
-    js = f'''// {_MARCA_HOOK_STATUS}: mismo código que adapters/lib/shell_guard.js
-const {{ enforceStatusSoloStatuspy, eventoDesdeClaude }} = await import({json.dumps(guard)});
-const {{ inboxRoot }} = await import({json.dumps(gestion)});
-let datos = "";
-process.stdin.on("data", parte => datos += parte).on("end", () => {{
-  try {{
-    const e = eventoDesdeClaude(JSON.parse(datos || "{{}}"));
-    if (!e) return;
-    let root = "";
-    try {{ root = inboxRoot(e.input.workdir || ""); }} catch (error) {{}}
-    enforceStatusSoloStatuspy(root, e);
-  }} catch (error) {{
-    console.error(String((error && error.message) || error));
-    process.exit(2);
-  }}
-}});
-'''
+
+def _comando_hook(marca: str, entrada: str, detalle: str) -> str:
+    """El node llama a la entrada compartida con el payload por stdin."""
+    js = (f'// {marca} ({detalle}): enforceStatusSoloStatuspy sobre '
+          f'eventoDesdeClaude (shell_guard.js)\n'
+          f'const g = await import({_HOOK_URI}); g.{entrada}();')
     return "node --input-type=module -e " + shlex.quote(js)
 
 
@@ -230,6 +196,10 @@ def _tokens(usage) -> dict | None:
     return toks
 
 
+# PULSO-TOKENS: cache por firma del transcript; el fondo muestrea cada 10 min.
+_CACHE_TOKENS: dict = {}
+
+
 def _parte_claude(c, creado) -> dict | None:
     """Una parte de `message.content` a una parte del dato neutral."""
     if not isinstance(c, dict):
@@ -323,7 +293,7 @@ def _datos_archivo(path: str, sid: str) -> dict:
 class Claude(puerto.Harness):
     """Ejecuta el contrato contra transcripts y CLI de Claude Code."""
 
-    CAPACIDADES = frozenset(k for k, v in CAPACIDADES.items() if v["estado"] == "verificado")
+    CAPACIDADES = CAPACIDADES
 
     def __init__(self, root: str, capacidades=None, proyectos=None, correr=None,
                  ocupada_fn=None, binario=None):
@@ -333,7 +303,6 @@ class Claude(puerto.Harness):
         self._ocupada_fn = ocupada_fn
         self._binario = binario
 
-    # -- internas -------------------------------------------------------
     def _bin_cli(self) -> str:
         return self._binario or shutil.which("claude") or _wake().claude()
 
@@ -395,7 +364,6 @@ class Claude(puerto.Harness):
             return bool(self._ocupada_fn(sid))
         return bool(_wake().sesion_ocupada(sid))
 
-    # -- basica ---------------------------------------------------------
     def sesiones(self, root: str) -> list:
         self._pide("sesiones", root)
         out = []
@@ -464,7 +432,6 @@ class Claude(puerto.Harness):
         """Cupo de Claude: regla común del puerto sobre el transcript."""
         return puerto.vivas_por_estado(self, root, entradas)
 
-    # -- historial ------------------------------------------------------
     def ultimo_turno(self, sid: str) -> dict:
         puerto.exigir(self._capacidades, puerto.HISTORIAL, "ultimo_turno")
         if sid not in self._registrados():
@@ -518,7 +485,35 @@ class Claude(puerto.Harness):
         return {"prompt": prompt, "herramientas": herramientas, "shell": shell,
                 "cuando": cuando}
 
-    # -- control de turno -----------------------------------------------
+    def detalle_sesion(self, sid: str) -> dict:
+        """Totales y modelo del transcript (PULSO-TOKENS, solo lectura)."""
+        puerto.exigir(self._capacidades, puerto.HISTORIAL, "detalle_sesion")
+        if sid not in self._registrados():
+            raise KeyError(f"sesion desconocida {sid!r}")
+        path = self._transcript(sid)
+        if path is None:
+            raise KeyError(f"sesion sin transcript {sid!r}")
+        if (k := (path, os.stat(path).st_size, os.stat(path).st_mtime_ns)) in _CACHE_TOKENS:
+            return _CACHE_TOKENS[k]
+        t = [0, 0, 0]
+        modelo = None
+        for e in _entradas(path):
+            if not isinstance(e, dict) or e.get("type") != "assistant":
+                continue
+            msg = e.get("message") if isinstance(e.get("message"), dict) else {}
+            modelo = msg.get("model") or modelo
+            u = msg.get("usage") if isinstance(msg.get("usage"), dict) else {}
+            t[0] += (u.get("input_tokens") or 0) + (u.get("cache_creation_input_tokens") or 0)
+            t[1] += u.get("cache_read_input_tokens") or 0
+            t[2] += u.get("output_tokens") or 0
+        d = {"totales": (dict(zip(("entrada", "cache", "salida"), t), razonamiento=None)
+                         if any(t) else None),
+             "modelo": modelo, "turnos": [], "compactaciones": 0}
+        if len(_CACHE_TOKENS) >= 256:
+            _CACHE_TOKENS.clear()
+        _CACHE_TOKENS[k] = d
+        return d
+
     def interrumpir(self, sid: str) -> bool:
         puerto.exigir(self._capacidades, puerto.INTERRUMPIR, "interrumpir")
         self._viva(sid)
@@ -527,7 +522,6 @@ class Claude(puerto.Harness):
         self._cli(["stop", self._id_corto(sid)])
         return True
 
-    # -- preguntas ------------------------------------------------------
     def preguntas(self, sid: str) -> list:
         puerto.exigir(self._capacidades, puerto.PREGUNTAS, "preguntas")
         self._viva(sid)
@@ -541,7 +535,6 @@ class Claude(puerto.Harness):
         raise puerto.NoSoportado(
             "claude no puede cancelar una pregunta sola: stop <id> corta la sesion")
 
-    # -- archivo y borrado ----------------------------------------------
     def archivar(self, sid: str, destino: str) -> str:
         puerto.exigir(self._capacidades, puerto.BORRAR, "archivar")
         path = self._transcript(sid)
@@ -559,21 +552,14 @@ class Claude(puerto.Harness):
         self._cli(["rm", self._id_corto(sid)])
         return True
 
-    # -- lanzamiento ----------------------------------------------------
     def lanzar(self, pedido: dict) -> str:
         puerto.exigir(self._capacidades, puerto.LANZAR, "lanzar")
         binario = pedido.get("binario") or self._bin_cli()
         cmd = [binario, "--bg", "-n", pedido["titulo"]]
         return puerto.lanzar_proceso(pedido, cmd, _session_id)
 
-    # -- guard ------------------------------------------------------------
-    def instalar_guard(self, repo: str, reglas=None):
-        """El guard completo sigue pendiente (GUARD-PUERTO). Solo con
-        `reglas=["status-solo-statuspy"]` instala el hook PreToolUse de STATUS,
-        que llama al mismo código de adapters/lib/shell_guard.js."""
-        if reglas != [_MARCA_HOOK_STATUS]:
-            puerto.exigir(self._capacidades, puerto.GUARD, "instalar_guard")
-        # El hook se instala aquí mismo: sin función pública nueva en el adapter.
+    def _instalar_hook(self, repo: str, marca: str, comando: str) -> str:
+        """Escribe un PreToolUse en `.claude/settings.json`, sin tocar ajenos."""
         ruta = os.path.join(repo, ".claude", "settings.json")
         os.makedirs(os.path.dirname(ruta), exist_ok=True)
         datos = {}
@@ -591,10 +577,23 @@ class Claude(puerto.Harness):
         entradas = hooks.setdefault("PreToolUse", [])
         if not isinstance(entradas, list):
             entradas = hooks["PreToolUse"] = []
-        if not any(_MARCA_HOOK_STATUS in json.dumps(e) for e in entradas):
+        if not any(marca in json.dumps(e) for e in entradas):
             entradas.append({"matcher": "Edit|Write|MultiEdit|Bash",
-                             "hooks": [{"type": "command", "command": _comando_hook_status()}]})
+                             "hooks": [{"type": "command", "command": comando}]})
         with open(ruta, "w", encoding="utf-8") as f:
             json.dump(datos, f, indent=2, ensure_ascii=False)
             f.write("\n")
         return ruta
+
+    def instalar_guard(self, repo: str, reglas=None):
+        """Instala STATUS con su marca, o el guard completo con la de GUARD."""
+        if reglas == [_MARCA_HOOK_STATUS]:
+            entrada, detalle, marca = "hookClaudeStatus", _MARCA_HOOK_STATUS, _MARCA_HOOK_STATUS
+        elif reglas is None:
+            puerto.exigir(self._capacidades, puerto.GUARD, "instalar_guard")
+            entrada, detalle, marca = "hookClaudeGuard", "reglas compartidas", _MARCA_HOOK_GUARD
+        elif reglas == [_MARCA_HOOK_GUARD]:
+            entrada, detalle, marca = "hookClaudeGuard", "reglas compartidas", _MARCA_HOOK_GUARD
+        else:
+            raise ValueError(f"reglas desconocidas para el guard de claude: {reglas!r}")
+        return self._instalar_hook(repo, marca, _comando_hook(marca, entrada, detalle))

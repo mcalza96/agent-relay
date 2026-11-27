@@ -21,6 +21,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import archivar
 import despertar
 import costo_fondo
 import gestion
@@ -29,6 +30,7 @@ import inbox
 import pm_sessions
 import proyectos
 import roles
+import servicio_fresco
 import skill_al_dia
 import vigilar
 import wake_nucleo
@@ -256,18 +258,14 @@ def _ya_registrado(path: str, ahora: datetime.datetime) -> bool:
 
 def muestrear(gestion: str, *, filas=None, activos=None, matar=None, ahora=None,
               avisar=None) -> list[dict]:
-    """Una pasada del vigia: corta el grupo desbocado de un pedido vivo.
-
-    El tope es `umbrales.vigia_huella_mb` (2048) y el `cwd` del lider debe caer
-    dentro del `directory` de un pedido vivo (`_active_counts`). El grupo del
-    propio proceso, `serve`, el daemon pty, PM/PO y los lideres fuera de un
-    worktree vivo quedan intactos. Una fila por corte en `.sesiones/vigia.jsonl`
-    (append, dedup de 60 s) y un `[aviso]` al PM. Los dobles son el candado.
-    """
+    """Una pasada del vigia: corta el grupo desbocado de un pedido vivo si pasa
+    `umbrales.vigia_huella_mb` y su cwd está en un worktree vivo. Intactos: el
+    propio proceso, `serve`, el pty, PM/PO y lideres fuera de worktree. Anota en
+    `vigia.jsonl` (dedup 60 s) y avisa al PM."""
     import inbox
     import roles
     import umbrales
-    from lanzar import _active_counts
+    import wake_nucleo
 
     root = os.path.join(gestion, "inbox")
     try:
@@ -278,7 +276,7 @@ def muestrear(gestion: str, *, filas=None, activos=None, matar=None, ahora=None,
     filas = _procesos() if filas is None else filas
     if activos is None:
         try:
-            _, _, activos = _active_counts(root)
+            _, activos = wake_nucleo.vivos_en(root)
         except Exception:
             activos = []
     vivos = [(os.path.realpath(e["directory"]), e) for e in activos or []
@@ -537,12 +535,12 @@ def _gate_resumen(project: str, pr: int, head: str) -> str:
     nombre = os.path.basename(os.path.abspath(project))
     fila = next((f for f in reversed(filas)
                  if f.get("proyecto") == nombre and f.get("pr") == pr
-                 and f.get("sha", f.get("head")) == head and isinstance(f.get("tests"), dict)), None)
+                 and f.get("sha", f.get("head")) == head and isinstance(f.get("junit") or f.get("tests"), dict)), None)
     if fila is None:
         return "gate sin fila"
-    t = fila["tests"]
+    t = fila.get("junit") or fila["tests"]  # el JUnit es el resultado único; `tests` es su conteo
     return (f"gate {fila.get('resultado') or '?'} "
-            f"{t.get('corridos', 0)}/{t.get('fallidos', 0)}/{t.get('errores', 0)}")
+            f"{t.get('tests', t.get('corridos', 0))}/{t.get('fallidos', 0)}/{t.get('errores', 0)}")
 
 
 def linea_aviso_pr(entry: dict, data: dict, *, firmas: list[str], reporte: Path | None,
@@ -660,15 +658,9 @@ def marcas_correo(root: str) -> list[str]:
 
 
 def atender_marcas_correo(root: str) -> list[str]:
-    """Atiende en la vuelta barata las marcas «hay correo en <buzón>».
-
-    Sin marca cuesta un `listdir` y 0 procesos (meta FONDO-SUB10: decidir no
-    hacer nada < 10 ms). Con marca, aplica la misma regla barata que el resto
-    del fondo (`despertar.debe_despertar`) antes de despertar **en este
-    proceso**: sin sesión o sin no-leídos no se lanza nada. La marca se consume
-    siempre, así una marca vieja no se reintenta en cada vuelta. Best-effort:
-    un buzón roto no tumba la vuelta ni el drenaje del gate.
-    """
+    """Atiende las marcas de correo en la vuelta barata: sin marca, un `listdir`
+    y 0 procesos (FONDO-SUB10); con marca, `despertar.debe_despertar` y despertar
+    aquí. Consume la marca siempre; un buzón roto no tumba la vuelta."""
     atendidas = []
     for buzon in marcas_correo(root):
         marca = os.path.join(root, MARCA_CORREO + buzon)
@@ -686,7 +678,90 @@ def atender_marcas_correo(root: str) -> list[str]:
     return atendidas
 
 
-def barrer(repo: str) -> list[str]:
+def verificar_harnesses(repo: str, *, correr=None, humo=None, crear=None,
+                        gestion_dir=None) -> list[str]:
+    """F2: humo por capacidad SOLO si cambio la version del binario.
+
+    `correr`, `humo` y `crear` son los dobles de los candados. Nunca corre en
+    el gate: la suite fija `gestion.TEST_REPO_ENV` y aqui se sale sin lanzar
+    ningun proceso. El estado se escribe en `<gestion>/.sesiones/`.
+    """
+    if os.environ.get(gestion.TEST_REPO_ENV, "").strip():
+        return []
+    root = wake_nucleo.mailbox_root(repo)
+    gestion_dir = gestion_dir or os.path.dirname(os.path.abspath(root))
+    adapters = os.path.abspath(os.path.join(os.path.dirname(__file__), "../adapters"))
+    salidas = []
+    for nombre in harness.registrados(adapters):
+        try:
+            rc = harness.verificar_si_cambio(nombre, adapters, gestion=gestion_dir,
+                                             correr=correr, humo=humo, crear=crear)
+        except (OSError, ValueError, LookupError) as exc:
+            salidas.append(f"{nombre}: verificacion: error ({exc})")
+            continue
+        if rc is not None:
+            salidas.append(f"{nombre}: verificacion: {'ok' if rc == 0 else 'pendiente'}")
+    return salidas
+
+
+# La cadencia del check y el archivo la imponía el barrido del adapter; vive aquí
+# desde que el barrido lo corre todo el núcleo (WAKE-ADAPTER-FINO P1).
+BARRIDO_MARCA = ".barrido-check"
+KICK_INTERVALO_S = 300
+
+
+def check_y_archivar(repo: str, root: str) -> list[str]:
+    """Check con `--sin-barrido` y archivo, una vez por cadencia; nunca tumba el barrido."""
+    if not os.path.isdir(root):  # dobles de test y buzones mudos: sin marca ni efectos
+        return []
+    t0 = costo_fondo.ahora_ms()
+    marca = os.path.join(root, BARRIDO_MARCA)
+    try:
+        if time.time() - os.path.getmtime(marca) < KICK_INTERVALO_S:
+            costo_fondo.anotar("sweep", root, t0, "omitido: barrido reciente")
+            return []
+    except OSError:
+        pass
+    try:
+        open(marca, "w").close()
+    except OSError:
+        pass
+    try:
+        inbox.main(["check", root, "--sin-barrido"])
+    except (Exception, SystemExit) as exc:
+        print(f"inbox check: {exc}", file=sys.stderr)
+    salidas: list[str] = []
+    try:
+        for linea in archivar.archive(repo, tables=True):
+            wake_nucleo.log(root, "archivo", linea)
+            salidas.append(linea)
+    except (Exception, SystemExit):
+        costo_fondo.anotar("sweep", root, t0, "error")
+        raise
+    costo_fondo.anotar("sweep", root, t0, "hizo")
+    marcar_barrido(repo)
+    return salidas
+
+
+def kick(root: str) -> list[str]:
+    """Disparo desde check/lanzar: tick en el acto; barrido con cadencia."""
+    if (project := next((e.get("project") for e in inbox.launch_records(root)
+                         if e.get("project") and os.path.isdir(e["project"])), None)):
+        _tick_gestion(root, project)
+    import barrido_lider  # perezoso: el fondo ya lo importa en su propia ruta
+    if not barrido_lider.soy_lider(root):
+        return ["no es líder, se omite este barrido"]
+    try:
+        if time.time() - os.path.getmtime(os.path.join(root, BARRIDO_MARCA)) < KICK_INTERVALO_S:
+            return ["barrido reciente, se omite este"]
+    except OSError:
+        pass
+    if not project:
+        return []
+    return [f"barrido disparado: {project}"] + barrer(project)
+
+
+def barrer(repo: str, *, ahora=None, tabla=None, leer=None, send=None, casa=None) -> list[str]:
     repo = wake_nucleo.repo_arg(repo)
     root = wake_nucleo.mailbox_root(repo)
     adapters = os.path.abspath(os.path.join(os.path.dirname(__file__), "../adapters"))
@@ -705,10 +780,10 @@ def barrer(repo: str) -> list[str]:
             continue
         por_harness.setdefault(nombre, []).append(pm)
 
-    salidas = _sincronizar_skill(root)  # una vez por pasada, no por proyecto
+    salidas = _sincronizar_skill(root) + verificar_harnesses(repo)  # una vez por pasada
     for nombre, buzones in sorted(por_harness.items()):
-        modulo = harness.cargar(adapters, nombre)
-        h = modulo.crear(root)
+        h = (modulo := harness.cargar(adapters, nombre)).crear(root)
+        salidas.extend(servicio_fresco.revision_servicio(root, nombre, modulo, h, ahora=ahora, tabla=tabla, leer=leer, enviar=send, casa=casa))
         for pm in buzones:
             if permitidos is not None and pm not in permitidos:
                 continue
@@ -727,6 +802,7 @@ def barrer(repo: str) -> list[str]:
     salidas.extend(f"restos: {r}" for r in _avisar_restos(root, repo))
     # GESTION-COMMITEADA: al final de la pasada, después de todos los escritos.
     salidas.extend(_commitear_pendiente(repo))
+    salidas.extend(check_y_archivar(repo, root))
     return salidas
 
 
@@ -742,19 +818,49 @@ def marcar_barrido(repo: str, casa: str | None = None) -> None:
         pass
 
 
-def _pasada_barrido_fondo(casa: str | None) -> list[str]:
-    """Fase 1 del fondo: barrer y despertar cada proyecto registrado.
+def registrar_pasada(salidas: list[str], casa: str | None = None,
+                     ahora: float | None = None) -> None:
+    """Ultima pasada (epoch y resultado) en el estado atómico ya existente."""
+    datos = proyectos._leer_estado(casa)
+    datos["ultima_pasada"] = {
+        "epoch": ahora if ahora is not None else time.time(),
+        "resultado": "error" if any("error" in s.lower() for s in salidas) else "ok"}
+    datos.pop("alarma_fondo", None)  # nueva pasada: habilita avisar la próxima caída
+    proyectos._guardar_estado(datos, casa)
 
-    Separada de `barrer_fondo` para que el hilo principal pueda repetirla
-    mientras el gate drena en el suyo. Cada pasada anota su turno: una
-    repetición equivale a la vuelta que launchd no llega a lanzar porque el
-    proceso sigue vivo drenando.
-    """
+
+def _tick_gestion(root: str, project: str) -> list[str]:
+    import lanzar  # perezoso: el núcleo no se importa para barrer sin tick
+    try:
+        sid = lanzar.tick(root, project=project)
+    except (Exception, SystemExit) as exc:
+        return [f"tick: error ({exc})"]
+    return [f"tick: {sid}"] if sid else []
+
+
+def _pasada_barrido_fondo(casa: str | None) -> list[str]:
+    """Fase 1: barrer y despertar cada proyecto, anotando el turno de la pasada."""
     turno = proyectos.avanzar_turno(casa=casa)
     salidas = []
     registrados = proyectos.lista(casa=casa)
     if not registrados:
         return [f"vuelta {turno}: sin proyectos registrados"]
+    # STATUS-SINCRONIZADO: el fondo escribe el estado; un fallo no tumba la pasada.
+    import status
+    for gr in proyectos.gestiones(casa=casa):
+        try:
+            status.sincronizar(gr)
+        except (Exception, SystemExit) as exc:
+            salidas.append(f"{gr}: sincronizar: error ({exc})")
+        # PULSO-TOKENS y CARGA-EN-FONDO (único productor): best-effort, no tumban la pasada.
+        try:
+            import carga, observa_devs  # noqa: E401
+            carga.registrar(os.path.join(gr, "inbox"))  # nunca levanta
+            filas = observa_devs.muestrear_tokens(gr)
+            if filas:
+                salidas.append(f"tokens: {len(filas)} filas en {gr}")
+        except (Exception, SystemExit) as exc:
+            salidas.append(f"{gr}: tokens: error ({exc})")
     for entry in registrados:
         repo = entry.get("repo", "")
         if not repo or not os.path.isdir(os.path.join(repo, ".git")):
@@ -778,45 +884,33 @@ def _pasada_barrido_fondo(casa: str | None) -> list[str]:
         except (Exception, SystemExit):
             pass
         salidas.append(f"{repo}: " + ("; ".join(hechos) if hechos else "sin novedades"))
+        gestion = entry.get("gestion", "")
+        if gestion and os.path.isdir(buzon := os.path.join(gestion, "inbox")):
+            salidas.extend(f"{repo}: {linea}" for linea in _tick_gestion(buzon, repo))
     return salidas
 
 
-def barrer_fondo(casa: str | None = None) -> list[str]:
-    """Una vuelta del job único: barre, drena el gate y no frena los despertares.
-
-    Por proyecto decide barato (lo mismo que `barrer`: solo despierta
-    buzones con no-leídos) y anota la vuelta que lo barrió (candado
-    «sin barrido en N vueltas»). M-204: registra `hizo` por proyecto en
-    `costo-fondo.jsonl` (best-effort, nunca tumba la vuelta). Fase 3: en la
-    misma pasada atiende las marcas `.correo-<PM>` del plugin, sin Python por
-    escritura de buzón. Sin liderazgo de máquina, sale sin barrer dos veces
-    (dos jobs a la vez).
-
-    Fase 2 (GATE-SIN-FRENAR-WAKES): el drenaje corre en un hilo del mismo
-    proceso, con el mismo mecanismo `threading` que el vigía de VIGIA-MEMORIA
-    (`gate_cola.drenar` ya abre su hilo): sin segundo job, sin otro proceso y
-    sin tocar `gate_cola`. Mientras ese hilo vive, el hilo principal repite la
-    fase 1 cada `StartInterval` (`umbrales.barrido_intervalo_s`, 120 s) para
-    que un correo escrito durante una suite despierte antes de que la suite
-    termine. Al terminar el drenaje la vuelta sale como hoy. Nada cambia en el
-    gate: mismo tope `gate_concurrencia`, misma cola, mismas filas. Cada lado
-    es best-effort: una excepción en el gate no tumba los despertares y una
-    excepción en el barrido no tumba el gate.
-    """
+def barrer_fondo(casa: str | None = None, ahora: float | None = None) -> list[str]:
+    """Vuelta del job único: fase 1 barre/despierta y anota `hizo`; fase 2 drena
+    el gate en hilo propio y repite la fase 1 cada intervalo. Al terminar deja
+    `ultima_pasada` para `inbox.check`; `ahora` es el reloj inyectado."""
     import barrido_lider
     if not barrido_lider.soy_lider_fondo():
+        # Vuelta omitida: no cuenta como pasada (el latido está caído).
         return ["no es líder del fondo, se omite esta vuelta"]
+    # LOG-FONDO-ROTA: al inicio de la pasada; la suite no toca el log real.
+    if not os.environ.get(gestion.TEST_REPO_ENV, "").strip():
+        import log_fondo_rota
+        log_fondo_rota.rotar_log_fondo(casa)
     if not proyectos.lista(casa=casa):
         turno = proyectos.avanzar_turno(casa=casa)
-        return [f"vuelta {turno}: sin proyectos registrados"]
+        salidas = [f"vuelta {turno}: sin proyectos registrados"]
+        registrar_pasada(salidas, casa, ahora)
+        return salidas
 
     salidas = []
-    try:
-        salidas.extend(_pasada_barrido_fondo(casa))
-    except (Exception, SystemExit) as exc:
-        salidas.append(f"fase 1: error ({exc})")
-
-    # El drenaje corre en un hilo del mismo proceso: `gate_cola.drenar` sigue
+    # GATE-PRIMERO: el gate arranca antes de la fase 1 (el 53 % de la espera era
+    # con cupo libre, Fable 2026-11-26). El drenaje corre en un hilo del mismo proceso: `gate_cola.drenar` sigue
     # siendo el único drenador (mismo tope global, una gestión detrás de otra).
     # Sin worker propio: un solo job de fondo, como exige FONDO-UNICO.
     import gate_cola
@@ -832,29 +926,33 @@ def barrer_fondo(casa: str | None = None) -> list[str]:
 
     hilo = threading.Thread(target=_drenar, name="gate-fondo", daemon=True)
     hilo.start()
-    intervalo = umbrales.barrido_intervalo_s
-    while hilo.is_alive():
-        hilo.join(intervalo)
-        if hilo.is_alive():
-            try:
-                salidas.extend(_pasada_barrido_fondo(casa))
-            except (Exception, SystemExit) as exc:
-                salidas.append(f"fase 1: error ({exc})")
-    if estado["error"] is not None:
-        salidas.append(f"gate: error ({estado['error']})")
-    salidas.append(f"gate: {len(estado['drenados'])} drenados")
-    return salidas
+    while True:  # fase 1 al menos una vez, y otra cada intervalo mientras drena
+        try:
+            salidas.extend(_pasada_barrido_fondo(casa))
+        except (Exception, SystemExit) as exc:
+            salidas.append(f"fase 1: error ({exc})")
+        hilo.join(umbrales.barrido_intervalo_s)
+        if not (vivo := hilo.is_alive()):
+            salidas += [f"gate: error ({estado['error']})"] * (estado["error"] is not None)
+            salidas.append(f"gate: {len(estado['drenados'])} drenados")
+        registrar_pasada(salidas, casa, ahora)  # PASADA-VIVA: cada fase 1 es pasada (M-4290)
+        if not vivo:
+            return salidas
 
 
 def main(argv: list[str] | None = None) -> int:
+    import barrido_maquina  # BARRIDO-MAQUINA: una pasada con cuota por proyecto
     argv = sys.argv[1:] if argv is None else argv
     if argv == ["--fondo"]:
-        print("\n".join(barrer_fondo()) or "sin proyectos registrados")
+        print("\n".join(barrido_maquina.en_celda(barrer_fondo)) or "sin proyectos registrados")
         return 0
-    if len(argv) != 1:
-        print("uso: barrido.py [--fondo | <repo>]", file=sys.stderr)
+    if len(argv) == 2 and argv[0] == "--kick":
+        print("\n".join(kick(argv[1])))
+        return 0
+    if not argv or any(a.startswith("-") for a in argv):
+        print("uso: barrido.py [--fondo | --kick <buzon> | <repo> ...]", file=sys.stderr)
         return 2
-    print("\n".join(barrer(argv[0])) or "sin buzones con mensajes sin leer")
+    print("\n".join(barrido_maquina.barrer_maquina(argv)) or "sin proyectos con trabajo")
     return 0
 
 

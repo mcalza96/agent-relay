@@ -261,7 +261,14 @@ class PuntaAPuntaCodexFalsoTest(unittest.TestCase):
             self.assertEqual(entry, {"harness": "codex", "id": "hilo-e2e"})
             inbox.send(root, "PM-codex", "PO", "[encargo] EJEC-0H e2e con codex falso")
             buf = io.StringIO()
-            with contextlib.redirect_stdout(buf):
+            # WAKE-ARRANQUE: el CLI falso solo escribe `cola.log`, no crea un
+            # turno real, así que `estado()` nunca informaría `ocupada`. El
+            # driver codex confirma el arranque por su cuenta
+            # (`turno_arranco`); se dobla la confirmación del núcleo para no
+            # repetir esa espera sobre un proceso que no puede arrancar.
+            with (unittest.mock.patch.object(despertar, "esperar_arranque",
+                                             return_value=True),
+                  contextlib.redirect_stdout(buf)):
                 rc = despertar.main([root, "PM-codex"])
         self.assertEqual(rc, 0)
         self.assertIn("nothing new unread", buf.getvalue())

@@ -15,9 +15,13 @@ import tempfile
 import time
 from .nucleo import _ancestor, _commit, _link_modules, git
 from .origen import _registrar_gate  # re-export: cierre.py y registro.py lo importan de aquí
-from .fallos import _RAN_RE, _RESUMEN_RE, _fallos_unittest  # re-export: cierre.py lo importa de aquí
-from .rojo import (_correr_rojo_sin_fix, _m_p_compartidos, _responde_cache_rojo, _soltar_candado_rojo,  # re-export: los tests usan dw_gate.*
-                   _tomar_candado_rojo, _veredicto_rojo_reutilizable)
+from .fallos import conteo, _fallos, _leer_junit  # único lector del JUnit, en fallos.py
+from .rojo import (_correr_rojo_sin_fix, _cruza_completa_pre_fix, _m_p_compartidos,  # re-export: los tests usan dw_gate.*
+                   _responde_cache_rojo, _soltar_candado_rojo, _tomar_candado_rojo,
+                   _veredicto_rojo_reutilizable)
+from .fases import correr_fases  # PERF-29 M-634: antes en cierre.py
+from .repite import (HeadMovido, _cachear_rojo, _rojo_cacheado, _ruta_cache_rojo,  # re-export
+                     rojo_en_arbol, verificar_head)  # GATE-NO-REPITE
 
 
 GATE_LOCK = "/private/tmp/verificar-commit.lock"
@@ -34,29 +38,53 @@ ENTORNO_SUITE = ("PATH", "HOME", "TMPDIR", "TMP", "TEMP", "LANG", "LC_ALL", "LC_
 # posición y cada fila es una sesión; mezclar tipos rompe `_agregar` y el cursor).
 GATES = "gates.jsonl"
 
+# SUITE-AL-MERGEAR: etapa que corre la suite completa; `gate_entrega` se usa en
+# el resto. El valor vive aquí para no declarar una etapa nueva en el núcleo.
+_ETAPA_MERGEAR = "mergear"
 
-def verde(fila: dict, *, exige_conteo: bool = True) -> bool:
-    """Único predicado de verde; una completa sin conteo no sirve de caché (M-566)."""
+
+def verde(fila: dict) -> bool:
+    """Único predicado de verde: sin resultados declarados, el conteo del JUnit manda."""
     return (fila.get("resultado") in ("ok", "ok-incremental") and bool(fila.get("sha"))
-            and not (exige_conteo and fila.get("modo", "completa") == "completa"
-                     and "tests" in fila and fila["tests"] is None))
+            and not ("resultados" not in (fila.get("sin") or [])
+                     and fila.get("modo", "completa") == "completa"
+                     and "tests" in fila and fila["tests"] is None)
+            and not _cruza_completa_pre_fix(fila))
 
 
-def _gate_sabe_contar(project: str) -> bool:
-    """Decisión B (M-566): solo `_forma_descubrimiento` unittest sabe contar."""
-    import gestion
-    return _forma_descubrimiento(gestion.gate(project)) is not None
+def _declara_resultados(project: str) -> bool:
+    """¿El proyecto declara `junit`? Lo dice el contrato, no un parser propio."""
+    from . import contrato
+    return contrato.matriz(project)["resultados"]["estado"] == "declarada"
+
+
+SIN_JUNIT = ('gate sin junit: declara junit = "reports/junit.xml" en .scrum.toml '
+             'y emite un JUnit con la suite; sin resultados el gate no da veredicto')
+
+
+def _exigir_junit(project: str) -> None:
+    """JUNIT-OBLIGATORIO, alcance 1: sin `junit` el gate es error, no veredicto.
+
+    Un solo punto para la completa y la incremental: ni verde, ni rojo con
+    conteo inventado, ni excepción por test en el núcleo.
+    """
+    if not _declara_resultados(project):
+        raise ValueError(SIN_JUNIT)
 
 
 def _filas_gate(project: str) -> list:
     """Filas del proyecto en gates.jsonl; único lector (solo lectura)."""
     import gestion
     nombre = os.path.basename(os.path.abspath(project))
-    ruta = os.path.join(gestion.raiz_gestion(project), ".sesiones", GATES)
+    raiz = gestion.raiz_gestion(project)
+    ruta = os.path.join(raiz, ".sesiones", GATES)
     try:
         with open(ruta, encoding="utf-8") as f:
-            return [f for f in (json.loads(l) for l in f if l.strip())
-                    if isinstance(f, dict) and f.get("proyecto") == nombre]
+            filas = [f for f in (json.loads(l) for l in f if l.strip())
+                     if isinstance(f, dict) and f.get("proyecto") == nombre]
+        for fila in filas:
+            fila.setdefault("gestion", raiz)  # en memoria: gates.jsonl no se reescribe
+        return filas
     except (OSError, ValueError):
         return []
 
@@ -78,17 +106,6 @@ def _guardar_log(project: str, fila: dict, salida: str) -> None:
         return
     if fila.get("resultado") not in ("rojo", "tope"): return  # el log queda; la fila verde no lo cita
     fila["log"] = ruta
-    tests = fila.get("tests")
-    if tests is None:
-        if _RAN_RE.search(salida) or _RESUMEN_RE.search(salida):
-            fila.setdefault("motivo", "conteo-ambiguo")
-    elif (fila["resultado"] == "rojo" and not tests.get("fallidos")
-            and not tests.get("errores") and re.search(r"^FAILED\b", salida, re.MULTILINE)):
-        fila["tests"] = None  # el 0/0 no es del mismo flujo que ese FAILED
-        fila.setdefault("motivo", "conteo-ambiguo")
-
-
-_guardar_log_rojo = _guardar_log
 
 
 def _detalle_rechazo(codigo: int, fallos: list | None, incremental: bool) -> str:
@@ -213,8 +230,8 @@ def _verdes(project: str, tree: str, marcar: bool = False, *, git=None) -> bool:
     ruta = Path(git(project, "rev-parse", "--path-format=absolute", "--git-common-dir")) / "scrum-gate-verde"
     en_arbol = ruta.is_file() and tree in ruta.read_text().split()
     if en_arbol:
-        exige, propias = _gate_sabe_contar(project), [f for f in _filas_gate(project) if f.get("tree") == tree]
-        if propias and not any(verde(f, exige_conteo=exige) for f in propias):
+        propias = [f for f in _filas_gate(project) if f.get("tree") == tree]
+        if propias and not any(verde(f) for f in propias):
             en_arbol = False
     if marcar and not en_arbol:
         with ruta.open("a") as f:
@@ -224,7 +241,7 @@ def _verdes(project: str, tree: str, marcar: bool = False, *, git=None) -> bool:
 
 def gate(project: str, sha: str, ticket: str | None = None, pr: int | None = None, *,
          etapa: str | None = None, gate_base: str | None = None, clase: str = "mejora", espera: float = 0.0,
-         motivo: str | None = None) -> str:
+         motivo: str | None = None, regate: str | None = None) -> str:
     """Veredicto del gate sobre el SHA exacto; verde retorna el SHA, rojo es ValueError.
 
     `motivo` deja constancia en la fila de por qué se corrió la completa.
@@ -242,7 +259,7 @@ def gate(project: str, sha: str, ticket: str | None = None, pr: int | None = Non
     MERGE-SIN-REGATE / GATE-BASE-REAL), `tree`, `fallos` (FAIL/ERROR o módulos
     si hay JUnit; [] si verde; None si no se identificaron), `clase` (GATE-COLA: prioridad en la cola),
     `espera_s`, `duracion_s`, `resultado` ok|rojo|tope, `carga_1m` al partir).
-    `espera_s` es lo que el pedido espero en la cola y `duracion_s` la corrida sola (QTEST-6 paso 7: antes la duración incluía la espera).
+    `espera_s` es lo esperado en la cola y `duracion_s` la corrida sola (QTEST-6 paso 7: antes la duración incluía la espera); entero, mínimo 1 para que una corrida real nunca registre 0.
     El registro es best-effort (ver `_registrar_gate`); con caché verde no corre la suite
     y, si recibe `etapa`, deja fila `cache` (cubre a la entrega).
     MERGE-ETAPAS: `etapa` (p. ej. "fusionado") marca la fila del gate que corre
@@ -250,23 +267,40 @@ def gate(project: str, sha: str, ticket: str | None = None, pr: int | None = Non
     Punto 6: las incrementales (`ok-incremental`, etapa "incremental") no marcan
     la caché verde ni sirven de base: solo la completa pasó en este árbol.
     """
+    _exigir_junit(project)
     tip = _commit(project, sha)
     tree = git(project, "rev-parse", f"{tip}^{{tree}}")
     # GATE-BASE-REAL: anota el main que el árbol probado contiene, no el tip del momento.
     base = gate_base or ("refs/remotes/origin/main" if etapa == "entrega" else None)
     if base:
         gate_base = git(project, "merge-base", base, tip)
+    if regate:
+        motivo = f"regate: {regate}"
     fila = {"inicio": datetime.now().astimezone().isoformat(timespec="seconds"),
             "proyecto": os.path.basename(os.path.abspath(project)),
             "ticket": ticket, "pr": pr, "clase": clase, "sha": tip, "tree": tree,
             **({"etapa": etapa} if etapa else {}),
             **({"gate_base": gate_base} if gate_base else {}),
-            **({"motivo": motivo} if motivo else {})}
-    if _verdes(project, tree):
+            **({"motivo": motivo} if motivo else {}),
+            **({"regate": regate} if regate else {})}
+    from . import contrato
+    if contrato.gate_entrega(project) is None:
+        fila["sin"] = ["afectados"]  # enmienda 2 punto 10: sin el contrato corre completa
+    # GATE-NO-REPITE: un rojo real sobre este árbol responde sin suite; `--regate`
+    # es el escape y también vence la caché verde de `_verdes`.
+    origen = None if regate else rojo_en_arbol(project, tree)
+    if origen is not None:
+        fila.update(resultado="rojo", modo="cache", origen=origen.get("sha"),
+                    tests=origen.get("tests"), fallos=origen.get("fallos"),
+                    duracion_s=0, espera_s=0, salida_por_hilo=True)
+        _registrar_gate(project, fila)
+        raise ValueError(f"gate en rojo cacheado sobre {tree[:12]} "
+                         f"(origen {str(origen.get('sha'))[:12]})")
+    if not regate and _verdes(project, tree):
         # Sin etapa no se audita: 0 filas nuevas. Con etapa (entrega sobre un
         # árbol que ya pasó la completa) deja la fila `cache`.
         if etapa is not None:
-            fila.update(resultado="cache", fallos=[], espera_s=0, duracion_s=0,
+            fila.update(resultado="cache", fallos=[], espera_s=0, duracion_s=0, salida_por_hilo=True,
                         carga_1m=_carga_1m(), modo="completa", tests=None)
             _registrar_gate(project, fila)
         return tip  # mismo árbol ya verde: no se recompila
@@ -275,277 +309,155 @@ def gate(project: str, sha: str, ticket: str | None = None, pr: int | None = Non
     except OSError:
         carga = None
     t0 = time.monotonic()
-    resultado, fallos, politica, salida = "rojo", None, None, ""
+    resultado, fallos, politica, salida, fases = "rojo", None, None, "", {}
     try:
         try:
-            codigo, politica, salida = _verificar_gate(project, tip)
+            codigo, politica, salida = _verificar_gate(project, tip, fases=fases,
+                                                       gate_base=gate_base, etapa=etapa)
         except TopeExcedido:
             resultado = "tope"
             raise
         if salida:
             sys.stdout.write(salida)
-        if codigo:
+        resumen, avisos = politica if politica else (None, [])
+        tests = conteo(resumen)
+        fila["tests"] = tests
+        if resumen is None or resumen["tests"] == 0:
+            # Sin resultados no es verde: infraestructura, nunca pase vacuo.
             resultado = "rojo"
-            fallos = _fallos_unittest(salida)
+            fila["motivo"] = "sin-resultados"
+            raise ValueError("gate sin resultados: JUnit declarado ausente, inválido o vacío")
+        if codigo or _conteo_con_fallos(tests):
+            resultado = "rojo"
+            fallos = _fallos(resumen)
             raise ValueError(_detalle_rechazo(codigo, fallos, incremental=False))
-        # Decisión B (M-566): solo quien sabe contar se rechaza por no contar.
-        if _gate_sabe_contar(project) and _conteo_unittest(salida) is None:
-            causa = "salida vacía del gate" if not salida else "no se pudo leer el conteo de tests de la salida"
-            repetido = any(f.get("resultado") == "sin-conteo" and f.get("tree") == tree
-                           for f in _filas_gate(project))
-            prefijo = f"{fila['motivo']}; " if fila.get("motivo") else ""
-            fila["motivo"] = prefijo + ("sin-conteo-repetido: " if repetido else "sin-conteo: ") + causa
-            resultado = "rojo" if repetido else "sin-conteo"
-            raise ValueError(f"gate sin conteo de tests: {causa}"
-                             + ("; segunda vez sobre el mismo árbol" if repetido else "; se re-encola una vez"))
         resultado = "ok"
         fallos = []
     finally:
         total = time.monotonic() - t0
-        fila.update(fallos=fallos, espera_s=round(espera, 2),
-                    duracion_s=round(max(total - espera, 0.0)),
-                    resultado=resultado, carga_1m=carga, modo="completa")
+        fila.update(fallos=fallos, espera_s=round(espera, 2), duracion_s=max(1, round(total)), salida_por_hilo=True,
+                    resultado=resultado, carga_1m=carga, modo="completa", **({"fases": fases} if fases else {}))
         if politica is not None:
             resumen, avisos = politica
             if resumen is not None:
                 fila["junit"] = resumen
+                if resumen.get("nombres"):
+                    fila["fallos"] = resumen["nombres"]
+                if resumen["flaky"]:
+                    fila["flaky"] = resumen["flaky"]
             fila["avisos"] = avisos
-        _anotar_conteo(fila, salida)
         _guardar_log(project, fila, salida)
         _registrar_gate(project, fila)
-        if resultado == "sin-conteo":
-            import gestion, gate_cola
-            gest = gestion.raiz_gestion(project)
-            for pedido in gate_cola._leer(gest):
-                if (pedido.get("sha") == sha and pedido.get("estado") in gate_cola.VIVOS
-                        and not pedido.get("reencolado")):
-                    try:
-                        gate_cola._reencolar(gest, pedido)
-                    except OSError as exc:
-                        print(f"aviso: no se pudo re-encolar el gate sin conteo: {exc}", file=sys.stderr)
-                    break
-    _verdes(project, tree, marcar=verde(fila, exige_conteo=_gate_sabe_contar(project)))
+    _verdes(project, tree, marcar=verde(fila))
     return tip
 
 
-def _verificar_gate(project: str, tip: str):
+def _verificar_gate(project: str, tip: str, fases=None, gate_base: str | None = None,
+                    etapa: str | None = None):
     """(codigo, politica, salida): corre el gate y devuelve la salida combinada.
 
     No lanza por rojo (codigo != 0; el llamador decide con `fallos`); el
     TopeExcedido se propaga (el gate queda rojo por tope). Punto 6: la salida
     vuelve para identificar los módulos que fallaron (antes se imprimía y se
-    perdía); `gate()` la reemite tal cual por stdout.
+    perdía); `gate()` la reemite tal cual por stdout. GATE-SALIDA-POR-HILO: la
+    salida se toma del valor devuelto, nunca de un `redirect_stdout` de proceso
+    (dos gates en hilos se pisaban el `sys.stdout`).
     """
-    import contextlib
     import gestion, frontera  # import perezoso: el puente vive en frontera.py
-    import io
+    from . import contrato
     tope = _tope_gate(project)
     comando = gestion.gate(project)
-    buf = io.StringIO()
-    with contextlib.redirect_stdout(buf):
-        if comando is None:
-            verifier = Path(project) / "scripts/verificar-commit.sh"
-            if not verifier.is_file():
-                raise ValueError('sin gate para el proyecto: declara gate = "<comando>" en .scrum.toml '
-                                 "o agrega scripts/verificar-commit.sh")
-            codigo, salida = _correr_con_tope(["bash", str(verifier), tip], project, None, tope)
-            if salida:
-                sys.stdout.write(salida)
-            politica = None
-        else:
-            codigo, politica = _correr_en_temporal(project, tip, comando, tope=tope, extra_env=frontera.entorno_duraciones(project),
-                                                   despues=lambda temporal: _politica_tests(project, temporal))
-    return codigo, politica, buf.getvalue()
-
-
-def _conteo_unittest(salida: str) -> dict | None:
-    """{corridos, fallidos, errores, saltados} de la principal: la `Ran N` mayor
-    con su resumen en el mismo flujo (Ran intercalada = sin conteo)."""
-    ran = list(_RAN_RE.finditer(salida or ""))
-    if not ran:
-        return None
-    principal = max(ran, key=lambda m: int(m.group(1)))
-    resumen = _RESUMEN_RE.search(salida, principal.end())
-    if resumen is None or _RAN_RE.search(salida, principal.end(), resumen.start()):
-        return None  # anidada intercalada: el resumen no es del mismo flujo
-    cuentas = dict(re.findall(r"(\w+)=(\d+)", resumen.group(1) or ""))
-    return {"corridos": int(principal.group(1)), "fallidos": int(cuentas.get("failures", 0)),
-            "errores": int(cuentas.get("errors", 0)), "saltados": int(cuentas.get("skipped", 0))}
-
-
-def _anotar_conteo(fila: dict, salida: str) -> None:
-    """Agrega `tests` (conteo de la principal); la causa del sin-conteo va en `motivo`."""
-    fila["tests"] = _conteo_unittest(salida)
-    if fila["tests"] is None and salida:
-        fila.setdefault("avisos", []).append("no se pudo leer el conteo de tests de la salida")
-
-
-def _forma_descubrimiento(comando: str | None) -> tuple | None:
-    """(python, banderas, dir_s) si el gate es discovery plano reescribible.
-
-    Solo `python -m unittest discover -s DIR` (con banderas `-q`/`-v`/`-f`/`-b`)
-    se reescribe a `python -m unittest mod...`. Cualquier otra forma
-    (verifier-script, `-t`, `-p`/`-k` ya filtrado, ruta absoluta, flags
-    desconocidos) → None: el re-registro corre suite completa.
-    """
-    import shlex
-    if not comando:
-        return None
-    try:
-        partes = shlex.split(comando)
-    except ValueError:
-        return None
-    if len(partes) < 4 or partes[1:4] != ["-m", "unittest", "discover"]:
-        return None
-    dirdesc = None
-    banderas = []
-    i = 4
-    while i < len(partes):
-        a = partes[i]
-        if a in ("-q", "-v", "-f", "-b"):
-            banderas.append(a)
-            i += 1
-        elif a == "-s" and dirdesc is None and i + 1 < len(partes):
-            dirdesc = partes[i + 1]
-            i += 2
-        else:
-            return None
-    if dirdesc is None:
-        dirdesc = "."
-    if os.path.isabs(dirdesc):
-        return None
-    return partes[0], banderas, dirdesc
-
-
-def _comando_incremental(comando: str | None, modulos: list) -> tuple | None:
-    """(argv, dir_s) para correr solo `modulos`, o None si no se reescribe."""
-    utiles = [m for m in modulos if m != "__init__"]  # paquete, no módulo de test
-    if any(not m or not re.fullmatch(r"[A-Za-z_]\w*", m) for m in utiles):
-        return None
-    forma = _forma_descubrimiento(comando)
-    if forma is None:
-        return None
-    python, banderas, dirdesc = forma
-    return [python, "-m", "unittest", *banderas, *utiles], dirdesc
-
-
-def _fraccion_suite(project: str, tip: str, modulos: list, dirdesc: str) -> float | None:
-    """Fracción de la suite cubierta por `modulos`, o None si no se puede saber.
-
-    Cuenta los `test*.py` bajo `dirdesc` en el árbol de `tip`: el universo que
-    `_modulos_afectados` usa al elegir. None conserva el incremental de siempre.
-    """
-    try:
-        pys = git(project, "ls-tree", "-r", "--name-only", tip).splitlines()
-    except Exception:
-        return None
-    pref = "" if dirdesc in (".", "./") else dirdesc.rstrip("/") + "/"
-    total = {Path(r).stem for r in pys if r.endswith(".py") and r.startswith(pref)
-             and "/" not in r[len(pref):] and Path(r).name.startswith("test")}
-    return len(set(modulos) & total) / len(total) if total else None
-
-
-def _imports_de(texto: str) -> set:
-    """Top-level importados por un .py (ast; ante error de sintaxis: vacío)."""
-    import ast
-    try:
-        arbol = ast.parse(texto)
-    except (SyntaxError, ValueError):
-        return set()
-    nombres = set()
-    for nodo in ast.walk(arbol):
-        if isinstance(nodo, ast.Import):
-            for alias in nodo.names:
-                nombres.add(alias.name.split(".")[0])
-        elif isinstance(nodo, ast.ImportFrom):
-            if nodo.level:
-                if nodo.module:
-                    nombres.add(nodo.module.split(".")[0])
-                else:
-                    for alias in nodo.names:
-                        nombres.add(alias.name.split(".")[0])
-            elif nodo.module:
-                nombres.add(nodo.module.split(".")[0])
-    return nombres
-
-
-_CANDADO_GLOBAL_RE = re.compile(r"^CANDADO_GLOBAL\s*=\s*True\b", re.MULTILINE)
-
-
-def _stems_globales(project: str, revs, solo_tests_bajo: str | None = None) -> set:
-    """Stems con `CANDADO_GLOBAL = True`, leidos del commit (GATE-COLA §62-67).
-
-    Unico escaneo; `revs` es commit/arbol o lista, `solo_tests_bajo` filtra
-    test*.py directos. Best-effort si un arbol no lista.
-    """
-    revs = [revs] if isinstance(revs, str) else revs
-    prefijo = "" if solo_tests_bajo in (None, ".", "./") else solo_tests_bajo.rstrip("/") + "/"
-    stems = set()
-    for rev in revs:
-        try:
-            pys = [l for l in git(project, "ls-tree", "-r", "--name-only", rev).splitlines() if l.strip().endswith(".py")]
-        except ValueError:
-            continue
-        for ruta in pys:
-            choca = ruta.startswith(prefijo) and "/" not in ruta[len(prefijo):] and Path(ruta).name.startswith("test")
-            if solo_tests_bajo is not None and not choca:
-                continue
+    extra = dict(frontera.entorno_duraciones(project))
+    # GATE-FAIL-FAST (enmienda 2): entrega y regate corren `gate_entrega` con
+    # GATE_BASE/GATE_HEAD; mergear sigue corriendo la suite completa (SUITE-AL-MERGEAR).
+    entrega = contrato.gate_entrega(project) if etapa != _ETAPA_MERGEAR else None
+    if entrega:
+        comando = entrega
+        base = gate_base or os.environ.get("GATE_BASE")
+        if not base:
             try:
-                texto = git(project, "show", f"{rev}:{ruta}")
+                base = git(project, "merge-base", "refs/remotes/origin/main", tip)
             except ValueError:
-                continue
-            if _CANDADO_GLOBAL_RE.search(texto):
-                stems.add(Path(ruta).stem)
-    return stems
+                base = None
+        if base:
+            extra["GATE_BASE"] = base
+        extra["GATE_HEAD"] = os.environ.get("GATE_HEAD") or tip
+    if comando is None:
+        verifier = Path(project) / "scripts/verificar-commit.sh"
+        if not verifier.is_file():
+            raise ValueError('sin gate para el proyecto: declara gate = "<comando>" en .scrum.toml '
+                             "o agrega scripts/verificar-commit.sh")
+        codigo, salida = _correr_con_tope(["bash", str(verifier), tip], project, None, tope)
+        # El verifier corre en el proyecto (sin temporal): el JUnit declarado
+        # se lee de la misma raíz, con el lector único de siempre.
+        politica = _politica_tests(project, project)
+    else:
+        codigo, salida, politica = _tres(_correr_en_temporal(
+            project, tip, comando, tope=tope, extra_env=extra,
+            despues=lambda temporal: _politica_tests(project, temporal), fases=fases))
+    return codigo, politica, salida
 
 
-def _modulos_afectados(project: str, base: str, head: str, dirdesc: str) -> tuple:
-    """(módulos | None, motivo). Stems de tests bajo `dirdesc` que importan lo cambiado (grafo, no nombre).
+def _conteo_con_fallos(conteo: dict | None) -> bool:
+    """Único punto del veredicto por conteo, completo e incremental.
 
-    (None, motivo) si el diff toca COMPARTIDOS o cualquier no-.py: los tests
-    leen guard.js, shell_guard.js, umbrales.json, SKILL.md y references/*.md
-    (M-181), dependencias invisibles al grafo de imports de .py → suite
-    completa. El stem de cada .py cambiado es ancla (incluye los tests
-    cambiados) y solo corren los tests que lo importan directo; lo indirecto
-    lo atrapa la suite completa sobre main después del merge. Los módulos con
-    `CANDADO_GLOBAL = True` corren siempre.
+    GATE-OK-CON-FALLOS: rojo aunque el comando saliera con 0 si la corrida
+    principal trae fallidos o errores. Los `FAILED` de fixtures anidados no
+    cuentan (los resuelve el conteo de la principal).
     """
-    cambiados = [l for l in git(project, "diff", "--name-only", "--no-renames", base, head).splitlines()
-                 if l.strip()]
-    if any(c in COMPARTIDOS for c in cambiados):
-        return None, "el diff toca COMPARTIDOS"
-    if any(not c.endswith(".py") for c in cambiados):
-        return None, "el diff toca no-.py"
-    anclas = {Path(c).stem for c in cambiados}
-    try:
-        pys = [l for l in git(project, "ls-tree", "-r", "--name-only", head).splitlines()
-               if l.strip().endswith(".py")]
-    except ValueError:
-        return None, "no se pudo listar el árbol al head"
-    importa = {}
-    for ruta in pys:
-        try:
-            texto = git(project, "show", f"{head}:{ruta}")
-        except ValueError:
-            continue
-        importa[ruta] = _imports_de(texto)
-    globales = _stems_globales(project, head)  # unico escaneo, del commit.
-    # Solo importadores DIRECTOS: el cierre transitivo elegía 60 de 71 archivos (QTEST-6 paso 8).
-    alcanzados = set(anclas) | {Path(r).stem for r, imps in importa.items() if imps & anclas}
-    prefijo = "" if dirdesc in (".", "./") else dirdesc.rstrip("/") + "/"
-    tests = {r: imps for r, imps in importa.items()
-             if r.startswith(prefijo) and "/" not in r[len(prefijo):] and Path(r).name.startswith("test")}
-    elegidos = {Path(r).stem for r in tests if Path(r).stem in alcanzados}
-    # Bootstrap: el test que importa el paquete de la suite (su __init__: aislamiento del
-    # candado, tope y guard de procesos) corre siempre; `unittest mod...` no carga el
-    # __init__ si nadie lo importa (protocolo de tests, 2026-11-20).
-    paquete = Path(dirdesc.rstrip("/")).name
-    if elegidos:
-        elegidos |= {Path(r).stem for r, imps in tests.items() if paquete in imps}
-        # Candados globales: miran toda la suite o todo el árbol, no un módulo; el import
-        # directo no los alcanza. Cada test se declara con `CANDADO_GLOBAL = True`.
-        elegidos |= {Path(r).stem for r in tests if Path(r).stem in globales}
-    return sorted(elegidos), None
+    return bool(conteo and (conteo["fallidos"] or conteo["errores"]))
+
+
+# GATE-FAIL-FAST (enmienda 2): la selección vive en el adapter del contrato,
+# no aquí. Se re-exporta para los llamadores del núcleo; `gate.py` ya no trae
+# `ast` ni el descubrimiento, y el módulo baja neto (~130 líneas menos).
+import importlib.util as _ilu
+_ADAPTER = Path(__file__).resolve().parents[2] / "adapters" / "gate" / "python_unittest.py"
+_seleccion = None
+if _ADAPTER.is_file():  # DIST-BIN: el relay.pyz no trae adapters/ al lado de scripts/
+    _esp = _ilu.spec_from_file_location("gate_python_unittest", _ADAPTER)
+    _seleccion = _ilu.module_from_spec(_esp)
+    _esp.loader.exec_module(_seleccion)
+
+
+def _adapter_chokepoint():
+    """El adapter consulta el mismo `git` y la misma config que el núcleo.
+
+    Punto único: los tests doblan `dw_gate.git` / `dw.contrato`, no el módulo
+    del adapter. Así la mudanza no cambia quién puede interceptar una consulta.
+    """
+    if _seleccion is None:
+        return
+    _seleccion._git = git
+    from . import contrato
+    _seleccion._compartidos = contrato.compartidos
+
+
+def _forma_descubrimiento(comando):
+    return _seleccion._forma_descubrimiento(comando) if _seleccion else None
+
+
+def _comando_incremental(comando, modulos):
+    return _seleccion._comando_incremental(comando, modulos) if _seleccion else None
+
+
+def _imports_de(texto):
+    return _seleccion._imports_de(texto) if _seleccion else set()
+
+
+def _fraccion_suite(project, tip, modulos, dirdesc):
+    _adapter_chokepoint()
+    return _seleccion._fraccion_suite(project, tip, modulos, dirdesc) if _seleccion else None
+
+
+def _stems_globales(project, revs, solo_tests_bajo=None):
+    _adapter_chokepoint()
+    return _seleccion._stems_globales(project, revs, solo_tests_bajo) if _seleccion else set()
+
+
+def _modulos_afectados(project, base, head, dirdesc):
+    _adapter_chokepoint()
+    return _seleccion._modulos_afectados(project, base, head, dirdesc) if _seleccion else (None, "sin adapter")
 
 
 def _gate_de(project: str, pr: int, base: str) -> dict | None:
@@ -577,7 +489,7 @@ def _seleccion_gate(project: str, base: str | None, head: str, pr: int) -> tuple
     import gestion
     forma = _forma_descubrimiento(gestion.gate(project))
     if forma is None:
-        return ("completa", "el gate no es discovery reescribible")
+        return ("completa", "el gate no es reescribible")
     try:
         head = _commit(project, head)
         desde = git(project, "merge-base", "refs/remotes/origin/main", head)
@@ -602,11 +514,10 @@ def _gate_incremental(project: str, tip: str, modulos: list, base: str, ticket: 
     así el registro siempre corre completa aunque el árbol ya pasó incremental.
     Sin JUnit la fila trae `modulos`.
     """
-    import contextlib
     import gestion
-    import io
     import shlex
     import umbrales
+    _exigir_junit(project)
     tip = _commit(project, tip)
     tree = git(project, "rev-parse", f"{tip}^{{tree}}")
     if _verdes(project, tree):
@@ -618,7 +529,7 @@ def _gate_incremental(project: str, tip: str, modulos: list, base: str, ticket: 
         return gate(project, tip, ticket=ticket, pr=pr, gate_base=gate_base, clase=clase, espera=espera)
     argv, dirdesc = reescrito
     # Casi toda la suite por lista da falsos rojos de import y topa los 900 s:
-    # el discover canónico es lo que el registro correría de todas formas.
+    # la suite canónica es lo que el registro correría de todas formas.
     fraccion = _fraccion_suite(project, tip, modulos, dirdesc)
     if fraccion is not None and fraccion >= umbrales.gate_incremental_max_frac:
         print("[gate-incremental] seleccion >= umbral: suite completa")
@@ -631,19 +542,38 @@ def _gate_incremental(project: str, tip: str, modulos: list, base: str, ticket: 
     except OSError:
         carga = None
     t0 = time.monotonic()
-    resultado, fallos, salida = "rojo", None, ""
+    resultado, fallos, salida, politica = "rojo", None, "", None
     anterior = os.environ.get("PYTHONPATH")
+    fila = {
+        "inicio": inicio,
+        "proyecto": os.path.basename(os.path.abspath(project)),
+        "ticket": ticket, "pr": pr, "clase": clase,
+        "sha": tip, "tree": tree,
+        "etapa": "incremental", "base": base, "modulos": modulos,
+        "gate_base": gate_base,
+        "espera_s": round(espera, 2),
+        "duracion_s": 0, "salida_por_hilo": True,
+        "resultado": resultado, "fallos": fallos, "carga_1m": carga,
+        "modo": "incremental"}
+    from . import contrato
+    relativo = contrato.junit(project)
     try:
-        buf = io.StringIO()
-        with contextlib.redirect_stdout(buf):
-            codigo = _correr_en_temporal(project, tip, shlex.join(argv), extra_env={
-                "PYTHONPATH": dirdesc + (os.pathsep + anterior if anterior else "")})
-        salida = buf.getvalue()
+        codigo, salida, politica = _tres(_correr_en_temporal(
+            project, tip, shlex.join(argv),
+            extra_env={"PYTHONPATH": dirdesc + (os.pathsep + anterior if anterior else "")},
+            despues=(lambda temporal: _leer_junit(temporal, relativo, project)) if relativo else None))
         if salida:
             sys.stdout.write(salida)
-        if codigo:
+        resumen, avisos = politica if politica else (None, [])
+        tests = conteo(resumen)
+        fila["tests"] = tests
+        if resumen is None or resumen["tests"] == 0:
             resultado = "rojo"
-            fallos = _fallos_unittest(salida)
+            fila["motivo"] = "sin-resultados"
+            raise ValueError("gate incremental sin resultados: JUnit declarado ausente, inválido o vacío")
+        if _conteo_con_fallos(tests) or codigo:
+            resultado = "rojo"
+            fallos = _fallos(resumen)
             raise ValueError(_detalle_rechazo(codigo, fallos, incremental=True))
         resultado = "ok-incremental"
         fallos = []
@@ -652,18 +582,14 @@ def _gate_incremental(project: str, tip: str, modulos: list, base: str, ticket: 
         raise
     finally:
         total = time.monotonic() - t0
-        fila = {
-            "inicio": inicio,
-            "proyecto": os.path.basename(os.path.abspath(project)),
-            "ticket": ticket, "pr": pr, "clase": clase,
-            "sha": tip, "tree": tree,
-            "etapa": "incremental", "base": base, "modulos": modulos,
-            "gate_base": gate_base,
-            "espera_s": round(espera, 2),
-            "duracion_s": round(max(total - espera, 0.0)),
-            "resultado": resultado, "fallos": fallos, "carga_1m": carga,
-            "modo": "incremental"}
-        _anotar_conteo(fila, salida)
+        fila.update(duracion_s=max(1, round(total)), resultado=resultado, fallos=fallos)
+        if politica is not None:
+            resumen, avisos = politica
+            if resumen is not None:
+                fila["junit"] = resumen
+                if resumen.get("nombres"):
+                    fila["fallos"] = resumen["nombres"]
+            fila["avisos"] = avisos
         _guardar_log(project, fila, salida)
         _registrar_gate(project, fila)
     # Sin marcar el verde: esa caché se reserva a la suite completa (ver `gate()`).
@@ -671,88 +597,26 @@ def _gate_incremental(project: str, tip: str, modulos: list, base: str, ticket: 
 
 
 def _gate_registro(project: str, head: str, base: str | None, ticket: str | None = None,
-                   pr: int | None = None, gate_base: str | None = None, clase: str = "mejora", espera: float = 0.0) -> str:
+                   pr: int | None = None, gate_base: str | None = None, clase: str = "mejora", espera: float = 0.0,
+                   regate: str | None = None) -> str:
     """Suite incremental o completa según `_seleccion_gate` (GATE-DOS-NIVELES: la entrega).
 
     El registro de la PR ya no pasa por aquí: corre la suite completa directo
     con `gate()`. `gate_base` (MERGE-SIN-REGATE) va a la fila; `clase`/`espera`
     (GATE-COLA) son la prioridad y lo esperado en la cola. Valen en cualquier camino.
     """
-    seleccion = _seleccion_gate(project, base, head, pr)
+    seleccion = ("completa", f"regate: {regate}") if regate else _seleccion_gate(project, base, head, pr)
     if seleccion[0] == "incremental":
         _, base_sha, modulos = seleccion
         print(f"[gate-seleccion] incremental sobre {base_sha[:12]}: {' '.join(modulos)}")
         return _gate_incremental(project, head, modulos, base_sha, ticket=ticket, pr=pr, gate_base=gate_base, clase=clase, espera=espera)
     print(f"[gate-seleccion] completa: {seleccion[1]}")
-    return gate(project, head, ticket=ticket, pr=pr, gate_base=gate_base, clase=clase, espera=espera)
+    return gate(project, head, ticket=ticket, pr=pr, gate_base=gate_base, clase=clase, espera=espera, regate=regate)
 
 
 # POLITICA-TESTS §2 (v1 solo avisa): el gate puede declarar un JUnit
-# (`junit = "reports/junit.xml"` en .scrum.toml). Se lee en este chokepoint,
-# se reduce a resumen, se compara contra pt_* de umbrales y solo avisa:
-# nunca cambia el veredicto ni manda mensajes.
-JUNIT_TOPE_BYTES = 20 * 1024 * 1024
-
-
-def _leer_junit(temporal: str, relativo: str, project: str) -> tuple:
-    """(resumen|None, avisos) del JUnit declarado. Nunca lanza: lo que falte
-    o no se pueda leer es un aviso, no un rojo."""
-    import xml.etree.ElementTree as ET
-    ruta = os.path.join(temporal, relativo)
-    if not os.path.isfile(ruta) or os.path.getsize(ruta) == 0:
-        return None, ["junit declarado y no generado"]
-    if os.path.getsize(ruta) > JUNIT_TOPE_BYTES:
-        return None, ["reporte demasiado grande, no se parsea"]
-    try:
-        raiz = ET.parse(ruta).getroot()
-    except Exception:
-        return None, ["junit inválido, no se pudo parsear"]
-    casos = list(raiz.iter("testcase"))
-
-    def _entero(nodo, clave: str) -> int:
-        try:
-            return int(float(nodo.get(clave, 0)))
-        except (TypeError, ValueError):
-            return 0
-
-    if casos:
-        tests = len(casos)
-        fallos = sum(1 for c in casos
-                     if c.find("failure") is not None or c.find("error") is not None)
-        saltados = sum(1 for c in casos if c.find("skipped") is not None)
-    else:
-        tests = _entero(raiz, "tests")
-        fallos = _entero(raiz, "failures") + _entero(raiz, "errors")
-        saltados = _entero(raiz, "skipped")
-    import umbrales
-    criterios = umbrales.leer(project)
-    fallos_max, test_max_s = criterios["pt_fallos_max"], criterios["pt_test_max_s"]
-    lentos: list = []
-    if casos and test_max_s > 0:
-        for c in casos:
-            try:
-                seg = float(c.get("time", 0) or 0)
-            except (TypeError, ValueError):
-                continue
-            if seg > test_max_s:
-                nombre = c.get("name", "?")
-                if c.get("classname"):
-                    nombre = f"{c.get('classname')}::{nombre}"
-                lentos.append((nombre, seg))
-        lentos.sort(key=lambda t: -t[1])
-        lentos = lentos[:10]
-    resumen = {"tests": tests, "fallos": fallos, "saltados": saltados,
-               "lentos": [{"nombre": n, "segundos": round(s, 3)} for n, s in lentos]}
-    avisos = []
-    if tests == 0:
-        avisos.append("el JUnit no trae ningún test")
-    if fallos > fallos_max:
-        avisos.append(f"gate verde con {fallos} tests fallando en el JUnit")
-    if lentos:
-        tope_txt = str(int(test_max_s)) if float(test_max_s) == int(test_max_s) else str(test_max_s)
-        detalle = ", ".join(f"{n} ({s:.1f} s)" for n, s in lentos)
-        avisos.append(f"{len(lentos)} tests sobre {tope_txt} s: {detalle}")
-    return resumen, avisos
+# (`junit = "reports/junit.xml"` en .scrum.toml). Se lee en este chokepoint
+# con el lector único de `fallos.py`; solo avisa, nunca cambia el veredicto.
 
 
 def _politica_tests(project: str, temporal: str):
@@ -762,24 +626,34 @@ def _politica_tests(project: str, temporal: str):
     no declara `junit`. Solo la llama `_verificar_gate` (vía `despues`);
     `_rojo_sin_fix` no la pasa: sin JUnit y sin avisos.
 
-    `gestion.junit` invalido (absoluta o con `..`) lanza ValueError: es un
-    error de configuración y el gate queda rojo, igual que un gate mal
-    declarado.
+    La ruta la da `dw.contrato`, único lector de la configuración; una ruta
+    inválida (absoluta o con `..`) lanza ValueError y el gate queda rojo.
     """
-    import gestion
-    relativo = gestion.junit(project)
+    from . import contrato
+    relativo = contrato.junit(project)
     if relativo is None:
-        aviso = 'gate sin reporte de tests: declara junit = "<ruta>" en .scrum.toml'
-        sys.stdout.write(f"[politica-tests] {aviso}\n")
-        return (None, [aviso])
+        # Capacidad no declarada: `fila["sin"]` lo dice; sin aviso de ruido.
+        return (None, [])
     resumen, avisos = _leer_junit(temporal, relativo, project)
     for aviso in avisos:
         sys.stdout.write(f"[politica-tests] {aviso}\n")
     return (resumen, avisos)
 
 
+def _tres(resultado) -> tuple:
+    """Acepta el retorno viejo de 2 y el nuevo de 3 de `_correr_en_temporal`."""
+    return resultado[0], resultado[1], (resultado[2] if len(resultado) > 2 else None)
+
+
+def _resumen_junit(project: str, temporal: str) -> tuple:
+    """(resumen, avisos) sin imprimir: para corridas acotadas y de fusión."""
+    from . import contrato
+    relativo = contrato.junit(project)
+    return _leer_junit(temporal, relativo, project) if relativo else (None, [])
+
+
 def _correr_en_temporal(project: str, tip: str, comando: str, preparar=None, tope: int | None = None,
-                        despues=None, extra_env=None):
+                        despues=None, extra_env=None, fases: dict | None = None):
     """Corre `comando` en un worktree temporal limpio de `tip` y lo retira.
 
     GATE-COLA rework3: la hija trae marca y no pide otro turno; el turno lo pone la cola.
@@ -787,8 +661,11 @@ def _correr_en_temporal(project: str, tip: str, comando: str, preparar=None, top
     Pasado el tope (argumento `tope`, o `gate_tope_s` de umbrales) mata el process group y lanza
     TopeExcedido: el gate queda rojo y nunca se guarda verde en la caché.
     `despues(temporal)` corre antes de retirar el temporal y su retorno viaja
-    con el código: sin `despues` devuelve el código; con `despues` devuelve
-    (código, retorno de `despues`)."""
+    con el código: devuelve `(código, salida)`; con `despues` devuelve
+    `(código, salida, retorno de despues)`. GATE-SALIDA-POR-HILO: la salida se
+    devuelve en vez de escribirse en `sys.stdout` (global al proceso): así cada
+    hilo se queda con la suya y el llamador decide si la reemite. Con `fases`,
+    `fases.correr_fases` cronometra cada fase."""
     if tope is None:
         tope = _tope_gate(project)
     base = tempfile.mkdtemp(prefix="gate-")
@@ -796,18 +673,23 @@ def _correr_en_temporal(project: str, tip: str, comando: str, preparar=None, top
     try:
         git(project, "worktree", "add", "--detach", temporal, tip)
         _link_modules(project, temporal)
+        from . import contrato  # JUNIT-CREA-DIR: el temporal no trae el directorio del JUnit
+        if contrato.junit(project): os.makedirs(os.path.join(temporal, os.path.dirname(contrato.junit(project))), exist_ok=True)
+        raiz = Path(__file__).resolve().parents[2]  # ADAPTER-DESDE-SKILL: un script del gate que el árbol probado no trae sale de la herramienta
+        _rx = r"(?<![\w./-])[\w.-]+/[\w./-]+\.(?:py|sh|js|mjs)\b"
+        _rep = lambda m: m[0] if os.path.exists(os.path.join(temporal, m[0])) or not (raiz / m[0]).is_file() else str(raiz / m[0])
+        comando = ([re.sub(_rx, _rep, c) for c in comando] if isinstance(comando, (list, tuple))
+                   else re.sub(_rx, _rep, comando))
         if preparar:
             preparar(temporal)
         entorno = {k: os.environ[k] for k in ENTORNO_SUITE if k in os.environ}
         entorno["VERIFICAR_COMMIT_LOCK_DIR"] = os.path.join(base, "lock")
         entorno.update(extra_env or {})
         entorno["GATE_COLA_TURNO_HIJO"] = "1"  # la hija no pide otro turno
-        codigo, salida = _correr_con_tope(["sh", "-c", comando], temporal, entorno, tope)
-        if salida:
-            sys.stdout.write(salida)
+        codigo, salida = correr_fases(comando, lambda p: _correr_con_tope(["sh", "-c", p], temporal, entorno, tope), fases)
         if despues is None:
-            return codigo
-        return codigo, despues(temporal)
+            return codigo, salida
+        return codigo, salida, despues(temporal)
     finally:
         subprocess.run(["git", "-C", project, "worktree", "unlock", temporal], capture_output=True)
         try:
@@ -822,25 +704,13 @@ def _correr_en_temporal(project: str, tip: str, comando: str, preparar=None, top
 # origin/main produce un merge con su mismo árbol: el gate del head es el gate de main.
 # QTEST-2 (dueño, 2026-11-18): la debilidad típica del test escrito por IA es pasar aunque el código
 # esté mal. Antes del merge, el gate se corre con la producción de la entrega revertida a la base:
-# tiene que fallar. Un cambio sin comportamiento nuevo (refactor, docs) se salta con motivo explícito.
-ES_TEST = re.compile(r"(^|/)(tests?|__tests__|spec)/|(^|/)test_[^/]*$|_test\.[^/.]+$"
-                     r"|\.(test|spec)\.[^/]+$|Test\.java$|_spec\.rb$")
+# tiene que fallar. Un cambio sin comportamiento nuevo (refactor, docs) se salta con motivo explícito. ROJO-SIN-FIX-INIT: los `__init__` y `conftest` de tests son soporte, cuentan como producción.
+# ROJO-POR-CONTRATO: «qué es un test» lo decide el único `tests_glob` de
+# dw.contrato; ES_TEST es solo su proyección para lectores sin proyecto.
+# Queda el filtro de soporte: `__init__`/`conftest` son el paquete, no tests.
+from .contrato import ES_TEST  # noqa: E402  (re-export; una sola lista)
+ES_SOPORTE = re.compile(r"(^|/)(__init__|conftest)\.[^/]+$")
 ES_PROSA = re.compile(r"\.md$")  # ROJO-PROSA: la prosa no es producción (un solo punto, junto a ES_TEST).
-
-
-# MERGE-SIN-CEREMONIA P6 + MERGE-SIN-REGATE: la única lista de compartidos es
-# COMPARTIDOS (junto a ES_TEST, un solo lugar). Punto 6 (gate incremental):
-# archivos que obligan a suite completa aunque el diff sea mínimo; la
-# selección del gate (`_seleccion_gate`, vía `_modulos_afectados`) es la única
-# lectora. Esta rama aún no trae el P6 de main (PR 134): la lista es idéntica
-# para que el merge las unifique en una.
-COMPARTIDOS = frozenset({
-    "scripts/dev_worktree.py",
-    "scripts/tests/__init__.py",
-    "scripts/tests/integracion.py",
-    "scripts/verificar-commit.sh",
-    ".scrum.toml",
-})
 
 
 def _carga_1m():
@@ -893,6 +763,23 @@ def _clasificar_total(exc: BaseException) -> tuple:
     return "error", "error"
 
 
+def con_main(project: str, sha: str) -> str:
+    """ENTREGA-SOBRE-FUSION: el commit que prueba la entrega, fusionado con `origin/main`.
+
+    Es el árbol que probará mergear (MERGE-FUSION): un cambio de main ya no
+    tumba una entrega atrasada ni obliga a sincronizar. Con main ya contenido,
+    con conflicto o sin main local se prueba `sha` (el PM resuelve al integrar).
+    """
+    from .cierre import _fusion_temporal  # perezoso: cierre importa gate
+    try:
+        main = git(project, "rev-parse", "refs/remotes/origin/main")
+        if git(project, "merge-base", main, sha) == main:
+            return sha
+        return _fusion_temporal(project, main, sha, f"entrega {sha[:12]}")[1]
+    except ValueError:
+        return sha
+
+
 def _previa_fusion(project: str, main: str, head: str) -> tuple:
     """Chequeo previo de la fusión con `git merge-tree` (rescate M-152).
 
@@ -917,29 +804,9 @@ def _previa_fusion(project: str, main: str, head: str) -> tuple:
                      "no se mergeó")
 
 
-# QTEST-4 (dueño, 2026-11-20): `python -m unittest` sale con código 5 y
-# "NO TESTS RAN" cuando no descubre ningún test (pytest: 5 y "no tests
-# ran"). Ese código no es rojo: es no haber probado nada. Antes contaba
-# como rojo y el candado pasaba sin detectar nada.
-_VACIA_RE = re.compile(r"Ran 0 tests|NO TESTS RAN|no tests ran|no tests collected", re.IGNORECASE)
-
-
-_ALGUN_TEST_RE = re.compile(r"Ran [1-9]\d* tests?", re.IGNORECASE)
-
-
-def _suite_vacia(codigo: int, salida: str) -> bool:
-    """True si la corrida no corrió ningún test (nada que detectar).
-
-    Código 5 (unittest y pytest: suite vacía) o el marcador en la salida;
-    si la salida muestra tests corridos, no está vacía aunque el código sea 5
-    (un gate ajeno puede usar ese código para otra cosa).
-    """
-    texto = salida or ""
-    if _ALGUN_TEST_RE.search(texto):
-        return False
-    if codigo == 5:
-        return True
-    return bool(_VACIA_RE.search(texto))
+def _suite_vacia(project: str, resumen: dict | None) -> bool:
+    """Suite vacía = 0 `testcase` en el JUnit; sin `junit` declarado no hay cómo saberlo."""
+    return _declara_resultados(project) and (resumen is None or resumen["tests"] == 0)
 
 
 def _tests_del_pr(project: str, base: str, head: str) -> list:
@@ -948,52 +815,22 @@ def _tests_del_pr(project: str, base: str, head: str) -> list:
     `--diff-filter=AM`: un test borrado no se puede correr. `--no-renames`
     para un solo diff neto (igual que `_candados_borrados`).
     """
+    from . import contrato
     diff = git(project, "diff", "--name-only", "--no-renames", "--diff-filter=AM",
-               base, head).splitlines()
-    candidatos = sorted(p for p in diff if ES_TEST.search(p))
+               f"{base}...{head}").splitlines()
+    candidatos = sorted(p for p in diff
+                        if contrato.es_test(project, p) and not ES_SOPORTE.search(p))
     if not candidatos:
         return []
     en_head = set(git(project, "ls-tree", "-r", "--name-only", head).splitlines())
     return [p for p in candidatos if p in en_head]
 
 
-def _modulos_unittest(rutas: list) -> list:
-    """Solo .py: es lo que `python3 -m unittest` sabe correr en este repo."""
-    return sorted(p[:-3].replace("/", ".") for p in rutas if p.endswith(".py"))
-
-
 def _solo_prosa(project: str, base: str, head: str) -> bool:
     """True si el diff base..head solo toca prosa (.md)."""
-    cambiados = [l.strip() for l in git(project, "diff", "--name-only", "--no-renames", base, head).splitlines()
+    cambiados = [l.strip() for l in git(project, "diff", "--name-only", "--no-renames", f"{base}...{head}").splitlines()
                  if l.strip()]
     return bool(cambiados) and all(ES_PROSA.search(p) for p in cambiados)
-
-
-def _ruta_cache_rojo(project: str) -> Path:
-    return Path(git(project, "rev-parse", "--path-format=absolute", "--git-common-dir")) / "scrum-rojo-verde"
-
-
-def _rojo_cacheado(project: str, base: str, head: str) -> str | None:
-    """Veredicto cacheado para el par (base, head), o None si nunca corrió."""
-    ruta = _ruta_cache_rojo(project)
-    if not ruta.is_file():
-        return None
-    for linea in ruta.read_text().splitlines():
-        try:
-            fila = json.loads(linea)
-        except ValueError:
-            continue
-        if isinstance(fila, dict) and fila.get("base") == base and fila.get("head") == head:
-            return fila.get("veredicto")
-    return None
-
-
-def _cachear_rojo(project: str, base: str, head: str, veredicto: str, motivo: str | None = None) -> None:
-    fila: dict = {"base": base, "head": head, "veredicto": veredicto}
-    if motivo is not None:
-        fila["motivo"] = motivo
-    with _ruta_cache_rojo(project).open("a") as f:
-        f.write(json.dumps(fila, ensure_ascii=False) + "\n")
 
 
 def _fila_rojo(project: str, ticket: str | None, pr: int | None, inicio: str,
@@ -1084,14 +921,14 @@ def _gate_base_de(project: str, pr: int, head: str) -> str | None:
     incremental o entrega (pr null, por sha). Una `cache` nunca es G
     (LINEA-GATE-COMBINADO); None sin G (filas viejas o head sin gate).
     """
-    base, exige = None, _gate_sabe_contar(project)
+    base = None
     for fila in _filas_gate(project):
         etapa = fila.get("etapa")
         if (fila.get("sha") != head or etapa not in (None, "incremental", "entrega")
                 or (etapa != "entrega" and fila.get("pr") != pr)):
             continue
         gb = fila.get("gate_base")
-        if verde(fila, exige_conteo=exige) and gb:  # el mismo predicado que el árbol
+        if verde(fila) and gb:  # el mismo predicado que el árbol
             base = gb
     return base
 
@@ -1105,6 +942,8 @@ def _via_sin_regate(project: str, number: int, revisado: str, main: str, gate_sh
     g = _gate_base_de(project, number, gate_sha or revisado)
     if g is None:
         return False, "sin-gate", "sin gate registrado para este head"
+    if not _ancestor(project, g, revisado):  # SYNC-SOLO-CONFLICTO: head atrasado gateado con
+        g = git(project, "merge-base", g, revisado)  # gate_base=main; G = el main que contiene
     if not _ancestor(project, g, main) or not _ancestor(project, g, revisado):
         return False, "sin-gate", "el main del gate ya no es ancestro"
     base = git(project, "merge-base", main, revisado)
@@ -1132,10 +971,9 @@ def _prs_tras_verde(project: str, sha: str) -> tuple:
         arbol = git(project, "rev-parse", f"{sha}^{{tree}}")
     except ValueError:
         return None, []
-    exige = _gate_sabe_contar(project)
     ultimo = next((f["sha"] for f in _filas_gate(project)
-                   if f.get("etapa") is None and verde(f, exige_conteo=exige)
-                   and f.get("tree") == arbol), None)
+                   if f.get("tree") == arbol and f.get("etapa") is None
+                   and verde(f)), None)
     try:
         if ultimo:
             subjects = git(project, "log", "--merges", "--format=%s",

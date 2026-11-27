@@ -49,7 +49,9 @@ class Fixture(unittest.TestCase):
         (self.gestion / ".sesiones").mkdir(parents=True)
         self.project = str(base / "app")
         Path(self.project).mkdir()
-        Path(self.project, ".scrum.toml").write_text(f'gestion = "{self.gestion}"\n')
+        Path(self.project, ".scrum.toml").write_text(
+            f'gestion = "{self.gestion}"\njunit = "reports/junit.xml"\n'
+            'compartidos = ["scripts/dev_worktree.py"]\n')
         self.gitdir = str(base / "gitdir")
         Path(self.gitdir).mkdir()
         self.linea = {"id": "linea-n", "linea": "n", "pm": "PM-test",
@@ -73,7 +75,7 @@ class Fixture(unittest.TestCase):
              patch.object(dw_gate, "_verdes", return_value=False), \
              patch.object(dw_gate, "_carga_1m", return_value=0.0), \
              patch.object(dw_gate, "_verificar_gate",
-                          return_value=(0, None, "Ran 10 tests in 0.001s\nOK\n")):
+                          return_value=(0, ({"tests": 10, "fallos": 0, "fallidos": 0, "errores": 0, "saltados": 0, "nombres": [], "flaky": 0, "lentos": []}, []), "Ran 10 tests in 0.001s\nOK\n")):
             dw_gate.gate(self.project, sha, ticket=self.entry["ticket"], etapa="entrega")
 
     def _recibo(self, **extra):
@@ -252,7 +254,7 @@ class RegistroSinRegateTest(Fixture):
              patch.object(dw_registro, "_pr_registration", return_value=observado), \
              patch.object(dw_registro, "git", return_value=""), \
              patch.object(dw_registro, "_traer_revision", return_value=None), \
-             patch.object(dw_registro, "_exigir_adapters_en_files", return_value=False), \
+             patch.object(dw_registro, "_cambia_matriz_harness", return_value=False), \
              patch.object(dw_registro, "_rechazo_congela", return_value=None), \
              patch.object(dw_registro, "_ancestor", return_value=True), \
              patch.object(dw_registro, "_solapado_con_otro_pr", return_value=None), \

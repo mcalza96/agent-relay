@@ -24,6 +24,7 @@ from integracion import salta_en_rapido  # noqa: E402
 
 from dw import gate as dw_gate  # noqa: E402
 from dw import rojo as dw_rojo  # noqa: E402
+import repo_base  # noqa: E402
 
 TEST_QUE_DETECTA = "import unittest, src\nclass T(unittest.TestCase):\n    def test_f(self): self.assertEqual(src.f(), 2)\n"
 
@@ -35,11 +36,7 @@ class ConjuntosCompartidosTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.repo = str(Path(self.tmp.name) / "app")
-        os.makedirs(self.repo)
-        self.git("init", "-q", "-b", "main")
-        self.git("-c", "user.name=t", "-c", "user.email=t@t",
-                 "commit", "-q", "--allow-empty", "-m", "base")
-        self.b0 = self.git("rev-parse", "HEAD")
+        self.b0 = repo_base.clonar(self.repo)
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -62,7 +59,11 @@ class ConjuntosCompartidosTest(unittest.TestCase):
         h = self.commit({"mio.txt": "mio\n"})
         self.git("checkout", "-q", "main")
         b1 = self.commit({"ajeno.txt": "ajeno\n", "scripts/dev_worktree.py": "x\n"})
-        m, p, tocados = dw_gate._m_p_compartidos(self.repo, self.b0, b1, self.b0, h)
+        from dw import contrato
+        compartidos = {"scripts/dev_worktree.py", "scripts/tests/__init__.py",
+                       "scripts/tests/integracion.py", "scripts/verificar-commit.sh", ".scrum.toml"}
+        with patch.object(contrato, "compartidos", return_value=compartidos):
+            m, p, tocados = dw_gate._m_p_compartidos(self.repo, self.b0, b1, self.b0, h)
         self.assertEqual(m, {"ajeno.txt", "scripts/dev_worktree.py"})
         self.assertEqual(p, {"mio.txt"})
         self.assertEqual(tocados, ["scripts/dev_worktree.py"])
@@ -74,11 +75,10 @@ class RojoReusoTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         base = Path(self.tmp.name)
         self.repo = str(base / "app")
-        os.makedirs(self.repo)
+        repo_base.clonar(self.repo)
         self.gestion = str(base / "gestion")
         os.makedirs(self.gestion)
         Path(self.repo, ".scrum.toml").write_text('gestion = "%s"\n' % self.gestion)
-        self.git("init", "-q", "-b", "main")
         self.b0 = self.commit({"src.py": "def f(): return 1\n", "test_base.py": (
             "import unittest, src\nclass B(unittest.TestCase):\n    def test_existe(self): self.assertTrue(callable(src.f))\n")})
         self.git("checkout", "-qb", "pr")
@@ -246,11 +246,10 @@ class RojoConcurrenteTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         base = Path(self.tmp.name)
         self.repo = str(base / "app")
-        os.makedirs(self.repo)
+        repo_base.clonar(self.repo)
         self.gestion = str(base / "gestion")
         os.makedirs(self.gestion)
         Path(self.repo, ".scrum.toml").write_text('gestion = "%s"\n' % self.gestion)
-        self.git("init", "-q", "-b", "main")
         self.b0 = self.commit({"src.py": "def f(): return 1\n", "test_base.py": (
             "import unittest, src\nclass B(unittest.TestCase):\n    def test_existe(self): self.assertTrue(callable(src.f))\n")})
         self.h0 = self.commit({"src.py": "def f(): return 2\n", "test_src.py": TEST_QUE_DETECTA})

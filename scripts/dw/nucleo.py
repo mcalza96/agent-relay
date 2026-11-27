@@ -180,6 +180,70 @@ def receipt(root: str, request_id: str) -> Path:
     return Path(root) / ".lanzar" / f"{_id(request_id)}.delivery"
 
 
+# RECIBOS-VIGENTES: un solo lector y una sola definición de «terminal».
+# `SIN_ENTREGA` son los estados que nunca entregaron; `FINAL` les agrega `closed`.
+SIN_ENTREGA = frozenset({"descartado", "superseded", "dropped"})
+FINAL = SIN_ENTREGA | {"closed"}
+
+
+def recibos(root: str, ilegibles: list | None = None):
+    """Único lector de `inbox/.lanzar/*.delivery`: (id, datos, ruta) por recibo legible.
+
+    PODA-LANZAR mueve los recibos terminales a `.lanzar/archivo/AAAA-MM/`: el
+    lector único decide mirar también el archivo, así el estado derivado no
+    cambia por podar. `ilegibles`, si se pasa, recibe las rutas que no se
+    pudieron interpretar: el lector decide quién entrega, pero no calla el
+    recibo roto.
+    """
+    vivos = Path(root) / ".lanzar"
+    rutas = list(vivos.glob("*.delivery")) + list((vivos / "archivo").rglob("*.delivery"))
+    for path in sorted(set(rutas)):
+        try:
+            datos = json.loads(path.read_text())
+        except (OSError, ValueError):
+            if ilegibles is not None:
+                ilegibles.append(path)
+            continue
+        if isinstance(datos, dict):
+            yield datos.get("id") or path.stem, datos, path
+        elif ilegibles is not None:
+            ilegibles.append(path)
+
+
+class IndiceRecibos:
+    """Una lectura de `.lanzar/log` y de los `*.delivery`, indexada por ticket.
+
+    `recibos()` sigue siendo el único lector de archivos: esto solo recorre su
+    resultado una vez y lo reparte por ticket. `entregas_de` devuelve la misma
+    triple que devolvía `status.recibos` (id, recibo, lanzamiento) en el mismo
+    orden, de modo que los lectores no cambian de resultado.
+    """
+
+    def __init__(self, root: str):
+        import cierre_auto  # perezoso: cierre_auto importa inbox, que importa dw.nucleo
+        import inbox  # perezoso: mismo ciclo
+
+        self.root = root
+        try:  # el `recibos` anterior toleraba un log ilegible: sin lanzamientos
+            self.lanzamientos = inbox.launch_records(root)
+        except Exception:
+            self.lanzamientos = []
+        por_id = {e.get("id"): e for e in self.lanzamientos}
+        self.por_ticket: dict[str, list[tuple[str, dict, dict]]] = {}
+        for pid, datos, _ in recibos(root):
+            if datos.get("status") in SIN_ENTREGA:
+                continue
+            triple = (pid, datos, por_id.get(pid) or {})
+            # `status.recibos` admitía el recibo si su ticket O el prefijo del
+            # id coincidían. Indexar por ambos conserva esa doble pertenencia
+            # sin duplicar el recibo cuando los dos coinciden.
+            for ticket in {datos.get("ticket"), cierre_auto.ticket_de_pedido(pid)}:
+                if ticket:
+                    self.por_ticket.setdefault(ticket, []).append(triple)
+
+    def entregas_de(self, ticket: str) -> list[tuple[str, dict, dict]]:
+        return list(self.por_ticket.get(ticket, ()))
+
 
 def _entry(root: str, request_id: str) -> dict:
     import inbox
@@ -216,8 +280,9 @@ def _proyectos_del_buzon(root: str) -> list[str]:
 
     for record in inbox.launch_records(root):
         _agrega(record.get("project"))
-    lanzar = Path(root) / ".lanzar"
-    for path in sorted(lanzar.glob("*.delivery")) + sorted(lanzar.glob("*.json")):
+    for _, datos, _ in recibos(root):
+        _agrega(datos.get("project"))
+    for path in sorted((Path(root) / ".lanzar").glob("*.json")):
         try:
             _agrega(json.loads(path.read_text()).get("project"))
         except (OSError, ValueError):
@@ -309,6 +374,32 @@ def _idle(root: str, entry: dict, db_path: str) -> None:
         raise ValueError(f"runtime no observable ({nombre}): {exc}") from exc
     if estado == "ocupada":
         raise ValueError("la sesión no está observada como terminada/idle")
+
+
+
+def _detener(root: str, entry: dict) -> None:
+    """Interrumpe el turno del dev por el puerto y relee el estado una sola vez.
+
+    El núcleo no nombra harnesses: la identidad y el id salen del lanzamiento y
+    todo pasa por `harness.cargar(...).crear(root)`. Sin esperas ni umbrales: si
+    tras interrumpir la sesión sigue ocupada, o el puerto no declara
+    `INTERRUMPIR`, falla con un mensaje que manda repetir; nunca se señala un
+    pid a mano.
+    """
+    import harness
+    nombre, sid = entry.get("harness") or "opencode", entry["session"]
+    try:
+        port = harness.cargar(ADAPTERS, nombre).crear(root)
+        port.interrumpir(sid)
+        estado = port.estado(sid)["estado"]
+    except harness.NoSoportado as exc:
+        raise ValueError(
+            f"no se pudo detener la sesión {sid} del pedido {entry['id']}: "
+            f"el harness no soporta interrumpir ({exc}); repite") from exc
+    if estado == "ocupada":
+        raise ValueError(
+            f"no se pudo detener la sesión {sid} del pedido {entry['id']}: "
+            "sigue ocupada tras interrumpirla; repite")
 
 
 

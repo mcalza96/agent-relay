@@ -1,11 +1,14 @@
-"""Candados PEDIDO-CON-WORKTREE: sin recibo, un worktree presente reserva Files.
+"""Candados del caso de arranque que PEDIDO-VIVO-UNICO debe conservar.
 
-`pr_watch.pedidos_vivos_por_linea` cuenta como vivo un lanzamiento sin
-`.delivery` si su `directory` (worktree administrado) sigue existiendo, aunque
-la sesión esté idle y el cupo (`vivo_para`/`estado_pedido`) lo dé por muerto.
-El directorio se retira solo al `cerrar`/`descartar`: basta su existencia, sin
-criterio de tiempo. Sin recibo, sin worktree y sin proceso sigue sin contar
-(candado de PEDIDO-SIN-RECIBO). Con recibo rige `RECIBO_FINAL` como siempre.
+La PR 365 (PEDIDO-CON-WORKTREE) hacía vivir al pedido por la existencia de su
+worktree. PEDIDO-VIVO-UNICO retiró esa rama: el worktree se retiene tras el
+cierre y dejaba 110 pedidos terminales solapando Files. El único criterio es
+ahora `vivo_para(estado_pedido(...), cupo=True)`, que ya cubre el arranque:
+pedido lanzado, aún sin fila de sesión en la base (`activas` lo cuenta). Este
+archivo reutiliza su fixture y sus asserts para ese caso (regla 4: se conservan
+los dos asserts del antiguo test, solo cambia el escenario que los alimenta).
+Sin recibo, sin worktree y sin proceso sigue sin contar (PEDIDO-SIN-RECIBO).
+Con recibo rige `RECIBO_FINAL` como siempre.
 """
 import datetime
 import json
@@ -41,9 +44,10 @@ class PedidoConWorktreeTest(unittest.TestCase):
             json.dump({"PM-a": {"id": "ses-A", "harness": "opencode"}}, f)
         self.linea("x")
 
-        # Doble del puerto: el cupo (y el solape) ve vivo solo lo que el test
-        # ponga en `sesiones_vivas`. Sin procesos reales (protocolo unitario).
-        # Vacío por defecto: la sesión del pedido está idle, sin proceso.
+        # Doble del puerto, espejo de `adapters/opencode/harness.py::activas`:
+        # cuenta la sesión ocupada y el pedido recién lanzado sin fila en la
+        # base (sid None con título), igual que el adapter real. Sin procesos
+        # reales (protocolo unitario).
         self.sesiones_vivas = set()
         parche = mock.patch.object(lanzar, "_puerto", side_effect=self._puerto)
         parche.start()
@@ -53,7 +57,8 @@ class PedidoConWorktreeTest(unittest.TestCase):
         doble = mock.Mock()
         doble.activas.side_effect = (
             lambda _root, entradas: [e for e in entradas
-                                     if e.get("session") in self.sesiones_vivas])
+                                     if e.get("session") in self.sesiones_vivas
+                                     or (e.get("session") is None and e.get("title"))])
         return doble
 
     def hace(self, minutos):
@@ -80,15 +85,15 @@ class PedidoConWorktreeTest(unittest.TestCase):
                   "w", encoding="utf-8") as f:
             json.dump(datos, f)
 
-    def lanzamiento(self, pid, directory=None, ticket="QQ-VIEJO", linea="x"):
-        """Pedido del log sin recibo: vivo solo por el puerto o su worktree."""
+    def lanzamiento(self, pid, sesion="por-defecto", ticket="QQ-VIEJO", linea="x"):
+        """Pedido del log sin recibo. `sesion=None` es el recién lanzado sin fila."""
         os.makedirs(os.path.join(self.root, ".lanzar"), exist_ok=True)
-        sesion = "ses-" + pid
+        sesion = "ses-" + pid if sesion == "por-defecto" else sesion
         entrada = {"id": pid, "pm": "PM-a", "ticket": ticket,
-                   "session": sesion, "title": f"dev {ticket} [{pid}]",
+                   "title": f"dev {ticket} [{pid}]",
                    "status": "pending", "linea": linea}
-        if directory is not None:
-            entrada["directory"] = directory
+        if sesion is not None:
+            entrada["session"] = sesion
         with open(os.path.join(self.root, ".lanzar", "log"), "a", encoding="utf-8") as f:
             f.write(json.dumps(entrada) + "\n")
         return sesion
@@ -105,18 +110,20 @@ class PedidoConWorktreeTest(unittest.TestCase):
         self.ticket("QQ-NUEVO")
         self.ticket("QQ-VIEJO")
 
-    # --- candado 1: rojo sin el fix ---
+    # --- candado 1: el caso de la 365 sigue cubierto (asserts intactos) ---
 
-    def test_sin_recibo_idle_con_worktree_genera_solape(self):
+    def test_sin_recibo_recien_lanzado_sin_sesion_genera_solape(self):
         self.escenario()
-        worktree = os.path.join(self.gestion, "wt-dev")
-        os.makedirs(worktree)
-        self.lanzamiento("ped-worktree", directory=worktree)
-        # sin .delivery, sesión idle (puerto no lo ve activo), worktree presente
+        # Mismo pedido del test de la 365: sin .delivery, sin worktree y con
+        # la sesión aún no registrada. El doble lo cuenta vivo igual que el
+        # adapter real (`fila is None` con título), así que `estado_pedido`
+        # da vivo y el solape sigue frenando. Los dos asserts son literales
+        # los del test original; solo cambia el escenario que los alimenta.
+        self.lanzamiento("ped-worktree", sesion=None)
         self.assertEqual([e["id"] for e in self.vivos_por_linea().get("x", [])],
                          ["ped-worktree"])
         self.assertEqual(self.motivos()["QQ-NUEVO"],
-                         "solapa con QQ-VIEJO en línea abierta")
+                         "espera a QQ-VIEJO en la línea x")
 
     # --- candado 2: el candado de PEDIDO-SIN-RECIBO no cambia ---
 

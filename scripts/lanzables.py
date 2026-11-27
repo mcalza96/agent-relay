@@ -3,8 +3,8 @@
 
 Por cada fila `open`/`pending` del tablero devuelve `{ticket, pm, files, motivo}`;
 `motivo` None = lanzable ya. Bloquean, en este orden: marca «NO lanzar»,
-sin cupo, dependencia abierta, congelamiento, solape con línea abierta y
-trabajo sin integrar, y sin archivos declarados. El único tope es MAX_GLOBAL:
+dependencia abierta, congelamiento, solape con línea abierta, trabajo sin
+integrar y sin archivos; el cupo va al final. El único tope es MAX_GLOBAL:
 un PM con un dev corriendo sigue teniendo lanzables (dueño 2026-11-23,
 CUPO-REAL: fuera el tope de un dev por PM). La consumen el aviso de `check`,
 el cupo ocioso y el lanzador (F2): no hay otra funcion ni otra lista.
@@ -19,8 +19,10 @@ import glob
 import json
 import os
 import re
+import subprocess
 
 import pm_sessions
+import umbrales
 from dw.congela import _congelado
 
 # Dependencias y elegibilidad (antes en inbox.py; viven con la funcion unica).
@@ -32,7 +34,8 @@ def _archivos_ticket(gestion: str, ticket: str) -> tuple[bool, set[str]]:
     """(encontrado, rutas en backticks de la seccion Files del ticket).
 
     Sin archivos declarados = conjunto vacio (no se adivina). NO se infiere nada
-    de la prosa: solo backticks con `/` dentro de `## Files`.
+    de la prosa: solo backticks con `/` dentro de `## Files`, más el que abre
+    un ítem (p. ej. `.scrum.toml`): un archivo de la raíz no tiene `/` (M-4268, M-4277).
     """
     rutas = sorted(glob.glob(os.path.join(gestion, "epic-*", "tickets", ticket + ".md")))
     if not rutas:
@@ -50,20 +53,121 @@ def _archivos_ticket(gestion: str, ticket: str) -> tuple[bool, set[str]]:
         if dentro and re.match(r"##\s+", linea):
             break
         if dentro:
+            primero = re.match(r"\s*[-*]\s+`([^`\s]+)`", linea)
             for m in re.findall(r"`([^`]+)`", linea):
-                if "/" in m:
+                if "/" in m or (primero and m == primero.group(1)):
                     archivos.add(m.strip())
     return True, archivos
 
 
-def _lanzables_y_oportunidades_datos(filas: list[tuple[str, str, list[str]]]):
-    """Mapa comun de tickets: por_ticket + cerrados (todas sus filas closed)."""
+def _diff_linea(linea: dict) -> set[str]:
+    """Archivos que la rama de la línea cambió contra origin/main (vacío si git falla)."""
+    if not linea.get("project"):
+        return set()
+    try:
+        r = subprocess.run(["git", "-C", linea["project"], "diff", "--name-only",
+                            "--no-renames", f"origin/main...{linea['branch']}"],
+                           capture_output=True, text=True, timeout=20)
+    except (OSError, KeyError, subprocess.SubprocessError):
+        return set()
+    return {l for l in r.stdout.splitlines() if l.strip()} if r.returncode == 0 else set()
+
+
+def _topes_de(gestion: str) -> tuple[str, dict[str, int]]:
+    """(repo, `ruta:tope`) de las entradas R5 de `frontera.txt`; ('', {}) si no aplica."""
+    import frontera
+    import proyectos
+    g = os.path.realpath(gestion)
+    repo = next((e["repo"] for e in proyectos.leer().values()
+                 if os.path.realpath(e.get("gestion", "")) == g), None)
+    if not repo:
+        return "", {}
+    try:
+        with open(os.path.join(repo, "scripts", "frontera.txt"), encoding="utf-8") as f:
+            deuda = frontera.parse_deuda(f.read())
+    except (OSError, ValueError):
+        return "", {}
+    return repo, {ruta: int(detalle) for (regla, ruta, detalle) in deuda
+                  if regla == "R5" and detalle.isdigit()}
+
+
+def _alertas_margen(repo: str, topes: dict[str, int], archivos: set[str]) -> list[str]:
+    """Aviso por archivo de Files con margen (tope - lineas) bajo el umbral."""
+    alertas = []
+    for archivo in sorted(archivos):
+        ruta = archivo.removeprefix("./")
+        tope = topes.get(ruta)
+        if tope is None:
+            continue
+        try:
+            with open(os.path.join(repo, ruta), encoding="utf-8") as f:
+                actual = len(f.read().splitlines())
+        except OSError:
+            continue
+        margen = tope - actual
+        if margen < umbrales.margen_alerta:
+            alertas.append(f"{ruta}: {actual} lineas, tope {tope} (margen {margen})")
+    return alertas
+
+
+def _integrados_en_linea(root: str, tickets, lineas, indice=None) -> set[str]:
+    """Tickets con recibo `linea_integrada` en alguna de `lineas`, si sigue open.
+
+    La fila del predecesor llega a closed recién al merge a main: mientras tanto
+    un recibo integrado en la misma línea abierta ya lo pone dentro del
+    lanzamiento. Sin `linea_integrada`, con la línea cerrada o en otra línea no
+    aplica: rige la regla de hoy. El lector único ya excluye los recibos sin
+    entrega, así que no se filtran aquí.
+    """
+    from dw.nucleo import _line_path  # perezoso: dw.entrega importa lanzables
+    from status import recibos  # perezoso: status importa dw.entrega
+    integrados = set()
+    for linea in lineas:
+        if not linea:
+            continue
+        try:
+            if json.loads(_line_path(root, linea).read_text()).get("status", "open") != "open":
+                continue
+        except (OSError, ValueError):
+            continue
+        integrados |= {t for t in tickets
+                       if any(r.get("linea") == linea and r.get("linea_integrada")
+                              for _, r, _ in recibos(t, root, indice))}
+    return integrados
+
+
+def _linea_llena(root: str, nombre: str) -> bool:
+    """¿La línea llegó al tope de 5 pedidos integrados? Mismo recibo que `dw.lineas`."""
+    from dw.lineas import TOPE_LINEA, _line_requests  # perezoso: dw.lineas importa lanzables
+    return sum(1 for d in _line_requests(root, nombre) if d.get("linea_integrada")) >= TOPE_LINEA
+
+
+def _lanzables_y_oportunidades_datos(filas: list[tuple[str, str, list[str]]],
+                                     root: str | None = None, lineas=(),
+                                     *, entry: dict | None = None,
+                                     gestion: str | None = None, indice=None):
+    """Mapa comun de tickets: por_ticket + cerrados (filas closed y integrados en línea).
+
+    PREDECESOR-EN-LINEA: el conjunto `cerrados` se amplía solo con los
+    predecesores integrados en la línea abierta del pedido que se lanza; en otra
+    línea o sin línea rige la regla de hoy.
+    """
     from inbox import _empieza, _estado  # perezoso: inbox importa lanzables
+    if gestion is not None:
+        root = os.path.join(gestion, "inbox")
+    if entry is not None:
+        lineas = [entry["linea"]] if entry.get("linea") else []
     por_ticket: dict[str, list] = {}
     for epic, ticket, celdas in filas:
         por_ticket.setdefault(ticket, []).append((epic, celdas))
     cerrados = {t for t, cs in por_ticket.items()
                 if all(_empieza(_estado(c), "closed") for _, c in cs)}
+    if root:
+        # PREDECESOR-EN-LINEA: el mismo conjunto `cerrados`, ampliado solo para
+        # las líneas abiertas que se pasan. Sin línea, queda la regla de hoy.
+        cerrados |= _integrados_en_linea(root, por_ticket, lineas, indice)
+        from archivar import _tickets_de_status  # PODA-LANZAR archiva las closed: siguen cerradas; la fila viva gana
+        cerrados |= _tickets_de_status(os.path.dirname(root))[0] - set(por_ticket)
     return por_ticket, cerrados
 
 
@@ -86,69 +190,63 @@ def _deps_fila(celdas: list[str], ticket: str) -> list[str]:
     return sorted(set(deps))
 
 
-def _activos(root: str) -> int:
-    """Devs en vuelo: el predicado del nucleo sobre el log mas las reservas.
+def _evaluar_sin_cupo(gestion: str) -> list[dict]:
+    """Motivos sin cupo: una sola lectura de recibos para toda la evaluación.
 
-    Solo cuenta; no hay conjunto de PMs ocupados desde CUPO-REAL (dueño
-    2026-11-23): el único tope es MAX_GLOBAL, sin tope por PM.
+    La usan `lanzables` y `_tiene_demanda`; sin `puede_lanzar`, sin recursión.
+    El índice se comparte con `estado_derivado` (vía `_filas_status`) y se pasa
+    explícito a `_integrados_en_linea` y a `siguiente_parte`.
     """
-    from inbox import launch_records  # perezoso: inbox importa lanzables
-    from wake_nucleo import estado_pedido, vivo_para  # perezoso: inbox importa lanzables
-    registros = launch_records(root)
-    ids = {e.get("id") for e in registros}
-    activos = 0
-    for e in registros:
-        if vivo_para(estado_pedido(e, root), cupo=True):
-            activos += 1
-    for patron in ("*.json", "*.json.claim"):
-        for path in glob.glob(os.path.join(root, ".lanzar", patron)):
-            pid = os.path.basename(path)
-            for sufijo in (".json.claim", ".json"):
-                if pid.endswith(sufijo):
-                    pid = pid[:-len(sufijo)]
-                    break
-            if pid in ids:
-                continue
-            activos += 1
-    return activos
+    from dw.nucleo import IndiceRecibos  # perezoso: dw.nucleo no importa lanzables
+    from status import con_indice_recibos  # perezoso: status importa cierre_auto
+
+    indice = IndiceRecibos(os.path.join(gestion, "inbox"))
+    with con_indice_recibos(indice):
+        return _evaluar_con_indice(gestion, indice)
 
 
-def lanzables(gestion: str) -> list[dict]:
-    """Unica lista de elegibilidad: `[{ticket, pm, files, motivo}]` por pendiente.
-
-    `motivo` None = lanzable ya; si no, la razon con el estado ACTUAL: marca
-    «NO lanzar», sin cupo, dependencia abierta, congelamiento, solape de Files
-    con línea abierta y trabajo sin integrar, o sin archivos declarados. La
-    consumen el aviso de `check` y el lanzador (F2): no hay otra funcion ni
-    otra lista (single point of edit).
-    """
+def _evaluar_con_indice(gestion: str, indice) -> list[dict]:
+    """El cuerpo de `_evaluar_sin_cupo` sobre el índice ya construido."""
     from inbox import (_empieza, _estado, _filas_status, _lineas_abiertas,
                        mailboxes)  # perezoso: inbox importa lanzables
     from pr_watch import pedidos_vivos_por_linea  # perezoso: pr_watch importa inbox, que importa lanzables
-    from wake_nucleo import MAX_GLOBAL, puede_lanzar  # perezoso: el tope vive en el nucleo, no en adapters
     root = os.path.join(gestion, "inbox")
     filas = _filas_status(gestion)
-    por_ticket, cerrados = _lanzables_y_oportunidades_datos(filas)
+    repo, topes = _topes_de(gestion)
+    lineas_abiertas = _lineas_abiertas(root)
+    por_ticket, cerrados = _lanzables_y_oportunidades_datos(
+        filas, root, [ln.get("linea") for ln in lineas_abiertas], indice=indice)
     pms = sorted(p for p in set(mailboxes(root)) | set(pm_sessions.registry(root))
                  if pm_sessions.managed(p))
-    # CUPO-MAQUINA: una sola decisión por gestión, con el reparto justo del
-    # núcleo. El motivo «sin cupo» se conserva para los lectores históricos.
-    puede, razon = puede_lanzar(gestion, tope=MAX_GLOBAL)
-
     # Una sola fuente de solape: los Files de los tickets con línea abierta y
-    # pedido VIVO. La línea abierta es la verdad (no el texto de la fila); sus
-    # tickets salen de la única unión `launch_records` × línea, que comparten
-    # con `pr_watch.lineas_quietas`. El filtro de pedidos vivos vive allí: un
-    # nombre reabierto (calidad → PANEL-VIVO) no hereda recibos finales
-    # closed/descartado/superseded/dropped como solapes fantasma.
-    abiertas = {ln.get("linea") for ln in _lineas_abiertas(root)}
+    # pedido VIVO, indexados por línea. La línea abierta es la verdad (no el
+    # texto de la fila); sus tickets salen de la única unión `launch_records` ×
+    # línea, que comparten con `pr_watch.lineas_quietas`. El filtro de pedidos
+    # vivos vive allí: un nombre reabierto no hereda recibos finales como
+    # solapes fantasma. Indexar por línea deja que «una sola línea» se encole
+    # en ella y que «varias líneas» siga bloqueado, sin ramas paralelas.
+    duenos = {ln["linea"]: ln.get("pm") for ln in lineas_abiertas if ln.get("linea")}
     vivos = pedidos_vivos_por_linea(root)
-    tickets = {e.get("ticket") for nombre in abiertas
-               for e in vivos.get(nombre, []) if e.get("ticket")}
-    solape: dict[str, set[str]] = {}
-    for t in tickets:
-        for archivo in _archivos_ticket(gestion, t)[1]:
-            solape.setdefault(archivo, set()).add(t)
+    solape: dict[str, dict[str, set[str]]] = {}
+    for nombre, pedidos in vivos.items():
+        if nombre not in duenos:
+            continue
+        for e in pedidos:
+            t = e.get("ticket")
+            if not t:
+                continue
+            for archivo in _archivos_ticket(gestion, t)[1]:
+                solape.setdefault(archivo, {}).setdefault(nombre, set()).add(t)
+    # SOLAPE-DESDE-DIFF: lo que la línea ya cambió cuenta aunque ningún Files lo
+    # declare (sin ticket que esperar: el archivo decide la línea); los Files de
+    # arriba son solo la pista de lo que aún no parte.
+    for ln in lineas_abiertas:
+        nombre = ln.get("linea")
+        if nombre in duenos:
+            for archivo in _diff_linea(ln):
+                solape.setdefault(archivo, {}).setdefault(nombre, set())
+    integrados = {nombre: _integrados_en_linea(root, por_ticket, [nombre], indice)
+                  for nombre in duenos}
 
     resultado = []
     for t in sorted(t for t, cs in por_ticket.items()
@@ -157,16 +255,15 @@ def lanzables(gestion: str) -> list[dict]:
                       if _empieza(_estado(c), "open", "pending"))
         _, archivos = _archivos_ticket(gestion, t)
         pm = _pm_de_lane(celdas[1] if len(celdas) > 1 else "", pms)
+        linea = next((n for n, d in sorted(duenos.items()) if d == pm), None)
         motivo = None
         if NO_LANZAR_RE.search(" ".join(celdas)):
             motivo = "marca «NO lanzar»"
         elif pm is None:
             motivo = "sin PM dueño para la lane"
-        elif not puede:
-            motivo = "sin cupo" if razon.startswith("sin cupo") else razon
         else:
             import status  # perezoso: status importa cierre_auto
-            siguiente, anterior, dep_parte = status.siguiente_parte(t, gestion, root)
+            siguiente, anterior, dep_parte = status.siguiente_parte(t, gestion, root, indice)
             deps = [d for d in _deps_fila(celdas, t) + dep_parte if d not in cerrados]
             rechazo = _congelado(gestion, archivos, t)
             choque = sorted(archivos & set(solape))
@@ -177,10 +274,42 @@ def lanzables(gestion: str) -> list[dict]:
             elif rechazo:
                 motivo = rechazo
             elif choque:
-                motivo = "solapa con " + ", ".join(sorted(solape[choque[0]])) + " en línea abierta"
+                por_linea: dict[str, set[str]] = {}
+                for a in choque:
+                    for nombre, ts in solape[a].items():
+                        por_linea.setdefault(nombre, set()).update(ts)
+                if len(por_linea) > 1:
+                    motivo = "solapa en líneas abiertas " + ", ".join(sorted(por_linea))
+                else:
+                    nombre = next(iter(por_linea))
+                    espera = sorted(por_linea[nombre] - integrados[nombre])
+                    if espera:
+                        motivo = f"espera a {espera[0]} en la línea {nombre}"
+                    elif _linea_llena(root, nombre):
+                        motivo = f"línea {nombre} llena"
+                    else:
+                        # El archivo decide la línea: se encola en ella aunque
+                        # la fila diga otro PM.
+                        pm = duenos.get(nombre) or pm
+                        linea = nombre
             elif not archivos:
                 motivo = "sin archivos declarados"
-        resultado.append({"ticket": t, "pm": pm, "files": sorted(archivos), "motivo": motivo})
+        resultado.append({"ticket": t, "pm": pm, "files": sorted(archivos),
+                          "motivo": motivo, "linea": linea,
+                          "alertas": _alertas_margen(repo, topes, archivos)})
+    return resultado
+
+
+def lanzables(gestion: str) -> list[dict]:
+    """Única lista: evalúa sin cupo y aplica el cupo como último filtro."""
+    from wake_nucleo import MAX_GLOBAL, puede_lanzar  # perezoso: el tope vive en el núcleo
+    puede, razon = puede_lanzar(gestion, tope=MAX_GLOBAL)
+    motivo = None if puede else ("sin cupo" if razon.startswith("sin cupo") else razon)
+    resultado = _evaluar_sin_cupo(gestion)
+    if motivo is not None:
+        for fila in resultado:
+            if fila["motivo"] is None:
+                fila["motivo"] = motivo
     return resultado
 
 
@@ -211,6 +340,8 @@ def _entregas_abiertas(root: str) -> list[tuple[str, str, dict, str | None, str 
             registros = {e.get("id"): e for e in map(json.loads, f)}
     except (OSError, ValueError):
         registros = {}
+    from dw.nucleo import FINAL, recibos as leer_recibos
+
     duenas: dict[str, str] = {}
     try:
         rutas = sorted(glob.glob(os.path.join(root, ".lineas", "*.json")))
@@ -226,17 +357,10 @@ def _entregas_abiertas(root: str) -> list[tuple[str, str, dict, str | None, str 
                 and datos.get("linea") and datos.get("pm")):
             duenas[datos["linea"]] = datos["pm"]
     abiertas = []
-    for path in sorted(glob.glob(os.path.join(root, ".lanzar", "*.delivery"))):
-        try:
-            with open(path, encoding="utf-8") as f:
-                datos = json.load(f)
-        except (OSError, ValueError):
+    for pid, datos, path in leer_recibos(root):
+        if datos.get("status") in FINAL:
             continue
-        if datos.get("status") in ("closed", "superseded", "descartado"):
-            continue
-        pid = os.path.basename(path)[:-len(".delivery")]
         entry = registros.get(datos.get("id", pid)) or {}
         pm = entry.get("pm") or duenas.get(datos.get("linea"))
-        abiertas.append((datos.get("id", pid), path, datos, pm,
-                         entry.get("ticket")))
+        abiertas.append((pid, str(path), datos, pm, entry.get("ticket")))
     return abiertas

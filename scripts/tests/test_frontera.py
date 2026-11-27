@@ -15,15 +15,17 @@ import sys
 import tempfile
 import time
 import unittest
+from collections import Counter
 from pathlib import Path
+from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 RAIZ = HERE.parents[1]
 sys.path.insert(0, str(HERE.parent))
 import frontera  # noqa: E402
-import tests  # noqa: E402
 from dw import registro as dw_registro  # noqa: E402
 from integracion import integracion  # noqa: E402
+import repo_base  # noqa: E402
 
 CANDADO_GLOBAL = True
 
@@ -178,12 +180,90 @@ class FronteraTest(unittest.TestCase):
         self.assertFalse(frontera.ok_dueno("M-1234"))
         self.assertTrue(frontera.ok_dueno("OK del dueño M-1234: sube el tope de dream"))
 
+    def test_r7_congela_el_literal_de_la_cola_fuera_de_lector_y_lanzador(self):
+        """Rojo-sin-fix: un archivo nuevo que nombra la cola entra como R7.
+
+        El lector (`dw/nucleo.py`), el lanzador (`lanzar.py`), los tests y las
+        llamadas a metodos `lanzar` quedan fuera: ninguno es un lector nuevo.
+        """
+        temp, raiz, _ = _arbol()
+        with temp:
+            (raiz / "scripts" / "lector_nuevo.py").write_text(
+                "LOG = '.lanzar/log'\nRECIBO = '.lanzar/x.delivery'\n", encoding="utf-8")
+            (raiz / "scripts" / "dw").mkdir()
+            (raiz / "scripts" / "dw" / "nucleo.py").write_text(
+                "LOG = '.lanzar/log'\n", encoding="utf-8")
+            (raiz / "scripts" / "lanzar.py").write_text(
+                "LOG = '.lanzar/log'\n", encoding="utf-8")
+            (raiz / "scripts" / "tests").mkdir()
+            (raiz / "scripts" / "tests" / "test_fixture.py").write_text(
+                "LOG = '.lanzar/log'\n", encoding="utf-8")
+            (raiz / "scripts" / "metodo.py").write_text(
+                "sid = h.lanzar(pedido)\nsid = p.lanzar_proceso(pedido)\n", encoding="utf-8")
+            v = frontera.violaciones(raiz)
+            self.assertIn(("R7", "scripts/lector_nuevo.py", "2"), v)
+            exentos = ("scripts/dw/nucleo.py", "scripts/lanzar.py",
+                       "scripts/tests/test_fixture.py", "scripts/metodo.py")
+            self.assertFalse(any(r == "R7" and p in exentos for r, p, _ in v))
+
+    def test_r7_deuda_solo_achica_y_cubre_conteo_menor(self):
+        base = "R7 scripts/lector.py:4  # LANZAR-LECTOR-CANDADO\n"
+        self.assertEqual(frontera.crece(base, base), [])
+        mayor = "R7 scripts/lector.py:5  # LANZAR-LECTOR-CANDADO\n"
+        self.assertIn("tope mayor", frontera.crece(base, mayor)[0])
+        nueva = base + "R7 scripts/otro.py:1  # LANZAR-LECTOR-CANDADO\n"
+        self.assertIn("entrada nueva", frontera.crece(base, nueva)[0])
+        achica = "R7 scripts/lector.py:2  # LANZAR-LECTOR-CANDADO\n"
+        self.assertEqual(frontera.crece(base, achica), [])
+        deuda = frontera.parse_deuda(base)
+        self.assertTrue(frontera._cubre(deuda, ("R7", "scripts/lector.py", "2")))
+        _, muertas = frontera.conciliar(deuda, {("R7", "scripts/lector.py", "2")})
+        self.assertEqual(muertas, [])
+        _, muertas = frontera.conciliar(deuda, set())
+        self.assertEqual(muertas, [("R7", "scripts/lector.py", "4")])
+
+    def test_r7_no_se_confunde_con_el_tope_r5_del_mismo_archivo(self):
+        """El trinquete distingue regla y ruta: R7 no hereda el tope R5."""
+        base = "R5 scripts/lector.py:100  # CORTE\n"
+        nueva = base + "R7 scripts/lector.py:1  # LANZAR-LECTOR-CANDADO\n"
+        self.assertIn("entrada nueva", frontera.crece(base, nueva)[0])
+
+    def test_toda_entrada_r7_de_la_deuda_congelada_se_parsea(self):
+        """Candado del formato: `_DEUDA_RE` sigue aceptando R7 al congelar."""
+        texto = (RAIZ / "scripts" / "frontera.txt").read_text(encoding="utf-8")
+        entradas = [linea.strip() for linea in texto.splitlines()
+                    if linea.strip().startswith("R7 ")]
+        self.assertTrue(entradas, "no hay entradas R7 congeladas que candadar")
+        deuda = frontera.parse_deuda("\n".join(entradas))
+        self.assertEqual(len(deuda), len(entradas), "parse_deuda dejó fuera alguna R7")
+        self.assertTrue(all(clave[0] == "R7" for clave in deuda))
+
+    def test_deuda_r7_coteja_exacto_con_el_arbol_real(self):
+        """R2: el gate concilia con la regla del skill, que coteja R7 por clave
+        exacta (sin el trinquete numérico del repo). Si un lector mueve
+        ocurrencias del literal, la deuda vieja deja «violación sin deuda» y
+        «entrada muerta» aunque `conciliar` del repo diga que la cubre.
+        Regenerar desde `violaciones` restaura el cotejo por (regla, ruta,
+        detalle) sin tocar el trinquete ni la base de comparación."""
+        texto = (RAIZ / "scripts" / "frontera.txt").read_text(encoding="utf-8")
+        en_deuda = {k for k in frontera.parse_deuda(texto) if k[0] == "R7"}
+        reales = {v for v in frontera.violaciones(RAIZ) if v[0] == "R7"}
+        self.assertEqual(en_deuda, reales,
+                         f"solo en deuda: {sorted(en_deuda - reales)}; "
+                         f"solo en el árbol: {sorted(reales - en_deuda)}")
+
     def test_cabe_en_el_presupuesto_de_candados_globales(self):
-        inicio = time.perf_counter()
-        frontera.violaciones(RAIZ)
-        segundos = time.perf_counter() - inicio
-        print(f"\n[frontera] {segundos:.2f}s de {tests.TOPE_GLOBALES_S:.1f}s")
-        self.assertLess(segundos, tests.TOPE_GLOBALES_S)
+        """FRONTERA-POR-CONTEO (dueño 2026-11-26): el costo se mide en trabajo,
+        no en segundos; un tope de reloj salía rojo con la máquina cargada
+        (G-624, G-668). Lineal = cada archivo se lee y se parsea un número fijo
+        de veces; una pasada cuadrática rompe esto con cualquier carga."""
+        lecturas, parses = Counter(), Counter()
+        leer, parse = frontera._leer, frontera.ast.parse
+        with patch.object(frontera, "_leer", lambda p: lecturas.update([p]) or leer(p)), \
+                patch.object(frontera.ast, "parse", lambda src, *a, **k: parses.update([k.get("filename")]) or parse(src, *a, **k)):
+            frontera.violaciones(RAIZ)
+        self.assertLessEqual(max(lecturas.values()), 4, lecturas.most_common(3))
+        self.assertLessEqual(max(parses.values()), 2, parses.most_common(3))
 
 
 class TrinqueteTest(unittest.TestCase):
@@ -297,6 +377,25 @@ class FixtureTrinqueteTest(unittest.TestCase):
         self.assertEqual(es_lento(lento("proceso real")(lambda: None)), "proceso real")
         self.assertIsNone(es_lento(lambda: None))
 
+    def test_entorno_limpio_no_hereda_el_puente_del_gate(self):
+        """Candado: quita las variables del gate y solo el PYTHONPATH del puente."""
+        from worktree_fixture import _VARIABLES_GATE, entorno_limpio
+        with tempfile.TemporaryDirectory() as tmp:
+            puente = Path(tmp) / "puente"
+            puente.mkdir()
+            (puente / "sitecustomize.py").write_text(
+                'os.environ.get("SCRUM_TEST_DURACIONES"); instalar_cronometro()\n',
+                encoding="utf-8")
+            heredado = dict(os.environ)
+            heredado.update({nombre: f"heredada-{nombre}" for nombre in _VARIABLES_GATE})
+            heredado["PYTHONPATH"] = os.pathsep.join((str(puente), "/scripts/tests"))
+            limpio = entorno_limpio(heredado, skill="/skill-del-test", home="/home-del-test")
+        for nombre in _VARIABLES_GATE:
+            self.assertNotIn(nombre, limpio)
+        self.assertEqual(limpio["PYTHONPATH"], "/scripts/tests")
+        self.assertEqual((limpio["SCRUM_SKILL"], limpio["HOME"]),
+                         ("/skill-del-test", "/home-del-test"))
+
     def test_reloj_simulado_avanza_sin_dormir_y_espera_con_tope(self):
         from worktree_fixture import reloj_simulado
         reloj = reloj_simulado()
@@ -323,6 +422,7 @@ class FixtureTrinqueteTest(unittest.TestCase):
     @integracion
     def test_cronometro_escribe_la_duracion_en_un_solo_archivo(self):
         """Se corre aparte: el cronómetro parchea TestCase.run en el proceso."""
+        from worktree_fixture import entorno_cronometro, entorno_limpio
         with tempfile.TemporaryDirectory() as tmp:
             ruta = Path(tmp) / "duraciones.jsonl"
             codigo_suite = (
@@ -335,10 +435,14 @@ class FixtureTrinqueteTest(unittest.TestCase):
                 f"sys.path.insert(0, {str(HERE)!r})\n"
                 "from worktree_fixture import instalar_cronometro\n"
                 "instalar_cronometro()\n" + codigo_suite)
-            entorno = dict(os.environ, SCRUM_TEST_DURACIONES=str(ruta))
+            entorno = dict(entorno_limpio(), SCRUM_TEST_DURACIONES=str(ruta))
             proc = subprocess.run([sys.executable, "-c", codigo], capture_output=True,
                                   text=True, env=entorno)
             self.assertEqual(proc.returncode, 0, proc.stderr)
+            # `run` ya esperó al hijo: sin sleep, el archivo está o hay una causa
+            # real (stderr del hijo). Antes un FileNotFoundError opaco tapaba la
+            # marca heredada del gate que impedía instalar el cronómetro.
+            self.assertTrue(ruta.exists(), f"sin duraciones (rc={proc.returncode}): {proc.stderr}")
             filas = [json.loads(linea) for linea in ruta.read_text(encoding="utf-8").splitlines()]
             self.assertEqual(len(filas), 1)
             self.assertEqual(filas[0]["id"], "__main__.T.test_x")
@@ -348,27 +452,32 @@ class FixtureTrinqueteTest(unittest.TestCase):
             # no tenga scripts/tests (antes Python escribía "Error in
             # sitecustomize" a stderr y el gate lo tomaba como salida sin conteo).
             from dw import gate as dw_gate
-            from worktree_fixture import entorno_cronometro
             puente = entorno_cronometro(str(ruta))
             self.assertTrue(Path(puente["SCRUM_TEST_FUENTE_CRONOMETRO"]).is_absolute())
             self.assertTrue(Path(puente["SCRUM_TEST_FUENTE_CRONOMETRO"]).is_file())
             sin_cronometro = subprocess.run([sys.executable, "-c", codigo_suite], cwd=tmp,
-                                            capture_output=True, text=True, env=dict(os.environ))
+                                            capture_output=True, text=True, env=entorno_limpio())
+            # El puente bajo prueba se arma sobre el entorno limpio: solo este
+            # test reintroduce sus propias variables del cronómetro.
             con_cronometro = subprocess.run([sys.executable, "-c", codigo_suite], cwd=tmp,
                                             capture_output=True, text=True,
-                                            env=dict(os.environ, **puente))
+                                            env=dict(entorno_limpio(), **puente))
             # La duración que imprime unittest («Ran 1 test in 0.001s») varía entre corridas:
             # se compara la salida sin ese número.
             sin_tiempo = lambda t: re.sub(r" in \d+\.\d+s", " in Xs", t)
             self.assertEqual((con_cronometro.stdout, sin_tiempo(con_cronometro.stderr)),
                              (sin_cronometro.stdout, sin_tiempo(sin_cronometro.stderr)))
-            conteo = {"corridos": 1, "fallidos": 0, "errores": 0, "saltados": 0}
-            self.assertEqual(dw_gate._conteo_unittest(sin_cronometro.stderr), conteo)
-            self.assertEqual(dw_gate._conteo_unittest(con_cronometro.stderr), conteo)
-            fila = {}
-            dw_gate._anotar_conteo(fila, con_cronometro.stdout + con_cronometro.stderr)
-            self.assertEqual(fila["tests"], conteo)
-            self.assertNotIn("avisos", fila)
+            # El conteo lo da el JUnit por el lector único, no la salida.
+            from dw import fallos
+            scratch = Path(tmp) / "scratch"
+            (scratch / "reports").mkdir(parents=True, exist_ok=True)
+            (scratch / "reports" / "junit.xml").write_text(
+                '<?xml version="1.0"?><testsuite tests="1" failures="0" errors="0" skipped="0">'
+                '<testcase classname="__main__.T" name="test_x" time="0.001"/></testsuite>',
+                encoding="utf-8")
+            resumen, _ = fallos._leer_junit(str(scratch), "reports/junit.xml", str(Path(tmp)))
+            self.assertEqual(fallos.conteo(resumen),
+                             {"corridos": 1, "fallidos": 0, "errores": 0, "saltados": 0})
 
 
 @integracion
@@ -389,7 +498,7 @@ class FronteraChokepointTest(unittest.TestCase):
             "R2 scripts/base_marca.py:opencode  # BASE\n", encoding="utf-8")
         (self.project / "adapters" / "opencode" / "harness.py").write_text(
             "MARCAS = ()\ndef crear(root): pass\n", encoding="utf-8")
-        self._git("init", "-qb", "main")
+        repo_base.clonar(self.project)
         self._git("add", ".")
         subprocess.run(["git", "-C", str(self.project), "-c", "user.name=T",
                         "-c", "user.email=t@x", "commit", "-qm", "base"],

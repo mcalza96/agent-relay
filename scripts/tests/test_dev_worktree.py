@@ -10,7 +10,9 @@ from integracion import integracion, salta_en_rapido
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from dw import cierre as dw_cierre, entrega as dw_entrega, gate as dw_gate, lineas as dw_lineas, nucleo as dw_nucleo, preview as dw_preview, registro as dw_registro
+import _junit_falso  # JUnit mínimo de los gates falsos (JUNIT-OBLIGATORIO)
 import gate_cola  # noqa: E402
 import dev_worktree as dw
 import gate_cola
@@ -20,6 +22,7 @@ import harness
 import pr_watch
 import wake_nucleo
 import worktree_fixture
+import repo_base
 
 CANDADO_GLOBAL = True
 
@@ -46,15 +49,25 @@ def _construir_base(base):
                               capture_output=True, text=True, check=True).stdout.strip()
 
     git('init', '-q', '-b', 'main')
-    git('remote', 'add', 'origin', 'https://github.com/owner/app.git')
-    git('config', 'user.email', 'fixture@example.test')
-    git('config', 'user.name', 'Fixture')
-    git('config', 'core.hooksPath', '/dev/null')
-    (project / '.scrum.toml').write_text(f'gestion = "{root.parent}"\nmerge_autoriza = ["po", "tecnica"]\n')
+    # Config y remote se escriben en .git/config: son archivos, no procesos.
+    repo_base.escribir_config(project, f'''[user]
+\temail = fixture@example.test
+\tname = Fixture
+[core]
+\thooksPath = /dev/null
+[remote "origin"]
+\turl = https://github.com/owner/app.git
+\tfetch = +refs/heads/*:refs/remotes/origin/*
+''')
+    (project / '.scrum.toml').write_text(
+        f'gestion = "{root.parent}"\njunit = "reports/junit.xml"\nmerge_autoriza = ["po", "tecnica"]\n'
+        'compartidos = ["scripts/dev_worktree.py", "scripts/tests/__init__.py", '
+        '"scripts/tests/integracion.py", "scripts/verificar-commit.sh", ".scrum.toml"]\n')
     (project / '.gitignore').write_text('node_modules/\n')
     install.install(project)
     gate = project / 'scripts/verificar-commit.sh'
     gate.write_text(f'''#!/bin/sh
+{_junit_falso.comando()}
 printf "%s\\n" "$1" >> "{base}/gate.log"
 test ! -e "{base}/gate-red"
 ''')
@@ -63,7 +76,7 @@ test ! -e "{base}/gate-red"
     # Los worktrees nacen de origin/main recién traído: el fixture trae su origin bare local.
     bare = base / 'origin.git'
     subprocess.run(['git', 'init', '-q', '--bare', str(bare)], check=True, capture_output=True)
-    git('config', f'url.{bare}.insteadOf', 'https://github.com/owner/app.git')
+    repo_base.escribir_config(project, f'[url "{bare}"]\n\tinsteadOf = https://github.com/owner/app.git\n')
     git('push', '-q', 'origin', 'main')
 
 
@@ -76,8 +89,7 @@ def _fixture_base():
         base = Path(base_temp.name).resolve()
         plantilla = Path(plantilla_temp.name).resolve()
         _construir_base(base)
-        shutil.rmtree(plantilla)
-        shutil.copytree(base, plantilla, symlinks=True)
+        repo_base.clonar(plantilla, origen=base)
         _BASE, _PLANTILLA = base, plantilla
         _FIXTURE_TEMPS.extend((base_temp, plantilla_temp))
     return _BASE, _PLANTILLA
@@ -85,7 +97,7 @@ def _fixture_base():
 
 def _restaurar_copia(base, plantilla):
     shutil.rmtree(base)
-    shutil.copytree(plantilla, base, symlinks=True)
+    repo_base.clonar(base, origen=plantilla)
 
 
 class HarnessEstadoFixture:
@@ -149,6 +161,12 @@ class DevWorktreeFixture:
         self.pr_branch = None
         self.pr_sha = None
         self.gh_mock = _parchear(self, patch.object(pr_watch, '_gh', side_effect=self.gh))
+        # GATE-PROCESO-POR-PEDIDO: el gate corre en un hijo, pero estos dobles
+        # viven en este proceso; se dobla el lanzador y se desactiva el disparo
+        # al encolar para que ningún hilo de fondo drene antes del test.
+        _parchear(self, patch.object(gate_cola, '_correr_hijo',
+                                     side_effect=lambda g, p: gate_cola._ejecutar(p)))
+        _parchear(self, patch.object(gate_cola, '_despertar', lambda g: None))
         # SKILL-AL-DIA: el post del merge actualiza la skill instalada con pull;
         # en tests se espía (no se toca la skill real ni la red).
         self.skill_mock = patch.object(dw_cierre, '_actualizar_skill_instalada')
@@ -738,8 +756,8 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         self.skill.assert_called_once()  # al día también trae la skill al día
 
     def test_merge_pr_no_llama_a_gate_ni_rojo(self):
-        # Punto 4, candado fino: la fase de merge (_merge_pr) no llama a gate
-        # ni a _rojo_sin_fix aunque se le espíe con mocks.
+        # SUITE-AL-MERGEAR: la fase de merge corre la completa sobre el head
+        # revisado (una vez; el reuso por árbol lo hace gate()), sin rojo.
         e = self.launch(); sha = self.commit(e)
         dw_entrega.deliver(str(self.root), e['id'], sha, e['directory'])
         self.register_pr(e, sha)
@@ -753,16 +771,16 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
             return json.dumps({'state': 'MERGED' if merges else 'OPEN',
                                'mergeCommit': {'oid': self.git('rev-parse', 'main')} if merges else None})
         self.gh_extra = gh_extra
-        with patch.object(dw_cierre, 'gate',
-                          side_effect=AssertionError('_merge_pr no corre el gate')) as gate, \
+        with patch.object(dw_cierre, 'gate', return_value=sha) as gate, \
                 patch.object(dw_cierre, '_rojo_sin_fix',
                              side_effect=AssertionError('_merge_pr no corre el rojo')) as rojo:
             fusionado = dw_cierre._merge_pr(str(self.project), 1, lambda: sha, ticket='T-1')
         self.assertEqual(len(merges), 1)
         self.assertEqual(self.git('rev-parse', 'main'), fusionado)
-        gate.assert_not_called()
+        gate.assert_called_once()
+        self.assertEqual((gate.call_args[0][1], gate.call_args[1]['etapa']), (sha, 'mergear'))
         rojo.assert_not_called()
-        self.skill.assert_not_called()  # sin post_merge no hay post: ni gate ni skill
+        self.skill.assert_not_called()  # sin post_merge no hay post: ni skill
 
     def test_mergear_atrasado_sin_solape_mergea_sin_regate(self):
         # MERGE-SIN-REGATE candado 1: main avanzó en archivos que el PR no
@@ -799,12 +817,13 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
                                'mergeCommit': {'oid': self.git('rev-parse', 'main')} if merges else None})
         self.gh_extra = gh_extra
         with patch.object(dw_cierre, 'sync_main'), \
-                patch.object(dw_cierre, 'gate', side_effect=AssertionError('omitido: sin gate')) as gate, \
+                patch.object(dw_cierre, 'gate', return_value=sha) as gate, \
                 patch.object(dw_cierre, '_rojo_sin_fix', side_effect=AssertionError('omitido: sin rojo')) as rojo:
             result = dw_cierre.mergear(str(self.root), None, 1, str(self.database))
         self.assertEqual(result['status'], 'closed')
         self.assertEqual(len(merges), 1)
-        gate.assert_not_called()
+        gate.assert_called_once()  # la completa se pide; gate() reusa el árbol ya verde
+        self.assertEqual(gate.call_args[1]['etapa'], 'mergear')
         rojo.assert_not_called()
         self.assertEqual((self.base / 'gate.log').read_text().split(), [sha])  # sin gate nuevo
         sesiones = self.root.parent / '.sesiones' / 'gates.jsonl'
@@ -844,9 +863,9 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
     def test_mergear_atrasado_con_solape_mergea_con_regate(self):
         # PR-ATRASADA-SIN-REBOTE punto 1 (reemplaza al rechazo con solape):
         # main tocó el mismo archivo que el PR (sin conflicto de texto) →
-        # el mergear manual corre el regate incremental y mergea, sin suites
-        # completas y sin re-registrar. La fila mergear-total queda en
-        # (ok, solapamiento, requerido).
+        # el mergear manual corre el regate incremental y mergea, sin
+        # re-registrar; la completa se pide en el chokepoint de merge. La fila
+        # mergear-total queda en (ok, solapamiento, requerido).
         lineas = [f'linea {i}\n' for i in range(10)]
         (self.project / 'comun.txt').write_text(''.join(lineas))
         self.git('add', 'comun.txt')
@@ -873,7 +892,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
             return head
         with patch.object(dw_cierre, 'sync_main'), \
                 patch.object(dw_cierre, '_gate_regate', side_effect=regate), \
-                patch.object(dw_cierre, 'gate', side_effect=AssertionError('solape: sin gate')) as gate, \
+                patch.object(dw_cierre, 'gate', return_value=sha) as gate, \
                 patch.object(dw_cierre, '_rojo_sin_fix', side_effect=AssertionError('solape: sin rojo')) as rojo:
             result = dw_cierre.mergear(str(self.root), None, 1, str(self.database))
             # GATE-COLA: el regate se encola; el worker lo completa y mergear retoma el cierre.
@@ -886,7 +905,8 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         self.assertEqual(len(merges), 1)
         self.assertEqual(len(regates), 1)
         self.assertEqual(regates[0][0], 'solapamiento')
-        gate.assert_not_called()
+        gate.assert_called_once()  # completa tras el regate, una sola vez
+        self.assertEqual(gate.call_args[1]['etapa'], 'mergear')
         rojo.assert_not_called()
         sesiones = self.root.parent / '.sesiones' / 'gates.jsonl'
         totales = [json.loads(linea) for linea in sesiones.read_text().splitlines()
@@ -924,7 +944,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
             return head
         with patch.object(dw_cierre, 'sync_main'), \
                 patch.object(dw_cierre, '_gate_regate', side_effect=regate), \
-                patch.object(dw_cierre, 'gate', side_effect=AssertionError('compartidos: sin gate')) as gate, \
+                patch.object(dw_cierre, 'gate', return_value=sha) as gate, \
                 patch.object(dw_cierre, '_rojo_sin_fix', side_effect=AssertionError('compartidos: sin rojo')) as rojo:
             result = dw_cierre.mergear(str(self.root), None, 1, str(self.database))
             # GATE-COLA: el regate se encola; el worker lo completa y mergear retoma el cierre.
@@ -937,7 +957,8 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         self.assertEqual(len(merges), 1)
         self.assertEqual(len(regates), 1)
         self.assertEqual(regates[0][0], 'compartidos')
-        gate.assert_not_called()
+        gate.assert_called_once()  # completa tras el regate, una sola vez
+        self.assertEqual(gate.call_args[1]['etapa'], 'mergear')
         rojo.assert_not_called()
         sesiones = self.root.parent / '.sesiones' / 'gates.jsonl'
         totales = [json.loads(linea) for linea in sesiones.read_text().splitlines()
@@ -948,8 +969,10 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         self.skill.assert_called_once()
 
     def test_mergear_atrasado_sin_fila_de_gate_rechaza_sin_suites(self):
-        # MERGE-SIN-REGATE: sin G registrado (filas viejas sin sha/gate_base)
-        # no hay vía rápida: re-registra como hoy, motivo sin-gate.
+        # MERGE-FUSION: sin G registrado (filas viejas sin sha/gate_base) ya no
+        # rebota al PM: la completa corre sobre la fusión limpia y mergea.
+        # El nombre histórico se conserva: es la clave de la deuda T1/T3 de
+        # `scripts/frontera.txt` (renombrarlo dejaría entradas muertas).
         e = self.launch(); sha = self.commit(e)
         dw_entrega.deliver(str(self.root), e['id'], sha, e['directory'])
         self.register_pr(e, sha)
@@ -969,21 +992,30 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         self.git('push', '-q', 'origin', e['branch'])
         self.pr_sha = sha
         merges = []
-        self.gh_extra = lambda *args: (merges.append(args), '')[1] if args[:2] == ('pr', 'merge') \
-            else json.dumps({'state': 'MERGED' if merges else 'OPEN',
-                             'mergeCommit': {'oid': self.git('rev-parse', 'main')} if merges else None})
+        def gh_extra(*args):
+            if args[:2] == ('pr', 'merge'):
+                self.assertEqual(args[-2:], ('--match-head-commit', sha))
+                self.git('merge', '-q', '--no-edit', '-m', 'Merge PR 1', e['branch'])
+                self.git('push', '-q', 'origin', 'main')
+                merges.append(args)
+                return ''
+            return json.dumps({'state': 'MERGED' if merges else 'OPEN',
+                               'mergeCommit': {'oid': self.git('rev-parse', 'main')} if merges else None})
+        self.gh_extra = gh_extra
         with patch.object(dw_cierre, 'sync_main'), \
-                patch.object(dw_cierre, 'gate', side_effect=AssertionError('sin-gate: sin gate')) as gate:
-            with self.assertRaisesRegex(ValueError, r're-registra: main avanzó.*sin-gate'):
-                dw_cierre.mergear(str(self.root), None, 1, str(self.database))
-        self.assertEqual(merges, [])
-        gate.assert_not_called()
+                patch.object(dw_cierre, 'gate', return_value=sha) as gate:
+            result = dw_cierre.mergear(str(self.root), None, 1, str(self.database))
+        self.assertEqual(result['status'], 'closed')
+        self.assertEqual(len(merges), 1)
+        gate.assert_called_once()
+        self.assertEqual(gate.call_args[1]['etapa'], 'mergear')
+        self.assertNotEqual(gate.call_args.args[1], sha)  # gateó la fusión, no el head
         totales = [json.loads(linea) for linea in sesiones.read_text().splitlines()
                    if json.loads(linea).get('etapa') == 'mergear-total']
         self.assertEqual(len(totales), 1)
         self.assertEqual((totales[0]['resultado'], totales[0]['motivo'], totales[0]['regate']),
-                         ('error', 'sin-gate', 'requerido'))
-        self.skill.assert_not_called()
+                         ('ok', 'sin-solapamiento', 'omitido'))
+        self.skill.assert_called_once()
 
     def test_mergear_atrasado_con_conflicto_pide_reubicar_sin_suites(self):
         # Punto 4 + rescate M-152 (_previa_fusion): si el PR atrasado además
@@ -1023,9 +1055,9 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
                          ('error', 'conflicto', 'requerido'))
         self.skill.assert_not_called()
 
-    def test_registrar_pr_rechaza_head_atrasado(self):
-        # Punto 4 (gate único): registrar-pr exige que el head contenga
-        # origin/main; si main avanzó, rechaza con la instrucción y no gatea.
+    def test_registrar_pr_head_atrasado_limpio_se_registra_tal_cual(self):
+        # SYNC-SOLO-CONFLICTO (reemplaza el rechazo del punto 4): main avanzó
+        # sin conflicto → el pedido suelto se registra con su head, sin reubicar.
         e = self.launch(); sha = self.commit(e)
         dw_entrega.deliver(str(self.root), e['id'], sha, e['directory'])
         self.register_pr(e, sha)
@@ -1034,10 +1066,8 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         self.git('commit', '-qm', 'main avanza')
         self.git('push', '-q', 'origin', 'main')
         sha2 = self.commit(e, 'segunda')
-        corridas = (self.base / 'gate.log').read_text().split()
-        with self.assertRaisesRegex(ValueError, 'no contiene origin/main'):
-            self.register_pr(e, sha2)
-        self.assertEqual((self.base / 'gate.log').read_text().split(), corridas)  # sin gate nuevo
+        self.assertEqual(self.register_pr(e, sha2)['pr_head'], sha2)
+        self.assertNotEqual(self.git('merge-base', 'origin/main', sha2), self.git('rev-parse', 'origin/main'))
 
     def _proyecto_descubrimiento(self):
         # Punto 6: gate por descubrimiento + 2 módulos sintéticos (test_foo
@@ -1063,6 +1093,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
                 'import unittest\nclass T(unittest.TestCase):\n    def test_ok(self): pass\n')
         with open(self.project / '.scrum.toml', 'a', encoding='utf-8') as f:
             f.write('gate = "python3 -m unittest discover -s scripts/tests"\n')
+        _junit_falso.escribir(self.project)  # el gate corre sobre el SHA: el XML viaja en el commit
         self.git('add', '.')
         self.git('commit', '-qm', 'gate por descubrimiento + modulos')
         self.git('push', '-q', 'origin', 'main')
@@ -1120,26 +1151,25 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
                          ('ok-incremental', 'incremental', ['test_foo']))
 
     def test_registro_siempre_completo_aunque_diff_de_un_modulo(self):
-        # GATE-DOS-NIVELES (invierte QTEST-6 paso 8): el registro corre la
-        # suite completa aunque el diff sea de un módulo; la selectividad vive
-        # en la entrega.
+        # SUITE-AL-MERGEAR (invierte GATE-DOS-NIVELES): el registro corre la
+        # selección de la entrega sobre el head exacto; la completa en mergear.
         self._proyecto_descubrimiento()
         e, sha = self._entrega_solo_py()
-        with patch.object(dw_gate, '_gate_incremental',
-                          side_effect=AssertionError('registro: suite completa')) as inc, \
+        with patch.object(dw_gate, 'gate',
+                          side_effect=AssertionError('registro: suite completa')) as completa, \
              patch.object(dw_registro, '_rojo_sin_fix', return_value=None):
             vigente = self.register_pr(e, sha)
-        inc.assert_not_called()
+        completa.assert_not_called()
         self.assertEqual(vigente['pr_head'], sha)
-        completas = [f for f in self._filas_gate()
-                     if f.get('sha') == sha and f.get('etapa') is None]
-        self.assertEqual(len(completas), 1)
-        self.assertEqual((completas[0]['resultado'], completas[0]['modo']),
-                         ('ok', 'completa'))
+        inc = [f for f in self._filas_gate()
+               if f.get('sha') == sha and f.get('etapa') == 'incremental']
+        self.assertEqual(len(inc), 1)
+        self.assertEqual((inc[0]['resultado'], inc[0]['modo']),
+                         ('ok-incremental', 'incremental'))
 
     def test_registro_completo_aunque_main_avance_con_ajeno(self):
-        # Main avanzó con algo ajeno y la rama lo trajo: el registro sigue
-        # corriendo la suite completa (la selección solo vive en la entrega).
+        # Main avanzó con algo ajeno y la rama lo trajo: el registro corre la
+        # selección sobre el head ya sincronizado; la completa queda en mergear.
         self._proyecto_descubrimiento()
         e, _ = self._entrega_solo_py()
         (self.project / 'ajeno.txt').write_text('ajeno\n')
@@ -1148,17 +1178,17 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         self.git('push', '-q', 'origin', 'main')
         self.git('merge', '-q', '--no-edit', 'origin/main', repo=e['directory'])
         head = self.git('rev-parse', 'HEAD', repo=e['directory'])
-        with patch.object(dw_gate, '_gate_incremental',
-                          side_effect=AssertionError('registro: suite completa')) as inc, \
+        with patch.object(dw_gate, 'gate',
+                          side_effect=AssertionError('registro: suite completa')) as completa, \
              patch.object(dw_registro, '_rojo_sin_fix', return_value=None):
             vigente = self.register_pr(e, head)
-        inc.assert_not_called()
+        completa.assert_not_called()
         self.assertEqual(vigente['pr_head'], head)
-        completas = [f for f in self._filas_gate()
-                     if f.get('sha') == head and f.get('etapa') is None]
-        self.assertEqual(len(completas), 1)
-        self.assertEqual((completas[0]['resultado'], completas[0]['modo']),
-                         ('ok', 'completa'))
+        inc = [f for f in self._filas_gate()
+               if f.get('sha') == head and f.get('etapa') == 'incremental']
+        self.assertEqual(len(inc), 1)
+        self.assertEqual((inc[0]['resultado'], inc[0]['modo']),
+                         ('ok-incremental', 'incremental'))
 
     def test_seleccion_gate_solo_importadores_directos(self):
         # Paso 8: el cierre transitivo elegía 60 de 71 archivos. test_baz importa
@@ -1265,10 +1295,10 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         dw_lineas.integrate(str(self.root), e['id'], str(self.database))
         return e, self.git('rev-parse', f'pm/{name}')
 
-    def test_registrar_pr_autosincroniza_linea_atrasada_sin_conflicto(self):
-        # Punto 7.1, candado 1: head atrasado sin conflicto → se sincroniza la
-        # línea con main (merge + push) y se registra el head resultante, con
-        # 0 rechazos.
+    def test_registrar_pr_linea_atrasada_sin_conflicto_no_sincroniza(self):
+        # SYNC-SOLO-CONFLICTO (reemplaza el punto 7.1): head atrasado sin
+        # conflicto → se registra el head tal cual; la rama no recibe merge de
+        # main ni push (sincronizar creaba un head nuevo y un gate de más).
         e, base = self._linea_con_entrega('repost', 'T-1--PM-test--001', 'comun.txt', 'uno\n')
         self._mock_varios_prs({1: {'branch': 'pm/repost',
                                    'sha': lambda: self.git('rev-parse', 'pm/repost')}})
@@ -1283,14 +1313,11 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         head_viejo = self.git('rev-parse', 'pm/repost')
         with patch.object(dw_registro, '_rojo_sin_fix', return_value=None):
             vigente = self.register_pr(e, head_viejo, branch='pm/repost', linea=True)
-        nuevo = self.git('rev-parse', 'pm/repost')
-        self.assertNotEqual(nuevo, head_viejo)
-        self.assertEqual(vigente['pr_head'], nuevo)
-        self.assertIn('Sincroniza pm/repost con main',
-                      self.git('log', '--format=%s', '-n', '1', 'pm/repost'))
-        for sha in (head_viejo, self.git('rev-parse', 'origin/main')):
-            self.git('merge-base', '--is-ancestor', sha, nuevo)
-        self.assertEqual(self.git('rev-parse', 'origin/pm/repost'), nuevo)
+        self.assertEqual(vigente['pr_head'], head_viejo)
+        self.assertEqual(self.git('rev-parse', 'pm/repost'), head_viejo)
+        self.assertNotIn('Sincroniza pm/repost con main',
+                         self.git('log', '--format=%s', '-n', '1', 'pm/repost'))
+        self.assertEqual(self.git('for-each-ref', 'refs/remotes/origin/pm/repost'), '')  # sin push
 
     def test_registrar_pr_linea_atrasada_con_conflicto_rechaza_sin_gate(self):
         # Punto 7.1, candado 2: head atrasado con conflicto → rechazo rápido
@@ -2252,7 +2279,7 @@ class GateDescartarTest(DevWorktreeFixture, unittest.TestCase):
 
     def con_gate(self, comando):
         with open(self.project/'.scrum.toml', 'a', encoding='utf-8') as f:
-            f.write(f"gate = '{comando}'\n")
+            f.write(f"gate = '{_junit_falso.comando()}; {comando}'\n")
 
     def test_gate_declarado_verde_cierra_sin_dejar_temporal(self):
         e = self.launch(); sha = self.commit(e)

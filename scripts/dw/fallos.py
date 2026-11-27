@@ -1,44 +1,187 @@
 #!/usr/bin/env python3
-"""Lectura de fallos de la salida de unittest para el gate."""
+"""Lector único del JUnit del gate: conteo, nombres y tiempos en un solo parseo."""
 from __future__ import annotations
 
-import re
+import json
+import os
+import xml.etree.ElementTree as ET
 
-_FALLO_RE = re.compile(r"^(?:FAIL|ERROR): .+$", re.MULTILINE)
-# unittest delimita cada detalle de fallo con una línea de 70 '=' antes del
-# encabezado FAIL/ERROR. Ese marco es del runner principal, no de los
-# `OK`/`FAILED` que puedan intercalar subprocesos anidados en el traceback.
-_ENCABEZADO_FALLO_RE = re.compile(r"^={20,}[ \t]*\r?\n((?:FAIL|ERROR): .+)$", re.MULTILINE)
-_RAN_RE = re.compile(r"^Ran (\d+) tests? in ", re.MULTILINE)
-_RESUMEN_RE = re.compile(r"^(?:OK|FAILED)\b(?: \(([^)]*)\))?", re.MULTILINE)
+JUNIT_TOPE_BYTES = 20 * 1024 * 1024
 
 
-def _fallos_unittest(salida: str) -> list | None:
-    """Líneas FAIL/ERROR del runner principal (el de más tests): sin JUnit el
-    conteo dice «2 fallidos» pero no dice cuáles; ignora resúmenes anidados.
+def tiempos(ruta: str) -> dict[str, list[float]]:
+    """Historial de tiempos en ms por id, desde el JSONL del cronómetro.
 
-    Si la principal cerró en OK, sus FAIL/ERROR visibles son de corridas
-    anidadas (rojos esperados que los tests capturan e imprimen): nombrarlos
-    culparía al test equivocado y el rojo real es post-suite, así que None (la
-    causa queda en el log completo que guarda el gate). Solo la principal en
-    FAILED (o sin resumen legible) nombra.
+    El JUnit se lee una sola vez en `_parsear`; aquí solo se lee el JSONL
+    hermano de `gates.jsonl` (TIEMPOS-JUNIT, enmienda 1).
     """
-    ran = list(_RAN_RE.finditer(salida or ""))
-    if not ran:
-        return None
-    fin = max(ran, key=lambda m: int(m.group(1))).start()
-    principal = max(ran, key=lambda m: int(m.group(1)))
-    resumen = _RESUMEN_RE.search(salida, principal.end())
-    if (resumen is not None and resumen.group(0).startswith("OK")
-            and not _RAN_RE.search(salida, principal.end(), resumen.start())):
-        return None  # la suite pasó: el rojo vino después, ver el log
-    # Ancla el inicio en el encabezado real de unittest, no en el último
-    # resumen: una corrida anidada puede imprimir su `OK` entre el FAIL de la
-    # principal y el `Ran N` principal y, antes, eso dejaba el rango vacío.
-    marca = _ENCABEZADO_FALLO_RE.search(salida, 0, fin)
-    if marca:
-        inicio = marca.start(1)
+    historial: dict[str, list[float]] = {}
+    try:
+        with open(ruta, encoding="utf-8") as f:
+            for linea in f:
+                try:
+                    fila = json.loads(linea)
+                    id_test, ms = fila["id"], float(fila["ms"])
+                except (ValueError, KeyError, TypeError):
+                    continue
+                historial.setdefault(id_test, []).append(ms)
+    except OSError:
+        return {}
+    return historial
+
+
+def _registrar_tiempos(ruta: str, corrida: dict[str, list[float]]) -> None:
+    """Anexa al JSONL los tiempos de una corrida, sin cambiar el veredicto."""
+    if not corrida:
+        return
+    try:
+        os.makedirs(os.path.dirname(ruta), exist_ok=True)
+        with open(ruta, "a", encoding="utf-8") as f:
+            for id_test, valores in corrida.items():
+                for ms in valores:
+                    f.write(json.dumps({"id": id_test, "ms": ms},
+                                       ensure_ascii=False) + "\n")
+    except OSError:
+        pass
+
+
+def _parsear(ruta: str, test_max_s: float = 0, conocidos: frozenset = frozenset()) -> tuple:
+    """Único parseo del JUnit: (resumen|None, aviso|None, tiempos por id).
+
+    `nombres` usa `classname > name`, el formato de `fallos-conocidos.txt` de
+    vitest. `flaky` cuenta `<flakyFailure>`/`<rerunFailure>` aparte: son aviso,
+    no cambian `fallos` ni el veredicto. Por encima del tope no se parsea
+    ninguna parte, incluidos los tiempos (enmienda 1).
+    """
+    if not os.path.isfile(ruta) or os.path.getsize(ruta) == 0:
+        return None, "junit declarado y no generado", {}
+    if os.path.getsize(ruta) > JUNIT_TOPE_BYTES:
+        return None, "reporte demasiado grande, no se parsea", {}
+    try:
+        raiz = ET.parse(ruta).getroot()
+    except Exception:
+        return None, "junit inválido, no se pudo parsear", {}
+    casos = list(raiz.iter("testcase"))
+
+    def _entero(nodo, clave: str) -> int:
+        try:
+            return int(float(nodo.get(clave, 0)))
+        except (TypeError, ValueError):
+            return 0
+
+    nombres, vistos, flaky, fallidos, errores, saltados = [], [], 0, 0, 0, 0
+    corrida: dict[str, list[float]] = {}
+    lentos: list = []
+    if casos:
+        for c in casos:
+            id_test = c.get("name") or "?"
+            if c.get("classname"):
+                id_test = f"{c.get('classname')}::{id_test}"
+            try:
+                seg = float(c.get("time", 0) or 0)
+            except (TypeError, ValueError):
+                seg = 0.0
+            corrida.setdefault(id_test, []).append(round(seg * 1000, 3))
+            fallo = c.find("failure")
+            error = c.find("error")
+            if fallo is not None or error is not None:
+                nombre = c.get("name", "?")
+                if c.get("classname"):
+                    nombre = f"{c.get('classname')} > {nombre}"
+                if nombre in conocidos:  # VEREDICTO-UN-JUEZ: el contrato los declara; no cuentan
+                    vistos.append(nombre)
+                    continue
+                if error is not None:
+                    errores += 1
+                else:
+                    fallidos += 1
+                nombres.append(nombre)
+            if c.find("skipped") is not None:
+                saltados += 1
+            flaky += len(c.findall("flakyFailure")) + len(c.findall("rerunFailure"))
+            if test_max_s > 0 and seg > test_max_s:
+                lentos.append((id_test, seg))
+        tests = _entero(raiz, "tests") or len(casos)
     else:
-        resumenes = list(_RESUMEN_RE.finditer(salida, 0, fin))
-        inicio = resumenes[-1].end() if resumenes else 0
-    return [m.group(0).strip() for m in _FALLO_RE.finditer(salida, inicio, fin)] or None
+        tests = _entero(raiz, "tests")
+        fallidos = _entero(raiz, "failures")
+        errores = _entero(raiz, "errors")
+        saltados = _entero(raiz, "skipped")
+    fallos = fallidos + errores
+    lentos.sort(key=lambda t: -t[1])
+    lentos = lentos[:10]
+    resumen = {"tests": tests, "fallos": fallos, "fallidos": fallidos,
+               "errores": errores, "saltados": saltados, "nombres": nombres, "conocidos": vistos,
+               "flaky": flaky,
+               "lentos": [{"nombre": n, "segundos": round(s, 3)} for n, s in lentos]}
+    return resumen, None, corrida
+
+
+def _leer_junit_xml(ruta: str, test_max_s: float = 0) -> tuple:
+    """(resumen|None, aviso|None) para el trinquete; un solo parseo."""
+    resumen, aviso, _ = _parsear(ruta, test_max_s)
+    return resumen, aviso
+
+
+def _conocidos(temporal: str, project: str) -> frozenset:
+    """Nombres de `fallos_conocidos` (contrato), leídos del árbol probado: un nombre por línea, `#` comenta."""
+    from . import contrato
+    relativo = contrato.fallos_conocidos(project)
+    try:
+        with open(os.path.join(temporal, relativo), encoding="utf-8") as f:
+            return frozenset(ln.strip() for ln in f if ln.strip() and not ln.lstrip().startswith("#"))
+    except (OSError, TypeError):
+        return frozenset()
+
+
+def _leer_junit(temporal: str, relativo: str, project: str) -> tuple:
+    """(resumen|None, avisos) del JUnit declarado. Nunca lanza.
+
+    El único parseo devuelve el resultado y los tiempos a la vez: el JUnit
+    grande no se vuelve a abrir para tomar los tiempos (enmienda 1).
+    """
+    import umbrales
+    criterios = umbrales.leer(project)
+    conocidos = _conocidos(temporal, project)
+    resumen, aviso, corrida = _parsear(os.path.join(temporal, relativo),
+                                       criterios["pt_test_max_s"], conocidos)
+    if resumen is None:
+        return None, [aviso]
+    fallos_max, test_max_s = criterios["pt_fallos_max"], criterios["pt_test_max_s"]
+    avisos = []
+    if conocidos - set(resumen["conocidos"]):
+        avisos.append(f"{len(conocidos - set(resumen['conocidos']))} fallos conocidos ya pasan: sácalos de la lista")
+    if resumen["tests"] == 0:
+        avisos.append("el JUnit no trae ningún test")
+    if resumen["fallos"] > fallos_max:
+        avisos.append(f"gate verde con {resumen['fallos']} tests fallando en el JUnit")
+    if resumen["flaky"]:
+        avisos.append(f"flaky: {resumen['flaky']}")
+    if resumen["lentos"]:
+        tope_txt = str(int(test_max_s)) if float(test_max_s) == int(test_max_s) else str(test_max_s)
+        detalle = ", ".join(f"{d['nombre']} ({d['segundos']:.1f} s)" for d in resumen["lentos"])
+        avisos.append(f"{len(resumen['lentos'])} tests sobre {tope_txt} s: {detalle}")
+    # TIEMPOS-JUNIT (solo aviso): el mismo parseo alimenta el JSONL hermano de
+    # `gates.jsonl`; `frontera` juzga la mediana de las últimas 5 corridas.
+    try:
+        import frontera
+        import gestion
+        ruta = os.path.join(gestion.raiz_gestion(project), ".sesiones", frontera.DURACIONES)
+        _registrar_tiempos(ruta, corrida)
+        avisos.extend(frontera.avisos_tiempo(tiempos(ruta), project))
+    except Exception:
+        pass
+    return resumen, avisos
+
+
+def conteo(resumen: dict | None) -> dict | None:
+    """El conteo de la fila, siempre del JUnit leído por `_leer_junit`."""
+    if resumen is None:
+        return None
+    return {"corridos": resumen["tests"], "fallidos": resumen["fallidos"],
+            "errores": resumen["errores"], "saltados": resumen["saltados"]}
+
+
+def _fallos(resumen: dict | None) -> list | None:
+    """Nombres del JUnit: único lector de fallos del gate."""
+    return (resumen or {}).get("nombres") or None

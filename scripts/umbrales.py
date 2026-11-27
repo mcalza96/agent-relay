@@ -1,18 +1,20 @@
 #!/usr/bin/env python3
 """Un solo archivo de umbrales por proyecto (UMBRALES-UNICO).
 
-Defaults globales aqui (`POR_DEFECTO`); cada proyecto puede ajustar los suyos
-con un parcial en `<gestion>/umbrales.json`. Lo leen los 3 `wake.py`
-(`adapters/*/wake.py`), las alertas del barrido (`reap_finished`,
+Defaults globales aqui (`POR_DEFECTO`); cada proyecto ajusta los suyos en la
+seccion `[topes]` de `.agent-relay/proyecto.toml`, que abre SOLO
+`dw/contrato.py` (enmienda 19:4x). El json de la gestion sigue vigente como
+parcial heredado, para no cambiar conducta fuera del cambio de fuente. Lo leen
+los 3 `wake.py` (`adapters/*/wake.py`), las alertas del barrido (`reap_finished`,
 bloqueos, `pr_watch`) y el gate de `dev_worktree` (`gate_tope_s`); las
 claves `dp_*` quedan reservadas para EJEC-DP
 (encolado: STOP 30 min solo al PO, 60 min tambien a claude, enjambre 10 min,
 atasco 15 min + 3 wakes), que las leera cuando se implemente.
 
-Solo stdlib. `leer()` nunca muta la cache: retorna una copia. Sin el archivo
-del proyecto rigen los defaults (movimiento puro: mismos valores que los
-literales anteriores). Un archivo invalido o ilegible no tumba a nadie:
-`leer()` avisa en voz alta por stderr y cae a los defaults.
+Solo stdlib. `leer()` nunca muta la cache: retorna una copia. Sin archivo rigen
+los defaults (movimiento puro: mismos valores que los literales anteriores).
+Un archivo invalido o ilegible no tumba a nadie: `leer()` avisa en voz alta por
+stderr y cae a los defaults.
 """
 from __future__ import annotations
 
@@ -20,8 +22,12 @@ import json
 import os
 import sys
 import time
+import tomllib
+
+from dw import contrato  # único lector de `.agent-relay/proyecto.toml`
 
 ARCHIVO = "umbrales.json"
+TABLA_TOPES = "topes"  # sección del config único; la abre contrato, no este módulo
 
 # Segundos por minuto, ms por segundo y por minuto, minutos por hora: las
 # conversiones de unidad tambien viven aqui para que ningun lector necesite
@@ -33,11 +39,27 @@ MS_POR_SEG = 1000
 MS_POR_MIN = 60_000
 MIN_POR_HORA = 60
 
-# Intervalo del barrido del núcleo (TOPES-CONFIG, decisión del dueño): el plist
-# instalado ya corre a 120 s y el job launchd deriva su StartInterval de aquí.
-# Vive como constante del archivo único, no como clave de POR_DEFECTO: es un
-# tope de cadencia del job, no un umbral que un proyecto pueda sobrescribir.
-barrido_intervalo_s = 120
+# BARRIDO-MAQUINA (decision del dueno 2026-11-24, "hazlo con tus recomendaciones";
+# P y minimo aprobados por el dueno 2026-11-26 05:3x): presupuesto `P` de una
+# pasada y piso por proyecto con trabajo. Del perfil medido en el ticket: una
+# pasada normal tarda 148-182 s, el reap 0,4-6,1 s y la pasada colgada de 754 s
+# es la que hay que cortar. Con P=300 un proyecto solo agota una pasada normal,
+# el outlier vence y se anota; con tres proyectos con trabajo el reparto inicial
+# es de 100 s y lo que uno no usa pasa a los siguientes. El piso de 60 s evita
+# que un proyecto con trabajo quede en cero. Viven aqui, fuera de POR_DEFECTO,
+# por la misma razon que el intervalo: son topes de la maquina, no umbrales que
+# un proyecto pueda sobrescribir.
+barrido_presupuesto_s = 300
+barrido_cuota_minima_s = 60
+
+# CONFIRMACION-ARRANQUE (WAKE-ARRANQUE, decision wake-agnostico 2026-11-21):
+# tras `enviar`, el nucleo consulta `estado(sid)` hasta `arranque_espera_s`;
+# si la sesion no queda `ocupada`, reintenta `enviar` una sola vez con la
+# misma espera. Viven aqui y no como literales en `despertar.py` (el mismo
+# patron que `barrido_intervalo_s`: constantes del archivo unico, fuera de
+# POR_DEFECTO, que es un candado con la lista exacta de defaults historicos).
+arranque_espera_s = 60
+arranque_poll_s = 2
 
 # Defaults globales = valores historicos (no cambiar sin decision del dueno).
 POR_DEFECTO: dict[str, float] = {
@@ -122,7 +144,17 @@ POR_DEFECTO: dict[str, float] = {
     # mientras corre una suite y tope de huella del grupo (MB) para killpg.
     "vigia_intervalo_s": 5,
     "vigia_huella_mb": 2048,
+    # PULSO-RELOJES (enmienda 19:4x): los dos relojes se registran AQUI, no como
+    # literales sueltos. El plist instalado ya corre a 120 s y el barrido usa
+    # 300 s para no reactivar marcas recientes; ningun valor cambia respecto
+    # a los literales que reemplazan.
+    "barrido_intervalo_s": 120,
+    "kick_intervalo_s": 300,
 }
+
+# Alias derivados: el valor vive solo en POR_DEFECTO; los lectores que ya usan
+# `umbrales.barrido_intervalo_s` siguen funcionando sin cambiar conducta.
+barrido_intervalo_s = POR_DEFECTO["barrido_intervalo_s"]
 
 # GATE-COLA (disposicion 2 del dueno 2026-11-24, M-4005): 2 suites del gate
 # a la vez en la cola visible. Fuera de POR_DEFECTO por el mismo candado que
@@ -130,6 +162,106 @@ POR_DEFECTO: dict[str, float] = {
 # historicos y test_umbrales la compara literal. 2 por defecto (antes 1; el
 # semaforo original dejaba pasar 2). La lee el worker (`gate_cola._concurrencia`).
 gate_concurrencia = 2
+
+# GATE-CONCURRENCIA-3 (dueño 11:4x): el valor efectivo se lee de config, no se
+# cambia la constante de arriba. Nivel máquina (`~/.agent-relay/config.toml`,
+# sección `[topes]`) porque los turnos del gate son globales. `AGENT_RELAY_DIR`
+# es el mismo override de solo-tests que usa `proyectos.base`. Sin caché: se
+# relee en cada llamada para que un cambio no exija reiniciar el worker.
+CONFIG_NOMBRE = "config.toml"
+
+
+def ruta_config() -> str:
+    """Ruta del config.toml de la máquina (override `AGENT_RELAY_DIR` en tests)."""
+    base = os.environ.get("AGENT_RELAY_DIR") or os.path.expanduser("~/.agent-relay")
+    return os.path.join(base, CONFIG_NOMBRE)
+
+
+def _aviso_config(ruta: str, motivo: str, nombre: str = "gate_concurrencia",
+                  valor=gate_concurrencia) -> None:
+    try:
+        print(f"[bloqueo] {ruta}: {motivo}; {nombre} = {valor}", file=sys.stderr)
+    except OSError:
+        pass
+
+
+def _topes_config(ruta: str, nombre: str, valor):
+    """La tabla [topes] de config.toml, o None si no aplica; nunca lanza.
+
+    Unico lector del config de máquina: lo comparten los topes del gate
+    (GATE-CONCURRENCIA-3 y ENTREGA-SIN-INANICION).
+    """
+    try:
+        with open(ruta, "rb") as f:
+            datos = tomllib.load(f)
+    except FileNotFoundError:
+        return None
+    except (OSError, tomllib.TOMLDecodeError) as exc:
+        _aviso_config(ruta, f"config.toml ilegible ({exc})", nombre, valor)
+        return None
+    topes = datos.get("topes")
+    if topes is None:
+        return None
+    if not isinstance(topes, dict):
+        _aviso_config(ruta, "[topes] no es una tabla", nombre, valor)
+        return None
+    return topes
+
+
+def gate_concurrencia_efectiva() -> int:
+    """Suites del gate: `[topes].gate_concurrencia` de config.toml, o el default.
+
+    Relee el archivo en cada llamada (sin caché), así que cambiar el config se
+    ve en el próximo reclamo sin reiniciar. Nunca lanza: sin archivo rige el
+    default `gate_concurrencia`; si está roto o el valor no es un entero >= 1,
+    avisa por stderr y usa el default.
+    """
+    ruta = ruta_config()
+    topes = _topes_config(ruta, "gate_concurrencia", gate_concurrencia)
+    if topes is None:
+        return gate_concurrencia
+    valor = topes.get("gate_concurrencia")
+    if valor is None:
+        return gate_concurrencia
+    if isinstance(valor, bool) or not isinstance(valor, int) or valor < 1:
+        _aviso_config(ruta, f"gate_concurrencia inválido ({valor!r})")
+        return gate_concurrencia
+    return valor
+
+
+# ENTREGA-SIN-INANICION (dueño 2026-11-25, aceptó 10 min): una entrega en la
+# cola con más de esta espera sube al nivel de `registro`, para no inanirse
+# detrás de registros nuevos. Fuera de POR_DEFECTO por el mismo candado que
+# gate_concurrencia: ese dict es la lista literal que test_umbrales compara.
+gate_entrega_max_espera_s = 10 * SEG_POR_MIN
+
+
+def gate_entrega_max_espera_s_efectiva() -> float:
+    """Espera máxima de una entrega antes de subir de nivel, desde config.toml.
+
+    Mismo lector y misma regla que `gate_concurrencia_efectiva`: relee en cada
+    llamada; sin archivo o con valor inválido rige el default y avisa por
+    stderr. Acepta números >= 0 (`bool` no cuenta como número).
+    """
+    ruta = ruta_config()
+    topes = _topes_config(ruta, "gate_entrega_max_espera_s",
+                          gate_entrega_max_espera_s)
+    if topes is None:
+        return gate_entrega_max_espera_s
+    valor = topes.get("gate_entrega_max_espera_s")
+    if valor is None:
+        return gate_entrega_max_espera_s
+    if isinstance(valor, bool) or not isinstance(valor, (int, float)) or valor < 0:
+        _aviso_config(ruta, f"gate_entrega_max_espera_s inválido ({valor!r})",
+                      "gate_entrega_max_espera_s", gate_entrega_max_espera_s)
+        return gate_entrega_max_espera_s
+    return valor
+
+
+def entrega_sube_a_registro(pedido: dict) -> bool:
+    """ENTREGA-SIN-INANICION: ¿esta entrega ya esperó más que el umbral?"""
+    return (pedido.get("tipo") == "entrega" and time.time()
+            - pedido.get("encolado_ts", time.time()) > gate_entrega_max_espera_s_efectiva())
 
 # CUPO-MAQUINA (dueño 2026-11-24): tope de devs vivos en la máquina, repartido
 # en partes justas entre los proyectos registrados (12/3 = 4). Fuera de
@@ -152,6 +284,18 @@ gate_incremental_max_frac = 0.5
 # reap. Fuera de POR_DEFECTO: ese dict es un candado global con la lista exacta
 # de defaults historicos y este umbral es nuevo. El mismo archivo lo lee wake.py.
 reap_alarma_s = 30
+
+# TICKET-PREVIO (mejora, OK dueno 2026-11-23): margen minimo (tope - lineas) para
+# que `lanzables` avise de un archivo de Files que ya casi no cabe. Fuera de
+# POR_DEFECTO por el mismo candado literal que reap_alarma_s; lo lee lanzables.
+margen_alerta = 25
+
+# PULSO-DEVUELTAS (enmienda del PO 2026-11-25, M-1145): ventana de ±30 min
+# para decidir si un test fallido en el rojo de otro ticket dentro de ese
+# margen hace infra los dos rojos. Fuera de POR_DEFECTO por el mismo candado
+# que reap_alarma_s: ese dict es la lista literal que test_umbrales compara
+# completa. Lo lee `pulso._es_infra` en cada clasificación (no como literal).
+rojo_infra_ventana_s = 30 * 60
 
 # CUOTA-AGOTADA (ticket aprobado 2026-11-21): si el mensaje del proveedor no
 # trae hora de reanudación, se pausa el harness este número de minutos. Vive
@@ -178,6 +322,24 @@ LINEA_QUIETA_MIN = 30
 # LINEA_QUIETA_MIN: ese dict es un candado global con la lista exacta de
 # defaults historicos y test_umbrales lo compara literal. Lo lee `lanzar`.
 lanzar_auto_por_tick = 1
+
+# TICK-PLAZO (dueño M-929, OK al plazo duro 2026-11-26): plazo duro de un tick
+# del lanzador. VALOR PROPUESTO por el dev, no definitivo: el dueño decide antes
+# del merge. Medición estable (ver reports/TICK-PLAZO.md): el incidente duró
+# 46 min = 2760 s (ticket), la lectura de DB ya está acotada a 60 s
+# (`PLAZO_DB_S`) y el límite del CLI es 300 s (`_LIMITE_CLI_S`). 180 s = 3 × el
+# plazo de DB, por debajo del límite del CLI y 1/15 del incidente: deja holgura
+# para un tick lento sin repetir el bloqueo de 46 min.
+# Fuera de POR_DEFECTO por el mismo candado que lanzar_auto_por_tick.
+tick_plazo_s = 180
+
+# TICK-PLAZO (alcance 1): tope de una lectura JSON del tick, tanto por línea
+# individual como por la cola en bytes del `.lanzar/log` que lee `_reap_failed`.
+# El log real crece sin cota (673 KB / 775 líneas el 2026-11-26) y cada línea se
+# parseaba con `json.loads` en un bucle (`_json.scanner_call`). Solo importan las
+# entradas recientes, así que se lee la cola y se descarta cualquier línea mayor
+# que el tope. Fuera de POR_DEFECTO por el mismo candado que tick_plazo_s.
+tick_json_max_bytes = 256 * 1024
 
 # Defaults for improvement-cycle snapshots; keep operational thresholds intact.
 MEJORA_POR_DEFECTO = {"intervalo_h": 1, "n_minima": 5}
@@ -226,40 +388,130 @@ def _validar(datos, path: str) -> dict:
     return datos
 
 
-def leer(origen: str | None = None) -> dict:
-    """Umbrales efectivos: defaults + parcial del proyecto (copia fresca).
-
-    Nunca lanza: sin archivo rigen los defaults en silencio (es el estado
-    documentado); un archivo invalido o ilegible avisa en voz alta por
-    stderr (con marca `[bloqueo]`, para que llegue al PO) y tambien cae a
-    los defaults, para que un json roto no tumbe los wakes en segundo plano.
-    """
-    path = ruta(origen)
-    if path is None:
-        return dict(POR_DEFECTO)
+def _aviso(ruta: str, motivo: str) -> None:
     try:
-        mtime = os.path.getmtime(path)
+        print(f"[bloqueo] {ruta}: {motivo}; rigen los defaults", file=sys.stderr)
     except OSError:
-        return dict(POR_DEFECTO)
-    cached = _CACHE.get(path)
-    if cached is not None and cached[0] == mtime:
-        return dict(cached[1])
-    try:
-        with open(path, encoding="utf-8") as f:
-            datos = _validar(json.load(f), path)
-    except (OSError, ValueError) as exc:
-        try:
-            print(f"[bloqueo] {path}: umbrales invalidos ({exc}); "
-                  f"rigen los defaults", file=sys.stderr)
-        except OSError:
-            pass
-        return dict(POR_DEFECTO)
+        pass
+
+
+def _repo_de(origen: str | None) -> str | None:
+    """Directorio del proyecto cuya config consulta `contrato.leer`.
+
+    Sube desde `origen` (repo, gestion o buzon) hasta encontrar la config que
+    decide `contrato.ruta`. Solo comprueba existencia: ningun modulo abre el
+    toml fuera de `contrato.py`.
+    """
+    if origen is None:
+        return None
+    o = os.path.abspath(origen)
+    nivel = os.path.dirname(o) if os.path.isfile(o) else o
+    for _ in range(6):
+        if contrato.ruta(nivel) is not None:
+            return nivel
+        superior = os.path.dirname(nivel)
+        if superior == nivel:
+            break
+        nivel = superior
+    return None
+
+
+def leer(origen: str | None = None) -> dict:
+    """Umbrales efectivos: defaults + parcial heredado + `[topes]` del config.
+
+    Nunca lanza: sin archivo rigen los defaults en silencio; un archivo invalido
+    o ilegible avisa en voz alta por stderr (marca `[bloqueo]`) y cae a los
+    defaults, para que un config roto no tumbe los wakes en segundo plano.
+    El toml lo abre solo `dw.contrato.leer`; aqui se valida su tabla `[topes]`.
+    """
     merged = dict(POR_DEFECTO)
-    merged.update(datos)
-    _CACHE[path] = (mtime, merged)
+    # Parcial heredado: sigue vigente para no cambiar conducta fuera del cambio
+    # de fuente. El toml manda si ambos definen la misma clave.
+    path = ruta(origen)
+    if path is not None:
+        try:
+            mtime = os.path.getmtime(path)
+            cached = _CACHE.get(path)
+            if cached is not None and cached[0] == mtime:
+                merged.update(cached[1])
+            else:
+                with open(path, encoding="utf-8") as f:
+                    datos = _validar(json.load(f), path)
+                merged.update(datos)
+                _CACHE[path] = (mtime, datos)
+        except (OSError, ValueError) as exc:
+            _aviso(path, f"umbrales invalidos ({exc})")
+    # Fuente nueva: `[topes]` de `.agent-relay/proyecto.toml`, leida por
+    # contrato.leer (unico modulo que abre el toml).
+    repo = _repo_de(origen)
+    if repo is not None:
+        cfg = contrato.leer(repo)
+        topes = cfg.get(TABLA_TOPES) if isinstance(cfg, dict) else None
+        if topes is not None:
+            if not isinstance(topes, dict):
+                _aviso(contrato.RUTA_CONFIG, "[topes] debe ser una tabla")
+            else:
+                try:
+                    datos = _validar(topes, contrato.RUTA_CONFIG)
+                except ValueError as exc:
+                    _aviso(contrato.RUTA_CONFIG, f"topes invalidos ({exc})")
+                else:
+                    merged.update(datos)
     return dict(merged)
 
 
 def ahora_ms() -> int:
     """Ahora en ms de epoch (la unidad que comparan recent/job)."""
     return int(time.time() * MS_POR_SEG)
+
+
+# PANEL-ESTILO (decisión del dueño 2026-11-25, recalibrada con siete días de
+# datos): tabla única del semáforo del panel. Vive fuera de POR_DEFECTO por el
+# mismo candado que `gate_concurrencia`: ese dict es la lista literal que
+# `test_umbrales` compara completa. `panel.py` no lleva ningún número de
+# umbral; todos los límites se leen de aquí con `nivel(clave, valor)`.
+#
+# `sentido="menor"`: bueno si valor <= bueno, regular si <= regular, malo si no.
+# `sentido="mayor"`: bueno si valor >= bueno, regular si >= regular, malo si no.
+# Las unidades son las de la tabla de la propuesta: carga por núcleo, porcentaje
+# de memoria disponible, minutos en los gate y en la duración de sesión,
+# millones de tokens por entrega y porcentaje de caché.
+SEMAFORO: dict[str, dict] = {
+    "carga":           {"bueno": 0.75, "regular": 1.5,  "sentido": "menor"},
+    "memoria":         {"bueno": 45,   "regular": 25,   "sentido": "mayor"},
+    "gate_espera_p50": {"bueno": 1,    "regular": 3,    "sentido": "menor"},
+    "gate_espera_p90": {"bueno": 3,    "regular": 10,   "sentido": "menor"},
+    "gate_dura_p50":   {"bueno": 3,    "regular": 5,    "sentido": "menor"},
+    "gate_dura_p90":   {"bueno": 5,    "regular": 10,   "sentido": "menor"},
+    "flaky":           {"bueno": 0,    "regular": 2,    "sentido": "menor"},
+    "primera_pasada":  {"bueno": 70,   "regular": 50,   "sentido": "mayor"},
+    "dur_sesion_p50":  {"bueno": 12,   "regular": 20,   "sentido": "menor"},
+    "tok_entrega_p50": {"bueno": 5,    "regular": 10,   "sentido": "menor"},
+    "cache":           {"bueno": 95,   "regular": 90,   "sentido": "mayor"},
+    # atasco: el umbral real vive en `dp_atasco_min` / `LINEA_QUIETA_MIN` (no
+    # se crea uno nuevo). `valor` es la razón minutos/umbral: <= 1 sin alerta,
+    # > 1 sobre el umbral, > 2 sobre el doble. No se lee config aquí.
+    "atasco":          {"bueno": 1,    "regular": 2,    "sentido": "menor"},
+    "cpu_panel":       {"bueno": 50,   "regular": 100,  "sentido": "menor"},
+}
+
+BUENO, REGULAR, MALO, CIEGO = "bueno", "regular", "malo", "ciego"
+
+
+def nivel(clave: str, valor) -> str:
+    """Nivel del semáforo para un valor ya en las unidades de `SEMAFORO`.
+
+    Sin dato (None, bool) da `ciego`: falta de dato no es dato malo. Quien
+    consume el JSON puede llamar a esta función; el nivel no va en `--json`.
+    """
+    if valor is None or isinstance(valor, bool) or not isinstance(valor, (int, float)):
+        return CIEGO
+    regla = SEMAFORO[clave]
+    bueno, regular = regla["bueno"], regla["regular"]
+    if regla["sentido"] == "mayor":
+        if valor >= bueno:
+            return BUENO
+        return REGULAR if valor >= regular else MALO
+    if valor <= bueno:
+        return BUENO
+    return REGULAR if valor <= regular else MALO

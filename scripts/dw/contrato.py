@@ -1,0 +1,279 @@
+"""Contrato del gate: capacidades, su estado en .scrum.toml y qué se pierde.
+
+F0 del plan núcleo-testing; F3 (ROJO-POR-CONTRATO) lo hace lector único de
+`rojo`/`tests_glob` y juez de «qué es un test». El bloqueo de D3 llega en
+GATE-NUCLEO. Sin importar gate al cargar: el módulo corre directo por ruta.
+
+Los estados siguen el vocabulario de harness.py: `declarada` (la clave está),
+`pendiente` (con ticket) y `no-soporta` (con motivo en `[gate_sin]`).
+"""
+from __future__ import annotations
+
+import fnmatch
+import os
+import re
+import shlex
+import sys
+import tomllib
+from pathlib import Path
+
+# Capacidad -> clave(s) en .scrum.toml. `rojo` necesita el comando y el glob
+# de selección; es la única capacidad con dos claves (plan, sección 2.1).
+CAPACIDADES = {
+    "completa": ("gate",),
+    "resultados": ("junit",),
+    "afectados": ("gate_entrega",),
+    "compartidos": ("compartidos",),
+    "rojo": ("rojo", "tests_glob"),
+}
+
+# Ticket que entrega cada capacidad. `pendiente` siempre lleva ticket, igual
+# que en harness.estado_pendiente().
+PENDIENTES = {
+    "completa": "GATE-NUCLEO",
+    "resultados": "GATE-RESULTADO-UNICO",
+    "afectados": "GATE-FAIL-FAST",
+    "compartidos": "GATE-FAIL-FAST",
+    "rojo": "ROJO-POR-CONTRATO",
+}
+
+# Qué deja de verificarse sin la capacidad (columna «Sin ella» del plan).
+SIN = {
+    "completa": "no hay veredicto ni fases cronometradas: configuración inválida",
+    "resultados": "sin conteo, sin fallos con nombre, sin suite vacía, sin tiempos ni NO-REPITE",
+    "afectados": "entrega y regate corren la suite completa",
+    "compartidos": "nadie fuerza suite completa ni regate en el merge",
+    "rojo": "el rojo sin el fix no corre",
+}
+
+TABLA_RENUNCIA = "gate_sin"
+TABLA_PROYECTO = "project"  # JUNIT-TABLA: tabla, no clave; sus claves valen como si fueran raíz
+# Enmienda 19:4x: único archivo de configuración y único lugar que lo abre.
+RUTA_CONFIG = ".agent-relay/proyecto.toml"
+RUTA_RESERVA = ".scrum.toml"
+NOMBRES = (RUTA_CONFIG, RUTA_RESERVA)
+# R6: el aviso de reserva sale una vez por proceso, no en cada lectura (el log
+# del fondo se llenaba con una línea por llamada a `leer`).
+_RESERVA_AVISADA: set[str] = set()
+# VEREDICTO-UN-JUEZ: claves que una capacidad acepta sin exigirlas para quedar declarada.
+OPCIONALES = {"resultados": ("fallos_conocidos",)}
+
+CLAVES = frozenset(c for grupo in (CAPACIDADES, OPCIONALES) for claves in grupo.values() for c in claves)
+
+# ROJO-POR-CONTRATO: un solo valor por defecto para «qué es un test». Cubre los
+# patrones que antes estaban repetidos en gate.ES_TEST y candados.TEST_PATH.
+TESTS_GLOB_DEFAULT = (
+    "*/tests/*,tests/*,*/test/*,test/*,*/__tests__/*,__tests__/*,"
+    "*/spec/*,spec/*,*/test_*,test_*,*_test.*,*.test.*,*.spec.*,*Test.java,*_spec.rb"
+)
+# Proyección del mismo default para lectores que aún no pasan proyecto: no es
+# una segunda lista, sale de TESTS_GLOB_DEFAULT (candados y gate la comparten).
+ES_TEST = re.compile("|".join(fnmatch.translate(g) for g in TESTS_GLOB_DEFAULT.split(",")))
+
+
+def ruta(proyecto):
+    """Archivo de configuración vigente, o None si no hay ninguno.
+
+    El nombre del archivo (y el de la reserva) se decide solo aquí: nadie más
+    conoce `.scrum.toml` como fuente de configuración del proyecto.
+    """
+    for nombre in NOMBRES:
+        candidato = os.path.join(proyecto, nombre)
+        if os.path.isfile(candidato):
+            return candidato
+    return None
+
+
+def _fusionar(base: dict, nuevo: dict) -> dict:
+    """`nuevo` manda por clave; donde ambos son tablas, se fusionan en profundidad."""
+    salida = dict(base)
+    for clave, valor in nuevo.items():
+        if isinstance(valor, dict) and isinstance(salida.get(clave), dict):
+            salida[clave] = _fusionar(salida[clave], valor)
+        else:
+            salida[clave] = valor
+    return salida
+
+
+def leer(proyecto):
+    """Único lugar que abre la configuración. Sin archivos o TOML roto: vacío.
+
+    Se leen AMBOS: `RUTA_CONFIG` manda por clave y `RUTA_RESERVA` rellena las
+    que falten (R6, M-4288). `[project]` se aplana en cada uno antes de fusionar
+    (JUNIT-TABLA), así una clave de la reserva bajo `[project]` no se pierde
+    aunque el otro archivo traiga `[project]`. El aviso de reserva sale solo si
+    no hay config y una sola vez por proceso.
+    """
+    leidos = {}
+    for nombre in NOMBRES:
+        camino = os.path.join(proyecto, nombre)
+        try:
+            with open(camino, "rb") as f:
+                actual = tomllib.load(f)
+        except (OSError, tomllib.TOMLDecodeError):
+            continue
+        tabla = actual.get(TABLA_PROYECTO)
+        leidos[nombre] = {**tabla, **actual} if isinstance(tabla, dict) else actual
+    config = leidos.get(RUTA_CONFIG)
+    reserva = leidos.get(RUTA_RESERVA)
+    if config is None:
+        if reserva is not None:
+            clave = os.path.abspath(os.path.join(proyecto, RUTA_RESERVA))
+            if clave not in _RESERVA_AVISADA:
+                _RESERVA_AVISADA.add(clave)
+                print(f"[aviso] {RUTA_CONFIG} (antes .agent-relay/config.toml) no existe; "
+                      f"leyendo {RUTA_RESERVA} ({clave}).", file=sys.stderr)
+        return reserva or {}
+    return _fusionar(reserva or {}, config)
+
+
+def estado_declarada(valores):
+    return {"estado": "declarada", "valores": valores}
+
+
+def estado_pendiente(ticket):
+    return {"estado": "pendiente", "ticket": ticket}
+
+
+def estado_no_soporta(motivo):
+    return {"estado": "no-soporta", "motivo": motivo}
+
+
+def matriz(proyecto):
+    """Estado de cada capacidad para un proyecto. La renuncia explícita gana."""
+    datos = leer(proyecto)
+    sin = datos.get(TABLA_RENUNCIA, {}) or {}
+    estados = {}
+    for capacidad, claves in CAPACIDADES.items():
+        if capacidad in sin:
+            estados[capacidad] = estado_no_soporta(sin[capacidad])
+        elif all(c in datos for c in claves):
+            estados[capacidad] = estado_declarada({c: datos[c] for c in claves + OPCIONALES.get(capacidad, ())
+                                                   if c in datos})
+        else:
+            estados[capacidad] = estado_pendiente(PENDIENTES[capacidad])
+    return estados
+
+
+def junit(proyecto):
+    """Ruta relativa del JUnit declarado, o None si la capacidad no está declarada.
+
+    Reemplaza al lector de `gestion.py`: una ruta absoluta o con `..` es un
+    error de configuración (el reporte debe vivir dentro del árbol del gate).
+    """
+    registro = matriz(proyecto)["resultados"]
+    if registro["estado"] != "declarada":
+        return None
+    valor = registro["valores"].get("junit")
+    if valor and (os.path.isabs(valor) or ".." in valor.split("/")):
+        raise ValueError(f"junit debe ser relativo dentro del árbol del gate: {valor!r}")
+    return valor or None
+
+
+def fallos_conocidos(proyecto):
+    """Ruta relativa de la lista de fallos conocidos (capacidad `resultados`), o None."""
+    registro = matriz(proyecto)["resultados"]
+    valor = registro.get("valores", {}).get("fallos_conocidos")
+    if valor and (os.path.isabs(valor) or ".." in valor.split("/")):
+        raise ValueError(f"fallos_conocidos debe ser relativo dentro del árbol del gate: {valor!r}")
+    return valor or None
+
+
+def gate_entrega(proyecto):
+    """Comando de selección de la entrega (`gate_entrega = "<cmd>"`), o None.
+
+    GATE-FAIL-FAST enmienda 2: única lectura de la clave nueva en el núcleo.
+    """
+    registro = matriz(proyecto)["afectados"]
+    if registro["estado"] != "declarada":
+        return None
+    return registro["valores"].get("gate_entrega") or None
+
+
+def compartidos(proyecto):
+    """Globs declarados que fuerzan suite completa y regate; sin valor oculto.
+
+    GATE-FAIL-FAST enmienda 2: reemplaza a la constante `COMPARTIDOS` de
+    `dw/gate.py`. Un proyecto que no declara la clave no tiene compartidos.
+    """
+    return set(leer(proyecto).get("compartidos") or ())
+
+
+def rojo(proyecto):
+    """Comando `rojo = "<cmd> {tests}"`, o None si no está declarado o se renunció.
+
+    Con renuncia en `[gate_sin]` no se corre el rojo (la fila lleva `sin:
+    ["rojo"]`, punto 4). Sin clave rige el default de hoy, que arma `comando_rojo`.
+    """
+    if matriz(proyecto)["rojo"]["estado"] == "no-soporta":
+        return None
+    return leer(proyecto).get("rojo") or None
+
+
+def tests_glob(proyecto):
+    """Patrones de test separados por coma; uno solo por defecto (los de hoy)."""
+    return leer(proyecto).get("tests_glob") or TESTS_GLOB_DEFAULT
+
+
+def es_test(proyecto, ruta):
+    """Único juez de «qué es un test»: lo usan gate y candados."""
+    return any(fnmatch.fnmatch(ruta, g.strip())
+               for g in tests_glob(proyecto).split(",") if g.strip())
+
+
+def comando_rojo(proyecto, rutas):
+    """(comando, extra_env, tests) del rojo acotado; un solo punto de decisión.
+
+    Con `rojo` declarado manda la plantilla: el proyecto decide cómo pasar de
+    rutas a módulos (en agent-relay lo hace `adapters/gate/python_unittest.py`).
+    Sin la clave sigue el default del punto 4 hasta que GATE-NUCLEO active D3.
+    """
+    rutas = sorted(p for p in rutas if es_test(proyecto, p))
+    plantilla = rojo(proyecto)
+    if plantilla is not None:
+        prueba = " ".join(shlex.quote(p) for p in rutas)
+        return plantilla.replace("{tests}", prueba), None, list(rutas)
+    from . import gate
+    import gestion
+    comando_gate = gestion.gate(proyecto)
+    forma = gate._forma_descubrimiento(comando_gate)
+    modulos = sorted(p[:-3].replace("/", ".") for p in rutas if p.endswith(".py"))
+    pys = [r for r in rutas if r.endswith(".py")]
+    if forma is not None:
+        dirdesc = forma[2]
+        pref = "" if dirdesc in (".", "./") else dirdesc.rstrip("/") + "/"
+        if pys and all(r.startswith(pref) and "/" not in r[len(pref):] for r in pys):
+            stems = sorted(Path(r).stem for r in pys)
+            reescrito = gate._comando_incremental(comando_gate, stems)
+            if reescrito is not None:
+                argv, dd = reescrito
+                anterior = os.environ.get("PYTHONPATH", "")
+                partes = [p for p in anterior.split(os.pathsep) if p and p != dd]
+                extra = {"PYTHONPATH": os.pathsep.join([dd] + partes)}
+                return shlex.join(argv), extra, stems
+    return "python3 -m unittest " + " ".join(modulos), None, modulos
+
+
+def _detalle(registro):
+    estado = registro["estado"]
+    if estado == "pendiente":
+        return f"no declarada; ticket {registro['ticket']}"
+    if estado == "no-soporta":
+        return f"no soportada; motivo: {registro['motivo']}"
+    return "declarada; " + ", ".join(f"{k}={v!r}" for k, v in registro["valores"].items())
+
+
+def main(argv=None):
+    proyecto = (list(sys.argv[1:]) if argv is None else list(argv)) or ["."]
+    proyecto = proyecto[0]
+    print(f"Capacidades del gate · {os.path.abspath(proyecto)}")
+    estados = matriz(proyecto)
+    for capacidad in CAPACIDADES:
+        registro = estados[capacidad]
+        print(f"{capacidad:12} {registro['estado']:12} {_detalle(registro)}")
+        print(f"{'':12} {'':12} sin ella: {SIN[capacidad]}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

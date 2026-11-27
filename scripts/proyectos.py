@@ -12,13 +12,18 @@ Solo stdlib. Todo lo que toca la máquina real (`agentes`, `ejecuta`,
 """
 from __future__ import annotations
 
+import contextlib
+import datetime
 import glob
 import json
 import os
+import plistlib
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
+from xml.sax.saxutils import escape
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import umbrales  # noqa: E402
@@ -53,19 +58,51 @@ def ruta_estado(casa: str | None = None) -> str:
     return os.path.join(base(casa), ESTADO)
 
 
-def leer(casa: str | None = None) -> dict:
-    """{repo_abs: {"repo": ..., "gestion": ...}} del registro, o {}."""
+def _es_temporal(ruta: str) -> bool:
+    """¿Vive `ruta` en el temporal del sistema (carpeta de tests)?
+
+    Los temporales de `tempfile` y los de `/tmp` son los que la suite crea y
+    olvida; son exactamente los que inchaban el registro real (REGISTRO-SIN-
+    TEMPORALES). Se compara por realpath para no confundir `/tmp` con su
+    destino real en macOS (`/private/tmp`).
+    """
+    real = os.path.realpath(os.path.abspath(ruta))
+    temporales = {os.path.realpath(tempfile.gettempdir()),
+                  os.path.realpath("/tmp")}
+    for temporal in temporales:
+        try:
+            if os.path.commonpath([real, temporal]) == temporal:
+                return True
+        except ValueError:
+            continue
+    return False
+
+
+def _es_registro_real(casa: str | None = None) -> bool:
+    """¿Apunta `casa` al registro real del dueño (`~/.agent-relay`)?"""
+    destino = os.path.realpath(os.path.dirname(ruta(casa)))
+    return destino == os.path.realpath(os.path.expanduser("~/.agent-relay"))
+
+
+def _secciones(casa: str | None = None) -> tuple[dict, set]:
+    """(proyectos, gestiones pausadas) del registro. Un solo lector del toml."""
     try:
         with open(ruta(casa), encoding="utf-8") as f:
             texto = f.read()
     except OSError:
-        return {}
-    out: dict = {}
+        return {}, set()
+    proyectos: dict = {}
+    pausadas: set = set()
     actual: dict | None = None
+    seccion = ""
     for linea in texto.splitlines():
         s = linea.strip()
-        if s == "[[proyecto]]":
+        if s in ("[[proyecto]]", "[[pausado]]"):
             actual = {}
+            seccion = s
+            continue
+        if s.startswith("[[") and s.endswith("]]"):
+            actual, seccion = None, ""
             continue
         if actual is None or "=" not in s or s.startswith("#"):
             continue
@@ -73,12 +110,27 @@ def leer(casa: str | None = None) -> dict:
         valor = valor.strip().strip("\"'")
         if clave.strip() in ("repo", "gestion") and valor:
             actual[clave.strip()] = valor
-        if set(actual) == {"repo", "gestion"}:
-            out[os.path.abspath(actual["repo"])] = dict(actual)
+        if seccion == "[[proyecto]]" and set(actual) == {"repo", "gestion"}:
+            proyectos[os.path.abspath(actual["repo"])] = dict(actual)
             actual = {}
-    if actual and set(actual) == {"repo", "gestion"}:
-        out.setdefault(os.path.abspath(actual["repo"]), dict(actual))
-    return out
+        elif seccion == "[[pausado]]" and "gestion" in actual:
+            pausadas.add(os.path.abspath(actual["gestion"]))
+            actual = {}
+    if actual and seccion == "[[proyecto]]" and set(actual) == {"repo", "gestion"}:
+        proyectos.setdefault(os.path.abspath(actual["repo"]), dict(actual))
+    elif actual and seccion == "[[pausado]]" and "gestion" in actual:
+        pausadas.add(os.path.abspath(actual["gestion"]))
+    return proyectos, pausadas
+
+
+def leer(casa: str | None = None) -> dict:
+    """{repo_abs: {"repo": ..., "gestion": ...}} del registro, o {}."""
+    return _secciones(casa)[0]
+
+
+def pausados(casa: str | None = None) -> set:
+    """Gestiones `[[pausado]]`: el fondo no las barre y `check` no las lista."""
+    return _secciones(casa)[1]
 
 
 def _gestion_de(repo: str) -> str:
@@ -96,12 +148,16 @@ def registrar(repo: str, gestion: str | None = None,
     Sin gestión explícita se resuelve la que el repo declara; si no
     declara ninguna, el registro queda pendiente de ella pero el repo
     igual entra (el fondo lo salta con una línea hasta que declare).
+    El registro real no acepta carpetas temporales: `relay init` desde un
+    test no deja entradas. Un `casa` explícito (doble de los candados) sí.
     """
     repo = os.path.realpath(os.path.abspath(repo))
     if gestion is None:
         gestion = _gestion_de(repo)
     else:
         gestion = os.path.realpath(os.path.abspath(gestion))
+    if _es_registro_real(casa) and (_es_temporal(repo) or _es_temporal(gestion)):
+        return repo
     regs = leer(casa)
     regs[repo] = {"repo": repo, "gestion": gestion}
     destino = ruta(casa)
@@ -140,14 +196,73 @@ def gestiones(casa: str | None = None) -> list:
 
     El fondo drena la cola del gate de cada gestion registrada; la gestion es
     la del registro, no se deduce del repo. Best-effort: una gestion que no
-    existe se salta sin ruido (no hay cola que drenar ahi).
+    existe se salta sin ruido (no hay cola que drenar ahi). En el registro
+    real se saltan las entradas cuyo repo es temporal (las que deja la
+    suite): no deben repartir el cupo del lanzador. El temporal se mira en
+    el repo, no en la gestion: la gestion viva del worktree del gate tambien
+    vive bajo TMPDIR y si se filtrara por su ruta se perderia del cupo.
     """
+    real = _es_registro_real(casa)
     vistas = set()
     for entry in lista(casa):
         gestion = entry.get("gestion")
-        if gestion and os.path.isdir(gestion):
-            vistas.add(os.path.realpath(gestion))
+        if not gestion or not os.path.isdir(gestion):
+            continue
+        if real and _es_temporal(entry.get("repo", "")):
+            continue
+        vistas.add(os.path.realpath(gestion))
     return sorted(vistas)
+
+
+def _repo_de(gestion: str, raiz: str) -> str:
+    """Repo que declara `gestion` en su `.scrum.toml`, o la propia gestion."""
+    import gestion as g
+    for config in sorted(glob.glob(os.path.join(raiz, "*", ".scrum.toml"))):
+        repo = os.path.dirname(config)
+        declarada = g._from_file(repo)
+        if (declarada and os.path.realpath(os.path.join(repo, declarada))
+                == os.path.realpath(gestion)):
+            return os.path.realpath(repo)
+    return gestion
+
+
+def sin_registro(root: str, hoy=None, raiz: str | None = None,
+                 casa: str | None = None) -> list[str]:
+    """Gestiones de la maquina con correo viejo sin leer y sin registrar.
+
+    Descubre por `.sesiones/carga.jsonl`, el dato que el plugin ya escribe en
+    cada gestion que toca: no agrega lista nueva. `root` es un buzón
+    `<gestion>/inbox` y `raiz` (su directorio padre) es doble para candados.
+    Omite registradas y `[[pausado]]`. Solo lee: no registra nada.
+    """
+    import inbox
+    hoy = hoy or datetime.datetime.now().astimezone()
+    raiz = raiz or os.path.dirname(os.path.dirname(os.path.abspath(root)))
+    registradas = {os.path.realpath(e.get("gestion", "")) for e in lista(casa)}
+    excluidas = registradas | {os.path.realpath(p) for p in pausados(casa)}
+    flags = []
+    for ruta in sorted(glob.glob(os.path.join(raiz, "*", ".sesiones", "carga.jsonl"))):
+        gestion = os.path.dirname(os.path.dirname(ruta))
+        if os.path.realpath(gestion) in excluidas:
+            continue
+        buzon = os.path.join(gestion, "inbox")
+        if not os.path.isdir(buzon):
+            continue
+        viejo = None
+        for pm in inbox.mailboxes(buzon):
+            for m in inbox.messages(buzon, pm):
+                if not m.unread:
+                    continue
+                horas = inbox.age_hours(m.sent, hoy)
+                if horas is not None and horas * 60 > umbrales.LINEA_QUIETA_MIN:
+                    viejo = horas if viejo is None else max(viejo, horas)
+        if viejo is None:
+            continue
+        repo = _repo_de(gestion, raiz)
+        flags.append(
+            f"sin registro: {gestion}: correo sin leer hace {viejo:.0f} h; "
+            f'[[proyecto]] repo = "{repo}" gestion = "{gestion}"')
+    return flags
 
 
 def path_launchd(path: str | None = None) -> str:
@@ -164,12 +279,21 @@ def path_launchd(path: str | None = None) -> str:
         if entry and os.path.isdir(entry))
 
 
-def bloque_path(path: str | None = None) -> str:
-    """Bloque `EnvironmentVariables` del plist. Único `<key>PATH</key>` del árbol."""
+def bloque_path(path: str | None = None, entorno: dict | None = None) -> str:
+    """Bloque `EnvironmentVariables` del plist. Único `<key>PATH</key>` del árbol.
+
+    `entorno` son las variables del plist anterior (p. ej. SCRUM_SELF_HOSTED):
+    se conservan; PATH se rearma con el de quien instala (FONDO-PATH).
+    """
+    conservadas = "".join(
+        f"\t\t<key>{escape(str(clave))}</key>\n"
+        f"\t\t<string>{escape(str(valor))}</string>\n"
+        for clave, valor in sorted((entorno or {}).items()) if clave != "PATH")
     return ("\t<key>EnvironmentVariables</key>\n"
             "\t<dict>\n"
             "\t\t<key>PATH</key>\n"
             f"\t\t<string>{path_launchd(path)}</string>\n"
+            + conservadas +
             "\t</dict>")
 
 
@@ -185,16 +309,17 @@ def aviso_path_incompleto(path: str | None = None) -> str:
 
 
 def texto_plist_fondo(python: str | None = None, barrido_py: str | None = None,
-                      casa: str | None = None) -> str:
+                      casa: str | None = None, entorno: dict | None = None) -> str:
     """Texto del plist del job único: `barrido.py --fondo` cada 120 s.
 
-    Puro (sin escribir ni cargar nada). `casa` es doble para los candados.
+    Puro (sin escribir ni cargar nada). `casa` y `entorno` son dobles para
+    los candados; `entorno` conserva las variables del plist anterior.
     """
     casa = casa or os.path.expanduser("~")
     barrido_py = barrido_py or os.path.abspath(
         os.path.join(os.path.dirname(__file__), "barrido.py"))
     python = python or sys.executable
-    bloque = bloque_path()
+    bloque = bloque_path(entorno=entorno)
     return f"""<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -223,6 +348,45 @@ def texto_plist_fondo(python: str | None = None, barrido_py: str | None = None,
 """
 
 
+def _entorno_plist_anterior(destino: str) -> dict:
+    """Variables del plist anterior; {} si no hay plist o no se puede leer."""
+    try:
+        with open(destino, "rb") as f:
+            datos = plistlib.load(f)
+    except Exception:
+        return {}
+    if not isinstance(datos, dict):
+        return {}
+    entorno = datos.get("EnvironmentVariables")
+    return dict(entorno) if isinstance(entorno, dict) else {}
+
+
+def _exige_barrido_de_skill(agentes: str) -> None:
+    """Fail-closed: el plist real solo puede apuntar al barrido de la skill.
+
+    Un `agentes` distinto del `~/Library/LaunchAgents` es un doble: no se
+    escribe el plist real y se respeta. Si es el real, `barrido.py` debe vivir
+    dentro de la skill instalada (la ruta canónica de `install.py`), nunca en
+    un worktree, un test o un checkout de desarrollo.
+    """
+    real = os.path.realpath(os.path.expanduser("~/Library/LaunchAgents"))
+    if os.path.realpath(agentes) != real:
+        return
+    barrido = os.path.realpath(os.path.abspath(
+        os.path.join(os.path.dirname(__file__), "barrido.py")))
+    import install
+    skill = os.path.realpath(str(install.skill_dir()))
+    try:
+        dentro = os.path.commonpath([barrido, skill]) == skill
+    except ValueError:
+        dentro = False
+    if not dentro:
+        raise ValueError(
+            "fondo: rechazada la instalación del plist real "
+            f"{os.path.join(agentes, ETIQUETA_FONDO + '.plist')}: "
+            f"barrido.py={barrido} está fuera de la skill {skill}")
+
+
 def instala_fondo(agentes: str | None = None, ejecuta=None,
                   casa: str | None = None) -> str:
     """Deja el job único instalado y saca los jobs por proyecto.
@@ -230,20 +394,24 @@ def instala_fondo(agentes: str | None = None, ejecuta=None,
     Escribe el plist, lo carga con launchd y descarga + borra los
     `cl.jitdata.*.sweep` legacy (los 3 plists por proyecto salen).
     `agentes` y `ejecuta` son dobles para los candados. Devuelve el
-    destino del plist único.
+    destino del plist único. Con el `agentes` real, falla cerrado si el
+    barrido no sale de la skill instalada; conserva las EnvironmentVariables
+    del plist anterior.
     """
     if ejecuta is None:
         def ejecuta(argv):
             subprocess.run(argv, check=True)
     if agentes is None:
         agentes = os.path.expanduser("~/Library/LaunchAgents")
+    _exige_barrido_de_skill(agentes)
     aviso = aviso_path_incompleto()
     if aviso:
         print(aviso, file=sys.stderr)
     os.makedirs(agentes, exist_ok=True)
     destino = os.path.join(agentes, ETIQUETA_FONDO + ".plist")
+    entorno = _entorno_plist_anterior(destino)
     with open(destino, "w", encoding="utf-8") as f:
-        f.write(texto_plist_fondo(casa=casa))
+        f.write(texto_plist_fondo(casa=casa, entorno=entorno))
     for viejo in sorted(glob.glob(os.path.join(agentes, "cl.jitdata.*.sweep.plist"))):
         if os.path.abspath(viejo) == os.path.abspath(destino):
             continue
@@ -349,6 +517,26 @@ def sin_barrido(registrados=None, turno: int | None = None,
         if turno - ultima > n:
             out.append(repo)
     return sorted(out)
+
+
+def despertar_fondo(ejecuta=subprocess.run) -> None:
+    """GATE-AL-ENCOLAR: el fondo corre ya; `kickstart` sin -k no corta una pasada en curso."""
+    import gestion
+    if os.environ.get(gestion.TEST_REPO_ENV):  # la suite nunca despierta al fondo real
+        return
+    with contextlib.suppress(Exception):  # sin launchd (otra plataforma) queda la vuelta del job
+        ejecuta(["launchctl", "kickstart", f"gui/{os.getuid()}/{ETIQUETA_FONDO}"],
+                capture_output=True, timeout=10)
+
+
+def avisar_correo(root: str, buzon: str) -> None:
+    """SEND-DESPIERTA: marca «hay correo en <buzón>» (la que lee el fondo) y lo despierta ya."""
+    import barrido, gestion
+    if os.environ.get(gestion.TEST_REPO_ENV):  # la suite nunca despierta al fondo real
+        return
+    with contextlib.suppress(OSError):
+        open(os.path.join(root, barrido.MARCA_CORREO + buzon), "w").close()
+    despertar_fondo()
 
 
 def jobs_cargados(ejecuta=None) -> list:

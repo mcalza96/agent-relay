@@ -41,7 +41,20 @@ class Base(unittest.TestCase):
             "create table session_v2 (id text, parent_id text, title text, directory text,"
             " time_created int, time_updated int, model text);"
             "create table session_message (id text, session_id text, type text, seq int,"
-            " time_created int, time_updated int, data text);")
+            " time_created int, time_updated int, data text);"
+            # Esquema de producción (verificado en runtime): sin estos índices
+            # una consulta acotada también escalaría con la base y el candado
+            # mediría el fixture, no la forma de la consulta. `id` es PK en
+            # producción; aquí se declara como índice único equivalente.
+            "create unique index session_v2_id_idx on session_v2(id);"
+            "create unique index session_message_id_idx on session_message(id);"
+            "create index session_v2_parent_idx on session_v2(parent_id);"
+            "create unique index session_message_session_seq_idx on session_message(session_id, seq);"
+            "create index session_message_session_type_seq_idx"
+            " on session_message(session_id, type, seq);"
+            "create index session_message_session_time_created_id_idx"
+            " on session_message(session_id, time_created, id);"
+            "create index session_message_time_created_idx on session_message(time_created);")
         self.db.commit()
         self.seq = 0
 
@@ -122,6 +135,9 @@ def fila_esperada():
         "rol": "dev",
         "ticket": "T1",
         "buzon": "PM-a",
+        # PULSO-TOKENS (enmienda): sin registro de lanzamiento ni sesión PO/PM
+        # en el fixture, no hay dato de harness: null, nunca un nombre inventado.
+        "harness": None,
         "proyecto": "costos",
         "gen_ai.request.model": "m1",
         "inicio": archivo_sesiones._iso(T0),
@@ -249,16 +265,32 @@ class ArchivoPorSesion(Base):
         self.sesion("ses_ajena", None, "otra", "/r")
         for sid in ("ses_padre", "ses_a", "ses_hija", "ses_nieta", "ses_ajena"):
             self.usuario(sid, f"hola {sid}")
-        sql = []
-        self.db.set_trace_callback(sql.append)
-        datos = self.neutral("ses_a")
-        self.db.set_trace_callback(None)
+        # Reemplazo 1:1 del assert de texto (`" where " not in q.lower()`), que
+        # `where 1=1` burlaba. Mide el trabajo real de SQLite: archivar la misma
+        # familia debe costar las mismas instrucciones aunque crezcan las ajenas.
+        def medir():
+            contador = [0]
+
+            def progreso():
+                contador[0] += 1
+                return 0
+
+            self.db.set_progress_handler(progreso, 1)
+            try:
+                return self.neutral("ses_a"), contador[0]
+            finally:
+                self.db.set_progress_handler(None, 0)
+
+        datos, base = medir()
         self.assertEqual(datos["id"], "ses_a")
         self.assertEqual(sorted(h["id"] for h in datos["hijas"]), ["ses_hija", "ses_nieta"])
         self.assertEqual([p["id"] for p in datos["padres"]], ["ses_padre"])
         textos = json.dumps(datos, ensure_ascii=False)
         self.assertNotIn("ses_ajena", textos)
-        sin_filtro = [q for q in sql if q.lower().lstrip().startswith("select")
-                      and ("from session_v2" in q or "from session_message" in q)
-                      and " where " not in q.lower()]
-        self.assertEqual(sin_filtro, [])
+        for i in range(60):
+            self.sesion(f"ses_ajena{i}", None, "otra", "/r", t0=T0 - 10000)
+            self.usuario(f"ses_ajena{i}", f"hola {i}")
+        _, con_ajenas = medir()
+        self.assertLess(max(base, con_ajenas), 1.05 * min(base, con_ajenas),
+                        f"archivar la familia costó {base} instrucciones con una ajena "
+                        f"y {con_ajenas} con 61: la lectura creció con la base")

@@ -102,8 +102,10 @@ class ConteosTest(Base):
         self.assertNotIn("merge", devoluciones["por_causa"])
 
     def test_tres_devs_vivos_en_recibos_son_tres(self):
+        # Decisión 3: solo reservan los `.json.claim`; un `.json` en cola no
+        # cuenta como dev vivo.
         for i in range(3):
-            with open(os.path.join(self.inbox, ".lanzar", f"p{i}.json"), "w",
+            with open(os.path.join(self.inbox, ".lanzar", f"p{i}.json.claim"), "w",
                       encoding="utf-8") as f:
                 json.dump({"id": f"p{i}", "ticket": f"T-{i}"}, f)
         self.escribir("carga", [

@@ -10,6 +10,7 @@ se guarda verde en la caché. Sin regla AST: es comportamiento del runner.
 """
 import os
 import json
+import subprocess
 import sys
 import time
 import unittest
@@ -19,6 +20,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_dev_worktree import DevWorktreeFixture  # noqa: E402
+import _junit_falso  # noqa: E402
 from dw import gate as dw_gate  # noqa: E402
 import dev_worktree as dw  # noqa: E402 -- hasattr sobre el CLI delgado (puente runtime)
 import umbrales  # noqa: E402
@@ -32,6 +34,38 @@ def _existe(pid):
     except ProcessLookupError:
         return False
     return True
+
+
+class _PopenConRelojInyectado:
+    """Envuelve el Popen del gate para acortar sus `communicate`, no los de git.
+
+    Solo toca el proceso del gate (`start_new_session=True`). Exige tope en
+    ambas esperas: sin el segundo, un hijo en setsid hereda el stdout y cuelga.
+    """
+
+    def __init__(self, real, tope):
+        self._real, self._tope = real, tope
+
+    def communicate(self, timeout=None, **kw):
+        if timeout is None:
+            raise AssertionError("communicate sin tope: el gate puede colgarse")
+        return self._real.communicate(timeout=min(timeout, self._tope), **kw)
+
+    def __getattr__(self, nombre):
+        return getattr(self._real, nombre)
+
+
+def _inyectar_reloj(tope):
+    """Parche de prueba: topes cortos en `communicate`, producción intacta."""
+    real = subprocess.Popen
+
+    def fabrica(*args, **kwargs):
+        proc = real(*args, **kwargs)
+        if kwargs.get("start_new_session"):
+            return _PopenConRelojInyectado(proc, tope)
+        return proc
+
+    return patch.object(dw_gate.subprocess, "Popen", fabrica)
 
 
 @salta_en_rapido
@@ -69,7 +103,8 @@ class GateTopeTest(DevWorktreeFixture, unittest.TestCase):
         sha = self.commit(e)
         pidfile = self.base / "gate.pid"
         # Gate falso con sleep configurable: duerme 60 s con tope de 1 s.
-        self.con_gate_y_tope('echo $$ > "$GATE_PID"; sleep 60 & echo $! >> "$GATE_PID"; wait', 1)
+        self.con_gate_y_tope(f'{_junit_falso.comando()}; echo $$ > "$GATE_PID"; '
+                             'sleep 60 & echo $! >> "$GATE_PID"; wait', 1)
         with patch.dict(os.environ, {"GATE_PID": str(pidfile)}):
             inicio = time.monotonic()
             with self.assertRaisesRegex(
@@ -114,9 +149,17 @@ class GateTopeTest(DevWorktreeFixture, unittest.TestCase):
         # cadena del gate falso) y rechaza `time.sleep(>= 1)`; los 60 s viven
         # en el comando falso, no en el test, así que van con alias `t.sleep`.
         with open(self.project / ".scrum.toml", "a", encoding="utf-8") as f:
-            f.write("gate = \"python3 -c 'import os,time as t; os.setsid(); t.sleep(60)' & sleep 60\"\n")
+            f.write(f"gate = \"{_junit_falso.comando()}; "
+                    "python3 -c 'import os,time as t; os.setsid(); t.sleep(60)' & sleep 60\"\n")
         with open(self.root.parent / "umbrales.json", "w", encoding="utf-8") as f:
             json.dump({"gate_tope_s": TOPE}, f)
+        # Reloj inyectado: el segundo `communicate(timeout=5)` de producción
+        # se acorta a 0,2 s en el doble de Popen. El hijo setsid sigue vivo y
+        # la rama de descarte se ejercita igual; ningún tope de producción
+        # cambia (TOPE y MARGEN siguen siendo 0,1 y 10).
+        reloj = _inyectar_reloj(0.2)
+        reloj.start()
+        self.addCleanup(reloj.stop)
         inicio = time.monotonic()
         with self.assertRaisesRegex(
                 ValueError, r"gate excedio el tope de 0\.1 s; probable test colgado"):
@@ -128,7 +171,7 @@ class GateTopeTest(DevWorktreeFixture, unittest.TestCase):
     def test_gate_rapido_pasa_con_tope_configurado(self):
         e = self.launch()
         sha = self.commit(e)
-        self.con_gate_y_tope("echo cola-del-log; exit 0", 30)
+        self.con_gate_y_tope(f"{_junit_falso.comando()}; echo cola-del-log; exit 0", 30)
         self.assertEqual(dw_gate.gate(str(self.project), sha), sha)
 
 

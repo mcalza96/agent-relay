@@ -55,6 +55,16 @@ class BaseVivo(unittest.TestCase):
             side_effect=AssertionError("fuga: Popen real en test"))
         self.popen = self._freno.start()
         self.addCleanup(self._freno.stop)
+        # La suite corre en un hijo: el doble de `_ejecutar` se cuelga del seam
+        # del lanzador, y `encolar` no arranca un drenador en segundo plano.
+        self._hijo = mock.patch.object(
+            gate_cola, "_correr_hijo",
+            side_effect=lambda g, p: gate_cola._ejecutar(p))
+        self._hijo.start()
+        self.addCleanup(self._hijo.stop)
+        self._despierta = mock.patch.object(gate_cola, "_despertar", lambda g: None)
+        self._despierta.start()
+        self.addCleanup(self._despierta.stop)
 
     def _encolo(self, sha, **kw):
         kw.setdefault("tipo", "entrega")
@@ -86,25 +96,26 @@ class EncolarSinWorkerTest(BaseVivo):
             return []
 
         pedido = self._encolo("b" * 40)
-        with mock.patch.object(gate_cola, "avanzar", side_effect=_falso) as avanza:
+        with mock.patch.object(gate_cola, "_ejecutar", side_effect=_falso) as ejecuta:
             self._drena()
         self.assertEqual(pedido["estado"], "encolado")
-        avanza.assert_called_once_with(self.gest)
+        ejecuta.assert_called_once()
         # La fila ya estaba escrita cuando la dreno el proceso unico.
         self.assertEqual(vistos, [[pedido["id"]]])
 
     def test_dedup_drena_una_sola_gestion(self):
         primero = self._encolo("c" * 40)
         otra_vez = self._encolo("c" * 40)
-        with mock.patch.object(gate_cola, "avanzar", return_value=[]) as avanza:
+        with mock.patch.object(gate_cola, "_ejecutar",
+                               return_value=("ok", "")) as ejecuta:
             self._drena()
         self.assertEqual(primero["id"], otra_vez["id"])
         self.assertEqual(len(gate_cola._leer(self.gest)), 1)
-        self.assertEqual(avanza.call_count, 1)
+        self.assertEqual(ejecuta.call_count, 1)
 
     def test_avanzar_roto_no_rompe_drenar(self):
         self._encolo("d" * 40)
-        with mock.patch.object(gate_cola, "avanzar",
+        with mock.patch.object(gate_cola, "_reclamar",
                                side_effect=RuntimeError("sin fork")):
             hechos, aviso = self._drena()
         self.assertEqual(hechos, [])
@@ -116,13 +127,21 @@ class DrenarBestEffortTest(BaseVivo):
     def test_excepcion_deja_causa_y_no_tumba_las_demas(self):
         otra = str(Path(self.temp.name) / "otra")
         os.makedirs(otra)
+        self._encolo("x" * 40)
+        with gate_cola._bloqueo(otra):
+            gate_cola._escribir(otra, [{"id": "G-otra", "tipo": "entrega",
+                                        "estado": "encolado", "sha": "z" * 40,
+                                        "encolado_ts": 0, "seq": 1}])
+
+        real = gate_cola._reclamar
 
         def _falla(gestion):
             if gestion == self.gest:
                 raise RuntimeError(f"boom-xyz-123 pid={os.getpid()}")
-            return [("G-otra", "ok")]
+            return real(gestion)
 
-        with mock.patch.object(gate_cola, "avanzar", side_effect=_falla):
+        with (mock.patch.object(gate_cola, "_reclamar", side_effect=_falla),
+              mock.patch.object(gate_cola, "_ejecutar", return_value=("ok", ""))):
             hechos, aviso = self._drena([self.gest, otra])
         self.assertIn(f"pid={os.getpid()}", aviso)
         self.assertIn("boom-xyz-123", aviso)
@@ -132,8 +151,7 @@ class DrenarBestEffortTest(BaseVivo):
         previas = {s: signal.getsignal(getattr(signal, s))
                    for s in ("SIGTERM", "SIGINT", "SIGHUP")
                    if getattr(signal, s, None) is not None}
-        with mock.patch.object(gate_cola, "avanzar", return_value=[]):
-            self._drena()
+        self._drena()
         for nombre, previa in previas.items():
             self.assertEqual(signal.getsignal(getattr(signal, nombre)), previa)
         self.popen.assert_not_called()

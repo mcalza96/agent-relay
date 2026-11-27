@@ -134,7 +134,7 @@ class CupoOciosoTest(unittest.TestCase):
         motivos = {r["ticket"]: r["motivo"] for r in inbox.lanzables(self.gestion)}
         self.assertEqual(motivos["QQ-1"], "marca «NO lanzar»")
         self.assertIn("congela", motivos["QQ-2"])
-        self.assertEqual(motivos["QQ-3"], "solapa con QQ-4 en línea abierta")
+        self.assertEqual(motivos["QQ-3"], "espera a QQ-4 en la línea l-4")
 
     def test_solape_con_pr_abierta_bloquea(self):
         self.status_filas([self.fila("QQ-9", state="closed"), self.fila("QQ-1")])
@@ -143,7 +143,7 @@ class CupoOciosoTest(unittest.TestCase):
         self.linea_abierta("ped-1", "QQ-9", "l-9")  # antes: PR abierta de PM-a
         self.delivery("ped-1", pr=77)  # el PR sigue en el fixture, ya no gobierna
         motivo = inbox.lanzables(self.gestion)[0]["motivo"]
-        self.assertEqual(motivo, "solapa con QQ-9 en línea abierta")
+        self.assertEqual(motivo, "espera a QQ-9 en la línea l-9")
 
     def test_sin_cupo_bloquea_y_sin_aviso(self):
         self.status_filas([self.fila("QQ-1", updated=self.hace(11))])

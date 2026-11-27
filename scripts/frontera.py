@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Frontera núcleo/adapter: siete reglas sobre el árbol, sin subprocesos.
+"""Frontera núcleo/adapter: ocho reglas sobre el árbol, sin subprocesos.
 
 Una sola función (`violaciones`) recorre el árbol; `crece` compara la deuda
 congelada contra la deuda de la base. Todo es AST y texto, con rutas posix
@@ -19,7 +19,10 @@ import os
 import posixpath
 import re
 import subprocess
+import tomllib
 from pathlib import Path
+
+from dw import fallos  # lector único de tiempos (JUnit y JSONL)
 
 TOPE_NUCLEO = 1000
 TOPE_ADAPTER = 600
@@ -32,7 +35,7 @@ TOPE = TOPE_NUCLEO
 SCRIPTS = str(Path(__file__).resolve().parent)
 CAPAS_NUCLEO = frozenset({"", "dw", "hooks"})
 IDENT = frozenset({"id", "name", "attr", "arg", "module"})
-_DEUDA_RE = re.compile(r"^(R[0-6]|T[1-4])\s+(\S+)\s+#\s*(\S+)\s*$")
+_DEUDA_RE = re.compile(r"^(R[0-6]|R7|T[1-4])\s+(\S+)\s+#\s*(\S+)\s*$")
 
 # Enseñar en el rechazo: el mensaje dice qué usar y dónde está (alcance 4).
 # Una sola fuente: `conciliar` agrega esto al detalle de la violación sin deuda,
@@ -64,6 +67,11 @@ _JS_ID = re.compile(r"[A-Za-z_$][\w$]*")
 _JS_TEXTO = re.compile(r"(['\"])([^'\"]*)\1")
 _JS_COMENTARIO = re.compile(r"/\*.*?\*/|//[^\n]*", re.S)
 _TOKEN = re.compile(r"[^\W_]+")  # palabra = letras/dígitos; '_' y puntuación separan
+# R7 (LANZAR-LECTOR-CANDADO): el literal del directorio de cola solo vive en el
+# lector y en el lanzador. `(?![\w(])` deja fuera el método `lanzar` y los tests no hacen política, como en R5.
+_LANZAR = re.compile(r"\.lanzar(?![\w(])")
+LECTORES_LANZAR = frozenset({"scripts/dw/nucleo.py", "scripts/lanzar.py"})
+_NUMERICAS = frozenset({"R5", "R7"})  # deuda con conteo que solo puede achicar
 
 
 def _rel(path: Path, raiz: Path) -> str:
@@ -396,14 +404,29 @@ def violaciones(raiz: Path | str) -> set[tuple[str, str, str]]:
                 if destino and destino.split("/", 1)[0] not in (familia, "lib"):
                     halladas.add(("R6", rel, destino))
 
-    # R5: tope por archivo, 1.000 en el núcleo y 600 en adapters.
+    # R5: tope por archivo, 1.000 en el núcleo y 600 en adapters. Un archivo con
+    # entrada R5 en frontera.txt emite siempre su violación con el conteo actual,
+    # aunque esté bajo el tope (REFACTOR-NO-CRECE): así el refactor que lo reparte
+    # ve el crecimiento y borra la entrada cuando termina.
+    ruta_deuda = raiz / "scripts" / "frontera.txt"
+    con_entrada = {r for (reg, r, _det) in parse_deuda(
+        _leer(ruta_deuda) if ruta_deuda.is_file() else None) if reg == "R5"}
     for rel, path in fuentes:
         if rel.startswith("scripts/tests/"):
             continue  # los candados prueban, no hacen política (como en test_harness_tope)
-        n = len(_leer(path).splitlines())
+        texto = _leer(path)
+        n = len(texto.splitlines())
         tope = TOPE_NUCLEO if rel.startswith("scripts/") else TOPE_ADAPTER
-        if n > tope:
+        if n > tope or rel in con_entrada:
             halladas.add(("R5", rel, str(n)))
+        # R7: el literal del directorio de cola solo puede estar en el lector
+        # (`dw/nucleo.py`) y en el lanzador (`lanzar.py`). El detalle es el nº de
+        # apariciones: deuda congelada que solo achica, como el trinquete de R5.
+        # Se mide sobre la misma lectura de R5 para no subir el costo por archivo.
+        if rel not in LECTORES_LANZAR:
+            n7 = len(_LANZAR.findall(texto))
+            if n7:
+                halladas.add(("R7", rel, str(n7)))
 
     # T1-T3: el método de construir tests. Solo AST, sobre scripts/tests/.
     for rel, path in fuentes:
@@ -451,13 +474,13 @@ def crece(deuda_base: str | None, deuda_head: str | None) -> list[str]:
     base, head = parse_deuda(deuda_base), parse_deuda(deuda_head)
     if not base:
         return []
-    topes_base = {clave[1]: clave[2] for clave in base if clave[0] == "R5"}
+    topes_base = {clave[:2]: clave[2] for clave in base if clave[0] in _NUMERICAS}
     cambios = []
     for clave, ticket in sorted(head.items()):
         if clave in base:
             continue
-        if clave[0] == "R5" and clave[1] in topes_base:
-            viejo = topes_base[clave[1]]
+        if clave[0] in _NUMERICAS and clave[:2] in topes_base:
+            viejo = topes_base[clave[:2]]
             if clave[2].isdigit() and viejo.isdigit() and int(clave[2]) > int(viejo):
                 cambios.append(f"tope mayor {clave[1]} {viejo}->{clave[2]}  # {ticket}")
             continue  # achicar el tope no es crecer
@@ -468,7 +491,7 @@ def crece(deuda_base: str | None, deuda_head: str | None) -> list[str]:
 
 def _cubre(deuda: dict[tuple[str, str, str], str], v: tuple[str, str, str]) -> bool:
     regla, ruta, detalle = v
-    if regla == "R5" and detalle.isdigit():
+    if regla in _NUMERICAS and detalle.isdigit():
         return any(r == regla and p == ruta and t.isdigit() and int(t) >= int(detalle)
                    for (r, p, t) in deuda)
     return (regla, ruta, detalle) in deuda
@@ -487,8 +510,8 @@ def conciliar(deuda: dict[tuple[str, str, str], str],
               for r, p, d in faltan]
     vivas = {v[:2] for v in halladas}
     muertas = sorted(k for k in deuda
-                     if (k[0] == "R5" and (k[0], k[1]) not in vivas
-                         or k[0] != "R5" and k not in halladas))
+                     if (k[0] in _NUMERICAS and (k[0], k[1]) not in vivas
+                         or k[0] not in _NUMERICAS and k not in halladas))
     return faltan, muertas
 
 
@@ -523,24 +546,42 @@ def mediana(valores) -> float | None:
             (orden[mitad - 1] + orden[mitad]) / 2)
 
 
-def historial_duraciones(ruta: Path | str | None, ventana: int = VENTANA_TEST) -> dict:
-    """id `ruta::Clase.test` -> últimas `ventana` duraciones en ms del JSONL.
+def _ventana_por_id(datos: dict, ventana: int) -> dict:
+    """Últimas `ventana` entradas por clave: única definición de la ventana."""
+    return {k: v[-ventana:] for k, v in datos.items()}
 
-    Una sola fuente: el archivo hermano de `gates.jsonl` que escribe el gate.
-    Sin archivo (o sin 5 corridas de un test) no hay juicio posible.
+
+def indices_ventana_duraciones(lineas, ventana: int = VENTANA_TEST) -> set[int]:
+    """Índices de las últimas `ventana` líneas por id de un JSONL de duraciones.
+
+    La misma ventana que `historial_duraciones`, sobre líneas crudas: el
+    recorte descarta lo que el tope por test nunca mira. Una línea sin `id`
+    legible no es corrida de ningún test y también se descarta.
+    """
+    por_id: dict[str, list[int]] = {}
+    for i, linea in enumerate(lineas):
+        try:
+            id_test = json.loads(linea)["id"]
+        except (ValueError, KeyError, TypeError):
+            continue
+        if not isinstance(id_test, str):
+            continue
+        por_id.setdefault(id_test, []).append(i)
+    return {i for indices in _ventana_por_id(por_id, ventana).values()
+            for i in indices}
+
+
+def historial_duraciones(ruta: Path | str | None, ventana: int = VENTANA_TEST) -> dict:
+    """id `ruta::Clase.test` -> últimas `ventana` duraciones en ms.
+
+    Una sola fuente, leída por el lector único (`dw.fallos.tiempos`): el
+    JSONL hermano de `gates.jsonl`, alimentado tanto por el cronómetro de
+    unittest como por el `time` de los `testcase` del JUnit. Sin archivo (o
+    sin `ventana` corridas de un test) no hay juicio posible.
     """
     if not ruta or not Path(ruta).is_file():
         return {}
-    historial: dict[str, list] = {}
-    with open(ruta, encoding="utf-8") as f:
-        for linea in f:
-            try:
-                fila = json.loads(linea)
-                id_test, ms = fila["id"], float(fila["ms"])
-            except (ValueError, KeyError, TypeError):
-                continue
-            historial.setdefault(id_test, []).append(ms)
-    return {k: v[-ventana:] for k, v in historial.items()}
+    return _ventana_por_id(fallos.tiempos(str(ruta)), ventana)
 
 
 def violaciones_tiempo(historial: dict, *, tope_ms: float = TOPE_TEST_MS,
@@ -559,6 +600,57 @@ def violaciones_tiempo(historial: dict, *, tope_ms: float = TOPE_TEST_MS,
             ruta, sep, detalle = id_test.partition("::")
             halladas.add(("T4", ruta, detalle))
     return halladas
+
+
+def topes_tiempo(proyecto: str | None = None) -> dict:
+    """Topes de tiempo desde `[tiempos]` del `.scrum.toml` del proyecto.
+
+    Sin configuración rige `TOPE_TEST_MS` (el tope propio de agent-relay): el
+    núcleo no sube ningún tope por su cuenta. `por_clase` lleva fragmentos del
+    id `archivo::test` → ms (D-12/D-13: lógica 10 ms, pantallas 100 ms); gana
+    el fragmento más específico. Una config rota cae al tope propio sin tumbar
+    el gate, igual que `umbrales.leer`.
+    """
+    topes: dict = {"defecto": TOPE_TEST_MS, "por_clase": {}}
+    if not proyecto:
+        return topes
+    try:
+        with open(Path(proyecto) / ".scrum.toml", "rb") as f:
+            cfg = tomllib.load(f).get("tiempos", {})
+        if "tope_ms" in cfg:
+            topes["defecto"] = float(cfg["tope_ms"])
+        por_clase = cfg.get("por_clase", {})
+        if isinstance(por_clase, dict):
+            topes["por_clase"] = {str(k): float(v) for k, v in por_clase.items()}
+    except (OSError, ValueError, TypeError):
+        pass
+    return topes
+
+
+def avisos_tiempo(historial: dict, proyecto: str | None = None, *,
+                  ventana: int = VENTANA_TEST, topes: dict | None = None) -> list[str]:
+    """Avisos (nunca rojo) por test con mediana de `ventana` sobre su tope.
+
+    Con menos de `ventana` corridas no hay juicio posible: no hay aviso. El
+    mensaje trae el id `archivo::test` (nombre y archivo), la mediana y el tope.
+    """
+    topes = topes_tiempo(proyecto) if topes is None else topes
+    defecto = float(topes.get("defecto", TOPE_TEST_MS))
+    por_clase = topes.get("por_clase", {}) or {}
+    avisos = []
+    for id_test, valores in sorted(historial.items()):
+        if len(valores) < ventana:
+            continue
+        media = mediana(valores[-ventana:])
+        tope = defecto
+        for clave in sorted(por_clase, key=len, reverse=True):
+            if clave in id_test:
+                tope = float(por_clase[clave])
+                break
+        if media > tope:
+            avisos.append(f"{id_test}: mediana {media:g} ms en {ventana} corridas "
+                          f"sobre {tope:g} ms")
+    return avisos
 
 
 def ok_dueno(motivo: str | None) -> bool:

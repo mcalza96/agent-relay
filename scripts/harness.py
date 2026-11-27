@@ -28,6 +28,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 from datetime import datetime, timezone
 
 # Capacidades declarables. BASICA cubre sesiones/encontrar/estado/enviar
@@ -59,6 +60,16 @@ FECHA_EVIDENCIA = "2026-11-22"
 # solo guarda el path, no toca disco.
 _RAIZ_CANDADO = os.path.abspath(os.sep)
 
+# F2: la evidencia del humo por capacidad vive en la GESTION, nunca en el
+# codigo. Una fila por (fecha, harness, version, capacidad, resultado,
+# salida). Sin fila `ok` para la version actual, la capacidad no es
+# `verificado` (el estado no se declara en el adapter).
+RUTA_EVIDENCIA = "harness-verificacion.jsonl"
+HUMO_CAPACIDADES = (LANZAR, BASICA, HISTORIAL, INTERRUMPIR, BORRAR)
+FRASE_HUMO = "responde ok"
+RESULTADO_OK = "ok"
+RESULTADO_FALLO = "fallo"
+
 # Candado: `verificado` exige evidencia concreta y re-ejecutable, nunca una
 # frase comodín. Estas son las genéricas que el ticket prohíbe (y las que
 # usaba la matriz anterior); cualquier adapter que las use rompe el contrato.
@@ -86,26 +97,13 @@ def verificadas(matriz):
     return frozenset(k for k, v in matriz.items() if v["estado"] == "verificado")
 
 
-class _Verificadas(frozenset):
-    """Las verificadas, con `in` de frozenset y acceso a los estados.
-
-    Sustituye a la vieja `Matriz`: `in` filtraba por `verificado` mientras
-    `keys()` traia todo. Los estados viven en `MATRIZ`/`matriz()`;
-    `__getitem__` conserva `CAPACIDADES[cap]["estado"]`.
-    """
-    def __new__(cls, matriz):
-        obj = super().__new__(cls, verificadas(matriz))
-        obj._estados = dict(matriz)
-        return obj
-
-    def __getitem__(self, capacidad):
-        return self._estados[capacidad]
-
-
-def matriz(pendientes=None, evidencia=None, fecha=FECHA_EVIDENCIA):
+def matriz(pendientes=None, evidencia=None, fecha=FECHA_EVIDENCIA, *, estados=None):
     """Matriz total: verificado con evidencia concreta, salvo brechas.
 
-    Sin evidencia real que cite, `verificado` falla al cargar.
+    Sin evidencia real que cite, `verificado` falla al cargar. `estados` (F2)
+    es el resultado leido de `.sesiones/harness-verificacion.jsonl`: sustituye
+    el estado declarado de cada capacidad, asi que `verificado` no se decide
+    aqui sino en la evidencia de la version del binario.
     """
     pendientes = pendientes or {}
     desconocidos = set(pendientes) - set(CONOCIDAS)
@@ -115,15 +113,19 @@ def matriz(pendientes=None, evidencia=None, fecha=FECHA_EVIDENCIA):
         raise ValueError("matriz con capacidades verificadas sin evidencia")
     if evidencia_generica(evidencia):
         raise ValueError(f"evidencia genérica en matriz: {evidencia!r}")
-    return {
+    resultado = {
         cap: estado_pendiente(pendientes[cap]) if cap in pendientes else
         estado_verificado(fecha, evidencia)
         for cap in sorted(CONOCIDAS)
     }
+    for cap, registro in (estados or {}).items():
+        if cap in resultado and isinstance(registro, dict):
+            resultado[cap] = dict(registro)
+    return resultado
 
 def validar_matriz(modulo, nombre="adapter"):
-    # MATRIZ es la matriz de estados cuando `cargar` ya separo las verificadas;
-    # CAPACIDADES se mantiene por compatibilidad con modulos de prueba.
+    # F2: el adapter declara MATRIZ (estados) y CAPACIDADES (pertenencia).
+    # El puerto ya no reasigna ninguno de los dos al cargar.
     matriz = getattr(modulo, "MATRIZ", None)
     if matriz is None:
         matriz = getattr(modulo, "CAPACIDADES", None)
@@ -164,23 +166,26 @@ def validar_matriz(modulo, nombre="adapter"):
 
 ESTADOS = ("ocupada", "inactiva", "muerta")
 
-_PRIMITIVA_CAPACIDAD = {
-    "sesiones": BASICA,
-    "encontrar": BASICA,
-    "estado": BASICA,
-    "enviar": BASICA,
-    "activas": BASICA,
-    "ultimo_turno": HISTORIAL,
-    "interrumpir": INTERRUMPIR,
-    "preguntas": PREGUNTAS,
-    "cancelar_pregunta": PREGUNTAS,
-    "archivar": BORRAR,
-    "borrar": BORRAR,
-    "lanzar": LANZAR,
-    "liberar": LIBERAR,
-    "instalar_guard": GUARD,
-    "compacto_desde": ANCLA_COMPACTACION,
+# ADAPTERS-EQUILIBRIO (D-41): cada primitiva pertenece a una capacidad y lleva
+# su firma; agregarla, quitarla o cambiarla modifica la capacidad y obliga a
+# todos los adapters a redeclararla. La leen la compuerta y el test, sin copia.
+PRIMITIVAS = {
+    BASICA: ("sesiones(root)", "encontrar(root, buzon)", "estado(sid)",
+             "enviar(sid, texto)", "activas(root, entradas)"),
+    HISTORIAL: ("ultimo_turno(sid)",),
+    INTERRUMPIR: ("interrumpir(sid)",),
+    PREGUNTAS: ("preguntas(sid)", "cancelar_pregunta(sid, qid)"),
+    BORRAR: ("archivar(sid, destino)", "borrar(sid)"),
+    LANZAR: ("lanzar(pedido)",),
+    LIBERAR: ("liberar(sid, directorio)",),
+    GUARD: ("instalar_guard(repo)",),
+    ANCLA_COMPACTACION: ("compacto_desde(sid, ts)",),
+    ENTORNO: (), PERMISOS_RESUME: (), MODELO_POR_ROL: (), CUOTA: (),
 }
+# Vista inversa para el contrato; el literal inicial mantiene `compacto_desde`
+# en la blanca de `frontera`, que no ve las funciones del puerto como primitiva.
+_PRIMITIVA_CAPACIDAD = {"compacto_desde": ANCLA_COMPACTACION}
+_PRIMITIVA_CAPACIDAD.update({f.split("(")[0]: c for c, fs in PRIMITIVAS.items() for f in fs})
 
 NOMBRE_RE = re.compile(r"^[a-z][a-z0-9-]*$")
 
@@ -359,16 +364,16 @@ class Harness:
         exigir(self._capacidades, GUARD, "instalar_guard")
         raise NoSoportado("instalar_guard")
 
+    # HARNESS-FRESCO: capacidad opcional; un adapter sin servicio no la declara.
+    def servicio(self, tabla=None): return None
+    def reiniciar_servicio(self, ejecutar=None): return False
+
 
 def vivas_por_estado(h, root: str, entradas: list[dict]) -> list[dict]:
-    """Cupo común del puerto: solo `ocupada` consume; lo observable como
-    `inactiva` o `muerta` libera, y un id que no se puede observar cuenta
-    (falla cerrado, igual que el lanzador).
-
-    Lo llama cada adapter desde su `activas`, en una línea. La regla de qué
-    estado ocupa cupo vive aquí, en el puerto; no se copia en los adapters.
-    `h` es el objeto del adapter: `estado` sigue siendo la primitiva que cada
-    uno sobrescribe (candado de primitiva sobrescrita de HARNESS-MATRIZ).
+    """Cupo del puerto: solo `ocupada` consume; `inactiva`/`muerta` libera y un
+    id inobservable cuenta (falla cerrado). Cada adapter lo llama desde su
+    `activas`: la regla vive aquí, no copiada. `estado` sigue siendo la
+    primitiva que cada adapter sobrescribe (candado HARNESS-MATRIZ).
     """
     h._pide("activas", root)
     vivos = []
@@ -384,11 +389,8 @@ def vivas_por_estado(h, root: str, entradas: list[dict]) -> list[dict]:
 
 
 def lanzar_proceso(pedido: dict, cmd: list, leer_sid) -> str:
-    """Cuerpo común de `lanzar` para un harness que arranca un CLI con el prompt.
-
-    La política pone en el pedido `ejecutar(cmd, prompt, directorio, al_ver, leer)`
-    (corre el CLI, suelta el turno al primer id) y `al_observar(sid)` (el recibo).
-    El adapter solo aporta `cmd` y cómo leer el id de una línea del stream.
+    """Cuerpo común de `lanzar`: `ejecutar(cmd, prompt, directorio, al_ver, leer)`
+    corre el CLI, suelta el turno al primer id y `al_observar(sid)` es el recibo.
     """
     vistos = []
 
@@ -448,8 +450,9 @@ def cargar(dir_adapters: str, nombre: str):
         raise ValueError(f"{nombre}: capacidades desconocidas {sorted(caps - CONOCIDAS)}")
     if not callable(getattr(mod, "crear", None)):
         raise ValueError(f"{nombre}: harness.py sin crear(root, capacidades=None)")
-    mod.MATRIZ = dict(matriz)
-    mod.CAPACIDADES = _Verificadas(matriz)
+    # F2 (nit PR 207): el adapter declara MATRIZ y CAPACIDADES; el puerto no
+    # reasigna atributos del modulo. `MATRIZ` tiene los estados y
+    # `CAPACIDADES` es la pertenencia (la calcula `verificadas()`).
     return mod
 
 
@@ -476,7 +479,11 @@ def barrido_instalado(root: str, repo: str) -> bool | None:
 
 
 def conectar_ancla_archivo(repo: str, relativo: str, comando: str, escribir=None) -> bool:
-    """Fusiona SessionStart conservando los hooks ajenos y el JSON existente."""
+    """Fusiona SessionStart conservando TODOS los hooks ajenos y el JSON existente.
+
+    El hook de buzón de este repo (`inbox.py hook` con `AGENT_RELAY_BUZON=`)
+    es ajeno: quitarlo al conectar el ancla dejaba al PO/PM sin buzón.
+    """
     ruta = os.path.join(repo, relativo)
     try:
         with open(ruta, encoding="utf-8") as f:
@@ -491,11 +498,6 @@ def conectar_ancla_archivo(repo: str, relativo: str, comando: str, escribir=None
     if not isinstance(hooks, dict):
         hooks = {}
         datos["hooks"] = hooks
-    for evento, entradas in list(hooks.items()):
-        if isinstance(entradas, list):
-            hooks[evento] = [e for e in entradas if not any(
-                isinstance(h, dict) and "AGENT_RELAY_BUZON=" in str(h.get("command", ""))
-                for h in (e.get("hooks", []) if isinstance(e, dict) else []))]
     sesion = hooks.get("SessionStart")
     if not isinstance(sesion, list):
         sesion = hooks["SessionStart"] = []
@@ -543,44 +545,20 @@ def conectar_ancla(repo: str, comando: str, nombre: str | None = None,
         return False
 
 
-def matriz_texto(dir_adapters):
+def matriz_texto(dir_adapters, gestion=None, version=None):
+    """Tabla de estados: `verificado` solo si la evidencia lo acredita (F2)."""
     nombres = adaptadores(dir_adapters)
     capacidades = sorted(CONOCIDAS)
     mods = {n: cargar(dir_adapters, n) for n in nombres}
+    matrices = {n: matriz_efectiva(mods[n], n, gestion, version) for n in nombres}
     filas = ["capacidad | " + " | ".join(nombres)]
     for cap in capacidades:
         filas.append(cap + " | " + " | ".join(
-            mods[n].MATRIZ[cap]["estado"] +
-            ((" " + mods[n].MATRIZ[cap]["ticket"])
-             if mods[n].MATRIZ[cap]["estado"] == "pendiente" else "")
+            matrices[n][cap]["estado"] +
+            ((" " + matrices[n][cap]["ticket"])
+             if matrices[n][cap]["estado"] == "pendiente" else "")
             for n in nombres))
     return "\n".join(filas)
-
-def verificar(nombre, dir_adapters, correr=None):
-    """Humo real con `--version`: fecha, versión y resultado; sin tocar sesiones.
-
-    `correr` es un doble para los candados deterministas (por defecto,
-    `subprocess.run`). El adapter declara su binario en `BINARIO_HUMO`: el
-    núcleo no nombra ningún harness. Si el humo falla, la capacidad baja a
-    `pendiente HARNESS-MATRIZ-F2` (F2 la retoma con la prueba por capacidad).
-    """
-    mod = cargar(dir_adapters, nombre)  # valida la matriz antes de consultar el binario
-    binario = getattr(mod, "BINARIO_HUMO", None)
-    if not binario:
-        raise ValueError(f"verificar no tiene humo real para {nombre}")
-    if correr is None:
-        correr = lambda cmd: subprocess.run(cmd, text=True, capture_output=True)
-    cmd = [binario, "--version"]
-    proceso = correr(cmd)
-    salida = " ".join((proceso.stdout + proceso.stderr).split())
-    fecha = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    ok = proceso.returncode == 0 and bool(salida)
-    print(f"fecha: {fecha}")
-    print(f"comando: {' '.join(cmd)}")
-    print(f"version: {salida}")
-    print(f"resultado: {'OK' if ok else 'FALLO'} (rc={proceso.returncode})")
-    print(f"estado: {'verificado' if ok else 'pendiente ' + TICKET_F2}")
-    return 0 if ok else 1
 
 def _constantes_de(fuente):
     """{NOMBRE: valor} de las constantes de capacidad del puerto, sin ejecutarlo."""
@@ -620,10 +598,16 @@ def _firma_adapter(fuente, constantes):
         arbol = ast.parse(fuente)
     except SyntaxError:
         return firma
-    asignacion = next((n.value for n in arbol.body
-                       if isinstance(n, ast.Assign)
-                       and any(isinstance(t, ast.Name) and t.id == "CAPACIDADES"
-                               for t in n.targets)), None)
+    # F2: los adapters declaran MATRIZ (estados) y CAPACIDADES (pertenencia);
+    # las fuentes de prueba antiguas declaraban CAPACIDADES directamente.
+    asignacion = None
+    for nombre in ("MATRIZ", "CAPACIDADES"):
+        asignacion = next((n.value for n in arbol.body
+                           if isinstance(n, ast.Assign)
+                           and any(isinstance(t, ast.Name) and t.id == nombre
+                                   for t in n.targets)), None)
+        if asignacion is not None:
+            break
     if asignacion is None:
         return firma
     if not isinstance(asignacion, ast.Call):
@@ -660,14 +644,30 @@ def _firma_adapter(fuente, constantes):
     return firma
 
 
+def _primitivas(fuente, constantes):
+    """{cap: (firma, ...)} del puerto; sin tabla, solo nombres (bootstrap)."""
+    tablas = {n.targets[0].id: n.value for n in ast.parse(fuente).body
+              if isinstance(n, ast.Assign) and len(n.targets) == 1
+              and isinstance(n.targets[0], ast.Name) and isinstance(n.value, ast.Dict)
+              and n.targets[0].id in ("PRIMITIVAS", "_PRIMITIVA_CAPACIDAD")}
+    if "PRIMITIVAS" in tablas:
+        d = tablas["PRIMITIVAS"]
+        return {constantes[_nombre_cap(k)]: tuple(_literal(f) for f in v.elts)
+                for k, v in zip(d.keys, d.values)
+                if isinstance(v, (ast.Tuple, ast.List)) and _nombre_cap(k) in constantes}
+    salida, d = {}, tablas.get("_PRIMITIVA_CAPACIDAD")
+    if d is not None:
+        for k, v in zip(d.keys, d.values):
+            if _literal(k) and _nombre_cap(v) in constantes:
+                salida.setdefault(constantes[_nombre_cap(v)], []).append(_literal(k))
+    return {c: tuple(fs) for c, fs in salida.items()}
+
+
 def exigir_capacidades_nuevas(base_source, head_source, adapter_sources,
                               base_adapter_sources=None):
-    """Compuerta de merge (D-41): toda capacidad AGREGADA o MODIFICADA queda completa.
-
-    Compara la declaración base contra la del head, no solo la diferencia de
-    conjuntos: revisa las constantes del puerto y la firma de cada adapter
-    (estado + ticket/evidencia). Las brechas previas iguales en base y head no
-    bloquean; un `pendiente` en una capacidad afectada sí bloquea.
+    """Compuerta D-41: toda capacidad AGREGADA o MODIFICADA queda completa.
+    Compara constantes del puerto, firma de los adapters y primitivas; las
+    brechas iguales en base y head no bloquean, un `pendiente` afectado sí.
     """
     base_v, head_v = _constantes_de(base_source), _constantes_de(head_source)
     nuevas = _conocidas_de(head_source) - _conocidas_de(base_source)
@@ -679,16 +679,25 @@ def exigir_capacidades_nuevas(base_source, head_source, adapter_sources,
         despues = _firma_adapter(adapter_sources.get(adapter, ""), head_v)
         modificadas |= {valor for valor in despues
                         if valor in nuevas or antes.get(valor) != despues[valor]}
+    # Una primitiva agregada, quitada o con firma cambiada modifica su
+    # capacidad aunque la declaración del adapter no haya cambiado.
+    bp, hp = _primitivas(base_source, base_v), _primitivas(head_source, head_v)
+    con_firmas = "PRIMITIVAS" in base_source and "PRIMITIVAS" in head_source
+    for cap in set(bp) | set(hp):
+        if cap not in bp or cap not in hp or (
+                bp[cap] != hp[cap] if con_firmas else
+                {f.split("(")[0] for f in bp[cap]} != {f.split("(")[0] for f in hp[cap]}):
+            modificadas.add(cap)
     afectadas = nuevas | modificadas
     if not afectadas:
         return
-    for adapter, fuente in adapter_sources.items():
-        firma = _firma_adapter(fuente, head_v)
-        incompletas = [valor for valor in sorted(afectadas)
-                       if firma.get(valor, (None, None))[0] not in ("verificado", "no-soporta")]
-        if incompletas:
-            raise ValueError(f"{adapter}: capacidades nuevas o modificadas sin declarar completa: "
-                             + ", ".join(incompletas))
+    faltantes = [(a, [v for v in sorted(afectadas)
+                      if _firma_adapter(f, head_v).get(v, (None,))[0]
+                      not in ("verificado", "no-soporta")])
+                 for a, f in sorted(adapter_sources.items())]
+    if any(vs for _a, vs in faltantes):
+        raise ValueError("capacidades nuevas o modificadas sin declarar completa: "
+                         + "; ".join(f"{a}: {', '.join(vs)}" for a, vs in faltantes if vs))
 
 def sesion_actual(dir_adapters=None):
     """(harness, id) de la sesión que corre este proceso, o None.
@@ -754,13 +763,9 @@ def _base_ejecutable(comando):
 
 
 def proceso_por_ejecutable(ejecutables, tabla=None, yo=None, correr=None):
-    """Pid del proceso del ejecutable que corre al llamador, o None.
-
-    Sube por los ancestros hasta un comando cuyo ejecutable base este en
-    `ejecutables`; sin proceso reconocible devuelve None. `tabla`
-    ({pid: (ppid, comando)} o lineas de `ps`) e `yo` son dobles para los
-    candados. Con el `ps` roto devuelve None: falla cerrado, sin propagar.
-    El puerto no nombra ningun ejecutable: lo recibe como dato.
+    """Pid del ejecutable que corre al llamador, o None; sube por los ancestros.
+    `tabla` y `yo` son dobles para candados; con `ps` roto falla cerrado. El
+    puerto no nombra ejecutables: los recibe como dato.
     """
     propios = frozenset(ejecutables or ())
     if yo is None:
@@ -794,13 +799,9 @@ def proceso_por_ejecutable(ejecutables, tabla=None, yo=None, correr=None):
 
 
 def proceso_sesion(dir_adapters=None, harness=None):
-    """Pid del proceso del harness que corre a este proceso, o None.
-
-    Sin `harness` pregunta a cada adapter por SU proceso (cada uno sube
-    por sus ancestros hasta su ejecutable); con `harness` pregunta SOLO
-    al adapter de esa identidad verificada. El puerto no nombra
-    ejecutables: solo toma el primer pid valido. Sin proceso
-    reconocible, None.
+    """Pid del harness que corre este proceso, o None; sin `harness` pregunta
+    a cada adapter por SU proceso, con él solo al de esa identidad. El puerto
+    no nombra ejecutables: toma el primer pid válido, o None.
     """
     if dir_adapters is None:
         dir_adapters = os.path.normpath(os.path.join(
@@ -935,20 +936,13 @@ def _registrada(root: str, buzon: str):
 
 
 def sesion_registrada(root: str, buzon: str):
-    """(harness, id) que firma por `buzon`, verificados contra el registro único.
+    """(harness, id) que firma por `buzon`, verificado contra el registro único.
 
-    Falla cerrado donde el registro conoce al buzón: sin sesión
-    reconocible o con otra distinta levanta ValueError que nombra la
-    sesión registrada y la del proceso; solo el dueño cambia el registro
-    (el llamador no escribe nada). Sin registro para el buzón
-    no hay nada que verificar: devuelve None (legado).
-
-    Con la identidad verificada rige la concesión por proceso: la entrada
-    guarda `proceso: {pid, inicio}` (la hora de arranque distingue un pid
-    reciclado). Sin concesión o con dueño muerto, este proceso la toma y
-    firma; con dueño vivo y otro proceso, rechaza sin escribir y nombra
-    el pid dueño; con dueño propio, firma. Todo bajo el candado del
-    registro.
+    Falla cerrado si el buzón tiene registro y la sesión del proceso es otra
+    o no se reconoce (nombra la registrada; el llamador no escribe). Sin
+    registro, None (legado). Con identidad verificada rige la concesión por
+    proceso `{pid, inicio}` (la hora distingue pid reciclado): dueño vivo
+    ajeno rechaza; dueño propio o muerto firma. Bajo candado.
     """
     import pm_sessions
     actual = sesion_actual()
@@ -998,3 +992,9 @@ def main(argv=None):
 
 if __name__ == "__main__":
     sys.exit(main())
+
+# F2: la evidencia por capacidad vive en su modulo (frontera R5: harness.py esta
+# en el tope de 1000 lineas y el encargo no autoriza subir deuda).
+from harness_evidencia import (  # noqa: E402
+    ruta_evidencia, leer_evidencia, escribir_evidencia, estados_por_evidencia,
+    matriz_efectiva, version_actual, verificar, verificar_si_cambio)

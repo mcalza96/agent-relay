@@ -45,6 +45,15 @@ class ColaBase(unittest.TestCase):
             os.environ, {gate_cola.TURNOS_DIR_ENV: str(Path(self.temp.name) / "turnos")})
         self._turnos.start()
         self.addCleanup(self._turnos.stop)
+        # La suite corre en un hijo; el doble se cuelga del seam del lanzador.
+        self._hijo = mock.patch.object(
+            gate_cola, "_correr_hijo",
+            side_effect=lambda g, p: gate_cola._ejecutar(p))
+        self._hijo.start()
+        self.addCleanup(self._hijo.stop)
+        self._despierta = mock.patch.object(gate_cola, "_despertar", lambda g: None)
+        self._despierta.start()
+        self.addCleanup(self._despierta.stop)
 
     def tearDown(self):
         self.temp.cleanup()
@@ -86,7 +95,7 @@ class PrioridadTest(ColaBase):
 
 class AvanzarTest(ColaBase):
     def test_uno_a_la_vez_con_concurrencia_1(self):
-        with mock.patch.object(umbrales, "gate_concurrencia", 1):
+        with mock.patch.object(umbrales, "gate_concurrencia_efectiva", return_value=1):
             self.assertEqual(gate_cola._concurrencia(), 1)
             for sha in ("f" * 40, "1" * 40):
                 self.encolo(sha, "entrega")
@@ -131,12 +140,55 @@ class AvanzarTest(ColaBase):
                              ticket="T-9", root="/r", pr=3)
         with mock.patch.object(inbox, "send",
                                return_value="M-1") as enviar, \
+             mock.patch.object(gate_cola, "_ejecutar", return_value=("rojo", "no paso")):
+            gate_cola.avanzar(self.gest)
+        (root, quien, _origen, texto), _ = enviar.call_args
+        self.assertEqual((root, quien), ("/r", "PM-x"))
+        self.assertIn(f"[aviso] gate {pedido['id']} rojo", texto)
+        self.assertIn("333333333333", texto)
+
+    def test_entrega_ok_despierta_al_pm(self):
+        # PM-DESPIERTA (costos 2026-11-26, M-4195): el dev sale al entregar, así
+        # que nadie más le avisa al PM; sin este aviso la línea quedaba 20-40 min sin dev.
+        pedido = self.encolo("6" * 40, "entrega", quien="PM-x", ticket="T-9", root="/r")
+        with mock.patch.object(inbox, "send", return_value="M-1") as enviar, \
              mock.patch.object(gate_cola, "_ejecutar", return_value=("ok", "")):
             gate_cola.avanzar(self.gest)
         (root, quien, _origen, texto), _ = enviar.call_args
         self.assertEqual((root, quien), ("/r", "PM-x"))
         self.assertIn(f"[aviso] gate {pedido['id']} ok", texto)
-        self.assertIn("333333333333", texto)
+        self.assertIn("integra y lanza el siguiente", texto)
+
+    def test_ok_no_avisa_y_error_si(self):
+        # AVISO-ACCIONABLE: el ok ya lo lleva el portador del flujo; rojo y
+        # error siguen exigiendo un aviso.
+        self.encolo("8" * 40, "registro", quien="PM-x", ticket="T-9", root="/r", pr=3)
+        with mock.patch.object(inbox, "send", return_value="M-1") as enviar, \
+             mock.patch.object(gate_cola, "_ejecutar", return_value=("ok", "")):
+            gate_cola.avanzar(self.gest)
+        enviar.assert_not_called()
+        # La excepcion de candados no la lleva el «PR listo»: ese ok se conserva.
+        excepcion = self.encolo("a" * 40, "registro", quien="PM-x", ticket="T-9",
+                                root="/r", pr=3, excepcion="candados: test debilitado")
+        with mock.patch.object(inbox, "send", return_value="M-1") as enviar, \
+             mock.patch.object(gate_cola, "_ejecutar", return_value=("ok", "")):
+            gate_cola.avanzar(self.gest)
+        (root, quien, _origen, texto), _ = enviar.call_args
+        self.assertIn(f"[aviso] gate {excepcion['id']} ok", texto)
+        pedido = self.encolo("9" * 40, "registro", quien="PM-x",
+                             ticket="T-9", root="/r", pr=3)
+        with mock.patch.object(inbox, "send", return_value="M-1") as enviar, \
+             mock.patch.object(gate_cola, "_ejecutar", return_value=("error", "fallo")):
+            gate_cola.avanzar(self.gest)
+        (root, quien, _origen, texto), _ = enviar.call_args
+        self.assertEqual((root, quien), ("/r", "PM-x"))
+        self.assertIn(f"[aviso] gate {pedido['id']} error", texto)
+        merge = self.encolo("7" * 40, "merge", quien="PM-x", root="/r", pr=3)
+        with mock.patch.object(inbox, "send", return_value="M-1") as enviar, \
+             mock.patch.object(gate_cola, "_ejecutar", return_value=("ok", "")):
+            gate_cola.avanzar(self.gest)
+        (root, quien, _origen, texto), _ = enviar.call_args
+        self.assertIn(f"[aviso] gate {merge['id']} ok", texto)
 
 
 class HuerfanosTest(ColaBase):
@@ -188,11 +240,12 @@ class DrenarTest(ColaBase):
 
     def test_drenador_libre_drena_en_el_proceso(self):
         """Antes: sin dueno arrancaba un worker con argv `worker <gestion>`."""
-        with mock.patch.object(gate_cola, "avanzar",
-                               return_value=[("G-1", "ok")]) as avanza:
+        self.encolo("1" * 40, "entrega")
+        with mock.patch.object(gate_cola, "_ejecutar",
+                               return_value=("ok", "")) as ejecuta:
             hechos = gate_cola.drenar([self.gest])
         self.assertEqual(hechos, [("G-1", "ok")])
-        self.assertEqual(avanza.call_args[0][0], self.gest)
+        ejecuta.assert_called_once()
 
 
 class CheckColaTest(ColaBase):
@@ -253,7 +306,7 @@ class TurnoSuiteTest(ColaBase):
             ["unittest", "test_x.Test.y"]))
 
     def test_dos_suites_del_worker_con_concurrencia_1_no_corren_a_la_vez(self):
-        with mock.patch.object(umbrales, "gate_concurrencia", 1):
+        with mock.patch.object(umbrales, "gate_concurrencia_efectiva", return_value=1):
             self.assertEqual(gate_cola._cupos(), 1)
             tomada = threading.Event()
             suelta = threading.Event()
@@ -279,7 +332,7 @@ class TurnoSuiteTest(ColaBase):
             gate_cola.liberar_turno(segundo)
 
     def test_con_filtro_no_espera_aunque_no_haya_turno(self):
-        with mock.patch.object(umbrales, "gate_concurrencia", 1):
+        with mock.patch.object(umbrales, "gate_concurrencia_efectiva", return_value=1):
             cupo = gate_cola.intentar_turno()
             self.assertIsNotNone(cupo)
             try:
@@ -292,7 +345,7 @@ class TurnoSuiteTest(ColaBase):
                 gate_cola.liberar_turno(cupo)
 
     def test_hija_del_gate_no_espera_a_su_propio_worker(self):
-        with mock.patch.object(umbrales, "gate_concurrencia", 1):
+        with mock.patch.object(umbrales, "gate_concurrencia_efectiva", return_value=1):
             cupo = gate_cola.intentar_turno()
             self.assertIsNotNone(cupo)
             try:
@@ -308,7 +361,7 @@ class TurnoHuerfanoTest(ColaBase):
     def test_con_concurrencia_1_el_turno_huerfano_se_recupera(self):
         # Reemplazo del 120 (M-46): muerto el semáforo, el turno único
         # también recupera el cupo de dueño muerto en vez de trabarse.
-        with mock.patch.object(umbrales, "gate_concurrencia", 1), \
+        with mock.patch.object(umbrales, "gate_concurrencia_efectiva", return_value=1), \
                 mock.patch("pid_vivo.pid_vivo", return_value=False):
             self.assertEqual(gate_cola._cupos(), 1)
             ruta = gate_cola._ruta_turno(0)

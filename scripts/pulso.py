@@ -15,10 +15,13 @@ from __future__ import annotations
 import datetime
 import glob
 import os
+import re
 import statistics
+import subprocess
 
 import firmas
 import registros
+import umbrales
 
 # --- Clasificación del gate (punto único; antes repartida en observa/dream) ---
 # Rojos reales: el gate falló de verdad. No cuentan `cache` (no corrió),
@@ -69,23 +72,89 @@ def _rojo_sin_fix_estado(fila: dict) -> str | None:
 
 
 # --- Derivaciones (no hay campo `causa` en los registros) ---
-CAUSAS = ("gate-rojo", "sin-rojo", "reemplazada")
+# Una devolución por entrega. `rojo-infra` es costo del gate, no del dev: va
+# en su propia fila del GATE y no entra en `devueltas` ni en la 1.ª pasada.
+CARGA_VIGENCIA_S = 300  # CARGA-EN-FONDO: ~2 pasadas del fondo (120 s) y margen
+CAUSA_DEV = "rojo-dev"
+CAUSA_INFRA = "rojo-infra"
+CAUSAS = (CAUSA_DEV, "sin-rojo", CAUSA_INFRA, "reemplazada")
+CAUSAS_FLUJO = (CAUSA_DEV, "sin-rojo")
+CAUSAS_GATE = (CAUSA_INFRA,)
 CLASES_GATE = ("completa", "incremental", "cache")
 
+_MOTIVOS_INFRA = ("sin-conteo", "conteo-ambiguo", "tope", "error")
+_FALLO_RE = re.compile(r"^(?:FAIL|ERROR):\s*")
 
-def _causa_devolucion(fila: dict, superseded=()) -> str | None:
+
+def _tests_fallidos(fila: dict) -> frozenset:
+    """Tests fallidos normalizados: sin el prefijo FAIL/ERROR del runner."""
+    fallos = fila.get("fallos")
+    if not isinstance(fallos, (list, tuple)):
+        return frozenset()
+    sal = set()
+    for fallo in fallos:
+        if isinstance(fallo, str):
+            nombre = _FALLO_RE.sub("", fallo.strip())
+            if nombre:
+                sal.add(nombre)
+    return frozenset(sal)
+
+
+def _motivo_infra(fila: dict) -> bool:
+    motivo = fila.get("motivo")
+    return isinstance(motivo, str) and any(m in motivo for m in _MOTIVOS_INFRA)
+
+
+def _es_infra(fila: dict, t, rojos=()) -> bool:
+    """¿Rojo de infraestructura? Sin fallos, motivo de gate o test compartido.
+
+    `rojos` son (t, ticket, tests) de las entregas rojas: un test en común con
+    el rojo de OTRO ticket dentro de la ventana de `umbrales` hace infra los
+    dos.
+    """
+    tests = _tests_fallidos(fila)
+    if not tests or _motivo_infra(fila):
+        return True
+    if t is None:
+        return False
+    ticket = fila.get("ticket") or fila.get("id")
+    return any(otro != ticket and abs(t - momento) <= umbrales.rojo_infra_ventana_s
+               and tests & otros_tests
+               for momento, otro, otros_tests in rojos)
+
+
+# Contrato de etapas con el productor, junto a `_clase_gate` (punto único).
+# `dw/gate.py` escribe hoy `incremental` en sus entregas; la histórica es
+# `entrega`. `ETAPAS` es TODO el vocabulario que el gate puede escribir: el
+# test cruzado lee su fuente (solo lectura) y exige que cada literal esté acá,
+# de modo que un renombre futuro rompe el test sin compartir el archivo.
+ETAPAS = frozenset({"fusionado", "entrega", "incremental",
+                    "mergear-total", "rojo-sin-fix"})
+ETAPA_ENTREGA_HOY = "incremental"
+
+
+def _es_entrega(fila: dict) -> bool:
+    """Único reconocimiento de entregas: la etapa de hoy y la histórica."""
+    if not isinstance(fila, dict):
+        return False
+    etapa = fila.get("etapa")
+    return etapa == "entrega" or etapa == ETAPA_ENTREGA_HOY
+
+
+def _causa_devolucion(fila: dict, superseded=(), rojos=(), t=None) -> str | None:
     """Causa de devolución a partir de (etapa, resultado, motivo) y recibos.
 
     Un `mergear-total` con error es un rechazo de merge, no trabajo devuelto:
-    esa fila la clasifica MERGE-RECHAZO-FILA, no esta derivación.
+    esa fila la clasifica MERGE-RECHAZO-FILA, no esta derivación. `rojos` y `t`
+    dan el contexto de otras entregas rojas para separar infra de dev.
     """
     if not isinstance(fila, dict):
         return None
     if fila.get("superseded") or (superseded and fila.get("id") in superseded):
         return "reemplazada"
     etapa = fila.get("etapa")
-    if etapa == "entrega" and _es_rojo_real(fila):
-        return "gate-rojo"
+    if _es_entrega(fila) and _es_rojo_real(fila):
+        return CAUSA_INFRA if _es_infra(fila, t, rojos) else CAUSA_DEV
     if etapa == "rojo-sin-fix" and _rojo_sin_fix_estado(fila) == "no-detecta":
         return "sin-rojo"
     return None
@@ -114,6 +183,97 @@ def _num(valor):
     if isinstance(valor, bool) or not isinstance(valor, (int, float)):
         return None
     return valor
+
+
+# PULSO-MERGES-REALES: única fuente de merges, los commits de primer padre de
+# `origin/main` (incluye los hechos a mano, que nunca escriben `mergear-total`).
+# La fila `mergear-total` solo nombra el ticket de un PR ya mergeado: no suma.
+_PR_MERGE_RE = re.compile(r"(?:merge pull request|pull request)\s+#(\d+)", re.I)
+_PR_SQUASH_RE = re.compile(r"\(#(\d+)\)")
+
+
+def _pr_de_merge(asunto: str) -> int | None:
+    """PR de un merge de GitHub: `Merge pull request #N` o squash `(#N)`."""
+    m = _PR_MERGE_RE.search(asunto) or _PR_SQUASH_RE.search(asunto)
+    return int(m.group(1)) if m else None
+
+
+def _merges_de_main(repo: str, desde: float, hasta: float, git=None) -> dict:
+    """{pr: sello} de merges en la historia de primer padre de `origin/main`.
+
+    Lee el ref remoto que ya trae el repo: la vista no pide un fetch nuevo.
+    `git` es inyectable (tests); sin repo o con git roto, no hay merges. Un
+    repo registrado que no existe en disco (tests de vista) no lanza git.
+    """
+    if not repo or not os.path.exists(os.path.join(repo, ".git")):
+        return {}
+    try:
+        salida = (git or _git_salida)(repo, "log", "--first-parent",
+                                      "--format=%ct%x09%s", "origin/main")
+    except (OSError, ValueError):
+        return {}
+    merges = {}
+    for linea in salida.splitlines():
+        sello, _, asunto = linea.partition("\t")
+        try:
+            t = int(sello)
+        except ValueError:
+            continue
+        pr = _pr_de_merge(asunto)
+        if pr is not None and desde <= t <= hasta:
+            merges.setdefault(pr, t)   # un PR repetido cuenta una sola vez
+    return merges
+
+
+def _git_salida(repo: str, *args: str) -> str:
+    """Salida de git en texto; fallo en ValueError, como `dw.nucleo.git`."""
+    done = subprocess.run(["git", "-C", repo, *args], capture_output=True,
+                          text=True)
+    if done.returncode:
+        raise ValueError(done.stderr.strip())
+    return done.stdout.strip()
+
+
+# PULSO-TOKENS: mismas claves de `gen_ai.usage.*` que escribe
+# `archivo_sesiones`. Una fila sin alguna de ellas no trae tokens: CIEGO,
+# nunca cero. El resto viaja con la sesión para el bloque ROLES.
+_USO_TOKEN = ("gen_ai.usage.input_tokens", "gen_ai.usage.cache_read.input_tokens",
+              "gen_ai.usage.output_tokens")
+
+
+def _tokens_de_metrica(ev):
+    vals = [ev.get(c) for c in _USO_TOKEN]
+    if not all(isinstance(v, int) and not isinstance(v, bool) for v in vals):
+        return None
+    return (ev.get("gen_ai.request.model"), vals[0], vals[1], vals[2],
+            ev.get("buzon"), ev.get("harness"))
+
+
+def _resumen_tokens(vals: list) -> dict:
+    """n, total, p50 y % de caché de una lista de (entrada, caché, salida)."""
+    buenos = [v for v in vals if isinstance(v, (tuple, list)) and len(v) >= 3
+              and all(isinstance(x, int) and not isinstance(x, bool) for x in v[:3])]
+    if not buenos:
+        return {"n": 0, "total": None, "tok_p50": None, "cache_pct": None}
+    totales = [sum(v[:3]) for v in buenos]
+    entrada = sum(v[0] for v in buenos)
+    cache = sum(v[1] for v in buenos)
+    den = entrada + cache
+    mediana = statistics.median(totales)
+    if isinstance(mediana, float) and mediana.is_integer():
+        mediana = int(mediana)  # la mediana de n par no debe ensuciar la celda
+    return {"n": len(buenos), "total": sum(totales),
+            "tok_p50": _num(mediana),
+            "cache_pct": round(100 * cache / den) if den else None}
+
+
+def _tokens_de_fila(tok) -> tuple | None:
+    if not isinstance(tok, dict):
+        return None
+    vals = [tok.get(c) for c in ("entrada", "cache", "salida")]
+    if not all(isinstance(v, int) and not isinstance(v, bool) for v in vals):
+        return None
+    return tuple(vals)
 
 
 class _Serie:
@@ -147,8 +307,10 @@ class Pulso:
 
     FUENTES = ("gates", "metricas", "costo-fondo", "carga", "wakes", "ticks")
 
-    def __init__(self, gestion: str, ahora=None, abrir=None):
+    def __init__(self, gestion: str, ahora=None, abrir=None, repo=None, git=None):
         self.gestion = gestion
+        self.repo = repo
+        self._git = git
         self.abrir = abrir
         self.ahora = (datetime.datetime.now().astimezone() if ahora is None
                       else firmas._consciente(ahora))
@@ -162,6 +324,12 @@ class Pulso:
         self.series = {f: _Serie() for f in self.FUENTES}
         self.cursores = {f: registros.Cursor(gestion, f, desde=desde, abrir=abrir)
                          for f in self.FUENTES}
+        # Fuente propia de tokens: va fuera de `FUENTES` para no cambiar la
+        # forma de `foto()` (los consumidores actuales fijan su esquema).
+        self.cursor_tokens = registros.Cursor(gestion, "tokens", desde=desde,
+                                              abrir=abrir)
+        self._tokens_eventos: list[tuple[float, dict]] = []
+        self._tokens_cobertura = {"desde": None, "ausente": True}
         self.cobertura = {f: {"desde": None, "rotas": 0, "ausente": True}
                           for f in self.FUENTES}
         self._primera: dict[str, tuple[float, bool]] = {}
@@ -170,6 +338,7 @@ class Pulso:
         self._buzones: dict[str, tuple[int, list]] = {}
         self._firma_estado = None
         self._superseded: set[str] = set()
+        self._gate_eventos: list[tuple[float, dict]] = []
         self._varados: list[dict] = []
         self._atascos: dict = {"buzones": [], "lineas_quietas": [],
                                "pedidos_varados": []}
@@ -192,6 +361,9 @@ class Pulso:
             modelo = ev.get("gen_ai.request.model")
             if modelo:
                 s.valor(t, "modelo:" + str(modelo), 1)
+            tok = _tokens_de_metrica(ev)
+            if tok is not None:
+                s.valor(t, "token_sesion", tok)
         elif fuente == "costo-fondo":
             cpu = _num(ev.get("cpu_ms"))
             if cpu is not None:
@@ -208,24 +380,15 @@ class Pulso:
             s.valor(t, "ticks", 1)
 
     def _agregar_gates(self, s: _Serie, t: float, ev: dict) -> None:
+        self._gate_eventos.append((t, ev))
         etapa = ev.get("etapa")
-        if etapa == "entrega":
+        if _es_entrega(ev):
             s.valor(t, "entregas", 1)
-            pedido = ev.get("ticket") or ev.get("id") or ev.get("sha")
-            if pedido and pedido not in self._primera:
-                self._primera[pedido] = (t, ev.get("resultado") == "ok")
-                s.valor(t, "primera", 1 if ev.get("resultado") == "ok" else 0)
         if etapa == "mergear-total" and ev.get("resultado") == "ok":
             # Unica fuente viva: `dw.gate._registrar_total` deja esta fila en
             # cada merge que completa. `main-post-merge` dejó de escribirse.
             s.valor(t, "merge_ok", (ev.get("ticket"), ev.get("pr"),
                                     ev.get("inicio")))
-        causa = _causa_devolucion(ev, self._superseded)
-        if causa:
-            s.valor(t, "devoluciones", 1)
-            s.valor(t, "devol:" + causa, 1)
-            if causa == "merge" and ev.get("motivo"):
-                s.valor(t, "motivo:" + str(ev["motivo"]), 1)
         if not _corridas_gate([ev]):
             return
         s.valor(t, "gate:" + _clase_gate(ev), 1)
@@ -238,6 +401,50 @@ class Pulso:
             v = _num(ev.get(campo))
             if v is not None:
                 s.valor(t, clave, v)
+
+    def _derivar(self) -> None:
+        """Una devolución por entrega, rojo-infra aparte y sin 1.ª pasada.
+
+        Recalcula las series derivadas sobre TODO el historial del cursor: un
+        rojo puede volverse infra cuando llega el rojo del otro ticket que
+        comparte el test (ventana de `umbrales`), así que la clasificación no
+        es incremental.
+        """
+        s = self.series["gates"]
+        for clave in [c for c in s.crudos
+                      if c in ("primera", "devoluciones")
+                      or c.startswith("devol:")]:
+            s.crudos.pop(clave, None)
+        entregas = [(t, ev) for t, ev in self._gate_eventos if _es_entrega(ev)]
+        rojos = [(t, ev.get("ticket") or ev.get("id"), _tests_fallidos(ev))
+                 for t, ev in entregas if _es_rojo_real(ev)]
+        vistos = set()
+        for t, ev in self._gate_eventos:
+            causa = _causa_devolucion(ev, self._superseded, rojos, t)
+            if causa is None:
+                continue
+            sha = ev.get("sha")
+            ticket = ev.get("ticket") or ev.get("id")
+            dia = datetime.datetime.fromtimestamp(t, self.ahora.tzinfo).date()
+            clave = (ticket, ("sha", sha) if sha else ("dia", dia))
+            if (clave, causa) in vistos:
+                continue
+            vistos.add((clave, causa))
+            s.valor(t, "devol:" + causa, 1)
+            if causa != CAUSA_INFRA:
+                s.valor(t, "devoluciones", 1)
+        self._primera = {}
+        for t, ev in sorted(entregas, key=lambda par: par[0]):
+            pedido = ev.get("ticket") or ev.get("id") or ev.get("sha")
+            if not pedido or pedido in self._primera:
+                continue
+            if _es_rojo_real(ev) and _es_infra(ev, t, rojos):
+                continue  # un rojo de infra no baja la 1.ª pasada
+            # `ok-incremental` es verde para el gate (`dw.gate.verde`):
+            # la pasada de hoy también es primera pasada exitosa.
+            paso = ev.get("resultado") in ("ok", "ok-incremental")
+            self._primera[pedido] = (t, paso)
+            s.valor(t, "primera", 1 if paso else 0)
 
     # --- estado (buzones y recibos), con guarda por mtime ---
     def _firma_paths(self) -> tuple:
@@ -261,6 +468,7 @@ class Pulso:
     def _actualizar_estado(self) -> None:
         import inbox as inbox_mod
         import lanzables as lanzables_mod
+        import wake_nucleo as wake_nucleo_mod
         import gate_cola as gc_mod
         import umbrales as umbrales_mod
 
@@ -308,9 +516,9 @@ class Pulso:
         firma = self._firma_paths()
         if firma != self._firma_estado:
             self._firma_estado = firma
-            # Devs vivos: siempre la fuente del cupo (`lanzables._activos`),
+            # Devs vivos: siempre la fuente del cupo (`wake_nucleo.vivos_en`),
             # nunca el evento de carga. Sin recibos ni procesos da 0.
-            self._devs_vivos = lanzables_mod._activos(raiz)
+            self._devs_vivos = wake_nucleo_mod.vivos_en(raiz)[0]
             try:
                 abiertas = lanzables_mod._entregas_abiertas(raiz)
             except OSError:
@@ -340,6 +548,23 @@ class Pulso:
                          "pedidos_varados": self._varados}
 
     # --- foto ---
+    def ultima_carga(self) -> dict:
+        """La fila completa de `carga.jsonl` más nueva vista por este `Pulso`.
+
+        No abre nada: sale del mismo cursor de `carga` que ya drena `foto()`.
+        Sin productor devuelve solo `cubierto=False` y `registro="carga"`; el
+        panel decide entonces qué campos mostrar como CIEGO.
+        """
+        if self._carga_vigente() is None:
+            return {"cubierto": False, "registro": "carga"}
+        t, ev = self._ultima_carga
+        fila = {clave: valor for clave, valor in ev.items()
+                if clave not in ("fuente", "t")}
+        fila["t"] = t
+        fila["cubierto"] = True
+        fila["registro"] = None
+        return fila
+
     def foto(self) -> dict:
         self._actualizar_estado()
         for fuente, cursor in self.cursores.items():
@@ -354,6 +579,17 @@ class Pulso:
                                   else min(c["desde"], min(sellos)))
             for ev in lec.eventos:
                 self._agregar(fuente, ev)
+        lec_tokens = self.cursor_tokens.leer()
+        if not lec_tokens.ausente:
+            self._tokens_cobertura["ausente"] = False
+            sellos = [e["t"] for e in lec_tokens.eventos if e["t"] is not None]
+            if sellos:
+                actual = self._tokens_cobertura["desde"]
+                self._tokens_cobertura["desde"] = (
+                    min(sellos) if actual is None else min(actual, min(sellos)))
+        self._tokens_eventos.extend(
+            (ev["t"], ev) for ev in lec_tokens.eventos if ev["t"] is not None)
+        self._derivar()
         cob = self._cobertura_final()
         return {
             "esquema": 1,
@@ -364,6 +600,64 @@ class Pulso:
             },
             "ahora": {"carga": self._carga(), "atascos": self._atascos},
             "cobertura": cob,
+        }
+
+    def tokens(self) -> dict:
+        """Indicadores de tokens sobre los mismos cursores que drenó `foto()`.
+
+        Devs: una sesión cerrada por fila de `metricas` (p50 por entrega y %
+        de caché, por modelo). PO/PM: diferencias de `tokens.jsonl`. No abre
+        ningún archivo: el panel lo llama justo después de `foto()`, y la
+        forma de la foto queda intacta para los consumidores actuales.
+        """
+        devs: dict = {}
+        roles: dict = {}
+        for ventana, desde in (("1h", self.un_hora_ts), ("hoy", self.hoy_ts)):
+            sesiones = self.series["metricas"].vals(
+                "token_sesion", desde, self.ahora_ts)
+            devs[ventana] = _resumen_tokens([f[1:4] for f in sesiones])
+            devs[ventana]["por_modelo"] = {}
+            for fila in sesiones:
+                modelo = str(fila[0]) if fila[0] else "—"
+                devs[ventana]["por_modelo"].setdefault(modelo, []).append(fila[1:4])
+                clave = ("dev", modelo, None, fila[5])
+                roles.setdefault(clave, {"1h": [], "hoy": []})[ventana].append(fila[1:4])
+            for t, ev in self._tokens_eventos:
+                if not desde <= t <= self.ahora_ts:
+                    continue
+                clave = (ev.get("rol") or "pm", ev.get("modelo"),
+                         ev.get("buzon"), ev.get("harness"))
+                roles.setdefault(clave, {"1h": [], "hoy": []})[ventana].append(
+                    _tokens_de_fila(ev.get("tokens")))
+        for modelo, vals in devs["hoy"]["por_modelo"].items():
+            if modelo in devs["1h"]["por_modelo"]:
+                continue
+            devs["1h"]["por_modelo"][modelo] = []
+        for clave, ventanas in devs["1h"]["por_modelo"].items():
+            devs["1h"]["por_modelo"][clave] = _resumen_tokens(ventanas)
+        for clave, ventanas in devs["hoy"]["por_modelo"].items():
+            devs["hoy"]["por_modelo"][clave] = _resumen_tokens(ventanas)
+        filas = []
+        for (rol, modelo, buzon, harness), ventanas in sorted(
+                roles.items(), key=lambda par: (str(par[0][0]), str(par[0][2]))):
+            u, h = _resumen_tokens(ventanas["1h"]), _resumen_tokens(ventanas["hoy"])
+            filas.append({
+                "rol": rol, "buzon": buzon, "harness": harness, "modelo": modelo,
+                "n": h["n"] or u["n"],
+                "1h": {"tokens": u["total"], "cache_pct": u["cache_pct"]},
+                "hoy": {"tokens": h["total"], "cache_pct": h["cache_pct"]},
+                "ciego": u["total"] is None and h["total"] is None,
+            })
+        cob = self._tokens_cobertura
+        return {
+            "devs": devs,
+            "roles": filas,
+            "cobertura": {
+                "tokens": {
+                    "ciego": bool(cob["ausente"] or cob["desde"] is None),
+                    "registro": "tokens",
+                },
+            },
         }
 
     def _cobertura_final(self) -> dict:
@@ -382,6 +676,16 @@ class Pulso:
     def _cubre(self, cob: dict, fuente: str, desde: float) -> bool:
         c = cob[fuente]
         return bool(not c["ciego"] and c["desde"] <= desde)
+
+    def _merges(self, desde: float, hasta: float) -> int:
+        """PRs mergeados en la ventana: git con repo, registro sin él.
+
+        Sin repo no hay `origin/main` que mirar (PULSO-CONTEOS usa gestiones
+        solas): ahí el registro local sigue siendo la fuente disponible.
+        """
+        if self.repo:
+            return len(_merges_de_main(self.repo, desde, hasta, self._git))
+        return len(set(self.series["gates"].vals("merge_ok", desde, hasta)))
 
     def _ventana(self, desde: float, hasta: float, cob: dict) -> dict:
         g, m, f, w = (self.series[x] for x in
@@ -413,7 +717,7 @@ class Pulso:
         return {
             "flujo": {
                 "entregas": sum(1 for _ in g.vals("entregas", desde, hasta)),
-                "merges": len(set(g.vals("merge_ok", desde, hasta))),
+                "merges": self._merges(desde, hasta),
                 "devoluciones": {
                     "total": sum(1 for _ in g.vals("devoluciones", desde, hasta)),
                     "por_causa": {c: sum(1 for _ in g.vals("devol:" + c, desde, hasta))
@@ -465,11 +769,16 @@ class Pulso:
             },
         }
 
+    def _carga_vigente(self):
+        """CARGA-EN-FONDO: una fila de carga más vieja que CARGA_VIGENCIA_S no es «ahora»: CIEGO."""
+        fila = self._ultima_carga
+        return fila if fila and fila[0] is not None and self.ahora_ts - fila[0] <= CARGA_VIGENCIA_S else None
+
     def _carga(self) -> dict:
-        # `devs` sale siempre del cupo vivo (`lanzables._activos`); `suites`
+        # `devs` sale siempre del cupo vivo (`wake_nucleo.vivos_en`); `suites`
         # y `carga_1m` siguen viniendo del evento de carga.
         devs = self._devs_vivos
-        if self._ultima_carga is None:
+        if self._carga_vigente() is None:
             return {"devs": devs, "suites": None, "carga_1m": None,
                     "cubierto": False, "registro": "carga"}
         ev = self._ultima_carga[1]
@@ -478,7 +787,8 @@ class Pulso:
                 "cubierto": True, "registro": None}
 
 
-def foto(gestion: str, ahora=None, abrir=None, estado: Pulso | None = None) -> dict:
+def foto(gestion: str, ahora=None, abrir=None, estado: Pulso | None = None,
+         repo: str | None = None, git=None) -> dict:
     """Foto única. Con `estado` reutiliza cursores (la vista llama a `Pulso`)."""
-    pulso = estado or Pulso(gestion, ahora=ahora, abrir=abrir)
+    pulso = estado or Pulso(gestion, ahora=ahora, abrir=abrir, repo=repo, git=git)
     return pulso.foto()

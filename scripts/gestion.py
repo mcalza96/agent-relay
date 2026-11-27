@@ -24,6 +24,7 @@ Uso:
 from __future__ import annotations
 
 import datetime
+import fcntl
 import os
 import re
 import subprocess
@@ -50,10 +51,34 @@ RUTAS_IGNORADAS = ("inbox", ".sesiones")
 TEST_REPO_ENV = "SCRUM_TEST_REPO"
 TEST_GESTION_ENV = "SCRUM_TEST_GESTION_DIR"
 
-CONFIG_NAMES = (".scrum.toml", "scrum.toml")  # .scrum.toml es el canónico
+# ROLES-CONFIG R6: los nombres los decide `contrato.NOMBRES` (un solo lugar).
+# Import perezoso: contrato ya importa gestion de forma perezosa en
+# `comando_rojo`; no invertimos ese sentido.
+
+
+def _nombres_config():
+    """Nombres de config vigentes; `contrato.NOMBRES` manda (sin ciclo)."""
+    from dw import contrato
+    return contrato.NOMBRES
+
+
+_RESERVA_AVISADA: set[str] = set()
+
+
+def _ruta_config(repo: str, nombre: str) -> str:
+    """Ruta de config; avisa una vez si se cae a `.scrum.toml` sin config."""
+    nombres = _nombres_config()
+    ruta = os.path.join(repo, nombre)
+    if (nombre != nombres[0] and os.path.isfile(ruta)
+            and not os.path.isfile(os.path.join(repo, nombres[0]))
+            and ruta not in _RESERVA_AVISADA):
+        _RESERVA_AVISADA.add(ruta)
+        print(f"[aviso] {nombres[0]} no existe; leyendo {nombre} ({ruta}). "
+              f"Migra la configuración a {nombres[0]}.", file=sys.stderr)
+    return ruta
 _KEY_RE = re.compile(r'^\s*gestion\s*=\s*["\']([^"\']+)["\']\s*(?:#.*)?$')
-_JUNIT_RE = re.compile(r"""^\s*junit\s*=\s*(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9._/-]+))\s*(?:#.*)?$""")
 _GATE_RE = re.compile(r"""^\s*gate\s*=\s*(?:"([^"]+)"|'([^']+)')\s*(?:#.*)?$""")
+_GATE_LISTA_RE = re.compile(r"""^\s*gate\s*=\s*\[([^\]]*)\]\s*(?:#.*)?$""")
 
 BINARIO = "relay.pyz"  # el binario vive en la raíz del proyecto (DIST-MODO)
 
@@ -67,8 +92,8 @@ def _from_env() -> str | None:
 
 
 def _from_file(repo: str) -> str | None:
-    for name in CONFIG_NAMES:
-        path = os.path.join(repo, name)
+    for name in _nombres_config():
+        path = _ruta_config(repo, name)
         try:
             with open(path, encoding="utf-8") as f:
                 for line in f:
@@ -95,9 +120,9 @@ def _valor(repo: str, clave: str) -> str | None:
     """Valor tal cual de `clave = "..."` en .scrum.toml (comillas o desnudo), o None si no está."""
     patron = re.compile(r"^\s*" + re.escape(clave)
                         + r"""\s*=\s*(?:"([^"]+)"|'([^']+)'|([/]?[A-Za-z0-9._/-]+))\s*(?:#.*)?$""")
-    for name in CONFIG_NAMES:
+    for name in _nombres_config():
         try:
-            with open(os.path.join(repo, name), encoding="utf-8") as f:
+            with open(_ruta_config(repo, name), encoding="utf-8") as f:
                 for line in f:
                     m = patron.match(line)
                     if m:
@@ -214,9 +239,9 @@ def preview_env(repo: str) -> list[str]:
     proyecto (dueño, 2026-11-13), porque localhost no implica DB local.
     """
     rx = re.compile(r"""^\s*preview_env\s*=\s*\[([^\]]*)\]\s*(?:#.*)?$""")
-    for name in CONFIG_NAMES:
+    for name in _nombres_config():
         try:
-            with open(os.path.join(repo, name), encoding="utf-8") as f:
+            with open(_ruta_config(repo, name), encoding="utf-8") as f:
                 for line in f:
                     m = rx.match(line)
                     if m:
@@ -231,9 +256,10 @@ def gate(repo: str) -> str | None:
 
     Acepta la clave en la raíz y bajo `[project]`, como gestion: el lector
     ignora las secciones y solo exige `gate = "<comando>"` entre comillas.
+    Una lista (`gate = ["cmd1", "cmd2"]`) se devuelve como lista de fases.
     """
-    for name in CONFIG_NAMES:
-        path = os.path.join(repo, name)
+    for name in _nombres_config():
+        path = _ruta_config(repo, name)
         try:
             with open(path, encoding="utf-8") as f:
                 for line in f:
@@ -242,41 +268,15 @@ def gate(repo: str) -> str | None:
                         comando = (m.group(1) or m.group(2)).strip()
                         if comando:
                             return comando
+                    ml = _GATE_LISTA_RE.match(line)
+                    if ml:
+                        fases = re.findall(r"""["']([^"']+)["']""", ml.group(1))
+                        if fases:
+                            return fases
                     # también soporta gate = comando sin comillas (tolerante)
                     m2 = re.match(r'^\s*gate\s*=\s*([A-Za-z0-9._/-]+)\s*(?:#.*)?$', line)
                     if m2:
                         return m2.group(1).strip()
-        except FileNotFoundError:
-            continue
-        except OSError:
-            continue
-    return None
-
-
-def _validar_junit(valor: str) -> str:
-    """El reporte vive dentro del árbol del gate: ruta relativa sin `..`."""
-    if os.path.isabs(valor) or ".." in valor.split("/"):
-        raise ValueError(f"junit debe ser relativo dentro del árbol del gate: {valor!r}")
-    return valor
-
-
-def junit(repo: str) -> str | None:
-    """Ruta del reporte JUnit del proyecto (`junit = "..."` en .scrum.toml) o None.
-
-    Mismo parser tolerante de `gate`: vale en la raíz y bajo `[project]`,
-    entre comillas o sin ellas. Ruta absoluta o con `..` → ValueError
-    (error de configuración).
-    """
-    for name in CONFIG_NAMES:
-        path = os.path.join(repo, name)
-        try:
-            with open(path, encoding="utf-8") as f:
-                for line in f:
-                    m = _JUNIT_RE.match(line)
-                    if m:
-                        valor = (m.group(1) or m.group(2) or m.group(3)).strip()
-                        if valor:
-                            return _validar_junit(valor)
         except FileNotFoundError:
             continue
         except OSError:
@@ -320,7 +320,9 @@ def _log_fallo(raiz: str, mensaje: str) -> None:
 def commitear(raiz: str, rutas, mensaje: str) -> str | None:
     """Commitea SOLO `rutas` en la gestión (`git commit --only -- <rutas>`).
 
-    Reintenta si `index.lock` está tomado y nunca lanza: si falla, deja una línea
+    Un flock por repo serializa a los llamadores (GESTION-COMMIT-FLOCK: dos commits a la vez
+    perdían uno con «cannot lock ref HEAD»); si igual choca con un git externo, reintenta
+    ante cualquier lock de git. Nunca lanza: si falla, deja una línea
     en el log y sigue. Devuelve la sha del commit, o None si no hubo commit.
     `rutas` puede ser una ruta o un iterable de rutas, relativas a `raiz` o
     absolutas dentro de ella. Las rutas ajenas y lo ignorado nunca se arrastran.
@@ -345,28 +347,34 @@ def commitear(raiz: str, rutas, mensaje: str) -> str | None:
             return None
         texto = str(mensaje or "gestion: snapshot automatico").strip()
         texto = texto or "gestion: snapshot automatico"
-        for intento in range(COMMIT_REINTENTOS):
-            # `commit --only` no conoce untracked: `add -N` les da entrada en el
-            # index sin escalar contenido ni tocar rutas ajenas.
-            codigo, _out, err = _corre_git(raiz, "add", "-N", "--", *limpias)
-            if codigo == 0:
-                codigo, out, err = _corre_git(
-                    raiz, "commit", "--only", "-m", texto, "--", *limpias)
-            else:
-                out = ""
-            if codigo == 0:
-                # `[main 47f6677] mensaje con espacios`: la sha es el último
-                # token entre corchetes, no la última palabra del mensaje.
-                encontrado = re.search(r"\[[^\]]*?([0-9a-f]{7,40})\]", out)
-                return encontrado.group(1) if encontrado else None
-            err = (err or out or "git falló sin detalle").strip()
-            if "index.lock" in err.lower() and intento + 1 < COMMIT_REINTENTOS:
-                time.sleep(COMMIT_ESPERA_S)
-                continue
-            if "nothing to commit" in err.lower() or "no changes added to commit" in err.lower():
-                return None  # otro proceso ya lo commiteó: no es un fallo
-            _log_fallo(raiz, f"falló tras {intento + 1} intento(s): {err[:300]}")
+        codigo, gitdir, err = _corre_git(raiz, "rev-parse", "--absolute-git-dir")
+        if codigo != 0:
+            _log_fallo(raiz, f"sin git dir: {(err or '').strip()[:300]}")
             return None
+        with open(os.path.join(gitdir.strip(), "commitear.lock"), "a") as candado:
+            fcntl.flock(candado, fcntl.LOCK_EX)
+            for intento in range(COMMIT_REINTENTOS):
+                # `commit --only` no conoce untracked: `add -N` les da entrada en el
+                # index sin escalar contenido ni tocar rutas ajenas.
+                codigo, _out, err = _corre_git(raiz, "add", "-N", "--", *limpias)
+                if codigo == 0:
+                    codigo, out, err = _corre_git(
+                        raiz, "commit", "--only", "-m", texto, "--", *limpias)
+                else:
+                    out = ""
+                if codigo == 0:
+                    # `[main 47f6677] mensaje con espacios`: la sha es el último
+                    # token entre corchetes, no la última palabra del mensaje.
+                    encontrado = re.search(r"\[[^\]]*?([0-9a-f]{7,40})\]", out)
+                    return encontrado.group(1) if encontrado else None
+                err = (err or out or "git falló sin detalle").strip()
+                if "lock" in err.lower() and intento + 1 < COMMIT_REINTENTOS:  # index.lock o «cannot lock ref»
+                    time.sleep(COMMIT_ESPERA_S)
+                    continue
+                if "nothing to commit" in err.lower() or "no changes added to commit" in err.lower():
+                    return None  # otro proceso ya lo commiteó: no es un fallo
+                _log_fallo(raiz, f"falló tras {intento + 1} intento(s): {err[:300]}")
+                return None
     except Exception as exc:
         try:
             _log_fallo(raiz, f"falló: {exc}")

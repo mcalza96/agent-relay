@@ -19,6 +19,7 @@ from unittest.mock import patch
 
 from dw import cierre as dw_cierre, gate as dw_gate  # noqa: E402
 import dev_worktree as dw  # noqa: E402
+import repo_base  # noqa: E402
 
 TEST_QUE_DETECTA = "import unittest, src\nclass T(unittest.TestCase):\n    def test_f(self): self.assertEqual(src.f(), 2)\n"
 TEST_TAUTOLOGICO = "import unittest, src\nclass T(unittest.TestCase):\n    def test_f(self): self.assertEqual(src.f(), src.f())\n"
@@ -29,8 +30,7 @@ class RojoSinFixTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.repo = Path(self.tmp.name) / "app"
-        self.repo.mkdir()
-        self.git("init", "-q", "-b", "main")
+        repo_base.clonar(self.repo)
         (self.repo / ".scrum.toml").write_text("gate = 'python3 -m unittest -q'\n")
         self.base = self.commit({"src.py": "def f(): return 1\n", "test_base.py": (  # suite verde en la base
             "import unittest, src\nclass B(unittest.TestCase):\n    def test_existe(self): self.assertTrue(callable(src.f))\n")})
@@ -121,11 +121,14 @@ class RojoSinFixTest(unittest.TestCase):
         self.assertNotIn("discover", comando)
 
     def test_clasifica_tests_de_varios_lenguajes(self):
-        tests = ["scripts/tests/x.py", "test_a.py", "a_test.go", "lib/a.test.ts", "b.spec.js",
-                 "src/__tests__/c.js", "FooTest.java", "a_spec.rb", "spec/x.rb"]
-        produccion = ["src/a.py", "lib/a.ts", "contest.py", "latest.go", "README.md"]
-        self.assertEqual([p for p in tests if not dw_gate.ES_TEST.search(p)], [])
-        self.assertEqual([p for p in produccion if dw_gate.ES_TEST.search(p)], [])
+        # ROJO-POR-CONTRATO: el juez único es `tests_glob` del contrato.
+        from dw import contrato
+        with tempfile.TemporaryDirectory() as td:
+            tests = ["scripts/tests/x.py", "test_a.py", "a_test.go", "lib/a.test.ts", "b.spec.js",
+                     "src/__tests__/c.js", "FooTest.java", "a_spec.rb", "spec/x.rb"]
+            produccion = ["src/a.py", "lib/a.ts", "contest.py", "latest.go", "README.md"]
+            self.assertEqual([p for p in tests if not contrato.es_test(td, p)], [])
+            self.assertEqual([p for p in produccion if contrato.es_test(td, p)], [])
 
 
 @salta_en_rapido
@@ -143,15 +146,11 @@ class SinRojoSubcomandoTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         base = Path(self.tmp.name)
         self.repo = base / "app"
-        self.repo.mkdir()
+        repo_base.clonar(self.repo)
         self.gestion = base / "gestion"
         self.inbox = self.gestion / "inbox"
         (self.inbox / ".lanzar").mkdir(parents=True)
         (self.inbox / ".lanzar" / "log").write_text(json.dumps({"project": str(self.repo)}) + "\n")
-        self.git("init", "-q", "-b", "main")
-        self.git("config", "user.email", "t@t")
-        self.git("config", "user.name", "t")
-        self.git("config", "core.hooksPath", "/dev/null")
         (self.repo / ".scrum.toml").write_text("gate = 'python3 -m unittest -q'\n"
                                                f'gestion = "{self.gestion}"\nmerge_autoriza = ["po"]\n')
         self.base = self.commit({"src.py": "def f(): return 1\n", "test_base.py": (

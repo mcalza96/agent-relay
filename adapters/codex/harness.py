@@ -1,18 +1,7 @@
-"""Puerto Codex: las primitivas de vigilancia contra el CLI (paso 3).
+"""Puerto Codex: lee cola e historial; falla abierto sin interferir el turno.
 
-El nucleo (`scripts/vigilar.py`) decide la politica; este adapter solo la
-ejecuta leyendo la cola y el historial de Codex y entregando por
-`codex queue --thread <id> --message <txt> --resume`. Ante la duda cuenta
-libre (fallar-abierto): la cola nativa nunca interfiere el turno en curso,
-igual que el driver.
-
-Capacidades honestas: basica + historial. Sin `interrumpir` (sin API),
-sin `preguntas` (sin API de forms), sin `borrar` ni `archivar` (los hilos
-los gestiona Codex) y sin `lanzar`/`instalar_guard` (pasos 4-5): todo eso
-falla como no soportado y el nucleo lo dice en el log.
-
-`crear` acepta dobles (`home`, `correr`): los unitarios nunca tocan el CLI
-real (solo leen sqlite y globs del home falso).
+Basica + historial + archivo + lanzar; sin app-server, interrumpir/preguntas y
+guard son no-soporta (M-1825, GUARD-CODEX). `crear` acepta dobles home/correr.
 """
 from __future__ import annotations
 
@@ -24,6 +13,7 @@ import os
 import re
 import sqlite3
 import sys
+import time
 import uuid
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../scripts"))
@@ -33,32 +23,30 @@ import pm_sessions  # noqa: E402
 import umbrales  # noqa: E402
 import wake_nucleo  # noqa: E402
 
-CAPACIDADES = puerto.matriz(
-    {puerto.INTERRUMPIR: "PARIDAD-CODEX", puerto.PREGUNTAS: "PARIDAD-CODEX",
-     puerto.GUARD: "GUARD-CODEX",
-     puerto.ENTORNO: "HARNESS-MATRIZ-F2", puerto.PERMISOS_RESUME: "HARNESS-MATRIZ-F2",
-     puerto.MODELO_POR_ROL: "HARNESS-MATRIZ-F2", puerto.CUOTA: "HARNESS-MATRIZ-F2",
-     puerto.ANCLA_COMPACTACION: "HARNESS-MATRIZ-F2"},
+MATRIZ = puerto.matriz(
+    {puerto.GUARD: "GUARD-CODEX", puerto.ENTORNO: "HARNESS-MATRIZ-F2",
+     puerto.PERMISOS_RESUME: "HARNESS-MATRIZ-F2", puerto.MODELO_POR_ROL: "HARNESS-MATRIZ-F2",
+     puerto.CUOTA: "HARNESS-MATRIZ-F2", puerto.ANCLA_COMPACTACION: "HARNESS-MATRIZ-F2"},
     "scripts/tests/test_harness_contrato.py::ContratoParametrizadoTest (codex, dobles)")
-# ARCHIVO-CODEX: archivar traduce el rollout al dato neutral y delega la
-# escritura al núcleo; se verifica con dobles, sin CLI ni red.
-CAPACIDADES[puerto.BORRAR] = puerto.estado_verificado(
+# ARCHIVO-CODEX: traduce el rollout y delega la escritura; sin CLI ni red.
+MATRIZ[puerto.BORRAR] = puerto.estado_verificado(
     puerto.FECHA_EVIDENCIA, "scripts/tests/test_archivo_cobertura.py (codex, dobles)")
-# Lo que el rollout de Codex no entrega de forma fiable: el núcleo lo completa
-# con 0/None, nunca lo inventa. `usage` sí trae razonamiento y caché cuando el
-# evento `token_count` está presente, pero no en todos los rollouts.
+# M-1825 (dueño): codex exec por turno; el app-server va en ticket aparte.
+_MOTIVO_SIN_APP_SERVER = (
+    "el adapter codex usa codex exec por turno, sin app-server persistente; "
+    "interrumpir un turno y leer preguntas pendientes requieren ese cliente")
+MATRIZ[puerto.INTERRUMPIR] = {"estado": "no-soporta", "motivo": _MOTIVO_SIN_APP_SERVER}
+MATRIZ[puerto.PREGUNTAS] = {"estado": "no-soporta", "motivo": _MOTIVO_SIN_APP_SERVER}
+# Ausente cuando no hay `token_count`; el núcleo lo deja en None, no lo inventa.
 AUSENTES = (
     "gen_ai.usage.reasoning.output_tokens",
     "gen_ai.usage.cache_read.input_tokens",
     "espera_primer_token_s",
 )
-# MCP-HUERFANOS: `liberar` no aplica a este harness (los hilos los gestiona
-# Codex y nada relanza procesos al terminar; la regla por cwd del núcleo cubre
-# el retiro). `matriz` no tiene grafía para `no-soporta`, así que se declara
-# aquí con su motivo (D-41: verificado o no-soporta, nunca pendiente).
-CAPACIDADES[puerto.LIBERAR] = {"estado": "no-soporta",
-                               "motivo": "sin estado que relance procesos: la regla por cwd retira"}
-# El núcleo se carga por ruta: el adapter no importa módulos de `scripts/`.
+# MCP-HUERFANOS: sin proceso que relanzar; la regla por cwd del núcleo retira.
+MATRIZ[puerto.LIBERAR] = {"estado": "no-soporta",
+                          "motivo": "sin estado que relance procesos: la regla por cwd retira"}
+CAPACIDADES = puerto.verificadas(MATRIZ)
 def _archivo():
     ruta = os.path.normpath(os.path.join(
         os.path.dirname(os.path.abspath(__file__)), '../../scripts/archivo_sesiones.py'))
@@ -74,6 +62,23 @@ BINARIO_HUMO = "codex"
 MARCAS = ("codex exec",)
 MODELO_POR_DEFECTO = "gpt-6-luna"
 NOMBRE = "codex"
+
+# LECTURA-ACOTADA: única apertura ro, plazo de 60 s; al vencer se salta el hilo.
+PLAZO_DB_S = 60
+PASO_DB = 100_000
+
+
+def _db(ruta: str) -> sqlite3.Connection:
+    """La única apertura de una base de codex: modo ro + plazo de 60 s."""
+    db = sqlite3.connect(f"file:{ruta}?mode=ro", uri=True)
+    # perf_counter, no monotonic: hay tests que parchean `time.monotonic`.
+    inicio = time.perf_counter()
+
+    def _progreso():
+        return 1 if time.perf_counter() - inicio > PLAZO_DB_S else 0
+
+    db.set_progress_handler(_progreso, PASO_DB)
+    return db
 
 
 def sandbox_flags() -> list[str]:
@@ -214,19 +219,26 @@ def _tokens_rollout(info) -> dict | None:
             "cache": {"read": uso.get("cached_input_tokens")}}
 
 
+# PULSO-TOKENS: cache por firma de los rollouts; el fondo muestrea cada 10 min.
+_CACHE_TOKENS: dict = {}
+
+
 class Codex(puerto.Harness):
     """Ejecuta el contrato contra la cola y el historial de Codex."""
 
-    CAPACIDADES = frozenset(k for k, v in CAPACIDADES.items() if v["estado"] == "verificado")
+    CAPACIDADES = CAPACIDADES
 
     def __init__(self, root: str, capacidades=None, home=None, correr=None):
         super().__init__(root, capacidades)
         self._home = home
         self._correr = correr
 
-    # -- internas -------------------------------------------------------
     def _casa(self) -> str:
         return self._home or os.environ.get("CODEX_HOME") or os.path.expanduser("~/.codex")
+
+    def _db(self) -> sqlite3.Connection:
+        """El historial del hilo, por la única apertura con plazo del adapter."""
+        return _db(os.path.join(self._casa(), "thread_history_1.sqlite"))
 
     def _registrados(self) -> dict:
         """{sid: buzon} registrados para este harness."""
@@ -374,9 +386,7 @@ class Codex(puerto.Harness):
                 pass
         if ses["time_created"] is None:
             try:
-                db = sqlite3.connect(
-                    f"file:{os.path.join(casa, 'thread_history_1.sqlite')}?mode=ro",
-                    uri=True)
+                db = _db(os.path.join(casa, "thread_history_1.sqlite"))
                 try:
                     fila = db.execute(
                         "select min(started_at), max(completed_at) from thread_turns"
@@ -393,7 +403,6 @@ class Codex(puerto.Harness):
         return {"id": sid, "sesion": ses, "mensajes": mensajes,
                 "hijas": [], "padres": []}
 
-    # -- cuota ----------------------------------------------------------
     def cuota_agotada(self, salida: str, ahora=None):
         """Hora de reanudación si ESTE proveedor dice que se le acabó la cuota.
 
@@ -411,7 +420,6 @@ class Codex(puerto.Harness):
         # Sin hora en el mensaje: umbral único del proyecto.
         return ahora + datetime.timedelta(minutes=umbrales.cuota_reanudar)
 
-    # -- basica ---------------------------------------------------------
     def sesiones(self, root: str) -> list:
         self._pide("sesiones", root)
         return [{"id": sid, "rol": "pm", "buzon": buzon, "ticket": None,
@@ -472,16 +480,13 @@ class Codex(puerto.Harness):
         """Cupo de Codex: regla común del puerto sobre el estado del hilo."""
         return puerto.vivas_por_estado(self, root, entradas)
 
-    # -- historial ------------------------------------------------------
     def ultimo_turno(self, sid: str) -> dict:
         puerto.exigir(self._capacidades, puerto.HISTORIAL, "ultimo_turno")
         if sid not in self._registrados():
             raise KeyError(f"sesion desconocida {sid!r}")
         vacio: dict = {"prompt": "", "herramientas": [], "shell": [], "cuando": ""}
         try:
-            db = sqlite3.connect(
-                f"file:{os.path.join(self._casa(), 'thread_history_1.sqlite')}?mode=ro",
-                uri=True)
+            db = self._db()
         except sqlite3.Error:
             return vacio
         try:
@@ -505,7 +510,41 @@ class Codex(puerto.Harness):
             except Exception:
                 pass
 
-    # -- archivo y borrado ----------------------------------------------
+    def detalle_sesion(self, sid: str) -> dict:
+        """Totales y modelo del rollout de Codex (PULSO-TOKENS, solo lectura).
+
+        Acepta cualquier UUID: el PO Codex aún no está en `pm_sessions` y el
+        registro se hace por `wake.py --pm` en el checkout principal, no aquí.
+        """
+        puerto.exigir(self._capacidades, puerto.HISTORIAL, "detalle_sesion")
+        paths = sorted(_wake()._rollouts(self._casa(), sid))
+        if not paths:
+            raise KeyError(f"sesion sin rollout {sid!r}")
+        if (k := tuple((p, os.stat(p).st_size, os.stat(p).st_mtime_ns)
+                       for p in paths)) in _CACHE_TOKENS:
+            return _CACHE_TOKENS[k]
+        totales = modelo = None
+        for path in paths:
+            for linea in _lineas_rollout(path):
+                try:
+                    e = json.loads(linea)
+                except ValueError:
+                    continue
+                p = e.get("payload") if isinstance(e, dict) else {}
+                if e.get("type") == "turn_context":
+                    modelo = p.get("model") or modelo
+                elif e.get("type") == "event_msg" and p.get("type") == "token_count":
+                    u = (p.get("info") or {}).get("total_token_usage") or {}
+                    totales = {"entrada": u.get("input_tokens"),
+                               "cache": u.get("cached_input_tokens"),
+                               "salida": u.get("output_tokens"),
+                               "razonamiento": u.get("reasoning_output_tokens")}
+        d = {"totales": totales, "modelo": modelo, "turnos": [], "compactaciones": 0}
+        if len(_CACHE_TOKENS) >= 256:
+            _CACHE_TOKENS.clear()
+        _CACHE_TOKENS[k] = d
+        return d
+
     def archivar(self, sid: str, destino: str) -> str:
         puerto.exigir(self._capacidades, puerto.BORRAR, "archivar")
         if sid not in self._registrados():
@@ -544,3 +583,18 @@ class Codex(puerto.Harness):
         pedido.setdefault("harness", NOMBRE)
         pedido["cuota_agotada"] = self.cuota_agotada
         return puerto.lanzar_proceso(pedido, cmd, _session_id)
+
+    def instalar_guard(self, repo: str, reglas=None):
+        """Declara el guard ausente en este adapter: no instala nada.
+
+        `codex exec` corre por turno (M-1825), sin app-server persistente y sin
+        confianza de hook registrada por el dueño: enganchar un PreToolUse aquí
+        sería fingir protección. La cubre el hook global de git de
+        `decisiones/control-git-2026-11-20.md` (pre-push y `--no-verify`); la
+        matriz GUARD sigue `pendiente GUARD-CODEX` hasta que el dueño autorice
+        promoverla, que es otro ticket con sus propios candados.
+        """
+        raise puerto.NoSoportado(
+            "codex: guard ausente (codex exec por turno, sin app-server persistente "
+            "ni hook confiable); lo cubre el hook global de git de "
+            "decisiones/control-git-2026-11-20.md")

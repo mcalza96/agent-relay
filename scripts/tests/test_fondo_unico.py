@@ -212,15 +212,14 @@ class SweepMarcaFondoTest(unittest.TestCase):
             os.environ["AGENT_RELAY_DIR"] = self._viejo
         self.tmp.cleanup()
 
-    def test_sweep_completo_marca_el_proyecto(self):
-        import wake
+    def test_pasada_del_nucleo_marca_el_proyecto(self):
+        # Antes `wake.sweep_completo`; ahora el check+archivo viven en barrido.
         import inbox
+        root = os.path.join(self.repo, "gestion", "inbox")
         with (mock.patch.object(inbox, "main", return_value=0),
-              mock.patch.object(wake, "sweep", return_value=[]),
-              mock.patch.object(wake, "reap", return_value=[]),
-              mock.patch.object(wake.archivar, "archive", return_value=[])):
+              mock.patch.object(barrido.archivar, "archive", return_value=[])):
             with open(os.devnull, "w") as nulo, mock.patch("sys.stdout", nulo):
-                self.assertEqual(wake.sweep_completo(self.repo), [])
+                self.assertEqual(barrido.check_y_archivar(self.repo, root), [])
         self.assertEqual(proyectos.sin_barrido([self.repo], turno=proyectos.turno_actual()), [])
 
     def test_marcar_barrido_cuenta_para_el_candado(self):
@@ -296,6 +295,16 @@ class DrenajeGateFondoTest(unittest.TestCase):
             proyectos.registrar(repo, ges)
             self.repos.append(repo)
             self.gestiones.append(ges)
+        # La suite corre en un hijo; en el unitario se dobla el lanzador y se
+        # desactiva el drenaje desacoplado que dispara `encolar`.
+        self._hijo = mock.patch.object(
+            gate_cola, "_correr_hijo",
+            side_effect=lambda g, p: gate_cola._ejecutar(p))
+        self._hijo.start()
+        self.addCleanup(self._hijo.stop)
+        self._despierta = mock.patch.object(gate_cola, "_despertar", lambda g: None)
+        self._despierta.start()
+        self.addCleanup(self._despierta.stop)
 
     def tearDown(self):
         for k, v in self._viejos.items():
@@ -377,7 +386,9 @@ class PluginSoloMarcaTest(unittest.TestCase):
 
     def test_despertar_por_intervalo_sigue_intacto(self):
         src = self._js()
-        self.assertIn('run("python3", LANZAR', src)
+        # PLUGIN-NO-LANZA: el intervalo ya no lanza el núcleo (lo hace el fondo);
+        # sigue el reap hasta REAP-EN-FONDO y el despertar por mensaje.
+        self.assertNotIn('run("python3", LANZAR', src)
         self.assertIn('relayCmdPara(PROJECT, RELAY, "despertar", "--reap"', src)
         self.assertIn("setInterval(() => {", src)
 
@@ -426,6 +437,15 @@ class PluginMarcaSpawnTest(unittest.TestCase):
         self.assertIn('return {\n  id: "scrum-kanban-agents.inbox",', src)
         src = src.replace('return {\n  id: "scrum-kanban-agents.inbox",',
                           'return {\n  wake,\n  id: "scrum-kanban-agents.inbox",')
+        # Reloj inyectado SOLO en la copia: el debounce de 2 s de producción
+        # se vuelve parámetro. La regla (debeDespertar/marcarCorreo) no cambia.
+        self.assertIn("  }, 2000));", src)
+        src = src.replace("  }, 2000));",
+                          "  }, globalThis.__WAKE_DEBOUNCE_MS ?? 2000));")
+        # Evento: la copia avisa cuando el callback terminó, sin dormir 2,2 s.
+        self.assertIn("timers.delete(m[1]);", src)
+        src = src.replace("timers.delete(m[1]);",
+                          "timers.delete(m[1]); globalThis.__wakeListo = true;")
         ruta = os.path.join(self.tmp.name, nombre)
         with open(ruta, "w", encoding="utf-8") as f:
             f.write(src)
@@ -433,9 +453,13 @@ class PluginMarcaSpawnTest(unittest.TestCase):
 
     def _correr(self, modulo, buzon):
         script = (
+            "globalThis.__WAKE_DEBOUNCE_MS = 0;\n"
             "const m = await import(%r);\n"
             "m.default.wake(%r);\n"
-            "await new Promise(r => setTimeout(r, 2200));\n"
+            "const fin = Date.now() + 500;\n"
+            "while (!globalThis.__wakeListo && Date.now() < fin) "
+            "await new Promise(r => setTimeout(r, 1));\n"
+            "if (!globalThis.__wakeListo) { console.error('wake no corrio en el tope de 500 ms'); process.exit(2); }\n"
             "console.log(JSON.stringify({ spawns: (globalThis.__spawns || []).length }));\n"
         ) % (modulo, buzon + ".md")
         done = subprocess.run(["node", "--input-type=module", "-e", script],

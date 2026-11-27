@@ -85,8 +85,7 @@ class MergeRapidoTest(unittest.TestCase):
 
     def _corre(self, project, tip, comando, **kw):
         self.corridas.append((tip, comando))
-        sys.stdout.write("Ran 1 test in 0.001s\n\nOK\n")
-        return 0
+        return 0, "Ran 1 test in 0.001s\n\nOK\n"
 
     def _verde(self, tree, resultado="ok"):
         import gestion
@@ -116,6 +115,7 @@ class MergeRapidoTest(unittest.TestCase):
             patch.object(dw_cierre, "_previa_fusion", return_value=(True, 0.0, [])),
             patch.object(dw_cierre, "_via_sin_regate", return_value=(True, self.g, "")),
             patch.object(dw_cierre, "_traer_revision", return_value=None),
+            patch.object(dw_cierre, "gate", return_value=self.head),
             patch.object(dw_cierre, "_candados_borrados",
                          side_effect=candados or (lambda *a: None)),
             patch.object(pr_watch, "_gh", side_effect=self._gh),

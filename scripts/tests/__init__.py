@@ -72,6 +72,24 @@ _GESTION_TESTS = tempfile.mkdtemp(prefix="gestion-tests-")
 os.environ[_gestion.TEST_REPO_ENV] = _REPO_CODIGO
 os.environ[_gestion.TEST_GESTION_ENV] = _GESTION_TESTS
 
+# TESTS-SIN-CARGA (M-418, G-398/G-385): el MISMO chokepoint que install. La
+# skill instalada del usuario no decide el veredicto de la suite: `relay` la lee
+# (los 7 tests de la enmienda M-418) y `gate_cola._head_skill_instalada` compara
+# su HEAD en cada `avanzar` (FONDO-RECARGA). Si otro gate la actualiza a mitad de
+# suite, `avanzar` devuelve `[]` sin drenar: `hechos == []`, `pico 0`, y el gate
+# anidado del fixture sale en rojo. HOME temporal y SCRUM_SKILL = directorio
+# aislado NO git (como en test_guard), fijados antes de importar `gate_cola` más
+# abajo. No se apunta al checkout bajo prueba: relay compara ese HEAD con
+# origin/main y, en cuanto main avanza, lo bloquea como «skill atrasada». Un
+# directorio sin git hace que la comparación best-effort se abstenga; el código
+# que corre sigue siendo el del checkout. Un solo punto para todos los tests.
+_HOME_TESTS = tempfile.mkdtemp(prefix="home-tests-")
+os.makedirs(os.path.join(_HOME_TESTS, ".codex"), exist_ok=True)  # codex_home() abre ~/.codex/wake-exec.log
+_SKILL_TESTS = os.path.join(_HOME_TESTS, "skill")
+os.makedirs(_SKILL_TESTS, exist_ok=True)
+os.environ["HOME"] = _HOME_TESTS
+os.environ["SCRUM_SKILL"] = _SKILL_TESTS
+
 
 def _env_gestion():
     return ((os.environ.get(_gestion.ENV_VAR) or "").strip(),
@@ -110,6 +128,7 @@ def _limpiar() -> None:
     os.environ.pop(_gestion.TEST_GESTION_ENV, None)
     shutil.rmtree(_LOCK_DIR, ignore_errors=True)
     shutil.rmtree(_GESTION_TESTS, ignore_errors=True)
+    shutil.rmtree(_HOME_TESTS, ignore_errors=True)
 
 
 atexit.register(_limpiar)

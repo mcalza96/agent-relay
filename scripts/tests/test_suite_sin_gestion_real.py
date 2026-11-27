@@ -62,7 +62,7 @@ class SuiteSinGestionRealTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as propio:
             conf = Path(propio) / ".agent-relay"
             conf.mkdir()
-            (conf / "config.toml").write_text('[roles.po]\nbuzon = "claude"\n')
+            (conf / "proyecto.toml").write_text('[roles.po]\nbuzon = "claude"\n')
             with mock.patch.dict(os.environ, {"SCRUM_GESTION": propio}):
                 self.assertEqual(roles.po(), "claude")
 
@@ -71,7 +71,7 @@ class SuiteSinGestionRealTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as simulada:
             conf = Path(simulada) / ".agent-relay"
             conf.mkdir()
-            (conf / "config.toml").write_text('[roles.po]\nbuzon = "otro"\n')
+            (conf / "proyecto.toml").write_text('[roles.po]\nbuzon = "otro"\n')
 
             entorno = os.environ.copy()
             entorno["SCRUM_GESTION"] = simulada
@@ -122,7 +122,7 @@ class SuiteSinGestionRealTest(unittest.TestCase):
             declarada = Path(base) / "gestion-real"
             conf = declarada / ".agent-relay"
             conf.mkdir(parents=True)
-            (conf / "config.toml").write_text('[roles.po]\nbuzon = "claude"\n')
+            (conf / "proyecto.toml").write_text('[roles.po]\nbuzon = "claude"\n')
             (repo / ".scrum.toml").write_text(f'gestion = "{declarada}"\n')
             aislada = Path(base) / "aislada"
             aislada.mkdir()

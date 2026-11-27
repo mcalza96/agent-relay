@@ -81,10 +81,11 @@ class Base(unittest.TestCase):
             {"ts": ancla, "devs": 0, "suites": 0, "carga_1m": 1.0},
             {"ts": self.iso(2), "devs": 2, "suites": 1, "carga_1m": 5.5},
         ])
-        # `devs` sale del cupo (`lanzables._activos`), no del evento de carga:
-        # dos recibos vivos en `.lanzar` mantienen el `vivos 2` de la fixture.
+        # `devs` sale del cupo (`wake_nucleo.vivos_en`), no del evento de carga:
+        # dos reservas reclamadas en `.lanzar` mantienen el `vivos 2` de la
+        # fixture (un `.json` en cola no cuenta como dev vivo).
         for id_ in ("dev-1", "dev-2"):
-            with open(os.path.join(self.gestion, "inbox", ".lanzar", id_ + ".json"),
+            with open(os.path.join(self.gestion, "inbox", ".lanzar", id_ + ".json.claim"),
                       "w", encoding="utf-8") as f:
                 json.dump({"id": id_, "ticket": "T-" + id_}, f)
         self.escribir_lineas("wakes", [
@@ -146,7 +147,7 @@ class UnaVezTest(Base):
         for bloque in BLOQUES:
             self.assertIn(bloque, texto)
         self.assertRegex(texto, r"entregas\s+\d+\s+2\b")     # hoy: 2 entregas
-        self.assertRegex(texto, r"vivos\s+—\s+2\b")           # carga.jsonl
+        self.assertIn("AHORA  vivos 2 · suites 1 · carga 5,5", texto)  # fila AHORA
         self.assertRegex(texto, r"rojos\s+\d+\s+1\b")         # hoy: 1 rojo
         self.assertNotIn("\x1b", texto)
 

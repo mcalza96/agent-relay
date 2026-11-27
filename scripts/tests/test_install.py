@@ -4,6 +4,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from integracion import salta_en_rapido
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -15,11 +16,21 @@ SKILL = str(Path(__file__).resolve().parents[2])
 @salta_en_rapido
 class InstallTest(unittest.TestCase):
     def test_instala_carga_skill_y_rechaza_copia(self):
+        from worktree_fixture import entorno_limpio
+        # HOME y raíz de skills del test, antes del `with` para no reindentar (ni
+        # borrar) ningún assert: ni ~/.claude ni la skill instalada pueden
+        # ganarle al checkout bajo prueba (G-386, M-418). addCleanup restaura siempre.
+        temporal_home = tempfile.TemporaryDirectory()
+        self.addCleanup(temporal_home.cleanup)
+        parche = mock.patch.dict(os.environ,
+                                 {"HOME": temporal_home.name, "SCRUM_SKILL": SKILL})
+        parche.start()
+        self.addCleanup(parche.stop)
         with tempfile.TemporaryDirectory() as temp:
             project = Path(temp)
             self.assertEqual(install.install(project), [])
             self.assertEqual(install.install(project, check=True), [])
-            env = dict(os.environ, SCRUM_SKILL=SKILL)
+            env = entorno_limpio(skill=SKILL, home=temp)
             code = '''import { pathToFileURL } from 'node:url';
 for (const name of ['inbox', 'guard']) {
   const { default: plugin } = await import(pathToFileURL(`${process.argv[1]}/.opencode/plugin/${name}.js`));

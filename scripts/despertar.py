@@ -34,6 +34,8 @@ import costo_fondo  # noqa: E402
 import inbox  # noqa: E402
 import pm_sessions  # noqa: E402
 import relay  # noqa: E402
+import roles as _roles  # noqa: E402 -- ROLES-CONFIG: harness/modelo por rol
+import umbrales  # noqa: E402
 import wake_nucleo  # noqa: E402
 
 try:
@@ -152,13 +154,23 @@ def registrar_sesion(root: str, buzon: str, harness: str, sid: str) -> dict:
     return records[buzon]
 
 
+def config_de_buzon(root: str, buzon: str) -> tuple[str | None, str | None]:
+    """(harness, modelo) del rol que ocupa `buzon` (instalación o proyecto)."""
+    for rol in sorted(_roles.roles_de_buzon(buzon, root)):
+        h, m = _roles.harness_modelo(rol, root)
+        if h:
+            return h, m
+    return None, None
+
+
 def resolver(root: str, buzon: str) -> tuple[str | None, str | None]:
     """(harness, sid) del buzon. Plano o sin harness (legado) vale el propio."""
     entry = pm_sessions.registry(root).get(inbox.plain(buzon))
     if isinstance(entry, str):
         return (_propio(), entry) if entry else (None, None)
     if not isinstance(entry, dict):
-        return None, None
+        h, _ = config_de_buzon(root, buzon)
+        return h, None
     sid = entry.get("id")
     if not sid:
         return None, None
@@ -199,6 +211,31 @@ def _ocupada(h, sid: str) -> bool:
     except Exception:
         return False
     return isinstance(est, dict) and est.get("estado") == "ocupada"
+
+
+def esperar_arranque(h, sid: str, espera_s: float | None = None,
+                     poll_s: float | None = None, dormir=None, ahora=None) -> bool:
+    """True si `estado(sid)` informa `ocupada` dentro de la espera.
+
+    CONFIRMACION-ARRANQUE: el recibo de `enviar` solo dice que el aviso salio;
+    el arranque lo confirma `estado()`, la unica primitiva que el adapter
+    aporta (no hay operacion nueva en el puerto). Si el adapter ya informa
+    `ocupada` a la primera, el nucleo no reintenta: no duplica la
+    confirmacion propia de ningun harness. Fail-closed: un error del puerto
+    cuenta como «no arranco», nunca como arranque confirmado. Los topes
+    salen de `umbrales`, no de literales de este archivo.
+    """
+    espera_s = umbrales.arranque_espera_s if espera_s is None else espera_s
+    poll_s = umbrales.arranque_poll_s if poll_s is None else poll_s
+    dormir = time.sleep if dormir is None else dormir
+    ahora = time.monotonic if ahora is None else ahora
+    limite = ahora() + float(espera_s)
+    while True:
+        if _ocupada(h, sid):
+            return True
+        if ahora() >= limite:
+            return False
+        dormir(float(poll_s))
 
 
 def _entregar(h, root: str, buzon: str, sid: str, texto: str) -> bool:
@@ -425,6 +462,7 @@ def _despertar(root: str, buzon: str, t0: float, crear=None) -> tuple[int, str |
                 return 0, "another waker is on it"
             proyecto = _raiz_ancla(root)
             vista = {"sid": None, "huella": None}
+            decisiones: list[str] = []
 
             def _encontrar_con_sid():
                 sid = _encontrar(h, root, buzon)
@@ -432,6 +470,7 @@ def _despertar(root: str, buzon: str, t0: float, crear=None) -> tuple[int, str |
                 return sid
 
             def _construir(ids):
+                vista["ids"] = ids
                 base = (inbox.resumen_wake(root, buzon) or nucleo.AVISO.format(
                     pm=buzon, ids=", ".join(ids),
                     script=os.path.abspath(inbox.__file__), root=root))
@@ -444,12 +483,47 @@ def _despertar(root: str, buzon: str, t0: float, crear=None) -> tuple[int, str |
                     return f"{ancla}\n\n{base}"
                 return base
 
-            def _entregar_anotando(sid, texto):
-                ok = _entregar(h, root, buzon, sid, texto)
-                if ok and vista["huella"] is not None:
+            # CONFIRMACION-ARRANQUE: decide por CAPACIDAD DECLARADA, no por
+            # identidad de clase. `isinstance(h, puerto.Harness)` se rompe
+            # cuando otro test recarga el modulo del puerto (la clase queda
+            # reemplazada y el doble, subclase de la vieja, deja de confirmar).
+            # La capacidad es dato, no identidad: sobrevive al reload. Un
+            # puerto completo declara BASICA y ofrece `estado()` observable;
+            # un doble minimo sin ese contrato sigue con el recibo de `enviar`
+            # de siempre (no se le exige confirmar un arranque que no puede
+            # observar).
+            confirmar = (callable(getattr(h, "estado", None))
+                         and puerto.BASICA in (getattr(h, "capacidades", None) or ()))
+
+            def _entregar_confirmando(sid, texto):
+                # `enviar` solo dice que el aviso salio. Se confirma con
+                # `estado()`; si no arranca, un solo reintento con la misma
+                # espera. Sin arranque no hay `woke`: se anota `no-arranco` y
+                # se avisa al PO (el correo sigue sin leer).
+                if not _entregar(h, root, buzon, sid, texto):
+                    return False
+                if confirmar:
+                    arranco = esperar_arranque(h, sid)
+                    if not arranco:
+                        arranco = (_entregar(h, root, buzon, sid, texto)
+                                   and esperar_arranque(h, sid))
+                    if not arranco:
+                        ids = vista.get("ids") or []
+                        nucleo.registrar(
+                            root, buzon, f"no-arranco {sid} for {' '.join(ids)}")
+                        try:
+                            wake_nucleo._notify_po_bloqueo(
+                                root, buzon,
+                                [m for m in inbox.messages(root, buzon) if m.unread],
+                                f"no-arranco: el wake para {sid} no arranco "
+                                "tras reintentar")
+                        except Exception:
+                            pass  # un aviso fallido nunca impide soltar el candado
+                        return False
+                if vista["huella"] is not None:
                     _anotar_ancla(root, buzon, sid, vista["huella"],
                                   time.time() * 1000.0)
-                return ok
+                return True
 
             linea = nucleo.bucle_despertar(
                 root, buzon,
@@ -458,13 +532,16 @@ def _despertar(root: str, buzon: str, t0: float, crear=None) -> tuple[int, str |
                 encontrar_sesion=_encontrar_con_sid,
                 ocupada=lambda sid: _ocupada(h, sid),
                 construir_aviso=_construir,
-                entregar=_entregar_anotando,
-                registrar_decision=lambda what: nucleo.registrar(root, buzon, what),
+                entregar=_entregar_confirmando,
+                registrar_decision=lambda what: (decisiones.append(what), nucleo.registrar(root, buzon, what)),
                 mensaje_sin_sesion=lambda: f"skipped: no hay sesion {harness} para {buzon} (hook+check)",
                 observar_ronda=lambda msgs: wake_nucleo._stale_bloqueos(root, buzon, msgs),
                 avisar_sin_sesion=lambda msgs: wake_nucleo._notify_po_bloqueo(
                     root, buzon, msgs, "sin sesion"))
-    costo_fondo.anotar("despertar", root, t0, costo_fondo.clasificar(linea),
+    # DESPERTAR-CUENTA-WAKES: tras entregar, el bucle da otra vuelta y devuelve
+    # «nothing new unread»; el wake se cuenta por la decisión registrada.
+    costo_fondo.anotar("despertar", root, t0, costo_fondo.clasificar(
+        next((d for d in decisiones if d.startswith("woke ")), linea)),
                        buzon=buzon)
     return 0, linea
 

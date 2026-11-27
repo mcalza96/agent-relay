@@ -16,6 +16,10 @@ import zipfile
 from pathlib import Path
 
 MIN_PYTHON = (3, 10)
+# Comandos con parser propio en este relay. El resto se delega por descubrimiento
+# de `main()` en los módulos de `scripts/` (sin tabla a mano): cada módulo trae
+# su propio argparse, así que sus opciones llegan sin que este archivo las nombre.
+PROPIOS = ("init", "ancla")
 
 
 def _revisa_python(actual=None):
@@ -45,6 +49,7 @@ if _ERROR_PYTHON is not None:
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from install import install as instalar
+import roles
 import skill_al_dia
 
 __version__ = "0.1.0"
@@ -204,7 +209,7 @@ def ancla_texto(proyecto=None) -> str:
     linea = os.environ.get("PM_LINE", "").strip()
     if linea:
         return modulo.anchor(root, linea)
-    if buzon.startswith("PM-"):
+    if roles.es_pm(buzon, root):
         return modulo.anchor_pm(root, buzon)
     return modulo.anchor(root)
 
@@ -231,6 +236,12 @@ def cmd_init(args) -> int:
     if errors:
         print("Entradas ausentes o replicadas: " + ", ".join(errors), file=sys.stderr)
         return 1
+    # Un plist por máquina: este repo entra en la lista y se reinstala, sin
+    # depender de qué harness use. La suite aísla la gestión y no toca launchd.
+    import gestion
+    if not os.environ.get(gestion.TEST_REPO_ENV, "").strip():
+        import proyectos
+        proyectos.instalar_para(str(project))
     print("OK: entradas canónicas instaladas")
     return 0
 
@@ -250,6 +261,8 @@ def build_parser(mods=None):
                    help="raíz del proyecto (por defecto, el directorio actual)")
     p.set_defaults(func=cmd_ancla)
     for name in mods:
+        if name in PROPIOS:
+            continue  # ya tiene parser propio arriba
         q = sub.add_parser(name, help=f"delega en scripts/{name}.py",
                            add_help=False)
         q.add_argument("resto", nargs=argparse.REMAINDER,
@@ -265,7 +278,7 @@ def main(argv=None) -> int:
     # lee y parsea el módulo pedido; lo desconocido o sin main cae a
     # argparse, que arma la lista completa para el error (2) o la ayuda.
     pedido = None
-    if rest[:1] and not rest[0].startswith("-"):
+    if rest[:1] and rest[0] not in PROPIOS and not rest[0].startswith("-"):
         texto = _lee_fuente(rest[0])
         if texto is not None and _declara_main(texto):
             pedido = rest[0]

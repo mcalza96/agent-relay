@@ -1,32 +1,20 @@
-"""Puerto opencode: las primitivas de vigilancia contra la base real (paso 3).
+"""Puerto opencode: primitivas de vigilancia contra su base y CLI.
 
-El nucleo (`scripts/vigilar.py`) decide la politica; este adapter solo la
-ejecuta contra la base de opencode y su CLI. `lanzar` esta verificado;
-`instalar_guard` queda `pendiente GUARD-PUERTO` (no se implementa aqui) y
-falla como no soportado, igual que cualquier capacidad no verificada.
-
-Lecturas abren la base en modo solo-lectura; las escrituras van por el CLI
-(`session.prompt`, `session.interrupt`, `session.form.list`,
-`session.form.cancel`, `session.delete`). `enviar` nunca interfiere un
-turno en curso: ante ocupada levanta `SesionOcupada`. La muerte la informa
-el adapter: sin fila (o archivada) es `muerta`.
-
-`ultimo_turno` devuelve prompt, herramientas, shell y cuando (mas identidad
-para el buzón). `preguntas` trae solo forms `metadata.kind == question`.
-
-`crear` acepta dobles (`db_path`, `ejecutar`, `borrar_fn`) para los tests.
+`instalar_guard` queda `pendiente GUARD-PUERTO`; lecturas en solo-lectura,
+escrituras por CLI (`session.prompt`, `session.interrupt`, `session.form.*`,
+`session.delete`). `crear` acepta dobles (`db_path`, `ejecutar`, `borrar_fn`).
 """
 from __future__ import annotations
 
 import datetime
 import fcntl
+import glob
 import importlib.util as _ilu
 import json
 import os
 import re
 import shutil
 import signal
-import shutil
 import sqlite3
 import subprocess
 import sys
@@ -43,7 +31,7 @@ import roles  # noqa: E402
 import umbrales  # noqa: E402
 import wake_nucleo  # noqa: E402
 
-CAPACIDADES = puerto.matriz(
+MATRIZ = puerto.matriz(
     {puerto.GUARD: "GUARD-PUERTO",
      puerto.ENTORNO: "HARNESS-MATRIZ-F2", puerto.PERMISOS_RESUME: "HARNESS-MATRIZ-F2",
      puerto.MODELO_POR_ROL: "HARNESS-MATRIZ-F2", puerto.CUOTA: "HARNESS-MATRIZ-F2",
@@ -51,10 +39,11 @@ CAPACIDADES = puerto.matriz(
     "scripts/tests/test_harness_contrato.py::ContratoParametrizadoTest (opencode, dobles)")
 # MCP-HUERFANOS: `liberar` verificado aparte (D-41: fuera del string
 # compartido de matriz para no marcar como modificadas las demás capacidades).
-CAPACIDADES[puerto.LIBERAR] = puerto.estado_verificado(
+MATRIZ[puerto.LIBERAR] = puerto.estado_verificado(
     puerto.FECHA_EVIDENCIA,
     "scripts/tests/test_mcp_huerfanos.py (opencode, dobles) + "
     "reporte MCP-HUERFANOS (runtime 2026-11-24)")
+CAPACIDADES = puerto.verificadas(MATRIZ)
 # El núcleo se carga por ruta: el adapter no importa módulos de `scripts/`.
 def _archivo():
     ruta = os.path.normpath(os.path.join(
@@ -154,6 +143,49 @@ _detalle_spec = _ilu.spec_from_file_location(
     os.path.join(os.path.dirname(os.path.abspath(__file__)), "detalle_sesion.py"))
 _detalle_mod = _ilu.module_from_spec(_detalle_spec)
 _detalle_spec.loader.exec_module(_detalle_mod)
+# HARNESS-FRESCO: capacidad opcional de servicio de vida larga. `tabla`,
+# `ejecutar` y `binario` son dobles para los candados (sin procesos reales).
+def _servicio_vivo(tabla=None):
+    """(pid, archivos) del `serve --service` vivo, o None."""
+    if isinstance(tabla, dict):
+        t = tabla
+    else:
+        lineas = (tabla if tabla is not None else subprocess.run(
+            ["ps", "-A", "-o", "pid=,ppid=,command="], capture_output=True, text=True).stdout.splitlines())
+        t = {}
+        for ln in lineas:
+            p = ln.split(None, 2)
+            if len(p) == 3:
+                try:
+                    t[int(p[0])] = (int(p[1]), p[2])
+                except ValueError:
+                    pass
+    pid = next((p for p, (_, cmd) in sorted(t.items())
+                if puerto._base_ejecutable(cmd) in _EJECUTABLES
+                and "serve" in cmd.split() and "--service" in cmd.split()), None)
+    if pid is None:
+        return None
+    base = os.path.dirname(os.path.abspath(__file__))
+    archivos = [os.path.join(base, "inbox.js")]
+    archivos += sorted(glob.glob(os.path.join(os.path.dirname(base), "lib", "*.js")))
+    return (pid, [a for a in archivos if os.path.isfile(a)])
+
+
+def _servicio_reiniciar(ejecutar=None, binario=None):
+    """`opencode service restart`; un solo reinicio."""
+    cmd = [binario or _bin(), "service", "restart"]
+    if ejecutar is None:
+        r = subprocess.run(cmd, capture_output=True, text=True)
+        rc, salida = r.returncode, (r.stderr or r.stdout or "")
+    else:
+        rc, salida = ejecutar(cmd)
+    if rc != 0:
+        raise RuntimeError((salida or f"exit {rc}").strip())
+    return True
+
+
+servicio = _servicio_vivo
+reiniciar_servicio = _servicio_reiniciar
 
 def _relevos_acreditados(root: str) -> dict:
     """{id_viejo: buzon} de relevos anotados en `.wakes.log`.
@@ -178,7 +210,7 @@ def _relevos_acreditados(root: str) -> dict:
 class Opencode(puerto.Harness):
     """Ejecuta el contrato contra la base y el CLI de opencode."""
 
-    CAPACIDADES = frozenset(k for k, v in CAPACIDADES.items() if v["estado"] == "verificado")
+    CAPACIDADES = CAPACIDADES
 
     # -- cuota ----------------------------------------------------------
     def cuota_agotada(self, salida: str, ahora=None):
@@ -209,12 +241,37 @@ class Opencode(puerto.Harness):
 
     # -- internas -------------------------------------------------------
     def _db(self):
-        return sqlite3.connect(f"file:{self._db_path}?mode=ro", uri=True)
+        # LECTURA-ACOTADA: la única apertura (solo lectura, plazo de 60 s) vive
+        # en el driver; el puerto no abre otra conexión.
+        return _wake()._db(self._db_path)
 
     def _api(self, operacion, sid=None, datos=None, params=None):
         if self._ejecutar is not None:
             return self._ejecutar(operacion, sid, datos, params)
-        return pm_sessions.api(_bin(), operacion, sid, datos, params)
+        try:
+            return pm_sessions.api(_bin(), operacion, sid, datos, params)
+        except KeyError as exc:
+            # M-2445: `session.interrupt` responde éxito sin el campo `data`.
+            # Es un éxito, no un error: devolver None conserva la semántica
+            # (`interrumpir` solo necesita que la llamada no haya fallado).
+            if operacion == "session.interrupt" and exc.args == ("data",):
+                return None
+            raise
+
+    def _humo_interrumpir(self, sid, api=None, estado=None, turno=None):
+        """M-2445: api sin KeyError('data') y runtime idle/interrupted."""
+        try:
+            (api or self._api)("session.interrupt", sid)
+            ok = True
+        except KeyError as exc:
+            if exc.args != ("data",):
+                raise
+            ok = False
+        e = (estado or self.estado)(sid)
+        r = (turno or self.ultimo_turno)(sid)
+        return {"api_sin_keyerror": ok,
+                "idle_interrumpida": e["estado"] == "inactiva"
+                and r.get("outcome") == "interrupted"}
 
     def _fila(self, sid: str):
         db = self._db()
@@ -688,11 +745,8 @@ class Opencode(puerto.Harness):
                 f"{'borrado (session delete)' if borrado else 'sin fila que borrar'}")
 
     def barrido_instalado(self, repo: str) -> bool:
-        """Si este harness ve cargado el barrido del repo (job único o propio)."""
-        cargados = set(proyectos.jobs_cargados())
-        if os.path.realpath(repo) in {os.path.realpath(r) for r in proyectos.leer()}:
-            return proyectos.ETIQUETA_FONDO in cargados
-        return etiqueta_barrido(repo) in cargados
+        """Si el job único de la máquina está cargado para el repo registrado."""
+        return proyectos.ETIQUETA_FONDO in set(proyectos.jobs_cargados())
 
 # -- maquina del harness (pty y plist launchd) -------------------------------
 # Viven en el adapter opencode (decision estructura-scripts-2026-11-21,
@@ -700,7 +754,6 @@ class Opencode(puerto.Harness):
 # harness, no del nucleo. Movidos sin cambio de conducta desde
 # scripts/wake_nucleo.py.
 
-BARRIDO_INTERVALO_S = umbrales.barrido_intervalo_s
 
 PTY_PATRON = "opencode-pty daemon"
 PTY_TOPE_ZOMBIS = 800
@@ -896,61 +949,6 @@ def vigilar_pty(repo: str, en_seco: bool = False, descubrir=None, contar=None,
             if aviso:
                 lines.append(aviso)
     return lines
-
-def etiqueta_barrido(repo: str) -> str:
-    """Etiqueta launchd del job de barrido de un proyecto (alcance 3).
-
-    Igual forma que el job operativo (`cl.jitdata.<repo>.sweep`): el nombre
-    del repo saneado, sin espacios que rompan `launchctl`.
-    """
-    nombre = re.sub(r"[^A-Za-z0-9_.-]", "-", os.path.basename(os.path.abspath(repo)))
-    return f"cl.jitdata.{nombre}.sweep"
-
-def texto_plist_barrido(repo: str, wake_py: str | None = None,
-                        python: str | None = None, casa: str | None = None) -> str:
-    """Texto del plist launchd que corre el barrido del núcleo cada 120 s.
-
-    Puro (sin escribir ni cargar nada): `instala_barrido` lo deja en
-    ~/Library/LaunchAgents para que `relay init` lo deje instalado.
-    `casa` es doble para los candados (por defecto, la casa actual).
-    """
-    repo = os.path.abspath(repo)
-    nombre = os.path.basename(repo)
-    wake_py = wake_py or os.path.abspath(
-        os.path.join(os.path.dirname(__file__), "../../scripts/barrido.py"))
-    python = python or sys.executable
-    casa = casa or os.path.expanduser(str(Path.home()))
-    etiqueta = etiqueta_barrido(repo)
-    # El job legacy no se instala mas: mantiene su PATH curado pero el armado
-    # del bloque (y la unica clave PATH del arbol) vive en proyectos.path_launchd.
-    path_curado = f"{casa}/.opencode/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
-    bloque = proyectos.bloque_path(path=path_curado)
-    return f"""<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-{bloque}
-\t<key>Label</key>
-\t<string>{etiqueta}</string>
-\t<key>ProgramArguments</key>
-\t<array>
-\t\t<string>{python}</string>
-\t\t<string>{wake_py}</string>
-\t\t<string>{repo}</string>
-\t</array>
-\t<key>RunAtLoad</key>
-\t<true/>
-\t<key>StandardErrorPath</key>
-\t<string>{casa}/Library/Logs/{nombre}-sweep.log</string>
-\t<key>StandardOutPath</key>
-\t<string>{casa}/Library/Logs/{nombre}-sweep.log</string>
-\t<key>StartInterval</key>
-\t<integer>{BARRIDO_INTERVALO_S}</integer>
-\t<key>WorkingDirectory</key>
-\t<string>{repo}</string>
-</dict>
-</plist>
-"""
 
 def instala_barrido(repo: str, agentes: str | None = None,
                      ejecuta=None) -> str:

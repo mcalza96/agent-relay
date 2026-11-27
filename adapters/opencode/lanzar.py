@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
-"""Entrada del plugin de OpenCode: solo lo propio de este harness.
+"""Lo propio del harness de OpenCode para el núcleo del lanzador.
 
-La política (cola, tick, cupo, recibo, CLI con sesión propia y detach) vive en
-`scripts/lanzar.py`. Aquí solo están las lecturas de la base de OpenCode y la
-reconciliación de sus claims: la reconciliación se inyecta en el núcleo al
-cargarse y el `main` del plugin delega en él. No hay aquí ninguna función de
+PLUGIN-NO-LANZA: el plugin ya no invoca este adapter; el tick lo corre el fondo
+único (`scripts/barrido.py`) sobre el núcleo de `scripts/lanzar.py`. Aquí solo
+quedan las lecturas de la base de OpenCode y la reconciliación de sus claims,
+que se inyectan en el núcleo al cargarse. No hay aquí ninguna función de
 política. El harness por defecto (`PROPIO`) vive en el núcleo desde CUPO-REAL
 (una sola fuente, igual en todo proceso): este adapter ya no lo inyecta.
+
+El `if __name__ == "__main__"` se conserva para invocaciones a mano y para el
+candado TICK-MODULO-UNICO, no como entrada del plugin.
 """
 from __future__ import annotations
 
@@ -14,7 +17,6 @@ import glob
 import importlib.util
 import json
 import os
-import sqlite3
 import sys
 
 _RAIZ = os.path.dirname(os.path.abspath(__file__))
@@ -38,13 +40,28 @@ def _db_path(db_path: str | None = None) -> str:
             or os.path.expanduser("~/.local/share/opencode/opencode.db"))
 
 
+_WAKE = None
+
+
+def _db(ruta: str):
+    """LECTURA-ACOTADA: reusa la única apertura del driver (ro + plazo de 60 s)."""
+    global _WAKE
+    if _WAKE is None:
+        spec = importlib.util.spec_from_file_location("lanzar_opencode_wake",
+                                                      os.path.join(_RAIZ, "wake.py"))
+        _WAKE = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = _WAKE
+        spec.loader.exec_module(_WAKE)
+    return _WAKE._db(ruta)
+
+
 def _is_session_failed(sid: str, db_path: str | None = None) -> str | None:
     """Si la última vuelta terminó failed, retorna el mensaje de error, si no None."""
     ruta = _db_path(db_path)
     if not os.path.exists(ruta):
         return None
     try:
-        db = sqlite3.connect(f"file:{ruta}?mode=ro", uri=True)
+        db = _db(ruta)
         row = db.execute(
             "select data from session_message where session_id = ? and type = 'idle' order by time_created desc limit 1",
             (sid,),
@@ -52,7 +69,10 @@ def _is_session_failed(sid: str, db_path: str | None = None) -> str | None:
         db.close()
         if not row:
             return None
-        data = json.loads(row[0])
+        # TICK-PLAZO: el `data` de un mensaje idle puede crecer sin tope y es
+        # lo que el sample dejaba en `_json.scanner_call` (46 min al 100 %).
+        # El parser acotado del núcleo no mete blobs grandes en json.loads.
+        data = nucleo._json_acotado(row[0])
         if not isinstance(data, dict) or data.get("outcome") != "failed":
             return None
         err = data.get("error") or {}
@@ -65,7 +85,7 @@ def _fallback_session_id(db_path: str | None, entry: dict) -> str | None:
     ruta = _db_path(db_path)
     if not entry.get("title") or not os.path.exists(ruta):
         return None
-    db = sqlite3.connect(f"file:{ruta}?mode=ro", uri=True)
+    db = _db(ruta)
     try:
         rows = db.execute("select id from session_v2 where title = ?", (entry["title"],)).fetchall()
         if len(rows) > 1:
@@ -103,6 +123,6 @@ nucleo._reconcile_claims = _reconcile_claims
 if __name__ == "__main__":
     sys.exit(nucleo.main(sys.argv[1:]))
 else:
-    # Entrada del plugin: `import lanzar` desde esta ruta y desde scripts/
-    # debe devolver el mismo módulo de política (parches y tests existentes).
+    # `import lanzar` desde esta ruta y desde scripts/ debe devolver el mismo
+    # módulo de política (parches y tests existentes), ahora sin el plugin.
     sys.modules[__name__] = nucleo

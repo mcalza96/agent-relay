@@ -46,7 +46,7 @@ _VERSION = re.compile(r"^\s*version:\s*(\S+)", re.MULTILINE)
 
 # Claves canónicas: la fila las tiene TODAS, para cualquier harness.
 CAMPOS = (
-    "gen_ai.conversation.id", "titulo", "rol", "ticket", "buzon",
+    "gen_ai.conversation.id", "titulo", "rol", "ticket", "buzon", "harness",
     "proyecto", "gen_ai.request.model", "inicio", "duracion_s",
     "gen_ai.usage.input_tokens", "gen_ai.usage.output_tokens",
     "gen_ai.usage.reasoning.output_tokens", "gen_ai.usage.cache_read.input_tokens",
@@ -125,14 +125,14 @@ def _rol(ses: dict, mensajes: list) -> str:
     dest = _destinatario(mensajes)
     if dest == roles.po() or (titulo or "").strip() == roles.po():
         return "po"
-    if dest and (dest.startswith("PM-") or dest.startswith("Director-")):
+    if dest and (roles.es_pm(dest) or dest.startswith("Director-")):
         return "pm"
     if dest == "dev":
         return "dev"
     firmas_ = _firmantes(mensajes)
     if roles.po() in firmas_:
         return "po"
-    if any(f.startswith("PM-") for f in firmas_):
+    if any(roles.es_pm(f) for f in firmas_):
         return "pm"
     return "pm"
 
@@ -141,10 +141,10 @@ def _buzon(ses: dict, mensajes: list, rol: str, raiz_gestion: str | None,
            padres: list | None = None) -> str | None:
     dest = _destinatario(mensajes)
     firmas_ = _firmantes(mensajes)
-    pms = sorted(f for f in firmas_ if f.startswith("PM-"))
+    pms = sorted(f for f in firmas_ if roles.es_pm(f) and f != roles.po())
 
     def pm_o_po(nombre: str | None) -> str | None:
-        if nombre == roles.po() or (nombre and nombre.startswith("PM-")):
+        if roles.es_pm(nombre):
             return nombre
         return None
 
@@ -170,6 +170,45 @@ def _buzon(ses: dict, mensajes: list, rol: str, raiz_gestion: str | None,
             return pm_o_po(_destinatario(padre.get("mensajes") or [])) \
                 or _buzon(padre.get("sesion") or {}, padre.get("mensajes") or [], "pm", None)
     return pms[0] if pms else None
+
+
+def _harness(ses: dict, rol: str, buzon: str | None, raiz_gestion: str | None,
+             declarado=None) -> str | None:
+    """Harness de la sesión, leído SIEMPRE de un dato (PULSO-TOKENS).
+
+    Ningún nombre de harness vive en el núcleo: primero lo que el adapter
+    declare en el dato neutral, después el registro de lanzamiento (misma
+    línea que da el buzón del dev) y, para PO/PM, el registro de sesiones
+    persistentes. Sin dato, `None` — nunca se inventa un nombre.
+    """
+    if isinstance(declarado, str) and declarado:
+        return declarado
+    if not raiz_gestion:
+        return None
+    sid = ses.get("id")
+    if rol == "dev" and sid:
+        try:
+            with open(os.path.join(raiz_gestion, "inbox", ".lanzar", "log"),
+                      encoding="utf-8") as f:
+                for line in f:
+                    try:
+                        e = json.loads(line)
+                    except ValueError:
+                        continue
+                    if e.get("session") == sid and e.get("harness"):
+                        return e["harness"]
+        except OSError:
+            pass
+    if buzon:
+        try:
+            import pm_sessions
+            entrada = pm_sessions.registry(
+                os.path.join(raiz_gestion, "inbox")).get(buzon) or {}
+            if isinstance(entrada, dict) and isinstance(entrada.get("harness"), str):
+                return entrada["harness"]
+        except (OSError, ValueError, ImportError):
+            pass
+    return None
 
 
 def _proyecto(directory: str | None) -> str | None:
@@ -356,6 +395,7 @@ def metricas(datos: dict, raiz_gestion: str | None = None) -> dict:
         "rol": rol,
         "ticket": ticket,
         "buzon": buzon,
+        "harness": _harness(ses, rol, buzon, raiz_gestion, datos.get("harness")),
         "proyecto": _proyecto(ses.get("directorio")),
         "gen_ai.request.model": modelo,
         "inicio": _iso(creado),

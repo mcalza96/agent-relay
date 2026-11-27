@@ -2,7 +2,7 @@
 
 Un intento que murió sin entregar no puede frenar lanzamientos ajenos para
 siempre. `pr_watch.pedidos_vivos_por_linea` debe usar la MISMA fuente que
-`lanzables._activos` (`vivo_para(estado_pedido(...), cupo=True)`), sin criterio
+`wake_nucleo.vivos_en` (`vivo_para(estado_pedido(...), cupo=True)`), sin criterio
 nuevo ni tiempo de corte. Con recibo rige `RECIBO_FINAL` como siempre.
 """
 import datetime
@@ -122,7 +122,7 @@ class PedidoSinReciboTest(unittest.TestCase):
         self.sesiones_vivas.add(sesion)  # claim/proceso/worktree observado por el cupo
         self.assertEqual([e["id"] for e in self.vivos_por_linea().get("x", [])], ["ped-vivo"])
         self.assertEqual(self.motivos()["QQ-NUEVO"],
-                         "solapa con QQ-VIEJO en línea abierta")
+                         "espera a QQ-VIEJO en la línea x")
 
     # --- candado 3: lineas_quietas usa la misma unión ---
 
@@ -145,7 +145,7 @@ class PedidoSinReciboTest(unittest.TestCase):
         self.lanzamiento("ped-entregado")
         self.recibo("ped-entregado", "delivered")
         self.assertEqual(self.motivos()["QQ-NUEVO"],
-                         "solapa con QQ-VIEJO en línea abierta")
+                         "espera a QQ-VIEJO en la línea x")
 
 
 if __name__ == "__main__":

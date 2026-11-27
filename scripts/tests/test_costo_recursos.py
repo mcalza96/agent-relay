@@ -181,7 +181,7 @@ class GateFilaRecursosTest(Base):
             return "ok", ""
 
         with mock.patch.object(gate_cola, "_ejecutar", side_effect=_ejecutar):
-            gate_cola._ejecutar_con_turno(self.pedido)
+            gate_cola._ejecutar_medido(self.pedido)
         ruta = os.path.join(self.gestion, ".sesiones", "gates.jsonl")
         with open(ruta, encoding="utf-8") as f:
             return [json.loads(l) for l in f if l.strip()][-1]

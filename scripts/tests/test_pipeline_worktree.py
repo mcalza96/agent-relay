@@ -110,7 +110,7 @@ class PipelineTest(unittest.TestCase):
         with patch.object(dw,'prepare',side_effect=ValueError('plugin no commiteado')), patch.object(lanzar,'_stream_run') as run:
             self.assertIsNone(lanzar.try_launch_one(str(self.root),db_path=str(self.database)))
         self.assertFalse(run.called)
-        self.assertEqual(lanzar._active_counts(str(self.root),str(self.database))[0],0)
+        self.assertEqual(wake_nucleo.vivos_en(str(self.root), db_path=str(self.database))[0],0)
         evidence=self.root/'.lanzar'/(request+'.json.blocked')
         self.assertEqual(json.loads(evidence.read_text())['status'],'blocked')
 

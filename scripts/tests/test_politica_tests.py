@@ -30,8 +30,8 @@ from unittest.mock import patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from dw import gate as dw_gate  # noqa: E402
+from dw import contrato  # noqa: E402
 import dev_worktree as dw  # noqa: E402 -- hasattr sobre el CLI delgado
-import gestion  # noqa: E402
 import umbrales  # noqa: E402
 
 GEN = """\
@@ -126,34 +126,25 @@ class PoliticaTestsTest(unittest.TestCase):
         return "gate-" not in self.git("worktree", "list")
 
     def test_sin_junit_fila_sin_campos_y_veredicto_igual(self):
-        # SIN-TESTS: gate declarado sin `junit` → aviso 1 en stdout y en la
-        # fila, sin campo `junit`; el veredicto sigue intacto.
+        # Candado 1 JUNIT-OBLIGATORIO: sin `junit` declarado el gate termina en
+        # error con el mensaje, sin veredicto ni fila de resultado.
         (self.repo / ".scrum.toml").write_text(
             f'gestion = "{self.gestion}"\ngate = "python3 gen.py"\n')
         sha = self.commit_texto()
-        salido, out = self.corre_gate(sha)
-        self.assertEqual(salido, sha)
-        self.assertEqual(len(self.filas()), 1)
-        fila = self.filas()[0]
-        self.assertEqual(fila["resultado"], "ok")
-        self.assertNotIn("junit", fila)
-        self.assertTrue(any("gate sin reporte de tests" in a
-                            for a in fila["avisos"]))
-        self.assertIn("[politica-tests] gate sin reporte de tests", out)
+        with self.assertRaisesRegex(ValueError, "junit"):
+            self.corre_gate(sha)
+        self.assertEqual(self.filas(), [])
         self.assertTrue(self.sin_temporales())
 
     def test_junit_cero_tests_avisa(self):
-        # SIN-TESTS: `junit` declarado y con 0 tests → aviso 2 en stdout y
-        # en la fila; el veredicto sigue intacto.
+        # alcance 4: `junit` declarado y con 0 tests → rojo sin resultados.
         sha = self.commit_texto(mode="vacio")
-        salido, out = self.corre_gate(sha)
-        self.assertEqual(salido, sha)
+        with self.assertRaises(ValueError):
+            self.corre_gate(sha)
         fila = self.filas()[-1]
-        self.assertEqual(fila["resultado"], "ok")
+        self.assertEqual(fila["resultado"], "rojo")
+        self.assertEqual(fila["motivo"], "sin-resultados")
         self.assertEqual(fila["junit"]["tests"], 0)
-        self.assertTrue(any("el JUnit no trae ningún test" in a
-                            for a in fila["avisos"]))
-        self.assertIn("[politica-tests] el JUnit no trae ningún test", out)
         self.assertTrue(self.sin_temporales())
 
     def test_junit_con_tests_sin_estos_avisos(self):
@@ -172,19 +163,17 @@ class PoliticaTestsTest(unittest.TestCase):
         self.assertNotIn("el JUnit no trae ningún test", out)
         self.assertTrue(self.sin_temporales())
 
-    def test_fallo_con_gate_verde_avisa_y_sigue_verde(self):
-        self.assertEqual(gestion.junit(str(self.repo)), "reports/junit.xml")
+    def test_fallo_con_gate_verde_avisa_y_no_sigue_verde(self):
+        self.assertEqual(contrato.junit(str(self.repo)), "reports/junit.xml")
         sha = self.commit_texto(mode="fallo")
-        salido, out = self.corre_gate(sha)
-        self.assertEqual(salido, sha)
+        with self.assertRaises(ValueError):
+            self.corre_gate(sha)
         fila = self.filas()[-1]
-        self.assertEqual(fila["resultado"], "ok")
+        self.assertEqual(fila["resultado"], "rojo")
         self.assertEqual(fila["junit"]["tests"], 2)
         self.assertEqual(fila["junit"]["fallos"], 1)
         self.assertEqual(fila["junit"]["saltados"], 0)
-        self.assertTrue(any("gate verde con 1 tests fallando en el JUnit" in a
-                            for a in fila["avisos"]))
-        self.assertIn("[politica-tests]", out)
+        self.assertEqual(fila["fallos"], ["a > t2"])
         self.assertTrue(self.sin_temporales())
 
     def test_lento_12s_con_tope_10_avisa(self):
@@ -213,15 +202,17 @@ class PoliticaTestsTest(unittest.TestCase):
         self.assertNotIn("[politica-tests]", out)
         self.assertTrue(self.sin_temporales())
 
-    def test_declarado_ausente_avisa_veredicto_intacto(self):
+    def test_declarado_ausente_es_rojo_sin_resultados(self):
         sha = self.commit_texto(mode="ausente")
-        salido, out = self.corre_gate(sha)
-        self.assertEqual(salido, sha)
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf), self.assertRaises(ValueError):
+            dw_gate.gate(str(self.repo), sha)
+        self.assertIn("[politica-tests]", buf.getvalue())
         fila = self.filas()[-1]
-        self.assertEqual(fila["resultado"], "ok")
+        self.assertEqual(fila["resultado"], "rojo")
+        self.assertEqual(fila["motivo"], "sin-resultados")
         self.assertTrue(any("junit declarado y no generado" in a
                             for a in fila["avisos"]))
-        self.assertIn("[politica-tests]", out)
         self.assertTrue(self.sin_temporales())
 
     def test_ruta_con_puntos_o_absoluta_es_error_config(self):
@@ -231,7 +222,7 @@ class PoliticaTestsTest(unittest.TestCase):
                     f'gestion = "{self.gestion}"\ngate = "python3 gen.py"\n'
                     f'junit = "{mala}"\n')
                 with self.assertRaises(ValueError):
-                    gestion.junit(str(self.repo))
+                    contrato.junit(str(self.repo))
         (self.repo / ".scrum.toml").write_text(
             f'gestion = "{self.gestion}"\ngate = "python3 gen.py"\n'
             'junit = "../x.xml"\n')
@@ -265,7 +256,11 @@ class PoliticaTestsTest(unittest.TestCase):
         # cuelga estado global (la global `_POLITICA` ya no existe).
         (self.repo / "gen.py").write_text(GEN_ROJO)
         (self.repo / "prod.txt").write_text("viejo")
-        self.git("add", "gen.py", "prod.txt")
+        (self.repo / "reports").mkdir(exist_ok=True)
+        (self.repo / "reports" / "junit.xml").write_text(
+            '<?xml version="1.0"?><testsuite tests="1" failures="0" errors="0" skipped="0">'
+            '<testcase classname="a" name="t" time="0.1"/></testsuite>', encoding="utf-8")
+        self.git("add", "gen.py", "prod.txt", "reports/junit.xml")
         self.git("-c", "user.name=t", "-c", "user.email=t@t",
                   "commit", "-qm", "base")
         base = self.git("rev-parse", "HEAD")
@@ -299,7 +294,11 @@ class PoliticaTestsTest(unittest.TestCase):
             f'gestion = "{self.gestion}"\ngate = "python3 gen.py"\n')
         (self.repo / "gen.py").write_text(GEN_ROJO)
         (self.repo / "prod.txt").write_text("viejo")
-        self.git("add", "gen.py", "prod.txt", ".scrum.toml")
+        (self.repo / "reports").mkdir(exist_ok=True)
+        (self.repo / "reports" / "junit.xml").write_text(
+            '<?xml version="1.0"?><testsuite tests="1" failures="0" errors="0" skipped="0">'
+            '<testcase classname="a" name="t" time="0.1"/></testsuite>', encoding="utf-8")
+        self.git("add", "gen.py", "prod.txt", ".scrum.toml", "reports/junit.xml")
         self.git("-c", "user.name=t", "-c", "user.email=t@t",
                  "commit", "-qm", "base")
         base = self.git("rev-parse", "HEAD")

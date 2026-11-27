@@ -1,7 +1,7 @@
 ---
 name: scrum-kanban-agents
 description: "Agent Relay coordina entregas de software entre agentes dev, PM y PO: tickets, worktrees aislados, verificación de commits, PR, revisión humana en localhost y cierre comprobado tras el merge. Úsala para trabajo de desarrollo que requiere coordinación entre sesiones o agentes."
-license: MIT
+license: AGPL-3.0-only
 metadata:
   version: 0.10.0
   tags: [scrum, kanban, pm, agents, verification, delegation, evaluation]
@@ -100,8 +100,9 @@ Cada PM trabaja en su línea (`pm/<línea>`, tope 5, un solo PR y un solo localh
    times. Read `references/evidence.md`.
 2. **The PM verifies tests without re-running the suite.** For tests, the PM checks the gate
    row in `.sesiones/gates.jsonl` over the exact commit tree and does not run the suite
-   again: the full suite runs only in the gate (`entregar` or `registrar-pr`), once per
-   tree. The PM still re-runs every other pasted command and compares the output, and
+   again: `entregar` and `registrar-pr` run the affected selection, and the full suite runs
+   once in `mergear` over the reviewed head (reused by tree). The PM still re-runs every
+   other pasted command and compares the output, and
    checks the dev's session log. A report is a claim, not evidence.
 3. **Verdict rule.** Any false or unverifiable data means **returned**, even if the code is right.
    If only the form is wrong and no data is false, the verdict is **closed with notes**.
@@ -180,17 +181,18 @@ Cada PM trabaja en su línea (`pm/<línea>`, tope 5, un solo PR y un solo localh
     `dev_worktree.py reubicar` (resuelve allí los conflictos, nunca en una rama paralela ni con
     cherry-pick: la cabeza transplantada se rechaza). Los pedidos de línea no se reubican ni abren
     PR por pedido (`registrar-pr --pedido` los rechaza y deriva a `registrar-pr --linea`): el PM
-    los integra a la línea con `integrar`, la pone al día con `linea sincronizar` y abre UN solo
+    los integra a la línea con `integrar` (`linea sincronizar` solo ante conflicto con main) y abre UN solo
     PR ya resuelto por línea. Luego hace push de la rama, abre el
-    PR y registra su identidad/head real con `registrar-pr`: corre el gate sobre el head exacto
-    y en rojo no registra; el verde por árbol lo reutiliza `mergear` sin re-correr. `registrar-pr`
-    avisa al PO (el PM no escribe ese aviso); el PO firma con la firma única del rol y `mergear` ejecuta el merge a main.
+    PR y registra su identidad/head real con `registrar-pr`: corre la selección de la entrega sobre
+    el head exacto y en rojo no registra; `mergear` corre la completa una vez sobre el head revisado
+    (reuso por árbol) y en rojo devuelve la PR. `registrar-pr` avisa al PO (el PM no escribe ese aviso);
+    el PO firma con la firma única del rol y `mergear` ejecuta el merge a main.
     El PO levanta la vista previa localhost del SHA del PR con un comando,
     `dev_worktree.py preview <gestion/inbox> --pr <N>`: reutiliza la registrada o arranca, espera y
     registra una nueva (`references/pr-preview.md`).
     Con la firma del rol sobre el SHA exacto (sin UI basta la firma técnica más el gate; con UI el rol firma tras presentar el preview; nunca dos firmas del mismo actor) hace merge y cierre en un comando, `dev_worktree.py mergear <gestion/inbox> --pr <N>`
     (mergea solo el head revisado, cierra y avisa al PM para marcar closed; con el PR de una línea
-    cierra la línea entera). Antes del merge exige que el head contenga origin/main y pase el gate;
+    cierra la línea entera). Antes del merge exige que el head pase el gate (atrasado vale si la fusión es limpia);
     si main avanzó, mergear la integra sola (fusiona main y regatea si hay solape); la PR vuelve al PM
     solo si mergear rechaza por conflicto de texto. Es la única entrada a main: la guarda bloquea `gh pr merge` y `git push`
     a main de la aplicación. No hay retoque propio: un PR sin pedido no mergea; `mergear --pr <N>`
