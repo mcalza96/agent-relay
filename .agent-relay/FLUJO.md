@@ -1,6 +1,6 @@
 # FLUJO.md (generado)
 
-> Generado por `relay generar` desde la fuente real (config, roles, PMs registrados, foco y decisiones vigentes). No editar a mano; el barrido lo regenera cuando cambia la fuente. Sin datos privados: ni IDs de sesión, ni rutas de máquina, ni contenido de buzones.
+> Generado por `relay generar` desde la fuente real (config y roles versionados). No editar a mano: se regenera en una PR cuando cambia la config. Sin datos privados: ni IDs de sesión, ni rutas de máquina, ni contenido de buzones.
 
 Ticket → worktree → gate → PR → aceptación del PO → técnica de claude → merge.
 
@@ -13,6 +13,6 @@ Ticket → worktree → gate → PR → aceptación del PO → técnica de claud
 ## Qué impone el código
 
 - `relay registrar --rol …` exige el hash vigente de esta carpeta; sin `.agent-relay/` o con hash viejo rechaza con los 3 pasos del README.
-- Regeneración idempotente: misma fuente, mismo hash; el barrido la regenera cuando cambia la fuente.
+- Regeneración idempotente: misma fuente, mismo hash. Solo `relay generar` escribe, en una PR y cuando cambia la config; el barrido no toca el checkout.
 - Sin datos privados en esta carpeta; la ruta de la gestión sigue en `.scrum.toml`.
 
