@@ -374,6 +374,13 @@ tick_plazo_s = 180
 # que el tope. Fuera de POR_DEFECTO por el mismo candado que tick_plazo_s.
 tick_json_max_bytes = 256 * 1024
 
+# ARRIENDO-EN-PRIMITIVA: plazo del drenador de gates y del despertador, con el
+# mismo orden de magnitud que el del lanzador (180 s). Valores propuestos por
+# el dev; el dueño decide antes del merge. Fuera de POR_DEFECTO por el mismo
+# candado que tick_plazo_s.
+gate_drenador_plazo_s = 180
+despertar_plazo_s = 180
+
 # Defaults for improvement-cycle snapshots; keep operational thresholds intact.
 MEJORA_POR_DEFECTO = {"intervalo_h": 1, "n_minima": 5}
 
