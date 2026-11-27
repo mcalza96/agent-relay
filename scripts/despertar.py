@@ -548,7 +548,7 @@ def reap(repo: str, resto: list[str], correr=None):
     """`--reap` pasa tal cual al driver propio (EJEC-0G, sin cambios).
 
     COSTO-FONDO: la pasada que se va a omitir no arranca otro Python. El
-    liderazgo y el intervalo se deciden aquí, con los mismos mensajes que
+    liderazgo se decide aquí, con los mismos mensajes que
     `wake.py --reap` escribiría; solo la pasada real (o el candado tomado,
     que decide el segundo proceso) encadena `wake.py`.
     """
@@ -567,12 +567,6 @@ def reap(repo: str, resto: list[str], correr=None):
                 return 0
         except Exception:
             pass
-        if not costo_fondo.debe_correr_reap(root):
-            msg = costo_fondo.texto_intervalo()
-            wake_nucleo.log(root, "reap", msg)
-            costo_fondo.anotar("reap", root, t0, "omitido: intervalo")
-            print(msg)
-            return 0
     cmd = [sys.executable, driver_de(_propio()), "--reap", repo] + resto
     if correr is not None:
         return correr(cmd)
