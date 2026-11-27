@@ -521,21 +521,6 @@ def conciliar(deuda: dict[tuple[str, str, str], str],
 DURACIONES = "duraciones-tests.jsonl"
 
 
-def entorno_duraciones(project: str) -> dict:
-    """Puente al fixture que instala el cronómetro; best-effort, nunca cambia el veredicto."""
-    try:
-        import gestion
-        import importlib.util
-        ruta_modulo = Path(SCRIPTS) / "tests" / "worktree_fixture.py"
-        spec = importlib.util.spec_from_file_location("_trinquete_fixture", ruta_modulo)
-        modulo = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(modulo)
-        ruta = os.path.join(gestion.raiz_gestion(project), ".sesiones", DURACIONES)
-        return modulo.entorno_cronometro(ruta)
-    except Exception:
-        return {}
-
-
 def mediana(valores) -> float | None:
     """Mediana de una secuencia de números, o None si está vacía."""
     orden = sorted(float(v) for v in valores)

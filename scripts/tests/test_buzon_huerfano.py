@@ -67,7 +67,6 @@ class BuzonHuerfanoTest(unittest.TestCase):
         self.assertIn("const root = () => join(raizGestion(PROJECT), \"inbox\");", js)
         self.assertEqual(js.count("raizGestion(PROJECT)"), 1)       # solo dentro de root()
         self.assertIsNone(re.search(r"\bROOT\b", js))                # ninguna constante de ruta
-        self.assertIn("const buz = root();", js)       # cada vuelta relee la ruta del buzón
         for name in os.listdir(PLUGIN_DIR):
             if name.endswith(".js"):
                 with open(os.path.join(PLUGIN_DIR, name), encoding="utf-8") as f:

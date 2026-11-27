@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Print and check the PM focus files (see references/focus-log.md).
 
-    focus.py hook focus/ < event.json   for Claude Code's SessionStart hook (event JSON on stdin)
+    focus.py hook focus/ < event.json   compatibility alias: delegates to `relay ancla`
     focus.py anchor focus/ --line ui    the anchors the PM of line "ui" must hold
     focus.py check focus/               flag what lets an objective drift
     focus.py check focus/lines/ui.md    the same for one file
@@ -15,11 +15,11 @@ The focus folder holds one file per level, both from templates/FOCUS.md:
 
 An epic's objective lives in its own EPIC.md (references/file-mode.md), not here.
 
-`anchor` is what a session-start or post-compaction hook injects: the project anchor and, when the
-line is known (--line or $PM_LINE), the line's anchor. Each anchor is everything above "## Archived"
-(or above a legacy "## Log"). `hook` prints the anchors on SessionStart, which includes the start
-after a compaction, and nothing on any other event. Problems come back as "[focus]" warnings with
-exit 0, so the hook never blocks a session.
+`anchor` returns the project anchor and, when the line is known (--line), the line's anchor. Each
+anchor is everything above "## Archived" (or above a legacy "## Log"). Formatting and identity
+live in `relay ancla` (the single entry): `hook` no longer formats anything, it only forwards to
+it on SessionStart and stays silent on any other event. Problems come back as "[focus]" warnings
+with exit 0, so the hook never blocks a session.
 
 `check` flags, per file:
   * a missing or invalid "**Level:**" (project, line) or "**State:**" (active, paused,
@@ -39,7 +39,9 @@ outside archivadas/, a temporal without caduca:, a caduca: the PO already marked
 met (caducada/vencida: archive or update), and an in-force directive or a vigente
 decision relying on a superseded id or a reemplazada file (naming it to declare the
 replacement is fine). A temporal whose condition is still live prints as AVISO:
-the condition is prose and the PO verifies it. Also checks the class fields in sibling */tickets/*.md.
+the condition is prose and the PO verifies it. A vigente plan that declares `tickets: A, B, C`
+ prints its `[x]`/`[ ]` advance as an AVISO (and «archívalo» when every ticket is closed).
+ Also checks the class fields in sibling */tickets/*.md.
 
 Exit code: 0 if nothing was flagged, 1 otherwise, 2 on usage errors.
 """
@@ -132,26 +134,32 @@ def focus_dir(path: str) -> str:
 
 
 def pm_lines(root: str, pm: str) -> list[str]:
-    """Las líneas de pm: las que declaran `**PM:** pm`; si ninguna, la que se llama como pm sin
-    «PM-» y no declara otro dueño (dueño, 2026-11-17)."""
+    """Las líneas de un buzón según el registro de `focus/lines`: las que declaran
+    `**PM:** pm`; si ninguna, la que se llama como pm tras el guion del rol
+    (dueño, 2026-11-17). El prefijo del buzón no decide la identidad."""
     declared, by_name = [], []
     for f in sorted(glob.glob(os.path.join(focus_dir(root), "lines", "*.md"))):
         name = os.path.basename(f)[:-3]
-        m = re.search(r"^\*\*PM:\*\*\s*(PM-[\w-]+)", read(f) or "", re.M)
+        m = re.search(r"^\*\*PM:\*\*\s*([\w.-]+)", read(f) or "", re.M)
         if m and m.group(1) == pm:
             declared.append(name)
-        elif not m and f"PM-{name}" == pm:
+        elif not m and (pm == name or pm.endswith("-" + name)):
             by_name.append(name)
     return declared or by_name
 
 
 def anchor_pm(root: str, pm: str) -> str:
-    """Las anclas de un buzón: el proyecto y sus líneas. El PO no tiene línea; un PM sin línea
-    recibe el proyecto y el aviso para declararla."""
-    lines = pm_lines(root, pm) if pm.startswith("PM-") else []
+    """Las anclas de un buzón: el proyecto y sus líneas.
+
+    El PO se resuelve por `roles`, no por su nombre: no tiene línea y recibe
+    solo el proyecto. Un PM se resuelve por el registro de líneas; sin línea,
+    recibe el proyecto y el aviso para declararla.
+    """
+    es_po = pm == roles.po(root)
+    lines = [] if es_po else pm_lines(root, pm)
     if not lines:
         out = anchor(root)
-        if pm.startswith("PM-"):
+        if not es_po:
             out = (f"[focus] {pm} no tiene línea: agrega `**PM:** {pm}` a su archivo en "
                    "focus/lines/ o pide al PO que la cree.\n\n" + out)
         return out
@@ -190,11 +198,32 @@ def anchor(root: str, line: str | list[str] | None = None) -> str:
     return "\n\n".join([f"[focus] {w}" for w in warn] + parts)
 
 
-def hook(root: str, event: dict) -> str:
-    """What a Claude Code hook prints: the anchors on SessionStart, nothing otherwise."""
-    if (event.get("hook_event_name") or "SessionStart") != "SessionStart":
-        return ""
-    return anchor(root, os.environ.get("PM_LINE") or None)
+FOCO_MARK = "Ancla de foco"
+
+
+def con_foco(root: str, buzon: str, texto: str, *, pendiente: bool,
+             linea: str | None = None) -> str:
+    """Anteponer el ancla del turno al aviso de un wake.
+
+    FOCO-UNA-ENTRADA: el ancla la compone siempre `relay ancla`. Vive aquí porque
+    los adapters ya importan este módulo (frontera R3) y no pueden importar el
+    despertar; la decisión de cuándo hace falta la toma el adapter con su base.
+    """
+    if not pendiente:
+        return texto
+    try:
+        import relay
+        proyecto = os.path.dirname(os.path.abspath(root))
+        foco = os.path.join(proyecto, "focus")
+        proyecto = foco if os.path.isfile(os.path.join(foco, "PROJECT.md")) else proyecto
+        with relay.identidad_turno(buzon, linea):
+            ancla = relay.ancla_con_pendientes(proyecto).rstrip()
+    except Exception:
+        return texto  # el foco nunca impide despertar
+    if not ancla:
+        return texto
+    return (f"{FOCO_MARK} de {buzon} (sesión nueva o recién compactada): léela entera antes de "
+            f"actuar; manda sobre tu resumen de la conversación.\n\n{ancla}\n\n---\n\n{texto}")
 
 
 def directives(lines: list[str]) -> list[Directive]:
@@ -416,6 +445,60 @@ def decision_header(text: str, name: str) -> str | None:
     return m.group(1) if m else None
 
 
+def tickets_header(text: str) -> list[str]:
+    """Ids de los tickets de un plan, en orden (`tickets: A, B, C`)."""
+    raw = decision_header(text, "tickets")
+    if not raw or raw in ("-", "—"):
+        return []
+    return [t for t in re.split(r"[,\s]+", raw.strip()) if t]
+
+
+def en_main(estado: str) -> bool:
+    """¿La celda del tablero dice que la entrega está en origin/main?"""
+    return (estado or "").strip().lower().startswith("closed")
+
+
+def avance_plan(tickets: list[str], estados: dict[str, str],
+                motivos: dict[str, str] | None = None) -> dict:
+    """Avance derivado de un plan: cuántos tickets están en main y cuál sigue.
+
+    `estados` y `motivos` los aporta el llamador (proyección o lint); aquí solo
+    se combinan, sin leer tableros ni git. Un ticket sin fila cuenta como no
+    cerrado: un falso `pending` solo aparece en la lista (D7).
+    """
+    sigue = next((t for t in tickets if not en_main(estados.get(t, ""))), None)
+    motivo = ((motivos or {}).get(sigue) if sigue else None) \
+        or (estados.get(sigue) if sigue else None) or "sin fila"
+    return {"main": sum(1 for t in tickets if en_main(estados.get(t, ""))),
+            "total": len(tickets), "sigue": sigue, "motivo": motivo}
+
+
+def estados_tablero(focus_root: str) -> dict[str, str]:
+    """Estado derivado de cada fila del tablero hermano (clave: ticket).
+
+    Un solo punto de lectura: `inbox._filas_status` ya deriva `closed` cuando el
+    recibo está en main (`status.MOTIVOS`), igual que hace la proyección. Sin
+    tablero no hay avance; sin `inbox` importable (focus aislado) se leen las
+    celdas escritas, que es el mismo formato.
+    """
+    gd = status_dir_for(focus_root)
+    if gd is None:
+        return {}
+    try:
+        import inbox  # perezoso: inbox no importa focus, no hay ciclo
+        return {t: inbox._estado(celdas) for _, t, celdas in inbox._filas_status(gd)}
+    except ImportError:  # pragma: no cover - focus cargado sin scripts/ en sys.path
+        estados: dict[str, str] = {}
+        for ruta in sorted(glob.glob(os.path.join(gd, "epic-*", "STATUS.md"))):
+            for linea in (read(ruta) or "").splitlines():
+                celdas = [c.strip() for c in linea.strip().strip("|").split("|")]
+                if len(celdas) >= 4:
+                    m = re.match(r"([A-Za-z0-9]+(?:-[A-Za-z0-9]+)*)", celdas[0])
+                    if m:
+                        estados[m.group(1)] = celdas[3]
+        return estados
+
+
 def check_decisiones(dec_dir: str, focus_root: str) -> tuple[list[str], list[str]]:
     """Lint the pruned decisiones/ tree. Returns (flags, avisos).
 
@@ -424,13 +507,16 @@ def check_decisiones(dec_dir: str, focus_root: str) -> tuple[list[str], list[str
     caduca:, a caduca: the PO already marked as met (caducada/vencida: archive the
     decision or update the condition), and a focus directive in force or a vigente
     decision citing a superseded id or a reemplazada file. A temporal whose condition
-    is still live is an AVISO: the condition is prose and the PO verifies it.
+    is still live is an AVISO: the condition is prose and the PO verifies it. A vigente
+    plan (`tickets: A, B, C`) prints its `[x]`/`[ ]` advance as AVISO, and «archívalo»
+    when everything is closed.
     """
     flags: list[str] = []
     avisos: list[str] = []
     arch = os.path.join(dec_dir, "archivadas")
     paths = sorted(glob.glob(os.path.join(dec_dir, "*.md")))
     paths += sorted(glob.glob(os.path.join(arch, "*.md"))) if os.path.isdir(arch) else []
+    estados = estados_tablero(focus_root)
     replaced_stems: set[str] = set()
     vigentes: list[tuple[str, str]] = []
     for f in paths:
@@ -467,6 +553,16 @@ def check_decisiones(dec_dir: str, focus_root: str) -> tuple[list[str], list[str
                     avisos.append(f"{f}: temporal: caduca {cad} (la verifica el PO)")
         if estado == "vigente":
             vigentes.append((f, t))
+            tickets = tickets_header(t)
+            if tickets:
+                av = avance_plan(tickets, estados)
+                avisos.append(f"{f}: plan {av['main']}/{av['total']} en main")
+                for tkt in tickets:
+                    marca = "x" if en_main(estados.get(tkt, "")) else " "
+                    nota = f" ({av['motivo']})" if tkt == av["sigue"] else ""
+                    avisos.append(f"  [{marca}] {tkt}{nota}")
+                if av["sigue"] is None:
+                    avisos.append(f"{f}: archívalo: {av['total']}/{av['total']} en main")
     replaced_ids = _replaced_ids(focus_root)
     texts = _citing_texts(focus_root, vigentes)
     for stem in sorted(replaced_stems):
@@ -594,12 +690,13 @@ def claim(repo: str, prefix: str, by: str, pattern: str | None = None) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
+    import relay  # local: la identidad del turno la lee relay, no este módulo
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
     a = sub.add_parser("anchor", help="print the anchors a PM must hold")
     a.add_argument("path", help="the focus folder (PROJECT.md, lines/), or one file")
-    a.add_argument("--line", default=os.environ.get("PM_LINE") or None,
-                   help="the line of work this PM runs (default: $PM_LINE)")
+    a.add_argument("--line", default=relay.linea_turno(),
+                   help="the line of work this PM runs (default: the turn's line)")
     h = sub.add_parser("hook", help="for Claude Code's SessionStart hook: reads the event's JSON "
                                     "on stdin")
     h.add_argument("path", help="the focus folder")
@@ -628,7 +725,9 @@ def main(argv: list[str] | None = None) -> int:
         except ValueError:
             event = {}
         try:
-            out = hook(args.path, event)
+            # Alias de compatibilidad: el ancla la imprime solo `relay ancla`.
+            out = (relay.ancla_texto(args.path)
+                   if (event.get("hook_event_name") or "SessionStart") == "SessionStart" else "")
         except Exception as e:  # a hook must never block the session
             out = f"[focus] hook error: {e}"
         if out:

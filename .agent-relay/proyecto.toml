@@ -5,6 +5,8 @@
 # `.scrum.toml`. `.agent-relay/config.toml` ya no se crea ni se lee.
 
 gate = "python3 adapters/gate/python_unittest.py correr --junit reports/junit.xml -- discover -s scripts/tests"
+# Versión mínima de la skill que sabe leer esta carpeta (SKILL.md metadata).
+skill_min = "0.10.0"
 junit = "reports/junit.xml"
 merge_autoriza = ["po", "tecnica"]
 

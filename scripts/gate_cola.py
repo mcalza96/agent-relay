@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Cola visible de gates: encolar sin bloquear y lanzar el drenador único, por prioridad.
 
 `entregar`, `registrar-pr` y el regate de `mergear` encolan en `<gestion>/.sesiones/
@@ -384,9 +383,9 @@ def _concurrencia() -> int:
         return max(1, int(umbrales.gate_concurrencia))
 
 
-# --- Turno unico (SUITE-UNA-VEZ): la completa la corre solo el gate con
-# `con_turno`; la hija trae la marca `_correr_en_temporal` y no pide otro turno.
-# Sin marca, `reclamar_turno` la rechaza: sin vía manual ni variable que la salte.
+# --- Turno unico (SUITE-UNA-VEZ): `con_turno` pone la marca en el ambiente del
+# proceso (único, venga de `__main__` o de otro `import`); `_correr_en_temporal`
+# la reenvía a la hija. Sin marca, `reclamar_turno` rechaza la suite completa.
 TURNOS_DIR_ENV = "GATE_COLA_TURNOS_DIR"
 TURNO_HIJO_ENV = "GATE_COLA_TURNO_HIJO"
 _TURNOS: list = []
@@ -488,13 +487,14 @@ def con_turno():
         return
     indice, espera = adquirir_turno()
     _TURNOS.append((indice, True, directorio))
+    previa = os.environ[TURNO_HIJO_ENV] if TURNO_HIJO_ENV in os.environ else None
+    os.environ[TURNO_HIJO_ENV] = "1"
     try:
         yield espera
     finally:
-        for posicion in range(len(_TURNOS) - 1, -1, -1):
-            if _TURNOS[posicion] == (indice, True, directorio):
-                del _TURNOS[posicion]
-                break
+        if previa is None: os.environ.pop(TURNO_HIJO_ENV, None)
+        else: os.environ[TURNO_HIJO_ENV] = previa
+        _TURNOS.remove((indice, True, directorio))
         liberar_turno(indice, directorio)
 
 
@@ -546,27 +546,23 @@ def _avisar(root: str, pedido: dict, estado: str, sha: str,
         return None
 
 
-def _fila_roja_arbol(project: str, pedido: dict) -> tuple:
-    """(fila roja, tree, base) del mismo árbol/base, o (None, None, None)."""
-    from dw import gate as g
-    rojas = [f for f in g._filas_gate(project)
-             if f.get("resultado") == "rojo" and f.get("tree")]
-    if not rojas: return None, None, None  # sin candidata no se consulta git
-    try:
-        tree = g.git(project, "rev-parse", f"{pedido['sha']}^{{tree}}")
-        gb = g.git(project, "merge-base", pedido.get("gate_base") or "refs/remotes/origin/main", pedido["sha"])
-    except (ValueError, OSError): return None, None, None
-    return next((f for f in rojas if f.get("tree") == tree
-                 and f.get("gate_base") == gb), None), tree, gb
-
-
 def _ejecutar_entrega(pedido: dict) -> tuple:
-    """Entrega + recibo; rojo/tope no escriben recibo. `gate_entrega` selecciona."""
+    """Entrega + recibo; el rojo que el destino ya traía no bloquea el recibo."""
     from dw import gate as dw_gate
     from dw import entrega as dw_entrega
+    from dw import repite
     project, sha = pedido["project"], pedido["sha"]
-    dw_entrega.pedido_vivo(pedido["root"], pedido["request_id"])  # GATE-PEDIDO-VIVO: sin suite si ya no está
-    roja, tree, gb = _fila_roja_arbol(project, pedido)
+    destino = dw_gate._destino_entrega(pedido["root"], dw_entrega.pedido_vivo(pedido["root"], pedido["request_id"]))  # GATE-PEDIDO-VIVO
+    filas = dw_gate._filas_gate(project)
+    roja = None
+    if any(repite.rojo_real(f) for f in filas):  # sin rojo real no se consulta git
+        try:
+            tree = dw_gate.git(project, "rev-parse", f"{sha}^{{tree}}")
+            gb = dw_gate.git(project, "merge-base", pedido["gate_base"], sha)
+        except (ValueError, OSError, KeyError):
+            tree, gb = None, None
+        if tree:
+            roja = repite.rojo_por_arbol(filas, tree)
     if roja:
         fallos = list(roja.get("fallos") or [])
         detalle = (f"árbol rojo conocido sobre {(gb or '?')[:12]}: "
@@ -579,17 +575,18 @@ def _ejecutar_entrega(pedido: dict) -> tuple:
             "motivo": detalle, "espera_s": pedido.get("espera_s", 0.0),
             "duracion_s": 0, "salida_por_hilo": True})
         return ROJO_CACHE, detalle
+    probado = (dw_gate.con_main(project, sha, destino) if destino != dw_gate.MAIN else dw_gate.con_main(project, sha))
     try:
-        dw_gate._gate_registro(project, dw_gate.con_main(project, sha), None, ticket=pedido.get("ticket"),
-                               pr=pedido.get("pr"),
-                               gate_base=pedido.get("gate_base"),
+        dw_gate._gate_registro(project, probado, destino, ticket=pedido.get("ticket"),
+                               pr=pedido.get("pr"), gate_base=pedido.get("gate_base"),
                                clase=pedido.get("clase") or "mejora",
-                               espera=pedido.get("espera_s", 0.0), regate=pedido.get("regate"))
+                               espera=pedido.get("espera_s", 0.0), regate=pedido.get("regate"), sha_dev=sha)
     except dw_gate.TopeExcedido as exc:
         return "tope", str(exc)
     except ValueError as exc:
-        return "rojo", (f"entrega rechazada: gate en rojo sobre {sha[:12]}; "
-                        f"no se escribe el recibo. Corrige y repite la entrega. {exc}")
+        estado, detalle, heredados = dw_gate._rojo_heredado(project, destino, probado, exc)
+        if heredados: dw_entrega.completar(pedido["root"], pedido["request_id"], sha, rojo_heredado=heredados)
+        return estado, detalle
     dw_entrega.completar(pedido["root"], pedido["request_id"], sha)
     return "ok", ""
 
@@ -903,7 +900,7 @@ def main(argv: list[str] | None = None) -> int:
     if argv[:1] == ["drenar"]:
         return drenar_suelto(argv[1:])
     if len(argv) != 2 or argv[0] != "avanzar":
-        print("uso: gate_cola.py avanzar <gestion> | ejecutar <gestion> <id>", file=sys.stderr)
+        print(f"uso: {Path(__file__).name} avanzar <gestion> | ejecutar <gestion> <id>", file=sys.stderr)
         return 2
     if not rechazar(es_fondo()):
         return 2

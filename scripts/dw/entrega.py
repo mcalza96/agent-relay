@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Entrega de un pedido (prepare/deliver) y validación de su base."""
 from __future__ import annotations
 
@@ -7,6 +6,7 @@ import json
 import re
 import sys
 from . import gate as _gate
+from . import contrato as _contrato
 from .frontera_pr import _conciliar_frontera
 from .nucleo import DECISIONES, MARKER, _ancestor, _binding, _clean, _commit, _entry, _gitdir, _idle, _link_modules, _location, _main_fresco, _reporte, _retirar_worktree, _seccion, git, line, metadata, receipt
 from .transicion import transicionar
@@ -33,7 +33,7 @@ def _validar_base_auto_hospedada(project: str, base: str, main: str) -> None:
 
     Los cuatro módulos fuente se comparan contra origin/main recién traído
     (D12-BASE), no contra la skill instalada: lo que debe rechazarse es una
-    skill desfasada de main, no que la línea cambie inbox.py en su ticket.
+    skill desfasada de main, no que la línea cambie el buzón en su ticket.
     Los plugins de OpenCode se comprueban como entradas canónicas en el
     commit base. Solo se mira la base, origin/main y la configuración local;
     nunca el ticket.
@@ -46,8 +46,8 @@ def _validar_base_auto_hospedada(project: str, base: str, main: str) -> None:
         fuente = install.contenido_fuente(name)
         if fuente is None:
             raise ValueError("sin skill instalada no se valida el modo auto-hospedado")
-        if _blob(project, main, f"scripts/{name}.py") != fuente.strip():
-            raise ValueError(f"la skill está desfasada de origin/main: scripts/{name}.py")
+        if _blob(project, main, f"scripts/{name}{_contrato.EXT}") != fuente.strip():
+            raise ValueError(f"la skill está desfasada de origin/main: scripts/{name}{_contrato.EXT}")
 
 
 # EJEC-LF (dueño M-396, PO M-154): ningún dev sin fila en STATUS. Todo lanzamiento
@@ -237,9 +237,9 @@ def _reporte_cita(entry: dict, sha: str) -> None:
 
 def _avisar_base_vieja(root: str, entry: dict, sha: str) -> None:
     if entry.get("linea"):
-        target, via = f"refs/heads/{line(root, entry['linea'])['branch']}", "integrar y `dev_worktree.py linea sincronizar`"
+        target, via = f"refs/heads/{line(root, entry['linea'])['branch']}", f"integrar y `{_contrato.HERRAMIENTA} linea sincronizar`"
     else:
-        target, via = "refs/heads/main", "`dev_worktree.py reubicar`"
+        target, via = "refs/heads/main", f"`{_contrato.HERRAMIENTA} reubicar`"
     try:
         tip = git(entry["project"], "rev-parse", target)
     except Exception:
@@ -311,7 +311,7 @@ def _superseder_entregas_anteriores(root: str, entry: dict, request_id: str) -> 
         transicionar(root, pid, "superseded", superseded_by=request_id)
 
 
-def completar(root: str, request_id: str, sha: str) -> dict:
+def completar(root: str, request_id: str, sha: str, rojo_heredado: list | None = None) -> dict:
     """Fase 2 de entregar: revalida el HEAD y escribe el recibo bajo `launch_lock`.
 
     La llama `deliver` (arbol ya verde, en el mismo proceso) y el worker de la
@@ -330,7 +330,7 @@ def completar(root: str, request_id: str, sha: str) -> dict:
         if old is not None:
             return old
         data = {key: entry[key] for key in ("id", "project", "branch", "base", "gestion", "directory", "session")}
-        data.update(commit=sha)
+        data.update(commit=sha, **({"rojo_heredado": rojo_heredado} if rojo_heredado else {}))
         if entry.get("linea"):
             data["linea"] = entry["linea"]
     # TRANSICION-UNICA: el único escritor toma el candado, relee y valida.
@@ -362,7 +362,7 @@ def deliver(root: str, request_id: str, commit: str, cwd: str, *, regate: str | 
     pedido = gate_cola.encolar(
         entry["project"], sha=sha, tipo="entrega", ticket=entry.get("ticket"),
         clase="mejora", quien=entry.get("pm"), etapa="entrega",
-        gate_base=None, root=root, request_id=request_id, regate=regate)
+        gate_base=_gate._destino_entrega(root, entry), root=root, request_id=request_id, regate=regate)
     return {"id": request_id, "status": "gate-encolado", "sha": sha, "gate_pedido": pedido["id"],
             "siguiente": "avisa a tu PM y termina; el veredicto del gate le llega al PM"}
 
@@ -373,9 +373,9 @@ def _sin_vivos(root: str, entry: dict, resultado: dict) -> dict:
     if not nombre:
         return resultado
     from . import lineas
-    import pr_watch
+    import inbox, pr_watch
     try:
-        abierta = json.loads(lineas._line_path(root, nombre).read_text()).get("status") == "open"
+        abierta = inbox._linea_activa(json.loads(lineas._line_path(root, nombre).read_text()))
     except (OSError, ValueError):
         abierta = False
     vivos = pr_watch.pedidos_vivos_por_linea(root).get(nombre)

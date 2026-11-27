@@ -7,19 +7,15 @@ Parte 1 (`costo-fondo.jsonl`):
   sin esos campos y no lanza.
 - La conversión de `ru_maxrss` es correcta en Darwin y en Linux (doble de
   `sys.platform`).
-- La fila JS trae `cpu_ms` numérico.
 
 Parte 2 (`gates.jsonl`): los mismos tres campos en la fila del gate, medidos
 con `RUSAGE_CHILDREN` del proceso que corre la suite (`gate_cola`).
 
-`COSTO_RECURSOS_FUENTE` / `COSTO_RECURSOS_INBOX_JS` /
-`COSTO_RECURSOS_GATE_COLA` apuntan a otra copia de los fuentes para el
+`COSTO_RECURSOS_FUENTE` / `COSTO_RECURSOS_GATE_COLA` apuntan a otra copia de los fuentes para el
 rojo-sin-fix (sin stashes, que se comparten entre worktrees).
 """
 import json
 import os
-import shutil
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -39,7 +35,6 @@ if _FUENTE:  # rojo-sin-fix: la versión pristine de `git show HEAD:...`
     _spec.loader.exec_module(costo_fondo)
 else:
     import costo_fondo  # noqa: E402
-from integracion import integracion  # noqa: E402
 
 import resource as _resource_mod  # noqa: E402
 
@@ -56,10 +51,6 @@ from dw import gate as dw_gate  # noqa: E402
 from dw import origen as dw_origen  # noqa: E402
 import gestion  # noqa: E402
 
-RAIZ = os.path.dirname(os.path.dirname(HERE))
-INBOX_JS = os.environ.get("COSTO_RECURSOS_INBOX_JS",
-                          os.path.join(RAIZ, "adapters", "opencode", "inbox.js"))
-TIENE_NODE = shutil.which("node") is not None
 
 
 class Base(unittest.TestCase):
@@ -135,7 +126,7 @@ class FilaRecursosTest(Base):
     def test_omision_fusionada_acumula_cpu_y_maximo_rss(self):
         t0 = (int(costo_fondo.ahora_ms()) // 60000) * 60000
         for _ in range(3):
-            costo_fondo.anotar("reap", self.root, t0, "omitido: intervalo")
+            costo_fondo.anotar("sweep", self.root, t0, "omitido: intervalo")
         (fila,) = self._filas()
         self.assertEqual(fila.get("n"), 3)
         if "cpu_ms" in fila:  # solo con getrusage real
@@ -244,39 +235,6 @@ class GateFilaRecursosTest(Base):
         self.assertIn("espera_ms", fila)
 
 
-@integracion
-@unittest.skipUnless(TIENE_NODE, "sin node: no se prueba el escritor JS")
-class EscritorJsRecursosTest(Base):
-    def setUp(self):
-        super().setUp()
-        os.makedirs(os.path.join(self.gestion, ".sesiones"), exist_ok=True)
-
-    def _node(self, script):
-        r = subprocess.run(["node", "--input-type=module", "-e", script],
-                           capture_output=True, text=True, timeout=60)
-        self.assertEqual(r.returncode, 0, msg=r.stderr)
-        return r
-
-    def test_fila_js_trae_cpu_ms_numerico(self):
-        """Rojo sin el fix: `anotarTick` escribe `cpu_ms` numérico."""
-        t0 = (int(costo_fondo.ahora_ms()) // 60000) * 60000
-        self._node(
-            "const m = await import(%r);\n"
-            "m.anotarTick(%r, %d, %r);\n"
-            "m.anotarTick(%r, %d, %r);\n"
-            "m.anotarTick(%r, %d, %r);\n"
-            % (INBOX_JS, self.root, t0, "hizo",
-               self.root, t0, "omitido: no-lider",
-               self.root, t0, "omitido: no-lider"))
-        filas = self._filas()
-        self.assertEqual(len(filas), 2)
-        for fila in filas:
-            self.assertIn("cpu_ms", fila)
-            self.assertIsInstance(fila["cpu_ms"], (int, float))
-            self.assertGreaterEqual(fila["cpu_ms"], 0)
-        fusionada = next(f for f in filas
-                         if f["resultado"] == "omitido: no-lider")
-        self.assertEqual(fusionada.get("n"), 2)
 
 
 if __name__ == "__main__":

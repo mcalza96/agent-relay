@@ -105,12 +105,9 @@ class BarridoNucleoTest(unittest.TestCase):
         self.assertEqual(self.despiertes, [])  # DESPERTAR-POR-EVENTO: el barrido no despierta
         self.assertEqual(sweep_llamadas, [])
 
-    def test_intervalo_del_nucleo_igual_al_del_plist(self):
+    def test_el_plist_corre_el_nucleo(self):
         import proyectos
         texto = proyectos.texto_plist_fondo(python="/usr/bin/python3")
-        datos = plistlib.loads(texto.encode("utf-8"))
-        self.assertEqual(umbrales.barrido_intervalo_s, 120)
-        self.assertEqual(datos["StartInterval"], umbrales.barrido_intervalo_s)
         self.assertNotIn("adapters/", texto)
 
 

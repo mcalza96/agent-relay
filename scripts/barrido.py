@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import ctypes
 import ctypes.util
+import contextlib
 import datetime
 import json
 from pathlib import Path
@@ -424,11 +425,11 @@ def _dias_quieta(root: str, name: str, project: str, branch: str) -> float | Non
 
 
 def restos_de_lineas(root: str, repo: str) -> list[str]:
-    """Restos del ciclo de líneas (LINEA-CIERRE-LIMPIO punto 3): ramas `pm/*`
-    sin registro; registros closed o discarded con rama o worktree vivos;
-    registros open quietos sin commits propios sobre main. Solo detecta: no
-    borra nada. Cada línea trae el comando exacto para retirarla a mano.
+    """Restos que el fondo NO recoge: ramas huérfanas, activas abandonadas y
+    registros a medias. Una línea inactiva con rama/worktree vivos la recoge
+    `recoger_lineas`; aquí solo se detecta lo que necesita decisión humana.
     """
+    import inbox
     dev_worktree = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dev_worktree.py")
     registros = _registros_lineas(root)
     por_rama = {}
@@ -441,8 +442,6 @@ def restos_de_lineas(root: str, repo: str) -> list[str]:
         if ramas is None:
             continue
         vivas = {r.strip() for r in ramas.splitlines() if r.strip()}
-        remotas = _git(project, "branch", "--remotes", "--list", "origin/pm/*")
-        remotas_vivas = {r.strip().removeprefix("origin/") for r in (remotas or "").splitlines() if r.strip()}
         main = _git(project, "rev-parse", "--verify", "refs/heads/main")
         for branch in sorted(vivas):
             name = por_rama.get(branch)
@@ -453,41 +452,62 @@ def restos_de_lineas(root: str, repo: str) -> list[str]:
                     f"(si esta en un worktree, retiralo primero: `git -C {project} worktree list`)")
                 continue
             datos = registros[name]
-            estado = datos.get("status", "open")
-            if estado in ("closed", "discarded"):
-                detalle = []
-                if os.path.isdir(datos.get("directory") or ""):
-                    detalle.append("worktree vivo")
-                if branch in remotas_vivas:
-                    detalle.append("rama remota viva")
-                else:
-                    detalle.append("rama local viva")
-                restos.append(
-                    f"linea {name} ({estado}) con restos ({', '.join(detalle)}): "
-                    f"completa el retiro con `python3 {dev_worktree} linea descartar "
-                    f"{root} --linea {name} --motivo \"retiro de restos\"`")
-            elif estado == "open" and main is not None:
-                if not _commits_propios(project, branch, main):
-                    quieta = _dias_quieta(root, name, project, branch)
-                    if quieta is not None and quieta > LINEA_ABANDONADA_DIAS:
-                        restos.append(
-                            f"linea {name} (open) sin commits propios sobre main desde hace "
-                            f"{quieta:.0f} dias: descartala con `python3 {dev_worktree} linea "
-                            f"descartar {root} --linea {name} --motivo \"linea quieta sin commits propios\"`")
-        for name, datos in sorted(registros.items()):
-            if datos.get("status") != "open":
+            if main is None or not inbox._linea_activa(datos):
+                continue  # inactiva: la recoge el fondo; sin main: sin conclusión
+            if _commits_propios(project, branch, main):
                 continue
-            if (datos.get("branch") or "") in vivas:
+            quieta = _dias_quieta(root, name, project, branch)
+            if quieta is not None and quieta > LINEA_ABANDONADA_DIAS:
+                restos.append(
+                    f"linea {name} (activa) sin commits propios sobre main desde hace "
+                    f"{quieta:.0f} dias: descartala con `python3 {dev_worktree} linea "
+                    f"descartar {root} --linea {name} --motivo \"linea quieta sin commits propios\"`")
+        for name, datos in sorted(registros.items()):
+            if not inbox._linea_activa(datos) or (datos.get("branch") or "") in vivas:
                 continue
             if datos.get("project") != project and os.path.realpath(datos.get("project") or "") != project:
                 continue
             if os.path.isdir(datos.get("directory") or ""):
                 continue
             restos.append(
-                f"linea {name} (open) sin rama ni worktree: el registro quedo a medias; "
+                f"linea {name} (activa) sin rama ni worktree: el registro quedo a medias; "
                 f"complétalo con `python3 {dev_worktree} linea descartar "
                 f"{root} --linea {name} --motivo \"registro sin rama ni worktree\"`")
     return restos
+
+
+def recoger_lineas(root: str, repo: str) -> list[str]:
+    """Recolección del fondo: retira físicamente las líneas inactivas.
+
+    Fail-closed: sin git concluyente, con pedido vivo, con preview vivo o con
+    git que falle, no se toca nada; se reintenta en la próxima pasada.
+    """
+    import inbox
+    import preview_process
+    import pr_watch
+    from dw import lineas as dw_lineas
+    from dw.nucleo import recibos as leer_recibos
+
+    vivos = pr_watch.pedidos_vivos_por_linea(root)
+    recogidas = []
+    for name, ln in sorted(_registros_lineas(root).items()):
+        if inbox._linea_activa(ln) or vivos.get(name):
+            continue
+        try:
+            previews = [d["preview"] for _pid, d, _ in leer_recibos(root)
+                        if d.get("linea") == name and d.get("preview")]
+            if ln.get("preview"):
+                previews.append(ln["preview"])
+            if any(preview_process.alive(p) for p in previews):
+                continue
+            tip = _git(ln.get("project") or "", "rev-parse", ln.get("branch") or "")
+            if not tip:
+                continue
+            dw_lineas.close_line(root, name, tip, "")
+        except Exception:
+            continue
+        recogidas.append(name)
+    return recogidas
 
 
 def items_nuevos(vistos: dict, buzon: str, claves: list[str]) -> list[str]:
@@ -567,12 +587,7 @@ def linea_aviso_pr(entry: dict, data: dict, *, firmas: list[str], reporte: Path 
 
 
 def _avisar_restos(root: str, repo: str) -> list[str]:
-    """Avisa al PO solo de los restos de líneas nuevos desde el aviso anterior.
-
-    El barrido corre cada 2 min: sin dedup por ítem, el mismo aviso llegaría
-    cientos de veces y uno nuevo arrastraría todos los fijos. La marca guarda
-    la lista anterior por buzón (`items_nuevos`), no el texto completo.
-    """
+    """Avisa al PO solo de los restos nuevos (dedup por buzón, `items_nuevos`)."""
     restos = restos_de_lineas(root, repo)
     marca = os.path.join(root, _RESTOS_AVISO)
     buzon = roles.po(root)
@@ -595,25 +610,54 @@ def _avisar_restos(root: str, repo: str) -> list[str]:
         pass
     if not nuevos:
         return []
-    texto = ("[aviso] restos del ciclo de lineas (no se borra solo):\n"
+    texto = ("[aviso] restos del ciclo de lineas (requieren decisión):\n"
              + "\n".join(f"- {r}" for r in nuevos))
     inbox.send(root, buzon, "barrido", texto)
     return restos
 
 
-def _sincronizar_skill(root: str) -> list[str]:
-    """SKILL-SIGUE-MAIN: una sola vez por pasada, best-effort, con línea en el log.
+def _avanzar_checkout_registrado(repo: str, casa: str | None = None) -> list[str]:
+    """CHECKOUT-AL-DIA: el checkout de main sigue a origin/main en esta pasada.
 
-    Sin buzón real no hay avisos que dedup ni sesiones que despertar: los
-    candados con roots falsos no lanzan git (protocolo-tests M-49).
+    Llama al mismo punto que `mergear`/`cerrar` (`dw.nucleo._traer_main`,
+    fetch + `_avanzar_main`): avance directo, sin reescribir historia. Con
+    cambios con seguimiento o main divergente `_avanzar_main` se niega; aquí
+    eso se convierte en un aviso para el log/panel, nunca en un mensaje a
+    buzones ni en una excepción que tumbe el barrido.
     """
-    if not os.path.isdir(root):
+    if not repo:
+        return []
+    registrados = {os.path.realpath(r) for r in proyectos.leer(casa=casa)}
+    if os.path.realpath(os.path.abspath(repo)) not in registrados:
         return []
     try:
-        aviso = skill_al_dia.sincronizar(raiz_buzon=root)
+        from dw import nucleo as dw_nucleo
+        dw_nucleo._traer_main(repo)
     except Exception as exc:
-        aviso = "falló: %s" % exc
-    return [f"skill-al-dia: {aviso}"] if aviso else []
+        detalle = str(exc).strip().splitlines()[0] if str(exc).strip() else "sin causa"
+        return [f"checkout-al-dia: {repo}: no se tocó ({detalle})"]
+    return []
+
+
+def _sincronizar_skill(root: str, repo: str | None = None,
+                       casa: str | None = None) -> list[str]:
+    """SKILL-SIGUE-MAIN + CHECKOUT-AL-DIA: una vez por pasada, best-effort.
+
+    Sin buzón real no hay avisos que dedup ni sesiones que despertar: los
+    candados con roots falsos no lanzan git (protocolo-tests M-49). El checkout
+    solo se toca si el repo está registrado (el fondo llama a `barrer` una vez
+    por proyecto registrado).
+    """
+    salidas: list[str] = []
+    if os.path.isdir(root):
+        try:
+            aviso = skill_al_dia.sincronizar(raiz_buzon=root)
+        except Exception as exc:
+            aviso = "falló: %s" % exc
+        if aviso:
+            salidas.append(f"skill-al-dia: {aviso}")
+    salidas.extend(_avanzar_checkout_registrado(repo, casa=casa))
+    return salidas
 
 
 def _commitear_pendiente(repo: str) -> list[str]:
@@ -642,10 +686,10 @@ def verificar_harnesses(repo: str, *, correr=None, humo=None, crear=None,
     """F2: humo por capacidad SOLO si cambio la version del binario.
 
     `correr`, `humo` y `crear` son los dobles de los candados. Nunca corre en
-    el gate: la suite fija `gestion.TEST_REPO_ENV` y aqui se sale sin lanzar
-    ningun proceso. El estado se escribe en `<gestion>/.sesiones/`.
+    el gate: `gestion.en_suite()` corta aqui sin lanzar ningun proceso.
+    El estado se escribe en `<gestion>/.sesiones/`.
     """
-    if os.environ.get(gestion.TEST_REPO_ENV, "").strip():
+    if gestion.en_suite():
         return []
     root = wake_nucleo.mailbox_root(repo)
     gestion_dir = gestion_dir or os.path.dirname(os.path.abspath(root))
@@ -702,14 +746,34 @@ def check_y_archivar(repo: str, root: str) -> list[str]:
     return salidas
 
 
+BARRIDO_LOCK = ".barrido.lock"
+
+
+@contextlib.contextmanager
+def _exclusivo(root: str):
+    """Un solo barrido por buzón (decisión (d): el líder pasó a ser un flock): sin
+    espera; quien llega con el candado tomado sale. Sin candado usable, la
+    disponibilidad manda."""
+    import fcntl
+    try:
+        f = open(os.path.join(root, BARRIDO_LOCK), "a")
+    except OSError:
+        yield True
+        return
+    with f:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            yield False
+            return
+        yield True
+
+
 def kick(root: str) -> list[str]:
-    """Disparo desde check/lanzar: tick en el acto; barrido con cadencia."""
+    """Disparo desde `inbox check` de cada PM: tick en el acto; barrido con cadencia."""
     if (project := next((e.get("project") for e in inbox.launch_records(root)
                          if e.get("project") and os.path.isdir(e["project"])), None)):
         _tick_gestion(root, project)
-    import barrido_lider  # perezoso: el fondo ya lo importa en su propia ruta
-    if not barrido_lider.soy_lider(root):
-        return ["no es líder, se omite este barrido"]
     try:
         if time.time() - os.path.getmtime(os.path.join(root, BARRIDO_MARCA)) < KICK_INTERVALO_S:
             return ["barrido reciente, se omite este"]
@@ -719,10 +783,13 @@ def kick(root: str) -> list[str]:
         return []
     return [f"barrido disparado: {project}"] + barrer(project)
 
-
-def barrer(repo: str, *, ahora=None, tabla=None, leer=None, send=None, casa=None) -> list[str]:
+def barrer(repo: str, **kw) -> list[str]:
     repo = wake_nucleo.repo_arg(repo)
-    root = wake_nucleo.mailbox_root(repo)
+    with _exclusivo(root := wake_nucleo.mailbox_root(repo)) as mio:
+        return _barrer(repo, root, **kw) if mio else ["otro barrido en curso, se omite este"]
+
+
+def _barrer(repo: str, root: str, *, ahora=None, tabla=None, leer=None, send=None, casa=None) -> list[str]:
     adapters = os.path.abspath(os.path.join(os.path.dirname(__file__), "../adapters"))
     registros = pm_sessions.registry(root)
 
@@ -736,12 +803,13 @@ def barrer(repo: str, *, ahora=None, tabla=None, leer=None, send=None, casa=None
             continue
         por_harness.setdefault(nombre, []).append(pm)
 
-    salidas = _sincronizar_skill(root) + verificar_harnesses(repo)  # una vez por pasada
+    salidas = _sincronizar_skill(root, repo, casa=casa) + verificar_harnesses(repo)  # una vez por pasada
     for nombre, buzones in sorted(por_harness.items()):
         h = (modulo := harness.cargar(adapters, nombre)).crear(root)
         salidas.extend(servicio_fresco.revision_servicio(root, nombre, modulo, h, ahora=ahora, tabla=tabla, leer=leer, enviar=send, casa=casa))
         propios = getattr(modulo, "propios_barrido", lambda _repo: ())(repo)
         vigilar.ciclo(h, root, propios=propios)
+    salidas.extend(f"linea recogida: {n}" for n in recoger_lineas(root, repo))
     salidas.extend(f"restos: {r}" for r in _avisar_restos(root, repo))
     # GESTION-COMMITEADA: al final de la pasada, después de todos los escritos.
     salidas.extend(_commitear_pendiente(repo))
@@ -759,17 +827,6 @@ def marcar_barrido(repo: str, casa: str | None = None) -> None:
         proyectos.marcar(repo, turno=max(turno, 0), casa=casa)
     except Exception:
         pass
-
-
-def registrar_pasada(salidas: list[str], casa: str | None = None,
-                     ahora: float | None = None) -> None:
-    """Ultima pasada (epoch y resultado) en el estado atómico ya existente."""
-    datos = proyectos._leer_estado(casa)
-    datos["ultima_pasada"] = {
-        "epoch": ahora if ahora is not None else time.time(),
-        "resultado": "error" if any("error" in s.lower() for s in salidas) else "ok"}
-    datos.pop("alarma_fondo", None)  # nueva pasada: habilita avisar la próxima caída
-    proyectos._guardar_estado(datos, casa)
 
 
 def _tick_gestion(root: str, project: str) -> list[str]:
@@ -833,54 +890,24 @@ def _pasada_barrido_fondo(casa: str | None) -> list[str]:
     return salidas
 
 
-def barrer_fondo(casa: str | None = None, ahora: float | None = None) -> list[str]:
-    """Vuelta del job único: fase 1 barre/despierta y anota `hizo`; fase 2 drena
-    el gate en hilo propio y repite la fase 1 cada intervalo. Al terminar deja
-    `ultima_pasada` para `inbox.check`; `ahora` es el reloj inyectado."""
-    import barrido_lider
-    if not barrido_lider.soy_lider_fondo():
-        # Vuelta omitida: no cuenta como pasada (el latido está caído).
-        return ["no es líder del fondo, se omite esta vuelta"]
+def barrer_fondo(casa: str | None = None) -> list[str]:
+    """`RunAtLoad` del job (FONDO-A-EVENTOS parte 6): reconcilia una vez lo que no
+    tiene evento propio —barrido, STATUS, tick, cola del gate— y sale. Sin reloj:
+    lo demás lo dispara su evento y el `inbox check` de cada PM."""
     # LOG-FONDO-ROTA: al inicio de la pasada; la suite no toca el log real.
-    if not os.environ.get(gestion.TEST_REPO_ENV, "").strip():
+    if not gestion.en_suite():
         import log_fondo_rota
         log_fondo_rota.rotar_log_fondo(casa)
-    if not proyectos.lista(casa=casa):
-        turno = proyectos.avanzar_turno(casa=casa)
-        salidas = [f"vuelta {turno}: sin proyectos registrados"]
-        registrar_pasada(salidas, casa, ahora)
-        return salidas
-
-    salidas = []
-    # GATE-PRIMERO: el gate arranca antes de la fase 1 (el 53 % de la espera era
-    # con cupo libre, Fable 2026-11-26). El drenaje corre en un hilo del mismo proceso: `gate_cola.drenar` sigue
-    # siendo el único drenador (mismo tope global, una gestión detrás de otra).
-    # Sin worker propio: un solo job de fondo, como exige FONDO-UNICO.
+    try:
+        salidas = _pasada_barrido_fondo(casa)
+    except (Exception, SystemExit) as exc:
+        salidas = [f"fase 1: error ({exc})"]
     import gate_cola
-    import threading
-    import umbrales
-    estado: dict = {"drenados": [], "error": None}
-
-    def _drenar():
-        try:
-            estado["drenados"] = gate_cola.drenar(proyectos.gestiones(casa=casa))
-        except (Exception, SystemExit) as exc:
-            estado["error"] = str(exc)
-
-    hilo = threading.Thread(target=_drenar, name="gate-fondo", daemon=True)
-    hilo.start()
-    while True:  # fase 1 al menos una vez, y otra cada intervalo mientras drena
-        try:
-            salidas.extend(_pasada_barrido_fondo(casa))
-        except (Exception, SystemExit) as exc:
-            salidas.append(f"fase 1: error ({exc})")
-        hilo.join(umbrales.barrido_intervalo_s)
-        if not (vivo := hilo.is_alive()):
-            salidas += [f"gate: error ({estado['error']})"] * (estado["error"] is not None)
-            salidas.append(f"gate: {len(estado['drenados'])} drenados")
-        registrar_pasada(salidas, casa, ahora)  # PASADA-VIVA: cada fase 1 es pasada (M-4290)
-        if not vivo:
-            return salidas
+    try:
+        salidas.append(f"gate: {len(gate_cola.drenar(proyectos.gestiones(casa=casa)))} drenados")
+    except (Exception, SystemExit) as exc:
+        salidas.append(f"gate: error ({exc})")
+    return salidas
 
 
 def main(argv: list[str] | None = None) -> int:

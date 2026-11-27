@@ -493,20 +493,8 @@ def _pending_closures(repo: str, root: Path, name: str, gracia_min: float | None
             if (cerrado and not reciente and estado_recibo == 'delivered'
                     and 'pr' in data):
                 if mergeado:
-                    linea = data.get('linea')
-                    if linea:
-                        # La línea tiene su propio cierre: escribir el status aquí la
-                        # sacaría de `_line_requests` y dejaría el worktree huérfano.
-                        comando = comando_cierre(repo, root, request, sha, linea=str(linea))
-                        token = f"[cierre-linea:{name}#{pr['number']}@{request}]"
-                        text = (f"Cierre pendiente tras merge de la línea: {pr['html_url']}; pedido {request}, "
-                                f"recibo {estado_recibo}. Comando exacto: "
-                                f"`cerrar --linea {linea} --integrado {sha} --sincronizar`. "
-                                f"Ejecutable: {comando}. No escribas el status a mano ni uses "
-                                f"unlock/remove/branch manuales. {token}")
-                        done.append(f"MERGED #{pr['number']} → aviso de cierre de línea {linea}")
-                        yield token, text, None
-                        continue
+                    if data.get('linea'):
+                        continue  # la recoge el barrido: ni aviso manual ni status escrito
                     exito, detalle = _cerrar_por_chokepoint(root, data, pr, sha)
                     done.append(detalle)
                     if exito:

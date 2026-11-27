@@ -25,7 +25,11 @@ def init(project):
     subprocess.run(['git','init','-qb','main',str(project)],check=True,capture_output=True)
     (project/'.gitignore').write_text('node_modules/\n')
     install.install(project)
-    subprocess.run(['git','-C',str(project),'add','.opencode','scripts','.gitignore'],check=True,capture_output=True)
+    # Las entradas de una línea también viven en la raíz: install las escribe,
+    # pero el commit del fixture debe incluirlas para que su main pase la
+    # validación de entradas canónicas (AGENT-RELAY-DIR R4).
+    subprocess.run(['git','-C',str(project),'add','.opencode','scripts','.gitignore',
+                    'AGENTS.md','CLAUDE.md'],check=True,capture_output=True)
     if (project/'.scrum.toml').exists():
         subprocess.run(['git','-C',str(project),'add','.scrum.toml'],check=True,capture_output=True)
     subprocess.run(['git','-C',str(project),'-c','user.name=Fixture','-c','user.email=fixture@example.invalid','commit','-qm','Base'],check=True,capture_output=True)
@@ -139,8 +143,6 @@ def registrar_pms(root, *pms):
 # cual: aquí solo se agregan las herramientas que el test debe usar en vez de
 # lanzar procesos o dormir por su cuenta.
 
-_CRONOMETRO_MARCA = "SCRUM_TEST_CRONOMETRO_INSTALADO"
-
 # El puente es invisible también para los imports (AFECTADOS-DEL-ARBOL, G-789):
 # la fuente vive en el árbol del gate (la skill instalada), y su `sys.path` y
 # sus módulos (`gestion`, `install`...) taparían los del checkout bajo prueba.
@@ -164,25 +166,6 @@ if _ruta and _fuente:
         if (getattr(_sys.modules[_n], "__file__", None) or "").startswith(_raiz):
             del _sys.modules[_n]
 '''
-
-
-def entorno_cronometro(ruta):
-    """Extra_env para la suite: el intérprete importa `sitecustomize` del
-    PYTHONPATH al arrancar, antes de que unittest cargue el paquete de tests.
-    Así se envuelve `TestCase.run` sin tocar `scripts/tests/__init__.py`.
-    La fuente va por variable de entorno (ruta absoluta): no depende del cwd
-    del gate y cualquier fallo del puente queda silenciado en el sitecustomize.
-    """
-    import atexit
-    os.makedirs(os.path.dirname(ruta), exist_ok=True)
-    directorio = tempfile.mkdtemp(prefix="cronometro-")
-    with open(os.path.join(directorio, "sitecustomize.py"), "w", encoding="utf-8") as f:
-        f.write(_SITECUSTOMIZE)
-    atexit.register(shutil.rmtree, directorio, ignore_errors=True)
-    anterior = os.environ.get("PYTHONPATH")
-    pythonpath = directorio + (os.pathsep + anterior if anterior else "")
-    return {"PYTHONPATH": pythonpath, "SCRUM_TEST_DURACIONES": ruta,
-            "SCRUM_TEST_FUENTE_CRONOMETRO": str(Path(__file__).resolve())}
 
 
 # TESTS-SIN-CARGA (G-386, M-418): el puente del cronómetro del gate inyecta
@@ -279,35 +262,3 @@ class RelojSimulado:
 
 def reloj_simulado(inicio=0.0):
     return RelojSimulado(inicio)
-
-
-def instalar_cronometro(ruta=None):
-    """Único escritor de la duración por test.
-
-    Envuelve `TestCase.run` una vez por proceso y anota una fila JSON por test
-    en `ruta` (hermana de `gates.jsonl`). La activa el gate por
-    `SCRUM_TEST_DURACIONES`; sin la variable no hace nada.
-    """
-    ruta = ruta or os.environ.get("SCRUM_TEST_DURACIONES")
-    if not ruta or os.environ.get(_CRONOMETRO_MARCA):
-        return
-    import unittest
-    from datetime import datetime, timezone
-    original = unittest.TestCase.run
-
-    def cronometrado(self, result=None):
-        inicio = time.perf_counter()
-        try:
-            return original(self, result)
-        finally:
-            ms = round((time.perf_counter() - inicio) * 1000, 3)
-            fila = {"inicio": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-                    "id": self.id(), "ms": ms}
-            try:
-                with open(ruta, "a", encoding="utf-8") as f:
-                    f.write(json.dumps(fila, ensure_ascii=False) + "\n")
-            except OSError:
-                pass  # no puede cambiar el veredicto del test
-
-    unittest.TestCase.run = cronometrado
-    os.environ[_CRONOMETRO_MARCA] = "1"

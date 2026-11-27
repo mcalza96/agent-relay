@@ -10,7 +10,6 @@ import os
 import sys
 import time
 
-import alarma_fondo
 import carga
 import estilo
 import firmas
@@ -426,8 +425,10 @@ def _bloque_fondo(foto, modo=None) -> list[str]:
         filas.append(_celdas(titulo,
                            _celda(foto, fuente, uno[clave]["total"], "1h"),
                            _celda(foto, fuente, hoy[clave]["total"], "hoy"), modo=modo))
-    filas.append(_celdas("CPU fondo", _celda(foto, "costo-fondo", uno["cpu"]["total"], "1h", _ms),
-                         _celda(foto, "costo-fondo", hoy["cpu"]["total"], "hoy", _ms), modo=modo))
+    filas.append(_celdas("CPU fondo",
+                       _celda(foto, "costo-fondo", uno["cpu"]["total"], "1h", _ms),
+                       _celda(foto, "costo-fondo", hoy["cpu"]["total"], "hoy", _ms),
+                       modo=modo))
     marca = foto.get("ultima_pasada")
     if isinstance(marca, dict) and isinstance(marca.get("edad_s"), (int, float)):
         filas.append({"titulo": estilo.pintar(f"última pasada hace {_dur(marca['edad_s'])}", atenuado=True, modo=modo)})

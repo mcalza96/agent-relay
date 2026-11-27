@@ -111,22 +111,16 @@ def _alertas_margen(repo: str, topes: dict[str, int], archivos: set[str]) -> lis
 
 
 def _integrados_en_linea(root: str, tickets, lineas, indice=None) -> set[str]:
-    """Tickets con recibo `linea_integrada` en alguna de `lineas`, si sigue open.
-
-    La fila del predecesor llega a closed recién al merge a main: mientras tanto
-    un recibo integrado en la misma línea abierta ya lo pone dentro del
-    lanzamiento. Sin `linea_integrada`, con la línea cerrada o en otra línea no
-    aplica: rige la regla de hoy. El lector único ya excluye los recibos sin
-    entrega, así que no se filtran aquí.
-    """
+    """Tickets integrados en alguna línea activa de `lineas`."""
     from dw.nucleo import _line_path  # perezoso: dw.entrega importa lanzables
+    from inbox import _linea_activa  # perezoso: inbox importa lanzables
     from status import recibos  # perezoso: status importa dw.entrega
     integrados = set()
     for linea in lineas:
         if not linea:
             continue
         try:
-            if json.loads(_line_path(root, linea).read_text()).get("status", "open") != "open":
+            if not _linea_activa(json.loads(_line_path(root, linea).read_text())):
                 continue
         except (OSError, ValueError):
             continue
@@ -211,11 +205,13 @@ def _evaluar_con_indice(gestion: str, indice) -> list[dict]:
                        mailboxes)  # perezoso: inbox importa lanzables
     from pr_watch import pedidos_vivos_por_linea  # perezoso: pr_watch importa inbox, que importa lanzables
     root = os.path.join(gestion, "inbox")
+    registros = indice.lanzamientos  # una sola lectura del log para toda la pasada
     filas = _filas_status(gestion)
     repo, topes = _topes_de(gestion)
     lineas_abiertas = _lineas_abiertas(root)
-    por_ticket, cerrados = _lanzables_y_oportunidades_datos(
-        filas, root, [ln.get("linea") for ln in lineas_abiertas], indice=indice)
+    # PREDECESOR-EN-LINEA: `cerrados` no se amplía con todas las líneas abiertas;
+    # el candidato suma solo los integrados de SU línea al filtrar dependencias.
+    por_ticket, cerrados = _lanzables_y_oportunidades_datos(filas, root, indice=indice)
     pms = sorted(p for p in set(mailboxes(root)) | set(pm_sessions.registry(root))
                  if pm_sessions.managed(p))
     # Una sola fuente de solape: los Files de los tickets con línea abierta y
@@ -259,41 +255,49 @@ def _evaluar_con_indice(gestion: str, indice) -> list[dict]:
         motivo = None
         if NO_LANZAR_RE.search(" ".join(celdas)):
             motivo = "marca «NO lanzar»"
-        elif pm is None:
-            motivo = "sin PM dueño para la lane"
         else:
-            import status  # perezoso: status importa cierre_auto
-            siguiente, anterior, dep_parte = status.siguiente_parte(t, gestion, root, indice)
-            deps = [d for d in _deps_fila(celdas, t) + dep_parte if d not in cerrados]
-            rechazo = _congelado(gestion, archivos, t)
-            choque = sorted(archivos & set(solape))
-            if siguiente and not anterior:
-                motivo = "parte anterior sin integrar: " + siguiente
-            elif deps:
-                motivo = "dependencia abierta: " + ", ".join(deps)
-            elif rechazo:
-                motivo = rechazo
-            elif choque:
-                por_linea: dict[str, set[str]] = {}
-                for a in choque:
-                    for nombre, ts in solape[a].items():
-                        por_linea.setdefault(nombre, set()).update(ts)
-                if len(por_linea) > 1:
-                    motivo = "solapa en líneas abiertas " + ", ".join(sorted(por_linea))
-                else:
-                    nombre = next(iter(por_linea))
-                    espera = sorted(por_linea[nombre] - integrados[nombre])
-                    if espera:
-                        motivo = f"espera a {espera[0]} en la línea {nombre}"
-                    elif _linea_llena(root, nombre):
-                        motivo = f"línea {nombre} llena"
+            from inbox import pedido_abierto  # perezoso: inbox importa lanzables
+            abierto = pedido_abierto(root, t, registros=registros)
+            if abierto:
+                motivo = f"pedido abierto: {abierto}"
+            elif pm is None:
+                motivo = "sin PM dueño para la lane"
+            else:
+                import status  # perezoso: status importa cierre_auto
+                siguiente, anterior, dep_parte = status.siguiente_parte(t, gestion, root, indice)
+                # Solo la línea del candidato: un predecesor integrado en otra
+                # línea abierta no lo vuelve lanzable aquí.
+                cerradas_aqui = cerrados | integrados.get(linea, set())
+                deps = [d for d in _deps_fila(celdas, t) + dep_parte if d not in cerradas_aqui]
+                rechazo = _congelado(gestion, archivos, t)
+                choque = sorted(archivos & set(solape))
+                if siguiente and not anterior:
+                    motivo = "parte anterior sin integrar: " + siguiente
+                elif deps:
+                    motivo = "dependencia abierta: " + ", ".join(deps)
+                elif rechazo:
+                    motivo = rechazo
+                elif choque:
+                    por_linea: dict[str, set[str]] = {}
+                    for a in choque:
+                        for nombre, ts in solape[a].items():
+                            por_linea.setdefault(nombre, set()).update(ts)
+                    if len(por_linea) > 1:
+                        motivo = "solapa en líneas abiertas " + ", ".join(sorted(por_linea))
                     else:
-                        # El archivo decide la línea: se encola en ella aunque
-                        # la fila diga otro PM.
-                        pm = duenos.get(nombre) or pm
-                        linea = nombre
-            elif not archivos:
-                motivo = "sin archivos declarados"
+                        nombre = next(iter(por_linea))
+                        espera = sorted(por_linea[nombre] - integrados[nombre])
+                        if espera:
+                            motivo = f"espera a {espera[0]} en la línea {nombre}"
+                        elif _linea_llena(root, nombre):
+                            motivo = f"línea {nombre} llena"
+                        else:
+                            # El archivo decide la línea: se encola en ella aunque
+                            # la fila diga otro PM.
+                            pm = duenos.get(nombre) or pm
+                            linea = nombre
+                elif not archivos:
+                    motivo = "sin archivos declarados"
         resultado.append({"ticket": t, "pm": pm, "files": sorted(archivos),
                           "motivo": motivo, "linea": linea,
                           "alertas": _alertas_margen(repo, topes, archivos)})
@@ -341,6 +345,7 @@ def _entregas_abiertas(root: str) -> list[tuple[str, str, dict, str | None, str 
     except (OSError, ValueError):
         registros = {}
     from dw.nucleo import FINAL, recibos as leer_recibos
+    from inbox import _linea_activa
 
     duenas: dict[str, str] = {}
     try:
@@ -353,7 +358,7 @@ def _entregas_abiertas(root: str) -> list[tuple[str, str, dict, str | None, str 
                 datos = json.load(f)
         except (OSError, ValueError):
             continue
-        if (isinstance(datos, dict) and datos.get("status", "open") == "open"
+        if (isinstance(datos, dict) and _linea_activa(datos)
                 and datos.get("linea") and datos.get("pm")):
             duenas[datos["linea"]] = datos["pm"]
     abiertas = []

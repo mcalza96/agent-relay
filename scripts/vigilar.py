@@ -8,14 +8,12 @@ solo ejecuta primitivas. Los numeros salen de `umbrales.json`
 
 Cobertura (misma politica que el driver anterior, adaptada al puerto):
 
-- `vigilar_turnos`: turno dev busy sin actividad mas alla de
-  `dp_turno_sin_tokens_s`: primer cuelgue se corta con `interrumpir` y se
-  reintenta con `enviar`; el segundo avisa `[bloqueo]` al PM sin reintentar.
-- `avisar_busy_largo`: busy con herramienta en curso mas alla de
-  `busy_largo_min`: solo avisa a PO y al asistente, nunca corta.
+- El turno dev sin actividad y la herramienta larga los vigila el drenador
+  de cada dev (`drenador_dev`, FONDO-A-EVENTOS parte 5), no esta pasada.
 - `barrer_forms_colgados`: forms con mas de `FORM_TOPE_MIN` min se cancelan
   con `cancelar_pregunta` sin cortar el turno; despues se entrega y se avisa.
-- `avisar_terminados`: el dev terminado (muerte o idle/inactiva informada
+- `avisar_terminados`: el dev terminado (lo llama el EOF de su drenador; la
+  pasada queda de respaldo para los devs sin drenador; muerte o idle/inactiva informada
   por el adapter) sin `.delivery` ni entrega propia a su PM avisa `[encargo]`
   al PM una vez (`.aviso-dev`) con su evidencia: commits que hizo, fila en
   reported o artefacto, candados que tocó y motivo colgado con el id del job.
@@ -56,13 +54,8 @@ import umbrales  # noqa: E402
 import wake_nucleo  # noqa: E402
 import barrido  # noqa: E402
 
-VIGILANTE_CONTINUA = ("Vigilante de turnos: tu turno llevaba {min} min sin tokens nuevos "
-                      "y fue interrumpido para no quemar el ticket. Continúa exactamente "
-                      "desde donde quedaste, sin repetir trabajo ya hecho.")
-
 FORM_TOPE_MIN = 5
 
-BUSY_LARGO_MARCA = ".busy-largo-avisado"
 FORM_MARCA = ".form-colgado-avisado"
 BORRADOS_LOCK = ".borrados.lock"
 
@@ -103,13 +96,6 @@ def _lanzar_pm(root: str) -> dict:
     except FileNotFoundError:
         pass
     return out
-
-
-def _buzones(h, root: str, sesiones=None) -> dict:
-    """{sid: buzon} de las sesiones relay del puerto."""
-    if sesiones is None:
-        sesiones = h.sesiones(root)
-    return {s["id"]: s.get("buzon") for s in sesiones if s.get("id")}
 
 
 def _registradas(root: str) -> dict:
@@ -153,207 +139,6 @@ def _artefacto(ticket: str | None, sid: str, root: str, gr: str) -> bool:
             if os.path.exists(p) or glob.glob(os.path.join(gr, exp)):
                 return True
     return False
-
-
-def vigilar_turnos(h, root: str, en_seco: bool = False,
-                   ahora_ms: int | None = None, sesiones=None) -> list[str]:
-    """Corta turnos dev colgados: busy sin actividad mas alla del umbral.
-
-    Primer cuelgue: `interrumpir` + 1 reintento con `enviar`; segundo:
-    `[bloqueo]` al PM sin reintentar. Solo devs lanzados en este buzon
-    (nunca sesiones registradas) y nunca con una herramienta en curso. Cada
-    corte queda en `.vigilante-turnos.log`, igual que antes.
-    """
-    umbral = umbrales.leer(root)["dp_turno_sin_tokens_s"]
-    ahora = _ahora(ahora_ms)
-    protegidas = set(_registradas(root))
-    _lanzar = _lanzar_pm(root)
-    lanzados = set(wake_nucleo._load_log_sids(root)) | set(_lanzar)
-    if not lanzados:
-        return []
-    try:
-        buzones = _buzones(h, root, sesiones)
-    except puerto.NoSoportado as e:
-        return [f"vigilar_turnos omitido: sin soporte ({e})"]
-    cands: list[tuple[str, str, float]] = []
-    for sid in sorted(lanzados):
-        if sid in protegidas:
-            continue  # sesion registrada de PM/PO: nunca se toca
-        try:
-            est = h.estado(sid)
-        except KeyError:
-            continue  # desaparecida: nada que cortar
-        if not isinstance(est, dict) or est.get("estado") != "ocupada":
-            continue  # idle o muerta: nada colgado
-        marca = _iso_a_ms(est.get("desde"))
-        if marca is None or (ahora - marca) / umbrales.MS_POR_SEG <= umbral:
-            continue
-        try:
-            turno = h.ultimo_turno(sid)
-        except puerto.NoSoportado as e:
-            return [f"vigilar_turnos omitido: sin soporte historial ({e})"]
-        except KeyError:
-            continue
-        if (turno.get("herramientas") or []) if isinstance(turno, dict) else []:
-            continue  # una herramienta legitima sigue en curso
-        cuando = _iso_a_ms(turno.get("cuando")) if isinstance(turno, dict) else None
-        if cuando is None:
-            continue  # sin reloj que medir
-        sin_s = (ahora - cuando) / umbrales.MS_POR_SEG
-        if sin_s <= umbral:
-            continue  # actividad fluyendo
-        cands.append((sid, buzones.get(sid) or _lanzar_pm(root).get(sid) or roles.po(root), sin_s))
-    lines: list[str] = []
-    for sid, pm, sin_s in cands:
-        minutos = round(sin_s / umbrales.SEG_POR_MIN)
-        previa = wake_nucleo._accion_previa(root, sid)
-        if previa == "bloqueo":
-            continue  # ya avisado: sin spam de [bloqueo]
-        if previa is None:
-            if en_seco:
-                try:
-                    puerto.exigir(h.capacidades, puerto.INTERRUMPIR, "interrumpir")
-                    lines.append(f"cortaría {sid} ({pm}): turno dev sin tokens {minutos} min, primer cuelgue")
-                except puerto.NoSoportado:
-                    lines.append(f"bloquearía {sid} ({pm}): sin tokens {minutos} min, sin soporte interrumpir")
-                continue
-            try:
-                res = h.interrumpir(sid)
-            except puerto.NoSoportado:
-                if en_seco:
-                    lines.append(f"bloquearía {sid} ({pm}): sin tokens {minutos} min, sin soporte interrumpir")
-                    continue
-                lines.append(f"corte omitido {sid}: sin soporte interrumpir, se avisa al PM")
-                try:
-                    inbox.send(root, pm, "vigilante",
-                               f"[bloqueo] {sid}: turno dev sin tokens nuevos ({minutos} min) "
-                               f"y este harness no soporta interrumpir. Revisa la sesión o reasígnala.")
-                except Exception as e:
-                    lines.append(f"bloqueo falló {sid}: {e}")
-                    continue
-                wake_nucleo._registrar_vigilante(root, sid, sin_s, "bloqueo",
-                                                 "sin soporte interrumpir, avisado")
-                lines.append(f"{pm} {sid}: sin tokens {minutos} min, [bloqueo] sin corte (sin soporte)")
-                continue
-            except puerto.SesionMuerta:
-                continue
-            except Exception as e:
-                lines.append(f"corte falló {sid}: {e}")
-                continue
-            try:
-                h.enviar(sid, VIGILANTE_CONTINUA.format(min=minutos))
-                detalle = f"corte ok ({res}), reintento enviado"
-            except (puerto.SesionOcupada, puerto.SesionMuerta):
-                detalle = f"corte ok ({res}), reintento omitido (turno en curso o sesion muerta)"
-            except puerto.NoSoportado:
-                detalle = f"corte ok ({res}), reintento sin soporte enviar"
-            except Exception as e:
-                detalle = f"corte ok ({res}), reintento falló: {e}"
-            wake_nucleo._registrar_vigilante(root, sid, sin_s, "corte", detalle)
-            lines.append(f"{pm} {sid}: turno dev cortado sin tokens {minutos} min, reintento enviado")
-        else:  # previa == "corte": el reintento tambien se colgo
-            if en_seco:
-                lines.append(f"bloquearía {sid} ({pm}): segundo cuelgue sin tokens {minutos} min")
-                continue
-            try:
-                inbox.send(root, pm, "vigilante",
-                           f"[bloqueo] {sid}: turno dev colgado otra vez sin tokens nuevos "
-                           f"({minutos} min desde la última actualización, tras 1 corte y 1 reintento). "
-                           f"Revisa la sesión o reasígnala; no hay tercer intento.")
-            except Exception as e:
-                lines.append(f"bloqueo falló {sid}: {e}")
-                continue
-            wake_nucleo._registrar_vigilante(root, sid, sin_s, "bloqueo", "segundo cuelgue, sin reintento")
-            lines.append(f"{pm} {sid}: segundo cuelgue sin tokens {minutos} min, [bloqueo] sin reintento")
-    return lines
-
-
-def avisar_busy_largo(h, root: str, en_seco: bool = False,
-                      ahora_ms: int | None = None, sesiones=None) -> list[str]:
-    """Avisa a PO y al asistente de cada busy con herramienta en curso mas alla de
-    `busy_largo_min`, sin abortar ni cortar nada. Un aviso por sesion/tool/
-    inicio; la marca se poda cuando la sesion deja busy."""
-    ahora = _ahora(ahora_ms)
-    tope = umbrales.leer(root)["busy_largo_min"]
-    try:
-        if sesiones is None:
-            sesiones = h.sesiones(root)
-    except puerto.NoSoportado as e:
-        return [f"busy largo omitido: sin soporte ({e})"]
-    cands: list[tuple] = []
-    busy: set[str] = set()
-    for s in sesiones:
-        sid = s.get("id")
-        if not sid:
-            continue
-        try:
-            est = h.estado(sid)
-        except KeyError:
-            continue
-        if not isinstance(est, dict) or est.get("estado") != "ocupada":
-            continue  # idle o muerta: nada trabado
-        busy.add(sid)
-        try:
-            turno = h.ultimo_turno(sid)
-        except puerto.NoSoportado as e:
-            return [f"busy largo omitido: sin soporte historial ({e})"]
-        except KeyError:
-            continue
-        for herr in (turno.get("herramientas") or []) if isinstance(turno, dict) else []:
-            if not isinstance(herr, dict):
-                continue
-            inicio = _iso_a_ms(herr.get("inicio"))
-            if inicio is None:
-                continue
-            mins = (ahora - inicio) / umbrales.MS_POR_MIN
-            if mins < tope:
-                continue
-            cands.append((sid, s.get("buzon") or roles.po(root), herr.get("tool") or "desconocida",
-                          inicio, mins))
-    asis = al_dueno.asistente(root)
-    try:
-        with open(os.path.join(root, BUSY_LARGO_MARCA), encoding="utf-8") as f:
-            vistas = {line.strip() for line in f if line.strip()}
-    except FileNotFoundError:
-        vistas = set()
-    podadas = {k for k in vistas if k.split(" ", 1)[0] not in busy}
-    if podadas and not en_seco:
-        vistas -= podadas
-    lines: list[str] = []
-    nuevas: list[str] = []
-    for sid, pm, tool, inicio, mins in sorted(cands):
-        clave = f"{sid} {tool} {inicio}"
-        if clave in vistas:
-            continue
-        if en_seco:
-            lines.append(f"avisaría {sid} ({pm}): tool {tool} en running"
-                         f" hace {mins:.0f} min, sin abortar")
-            continue
-        texto = (f"[bloqueo] {sid} ({pm}): tool {tool} en running hace {mins:.0f} min"
-                 f" (>{tope} min), el turno sigue busy. No se aborta:"
-                 " revisa la sesión.")
-        try:
-            inbox.send(root, roles.po(root), "barrido", texto)
-        except Exception as e:
-            lines.append(f"aviso falló {sid} (PO): {e}")
-            continue
-        try:
-            inbox.send(root, asis, "barrido", texto)
-        except Exception as e:
-            lines.append(f"aviso falló {sid} ({asis}): {e}")
-            continue
-        nuevas.append(clave)
-        vistas.add(clave)
-        lines.append(f"{sid} ({pm}): tool {tool} en running hace {mins:.0f} min,"
-                     f" avisado a PO y {asis} sin abortar")
-    if not en_seco and (nuevas or podadas):
-        try:
-            with open(os.path.join(root, BUSY_LARGO_MARCA), "w", encoding="utf-8") as f:
-                for clave in sorted(vistas):
-                    f.write(clave + "\n")
-        except OSError:
-            pass
-    return lines
 
 
 def barrer_forms_colgados(h, root: str, en_seco: bool = False,
@@ -499,7 +284,7 @@ def _ultimo_mensaje(turno: dict) -> str:
 
 
 def avisar_terminados(h, root: str, en_seco: bool = False,
-                      ahora_ms: int | None = None, sesiones=None) -> list[str]:
+                      ahora_ms: int | None = None, sesiones=None, esperar_job: bool = True) -> list[str]:
     """Avisa al PM cuando un dev suyo termino sin escribirle: sesion muerta o
     idle/inactiva (lo que informe el adapter, sin codigo por harness), salvo
     que el dev ya le haya escrito a SU PM (`inbox send --to <su PM>`).
@@ -600,10 +385,12 @@ def avisar_terminados(h, root: str, en_seco: bool = False,
                 ultima = pend[1] or 0
             except (TypeError, IndexError):
                 ultima = 0
-            if ahora - ultima <= u["job_tope_ms"]:
-                continue  # job fresco: espera su suite sin avisar ni marcar
+            if esperar_job and ahora - ultima <= u["job_tope_ms"]:
+                continue  # job fresco: la pasada espera su suite; el EOF lo cita (decisión (b))
             colgado = (f" Job {pend[0]} sin cierre hace {(ahora - ultima) / umbrales.MS_POR_MIN:.0f} min"
-                       f" (tope {u['job_tope_ms'] // umbrales.MS_POR_MIN} min): se da por colgado.")
+                       f" (tope {u['job_tope_ms'] // umbrales.MS_POR_MIN} min): "
+                       + ("se da por colgado." if ahora - ultima > u["job_tope_ms"]
+                          else "el dev terminó sin esperarlo."))
         if en_seco:
             if estado == "muerta" or (vivo_turno and not (entregado or con_recibo)):
                 lines.append(f"avisaría {buzon} {sid} {ticket}: dev terminado "
@@ -913,10 +700,8 @@ def ciclo(h, root: str, en_seco: bool = False, entregar=None,
     pasos = [
         ("aviso-dev", lambda: avisar_terminados(pasada, root, en_seco=en_seco, sesiones=sesiones)),
         (None, lambda: reap_borrados(pasada, root, en_seco=en_seco, sesiones=sesiones)),
-        ("vigilante", lambda: vigilar_turnos(pasada, root, en_seco=en_seco, sesiones=sesiones)),
         ("form-colgado", lambda: barrer_forms_colgados(pasada, root, en_seco=en_seco,
                                                        entregar=entregar, sesiones=sesiones)),
-        ("busy-largo", lambda: avisar_busy_largo(pasada, root, en_seco=en_seco, sesiones=sesiones)),
         *propios,
     ]
     for etiqueta, paso in pasos:
