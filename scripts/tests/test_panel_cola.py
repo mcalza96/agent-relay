@@ -63,6 +63,9 @@ def valor_cola(texto, nombre):
     cabecera = next(l for l in texto.splitlines() if l.startswith("proyecto"))
     fila = next(l for l in texto.splitlines()
                 if nombre + " · " in l and not l.strip().startswith("proyecto"))
+    # Sin el fix la columna no existe: falla por aserción, nunca por ValueError.
+    assert "cola" in cabecera, cabecera
+    assert "atascos" in cabecera, cabecera
     i, j = cabecera.index("cola"), cabecera.index("atascos")
     while i and cabecera[i - 1] == " ": i -= 1
     while j and cabecera[j - 1] == " ": j -= 1
@@ -185,6 +188,7 @@ class ColaTest(unittest.TestCase):
             self.assertEqual(vistos, [gestion], vistos)
             g = foto["ahora"]["carga"]["gates"]
             self.assertEqual(g["encolados"], 1)
+            g["vivos"] = g.get("vivos") or []   # sin el fix no hay clave: falla la aserción, no el index
             self.assertEqual([v["id"] for v in g["vivos"]], ["G-1", "G-2"])
             self.assertEqual([v["min"] for v in g["vivos"]], [4, 14])
 
