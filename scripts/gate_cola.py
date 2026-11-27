@@ -384,9 +384,9 @@ def _concurrencia() -> int:
         return max(1, int(umbrales.gate_concurrencia))
 
 
-# --- Turno unico (SUITE-UNA-VEZ): la completa la corre solo el gate con
-# `con_turno`; la hija trae la marca `_correr_en_temporal` y no pide otro turno.
-# Sin marca, `reclamar_turno` la rechaza: sin vía manual ni variable que la salte.
+# --- Turno unico (SUITE-UNA-VEZ): `con_turno` pone la marca en el ambiente del
+# proceso (único, venga de `__main__` o de otro `import`); `_correr_en_temporal`
+# la reenvía a la hija. Sin marca, `reclamar_turno` rechaza la suite completa.
 TURNOS_DIR_ENV = "GATE_COLA_TURNOS_DIR"
 TURNO_HIJO_ENV = "GATE_COLA_TURNO_HIJO"
 _TURNOS: list = []
@@ -488,13 +488,14 @@ def con_turno():
         return
     indice, espera = adquirir_turno()
     _TURNOS.append((indice, True, directorio))
+    previa = os.environ[TURNO_HIJO_ENV] if TURNO_HIJO_ENV in os.environ else None
+    os.environ[TURNO_HIJO_ENV] = "1"
     try:
         yield espera
     finally:
-        for posicion in range(len(_TURNOS) - 1, -1, -1):
-            if _TURNOS[posicion] == (indice, True, directorio):
-                del _TURNOS[posicion]
-                break
+        if previa is None: os.environ.pop(TURNO_HIJO_ENV, None)
+        else: os.environ[TURNO_HIJO_ENV] = previa
+        _TURNOS.remove((indice, True, directorio))
         liberar_turno(indice, directorio)
 
 

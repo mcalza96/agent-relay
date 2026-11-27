@@ -197,6 +197,7 @@ def _expected_exists(expected: str | None, repo: str) -> bool:
     # fallback: glob por si es relativo sin epic específico
     return bool(glob.glob(os.path.join(gr, expected)))
 
+
 def _accion_previa(root: str, sid: str) -> str | None:
     """Última acción del vigilante sobre la sesión según el log (de aquí se
     deriva el conteo de cortes, sin archivo de estado aparte)."""
