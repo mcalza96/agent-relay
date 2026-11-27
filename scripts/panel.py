@@ -15,6 +15,7 @@ import sys
 import time
 
 import alarma_fondo
+import carga
 import estilo
 import firmas
 import proyectos
@@ -128,17 +129,17 @@ class Panel:
 
 
 class PanelMaquina:
-    """Un `Pulso` por gestión registrada; la máquina es la carga más nueva.
+    """Un `Pulso` por gestión registrada; la máquina la mide el panel (`medir`).
 
-    No hay lector propio de la carga: cada `Pulso` expone su última fila
-    completa (`ultima_carga`) y de ahí sale el bloque de arriba. Los bloques de
+    MAQUINA no lee el registro de carga: el fondo pasa cada 5-7 min y la fila
+    vence a los 300 s (dueño 2026-11-26). Los bloques de
     abajo son la misma `foto()` de siempre, instanciada una sola vez por
     gestión y reutilizada en cada refresco.
     """
 
     def __init__(self, casa=None, cada=REFRESCO, abrir=None, ahora=None,
-                 registro=None):
-        self.cada, self.casa = cada, casa
+                 registro=None, medir=None):
+        self.cada, self.casa, self.medir = cada, casa, medir or carga.maquina
         self.contador = ContadorBytes(abrir)
         self.registro = registro or proyectos
         self.pulsos = []
@@ -164,14 +165,12 @@ class PanelMaquina:
         for nombre, gestion, estado in self.pulsos:
             foto = estado.foto()
             alarma_fondo.enriquecer(foto, self.casa, self.t)
-            detalles.append({"nombre": nombre, "gestion": gestion, "foto": foto,
-                             "carga": estado.ultima_carga(), "tokens": estado.tokens()})
+            detalles.append({"nombre": nombre, "gestion": gestion, "foto": foto, "tokens": estado.tokens()})
         cpu = round(_cpu_ms() - cpu_antes, 3)
         self.n += 1
         if self.arranque_ms is None:
             self.arranque_ms = round((time.perf_counter() - self.inicio) * 1000, 1)
-        cargas = [d["carga"] for d in detalles if d["carga"].get("cubierto")]
-        maquina = (max(cargas, key=lambda c: c["t"] or 0) if cargas else None)
+        maquina = self.medir()
         self.detalles = detalles
         self.ultima = {"esquema": 1, "t": self.t, "maquina": maquina,
                        "proyectos": [_resumen(d) for d in detalles],
@@ -706,11 +705,11 @@ def _bloque_roles(foto: dict, ancho: int, modo=None, seleccion=0,
 
 def render_global(foto: dict, ancho: int = 120, modo=None, *, seleccion=0,
                   abierta=None) -> str:
-    """Pestaña Global: MAQUINA en tabla y ROLES compactos."""
+    """Pestaña Global: MAQUINA en tabla, PROYECTOS y ROLES compactos."""
     ancho = max(24, int(ancho))
-    return "\n".join(
-        [_cortar(x, ancho, modo=modo)
-         for x in _bloque_maquina_tabla(foto.get("maquina"), ancho, modo)] +
+    return "\n".join([_cortar(x, ancho, modo=modo)
+         for x in _bloque_maquina_tabla(foto.get("maquina"), ancho, modo)
+         + _bloque_proyectos(foto.get("proyectos", []), ancho, modo)] +
         _bloque_roles(foto, ancho, modo, seleccion, abierta)).rstrip()
 
 

@@ -176,6 +176,17 @@ class CompactoTest(unittest.TestCase):
             col = cabecera.index("suites")       # la cabecera rotula; el valor va pelado
             self.assertEqual(fila[col:col + len("suites")].strip(), "3", fila)
 
+    def test_global_conserva_la_tabla_de_proyectos(self):
+        """El dueño (2026-11-26) la pidió de vuelta: PANEL-PULSO-COMPACTO la sacó de Global."""
+        resumen = {"nombre": "app", "gestion": "/g/app-gestion", "devs": 4, "suites": 2,
+                   "atascos": 1, "prs_espera": 3, "merges_hoy": 7}
+        texto = panel.render_global({"maquina": None, "proyectos": [resumen], "roles": []},
+                                    120, PLANO)
+        cabecera = next(l for l in texto.splitlines() if "suites" in l)
+        for col in ("devs", "suites", "atascos", "PRs en espera", "mergeadas hoy"):
+            self.assertIn(col, cabecera)
+        self.assertIn("app · app-gestion", texto)
+
 
 if __name__ == "__main__":
     unittest.main()
