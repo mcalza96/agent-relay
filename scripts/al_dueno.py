@@ -1,7 +1,7 @@
 """Preguntas al dueño: entrega al asistente, alarma y modo asistente.
 
 ASISTENTE-DUENO (dueño 2026-11-23): una sola fuente para el buzón del
-asistente (`asistente_dueno` en .scrum.toml, default `claude`); la etiqueta
+asistente (`asistente_dueno` en .scrum.toml, default el rol técnico); la etiqueta
 `[al-dueño]` llega siempre a ese buzón; `check` le avisa pasado
 `al_dueno_min` (10) sin `[decisión-dueño]` que cite; y su despertar entrega
 la instrucción del canal directo. Núcleo puro: stdlib más
@@ -14,6 +14,7 @@ import os
 import re
 
 import gestion
+import roles
 import umbrales
 from dw.nucleo import recibos as leer_recibos
 
@@ -68,11 +69,11 @@ def cita_pr_mergeada(texto: str | None, mergeadas: set[int]) -> bool:
 
 
 def asistente(root: str) -> str:
-    """Buzón del asistente del dueño: `asistente_dueno` en .scrum.toml, default `claude`.
+    """Buzón del asistente del dueño: `asistente_dueno` en .scrum.toml, o el rol técnico.
 
     Una sola fuente. Se busca la clave subiendo desde el buzón y luego en
     el cwd (el checkout desde donde corre el comando); la primera que la
-    declare gana. Sin la clave, el comportamiento de hoy.
+    declare gana. Sin la clave, resuelve `roles.tecnica(root)`.
     """
     if gestion is not None:
         candidatos = []
@@ -93,7 +94,7 @@ def asistente(root: str) -> str:
                 continue
             if valor:
                 return valor
-    return "claude"
+    return roles.tecnica(root)
 
 
 def instruccion(root: str, pm: str, noleidos: list) -> str | None:
@@ -154,7 +155,7 @@ def _ya_enviado(root: str, asis: str, pm: str, m, marca: str) -> bool:
 
 def ya_escalado(root: str, asis: str, pm: str, m) -> bool:
     """El resumen de pendientes para este par buzón+ID ya se envió (sin duplicar)."""
-    return _ya_enviado(root, asis, pm, m, "escalar a claude")
+    return _ya_enviado(root, asis, pm, m, f"escalar a {roles.tecnica(root)}")
 
 
 def ya_avisada(root: str, asis: str, pm: str, m) -> bool:
@@ -163,12 +164,12 @@ def ya_avisada(root: str, asis: str, pm: str, m) -> bool:
 
 
 def escala(root: str, pendientes: list, today, asis: str) -> tuple[list, list]:
-    """ESCALA-DUENO: pendientes pasados dp_po_claude_min sin respuesta van al
+    """ESCALA-DUENO: pendientes pasados dp_po_tecnica_min sin respuesta van al
     asistente en UN solo resumen por corrida, con la lista (sin duplicar:
     cada par buzón+ID ya avisado no se reenvía)."""
     import inbox  # diferido: inbox importa este módulo
     lineas, flags, nuevos = [], [], []
-    umbral = inbox.umbrales.leer(root).get("dp_po_claude_min", 60)
+    umbral = inbox.umbrales.leer(root).get("dp_po_tecnica_min", 60)
     for pm, m in pendientes:
         age = inbox.age_hours(m.sent, today)
         hace = f"hace {age:.0f} h" if age is not None else "fecha ilegible"
@@ -183,8 +184,7 @@ def escala(root: str, pendientes: list, today, asis: str) -> tuple[list, list]:
             f"{pm} {m.id} ({clase} de {m.sender} {hace}): {m.text}"
             for pm, m, clase, hace in nuevos)
         inbox.send(root, asis, "check",
-                   f"[aviso] escalar a claude: {len(nuevos)} pendientes sin respuesta: "
-                   f"{detalle}")
+                   f"[aviso] escalar a {roles.tecnica(root)}: {len(nuevos)} pendientes sin respuesta: {detalle}")
         flags.append(f"{asis}: resumen {len(nuevos)} pendientes escalados")
     return lineas, flags
 

@@ -10,16 +10,9 @@ R0 adapters/gate  # GATE-RESULTADO-UNICO
 R1 scripts/install.py:adapters  # NUCLEO-MODULO-UNICO
 R2 adapters/lib/shell_guard.js:claude  # GUARD-PUERTO
 R2 adapters/lib/shell_guard.js:opencode  # GUARD-PUERTO
-R2 scripts/al_dueno.py:claude  # ROLES-CONFIG
-R2 scripts/dream.py:claude  # ROLES-CONFIG
-R2 scripts/dw/pr_mergeada.py:claude  # ROLES-CONFIG
-R2 scripts/focus.py:claude  # ROLES-CONFIG
 R2 scripts/harness.py:falso  # WAKE-ADAPTER-FINO
-R2 scripts/inbox.py:claude  # ROLES-CONFIG
 R2 scripts/install.py:opencode  # WAKE-ADAPTER-FINO
 R2 scripts/observa.py:falso  # WAKE-ADAPTER-FINO
-R2 scripts/roles.py:claude  # ROLES-CONFIG
-R2 scripts/umbrales.py:claude  # ROLES-CONFIG
 R3 adapters/opencode/harness.py:gestion  # WAKE-ADAPTER-FINO
 R3 adapters/opencode/harness.py:inbox  # WAKE-ADAPTER-FINO
 R3 adapters/opencode/harness.py:pm_sessions  # WAKE-ADAPTER-FINO
