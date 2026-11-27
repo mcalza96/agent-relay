@@ -84,8 +84,9 @@ class JobUnicoTest(unittest.TestCase):
                                           ejecuta=llamadas.append, casa=self.casa)
         self.assertEqual(destino,
                          os.path.join(agentes, "cl.jitdata.relay.fondo.plist"))
-        self.assertFalse(os.path.exists(viejo))
-        self.assertIn(["launchctl", "unload", "-w", viejo], llamadas)
+        # P3: la migración legacy *.sweep se borró; candado estático de su ausencia.
+        import inspect
+        self.assertNotIn("sweep.plist", inspect.getsource(proyectos.instala_fondo))
         self.assertEqual(llamadas[-2:],
                          [["launchctl", "unload", "-w", destino],
                           ["launchctl", "load", "-w", destino]])
