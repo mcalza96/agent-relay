@@ -108,5 +108,24 @@ class DespertarInteractivoTest(unittest.TestCase):
         self.assertTrue(inbox._despertar_falla(linea))
 
 
+class PluginBuzonRelayTest(unittest.TestCase):
+    """Candado 6 del ticket: plugin revive en main y valida con la build instalada."""
+
+    RAIZ = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    PLUGIN = os.path.join(RAIZ, "adapters", "claude", "buzon-relay")
+
+    def test_archivos_y_sin_rutas_relativas(self):
+        for rel in (".claude-plugin/plugin.json", "hooks/hooks.json", "hooks/register.ts",
+                    "tests/register.test.ts", "types/index.d.ts"):
+            self.assertTrue(os.path.isfile(os.path.join(self.PLUGIN, rel)), rel)
+        self.assertTrue(os.path.isfile(os.path.join(
+            self.RAIZ, ".claude-plugin", "marketplace.json")))
+        with open(os.path.join(self.PLUGIN, "hooks", "register.ts"), encoding="utf-8") as f:
+            codigo = f.read()
+        # El argv llega en AGENT_RELAY_RELAY: el plugin no arma rutas al relay.
+        self.assertNotIn("../../../", codigo)
+        self.assertNotIn("relay.py", codigo)
+
+
 if __name__ == "__main__":
     unittest.main()

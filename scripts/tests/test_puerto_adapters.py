@@ -742,5 +742,44 @@ class FallbackFindAllTest(unittest.TestCase):
             tmp.cleanup()
 
 
+class ConectarAnclaPluginTest(unittest.TestCase):
+    """Candado 5: `conectar_ancla` habilita el plugin sin perder lo ajeno."""
+
+    def test_fusiona_marketplace_plugin_y_argv_y_es_idempotente(self):
+        mod = _cargar("claude_ancla", "claude")
+        with tempfile.TemporaryDirectory() as repo:
+            ruta = os.path.join(repo, ".claude", "settings.json")
+            os.makedirs(os.path.dirname(ruta))
+            previo = {
+                "hooks": {"PreToolUse": [{"hooks": [
+                    {"type": "command", "command": "guard ajeno"}]}]},
+                "permissions": {"allow": ["Bash(ls *)"]},
+                "enabledPlugins": {"otro@market": False},
+            }
+            with open(ruta, "w", encoding="utf-8") as f:
+                json.dump(previo, f)
+            comando = "/usr/bin/python3 /skill/scripts/relay.py ancla"
+            self.assertTrue(mod.conectar_ancla(repo, comando))
+            with open(ruta, encoding="utf-8") as f:
+                actual = json.load(f)
+            self.assertEqual(actual["hooks"]["PreToolUse"], previo["hooks"]["PreToolUse"])
+            self.assertEqual(actual["permissions"], previo["permissions"])
+            self.assertFalse(actual["enabledPlugins"]["otro@market"])
+            self.assertTrue(actual["enabledPlugins"]["buzon-relay@agent-relay"])
+            fuente = actual["extraKnownMarketplaces"]["agent-relay"]["source"]
+            self.assertEqual(fuente["source"], "directory")
+            self.assertTrue(os.path.isdir(fuente["path"]))
+            self.assertEqual(json.loads(actual["env"]["AGENT_RELAY_RELAY"]),
+                             ["/usr/bin/python3", "/skill/scripts/relay.py"])
+            self.assertTrue(any(
+                h.get("command") == comando
+                for e in actual["hooks"]["SessionStart"] for h in e.get("hooks", [])))
+            with open(ruta, encoding="utf-8") as f:
+                primero = f.read()
+            self.assertTrue(mod.conectar_ancla(repo, comando))
+            with open(ruta, encoding="utf-8") as f:
+                self.assertEqual(f.read(), primero)
+
+
 if __name__ == "__main__":
     unittest.main()
