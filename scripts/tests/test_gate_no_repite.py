@@ -138,6 +138,8 @@ class NoRepiteTest(unittest.TestCase):
             parche.start()
         try:
             vuelve = dw_gate.gate(str(self.proyecto), SHA, etapa="mergear")
+        except ValueError as exc:
+            self.fail(f"gate en rojo cacheado sobre un árbol con verde posterior: {exc}")
         finally:
             for parche in reversed(parches):
                 parche.stop()
