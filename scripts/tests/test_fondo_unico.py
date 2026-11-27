@@ -8,6 +8,7 @@ dos jobs cargados es rojo, cadencias intactas (120 s, tope `gate_concurrencia`).
 Fase 2: el fondo drena el gate de cada gestión registrada en el mismo proceso
 (sin workers), con un solo tope global aunque haya varias gestiones.
 """
+import inspect
 import json
 import os
 import sys
@@ -73,7 +74,8 @@ class JobUnicoTest(unittest.TestCase):
         self.assertEqual(datos["ProgramArguments"][-1], "--fondo")
         self.assertEqual(datos["ProgramArguments"][-2], "/skill/scripts/barrido.py")
 
-    def test_instalar_para_registra_y_saca_legacies(self):
+    def test_instalar_para_registra_y_recarga_sin_migracion_legacy(self):
+        # P3 (OK del dueño): `instala_fondo` ya no descarga ni borra `*.sweep`.
         agentes = os.path.join(self.tmp.name, "LaunchAgents")
         os.makedirs(agentes)
         viejo = os.path.join(agentes, "cl.jitdata.proj.sweep.plist")
@@ -84,11 +86,11 @@ class JobUnicoTest(unittest.TestCase):
                                           ejecuta=llamadas.append, casa=self.casa)
         self.assertEqual(destino,
                          os.path.join(agentes, "cl.jitdata.relay.fondo.plist"))
-        self.assertFalse(os.path.exists(viejo))
-        self.assertIn(["launchctl", "unload", "-w", viejo], llamadas)
-        self.assertEqual(llamadas[-2:],
+        self.assertTrue(os.path.exists(viejo))
+        self.assertEqual(llamadas,
                          [["launchctl", "unload", "-w", destino],
                           ["launchctl", "load", "-w", destino]])
+        self.assertNotIn("sweep", inspect.getsource(proyectos.instala_fondo))
         self.assertIn(self.repo, proyectos.leer(casa=self.casa))
 
     def test_cadencias_y_tope_intactos(self):
