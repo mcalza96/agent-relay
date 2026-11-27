@@ -562,7 +562,7 @@ def _fila_roja_arbol(project: str, pedido: dict) -> tuple:
 
 
 def _ejecutar_entrega(pedido: dict) -> tuple:
-    """Entrega + recibo; rojo/tope no escriben recibo. Árbol ya rojo: `rojo-cache`."""
+    """Entrega + recibo; rojo/tope no escriben recibo. `gate_entrega` selecciona."""
     from dw import gate as dw_gate
     from dw import entrega as dw_entrega
     project, sha = pedido["project"], pedido["sha"]

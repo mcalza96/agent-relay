@@ -395,9 +395,7 @@ def debe_despertar(root: str, buzon: str) -> bool:
 
     Misma regla que `_despertar` decide tras arrancar Python: el buzon tiene
     sesion registrada (`resolver`, plano o sin harness = el propio), tiene
-    no-leidos y al menos uno NO fue anunciado ya a esa sesion. `inbox.js`
-    (`debeDespertar`) la duplica para no marcar ni lanzar; `test_fondo_sub10`
-    fija que ambas coinciden sobre la misma tabla de casos.
+    no-leidos y al menos uno NO fue anunciado ya a esa sesion.
     """
     buzon = inbox.plain(buzon)
     harness, sid = resolver(root, buzon)
@@ -596,6 +594,23 @@ def raiz_buzon(arg: str) -> str:
     return arg
 
 
+def esperar_y_despertar(root: str, buzon: str, *, crear=None, dormir=time.sleep,
+                        reloj=time.monotonic) -> tuple[int, str | None]:
+    """DESPERTAR-POR-EVENTO (dueño 2026-11-26: «sí, ve con (a)»): lo lanza el
+    envío del mensaje. Con la sesión ocupada reintenta en este mismo proceso,
+    sin monitor global, hasta `dp_turno_sin_tokens_s`; luego sale. Con
+    `inbox/.pausa` solo despiertan su dueño y el PO (la regla del barrido)."""
+    import roles
+    if (pausa := inbox.pause(root)) is not None and buzon not in {pausa["owner"], roles.po(root)}:
+        return 0, f"pausa: {buzon} no despierta"
+    limite = reloj() + umbrales.leer(root)["dp_turno_sin_tokens_s"]
+    while True:
+        rc, linea = despertar(root, buzon, crear=crear)
+        if not (linea or "").startswith("busy:") or reloj() >= limite:
+            return rc, linea
+        dormir(umbrales.despertar_poll_s)
+
+
 def main(argv: list[str]) -> int:
     if argv[:1] == ["--reap"]:
         if len(argv) not in (2, 3) or (len(argv) == 3 and argv[2] != "--en-seco"):
@@ -612,7 +627,7 @@ def main(argv: list[str]) -> int:
     except ValueError as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
-    rc, linea = despertar(root, inbox.plain(argv[1]))
+    rc, linea = esperar_y_despertar(root, inbox.plain(argv[1]))
     if linea is not None:
         print(linea)
     return rc

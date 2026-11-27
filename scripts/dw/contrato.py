@@ -179,6 +179,26 @@ def fallos_conocidos(proyecto):
     return valor or None
 
 
+def gate_entrega(proyecto):
+    """Comando de selección de la entrega (`gate_entrega = "<cmd>"`), o None.
+
+    GATE-FAIL-FAST enmienda 2: única lectura de la clave nueva en el núcleo.
+    """
+    registro = matriz(proyecto)["afectados"]
+    if registro["estado"] != "declarada":
+        return None
+    return registro["valores"].get("gate_entrega") or None
+
+
+def compartidos(proyecto):
+    """Globs declarados que fuerzan suite completa y regate; sin valor oculto.
+
+    GATE-FAIL-FAST enmienda 2: reemplaza a la constante `COMPARTIDOS` de
+    `dw/gate.py`. Un proyecto que no declara la clave no tiene compartidos.
+    """
+    return set(leer(proyecto).get("compartidos") or ())
+
+
 def rojo(proyecto):
     """Comando `rojo = "<cmd> {tests}"`, o None si no está declarado o se renunció.
 

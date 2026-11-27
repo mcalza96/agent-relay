@@ -8,6 +8,13 @@ gate = "python3 adapters/gate/python_unittest.py correr --junit reports/junit.xm
 junit = "reports/junit.xml"
 merge_autoriza = ["po", "tecnica"]
 
+# Umbrales del proyecto. El default de cada clave vive en umbrales.POR_DEFECTO;
+# un valor inválido avisa por stderr y cae al default. PULSO-RELOJES lista los
+# relojes desde POR_DEFECTO, no desde aquí.
+[topes]
+barrido_intervalo_s = 120
+kick_intervalo_s = 300
+
 [roles.po]
 harness = "codex"
 modelo = "gpt-6.2-sol"

@@ -1,4 +1,4 @@
-scripts/dw/gate.py 25
+scripts/dw/gate.py 15
 scripts/dw/rojo.py 0
 scripts/dw/cierre.py 15
 scripts/dw/registro.py 19

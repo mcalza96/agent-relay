@@ -1,4 +1,4 @@
-"""Candados del barrido del núcleo: delega en despertar, pausa e intervalo."""
+"""Candados del barrido del núcleo: vigila, no despierta (DESPERTAR-POR-EVENTO), intervalo."""
 import importlib.util
 import os
 import plistlib
@@ -77,27 +77,11 @@ class BarridoNucleoTest(unittest.TestCase):
             p.start()
             self.addCleanup(p.stop)
 
-    def test_despierta_buzones_libres_con_sin_leer_una_vez(self):
-        barrido.barrer("/repo")
-        self.assertEqual([pm for _, pm in self.despiertes], ["PM-a", "PM-b"])
-
-    def test_no_despierta_buzon_sin_sin_leer(self):
-        barrido.barrer("/repo")
-        self.assertNotIn("PM-c", [pm for _, pm in self.despiertes])
-
     def test_vigila_una_vez_por_harness(self):
         barrido.barrer("/repo")
         self.assertCountEqual(self.ciclos, ["alpha", "beta"])
 
-    def test_pausa_con_dueno_solo_despierta_al_dueno_y_al_po(self):
-        self.registros.update({"PM-x": {"id": "x", "harness": "alpha"},
-                               "PO": {"id": "po", "harness": "beta"}})
-        pausa = {"owner": "PM-x", "ticket": "T"}
-        with mock.patch.object(inbox, "pause", return_value=pausa):
-            barrido.barrer("/repo")
-        self.assertEqual(sorted(pm for _, pm in self.despiertes), ["PM-x", "PO"])
-
-    def test_un_solo_envio_por_buzon_con_ambos_caminos_activos(self):
+    def test_ni_el_barrido_ni_el_adapter_despiertan(self):
         modulo = _opencode()
         self.assertEqual([nombre for nombre, _ in modulo.propios_barrido("/repo")],
                          ["reap", "pty"])
@@ -118,7 +102,7 @@ class BarridoNucleoTest(unittest.TestCase):
               mock.patch.object(barrido.harness, "cargar", return_value=modulo),
               mock.patch.object(vigilar, "ciclo", side_effect=ciclo)):
             barrido.barrer("/repo")
-        self.assertEqual(sorted(pm for _, pm in self.despiertes), ["PM-a", "PM-b"])
+        self.assertEqual(self.despiertes, [])  # DESPERTAR-POR-EVENTO: el barrido no despierta
         self.assertEqual(sweep_llamadas, [])
 
     def test_intervalo_del_nucleo_igual_al_del_plist(self):
@@ -171,12 +155,6 @@ class DespertarUnicoTest(unittest.TestCase):
     def _woke(self):
         with open(wake_nucleo.log_path(self.root), encoding="utf-8") as f:
             return [linea for linea in f if " woke " in linea]
-
-    def test_dos_pasadas_sin_mensajes_nuevos_despiertan_una_vez(self):
-        barrido.barrer("/repo")
-        barrido.barrer("/repo")
-        self.assertEqual([sid for sid, _ in self.enviados], ["ses-a"])
-        self.assertEqual(len(self._woke()), 1)
 
     def test_kick_y_barrido_despiertan_una_sola_vez(self):
         despertar.despertar(self.root, "PM-a")  # el kick ya dejó su línea woke
