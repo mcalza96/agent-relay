@@ -766,7 +766,7 @@ def _correr_hijo(gestion: str, pedido: dict) -> tuple:
     script = os.path.join(ruta, "scripts", os.path.basename(__file__)) if ruta else os.path.abspath(__file__)
     with usar:  # la instantánea no se poda mientras este hijo la usa
         proc = subprocess.Popen([sys.executable, script, "ejecutar", gestion, pedido["id"]],
-                                start_new_session=True)  # GATE-COLA-REEMPLAZO: su grupo es matable sin tocar el drenador
+                                start_new_session=True, cwd=gestion)  # sesión matable sin tocar el drenador; cwd neutro, no el del dev
         rc = proc.wait()
     v = _veredicto_hijo(gestion, pedido) or ("error", f"hijo {proc.pid}: sin veredicto" + (f" [{motivo}]" if motivo else ""))
     return v if rc >= 0 else (v[0], (v[1] + f" señal {-rc}").strip())  # P0: returncode negativo
