@@ -12,7 +12,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from .nucleo import _ancestor, _commit, _link_modules, git
+from .nucleo import _ancestor, _commit, _estado, git
 from .origen import _registrar_gate  # re-export: los módulos de cierre y registro lo importan de aquí
 from .fallos import conteo, _fallos, _leer_junit  # único lector del JUnit, en el módulo de fallos
 from .rojo import (_correr_rojo_sin_fix, _cruza_completa_pre_fix, _m_p_compartidos,  # re-export: los tests usan dw_gate.*
@@ -597,7 +597,7 @@ def _correr_en_temporal(project: str, tip: str, comando: str, preparar=None, top
     temporal = os.path.join(base, "wt")
     try:
         git(project, "worktree", "add", "--detach", temporal, tip)
-        _link_modules(project, temporal)
+        _estado(project, temporal)
         from . import contrato  # JUNIT-CREA-DIR: el temporal no trae el directorio del JUnit
         if contrato.junit(project): os.makedirs(os.path.join(temporal, os.path.dirname(contrato.junit(project))), exist_ok=True)
         raiz = Path(__file__).resolve().parents[2]  # ADAPTER-DESDE-SKILL: un script del gate que el árbol probado no trae sale de la herramienta
@@ -617,6 +617,8 @@ def _correr_en_temporal(project: str, tip: str, comando: str, preparar=None, top
         if os.environ.get(marca):
             entorno[marca] = "1"
         codigo, salida = correr_fases(comando, lambda p: _correr_con_tope(["sh", "-c", p], temporal, entorno, tope), fases)
+        junit = contrato.junit(project)
+        if codigo == 0 or (junit and os.path.isfile(os.path.join(temporal, junit))): _estado(project, temporal, publicar=True)
         if despues is None:
             return codigo, salida
         return codigo, salida, despues(temporal)

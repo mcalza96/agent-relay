@@ -9,7 +9,7 @@ import os
 import re
 import subprocess
 import time
-from .nucleo import _clean, _commit, _entry, _gitdir, _link_modules, git, metadata, receipt, recibos as leer_recibos
+from .nucleo import _clean, _commit, _entry, _estado, _gitdir, git, metadata, receipt, recibos as leer_recibos
 from .registro import _pedido_de_pr, _preview_pr
 from .transicion import transicionar
 
@@ -153,7 +153,7 @@ def _directorio_preview(entry: dict, commit: str) -> str:
         directory = entry["directory"] + "--preview"
         if not Path(directory).exists():
             git(entry["project"], "worktree", "add", "--detach", directory, commit)
-    _link_modules(entry["project"], directory)
+    _estado(entry["project"], directory)
     for name in gestion.preview_env(entry["project"]):
         source, target = Path(entry["project"], name), Path(directory, name)
         if source.is_file() and not target.exists() and not target.is_symlink():

@@ -7,5 +7,6 @@ gate_entrega = "python3 adapters/gate/python_unittest.py afectados --junit repor
 compartidos = ["pyproject.toml", "setup.cfg", "tests/__init__.py"]
 rojo = "python3 adapters/gate/python_unittest.py rojo {tests}"
 tests_glob = "tests/test_*.py,test_*.py"
-# Las cinco capacidades quedan declaradas; nada se renuncia.
+# De las seis capacidades, cinco quedan declaradas; unittest usa la estándar, sin caché que clonar.
 [gate_sin]
+estado = "unittest usa la biblioteca estándar; sin estado que clonar"
