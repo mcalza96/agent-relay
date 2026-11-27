@@ -494,6 +494,9 @@ def close_line(root: str, name: str, integrated_sha: str, db_path: str, synchron
     branch_ref = f"refs/heads/{ln['branch']}"
     local = subprocess.run(["git", "-C", project, "rev-parse", "--verify", branch_ref], capture_output=True, text=True)
     head = local.stdout.strip() if local.returncode == 0 else None
+    if not pr_head and head and not _ancestor(project, head, sha):
+        raise ValueError(f"{ln['branch']} no está contenida en {sha[:12]} por ascendencia: mergea su PR con "
+                         "merge commit (no squash ni rebase) y repite")
     if pr_head and not _ancestor(project, pr_head, sha):
         raise ValueError(f"el head de la PR {pr_head[:12]} no está en ese SHA ({sha[:12]}): mergea con merge commit y repite")
     aviso = _cierre._traer_main_con_aviso(project) if synchronize else None
