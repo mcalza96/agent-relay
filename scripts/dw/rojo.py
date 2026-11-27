@@ -9,6 +9,7 @@ vía `_puerta()` para no crear un ciclo y para que los dobles que parchean
 """
 from __future__ import annotations
 
+import fnmatch
 import json
 import os
 import re
@@ -34,12 +35,15 @@ def _m_p_compartidos(project: str, m_desde: str, m_hasta: str,
     rojo-sin-fix ignora ese tercer conjunto (el rojo acotado no lee la
     config del gate: corre el comando del contrato).
     """
+    from . import contrato
     _g = _puerta()
     m = {l for l in _g.git(project, "diff", "--name-only", "--no-renames", m_desde, m_hasta).splitlines()
          if l.strip()}
     p = {l for l in _g.git(project, "diff", "--name-only", "--no-renames", p_desde, p_hasta).splitlines()
          if l.strip()}
-    return m, p, sorted((m | p) & _g.COMPARTIDOS)
+    globs = contrato.compartidos(project)
+    return m, p, sorted(f for f in (m | p)
+                        if any(fnmatch.fnmatchcase(f, g) for g in globs))
 
 
 def _candado_rojo_ruta(project: str, head: str) -> str:
