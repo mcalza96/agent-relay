@@ -2,11 +2,13 @@
 """Instala entradas mínimas; nunca copia la implementación. --check detecta réplicas."""
 import argparse
 import os
+import re
 import shlex
 import sys
 from pathlib import Path
 
 from gestion import raiz_gestion, modo_relay, ruta_binario
+from dw import contrato
 
 # Módulos que en modo auto-hospedado (D-12) viven como fuentes versionadas en el
 # propio repo en vez de como stubs que cargan la skill.
@@ -169,6 +171,121 @@ def comando_ancla() -> str:
                        "ancla"])
 
 
+# F4 (GATE-PRESETS): presets del contrato del gate. `vitest` pertenece a GATE-TS
+# (enmienda 19:4x): se referencia, nunca se reescribe desde aquí.
+RAIZ_PLANTILLAS = Path(__file__).resolve().parents[1] / "templates" / "gate"
+PRESETS = {"go": "go.toml", "pytest": "pytest.toml",
+           "unittest": "unittest.toml", "vitest": "vitest.toml"}
+
+# Evidencia de humo por preset, como los harness: `verificado` exige fecha y
+# evidencia de una corrida real; `pendiente` exige ticket. Vive aquí y no en el
+# TOML para que `dw/contrato.py` no lea claves ajenas a su vocabulario.
+HUMO = {
+    "unittest": {"estado": "verificado", "fecha": "2026-11-26",
+                 "evidencia": "agent-relay-gestion/.sesiones/gates.jsonl sha=df9405f02a32adcfeee24e7fc3a3b6503fbf3f5e tests=2828/0/0 resultado=ok"},
+    "vitest": {"estado": "verificado", "fecha": "2026-11-26",
+               "evidencia": "costos-gestion/.sesiones/gates.jsonl:457 sha=ce123588498b83b5efac9b720365f540b85d1254 tests=1765/0/0 resultado=ok"},
+    "pytest": {"estado": "pendiente", "ticket": "GATE-PRESETS-HUMO-PYTEST"},
+    "go": {"estado": "pendiente", "ticket": "GATE-PRESETS-HUMO-GO"},
+}
+SIN_ECOSISTEMA = (
+    "# Sin ecosistema reconocido: completa `gate` y declara el resto del contrato.\n"
+    "# gate = \"<comando de la suite completa>\"\n"
+    "# Las otras cuatro capacidades siguen sin declarar (matriz al final).\n"
+)
+
+
+def validar_humo():
+    """Candado: cada preset lleva estado y, según él, fecha+evidencia o ticket."""
+    if set(HUMO) != set(PRESETS):
+        raise ValueError(f"humo sin preset o preset sin humo: {sorted(set(HUMO) ^ set(PRESETS))}")
+    for nombre, registro in HUMO.items():
+        estado = registro.get("estado")
+        if estado not in ("verificado", "pendiente"):
+            raise ValueError(f"{nombre}: estado de humo inválido: {estado!r}")
+        if estado == "verificado":
+            fecha, evidencia = registro.get("fecha"), registro.get("evidencia")
+            if not fecha or not evidencia:
+                raise ValueError(f"{nombre}: verificado exige fecha y evidencia")
+            if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", fecha):
+                raise ValueError(f"{nombre}: fecha de humo no es YYYY-MM-DD: {fecha!r}")
+            if not re.search(r"sha=[0-9a-f]{7,}", evidencia):
+                raise ValueError(f"{nombre}: evidencia no cita una corrida real: {evidencia!r}")
+        elif not registro.get("ticket"):
+            raise ValueError(f"{nombre}: pendiente exige ticket")
+    return HUMO
+
+
+def detectar_ecosistema(project) -> str | None:
+    """Ecosistema por archivos de la raíz; None si no se reconoce.
+
+    Precedencia: vitest (`package.json` con vitest), Python (`pyproject.toml`),
+    go (`go.mod`). Un solo preset por instalación: sin ambigüedad silenciosa.
+    """
+    raiz = Path(project)
+    paquete = raiz / "package.json"
+    if paquete.is_file() and "vitest" in paquete.read_text(encoding="utf-8", errors="replace"):
+        return "vitest"
+    pyproject = raiz / "pyproject.toml"
+    if pyproject.is_file():
+        texto = pyproject.read_text(encoding="utf-8", errors="replace")
+        return "pytest" if "pytest" in texto else "unittest"
+    if (raiz / "go.mod").is_file():
+        return "go"
+    return None
+
+
+def preset_texto(ecosistema):
+    """Contenido de la plantilla; `vitest` solo se lee (GATE-TS es su dueño)."""
+    return (RAIZ_PLANTILLAS / PRESETS[ecosistema]).read_text(encoding="utf-8")
+
+
+def _claves_gate(project):
+    """¿Hay claves del contrato ya declaradas? Config rota cuenta como 'sí'."""
+    try:
+        datos = contrato.leer(str(project))
+    except ValueError:
+        return True
+    return any(c in datos for c in contrato.CLAVES) or contrato.TABLA_RENUNCIA in datos
+
+
+def _escribir_preset(project, texto):
+    destino = Path(project) / contrato.RUTA_RESERVA
+    previo = destino.read_text(encoding="utf-8") if destino.exists() else ""
+    if previo and not previo.endswith("\n"):
+        previo += "\n"
+    destino.write_text(previo + texto.rstrip("\n") + "\n", encoding="utf-8")
+
+
+def proponer_gate(project, confirmar=None):
+    """Imprime el preset y pregunta; escribe SOLO con confirmación explícita.
+
+    Devuelve True si escribió. Al final imprime la matriz de
+    `python3 scripts/dw/contrato.py <proyecto>` (mismo main, sin subproceso).
+    """
+    validar_humo()
+    if _claves_gate(project):
+        print("gate ya declarado: no se toca la configuración")
+        return False
+    ecosistema = detectar_ecosistema(project)
+    texto = preset_texto(ecosistema) if ecosistema else SIN_ECOSISTEMA
+    print(f"Preset del gate ({ecosistema or 'sin ecosistema'}):")
+    print(texto)
+    if confirmar is None:
+        try:
+            confirmar = input("¿Escribir este preset en .scrum.toml? [s/N] ")
+        except EOFError:
+            confirmar = ""
+    escribio = str(confirmar).strip().lower() in _VALORES_BOOLEANOS
+    if escribio:
+        _escribir_preset(project, texto)
+    try:
+        contrato.main([str(project)])
+    except ValueError as exc:
+        print(f"[aviso] matriz no disponible: {exc}")
+    return escribio
+
+
 def conectar_anclas(project, comando=None) -> list:
     """Llama a conectar_ancla por cada harness registrado; devuelve los False.
 
@@ -186,7 +303,7 @@ def conectar_anclas(project, comando=None) -> list:
         return []
 
 
-def install(project, check=False, replace=False, modo=None):
+def install(project, check=False, replace=False, modo=None, proponer=False):
     errors = []
     auto = modo_auto_hospedado(project)
     modo = modo if modo is not None else modo_relay(str(project))
@@ -220,6 +337,8 @@ def install(project, check=False, replace=False, modo=None):
         fallidos = conectar_anclas(project)
         if fallidos:
             print("ancla no conectada en: " + ", ".join(fallidos), file=sys.stderr)
+    if proponer and not check:
+        proponer_gate(project)
     return errors
 
 
@@ -257,8 +376,10 @@ if __name__ == "__main__":
     ap.add_argument("project", type=Path)
     ap.add_argument("--check", action="store_true")
     ap.add_argument("--replace", action="store_true", help="reemplaza implementaciones antiguas ya revisadas")
+    ap.add_argument("--no-gate", action="store_true", help="no propone el preset del gate del ecosistema")
     args = ap.parse_args()
-    errors = install(args.project.resolve(), args.check, args.replace)
+    errors = install(args.project.resolve(), args.check, args.replace,
+                     proponer=not args.check and not args.no_gate)
     if errors:
         ap.exit(1, "Entradas ausentes o replicadas: " + ", ".join(errors) + "\n")
     print("OK: entradas canónicas" + (" verificadas" if args.check else " instaladas"))
