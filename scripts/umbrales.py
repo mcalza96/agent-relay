@@ -187,7 +187,6 @@ RELOJES = tuple(k for k in POR_DEFECTO if k.endswith("_intervalo_s"))
 TAREA_DE_RELOJ = {
     "barrido_intervalo_s": "sweep",
     "kick_intervalo_s": "tick",
-    "claude_intervalo_s": "despertar",
     "vigia_intervalo_s": None,
 }
 
