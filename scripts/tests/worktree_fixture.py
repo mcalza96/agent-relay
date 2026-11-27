@@ -25,7 +25,11 @@ def init(project):
     subprocess.run(['git','init','-qb','main',str(project)],check=True,capture_output=True)
     (project/'.gitignore').write_text('node_modules/\n')
     install.install(project)
-    subprocess.run(['git','-C',str(project),'add','.opencode','scripts','.gitignore'],check=True,capture_output=True)
+    # Las entradas de una línea también viven en la raíz: install las escribe,
+    # pero el commit del fixture debe incluirlas para que su main pase la
+    # validación de entradas canónicas (AGENT-RELAY-DIR R4).
+    subprocess.run(['git','-C',str(project),'add','.opencode','scripts','.gitignore',
+                    'AGENTS.md','CLAUDE.md'],check=True,capture_output=True)
     if (project/'.scrum.toml').exists():
         subprocess.run(['git','-C',str(project),'add','.scrum.toml'],check=True,capture_output=True)
     subprocess.run(['git','-C',str(project),'-c','user.name=Fixture','-c','user.email=fixture@example.invalid','commit','-qm','Base'],check=True,capture_output=True)
