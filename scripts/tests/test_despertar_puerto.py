@@ -4,6 +4,7 @@
 `Harness.encontrar/estado/enviar` (sin subprocesos, sin drivers): misma
 politica que los drivers con el puerto en dobles. Sin procesos reales.
 """
+import json
 import os
 import sys
 import tempfile
@@ -11,6 +12,7 @@ import unittest
 
 HERE = os.path.dirname(__file__)
 sys.path.insert(0, os.path.join(HERE, ".."))
+import costo_fondo  # noqa: E402
 import despertar  # noqa: E402
 import harness as puerto  # noqa: E402
 import inbox  # noqa: E402
@@ -91,6 +93,11 @@ class DespertarPuertoTest(unittest.TestCase):
         self.assertEqual(linea, "nothing new unread")
         self.assertEqual([s for s, _ in self.falso.enviados], ["hilo-1"])
         self.assertIn("woke hilo-1", self.log())
+        # DESPERTAR-CUENTA-WAKES: costo-fondo cuenta este wake como «hizo»,
+        # aunque la línea devuelta sea «nothing new unread».
+        with open(costo_fondo.ruta(self.root), encoding="utf-8") as f:
+            filas = [json.loads(l) for l in f if l.strip()]
+        self.assertEqual([f["resultado"] for f in filas if f["tarea"] == "despertar"], ["hizo"])
 
     def test_sin_no_leidos_no_despierta(self):
         self.registra("PM-c", "codex", "hilo-1")

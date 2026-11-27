@@ -451,6 +451,7 @@ def _despertar(root: str, buzon: str, t0: float, crear=None) -> tuple[int, str |
                 return 0, "another waker is on it"
             proyecto = _raiz_ancla(root)
             vista = {"sid": None, "huella": None}
+            decisiones: list[str] = []
 
             def _encontrar_con_sid():
                 sid = _encontrar(h, root, buzon)
@@ -521,12 +522,15 @@ def _despertar(root: str, buzon: str, t0: float, crear=None) -> tuple[int, str |
                 ocupada=lambda sid: _ocupada(h, sid),
                 construir_aviso=_construir,
                 entregar=_entregar_confirmando,
-                registrar_decision=lambda what: nucleo.registrar(root, buzon, what),
+                registrar_decision=lambda what: (decisiones.append(what), nucleo.registrar(root, buzon, what)),
                 mensaje_sin_sesion=lambda: f"skipped: no hay sesion {harness} para {buzon} (hook+check)",
                 observar_ronda=lambda msgs: wake_nucleo._stale_bloqueos(root, buzon, msgs),
                 avisar_sin_sesion=lambda msgs: wake_nucleo._notify_po_bloqueo(
                     root, buzon, msgs, "sin sesion"))
-    costo_fondo.anotar("despertar", root, t0, costo_fondo.clasificar(linea),
+    # DESPERTAR-CUENTA-WAKES: tras entregar, el bucle da otra vuelta y devuelve
+    # «nothing new unread»; el wake se cuenta por la decisión registrada.
+    costo_fondo.anotar("despertar", root, t0, costo_fondo.clasificar(
+        next((d for d in decisiones if d.startswith("woke ")), linea)),
                        buzon=buzon)
     return 0, linea
 
