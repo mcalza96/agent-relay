@@ -60,7 +60,9 @@ def _construir_base(base):
 \tfetch = +refs/heads/*:refs/remotes/origin/*
 ''')
     (project / '.scrum.toml').write_text(
-        f'gestion = "{root.parent}"\njunit = "reports/junit.xml"\nmerge_autoriza = ["po", "tecnica"]\n')
+        f'gestion = "{root.parent}"\njunit = "reports/junit.xml"\nmerge_autoriza = ["po", "tecnica"]\n'
+        'compartidos = ["scripts/dev_worktree.py", "scripts/tests/__init__.py", '
+        '"scripts/tests/integracion.py", "scripts/verificar-commit.sh", ".scrum.toml"]\n')
     (project / '.gitignore').write_text('node_modules/\n')
     install.install(project)
     gate = project / 'scripts/verificar-commit.sh'

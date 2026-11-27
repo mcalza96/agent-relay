@@ -96,7 +96,11 @@ class SeleccionTest(unittest.TestCase):
     def _seleccion(self, cambiados):
         project, _ = _proyecto_descubrimiento(Path(self.temp.name))
         git = GitDoble(cambiados, CONTENIDOS_UN_MODULO)
+        compartidos = {"scripts/dev_worktree.py", "scripts/tests/__init__.py",
+                       "scripts/tests/integracion.py", "scripts/verificar-commit.sh", ".scrum.toml"}
+        from dw import contrato
         with patch.object(dw_gate, "git", side_effect=git), \
+             patch.object(contrato, "compartidos", return_value=compartidos), \
              patch.object(dw_gate, "_commit", side_effect=lambda p, s: s):
             yield project
 
