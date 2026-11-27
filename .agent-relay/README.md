@@ -8,5 +8,5 @@ Antes de tocar nada:
 2. Regístrate: `relay registrar --rol <rol>`.
 3. Lee `ORG.md` y `FLUJO.md`.
 
-Generado por `relay generar` desde la fuente real (config, roles, PMs registrados, foco y decisiones vigentes). No editar a mano; el barrido lo regenera cuando cambia la fuente. Sin datos privados: ni IDs de sesión, ni rutas de máquina, ni contenido de buzones.
+Generado por `relay generar` desde la fuente real (config y roles versionados). No editar a mano: se regenera en una PR cuando cambia la config. Sin datos privados: ni IDs de sesión, ni rutas de máquina, ni contenido de buzones.
 
