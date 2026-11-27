@@ -76,7 +76,7 @@ def close_sin_merge(root: str, request_id: str, reporte: str, db_path: str) -> d
         raise ValueError("--reporte debe ser un archivo no vacío dentro de la carpeta de gestión")
     project, directory = entry["project"], entry["directory"]
     branch_ref = f"refs/heads/{entry['branch']}"
-    _idle(root, entry, db_path)
+    _idle(root, entry)
     # LINEA-REVERT: si el pedido está integrado en su línea, se saca revirtiendo
     # antes de retirar nada; el revert también cubre la pausa (mismo chokepoint).
     revertido = _revertir_integra(root, entry, "cerrado sin merge")
@@ -118,7 +118,7 @@ def rebase(root: str, request_id: str, db_path: str, mode: str | None = None) ->
             f"el pedido {request_id} está en la línea {entry['linea']}: no se reubica por pedido; "
             f"el PM lo integra con `{_contrato.HERRAMIENTA} integrar {root} --pedido {request_id}` y pone "
             f"la línea al día con `{_contrato.HERRAMIENTA} linea sincronizar {root} --linea {entry['linea']}`")
-    _idle(root, entry, db_path)
+    _idle(root, entry)
     directory, project = entry["directory"], entry["project"]
     if metadata(directory) != {key: entry[key] for key in ("id", "project", "branch", "base", "gestion", "directory")}:
         raise ValueError("metadata no coincide")
@@ -257,7 +257,7 @@ def close(root: str, request_id: str, integrated_sha: str, db_path: str, synchro
             import preview_process
             preview_process.stop(data["preview"])
         return data
-    _idle(root, entry, db_path)
+    _idle(root, entry)
     project = entry["project"]
     sha = _commit(project, integrated_sha)
     tip = _commit(project, data["commit"])
@@ -298,7 +298,7 @@ def close(root: str, request_id: str, integrated_sha: str, db_path: str, synchro
     if not _ancestor(project, sha, git(project, "rev-parse", "refs/heads/main")):
         raise ValueError(f"--integrado {sha[:12]} no está en main: usa un SHA de main que contenga "
                          "la entrega (el tip actual o un ancestro posterior al merge) y repite el cierre")
-    _idle(root, entry, db_path)
+    _idle(root, entry)
     if not _ancestor(project, sha, git(project, "rev-parse", "refs/heads/main")):
         raise ValueError("main cambió y --integrado ya no está en main; repite con el SHA actual")
     branch_ref = f"refs/heads/{entry['branch']}"
@@ -926,7 +926,7 @@ def descartar(root: str, request_id: str, motivo: str, db_path: str, detener: bo
     tip = _commit(project, data["commit"])
     if data["status"] == "delivered" and _ancestor(project, tip, git(project, "rev-parse", "refs/heads/main")):
         raise ValueError("el commit entregado ya está integrado en main: usa cerrar")
-    _idle(root, entry, db_path)
+    _idle(root, entry)
     _revertir_integra(root, entry, "cerrado sin merge")
     directory = entry["directory"]
     if Path(directory).exists():
@@ -956,5 +956,5 @@ def descartar_linea(root: str, name: str, motivo: str, db_path: str) -> dict:
     deliveries = _line_requests(root, name)
     for entry in deliveries:
         if entry.get("linea_integrada"):
-            _idle(root, _entry(root, entry["id"]), db_path)
+            _idle(root, _entry(root, entry["id"]))
     return discard_line(root, name, motivo)

@@ -26,7 +26,6 @@ import roles as _roles
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     sub = ap.add_subparsers(dest="action", required=True)
-    db = os.environ.get("OPENCODE_DB", os.path.expanduser("~/.local/share/opencode/opencode.db"))
     for action in ("entregar", "reubicar", "cerrar", "descartar", "registrar-pr", "registrar-preview", "integrar"):
         parser = sub.add_parser(action)
         parser.add_argument("root", help="directorio inbox, no su carpeta padre")
@@ -150,10 +149,10 @@ def main(argv: list[str] | None = None) -> int:
             result = _aprobaciones.aprobar(args.root, args.pr, args.sha, args.nota,
                                                  args.candados_ok, sin_preview=args.sin_preview)
         elif args.action == "reubicar":
-            result = _cierre.rebase(args.root, args.pedido, db,
+            result = _cierre.rebase(args.root, args.pedido, "",
                 "continuar" if args.continuar else "abortar" if args.abortar else None)
         elif args.action == "integrar":
-            result = _lineas.integrate(args.root, args.pedido, db)
+            result = _lineas.integrate(args.root, args.pedido, "")
         elif args.action == "linea":
             if args.op == "podar-remotas":
                 result = _lineas.prune_closed_remote_branches(args.root, args.linea)
@@ -170,7 +169,7 @@ def main(argv: list[str] | None = None) -> int:
                     raise ValueError("linea descartar requiere --linea")
                 if not args.motivo:
                     raise ValueError("linea descartar exige --motivo no vacío")
-                result = _cierre.descartar_linea(args.root, args.linea, args.motivo, db)
+                result = _cierre.descartar_linea(args.root, args.linea, args.motivo, "")
         elif args.action == "registrar-pr":
             fn = lambda pedido: _registro.register_pr(args.root, pedido, args.pr, args.sha, via_linea=bool(args.linea),
                                              sin_rojo=args.sin_rojo, candados_ok=args.candados_ok, regate=args.regate)
@@ -185,24 +184,24 @@ def main(argv: list[str] | None = None) -> int:
             result = each(fn) if args.linea else fn(args.pedido)
         elif args.action == "mergear":
             result = _aprobaciones._mergear_encolado(
-                args.root, args.pedido, args.pr, db, args.candados_ok,
+                args.root, args.pedido, args.pr, args.candados_ok,
                 sin_rojo=args.sin_rojo, head=args.head, merge_auto=args.merge_auto)
         elif args.action == "preview":
             result = _preview.preview(args.root, args.pedido, args.pr, args.espera)
         elif args.action == "detener-preview":
             result = _preview.stop_preview(args.root, args.pid, args.puerto, args.motivo, args.por)
         elif args.action == "descartar":
-            result = _cierre.descartar(args.root, args.pedido, args.motivo, db, detener=args.detener)
+            result = _cierre.descartar(args.root, args.pedido, args.motivo, "", detener=args.detener)
         elif args.sin_merge:
             if not args.pedido or not args.reporte or args.integrado:
                 raise ValueError("--sin-merge exige --pedido y --reporte, y no lleva --integrado")
-            result = _cierre.close_sin_merge(args.root, args.pedido, args.reporte, db)
+            result = _cierre.close_sin_merge(args.root, args.pedido, args.reporte, "")
         elif not args.integrado:
             raise ValueError("cerrar exige --integrado (o --sin-merge para Lane «solo lectura»)")
         elif args.linea:
-            result = _lineas.close_line(args.root, args.linea, args.integrado, db, args.sincronizar)
+            result = _lineas.close_line(args.root, args.linea, args.integrado, "", args.sincronizar)
         else:
-            result = _cierre.close(args.root, args.pedido, args.integrado, db, args.sincronizar)
+            result = _cierre.close(args.root, args.pedido, args.integrado, "", args.sincronizar)
     except (ValueError, OSError, KeyError) as exc:
         ap.exit(2, f"error: {exc}\nNo retires manualmente la entrega. "
                    f"Usa el inbox registrado y conserva el error completo (sin ocultarlo con tail).\n")
