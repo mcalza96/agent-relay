@@ -18,6 +18,7 @@ type Opciones = {
   avisos: string[]
   estados?: string[]
   sesionEnv?: string
+  sesionApi?: string  // lo que `$.session.id()` devuelve
 }
 
 function preparar(on: any, o: Opciones) {
@@ -27,6 +28,7 @@ function preparar(on: any, o: Opciones) {
   if (!o.sinRelay) entorno.AGENT_RELAY_RELAY = ARGV
   if (o.sesionEnv) entorno.CLAUDE_CODE_SESSION_ID = o.sesionEnv
   mock.env(on, entorno)
+  if (o.sesionApi) on('session.id', () => ({ value: o.sesionApi }))
   on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
   on('classic.SessionStart', () => ({ value: {} }))
   on('classic.FileChanged', () => ({ value: {} }))
@@ -232,4 +234,16 @@ test('Candado env (c): el id del evento gana sobre la variable', async ($, on) =
   await $.session.start(origen)
   await $.classic.SessionStart({ source: 'startup', cwd: RAIZ, session_id: 'ses_evento' })
   expect(quienArgv.at(-1)).toEqual(quienEsperado('ses_evento'))
+})
+
+test('Candado API: sin id en el evento ni en el entorno, usa $.session.id()', async ($, on) => {
+  const quienArgv: unknown[][] = []
+  preparar(on, {
+    mtime: () => 1000, argv: [], avisos: [], quienArgv, sesionApi: 'ses_api',
+  })
+  await $.session.start(origen)
+  expect(quienArgv.at(-1)).toEqual(quienEsperado('ses_api'))
+  const vigilado = await $.classic.SessionStart({ source: 'startup', cwd: RAIZ, session_id: '' })
+  expect(quienArgv.at(-1)).toEqual(quienEsperado('ses_api'))
+  expect(vigilado.watchPaths).toEqual([BUZON])
 })
