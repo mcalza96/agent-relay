@@ -24,8 +24,6 @@ import wake_nucleo
 import worktree_fixture
 import repo_base
 
-CANDADO_GLOBAL = True
-
 
 # Un repo plantilla por suite, no por test. El repo base (con su remoto bare y su
 # gestión) se arma una vez; cada test arranca de una copia de esa plantilla en el
