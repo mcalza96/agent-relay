@@ -7,5 +7,6 @@ gate_entrega = 'python3 -m pytest --junitxml=reports/junit.xml -q $(git diff --n
 compartidos = ["pyproject.toml", "pytest.ini", "setup.cfg", "tox.ini"]
 rojo = "python3 -m pytest --junitxml=reports/junit.xml -q {tests}"
 tests_glob = "test_*.py,*_test.py,tests/**/test_*.py"
-# Las cinco capacidades quedan declaradas; nada se renuncia.
+# De las seis capacidades, cinco quedan declaradas; pytest usa el entorno, sin caché compartida.
 [gate_sin]
+estado = "pytest resuelve las dependencias del entorno; sin caché compartida"
