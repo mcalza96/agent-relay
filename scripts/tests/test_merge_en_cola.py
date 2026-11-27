@@ -164,7 +164,6 @@ class TurnoTest(Base):
         # `_correr_en_temporal` desbloquea el worktree con subprocess.run en el
         # `finally`; sin doble, el protocolo-tests lo ve como proceso real.
         with patch.object(dw_gate, "git", return_value=""), \
-             patch.object(dw_gate, "_link_modules", lambda *a: None), \
              patch.object(dw_gate.subprocess, "run",
                           return_value=subprocess.CompletedProcess([], 0)), \
              patch.object(dw_gate, "_correr_con_tope", side_effect=self._capture):
@@ -206,7 +205,6 @@ class HijoScriptTest(Base):
         with patch.dict(os.environ, limpio, clear=True), \
              con_turno(), \
              patch.object(dw_gate, "git", return_value=""), \
-             patch.object(dw_gate, "_link_modules", lambda *a: None), \
              patch.object(dw_gate.subprocess, "run",
                           return_value=subprocess.CompletedProcess([], 0)), \
              patch.object(dw_gate, "_correr_con_tope", side_effect=capture):
