@@ -113,7 +113,6 @@ class Panel:
         foto["ayer_a_esta_hora"] = self.estado.ayer_a_esta_hora()
         razones = self.estado.razones(foto)
         if razones: foto["razones"] = razones
-        alarma_fondo.enriquecer(foto, self.casa, self.estado.ahora_ts)
         cpu = round(_cpu_ms() - cpu_antes, 3)
         self.n += 1
         if self.arranque_ms is None:
@@ -154,7 +153,6 @@ class PanelMaquina:
         detalles = []
         for nombre, gestion, estado in self.pulsos:
             foto = estado.foto()
-            alarma_fondo.enriquecer(foto, self.casa, self.t)
             razones = estado.razones(foto)
             if razones: foto["razones"] = razones
             lineas = estado.lineas()
@@ -164,9 +162,14 @@ class PanelMaquina:
         self.n += 1
         if self.arranque_ms is None:
             self.arranque_ms = round((time.perf_counter() - self.inicio) * 1000, 1)
-        maquina = self.medir()
-        self.detalles = detalles
-        self.ultima = {"esquema": 1, "t": self.t, "maquina": maquina,
+        maquina, gs = dict(self.medir()), [d["foto"]["ahora"]["carga"]["gates"] for d in detalles]
+        tope = umbrales.gate_concurrencia_efectiva()
+        c = sum(x["corriendo"] for x in gs); e = sum(x["encolados"] for x in gs)
+        edades = [x["antiguo_min"] for x in gs if x["antiguo_min"] is not None]
+        g = {"corriendo": c, "tope": tope, "encolados": e, "mas_antiguo_min": max(edades) if edades else None,
+             "alerta": bool(e and c < tope), "ciego": any(x["ciego"] for x in gs) or not gs}
+        maquina["gates"], self.detalles = g, detalles
+        self.ultima = {"esquema": 1, "t": self.t, "maquina": maquina, "gates": g,
                        "proyectos": [_resumen(d) for d in detalles],
                        "roles": [_roles(d) for d in detalles],
                        "lineas": [f for d in detalles for f in d["lineas"]["hoy"]],
@@ -628,33 +631,29 @@ def render_maquina(foto: dict, ancho: int = 120, modo=None) -> str:
     return "\n".join(lineas).rstrip()
 
 
-def _bloque_maquina_tabla(maquina: dict | None, ancho: int, modo=None) -> list[str]:
+def _bloque_maquina_tabla(maquina: dict | None, ancho: int, modo=None, gates=None) -> list[str]:
     m = maquina if maquina and maquina.get("cubierto") else {}
     cols = (("recurso", 9, "<"), ("uso", 22, "<"), ("barra", 8, "<"), ("estado", 9, "<"))
-    carga, ncpu, quince = m.get("carga_1m"), m.get("ncpu"), m.get("carga_15m")
-    pct = None if carga is None or not ncpu else carga / ncpu * 100
-    nivel = _nivel("carga", None if pct is None else pct / 100)
-    tend = "" if None in (carga, quince) else ("↑" if carga > quince else "↓" if carga < quince else "=")
-    total, libre, rec = m.get("mem_total_mb"), m.get("mem_libre_mb"), m.get("mem_recuperable_mb")
-    usado = None if None in (total, libre, rec) or not total else (total - libre - rec) / total * 100
-    mem = _nivel("memoria", usado)
-    filas = [{"recurso": "CPU", "uso": "CIEGO:carga" if pct is None else _n(pct) + " %",
-        "barra": estilo.barra(pct, 100, color=_color_nivel(nivel), modo=modo),
-        "estado": (estilo.marca(nivel, modo=modo) + tend) or "CIEGO:carga"},
-        {"recurso": "memoria", "uso": "CIEGO:carga" if usado is None else _n(usado) + " %",
-        "barra": estilo.barra(usado, 100, color=_color_nivel(mem), modo=modo),
-        "estado": estilo.marca(mem, modo=modo) or "="}]
+    carga, ncpu, quince = m.get("carga_1m"), m.get("ncpu"), m.get("carga_15m"); pct = None if carga is None or not ncpu else carga / ncpu * 100
+    nivel = _nivel("carga", None if pct is None else pct / 100); tend = "" if None in (carga, quince) else ("↑" if carga > quince else "↓" if carga < quince else "=")
+    total, libre, rec = m.get("mem_total_mb"), m.get("mem_libre_mb"), m.get("mem_recuperable_mb"); usado = None if None in (total, libre, rec) or not total else (total - libre - rec) / total * 100; mem = _nivel("memoria", usado)
+    def fila(recurso, val, nivel, tend="", ciego="CIEGO:carga"):
+        return {"recurso": recurso, "uso": "CIEGO:carga" if val is None else _n(val) + " %",
+                "barra": estilo.barra(val, 100, color=_color_nivel(nivel), modo=modo),
+                "estado": (estilo.marca(nivel, modo=modo) + tend) or ciego}
+    filas = [fila("CPU", pct, nivel, tend), fila("memoria", usado, mem, ciego="=")]
     grupos: dict = {}
     for p in m.get("top") or []:
-        g = grupos.setdefault(p.get("dueno") or p.get("ticket") or p.get("rol") or "otro",
-                              [0.0, 0.0])
-        g[0] += p.get("cpu") or 0
-        g[1] += p.get("rss_mb") or 0
-    if not grupos:
-        filas.append({"recurso": "procesos", "uso": "CIEGO:carga"})
+        g = grupos.setdefault(p.get("dueno") or p.get("ticket") or p.get("rol") or "otro", [0.0, 0.0])
+        g[0] += p.get("cpu") or 0; g[1] += p.get("rss_mb") or 0
+    if not grupos: filas.append({"recurso": "procesos", "uso": "CIEGO:carga"})
     for clave, (cpu, mb) in sorted(grupos.items(), key=lambda kv: -kv[1][0])[:5]:
-        filas.append({"recurso": "procesos", "uso": f"{clave} · {_n(cpu)}% · {_n(mb)} MB",
-                      "estado": "="})
+        filas.append({"recurso": "procesos", "uso": f"{clave} · {_n(cpu)}% · {_n(mb)} MB", "estado": "="})
+    g = gates if gates is not None else m.get("gates") or {}; c, t, e = g.get("corriendo"), g.get("tope"), g.get("encolados")
+    uso = "CIEGO:gates" if g.get("ciego") or None in (c, t, e) else (f"{c}/{t} corriendo · {e} en cola"
+        + ("" if g.get("mas_antiguo_min") is None else f" · más antiguo {_n(g['mas_antiguo_min'])} min"))
+    barra = "" if uso == "CIEGO:gates" else estilo.barra(c, t, color=estilo.ACENTO, modo=modo); estado = "=" if uso == "CIEGO:gates" else (estilo.marca("regular" if g.get("alerta") else None, modo=modo) or "=")
+    filas.append({"recurso": "gates", "uso": uso, "barra": barra, "estado": estado})
     return [estilo.pintar("MAQUINA", color=estilo.ACENTO, negrita=True, modo=modo)] + estilo.tabla(cols, filas, ancho, separador=" ", modo=modo)
 
 
@@ -715,7 +714,8 @@ def render_global(foto: dict, ancho: int = 120, modo=None, *, seleccion=0,
     """Pestaña Global: MAQUINA en tabla, PROYECTOS y ROLES compactos."""
     ancho = max(24, int(ancho))
     return "\n".join([_cortar(x, ancho, modo=modo)
-         for x in _bloque_maquina_tabla(foto.get("maquina"), ancho, modo)
+         for x in _bloque_maquina_tabla(foto.get("maquina"), ancho, modo,
+                                        gates=foto.get("gates"))
          + _bloque_proyectos(foto.get("proyectos", []), ancho, modo)] +
         _bloque_roles(foto, ancho, modo, seleccion, abierta) + _bloque_lineas(foto, ancho, modo)).rstrip()
 
