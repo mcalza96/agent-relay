@@ -33,3 +33,64 @@ def rechazar(fondo: bool) -> bool:
         return True
     print(MENSAJE_SOLO_FONDO, file=sys.stderr)
     return False
+
+
+# DRENADOR-POR-EVENTO (FONDO-A-EVENTOS parte 3): `encolar` lanza el drenador ya,
+# sin launchd. Antes despertaba al fondo, que no hacía nada en una pasada larga:
+# G-786 esperó 1218 s con 0 gates corriendo (2026-11-26).
+TOPE_SIN_AVANCE = 3
+
+
+def _argv_drenar(vacias: int) -> list[str]:
+    import gate_cola
+    return [sys.executable, os.path.abspath(gate_cola.__file__), "drenar", str(vacias)]
+
+
+def lanzar(sesiones: str, popen=None) -> None:
+    """Lanza `gate_cola.py drenar` como líder de su propia sesión; la suite nunca."""
+    import subprocess
+    import gestion
+    if os.environ.get(gestion.TEST_REPO_ENV):
+        return
+    try:
+        with open(os.path.join(sesiones, "gate-drenador.log"), "ab") as log:
+            (popen or subprocess.Popen)(_argv_drenar(0), stdin=subprocess.DEVNULL, stdout=log,
+                                        stderr=log, start_new_session=True)
+    except OSError as exc:
+        print(f"[drenar] no se pudo lanzar el drenador: {exc}", file=sys.stderr)
+
+
+def libre(gestion: str) -> bool:
+    """True si nadie tiene el candado de drenado de `gestion`."""
+    import fcntl
+    import gate_cola
+    with open(gate_cola._ruta_drenador(gestion), "a") as candado:
+        try:
+            fcntl.flock(candado, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return False
+        fcntl.flock(candado, fcntl.LOCK_UN)
+        return True
+
+
+def drenar_suelto(args: list[str], *, gestiones=None, lider=None, reejecutar=os.execv) -> int:
+    """Drena y, al soltar el candado, relee para no dejar varado lo encolado al salir.
+
+    Solo el líder de su sesión (lo que lanza `lanzar`): un dev no drena desde la
+    suya. Con algo encolado y el candado libre se re-ejecuta con código fresco;
+    tomado, quien lo tiene hará esta relectura. Tres vueltas sin avance cortan.
+    """
+    import gate_cola
+    if not rechazar(os.getsid(0) == os.getpid() if lider is None else lider):
+        return 2
+    if gestiones is None:
+        import proyectos
+        gestiones = proyectos.gestiones()
+    hechos = gate_cola.drenar(gestiones)
+    for pid, estado in hechos:
+        print(f"{pid} {estado}", flush=True)
+    vacias = 0 if hechos else int((args or ["0"])[0]) + 1
+    pendiente = any(p.get("estado") == "encolado" for g in gestiones for p in gate_cola._leer(g))
+    if pendiente and vacias < TOPE_SIN_AVANCE and all(libre(g) for g in gestiones):
+        reejecutar(sys.executable, _argv_drenar(vacias))
+    return 0
