@@ -932,13 +932,12 @@ def barrer_fondo(casa: str | None = None, ahora: float | None = None) -> list[st
         except (Exception, SystemExit) as exc:
             salidas.append(f"fase 1: error ({exc})")
         hilo.join(umbrales.barrido_intervalo_s)
-        if not hilo.is_alive():
-            break
-    if estado["error"] is not None:
-        salidas.append(f"gate: error ({estado['error']})")
-    salidas.append(f"gate: {len(estado['drenados'])} drenados")
-    registrar_pasada(salidas, casa, ahora)
-    return salidas
+        if not (vivo := hilo.is_alive()):
+            salidas += [f"gate: error ({estado['error']})"] * (estado["error"] is not None)
+            salidas.append(f"gate: {len(estado['drenados'])} drenados")
+        registrar_pasada(salidas, casa, ahora)  # PASADA-VIVA: cada fase 1 es pasada (M-4290)
+        if not vivo:
+            return salidas
 
 
 def main(argv: list[str] | None = None) -> int:
