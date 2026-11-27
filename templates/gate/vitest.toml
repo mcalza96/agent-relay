@@ -30,7 +30,13 @@ compartidos = [
 rojo = "npx vitest run {tests} --reporter=junit --outputFile=reports/junit.xml"
 tests_glob = "*.test.ts,*.test.tsx,*.spec.ts,*.spec.tsx,**/*.test.ts,**/*.test.tsx,**/*.spec.ts,**/*.spec.tsx"
 
+# `estado`: dependencias se clonan al entrar; cachés se publican al salir del gate.
+[estado]
+dependencias = ["node_modules"]
+caches = ["tsconfig.tsbuildinfo", ".next/cache"]
+clave = ["package-lock.json"]
+
 # Lo que no se pueda declarar se renuncia aquí con motivo; nada queda sin decir.
-# En este ejemplo las cinco capacidades quedan declaradas y la tabla va vacía.
+# En este ejemplo las seis capacidades quedan declaradas y la tabla va vacía.
 # p. ej.: resultados = "costos corre su runner"  (NO activar: quita el conteo)
 [gate_sin]

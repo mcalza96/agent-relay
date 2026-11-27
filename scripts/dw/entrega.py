@@ -8,7 +8,7 @@ import sys
 from . import gate as _gate
 from . import contrato as _contrato
 from .frontera_pr import _conciliar_frontera
-from .nucleo import DECISIONES, MARKER, _ancestor, _binding, _clean, _commit, _entry, _gitdir, _idle, _link_modules, _location, _main_fresco, _reporte, _retirar_worktree, _seccion, git, line, metadata, receipt
+from .nucleo import DECISIONES, MARKER, _ancestor, _binding, _clean, _commit, _entry, _gitdir, _idle, _estado, _location, _main_fresco, _reporte, _retirar_worktree, _seccion, git, line, metadata, receipt
 from .transicion import transicionar
 
 
@@ -198,7 +198,7 @@ def prepare(root: str, entry: dict) -> dict:
     gd = _gitdir(directory)
     assert gd is not None
     (gd / MARKER).write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n")
-    _link_modules(project, directory)
+    _estado(project, directory)
     return data
 
 
