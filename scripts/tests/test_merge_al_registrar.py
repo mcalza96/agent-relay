@@ -14,7 +14,10 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # noqa: E402
 from dw import aprobaciones  # noqa: E402
+from dw import cierre as dw_cierre  # noqa: E402
 from dw import registro as dw_registro  # noqa: E402
+import gate_cola  # noqa: E402
+import inbox  # noqa: E402
 
 CANDADO_GLOBAL = True
 PR = 7
@@ -42,7 +45,25 @@ class Base(unittest.TestCase):
                       "directory": directorio, "session": "ses-mar"}
         (self.root / ".lanzar" / "log").write_text(
             json.dumps(self.entry) + "\n", encoding="utf-8")
+        for parche in (patch.object(gate_cola, "_despertar", lambda g: None),
+                       patch.object(gate_cola, "_correr_hijo",
+                                    side_effect=lambda g, p: gate_cola._ejecutar(p))):
+            parche.start()
+            self.addCleanup(parche.stop)
         self._receipt()
+
+    def _pedidos_merge(self):
+        return [p for p in gate_cola._leer(str(self.gestion)) if p.get("tipo") == "merge"]
+
+    def _worker(self):
+        return gate_cola.avanzar(str(self.gestion))
+
+    def _mergear_en_worker(self):
+        """Completa el pedido encolado por el camino del worker y devuelve el doble."""
+        pedido = self._pedidos_merge()[-1]
+        with patch.object(dw_cierre, "mergear", return_value={"status": "closed"}) as mergear:
+            gate_cola.continuar_merge(pedido)
+        return mergear
 
     def _receipt(self):
         """Entrega pendiente, aún sin `pr`: registrar-pr todavía no corrió."""
@@ -86,63 +107,72 @@ class Base(unittest.TestCase):
 
 
 class MergeAlRegistrarTest(Base):
-    def test_firma_antes_de_registrar_mergea_una_sola_vez(self):
+    def test_firma_antes_de_registrar_encola_una_sola_vez(self):
         # Rojo sin el fix: `aprobar` no ve pedidos y nadie reevaluaba después.
-        with patch.object(aprobaciones, "_mergear_en_proceso_nuevo",
-                          return_value={"status": "closed"}) as mergear:
-            self._firmar("PO")
-            self._firmar("claude")
-            mergear.assert_not_called()
-            self._registrar()
-        mergear.assert_called_once_with(str(self.root), PR, HEAD, None)
+        # MERGE-EN-COLA: el merge lo hace el worker sobre el pedido encolado.
+        self._firmar("PO")
+        self._firmar("claude")
+        self.assertEqual(self._pedidos_merge(), [])
+        self._registrar()
+        self.assertEqual(len(self._pedidos_merge()), 1)
+        mergear = self._mergear_en_worker()
+        mergear.assert_called_once()
+        self.assertEqual(mergear.call_args.args[:3], (str(self.root), PID, PR))
+        self.assertEqual(mergear.call_args.kwargs["head"], HEAD)
 
-    def test_registro_antes_de_firma_mergea_una_sola_vez(self):
-        with patch.object(aprobaciones, "_mergear_en_proceso_nuevo",
-                          return_value={"status": "closed"}) as mergear:
-            self._registrar()
-            mergear.assert_not_called()
-            self._firmar("PO")
-            self._firmar("claude")
-        mergear.assert_called_once_with(str(self.root), PR, HEAD, None)
+    def test_registro_antes_de_firma_encola_una_sola_vez(self):
+        self._registrar()
+        self.assertEqual(self._pedidos_merge(), [])
+        self._firmar("PO")
+        self._firmar("claude")
+        self.assertEqual(len(self._pedidos_merge()), 1)
+        mergear = self._mergear_en_worker()
+        mergear.assert_called_once()
+        self.assertEqual(mergear.call_args.args[:3], (str(self.root), PID, PR))
+        self.assertEqual(mergear.call_args.kwargs["head"], HEAD)
 
-    def test_sin_firma_completa_registrar_no_mergea(self):
-        with patch.object(aprobaciones, "_mergear_en_proceso_nuevo",
-                          return_value={"status": "closed"}) as mergear:
-            self._firmar("PO")
-            self._registrar()
-        mergear.assert_not_called()
+    def test_sin_firma_completa_registrar_no_encola(self):
+        self._firmar("PO")
+        self._registrar()
+        self.assertEqual(self._pedidos_merge(), [])
 
     def test_registrar_no_duplica_el_aviso_si_falla_el_merge(self):
-        # registrar-pr ya envió «PR listo»: un fallo del merge al registrar no
-        # debe mandar un segundo mensaje al PO (test_dev_worktree contaba 2).
+        # registrar-pr ya envió «PR listo»: la firma/registro solo encola, sin
+        # aviso en línea; el aviso único lo manda el worker al drenar.
         self._firmar("PO")
         self._firmar("claude")
         path = self.root / ".lanzar" / f"{PID}.delivery"
         datos = json.loads(path.read_text(encoding="utf-8"))
         datos["pr"] = PR
         path.write_text(json.dumps(datos), encoding="utf-8")
-        with patch.object(aprobaciones, "_mergear_en_proceso_nuevo",
-                          side_effect=RuntimeError("boom")), \
-             patch.object(aprobaciones, "_aviso_merge_fallido",
+        with patch.object(aprobaciones, "_aviso_merge_fallido",
                           wraps=aprobaciones._aviso_merge_fallido) as aviso:
             resultado = aprobaciones.merge_si_cumple(
                 str(self.root), PR, HEAD, avisar=False)
-        aviso.assert_not_called()
-        self.assertEqual(resultado["estado"], "bloqueo")
-        self.assertIn("[bloqueo]", resultado["aviso"])
+            aviso.assert_not_called()
+            self.assertEqual(resultado["estado"], "merge-encolado")
+            enviados = []
+            with patch.object(dw_cierre, "mergear", side_effect=ValueError("boom")), \
+                 patch.object(inbox, "send",
+                              side_effect=lambda r, to, fr, txt: enviados.append((to, txt)) or "M-1"):
+                self._worker()
+        self.assertTrue(enviados)
+        self.assertEqual(len(enviados), len(set(enviados)))  # una vez por buzón
+        self.assertTrue(all("[bloqueo]" in txt for _, txt in enviados))
 
-    def test_aprobar_si_avisa_cuando_falla_el_merge(self):
-        # La vía de la firma conserva su aviso: el cambio solo silencia registrar-pr.
+    def test_aprobar_si_avisa_desde_el_worker_cuando_falla_el_merge(self):
+        # La vía de la firma conserva su aviso: ahora sale del worker, una vez.
         path = self.root / ".lanzar" / f"{PID}.delivery"
         datos = json.loads(path.read_text(encoding="utf-8"))
         datos["pr"] = PR
         path.write_text(json.dumps(datos), encoding="utf-8")
-        with patch.object(aprobaciones, "_mergear_en_proceso_nuevo",
-                          side_effect=RuntimeError("boom")), \
-             patch.object(aprobaciones, "_aviso_merge_fallido",
+        with patch.object(aprobaciones, "_aviso_merge_fallido",
                           wraps=aprobaciones._aviso_merge_fallido) as aviso:
             self._firmar("PO")
             self._firmar("claude")
+            aviso.assert_not_called()  # aprobar solo encola
+            with patch.object(dw_cierre, "mergear", side_effect=ValueError("boom")):
+                self._worker()
         aviso.assert_called_once()
 
 

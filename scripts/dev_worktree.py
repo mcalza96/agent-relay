@@ -184,8 +184,9 @@ def main(argv: list[str] | None = None) -> int:
                                                      args.directorio, args.sha, args.rama_pr)
             result = each(fn) if args.linea else fn(args.pedido)
         elif args.action == "mergear":
-            result = _cierre.mergear(args.root, args.pedido, args.pr, db, args.candados_ok, sin_rojo=args.sin_rojo,
-                                     head=args.head, merge_auto=args.merge_auto)
+            result = _aprobaciones._mergear_encolado(
+                args.root, args.pedido, args.pr, db, args.candados_ok,
+                sin_rojo=args.sin_rojo, head=args.head, merge_auto=args.merge_auto)
         elif args.action == "preview":
             result = _preview.preview(args.root, args.pedido, args.pr, args.espera)
         elif args.action == "detener-preview":
