@@ -52,6 +52,9 @@ TABLA_PROYECTO = "project"  # JUNIT-TABLA: tabla, no clave; sus claves valen com
 RUTA_CONFIG = ".agent-relay/proyecto.toml"
 RUTA_RESERVA = ".scrum.toml"
 NOMBRES = (RUTA_CONFIG, RUTA_RESERVA)
+# R6: el aviso de reserva sale una vez por proceso, no en cada lectura (el log
+# del fondo se llenaba con una línea por llamada a `leer`).
+_RESERVA_AVISADA: set[str] = set()
 # VEREDICTO-UN-JUEZ: claves que una capacidad acepta sin exigirlas para quedar declarada.
 OPCIONALES = {"resultados": ("fallos_conocidos",)}
 
@@ -81,26 +84,47 @@ def ruta(proyecto):
     return None
 
 
-def leer(proyecto):
-    """Único lugar que abre la configuración. Sin archivo o TOML roto: vacío.
+def _fusionar(base: dict, nuevo: dict) -> dict:
+    """`nuevo` manda por clave; donde ambos son tablas, se fusionan en profundidad."""
+    salida = dict(base)
+    for clave, valor in nuevo.items():
+        if isinstance(valor, dict) and isinstance(salida.get(clave), dict):
+            salida[clave] = _fusionar(salida[clave], valor)
+        else:
+            salida[clave] = valor
+    return salida
 
-    Manda `RUTA_CONFIG`; si no existe se lee la reserva con aviso. La sección
-    `[topes]` queda como tabla en el dict devuelto (la lee `umbrales.leer`).
-    Las claves bajo `[project]` valen como raíz (JUNIT-TABLA).
+
+def leer(proyecto):
+    """Único lugar que abre la configuración. Sin archivos o TOML roto: vacío.
+
+    Se leen AMBOS: `RUTA_CONFIG` manda por clave y `RUTA_RESERVA` rellena las
+    que falten (R6, M-4288). `[project]` se aplana en cada uno antes de fusionar
+    (JUNIT-TABLA), así una clave de la reserva bajo `[project]` no se pierde
+    aunque el otro archivo traiga `[project]`. El aviso de reserva sale solo si
+    no hay config y una sola vez por proceso.
     """
-    origen = ruta(proyecto)
-    if origen is None:
-        return {}
-    if not origen.endswith(RUTA_CONFIG):
-        print(f"[aviso] {RUTA_CONFIG} no existe; leyendo {RUTA_RESERVA} ({origen}).",
-              file=sys.stderr)
-    try:
-        with open(origen, "rb") as f:
-            datos = tomllib.load(f)
-    except (OSError, tomllib.TOMLDecodeError):
-        return {}
-    tabla = datos.get(TABLA_PROYECTO)
-    return {**tabla, **datos} if isinstance(tabla, dict) else datos
+    leidos = {}
+    for nombre in NOMBRES:
+        camino = os.path.join(proyecto, nombre)
+        try:
+            with open(camino, "rb") as f:
+                actual = tomllib.load(f)
+        except (OSError, tomllib.TOMLDecodeError):
+            continue
+        tabla = actual.get(TABLA_PROYECTO)
+        leidos[nombre] = {**tabla, **actual} if isinstance(tabla, dict) else actual
+    config = leidos.get(RUTA_CONFIG)
+    reserva = leidos.get(RUTA_RESERVA)
+    if config is None:
+        if reserva is not None:
+            clave = os.path.abspath(os.path.join(proyecto, RUTA_RESERVA))
+            if clave not in _RESERVA_AVISADA:
+                _RESERVA_AVISADA.add(clave)
+                print(f"[aviso] {RUTA_CONFIG} (antes .agent-relay/config.toml) no existe; "
+                      f"leyendo {RUTA_RESERVA} ({clave}).", file=sys.stderr)
+        return reserva or {}
+    return _fusionar(reserva or {}, config)
 
 
 def estado_declarada(valores):
