@@ -1,4 +1,8 @@
-"""Driver Codex EJEC-0E: pruebas deterministas con runner falso."""
+"""Driver Codex EJEC-0E: pruebas deterministas con runner falso.
+
+El CLI legado desaparecio (FRONTERA-CERO-PUERTO): el despertar lo hace el
+nucleo por el puerto, y el driver queda como biblioteca privada de harness.py.
+"""
 import importlib.util
 import os
 import sqlite3
@@ -6,12 +10,14 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
-HERE = os.path.dirname(__file__)
+HERE = os.path.dirname(os.path.abspath(__file__))
+ADAPTERS = os.path.abspath(os.path.join(HERE, "../../adapters"))
 
 
 def cargar_driver():
-    ruta = os.path.abspath(os.path.join(HERE, "../../adapters/codex/wake.py"))
+    ruta = os.path.join(ADAPTERS, "codex", "wake.py")
     spec = importlib.util.spec_from_file_location("wake_codex", ruta)
     mod = importlib.util.module_from_spec(spec)
     sys.modules["wake_codex"] = mod
@@ -21,28 +27,53 @@ def cargar_driver():
 
 wake_codex = cargar_driver()
 sys.path.insert(0, os.path.join(HERE, ".."))
+import despertar_nucleo as nucleo  # noqa: E402
+import despertar  # noqa: E402
+import harness as puerto  # noqa: E402
 import inbox  # noqa: E402
+
+codex_mod = puerto.cargar(ADAPTERS, "codex")
 
 
 class TrioTest(unittest.TestCase):
-    def test_expone_las_tres_operaciones_y_aviso_del_nucleo(self):
-        import despertar_nucleo as nucleo
-        for op in ("encontrar_sesion", "sesion_ocupada", "entregar_aviso"):
-            self.assertTrue(callable(getattr(wake_codex, op, None)), f"driver sin {op}")
-        self.assertIs(wake_codex.TEXT, nucleo.AVISO)
+    def test_puerto_expone_el_contrato(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            h = codex_mod.crear(tmp, home=tmp)
+            for op in ("encontrar", "estado", "enviar"):
+                self.assertTrue(callable(getattr(h, op, None)), f"puerto sin {op}")
+            self.assertTrue(callable(h.cuota_agotada))
+
+    def test_sin_cli_legado(self):
+        import ast
+        ruta = os.path.join(ADAPTERS, "codex", "wake.py")
+        with open(ruta, encoding="utf-8") as f:
+            src = f.read()
+        arbol = ast.parse(src)
+        publicas = {n.name for n in arbol.body
+                    if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+                    and not n.name.startswith("_")}
+        self.assertEqual(publicas, set())
+        importados = {a.name.split(".")[0] for n in ast.walk(arbol)
+                      if isinstance(n, ast.Import) for a in n.names}
+        self.assertFalse({"wake_nucleo", "vigilar", "despertar_nucleo", "inbox",
+                          "pm_sessions", "umbrales"} & importados)
+        self.assertNotIn("--reap", src)
+        self.assertFalse(hasattr(wake_codex, "main"))
+        self.assertFalse(hasattr(wake_codex, "run"))
 
     def test_encontrar_sesion_por_registro_unico(self):
         import pm_sessions
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.assertIsNone(wake_codex.encontrar_sesion(tmp.name, "PM-x"))
+        h = codex_mod.crear(tmp.name, home=tmp.name)
+        self.assertIsNone(h.encontrar(tmp.name, "PM-x"))
         with open(os.path.join(tmp.name, pm_sessions.REGISTRY), "w") as f:
             f.write("{mal json")
-        self.assertIsNone(wake_codex.encontrar_sesion(tmp.name, "PM-x"))
+        self.assertIsNone(h.encontrar(tmp.name, "PM-x"))
         with pm_sessions.locked(tmp.name):
             pm_sessions.save(tmp.name, {"PM-x": {"harness": "codex", "id": "hilo-1"}})
-        self.assertEqual(wake_codex.encontrar_sesion(tmp.name, "PM-x"), "hilo-1")
-        self.assertIsNone(wake_codex.encontrar_sesion(tmp.name, "PM-otro"))
+        self.assertEqual(h.encontrar(tmp.name, "PM-x"), "hilo-1")
+        self.assertIsNone(h.encontrar(tmp.name, "PM-otro"))
 
     def test_encontrar_sesion_de_otro_harness_no_vale(self):
         import pm_sessions
@@ -52,13 +83,14 @@ class TrioTest(unittest.TestCase):
             pm_sessions.save(tmp.name, {"PM-x": {"harness": "opencode", "id": "ses-1"},
                                         "PM-y": {"harness": "codex", "id": "hilo-9",
                                                  "creating": True}})
-        self.assertIsNone(wake_codex.encontrar_sesion(tmp.name, "PM-x"))
-        self.assertIsNone(wake_codex.encontrar_sesion(tmp.name, "PM-y"))
+        h = codex_mod.crear(tmp.name, home=tmp.name)
+        self.assertIsNone(h.encontrar(tmp.name, "PM-x"))
+        self.assertIsNone(h.encontrar(tmp.name, "PM-y"))
 
     def test_ocupada_sin_base_cuenta_libre(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.assertFalse(wake_codex.sesion_ocupada("hilo-x", home=tmp.name))
+        self.assertFalse(wake_codex._sesion_ocupada("hilo-x", home=tmp.name))
 
     def test_ocupada_cola_pendiente(self):
         tmp = tempfile.TemporaryDirectory()
@@ -74,8 +106,8 @@ class TrioTest(unittest.TestCase):
         db.execute("insert into queued_items values ('q2','hilo-viejo','{}',0,1,1)")
         db.commit()
         db.close()
-        self.assertTrue(wake_codex.sesion_ocupada("hilo-1", home=tmp.name))
-        self.assertFalse(wake_codex.sesion_ocupada("hilo-otro", home=tmp.name))
+        self.assertTrue(wake_codex._sesion_ocupada("hilo-1", home=tmp.name))
+        self.assertFalse(wake_codex._sesion_ocupada("hilo-otro", home=tmp.name))
 
     def test_ocupada_cola_rancia_sin_turno_cuenta_libre(self):
         """COLA-RANCIA: item viejo, sin turno en curso y rollout sin novedad."""
@@ -104,12 +136,11 @@ class TrioTest(unittest.TestCase):
         rv = os.path.join(viejos, "rollout-2026-11-21T10-23-50-hilo-1.jsonl")
         with open(rv, "w") as f:
             f.write('{"type":"turn_aborted"}\n')
-        viejo = 1_700_000_000  # muy fuera de la ventana de frescura
+        viejo = 1_700_000_000
         os.utime(rv, (viejo, viejo))
-        self.assertFalse(wake_codex.sesion_ocupada("hilo-1", home=tmp.name))
+        self.assertFalse(wake_codex._sesion_ocupada("hilo-1", home=tmp.name))
 
     def test_ocupada_turno_en_curso_con_rollout_plano_cuenta_ocupada(self):
-        """inProgress con rollout `.jsonl` reciente (codex ya no comprime)."""
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         db = sqlite3.connect(os.path.join(tmp.name, "thread_history_1.sqlite"))
@@ -123,7 +154,7 @@ class TrioTest(unittest.TestCase):
         rn = os.path.join(nuevos, "rollout-2026-11-23T20-00-00-hilo-nuevo.jsonl")
         with open(rn, "w") as f:
             f.write("x")
-        self.assertTrue(wake_codex.sesion_ocupada("hilo-nuevo", home=tmp.name))
+        self.assertTrue(wake_codex._sesion_ocupada("hilo-nuevo", home=tmp.name))
 
     def test_turno_arranco_con_rollout_nuevo(self):
         tmp = tempfile.TemporaryDirectory()
@@ -135,8 +166,8 @@ class TrioTest(unittest.TestCase):
         rn = os.path.join(d, "rollout-2026-11-23T20-00-00-hilo-1.jsonl")
         with open(rn, "w") as f:
             f.write("x")
-        self.assertTrue(wake_codex.turno_arranco(tmp.name, "hilo-1", t0, espera_s=0))
-        self.assertFalse(wake_codex.turno_arranco(tmp.name, "hilo-otro", t0, espera_s=0))
+        self.assertTrue(wake_codex._turno_arranco(tmp.name, "hilo-1", t0, espera_s=0))
+        self.assertFalse(wake_codex._turno_arranco(tmp.name, "hilo-otro", t0, espera_s=0))
 
     def test_turno_arranco_con_fila_nueva_en_historial(self):
         tmp = tempfile.TemporaryDirectory()
@@ -153,12 +184,11 @@ class TrioTest(unittest.TestCase):
                    (t0 - 3600, t0 - 3600))
         db.commit()
         db.close()
-        self.assertTrue(wake_codex.turno_arranco(tmp.name, "hilo-1", t0 - 5, espera_s=0))
-        self.assertFalse(wake_codex.turno_arranco(tmp.name, "hilo-viejo", t0 - 5,
+        self.assertTrue(wake_codex._turno_arranco(tmp.name, "hilo-1", t0 - 5, espera_s=0))
+        self.assertFalse(wake_codex._turno_arranco(tmp.name, "hilo-viejo", t0 - 5,
                                                    espera_s=0))
 
     def test_ocupada_inprogress_rancio_cuenta_libre(self):
-        """El inProgress solo va rancio (2026-11-18: el unico es de abril)."""
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         db = sqlite3.connect(os.path.join(tmp.name, "thread_history_1.sqlite"))
@@ -179,11 +209,11 @@ class TrioTest(unittest.TestCase):
             f.write("x")
         with open(rn, "w") as f:
             f.write("x")
-        viejo = 1_700_000_000  # 2023-11-14: muy fuera de la ventana de frescura
+        viejo = 1_700_000_000
         os.utime(rv, (viejo, viejo))
-        self.assertFalse(wake_codex.sesion_ocupada("hilo-viejo", home=tmp.name))
-        self.assertTrue(wake_codex.sesion_ocupada("hilo-nuevo", home=tmp.name))
-        self.assertFalse(wake_codex.sesion_ocupada("hilo-done", home=tmp.name))
+        self.assertFalse(wake_codex._sesion_ocupada("hilo-viejo", home=tmp.name))
+        self.assertTrue(wake_codex._sesion_ocupada("hilo-nuevo", home=tmp.name))
+        self.assertFalse(wake_codex._sesion_ocupada("hilo-done", home=tmp.name))
 
     def test_entregar_con_runner_falso(self):
         tmp = tempfile.TemporaryDirectory()
@@ -191,7 +221,7 @@ class TrioTest(unittest.TestCase):
         import pm_sessions
         with pm_sessions.locked(tmp.name):
             pm_sessions.save(tmp.name, {"PM-x": {"harness": "codex", "id": "hilo-1",
-                                                  "modelo": "modelo-del-registro"}})
+                                                   "modelo": "modelo-del-registro"}})
 
         class R:
             def __init__(self, fails=False):
@@ -208,100 +238,104 @@ class TrioTest(unittest.TestCase):
         self.addCleanup(lambda: os.environ.pop("CODEX_HOME", None) if previo is None
                         else os.environ.__setitem__("CODEX_HOME", previo))
         ok = R()
-        self.assertTrue(wake_codex.entregar_aviso(tmp.name, "PM-x", "hilo-1", "hola", runner=ok))
+        self.assertTrue(wake_codex._entregar_aviso(
+            tmp.name, "PM-x", "hilo-1", "hola", runner=ok,
+            registrar=nucleo.registrar))
         cmd, kw = ok.call
-        self.assertEqual(cmd, [wake_codex.codex_bin(), "exec", "resume", "hilo-1", "hola",
-                               *wake_codex._harness().sandbox_flags(), "-m",
+        self.assertEqual(cmd, [wake_codex._codex_bin(), "exec", "resume", "hilo-1", "hola",
+                               *wake_codex._harness()._sandbox_flags(), "-m",
                                "modelo-del-registro"])
         self.assertNotIn("queue", cmd)
         self.assertTrue(kw["start_new_session"])
         self.assertNotEqual(kw["stdout"], subprocess.PIPE)
         self.assertNotEqual(kw["stderr"], subprocess.PIPE)
-        self.assertFalse(wake_codex.entregar_aviso(tmp.name, "PM-x", "hilo-1", "hola",
-                                                   runner=R(fails=True)))
+        self.assertFalse(wake_codex._entregar_aviso(
+            tmp.name, "PM-x", "hilo-1", "hola", runner=R(fails=True),
+            registrar=nucleo.registrar))
         with open(os.path.join(tmp.name, ".wakes.log"), encoding="utf-8") as f:
             self.assertIn("wake failed for hilo-1", f.read())
 
     def test_entregar_sesion_inexistente_registra_fallo(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.assertFalse(wake_codex.entregar_aviso(tmp.name, "PM-x", "hilo-ausente", "hola",
-                                                   runner=lambda *a, **k: self.fail("no debe iniciar")))
+        self.assertFalse(wake_codex._entregar_aviso(
+            tmp.name, "PM-x", "hilo-ausente", "hola",
+            runner=lambda *a, **k: self.fail("no debe iniciar"),
+            registrar=nucleo.registrar))
         with open(os.path.join(tmp.name, ".wakes.log"), encoding="utf-8") as f:
             self.assertIn("wake failed for hilo-ausente", f.read())
 
     def test_enviar_sesion_ocupada_no_inicia_segundo_turno(self):
         import pm_sessions
-        import harness
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         with pm_sessions.locked(tmp.name):
             pm_sessions.save(tmp.name, {"PM-x": {"harness": "codex", "id": "hilo-1"}})
         lanzamientos = []
-        adapter = wake_codex._harness().crear(tmp.name, home=tmp.name,
-                                               correr=lambda *a, **k: lanzamientos.append(a))
-        harness_mod = wake_codex._harness()
+        adapter = codex_mod.crear(tmp.name, home=tmp.name,
+                                  correr=lambda *a, **k: lanzamientos.append(a))
+        harness_mod = codex_mod
         original_wake = harness_mod._wake
-        original_ocupada = wake_codex.sesion_ocupada
+        original_ocupada = wake_codex._sesion_ocupada
         harness_mod._wake = lambda: wake_codex
-        wake_codex.sesion_ocupada = lambda *a, **k: True
+        wake_codex._sesion_ocupada = lambda *a, **k: True
         try:
-            with self.assertRaises(harness.SesionOcupada):
+            with self.assertRaises(puerto.SesionOcupada):
                 adapter.enviar("hilo-1", "segundo turno")
         finally:
             harness_mod._wake = original_wake
-            wake_codex.sesion_ocupada = original_ocupada
+            wake_codex._sesion_ocupada = original_ocupada
         self.assertEqual(lanzamientos, [])
 
     def test_entregar_sin_binario_no_rompe(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        antes = wake_codex.codex_bin
-        wake_codex.codex_bin = lambda: None
+        antes = wake_codex._codex_bin
+        wake_codex._codex_bin = lambda: None
         try:
-            self.assertFalse(wake_codex.entregar_aviso(tmp.name, "PM-x", "hilo-1", "hola"))
+            self.assertFalse(wake_codex._entregar_aviso(tmp.name, "PM-x", "hilo-1", "hola"))
         finally:
-            wake_codex.codex_bin = antes
+            wake_codex._codex_bin = antes
 
-    def test_run_despierta_una_vez_por_id_nuevo(self):
+    # Los cuatro `run` del CLI se sustituyen por el despertar del nucleo por
+    # el puerto: misma dedup, misma cola rancia, mismo «sin woke en falso».
+
+    def _prepara(self, tmp, buzon="PM-humo", sid="hilo-1"):
+        import pm_sessions
+        root = os.path.join(tmp, "inbox")
+        os.makedirs(root)
+        with pm_sessions.locked(root):
+            pm_sessions.save(root, {buzon: {"harness": "codex", "id": sid}})
+        inbox.send(root, buzon, "PO", "[encargo] humo")
+        return root
+
+    def test_puerto_despierta_una_vez_por_id_nuevo(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        root = os.path.join(tmp.name, "inbox")
-        os.makedirs(root)
-        import pm_sessions
-        with pm_sessions.locked(root):
-            pm_sessions.save(root, {"PM-humo": {"harness": "codex", "id": "hilo-1"}})
-        inbox.send(root, "PM-humo", "PO", "[encargo] humo")
-        entregados = []
-        antes_e, antes_o, antes_a = (wake_codex.entregar_aviso, wake_codex.sesion_ocupada,
-                                     wake_codex.turno_arranco)
-        wake_codex.entregar_aviso = lambda r, p, s, t: entregados.append((s, t)) or True
-        wake_codex.sesion_ocupada = lambda sid, home=None, frescura_s=None: False
-        wake_codex.turno_arranco = lambda *a, **k: True
-        try:
-            primera = wake_codex.run(root, "PM-humo")
-        finally:
-            (wake_codex.entregar_aviso, wake_codex.sesion_ocupada,
-             wake_codex.turno_arranco) = antes_e, antes_o, antes_a
-        self.assertEqual(len(entregados), 1)
-        self.assertEqual(entregados[0][0], "hilo-1")
+        root = self._prepara(tmp.name)
+
+        class Doble:
+            def encontrar(self, _root, _buzon): return "hilo-1"
+            def estado(self, _sid): return {"estado": "inactiva", "desde": ""}
+            def enviar(self, sid, texto):
+                enviados.append((sid, texto))
+                return True
+
+        enviados = []
+        with unittest.mock.patch.object(despertar, "esperar_arranque", return_value=True):
+            despertar.despertar(root, "PM-humo", crear=lambda h, r: Doble())
+        self.assertEqual([sid for sid, _ in enviados], ["hilo-1"])
         with open(os.path.join(root, ".wakes.log"), encoding="utf-8") as f:
             self.assertIn("woke hilo-1", f.read())
-        self.assertIn("nothing new unread", primera)
 
-    def test_run_cola_rancia_entrega_sin_esperar_espera_larga(self):
-        """COLA-RANCIA: item viejo no bloquea; run entrega sin dormir codex_wait_s."""
+    def test_puerto_cola_rancia_entrega_sin_esperar(self):
+        """COLA-RANCIA: el adapter informa inactiva y el nucleo entrega."""
         import time as _t
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        root = os.path.join(tmp.name, "inbox")
-        os.makedirs(root)
-        import pm_sessions
-        with pm_sessions.locked(root):
-            pm_sessions.save(root, {"PM-humo": {"harness": "codex", "id": "hilo-1"}})
-        inbox.send(root, "PM-humo", "PO", "[encargo] humo")
+        root = self._prepara(tmp.name)
         rancio_ms = int(_t.time() * 1000) - 2 * 900 * 1000
-        db = sqlite3.connect(os.path.join(tmp.name, "queue_1.sqlite"))
+        db = sqlite3.connect(os.path.join(root, "queue_1.sqlite"))
         db.execute("create table queued_items (id text primary key, thread_id text,"
                    " payload_json text, queue_order integer, created_at_ms integer,"
                    " updated_at_ms integer)")
@@ -310,71 +344,43 @@ class TrioTest(unittest.TestCase):
         db.commit()
         db.close()
         previo = os.environ.get("CODEX_HOME")
-        os.environ["CODEX_HOME"] = tmp.name
+        os.environ["CODEX_HOME"] = root
         self.addCleanup(lambda: os.environ.pop("CODEX_HOME", None) if previo is None
                         else os.environ.__setitem__("CODEX_HOME", previo))
         entregados = []
-        antes_e, antes_a = wake_codex.entregar_aviso, wake_codex.turno_arranco
-        wake_codex.entregar_aviso = lambda r, p, s, t: entregados.append((s, t)) or True
-        wake_codex.turno_arranco = lambda *a, **k: True
+        original, original_wake = wake_codex._entregar_aviso, codex_mod._wake
+        wake_codex._entregar_aviso = lambda *a, **k: entregados.append(a) or True
+        codex_mod._wake = lambda: wake_codex
         try:
-            import unittest.mock as _mock
-            with _mock.patch("time.sleep",
-                             side_effect=AssertionError("no debe dormir ante cola rancia")):
-                resultado = wake_codex.run(root, "PM-humo")
+            with unittest.mock.patch.object(despertar, "esperar_arranque",
+                                            return_value=True), \
+                    unittest.mock.patch("time.sleep",
+                                        side_effect=AssertionError("no debe dormir")):
+                despertar.despertar(root, "PM-humo",
+                                    crear=lambda h, r: codex_mod.crear(r, home=root))
         finally:
-            wake_codex.entregar_aviso, wake_codex.turno_arranco = antes_e, antes_a
+            wake_codex._entregar_aviso = original
+            codex_mod._wake = original_wake
         self.assertEqual(len(entregados), 1)
-        self.assertIn("nothing new unread", resultado)
 
-    def test_run_sin_arranque_un_solo_intento_sin_woke_en_falso(self):
-        """COLA-RANCIA (rework b): runner que no produce turno -> un solo intento y nunca «woke»."""
+    def test_puerto_sin_arranque_no_escribe_woke_en_falso(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        root = os.path.join(tmp.name, "inbox")
-        os.makedirs(root)
-        import pm_sessions
-        with pm_sessions.locked(root):
-            pm_sessions.save(root, {"PM-humo": {"harness": "codex", "id": "hilo-1"}})
-        inbox.send(root, "PM-humo", "PO", "[encargo] humo")
-        llamadas = []
-        antes_e, antes_o, antes_a = (wake_codex.entregar_aviso, wake_codex.sesion_ocupada,
-                                     wake_codex.turno_arranco)
-        wake_codex.entregar_aviso = lambda *a, **k: llamadas.append(a) or True
-        wake_codex.sesion_ocupada = lambda *a, **k: False
-        wake_codex.turno_arranco = lambda *a, **k: False
+        root = self._prepara(tmp.name)
+        original, original_wake = wake_codex._entregar_aviso, codex_mod._wake
+        wake_codex._entregar_aviso = lambda *a, **k: True
+        codex_mod._wake = lambda: wake_codex
         try:
-            resultado = wake_codex.run(root, "PM-humo")
+            with unittest.mock.patch.object(despertar, "esperar_arranque", return_value=False):
+                despertar.despertar(root, "PM-humo",
+                                    crear=lambda h, r: codex_mod.crear(r, home=root))
         finally:
-            (wake_codex.entregar_aviso, wake_codex.sesion_ocupada,
-             wake_codex.turno_arranco) = antes_e, antes_o, antes_a
-        self.assertEqual(len(llamadas), 1)  # un solo intento, sin reintento
-        self.assertEqual(resultado, "wake not sent; mail remains unread")
+            wake_codex._entregar_aviso = original
+            codex_mod._wake = original_wake
         with open(os.path.join(root, ".wakes.log"), encoding="utf-8") as f:
             log = f.read()
-        self.assertIn("wake not started for hilo-1", log)
-        self.assertNotIn("retrying", log)
+        self.assertIn("no-arranco hilo-1", log)
         self.assertNotIn("woke hilo-1", log)
-
-    def test_run_registra_wake_not_sent_si_no_arranca(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        root = os.path.join(tmp.name, "inbox")
-        os.makedirs(root)
-        import pm_sessions
-        with pm_sessions.locked(root):
-            pm_sessions.save(root, {"PM-humo": {"harness": "codex", "id": "hilo-1"}})
-        inbox.send(root, "PM-humo", "PO", "[encargo] encargo")
-        antes_e, antes_o = wake_codex.entregar_aviso, wake_codex.sesion_ocupada
-        wake_codex.entregar_aviso = lambda *args, **kwargs: False
-        wake_codex.sesion_ocupada = lambda *args, **kwargs: False
-        try:
-            resultado = wake_codex.run(root, "PM-humo")
-        finally:
-            wake_codex.entregar_aviso, wake_codex.sesion_ocupada = antes_e, antes_o
-        self.assertEqual(resultado, "wake not sent; mail remains unread")
-        with open(os.path.join(root, ".wakes.log"), encoding="utf-8") as f:
-            self.assertIn("wake not started", f.read())
 
 
 if __name__ == "__main__":
