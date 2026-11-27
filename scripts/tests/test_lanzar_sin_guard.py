@@ -1,7 +1,7 @@
 """LANZAR-SIN-GUARD (dueño 2026-11-24, candado mínimo separado de GUARD-CODEX).
 
 El lanzador rechaza lanzar devs en un harness sin la capacidad GUARD, antes
-de crear el worktree; con GUARD declarado (opencode, falso con GUARD) el
+de crear el worktree; con GUARD declarado (opencode, ficticio con GUARD) el
 lanzamiento sigue igual. Sin variable ni opción para saltarlo.
 """
 import glob
@@ -26,11 +26,11 @@ import test_lanzar  # noqa: E402
 puerto = lanzar.puerto
 
 
-def _cargar_falso_sin_guard(real_cargar):
-    """El adapter falso con GUARD pendiente (lo que declara codex/claude hoy)."""
+def _cargar_ficticio_sin_guard(real_cargar):
+    """El adapter ficticio con GUARD pendiente (lo que declara codex/claude hoy)."""
     def cargar(dir_adapters, nombre):
         mod = real_cargar(dir_adapters, nombre)
-        if nombre == "falso":
+        if nombre == "ficticio":
             matriz = dict(mod.MATRIZ)
             matriz[puerto.GUARD] = {"estado": "pendiente", "ticket": "GUARD-CODEX"}
             mod.MATRIZ = matriz
@@ -46,10 +46,10 @@ class LanzarSinGuardTest(unittest.TestCase):
 
     def _sin_guard(self):
         return mock.patch.object(lanzar.puerto, "cargar",
-                                 side_effect=_cargar_falso_sin_guard(puerto.cargar))
+                                 side_effect=_cargar_ficticio_sin_guard(puerto.cargar))
 
     def test_falso_sin_guard_se_rechaza_antes_del_worktree(self):
-        self.enqueue(self.root, "PM-calidad", "CAL-99", self._prompt(), harness="falso")
+        self.enqueue(self.root, "PM-calidad", "CAL-99", self._prompt(), harness="ficticio")
         runner = mock.Mock(return_value=("", "", 0))
         with self._sin_guard():
             self.assertIsNone(lanzar.try_launch_one(self.root, runner=runner, db_path=self.db))
@@ -67,7 +67,7 @@ class LanzarSinGuardTest(unittest.TestCase):
         self.assertTrue(any("GUARD-CODEX" in a for a in avisos), avisos)
 
     def test_falso_con_guard_sigue_lanzando(self):
-        self.enqueue(self.root, "PM-calidad", "CAL-99", self._prompt(), harness="falso")
+        self.enqueue(self.root, "PM-calidad", "CAL-99", self._prompt(), harness="ficticio")
         lanzar.try_launch_one(self.root, db_path=self.db)
         (claim,) = glob.glob(os.path.join(self.root, ".lanzar", "*.json.claim"))
         with open(claim, encoding="utf-8") as f:

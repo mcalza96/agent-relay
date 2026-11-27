@@ -1,7 +1,7 @@
 """Candados del borrado de sesiones en el reap (vigilar.reap_borrados).
 
 Migrado de `wake.reap_borrados` al núcleo `vigilar.py` con doble del puerto
-(`adapters/falso/harness.py`): mismos asserts, contra la política del núcleo.
+(`adapters/ficticio/harness.py`): mismos asserts, contra la política del núcleo.
 Nada toca la base real ni procesos.
 """
 import importlib.util
@@ -23,9 +23,9 @@ import vigilar  # noqa: E402
 import wake  # noqa: E402  (find_all_sessions: no es vigilancia)
 
 
-def _cargar_falso():
+def _cargar_ficticio():
     spec = importlib.util.spec_from_file_location(
-        "puerto_falso_reap_borrados", os.path.join(ADAPTERS, "falso", "harness.py"))
+        "puerto_ficticio_reap_borrados", os.path.join(ADAPTERS, "ficticio", "harness.py"))
     mod = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = mod
     spec.loader.exec_module(mod)
@@ -44,8 +44,8 @@ class BorradosTest(unittest.TestCase):
         for box in ("PO", "claude", "PM-a", "PM-b", "PM-z"):
             with open(os.path.join(self.root, box + ".md"), "w") as f:
                 f.write("# " + box + "\n")
-        falso = _cargar_falso()
-        self.h = falso.crear(self.root)
+        ficticio = _cargar_ficticio()
+        self.h = ficticio.crear(self.root)
         self.base = umbrales.ahora_ms()
         self.viejo = self.base + 2 * 3600_000
 

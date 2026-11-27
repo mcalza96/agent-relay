@@ -94,7 +94,7 @@ FOTO_PENDIENTES = {
     ("codex", harness.GUARD): "GUARD-CODEX",
     ("opencode", harness.GUARD): "GUARD-PUERTO",
     **{(nombre, cap): "HARNESS-MATRIZ-F2"
-       for nombre in ("claude", "codex", "falso", "opencode") for cap in _NUEVAS},
+       for nombre in ("claude", "codex", "ficticio", "opencode") for cap in _NUEVAS},
     **{("claude", cap): "PARIDAD-CLAUDE" for cap in _PROMOVIDAS_CAP},
 }
 # Decisión del dueño 2026-11-25 (M-1825, enmienda M-1827): `codex exec` corre
@@ -144,7 +144,7 @@ class AsertoresHeredadosTest(unittest.TestCase):
     def test_asertores_originales_se_conservan(self):
         adapters = ADAPTERS
         self.assertEqual(harness.adaptadores(adapters),
-                         ["claude", "codex", "falso", "opencode"])
+                         ["claude", "codex", "ficticio", "opencode"])
         for nombre in harness.adaptadores(adapters):
             mod = harness.cargar(adapters, nombre)
             matriz = harness.validar_matriz(mod, nombre)
@@ -159,7 +159,7 @@ class AsertoresHeredadosTest(unittest.TestCase):
 
 
 def _modulo(registro):
-    """Adapter falso con la matriz completa y un registro sobrescrito."""
+    """Adapter ficticio con la matriz completa y un registro sobrescrito."""
     m = {cap: {"estado": "verificado", "fecha": "2026-11-22",
                "evidencia": "scripts/tests/test_harness_contrato.py::test"}
          for cap in harness.CONOCIDAS}
@@ -170,7 +170,7 @@ def _modulo(registro):
 class MatrizTotalTest(unittest.TestCase):
     def test_matriz_total_y_pendientes_con_ticket(self):
         self.assertEqual(harness.adaptadores(ADAPTERS),
-                         ["claude", "codex", "falso", "opencode"])
+                         ["claude", "codex", "ficticio", "opencode"])
         for nombre in harness.adaptadores(ADAPTERS):
             mod = harness.cargar(ADAPTERS, nombre)
             matriz = harness.validar_matriz(mod, nombre)
@@ -312,7 +312,7 @@ class CliTest(unittest.TestCase):
             rc = harness.main(["matriz"])
         texto = out.getvalue()
         self.assertEqual(rc, 0)
-        self.assertIn("capacidad | claude | codex | falso | opencode", texto)
+        self.assertIn("capacidad | claude | codex | ficticio | opencode", texto)
         self.assertIn("no-soporta", texto)
         self.assertIn("pendiente GUARD-PUERTO", texto)
         self.assertIn("pendiente HARNESS-MATRIZ-F2", texto)
@@ -340,7 +340,7 @@ class CliTest(unittest.TestCase):
 
     def test_verificar_rechaza_adapter_sin_binario(self):
         with self.assertRaisesRegex(ValueError, "no tiene humo real"):
-            harness.verificar("falso", ADAPTERS, correr=lambda cmd: _RESPUESTA,
+            harness.verificar("ficticio", ADAPTERS, correr=lambda cmd: _RESPUESTA,
                               humo=lambda *a, **kw: {})
 
 

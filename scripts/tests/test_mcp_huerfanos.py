@@ -25,13 +25,14 @@ import vigilar  # noqa: E402
 from integracion import integracion  # noqa: E402
 from dw import nucleo as dw_nucleo  # noqa: E402
 from dw import cierre as dw_cierre  # noqa: E402
+from doble_ficticio import con_controles
 
 
 def _cargar_falso():
     spec = importlib.util.spec_from_file_location(
-        "puerto_falso_huerfanos", os.path.join(ADAPTERS, "falso", "harness.py"))
+        "puerto_ficticio_huerfanos", os.path.join(ADAPTERS, "ficticio", "harness.py"))
     mod = importlib.util.module_from_spec(spec)
-    sys.modules["puerto_falso_huerfanos"] = mod
+    sys.modules[spec.name] = mod
     spec.loader.exec_module(mod)
     return mod
 
@@ -120,7 +121,7 @@ class DeteccionLimpiaTest(unittest.TestCase):
             with open(os.path.join(self.root, box + ".md"), "w") as f:
                 f.write("# " + box + "\n")
         self.falso = _cargar_falso()
-        self.h = self.falso.crear(self.root)
+        self.h = con_controles(self.falso).crear(self.root)
         self.llamadas = []
 
         def _espia(directorio, **kw):
@@ -227,7 +228,7 @@ class CandadosNucleoTest(unittest.TestCase):
                                  f"{fn.__name__} nombra {palabra}")
 
     def test_liberar_declarada_en_cada_adapter(self):
-        for nombre in ("falso", "opencode", "claude", "codex"):
+        for nombre in ("ficticio", "opencode", "claude", "codex"):
             mod = puerto.cargar(ADAPTERS, nombre)
             estado = mod.MATRIZ[puerto.LIBERAR]["estado"]
             self.assertIn(estado, ("verificado", "no-soporta"),
