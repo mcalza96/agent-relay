@@ -1,17 +1,11 @@
 """Candados DESPERTAR-SIN-SESION: el despertar sin sesion no arranca Python.
 
-- Rojo sin el fix: una escritura en el `.md` de un buzon sin sesion
-  registrada lanza un proceso; con el fix, `wake` en `inbox.js` decide con
-  `debeDespertar` (sesion en `.pm-sessions.json` + no-leidos en el `.md`)
-  antes de `spawn` y no hay proceso (doble de `spawn`).
-- Un buzon con sesion registrada y un no-leido sigue lanzando el despertar.
+- `despertar.debe_despertar` decide con sesion en `.pm-sessions.json` +
+  no-leidos en el `.md` (el watcher JS se borro con DESPERTAR-POR-EVENTO).
 - La fila `despertar` del jsonl trae el `buzon` para atribuir por buzon.
-- La regla es unica: `debeDespertar` (JS) y `despertar.debe_despertar`
-  (Python) coinciden en los mismos fixtures.
 """
 import json
 import os
-import re
 import sys
 import tempfile
 import unittest
@@ -23,42 +17,6 @@ import costo_fondo  # noqa: E402
 import despertar  # noqa: E402
 import inbox  # noqa: E402
 import pm_sessions  # noqa: E402
-
-RAIZ = os.path.dirname(os.path.dirname(HERE))
-INBOX_JS = os.path.join(RAIZ, "adapters", "opencode", "inbox.js")
-
-
-def _lee_js():
-    with open(INBOX_JS, encoding="utf-8") as f:
-        return f.read()
-
-
-def _debe_despertar_js(root, nombre):
-    """Espejo en Python del `debeDespertar` de inbox.js, paso a paso.
-
-    Si el JS cambia, este espejo se actualiza con el y el test de
-    coincidencia vuelve a fijar que ambas reglas dan lo mismo.
-    """
-    import unicodedata
-    plano = "".join(c for c in unicodedata.normalize("NFD", nombre)
-                    if unicodedata.category(c) != "Mn")
-    try:
-        with open(os.path.join(root, ".pm-sessions.json"), encoding="utf-8") as f:
-            registros = json.load(f)
-    except (OSError, ValueError):
-        return False
-    entrada = registros.get(plano) if isinstance(registros, dict) else None
-    sid = entrada if isinstance(entrada, str) else (
-        entrada.get("id") if isinstance(entrada, dict) else None)
-    if not sid:
-        return False
-    try:
-        with open(os.path.join(root, f"{plano}.md"), encoding="utf-8") as f:
-            texto = f.read()
-    except OSError:
-        return False
-    return re.search(r"\|\s*unread\s*\|", texto) is not None
-
 
 class Base(unittest.TestCase):
     def setUp(self):
@@ -142,65 +100,6 @@ class FilaBuzonTest(Base):
         self.assertNotIn("buzon", filas[0])
 
 
-class JsChokepointTest(unittest.TestCase):
-    def test_wake_no_lanza_sin_sesion_ni_sin_no_leidos(self):
-        """Rojo sin el fix: `wake` hacia `spawn` sin mirar sesion ni no-leidos."""
-        src = _lee_js()
-        self.assertIn("debeDespertar", src)
-        i_guard = src.find("debeDespertar(root(), m[1])")
-        self.assertGreater(i_guard, 0, "wake no usa debeDespertar antes de lanzar")
-        i_spawn = src.find("relayCmdPara(PROJECT, RELAY, \"despertar\"",
-                           src.find("function wake("))
-        self.assertGreater(i_spawn, 0)
-        self.assertLess(i_guard, i_spawn)
-
-    def test_con_sesion_y_no_leido_sigue_despertando(self):
-        """El camino a la marca sigue abierto cuando hay que despertar."""
-        src = _lee_js()
-        cuerpo = src[src.find("function wake("):src.find("function run(")]
-        self.assertIn("marcarCorreo(root(), m[1])", cuerpo)
-        self.assertNotIn("spawn(", cuerpo)
-
-    def test_js_lee_sesion_y_no_leidos(self):
-        src = _lee_js()
-        i_def = src.find("function debeDespertar(")
-        self.assertGreaterEqual(i_def, 0)
-        cuerpo = src[i_def:src.find("function wake(")]
-        self.assertIn(".pm-sessions.json", cuerpo)
-        self.assertIn("unread", cuerpo)
-
-
-class ReglaUnicaTest(Base):
-    def test_js_y_python_coinciden(self):
-        casos = []
-        # sin registro, con y sin .md
-        self._escribe_md("PM-nadie", "nada")
-        casos.append("PM-nadie")
-        # con sesion + no-leido
-        self._registra("PM-a")
-        inbox.send(self.root, "PM-a", "PO", "[encargo] M-1 haz X")
-        casos.append("PM-a")
-        # con sesion, todo leido
-        self._registra("PM-b")
-        inbox.send(self.root, "PM-b", "PO", "[encargo] M-2 haz Y")
-        inbox.ack(self.root, "PM-b",
-                  [m.id for m in inbox.messages(self.root, "PM-b")])
-        casos.append("PM-b")
-        # plana legada + no-leido
-        with pm_sessions.locked(self.root):
-            records = pm_sessions.registry(self.root)
-            records["PM-p"] = "ses-plana"
-            pm_sessions.save(self.root, records)
-        inbox.send(self.root, "PM-p", "PO", "[encargo] M-3 haz Z")
-        casos.append("PM-p")
-        # sesion sin .md
-        self._registra("PM-fantasma")
-        casos.append("PM-fantasma")
-        for buzon in casos:
-            with self.subTest(buzon=buzon):
-                self.assertEqual(despertar.debe_despertar(self.root, buzon),
-                                 _debe_despertar_js(self.root, buzon),
-                                 f"JS y Python discrepan en {buzon}")
 
 
 if __name__ == "__main__":
