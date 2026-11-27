@@ -135,11 +135,11 @@ class CuotaAgotadaTest(unittest.TestCase):
         inbox.send(self.root, "PM-a", "PO", "[encargo] M-2 haz Y")
 
         modulo = self.codex_mod._wake()
-        original_bin, original_home = modulo.codex_bin, modulo.codex_home
-        self.addCleanup(setattr, modulo, "codex_bin", original_bin)
-        self.addCleanup(setattr, modulo, "codex_home", original_home)
-        modulo.codex_bin = lambda: "/falso/codex"
-        modulo.codex_home = lambda: self.home
+        original_bin, original_home = modulo._codex_bin, modulo._codex_home
+        self.addCleanup(setattr, modulo, "_codex_bin", original_bin)
+        self.addCleanup(setattr, modulo, "_codex_home", original_home)
+        modulo._codex_bin = lambda: "/falso/codex"
+        modulo._codex_home = lambda: self.home
 
         corridos = []
 
@@ -260,6 +260,40 @@ class CuotaAgotadaTest(unittest.TestCase):
         self.assertEqual(len(pedidos), 1)
         self.assertEqual(pedidos[0]["cuota_reencolado"], "ped-vivo")
         self.assertEqual(wake_nucleo.reanudar_cuota(self.root, "codex", hasta), [])
+    # -- candado 7 (FRONTERA-CERO-PUERTO) ---------------------------------
+    def test_el_nucleo_decide_saltar_y_pausar_el_adapter_solo_informa(self):
+        """El adapter entrega la hora y el CLI; saltar/atender los decide el nucleo."""
+        hasta = datetime.datetime.now(UTC) + datetime.timedelta(hours=1)
+        entregas = []
+        informes = []
+
+        def informar(salida):
+            informes.append(salida)
+            return hasta if "usage limit" in salida else None
+
+        # Sin marca: el nucleo entrega y el adapter informa el texto del proveedor.
+        self.assertTrue(wake_nucleo.enviar_con_cuota(
+            self.root, "PM-c", "codex", "sid-c", "aviso",
+            lambda sid, texto: entregas.append((sid, texto)) or True, informar))
+        self.assertEqual(entregas, [("sid-c", "aviso")])
+        self.assertEqual(informes, [])
+
+        # El adapter informa; el nucleo escribe la marca y no reintenta.
+        def falla():
+            raise RuntimeError("You've hit your usage limit")
+
+        self.assertFalse(wake_nucleo.enviar_con_cuota(
+            self.root, "PM-c", "codex", "sid-c", "aviso", lambda *_a: falla(), informar))
+        self.assertTrue(os.path.exists(wake_nucleo.ruta_cuota(self.root, "codex")))
+        self.assertEqual(len(informes), 1)
+
+        # Con marca vigente: el nucleo salta SIN llamar al adapter.
+        antes = len(entregas)
+        self.assertFalse(wake_nucleo.enviar_con_cuota(
+            self.root, "PM-c", "codex", "sid-c", "aviso",
+            lambda *_a: entregas.append("no debio correr"), informar))
+        self.assertEqual(len(entregas), antes)
+        self.assertIn("cuota codex agotada", self.wakes())
 
 
 if __name__ == "__main__":
