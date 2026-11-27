@@ -171,7 +171,7 @@ class PanelMaquina:
 
 
 def _prs_en_espera(gestion: str) -> int:
-    """Recibos `delivered` con `pr`; `closed` ya se integró y no cuenta."""
+    """Recibos `inbox/.lanzar/*.delivery`; `closed` ya se integró."""
     total = 0
     patron = os.path.join(gestion, "inbox", ".lanzar", "*.delivery")
     for path in glob.glob(patron):
@@ -194,16 +194,14 @@ def _resumen(detalle: dict) -> dict:
     foto = detalle["foto"]
     carga = foto["ahora"]["carga"]
     return {
-        "nombre": detalle["nombre"],
-        "gestion": detalle["gestion"],
+        "nombre": detalle["nombre"], "gestion": detalle["gestion"],
         "devs": carga["devs"],
         # El proyecto cuenta `corriendo`; AHORA muestra el `suites` de carga.
         "suites": carga.get("suites_cola", carga["suites"]),
         "atascos": sum(len(v) for v in foto["ahora"]["atascos"].values()
                        if isinstance(v, list)),
         "prs_espera": _prs_en_espera(detalle["gestion"]),
-        "merges_hoy": foto["ventanas"]["hoy"]["flujo"]["merges"],
-    }
+        "merges_hoy": foto["ventanas"]["hoy"]["flujo"]["merges"], }
 
 
 def _roles(detalle: dict) -> dict:
@@ -477,15 +475,14 @@ def _bloque_en_curso(foto, modo=None) -> list[str]:
     filas = []
     for r in foto["ahora"]["en_curso"]:
         fase = r["etapa"]
+        marca = ""
         if fase == "devuelta":
             marca = estilo.marca("malo", modo=modo)
         elif fase == "gate cola" and (r["minutos"] or 0) * 60 > umbrales.POR_DEFECTO["gate_tope_s"]:
             marca = estilo.marca("regular", modo=modo)
         elif fase in ("buzón", "línea"):
-            clase = "buzon" if fase == "buzón" else "linea"
-            marca = estilo.marca(_nivel_atasco(r["minutos"], clase), modo=modo)
-        else:
-            marca = ""
+            marca = estilo.marca(_nivel_atasco(
+                r["minutos"], "buzon" if fase == "buzón" else "linea"), modo=modo)
         filas.append({"ticket": str(r["ticket"] or "—"),
                       "pr": "#" + str(r["pr"]) if r["pr"] else "—",
                       "pm": str(r["pm"] or "—"),
@@ -537,8 +534,7 @@ def render(foto: dict, ancho: int = 120, *, nombre: str = "gestion",
     abiertas = foto["ahora"].get("en_curso") or []
     bloques = (_bloque_flujo(foto, modo), _bloque_gate(foto, modo),
                _bloque_devs(foto, modo), _bloque_fondo(foto, modo))
-    if not abiertas:
-        bloques += (_bloque_atascos(foto, modo),)
+    if not abiertas: bloques += (_bloque_atascos(foto, modo),)
     pie = _pie(foto, nombre, cada, foto.get("costo", {}).get("cpu_ms"), modo)
     lineas = [_cortar(x, ancho, modo=modo) for x in _ahora(foto, modo)]
     if abiertas:
@@ -700,8 +696,7 @@ def _bloque_roles(foto: dict, ancho: int, modo=None, seleccion=0,
                 "barra": barra,
                 "caché": "ciego" if ciego else _pct_token(next(
                     (f["hoy"]["cache_pct"] for f in detalle_filas if not f.get("ciego")), None)),
-                "USD hoy": usd(detalle_filas),
-            })
+                "USD hoy": usd(detalle_filas), })
             if i == abierta:
                 for f in detalle_filas:
                     tabla_filas.append({
@@ -709,8 +704,7 @@ def _bloque_roles(foto: dict, ancho: int, modo=None, seleccion=0,
                         "detalle": f"{f.get('harness') or '—'} · {f.get('modelo') or '—'}",
                         "1h": _n(f["1h"]["tokens"]), "hoy": _n(f["hoy"]["tokens"]),
                         "caché": _pct_token(f["hoy"]["cache_pct"]),
-                        "USD hoy": usd([f]),
-                    })
+                        "USD hoy": usd([f]), })
             i += 1
         lineas += [_cortar(x, ancho, modo=modo) for x in estilo.tabla(
             cols, tabla_filas, ancho, separador=" ", modo=modo)]
