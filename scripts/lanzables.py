@@ -19,6 +19,7 @@ import glob
 import json
 import os
 import re
+import subprocess
 
 import pm_sessions
 import umbrales
@@ -33,7 +34,8 @@ def _archivos_ticket(gestion: str, ticket: str) -> tuple[bool, set[str]]:
     """(encontrado, rutas en backticks de la seccion Files del ticket).
 
     Sin archivos declarados = conjunto vacio (no se adivina). NO se infiere nada
-    de la prosa: solo backticks con `/` dentro de `## Files`.
+    de la prosa: solo backticks con `/` dentro de `## Files`, más el que abre
+    un ítem (p. ej. `.scrum.toml`): un archivo de la raíz no tiene `/` (M-4268, M-4277).
     """
     rutas = sorted(glob.glob(os.path.join(gestion, "epic-*", "tickets", ticket + ".md")))
     if not rutas:
@@ -51,10 +53,24 @@ def _archivos_ticket(gestion: str, ticket: str) -> tuple[bool, set[str]]:
         if dentro and re.match(r"##\s+", linea):
             break
         if dentro:
+            primero = re.match(r"\s*[-*]\s+`([^`\s]+)`", linea)
             for m in re.findall(r"`([^`]+)`", linea):
-                if "/" in m:
+                if "/" in m or (primero and m == primero.group(1)):
                     archivos.add(m.strip())
     return True, archivos
+
+
+def _diff_linea(linea: dict) -> set[str]:
+    """Archivos que la rama de la línea cambió contra origin/main (vacío si git falla)."""
+    if not linea.get("project"):
+        return set()
+    try:
+        r = subprocess.run(["git", "-C", linea["project"], "diff", "--name-only",
+                            "--no-renames", f"origin/main...{linea['branch']}"],
+                           capture_output=True, text=True, timeout=20)
+    except (OSError, KeyError, subprocess.SubprocessError):
+        return set()
+    return {l for l in r.stdout.splitlines() if l.strip()} if r.returncode == 0 else set()
 
 
 def _topes_de(gestion: str) -> tuple[str, dict[str, int]]:
@@ -221,6 +237,14 @@ def _evaluar_con_indice(gestion: str, indice) -> list[dict]:
                 continue
             for archivo in _archivos_ticket(gestion, t)[1]:
                 solape.setdefault(archivo, {}).setdefault(nombre, set()).add(t)
+    # SOLAPE-DESDE-DIFF: lo que la línea ya cambió cuenta aunque ningún Files lo
+    # declare (sin ticket que esperar: el archivo decide la línea); los Files de
+    # arriba son solo la pista de lo que aún no parte.
+    for ln in lineas_abiertas:
+        nombre = ln.get("linea")
+        if nombre in duenos:
+            for archivo in _diff_linea(ln):
+                solape.setdefault(archivo, {}).setdefault(nombre, set())
     integrados = {nombre: _integrados_en_linea(root, por_ticket, [nombre], indice)
                   for nombre in duenos}
 

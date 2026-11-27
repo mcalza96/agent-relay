@@ -18,19 +18,24 @@ import re
 import subprocess
 import sys
 
-TEST_PATH = re.compile(r"(^|/)(tests?/|__tests__/)|(^|/)test_[^/]*$|[._-](test|spec)\.[^/.]+$|_test\.[^/.]+$")
+from dw import contrato
+
 ASSERTION = re.compile(r"\b(assert\w*|expect)\s*[.(]|\.should\b|\bassert\s")
 
 
-def _borrados_en_diff(diff: str, ref: str) -> list[tuple[str, str, str]]:
-    """(ref, path, line) por cada línea de aserción que el diff elimina de un test."""
+def _borrados_en_diff(diff: str, ref: str, repo: str) -> list[tuple[str, str, str]]:
+    """(ref, path, line) por cada línea de aserción que el diff elimina de un test.
+
+    ROJO-POR-CONTRATO: «qué es un test» lo decide el mismo `tests_glob` que
+    usa `dw.rojo`: un archivo que uno trata como test, el otro también.
+    """
     out = []
     path = None
     for line in diff.splitlines():
         if line.startswith("diff --git "):
             path = line.split(" a/", 1)[-1].split(" b/", 1)[0]
         elif line.startswith("-") and not line.startswith("---") and path and \
-                TEST_PATH.search(path) and ASSERTION.search(line):
+                contrato.es_test(repo, path) and ASSERTION.search(line):
             out.append((ref, path, line[1:].strip()))
     return out
 
@@ -44,7 +49,7 @@ def removed(repo: str, shas: list[str]) -> list[tuple[str, str, str]]:
                                   capture_output=True, text=True, timeout=30).stdout
         except (OSError, subprocess.SubprocessError):
             continue
-        out.extend(_borrados_en_diff(diff, sha))
+        out.extend(_borrados_en_diff(diff, sha, repo))
     return out
 
 
@@ -60,7 +65,7 @@ def removed_net(repo: str, base: str, head: str) -> list[tuple[str, str, str]]:
                               capture_output=True, text=True, timeout=30).stdout
     except (OSError, subprocess.SubprocessError):
         return []
-    return _borrados_en_diff(diff, head)
+    return _borrados_en_diff(diff, head, repo)
 
 
 def summary(found: list[tuple[str, str, str]], files: int = 3) -> str:

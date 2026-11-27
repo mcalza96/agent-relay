@@ -13,8 +13,8 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from dw import contrato  # noqa: E402
 from dw import gate as dw_gate  # noqa: E402
-from dw import rojo as dw_rojo  # noqa: E402
 
 GATE = "python3 -m unittest discover -s scripts/tests"
 
@@ -52,10 +52,10 @@ class ComandoIncrementalTest(unittest.TestCase):
 
 class ArgvRojoTest(unittest.TestCase):
     def test_rojo_no_pasa_init_al_unittest(self):
-        # Herencia en el llamador: rojo.py no se toca. El rojo sin fix de una
-        # PR que toca tests/__init__.py + un test corre solo ese test.
+        # ROJO-POR-CONTRATO: el comando lo arma el contrato; rojo.py no nombra
+        # lenguaje. El filtro de `__init__` sigue en el chokepoint del gate.
         with patch("gestion.gate", return_value=GATE):
-            comando, extra, corridos = dw_rojo._argv_rojo(
+            comando, extra, corridos = contrato.comando_rojo(
                 "proyecto", ["scripts/tests/__init__.py", "scripts/tests/test_x.py"])
         self.assertEqual(comando, "python3 -m unittest test_x")
         self.assertNotIn("__init__", comando)
@@ -63,7 +63,7 @@ class ArgvRojoTest(unittest.TestCase):
 
     def test_rojo_solo_init_no_pasa_init(self):
         with patch("gestion.gate", return_value=GATE):
-            comando, extra, corridos = dw_rojo._argv_rojo(
+            comando, extra, corridos = contrato.comando_rojo(
                 "proyecto", ["scripts/tests/__init__.py"])
         self.assertEqual(comando, "python3 -m unittest")
         self.assertNotIn("__init__", comando)
