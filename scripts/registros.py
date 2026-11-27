@@ -144,6 +144,52 @@ def sello_linea(linea: str) -> float | None:
     return None
 
 
+def sello_fila(nombre: str, fila: dict) -> float | None:
+    """Sello de una fila jsonl con el campo que el catálogo declara.
+
+    `gate-cola` y `aprobaciones` no traen un campo `ts` literal: su sello es
+    `encolado_ts` y `fecha` (:37 y :44). Lector y podador usan ESTA MISMA
+    función para que la ventana del cursor y el mes del archivo no se
+    contradigan. Las filas viejas de `metricas` se reconstruyen desde
+    `inicio + duracion_s`, sin leer el registro completo.
+    """
+    esp = REGISTROS[_catalogo(nombre)]
+    t = epoch(fila.get(esp.sello)) if esp.sello else None
+    if t is None and esp.sello:
+        inicio = epoch(fila.get("inicio"))
+        dur = fila.get("duracion_s")
+        if (inicio is not None and isinstance(dur, (int, float))
+                and not isinstance(dur, bool)):
+            t = inicio + dur
+    return t
+
+
+def sello_registro(nombre: str, linea: str) -> float | None:
+    """Sello de una línea cruda del registro `nombre`, jsonl o de texto."""
+    esp = REGISTROS[_catalogo(nombre)]
+    if esp.formato == "jsonl":
+        try:
+            fila = json.loads(linea)
+        except ValueError:
+            return None
+        return sello_fila(nombre, fila) if isinstance(fila, dict) else None
+    return sello_linea(linea)
+
+
+def mes(sello, ahora: datetime.datetime, path: str | None = None) -> str:
+    """Mes del sello en la zona de `ahora`; sin sello, el mtime de `path`.
+
+    El mes sale del sello de cada línea, que puede venir en UTC o en hora
+    local; `path` es solo el respaldo de los recibos que no traen sello.
+    """
+    ep = epoch(sello)
+    if ep is None and path is not None:
+        ep = os.path.getmtime(path)
+    if ep is None:
+        ep = ahora.timestamp()
+    return datetime.datetime.fromtimestamp(ep, ahora.tzinfo).strftime("%Y-%m")
+
+
 def _evento(nombre: str, esp: Especificacion, linea: str):
     """(evento normalizado, rota) de una línea completa."""
     if esp.formato == "jsonl":
@@ -154,17 +200,7 @@ def _evento(nombre: str, esp: Especificacion, linea: str):
         if not isinstance(fila, dict):
             return None, True
         evt = dict(fila)
-        t = epoch(fila.get(esp.sello)) if esp.sello else sello_linea(linea)
-        if t is None and esp.sello:
-            # Fila vieja: escrita antes de que el productor sellara el cierre.
-            # El instante se reconstruye desde el inicio y la duración, sin
-            # leer el registro completo ni reescribir la fila.
-            inicio = epoch(fila.get("inicio"))
-            dur = fila.get("duracion_s")
-            if (inicio is not None and isinstance(dur, (int, float))
-                    and not isinstance(dur, bool)):
-                t = inicio + dur
-        evt["t"] = t
+        evt["t"] = sello_fila(nombre, fila)
         evt["fuente"] = nombre
         return evt, False
     return {"t": sello_linea(linea), "fuente": nombre, "texto": linea}, False
