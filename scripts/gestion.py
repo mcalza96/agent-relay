@@ -71,23 +71,10 @@ def _nombres_config():
     return contrato.NOMBRES
 
 
-_RESERVA_AVISADA: set[str] = set()
-
-
-def _ruta_config(repo: str, nombre: str) -> str:
-    """Ruta de config; avisa una vez si se cae a `.scrum.toml` sin config."""
-    nombres = _nombres_config()
-    ruta = os.path.join(repo, nombre)
-    if (nombre != nombres[0] and os.path.isfile(ruta)
-            and not os.path.isfile(os.path.join(repo, nombres[0]))
-            and ruta not in _RESERVA_AVISADA):
-        _RESERVA_AVISADA.add(ruta)
-        print(f"[aviso] {nombres[0]} no existe; leyendo {nombre} ({ruta}). "
-              f"Migra la configuración a {nombres[0]}.", file=sys.stderr)
-    return ruta
-_KEY_RE = re.compile(r'^\s*gestion\s*=\s*["\']([^"\']+)["\']\s*(?:#.*)?$')
-_GATE_RE = re.compile(r"""^\s*gate\s*=\s*(?:"([^"]+)"|'([^']+)')\s*(?:#.*)?$""")
-_GATE_LISTA_RE = re.compile(r"""^\s*gate\s*=\s*\[([^\]]*)\]\s*(?:#.*)?$""")
+def _config(repo: str) -> dict:
+    """Config del proyecto leída por `contrato.leer` (tomllib, lector único)."""
+    from dw import contrato
+    return contrato.leer(repo)
 
 BINARIO = "relay.pyz"  # el binario vive en la raíz del proyecto (DIST-MODO)
 
@@ -101,23 +88,7 @@ def _from_env() -> str | None:
 
 
 def _from_file(repo: str) -> str | None:
-    for name in _nombres_config():
-        path = _ruta_config(repo, name)
-        try:
-            with open(path, encoding="utf-8") as f:
-                for line in f:
-                    m = _KEY_RE.match(line)
-                    if m:
-                        return m.group(1).strip()
-                    # también soporta gestion = gestion sin comillas (tolerante)
-                    m2 = re.match(r'^\s*gestion\s*=\s*([A-Za-z0-9._/-]+)\s*(?:#.*)?$', line)
-                    if m2:
-                        return m2.group(1).strip()
-        except FileNotFoundError:
-            continue
-        except OSError:
-            continue
-    return None
+    return _config(repo).get("gestion")
 
 
 def declarada(repo: str) -> str | None:
@@ -125,22 +96,9 @@ def declarada(repo: str) -> str | None:
     return _from_env() or _from_file(os.path.abspath(repo))
 
 
-def _valor(repo: str, clave: str) -> str | None:
-    """Valor tal cual de `clave = "..."` en .scrum.toml (comillas o desnudo), o None si no está."""
-    patron = re.compile(r"^\s*" + re.escape(clave)
-                        + r"""\s*=\s*(?:"([^"]+)"|'([^']+)'|([/]?[A-Za-z0-9._/-]+))\s*(?:#.*)?$""")
-    for name in _nombres_config():
-        try:
-            with open(_ruta_config(repo, name), encoding="utf-8") as f:
-                for line in f:
-                    m = patron.match(line)
-                    if m:
-                        valor = (m.group(1) or m.group(2) or m.group(3)).strip()
-                        if valor:
-                            return valor
-        except OSError:
-            continue
-    return None
+def _valor(repo: str, clave: str) -> str | list | None:
+    """Valor tal cual de `clave` en la config vigente (raíz o `[project]`), o None."""
+    return _config(repo).get(clave)
 
 
 def _relay_crudo(repo: str) -> str | None:
@@ -247,50 +205,16 @@ def preview_env(repo: str) -> list[str]:
     Sin la clave no se enlaza nada: la configuración del preview queda explícita por
     proyecto (dueño, 2026-11-13), porque localhost no implica DB local.
     """
-    rx = re.compile(r"""^\s*preview_env\s*=\s*\[([^\]]*)\]\s*(?:#.*)?$""")
-    for name in _nombres_config():
-        try:
-            with open(_ruta_config(repo, name), encoding="utf-8") as f:
-                for line in f:
-                    m = rx.match(line)
-                    if m:
-                        return re.findall(r"""["']([^"']+)["']""", m.group(1))
-        except OSError:
-            continue
-    return []
+    return _config(repo).get("preview_env") or []
 
 
-def gate(repo: str) -> str | None:
-    """Comando del gate del proyecto (`gate = "..."` en .scrum.toml) o None.
+def gate(repo: str) -> str | list | None:
+    """Comando del gate del proyecto o lista de fases, None si no está.
 
-    Acepta la clave en la raíz y bajo `[project]`, como gestion: el lector
-    ignora las secciones y solo exige `gate = "<comando>"` entre comillas.
-    Una lista (`gate = ["cmd1", "cmd2"]`) se devuelve como lista de fases.
+    Lo lee `contrato.leer` con tomllib: la clave vale en la raíz o bajo
+    `[project]`, y un TOML roto propaga su ValueError con la ruta.
     """
-    for name in _nombres_config():
-        path = _ruta_config(repo, name)
-        try:
-            with open(path, encoding="utf-8") as f:
-                for line in f:
-                    m = _GATE_RE.match(line)
-                    if m:
-                        comando = (m.group(1) or m.group(2)).strip()
-                        if comando:
-                            return comando
-                    ml = _GATE_LISTA_RE.match(line)
-                    if ml:
-                        fases = re.findall(r"""["']([^"']+)["']""", ml.group(1))
-                        if fases:
-                            return fases
-                    # también soporta gate = comando sin comillas (tolerante)
-                    m2 = re.match(r'^\s*gate\s*=\s*([A-Za-z0-9._/-]+)\s*(?:#.*)?$', line)
-                    if m2:
-                        return m2.group(1).strip()
-        except FileNotFoundError:
-            continue
-        except OSError:
-            continue
-    return None
+    return _config(repo).get("gate")
 
 
 def _es_repo(raiz: str) -> bool:
