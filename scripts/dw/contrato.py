@@ -104,6 +104,15 @@ def leer(proyecto):
     aunque el otro archivo traiga `[project]`. El aviso de reserva sale solo si
     no hay config y una sola vez por proceso.
     """
+    carpeta = os.path.join(proyecto, os.path.dirname(RUTA_CONFIG))
+    propio = os.path.basename(RUTA_CONFIG)
+    # CONFIG-HUERFANA (2026-11-26): `.agent-relay/config.toml` quedó sin leer tras
+    # el cambio de nombre y el buzón PO volvió en silencio al valor por defecto.
+    huerfanos = sorted(n for n in (os.listdir(carpeta) if os.path.isdir(carpeta) else ())
+                       if n.endswith(".toml") and n != propio)
+    if huerfanos:
+        raise ValueError(f"{carpeta}: {', '.join(huerfanos)} no se lee; "
+                         f"fusiónalo en {propio} y bórralo")
     leidos = {}
     for nombre in NOMBRES:
         camino = os.path.join(proyecto, nombre)
