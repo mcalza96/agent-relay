@@ -1,14 +1,8 @@
-"""Aislamiento del turno unico para toda la suite (SUITE-UNA-VEZ, dueño M-121/M-122):
-la suite completa la corre solo el gate, una vez por arbol. Sin la marca de
-hija (`TURNO_HIJO_ENV`) la suite no corre: `reclamar_turno` sale con codigo
-distinto de cero y el mensaje que enseña, antes de aislar nada. Con filtro
-(`-p`/`-k`) no se pide nada; la hija hereda la marca sin pedir turno. Lo que
-corre DENTRO de los tests usa el temporal y nunca espera un turno de la
-maquina.
-
-Comportamiento identico salvo el aislamiento: los tests que fijan su propio
-`GATE_COLA_TURNOS_DIR` con patch.dict lo siguen haciendo despues del import y
-no se ven afectados.
+"""Turno unico de la suite (SUITE-UNA-VEZ, dueño M-121/M-122): la corre solo el
+gate, una vez por arbol. Sin la marca `TURNO_HIJO_ENV`, `reclamar_turno_con_salida`
+sale duro con el mensaje que enseña. `-k` y pocos módulos son acotados; `-p` con
+patrón ancho es suite completa. Lo que corre dentro de los tests usa el temporal.
+Los tests que fijan su propio `GATE_COLA_TURNOS_DIR` siguen igual tras el import.
 """
 import atexit
 import os
@@ -259,21 +253,9 @@ def _resumen_globales():
 atexit.register(_resumen_tope)
 atexit.register(_resumen_globales)
 
-# SUITE-UNA-VEZ (dueño M-121/M-122): la suite completa la corre solo el
-# gate, una vez por arbol. Sin la marca de hija (`TURNO_HIJO_ENV`) no corre:
-# `reclamar_turno` sale con codigo distinto de cero y el mensaje que enseña
-# (como iterar con `-p`/`-k` o modulos afectados, y como encolar un
-# diagnostico). Con filtro no pide nada; la hija hereda sin pedir turno.
 import gate_cola as _turnos
 
-try:
-    _modo_turno, _espera_turno = _turnos.reclamar_turno(_sys.argv)
-except SystemExit as _salida:
-    # unittest discovery traga SystemExit en un `except:` pelado
-    # (loader.py `_find_test_path`) y seguiría corriendo la suite: salida
-    # dura del proceso, sin correr tests, con el mensaje en stderr.
-    _sys.stderr.write(str(_salida.code) + "\n")
-    os._exit(1)
+_modo_turno, _espera_turno = _turnos.reclamar_turno_con_salida(_sys.argv)
 
 _TURNOS_DIR = tempfile.mkdtemp(prefix="gate-cola-turnos-tests-")
 os.environ[_turnos.TURNOS_DIR_ENV] = _TURNOS_DIR
