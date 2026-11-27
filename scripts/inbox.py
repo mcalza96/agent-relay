@@ -7,6 +7,7 @@ ok, 1 flagged, 2 usage error.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import datetime
 import fcntl
 import glob
@@ -877,7 +878,7 @@ def resumen_wake(root: str, pm: str) -> str | None:
 def _despertar_falla(ultimo: str | None) -> bool:
     """La última línea del buzón en `.wakes.log` es un despertar que no entregó."""
     p = (ultimo or "").split()
-    return p[4:6] == ["wake", "failed"] or p[4:5] == ["skipped:"]
+    return p[4:6] == ["wake", "failed"] or p[4:5] in (["skipped:"], ["busy:"])
 
 
 def _min_desde(enviado: str, today: datetime.datetime) -> float:
@@ -1462,6 +1463,9 @@ def diagnostico(root: str, today: datetime.datetime | None = None,
 def check(root: str, max_hours: float, today: datetime.datetime | None = None) -> list[str]:
     today = today or datetime.datetime.now().astimezone()
     flags = []
+    with contextlib.suppress(Exception):  # DESPERTAR-PENDIENTE: best-effort, nunca rompe el check
+        import despertar
+        despertar.retomar_pendientes(root)
     for pm in mailboxes(root):
         seen = set()
         for m in messages(root, pm):
