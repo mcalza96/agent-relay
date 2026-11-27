@@ -119,6 +119,31 @@ class NoRepiteTest(unittest.TestCase):
                 parche.stop()
         return llamadas
 
+    def _correr_gate_verde(self):
+        """Un `gate()` sobre árbol verde: vuelve el SHA sin correr la suite."""
+        llamadas = []
+
+        def verificar(*_a, **_k):
+            llamadas.append(SHA)
+            raise AssertionError("no debe correr la suite")
+
+        parches = (
+            patch.object(dw_gate, "git", side_effect=self._git),
+            patch.object(dw_gate, "_commit", side_effect=lambda _p, s: s),
+            patch.object(dw_gate, "_carga_1m", return_value=0.0),
+            patch.object(dw_gate, "_verificar_gate", side_effect=verificar),
+            patch.object(dw_gate.sys, "stdout", new=io.StringIO()),
+        )
+        for parche in parches:
+            parche.start()
+        try:
+            vuelve = dw_gate.gate(str(self.proyecto), SHA, etapa="mergear")
+        finally:
+            for parche in reversed(parches):
+                parche.stop()
+        self.assertEqual(vuelve, SHA)
+        return llamadas
+
     # Candado 1 + candado extra (ecosistema falso, sin unittest como sujeto).
     def test_segundo_arbol_rojo_no_corre_la_suite(self):
         self.assertEqual(len(self._correr_gate()), 1)
@@ -200,6 +225,46 @@ class NoRepiteTest(unittest.TestCase):
         fila = self._reutilizado(TREE)
         self.assertEqual(fila["tests"], CONTEO_ACTUAL)
         self.assertNotIn("conteo", fila)
+
+    # Candado 1: el verde real posterior al rojo del PR 528 limpia el árbol.
+    def test_verde_posterior_al_rojo_no_repite_la_suite(self):
+        self._fila(sha=ORIGEN, tree=TREE, tests=CONTEO_VIEJO, fallos=NOMBRES,
+                   resultado="rojo", modo="completa")
+        self._fila(sha=SHA, tree=TREE, tests=CONTEO_VIEJO, fallos=[],
+                   resultado="ok", modo="completa", regate="flake de teardown resuelto")
+        (self.gitdir / "scrum-gate-verde").write_text(TREE + "\n", encoding="utf-8")
+        rojos_antes = [f for f in self.filas() if f.get("resultado") == "rojo"]
+        self.assertEqual(len(self._correr_gate_verde()), 0)
+        filas = self.filas()
+        self.assertEqual([f for f in filas if f.get("resultado") == "rojo"], rojos_antes)
+        self.assertFalse(any("origen" in f for f in filas))
+        self.assertEqual((filas[-1]["resultado"], filas[-1]["modo"]), ("cache", "completa"))
+
+    # Candado 2: el último resultado real manda, aunque antes hubiera un verde.
+    def test_ultimo_resultado_real_manda(self):
+        self._fila(sha=SHA, tree=TREE, tests=CONTEO_VIEJO, fallos=[],
+                   resultado="ok", modo="completa")
+        rojo = self._fila(sha=ORIGEN, tree=TREE, tests=CONTEO_VIEJO, fallos=NOMBRES,
+                          resultado="rojo", modo="completa")
+        self.assertEqual(dw_repite.rojo_por_arbol(self.filas(), TREE), rojo)
+
+    # Candado 3: una incremental no limpia el rojo de la completa.
+    def test_incremental_no_limpia_el_rojo_de_la_completa(self):
+        rojo = self._fila(sha=SHA, tree=TREE, tests=CONTEO_VIEJO, fallos=NOMBRES,
+                          resultado="rojo", modo="completa")
+        self._fila(sha=ORIGEN, tree=TREE, tests=CONTEO_VIEJO, fallos=[],
+                   resultado="ok-incremental", modo="incremental")
+        self.assertEqual(dw_repite.rojo_por_arbol(self.filas(), TREE), rojo)
+
+    # Candado 4: los ecos de caché y de infraestructura nunca son origen.
+    def test_ecos_de_cache_y_tope_no_son_origen(self):
+        rojo = self._fila(sha=SHA, tree=TREE, tests=CONTEO_VIEJO, fallos=NOMBRES,
+                          resultado="rojo", modo="completa")
+        self._fila(sha=ORIGEN, tree=TREE, tests=CONTEO_VIEJO, fallos=NOMBRES,
+                   resultado="rojo", modo="cache")
+        self._fila(sha=ORIGEN, tree=TREE, tests=None, fallos=[],
+                   resultado="rojo", modo="completa", motivo="tope")
+        self.assertEqual(dw_repite.rojo_por_arbol(self.filas(), TREE), rojo)
 
 
 if __name__ == "__main__":
