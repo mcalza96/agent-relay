@@ -42,86 +42,93 @@ import subprocess
 import sys
 import time
 import tomllib
-import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
 
-class _Resultado(unittest.TextTestResult):
-    """TextTestResult que acumula casos para volcarlos a JUnit."""
+def _clase_resultado():
+    """TextTestResult que acumula casos para JUnit. Perezoso: importar el adapter
+    (lo hace `dw.gate` para la selección) no carga unittest, y `gestion.en_suite()`
+    no confunde a los procesos de producción con una suite (EVENTOS-SIN-RELOJ P1a)."""
+    import unittest
 
-    def __init__(self, stream, descriptions, verbosity):
-        super().__init__(stream, descriptions, verbosity)
-        self.casos: list = []
-        self._inicio: dict = {}
+    class _Resultado(unittest.TextTestResult):
+        """TextTestResult que acumula casos para volcarlos a JUnit."""
 
-    def _comenzar(self, test):
-        super().startTest(test)
-        self._inicio[test] = time.monotonic()
+        def __init__(self, stream, descriptions, verbosity):
+            super().__init__(stream, descriptions, verbosity)
+            self.casos: list = []
+            self._inicio: dict = {}
 
-    def _caso(self, test, estado=None, mensaje=None, texto=None):
-        nombre = test.id().rsplit(".", 1)[-1]
-        clase = test.id().rsplit(".", 1)[0] if "." in test.id() else ""
-        seg = time.monotonic() - self._inicio.get(test, time.monotonic())
-        caso = ET.Element("testcase", name=nombre, classname=clase, time=f"{seg:.3f}")
-        if estado:
-            nodo = ET.SubElement(caso, estado)
-            if mensaje:
-                nodo.set("message", str(mensaje))
-            if texto:
-                nodo.text = str(texto)
-        self.casos.append(caso)
+        def _comenzar(self, test):
+            super().startTest(test)
+            self._inicio[test] = time.monotonic()
 
-    def _ok(self, test):
-        super().addSuccess(test)
-        self._caso(test)
+        def _caso(self, test, estado=None, mensaje=None, texto=None):
+            nombre = test.id().rsplit(".", 1)[-1]
+            clase = test.id().rsplit(".", 1)[0] if "." in test.id() else ""
+            seg = time.monotonic() - self._inicio.get(test, time.monotonic())
+            caso = ET.Element("testcase", name=nombre, classname=clase, time=f"{seg:.3f}")
+            if estado:
+                nodo = ET.SubElement(caso, estado)
+                if mensaje:
+                    nodo.set("message", str(mensaje))
+                if texto:
+                    nodo.text = str(texto)
+            self.casos.append(caso)
 
-    def _fallo(self, test, err):
-        super().addFailure(test, err)
-        self._caso(test, "failure", err[1], err[2])
+        def _ok(self, test):
+            super().addSuccess(test)
+            self._caso(test)
 
-    def _error(self, test, err):
-        super().addError(test, err)
-        self._caso(test, "error", err[1], err[2])
+        def _fallo(self, test, err):
+            super().addFailure(test, err)
+            self._caso(test, "failure", err[1], err[2])
 
-    def _salto(self, test, reason):
-        super().addSkip(test, reason)
-        self._caso(test, "skipped", reason)
+        def _error(self, test, err):
+            super().addError(test, err)
+            self._caso(test, "error", err[1], err[2])
 
-    def _esperado(self, test, err):
-        super().addExpectedFailure(test, err)
-        self._caso(test, "skipped", err[1])
+        def _salto(self, test, reason):
+            super().addSkip(test, reason)
+            self._caso(test, "skipped", reason)
 
-    def _inesperado(self, test):
-        super().addUnexpectedSuccess(test)
-        self._caso(test, "failure", "unexpected success")
+        def _esperado(self, test, err):
+            super().addExpectedFailure(test, err)
+            self._caso(test, "skipped", err[1])
 
-    def _subtest(self, test, subtest, err):
-        # TextTestResult.addSubTest cuenta el fallo en self.failures/errors sin
-        # pasar por addFailure/addError: sin esto el JUnit no tiene el caso.
-        super().addSubTest(test, subtest, err)
-        if err is not None:
-            estado = ("failure" if issubclass(err[0], subtest.failureException)
-                      else "error")
-            self._caso(subtest, estado, err[1], err[2])
+        def _inesperado(self, test):
+            super().addUnexpectedSuccess(test)
+            self._caso(test, "failure", "unexpected success")
 
-    def _escribir(self, ruta: str) -> None:
-        raiz = ET.Element("testsuite", tests=str(self.testsRun),
-                          failures=str(len(self.failures) + len(self.unexpectedSuccesses)),
-                          errors=str(len(self.errors)),
-                          skipped=str(len(self.skipped)))
-        raiz.extend(self.casos)
-        ET.ElementTree(raiz).write(ruta, encoding="utf-8", xml_declaration=True)
+        def _subtest(self, test, subtest, err):
+            # TextTestResult.addSubTest cuenta el fallo en self.failures/errors sin
+            # pasar por addFailure/addError: sin esto el JUnit no tiene el caso.
+            super().addSubTest(test, subtest, err)
+            if err is not None:
+                estado = ("failure" if issubclass(err[0], subtest.failureException)
+                          else "error")
+                self._caso(subtest, estado, err[1], err[2])
 
-    startTest = _comenzar
-    addSuccess = _ok
-    addFailure = _fallo
-    addError = _error
-    addSkip = _salto
-    addExpectedFailure = _esperado
-    addUnexpectedSuccess = _inesperado
-    addSubTest = _subtest
-    escribir = _escribir
+        def _escribir(self, ruta: str) -> None:
+            raiz = ET.Element("testsuite", tests=str(self.testsRun),
+                              failures=str(len(self.failures) + len(self.unexpectedSuccesses)),
+                              errors=str(len(self.errors)),
+                              skipped=str(len(self.skipped)))
+            raiz.extend(self.casos)
+            ET.ElementTree(raiz).write(ruta, encoding="utf-8", xml_declaration=True)
+
+        startTest = _comenzar
+        addSuccess = _ok
+        addFailure = _fallo
+        addError = _error
+        addSkip = _salto
+        addExpectedFailure = _esperado
+        addUnexpectedSuccess = _inesperado
+        addSubTest = _subtest
+        escribir = _escribir
+
+    return _Resultado
 
 
 def _cargar_paquete(directorio: str) -> None:
@@ -135,6 +142,7 @@ def _cargar_paquete(directorio: str) -> None:
 
 def _suite(resto: list) -> tuple:
     """Como `python3 -m unittest`, sin `scripts.tests.X` (M-4287)."""
+    import unittest
     cargador = unittest.TestLoader()
     banderas = [a for a in resto if a in ("-q", "-v", "-f")]
     args = [a for a in resto if a not in banderas]
@@ -170,12 +178,13 @@ def _correr(argv: list, suite=None) -> int:
     parser.add_argument("--junit", required=True, help="ruta del XML a escribir")
     parser.add_argument("resto", nargs=argparse.REMAINDER)
     args = parser.parse_args(argv)
+    import unittest
     sys.path.insert(0, os.getcwd())  # igual que `python3 -m unittest`: el cwd es raíz de imports
     resto = args.resto[1:] if args.resto and args.resto[0] == "--" else args.resto
     suite, banderas = (suite, []) if suite is not None else _suite(resto)
     verbosidad = 2 if "-v" in banderas else (0 if "-q" in banderas else 1)
     resultado = unittest.TextTestRunner(stream=sys.stdout, verbosity=verbosidad, buffer=True,
-                                        failfast="-f" in banderas, resultclass=_Resultado).run(suite)
+                                        failfast="-f" in banderas, resultclass=_clase_resultado()).run(suite)
     resultado.escribir(args.junit)
     if resultado.testsRun == 0:
         return 5  # el mismo código que `python3 -m unittest` con suite vacía
@@ -435,6 +444,15 @@ def _main(argv=None) -> int:
         return _rojo(resto)
     print(f"modo desconocido: {modo}", file=sys.stderr)
     return 2
+
+
+def __getattr__(nombre):
+    """PEP 562: compatibilidad con el consumidor externo que aún pide
+    `adaptador._Resultado` (scripts/tests/test_dev_worktree.py). Perezoso:
+    unittest se importa solo al acceder al nombre, nunca al importar el módulo."""
+    if nombre == "_Resultado":
+        return _clase_resultado()
+    raise AttributeError(f"module {__name__!r} has no attribute {nombre!r}")
 
 
 if __name__ == "__main__":

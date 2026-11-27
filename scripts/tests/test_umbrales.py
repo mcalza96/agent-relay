@@ -7,7 +7,7 @@
 - El archivo del proyecto (<gestion>/umbrales.json) sobrescribe por parcial;
   sin archivo rigen los defaults; el contenido invalido avisa en voz alta
   por stderr y cae a los defaults (nunca tumba wakes).
-- Los lectores honran el archivo del proyecto (punta a punta con claude).
+- Los lectores honran el archivo del proyecto (punta a punta con el harness).
 
 Fuera del candado por diseno: los tests (fixtures con tiempos fijos),
 presupuestos de ejecucion (`budget`, `older`, `timeout`) y defaults de CLI
@@ -61,7 +61,6 @@ NOMBRES_VIEJOS = ("ESPERA", "WAIT", "RECENT_MS", "JOB_TOPE_MS",
 ASIGNACION = re.compile(r"^\s*(?:%s)\s*=" % "|".join(NOMBRES_VIEJOS))
 
 ESPERADOS = {
-    "claude_espera_s": 600, "claude_intervalo_s": 20,
     "ocupada_frescura_s": 900,
     "idle_s": 1200, "stale_s": 43200,
     "recent_ms": 1800000, "job_tope_ms": 1800000,
@@ -71,7 +70,7 @@ ESPERADOS = {
     "pt_fallos_max": 0, "pt_test_max_s": 10,
     "gate_tope_s": 900,
     "ticket_p90_s": 0, "gate_p90_s": 0, "cita_minima": 20,
-    "dp_stop_min": 30, "dp_po_claude_min": 60, "dp_enjambre_min": 10,
+    "dp_stop_min": 30, "dp_po_tecnica_min": 60, "dp_enjambre_min": 10,
     "dp_atasco_min": 15, "dp_atasco_wakes": 3, "dp_tope_reenvios": 5,
     "al_dueno_min": 10,
     "dp_turno_sin_tokens_s": 300,
@@ -123,18 +122,18 @@ class UmbralesTest(unittest.TestCase):
             gestion = os.path.join(tmp, "g")
             os.makedirs(os.path.join(gestion, "inbox"))
             with open(os.path.join(gestion, "umbrales.json"), "w") as f:
-                json.dump({"claude_espera_s": 42, "dp_stop_min": 7}, f)
+                json.dump({"dp_po_tecnica_min": 42, "dp_stop_min": 7}, f)
             u = umbrales.leer(os.path.join(gestion, "inbox"))
-            self.assertEqual(u["claude_espera_s"], 42)
+            self.assertEqual(u["dp_po_tecnica_min"], 42)
             self.assertEqual(u["dp_stop_min"], 7)
             self.assertEqual(u["ocupada_frescura_s"],
                              umbrales.POR_DEFECTO["ocupada_frescura_s"])
 
     def test_invalido_cae_a_defaults_con_aviso(self):
-        casos = ('{"claude_espera_s": "mucho"}', '{"inexistente": 1}',
+        casos = ('{"dp_po_tecnica_min": "mucho"}', '{"inexistente": 1}',
                  '{"ocupada_frescura_s": -5}', '[1, 2]',
                  '{"dp_atasco_wakes": true}',
-                 '{"claude_espera_s": 42', '', 'basura sin json')
+                 '{"dp_po_tecnica_min": 42', '', 'basura sin json')
         for texto in casos:
             with tempfile.TemporaryDirectory() as tmp:
                 with open(os.path.join(tmp, "umbrales.json"), "w") as f:
@@ -153,16 +152,16 @@ class UmbralesTest(unittest.TestCase):
             self.assertEqual(umbrales.leer(tmp)["idle_s"],
                              umbrales.POR_DEFECTO["idle_s"])
 
-    def test_driver_claude_sin_espera_aunque_el_proyecto_tenga_claves_viejas(self):
+    def test_driver_sin_espera_aunque_el_proyecto_tenga_umbrales(self):
         with tempfile.TemporaryDirectory() as tmp:
             gestion = os.path.join(tmp, "g")
             root = os.path.join(gestion, "inbox")
             os.makedirs(root)
             with open(os.path.join(gestion, "umbrales.json"), "w") as f:
-                json.dump({"claude_espera_s": 0,
-                           "claude_intervalo_s": 0}, f)
+                json.dump({"dp_po_tecnica_min": 0,
+                           "ocupada_frescura_s": 0}, f)
             inbox.send(root, "PM-cc", "dev", '[aviso] hola')
-            # El bucle ya vive en el núcleo; claude solo aporta su puerto.
+            # El bucle ya vive en el núcleo; el driver solo aporta su puerto.
             import despertar
 
             class PuertoOcupado:
@@ -191,15 +190,15 @@ class ConfigUnicaTopesTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             os.makedirs(os.path.join(tmp, ".agent-relay"))
             with open(os.path.join(tmp, contrato.RUTA_CONFIG), "w") as f:
-                f.write("[topes]\nclaude_espera_s = 42\nbarrido_intervalo_s = 7\n")
+                f.write("[topes]\ndp_po_tecnica_min = 42\nbarrido_intervalo_s = 7\n")
             u = umbrales.leer(tmp)
-            self.assertEqual(u["claude_espera_s"], 42)
+            self.assertEqual(u["dp_po_tecnica_min"], 42)
             self.assertEqual(u["barrido_intervalo_s"], 7)
             self.assertEqual(u["ocupada_frescura_s"],
                              umbrales.POR_DEFECTO["ocupada_frescura_s"])
 
     def test_topes_invalidos_caen_a_defaults_con_aviso(self):
-        casos = ("[topes]\nclaude_espera_s = 'mucho'\n",
+        casos = ("[topes]\ndp_po_tecnica_min = 'mucho'\n",
                  "[topes]\ninexistente = 1\n",
                  "[topes]\nocupada_frescura_s = -5\n",
                  "[topes]\nbarrido_intervalo_s = true\n")

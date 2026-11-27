@@ -8,7 +8,7 @@ parcial heredado, para no cambiar conducta fuera del cambio de fuente. Lo leen
 los 3 `wake.py` (`adapters/*/wake.py`), las alertas del barrido (`reap_finished`,
 bloqueos, `pr_watch`) y el gate de `dev_worktree` (`gate_tope_s`); las
 claves `dp_*` quedan reservadas para EJEC-DP
-(encolado: STOP 30 min solo al PO, 60 min tambien a claude, enjambre 10 min,
+(encolado: STOP 30 min solo al PO, 60 min tambien al rol tecnico, enjambre 10 min,
 atasco 15 min + 3 wakes), que las leera cuando se implemente.
 
 Solo stdlib. `leer()` nunca muta la cache: retorna una copia. Sin archivo rigen
@@ -46,7 +46,7 @@ pulso_tope_fraccion = 0.10
 
 # DESPERTAR-POR-EVENTO (dueño 2026-11-26, opción a): con el PM ocupado, el
 # proceso que nació con el mensaje vuelve a mirar cada tanto (el mismo paso de
-# los drivers claude/codex) hasta `dp_turno_sin_tokens_s`, y sale.
+# los drivers del proyecto) hasta `dp_turno_sin_tokens_s`, y sale.
 despertar_poll_s = 20
 
 # BARRIDO-MAQUINA (decision del dueno 2026-11-24, "hazlo con tus recomendaciones";
@@ -92,9 +92,6 @@ class _Umbrales(dict):
 
 # Defaults globales = valores historicos (no cambiar sin decision del dueno).
 POR_DEFECTO: dict[str, float] = _Umbrales({
-    # Espera ante sesion ocupada por harness (el dueno: claude 10, resto 30).
-    "claude_espera_s": 10 * 60,
-    "claude_intervalo_s": 20,
     # El nucleo agnostico no trae espera propia (solo stdlib, candado EJEC-0C):
     # cada driver pasa la suya, ya resuelta del archivo del proyecto.
     # Frescura de un turno `inProgress` (rancio = sesion muerta). El adapter la
@@ -131,9 +128,9 @@ POR_DEFECTO: dict[str, float] = _Umbrales({
     # Ventana por defecto de `wake.py --activos`.
     "activos_min": 10,
     # Reservadas para EJEC-DP (encolado): STOP sin cambio 30 min solo al PO,
-    # 60 min tambien a claude; enjambre ocioso 10 min; atasco 15 min + 3 wakes.
+    # 60 min tambien al rol tecnico; enjambre 10 min; atasco 15 min + 3 wakes.
     "dp_stop_min": 30,
-    "dp_po_claude_min": 60,
+    "dp_po_tecnica_min": 60,
     "dp_enjambre_min": 10,
     "dp_atasco_min": 15,
     "dp_atasco_wakes": 3,

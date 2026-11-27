@@ -4,7 +4,7 @@
 Un recibo cuya PR ya está MERGED no se avisa como pendiente y se cierra sin
 revisar firmas, rojo, preview ni candados (el merge ya ocurrió). Vive aquí y
 no en `cierre.py`/`inbox.py` porque esos archivos están al tope de
-`scripts/frontera.txt` (R5) y la deuda solo puede achicarse (claude M-155):
+`scripts/frontera.txt` (R5) y la deuda solo puede achicarse (M-155):
 el glue en cada uno es de neto cero (una importación, una línea de llamada y
 las líneas que reemplaza).
 
@@ -14,6 +14,8 @@ Puertos de parche de la suite: todo lo que consulta `gh` pasa por
 from __future__ import annotations
 
 import json
+
+import roles
 
 
 def _vista_pr(project: str, number: int) -> dict:
@@ -135,5 +137,5 @@ def _aviso_pr(root: str, pid: str, datos: dict, ticket: str | None, quieto: floa
     if propuesta is not None:
         return (propuesta, f"PR #{datos['pr']}")
     return ((f"espera: PR #{datos['pr']} ({ticket or pid}) registrado hace {quieto:.0f} min "
-             f"sin merge. Accion: avisa a claude para que revise y mergee "
+             f"sin merge. Accion: avisa a {roles.tecnica(root)} para que revise y mergee "
              f"(el PO no mergea)"), f"PR #{datos['pr']}")
