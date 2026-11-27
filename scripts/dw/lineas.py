@@ -495,9 +495,12 @@ def close_line(root: str, name: str, integrated_sha: str, db_path: str, synchron
     if head and not _ancestor(project, head, sha):
         raise ValueError(f"{ln['branch']} no está contenida en {sha[:12]} por ascendencia: mergea su PR con "
                          "merge commit (no squash ni rebase) y repite")
-    if synchronize:
-        _traer_main(project)
-    if not _ancestor(project, sha, git(project, "rev-parse", "refs/heads/main")):
+    aviso = _cierre._traer_main_con_aviso(project) if synchronize else None
+
+    def _con_aviso(dato: dict) -> dict:
+        return dict(dato, **{"sin-sincronizar": aviso}) if aviso else dato
+
+    if not _cierre._en_main(project, sha, con_local=True):
         raise ValueError(f"--integrado {sha[:12]} no está en main: usa un SHA de main que contenga "
                          "el merge (el tip actual o un ancestro posterior al merge) y repite el cierre")
     pending = _line_requests(root, name)
@@ -521,15 +524,15 @@ def close_line(root: str, name: str, integrated_sha: str, db_path: str, synchron
             actual = json.loads(path.read_text())
             actual.update(cerrados=closed, sin_integrar=left, vivos=vivos_tras)
             escribir_estado(str(path), actual)
-        return dict(actual, cerrados=closed, sin_integrar=left, vivos=vivos_tras)
+        return _con_aviso(dict(actual, cerrados=closed, sin_integrar=left, vivos=vivos_tras))
     with inbox.launch_lock(root):
         directory = ln["directory"]
         if Path(directory).exists():
             if _on_line(ln) != head:
                 raise ValueError("la línea avanzó durante el cierre")
-        return _retirar_linea(
+        return _con_aviso(_retirar_linea(
             root, ln, {"closed": sha, "cerrados": closed, "sin_integrar": left},
-            forzado=False, head=head)
+            forzado=False, head=head))
 
 
 def prune_closed_remote_branches(root: str, linea: str | None = None) -> dict:

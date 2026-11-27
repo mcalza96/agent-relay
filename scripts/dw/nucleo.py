@@ -484,6 +484,19 @@ def close_sin_merge_command(root: str, request_id: str, reporte: str = "<ruta-de
 
 
 
+class CheckoutConCambios(ValueError):
+    """El checkout que tiene `main` tiene cambios rastreados: no se sincroniza.
+
+    Subclase de ValueError para que `sync_main`, CHECKOUT-AL-DIA y sus candados
+    sigan rechazando igual; solo el camino del cierre decide seguir adelante.
+    """
+
+    def __init__(self, checkout: str):
+        self.checkout = checkout
+        super().__init__(f"main está en uso por un checkout con cambios ({checkout}); "
+                         "sincronízalo allí sin descartarlos")
+
+
 def _avanzar_main(project: str, remote: str) -> None:
     """Avanza main local hasta el remoto (solo avance directo, sin reescribir historia).
 
@@ -507,7 +520,7 @@ def _avanzar_main(project: str, remote: str) -> None:
             # Lo sin seguimiento no es "cambio" del checkout: si el avance lo pisaría, el propio
             # `git merge --ff-only` se niega y su error se propaga. Solo bloquea lo con seguimiento.
             if git(checkout, "status", "--porcelain", "--untracked-files=no"):
-                raise ValueError(f"main está en uso por un checkout con cambios ({checkout}); sincronízalo allí sin descartarlos")
+                raise CheckoutConCambios(checkout)
             git(checkout, "merge", "--ff-only", remote)  # limpio: avanzar es lo mismo que haría el dueño a mano
             return
     git(project, "update-ref", "refs/heads/main", remote, old)
