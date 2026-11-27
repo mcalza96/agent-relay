@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Print and check the PM focus files (see references/focus-log.md).
 
-    focus.py hook focus/ < event.json   for Claude Code's SessionStart hook (event JSON on stdin)
+    focus.py hook focus/ < event.json   compatibility alias: delegates to `relay ancla`
     focus.py anchor focus/ --line ui    the anchors the PM of line "ui" must hold
     focus.py check focus/               flag what lets an objective drift
     focus.py check focus/lines/ui.md    the same for one file
@@ -15,11 +15,11 @@ The focus folder holds one file per level, both from templates/FOCUS.md:
 
 An epic's objective lives in its own EPIC.md (references/file-mode.md), not here.
 
-`anchor` is what a session-start or post-compaction hook injects: the project anchor and, when the
-line is known (--line or $PM_LINE), the line's anchor. Each anchor is everything above "## Archived"
-(or above a legacy "## Log"). `hook` prints the anchors on SessionStart, which includes the start
-after a compaction, and nothing on any other event. Problems come back as "[focus]" warnings with
-exit 0, so the hook never blocks a session.
+`anchor` returns the project anchor and, when the line is known (--line), the line's anchor. Each
+anchor is everything above "## Archived" (or above a legacy "## Log"). Formatting and identity
+live in `relay ancla` (the single entry): `hook` no longer formats anything, it only forwards to
+it on SessionStart and stays silent on any other event. Problems come back as "[focus]" warnings
+with exit 0, so the hook never blocks a session.
 
 `check` flags, per file:
   * a missing or invalid "**Level:**" (project, line) or "**State:**" (active, paused,
@@ -198,11 +198,32 @@ def anchor(root: str, line: str | list[str] | None = None) -> str:
     return "\n\n".join([f"[focus] {w}" for w in warn] + parts)
 
 
-def hook(root: str, event: dict) -> str:
-    """What a Claude Code hook prints: the anchors on SessionStart, nothing otherwise."""
-    if (event.get("hook_event_name") or "SessionStart") != "SessionStart":
-        return ""
-    return anchor(root, os.environ.get("PM_LINE") or None)
+FOCO_MARK = "Ancla de foco"
+
+
+def con_foco(root: str, buzon: str, texto: str, *, pendiente: bool,
+             linea: str | None = None) -> str:
+    """Anteponer el ancla del turno al aviso de un wake.
+
+    FOCO-UNA-ENTRADA: el ancla la compone siempre `relay ancla`. Vive aquí porque
+    los adapters ya importan este módulo (frontera R3) y no pueden importar el
+    despertar; la decisión de cuándo hace falta la toma el adapter con su base.
+    """
+    if not pendiente:
+        return texto
+    try:
+        import relay
+        proyecto = os.path.dirname(os.path.abspath(root))
+        foco = os.path.join(proyecto, "focus")
+        proyecto = foco if os.path.isfile(os.path.join(foco, "PROJECT.md")) else proyecto
+        with relay.identidad_turno(buzon, linea):
+            ancla = relay.ancla_con_pendientes(proyecto).rstrip()
+    except Exception:
+        return texto  # el foco nunca impide despertar
+    if not ancla:
+        return texto
+    return (f"{FOCO_MARK} de {buzon} (sesión nueva o recién compactada): léela entera antes de "
+            f"actuar; manda sobre tu resumen de la conversación.\n\n{ancla}\n\n---\n\n{texto}")
 
 
 def directives(lines: list[str]) -> list[Directive]:
@@ -669,12 +690,13 @@ def claim(repo: str, prefix: str, by: str, pattern: str | None = None) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
+    import relay  # local: la identidad del turno la lee relay, no este módulo
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
     a = sub.add_parser("anchor", help="print the anchors a PM must hold")
     a.add_argument("path", help="the focus folder (PROJECT.md, lines/), or one file")
-    a.add_argument("--line", default=os.environ.get("PM_LINE") or None,
-                   help="the line of work this PM runs (default: $PM_LINE)")
+    a.add_argument("--line", default=relay.linea_turno(),
+                   help="the line of work this PM runs (default: the turn's line)")
     h = sub.add_parser("hook", help="for Claude Code's SessionStart hook: reads the event's JSON "
                                     "on stdin")
     h.add_argument("path", help="the focus folder")
@@ -703,7 +725,9 @@ def main(argv: list[str] | None = None) -> int:
         except ValueError:
             event = {}
         try:
-            out = hook(args.path, event)
+            # Alias de compatibilidad: el ancla la imprime solo `relay ancla`.
+            out = (relay.ancla_texto(args.path)
+                   if (event.get("hook_event_name") or "SessionStart") == "SessionStart" else "")
         except Exception as e:  # a hook must never block the session
             out = f"[focus] hook error: {e}"
         if out:
