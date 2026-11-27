@@ -1,10 +1,9 @@
 """Kit de conformidad del contrato del gate (F0, plan núcleo-testing).
 
-Un caso por capacidad contra un ecosistema falso en `sh`: sin Python ni Node
-como sujeto de prueba. `completa` y `resultados` son reales; las otras tres
-quedan `pendiente` con su ticket. El meta-test impide agregar una capacidad sin
-caso o una clave suelta en el lector. El trinquete de lenguaje congela la deuda
-del núcleo por archivo: la cuenta real debe ser igual a la congelada.
+Un caso real por capacidad contra un ecosistema falso en `sh`: sin Python ni
+Node como sujeto de prueba. El kit no tiene casos `pendiente`; el meta-test
+impide agregar una capacidad sin caso o una clave suelta en el lector. El
+núcleo no nombra lenguaje: el test exige cero menciones por archivo.
 """
 import ast
 import contextlib
@@ -181,18 +180,19 @@ class ContratoEcoFalsoTest(unittest.TestCase):
             self.assertEqual(contrato.compartidos(tmp), {"config.txt"})
 
 
-class ContratoPendienteTest(unittest.TestCase):
-    """Las tres capacidades sin entregar: estado y ticket, sin fingir soporte."""
+class ContratoSinDeclararTest(unittest.TestCase):
+    """Sin `junit` la matriz nombra la capacidad no declarada y qué se pierde.
+
+    El kit ya no tiene casos `pendiente`: las cinco capacidades tienen su caso
+    real en `ContratoEcoFalsoTest` (cerrado por GATE-RESULTADO-UNICO,
+    GATE-FAIL-FAST y ROJO-POR-CONTRATO).
+    """
 
     def _estado(self, capacidad):
         import dw.contrato as contrato
         with tempfile.TemporaryDirectory() as tmp:
             _proyecto(tmp, con_resultados=False)
             return contrato.matriz(tmp)[capacidad]
-
-    def test_rojo_pendiente(self):
-        self.assertEqual(self._estado("rojo"),
-                         {"estado": "pendiente", "ticket": "ROJO-POR-CONTRATO"})
 
     def test_sin_junit_nombre_resultados_y_que_se_pierde(self):
         import dw.contrato as contrato
@@ -220,7 +220,7 @@ class MetaContratoTest(unittest.TestCase):
         self.assertEqual(set(CASOS), set(contrato.CAPACIDADES))
         for capacidad, metodo in CASOS.items():
             self.assertTrue(hasattr(ContratoEcoFalsoTest, metodo) or
-                            hasattr(ContratoPendienteTest, metodo), capacidad)
+                            hasattr(ContratoSinDeclararTest, metodo), capacidad)
 
     def test_claves_leidas_pertenecen_a_capacidades(self):
         import dw.contrato as contrato
@@ -249,16 +249,11 @@ class MetaContratoTest(unittest.TestCase):
         self.assertNotIn("clave_fantasma", str(estados))
 
 
-class TrinqueteLenguajeTest(unittest.TestCase):
-    def test_cuenta_congelada_por_archivo(self):
-        congelado = {}
-        for linea in (SCRIPTS / "gate-lenguaje.txt").read_text(encoding="utf-8").splitlines():
-            ruta, cuenta = linea.split()
-            congelado[ruta] = int(cuenta)
-        self.assertEqual(set(congelado), set(NUCLEO))
-        for ruta, cuenta in congelado.items():
-            real = len(TOKEN.findall((SCRIPTS.parent / ruta).read_text(encoding="utf-8")))
-            self.assertEqual(real, cuenta, ruta)
+class NucleoSinLenguajeTest(unittest.TestCase):
+    def test_cero_menciones_en_el_nucleo(self):
+        for ruta in NUCLEO:
+            fuente = (SCRIPTS.parent / ruta).read_text(encoding="utf-8")
+            self.assertEqual(TOKEN.findall(fuente), [], ruta)
 
 
 if __name__ == "__main__":
