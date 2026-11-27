@@ -7,5 +7,6 @@ gate_entrega = 'gotestsum --junitfile reports/junit.xml -- $(git diff --name-onl
 compartidos = ["go.mod", "go.sum"]
 rojo = "gotestsum --junitfile reports/junit.xml -- {tests}"
 tests_glob = "*_test.go"
-# Las cinco capacidades quedan declaradas; nada se renuncia.
+# De las seis capacidades, cinco quedan declaradas; Go guarda su caché en GOCACHE.
 [gate_sin]
+estado = "Go guarda su caché fuera del árbol, en GOCACHE"

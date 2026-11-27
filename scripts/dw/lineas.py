@@ -8,7 +8,7 @@ import os
 import re
 import subprocess
 from urllib.parse import quote
-from .nucleo import FINAL, MARKER, _ancestor, _binding, _clean, _commit, _entry, _gitdir, _idle, _line_path, _link_modules, _main_fresco, _traer_main, git, line, metadata, receipt, recibos as leer_recibos
+from .nucleo import FINAL, MARKER, _ancestor, _binding, _clean, _commit, _entry, _gitdir, _idle, _estado, _line_path, _main_fresco, _traer_main, git, line, metadata, receipt, recibos as leer_recibos
 from .transicion import escribir_estado, transicionar
 
 
@@ -200,7 +200,7 @@ def open_line(root: str, name: str, pm: str, project: str) -> dict:
         gd = _gitdir(directory)
         assert gd is not None
         (gd / MARKER).write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n")
-        _link_modules(project, directory)
+        _estado(project, directory)
         path.parent.mkdir(exist_ok=True)
         escribir_estado(str(path), data)
         return data

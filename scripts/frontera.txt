@@ -495,7 +495,6 @@ T3 scripts/tests/test_dev_worktree.py::DevWorktreeTest.test_mergear_rechaza_pr_q
 T3 scripts/tests/test_dev_worktree.py::DevWorktreeTest.test_mergear_sin_pedido_rechaza_head_atrasado_y_verde  # TESTS-TRINQUETE
 T3 scripts/tests/test_dev_worktree.py::DevWorktreeTest.test_mergear_sin_pedido_se_rechaza_y_no_hay_retoque_propio  # TESTS-TRINQUETE
 T3 scripts/tests/test_dev_worktree.py::DevWorktreeTest.test_mergear_trae_el_merge_commit_remoto_antes_de_cerrar  # TESTS-TRINQUETE
-T3 scripts/tests/test_dev_worktree.py::DevWorktreeTest.test_node_modules_es_clon_propio_y_reemplaza_el_symlink  # TESTS-TRINQUETE
 T3 scripts/tests/test_dev_worktree.py::DevWorktreeTest.test_pedido_y_linea_nacen_de_origin_main_aunque_main_local_este_atrasado  # TESTS-TRINQUETE
 T3 scripts/tests/test_dev_worktree.py::DevWorktreeTest.test_pm_line_una_linea_por_pm  # TESTS-TRINQUETE
 T3 scripts/tests/test_dev_worktree.py::DevWorktreeTest.test_pm_sin_sesion_registrada_recibe_el_comando_que_la_crea  # TESTS-TRINQUETE
