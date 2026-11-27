@@ -64,7 +64,6 @@ R3 adapters/opencode/harness.py:wake_nucleo  # WAKE-ADAPTER-FINO
 R3 adapters/opencode/lanzar.py:inbox  # LANZAR-PUERTO
 R3 adapters/opencode/lanzar.py:pid_vivo  # LANZAR-PUERTO
 R3 adapters/opencode/wake.py:barrido  # WAKE-ADAPTER-FINO
-R3 adapters/opencode/wake.py:barrido_lider  # WAKE-ADAPTER-FINO
 R3 adapters/opencode/wake.py:costo_fondo  # WAKE-ADAPTER-FINO
 R3 adapters/opencode/wake.py:despertar_nucleo  # WAKE-ADAPTER-FINO
 R3 adapters/opencode/wake.py:dw  # WAKE-ADAPTER-FINO

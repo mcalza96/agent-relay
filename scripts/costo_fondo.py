@@ -321,9 +321,8 @@ def medir(n: int = N_POR_TAREA, tope_s: float = TOPE_S) -> int:
         # (pm_sessions.sesion y tieneAgentesOpenCode en inbox.js).
         json.dump({"PM-X": {"id": "ses_falsa"}}, f)
     db_path = os.path.join(tmp, "medir.db")
-    env = dict(os.environ, OPENCODE_DB=db_path,
-               AGENT_RELAY_BARRIDO_DIR=os.path.join(tmp, "barrido"))
-    for var in ("AGENT_RELAY_LIDER_PID", "AGENT_RELAY_GESTION", "GESTION",
+    env = dict(os.environ, OPENCODE_DB=db_path)
+    for var in ("AGENT_RELAY_GESTION", "GESTION",
                 "SCRUM_GESTION", "RELAY_PY"):
         env.pop(var, None)
     marca = os.path.join(root, ".barrido-check")
@@ -335,9 +334,8 @@ def medir(n: int = N_POR_TAREA, tope_s: float = TOPE_S) -> int:
     import wake  # noqa: E402
 
     wake.crear_db_fixture(db_path)
-    viejos = (wake.DB, os.environ.get("AGENT_RELAY_BARRIDO_DIR"))
+    viejo = wake.DB
     wake.DB = db_path
-    os.environ["AGENT_RELAY_BARRIDO_DIR"] = os.path.join(tmp, "barrido")
     limite = time.monotonic() + tope_s
     hechas: dict[str, int] = {}
     try:
@@ -363,11 +361,7 @@ def medir(n: int = N_POR_TAREA, tope_s: float = TOPE_S) -> int:
             carga.registrar(root)
             hechas["carga"] = hechas.get("carga", 0) + 1
     finally:
-        wake.DB, _ = viejos[0], None
-        if viejos[1] is None:
-            os.environ.pop("AGENT_RELAY_BARRIDO_DIR", None)
-        else:
-            os.environ["AGENT_RELAY_BARRIDO_DIR"] = viejos[1]
+        wake.DB = viejo
     print(formato(resumir(root)))
     for tarea in TAREAS:
         if hechas.get(tarea, 0) < n:

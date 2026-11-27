@@ -18,7 +18,6 @@ HERE = os.path.dirname(__file__)
 sys.path.insert(0, os.path.join(HERE, ".."))
 sys.path.insert(0, os.path.join(HERE, "../../adapters/opencode"))
 import barrido  # noqa: E402
-import barrido_lider  # noqa: E402
 import proyectos  # noqa: E402
 import types  # noqa: E402
 import umbrales  # noqa: E402
@@ -953,7 +952,7 @@ class BarridoInstaladoTest(unittest.TestCase):
                                           casa=self.casa)
         datos = plistlib.loads(texto.encode("utf-8"))
         self.assertEqual(datos["Label"], proyectos.ETIQUETA_FONDO)
-        self.assertEqual(datos["StartInterval"], umbrales.barrido_intervalo_s)
+        self.assertNotIn("StartInterval", datos)
         self.assertEqual(datos["ProgramArguments"],
                          ["/opt/homebrew/bin/python3",
                           os.path.abspath(os.path.join(os.path.dirname(__file__),
@@ -1087,17 +1086,16 @@ class BarridoEnCheckTest(unittest.TestCase):
         self.assertEqual(rc, 0)
         suelto.assert_called_once_with("lanzar", self.root)
 
-    def test_sin_lider_no_hace_segundo_despacho(self):
-        """Si el barrido del servicio ya corre (líder vivo), el kick no corre otra pasada."""
-        with (mock.patch.object(barrido_lider, "soy_lider", return_value=False),
-              mock.patch.object(barrido, "barrer",
+    def test_barrido_en_curso_no_hace_segundo_despacho(self):
+        """Si otro barrido del buzón ya corre (flock tomado), el kick no corre otra pasada."""
+        with (barrido._exclusivo(self.root),
+              mock.patch.object(barrido, "_barrer",
                                 side_effect=AssertionError("segundo despacho"))):
-            self.assertEqual(barrido.kick(self.root), ["no es líder, se omite este barrido"])
+            self.assertEqual(barrido.kick(self.root)[-1], "otro barrido en curso, se omite este")
 
     def test_una_sola_pasada_por_cadencia(self):
         """Dos kicks seguidos corren una sola pasada: la cadencia la impone `check_y_archivar`."""
-        with (mock.patch.object(barrido_lider, "soy_lider", return_value=True),
-              mock.patch.object(inbox, "diagnostico", return_value=([], [])),
+        with (mock.patch.object(inbox, "diagnostico", return_value=([], [])),
               mock.patch.object(barrido.harness, "cargar",
                                 return_value=types.SimpleNamespace(crear=lambda _r: object())),
               mock.patch.object(barrido.vigilar, "ciclo"),
@@ -1112,8 +1110,7 @@ class BarridoEnCheckTest(unittest.TestCase):
 
     def test_sweep_reciente_omite_el_kick_sin_segundo_despacho(self):
         """Una pasada reciente deja la marca y el kick posterior no despacha otra."""
-        with (mock.patch.object(barrido_lider, "soy_lider", return_value=True),
-              mock.patch.object(inbox, "diagnostico", return_value=([], [])),
+        with (mock.patch.object(inbox, "diagnostico", return_value=([], [])),
               mock.patch.object(barrido.harness, "cargar",
                                 return_value=types.SimpleNamespace(crear=lambda _r: object())),
               mock.patch.object(barrido.vigilar, "ciclo"),

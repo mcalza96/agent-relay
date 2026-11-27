@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import ctypes
 import ctypes.util
+import contextlib
 import datetime
 import json
 from pathlib import Path
@@ -745,14 +746,34 @@ def check_y_archivar(repo: str, root: str) -> list[str]:
     return salidas
 
 
+BARRIDO_LOCK = ".barrido.lock"
+
+
+@contextlib.contextmanager
+def _exclusivo(root: str):
+    """Un solo barrido por buzón (decisión (d): el líder pasó a ser un flock): sin
+    espera; quien llega con el candado tomado sale. Sin candado usable, la
+    disponibilidad manda."""
+    import fcntl
+    try:
+        f = open(os.path.join(root, BARRIDO_LOCK), "a")
+    except OSError:
+        yield True
+        return
+    with f:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            yield False
+            return
+        yield True
+
+
 def kick(root: str) -> list[str]:
-    """Disparo desde check/lanzar: tick en el acto; barrido con cadencia."""
+    """Disparo desde `inbox check` de cada PM: tick en el acto; barrido con cadencia."""
     if (project := next((e.get("project") for e in inbox.launch_records(root)
                          if e.get("project") and os.path.isdir(e["project"])), None)):
         _tick_gestion(root, project)
-    import barrido_lider  # perezoso: el fondo ya lo importa en su propia ruta
-    if not barrido_lider.soy_lider(root):
-        return ["no es líder, se omite este barrido"]
     try:
         if time.time() - os.path.getmtime(os.path.join(root, BARRIDO_MARCA)) < KICK_INTERVALO_S:
             return ["barrido reciente, se omite este"]
@@ -763,9 +784,13 @@ def kick(root: str) -> list[str]:
     return [f"barrido disparado: {project}"] + barrer(project)
 
 
-def barrer(repo: str, *, ahora=None, tabla=None, leer=None, send=None, casa=None) -> list[str]:
+def barrer(repo: str, **kw) -> list[str]:
     repo = wake_nucleo.repo_arg(repo)
-    root = wake_nucleo.mailbox_root(repo)
+    with _exclusivo(root := wake_nucleo.mailbox_root(repo)) as mio:
+        return _barrer(repo, root, **kw) if mio else ["otro barrido en curso, se omite este"]
+
+
+def _barrer(repo: str, root: str, *, ahora=None, tabla=None, leer=None, send=None, casa=None) -> list[str]:
     adapters = os.path.abspath(os.path.join(os.path.dirname(__file__), "../adapters"))
     registros = pm_sessions.registry(root)
 
@@ -803,17 +828,6 @@ def marcar_barrido(repo: str, casa: str | None = None) -> None:
         proyectos.marcar(repo, turno=max(turno, 0), casa=casa)
     except Exception:
         pass
-
-
-def registrar_pasada(salidas: list[str], casa: str | None = None,
-                     ahora: float | None = None) -> None:
-    """Ultima pasada (epoch y resultado) en el estado atómico ya existente."""
-    datos = proyectos._leer_estado(casa)
-    datos["ultima_pasada"] = {
-        "epoch": ahora if ahora is not None else time.time(),
-        "resultado": "error" if any("error" in s.lower() for s in salidas) else "ok"}
-    datos.pop("alarma_fondo", None)  # nueva pasada: habilita avisar la próxima caída
-    proyectos._guardar_estado(datos, casa)
 
 
 def _tick_gestion(root: str, project: str) -> list[str]:
@@ -877,54 +891,24 @@ def _pasada_barrido_fondo(casa: str | None) -> list[str]:
     return salidas
 
 
-def barrer_fondo(casa: str | None = None, ahora: float | None = None) -> list[str]:
-    """Vuelta del job único: fase 1 barre/despierta y anota `hizo`; fase 2 drena
-    el gate en hilo propio y repite la fase 1 cada intervalo. Al terminar deja
-    `ultima_pasada` para `inbox.check`; `ahora` es el reloj inyectado."""
-    import barrido_lider
-    if not barrido_lider.soy_lider_fondo():
-        # Vuelta omitida: no cuenta como pasada (el latido está caído).
-        return ["no es líder del fondo, se omite esta vuelta"]
+def barrer_fondo(casa: str | None = None) -> list[str]:
+    """`RunAtLoad` del job (FONDO-A-EVENTOS parte 6): reconcilia una vez lo que no
+    tiene evento propio —barrido, STATUS, tick, cola del gate— y sale. Sin reloj:
+    lo demás lo dispara su evento y el `inbox check` de cada PM."""
     # LOG-FONDO-ROTA: al inicio de la pasada; la suite no toca el log real.
     if not os.environ.get(gestion.TEST_REPO_ENV, "").strip():
         import log_fondo_rota
         log_fondo_rota.rotar_log_fondo(casa)
-    if not proyectos.lista(casa=casa):
-        turno = proyectos.avanzar_turno(casa=casa)
-        salidas = [f"vuelta {turno}: sin proyectos registrados"]
-        registrar_pasada(salidas, casa, ahora)
-        return salidas
-
-    salidas = []
-    # GATE-PRIMERO: el gate arranca antes de la fase 1 (el 53 % de la espera era
-    # con cupo libre, Fable 2026-11-26). El drenaje corre en un hilo del mismo proceso: `gate_cola.drenar` sigue
-    # siendo el único drenador (mismo tope global, una gestión detrás de otra).
-    # Sin worker propio: un solo job de fondo, como exige FONDO-UNICO.
+    try:
+        salidas = _pasada_barrido_fondo(casa)
+    except (Exception, SystemExit) as exc:
+        salidas = [f"fase 1: error ({exc})"]
     import gate_cola
-    import threading
-    import umbrales
-    estado: dict = {"drenados": [], "error": None}
-
-    def _drenar():
-        try:
-            estado["drenados"] = gate_cola.drenar(proyectos.gestiones(casa=casa))
-        except (Exception, SystemExit) as exc:
-            estado["error"] = str(exc)
-
-    hilo = threading.Thread(target=_drenar, name="gate-fondo", daemon=True)
-    hilo.start()
-    while True:  # fase 1 al menos una vez, y otra cada intervalo mientras drena
-        try:
-            salidas.extend(_pasada_barrido_fondo(casa))
-        except (Exception, SystemExit) as exc:
-            salidas.append(f"fase 1: error ({exc})")
-        hilo.join(umbrales.barrido_intervalo_s)
-        if not (vivo := hilo.is_alive()):
-            salidas += [f"gate: error ({estado['error']})"] * (estado["error"] is not None)
-            salidas.append(f"gate: {len(estado['drenados'])} drenados")
-        registrar_pasada(salidas, casa, ahora)  # PASADA-VIVA: cada fase 1 es pasada (M-4290)
-        if not vivo:
-            return salidas
+    try:
+        salidas.append(f"gate: {len(gate_cola.drenar(proyectos.gestiones(casa=casa)))} drenados")
+    except (Exception, SystemExit) as exc:
+        salidas.append(f"gate: error ({exc})")
+    return salidas
 
 
 def main(argv: list[str] | None = None) -> int:
