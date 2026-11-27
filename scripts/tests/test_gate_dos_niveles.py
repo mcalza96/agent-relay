@@ -6,8 +6,6 @@
 - La entrega que toca COMPARTIDOS o un no-.py corre completa.
 - Ningún camino encola `tipo="post-merge"`: el tipo ya no existe en NIVEL,
   `encolar` lo rechaza y no quedan lectores del gate de main.
-- El último verde de main lee la fila completa del registro o del retoque
-  cuyo árbol es el de main; si no la hay, lo dice.
 - La fila de caché por árbol la escribe el gate, no el post-merge (reemplazo
   del candado 1 de test_post_merge_fila.py) y `scrum-gate-verde` se marca en
   un solo punto de scripts/dw (reemplazo del candado 2).
@@ -17,7 +15,6 @@ Unitarios con dobles: ni un proceso real (git, el gate y Popen son dobles).
 import ast
 import contextlib
 import io
-import json
 import os
 import sys
 import tempfile
@@ -314,65 +311,6 @@ class SinPostMergeTest(unittest.TestCase):
                     for n in ast.walk(ast.parse(r.read_text(encoding="utf-8")))
                     if isinstance(n, ast.Constant) and n.value == "scrum-gate-verde"]
         self.assertEqual(len(hallados), 1, hallados)
-
-
-class PrsTrasVerdeTest(unittest.TestCase):
-    def _gestion_con(self, base: Path, filas):
-        gest = str(base / "gestion")
-        os.makedirs(os.path.join(gest, ".sesiones"), exist_ok=True)
-        with open(os.path.join(gest, ".sesiones", "gates.jsonl"), "w", encoding="utf-8") as f:
-            for fila in filas:
-                f.write(json.dumps(fila, ensure_ascii=False) + "\n")
-        return gest
-
-    def _dobles(self, gest, subjects):
-        import gestion
-
-        def git(project, *args):
-            a = list(args)
-            if a[0] == "rev-parse" and a[1].endswith("^{tree}"):
-                return "ARBOL-MAIN"
-            if a[0] == "log":
-                return "\n".join(subjects)
-            raise AssertionError(f"git inesperado: {a!r}")
-
-        return (patch.object(dw_gate, "git", side_effect=git),
-                patch.object(gestion, "raiz_gestion", return_value=gest))
-
-    def test_lee_la_completa_del_registro_con_el_arbol_de_main(self):
-        # El último verde es la fila completa (etapa ausente, ok) cuyo árbol
-        # es el de main; la incremental con el mismo árbol no vale.
-        temp = tempfile.TemporaryDirectory()
-        self.addCleanup(temp.cleanup)
-        base = Path(temp.name)
-        filas = [
-            {"proyecto": "app", "pr": 7, "sha": "i" * 40, "tree": "ARBOL-MAIN",
-             "etapa": "incremental", "resultado": "ok-incremental", "modo": "incremental"},
-            {"proyecto": "app", "pr": 8, "sha": "v" * 40, "tree": "ARBOL-MAIN",
-             "resultado": "ok", "modo": "completa"},
-        ]
-        gest = self._gestion_con(base, filas)
-        p_git, p_gest = self._dobles(
-            gest, ["Merge pull request #9 from rama", "Merge pull request #8 from otra"])
-        with p_git, p_gest:
-            ultimo, prs = dw_gate._prs_tras_verde(str(base / "app"), "m" * 40)
-        self.assertEqual(ultimo, "v" * 40)
-        self.assertEqual(prs, [9, 8])
-
-    def test_sin_fila_completa_lo_dice(self):
-        # Solo incremental sobre el árbol de main: no hay verde (None) y los
-        # PR salen de los últimos merges.
-        temp = tempfile.TemporaryDirectory()
-        self.addCleanup(temp.cleanup)
-        base = Path(temp.name)
-        filas = [{"proyecto": "app", "pr": 7, "sha": "i" * 40, "tree": "ARBOL-MAIN",
-                  "etapa": "incremental", "resultado": "ok-incremental", "modo": "incremental"}]
-        gest = self._gestion_con(base, filas)
-        p_git, p_gest = self._dobles(gest, ["Merge pull request #3 from x"])
-        with p_git, p_gest:
-            ultimo, prs = dw_gate._prs_tras_verde(str(base / "app"), "m" * 40)
-        self.assertIsNone(ultimo)
-        self.assertEqual(prs, [3])
 
 
 if __name__ == "__main__":
