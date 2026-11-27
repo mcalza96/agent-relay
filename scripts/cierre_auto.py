@@ -1,14 +1,12 @@
 #!/usr/bin/env python3
 """Parseo compartido de STATUS. Ya no cierra filas: el estado se deriva en status.py.
 
-El barrido sigue existiendo porque `adapters/opencode/wake.py` lo llama cada
-15 min, pero no escribe ni avisa: `status.estado_derivado` es el único punto que
-decide `pending`/`in progress`/`reported`/`closed` desde los recibos y main.
-Los lectores pasan por `inbox._filas_status`, que usa ese punto.
+`status.estado_derivado` es el único punto que decide `pending`/`in progress`/
+`reported`/`closed` desde los recibos y main. Los lectores pasan por
+`inbox._filas_status`, que usa ese punto.
 """
 from __future__ import annotations
 
-import argparse
 import glob
 import os
 import re
@@ -64,20 +62,3 @@ def _filas(gr: str, ticket: str) -> list[tuple[str, int, list[str]]]:
             if primera == ticket or primera.startswith(ticket + " "):
                 halladas.append((ruta, i, celdas))
     return halladas
-
-
-def barrido(repo: str, en_seco: bool = False, hoy: str | None = None) -> list[str]:
-    """No-op: el estado de la fila ya no se escribe, se deriva al leer."""
-    return []
-
-
-def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("repo", help="checkout principal de la aplicación")
-    ap.add_argument("--en-seco", action="store_true", help=argparse.SUPPRESS)
-    ap.parse_args(argv)
-    return 0
-
-
-if __name__ == "__main__":
-    sys.exit(main())

@@ -458,11 +458,6 @@ def observa_escapes(repo: str, dias: int = 7) -> list[dict]:
     return fijos
 
 
-def _ciego(num: int, nombre: str, falta: str, registro: str) -> str:
-    return (f"{num} {nombre}: CIEGO (falta {falta}; registro mínimo: "
-            f"{registro})")
-
-
 def _por_dia(por_dia: dict) -> str:
     return ", ".join(f"{d}: {por_dia[d]}" for d in sorted(por_dia))
 

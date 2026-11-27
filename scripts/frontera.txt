@@ -65,7 +65,6 @@ R3 adapters/opencode/lanzar.py:inbox  # LANZAR-PUERTO
 R3 adapters/opencode/lanzar.py:pid_vivo  # LANZAR-PUERTO
 R3 adapters/opencode/wake.py:barrido  # WAKE-ADAPTER-FINO
 R3 adapters/opencode/wake.py:barrido_lider  # WAKE-ADAPTER-FINO
-R3 adapters/opencode/wake.py:cierre_auto  # WAKE-ADAPTER-FINO
 R3 adapters/opencode/wake.py:costo_fondo  # WAKE-ADAPTER-FINO
 R3 adapters/opencode/wake.py:despertar_nucleo  # WAKE-ADAPTER-FINO
 R3 adapters/opencode/wake.py:dw  # WAKE-ADAPTER-FINO
@@ -182,7 +181,7 @@ R7 scripts/status.py:1  # LANZAR-LECTOR-CANDADO
 R7 scripts/tick_plazo.py:2  # LANZAR-LECTOR-CANDADO
 R7 scripts/umbrales.py:1  # LANZAR-LECTOR-CANDADO
 R7 scripts/vigilar.py:6  # LANZAR-LECTOR-CANDADO
-R7 scripts/wake_nucleo.py:7  # LANZAR-LECTOR-CANDADO
+R7 scripts/wake_nucleo.py:5  # LANZAR-LECTOR-CANDADO
 T1 scripts/tests/test_acelerar_despertar.py::DespertarParaleloTest.test_gate_anidado_no_redespierta_load_tests_bajo_discover  # TESTS-TRINQUETE
 T1 scripts/tests/test_buzon_huerfano.py::GestionEnRepoHermanoTest.test_deteccion_comun_ve_el_repo_de_la_app  # TESTS-TRINQUETE
 T1 scripts/tests/test_cal29_done.py::Cal29VerificaDoneTest.test_reap_en_seco_no_avisa_ni_escribe_aunque_haya_dev_terminado  # TESTS-TRINQUETE
@@ -550,7 +549,6 @@ T3 scripts/tests/test_dev_worktree.py::GateDescartarTest.test_descartar_exige_mo
 T3 scripts/tests/test_dev_worktree.py::GateDescartarTest.test_descartar_integrada_pide_cerrar  # TESTS-TRINQUETE
 T3 scripts/tests/test_dev_worktree.py::GateDescartarTest.test_descartar_retira_entrega_superada_aunque_su_commit_este_en_main  # TESTS-TRINQUETE
 T3 scripts/tests/test_dev_worktree.py::GateDescartarTest.test_descartar_retira_y_marca_recibo_idempotente  # TESTS-TRINQUETE
-T3 scripts/tests/test_dev_worktree.py::GateDescartarTest.test_gate_aisla_candado_global_en_suite_anidada  # TESTS-TRINQUETE
 T3 scripts/tests/test_dev_worktree.py::GateDescartarTest.test_gate_declarado_rojo_ya_no_bloquea_el_cierre  # TESTS-TRINQUETE
 T3 scripts/tests/test_dev_worktree.py::GateDescartarTest.test_gate_declarado_verde_cierra_sin_dejar_temporal  # TESTS-TRINQUETE
 T3 scripts/tests/test_dev_worktree.py::GitMemoTest.test_archivo_en_commit_fijo_se_lee_una_vez  # TESTS-TRINQUETE
@@ -858,7 +856,6 @@ T3 scripts/tests/test_pipeline_worktree.py::PipelineTest.test_guard_del_worktree
 T3 scripts/tests/test_pipeline_worktree.py::PipelineTest.test_lanzador_usa_worktree_y_preserva_gestion_externa_y_main_sucio  # TESTS-TRINQUETE
 T3 scripts/tests/test_pipeline_worktree.py::PipelineTest.test_legacy_sin_project_no_bloquea_pedido_valido_y_no_se_adivina  # TESTS-TRINQUETE
 T3 scripts/tests/test_pipeline_worktree.py::PipelineTest.test_preflight_fallido_no_reserva_cupo_ni_invoca_runtime  # TESTS-TRINQUETE
-T3 scripts/tests/test_pipeline_worktree.py::PipelineTest.test_reporte_solo_no_es_entrega_y_recibo_de_otro_pedido_tampoco  # TESTS-TRINQUETE
 T3 scripts/tests/test_pipeline_worktree.py::PipelineTest.test_rutas_relativas_de_gestion_llegan_absolutas_y_las_del_codigo_no  # TESTS-TRINQUETE
 T3 scripts/tests/test_pipeline_worktree.py::PipelineTest.test_ticket_solo_lectura_recibe_cierre_sin_merge_y_no_entregar  # TESTS-TRINQUETE
 T3 scripts/tests/test_politica_tests.py::PoliticaTestsTest.test_declarado_ausente_es_rojo_sin_resultados  # TESTS-TRINQUETE

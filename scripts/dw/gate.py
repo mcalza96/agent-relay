@@ -24,7 +24,6 @@ from .repite import (HeadMovido, _cachear_rojo, _rojo_cacheado, _ruta_cache_rojo
                      rojo_en_arbol, verificar_head)  # GATE-NO-REPITE
 
 
-GATE_LOCK = "/private/tmp/verificar-commit.lock"
 ENTORNO_SUITE = ("PATH", "HOME", "TMPDIR", "TMP", "TEMP", "LANG", "LC_ALL", "LC_CTYPE")
 # Only stable execution context crosses into the suite.
 # Management, harness and test controls stay outside this allowlist.
@@ -112,70 +111,6 @@ def _detalle_rechazo(codigo: int, fallos: list | None, incremental: bool) -> str
     nombre = "gate incremental rechazado" if incremental else "gate rechazado"
     detalle = f"{nombre} ({codigo}); se conserva el worktree"
     return detalle + ("; tests fallidos: " + ", ".join(str(f) for f in fallos[:3]) if fallos else "")
-
-
-def _candado_ruta() -> str:
-    return os.environ.get("VERIFICAR_COMMIT_LOCK_DIR", GATE_LOCK)
-
-
-def _tomar_candado() -> None:
-    """Candado global de máquina (mkdir atómico), el mismo de verificar-commit.sh."""
-    from pid_vivo import pid_vivo
-    lock = _candado_ruta()
-    pid_path = os.path.join(lock, "pid")
-    while True:
-        try:
-            os.mkdir(lock)
-            try:
-                with open(pid_path, "w", encoding="utf-8") as f:
-                    f.write(str(os.getpid()))
-            except OSError:
-                pass
-            return
-        except FileExistsError:
-            pass
-        try:
-            with open(pid_path, encoding="utf-8") as f:
-                dueno = int(f.read().strip())
-        except (OSError, ValueError):
-            dueno = 0
-        if dueno == os.getpid():
-            return
-        if not dueno:
-            # Candado ajeno recién nacido (aún sin PID): se espera sin borrarlo.
-            time.sleep(2)
-            continue
-        if not pid_vivo(dueno):
-            # Huérfano: se recupera solo, como verificar-commit.sh.
-            try:
-                os.remove(pid_path)
-            except OSError:
-                pass
-            try:
-                os.rmdir(lock)
-            except OSError:
-                pass
-            continue
-        time.sleep(5)
-
-
-def _soltar_candado() -> None:
-    lock = _candado_ruta()
-    pid_path = os.path.join(lock, "pid")
-    try:
-        with open(pid_path, encoding="utf-8") as f:
-            propio = f.read().strip() == str(os.getpid())
-    except (OSError, ValueError):
-        propio = False
-    if propio:
-        try:
-            os.remove(pid_path)
-        except OSError:
-            pass
-    try:
-        os.rmdir(lock)
-    except OSError:
-        pass
 
 
 class TopeExcedido(ValueError):
@@ -460,22 +395,6 @@ def _modulos_afectados(project, base, head, dirdesc):
     return _seleccion._modulos_afectados(project, base, head, dirdesc) if _seleccion else (None, "sin adapter")
 
 
-def _gate_de(project: str, pr: int, base: str) -> dict | None:
-    """Última fila de gate COMPLETO (sin `etapa`) para ese (proyecto, pr, sha).
-
-    Solo sirve con `fallos` identificados (lista, aunque vacía): las filas
-    anteriores al punto 6 no traen `sha`/`fallos` y se ignoran, igual que las
-    de tope (fallos None) → suite completa.
-    """
-    hallada = None
-    for fila in _filas_gate(project):
-        if (fila.get("pr") != pr or fila.get("sha") != base or fila.get("etapa") is not None
-                or fila.get("resultado") not in ("ok", "rojo") or fila.get("fallos") is None):
-            continue
-        hallada = fila
-    return hallada
-
-
 def _seleccion_gate(project: str, base: str | None, head: str, pr: int) -> tuple:
     """("completa", motivo) o ("incremental", desde, modulos). Gate selectivo (GATE-DOS-NIVELES: la entrega).
 
@@ -683,7 +602,6 @@ def _correr_en_temporal(project: str, tip: str, comando: str, preparar=None, top
         if preparar:
             preparar(temporal)
         entorno = {k: os.environ[k] for k in ENTORNO_SUITE if k in os.environ}
-        entorno["VERIFICAR_COMMIT_LOCK_DIR"] = os.path.join(base, "lock")
         entorno.update(extra_env or {})
         entorno["GATE_COLA_TURNO_HIJO"] = "1"  # la hija no pide otro turno
         codigo, salida = correr_fases(comando, lambda p: _correr_con_tope(["sh", "-c", p], temporal, entorno, tope), fases)
@@ -955,36 +873,3 @@ def _via_sin_regate(project: str, number: int, revisado: str, main: str, gate_sh
     if tocados:
         return False, "compartidos", ", ".join(tocados)
     return True, g, ""
-
-
-def _prs_tras_verde(project: str, sha: str) -> tuple:
-    """(último main verde | None, [#PRs]) entrados a main desde ese verde.
-
-    GATE-DOS-NIVELES: sin post-merge, main ya no deja fila propia. El último
-    verde es la última fila COMPLETA del registro o del retoque (etapa ausente,
-    resultado ok) cuyo árbol es el de `sha`; si ninguna fila completa trae ese
-    árbol, no hay verde y se dice (None). Los PR salen de los merge commits
-    (`pull request #N`) entre ese sha y el actual. Sin verde previo, los
-    últimos 20 merges. Best-effort: si git falla, (None, []).
-    """
-    try:
-        arbol = git(project, "rev-parse", f"{sha}^{{tree}}")
-    except ValueError:
-        return None, []
-    ultimo = next((f["sha"] for f in _filas_gate(project)
-                   if f.get("tree") == arbol and f.get("etapa") is None
-                   and verde(f)), None)
-    try:
-        if ultimo:
-            subjects = git(project, "log", "--merges", "--format=%s",
-                           f"{ultimo}..{sha}").splitlines()
-        else:
-            subjects = git(project, "log", "--merges", "--format=%s", "-20", sha).splitlines()
-    except ValueError:
-        return None, []
-    prs = []
-    for s in subjects:
-        m = re.search(r"pull request #(\d+)", s)
-        if m and int(m.group(1)) not in prs:
-            prs.append(int(m.group(1)))
-    return ultimo, prs

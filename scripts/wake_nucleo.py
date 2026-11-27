@@ -119,14 +119,6 @@ def _ticket_from_title(title: str | None) -> str | None:
     m = re.search(r"dev\s+([\w-]+)", title, re.IGNORECASE)
     return m.group(1) if m else None
 
-def _is_dev(parent_id, title) -> bool:
-    if parent_id is not None:
-        return True
-    if title and isinstance(title, str) and title.lower().lstrip().startswith("dev"):
-        return True
-    # también title LIKE 'dev %' (con espacio) ya cubierto
-    return False
-
 def _is_reported(ticket: str | None, repo: str) -> bool:
     if not ticket:
         return False
@@ -224,6 +216,24 @@ def _managed_commits(root: str, entry: dict) -> list[str]:
     except (OSError, ValueError, KeyError, subprocess.SubprocessError):
         return []
 
+
+def _accion_previa(root: str, sid: str) -> str | None:
+    """Última acción del vigilante sobre la sesión según el log (de aquí se
+    deriva el conteo de cortes, sin archivo de estado aparte)."""
+    try:
+        with open(os.path.join(root, VIGILANTE_LOG), encoding="utf-8") as f:
+            ultima = None
+            for line in f:
+                try:
+                    e = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(e, dict) and e.get("sid") == sid and e.get("accion") in ("corte", "bloqueo"):
+                    ultima = e["accion"]
+            return ultima
+    except FileNotFoundError:
+        return None
+
 def _registrar_vigilante(root: str, sid: str, sin_s: float, accion: str, detalle: str) -> None:
     """Una línea por corte: sesión, segundos sin tokens y resultado."""
     with open(os.path.join(root, VIGILANTE_LOG), "a", encoding="utf-8") as f:
@@ -231,22 +241,6 @@ def _registrar_vigilante(root: str, sid: str, sin_s: float, accion: str, detalle
         f.write(json.dumps({"sid": sid, "sin_tokens_s": round(sin_s),
                             "accion": accion, "detalle": detalle},
                            ensure_ascii=False) + "\n")
-
-def _form_kind(form) -> str | None:
-    if not isinstance(form, dict):
-        return None
-    meta = form.get("metadata")
-    if isinstance(meta, dict) and isinstance(meta.get("kind"), str):
-        return meta["kind"]
-    return None
-
-def _lanzar_sids(root: str) -> set[str]:
-    """Sesiones que lanzar.py registró en inbox/.lanzar/log."""
-    try:
-        return _load_log_sids(root) | {e.get("session") for e in inbox.launch_records(root)
-                                                     if e.get("session")}
-    except Exception:
-        return set()
 
 def _git_common_dir(repo: str) -> str:
     """El dir git compartido por el repo y todos sus worktrees.

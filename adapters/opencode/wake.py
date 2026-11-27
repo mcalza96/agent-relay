@@ -8,7 +8,6 @@
     wake.py --activos <repo> [min]  the sessions with real activity in the last min minutes
                                  (default 10): the only evidence that someone is working
     wake.py --instala-barrido <repo>  deja el job launchd del barrido del proyecto (cada 300 s)
-    wake.py --cerrar-en-seco <repo>  qué filas reported cerraría el barrido y por qué, sin escribir
 
 --reap takes only the app repo; the plain form also takes the mailbox folder. From the
 repo (a folder with .git) the mailbox
@@ -73,7 +72,6 @@ import barrido  # noqa: E402
 import barrido_lider  # noqa: E402
 import costo_fondo  # noqa: E402
 import focus  # noqa: E402
-import cierre_auto  # noqa: E402
 import gestion  # noqa: E402
 import inbox  # noqa: E402
 import pr_watch  # noqa: E402
@@ -695,11 +693,6 @@ def sweep(repo: str, now: float | None = None, idle: float | None = None,
         done.extend(detectar_terminados(repo, DB))
     except Exception:
         pass
-    # cierre automático de reported con commit ya en origin/main (dueño 2026-11-11).
-    try:
-        done.extend(cierre_auto.barrido(repo))
-    except Exception:
-        pass
     paused = inbox.pause(root)
     if paused and not paused["owner"] and wake_nucleo._once(root, f"pausa-sin-dueno {wake_nucleo._mtime(root, '.pausa')}"):
         inbox.send(root, roles.po(root), "barrido", "[bloqueo] inbox/.pausa no dice quién la tiene: nadie "
@@ -1028,10 +1021,6 @@ def main(argv: list[str]) -> int:
         repo = os.path.abspath(argv[1])
         mins = float(argv[2]) if len(argv) == 3 else umbrales.leer(repo)["activos_min"]
         print("\n".join(activos(repo, mins)) or f"nadie con actividad en los últimos {mins:g} min")
-        return 0
-    if len(argv) == 2 and argv[0] == "--cerrar-en-seco":
-        repo = wake_nucleo.repo_arg(argv[1])
-        print("\n".join(cierre_auto.barrido(repo, en_seco=True)) or "nada que cerrar")
         return 0
     if len(argv) == 2 and argv[0] == "--instala-barrido":
         print(_puerto_mod().instala_barrido(wake_nucleo.repo_arg(argv[1])))
