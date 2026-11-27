@@ -33,15 +33,40 @@ _memo: dict = {}
 
 
 def _fija(args: tuple) -> bool:
-    """La respuesta no cambia mientras el repo exista: la raíz, el dir común o un sha completo."""
+    """Respuesta inmutable mientras exista el repo: raíz, SHAs completos y funciones puras.
+
+    Nunca entran ramas, HEAD ni SHA abreviados: cualquiera de ellos puede moverse o
+    resolverse distinto entre dos llamadas del mismo proceso.
+    """
     if args in _FIJAS:
         return True
+    if not args:
+        return False
+    cmd = args[0]
+    # `check-ref-format` valida la cadena: función pura de sus argumentos, sin estado del repo.
+    if cmd == "check-ref-format":
+        return True
+    # Entre dos commits fijos no cambian. El flag --no-renames no altera la respuesta.
+    if cmd in ("diff", "merge-base"):
+        rest = list(args[1:])
+        if cmd == "diff":
+            if not rest or rest[0] != "--name-only":
+                return False
+            rest.pop(0)
+            if rest and rest[0] == "--no-renames":
+                rest.pop(0)
+        elif rest and rest[0] == "--is-ancestor":
+            rest.pop(0)
+        return len(rest) == 2 and all(SHA.match(x) for x in rest)
+    # `ls-tree -r <sha>`: el árbol de un commit fijo no cambia.
+    if cmd == "ls-tree" and len(args) == 3 and args[1] == "-r":
+        return bool(SHA.match(args[2]))
     if len(args) != 2:
         return False
-    if args[0] == "rev-parse":
+    if cmd == "rev-parse":
         return bool(SHA.match(args[1]))
     # `show <sha>:<ruta>`: el contenido de un archivo en un commit fijo no cambia.
-    return args[0] == "show" and bool(SHA.match(args[1].partition(":")[0])) and ":" in args[1]
+    return cmd == "show" and bool(SHA.match(args[1].partition(":")[0])) and ":" in args[1]
 
 
 
@@ -57,6 +82,58 @@ def git(repo: str, *args: str) -> str:
     if clave:
         _memo[clave] = result.stdout.strip()
     return result.stdout.strip()
+
+
+
+def _blobs_en_lote(project: str, base: str, relativos) -> dict:
+    """Contenido de varias entradas de un commit con un solo `cat-file --batch`.
+
+    Devuelve `{relativo: texto | None}`; None significa «no commiteada». El
+    protocolo se consume en bytes: cortar `tamano` bytes sobre texto ya
+    decodificado descuadra con cualquier no-ASCII y una línea de contenido
+    termina parseada como cabecera.
+    """
+    nombres = [f"{base}:{r}" for r in relativos]
+    result = subprocess.run(["git", "-C", project, "cat-file", "--batch"],
+                            input=("\n".join(nombres) + "\n").encode(), capture_output=True)
+    if result.returncode:
+        raise ValueError("no se pudieron leer las entradas de main con git cat-file")
+    out, pos, stdout = {}, 0, result.stdout
+    for _nombre, relativo in zip(nombres, relativos):
+        fin = stdout.find(b"\n", pos)
+        cabecera = stdout[pos:fin] if fin >= 0 else b""
+        pos = fin + 1
+        campos = cabecera.split()
+        if len(campos) == 3:
+            tamano = int(campos[2])
+            contenido = stdout[pos:pos + tamano].decode("utf-8")
+            out[relativo] = contenido.strip()
+            pos += tamano + 1  # `--batch` agrega un salto de línea tras el contenido
+        else:
+            out[relativo] = None
+    return out
+
+
+_LOTES: dict = {}
+
+
+def _lote_de(project: str, base: str) -> dict:
+    """Un solo `cat-file --batch` por (project, SHA resuelto), compartido por las entradas."""
+    sha = git(project, "rev-parse", f"{base}^{{commit}}")
+    clave = (project, sha)
+    if clave not in _LOTES:
+        import install
+        _LOTES[clave] = _blobs_en_lote(project, sha, install.entries(install.modo(project)))
+    return _LOTES[clave]
+
+
+def _validar_blobs(project: str, base: str, entradas: dict) -> None:
+    """Cada entrada se lee por la costura `_blob`, que agrupa el lote en su interior."""
+    from . import entrega
+    import install
+    for relative, expected in entradas.items():
+        if not install.entrada_vigente(relative, entrega._blob(project, base, relative), expected):
+            raise ValueError(f"la entrada canónica debe estar commiteada en main: {relative}")
 
 
 
