@@ -165,7 +165,7 @@ class AvisosCortosTest(unittest.TestCase):
                               or f"M-{len(vistos)}"), \
                     patch.object(inbox, "quieto_en_linea", return_value=""), \
                     patch.object(inbox.umbrales, "leer",
-                                 return_value={"dp_stop_min": 30, "dp_po_tecnica_min": 60}):
+                                 return_value={"dp_stop_min": 30, "dp_po_claude_min": 60, "dp_po_tecnica_min": 60}):
                 return inbox._vigilancia(str(self.root), str(self.gestion), HOY, estado, filas)
 
         def al_po():
