@@ -183,16 +183,44 @@ def _lee_fuente(nombre):
     return None
 
 
+def linea_turno() -> str | None:
+    """La línea del turno, leída en un solo lugar (antes la leía también focus.py)."""
+    return os.environ.get("PM_LINE", "").strip() or None
+
+
+def identidad_turno(buzon: str, linea: str | None = None):
+    """Fija la identidad mientras se compone el ancla y la restaura al salir."""
+    import contextlib
+    previos = {k: os.environ.get(k) for k in ("AGENT_RELAY_BUZON", "PM_LINE")}
+
+    @contextlib.contextmanager
+    def _contexto():
+        try:
+            os.environ["AGENT_RELAY_BUZON"] = buzon
+            if linea:
+                os.environ["PM_LINE"] = str(linea)
+            else:
+                os.environ.pop("PM_LINE", None)
+            yield
+        finally:
+            for clave, valor in previos.items():
+                if valor is None:
+                    os.environ.pop(clave, None)
+                else:
+                    os.environ[clave] = valor
+    return _contexto()
+
+
 def _modulo_anclas():
     """El módulo que sabe imprimir anclas, descubierto por su fuente.
 
     Mismo criterio que `modulos()`: ni tabla a mano ni literal del nombre de un
-    módulo en este archivo (candado de entrada única). Se reconoce por las dos
-    funciones que definen el formato del ancla.
+    módulo en este archivo (candado de entrada única). Se reconoce por `anchor`,
+    que es la función que define el formato; `hook` ya no existe (FOCO-UNA-ENTRADA).
     """
     import importlib
     for nombre, texto in _fuentes():
-        if "def anchor(" in texto and "def hook(" in texto:
+        if "def anchor(" in texto:
             return importlib.import_module(nombre)
     raise LookupError("no hay módulo que imprima anclas")
 
@@ -206,7 +234,7 @@ def ancla_texto(proyecto=None) -> str:
     modulo = _modulo_anclas()
     root = str(Path(proyecto).resolve()) if proyecto else os.getcwd()
     buzon = os.environ.get("AGENT_RELAY_BUZON", "").strip()
-    linea = os.environ.get("PM_LINE", "").strip()
+    linea = linea_turno()
     if linea:
         return modulo.anchor(root, linea)
     if roles.es_pm(buzon, root):
@@ -246,8 +274,42 @@ def ancla_con_pendientes(proyecto=None) -> str:
     return ancla_texto(proyecto) + "\n\n" + pendientes_bloque(proyecto, buzon)
 
 
+def ancla_flags(proyecto=None) -> list[str]:
+    """Flags del ancla que este turno recibe (D6): el tope se hace cumplir al
+    imprimirlo, sobre los MISMOS archivos que `ancla_texto` incluyó.
+
+    No cambia el formato del ancla ni bloquea el turno: solo dice qué archivos
+    pasan del tope, para que el PO lo vea en el primer wake. Reutiliza `check`
+    del propio módulo de anclas: un solo juez.
+    """
+    modulo = _modulo_anclas()
+    root = str(Path(proyecto).resolve()) if proyecto else os.getcwd()
+    foco = modulo.focus_dir(root) if hasattr(modulo, "focus_dir") else root
+    paths = [os.path.join(foco, "PROJECT.md")]
+    linea = linea_turno()
+    buzon = os.environ.get("AGENT_RELAY_BUZON", "").strip()
+    if linea:
+        paths.append(os.path.join(foco, "lines", f"{linea}.md"))
+    elif buzon and hasattr(modulo, "pm_lines"):
+        paths += [os.path.join(foco, "lines", f"{l}.md")
+                  for l in modulo.pm_lines(root, buzon)]
+    flags = []
+    for path in paths:
+        if not os.path.isfile(path):
+            continue
+        try:
+            encontrados = modulo.check(modulo.read(path) or "", 60, 12000)
+        except Exception as e:  # un flag nunca bloquea la entrega del ancla
+            flags.append(f"[ancla] {os.path.basename(path)}: no verificable: {e}")
+            continue
+        flags += [f"[ancla] {os.path.basename(path)}: {f}" for f in encontrados]
+    return flags
+
+
 def cmd_ancla(args) -> int:
     print(ancla_con_pendientes(args.proyecto))
+    for flag in ancla_flags(args.proyecto):
+        print(flag)
     return 0
 
 

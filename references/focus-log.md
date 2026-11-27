@@ -133,25 +133,28 @@ focus/
 «Re-read after compaction» is a rule the PM forgets for the same reason it forgets the objective.
 Where the runtime can inject text into the context, let it:
 
-- **Claude Code:** `scripts/focus.py hook focus/` on `SessionStart`, which also fires after every
-  compaction. It prints the project anchor and, when `PM_LINE` is set in the environment
-  (`PM_LINE=ui claude`), the line's anchor. Any other event prints nothing. Missing files or a
-  paused line come back as `[focus]` warnings, never as a failure. In the project's
+- **Claude Code:** `relay ancla` on `SessionStart`, which also fires after every compaction.
+  It is the ONLY entry that formats and prints an anchor: project, the turn's line when the
+  environment names it, the bounded `[pendientes]` block, and the `[ancla]` flags that enforce
+  the size cap (D6). Missing files or a paused line come back as `[focus]` warnings, never as a
+  failure. `focus.py hook` survives only as a compatibility alias that forwards to `relay ancla`;
+  it holds no anchor logic and reads no line from the environment. In the project's
   `.claude/settings.json` (adjust both paths):
 
   ```json
   {
     "hooks": {
       "SessionStart": [{ "hooks": [{ "type": "command",
-        "command": "relay focus hook \"$CLAUDE_PROJECT_DIR/focus\"" }] }]
+        "command": "relay ancla \"$CLAUDE_PROJECT_DIR\"" }] }]
     }
   }
   ```
 
 - **Other runtimes:** use their session-start or pre-compaction hook if they have one, running
-  `focus.py anchor focus/ --line <line>`. If there is none, put in the PM's system prompt or
-  project instructions the order to run that command first and to read what it prints. That
-  instruction survives compaction because it is not part of the conversation.
+  `relay ancla <proyecto>`. If there is none, put in the PM's system prompt or project
+  instructions the order to run that command first and to read what it prints. On opencode the
+  common despertar delegates to the same command, so the NUDGE turns get the very same anchor.
+  That instruction survives compaction because it is not part of the conversation.
 
 ## What was removed, and why
 
