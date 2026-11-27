@@ -133,10 +133,10 @@ class Base(unittest.TestCase):
                       motivo="compartidos"),
         ])
         self.escribir("metricas", [
-            dict(self.gate(970), rol="pm"),
-            self.gate(8, rol="dev", **{"gen_ai.request.model": "modelo-x",
-                                       "duracion_s": 600,
-                                       "titulo": "TITULO SECRETO"}),
+            dict(self.gate(970), rol="pm", fin=ancla),
+            self.gate(20, rol="dev", **{"gen_ai.request.model": "modelo-x",
+                                        "duracion_s": 600,
+                                        "titulo": "TITULO SECRETO"}),
         ])
         filas = [{"inicio_s": self.ts - 5 * 60, "cpu_ms": 100, "tarea": "tick"}]
         filas.append(

@@ -96,7 +96,7 @@ def _fusionar(base: dict, nuevo: dict) -> dict:
 
 
 def leer(proyecto):
-    """Único lugar que abre la configuración. Sin archivos o TOML roto: vacío.
+    """Único lugar que abre la configuración. Sin archivos: vacío; TOML roto: ValueError.
 
     Se leen AMBOS: `RUTA_CONFIG` manda por clave y `RUTA_RESERVA` rellena las
     que falten (R6, M-4288). `[project]` se aplana en cada uno antes de fusionar
@@ -104,14 +104,25 @@ def leer(proyecto):
     aunque el otro archivo traiga `[project]`. El aviso de reserva sale solo si
     no hay config y una sola vez por proceso.
     """
+    carpeta = os.path.join(proyecto, os.path.dirname(RUTA_CONFIG))
+    propio = os.path.basename(RUTA_CONFIG)
+    # CONFIG-HUERFANA (2026-11-26): `.agent-relay/config.toml` quedó sin leer tras
+    # el cambio de nombre y el buzón PO volvió en silencio al valor por defecto.
+    huerfanos = sorted(n for n in (os.listdir(carpeta) if os.path.isdir(carpeta) else ())
+                       if n.endswith(".toml") and n != propio)
+    if huerfanos:
+        raise ValueError(f"{carpeta}: {', '.join(huerfanos)} no se lee; "
+                         f"fusiónalo en {propio} y bórralo")
     leidos = {}
     for nombre in NOMBRES:
         camino = os.path.join(proyecto, nombre)
         try:
             with open(camino, "rb") as f:
                 actual = tomllib.load(f)
-        except (OSError, tomllib.TOMLDecodeError):
+        except OSError:
             continue
+        except tomllib.TOMLDecodeError as exc:  # CONFIG-HUERFANA: roto no es vacío
+            raise ValueError(f"{camino}: TOML roto ({exc})") from exc
         tabla = actual.get(TABLA_PROYECTO)
         leidos[nombre] = {**tabla, **actual} if isinstance(tabla, dict) else actual
     config = leidos.get(RUTA_CONFIG)

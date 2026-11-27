@@ -47,7 +47,7 @@ _VERSION = re.compile(r"^\s*version:\s*(\S+)", re.MULTILINE)
 # Claves canónicas: la fila las tiene TODAS, para cualquier harness.
 CAMPOS = (
     "gen_ai.conversation.id", "titulo", "rol", "ticket", "buzon", "harness",
-    "proyecto", "gen_ai.request.model", "inicio", "duracion_s",
+    "proyecto", "gen_ai.request.model", "inicio", "duracion_s", "fin",
     "gen_ai.usage.input_tokens", "gen_ai.usage.output_tokens",
     "gen_ai.usage.reasoning.output_tokens", "gen_ai.usage.cache_read.input_tokens",
     "espera_primer_token_s", "gen_ai.conversation.compacted",
@@ -400,6 +400,7 @@ def metricas(datos: dict, raiz_gestion: str | None = None) -> dict:
         "gen_ai.request.model": modelo,
         "inicio": _iso(creado),
         "duracion_s": duracion,
+        "fin": _iso(creado + duracion * 1000) if creado else None,
         "gen_ai.usage.input_tokens": tok_in,
         "gen_ai.usage.output_tokens": tok_out,
         "gen_ai.usage.reasoning.output_tokens": tok_reason,
