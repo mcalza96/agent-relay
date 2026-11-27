@@ -321,8 +321,9 @@ def observa_devs(gestion: str, desde: str | None = None,
     import harness as puerto
     lectores: dict = {}
     filas = []
+    import lanzar
     for pedido in _dev_pedidos(root, fecha_desde):
-        nombre = pedido.get("harness")
+        nombre = pedido.get("harness") or lanzar._dev_config(pedido.get("project") or root)[0]  # registros viejos: null
         resultado = _dev_resultado(_dev_recibo(root, pedido["id"]))
         if not nombre:
             filas.append(_dev_sin_datos(

@@ -19,6 +19,52 @@ let revisar: Revisar | null = null
 let raizInbox: string | null = null
 let rutaBuzon: string | null = null
 
+type Quien = { inbox: string; buzon: string | null }
+
+// IDENTIDAD-POR-REGISTRO: el plugin no adivina rutas. `relay quien` (el núcleo)
+// dice la carpeta de buzones y el buzón de esta sesión; sin respuesta, no vigila.
+async function argvDe($: any): Promise<string[] | null> {
+  const relay = (await $.env.get('AGENT_RELAY_RELAY'))?.trim()
+  if (!relay) return null
+  try {
+    const valor: unknown = JSON.parse(relay)
+    const argv = Array.isArray(valor)
+      ? valor.filter((x): x is string => typeof x === 'string')
+      : []
+    return argv.length ? argv : null
+  } catch {
+    return null
+  }
+}
+
+async function quien(
+  $: any, argv: string[], cwd: string, sesion: string | undefined,
+): Promise<Quien | null> {
+  const orden = [...argv, 'quien', cwd, ...(sesion ? ['--sesion', sesion] : [])]
+  try {
+    const r = await $.process.run(orden, { cwd, timeoutMs: 15_000 })
+    if (r.exitCode !== 0) return null
+    const d: unknown = JSON.parse(r.stdout)
+    if (!d || typeof d !== 'object') return null
+    const { inbox, buzon } = d as Record<string, unknown>
+    if (typeof inbox !== 'string' || !inbox) return null
+    return {
+      inbox: inbox.replace(/\/+$/, ''),
+      buzon: typeof buzon === 'string' && buzon ? buzon : null,
+    }
+  } catch {
+    return null
+  }
+}
+
+// El evento puede no traer id (session.start, classic.SessionStart): cae a la
+// variable CLAUDE_CODE_SESSION_ID del entorno de la sesión.
+async function idSesion($: any, e: any): Promise<string | undefined> {
+  const delEvento = [e?.sessionId, e?.session_id].find(x => typeof x === 'string' && x)
+  if (delEvento) return delEvento as string
+  return (await $.env.get('CLAUDE_CODE_SESSION_ID'))?.trim() || undefined
+}
+
 export const register: Register = on => {
   on('turn.start', async ($, e, next) => {
     if (e.agentId === undefined) enTurno = true
@@ -37,12 +83,14 @@ export const register: Register = on => {
   // por evento, sin reloj y sin lanzar procesos mientras no cambia.
   on('classic.SessionStart', async ($, e, next) => {
     const r = (await next(e)) ?? {}
-    if (!(await $.env.get('AGENT_RELAY_RELAY'))?.trim()) return r
-    const raiz = e.cwd.replace(/[\\/]+$/, '')
-    const buz = (await $.env.get('AGENT_RELAY_BUZON'))?.trim()
-    const rutas = [`${raiz}/inbox`]
-    if (buz) rutas.push(`${raiz}/inbox/${buz}.md`)
-    return { ...r, watchPaths: [...(r.watchPaths ?? []), ...rutas] }
+    const argv = await argvDe($)
+    if (!argv) return r
+    const q = await quien($, argv, e.cwd.replace(/[\\/]+$/, ''), await idSesion($, e))
+    if (!q?.buzon) {
+      $.ui.status(q ? 'buzón: sin buzón resuelto' : 'buzón: relay quien falló')
+      return r
+    }
+    return { ...r, watchPaths: [...(r.watchPaths ?? []), `${q.inbox}/${q.buzon}.md`] }
   })
 
   on('session.start', async ($, e, next) => {
@@ -51,45 +99,35 @@ export const register: Register = on => {
     rutaBuzon = null
     if (!e.isInteractive) return next(e)  // una sesión -p ya la despierta el driver
 
-    const relay = (await $.env.get('AGENT_RELAY_RELAY'))?.trim()
-    if (!relay) {
+    const argv = await argvDe($)
+    if (!argv) {
       $.ui.status('buzón: sin AGENT_RELAY_RELAY')
       return next(e)
     }
-    let argv: string[]
-    try {
-      const valor: unknown = JSON.parse(relay)
-      argv = Array.isArray(valor)
-        ? valor.filter((x): x is string => typeof x === 'string')
-        : []
-    } catch {
+
+    const q = await quien($, argv, e.cwd.replace(/[\\/]+$/, ''), await idSesion($, e))
+    if (!q?.buzon) {
+      $.ui.status(q ? 'buzón: sin buzón resuelto' : 'buzón: relay quien falló')
       return next(e)
     }
-    if (!argv.length) return next(e)
-
-    const raiz = e.cwd.replace(/[\\/]+$/, '')
-    raizInbox = `${raiz}/inbox`
-    const buz = (await $.env.get('AGENT_RELAY_BUZON'))?.trim()
-    const rutaInicial = buz ? `${raizInbox}/${buz}.md` : null
+    raizInbox = q.inbox
+    const rutaInicial = `${q.inbox}/${q.buzon}.md`
     rutaBuzon = rutaInicial
     // Línea base: sin correo nuevo no se lanza ningún proceso.
-    let ultimoMtime = rutaInicial
-      ? (await $.fs.stat(rutaInicial).catch(() => undefined))?.mtimeMs ?? 0
-      : 0
+    let ultimoMtime = (await $.fs.stat(rutaInicial).catch(() => undefined))?.mtimeMs ?? 0
     let ocupado = false
-    const raizFija = raizInbox
+    const raizFija = q.inbox
+    const buzon = q.buzon
 
     revisar = async (ruta: string) => {
       if (ocupado || enTurno) return
-      if (!ruta.startsWith(`${raizInbox}/`) || !ruta.endsWith('.md')) return
-      rutaBuzon = ruta
+      if (ruta !== rutaInicial) return  // el único archivo que dispara la lectura
       const st = await $.fs.stat(ruta).catch(() => undefined)
       if (!st || st.mtimeMs === ultimoMtime) return
       ultimoMtime = st.mtimeMs
       ocupado = true
       try {
-        const buzon = ruta.slice(ruta.lastIndexOf('/') + 1).replace(/\.md$/, '')
-        const root = raizFija.slice(0, raizFija.lastIndexOf('/'))
+        const root = raizFija
         const r = await $.process.run([...argv, 'inbox', 'read', root, buzon], {
           cwd: e.cwd, timeoutMs: 15_000,
         })

@@ -10,6 +10,7 @@ a forma neutral; la agregación queda en `scripts/observa_devs.py`.
 
 from __future__ import annotations
 
+import gzip
 import json
 import sqlite3
 
@@ -235,3 +236,30 @@ def _datos_archivo(db, sid: str, traducir) -> dict:
         f"select * from session_message where session_id in ({marcas}) order by rowid",
         ids)] if cols_m else []
     return traducir(sesiones, mensajes, sid)
+
+
+def _db_archivada(ruta: str):
+    """DB en memoria con las filas del archivo `.jsonl.gz` de una sesión liberada.
+
+    `liberar` archiva la sesión y la borra de la base viva; el archivo guarda las
+    filas del espejo viejo, así que `detalle` la lee igual que antes de borrarla.
+    """
+    db = sqlite3.connect(":memory:")
+    db.execute("create table session_v2 (id, parent_id, tokens_input, tokens_output,"
+               " tokens_reasoning, tokens_cache_read)")
+    db.execute("create table session_message (id integer primary key, session_id, type,"
+               " time_created, time_updated, data)")
+    with gzip.open(ruta, "rt", encoding="utf-8") as f:
+        for linea in f:
+            reg = json.loads(linea)
+            fila = reg.get("fila") or {}
+            if reg.get("tabla") == "sesion":
+                db.execute("insert into session_v2 values (?,?,?,?,?,?)", tuple(fila.get(k) for k in (
+                    "id", "parent_id", "tokens_input", "tokens_output", "tokens_reasoning", "tokens_cache_read")))
+            elif reg.get("tabla") == "session_message":
+                data = fila.get("data") if isinstance(fila.get("data"), dict) else {}
+                t = data.get("time") if isinstance(data.get("time"), dict) else {}
+                db.execute("insert into session_message (session_id, type, time_created, time_updated, data)"
+                           " values (?,?,?,?,?)", (fila.get("session_id"), fila.get("type"), t.get("created"),
+                                                   t.get("completed") or t.get("created"), json.dumps(fila.get("data"))))
+    return db
