@@ -137,51 +137,6 @@ def _is_reported(ticket: str | None, repo: str) -> bool:
                 continue
     return False
 
-def _load_log_sids(root: str) -> set[str]:
-    """sids que pasaron por lanzar/log de este buzón. Sin log, ninguno: el reap de un proyecto
-    nunca reclama devs de otro (2026-11-18: agent-relay, recién creado y sin log, avisó por dos
-    devs de costos en su propio buzón)."""
-    lp = os.path.join(root, ".lanzar", "log")
-    try:
-        with open(lp, encoding="utf-8") as f:
-            sids = set()
-            for line in f:
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    e = json.loads(line)
-                    sid = e.get("session")
-                    if sid:
-                        sids.add(sid)
-                except Exception:
-                    continue
-            return sids
-    except FileNotFoundError:
-        return set()
-
-def _load_log_expected(root: str) -> dict[str, str]:
-    """expected por sid desde log (si lanzador lo anotó)."""
-    lp = os.path.join(root, ".lanzar", "log")
-    out: dict[str, str] = {}
-    try:
-        with open(lp, encoding="utf-8") as f:
-            for line in f:
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    e = json.loads(line)
-                    sid = e.get("session")
-                    exp = e.get("expected")
-                    if sid and exp:
-                        out[sid] = exp
-                except Exception:
-                    continue
-    except FileNotFoundError:
-        pass
-    return out
-
 def _expected_exists(expected: str | None, repo: str) -> bool:
     """verifica si el artefacto esperado existe (reporte/archivo)."""
     if not expected:
@@ -723,6 +678,36 @@ def saltar_cuota(root: str, buzon: str, harness: str, ahora=None):
     return hasta
 
 
+def enviar_con_cuota(root, buzon, harness, sid, texto, enviar, detectar):
+    """El nucleo decide saltar o pausar; el adapter solo informa y entrega.
+
+    `enviar` corre el CLI del adapter y `detectar` le entrega al nucleo la hora
+    de reanudacion (o None). El nucleo no interpreta texto de ningun proveedor.
+    """
+    if saltar_cuota(root, buzon, harness) is not None:
+        return False
+    try:
+        return enviar(sid, texto)
+    except Exception as exc:
+        reanudar = detectar(str(exc))
+        if reanudar is not None:
+            atender_cuota(root, harness, reanudar)
+            return False
+        raise
+
+
+def contexto(root=None) -> dict:
+    """Datos ya resueltos que el puerto entrega al adapter en `crear(root)`."""
+    import archivo_sesiones
+    u = umbrales.leer(root)
+    return {"registro": pm_sessions, "plano": inbox.plain,
+            "archivo": archivo_sesiones,
+            "numeros": {"ocupada_frescura_s": u["ocupada_frescura_s"],
+                        "cuota_reanudar_min": umbrales.cuota_reanudar,
+                        "ms_por_seg": umbrales.MS_POR_SEG},
+            "registrar": log, "enviar_con_cuota": enviar_con_cuota}
+
+
 # -- REAP: cursor por buzón, lectura incremental y registro (P1) ----------------
 # Política del núcleo; el adapter solo entrega la base y el trabajo a correr.
 REAP_DIR = ".sesiones"
@@ -838,7 +823,8 @@ def evidencia_entrega(sid: str, ticket: str | None, repo: str, root: str,
         return bool(tiene_inbox_send())
     if tiene_inbox_send() or _is_reported(ticket, repo):
         return True
-    exp = _load_log_expected(root).get(sid)
+    exp = next((e.get("expected") for e in inbox.launch_records(root)
+                if e.get("session") == sid and e.get("expected")), None)
     if exp and _expected_exists(exp, repo):
         return True
     gr = gestion.raiz_gestion(repo)

@@ -18,10 +18,6 @@ import uuid
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../scripts"))
 import harness as puerto  # noqa: E402
-import inbox  # noqa: E402
-import pm_sessions  # noqa: E402
-import umbrales  # noqa: E402
-import wake_nucleo  # noqa: E402
 
 MATRIZ = puerto.matriz(
     {puerto.GUARD: "GUARD-CODEX", puerto.ENTORNO: "HARNESS-MATRIZ-F2",
@@ -47,15 +43,6 @@ AUSENTES = (
 MATRIZ[puerto.LIBERAR] = {"estado": "no-soporta",
                           "motivo": "sin estado que relance procesos: la regla por cwd retira"}
 CAPACIDADES = puerto.verificadas(MATRIZ)
-def _archivo():
-    ruta = os.path.normpath(os.path.join(
-        os.path.dirname(os.path.abspath(__file__)), '../../scripts/archivo_sesiones.py'))
-    spec = _ilu.spec_from_file_location("nucleo_archivo_codex", ruta)
-    mod = _ilu.module_from_spec(spec)
-    sys.modules[spec.name] = mod
-    spec.loader.exec_module(mod)
-    return mod
-
 
 BINARIO_HUMO = "codex"
 # FRONTERA-UNICA: literales propios de este harness que R2 veta en el núcleo.
@@ -81,7 +68,7 @@ def _db(ruta: str) -> sqlite3.Connection:
     return db
 
 
-def sandbox_flags() -> list[str]:
+def _sandbox_flags() -> list[str]:
     """Flags de sandbox compartidos por lanzar y despertar."""
     return ["--dangerously-bypass-approvals-and-sandbox"]
 
@@ -101,8 +88,8 @@ def _wake():
     return _WAKE
 
 
-def crear(root: str, capacidades=None, home=None, correr=None):
-    return Codex(root, capacidades, home=home, correr=correr)
+def crear(root: str, capacidades=None, contexto=None, home=None, correr=None):
+    return Codex(root, capacidades, contexto=contexto, home=home, correr=correr)
 
 
 def sesion_actual():
@@ -228,8 +215,9 @@ class Codex(puerto.Harness):
 
     CAPACIDADES = CAPACIDADES
 
-    def __init__(self, root: str, capacidades=None, home=None, correr=None):
+    def __init__(self, root: str, capacidades=None, contexto=None, home=None, correr=None):
         super().__init__(root, capacidades)
+        self._ctx = contexto if contexto is not None else puerto.contexto(root)
         self._home = home
         self._correr = correr
 
@@ -243,7 +231,7 @@ class Codex(puerto.Harness):
     def _registrados(self) -> dict:
         """{sid: buzon} registrados para este harness."""
         out = {}
-        for buzon, entry in pm_sessions.registry(self._root).items():
+        for buzon, entry in self._ctx["registro"].registry(self._root).items():
             if not isinstance(entry, dict) or entry.get("harness", "opencode") != "codex":
                 continue
             if entry.get("id"):
@@ -417,8 +405,9 @@ class Codex(puerto.Harness):
             fecha = _fecha_reanudacion(aviso.group(1))
             if fecha is not None:
                 return fecha
-        # Sin hora en el mensaje: umbral único del proyecto.
-        return ahora + datetime.timedelta(minutes=umbrales.cuota_reanudar)
+        # Sin hora en el mensaje: numero neutral que entrega el puerto.
+        return ahora + datetime.timedelta(
+            minutes=self._ctx["numeros"]["cuota_reanudar_min"])
 
     def sesiones(self, root: str) -> list:
         self._pide("sesiones", root)
@@ -429,7 +418,8 @@ class Codex(puerto.Harness):
     def encontrar(self, root: str, buzon: str):
         self._pide("encontrar", root)
         try:
-            return pm_sessions.sesion(root, inbox.plain(buzon), "codex")
+            return self._ctx["registro"].sesion(
+                root, self._ctx["plano"](buzon), "codex")
         except (OSError, ValueError):
             return None
 
@@ -441,9 +431,9 @@ class Codex(puerto.Harness):
             except (AttributeError, TypeError, ValueError):
                 raise KeyError(f"sesion desconocida {sid!r}") from None
         casa = self._casa()
-        ocupada = bool(_wake().sesion_ocupada(sid, home=casa,
-                                             frescura_s=umbrales.POR_DEFECTO[
-                                                 "codex_ocupada_frescura_s"]))
+        ocupada = bool(_wake()._sesion_ocupada(
+            sid, home=casa,
+            frescura_s=self._ctx["numeros"]["ocupada_frescura_s"]))
         desde = ""
         patron = os.path.join(casa, "sessions", "*", "*", "*",
                               f"rollout-*-{sid}.jsonl.zst")
@@ -458,23 +448,23 @@ class Codex(puerto.Harness):
     def enviar(self, sid: str, texto: str) -> bool:
         puerto.exigir(self._capacidades, puerto.BASICA, "enviar")
         registrados = self._registrados()
-        if wake_nucleo.saltar_cuota(self._root, registrados.get(sid, ""), NOMBRE) is not None:
-            return False  # pausado: no se invoca el binario de este harness
         if sid not in registrados:
             raise KeyError(f"sesion desconocida {sid!r}")
-        try:
+        buzon = registrados[sid]
+
+        def _entregar(sid, texto):
             casa = self._casa()
-            if bool(_wake().sesion_ocupada(sid, home=casa)):
-                raise puerto.SesionOcupada(f"sesion ocupada {sid!r}: el turno no se interfiere")
-            buzon = registrados[sid]
-            return bool(_wake().entregar_aviso(self._root, buzon, sid, texto,
-                                               runner=self._correr))
-        except Exception as e:
-            reanudar = self.cuota_agotada(str(e))
-            if reanudar is not None:
-                wake_nucleo.atender_cuota(self._root, NOMBRE, reanudar)
-                return False
-            raise
+            if bool(_wake()._sesion_ocupada(
+                    sid, home=casa,
+                    frescura_s=self._ctx["numeros"]["ocupada_frescura_s"])):
+                raise puerto.SesionOcupada(
+                    f"sesion ocupada {sid!r}: el turno no se interfiere")
+            return bool(_wake()._entregar_aviso(
+                self._root, buzon, sid, texto, runner=self._correr,
+                registrar=self._ctx["registrar"]))
+        # El adapter informa (`cuota_agotada`); el nucleo decide saltar/pausar.
+        return bool(self._ctx["enviar_con_cuota"](
+            self._root, buzon, NOMBRE, sid, texto, _entregar, self.cuota_agotada))
 
     def activas(self, root: str, entradas: list[dict]) -> list[dict]:
         """Cupo de Codex: regla común del puerto sobre el estado del hilo."""
@@ -553,7 +543,7 @@ class Codex(puerto.Harness):
             except (AttributeError, TypeError, ValueError):
                 raise KeyError(f"sesion desconocida {sid!r}") from None
         raiz = os.path.dirname(os.path.abspath(destino))
-        _archivo().archivar(self._datos_archivo(sid), raiz, sid)
+        self._ctx["archivo"].archivar(self._datos_archivo(sid), raiz, sid)
         os.makedirs(destino, exist_ok=True)
         return destino
 
@@ -575,11 +565,11 @@ class Codex(puerto.Harness):
 
     def lanzar(self, pedido: dict) -> str:
         puerto.exigir(self._capacidades, puerto.LANZAR, "lanzar")
-        binario = pedido.get("binario") or _wake().codex_bin()
+        binario = pedido.get("binario") or _wake()._codex_bin()
         if not binario:
             raise FileNotFoundError("no hay binario codex (PATH, CODEX_BIN o el bundle de la app)")
         cmd = [binario, "exec", "--json", "-m", pedido.get("modelo") or MODELO_POR_DEFECTO,
-               "-C", pedido["directorio"], *sandbox_flags()]
+               "-C", pedido["directorio"], *_sandbox_flags()]
         pedido.setdefault("harness", NOMBRE)
         pedido["cuota_agotada"] = self.cuota_agotada
         return puerto.lanzar_proceso(pedido, cmd, _session_id)

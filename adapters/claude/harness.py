@@ -14,8 +14,6 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../scripts"))
 import harness as puerto  # noqa: E402
-import inbox  # noqa: E402
-import pm_sessions  # noqa: E402
 
 MATRIZ = puerto.matriz(
     {puerto.GUARD: "GUARD-PUERTO", puerto.ENTORNO: "HARNESS-MATRIZ-F2",
@@ -26,15 +24,6 @@ MATRIZ = puerto.matriz(
 MATRIZ[puerto.LIBERAR] = {"estado": "no-soporta",
                           "motivo": "sin estado que relance procesos: la regla por cwd retira"}
 CAPACIDADES = puerto.verificadas(MATRIZ)
-def _archivo():
-    ruta = os.path.normpath(os.path.join(
-        os.path.dirname(os.path.abspath(__file__)), '../../scripts/archivo_sesiones.py'))
-    spec = _ilu.spec_from_file_location("nucleo_archivo_claude", ruta)
-    mod = _ilu.module_from_spec(spec)
-    sys.modules[spec.name] = mod
-    spec.loader.exec_module(mod)
-    return mod
-
 
 BINARIO_HUMO = "claude"
 # FRONTERA-UNICA: literales propios (R2 los veta en el núcleo); sin razonamiento.
@@ -76,10 +65,10 @@ def _comando_hook(marca: str, entrada: str, detalle: str) -> str:
     return "node --input-type=module -e " + shlex.quote(js)
 
 
-def crear(root: str, capacidades=None, proyectos=None, correr=None, ocupada_fn=None,
-          binario=None):
-    return Claude(root, capacidades, proyectos=proyectos, correr=correr,
-                  ocupada_fn=ocupada_fn, binario=binario)
+def crear(root: str, capacidades=None, contexto=None, proyectos=None, correr=None,
+          ocupada_fn=None, binario=None):
+    return Claude(root, capacidades, contexto=contexto, proyectos=proyectos,
+                  correr=correr, ocupada_fn=ocupada_fn, binario=binario)
 
 
 def sesion_actual():
@@ -295,16 +284,17 @@ class Claude(puerto.Harness):
 
     CAPACIDADES = CAPACIDADES
 
-    def __init__(self, root: str, capacidades=None, proyectos=None, correr=None,
-                 ocupada_fn=None, binario=None):
+    def __init__(self, root: str, capacidades=None, contexto=None, proyectos=None,
+                 correr=None, ocupada_fn=None, binario=None):
         super().__init__(root, capacidades)
+        self._ctx = contexto if contexto is not None else puerto.contexto(root)
         self._proyectos = proyectos
         self._correr = correr
         self._ocupada_fn = ocupada_fn
         self._binario = binario
 
     def _bin_cli(self) -> str:
-        return self._binario or shutil.which("claude") or _wake().claude()
+        return self._binario or shutil.which("claude") or _wake()._claude()
 
     def _cli(self, argumentos: list):
         """Corre un subcomando del CLI. `correr` es el doble de los tests."""
@@ -340,14 +330,14 @@ class Claude(puerto.Harness):
         if sid not in self._registrados():
             raise puerto.SesionMuerta(f"sesion muerta {sid!r}")
         path = self._transcript(sid)
-        if path is None or _wake().es_de_app(sid, path):
+        if path is None or _wake()._es_de_app(sid, path):
             raise puerto.SesionMuerta(f"sesion muerta {sid!r}")
         return path
 
     def _registrados(self) -> dict:
         """{sid: buzon} registrados para este harness."""
         out = {}
-        for buzon, entry in pm_sessions.registry(self._root).items():
+        for buzon, entry in self._ctx["registro"].registry(self._root).items():
             if not isinstance(entry, dict) or entry.get("harness", "opencode") != "claude":
                 continue
             if entry.get("id"):
@@ -355,14 +345,14 @@ class Claude(puerto.Harness):
         return out
 
     def _transcript(self, sid: str) -> str | None:
-        base = self._proyectos or _wake().dir_proyectos()
+        base = self._proyectos or _wake()._dir_proyectos()
         hits = glob.glob(os.path.join(base, "*", sid + ".jsonl"))
         return hits[0] if hits else None
 
     def _ocupada(self, sid: str) -> bool:
         if self._ocupada_fn is not None:
             return bool(self._ocupada_fn(sid))
-        return bool(_wake().sesion_ocupada(sid))
+        return bool(_wake()._sesion_ocupada(sid))
 
     def sesiones(self, root: str) -> list:
         self._pide("sesiones", root)
@@ -385,7 +375,8 @@ class Claude(puerto.Harness):
     def encontrar(self, root: str, buzon: str):
         self._pide("encontrar", root)
         try:
-            sid = pm_sessions.sesion(root, inbox.plain(buzon), "claude")
+            sid = self._ctx["registro"].sesion(
+                root, self._ctx["plano"](buzon), "claude")
         except (OSError, ValueError):
             return None
         if not sid or self._transcript(sid) is None:
@@ -397,7 +388,7 @@ class Claude(puerto.Harness):
         if sid not in self._registrados():
             raise KeyError(f"sesion desconocida {sid!r}")
         path = self._transcript(sid)
-        if path is None or _wake().es_de_app(sid, path):
+        if path is None or _wake()._es_de_app(sid, path):
             return {"estado": "muerta", "desde": ""}
         desde = _iso(os.path.getmtime(path)) if os.path.exists(path) else ""
         return {"estado": "ocupada" if self._ocupada(sid) else "inactiva",
@@ -408,7 +399,9 @@ class Claude(puerto.Harness):
         if sid not in self._registrados():
             raise KeyError(f"sesion desconocida {sid!r}")
         path = self._transcript(sid)
-        if path is None or _wake().es_de_app(sid, path):
+        if path is None or _wake()._es_de_app(sid, path):
+            self._ctx["registrar"](self._root, self._registrados()[sid],
+                                   f"skipped: {sid} es sesion de app, cae a hook+check")
             raise puerto.SesionMuerta(f"sesion muerta {sid!r}")
         if self._ocupada(sid):
             raise puerto.SesionOcupada(f"sesion ocupada {sid!r}: el turno no se interfiere")
@@ -416,13 +409,15 @@ class Claude(puerto.Harness):
         w = _wake()
         parches = []
         if self._proyectos is not None:
-            parches.append(("dir_proyectos", w.dir_proyectos))
-            w.dir_proyectos = lambda: self._proyectos
+            parches.append(("_dir_proyectos", w._dir_proyectos))
+            w._dir_proyectos = lambda: self._proyectos
         if self._ocupada_fn is not None:
-            parches.append(("sesion_ocupada", w.sesion_ocupada))
-            w.sesion_ocupada = lambda sid_, **kw: bool(self._ocupada_fn(sid_))
+            parches.append(("_sesion_ocupada", w._sesion_ocupada))
+            w._sesion_ocupada = lambda sid_, **kw: bool(self._ocupada_fn(sid_))
         try:
-            ok = w.entregar_aviso(self._root, buzon, sid, texto, correr=self._correr)
+            ok = w._entregar_aviso(self._root, buzon, sid, texto,
+                                   correr=self._correr,
+                                   registrar=self._ctx["registrar"])
         finally:
             for nombre, anterior in reversed(parches):
                 setattr(w, nombre, anterior)
@@ -541,7 +536,7 @@ class Claude(puerto.Harness):
         if path is None:
             raise KeyError(f"sesion desconocida {sid!r}")
         raiz = os.path.dirname(os.path.abspath(destino))
-        _archivo().archivar(_datos_archivo(path, sid), raiz, sid)
+        self._ctx["archivo"].archivar(_datos_archivo(path, sid), raiz, sid)
         os.makedirs(destino, exist_ok=True)
         return destino
 

@@ -339,13 +339,9 @@ def _entregas_abiertas(root: str) -> list[tuple[str, str, dict, str | None, str 
 
     El pm y el ticket salen del lanzamiento en `.lanzar/log` (unica fuente).
     """
-    try:
-        with open(os.path.join(root, ".lanzar", "log"), encoding="utf-8") as f:
-            registros = {e.get("id"): e for e in map(json.loads, f)}
-    except (OSError, ValueError):
-        registros = {}
-    from dw.nucleo import FINAL, recibos as leer_recibos
+    from dw.nucleo import FINAL, launch_records, recibos as leer_recibos
     from inbox import _linea_activa
+    registros = {e.get("id"): e for e in launch_records(root)}
 
     duenas: dict[str, str] = {}
     try:

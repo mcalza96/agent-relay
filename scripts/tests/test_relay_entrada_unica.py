@@ -24,6 +24,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from integracion import salta_en_rapido
 from pathlib import Path
 
@@ -195,13 +196,22 @@ class EntradaUnicaTest(unittest.TestCase):
     def test_librerias_sin_main_no_expuestas(self):
         # En proceso vía la entrada real (relay.main): argparse rechaza el
         # subcomando desconocido con SystemExit(2). 0 intérpretes.
+        # RELAY-UNA-LECTURA: `build_parser` → `modulos` → `_fuentes` releía
+        # todo scripts/*.py por librería; se calcula una vez y se comparte.
         libs = sorted(p.stem for p in SCRIPTS.glob("*.py")
                       if p.name not in ("relay.py",) and not con_main(p))
         self.assertIn("firmas", libs)
-        for mod in libs:
-            with self.subTest(modulo=mod):
-                rc = relay_en_proceso(mod)
-                self.assertNotEqual(rc, 0, f"relay expone {mod} sin main")
+        fuentes = relay._fuentes
+        llamadas = []
+        with mock.patch.object(relay, "_fuentes",
+                               lambda: llamadas.append(1) or fuentes()):
+            mods = relay.modulos()  # una sola lectura del árbol
+            with mock.patch.object(relay, "modulos", return_value=mods):
+                for mod in libs:
+                    with self.subTest(modulo=mod):
+                        rc = relay_en_proceso(mod)
+                        self.assertNotEqual(rc, 0, f"relay expone {mod} sin main")
+        self.assertLessEqual(len(llamadas), 2, f"_fuentes se llamó {len(llamadas)} veces")
 
     def test_sin_tabla_de_modulos_a_mano(self):
         fuente = (SCRIPTS / "relay.py").read_text(encoding="utf-8")

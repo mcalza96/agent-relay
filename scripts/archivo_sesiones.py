@@ -152,17 +152,10 @@ def _buzon(ses: dict, mensajes: list, rol: str, raiz_gestion: str | None,
         return pm_o_po(dest) or (pms[0] if pms else (roles.po() if roles.po() in firmas_ else None))
     # dev: 1) registro de lanzamiento, 2) sesión padre, 3) firmantes
     if raiz_gestion:
-        try:
-            with open(os.path.join(raiz_gestion, "inbox", ".lanzar", "log"), encoding="utf-8") as f:
-                for line in f:
-                    try:
-                        e = json.loads(line)
-                    except ValueError:
-                        continue
-                    if e.get("session") == ses.get("id") and e.get("pm"):
-                        return e["pm"]
-        except OSError:
-            pass
+        import inbox
+        for e in inbox.launch_records(os.path.join(raiz_gestion, "inbox")):
+            if e.get("session") == ses.get("id") and e.get("pm"):
+                return e["pm"]
     if ses.get("parent_id"):
         candidatos = [h for h in (padres or []) if h.get("id") == ses["parent_id"]]
         if candidatos:

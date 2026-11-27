@@ -20,6 +20,23 @@ _ENTRADAS_UNA_LINEA = {
     "CLAU" + "DE.md": PUNTERO,
     ".opencode/plugin/" + "agent-relay.js": "export default {}; // " + PUNTERO,
 }
+# Estas dos son del consumidor: basta que contengan el puntero. El plugin va
+# aparte: es generado y se ejecuta con el nombre de la skill (R3).
+_ENTRADAS_DEL_PROYECTO = ("AGENTS.md", "CLAU" + "DE.md")
+
+
+def entrada_vigente(relative: str, texto: str | None, content: str) -> bool:
+    """Único punto donde una entrada se compara con su contenido canónico.
+
+    Decide por propiedad del archivo, no por quién lo lee: las entradas del
+    proyecto son del consumidor y basta una línea exacta con el puntero; el
+    resto son generadas y exigen igualdad exacta.
+    """
+    if texto is None:
+        return False
+    if relative in _ENTRADAS_DEL_PROYECTO:
+        return any(linea.strip() == PUNTERO.strip() for linea in texto.splitlines())
+    return texto.strip() == content.strip()
 
 # Módulos que en modo auto-hospedado (D-12) viven como fuentes versionadas en el
 # propio repo en vez de como stubs que cargan la skill.
@@ -321,10 +338,16 @@ def install(project, check=False, replace=False, modo=None, proponer=False):
     for relative, content in entries(modo).items():
         path = Path(project) / relative
         old = path.read_text() if path.exists() else None
-        if old == content:
+        if entrada_vigente(relative, old, content):
             continue
         if auto and relative.startswith("scripts/") and relative[8:-3] in MODULOS_FUENTE:
             continue  # CHECKOUT-NO-EXIGIDO: fuente del proyecto; skill vs origin/main lo valida entrega
+        if relative in _ENTRADAS_DEL_PROYECTO and old is not None and not check:
+            # El consumidor es dueño: se agrega el puntero, nunca se reescribe.
+            separador = "" if not old or old.endswith("\n\n") else (
+                "\n" if old.endswith("\n") else "\n\n")
+            path.write_text(old + separador + PUNTERO)
+            continue
         if check or (old is not None and "Generado por scrum-kanban-agents/scripts/install.py" not in old and "Generado por relay init" not in old and not replace):
             errors.append(relative)
             continue

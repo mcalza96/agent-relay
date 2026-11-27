@@ -172,13 +172,6 @@ def _pulls_de_entrega(repo: str, name: str, delivery: dict) -> list[dict]:
     return validados
 
 
-def _db_path() -> str:
-    """db_path del contrato de cierre; _idle ya no la lee, así que no se nombra
-    la ruta de ningún harness (candado HARNESS-PUERTO)."""
-    import os
-    return os.environ.get("OPENCODE_DB", "")
-
-
 def _merge_sha(repo: str, pr: dict) -> str:
     """SHA del merge en main que `cerrar --integrado` necesita."""
     sha = pr.get('merge_commit_sha')
@@ -194,7 +187,7 @@ def _cerrar_por_chokepoint(root: Path, data: dict, pr: dict, sha: str) -> tuple[
     from dw import cierre
     request = data['id']
     try:
-        cierre.close(str(root), request, sha, _db_path(), synchronize=True)
+        cierre.close(str(root), request, sha, "", synchronize=True)
         return True, f"MERGED #{pr['number']} → cerrado por cierre.close {request}"
     except (ValueError, OSError, KeyError, TypeError, AttributeError, ImportError) as exc:
         return False, f"MERGED #{pr['number']} → cierre.close falló ({exc}); se conserva el aviso"
@@ -206,7 +199,7 @@ def _descartar_por_chokepoint(root: Path, data: dict, pr: dict) -> tuple[bool, s
     motivo = f'PR #{pr["number"]} cerrada sin merge'
     request = data['id']
     try:
-        cierre.descartar(str(root), request, motivo, _db_path())
+        cierre.descartar(str(root), request, motivo, "")
         return True, f"CLOSED #{pr['number']} sin merge → descartado por descartar {request}"
     except (ValueError, OSError, KeyError, TypeError, AttributeError, ImportError) as exc:
         return False, f"CLOSED #{pr['number']} sin merge → descartar falló ({exc}); se conserva"
