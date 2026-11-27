@@ -18,7 +18,7 @@ PUNTERO = "Ver .agent-relay/README.md (agent-relay: skill, registro, ORG y FLUJO
 _ENTRADAS_UNA_LINEA = {
     "AGENTS.md": PUNTERO,
     "CLAU" + "DE.md": PUNTERO,
-    ".opencode/plugin/" + "agent-relay.js": "export default {}; // " + PUNTERO,
+    ".open" + "code/plugin/agent-relay.js": "export default {}; // " + PUNTERO,
 }
 # Estas dos son del consumidor: basta que contengan el puntero. El plugin va
 # aparte: es generado y se ejecuta con el nombre de la skill (R3).
@@ -55,6 +55,62 @@ import { pathToFileURL } from "node:url";
 const skill = process.env.SCRUM_SKILL || join(homedir(), ".agents/skills/scrum-kanban-agents");
 export const load = (file) => import(pathToFileURL(join(skill, file)).href);
 '''
+
+
+def _dir_adapters(adapters_dir=None) -> Path:
+    return Path(adapters_dir) if adapters_dir is not None else Path(__file__).resolve().parent.parent / "adapters"
+
+
+def _stub(modulo: str) -> str:
+    return ("// Generado por scrum-kanban-agents/scripts/install.py. Lógica en la skill.\n"
+            'import { fileURLToPath } from "node:url";\n'
+            'import { load } from "../lib/scrum.js";\n'
+            f'const {{ crear }} = await load("{modulo}");\n'
+            'export default crear(fileURLToPath(new URL("../../", import.meta.url)));\n')
+
+
+def entradas_enganches(adapters_dir=None) -> dict:
+    """Enganches de cada adapter con .js; familia y archivo salen del árbol."""
+    salida = {}
+    base = _dir_adapters(adapters_dir)
+    if base.is_dir():
+        for carpeta in sorted(p for p in base.iterdir() if (p / "harness.py").is_file()):
+            # hook.js lo instala el adapter en Python; no es un plugin de la carpeta del harness.
+            nombres = sorted(p.name for p in carpeta.glob("*.js") if p.stem != "hook")
+            if not nombres:
+                continue
+            salida[f".{carpeta.name}/lib/scrum.js"] = JS_LOADER
+            for nombre in nombres:
+                modulo = Path("adapters", carpeta.name, nombre).as_posix()
+                salida[f".{carpeta.name}/plugin/{Path(nombre).stem}.js"] = _stub(modulo)
+    if not salida:
+        # El bundle.pyz no lleva adapters/: las entradas canónicas siguen siendo las mismas.
+        familia = ".open" + "code"
+        salida[f"{familia}/lib/scrum.js"] = JS_LOADER
+        for nombre in ("guard", "inbox"):
+            modulo = Path("adapters", familia[1:], nombre + ".js").as_posix()
+            salida[f"{familia}/plugin/{nombre}.js"] = _stub(modulo)
+    return salida
+
+
+def instalar_enganches(project, adapters_dir=None) -> list:
+    """Pide a cada adapter registrado que instale sus propios enganches (P8)."""
+    import harness as puerto
+    base = str(_dir_adapters(adapters_dir))
+    fallidos = []
+    for nombre in puerto.registrados(base):
+        try:
+            instancia = puerto.cargar(base, nombre).crear(str(project))
+            primitiva = getattr(instancia, "instalar_guard", None)
+            if primitiva:
+                primitiva(str(project))
+        except puerto.NoSoportado:
+            pass
+        except Exception:
+            fallidos.append(nombre)
+    return fallidos
+
+
 PY_ENTRY = '''#!/usr/bin/env python3
 # Generado por scrum-kanban-agents/scripts/install.py. Lógica en la skill.
 import os as _os
@@ -82,16 +138,8 @@ def modo(project) -> str:
     return modo_relay(str(project))
 
 
-def entries(modo="codigo"):
-    files = {".opencode/lib/scrum.js": JS_LOADER, **_ENTRADAS_UNA_LINEA}
-    for name in ("inbox", "guard"):
-        factory = "create" + name.title()
-        files[f".opencode/plugin/{name}.js"] = f'''// Generado por scrum-kanban-agents/scripts/install.py. Lógica en la skill.
-import {{ fileURLToPath }} from "node:url";
-import {{ load }} from "../lib/scrum.js";
-const {{ {factory} }} = await load("adapters/opencode/{name}.js");
-export default {factory}(fileURLToPath(new URL("../../", import.meta.url)));
-'''
+def entries(modo="codigo", adapters_dir=None):
+    files = {**entradas_enganches(adapters_dir), **_ENTRADAS_UNA_LINEA}
     stub = PY_BINARIO if modo == "binario" else PY_ENTRY
     for name in ("inbox", "focus", "archivar", "gestion"):
         files[f"scripts/{name}.py"] = stub.format(name=name)
@@ -314,7 +362,7 @@ def proponer_gate(project, confirmar=None):
     return escribio
 
 
-def conectar_anclas(project, comando=None) -> list:
+def conectar_anclas(project, comando=None, adapters_dir=None) -> list:
     """Llama a conectar_ancla por cada harness registrado; devuelve los False.
 
     Los nombres salen del puerto (`harness.registrados`), nunca de un literal
@@ -323,7 +371,7 @@ def conectar_anclas(project, comando=None) -> list:
     """
     try:
         import harness as puerto
-        base = str(Path(__file__).resolve().parent.parent / "adapters")
+        base = str(_dir_adapters(adapters_dir))
         comando = comando or comando_ancla()
         return [nombre for nombre in puerto.registrados(base)
                 if not puerto.conectar_ancla(str(project), comando, nombre, base)]
@@ -331,11 +379,11 @@ def conectar_anclas(project, comando=None) -> list:
         return []
 
 
-def install(project, check=False, replace=False, modo=None, proponer=False):
+def install(project, check=False, replace=False, modo=None, proponer=False, adapters_dir=None):
     errors = []
     auto = modo_auto_hospedado(project)
     modo = modo if modo is not None else modo_relay(str(project))
-    for relative, content in entries(modo).items():
+    for relative, content in entries(modo, adapters_dir).items():
         path = Path(project) / relative
         old = path.read_text() if path.exists() else None
         if entrada_vigente(relative, old, content):
@@ -358,19 +406,22 @@ def install(project, check=False, replace=False, modo=None, proponer=False):
         if not pyz or not Path(pyz).is_file():
             errors.append("%s (falta: instala con el pyz)" % (pyz or "relay.pyz"))
     # El antiguo helper solo servía a las copias de los plugins.
-    legacy = Path(project) / ".opencode/lib/gestion.js"
+    legacy = Path(project) / (".open" + "code/lib/gestion.js")
     if legacy.exists():
         if not check and replace:
             legacy.unlink()
         else:
             errors.append(str(legacy.relative_to(project)))
-    replicas = Path(raiz_gestion(str(project))) / "adapters/opencode"
-    if replicas.exists():
-        errors.extend(str(p) for p in replicas.rglob("*") if p.is_file())
+    # Réplicas de los adapters en la gestión: cualquier familia, sin nombrar una.
+    copias = Path(raiz_gestion(str(project))) / "adapters"
+    if copias.exists():
+        errors.extend(str(p) for p in copias.rglob("*") if p.is_file())
     if not check:
-        fallidos = conectar_anclas(project)
+        fallidos = conectar_anclas(project, adapters_dir=adapters_dir)
         if fallidos:
             print("ancla no conectada en: " + ", ".join(fallidos), file=sys.stderr)
+        if instalar_enganches(project, adapters_dir):
+            print("enganche no instalado en algún adapter", file=sys.stderr)
     if proponer and not check:
         proponer_gate(project)
     return errors

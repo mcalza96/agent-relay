@@ -59,9 +59,9 @@ for (const name of ['inbox', 'guard']) {
     def test_guard_sin_location_protege_proyecto_explicito(self):
         with tempfile.TemporaryDirectory() as temp:
             subprocess.run(["git", "init", "-q", temp], check=True)
-            code = """import {createGuard} from '""" + str(Path(SKILL, "adapters/opencode/guard.js")) + """';
+            code = """import {crear} from '""" + str(Path(SKILL, "adapters/opencode/guard.js")) + """';
 let before;
-await createGuard(process.argv[1]).setup({tool:{hook: async(name, fn) => {if(name === 'execute.before') before=fn;}}});
+await crear(process.argv[1]).setup({tool:{hook: async(name, fn) => {if(name === 'execute.before') before=fn;}}});
 try { await before({tool:'shell', input:{command:'git stash'},sessionID:'test'}); process.exit(1); }
 catch(e) { if(!e.message.includes('bloqueado: git-stash')) throw e; }
 """

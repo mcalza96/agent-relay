@@ -28,9 +28,19 @@ Módulo librería (sin main): no queda expuesto como subcomando de relay.
 """
 from __future__ import annotations
 
+import contextlib
+import fcntl
+import io
 import os
+import shutil
+import signal
 import subprocess
 import sys
+import tarfile
+import tempfile
+import time
+from datetime import datetime
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import roles  # noqa: E402 -- punto único de edición del buzón del rol
@@ -338,3 +348,104 @@ def sincronizar(git=None, skill: str | None = None, enviar=None, buzones=None,
     return verificar(git=_git, skill=skill, enviar=enviar, buzones=buzones,
                      raiz_buzon=raiz_buzon, en_binario=False,
                      reconciliar=reconciliar)
+
+
+# --- GATE-PROCESO-ESTABLE -------------------------------------------------
+# El hijo del gate corre sobre una instantánea inmutable de la skill: si la
+# skill avanza a mitad de corrida, un módulo viejo en `sys.modules` no convive
+# con otro nuevo leído del checkout (G-907). Todo best-effort: sin SHA, en modo
+# binario o si falla el archive, el hijo corre desde `__file__` y se anota el
+# motivo. Un gate nunca se detiene por esto.
+
+
+def _podar(base, usar):
+    """Borra instantáneas ajenas con más de 24 h y sin hijo que las use."""
+    for d in list(base.iterdir()):
+        if d == usar or not d.is_dir() or d.name.startswith(".tmp-"):
+            continue
+        if time.time() - d.stat().st_mtime <= 86400:
+            continue
+        with contextlib.suppress(OSError):
+            with open(d / ".uso", "a+") as f:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                shutil.rmtree(d)
+
+
+def instantanea(sha):
+    """(ruta|None, motivo, contextmanager) para el hijo del gate.
+
+    `git archive <sha>` se extrae en un temporal hermano y se renombra a
+    `<raíz de la máquina>/skill/<sha12>`; si ya existe se reutiliza. El
+    contextmanager mantiene vivo el uso mientras corre el hijo. Nunca lanza.
+    """
+    try:
+        if not sha:
+            raise ValueError("sin HEAD de skill al importar")
+        if _es_binario():
+            raise ValueError("modo binario (relay.pyz)")
+        skill = _skill_dir()
+        _corre(skill, "rev-parse", "--git-dir")  # fail-open si no es checkout
+        import proyectos
+        base = Path(proyectos.base()) / "skill"
+        base.mkdir(parents=True, exist_ok=True)
+        ruta = base / sha[:12]
+        if not ruta.is_dir():
+            tmp = Path(tempfile.mkdtemp(prefix=".tmp-", dir=str(base)))
+            try:
+                tarball = subprocess.run(
+                    ["git", "-C", str(skill), "archive", sha],
+                    capture_output=True, check=True).stdout
+                with tarfile.open(fileobj=io.BytesIO(tarball)) as tar:
+                    tar.extractall(str(tmp))
+                os.replace(str(tmp), str(ruta))
+            except Exception:
+                shutil.rmtree(str(tmp), ignore_errors=True)
+                raise
+        _podar(base, ruta)
+
+        @contextlib.contextmanager
+        def usar():
+            with open(ruta / ".uso", "a+") as f:
+                fcntl.flock(f, fcntl.LOCK_EX)
+                yield
+        return str(ruta), "", usar()
+    except Exception as exc:
+        detalle = str(exc).strip().splitlines()[0] if str(exc).strip() else "falló"
+        return None, "instantánea no disponible (%s)" % detalle, contextlib.nullcontext()
+
+
+def senales(log, gid):
+    """Instala SIGTERM/SIGHUP/SIGINT: una línea con hora, pid, ppid, pgid,
+    señal e id del gate; vuelve a SIG_DFL y re-lanza la señal. Devuelve la
+    función que escribe el fin. Sin línea = SIGKILL (o el sistema)."""
+    def linea(texto):
+        with contextlib.suppress(OSError):
+            with open(log, "a", encoding="utf-8") as f:
+                f.write("%s %s\n" % (
+                    datetime.now().astimezone().isoformat(timespec="seconds"), texto))
+
+    def manejador(signum, _frame):
+        linea("pid=%d ppid=%d pgid=%d señal=%d gate=%s" % (
+            os.getpid(), os.getppid(), os.getpgid(0), signum, gid))
+        signal.signal(signum, signal.SIG_DFL)
+        os.kill(os.getpid(), signum)
+
+    for signum in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+        with contextlib.suppress(ValueError):  # signal solo en el hilo principal
+            signal.signal(signum, manejador)
+    linea("inicio pid=%d gate=%s" % (os.getpid(), gid))
+    return lambda: linea("fin pid=%d gate=%s" % (os.getpid(), gid))
+
+
+def huerfano(pedido):
+    """Datos del detectador y del `wt` temporal para un `interrumpido`."""
+    base = tempfile.gettempdir()
+    try:
+        wts = [n for n in os.listdir(base) if n.startswith("gate-")
+               and os.path.isdir(os.path.join(base, n, "wt"))
+               and os.path.getmtime(os.path.join(base, n, "wt"))
+               >= (pedido.get("inicio_ts") or 0)]
+    except OSError:
+        wts = []
+    return {"detectado_por": "pid %d %s" % (os.getpid(), " ".join(sys.argv)),
+            "wt_en_disco": wts}

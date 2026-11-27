@@ -51,17 +51,18 @@ def _wake():
 
 
 # GUARD-PUERTO: reglas en adapters/lib/shell_guard.js; GUARD sigue pendiente.
+# La traducción del payload y las entradas del hook viven en hook.js de este adapter.
 _MARCA_HOOK_STATUS = "status-solo-statuspy"
 _MARCA_HOOK_GUARD = "guard-puerto"
 _HOOK_URI = json.dumps(Path(os.path.normpath(os.path.join(
-    os.path.dirname(os.path.abspath(__file__)), "..", "lib", "shell_guard.js"))).as_uri())
+    os.path.dirname(os.path.abspath(__file__)), "hook.js"))).as_uri())
 
 
 def _comando_hook(marca: str, entrada: str, detalle: str) -> str:
-    """El node llama a la entrada compartida con el payload por stdin."""
+    """El node llama a la entrada del adapter con el payload por stdin."""
     js = (f'// {marca} ({detalle}): enforceStatusSoloStatuspy sobre '
-          f'eventoDesdeClaude (shell_guard.js)\n'
-          f'const g = await import({_HOOK_URI}); g.{entrada}();')
+          f'eventoDesdeClaude / hookClaudeGuard (shell_guard.js)\n'
+          f'const g = await import({_HOOK_URI}); g.default.{entrada}();')
     return "node --input-type=module -e " + shlex.quote(js)
 
 
@@ -586,12 +587,12 @@ class Claude(puerto.Harness):
     def instalar_guard(self, repo: str, reglas=None):
         """Instala STATUS con su marca, o el guard completo con la de GUARD."""
         if reglas == [_MARCA_HOOK_STATUS]:
-            entrada, detalle, marca = "hookClaudeStatus", _MARCA_HOOK_STATUS, _MARCA_HOOK_STATUS
+            entrada, detalle, marca = "estado", _MARCA_HOOK_STATUS, _MARCA_HOOK_STATUS
         elif reglas is None:
             puerto.exigir(self._capacidades, puerto.GUARD, "instalar_guard")
-            entrada, detalle, marca = "hookClaudeGuard", "reglas compartidas", _MARCA_HOOK_GUARD
+            entrada, detalle, marca = "guard", "reglas compartidas", _MARCA_HOOK_GUARD
         elif reglas == [_MARCA_HOOK_GUARD]:
-            entrada, detalle, marca = "hookClaudeGuard", "reglas compartidas", _MARCA_HOOK_GUARD
+            entrada, detalle, marca = "guard", "reglas compartidas", _MARCA_HOOK_GUARD
         else:
             raise ValueError(f"reglas desconocidas para el guard de claude: {reglas!r}")
         return self._instalar_hook(repo, marca, _comando_hook(marca, entrada, detalle))
