@@ -28,6 +28,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from dw import aprobaciones as dw_aprobaciones  # noqa: E402
 from dw import cierre as dw_cierre, entrega as dw_entrega, gate as dw_gate, nucleo as dw_nucleo, registro as dw_registro  # noqa: E402
 import dev_worktree as dw  # noqa: E402
 import gate_cola  # noqa: E402
@@ -359,7 +360,10 @@ class RojoEnRegistroIntegracionTest(DevWorktreeFixture, unittest.TestCase):
         self.assertEqual(resultado["pr_head"], sha)
         self.assertEqual(estados, [0])
         with patch.object(inbox, "launch_lock", side_effect=espiar_lock), \
-                patch.object(pr_watch, "pull_identity", side_effect=espiar_pull):
+                patch.object(pr_watch, "pull_identity", side_effect=espiar_pull), \
+                patch.object(dw_aprobaciones, "encolar_merge",
+                             return_value={"estado": "merge-encolado", "gate_pedido": "G-2"}):
+            # El gate verde encola el merge; se dobla para medir solo este gate.
             hechos = gate_cola.avanzar(str(self.root.parent))
         self.assertEqual(hechos, [(resultado["gate_pedido"], "ok")])
         self.assertEqual(estados, [0, 0])  # registro + revalidación, ambas fuera
@@ -378,7 +382,10 @@ class RojoEnRegistroIntegracionTest(DevWorktreeFixture, unittest.TestCase):
         pedido = dw_registro.register_pr(str(self.root), e["id"], 1, sha, sin_rojo=motivo)
         # GATE-COLA: la excepción cierra en el worker, no en el proceso.
         self.assertEqual(pedido["status"], "gate-encolado")
-        hechos = gate_cola.avanzar(str(self.root.parent))
+        with patch.object(dw_aprobaciones, "encolar_merge",
+                          return_value={"estado": "merge-encolado", "gate_pedido": "G-2"}):
+            # El gate verde encola el merge; se dobla para medir solo este gate.
+            hechos = gate_cola.avanzar(str(self.root.parent))
         self.assertEqual(hechos, [(pedido["gate_pedido"], "ok")])
         recibo = json.loads(dw_nucleo.receipt(str(self.root), e["id"]).read_text())
         self.assertEqual(recibo["sin_rojo"], motivo)

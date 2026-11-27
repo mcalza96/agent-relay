@@ -40,6 +40,7 @@ import proyectos  # noqa: E402
 import relay  # noqa: E402
 import status  # noqa: E402
 import umbrales  # noqa: E402
+from dw import aprobaciones as dw_aprobaciones  # noqa: E402
 from dw import cierre as dw_cierre  # noqa: E402
 
 RAIZ = os.path.dirname(os.path.dirname(HERE))
@@ -143,7 +144,10 @@ class LanzarPorEventoTest(Base):
         (argv, kw), = lanzados
         self.assertEqual(argv, relay.invoca("lanzar", self.root))
         self.assertTrue(kw["start_new_session"])
-        proyectos.suelto("lanzar", self.root, lanzar=lambda a, **kw: lanzados.append(a))
+        # La segunda llamada debe callarse dentro de la suite: fijamos la marca
+        # aunque la sesión que lanza los tests no la traiga (entorno hermético).
+        with mock.patch.dict(os.environ, {gestion.TEST_REPO_ENV: "/repo"}):
+            proyectos.suelto("lanzar", self.root, lanzar=lambda a, **kw: lanzados.append(a))
         self.assertEqual(len(lanzados), 1)
 
     def test_eof_del_drenador_avisa_despues_de_cosechar_al_dev(self):
@@ -164,9 +168,15 @@ class LanzarPorEventoTest(Base):
         self.assertIn('al_eof=lambda: proyectos.suelto("lanzar", root)', fuente)
 
     def _cli_dw(self, accion, extra, falla=False):
-        nombre = {"mergear": "mergear", "cerrar": "close", "descartar": "descartar"}[accion]
+        # MERGE-EN-COLA: `mergear` de la CLI ya no llama a dw_cierre.mergear,
+        # encola en aprobaciones; el doble se muda al choque nuevo (mismo efecto).
+        modulo, nombre = {
+            "mergear": (dw_aprobaciones, "_mergear_encolado"),
+            "cerrar": (dw_cierre, "close"),
+            "descartar": (dw_cierre, "descartar"),
+        }[accion]
         efecto = ValueError("no") if falla else (lambda *a, **kw: {"id": "R-1"})
-        with mock.patch.object(dw_cierre, nombre, side_effect=efecto), \
+        with mock.patch.object(modulo, nombre, side_effect=efecto), \
              mock.patch.object(proyectos, "suelto") as suelto, \
              mock.patch("sys.stdout"), mock.patch("sys.stderr"):
             try:

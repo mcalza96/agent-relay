@@ -670,19 +670,20 @@ def continuar_merge(pedido: dict) -> dict:
 
 
 def _ejecutar_merge(pedido: dict) -> tuple:
-    """Merge en espera del regate: decide con head fresco y cierra (dw.cierre).
-
-    Rojo: el regate no paso o el merge se rechazo (familia ValueError `no se
-    mergeo`); tope: el regate colgo el gate; error: lo inesperado.
-    """
-    from dw import gate as dw_gate
+    """Merge encolado: cierra y avisa desde el worker; PR y firmas quedan."""
+    from dw import aprobaciones, gate as dw_gate
     try:
         continuar_merge(pedido)
-    except dw_gate.TopeExcedido as exc:
-        return "tope", str(exc)
-    except ValueError as exc:
-        return "rojo", str(exc).strip().splitlines()[0] if str(exc).strip() else "rojo"
-    return "ok", ""
+    except (dw_gate.TopeExcedido, ValueError) as exc:
+        estado = "tope" if isinstance(exc, dw_gate.TopeExcedido) else "rojo"
+        detalle = str(exc).strip().splitlines()[0] or estado
+    else:
+        return "ok", ""
+    with contextlib.suppress(Exception):
+        aprobaciones._aviso_merge_fallido(pedido["root"], pedido.get("pr"),
+                                          pedido.get("head") or pedido.get("sha"),
+                                          ValueError(detalle))
+    return estado, detalle
 
 
 def _ejecutar(pedido: dict) -> tuple:
