@@ -30,7 +30,7 @@ class RolesAlLlamarTest(unittest.TestCase):
     def test_cuota_lee_el_buzon_configurado_despues_del_import(self):
         with tempfile.TemporaryDirectory() as gestion:
             os.makedirs(os.path.join(gestion, ".agent-relay"))
-            with open(os.path.join(gestion, ".agent-relay", "config.toml"),
+            with open(os.path.join(gestion, ".agent-relay", "proyecto.toml"),
                       "w", encoding="utf-8") as f:
                 f.write('[roles.po]\nbuzon = "X"\n')
             with tempfile.TemporaryDirectory() as tmp:

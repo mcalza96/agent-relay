@@ -125,14 +125,14 @@ def _rol(ses: dict, mensajes: list) -> str:
     dest = _destinatario(mensajes)
     if dest == roles.po() or (titulo or "").strip() == roles.po():
         return "po"
-    if dest and (dest.startswith("PM-") or dest.startswith("Director-")):
+    if dest and (roles.es_pm(dest) or dest.startswith("Director-")):
         return "pm"
     if dest == "dev":
         return "dev"
     firmas_ = _firmantes(mensajes)
     if roles.po() in firmas_:
         return "po"
-    if any(f.startswith("PM-") for f in firmas_):
+    if any(roles.es_pm(f) for f in firmas_):
         return "pm"
     return "pm"
 
@@ -141,10 +141,10 @@ def _buzon(ses: dict, mensajes: list, rol: str, raiz_gestion: str | None,
            padres: list | None = None) -> str | None:
     dest = _destinatario(mensajes)
     firmas_ = _firmantes(mensajes)
-    pms = sorted(f for f in firmas_ if f.startswith("PM-"))
+    pms = sorted(f for f in firmas_ if roles.es_pm(f) and f != roles.po())
 
     def pm_o_po(nombre: str | None) -> str | None:
-        if nombre == roles.po() or (nombre and nombre.startswith("PM-")):
+        if roles.es_pm(nombre):
             return nombre
         return None
 
