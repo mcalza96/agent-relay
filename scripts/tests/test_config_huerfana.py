@@ -1,4 +1,4 @@
-"""CONFIG-HUERFANA: un .toml en .agent-relay/ que contrato no lee es un error, no silencio.
+"""CONFIG-HUERFANA: una config que contrato no puede leer (huérfana o rota) es un error, no silencio.
 
 2026-11-26: `.agent-relay/config.toml` ([roles.po] buzon = "claude") quedó sin
 leer cuando la config pasó a `proyecto.toml`; `roles.po()` volvió a "PO" y ese
@@ -27,6 +27,11 @@ class ConfigHuerfanaTest(unittest.TestCase):
     def test_toml_desconocido_falla_con_su_nombre(self):
         self._escribir("config.toml", '[roles.po]\nbuzon = "claude"\n')
         with self.assertRaisesRegex(ValueError, r"config\.toml no se lee"):
+            contrato.leer(self.raiz)
+
+    def test_toml_roto_falla_en_vez_de_vaciar(self):
+        self._escribir("proyecto.toml", '[roles.po\nbuzon = "claude"\n')
+        with self.assertRaisesRegex(ValueError, r"proyecto\.toml: TOML roto"):
             contrato.leer(self.raiz)
 
     def test_solo_proyecto_toml_se_lee(self):
