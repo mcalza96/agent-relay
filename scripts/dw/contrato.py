@@ -44,21 +44,47 @@ SIN = {
 
 TABLA_RENUNCIA = "gate_sin"
 TABLA_PROYECTO = "project"  # JUNIT-TABLA: tabla, no clave; sus claves valen como si fueran raíz
+# Enmienda 19:4x: único archivo de configuración y único lugar que lo abre.
+RUTA_CONFIG = ".agent-relay/proyecto.toml"
+RUTA_RESERVA = ".scrum.toml"
+NOMBRES = (RUTA_CONFIG, RUTA_RESERVA)
 # VEREDICTO-UN-JUEZ: claves que una capacidad acepta sin exigirlas para quedar declarada.
 OPCIONALES = {"resultados": ("fallos_conocidos",)}
 
 CLAVES = frozenset(c for grupo in (CAPACIDADES, OPCIONALES) for claves in grupo.values() for c in claves)
 
 
+def ruta(proyecto):
+    """Archivo de configuración vigente, o None si no hay ninguno.
+
+    El nombre del archivo (y el de la reserva) se decide solo aquí: nadie más
+    conoce `.scrum.toml` como fuente de configuración del proyecto.
+    """
+    for nombre in NOMBRES:
+        candidato = os.path.join(proyecto, nombre)
+        if os.path.isfile(candidato):
+            return candidato
+    return None
+
+
 def leer(proyecto):
-    """Único lugar que lee .scrum.toml. Sin archivo o TOML roto: configuración vacía."""
-    ruta = os.path.join(proyecto, ".scrum.toml")
+    """Único lugar que abre la configuración. Sin archivo o TOML roto: vacío.
+
+    Manda `RUTA_CONFIG`; si no existe se lee la reserva con aviso. La sección
+    `[topes]` queda como tabla en el dict devuelto (la lee `umbrales.leer`).
+    Las claves bajo `[project]` valen como raíz (JUNIT-TABLA).
+    """
+    origen = ruta(proyecto)
+    if origen is None:
+        return {}
+    if not origen.endswith(RUTA_CONFIG):
+        print(f"[aviso] {RUTA_CONFIG} no existe; leyendo {RUTA_RESERVA} ({origen}).",
+              file=sys.stderr)
     try:
-        with open(ruta, "rb") as f:
+        with open(origen, "rb") as f:
             datos = tomllib.load(f)
     except (OSError, tomllib.TOMLDecodeError):
         return {}
-    # JUNIT-TABLA (M-4228): costos declara sus claves bajo [project]; gestion.py siempre las leyó ahí.
     tabla = datos.get(TABLA_PROYECTO)
     return {**tabla, **datos} if isinstance(tabla, dict) else datos
 

@@ -1,0 +1,16 @@
+# Config única del PROYECTO (enmienda 19:4x). La abre SOLO
+# scripts/dw/contrato.py; ningún otro módulo toca este archivo.
+# Las claves de gate se repiten con el mismo valor de .scrum.toml para que
+# cambiar de fuente no cambie conducta. `gestion` sigue siendo dato de
+# instalación y vive en .scrum.toml.
+
+gate = "python3 adapters/gate/python_unittest.py correr --junit reports/junit.xml -- discover -s scripts/tests"
+junit = "reports/junit.xml"
+merge_autoriza = ["po", "tecnica"]
+
+# Umbrales del proyecto. El default de cada clave vive en umbrales.POR_DEFECTO;
+# un valor inválido avisa por stderr y cae al default. PULSO-RELOJES lista los
+# relojes desde POR_DEFECTO, no desde aquí.
+[topes]
+barrido_intervalo_s = 120
+kick_intervalo_s = 300
