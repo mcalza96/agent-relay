@@ -485,6 +485,31 @@ class ReglasTestsTest(unittest.TestCase):
             "        self.assertLess(spy.call_count, 5)\n"
             "        self.assertLess(dt, TOPE + MARGEN)\n"), [])
 
+    def test_candado_rechaza_fixture_que_mide_reloj_real(self):
+        # Candado del candado: un fixture que VIOLA la regla debe ser rechazado
+        # por el recorrido sobre el archivo; sin el detector no hay rechazo y
+        # este test falla. La variante que cuenta trabajo no se marca.
+        ruta = Path("test_fixture_reloj_viola.py")
+        viola = (
+            "import time\n"
+            "class T(unittest.TestCase):\n"
+            "    def test_reloj(self):\n"
+            "        t0 = time.monotonic()\n"
+            "        self.assertLess(time.monotonic() - t0, 5)\n"
+        )
+        viol, usadas = violaciones_reloj(ruta, viola)
+        self.assertTrue(viol, "el fixture con assertLess(reloj real, 5) debe ser rechazado")
+        self.assertEqual(usadas, set())
+        self.assertTrue(any("(test_reloj)" in v
+                            and "assertLess(time.monotonic() - t0, 5) con reloj real" in v
+                            for v in viol), viol)
+        cuenta = (
+            "class T(unittest.TestCase):\n"
+            "    def test_conteo(self):\n"
+            "        self.assertLess(spy.call_count, 5)\n"
+        )
+        self.assertEqual(violaciones_reloj(ruta, cuenta), ([], set()))
+
 
 class AceleracionRelojTest(unittest.TestCase):
     """Pines del ticket: Event en fuera_candado, tope fraccional en tope."""
