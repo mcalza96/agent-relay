@@ -91,15 +91,16 @@ def _filas_gate(project: str) -> list:
 
 
 def _guardar_log(project: str, fila: dict, salida: str) -> None:
-    """Toda corrida deja su salida en gate-logs/<sha12>.log; la fila la cita solo en rojo/tope."""
+    """Cada corrida deja su salida en gate-logs/<sha12>-<inicio>.log; la fila la cita solo en rojo/tope."""
     if not salida:
         return
     import gestion
     sha = (fila.get("sha_dev") or fila.get("sha") or "sin-sha")[:12]  # entrega: sha del dev, no el de la fusión
+    inicio = datetime.fromisoformat(fila["inicio"]).strftime("%Y%m%d%H%M%S")
     base = os.path.join(gestion.raiz_gestion(project), ".sesiones", "gate-logs")
     try:
         os.makedirs(base, exist_ok=True)
-        ruta = os.path.join(base, f"{sha}.log")
+        ruta = os.path.join(base, f"{sha}-{inicio}.log")
         with open(ruta, "w", encoding="utf-8") as f:
             f.write(salida)
     except Exception as exc:
