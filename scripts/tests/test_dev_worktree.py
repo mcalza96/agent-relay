@@ -1725,7 +1725,6 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
             if 'next' in texto or 'node' in texto or 'http.server' in texto or 'serve_forever' in texto:
                 raise AssertionError(f'fuga: servidor real en test ({texto})')
             return popen_real(*args, **kwargs)
-        inicio = time.monotonic()
         with patch.object(dw_preview, 'subprocess', doble_subprocess), \
                 patch.object(dw_preview, '_responde', return_value=(500, '')), \
                 patch.object(dw_preview, '_servidores_next', return_value=[]), \
@@ -1737,9 +1736,8 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
                 patch('os.killpg') as killpg:
             with self.assertRaisesRegex(ValueError, 'respondió 500; proceso bajado'):
                 dw_preview.preview(str(self.root), None, 1, espera=20)
-        duracion = time.monotonic() - inicio
-        print(f'[preview-sin-proceso] 500 sin proceso en {duracion:.3f} s')
-        self.assertLess(duracion, 5, 'el 500 doblado responde sin espera real')
+        # Sin reloj: el doble de `time.sleep` revienta cualquier espera real y
+        # el trabajo se cuenta en arranques (uno, por el doble de Popen).
         self.assertEqual(doble_popen.call_count, 1, 'el arranque pasa por el doble')
         argv = doble_popen.call_args_list[0][0][0]
         self.assertEqual(argv[:5], ['npx', 'next', 'dev', '--hostname', '127.0.0.1'])

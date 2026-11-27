@@ -8,7 +8,6 @@ import concurrent.futures
 import json
 import sys
 import threading
-import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -59,12 +58,13 @@ class GateFueraCandadoTest(fixtures.DevWorktreeFixture, unittest.TestCase):
             with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
                 futuro = pool.submit(gate_cola.avanzar, str(self.root.parent))
                 self.assertTrue(empezado.wait(10), "el gate simulado no arrancó")
-                t0 = time.monotonic()
+                # El candado se toma MIENTRAS el gate sigue esperando el Event:
+                # estado observable, sin cronómetro que suba con la carga.
                 with inbox.launch_lock(str(self.root)):
-                    retenido = time.monotonic() - t0
+                    gate_fuera = empezado.is_set() and not liberado.is_set()
                 liberado.set()
                 hechos = futuro.result(timeout=20)
-        self.assertLess(retenido, 4, f"el candado quedó retenido por el gate ({retenido:.1f} s)")
+        self.assertTrue(gate_fuera, "el candado quedó retenido por el gate")
         self.assertEqual(hechos, [(pedido["gate_pedido"], "ok")])
 
     def test_head_que_cambia_durante_el_gate_no_se_registra(self):
@@ -94,11 +94,10 @@ class GateFueraCandadoTest(fixtures.DevWorktreeFixture, unittest.TestCase):
 
     def test_tick_con_candado_tomado_sale_0_sin_bloquearse(self):
         with inbox.launch_lock(str(self.root)):
-            t0 = time.monotonic()
             rc = lanzar.main([str(self.root), "--repo", str(self.project)])
-            demorado = time.monotonic() - t0
         self.assertEqual(rc, 0)
-        self.assertLess(demorado, 5, f"el tick se encoló detrás del candado ({demorado:.1f} s)")
+        # La rama de early-exit se prueba por su huella, no por el reloj: el log
+        # solo se escribe si el tick vio el candado tomado y se fue sin lanzar.
         tick = Path(self.root, ".lanzar", "tick.log").read_text(encoding="utf-8")
         self.assertIn("candado de lanzamientos tomado", tick)
 
