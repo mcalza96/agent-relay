@@ -1,18 +1,15 @@
-"""Humo + candados del driver Claude Code (EJEC-0D).
+"""Humo + candados del driver Claude Code (EJEC-0D, FRONTERA-CERO-PUERTO).
 
 Determinista y sin costo: el CLI real nunca se corre (el `correr` de
-`entregar_aviso` y las senales de `sesion_ocupada` se inyectan). El humo con
-sesion desechable real vive en el reporte, no aqui.
+`_entregar_aviso` y las senales de `_sesion_ocupada` se inyectan). El humo con
+sesion desechable real vive en el reporte, no aqui. El driver es biblioteca
+interna del puerto: todo privado, sin CLI ni imports del nucleo.
 """
 import json
 import os
 import sys
-import types
 import tempfile
 import unittest
-from contextlib import redirect_stdout
-from io import StringIO
-from unittest import mock
 
 from integracion import salta_en_rapido
 
@@ -22,10 +19,7 @@ sys.path.insert(0, os.path.join(HERE, "../../adapters/claude"))
 import despertar_nucleo as nucleo  # noqa: E402
 import inbox  # noqa: E402
 
-# El driver se carga por ruta con nombre unico: `adapters/opencode/wake.py`
-# ya ocupa el nombre `wake` en sys.modules cuando la suite importa todos los
-# tests (test_wake, test_nucleo_sin_harness, ...). Un `import wake` plano
-# traeria el modulo equivocado segun el orden de importacion.
+# Nombre unico: `wake` ya esta ocupado por el adapter de opencode en la suite.
 import importlib.util  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location(
@@ -33,6 +27,12 @@ _spec = importlib.util.spec_from_file_location(
 wake = importlib.util.module_from_spec(_spec)
 sys.modules["wake_claude"] = wake
 _spec.loader.exec_module(wake)
+
+_spec_h = importlib.util.spec_from_file_location(
+    "puerto_claude_prueba", os.path.join(HERE, "../../adapters/claude/harness.py"))
+claude = importlib.util.module_from_spec(_spec_h)
+sys.modules["puerto_claude_prueba"] = claude
+_spec_h.loader.exec_module(claude)
 
 SID = "11111111-2222-3333-4444-555555555555"
 PM = "PM-cc"
@@ -80,13 +80,12 @@ class DriverClaudeTest(unittest.TestCase):
         os.makedirs(self.root)
         self.proj = os.path.join(self.tmp.name, "projects", "surf")
         os.makedirs(self.proj)
-        # dir_proyectos es funcion de modulo: se parchea por instancia
-        self._orig_dir = wake.dir_proyectos
-        wake.dir_proyectos = lambda: os.path.join(self.tmp.name, "projects")
+        self._orig_dir = wake._dir_proyectos
+        wake._dir_proyectos = lambda: os.path.join(self.tmp.name, "projects")
         self.jsonl = os.path.join(self.proj, SID + ".jsonl")
 
     def tearDown(self):
-        wake.dir_proyectos = self._orig_dir
+        wake._dir_proyectos = self._orig_dir
         self.tmp.cleanup()
 
     def escribe(self, *entradas):
@@ -106,28 +105,28 @@ class DriverClaudeTest(unittest.TestCase):
 
     def test_turno_cerrado_no_ocupada(self):
         self.escribe(user(1, "hola"), asistant(1, "hola"))
-        self.assertFalse(wake.sesion_ocupada(SID, procesos=[],
-                                             jsonl=self.jsonl))
+        self.assertFalse(wake._sesion_ocupada(SID, procesos=[],
+                                              jsonl=self.jsonl))
 
     def test_prompt_sin_respuesta_ocupa(self):
         self.escribe(user(1, "hola"))
-        self.assertTrue(wake.sesion_ocupada(SID, procesos=[],
-                                            jsonl=self.jsonl))
+        self.assertTrue(wake._sesion_ocupada(SID, procesos=[],
+                                             jsonl=self.jsonl))
 
     def test_tool_use_en_curso_ocupa(self):
         self.escribe(user(1, "duerme"), asistant(1, herramienta=True))
-        self.assertTrue(wake.sesion_ocupada(SID, procesos=[],
-                                            jsonl=self.jsonl))
+        self.assertTrue(wake._sesion_ocupada(SID, procesos=[],
+                                             jsonl=self.jsonl))
 
     def test_tool_result_no_cierra_pero_aviso_sistema_tampoco_abre(self):
         self.escribe(user(1, "duerme"), asistant(1, herramienta=True),
                      tool_result(1), aviso_sistema(2), asistant(2, "listo"))
-        self.assertFalse(wake.sesion_ocupada(SID, procesos=[],
-                                             jsonl=self.jsonl))
+        self.assertFalse(wake._sesion_ocupada(SID, procesos=[],
+                                              jsonl=self.jsonl))
 
     def test_proceso_vivo_ocupa_aunque_jsonl_cerrado(self):
         self.escribe(user(1, "hola"), asistant(1, "hola"))
-        self.assertTrue(wake.sesion_ocupada(
+        self.assertTrue(wake._sesion_ocupada(
             SID, procesos=[f"4242 claude --resume {SID} -p x"],
             jsonl=self.jsonl))
 
@@ -136,20 +135,20 @@ class DriverClaudeTest(unittest.TestCase):
     def test_ultimo_usuario_salta_tool_result_y_avisos(self):
         self.escribe(user(1, "duerme"), asistant(1, herramienta=True),
                      tool_result(1), aviso_sistema(2))
-        ultimo = wake.ultimo_usuario(self.jsonl)
+        ultimo = wake._ultimo_usuario(self.jsonl)
         self.assertEqual((ultimo["message"] or {})["content"], "duerme")
 
     def test_cli_no_es_app(self):
         self.escribe(user(1, "hola"), asistant(1, "hola"))
-        self.assertFalse(wake.es_de_app(SID))
+        self.assertFalse(wake._es_de_app(SID))
 
     def test_entrypoint_desconocido_es_app(self):
         self.escribe(user(1, "hola", entry="escritorio", origin="app",
                           source="app"))
-        self.assertTrue(wake.es_de_app(SID))
+        self.assertTrue(wake._es_de_app(SID))
 
     def test_sin_transcript_es_app(self):
-        self.assertTrue(wake.es_de_app(SID))
+        self.assertTrue(wake._es_de_app(SID))
 
     # entregar: prohibida a ocupada y a app por construccion
 
@@ -157,18 +156,21 @@ class DriverClaudeTest(unittest.TestCase):
         self.registra()
         self.escribe(user(1, "hola"))
         llamadas = []
-        self.assertFalse(wake.entregar_aviso(
+        self.assertFalse(wake._entregar_aviso(
             self.root, PM, SID, "aviso",
             correr=lambda cmd: llamadas.append(cmd) or type("R", (), {})()))
         self.assertEqual(llamadas, [])
 
     def test_entregar_a_app_no_corre_el_cli_y_deja_linea(self):
+        """El CLI viejo registraba el salto; hoy lo hace el puerto (1:1)."""
         self.registra()
         self.escribe(user(1, "hola", entry="escritorio", origin="app",
                           source="app"))
         llamadas = []
-        self.assertFalse(wake.entregar_aviso(
-            self.root, PM, SID, "aviso", correr=llamadas.append))
+        h = claude.crear(self.root, proyectos=os.path.join(self.tmp.name, "projects"),
+                         correr=llamadas.append)
+        with self.assertRaises(claude.puerto.SesionMuerta):
+            h.enviar(SID, "aviso")
         self.assertEqual(llamadas, [])
         with open(nucleo.ruta_log(self.root), encoding="utf-8") as f:
             self.assertIn("es sesion de app", f.read())
@@ -187,8 +189,8 @@ class DriverClaudeTest(unittest.TestCase):
             cmds.append(cmd)
             return R()
 
-        self.assertTrue(wake.entregar_aviso(self.root, PM, SID, "aviso",
-                                            correr=correr))
+        self.assertTrue(wake._entregar_aviso(self.root, PM, SID, "aviso",
+                                             correr=correr))
         self.assertEqual(len(cmds), 1)
         cmd = cmds[0]
         self.assertLess(cmd.index("-p"), cmd.index("--resume"))
@@ -203,8 +205,8 @@ class DriverClaudeTest(unittest.TestCase):
             stdout = json.dumps({"session_id": "otro"})
             stderr = ""
 
-        self.assertFalse(wake.entregar_aviso(self.root, PM, SID, "aviso",
-                                             correr=lambda cmd: R()))
+        self.assertFalse(wake._entregar_aviso(self.root, PM, SID, "aviso",
+                                              correr=lambda cmd: R()))
 
     def test_entregar_falla_si_cli_falla(self):
         self.registra()
@@ -215,28 +217,44 @@ class DriverClaudeTest(unittest.TestCase):
             stdout = ""
             stderr = "boom"
 
-        self.assertFalse(wake.entregar_aviso(self.root, PM, SID, "aviso",
-                                             correr=lambda cmd: R()))
+        self.assertFalse(wake._entregar_aviso(self.root, PM, SID, "aviso",
+                                              correr=lambda cmd: R()))
 
-    # main: el bucle ya vive en el núcleo, el driver solo delega
+    # el CLI legado desaparece: el mismo comportamiento va por el puerto
 
-    def test_main_delega_el_despertar_al_nucleo(self):
-        captura = StringIO()
-        nucleo_falso = types.SimpleNamespace(
-            despertar=mock.Mock(return_value=(0, "nothing new unread")))
-        with mock.patch.object(wake, "_nucleo_despertar", return_value=nucleo_falso), \
-                redirect_stdout(captura):
-            delegar = nucleo_falso.despertar
-            self.assertEqual(wake.main([self.root, PM]), 0)
-        delegar.assert_called_once_with(self.root, PM)
-        self.assertEqual(captura.getvalue(), "nothing new unread\n")
+    def test_sin_cli_legado(self):
+        import ast
+        ruta = os.path.join(HERE, "../../adapters/claude/wake.py")
+        with open(ruta, encoding="utf-8") as f:
+            src = f.read()
+        arbol = ast.parse(src)
+        publicas = {n.name for n in arbol.body
+                    if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+                    and not n.name.startswith("_")}
+        self.assertEqual(publicas, set())
+        importados = {a.name.split(".")[0] for n in ast.walk(arbol)
+                      if isinstance(n, ast.Import) for a in n.names}
+        self.assertFalse({"wake_nucleo", "vigilar", "despertar_nucleo", "inbox",
+                          "pm_sessions", "umbrales"} & importados)
+        self.assertNotIn("--reap", src)
+        self.assertFalse(hasattr(wake, "main"))
+        self.assertFalse(hasattr(wake, "run"))
 
-    def test_main_reap_pasa_al_driver(self):
-        with mock.patch.object(wake.wake_nucleo, "repo_arg", return_value=self.root), \
-                mock.patch.object(wake.wake_nucleo, "mailbox_root", return_value=self.root), \
-                mock.patch.object(wake.vigilar, "ciclo") as ciclo:
-            self.assertEqual(wake.main(["--reap", self.root]), 0)
-        ciclo.assert_called_once()
+    def test_puerto_entrega_el_aviso_sin_cli(self):
+        """Sustituye 1:1 a `main`: el puerto entrega y el nucleo registra."""
+        self.registra()
+        self.escribe(user(1, "hola"), asistant(1, "hola"))
+        cmds = []
+
+        class R:
+            returncode = 0
+            stdout = json.dumps({"session_id": SID})
+            stderr = ""
+
+        h = claude.crear(self.root, proyectos=os.path.join(self.tmp.name, "projects"),
+                         correr=lambda cmd: cmds.append(cmd) or R())
+        self.assertTrue(h.enviar(SID, "aviso"))
+        self.assertEqual(len(cmds), 1)
 
 
 if __name__ == "__main__":
