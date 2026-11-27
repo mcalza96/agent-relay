@@ -20,6 +20,8 @@ SCRIPTS = os.path.dirname(HERE)
 sys.path.insert(0, SCRIPTS)
 import inbox  # noqa: E402
 
+CANDADO_GLOBAL = True  # recorre scripts/ con AST; el gate incremental lo corre siempre
+
 SUFIJO = "(sistema: no se responde; consultas a {po})"
 # Los once literales que hoy firman mensajes de sistema en el código.
 LITERALES = frozenset({"check", "wake", "barrido", "lanzador", "registrar-pr",
