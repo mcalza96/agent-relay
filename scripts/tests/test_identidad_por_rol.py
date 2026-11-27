@@ -57,7 +57,7 @@ class IdentidadPorRolTest(unittest.TestCase):
     def test_buzon_configurado_saca_el_bloque_del_po(self):
         with tempfile.TemporaryDirectory() as gestion:
             os.makedirs(os.path.join(gestion, ".agent-relay"))
-            with open(os.path.join(gestion, ".agent-relay", "config.toml"),
+            with open(os.path.join(gestion, ".agent-relay", "proyecto.toml"),
                       "w", encoding="utf-8") as f:
                 f.write('[roles.po]\nbuzon = "x"\n')
             root = os.path.join(gestion, "inbox")
@@ -69,7 +69,7 @@ class IdentidadPorRolTest(unittest.TestCase):
     def test_po_por_roles_sin_linea_y_pm_por_registro_con_linea(self):
         with tempfile.TemporaryDirectory() as gestion:
             os.makedirs(os.path.join(gestion, ".agent-relay"))
-            with open(os.path.join(gestion, ".agent-relay", "config.toml"),
+            with open(os.path.join(gestion, ".agent-relay", "proyecto.toml"),
                       "w", encoding="utf-8") as f:
                 f.write('[roles.po]\nbuzon = "x"\n')
             fdir = os.path.join(gestion, "focus")
