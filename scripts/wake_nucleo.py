@@ -197,25 +197,6 @@ def _expected_exists(expected: str | None, repo: str) -> bool:
     # fallback: glob por si es relativo sin epic específico
     return bool(glob.glob(os.path.join(gr, expected)))
 
-def _managed_commits(root: str, entry: dict) -> list[str]:
-    try:
-        with open(os.path.join(root, ".lanzar", entry["id"] + ".delivery"), encoding="utf-8") as f:
-            delivery = json.load(f)
-        if any(delivery.get(key) != entry.get(key) for key in
-               ("id", "project", "branch", "base", "gestion", "directory", "session")):
-            return []
-        sha = delivery["commit"]
-        if not re.fullmatch(r"[0-9a-f]{40}", sha) or sha == entry["base"]:
-            return []
-        if subprocess.run(["git", "-C", entry["project"], "merge-base", "--is-ancestor", entry["base"], sha],
-                          capture_output=True).returncode:
-            return []
-        result = subprocess.run(["git", "-C", entry["project"], "rev-list", f"{entry['base']}..{sha}"],
-                                capture_output=True, text=True, check=True)
-        return result.stdout.split()
-    except (OSError, ValueError, KeyError, subprocess.SubprocessError):
-        return []
-
 
 def _accion_previa(root: str, sid: str) -> str | None:
     """Última acción del vigilante sobre la sesión según el log (de aquí se

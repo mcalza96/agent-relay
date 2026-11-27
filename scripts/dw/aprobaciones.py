@@ -9,12 +9,12 @@ import os
 from pathlib import Path
 import re
 import roles
-import subprocess
-import sys
 import tomllib
 
 _SHA = re.compile(r"^[0-9a-f]{40}$")
 _ROLES = ("po", "tecnica")
+MSJ_SIN_ROJO_CON_PEDIDO = ("--sin-rojo solo vale en el retoque del PO (mergear --pr sin pedido registrado); "
+                           "en el camino registrado el gate ya corrió en registrar-pr")
 
 
 def _buzon_de_rol(base: str | os.PathLike | None, rol: str) -> str:
@@ -157,29 +157,60 @@ def _aviso_falta_preview(root: str, pr: int, pedidos: list) -> str | None:
     return texto
 
 
-def _mergear_en_proceso_nuevo(root: str, pr: int, sha: str, candados_ok: str | None) -> dict:
-    """Merge + cierre en proceso nuevo con código fresco (M-3973, opción b).
+def encolar_merge(entry: dict, *, root: str, db_path: str, candados_ok: str | None,
+                  head: str, pr: int, linea: str | None = None,
+                  request_id: str | None = None, merge_auto: bool = True,
+                  sin_rojo: str | None = None) -> dict:
+    """MERGE-EN-COLA: encola el merge y vuelve al tiro (`merge-encolado`).
 
-    `dev_worktree.py mergear --pr N --head SHA --merge-auto` es idempotente y
-    corre merge y cierre completos con los módulos recién importados (PR 282:
-    el padre con código viejo ya no cierra). Si el hijo falla, se sigue en
-    línea con lo cargado (best-effort: preserva los dobles de la suite y
-    equivale al comportamiento anterior; el error del cierre dirá qué pasó).
+    Misma forma que `gate_cola._encolar_regate`: origen línea o request_id,
+    `head=sha`, `candados_ok` y `merge_auto=True`. El worker lo completa con
+    `continuar_merge`, con turno; quien encola no corre ninguna suite.
     """
-    from . import cierre
-    db = os.environ.get("OPENCODE_DB", "")
-    cmd = [sys.executable, str(Path(__file__).resolve().parents[1] / "dev_worktree.py"),
-           "mergear", root, "--pr", str(pr), "--head", sha, "--merge-auto"]
-    if (candados_ok or "").strip():
-        cmd += ["--candados-ok", candados_ok]
-    try:
-        out = subprocess.check_output(cmd, text=True, timeout=600)
-        return json.loads(out.strip().splitlines()[-1])
-    except Exception as exc:
-        print(f"[aviso] merge en proceso nuevo falló ({exc}); sigo en este proceso",
-              file=sys.stderr)
-        return cierre.mergear(root, None, pr, db, candados_ok=candados_ok,
-                              head=sha, merge_auto=True)
+    import focus
+    import gate_cola
+    from .nucleo import _ruta_ticket
+    pedido = gate_cola.encolar(
+        entry["project"], sha=head, tipo="merge",
+        ticket=entry.get("ticket"), pr=pr,
+        clase=focus.clase_ticket(_ruta_ticket(entry)), quien=entry.get("pm"),
+        etapa="merge", root=root, db_path=db_path,
+        candados_ok=candados_ok, merge_auto=merge_auto, sin_rojo=sin_rojo,
+        head=head,
+        origen={"linea": linea, "pr": pr} if linea is not None
+        else {"request_id": request_id, "pr": pr})
+    return {"estado": "merge-encolado", "gate_pedido": pedido["id"]}
+
+
+def _mergear_encolado(root, request_id, pr, db_path, candados_ok, *, sin_rojo=None,
+                      head=None, merge_auto=False) -> dict:
+    """MERGE-EN-COLA punto 3: `mergear` de la CLI encola; el worker completa con turno.
+
+    Vive aquí, no en el shim `dev_worktree.py`, para no exponer superficie nueva
+    (candado CORTE-DW: ese módulo solo define `main`).
+    """
+    from . import cierre as _cierre
+    if request_id is None:
+        if pr is None:
+            raise ValueError("indica --pedido o --pr")
+        found = _cierre._pedidos_de_pr(root, pr)
+        if not found:
+            raise ValueError(f"PR #{pr} sin pedido: no hay retoque propio; crea el pedido con un PM")
+        lineas = {_cierre._entry(root, i).get("linea") for i in found}
+        if len(lineas) == 1 and None not in lineas:
+            return encolar_merge(
+                _cierre._entry(root, found[0]), root=root, db_path=db_path,
+                candados_ok=candados_ok, head=head, pr=pr, linea=lineas.pop(),
+                merge_auto=merge_auto)
+        request_id = _cierre._pedido_de_pr(root, pr)
+    # Tras resolver el pedido: sin pedido manda a crearlo; con pedido, --sin-rojo
+    # se rechaza igual que en `cierre.mergear` (un solo mensaje, M-742).
+    if (sin_rojo or "").strip():
+        raise ValueError(MSJ_SIN_ROJO_CON_PEDIDO)
+    return encolar_merge(
+        _cierre._entry(root, request_id), root=root, db_path=db_path,
+        candados_ok=candados_ok, head=head, pr=pr, request_id=request_id,
+        merge_auto=merge_auto)
 
 
 def merge_si_cumple(root: str, pr: int, sha: str, *, avisar: bool = True) -> dict | None:
@@ -188,11 +219,13 @@ def merge_si_cumple(root: str, pr: int, sha: str, *, avisar: bool = True) -> dic
     Lo llaman `aprobar` (con la firma que completa la política) y
     `registrar-pr` al completar tras el gate verde. Así firma→registro y
     registro→firma terminan igual (MERGE-AL-REGISTRAR). Sin pedidos o sin
-    política cumplida no hace nada; si el merge falla, avisa sin borrar firmas.
+    política cumplida no hace nada.
 
-    `registrar-pr` pasa `avisar=False`: ya mandó el aviso «PR listo», así que
-    un fallo del merge se devuelve en el resultado sin enviar un segundo
-    mensaje al PO. El merge y su política no cambian (MERGE-AL-REGISTRAR).
+    MERGE-EN-COLA (opción 1 del dueño): encola el pedido `tipo="merge"` y vuelve
+    al tiro con `merge-encolado`. El worker lo corre con turno y desde ahí sale
+    el aviso del resultado (mergeado o bloqueo), sin borrar firmas. `avisar` se
+    conserva por compatibilidad con `registrar-pr`: ya no hay aviso en línea,
+    así que tampoco hay segundo mensaje al PO.
     """
     import inbox
     from .nucleo import receipt
@@ -202,26 +235,29 @@ def merge_si_cumple(root: str, pr: int, sha: str, *, avisar: bool = True) -> dic
         return None
     # Mismo origen que `aprobar`: el lanzamiento único del buzón. El recibo
     # puede no existir en pruebas con dobles; el proyecto sí está en el log.
-    proyectos = {e["project"] for e in inbox.launch_records(root) if e.get("project")}
+    lanzamientos = {e.get("id"): e for e in inbox.launch_records(root) if e.get("project")}
+    proyectos = {e["project"] for e in lanzamientos.values()}
     if len(proyectos) != 1:
         return None
     project = proyectos.pop()
     ui = _ui_de_pr(root, pr) is not False
     if not _cumple(project, root, pr, sha, ui):
         return None
-    candados_ok = None
+    candados_ok, datos = None, {}
     try:
         datos = json.loads(receipt(root, pedidos[0]).read_text(encoding="utf-8"))
         candados_ok = datos.get("candados_ok")
     except (OSError, ValueError):
         pass
-    try:
-        _mergear_en_proceso_nuevo(root, pr, sha, candados_ok)
-        return {"estado": "mergeado"}
-    except Exception as exc:
-        aviso = (_aviso_merge_fallido(root, pr, sha, exc) if avisar
-                 else _texto_merge_fallido(pr, sha, exc))
-        return {"estado": "bloqueo", "aviso": aviso}
+    lanzamiento = lanzamientos.get(pedidos[0], {})
+    entry = {**lanzamiento, "project": project,
+             "gestion": lanzamiento.get("gestion") or str(Path(root).parent),
+             "ticket": lanzamiento.get("ticket") or datos.get("ticket"),
+             "pm": lanzamiento.get("pm")}
+    linea = datos.get("linea")
+    return encolar_merge(entry, root=root, db_path=os.environ.get("OPENCODE_DB", ""),
+                         candados_ok=candados_ok, head=sha, pr=pr,
+                         linea=linea, request_id=None if linea else pedidos[0])
 
 
 def _registrar_sin_preview(root: str, pr: int) -> None:

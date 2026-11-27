@@ -12,8 +12,10 @@ from __future__ import annotations
 import argparse
 import datetime
 import os
+import queue
 import re
 import sys
+import threading
 
 import al_dueno
 import gate_cola
@@ -236,6 +238,77 @@ def pendientes(root: str, buzon: str | None = None,
     else:
         lineas = _pm(root, gestion, buzon, today, estado)
     return "\n".join(lineas) + "\n"
+
+
+# ANCLA-CON-PENDIENTES (D3/D4): el bloque que `relay ancla` agrega al ancla.
+# El tope de tamano lo fija D3 (2 KB); el de tiempo lo fija el dueno en
+# `umbrales.pendientes_tope_s` y mientras no lo fije no hay deadline activo.
+TOPE_BLOQUE_BYTES = 2 * 1024
+ETIQUETA = "[pendientes]"
+NO_CALCULADO = "[pendientes] no calculado"
+COLA = "… y {n} más: `relay pendientes`"
+_POR_UMBRALES = object()  # distingue "usa el umbral" de "sin tope"
+
+
+def _recorta(texto: str, tope: int = TOPE_BLOQUE_BYTES) -> str:
+    """Cabeza del texto recortada por BYTES; la cola dice cuántas líneas faltan."""
+    lineas = texto.splitlines()
+    visibles: list[str] = []
+    for linea in lineas:
+        propuesta = visibles + [linea]
+        if len("\n".join(propuesta).encode("utf-8")) > tope:
+            break
+        visibles = propuesta
+    if len(visibles) == len(lineas):
+        return "\n".join(visibles)
+    while True:
+        faltan = len(lineas) - len(visibles)
+        cola = COLA.format(n=faltan)
+        propuesta = visibles + [cola]
+        if len("\n".join(propuesta).encode("utf-8")) <= tope:
+            return "\n".join(propuesta)
+        if not visibles:
+            return cola.encode("utf-8")[:tope].decode("utf-8", "ignore")
+        visibles.pop()  # la cola crece al contar lo que quitamos
+
+
+def _calcula(root: str, buzon: str | None, hoy, tope) -> str | None:
+    """La proyección pura, con deadline opcional; None = no calculado a tiempo."""
+    try:
+        if tope is None:  # el dueno todavia no fijo el valor: sin deadline
+            return pendientes(root, buzon, today=hoy)
+        salida: queue.Queue = queue.Queue(maxsize=1)
+
+        def hacer():
+            try:
+                salida.put(pendientes(root, buzon, today=hoy))
+            except Exception:
+                salida.put(None)
+
+        # daemon: un calculo lento nunca retiene la salida del ancla ni el cierre
+        # del proceso. Solo hay un hilo por entrega del ancla.
+        threading.Thread(target=hacer, daemon=True).start()
+        return salida.get(timeout=tope)
+    except queue.Empty:
+        return None
+    except Exception:
+        return None
+
+
+def bloque(root: str, buzon: str | None = None, hoy=None,
+           tope=_POR_UMBRALES) -> str:
+    """Bloque para el ancla: `pendientes` acotado a 2 KB, o `[pendientes] no calculado`.
+
+    Un solo punto para `relay ancla` y para el despertar: ni el formato ni el
+    fallback se duplican. El calculo se hace aqui (bajo deadline) para que el
+    ancla nunca bloquee una sesion por una proyeccion lenta.
+    """
+    if tope is _POR_UMBRALES:
+        tope = umbrales.pendientes_tope_s
+    texto = _calcula(root, buzon, hoy, tope)
+    if texto is None:
+        return NO_CALCULADO
+    return _recorta("\n".join([ETIQUETA, texto.strip()]))
 
 
 def main(argv: list[str] | None = None) -> int:

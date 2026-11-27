@@ -29,7 +29,7 @@ MOVIDOS = (
     "log_path", "log", "_notify_po_bloqueo", "_stale_bloqueos", "woken_ids",
     "repo_arg", "mailbox_root", "_mtime", "_once", "prompt_text",
     "_ticket_from_title", "_is_dev", "_is_reported", "_load_log_sids",
-    "_load_log_expected", "_expected_exists", "_managed_commits",
+    "_load_log_expected", "_expected_exists",
     "_accion_previa", "_registrar_vigilante", "_form_kind", "_pty_daemons",
     "_pty_hijos", "_pty_muerto", "_pty_anotar", "_pty_ultimo_estado",
     "_pty_terminar", "_pty_avisar_po", "vigilar_pty",
