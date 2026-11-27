@@ -572,11 +572,70 @@ def esperar_y_despertar(root: str, buzon: str, *, crear=None, dormir=time.sleep,
     if (pausa := inbox.pause(root)) is not None and buzon not in {pausa["owner"], roles.po(root)}:
         return 0, f"pausa: {buzon} no despierta"
     limite = reloj() + umbrales.leer(root)["dp_turno_sin_tokens_s"]
-    while True:
-        rc, linea = despertar(root, buzon, crear=crear)
-        if not (linea or "").startswith("busy:") or reloj() >= limite:
-            return rc, linea
-        dormir(umbrales.despertar_poll_s)
+    with _en_curso(root, buzon) as dueno:
+        if dueno is None:
+            return 0, f"skipped: ya hay un despertar en curso para {buzon}"
+        while True:
+            rc, linea = despertar(root, buzon, crear=crear)
+            ocupada = (linea or "").startswith("busy:")
+            if not ocupada or reloj() >= limite:
+                break
+            dormir(umbrales.despertar_poll_s)
+    # DESPERTAR-PENDIENTE: rendirse por sesión ocupada deja la marca que
+    # retoma el próximo evento; cualquier otro final la borra.
+    (_marcar if ocupada else _desmarcar)(root, buzon)
+    return rc, linea
+
+
+def _dir_pendiente(root: str) -> str:
+    return os.path.join(root, ".consumidores", "despertar-pendiente")
+
+
+def _marcar(root: str, buzon: str) -> None:
+    with contextlib.suppress(OSError):
+        os.makedirs(_dir_pendiente(root), exist_ok=True)
+        with open(os.path.join(_dir_pendiente(root), buzon), "a"):
+            pass
+
+
+def _desmarcar(root: str, buzon: str) -> None:
+    with contextlib.suppress(OSError):
+        os.unlink(os.path.join(_dir_pendiente(root), buzon))
+
+
+@contextlib.contextmanager
+def _en_curso(root: str, buzon: str):
+    """Flock NB por buzón mientras dura todo el reintento; rinde None si ya hay uno."""
+    import consumidor
+    ruta = os.path.join(_dir_pendiente(root), f"{buzon}.en-curso")
+    with contextlib.suppress(OSError):
+        os.makedirs(_dir_pendiente(root), exist_ok=True)
+    f = consumidor.try_flock(ruta)
+    try:
+        yield None if f is None else os.getpid()
+    finally:
+        if f is not None:
+            f.close()
+
+
+def retomar_pendientes(root: str) -> list[str]:
+    """DESPERTAR-PENDIENTE: dispara el despertar de cada buzón con marca y la
+    borra al arrancarlo; con un despertar en curso la deja. Devuelve los
+    buzones retomados. Sin reloj: lo llama el siguiente evento."""
+    import proyectos
+    try:
+        marcas = sorted(n for n in os.listdir(_dir_pendiente(root)) if not n.endswith(".en-curso"))
+    except OSError:
+        return []
+    retomados = []
+    for buzon in marcas:
+        with _en_curso(root, buzon) as libre:
+            if libre is None:
+                continue
+        proyectos.suelto("despertar", root, buzon)
+        _desmarcar(root, buzon)
+        retomados.append(buzon)
+    return retomados
 
 
 def main(argv: list[str]) -> int:

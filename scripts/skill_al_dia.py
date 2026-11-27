@@ -108,6 +108,24 @@ def _enviar(raiz: str, to: str, texto: str) -> None:
     inbox.send(raiz, to, REMITENTE, texto)
 
 
+def _reconciliar(argv: list[str]) -> None:
+    """Lanza `argv` en proceso nuevo y desacoplado; best-effort, nunca en suite.
+
+    Proceso nuevo para que el plist se compare con el código recién avanzado;
+    `start_new_session` para que sobreviva si el `unload` mata al job que lo
+    lanzó. Nada en binario (no hay skill que reconciliar) ni bajo unittest
+    (ningún proceso suelto en la suite).
+    """
+    import gestion
+    if gestion.en_suite():
+        return
+    log = os.path.expanduser("~/Library/Logs/relay-fondo.log")
+    os.makedirs(os.path.dirname(log), exist_ok=True)
+    with open(log, "a", encoding="utf-8") as salida:
+        subprocess.Popen(argv, stdout=salida, stderr=subprocess.STDOUT,
+                         start_new_session=True, close_fds=True)
+
+
 def estado(git, skill: str) -> dict:
     """Foto local de la skill. Lanza NoVerificable si no se puede comparar."""
     try:
@@ -225,8 +243,9 @@ def _avisar_actualizada(enviar, buzones, raiz_buzon: str | None,
 
 
 def verificar(git=None, skill: str | None = None, enviar=None, buzones=None,
-              raiz_buzon: str | None = None, en_binario: bool | None = None) -> str | None:
-    """Puerta de capa 2 (+ capa 3 al actualizar). None = la acción puede correr.
+              raiz_buzon: str | None = None, en_binario: bool | None = None,
+              reconciliar=None) -> str | None:
+    """Puerta de capa 2 (+ capa 3 y reconciliación al actualizar). None = sigue.
 
     Compara la skill instalada con refs/remotes/origin/main sin red. Si está
     atrasada y el avance es fast-forward limpio, se actualiza sola, avisa a
@@ -237,9 +256,13 @@ def verificar(git=None, skill: str | None = None, enviar=None, buzones=None,
 
     Los parámetros son el punto de sutura para los tests (dobles, sin
     procesos reales): `git(skill, *args) -> salida`, `enviar(raiz, to, texto)`,
-    `buzones(raiz) -> [nombres]`.
+    `buzones(raiz) -> [nombres]`, `reconciliar(argv)`. Tras un avance exitoso
+    lanza `proyectos.py reconciliar` de la skill en un proceso aparte: si
+    falla, la acción sigue (best-effort, como el resto de `verificar`).
     """
     _git = git if git is not None else _corre
+    if reconciliar is None:
+        reconciliar = _reconciliar
     if en_binario is None:
         try:
             en_binario = _es_binario()
@@ -281,11 +304,18 @@ def verificar(git=None, skill: str | None = None, enviar=None, buzones=None,
         return mensaje
     _avisar_actualizada(enviar, buzones, raiz_buzon, _git, skill,
                         foto["head"], nuevo)
+    argv = [sys.executable, os.path.join(skill, "scripts", "proyectos.py"),
+            "reconciliar"]
+    try:
+        reconciliar(argv)
+    except Exception:
+        pass
     return None
 
 
 def sincronizar(git=None, skill: str | None = None, enviar=None, buzones=None,
-                raiz_buzon: str | None = None, en_binario: bool | None = None) -> str | None:
+                raiz_buzon: str | None = None, en_binario: bool | None = None,
+                reconciliar=None) -> str | None:
     """Único punto de avance de la skill instalada: fetch + `verificar()`.
 
     Trae `origin/main` al clon de la skill y delega en `verificar()` el
@@ -316,7 +346,8 @@ def sincronizar(git=None, skill: str | None = None, enviar=None, buzones=None,
         detalle = str(exc).strip().splitlines()[0] if str(exc).strip() else "falló"
         return "skill sin sincronizar: fetch de origin/main falló (%s)" % detalle
     return verificar(git=_git, skill=skill, enviar=enviar, buzones=buzones,
-                     raiz_buzon=raiz_buzon, en_binario=False)
+                     raiz_buzon=raiz_buzon, en_binario=False,
+                     reconciliar=reconciliar)
 
 
 # --- GATE-PROCESO-ESTABLE -------------------------------------------------

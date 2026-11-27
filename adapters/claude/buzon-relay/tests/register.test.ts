@@ -17,6 +17,7 @@ type Opciones = {
   argv: unknown[][]
   avisos: string[]
   estados?: string[]
+  sesionEnv?: string
 }
 
 function preparar(on: any, o: Opciones) {
@@ -24,6 +25,7 @@ function preparar(on: any, o: Opciones) {
   // Sin AGENT_RELAY_BUZON a propósito: el plugin ya no depende de esa variable.
   const entorno: Record<string, string> = {}
   if (!o.sinRelay) entorno.AGENT_RELAY_RELAY = ARGV
+  if (o.sesionEnv) entorno.CLAUDE_CODE_SESSION_ID = o.sesionEnv
   mock.env(on, entorno)
   on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
   on('classic.SessionStart', () => ({ value: {} }))
@@ -189,4 +191,45 @@ test('Candado 3: si quien falla tampoco vigila nada', async ($, on) => {
   const vigilado = await $.classic.SessionStart({ source: 'startup', cwd: RAIZ })
   expect(vigilado.watchPaths).toEqual(undefined)
   expect(estados).toContain('buzón: relay quien falló')
+})
+
+const quienEsperado = (ses: string) => [
+  'python3', '/fixture/skill/scripts/relay.py', 'quien', RAIZ, '--sesion', ses,
+]
+
+test('Candado env (a): session.start sin id usa CLAUDE_CODE_SESSION_ID y vigila el buzón', async ($, on) => {
+  const quienArgv: unknown[][] = []
+  const argv: unknown[][] = []
+  let mtimeMs = 1000
+  const reloj = preparar(on, {
+    mtime: () => mtimeMs, argv, avisos: [], ids: ['M-1'], quienArgv, sesionEnv: 'abc',
+  })
+  await $.session.start(origen)
+  expect(quienArgv.at(-1)).toEqual(quienEsperado('abc'))
+  // vigila <inbox>/<buzón>.md: un cambio ahí dispara la lectura
+  mtimeMs = 2000
+  await cambio($, reloj)
+  expect(argv).toHaveLength(1)
+})
+
+test('Candado env (b): classic.SessionStart sin id usa CLAUDE_CODE_SESSION_ID', async ($, on) => {
+  const quienArgv: unknown[][] = []
+  preparar(on, {
+    mtime: () => 1000, argv: [], avisos: [], quienArgv, sesionEnv: 'abc',
+  })
+  await $.session.start(origen)
+  // el kit rellena session_id con un uuid; vacío = el evento no trae id
+  const vigilado = await $.classic.SessionStart({ source: 'startup', cwd: RAIZ, session_id: '' })
+  expect(quienArgv.at(-1)).toEqual(quienEsperado('abc'))
+  expect(vigilado.watchPaths).toEqual([BUZON])
+})
+
+test('Candado env (c): el id del evento gana sobre la variable', async ($, on) => {
+  const quienArgv: unknown[][] = []
+  preparar(on, {
+    mtime: () => 1000, argv: [], avisos: [], quienArgv, sesionEnv: 'abc',
+  })
+  await $.session.start(origen)
+  await $.classic.SessionStart({ source: 'startup', cwd: RAIZ, session_id: 'ses_evento' })
+  expect(quienArgv.at(-1)).toEqual(quienEsperado('ses_evento'))
 })

@@ -181,6 +181,10 @@ def asegurar(nombre, raiz, argv, *, log=None, env=None, popen=None, ruta_candado
     g = _numero(ruta(raiz, nombre, "gen"), 1)
     log = log or ruta(raiz, nombre, "log")
     if gestion.en_suite(): return
+    if nombre != "despertar":  # DESPERTAR-PENDIENTE: el evento retoma, best-effort
+        with contextlib.suppress(Exception, SystemExit):
+            import despertar
+            despertar.retomar_pendientes(despertar.raiz_buzon(raiz))
     ahora = time.time() if ahora is None else ahora
     decision, causa, _ = _relevo(raiz, nombre, ahora=ahora, es_vivo=es_vivo,
                                  matar=matar, ruta_candado=ruta_candado)
