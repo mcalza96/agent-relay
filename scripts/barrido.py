@@ -1,12 +1,9 @@
 #!/usr/bin/env python3
-"""Barrido periódico del núcleo: despierta buzones y ejecuta vigilancia.
+"""Barrido periódico del núcleo: vigilancia, archivo y check.
 
-El despertar lo decide el núcleo una sola vez por buzón (`despertar.despertar`):
-mismo bucle, candado por buzón, dedup de anunciados y espera ante ocupada. Así
-el kick de `inbox send` y esta pasada comparten las líneas `woke` del log y no
-envían dos veces. El adapter solo aporta sus pasos propios (reap, pty):
-`wake.sweep` no se llama desde aquí porque volvería a despertar. Con
-`inbox/.pausa` con dueño, solo se despierta a ese PM y al PO.
+No despierta buzones: el despertar lo lanza `inbox.send` en su propio proceso
+(DESPERTAR-POR-EVENTO, `despertar.esperar_y_despertar`). El adapter solo aporta
+sus pasos propios (reap, pty).
 """
 from __future__ import annotations
 
@@ -22,7 +19,6 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import archivar
-import despertar
 import costo_fondo
 import gestion
 import harness
@@ -41,12 +37,6 @@ import wake_nucleo
 LINEA_ABANDONADA_DIAS = 3
 
 _RESTOS_AVISO = ".barrido-restos"
-
-# FONDO-UNICO f3: el plugin deja `<buzon>/.correo-<PM>` («hay correo en <buzón>»)
-# en vez de lanzar un Python por escritura. Prefijo único, sin carpeta nueva:
-# un archivo directo en el buzón no dispara el watcher del plugin (filtro *.md).
-MARCA_CORREO = ".correo-"
-
 
 # --- VIGIA-MEMORIA (decision del dueno 18:4x): UNA muestra por pasada -------
 # El hilo lo abre y lo cierra `gate_cola.drenar`; aqui solo vive la muestra:
@@ -647,37 +637,6 @@ def _commitear_pendiente(repo: str) -> list[str]:
     return ["gestion: commit pendiente sin lograr (ver inbox/commitear.log)"]
 
 
-def marcas_correo(root: str) -> list[str]:
-    """Buzones marcados por el plugin: `os.listdir`, sin procesos (FONDO-SUB10)."""
-    try:
-        nombres = os.listdir(root)
-    except OSError:
-        return []
-    return sorted(n[len(MARCA_CORREO):] for n in nombres
-                  if n.startswith(MARCA_CORREO) and len(n) > len(MARCA_CORREO))
-
-
-def atender_marcas_correo(root: str) -> list[str]:
-    """Atiende las marcas de correo en la vuelta barata: sin marca, un `listdir`
-    y 0 procesos (FONDO-SUB10); con marca, `despertar.debe_despertar` y despertar
-    aquí. Consume la marca siempre; un buzón roto no tumba la vuelta."""
-    atendidas = []
-    for buzon in marcas_correo(root):
-        marca = os.path.join(root, MARCA_CORREO + buzon)
-        try:
-            if despertar.debe_despertar(root, buzon):
-                despertar.despertar(root, buzon)
-                atendidas.append(buzon)
-        except (Exception, SystemExit):
-            pass
-        finally:
-            try:
-                os.remove(marca)
-            except OSError:
-                pass
-    return atendidas
-
-
 def verificar_harnesses(repo: str, *, correr=None, humo=None, crear=None,
                         gestion_dir=None) -> list[str]:
     """F2: humo por capacidad SOLO si cambio la version del binario.
@@ -766,9 +725,6 @@ def barrer(repo: str, *, ahora=None, tabla=None, leer=None, send=None, casa=None
     root = wake_nucleo.mailbox_root(repo)
     adapters = os.path.abspath(os.path.join(os.path.dirname(__file__), "../adapters"))
     registros = pm_sessions.registry(root)
-    pausa = inbox.pause(root)
-    permitidos = None if pausa is None else (
-        {pausa["owner"], roles.po(root)} if pausa["owner"] else {roles.po(root)})
 
     por_harness: dict[str, list[str]] = {}
     for pm, entry in registros.items():
@@ -784,21 +740,8 @@ def barrer(repo: str, *, ahora=None, tabla=None, leer=None, send=None, casa=None
     for nombre, buzones in sorted(por_harness.items()):
         h = (modulo := harness.cargar(adapters, nombre)).crear(root)
         salidas.extend(servicio_fresco.revision_servicio(root, nombre, modulo, h, ahora=ahora, tabla=tabla, leer=leer, enviar=send, casa=casa))
-        for pm in buzones:
-            if permitidos is not None and pm not in permitidos:
-                continue
-            if not any(m.unread for m in inbox.messages(root, pm)):
-                continue
-            _rc, linea = despertar.despertar(root, pm)
-            if linea is not None:
-                salidas.append(linea)
         propios = getattr(modulo, "propios_barrido", lambda _repo: ())(repo)
         vigilar.ciclo(h, root, propios=propios)
-    # FONDO-UNICO f3: las marcas del plugin se atienden aquí, en la misma
-    # vuelta barata, sin lanzar Python por cada escritura de buzón.
-    atendidas = atender_marcas_correo(root)
-    if atendidas:
-        salidas.append("correo: " + ", ".join(atendidas))
     salidas.extend(f"restos: {r}" for r in _avisar_restos(root, repo))
     # GESTION-COMMITEADA: al final de la pasada, después de todos los escritos.
     salidas.extend(_commitear_pendiente(repo))

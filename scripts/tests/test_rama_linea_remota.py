@@ -9,9 +9,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from dw import cierre, lineas
 from integracion import integracion
+from worktree_fixture import lento
 
 
 @integracion
+@lento("repo git y origin bare temporales")
 class RamaLineaRemota(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -73,6 +75,23 @@ class RamaLineaRemota(unittest.TestCase):
         self.assertTrue(self.exists_remote("discarded"))
         self.assertEqual(lineas.prune_closed_remote_branches(str(self.root)),
                          {"borradas": ["closed"], "conservadas": []})
+
+    def test_prune_con_linea_no_toca_otras_lineas_closed(self):
+        # M-4310: `linea podar-remotas --linea mantenimiento` borró 11 ramas de otras líneas.
+        self.remote_branch("propia")
+        self.remote_branch("ajena")
+        self.line("propia", "closed")
+        self.line("ajena", "closed")
+        result = lineas.prune_closed_remote_branches(str(self.root), "propia")
+        self.assertEqual(result, {"borradas": ["propia"], "conservadas": []})
+        self.assertTrue(self.exists_remote("ajena"))
+
+    def test_cli_pasa_la_linea(self):
+        import dev_worktree
+        from unittest import mock
+        with mock.patch.object(lineas, "prune_closed_remote_branches", return_value={}) as podar:
+            dev_worktree.main(["linea", "podar-remotas", str(self.root), "--linea", "propia"])
+        podar.assert_called_once_with(str(self.root), "propia")
 
     def test_prune_preserves_remote_tip_outside_main_and_annotates_line(self):
         self.remote_branch("outside", outside=True)

@@ -30,8 +30,7 @@ LIB = os.path.realpath(os.path.join(HERE, "../../adapters/lib"))
 TIENE_NODE = shutil.which("node") is not None
 
 CHILD_IMPORT = 'import { execFileSync, spawn } from "node:child_process";'
-FS_IMPORT = ('import { appendFileSync, closeSync, existsSync, fstatSync, openSync, '
-             'readFileSync, readSync, watch, writeFileSync } from "node:fs";')
+FS_IMPORT = 'import { appendFileSync, existsSync, readFileSync } from "node:fs";'
 RELAY_IMPORT = 'import { relayCmdPara } from "../lib/relay.js";'
 
 
@@ -48,10 +47,11 @@ class EstaticoTest(unittest.TestCase):
                           "BARRIDO_TTL_S"):
             self.assertNotIn(prohibido, js, prohibido)
 
-    def test_despertar_y_reap_siguen_en_el_plugin(self):
+    def test_reap_sigue_en_el_plugin_y_el_despertar_no(self):
+        # DESPERTAR-POR-EVENTO: el despertar lo lanza `inbox.send`; el plugin
+        # ya no observa el buzón.
         js = self._js()
-        self.assertIn("debeDespertar(root(), m[1])", js)
-        self.assertIn("marcarCorreo(root(), m[1])", js)
+        self.assertNotIn("watch(", js)
         self.assertIn("setInterval(() => {", js)
         self.assertIn('relayCmdPara(PROJECT, RELAY, "despertar", "--reap"', js)
 
@@ -96,8 +96,6 @@ class MinutoSimuladoTest(unittest.TestCase):
                           'const spawn = (cmd, args) => { __spawns.push({ cmd, args }); '
                           'return { unref() {} }; };')
         self.assertIn(FS_IMPORT, src)
-        src = src.replace(FS_IMPORT, FS_IMPORT.replace(", watch,", ",")
-                          + '\nconst watch = () => ({ close() {} });')
         self.assertIn(RELAY_IMPORT, src)
         src = src.replace(RELAY_IMPORT, RELAY_IMPORT
                           + '\nconst setInterval = (fn, ms) => { '

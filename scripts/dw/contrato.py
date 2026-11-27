@@ -96,7 +96,7 @@ def _fusionar(base: dict, nuevo: dict) -> dict:
 
 
 def leer(proyecto):
-    """Único lugar que abre la configuración. Sin archivos o TOML roto: vacío.
+    """Único lugar que abre la configuración. Sin archivos: vacío; TOML roto: ValueError.
 
     Se leen AMBOS: `RUTA_CONFIG` manda por clave y `RUTA_RESERVA` rellena las
     que falten (R6, M-4288). `[project]` se aplana en cada uno antes de fusionar
@@ -104,14 +104,25 @@ def leer(proyecto):
     aunque el otro archivo traiga `[project]`. El aviso de reserva sale solo si
     no hay config y una sola vez por proceso.
     """
+    carpeta = os.path.join(proyecto, os.path.dirname(RUTA_CONFIG))
+    propio = os.path.basename(RUTA_CONFIG)
+    # CONFIG-HUERFANA (2026-11-26): `.agent-relay/config.toml` quedó sin leer tras
+    # el cambio de nombre y el buzón PO volvió en silencio al valor por defecto.
+    huerfanos = sorted(n for n in (os.listdir(carpeta) if os.path.isdir(carpeta) else ())
+                       if n.endswith(".toml") and n != propio)
+    if huerfanos:
+        raise ValueError(f"{carpeta}: {', '.join(huerfanos)} no se lee; "
+                         f"fusiónalo en {propio} y bórralo")
     leidos = {}
     for nombre in NOMBRES:
         camino = os.path.join(proyecto, nombre)
         try:
             with open(camino, "rb") as f:
                 actual = tomllib.load(f)
-        except (OSError, tomllib.TOMLDecodeError):
+        except OSError:
             continue
+        except tomllib.TOMLDecodeError as exc:  # CONFIG-HUERFANA: roto no es vacío
+            raise ValueError(f"{camino}: TOML roto ({exc})") from exc
         tabla = actual.get(TABLA_PROYECTO)
         leidos[nombre] = {**tabla, **actual} if isinstance(tabla, dict) else actual
     config = leidos.get(RUTA_CONFIG)
@@ -177,6 +188,26 @@ def fallos_conocidos(proyecto):
     if valor and (os.path.isabs(valor) or ".." in valor.split("/")):
         raise ValueError(f"fallos_conocidos debe ser relativo dentro del árbol del gate: {valor!r}")
     return valor or None
+
+
+def gate_entrega(proyecto):
+    """Comando de selección de la entrega (`gate_entrega = "<cmd>"`), o None.
+
+    GATE-FAIL-FAST enmienda 2: única lectura de la clave nueva en el núcleo.
+    """
+    registro = matriz(proyecto)["afectados"]
+    if registro["estado"] != "declarada":
+        return None
+    return registro["valores"].get("gate_entrega") or None
+
+
+def compartidos(proyecto):
+    """Globs declarados que fuerzan suite completa y regate; sin valor oculto.
+
+    GATE-FAIL-FAST enmienda 2: reemplaza a la constante `COMPARTIDOS` de
+    `dw/gate.py`. Un proyecto que no declara la clave no tiene compartidos.
+    """
+    return set(leer(proyecto).get("compartidos") or ())
 
 
 def rojo(proyecto):

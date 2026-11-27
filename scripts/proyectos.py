@@ -529,14 +529,17 @@ def despertar_fondo(ejecuta=subprocess.run) -> None:
                 capture_output=True, timeout=10)
 
 
-def avisar_correo(root: str, buzon: str) -> None:
-    """SEND-DESPIERTA: marca «hay correo en <buzón>» (la que lee el fondo) y lo despierta ya."""
-    import barrido, gestion
-    if os.environ.get(gestion.TEST_REPO_ENV):  # la suite nunca despierta al fondo real
+def avisar_correo(root: str, buzon: str, lanzar=None) -> None:
+    """DESPERTAR-POR-EVENTO: el envío lanza el despertar de ese buzón en su
+    propio proceso (espera si el PM está ocupado y sale); sin marca ni fondo."""
+    import gestion
+    if os.environ.get(gestion.TEST_REPO_ENV):  # la suite nunca despierta sesiones reales
         return
+    import relay  # el mismo relay (checkout o .pyz) que corre este envío
     with contextlib.suppress(OSError):
-        open(os.path.join(root, barrido.MARCA_CORREO + buzon), "w").close()
-    despertar_fondo()
+        (lanzar or subprocess.Popen)(
+            relay.invoca("despertar", root, buzon), stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
 
 def jobs_cargados(ejecuta=None) -> list:
