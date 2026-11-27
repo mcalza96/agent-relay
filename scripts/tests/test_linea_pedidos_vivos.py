@@ -70,6 +70,18 @@ class LineaPedidosVivosTest(DevWorktreeFixture, unittest.TestCase):
     def _punta(self):
         return self.git("rev-parse", "pm/urgencias")
 
+    def _exigir_derivador_del_pr_head(self):
+        """Candado de carga (M-768, opción 2): importa el símbolo nuevo del fix
+        dentro del test, no a nivel de módulo. Sobre la base no existe y
+        `self.fail` lo convierte en FAIL, no en ERROR de carga, para que
+        `registrar-pr` acepte el rojo sin `--sin-rojo`.
+        """
+        try:
+            from dw.lineas import _pr_head_de_linea
+        except ImportError:
+            self.fail("sin el fix no existe _pr_head_de_linea en dw.lineas")
+        return _pr_head_de_linea
+
     def _fusionar_head_fuera(self, head):
         """Merge del head registrado, fuera de `mergear` (vía manual del ticket)."""
         self.git("merge", "-q", "--no-ff", "-m", "Merge PR línea", head)
@@ -137,6 +149,7 @@ class LineaPedidosVivosTest(DevWorktreeFixture, unittest.TestCase):
         self.assertFalse(Path(registro["directory"]).exists())
 
     def test_merge_usa_el_head_registrado_cuando_la_punta_avanzo_por_sync(self):
+        self._exigir_derivador_del_pr_head()
         e1, e2, head = self._escenario_con_sync(con_vivo=True)
         self.assertNotEqual(self._punta(), head)
         resultado, merges = self._mergear(head)
@@ -154,6 +167,7 @@ class LineaPedidosVivosTest(DevWorktreeFixture, unittest.TestCase):
         self.assertEqual((entrega["status"], entrega["commit"]), ("delivered", sha2))
 
     def test_cerrar_linea_sin_pr_head_usa_el_del_recibo(self):
+        self._exigir_derivador_del_pr_head()
         e1, e2, head = self._escenario_con_sync(con_vivo=True)
         merge = self._fusionar_head_fuera(head)
         # La vía manual (`cerrar --linea ... --integrado`) no pasa pr_head.
@@ -168,6 +182,7 @@ class LineaPedidosVivosTest(DevWorktreeFixture, unittest.TestCase):
                          "closed")
 
     def test_cierre_no_retira_punta_adelantada_solo_por_sync(self):
+        self._exigir_derivador_del_pr_head()
         e1, e2, head = self._escenario_con_sync(con_vivo=False)
         self.assertIsNone(e2)
         self.assertNotEqual(self._punta(), head)
