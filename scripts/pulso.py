@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import datetime
 import glob
+import json
 import os
 import re
 import statistics
@@ -132,6 +133,11 @@ def _es_infra(fila: dict, t, rojos=()) -> bool:
 ETAPAS = frozenset({"fusionado", "entrega", "incremental",
                     "mergear-total", "rojo-sin-fix"})
 ETAPA_ENTREGA_HOY = "incremental"
+
+# PULSO-EN-CURSO: urgencia de las filas abiertas (maqueta Fable, §2). El orden
+# es dato, no un semáforo nuevo: lo comparten la derivación y la vista.
+ETAPAS_EN_CURSO = ("devuelta", "gate cola", "gate corre", "revisión",
+                   "dev", "por lanzar", "buzón", "línea")
 
 
 def _es_entrega(fila: dict) -> bool:
@@ -368,6 +374,16 @@ class Pulso:
         self._varados: list[dict] = []
         self._atascos: dict = {"buzones": [], "lineas_quietas": [],
                                "pedidos_varados": []}
+        # PULSO-EN-CURSO: fuera de `FUENTES` para no cambiar la forma de
+        # `foto()`; el panel lo drena y lo inyecta igual que `tokens`.
+        self.cursor_aprobaciones = registros.Cursor(
+            gestion, "aprobaciones", desde=desde, abrir=abrir)
+        self._aprobaciones: list[tuple[float, dict]] = []
+        self._abiertas: list = []
+        self._pedidos: list = []
+        self._por_lanzar: list = []
+        self._lanzamientos: dict = {}
+        self._rutas_estado: list[list[str]] = []
 
     # --- ingesta ---
     def _agregar(self, fuente: str, ev: dict) -> None:
@@ -482,6 +498,9 @@ class Pulso:
                     os.path.join(raiz, ".lanzar", "*.json.claim"),
                     os.path.join(self.gestion, ".lineas", "*.json"),
                     registros.ruta(self.gestion, "gate-cola"))
+        # PULSO-EN-CURSO reutiliza estas rutas ya resueltas: no agrega
+        # patrones nuevos (R7 deja los literales congelados en este punto).
+        self._rutas_estado = [sorted(glob.glob(p)) for p in patrones]
         for patron in patrones:
             for path in sorted(glob.glob(patron)):
                 try:
@@ -503,6 +522,7 @@ class Pulso:
         atasco_min = umb.get("dp_atasco_min", 15)
         quiet_min = umbrales_mod.LINEA_QUIETA_MIN
         tope_s = umb.get("gate_tope_s", 900)
+        firma = self._firma_paths()
 
         try:
             pms = inbox_mod.mailboxes(raiz)
@@ -539,16 +559,40 @@ class Pulso:
                     quietas.append({"linea": pm,
                                     "minutos": round(inactiva, 1)})
 
-        firma = self._firma_paths()
         if firma != self._firma_estado:
             self._firma_estado = firma
             # Devs vivos: siempre la fuente del cupo (`wake_nucleo.vivos_en`),
             # nunca el evento de carga. Sin recibos ni procesos da 0.
             self._devs_vivos = wake_nucleo_mod.vivos_en(raiz)[0]
+            abrir = self.abrir or open
+            # EN CURSO guarda lo que hoy se cuenta y se bota: sellos de
+            # lanzamiento y reservas sin reclamar. Las rutas vienen de la firma;
+            # solo se abren si cambió, así el cuadro quieto cuesta 0 aperturas.
+            self._lanzamientos = {}
+            for ruta_log in self._rutas_estado[1]:
+                try:
+                    with abrir(ruta_log, "r", encoding="utf-8") as f:
+                        texto_log = f.read()
+                    self._lanzamientos.update({
+                        ev.get("id"): ev for ev in
+                        (json.loads(l) for l in texto_log.splitlines() if l.strip())
+                        if isinstance(ev, dict)})
+                except (OSError, ValueError):
+                    pass
+            self._por_lanzar = []
+            for path in self._rutas_estado[2]:
+                try:
+                    with abrir(path, "r", encoding="utf-8") as f:
+                        datos = json.load(f)
+                except (OSError, ValueError):
+                    continue
+                if isinstance(datos, dict) and datos.get("ticket"):
+                    self._por_lanzar.append(datos)
             try:
                 abiertas = lanzables_mod._entregas_abiertas(raiz)
             except OSError:
                 abiertas = []
+            self._abiertas = abiertas
             self._superseded = set()
             varados = []
             for id_, _, recibo, pm, ticket in abiertas:
@@ -562,6 +606,7 @@ class Pulso:
                 pedidos = gc_mod._leer(self.gestion)
             except OSError:
                 pedidos = []
+            self._pedidos = pedidos
             # Enmienda 2: la cola ya leída aquí da el `suites` del proyecto.
             # Sin lectura nueva: comparte firma y guarda con `_devs_vivos`.
             self._corriendo = sum(1 for p in pedidos
@@ -619,6 +664,9 @@ class Pulso:
                     min(sellos) if actual is None else min(actual, min(sellos)))
         self._tokens_eventos.extend(
             (ev["t"], ev) for ev in lec_tokens.eventos if ev["t"] is not None)
+        lec_ap = self.cursor_aprobaciones.leer()
+        self._aprobaciones.extend(
+            (ev["t"], ev) for ev in lec_ap.eventos if ev["t"] is not None)
         self._derivar()
         cob = self._cobertura_final()
         return {
@@ -692,6 +740,91 @@ class Pulso:
                 },
             },
         }
+
+    def en_curso(self) -> list[dict]:
+        """Una fila por pedido abierto, en orden de urgencia (PULSO-EN-CURSO).
+
+        Reutiliza lo que `_actualizar_estado` ya guardó más el cursor de
+        `aprobaciones`. Sin sello de entrada `minutos` es None: la vista dice
+        `—` en `hace`, nunca cero. No abre archivos: el panel la llama justo
+        después de `foto()`, como `tokens()`.
+        """
+        ahora = self.ahora_ts
+        filas: list[dict] = []
+        claves: set[tuple] = set()
+
+        def alta(ticket, pr, pm, fase, sello, nota=None, minutos=None):
+            if (ticket is not None and ("ticket", ticket) in claves
+                    or pr is not None and ("pr", pr) in claves):
+                return
+            if ticket is not None or pr is not None:
+                claves.add(("pr", pr) if pr is not None else ("ticket", ticket))
+            t = registros.epoch(sello) if sello is not None else None
+            if minutos is None and t is not None:
+                minutos = round((ahora - t) / 60, 1)
+            filas.append({"ticket": ticket, "pr": pr, "pm": pm,
+                          "etapa": fase, "minutos": minutos, "nota": nota})
+
+        por_pr = {}
+        for _, _, recibo, pm, ticket in self._abiertas:
+            if recibo.get("pr") is not None:
+                por_pr[recibo["pr"]] = (ticket, pm)
+        # El último pedido de registro manda: en error, la PR está devuelta.
+        errores = {}
+        for p in self._pedidos:
+            pr = p.get("pr")
+            if p.get("tipo") != "registro" or pr is None:
+                continue
+            if p.get("estado") in ("error", "rojo", "tope"):
+                anterior = errores.get(pr)
+                if anterior is None or (p.get("encolado_ts") or 0) >= \
+                        (anterior.get("encolado_ts") or 0):
+                    errores[pr] = p
+        for pr, p in errores.items():
+            ticket, pm = por_pr.get(pr, (p.get("ticket"), p.get("quien")))
+            alta(ticket, pr, pm, "devuelta",
+                 p.get("fin") or p.get("encolado_ts"),
+                 p.get("detalle") or p.get("motivo"))
+        for p in self._pedidos:
+            estado = p.get("estado")
+            if estado == "encolado":
+                fase, sello = "gate cola", p.get("encolado_ts")
+            elif estado == "corriendo":
+                fase, sello = "gate corre", p.get("inicio_ts") or p.get("inicio")
+            else:
+                continue
+            alta(p.get("ticket"), p.get("pr"), p.get("quien"), fase,
+                 sello, p.get("tipo"))
+        for id_, _, recibo, pm, ticket in self._abiertas:
+            pr = recibo.get("pr")
+            if pr is not None and pr in errores:
+                continue
+            lanz = self._lanzamientos.get(id_) or {}
+            sello = lanz.get("ts") or lanz.get("created") or recibo.get("fecha")
+            if pr is not None:
+                aprobadas = [t for t, ev in self._aprobaciones
+                             if ev.get("pr") == pr]
+                if aprobadas:
+                    sello = max(aprobadas)
+                alta(ticket, pr, pm, "revisión", sello)
+            else:
+                alta(ticket, None, pm, "dev", sello)
+        for t, ev in sorted(self._aprobaciones):
+            pr = ev.get("pr")
+            if pr is not None:
+                alta(None, pr, ev.get("por"), "revisión", t)
+        for datos in self._por_lanzar:
+            alta(datos.get("ticket"), None, datos.get("pm"), "por lanzar",
+                 datos.get("created") or datos.get("ts"))
+        for b in self._atascos["buzones"]:
+            alta(None, None, b["buzon"], "buzón", None,
+                 f"{b['sin_leer']} sin leer", b["minutos"])
+        for q in self._atascos["lineas_quietas"]:
+            alta(None, None, q["linea"], "línea", None, None, q["minutos"])
+        orden = {f: i for i, f in enumerate(ETAPAS_EN_CURSO)}
+        filas.sort(key=lambda r: (orden.get(r["etapa"], 99),
+                                  -(r["minutos"] or 0)))
+        return filas
 
     def _cobertura_final(self) -> dict:
         out = {}
