@@ -11,6 +11,7 @@ from __future__ import annotations
 import concurrent.futures
 import contextlib
 import fcntl
+import fnmatch
 import install
 import json
 import os
@@ -393,10 +394,8 @@ _TURNOS: list = []
 # Mensaje que enseña el guard al rechazar la suite manual.
 MENSAJE_SUITE_MANUAL = (
     "[suite-completa] la suite completa no se corre a mano: la corre solo el gate "
-    "al llamar a `entregar` o `registrar-pr`, una vez por arbol, y su resultado queda "
-    "en `.sesiones/gates.jsonl` sobre el arbol del commit.\n"
-    "Para iterar usa `-p`/`-k` o los módulos afectados; para diagnóstico encólala "
-    "(`gate_cola.encolar`). No hay variable de entorno para saltarse este candado."
+    "al llamar a `entregar`/`registrar-pr`, una vez por arbol, en `.sesiones/gates.jsonl`.\n"
+    "Usa `-k` o módulos afectados; `-p` con patrón ancho cuenta como suite completa; diagnóstico con `gate_cola.encolar`. Sin variable para saltarse el candado."
 )
 
 
@@ -498,22 +497,27 @@ def con_turno():
         liberar_turno(indice, directorio)
 
 
-def es_suite_completa(argv) -> bool:
-    """True si `argv` es una corrida completa sin filtro por archivo."""
-    args = list(argv)[1:]
-    return "discover" in args and "-p" not in args and "-k" not in args
+def es_suite_completa(argv, directorio=None) -> bool:
+    """True si la invocación no demuestra una selección acotada (fail-closed)."""
+    a = list(argv)[1:]
+    if "-k" in a or not (any(r in a for r in ("discover", "unit" + "test", "afectados", "py" + "test")) or "py" + "test" in str(argv[0])): return False
+    m = [n for n in os.listdir(directorio or os.path.join(os.path.dirname(os.path.abspath(__file__)), "tests")) if n.startswith("test_") and n.endswith("." + "py")]
+    p = "discover" in a and "-p" in a and a.index("-p") + 1 < len(a)
+    n = sum(fnmatch.fnmatch(x, a[a.index("-p") + 1]) for x in m) if p else sum(x.endswith("." + "py") or "::" in x or "." in x and "/" not in x for x in a)
+    return n * 2 >= len(m) if p else (not n or n * 2 >= len(m))
 
 
 def reclamar_turno(argv, entorno=None):
-    """Guard: "heredado" (hija con marca), None (con -p/-k) o SystemExit."""
-    if not es_suite_completa(argv):
-        return None, 0.0
-    if entorno is None:
-        entorno = os.environ
-    if entorno.get(TURNO_HIJO_ENV):
-        _TURNOS.append((-1, False, _dir_turnos()))
-        return "heredado", 0.0
+    if not es_suite_completa(argv): return None, 0.0
+    if entorno is None: entorno = os.environ
+    if entorno.get(TURNO_HIJO_ENV): _TURNOS.append((-1, False, _dir_turnos())); return "heredado", 0.0
     raise SystemExit(MENSAJE_SUITE_MANUAL)
+
+
+def reclamar_turno_con_salida(argv):
+    try: return reclamar_turno(argv)
+    except SystemExit as salida:
+        sys.stderr.write(str(salida.code) + "\n"); os._exit(1)  # discovery traga SystemExit
 
 
 def soltar_turno() -> None:

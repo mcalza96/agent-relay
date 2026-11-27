@@ -32,7 +32,7 @@ from integracion import salta_en_rapido
 import lanzar  # noqa: E402
 import carga  # noqa: E402
 import inbox  # noqa: E402
-import frontera  # noqa: E402
+import arbol_real  # noqa: E402
 
 CAMPOS = ("ts", "buzon", "carga_1m", "carga_5m", "carga_15m", "ncpu",
           "mem_total_mb", "mem_libre_mb", "mem_recuperable_mb",
@@ -128,8 +128,7 @@ class RegistroTest(unittest.TestCase):
 class FuenteLimpiaTest(unittest.TestCase):
     def test_nucleo_nuevo_sin_nombres_de_harness(self):
         ruta = os.path.join(HERE, "..", "carga.py")
-        raiz = os.path.abspath(os.path.join(HERE, "..", ".."))
-        self.assertEqual([v for v in frontera.violaciones(raiz)
+        self.assertEqual([v for v in arbol_real.violaciones_reales()
                           if v[0] == "R2" and v[1] == "scripts/carga.py"], [])
         with open(ruta, encoding="utf-8") as f:
             self.assertNotIn("codex", f.read().lower())

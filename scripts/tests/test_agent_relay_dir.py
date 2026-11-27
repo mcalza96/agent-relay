@@ -1,12 +1,14 @@
-"""AGENT-RELAY-DIR: carpeta generada desde la fuente real, sin datos privados.
+"""AGENT-RELAY-DIR / ORG-ESTABLE: carpeta generada solo de lo versionado.
 
 Tests unitarios: ni un proceso real. La gestión y el repo son temporales y se
 pasan por parámetro (la suite aísla `gestion.raiz_gestion` del checkout).
+Lo vivo de la gestión (líneas, foco, decisiones) NO entra en la fuente.
 """
 import contextlib
 import importlib.util
 import io
 import json
+import os
 import sys
 import tempfile
 import tomllib
@@ -20,8 +22,11 @@ for _ruta in (_SCRIPTS, _TESTS):
     if str(_ruta) not in sys.path:
         sys.path.insert(0, str(_ruta))
 
-import barrido  # noqa: E402
 import relay  # noqa: E402
+
+_REPO_REAL = _SCRIPTS.parent
+_CONFIG_ROLES = ('[roles.po]\nharness = "codex"\n'
+                 '[roles.tecnica]\nharness = "claude"\n')
 
 
 def _install_del_repo():
@@ -53,9 +58,7 @@ class AgentRelayDirTest(unittest.TestCase):
             f'gestion = "{self.gestion}"\ngate = "gate de prueba"\n',
             encoding="utf-8")
         (self.repo / ".agent-relay" / "proyecto.toml").write_text(
-            '[roles.po]\nharness = "codex"\n'
-            '[roles.tecnica]\nharness = "claude"\n',
-            encoding="utf-8")
+            _CONFIG_ROLES, encoding="utf-8")
         self.linea("ejecutable", "PM-ejecutable")
         (self.gestion / "focus" / "lines" / "ejecutable.md").write_text(
             "# Focus of line ejecutable\n\n## Objective\n\n"
@@ -66,13 +69,14 @@ class AgentRelayDirTest(unittest.TestCase):
             encoding="utf-8")
         (self.gestion / "inbox" / "PM-ejecutable.md").write_text(
             "SECRETO_DEL_BUZON_QUE_NO_DEBE_SALIR\n", encoding="utf-8")
-        self.cambios = relay.generar(self.repo, self.gestion)
+        self.cambios = relay.generar(self.repo)
 
     def tearDown(self):
         self.tmp.cleanup()
 
-    def linea(self, nombre, pm):
-        (self.gestion / "inbox" / ".lineas" / f"{nombre}.json").write_text(
+    def linea(self, nombre, pm, raiz=None):
+        raiz = raiz or self.gestion
+        (raiz / "inbox" / ".lineas" / f"{nombre}.json").write_text(
             json.dumps({"linea": nombre, "pm": pm,
                         "project": "/Users/mcalzadilla/agent-relay",
                         "sesion": "ses_privada_123"}),
@@ -90,13 +94,15 @@ class AgentRelayDirTest(unittest.TestCase):
         self.assertEqual(datos["gate"], "gate de prueba")
         self.assertEqual(datos["skill_min"], "0.10.0")
 
-    def test_org_sale_de_la_fuente_real_y_sin_datos_privados(self):
+    def test_org_sale_de_lo_versionado_y_sin_datos_privados(self):
         org = self.texto("ORG.md")
-        self.assertIn("PM-ejecutable", org)
-        self.assertIn("inbox/PM-ejecutable.md", org)
-        self.assertIn("ejecutable", org)
-        self.assertIn("Una decisión vigente", org)
         self.assertIn("claude", org)
+        self.assertIn("PO", org)
+        self.assertIn("PMs, líneas y decisiones vivas", org)
+        self.assertNotIn("PM-ejecutable", org)
+        self.assertNotIn("inbox/PM-ejecutable.md", org)
+        self.assertNotIn("ejecutable", org)
+        self.assertNotIn("Una decisión vigente", org)
         self.assertNotIn("SECRETO_DEL_BUZON_QUE_NO_DEBE_SALIR", org)
         self.assertNotIn("ses_privada_123", org)
         self.assertNotIn("ses_", org)
@@ -104,36 +110,52 @@ class AgentRelayDirTest(unittest.TestCase):
 
     def test_regeneracion_idempotente_mismo_hash(self):
         primero = relay.hash_archivos(self.repo)
-        self.assertEqual(relay.generar(self.repo, self.gestion), [])
+        self.assertEqual(relay.generar(self.repo), [])
         self.assertEqual(relay.hash_archivos(self.repo), primero)
-        self.assertTrue(relay.vigente(self.repo, self.gestion))
+        self.assertTrue(relay.vigente(self.repo))
 
-    def test_cambia_la_fuente_cambia_el_hash(self):
-        primero = relay.hash_archivos(self.repo)
+    # CANDADO 2 (reemplaza 1:1 a test_cambia_la_fuente_cambia_el_hash):
+    # dos gestiones con líneas y decisiones distintas dan texto y hash iguales.
+    def test_org_no_depende_de_la_gestion(self):
+        otro = self.base / "repo2"
+        otra_gestion = self.base / "gestion2"
+        (otro / ".agent-relay").mkdir(parents=True)
+        (otra_gestion / "inbox" / ".lineas").mkdir(parents=True)
+        (otra_gestion / "decisiones").mkdir(parents=True)
+        (otro / ".scrum.toml").write_text(
+            f'gestion = "{otra_gestion}"\ngate = "gate de prueba"\n',
+            encoding="utf-8")
+        (otro / ".agent-relay" / "proyecto.toml").write_text(
+            _CONFIG_ROLES, encoding="utf-8")
+        self.linea("urgencias", "PM-urgencias", raiz=otra_gestion)
+        (otra_gestion / "decisiones" / "otra.md").write_text(
+            "# Otra decisión vigente\n\nestado: vigente\n\nTexto M-2000.\n",
+            encoding="utf-8")
+        self.assertEqual(relay.contenidos(otro), relay.contenidos(self.repo))
+        self.assertEqual(relay.hash_fuente(otro), relay.hash_fuente(self.repo))
+
+    # CANDADO 3: lo commiteado está al día con la fuente del repo real.
+    def test_lo_commiteado_esta_al_dia(self):
+        versionados = {nombre: (_REPO_REAL / ".agent-relay" / nombre).read_text(
+            encoding="utf-8") for nombre in relay.ARCHIVOS_GENERADOS}
+        self.assertEqual(relay.contenidos(_REPO_REAL), versionados)
+        self.assertEqual(relay.hash_archivos(_REPO_REAL),
+                         relay.hash_fuente(_REPO_REAL))
+
+    # CANDADO 4: abrir una línea en la gestión no invalida el hash registrado.
+    def test_registrar_tras_abrir_una_linea(self):
+        previo = relay.exigir_hash(self.repo)
         self.linea("urgencias", "PM-urgencias")
-        cambios = relay.generar(self.repo, self.gestion)
-        self.assertIn("ORG.md", cambios)
-        self.assertIn("PM-urgencias", self.texto("ORG.md"))
-        self.assertNotEqual(relay.hash_archivos(self.repo), primero)
-
-    def test_barrido_regenera_cuando_falta_un_archivo(self):
-        (self.repo / ".agent-relay" / "ORG.md").unlink()
-        with (mock.patch.object(barrido, "_sincronizar_skill", return_value=[]),
-              mock.patch.object(barrido, "check_y_archivar", return_value=[]),
-              mock.patch.object(barrido.wake_nucleo, "repo_arg",
-                                side_effect=lambda ruta: ruta)):
-            salidas = barrido.barrer(str(self.repo))
-        self.assertTrue((self.repo / ".agent-relay" / "ORG.md").is_file())
-        self.assertTrue(any(".agent-relay: ORG.md" in s for s in salidas))
+        self.assertEqual(relay.exigir_hash(self.repo, previo), previo)
 
     def test_registrar_rechaza_sin_carpeta_y_con_hash_viejo(self):
-        actual = relay.hash_archivos(self.repo)
-        self.assertEqual(relay.exigir_hash(self.repo, actual, self.gestion), actual)
+        actual = relay.exigir_hash(self.repo)
+        self.assertEqual(relay.exigir_hash(self.repo, actual), actual)
         with self.assertRaisesRegex(ValueError, "hash viejo"):
-            relay.exigir_hash(self.repo, "viejazo", self.gestion)
+            relay.exigir_hash(self.repo, "viejazo")
         (self.repo / ".agent-relay" / "ORG.md").unlink()
         with self.assertRaisesRegex(ValueError, "sin `.agent-relay/` vigente"):
-            relay.exigir_hash(self.repo, gestion=self.gestion)
+            relay.exigir_hash(self.repo)
 
     def test_cli_registrar_rechaza_hash_viejo_con_los_tres_pasos(self):
         err = io.StringIO()
@@ -151,6 +173,137 @@ class AgentRelayDirTest(unittest.TestCase):
             self.assertIn(ruta, entries)
             self.assertEqual(len(entries[ruta].splitlines()), 1)
             self.assertIn(".agent-relay/README.md", entries[ruta])
+
+    # CANDADOS ENTRADA-CONTIENE-PUNTERO (nivel install, sin git ni sesión).
+    def _proyecto_de_entradas(self, nombre, agentes=None, claude=None):
+        inst = _install_del_repo()
+        proyecto = self.base / nombre
+        proyecto.mkdir()
+        for nombre_archivo, texto in (("AGENTS.md", agentes), ("CLAUDE.md", claude)):
+            if texto is not None:
+                (proyecto / nombre_archivo).write_text(texto, encoding="utf-8")
+        return inst, proyecto
+
+    @staticmethod
+    def _ajeno(n=33, final=""):
+        return "".join(f"línea ajena {i}\n" for i in range(n)) + final
+
+    def test_candado_1_puntero_con_contenido_propio_pasa_check(self):
+        inst, p = self._proyecto_de_entradas("c1")
+        (p / "AGENTS.md").write_text(self._ajeno(final=inst.PUNTERO), encoding="utf-8")
+        (p / "CLAUDE.md").write_text(self._ajeno(3) + inst.PUNTERO, encoding="utf-8")
+        original = (p / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertEqual(inst.install(p), [])  # crea el resto; no toca lo ajeno
+        self.assertEqual((p / "AGENTS.md").read_text(encoding="utf-8"), original)
+        self.assertEqual(inst.install(p, check=True), [])
+
+    def test_candado_2_sin_puntero_falla_check(self):
+        inst, p = self._proyecto_de_entradas("c2")
+        inst.install(p)  # crea el resto con entradas canónicas
+        casi = self._ajeno(final="Ver .agent-relay/README.md sin el resto\n")
+        (p / "AGENTS.md").write_text(casi, encoding="utf-8")
+        self.assertIn("AGENTS.md", inst.install(p, check=True))
+        self.assertFalse(inst.entrada_vigente("AGENTS.md", casi, inst.PUNTERO))
+
+    def test_candado_3_agrega_puntero_sin_borrar_y_es_idempotente(self):
+        inst, p = self._proyecto_de_entradas("c3")
+        original = self._ajeno()
+        (p / "AGENTS.md").write_text(original, encoding="utf-8")
+        self.assertNotIn("AGENTS.md", inst.install(p))
+        final = (p / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertTrue(final.startswith(original))
+        self.assertIn("\n\n" + inst.PUNTERO, final)
+        self.assertTrue(final.endswith(inst.PUNTERO))
+        self.assertEqual(final.count(inst.PUNTERO.strip()), 1)
+        inst.install(p)
+        self.assertEqual((p / "AGENTS.md").read_text(encoding="utf-8"), final)
+        (p / "AGENTS.md").write_text(original, encoding="utf-8")
+        inst.install(p, replace=True)
+        self.assertTrue((p / "AGENTS.md").read_text(encoding="utf-8").startswith(original))
+
+    def test_candado_4_generado_alterado_sigue_fallando(self):
+        inst, p = self._proyecto_de_entradas("c4")
+        inst.install(p)
+        plugin = ".opencode/plugin/agent-relay.js"
+        ruta = p / plugin
+        ruta.write_text(ruta.read_text() + inst.PUNTERO + "// código ajeno\n", encoding="utf-8")
+        self.assertIn(plugin, inst.install(p, check=True))
+        stub = "scripts/inbox.py"
+        ruta = p / stub
+        ruta.write_text(ruta.read_text() + "# ajeno\n", encoding="utf-8")
+        self.assertIn(stub, inst.install(p, check=True))
+
+    def test_candado_6_un_solo_punto_de_comparacion(self):
+        for relativo in ("install.py", "dw/entrega.py"):
+            texto = (_SCRIPTS / relativo).read_text(encoding="utf-8")
+            self.assertNotIn("old == content", texto, relativo)
+            self.assertNotIn("!= expected.strip()", texto, relativo)
+
+    def _validar_con_blob(self, inst, proyecto, cambios=None, fuentes=None, auto=False):
+        """Blob de main simulado: canónico salvo lo que el caso cambia (sin git)."""
+        from dw import entrega as dw_entrega
+        canonico = inst.entries()
+        cambios, fuentes = cambios or {}, fuentes or {}
+
+        def blob(project, ref, relative):
+            if relative.startswith("scripts/") and relative[8:] in fuentes:
+                return fuentes[relative[8:]].strip()
+            return cambios.get(relative, canonico.get(relative, "")).strip()
+
+        with mock.patch.object(dw_entrega, "_blob", side_effect=blob):
+            if auto:
+                dw_entrega._validar_base_auto_hospedada(str(proyecto), "HEAD", "HEAD")
+            else:
+                dw_entrega._validar_base_consumidor(str(proyecto), "HEAD")
+
+    def test_candado_1_base_acepta_contenido_propio_con_puntero(self):
+        inst, p = self._proyecto_de_entradas("c1b")
+        inst.install(p)
+        ajeno = self._ajeno(final=inst.PUNTERO)
+        (p / "AGENTS.md").write_text(ajeno, encoding="utf-8")
+        self.assertEqual(inst.install(p, check=True), [])
+        self._validar_con_blob(inst, p, {"AGENTS.md": ajeno})
+
+    def test_candado_2_base_sin_puntero_lanza(self):
+        inst, p = self._proyecto_de_entradas("c2b")
+        inst.install(p)
+        casi = self._ajeno(final="Ver .agent-relay/README.md sin el resto\n")
+        (p / "AGENTS.md").write_text(casi, encoding="utf-8")
+        self.assertIn("AGENTS.md", inst.install(p, check=True))
+        with self.assertRaisesRegex(ValueError, "entrada canónica"):
+            self._validar_con_blob(inst, p, {"AGENTS.md": casi})
+
+    def test_candado_4_base_rechaza_generado_con_puntero_y_codigo(self):
+        inst, p = self._proyecto_de_entradas("c4b")
+        inst.install(p)
+        plugin = ".opencode/plugin/agent-relay.js"
+        alterado = inst.entries()[plugin] + inst.PUNTERO + "// código ajeno\n"
+        (p / plugin).write_text(alterado, encoding="utf-8")
+        self.assertIn(plugin, inst.install(p, check=True))
+        with self.assertRaisesRegex(ValueError, "entrada canónica"):
+            self._validar_con_blob(inst, p, {plugin: alterado})
+
+    def test_candado_5_base_auto_hospedada_acepta_contenido_propio(self):
+        inst, p = self._proyecto_de_entradas("c5")
+        inst.install(p)
+        ajeno = self._ajeno(final=inst.PUNTERO)
+        (p / "AGENTS.md").write_text(ajeno, encoding="utf-8")
+        self.assertTrue(inst.entrada_vigente("AGENTS.md", ajeno, inst.PUNTERO))
+        fuentes = {f"{name}.py": (_SCRIPTS / f"{name}.py").read_text(encoding="utf-8")
+                   for name in inst.MODULOS_FUENTE}
+        for nombre, texto in fuentes.items():
+            (p / "scripts" / nombre).write_text(texto, encoding="utf-8")
+        previos = {c: os.environ.get(c) for c in ("SCRUM_SELF_HOSTED", "SCRUM_SKILL")}
+        os.environ["SCRUM_SELF_HOSTED"] = str(p.resolve())
+        os.environ["SCRUM_SKILL"] = str(_SCRIPTS.parent)
+        try:
+            self._validar_con_blob(inst, p, {"AGENTS.md": ajeno}, fuentes=fuentes, auto=True)
+        finally:
+            for clave, valor in previos.items():
+                if valor is None:
+                    os.environ.pop(clave, None)
+                else:
+                    os.environ[clave] = valor
 
 
 if __name__ == "__main__":

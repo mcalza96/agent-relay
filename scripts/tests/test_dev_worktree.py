@@ -1588,21 +1588,6 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         npx.chmod(0o755)
         return patch.dict(os.environ, {'PATH': f'{bin_dir}:{os.environ["PATH"]}'})
 
-    def test_node_modules_es_clon_propio_y_reemplaza_el_symlink(self):
-        # Turbopack no compila fuera de la raíz: con symlink `next dev` da 500 (2026-11-13).
-        modules = self.project / 'node_modules/next'; modules.mkdir(parents=True)
-        (modules / 'package.json').write_text('{"name":"next"}')
-        e = self.launch(); nm = Path(e['directory']) / 'node_modules'
-        self.assertTrue((nm / 'next/package.json').is_file())
-        if sys.platform == 'darwin':
-            self.assertFalse(nm.is_symlink())
-            shutil.rmtree(nm); nm.symlink_to(self.project / 'node_modules', target_is_directory=True)
-            dw_nucleo._link_modules(str(self.project), e['directory'])
-            self.assertFalse(nm.is_symlink())
-            self.assertTrue((nm / 'next/package.json').is_file())
-            (nm / 'next/package.json').write_text('cambiado en el worktree')
-            self.assertEqual((modules / 'package.json').read_text(), '{"name":"next"}')
-
     def test_preview_en_un_comando_arranca_registra_y_reutiliza(self):
         # PREVIEW-TEST-FLAKY: doble de proceso y de portada en vez de servidor
         # real con espera por reloj. Con carga, el arranque real superaba el
@@ -2105,7 +2090,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
     def test_pm_sin_sesion_registrada_recibe_el_comando_que_la_crea(self):
         # 2026-11-18: el PO creyó que solo podía adoptar sesiones y le pidió al dueño abrir un PM.
         import inbox
-        crear = r'Créala tú, no se le pide al dueño: python3 adapters/opencode/wake\.py --pm .* PM-nuevo --repo '
+        crear = r'Créala tú, no se le pide al dueño: python3 .* wake --pm .* PM-nuevo --repo '
         with self.assertRaisesRegex(ValueError, crear):
             dw_lineas.open_line(str(self.root), 'nueva', 'PM-nuevo', str(self.project))
         prompt = self.base/'prompt.md'; prompt.write_text('TO: dev T-1\nhaz T-1\n')
@@ -2156,28 +2141,21 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         return entry
 
     def test_legada_codex_dev_registra_cierra(self):
-        """Candado 2026-11-11: una entrega viva con rama codex/dev/ se registra y se cierra."""
+        """Candado 2026-11-27: codex/dev/ no es rama administrada; no se entrega."""
         e = self.launch_legacy()
         sha = self.commit(e)
-        data = dw_entrega.deliver(str(self.root), e['id'], sha, e['directory'])
-        self.assertEqual(data['branch'], e['branch'])
-        self.register_pr(e, sha)
-        dw_preview.register_preview(str(self.root), e['id'], 1, None, None, None, None)
-        self.integrate(e)
-        result = self.close(e)
-        self.assertEqual(result['status'], 'closed')
-        self.assertFalse(Path(e['directory']).exists())
-        self.assertNotIn(e['branch'], self.git('branch', '--list'))
+        with self.assertRaisesRegex(ValueError, 'worktree administrado verificable'):
+            dw_entrega.deliver(str(self.root), e['id'], sha, e['directory'])
+        self.assertTrue(Path(e['directory']).exists())
+        self.assertIn(e['branch'], self.git('branch', '--list'))
 
     def test_legada_codex_dev_se_descarta(self):
-        """Candado 2026-11-11: una entrega viva con rama codex/dev/ se descarta."""
+        """Candado 2026-11-27: codex/dev/ no se descarta por el cauce administrado."""
         e = self.launch_legacy('T-8--PM-test--legada')
-        sha = self.commit(e)
-        dw_entrega.deliver(str(self.root), e['id'], sha, e['directory'])
-        result = dw_cierre.descartar(str(self.root), e['id'], 'reemplazada por D-2', str(self.database))
-        self.assertEqual(result['status'], 'descartado')
-        self.assertFalse(Path(e['directory']).exists())
-        self.assertNotIn(e['branch'], self.git('branch', '--list'))
+        with self.assertRaisesRegex(ValueError, 'worktree administrado verificable'):
+            dw_cierre.descartar(str(self.root), e['id'], 'reemplazada por D-2', str(self.database))
+        self.assertTrue(Path(e['directory']).exists())
+        self.assertIn(e['branch'], self.git('branch', '--list'))
 
     def test_line_requests_descartado_no_bloquea_cierre(self):
         """D-319: un recibo descartado con linea_integrada no cuenta como pendiente y no bloquea busy ni close_line."""
@@ -2825,7 +2803,8 @@ def _correr_grupo(indice, casos):
     Corre en un intérprete nuevo (no un fork de un Pool): no hereda semáforos ni
     pipes de multiprocessing, que era el interbloqueo de R2/R3 bajo el gate.
     """
-    os.environ['VERIFICAR_COMMIT_LOCK_DIR'] = tempfile.mkdtemp(prefix=f'dw-gate-lock-{indice}-')
+    candado = tempfile.mkdtemp(prefix=f'dw-gate-lock-{indice}-')
+    os.environ['VERIFICAR_COMMIT_LOCK_DIR'] = candado
     # Los gates anidados reconstruyen su entorno con ENTORNO_SUITE: un centinela
     # en os.environ se pierde. La marca va en PATH, que sí se hereda, para que su
     # discover no vuelva a paralelizar.
@@ -2840,7 +2819,10 @@ def _correr_grupo(indice, casos):
     dw_preview._puerto_libre = _puerto_libre_local
     suite = unittest.TestSuite([globals()[clase](metodo) for clase, metodo in casos])
     resultado = _ResultColector()
-    suite.run(resultado)
+    try:
+        suite.run(resultado)
+    finally:
+        shutil.rmtree(candado, True)  # el worker sale sin dejar su temporal
     return resultado.eventos
 
 

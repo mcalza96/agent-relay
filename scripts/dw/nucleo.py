@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from pathlib import Path
+import hashlib
 import json
+import os
 import re
 import shlex
 import shutil
@@ -109,28 +111,37 @@ def line(root: str, name: str) -> dict:
 
 
 
-def _link_modules(project: str, directory: str) -> None:
-    """Da al worktree un node_modules propio: clon copy-on-write del checkout principal.
-
-    Un symlink fuera de la raíz no sirve: Turbopack no compila fuera del worktree y `next dev`
-    responde 500 («Could not find the Next.js package»; medido 2026-11-13: symlink 500, clon 200).
-    El clon APFS (`cp -c`) tarda ~3 s y no ocupa disco hasta que algo cambia. Si el sistema de
-    archivos no clona, queda el symlink, que basta para tsc y tests. Un symlink previo al
-    node_modules del proyecto se reemplaza por el clon.
+def _estado(project: str, directorio: str, publicar: bool = False) -> None:
+    """Aplica `[estado]`: clonar al entrar, publicar cachés al salir del gate.
+    Sin la tabla retorna antes de cualquier proceso: el núcleo no nombra rutas.
     """
-    modules, target = Path(project) / "node_modules", Path(directory) / "node_modules"
-    if not modules.is_dir():
+    from . import contrato
+    deps, caches, claves = contrato.estado(project)
+    if not (deps or caches or claves):
         return
-    if target.is_symlink() and target.resolve() == modules.resolve():
-        target.unlink()
-    if target.exists() or target.is_symlink():
+    raiz = Path(git(project, "rev-parse", "--path-format=absolute", "--git-common-dir")) / "agent-relay" / "estado"
+    contenido = "".join(n + (Path(directorio, n).read_text() if Path(directorio, n).is_file() else "") for n in claves)
+    almacen = raiz / hashlib.sha256(contenido.encode()).hexdigest()
+    if publicar:
+        raiz.mkdir(parents=True, exist_ok=True)
+        tmp = raiz / f"{almacen.name}.{os.urandom(4).hex()}"
+        for ruta in caches:
+            origen = Path(directorio) / ruta
+            if origen.is_dir():
+                (tmp / ruta).parent.mkdir(parents=True, exist_ok=True)
+                subprocess.run(["cp", "-cR", str(origen), str(tmp / ruta)], capture_output=True)
+        for vieja in raiz.iterdir():  # las claves viejas se borran al publicar
+            if vieja != tmp and vieja.is_dir(): shutil.rmtree(vieja, ignore_errors=True)
+        try: os.rename(tmp, almacen)
+        except OSError: shutil.rmtree(tmp, ignore_errors=True)  # otro gate ganó: descarta su copia
         return
-    if subprocess.run(["git", "-C", directory, "check-ignore", "-q", "node_modules/"],
-                      capture_output=True).returncode != 0:
-        return
-    if subprocess.run(["cp", "-cR", str(modules), str(target)], capture_output=True).returncode != 0:
-        shutil.rmtree(target, ignore_errors=True)
-        target.symlink_to(modules, target_is_directory=True)
+    for origen, ruta, enlace in ([(Path(project) / r, r, True) for r in deps] + [(almacen / r, r, False) for r in caches]):
+        destino = Path(directorio) / ruta
+        if not origen.exists() or destino.exists() or destino.is_symlink(): continue
+        if subprocess.run(["git", "-C", directorio, "check-ignore", "-q", ruta + "/"], capture_output=True).returncode: continue
+        if subprocess.run(["cp", "-cR", str(origen), str(destino)], capture_output=True).returncode:
+            shutil.rmtree(destino, ignore_errors=True)
+            if enlace: destino.symlink_to(origen, target_is_directory=True)
 
 
 
@@ -173,8 +184,38 @@ def _binding(root: str, project: str) -> str:
 
 
 
+LANZAR_DIR = ".lanzar"   # única definición del directorio de la cola de lanzamientos
+
+
 def receipt(root: str, request_id: str) -> Path:
-    return Path(root) / ".lanzar" / f"{_id(request_id)}.delivery"
+    return Path(root) / LANZAR_DIR / f"{_id(request_id)}.delivery"
+
+
+def launch_records(root: str) -> list[dict]:
+    """Único lector de `inbox/.lanzar/log`: la línea rota se salta.
+
+    Acepta el buzón o la gestión. PODA-LANZAR decide qué líneas se archivan
+    junto con su recibo; este lector no cambia esa política. El log NO entra al
+    catálogo de `registros`: como `append`, el podador genérico lo recortaría
+    antes de `_poda_recibos` y vaciaría el vivo.
+    """
+    import registros
+    path = Path(registros.gestion_de(root)) / registros.INBOX / LANZAR_DIR / "log"
+    out: list[dict] = []
+    try:
+        lineas = path.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeError):
+        return out
+    for linea in lineas:
+        if not linea.strip():
+            continue
+        try:
+            entrada = json.loads(linea)
+        except ValueError:
+            continue
+        if isinstance(entrada, dict):
+            out.append(entrada)
+    return out
 
 
 # RECIBOS-VIGENTES: un solo lector y una sola definición de «terminal».
@@ -218,13 +259,9 @@ class IndiceRecibos:
 
     def __init__(self, root: str):
         import cierre_auto  # perezoso: cierre_auto importa inbox, que importa dw.nucleo
-        import inbox  # perezoso: mismo ciclo
 
         self.root = root
-        try:  # el `recibos` anterior toleraba un log ilegible: sin lanzamientos
-            self.lanzamientos = inbox.launch_records(root)
-        except Exception:
-            self.lanzamientos = []
+        self.lanzamientos = launch_records(root)
         por_id = {e.get("id"): e for e in self.lanzamientos}
         self.por_ticket: dict[str, list[tuple[str, dict, dict]]] = {}
         for pid, datos, _ in recibos(root):
@@ -243,19 +280,17 @@ class IndiceRecibos:
 
 
 def _entry(root: str, request_id: str) -> dict:
-    import inbox
     request_id = _id(request_id)
-    found = [entry for entry in inbox.launch_records(root) if entry.get("id") == request_id]
+    found = [entry for entry in launch_records(root) if entry.get("id") == request_id]
     if len(found) != 1:
         raise ValueError("pedido sin lanzamiento único registrado")
     entry = found[0]
     expected, _ = _location(entry.get("project", ""), request_id)
     if entry.get("directory") != expected or not entry.get("base"):
         raise ValueError("pedido sin worktree administrado verificable")
-    # codex/dev/ solo identifica entregas anteriores al 2026-11-11 (dueño: Codex
-    # fuera de la skill); las nuevas usan dev/. Se valida contra la rama
-    # registrada en el lanzamiento, no contra el prefijo.
-    if entry.get("branch") not in (f"dev/{request_id}", f"codex/dev/{request_id}"):
+    # Toda entrega administrada usa dev/<id>: la rama legada se borró (cero
+    # usos en los datos). Se valida contra la rama registrada en el lanzamiento.
+    if entry.get("branch") != f"dev/{request_id}":
         raise ValueError("pedido sin worktree administrado verificable")
     _binding(root, entry["project"])
     return entry
@@ -268,14 +303,13 @@ def _proyectos_del_buzon(root: str) -> list[str]:
     Un worktree manual no trae project en el pedido, pero vive en uno de estos
     proyectos: el buzón solo atiende a uno normalmente. Sin tocar prepare ni gate.
     """
-    import inbox
     proyectos: list[str] = []
 
     def _agrega(project: object) -> None:
         if isinstance(project, str) and project and project not in proyectos:
             proyectos.append(project)
 
-    for record in inbox.launch_records(root):
+    for record in launch_records(root):
         _agrega(record.get("project"))
     for _, datos, _ in recibos(root):
         _agrega(datos.get("project"))
@@ -336,6 +370,13 @@ def _reporte(entry: dict) -> Path | None:
 
 ADAPTERS = Path(__file__).resolve().parents[2] / "adapters"
 
+
+def es_de_adapter(ruta: str) -> bool:
+    from dw import contrato
+    return re.fullmatch(rf"(?:scripts|{ADAPTERS.name}/[^/]+)/{re.escape(contrato.HARNESS)}",
+                        str(ruta).replace("\\", "/")) is not None
+
+
 # Las devoluciones de C2-E1 (jszip) y C2-D3b (compatibilidad 2-arg) salieron de decisiones del dev
 # que el ticket no pedía; con esta sección el PM las ve antes de registrar-pr (dueño, 2026-11-13).
 DECISIONES = "Decisiones fuera del ticket"
@@ -352,13 +393,14 @@ def _seccion(reporte: Path | None, titulo: str) -> str | None:
 
 
 
-def _idle(root: str, entry: dict, db_path: str) -> None:
+def _idle(root: str, entry: dict, db_path: str = "") -> None:
     """La sesión del dev terminó: el adapter de su harness la informa inactiva o muerta, o ya la procesó
     el reap, que es el único que la borra; una sesión que el adapter no conoce sin ese registro no
-    prueba nada y sigue bloqueando. El runtime lo resuelve el adapter (db_path ya no se lee aquí)."""
+    prueba nada y sigue bloqueando. El runtime lo resuelve el adapter (sin base en el núcleo)."""
+    import lanzar
     import harness
     import inbox
-    nombre, sid = entry.get("harness") or "opencode", entry["session"]
+    nombre, sid = entry.get("harness") or lanzar.propio(entry.get("project")), entry["session"]
     try:
         estado = harness.cargar(ADAPTERS, nombre).crear(root).estado(sid)["estado"]
     except harness.NoSoportado as exc:
@@ -383,8 +425,9 @@ def _detener(root: str, entry: dict) -> None:
     `INTERRUMPIR`, falla con un mensaje que manda repetir; nunca se señala un
     pid a mano.
     """
+    import lanzar
     import harness
-    nombre, sid = entry.get("harness") or "opencode", entry["session"]
+    nombre, sid = entry.get("harness") or lanzar.propio(entry.get("project")), entry["session"]
     try:
         port = harness.cargar(ADAPTERS, nombre).crear(root)
         port.interrumpir(sid)

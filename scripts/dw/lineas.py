@@ -8,7 +8,7 @@ import os
 import re
 import subprocess
 from urllib.parse import quote
-from .nucleo import FINAL, MARKER, _ancestor, _binding, _clean, _commit, _entry, _gitdir, _idle, _line_path, _link_modules, _main_fresco, _traer_main, git, line, metadata, receipt, recibos as leer_recibos
+from .nucleo import FINAL, MARKER, _ancestor, _binding, _clean, _commit, _entry, _gitdir, _idle, _estado, _line_path, _main_fresco, _traer_main, git, line, metadata, receipt, recibos as leer_recibos
 from .transicion import escribir_estado, transicionar
 
 
@@ -181,10 +181,12 @@ def open_line(root: str, name: str, pm: str, project: str) -> dict:
         # Toda línea nueva pasa por aquí (también la que abre lanzar sin --linea): un PM sin sesión
         # registrada se frena con el comando que la crea, en el momento en que hace falta.
         import pm_sessions
+        import relay
         if pm not in pm_sessions.registry(root):
+            alta = relay.cita_para(project, "wake", "--pm", root, pm, "--repo", project)  # P10
             raise ValueError(
                 f"{pm} no tiene sesión registrada en {Path(root, pm_sessions.REGISTRY)}. Créala tú, "
-                f"no se le pide al dueño: python3 adapters/opencode/wake.py --pm {root} {pm} --repo {project}")
+                f"no se le pide al dueño: {alta}")
         directory = str(Path(project).parent / ".scrum-worktrees" / Path(project).name / f"linea-{name}")
         branch = f"pm/{name}"
         if Path(directory).exists():
@@ -200,7 +202,7 @@ def open_line(root: str, name: str, pm: str, project: str) -> dict:
         gd = _gitdir(directory)
         assert gd is not None
         (gd / MARKER).write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n")
-        _link_modules(project, directory)
+        _estado(project, directory)
         path.parent.mkdir(exist_ok=True)
         escribir_estado(str(path), data)
         return data
@@ -222,7 +224,7 @@ def integrate(root: str, request_id: str, db_path: str) -> dict:
             raise ValueError("solo una entrega pendiente se integra a la línea")
         if not entry.get("linea"):
             raise ValueError("el pedido no se lanzó en una línea; sigue el flujo de un PR por pedido")
-        _idle(root, entry, db_path)
+        _idle(root, entry)
         ln = line(root, entry["linea"])
         congelado = _pr_de_linea(root, entry["linea"])
         if congelado is not None and not _corrige_devuelto(entry):
