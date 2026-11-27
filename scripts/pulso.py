@@ -383,6 +383,7 @@ class Pulso:
         self._pedidos: list = []
         self._por_lanzar: list = []
         self._lanzamientos: dict = {}
+        self._rutas_estado: list[list[str]] = []
 
     # --- ingesta ---
     def _agregar(self, fuente: str, ev: dict) -> None:
@@ -497,6 +498,9 @@ class Pulso:
                     os.path.join(raiz, ".lanzar", "*.json.claim"),
                     os.path.join(self.gestion, ".lineas", "*.json"),
                     registros.ruta(self.gestion, "gate-cola"))
+        # PULSO-EN-CURSO reutiliza estas rutas ya resueltas: no agrega
+        # patrones nuevos (R7 deja los literales congelados en este punto).
+        self._rutas_estado = [sorted(glob.glob(p)) for p in patrones]
         for patron in patrones:
             for path in sorted(glob.glob(patron)):
                 try:
@@ -562,20 +566,21 @@ class Pulso:
             self._devs_vivos = wake_nucleo_mod.vivos_en(raiz)[0]
             abrir = self.abrir or open
             # EN CURSO guarda lo que hoy se cuenta y se bota: sellos de
-            # lanzamiento y reservas sin reclamar. Solo se abre si cambió
-            # la firma; el cuadro quieto sigue costando 0 aperturas.
-            try:
-                with abrir(os.path.join(raiz, ".lanzar", "log"), "r",
-                           encoding="utf-8") as f:
-                    texto_log = f.read()
-                self._lanzamientos = {
-                    ev.get("id"): ev for ev in
-                    (json.loads(l) for l in texto_log.splitlines() if l.strip())
-                    if isinstance(ev, dict)}
-            except (OSError, ValueError):
-                self._lanzamientos = {}
+            # lanzamiento y reservas sin reclamar. Las rutas vienen de la firma;
+            # solo se abren si cambió, así el cuadro quieto cuesta 0 aperturas.
+            self._lanzamientos = {}
+            for ruta_log in self._rutas_estado[1]:
+                try:
+                    with abrir(ruta_log, "r", encoding="utf-8") as f:
+                        texto_log = f.read()
+                    self._lanzamientos.update({
+                        ev.get("id"): ev for ev in
+                        (json.loads(l) for l in texto_log.splitlines() if l.strip())
+                        if isinstance(ev, dict)})
+                except (OSError, ValueError):
+                    pass
             self._por_lanzar = []
-            for path in sorted(glob.glob(os.path.join(raiz, ".lanzar", "*.json"))):
+            for path in self._rutas_estado[2]:
                 try:
                     with abrir(path, "r", encoding="utf-8") as f:
                         datos = json.load(f)
