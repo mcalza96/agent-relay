@@ -46,23 +46,12 @@ def _es_rojo_real(fila: dict) -> bool:
 
 
 def _corridas_gate(filas: list[dict]) -> list[dict]:
-    """Solo corridas de gate: sin etapa (legado) o con etapa `fusionado`.
-
-    `gates.jsonl` mezcla la corrida con filas por etapa (MERGE-ETAPAS): su
-    `resultado` propio choca con el del gate. Solo la corrida cuenta aquí.
-    """
     return [f for f in filas
             if isinstance(f, dict)
             and (f.get("etapa") or "fusionado") == "fusionado"]
 
 
 def _rojo_sin_fix_estado(fila: dict) -> str | None:
-    """Veredicto de una fila `rojo-sin-fix` en vocabulario propio.
-
-    `detecta` (rojo: el gate falló sin el fix, lo esperado), `no-detecta`
-    (ok: pasó sin el fix), `tope` (no prueba nada). None si no es de esa
-    etapa. No usa ok/rojo para no chocar con el `resultado` del gate.
-    """
     if not isinstance(fila, dict) or fila.get("etapa") != "rojo-sin-fix":
         return None
     resultado = fila.get("resultado")
@@ -108,12 +97,6 @@ def _motivo_infra(fila: dict) -> bool:
 
 
 def _es_infra(fila: dict, t, rojos=()) -> bool:
-    """¿Rojo de infraestructura? Sin fallos, motivo de gate o test compartido.
-
-    `rojos` son (t, ticket, tests) de las entregas rojas: un test en común con
-    el rojo de OTRO ticket dentro de la ventana de `umbrales` hace infra los
-    dos.
-    """
     tests = _tests_fallidos(fila)
     if not tests or _motivo_infra(fila):
         return True
@@ -149,12 +132,6 @@ def _es_entrega(fila: dict) -> bool:
 
 
 def _causa_devolucion(fila: dict, superseded=(), rojos=(), t=None) -> str | None:
-    """Causa de devolución a partir de (etapa, resultado, motivo) y recibos.
-
-    Un `mergear-total` con error es un rechazo de merge, no trabajo devuelto:
-    esa fila la clasifica MERGE-RECHAZO-FILA, no esta derivación. `rojos` y `t`
-    dan el contexto de otras entregas rojas para separar infra de dev.
-    """
     if not isinstance(fila, dict):
         return None
     if fila.get("superseded") or (superseded and fila.get("id") in superseded):
@@ -185,8 +162,17 @@ def _p90(vals: list):
     return firmas._p90(vals) if vals else None
 
 
+# PULSO-CICLO: sin columna `1h` en el ciclo (decisión 7).
+TRAMOS_CICLO = ("lanzar_entrega", "entrega_aprobada", "aprobada_main", "total")
+
+
+def _p50_n(vals):
+    mediana = _p50(vals)
+    return {"p50": int(mediana) if isinstance(mediana, float) and mediana.is_integer()
+            else mediana, "n": len(vals)}
+
+
 def _num(valor):
-    """Número limpio para la foto (sin booleanos)."""
     if isinstance(valor, bool) or not isinstance(valor, (int, float)):
         return None
     return valor
@@ -825,6 +811,56 @@ class Pulso:
         filas.sort(key=lambda r: (orden.get(r["etapa"], 99),
                                   -(r["minutos"] or 0)))
         return filas
+
+    def _ayer_ventana(self):
+        d = self.hoy_ts - 86400
+        return d, d + self.ahora_ts - self.hoy_ts
+
+    def _ciclo_ventana(self, desde, hasta):
+        merges = [(e.get("pr"), e.get("ticket"), registros.epoch(e.get("inicio")))
+                  for t, e in self._gate_eventos
+                  if desde <= t <= hasta and e.get("etapa") == "mergear-total"
+                  and e.get("resultado") == "ok" and e.get("pr") is not None]
+        lanz, verde, aprob = {}, {}, {}
+        for e in self._lanzamientos.values():
+            t, k = registros.epoch(e.get("ts") or e.get("created")), e.get("ticket")
+            if k and t: lanz[k] = min(t, lanz.get(k, t))
+        for p in self._pedidos:
+            fin = registros.epoch(p.get("fin"))
+            if p.get("tipo") == "entrega" and p.get("estado") == "ok" and fin:
+                for k in (p.get("pr"), p.get("ticket")):
+                    if k: verde[k] = fin
+        for t, e in self._aprobaciones:
+            if e.get("pr"): aprob[e["pr"]] = min(t, aprob.get(e["pr"], t))
+        tramos = {c: [] for c in TRAMOS_CICLO}
+        for pr, tk, main in merges:
+            a, v, b = lanz.get(tk), verde.get(pr) or verde.get(tk), aprob.get(pr)
+            if not all((a, v, b, main)) or not a <= v <= b <= main: continue
+            for c, d in (("lanzar_entrega", v - a), ("entrega_aprobada", b - v),
+                         ("aprobada_main", main - b), ("total", main - a)):
+                tramos[c].append(d)
+        return {"n": len(tramos["total"]),
+                **{c: _p50_n(v) for c, v in tramos.items()}}
+
+    def ciclo(self):
+        desde, hasta = self._ayer_ventana()
+        por_hora = [0] * (self.ahora.hour + 1)
+        for t, e in self._gate_eventos:
+            if (self.hoy_ts <= t <= self.ahora_ts and e.get("etapa") == "mergear-total"
+                    and e.get("resultado") == "ok"):
+                i = int((t - self.hoy_ts) // 3600)
+                if 0 <= i < len(por_hora): por_hora[i] += 1
+        return {"hoy": self._ciclo_ventana(self.hoy_ts, self.ahora_ts),
+                "ayer": self._ciclo_ventana(desde, hasta), "merges_por_hora": por_hora}
+
+    def ayer_a_esta_hora(self):
+        desde, hasta = self._ayer_ventana()
+        g = self.series["gates"]
+        esp = g.vals("espera", desde, hasta)
+        return {"desde": desde, "hasta": hasta, "merges": self._merges(desde, hasta),
+                "entregas": sum(1 for _ in g.vals("entregas", desde, hasta)),
+                "rojos": sum(1 for _ in g.vals("rojos", desde, hasta)),
+                "espera": {"p50": _p50(esp), "p90": _p90(esp)}}
 
     def _cobertura_final(self) -> dict:
         out = {}

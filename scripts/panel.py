@@ -78,7 +78,6 @@ class ContadorBytes:
 
 
 def _momento(ahora) -> datetime.datetime:
-    """Sello inyectable, consciente de zona (datetime o ISO)."""
     if isinstance(ahora, datetime.datetime):
         momento = ahora
     else:
@@ -87,7 +86,6 @@ def _momento(ahora) -> datetime.datetime:
 
 
 def _fijar_reloj(estado, ahora) -> None:
-    """Mueve el reloj del `Pulso` sin perder sus cursores ni series."""
     momento = _momento(ahora)
     estado.ahora, estado.ahora_ts = momento, momento.timestamp()
     estado.hoy_ts = momento.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
@@ -111,6 +109,8 @@ class Panel:
         # Enriquecimiento de vista: `pulso.foto()` conserva su esquema.
         foto["tokens"] = self.estado.tokens()
         foto["ahora"]["en_curso"] = self.estado.en_curso()
+        foto["ciclo"] = self.estado.ciclo()
+        foto["ayer_a_esta_hora"] = self.estado.ayer_a_esta_hora()
         alarma_fondo.enriquecer(foto, self.casa, self.estado.ahora_ts)
         cpu = round(_cpu_ms() - cpu_antes, 3)
         self.n += 1
@@ -190,7 +190,6 @@ def _prs_en_espera(gestion: str) -> int:
 
 
 def _resumen(detalle: dict) -> dict:
-    """Datos compactos de un proyecto, todos de su propia `foto()`."""
     foto = detalle["foto"]
     carga = foto["ahora"]["carga"]
     return {
@@ -205,7 +204,6 @@ def _resumen(detalle: dict) -> dict:
 
 
 def _roles(detalle: dict) -> dict:
-    """Modelos y sesiones del proyecto; tokens del mismo `Pulso` ya drenado."""
     foto = detalle["foto"]
     uno = foto["ventanas"]["1h"]["devs"]
     hoy = foto["ventanas"]["hoy"]["devs"]
@@ -220,7 +218,6 @@ def _roles(detalle: dict) -> dict:
 # --- Formato (funciones puras de la foto y del ancho) ---
 
 def _n(valor) -> str:
-    """Único formateador de tokens: K/M/B/T, 3 cifras significativas."""
     if valor is None or isinstance(valor, bool):
         return "—"
     if not isinstance(valor, (int, float)):
@@ -246,7 +243,6 @@ def _dur(segundos) -> str:
 
 
 def _ms(milis) -> str:
-    """`costo-fondo` acumula milisegundos, no segundos."""
     if not isinstance(milis, (int, float)) or isinstance(milis, bool):
         return "—"
     texto = f"{round(milis / 1000, 1):.1f}".replace(".", ",")
@@ -260,7 +256,6 @@ def _pct(tasa) -> str:
 # --- Estilo: alinear primero sobre texto plano, pintar después ---
 
 def _nivel(clave, valor):
-    """Nivel de la tabla única; el panel no lleva números de umbral."""
     return umbrales.nivel(clave, valor)
 
 
@@ -269,7 +264,6 @@ def _minutos(segundos):
 
 
 def _nivel_atasco(minutos, clase):
-    """Razón minutos/umbral sobre el umbral existente, sin crear uno nuevo."""
     umbral = (umbrales.POR_DEFECTO["dp_atasco_min"] if clase == "buzon"
               else umbrales.LINEA_QUIETA_MIN)
     return _nivel("atasco", None if minutos is None else minutos / umbral)
@@ -384,7 +378,6 @@ def _bloque_gate(foto, modo=None) -> list[str]:
 
 
 def _ahora(foto, modo=None) -> list[str]:
-    """AHORA abre el cuadro, fuera de la tabla de DEVS."""
     carga = foto["ahora"]["carga"]
     return [estilo.pintar("AHORA", color=estilo.ACENTO, negrita=True, modo=modo)
             + estilo.pintar(
@@ -469,7 +462,6 @@ def _bloque_atascos(foto, modo=None) -> list[str]:
 
 
 def _bloque_en_curso(foto, modo=None) -> list[str]:
-    """EN CURSO: tabla de filas abiertas, con las marcas ya existentes."""
     cols = (("ticket", 16, "<"), ("pr", 6, ">"), ("pm", 12, "<"),
             ("etapa", 11, "<"), ("hace", 7, ">"))
     filas = []
@@ -494,6 +486,20 @@ def _bloque_en_curso(foto, modo=None) -> list[str]:
     return [titulo] + ([estilo.pintar(ocioso, atenuado=True, modo=modo)] if ocioso else []) + estilo.tabla(cols, filas, sum(c[1] for c in cols), separador=" ", modo=modo)
 
 
+def _bloque_ciclo(foto, modo=None) -> list[str]:
+    """CICLO: tres tramos y el total, hoy contra ayer a esta hora (sin `1h`)."""
+    cols = (("etapa", 24, "<"), ("1h", 7, ">"), ("hoy", 16, ">"))
+    hoy, ayer = foto["ciclo"]["hoy"], foto["ciclo"]["ayer"]
+    filas = [_celdas("CICLO p50", "hoy", "ayer a esta hora", acento=True, modo=modo)]
+    for titulo, clave in (("lanzar → entrega verde", "lanzar_entrega"),
+                          ("entrega verde → aprobada", "entrega_aprobada"),
+                          ("aprobada → main", "aprobada_main"),
+                          ("lanzar → main", "total")):
+        filas.append({"titulo": estilo.pintar(titulo, atenuado=True, modo=modo),
+                      "1h": _dur(hoy[clave]["p50"]), "hoy": _dur(ayer[clave]["p50"])})
+    return estilo.tabla(cols, filas, sum(c[1] for c in cols), modo=modo)
+
+
 def _hora(t) -> str:
     return datetime.datetime.fromtimestamp(
         t, datetime.timezone.utc).astimezone().strftime("%H:%M:%S")
@@ -513,12 +519,10 @@ def _pie(foto, nombre, cada, cpu_ms, modo=None) -> list[str]:
 
 
 def _cortar(texto: str, ancho: int, *, modo=None) -> str:
-    """Recorta por columnas visibles: el ancho se mide sin escapes."""
     return estilo.cortar(texto, ancho, modo=modo)
 
 
 def _lado_a_lado(bloques, ancho, partes, *, modo=None) -> list[str]:
-    """Bloques como columnas de UNA tabla; el orden es su prioridad."""
     disp = ancho - 2 * (len(bloques) - 1)
     anchos = [max(8, disp * p // 100) for p in partes]
     anchos[-1] = disp - sum(anchos[:-1])
@@ -546,22 +550,21 @@ def render(foto: dict, ancho: int = 120, *, nombre: str = "gestion",
     else:
         lineas += [""] + _lado_a_lado(bloques[:3], ancho, (40, 28, 32), modo=modo)
         lineas += [""] + _lado_a_lado(bloques[3:], ancho, (33, 67), modo=modo)
+    if any(foto.get("ciclo", {}).get(v, {}).get("n") for v in ("hoy", "ayer")):
+        lineas += [""] + [_cortar(x, ancho, modo=modo) for x in _bloque_ciclo(foto, modo)]
     lineas += [""] + [_cortar(x, ancho, modo=modo) for x in pie]
     return "\n".join(lineas).rstrip()
 
 
 def _dato(valor, fmt=_n, ciego="CIEGO:carga") -> str:
-    """Sin dato dice `ciego`; `fmt` es el único formateador de tokens."""
     return ciego if valor is None else fmt(valor)
 
 def _dato_carga(valor, fmt=_n): return _dato(valor, fmt)
-def _dato_token(valor, fmt=_n): return _dato(valor, fmt, "ciego")
 
 def _usd(valor): return "CIEGO" if valor is None else "$" + _n(valor)
 
 
 def _pct_token(valor) -> str:
-    """`cache_pct` ya viene en porcentaje; `_pct` espera una tasa 0-1."""
     return _pct(None if valor is None else valor / 100)
 
 
@@ -594,7 +597,6 @@ def _bloque_maquina(maquina: dict | None, modo=None) -> list[str]:
 
 
 def _bloque_proyectos(resumenes: list, ancho: int, modo=None) -> list[str]:
-    """PROYECTOS como tabla: una fila por proyecto, alineada por `estilo.tabla`."""
     cols = (("proyecto", 16, "<"), ("devs", 5, ">"), ("suites", 6, ">"),
             ("atascos", 8, ">"), ("PRs en espera", 14, ">"),
             ("mergeadas hoy", 14, ">"), ("barra devs/cupo", 9, "<"))
@@ -611,7 +613,6 @@ def _bloque_proyectos(resumenes: list, ancho: int, modo=None) -> list[str]:
 
 
 def render_maquina(foto: dict, ancho: int = 120, modo=None) -> str:
-    """Texto del panel de máquina: función pura de la foto y del ancho."""
     ancho = max(24, int(ancho))
     lineas = [_cortar(x, ancho, modo=modo)
               for x in _bloque_maquina(foto.get("maquina"), modo)]
@@ -628,7 +629,6 @@ def render_maquina(foto: dict, ancho: int = 120, modo=None) -> str:
 
 
 def _bloque_maquina_tabla(maquina: dict | None, ancho: int, modo=None) -> list[str]:
-    """MAQUINA en tabla `recurso | uso | barra | estado` (PANEL-ESTILO)."""
     m = maquina if maquina and maquina.get("cubierto") else {}
     cols = (("recurso", 9, "<"), ("uso", 22, "<"),
             ("barra", 8, "<"), ("estado", 9, "<"))
