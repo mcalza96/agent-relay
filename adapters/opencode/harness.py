@@ -532,6 +532,11 @@ class Opencode(puerto.Harness):
         db = self._db()
         try:
             return _detalle_mod.detalle(db, sid)
+        except KeyError:  # liberada: se lee su archivo en <gestión>/.sesiones/<mes>/
+            gr = os.path.dirname(os.path.abspath(self._root))
+            for ruta in sorted(glob.glob(os.path.join(gr, ".sesiones", "*", sid + ".jsonl.gz"))):
+                return _detalle_mod.detalle(_detalle_mod._db_archivada(ruta), sid)
+            raise
         finally:
             try:
                 db.close()
