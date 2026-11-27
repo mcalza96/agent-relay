@@ -478,8 +478,8 @@ def close_line(root: str, name: str, integrated_sha: str, db_path: str, synchron
                *, pr_head: str | None = None) -> dict:
     """Tras el merge: cierra los pedidos de la PR y retira físicamente la línea.
 
-    Con `pr_head`, solo lo que la PR integró; los pedidos vivos posteriores
-    quedan para su entrega. M-154: sin suites, validaciones antes del retiro.
+    Con el `pr_head` del recibo cierra lo que la PR integró; retira la rama
+    solo si su punta también está en main. M-154: sin suites antes del retiro.
     """
     import inbox
     from . import cierre as _cierre  # tardío: rompe el ciclo lineas<->cierre
@@ -489,12 +489,13 @@ def close_line(root: str, name: str, integrated_sha: str, db_path: str, synchron
     ln = json.loads(path.read_text())
     project = ln["project"]
     sha = _commit(project, integrated_sha)
+    pending = _line_requests(root, name)
+    pr_head = pr_head or next((d["pr_head"] for d in pending if d.get("pr_head")), None)
     branch_ref = f"refs/heads/{ln['branch']}"
     local = subprocess.run(["git", "-C", project, "rev-parse", "--verify", branch_ref], capture_output=True, text=True)
     head = local.stdout.strip() if local.returncode == 0 else None
-    if head and not _ancestor(project, head, sha):
-        raise ValueError(f"{ln['branch']} no está contenida en {sha[:12]} por ascendencia: mergea su PR con "
-                         "merge commit (no squash ni rebase) y repite")
+    if pr_head and not _ancestor(project, pr_head, sha):
+        raise ValueError(f"el head de la PR {pr_head[:12]} no está en ese SHA ({sha[:12]}): mergea con merge commit y repite")
     aviso = _cierre._traer_main_con_aviso(project) if synchronize else None
 
     def _con_aviso(dato: dict) -> dict:
@@ -503,7 +504,6 @@ def close_line(root: str, name: str, integrated_sha: str, db_path: str, synchron
     if not _cierre._en_main(project, sha, con_local=True):
         raise ValueError(f"--integrado {sha[:12]} no está en main: usa un SHA de main que contenga "
                          "el merge (el tip actual o un ancestro posterior al merge) y repite el cierre")
-    pending = _line_requests(root, name)
     vivos_tras = _vivos_tras_head(root, name, project, pr_head)
 
     def en_pr(dato: dict) -> bool:
@@ -516,10 +516,9 @@ def close_line(root: str, name: str, integrated_sha: str, db_path: str, synchron
     closed = [_cierre.close(root, d["id"], sha, db_path)["id"]
               for d in pending if en_pr(d) and d.get("id") not in vivos_tras]
     left = [d["id"] for d in pending if not en_pr(d) or d.get("id") in vivos_tras]
-    if vivos_tras:
-        # LINEA-PEDIDOS-VIVOS: el merge respeta los pedidos lanzados después del
-        # head de la PR. La línea sigue activa en git: no se retira ni se escribe
-        # estado alguno; el barrido la recogerá cuando se fusionen esos pedidos.
+    if vivos_tras or (head and not _ancestor(project, head, sha)):
+        # Decisión «A»: con vivos o con la punta fuera de main no se retira una
+        # rama con trabajo; la línea sigue abierta con cerrados/sin_integrar.
         with inbox.launch_lock(root):
             actual = json.loads(path.read_text())
             actual.update(cerrados=closed, sin_integrar=left, vivos=vivos_tras)
