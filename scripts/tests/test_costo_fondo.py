@@ -1,17 +1,11 @@
 """Candados COSTO-FONDO: medir en ms las tareas de fondo y cortar las que no hacen nada.
 
 - La línea del jsonl se escribe también cuando la tarea se omite o falla.
-- Rojo sin el fix: con un reap dentro de su intervalo se arrancan dos procesos
-  Python (relay + wake); con el fix, el `reap` temprano no encadena el segundo
-  (doble de `correr`/`subprocess`, sin sesiones reales ni login).
 - Un despertar sin correo pendiente termina sin esperar (rework3: el bucle ya
   no tiene parametro dormir; el tope real del test es el tiempo, no `sleep`).
-- El intervalo del reap es uno solo: la constante JS y `umbrales` coinciden.
 """
 import json
 import os
-import re
-import sqlite3
 import sys
 import tempfile
 import time
@@ -25,17 +19,6 @@ sys.path.insert(0, HERE)
 
 import costo_fondo  # noqa: E402
 import despertar  # noqa: E402
-import umbrales  # noqa: E402
-import wake  # noqa: E402
-
-RAIZ = os.path.dirname(os.path.dirname(HERE))
-INBOX_JS = os.path.join(RAIZ, "adapters", "opencode", "inbox.js")
-
-
-def _lee_js():
-    with open(INBOX_JS, encoding="utf-8") as f:
-        return f.read()
-
 
 class Base(unittest.TestCase):
     def setUp(self):
@@ -58,17 +41,17 @@ class Base(unittest.TestCase):
 class LineaJsonlTest(Base):
     def test_omitido_y_error_tambien_dejan_linea(self):
         t0 = costo_fondo.ahora_ms()
-        costo_fondo.anotar("reap", self.root, t0, "omitido: intervalo")
-        costo_fondo.anotar("reap", self.root, t0, "error")
+        costo_fondo.anotar("sweep", self.root, t0, "omitido: intervalo")
+        costo_fondo.anotar("sweep", self.root, t0, "error")
         with open(costo_fondo.ruta(self.root), encoding="utf-8") as f:
             filas = [json.loads(l) for l in f if l.strip()]
         self.assertEqual(len(filas), 2)
         for fila in filas:
             self.assertTrue({"tarea", "inicio_s", "duracion_ms",
                              "resultado", "ppid"} <= set(fila))
-            self.assertEqual(fila["tarea"], "reap")
+            self.assertEqual(fila["tarea"], "sweep")
             self.assertIsInstance(fila["duracion_ms"], float)
-        res = costo_fondo.resumir(self.root)["reap"]
+        res = costo_fondo.resumir(self.root)["sweep"]
         self.assertEqual((res["n"], res["omitido"], res["error"]), (2, 1, 1))
 
     def test_resumir_ignora_linea_rota_y_cuenta_las_validas(self):
@@ -82,72 +65,29 @@ class LineaJsonlTest(Base):
         base = 1_700_000_000.0
         with open(costo_fondo.ruta(self.root), "w", encoding="utf-8") as f:
             for i in range(10):
-                fila = {"tarea": "tick", "inicio_s": base + i * 60.0,
+                fila = {"tarea": "sweep", "inicio_s": base + i * 60.0,
                         "duracion_ms": 100.0 + i, "resultado": "hizo",
                         "ppid": 1}
                 f.write(json.dumps(fila) + "\n")
             f.write("{esta linea no es JSON\n")
         res = costo_fondo.resumir(self.root)
-        self.assertEqual(res["tick"]["n"], 10)
+        self.assertEqual(res["sweep"]["n"], 10)
 
     def test_resumen_p50_p95_y_llamadas_min(self):
         base = 1_700_000_000.0
         os.makedirs(os.path.join(self.gestion, ".sesiones"), exist_ok=True)
         for i in range(20):
-            fila = {"tarea": "tick", "inicio_s": base + i * 60.0,
+            fila = {"tarea": "sweep", "inicio_s": base + i * 60.0,
                     "duracion_ms": float(100 + i * 10),
                     "resultado": "hizo", "ppid": 1}
             with open(costo_fondo.ruta(self.root), "a", encoding="utf-8") as f:
                 f.write(json.dumps(fila) + "\n")
-        res = costo_fondo.resumir(self.root)["tick"]
+        res = costo_fondo.resumir(self.root)["sweep"]
         self.assertEqual(res["n"], 20)
         self.assertAlmostEqual(res["llamadas_min"], 20 / 19.0, places=2)
         self.assertEqual(res["p50_ms"], 195.0)
         durs = sorted(float(100 + i * 10) for i in range(20))
         self.assertEqual(res["p95_ms"], float(durs[int(20 * 0.95)]))
-
-
-class ReapTempranoTest(Base):
-    def _raiz_con_reap_reciente(self):
-        proyecto = os.path.join(self.tmp.name, "app")
-        os.makedirs(os.path.join(proyecto, ".git"))
-        with open(os.path.join(proyecto, ".scrum.toml"), "w", encoding="utf-8") as f:
-            f.write('gestion = "../gestion"\n')
-        fila = {"ts": time.time(), "buzon": os.path.abspath(self.root),
-                "repo": proyecto, "duracion_s": 0.5, "sesiones": 0}
-        dest = os.path.join(self.gestion, ".sesiones", "reap.jsonl")
-        os.makedirs(os.path.dirname(dest), exist_ok=True)
-        with open(dest, "a", encoding="utf-8") as f:
-            f.write(json.dumps(fila) + "\n")
-        return proyecto
-
-    def test_dentro_del_intervalo_no_arranca_otro_python(self):
-        """Rojo sin fix: `despertar.reap` encadenaba `wake.py --reap` siempre."""
-        proyecto = self._raiz_con_reap_reciente()
-        correr = mock.Mock()
-        rc = despertar.reap(proyecto, [], correr=correr)
-        self.assertEqual(rc, 0)
-        correr.assert_not_called()
-        with open(os.path.join(self.root, ".wakes.log"), encoding="utf-8") as f:
-            cola = f.read()
-        self.assertIn("reap omitido: intervalo de", cola)
-        with open(costo_fondo.ruta(self.root), encoding="utf-8") as f:
-            filas = [json.loads(l) for l in f if l.strip()]
-        self.assertEqual(len(filas), 1)
-        self.assertEqual((filas[0]["tarea"], filas[0]["resultado"]),
-                         ("reap", "omitido: intervalo"))
-
-    def test_vencido_si_encadena(self):
-        proyecto = os.path.join(self.tmp.name, "app")
-        os.makedirs(os.path.join(proyecto, ".git"))
-        with open(os.path.join(proyecto, ".scrum.toml"), "w", encoding="utf-8") as f:
-            f.write('gestion = "../gestion"\n')
-        correr = mock.Mock(return_value=0)
-        rc = despertar.reap(proyecto, [], correr=correr)
-        self.assertEqual(rc, 0)
-        correr.assert_called_once()
-        cmd = correr.call_args[0][0]
-        self.assertEqual(cmd[1:], [despertar.driver_de("opencode"), "--reap", proyecto])
 
 
 class DespertarRapidoTest(Base):
@@ -196,38 +136,6 @@ class DespertarRapidoTest(Base):
         crear.assert_not_called()
 
 
-class IntervaloUnicoTest(unittest.TestCase):
-    def test_js_y_python_comparten_el_intervalo(self):
-        src = _lee_js()
-        m = re.search(r"REAP_INTERVALO_S\s*=\s*(\d+)", src)
-        self.assertIsNotNone(m, "inbox.js no declara REAP_INTERVALO_S")
-        self.assertEqual(int(m.group(1)), umbrales.reap_intervalo_s)
-
-    def test_el_tick_mira_reap_jsonl_antes_de_lanzar(self):
-        """El tick no arranca Python para una pasada que se va a omitir."""
-        src = _lee_js()
-        self.assertIn("reap.jsonl", src)
-        i_guard = src.find("reap.jsonl")
-        i_spawn = src.find('"despertar", "--reap"')
-        self.assertGreater(i_spawn, 0)
-        self.assertLess(i_guard, i_spawn)
-
-
-class DebeCorrerTest(Base):
-    def test_sin_fila_corre(self):
-        self.assertTrue(costo_fondo.debe_correr_reap(self.root))
-
-    def test_reciente_no_corre_y_vieja_si(self):
-        dest = os.path.join(self.gestion, ".sesiones", "reap.jsonl")
-        os.makedirs(os.path.dirname(dest), exist_ok=True)
-        ahora = time.time()
-        with open(dest, "w", encoding="utf-8") as f:
-            f.write(json.dumps({"ts": ahora - 60,
-                                "buzon": os.path.abspath(self.root)}) + "\n")
-        self.assertFalse(costo_fondo.debe_correr_reap(self.root, ahora_s=ahora,
-                                                      intervalo_s=600))
-        self.assertTrue(costo_fondo.debe_correr_reap(self.root, ahora_s=ahora,
-                                                     intervalo_s=30))
 
 
 if __name__ == "__main__":

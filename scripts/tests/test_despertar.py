@@ -232,12 +232,11 @@ class RepartoTest(unittest.TestCase):
         with open(os.path.join(self.root, ".wakes.log"), encoding="utf-8") as f:
             self.assertIn("sin puerto para fabuloso", f.read())
 
-    def test_inbox_js_invoca_al_despachador(self):
+    def test_inbox_js_no_despierta(self):
         with open(INBOX_JS, encoding="utf-8") as f:
             src = f.read()
-        # RELAY-CLI: el plugin despierta por relay (mismo despachador despertar, sin .py directo)
-        # DIST-MODO: por el punto único del proyecto (relayCmdPara lee la clave relay).
-        self.assertIn('relayCmdPara(PROJECT, RELAY, "despertar"', src)
+        # DESPERTAR-POR-EVENTO / FONDO-A-EVENTOS: el despertar lo lanza `inbox.send`.
+        self.assertNotIn('"despertar"', src)
         self.assertNotIn("despertar.py", src)
         self.assertNotIn("../adapters/opencode/wake.py", src)
 
