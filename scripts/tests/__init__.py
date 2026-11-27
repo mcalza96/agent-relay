@@ -147,6 +147,8 @@ import subprocess as _procesos
 _PRESUPUESTO_UNITARIO_S = 0.5
 _unitarios_lentos = []
 _actual = {"id": None, "integracion": False}
+# MEDIR-PROCESOS: mismo chokepoint, ahora también censo de procesos por test.
+_procesos_por_test = {}
 _ruta_permitidos = os.path.join(os.path.dirname(os.path.abspath(__file__)), "procesos_permitidos.txt")
 try:
     with open(_ruta_permitidos, encoding="utf-8") as _f:
@@ -159,6 +161,8 @@ _popen_original = _procesos.Popen.__init__
 
 def _popen_vigilado(self, *args, **kwargs):
     test = _actual["id"]
+    if test:
+        _procesos_por_test[test] = _procesos_por_test.get(test, 0) + 1
     if test and not _actual["integracion"]:
         clase = test.rsplit(".", 1)[0]
         # PROTOCOLO-ID: invocado como paquete el id trae `tests.` y no calza
@@ -250,8 +254,29 @@ def _resumen_globales():
         print(linea)
 
 
+def _linea_procesos(conteos, tope=10):
+    """`[presupuesto-procesos] top 10 tests por procesos (N)`; None si no hubo procesos.
+
+    N es el total de procesos del censo; el detalle ordena por procesos y recorta
+    a `tope`. Es solo aviso, igual que `[presupuesto-unitario]`.
+    """
+    if not conteos:
+        return None
+    total = sum(conteos.values())
+    ordenados = sorted(conteos.items(), key=lambda kv: -kv[1])[:tope]
+    return (f"[presupuesto-procesos] top 10 tests por procesos ({total}): "
+            + ", ".join(f"{i} ({n})" for i, n in ordenados))
+
+
+def _resumen_procesos():
+    linea = _linea_procesos(_procesos_por_test)
+    if linea:
+        print(linea)
+
+
 atexit.register(_resumen_tope)
 atexit.register(_resumen_globales)
+atexit.register(_resumen_procesos)
 
 import gate_cola as _turnos
 

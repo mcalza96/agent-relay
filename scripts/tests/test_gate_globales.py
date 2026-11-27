@@ -238,6 +238,42 @@ class PresupuestoGlobalesTest(unittest.TestCase):
             tests._tiempo_globales.update(antes)
 
 
+class PresupuestoProcesosTest(unittest.TestCase):
+    """Candado 1 de MEDIR-PROCESOS: conteo por test y formato exacto del aviso."""
+
+    def test_formato_top_10_exacto(self):
+        conteos = {"test_a": 5, "test_b": 3, "test_c": 1}
+        self.assertEqual(
+            tests._linea_procesos(conteos),
+            "[presupuesto-procesos] top 10 tests por procesos (9): "
+            "test_a (5), test_b (3), test_c (1)")
+
+    def test_sin_procesos_no_imprime_y_top_10_recorta(self):
+        self.assertIsNone(tests._linea_procesos({}))
+        conteos = {f"test_{i:02d}": i for i in range(12)}
+        linea = tests._linea_procesos(conteos)
+        self.assertIn("(66)", linea)  # N es el total de procesos, no el de tests
+        self.assertNotIn("test_00", linea)
+        self.assertIn("test_11 (11)", linea)
+
+    def test_popen_doble_cuenta_por_test(self):
+        guardado = dict(tests._procesos_por_test)
+        try:
+            tests._procesos_por_test.clear()
+            with patch.dict(tests._actual,
+                            {"id": "mod.Caso.test", "integracion": True}, clear=True), \
+                 patch.object(tests, "_popen_original", lambda self, *a, **k: None):
+                tests._popen_vigilado(object(), "git")
+                tests._popen_vigilado(object(), "git")
+            self.assertEqual(tests._procesos_por_test, {"mod.Caso.test": 2})
+            self.assertEqual(
+                tests._linea_procesos(tests._procesos_por_test),
+                "[presupuesto-procesos] top 10 tests por procesos (2): mod.Caso.test (2)")
+        finally:
+            tests._procesos_por_test.clear()
+            tests._procesos_por_test.update(guardado)
+
+
 class Global(unittest.TestCase):
     def ejecuta(self):
         pass
