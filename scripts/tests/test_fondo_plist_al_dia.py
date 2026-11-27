@@ -15,7 +15,7 @@ from pathlib import Path
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, str(Path(HERE).resolve().parents[1]))
+sys.path.insert(0, str(Path(HERE).resolve().parent))
 sys.path.insert(0, HERE)
 import proyectos  # noqa: E402
 import skill_al_dia  # noqa: E402
