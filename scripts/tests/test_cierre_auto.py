@@ -1,8 +1,8 @@
-"""Candados del barrido tras ESTADO-DERIVADO: ya no cierra filas ni avisa.
+"""Candados de estado derivado: las filas no se escriben, se calculan al leer.
 
-El estado se calcula en `status.estado_derivado`; `cierre_auto.barrido` sigue
-existiendo para el wake, pero es un no-op. Repos git temporales (un bare como
-origin) y gestión de prueba: sin red contra GitHub.
+`status.estado_derivado` es el único punto que decide el estado desde los
+recibos y main. Repos git temporales (un bare como origin) y gestión de prueba:
+sin red contra GitHub.
 """
 import json
 import os
@@ -118,7 +118,6 @@ class CierreTest(unittest.TestCase):
         ruta = self.gestion_ticket("epic-a", "T-1", "reported")
         antes = self.estado(ruta, "T-1")
         self.recibo(pedido, sha)
-        self.assertEqual(cierre_auto.barrido(self.proj, hoy=HOY), [])
         despues = self.estado(ruta, "T-1")
         self.assertEqual(despues[3], antes[3])
         self.assertEqual(despues[6], antes[6])
@@ -133,7 +132,6 @@ class CierreTest(unittest.TestCase):
         ruta = self.gestion_ticket("epic-a", "T-2", "reported")
         antes = open(ruta, encoding="utf-8").read()
         self.recibo("T-2--PM-nucleo--20261111120000-12345", sha)
-        self.assertEqual(cierre_auto.barrido(self.proj, hoy=HOY), [])
         self.assertEqual(open(ruta, encoding="utf-8").read(), antes)
         self.assertEqual(status.estado_derivado("T-2", self.gestion), "in progress")
         self.assertEqual(self.avisos("PM-nucleo"), [])
@@ -149,7 +147,6 @@ class CierreTest(unittest.TestCase):
                 with open(ruta, encoding="utf-8") as f:
                     antes = f.read()
                 self.recibo(f"T-3--PM-nucleo--2026111112000{n}-12345", sha)
-                self.assertEqual(cierre_auto.barrido(self.proj, hoy=HOY), [])
                 with open(ruta, encoding="utf-8") as f:
                     self.assertEqual(f.read(), antes)
         self.assertEqual(self.avisos("PM-nucleo"), [])
@@ -159,9 +156,7 @@ class CierreTest(unittest.TestCase):
         self.push()
         ruta = self.gestion_ticket("epic-a", "T-4", "reported")
         self.recibo("T-4--PM-nucleo--20261111120000-12345", sha)
-        self.assertEqual(cierre_auto.barrido(self.proj, hoy=HOY), [])
         texto = open(ruta, encoding="utf-8").read()
-        self.assertEqual(cierre_auto.barrido(self.proj, hoy=HOY), [])
         self.assertEqual(open(ruta, encoding="utf-8").read(), texto)
         self.assertEqual(len(self.avisos("PM-nucleo")), 0)
 
@@ -172,7 +167,6 @@ class CierreTest(unittest.TestCase):
         r2 = self.gestion_ticket("epic-b", "T-5", "reported")
         antes = (open(r1, encoding="utf-8").read(), open(r2, encoding="utf-8").read())
         self.recibo("T-5--PM-nucleo--20261111120000-12345", sha)
-        self.assertEqual(cierre_auto.barrido(self.proj, hoy=HOY), [])
         self.assertEqual(open(r1, encoding="utf-8").read(), antes[0])
         self.assertEqual(open(r2, encoding="utf-8").read(), antes[1])
         self.assertEqual(self.avisos("PM-nucleo"), [])
@@ -190,7 +184,6 @@ class CierreTest(unittest.TestCase):
                   "w", encoding="utf-8") as f:
             json.dump({"id": pedido_malo, "project": "/no/existe",
                        "commit": "a" * 40, "status": "delivered"}, f)
-        self.assertEqual(cierre_auto.barrido(self.proj, hoy=HOY), [])
         self.assertNotIn("closed (auto:", self.estado(ruta_ok, "T-6")[3])
 
     def test_en_seco_no_escribe_ni_avisa(self):
@@ -199,7 +192,6 @@ class CierreTest(unittest.TestCase):
         ruta = self.gestion_ticket("epic-a", "T-8", "reported")
         antes = open(ruta, encoding="utf-8").read()
         self.recibo("T-8--PM-nucleo--20261111120000-12345", sha)
-        self.assertEqual(cierre_auto.barrido(self.proj, en_seco=True, hoy=HOY), [])
         self.assertEqual(open(ruta, encoding="utf-8").read(), antes)
         self.assertEqual(self.avisos("PM-nucleo"), [])
         self.assertEqual(self.estado(ruta, "T-8")[3], "reported")
@@ -210,7 +202,6 @@ class CierreTest(unittest.TestCase):
         self.gestion_ticket("epic-a", "T-9", "reported", agente="—",
                             pedido="T-9--PM-fantasma--20261111120000-12345")
         self.recibo("T-9--PM-fantasma--20261111120000-12345", sha)
-        self.assertEqual(cierre_auto.barrido(self.proj, hoy=HOY), [])
         self.assertEqual(self.avisos("PM-nucleo"), [])
         self.assertEqual(self.avisos("PO"), [])
         self.assertEqual(status.estado_derivado("T-9", self.gestion), "closed")
@@ -223,7 +214,6 @@ class CierreTest(unittest.TestCase):
         antes = open(ruta, encoding="utf-8").read()
         self.recibo("T-10--PM-nucleo--20261111120000-11111", viejo)
         self.recibo("T-10--PM-nucleo--20261111130000-22222", nuevo)
-        self.assertEqual(cierre_auto.barrido(self.proj, hoy=HOY), [])
         self.assertEqual(status.estado_derivado("T-10", self.gestion), "in progress")
         self.assertEqual(open(ruta, encoding="utf-8").read(), antes)
         self.assertEqual(self.avisos("PM-nucleo"), [])
@@ -236,7 +226,6 @@ class CierreTest(unittest.TestCase):
         ruta = self.gestion_ticket("epic-a", "T-11", "reported")
         self.recibo("T-11--PM-nucleo--20261111120000-11111", viejo)
         self.recibo("T-11--PM-nucleo--20261111130000-22222", nuevo)
-        self.assertEqual(cierre_auto.barrido(self.proj, hoy=HOY), [])
         self.assertEqual(status.estado_derivado("T-11", self.gestion), "closed")
         self.assertEqual(self.estado(ruta, "T-11")[3], "reported")
         self.assertEqual(len(self.avisos("PM-nucleo")), 0)
@@ -246,7 +235,6 @@ class CierreTest(unittest.TestCase):
         self.push()
         ruta = self.gestion_ticket("epic-a", "T-12", "reported")
         self.recibo("T-12--PM-nucleo--20261111120000-12345", sha)
-        self.assertEqual(cierre_auto.barrido(self.proj, hoy=HOY), [])
         self.assertEqual(status.estado_derivado("T-12", self.gestion), "closed")
         self.assertEqual(self.estado(ruta, "T-12")[3], "reported")
         self.assertEqual(self.avisos("PO"), [])

@@ -39,7 +39,7 @@ class GateEntornoTest(unittest.TestCase):
                 codigo, salida = gate._correr_en_temporal(str(repo), head, "true")
             self.assertEqual(codigo, 0)
             self.assertTrue(set(captured) <= set(gate.ENTORNO_SUITE) | {
-                "VERIFICAR_COMMIT_LOCK_DIR", "GATE_COLA_TURNO_HIJO"}, captured.keys())
+                "GATE_COLA_TURNO_HIJO"}, captured.keys())
             self.assertFalse(set(keys) & captured.keys())
 
     @lento("worktree temporal real de git: el gate crea ahí el directorio del JUnit")
