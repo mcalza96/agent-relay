@@ -706,11 +706,11 @@ def _bloque_roles(foto: dict, ancho: int, modo=None, seleccion=0,
 
 def render_global(foto: dict, ancho: int = 120, modo=None, *, seleccion=0,
                   abierta=None) -> str:
-    """Pestaña Global: MAQUINA en tabla y ROLES compactos."""
+    """Pestaña Global: MAQUINA en tabla, PROYECTOS y ROLES compactos."""
     ancho = max(24, int(ancho))
-    return "\n".join(
-        [_cortar(x, ancho, modo=modo)
-         for x in _bloque_maquina_tabla(foto.get("maquina"), ancho, modo)] +
+    return "\n".join([_cortar(x, ancho, modo=modo)
+         for x in _bloque_maquina_tabla(foto.get("maquina"), ancho, modo)
+         + _bloque_proyectos(foto.get("proyectos", []), ancho, modo)] +
         _bloque_roles(foto, ancho, modo, seleccion, abierta)).rstrip()
 
 
