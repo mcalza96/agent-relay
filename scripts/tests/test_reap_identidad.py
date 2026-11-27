@@ -81,7 +81,7 @@ class ReapIdentidadTest(unittest.TestCase):
 
     def test_estado_inexistente_conserva_contrato_de_cada_adapter(self):
         with tempfile.TemporaryDirectory() as root:
-            for nombre in ("claude", "codex", "falso", "opencode"):
+            for nombre in ("claude", "codex", "ficticio", "opencode"):
                 with self.subTest(adapter=nombre):
                     kwargs = {}
                     if nombre == "opencode":

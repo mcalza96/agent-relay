@@ -1,4 +1,4 @@
-"""WAKE-ARRANQUE: confirmación de arranque con harness falso.
+"""WAKE-ARRANQUE: confirmación de arranque con harness ficticio.
 
 Los tres candados de la técnica (decisiones/wake-agnostico-2026-11-21.md,
 §«Confirmación de arranque»): arranca al primer intento (un envío), arranca
@@ -8,7 +8,7 @@ primitiva y reintenta `enviar` una sola vez. M-913: la decisión es por
 capacidad (`estado()` callable), no por `isinstance` contra la clase del
 puerto, para sobrevivir a un `importlib.reload(harness)` ajeno.
 
-Unitario: todo corre en memoria contra `adapters/falso/harness.py`, sin
+Unitario: todo corre en memoria contra `adapters/ficticio/harness.py`, sin
 procesos ni base real (protocolo M-49). El reloj y el sueño se controlan
 poniendo a 0 los umbrales en `umbrales.py`, no con literales en el núcleo.
 """
@@ -32,20 +32,20 @@ import umbrales  # noqa: E402
 import wake_nucleo  # noqa: E402
 
 
-def _cargar_falso():
+def _cargar_ficticio():
     spec = importlib.util.spec_from_file_location(
-        "puerto_falso_wake_arranque", os.path.join(ADAPTERS, "falso", "harness.py"))
+        "puerto_ficticio_wake_arranque", os.path.join(ADAPTERS, "ficticio", "harness.py"))
     mod = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = mod
     spec.loader.exec_module(mod)
     return mod
 
 
-FALSO = _cargar_falso()
+FICTICIO = _cargar_ficticio()
 
 
-class ArranqueFalso(FALSO.Falso):
-    """Harness falso con arranque controlado.
+class ArranqueFicticio(FICTICIO.Falso):
+    """Harness ficticio con arranque controlado.
 
     `arranca_en=None` nunca arranca. Solo cambia el momento en que el turno
     pasa a `ocupada`; `estado()` sigue siendo la única primitiva que el
@@ -63,7 +63,7 @@ class ArranqueFalso(FALSO.Falso):
         self.enviados += 1
         if self.arranca_en is not None and self.enviados >= self.arranca_en:
             ses["ocupada"] = True
-            ses["cambio"] = FALSO._ahora_iso()
+            ses["cambio"] = FICTICIO._ahora_iso()
         return True
 
 
@@ -76,13 +76,13 @@ class ArranqueTest(unittest.TestCase):
         for buzon in ("PO", "PM-arranque"):
             with open(os.path.join(self.root, buzon + ".md"), "w", encoding="utf-8") as f:
                 f.write("# " + buzon + "\n")
-        self.h = ArranqueFalso(self.root, arranca_en)
+        self.h = ArranqueFicticio(self.root, arranca_en)
         self.sid = self.h.lanzar({
             "buzon": "PM-arranque", "rol": "pm", "ticket": "WAKE-ARRANQUE",
             "directorio": self.tmp.name, "prompt": "x"})
         with pm_sessions.locked(self.root):
             records = pm_sessions.registry(self.root)
-            records["PM-arranque"] = {"harness": "falso", "id": self.sid}
+            records["PM-arranque"] = {"harness": "ficticio", "id": self.sid}
             pm_sessions.save(self.root, records)
         inbox.send(self.root, "PM-arranque", "PO", "[encargo] M-1 prueba arranque")
         # Sin espera real: el test unitario no duerme 60 s.
@@ -92,7 +92,7 @@ class ArranqueTest(unittest.TestCase):
             self.addCleanup(parche.stop)
 
     def crear(self, harness, root):
-        self.assertEqual(harness, "falso")
+        self.assertEqual(harness, "ficticio")
         return self.h
 
     def despierta(self):
@@ -179,7 +179,7 @@ class ArranqueTest(unittest.TestCase):
     def test_confirma_tras_recargar_el_puerto(self):
         """M-913: `test_merge_auto_robusto` recarga `harness` en el mismo proceso.
 
-        Ese reload reemplaza `puerto.Harness` por una clase nueva; el falso
+        Ese reload reemplaza `puerto.Harness` por una clase nueva; el doble
         sigue siendo subclase de la vieja. Con `isinstance` la confirmación
         daba False y los 2 candados fallaban (1 != 2 envíos) solo al correr
         ambos módulos juntos. La decisión por capacidad sobrevive al reload.
