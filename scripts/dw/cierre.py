@@ -45,14 +45,15 @@ def _exigir_capacidades_harness(project: str, base: str, head: str) -> None:
             or ("TICKET_F2" not in base_source and "TICKET_F2" in head_source)):
         return
     def fuentes(ref):
-        out = {}
         rutas = git(project, "ls-tree", "-r", "--name-only", ref, "adapters").splitlines()
-        for ruta in rutas:
-            if ruta.endswith("/" + _contrato.HARNESS):
-                out[ruta.split("/")[1]] = git(project, "show", f"{ref}:{ruta}")
-        return out
+        return {ruta.split("/")[1]: git(project, "show", f"{ref}:{ruta}")
+                for ruta in rutas if ruta.endswith("/" + _contrato.HARNESS)}
+    renombres = {v.split("/")[1]: u.split("/")[1] for estado, u, v in (
+        l.split("\t") for l in git(project, "diff", "-M", "--name-status",
+                                   base, head, "--", "adapters").splitlines()
+        if l.startswith("R"))}
     harness.exigir_capacidades_nuevas(base_source, head_source,
-                                      fuentes(head), fuentes(base))
+                                      fuentes(head), fuentes(base), renombres)
 
 
 def close_sin_merge(root: str, request_id: str, reporte: str, db_path: str) -> dict:
