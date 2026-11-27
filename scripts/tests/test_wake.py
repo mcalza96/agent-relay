@@ -883,7 +883,6 @@ class BarridoCheckTest(unittest.TestCase):
         return (
             mock.patch.object(barrido.harness, "cargar",
                               return_value=types.SimpleNamespace(crear=lambda _r: object())),
-            mock.patch.object(barrido.despertar, "despertar", return_value=(0, None)),
             mock.patch.object(barrido.vigilar, "ciclo"),
         )
 
@@ -898,7 +897,6 @@ class BarridoCheckTest(unittest.TestCase):
         with (mock.patch.object(inbox, "diagnostico", side_effect=diagnostico),
               mock.patch.object(barrido.harness, "cargar",
                                 return_value=types.SimpleNamespace(crear=lambda _r: object())),
-              mock.patch.object(barrido.despertar, "despertar", return_value=(0, None)),
               mock.patch.object(barrido.vigilar, "ciclo"),
               mock.patch.object(barrido, "_avisar_restos", return_value=[]),
               mock.patch.object(barrido.archivar, "archive", return_value=[])):
@@ -918,7 +916,6 @@ class BarridoCheckTest(unittest.TestCase):
         with (mock.patch.object(inbox, "diagnostico", side_effect=OSError("check roto")),
               mock.patch.object(barrido.harness, "cargar",
                                 return_value=types.SimpleNamespace(crear=lambda _r: object())),
-              mock.patch.object(barrido.despertar, "despertar", return_value=(0, None)),
               mock.patch.object(barrido.vigilar, "ciclo"),
               mock.patch.object(barrido, "_avisar_restos", return_value=[]),
               mock.patch.object(barrido.archivar, "archive", return_value=[]) as archivo,
@@ -1072,7 +1069,6 @@ class BarridoEnCheckTest(unittest.TestCase):
               mock.patch.object(inbox, "diagnostico", return_value=([], [])),
               mock.patch.object(barrido.harness, "cargar",
                                 return_value=types.SimpleNamespace(crear=lambda _r: object())),
-              mock.patch.object(barrido.despertar, "despertar", return_value=(0, None)),
               mock.patch.object(barrido.vigilar, "ciclo"),
               mock.patch.object(barrido, "_avisar_restos", return_value=[]),
               mock.patch.object(barrido.archivar, "archive", return_value=[]),
@@ -1104,7 +1100,6 @@ class BarridoEnCheckTest(unittest.TestCase):
               mock.patch.object(inbox, "diagnostico", return_value=([], [])),
               mock.patch.object(barrido.harness, "cargar",
                                 return_value=types.SimpleNamespace(crear=lambda _r: object())),
-              mock.patch.object(barrido.despertar, "despertar", return_value=(0, None)),
               mock.patch.object(barrido.vigilar, "ciclo"),
               mock.patch.object(barrido, "_avisar_restos", return_value=[]),
               mock.patch.object(barrido.archivar, "archive", return_value=[]) as archivo,
@@ -1121,7 +1116,6 @@ class BarridoEnCheckTest(unittest.TestCase):
               mock.patch.object(inbox, "diagnostico", return_value=([], [])),
               mock.patch.object(barrido.harness, "cargar",
                                 return_value=types.SimpleNamespace(crear=lambda _r: object())),
-              mock.patch.object(barrido.despertar, "despertar", return_value=(0, None)),
               mock.patch.object(barrido.vigilar, "ciclo"),
               mock.patch.object(barrido, "_avisar_restos", return_value=[]),
               mock.patch.object(barrido.archivar, "archive", return_value=[]) as archivo,
