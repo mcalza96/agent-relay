@@ -10,7 +10,9 @@ from integracion import integracion, salta_en_rapido
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from dw import cierre as dw_cierre, entrega as dw_entrega, gate as dw_gate, lineas as dw_lineas, nucleo as dw_nucleo, preview as dw_preview, registro as dw_registro
+import _junit_falso  # JUnit mínimo de los gates falsos (JUNIT-OBLIGATORIO)
 import gate_cola  # noqa: E402
 import dev_worktree as dw
 import gate_cola
@@ -57,11 +59,15 @@ def _construir_base(base):
 \turl = https://github.com/owner/app.git
 \tfetch = +refs/heads/*:refs/remotes/origin/*
 ''')
-    (project / '.scrum.toml').write_text(f'gestion = "{root.parent}"\nmerge_autoriza = ["po", "tecnica"]\n')
+    (project / '.scrum.toml').write_text(
+        f'gestion = "{root.parent}"\njunit = "reports/junit.xml"\nmerge_autoriza = ["po", "tecnica"]\n'
+        'compartidos = ["scripts/dev_worktree.py", "scripts/tests/__init__.py", '
+        '"scripts/tests/integracion.py", "scripts/verificar-commit.sh", ".scrum.toml"]\n')
     (project / '.gitignore').write_text('node_modules/\n')
     install.install(project)
     gate = project / 'scripts/verificar-commit.sh'
     gate.write_text(f'''#!/bin/sh
+{_junit_falso.comando()}
 printf "%s\\n" "$1" >> "{base}/gate.log"
 test ! -e "{base}/gate-red"
 ''')
@@ -1087,6 +1093,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
                 'import unittest\nclass T(unittest.TestCase):\n    def test_ok(self): pass\n')
         with open(self.project / '.scrum.toml', 'a', encoding='utf-8') as f:
             f.write('gate = "python3 -m unittest discover -s scripts/tests"\n')
+        _junit_falso.escribir(self.project)  # el gate corre sobre el SHA: el XML viaja en el commit
         self.git('add', '.')
         self.git('commit', '-qm', 'gate por descubrimiento + modulos')
         self.git('push', '-q', 'origin', 'main')
@@ -2272,7 +2279,7 @@ class GateDescartarTest(DevWorktreeFixture, unittest.TestCase):
 
     def con_gate(self, comando):
         with open(self.project/'.scrum.toml', 'a', encoding='utf-8') as f:
-            f.write(f"gate = '{comando}'\n")
+            f.write(f"gate = '{_junit_falso.comando()}; {comando}'\n")
 
     def test_gate_declarado_verde_cierra_sin_dejar_temporal(self):
         e = self.launch(); sha = self.commit(e)

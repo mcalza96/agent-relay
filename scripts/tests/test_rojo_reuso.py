@@ -59,7 +59,11 @@ class ConjuntosCompartidosTest(unittest.TestCase):
         h = self.commit({"mio.txt": "mio\n"})
         self.git("checkout", "-q", "main")
         b1 = self.commit({"ajeno.txt": "ajeno\n", "scripts/dev_worktree.py": "x\n"})
-        m, p, tocados = dw_gate._m_p_compartidos(self.repo, self.b0, b1, self.b0, h)
+        from dw import contrato
+        compartidos = {"scripts/dev_worktree.py", "scripts/tests/__init__.py",
+                       "scripts/tests/integracion.py", "scripts/verificar-commit.sh", ".scrum.toml"}
+        with patch.object(contrato, "compartidos", return_value=compartidos):
+            m, p, tocados = dw_gate._m_p_compartidos(self.repo, self.b0, b1, self.b0, h)
         self.assertEqual(m, {"ajeno.txt", "scripts/dev_worktree.py"})
         self.assertEqual(p, {"mio.txt"})
         self.assertEqual(tocados, ["scripts/dev_worktree.py"])

@@ -743,7 +743,7 @@ def _rechazo_merge(exc: BaseException, entry, data, pr, head, root) -> None:
     if not proyecto: import proyectos; proyecto = next((r for r, d in proyectos.leer().items() if d.get("gestion") and os.path.realpath(d["gestion"]) == os.path.realpath(os.path.dirname(os.path.abspath(root)))), None)
     if not proyecto: print(f"rechazo de merge PR #{pr}: sin proyecto; no se registra la fila del gate", file=sys.stderr); return
     _registrar_gate(proyecto, dict(inicio=datetime.now().astimezone().isoformat(timespec="seconds"),
-        proyecto=os.path.basename(os.path.abspath(proyecto)), pr=(data or {}).get("pr", pr),
+        proyecto=os.path.basename(os.path.abspath(proyecto)), ticket=(entry or data or {}).get("ticket"), pr=(data or {}).get("pr", pr),
         sha=head or (data or {}).get("pr_head"), etapa="mergear", resultado="rechazo",
         motivo=motivo, detalle=detalle))
 
@@ -879,6 +879,7 @@ def descartar(root: str, request_id: str, motivo: str, db_path: str, detener: bo
     from .entrega import _sin_vivos
     if not motivo or not motivo.strip():
         raise ValueError("descartar exige --motivo no vacío")
+    gate_cola.retirar_pedido(os.path.dirname(os.path.abspath(root)), root, request_id)
     with inbox.launch_lock(root):
         try:
             entry = _entry(root, request_id)

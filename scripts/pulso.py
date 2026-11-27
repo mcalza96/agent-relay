@@ -74,6 +74,7 @@ def _rojo_sin_fix_estado(fila: dict) -> str | None:
 # --- Derivaciones (no hay campo `causa` en los registros) ---
 # Una devolución por entrega. `rojo-infra` es costo del gate, no del dev: va
 # en su propia fila del GATE y no entra en `devueltas` ni en la 1.ª pasada.
+CARGA_VIGENCIA_S = 300  # CARGA-EN-FONDO: ~2 pasadas del fondo (120 s) y margen
 CAUSA_DEV = "rojo-dev"
 CAUSA_INFRA = "rojo-infra"
 CAUSAS = (CAUSA_DEV, "sin-rojo", CAUSA_INFRA, "reemplazada")
@@ -334,6 +335,7 @@ class Pulso:
         self._primera: dict[str, tuple[float, bool]] = {}
         self._ultima_carga = None
         self._devs_vivos = 0
+        self._corriendo = 0
         self._buzones: dict[str, tuple[int, list]] = {}
         self._firma_estado = None
         self._superseded: set[str] = set()
@@ -535,6 +537,10 @@ class Pulso:
                 pedidos = gc_mod._leer(self.gestion)
             except OSError:
                 pedidos = []
+            # Enmienda 2: la cola ya leída aquí da el `suites` del proyecto.
+            # Sin lectura nueva: comparte firma y guarda con `_devs_vivos`.
+            self._corriendo = sum(1 for p in pedidos
+                                  if p.get("estado") == "corriendo")
             for p in pedidos:
                 if p.get("estado") not in ("encolado", "corriendo"):
                     continue
@@ -554,7 +560,7 @@ class Pulso:
         Sin productor devuelve solo `cubierto=False` y `registro="carga"`; el
         panel decide entonces qué campos mostrar como CIEGO.
         """
-        if self._ultima_carga is None:
+        if self._carga_vigente() is None:
             return {"cubierto": False, "registro": "carga"}
         t, ev = self._ultima_carga
         fila = {clave: valor for clave, valor in ev.items()
@@ -768,15 +774,24 @@ class Pulso:
             },
         }
 
+    def _carga_vigente(self):
+        """CARGA-EN-FONDO: una fila de carga más vieja que CARGA_VIGENCIA_S no es «ahora»: CIEGO."""
+        fila = self._ultima_carga
+        return fila if fila and fila[0] is not None and self.ahora_ts - fila[0] <= CARGA_VIGENCIA_S else None
+
     def _carga(self) -> dict:
         # `devs` sale siempre del cupo vivo (`wake_nucleo.vivos_en`); `suites`
-        # y `carga_1m` siguen viniendo del evento de carga.
+        # y `carga_1m` siguen viniendo del evento de carga para la fila AHORA.
+        # El `suites` de la fila del proyecto sale de la cola ya leída y viaja
+        # en `carga["suites_cola"]` (enmienda 2); el esquema de `ahora` sigue
+        # siendo `{carga, atascos}`.
         devs = self._devs_vivos
-        if self._ultima_carga is None:
-            return {"devs": devs, "suites": None, "carga_1m": None,
-                    "cubierto": False, "registro": "carga"}
+        if self._carga_vigente() is None:
+            return {"devs": devs, "suites": None, "suites_cola": self._corriendo,
+                    "carga_1m": None, "cubierto": False, "registro": "carga"}
         ev = self._ultima_carga[1]
         return {"devs": devs, "suites": _num(ev.get("suites")),
+                "suites_cola": self._corriendo,
                 "carga_1m": _num(ev.get("carga_1m")),
                 "cubierto": True, "registro": None}
 

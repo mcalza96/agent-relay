@@ -49,6 +49,7 @@ if _ERROR_PYTHON is not None:
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from install import install as instalar
+import roles
 import skill_al_dia
 
 __version__ = "0.1.0"
@@ -208,7 +209,7 @@ def ancla_texto(proyecto=None) -> str:
     linea = os.environ.get("PM_LINE", "").strip()
     if linea:
         return modulo.anchor(root, linea)
-    if buzon.startswith("PM-"):
+    if roles.es_pm(buzon, root):
         return modulo.anchor_pm(root, buzon)
     return modulo.anchor(root)
 

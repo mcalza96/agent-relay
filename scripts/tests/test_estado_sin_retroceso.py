@@ -164,7 +164,7 @@ class EstadoSinRetrocesoTest(unittest.TestCase):
             mock.patch.object(focus, "clase_ticket", return_value="mejora"),
             mock.patch.object(pr_watch, "pull_identity", return_value={"pr_head": HEAD}),
             mock.patch.object(dw_registro, "completar", return_value={}),
-            mock.patch.object(dw_registro, "_exigir_adapters_en_files", return_value=False),
+            mock.patch.object(dw_registro, "_cambia_matriz_harness", return_value=False),
             mock.patch.object(despliegue, "cupo", return_value=1),
             mock.patch.object(status, "_codigo_ref", side_effect=self._codigo_ref),
         ]

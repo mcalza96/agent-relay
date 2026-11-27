@@ -35,18 +35,18 @@ def _roles_de_buzon(base: str | os.PathLike | None, buzon: str) -> frozenset[str
 def politica(project: str, ui: bool = True) -> list[str]:
     """La única regla de firmas: con UI las de `merge_autoriza`, sin UI `tecnica`.
 
-    `ui` es un dato del PR (su preview real registrado), no un nombre de
+    La configuración la resuelve `roles.config` (`.agent-relay/proyecto.toml`
+    manda, `.scrum.toml` es reserva). `ui` es un dato del PR, no un nombre de
     archivo. Sin dato se asume UI (fail closed: se exigen todas).
     """
-    path = Path(project) / ".scrum.toml"
-    config = tomllib.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
     clave = "merge_autoriza" if ui else "merge_autoriza_sin_ui"
+    config = roles.config(project)["datos"]
     firmas = config.get(clave, ["po"] if ui else ["tecnica"])
     validas = _firmas()
     if (not isinstance(firmas, list) or not firmas or
             any(not isinstance(f, str) or f not in validas for f in firmas) or
             len(set(firmas)) != len(firmas)):
-        raise ValueError(f'.scrum.toml: {clave} debe ser una lista no vacía de "po" y/o "tecnica"')
+        raise ValueError(f'configuración: {clave} debe ser una lista no vacía de roles de firma')
     return firmas
 
 
@@ -100,14 +100,19 @@ def _cumple(project: str, root: str, pr: int, sha: str, ui: bool) -> bool:
     return True
 
 
+def _texto_merge_fallido(pr: int, sha: str, error: BaseException) -> str:
+    """Texto del bloqueo de merge, sin enviarlo: lo comparten las dos vías."""
+    detalle = str(error).strip().splitlines()
+    detalle = detalle[0] if detalle else "falló sin detalle"
+    return (f"[bloqueo] falló el merge automático del PR #{pr} sobre {sha[:12]} "
+            f"tras la última firma: {detalle}. La firma quedó registrada; "
+            "el merge no se completó y requiere intervención.")
+
+
 def _aviso_merge_fallido(root: str, pr: int, sha: str, error: BaseException) -> str:
     """El merge automático falló: avisa a los buzones del rol sin borrar la firma."""
     import inbox
-    detalle = str(error).strip().splitlines()
-    detalle = detalle[0] if detalle else "falló sin detalle"
-    texto = (f"[bloqueo] falló el merge automático del PR #{pr} sobre {sha[:12]} "
-             f"tras la última firma: {detalle}. La firma quedó registrada; "
-             "el merge no se completó y requiere intervención.")
+    texto = _texto_merge_fallido(pr, sha, error)
     for buzon in roles.buzones_del_rol(root):
         try:
             inbox.send(root, buzon, "mergear", texto)
@@ -175,6 +180,48 @@ def _mergear_en_proceso_nuevo(root: str, pr: int, sha: str, candados_ok: str | N
               file=sys.stderr)
         return cierre.mergear(root, None, pr, db, candados_ok=candados_ok,
                               head=sha, merge_auto=True)
+
+
+def merge_si_cumple(root: str, pr: int, sha: str, *, avisar: bool = True) -> dict | None:
+    """Único punto del merge automático: política cumplida y pedidos sobre `sha`.
+
+    Lo llaman `aprobar` (con la firma que completa la política) y
+    `registrar-pr` al completar tras el gate verde. Así firma→registro y
+    registro→firma terminan igual (MERGE-AL-REGISTRAR). Sin pedidos o sin
+    política cumplida no hace nada; si el merge falla, avisa sin borrar firmas.
+
+    `registrar-pr` pasa `avisar=False`: ya mandó el aviso «PR listo», así que
+    un fallo del merge se devuelve en el resultado sin enviar un segundo
+    mensaje al PO. El merge y su política no cambian (MERGE-AL-REGISTRAR).
+    """
+    import inbox
+    from .nucleo import receipt
+    from .registro import _pedidos_de_pr
+    pedidos = _pedidos_de_pr(root, pr)
+    if not pedidos:
+        return None
+    # Mismo origen que `aprobar`: el lanzamiento único del buzón. El recibo
+    # puede no existir en pruebas con dobles; el proyecto sí está en el log.
+    proyectos = {e["project"] for e in inbox.launch_records(root) if e.get("project")}
+    if len(proyectos) != 1:
+        return None
+    project = proyectos.pop()
+    ui = _ui_de_pr(root, pr) is not False
+    if not _cumple(project, root, pr, sha, ui):
+        return None
+    candados_ok = None
+    try:
+        datos = json.loads(receipt(root, pedidos[0]).read_text(encoding="utf-8"))
+        candados_ok = datos.get("candados_ok")
+    except (OSError, ValueError):
+        pass
+    try:
+        _mergear_en_proceso_nuevo(root, pr, sha, candados_ok)
+        return {"estado": "mergeado"}
+    except Exception as exc:
+        aviso = (_aviso_merge_fallido(root, pr, sha, exc) if avisar
+                 else _texto_merge_fallido(pr, sha, exc))
+        return {"estado": "bloqueo", "aviso": aviso}
 
 
 def _registrar_sin_preview(root: str, pr: int) -> None:
@@ -246,16 +293,12 @@ def aprobar(root: str, pr: int, sha: str, nota: str | None = None,
         archivo.write(json.dumps(fila, ensure_ascii=False) + "\n")
     # Una firma mergea si la PR ya cumple la política, aunque la complete
     # una herencia por patch-id anterior a esta firma. La guarda de entrega
-    # `delivered` impide re-mergear una PR cerrada.
+    # `delivered` impide re-mergear una PR cerrada. El bloque vive en
+    # `merge_si_cumple`, que también llama `registrar-pr` al completar.
     if _cumple(project, root, pr, sha, ui):
-        from .registro import _pedidos_de_pr
-        if _pedidos_de_pr(root, pr):
-            try:
-                _mergear_en_proceso_nuevo(root, pr, sha, candados_ok)
-                fila["merge_auto"] = {"estado": "mergeado"}
-            except Exception as exc:
-                fila["merge_auto"] = {"estado": "bloqueo",
-                                      "aviso": _aviso_merge_fallido(root, pr, sha, exc)}
+        merge_auto = merge_si_cumple(root, pr, sha)
+        if merge_auto is not None:
+            fila["merge_auto"] = merge_auto
     elif ui and not sin_preview and _cumple(project, root, pr, sha, False):
         # Firma completa sin UI pero con UI asumida (fail closed) no alcanza:
         # no se mergea y antes se salía en silencio. Avisa a los buzones

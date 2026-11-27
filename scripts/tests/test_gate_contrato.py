@@ -9,6 +9,7 @@ del núcleo por archivo: la cuenta real debe ser igual a la congelada.
 import ast
 import contextlib
 import io
+import os
 import re
 import shlex
 import shutil
@@ -31,9 +32,9 @@ FIXTURA = HERE / "fixtures" / "eco_falso"
 CASOS = {
     "completa": "test_completa",
     "resultados": "test_resultados",
-    "afectados": "test_afectados_pendiente",
-    "compartidos": "test_compartidos_pendiente",
-    "rojo": "test_rojo_pendiente",
+    "afectados": "test_afectados",
+    "compartidos": "test_compartidos",
+    "rojo": "test_rojo",
 }
 NUCLEO = (
     "scripts/dw/gate.py", "scripts/dw/rojo.py", "scripts/dw/cierre.py",
@@ -43,12 +44,20 @@ NUCLEO = (
 TOKEN = re.compile(r"unittest|pytest|PYTHONPATH|python3|\.py\b|node_modules|_FailedTest|No module named")
 
 
-def _proyecto(destino, *, con_resultados=True, sin=None):
-    """Proyecto temporal que declara el runner sh, con JUnit opcional."""
+def _proyecto(destino, *, con_resultados=True, sin=None, rojo=None,
+              entrega=None, compartidos=None):
+    """Proyecto temporal que declara el runner sh, con JUnit y rojo opcionales."""
     gate = f"sh {shlex.quote(str(FIXTURA / 'correr.sh'))} {shlex.quote(str(destino))}"
     lineas = [f"gate = \"{gate}\""]
     if con_resultados:
         lineas.append('junit = "resultados.xml"')
+    if rojo is not None:
+        lineas.append(f'rojo = "{rojo}"')
+        lineas.append('tests_glob = "*.prueba"')
+    if entrega:
+        lineas.append(f"gate_entrega = \"{entrega}\"")
+    if compartidos:
+        lineas.append("compartidos = [" + ", ".join('"%s"' % c for c in compartidos) + "]")
     if sin:
         lineas.append("[gate_sin]")
         lineas += [f'{cap} = "{motivo}"' for cap, motivo in sin.items()]
@@ -118,6 +127,59 @@ class ContratoEcoFalsoTest(unittest.TestCase):
             self._assert_resultados(junit, {"test_ejemplo_ok", "test_ejemplo_falla"},
                                     "test_ejemplo_ok", "test_ejemplo_falla")
 
+    @lento('rojo real sobre ecosistema falso: el comando declarado deja el JUnit')
+    def test_rojo(self):
+        import dw.contrato as contrato
+        with tempfile.TemporaryDirectory() as tmp:
+            runner = shlex.quote(str(FIXTURA / "correr.sh"))
+            _proyecto(tmp, rojo=f"sh {runner} {shlex.quote(tmp)} {{tests}}")
+            estado = contrato.matriz(tmp)["rojo"]
+            self.assertEqual(estado["estado"], "declarada")
+            comando = contrato.rojo(tmp)
+            self.assertIn("correr.sh", comando)
+            done = self.corre_gate(comando.replace("{tests}", ""))
+            self.assertEqual(done.returncode, 0, done.stderr)
+            junit = Path(tmp) / "resultados.xml"
+            casos = {c.get("name"): c for c in ElementTree.parse(junit).iter("testcase")}
+            self.assertEqual(set(casos), {"ejemplo_ok", "ejemplo_falla"})
+            self.assertIsNone(casos["ejemplo_ok"].find("failure"))
+            self.assertIsNotNone(casos["ejemplo_falla"].find("failure"))
+
+    @lento('afectados real: el fixture de contrato recibe GATE_BASE y GATE_HEAD')
+    def test_afectados(self):
+        import dw.contrato as contrato
+        with tempfile.TemporaryDirectory() as tmp:
+            sel = Path(tmp) / "sel.sh"
+            junit = shlex.quote(str(Path(tmp) / "resultados.xml"))
+            correr = shlex.quote(str(FIXTURA / "correr.sh"))
+            recibido = shlex.quote(str(Path(tmp) / "recibido.txt"))
+            sel.write_text(
+                '#!/bin/sh\n'
+                f'printf "%s %s" "$GATE_BASE" "$GATE_HEAD" > {recibido}\n'
+                f'JUNIT={junit} sh {correr} {shlex.quote(tmp)}\n', encoding="utf-8")
+            _proyecto(tmp, entrega=f"sh {shlex.quote(str(sel))}")
+            estado = contrato.matriz(tmp)["afectados"]
+            self.assertEqual(estado["estado"], "declarada")
+            done = self.corre_sel(str(sel))
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertEqual((Path(tmp) / "recibido.txt").read_text(), "base-123 head-456")
+
+    def corre_sel(self, ruta):
+        """Corre el selector sh del fixture (T1: el proceso vive fuera del test)."""
+        entorno = os.environ.copy()
+        entorno.update(GATE_BASE="base-123", GATE_HEAD="head-456")
+        return subprocess.run(["sh", ruta], capture_output=True, text=True,
+                              env=entorno, timeout=30)
+
+    @lento('compartidos real: el contrato lee la lista declarada en .scrum.toml')
+    def test_compartidos(self):
+        import dw.contrato as contrato
+        with tempfile.TemporaryDirectory() as tmp:
+            _proyecto(tmp, compartidos=["config.txt"])
+            estado = contrato.matriz(tmp)["compartidos"]
+            self.assertEqual(estado["estado"], "declarada")
+            self.assertEqual(contrato.compartidos(tmp), {"config.txt"})
+
 
 class ContratoPendienteTest(unittest.TestCase):
     """Las tres capacidades sin entregar: estado y ticket, sin fingir soporte."""
@@ -127,14 +189,6 @@ class ContratoPendienteTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             _proyecto(tmp, con_resultados=False)
             return contrato.matriz(tmp)[capacidad]
-
-    def test_afectados_pendiente(self):
-        self.assertEqual(self._estado("afectados"),
-                         {"estado": "pendiente", "ticket": "GATE-FAIL-FAST"})
-
-    def test_compartidos_pendiente(self):
-        self.assertEqual(self._estado("compartidos"),
-                         {"estado": "pendiente", "ticket": "GATE-FAIL-FAST"})
 
     def test_rojo_pendiente(self):
         self.assertEqual(self._estado("rojo"),

@@ -1,8 +1,8 @@
 """GATE-ROJO-CON-CAUSA: un rojo del gate siempre deja su causa legible.
 
 Candados (dobles, sin suite real):
-- dos suites empatadas en N con resumen distinto → `tests: null` y
-  `motivo: conteo-ambiguo` (leído del JUnit, no del par «Ran N»);
+- dos suites empatadas en N con resumen distinto → se cuentan sus casos
+  (VEREDICTO-UN-JUEZ: el JUnit no es ambiguo, cada testcase cuenta una vez);
 - una principal verde con fallos anidados en la salida conserva su conteo;
 - el rojo guarda la salida COMPLETA en gate-logs/<sha12>.log.
 """
@@ -80,17 +80,16 @@ class GateRojoConCausaTest(unittest.TestCase):
             dw_gate.gate(self.proyecto, "SHA", ticket="T-1", pr=7)
         return self.filas[-1]
 
-    def test_doble_ambiguo_no_da_conteo(self):
-        resumen, avisos = self.conjunto(AMBIGUO, "amb.xml")
-        self.assertIsNone(resumen)
-        self.assertEqual(avisos, ["conteo-ambiguo"])
+    def test_suites_empatadas_cuentan_sus_casos(self):
+        resumen, _ = self.conjunto(AMBIGUO, "amb.xml")
+        self.assertEqual(fallos.conteo(resumen), {"corridos": 2, "fallidos": 1,
+                                                 "errores": 0, "saltados": 0})
 
     def test_doble_ambiguo_deja_motivo_y_log_en_fila(self):
         fila = self._corre_rojo("Ran 5 tests in 0.1s\n\nOK\nRan 5 tests in 0.2s\n\nFAILED (failures=1)\n",
                                 AMBIGUO, "amb.xml")
-        self.assertIsNone(fila["tests"])
-        self.assertIsNone(fila["fallos"])  # sin lectura única no se nombra ningún test
-        self.assertEqual(fila["motivo"], "conteo-ambiguo")
+        self.assertEqual(fila["tests"], {"corridos": 2, "fallidos": 1, "errores": 0, "saltados": 0})
+        self.assertEqual(fila["fallos"], ["b"])  # el rojo nombra su fallo
         ruta = Path(fila["log"])
         self.assertEqual(ruta.name, "TIP.log")
         self.assertIn("Ran 5 tests", ruta.read_text(encoding="utf-8"))

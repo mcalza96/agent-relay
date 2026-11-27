@@ -1,9 +1,8 @@
-#!/usr/bin/env python3
 """Rojo-sin-fix reutilizable (ROJO-REUSO): veredicto cacheado que vale aunque
 main haya avanzado sin tocar el PR, y un registro a la vez por head.
 
-Extraído de `dw/gate.py` (mismo patrón que `dw/fallos.py` en GATE-FALLOS):
-`gate.py` re-exporta estos nombres, así que `dw_gate._x` sigue resolviendo.
+Extraído de dw/gate (mismo patrón que dw/fallos en GATE-FALLOS):
+gate re-exporta estos nombres, así que `dw_gate._x` sigue resolviendo.
 Este módulo solo importa stdlib arriba; todo lo de `gate` se accede perezoso
 vía `_puerta()` para no crear un ciclo y para que los dobles que parchean
 `dw_gate.*` sigan viendo las llamadas.
@@ -14,8 +13,6 @@ import fnmatch
 import json
 import os
 import re
-import shlex
-import shutil
 import sys
 import time
 from datetime import datetime, timedelta
@@ -23,7 +20,7 @@ from pathlib import Path
 
 
 def _puerta():
-    """El módulo `dw/gate.py`, ya cargado a la hora de correr."""
+    """El módulo dw/gate, ya cargado a la hora de correr."""
     from . import gate
     return gate
 
@@ -36,14 +33,17 @@ def _m_p_compartidos(project: str, m_desde: str, m_hasta: str,
     los suyos; tocados = COMPARTIDOS ∩ (M ∪ P), ordenados. La llaman los dos:
     `_via_sin_regate` exige además que tocados esté vacío; el reúso del
     rojo-sin-fix ignora ese tercer conjunto (el rojo acotado no lee la
-    config del gate: corre `python3 -m unittest` directo).
+    config del gate: corre el comando del contrato).
     """
+    from . import contrato
     _g = _puerta()
     m = {l for l in _g.git(project, "diff", "--name-only", "--no-renames", m_desde, m_hasta).splitlines()
          if l.strip()}
     p = {l for l in _g.git(project, "diff", "--name-only", "--no-renames", p_desde, p_hasta).splitlines()
          if l.strip()}
-    return m, p, sorted((m | p) & _g.COMPARTIDOS)
+    globs = contrato.compartidos(project)
+    return m, p, sorted(f for f in (m | p)
+                        if any(fnmatch.fnmatchcase(f, g) for g in globs))
 
 
 def _candado_rojo_ruta(project: str, head: str) -> str:
@@ -228,130 +228,65 @@ def _responde_cache_rojo(project: str, base: str, head: str, *, ticket: str | No
     return False, None
 
 
-# ROJO-IMPORT (dueño 2026-11-21): un test que no carga sobre la base no es
-# rojo. La corrida acotada usa el mismo directorio de descubrimiento que la
-# suite completa (stems + PYTHONPATH=dirdesc, igual que el gate incremental);
-# y un error de carga (`_FailedTest` / ImportError al importar el módulo)
-# rechaza con «el test no carga sobre la base: <error>», salvo que el módulo
-# ausente sea justo lo que agrega el PR (rojo legítimo, y lo dice).
-_AUSENTE_RE = re.compile(r"No module named '([\w.]+)'")
-_NOMBRE_RE = re.compile(r"cannot import name '([\w.]+)' from '([\w.]+)'")
+# ROJO-POR-CONTRATO: un test que no carga no detecta nada. El veredicto sale
+# del JUnit (solo `error`, ningún `failure`) y la regla de carga compara nombres
+# de archivo del mensaje con los que el PR agrega, sin mirar el lenguaje.
 
 
-def _seleccion_tests(project: str, rutas: list) -> tuple:
-    """(tests, plantilla): con `rojo`, los que matcheen `tests_glob`; sin él, los de hoy.
-
-    Sin la clave rige el comando por defecto y se devuelven
-    módulos punteados: agent-relay no cambia. Con `rojo` se entregan rutas de
-    archivo, sin mirar el lenguaje, para superponerlas y pasarlas al comando.
-    """
-    import gestion
-    # Un proceso puede traer un `gestion` viejo sin los lectores nuevos y los
-    # fixtures usan stubs sin ellos: sin lector rige el default de hoy.
-    lector = getattr(gestion, "rojo", None)
-    plantilla = lector(project) if lector is not None else None
-    if plantilla is None:
-        return sorted(p[:-3].replace("/", ".") for p in rutas if p.endswith(".py")), None
-    lector_glob = getattr(gestion, "tests_glob", None)
-    valor_glob = lector_glob(project) if lector_glob is not None else None
-    globs = (valor_glob or "scripts/tests/test_*.py").split(",")
-    patrones = [g.strip() for g in globs if g.strip()]
-    return sorted(p for p in rutas if any(fnmatch.fnmatch(p, g) for g in patrones)), plantilla
+def _error_de_carga(salida: str) -> bool:
+    """¿La salida huele a «no carga» y no a fallo de aserción? (default sin JUnit)."""
+    texto = (salida or "").lower()
+    return "error" in texto and "fail:" not in texto
 
 
-def _argv_rojo(project: str, rutas: list) -> tuple:
-    """(comando, extra_env, corridos): la acotada con el dirdesc de la suite.
+def _mensaje_carga(salida: str) -> str:
+    """La línea de error para el rechazo «el test no carga sobre la base: <mensaje>»."""
+    lineas = [l.strip() for l in (salida or "").splitlines() if l.strip()]
+    con_error = [l for l in lineas if "error" in l.lower()
+                 and not l.startswith(("FAILED", "Ran ", "OK"))]
+    if con_error:
+        return con_error[-1]
+    utiles = [l for l in lineas if not l.startswith("JUnit:")]
+    return utiles[-1] if utiles else "el test no carga"
 
-    Si el gate es discovery reescribible y todas las rutas del PR cuelgan
-    directo del dirdesc, corre sus stems con la ruta del dirdesc (lo que
-    carga en la completa carga en la acotada); si no, cae al punteado desde
-    la raíz, como antes. Con `rojo` en la config, la plantilla manda.
-    """
+
+def _archivos_del_pr(project: str, base: str, head: str) -> list:
+    """Nombres de archivo (sin directorio) que el PR agrega o modifica."""
     _g = _puerta()
-    import gestion
-    modulos, plantilla = _seleccion_tests(project, rutas)
-    if plantilla is not None:
-        prueba = " ".join(shlex.quote(m) for m in modulos)
-        if "{tests}" in plantilla:
-            return plantilla.replace("{tests}", prueba), None, modulos
-        return plantilla + (" " + prueba if prueba else ""), None, modulos
-    comando_gate = gestion.gate(project)
-    forma = _g._forma_descubrimiento(comando_gate)
-    if forma is not None:
-        dirdesc = forma[2]
-        pref = "" if dirdesc in (".", "./") else dirdesc.rstrip("/") + "/"
-        pys = [r for r in rutas if r.endswith(".py")]
-        if pys and all(r.startswith(pref) and "/" not in r[len(pref):] for r in pys):
-            stems = sorted(Path(r).stem for r in pys)
-            reescrito = _g._comando_incremental(comando_gate, stems)
-            if reescrito is not None:
-                argv, dd = reescrito
-                anterior = os.environ.get("PYTHONPATH")
-                partes = [p for p in (anterior or "").split(os.pathsep) if p and p != dd]
-                extra = {"PYTHONPATH": os.pathsep.join([dd] + partes)}
-                return shlex.join(argv), extra, stems
-    return "python3 -m unittest " + " ".join(modulos), None, modulos
-
-
-def _es_solo_carga(salida: str, resumen: dict | None) -> bool:
-    """True si la corrida no cargó módulos y ningún test falló de verdad.
-
-    Los nombres de fallos salen del JUnit leído por ellector único.
-    """
-    _g = _puerta()
-    if "_FailedTest" not in (salida or ""):
-        return False
-    fallos = (resumen or {}).get("nombres") or []
-    if not fallos:
-        # Sin `junit` declarado, el rojo acotado sigue leyendo los encabezados
-        # del propio log para no confundir una aserción con un error de carga.
-        fallos = re.findall(r"^(?:FAIL|ERROR): .+$", salida or "", re.MULTILINE)
-    if not fallos:
-        return True
-    return all("_FailedTest" in f for f in fallos)
-
-
-def _linea_error_carga(salida: str) -> str:
-    """La línea del error de carga para el rechazo (el test no carga sobre la base: <error>)."""
-    texto = salida or ""
-    for patron in (_AUSENTE_RE, _NOMBRE_RE):
-        hallado = patron.search(texto)
-        if hallado:
-            return hallado.group(0)
-    for linea in reversed(texto.splitlines()):
-        s = linea.strip()
-        if re.fullmatch(r"\w*(Error|Exception)(:.*)?", s):
-            return s
-    return "el módulo de test no se pudo importar"
-
-
-def _carga_del_pr(project: str, base: str, head: str, salida: str) -> list:
-    """Módulos ausentes que el PR agrega, o [] (el carve-out del rojo legítimo).
-
-    Sin el fix el test no puede cargar lo que el propio PR agrega: eso sí
-    detecta el cambio. Cualquier otro ausente es un test roto, no un rojo.
-    """
-    _g = _puerta()
-    ausentes = {m.group(1).split(".")[0] for m in _AUSENTE_RE.finditer(salida or "")}
-    # Ambos grupos: el 1 es el submódulo importado (lo que agrega el PR), el 2 el paquete.
-    ausentes |= {n.split(".")[-1] for m in _NOMBRE_RE.finditer(salida or "")
-                 for n in m.groups()}
-    if not ausentes:
-        return []
     try:
         diff = _g.git(project, "diff", "--name-only", "--no-renames",
                       "--diff-filter=AM", f"{base}...{head}").splitlines()
     except ValueError:
         return []
-    agregados = {Path(l.strip()).stem for l in diff if l.strip().endswith(".py")}
-    return sorted(ausentes & agregados)
+    return [Path(l.strip()).name for l in diff if l.strip()]
+
+
+def _error_del_pr(project: str, base: str, head: str, mensaje: str) -> list:
+    """Archivos que el mensaje nombra y el PR agrega: rojo legítimo sin el fix.
+
+    Compara nombres de archivo, sin mirar el lenguaje: ni regex de módulos ni
+    extensiones privativas. Solo cuentan los nombres entre comillas del mensaje
+    (lo que el runner nombra), para que una palabra común no calce con un test.
+    """
+    citados = set(re.findall(r"['\"]([^'\"]+)['\"]", mensaje or ""))
+    nombrados = {Path(c).name for c in citados} | {Path(c).stem for c in citados}
+    return sorted(n for n in _archivos_del_pr(project, base, head)
+                  if n in nombrados or Path(n).stem in nombrados)
+
+
+def _carga_legitima(project: str, base: str, head: str, mensaje: str) -> list:
+    propios = _error_del_pr(project, base, head, mensaje)
+    if propios:
+        sys.stdout.write(f"[rojo-sin-fix] el test importa {', '.join(repr(m) for m in propios)}, "
+                         "que agrega el PR: sin el fix no carga (rojo legítimo)\n")
+    return propios
 
 
 def _correr_rojo_sin_fix(project: str, base: str, head: str, *, ticket: str | None = None,
                          pr: int | None = None, sin_rojo: str | None = None) -> str | None:
     """Corre el rojo acotado para (base, head): el llamador ya tomó el candado del head.
 
-    Movido de `gate.py` sin cambiar la lógica: solo corre bajo el candado y
+    Movido de dw/gate sin cambiar la lógica: solo corre bajo el candado y
     con doble chequeo de caché, así que cada par corre una sola vez. Cada fila
     nueva trae `base`, `head` y `cache` None (se corrió de verdad).
     """
@@ -366,83 +301,89 @@ def _correr_rojo_sin_fix(project: str, base: str, head: str, *, ticket: str | No
         _g._cachear_rojo(project, base, head, "excepcion", motivo)
         return motivo
     rutas = _g._tests_del_pr(project, base, head)
-    modulos = _g._modulos_de_rutas(project, rutas)
-    if not modulos:
+    if not rutas:
         if _g._solo_prosa(project, base, head): return None  # ROJO-PROSA: solo prosa, no corre el rojo
         raise ValueError(
             "rojo sin el fix: el PR no agrega ni modifica tests ejecutables sobre la base. "
             "Agrega al menos un test que falle sin el fix, o declara la excepción de refactor "
             'sin cambio de comportamiento con --sin-rojo "<motivo>" en registrar-pr; no se registra')
-    if shutil.which("python3") is None:
-        raise ValueError("rojo sin el fix: sin python3 no se pueden correr los tests del PR; no se registra")
-    comando, extra, corridos = _argv_rojo(project, rutas)
+    from . import contrato
+    declarado = contrato.rojo(project) is not None
+    comando, extra, corridos = contrato.comando_rojo(project, rutas)
+    if comando is None:
+        return None  # renuncia en [gate_sin]: no corre el rojo (punto 4)
     muestra = ", ".join(corridos[:3]) + (" …" if len(corridos) > 3 else "")
 
-    # ROJO-SIN-FIX-GENERICO: con `rojo` se superponen los tests elegidos, sin
-    # mirar el lenguaje; sin la clave se conserva la superposición de hoy.
-    import gestion
-    lector = getattr(gestion, "rojo", None)
-    generico = lector is not None and lector(project) is not None
-    a_superponer = corridos if generico else [r for r in rutas if r.endswith(".py")]
+    def fila(resultado, motivo=None):
+        _g._fila_rojo(project, ticket, pr, inicio, carga, time.monotonic() - t0, resultado, motivo,
+                      base=base, head=head, cache=None)
+
+    def detecta():
+        fila("rojo")
+        _g._cachear_rojo(project, base, head, "detecta")
+        return None
+
+    def rechaza_vacio():
+        fila("vacia")
+        raise ValueError(
+            "rojo sin el fix: la corrida acotada sobre la base no corrió ningún test "
+            f"(código {codigo}) sobre ({muestra}): el candado pasaría sin haber probado nada. "
+            "Agrega un test que detecte el cambio, o declara la excepción con "
+            '--sin-rojo "<motivo>" en registrar-pr; no se registra')
+
+    def rechaza_carga(mensaje):
+        fila("carga", mensaje)
+        raise ValueError(f"rojo sin el fix: el test no carga sobre la base: {mensaje}. "
+                         "Arregla la carga del test (un test que no carga no prueba nada); "
+                         "no se registra")
+
+    def rechaza_pasa():
+        fila("ok")
+        raise ValueError(f"rojo sin el fix: los tests del PR pasan sobre la base ({muestra}). "
+                         "Ningún test detecta el cambio: agrega uno que falle sin él, o declara "
+                         'la excepción con --sin-rojo "<motivo>" en registrar-pr; no se registra')
 
     def superponer(directorio: str) -> None:
-        for ruta in a_superponer:
+        for ruta in rutas:
             destino = Path(directorio, ruta)
             destino.parent.mkdir(parents=True, exist_ok=True)
             destino.write_text(_g.git(project, "show", f"{head}:{ruta}"))
 
     try:
-        # QTEST-4 en el rojo acotado (fusión con main): la salida se captura
-        # para detectar la suite vacía; un 0 tests con código 0 es un pase
-        # vacuo, no un rojo confirmado.
         codigo, salida, politica = _g._tres(_g._correr_en_temporal(
             project, base, comando, superponer, extra_env=extra,
             despues=lambda temporal: _g._resumen_junit(project, temporal)))
         if salida:
             sys.stdout.write(salida)
     except _g.TopeExcedido:
-        _g._fila_rojo(project, ticket, pr, inicio, carga, time.monotonic() - t0, "tope",
-                      base=base, head=head, cache=None)
+        fila("tope")
         raise ValueError("rojo sin el fix: la corrida acotada excedió el tope; no prueba nada "
                          "y no se registra") from None
+
     resumen = politica[0] if politica else None
-    # Sin capacidad `resultados`, el rojo acotado sigue juzgando por la salida.
-    vacia = (_g._suite_vacia(project, resumen) if resumen is not None
-             else codigo == 5 or "Ran 0 tests" in (salida or ""))
-    if vacia:
-        _g._fila_rojo(project, ticket, pr, inicio, carga, time.monotonic() - t0, "vacia",
-                      base=base, head=head, cache=None)
-        raise ValueError(
-            "rojo sin el fix: la corrida acotada sobre la base no corrió ningún test "
-            f"(código {codigo}) sobre ({muestra}): el candado pasaría sin haber probado nada. "
-            "Agrega un test que detecte el cambio, o declara la excepción con "
-            '--sin-rojo "<motivo>" en registrar-pr; no se registra')
-    if codigo != 0 and _es_solo_carga(salida, resumen):
-        # ROJO-IMPORT: un test que no carga no detecta nada. Salvo que lo
-        # ausente sea justo lo que agrega el PR: sin el fix no puede cargar
-        # (rojo legítimo, y lo dice).
-        propios = _carga_del_pr(project, base, head, salida)
-        if propios:
-            sys.stdout.write(f"[rojo-sin-fix] el test importa {', '.join(repr(m) for m in propios)}, "
-                             "que agrega el PR: sin el fix no carga (rojo legítimo)\n")
-            _g._fila_rojo(project, ticket, pr, inicio, carga, time.monotonic() - t0, "rojo",
-                          base=base, head=head, cache=None)
-            _g._cachear_rojo(project, base, head, "detecta")
-            return None
-        error = _linea_error_carga(salida)
-        _g._fila_rojo(project, ticket, pr, inicio, carga, time.monotonic() - t0, "carga", error,
-                      base=base, head=head, cache=None)
-        raise ValueError(f"rojo sin el fix: el test no carga sobre la base: {error}. "
-                         "Arregla la carga del test (un test que no carga no prueba nada); "
-                         "no se registra")
-    _g._fila_rojo(project, ticket, pr, inicio, carga, time.monotonic() - t0, "ok" if codigo == 0 else "rojo",
-                  base=base, head=head, cache=None)
-    if codigo != 0:
-        _g._cachear_rojo(project, base, head, "detecta")
-        return None
-    raise ValueError(f"rojo sin el fix: los tests del PR pasan sobre la base ({muestra}). "
-                     "Ningún test detecta el cambio: agrega uno que falle sin él, o declara "
-                     'la excepción con --sin-rojo "<motivo>" en registrar-pr; no se registra')
+    if declarado and resumen is not None:
+        # Veredicto por JUnit: 0 tests rechaza sea cual sea el código de salida.
+        if resumen.get("tests", 0) == 0:
+            rechaza_vacio()
+        if resumen.get("fallidos", 0) > 0:
+            return detecta()
+        if resumen.get("errores", 0) > 0:
+            mensaje = _mensaje_carga(salida)
+            if _carga_legitima(project, base, head, mensaje):
+                return detecta()
+            rechaza_carga(mensaje)
+        return rechaza_pasa()
+    # Punto 4: sin `rojo` declarado sigue el default de hoy hasta GATE-NUCLEO.
+    if codigo == 5 or "Ran 0 tests" in (salida or ""):
+        rechaza_vacio()
+    if codigo != 0 and _error_de_carga(salida):
+        mensaje = _mensaje_carga(salida)
+        if _carga_legitima(project, base, head, mensaje):
+            return detecta()
+        rechaza_carga(mensaje)
+    if codigo == 0:
+        rechaza_pasa()
+    return detecta()
 
 
 def _intervalo_gate(fila: dict):
@@ -467,7 +408,7 @@ def _cruza_completa_pre_fix(fila: dict) -> bool:
     """¿Fila completa sin `salida_por_hilo` que cruza otra completa?
 
     Lee gates.jsonl (ruta que la fila conoce); nunca lo reescribe. La propia
-    corrida se excluye por sha + inicio. Extraído de gate.py como el resto de
+    corrida se excluye por sha + inicio. Extraído de gate como el resto de
     este módulo; `GATES` se toma perezoso para no crear ciclo de import.
     """
     if fila.get("salida_por_hilo") or fila.get("modo") != "completa":

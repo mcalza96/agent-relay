@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Candados FONDO-SUB10: decidir no hacer nada cuesta < 10 ms y no lanza nada.
 
-1. Rojo sin el fix: un buzón con no-leídos YA anunciados a esa sesión no
-   lanza proceso ni escribe la marca (doble de `spawn` en `inbox.js`).
-2. JS y Python dan la misma decisión sobre la misma tabla de casos.
+1-2. `debe_despertar`: un buzón con no-leídos YA anunciados a esa sesión no
+   es trabajo; la tabla de casos fija la regla (el espejo JS se borró con
+   DESPERTAR-POR-EVENTO).
 3. `_decisiones_pendientes` con 3.000 mensajes y 100 bloqueos hace un número
    de búsquedas lineal en mensajes (contador en el doble), no 300.000.
 4. `_conteo_wakes` con un log de 100.000 líneas y un corte de 1 h lee solo
@@ -14,11 +14,8 @@ import datetime
 import json
 import os
 import re
-import shutil
-import subprocess
 import sys
 import tempfile
-import unicodedata
 import unittest
 from unittest import mock
 
@@ -27,13 +24,8 @@ sys.path.insert(0, os.path.join(HERE, ".."))
 
 import despertar  # noqa: E402
 import inbox  # noqa: E402
-from integracion import integracion  # noqa: E402
 
-RAIZ = os.path.dirname(os.path.dirname(HERE))
-INBOX_JS = os.path.join(RAIZ, "adapters", "opencode", "inbox.js")
-TIENE_NODE = shutil.which("node") is not None
 UTC = datetime.timezone.utc
-FILA_NO_LEIDA = re.compile(r"^\|\s*(M-\d+)\s*\|.*\|\s*unread\s*\|\s*$")
 
 
 class Base(unittest.TestCase):
@@ -67,66 +59,22 @@ class Base(unittest.TestCase):
             f.write(f"{stamp} {buzon} woke {sid} for {' '.join(ids)}\n")
 
 
-def _debe_despertar_js(root, nombre):
-    """Espejo en Python del `debeDespertar` de inbox.js, paso a paso.
-
-    Si el JS cambia, este espejo se actualiza con él y el test de coincidencia
-    vuelve a fijar que ambas reglas dan lo mismo.
-    """
-    plano = "".join(c for c in unicodedata.normalize("NFD", nombre)
-                    if unicodedata.category(c) != "Mn")
-    try:
-        with open(os.path.join(root, ".pm-sessions.json"), encoding="utf-8") as f:
-            reg = json.load(f)
-    except (OSError, ValueError):
-        return False
-    e = reg.get(plano) if isinstance(reg, dict) else None
-    sid = e if isinstance(e, str) else (e.get("id") if isinstance(e, dict) else None)
-    if not sid:
-        return False
-    try:
-        with open(os.path.join(root, f"{plano}.md"), encoding="utf-8") as f:
-            texto = f.read()
-    except OSError:
-        return False
-    ids = [m.group(1) for linea in texto.split("\n")
-           if (m := FILA_NO_LEIDA.match(linea))]
-    if not ids:
-        return False
-    anunciados = set()
-    try:
-        with open(os.path.join(root, ".wakes.log"), "rb") as f:
-            size = os.fstat(f.fileno()).st_size
-            f.seek(max(0, size - 128 * 1024))
-            crudas = f.read().decode("utf-8", "replace").splitlines()
-        for cruda in crudas:
-            p = cruda.split()
-            if (len(p) >= 8 and p[3] == plano and p[4] == "woke"
-                    and p[5] == sid and p[6] == "for"):
-                anunciados.update(p[7:])
-    except OSError:
-        pass
-    return any(i not in anunciados for i in ids)
-
-
 class ReglaUnicaTest(Base):
-    """Candado 1 y 2: la regla es la misma en JS y Python, y ya-anunciados no hace nada."""
+    """Candado 1 y 2: ya-anunciados no hace nada; la tabla fija la regla."""
 
     def test_ya_anunciado_no_despierta(self):
         self.registra("PM-a", "ses-a")
         self.escribe_md("PM-a", ["M-1"])
         self.escribe_wake("PM-a", "ses-a", ["M-1"])
         self.assertFalse(despertar.debe_despertar(self.root, "PM-a"))
-        self.assertFalse(_debe_despertar_js(self.root, "PM-a"))
 
     def test_nuevo_no_leido_si_despierta(self):
         self.registra("PM-a", "ses-a")
         self.escribe_md("PM-a", ["M-1", "M-2"])
         self.escribe_wake("PM-a", "ses-a", ["M-1"])
         self.assertTrue(despertar.debe_despertar(self.root, "PM-a"))
-        self.assertTrue(_debe_despertar_js(self.root, "PM-a"))
 
-    def test_js_y_python_coinciden_en_la_tabla(self):
+    def test_tabla_de_casos(self):
         casos = []
         self.escribe_md("PM-nadie", ["M-1"])  # sin sesión
         casos.append("PM-nadie")
@@ -150,96 +98,9 @@ class ReglaUnicaTest(Base):
         casos.append("PM-mixto")
         self.registra("PM-fantasma", "ses-fantasma")  # sesión sin .md
         casos.append("PM-fantasma")
-        for buzon in casos:
-            with self.subTest(buzon=buzon):
-                self.assertEqual(despertar.debe_despertar(self.root, buzon),
-                                 _debe_despertar_js(self.root, buzon),
-                                 f"JS y Python discrepan en {buzon}")
-
-
-@integracion  # lanza node real con el doble de spawn (protocolo-tests)
-@unittest.skipUnless(TIENE_NODE, "sin node: no se prueba el doble de spawn")
-class PluginNoLanzaTest(Base):
-    """Candado 1 (rojo sin el fix): el caso sin trabajo no marca ni lanza."""
-
-    def setUp(self):
-        super().setUp()
-        self.ges = os.path.dirname(self.root)  # root() = <ges>/inbox en el JS
-        self._viejo = os.environ.get("GESTION")
-        os.environ["GESTION"] = self.ges
-        self.addCleanup(self._restaurar)
-
-    def _restaurar(self):
-        if self._viejo is None:
-            os.environ.pop("GESTION", None)
-        else:
-            os.environ["GESTION"] = self._viejo
-
-    def _modulo_doblado(self, nombre):
-        from pathlib import Path
-        with open(INBOX_JS, encoding="utf-8") as f:
-            src = f.read()
-        doble = (
-            'import { execFileSync } from "node:child_process";\n'
-            'const spawn = (...a) => { (globalThis.__spawns ||= []).push(a); '
-            'return { unref() {} }; };'
-        )
-        self.assertIn('import { execFileSync, spawn } from "node:child_process";', src)
-        src = src.replace('import { execFileSync, spawn } from "node:child_process";', doble)
-        src = src.replace('from "../lib/gestion.js"',
-                          "from %r" % Path(os.path.realpath(os.path.join(
-                              HERE, "../../adapters/lib/gestion.js"))).as_uri())
-        src = src.replace('from "../lib/relay.js"',
-                          "from %r" % Path(os.path.realpath(os.path.join(
-                              HERE, "../../adapters/lib/relay.js"))).as_uri())
-        self.assertIn('return {\n  id: "scrum-kanban-agents.inbox",', src)
-        src = src.replace('return {\n  id: "scrum-kanban-agents.inbox",',
-                          'return {\n  wake,\n  id: "scrum-kanban-agents.inbox",')
-        # Reloj inyectado SOLO en la copia: el debounce de 2 s de producción
-        # se vuelve parámetro. La regla (debeDespertar/marcarCorreo) no cambia.
-        self.assertIn("  }, 2000));", src)
-        src = src.replace("  }, 2000));",
-                          "  }, globalThis.__WAKE_DEBOUNCE_MS ?? 2000));")
-        # Evento: la copia avisa cuando el callback terminó, sin dormir 2,2 s.
-        self.assertIn("timers.delete(m[1]);", src)
-        src = src.replace("timers.delete(m[1]);",
-                          "timers.delete(m[1]); globalThis.__wakeListo = true;")
-        ruta = os.path.join(self.tmp.name, nombre)
-        with open(ruta, "w", encoding="utf-8") as f:
-            f.write(src)
-        return ruta
-
-    def _correr(self, modulo, buzon):
-        script = (
-            "globalThis.__WAKE_DEBOUNCE_MS = 0;\n"
-            "const m = await import(%r);\n"
-            "m.default.wake(%r);\n"
-            "const fin = Date.now() + 500;\n"
-            "while (!globalThis.__wakeListo && Date.now() < fin) "
-            "await new Promise(r => setTimeout(r, 1));\n"
-            "if (!globalThis.__wakeListo) { console.error('wake no corrio en el tope de 500 ms'); process.exit(2); }\n"
-            "console.log(JSON.stringify({ spawns: (globalThis.__spawns || []).length }));\n"
-        ) % (modulo, buzon + ".md")
-        done = subprocess.run(["node", "--input-type=module", "-e", script],
-                              capture_output=True, text=True, timeout=30)
-        self.assertEqual(done.returncode, 0, done.stderr)
-        return json.loads(done.stdout)
-
-    def test_ya_anunciado_no_marca_ni_lanza(self):
-        self.registra("PM-a", "ses-a")
-        self.escribe_md("PM-a", ["M-1"])
-        self.escribe_wake("PM-a", "ses-a", ["M-1"])
-        self.assertEqual(self._correr(self._modulo_doblado("ya.mjs"), "PM-a"),
-                         {"spawns": 0})
-        self.assertFalse(os.path.exists(os.path.join(self.root, ".correo-PM-a")))
-
-    def test_no_leido_nuevo_si_marca_sin_lanzar(self):
-        self.registra("PM-a", "ses-a")
-        self.escribe_md("PM-a", ["M-1", "M-2"])
-        self.escribe_wake("PM-a", "ses-a", ["M-1"])
-        self.assertEqual(self._correr(self._modulo_doblado("nuevo.mjs"), "PM-a"),
-                         {"spawns": 0})
-        self.assertTrue(os.path.exists(os.path.join(self.root, ".correo-PM-a")))
+        esperado = {"PM-nadie": False, "PM-nuevo": True, "PM-leido": False, "PM-ya": False,
+                    "PM-otra": True, "PM-mixto": True, "PM-fantasma": False}
+        self.assertEqual({b: despertar.debe_despertar(self.root, b) for b in casos}, esperado)
 
 
 class PatronContado:

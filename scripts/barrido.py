@@ -1,12 +1,9 @@
 #!/usr/bin/env python3
-"""Barrido periódico del núcleo: despierta buzones y ejecuta vigilancia.
+"""Barrido periódico del núcleo: vigilancia, archivo y check.
 
-El despertar lo decide el núcleo una sola vez por buzón (`despertar.despertar`):
-mismo bucle, candado por buzón, dedup de anunciados y espera ante ocupada. Así
-el kick de `inbox send` y esta pasada comparten las líneas `woke` del log y no
-envían dos veces. El adapter solo aporta sus pasos propios (reap, pty):
-`wake.sweep` no se llama desde aquí porque volvería a despertar. Con
-`inbox/.pausa` con dueño, solo se despierta a ese PM y al PO.
+No despierta buzones: el despertar lo lanza `inbox.send` en su propio proceso
+(DESPERTAR-POR-EVENTO, `despertar.esperar_y_despertar`). El adapter solo aporta
+sus pasos propios (reap, pty).
 """
 from __future__ import annotations
 
@@ -22,7 +19,6 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import archivar
-import despertar
 import costo_fondo
 import gestion
 import harness
@@ -30,6 +26,7 @@ import inbox
 import pm_sessions
 import proyectos
 import roles
+import servicio_fresco
 import skill_al_dia
 import vigilar
 import wake_nucleo
@@ -40,12 +37,6 @@ import wake_nucleo
 LINEA_ABANDONADA_DIAS = 3
 
 _RESTOS_AVISO = ".barrido-restos"
-
-# FONDO-UNICO f3: el plugin deja `<buzon>/.correo-<PM>` («hay correo en <buzón>»)
-# en vez de lanzar un Python por escritura. Prefijo único, sin carpeta nueva:
-# un archivo directo en el buzón no dispara el watcher del plugin (filtro *.md).
-MARCA_CORREO = ".correo-"
-
 
 # --- VIGIA-MEMORIA (decision del dueno 18:4x): UNA muestra por pasada -------
 # El hilo lo abre y lo cierra `gate_cola.drenar`; aqui solo vive la muestra:
@@ -257,14 +248,10 @@ def _ya_registrado(path: str, ahora: datetime.datetime) -> bool:
 
 def muestrear(gestion: str, *, filas=None, activos=None, matar=None, ahora=None,
               avisar=None) -> list[dict]:
-    """Una pasada del vigia: corta el grupo desbocado de un pedido vivo.
-
-    El tope es `umbrales.vigia_huella_mb` (2048) y el `cwd` del lider debe caer
-    dentro del `directory` de un pedido vivo (`wake_nucleo.vivos_en`). El grupo del
-    propio proceso, `serve`, el daemon pty, PM/PO y los lideres fuera de un
-    worktree vivo quedan intactos. Una fila por corte en `.sesiones/vigia.jsonl`
-    (append, dedup de 60 s) y un `[aviso]` al PM. Los dobles son el candado.
-    """
+    """Una pasada del vigia: corta el grupo desbocado de un pedido vivo si pasa
+    `umbrales.vigia_huella_mb` y su cwd está en un worktree vivo. Intactos: el
+    propio proceso, `serve`, el pty, PM/PO y lideres fuera de worktree. Anota en
+    `vigia.jsonl` (dedup 60 s) y avisa al PM."""
     import inbox
     import roles
     import umbrales
@@ -650,43 +637,6 @@ def _commitear_pendiente(repo: str) -> list[str]:
     return ["gestion: commit pendiente sin lograr (ver inbox/commitear.log)"]
 
 
-def marcas_correo(root: str) -> list[str]:
-    """Buzones marcados por el plugin: `os.listdir`, sin procesos (FONDO-SUB10)."""
-    try:
-        nombres = os.listdir(root)
-    except OSError:
-        return []
-    return sorted(n[len(MARCA_CORREO):] for n in nombres
-                  if n.startswith(MARCA_CORREO) and len(n) > len(MARCA_CORREO))
-
-
-def atender_marcas_correo(root: str) -> list[str]:
-    """Atiende en la vuelta barata las marcas «hay correo en <buzón>».
-
-    Sin marca cuesta un `listdir` y 0 procesos (meta FONDO-SUB10: decidir no
-    hacer nada < 10 ms). Con marca, aplica la misma regla barata que el resto
-    del fondo (`despertar.debe_despertar`) antes de despertar **en este
-    proceso**: sin sesión o sin no-leídos no se lanza nada. La marca se consume
-    siempre, así una marca vieja no se reintenta en cada vuelta. Best-effort:
-    un buzón roto no tumba la vuelta ni el drenaje del gate.
-    """
-    atendidas = []
-    for buzon in marcas_correo(root):
-        marca = os.path.join(root, MARCA_CORREO + buzon)
-        try:
-            if despertar.debe_despertar(root, buzon):
-                despertar.despertar(root, buzon)
-                atendidas.append(buzon)
-        except (Exception, SystemExit):
-            pass
-        finally:
-            try:
-                os.remove(marca)
-            except OSError:
-                pass
-    return atendidas
-
-
 def verificar_harnesses(repo: str, *, correr=None, humo=None, crear=None,
                         gestion_dir=None) -> list[str]:
     """F2: humo por capacidad SOLO si cambio la version del binario.
@@ -770,14 +720,11 @@ def kick(root: str) -> list[str]:
     return [f"barrido disparado: {project}"] + barrer(project)
 
 
-def barrer(repo: str) -> list[str]:
+def barrer(repo: str, *, ahora=None, tabla=None, leer=None, send=None, casa=None) -> list[str]:
     repo = wake_nucleo.repo_arg(repo)
     root = wake_nucleo.mailbox_root(repo)
     adapters = os.path.abspath(os.path.join(os.path.dirname(__file__), "../adapters"))
     registros = pm_sessions.registry(root)
-    pausa = inbox.pause(root)
-    permitidos = None if pausa is None else (
-        {pausa["owner"], roles.po(root)} if pausa["owner"] else {roles.po(root)})
 
     por_harness: dict[str, list[str]] = {}
     for pm, entry in registros.items():
@@ -789,26 +736,12 @@ def barrer(repo: str) -> list[str]:
             continue
         por_harness.setdefault(nombre, []).append(pm)
 
-    salidas = _sincronizar_skill(root)  # una vez por pasada, no por proyecto
-    salidas.extend(verificar_harnesses(repo))
+    salidas = _sincronizar_skill(root) + verificar_harnesses(repo)  # una vez por pasada
     for nombre, buzones in sorted(por_harness.items()):
-        modulo = harness.cargar(adapters, nombre)
-        h = modulo.crear(root)
-        for pm in buzones:
-            if permitidos is not None and pm not in permitidos:
-                continue
-            if not any(m.unread for m in inbox.messages(root, pm)):
-                continue
-            _rc, linea = despertar.despertar(root, pm)
-            if linea is not None:
-                salidas.append(linea)
+        h = (modulo := harness.cargar(adapters, nombre)).crear(root)
+        salidas.extend(servicio_fresco.revision_servicio(root, nombre, modulo, h, ahora=ahora, tabla=tabla, leer=leer, enviar=send, casa=casa))
         propios = getattr(modulo, "propios_barrido", lambda _repo: ())(repo)
         vigilar.ciclo(h, root, propios=propios)
-    # FONDO-UNICO f3: las marcas del plugin se atienden aquí, en la misma
-    # vuelta barata, sin lanzar Python por cada escritura de buzón.
-    atendidas = atender_marcas_correo(root)
-    if atendidas:
-        salidas.append("correo: " + ", ".join(atendidas))
     salidas.extend(f"restos: {r}" for r in _avisar_restos(root, repo))
     # GESTION-COMMITEADA: al final de la pasada, después de todos los escritos.
     salidas.extend(_commitear_pendiente(repo))
@@ -826,6 +759,17 @@ def marcar_barrido(repo: str, casa: str | None = None) -> None:
         proyectos.marcar(repo, turno=max(turno, 0), casa=casa)
     except Exception:
         pass
+
+
+def registrar_pasada(salidas: list[str], casa: str | None = None,
+                     ahora: float | None = None) -> None:
+    """Ultima pasada (epoch y resultado) en el estado atómico ya existente."""
+    datos = proyectos._leer_estado(casa)
+    datos["ultima_pasada"] = {
+        "epoch": ahora if ahora is not None else time.time(),
+        "resultado": "error" if any("error" in s.lower() for s in salidas) else "ok"}
+    datos.pop("alarma_fondo", None)  # nueva pasada: habilita avisar la próxima caída
+    proyectos._guardar_estado(datos, casa)
 
 
 def _tick_gestion(root: str, project: str) -> list[str]:
@@ -851,9 +795,10 @@ def _pasada_barrido_fondo(casa: str | None) -> list[str]:
             status.sincronizar(gr)
         except (Exception, SystemExit) as exc:
             salidas.append(f"{gr}: sincronizar: error ({exc})")
-        # PULSO-TOKENS: muestra por gestión, best-effort, no tumba la pasada.
+        # PULSO-TOKENS y CARGA-EN-FONDO (único productor): best-effort, no tumban la pasada.
         try:
-            import observa_devs
+            import carga, observa_devs  # noqa: E401
+            carga.registrar(os.path.join(gr, "inbox"))  # nunca levanta
             filas = observa_devs.muestrear_tokens(gr)
             if filas:
                 salidas.append(f"tokens: {len(filas)} filas en {gr}")
@@ -888,18 +833,13 @@ def _pasada_barrido_fondo(casa: str | None) -> list[str]:
     return salidas
 
 
-def barrer_fondo(casa: str | None = None) -> list[str]:
-    """Una vuelta del job único: barre, drena el gate y no frena los despertares.
-
-    Fase 1 (como `barrer`): despierta solo buzones con no-leídos, anota la vuelta,
-    registra `hizo` en `costo-fondo.jsonl` (M-204) y atiende las marcas
-    `.correo-<PM>` del plugin; sin liderazgo de máquina, sale. Fase 2
-    (GATE-SIN-FRENAR-WAKES): drena el gate en un hilo del mismo proceso y, mientras
-    vive, repite la fase 1 cada `umbrales.barrido_intervalo_s`; cada lado es
-    best-effort y la excepción de uno no tumba al otro.
-    """
+def barrer_fondo(casa: str | None = None, ahora: float | None = None) -> list[str]:
+    """Vuelta del job único: fase 1 barre/despierta y anota `hizo`; fase 2 drena
+    el gate en hilo propio y repite la fase 1 cada intervalo. Al terminar deja
+    `ultima_pasada` para `inbox.check`; `ahora` es el reloj inyectado."""
     import barrido_lider
     if not barrido_lider.soy_lider_fondo():
+        # Vuelta omitida: no cuenta como pasada (el latido está caído).
         return ["no es líder del fondo, se omite esta vuelta"]
     # LOG-FONDO-ROTA: al inicio de la pasada; la suite no toca el log real.
     if not os.environ.get(gestion.TEST_REPO_ENV, "").strip():
@@ -907,7 +847,9 @@ def barrer_fondo(casa: str | None = None) -> list[str]:
         log_fondo_rota.rotar_log_fondo(casa)
     if not proyectos.lista(casa=casa):
         turno = proyectos.avanzar_turno(casa=casa)
-        return [f"vuelta {turno}: sin proyectos registrados"]
+        salidas = [f"vuelta {turno}: sin proyectos registrados"]
+        registrar_pasada(salidas, casa, ahora)
+        return salidas
 
     salidas = []
     # GATE-PRIMERO: el gate arranca antes de la fase 1 (el 53 % de la espera era
@@ -933,12 +875,12 @@ def barrer_fondo(casa: str | None = None) -> list[str]:
         except (Exception, SystemExit) as exc:
             salidas.append(f"fase 1: error ({exc})")
         hilo.join(umbrales.barrido_intervalo_s)
-        if not hilo.is_alive():
-            break
-    if estado["error"] is not None:
-        salidas.append(f"gate: error ({estado['error']})")
-    salidas.append(f"gate: {len(estado['drenados'])} drenados")
-    return salidas
+        if not (vivo := hilo.is_alive()):
+            salidas += [f"gate: error ({estado['error']})"] * (estado["error"] is not None)
+            salidas.append(f"gate: {len(estado['drenados'])} drenados")
+        registrar_pasada(salidas, casa, ahora)  # PASADA-VIVA: cada fase 1 es pasada (M-4290)
+        if not vivo:
+            return salidas
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -129,6 +129,7 @@ of a call from `$.state.content`. Tested on opencode 2.2.5 (2026-11-04): on SIM-
   el tick del núcleo lo corre el fondo único** (`scripts/barrido.py`), un solo lanzador por máquina
   que respeta el tope global (10, sin tope por PM) y la cola FIFO, y encola el aviso de falla si
   el dev muere sin reportar. Un ticket no se encola dos veces mientras haya uno en cola, tomado o con dev vivo: `lanzar` dice `en cola, no reintentes, mira <buzón>/.lanzar/log` (D-285) y un candado verifica que dos `lanzar` seguidos del mismo ticket generen un solo pedido. No toques `<buzón>/.lanzar/` a mano.
-- **Lo que sigue en el plugin.** El despertar inmediato del PM al llegar un mensaje a su buzón
-  (`debeDespertar` + marca `.correo-<PM>`, que atiende el fondo). El reap sigue disparándose desde
+- **Lo que sigue en el plugin.** Solo el reap. El despertar del PM al llegar un mensaje lo lanza
+  `inbox.send` en su propio proceso, que espera si la sesión está ocupada y sale
+  (DESPERTAR-POR-EVENTO); el plugin ya no observa el buzón. El reap sigue disparándose desde
   el `setInterval` de 60 s hasta REAP-EN-FONDO; `wake.py --reap` revalida el liderazgo en Python.

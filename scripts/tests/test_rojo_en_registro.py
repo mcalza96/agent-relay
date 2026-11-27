@@ -55,6 +55,7 @@ class RojoEnRegistroTest(unittest.TestCase):
         self.corridas = []
         self.envs = []
         self.salida_acotada = ""
+        self.politica = None  # resumen del JUnit de la corrida acotada
         self.codigo = 1
         self.filas = []
         git_gate = patch.object(dw_gate, "git", side_effect=self.git_falso)
@@ -98,7 +99,7 @@ class RojoEnRegistroTest(unittest.TestCase):
         self.envs.append(extra_env)
         if preparar is not None:
             preparar(str(self.temporal))
-        return self.codigo, self.salida_acotada
+        return self.codigo, self.salida_acotada, self.politica
 
     def rojo(self, **kwargs):
         return dw_gate._rojo_sin_fix("proyecto", BASE, HEAD, **kwargs)
@@ -252,9 +253,15 @@ class RojoEnRegistroTest(unittest.TestCase):
 
     def test_fallo_real_mas_carga_sigue_siendo_rojo(self):
         # Solo el error de carga puro rechaza: si otro módulo falla de verdad,
-        # el PR se detecta aunque un hermano no cargue.
+        # el PR se detecta aunque un hermano no cargue. El error de carga y el
+        # fallo real llegan en el JUnit (enmienda 2): el gate ya no lee FAIL/
+        # ERROR del log. El aserto de rojo queda intacto.
         self.difflines = ["pkg/test_x.py", "pkg/test_y.py"]
         self.headfiles = ["pkg/test_x.py", "pkg/test_y.py"]
+        self.politica = ({"tests": 2, "fallos": 2, "fallidos": 1, "errores": 1,
+                          "saltados": 0, "flaky": 0, "lentos": [],
+                          "nombres": ["test_y (unittest.loader._FailedTest.test_y)",
+                                      "test_algo (pkg.test_x.TestX.test_algo)"]}, [])
         self.salida_acotada = (
             "ERROR: test_y (unittest.loader._FailedTest.test_y)\n"
             "Traceback (most recent call last):\n"
@@ -276,11 +283,20 @@ class RojoEnRegistroTest(unittest.TestCase):
         self.assertTrue((self.temporal / "pkg" / "test_x.py").is_file())
         self.assertFalse((self.temporal / "pkg" / "a.py").exists())  # producción no se superpone
 
-    def test_mergear_sin_rojo_es_opcion_desconocida(self):
-        with contextlib.redirect_stderr(io.StringIO()):
-            with self.assertRaises(SystemExit) as ctx:
-                dw.main(["mergear", "inbox", "--pr", "1", "--sin-rojo", "x"])
-        self.assertEqual(ctx.exception.code, 2)
+    def test_mergear_acciones_dueno_sin_decision_rechaza(self):
+        # Reemplaza al obsoleto `test_mergear_sin_rojo_es_opcion_desconocida`:
+        # `mergear` ya declara `--sin-rojo`/`--candados-ok` (enmienda D-51).
+        # Con el permiso del dueño declarado pero sin decisión que lo cite,
+        # el comando rechaza con el error de `roles.exigir_decision_dueno`.
+        config = self.temporal / ".agent-relay" / "proyecto.toml"
+        config.parent.mkdir(parents=True, exist_ok=True)
+        config.write_text('[roles.dueno]\nbuzon = "dueno"\n'
+                          'acciones = ["sin-rojo", "candados-ok"]\n')
+        with patch.dict(os.environ, {"AGENT_RELAY_BUZON": "dueno"}):
+            for flag in ("--sin-rojo", "--candados-ok"):
+                with self.assertRaisesRegex(ValueError, "exige una decisión del dueño"):
+                    dw.main(["mergear", str(self.temporal), "--pr", "1",
+                             flag, "M-42: motivo sin decisión registrada"])
 
     def test_registrar_pr_declara_sin_rojo(self):
         buf = io.StringIO()

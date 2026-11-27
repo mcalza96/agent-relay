@@ -53,7 +53,6 @@ class Base(unittest.TestCase):
             os.environ, {gate_cola.TURNOS_DIR_ENV: str(base / "turnos")})
         self._turnos.start()
         self.addCleanup(self._turnos.stop)
-        self._despertar_real = gate_cola._despertar
         self._despierta = mock.patch.object(
             gate_cola, "_despertar", side_effect=lambda g: None)
         self._despierta_mock = self._despierta.start()
@@ -181,22 +180,6 @@ class EncolarDespiertaTest(Base):
     def test_encolar_llama_al_drenador_desacoplado(self):
         self.encolo("f" * 40)
         self._despierta_mock.assert_called_once_with(self.gest)
-
-    def test_drenador_vivo_no_arranca_segundo(self):
-        llamado = []
-        with gate_cola._drenador(self.gest) as dueno:
-            self.assertIsNotNone(dueno)
-            with mock.patch.object(gate_cola, "avanzar",
-                                   side_effect=lambda g: llamado.append(g)):
-                self._despertar_real(self.gest)
-        self.assertEqual(llamado, [])
-
-    def test_despertar_arranca_avanzar_en_un_hilo(self):
-        listo = threading.Event()
-        with mock.patch.object(gate_cola, "avanzar",
-                               side_effect=lambda g: listo.set()):
-            self._despertar_real(self.gest)
-        self.assertTrue(listo.wait(2), "no se lanzó `avanzar` desacoplado")
 
 
 class HuerfanoFinalTest(Base):

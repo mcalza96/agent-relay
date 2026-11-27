@@ -44,7 +44,7 @@ class PoTecnicoTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             conf = Path(tmp) / ".agent-relay"
             conf.mkdir()
-            (conf / "config.toml").write_text('[roles.po]\nbuzon = "claude"\n')
+            (conf / "proyecto.toml").write_text('[roles.po]\nbuzon = "claude"\n')
             self.assertEqual(roles.po(tmp), "claude")
             self.assertEqual(roles.tecnica(tmp), "claude")
             self.assertEqual(roles.buzones_del_rol(tmp), ["claude"])
@@ -53,7 +53,7 @@ class PoTecnicoTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             conf = Path(tmp) / ".agent-relay"
             conf.mkdir()
-            (conf / "config.toml").write_text('[roles.po]\nbuzon = "mala!"\n')
+            (conf / "proyecto.toml").write_text('[roles.po]\nbuzon = "mala!"\n')
             with self.assertRaisesRegex(ValueError, "inválido"):
                 roles.po(tmp)
 

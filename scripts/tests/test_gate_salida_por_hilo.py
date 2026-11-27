@@ -28,6 +28,7 @@ from worktree_fixture import lento
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from dw import gate as dw_gate  # noqa: E402
 import gestion  # noqa: E402
+import _junit_falso  # noqa: E402
 
 
 @lento('dos gates en hilos con worktrees y git reales: sin el fix se pisa el stdout')
@@ -85,8 +86,8 @@ class SalidaPorHiloTest(unittest.TestCase):
         """El que corre `gate()` a mano ve la salida tal cual, al final."""
         salida = "Ran 7 tests in 0.001s\n\nOK\n"
         capturado = io.StringIO()
-        with patch.object(dw_gate, "_verificar_gate", return_value=(0, None, salida)), \
-             patch.object(dw_gate, "_declara_resultados", return_value=False), \
+        with patch.object(dw_gate, "_verificar_gate", return_value=(0, (_junit_falso.resumen(), []), salida)), \
+             patch.object(dw_gate, "_declara_resultados", return_value=True), \
              patch.object(dw_gate, "_registrar_gate", side_effect=lambda *a: None), \
              patch.object(dw_gate, "_guardar_log", side_effect=lambda *a: None), \
              contextlib.redirect_stdout(capturado):
@@ -242,8 +243,8 @@ class FilaSalidaPorHiloTest(unittest.TestCase):
     def _correr_gate(self, *, etapa=None):
         registrada = []
         salida = "Ran 7 tests in 0.001s\n\nOK\n"
-        with patch.object(dw_gate, "_verificar_gate", return_value=(0, None, salida)), \
-             patch.object(dw_gate, "_declara_resultados", return_value=False), \
+        with patch.object(dw_gate, "_verificar_gate", return_value=(0, (_junit_falso.resumen(), []), salida)), \
+             patch.object(dw_gate, "_declara_resultados", return_value=True), \
              patch.object(dw_gate, "_registrar_gate",
                           side_effect=lambda _p, fila: registrada.append(dict(fila))), \
              patch.object(dw_gate, "_guardar_log", side_effect=lambda *_a: None), \
@@ -270,18 +271,18 @@ class FasesEnDwFasesTest(unittest.TestCase):
     def test_fases_se_importan_de_dw_fases_y_cierre_no_las_define(self):
         from dw import fases as dw_fases  # import perezoso: rojo si no existe el módulo
 
-        self.assertEqual(dw_fases.fases_comando("echo a && echo b"), ["echo a", "echo b"])
-        self.assertIsNone(dw_fases.fases_comando("echo a; echo b"))
+        self.assertEqual(dw_fases.comandos("echo a && echo b"), ["echo a && echo b"])
+        self.assertEqual(dw_fases.comandos(["echo a", "echo b"]), ["echo a", "echo b"])
         medido = {}
         codigo, salida = dw_fases.correr_fases(
-            "echo a && echo b", lambda paso: (0, paso + "\n"), medido)
+            ["echo a", "echo b"], lambda paso: (0, paso + "\n"), medido)
         self.assertEqual((codigo, salida), (0, "echo a\necho b\n"))
         self.assertEqual(len(medido), 2)
 
         fuente = (Path(__file__).resolve().parents[1] / "dw" / "cierre.py").read_text(encoding="utf-8")
         definidas = {nodo.name for nodo in ast.walk(ast.parse(fuente))
                      if isinstance(nodo, (ast.FunctionDef, ast.AsyncFunctionDef))}
-        self.assertFalse({"fases_comando", "correr_fases"} & definidas)
+        self.assertFalse({"comandos", "correr_fases"} & definidas)
 
 
 if __name__ == "__main__":

@@ -19,7 +19,9 @@ from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_dev_worktree import DevWorktreeFixture  # noqa: E402
+import _junit_falso  # noqa: E402
 from dw import gate as dw_gate  # noqa: E402
+import gestion  # noqa: E402
 from integracion import salta_en_rapido  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
 
@@ -47,7 +49,7 @@ class GateFasesTest(DevWorktreeFixture, unittest.TestCase):
     def test_duracion_real_aunque_la_cola_supere_a_la_corrida(self):
         e = self.launch()
         sha = self.commit(e)
-        self.con_gate("echo verde && exit 0")
+        self.con_gate(f"{_junit_falso.comando()} && echo verde && exit 0")
         antes = _filas(self.root.parent)
         dw_gate.gate(str(self.project), sha, espera=30.0)
         fila = _filas(self.root.parent)[len(antes)]
@@ -58,27 +60,40 @@ class GateFasesTest(DevWorktreeFixture, unittest.TestCase):
     def test_fases_por_paso_con_tiempos_que_suman_el_total(self):
         e = self.launch()
         sha = self.commit(e)
-        self.con_gate("echo uno && sleep 0.3 && echo dos")
+        # Punto 12: un gate de texto es UNA fase aunque traiga `&&`.
+        comando = f'sh -c "{_junit_falso.comando()} && echo uno" && sleep 0.3 && echo dos'
+        self.con_gate(comando)
         antes = _filas(self.root.parent)
-        dw_gate.gate(str(self.project), sha)
-        fila = _filas(self.root.parent)[len(antes)]
+        # Sin caché: la fila debe venir de esta corrida y traer sus fases.
+        with patch.object(dw_gate, "_verdes", return_value=False), \
+             patch.object(dw_gate, "rojo_en_arbol", return_value=None):
+            dw_gate.gate(str(self.project), sha)
+        fila = next(f for f in reversed(_filas(self.root.parent)[len(antes):])
+                    if f.get("sha") == sha)
         # Sin el fix: la fila no trae "fases".
         self.assertIn("fases", fila)
-        self.assertEqual(len(fila["fases"]), 3)
-        intermedia = [v for k, v in fila["fases"].items() if "sleep" in k]
-        self.assertEqual(len(intermedia), 1)
-        self.assertGreaterEqual(intermedia[0], 0.25)
+        self.assertEqual(len(fila["fases"]), 1)
+        self.assertEqual(list(fila["fases"])[0], comando[:77] + "..." if len(comando) > 80 else comando)
+        self.assertGreaterEqual(list(fila["fases"].values())[0], 0.25)
         self.assertLessEqual(abs(sum(fila["fases"].values()) - fila["duracion_s"]), 1.0)
 
-    def test_operador_no_separable_cae_a_corrida_unica(self):
+    def test_lista_de_comandos_es_una_fase_por_elemento(self):
         e = self.launch()
         sha = self.commit(e)
-        self.con_gate("echo a; echo b")
+        # Punto 12: una lista declarada es una fase por elemento, cronometrada.
+        fases_declaradas = [_junit_falso.comando(), "sleep 0.3 && echo dos"]
         antes = _filas(self.root.parent)
-        self.assertEqual(dw_gate.gate(str(self.project), sha), sha)
-        fila = _filas(self.root.parent)[len(antes)]
+        # El fixture compartido puede traer caché, otra `gate` en la config o un
+        # lector doblado por otro test: se aísla la lista que quiere medir.
+        with patch.object(gestion, "gate", return_value=fases_declaradas), \
+             patch.object(dw_gate, "_verdes", return_value=False), \
+             patch.object(dw_gate, "rojo_en_arbol", return_value=None):
+            self.assertEqual(dw_gate.gate(str(self.project), sha), sha)
+        fila = next(f for f in reversed(_filas(self.root.parent)[len(antes):])
+                    if f.get("sha") == sha)
         self.assertEqual(fila["resultado"], "ok")
-        self.assertNotIn("fases", fila)
+        self.assertEqual(len(fila["fases"]), 2)
+        self.assertIn("sleep", " ".join(fila["fases"]))
 
 
 if __name__ == "__main__":

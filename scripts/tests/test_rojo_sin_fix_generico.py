@@ -29,14 +29,26 @@ _espec = importlib.util.spec_from_file_location("gestion", _AQUI.parent / "gesti
 gestion = importlib.util.module_from_spec(_espec)
 _espec.loader.exec_module(gestion)
 
+from dw import contrato  # noqa: E402
 from dw import gate as dw_gate  # noqa: E402
-from dw import rojo as dw_rojo  # noqa: E402
 
 RUN = ("#!/bin/sh\n"
+       "junit=resultados.xml\n"
+       "total=0\n"
+       "casos=''\n"
        'for t in "$@"; do\n'
        '  test -f "$t" || { echo "sin archivo: $t"; exit 2; }\n'
-       '  sh "$t" || exit 1\n'
-       "done\n")
+       '  if sh "$t"; then\n'
+       '    casos="$casos<testcase classname=\\"ts\\" name=\\"$t\\" time=\\"0.001\\"/>\\n"\n'
+       '  else\n'
+       '    casos="$casos<testcase classname=\\"ts\\" name=\\"$t\\" time=\\"0.001\\"><failure message=\\"fallo\\"/></testcase>\\n"\n'
+       '  fi\n'
+       '  total=$((total + 1))\n'
+       "done\n"
+       'printf \'<testsuite name="ts" tests="%s">\\n%s</testsuite>\\n\' "$total" "$casos" > "$junit"\n'
+       '[ "$total" -eq 0 ] && exit 5\n'
+       'grep -q failure "$junit" && exit 1\n'
+       "exit 0\n")
 DETECTA = "echo '[ts] corrido'\ngrep -q '=> 2' src.ts\n"
 PASA = "echo '[ts] corrido'\ngrep -q 'export const f' src.ts\n"
 
@@ -50,14 +62,12 @@ class SinClaveTest(unittest.TestCase):
                 patch.dict(os.environ, {"PYTHONPATH": "/falso/wt/scripts"}):
             Path(td, ".scrum.toml").write_text(
                 'gate = "python3 -m unittest discover -s scripts/tests"\n')
-            self.assertIsNone(gestion.rojo(td))
-            self.assertIsNone(gestion.tests_glob(td))
+            self.assertIsNone(contrato.rojo(td))
+            self.assertEqual(contrato.tests_glob(td), contrato.TESTS_GLOB_DEFAULT)
             rutas = ["scripts/tests/test_x.py", "lib/a.test.ts"]
-            self.assertEqual(dw_gate._modulos_de_rutas(td, rutas), ["scripts.tests.test_x"])
-            tests, plantilla = dw_rojo._seleccion_tests(td, rutas)
-            self.assertEqual((tests, plantilla), (["scripts.tests.test_x"], None))
+            self.assertEqual([p for p in rutas if contrato.es_test(td, p)], rutas)
             with patch("gestion.gate", return_value="python3 -m unittest discover -s scripts/tests"):
-                comando, extra, corridos = dw_rojo._argv_rojo(td, ["scripts/tests/test_x.py"])
+                comando, extra, corridos = contrato.comando_rojo(td, ["scripts/tests/test_x.py"])
             self.assertEqual((comando, extra, corridos),
                              ("python3 -m unittest test_x",
                               {"PYTHONPATH": "scripts/tests" + os.pathsep + "/falso/wt/scripts"},
@@ -82,7 +92,8 @@ class RojoGenericoTest(unittest.TestCase):
         (self.repo / ".scrum.toml").write_text(
             f'gestion = "{self.gestion}"\n'
             'rojo = "sh run.sh {tests}"\n'
-            'tests_glob = "tests/*.spec.ts"\n')
+            'tests_glob = "tests/*.spec.ts"\n'
+            'junit = "resultados.xml"\n')
         self.git("init", "-q", "-b", "main")
         self.git("config", "user.email", "t@t")
         self.git("config", "user.name", "t")
@@ -144,9 +155,10 @@ class RojoGenericoTest(unittest.TestCase):
 
     def test_tests_glob_decide_que_se_pasa_al_rojo(self):
         rutas = ["scripts/tests/test_x.py", "tests/detecta.spec.ts"]
-        tests, plantilla = dw_rojo._seleccion_tests(str(self.repo), rutas)
-        self.assertEqual((tests, plantilla), (["tests/detecta.spec.ts"], "sh run.sh {tests}"))
-        comando, extra, corridos = dw_rojo._argv_rojo(str(self.repo), rutas)
+        tests = [p for p in rutas if contrato.es_test(str(self.repo), p)]
+        self.assertEqual(tests, ["tests/detecta.spec.ts"])
+        self.assertEqual(contrato.rojo(str(self.repo)), "sh run.sh {tests}")
+        comando, extra, corridos = contrato.comando_rojo(str(self.repo), rutas)
         self.assertEqual((comando, extra, corridos),
                          ("sh run.sh tests/detecta.spec.ts", None, tests))
 

@@ -131,8 +131,7 @@ def oportunidades_items(root: str, gestion: str, today: datetime.datetime,
             if not all(_empieza(e, *OPO_TERMINAL) for e in estados):
                 continue
             items.append((f"traba: {t} ({epic}) espera a {d} ({', '.join(estados)}), que no se va a entregar. "
-                          f"Accion: saca la dependencia o mueve {t} a dropped: {_orden_drop(gestion, t)}",
-                          f"{t}<-{d}"))
+                          f"Accion: python3 scripts/status.py depende {gestion} {t} {','.join(x for x in _deps_fila(celdas, t) if x != d) or '—'}, o mueve {t} a dropped: {_orden_drop(gestion, t)}", f"{t}<-{d}"))
 
     return items, quietas, flags_q
 

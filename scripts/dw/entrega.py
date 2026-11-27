@@ -213,7 +213,9 @@ def _sin_copias_de_gestion(entry: dict, sha: str) -> None:
     gestion = Path(entry["gestion"]).resolve()
     if gestion == Path(entry["project"]).resolve():
         return
-    copias = [p for p in _cambiados(entry, sha) if (gestion / p).is_file()]
+    blob = lambda *a: git(entry["project"], *a)  # COPIA-POR-HASH (M-4220): copia = misma ruta y mismo contenido
+    copias = [p for p in _cambiados(entry, sha)
+              if (gestion / p).is_file() and blob("ls-tree", "--object-only", sha, "--", p) == blob("hash-object", str(gestion / p))]
     if copias:
         raise ValueError("la rama trae copias de archivos de gestión: " + ", ".join(copias[:5]) +
                          ". Los reportes y capturas viven solo en gestión; sácalos de la rama con git rm.")
@@ -338,7 +340,7 @@ def completar(root: str, request_id: str, sha: str) -> dict:
     return vigente
 
 
-def deliver(root: str, request_id: str, commit: str, cwd: str) -> dict:
+def deliver(root: str, request_id: str, commit: str, cwd: str, *, regate: str | None = None) -> dict:
     import gate_cola
     # ENTREGA-DOS-NIVELES + GATE-COLA: solo tests afectados, en la cola visible;
     # deliver encola y vuelve con el id, el worker escribe el recibo en verde.
@@ -350,7 +352,7 @@ def deliver(root: str, request_id: str, commit: str, cwd: str) -> dict:
         return old  # reentrega idempotente: sin gate
     _avisar_base_vieja(root, entry, sha)
     tree = git(entry["project"], "rev-parse", f"{sha}^{{tree}}")
-    if _gate._verdes(entry["project"], tree):
+    if not regate and _gate._verdes(entry["project"], tree):
         try:
             _gate.gate(entry["project"], sha, ticket=entry.get("ticket"), etapa="entrega")
         except ValueError as exc:
@@ -360,7 +362,7 @@ def deliver(root: str, request_id: str, commit: str, cwd: str) -> dict:
     pedido = gate_cola.encolar(
         entry["project"], sha=sha, tipo="entrega", ticket=entry.get("ticket"),
         clase="mejora", quien=entry.get("pm"), etapa="entrega",
-        gate_base=None, root=root, request_id=request_id)
+        gate_base=None, root=root, request_id=request_id, regate=regate)
     return {"id": request_id, "status": "gate-encolado", "sha": sha, "gate_pedido": pedido["id"],
             "siguiente": "avisa a tu PM y termina; el veredicto del gate le llega al PM"}
 

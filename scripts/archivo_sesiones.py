@@ -47,7 +47,7 @@ _VERSION = re.compile(r"^\s*version:\s*(\S+)", re.MULTILINE)
 # Claves canónicas: la fila las tiene TODAS, para cualquier harness.
 CAMPOS = (
     "gen_ai.conversation.id", "titulo", "rol", "ticket", "buzon", "harness",
-    "proyecto", "gen_ai.request.model", "inicio", "duracion_s",
+    "proyecto", "gen_ai.request.model", "inicio", "duracion_s", "fin",
     "gen_ai.usage.input_tokens", "gen_ai.usage.output_tokens",
     "gen_ai.usage.reasoning.output_tokens", "gen_ai.usage.cache_read.input_tokens",
     "espera_primer_token_s", "gen_ai.conversation.compacted",
@@ -125,14 +125,14 @@ def _rol(ses: dict, mensajes: list) -> str:
     dest = _destinatario(mensajes)
     if dest == roles.po() or (titulo or "").strip() == roles.po():
         return "po"
-    if dest and (dest.startswith("PM-") or dest.startswith("Director-")):
+    if dest and (roles.es_pm(dest) or dest.startswith("Director-")):
         return "pm"
     if dest == "dev":
         return "dev"
     firmas_ = _firmantes(mensajes)
     if roles.po() in firmas_:
         return "po"
-    if any(f.startswith("PM-") for f in firmas_):
+    if any(roles.es_pm(f) for f in firmas_):
         return "pm"
     return "pm"
 
@@ -141,10 +141,10 @@ def _buzon(ses: dict, mensajes: list, rol: str, raiz_gestion: str | None,
            padres: list | None = None) -> str | None:
     dest = _destinatario(mensajes)
     firmas_ = _firmantes(mensajes)
-    pms = sorted(f for f in firmas_ if f.startswith("PM-"))
+    pms = sorted(f for f in firmas_ if roles.es_pm(f) and f != roles.po())
 
     def pm_o_po(nombre: str | None) -> str | None:
-        if nombre == roles.po() or (nombre and nombre.startswith("PM-")):
+        if roles.es_pm(nombre):
             return nombre
         return None
 
@@ -400,6 +400,7 @@ def metricas(datos: dict, raiz_gestion: str | None = None) -> dict:
         "gen_ai.request.model": modelo,
         "inicio": _iso(creado),
         "duracion_s": duracion,
+        "fin": _iso(creado + duracion * 1000) if creado else None,
         "gen_ai.usage.input_tokens": tok_in,
         "gen_ai.usage.output_tokens": tok_out,
         "gen_ai.usage.reasoning.output_tokens": tok_reason,

@@ -33,6 +33,7 @@ import costo_fondo  # noqa: E402
 import inbox  # noqa: E402
 import pm_sessions  # noqa: E402
 import relay  # noqa: E402
+import roles as _roles  # noqa: E402 -- ROLES-CONFIG: harness/modelo por rol
 import umbrales  # noqa: E402
 import wake_nucleo  # noqa: E402
 
@@ -152,13 +153,23 @@ def registrar_sesion(root: str, buzon: str, harness: str, sid: str) -> dict:
     return records[buzon]
 
 
+def config_de_buzon(root: str, buzon: str) -> tuple[str | None, str | None]:
+    """(harness, modelo) del rol que ocupa `buzon` (instalación o proyecto)."""
+    for rol in sorted(_roles.roles_de_buzon(buzon, root)):
+        h, m = _roles.harness_modelo(rol, root)
+        if h:
+            return h, m
+    return None, None
+
+
 def resolver(root: str, buzon: str) -> tuple[str | None, str | None]:
     """(harness, sid) del buzon. Plano o sin harness (legado) vale el propio."""
     entry = pm_sessions.registry(root).get(inbox.plain(buzon))
     if isinstance(entry, str):
         return (_propio(), entry) if entry else (None, None)
     if not isinstance(entry, dict):
-        return None, None
+        h, _ = config_de_buzon(root, buzon)
+        return h, None
     sid = entry.get("id")
     if not sid:
         return None, None
@@ -383,9 +394,7 @@ def debe_despertar(root: str, buzon: str) -> bool:
 
     Misma regla que `_despertar` decide tras arrancar Python: el buzon tiene
     sesion registrada (`resolver`, plano o sin harness = el propio), tiene
-    no-leidos y al menos uno NO fue anunciado ya a esa sesion. `inbox.js`
-    (`debeDespertar`) la duplica para no marcar ni lanzar; `test_fondo_sub10`
-    fija que ambas coinciden sobre la misma tabla de casos.
+    no-leidos y al menos uno NO fue anunciado ya a esa sesion.
     """
     buzon = inbox.plain(buzon)
     harness, sid = resolver(root, buzon)
@@ -450,6 +459,7 @@ def _despertar(root: str, buzon: str, t0: float, crear=None) -> tuple[int, str |
                 return 0, "another waker is on it"
             proyecto = _raiz_ancla(root)
             vista = {"sid": None, "huella": None}
+            decisiones: list[str] = []
 
             def _encontrar_con_sid():
                 sid = _encontrar(h, root, buzon)
@@ -524,12 +534,15 @@ def _despertar(root: str, buzon: str, t0: float, crear=None) -> tuple[int, str |
                 ocupada=lambda sid: _ocupada(h, sid),
                 construir_aviso=_construir,
                 entregar=_entregar_confirmando,
-                registrar_decision=lambda what: nucleo.registrar(root, buzon, what),
+                registrar_decision=lambda what: (decisiones.append(what), nucleo.registrar(root, buzon, what)),
                 mensaje_sin_sesion=lambda: f"skipped: no hay sesion {harness} para {buzon} (hook+check)",
                 observar_ronda=lambda msgs: wake_nucleo._stale_bloqueos(root, buzon, msgs),
                 avisar_sin_sesion=lambda msgs: wake_nucleo._notify_po_bloqueo(
                     root, buzon, msgs, "sin sesion"))
-    costo_fondo.anotar("despertar", root, t0, costo_fondo.clasificar(linea),
+    # DESPERTAR-CUENTA-WAKES: tras entregar, el bucle da otra vuelta y devuelve
+    # «nothing new unread»; el wake se cuenta por la decisión registrada.
+    costo_fondo.anotar("despertar", root, t0, costo_fondo.clasificar(
+        next((d for d in decisiones if d.startswith("woke ")), linea)),
                        buzon=buzon)
     return 0, linea
 
@@ -584,6 +597,23 @@ def raiz_buzon(arg: str) -> str:
     return arg
 
 
+def esperar_y_despertar(root: str, buzon: str, *, crear=None, dormir=time.sleep,
+                        reloj=time.monotonic) -> tuple[int, str | None]:
+    """DESPERTAR-POR-EVENTO (dueño 2026-11-26: «sí, ve con (a)»): lo lanza el
+    envío del mensaje. Con la sesión ocupada reintenta en este mismo proceso,
+    sin monitor global, hasta `dp_turno_sin_tokens_s`; luego sale. Con
+    `inbox/.pausa` solo despiertan su dueño y el PO (la regla del barrido)."""
+    import roles
+    if (pausa := inbox.pause(root)) is not None and buzon not in {pausa["owner"], roles.po(root)}:
+        return 0, f"pausa: {buzon} no despierta"
+    limite = reloj() + umbrales.leer(root)["dp_turno_sin_tokens_s"]
+    while True:
+        rc, linea = despertar(root, buzon, crear=crear)
+        if not (linea or "").startswith("busy:") or reloj() >= limite:
+            return rc, linea
+        dormir(umbrales.despertar_poll_s)
+
+
 def main(argv: list[str]) -> int:
     if argv[:1] == ["--reap"]:
         if len(argv) not in (2, 3) or (len(argv) == 3 and argv[2] != "--en-seco"):
@@ -600,7 +630,7 @@ def main(argv: list[str]) -> int:
     except ValueError as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
-    rc, linea = despertar(root, inbox.plain(argv[1]))
+    rc, linea = esperar_y_despertar(root, inbox.plain(argv[1]))
     if linea is not None:
         print(linea)
     return rc

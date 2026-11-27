@@ -20,6 +20,8 @@ from dw import registro as _registro
 from dw.entrega import prepare  # noqa: F401
 from dw.lineas import pm_line  # noqa: F401
 from dw.nucleo import SOLO_LECTURA, close_sin_merge_command, lane, line, metadata  # noqa: F401
+import roles as _roles
+
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
@@ -45,6 +47,8 @@ def main(argv: list[str] | None = None) -> int:
             parser.add_argument("--candados-ok", metavar="MOTIVO", default=None,
                                 help='OK del dueño ("OK del dueño M-NNN: <motivo>") para deuda que '
                                 "crece; el motivo queda en el recibo")
+            parser.add_argument("--regate", metavar="MOTIVO", default=None,
+                                help="fuerza correr la suite aunque haya rojo cacheado; el motivo queda en la fila")
         elif action == "reubicar":
             mode = parser.add_mutually_exclusive_group()
             mode.add_argument("--continuar", action="store_true", help="tras resolver conflictos y git add")
@@ -62,6 +66,9 @@ def main(argv: list[str] | None = None) -> int:
             parser.add_argument("--rama-pr", help="rama real del PR si el PM transplantó el commit")
         elif action in ("entregar", "cerrar"):
             parser.add_argument("--commit" if action == "entregar" else "--integrado", required=action == "entregar")
+            if action == "entregar":
+                parser.add_argument("--regate", metavar="MOTIVO", default=None,
+                                    help="fuerza correr la suite aunque haya rojo cacheado; el motivo queda en la fila")
             if action == "cerrar":
                 parser.add_argument("--sincronizar", action="store_true")
                 parser.add_argument("--sin-merge", action="store_true",
@@ -122,10 +129,23 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--repo", help="abrir: checkout principal de la aplicación")
     parser.add_argument("--motivo", help="descartar: por qué se abandona esta línea")
     args = ap.parse_args(argv)
+    # ROLES-CONFIG: `--sin-rojo` y `--candados-ok` son del dueño. Cada uno exige
+    # una decisión registrada que lo cite; sin permiso declarado rige el
+    # comportamiento histórico (proyectos sin migrar).
+    buzon = (os.environ.get("AGENT_RELAY_BUZON") or "").strip()
+    pares = []
+    if args.action in ("registrar-pr", "mergear"):
+        pares.append(("sin-rojo", getattr(args, "sin_rojo", None)))
+    if args.action in ("registrar-pr", "aprobar", "mergear"):
+        pares.append(("candados-ok", getattr(args, "candados_ok", None)))
+    for accion, motivo in pares:
+        if (motivo or "").strip():
+            _roles.exigir_decision_dueno(buzon, accion, motivo,
+                                         root=args.root, base=args.root)
     each = lambda fn: [fn(d["id"]) for d in _lineas._line_requests(args.root, args.linea) if d.get("linea_integrada")]
     try:
         if args.action == "entregar":
-            result = _entrega.deliver(args.root, args.pedido, args.commit, os.getcwd())
+            result = _entrega.deliver(args.root, args.pedido, args.commit, os.getcwd(), regate=args.regate)
         elif args.action == "aprobar":
             result = _aprobaciones.aprobar(args.root, args.pr, args.sha, args.nota,
                                                  args.candados_ok, sin_preview=args.sin_preview)
@@ -136,7 +156,7 @@ def main(argv: list[str] | None = None) -> int:
             result = _lineas.integrate(args.root, args.pedido, db)
         elif args.action == "linea":
             if args.op == "podar-remotas":
-                result = _lineas.prune_closed_remote_branches(args.root)
+                result = _lineas.prune_closed_remote_branches(args.root, args.linea)
             elif args.op == "abrir":
                 if not args.linea or not args.pm or not args.repo:
                     raise ValueError("linea abrir requiere --pm y --repo")
@@ -153,7 +173,7 @@ def main(argv: list[str] | None = None) -> int:
                 result = _cierre.descartar_linea(args.root, args.linea, args.motivo, db)
         elif args.action == "registrar-pr":
             fn = lambda pedido: _registro.register_pr(args.root, pedido, args.pr, args.sha, via_linea=bool(args.linea),
-                                             sin_rojo=args.sin_rojo, candados_ok=args.candados_ok)
+                                             sin_rojo=args.sin_rojo, candados_ok=args.candados_ok, regate=args.regate)
             result = each(fn) if args.linea else fn(args.pedido)
         elif args.action == "registrar-preview":
             if args.preparar:

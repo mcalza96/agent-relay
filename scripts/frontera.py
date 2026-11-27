@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Frontera núcleo/adapter: siete reglas sobre el árbol, sin subprocesos.
+"""Frontera núcleo/adapter: ocho reglas sobre el árbol, sin subprocesos.
 
 Una sola función (`violaciones`) recorre el árbol; `crece` compara la deuda
 congelada contra la deuda de la base. Todo es AST y texto, con rutas posix
@@ -35,7 +35,7 @@ TOPE = TOPE_NUCLEO
 SCRIPTS = str(Path(__file__).resolve().parent)
 CAPAS_NUCLEO = frozenset({"", "dw", "hooks"})
 IDENT = frozenset({"id", "name", "attr", "arg", "module"})
-_DEUDA_RE = re.compile(r"^(R[0-6]|T[1-4])\s+(\S+)\s+#\s*(\S+)\s*$")
+_DEUDA_RE = re.compile(r"^(R[0-6]|R7|T[1-4])\s+(\S+)\s+#\s*(\S+)\s*$")
 
 # Enseñar en el rechazo: el mensaje dice qué usar y dónde está (alcance 4).
 # Una sola fuente: `conciliar` agrega esto al detalle de la violación sin deuda,
@@ -67,6 +67,11 @@ _JS_ID = re.compile(r"[A-Za-z_$][\w$]*")
 _JS_TEXTO = re.compile(r"(['\"])([^'\"]*)\1")
 _JS_COMENTARIO = re.compile(r"/\*.*?\*/|//[^\n]*", re.S)
 _TOKEN = re.compile(r"[^\W_]+")  # palabra = letras/dígitos; '_' y puntuación separan
+# R7 (LANZAR-LECTOR-CANDADO): el literal del directorio de cola solo vive en el
+# lector y en el lanzador. `(?![\w(])` deja fuera el método `lanzar` y los tests no hacen política, como en R5.
+_LANZAR = re.compile(r"\.lanzar(?![\w(])")
+LECTORES_LANZAR = frozenset({"scripts/dw/nucleo.py", "scripts/lanzar.py"})
+_NUMERICAS = frozenset({"R5", "R7"})  # deuda con conteo que solo puede achicar
 
 
 def _rel(path: Path, raiz: Path) -> str:
@@ -409,10 +414,19 @@ def violaciones(raiz: Path | str) -> set[tuple[str, str, str]]:
     for rel, path in fuentes:
         if rel.startswith("scripts/tests/"):
             continue  # los candados prueban, no hacen política (como en test_harness_tope)
-        n = len(_leer(path).splitlines())
+        texto = _leer(path)
+        n = len(texto.splitlines())
         tope = TOPE_NUCLEO if rel.startswith("scripts/") else TOPE_ADAPTER
         if n > tope or rel in con_entrada:
             halladas.add(("R5", rel, str(n)))
+        # R7: el literal del directorio de cola solo puede estar en el lector
+        # (`dw/nucleo.py`) y en el lanzador (`lanzar.py`). El detalle es el nº de
+        # apariciones: deuda congelada que solo achica, como el trinquete de R5.
+        # Se mide sobre la misma lectura de R5 para no subir el costo por archivo.
+        if rel not in LECTORES_LANZAR:
+            n7 = len(_LANZAR.findall(texto))
+            if n7:
+                halladas.add(("R7", rel, str(n7)))
 
     # T1-T3: el método de construir tests. Solo AST, sobre scripts/tests/.
     for rel, path in fuentes:
@@ -460,13 +474,13 @@ def crece(deuda_base: str | None, deuda_head: str | None) -> list[str]:
     base, head = parse_deuda(deuda_base), parse_deuda(deuda_head)
     if not base:
         return []
-    topes_base = {clave[1]: clave[2] for clave in base if clave[0] == "R5"}
+    topes_base = {clave[:2]: clave[2] for clave in base if clave[0] in _NUMERICAS}
     cambios = []
     for clave, ticket in sorted(head.items()):
         if clave in base:
             continue
-        if clave[0] == "R5" and clave[1] in topes_base:
-            viejo = topes_base[clave[1]]
+        if clave[0] in _NUMERICAS and clave[:2] in topes_base:
+            viejo = topes_base[clave[:2]]
             if clave[2].isdigit() and viejo.isdigit() and int(clave[2]) > int(viejo):
                 cambios.append(f"tope mayor {clave[1]} {viejo}->{clave[2]}  # {ticket}")
             continue  # achicar el tope no es crecer
@@ -477,7 +491,7 @@ def crece(deuda_base: str | None, deuda_head: str | None) -> list[str]:
 
 def _cubre(deuda: dict[tuple[str, str, str], str], v: tuple[str, str, str]) -> bool:
     regla, ruta, detalle = v
-    if regla == "R5" and detalle.isdigit():
+    if regla in _NUMERICAS and detalle.isdigit():
         return any(r == regla and p == ruta and t.isdigit() and int(t) >= int(detalle)
                    for (r, p, t) in deuda)
     return (regla, ruta, detalle) in deuda
@@ -496,8 +510,8 @@ def conciliar(deuda: dict[tuple[str, str, str], str],
               for r, p, d in faltan]
     vivas = {v[:2] for v in halladas}
     muertas = sorted(k for k in deuda
-                     if (k[0] == "R5" and (k[0], k[1]) not in vivas
-                         or k[0] != "R5" and k not in halladas))
+                     if (k[0] in _NUMERICAS and (k[0], k[1]) not in vivas
+                         or k[0] not in _NUMERICAS and k not in halladas))
     return faltan, muertas
 
 

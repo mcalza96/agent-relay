@@ -424,7 +424,6 @@ class BarridoAgnosticoTest(unittest.TestCase):
         os.makedirs(self.root)
         self.checks = []
         self.ciclos = []
-        self.despiertes = []
 
     def barrer(self):
         registros = {"PM-c": {"id": "c", "harness": "claude"},
@@ -437,8 +436,6 @@ class BarridoAgnosticoTest(unittest.TestCase):
             mock.patch.object(barrido.harness, "cargar",
                               return_value=types.SimpleNamespace(
                                   crear=lambda _r: object())),
-            mock.patch.object(barrido.despertar, "despertar",
-                              side_effect=lambda root, pm: self.despiertes.append(pm) or (0, None)),
             mock.patch.object(barrido.vigilar, "ciclo",
                               side_effect=lambda h, root, **kw: self.ciclos.append(root)),
             mock.patch.object(inbox, "main",
@@ -447,7 +444,6 @@ class BarridoAgnosticoTest(unittest.TestCase):
                               return_value=["PM-c: 1 filas leídas a inbox/archivo/"]),
             mock.patch.object(barrido, "_sincronizar_skill", return_value=[]),
             mock.patch.object(barrido, "verificar_harnesses", return_value=[]),
-            mock.patch.object(barrido, "atender_marcas_correo", return_value=[]),
             mock.patch.object(barrido, "_avisar_restos", return_value=[]),
             mock.patch.object(barrido, "_commitear_pendiente", return_value=[]),
             mock.patch.object(barrido, "marcar_barrido"),
@@ -457,9 +453,8 @@ class BarridoAgnosticoTest(unittest.TestCase):
             self.addCleanup(parche.stop)
         return barrido.barrer(self.repo)
 
-    def test_despierta_y_archiva_sin_opencode(self):
+    def test_vigila_y_archiva_sin_opencode(self):
         salidas = self.barrer()
-        self.assertEqual(self.despiertes, ["PM-c", "PM-x"])
         self.assertEqual(len(self.ciclos), 2)  # una vigilancia por harness
         self.assertEqual(self.checks, [["check", self.root, "--sin-barrido"]])
         self.assertIn("PM-c: 1 filas leídas a inbox/archivo/", salidas)
