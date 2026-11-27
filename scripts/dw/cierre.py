@@ -35,10 +35,12 @@ def _transicionar(root, pedido, a=None, **datos):
 def _en_main(project: str, commit: str, *, con_local: bool = False) -> bool:
     """M-277: origin/main prueba; `con_local` solo admite además el local en `--integrado`."""
     refs = ("refs/remotes/origin/main", "refs/heads/main") if con_local else ("refs/remotes/origin/main",)
-    try:
-        return any(_ancestor(project, commit, git(project, "rev-parse", ref)) for ref in refs)
-    except ValueError:
-        return False
+    for ref in refs:
+        try:
+            if _ancestor(project, commit, git(project, "rev-parse", ref)):
+                return True
+        except ValueError: continue
+    return False
 
 
 def _traer_main_con_aviso(project: str) -> str | None:
