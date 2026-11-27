@@ -1075,17 +1075,17 @@ class BarridoEnCheckTest(unittest.TestCase):
               redirect_stdout(io.StringIO())):
             self.assertEqual(barrido.main([self.repo]), 0)
 
-    def test_lanzar_tambien_dispara_el_barrido(self):
+    def test_lanzar_dispara_el_tick_suelto(self):
         prompt = os.path.join(self.tmp.name, "prompt.md")
         with open(prompt, "w", encoding="utf-8") as f:
             f.write("TO: dev-T-1\nHaz el fix.\n")
         with (mock.patch("dev_worktree.pm_line", return_value=None),
-              mock.patch.object(inbox, "_kick") as kick,
+              mock.patch.object(inbox.proyectos, "suelto") as suelto,
               redirect_stdout(io.StringIO())):
             rc = inbox.main(["lanzar", self.root, "--pm", "PM-ui", "--ticket", "T-1",
                              "--prompt", prompt, "--repo", self.repo])
         self.assertEqual(rc, 0)
-        kick.assert_called_once_with(self.root)
+        suelto.assert_called_once_with("lanzar", self.root)
 
     def test_sin_lider_no_hace_segundo_despacho(self):
         """Si el barrido del servicio ya corre (líder vivo), el kick no corre otra pasada."""
