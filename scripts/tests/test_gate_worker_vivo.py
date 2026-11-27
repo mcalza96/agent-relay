@@ -27,6 +27,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import gate_cola  # noqa: E402
+import skill_al_dia  # noqa: E402
 
 
 def _proyecto(base: Path):
@@ -147,16 +148,34 @@ class DrenarBestEffortTest(BaseVivo):
         self.assertIn("boom-xyz-123", aviso)
         self.assertEqual(hechos, [("G-otra", "ok")])
 
-    def test_drenar_no_instala_seniales_ni_lanza_proceso(self):
-        previas = {s: signal.getsignal(getattr(signal, s))
-                   for s in ("SIGTERM", "SIGINT", "SIGHUP")
-                   if getattr(signal, s, None) is not None}
-        self._drena()
-        for nombre, previa in previas.items():
-            self.assertEqual(signal.getsignal(getattr(signal, nombre)), previa)
+    def test_drenar_instala_seniales_y_no_lanza_proceso(self):
+        nombres = ("SIGTERM", "SIGINT", "SIGHUP")
+        signums = {getattr(signal, n) for n in nombres}
+        previas = {signum: signal.getsignal(signum) for signum in signums}
+        for signum, previa in previas.items():
+            self.addCleanup(signal.signal, signum, previa)
+
+        instaladas = {}
+        signal_real = signal.signal
+
+        def _registrar(signum, manejador):
+            instaladas[signum] = manejador
+            return signal_real(signum, manejador)
+
+        with mock.patch.object(signal, "signal", side_effect=_registrar):
+            self._drena()
+
+        # P0.2: el instalador existe y deja exactamente su manejador, no el previo.
+        self.assertTrue(callable(getattr(skill_al_dia, "senales", None)))
+        self.assertEqual(set(instaladas), signums)
+        for signum, previa in previas.items():
+            instalado = signal.getsignal(signum)
+            self.assertIs(instalado, instaladas[signum])
+            self.assertEqual(instalado.__module__, "skill_al_dia")
+            self.assertEqual(instalado.__name__, "manejador")
+            self.assertIsNot(instalado, previa)
         self.popen.assert_not_called()
         self.assertFalse(hasattr(gate_cola, "worker_main"))
-        self.assertFalse(hasattr(gate_cola, "_instalar_seniales"))
 
     def test_perdedor_de_la_carrera_sale_sin_reclamar_y_sin_log(self):
         otra = str(Path(self.temp.name) / "otra")

@@ -1,0 +1,216 @@
+#!/usr/bin/env python3
+"""GATE-PROCESO-ESTABLE: candados del hijo sobre skill fija y de la señal medida.
+
+Rojo sobre el main de hoy:
+  1. (P1) La skill se reescribe entre dos importaciones del hijo y le rompe
+     (caso G-907: `cannot import name`). Con la instantánea el hijo corre sobre
+     el SHA fijo y termina ok.
+  2. (P0) Un hijo que muere por SIGTERM no deja rastro: hoy la fila dice solo
+     «sin veredicto». Con el fix hay línea en `gate-senales.log` y `señal 15`
+     en `detalle`.
+  3. (P1) Fail-open: sin HEAD de skill (no es checkout), el hijo corre desde
+     `__file__` como hoy. Este ya pasa en main.
+
+1 y 2 son de integración (git real y procesos reales); 3 es unitario con doble
+de `Popen`. Sin sets ocultos, sin login y sin suite completa.
+"""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+SCRIPTS = HERE.parent
+sys.path.insert(0, str(SCRIPTS))
+sys.path.insert(0, str(HERE))
+
+import gate_cola  # noqa: E402
+import install  # noqa: E402
+import skill_al_dia  # noqa: E402
+from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
+
+
+def _git(repo, *args):
+    return subprocess.run(["git", "-C", str(repo), *args], check=True,
+                          capture_output=True, text=True).stdout.strip()
+
+
+def _esperar(ruta, segundos=8):
+    """Espera acotada a que el hijo deje una marca; sin `sleep N` en bucle."""
+    fin = time.monotonic() + segundos
+    while time.monotonic() < fin:
+        if os.path.exists(ruta):
+            return True
+        time.sleep(0.01)
+    return False
+
+
+class _Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        base = Path(self.tmp.name)
+        self.gest = str(base / "gestion")
+        os.makedirs(os.path.join(self.gest, "inbox"))
+        self.project = str(base / "app")
+        os.makedirs(self.project)
+        Path(self.project, ".scrum.toml").write_text(
+            f'gestion = "{self.gest}"\n', encoding="utf-8")
+        self._turnos = mock.patch.dict(
+            os.environ, {gate_cola.TURNOS_DIR_ENV: str(base / "turnos")})
+        self._turnos.start()
+        self.addCleanup(self._turnos.stop)
+        self._despierta = mock.patch.object(gate_cola, "_despertar", lambda g: None)
+        self._despierta.start()
+        self.addCleanup(self._despierta.stop)
+
+    def encolo(self):
+        return gate_cola.encolar(self.project, sha="a" * 40, tipo="entrega",
+                                 etapa="entrega")
+
+    def sesion(self):
+        return Path(gate_cola._sesiones(self.gest))
+
+
+@integracion
+@lento("git real con merge --ff-only y un hijo de Python: mide la reescritura")
+class SkillReescritaTest(_Base):
+    """Candado 1: A sin m2; el hijo importa m1, la skill avanza a B y m2
+    importa `NUEVO` de m1. Sin instantánea el m1 cacheado (A) convive con el
+    m2 de B => ImportError. Con instantánea no ve B y termina ok."""
+
+    def _skill(self, base):
+        skill = base / "skill"
+        scripts = skill / "scripts"
+        scripts.mkdir(parents=True)
+        _git(skill, "init", "-q", "-b", "main")
+        _git(skill, "config", "user.email", "fixture@example.test")
+        _git(skill, "config", "user.name", "Fixture")
+        # El hijo de prueba se llama gate_cola.py para que `_correr_hijo` lo
+        # lance igual que al real (cambiando `__file__` en el test).
+        (scripts / "gate_cola.py").write_text('''\
+import json, os, sys, time
+ses = os.path.join(sys.argv[2], ".sesiones")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import m1
+with open(os.path.join(ses, "listo"), "w"):
+    pass
+while not os.path.exists(os.path.join(ses, "continuar")):
+    time.sleep(0.01)
+try:
+    import m2
+    estado, detalle = "ok", "m2 disponible en la instantanea"
+except ImportError as exc:
+    # m2 no existe en A: no verlo es precisamente estar a salvo de la reescritura.
+    estado = "ok" if "No module named 'm2'" in str(exc) else "error"
+    detalle = str(exc)
+with open(os.path.join(ses, "gate-resultado-" + sys.argv[3] + ".json"), "w") as f:
+    json.dump({"estado": estado, "detalle": detalle}, f)
+''', encoding="utf-8")
+        (scripts / "m1.py").write_text("VIEJO = 1\n", encoding="utf-8")
+        _git(skill, "add", ".")
+        _git(skill, "commit", "-qm", "A")
+        sha_a = _git(skill, "rev-parse", "HEAD")
+        _git(skill, "checkout", "-qb", "nueva")
+        (scripts / "m1.py").write_text("NUEVO = 2\n", encoding="utf-8")
+        (scripts / "m2.py").write_text("from m1 import NUEVO\n", encoding="utf-8")
+        _git(skill, "add", ".")
+        _git(skill, "commit", "-qm", "B")
+        _git(skill, "checkout", "-q", "main")
+        return skill, scripts, sha_a
+
+    def _avanzar(self, skill):
+        """Helper no-test: el merge --ff-only lo hace el fixture, no el test."""
+        _git(skill, "merge", "--ff-only", "nueva")
+
+    def test_reescribir_la_skill_no_rompe_al_hijo_en_curso(self):
+        skill, scripts, sha_a = self._skill(Path(self.tmp.name))
+        pedido = self.encolo()
+        ses = self.sesion()
+        visto = {}
+
+        def correr():
+            visto["v"] = gate_cola._correr_hijo(self.gest, pedido)
+
+        # El hijo corre sobre un repo git de verdad; esa es la skill que ve
+        # `instantanea`, no la de tests/__init__.py (que no es checkout).
+        with mock.patch.object(gate_cola, "__file__", str(scripts / "gate_cola.py")), \
+             mock.patch.object(gate_cola, "_HEAD_SKILL_IMPORT", sha_a), \
+             mock.patch.object(skill_al_dia, "_skill_dir", return_value=str(skill)):
+            hilo = threading.Thread(target=correr)
+            hilo.start()
+            self.assertTrue(_esperar(str(ses / "listo")), "el hijo no importó m1")
+            # m1 ya está en sys.modules del hijo; ahora la skill avanza a B.
+            self._avanzar(skill)
+            (ses / "continuar").write_text("ya", encoding="utf-8")
+            hilo.join(timeout=10)
+        self.assertFalse(hilo.is_alive())
+        estado, detalle = visto["v"]
+        self.assertEqual(estado, "ok", detalle)
+
+
+@integracion
+@lento("hijo real que se mata con SIGTERM y drenador con candado de archivo")
+class SenalTest(_Base):
+    """Candado 2: el hijo instala manejadores, muere por SIGTERM y deja una
+    línea con hora/pid/ppid/pgid/señal/id; el returncode negativo llega a la
+    fila como `señal 15` aunque no haya veredicto."""
+
+    def setUp(self):
+        super().setUp()
+        self.ses = self.sesion()
+        self.hijo = Path(self.tmp.name) / "hijo_senal.py"
+        self.hijo.write_text('''\
+import os, signal, sys, time
+sys.path.insert(0, %r)
+ses = os.path.join(sys.argv[2], ".sesiones")
+with open(os.path.join(ses, "listo"), "w"):
+    pass
+while not os.path.exists(os.path.join(ses, "continuar")):
+    time.sleep(0.01)
+import skill_al_dia
+skill_al_dia.senales(os.path.join(ses, "gate-senales.log"), sys.argv[3])
+os.kill(os.getpid(), signal.SIGTERM)
+''' % str(SCRIPTS), encoding="utf-8")
+        (self.ses / "continuar").write_text("ya", encoding="utf-8")
+
+    def test_senal_queda_registrada_en_log_y_en_la_fila(self):
+        pedido = self.encolo()
+        with mock.patch.object(gate_cola, "__file__", str(self.hijo)):
+            gate_cola.avanzar(self.gest)
+        fila = next(p for p in gate_cola._leer(self.gest) if p["id"] == pedido["id"])
+        self.assertIn("señal 15", fila.get("detalle", ""), fila)
+        log = (self.ses / "gate-senales.log").read_text(encoding="utf-8")
+        self.assertIn("señal=15", log)
+        self.assertIn("gate=" + pedido["id"], log)
+        for campo in ("pid=", "ppid=", "pgid="):
+            self.assertIn(campo, log)
+        self.assertNotIn("señal", (self.ses / "gate-drenador.log").read_text(
+            encoding="utf-8") if (self.ses / "gate-drenador.log").exists() else "")
+
+
+class FailOpenTest(unittest.TestCase):
+    """Candado 3: sin HEAD de skill el hijo corre desde `__file__` como hoy."""
+
+    def test_sin_head_de_skill_corre_desde___file__(self):
+        with tempfile.TemporaryDirectory() as gest, \
+             mock.patch.object(gate_cola, "_HEAD_SKILL_IMPORT", None), \
+             mock.patch.object(install, "skill_dir",
+                               return_value=Path(gest) / "no-git"), \
+             mock.patch.object(gate_cola.subprocess, "Popen") as popen:
+            popen.return_value.pid = 4242
+            popen.return_value.wait.return_value = 0
+            gate_cola._correr_hijo(gest, {"id": "G-1"})
+        argv = popen.call_args.args[0]
+        self.assertEqual(argv[1], os.path.abspath(gate_cola.__file__))
+
+
+if __name__ == "__main__":
+    unittest.main()
