@@ -4,7 +4,7 @@ El mismo conjunto de casos corre contra cada `adapters/<nombre>/harness.py`
 (descubierto por `scripts/harness.py`, no por literal) y comprueba que lo no
 declarado en `CAPACIDADES` falla como «no soportado» en vez de fingirse.
 `TestFalsoPolitica` fija la semantica de referencia (turno trabado, pregunta
-colgada, sesion muerta, reap) contra el falso en memoria. Determinista, sin
+colgada, sesion muerta, reap) contra el doble en memoria. Determinista, sin
 fixtures ni procesos: nada habla con una API externa.
 """
 import importlib.util
@@ -20,6 +20,7 @@ SCRIPTS = os.path.join(HERE, "..")
 ADAPTERS = os.path.join(HERE, "../../adapters")
 sys.path.insert(0, SCRIPTS)
 import harness as puerto  # noqa: E402
+from doble_ficticio import con_controles
 
 
 def _modulos():
@@ -35,7 +36,7 @@ def _pedido(buzon="PM-x", rol="dev", ticket="T-1", padre=None):
 class ContratoDescubrimientoTest(unittest.TestCase):
     def test_hay_puerto_y_caps_conocidas(self):
         mods = _modulos()
-        self.assertIn("falso", [n for n, _ in mods], "el falso es el puerto de referencia")
+        self.assertIn("ficticio", [n for n, _ in mods], "el ficticio es el puerto de referencia")
         for nombre, mod in mods:
             self.assertLessEqual(set(mod.CAPACIDADES), set(puerto.CONOCIDAS),
                                  f"{nombre}: capacidades desconocidas")
@@ -85,8 +86,8 @@ class ContratoParametrizadoTest(unittest.TestCase):
             with self.subTest(harness=nombre):
                 self.assertEqual(h.sesiones(root), [])
                 self.assertIsNone(h.encontrar(root, "PM-x"))
-                # solo el falso lanza en memoria; los reales arrancan su CLI (ContratoLanzarTest)
-                sid = h.lanzar(_pedido()) if nombre == "falso" and puerto.LANZAR in h.capacidades else None
+                # solo el ficticio lanza en memoria; los reales arrancan su CLI (ContratoLanzarTest)
+                sid = h.lanzar(_pedido()) if nombre == "ficticio" and puerto.LANZAR in h.capacidades else None
                 if sid is None:
                     continue
                 self.assertEqual(h.encontrar(root, "PM-x"), sid)
@@ -171,8 +172,8 @@ class ContratoLanzarTest(unittest.TestCase):
 
     def test_lanzar_devuelve_el_sid_y_avisa_al_observarlo(self):
         for nombre, mod in _modulos():
-            if puerto.LANZAR not in mod.CAPACIDADES or nombre == "falso":
-                continue  # el falso es en memoria y no corre ningun proceso
+            if puerto.LANZAR not in mod.CAPACIDADES or nombre == "ficticio":
+                continue  # el ficticio es en memoria y no corre ningun proceso
             with self.subTest(harness=nombre), tempfile.TemporaryDirectory() as root:
                 avisos, comandos = [], []
 
@@ -195,7 +196,7 @@ class ContratoLanzarTest(unittest.TestCase):
 
     def test_sin_id_de_sesion_falla(self):
         for nombre, mod in _modulos():
-            if puerto.LANZAR not in mod.CAPACIDADES or nombre == "falso":
+            if puerto.LANZAR not in mod.CAPACIDADES or nombre == "ficticio":
                 continue
             with self.subTest(harness=nombre), tempfile.TemporaryDirectory() as root:
                 pedido = dict(_pedido(), titulo="dev T-1", binario="/fake/bin", al_observar=lambda s: None,
@@ -205,7 +206,7 @@ class ContratoLanzarTest(unittest.TestCase):
 
 
 class TestFalsoPolitica(unittest.TestCase):
-    """Semantica de referencia del falso (especificacion ejecutable)."""
+    """Semantica de referencia del doble (especificacion ejecutable)."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -213,11 +214,11 @@ class TestFalsoPolitica(unittest.TestCase):
         sys.path.insert(0, SCRIPTS)
         import importlib.util
         spec = importlib.util.spec_from_file_location(
-            "puerto_falso", os.path.join(ADAPTERS, "falso", "harness.py"))
-        falso = importlib.util.module_from_spec(spec)
-        sys.modules["puerto_falso"] = falso
-        spec.loader.exec_module(falso)
-        self.h = falso.crear(self.root)
+            "puerto_ficticio", os.path.join(ADAPTERS, "ficticio", "harness.py"))
+        ficticio = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = ficticio
+        spec.loader.exec_module(ficticio)
+        self.h = con_controles(ficticio).crear(self.root)
 
     def tearDown(self):
         self.tmp.cleanup()

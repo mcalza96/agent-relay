@@ -22,7 +22,7 @@ import subprocess
 import tomllib
 from pathlib import Path
 
-from dw import fallos  # lector único de tiempos (JUnit y JSONL)
+from dw import contrato, fallos  # lector único de tiempos y contrato del gate
 
 TOPE_NUCLEO = 1000
 TOPE_ADAPTER = 600
@@ -120,6 +120,22 @@ def _familias(raiz: Path) -> dict[str, bool]:
             if hijo.is_dir():
                 out[hijo.name] = (hijo / "harness.py").is_file()
     return out
+
+
+def _declaradas(raiz: Path, familias: dict[str, bool]) -> set[str]:
+    """Familias declaradas bajo adapters/: las de harness y la del gate.
+
+    P7: `adapters/gate` no es un harness, pero el contrato del gate ya declara
+    su adapter (`dw/contrato.py`, `ADAPTER`). La familia se reconoce por ese
+    archivo, sin mover la ruta pública de `.scrum.toml`.
+    """
+    declaradas = {nombre for nombre, tiene in familias.items() if tiene}
+    base = raiz / "adapters"
+    if base.is_dir():
+        for hijo in sorted(base.iterdir()):
+            if hijo.is_dir() and (hijo / contrato.ADAPTER).is_file():
+                declaradas.add(hijo.name)
+    return declaradas
 
 
 def _docstrings(arbol: ast.AST) -> set[int]:
@@ -301,6 +317,7 @@ def violaciones(raiz: Path | str) -> set[tuple[str, str, str]]:
     raiz = Path(raiz)
     halladas: set[tuple[str, str, str]] = set()
     familias = _familias(raiz)
+    declaradas = _declaradas(raiz, familias)
     modulos = _modulos_nucleo(raiz)
     marcas = _marcas(raiz, familias)
     # R3: la marca también se tokeniza con `_TOKEN`; una marca de varias
@@ -319,7 +336,7 @@ def violaciones(raiz: Path | str) -> set[tuple[str, str, str]]:
         elif partes[0] == "adapters":
             if len(partes) == 2:
                 halladas.add(("R0", "adapters", ""))
-            elif not familias.get(partes[1], False) and partes[1] != "lib":
+            elif partes[1] not in declaradas and partes[1] != "lib":
                 halladas.add(("R0", "adapters/" + partes[1], ""))
 
     # R1: solo el puerto arma rutas o imports de adapters/.
