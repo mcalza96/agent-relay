@@ -17,7 +17,7 @@ import { fileURLToPath } from "node:url";
 import { raizGestion } from "../lib/gestion.js";
 import { relayCmdPara } from "../lib/relay.js";
 
-export function createInbox(PROJECT) {
+export function crear(PROJECT) {
 // The mailbox is read from .scrum.toml on every use, never once at load: the service outlives a
 // move of the mailbox, and on 2026-11-05 a path fixed at 11:55 kept writing to the old folder and
 // recreated it every minute after .scrum.toml changed at 12:54, while nobody watched the new one.
@@ -54,4 +54,4 @@ return {
 };
 
 }
-export default createInbox(process.cwd());
+export default crear(process.cwd());

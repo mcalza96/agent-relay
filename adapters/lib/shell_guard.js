@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { devWorktree, inboxRoot, raizGestion, sesionTokens } from "./gestion.js";
+import { devWorktree, raizGestion, sesionTokens } from "./gestion.js";
 
 // Formato de `.bloqueos.log`: `fecha sid "cmd" regla [extra]`.
 // El lector es `scripts/firmas.py::_linea_bloqueo` (`"([^"]*)"`): no entiende
@@ -63,10 +63,10 @@ export function shellSegments(cmd, fueraDeComillas = false) {
   return segments;
 }
 
-export function isDirectPmLaunch(cmd) {
+export function isDirectPmLaunch(cmd, binario = "") {
   const isPm = title => /^(?:PO$|PM-)/i.test(title || "");
   for (const words of shellSegments(cmd.split("<<")[0])) {
-    const cli = words.findIndex(word => basename(word) === "opencode");
+    const cli = binario ? words.findIndex(word => basename(word) === binario) : -1;
     if (cli < 0 || words.slice(0, cli).some(word =>
       !/^(?:[\w]+=[\s\S]*|env|command|exec|sudo|nohup|\()$/.test(word))) continue;
     const args = words.slice(cli + 1);
@@ -86,10 +86,10 @@ export function isDirectPmLaunch(cmd) {
   return false;
 }
 
-export function enforcePmSession(root, event) {
+export function enforcePmSession(root, event, binario = "") {
   if (event.tool !== "shell" && event.tool !== "bash") return;
   const command = event.input?.command || "";
-  if (!isDirectPmLaunch(command)) return;
+  if (!isDirectPmLaunch(command, binario)) return;
   logBloqueo(root, event.sessionID || "unknown", command, "pm-sesion-directa");
   throw new Error("bloqueado: pm-sesion-directa. Envía el encargo al buzón existente. " +
     "Usa wake.py --pm <inbox> <buzón> para comprobar su ID y registrar el alta o relevo.");
@@ -186,7 +186,7 @@ export function enforceSkillInstalada(root, event) {
   logBloqueo(root, event.sessionID || "unknown", command, "skill-instalada");
   throw new Error(`bloqueado: skill-instalada (segmento: "${segmento.replace(/"/g, "'")}"). ` +
     "La copia instalada de la skill se actualiza solo con " +
-    "`git -C ~/.claude/skills/scrum-kanban-agents pull --ff-only`. Si falla por cambios locales, son " +
+    "`git -C <directorio de la skill> pull --ff-only`. Si falla por cambios locales, son " +
     "trabajo de otra sesión: no los borres, muevas ni resetees; avisa al dueño.");
 }
 
@@ -243,16 +243,8 @@ export function statusSoloStatuspyEvento(event) {
   return null;
 }
 
-// El hook PreToolUse de claude entrega {tool_name, tool_input, cwd, session_id}.
-// Traducirlo al evento del guard también vive aquí: el hook no tiene lógica propia.
-export function eventoDesdeClaude(payload) {
-  const nombre = String(payload?.tool_name || "").toLowerCase();
-  const tool = ["shell", "bash", "edit", "write"].includes(nombre) ? nombre : "";
-  if (!tool) return null;
-  const input = Object.assign({}, payload.tool_input || {});
-  if ((tool === "shell" || tool === "bash") && payload.cwd && !input.workdir) input.workdir = payload.cwd;
-  return { tool, input, sessionID: payload.session_id || "unknown" };
-}
+// La traducción del payload del hook PreToolUse vive en el adapter que lo instala
+// (adapters/<familia>/hook.js): esta biblioteca no nombra ningún harness.
 
 export function enforceStatusSoloStatuspy(root, event) {
   const disparo = statusSoloStatuspyEvento(event);
@@ -514,7 +506,7 @@ export function enforceMergearSoloPo(root, event, projectDir) {
 // para que un evento equivalente tenga el mismo veredicto en ambos harness.
 // El nombre no empieza con `enforce` a propósito: `test_sync_reglas.py` exige
 // que cada `enforce*` emita su propia regla literal; aquí solo se delega.
-export function aplicarReglasCompartidas(root, event, projectDir = "") {
+export function aplicarReglasCompartidas(root, event, projectDir = "", binario = "") {
   const dir = projectDir || event?.input?.workdir || process.cwd();
   if (event?.tool === "write" || event?.tool === "edit") {
     enforceSesionRelevada(root, event, dir);
@@ -522,7 +514,7 @@ export function aplicarReglasCompartidas(root, event, projectDir = "") {
     return;
   }
   if (event?.tool !== "shell" && event?.tool !== "bash") return;
-  enforcePmSession(root, event);
+  enforcePmSession(root, event, binario);
   enforceSkillInstalada(root, event);
   enforceSesionSoloPo(root, event, dir);
   enforceMensajeBuzon(root, event);
@@ -532,33 +524,5 @@ export function aplicarReglasCompartidas(root, event, projectDir = "") {
   enforceStatusSoloStatuspy(root, event);
 }
 
-// Entrada del hook PreToolUse de Claude Code: payload por stdin -> evento del
-// guard. El adapter solo invoca una de estas dos funciones; la traducción y
-// las reglas no se copian en Python ni en el command del hook.
-function hookClaude(aplicar) {
-  let datos = "";
-  process.stdin.on("data", parte => datos += parte).on("end", () => {
-    try {
-      aplicar(JSON.parse(datos || "{}"));
-    } catch (error) {
-      console.error(String((error && error.message) || error));
-      process.exit(2);
-    }
-  });
-}
-
-export function hookClaudeStatus() {
-  hookClaude(payload => {
-    const e = eventoDesdeClaude(payload);
-    if (e) enforceStatusSoloStatuspy(inboxRoot(e.input.workdir || ""), e);
-  });
-}
-
-export function hookClaudeGuard() {
-  hookClaude(payload => {
-    const e = eventoDesdeClaude(payload);
-    if (!e) return;
-    const dir = payload.cwd || e.input.workdir || "";
-    aplicarReglasCompartidas(inboxRoot(dir), e, dir);
-  });
-}
+// Las entradas de hook por stdin viven en adapters/<familia>/hook.js: este
+// módulo solo presta las reglas, sin saber qué harness las invoca.

@@ -19,6 +19,7 @@ import firmas  # noqa: E402
 REPO = os.path.dirname(os.path.dirname(HERE))
 GUARD_JS = os.path.join(REPO, "adapters", "opencode", "guard.js")
 SHELL_JS = os.path.join(REPO, "adapters", "lib", "shell_guard.js")
+REGLAS_JS = os.path.join(REPO, "adapters", "lib", "reglas_shell.js")
 
 _FORMA_REGLA = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*\Z")
 # Emisiones dinámicas conocidas: pasan la regla por variable y sus valores
@@ -121,6 +122,8 @@ def reglas_emitidas_por_js(guard=None, shell=None):
     if shell is None:
         with open(SHELL_JS, encoding="utf-8") as f:
             shell = f.read()
+    with open(REGLAS_JS, encoding="utf-8") as f:
+        reglas = f.read()
     literales_g, dinamicas_g = _regla_de_logbloqueo(_llamadas(guard, "logBloqueo"))
     literales_s, dinamicas_s = _regla_de_logbloqueo(_llamadas(shell, "logBloqueo"))
     dinamicas = dinamicas_g | dinamicas_s
@@ -128,7 +131,8 @@ def reglas_emitidas_por_js(guard=None, shell=None):
         "emisión dinámica nueva sin declarar: %s" % sorted(dinamicas)
     emitidas = (literales_g | literales_s
                 | set(re.findall(r'regla\s*:\s*"([^"]+)"', guard))
-                | _nombres_git_rules(guard))
+                | set(re.findall(r'regla\s*:\s*"([^"]+)"', reglas))
+                | _nombres_git_rules(reglas))
     assert all(_FORMA_REGLA.fullmatch(r) for r in emitidas)
     if re.search(r"function logError[\s\S]*?error-plugin", guard):
         emitidas.add("error-plugin")
@@ -163,6 +167,8 @@ class ExtraccionTest(unittest.TestCase):
     def test_cada_enforce_emite_regla_literal(self):
         with open(SHELL_JS, encoding="utf-8") as f:
             shell = f.read()
+        with open(REGLAS_JS, encoding="utf-8") as f:
+            reglas = f.read()
         funciones = funciones_enforce(shell)
         self.assertTrue(funciones, "sin funciones enforce* en shell_guard.js")
         for nombre, cuerpo in funciones:

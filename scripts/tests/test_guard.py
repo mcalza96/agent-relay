@@ -21,6 +21,7 @@ from integracion import integracion, salta_en_rapido
 import tempfile
 
 GUARD = os.path.join(os.path.dirname(__file__), "../../adapters/opencode/guard.js")
+REGLAS = os.path.join(os.path.dirname(__file__), "../../adapters/lib/reglas_shell.js")
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import firmas  # noqa: E402
@@ -449,34 +450,35 @@ class GuardGitTest(unittest.TestCase):
         script_puro = (
             f"const g = await import({json.dumps(os.path.abspath(GUARD))});"
             f"const lib = await import({json.dumps(lib_guard)});"
+            f"const r = await import({json.dumps(os.path.abspath(REGLAS))});"
             "const P = JSON.parse(process.argv[1]);"
             "const R = {};"
-            "R.reglas = P.cases.map(([c, cwd]) => g.isGitBlocked(c, cwd, (d) => d === '/main', (d) => ['/main', '/wt'].includes(d)));"
-            "R.pm = P.alta.map(([c]) => g.isDirectPmLaunch(c));"
+            "R.reglas = P.cases.map(([c, cwd]) => r.isGitBlocked(c, cwd, (d) => d === '/main', (d) => ['/main', '/wt'].includes(d)));"
+            "R.pm = P.alta.map(([c]) => lib.isDirectPmLaunch(c, 'opencode'));"
             "R.skill = P.skill.map(([c, w]) => lib.isSkillInstaladaDestructiva(c, w));"
             "R.dolar = P.dolar.map(([c]) => lib.isMensajeConDolarExpandido(c));"
-            "R.barrido = P.barrido.map(([c]) => g.isLaunchctlBlocked(c));"
+            "R.barrido = P.barrido.map(([c]) => r.isLaunchctlBlocked(c));"
             "R.segmento = []; for (const [cmd, workdir] of P.segmento) {"
             " try { lib.enforceSkillInstalada('/tmp/no-write', {tool:'shell',sessionID:'s',input:{command:cmd,workdir}}); R.segmento.push('pasa'); }"
             " catch(e) { R.segmento.push(e.message); } }"
             "R.sesion = []; for (const [c, dir] of P.sesion) {"
             " try { lib.enforceSesionSoloPo(P.sesionRoot, {tool:'bash',input:{command:c}}, dir); R.sesion.push(false); }"
             " catch(e) { R.sesion.push(e.message.startsWith('bloqueado: sesion-solo-po')); } }"
-            "R.ruta = g.sharedCheckout(P.ruta)(P.ruta);"
-            "R.cierre20 = P.cierre20.map(([cmd, cwd]) => g.isGitBlocked(cmd, cwd, () => false));"
-            "R.cierre9 = P.cierre9.map((cmd) => g.isGitBlocked(cmd, P.repoB, () => false));"
-            "R.cierre_post = P.post.map(([cmd, cwd]) => g.isGitBlocked(cmd, cwd, () => false));"
+            "R.ruta = r.sharedCheckout(P.ruta)(P.ruta);"
+            "R.cierre20 = P.cierre20.map(([cmd, cwd]) => r.isGitBlocked(cmd, cwd, () => false));"
+            "R.cierre9 = P.cierre9.map((cmd) => r.isGitBlocked(cmd, P.repoB, () => false));"
+            "R.cierre_post = P.post.map(([cmd, cwd]) => r.isGitBlocked(cmd, cwd, () => false));"
             "console.log(JSON.stringify(R));"
         )
         script_b1 = (
             f"const g = await import({json.dumps(os.path.abspath(GUARD))});"
             "const P = JSON.parse(process.argv[1]);"
             "const R = {};"
-            "R.subagente = []; { let before; await g.createGuard(P.repoC).setup({location:{directory:P.repoC},"
+            "R.subagente = []; { let before; await g.crear(P.repoC).setup({location:{directory:P.repoC},"
             "tool:{hook:async(name,fn)=>{if(name==='execute.before')before=fn;}}});"
             " for (const [tool, d] of P.subagente) { try { await before({tool,input:{agent:'general',description:d,prompt:'x'}}); R.subagente.push('permitido'); }"
             " catch(e) { R.subagente.push(e.message.split(' ')[1]); } } }"
-            "R.integrar = []; { let before; await g.createGuard(P.repoC).setup({location:{directory:P.repoC},"
+            "R.integrar = []; { let before; await g.crear(P.repoC).setup({location:{directory:P.repoC},"
             "tool:{hook:async(name,fn)=>{if(name==='execute.before')before=fn;}}});"
             " try { await before({tool:'shell',input:{command:'git push origin main'}}); R.integrar.push('permitido'); }"
             " catch(e) { R.integrar.push(e.message); } }"
@@ -487,11 +489,11 @@ class GuardGitTest(unittest.TestCase):
             "const P = JSON.parse(process.argv[1]);"
             "const R = {};"
             "{ const keep = {...process.env}; delete process.env.SCRUM_GESTION; delete process.env.GESTION; delete process.env.AGENT_RELAY_BUZON;"
-            " R.addtodo = []; { let before; await g.createGuard(P.repoD).setup({location:{directory:P.repoD},"
+            " R.addtodo = []; { let before; await g.crear(P.repoD).setup({location:{directory:P.repoD},"
             "tool:{hook:async(name,fn)=>{if(name==='execute.before')before=fn;}}});"
             " for (const c of P.addtodo) { try { await before({tool:'shell',input:{command:c}}); R.addtodo.push('permitido'); }"
             " catch(e) { R.addtodo.push(e.message.split(' ')[1]); } } }"
-            " R.addtodoShared = g.sharedCheckout(P.repoD)(P.gestionD);"
+            " R.addtodoShared = (await import(" + json.dumps(os.path.abspath(REGLAS)) + ")).sharedCheckout(P.repoD)(P.gestionD);"
             " Object.assign(process.env, keep); }"
             "console.log(JSON.stringify(R));"
         )
@@ -499,7 +501,7 @@ class GuardGitTest(unittest.TestCase):
             f"const g = await import({json.dumps(os.path.abspath(GUARD))});"
             "const P = JSON.parse(process.argv[1]);"
             "const R = {};"
-            "R.cierre_hook = []; { let before; await g.createGuard(P.repoA).setup({location:{directory:P.repoA},"
+            "R.cierre_hook = []; { let before; await g.crear(P.repoA).setup({location:{directory:P.repoA},"
             "tool:{hook:async(name,fn)=>{if(name==='execute.before')before=fn;}}});"
             "try{await before({tool:'shell',input:{command:'git branch -D dev/T-1'}});R.cierre_hook.push('permitido');}"
             "catch(e){R.cierre_hook.push(e.message);}}"
@@ -709,8 +711,9 @@ class SegundoPlanoTest(unittest.TestCase):
         # La función pura decide lo mismo que el hook (el hook la llama cuando nada
         # anterior bloquea; estos casos no bloquean): un proceso node para todo el lote.
         script = (f"const g = await import({json.dumps(os.path.abspath(GUARD))});"
+                  f"const r = await import({json.dumps(os.path.abspath(REGLAS))});"
                   "const [base, cmds] = [process.argv[1], JSON.parse(process.argv[2])];"
-                  "console.log(JSON.stringify(cmds.map((c) => g.isLongCommand(c, base))));")
+                  "console.log(JSON.stringify(cmds.map((c) => r.isLongCommand(c, base, 'opencode', 'opencode'))));")
 
         def _lote_puro():
             out = subprocess.run(["node", "--input-type=module", "-e", script, project,
@@ -721,8 +724,8 @@ class SegundoPlanoTest(unittest.TestCase):
         # R3: el e2e también se precalcula aquí (mismo hook real, mismos
         # comandos y esperados); el test solo verifica el resultado.
         cls._e2e_tmp = tempfile.TemporaryDirectory(prefix="segundoplano-e2e-")
-        hook_e2e = (f"const {{createGuard}}=await import({json.dumps(os.path.abspath(GUARD))});"
-                    "let before;await createGuard(process.argv[1]).setup({location:{directory:process.argv[1]},"
+        hook_e2e = (f"const {{crear}}=await import({json.dumps(os.path.abspath(GUARD))});"
+                    "let before;await crear(process.argv[1]).setup({location:{directory:process.argv[1]},"
                     "tool:{hook:async(name,fn)=>{if(name==='execute.before')before=fn;}}});"
                     "const out={};for(const command of JSON.parse(process.argv[2])){"
                     "const e={tool:'shell',input:{command}};try{await before(e);}catch(_){}"
@@ -825,8 +828,8 @@ class SondeoSleepTest(unittest.TestCase):
     def setUpClass(cls):
         super().setUpClass()
         cls._tmp = tempfile.TemporaryDirectory(prefix="sondeo-")
-        hook = (f"const {{createGuard}}=await import({json.dumps(os.path.abspath(GUARD))});"
-                "let before;await createGuard(process.argv[1]).setup({location:{directory:process.argv[1]},"
+        hook = (f"const {{crear}}=await import({json.dumps(os.path.abspath(GUARD))});"
+                "let before;await crear(process.argv[1]).setup({location:{directory:process.argv[1]},"
                 "tool:{hook:async(name,fn)=>{if(name==='execute.before')before=fn;}}});"
                 "const out={};for(const command of JSON.parse(process.argv[2])){"
                 "try{await before({tool:'shell',input:{command}});out[command]=false;}"
@@ -867,10 +870,10 @@ class EsperaVaciaTest(unittest.TestCase):
     def setUpClass(cls):
         super().setUpClass()
         cls._tmp = tempfile.TemporaryDirectory(prefix="esperavacia-")
-        hook = (f"const {{createGuard}}=await import({json.dumps(os.path.abspath(GUARD))});"
+        hook = (f"const {{crear}}=await import({json.dumps(os.path.abspath(GUARD))});"
                 "const grupos = JSON.parse(process.argv[1]);"
                 "const R = {}; for (const [nombre, project, comandos] of grupos) {"
-                "let before;await createGuard(project).setup({location:{directory:project},"
+                "let before;await crear(project).setup({location:{directory:project},"
                 "tool:{hook:async(name,fn)=>{if(name==='execute.before')before=fn;}}});"
                 "const out={};for(const command of comandos){"
                 "try{await before({tool:'shell',sessionID:'s',input:{command}});out[command]=false;}"
@@ -984,8 +987,8 @@ class ServidorPorWorktreeTest(unittest.TestCase):
 
         wt_real = os.path.realpath(cls.wt)
         # Un lote por grupo de casos con el hook real (mismo cableado que antes).
-        dup_hook = (f"const {{createGuard}}=await import({g});"
-                    "let before;await createGuard(process.argv[1]).setup({location:{directory:process.argv[1]},"
+        dup_hook = (f"const {{crear}}=await import({g});"
+                    "let before;await crear(process.argv[1]).setup({location:{directory:process.argv[1]},"
                     "tool:{hook:async(name,fn)=>{if(name==='execute.before')before=fn;}}});"
                     "const out={};for(const [command,workdir] of JSON.parse(process.argv[2])){"
                     "try{await before({tool:'shell',input:{command,workdir}});out[command+'@'+workdir]=false;}"
@@ -1006,8 +1009,9 @@ class ServidorPorWorktreeTest(unittest.TestCase):
                  json.dumps([[c, w] for c, w, _ in cls.dup_casos])], text=True, timeout=120,
                 env=_env([(90001, 3991, wt_real)])))
         tope_hook = (f"const m = await import({g});"
-                     "const tope = m.TOPE_SERVIDORES;"
-                     "let before;await m.createGuard(process.argv[1]).setup({location:{directory:process.argv[1]},"
+                     f"const r = await import({json.dumps(os.path.abspath(REGLAS))});"
+                     "const tope = r.TOPE_SERVIDORES;"
+                     "let before;await m.crear(process.argv[1]).setup({location:{directory:process.argv[1]},"
                      "tool:{hook:async(name,fn)=>{if(name==='execute.before')before=fn;}}});"
                      "const out=[];for(const command of ['npx next dev -p 3998','npm test']){"
                      "try{await before({tool:'shell',input:{command,workdir:process.argv[1]}});out.push('pasa');}"
@@ -1058,13 +1062,13 @@ class SinQuestionTest(unittest.TestCase):
     (candado `test_no_hay_interruptor`): worktree dev o AGENT_RELAY_BUZON,
     nunca del título. PO y sesiones fuera de relay pasan."""
 
-    HOOK = (f"const {{createGuard}}=await import({json.dumps(os.path.abspath(GUARD))});"
+    HOOK = (f"const {{crear}}=await import({json.dumps(os.path.abspath(GUARD))});"
             "const grupos = JSON.parse(process.argv[1]);"
             "const R = {}; for (const [nombre, project, buzon, casos] of grupos) {"
             "if (buzon === null) delete process.env.AGENT_RELAY_BUZON;"
             "else process.env.AGENT_RELAY_BUZON = buzon;"
             "delete process.env.SCRUM_GESTION; delete process.env.GESTION;"
-            "let before;await createGuard(project).setup({location:{directory:project},"
+            "let before;await crear(project).setup({location:{directory:project},"
             "tool:{hook:async(name,fn)=>{if(name==='execute.before')before=fn;}}});"
             "const out=[];for(const [tool,sid] of casos){"
             "try{await before({tool,input:{},sessionID:sid});out.push('permitido');}"
@@ -1272,12 +1276,12 @@ class SesionRelevadaTest(unittest.TestCase):
         ruta_t5 = os.path.join(os.path.dirname(inbox_t5), "epic-ejecutable", "STATUS.md")
         project_f, inbox_f, _ = fixtures["t5fuera"]
         send_f = f"python3 scripts/inbox.py send {inbox_f} --to PO --from x \"hola\""
-        hook = (f"const {{createGuard}}=await import({json.dumps(os.path.abspath(GUARD))});"
+        hook = (f"const {{crear}}=await import({json.dumps(os.path.abspath(GUARD))});"
                 "delete process.env.AGENT_RELAY_BUZON;"
                 "const grupos = JSON.parse(process.argv[1]);"
                 "const R = {}; for (const [nombre, project, db, casos] of grupos) {"
                 "process.env.OPENCODE_DB = db;"
-                "let before;await createGuard(project).setup({location:{directory:project},"
+                "let before;await crear(project).setup({location:{directory:project},"
                 "tool:{hook:async(name,fn)=>{if(name==='execute.before')before=fn;}}});"
                 "const out=[];for(const [tool,sid,cmd] of casos){"
                 "try{const input=tool==='write'?{path:cmd}:{command:cmd,workdir:project};"
@@ -1413,11 +1417,11 @@ class PublicarSoloDuenoTest(unittest.TestCase):
         wt, inbox_dev = dev(os.path.join(tmp, "dev"))
         project, inbox_pm = pm(os.path.join(tmp, "pm"))
         cls.inbox_dev = inbox_dev
-        hook = (f"const {{createGuard}}=await import({json.dumps(os.path.abspath(GUARD))});"
+        hook = (f"const {{crear}}=await import({json.dumps(os.path.abspath(GUARD))});"
                 "delete process.env.SCRUM_GESTION; delete process.env.GESTION;"
                 "const grupos = JSON.parse(process.argv[1]);"
                 "const R = {}; for (const [nombre, project, casos] of grupos) {"
-                "let before;await createGuard(project).setup({location:{directory:project},"
+                "let before;await crear(project).setup({location:{directory:project},"
                 "tool:{hook:async(name,fn)=>{if(name==='execute.before')before=fn;}}});"
                 "const out=[];for(const [c,buzon] of casos){"
                 "if (buzon === null) delete process.env.AGENT_RELAY_BUZON;"
@@ -1496,8 +1500,8 @@ class KillPropioSegundoPlanoTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
-        hook = (f"const {{createGuard}}=await import({json.dumps(os.path.abspath(GUARD))});"
-                "let before,after;await createGuard(process.argv[1]).setup({location:{directory:process.argv[1]},"
+        hook = (f"const {{crear}}=await import({json.dumps(os.path.abspath(GUARD))});"
+                "let before,after;await crear(process.argv[1]).setup({location:{directory:process.argv[1]},"
                 "tool:{hook:async(name,fn)=>{if(name==='execute.before')before=fn;if(name==='execute.after')after=fn;}}});"
                 "const{spawn}=await import('node:child_process');"
                 "const R={};"
@@ -1567,9 +1571,9 @@ class GuardFallaCerradoTest(unittest.TestCase):
                     f.write("#!/bin/sh\n" + cuerpo)
                 os.chmod(os.path.join(d, herramienta), 0o755)
             bins[nombre] = d
-        prog = (f"const g=await import({json.dumps(os.path.abspath(GUARD))});const d=process.argv[1];"
-                "let servidores;try{servidores=g.nextServers().length;}catch(e){servidores=e.message;}"
-                "console.log(JSON.stringify({compartido:g.sharedCheckout(d,true)(d),servidores}));")
+        prog = (f"const g=await import({json.dumps(os.path.abspath(GUARD))});const r=await import({json.dumps(os.path.abspath(REGLAS))});const d=process.argv[1];"
+                "let servidores;try{servidores=r.nextServers().length;}catch(e){servidores=e.message;}"
+                "console.log(JSON.stringify({compartido:r.sharedCheckout(d,true)(d),servidores}));")
 
         def correr(nombre):
             env = dict(os.environ, PATH=bins[nombre] + os.pathsep + os.environ.get("PATH", ""))
