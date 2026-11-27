@@ -15,6 +15,10 @@ Recorrido estático de `scripts/tests/*.py`, sin ejecutar nada:
 - PINES: `test_gate_fuera_candado` usa Event (no `time.sleep(5)`) y el hijo
   en sesión propia usa tope de fracción de segundo con umbral que escala con
   el tope (no tope 2 + umbral fijo 12).
+- RELOJ: ningún `assertLess`/`assertLessEqual` compara un valor derivado de
+  `time.time`/`time.monotonic`/`time.perf_counter` contra una constante: el
+  trabajo se cuenta (llamadas, lecturas, procesos) o se usa reloj simulado.
+  Los casos legítimos se nombran en `EXCEPCIONES_RELOJ` con motivo.
 
 Candado global: recorre todos los test_*.py; el gate incremental lo corre
 siempre.
@@ -47,6 +51,15 @@ EXCEPCIONES_HISTORIAL = {
     ("test_focus_despertar.py", "test_diff_no_borra_aserciones"):
         ("caso fijado: verifica `candados.removed_net` contra el historial "
          "real a propósito (base HEAD^..HEAD de RAIZ); marcado @integracion."),
+}
+
+EXCEPCIONES_RELOJ = {
+    # (archivo, caso): motivo. Fuera de Files: test_frontera.py no está en el
+    # ticket; se documenta aquí el falso positivo que el ticket pide confirmar.
+    ("test_frontera.py", "test_reloj_simulado_avanza_sin_dormir_y_espera_con_tope"):
+        ("mide que `reloj.dormir(3600)` del reloj SIMULADO no duerme de verdad: "
+         "comprobarlo contra el reloj real es el propósito del caso, no una "
+         "medición de carga; es el falso positivo citado en el ticket."),
 }
 
 
@@ -186,6 +199,75 @@ def hallar_historial(texto):
     return out
 
 
+def _es_reloj(nodo):
+    """True si el nodo es una llamada a `time.time/monotonic/perf_counter`."""
+    return (isinstance(nodo, ast.Call)
+            and isinstance(nodo.func, ast.Attribute)
+            and nodo.func.attr in ("time", "monotonic", "perf_counter")
+            and isinstance(nodo.func.value, ast.Name)
+            and nodo.func.value.id == "time")
+
+
+def _deriva_de_reloj(expr, nombres):
+    """True si el subárbol llama al reloj o usa un nombre ya derivado de él."""
+    return any(_es_reloj(n) or (isinstance(n, ast.Name) and n.id in nombres)
+               for n in ast.walk(expr))
+
+
+def hallar_asserts_de_reloj(texto):
+    """[(lineno, caso, detalle)] de asserts que comparan reloj real vs constante.
+
+    Generaliza el criterio (d) de `tope_ok`: en cada método se cierra el
+    conjunto de nombres asignados desde `time.*` (directa o transitivamente),
+    y se marca todo `assertLess`/`assertLessEqual` cuyo primer argumento deriva
+    de ahí y cuyo segundo argumento es una constante numérica. Un conteo de
+    llamadas (`spy.call_count`) o un umbral que escala con una variable no se
+    marca: su segundo argumento no es constante.
+    """
+    try:
+        arbol = ast.parse(texto)
+    except SyntaxError:
+        return [(-1, None, "no parsea")]
+    out = []
+    for fn in ast.walk(arbol):
+        if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        nombres = set()
+        for _ in range(len(fn.body) + 2):
+            antes = len(nombres)
+            for n in ast.walk(fn):
+                if isinstance(n, ast.Assign):
+                    destinos = [t.id for t in n.targets if isinstance(t, ast.Name)]
+                    valor = n.value
+                elif isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name):
+                    destinos, valor = [n.target.id], n.value
+                else:
+                    continue
+                if valor is not None and _deriva_de_reloj(valor, nombres):
+                    nombres.update(destinos)
+            if len(nombres) == antes:
+                break
+        for n in ast.walk(fn):
+            if not (isinstance(n, ast.Call) and len(n.args) >= 2
+                    and ((isinstance(n.func, ast.Attribute)
+                          and n.func.attr in ("assertLess", "assertLessEqual"))
+                         or (isinstance(n.func, ast.Name)
+                             and n.func.id in ("assertLess", "assertLessEqual")))):
+                continue
+            primero, segundo = n.args[0], n.args[1]
+            if not _deriva_de_reloj(primero, nombres):
+                continue
+            if not (isinstance(segundo, ast.Constant)
+                    and isinstance(segundo.value, (int, float))
+                    and not isinstance(segundo.value, bool)):
+                continue
+            tipo = n.func.attr if isinstance(n.func, ast.Attribute) else n.func.id
+            detalle = (f"{tipo}({ast.unparse(primero)}, {segundo.value}) "
+                       "con reloj real")
+            out.append((n.lineno, _metodo_contenedor(arbol, n.lineno), detalle))
+    return sorted(set(out))
+
+
 def violaciones_sleep(ruta, texto):
     """Líneas `archivo:lineno: detalle` sin marca ni excepción (más usadas)."""
     arbol = ast.parse(texto)
@@ -215,14 +297,27 @@ def violaciones_historial(ruta, texto):
     return viol, usadas
 
 
+def violaciones_reloj(ruta, texto):
+    """Líneas `archivo:lineno: (caso) detalle` sin excepción justificada."""
+    viol, usadas = [], set()
+    for lineno, caso, detalle in hallar_asserts_de_reloj(texto):
+        if (ruta.name, caso) in EXCEPCIONES_RELOJ:
+            usadas.add((ruta.name, caso))
+            continue
+        donde = f" ({caso})" if caso else ""
+        viol.append(f"{ruta.name}:{lineno}{donde}: {detalle}")
+    return viol, usadas
+
+
 _LIBRETA = {}
 
 
 def _barrido():
-    """(viol_sleep, viol_hist, usadas_s, usadas_h) sobre scripts/tests/*.py."""
+    """(viol_sleep, viol_hist, viol_reloj, usadas_s, usadas_h, usadas_r)."""
     if "todo" in _LIBRETA:
         return _LIBRETA["todo"]
-    viol_s, viol_h, usadas_s, usadas_h = [], [], set(), set()
+    viol_s, viol_h, viol_r = [], [], []
+    usadas_s, usadas_h, usadas_r = set(), set(), set()
     for ruta in sorted(AQUI.glob("*.py")):
         texto = ruta.read_text(encoding="utf-8")
         v, u = violaciones_sleep(ruta, texto)
@@ -231,7 +326,10 @@ def _barrido():
         v, u = violaciones_historial(ruta, texto)
         viol_h.extend(v)
         usadas_h |= u
-    _LIBRETA["todo"] = (viol_s, viol_h, usadas_s, usadas_h)
+        v, u = violaciones_reloj(ruta, texto)
+        viol_r.extend(v)
+        usadas_r |= u
+    _LIBRETA["todo"] = (viol_s, viol_h, viol_r, usadas_s, usadas_h, usadas_r)
     return _LIBRETA["todo"]
 
 
@@ -284,23 +382,15 @@ def tope_ok(texto):
     for v in re.findall(r"time\.sleep\(([\d.]+)\)", seg):
         if float(v) >= 1:
             return False
-    # (d) el umbral escala con el tope: assertLess(duracion, TOPE + ...) en vez
-    # de un literal fijo.
+    # (d) el umbral escala con el tope: el detector general de reloj no marca
+    # `assertLess(duracion, TOPE + MARGEN)` (segundo argumento no constante).
     try:
-        sub = ast.parse(textwrap.dedent(seg))
+        ast.parse(textwrap.dedent(seg))
     except SyntaxError:
         return False
-    for nodo in ast.walk(sub):
-        if not (isinstance(nodo, ast.Call)
-                and getattr(nodo.func, "attr", "") == "assertLess"
-                and len(nodo.args) >= 2):
-            continue
-        coup = nodo.args[1]
-        if isinstance(coup, ast.Constant):
-            return False
-        if "TOPE" in ast.dump(coup):
-            return True
-    return False
+    if hallar_asserts_de_reloj(textwrap.dedent(seg)):
+        return False
+    return "TOPE" in seg
 
 
 # Controles negativos sintéticos: el contenido viejo no pasa los pines.
@@ -331,17 +421,22 @@ class ReglasTestsTest(unittest.TestCase):
     """Recorrido estático de scripts/tests/*.py (sin ejecutar nada)."""
 
     def test_sin_sleep_de_reloj_real_sin_marcar_ni_excepcion(self):
-        viol_s, _, _, _ = _barrido()
+        viol_s, _, _, _, _, _ = _barrido()
         self.assertEqual(viol_s, [])
 
     def test_sin_historial_real_en_unitarios(self):
-        _, viol_h, _, _ = _barrido()
+        _, viol_h, _, _, _, _ = _barrido()
         self.assertEqual(viol_h, [])
 
+    def test_sin_assert_de_reloj_real_contra_constante(self):
+        _, _, viol_r, _, _, _ = _barrido()
+        self.assertEqual(viol_r, [])
+
     def test_excepciones_en_uso(self):
-        _, _, usadas_s, usadas_h = _barrido()
+        _, _, _, usadas_s, usadas_h, usadas_r = _barrido()
         self.assertEqual(set(EXCEPCIONES_SLEEP) - usadas_s, set())
         self.assertEqual(set(EXCEPCIONES_HISTORIAL) - usadas_h, set())
+        self.assertEqual(set(EXCEPCIONES_RELOJ) - usadas_r, set())
 
     def test_detectores_ven_esperas_e_historial(self):
         # Controles negativos sintéticos: el detector dispara sin marca y
@@ -362,6 +457,22 @@ class ReglasTestsTest(unittest.TestCase):
                           "    def test_x(self):\n"
                           "        import time; time.sleep(5)\n")
         self.assertTrue(_alcance_marcado(arbol, 5))
+
+    def test_detector_de_reloj_marca_cronometro_y_no_conteo(self):
+        # Candado 2: `time.monotonic()` contra literal se marca; contar
+        # llamadas, no. También calla con el umbral que escala con el tope.
+        self.assertEqual(hallar_asserts_de_reloj(
+            "import time\n"
+            "class T(unittest.TestCase):\n"
+            "    def test_x(self):\n"
+            "        t0 = time.monotonic()\n"
+            "        self.assertLess(time.monotonic() - t0, 5)\n"),
+            [(5, "test_x", "assertLess(time.monotonic() - t0, 5) con reloj real")])
+        self.assertEqual(hallar_asserts_de_reloj(
+            "class T(unittest.TestCase):\n"
+            "    def test_x(self):\n"
+            "        self.assertLess(spy.call_count, 5)\n"
+            "        self.assertLess(dt, TOPE + MARGEN)\n"), [])
 
 
 class AceleracionRelojTest(unittest.TestCase):

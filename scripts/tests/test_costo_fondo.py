@@ -167,7 +167,6 @@ class DespertarRapidoTest(Base):
         # DESPERTAR-SIN-ESPERA rework3: ya no hay parametro dormir que
         # inyectar (el bucle no duerme ante ocupada); basta con que la
         # pasada sin no-leidos termine al tiro.
-        t0 = time.monotonic()
         rc, linea = despertar.despertar(self.root, "PM-X", crear=crear)
         self.assertEqual(rc, 0)
         self.assertEqual(linea, "nothing new unread")
@@ -175,7 +174,6 @@ class DespertarRapidoTest(Base):
         h.encontrar.assert_not_called()
         h.estado.assert_not_called()
         h.enviar.assert_not_called()
-        self.assertLess(time.monotonic() - t0, 2.0)
         with open(costo_fondo.ruta(self.root), encoding="utf-8") as f:
             filas = [json.loads(l) for l in f if l.strip()]
         self.assertEqual(len(filas), 1)
