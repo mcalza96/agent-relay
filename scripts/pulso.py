@@ -1,15 +1,5 @@
 #!/usr/bin/env python3
-"""PULSO: contrato único de métricas del enjambre, por ventanas.
-
-Funciones sobre los eventos normalizados de `registros`: sin harness, sin
-proyecto, sin escritura en la gestión y sin rutas absolutas en la foto. La
-clasificación de las filas del gate vive acá una sola vez; `observa` y `dream`
-importan estos nombres en vez de definirlos.
-
-Un `Pulso` mantiene cursores en memoria (D8: nada se persiste). Cada `foto()`
-drena solo los eventos nuevos; sin novedades no abre bytes ni reparsea buzones.
-Ventanas: `1h` deslizante y `hoy` desde la medianoche local (D3).
-"""
+"""PULSO: contrato único de métricas del enjambre, por ventanas (1h, hoy)."""
 from __future__ import annotations
 
 import datetime
@@ -192,12 +182,7 @@ def _pr_de_merge(asunto: str) -> int | None:
 
 
 def _merges_de_main(repo: str, desde: float, hasta: float, git=None) -> dict:
-    """{pr: sello} de merges en la historia de primer padre de `origin/main`.
-
-    Lee el ref remoto que ya trae el repo: la vista no pide un fetch nuevo.
-    `git` es inyectable (tests); sin repo o con git roto, no hay merges. Un
-    repo registrado que no existe en disco (tests de vista) no lanza git.
-    """
+    """{pr: sello} de merges en `origin/main`; git inyectable, sin fetch."""
     if not repo or not os.path.exists(os.path.join(repo, ".git")):
         return {}
     try:
@@ -431,13 +416,7 @@ class Pulso:
                 s.valor(t, clave, v)
 
     def _derivar(self) -> None:
-        """Una devolución por entrega, rojo-infra aparte y sin 1.ª pasada.
-
-        Recalcula las series derivadas sobre TODO el historial del cursor: un
-        rojo puede volverse infra cuando llega el rojo del otro ticket que
-        comparte el test (ventana de `umbrales`), así que la clasificación no
-        es incremental.
-        """
+        """Devolución por entrega, rojo-infra aparte; recalcula sobre el historial."""
         s = self.series["gates"]
         for clave in [c for c in s.crudos
                       if c in ("primera", "devoluciones")
@@ -610,12 +589,7 @@ class Pulso:
 
     # --- foto ---
     def ultima_carga(self) -> dict:
-        """La fila completa de `carga.jsonl` más nueva vista por este `Pulso`.
-
-        No abre nada: sale del mismo cursor de `carga` que ya drena `foto()`.
-        Sin productor devuelve solo `cubierto=False` y `registro="carga"`; el
-        panel decide entonces qué campos mostrar como CIEGO.
-        """
+        """Fila más nueva de `carga.jsonl`; sin productor, CIEGO."""
         if self._carga_vigente() is None:
             return {"cubierto": False, "registro": "carga"}
         t, ev = self._ultima_carga
@@ -667,13 +641,7 @@ class Pulso:
         }
 
     def tokens(self) -> dict:
-        """Indicadores de tokens sobre los mismos cursores que drenó `foto()`.
-
-        Devs: una sesión cerrada por fila de `metricas` (p50 por entrega y %
-        de caché, por modelo). PO/PM: diferencias de `tokens.jsonl`. No abre
-        ningún archivo: el panel lo llama justo después de `foto()`, y la
-        forma de la foto queda intacta para los consumidores actuales.
-        """
+        """Tokens de devs (metricas) y de PO/PM (tokens.jsonl), sin abrir archivos."""
         devs: dict = {}
         roles: dict = {}
         for ventana, desde in (("1h", self.un_hora_ts), ("hoy", self.hoy_ts)):
@@ -727,14 +695,49 @@ class Pulso:
             },
         }
 
-    def en_curso(self) -> list[dict]:
-        """Una fila por pedido abierto, en orden de urgencia (PULSO-EN-CURSO).
+    def lineas(self) -> dict:
+        """LÍNEAS por PM: lanz, relanz, merges y tokens, sobre lo ya drenado."""
+        ahora, lanz, pms = self.ahora_ts, {}, set()
+        for e in self._lanzamientos.values():
+            t = registros.epoch(e.get("ts") or e.get("created"))
+            if t is not None: lanz[id(e)] = (t, e)
+        pms.update(e["pm"] for t, e in lanz.values() if e.get("pm"))
+        pms.update(d["pm"] for d in self._por_lanzar if d.get("pm"))
+        pms.update(pm for _, _, _, pm, _ in self._abiertas if pm)
+        pms.update(ev["buzon"] for _, ev in self._tokens_eventos if ev.get("buzon"))
+        pms.update(v[4] for v in self.series["metricas"].vals("token_sesion", ahora - 86400, ahora) if v[4])
+        por_ticket = {e["ticket"]: e["pm"] for t, e in sorted(lanz.values(), key=lambda p: p[0])
+                      if e.get("ticket") and e.get("pm")}
+        cob = self._tokens_cobertura
+        out = {"cobertura": {"tokens": {"ciego": bool(cob["ausente"] or cob["desde"] is None),
+                                        "registro": "tokens"}}}
+        for ventana, desde in (("1h", self.un_hora_ts), ("hoy", self.hoy_ts)):
+            filas = []
+            for pm in sorted(pms, key=str):
+                propios = [(t, e) for t, e in lanz.values() if desde <= t <= ahora and e.get("pm") == pm]
+                relanz = sum(1 for t, e in propios if isinstance(e.get("retry"), int)
+                             and not isinstance(e.get("retry"), bool) and e["retry"] > 0)
+                ses = [v[1:4] for v in self.series["metricas"].vals("token_sesion", desde, ahora) if v[4] == pm]
+                tok_d = _resumen_tokens(ses)["total"]
+                mues = [_tokens_de_fila(ev.get("tokens")) for t, ev in self._tokens_eventos
+                        if desde <= t <= ahora and ev.get("buzon") == pm]
+                tok_p = _resumen_tokens([m for m in mues if m])["total"]
+                merges = sum(1 for t, ev in self._gate_eventos if desde <= t <= ahora
+                             and ev.get("etapa") == "mergear-total" and ev.get("resultado") == "ok"
+                             and (por_ticket.get(ev.get("ticket")) or ev.get("pm")) == pm)
+                despi = self.series["wakes"].vals("buzon:" + str(pm), desde, ahora)
+                harness = next((str(ev.get("harness")) for t, ev in self._tokens_eventos
+                                if ev.get("buzon") == pm and ev.get("harness")), None)
+                filas.append({"pm": pm, "harness": harness,
+                              "desp": ahora - max(despi) if despi else None,
+                              "lanz": len(propios), "relanz": relanz, "merges": merges,
+                              "tok_devs": tok_d, "tok_pm": tok_p,
+                              "tok_por_merge": round(tok_d / merges) if tok_d is not None and merges else None})
+            out[ventana] = filas
+        return out
 
-        Reutiliza lo que `_actualizar_estado` ya guardó más el cursor de
-        `aprobaciones`. Sin sello de entrada `minutos` es None: la vista dice
-        `—` en `hace`, nunca cero. No abre archivos: el panel la llama justo
-        después de `foto()`, como `tokens()`.
-        """
+    def en_curso(self) -> list[dict]:
+        """Una fila por pedido abierto, en urgencia; sin sello, `—` en `hace`."""
         ahora = self.ahora_ts
         filas: list[dict] = []
         claves: set[tuple] = set()
@@ -880,11 +883,7 @@ class Pulso:
         return bool(not c["ciego"] and c["desde"] <= desde)
 
     def _merges(self, desde: float, hasta: float) -> int:
-        """PRs mergeados en la ventana: git con repo, registro sin él.
-
-        Sin repo no hay `origin/main` que mirar (PULSO-CONTEOS usa gestiones
-        solas): ahí el registro local sigue siendo la fuente disponible.
-        """
+        """PRs mergeados en la ventana: git con repo, registro local sin él."""
         if self.repo:
             return len(_merges_de_main(self.repo, desde, hasta, self._git))
         return len(set(self.series["gates"].vals("merge_ok", desde, hasta)))
