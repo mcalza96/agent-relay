@@ -38,7 +38,8 @@ class MotorAvanzarTest(unittest.TestCase):
                       "project": str(self.proyecto)}
         self.addCleanup(patch.stopall)
         patch.object(nucleo, "_entry", lambda root, rid: dict(self.entry)).start()
-        self.despierta = patch("motor.despertar").start()
+        self.p_despierta = patch("motor.despertar")
+        self.despierta = self.p_despierta.start()
         self.motor = _importa_motor()
 
     def _enciende(self, valor="true"):
@@ -140,7 +141,7 @@ class MotorAvanzarTest(unittest.TestCase):
         self._recibo(status="delivered")
         fuera = []
 
-        def despierta(root):
+        def despierta(root, proyecto=None):
             with inbox.launch_lock(root):  # ValueError si el hilo aún lo tiene
                 fuera.append(root)
             raise RuntimeError("el aviso falla")
@@ -150,6 +151,21 @@ class MotorAvanzarTest(unittest.TestCase):
         self.assertEqual(fuera, [self.root])
         self.assertEqual(self.despierta.call_count, 1)
         self.assertEqual(self._leer()["pr"], 5)
+
+    def test_despertar_solo_con_el_motor_encendido(self):
+        self.p_despierta.stop()
+        self._recibo()
+        with patch("motor.proyectos.suelto") as suelto:
+            transicion.transicionar(self.root, PID, "delivered", pr=1)
+            suelto.assert_not_called()
+            self.motor.despertar(self.root)
+            suelto.assert_not_called()
+            self._enciende()
+            transicion.transicionar(self.root, PID, "delivered", pr=2)
+            suelto.assert_called_once_with("motor", self.root)
+            suelto.reset_mock()
+            self.motor.despertar(self.root)  # sin proyecto: lo resuelve por los recibos
+            suelto.assert_called_once_with("motor", self.root)
 
     def test_el_motor_usa_la_primitiva(self):
         fuente = (SCRIPTS / "motor.py").read_text(encoding="utf-8")

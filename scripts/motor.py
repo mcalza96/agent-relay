@@ -33,8 +33,14 @@ def encendido(proyecto: str) -> bool:
         return False
 
 
-def despertar(root: str) -> None:
-    proyectos.suelto("motor", root)
+def despertar(root: str, proyecto: str | None = None) -> None:
+    """Evento al motor. Sin proyecto encendido (o sin poder resolverlo), no lanza nada."""
+    if proyecto is None:  # el buzón no nombra repo: lo dicen sus recibos abiertos
+        proyecto = next((d["project"] for _i, d, _p in nucleo.recibos(root)
+                         if d.get("project") and d.get("status") not in nucleo.FINAL
+                         and encendido(d["project"])), None)
+    if proyecto and encendido(proyecto):
+        proyectos.suelto("motor", root)
 
 
 def reglas(directorio: str | None = None) -> list:

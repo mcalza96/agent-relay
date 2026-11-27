@@ -108,7 +108,7 @@ def transicionar(root: str, id: str, a: str | None = None, **datos):
         inbox.write_request(str(path), vigente)
     try:  # MOTOR-AVANZAR: fuera del candado; un fallo del aviso no rompe la transición
         import motor  # perezoso: motor importa este módulo
-        motor.despertar(root)
+        motor.despertar(root, vigente.get("project"))
     except Exception:
         pass
     return vigente
