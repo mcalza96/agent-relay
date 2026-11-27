@@ -78,5 +78,27 @@ class RegresionDelSintomaTest(unittest.TestCase):
                 os.path.join(base, ".sesiones", "costo-fondo.jsonl")))
 
 
+class ProduccionSinUnittestTest(unittest.TestCase):
+    """EVENTOS-SIN-RELOJ P1a: si producción carga unittest, `en_suite()` da True y los
+    eventos no lanzan nada (07:59-10:1x del 2026-11-27, pedidos y gates varados)."""
+
+    def test_ningun_modulo_de_produccion_importa_unittest_al_cargarse(self):
+        import ast
+        raiz = os.path.dirname(SCRIPTS)
+        rutas = [r for d in ("scripts", "adapters")
+                 for r in glob.glob(os.path.join(raiz, d, "**", "*.py"), recursive=True)
+                 if os.sep + "tests" + os.sep not in r]
+        malos = []
+        for ruta in rutas:
+            with open(ruta, encoding="utf-8") as f:
+                cuerpo = ast.parse(f.read()).body
+            for n in cuerpo:
+                mods = ([a.name for a in n.names] if isinstance(n, ast.Import)
+                        else [n.module or ""] if isinstance(n, ast.ImportFrom) else [])
+                if any(m.split(".")[0] in ("unittest", "pytest") for m in mods):
+                    malos.append(f"{os.path.relpath(ruta, raiz)}:{n.lineno}")
+        self.assertEqual(malos, [])
+
+
 if __name__ == "__main__":
     unittest.main()
