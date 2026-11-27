@@ -253,29 +253,37 @@ class RojoEnRegistroTest(unittest.TestCase):
                          [("rojo-sin-fix", "rojo", None)])
 
     def test_fallo_real_mas_carga_sigue_siendo_rojo(self):
-        # Solo el error de carga puro rechaza: si otro módulo falla de verdad,
-        # el PR se detecta aunque un hermano no cargue. El error de carga y el
-        # fallo real llegan en el JUnit (enmienda 2): el gate ya no lee FAIL/
-        # ERROR del log. El aserto de rojo queda intacto.
+        # ROJO-JUNIT-CON-ERRORES (decisión del dueño): se invierte el aserto.
+        # Un fallo real ya NO tapa un error ilegítimo: cada error del JUnit pasa
+        # por el clasificador y, si uno no cita lo que agrega el diff, rechaza.
+        # Reemplazo 1:1 del candado 2 de test_rojo_junit_con_errores.py.
+        declarado = patch("dw.contrato.rojo", return_value="python3 -m unittest {tests}")
+        declarado.start()
+        self.addCleanup(declarado.stop)
         self.difflines = ["pkg/test_x.py", "pkg/test_y.py"]
         self.headfiles = ["pkg/test_x.py", "pkg/test_y.py"]
         self.politica = ({"tests": 2, "fallos": 2, "fallidos": 1, "errores": 1,
                           "saltados": 0, "flaky": 0, "lentos": [],
                           "nombres": ["test_y (unittest.loader._FailedTest.test_y)",
-                                      "test_algo (pkg.test_x.TestX.test_algo)"]}, [])
+                                      "test_algo (pkg.test_x.TestX.test_algo)"],
+                          "errores_mensajes": ["list index out of range"]}, [])
         self.salida_acotada = (
             "ERROR: test_y (unittest.loader._FailedTest.test_y)\n"
             "Traceback (most recent call last):\n"
             '  File "y", line 1, in <module>\n'
-            "ModuleNotFoundError: No module named 'inexistente'\n"
+            "IndexError: list index out of range\n"
             "FAIL: test_algo (pkg.test_x.TestX.test_algo)\n"
             "Traceback (most recent call last):\n"
             '  File "x", line 1, in test_algo\n'
             "AssertionError: 1 != 2\n"
             "\nRan 2 tests in 0.001s\n\nFAILED (failures=1, errors=1)\n")
-        self.assertIsNone(self.rojo(ticket="T-1", pr=1))
+        with self.assertRaisesRegex(ValueError, "el test no carga sobre la base"):
+            self.rojo(ticket="T-1", pr=1)
+        with self.assertRaisesRegex(ValueError,
+                                    "1 de 1 errores no es legítimo: list index out of range"):
+            self.rojo(ticket="T-1", pr=1)
         self.assertEqual([(f["etapa"], f["resultado"]) for f in self.filas],
-                         [("rojo-sin-fix", "rojo")])
+                         [("rojo-sin-fix", "carga"), ("rojo-sin-fix", "carga")])
 
     def test_superpone_los_tests_del_head_sobre_la_base(self):
         self.difflines = ["pkg/test_x.py", "pkg/a.py"]
