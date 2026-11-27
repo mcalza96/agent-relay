@@ -12,6 +12,7 @@ from unittest.mock import patch
 HERE = os.path.dirname(__file__)
 sys.path.insert(0, os.path.join(HERE, ".."))
 import harness  # noqa: E402
+from doble_ficticio import con_controles
 from dw import nucleo  # noqa: E402
 
 
@@ -19,14 +20,14 @@ class IdlePuertoTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.tmp, True)
-        falso = harness.cargar(nucleo.ADAPTERS, "falso").crear(self.tmp)
+        falso = con_controles(harness.cargar(nucleo.ADAPTERS, "ficticio")).crear(self.tmp)
         self.falso = falso
         self.sid = falso.lanzar({"buzon": "dev-T", "rol": "dev", "ticket": "T", "directorio": "/x", "prompt": "p"})
         modulo = types.SimpleNamespace(crear=lambda root: falso)
         patcher = patch.object(harness, "cargar", lambda _dir, nombre: modulo)
         patcher.start()
         self.addCleanup(patcher.stop)
-        self.entry = {"session": self.sid, "harness": "falso"}
+        self.entry = {"session": self.sid, "harness": "ficticio"}
 
     def test_ocupada_rechaza(self):
         self.falso._sesiones[self.sid]["ocupada"] = True
@@ -39,7 +40,7 @@ class IdlePuertoTest(unittest.TestCase):
         self.assertIsNone(nucleo._idle(self.tmp, self.entry, ""))
 
     def test_desconocida_solo_pasa_si_el_reap_la_proceso(self):
-        entry = {"session": "otra", "harness": "falso"}
+        entry = {"session": "otra", "harness": "ficticio"}
         with self.assertRaisesRegex(ValueError, "terminada/idle"):
             nucleo._idle(self.tmp, entry, "")
         os.makedirs(os.path.join(self.tmp, ".lanzar"))
@@ -50,7 +51,7 @@ class IdlePuertoTest(unittest.TestCase):
     def test_adapter_sin_estado_nombra_el_harness(self):
         parcial = types.SimpleNamespace(crear=lambda root: harness.Harness(root, frozenset()))
         with patch.object(harness, "cargar", lambda _dir, nombre: parcial):
-            with self.assertRaisesRegex(ValueError, "harness falso no informa"):
+            with self.assertRaisesRegex(ValueError, "harness ficticio no informa"):
                 nucleo._idle(self.tmp, self.entry, "")
 
 

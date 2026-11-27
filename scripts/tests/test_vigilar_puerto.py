@@ -1,7 +1,7 @@
 """Bateria de vigilancia del nucleo contra el puerto (paso 3 WAKE-PUERTO).
 
 La politica (`scripts/vigilar.py`: turno trabado, busy largo, pregunta
-colgada, sesion muerta, reap) corre contra `adapters/falso/harness.py`:
+colgada, sesion muerta, reap) corre contra `adapters/ficticio/harness.py`:
 especificacion ejecutable sin procesos ni API externas. Determinista con
 reloj inyectado (`ahora_ms`).
 """
@@ -21,13 +21,14 @@ import harness as puerto  # noqa: E402
 import inbox  # noqa: E402
 import umbrales  # noqa: E402
 import vigilar  # noqa: E402
+from doble_ficticio import con_controles
 
 
 def _cargar_falso():
     spec = importlib.util.spec_from_file_location(
-        "puerto_falso_vigilar", os.path.join(ADAPTERS, "falso", "harness.py"))
+        "puerto_ficticio_vigilar", os.path.join(ADAPTERS, "ficticio", "harness.py"))
     mod = importlib.util.module_from_spec(spec)
-    sys.modules["puerto_falso_vigilar"] = mod
+    sys.modules[spec.name] = mod
     spec.loader.exec_module(mod)
     return mod
 
@@ -50,7 +51,7 @@ class VigilarPuertoTest(unittest.TestCase):
             with open(os.path.join(self.root, box + ".md"), "w") as f:
                 f.write("# " + box + "\n")
         falso = _cargar_falso()
-        self.h = falso.crear(self.root)
+        self.h = con_controles(falso).crear(self.root)
         self.base = umbrales.ahora_ms()
 
     def tearDown(self):
@@ -142,12 +143,12 @@ class VigilarPuertoTest(unittest.TestCase):
 
     def test_sin_soporte_se_declara_y_no_se_finge(self):
         mod = _cargar_falso()
-        sin_corte = mod.crear(self.root, capacidades={puerto.BASICA, puerto.HISTORIAL,
+        sin_corte = con_controles(mod).crear(self.root, capacidades={puerto.BASICA, puerto.HISTORIAL,
                                                       puerto.LANZAR})
         sid = sin_corte.lanzar({"buzon": "PM-x", "rol": "dev", "ticket": "T-1",
                                 "padre": None, "directorio": "/tmp/wt-1",
                                 "prompt": "haz T-1"})
-        sin_hist = mod.crear(self.root, capacidades={puerto.BASICA, puerto.LANZAR})
+        sin_hist = con_controles(mod).crear(self.root, capacidades={puerto.BASICA, puerto.LANZAR})
         sid2 = sin_hist.lanzar({"buzon": "PM-x", "rol": "dev", "ticket": "T-1",
                                 "padre": None, "directorio": "/tmp/wt-1",
                                 "prompt": "haz T-1"})

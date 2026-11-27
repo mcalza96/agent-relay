@@ -23,6 +23,7 @@ sys.path.insert(0, os.path.join(RAIZ, "scripts"))
 import harness as puerto  # noqa: E402
 
 SHELL_JS = Path(RAIZ, "adapters", "lib", "shell_guard.js")
+HOOK_JS = Path(RAIZ, "adapters", "claude", "hook.js")
 
 
 def _cargar(nombre, ruta):
@@ -119,11 +120,12 @@ class ReglaCompartidaTest(unittest.TestCase):
 
     def test_despacha_cada_enforce_una_sola_vez(self):
         fuente = SHELL_JS.read_text(encoding="utf-8")
+        entradas = HOOK_JS.read_text(encoding="utf-8")
         self.assertIn("export function aplicarReglasCompartidas", fuente)
-        self.assertIn("export function hookClaudeGuard", fuente)
-        self.assertIn("export function hookClaudeStatus", fuente)
+        self.assertIn("const guard", entradas)
+        self.assertIn("const estado", entradas)
         cuerpo = fuente[fuente.index("export function aplicarReglasCompartidas"):
-                        fuente.index("function hookClaude(")]
+                        fuente.index("// Las entradas de hook")]
         # `enforceSesionRelevada` y `enforceStatusSoloStatuspy` se aplican en
         # las dos ramas (edit/write y shell), en el mismo orden que guard.js.
         for nombre in ("enforcePmSession", "enforceMensajeBuzon", "enforceSkillInstalada",
