@@ -119,14 +119,6 @@ def _ticket_from_title(title: str | None) -> str | None:
     m = re.search(r"dev\s+([\w-]+)", title, re.IGNORECASE)
     return m.group(1) if m else None
 
-def _is_dev(parent_id, title) -> bool:
-    if parent_id is not None:
-        return True
-    if title and isinstance(title, str) and title.lower().lstrip().startswith("dev"):
-        return True
-    # también title LIKE 'dev %' (con espacio) ya cubierto
-    return False
-
 def _is_reported(ticket: str | None, repo: str) -> bool:
     if not ticket:
         return False
@@ -205,24 +197,6 @@ def _expected_exists(expected: str | None, repo: str) -> bool:
     # fallback: glob por si es relativo sin epic específico
     return bool(glob.glob(os.path.join(gr, expected)))
 
-def _managed_commits(root: str, entry: dict) -> list[str]:
-    try:
-        with open(os.path.join(root, ".lanzar", entry["id"] + ".delivery"), encoding="utf-8") as f:
-            delivery = json.load(f)
-        if any(delivery.get(key) != entry.get(key) for key in
-               ("id", "project", "branch", "base", "gestion", "directory", "session")):
-            return []
-        sha = delivery["commit"]
-        if not re.fullmatch(r"[0-9a-f]{40}", sha) or sha == entry["base"]:
-            return []
-        if subprocess.run(["git", "-C", entry["project"], "merge-base", "--is-ancestor", entry["base"], sha],
-                          capture_output=True).returncode:
-            return []
-        result = subprocess.run(["git", "-C", entry["project"], "rev-list", f"{entry['base']}..{sha}"],
-                                capture_output=True, text=True, check=True)
-        return result.stdout.split()
-    except (OSError, ValueError, KeyError, subprocess.SubprocessError):
-        return []
 
 def _accion_previa(root: str, sid: str) -> str | None:
     """Última acción del vigilante sobre la sesión según el log (de aquí se
@@ -248,22 +222,6 @@ def _registrar_vigilante(root: str, sid: str, sin_s: float, accion: str, detalle
         f.write(json.dumps({"sid": sid, "sin_tokens_s": round(sin_s),
                             "accion": accion, "detalle": detalle},
                            ensure_ascii=False) + "\n")
-
-def _form_kind(form) -> str | None:
-    if not isinstance(form, dict):
-        return None
-    meta = form.get("metadata")
-    if isinstance(meta, dict) and isinstance(meta.get("kind"), str):
-        return meta["kind"]
-    return None
-
-def _lanzar_sids(root: str) -> set[str]:
-    """Sesiones que lanzar.py registró en inbox/.lanzar/log."""
-    try:
-        return _load_log_sids(root) | {e.get("session") for e in inbox.launch_records(root)
-                                                     if e.get("session")}
-    except Exception:
-        return set()
 
 def _git_common_dir(repo: str) -> str:
     """El dir git compartido por el repo y todos sus worktrees.
@@ -466,7 +424,7 @@ def terminar_procesos_worktree(directorio: str, gracia_s: float = GRACIA_TERMINO
 
 
 def detectar_terminados(h, root: str, candidatas=(), sesiones=None,
-                        en_seco: bool = False) -> list[str]:
+                        en_seco: bool = False, esperar_job: bool = True) -> list[str]:
     """Paso común de detección para el barrido: comparte cursor y dedup con el reap.
 
     El llamador tomó el candado y calculó `candidatas`; aquí solo corre el paso
@@ -476,7 +434,8 @@ def detectar_terminados(h, root: str, candidatas=(), sesiones=None,
     import vigilar  # perezoso: vigilar importa wake_nucleo
     barrido.CANDIDATAS_REAP[root] = set(candidatas)
     try:
-        return vigilar.avisar_terminados(h, root, en_seco=en_seco, sesiones=sesiones)
+        return vigilar.avisar_terminados(h, root, en_seco=en_seco, sesiones=sesiones,
+                                         esperar_job=esperar_job)
     finally:
         barrido.CANDIDATAS_REAP.pop(root, None)
 
@@ -807,14 +766,6 @@ def _reap_ultima(root: str, buzon: str) -> dict | None:
         if isinstance(fila, dict) and fila.get("buzon") == buzon:
             return fila
     return None
-
-
-def _reap_debe_correr(root: str, ahora: float | None = None,
-                      intervalo: float | None = None) -> bool:
-    ahora = time.time() if ahora is None else ahora
-    intervalo = umbrales.reap_intervalo_s if intervalo is None else intervalo
-    ultima = _reap_ultima(root, os.path.abspath(root))
-    return ultima is None or (ahora - float(ultima.get("ts", 0))) >= intervalo
 
 
 def _reap_registrar(root: str, repo: str, duracion_s: float, sesiones: int,

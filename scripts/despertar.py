@@ -18,7 +18,6 @@ from __future__ import annotations
 import contextlib
 import glob
 import hashlib
-import io
 import json
 import os
 import re
@@ -28,7 +27,6 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import despertar_nucleo as nucleo  # noqa: E402
-import barrido_lider  # noqa: E402
 import harness as puerto  # noqa: E402
 import costo_fondo  # noqa: E402
 import inbox  # noqa: E402
@@ -288,14 +286,14 @@ def _raiz_ancla(root: str) -> str:
 
 
 def _texto_ancla(proyecto: str) -> str:
-    """La salida de `relay ancla`, en proceso.
+    """El ancla ESTÁTICA, sin pendientes: es la que mide la huella.
 
-    El mismo comando que usan los hooks, sin subproceso: los tests unitarios
-    no lanzan procesos y el formato sigue teniendo un solo dueño.
+    `relay ancla` ya imprime el ancla más el bloque, pero la huella de
+    ANCLA-UNA-VEZ no puede incluir ese bloque: cambiar una fila de STATUS
+    reenviaría los 16 KB del ancla en cada despertar. La función única del
+    formato sigue siendo `relay.ancla_texto`; aquí solo se invoca en proceso.
     """
-    with contextlib.redirect_stdout(io.StringIO()) as captura:
-        relay.main(["ancla", proyecto])
-    return captura.getvalue().rstrip()
+    return relay.ancla_texto(proyecto).rstrip()
 
 
 ANCLA_ESTADO = ".ancla-entregada.json"
@@ -478,7 +476,11 @@ def _despertar(root: str, buzon: str, t0: float, crear=None) -> tuple[int, str |
                         and _debe_traer_ancla(h, root, buzon, vista["sid"],
                                               _huella_ancla(ancla))):
                     vista["huella"] = _huella_ancla(ancla)
-                    return f"{ancla}\n\n{base}"
+                    # D4: solo se calcula cuando el ancla va a entregarse
+                    # (inicio de sesión, compactación o cambio de huella), no
+                    # en cada despertar. Mismo bloque acotado que `relay ancla`.
+                    bloque = relay.pendientes_bloque(proyecto, buzon, root=root)
+                    return f"{ancla}\n\n{bloque}\n\n{base}"
                 return base
 
             # CONFIRMACION-ARRANQUE: decide por CAPACIDAD DECLARADA, no por
@@ -547,32 +549,8 @@ def _despertar(root: str, buzon: str, t0: float, crear=None) -> tuple[int, str |
 def reap(repo: str, resto: list[str], correr=None):
     """`--reap` pasa tal cual al driver propio (EJEC-0G, sin cambios).
 
-    COSTO-FONDO: la pasada que se va a omitir no arranca otro Python. El
-    liderazgo y el intervalo se deciden aquí, con los mismos mensajes que
-    `wake.py --reap` escribiría; solo la pasada real (o el candado tomado,
-    que decide el segundo proceso) encadena `wake.py`.
+    Sin líder: el candado del reap lo decide `wake.py --reap` (FONDO-A-EVENTOS).
     """
-    t0 = costo_fondo.ahora_ms()
-    try:
-        root = raiz_buzon(repo) if os.path.isdir(repo) else None
-    except (Exception, SystemExit):
-        root = None
-    if root is not None and os.path.isdir(root):
-        try:
-            if not barrido_lider.soy_lider(root):
-                msg = "no es líder, se omite este reap"
-                wake_nucleo.log(root, "reap", msg)
-                costo_fondo.anotar("reap", root, t0, "omitido: no-lider")
-                print(msg)
-                return 0
-        except Exception:
-            pass
-        if not costo_fondo.debe_correr_reap(root):
-            msg = costo_fondo.texto_intervalo()
-            wake_nucleo.log(root, "reap", msg)
-            costo_fondo.anotar("reap", root, t0, "omitido: intervalo")
-            print(msg)
-            return 0
     cmd = [sys.executable, driver_de(_propio()), "--reap", repo] + resto
     if correr is not None:
         return correr(cmd)

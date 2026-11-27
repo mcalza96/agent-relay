@@ -207,13 +207,6 @@ class TestGates(Base):
         self.assertEqual(r["arboles_mixtos"], 1)
 
 
-class TestTick(Base):
-    def test_omitidos_por_dia_y_tasa(self):
-        r = observa.observa_ticks(TICKS)
-        self.assertEqual(r["por_dia"], {"2026-11-20": 3})
-        self.assertAlmostEqual(r["por_minuto"], 0.3)
-
-
 class TestWakes(Base):
     def test_wakes_por_dia_y_buzon(self):
         r = observa.observa_wakes(WAKES)

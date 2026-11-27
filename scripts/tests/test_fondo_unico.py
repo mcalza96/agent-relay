@@ -22,12 +22,10 @@ sys.path.insert(0, os.path.join(HERE, ".."))
 sys.path.insert(0, os.path.join(HERE, "../../adapters/opencode"))
 sys.path.insert(0, HERE)
 import barrido  # noqa: E402
-import barrido_lider  # noqa: E402
 import gate_cola  # noqa: E402
 import proyectos  # noqa: E402
 import umbrales  # noqa: E402
 
-INBOX_JS = os.path.realpath(os.path.join(HERE, "../../adapters/opencode/inbox.js"))
 
 
 class RegistroTest(unittest.TestCase):
@@ -71,8 +69,7 @@ class JobUnicoTest(unittest.TestCase):
                                             casa="/home/otra")
         datos = plistlib.loads(texto.encode("utf-8"))
         self.assertEqual(datos["Label"], "cl.jitdata.relay.fondo")
-        self.assertEqual(datos["StartInterval"], umbrales.barrido_intervalo_s)
-        self.assertEqual(datos["StartInterval"], 120)
+        self.assertNotIn("StartInterval", datos)  # FONDO-A-EVENTOS: reconcilia al cargar
         self.assertEqual(datos["ProgramArguments"][-1], "--fondo")
         self.assertEqual(datos["ProgramArguments"][-2], "/skill/scripts/barrido.py")
 
@@ -105,12 +102,8 @@ class JobUnicoTest(unittest.TestCase):
 class FondoBarreTodosTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.dir = os.path.join(self.tmp.name, "lider")
-        os.makedirs(self.dir)
-        self._viejos = {k: os.environ.get(k) for k in
-                        ("AGENT_RELAY_DIR", "AGENT_RELAY_BARRIDO_DIR")}
+        self._viejos = {k: os.environ.get(k) for k in ("AGENT_RELAY_DIR",)}
         os.environ["AGENT_RELAY_DIR"] = os.path.join(self.tmp.name, "relay")
-        os.environ["AGENT_RELAY_BARRIDO_DIR"] = self.dir
         self.repos = []
         for nombre in ("a", "b"):
             repo = os.path.realpath(os.path.join(self.tmp.name, nombre))
@@ -170,20 +163,6 @@ class FondoBarreTodosTest(unittest.TestCase):
             self.assertTrue(any(g.get("tarea") == "sweep"
                                 and str(g.get("resultado", "")).startswith("hizo")
                                 for g in filas), destino)
-
-    def test_sin_lider_no_barre_dos_veces(self):
-        with (mock.patch.object(barrido_lider, "soy_lider_fondo", return_value=False),
-              mock.patch.object(barrido, "barrer") as barre):
-            self.assertEqual(barrido.barrer_fondo(),
-                             ["no es líder del fondo, se omite esta vuelta"])
-        barre.assert_not_called()
-
-    def test_lider_fondo_uno_solo(self):
-        self.assertTrue(barrido_lider.soy_lider_fondo(yo=111, ahora=1000.0,
-                                                     es_vivo=lambda p: True))
-        self.assertFalse(barrido_lider.soy_lider_fondo(yo=222, ahora=1001.0,
-                                                      es_vivo=lambda p: True))
-
 
 class SweepMarcaFondoTest(unittest.TestCase):
     """`--sweep` cuenta como barrido para el candado (sea job único o a mano)."""
@@ -270,13 +249,9 @@ class DrenajeGateFondoTest(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.dir_lider = os.path.join(self.tmp.name, "lider")
-        os.makedirs(self.dir_lider)
         self._viejos = {k: os.environ.get(k) for k in
-                        ("AGENT_RELAY_DIR", "AGENT_RELAY_BARRIDO_DIR",
-                         gate_cola.TURNOS_DIR_ENV)}
+                        ("AGENT_RELAY_DIR", gate_cola.TURNOS_DIR_ENV)}
         os.environ["AGENT_RELAY_DIR"] = os.path.join(self.tmp.name, "relay")
-        os.environ["AGENT_RELAY_BARRIDO_DIR"] = self.dir_lider
         os.environ[gate_cola.TURNOS_DIR_ENV] = os.path.join(self.tmp.name, "turnos")
         self.repos, self.gestiones = [], []
         for nombre in ("a", "b"):
@@ -356,20 +331,6 @@ class DrenajeGateFondoTest(unittest.TestCase):
                              ["ok", "ok"])
 
 
-class PluginSoloMarcaTest(unittest.TestCase):
-    """El plugin conserva solo el reap por intervalo (DESPERTAR-POR-EVENTO)."""
-
-    def _js(self):
-        with open(INBOX_JS, encoding="utf-8") as f:
-            return f.read()
-
-    def test_despertar_por_intervalo_sigue_intacto(self):
-        src = self._js()
-        # PLUGIN-NO-LANZA: el intervalo ya no lanza el núcleo (lo hace el fondo);
-        # sigue el reap hasta REAP-EN-FONDO.
-        self.assertNotIn('run("python3", LANZAR', src)
-        self.assertIn('relayCmdPara(PROJECT, RELAY, "despertar", "--reap"', src)
-        self.assertIn("setInterval(() => {", src)
 
 
 if __name__ == "__main__":

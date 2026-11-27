@@ -51,8 +51,8 @@ class LineaCierreLimpioTest(unittest.TestCase):
         return subprocess.run(["git", "-C", str(self.repo), *args], check=True,
                               text=True, capture_output=True, env=env).stdout.strip()
 
-    def line(self, name, status, **extra):
-        data = {"linea": name, "status": status, "project": str(self.repo),
+    def line(self, name, **extra):
+        data = {"linea": name, "project": str(self.repo),
                 "branch": f"pm/{name}", "directory": str(self.base / f"linea-{name}"),
                 "base": self.git("rev-parse", "refs/heads/main"),
                 "gestion": str(self.gestion)}
@@ -96,30 +96,29 @@ class LineaCierreLimpioTest(unittest.TestCase):
     # Punto 1: un solo retiro. Registro `closed` con rama y worktree vivos:
     # `descartar` los retira, no rechaza (rojo sin el fix: «no está abierta»).
     def test_descartar_completa_retiro_de_cerrada(self):
-        reg = self.line("repost", "closed", closed=self.git("rev-parse", "main"),
+        reg = self.line("repost", closed=self.git("rev-parse", "main"),
                         cerrados=[], sin_integrar=[])
         self.worktree_linea("repost")
         self.assertNotEqual(self.git("branch", "--list", "pm/repost"), "")
         out = lineas.discard_line(str(self.root), "repost", "retiro de restos")
-        self.assertEqual(out["status"], "closed")
+        self.assertEqual(out["motivo"], "retiro de restos")
         self.assertEqual(self.git("branch", "--list", "pm/repost"), "")
         self.assertFalse(Path(reg["directory"]).exists())
-        self.assertEqual(json.loads((self.root / ".lineas/repost.json").read_text())["status"],
-                         "closed")
+        self.assertIn("sha_final", json.loads((self.root / ".lineas/repost.json").read_text()))
 
     # Punto 1: retiro a medias con registro open (rama viva, worktree ausente):
     # el siguiente `descartar` lo completa en vez de fallar por la base.
     def test_descartar_completa_retiro_a_medias(self):
-        self.line("repost", "open")
+        self.line("repost")
         self.git("branch", "pm/repost", "main")
         out = lineas.discard_line(str(self.root), "repost", "completa")
-        self.assertEqual(out["status"], "discarded")
+        self.assertEqual(out["motivo"], "completa")
         self.assertEqual(self.git("branch", "--list", "pm/repost"), "")
 
     # Punto 2: `descartar` de una línea sincronizada funciona aunque la base
     # del registro ya no sea la de la rama.
     def test_descartar_linea_sincronizada(self):
-        self.line("repost", "open")
+        self.line("repost")
         reg = self.worktree_linea("repost")
         (self.repo / "g").write_text("nuevo\n")
         self.git("add", "g")
@@ -131,7 +130,7 @@ class LineaCierreLimpioTest(unittest.TestCase):
                         "Sincroniza pm/repost con main", "main"],
                        check=True, capture_output=True, text=True)
         out = lineas.discard_line(str(self.root), "repost", "sincronizada")
-        self.assertEqual(out["status"], "discarded")
+        self.assertEqual(out["motivo"], "sincronizada")
         self.assertEqual(self.git("branch", "--list", "pm/repost"), "")
         self.assertFalse(Path(reg["directory"]).exists())
         # Borra, no archiva: ningún ref archive/* y el SHA queda en el registro.
@@ -149,21 +148,23 @@ class LineaCierreLimpioTest(unittest.TestCase):
         self.assertIn("sin registro", huerfanas[0])
         self.assertIn("branch -D", huerfanas[0])
 
-    # Punto 3: registro closed con rama viva aparece en el aviso del barrido.
+    # Punto 3: línea inactiva con rama viva la recoge el fondo, sin avisar.
     def test_barrido_avisa_cerrada_con_restos(self):
-        self.line("vieja", "closed", closed=self.git("rev-parse", "main"),
+        self.line("vieja", closed=self.git("rev-parse", "main"),
                   cerrados=[], sin_integrar=[])
-        self.git("branch", "pm/vieja", "main")
-        restos = barrido.restos_de_lineas(str(self.root), str(self.repo))
-        mias = [r for r in restos if "vieja" in r]
-        self.assertEqual(len(mias), 1)
-        self.assertIn("linea descartar", mias[0])
+        self.git("checkout", "-qb", "pm/vieja")
+        self.commit_vacio("propio de la vieja")
+        self.git("checkout", "-q", "main")
+        self.git("merge", "-q", "--no-ff", "-m", "Merge pm/vieja", "pm/vieja")
+        self.assertEqual(barrido.restos_de_lineas(str(self.root), str(self.repo)), [])
+        self.assertEqual(barrido.recoger_lineas(str(self.root), str(self.repo)), ["vieja"])
+        self.assertEqual(self.git("branch", "--list", "pm/vieja"), "")
 
     # Punto 3: registro open quieto sin commits propios sobre main.
     def test_barrido_avisa_abierta_quieta_sin_propios(self):
         vieja = "2020-01-01T00:00:00+00:00"
         self.commit_vacio("base vieja", fecha=vieja)
-        self.line("quieta", "open")
+        self.line("quieta")
         reg_path = self.root / ".lineas/quieta.json"
         viejo = time.time() - 4 * 86400
         os.utime(reg_path, (viejo, viejo))
@@ -180,14 +181,14 @@ class LineaCierreLimpioTest(unittest.TestCase):
     # Punto 5: descartar no crea ninguna ref `archive/*` (local ni remota)
     # y deja el SHA en el registro.
     def test_descartar_no_crea_archive_y_guarda_sha(self):
-        self.line("repost", "open")
+        self.line("repost")
         reg = self.worktree_linea("repost")
         subprocess.run(["git", "-C", reg["directory"], "commit", "--allow-empty",
                         "-qm", "avance de la linea"], check=True,
                        capture_output=True, text=True)
         head = self.git("rev-parse", "pm/repost")
         out = lineas.discard_line(str(self.root), "repost", "borra sin archivar")
-        self.assertEqual(out["status"], "discarded")
+        self.assertEqual(out["motivo"], "borra sin archivar")
         self.assertEqual(out["sha_final"], head)
         self.assertEqual(self.git("branch", "--list", "archive/*"), "")
         remotas = subprocess.run(["git", "ls-remote", str(self.bare), "refs/heads/archive/*"],
@@ -197,7 +198,7 @@ class LineaCierreLimpioTest(unittest.TestCase):
     # Punto 5: cerrar una línea cuya rama remota ya borró GitHub
     # (`delete_branch_on_merge`) termina sin error.
     def test_cerrar_sin_rama_remota_termina_bien(self):
-        self.line("cierra", "open")
+        self.line("cierra")
         reg = self.worktree_linea("cierra")
         subprocess.run(["git", "-C", reg["directory"], "commit", "--allow-empty",
                         "-qm", "Integra T-1 (x)"], check=True,
@@ -213,7 +214,7 @@ class LineaCierreLimpioTest(unittest.TestCase):
                        capture_output=True, text=True)
         out = lineas.close_line(str(self.root), "cierra", merge,
                                 str(self.base / "db.sqlite"))
-        self.assertEqual(out["status"], "closed")
+        self.assertIn("closed", out)
         self.assertEqual(out["sha_final"], tip)
         self.assertEqual(self.git("branch", "--list", "pm/cierra"), "")
         self.assertEqual(self.git("branch", "--list", "archive/*"), "")
@@ -222,7 +223,7 @@ class LineaCierreLimpioTest(unittest.TestCase):
     # fuera de main rechaza con el comando para descartar.
     def test_lanzar_rechaza_linea_con_ticket_dropped(self):
         self.fila_status("T-VIEJO", "dropped 2026-11-20 (sin salida)")
-        self.line("heredada", "open")
+        self.line("heredada")
         self.git("checkout", "-qb", "pm/heredada")
         self.commit_vacio("Integra T-VIEJO (T-VIEJO--PM-x--001)")
         self.git("checkout", "-q", "main")
@@ -231,7 +232,7 @@ class LineaCierreLimpioTest(unittest.TestCase):
 
     # Punto 4: línea limpia (solo sincronizaciones) deja lanzar.
     def test_lanzar_acepta_linea_limpia(self):
-        self.line("limpia", "open")
+        self.line("limpia")
         self.git("checkout", "-qb", "pm/limpia")
         self.commit_vacio("Sincroniza pm/limpia con main abc")
         self.git("checkout", "-q", "main")

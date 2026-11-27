@@ -12,7 +12,6 @@ import fcntl
 import glob
 import json
 import os
-import plistlib
 import re
 import sys
 import subprocess
@@ -55,8 +54,25 @@ BLOQUEO_RE = re.compile(r"\[bloqueo\]", re.IGNORECASE)
 # R5 (rework claude M-679, fix 2): remitentes del sistema. Sus [bloqueo]
 # (wake avisa «[bloqueo] PM-x M-N sin leer», barrido/lanzador/check también
 # emiten) nunca exigen respuesta ni responden: no se escala la escalada.
-SISTEMA = frozenset({"check", "wake", "barrido", "lanzador"})
+# SISTEMA-SIN-RESPUESTA: UNICA lista de remitentes no-sesión. Todo literal
+# usado como `send(root, ..., "<literal>")` en el código debe estar aquí
+# (candado en tests/test_sistema_sin_respuesta.py).
+SISTEMA = frozenset({"check", "wake", "barrido", "lanzador", "registrar-pr",
+                     "vigilante", "gate-cola", "mergear", "aprobar",
+                     "dev_worktree", "pr-watch"})
 ETIQUETAS = frozenset("encargo|decisión-dueño|al-dueño|aviso|bloqueo|reporte|listo|técnica|aceptación|respuesta|oportunidades".split("|")); ETIQUETA_RE = re.compile(r"^\[([^\]]+)\](?:\s|$)")
+
+
+def aviso_no_respuesta(root: str, sender: str) -> str:
+    """Sufijo único de los mensajes de sistema: dice a quién consultar.
+
+    `read`, `pending` y el hook lo comparten; ningún `send` lo arma. El PO
+    se resuelve al leer, no al importar, para que rija la configuración
+    vigente del proyecto (test_roles_al_llamar).
+    """
+    return (f" (sistema: no se responde; consultas a {roles.po(root)})"
+            if sender in SISTEMA else "")
+
 
 @dataclass
 class Message:
@@ -262,7 +278,8 @@ def read(root: str, pm: str) -> str:
     unread = [m for m in messages(root, pm) if m.unread]
     if not unread:
         return f"{pm}: no unread messages."
-    lines = [f"{m.id} · from {m.sender} · {m.sent}\n  {m.text.replace(chr(92) + '|', '|')}"
+    lines = [f"{m.id} · from {m.sender} · {m.sent}\n  "
+             f"{m.text.replace(chr(92) + '|', '|')}{aviso_no_respuesta(root, m.sender)}"
              for m in unread]
     ids = " ".join(m.id for m in unread)
     return "\n".join(lines) + f"\nAfter acting on them: inbox.py ack {root} {pm} {ids}"
@@ -528,8 +545,9 @@ def pending(root: str, buzon: str | None = None) -> str:
     if not unread:
         return ""
     ids = ", ".join(m.id for m in unread)
+    aviso = next((a for a in (aviso_no_respuesta(root, m.sender) for m in unread) if a), "")
     return (f"[inbox] {buzon}: {len(unread)} sin leer ({ids}), el más antiguo {unread[0].sent}. "
-            f"Léelos antes que nada: inbox.py read {root} {buzon}")
+            f"Léelos antes que nada: inbox.py read {root} {buzon}{aviso}")
 
 
 def age_hours(sent: str, today: datetime.datetime) -> float | None:
@@ -583,6 +601,44 @@ def launch_records(root: str) -> list[dict]:
             return [json.loads(line) for line in f if line.strip()]
     except FileNotFoundError:
         return []
+
+
+def pedido_abierto(root: str, ticket: str, *, retry: bool = False,
+                   registros: list[dict] | None = None) -> str | None:
+    """Id del primer pedido de `ticket` que no está en estado final (chokepoint).
+
+    Cuenta los archivos de `.lanzar/` (`.json`, `.json.claim`, `.json.blocked`) y
+    los registros del log: con recibo no final basta el recibo, salvo en `--retry`
+    (el PM pidió relanzar a propósito); sin recibo rige el predicado único del
+    núcleo, fail-closed con `desconocido`. `FINAL` (descartado, superseded,
+    dropped, closed) sigue sin bloquear (M-4349). `registros` es la lectura ya
+    hecha del log en una pasada (el índice del evaluador): se reutiliza en vez de
+    reabrirlo por candidato.
+    """
+    from lanzar import qdir_of  # perezoso: lanzar importa inbox; único lector de la cola
+    qdir = qdir_of(root)
+    for patron in ("*.json", "*.json.claim", "*.json.blocked"):
+        for p in sorted(glob.glob(os.path.join(qdir, patron))):
+            try:
+                with open(p, encoding="utf-8") as f:
+                    datos = json.load(f)
+            except (OSError, ValueError):
+                continue
+            if datos.get("ticket") == ticket:
+                return (datos.get("id") or os.path.basename(p)
+                        .removesuffix(".json.blocked").removesuffix(".json.claim")
+                        .removesuffix(".json"))
+    from wake_nucleo import estado_pedido, vivo_para
+    for e in registros if registros is not None else launch_records(root):
+        if e.get("ticket") != ticket:
+            continue
+        pid = e.get("id")
+        recibo = status_recibo(root, pid) if pid else None
+        if recibo in FINAL:
+            continue
+        if (recibo is not None and not retry) or vivo_para(estado_pedido(e, root), cupo=True):
+            return pid
+    return None
 
 
 def _review_pending(root: str, entry: dict, db_path: str | None = None) -> bool:
@@ -656,42 +712,25 @@ def lanzar(root: str, pm: str, ticket: str, prompt: str, sender: str | None = No
             raise ValueError(f"la línea {linea} es de {ln['pm']} en {ln['project']}")
     qdir = os.path.join(root, ".lanzar")
     os.makedirs(qdir, exist_ok=True)
-    # un ticket no se encola dos veces (en cola, .claim o dev vivo): el segundo intento se rechaza.
+    # Un ticket no se encola dos veces: un solo predicado decide qué pedido
+    # está abierto (cola, claim, blocked y registro vivo del núcleo).
     with launch_lock(root):
-        for pat in (os.path.join(qdir, "*.json"), os.path.join(qdir, "*.json.claim")):
-            for p in glob.glob(pat):
-                if os.path.basename(p) == "log":
-                    continue
-                try:
-                    with open(p, encoding="utf-8") as f:
-                        d = json.load(f)
-                    if d.get("ticket") == ticket:
-                        raise ValueError(f"en cola, no reintentes, mira inbox/.lanzar/log (ticket {ticket} ya en {os.path.basename(p)})")
-                except ValueError:
-                    raise
-                except Exception:
-                    continue
-        # 2) La ausencia de una sesión nueva en el runtime no demuestra que terminó.
-        # El puerto ve a cada harness; el núcleo no abre ninguna base.
+        abierto = pedido_abierto(root, ticket, retry=retry)
+        if abierto:
+            # Solo nombra al pedido que frena; las frases históricas se conservan
+            # en el mensaje. La decisión ya la tomó `pedido_abierto`.
+            sid = next((e.get("session") for e in launch_records(root)
+                        if e.get("id") == abierto), None)
+            estado = _estado_puerto(root, sid) if sid else None
+            detalle = (f" con dev vivo {sid}" if estado == "ocupada"
+                       else " no observable" if estado in (None, "muerta") else "")
+            raise ValueError(f"en cola, no reintentes, mira inbox/.lanzar/log "
+                             f"(ticket {ticket} abierto: {abierto}{detalle})")
         records = launch_records(root)
-        # Un pedido descartado/cerrado no bloquea: su sesión puede seguir «ocupada»
-        # en el puerto porque `--detener` la cortó a mitad de turno (M-4349).
         previous = [e for e in records if e.get("ticket") == ticket
                     and status_recibo(root, e.get("id") or "") not in FINAL]
-        if previous:
-            reaped = devs_procesados(root)
-            for e in previous:
-                sid = e.get("session")
-                if not sid:
-                    continue
-                estado = _estado_puerto(root, sid)
-                if estado == "ocupada":
-                    raise ValueError(f"en cola, no reintentes, mira inbox/.lanzar/log (ticket {ticket} con dev vivo {sid})")
-                if estado in (None, "muerta") and e.get("title") and sid not in reaped:
-                    raise ValueError(f"{ticket}: sesión {sid} no observable; requiere reconciliación")
-        if previous and not retry:
-            if _review_pending(root, previous[-1]):
-                raise ValueError(f"{ticket} tiene una entrega pendiente de revisión; solo una devolución explícita del PM permite --retry")
+        if previous and not retry and _review_pending(root, previous[-1]):
+            raise ValueError(f"{ticket} tiene una entrega pendiente de revisión; solo una devolución explícita del PM permite --retry")
         exigir_descongelado(root, project, ticket, _archivos_ticket, gestion)
         stamp = datetime.datetime.now().astimezone().strftime("%Y%m%d%H%M%S")
         uniq = f"{ticket}--{pm}--{stamp}-{os.getpid()}"
@@ -1125,8 +1164,14 @@ def _cupo_ocioso(root: str, gestion: str, today: datetime.datetime, estado: dict
 OPO_TERMINAL = ("closed", "dropped", "descartado", "fusionado")
 
 
+def _linea_activa(ln: dict) -> bool:
+    """Único predicado: `_linea_en_main` es None ⇒ activa (o duda, fail-closed)."""
+    return _linea_en_main(ln.get("project") or "", ln.get("branch") or "",
+                          ln.get("base")) is None
+
+
 def _lineas_abiertas(root: str) -> list[dict]:
-    """Lineas con `status` open de `.lineas/*.json` (las que el PM aun no cierra)."""
+    """Líneas activas de `.lineas/*.json`, según su rama contra origin/main."""
     try:
         rutas = sorted(glob.glob(os.path.join(root, ".lineas", "*.json")))
     except OSError:
@@ -1138,8 +1183,7 @@ def _lineas_abiertas(root: str) -> list[dict]:
                 datos = json.load(f)
         except (OSError, ValueError):
             continue
-        if (isinstance(datos, dict) and datos.get("status", "open") == "open"
-                and datos.get("branch")):
+        if isinstance(datos, dict) and datos.get("branch") and _linea_activa(datos):
             lineas.append(datos)
     return lineas
 
@@ -1180,15 +1224,19 @@ def _edad_fila(celdas: list[str], today: datetime.datetime) -> float | None:
 
 
 def _linea_en_main(project: str, branch: str, base: str | None) -> str | None:
-    """SHA del main local si el head ya está ahí (sin fetch); un main atrasado
-    solo retrasa el aviso. Sin trabajo propio (head == base), None."""
+    """SHA de main si el head ya está ahí; None si activo, '' si la rama no existe."""
     if not project or not branch:
         return None
     try:
-        head = subprocess.run(["git", "-C", project, "rev-parse", branch],
-                              capture_output=True, text=True).stdout.strip()
-        if not head or (base and head == base):
-            return None
+        rama = subprocess.run(["git", "-C", project, "rev-parse", "--verify", branch],
+                              capture_output=True, text=True)
+        if rama.returncode:
+            return ""  # rama retirada: no está activa, aunque quede el registro
+        head = rama.stdout.strip()
+        if not head:
+            return ""
+        if base and head == base:
+            return None  # recién abierta: activa sin commits propios
         main = None
         for ref in ("refs/heads/main", "refs/remotes/origin/main"):
             r = subprocess.run(["git", "-C", project, "rev-parse", ref],
@@ -1397,44 +1445,6 @@ def diagnostico(root: str, today: datetime.datetime | None = None,
     return lineas, flags
 
 
-def intervalo_fondo(agentes: str | None = None) -> int | None:
-    """`StartInterval` del plist del fondo, o None si no se puede leer."""
-    p = os.path.join(agentes or os.path.expanduser("~/Library/LaunchAgents"),
-                     proyectos.ETIQUETA_FONDO + ".plist")
-    try:
-        with open(p, "rb") as f:
-            v = int(plistlib.load(f)["StartInterval"])
-    except (OSError, ValueError, TypeError, KeyError):
-        return None
-    return v if v > 0 else None
-
-
-def alarma_fondo(root: str, hoy: datetime.datetime | None = None,
-                 casa: str | None = None, enviar=None) -> list[str]:
-    """FLAG si no hubo pasada en 3 × StartInterval; un [bloqueo] por caída.
-
-    La marca vive en el estado del fondo y una pasada nueva la borra.
-    """
-    ahora = (hoy or datetime.datetime.now().astimezone()).timestamp()
-    datos = proyectos._leer_estado(casa)
-    pasada = datos.get("ultima_pasada")
-    e = pasada.get("epoch") if isinstance(pasada, dict) else None
-    if not isinstance(e, (int, float)) or isinstance(e, bool):
-        return []
-    u = 3 * (intervalo_fondo() or umbrales.barrido_intervalo_s)
-    edad = ahora - e
-    if edad <= u:
-        return []
-    f = f"fondo sin pasada hace {edad:.0f} s (umbral {u:.0f} s = 3 × StartInterval)"
-    a = datos.get("alarma_fondo")
-    if not isinstance(a, dict) or a.get("epoch") != e:
-        (enviar or send)(root, roles.po(root), "barrido",
-                         f"[bloqueo] {f}: revisa {proyectos.ETIQUETA_FONDO}")
-        datos["alarma_fondo"] = {"epoch": e}
-        proyectos._guardar_estado(datos, casa)
-    return [f]
-
-
 def check(root: str, max_hours: float, today: datetime.datetime | None = None) -> list[str]:
     today = today or datetime.datetime.now().astimezone()
     flags = []
@@ -1452,7 +1462,6 @@ def check(root: str, max_hours: float, today: datetime.datetime | None = None) -
             elif age > max_hours:
                 flags.append(f"{pm}: {m.id} from {m.sender} unread for {age:.0f} h")
     flags.extend(proyectos.sin_registro(root, today))
-    flags.extend(alarma_fondo(root, hoy=today))
     import servicio_fresco  # diferido: servicio_fresco importa inbox
     flags.extend(servicio_fresco.alarma_servicio())
     return flags

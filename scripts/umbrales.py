@@ -66,6 +66,15 @@ barrido_cuota_minima_s = 60
 arranque_espera_s = 60
 arranque_poll_s = 2
 
+# ANCLA-CON-PENDIENTES (D4, decision del dueno 2026-11-26): tope de tiempo
+# para calcular el bloque de pendientes que `relay ancla` agrega al ancla.
+# El VALOR lo fija el dueno: el dev deja solo el nombre, sin inventar numero.
+# `None` = sin tope acordado todavia (sin deadline activo); el PO lleva la
+# constante al dueno y la completa cuando decida el valor. Fuera de
+# POR_DEFECTO por el mismo candado que las constantes de maquina: ese dict
+# es la lista exacta de defaults historicos y test_umbrales lo compara literal.
+pendientes_tope_s = None
+
 # Defaults globales = valores historicos (no cambiar sin decision del dueno).
 POR_DEFECTO: dict[str, float] = {
     # Espera ante sesion ocupada por harness (el dueno: claude 10, resto 30).
@@ -309,11 +318,6 @@ rojo_infra_ventana_s = 30 * 60
 # compara literal. TOPES-CONFIG lo llevará a config.toml. Lo leen los adapters
 # al reconocer su propio mensaje (la hora explícita gana sobre este umbral).
 cuota_reanudar = 60
-
-# Intervalo efectivo del reap mientras no haya evidencia de pasadas < 5 s sobre
-# la base real: 10 min. Volver a 60 s es decision del dueno, con 3 pasadas reales
-# en reap.jsonl; no la toma el codigo ni un test.
-reap_intervalo_s = 10 * 60
 
 # RECIBO-PR-TERMINAL (ampliacion M-2096): una linea sin dev y sin movimiento
 # mas de esto se ofrece al PO para descarte. Fuera de POR_DEFECTO por el mismo

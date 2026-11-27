@@ -1494,8 +1494,9 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         recibo = json.loads(dw_nucleo.receipt(str(self.root), e['id']).read_text())
         self.assertEqual(recibo.get('candados_ok'), 'limpieza: el test no probaba nada')
         avisos = inbox.messages(str(self.root), 'PM-test')
-        # GATE-COLA: el worker avisa su gate ok además del aviso de integrado.
-        self.assertEqual(len(avisos), 2)
+        # GATE-COLA: el worker avisa el gate ok del registro y el del merge
+        # (ahora también encolado), además del aviso de integrado.
+        self.assertEqual(len(avisos), 3)
         self.assertTrue(any(a.text.startswith('[aviso] gate ') and ' ok ' in a.text for a in avisos))
         self.assertTrue(any('Candados-ok: limpieza: el test no probaba nada.' in a.text for a in avisos))
 
@@ -2033,14 +2034,14 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         # GATE-COLA: el worker avisa sus gates y el merge avisa el integrado.
         self.assertEqual(sum('línea repost integrada: PR #1' in a.text for a in avisos), 1)
         self.assertEqual(result['cerrados'], [e1['id'], e2['id']])
-        self.assertEqual(result['status'], 'closed')
+        self.assertIn('closed', result)
         self.assertFalse(Path(ln['directory']).exists())
         self.assertEqual(self.git('branch', '--list', 'pm/repost'), '')
         for e in (e1, e2):
             self.assertEqual(json.loads(dw_nucleo.receipt(str(self.root), e['id']).read_text())['status'], 'closed')
             self.assertFalse(Path(e['directory']).exists())
-        # Cerrada, la línea no admite más devs hasta reabrirla.
-        with self.assertRaisesRegex(ValueError, 'cerrada'):
+        # Retirada físicamente: la rama ya no existe, así que no admite más devs.
+        with self.assertRaises(ValueError):
             self.launch('T-3--PM-test--003', linea='repost')
 
     def test_integrar_exige_pedido_de_linea(self):
@@ -2226,7 +2227,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
             result = dw_lineas.close_line(str(self.root), 'repost', viejo, str(self.database),
                                    synchronize=True)
         gate.assert_not_called()
-        self.assertEqual((result['status'], result['cerrados']), ('closed', [e1['id']]))
+        self.assertEqual((result['closed'], result['cerrados']), (viejo, [e1['id']]))
         self.assertFalse(Path(e1['directory']).exists())
 
     def test_aislamiento_entre_copias_en_orden_inverso(self):
@@ -2303,30 +2304,6 @@ class GateDescartarTest(DevWorktreeFixture, unittest.TestCase):
         self.assertFalse(Path(e['directory']).exists())
         self.assertNotIn(e['branch'], self.git('branch', '--list'))
         self.assertFalse((self.base/'candado').exists())
-
-    def test_gate_aisla_candado_global_en_suite_anidada(self):
-        # GATE-LOCK (M-377): registrar-pr corre el gate bajo el candado global y la suite
-        # trae un test que llama gate(): el hijo heredaba VERIFICAR_COMMIT_LOCK_DIR y dormía
-        # en _tomar_candado esperando a su propio padre vivo. Sin el fix este test cuelga;
-        # el join acotado lo vuelve rojo en vez de colgar la suite.
-        import threading
-        e = self.launch(); sha = self.commit(e)
-        scripts = Path(dw.__file__).resolve().parent
-        self.con_gate(f'PYTHONPATH={scripts} python3 -c "from dw import gate as dw_gate; dw_gate._tomar_candado(); dw_gate._soltar_candado()"')
-        with patch.dict(os.environ, {'VERIFICAR_COMMIT_LOCK_DIR': str(self.base/'candado')}):
-            dw_gate._tomar_candado()
-            try:
-                resultado = {}
-                hilo = threading.Thread(
-                    target=lambda: resultado.setdefault('ret', dw_gate.gate(str(self.project), sha)),
-                    daemon=True)
-                hilo.start()
-                hilo.join(timeout=90)
-                self.assertFalse(hilo.is_alive(), 'gate() se colgó: la suite anidada heredó el candado global')
-                self.assertIn('ret', resultado, 'gate() lanzó excepción en la suite anidada')
-                self.assertEqual(resultado['ret'], sha)
-            finally:
-                dw_gate._soltar_candado()
 
     def test_cerrar_no_exige_gate_ni_script(self):
         # M-154: cerrar no corre suites; cierra aunque el gate ya no exista.

@@ -10,7 +10,7 @@ import unittest
 
 HERE = os.path.dirname(__file__)
 RAIZ = os.path.abspath(os.path.join(HERE, "..", ".."))
-NOMBRES = ("avisar_busy_largo", "barrer_forms_colgados", "reap_borrados", "vigilar_turnos")
+NOMBRES = ("barrer_forms_colgados", "reap_borrados")
 
 
 def _fuente(relativo):

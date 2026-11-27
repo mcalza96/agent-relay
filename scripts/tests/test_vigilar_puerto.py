@@ -64,70 +64,6 @@ class VigilarPuertoTest(unittest.TestCase):
             f.write(json.dumps({"session": sid, "pm": buzon}) + "\n")
         return sid
 
-    def test_turno_trabado_se_corta_y_reintenta(self):
-        sid = self.dev()
-        self.h.enviar(sid, "aviso 1")
-        lines = vigilar.vigilar_turnos(self.h, self.root, ahora_ms=self.base + 400_000)
-        self.assertEqual(len(lines), 1, lines)
-        self.assertIn("reintento", lines[0])
-        self.assertEqual(self.h.estado(sid)["estado"], "ocupada")  # el reintento abre turno
-        self.assertEqual(self.h.ultimo_turno(sid)["prompt"],
-                         vigilar.VIGILANTE_CONTINUA.format(min=7))
-
-    def test_segundo_cuelgue_bloquea_sin_reintento(self):
-        sid = self.dev()
-        self.h.enviar(sid, "aviso 1")
-        vigilar.vigilar_turnos(self.h, self.root, ahora_ms=self.base + 400_000)
-        lines = vigilar.vigilar_turnos(self.h, self.root, ahora_ms=self.base + 800_000)
-        self.assertEqual(len(lines), 1, lines)
-        self.assertIn("bloqueo", lines[0].lower())
-        avisos = [m.text for m in inbox.messages(self.root, "PM-x") if m.unread]
-        self.assertTrue(any("[bloqueo]" in t and sid in t for t in avisos), avisos)
-        self.assertEqual(vigilar.vigilar_turnos(self.h, self.root,
-                                                ahora_ms=self.base + 900_000), [])
-
-    def test_con_actividad_o_tool_en_curso_no_se_toca(self):
-        sid = self.dev()
-        self.h.enviar(sid, "aviso 1")
-        self.assertEqual(vigilar.vigilar_turnos(self.h, self.root,
-                                                ahora_ms=self.base + 10_000), [])
-        self.h.simular_herramienta(sid, "Bash")
-        self.assertEqual(vigilar.vigilar_turnos(self.h, self.root,
-                                                ahora_ms=self.base + 400_000), [])
-
-    def test_en_seco_no_corta_ni_registra(self):
-        sid = self.dev()
-        self.h.enviar(sid, "aviso 1")
-        lines = vigilar.vigilar_turnos(self.h, self.root, en_seco=True,
-                                       ahora_ms=self.base + 400_000)
-        self.assertEqual(len(lines), 1, lines)
-        self.assertIn("cortaría", lines[0])
-        self.assertEqual(self.h.estado(sid)["estado"], "ocupada")
-
-    def test_busy_largo_avisa_una_vez_y_poda(self):
-        sid = self.dev()
-        self.h.enviar(sid, "aviso 1")
-        viejo = _iso(self.base - 25 * 60_000)
-        self.h.simular_herramienta(sid, "Bash", inicio=viejo)
-        lines = vigilar.avisar_busy_largo(self.h, self.root, ahora_ms=self.base)
-        self.assertEqual(len(lines), 1, lines)
-        self.assertIn("sin abortar", lines[0])
-        for box in ("PO", "claude"):
-            avisos = [m.text for m in inbox.messages(self.root, box) if m.unread]
-            self.assertTrue(any("[bloqueo]" in t and sid in t for t in avisos), (box, avisos))
-        self.assertEqual(vigilar.avisar_busy_largo(self.h, self.root,
-                                                   ahora_ms=self.base), [])
-        lines = vigilar.avisar_busy_largo(self.h, self.root, en_seco=True,
-                                          ahora_ms=self.base)
-        self.assertEqual(lines, [])  # ya avisado
-
-    def test_busy_reciente_no_avisa(self):
-        sid = self.dev()
-        self.h.enviar(sid, "aviso 1")
-        self.h.simular_herramienta(sid, "Bash")
-        self.assertEqual(vigilar.avisar_busy_largo(self.h, self.root,
-                                                   ahora_ms=self.base), [])
-
     def test_pregunta_colgada_se_cancela_entrega_y_avisa(self):
         sid = self.dev()
         self.h.enviar(sid, "aviso 1")
@@ -211,25 +147,11 @@ class VigilarPuertoTest(unittest.TestCase):
         sid = sin_corte.lanzar({"buzon": "PM-x", "rol": "dev", "ticket": "T-1",
                                 "padre": None, "directorio": "/tmp/wt-1",
                                 "prompt": "haz T-1"})
-        sin_corte.enviar(sid, "aviso 1")
-        with open(os.path.join(self.root, ".lanzar", "log"), "a", encoding="utf-8") as f:
-            f.write(json.dumps({"session": sid, "pm": "PM-x"}) + "\n")
-        n_antes = len([m for m in inbox.messages(self.root, "PM-x") if m.unread])
-        lines = vigilar.vigilar_turnos(sin_corte, self.root, en_seco=True,
-                                       ahora_ms=self.base + 400_000)
-        self.assertTrue(any("bloquearía" in l for l in lines), lines)
-        n_despues = len([m for m in inbox.messages(self.root, "PM-x") if m.unread])
-        self.assertEqual(n_antes, n_despues)  # en seco no avisa ni escribe
-        lines = vigilar.vigilar_turnos(sin_corte, self.root,
-                                       ahora_ms=self.base + 400_000)
-        self.assertTrue(any("sin soporte interrumpir" in l for l in lines), lines)
         sin_hist = mod.crear(self.root, capacidades={puerto.BASICA, puerto.LANZAR})
         sid2 = sin_hist.lanzar({"buzon": "PM-x", "rol": "dev", "ticket": "T-1",
                                 "padre": None, "directorio": "/tmp/wt-1",
                                 "prompt": "haz T-1"})
         sin_hist.enviar(sid2, "aviso 1")
-        lines = vigilar.avisar_busy_largo(sin_hist, self.root, ahora_ms=self.base)
-        self.assertTrue(any("sin soporte" in l for l in lines), lines)
         lines = vigilar.barrer_forms_colgados(sin_hist, self.root, ahora_ms=self.base)
         self.assertTrue(any("sin soporte" in l for l in lines), lines)
         with self.assertRaises(puerto.NoSoportado):

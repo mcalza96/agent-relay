@@ -1,6 +1,6 @@
 """TICK-PLAZO: plazo duro del tick y lectura JSON acotada, sin esperas reales.
 
-El reloj se inyecta en `adquirir_tick` (`ahora`), igual que en barrido_lider:
+El reloj se inyecta en `adquirir_tick` (`ahora`), igual que en el resto del núcleo:
 un arriendo con `fin` en el pasado simula el tick colgado del incidente y se
 comprueba que el siguiente tick lo corta, deja la causa en tick.log y corre.
 Todo es unitario: ni procesos ni dormidas; el pid se inyecta con `es_vivo`.

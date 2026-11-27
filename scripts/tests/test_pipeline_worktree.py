@@ -40,7 +40,7 @@ class PipelineTest(unittest.TestCase):
         other=self.project/'ajeno.txt'; other.write_text('no tocar')
         request=self.queue()
         seen=[]
-        def run(cmd,text,repo,observed,parse=None,al_eof=None):
+        def run(cmd,text,repo,observed,parse=None,vigia=None):
             seen.append((text,repo)); observed('ses_pipeline'); return '', '', 0
         with patch.object(lanzar,'_stream_run',side_effect=run):
             self.assertEqual(lanzar.try_launch_one(str(self.root),db_path=str(self.database)),'ses_pipeline')
@@ -63,7 +63,7 @@ class PipelineTest(unittest.TestCase):
         fixtures.SoloLecturaTest.status(self,'solo lectura')
         request=self.queue()
         seen=[]
-        def run(cmd,text,repo,observed,parse=None,al_eof=None):
+        def run(cmd,text,repo,observed,parse=None,vigia=None):
             seen.append(text); observed('ses_lectura'); return '', '', 0
         with patch.object(lanzar,'_stream_run',side_effect=run):
             lanzar.try_launch_one(str(self.root),db_path=str(self.database))
@@ -81,7 +81,7 @@ class PipelineTest(unittest.TestCase):
                           f"Código: `scripts/verificar-commit.sh`. Base `origin/main`. Ya absoluta: {gestion}/epic-x/EPIC.md\n")
         inbox.lanzar(str(self.root),'PM-test','T-1',str(prompt),project=str(self.project))
         seen=[]
-        def run(cmd,text,repo,observed,parse=None,al_eof=None):
+        def run(cmd,text,repo,observed,parse=None,vigia=None):
             seen.append(text); observed('ses_rutas'); return '', '', 0
         with patch.object(lanzar,'_stream_run',side_effect=run):
             lanzar.try_launch_one(str(self.root),db_path=str(self.database))
@@ -121,15 +121,6 @@ class PipelineTest(unittest.TestCase):
         self.assertTrue(any('cierre verificado' in line for line in result),result)
         self.assertTrue(Path(entry['directory']).is_dir())
         self.assertEqual(self.git('branch','--list','conserva/*'),'')
-
-    def test_reporte_solo_no_es_entrega_y_recibo_de_otro_pedido_tampoco(self):
-        entry=self.launch()
-        self.assertEqual(wake_nucleo._managed_commits(str(self.root),entry),[])
-        sha=self.commit(entry);self.deliver(entry,sha)
-        self.assertEqual(wake_nucleo._managed_commits(str(self.root),entry),[sha])
-        path=dw_nucleo.receipt(str(self.root),entry['id'])
-        data=json.loads(path.read_text());data['session']='ses_ajena';path.write_text(json.dumps(data))
-        self.assertEqual(wake_nucleo._managed_commits(str(self.root),entry),[])
 
     def test_guard_del_worktree_rechaza_escritura_y_checkout_en_principal(self):
         entry=self.launch()

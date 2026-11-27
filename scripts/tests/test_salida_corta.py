@@ -87,7 +87,7 @@ class SalidaCortaTest(unittest.TestCase):
                   url="http://localhost:3100", estado_portada=200, log="/tmp/x.preview.log"),
              ["id", "status", "pr", "head", "accion", "url", "estado_portada", "log", "recibo"]),
             ("PO mergear", ["mergear", INBOX, "--pedido", PEDIDO],
-             (dw_cierre, "mergear"),
+             (dw_aprobaciones, "_mergear_encolado"),
              _recibo(entregado=False, pr=7, pr_head=HEAD, integrado="d" * 40,
                      despliegue={"estado": "publicado"}),
              ["id", "status", "pr", "head", "integrado", "despliegue", "recibo"]),

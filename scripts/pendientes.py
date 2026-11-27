@@ -11,18 +11,22 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import glob
 import os
+import queue
 import re
 import sys
+import threading
 
 import al_dueno
+import focus
 import gate_cola
 import inbox
 import lanzables
 import roles
 import umbrales
 from inbox import (_aviso_pr, _decisiones_pendientes, _deps_fila, _empieza,
-                   _entregas_abiertas, _estado, _linea_en_main, _lineas_abiertas,
+                   _entregas_abiertas, _estado,
                    _lanzables_y_oportunidades_datos, _orden_drop, OPO_TERMINAL)
 
 try:
@@ -81,16 +85,6 @@ def oportunidades_items(root: str, gestion: str, today: datetime.datetime,
             items.append((f"sin archivos declarados: {t} ({epic}) no trae `## Files`, no es lanzable. "
                           f"Accion: declara sus archivos en epic-*/tickets/{t}.md o muevelo a dropped: "
                           f"{_orden_drop(gestion, t)}", t))
-
-    for ln in _lineas_abiertas(root):
-        sha_main = _linea_en_main(ln.get("project") or "", ln.get("branch") or "", ln.get("base"))
-        if not sha_main:
-            continue
-        nombre = ln.get("linea") or ln.get("branch")
-        items.append(
-            (f"cierre pendiente: la linea {nombre} ({ln.get('pm') or '?'}) ya esta en main "
-             f"({sha_main[:12]}). Comando: python3 scripts/dev_worktree.py cerrar {root} "
-             f"--linea {nombre} --integrado {sha_main} --sincronizar", str(nombre)))
 
     ahora = today.timestamp()
     mergeadas: dict = {}  # una sola consulta gh por PR durante la pasada
@@ -187,8 +181,38 @@ def _cola_gates(gestion: str | None, today: datetime.datetime) -> list[str]:
     return lineas
 
 
+def _planes(gestion: str | None, filas: list, lanz: list[dict]) -> list[str]:
+    """Avance de los planes declarados en decisiones/ (`tickets: A, B, C`).
+
+    Solo lectura: ni el lint ni la proyección escriben el tablero. El motivo del
+    ticket que sigue es el de `lanzables` (una sola fuente de motivos); si no
+    tiene fila, se usa la celda del estado.
+    """
+    if not gestion:
+        return []
+    dec = os.path.join(gestion, "decisiones")
+    if not os.path.isdir(dec):
+        return []
+    estados = {t: inbox._estado(celdas) for _, t, celdas in filas}
+    motivos = {f["ticket"]: f.get("motivo") for f in lanz if f.get("motivo")}
+    lineas = []
+    for ruta in sorted(glob.glob(os.path.join(dec, "*.md"))):
+        with open(ruta, encoding="utf-8") as f:
+            tickets = focus.tickets_header(f.read())
+        if not tickets:
+            continue
+        av = focus.avance_plan(tickets, estados, motivos)
+        nombre = os.path.basename(ruta)
+        if av["sigue"] is None:
+            lineas.append(f"plan {nombre}: {av['main']}/{av['total']} en main; archívalo")
+        else:
+            lineas.append(f"plan {nombre}: {av['main']}/{av['total']} en main; "
+                          f"sigue {av['sigue']} ({av['motivo']})")
+    return lineas
+
+
 def _po(root: str, gestion: str | None, today: datetime.datetime, estado: dict) -> list[str]:
-    """Oportunidades, decisiones sin respuesta, cola de gates y sin recibo."""
+    """Oportunidades, decisiones sin respuesta, cola de gates, planes y sin recibo."""
     filas = inbox._filas_status(gestion) if gestion else []
     lanz = lanzables.lanzables(gestion) if gestion else []
     corte = _corte(estado, today)
@@ -203,6 +227,7 @@ def _po(root: str, gestion: str | None, today: datetime.datetime, estado: dict) 
     for pm, mensaje in _decisiones_pendientes(root, corte):
         lineas.append(f"decision sin respuesta: {pm} {mensaje.id}: {mensaje.text}")
     lineas.extend(_cola_gates(gestion, today))
+    lineas.extend(_planes(gestion, filas, lanz))
     lineas.extend(_sin_recibo_en_main(gestion, filas))
     return lineas
 
@@ -246,6 +271,77 @@ def pendientes(root: str, buzon: str | None = None,
     else:
         lineas = _pm(root, gestion, buzon, today, estado)
     return "\n".join(lineas) + "\n"
+
+
+# ANCLA-CON-PENDIENTES (D3/D4): el bloque que `relay ancla` agrega al ancla.
+# El tope de tamano lo fija D3 (2 KB); el de tiempo lo fija el dueno en
+# `umbrales.pendientes_tope_s` y mientras no lo fije no hay deadline activo.
+TOPE_BLOQUE_BYTES = 2 * 1024
+ETIQUETA = "[pendientes]"
+NO_CALCULADO = "[pendientes] no calculado"
+COLA = "… y {n} más: `relay pendientes`"
+_POR_UMBRALES = object()  # distingue "usa el umbral" de "sin tope"
+
+
+def _recorta(texto: str, tope: int = TOPE_BLOQUE_BYTES) -> str:
+    """Cabeza del texto recortada por BYTES; la cola dice cuántas líneas faltan."""
+    lineas = texto.splitlines()
+    visibles: list[str] = []
+    for linea in lineas:
+        propuesta = visibles + [linea]
+        if len("\n".join(propuesta).encode("utf-8")) > tope:
+            break
+        visibles = propuesta
+    if len(visibles) == len(lineas):
+        return "\n".join(visibles)
+    while True:
+        faltan = len(lineas) - len(visibles)
+        cola = COLA.format(n=faltan)
+        propuesta = visibles + [cola]
+        if len("\n".join(propuesta).encode("utf-8")) <= tope:
+            return "\n".join(propuesta)
+        if not visibles:
+            return cola.encode("utf-8")[:tope].decode("utf-8", "ignore")
+        visibles.pop()  # la cola crece al contar lo que quitamos
+
+
+def _calcula(root: str, buzon: str | None, hoy, tope) -> str | None:
+    """La proyección pura, con deadline opcional; None = no calculado a tiempo."""
+    try:
+        if tope is None:  # el dueno todavia no fijo el valor: sin deadline
+            return pendientes(root, buzon, today=hoy)
+        salida: queue.Queue = queue.Queue(maxsize=1)
+
+        def hacer():
+            try:
+                salida.put(pendientes(root, buzon, today=hoy))
+            except Exception:
+                salida.put(None)
+
+        # daemon: un calculo lento nunca retiene la salida del ancla ni el cierre
+        # del proceso. Solo hay un hilo por entrega del ancla.
+        threading.Thread(target=hacer, daemon=True).start()
+        return salida.get(timeout=tope)
+    except queue.Empty:
+        return None
+    except Exception:
+        return None
+
+
+def bloque(root: str, buzon: str | None = None, hoy=None,
+           tope=_POR_UMBRALES) -> str:
+    """Bloque para el ancla: `pendientes` acotado a 2 KB, o `[pendientes] no calculado`.
+
+    Un solo punto para `relay ancla` y para el despertar: ni el formato ni el
+    fallback se duplican. El calculo se hace aqui (bajo deadline) para que el
+    ancla nunca bloquee una sesion por una proyeccion lenta.
+    """
+    if tope is _POR_UMBRALES:
+        tope = umbrales.pendientes_tope_s
+    texto = _calcula(root, buzon, hoy, tope)
+    if texto is None:
+        return NO_CALCULADO
+    return _recorta("\n".join([ETIQUETA, texto.strip()]))
 
 
 def main(argv: list[str] | None = None) -> int:

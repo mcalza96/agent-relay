@@ -65,8 +65,11 @@ def rojo_real(fila: dict) -> bool:
 
 
 def rojo_por_arbol(filas: list, tree: str) -> dict | None:
-    """Último rojo real sobre `tree`; una fila `cache` nunca es origen."""
-    return next((f for f in reversed(filas) if f.get("tree") == tree and rojo_real(f)), None)
+    """Último resultado real sobre `tree`: rojo, o None si hubo verde completo después."""
+    f = next((f for f in reversed(filas) if f.get("tree") == tree
+              and (rojo_real(f) or (f.get("resultado") == "ok" and
+                                    f.get("modo") == "completa" and _puerta().verde(f)))), None)
+    return f if f is not None and rojo_real(f) else None
 
 
 def rojo_en_arbol(project: str, tree: str) -> dict | None:

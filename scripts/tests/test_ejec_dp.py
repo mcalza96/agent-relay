@@ -497,14 +497,14 @@ class OportunidadesTest(unittest.TestCase):
         lineas, flags = self.diagnostico()
         texto = "\n".join(lineas)
         self.assertIn("lanzable: QQ-1", texto)
-        self.assertIn("cierre pendiente: la linea x", texto)
-        self.assertIn("--integrado", texto)
+        self.assertNotIn("cierre pendiente", texto)  # LINEA-DERIVADA punto 3: ya no se avisa el cierre manual
+        self.assertNotIn("--integrado", texto)  # sin comando de cierre manual que citar
         self.assertNotIn("espera: QQ-7", texto)  # LINEA-QUIETA: bucle «reported hace» borrado
         self.assertIn("traba: QQ-8", texto)
         po = self.no_leidos("PO")
         self.assertEqual(len(po), 1)
-        self.assertTrue(po[0].text.startswith("[oportunidades] (3):"))
-        for marca in ("lanzable: QQ-1", "cierre pendiente", "traba: QQ-8"):
+        self.assertTrue(po[0].text.startswith("[oportunidades] (2):"))
+        for marca in ("lanzable: QQ-1", "traba: QQ-8"):
             self.assertIn(marca, po[0].text)
         self.assertEqual(len([f for f in flags if "[oportunidades]" in f]), 1)
 
