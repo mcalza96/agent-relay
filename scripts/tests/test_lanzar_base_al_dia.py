@@ -81,8 +81,7 @@ class LineaAlDiaTest(unittest.TestCase):
              mock.patch.object(dw_entrega, "git", return_value=TIP_LINEA), \
              mock.patch.object(dw_entrega, "_ancestor", return_value=False), \
              mock.patch.object(dw_lineas, "sync_line") as sync, \
-             mock.patch.object(dw_entrega, "_gitdir", return_value=gitdir), \
-             mock.patch.object(dw_entrega, "_link_modules"):
+             mock.patch.object(dw_entrega, "_gitdir", return_value=gitdir):
             resultado = dw_entrega.prepare(self.root, dict(self.entry))
         self.assertEqual(resultado["base"], TIP_LINEA)
         sync.assert_called_once_with(self.root, "linea-x", abort_on_conflict=True)
@@ -103,8 +102,7 @@ class LineaAlDiaTest(unittest.TestCase):
                      mock.patch.object(dw_entrega, "git") as git_mock, \
                      mock.patch.object(dw_entrega, "_ancestor", return_value=False), \
                      mock.patch.object(dw_lineas, "sync_line") as sync, \
-                     mock.patch.object(dw_entrega, "_gitdir", return_value=Path(self.tmp.name)), \
-                     mock.patch.object(dw_entrega, "_link_modules"):
+                     mock.patch.object(dw_entrega, "_gitdir", return_value=Path(self.tmp.name)):
                     with self.assertRaisesRegex(ValueError, "es de otro PM o proyecto"):
                         dw_entrega.prepare(self.root, dict(self.entry))
                 sync.assert_not_called()

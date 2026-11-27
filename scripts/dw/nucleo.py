@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from pathlib import Path
+import hashlib
 import json
+import os
 import re
 import shlex
 import shutil
@@ -109,28 +111,37 @@ def line(root: str, name: str) -> dict:
 
 
 
-def _link_modules(project: str, directory: str) -> None:
-    """Da al worktree un node_modules propio: clon copy-on-write del checkout principal.
-
-    Un symlink fuera de la raíz no sirve: Turbopack no compila fuera del worktree y `next dev`
-    responde 500 («Could not find the Next.js package»; medido 2026-11-13: symlink 500, clon 200).
-    El clon APFS (`cp -c`) tarda ~3 s y no ocupa disco hasta que algo cambia. Si el sistema de
-    archivos no clona, queda el symlink, que basta para tsc y tests. Un symlink previo al
-    node_modules del proyecto se reemplaza por el clon.
+def _estado(project: str, directorio: str, publicar: bool = False) -> None:
+    """Aplica `[estado]`: clonar al entrar, publicar cachés al salir del gate.
+    Sin la tabla retorna antes de cualquier proceso: el núcleo no nombra rutas.
     """
-    modules, target = Path(project) / "node_modules", Path(directory) / "node_modules"
-    if not modules.is_dir():
+    from . import contrato
+    deps, caches, claves = contrato.estado(project)
+    if not (deps or caches or claves):
         return
-    if target.is_symlink() and target.resolve() == modules.resolve():
-        target.unlink()
-    if target.exists() or target.is_symlink():
+    raiz = Path(git(project, "rev-parse", "--path-format=absolute", "--git-common-dir")) / "agent-relay" / "estado"
+    contenido = "".join(n + (Path(directorio, n).read_text() if Path(directorio, n).is_file() else "") for n in claves)
+    almacen = raiz / hashlib.sha256(contenido.encode()).hexdigest()
+    if publicar:
+        raiz.mkdir(parents=True, exist_ok=True)
+        tmp = raiz / f"{almacen.name}.{os.urandom(4).hex()}"
+        for ruta in caches:
+            origen = Path(directorio) / ruta
+            if origen.is_dir():
+                (tmp / ruta).parent.mkdir(parents=True, exist_ok=True)
+                subprocess.run(["cp", "-cR", str(origen), str(tmp / ruta)], capture_output=True)
+        for vieja in raiz.iterdir():  # las claves viejas se borran al publicar
+            if vieja != tmp and vieja.is_dir(): shutil.rmtree(vieja, ignore_errors=True)
+        try: os.rename(tmp, almacen)
+        except OSError: shutil.rmtree(tmp, ignore_errors=True)  # otro gate ganó: descarta su copia
         return
-    if subprocess.run(["git", "-C", directory, "check-ignore", "-q", "node_modules/"],
-                      capture_output=True).returncode != 0:
-        return
-    if subprocess.run(["cp", "-cR", str(modules), str(target)], capture_output=True).returncode != 0:
-        shutil.rmtree(target, ignore_errors=True)
-        target.symlink_to(modules, target_is_directory=True)
+    for origen, ruta, enlace in ([(Path(project) / r, r, True) for r in deps] + [(almacen / r, r, False) for r in caches]):
+        destino = Path(directorio) / ruta
+        if not origen.exists() or destino.exists() or destino.is_symlink(): continue
+        if subprocess.run(["git", "-C", directorio, "check-ignore", "-q", ruta + "/"], capture_output=True).returncode: continue
+        if subprocess.run(["cp", "-cR", str(origen), str(destino)], capture_output=True).returncode:
+            shutil.rmtree(destino, ignore_errors=True)
+            if enlace: destino.symlink_to(origen, target_is_directory=True)
 
 
 
