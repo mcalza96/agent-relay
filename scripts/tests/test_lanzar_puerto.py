@@ -104,7 +104,8 @@ class LanzarPuertoTest(unittest.TestCase):
                                        "title": "dev CAL-99 [p1]", "harness": "codex"})
         for ocupada in (True, False):
             adaptador = lanzar._puerto({"harness": "codex"}, self.root)
-            wake = mock.Mock(sesion_ocupada=mock.Mock(return_value=ocupada))
+            # R1 paso el driver a biblioteca privada: `sesion_ocupada` → `_sesion_ocupada`.
+            wake = mock.Mock(_sesion_ocupada=mock.Mock(return_value=ocupada))
             with mock.patch.dict(type(adaptador).estado.__globals__, {"_wake": lambda: wake}), \
                     mock.patch.object(lanzar, "_puerto", return_value=adaptador):
                 self.assertEqual(len(wake_nucleo.vivos_en(self.root, db_path=self.db)[1]), int(ocupada))

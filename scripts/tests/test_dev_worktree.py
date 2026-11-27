@@ -2805,7 +2805,8 @@ def _correr_grupo(indice, casos):
     Corre en un intérprete nuevo (no un fork de un Pool): no hereda semáforos ni
     pipes de multiprocessing, que era el interbloqueo de R2/R3 bajo el gate.
     """
-    os.environ['VERIFICAR_COMMIT_LOCK_DIR'] = tempfile.mkdtemp(prefix=f'dw-gate-lock-{indice}-')
+    candado = tempfile.mkdtemp(prefix=f'dw-gate-lock-{indice}-')
+    os.environ['VERIFICAR_COMMIT_LOCK_DIR'] = candado
     # Los gates anidados reconstruyen su entorno con ENTORNO_SUITE: un centinela
     # en os.environ se pierde. La marca va en PATH, que sí se hereda, para que su
     # discover no vuelva a paralelizar.
@@ -2820,7 +2821,10 @@ def _correr_grupo(indice, casos):
     dw_preview._puerto_libre = _puerto_libre_local
     suite = unittest.TestSuite([globals()[clase](metodo) for clase, metodo in casos])
     resultado = _ResultColector()
-    suite.run(resultado)
+    try:
+        suite.run(resultado)
+    finally:
+        shutil.rmtree(candado, True)  # el worker sale sin dejar su temporal
     return resultado.eventos
 
 

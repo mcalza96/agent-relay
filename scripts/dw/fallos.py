@@ -68,7 +68,7 @@ def _parsear(ruta: str, test_max_s: float = 0, conocidos: frozenset = frozenset(
         except (TypeError, ValueError):
             return 0
 
-    nombres, vistos, flaky, fallidos, errores, saltados = [], [], 0, 0, 0, 0
+    nombres, vistos, flaky, fallidos, errores, saltados, errores_mensajes = [], [], 0, 0, 0, 0, []
     corrida: dict[str, list[float]] = {}
     lentos: list = []
     if casos:
@@ -92,6 +92,7 @@ def _parsear(ruta: str, test_max_s: float = 0, conocidos: frozenset = frozenset(
                     continue
                 if error is not None:
                     errores += 1
+                    errores_mensajes.append(error.get("message") or "")
                 else:
                     fallidos += 1
                 nombres.append(nombre)
@@ -111,7 +112,7 @@ def _parsear(ruta: str, test_max_s: float = 0, conocidos: frozenset = frozenset(
     lentos = lentos[:10]
     resumen = {"tests": tests, "fallos": fallos, "fallidos": fallidos,
                "errores": errores, "saltados": saltados, "nombres": nombres, "conocidos": vistos,
-               "flaky": flaky,
+               "errores_mensajes": errores_mensajes, "flaky": flaky,
                "lentos": [{"nombre": n, "segundos": round(s, 3)} for n, s in lentos]}
     return resumen, None, corrida
 

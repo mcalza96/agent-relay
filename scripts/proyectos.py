@@ -12,6 +12,7 @@ Solo stdlib. Todo lo que toca la máquina real (`agentes`, `ejecuta`,
 """
 from __future__ import annotations
 
+import atexit
 import contextlib
 import datetime
 import glob
@@ -43,11 +44,58 @@ ETIQUETA_FONDO = "cl.jitdata.relay.fondo"
 N_SIN_BARRIDO = 3
 
 
+_TEMP_CASA: str | None = None
+
+
+def _casa_home() -> str:
+    """`~/.agent-relay` según el HOME vigente (la suite lo parchea)."""
+    return os.path.expanduser("~/.agent-relay")
+
+
+def _casa_real() -> str:
+    """El registro del usuario real: pwd, no el HOME que parchea la suite."""
+    try:
+        import pwd
+        raiz = pwd.getpwuid(os.getuid()).pw_dir
+    except (ImportError, KeyError, OSError):
+        raiz = os.environ.get("USERPROFILE", "")  # Windows: la suite no lo toca
+    return os.path.join(raiz, ".agent-relay") if raiz else ""
+
+
+def _mismo_registro(a: str, b: str) -> bool:
+    """¿Dos rutas resuelven al mismo registro? Sin usuario conocido, no."""
+    return bool(a and b) and os.path.realpath(a) == os.path.realpath(b)
+
+
+def _casa_temporal() -> str:
+    """Temporal del proceso, creado una vez y borrado al salir."""
+    global _TEMP_CASA
+    if _TEMP_CASA is None:
+        _TEMP_CASA = tempfile.mkdtemp(prefix="agent-relay-suite-")
+        atexit.register(shutil.rmtree, _TEMP_CASA, True)
+    return _TEMP_CASA
+
+
 def base(casa: str | None = None) -> str:
-    """`~/.agent-relay` (o `AGENT_RELAY_DIR`, solo tests)."""
-    if casa is not None:
-        return casa
-    return os.environ.get(DIR_ENV) or os.path.expanduser("~/.agent-relay")
+    """`~/.agent-relay` (o `AGENT_RELAY_DIR`, solo tests).
+
+    Bajo suite el registro del usuario real está prohibido: sin override se
+    usa el temporal del proceso; con override que resuelva a él, fail-closed.
+    Fuera de suite la resolución es la de siempre.
+    """
+    import gestion  # perezoso: gestion no importa proyectos al cargar
+    if casa is None:
+        casa = os.environ.get(DIR_ENV)
+        if not casa:
+            casa = _casa_home()
+            if gestion.en_suite() and (not _casa_real()
+                                       or _mismo_registro(casa, _casa_real())):
+                casa = _casa_temporal()
+    if gestion.en_suite() and _mismo_registro(casa, _casa_real()):
+        raise RuntimeError(
+            f"registro del usuario real bajo suite: {casa}; usa AGENT_RELAY_DIR "
+            "o un HOME temporal (tests/__init__.py)")
+    return casa
 
 
 def ruta(casa: str | None = None) -> str:
@@ -79,9 +127,9 @@ def _es_temporal(ruta: str) -> bool:
 
 
 def _es_registro_real(casa: str | None = None) -> bool:
-    """¿Apunta `casa` al registro real del dueño (`~/.agent-relay`)?"""
+    """¿Apunta `casa` al registro del HOME vigente (el que simulan los tests)?"""
     destino = os.path.realpath(os.path.dirname(ruta(casa)))
-    return destino == os.path.realpath(os.path.expanduser("~/.agent-relay"))
+    return destino == os.path.realpath(_casa_home())
 
 
 def _secciones(casa: str | None = None) -> tuple[dict, set]:

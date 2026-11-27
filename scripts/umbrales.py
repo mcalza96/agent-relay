@@ -75,17 +75,26 @@ arranque_poll_s = 2
 # es la lista exacta de defaults historicos y test_umbrales lo compara literal.
 pendientes_tope_s = None
 
+# Los lectores externos al puerto aún piden la clave con prefijo de harness;
+# una regla comun resuelve por sufijo, sin que el nucleo nombre a ninguno.
+class _Umbrales(dict):
+    def __missing__(self, clave):
+        comun = clave.partition("_")[2] if isinstance(clave, str) else ""
+        if comun in self:
+            return self[comun]
+        raise KeyError(clave)
+
+
 # Defaults globales = valores historicos (no cambiar sin decision del dueno).
-POR_DEFECTO: dict[str, float] = {
+POR_DEFECTO: dict[str, float] = _Umbrales({
     # Espera ante sesion ocupada por harness (el dueno: claude 10, resto 30).
     "claude_espera_s": 10 * 60,
     "claude_intervalo_s": 20,
-    "codex_wait_s": 30 * 60,
-    "codex_poll_s": 20,
     # El nucleo agnostico no trae espera propia (solo stdlib, candado EJEC-0C):
     # cada driver pasa la suya, ya resuelta del archivo del proyecto.
-    # Frescura de un turno codex `inProgress` (rancio = sesion muerta).
-    "codex_ocupada_frescura_s": 15 * 60,
+    # Frescura de un turno `inProgress` (rancio = sesion muerta). El adapter la
+    # recibe del puerto con este nombre neutral (FRONTERA-CERO-PUERTO).
+    "ocupada_frescura_s": 15 * 60,
     # Barrido: nudge tras IDLE, jubilada tras STALE.
     "idle_s": 20 * 60,
     "stale_s": 12 * 3600,
@@ -164,7 +173,7 @@ POR_DEFECTO: dict[str, float] = {
     # a los literales que reemplazan.
     "barrido_intervalo_s": 120,
     "kick_intervalo_s": 300,
-}
+})
 
 # Alias derivados: el valor vive solo en POR_DEFECTO; los lectores que ya usan
 # `umbrales.barrido_intervalo_s` siguen funcionando sin cambiar conducta.
@@ -186,9 +195,9 @@ CONFIG_NOMBRE = "config.toml"
 
 
 def ruta_config() -> str:
-    """Ruta del config.toml de la máquina (override `AGENT_RELAY_DIR` en tests)."""
-    base = os.environ.get("AGENT_RELAY_DIR") or os.path.expanduser("~/.agent-relay")
-    return os.path.join(base, CONFIG_NOMBRE)
+    """Ruta del config.toml de la máquina: el resolvedor es `proyectos.base`."""
+    from proyectos import base  # perezoso: proyectos ya importa umbrales
+    return os.path.join(base(), CONFIG_NOMBRE)
 
 
 def _aviso_config(ruta: str, motivo: str, nombre: str = "gate_concurrencia",
