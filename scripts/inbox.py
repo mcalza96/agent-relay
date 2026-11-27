@@ -24,7 +24,7 @@ import gate_cola, pm_sessions, proyectos, roles
 import umbrales
 import al_dueno
 from dw.congela import exigir_descongelado
-from dw.nucleo import FINAL
+from dw.nucleo import FINAL, receipt
 from dw.pr_mergeada import _aviso_pr
 from dw.transicion import launch_lock_unico as launch_lock
 from dw.lineas import quieto_en_linea
@@ -567,6 +567,15 @@ def devs_procesados(root: str) -> set[str]:
         return set()
 
 
+def status_recibo(root: str, pedido_id: str) -> str | None:
+    """`status` del recibo del pedido (`nucleo.receipt`); None sin recibo legible."""
+    try:
+        with open(receipt(root, pedido_id), encoding="utf-8") as f:
+            return json.load(f).get("status")
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
 def launch_records(root: str) -> list[dict]:
     try:
         with open(os.path.join(root, ".lanzar", "log"), encoding="utf-8") as f:
@@ -664,7 +673,10 @@ def lanzar(root: str, pm: str, ticket: str, prompt: str, sender: str | None = No
         # 2) La ausencia de una sesión nueva en el runtime no demuestra que terminó.
         # El puerto ve a cada harness; el núcleo no abre ninguna base.
         records = launch_records(root)
-        previous = [e for e in records if e.get("ticket") == ticket]
+        # Un pedido descartado/cerrado no bloquea: su sesión puede seguir «ocupada»
+        # en el puerto porque `--detener` la cortó a mitad de turno (M-4349).
+        previous = [e for e in records if e.get("ticket") == ticket
+                    and status_recibo(root, e.get("id") or "") not in FINAL]
         if previous:
             reaped = devs_procesados(root)
             for e in previous:
@@ -728,14 +740,8 @@ def _dev_buzon_vivo(root: str, buzon: str) -> bool:
             destino = f"dev-{pedido['ticket']}"
         if destino != buzon:
             continue
-        if pedido.get("id"):
-            recibo = os.path.join(root, ".lanzar", pedido["id"] + ".delivery")
-            try:
-                with open(recibo, encoding="utf-8") as f:
-                    if json.load(f).get("status") in terminales:
-                        continue
-            except (FileNotFoundError, ValueError):
-                pass
+        if pedido.get("id") and status_recibo(root, pedido["id"]) in terminales:
+            continue
         return True
     return False
 
