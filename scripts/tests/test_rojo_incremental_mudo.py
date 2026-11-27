@@ -8,7 +8,6 @@ import os
 import sys
 import tempfile
 import unittest
-from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
 
@@ -96,9 +95,8 @@ class RojoIncrementalMudoTest(unittest.TestCase):
             for parche in reversed(parches):
                 parche.stop()
 
-    def _ruta_log(self, fila):
-        inicio = datetime.fromisoformat(fila["inicio"]).strftime("%Y%m%d%H%M%S")
-        return Path(self.gestion, ".sesiones", "gate-logs", f"TIP-{inicio}.log")
+    def _ruta_log(self):
+        return Path(self.gestion, ".sesiones", "gate-logs", "TIP.log")
 
     def test_detalle_del_rechazo_incremental_nombra_los_tests(self):
         with self.assertRaises(ValueError) as ctx:
@@ -130,18 +128,17 @@ class RojoIncrementalMudoTest(unittest.TestCase):
         self.assertEqual(fila["fallos"], FALLOS)
         self.assertEqual(fila["tests"], CONTEO_ROJO)
         self.assertEqual(fila["modo"], "incremental")
-        texto = self._ruta_log(fila).read_text(encoding="utf-8")
+        texto = self._ruta_log().read_text(encoding="utf-8")
         for linea in ("FAIL: test_uno", "FAIL: test_dos", "ERROR: test_tres"):
             self.assertIn(linea, texto)
         self.assertIn("Ran 2079 tests", texto)
-        self.assertEqual(fila["log"], str(self._ruta_log(fila)))
+        self.assertEqual(fila["log"], str(self._ruta_log()))
 
     def test_corrida_verde_completa_deja_log(self):
         self._correr(SALIDA_VERDE, 0, incremental=False)
-        fila = self.filas[-1]
-        self.assertEqual(fila["tests"], CONTEO_VERDE)
-        self.assertNotIn("log", fila)
-        self.assertEqual(self._ruta_log(fila).read_text(encoding="utf-8"), SALIDA_VERDE)
+        self.assertEqual(self.filas[-1]["tests"], CONTEO_VERDE)
+        self.assertNotIn("log", self.filas[-1])
+        self.assertEqual(self._ruta_log().read_text(encoding="utf-8"), SALIDA_VERDE)
 
     def test_corrida_verde_incremental_deja_log(self):
         self.assertEqual(self._correr(SALIDA_VERDE, 0, incremental=True), "TIP")
@@ -149,7 +146,7 @@ class RojoIncrementalMudoTest(unittest.TestCase):
         self.assertEqual(fila["resultado"], "ok-incremental")
         self.assertEqual(fila["tests"], CONTEO_VERDE)
         self.assertNotIn("log", fila)
-        self.assertEqual(self._ruta_log(fila).read_text(encoding="utf-8"), SALIDA_VERDE)
+        self.assertEqual(self._ruta_log().read_text(encoding="utf-8"), SALIDA_VERDE)
 
     def test_conteo_viene_del_junit_no_de_la_subcorrida(self):
         intercalada = ("Ran 429 tests in 1.000s\n\nFAILED (failures=3)\n"
@@ -157,9 +154,8 @@ class RojoIncrementalMudoTest(unittest.TestCase):
         resumen, _ = self.politica(junit(rojo=False))
         self.assertEqual(fallos.conteo(resumen), CONTEO_VERDE)
         self._correr(intercalada, 0, incremental=False, xml=junit(rojo=False))
-        fila = self.filas[-1]
-        self.assertEqual(fila["tests"], CONTEO_VERDE)
-        self.assertEqual(self._ruta_log(fila).read_text(encoding="utf-8"), intercalada)
+        self.assertEqual(self.filas[-1]["tests"], CONTEO_VERDE)
+        self.assertEqual(self._ruta_log().read_text(encoding="utf-8"), intercalada)
 
 
 if __name__ == "__main__":

@@ -4,7 +4,7 @@ Candados (dobles, sin suite real):
 - dos suites empatadas en N con resumen distinto → se cuentan sus casos
   (VEREDICTO-UN-JUEZ: el JUnit no es ambiguo, cada testcase cuenta una vez);
 - una principal verde con fallos anidados en la salida conserva su conteo;
-- el rojo guarda la salida COMPLETA en gate-logs/<sha12>-<inicio>.log.
+- el rojo guarda la salida COMPLETA en gate-logs/<sha12>.log.
 """
 import contextlib
 import io
@@ -12,7 +12,6 @@ import os
 import sys
 import tempfile
 import unittest
-from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
 
@@ -35,10 +34,6 @@ SALIDA_OK_ANIDADA = ("FAIL: test_hijo (test_hijo.Test)\nRan 1070 tests in 188.9s
                      "OK (skipped=1)\nRan 1 test in 0.000s\n\nFAILED (failures=1)\n")
 SALIDA_ROJA = ("..s.F.\nFAIL: test_rompe (test_mod.TestCase)\n"
                "Ran 12 tests in 3.210s\n\nFAILED (failures=1)\n")
-
-
-def nombre_log(fila):
-    return datetime.fromisoformat(fila["inicio"]).strftime("%Y%m%d%H%M%S")
 
 
 class GateRojoConCausaTest(unittest.TestCase):
@@ -96,7 +91,7 @@ class GateRojoConCausaTest(unittest.TestCase):
         self.assertEqual(fila["tests"], {"corridos": 2, "fallidos": 1, "errores": 0, "saltados": 0})
         self.assertEqual(fila["fallos"], ["b"])  # el rojo nombra su fallo
         ruta = Path(fila["log"])
-        self.assertEqual(ruta.name, f"TIP-{nombre_log(fila)}.log")
+        self.assertEqual(ruta.name, "TIP.log")
         self.assertIn("Ran 5 tests", ruta.read_text(encoding="utf-8"))
 
     def test_principal_ok_no_nombra_fallos_anidados(self):
@@ -126,7 +121,7 @@ class GateRojoConCausaTest(unittest.TestCase):
         salida = "Ran 12 tests in 3.210s\n\n" + cuerpo + "FAILED (failures=1)\n"
         fila = self._corre_rojo(salida, PRINCIPAL_ROJA, "roja.xml")
         ruta = Path(fila["log"])
-        self.assertEqual(ruta.name, f"TIP-{nombre_log(fila)}.log")
+        self.assertEqual(ruta.name, "TIP.log")
         texto = ruta.read_text(encoding="utf-8")
         self.assertEqual(texto, salida)
         self.assertGreater(len(texto.splitlines()), 200)
