@@ -223,9 +223,9 @@ def raiz_pendientes(proyecto=None) -> str:
     """
     import gestion
     base = Path(proyecto).resolve() if proyecto else Path.cwd()
+    nombres = gestion._nombres_config()  # API vigente: antes gestion.CONFIG_NAMES
     for candidata in (base, *base.parents):
-        if any((candidata / nombre).is_file()
-               for nombre in gestion.CONFIG_NAMES):
+        if any((candidata / nombre).is_file() for nombre in nombres):
             return gestion.inbox_root(str(candidata))
     return gestion.inbox_root(str(base))
 
