@@ -104,7 +104,9 @@ class CargaEnFondoTest(unittest.TestCase):
                                return_value={"ts": "x", "buzon": self.root,
                                              "carga_1m": CARGA_REAL}):
             self.assertEqual(lanzar.main([self.root]), 0)
-        with open(carga.ruta(self.root), encoding="utf-8") as f:
+        ruta = carga.ruta(self.root)
+        self.assertTrue(os.path.isfile(ruta))
+        with open(ruta, encoding="utf-8") as f:
             filas = [json.loads(linea) for linea in f if linea.strip()]
         self.assertEqual(len(filas), 1)
         self.assertEqual(filas[0]["carga_1m"], CARGA_REAL)
