@@ -201,7 +201,7 @@ def _resumen(detalle: dict, tope=None) -> dict:
                            if isinstance(v, list)),
             "prs_espera": _prs_en_espera(detalle["gestion"]),
             "merges_hoy": foto["ventanas"]["hoy"]["flujo"]["merges"],
-            "gates": g, "tope": tope, "vivos": g.get("vivos") or []}
+            "gates": g, "tope": tope, "vivos": g.get("vivos") or [], "tickets": g.get("tickets")}
 
 def _roles(detalle: dict) -> dict:
     foto = detalle["foto"]
@@ -592,8 +592,8 @@ def _bloque_maquina(maquina: dict | None, modo=None) -> list[str]:
     return filas
 
 def _bloque_proyectos(resumenes: list, ancho: int, modo=None, seleccion=None, abierta=None) -> list[str]:
-    con_cola = any((r.get("gates") or {}).get("encolados") or (r.get("gates") or {}).get("ciego") for r in resumenes)
-    cols = (("proyecto", 16, "<"), ("devs", 5, ">"), ("suites", 6, ">"),
+    con_cola = any((r.get("gates") or {}).get("encolados") or (r.get("gates") or {}).get("ciego") for r in resumenes); con_tk = any(pulso.cola_tickets.normalizar(r.get("tickets"))["celda"] for r in resumenes)
+    cols = (("proyecto", 16, "<"), ("devs", 5, ">"), ("suites", 6, ">"), *((("tickets", 8, ">"),) if con_tk else ()),
             *((("cola", 7, ">"),) if con_cola else ()), ("atascos", 8, ">"), ("PRs en espera", 14, ">"),
             ("mergeadas hoy", 14, ">"), ("barra devs/cupo", 9, "<"))
     filas = [{c[0]: c[0] for c in cols}]   # rótulo de la barra en la cabecera
@@ -603,7 +603,7 @@ def _bloque_proyectos(resumenes: list, ancho: int, modo=None, seleccion=None, ab
              ((estilo.marca("regular", modo=modo) or "") + txt
               if n and r.get("tope") is not None and (g.get("corriendo") or 0) < r["tope"] else txt))
         nombre = estilo.pintar(r["nombre"], color=estilo.ACENTO, negrita=True, modo=modo); barra = estilo.barra(r["devs"], umbrales.cupo_maquina, color=estilo.ACENTO, modo=modo)
-        vals = [nombre + " · " + os.path.basename(os.path.normpath(r["gestion"])), _n(r["devs"]), _dato_carga(r["suites"])]
+        vals = [nombre + " · " + os.path.basename(os.path.normpath(r["gestion"])), _n(r["devs"]), _dato_carga(r["suites"])] + ([pulso.cola_tickets.normalizar(r.get("tickets"))["celda"]] if con_tk else [])
         if con_cola: vals.append(c)
         vals += [_n(r["atascos"]), _n(r["prs_espera"]), _n(r["merges_hoy"]), barra]
         if i == seleccion: vals[0] = "> " + vals[0]
@@ -612,11 +612,12 @@ def _bloque_proyectos(resumenes: list, ancho: int, modo=None, seleccion=None, ab
     salida = [tabla[0]]
     for i, r in enumerate(resumenes):
         salida.append(tabla[i + 1])
-        if i == abierta and not (r.get("gates") or {}).get("ciego"):
+        if i == abierta and (pulso.cola_tickets.normalizar(r.get("tickets"))["filas"] or not (r.get("gates") or {}).get("ciego")):
             vivos = sorted(r.get("vivos") or [], key=lambda v: (v.get("estado") != "corriendo", -(v.get("min") or 0)))
             for v in vivos:
                 pr = "" if v.get("pr") in (None, "") else f"#{v['pr']}"
                 salida.append("    " + f"{'corre' if v.get('estado') == 'corriendo' else 'cola':<5} {str(v.get('id') or ''):<7} " f"{str(v.get('tipo') or ''):<9} {str(v.get('ticket') or ''):<22} {pr:<6} {_n(v.get('min'))} min")
+            salida += pulso.cola_tickets.normalizar(r.get("tickets"))["filas"]
     return [""] + [_cortar(x, ancho, modo=modo) for x in salida]
 
 def render_maquina(foto: dict, ancho: int = 120, modo=None) -> str:
