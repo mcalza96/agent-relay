@@ -1,0 +1,11 @@
+# GATE-PRESETS · contrato del gate para Python con unittest (biblioteca estándar).
+# Humo: verificado (2026-11-26) — ver install.HUMO y la fila real en gates.jsonl.
+# STOP: necesita el adapter `adapters/gate/python_unittest.py` en el proyecto; no se instala nada.
+gate = "python3 adapters/gate/python_unittest.py correr --junit reports/junit.xml -- discover -s tests"
+junit = "reports/junit.xml"
+gate_entrega = "python3 adapters/gate/python_unittest.py afectados --junit reports/junit.xml"
+compartidos = ["pyproject.toml", "setup.cfg", "tests/__init__.py"]
+rojo = "python3 adapters/gate/python_unittest.py rojo {tests}"
+tests_glob = "tests/test_*.py,test_*.py"
+# Las cinco capacidades quedan declaradas; nada se renuncia.
+[gate_sin]
