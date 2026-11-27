@@ -224,23 +224,6 @@ def _managed_commits(root: str, entry: dict) -> list[str]:
     except (OSError, ValueError, KeyError, subprocess.SubprocessError):
         return []
 
-def _accion_previa(root: str, sid: str) -> str | None:
-    """Última acción del vigilante sobre la sesión según el log (de aquí se
-    deriva el conteo de cortes, sin archivo de estado aparte)."""
-    try:
-        with open(os.path.join(root, VIGILANTE_LOG), encoding="utf-8") as f:
-            ultima = None
-            for line in f:
-                try:
-                    e = json.loads(line)
-                except ValueError:
-                    continue
-                if isinstance(e, dict) and e.get("sid") == sid and e.get("accion") in ("corte", "bloqueo"):
-                    ultima = e["accion"]
-            return ultima
-    except FileNotFoundError:
-        return None
-
 def _registrar_vigilante(root: str, sid: str, sin_s: float, accion: str, detalle: str) -> None:
     """Una línea por corte: sesión, segundos sin tokens y resultado."""
     with open(os.path.join(root, VIGILANTE_LOG), "a", encoding="utf-8") as f:
@@ -466,7 +449,7 @@ def terminar_procesos_worktree(directorio: str, gracia_s: float = GRACIA_TERMINO
 
 
 def detectar_terminados(h, root: str, candidatas=(), sesiones=None,
-                        en_seco: bool = False) -> list[str]:
+                        en_seco: bool = False, esperar_job: bool = True) -> list[str]:
     """Paso común de detección para el barrido: comparte cursor y dedup con el reap.
 
     El llamador tomó el candado y calculó `candidatas`; aquí solo corre el paso
@@ -476,7 +459,8 @@ def detectar_terminados(h, root: str, candidatas=(), sesiones=None,
     import vigilar  # perezoso: vigilar importa wake_nucleo
     barrido.CANDIDATAS_REAP[root] = set(candidatas)
     try:
-        return vigilar.avisar_terminados(h, root, en_seco=en_seco, sesiones=sesiones)
+        return vigilar.avisar_terminados(h, root, en_seco=en_seco, sesiones=sesiones,
+                                         esperar_job=esperar_job)
     finally:
         barrido.CANDIDATAS_REAP.pop(root, None)
 
@@ -807,14 +791,6 @@ def _reap_ultima(root: str, buzon: str) -> dict | None:
         if isinstance(fila, dict) and fila.get("buzon") == buzon:
             return fila
     return None
-
-
-def _reap_debe_correr(root: str, ahora: float | None = None,
-                      intervalo: float | None = None) -> bool:
-    ahora = time.time() if ahora is None else ahora
-    intervalo = umbrales.reap_intervalo_s if intervalo is None else intervalo
-    ultima = _reap_ultima(root, os.path.abspath(root))
-    return ultima is None or (ahora - float(ultima.get("ts", 0))) >= intervalo
 
 
 def _reap_registrar(root: str, repo: str, duracion_s: float, sesiones: int,

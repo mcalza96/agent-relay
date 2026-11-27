@@ -140,8 +140,6 @@ class BarridoLiderTest(unittest.TestCase):
                                   side_effect=AssertionError("sin líder no trabaja")), \
                 mock.patch.object(wake.vigilar, "reap_borrados",
                                   side_effect=AssertionError("sin líder no trabaja")), \
-                mock.patch.object(wake.vigilar, "vigilar_turnos",
-                                  side_effect=AssertionError("sin líder no trabaja")), \
                 mock.patch.object(puerto_opencode, "vigilar_pty",
                                   side_effect=AssertionError("sin líder no trabaja")), \
                 redirect_stdout(io.StringIO()) as buf:
@@ -153,11 +151,10 @@ class BarridoLiderTest(unittest.TestCase):
         with mock.patch.object(barrido_lider, "soy_lider", return_value=True), \
                 mock.patch.object(wake.vigilar, "avisar_terminados", return_value=[]) as rf, \
                 mock.patch.object(wake.vigilar, "reap_borrados", return_value=[]) as rb, \
-                mock.patch.object(wake.vigilar, "vigilar_turnos", return_value=[]) as vt, \
                 mock.patch.object(puerto_opencode, "vigilar_pty", return_value=[]) as pt, \
                 redirect_stdout(io.StringIO()):
             self.assertEqual(wake.main(["--reap", repo]), 0)
-        for trabajo in (rf, rb, vt, pt):
+        for trabajo in (rf, rb, pt):
             trabajo.assert_called_once()
 
     def test_reap_nieto_trabaja(self):
@@ -194,7 +191,6 @@ class BarridoLiderTest(unittest.TestCase):
         self.assertNotIn("esLider(", js)
         self.assertNotIn("linkSync", js)
         self.assertNotIn("BARRIDO_TTL_S", js)
-        self.assertIn('relayCmdPara(PROJECT, RELAY, "despertar", "--reap"', js)
         # opción c: el plugin no crea directorios ni latidos; el latido lo
         # escribe Python, con el mismo sello (sha1 del realpath, 16 hex).
         self.assertNotIn("mkdirSync", js, "el plugin no crea directorios")

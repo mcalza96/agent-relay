@@ -485,7 +485,6 @@ _ruta_reap = wake_nucleo._ruta_reap
 _cursor_leer = wake_nucleo._cursor_leer
 _cursor_guardar = wake_nucleo._cursor_guardar
 _reap_ultima = wake_nucleo._reap_ultima
-_reap_debe_correr = wake_nucleo._reap_debe_correr
 _reap_registrar = wake_nucleo._reap_registrar
 _ex_pms_pendientes = wake_nucleo._ex_pms_pendientes
 
@@ -1064,15 +1063,8 @@ def main(argv: list[str]) -> int:
             print(msg)
             return 0
         try:
-            if not en_seco and not _reap_debe_correr(root):
-                msg = costo_fondo.texto_intervalo()
-                wake_nucleo.log(root, "reap", msg)
-                costo_fondo.anotar("reap", root, t0, "omitido: intervalo")
-                print(msg)
-                return 0
             def correr():
-                # Candado M-242: la única llamada viva a vigilar_turnos sigue
-                # siendo vigilar.ciclo, aquí, después de _reap_try_lock.
+                # Candado M-242: vigilar.ciclo corre aquí, después de _reap_try_lock.
                 h = _puerto(root, DB)
                 vigilar.ciclo(
                     h, root, en_seco=en_seco,
