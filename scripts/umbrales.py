@@ -310,11 +310,6 @@ rojo_infra_ventana_s = 30 * 60
 # al reconocer su propio mensaje (la hora explícita gana sobre este umbral).
 cuota_reanudar = 60
 
-# Intervalo efectivo del reap mientras no haya evidencia de pasadas < 5 s sobre
-# la base real: 10 min. Volver a 60 s es decision del dueno, con 3 pasadas reales
-# en reap.jsonl; no la toma el codigo ni un test.
-reap_intervalo_s = 10 * 60
-
 # RECIBO-PR-TERMINAL (ampliacion M-2096): una linea sin dev y sin movimiento
 # mas de esto se ofrece al PO para descarte. Fuera de POR_DEFECTO por el mismo
 # candado que reap_alarma_s/cuota_reanudar: esa lista es literal y test_umbrales

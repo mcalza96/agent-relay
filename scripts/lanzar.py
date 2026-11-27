@@ -20,6 +20,7 @@ import inspect
 import json
 import os
 import re
+import select
 import subprocess
 import sys
 import tempfile
@@ -31,6 +32,7 @@ import gestion  # noqa: E402
 import harness as puerto  # noqa: E402
 import inbox  # noqa: E402
 import dev_worktree  # noqa: E402
+import drenador_dev  # noqa: E402
 import pm_sessions  # noqa: E402
 import proyectos  # noqa: E402
 import relay  # noqa: E402
@@ -360,7 +362,7 @@ def _ensure_close_block(text: str, pm: str, root: str, ticket: str, project: str
     return text.rstrip() + _close_block(pm, root, ticket, project)
 
 
-def _stream_run(cmd: list[str], text: str, repo: str, on_session, parse, al_eof=None) -> tuple[str, str, int]:
+def _stream_run(cmd: list[str], text: str, repo: str, on_session, parse, vigia=None) -> tuple[str, str, int]:
     # LANZAR-PARALELO: leer stdout mientras corre ya registraba el ID sin
     # esperar al fin del turno; ahora además SUELTA EL TURNO al sessionID:
     # en cuanto aparece se registra vía on_session y el resto del stream lo
@@ -387,7 +389,7 @@ def _stream_run(cmd: list[str], text: str, repo: str, on_session, parse, al_eof=
                     on_session(sid)
                     timer.cancel()
                     timer.join()  # sin hilos vivos antes del fork: evita deadlock en el hijo
-                    _detach_reap(proc, errors, al_eof)
+                    _detach_reap(proc, errors, vigia)
                     # La copia del padre se cierra al salir el proceso, de
                     # vida corta; el nieto drena con la suya (cerrarla aquí
                     # cerraría también la suya: mismo file descriptor).
@@ -405,10 +407,10 @@ def _stream_run(cmd: list[str], text: str, repo: str, on_session, parse, al_eof=
         return "", errors.read(), code
 
 
-def _detach_reap(proc, errors, al_eof=None) -> None:
+def _detach_reap(proc, errors, vigia=None) -> None:
     """El stream del CLI sigue en un proceso separado: drena stdout hasta EOF,
-    cosecha el proceso y avisa `al_eof` (FONDO-A-EVENTOS: el fin de un dev
-    lanza el tick), sin retener el turno ni ningún candado del padre.
+    cosecha el proceso y avisa al `vigia` (`drenador_dev`: cada plazo callado y
+    el EOF), sin retener el turno ni ningún candado del padre.
     Sin plazo: el timer que aquí se armaba nunca mataba al dev (el Popen es
     hijo del padre, no del nieto, y poll() confunde ECHILD con "ya murió"),
     y si funcionara mataría devs sanos de 10-60 min (DRENADOR-PLAZO)."""
@@ -446,14 +448,16 @@ def _detach_reap(proc, errors, al_eof=None) -> None:
         # bloquea en os.read sin pausas.
         def _trozo():
             try:
+                while vigia is not None and not select.select([out_fd], [], [], vigia.plazo_s)[0]:
+                    vigia.silencio()
                 return os.read(out_fd, 65536)
             except OSError:
                 return b""
         for _ in iter(_trozo, b""):
             pass
         proc.wait()
-        if al_eof is not None:
-            al_eof()
+        if vigia is not None:
+            vigia.eof()
     finally:
         os._exit(0)
 
@@ -540,8 +544,8 @@ def _launch_entry(root: str, entry: dict, opencode_bin: str | None, runner, db_p
                    "binario": opencode_bin, "al_observar": observed,
                    "harness": _harness,
                    "ejecutar": _leyendo_salida(lambda cmd, text, repo, on, parse: _stream_run(
-                       cmd, text, repo, on, parse, al_eof=lambda: proyectos.suelto("lanzar", root)) if runner is None
-                       else runner(cmd, text))}
+                       cmd, text, repo, on, parse, vigia=drenador_dev.Vigia(root, entry, harness, lambda: sid))
+                       if runner is None else runner(cmd, text))}
         cli_attempted = True
         try:
             harness.lanzar(pedido)
@@ -904,6 +908,11 @@ def main(argv: list[str]) -> int:
     # ya es exclusivo por su flock y su arriendo. Un lanzamiento es otro evento.
     project = args.project or next((e["project"] for e in inbox.launch_records(root)
                                     if os.path.isdir(e.get("project") or "")), None)
+    try:  # decisión del dueño (c): el mismo evento sincroniza STATUS antes del tick
+        import status
+        status.sincronizar(os.path.dirname(root))
+    except (Exception, SystemExit) as exc:
+        print(f"sincronizar: error ({exc})", file=sys.stderr)
     sid = tick(root, project=project)
     print(sid or "nada para lanzar o topes llenos")
     if sid:

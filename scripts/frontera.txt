@@ -120,10 +120,7 @@ R4 adapters/opencode/guard.js:sharedCheckout  # GUARD-PUERTO
 R4 adapters/opencode/harness.py:instala_barrido  # WAKE-ADAPTER-FINO
 R4 adapters/opencode/harness.py:propios_barrido  # WAKE-ADAPTER-FINO
 R4 adapters/opencode/harness.py:vigilar_pty  # WAKE-ADAPTER-FINO
-R4 adapters/opencode/inbox.js:anotarTick  # BUZON-PUERTO
 R4 adapters/opencode/inbox.js:createInbox  # BUZON-PUERTO
-R4 adapters/opencode/inbox.js:debeCorrerReap  # BUZON-PUERTO
-R4 adapters/opencode/inbox.js:pidVivo  # BUZON-PUERTO
 R4 adapters/opencode/wake.py:active  # WAKE-ADAPTER-FINO
 R4 adapters/opencode/wake.py:activos  # WAKE-ADAPTER-FINO
 R4 adapters/opencode/wake.py:alert_failed  # WAKE-ADAPTER-FINO
@@ -174,7 +171,7 @@ R7 scripts/dw/congela.py:2  # LANZAR-LECTOR-CANDADO
 R7 scripts/dw/transicion.py:3  # LANZAR-LECTOR-CANDADO
 R7 scripts/inbox.py:9  # LANZAR-LECTOR-CANDADO
 R7 scripts/lanzables.py:3  # LANZAR-LECTOR-CANDADO
-R7 scripts/observa.py:5  # LANZAR-LECTOR-CANDADO
+R7 scripts/observa.py:4  # LANZAR-LECTOR-CANDADO
 R7 scripts/observa_devs.py:4  # LANZAR-LECTOR-CANDADO
 R7 scripts/panel.py:2  # LANZAR-LECTOR-CANDADO
 R7 scripts/pr_watch.py:1  # LANZAR-LECTOR-CANDADO
@@ -333,7 +330,6 @@ T1 scripts/tests/test_modo_autohospedado.py::ModoAutoHospedadoTest.test_consumid
 T1 scripts/tests/test_modo_autohospedado.py::ModoAutoHospedadoTest.test_env_global_no_autoriza_fuera_del_checkout  # TESTS-TRINQUETE
 T1 scripts/tests/test_modo_autohospedado.py::ModoAutoHospedadoTest.test_linea_con_inbox_modificado_por_su_ticket_lanza  # TESTS-TRINQUETE
 T1 scripts/tests/test_modo_autohospedado.py::ModoAutoHospedadoTest.test_relay_con_fuentes_puede_lanzar  # TESTS-TRINQUETE
-T1 scripts/tests/test_pid_zombie.py::PidVivoJsTest.test_zombie_real_da_muerto_en_la_funcion_js  # TESTS-TRINQUETE
 T1 scripts/tests/test_pipeline_worktree.py::PipelineTest.test_barrido_conserva_incluso_worktree_antiguo_con_cambios  # TESTS-TRINQUETE
 T1 scripts/tests/test_pipeline_worktree.py::PipelineTest.test_guard_del_worktree_rechaza_escritura_y_checkout_en_principal  # TESTS-TRINQUETE
 T1 scripts/tests/test_pipeline_worktree.py::PipelineTest.test_lanzador_usa_worktree_y_preserva_gestion_externa_y_main_sucio  # TESTS-TRINQUETE
@@ -465,9 +461,6 @@ T3 scripts/tests/test_cierre_untracked.py::CierreUntrackedTest.test_archivo_con_
 T3 scripts/tests/test_cierre_untracked.py::CierreUntrackedTest.test_archivo_sin_seguimiento_que_el_avance_crearia_falla_y_no_pierde_nada  # TESTS-TRINQUETE
 T3 scripts/tests/test_cierre_untracked.py::CierreUntrackedTest.test_avanza_con_directorio_sin_seguimiento_y_lo_deja_intacto  # TESTS-TRINQUETE
 T3 scripts/tests/test_control.py::ControlTest.test_control_resuelve_gestion_absoluta_y_muestra_pendientes  # TESTS-TRINQUETE
-T3 scripts/tests/test_costo_fondo_tope.py::EscritorJsTest.test_append_ajeno_en_ventana_lectura_escritura_no_se_pierde  # TESTS-TRINQUETE
-T3 scripts/tests/test_costo_fondo_tope.py::EscritorJsTest.test_js_agrega_omisiones_y_python_sigue_la_cuenta  # TESTS-TRINQUETE
-T3 scripts/tests/test_costo_recursos.py::EscritorJsRecursosTest.test_fila_js_trae_cpu_ms_numerico  # TESTS-TRINQUETE
 T3 scripts/tests/test_cupo_real.py::CupoRealProcesoLimpioTest.test_pedido_sin_harness_muerto_no_cuenta_sin_adapter  # TESTS-TRINQUETE
 T3 scripts/tests/test_despertar.py::PuntaAPuntaCodexFalsoTest.test_registrar_y_despertar_por_el_driver_codex  # TESTS-TRINQUETE
 T3 scripts/tests/test_dev_worktree.py::DevWorktreeTest.test_aislamiento_entre_copias_en_orden_inverso  # TESTS-TRINQUETE
@@ -858,7 +851,6 @@ T3 scripts/tests/test_modo_autohospedado.py::ModoAutoHospedadoTest.test_linea_co
 T3 scripts/tests/test_modo_autohospedado.py::ModoAutoHospedadoTest.test_relay_con_fuentes_puede_lanzar  # TESTS-TRINQUETE
 T3 scripts/tests/test_modo_autohospedado.py::ModoAutoHospedadoTest.test_ruta_windows_con_unidad_autoriza_checkout  # TESTS-TRINQUETE
 T3 scripts/tests/test_modo_autohospedado.py::ModoAutoHospedadoTest.test_skill_desfasada_de_main_sigue_rechazando  # TESTS-TRINQUETE
-T3 scripts/tests/test_pid_zombie.py::PidVivoJsTest.test_zombie_real_da_muerto_en_la_funcion_js  # TESTS-TRINQUETE
 T3 scripts/tests/test_pid_zombie.py::PidZombieTest.test_inexistente_y_permiso_denegado  # TESTS-TRINQUETE
 T3 scripts/tests/test_pid_zombie.py::PidZombieTest.test_zombie_real_cuenta_como_muerto  # TESTS-TRINQUETE
 T3 scripts/tests/test_pipeline_worktree.py::PipelineTest.test_barrido_conserva_incluso_worktree_antiguo_con_cambios  # TESTS-TRINQUETE

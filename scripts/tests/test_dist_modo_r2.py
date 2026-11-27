@@ -28,17 +28,6 @@ def envuelto_en_try(cuerpo, llamada):
 
 
 class InboxIntervaloTest(unittest.TestCase):
-    def test_reap_del_intervalo_atrapa_igual_que_el_wake(self):
-        src = INBOX.read_text(encoding="utf-8")
-        m = re.search(r"setInterval\(\(\) => \{(?P<cuerpo>.*?)\}, 60_000\)",
-                      src, re.S)
-        self.assertIsNotNone(m, "setInterval de 60 s ausente en inbox.js")
-        cuerpo = m.group("cuerpo")
-        self.assertIn("relayCmdPara", cuerpo)
-        self.assertTrue(
-            envuelto_en_try(cuerpo, 'relayCmdPara(PROJECT, RELAY, "despertar", "--reap"'),
-            "el reap del intervalo debe ir en try/catch como el wake")
-
     def test_punto_unico_intacto(self):
         src = INBOX.read_text(encoding="utf-8")
         self.assertIn('import { relayCmdPara } from "../lib/relay.js"', src)

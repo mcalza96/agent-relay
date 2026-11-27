@@ -18,8 +18,6 @@ import barrido  # noqa: E402
 import umbrales  # noqa: E402
 import wake  # noqa: E402
 
-RAIZ = os.path.dirname(os.path.dirname(HERE))
-INBOX_JS = os.path.join(RAIZ, "adapters", "opencode", "inbox.js")
 
 
 class ContadorDB:
@@ -214,17 +212,6 @@ class DestinoTest(BaseReap):
             wake.repo_principal(self.wt, self.root)
         self.assertIn("no es el repo registrado del buzón", str(ctx.exception))
 
-    def test_inbox_js_pasa_el_repo_registrado_al_reap(self):
-        with open(INBOX_JS, encoding="utf-8") as f:
-            src = f.read()
-        self.assertIn("devWorktree, raizGestion", src)
-        self.assertIn("devWorktree(PROJECT)?.project || PROJECT", src)
-        self.assertIn('"--reap", repoReap', src)
-        # El literal 60_000 lo cubre test_dist_modo_r2 (fuera de Files): el
-        # intervalo efectivo de 10 min lo impone wake.py, no este setInterval.
-        self.assertRegex(src, r"\}\s*,\s*60_000\)")
-
-
 class ObservableTest(BaseReap):
     def test_registra_duracion_sesiones_y_buzon(self):
         ruta = os.path.join(self.tmp.name, "reap.jsonl")
@@ -261,12 +248,8 @@ class ObservableTest(BaseReap):
         self.assertEqual(len(vistos), 1)
         self.assertEqual(vistos[0][1:3], (31.0, umbrales.reap_alarma_s))
 
-    def test_intervalo_queda_en_10_min_sin_evidencia_real(self):
+    def test_alarma_queda_en_30_s(self):
         self.assertEqual(umbrales.reap_alarma_s, 30)
-        self.assertEqual(umbrales.reap_intervalo_s, 600)
-        wake._reap_registrar(self.root, self.project, 4.0, 1, ahora=1000.0)
-        self.assertFalse(wake._reap_debe_correr(self.root, ahora=1000.0 + 60))
-        self.assertTrue(wake._reap_debe_correr(self.root, ahora=1000.0 + 600))
 
 
 if __name__ == "__main__":
