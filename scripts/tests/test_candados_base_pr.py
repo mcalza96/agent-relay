@@ -12,6 +12,7 @@ Todo con repos temporales; sin red ni checkout real.
 import ast
 import inspect
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -44,8 +45,9 @@ def commit(repo, files, msg):
     return git(repo, "rev-parse", "HEAD")
 
 
-def repo_base():
+def repo_base(test):
     repo = tempfile.mkdtemp()
+    test.addCleanup(shutil.rmtree, repo, True)
     git(repo, "init", "-q", "-b", "main")
     base = commit(repo, {"lib/a.test.ts": TEST}, "base")
     return repo, base
@@ -61,7 +63,7 @@ class CandadosBasePrTest(unittest.TestCase):
     def test_diagnostico_base_vieja_lista_lo_que_trajo_la_sincronizacion(self):
         # G = base del gate registrado antes de sincronizar; main1 reescribe
         # una aserción y el PR sincronizado la fusiona sin tocar ese test.
-        repo, base = repo_base()
+        repo, base = repo_base(self)
         git(repo, "checkout", "-qb", "pr")
         commit(repo, {"lib/nuevo.test.ts": "test('n', () => {\n  assert.ok(1);\n});\n"},
                "PR agrega test")
@@ -81,7 +83,7 @@ class CandadosBasePrTest(unittest.TestCase):
         self.assertEqual(candados.removed_net(repo, mb, head), [])
 
     def test_sincronizada_con_reescritura_de_main_no_rechaza(self):
-        repo, _ = repo_base()
+        repo, _ = repo_base(self)
         git(repo, "checkout", "-qb", "pr")
         commit(repo, {"lib/nuevo.test.ts": "test('n', () => {\n  assert.ok(1);\n});\n"},
                "PR agrega test")
@@ -96,7 +98,7 @@ class CandadosBasePrTest(unittest.TestCase):
         self.assertIsNone(dw_gate._candados_borrados(repo, head))
 
     def test_borrado_propio_rechaza_sin_sincronizar(self):
-        repo, base = repo_base()
+        repo, base = repo_base(self)
         fija_origin_main(repo, base)
         git(repo, "checkout", "-qb", "pr")
         commit(repo, {"lib/a.test.ts": TEST.replace("  expect(y).toBe(1);\n", "")},
@@ -108,7 +110,7 @@ class CandadosBasePrTest(unittest.TestCase):
                          "limpieza aprobada")
 
     def test_borrado_propio_rechaza_sincronizada(self):
-        repo, base = repo_base()
+        repo, base = repo_base(self)
         git(repo, "checkout", "-qb", "pr")
         commit(repo, {"lib/a.test.ts": TEST.replace("  expect(y).toBe(1);\n", "")},
                "PR borra aserción propia")

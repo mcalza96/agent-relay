@@ -1,5 +1,6 @@
 """Candado INTEGRAR-PUERTO: `_idle` pregunta el estado al adapter del harness de la entrada."""
 import os
+import shutil
 import sqlite3
 import sys
 import tempfile
@@ -17,6 +18,7 @@ from dw import nucleo  # noqa: E402
 class IdlePuertoTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
         falso = harness.cargar(nucleo.ADAPTERS, "falso").crear(self.tmp)
         self.falso = falso
         self.sid = falso.lanzar({"buzon": "dev-T", "rol": "dev", "ticket": "T", "directorio": "/x", "prompt": "p"})
@@ -55,6 +57,7 @@ class IdlePuertoTest(unittest.TestCase):
 class IdleAdaptersRealesTest(unittest.TestCase):
     def test_sid_codex_ausente_de_la_db_de_opencode_no_se_rechaza_por_eso(self):
         tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
         db = os.path.join(tmp, "o.db")
         with closing(sqlite3.connect(db)) as c, c:
             c.execute("create table session_v2(id text,time_busy int,time_idle int)")
