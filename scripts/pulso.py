@@ -48,7 +48,6 @@ def _rojo_sin_fix_estado(fila: dict) -> str | None:
 # --- Derivaciones (no hay campo `causa` en los registros) ---
 # Una devolución por entrega. `rojo-infra` es costo del gate, no del dev: va
 # en su propia fila del GATE y no entra en `devueltas` ni en la 1.ª pasada.
-CARGA_VIGENCIA_S = 300  # CARGA-EN-FONDO: ~2 pasadas del fondo (120 s) y margen
 CAUSA_DEV = "rojo-dev"
 CAUSA_INFRA = "rojo-infra"
 CAUSAS = (CAUSA_DEV, "sin-rojo", CAUSA_INFRA, "reemplazada")
@@ -554,13 +553,16 @@ class Pulso:
                          "pedidos_varados": self._varados}
     # --- foto ---
     def ultima_carga(self) -> dict:
-        """Fila más nueva de `carga.jsonl`; sin productor, CIEGO."""
-        if self._carga_vigente() is None:
+        """Historia: la fila más nueva, con su hora; nunca la carga de ahora."""
+        if self._ultima_carga is None:
             return {"cubierto": False, "registro": "carga"}
         t, ev = self._ultima_carga
         fila = {clave: valor for clave, valor in ev.items()
                 if clave not in ("fuente", "t")}
         fila["t"] = t
+        fila["hora"] = datetime.datetime.fromtimestamp(
+            t, self.ahora.tzinfo).strftime("%H:%M")
+        fila["es_actual"] = False
         fila["cubierto"] = True
         fila["registro"] = None
         return fila
@@ -965,24 +967,18 @@ class Pulso:
                 "duracion": {"p50": _p50(m.vals("sesion_dur", desde, hasta)),
                              "p90": _p90(m.vals("sesion_dur", desde, hasta))},
                 "modelos": modelos}}
-    def _carga_vigente(self):
-        """CARGA-EN-FONDO: una fila de carga más vieja que CARGA_VIGENCIA_S no es «ahora»: CIEGO."""
-        fila = self._ultima_carga
-        return fila if fila and fila[0] is not None and self.ahora_ts - fila[0] <= CARGA_VIGENCIA_S else None
+
     def _carga(self) -> dict:
-        # `devs` del cupo vivo; `suites`/`carga_1m` del evento; `suites_cola` y `gates` de la cola ya leída (enmienda 2).
+        # `devs` del cupo vivo; `suites`/`carga_1m` del evento con su hora; `suites_cola` y `gates` de la cola leída.
         devs = self._devs_vivos
         encol = [p for p in self._pedidos if p.get("estado") == "encolado"]
         edades = [max(0.0, (self.ahora_ts - p["encolado_ts"]) / 60) for p in encol if isinstance(p.get("encolado_ts"), (int, float))]
-        gates = {"corriendo": self._corriendo, "encolados": len(encol), "ciego": self._gates_ciego,
-                 "antiguo_min": round(max(edades), 1) if edades else None}
-        if self._carga_vigente() is None:
-            return {"devs": devs, "suites": None, "suites_cola": self._corriendo,
-                    "carga_1m": None, "cubierto": False, "registro": "carga", "gates": gates}
-        ev = self._ultima_carga[1]
-        return {"devs": devs, "suites": _num(ev.get("suites")), "suites_cola": self._corriendo,
-                "carga_1m": _num(ev.get("carga_1m")),
-                "cubierto": True, "registro": None, "gates": gates}
+        gates = {"corriendo": self._corriendo, "encolados": len(encol), "ciego": self._gates_ciego, "antiguo_min": round(max(edades), 1) if edades else None}
+        if self._ultima_carga is None:
+            return {"devs": devs, "suites": None, "suites_cola": self._corriendo, "carga_1m": None, "cubierto": False, "registro": "carga", "gates": gates}
+        t, ev = self._ultima_carga
+        return {"devs": devs, "suites": _num(ev.get("suites")), "suites_cola": self._corriendo, "carga_1m": _num(ev.get("carga_1m")),
+                "hora": datetime.datetime.fromtimestamp(t, self.ahora.tzinfo).strftime("%H:%M"), "cubierto": True, "registro": None, "gates": gates}
 
 def factor_de_tope(foto: dict) -> int:
     """El intervalo siguiente se duplica mientras PULSO esté sobre el tope."""

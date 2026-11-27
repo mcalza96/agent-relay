@@ -29,7 +29,7 @@ from test_panel import AHORA, Base, AbridorContado   # noqa: E402
 # la fixture de `test_panel.Base` DESPUÉS de PANEL-ANCHO, con el CPU del pie
 # reemplazado por «—» porque `costo` se quitó de la foto para medir. La fila
 # AHORA sustituye a las tres filas de «ahora» que antes iban en la tabla.
-UNA_GESTION = """AHORA  vivos 2 · suites 1 · carga 5,5
+UNA_GESTION = """AHORA  vivos 2 · suites 1 · carga 5,5 (hist 15:58) · en vivo 2
 
 FLUJO           1h    hoy                       GATE            1h    hoy         DEVS            1h    hoy
 entregas         1      2                       espera p50    10 s   10 s         sesiones         1      1

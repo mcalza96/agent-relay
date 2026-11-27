@@ -109,6 +109,8 @@ class Panel:
         foto["ayer_a_esta_hora"] = self.estado.ayer_a_esta_hora()
         razones = self.estado.razones(foto)
         if razones: foto["razones"] = razones
+        # La carga de ahora se mide al mostrar, nunca se lee del registro.
+        foto["ahora"]["carga"]["en_vivo"] = carga.maquina()
         cpu = round(_cpu_ms() - cpu_antes, 3)
         self.factor = pulso.factor_de_tope(foto)   # tope relativo: intervalo x2
         if self.medir: pulso.anotar_pintada(self.gestion, t0)
@@ -355,12 +357,14 @@ def _bloque_gate(foto, modo=None) -> list[str]:
     return _tabla(filas, modo)
 
 def _ahora(foto, modo=None) -> list[str]:
-    carga = foto["ahora"]["carga"]
+    """AHORA abre el cuadro, fuera de la tabla de DEVS."""
+    actual = foto["ahora"]["carga"]
+    texto_carga = carga.texto_ahora(actual, _dato)
     return [estilo.pintar("AHORA", color=estilo.ACENTO, negrita=True, modo=modo)
             + estilo.pintar(
-                f"  vivos {_dato(carga['devs'])} · "
-                f"suites {_dato(carga['suites'])} · "
-                f"carga {_dato(carga['carga_1m'])}",
+                f"  vivos {_dato(actual['devs'])} · "
+                f"suites {_dato(actual['suites'])} · "
+                f"{texto_carga}",
                 negrita=True, modo=modo)]
 
 def _bloque_devs(foto, modo=None) -> list[str]:
