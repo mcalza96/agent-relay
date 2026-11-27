@@ -555,18 +555,18 @@ def _fila_roja_arbol(project: str, pedido: dict) -> tuple:
     if not rojas: return None, None, None  # sin candidata no se consulta git
     try:
         tree = g.git(project, "rev-parse", f"{pedido['sha']}^{{tree}}")
-        gb = g.git(project, "merge-base", pedido.get("gate_base") or "refs/remotes/origin/main", pedido["sha"])
-    except (ValueError, OSError): return None, None, None
+        gb = g.git(project, "merge-base", pedido["gate_base"], pedido["sha"])
+    except (ValueError, OSError, KeyError): return None, None, None
     return next((f for f in rojas if f.get("tree") == tree
                  and f.get("gate_base") == gb), None), tree, gb
 
 
 def _ejecutar_entrega(pedido: dict) -> tuple:
-    """Entrega + recibo; rojo/tope no escriben recibo. `gate_entrega` selecciona."""
+    """Entrega + recibo; el rojo que el destino ya traía no bloquea el recibo."""
     from dw import gate as dw_gate
     from dw import entrega as dw_entrega
     project, sha = pedido["project"], pedido["sha"]
-    dw_entrega.pedido_vivo(pedido["root"], pedido["request_id"])  # GATE-PEDIDO-VIVO: sin suite si ya no está
+    destino = dw_gate._destino_entrega(pedido["root"], dw_entrega.pedido_vivo(pedido["root"], pedido["request_id"]))  # GATE-PEDIDO-VIVO
     roja, tree, gb = _fila_roja_arbol(project, pedido)
     if roja:
         fallos = list(roja.get("fallos") or [])
@@ -580,17 +580,18 @@ def _ejecutar_entrega(pedido: dict) -> tuple:
             "motivo": detalle, "espera_s": pedido.get("espera_s", 0.0),
             "duracion_s": 0, "salida_por_hilo": True})
         return ROJO_CACHE, detalle
+    probado = (dw_gate.con_main(project, sha, destino) if destino != dw_gate.MAIN else dw_gate.con_main(project, sha))
     try:
-        dw_gate._gate_registro(project, dw_gate.con_main(project, sha), None, ticket=pedido.get("ticket"),
-                               pr=pedido.get("pr"),
-                               gate_base=pedido.get("gate_base"),
+        dw_gate._gate_registro(project, probado, destino, ticket=pedido.get("ticket"),
+                               pr=pedido.get("pr"), gate_base=pedido.get("gate_base"),
                                clase=pedido.get("clase") or "mejora",
-                               espera=pedido.get("espera_s", 0.0), regate=pedido.get("regate"))
+                               espera=pedido.get("espera_s", 0.0), regate=pedido.get("regate"), sha_dev=sha)
     except dw_gate.TopeExcedido as exc:
         return "tope", str(exc)
     except ValueError as exc:
-        return "rojo", (f"entrega rechazada: gate en rojo sobre {sha[:12]}; "
-                        f"no se escribe el recibo. Corrige y repite la entrega. {exc}")
+        estado, detalle, heredados = dw_gate._rojo_heredado(project, destino, probado, exc)
+        if heredados: dw_entrega.completar(pedido["root"], pedido["request_id"], sha, rojo_heredado=heredados)
+        return estado, detalle
     dw_entrega.completar(pedido["root"], pedido["request_id"], sha)
     return "ok", ""
 
