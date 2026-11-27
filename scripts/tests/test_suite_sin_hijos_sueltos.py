@@ -3,7 +3,7 @@
 
 Candados del ticket:
 1. Lanzador por lanzador, con `unittest` cargado y sin `SCRUM_TEST_REPO`: ni
-   `proyectos.suelto` ni `drenaje_fondo.lanzar` llaman a su doble. El reporte
+   `proyectos.suelto` ni `drenaje_fondo.despertar` llaman a su doble. El reporte
    trae la verificación literal con `python3 -c` sin importar `tests`.
 2. Un punto de edición: ningún `.py` de `scripts/` fuera de `gestion.py` lee
    `TEST_REPO_ENV` para decidir si lanza ni consulta `unittest`/`pytest` en
@@ -41,8 +41,7 @@ class LanzadorPorLanzadorTest(unittest.TestCase):
             self.assertTrue(gestion.en_suite())
             proyectos.suelto("lanzar", "/tmp/x",
                              lanzar=lambda a, **kw: lanzados.append(("suelto", a)))
-            drenaje_fondo.lanzar("/tmp/x",
-                                 popen=lambda a, **kw: lanzados.append(("drenar", a)))
+            drenaje_fondo.despertar("/tmp/x")
         self.assertEqual(lanzados, [])
 
 

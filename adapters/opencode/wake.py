@@ -65,6 +65,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../scripts"))
@@ -772,7 +773,7 @@ def reap(repo: str, older: float = 24.0) -> list[str]:
     """Reap the stale worktrees and idle postgres of the app repo; log what it did in its mailbox."""
     root = gestion.inbox_root(repo)
     lines = stale_worktrees.reap(repo, "main", stale_worktrees.in_use(), older)
-    lines += stale_worktrees.stop_postgres(stale_worktrees.PG_ROOT, older)
+    lines += stale_worktrees.stop_postgres(os.path.join(tempfile.gettempdir(), "opencode"), older)
     for line in lines:
         if not line.startswith("kept"):
             wake_nucleo.log(root, "reap", line)
