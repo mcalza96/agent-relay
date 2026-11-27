@@ -11,7 +11,7 @@ from .congela import _congelado
 from .frontera_pr import _exigir_frontera, _frontera_en  # re-export: el módulo de cierre lo importa de aquí
 from .gate import _previa_fusion, _registrar_gate, _rojo_sin_fix, _traer_revision, _verdes, _via_sin_regate
 from .lineas import _line_requests
-from .nucleo import DECISIONES, _ancestor, _commit, _entry, _integrated, _reporte, _ruta_ticket, _seccion, git, line, receipt, recibos as leer_recibos
+from .nucleo import DECISIONES, _ancestor, _commit, _entry, _integrated, _reporte, _ruta_ticket, _seccion, es_de_adapter, git, line, receipt, recibos as leer_recibos
 from .transicion import transicionar
 
 
@@ -297,7 +297,7 @@ def _cambia_matriz_harness(project: str, base: str, head: str) -> bool:
     declarar `adapters/*/harness` en el ticket; lo juzga la matriz.
     """
     cambios = git(project, "diff", "--name-only", f"{base}...{head}").splitlines()
-    return any(r == f"scripts/{_contrato.HARNESS}" or re.fullmatch(r"adapters/[^/]+/" + re.escape(_contrato.HARNESS), r) for r in cambios)
+    return any(es_de_adapter(r) for r in cambios)
 
 
 def _gate_reutilizado(project: str, pr: int, head: str, main: str,

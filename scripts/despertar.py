@@ -45,9 +45,9 @@ HARNESS_RE = re.compile(r"^[a-z][a-z0-9-]*$")
 
 
 def _propio():
-    """El harness propio: una sola fuente (`lanzar.PROPIO`), importada tarde para no cerrar ciclos."""
+    """Harness declarado en la config: una sola fuente, importada tarde para no cerrar ciclos."""
     import lanzar
-    return lanzar.PROPIO
+    return lanzar.propio()
 
 
 def _harness_de_legado(path: str) -> str | None:
@@ -140,7 +140,7 @@ def registrar_sesion(root: str, buzon: str, harness: str, sid: str) -> dict:
     if harness == _propio():
         raise ValueError(f"{buzon}: {_propio()} se registra con wake.py --pm, no con registrar")
     if not HARNESS_RE.match(harness):
-        raise ValueError(f"harness invalido {harness!r}: usa el de adapters/<harness>/wake.py")
+        raise ValueError(f"harness invalido {harness!r}: usa el nombre del puerto registrado")
     sid = (sid or "").strip()
     if not sid:
         raise ValueError("falta el id de sesion (--sesion)")
