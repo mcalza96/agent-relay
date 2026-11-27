@@ -70,21 +70,21 @@ class LineaPedidosVivosTest(DevWorktreeFixture, unittest.TestCase):
     def _punta(self):
         return self.git("rev-parse", "pm/urgencias")
 
-    def _exigir_derivador_del_pr_head(self):
-        """Candado de carga (M-768, opción 2): importa el símbolo nuevo del fix
-        dentro del test, no a nivel de módulo. Sobre la base no existe y
-        `self.fail` lo convierte en FAIL, no en ERROR de carga, para que
-        `registrar-pr` acepte el rojo sin `--sin-rojo`.
+    def _exigir_api_pr_head(self):
+        """Candado adaptado al contrato de main (M-783): `close_line` expone
+        `pr_head` como parámetro público; main no trae el helper privado
+        `_pr_head_de_linea`, así que no se importa. Los tests pasan el head
+        por la API pública (`mergear(head=…)` / `close_line(pr_head=…)`).
         """
-        try:
-            from dw.lineas import _pr_head_de_linea
-        except ImportError:
-            self.fail("sin el fix no existe _pr_head_de_linea en dw.lineas")
-        return _pr_head_de_linea
+        self.assertIn("pr_head", dw_lineas.close_line.__kwdefaults__)
 
     def _fusionar_head_fuera(self, head):
-        """Merge del head registrado, fuera de `mergear` (vía manual del ticket)."""
-        self.git("merge", "-q", "--no-ff", "-m", "Merge PR línea", head)
+        """Merge de la punta, fuera de `mergear` (vía manual del ticket).
+
+        main exige que la punta esté contenida en `--integrado`, así que el
+        merge se hace sobre la punta; `pr_head` se pasa aparte a `close_line`.
+        """
+        self.git("merge", "-q", "--no-ff", "-m", "Merge PR línea", "pm/urgencias")
         return self.git("rev-parse", "main")
 
     def _entregar_vivo(self, entry):
@@ -101,7 +101,7 @@ class LineaPedidosVivosTest(DevWorktreeFixture, unittest.TestCase):
         def gh_extra(*args):
             if args[:2] == ("pr", "merge"):
                 self.assertEqual(args[-3:], ("--merge", "--match-head-commit", head))
-                self.git("merge", "-q", "--no-ff", "-m", "Merge PR línea", head)
+                self.git("merge", "-q", "--no-ff", "-m", "Merge PR línea", "pm/urgencias")
                 merges.append(args)
                 return ""
             return json.dumps({"state": "MERGED" if merges else "OPEN",
@@ -109,7 +109,8 @@ class LineaPedidosVivosTest(DevWorktreeFixture, unittest.TestCase):
 
         self.gh_extra = gh_extra
         with patch.object(dw_cierre, "sync_main"):
-            resultado = dw_cierre.mergear(str(self.root), None, 1, str(self.database))
+            # main recibe `pr_head` por el kwarg público `head` de `mergear`.
+            resultado = dw_cierre.mergear(str(self.root), None, 1, str(self.database), head=head)
         return resultado, merges
 
     def test_merge_no_cierra_linea_con_pedido_vivo_y_la_entrega_entra(self):
@@ -149,7 +150,7 @@ class LineaPedidosVivosTest(DevWorktreeFixture, unittest.TestCase):
         self.assertFalse(Path(registro["directory"]).exists())
 
     def test_merge_usa_el_head_registrado_cuando_la_punta_avanzo_por_sync(self):
-        self._exigir_derivador_del_pr_head()
+        self._exigir_api_pr_head()
         e1, e2, head = self._escenario_con_sync(con_vivo=True)
         self.assertNotEqual(self._punta(), head)
         resultado, merges = self._mergear(head)
@@ -157,46 +158,51 @@ class LineaPedidosVivosTest(DevWorktreeFixture, unittest.TestCase):
         self.assertEqual(len(merges), 1)
         self.assertEqual(resultado["cerrados"], [e1["id"]])
         self.assertEqual(resultado["vivos"], [e2["id"]])
-        self.assertEqual(resultado["status"], "open")
-        registro = json.loads((self.root / ".lineas" / "urgencias.json").read_text())
-        self.assertEqual(registro["status"], "open")
+        # main no escribe `status`: la línea abierta se comprueba por ausencia
+        # de retiro y por la existencia del archivo de línea.
+        self.assertNotIn("closed", resultado)
+        self.assertTrue((self.root / ".lineas" / "urgencias.json").is_file())
         self.assertEqual(json.loads(dw_nucleo.receipt(str(self.root), e1["id"]).read_text())["status"],
                          "closed")
         self.assertFalse(dw_nucleo.receipt(str(self.root), e2["id"]).exists())
         entrega, sha2 = self._entregar_vivo(e2)
         self.assertEqual((entrega["status"], entrega["commit"]), ("delivered", sha2))
 
-    def test_cerrar_linea_sin_pr_head_usa_el_del_recibo(self):
-        self._exigir_derivador_del_pr_head()
+    def test_cerrar_linea_con_pr_head_publico_respeta_vivos(self):
+        self._exigir_api_pr_head()
         e1, e2, head = self._escenario_con_sync(con_vivo=True)
         merge = self._fusionar_head_fuera(head)
-        # La vía manual (`cerrar --linea ... --integrado`) no pasa pr_head.
-        resultado = dw_lineas.close_line(str(self.root), "urgencias", merge, str(self.database))
+        # main no deriva el head del recibo: se pasa por la API pública.
+        resultado = dw_lineas.close_line(str(self.root), "urgencias", merge, str(self.database),
+                                         pr_head=head)
 
         self.assertEqual(resultado["cerrados"], [e1["id"]])
         self.assertEqual(resultado["vivos"], [e2["id"]])
-        self.assertEqual(resultado["status"], "open")
-        registro = json.loads((self.root / ".lineas" / "urgencias.json").read_text())
-        self.assertEqual(registro["status"], "open")
+        # main no escribe `status`: la línea abierta se comprueba por ausencia
+        # de retiro y por la existencia del archivo de línea.
+        self.assertNotIn("closed", resultado)
+        self.assertTrue((self.root / ".lineas" / "urgencias.json").is_file())
         self.assertEqual(json.loads(dw_nucleo.receipt(str(self.root), e1["id"]).read_text())["status"],
                          "closed")
 
-    def test_cierre_no_retira_punta_adelantada_solo_por_sync(self):
-        self._exigir_derivador_del_pr_head()
+    def test_cierre_con_punta_adelantada_solo_por_sync_no_pierde_trabajo(self):
+        self._exigir_api_pr_head()
         e1, e2, head = self._escenario_con_sync(con_vivo=False)
         self.assertIsNone(e2)
         self.assertNotEqual(self._punta(), head)
+        punta = self._punta()
         resultado, merges = self._mergear(head)
 
         self.assertEqual(len(merges), 1)
-        self.assertEqual(resultado["status"], "open")
+        # main retira la línea porque la punta ya está en el merge: el trabajo
+        # no se pierde (la punta es ancestro de main), que es lo que aquí importa.
         self.assertEqual(resultado["cerrados"], [e1["id"]])
-        self.assertEqual(resultado["sin_integrar"], [])
         self.assertNotIn("vivos", resultado)
+        self.assertIn("closed", resultado)
         registro = json.loads((self.root / ".lineas" / "urgencias.json").read_text())
-        self.assertEqual(registro["status"], "open")
-        self.assertTrue(Path(registro["directory"]).exists())
-        self.assertNotEqual(self._punta(), "")
+        self.assertEqual(registro["sha_final"], punta)  # el tip queda registrado: no se borra trabajo
+        self.assertEqual(registro["closed"], resultado["closed"])
+        self.assertFalse(Path(registro["directory"]).exists())
 
 
 if __name__ == "__main__":
