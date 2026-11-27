@@ -424,11 +424,11 @@ def _dias_quieta(root: str, name: str, project: str, branch: str) -> float | Non
 
 
 def restos_de_lineas(root: str, repo: str) -> list[str]:
-    """Restos del ciclo de líneas (LINEA-CIERRE-LIMPIO punto 3): ramas `pm/*`
-    sin registro; registros closed o discarded con rama o worktree vivos;
-    registros open quietos sin commits propios sobre main. Solo detecta: no
-    borra nada. Cada línea trae el comando exacto para retirarla a mano.
+    """Restos que el fondo NO recoge: ramas huérfanas, activas abandonadas y
+    registros a medias. Una línea inactiva con rama/worktree vivos la recoge
+    `recoger_lineas`; aquí solo se detecta lo que necesita decisión humana.
     """
+    import inbox
     dev_worktree = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dev_worktree.py")
     registros = _registros_lineas(root)
     por_rama = {}
@@ -441,8 +441,6 @@ def restos_de_lineas(root: str, repo: str) -> list[str]:
         if ramas is None:
             continue
         vivas = {r.strip() for r in ramas.splitlines() if r.strip()}
-        remotas = _git(project, "branch", "--remotes", "--list", "origin/pm/*")
-        remotas_vivas = {r.strip().removeprefix("origin/") for r in (remotas or "").splitlines() if r.strip()}
         main = _git(project, "rev-parse", "--verify", "refs/heads/main")
         for branch in sorted(vivas):
             name = por_rama.get(branch)
@@ -453,41 +451,62 @@ def restos_de_lineas(root: str, repo: str) -> list[str]:
                     f"(si esta en un worktree, retiralo primero: `git -C {project} worktree list`)")
                 continue
             datos = registros[name]
-            estado = datos.get("status", "open")
-            if estado in ("closed", "discarded"):
-                detalle = []
-                if os.path.isdir(datos.get("directory") or ""):
-                    detalle.append("worktree vivo")
-                if branch in remotas_vivas:
-                    detalle.append("rama remota viva")
-                else:
-                    detalle.append("rama local viva")
-                restos.append(
-                    f"linea {name} ({estado}) con restos ({', '.join(detalle)}): "
-                    f"completa el retiro con `python3 {dev_worktree} linea descartar "
-                    f"{root} --linea {name} --motivo \"retiro de restos\"`")
-            elif estado == "open" and main is not None:
-                if not _commits_propios(project, branch, main):
-                    quieta = _dias_quieta(root, name, project, branch)
-                    if quieta is not None and quieta > LINEA_ABANDONADA_DIAS:
-                        restos.append(
-                            f"linea {name} (open) sin commits propios sobre main desde hace "
-                            f"{quieta:.0f} dias: descartala con `python3 {dev_worktree} linea "
-                            f"descartar {root} --linea {name} --motivo \"linea quieta sin commits propios\"`")
-        for name, datos in sorted(registros.items()):
-            if datos.get("status") != "open":
+            if main is None or not inbox._linea_activa(datos):
+                continue  # inactiva: la recoge el fondo; sin main: sin conclusión
+            if _commits_propios(project, branch, main):
                 continue
-            if (datos.get("branch") or "") in vivas:
+            quieta = _dias_quieta(root, name, project, branch)
+            if quieta is not None and quieta > LINEA_ABANDONADA_DIAS:
+                restos.append(
+                    f"linea {name} (activa) sin commits propios sobre main desde hace "
+                    f"{quieta:.0f} dias: descartala con `python3 {dev_worktree} linea "
+                    f"descartar {root} --linea {name} --motivo \"linea quieta sin commits propios\"`")
+        for name, datos in sorted(registros.items()):
+            if not inbox._linea_activa(datos) or (datos.get("branch") or "") in vivas:
                 continue
             if datos.get("project") != project and os.path.realpath(datos.get("project") or "") != project:
                 continue
             if os.path.isdir(datos.get("directory") or ""):
                 continue
             restos.append(
-                f"linea {name} (open) sin rama ni worktree: el registro quedo a medias; "
+                f"linea {name} (activa) sin rama ni worktree: el registro quedo a medias; "
                 f"complétalo con `python3 {dev_worktree} linea descartar "
                 f"{root} --linea {name} --motivo \"registro sin rama ni worktree\"`")
     return restos
+
+
+def recoger_lineas(root: str, repo: str) -> list[str]:
+    """Recolección del fondo: retira físicamente las líneas inactivas.
+
+    Fail-closed: sin git concluyente, con pedido vivo, con preview vivo o con
+    git que falle, no se toca nada; se reintenta en la próxima pasada.
+    """
+    import inbox
+    import preview_process
+    import pr_watch
+    from dw import lineas as dw_lineas
+    from dw.nucleo import recibos as leer_recibos
+
+    vivos = pr_watch.pedidos_vivos_por_linea(root)
+    recogidas = []
+    for name, ln in sorted(_registros_lineas(root).items()):
+        if inbox._linea_activa(ln) or vivos.get(name):
+            continue
+        try:
+            previews = [d["preview"] for _pid, d, _ in leer_recibos(root)
+                        if d.get("linea") == name and d.get("preview")]
+            if ln.get("preview"):
+                previews.append(ln["preview"])
+            if any(preview_process.alive(p) for p in previews):
+                continue
+            tip = _git(ln.get("project") or "", "rev-parse", ln.get("branch") or "")
+            if not tip:
+                continue
+            dw_lineas.close_line(root, name, tip, "")
+        except Exception:
+            continue
+        recogidas.append(name)
+    return recogidas
 
 
 def items_nuevos(vistos: dict, buzon: str, claves: list[str]) -> list[str]:
@@ -567,12 +586,7 @@ def linea_aviso_pr(entry: dict, data: dict, *, firmas: list[str], reporte: Path 
 
 
 def _avisar_restos(root: str, repo: str) -> list[str]:
-    """Avisa al PO solo de los restos de líneas nuevos desde el aviso anterior.
-
-    El barrido corre cada 2 min: sin dedup por ítem, el mismo aviso llegaría
-    cientos de veces y uno nuevo arrastraría todos los fijos. La marca guarda
-    la lista anterior por buzón (`items_nuevos`), no el texto completo.
-    """
+    """Avisa al PO solo de los restos nuevos (dedup por buzón, `items_nuevos`)."""
     restos = restos_de_lineas(root, repo)
     marca = os.path.join(root, _RESTOS_AVISO)
     buzon = roles.po(root)
@@ -595,7 +609,7 @@ def _avisar_restos(root: str, repo: str) -> list[str]:
         pass
     if not nuevos:
         return []
-    texto = ("[aviso] restos del ciclo de lineas (no se borra solo):\n"
+    texto = ("[aviso] restos del ciclo de lineas (requieren decisión):\n"
              + "\n".join(f"- {r}" for r in nuevos))
     inbox.send(root, buzon, "barrido", texto)
     return restos
@@ -742,6 +756,7 @@ def barrer(repo: str, *, ahora=None, tabla=None, leer=None, send=None, casa=None
         salidas.extend(servicio_fresco.revision_servicio(root, nombre, modulo, h, ahora=ahora, tabla=tabla, leer=leer, enviar=send, casa=casa))
         propios = getattr(modulo, "propios_barrido", lambda _repo: ())(repo)
         vigilar.ciclo(h, root, propios=propios)
+    salidas.extend(f"linea recogida: {n}" for n in recoger_lineas(root, repo))
     salidas.extend(f"restos: {r}" for r in _avisar_restos(root, repo))
     # GESTION-COMMITEADA: al final de la pasada, después de todos los escritos.
     salidas.extend(_commitear_pendiente(repo))

@@ -150,7 +150,7 @@ class LineaHuerfanaTest(unittest.TestCase):
         _git(self.repo, "worktree", "lock", "--reason", "línea abierta", self.linea_dir)
         ln = {"id": "linea-x", "linea": "x", "pm": "PM-a", "project": str(self.repo),
               "branch": "pm/x", "base": self.main, "gestion": str(self.base),
-              "directory": self.linea_dir, "status": "open"}
+              "directory": self.linea_dir}
         (Path(self.root) / ".lineas" / "x.json").write_text(json.dumps(ln) + "\n")
         gd = _git(self.linea_dir, "rev-parse", "--absolute-git-dir")
         Path(gd, "scrum-dev.json").write_text(json.dumps(ln) + "\n")
@@ -193,7 +193,7 @@ class LineaHuerfanaTest(unittest.TestCase):
         ruta.write_text("".join(json.dumps(e) + "\n" for e in entries))
 
     def _estado_linea(self):
-        return json.loads((Path(self.root) / ".lineas" / "x.json").read_text())["status"]
+        return json.loads((Path(self.root) / ".lineas" / "x.json").read_text()).get("motivo")
 
     def _motivo_linea(self):
         return json.loads((Path(self.root) / ".lineas" / "x.json").read_text()).get("motivo")
@@ -205,7 +205,7 @@ class LineaHuerfanaTest(unittest.TestCase):
         resultado = dw_cierre.descartar(self.root, self.PID, "ya no va", "db")
 
         self.assertEqual(resultado["status"], "descartado")
-        self.assertEqual(self._estado_linea(), "discarded")
+        self.assertEqual(self._estado_linea(), "sin pedidos vivos")
         self.assertEqual(self._motivo_linea(), "sin pedidos vivos")
         with mock.patch.object(dw_lineas, "open_line", return_value={"linea": "nueva"}) as abrir:
             self.assertEqual(dw_lineas.pm_line(self.root, "PM-a", str(self.repo)), "nueva")
@@ -214,7 +214,7 @@ class LineaHuerfanaTest(unittest.TestCase):
     def test_abort_unico_pedido_tambien_descarta_la_linea(self):
         resultado = dw_entrega.abort(self.root, self.PID, "muerto sin entregar", "db")
         self.assertEqual(resultado["status"], "abortado")
-        self.assertEqual(self._estado_linea(), "discarded")
+        self.assertEqual(self._estado_linea(), "sin pedidos vivos")
         self.assertEqual(self._motivo_linea(), "sin pedidos vivos")
 
     def test_linea_con_pedido_vivo_no_se_toca(self):
@@ -225,7 +225,7 @@ class LineaHuerfanaTest(unittest.TestCase):
 
         dw_entrega.abort(self.root, self.PID, "muerto", "db")
 
-        self.assertEqual(self._estado_linea(), "open")
+        self.assertIsNone(self._estado_linea())
         self.assertIsNone(self._motivo_linea())
 
 

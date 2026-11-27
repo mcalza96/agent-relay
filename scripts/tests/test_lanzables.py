@@ -12,6 +12,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 HERE = os.path.dirname(__file__)
 sys.path.insert(0, os.path.join(HERE, ".."))
@@ -57,10 +58,9 @@ class LanzablesTest(unittest.TestCase):
                   "w", encoding="utf-8") as f:
             f.write(cuerpo)
 
-    def linea(self, nombre, status="open", pm="PM-a"):
+    def linea(self, nombre, pm="PM-a"):
         os.makedirs(os.path.join(self.root, ".lineas"), exist_ok=True)
-        datos = {"linea": nombre, "pm": pm, "branch": "pm/" + nombre,
-                 "status": status}
+        datos = {"linea": nombre, "pm": pm, "branch": "pm/" + nombre}
         with open(os.path.join(self.root, ".lineas", nombre + ".json"),
                   "w", encoding="utf-8") as f:
             json.dump(datos, f)
@@ -121,10 +121,12 @@ class LanzablesTest(unittest.TestCase):
         self.status_filas([self.fila("QQ-A"), self.fila("QQ-B")])
         for t in ("QQ-A", "QQ-B"):
             self.ticket(t, ["scripts/a.py"])
-        self.linea("l-b", status="closed")
+        self.linea("l-b")
         self.lanzamiento("ped-b", ticket="QQ-B", linea="l-b")
         self.delivery("ped-b", pr=77, integrada=True)
-        self.assertIsNone(self.motivos()["QQ-A"])
+        # El head ya está en main lo dice git, no un campo del registro.
+        with patch.object(inbox, "_linea_en_main", return_value="a" * 40):
+            self.assertIsNone(self.motivos()["QQ-A"])
 
     # --- resto de razones: igual que antes, 1:1 ---
 

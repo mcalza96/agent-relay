@@ -373,9 +373,9 @@ def _sin_vivos(root: str, entry: dict, resultado: dict) -> dict:
     if not nombre:
         return resultado
     from . import lineas
-    import pr_watch
+    import inbox, pr_watch
     try:
-        abierta = json.loads(lineas._line_path(root, nombre).read_text()).get("status") == "open"
+        abierta = inbox._linea_activa(json.loads(lineas._line_path(root, nombre).read_text()))
     except (OSError, ValueError):
         abierta = False
     vivos = pr_watch.pedidos_vivos_por_linea(root).get(nombre)
