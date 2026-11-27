@@ -18,6 +18,7 @@ import time
 
 import barrido
 import costo_fondo
+import gestion
 import despertar
 import inbox
 import pm_sessions
@@ -109,11 +110,6 @@ def _es_doble(fn) -> bool:
     return hasattr(fn, "assert_called_with")
 
 
-def _en_suite() -> bool:
-    """Bajo unittest/pytest no se lanza ningún proceso (protocolo de tests)."""
-    return "unittest" in sys.modules or "pytest" in sys.modules
-
-
 def barrer_en_hijo(repo: str, cuota_s: float, *, root: str | None = None,
                    correr=None, reloj=None) -> bool:
     """Corre la pasada de un proyecto con tope duro `cuota_s`; nunca tumba la pasada.
@@ -135,7 +131,7 @@ def barrer_en_hijo(repo: str, cuota_s: float, *, root: str | None = None,
     try:
         if correr is not None:
             correr(argv, timeout=cuota_s)
-        elif _es_doble(subprocess.run) or not _en_suite():
+        elif _es_doble(subprocess.run) or not gestion.en_suite():
             subprocess.run(argv, check=True, timeout=cuota_s,
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         else:

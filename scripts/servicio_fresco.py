@@ -60,7 +60,7 @@ def revision_servicio(root, nombre, modulo, h, *, ahora=None, tabla=None, leer=N
                       entradas=None, enviar=None, registrar=None, casa=None):
     """Una pasada: reinicia el servicio solo con 0 devs vivos."""
     import gestion
-    if os.environ.get(gestion.TEST_REPO_ENV, "").strip() and not (tabla or leer): return []
+    if gestion.en_suite() and not (tabla or leer): return []
     declarar = getattr(modulo, "servicio", None) or getattr(h, "servicio", None)
     if not callable(declarar): return []
     declarado = declarar(tabla=tabla)

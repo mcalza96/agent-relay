@@ -687,10 +687,10 @@ def verificar_harnesses(repo: str, *, correr=None, humo=None, crear=None,
     """F2: humo por capacidad SOLO si cambio la version del binario.
 
     `correr`, `humo` y `crear` son los dobles de los candados. Nunca corre en
-    el gate: la suite fija `gestion.TEST_REPO_ENV` y aqui se sale sin lanzar
-    ningun proceso. El estado se escribe en `<gestion>/.sesiones/`.
+    el gate: `gestion.en_suite()` corta aqui sin lanzar ningun proceso.
+    El estado se escribe en `<gestion>/.sesiones/`.
     """
-    if os.environ.get(gestion.TEST_REPO_ENV, "").strip():
+    if gestion.en_suite():
         return []
     root = wake_nucleo.mailbox_root(repo)
     gestion_dir = gestion_dir or os.path.dirname(os.path.abspath(root))
@@ -897,7 +897,7 @@ def barrer_fondo(casa: str | None = None) -> list[str]:
     tiene evento propio —barrido, STATUS, tick, cola del gate— y sale. Sin reloj:
     lo demás lo dispara su evento y el `inbox check` de cada PM."""
     # LOG-FONDO-ROTA: al inicio de la pasada; la suite no toca el log real.
-    if not os.environ.get(gestion.TEST_REPO_ENV, "").strip():
+    if not gestion.en_suite():
         import log_fondo_rota
         log_fondo_rota.rotar_log_fondo(casa)
     try:
