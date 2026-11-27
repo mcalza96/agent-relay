@@ -187,33 +187,6 @@ def observa_gates(filas: list[dict]) -> dict:
             "arboles": resumen["arboles"]}
 
 
-def observa_ticks(texto: str | None) -> dict | None:
-    """Ticks omitidos por día desde `.lanzar/tick.log` (None = ausente)."""
-    if texto is None:
-        return None
-    por_dia: dict[str, int] = {}
-    sellos = []
-    noparse = 0
-    for linea in texto.splitlines():
-        if not linea.strip():
-            continue
-        dia = _linea_dia(linea)
-        if dia == "sin-fecha":
-            noparse += 1
-            continue
-        por_dia[dia] = por_dia.get(dia, 0) + 1
-        dt = _parse_iso(linea.split(None, 1)[0])
-        if dt is not None:
-            sellos.append(_consciente(dt))
-    total = sum(por_dia.values())
-    ritmo = None
-    if len(sellos) >= 2:
-        minutos = (max(sellos) - min(sellos)).total_seconds() / 60
-        ritmo = total / minutos if minutos > 0 else None
-    return {"omitidos": total, "por_dia": por_dia,
-            "por_minuto": ritmo, "no_parsean": noparse}
-
-
 def observa_wakes(texto: str | None) -> dict | None:
     """`.wakes.log`: despertares (`woke … for`) más otras líneas de actividad.
 
@@ -510,7 +483,7 @@ def _contexto(gestion):
         ack = {}
     return {"gestion": gestion, "gates_ev": gates, "reap_ev": reap, "ack": ack,
             "bloq": observa_bloqueos(leer("bloqueos")),
-            "gates": observa_gates(gates), "ticks": observa_ticks(leer("ticks")),
+            "gates": observa_gates(gates),
             "wakes": observa_wakes(leer("wakes")),
             "wbloq": observa_wake_bloqueos(leer("wake-bloqueos")),
             "zombis": observa_zombis(leer("zombis")),
@@ -556,11 +529,6 @@ def _c_gate(c):
 def _c_campo(n):
     """Clave derivada del resumen de gates (misma fila, sin segunda lista)."""
     return lambda c: (c["gates"][n], c["gates"]["n"], f"{n}={c['gates'][n]}")
-
-
-def _c_tick(c):
-    t = c["ticks"]; r = f"{t['por_minuto']:.2f}/min" if t["por_minuto"] is not None else "s/d"
-    return (t["omitidos"], t["omitidos"], f"omitidos={t['omitidos']} ({_por_dia(t['por_dia'])}); ritmo={r}")
 
 
 def _c_vigilante(c):
@@ -737,7 +705,7 @@ def _c_lanzamientos_bloqueados(c):
 
 INDICADORES = (
     _Ind(1, "bloqueos_segundo_plano", "segundo-plano", "bloqueos", _c_segundo_plano), _Ind(2, "guard_otras_reglas", "guard-otras-reglas", "bloqueos", _c_guard_otras),
-    _Ind(3, "gate_total", "gate", "gates", _c_gate), _Ind(5, "tick_omitidos", "tick", "ticks", _c_tick),
+    _Ind(3, "gate_total", "gate", "gates", _c_gate),
     _Ind(6, "vigilante_destrabes", "vigilante", "vigilante", _c_vigilante), _Ind(7, "reap_sweep", "reap-sweep", "reap", _c_reap),
     _Ind(8, "zombis", "zombis", "zombis", _c_zombis), _Ind(9, "wake_total", "wake", "wakes", _c_wake),
     _Ind(11, "merge_cola", "merge-cola", "gates", _c_merge_cola), _Ind(12, "politica_tests", "politica-tests", "gates", _c_politica),

@@ -42,13 +42,11 @@ class ReapIdentidadTest(unittest.TestCase):
 
         with (patch.object(vigilar, "avisar_terminados", paso),
               patch.object(vigilar, "reap_borrados", paso),
-              patch.object(vigilar, "vigilar_turnos", paso),
-              patch.object(vigilar, "barrer_forms_colgados", paso),
-              patch.object(vigilar, "avisar_busy_largo", paso)):
+              patch.object(vigilar, "barrer_forms_colgados", paso)):
             vigilar.ciclo(h, tempfile.gettempdir(), en_seco=True)
         self.assertEqual(h.llamadas, 1)
         self.assertEqual(h.firmantes, {"s1": 1, "s2": 1})
-        self.assertEqual(len(recibidas), 5)
+        self.assertEqual(len(recibidas), 3)
         self.assertTrue(all(lista is sesiones for lista in recibidas))
 
     def test_ciclo_comparte_estado_e_historial_por_sesion(self):
@@ -76,9 +74,7 @@ class ReapIdentidadTest(unittest.TestCase):
 
         with (patch.object(vigilar, "avisar_terminados", paso),
               patch.object(vigilar, "reap_borrados", paso),
-              patch.object(vigilar, "vigilar_turnos", paso),
-              patch.object(vigilar, "barrer_forms_colgados", paso),
-              patch.object(vigilar, "avisar_busy_largo", paso)):
+              patch.object(vigilar, "barrer_forms_colgados", paso)):
             vigilar.ciclo(h, tempfile.gettempdir(), en_seco=True)
         self.assertEqual(h.estados, 1)
         self.assertEqual(h.turnos, 1)

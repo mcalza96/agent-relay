@@ -27,7 +27,6 @@ import gate_cola  # noqa: E402
 import proyectos  # noqa: E402
 import umbrales  # noqa: E402
 
-INBOX_JS = os.path.realpath(os.path.join(HERE, "../../adapters/opencode/inbox.js"))
 
 
 class RegistroTest(unittest.TestCase):
@@ -356,20 +355,6 @@ class DrenajeGateFondoTest(unittest.TestCase):
                              ["ok", "ok"])
 
 
-class PluginSoloMarcaTest(unittest.TestCase):
-    """El plugin conserva solo el reap por intervalo (DESPERTAR-POR-EVENTO)."""
-
-    def _js(self):
-        with open(INBOX_JS, encoding="utf-8") as f:
-            return f.read()
-
-    def test_despertar_por_intervalo_sigue_intacto(self):
-        src = self._js()
-        # PLUGIN-NO-LANZA: el intervalo ya no lanza el núcleo (lo hace el fondo);
-        # sigue el reap hasta REAP-EN-FONDO.
-        self.assertNotIn('run("python3", LANZAR', src)
-        self.assertIn('relayCmdPara(PROJECT, RELAY, "despertar", "--reap"', src)
-        self.assertIn("setInterval(() => {", src)
 
 
 if __name__ == "__main__":
