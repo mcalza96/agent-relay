@@ -6,6 +6,7 @@ después de que .scrum.toml apuntara a portafolio-gestion, y nadie vigilaba el b
 """
 import os
 import re
+import shutil
 import sqlite3
 import sys
 import tempfile
@@ -26,6 +27,7 @@ PLUGIN_DIR = os.path.join(HERE, "../../adapters/opencode")
 class BuzonHuerfanoTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
         self.repo = os.path.join(self.tmp, "app")
         self.nuevo = os.path.join(self.tmp, "app-gestion", "inbox")
         os.makedirs(os.path.join(self.repo, ".git"))
@@ -94,6 +96,7 @@ class GestionEnRepoHermanoTest(unittest.TestCase):
         import json
         import subprocess
         tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
         app, gest = os.path.join(tmp, "app"), os.path.join(tmp, "app-gestion")
         for d in (app, gest):
             os.makedirs(d)
