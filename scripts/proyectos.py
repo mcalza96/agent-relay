@@ -519,16 +519,17 @@ def sin_barrido(registrados=None, turno: int | None = None,
     return sorted(out)
 
 
-def avisar_correo(root: str, buzon: str, lanzar=None) -> None:
-    """DESPERTAR-POR-EVENTO: el envío lanza el despertar de ese buzón en su
-    propio proceso (espera si el PM está ocupado y sale); sin marca ni fondo."""
+def suelto(modulo: str, *args: str, lanzar=None) -> None:
+    """FONDO-A-EVENTOS: el evento lanza `relay <modulo> <args>` en su propio proceso
+    (sesión nueva) y vuelve; sin marca ni fondo. Lo usan el envío (`despertar`)
+    y los cierres y el fin de un dev (`lanzar`). La suite nunca lanza procesos."""
     import gestion
-    if os.environ.get(gestion.TEST_REPO_ENV):  # la suite nunca despierta sesiones reales
+    if os.environ.get(gestion.TEST_REPO_ENV):
         return
-    import relay  # el mismo relay (checkout o .pyz) que corre este envío
+    import relay  # el mismo relay (checkout o .pyz) que corre este evento
     with contextlib.suppress(OSError):
         (lanzar or subprocess.Popen)(
-            relay.invoca("despertar", root, buzon), stdin=subprocess.DEVNULL,
+            relay.invoca(modulo, *args), stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
 

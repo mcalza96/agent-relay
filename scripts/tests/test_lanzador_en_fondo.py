@@ -121,7 +121,7 @@ class LanzadorEnFondoTest(unittest.TestCase):
         """El plugin (CLI) y el fondo comparten el único punto de despacho."""
         repo, ges = self.entradas[0]
         root = os.path.join(ges, "inbox")
-        with (mock.patch.object(lanzar.barrido_lider, "soy_lider", return_value=True),
+        with (mock.patch.object(lanzar.proyectos, "suelto"),
               mock.patch.object(lanzar, "tick", return_value="S-1") as tick):
             self.assertEqual(lanzar.main([root, "--repo", repo]), 0)
         tick.assert_called_once_with(root, project=repo)

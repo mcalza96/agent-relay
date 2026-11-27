@@ -23,7 +23,7 @@ class SendDestinoValidoTest(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.root = os.path.join(self.tmp.name, "inbox")
         os.makedirs(self.root)
-        fondo = mock.patch.object(inbox.proyectos, "avisar_correo")
+        fondo = mock.patch.object(inbox.proyectos, "suelto")
         fondo.start()
         self.addCleanup(fondo.stop)
 
