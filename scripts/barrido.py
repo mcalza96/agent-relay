@@ -25,6 +25,7 @@ import harness
 import inbox
 import pm_sessions
 import proyectos
+import relay
 import roles
 import servicio_fresco
 import skill_al_dia
@@ -719,12 +720,12 @@ def kick(root: str) -> list[str]:
         return []
     return [f"barrido disparado: {project}"] + barrer(project)
 
-
 def barrer(repo: str, *, ahora=None, tabla=None, leer=None, send=None, casa=None) -> list[str]:
     repo = wake_nucleo.repo_arg(repo)
     root = wake_nucleo.mailbox_root(repo)
     adapters = os.path.abspath(os.path.join(os.path.dirname(__file__), "../adapters"))
     registros = pm_sessions.registry(root)
+    regenerados = relay.regenerar_barrido(repo)  # CARPETA-RELAY: fuente → carpeta
 
     por_harness: dict[str, list[str]] = {}
     for pm, entry in registros.items():
@@ -736,7 +737,7 @@ def barrer(repo: str, *, ahora=None, tabla=None, leer=None, send=None, casa=None
             continue
         por_harness.setdefault(nombre, []).append(pm)
 
-    salidas = _sincronizar_skill(root) + verificar_harnesses(repo)  # una vez por pasada
+    salidas = regenerados + _sincronizar_skill(root) + verificar_harnesses(repo)  # una vez por pasada
     for nombre, buzones in sorted(por_harness.items()):
         h = (modulo := harness.cargar(adapters, nombre)).crear(root)
         salidas.extend(servicio_fresco.revision_servicio(root, nombre, modulo, h, ahora=ahora, tabla=tabla, leer=leer, enviar=send, casa=casa))
