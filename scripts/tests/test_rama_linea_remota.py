@@ -9,9 +9,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from dw import cierre, lineas
 from integracion import integracion
+from worktree_fixture import lento
 
 
 @integracion
+@lento("repo git y origin bare temporales")
 class RamaLineaRemota(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

@@ -944,9 +944,6 @@ T3 scripts/tests/test_publicar.py::PublicarTest.test_tag_repetido_rechaza  # TES
 T3 scripts/tests/test_publicar.py::PublicarTest.test_worktree_dev_rechaza_antes_de_invocar_gh  # TESTS-TRINQUETE
 T3 scripts/tests/test_rama_en_worktree.py::RamaEnWorktreeTest.test_linea_viva_en_worktree_no_genera_resto  # TESTS-TRINQUETE
 T3 scripts/tests/test_rama_en_worktree.py::RamaEnWorktreeTest.test_rama_sin_registro_sale_huerfana_con_nombre_limpio  # TESTS-TRINQUETE
-T3 scripts/tests/test_rama_linea_remota.py::RamaLineaRemota.test_close_line_without_local_branch_deletes_integrated_remote  # TESTS-TRINQUETE
-T3 scripts/tests/test_rama_linea_remota.py::RamaLineaRemota.test_prune_declosed_only_and_idempotent  # TESTS-TRINQUETE
-T3 scripts/tests/test_rama_linea_remota.py::RamaLineaRemota.test_prune_preserves_remote_tip_outside_main_and_annotates_line  # TESTS-TRINQUETE
 T3 scripts/tests/test_reap_solape.py::DobleReapTest.test_dos_reap_simultaneos_solo_uno_trabaja  # TESTS-TRINQUETE
 T3 scripts/tests/test_reap_solape.py::DobleReapTest.test_sin_contencion_el_reap_trabaja  # TESTS-TRINQUETE
 T3 scripts/tests/test_reap_solape.py::DobleReapTest.test_worktrees_del_mismo_repo_comparten_candado  # TESTS-TRINQUETE
