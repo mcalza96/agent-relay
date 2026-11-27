@@ -19,6 +19,9 @@ sys.path.insert(0, os.path.join(HERE, ".."))
 import harness as puerto  # noqa: E402
 import wake_nucleo  # noqa: E402
 
+# Recorre scripts/ con rglob; el gate incremental lo corre siempre.
+CANDADO_GLOBAL = True
+
 ADAPTERS = str(RAIZ / "adapters")
 UTC = datetime.timezone.utc
 
