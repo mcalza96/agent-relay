@@ -413,9 +413,6 @@ def _bloque_fondo(foto, modo=None) -> list[str]:
                        _celda(foto, "costo-fondo", uno["cpu"]["total"], "1h", _ms),
                        _celda(foto, "costo-fondo", hoy["cpu"]["total"], "hoy", _ms),
                        modo=modo))
-    marca = foto.get("ultima_pasada")
-    if isinstance(marca, dict) and isinstance(marca.get("edad_s"), (int, float)):
-        filas.append({"titulo": estilo.pintar(f"última pasada hace {_dur(marca['edad_s'])}", atenuado=True, modo=modo)})
     return _tabla(filas, modo)
 
 def _bloque_relojes(foto, ancho, modo=None) -> list[str]:
