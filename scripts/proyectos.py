@@ -519,16 +519,6 @@ def sin_barrido(registrados=None, turno: int | None = None,
     return sorted(out)
 
 
-def despertar_fondo(ejecuta=subprocess.run) -> None:
-    """GATE-AL-ENCOLAR: el fondo corre ya; `kickstart` sin -k no corta una pasada en curso."""
-    import gestion
-    if os.environ.get(gestion.TEST_REPO_ENV):  # la suite nunca despierta al fondo real
-        return
-    with contextlib.suppress(Exception):  # sin launchd (otra plataforma) queda la vuelta del job
-        ejecuta(["launchctl", "kickstart", f"gui/{os.getuid()}/{ETIQUETA_FONDO}"],
-                capture_output=True, timeout=10)
-
-
 def avisar_correo(root: str, buzon: str, lanzar=None) -> None:
     """DESPERTAR-POR-EVENTO: el envío lanza el despertar de ese buzón en su
     propio proceso (espera si el PM está ocupado y sale); sin marca ni fondo."""
