@@ -364,16 +364,16 @@ def _correr_rojo_sin_fix(project: str, base: str, head: str, *, ticket: str | No
 
     resumen = politica[0] if politica else None
     if declarado and resumen is not None:
-        # Veredicto por JUnit: 0 tests rechaza sea cual sea el código de salida.
         if resumen.get("tests", 0) == 0:
             rechaza_vacio()
-        if resumen.get("fallidos", 0) > 0:
+        errores = resumen.get("errores", 0)
+        mensajes = resumen.get("errores_mensajes") or []
+        if errores and not _carga_legitima(project, base, head, mensajes):
+            malos = [m for m in mensajes if not _carga_legitima(project, base, head, [m])]
+            rechaza_carga(f"{len(malos)} de {errores} errores no es legítimo: "
+                          f"{malos[0] if malos else next(iter(mensajes), 'sin mensaje')}")
+        if resumen.get("fallos", 0) or errores:
             return detecta()
-        if resumen.get("errores", 0) > 0:
-            mensaje = _mensaje_carga(salida)
-            if _carga_legitima(project, base, head, mensaje):
-                return detecta()
-            rechaza_carga(mensaje)
         return rechaza_pasa()
     # Punto 4: sin `rojo` declarado sigue el default de hoy hasta GATE-NUCLEO.
     if codigo == 5 or "Ran 0 tests" in (salida or ""):

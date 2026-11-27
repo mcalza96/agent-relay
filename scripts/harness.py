@@ -59,6 +59,18 @@ FECHA_EVIDENCIA = "2026-11-22"
 # Raiz neutral para instalar el adapter en el candado estructural: `crear`
 # solo guarda el path, no toca disco.
 _RAIZ_CANDADO = os.path.abspath(os.sep)
+_ADAPTERS = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                          "..", "adapters"))
+
+
+def _dir_adapters() -> str: return _ADAPTERS
+
+
+def contexto(root=None) -> dict:
+    """Registro, numeros, archivo y cuota que el puerto entrega en crear(root)."""
+    import wake_nucleo
+    return wake_nucleo.contexto(root)
+
 
 # F2: la evidencia del humo por capacidad vive en la GESTION, nunca en el
 # codigo. Una fila por (fecha, harness, version, capacidad, resultado,
@@ -468,7 +480,7 @@ def registrados(dir_adapters: str) -> list:
 
 def barrido_instalado(root: str, repo: str) -> bool | None:
     """Opcional: respuesta del puerto; None si nadie observa el job."""
-    bases = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", "adapters"))
+    bases = _dir_adapters()
     for nombre in registrados(bases):
         preguntar = getattr(cargar(bases, nombre).crear(root), "barrido_instalado", None)
         if callable(preguntar):
@@ -522,16 +534,11 @@ def conectar_ancla_archivo(repo: str, relativo: str, comando: str, escribir=None
 
 def conectar_ancla(repo: str, comando: str, nombre: str | None = None,
                    dir_adapters: str | None = None) -> bool:
-    """Conecta `comando` al arranque/post-compactación de un harness.
+    """Despacha al adapter elegido (o a todos): False ante ausencia o error.
 
-    El puerto solo despacha al adapter elegido (o a todos los registrados, si
-    no se da `nombre`) y devuelve lo que cada uno declara. No sabe qué imprime
-    el comando, qué es un ancla ni qué buzón lo ejecutará. Ante ausencia o
-    error del adapter, False: nunca se finge que quedó conectado.
+    El puerto no sabe qué imprime el comando ni qué buzón lo ejecutará.
     """
-    if dir_adapters is None:
-        dir_adapters = os.path.normpath(os.path.join(
-            os.path.dirname(os.path.abspath(__file__)), "..", "adapters"))
+    if dir_adapters is None: dir_adapters = _dir_adapters()
     if nombre is None:
         resultados = [conectar_ancla(repo, comando, n, dir_adapters)
                       for n in registrados(dir_adapters)]
@@ -706,9 +713,7 @@ def sesion_actual(dir_adapters=None):
     expone); el puerto no nombra harnesses ni variables: solo toma la
     primera respuesta válida. Sin sesión reconocible devuelve None.
     """
-    if dir_adapters is None:
-        dir_adapters = os.path.normpath(os.path.join(
-            os.path.dirname(os.path.abspath(__file__)), "..", "adapters"))
+    if dir_adapters is None: dir_adapters = _dir_adapters()
     for nombre in adaptadores(dir_adapters):
         try:
             mod = cargar(dir_adapters, nombre)
@@ -803,9 +808,7 @@ def proceso_sesion(dir_adapters=None, harness=None):
     a cada adapter por SU proceso, con él solo al de esa identidad. El puerto
     no nombra ejecutables: toma el primer pid válido, o None.
     """
-    if dir_adapters is None:
-        dir_adapters = os.path.normpath(os.path.join(
-            os.path.dirname(os.path.abspath(__file__)), "..", "adapters"))
+    if dir_adapters is None: dir_adapters = _dir_adapters()
     nombres = [harness] if harness else adaptadores(dir_adapters)
     for nombre in nombres:
         try:
@@ -936,13 +939,10 @@ def _registrada(root: str, buzon: str):
 
 
 def sesion_registrada(root: str, buzon: str):
-    """(harness, id) que firma por `buzon`, verificado contra el registro único.
+    """(harness, id) verificado contra el registro único, bajo candado.
 
-    Falla cerrado si el buzón tiene registro y la sesión del proceso es otra
-    o no se reconoce (nombra la registrada; el llamador no escribe). Sin
-    registro, None (legado). Con identidad verificada rige la concesión por
-    proceso `{pid, inicio}` (la hora distingue pid reciclado): dueño vivo
-    ajeno rechaza; dueño propio o muerto firma. Bajo candado.
+    Falla cerrado ante identidad distinta; sin registro, None. Con identidad
+    verificada rige la concesión `{pid, inicio}` (dueño vivo ajeno rechaza).
     """
     import pm_sessions
     actual = sesion_actual()
@@ -973,7 +973,7 @@ def sesion_registrada(root: str, buzon: str):
 
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
-    base = os.path.abspath(os.path.join(os.path.dirname(__file__), "../adapters"))
+    base = _dir_adapters()
     if argv in (["--help"], ["-h"]):
         print("uso: relay harness matriz | relay harness verificar <harness>")
         return 0

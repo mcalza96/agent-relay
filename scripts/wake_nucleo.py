@@ -678,6 +678,36 @@ def saltar_cuota(root: str, buzon: str, harness: str, ahora=None):
     return hasta
 
 
+def enviar_con_cuota(root, buzon, harness, sid, texto, enviar, detectar):
+    """El nucleo decide saltar o pausar; el adapter solo informa y entrega.
+
+    `enviar` corre el CLI del adapter y `detectar` le entrega al nucleo la hora
+    de reanudacion (o None). El nucleo no interpreta texto de ningun proveedor.
+    """
+    if saltar_cuota(root, buzon, harness) is not None:
+        return False
+    try:
+        return enviar(sid, texto)
+    except Exception as exc:
+        reanudar = detectar(str(exc))
+        if reanudar is not None:
+            atender_cuota(root, harness, reanudar)
+            return False
+        raise
+
+
+def contexto(root=None) -> dict:
+    """Datos ya resueltos que el puerto entrega al adapter en `crear(root)`."""
+    import archivo_sesiones
+    u = umbrales.leer(root)
+    return {"registro": pm_sessions, "plano": inbox.plain,
+            "archivo": archivo_sesiones,
+            "numeros": {"ocupada_frescura_s": u["ocupada_frescura_s"],
+                        "cuota_reanudar_min": umbrales.cuota_reanudar,
+                        "ms_por_seg": umbrales.MS_POR_SEG},
+            "registrar": log, "enviar_con_cuota": enviar_con_cuota}
+
+
 # -- REAP: cursor por buzón, lectura incremental y registro (P1) ----------------
 # Política del núcleo; el adapter solo entrega la base y el trabajo a correr.
 REAP_DIR = ".sesiones"
