@@ -46,6 +46,16 @@ def _argv_drenar(vacias: int) -> list[str]:
     return [sys.executable, os.path.abspath(gate_cola.__file__), "drenar", str(vacias)]
 
 
+def _entorno_sin_identidad() -> dict:
+    """DRENADOR-SIN-IDENTIDAD: el drenador no firma por quien encola (G-798 heredó
+    `AGENT_RELAY_BUZON=claude` y falló al firmar candados_ok). Quita el buzón y
+    toda variable cuyo valor sea el id de sesión que reconoce el puerto."""
+    import harness
+    sesion = harness.sesion_actual()
+    return {k: v for k, v in os.environ.items()
+            if k != "AGENT_RELAY_BUZON" and not (sesion and v.strip() == sesion[1])}
+
+
 def lanzar(sesiones: str, popen=None) -> None:
     """Lanza `gate_cola.py drenar` como líder de su propia sesión; la suite nunca."""
     import subprocess
@@ -55,7 +65,8 @@ def lanzar(sesiones: str, popen=None) -> None:
     try:
         with open(os.path.join(sesiones, "gate-drenador.log"), "ab") as log:
             (popen or subprocess.Popen)(_argv_drenar(0), stdin=subprocess.DEVNULL, stdout=log,
-                                        stderr=log, start_new_session=True)
+                                        stderr=log, start_new_session=True,
+                                        env=_entorno_sin_identidad())
     except OSError as exc:
         print(f"[drenar] no se pudo lanzar el drenador: {exc}", file=sys.stderr)
 
@@ -94,3 +105,21 @@ def drenar_suelto(args: list[str], *, gestiones=None, lider=None, reejecutar=os.
     if pendiente and vacias < TOPE_SIN_AVANCE and all(libre(g) for g in gestiones):
         reejecutar(sys.executable, _argv_drenar(vacias))
     return 0
+
+
+# RELEVO-DRENADOR: tras un fast-forward de la skill el drenador viejo dejaba la
+# cola a medio cupo hasta vaciar sus gates (1 de 2 turnos con G-793..G-796
+# encolados, 2026-11-26). Ahora suelta el candado y lanza uno con código fresco
+# que toma los turnos libres; el viejo solo cosecha a sus hijos. El tope lo siguen
+# imponiendo los turnos globales de `con_turno`: un hijo del nuevo sin turno
+# queda `corriendo` sin `dueno` ni `inicio` (reclamado, esperando turno).
+def relevar(candados, gestiones, popen=None) -> bool:
+    """True si la skill cambió en algo cargado: suelta `candados` y lanza el relevo."""
+    import gate_cola
+    import install
+    viejo, actual = gate_cola._HEAD_SKILL_IMPORT, gate_cola._head_skill_instalada()
+    if None in (viejo, actual) or actual == viejo or install.cambio_ajeno(viejo, actual):
+        return False  # GATE-COSECHA, COSECHA-SIN-HUECO
+    candados.close()
+    lanzar(gate_cola._sesiones(gestiones[0]), popen)
+    return True
