@@ -39,7 +39,9 @@ outside archivadas/, a temporal without caduca:, a caduca: the PO already marked
 met (caducada/vencida: archive or update), and an in-force directive or a vigente
 decision relying on a superseded id or a reemplazada file (naming it to declare the
 replacement is fine). A temporal whose condition is still live prints as AVISO:
-the condition is prose and the PO verifies it. Also checks the class fields in sibling */tickets/*.md.
+the condition is prose and the PO verifies it. A vigente plan that declares `tickets: A, B, C`
+ prints its `[x]`/`[ ]` advance as an AVISO (and «archívalo» when every ticket is closed).
+ Also checks the class fields in sibling */tickets/*.md.
 
 Exit code: 0 if nothing was flagged, 1 otherwise, 2 on usage errors.
 """
@@ -422,6 +424,60 @@ def decision_header(text: str, name: str) -> str | None:
     return m.group(1) if m else None
 
 
+def tickets_header(text: str) -> list[str]:
+    """Ids de los tickets de un plan, en orden (`tickets: A, B, C`)."""
+    raw = decision_header(text, "tickets")
+    if not raw or raw in ("-", "—"):
+        return []
+    return [t for t in re.split(r"[,\s]+", raw.strip()) if t]
+
+
+def en_main(estado: str) -> bool:
+    """¿La celda del tablero dice que la entrega está en origin/main?"""
+    return (estado or "").strip().lower().startswith("closed")
+
+
+def avance_plan(tickets: list[str], estados: dict[str, str],
+                motivos: dict[str, str] | None = None) -> dict:
+    """Avance derivado de un plan: cuántos tickets están en main y cuál sigue.
+
+    `estados` y `motivos` los aporta el llamador (proyección o lint); aquí solo
+    se combinan, sin leer tableros ni git. Un ticket sin fila cuenta como no
+    cerrado: un falso `pending` solo aparece en la lista (D7).
+    """
+    sigue = next((t for t in tickets if not en_main(estados.get(t, ""))), None)
+    motivo = ((motivos or {}).get(sigue) if sigue else None) \
+        or (estados.get(sigue) if sigue else None) or "sin fila"
+    return {"main": sum(1 for t in tickets if en_main(estados.get(t, ""))),
+            "total": len(tickets), "sigue": sigue, "motivo": motivo}
+
+
+def estados_tablero(focus_root: str) -> dict[str, str]:
+    """Estado derivado de cada fila del tablero hermano (clave: ticket).
+
+    Un solo punto de lectura: `inbox._filas_status` ya deriva `closed` cuando el
+    recibo está en main (`status.MOTIVOS`), igual que hace la proyección. Sin
+    tablero no hay avance; sin `inbox` importable (focus aislado) se leen las
+    celdas escritas, que es el mismo formato.
+    """
+    gd = status_dir_for(focus_root)
+    if gd is None:
+        return {}
+    try:
+        import inbox  # perezoso: inbox no importa focus, no hay ciclo
+        return {t: inbox._estado(celdas) for _, t, celdas in inbox._filas_status(gd)}
+    except ImportError:  # pragma: no cover - focus cargado sin scripts/ en sys.path
+        estados: dict[str, str] = {}
+        for ruta in sorted(glob.glob(os.path.join(gd, "epic-*", "STATUS.md"))):
+            for linea in (read(ruta) or "").splitlines():
+                celdas = [c.strip() for c in linea.strip().strip("|").split("|")]
+                if len(celdas) >= 4:
+                    m = re.match(r"([A-Za-z0-9]+(?:-[A-Za-z0-9]+)*)", celdas[0])
+                    if m:
+                        estados[m.group(1)] = celdas[3]
+        return estados
+
+
 def check_decisiones(dec_dir: str, focus_root: str) -> tuple[list[str], list[str]]:
     """Lint the pruned decisiones/ tree. Returns (flags, avisos).
 
@@ -430,13 +486,16 @@ def check_decisiones(dec_dir: str, focus_root: str) -> tuple[list[str], list[str
     caduca:, a caduca: the PO already marked as met (caducada/vencida: archive the
     decision or update the condition), and a focus directive in force or a vigente
     decision citing a superseded id or a reemplazada file. A temporal whose condition
-    is still live is an AVISO: the condition is prose and the PO verifies it.
+    is still live is an AVISO: the condition is prose and the PO verifies it. A vigente
+    plan (`tickets: A, B, C`) prints its `[x]`/`[ ]` advance as AVISO, and «archívalo»
+    when everything is closed.
     """
     flags: list[str] = []
     avisos: list[str] = []
     arch = os.path.join(dec_dir, "archivadas")
     paths = sorted(glob.glob(os.path.join(dec_dir, "*.md")))
     paths += sorted(glob.glob(os.path.join(arch, "*.md"))) if os.path.isdir(arch) else []
+    estados = estados_tablero(focus_root)
     replaced_stems: set[str] = set()
     vigentes: list[tuple[str, str]] = []
     for f in paths:
@@ -473,6 +532,16 @@ def check_decisiones(dec_dir: str, focus_root: str) -> tuple[list[str], list[str
                     avisos.append(f"{f}: temporal: caduca {cad} (la verifica el PO)")
         if estado == "vigente":
             vigentes.append((f, t))
+            tickets = tickets_header(t)
+            if tickets:
+                av = avance_plan(tickets, estados)
+                avisos.append(f"{f}: plan {av['main']}/{av['total']} en main")
+                for tkt in tickets:
+                    marca = "x" if en_main(estados.get(tkt, "")) else " "
+                    nota = f" ({av['motivo']})" if tkt == av["sigue"] else ""
+                    avisos.append(f"  [{marca}] {tkt}{nota}")
+                if av["sigue"] is None:
+                    avisos.append(f"{f}: archívalo: {av['total']}/{av['total']} en main")
     replaced_ids = _replaced_ids(focus_root)
     texts = _citing_texts(focus_root, vigentes)
     for stem in sorted(replaced_stems):
