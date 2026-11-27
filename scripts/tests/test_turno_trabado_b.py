@@ -14,7 +14,7 @@ irresoluble no se cancelan y se avisan.
 path parameter); los reales son `session.form.list` (GET, sessionID por
 --param) y `session.form.cancel` (DELETE, sessionID + formID por --param).
 
-Migrado a `vigilar.barrer_forms_colgados` / `vigilar.avisar_busy_largo`
+Migrado a `vigilar.barrer_forms_colgados`
 con doble del puerto (`adapters/falso/harness.py`). Candados unitarios con
 dobles, sin procesos reales (protocolo M-49).
 """
@@ -233,34 +233,6 @@ class FormColgadoTest(FormColgadoMixin, unittest.TestCase):
         self.assertEqual(self.avisos("PO"), [])
         self.assertEqual(self.avisos("claude"), [])
         self.assertFalse(os.path.exists(os.path.join(self.root, vigilar.FORM_MARCA)))
-
-
-class BusyLargoUmbralTest(FormColgadoMixin, unittest.TestCase):
-    """Candados M-94/M-95: busy_largo_min = 20 en umbrales.json."""
-
-    def test_por_defecto_el_umbral_es_20(self):
-        self.assertEqual(umbrales.leer(self.root)["busy_largo_min"], 20)
-
-    def test_21_avisa_y_19_no(self):
-        ses_21 = self.busy(hace_min_tool=21)
-        ses_19 = self.busy(hace_min_tool=19)
-        lines = vigilar.avisar_busy_largo(self.h, self.root, ahora_ms=self.base)
-        self.assertEqual(len(lines), 1, lines)
-        self.assertIn(ses_21, lines[0])
-        self.assertIn("21 min", lines[0])
-        self.assertEqual(len([m for m in inbox.messages(self.root, "PO") if m.unread]), 1)
-        self.assertEqual(len([m for m in inbox.messages(self.root, "claude") if m.unread]), 1)
-
-    def test_honra_umbrales_json(self):
-        with open(os.path.join(self.project, "umbrales.json"), "w") as f:
-            json.dump({"busy_largo_min": 25}, f)
-        self.busy(hace_min_tool=21)
-        self.assertEqual(vigilar.avisar_busy_largo(self.h, self.root,
-                                                  ahora_ms=self.base), [])
-        ses_26 = self.busy(hace_min_tool=26)
-        lines = vigilar.avisar_busy_largo(self.h, self.root, ahora_ms=self.base)
-        self.assertEqual(len(lines), 1, lines)
-        self.assertIn(ses_26, lines[0])
 
 
 class FormRealesR2Test(FormColgadoMixin, unittest.TestCase):

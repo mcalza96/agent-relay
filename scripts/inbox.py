@@ -55,8 +55,25 @@ BLOQUEO_RE = re.compile(r"\[bloqueo\]", re.IGNORECASE)
 # R5 (rework claude M-679, fix 2): remitentes del sistema. Sus [bloqueo]
 # (wake avisa «[bloqueo] PM-x M-N sin leer», barrido/lanzador/check también
 # emiten) nunca exigen respuesta ni responden: no se escala la escalada.
-SISTEMA = frozenset({"check", "wake", "barrido", "lanzador"})
+# SISTEMA-SIN-RESPUESTA: UNICA lista de remitentes no-sesión. Todo literal
+# usado como `send(root, ..., "<literal>")` en el código debe estar aquí
+# (candado en tests/test_sistema_sin_respuesta.py).
+SISTEMA = frozenset({"check", "wake", "barrido", "lanzador", "registrar-pr",
+                     "vigilante", "gate-cola", "mergear", "aprobar",
+                     "dev_worktree", "pr-watch"})
 ETIQUETAS = frozenset("encargo|decisión-dueño|al-dueño|aviso|bloqueo|reporte|listo|técnica|aceptación|respuesta|oportunidades".split("|")); ETIQUETA_RE = re.compile(r"^\[([^\]]+)\](?:\s|$)")
+
+
+def aviso_no_respuesta(root: str, sender: str) -> str:
+    """Sufijo único de los mensajes de sistema: dice a quién consultar.
+
+    `read`, `pending` y el hook lo comparten; ningún `send` lo arma. El PO
+    se resuelve al leer, no al importar, para que rija la configuración
+    vigente del proyecto (test_roles_al_llamar).
+    """
+    return (f" (sistema: no se responde; consultas a {roles.po(root)})"
+            if sender in SISTEMA else "")
+
 
 @dataclass
 class Message:
@@ -262,7 +279,8 @@ def read(root: str, pm: str) -> str:
     unread = [m for m in messages(root, pm) if m.unread]
     if not unread:
         return f"{pm}: no unread messages."
-    lines = [f"{m.id} · from {m.sender} · {m.sent}\n  {m.text.replace(chr(92) + '|', '|')}"
+    lines = [f"{m.id} · from {m.sender} · {m.sent}\n  "
+             f"{m.text.replace(chr(92) + '|', '|')}{aviso_no_respuesta(root, m.sender)}"
              for m in unread]
     ids = " ".join(m.id for m in unread)
     return "\n".join(lines) + f"\nAfter acting on them: inbox.py ack {root} {pm} {ids}"
@@ -528,8 +546,9 @@ def pending(root: str, buzon: str | None = None) -> str:
     if not unread:
         return ""
     ids = ", ".join(m.id for m in unread)
+    aviso = next((a for a in (aviso_no_respuesta(root, m.sender) for m in unread) if a), "")
     return (f"[inbox] {buzon}: {len(unread)} sin leer ({ids}), el más antiguo {unread[0].sent}. "
-            f"Léelos antes que nada: inbox.py read {root} {buzon}")
+            f"Léelos antes que nada: inbox.py read {root} {buzon}{aviso}")
 
 
 def age_hours(sent: str, today: datetime.datetime) -> float | None:
@@ -1125,8 +1144,14 @@ def _cupo_ocioso(root: str, gestion: str, today: datetime.datetime, estado: dict
 OPO_TERMINAL = ("closed", "dropped", "descartado", "fusionado")
 
 
+def _linea_activa(ln: dict) -> bool:
+    """Único predicado: `_linea_en_main` es None ⇒ activa (o duda, fail-closed)."""
+    return _linea_en_main(ln.get("project") or "", ln.get("branch") or "",
+                          ln.get("base")) is None
+
+
 def _lineas_abiertas(root: str) -> list[dict]:
-    """Lineas con `status` open de `.lineas/*.json` (las que el PM aun no cierra)."""
+    """Líneas activas de `.lineas/*.json`, según su rama contra origin/main."""
     try:
         rutas = sorted(glob.glob(os.path.join(root, ".lineas", "*.json")))
     except OSError:
@@ -1138,8 +1163,7 @@ def _lineas_abiertas(root: str) -> list[dict]:
                 datos = json.load(f)
         except (OSError, ValueError):
             continue
-        if (isinstance(datos, dict) and datos.get("status", "open") == "open"
-                and datos.get("branch")):
+        if isinstance(datos, dict) and datos.get("branch") and _linea_activa(datos):
             lineas.append(datos)
     return lineas
 
@@ -1180,15 +1204,19 @@ def _edad_fila(celdas: list[str], today: datetime.datetime) -> float | None:
 
 
 def _linea_en_main(project: str, branch: str, base: str | None) -> str | None:
-    """SHA del main local si el head ya está ahí (sin fetch); un main atrasado
-    solo retrasa el aviso. Sin trabajo propio (head == base), None."""
+    """SHA de main si el head ya está ahí; None si activo, '' si la rama no existe."""
     if not project or not branch:
         return None
     try:
-        head = subprocess.run(["git", "-C", project, "rev-parse", branch],
-                              capture_output=True, text=True).stdout.strip()
-        if not head or (base and head == base):
-            return None
+        rama = subprocess.run(["git", "-C", project, "rev-parse", "--verify", branch],
+                              capture_output=True, text=True)
+        if rama.returncode:
+            return ""  # rama retirada: no está activa, aunque quede el registro
+        head = rama.stdout.strip()
+        if not head:
+            return ""
+        if base and head == base:
+            return None  # recién abierta: activa sin commits propios
         main = None
         for ref in ("refs/heads/main", "refs/remotes/origin/main"):
             r = subprocess.run(["git", "-C", project, "rev-parse", ref],
