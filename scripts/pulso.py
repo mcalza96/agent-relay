@@ -337,7 +337,7 @@ class Pulso:
         self._primera: dict[str, tuple[float, bool]] = {}
         self._ultima_carga = None
         self._devs_vivos = 0
-        self._corriendo = 0
+        self._corriendo = 0; self._gates_ciego = False
         self._buzones: dict[str, tuple[int, list]] = {}
         self._firma_estado = None
         self._superseded: set[str] = set()
@@ -569,8 +569,9 @@ class Pulso:
                                     "minutos": round((self.ahora_ts - ts) / 60, 1)})
             try:
                 pedidos = gc_mod._leer(self.gestion)
-            except OSError:
-                pedidos = []
+                self._gates_ciego = False
+            except (OSError, ValueError):
+                pedidos, self._gates_ciego = [], True
             self._pedidos = pedidos
             # Enmienda 2: la cola ya leída aquí da el `suites` del proyecto.
             # Sin lectura nueva: comparte firma y guarda con `_devs_vivos`.
@@ -977,20 +978,19 @@ class Pulso:
         return fila if fila and fila[0] is not None and self.ahora_ts - fila[0] <= CARGA_VIGENCIA_S else None
 
     def _carga(self) -> dict:
-        # `devs` sale siempre del cupo vivo (`wake_nucleo.vivos_en`); `suites`
-        # y `carga_1m` siguen viniendo del evento de carga para la fila AHORA.
-        # El `suites` de la fila del proyecto sale de la cola ya leída y viaja
-        # en `carga["suites_cola"]` (enmienda 2); el esquema de `ahora` sigue
-        # siendo `{carga, atascos}`.
+        # `devs` del cupo vivo; `suites`/`carga_1m` del evento; `suites_cola` y `gates` de la cola ya leída (enmienda 2).
         devs = self._devs_vivos
+        encol = [p for p in self._pedidos if p.get("estado") == "encolado"]
+        edades = [max(0.0, (self.ahora_ts - p["encolado_ts"]) / 60) for p in encol if isinstance(p.get("encolado_ts"), (int, float))]
+        gates = {"corriendo": self._corriendo, "encolados": len(encol), "ciego": self._gates_ciego,
+                 "antiguo_min": round(max(edades), 1) if edades else None}
         if self._carga_vigente() is None:
             return {"devs": devs, "suites": None, "suites_cola": self._corriendo,
-                    "carga_1m": None, "cubierto": False, "registro": "carga"}
+                    "carga_1m": None, "cubierto": False, "registro": "carga", "gates": gates}
         ev = self._ultima_carga[1]
-        return {"devs": devs, "suites": _num(ev.get("suites")),
-                "suites_cola": self._corriendo,
+        return {"devs": devs, "suites": _num(ev.get("suites")), "suites_cola": self._corriendo,
                 "carga_1m": _num(ev.get("carga_1m")),
-                "cubierto": True, "registro": None}
+                "cubierto": True, "registro": None, "gates": gates}
 
 
 def foto(gestion: str, ahora=None, abrir=None, estado: Pulso | None = None,
