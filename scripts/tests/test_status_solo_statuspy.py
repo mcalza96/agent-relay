@@ -19,6 +19,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 RAIZ = os.path.abspath(os.path.join(HERE, "..", ".."))
 LIB = os.path.join(RAIZ, "adapters", "lib", "shell_guard.js")
 CLAUDE = os.path.join(RAIZ, "adapters", "claude", "harness.py")
+HOOK = os.path.join(RAIZ, "adapters", "claude", "hook.js")
 
 
 def _cargar(nombre, ruta):
@@ -57,7 +58,9 @@ CASOS = [
 ]
 
 LOTE = """
-import { statusSoloStatuspyEvento, statusSoloStatuspy, eventoDesdeClaude, esRutaStatus } from "file://LIB";
+import { statusSoloStatuspyEvento, statusSoloStatuspy, esRutaStatus } from "file://LIB";
+import { crear } from "file://HOOK";
+const eventoDesdeClaude = crear().traducir;
 const casos = JSON.parse(process.env.CASOS_STATUS);
 const salida = casos.map(c => {
   const evento = { tool: c.tool, input: c.input, sessionID: "ses-test" };
@@ -84,7 +87,7 @@ class ReglaCompartidaTest(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        script = LOTE.replace("file://LIB", Path(LIB).as_uri())
+        script = LOTE.replace("file://LIB", Path(LIB).as_uri()).replace("file://HOOK", Path(HOOK).as_uri())
         out = subprocess.run(["node", "--input-type=module", "-e", script],
                              env={**os.environ, "CASOS_STATUS": json.dumps(
                                  [{"id": i, "tool": t, "input": d} for i, t, d, _ in CASOS])},

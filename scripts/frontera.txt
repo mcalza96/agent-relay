@@ -5,10 +5,6 @@
 # T1/T2/T3: reglas de método de tests (AST). T4 se mide con el archivo hermano
 # duraciones-tests.jsonl; sin 5 corridas el test no se juzga.
 # Reparto real (árbol portado): R0=1, R1=5, R2=27, R3=41, R4=79, R5=6 (159 entradas R); T1=210, T2=10, T3=713 (933 entradas T).
-R1 scripts/install.py:adapters  # NUCLEO-MODULO-UNICO
-R2 adapters/lib/shell_guard.js:claude  # GUARD-PUERTO
-R2 adapters/lib/shell_guard.js:opencode  # GUARD-PUERTO
-R2 scripts/install.py:opencode  # WAKE-ADAPTER-FINO
 R3 adapters/opencode/harness.py:gestion  # WAKE-ADAPTER-FINO
 R3 adapters/opencode/harness.py:inbox  # WAKE-ADAPTER-FINO
 R3 adapters/opencode/harness.py:pm_sessions  # WAKE-ADAPTER-FINO
@@ -33,25 +29,9 @@ R3 adapters/opencode/wake.py:umbrales  # WAKE-ADAPTER-FINO
 R3 adapters/opencode/wake.py:vigilar  # WAKE-ADAPTER-FINO
 R3 adapters/opencode/wake.py:wake_nucleo  # WAKE-ADAPTER-FINO
 R4 adapters/opencode/detalle_sesion.py:detalle  # WAKE-ADAPTER-FINO
-R4 adapters/opencode/guard.js:createGuard  # GUARD-PUERTO
-R4 adapters/opencode/guard.js:isDirectPmLaunch  # GUARD-PUERTO
-R4 adapters/opencode/guard.js:isGitBlocked  # GUARD-PUERTO
-R4 adapters/opencode/guard.js:isLaunchctlBlocked  # GUARD-PUERTO
-R4 adapters/opencode/guard.js:isLongCommand  # GUARD-PUERTO
-R4 adapters/opencode/guard.js:isMensajeConDolarExpandido  # GUARD-PUERTO
-R4 adapters/opencode/guard.js:isPublicarBlocked  # GUARD-PUERTO
-R4 adapters/opencode/guard.js:isSkillInstaladaDestructiva  # GUARD-PUERTO
-R4 adapters/opencode/guard.js:isSubagentRolBlocked  # GUARD-PUERTO
-R4 adapters/opencode/guard.js:nextServers  # GUARD-PUERTO
-R4 adapters/opencode/guard.js:rolPregunta  # GUARD-PUERTO
-R4 adapters/opencode/guard.js:serverDir  # GUARD-PUERTO
-R4 adapters/opencode/guard.js:serversIn  # GUARD-PUERTO
-R4 adapters/opencode/guard.js:sesionToken  # GUARD-PUERTO
-R4 adapters/opencode/guard.js:sharedCheckout  # GUARD-PUERTO
 R4 adapters/opencode/harness.py:instala_barrido  # WAKE-ADAPTER-FINO
 R4 adapters/opencode/harness.py:propios_barrido  # WAKE-ADAPTER-FINO
 R4 adapters/opencode/harness.py:vigilar_pty  # WAKE-ADAPTER-FINO
-R4 adapters/opencode/inbox.js:createInbox  # BUZON-PUERTO
 R4 adapters/opencode/wake.py:active  # WAKE-ADAPTER-FINO
 R4 adapters/opencode/wake.py:activos  # WAKE-ADAPTER-FINO
 R4 adapters/opencode/wake.py:alert_failed  # WAKE-ADAPTER-FINO
