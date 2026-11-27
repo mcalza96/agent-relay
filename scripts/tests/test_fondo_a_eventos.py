@@ -250,12 +250,15 @@ class LanzarPorEventoTest(Base):
             status.main(["marcar", self.root, "T-1", "deferred", "--nota", "n"])
         suelto.assert_called_once_with("lanzar", status._root(self.root))
 
-    def test_lanzar_encadena_mientras_lanza(self):
-        for sid, llamadas in (("S-1", 1), (None, 0)):
-            with mock.patch.object(lanzar, "tick", return_value=sid), \
-                 mock.patch.object(proyectos, "suelto") as suelto, mock.patch("sys.stdout"):
-                self.assertEqual(lanzar.main([self.root]), 0)
-            self.assertEqual(suelto.call_count, llamadas)
+    def test_lanzar_encadena_por_generacion_no_por_sid(self):
+        # Reemplazo 1:1 del caso (None, 0), que fijaba el bug: `main` ya no
+        # decide con `sid`; el relevo lo decide `consumidor.correr` (candado 6).
+        fuente = inspect.getsource(lanzar.main)
+        self.assertNotIn("proyectos.suelto(", fuente)
+        with mock.patch.object(lanzar, "tick", return_value=None), \
+             mock.patch.object(proyectos, "suelto") as suelto, mock.patch("sys.stdout"):
+            self.assertEqual(lanzar.main([self.root]), 0)
+        suelto.assert_not_called()
 
 
 class _Harness:
