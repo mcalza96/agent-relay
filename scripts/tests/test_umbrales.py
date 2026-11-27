@@ -62,8 +62,7 @@ ASIGNACION = re.compile(r"^\s*(?:%s)\s*=" % "|".join(NOMBRES_VIEJOS))
 
 ESPERADOS = {
     "claude_espera_s": 600, "claude_intervalo_s": 20,
-    "codex_wait_s": 1800, "codex_poll_s": 20,
-    "codex_ocupada_frescura_s": 900,
+    "ocupada_frescura_s": 900,
     "idle_s": 1200, "stale_s": 43200,
     "recent_ms": 1800000, "job_tope_ms": 1800000,
     "inactividad_min": 60, "bloqueo_stale_min": 10,
@@ -128,12 +127,12 @@ class UmbralesTest(unittest.TestCase):
             u = umbrales.leer(os.path.join(gestion, "inbox"))
             self.assertEqual(u["claude_espera_s"], 42)
             self.assertEqual(u["dp_stop_min"], 7)
-            self.assertEqual(u["codex_wait_s"],
-                             umbrales.POR_DEFECTO["codex_wait_s"])
+            self.assertEqual(u["ocupada_frescura_s"],
+                             umbrales.POR_DEFECTO["ocupada_frescura_s"])
 
     def test_invalido_cae_a_defaults_con_aviso(self):
         casos = ('{"claude_espera_s": "mucho"}', '{"inexistente": 1}',
-                 '{"codex_wait_s": -5}', '[1, 2]',
+                 '{"ocupada_frescura_s": -5}', '[1, 2]',
                  '{"dp_atasco_wakes": true}',
                  '{"claude_espera_s": 42', '', 'basura sin json')
         for texto in casos:
@@ -196,13 +195,13 @@ class ConfigUnicaTopesTest(unittest.TestCase):
             u = umbrales.leer(tmp)
             self.assertEqual(u["claude_espera_s"], 42)
             self.assertEqual(u["barrido_intervalo_s"], 7)
-            self.assertEqual(u["codex_wait_s"],
-                             umbrales.POR_DEFECTO["codex_wait_s"])
+            self.assertEqual(u["ocupada_frescura_s"],
+                             umbrales.POR_DEFECTO["ocupada_frescura_s"])
 
     def test_topes_invalidos_caen_a_defaults_con_aviso(self):
         casos = ("[topes]\nclaude_espera_s = 'mucho'\n",
                  "[topes]\ninexistente = 1\n",
-                 "[topes]\ncodex_wait_s = -5\n",
+                 "[topes]\nocupada_frescura_s = -5\n",
                  "[topes]\nbarrido_intervalo_s = true\n")
         for texto in casos:
             with tempfile.TemporaryDirectory() as tmp:
