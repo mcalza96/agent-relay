@@ -12,6 +12,7 @@ import tempfile
 import unittest
 
 from integracion import salta_en_rapido
+from worktree_fixture import lento  # noqa: E402
 
 HERE = os.path.dirname(__file__)
 sys.path.insert(0, os.path.join(HERE, ".."))
@@ -222,6 +223,7 @@ class DriverClaudeTest(unittest.TestCase):
 
     # el CLI legado desaparece: el mismo comportamiento va por el puerto
 
+    @lento("lee el AST del driver para comprobar que no quedo CLI")
     def test_sin_cli_legado(self):
         import ast
         ruta = os.path.join(HERE, "../../adapters/claude/wake.py")
@@ -240,6 +242,7 @@ class DriverClaudeTest(unittest.TestCase):
         self.assertFalse(hasattr(wake, "main"))
         self.assertFalse(hasattr(wake, "run"))
 
+    @lento("harness real con transcript y correr falso, sin CLI")
     def test_puerto_entrega_el_aviso_sin_cli(self):
         """Sustituye 1:1 a `main`: el puerto entrega y el nucleo registra."""
         self.registra()

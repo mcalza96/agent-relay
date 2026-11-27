@@ -609,8 +609,6 @@ T3 scripts/tests/test_driver_claude.py::DriverClaudeTest.test_entregar_a_ocupada
 T3 scripts/tests/test_driver_claude.py::DriverClaudeTest.test_entregar_falla_si_cli_falla  # TESTS-TRINQUETE
 T3 scripts/tests/test_driver_claude.py::DriverClaudeTest.test_entregar_falla_si_otro_session_id  # TESTS-TRINQUETE
 T3 scripts/tests/test_driver_claude.py::DriverClaudeTest.test_entrypoint_desconocido_es_app  # TESTS-TRINQUETE
-T3 scripts/tests/test_driver_claude.py::DriverClaudeTest.test_main_delega_el_despertar_al_nucleo  # TESTS-TRINQUETE
-T3 scripts/tests/test_driver_claude.py::DriverClaudeTest.test_main_reap_pasa_al_driver  # TESTS-TRINQUETE
 T3 scripts/tests/test_driver_claude.py::DriverClaudeTest.test_proceso_vivo_ocupa_aunque_jsonl_cerrado  # TESTS-TRINQUETE
 T3 scripts/tests/test_driver_claude.py::DriverClaudeTest.test_prompt_sin_respuesta_ocupa  # TESTS-TRINQUETE
 T3 scripts/tests/test_driver_claude.py::DriverClaudeTest.test_sin_transcript_es_app  # TESTS-TRINQUETE
