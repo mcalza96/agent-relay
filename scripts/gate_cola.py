@@ -547,27 +547,23 @@ def _avisar(root: str, pedido: dict, estado: str, sha: str,
         return None
 
 
-def _fila_roja_arbol(project: str, pedido: dict) -> tuple:
-    """(fila roja, tree, base) del mismo árbol/base, o (None, None, None)."""
-    from dw import gate as g
-    rojas = [f for f in g._filas_gate(project)
-             if f.get("resultado") == "rojo" and f.get("tree")]
-    if not rojas: return None, None, None  # sin candidata no se consulta git
-    try:
-        tree = g.git(project, "rev-parse", f"{pedido['sha']}^{{tree}}")
-        gb = g.git(project, "merge-base", pedido["gate_base"], pedido["sha"])
-    except (ValueError, OSError, KeyError): return None, None, None
-    return next((f for f in rojas if f.get("tree") == tree
-                 and f.get("gate_base") == gb), None), tree, gb
-
-
 def _ejecutar_entrega(pedido: dict) -> tuple:
     """Entrega + recibo; el rojo que el destino ya traía no bloquea el recibo."""
     from dw import gate as dw_gate
     from dw import entrega as dw_entrega
+    from dw import repite
     project, sha = pedido["project"], pedido["sha"]
     destino = dw_gate._destino_entrega(pedido["root"], dw_entrega.pedido_vivo(pedido["root"], pedido["request_id"]))  # GATE-PEDIDO-VIVO
-    roja, tree, gb = _fila_roja_arbol(project, pedido)
+    filas = dw_gate._filas_gate(project)
+    roja = None
+    if any(repite.rojo_real(f) for f in filas):  # sin rojo real no se consulta git
+        try:
+            tree = dw_gate.git(project, "rev-parse", f"{sha}^{{tree}}")
+            gb = dw_gate.git(project, "merge-base", pedido["gate_base"], sha)
+        except (ValueError, OSError, KeyError):
+            tree, gb = None, None
+        if tree:
+            roja = repite.rojo_por_arbol(filas, tree)
     if roja:
         fallos = list(roja.get("fallos") or [])
         detalle = (f"árbol rojo conocido sobre {(gb or '?')[:12]}: "
