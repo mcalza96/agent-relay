@@ -15,8 +15,12 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # noqa: E402
 from dw import aprobaciones  # noqa: E402
+from dw import cierre as dw_cierre  # noqa: E402
+from dw import nucleo as dw_nucleo  # noqa: E402
 from dw import preview as dw_preview  # noqa: E402
+from dw import registro as dw_registro  # noqa: E402
 import dev_worktree  # noqa: E402
+import gate_cola  # noqa: E402
 import inbox  # noqa: E402
 
 CANDADO_GLOBAL = True
@@ -45,6 +49,11 @@ class Base(unittest.TestCase):
              "base": "0" * 40, "gestion": str(self.gestion),
              "directory": self.directorio, "session": "ses-mar"}) + "\n",
             encoding="utf-8")
+        # La firma ahora encola: sin este doble, `encolar` suelta un drenador
+        # real que escribe en el temporal mientras el fixture lo retira.
+        despierta = patch.object(gate_cola, "_despertar", lambda g: None)
+        despierta.start()
+        self.addCleanup(despierta.stop)
 
     def _receipt(self, *, preview="__ausente__", linea=None):
         datos = {"id": PID, "project": str(self.project), "branch": f"dev/{PID}",
@@ -78,7 +87,7 @@ class AprobarConPreviewTest(Base):
                 patch.object(dw_preview, "register_preview",
                              wraps=dw_preview.register_preview) as registrar, \
                 patch.object(subprocess, "check_output",
-                             return_value=json.dumps({"status": "closed"})) as hijo, \
+                             side_effect=AssertionError("sin merge en línea")), \
                 patch.object(inbox, "send",
                              side_effect=lambda r, to, fr, txt: enviados.append((to, txt)) or "M-1"):
             fila = self._firmar(sin_preview=True)
@@ -90,8 +99,19 @@ class AprobarConPreviewTest(Base):
         self.assertFalse(datos["preview_current"])
         self.assertEqual(enviados, [])
         self.assertNotIn("aviso_preview", fila)
-        self.assertEqual(fila["merge_auto"]["estado"], "mergeado")
-        hijo.assert_called_once()
+        # MERGE-EN-COLA: la firma solo encola; el merge (antes `hijo`, el
+        # subproceso en línea) lo completa el worker sobre el mismo pedido.
+        pedido = gate_cola._leer(str(self.gestion))[0]
+        self.assertEqual(fila["merge_auto"]["estado"], "merge-encolado")
+        self.assertEqual(fila["merge_auto"]["gate_pedido"], pedido["id"])
+        # El recibo trae `linea`, así que el worker resuelve por línea y llama a
+        # `_mergear_linea` (no a `mergear`): ese es el doble que antes era `hijo`.
+        with patch.object(dw_cierre, "_mergear_linea", return_value={"status": "closed"}) as worker_linea, \
+                patch.object(dw_nucleo, "_entry", return_value={"id": PID, "linea": "linea-x"}), \
+                patch.object(dw_registro, "_pedidos_de_pr", return_value=[PID]):
+            estado = gate_cola._ejecutar(pedido)  # fase del worker, sin git real
+        self.assertEqual(estado[0], "ok")
+        worker_linea.assert_called_once()
 
     def test_sin_flag_el_aviso_de_olvido_sigue_saliendo_igual(self):
         recibo = self._receipt(linea="linea-x")
