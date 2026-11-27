@@ -54,6 +54,7 @@ class GatesTest(BaseMaquina):
         with mock.patch.object(umbrales, "gate_concurrencia_efectiva", return_value=3):
             foto = self.foto()
             texto = panel.render_global(foto, 120, PLANO)
+        self.assertIsNotNone(foto["maquina"].get("gates"))
         self.assertEqual(foto["maquina"]["gates"],
                          {"corriendo": 1, "tope": 3, "encolados": 3,
                           "mas_antiguo_min": 12.0, "alerta": True, "ciego": False})
@@ -68,7 +69,8 @@ class GatesTest(BaseMaquina):
         with mock.patch.object(umbrales, "gate_concurrencia_efectiva", return_value=3):
             foto = self.foto()
             texto = panel.render_global(foto, 120, PLANO)
-        gates = foto["maquina"]["gates"]
+        gates = foto["maquina"].get("gates")
+        self.assertIsNotNone(gates)
         self.assertEqual((gates["corriendo"], gates["encolados"],
                           gates["alerta"]), (0, 1, True))
         fila = self.fila(texto)
@@ -81,6 +83,7 @@ class GatesTest(BaseMaquina):
                 mock.patch.object(gate_cola, "_leer", side_effect=OSError("ilegible")):
             foto = self.foto()
             texto = panel.render_global(foto, 120, PLANO)
+        self.assertIsNotNone(foto["maquina"].get("gates"))
         self.assertTrue(foto["maquina"]["gates"]["ciego"])
         self.assertIn("CIEGO:gates", self.fila(texto))
         self.assertIn("MAQUINA", texto)

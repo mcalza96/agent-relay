@@ -107,7 +107,9 @@ class Base(unittest.TestCase):
     def lineas(self, estado=None):
         p = estado or pulso.Pulso(self.gestion, ahora=AHORA)
         p.foto()
-        return p.lineas()
+        metodo = getattr(p, "lineas", None)
+        self.assertTrue(callable(metodo))
+        return metodo()
 
     def por_pm(self, datos, ventana="hoy"):
         return {f["pm"]: f for f in datos[ventana]}

@@ -12,6 +12,7 @@ Sin sesión: dobles de archivo y reloj inyectado, sin git ni capturas.
 """
 import ast
 import datetime
+import inspect
 import json
 import os
 import sys
@@ -186,6 +187,7 @@ class TopeTest(Base):
 
     def test_pintada_usa_el_mismo_escritor_del_fondo(self):
         self.escribir([])
+        self.assertIn("medir", inspect.signature(panel.Panel.__init__).parameters)
         estado = panel.Panel(self.gestion, cada=2.0, ahora=AHORA, medir=True)
         estado.refresco()
         with open(registros.ruta(self.gestion, "costo-fondo"), encoding="utf-8") as f:
