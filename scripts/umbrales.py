@@ -1,18 +1,20 @@
 #!/usr/bin/env python3
 """Un solo archivo de umbrales por proyecto (UMBRALES-UNICO).
 
-Defaults globales aqui (`POR_DEFECTO`); cada proyecto puede ajustar los suyos
-con un parcial en `<gestion>/umbrales.json`. Lo leen los 3 `wake.py`
-(`adapters/*/wake.py`), las alertas del barrido (`reap_finished`,
+Defaults globales aqui (`POR_DEFECTO`); cada proyecto ajusta los suyos en la
+seccion `[topes]` de `.agent-relay/proyecto.toml`, que abre SOLO
+`dw/contrato.py` (enmienda 19:4x). El json de la gestion sigue vigente como
+parcial heredado, para no cambiar conducta fuera del cambio de fuente. Lo leen
+los 3 `wake.py` (`adapters/*/wake.py`), las alertas del barrido (`reap_finished`,
 bloqueos, `pr_watch`) y el gate de `dev_worktree` (`gate_tope_s`); las
 claves `dp_*` quedan reservadas para EJEC-DP
 (encolado: STOP 30 min solo al PO, 60 min tambien a claude, enjambre 10 min,
 atasco 15 min + 3 wakes), que las leera cuando se implemente.
 
-Solo stdlib. `leer()` nunca muta la cache: retorna una copia. Sin el archivo
-del proyecto rigen los defaults (movimiento puro: mismos valores que los
-literales anteriores). Un archivo invalido o ilegible no tumba a nadie:
-`leer()` avisa en voz alta por stderr y cae a los defaults.
+Solo stdlib. `leer()` nunca muta la cache: retorna una copia. Sin archivo rigen
+los defaults (movimiento puro: mismos valores que los literales anteriores).
+Un archivo invalido o ilegible no tumba a nadie: `leer()` avisa en voz alta por
+stderr y cae a los defaults.
 """
 from __future__ import annotations
 
@@ -22,7 +24,10 @@ import sys
 import time
 import tomllib
 
+from dw import contrato  # único lector de `.agent-relay/proyecto.toml`
+
 ARCHIVO = "umbrales.json"
+TABLA_TOPES = "topes"  # sección del config único; la abre contrato, no este módulo
 
 # Segundos por minuto, ms por segundo y por minuto, minutos por hora: las
 # conversiones de unidad tambien viven aqui para que ningun lector necesite
@@ -33,12 +38,6 @@ MS_POR_SEG = 1000
 # ajustable: vive fuera de POR_DEFECTO y ningun proyecto lo sobrescribe.
 MS_POR_MIN = 60_000
 MIN_POR_HORA = 60
-
-# Intervalo del barrido del núcleo (TOPES-CONFIG, decisión del dueño): el plist
-# instalado ya corre a 120 s y el job launchd deriva su StartInterval de aquí.
-# Vive como constante del archivo único, no como clave de POR_DEFECTO: es un
-# tope de cadencia del job, no un umbral que un proyecto pueda sobrescribir.
-barrido_intervalo_s = 120
 
 # BARRIDO-MAQUINA (decision del dueno 2026-11-24, "hazlo con tus recomendaciones";
 # P y minimo aprobados por el dueno 2026-11-26 05:3x): presupuesto `P` de una
@@ -145,7 +144,17 @@ POR_DEFECTO: dict[str, float] = {
     # mientras corre una suite y tope de huella del grupo (MB) para killpg.
     "vigia_intervalo_s": 5,
     "vigia_huella_mb": 2048,
+    # PULSO-RELOJES (enmienda 19:4x): los dos relojes se registran AQUI, no como
+    # literales sueltos. El plist instalado ya corre a 120 s y el barrido usa
+    # 300 s para no reactivar marcas recientes; ningun valor cambia respecto
+    # a los literales que reemplazan.
+    "barrido_intervalo_s": 120,
+    "kick_intervalo_s": 300,
 }
+
+# Alias derivados: el valor vive solo en POR_DEFECTO; los lectores que ya usan
+# `umbrales.barrido_intervalo_s` siguen funcionando sin cambiar conducta.
+barrido_intervalo_s = POR_DEFECTO["barrido_intervalo_s"]
 
 # GATE-COLA (disposicion 2 del dueno 2026-11-24, M-4005): 2 suites del gate
 # a la vez en la cola visible. Fuera de POR_DEFECTO por el mismo candado que
@@ -379,37 +388,75 @@ def _validar(datos, path: str) -> dict:
     return datos
 
 
-def leer(origen: str | None = None) -> dict:
-    """Umbrales efectivos: defaults + parcial del proyecto (copia fresca).
-
-    Nunca lanza: sin archivo rigen los defaults en silencio (es el estado
-    documentado); un archivo invalido o ilegible avisa en voz alta por
-    stderr (con marca `[bloqueo]`, para que llegue al PO) y tambien cae a
-    los defaults, para que un json roto no tumbe los wakes en segundo plano.
-    """
-    path = ruta(origen)
-    if path is None:
-        return dict(POR_DEFECTO)
+def _aviso(ruta: str, motivo: str) -> None:
     try:
-        mtime = os.path.getmtime(path)
+        print(f"[bloqueo] {ruta}: {motivo}; rigen los defaults", file=sys.stderr)
     except OSError:
-        return dict(POR_DEFECTO)
-    cached = _CACHE.get(path)
-    if cached is not None and cached[0] == mtime:
-        return dict(cached[1])
-    try:
-        with open(path, encoding="utf-8") as f:
-            datos = _validar(json.load(f), path)
-    except (OSError, ValueError) as exc:
-        try:
-            print(f"[bloqueo] {path}: umbrales invalidos ({exc}); "
-                  f"rigen los defaults", file=sys.stderr)
-        except OSError:
-            pass
-        return dict(POR_DEFECTO)
+        pass
+
+
+def _repo_de(origen: str | None) -> str | None:
+    """Directorio del proyecto cuya config consulta `contrato.leer`.
+
+    Sube desde `origen` (repo, gestion o buzon) hasta encontrar la config que
+    decide `contrato.ruta`. Solo comprueba existencia: ningun modulo abre el
+    toml fuera de `contrato.py`.
+    """
+    if origen is None:
+        return None
+    o = os.path.abspath(origen)
+    nivel = os.path.dirname(o) if os.path.isfile(o) else o
+    for _ in range(6):
+        if contrato.ruta(nivel) is not None:
+            return nivel
+        superior = os.path.dirname(nivel)
+        if superior == nivel:
+            break
+        nivel = superior
+    return None
+
+
+def leer(origen: str | None = None) -> dict:
+    """Umbrales efectivos: defaults + parcial heredado + `[topes]` del config.
+
+    Nunca lanza: sin archivo rigen los defaults en silencio; un archivo invalido
+    o ilegible avisa en voz alta por stderr (marca `[bloqueo]`) y cae a los
+    defaults, para que un config roto no tumbe los wakes en segundo plano.
+    El toml lo abre solo `dw.contrato.leer`; aqui se valida su tabla `[topes]`.
+    """
     merged = dict(POR_DEFECTO)
-    merged.update(datos)
-    _CACHE[path] = (mtime, merged)
+    # Parcial heredado: sigue vigente para no cambiar conducta fuera del cambio
+    # de fuente. El toml manda si ambos definen la misma clave.
+    path = ruta(origen)
+    if path is not None:
+        try:
+            mtime = os.path.getmtime(path)
+            cached = _CACHE.get(path)
+            if cached is not None and cached[0] == mtime:
+                merged.update(cached[1])
+            else:
+                with open(path, encoding="utf-8") as f:
+                    datos = _validar(json.load(f), path)
+                merged.update(datos)
+                _CACHE[path] = (mtime, datos)
+        except (OSError, ValueError) as exc:
+            _aviso(path, f"umbrales invalidos ({exc})")
+    # Fuente nueva: `[topes]` de `.agent-relay/proyecto.toml`, leida por
+    # contrato.leer (unico modulo que abre el toml).
+    repo = _repo_de(origen)
+    if repo is not None:
+        cfg = contrato.leer(repo)
+        topes = cfg.get(TABLA_TOPES) if isinstance(cfg, dict) else None
+        if topes is not None:
+            if not isinstance(topes, dict):
+                _aviso(contrato.RUTA_CONFIG, "[topes] debe ser una tabla")
+            else:
+                try:
+                    datos = _validar(topes, contrato.RUTA_CONFIG)
+                except ValueError as exc:
+                    _aviso(contrato.RUTA_CONFIG, f"topes invalidos ({exc})")
+                else:
+                    merged.update(datos)
     return dict(merged)
 
 
