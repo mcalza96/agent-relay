@@ -10,7 +10,6 @@ import os
 import sys
 import time
 
-import alarma_fondo
 import carga
 import estilo
 import firmas
@@ -111,7 +110,6 @@ class Panel:
         # Enriquecimiento de vista: `pulso.foto()` conserva su esquema.
         foto["tokens"] = self.estado.tokens()
         foto["ahora"]["en_curso"] = self.estado.en_curso()
-        alarma_fondo.enriquecer(foto, self.casa, self.estado.ahora_ts)
         cpu = round(_cpu_ms() - cpu_antes, 3)
         self.n += 1
         if self.arranque_ms is None:
@@ -152,7 +150,6 @@ class PanelMaquina:
         detalles = []
         for nombre, gestion, estado in self.pulsos:
             foto = estado.foto()
-            alarma_fondo.enriquecer(foto, self.casa, self.t)
             detalles.append({"nombre": nombre, "gestion": gestion, "foto": foto, "tokens": estado.tokens()})
         cpu = round(_cpu_ms() - cpu_antes, 3)
         self.n += 1
@@ -445,9 +442,6 @@ def _bloque_fondo(foto, modo=None) -> list[str]:
                        _celda(foto, "costo-fondo", uno["cpu"]["total"], "1h", _ms),
                        _celda(foto, "costo-fondo", hoy["cpu"]["total"], "hoy", _ms),
                        modo=modo))
-    marca = foto.get("ultima_pasada")
-    if isinstance(marca, dict) and isinstance(marca.get("edad_s"), (int, float)):
-        filas.append({"titulo": estilo.pintar(f"última pasada hace {_dur(marca['edad_s'])}", atenuado=True, modo=modo)})
     return _tabla(filas, modo)
 
 

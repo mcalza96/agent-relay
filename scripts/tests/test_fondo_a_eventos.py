@@ -29,7 +29,18 @@ Parte 5, el dev lo vigila su drenador (REAP-FUERA 1-2, decisiones (a)-(c)):
     pendiente sin esperarlo; siempre termina con el tick suelto.
 15. `lanzar.py` sincroniza STATUS antes del tick; un fallo no lo frena.
 16. Estático: la pasada del reap ya no corta turnos ni avisa busy largo.
+
+Parte 6, el fondo reconcilia una vez y sale (decisión (d)):
+17. El plist del job tiene `RunAtLoad` y ningún `StartInterval`.
+18. `barrer_fondo`: una fase 1 y un drenado, en orden y sin hilo; el fallo de
+    uno no tumba al otro.
+19. `barrer` es exclusivo por buzón (flock): con el candado tomado no barre;
+    el tick por evento y el reap no consultan a ningún líder.
+20. Estático: sin `barrido_lider`, sin `alarma_fondo` ni `ultima_pasada`.
 """
+import io
+import plistlib
+from contextlib import redirect_stdout
 import glob
 import inspect
 import os
@@ -45,6 +56,7 @@ import despertar  # noqa: E402
 import dev_worktree  # noqa: E402
 import drenador_dev  # noqa: E402
 import harness as puerto  # noqa: E402
+import gate_cola  # noqa: E402
 import gestion  # noqa: E402
 import inbox  # noqa: E402
 import lanzar  # noqa: E402
@@ -55,6 +67,9 @@ import umbrales  # noqa: E402
 import vigilar  # noqa: E402
 from dw import aprobaciones as dw_aprobaciones  # noqa: E402
 from dw import cierre as dw_cierre  # noqa: E402
+
+sys.path.insert(0, os.path.join(HERE, "../../adapters/opencode"))
+import wake  # noqa: E402
 
 RAIZ = os.path.dirname(os.path.dirname(HERE))
 CANDADO_GLOBAL = True  # recorre scripts/ y adapters/
@@ -359,6 +374,73 @@ class ReapSinCorteTest(unittest.TestCase):
             self.assertFalse(hasattr(vigilar, nombre), nombre)
         fuente = inspect.getsource(vigilar.ciclo)
         self.assertNotIn("interrumpir", fuente)
+
+
+class FondoUnaVezTest(Base):
+    def test_el_plist_reconcilia_al_cargar_sin_reloj(self):
+        datos = plistlib.loads(proyectos.texto_plist_fondo(
+            python="/usr/bin/python3", casa=self.root).encode("utf-8"))
+        self.assertTrue(datos["RunAtLoad"])
+        self.assertNotIn("StartInterval", datos)
+        self.assertEqual(datos["ProgramArguments"][-1], "--fondo")
+
+    def _fondo(self, barrer=None, drenar=None):
+        orden = []
+        with mock.patch.dict(os.environ, {"AGENT_RELAY_DIR": self.root}), \
+             mock.patch.object(barrido, "_pasada_barrido_fondo",
+                               side_effect=barrer or (lambda casa: orden.append("fase 1") or ["ok"])), \
+             mock.patch.object(gate_cola, "drenar",
+                               side_effect=drenar or (lambda g: orden.append("gate") or ["G-1"])):
+            return orden, barrido.barrer_fondo()
+
+    def test_una_fase_1_y_un_drenado_en_orden(self):
+        orden, salidas = self._fondo()
+        self.assertEqual(orden, ["fase 1", "gate"])
+        self.assertEqual(salidas, ["ok", "gate: 1 drenados"])
+
+    def test_un_fallo_no_tumba_al_otro(self):
+        _, salidas = self._fondo(barrer=RuntimeError("barrido roto"))
+        self.assertEqual(salidas[0], "fase 1: error (barrido roto)")
+        self.assertTrue(salidas[-1].startswith("gate: "))
+        _, salidas = self._fondo(drenar=RuntimeError("gate roto"))
+        self.assertEqual(salidas, ["ok", "gate: error (gate roto)"])
+
+    def test_barrer_es_exclusivo_por_buzon(self):
+        repo = os.path.join(self.root, "app")
+        os.makedirs(os.path.join(repo, ".git"))
+        os.makedirs(os.path.join(repo, "inbox"))
+        root = os.path.join(repo, "inbox")
+        with mock.patch.object(barrido, "_barrer", return_value=["barrió"]) as trabajo:
+            with barrido._exclusivo(root) as mio:
+                self.assertTrue(mio)
+                self.assertEqual(barrido.barrer(repo), ["otro barrido en curso, se omite este"])
+            trabajo.assert_not_called()
+            self.assertEqual(barrido.barrer(repo), ["barrió"])
+
+    def test_lanzar_y_reap_trabajan_sin_lider(self):
+        with mock.patch.object(lanzar, "try_launch_one", return_value=None) as trabajo, \
+             mock.patch.object(status, "sincronizar"), redirect_stdout(io.StringIO()):
+            self.assertEqual(lanzar.main([self.root]), 0)
+        trabajo.assert_called_once()
+        repo = os.path.join(self.root, "app")
+        os.makedirs(os.path.join(repo, ".git"))
+        os.makedirs(os.path.join(repo, "inbox"))
+        with mock.patch.object(wake.vigilar, "ciclo", return_value=None) as ciclo, \
+             redirect_stdout(io.StringIO()):
+            self.assertEqual(wake.main(["--reap", repo]), 0)
+        ciclo.assert_called_once()
+
+    def test_sin_lider_ni_alarma_del_fondo(self):
+        for modulo in ("barrido_lider.py", "alarma_fondo.py"):
+            self.assertFalse(os.path.exists(os.path.join(RAIZ, "scripts", modulo)), modulo)
+        fuentes = [f for patron in ("scripts/*.py", "adapters/**/*.py")
+                   for f in glob.glob(os.path.join(RAIZ, patron), recursive=True)]
+        for f in fuentes:
+            with open(f, encoding="utf-8") as fh:
+                texto = fh.read()
+            for prohibido in ("barrido_lider", "ultima_pasada", "alarma_fondo", "StartInterval"):
+                self.assertFalse(prohibido in texto, f"{f}: {prohibido}")
+        self.assertNotIn("threading", inspect.getsource(barrido.barrer_fondo))
 
 
 if __name__ == "__main__":
