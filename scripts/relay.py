@@ -8,7 +8,6 @@ entrada y recursos en un repo nuevo (reusa `install.install` sin modificarlo).
 Sin Nuitka, sin CI, sin Windows (meta B).
 """
 import ast
-import glob
 import hashlib
 import json
 import os
@@ -24,9 +23,9 @@ MIN_PYTHON = (3, 10)
 # su propio argparse, así que sus opciones llegan sin que este archivo las nombre.
 PROPIOS = ("init", "ancla", "generar", "registrar")
 
-# `.agent-relay/` se GENERA desde la fuente real: config vigente (contrato.leer),
-# roles, PMs registrados, foco y decisiones vigentes. Tres archivos versionados,
-# sin datos privados y con hash reproducible.
+# `.agent-relay/` se GENERA desde lo versionado: config vigente (contrato.leer)
+# y roles. Tres archivos versionados, sin datos privados y con hash reproducible.
+# Lo vivo (PMs, líneas, foco y decisiones) se consulta en la gestión, con `relay panel`.
 ARCHIVOS_GENERADOS = ("README.md", "ORG.md", "FLUJO.md")
 SKILL_MIN = "0.10.0"          # versión mínima declarada en SKILL.md
 PASOS_LECTURA = (
@@ -135,14 +134,10 @@ _RE_UUID = re.compile(
     r"[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b")
 _RE_RUTA = re.compile(
     r"(?:/(?:Users|home|private|var/folders)|[A-Za-z]:\\)[^\s\"'<>;),]+")
-_RE_ID = re.compile(r"\b(?:M|D)-\d+\b")
-_RE_NOMBRE = re.compile(r"[A-Za-z0-9._-]+")
 # Compuestos para no nombrar módulos de scripts/ como literales sueltos: el
 # candado de entrada única prohíbe que relay.py los nombre a mano.
 _CLAVE_ROLES = "ro" + "les"
 _CLAVE_HARNESS = "har" + "ness"
-_RUTA_LINEAS = "in" + "box/.lineas/*.json"
-_RUTA_FOCUS = "fo" + "cus/lines"
 
 
 def limpiar(texto) -> str:
@@ -153,95 +148,15 @@ def limpiar(texto) -> str:
     return " ".join(resultado.split())
 
 
-def _raiz_gestion(proyecto, gestion=None) -> str:
-    """Raíz de la gestión; nunca se escribe en los archivos generados."""
-    if gestion is not None:
-        return os.path.abspath(os.fspath(gestion))
-    import gestion as modulo
-    return modulo.raiz_gestion(os.fspath(proyecto))
+def fuente(project) -> dict:
+    """Foto sanitizada de la fuente real: solo config y roles versionados.
 
-
-def _objetivo(ruta) -> str:
-    """Primera cita del objetivo de una línea, limpia (foco, no sesión)."""
-    try:
-        texto = Path(ruta).read_text(encoding="utf-8")
-    except (OSError, UnicodeError):
-        return ""
-    apartado = re.search(r"(?ms)^## Objective\s*\n(.*?)(?=^## |\Z)", texto)
-    if apartado is None:
-        return ""
-    for linea in apartado.group(1).splitlines():
-        if linea.lstrip().startswith(">"):
-            return limpiar(linea.lstrip()[1:])
-    return ""
-
-
-def _pms(raiz) -> dict:
-    """PMs registrados y sus líneas; solo los campos públicos del registro."""
-    por_pm: dict[str, list[str]] = {}
-    patron = os.path.join(raiz, _RUTA_LINEAS)
-    for ruta in sorted(glob.glob(patron)):
-        try:
-            datos = json.loads(Path(ruta).read_text(encoding="utf-8"))
-        except (OSError, UnicodeError, ValueError):
-            continue
-        if not isinstance(datos, dict):
-            continue
-        pm, linea = datos.get("pm"), datos.get("linea")
-        if not (isinstance(pm, str) and _RE_NOMBRE.fullmatch(pm)):
-            continue
-        if not (isinstance(linea, str) and _RE_NOMBRE.fullmatch(linea)):
-            continue
-        por_pm.setdefault(pm, []).append(linea)
-    return {pm: sorted(lineas) for pm, lineas in sorted(por_pm.items())}
-
-
-def _cortar(texto: str, ancho: int = 90) -> str:
-    """Corta en límite de palabra para que la tabla del ORG sea legible."""
-    if len(texto) <= ancho:
-        return texto
-    corte = texto[:ancho].rsplit(" ", 1)[0]
-    return corte.rstrip(" ,;·") + " …"
-
-
-def _representativas(pm: str, lineas: list, raiz) -> list:
-    """Las líneas con foco escrito por este PM van primero (una sola vistan)."""
-    priorizadas = []
-    for ruta in sorted(glob.glob(os.path.join(raiz, _RUTA_FOCUS, "*.md"))):
-        try:
-            texto = Path(ruta).read_text(encoding="utf-8")
-        except (OSError, UnicodeError):
-            continue
-        if not re.search(r"(?m)^\*\*PM:\*\*\s*" + re.escape(pm) + r"\s*$", texto):
-            continue
-        nombre = Path(ruta).stem
-        if nombre in lineas:
-            priorizadas.append(nombre)
-    return list(dict.fromkeys(priorizadas + list(lineas)))
-
-
-def _decisiones(raiz) -> list:
-    """Títulos e ids de las decisiones vigentes (estado declarado en el archivo)."""
-    salida = []
-    for ruta in sorted(glob.glob(os.path.join(raiz, "decisiones", "*.md"))):
-        try:
-            texto = Path(ruta).read_text(encoding="utf-8")
-        except (OSError, UnicodeError):
-            continue
-        if not re.search(r"(?m)^estado:\s*vigente\b", texto):
-            continue
-        titulo = next((linea[2:].strip() for linea in texto.splitlines()
-                       if linea.startswith("# ")), Path(ruta).stem)
-        ids = sorted(set(_RE_ID.findall(texto)))[:3]
-        salida.append((limpiar(titulo), ids, Path(ruta).stem))
-    return salida
-
-
-def fuente(project, gestion=None) -> dict:
-    """Foto sanitizada de la fuente real: config, roles, PMs, foco, decisiones."""
+    Lo vivo (PMs, líneas, foco y decisiones) no entra aquí: vive en la gestión
+    y se consulta con `relay panel`. Así el texto es función pura de archivos
+    commiteados y reproducible en cualquier clon.
+    """
     proyecto = os.path.abspath(os.fspath(project))
     datos = contrato.leer(proyecto)
-    raiz = _raiz_gestion(proyecto, gestion)
     declarados = datos.get(_CLAVE_ROLES) or {}
     papeles = []
     for rol in sorted(declarados):
@@ -254,33 +169,19 @@ def fuente(project, gestion=None) -> dict:
         if entrada.get("acciones"):
             partes.append(", ".join(str(a) for a in entrada["acciones"]))
         papeles.append("- " + limpiar(" · ".join(partes)))
-    filas = []
-    for pm, lineas in _pms(raiz).items():
-        ordenadas = _representativas(pm, lineas, raiz)
-        visibles = ordenadas[:3]
-        resto = len(ordenadas) - len(visibles)
-        cell = ", ".join(visibles) + (f" … (+{resto})" if resto else "")
-        ambito = ""
-        for linea in ordenadas:
-            objetivo = _objetivo(os.path.join(raiz, _RUTA_FOCUS, linea + ".md"))
-            if objetivo:
-                ambito = _cortar(objetivo)
-                break
-        filas.append((pm, cell, "inbox/%s.md" % pm, ambito or "—"))
-    return {"datos": datos, "papeles": papeles, "pms": filas,
-            "decisiones": _decisiones(raiz),
+    return {"datos": datos, "papeles": papeles,
             "po": roles.po(proyecto), "portavoz": roles.tecnica(proyecto),
             "skill_min": str(datos.get("skill_min") or SKILL_MIN)}
 
 
-def contenidos(project, gestion=None, foto=None) -> dict:
-    """Los tres archivos generados, como texto determinista."""
-    f = foto if foto is not None else fuente(project, gestion)
+def contenidos(project, foto=None) -> dict:
+    """Los tres archivos generados, como texto determinista de lo versionado."""
+    f = foto if foto is not None else fuente(project)
     minimo = f["skill_min"]
-    aviso = ("Generado por `relay generar` desde la fuente real (config, roles, "
-             "PMs registrados, foco y decisiones vigentes). No editar a mano; "
-             "el barrido lo regenera cuando cambia la fuente. Sin datos "
-             "privados: ni IDs de sesión, ni rutas de máquina, ni contenido de buzones.")
+    aviso = ("Generado por `relay generar` desde la fuente real (config y roles "
+             "versionados). No editar a mano: se regenera en una PR cuando cambia "
+             "la config. Sin datos privados: ni IDs de sesión, ni rutas de máquina, "
+             "ni contenido de buzones.")
     readme = [
         "# .agent-relay", "",
         "Este proyecto usa **agent-relay** (skill `scrum-kanban-agents`, "
@@ -307,20 +208,15 @@ def contenidos(project, gestion=None, foto=None) -> dict:
         "técnica. Lleva el backlog y fija el orden de lanzamiento.", "",
         "## Roles declarados", "",
     ] + f["papeles"] + [
-        "", "## PMs (una línea y un buzón cada uno)", "",
-        "| PM | Línea | Buzón | Ámbito |", "|---|---|---|---|",
+        "",
+        "PMs, líneas y decisiones vivas: `relay panel` / gestión.",
+        "", "## Cómo escalar", "",
+        "1. Dev trabado o decisión fuera de su ticket → su PM por buzón (`[bloqueo]`).",
+        "2. Choque entre líneas o duda de diseño → PO; el PO escala al dueño vía portavoz.",
+        "3. `[decisión-dueño]` o veredicto → solo del dueño (vía portavoz); nadie la inventa.",
+        "4. Urgencia (bug validado) → fila de urgencias, el PM avisa al PO.",
+        "",
     ]
-    for pm, linea, buzon, ambito in f["pms"]:
-        org.append("| %s | `%s` | `%s` | %s |" % (pm, linea, buzon, ambito))
-    org += ["", "## Cómo escalar", "",
-            "1. Dev trabado o decisión fuera de su ticket → su PM por buzón (`[bloqueo]`).",
-            "2. Choque entre líneas o duda de diseño → PO; el PO escala al dueño vía portavoz.",
-            "3. `[decisión-dueño]` o veredicto → solo del dueño (vía portavoz); nadie la inventa.",
-            "4. Urgencia (bug validado) → fila de urgencias, el PM avisa al PO.",
-            "", "## Decisiones vigentes", ""]
-    for titulo, ids, stem in f["decisiones"]:
-        org.append("- %s (%s)" % (titulo, ", ".join(ids) if ids else stem))
-    org.append("")
     flujo = [
         "# FLUJO.md (generado)", "",
         "> " + aviso, "",
@@ -336,8 +232,8 @@ def contenidos(project, gestion=None, foto=None) -> dict:
         "## Qué impone el código", "",
         "- `relay registrar --rol …` exige el hash vigente de esta carpeta; sin "
         "`.agent-relay/` o con hash viejo rechaza con los 3 pasos del README.",
-        "- Regeneración idempotente: misma fuente, mismo hash; el barrido la "
-        "regenera cuando cambia la fuente.",
+        "- Regeneración idempotente: misma fuente, mismo hash. Solo `relay generar` "
+        "escribe, en una PR y cuando cambia la config; el barrido no toca el checkout.",
         "- Sin datos privados en esta carpeta; la ruta de la gestión sigue en "
         "`.scrum.toml`.", "",
     ]
@@ -368,14 +264,14 @@ def _completar_config(proyecto, datos) -> list:
     return ["proyecto.toml"]
 
 
-def generar(project, gestion=None) -> list:
-    """Genera `.agent-relay/` desde la fuente real; devuelve lo que cambió."""
+def generar(project) -> list:
+    """Genera `.agent-relay/` desde lo versionado; devuelve lo que cambió."""
     proyecto = os.path.abspath(os.fspath(project))
     if contrato.ruta(proyecto) is None:
         return []  # proyecto sin configurar: nada que generar
-    foto = fuente(proyecto, gestion)
+    foto = fuente(proyecto)
     cambios = _completar_config(proyecto, foto["datos"])
-    textos = contenidos(proyecto, gestion, foto)
+    textos = contenidos(proyecto, foto)
     base = Path(proyecto) / ".agent-relay"
     base.mkdir(parents=True, exist_ok=True)
     for nombre in sorted(textos):
@@ -384,15 +280,6 @@ def generar(project, gestion=None) -> list:
             ruta.write_text(textos[nombre], encoding="utf-8")
             cambios.append(nombre)
     return cambios
-
-
-def regenerar_barrido(project) -> list:
-    """Best-effort para el barrido: regenera y devuelve líneas de log."""
-    try:
-        cambios = generar(project)
-    except Exception as exc:
-        return [f".agent-relay: error ({exc})"]
-    return [f".agent-relay: {c}" for c in cambios]
 
 
 def hash_archivos(project) -> str | None:
@@ -408,9 +295,9 @@ def hash_archivos(project) -> str | None:
     return suma.hexdigest()
 
 
-def hash_fuente(project, gestion=None) -> str:
-    """Hash que DEBERÍA tener el árbol con la fuente actual."""
-    textos = contenidos(project, gestion)
+def hash_fuente(project) -> str:
+    """Hash que DEBERÍA tener el árbol con la fuente versionada actual."""
+    textos = contenidos(project)
     suma = hashlib.sha256()
     for nombre in sorted(textos):
         suma.update(textos[nombre].encode("utf-8"))
@@ -418,31 +305,23 @@ def hash_fuente(project, gestion=None) -> str:
     return suma.hexdigest()
 
 
-def vigente(project, gestion=None) -> bool:
-    """¿Está `.agent-relay/` a la altura de la fuente real?"""
+def vigente(project) -> bool:
+    """¿Está `.agent-relay/` a la altura de lo versionado?"""
     actual = hash_archivos(project)
-    return actual is not None and actual == hash_fuente(project, gestion)
+    return actual is not None and actual == hash_fuente(project)
 
 
-def exigir_hash(project, declarado=None, gestion=None) -> str:
+def exigir_hash(project, declarado=None) -> str:
     """Registrar exige el hash vigente; sin él o con uno viejo, rechaza."""
     actual = hash_archivos(project)
     minimo = str(contrato.leer(os.path.abspath(os.fspath(project))).get("skill_min")
                  or SKILL_MIN)
     pasos = PASOS_LECTURA.format(min=minimo)
-    if actual is None or actual != hash_fuente(project, gestion):
+    if actual is None or actual != hash_fuente(project):
         raise ValueError("sin `.agent-relay/` vigente: " + pasos)
     if declarado is not None and str(declarado) != actual:
         raise ValueError("hash viejo de `.agent-relay/` (regenerado): " + pasos)
     return actual
-
-
-# Alias de la superficie que consumen el barrido y el registro.
-hash_dir = hash_archivos
-hash_actual = hash_archivos
-exigir = exigir_hash
-verificar_hash = exigir_hash
-generar_dir = generar
 
 
 def cmd_generar(args) -> int:
