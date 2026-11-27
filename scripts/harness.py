@@ -237,8 +237,8 @@ def exigir(capacidades, capacidad: str, primitiva: str) -> None:
 class Harness:
     """Base del contrato: cada primitiva exige su capacidad.
 
-    Un adapter real hereda y ejecuta contra su harness; el falso
-    (`adapters/falso/harness.py`) lo hace en memoria con TODAS.
+    Un adapter real hereda y ejecuta contra su harness; el doble
+    (`adapters/ficticio/harness.py`) lo hace en memoria con TODAS.
     `root` es la carpeta del buzon; `capacidades` permite a los tests
     ejercer un adapter parcial (lo no declarado falla como no soportado).
     """
@@ -671,40 +671,39 @@ def _primitivas(fuente, constantes):
 
 
 def exigir_capacidades_nuevas(base_source, head_source, adapter_sources,
-                              base_adapter_sources=None):
+                              base_adapter_sources=None, renombres=None):
     """Compuerta D-41: toda capacidad AGREGADA o MODIFICADA queda completa.
     Compara constantes del puerto, firma de los adapters y primitivas; las
     brechas iguales en base y head no bloquean, un `pendiente` afectado sí.
+    `renombres` ({nuevo: viejo}) reusa la firma base del viejo para el nuevo.
     """
     base_v, head_v = _constantes_de(base_source), _constantes_de(head_source)
     nuevas = _conocidas_de(head_source) - _conocidas_de(base_source)
-    modificadas = {v for k, v in head_v.items()
-                   if k in base_v and base_v[k] != v}
+    modificadas = {v for k, v in head_v.items() if k in base_v and base_v[k] != v}
     base_adapter_sources = base_adapter_sources or {}
-    for adapter in set(adapter_sources) | set(base_adapter_sources):
-        antes = _firma_adapter(base_adapter_sources.get(adapter, ""), base_v)
-        despues = _firma_adapter(adapter_sources.get(adapter, ""), head_v)
-        modificadas |= {valor for valor in despues
-                        if valor in nuevas or antes.get(valor) != despues[valor]}
+    renombres = {n: v for n, v in (renombres or {}).items()
+                 if n in adapter_sources and n not in base_adapter_sources
+                 and v in base_adapter_sources and v not in adapter_sources}
+    firmas = {a: _firma_adapter(f, head_v) for a, f in adapter_sources.items()}
+    for adapter in (set(firmas) | set(base_adapter_sources)) - set(renombres.values()):
+        antes = _firma_adapter(base_adapter_sources.get(renombres.get(adapter, adapter), ""), base_v)
+        modificadas |= {v for v in firmas.get(adapter, ()) if antes.get(v) != firmas[adapter][v]}
     # Una primitiva agregada, quitada o con firma cambiada modifica su
     # capacidad aunque la declaración del adapter no haya cambiado.
     bp, hp = _primitivas(base_source, base_v), _primitivas(head_source, head_v)
-    con_firmas = "PRIMITIVAS" in base_source and "PRIMITIVAS" in head_source
-    for cap in set(bp) | set(hp):
-        if cap not in bp or cap not in hp or (
-                bp[cap] != hp[cap] if con_firmas else
-                {f.split("(")[0] for f in bp[cap]} != {f.split("(")[0] for f in hp[cap]}):
-            modificadas.add(cap)
+    if "PRIMITIVAS" not in base_source or "PRIMITIVAS" not in head_source:
+        bp = {c: {f.split("(")[0] for f in fs} for c, fs in bp.items()}
+        hp = {c: {f.split("(")[0] for f in fs} for c, fs in hp.items()}
+    modificadas |= {c for c in set(bp) | set(hp)
+                    if c not in bp or c not in hp or bp[c] != hp[c]}
     afectadas = nuevas | modificadas
-    if not afectadas:
-        return
-    faltantes = [(a, [v for v in sorted(afectadas)
-                      if _firma_adapter(f, head_v).get(v, (None,))[0]
-                      not in ("verificado", "no-soporta")])
-                 for a, f in sorted(adapter_sources.items())]
-    if any(vs for _a, vs in faltantes):
+    faltantes = [f"{a}: {', '.join(vs)}" for a in sorted(firmas)
+                 if (vs := [v for v in sorted(afectadas)
+                            if firmas[a].get(v, (None,))[0]
+                            not in ("verificado", "no-soporta")])]
+    if faltantes:
         raise ValueError("capacidades nuevas o modificadas sin declarar completa: "
-                         + "; ".join(f"{a}: {', '.join(vs)}" for a, vs in faltantes if vs))
+                         + "; ".join(faltantes))
 
 def sesion_actual(dir_adapters=None):
     """(harness, id) de la sesión que corre este proceso, o None.

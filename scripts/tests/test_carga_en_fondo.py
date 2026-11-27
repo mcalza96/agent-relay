@@ -1,13 +1,14 @@
-"""CARGA-EN-FONDO: la carga la registra el fondo y el panel no muestra un dato viejo como actual.
+"""CARGA-EN-FONDO (enmienda 2026-11-27): el panel mide la máquina al mostrarla.
 
-2026-11-26 19:56: el panel mostraba carga 22,2 (fila de las 16:59) con la carga
-real en 6,7. El único productor era `lanzar.main` (camino del plugin) y el
-plugin dejó de lanzar al reiniciarse el servicio.
+La carga en vivo sale de `carga.maquina()` (`getloadavg` y memoria), nunca de
+`carga.jsonl`. La historia solo se escribe en un evento que ya ocurre (un
+lanzamiento), jamás en la pasada del fondo ni en el tick líder.
 
 Candados:
-1. Una fila de carga más vieja que CARGA_VIGENCIA_S sale CIEGO, no como «ahora».
-2. Una fila reciente sí cuenta.
-3. El fondo (`barrido.py`) es el único productor: `lanzar.py` no registra carga.
+1. Con `carga.jsonl` vacío o con una fila de hace 5 h, el panel muestra la
+   carga real del momento (`getloadavg` falso en el test).
+2. Ni la pasada del fondo ni el tick líder escriben en `carga.jsonl`.
+3. Un lanzamiento escribe una fila (se conserva la historia).
 """
 import ast
 import datetime
@@ -17,43 +18,98 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 SCRIPTS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPTS))
+import carga  # noqa: E402
+import lanzar  # noqa: E402
+import panel  # noqa: E402
 import pulso  # noqa: E402
+import status  # noqa: E402
 
 TZ = datetime.timezone(datetime.timedelta(hours=-3))
 AHORA = datetime.datetime(2026, 11, 26, 19, 56, tzinfo=TZ)
+CARGA_REAL = 6.69
 
 
 class CargaEnFondoTest(unittest.TestCase):
-    def foto_con_fila(self, hace_s):
-        with tempfile.TemporaryDirectory() as g:
-            os.makedirs(os.path.join(g, ".sesiones"))
-            ts = (AHORA - datetime.timedelta(seconds=hace_s)).isoformat()
-            with open(os.path.join(g, ".sesiones", "carga.jsonl"), "w", encoding="utf-8") as f:
-                f.write(json.dumps({"ts": ts, "carga_1m": 22.2, "suites": 1, "ncpu": 10}) + "\n")
-            estado = pulso.Pulso(g, ahora=AHORA)
-            return estado.foto()["ahora"]["carga"], estado.ultima_carga()
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.gestion = os.path.join(self.tmp.name, "gestion")
+        self.root = os.path.join(self.gestion, "inbox")
+        os.makedirs(self.root)
+        os.makedirs(os.path.join(self.gestion, ".sesiones"))
+        # Dobles: ni un `ps`/`sysctl` real ni un `sleep`.
+        for parche in (
+            mock.patch.object(carga.os, "getloadavg",
+                              return_value=(CARGA_REAL, 6.7, 6.6)),
+            mock.patch.object(carga, "_memoria",
+                              return_value={"mem_total_mb": 16000.0,
+                                            "mem_libre_mb": 1000.0,
+                                            "mem_recuperable_mb": 500.0}),
+            mock.patch.object(carga, "_top", return_value=[]),
+        ):
+            parche.start()
+            self.addCleanup(parche.stop)
+        carga._top_memo[:] = [None, None]
 
-    def test_fila_vieja_sale_ciega(self):
-        ahora, ultima = self.foto_con_fila(pulso.CARGA_VIGENCIA_S + 60)
-        self.assertIsNone(ahora["carga_1m"])
-        self.assertFalse(ultima["cubierto"])
+    def escribe_fila_vieja(self, hace_s):
+        ts = (AHORA - datetime.timedelta(seconds=hace_s)).isoformat()
+        with open(carga.ruta(self.root), "w", encoding="utf-8") as f:
+            f.write(json.dumps({"ts": ts, "carga_1m": 22.2,
+                                "suites": 1, "ncpu": 10}) + "\n")
 
-    def test_fila_reciente_cuenta(self):
-        ahora, ultima = self.foto_con_fila(60)
-        self.assertEqual(ahora["carga_1m"], 22.2)
-        self.assertTrue(ultima["cubierto"])
+    def texto_ahora(self):
+        foto = panel.Panel(self.gestion, ahora=AHORA).refresco()
+        return panel._ahora(foto)[0]
 
-    def test_el_fondo_es_el_unico_productor(self):
-        def llama(archivo):
+    def test_fila_de_hace_cinco_horas_sale_como_historia_y_la_carga_es_la_real(self):
+        self.escribe_fila_vieja(5 * 3600)
+        texto = self.texto_ahora()
+        self.assertIn("en vivo 6,7", texto)
+        self.assertIn("carga 22,2 (hist 14:56)", texto)  # hora de la fila
+        self.assertNotIn("carga 22,2 ·", texto)          # nunca como actual
+        estado = pulso.Pulso(self.gestion, ahora=AHORA)
+        estado.foto()
+        fila = estado.ultima_carga()
+        self.assertEqual(fila["hora"], "14:56")
+        self.assertFalse(fila["es_actual"])
+
+    def test_sin_registro_la_carga_es_la_real(self):
+        texto = self.texto_ahora()
+        self.assertIn("carga CIEGO:carga", texto)
+        self.assertIn("en vivo 6,7", texto)
+        foto = panel.Panel(self.gestion, ahora=AHORA).refresco()
+        vivo = foto["ahora"]["carga"]["en_vivo"]
+        self.assertEqual(vivo["carga_1m"], CARGA_REAL)
+        self.assertEqual(vivo["mem_total_mb"], 16000.0)
+
+    def test_ni_el_fondo_ni_el_tick_escriben_carga(self):
+        def llama_registrar(archivo):
             arbol = ast.parse((SCRIPTS / archivo).read_text(encoding="utf-8"))
             return any(isinstance(n, ast.Attribute) and n.attr == "registrar"
                        and isinstance(n.value, ast.Name) and n.value.id == "carga"
                        for n in ast.walk(arbol))
-        self.assertTrue(llama("barrido.py"))
-        self.assertFalse(llama("lanzar.py"))
+
+        self.assertFalse(llama_registrar("barrido.py"))
+        self.assertFalse(llama_registrar("costo_fondo.py"))
+        self.assertTrue(llama_registrar("lanzar.py"))
+
+    def test_un_lanzamiento_escribe_una_fila(self):
+        with mock.patch.object(status, "sincronizar", return_value=[]), \
+             mock.patch.object(lanzar, "tick", return_value=None), \
+             mock.patch.object(carga, "muestrear",
+                               return_value={"ts": "x", "buzon": self.root,
+                                             "carga_1m": CARGA_REAL}):
+            self.assertEqual(lanzar.main([self.root]), 0)
+        ruta = carga.ruta(self.root)
+        self.assertTrue(os.path.isfile(ruta))
+        with open(ruta, encoding="utf-8") as f:
+            filas = [json.loads(linea) for linea in f if linea.strip()]
+        self.assertEqual(len(filas), 1)
+        self.assertEqual(filas[0]["carga_1m"], CARGA_REAL)
 
 
 if __name__ == "__main__":

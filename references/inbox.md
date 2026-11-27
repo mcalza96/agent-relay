@@ -138,6 +138,19 @@ human writes to it, so a message that unblocks it would wait for the human anywa
   findable after its first read), waits up to 30 minutes for it to be idle, and sends it one turn
   that says to read the mailbox. The turn shows live in the PM's window. It does not pass
   `--auto`: permission prompts still go to the human.
+- **Claude Code (sesión interactiva):** el plugin `buzon-relay` de
+  `adapters/claude/buzon-relay/` declara `watchPaths` en `classic.SessionStart` y despierta por
+  `classic.FileChanged`, sin reloj y sin lanzar procesos mientras el buzón no cambia. Antes de
+  correr `relay.py inbox read` hace `$.fs.stat` del archivo y compara el `mtimeMs`: un evento
+  repetido sobre el mismo archivo no lanza ningún proceso. El argv de relay llega en
+  `AGENT_RELAY_RELAY`, que el adapter escribe en el `.claude/settings.json` del proyecto; el plugin
+  no arma rutas relativas. En `claude -p --resume` el plugin no abre turno (el driver ya lo hace):
+  solo actúa cuando `isInteractive`.
+  - Instalación (decisión P1(a)): `python3 scripts/install.py <proyecto>` fusiona en su
+    `.claude/settings.json` el marketplace `directory` (`agent-relay`), `enabledPlugins` y
+    `env.AGENT_RELAY_RELAY`, sin tocar `~/.claude/settings.json`.
+  - Respaldo (opción (b), solo si la aceptación única del marketplace bloquea):
+    `claude --plugin-dir <skill>/adapters/claude/buzon-relay`. No escribe nada.
 - **No timer: a session gets its mail when it stops.** Idle, it wakes at once, whatever the tag.
   Busy, it gets nothing; when the turn ends, one turn carries every unread message, including what
   arrived during the work (owner, 2026-11-05, replacing a 120 s debounce for the PO).

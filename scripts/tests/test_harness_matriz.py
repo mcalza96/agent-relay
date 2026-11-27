@@ -64,6 +64,14 @@ ADAPTER_HEAD_MODIFICADO = '''
 import harness as puerto
 CAPACIDADES = puerto.matriz({puerto.HISTORIAL: "T-HISTORIAL"}, "evidencia-test-real")
 '''
+# D41: puerto idéntico en base y head; la misma firma (pendiente incluida) se
+# muda de carpeta. Sin emparejar por renombre, la carpeta nueva parece adapter
+# nuevo y todas sus capacidades se marcan modificadas.
+PUERTO_RENOMBRE = '''
+BASICA = "basica"
+NUEVA = "nueva"
+CONOCIDAS = frozenset({BASICA, NUEVA})
+'''
 
 _NUEVAS = (harness.ENTORNO, harness.PERMISOS_RESUME, harness.MODELO_POR_ROL,
            harness.CUOTA, harness.ANCLA_COMPACTACION)
@@ -86,7 +94,7 @@ FOTO_PENDIENTES = {
     ("codex", harness.GUARD): "GUARD-CODEX",
     ("opencode", harness.GUARD): "GUARD-PUERTO",
     **{(nombre, cap): "HARNESS-MATRIZ-F2"
-       for nombre in ("claude", "codex", "falso", "opencode") for cap in _NUEVAS},
+       for nombre in ("claude", "codex", "ficticio", "opencode") for cap in _NUEVAS},
     **{("claude", cap): "PARIDAD-CLAUDE" for cap in _PROMOVIDAS_CAP},
 }
 # Decisión del dueño 2026-11-25 (M-1825, enmienda M-1827): `codex exec` corre
@@ -136,7 +144,7 @@ class AsertoresHeredadosTest(unittest.TestCase):
     def test_asertores_originales_se_conservan(self):
         adapters = ADAPTERS
         self.assertEqual(harness.adaptadores(adapters),
-                         ["claude", "codex", "falso", "opencode"])
+                         ["claude", "codex", "ficticio", "opencode"])
         for nombre in harness.adaptadores(adapters):
             mod = harness.cargar(adapters, nombre)
             matriz = harness.validar_matriz(mod, nombre)
@@ -151,7 +159,7 @@ class AsertoresHeredadosTest(unittest.TestCase):
 
 
 def _modulo(registro):
-    """Adapter falso con la matriz completa y un registro sobrescrito."""
+    """Adapter ficticio con la matriz completa y un registro sobrescrito."""
     m = {cap: {"estado": "verificado", "fecha": "2026-11-22",
                "evidencia": "scripts/tests/test_harness_contrato.py::test"}
          for cap in harness.CONOCIDAS}
@@ -162,7 +170,7 @@ def _modulo(registro):
 class MatrizTotalTest(unittest.TestCase):
     def test_matriz_total_y_pendientes_con_ticket(self):
         self.assertEqual(harness.adaptadores(ADAPTERS),
-                         ["claude", "codex", "falso", "opencode"])
+                         ["claude", "codex", "ficticio", "opencode"])
         for nombre in harness.adaptadores(ADAPTERS):
             mod = harness.cargar(ADAPTERS, nombre)
             matriz = harness.validar_matriz(mod, nombre)
@@ -262,6 +270,40 @@ class CompuertaMergeTest(unittest.TestCase):
         self.assertIsNone(harness.exigir_capacidades_nuevas(
             PUERTO_BASE, PUERTO_BASE, {"codex": ADAPTER_PENDIENTE}))
 
+    def test_renombrado_puro_no_exige(self):
+        # D41 candado 1: `falso` -> `ficticio`, misma firma; `claude` arrastra
+        # la misma brecha en base y head. Sin el emparejamiento lanza.
+        self.assertIsNone(harness.exigir_capacidades_nuevas(
+            PUERTO_RENOMBRE, PUERTO_RENOMBRE,
+            {"ficticio": ADAPTER_PENDIENTE, "claude": ADAPTER_PENDIENTE},
+            {"falso": ADAPTER_PENDIENTE, "claude": ADAPTER_PENDIENTE},
+            {"ficticio": "falso"}))
+
+    def test_adapter_nuevo_de_verdad_sigue_exigiendo(self):
+        # D41 candado 2 (no regresión): no hay desaparecido, así que el emparejo
+        # no se aplica; la capacidad pendiente del nuevo sigue nombrándose.
+        with self.assertRaises(ValueError) as ctx:
+            harness.exigir_capacidades_nuevas(
+                PUERTO_RENOMBRE, PUERTO_RENOMBRE,
+                {"claude": ADAPTER_PENDIENTE, "nuevo": ADAPTER_PENDIENTE},
+                {"claude": ADAPTER_PENDIENTE})
+        mensaje = str(ctx.exception)
+        self.assertIn("nuevo", mensaje)
+        self.assertIn("nueva", mensaje)
+
+    def test_renombrado_que_cambia_capacidad_exige_solo_esa(self):
+        # D41 candado 3: emparejado, pero `historial` pasa a pendiente. Debe
+        # nombrar `historial` y no arrastrar `basica` (que quedó verificado).
+        with self.assertRaises(ValueError) as ctx:
+            harness.exigir_capacidades_nuevas(
+                PUERTO_BASE, PUERTO_BASE,
+                {"ficticio": ADAPTER_HEAD_MODIFICADO},
+                {"falso": ADAPTER_BASE_OK},
+                {"ficticio": "falso"})
+        mensaje = str(ctx.exception)
+        self.assertIn("historial", mensaje)
+        self.assertNotIn("basica", mensaje)
+
 
 class CliTest(unittest.TestCase):
     def test_matriz_imprime_los_cuatro_adapters(self):
@@ -270,7 +312,7 @@ class CliTest(unittest.TestCase):
             rc = harness.main(["matriz"])
         texto = out.getvalue()
         self.assertEqual(rc, 0)
-        self.assertIn("capacidad | claude | codex | falso | opencode", texto)
+        self.assertIn("capacidad | claude | codex | ficticio | opencode", texto)
         self.assertIn("no-soporta", texto)
         self.assertIn("pendiente GUARD-PUERTO", texto)
         self.assertIn("pendiente HARNESS-MATRIZ-F2", texto)
@@ -298,7 +340,7 @@ class CliTest(unittest.TestCase):
 
     def test_verificar_rechaza_adapter_sin_binario(self):
         with self.assertRaisesRegex(ValueError, "no tiene humo real"):
-            harness.verificar("falso", ADAPTERS, correr=lambda cmd: _RESPUESTA,
+            harness.verificar("ficticio", ADAPTERS, correr=lambda cmd: _RESPUESTA,
                               humo=lambda *a, **kw: {})
 
 

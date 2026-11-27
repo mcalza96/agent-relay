@@ -92,7 +92,7 @@ class LineaQuietaDevVivoTest(unittest.TestCase):
             self.assertEqual([q[0] for q in self.quietas()], ["devvivo"])
             avisos = self.avisos()
             self.assertEqual(len(avisos), 1)
-            self.assertIn("descarta la línea", avisos[0])
+            self.assertIn("revisa la línea", avisos[0])
 
     def test_devs_corriendo_no_incluye_al_dev_muerto(self):
         with self.dev("inactiva", []):

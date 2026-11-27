@@ -86,46 +86,74 @@ def proceso_sesion(**kw):
 
 
 def conectar_ancla(repo: str, comando: str, escribir=None) -> bool:
-    """Conecta SessionStart usando la fusión común del puerto."""
-    return puerto.conectar_ancla_archivo(repo, ".claude/settings.json", comando, escribir)
+    """SessionStart + plugin `buzon-relay`, sin perder nada de lo ajeno.
+
+    El ancla se fusiona en el chokepoint del puerto; aquí solo se captura su
+    texto para agregar marketplace, plugin y el argv en una sola escritura.
+    No toca `~/.claude/settings.json` ni resuelve rutas para el plugin.
+    """
+    ruta = os.path.join(repo, ".claude", "settings.json")
+    capturado: dict = {}
+    if not puerto.conectar_ancla_archivo(
+            repo, ".claude/settings.json", comando,
+            lambda d, t: capturado.setdefault("texto", t)):
+        return False
+    try:
+        texto = capturado["texto"]
+    except KeyError:
+        try:
+            with open(ruta, encoding="utf-8") as f:
+                texto = f.read()
+        except OSError:
+            texto = "{}"
+    datos = json.loads(texto)
+    raiz = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", ".."))
+    argv = shlex.split(comando)
+    if argv[-1:] == ["ancla"]:
+        argv.pop()
+    for clave, valor in (
+        ("extraKnownMarketplaces", {"agent-relay": {
+            "source": {"source": "directory", "path": raiz}}}),
+        ("enabledPlugins", {"buzon-relay@agent-relay": True}),
+        ("env", {"AGENT_RELAY_RELAY": json.dumps(argv)}),
+    ):
+        sub = datos.get(clave)
+        if not isinstance(sub, dict):
+            sub = datos[clave] = {}
+        sub.update(valor)
+    nuevo = json.dumps(datos, ensure_ascii=False, indent=2) + "\n"
+    if nuevo != texto:
+        try:
+            (escribir or (lambda d, t: Path(d).write_text(t, encoding="utf-8")))(ruta, nuevo)
+        except OSError:
+            return False
+    return True
 
 
 def _session_id(linea: str) -> str | None:
     """Saca el sid de una linea del stream de `claude --bg` (o del doble)."""
     try:
-        evento = json.loads(linea)
+        e = json.loads(linea)
     except ValueError:
         return None
-    if not isinstance(evento, dict):
-        return None
-    for clave in ("session_id", "sessionId", "sessionID"):
-        sid = evento.get(clave)
-        if isinstance(sid, str) and sid:
-            return sid
-    return None
+    return next((e[k] for k in ("session_id", "sessionId", "sessionID")
+                 if isinstance(e.get(k), str) and e[k]), None) if isinstance(e, dict) else None
 
 
-def _iso(ts) -> str:
+def _iso(ts, divisor=1) -> str:
+    """Segundos desde época; `divisor=1000` para el reloj en ms del CLI."""
     if not ts:
         return ""
     try:
         if isinstance(ts, str):
             return ts
-        return datetime.datetime.fromtimestamp(ts, tz=datetime.timezone.utc).isoformat(
-            timespec="seconds")
-    except (OverflowError, OSError, ValueError):
+        return datetime.datetime.fromtimestamp(
+            ts / divisor, tz=datetime.timezone.utc).isoformat(timespec="seconds")
+    except (OverflowError, OSError, ValueError, TypeError):
         return ""
 
 
-def _iso_ms(ms) -> str:
-    """`claude agents --json` da el reloj en milisegundos."""
-    if not ms:
-        return ""
-    try:
-        return datetime.datetime.fromtimestamp(ms / 1000, tz=datetime.timezone.utc).isoformat(
-            timespec="seconds")
-    except (OverflowError, OSError, ValueError):
-        return ""
+_iso_ms = lambda ms: _iso(ms, 1000)
 
 
 def _esperando(agente: dict) -> bool:
@@ -138,24 +166,19 @@ def _esperando(agente: dict) -> bool:
 def _entradas(path: str):
     with open(path, encoding="utf-8") as f:
         for line in f:
-            line = line.strip()
-            if not line:
-                continue
             try:
                 yield json.loads(line)
             except ValueError:
-                continue
+                pass
 
 
 def _texto(e) -> str:
     msg = e.get("message") or {}
-    contenido = msg.get("content") if isinstance(msg, dict) else None
-    if isinstance(contenido, str):
-        return contenido
-    if isinstance(contenido, list):
-        return "".join(c.get("text", "") for c in contenido
-                       if isinstance(c, dict) and c.get("type") == "text")
-    return ""
+    c = msg.get("content") if isinstance(msg, dict) else None
+    if isinstance(c, str):
+        return c
+    return "".join(x.get("text", "") for x in c if isinstance(x, dict)
+                   and x.get("type") == "text") if isinstance(c, list) else ""
 
 
 def _ms(ts) -> int | None:
@@ -168,22 +191,18 @@ def _ms(ts) -> int | None:
         dt = datetime.datetime.fromisoformat(ts.strip().replace("Z", "+00:00"))
     except ValueError:
         return None
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=datetime.timezone.utc)
-    return int(dt.timestamp() * 1000)
+    return int((dt if dt.tzinfo else dt.replace(
+        tzinfo=datetime.timezone.utc)).timestamp() * 1000)
 
 
 def _tokens(usage) -> dict | None:
     """`message.usage` de Claude a la forma que entiende el núcleo."""
     if not isinstance(usage, dict):
         return None
-    toks = {"input": usage.get("input_tokens"),
-            "output": usage.get("output_tokens"), "reasoning": None,
-            "cache": {"read": usage.get("cache_read_input_tokens")}}
-    if all(toks[k] is None for k in ("input", "output")) \
-            and toks["cache"]["read"] is None:
-        return None
-    return toks
+    t = {"input": usage.get("input_tokens"), "output": usage.get("output_tokens"),
+         "reasoning": None, "cache": {"read": usage.get("cache_read_input_tokens")}}
+    return None if (t["input"] is None and t["output"] is None
+                    and t["cache"]["read"] is None) else t
 
 
 # PULSO-TOKENS: cache por firma del transcript; el fondo muestrea cada 10 min.
@@ -205,11 +224,9 @@ def _parte_claude(c, creado) -> dict | None:
                 "time": {"created": creado, "completed": creado}}
     if tipo == "tool_result":
         contenido = c.get("content")
-        if isinstance(contenido, list):
-            texto = "".join(p.get("text", "") for p in contenido
-                            if isinstance(p, dict) and isinstance(p.get("text"), str))
-        else:
-            texto = contenido if isinstance(contenido, str) else ""
+        texto = ("".join(p.get("text", "") for p in contenido if isinstance(p, dict)
+                         and isinstance(p.get("text"), str)) if isinstance(contenido, list)
+                 else contenido if isinstance(contenido, str) else "")
         return {"type": "text", "text": texto}
     return None
 
@@ -225,15 +242,13 @@ def _datos_archivo(path: str, sid: str) -> dict:
     for e in _entradas(path):
         creado = _ms(e.get("timestamp"))
         if creado is not None:
-            if ses["time_created"] is None:
-                ses["time_created"] = creado
+            ses["time_created"] = ses["time_created"] or creado
             ses["time_updated"] = creado
         if ses["directorio"] is None and isinstance(e.get("cwd"), str):
             ses["directorio"] = e["cwd"]
         if e.get("type") == "summary" and ses["titulo"] is None:
             titulo = e.get("summary") or e.get("title")
-            if isinstance(titulo, str) and titulo:
-                ses["titulo"] = titulo
+            ses["titulo"] = titulo if isinstance(titulo, str) and titulo else None
         tipo = e.get("type")
         if tipo not in ("user", "assistant"):
             continue
@@ -254,14 +269,9 @@ def _datos_archivo(path: str, sid: str) -> dict:
             mensajes.append({"tipo": "user",
                              "data": {"text": texto, "time": {"created": creado}}})
             continue
-        partes = []
-        if isinstance(contenido, list):
-            for c in contenido:
-                p = _parte_claude(c, creado)
-                if p is not None:
-                    partes.append(p)
-        elif isinstance(contenido, str):
-            partes.append({"type": "text", "text": contenido})
+        partes = ([p for c in contenido if (p := _parte_claude(c, creado)) is not None]
+                  if isinstance(contenido, list)
+                  else [{"type": "text", "text": contenido}] if isinstance(contenido, str) else [])
         m = msg.get("model")
         if isinstance(m, str) and m:
             modelo = m
@@ -321,10 +331,8 @@ class Claude(puerto.Harness):
 
     def _id_corto(self, sid: str) -> str:
         """El id que `stop`/`rm` entienden (8 chars) desde el sessionId completo."""
-        for agente in self._agentes():
-            if agente.get("sessionId") == sid and agente.get("id"):
-                return agente["id"]
-        return sid
+        return next((a["id"] for a in self._agentes()
+                     if a.get("sessionId") == sid and a.get("id")), sid)
 
     def _viva(self, sid: str) -> str:
         """Transcript de una sesion CLI viva; si no, SesionMuerta."""
@@ -380,29 +388,25 @@ class Claude(puerto.Harness):
                 root, self._ctx["plano"](buzon), "claude")
         except (OSError, ValueError):
             return None
-        if not sid or self._transcript(sid) is None:
-            return None
-        return sid
+        return sid if sid and self._transcript(sid) is not None else None
 
     def estado(self, sid: str) -> dict:
         puerto.exigir(self._capacidades, puerto.BASICA, "estado")
         if sid not in self._registrados():
             raise KeyError(f"sesion desconocida {sid!r}")
         path = self._transcript(sid)
-        if path is None or _wake()._es_de_app(sid, path):
+        if path is None:
             return {"estado": "muerta", "desde": ""}
         desde = _iso(os.path.getmtime(path)) if os.path.exists(path) else ""
-        return {"estado": "ocupada" if self._ocupada(sid) else "inactiva",
-                "desde": desde}
+        out = {"estado": "ocupada" if self._ocupada(sid) else "inactiva", "desde": desde}
+        return out if not _wake()._es_de_app(sid, path) else {**out, "despertable": False}
 
     def enviar(self, sid: str, texto: str) -> bool:
         puerto.exigir(self._capacidades, puerto.BASICA, "enviar")
         if sid not in self._registrados():
             raise KeyError(f"sesion desconocida {sid!r}")
         path = self._transcript(sid)
-        if path is None or _wake()._es_de_app(sid, path):
-            self._ctx["registrar"](self._root, self._registrados()[sid],
-                                   f"skipped: {sid} es sesion de app, cae a hook+check")
+        if path is None:
             raise puerto.SesionMuerta(f"sesion muerta {sid!r}")
         if self._ocupada(sid):
             raise puerto.SesionOcupada(f"sesion ocupada {sid!r}: el turno no se interfiere")
@@ -502,9 +506,8 @@ class Claude(puerto.Harness):
             t[0] += (u.get("input_tokens") or 0) + (u.get("cache_creation_input_tokens") or 0)
             t[1] += u.get("cache_read_input_tokens") or 0
             t[2] += u.get("output_tokens") or 0
-        d = {"totales": (dict(zip(("entrada", "cache", "salida"), t), razonamiento=None)
-                         if any(t) else None),
-             "modelo": modelo, "turnos": [], "compactaciones": 0}
+        totales = dict(zip(("entrada", "cache", "salida"), t), razonamiento=None) if any(t) else None
+        d = {"totales": totales, "modelo": modelo, "turnos": [], "compactaciones": 0}
         if len(_CACHE_TOKENS) >= 256:
             _CACHE_TOKENS.clear()
         _CACHE_TOKENS[k] = d

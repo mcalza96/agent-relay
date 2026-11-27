@@ -18,9 +18,9 @@ copies of the main tree's. Without --reap nothing is removed; the PM removes wha
 
 - A worktree goes when nothing runs in it and git saw no activity in it (commit, add, checkout)
   for --older-than hours. A younger one stays, because its dev may come back to it between runs.
-- A dev worktree with metadata is reaped by the same rule ONLY when its pedido has no `.delivery`
-  and `wake_nucleo.estado_pedido` says `terminal` (a dead dev, no hand-off). With a receipt, a live
-  pedido or no launch record it stays «kept». `git worktree remove` never deletes the branch.
+- A dev worktree with metadata is reaped when its receipt (`dw.nucleo.recibos`) is terminal
+  (`dw.nucleo.FINAL`) or it has no receipt and its pedido is `terminal`; a live receipt stays
+  «kept» with its real status. `git worktree remove` never deletes the branch.
 - Before a DIRTY or AHEAD one goes, its whole state (commits, tracked changes and untracked files,
   never ignored ones) is saved as branch `conserva/wt-<name>`, without touching any index.
   `git worktree add <dir> conserva/wt-<name>` brings it back. MISSING ones are pruned.
@@ -46,7 +46,6 @@ import time
 import dev_worktree
 
 CLIENT = re.compile(r"\(\d+\)|\[local\]")
-PG_ROOT = None  # lo entrega el puerto del harness o se recibe por --pg-root
 
 
 def git(repo: str, *args: str, env: dict | None = None) -> subprocess.CompletedProcess:
@@ -137,24 +136,24 @@ def conserve(repo: str, path: str) -> str:
     return f"{branch} {commit[:8]}"
 
 
-def dev_huerfano(meta: dict) -> bool:
-    """Worktree de dev sin recibo cuyo pedido `wake_nucleo` da por terminal.
-
-    Con recibo, sin registro de lanzamiento o sin gestion no se inventa la muerte
-    del pedido: se conserva (fail closed). Solo el predicado unico de vida decide.
-    """
+def dev_huerfano(meta: dict) -> tuple[bool, str]:
+    """(retirable, motivo): terminal o sin recibo y terminal; con vida se conserva."""
     root = os.path.join(meta["gestion"], "inbox") if meta.get("gestion") else ""
     pid = meta.get("id")
     if not root or not pid or not os.path.isdir(root):
-        return False
-    if os.path.exists(os.path.join(root, ".lanzar", pid + ".delivery")):
-        return False
+        return False, "entrega aislada pendiente de cierre verificado"
+    import dw.nucleo
     import inbox
     import wake_nucleo
+    ilegibles = []
+    estados = {rid: d.get("status") for rid, d, _ in dw.nucleo.recibos(root, ilegibles)}
+    if pid in estados or pid in {os.path.basename(p)[:-len(".delivery")] for p in ilegibles}:
+        return (estado := estados.get(pid, "ilegible")) in dw.nucleo.FINAL, f"entrega {estado} sin integrar"
     entry = next((e for e in inbox.launch_records(root) if e.get("id") == pid), None)
     if entry is None:
-        return False
-    return wake_nucleo.estado_pedido(entry, root) == "terminal"
+        return False, "entrega aislada pendiente de cierre verificado"
+    terminal = wake_nucleo.estado_pedido(entry, root) == "terminal"
+    return terminal, "" if terminal else "entrega aislada pendiente de cierre verificado"
 
 
 def reap(repo: str, base: str, busy: set[str], older: float, now: float | None = None,
@@ -163,9 +162,9 @@ def reap(repo: str, base: str, busy: set[str], older: float, now: float | None =
     done = []
     for path in worktrees(repo):
         meta = dev_worktree.metadata(path)
-        huerfano = bool(meta) and dev_huerfano(meta)
-        if meta and not huerfano:
-            done.append(f"kept {path}: entrega aislada pendiente de cierre verificado")
+        retirable, motivo = dev_huerfano(meta) if meta else (False, "")
+        if meta and not retirable:
+            done.append(f"kept {path}: {motivo}")
             continue
         try:
             active = last_activity(path) if os.path.isdir(path) else 0.0
@@ -191,9 +190,9 @@ def reap(repo: str, base: str, busy: set[str], older: float, now: float | None =
             except RuntimeError as e:
                 done.append(f"FAILED {path}: {e}")
                 continue
-        # El candado de un dev protege una integracion pendiente: solo se levanta
-        # para el huergano sin recibo, despues de conservar su trabajo y antes de borrar.
-        if huerfano and not dry and locked(repo, path):
+        # El candado protege una integracion pendiente: solo se levanta al
+        # retirable, despues de conservar su trabajo y antes de borrar.
+        if retirable and not dry and locked(repo, path):
             u = git(repo, "worktree", "unlock", path)
             if u.returncode != 0:
                 done.append(f"FAILED {path}: {u.stderr.strip()}")
@@ -219,15 +218,11 @@ def ps() -> list[tuple[int, int, str]]:
     return rows
 
 
-def idle_postgres(pg_root: str, older: float, now: float | None = None,
+def idle_postgres(pg_root: str | None, older: float, now: float | None = None,
                   procs: list[tuple[int, int, str]] | None = None) -> list[tuple[str, str]]:
     """(pg_ctl, datadir) of every postmaster under pg_root with no client and no recent WAL."""
-    if not pg_root:  # lo entrega el puerto; el núcleo no nombra su directorio
-        import harness as puerto
-        from dw.nucleo import ADAPTERS
-        nombres = puerto.registrados(ADAPTERS)
-        if len(nombres) != 1: raise ValueError("indica --pg-root: no hay un solo puerto que lo declare")
-        pg_root = os.path.join(tempfile.gettempdir(), nombres[0])
+    if not pg_root:  # sin raíz no hay postgres que detener: el núcleo no adivina
+        return []
     now = time.time() if now is None else now
     procs = ps() if procs is None else procs
     root = os.path.realpath(pg_root) + os.sep

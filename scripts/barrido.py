@@ -29,6 +29,7 @@ import proyectos
 import roles
 import servicio_fresco
 import skill_al_dia
+import umbrales
 import vigilar
 import wake_nucleo
 
@@ -710,7 +711,8 @@ def verificar_harnesses(repo: str, *, correr=None, humo=None, crear=None,
 # La cadencia del check y el archivo la imponía el barrido del adapter; vive aquí
 # desde que el barrido lo corre todo el núcleo (WAKE-ADAPTER-FINO P1).
 BARRIDO_MARCA = ".barrido-check"
-KICK_INTERVALO_S = 300
+# PULSO-RELOJES: la cadencia vive en `umbrales.POR_DEFECTO`, que es el único
+# registro (`umbrales.RELOJES` son sus claves de intervalo).
 
 
 def check_y_archivar(repo: str, root: str) -> list[str]:
@@ -720,7 +722,7 @@ def check_y_archivar(repo: str, root: str) -> list[str]:
     t0 = costo_fondo.ahora_ms()
     marca = os.path.join(root, BARRIDO_MARCA)
     try:
-        if time.time() - os.path.getmtime(marca) < KICK_INTERVALO_S:
+        if time.time() - os.path.getmtime(marca) < umbrales.POR_DEFECTO["kick_intervalo_s"]:
             costo_fondo.anotar("sweep", root, t0, "omitido: barrido reciente")
             return []
     except OSError:
@@ -775,7 +777,7 @@ def kick(root: str) -> list[str]:
                          if e.get("project") and os.path.isdir(e["project"])), None)):
         _tick_gestion(root, project)
     try:
-        if time.time() - os.path.getmtime(os.path.join(root, BARRIDO_MARCA)) < KICK_INTERVALO_S:
+        if time.time() - os.path.getmtime(os.path.join(root, BARRIDO_MARCA)) < umbrales.POR_DEFECTO["kick_intervalo_s"]:
             return ["barrido reciente, se omite este"]
     except OSError:
         pass
@@ -852,10 +854,9 @@ def _pasada_barrido_fondo(casa: str | None) -> list[str]:
             status.sincronizar(gr)
         except (Exception, SystemExit) as exc:
             salidas.append(f"{gr}: sincronizar: error ({exc})")
-        # PULSO-TOKENS y CARGA-EN-FONDO (único productor): best-effort, no tumban la pasada.
+        # PULSO-TOKENS: best-effort, no tumba la pasada.
         try:
-            import carga, observa_devs  # noqa: E401
-            carga.registrar(os.path.join(gr, "inbox"))  # nunca levanta
+            import observa_devs
             filas = observa_devs.muestrear_tokens(gr)
             if filas:
                 salidas.append(f"tokens: {len(filas)} filas en {gr}")

@@ -39,6 +39,11 @@ MS_POR_SEG = 1000
 MS_POR_MIN = 60_000
 MIN_POR_HORA = 60
 
+# PULSO-RELOJES (dueño 2026-11-26 14:2x): fracción máxima del CPU del resto
+# del fondo que PULSO puede gastar en una hora. Fuera de POR_DEFECTO: ese dict
+# es el candado con la lista exacta de defaults históricos.
+pulso_tope_fraccion = 0.10
+
 # DESPERTAR-POR-EVENTO (dueño 2026-11-26, opción a): con el PM ocupado, el
 # proceso que nació con el mensaje vuelve a mirar cada tanto (el mismo paso de
 # los drivers del proyecto) hasta `dp_turno_sin_tokens_s`, y sale.
@@ -171,6 +176,19 @@ POR_DEFECTO: dict[str, float] = _Umbrales({
     "barrido_intervalo_s": 120,
     "kick_intervalo_s": 300,
 })
+
+# PULSO-RELOJES (enmienda 19:4x): un solo registro. No es un dict nuevo: son
+# las claves de intervalo de POR_DEFECTO; el período se lee de ahí, sin copias.
+RELOJES = tuple(k for k in POR_DEFECTO if k.endswith("_intervalo_s"))
+
+# Correspondencia entre la clave del reloj y la `tarea` del jsonl (el período
+# sigue viviendo solo en POR_DEFECTO). La consume la tabla de PULSO; `None` es
+# un reloj sin productor en costo-fondo (se muestra «sin corridas»).
+TAREA_DE_RELOJ = {
+    "barrido_intervalo_s": "sweep",
+    "kick_intervalo_s": "tick",
+    "vigia_intervalo_s": None,
+}
 
 # Alias derivados: el valor vive solo en POR_DEFECTO; los lectores que ya usan
 # `umbrales.barrido_intervalo_s` siguen funcionando sin cambiar conducta.
@@ -507,6 +525,9 @@ SEMAFORO: dict[str, dict] = {
     # se crea uno nuevo). `valor` es la razón minutos/umbral: <= 1 sin alerta,
     # > 1 sobre el umbral, > 2 sobre el doble. No se lee config aquí.
     "atasco":          {"bueno": 1,    "regular": 2,    "sentido": "menor"},
+    # atraso: razón atraso/período (la misma regla que atasco, sin número
+    # nuevo). > 1 amarillo, > 2 rojo; lo calcula `pulso.relojes`.
+    "atraso":          {"bueno": 1,    "regular": 2,    "sentido": "menor"},
     "cpu_panel":       {"bueno": 50,   "regular": 100,  "sentido": "menor"},
 }
 

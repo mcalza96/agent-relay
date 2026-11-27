@@ -7,15 +7,22 @@ rechazo temprano en registrar-pr antes del gate.
 """
 import ast
 import os
+import shutil
+import subprocess
 import sys
+import tempfile
 import unittest
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "../.."))
 SCRIPTS = os.path.join(ROOT, "scripts")
 ADAPTERS = os.path.join(ROOT, "adapters")
 sys.path.insert(0, SCRIPTS)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import frontera  # noqa: E402
 import harness  # noqa: E402
+from dw import cierre as dw_cierre  # noqa: E402
+from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 
 def _fuente(relativo):
@@ -154,6 +161,31 @@ def _adapter(pendientes=(), no_soporta=()):
             f'MATRIZ = puerto.matriz({{{items}}}, "evidencia-test-real")\n{sobre}\n')
 
 
+def _repo_con_renombrado(repo):
+    """Repo git temporal con dos adapters iguales y un `git mv`; devuelve (base, head)."""
+    def git(*args):
+        return subprocess.run(["git", "-C", repo, *args], check=True,
+                              capture_output=True, text=True).stdout.strip()
+
+    git("init", "-q")
+    git("config", "user.email", "d41@prueba.local")
+    git("config", "user.name", "D41")
+    os.makedirs(os.path.join(repo, "scripts"))
+    shutil.copyfile(os.path.join(SCRIPTS, "harness.py"),
+                    os.path.join(repo, "scripts", "harness.py"))
+    for nombre in ("falso", "claude"):
+        os.makedirs(os.path.join(repo, "adapters", nombre))
+        with open(os.path.join(repo, "adapters", nombre, "harness.py"),
+                  "w", encoding="utf-8") as f:
+            f.write(_adapter(pendientes=("HISTORIAL",)))
+    git("add", "-A")
+    git("commit", "-qm", "base")
+    base = git("rev-parse", "HEAD")
+    git("mv", "adapters/falso", "adapters/ficticio")
+    git("commit", "-qam", "renombrado puro")
+    return base, git("rev-parse", "HEAD")
+
+
 class EquilibrioD41Test(unittest.TestCase):
     """Punto 2: primitiva cambiada implica capacidad modificada (D-41)."""
 
@@ -218,6 +250,15 @@ _PRIMITIVA_CAPACIDAD = {"estado": BASICA, "ultimo_turno": HISTORIAL}
                     "falso": _adapter()}
         self.assertIsNone(harness.exigir_capacidades_nuevas(
             base, _puerto_base(), adapters, dict(adapters)))
+
+    @integracion
+    @lento("repo git temporal: el chokepoint detecta el rename con git diff -M")
+    def test_renombrado_puro_por_git_no_exige(self):
+        # D41 candado 1, e2e: la vía de `cierre.py` debe detectar el rename
+        # con `git diff -M`, no tratar `ficticio` como adapter nuevo.
+        with tempfile.TemporaryDirectory() as repo:
+            base, head = _repo_con_renombrado(repo)
+            self.assertIsNone(dw_cierre._exigir_capacidades_harness(repo, base, head))
 
 
 class RegistroAntesDelGateTest(unittest.TestCase):

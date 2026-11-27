@@ -3,7 +3,7 @@
 
 Candados del ticket:
 1. Lanzador por lanzador, con `unittest` cargado y sin `SCRUM_TEST_REPO`: ni
-   `proyectos.suelto` ni `drenaje_fondo.lanzar` llaman a su doble. El reporte
+   `proyectos.suelto` ni `drenaje_fondo.despertar` llaman a su doble. El reporte
    trae la verificación literal con `python3 -c` sin importar `tests`.
 2. Un punto de edición: ningún `.py` de `scripts/` fuera de `gestion.py` lee
    `TEST_REPO_ENV` para decidir si lanza ni consulta `unittest`/`pytest` en
@@ -41,8 +41,7 @@ class LanzadorPorLanzadorTest(unittest.TestCase):
             self.assertTrue(gestion.en_suite())
             proyectos.suelto("lanzar", "/tmp/x",
                              lanzar=lambda a, **kw: lanzados.append(("suelto", a)))
-            drenaje_fondo.lanzar("/tmp/x",
-                                 popen=lambda a, **kw: lanzados.append(("drenar", a)))
+            drenaje_fondo.despertar("/tmp/x")
         self.assertEqual(lanzados, [])
 
 
@@ -76,6 +75,28 @@ class RegresionDelSintomaTest(unittest.TestCase):
             self.assertEqual(lanzados, [])
             self.assertFalse(os.path.exists(
                 os.path.join(base, ".sesiones", "costo-fondo.jsonl")))
+
+
+class ProduccionSinUnittestTest(unittest.TestCase):
+    """EVENTOS-SIN-RELOJ P1a: si producción carga unittest, `en_suite()` da True y los
+    eventos no lanzan nada (07:59-10:1x del 2026-11-27, pedidos y gates varados)."""
+
+    def test_ningun_modulo_de_produccion_importa_unittest_al_cargarse(self):
+        import ast
+        raiz = os.path.dirname(SCRIPTS)
+        rutas = [r for d in ("scripts", "adapters")
+                 for r in glob.glob(os.path.join(raiz, d, "**", "*.py"), recursive=True)
+                 if os.sep + "tests" + os.sep not in r]
+        malos = []
+        for ruta in rutas:
+            with open(ruta, encoding="utf-8") as f:
+                cuerpo = ast.parse(f.read()).body
+            for n in cuerpo:
+                mods = ([a.name for a in n.names] if isinstance(n, ast.Import)
+                        else [n.module or ""] if isinstance(n, ast.ImportFrom) else [])
+                if any(m.split(".")[0] in ("unittest", "pytest") for m in mods):
+                    malos.append(f"{os.path.relpath(ruta, raiz)}:{n.lineno}")
+        self.assertEqual(malos, [])
 
 
 if __name__ == "__main__":

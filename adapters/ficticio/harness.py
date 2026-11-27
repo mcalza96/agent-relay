@@ -1,4 +1,4 @@
-"""Harness falso: el puerto completo en memoria (paso 2 HARNESS-PUERTO).
+"""Harness ficticio: el puerto completo en memoria (paso 2 HARNESS-PUERTO).
 
 Especificacion ejecutable de la politica: contra el corre la bateria del
 contrato (turno trabado, pregunta colgada, sesion muerta, reap) sin ningun
@@ -6,10 +6,9 @@ proceso real. El nucleo la usa en sus tests; los adapters reales la usan
 como referencia de semantica. Nada aqui toca red, disco del harness ni
 subprocesos: todo el estado vive en la instancia.
 
-Controles solo para tests (fuera del contrato): `terminar(sid)` marca la
-sesion como muerta (solo el adapter real sabe si el proceso existe) y
-`simular_pregunta(sid, texto)` abre un form (en un harness real las
-preguntas nacen del turno en curso).
+Los controles solo para tests (`terminar`, `simular_pregunta` y
+`simular_herramienta`) viven en la subclase `scripts/tests/doble_ficticio.py`:
+son del doble, no primitivas del puerto, y por eso no se definen aqui.
 """
 from __future__ import annotations
 
@@ -32,7 +31,7 @@ MATRIZ[puerto.LIBERAR] = puerto.estado_verificado(
 # F2 (nit PR 207): el puerto no reasigna estos atributos. MATRIZ son los
 # estados declarados y CAPACIDADES la pertenencia (`puerto.verificadas`).
 CAPACIDADES = puerto.verificadas(MATRIZ)
-# FRONTERA-UNICA: marcas propias (el nombre del directorio ya cubre «falso»).
+# FRONTERA-UNICA: marcas propias (el nombre del directorio ya cubre «ficticio»).
 MARCAS = ()
 
 
@@ -57,33 +56,6 @@ class Falso(puerto.Harness):
         self._archivo: dict = {}
         self._guard_en: set = set()
         self._liberados: list = []
-
-    # -- test-only --------------------------------------------------------
-    def terminar(self, sid: str) -> None:
-        """Marca la sesion como muerta (doble del "proceso existe" del adapter real)."""
-        self._sesion(sid)["viva"] = False
-
-    def simular_pregunta(self, sid: str, texto: str, desde: str | None = None) -> str:
-        """Abre un form en la sesion (doble de una pregunta nacida del turno)."""
-        ses = self._sesion(sid)
-        qid = f"q{len(self._preguntas.get(sid, [])) + 1}"
-        self._preguntas.setdefault(sid, []).append(
-            {"id": qid, "texto": texto, "desde": desde or _ahora_iso()})
-        ses["cambio"] = _ahora_iso()
-        return qid
-
-    def simular_herramienta(self, sid: str, tool: str, inicio: str | None = None) -> dict:
-        """Marca una herramienta en curso en el turno (doble del tool en running).
-
-        `inicio` en iso (por defecto ahora): es el reloj del busy largo y del
-        tope de 5 min de forms. Un turno nuevo (`enviar`) o un corte
-        (`interrumpir`) la despeja, igual que en un harness real.
-        """
-        ses = self._sesion(sid)
-        corrida = {"tool": tool, "inicio": inicio or _ahora_iso()}
-        ses["turno"]["herramientas"].append(corrida)
-        ses["cambio"] = _ahora_iso()
-        return corrida
 
     # -- internas ---------------------------------------------------------
     def _sesion(self, sid: str) -> dict:
