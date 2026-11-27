@@ -12,6 +12,7 @@ import json
 import os
 import re
 import pr_watch
+import roles
 import shlex
 import subprocess
 import sys
@@ -19,7 +20,7 @@ import time
 from .gate import _candados_borrados, _carga_1m, _clasificar_total, _comando_incremental, _correr_en_temporal, _forma_descubrimiento, _gate_base_de, _modulos_afectados, _previa_fusion, _registrar_gate, _registrar_total, _resumen_junit, _tres, _rojo_sin_fix, _stems_globales, _suite_vacia, _traer_revision, _via_sin_regate, GATES, gate
 from .aprobaciones import exigir as _exigir_aprobacion, _registrar_candados_ok, _sesion_firma, MSJ_SIN_ROJO_CON_PEDIDO
 from .lineas import _borrar_rama_remota, _line_requests, _line_path, _revertir_integra, close_line, discard_line
-from .nucleo import SOLO_LECTURA, _ancestor, _binding, _clean, _commit, _detener, _entry, _gitdir, _id, _idle, _integrated, _manual, _retirar_worktree, _traer_main, close_command, git, lane, metadata, receipt, sync_main
+from .nucleo import SOLO_LECTURA, CheckoutConCambios, _ancestor, _binding, _clean, _commit, _detener, _entry, _gitdir, _id, _idle, _integrated, _manual, _retirar_worktree, _traer_main, close_command, git, lane, metadata, receipt, sync_main
 from . import contrato as _contrato
 from . import pr_mergeada
 from .registro import _exigir_frontera, _pedido_de_pr, _pedidos_de_pr, _preview_pr
@@ -28,6 +29,23 @@ from .transicion import escribir_estado, transicionar
 
 def _transicionar(root, pedido, a=None, **datos):
     return transicionar(root, pedido, a, _path=receipt(root, pedido), **datos)
+
+
+def _en_main(project: str, commit: str, *, con_local: bool = False) -> bool:
+    """M-277: origin/main prueba; `con_local` solo admite además el local en `--integrado`."""
+    refs = ("refs/remotes/origin/main", "refs/heads/main") if con_local else ("refs/remotes/origin/main",)
+    try:
+        return any(_ancestor(project, commit, git(project, "rev-parse", ref)) for ref in refs)
+    except ValueError:
+        return False
+
+
+def _traer_main_con_aviso(project: str) -> str | None:
+    try:
+        _traer_main(project)
+    except CheckoutConCambios as exc:
+        return f"checkout {exc.checkout} sin sincronizar: tiene cambios rastreados; sincronízalo allí sin descartarlos"
+    return None
 
 
 def _exigir_capacidades_harness(project: str, base: str, head: str) -> None:
@@ -209,14 +227,11 @@ def close_manual(root: str, request_id: str, integrated_sha: str, synchronize: b
             raise ValueError("el worktree avanzó después de entregar")
         _clean(directory)
     _integrated(entry, sha, tip)
-    if synchronize:
-        _traer_main(project)
-    if not _ancestor(project, sha, git(project, "rev-parse", "refs/heads/main")):
-        raise ValueError(f"--integrado {sha[:12]} no está en main: usa un SHA de main que contenga "
-                         "la entrega (el tip actual o un ancestro posterior a su integración) "
-                         "y repite el cierre")
+    aviso = _traer_main_con_aviso(project) if synchronize else None
+    if not _en_main(project, sha, con_local=True):
+        raise ValueError(f"--integrado {sha[:12]} no está en main: usa un SHA de main que contenga la entrega (el tip actual o un ancestro posterior a su integración) y repite el cierre")
     with inbox.launch_lock(root):
-        if not _ancestor(project, sha, git(project, "rev-parse", "refs/heads/main")):
+        if not _en_main(project, sha, con_local=True):
             raise ValueError("main cambió y --integrado ya no está en main; repite con el SHA actual")
         present = subprocess.run(["git", "-C", project, "rev-parse", "--verify", branch_ref],
                                  capture_output=True, text=True)
@@ -230,7 +245,7 @@ def close_manual(root: str, request_id: str, integrated_sha: str, synchronize: b
         git(project, "update-ref", "-d", branch_ref, tip)
         return {"id": request_id, "project": project, "branch": entry["branch"],
                 "directory": directory, "base": entry["base"], "commit": tip,
-                "status": "closed", "manual": True, "verified": sha}
+                "status": "closed", "manual": True, "verified": sha, **({"sin-sincronizar": aviso} if aviso else {})}
 
 
 def close(root: str, request_id: str, integrated_sha: str, db_path: str, synchronize: bool = False) -> dict:
@@ -262,18 +277,8 @@ def close(root: str, request_id: str, integrated_sha: str, db_path: str, synchro
     sha = _commit(project, integrated_sha)
     tip = _commit(project, data["commit"])
     esperados = pr_mergeada._esperados_cierre(project, data, tip)
-    if synchronize:
-        _traer_main(project)  # M-277: fetch antes de decidir; origin/main es la única prueba
-
-    def _en_main(commit: str) -> bool:
-        """M-277: solo origin/main prueba integración; el main local nunca autoriza
-        relajar el cierre ni borrar la rama remota (sus commits pueden no estar en origin)."""
-        try:
-            return _ancestor(project, commit, git(project, "rev-parse", "refs/remotes/origin/main"))
-        except ValueError:
-            return False
-
-    tip_en_main = _en_main(tip)
+    aviso = _traer_main_con_aviso(project) if synchronize else None
+    tip_en_main = _en_main(project, tip)
     if "preview" not in data and not tip_en_main:
         raise ValueError("falta registrar preview o --sin-preview; no se retira la entrega")
     directory = entry["directory"]
@@ -283,7 +288,7 @@ def close(root: str, request_id: str, integrated_sha: str, db_path: str, synchro
         if metadata(directory) != {key: entry[key] for key in ("id", "project", "branch", "base", "gestion", "directory")}:
             raise ValueError("metadata no coincide")
         cabeza = git(directory, "rev-parse", "HEAD")
-        if cabeza not in esperados and not (tip_en_main and _en_main(cabeza)):
+        if cabeza not in esperados and not (tip_en_main and _en_main(project, cabeza)):
             raise ValueError("el worktree avanzó después de entregar")
         _clean(directory)
     elif not tip_en_main and data.get("verified") != sha:
@@ -292,23 +297,21 @@ def close(root: str, request_id: str, integrated_sha: str, db_path: str, synchro
                                      or "pr" not in data))
     _integrated(entry, sha, tip)
     import despliegue
-    # Estado barato antes de cualquier trabajo (M-154): lo que no se puede
-    # desplegar igual se cierra, pero queda visible en el recibo.
+    # Estado barato antes de cualquier trabajo (M-154): lo que no se despliega igual se cierra, pero queda visible.
     estado_despliegue = despliegue.estado(project, sha)
-    if not _ancestor(project, sha, git(project, "rev-parse", "refs/heads/main")):
-        raise ValueError(f"--integrado {sha[:12]} no está en main: usa un SHA de main que contenga "
-                         "la entrega (el tip actual o un ancestro posterior al merge) y repite el cierre")
+    if not _en_main(project, sha, con_local=True):
+        raise ValueError(f"--integrado {sha[:12]} no está en main: usa un SHA de main que contenga la entrega (el tip actual o un ancestro posterior al merge) y repite el cierre")
     _idle(root, entry)
-    if not _ancestor(project, sha, git(project, "rev-parse", "refs/heads/main")):
+    if not _en_main(project, sha, con_local=True):
         raise ValueError("main cambió y --integrado ya no está en main; repite con el SHA actual")
     branch_ref = f"refs/heads/{entry['branch']}"
     present = subprocess.run(["git", "-C", project, "rev-parse", "--verify", branch_ref], capture_output=True, text=True)
     actual = present.stdout.strip() if present.returncode == 0 else None
-    if actual is not None and actual not in esperados and not (tip_en_main and _en_main(actual)):
+    if actual is not None and actual not in esperados and not (tip_en_main and _en_main(project, actual)):
         raise ValueError("la rama avanzó durante el cierre")
     if Path(directory).exists():
         cabeza_cierre = git(directory, "rev-parse", "HEAD")
-        if cabeza_cierre not in esperados and not (tip_en_main and _en_main(cabeza_cierre)):
+        if cabeza_cierre not in esperados and not (tip_en_main and _en_main(project, cabeza_cierre)):
             raise ValueError("el worktree avanzó durante el cierre")
         _clean(directory)
     preview = data.get("preview")
@@ -319,7 +322,7 @@ def close(root: str, request_id: str, integrated_sha: str, db_path: str, synchro
     if preview:
         import preview_process
         preview_process.stop(preview)
-    cambios = {"verified": sha}
+    cambios = {"verified": sha, **({"sin-sincronizar": aviso} if aviso else {})}
     if relajado:
         cambios["cerrado-por"] = f"integracion-en-main {sha}"
     data = _transicionar(root, request_id, "verified", _esperado=data, **cambios)
@@ -650,15 +653,16 @@ def _cerrar_merge_linea(root: str, name: str, entradas: list, result: dict,
     if not entradas:
         return result
     vivos = result.get("vivos") or []
-    tras = (f"; queda abierta con pedidos vivos posteriores al head: {', '.join(vivos)}, "
-            f"su entrega entra a la línea" if vivos else "")
-    inbox.send(root, entradas[0][0]["pm"], "mergear",
+    tras = (f"; queda abierta con pedidos vivos posteriores al head: {', '.join(vivos)}, su entrega entra a la línea" if vivos else "")
+    aviso = f"Aviso: {result['sin-sincronizar']}. " if result.get("sin-sincronizar") else ""
+    pm = entradas[0][0].get("pm") or (roles.po() if aviso else None)
+    inbox.send(root, pm, "mergear",
                f"[encargo] línea {name} integrada: PR #{pr} mergeado en main {sha[:12]}; cerrados "
                f"{', '.join(i.split('--')[0] for i in result['cerrados'])}"
                f"{'; sin integrar: ' + ', '.join(result['sin_integrar']) if result['sin_integrar'] else ''}"
                f"{tras}. "
                f"{'Candados-ok: ' + candados_ok.strip() + '. ' if (candados_ok or '').strip() else ''}"
-               "El tablero deriva el estado de los recibos.")
+               f"{aviso}El tablero deriva el estado de los recibos.")
     return result
 
 
@@ -715,11 +719,13 @@ def _cerrar_merge_pedido(root: str, request_id: str, entry: dict, data: dict,
     if data.get("status") == "closed":  # reintento de algo ya cerrado: el PM ya fue avisado
         return result
     despliegue = (result.get("despliegue") or {}).get("estado", "desconocido")
-    inbox.send(root, entry["pm"], "mergear",
+    aviso = f"Aviso: {result['sin-sincronizar']}. " if result.get("sin-sincronizar") else ""
+    pm = entry.get("pm") or (roles.po() if aviso else None)
+    inbox.send(root, pm, "mergear",
                f"[encargo] {entry['id'].split('--')[0]} integrado: PR #{number} mergeado en main {sha[:12]} "
                f"(pedido {request_id}); preview apagado, worktree y rama retirados, despliegue {despliegue}. "
                f"{'Candados-ok: ' + candados_ok.strip() + '. ' if (candados_ok or '').strip() else ''}"
-               "El tablero deriva el estado de los recibos.")
+               f"{aviso}El tablero deriva el estado de los recibos.")
     return result
 
 
