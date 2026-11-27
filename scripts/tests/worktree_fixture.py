@@ -141,11 +141,16 @@ def registrar_pms(root, *pms):
 
 _CRONOMETRO_MARCA = "SCRUM_TEST_CRONOMETRO_INSTALADO"
 
+# El puente es invisible también para los imports (AFECTADOS-DEL-ARBOL, G-789):
+# la fuente vive en el árbol del gate (la skill instalada), y su `sys.path` y
+# sus módulos (`gestion`, `install`...) taparían los del checkout bajo prueba.
 _SITECUSTOMIZE = '''\
-import os as _os, importlib.util as _ilu
+import os as _os, sys as _sys, importlib.util as _ilu
 _ruta = _os.environ.get("SCRUM_TEST_DURACIONES")
 _fuente = _os.environ.get("SCRUM_TEST_FUENTE_CRONOMETRO")
 if _ruta and _fuente:
+    _camino, _previos = list(_sys.path), set(_sys.modules)
+    _raiz = _os.path.dirname(_os.path.dirname(_os.path.abspath(_fuente))) + _os.sep
     try:
         _spec = _ilu.spec_from_file_location("_trinquete_cronometro", _fuente)
         if _spec and _spec.loader:
@@ -154,6 +159,10 @@ if _ruta and _fuente:
             _mod.instalar_cronometro(_ruta)
     except BaseException:
         pass  # el puente es invisible: nada a stdout/stderr, veredicto intacto
+    _sys.path[:] = _camino
+    for _n in set(_sys.modules) - _previos:
+        if (getattr(_sys.modules[_n], "__file__", None) or "").startswith(_raiz):
+            del _sys.modules[_n]
 '''
 
 

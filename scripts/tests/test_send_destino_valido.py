@@ -23,7 +23,7 @@ class SendDestinoValidoTest(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.root = os.path.join(self.tmp.name, "inbox")
         os.makedirs(self.root)
-        fondo = mock.patch.object(inbox.proyectos, "avisar_correo")
+        fondo = mock.patch.object(inbox.proyectos, "suelto")
         fondo.start()
         self.addCleanup(fondo.stop)
 
@@ -77,6 +77,12 @@ class SendDestinoValidoTest(unittest.TestCase):
             for to in ("PM-urgencias", "PO"):
                 with self.subTest(to=to):
                     self.assertEqual(self.cli(to), (0, ""))
+            # Destino inválido: falla al tiro, sin consultar devs para sugerir
+            # (rojo sin el fix: un send a `check` colgó 29 min, 2026-11-26).
+            code, err = self.cli("check")
+        self.assertNotEqual(code, 0)
+        self.assertIn("sin sesión registrada ni rol válido", err)
+        self.assertFalse(os.path.exists(os.path.join(self.root, "check.md")))
 
     def test_sin_pedido_vivo_el_dev_se_rechaza(self):
         code, err = self.cli("dev-X-1")

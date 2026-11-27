@@ -40,7 +40,7 @@ class PipelineTest(unittest.TestCase):
         other=self.project/'ajeno.txt'; other.write_text('no tocar')
         request=self.queue()
         seen=[]
-        def run(cmd,text,repo,observed,parse=None):
+        def run(cmd,text,repo,observed,parse=None,al_eof=None):
             seen.append((text,repo)); observed('ses_pipeline'); return '', '', 0
         with patch.object(lanzar,'_stream_run',side_effect=run):
             self.assertEqual(lanzar.try_launch_one(str(self.root),db_path=str(self.database)),'ses_pipeline')
@@ -63,7 +63,7 @@ class PipelineTest(unittest.TestCase):
         fixtures.SoloLecturaTest.status(self,'solo lectura')
         request=self.queue()
         seen=[]
-        def run(cmd,text,repo,observed,parse=None):
+        def run(cmd,text,repo,observed,parse=None,al_eof=None):
             seen.append(text); observed('ses_lectura'); return '', '', 0
         with patch.object(lanzar,'_stream_run',side_effect=run):
             lanzar.try_launch_one(str(self.root),db_path=str(self.database))
@@ -81,7 +81,7 @@ class PipelineTest(unittest.TestCase):
                           f"Código: `scripts/verificar-commit.sh`. Base `origin/main`. Ya absoluta: {gestion}/epic-x/EPIC.md\n")
         inbox.lanzar(str(self.root),'PM-test','T-1',str(prompt),project=str(self.project))
         seen=[]
-        def run(cmd,text,repo,observed,parse=None):
+        def run(cmd,text,repo,observed,parse=None,al_eof=None):
             seen.append(text); observed('ses_rutas'); return '', '', 0
         with patch.object(lanzar,'_stream_run',side_effect=run):
             lanzar.try_launch_one(str(self.root),db_path=str(self.database))

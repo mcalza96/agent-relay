@@ -974,25 +974,16 @@ def main(argv: list[str] | None = None) -> int:
         for ticket in resultado["retrocedidos"]:
             print(f"RETROCESO {ticket}")
         return 1 if resultado["retrocedidos"] else 0
-    if args.cmd == "alta":
-        try:
-            print(alta(args.raiz, args.ticket, args.titulo, args.pm, args.depende))
-        except ValueError as exc:
-            print(f"error: {exc}", file=sys.stderr)
-            return 2
-        return 0
-    if args.cmd == "depende":
-        try:
-            print(depende(args.raiz, args.ticket, args.deps))
-        except ValueError as exc:
-            print(f"error: {exc}", file=sys.stderr)
-            return 2
-        return 0
     try:
-        print(marcar(args.raiz, args.ticket, args.estado, args.nota))
+        print(alta(args.raiz, args.ticket, args.titulo, args.pm, args.depende) if args.cmd == "alta"
+              else depende(args.raiz, args.ticket, args.deps) if args.cmd == "depende"
+              else marcar(args.raiz, args.ticket, args.estado, args.nota))
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
+    if args.cmd == "marcar":  # FONDO-A-EVENTOS: una decisión a mano puede liberar un lanzable
+        import proyectos
+        proyectos.suelto("lanzar", _root(args.raiz))
     return 0
 
 
