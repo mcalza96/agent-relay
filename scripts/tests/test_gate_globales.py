@@ -68,7 +68,10 @@ class SeleccionTest(unittest.TestCase):
         raise AssertionError(f"git inesperado: {args!r}")
 
     def seleccion(self):
-        with patch.object(dw_gate, "git", side_effect=self._git):
+        # El adapter consulta el `git` y la config del núcleo: se dobla aquí.
+        from dw import contrato
+        with patch.object(dw_gate, "git", side_effect=self._git), \
+             patch.object(contrato, "compartidos", return_value=set()):
             return dw_gate._modulos_afectados("p", "base", "head", "scripts/tests")
 
     def test_incluye_el_candado_global_aunque_el_diff_no_lo_toque(self):

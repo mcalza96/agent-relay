@@ -1,39 +1,31 @@
 #!/usr/bin/env python3
-"""Fases de un comando de gate (PERF-29 M-634: extraídas de `cierre.py`)."""
+"""Fases de un comando de gate (PERF-29 M-634: extraídas de `cierre.py`).
+
+GATE-FAIL-FAST (punto 12): `fases_comando` se borra. Un `gate` de texto es una
+sola fase; un `gate` declarado como lista es una fase por elemento, cronometrada
+y con corte en el primer rojo. El parser de shell ya no vive aquí.
+"""
 from __future__ import annotations
 
 import time
 
 
-def fases_comando(comando: str) -> list[str] | None:
-    """Fases por && de nivel superior; None si otro operador o sin cerrar."""
-    f, a, q, p = [], [], "", 0
-    for i, c in enumerate(comando):
-        if q:
-            if c == q: q = ""
-        elif c in "'\"": q = c
-        elif c == "(": p += 1
-        elif c == ")":
-            p -= 1
-            if p < 0: return None
-        elif comando[i:i+2] == "&&" and not p:
-            f.append("".join(a).strip()); a = []; continue
-        elif c == "&" and comando[i-1:i+1] == "&&": continue
-        elif c in ";&|\n": return None
-        a.append(c)
-    if q or p: return None
-    f.append("".join(a).strip())
-    return None if any(not x for x in f) else f
+def comandos(comando) -> list:
+    """Fases del gate: una lista es una por elemento; texto es una sola fase."""
+    if isinstance(comando, (list, tuple)):
+        return list(comando)
+    return [comando]
 
 
-def correr_fases(comando: str, correr, fases: dict) -> tuple:
-    pasos = fases_comando(comando)
-    if pasos is None: return None
+def correr_fases(comando, correr, fases: dict | None) -> tuple:
+    """Corre cada fase en orden; para en el primer rojo. → (codigo, salida)."""
     codigo, salida = 0, ""
-    for paso in pasos:
+    for paso in comandos(comando):
         t0 = time.perf_counter()
         codigo, parcial = correr(paso)
-        fases[paso if len(paso) <= 80 else paso[:77] + "..."] = round(time.perf_counter() - t0, 2)
+        if fases is not None:
+            fases[paso if len(paso) <= 80 else paso[:77] + "..."] = round(time.perf_counter() - t0, 2)
         salida += parcial
-        if codigo: break
+        if codigo:
+            break
     return codigo, salida

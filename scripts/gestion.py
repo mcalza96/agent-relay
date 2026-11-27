@@ -54,6 +54,7 @@ TEST_GESTION_ENV = "SCRUM_TEST_GESTION_DIR"
 CONFIG_NAMES = (".scrum.toml", "scrum.toml")  # .scrum.toml es el canónico
 _KEY_RE = re.compile(r'^\s*gestion\s*=\s*["\']([^"\']+)["\']\s*(?:#.*)?$')
 _GATE_RE = re.compile(r"""^\s*gate\s*=\s*(?:"([^"]+)"|'([^']+)')\s*(?:#.*)?$""")
+_GATE_LISTA_RE = re.compile(r"""^\s*gate\s*=\s*\[([^\]]*)\]\s*(?:#.*)?$""")
 
 BINARIO = "relay.pyz"  # el binario vive en la raíz del proyecto (DIST-MODO)
 
@@ -231,6 +232,7 @@ def gate(repo: str) -> str | None:
 
     Acepta la clave en la raíz y bajo `[project]`, como gestion: el lector
     ignora las secciones y solo exige `gate = "<comando>"` entre comillas.
+    Una lista (`gate = ["cmd1", "cmd2"]`) se devuelve como lista de fases.
     """
     for name in CONFIG_NAMES:
         path = os.path.join(repo, name)
@@ -242,6 +244,11 @@ def gate(repo: str) -> str | None:
                         comando = (m.group(1) or m.group(2)).strip()
                         if comando:
                             return comando
+                    ml = _GATE_LISTA_RE.match(line)
+                    if ml:
+                        fases = re.findall(r"""["']([^"']+)["']""", ml.group(1))
+                        if fases:
+                            return fases
                     # también soporta gate = comando sin comillas (tolerante)
                     m2 = re.match(r'^\s*gate\s*=\s*([A-Za-z0-9._/-]+)\s*(?:#.*)?$', line)
                     if m2:

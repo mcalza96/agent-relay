@@ -1,6 +1,14 @@
 gestion = "/Users/mcalzadilla/agent-relay-gestion"
 gate = "python3 adapters/gate/python_unittest.py correr --junit reports/junit.xml -- discover -s scripts/tests"
+gate_entrega = "python3 adapters/gate/python_unittest.py afectados --junit reports/junit.xml"
 junit = "reports/junit.xml"
 rojo = "python3 adapters/gate/python_unittest.py rojo {tests}"
 tests_glob = "scripts/tests/test_*.py"
+compartidos = [
+  "scripts/dev_worktree.py",
+  "scripts/tests/__init__.py",
+  "scripts/tests/integracion.py",
+  "scripts/verificar-commit.sh",
+  ".scrum.toml",
+]
 merge_autoriza = ["po", "tecnica"]

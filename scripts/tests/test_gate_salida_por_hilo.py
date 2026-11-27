@@ -271,18 +271,18 @@ class FasesEnDwFasesTest(unittest.TestCase):
     def test_fases_se_importan_de_dw_fases_y_cierre_no_las_define(self):
         from dw import fases as dw_fases  # import perezoso: rojo si no existe el módulo
 
-        self.assertEqual(dw_fases.fases_comando("echo a && echo b"), ["echo a", "echo b"])
-        self.assertIsNone(dw_fases.fases_comando("echo a; echo b"))
+        self.assertEqual(dw_fases.comandos("echo a && echo b"), ["echo a && echo b"])
+        self.assertEqual(dw_fases.comandos(["echo a", "echo b"]), ["echo a", "echo b"])
         medido = {}
         codigo, salida = dw_fases.correr_fases(
-            "echo a && echo b", lambda paso: (0, paso + "\n"), medido)
+            ["echo a", "echo b"], lambda paso: (0, paso + "\n"), medido)
         self.assertEqual((codigo, salida), (0, "echo a\necho b\n"))
         self.assertEqual(len(medido), 2)
 
         fuente = (Path(__file__).resolve().parents[1] / "dw" / "cierre.py").read_text(encoding="utf-8")
         definidas = {nodo.name for nodo in ast.walk(ast.parse(fuente))
                      if isinstance(nodo, (ast.FunctionDef, ast.AsyncFunctionDef))}
-        self.assertFalse({"fases_comando", "correr_fases"} & definidas)
+        self.assertFalse({"comandos", "correr_fases"} & definidas)
 
 
 if __name__ == "__main__":
