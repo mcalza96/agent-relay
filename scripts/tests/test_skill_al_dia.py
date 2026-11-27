@@ -23,6 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from dw import cierre as dw_cierre  # noqa: E402
+import gestion  # noqa: E402
 import inbox  # noqa: E402
 import install  # noqa: E402
 import pm_sessions  # noqa: E402
@@ -296,6 +297,41 @@ class AvisoSoloMDTest(unittest.TestCase):
             self.assertIn("references/inbox.md", texto)
             self.assertNotIn("dream.py", texto)
         self._sin_red(git)
+
+
+class ReconciliarSkillTest(unittest.TestCase):
+    """FONDO-PLIST-AL-DIA: el reconciliador va en proceso nuevo, nunca en suite."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_reconciliar_por_defecto_no_lanza_en_suite(self):
+        with patch.object(skill_al_dia.subprocess, "Popen") as popen:
+            skill_al_dia._reconciliar(["py", "proyectos.py", "reconciliar"])
+        popen.assert_not_called()
+
+    def test_reconciliar_por_defecto_es_desacoplado_y_redirige_al_log(self):
+        log = os.path.join(self.tmp.name, "relay-fondo.log")
+        argv = ["py", "proyectos.py", "reconciliar"]
+        with patch.object(skill_al_dia, "_log_fondo", return_value=log), \
+                patch.object(gestion, "en_suite", return_value=False), \
+                patch.object(skill_al_dia.subprocess, "Popen") as popen:
+            skill_al_dia._reconciliar(argv)
+        popen.assert_called_once()
+        self.assertEqual(popen.call_args.args[0], argv)
+        self.assertTrue(popen.call_args.kwargs["start_new_session"] is True)
+        self.assertIsNotNone(popen.call_args.kwargs["stdout"])
+        self.assertIs(popen.call_args.kwargs["stdout"],
+                      popen.call_args.kwargs["stderr"])
+
+    def test_verificar_en_binario_no_llama_al_reconciliador(self):
+        recon = []
+        self.assertIsNone(skill_al_dia.verificar(
+            en_binario=True, reconciliar=recon.append))
+        self.assertEqual(recon, [])
 
 
 if __name__ == "__main__":
