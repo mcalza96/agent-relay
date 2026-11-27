@@ -76,7 +76,7 @@ class LineaQuietaConPrTest(unittest.TestCase):
     def test_sin_fila_de_registro_sigue_avisando_descarta(self):
         avisos = self.avisos()
         self.assertEqual(len(avisos), 1)
-        self.assertIn("descarta la línea por el cauce", avisos[0])
+        self.assertIn("revisa la línea: sin dev, sin gate ni pedido en cola", avisos[0])
         self.assertNotIn("rechazada en registro", avisos[0])
 
 

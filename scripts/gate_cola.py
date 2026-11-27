@@ -96,35 +96,12 @@ def _ruta_drenador(gestion: str) -> str:
 
 @contextlib.contextmanager
 def _drenador(gestion: str):
-    """Candado exclusivo de drenado (flock no bloqueante): un solo drenador por
-    gestion, sin flag que lo salte. Quien pierde no reclama y sale con el pid
-    del dueno; el flock se suelta solo si el dueno muere.
-    """
-    _sesiones(gestion)
-    descriptor = os.open(_ruta_drenador(gestion), os.O_RDWR | os.O_CREAT, 0o644)
-    with os.fdopen(descriptor, "r+") as candado:
-        try:
-            fcntl.flock(candado, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            try:
-                candado.seek(0)
-                dueno = int(candado.read().strip())
-            except (OSError, ValueError):
-                dueno = 0
-            print(MENSAJE_DRENADOR.format(pid=dueno))
-            yield None
-            return
-        try:
-            candado.seek(0)
-            candado.write(f"{os.getpid()}\n")
-            candado.truncate()
-            candado.flush()
-        except OSError:
-            pass
-        try:
-            yield os.getpid()
-        finally:
-            fcntl.flock(candado, fcntl.LOCK_UN)
+    """Envoltorio fino del candado de la primitiva: mismo nombre y mensaje."""
+    import consumidor
+    with consumidor.candado(_sesiones(gestion), "gate-drenador",
+                            ruta_candado=_ruta_drenador(gestion),
+                            mensaje=MENSAJE_DRENADOR) as dueno:
+        yield dueno
 
 
 def _orden(pedido: dict) -> tuple:
@@ -185,9 +162,9 @@ def _matar(pid):
 
 
 def _despertar(gestion: str) -> None:
-    """DRENADOR-POR-EVENTO: encolar lanza ya el drenador en su propia sesión."""
+    """DRENADOR-POR-EVENTO: encolar asegura ya el drenador (misma primitiva)."""
     import drenaje_fondo
-    drenaje_fondo.lanzar(_sesiones(gestion))
+    drenaje_fondo.despertar(gestion)
 
 
 class _RegatePendiente(Exception):
@@ -828,6 +805,7 @@ def drenar(gestiones: list[str], *, fondo: bool = True) -> list:
     if not rechazar(fondo):
         return []
     import barrido
+    import consumidor
     import umbrales
     try: intervalo = max(0.05, float(umbrales.leer().get("vigia_intervalo_s", 5)))
     except (TypeError, ValueError): intervalo = 5.0
@@ -845,50 +823,58 @@ def drenar(gestiones: list[str], *, fondo: bool = True) -> list:
         for parar, hilo in vigias:
             pila.callback(hilo.join, intervalo); pila.callback(parar.set)
         candados = pila.enter_context(contextlib.ExitStack())  # RELEVO-DRENADOR: se suelta antes
-        if any(candados.enter_context(_drenador(g)) is None for g in gestiones):
+        def trabajar():
+            if any(candados.enter_context(_drenador(g)) is None for g in gestiones):
+                return consumidor.NO_CORRI
+            ruta = os.path.join(gestiones[0], ".sesiones", "gate-turno-rota.json")
+            inicio = 0
+            with contextlib.suppress(OSError, ValueError, TypeError, AttributeError):
+                with open(ruta, encoding="utf-8") as f:
+                    inicio = int(json.load(f).get("vuelta", 0))
+            n, vuelta, fallidas, vieja = _concurrencia(), 0, set(), False
+            for g in gestiones: reclamar_huerfanos(g)
+            with concurrent.futures.ThreadPoolExecutor(max_workers=n) as pool:
+                futuros = {}
+                while True:
+                    colas = {g: _leer(g) for g in gestiones}
+                    vieja = vieja or relevar(candados, gestiones)
+                    while not vieja and len(futuros) < n:
+                        pend = [g for g in gestiones if g not in fallidas
+                                and any(p["estado"] == "encolado" for p in colas[g])]
+                        if not pend: break
+                        g = sorted(pend, key=lambda x: (
+                            any(p["estado"] == "corriendo" for p in colas[x]),
+                            (gestiones.index(x) - inicio - vuelta) % len(gestiones)))[0]
+                        try: pedido = _reclamar(g)
+                        except Exception as exc:
+                            fallidas.add(g)
+                            print(f"aviso: no se pudo drenar la cola de {g}: {exc}", file=sys.stderr)
+                            continue
+                        if pedido is None: break
+                        futuros[pool.submit(_correr_hijo, g, pedido)] = (g, pedido)
+                        vuelta += 1
+                    if not futuros: break
+                    listos, _ = concurrent.futures.wait(futuros, 0.05, concurrent.futures.FIRST_COMPLETED)
+                    for futuro in listos:
+                        g, pedido = futuros.pop(futuro)
+                        try: estado, detalle = futuro.result()
+                        except Exception as exc: estado, detalle = "error", str(exc)
+                        final = _terminar(g, pedido["id"], estado,
+                                          {"detalle": detalle} if detalle else None)
+                        if pedido.get("root"):
+                            _avisar(pedido["root"], pedido, estado, pedido.get("sha") or "")
+                        hechos.append((pedido["id"], (final or {}).get("estado", estado)))
+            with contextlib.suppress(OSError):
+                with open(ruta, "w", encoding="utf-8") as f:
+                    json.dump({"vuelta": inicio + 1}, f)
             return hechos
-        ruta = os.path.join(gestiones[0], ".sesiones", "gate-turno-rota.json")
-        inicio = 0
-        with contextlib.suppress(OSError, ValueError, TypeError, AttributeError):
-            with open(ruta, encoding="utf-8") as f:
-                inicio = int(json.load(f).get("vuelta", 0))
-        n, vuelta, fallidas, vieja = _concurrencia(), 0, set(), False
-        for g in gestiones: reclamar_huerfanos(g)
-        with concurrent.futures.ThreadPoolExecutor(max_workers=n) as pool:
-            futuros = {}
-            while True:
-                colas = {g: _leer(g) for g in gestiones}
-                vieja = vieja or relevar(candados, gestiones)
-                while not vieja and len(futuros) < n:
-                    pend = [g for g in gestiones if g not in fallidas
-                            and any(p["estado"] == "encolado" for p in colas[g])]
-                    if not pend: break
-                    g = sorted(pend, key=lambda x: (
-                        any(p["estado"] == "corriendo" for p in colas[x]),
-                        (gestiones.index(x) - inicio - vuelta) % len(gestiones)))[0]
-                    try: pedido = _reclamar(g)
-                    except Exception as exc:
-                        fallidas.add(g)
-                        print(f"aviso: no se pudo drenar la cola de {g}: {exc}", file=sys.stderr)
-                        continue
-                    if pedido is None: break
-                    futuros[pool.submit(_correr_hijo, g, pedido)] = (g, pedido)
-                    vuelta += 1
-                if not futuros: break
-                listos, _ = concurrent.futures.wait(futuros, 0.05, concurrent.futures.FIRST_COMPLETED)
-                for futuro in listos:
-                    g, pedido = futuros.pop(futuro)
-                    try: estado, detalle = futuro.result()
-                    except Exception as exc: estado, detalle = "error", str(exc)
-                    final = _terminar(g, pedido["id"], estado,
-                                      {"detalle": detalle} if detalle else None)
-                    if pedido.get("root"):
-                        _avisar(pedido["root"], pedido, estado, pedido.get("sha") or "")
-                    hechos.append((pedido["id"], (final or {}).get("estado", estado)))
-        with contextlib.suppress(OSError):
-            with open(ruta, "w", encoding="utf-8") as f:
-                json.dump({"vuelta": inicio + 1}, f)
-    return hechos
+        corrido = consumidor.correr(
+            "gate-drenador", gestiones[0], trabajar,
+            relanzar=lambda: _despertar(gestiones[0]),
+            ruta_candado=_ruta_drenador(gestiones[0]),
+            log=os.path.join(_sesiones(gestiones[0]), "gate-drenador.log"),
+            soltar=candados.close)
+        return hechos if corrido is None else corrido
 
 
 def avanzar(gestion: str, *, fondo: bool = True) -> list:
@@ -900,9 +886,12 @@ def main(argv: list[str] | None = None) -> int:
     if len(argv) == 3 and argv[0] == "ejecutar":
         _ejecutar_hijo(argv[1], argv[2])
         return 0
-    from drenaje_fondo import es_fondo, rechazar, drenar_suelto
+    from drenaje_fondo import es_fondo, rechazar
     if argv[:1] == ["drenar"]:
-        return drenar_suelto(argv[1:])
+        import proyectos
+        for pid, estado in drenar(proyectos.gestiones()):
+            print(f"{pid} {estado}")
+        return 0
     if len(argv) != 2 or argv[0] != "avanzar":
         print(f"uso: {Path(__file__).name} avanzar <gestion> | ejecutar <gestion> <id>", file=sys.stderr)
         return 2
