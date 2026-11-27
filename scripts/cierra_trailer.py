@@ -1,0 +1,39 @@
+#!/usr/bin/env python3
+"""CIERRA-TRAILER: una PR directa (sin pedido ni recibo) cierra su fila con el
+trailer `Cierra: <TICKET>` en el commit que llega a `origin/main`. Solo la
+última parte del ticket lo lleva (dueño 2026-11-26)."""
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import gestion as gmod  # noqa: E402
+import proyectos  # noqa: E402
+
+
+def leer(repo: str) -> set[str]:
+    """Tickets con trailer `Cierra:` en algún commit de `origin/main`."""
+    try:
+        ret = subprocess.run(["git", "-C", repo, "log", "origin/main",
+                              "--format=%(trailers:key=Cierra,valueonly)"],
+                             capture_output=True, text=True, timeout=30)
+    except Exception:
+        return set()
+    return set((ret.stdout or "").split()) if ret.returncode == 0 else set()
+
+
+def cerrado(ticket: str, gr: str, ambito=None) -> bool:
+    """`ambito` es el `_Ascendientes` activo de status: una lectura por repo y pasada."""
+    real = os.path.realpath(gmod.raiz_gestion(gr))
+    repo = next((e["repo"] for e in proyectos.lista() if e.get("gestion")
+                 and os.path.realpath(e["gestion"]) == real and e.get("repo")), None)
+    if repo is None:
+        return False
+    if ambito is None:
+        return ticket in leer(repo)
+    memo = ambito.__dict__.setdefault("cierres", {})
+    if repo not in memo:
+        memo[repo] = leer(repo)
+    return ticket in memo[repo]

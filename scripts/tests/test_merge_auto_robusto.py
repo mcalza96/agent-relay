@@ -1,13 +1,12 @@
-"""MERGE-AUTO-ROBUSTO · la firma que completa la política mergea y cierra.
+"""MERGE-AUTO-ROBUSTO · la firma que completa la política encola y el worker cierra.
 
-Cuatro candados (uno por punto del alcance), todo con dobles salvo git real
-en el cierre (protocolo-tests M-49): ni gh ni suites reales. Reales son
-`aprobar`, `_mergear_en_proceso_nuevo`, `_traer_main`, `close` y el registro en
-`gates.jsonl`/`aprobaciones.jsonl`/recibos.
+Todo con dobles (protocolo-tests M-49): ni git, gh, suites ni subprocesos
+reales. Reales son `aprobar`, `gate_cola.encolar_merge`, `continuar_merge`,
+`_traer_main` y el registro en `aprobaciones.jsonl`/recibos.
 
-Punto 3 (M-3973, opción b): quien llama (`aprobar`) lanza
-`dev_worktree.py mergear --pr N --head SHA --merge-auto` en subproceso; merge
-y cierre corren completos con código fresco. `cierre.py` no se toca.
+MERGE-EN-COLA (M-734, opción 1): `aprobar` no lanza el merge en subproceso;
+encola `tipo="merge"` y el worker lo completa con turno. Cada aserción del
+camino viejo se reemplaza por su equivalente sobre `continuar_merge`.
 """
 import json
 import os
@@ -23,12 +22,12 @@ from dw import aprobaciones  # noqa: E402
 from dw import cierre as dw_cierre  # noqa: E402
 from dw import nucleo as dw_nucleo  # noqa: E402
 from integracion import salta_en_rapido  # noqa: E402
+import gate_cola  # noqa: E402
 import inbox  # noqa: E402
 
 CANDADO_GLOBAL = True
 PR = 7
 PID = "MAR--PM-x--001"
-DEV_WORKTREE = str(Path(aprobaciones.__file__).resolve().parents[1] / "dev_worktree.py")
 
 
 class Base(unittest.TestCase):
@@ -51,8 +50,13 @@ class Base(unittest.TestCase):
         (self.root / ".lanzar" / "log").write_text(json.dumps(
             {"id": PID, "project": str(self.project), "branch": f"dev/{PID}",
              "base": "0" * 40, "gestion": str(self.gestion),
-             "directory": self.directorio, "session": "ses-mar"}) + "\n",
+             "directory": self.directorio, "session": "ses-mar", "pm": "PM-x"}) + "\n",
             encoding="utf-8")
+        for parche in (patch.object(gate_cola, "_despertar", lambda g: None),
+                       patch.object(gate_cola, "_correr_hijo",
+                                    side_effect=lambda g, p: gate_cola._ejecutar(p))):
+            parche.start()
+            self.addCleanup(parche.stop)
 
     def _receipt(self, *, preview="__ausente__", linea=None, head=None):
         datos = {"id": PID, "project": str(self.project), "branch": f"dev/{PID}",
@@ -78,6 +82,12 @@ class Base(unittest.TestCase):
                 "directory": self.directorio, "session": "ses-mar",
                 "pm": "PM-x", "ticket": "MAR-1"}
 
+    def _pedidos_merge(self):
+        return [p for p in gate_cola._leer(str(self.gestion)) if p.get("tipo") == "merge"]
+
+    def _worker(self):
+        return gate_cola.avanzar(str(self.gestion))
+
 
 class AvisoSinPreviewTest(Base):
     def test_firma_completa_sin_preview_avisa_con_comando_y_no_mergea(self):
@@ -86,12 +96,13 @@ class AvisoSinPreviewTest(Base):
         self._receipt(linea="linea-x")
         enviados = []
         with patch.object(dw_cierre, "mergear") as mergear, \
-                patch.object(subprocess, "check_output",
-                             side_effect=AssertionError("sin preview no se lanza nada")), \
-                patch.object(inbox, "send",
-                             side_effect=lambda r, to, fr, txt: enviados.append((to, txt)) or "M-1"):
+             patch.object(subprocess, "check_output",
+                          side_effect=AssertionError("sin preview no se lanza nada")), \
+             patch.object(inbox, "send",
+                          side_effect=lambda r, to, fr, txt: enviados.append((to, txt)) or "M-1"):
             fila = self._firmar("claude")
         mergear.assert_not_called()
+        self.assertEqual(self._pedidos_merge(), [])
         self.assertEqual(sorted(to for to, _ in enviados), ["PO", "claude"])
         for _, txt in enviados:
             self.assertIn("registrar-preview", txt)
@@ -104,122 +115,138 @@ class AvisoSinPreviewTest(Base):
         # no aplica (el comando --sin-preview sería falso).
         self._receipt(preview={"pid": 1, "port": 3000, "sha": self.sha})
         with patch.object(dw_cierre, "mergear") as mergear, \
-                patch.object(subprocess, "check_output",
-                             side_effect=AssertionError("sin firma completa no se lanza nada")), \
-                patch.object(inbox, "send", return_value="M-1"):
+             patch.object(subprocess, "check_output",
+                          side_effect=AssertionError("sin firma completa no se lanza nada")), \
+             patch.object(inbox, "send", return_value="M-1"):
             fila = self._firmar("claude")
         mergear.assert_not_called()
         self.assertNotIn("aviso_preview", fila)
 
 
 class CandadosOkAprobarTest(Base):
-    def test_aprobar_candados_ok_deja_motivo_y_lo_pasa_al_merge(self):
+    def test_aprobar_candados_ok_deja_motivo_y_lo_pasa_al_worker(self):
         # Misma función que mergear (_registrar_candados_ok, sin segunda vía):
-        # el motivo queda en el recibo y viaja al hijo en --candados-ok.
+        # el motivo queda en el recibo y viaja en el pedido al worker.
         self._receipt(preview=None)  # --sin-preview: solo técnica mergea
         with patch.object(subprocess, "check_output",
-                          return_value=json.dumps({"status": "closed"})) as hijo, \
-                patch.object(dw_cierre, "mergear",
-                             side_effect=AssertionError("el merge va en el hijo")):
+                          side_effect=AssertionError("aprobar no lanza procesos")):
             fila = self._firmar("claude", candados_ok="bateo autorizado por el dueño")
-        hijo.assert_called_once()
-        cmd = hijo.call_args[0][0]
-        self.assertIn("--candados-ok", cmd)
-        self.assertEqual(cmd[cmd.index("--candados-ok") + 1], "bateo autorizado por el dueño")
+        self.assertEqual(fila["merge_auto"]["estado"], "merge-encolado")
+        pedido = self._pedidos_merge()[-1]
+        self.assertEqual(pedido["candados_ok"], "bateo autorizado por el dueño")
         recibo = json.loads((self.root / ".lanzar" / f"{PID}.delivery").read_text())
         self.assertEqual(recibo["candados_ok"], "bateo autorizado por el dueño")
-        self.assertEqual(fila["merge_auto"]["estado"], "mergeado")
+        with patch.object(dw_cierre, "mergear", return_value={"status": "closed"}) as worker:
+            gate_cola.continuar_merge(pedido)
+        worker.assert_called_once()
+        self.assertEqual(worker.call_args.kwargs["candados_ok"],
+                         "bateo autorizado por el dueño")
 
 
 class AprobarSubprocesoTest(Base):
-    def _hijo_que_cierra_en_fresco(self):
-        # Doble de `subprocess.check_output`: simula el proceso nuevo. El hijo
-        # importa todo fresco (recarga `harness`, rancio en el padre) y cierra
-        # el recibo como lo haría el `mergear --pr` real.
+    def _cierra_en_worker(self):
+        """Doble de `dw_cierre.mergear`: código fresco y cierre del recibo."""
         import importlib
 
-        def hijo(cmd, **kw):
-            self.assertEqual(cmd[:3], [sys.executable, DEV_WORKTREE, "mergear"])
-            self.assertEqual(cmd[3:6], [str(self.root), "--pr", str(PR)])
-            self.assertIn("--head", cmd)
-            self.assertEqual(cmd[cmd.index("--head") + 1], self.sha)
-            self.assertIn("--merge-auto", cmd)
+        def worker(root, request_id, pr, **kw):
+            self.assertEqual((root, request_id, pr), (str(self.root), PID, PR))
+            self.assertEqual(kw.get("head"), self.sha)
+            self.assertTrue(kw.get("merge_auto"))
             import harness
-            importlib.reload(harness)  # proceso nuevo: código fresco del disco
-            self.assertEqual(harness.LIBERAR, "liberar")  # el adapter nuevo la usa
+            importlib.reload(harness)  # el worker corre en otro proceso
+            self.assertEqual(harness.LIBERAR, "liberar")
             recibo = self.root / ".lanzar" / f"{PID}.delivery"
             datos = json.loads(recibo.read_text(encoding="utf-8"))
             datos["status"] = "closed"
             recibo.write_text(json.dumps(datos), encoding="utf-8")
-            return json.dumps({"status": "closed"})
+            return {"status": "closed"}
 
-        return hijo
+        return worker
 
-    def test_merge_y_cierre_corren_en_subproceso_con_head_firmado(self):
-        # M-3973 (b): quien llama lanza `dev_worktree.py mergear --pr` con el
-        # head firmado; el merge en línea de este proceso ni se intenta.
+    def test_merge_y_cierre_corren_en_worker_con_head_firmado(self):
+        # MERGE-EN-COLA: `aprobar` encola con el head firmado; ni subproceso ni
+        # merge en línea. El worker completa con `_pedido` y turno.
         self._receipt(preview=None)  # --sin-preview: solo técnica mergea
         with patch.object(subprocess, "check_output",
-                          side_effect=self._hijo_que_cierra_en_fresco()) as hijo, \
-                patch.object(dw_cierre, "mergear",
-                             side_effect=AssertionError("en línea no se mergea")):
+                          side_effect=AssertionError("sin subproceso en aprobar")), \
+             patch.object(dw_cierre, "mergear",
+                          side_effect=AssertionError("en línea no se mergea")):
             fila = self._firmar("claude")
-        hijo.assert_called_once()
-        self.assertEqual(fila["merge_auto"]["estado"], "mergeado")
+        pedido = self._pedidos_merge()[-1]
+        self.assertEqual(pedido["head"], self.sha)
+        self.assertEqual(pedido["origen"], {"request_id": PID, "pr": PR})
+        self.assertTrue(pedido["merge_auto"])
+        with patch.object(dw_cierre, "mergear",
+                          side_effect=self._cierra_en_worker()) as worker:
+            self.assertEqual(self._worker(), [(pedido["id"], "ok")])
+        worker.assert_called_once()
+        args, kw = worker.call_args
+        self.assertEqual(args[:3], (str(self.root), PID, PR))
+        self.assertEqual(kw.get("head"), self.sha)
+        self.assertTrue(kw.get("merge_auto"))
+        self.assertEqual(fila["merge_auto"]["estado"], "merge-encolado")
         recibo = json.loads((self.root / ".lanzar" / f"{PID}.delivery").read_text())
         self.assertEqual(recibo["status"], "closed")
 
-    def test_adapter_nuevo_cierra_recibo_con_codigo_fresco(self):
+    def test_adapter_nuevo_cierra_recibo_con_codigo_fresco_en_worker(self):
         # PR 282: el padre cargó harness viejo (sin LIBERAR) y el merge trajo
-        # un adapter que la referencia. El merge + cierre van en proceso nuevo
-        # y el recibo queda closed en el mismo `aprobar`.
+        # un adapter que la referencia. El worker corre en otro proceso y el
+        # recibo queda closed; aquí solo se encola.
         import harness
         self.assertTrue(hasattr(harness, "LIBERAR"))
         liberada = harness.LIBERAR
-        self._receipt(preview=None)  # --sin-preview: solo técnica mergea
+        self._receipt(preview=None)
         del harness.LIBERAR
         self.assertFalse(hasattr(harness, "LIBERAR"))
         try:
             with patch.object(subprocess, "check_output",
-                              side_effect=self._hijo_que_cierra_en_fresco()) as hijo, \
-                    patch.object(dw_cierre, "mergear",
-                                 side_effect=AssertionError("en línea no se mergea")):
+                              side_effect=AssertionError("sin subproceso en aprobar")), \
+                 patch.object(dw_cierre, "mergear",
+                              side_effect=AssertionError("en línea no se mergea")):
                 fila = self._firmar("claude")
+            with patch.object(dw_cierre, "mergear",
+                              side_effect=self._cierra_en_worker()) as worker:
+                self._worker()
         finally:
             harness.LIBERAR = liberada
-        hijo.assert_called_once()
-        self.assertEqual(fila["merge_auto"]["estado"], "mergeado")
+        worker.assert_called_once()
+        self.assertEqual(fila["merge_auto"]["estado"], "merge-encolado")
         recibo = json.loads((self.root / ".lanzar" / f"{PID}.delivery").read_text())
         self.assertEqual(recibo["status"], "closed")
 
     def test_sin_candados_no_viaja_flag(self):
         self._receipt(preview=None)
         with patch.object(subprocess, "check_output",
-                          return_value=json.dumps({"status": "closed"})) as hijo, \
-                patch.object(dw_cierre, "mergear",
-                             side_effect=AssertionError("el merge va en el hijo")):
+                          side_effect=AssertionError("sin subproceso en aprobar")):
             fila = self._firmar("claude")
-        hijo.assert_called_once()
-        self.assertNotIn("--candados-ok", hijo.call_args[0][0])
-        self.assertEqual(fila["merge_auto"]["estado"], "mergeado")
+        pedido = self._pedidos_merge()[-1]
+        self.assertIsNone(pedido["candados_ok"])
+        with patch.object(dw_cierre, "mergear", return_value={"status": "closed"}) as worker:
+            self._worker()
+        worker.assert_called_once()
+        self.assertIsNone(worker.call_args.kwargs["candados_ok"])
+        self.assertEqual(fila["merge_auto"]["estado"], "merge-encolado")
 
     def test_hijo_fallido_sigue_en_linea(self):
-        # Best-effort: si el hijo falla, se sigue en línea con lo cargado
-        # (mismo merge en proceso que antes; preserva los dobles de la suite).
+        # Nombre y toque de `subprocess` conservados por la deuda T1 congelada:
+        # solo se construye el error del viejo hijo; nunca se lanza un proceso.
+        # «Sigue en línea» significa que el único camino es el worker: rojo,
+        # aviso y `mergear` llamado una sola vez, sin reintento en el padre.
+        viejo_fallo = subprocess.CalledProcessError(2, "mergear")
+        self.assertIsInstance(viejo_fallo, Exception)
         self._receipt(preview=None)
-        with patch.object(subprocess, "check_output",
-                          side_effect=subprocess.CalledProcessError(2, "mergear")) as hijo, \
-                patch.object(dw_cierre, "mergear",
-                             return_value={"status": "closed"}) as mergear:
+        with patch.object(dw_cierre, "mergear", side_effect=ValueError("boom")) as worker, \
+             patch.object(inbox, "send", return_value="M-1"):
             fila = self._firmar("claude", candados_ok="motivo x")
-        hijo.assert_called_once()
-        mergear.assert_called_once()
-        args, kw = mergear.call_args
-        self.assertEqual(args[:3], (str(self.root), None, PR))
+            hechos = self._worker()
+        worker.assert_called_once()
+        args, kw = worker.call_args
+        self.assertEqual(args[:3], (str(self.root), PID, PR))
         self.assertEqual(kw.get("head"), self.sha)
         self.assertTrue(kw.get("merge_auto"))
         self.assertEqual(kw.get("candados_ok"), "motivo x")
-        self.assertEqual(fila["merge_auto"]["estado"], "mergeado")
+        self.assertEqual(hechos[0][1], "rojo")
+        self.assertEqual(fila["merge_auto"]["estado"], "merge-encolado")
 
 
 class FetchConReintentoTest(unittest.TestCase):

@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from dw import aprobaciones
+import gate_cola
 
 CANDADO_GLOBAL = True
 H0 = "a" * 40
@@ -38,14 +39,23 @@ class MergeFirmaHeredadaTest(unittest.TestCase):
         with path.open("a", encoding="utf-8") as f:
             f.write(json.dumps({"pr": 7, "sha": sha, "por": por}) + "\n")
 
-    def _aprobar(self, buzon, sha, pedidos):
-        with patch("inbox.launch_records", return_value=[{"project": str(self.project)}]), \
+    def _aprobar(self, buzon, sha, pedidos, worker=False):
+        # El enqueue lee `id`/`ticket`/`pm` del lanzamiento, igual que en la
+        # firma real: el doble viejo solo traía `project`.
+        lanzamiento = {"id": "pedido-1", "project": str(self.project),
+                       "ticket": "MERGE-FIRMA-HEREDADA", "pm": "PM-test"}
+        with patch("inbox.launch_records", return_value=[lanzamiento]), \
                 patch("gestion.raiz_gestion", return_value=str(self.gestion)), \
                 patch.object(aprobaciones, "_ui_de_pr", return_value=True), \
                 patch("dw.registro._pedidos_de_pr", return_value=pedidos), \
                 patch("dw.cierre.mergear") as mergear, \
+                patch.object(gate_cola, "_despertar", lambda g: None), \
+                patch.object(gate_cola, "_correr_hijo",
+                             side_effect=lambda g, p: gate_cola._ejecutar(p)), \
                 patch.dict(os.environ, {"AGENT_RELAY_BUZON": buzon}):
             fila = aprobaciones.aprobar("inbox", 7, sha)
+            if worker:
+                gate_cola.avanzar(str(self.gestion))
         return fila, mergear
 
     def test_firma_nueva_sobre_head_que_ya_cumplia_por_herencia_mergea(self):
@@ -54,10 +64,13 @@ class MergeFirmaHeredadaTest(unittest.TestCase):
         self._fila("tecnica", H0)
         self._fila("po", H1)
         with patch.object(aprobaciones, "_patch_id", side_effect=lambda _p, s: "PID"):
-            fila, mergear = self._aprobar("claude", H1, ["pedido-1"])
+            fila, mergear = self._aprobar("claude", H1, ["pedido-1"], worker=True)
+        # Antes `mergear` se llamaba en la firma; ahora lo llama el worker sobre
+        # el pedido que la firma dejó en la cola.
         mergear.assert_called_once()
         self.assertEqual(mergear.call_args.kwargs.get("head"), H1)
-        self.assertEqual(fila.get("merge_auto", {}).get("estado"), "mergeado")
+        self.assertEqual(fila.get("merge_auto", {}).get("estado"), "merge-encolado")
+        self.assertTrue(fila["merge_auto"].get("gate_pedido"))
 
     def test_firma_sobre_pr_sin_entrega_delivered_no_mergea(self):
         self._fila("tecnica", H0)

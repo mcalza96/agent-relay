@@ -1,9 +1,5 @@
 #!/usr/bin/env python3
-"""PANEL: el pulso del enjambre en la terminal, sin correr `observa`.
-
-`relay panel <gestion> [--cada S] [--json] [--una-vez] [--refrescos N]`.
-Un solo `Pulso` en memoria drena solo lo nuevo (`pulso.py`), mide CPU y bytes; sin TTY da una foto y sale; con TTY, pantalla ANSI de solo stdlib.
-"""
+"""PANEL: el pulso del enjambre en la terminal (`pulso.py`), sin `observa`."""
 from __future__ import annotations
 
 import argparse
@@ -15,6 +11,7 @@ import sys
 import time
 
 import alarma_fondo
+import carga
 import estilo
 import firmas
 import proyectos
@@ -26,9 +23,7 @@ import umbrales
 REFRESCO = 2.0       # D2
 MIN_REFRESCO = 1.0
 ANCHO_APILADO = 100
-# Una sola definición de columnas para todos los bloques de tabla: el orden es
-# la prioridad (la primera nunca se suelta). El ancho es un mínimo: `tabla`
-# ensancha la columna si una celda como «✖ 15,2 m» no cabe en siete.
+# Columnas por prioridad (la primera nunca se suelta); el ancho es un mínimo.
 TABLA_COLS = (("titulo", 11, "<"), ("1h", 7, ">"), ("hoy", 7, ">"),
               ("barra", 9, "<"))
 
@@ -113,9 +108,9 @@ class Panel:
             _fijar_reloj(self.estado, ahora)
         cpu_antes, bytes_antes = _cpu_ms(), self.contador.bytes
         foto = self.estado.foto()
-        # Enriquecimiento de vista: `pulso.foto()` conserva su esquema; los
-        # indicadores de tokens salen de los MISMOS cursores ya drenados.
+        # Enriquecimiento de vista: `pulso.foto()` conserva su esquema.
         foto["tokens"] = self.estado.tokens()
+        foto["ahora"]["en_curso"] = self.estado.en_curso()
         alarma_fondo.enriquecer(foto, self.casa, self.estado.ahora_ts)
         cpu = round(_cpu_ms() - cpu_antes, 3)
         self.n += 1
@@ -128,17 +123,11 @@ class Panel:
 
 
 class PanelMaquina:
-    """Un `Pulso` por gestión registrada; la máquina es la carga más nueva.
-
-    No hay lector propio de la carga: cada `Pulso` expone su última fila
-    completa (`ultima_carga`) y de ahí sale el bloque de arriba. Los bloques de
-    abajo son la misma `foto()` de siempre, instanciada una sola vez por
-    gestión y reutilizada en cada refresco.
-    """
+    """Un `Pulso` por gestión; la máquina la mide `medir`."""
 
     def __init__(self, casa=None, cada=REFRESCO, abrir=None, ahora=None,
-                 registro=None):
-        self.cada, self.casa = cada, casa
+                 registro=None, medir=None):
+        self.cada, self.casa, self.medir = cada, casa, medir or carga.maquina
         self.contador = ContadorBytes(abrir)
         self.registro = registro or proyectos
         self.pulsos = []
@@ -164,14 +153,12 @@ class PanelMaquina:
         for nombre, gestion, estado in self.pulsos:
             foto = estado.foto()
             alarma_fondo.enriquecer(foto, self.casa, self.t)
-            detalles.append({"nombre": nombre, "gestion": gestion, "foto": foto,
-                             "carga": estado.ultima_carga(), "tokens": estado.tokens()})
+            detalles.append({"nombre": nombre, "gestion": gestion, "foto": foto, "tokens": estado.tokens()})
         cpu = round(_cpu_ms() - cpu_antes, 3)
         self.n += 1
         if self.arranque_ms is None:
             self.arranque_ms = round((time.perf_counter() - self.inicio) * 1000, 1)
-        cargas = [d["carga"] for d in detalles if d["carga"].get("cubierto")]
-        maquina = (max(cargas, key=lambda c: c["t"] or 0) if cargas else None)
+        maquina = self.medir()
         self.detalles = detalles
         self.ultima = {"esquema": 1, "t": self.t, "maquina": maquina,
                        "proyectos": [_resumen(d) for d in detalles],
@@ -184,13 +171,7 @@ class PanelMaquina:
 
 
 def _prs_en_espera(gestion: str) -> int:
-    """Recibos `inbox/.lanzar/*.delivery` con `pr` y `status: delivered`.
-
-    Misma fuente local que `dw/registro.py` para detectar PRs sin integrar:
-    sin red y sin depender de `gates` (cuyo `entregas` puede estar en 0). Un
-    recibo `closed` ya se integró, así que no cuenta. Los recibos rotos se
-    saltan, igual que en el registro.
-    """
+    """Recibos `inbox/.lanzar/*.delivery`; `closed` ya se integró."""
     total = 0
     patron = os.path.join(gestion, "inbox", ".lanzar", "*.delivery")
     for path in glob.glob(patron):
@@ -213,26 +194,18 @@ def _resumen(detalle: dict) -> dict:
     foto = detalle["foto"]
     carga = foto["ahora"]["carga"]
     return {
-        "nombre": detalle["nombre"],
-        "gestion": detalle["gestion"],
+        "nombre": detalle["nombre"], "gestion": detalle["gestion"],
         "devs": carga["devs"],
-        # Enmienda 2: el proyecto cuenta pedidos `corriendo` de su cola; la
-        # fila AHORA sigue mostrando el `suites` del evento de carga.
+        # El proyecto cuenta `corriendo`; AHORA muestra el `suites` de carga.
         "suites": carga.get("suites_cola", carga["suites"]),
         "atascos": sum(len(v) for v in foto["ahora"]["atascos"].values()
                        if isinstance(v, list)),
         "prs_espera": _prs_en_espera(detalle["gestion"]),
-        "merges_hoy": foto["ventanas"]["hoy"]["flujo"]["merges"],
-    }
+        "merges_hoy": foto["ventanas"]["hoy"]["flujo"]["merges"], }
 
 
 def _roles(detalle: dict) -> dict:
-    """Modelos y sesiones del proyecto, de su propia `foto()` ya calculada.
-
-    Los tokens por rol vienen del mismo `Pulso` que ya drenó la foto: el
-    harness y el modelo son datos de la fila, nunca literales de `panel.py`.
-    Un rol sin tokens lleva `ciego`: la vista no inventa un cero.
-    """
+    """Modelos y sesiones del proyecto; tokens del mismo `Pulso` ya drenado."""
     foto = detalle["foto"]
     uno = foto["ventanas"]["1h"]["devs"]
     hoy = foto["ventanas"]["hoy"]["devs"]
@@ -495,6 +468,32 @@ def _bloque_atascos(foto, modo=None) -> list[str]:
     return filas
 
 
+def _bloque_en_curso(foto, modo=None) -> list[str]:
+    """EN CURSO: tabla de filas abiertas, con las marcas ya existentes."""
+    cols = (("ticket", 16, "<"), ("pr", 6, ">"), ("pm", 12, "<"),
+            ("etapa", 11, "<"), ("hace", 7, ">"))
+    filas = []
+    for r in foto["ahora"]["en_curso"]:
+        fase = r["etapa"]
+        marca = ""
+        if fase == "devuelta":
+            marca = estilo.marca("malo", modo=modo)
+        elif fase == "gate cola" and (r["minutos"] or 0) * 60 > umbrales.POR_DEFECTO["gate_tope_s"]:
+            marca = estilo.marca("regular", modo=modo)
+        elif fase in ("buzón", "línea"):
+            marca = estilo.marca(_nivel_atasco(
+                r["minutos"], "buzon" if fase == "buzón" else "linea"), modo=modo)
+        filas.append({"ticket": str(r["ticket"] or "—"),
+                      "pr": "#" + str(r["pr"]) if r["pr"] else "—",
+                      "pm": str(r["pm"] or "—"),
+                      "etapa": (marca + " " if marca else "") + fase,
+                      "hace": "—" if r["minutos"] is None else _dur(r["minutos"] * 60)})
+    titulo = estilo.pintar(f"EN CURSO · {len(filas)} pedidos abiertos", color=estilo.ACENTO, negrita=True, modo=modo)
+    fases = {r["etapa"] for r in filas}
+    ocioso = "ocioso: gate sin corriendo con cola" if "gate cola" in fases and "gate corre" not in fases else ""
+    return [titulo] + ([estilo.pintar(ocioso, atenuado=True, modo=modo)] if ocioso else []) + estilo.tabla(cols, filas, sum(c[1] for c in cols), separador=" ", modo=modo)
+
+
 def _hora(t) -> str:
     return datetime.datetime.fromtimestamp(
         t, datetime.timezone.utc).astimezone().strftime("%H:%M:%S")
@@ -532,11 +531,15 @@ def render(foto: dict, ancho: int = 120, *, nombre: str = "gestion",
            cada: float = REFRESCO, modo=None) -> str:
     """Texto de la foto: función pura de la foto, el ancho y la etiqueta."""
     ancho = max(24, int(ancho))
+    abiertas = foto["ahora"].get("en_curso") or []
     bloques = (_bloque_flujo(foto, modo), _bloque_gate(foto, modo),
-               _bloque_devs(foto, modo), _bloque_fondo(foto, modo),
-               _bloque_atascos(foto, modo))
+               _bloque_devs(foto, modo), _bloque_fondo(foto, modo))
+    if not abiertas: bloques += (_bloque_atascos(foto, modo),)
     pie = _pie(foto, nombre, cada, foto.get("costo", {}).get("cpu_ms"), modo)
     lineas = [_cortar(x, ancho, modo=modo) for x in _ahora(foto, modo)]
+    if abiertas:
+        lineas += [""] + [_cortar(x, ancho, modo=modo)
+                          for x in _bloque_en_curso(foto, modo)]
     if ancho <= ANCHO_APILADO:
         for bloque in bloques:
             lineas += [_cortar(x, ancho, modo=modo) for x in [""] + bloque]
@@ -551,9 +554,10 @@ def _dato(valor, fmt=_n, ciego="CIEGO:carga") -> str:
     """Sin dato dice `ciego`; `fmt` es el único formateador de tokens."""
     return ciego if valor is None else fmt(valor)
 
-
 def _dato_carga(valor, fmt=_n): return _dato(valor, fmt)
 def _dato_token(valor, fmt=_n): return _dato(valor, fmt, "ciego")
+
+def _usd(valor): return "CIEGO" if valor is None else "$" + _n(valor)
 
 
 def _pct_token(valor) -> str:
@@ -661,10 +665,13 @@ def _bloque_roles(foto: dict, ancho: int, modo=None, seleccion=0,
                   abierta=None) -> list[str]:
     """ROLES en 3 filas por proyecto; ↑↓ elige, Enter abre/contrae el detalle."""
     suma = lambda fs, v: sum(f[v]["tokens"] or 0 for f in fs if not f.get("ciego"))
+    usd = lambda fs: _usd(sum(f["hoy"]["costo_usd"] for f in fs)
+                          if fs and all(f["hoy"].get("costo_usd") is not None for f in fs) else None)
     lineas = ["", estilo.pintar("ROLES  ↑↓ elige · Enter expande",
                                 color=estilo.ACENTO, negrita=True, modo=modo)]
     cols = (("rol", 11, "<"), ("detalle", 22, "<"), ("1h", 7, ">"),
-            ("hoy", 7, ">"), ("barra", 7, "<"), ("caché", 6, ">"))
+            ("hoy", 7, ">"), ("barra", 7, "<"), ("caché", 6, ">"),
+            ("USD hoy", 8, ">"))
     i = 0
     for proyecto in foto.get("roles", []):
         lineas.append(estilo.pintar(proyecto["nombre"], color=estilo.ACENTO, negrita=True, modo=modo))
@@ -689,7 +696,7 @@ def _bloque_roles(foto: dict, ancho: int, modo=None, seleccion=0,
                 "barra": barra,
                 "caché": "ciego" if ciego else _pct_token(next(
                     (f["hoy"]["cache_pct"] for f in detalle_filas if not f.get("ciego")), None)),
-            })
+                "USD hoy": usd(detalle_filas), })
             if i == abierta:
                 for f in detalle_filas:
                     tabla_filas.append({
@@ -697,7 +704,7 @@ def _bloque_roles(foto: dict, ancho: int, modo=None, seleccion=0,
                         "detalle": f"{f.get('harness') or '—'} · {f.get('modelo') or '—'}",
                         "1h": _n(f["1h"]["tokens"]), "hoy": _n(f["hoy"]["tokens"]),
                         "caché": _pct_token(f["hoy"]["cache_pct"]),
-                    })
+                        "USD hoy": usd([f]), })
             i += 1
         lineas += [_cortar(x, ancho, modo=modo) for x in estilo.tabla(
             cols, tabla_filas, ancho, separador=" ", modo=modo)]
@@ -731,12 +738,7 @@ def _barra_pestanas(nombres: list[str], activa: int, ancho: int, modo=None) -> s
 
 
 class PanelPestanas:
-    """Una foto de máquina y una por proyecto, todas calculadas en `refresco()`.
-
-    `cambiar()` solo mueve el índice: la foto activa ya está en memoria, así
-    que redibujar no lee nada. `relay panel <gestion>` abre en la pestaña de
-    ese proyecto; si no está registrado, se agrega con su propio `Pulso`.
-    """
+    """Una foto de máquina y una por proyecto, calculadas en `refresco()`."""
 
     def __init__(self, casa=None, cada=REFRESCO, abrir=None, ahora=None,
                  gestion=None, registro=None):
@@ -891,8 +893,7 @@ def main(argv=None, *, reloj=None, dormir=None, tty=None, salida=None,
 
     out = salida if salida is not None else sys.stdout
     es_tty = sys.stdout.isatty() if tty is None else tty
-    # Una sola detección al partir: sin TTY, NO_COLOR, TERM=dumb o --json,
-    # texto plano. El modo viaja hasta el render; las barras y marcas siguen.
+    # Una detección al partir: sin TTY o --json, texto plano.
     modo = estilo.detectar(salida=out, json_mode=args.json, tty=es_tty)
     reloj = reloj or (lambda: datetime.datetime.now().astimezone())
     dormir = dormir or time.sleep
@@ -902,8 +903,7 @@ def main(argv=None, *, reloj=None, dormir=None, tty=None, salida=None,
     comun = {"cada": args.cada, "json_mode": args.json, "una_vez": args.una_vez,
              "es_tty": es_tty, "limite": limite, "reloj": reloj, "dormir": dormir, "out": out}
 
-    # Con TTY, sin JSON y sin foto única hay pestañas y teclado. El JSON y
-    # todos los caminos sin TTY siguen por `_correr`, con el contrato de hoy.
+    # Con TTY, sin JSON ni foto única hay pestañas; el resto va por `_correr`.
     if es_tty and not args.json and not args.una_vez and limite is None:
         try:
             pestanas = PanelPestanas(casa=casa, cada=args.cada, ahora=reloj(),

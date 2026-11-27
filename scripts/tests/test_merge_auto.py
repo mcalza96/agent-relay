@@ -96,19 +96,33 @@ class MergeAutoTest(unittest.TestCase):
         ruta = self.gestion / ".sesiones" / "gates.jsonl"
         return [json.loads(linea) for linea in ruta.read_text(encoding="utf-8").splitlines()]
 
+    def _pedidos_merge(self):
+        return [p for p in gate_cola._leer(str(self.gestion)) if p.get("tipo") == "merge"]
+
+    def _worker(self):
+        """El drenador en este proceso: `_correr_hijo` ya está doblado en setUp."""
+        return gate_cola.avanzar(str(self.gestion))
+
     # 1 · última firma -------------------------------------------------------
-    def test_ultima_firma_mergea_y_las_anteriores_no(self):
+    def test_ultima_firma_encola_y_las_anteriores_no(self):
+        # MERGE-EN-COLA: `aprobar` no corre suite ni merge; el worker completa.
         self._receipt(preview={"pid": 1, "port": 3000, "sha": self.sha})
         with patch.object(dw_cierre, "mergear", return_value={"status": "closed"}) as mergear:
             self._firmar("PO")
             self.assertEqual(mergear.call_count, 0)
+            self.assertEqual(self._pedidos_merge(), [])
             fila = self._firmar("claude")
+        pedidos = self._pedidos_merge()
+        self.assertEqual(len(pedidos), 1)
+        self.assertEqual(fila["merge_auto"]["estado"], "merge-encolado")
+        self.assertEqual(fila["merge_auto"]["gate_pedido"], pedidos[0]["id"])
+        with patch.object(dw_cierre, "mergear", return_value={"status": "closed"}) as mergear:
+            self._worker()
         mergear.assert_called_once()
         args, kw = mergear.call_args
-        self.assertEqual(args[:3], (str(self.root), None, PR))
+        self.assertEqual(args[:3], (str(self.root), PID, PR))
         self.assertEqual(kw["head"], self.sha)
         self.assertTrue(kw["merge_auto"])
-        self.assertEqual(fila["merge_auto"]["estado"], "mergeado")
         firmas = (self.gestion / ".sesiones" / "aprobaciones.jsonl").read_text().splitlines()
         self.assertEqual([json.loads(f)["por"] for f in firmas], ["po", "tecnica"])
 
@@ -124,6 +138,8 @@ class MergeAutoTest(unittest.TestCase):
         ruta.write_text(json.dumps(datos), encoding="utf-8")
         with patch.object(dw_cierre, "mergear", return_value={}) as mergear:
             self._firmar("claude")
+            self.assertEqual(self._pedidos_merge(), [])
+            self._worker()
         mergear.assert_not_called()
 
     def test_mergear_por_firma_cierra_la_linea_en_el_mismo_comando(self):
@@ -146,8 +162,10 @@ class MergeAutoTest(unittest.TestCase):
         self.assertEqual(aprobaciones.politica(str(self.project), ui=False), ["tecnica"])
         self.assertEqual(aprobaciones.politica(str(self.project), ui=True), ["po", "tecnica"])
         with patch.object(dw_cierre, "mergear", return_value={"status": "closed"}) as mergear:
-            self._firmar("claude")
+            fila = self._firmar("claude")
+            self._worker()
             mergear.assert_called_once()
+        self.assertEqual(fila["merge_auto"]["estado"], "merge-encolado")
         with self.assertRaisesRegex(ValueError, "no exigida"):
             self._firmar("PO")
 
@@ -163,8 +181,9 @@ class MergeAutoTest(unittest.TestCase):
         self._receipt(preview=None)  # --sin-preview: clave presente en null
         with patch.object(dw_cierre, "mergear", return_value={"status": "closed"}) as mergear:
             fila = self._firmar("claude")
-        mergear.assert_called_once()
-        self.assertEqual(fila["merge_auto"]["estado"], "mergeado")
+            self._worker()
+            mergear.assert_called_once()
+        self.assertEqual(fila["merge_auto"]["estado"], "merge-encolado")
 
     def test_preview_real_con_tecnica_sin_po_no_mergea(self):
         self._receipt(preview={"pid": 9, "port": 3111, "sha": self.sha})
@@ -187,10 +206,12 @@ class MergeAutoTest(unittest.TestCase):
 
     def test_con_preview_real_vuelve_a_exigir_po(self):
         self._receipt(preview={"pid": 1, "port": 3000, "sha": self.sha})
-        with patch.object(dw_cierre, "mergear") as mergear:
+        with patch.object(dw_cierre, "mergear", return_value={"status": "closed"}) as mergear:
             self._firmar("claude")
-            mergear.assert_not_called()  # falta la PO
+            mergear.assert_not_called()  # falta la PO: ni siquiera se encola
+            self.assertEqual(self._pedidos_merge(), [])
             self._firmar("PO")
+            self._worker()
             mergear.assert_called_once()
 
     # 3/5/6 · regate y medición ----------------------------------------------
@@ -298,12 +319,14 @@ class MergeAutoTest(unittest.TestCase):
         self.assertEqual(json.loads(ruta)["sha"], self.otro)
 
     # 1 · bloqueo ------------------------------------------------------------
-    def test_merge_fallido_deja_firma_registrada_y_aviso_a_po_y_claude(self):
+    def test_merge_fallido_en_worker_deja_firma_y_aviso_a_po_y_claude(self):
+        # MERGE-EN-COLA: el bloqueo y su aviso los produce el worker, no `aprobar`.
         enviados = []
         with patch.object(dw_cierre, "mergear", side_effect=ValueError("gh murió")), \
              patch.object(inbox, "send", side_effect=lambda r, to, fr, txt: enviados.append((to, txt)) or "M-1"):
             fila = self._firmar("claude")
-        self.assertEqual(fila["merge_auto"]["estado"], "bloqueo")
+            self.assertEqual(fila["merge_auto"]["estado"], "merge-encolado")
+            self.assertEqual(self._worker(), [(fila["merge_auto"]["gate_pedido"], "rojo")])
         self.assertEqual([to for to, _ in enviados], ["PO", "claude"])
         self.assertTrue(all("[bloqueo]" in txt for _, txt in enviados))
         firmas = (self.gestion / ".sesiones" / "aprobaciones.jsonl").read_text().splitlines()

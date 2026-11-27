@@ -67,18 +67,6 @@ def cita_pr_mergeada(texto: str | None, mergeadas: set[int]) -> bool:
     return bool(citas & mergeadas)
 
 
-def exigente(m, root: str) -> str | None:
-    """Etiqueta del mensaje si es un pendiente vigente, o None.
-
-    AVISOS-VIEJOS: exige etiqueta inicial (`etiqueta`) y no estar resuelto: un
-    pendiente que cita una PR mergeada en el registro local se da por resuelto.
-    """
-    label = etiqueta(m)
-    if label is None:
-        return None
-    return None if cita_pr_mergeada(m.text, prs_mergeadas(root)) else label
-
-
 def asistente(root: str) -> str:
     """Buzón del asistente del dueño: `asistente_dueno` en .scrum.toml, default `claude`.
 

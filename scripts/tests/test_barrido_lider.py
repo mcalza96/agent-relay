@@ -116,19 +116,11 @@ class BarridoLiderTest(unittest.TestCase):
         self.assertTrue(barrido_lider.soy_lider(otro, yo=12, ahora=self.t0))
         self.assertNotEqual(barrido_lider.ruta(self.buzon), barrido_lider.ruta(otro))
 
-    def test_sin_lider_lanzar_sale_0_sin_trabajar(self):
-        with mock.patch.object(barrido_lider, "soy_lider", return_value=False), \
-                mock.patch.object(lanzar, "try_launch_one",
-                                  side_effect=AssertionError("sin líder no trabaja")), \
-                redirect_stdout(io.StringIO()) as buf:
-            self.assertEqual(lanzar.main([self.buzon]), 0)
-        self.assertIn("no es líder", buf.getvalue())
-        tick = os.path.join(self.buzon, ".lanzar", "tick.log")
-        with open(tick, encoding="utf-8") as f:
-            self.assertIn("no es líder", f.read())
-
-    def test_lider_lanzar_si_trabaja(self):
-        with mock.patch.object(barrido_lider, "soy_lider", return_value=True), \
+    def test_lanzar_trabaja_sin_consultar_al_lider(self):
+        """FONDO-A-EVENTOS parte 4: el tick por evento no pregunta por el líder del
+        plugin (un reap vivo lo dejaba sin lanzar); lo hace exclusivo su flock."""
+        with mock.patch.object(barrido_lider, "soy_lider",
+                               side_effect=AssertionError("el tick no consulta al líder")), \
                 mock.patch.object(lanzar, "try_launch_one", return_value=None) as trabajo, \
                 redirect_stdout(io.StringIO()) as buf:
             self.assertEqual(lanzar.main([self.buzon]), 0)

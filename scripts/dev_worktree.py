@@ -184,8 +184,9 @@ def main(argv: list[str] | None = None) -> int:
                                                      args.directorio, args.sha, args.rama_pr)
             result = each(fn) if args.linea else fn(args.pedido)
         elif args.action == "mergear":
-            result = _cierre.mergear(args.root, args.pedido, args.pr, db, args.candados_ok, sin_rojo=args.sin_rojo,
-                                     head=args.head, merge_auto=args.merge_auto)
+            result = _aprobaciones._mergear_encolado(
+                args.root, args.pedido, args.pr, db, args.candados_ok,
+                sin_rojo=args.sin_rojo, head=args.head, merge_auto=args.merge_auto)
         elif args.action == "preview":
             result = _preview.preview(args.root, args.pedido, args.pr, args.espera)
         elif args.action == "detener-preview":
@@ -205,6 +206,9 @@ def main(argv: list[str] | None = None) -> int:
     except (ValueError, OSError, KeyError) as exc:
         ap.exit(2, f"error: {exc}\nNo retires manualmente la entrega. "
                    f"Usa el inbox registrado y conserva el error completo (sin ocultarlo con tail).\n")
+    if args.action in ("mergear", "cerrar", "descartar"):  # FONDO-A-EVENTOS: el cierre libera cupo
+        import proyectos
+        proyectos.suelto("lanzar", args.root)
     def resumir(valor):
         """Resumen corto de la salida: lo que leen los consumidores + recibo. Tope: 2 KB."""
         if isinstance(valor, list):

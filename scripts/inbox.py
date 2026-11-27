@@ -20,11 +20,11 @@ import unicodedata
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 
-import gate_cola, pm_sessions, proyectos, roles
+import gate_cola, pm_sessions, proyectos, roles, destino_valido
 import umbrales
 import al_dueno
 from dw.congela import exigir_descongelado
-from dw.nucleo import FINAL
+from dw.nucleo import FINAL, receipt
 from dw.pr_mergeada import _aviso_pr
 from dw.transicion import launch_lock_unico as launch_lock
 from dw.lineas import quieto_en_linea
@@ -205,6 +205,7 @@ def _locked_update(path: str, change) -> str:
 
 
 def send(root: str, to: str, sender: str, text: str, when: str | None = None) -> str:
+    destino_valido.validar(root, to)  # antes de crear el archivo
     text = " ".join(text.split()).replace("|", "\\|")
     if not text:
         raise ValueError("empty message")
@@ -223,7 +224,7 @@ def send(root: str, to: str, sender: str, text: str, when: str | None = None) ->
         return old.rstrip("\n") + "\n" + row + "\n", mid
 
     mid = _locked_update(path_of(root, to), change)
-    proyectos.avisar_correo(root, to)  # SEND-DESPIERTA: el fondo atiende ya, sin esperar su vuelta
+    proyectos.suelto("despertar", root, to)  # DESPERTAR-POR-EVENTO: sin esperar a nadie
     # ASISTENTE-DUENO: [decisión-dueño] y [al-dueño] llegan SIEMPRE al asistente.
     asis = al_dueno.asistente(root)
     if (DECISION_RE.search(text) or al_dueno.AL_DUENO_RE.search(text)) and to != asis and sender != asis:
@@ -567,6 +568,15 @@ def devs_procesados(root: str) -> set[str]:
         return set()
 
 
+def status_recibo(root: str, pedido_id: str) -> str | None:
+    """`status` del recibo del pedido (`nucleo.receipt`); None sin recibo legible."""
+    try:
+        with open(receipt(root, pedido_id), encoding="utf-8") as f:
+            return json.load(f).get("status")
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
 def launch_records(root: str) -> list[dict]:
     try:
         with open(os.path.join(root, ".lanzar", "log"), encoding="utf-8") as f:
@@ -664,7 +674,10 @@ def lanzar(root: str, pm: str, ticket: str, prompt: str, sender: str | None = No
         # 2) La ausencia de una sesión nueva en el runtime no demuestra que terminó.
         # El puerto ve a cada harness; el núcleo no abre ninguna base.
         records = launch_records(root)
-        previous = [e for e in records if e.get("ticket") == ticket]
+        # Un pedido descartado/cerrado no bloquea: su sesión puede seguir «ocupada»
+        # en el puerto porque `--detener` la cortó a mitad de turno (M-4349).
+        previous = [e for e in records if e.get("ticket") == ticket
+                    and status_recibo(root, e.get("id") or "") not in FINAL]
         if previous:
             reaped = devs_procesados(root)
             for e in previous:
@@ -728,14 +741,8 @@ def _dev_buzon_vivo(root: str, buzon: str) -> bool:
             destino = f"dev-{pedido['ticket']}"
         if destino != buzon:
             continue
-        if pedido.get("id"):
-            recibo = os.path.join(root, ".lanzar", pedido["id"] + ".delivery")
-            try:
-                with open(recibo, encoding="utf-8") as f:
-                    if json.load(f).get("status") in terminales:
-                        continue
-            except (FileNotFoundError, ValueError):
-                pass
+        if pedido.get("id") and status_recibo(root, pedido["id"]) in terminales:
+            continue
         return True
     return False
 
@@ -1519,13 +1526,12 @@ def main(argv: list[str] | None = None) -> int:
             args.root = mailbox_arg(args.root, create=args.cmd == "send")
         if args.cmd == "lanzar":
             print(lanzar(args.root, args.pm, args.ticket, args.prompt, args.sender, retry=args.retry, project=args.project, linea=args.linea, harness=args.harness))
-            _kick(args.root)
+            proyectos.suelto("lanzar", args.root)  # FONDO-A-EVENTOS: el tick corre ya
             return 0
         elif args.cmd == "send":
             if (args.msg is None) == (args.text is None):
                 raise ValueError("send necesita el texto posicional o --msg, no ambos ni ninguno")
-            if args.to.startswith("dev-") and not _dev_buzon_vivo(args.root, args.to):
-                raise ValueError("dev terminado: usa inbox.py lanzar")
+            destino_valido.validar_cli(args.root, args.to)
             print(send(args.root, args.to, args.sender,
                        args.msg if args.msg is not None else args.text))
         elif args.cmd == "read":
