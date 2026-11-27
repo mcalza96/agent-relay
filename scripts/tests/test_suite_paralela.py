@@ -28,12 +28,13 @@ DW = RAIZ / "scripts" / "tests" / "test_dev_worktree.py"
 
 
 class _CasoA(unittest.TestCase):
-    def test_uno(self):
+    # Fixtures del reparto: no son casos, por eso no llevan el prefijo `test`.
+    def caso_uno(self):
         pass
 
 
 class _CasoB(unittest.TestCase):
-    def test_dos(self):
+    def caso_dos(self):
         pass
 
 
@@ -54,7 +55,7 @@ class RepartoTest(unittest.TestCase):
         self.assertLess(max(cargas) - min(cargas), 6.0)
 
     def test_el_modulo_gigante_se_ofrece_por_clase(self):
-        casos = [_CasoA("test_uno"), _CasoB("test_dos")]
+        casos = [_CasoA("caso_uno"), _CasoB("caso_dos")]
         por_modulo = nucleo._unidades(casos)
         modulos = list(por_modulo)
         self.assertEqual(len(modulos), 1)
