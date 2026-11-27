@@ -261,13 +261,15 @@ def _carga_legitima(project: str, base: str, head: str, mensajes) -> list:
         diff = _g.git(project, "diff", "--name-status", "--no-renames", f"{base}...{head}").splitlines()
     except ValueError:
         return []
-    agregados, codigo = set(), []
+    agregados, vistos = set(), []
     for estado, sep, ruta in (l.partition("\t") for l in diff):
         ruta, estado = (ruta or estado), (estado if sep else "A")  # doble viejo: línea plana
         if estado == "A": agregados |= {Path(ruta).name, Path(ruta).stem}
-        if estado in ("A", "M") and not contrato.es_test(project, ruta): codigo.append(ruta)
-    vistos = [(pal(_g.git(project, "show", f"{base}:{p}")), pal(_g.git(project, "show", f"{head}:{p}")))
-              for p in codigo]
+        if estado in ("A", "M") and not contrato.es_test(project, ruta):
+            # Un archivo agregado no existe en la base: no se le hace `show`
+            # sobre ella; todas sus palabras son nuevas por definición (regla b).
+            antes = set() if estado == "A" else pal(_g.git(project, "show", f"{base}:{ruta}"))
+            vistos.append((antes, pal(_g.git(project, "show", f"{head}:{ruta}"))))
     buenos = set()
     for mensaje in mensajes:
         n = next((x for c in set(re.findall(r"['\"]([^'\"]+)['\"]", mensaje or ""))
