@@ -187,13 +187,20 @@ def _rojo(rutas: list) -> int:
     # y los subprocesos heredan la ruta (lo que antes armaba `dw.rojo._argv_rojo`).
     os.environ["PYTHONPATH"] = os.pathsep.join(
         [p for p in [os.getcwd(), os.environ.get("PYTHONPATH", "")] if p])
-    # ROJO-COMO-DISCOVER: cada test se carga como lo carga el gate canónico
-    # (`discover -s <su carpeta>`), no como `scripts.tests.X`: el paquete
-    # ejecutaría `tests/__init__.py`, que el gate nunca importa (M-4287).
+    return _correr(["--junit", junit], _como_discover(rutas))
+
+
+def _como_discover(rutas: list):
+    """Cada test como lo carga el gate canónico (`discover -s <su carpeta>`).
+
+    ROJO-COMO-DISCOVER: nunca como `scripts.tests.X` (el paquete ejecutaría
+    `tests/__init__.py`, que el gate nunca importa, M-4287). AFECTADOS-DEL-ARBOL:
+    nunca por nombre suelto en `sys.path`, que puede apuntar a otro árbol (la
+    skill instalada) y no traer el módulo nuevo de la PR (G-789).
+    """
     cargador = unittest.TestLoader()
-    suite = unittest.TestSuite(cargador.discover(os.path.dirname(r) or ".", os.path.basename(r))
-                               for r in rutas)
-    return _correr(["--junit", junit], suite)
+    return unittest.TestSuite(cargador.discover(os.path.dirname(r) or ".", os.path.basename(r))
+                              for r in rutas)
 
 
 # ---------------------------------------------------------------------------
@@ -392,7 +399,6 @@ def _afectados(argv: list) -> int:
     if not base or not head:
         print("afectados: GATE_BASE y GATE_HEAD son obligatorios", file=sys.stderr)
         return 2
-    sys.path.insert(0, os.getcwd())
     elegidos, motivo = _modulos_afectados(os.getcwd(), base, head, args.dir)
     if elegidos is None or not elegidos:
         # Sin selección posible (compartido o no-.py) o sin módulos elegidos:
@@ -400,7 +406,8 @@ def _afectados(argv: list) -> int:
         print(f"[afectados] {motivo or 'sin módulos afectados'}: suite completa")
         return _correr(["--junit", args.junit, "--", "discover", "-s", args.dir])
     print(f"[afectados] {' '.join(elegidos)}")
-    return _correr(["--junit", args.junit, "--", *elegidos])
+    return _correr(["--junit", args.junit],
+                   _como_discover([os.path.join(args.dir, f"{m}.py") for m in elegidos]))
 
 
 def _main(argv=None) -> int:

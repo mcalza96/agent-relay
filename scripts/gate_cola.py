@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Cola visible de gates: encolar sin bloquear; solo el fondo drena por prioridad.
+"""Cola visible de gates: encolar sin bloquear y lanzar el drenador único, por prioridad.
 
 `entregar`, `registrar-pr` y el regate de `mergear` encolan en `<gestion>/.sesiones/
 gate-cola.jsonl` y vuelven; cada pedido corre en su hijo y el padre cosecha el
@@ -185,9 +185,9 @@ def _matar(pid):
 
 
 def _despertar(gestion: str) -> None:
-    """GATE-AL-ENCOLAR: encolar despierta al fondo, único drenador; el hilo de antes moría con el CLI."""
-    import proyectos
-    proyectos.despertar_fondo()
+    """DRENADOR-POR-EVENTO: encolar lanza ya el drenador en su propia sesión."""
+    import drenaje_fondo
+    drenaje_fondo.lanzar(_sesiones(gestion))
 
 
 class _RegatePendiente(Exception):
@@ -243,7 +243,7 @@ def _reclamar(gestion: str) -> dict | None:
         if not vivos:
             return None
         elegido = vivos[0]
-        elegido["estado"] = "corriendo"
+        elegido.update(estado="corriendo", drenador=os.getpid())  # RELEVO-DRENADOR
         _escribir(gestion, pedidos)
         return dict(elegido)
 
@@ -336,7 +336,7 @@ def _reencolar(gestion: str, pedido: dict) -> dict:
         seq = max([p.get("seq", 0) for p in pedidos] + [0]) + 1
         nuevo = {k: v for k, v in pedido.items()
                  if k not in ("id", "seq", "estado", "inicio_ts", "inicio",
-                              "dueno", "fin", "espera_s", "avisado_tope")}
+                              "dueno", "drenador", "fin", "espera_s", "avisado_tope")}
         nuevo.update(id=f"G-{seq}", seq=seq, estado="encolado",
                      encolado_ts=time.time(), encolado=_ahora_iso(),
                      reintentos=pedido.get("reintentos", 0) + 1,
@@ -354,8 +354,7 @@ def reclamar_huerfanos(gestion: str) -> list:
     with _bloqueo(gestion):
         pedidos = _leer(gestion)
         for p in pedidos:
-            dueno = p.get("dueno") or 0
-            if p.get("estado") != "corriendo" or (dueno and pid_vivo(dueno)):
+            if p.get("estado") != "corriendo" or any(x and pid_vivo(x) for x in (p.get("dueno"), p.get("drenador"))):
                 continue
             if (v := _veredicto_hijo(gestion, p)): cosechados.append((dict(p), *v)); continue
             p.update(estado="interrumpido", fin=_ahora_iso(), motivo="worker muerto a mitad de corrida")
@@ -823,7 +822,7 @@ def _ejecutar_hijo(gestion: str, pedido_id: str) -> None:
 
 def drenar(gestiones: list[str], *, fondo: bool = True) -> list:
     """Drena en continuo: un hijo por pedido, sin barrera entre pedidos."""
-    from drenaje_fondo import rechazar
+    from drenaje_fondo import rechazar, relevar
     if not rechazar(fondo):
         return []
     import barrido
@@ -843,22 +842,21 @@ def drenar(gestiones: list[str], *, fondo: bool = True) -> list:
     with contextlib.ExitStack() as pila:
         for parar, hilo in vigias:
             pila.callback(hilo.join, intervalo); pila.callback(parar.set)
-        if any(pila.enter_context(_drenador(g)) is None for g in gestiones):
+        candados = pila.enter_context(contextlib.ExitStack())  # RELEVO-DRENADOR: se suelta antes
+        if any(candados.enter_context(_drenador(g)) is None for g in gestiones):
             return hechos
         ruta = os.path.join(gestiones[0], ".sesiones", "gate-turno-rota.json")
         inicio = 0
         with contextlib.suppress(OSError, ValueError, TypeError, AttributeError):
             with open(ruta, encoding="utf-8") as f:
                 inicio = int(json.load(f).get("vuelta", 0))
-        n, vuelta, fallidas = _concurrencia(), 0, set()
+        n, vuelta, fallidas, vieja = _concurrencia(), 0, set(), False
         for g in gestiones: reclamar_huerfanos(g)
         with concurrent.futures.ThreadPoolExecutor(max_workers=n) as pool:
             futuros = {}
             while True:
                 colas = {g: _leer(g) for g in gestiones}
-                actual = _head_skill_instalada()
-                vieja = (_HEAD_SKILL_IMPORT is not None and actual is not None and actual != _HEAD_SKILL_IMPORT
-                         and not install.cambio_ajeno(_HEAD_SKILL_IMPORT, actual))  # GATE-COSECHA, COSECHA-SIN-HUECO
+                vieja = vieja or relevar(candados, gestiones)
                 while not vieja and len(futuros) < n:
                     pend = [g for g in gestiones if g not in fallidas
                             and any(p["estado"] == "encolado" for p in colas[g])]
@@ -900,11 +898,12 @@ def main(argv: list[str] | None = None) -> int:
     if len(argv) == 3 and argv[0] == "ejecutar":
         _ejecutar_hijo(argv[1], argv[2])
         return 0
+    from drenaje_fondo import es_fondo, rechazar, drenar_suelto
+    if argv[:1] == ["drenar"]:
+        return drenar_suelto(argv[1:])
     if len(argv) != 2 or argv[0] != "avanzar":
-        print("uso: gate_cola.py avanzar <gestion> | ejecutar <gestion> <id>",
-              file=sys.stderr)
+        print("uso: gate_cola.py avanzar <gestion> | ejecutar <gestion> <id>", file=sys.stderr)
         return 2
-    from drenaje_fondo import es_fondo, rechazar
     if not rechazar(es_fondo()):
         return 2
     for pid, estado in avanzar(argv[1]):

@@ -10,7 +10,12 @@ salvo la ventana de duraciones, que se descarta por decisión del dueño.
   INBOX_HOURS go to `inbox/archivo/<name>-AAAA-MM.md`, by the month they were sent. An unread row
   never moves, and neither does the newest row: `send` numbers from the highest id in the file, so
   keeping it keeps ids from being handed out twice.
-- `inbox/.wakes.log`: lines older than WAKES_DAYS go to `inbox/archivo/wakes-AAAA-MM.log`.
+- `inbox/.wakes.log` y todo registro `append` del catálogo (`scripts/registros.py`):
+  líneas con sello más viejo que RETENCION_DIAS van al archivo mensual
+  `<nombre>-AAAA-MM.<ext>`, agrupadas por el mes de SU sello. El vivo se
+  reescribe en el mismo inode y bajo el mismo flock, así que ni un append
+  concurrente ni un `Cursor` ya abierto pierden líneas. Las ventanas de
+  `pulso` miran ~48 h hacia atrás, menos que la retención de 7 días.
 - `.sesiones/duraciones-tests.jsonl`: se recorta a las últimas `VENTANA_TEST`
   corridas por test; lo recortado se DESCARTA (decisión del dueño 2026-11-26),
   sin archivo mensual. El tope por test no mira la historia.
@@ -35,6 +40,7 @@ from __future__ import annotations
 
 import datetime
 import fcntl
+import functools
 import glob
 import json
 import os
@@ -47,7 +53,7 @@ import inbox  # noqa: E402
 import gestion  # noqa: E402
 
 INBOX_HOURS = 48     # owner decision
-WAKES_DAYS = 7
+RETENCION_DIAS = 7   # decisión del dueño, también para `.wakes.log`
 KEEP_CLOSED = 5
 BLOCKED_DAYS = 7
 DONE = re.compile(r"^(executed|superseded)", re.IGNORECASE)
@@ -106,37 +112,76 @@ def mailboxes(root: str, now: datetime.datetime, dry: bool) -> list[str]:
     return done
 
 
-def wakes(root: str, now: datetime.datetime, dry: bool) -> list[str]:
-    path = os.path.join(root, ".wakes.log")
-    try:
-        f = open(path, "r" if dry else "r+", encoding="utf-8")
-    except FileNotFoundError:
-        return []
-    # El mismo inode y candado que wake.log: ningún append se pierde al compactar.
-    with f:
-        fcntl.flock(f, fcntl.LOCK_SH if dry else fcntl.LOCK_EX)
-        lines = f.read().splitlines()
-        def old(line: str) -> bool:
-            age = inbox.age_hours(" ".join(line.split(" ")[:3]), now)
-            return age is not None and age > WAKES_DAYS * 24
-        moving = [line for line in lines if old(line)]
-        if not moving:
-            return []
-        by_month: dict[str, list[str]] = {}
-        for line in moving:
-            by_month.setdefault(line[:7], []).append(line)
-        escritas = 0
-        for month, rows in by_month.items():
-            # En un log dos líneas iguales son dos decisiones: no se deduplica.
-            # El candado de este archivo evita el choque entre pasadas.
-            escritas += append_new(os.path.join(root, "archivo", f"wakes-{month}.log"),
-                                   rows, "", dry, dedup=False)
-        if not dry:
-            f.seek(0)
-            f.write("\n".join(line for line in lines if not old(line)) + "\n")
-            f.truncate()
-        return [f".wakes.log: {escritas} líneas a inbox/archivo/"]
-    return []
+def _ruta_archivo(vivo: str, nombre: str, mes: str) -> str:
+    """Destino mensual al lado del vivo: `wakes-AAAA-MM.log` o `<nombre>-AAAA-MM.ext`."""
+    base = "wakes" if nombre == "wakes" else nombre
+    return os.path.join(os.path.dirname(vivo), "archivo",
+                        f"{base}-{mes}{os.path.splitext(vivo)[1]}")
+
+
+def podar_registros(root: str, now: datetime.datetime, dry: bool,
+                    nombres=None) -> list[str]:
+    """Poda por sello los registros `append` del catálogo y `.wakes.log`.
+
+    El mes de cada línea sale de SU sello (`registros.sello_registro`), nunca
+    del calendario ni del mtime: un registro que cruza de mes reparte sus
+    líneas entre dos archivos sin alterar las ventanas de `pulso`. El archivo
+    vivo se reescribe en el mismo inode, con el mismo flock que el append, y
+    el archivo mensual se escribe ANTES: una segunda pasada a lo sumo duplica,
+    nunca pierde. Las líneas sin sello se quedan vivas para no perderlas.
+    """
+    import registros
+
+    gestion = registros.gestion_de(root)
+    if nombres is None:
+        nombres = [n for n, esp in registros.REGISTROS.items()
+                   if esp.retencion == "append"] + ["wakes"]
+    limite = now.timestamp() - RETENCION_DIAS * 86400
+    done = []
+    for nombre in nombres:
+        esp = registros.REGISTROS[registros._catalogo(nombre)]
+        path = os.path.join(gestion, *esp.ruta.split("/"))
+        if nombres is not None and not os.path.exists(path):
+            # Los llamadores históricos de `wakes` pasan el buzón, no la
+            # gestión; el vivo y su archivo quedan juntos en ese directorio.
+            path = os.path.join(os.path.abspath(root), os.path.basename(esp.ruta))
+        try:
+            f = open(path, "r" if dry else "r+", encoding="utf-8")
+        except (FileNotFoundError, IsADirectoryError):
+            continue
+        with f:
+            fcntl.flock(f, fcntl.LOCK_SH if dry else fcntl.LOCK_EX)
+            try:
+                lineas = f.read().splitlines()
+                quedan, por_mes = [], {}
+                for linea in lineas:
+                    t = registros.sello_registro(nombre, linea)
+                    if t is None or t > limite:
+                        quedan.append(linea)
+                    else:
+                        por_mes.setdefault(registros.mes(t, now), []).append(linea)
+                if not por_mes:
+                    continue
+                escritas = 0
+                for mes, filas in por_mes.items():
+                    # Dos líneas iguales son dos decisiones: nunca se deduplica.
+                    escritas += append_new(_ruta_archivo(path, nombre, mes),
+                                           filas, "", dry, dedup=False)
+                if not dry:
+                    f.seek(0)
+                    f.write("\n".join(quedan) + ("\n" if quedan else ""))
+                    f.truncate()
+            finally:
+                fcntl.flock(f, fcntl.LOCK_UN)
+        rotulo = ".wakes.log" if nombre == "wakes" else nombre
+        destino = "inbox/archivo/" if nombre == "wakes" else "archivo/"
+        done.append(f"{rotulo}: {escritas} líneas a {destino}")
+    return done
+
+
+# `wakes` era el podador especial de `.wakes.log`; su cuerpo ya no existe:
+# el genérico lo cubre con el mismo nombre de archivo mensual y retención.
+wakes = functools.partial(podar_registros, nombres=("wakes",))
 
 
 def statuses(repo: str, dry: bool) -> list[str]:
@@ -209,14 +254,6 @@ def _tickets_de_status(repo: str) -> tuple[set[str], set[str]]:
     return archivados, vivos
 
 
-def _mes(sello, path: str, now: datetime.datetime) -> str:
-    import registros
-    ep = None if sello is None else registros.epoch(sello)
-    if ep is None:
-        ep = os.path.getmtime(path)
-    return datetime.datetime.fromtimestamp(ep, now.tzinfo).strftime("%Y-%m")
-
-
 def _id_de(linea: str) -> str | None:
     try:
         datos = json.loads(linea)
@@ -225,7 +262,7 @@ def _id_de(linea: str) -> str | None:
     return datos.get("id") if isinstance(datos, dict) else None
 
 
-def lanzar(repo: str, now: datetime.datetime, dry: bool) -> list[str]:
+def _poda_recibos(repo: str, now: datetime.datetime, dry: bool) -> list[str]:
     """Poda `.lanzar`: recibos terminales de tickets archivados y su línea del log.
 
     Mover, nunca borrar: si el destino ya existe se deja el origen (un duplicado
@@ -234,6 +271,7 @@ def lanzar(repo: str, now: datetime.datetime, dry: bool) -> list[str]:
     ella, con el puerto caído el pedido daría `desconocido` y subiría el cupo.
     """
     from dw.nucleo import FINAL
+    import registros
 
     root = os.path.join(gestion.raiz_gestion(repo), "inbox")
     qdir = os.path.join(root, ".lanzar")
@@ -268,10 +306,9 @@ def lanzar(repo: str, now: datetime.datetime, dry: bool) -> list[str]:
         ticket = datos.get("ticket") or str(pid).split("--", 1)[0]
         if ticket not in objetivo:
             continue
-        mes = _mes((por_id.get(pid) or {}).get("ts"), path, now)
+        mes = registros.mes((por_id.get(pid) or {}).get("ts"), now, path)
         salidas.append((path, os.path.join(qdir, "archivo", mes, os.path.basename(path)), mes, pid))
 
-    import registros
     for path in sorted(glob.glob(os.path.join(qdir, "*.blocked"))):
         try:
             with open(path, encoding="utf-8") as f:
@@ -287,7 +324,7 @@ def lanzar(repo: str, now: datetime.datetime, dry: bool) -> list[str]:
         viejo = ep is not None and (now.timestamp() - ep) > BLOCKED_DAYS * 86400
         if ticket not in objetivo and not viejo:
             continue
-        mes = _mes(sello, path, now)
+        mes = registros.mes(sello, now, path)
         salidas.append((path, os.path.join(qdir, "archivo", mes, os.path.basename(path)), mes, pid))
 
     movidos: dict[str, str] = {}  # id → mes de los que efectivamente se movieron
@@ -320,6 +357,11 @@ def lanzar(repo: str, now: datetime.datetime, dry: bool) -> list[str]:
                 fcntl.flock(f, fcntl.LOCK_UN)
     done.append(f".lanzar/log: {len(archivadas)} líneas a .lanzar/archivo/AAAA-MM/log")
     return done
+
+
+# El cuerpo del antiguo `lanzar` ya no decide el mes: lo delega a
+# `registros.mes`. El alias conserva el contrato cerrado de PODA-LANZAR.
+lanzar = _poda_recibos
 
 
 def directives(repo: str, dry: bool) -> list[str]:
@@ -384,15 +426,17 @@ def duraciones(repo: str, dry: bool = False) -> list[str]:
 def archive(repo: str, now: datetime.datetime | None = None, dry: bool = False,
             tables: bool = False) -> list[str]:
     now = now or datetime.datetime.now().astimezone()
-    root = os.path.join(gestion.raiz_gestion(repo), "inbox")
+    gr = gestion.raiz_gestion(repo)
+    root = os.path.join(gr, "inbox")
     done = []
     if os.path.isdir(root):
-        done += mailboxes(root, now, dry) + wakes(root, now, dry)
+        done += mailboxes(root, now, dry)
+    done += podar_registros(gr, now, dry)
     if tables:
         # Primero el STATUS: una fila que sale en esta pasada deja su recibo
         # elegible para la poda del mismo ciclo.
         done += statuses(repo, dry) + directives(repo, dry)
-    return done + lanzar(repo, now, dry) + duraciones(repo, dry)
+    return done + _poda_recibos(repo, now, dry) + duraciones(repo, dry)
 
 
 def main(argv: list[str]) -> int:
