@@ -110,7 +110,7 @@ class RojoCacheTest(ColaBase):
     def test_arbol_rojo_sobre_la_misma_base_no_corre(self):
         roja = {"tree": "arbol-rojo", "gate_base": "base-roja",
                 "resultado": "rojo", "fallos": ["tests.test_x"], "sha": "7" * 40}
-        with mock.patch.object(dw_entrega, "pedido_vivo"), \
+        with mock.patch.object(dw_entrega, "pedido_vivo", return_value={}), \
              mock.patch.object(dw_gate, "git", side_effect=self._git), \
              mock.patch.object(dw_gate, "con_main", side_effect=lambda p, sha: sha), \
              mock.patch.object(dw_gate, "_filas_gate", return_value=[roja]), \
@@ -129,7 +129,7 @@ class RojoCacheTest(ColaBase):
     def test_otra_base_si_corre_la_suite(self):
         roja = {"tree": "arbol-rojo", "gate_base": "otra-base",
                 "resultado": "rojo", "fallos": ["tests.test_x"]}
-        with mock.patch.object(dw_entrega, "pedido_vivo"), \
+        with mock.patch.object(dw_entrega, "pedido_vivo", return_value={}), \
              mock.patch.object(dw_gate, "git", side_effect=self._git), \
              mock.patch.object(dw_gate, "con_main", side_effect=lambda p, sha: sha), \
              mock.patch.object(dw_gate, "_filas_gate", return_value=[roja]), \
