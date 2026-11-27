@@ -55,6 +55,16 @@ def _pr_de_linea(root: str, name: str) -> int | None:
     return prs[0] if prs else None
 
 
+def _pr_head_de_linea(root: str, name: str) -> str | None:
+    """Head de la PR registrado en los recibos pendientes de la línea.
+
+    La fuente es una sola (el recibo): `mergear --pr` y `cerrar --linea` deciden
+    con el mismo dato, aunque la punta haya avanzado por syncs posteriores.
+    """
+    heads = [d["pr_head"] for d in _line_requests(root, name) if d.get("pr_head")]
+    return heads[0] if heads else None
+
+
 
 def quieto_en_linea(root: str, ticket: str) -> str:
     """Sufijo para el aviso de ticket quieto integrado en una línea con PR abierta.
@@ -555,9 +565,10 @@ def close_line(root: str, name: str, integrated_sha: str, db_path: str, synchron
                *, pr_head: str | None = None) -> dict:
     """Tras el merge del PR de la línea: cierra cada pedido integrado y retira la línea.
 
-    Con `pr_head` (camino de `mergear`), cierra SOLO lo que la PR integró. Si la
-    línea tiene pedidos vivos lanzados después de ese head, deja la línea abierta
-    para ellos y no los cierra; `cierre._cerrar_merge_linea` avisa al PM.
+    El head de la PR se toma del recibo cuando no se pasa: `mergear --pr` y
+    `cerrar --linea` deciden con el mismo dato. Cierra SOLO lo que la PR integró;
+    si hay vivos posteriores al head, o la punta avanzó por syncs, deja la línea
+    abierta con `cerrados` y `sin_integrar` en vez de retirarla.
 
     M-154: sin suites (el gate único corrió en registrar-pr). Todas las
     validaciones baratas (SHA, estado) van antes de cualquier trabajo
@@ -573,13 +584,19 @@ def close_line(root: str, name: str, integrated_sha: str, db_path: str, synchron
     if ln.get("status") == "closed":
         return ln
     project = ln["project"]
+    if pr_head is None:
+        pr_head = _pr_head_de_linea(root, name)
     sha = _commit(project, integrated_sha)
     branch_ref = f"refs/heads/{ln['branch']}"
     local = subprocess.run(["git", "-C", project, "rev-parse", "--verify", branch_ref], capture_output=True, text=True)
     head = local.stdout.strip() if local.returncode == 0 else None
-    if head and not _ancestor(project, head, sha):
-        raise ValueError(f"{ln['branch']} no está contenida en {sha[:12]} por ascendencia: mergea su PR con "
-                         "merge commit (no squash ni rebase) y repite")
+    # Criterio de integración: el head de la PR, no la punta (que el sync mueve).
+    # Sin PR registrada, la punta es la única cabeza conocida.
+    cabeza = pr_head or head
+    if cabeza and not _ancestor(project, cabeza, sha):
+        raise ValueError(f"el head de la PR {cabeza[:12]} no está en {sha[:12]}: "
+                         "mergea con merge commit (no squash ni rebase) y repite")
+    punta_contenida = pr_head is None or not head or _ancestor(project, head, sha)
     if synchronize:
         _traer_main(project)
     if not _ancestor(project, sha, git(project, "rev-parse", "refs/heads/main")):
@@ -598,17 +615,21 @@ def close_line(root: str, name: str, integrated_sha: str, db_path: str, synchron
     closed = [_cierre.close(root, d["id"], sha, db_path)["id"]
               for d in pending if en_pr(d) and d.get("id") not in vivos_tras]
     left = [d["id"] for d in pending if not en_pr(d) or d.get("id") in vivos_tras]
-    if vivos_tras:
-        # LINEA-PEDIDOS-VIVOS: el merge respeta los pedidos lanzados después del
-        # head de la PR. No se retira la línea: sigue abierta para su entrega.
+    if vivos_tras or not punta_contenida:
+        # Cierre parcial: vivos posteriores al head, o una punta que el merge no
+        # contiene (syncs posteriores). Retirar aquí borraría trabajo.
         with inbox.launch_lock(root):
             actual = json.loads(path.read_text())
             if actual.get("status") != "open":
                 raise ValueError("la línea cambió durante el cierre parcial")
-            actual.update(cerrados=closed, sin_integrar=left, vivos=vivos_tras)
+            actual.update(cerrados=closed, sin_integrar=left)
+            if vivos_tras:
+                actual["vivos"] = vivos_tras
             escribir_estado(str(path), actual)
-        return dict(actual, status="open", cerrados=closed,
-                    sin_integrar=left, vivos=vivos_tras)
+        resultado = dict(actual, status="open", cerrados=closed, sin_integrar=left)
+        if vivos_tras:
+            resultado["vivos"] = vivos_tras
+        return resultado
     with inbox.launch_lock(root):
         directory = ln["directory"]
         if Path(directory).exists():
