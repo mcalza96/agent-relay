@@ -674,15 +674,13 @@ class Pulso:
                 roles.items(), key=lambda par: (str(par[0][0]), str(par[0][2]))):
             u, h = _resumen_tokens(ventanas["1h"]), _resumen_tokens(ventanas["hoy"])
             tarifa = _tarifa(self.precios, modelo)
-            filas.append({
-                "rol": rol, "buzon": buzon, "harness": harness, "modelo": modelo,
-                "n": h["n"] or u["n"],
+            filas.append({"rol": rol, "buzon": buzon, "harness": harness,
+                "modelo": modelo, "n": h["n"] or u["n"],
                 "1h": {"tokens": u["total"], "cache_pct": u["cache_pct"],
                        "costo_usd": _costo(u, tarifa)},
                 "hoy": {"tokens": h["total"], "cache_pct": h["cache_pct"],
                         "costo_usd": _costo(h, tarifa)},
-                "ciego": u["total"] is None and h["total"] is None,
-            })
+                "ciego": u["total"] is None and h["total"] is None})
         cob = self._tokens_cobertura
         return {
             "devs": devs,
@@ -734,6 +732,32 @@ class Pulso:
                               "tok_devs": tok_d, "tok_pm": tok_p,
                               "tok_por_merge": round(tok_d / merges) if tok_d is not None and merges else None})
             out[ventana] = filas
+        return out
+
+    def razones(self, foto):
+        """Razones de GATE y FONDO sobre la foto; sin cola hoy, no hay bloque."""
+        hoy = [p for p in self._pedidos if (f := registros.epoch(p.get("fin")))
+               and self.hoy_ts <= f <= self.ahora_ts]
+        if not hoy:
+            return None
+        out = {}
+        for v in ("1h", "hoy"):
+            g = foto["ventanas"][v]["gate"]
+            corr, ped = g["completa"] + g["incremental"], 0
+            ped = corr + g["cache"]
+            out[v] = {"rojas": (g["rojos"], corr,
+                                round(g["rojos"] / corr * 100) if corr else None),
+                      "cache": (g["cache"], ped,
+                                round(g["cache"] / ped * 100) if ped else None)}
+        largas = [(registros.epoch(p["fin"]) - registros.epoch(p["inicio_ts"]),
+                   p.get("ticket") or p.get("id")) for p in hoy
+                  if registros.epoch(p.get("inicio_ts"))]
+        out["larga"] = max(largas) if largas else None
+        cpu = foto["ventanas"]["1h"]["fondo"]["cpu"]
+        mayor = max(cpu["por_tarea"].items(), key=lambda kv: kv[1], default=None)
+        out["cpu"] = None if not cpu["cubierto"] or not cpu["total"] else (
+            round(cpu["total"] / 36000), mayor[0] if mayor else None,
+            round(mayor[1] / cpu["total"] * 100) if mayor else None)
         return out
 
     def en_curso(self) -> list[dict]:
@@ -919,56 +943,33 @@ class Pulso:
             "flujo": {
                 "entregas": sum(1 for _ in g.vals("entregas", desde, hasta)),
                 "merges": self._merges(desde, hasta),
-                "devoluciones": {
-                    "total": sum(1 for _ in g.vals("devoluciones", desde, hasta)),
+                "devoluciones": {"total": sum(1 for _ in g.vals("devoluciones", desde, hasta)),
                     "por_causa": {c: sum(1 for _ in g.vals("devol:" + c, desde, hasta))
-                                  for c in CAUSAS},
-                },
-                "primera_pasada": {
-                    "n": len(primera), "ok": sum(primera),
-                    "tasa": round(sum(primera) / len(primera), 3) if primera else None,
-                },
-            },
+                                  for c in CAUSAS}},
+                "primera_pasada": {"n": len(primera), "ok": sum(primera),
+                    "tasa": round(sum(primera) / len(primera), 3) if primera else None}},
             "gate": {
                 "espera": {"p50": _p50(espera), "p90": _p90(espera)},
                 "duracion": {"p50": _p50(duracion), "p90": _p90(duracion)},
                 "rojos": sum(1 for _ in g.vals("rojos", desde, hasta)),
-                "flaky": sum(1 for d in arboles.values()
-                             if d["rojo"] and d["verde"]),
+                "flaky": sum(1 for d in arboles.values() if d["rojo"] and d["verde"]),
                 "incremental": sum(1 for _ in g.vals("gate:incremental", desde, hasta)),
                 "completa": sum(1 for _ in g.vals("gate:completa", desde, hasta)),
-                "cache": sum(1 for _ in g.vals("gate:cache", desde, hasta)),
-            },
+                "cache": sum(1 for _ in g.vals("gate:cache", desde, hasta))},
             "fondo": {
-                "despertares": {
-                    "total": sum(1 for _ in w.vals("despertares", desde, hasta))
-                    if cubre_wakes else None,
-                    "por_buzon": por_buzon if cubre_wakes else {},
-                    "cubierto": cubre_wakes,
-                    "registro": None if cubre_wakes else "wakes",
-                },
-                "ticks_omitidos": {
-                    "total": sum(1 for _ in self.series["ticks"].vals("ticks", desde, hasta))
-                    if cubre_ticks else None,
-                    "cubierto": cubre_ticks,
-                    "registro": None if cubre_ticks else "ticks",
-                },
-                "cpu": {
-                    "total": round(sum(cpu.values()), 3) if cubre_cpu else None,
-                    "por_tarea": cpu if cubre_cpu else {},
-                    "cubierto": cubre_cpu,
-                    "registro": None if cubre_cpu else "costo-fondo",
-                },
-            },
-            "devs": {
-                "sesiones": sum(1 for _ in m.vals("sesion", desde, hasta)),
-                "duracion": {
-                    "p50": _p50(m.vals("sesion_dur", desde, hasta)),
-                    "p90": _p90(m.vals("sesion_dur", desde, hasta)),
-                },
-                "modelos": modelos,
-            },
-        }
+                "despertares": {"total": sum(1 for _ in w.vals("despertares", desde, hasta))
+                    if cubre_wakes else None, "por_buzon": por_buzon if cubre_wakes else {},
+                    "cubierto": cubre_wakes, "registro": None if cubre_wakes else "wakes"},
+                "ticks_omitidos": {"total": sum(1 for _ in self.series["ticks"].vals(
+                    "ticks", desde, hasta)) if cubre_ticks else None,
+                    "cubierto": cubre_ticks, "registro": None if cubre_ticks else "ticks"},
+                "cpu": {"total": round(sum(cpu.values()), 3) if cubre_cpu else None,
+                    "por_tarea": cpu if cubre_cpu else {}, "cubierto": cubre_cpu,
+                    "registro": None if cubre_cpu else "costo-fondo"}},
+            "devs": {"sesiones": sum(1 for _ in m.vals("sesion", desde, hasta)),
+                "duracion": {"p50": _p50(m.vals("sesion_dur", desde, hasta)),
+                             "p90": _p90(m.vals("sesion_dur", desde, hasta))},
+                "modelos": modelos}}
 
     def _carga_vigente(self):
         """CARGA-EN-FONDO: una fila de carga más vieja que CARGA_VIGENCIA_S no es «ahora»: CIEGO."""
