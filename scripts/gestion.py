@@ -51,7 +51,31 @@ RUTAS_IGNORADAS = ("inbox", ".sesiones")
 TEST_REPO_ENV = "SCRUM_TEST_REPO"
 TEST_GESTION_ENV = "SCRUM_TEST_GESTION_DIR"
 
-CONFIG_NAMES = (".scrum.toml", "scrum.toml")  # .scrum.toml es el canónico
+# ROLES-CONFIG R6: los nombres los decide `contrato.NOMBRES` (un solo lugar).
+# Import perezoso: contrato ya importa gestion de forma perezosa en
+# `comando_rojo`; no invertimos ese sentido.
+
+
+def _nombres_config():
+    """Nombres de config vigentes; `contrato.NOMBRES` manda (sin ciclo)."""
+    from dw import contrato
+    return contrato.NOMBRES
+
+
+_RESERVA_AVISADA: set[str] = set()
+
+
+def _ruta_config(repo: str, nombre: str) -> str:
+    """Ruta de config; avisa una vez si se cae a `.scrum.toml` sin config."""
+    nombres = _nombres_config()
+    ruta = os.path.join(repo, nombre)
+    if (nombre != nombres[0] and os.path.isfile(ruta)
+            and not os.path.isfile(os.path.join(repo, nombres[0]))
+            and ruta not in _RESERVA_AVISADA):
+        _RESERVA_AVISADA.add(ruta)
+        print(f"[aviso] {nombres[0]} no existe; leyendo {nombre} ({ruta}). "
+              f"Migra la configuración a {nombres[0]}.", file=sys.stderr)
+    return ruta
 _KEY_RE = re.compile(r'^\s*gestion\s*=\s*["\']([^"\']+)["\']\s*(?:#.*)?$')
 _GATE_RE = re.compile(r"""^\s*gate\s*=\s*(?:"([^"]+)"|'([^']+)')\s*(?:#.*)?$""")
 
@@ -67,8 +91,8 @@ def _from_env() -> str | None:
 
 
 def _from_file(repo: str) -> str | None:
-    for name in CONFIG_NAMES:
-        path = os.path.join(repo, name)
+    for name in _nombres_config():
+        path = _ruta_config(repo, name)
         try:
             with open(path, encoding="utf-8") as f:
                 for line in f:
@@ -95,9 +119,9 @@ def _valor(repo: str, clave: str) -> str | None:
     """Valor tal cual de `clave = "..."` en .scrum.toml (comillas o desnudo), o None si no está."""
     patron = re.compile(r"^\s*" + re.escape(clave)
                         + r"""\s*=\s*(?:"([^"]+)"|'([^']+)'|([/]?[A-Za-z0-9._/-]+))\s*(?:#.*)?$""")
-    for name in CONFIG_NAMES:
+    for name in _nombres_config():
         try:
-            with open(os.path.join(repo, name), encoding="utf-8") as f:
+            with open(_ruta_config(repo, name), encoding="utf-8") as f:
                 for line in f:
                     m = patron.match(line)
                     if m:
@@ -214,9 +238,9 @@ def preview_env(repo: str) -> list[str]:
     proyecto (dueño, 2026-11-13), porque localhost no implica DB local.
     """
     rx = re.compile(r"""^\s*preview_env\s*=\s*\[([^\]]*)\]\s*(?:#.*)?$""")
-    for name in CONFIG_NAMES:
+    for name in _nombres_config():
         try:
-            with open(os.path.join(repo, name), encoding="utf-8") as f:
+            with open(_ruta_config(repo, name), encoding="utf-8") as f:
                 for line in f:
                     m = rx.match(line)
                     if m:
@@ -232,8 +256,8 @@ def gate(repo: str) -> str | None:
     Acepta la clave en la raíz y bajo `[project]`, como gestion: el lector
     ignora las secciones y solo exige `gate = "<comando>"` entre comillas.
     """
-    for name in CONFIG_NAMES:
-        path = os.path.join(repo, name)
+    for name in _nombres_config():
+        path = _ruta_config(repo, name)
         try:
             with open(path, encoding="utf-8") as f:
                 for line in f:

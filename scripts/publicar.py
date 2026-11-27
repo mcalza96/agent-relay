@@ -65,7 +65,7 @@ def rol_sesion(repo: Path) -> tuple[str | None, str | None]:
     buzon = os.environ.get("AGENT_RELAY_BUZON", "").strip()
     if buzon == roles.po(repo):
         return "po", "AGENT_RELAY_BUZON"
-    if buzon.startswith("PM-"):
+    if roles.es_pm(buzon, repo):
         return "pm", "AGENT_RELAY_BUZON"
     return None, None
 
