@@ -224,7 +224,7 @@ def send(root: str, to: str, sender: str, text: str, when: str | None = None) ->
         return old.rstrip("\n") + "\n" + row + "\n", mid
 
     mid = _locked_update(path_of(root, to), change)
-    proyectos.avisar_correo(root, to)  # SEND-DESPIERTA: el fondo atiende ya, sin esperar su vuelta
+    proyectos.suelto("despertar", root, to)  # DESPERTAR-POR-EVENTO: sin esperar a nadie
     # ASISTENTE-DUENO: [decisión-dueño] y [al-dueño] llegan SIEMPRE al asistente.
     asis = al_dueno.asistente(root)
     if (DECISION_RE.search(text) or al_dueno.AL_DUENO_RE.search(text)) and to != asis and sender != asis:
@@ -1526,7 +1526,7 @@ def main(argv: list[str] | None = None) -> int:
             args.root = mailbox_arg(args.root, create=args.cmd == "send")
         if args.cmd == "lanzar":
             print(lanzar(args.root, args.pm, args.ticket, args.prompt, args.sender, retry=args.retry, project=args.project, linea=args.linea, harness=args.harness))
-            _kick(args.root)
+            proyectos.suelto("lanzar", args.root)  # FONDO-A-EVENTOS: el tick corre ya
             return 0
         elif args.cmd == "send":
             if (args.msg is None) == (args.text is None):
