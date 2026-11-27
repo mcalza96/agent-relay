@@ -27,10 +27,7 @@ class Base(unittest.TestCase):
         self.gestion = os.path.join(self.tmp.name, "gestion")
         self.root = os.path.join(self.gestion, "inbox")
         os.makedirs(self.root)
-        self.dir_barrido = os.path.join(self.tmp.name, "barrido")
         self.viejo_env = dict(os.environ)
-        os.environ["AGENT_RELAY_BARRIDO_DIR"] = self.dir_barrido
-        os.environ.pop("AGENT_RELAY_LIDER_PID", None)
         self.addCleanup(self._restaura_env)
 
     def _restaura_env(self):

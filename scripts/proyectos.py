@@ -33,8 +33,8 @@ DIR_ENV = "AGENT_RELAY_DIR"
 REGISTRO = "proyectos.toml"
 ESTADO = "fondo-estado.json"
 
-# El job único por máquina. La cadencia es la de siempre
-# (`umbrales.barrido_intervalo_s`, 120 s): este ticket no la redefine.
+# El job único por máquina: reconcilia una vez al cargar (RunAtLoad), sin
+# intervalo; lo demás lo dispara su evento (FONDO-A-EVENTOS parte 6).
 ETIQUETA_FONDO = "cl.jitdata.relay.fondo"
 
 # Vueltas del fondo sin barrer un proyecto registrado antes de salir en
@@ -310,7 +310,7 @@ def aviso_path_incompleto(path: str | None = None) -> str:
 
 def texto_plist_fondo(python: str | None = None, barrido_py: str | None = None,
                       casa: str | None = None, entorno: dict | None = None) -> str:
-    """Texto del plist del job único: `barrido.py --fondo` cada 120 s.
+    """Texto del plist del job único: `barrido.py --fondo` una vez al cargar.
 
     Puro (sin escribir ni cargar nada). `casa` y `entorno` son dobles para
     los candados; `entorno` conserva las variables del plist anterior.
@@ -339,8 +339,6 @@ def texto_plist_fondo(python: str | None = None, barrido_py: str | None = None,
 \t<string>{casa}/Library/Logs/relay-fondo.log</string>
 \t<key>StandardOutPath</key>
 \t<string>{casa}/Library/Logs/relay-fondo.log</string>
-\t<key>StartInterval</key>
-\t<integer>{umbrales.barrido_intervalo_s}</integer>
 \t<key>WorkingDirectory</key>
 \t<string>{os.path.join(casa, ".agent-relay")}</string>
 </dict>
@@ -524,7 +522,7 @@ def suelto(modulo: str, *args: str, lanzar=None) -> None:
     (sesión nueva) y vuelve; sin marca ni fondo. Lo usan el envío (`despertar`)
     y los cierres y el fin de un dev (`lanzar`). La suite nunca lanza procesos."""
     import gestion
-    if os.environ.get(gestion.TEST_REPO_ENV):
+    if gestion.en_suite():
         return
     import relay  # el mismo relay (checkout o .pyz) que corre este evento
     with contextlib.suppress(OSError):

@@ -51,6 +51,15 @@ RUTAS_IGNORADAS = ("inbox", ".sesiones")
 TEST_REPO_ENV = "SCRUM_TEST_REPO"
 TEST_GESTION_ENV = "SCRUM_TEST_GESTION_DIR"
 
+
+# SUITE-SIN-HIJOS: un solo predicado fail-closed para «¿estoy en la suite?».
+# Corta con la variable de aislamiento (la heredan los subprocesos) o con
+# unittest/pytest cargados (rojo-sin-fix y regates que no importan `tests`).
+def en_suite() -> bool:
+    """True bajo la suite: ningún proceso suelto, cargue o no el paquete `tests`."""
+    return bool(os.environ.get(TEST_REPO_ENV, "").strip()) or (
+        "unittest" in sys.modules or "pytest" in sys.modules)
+
 # ROLES-CONFIG R6: los nombres los decide `contrato.NOMBRES` (un solo lugar).
 # Import perezoso: contrato ya importa gestion de forma perezosa en
 # `comando_rojo`; no invertimos ese sentido.

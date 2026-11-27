@@ -24,7 +24,6 @@ sys.path.insert(0, os.path.join(HERE, ".."))
 sys.path.insert(0, os.path.join(HERE, "../../adapters/opencode"))
 sys.path.insert(0, HERE)
 from integracion import salta_en_rapido
-import barrido_lider  # noqa: E402
 # `lanzar` antes que `carga`: con adapters/opencode al frente del path,
 # `import lanzar` trae el nucleo parcheado por el adapter (`_reconcile_claims`
 # y PROPIO); si `carga` se importara primero, su `sys.path.insert(0, scripts)`
@@ -163,11 +162,6 @@ class TickLiderTest(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.root = os.path.join(self.tmp.name, "inbox")
         os.makedirs(self.root)
-        aislado = os.path.join(self.tmp.name, "barrido")
-        os.makedirs(aislado)
-        self._env = mock.patch.dict(os.environ, {barrido_lider.DIR_ENV: aislado})
-        self._env.start()
-        self.addCleanup(self._env.stop)
         self._lanzar = mock.patch.object(lanzar, "try_launch_one", return_value=None)
         self._lanzar.start()
         self.addCleanup(self._lanzar.stop)

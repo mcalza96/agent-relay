@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Gate de verificación (candado, rojo-sin-fix, selección incremental)."""
 from __future__ import annotations
 
@@ -14,12 +13,13 @@ import sys
 import tempfile
 import time
 from .nucleo import _ancestor, _commit, _link_modules, git
-from .origen import _registrar_gate  # re-export: cierre.py y registro.py lo importan de aquí
-from .fallos import conteo, _fallos, _leer_junit  # único lector del JUnit, en fallos.py
+from .origen import _registrar_gate  # re-export: los módulos de cierre y registro lo importan de aquí
+from .fallos import conteo, _fallos, _leer_junit  # único lector del JUnit, en el módulo de fallos
 from .rojo import (_correr_rojo_sin_fix, _cruza_completa_pre_fix, _m_p_compartidos,  # re-export: los tests usan dw_gate.*
                    _responde_cache_rojo, _soltar_candado_rojo, _tomar_candado_rojo,
                    _veredicto_rojo_reutilizable)
-from .fases import correr_fases  # PERF-29 M-634: antes en cierre.py
+from .fases import correr_fases  # PERF-29 M-634: antes en el módulo de cierre
+from . import contrato as _contrato  # GATE-NUCLEO: nombres del ecosistema
 from .repite import (HeadMovido, _cachear_rojo, _rojo_cacheado, _ruta_cache_rojo,  # re-export
                      rojo_en_arbol, verificar_head)  # GATE-NO-REPITE
 
@@ -91,7 +91,7 @@ def _filas_gate(project: str) -> list:
 
 
 def _guardar_log(project: str, fila: dict, salida: str) -> None:
-    """Toda corrida deja su salida en gate-logs/<sha12>.log; la fila la cita solo en rojo/tope."""
+    """Cada corrida deja su salida en gate-logs/<sha12>-<inicio>.log; la fila la cita solo en rojo/tope."""
     if not salida:
         return
     import gestion
@@ -99,7 +99,7 @@ def _guardar_log(project: str, fila: dict, salida: str) -> None:
     base = os.path.join(gestion.raiz_gestion(project), ".sesiones", "gate-logs")
     try:
         os.makedirs(base, exist_ok=True)
-        ruta = os.path.join(base, f"{sha}.log")
+        ruta = os.path.join(base, f"{sha}-{datetime.fromisoformat(fila['inicio']):%Y%m%d%H%M%S}.log")
         with open(ruta, "w", encoding="utf-8") as f:
             f.write(salida)
     except Exception as exc:
@@ -184,7 +184,7 @@ def gate(project: str, sha: str, ticket: str | None = None, pr: int | None = Non
     `motivo` deja constancia en la fila de por qué se corrió la completa.
 
     Con `gate = "<comando>"` en .scrum.toml corre el comando con `sh -c` en un
-    worktree temporal limpio de ese SHA (con node_modules enlazados) y lo retira
+    worktree temporal limpio de ese SHA (con las dependencias enlazadas) y lo retira
     siempre. Sin `gate` corre `scripts/verificar-commit.sh <sha>` en el
     checkout principal, igual que hoy.
 
@@ -301,11 +301,11 @@ def _verificar_gate(project: str, tip: str, fases=None, gate_base: str | None = 
     salida se toma del valor devuelto, nunca de un `redirect_stdout` de proceso
     (dos gates en hilos se pisaban el `sys.stdout`).
     """
-    import gestion, frontera  # import perezoso: el puente vive en frontera.py
+    import gestion  # import perezoso: el comando del gate lo lee de gestion
     from . import contrato
     tope = _tope_gate(project)
     comando = gestion.gate(project)
-    extra = dict(frontera.entorno_duraciones(project))
+    extra = {}  # tiempos: `_leer_junit` ya los registra desde el JUnit
     # GATE-FAIL-FAST (enmienda 2): entrega y regate corren `gate_entrega` con
     # GATE_BASE/GATE_HEAD; mergear sigue corriendo la suite completa (SUITE-AL-MERGEAR).
     entrega = contrato.gate_entrega(project) if etapa != _ETAPA_MERGEAR else None
@@ -347,13 +347,13 @@ def _conteo_con_fallos(conteo: dict | None) -> bool:
 
 
 # GATE-FAIL-FAST (enmienda 2): la selección vive en el adapter del contrato,
-# no aquí. Se re-exporta para los llamadores del núcleo; `gate.py` ya no trae
+# no aquí. Se re-exporta para los llamadores del núcleo; el núcleo ya no trae
 # `ast` ni el descubrimiento, y el módulo baja neto (~130 líneas menos).
 import importlib.util as _ilu
-_ADAPTER = Path(__file__).resolve().parents[2] / "adapters" / "gate" / "python_unittest.py"
+_ADAPTER = Path(__file__).resolve().parents[2] / "adapters" / "gate" / _contrato.ADAPTER
 _seleccion = None
 if _ADAPTER.is_file():  # DIST-BIN: el relay.pyz no trae adapters/ al lado de scripts/
-    _esp = _ilu.spec_from_file_location("gate_python_unittest", _ADAPTER)
+    _esp = _ilu.spec_from_file_location("gate_adapter", _ADAPTER)
     _seleccion = _ilu.module_from_spec(_esp)
     _esp.loader.exec_module(_seleccion)
 
@@ -404,7 +404,7 @@ def _seleccion_gate(project: str, base: str | None, head: str, pr: int) -> tuple
     La entrega corre solo los tests que importan DIRECTO lo que cambió respecto de
     origin/main (más los tests cambiados). La red de lo indirecto es la suite
     completa del registro de la PR sobre el head exacto. Suite
-    completa solo si el diff toca COMPARTIDOS o algo no-.py (los tests leen
+    completa solo si el diff toca COMPARTIDOS o algo sin módulo (los tests leen
     guard.js, SKILL.md, references: dependencias invisibles al grafo, M-181),
     o si no hay módulos identificables. `base` es el destino de la entrega:
     medir contra main traía todos los tickets ya integrados en la línea.
@@ -467,7 +467,7 @@ def _gate_incremental(project: str, tip: str, modulos: list, base: str, ticket: 
         carga = None
     t0 = time.monotonic()
     resultado, fallos, salida, politica = "rojo", None, "", None
-    anterior = os.environ.get("PYTHONPATH")
+    anterior = os.environ.get(_contrato.CLAVE_RUTA)
     fila = {
         "inicio": inicio,
         "proyecto": os.path.basename(os.path.abspath(project)),
@@ -485,7 +485,7 @@ def _gate_incremental(project: str, tip: str, modulos: list, base: str, ticket: 
     try:
         codigo, salida, politica = _tres(_correr_en_temporal(
             project, tip, shlex.join(argv),
-            extra_env={"PYTHONPATH": dirdesc + (os.pathsep + anterior if anterior else "")},
+            extra_env={_contrato.CLAVE_RUTA: dirdesc + (os.pathsep + anterior if anterior else "")},
             despues=(lambda temporal: _leer_junit(temporal, relativo, project)) if relativo else None))
         if salida:
             sys.stdout.write(salida)
@@ -541,7 +541,7 @@ def _gate_registro(project: str, head: str, base: str | None, ticket: str | None
 
 # POLITICA-TESTS §2 (v1 solo avisa): el gate puede declarar un JUnit
 # (`junit = "reports/junit.xml"` en .scrum.toml). Se lee en este chokepoint
-# con el lector único de `fallos.py`; solo avisa, nunca cambia el veredicto.
+# con el lector único de los fallos; solo avisa, nunca cambia el veredicto.
 
 
 def _politica_tests(project: str, temporal: str):

@@ -88,7 +88,7 @@ def _leer_arriendo(root: str) -> dict | None:
 
 
 def _escribir_arriendo(root: str, yo: int, inicio: float, fin: float) -> None:
-    """tmp + replace: el arriendo nunca queda a medias (patrón de barrido_lider)."""
+    """tmp + replace: el arriendo nunca queda a medias (como el estado del fondo)."""
     path = _ruta_arriendo(root)
     fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".tick-plazo-")
     try:

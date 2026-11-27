@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Cola visible de gates: encolar sin bloquear y lanzar el drenador único, por prioridad.
 
 `entregar`, `registrar-pr` y el regate de `mergear` encolan en `<gestion>/.sesiones/
@@ -901,7 +900,7 @@ def main(argv: list[str] | None = None) -> int:
     if argv[:1] == ["drenar"]:
         return drenar_suelto(argv[1:])
     if len(argv) != 2 or argv[0] != "avanzar":
-        print("uso: gate_cola.py avanzar <gestion> | ejecutar <gestion> <id>", file=sys.stderr)
+        print(f"uso: {Path(__file__).name} avanzar <gestion> | ejecutar <gestion> <id>", file=sys.stderr)
         return 2
     if not rechazar(es_fondo()):
         return 2

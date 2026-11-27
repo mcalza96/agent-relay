@@ -27,7 +27,6 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import despertar_nucleo as nucleo  # noqa: E402
-import barrido_lider  # noqa: E402
 import harness as puerto  # noqa: E402
 import costo_fondo  # noqa: E402
 import inbox  # noqa: E402
@@ -262,21 +261,9 @@ def _identidad_turno(buzon: str, linea: str | None):
     El despertar común la fija; ningún adapter pone un buzón a mano. Se
     restaura al salir para no filtrar identidad entre buzones del watcher.
     """
-    claves = ("AGENT_RELAY_BUZON", "PM_LINE")
-    previos = {clave: os.environ.get(clave) for clave in claves}
-    try:
-        os.environ["AGENT_RELAY_BUZON"] = buzon
-        if linea:
-            os.environ["PM_LINE"] = str(linea)
-        else:
-            os.environ.pop("PM_LINE", None)
+    # Un solo punto que fija la identidad del turno: relay (FOCO-UNA-ENTRADA).
+    with relay.identidad_turno(buzon, linea):
         yield
-    finally:
-        for clave, valor in previos.items():
-            if valor is None:
-                os.environ.pop(clave, None)
-            else:
-                os.environ[clave] = valor
 
 
 def _raiz_ancla(root: str) -> str:
@@ -550,26 +537,8 @@ def _despertar(root: str, buzon: str, t0: float, crear=None) -> tuple[int, str |
 def reap(repo: str, resto: list[str], correr=None):
     """`--reap` pasa tal cual al driver propio (EJEC-0G, sin cambios).
 
-    COSTO-FONDO: la pasada que se va a omitir no arranca otro Python. El
-    liderazgo se decide aquí, con los mismos mensajes que
-    `wake.py --reap` escribiría; solo la pasada real (o el candado tomado,
-    que decide el segundo proceso) encadena `wake.py`.
+    Sin líder: el candado del reap lo decide `wake.py --reap` (FONDO-A-EVENTOS).
     """
-    t0 = costo_fondo.ahora_ms()
-    try:
-        root = raiz_buzon(repo) if os.path.isdir(repo) else None
-    except (Exception, SystemExit):
-        root = None
-    if root is not None and os.path.isdir(root):
-        try:
-            if not barrido_lider.soy_lider(root):
-                msg = "no es líder, se omite este reap"
-                wake_nucleo.log(root, "reap", msg)
-                costo_fondo.anotar("reap", root, t0, "omitido: no-lider")
-                print(msg)
-                return 0
-        except Exception:
-            pass
     cmd = [sys.executable, driver_de(_propio()), "--reap", repo] + resto
     if correr is not None:
         return correr(cmd)

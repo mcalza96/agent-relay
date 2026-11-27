@@ -69,7 +69,6 @@ import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../scripts"))
 import barrido  # noqa: E402
-import barrido_lider  # noqa: E402
 import costo_fondo  # noqa: E402
 import focus  # noqa: E402
 import gestion  # noqa: E402
@@ -795,36 +794,24 @@ def send_prompt(sid: str, text: str):
     # El endpoint exige un ID existente. La CLI run --session puede crearlo si desapareció.
     return pm_sessions.api(opencode(), "session.prompt", sid, {"text": text, "delivery": "queue"})
 
-FOCO_MARK = "Ancla de foco"
-
-def _foco_pendiente(db, sid: str) -> bool:
-    """Sesión nueva, o compactada después de la última ancla entregada: la regla 10 pedía
-    releerla y en 3 días se hizo en 7 de 22 tramos (2026-11-17); ahora la trae el despertar."""
-    if not last_prompt(db, sid):
-        return True
-    comp = db.execute("select max(time_created) from session_message where session_id = ?"
-                      " and type = 'compaction'", (sid,)).fetchone()[0]
-    if comp is None:
-        return False
-    dada = db.execute("select max(time_created) from session_message where session_id = ?"
-                      " and type = 'user' and data like ?", (sid, f"%{FOCO_MARK}%")).fetchone()[0]
-    return dada is None or dada < comp
-
-def _con_foco(db, root: str, pm: str, sid: str, text: str) -> str:
-    try:
-        carpeta = os.path.join(os.path.dirname(os.path.abspath(root)), "focus")
-        if not os.path.isdir(carpeta) or not _foco_pendiente(db, sid):
-            return text
-        ancla = focus.anchor_pm(carpeta, pm)
-    except Exception:
-        return text  # el foco nunca impide despertar
-    return (f"{FOCO_MARK} de {pm} (sesión nueva o recién compactada): léela entera antes de "
-            f"actuar; manda sobre tu resumen de la conversación.\n\n{ancla}\n\n---\n\n{text}")
+# El ancla lo compone `relay ancla` a través de focus.con_foco; aquí solo se
+# conserva la marca para reconocer en la base cuándo ya se entregó.
+FOCO_MARK = focus.FOCO_MARK
 
 def dispatch(db, root, pm, sid, text, send) -> bool:
     """Delegación: la decisión vive en el núcleo, la base y el envío aquí."""
     def _preparar(texto):
-        texto = _con_foco(db, root, pm, sid, texto)
+        if not last_prompt(db, sid):
+            pendiente = True  # sesión nueva
+        else:
+            comp = db.execute("select max(time_created) from session_message where session_id = ?"
+                              " and type = 'compaction'", (sid,)).fetchone()[0]
+            dada = db.execute("select max(time_created) from session_message where session_id = ?"
+                              " and type = 'user' and data like ?",
+                              (sid, f"%{FOCO_MARK}%")).fetchone()[0]
+            pendiente = comp is not None and (dada is None or dada < comp)
+        linea = (pm_sessions.registry(root).get(pm) or {}).get("linea")
+        texto = focus.con_foco(root, pm, texto, pendiente=pendiente, linea=linea)
         if not last_prompt(db, sid):
             texto = (f"TO: {pm}\nEres la sesión principal registrada de Agent Relay para {pm}. "
                      f"Lee la skill scrum-kanban-agents y usa tu buzón en {root}.\n\n" + texto)
@@ -1036,15 +1023,6 @@ def main(argv: list[str]) -> int:
         root = wake_nucleo.mailbox_root(argv[1])
         repo = repo_principal(argv[1], root)
         root = wake_nucleo.mailbox_root(repo)
-        # LANZAR-LIDER: un solo --reap por buzón y por minuto. Sin liderazgo se
-        # omite antes de tocar ningún candado (el plugin ya filtra sin lanzar
-        # procesos; esto cubre la invocación a mano).
-        if not barrido_lider.soy_lider(root):
-            msg = "no es líder, se omite este reap"
-            wake_nucleo.log(root, "reap", msg)
-            costo_fondo.anotar("reap", root, t0, "omitido: no-lider")
-            print(msg)
-            return 0
         candado = wake_nucleo._reap_try_lock(repo)
         if candado is None:
             msg = "otro reap en curso, se omite este reap"

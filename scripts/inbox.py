@@ -12,7 +12,6 @@ import fcntl
 import glob
 import json
 import os
-import plistlib
 import re
 import sys
 import subprocess
@@ -1446,44 +1445,6 @@ def diagnostico(root: str, today: datetime.datetime | None = None,
     return lineas, flags
 
 
-def intervalo_fondo(agentes: str | None = None) -> int | None:
-    """`StartInterval` del plist del fondo, o None si no se puede leer."""
-    p = os.path.join(agentes or os.path.expanduser("~/Library/LaunchAgents"),
-                     proyectos.ETIQUETA_FONDO + ".plist")
-    try:
-        with open(p, "rb") as f:
-            v = int(plistlib.load(f)["StartInterval"])
-    except (OSError, ValueError, TypeError, KeyError):
-        return None
-    return v if v > 0 else None
-
-
-def alarma_fondo(root: str, hoy: datetime.datetime | None = None,
-                 casa: str | None = None, enviar=None) -> list[str]:
-    """FLAG si no hubo pasada en 3 × StartInterval; un [bloqueo] por caída.
-
-    La marca vive en el estado del fondo y una pasada nueva la borra.
-    """
-    ahora = (hoy or datetime.datetime.now().astimezone()).timestamp()
-    datos = proyectos._leer_estado(casa)
-    pasada = datos.get("ultima_pasada")
-    e = pasada.get("epoch") if isinstance(pasada, dict) else None
-    if not isinstance(e, (int, float)) or isinstance(e, bool):
-        return []
-    u = 3 * (intervalo_fondo() or umbrales.barrido_intervalo_s)
-    edad = ahora - e
-    if edad <= u:
-        return []
-    f = f"fondo sin pasada hace {edad:.0f} s (umbral {u:.0f} s = 3 × StartInterval)"
-    a = datos.get("alarma_fondo")
-    if not isinstance(a, dict) or a.get("epoch") != e:
-        (enviar or send)(root, roles.po(root), "barrido",
-                         f"[bloqueo] {f}: revisa {proyectos.ETIQUETA_FONDO}")
-        datos["alarma_fondo"] = {"epoch": e}
-        proyectos._guardar_estado(datos, casa)
-    return [f]
-
-
 def check(root: str, max_hours: float, today: datetime.datetime | None = None) -> list[str]:
     today = today or datetime.datetime.now().astimezone()
     flags = []
@@ -1501,7 +1462,6 @@ def check(root: str, max_hours: float, today: datetime.datetime | None = None) -
             elif age > max_hours:
                 flags.append(f"{pm}: {m.id} from {m.sender} unread for {age:.0f} h")
     flags.extend(proyectos.sin_registro(root, today))
-    flags.extend(alarma_fondo(root, hoy=today))
     import servicio_fresco  # diferido: servicio_fresco importa inbox
     flags.extend(servicio_fresco.alarma_servicio())
     return flags

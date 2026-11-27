@@ -100,10 +100,11 @@ class DrenadorSinIdentidadTest(unittest.TestCase):
         import gestion
         import harness
         llamadas = []
-        entorno = {k: v for k, v in os.environ.items() if k != gestion.TEST_REPO_ENV}
+        entorno = dict(os.environ)
         entorno.update(AGENT_RELAY_BUZON="claude", SESION_FALSA="s-123", OTRA="queda")
         with tempfile.TemporaryDirectory() as ses, \
              mock.patch.dict(os.environ, entorno, clear=True), \
+             mock.patch.object(gestion, "en_suite", return_value=False), \
              mock.patch.object(harness, "sesion_actual", return_value=("falso", "s-123")):
             drenaje_fondo.lanzar(ses, popen=lambda argv, **kw: llamadas.append(kw["env"]))
         (env,), = [llamadas]

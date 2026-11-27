@@ -1,5 +1,4 @@
-#!/usr/bin/env python3
-"""Fases de un comando de gate (PERF-29 M-634: extraídas de `cierre.py`).
+"""Fases de un comando de gate (PERF-29 M-634: extraídas del módulo de cierre).
 
 GATE-FAIL-FAST (punto 12): `fases_comando` se borra. Un `gate` de texto es una
 sola fase; un `gate` declarado como lista es una fase por elemento, cronometrada
