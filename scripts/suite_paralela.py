@@ -1,0 +1,451 @@
+#!/usr/bin/env python3
+"""Núcleo de la suite paralela (SUITE-PARALELA-EN-GATE).
+
+Reparto LPT por medianas de `duraciones-tests.jsonl`, JUnit agregado y suma de
+`[presupuesto-*]`. Nada aquí importa un adapter: el adapter de Python solo
+pide el N y delega en este ejecutable, que lanza los intérpretes de trabajo.
+"""
+from __future__ import annotations
+
+import argparse
+import importlib
+import io
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import tomllib
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+VENTANA_DURACIONES = 5
+TOPE_WORKER_S = 300
+DURACIONES_NOMBRE = "duraciones-tests.jsonl"
+_MARCA_PARALELO = "dw-paralelo-activo"
+
+
+def config() -> dict:
+    """Config del proyecto leída del checkout, sin rutas privadas inventadas."""
+    for nombre in (".scrum.toml", "scrum.toml"):
+        try:
+            with open(os.path.join(os.getcwd(), nombre), "rb") as f:
+                datos = tomllib.load(f)
+        except (OSError, tomllib.TOMLDecodeError):
+            continue
+        return {**(datos.get("project") or {}), **datos}
+    return {}
+
+
+def gestion() -> str | None:
+    return config().get("gestion") or os.environ.get("SCRUM_GESTION") or None
+
+
+def workers_auto() -> int:
+    """N lo decide el núcleo de carga, no el adapter."""
+    import carga
+    return int(carga.workers(gestion()))
+
+
+def medianas_duraciones(ruta: str | None, ventana: int = VENTANA_DURACIONES) -> dict:
+    """{`modulo.Clase::test`: mediana en ms} de las últimas `ventana` corridas."""
+    if not ruta or not os.path.isfile(ruta):
+        return {}
+    historial: dict = {}
+    try:
+        with open(ruta, encoding="utf-8") as f:
+            for linea in f:
+                try:
+                    fila = json.loads(linea)
+                    id_test, ms = fila["id"], float(fila["ms"])
+                except (ValueError, KeyError, TypeError):
+                    continue
+                historial.setdefault(id_test, []).append(ms)
+    except OSError:
+        return {}
+    import statistics
+    return {k: statistics.median(v[-ventana:]) for k, v in historial.items() if v}
+
+
+def ruta_duraciones() -> str | None:
+    raiz = gestion()
+    return os.path.join(raiz, ".sesiones", DURACIONES_NOMBRE) if raiz else None
+
+
+def repartir_lpt(unidades, n: int) -> list:
+    """LPT: `[(clave, peso), ...]` → n listas de clave, carga más pareja posible."""
+    grupos: list = [[] for _ in range(max(1, int(n)))]
+    orden = sorted(unidades, key=lambda u: (-float(u[1]), str(u[0])))
+    if all(float(peso) <= 0 for _, peso in orden):
+        # Sin historial: round-robin determinista para que N>1 reparta de verdad.
+        for i, (clave, _) in enumerate(orden):
+            grupos[i % len(grupos)].append(clave)
+        return grupos
+    cargas = [0.0] * len(grupos)
+    for clave, peso in orden:
+        indice = min(range(len(grupos)), key=lambda j: (cargas[j], j))
+        grupos[indice].append(clave)
+        cargas[indice] += float(peso)
+    return grupos
+
+
+_PRESUPUESTO_RE = re.compile(r"^\[presupuesto-([^\]]+)\]\s*(.*)$")
+_PRE_UNITARIO = re.compile(r"^(\d+) unitarios sobre ([0-9.]+) s(?::\s*(.*))?$")
+_PRE_GLOBALES = re.compile(r"^([0-9.]+) s (de|supera) ([0-9.]+) s(?::\s*(.*))?$")
+_PRE_PROCESOS = re.compile(r"^top \d+ tests por procesos \((\d+)\)(?::\s*(.*))?$")
+
+
+def _detalles(cuerpos) -> str:
+    pedazos = []
+    for cuerpo in cuerpos:
+        if cuerpo and cuerpo not in pedazos:
+            pedazos.append(cuerpo)
+    return ": " + ", ".join(pedazos) if pedazos else ""
+
+
+def sumar_presupuestos(lineas) -> list:
+    """Une los `[presupuesto-*]` de los workers: una línea por prefijo."""
+    grupos: dict = {}
+    for linea in lineas:
+        hallado = _PRESUPUESTO_RE.match(str(linea).strip())
+        if hallado:
+            grupos.setdefault(hallado.group(1), []).append(hallado.group(2).strip())
+    salida = []
+    for nombre in sorted(grupos):
+        cuerpos = grupos[nombre]
+        if nombre == "unitario":
+            medidas = [m for c in cuerpos if (m := _PRE_UNITARIO.match(c))]
+            total = sum(int(m.group(1)) for m in medidas)
+            tope = medidas[0].group(2) if medidas else "0.5"
+            salida.append(f"[presupuesto-unitario] {total} unitarios sobre {tope} s"
+                          + _detalles([m.group(3) for m in medidas]))
+        elif nombre == "globales":
+            medidas = [m for c in cuerpos if (m := _PRE_GLOBALES.match(c))]
+            total = sum(float(m.group(1)) for m in medidas)
+            tope = max((float(m.group(3)) for m in medidas), default=0.0)
+            verbo = "supera" if any(m.group(2) == "supera" for m in medidas) else "de"
+            salida.append(f"[presupuesto-globales] {total:.1f} s {verbo} {tope:.1f} s"
+                          + _detalles([m.group(4) for m in medidas]))
+        elif nombre == "procesos":
+            medidas = [m for c in cuerpos if (m := _PRE_PROCESOS.match(c))]
+            total = sum(int(m.group(1)) for m in medidas)
+            salida.append(f"[presupuesto-procesos] top 10 tests por procesos ({total})"
+                          + _detalles([m.group(2) for m in medidas]))
+        else:
+            salida.append(f"[presupuesto-{nombre}] " + " | ".join(cuerpos))
+    return salida
+
+
+def juntar_junit(rutas, destino: str) -> tuple:
+    """Junta los JUnit parciales en uno solo y devuelve (casos, fallos, errores)."""
+    raiz = ET.Element("testsuite", tests="0", failures="0", errors="0", skipped="0")
+    for ruta in rutas:
+        for caso in ET.parse(ruta).getroot().iter("testcase"):
+            raiz.append(caso)
+    casos = list(raiz.iter("testcase"))
+    fallos = sum(c.find("failure") is not None for c in casos)
+    errores = sum(c.find("error") is not None for c in casos)
+    saltados = sum(c.find("skipped") is not None for c in casos)
+    raiz.set("tests", str(len(casos)))
+    raiz.set("failures", str(fallos))
+    raiz.set("errors", str(errores))
+    raiz.set("skipped", str(saltados))
+    os.makedirs(os.path.dirname(os.path.abspath(destino)), exist_ok=True)
+    ET.ElementTree(raiz).write(destino, encoding="utf-8", xml_declaration=True)
+    return len(casos), fallos, errores
+
+
+def clase_resultado():
+    """TextTestResult que acumula casos para JUnit (el mismo contrato del gate)."""
+    import time
+    import unittest
+
+    class _Resultado(unittest.TextTestResult):
+        def __init__(self, stream, descriptions, verbosity):
+            super().__init__(stream, descriptions, verbosity)
+            self.casos: list = []
+            self._inicio: dict = {}
+
+        def _comenzar(self, test):
+            super().startTest(test)
+            self._inicio[test] = time.monotonic()
+
+        def _caso(self, test, estado=None, mensaje=None, texto=None):
+            nombre = test.id().rsplit(".", 1)[-1]
+            clase = test.id().rsplit(".", 1)[0] if "." in test.id() else ""
+            seg = time.monotonic() - self._inicio.get(test, time.monotonic())
+            caso = ET.Element("testcase", name=nombre, classname=clase, time=f"{seg:.3f}")
+            if estado:
+                nodo = ET.SubElement(caso, estado)
+                if mensaje:
+                    nodo.set("message", str(mensaje))
+                if texto:
+                    nodo.text = str(texto)
+            self.casos.append(caso)
+
+        def _ok(self, test):
+            super().addSuccess(test)
+            self._caso(test)
+
+        def _fallo(self, test, err):
+            super().addFailure(test, err)
+            self._caso(test, "failure", err[1], err[2])
+
+        def _error(self, test, err):
+            super().addError(test, err)
+            self._caso(test, "error", err[1], err[2])
+
+        def _salto(self, test, reason):
+            super().addSkip(test, reason)
+            self._caso(test, "skipped", reason)
+
+        def _esperado(self, test, err):
+            super().addExpectedFailure(test, err)
+            self._caso(test, "skipped", err[1])
+
+        def _inesperado(self, test):
+            super().addUnexpectedSuccess(test)
+            self._caso(test, "failure", "unexpected success")
+
+        def _subtest(self, test, subtest, err):
+            super().addSubTest(test, subtest, err)
+            if err is not None:
+                estado = ("failure" if issubclass(err[0], subtest.failureException)
+                          else "error")
+                self._caso(subtest, estado, err[1], err[2])
+
+        def _escribir(self, ruta: str) -> None:
+            raiz = ET.Element("testsuite", tests=str(self.testsRun),
+                              failures=str(len(self.failures) + len(self.unexpectedSuccesses)),
+                              errors=str(len(self.errors)),
+                              skipped=str(len(self.skipped)))
+            raiz.extend(self.casos)
+            ET.ElementTree(raiz).write(ruta, encoding="utf-8", xml_declaration=True)
+
+        startTest = _comenzar
+        addSuccess = _ok
+        addFailure = _fallo
+        addError = _error
+        addSkip = _salto
+        addExpectedFailure = _esperado
+        addUnexpectedSuccess = _inesperado
+        addSubTest = _subtest
+        escribir = _escribir
+
+    return _Resultado
+
+
+_BOOTSTRAP = r'''
+import importlib
+import io
+import os
+import sys
+cwd, scripts, tests, nucleo_dir, entrada, salida = sys.argv[1:7]
+for ruta in (cwd, scripts, tests, nucleo_dir):
+    if ruta and ruta not in sys.path:
+        sys.path.insert(0, ruta)
+os.environ["DW_PARALELO_ACTIVO"] = "1"
+os.environ["PATH"] = os.environ.get("PATH", "") + os.pathsep + "dw-paralelo-activo"
+if os.environ.get("SCRUM_LOCK_DIR"):
+    os.environ["VERIFICAR_COMMIT_LOCK_DIR"] = os.environ["SCRUM_LOCK_DIR"]
+try:
+    import dw_preview
+    _original = dw_preview._puerto_libre
+    _desde = int(os.environ.get("SCRUM_PUERTO_DESDE", "3100"))
+    _hasta = int(os.environ.get("SCRUM_PUERTO_HASTA", "3199"))
+    def _puerto_rango(*args, **kwargs):
+        return _original(_desde, _hasta)
+    dw_preview._puerto_libre = _puerto_rango
+except Exception:
+    pass
+import unittest
+import suite_paralela as nucleo
+# El paquete de tests registra los presupuestos en su __init__.
+try:
+    importlib.import_module(os.path.basename(tests))
+except Exception:
+    pass
+with open(entrada, encoding="utf-8") as f:
+    trabajos = json.load(f)["trabajos"]
+cargador = unittest.TestLoader()
+grupos = []
+for trabajo in trabajos:
+    modulo = importlib.import_module(trabajo["modulo"])
+    if trabajo.get("clases"):
+        for clase in trabajo["clases"]:
+            grupos.append(cargador.loadTestsFromTestCase(getattr(modulo, clase)))
+    else:
+        grupos.append(cargador.loadTestsFromModule(modulo))
+resultado = nucleo.clase_resultado()(io.StringIO(), False, 1)
+unittest.TestSuite(grupos).run(resultado)
+resultado.escribir(salida)
+'''.replace("import importlib\n", "import importlib\nimport json\n", 1)
+
+
+def _directorio_tests(resto: list) -> str:
+    """Directorio de descubrimiento, para que el hijo importe los mismos módulos."""
+    if resto and resto[0] == "discover":
+        for i, arg in enumerate(resto):
+            if arg == "-s" and i + 1 < len(resto):
+                return resto[i + 1]
+        return "."
+    for arg in resto:
+        if arg.endswith(".py"):
+            return os.path.dirname(arg) or "."
+    return "."
+
+
+def _estimar(modulo: str, clases, medianas: dict) -> float:
+    prefijos = (tuple(f"{modulo}.{c}::" for c in clases) if clases
+                else (f"{modulo}.",))
+    return sum(ms for id_test, ms in medianas.items()
+               if id_test.startswith(prefijos)) / 1000.0
+
+
+def _unidades(casos) -> dict:
+    """{módulo: {clase: [casos]}}, la unidad de reparto del adapter."""
+    por_modulo: dict = {}
+    for caso in casos:
+        modulo = caso.id().split(".", 1)[0]
+        clase = type(caso).__name__
+        por_modulo.setdefault(modulo, {}).setdefault(clase, []).append(caso)
+    return por_modulo
+
+
+def correr(resto: list, junit: str, n: int) -> int:
+    """Reparte los módulos en N intérpretes nuevos y deja el JUnit del contrato."""
+    import unittest
+
+    sys.path.insert(0, os.getcwd())
+    cargador = unittest.TestLoader()
+    banderas = [a for a in resto if a in ("-q", "-v", "-f")]
+    args = [a for a in resto if a not in banderas]
+    if args and args[0] == "discover":
+        directorio, patron = ".", "test*.py"
+        i = 1
+        while i < len(args):
+            if args[i] in ("-s", "-p") and i + 1 < len(args):
+                if args[i] == "-s":
+                    directorio = args[i + 1]
+                else:
+                    patron = args[i + 1]
+                i += 2
+            else:
+                i += 1
+        paquete = os.path.basename(os.path.normpath(directorio))
+        if paquete not in sys.modules and os.path.isfile(os.path.join(directorio, "__init__.py")):
+            sys.path.insert(0, os.path.dirname(os.path.abspath(directorio)))
+            importlib.import_module(paquete)
+        suite = cargador.discover(directorio, patron)
+    else:
+        rutas = [a for a in args if a.endswith(".py")]
+        for ruta in rutas:
+            paquete = os.path.basename(os.path.dirname(os.path.abspath(ruta)))
+            if paquete not in sys.modules and os.path.isfile(os.path.join(os.path.dirname(ruta), "__init__.py")):
+                sys.path.insert(0, os.path.dirname(os.path.abspath(os.path.dirname(ruta))))
+                importlib.import_module(paquete)
+        suite = unittest.TestSuite(cargador.discover(os.path.dirname(r) or ".",
+                                                     os.path.basename(r)) for r in rutas)
+
+    casos = []
+
+    def aplanar(suite_):
+        for item in suite_:
+            if isinstance(item, unittest.TestSuite):
+                aplanar(item)
+            else:
+                casos.append(item)
+
+    aplanar(suite)
+    if not casos:
+        raiz = ET.Element("testsuite", tests="0", failures="0", errors="0", skipped="0")
+        os.makedirs(os.path.dirname(os.path.abspath(junit)), exist_ok=True)
+        ET.ElementTree(raiz).write(junit, encoding="utf-8", xml_declaration=True)
+        return 5
+
+    directorio = _directorio_tests(resto)
+    dir_scripts = os.path.dirname(os.path.abspath(directorio))
+    nucleo_dir = os.path.dirname(os.path.abspath(__file__))
+    medianas = medianas_duraciones(ruta_duraciones())
+    por_modulo = _unidades(casos)
+    peso_total = sum(_estimar(m, None, medianas) for m in por_modulo)
+    unidades = []
+    for modulo, clases in por_modulo.items():
+        peso = _estimar(modulo, None, medianas)
+        # El módulo gigante se reparte por clase cuando no cabe en un worker.
+        if peso and peso > peso_total / n and len(clases) > 1:
+            for clase in clases:
+                unidades.append(({"modulo": modulo, "clases": [clase]},
+                                 _estimar(modulo, [clase], medianas)))
+        else:
+            unidades.append(({"modulo": modulo, "clases": None}, peso))
+    grupos = repartir_lpt(unidades, n)
+    print(f"[paralelo] {n} intérpretes, {len(casos)} casos, {len(unidades)} trabajos")
+
+    lineas_presupuesto = []
+    partiales = []
+    with tempfile.TemporaryDirectory(prefix="dw-suite-paralela-") as temporal:
+        base = Path(temporal)
+        trabajos = []
+        for indice, grupo in enumerate(grupos):
+            entrada = base / f"entrada-{indice}.json"
+            salida = base / f"junit-{indice}.xml"
+            registro = base / f"worker-{indice}.log"
+            candado = base / f"lock-{indice}"
+            candado.mkdir()
+            entrada.write_text(json.dumps({"trabajos": grupo}), encoding="utf-8")
+            entorno = dict(os.environ)
+            entorno["VERIFICAR_COMMIT_LOCK_DIR"] = str(candado)
+            entorno["SCRUM_LOCK_DIR"] = str(candado)
+            entorno["SCRUM_PUERTO_DESDE"] = str(3100 + indice * 25)
+            entorno["SCRUM_PUERTO_HASTA"] = str(3124 + indice * 25)
+            entorno["DW_PARALELO_ACTIVO"] = "1"
+            entorno["PATH"] = entorno.get("PATH", "") + os.pathsep + _MARCA_PARALELO
+            with registro.open("wb") as volcado:
+                proc = subprocess.Popen(
+                    [sys.executable, "-c", _BOOTSTRAP, os.getcwd(), dir_scripts,
+                     str(Path(directorio).resolve()), nucleo_dir, str(entrada), str(salida)],
+                    cwd=os.getcwd(), env=entorno, stdout=volcado, stderr=subprocess.STDOUT)
+            trabajos.append((indice, proc, salida, registro))
+        for indice, proc, salida, registro in trabajos:
+            try:
+                codigo = proc.wait(timeout=TOPE_WORKER_S)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+                raise AssertionError(f"worker {indice} colgado; ver {registro}") from None
+            if codigo != 0 or not salida.exists():
+                raise AssertionError(f"worker {indice} falló ({codigo}); ver {registro}")
+            partiales.append(str(salida))
+            texto = registro.read_text(encoding="utf-8", errors="replace")
+            lineas_presupuesto.extend(l for l in texto.splitlines()
+                                      if l.startswith("[presupuesto-"))
+        total, fallos, errores = juntar_junit(partiales, junit)
+    for linea in sumar_presupuestos(lineas_presupuesto):
+        print(linea)
+    if total == 0:
+        return 5
+    return 0 if fallos == 0 and errores == 0 else 1
+
+
+def main(argv=None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    parser = argparse.ArgumentParser(prog="suite_paralela")
+    parser.add_argument("--junit")
+    parser.add_argument("--workers", default="3")
+    parser.add_argument("--auto", action="store_true", help="imprime el N del núcleo de carga")
+    parser.add_argument("resto", nargs=argparse.REMAINDER)
+    args = parser.parse_args(argv)
+    if args.auto:
+        print(workers_auto())
+        return 0
+    if not args.junit:
+        print("suite_paralela: falta --junit", file=sys.stderr)
+        return 2
+    resto = args.resto[1:] if args.resto and args.resto[0] == "--" else args.resto
+    return correr(resto, args.junit, max(1, int(args.workers)))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
