@@ -25,6 +25,7 @@ CAPACIDADES = {
     "afectados": ("gate_entrega",),
     "compartidos": ("compartidos",),
     "rojo": ("rojo", "tests_glob"),
+    "estado": ("estado",),
 }
 
 # Ticket que entrega cada capacidad. `pendiente` siempre lleva ticket, igual
@@ -35,6 +36,7 @@ PENDIENTES = {
     "afectados": "GATE-FAIL-FAST",
     "compartidos": "GATE-FAIL-FAST",
     "rojo": "ROJO-POR-CONTRATO",
+    "estado": "GATE-ESTADO-DECLARADO",
 }
 
 # Qué deja de verificarse sin la capacidad (columna «Sin ella» del plan).
@@ -44,6 +46,7 @@ SIN = {
     "afectados": "entrega y regate corren la suite completa",
     "compartidos": "nadie fuerza suite completa ni regate en el merge",
     "rojo": "el rojo sin el fix no corre",
+    "estado": "cada worktree arranca sin dependencias ni cachés",
 }
 
 TABLA_RENUNCIA = "gate_sin"
@@ -205,6 +208,21 @@ def fallos_conocidos(proyecto):
     if valor and (os.path.isabs(valor) or ".." in valor.split("/")):
         raise ValueError(f"fallos_conocidos debe ser relativo dentro del árbol del gate: {valor!r}")
     return valor or None
+
+
+def estado(proyecto):
+    """(dependencias, caches, clave) de `[estado]`; vacíos sin tabla, rutas relativas como `junit`."""
+    tabla = matriz(proyecto)["estado"].get("valores", {}).get("estado")
+    if not isinstance(tabla, dict):
+        return (), (), ()
+    salida = []
+    for nombre in ("dependencias", "caches", "clave"):
+        rutas = tabla.get(nombre, [])
+        if not isinstance(rutas, list) or any(
+                not isinstance(r, str) or os.path.isabs(r) or ".." in r.split("/") for r in rutas):
+            raise ValueError(f"estado.{nombre} debe ser una lista de rutas relativas: {rutas!r}")
+        salida.append(tuple(rutas))
+    return tuple(salida)
 
 
 def gate_entrega(proyecto):
