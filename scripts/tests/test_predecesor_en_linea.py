@@ -9,9 +9,11 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(__file__)
 sys.path.insert(0, os.path.join(HERE, ".."))
+import inbox  # noqa: E402
 from dw import entrega as dw_entrega  # noqa: E402
 
 CABECERA = ("| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n"
@@ -39,12 +41,11 @@ class PredecesorEnLineaTest(unittest.TestCase):
     def fila(ticket, depende="-", estado="pending 2026-11-25"):
         return f"| {ticket} | pm/x | {depende} | {estado} | dev | rep | 2026-11-25 |\n"
 
-    def linea(self, nombre, estado="open"):
+    def linea(self, nombre):
         os.makedirs(os.path.join(self.root, ".lineas"), exist_ok=True)
         with open(os.path.join(self.root, ".lineas", nombre + ".json"), "w",
                   encoding="utf-8") as f:
-            json.dump({"linea": nombre, "pm": "PM-x", "branch": "pm/" + nombre,
-                       "status": estado}, f)
+            json.dump({"linea": nombre, "pm": "PM-x", "branch": "pm/" + nombre}, f)
 
     def recibo(self, ticket, linea, integrada=True, estado="delivered"):
         os.makedirs(os.path.join(self.root, ".lanzar"), exist_ok=True)
@@ -100,9 +101,12 @@ class PredecesorEnLineaTest(unittest.TestCase):
 
     def test_5_linea_cerrada_sigue_rechazando(self):
         self.cadena()
-        self.linea("x", estado="closed")
+        self.linea("x")
         self.recibo("PRED", "x", integrada=True)
-        with self.assertRaisesRegex(ValueError, "predecesor abierto PRED"):
+        # Sin campo `status`: «cerrada» = head en main, lo decide el doble de
+        # `_linea_en_main` (los unitarios no pueden lanzar git real).
+        with mock.patch.object(inbox, "_linea_en_main", return_value="a" * 40), \
+             self.assertRaisesRegex(ValueError, "predecesor abierto PRED"):
             dw_entrega._exigir_predecesores_cerrados(self.gestion, self.entry("SUC", "x"))
 
     # --- candados actuales de `_exigir_predecesores_cerrados` siguen verdes ---

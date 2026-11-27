@@ -120,9 +120,9 @@ class LineaPedidosVivosTest(DevWorktreeFixture, unittest.TestCase):
         # Lo que la PR integró se cierra; el pedido vivo lanzado después, no.
         self.assertEqual(resultado["cerrados"], [e1["id"]])
         self.assertEqual(resultado["vivos"], [e2["id"]])
-        self.assertEqual(resultado["status"], "open")
+        self.assertNotIn("closed", resultado)  # sin retiro físico de la línea
         registro = json.loads((self.root / ".lineas" / "urgencias.json").read_text())
-        self.assertEqual(registro["status"], "open")
+        self.assertEqual(registro["vivos"], [e2["id"]])
         self.assertFalse(dw_nucleo.receipt(str(self.root), e2["id"]).exists())
         self.assertEqual(json.loads(dw_nucleo.receipt(str(self.root), e1["id"]).read_text())["status"],
                          "closed")
@@ -141,11 +141,11 @@ class LineaPedidosVivosTest(DevWorktreeFixture, unittest.TestCase):
 
         self.assertEqual(len(merges), 1)
         self.assertIsNone(e2)
-        self.assertEqual(resultado["status"], "closed")
+        self.assertIn("closed", resultado)
         self.assertEqual(resultado["cerrados"], [e1["id"]])
         self.assertNotIn("vivos", resultado)
         registro = json.loads((self.root / ".lineas" / "urgencias.json").read_text())
-        self.assertEqual(registro["status"], "closed")
+        self.assertEqual(registro["closed"], resultado["closed"])
         self.assertFalse(Path(registro["directory"]).exists())
 
     def test_merge_usa_el_head_registrado_cuando_la_punta_avanzo_por_sync(self):

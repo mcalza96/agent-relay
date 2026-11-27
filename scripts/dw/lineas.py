@@ -45,37 +45,20 @@ def _line_requests(root: str, name: str) -> list[dict]:
 
 
 def _pr_de_linea(root: str, name: str) -> int | None:
-    """PR que congela la línea: el registrado en algún pedido pendiente de ella (T-CONGELA).
-
-    Barato: solo lee los recibos (.delivery), sin red. La línea se descongela
-    sola con el merge o el cierre (el pedido sale de `_line_requests`).
-    """
+    """PR que congela la línea: la de algún pedido pendiente de ella (T-CONGELA)."""
     prs = sorted(d["pr"] for d in _line_requests(root, name)
                  if isinstance(d.get("pr"), int) and not isinstance(d.get("pr"), bool))
     return prs[0] if prs else None
 
 
-def _pr_head_de_linea(root: str, name: str) -> str | None:
-    """Head de la PR registrado en los recibos pendientes de la línea.
-
-    La fuente es una sola (el recibo): `mergear --pr` y `cerrar --linea` deciden
-    con el mismo dato, aunque la punta haya avanzado por syncs posteriores.
-    """
-    heads = [d["pr_head"] for d in _line_requests(root, name) if d.get("pr_head")]
-    return heads[0] if heads else None
-
-
 
 def quieto_en_linea(root: str, ticket: str) -> str:
-    """Sufijo para el aviso de ticket quieto integrado en una línea con PR abierta.
+    """Aviso de ticket quieto en línea con PR: línea, PR y cómo sacarlo.
 
-    Nombra la línea, la PR, los otros pedidos que comparten esa PR y el comando
-    de un paso para sacar el pedido de la línea: `descartar --pedido`, que llega
-    a `_revertir_integra` (LINEA-REVERT). Devuelve '' si el ticket no tiene una
-    entrega integrada en una línea abierta con PR: el aviso queda como hoy.
-    Barato: solo recibos y registros en disco, sin git ni red.
+    '' si no hay entrega integrada en una línea activa con PR.
     """
     import shlex
+    import inbox
     for _pid, data, _ in leer_recibos(root):
         if data.get("ticket") != ticket or data.get("status") != "delivered":
             continue
@@ -85,10 +68,10 @@ def quieto_en_linea(root: str, ticket: str) -> str:
             continue
         registro = _line_path(root, linea)
         try:
-            abierta = registro.is_file() and json.loads(registro.read_text()).get("status") == "open"
+            activa = registro.is_file() and inbox._linea_activa(json.loads(registro.read_text()))
         except (OSError, ValueError):
-            abierta = False
-        if not abierta:
+            activa = False
+        if not activa:
             continue
         pr = _pr_de_linea(root, linea)  # la PR que congela la línea
         if pr is None:
@@ -108,13 +91,7 @@ def quieto_en_linea(root: str, ticket: str) -> str:
 
 
 def _pr_abierta_de_linea(root: str, name: str) -> int | None:
-    """PR de la línea: la registrada en cualquier recibo de ella, o None.
-
-    Barato y sin red: el recibo de la entrega anterior puede estar
-    cerrado/descartado (rework de otro pedido de la línea) y ya no aparecer en
-    `_line_requests`, pero su `pr` sigue en disco. Si ningún recibo de la línea
-    registró PR, no hay PR que re-registrar y el recibo queda como hoy.
-    """
+    """PR de la línea: la registrada en cualquier recibo de ella, o None."""
     recientes = [(path.stat().st_mtime, data["pr"])
                  for _pid, data, path in leer_recibos(root)
                  if data.get("linea") == name and isinstance(data.get("pr"), int)
@@ -124,14 +101,7 @@ def _pr_abierta_de_linea(root: str, name: str) -> int | None:
 
 
 def _pr_sigue_abierta(project: str, pr: int) -> bool | None:
-    """True si la PR sigue abierta para revisión, False si ya se cerró o mergeó.
-
-    Una PR de un ciclo anterior de la línea (cerrada o mergeada) no es la PR
-    de la línea: `integrate` no la re-registra (LINEA-PR-CERRADA). El rework
-    de una PR en revisión sigue abierta y se re-registra igual que antes.
-    None si no se pudo verificar (sin git/gh/red): se procede como antes y
-    decide `register_pr`, que ya valida el head (fail-closed).
-    """
+    """True si la PR sigue abierta; False si cerró; None si no verificable."""
     import pr_watch
     try:
         pr_watch.pull_identity(project, pr, require_open=True)
@@ -144,14 +114,7 @@ def _pr_sigue_abierta(project: str, pr: int) -> bool | None:
 
 
 def _corrige_devuelto(entry: dict) -> bool:
-    """True si el pedido corrige un ticket devuelto (su fila está en `returned`).
-
-    El congelamiento protege un head en revisión; un ticket devuelto ya no
-    está en revisión y su corrección tiene que poder entrar a la línea
-    (2026-11-21: la R3 de TABLERO no se integraba porque la PR 175, que la
-    devolvió, congelaba la línea). Sin gestión, ticket o fila única: False,
-    y el congelamiento de siempre sigue.
-    """
+    """True si el pedido corrige un ticket devuelto (fila `returned`)."""
     import cierre_auto
     import gestion
     import status
@@ -167,13 +130,7 @@ def _corrige_devuelto(entry: dict) -> bool:
 
 
 def _on_line(ln: dict) -> str:
-    """Valida el worktree de la línea y devuelve su HEAD.
-
-    La identidad de la línea es rama + directorio del registro
-    (LINEA-CIERRE-LIMPIO punto 2): la base cambia con cada sincronización y
-    no se compara. El directorio lo impone `metadata` (falla si el marcador
-    apunta a otro lado); aquí solo se exige la rama.
-    """
+    """Valida rama + directorio del worktree de la línea y devuelve su HEAD."""
     directory = ln["directory"]
     meta = metadata(directory)
     if meta is None or meta.get("branch") != ln["branch"]:
@@ -189,19 +146,11 @@ def _on_line(ln: dict) -> str:
 
 
 def pm_line(root: str, pm: str, project: str) -> str:
-    """Una línea por PM (dueño, 2026-11-12): sin --linea, el pedido va a la línea abierta del PM en
-    ese proyecto, y si no tiene, se abre `pm/<pm sin PM->`. Por qué: cada entrega suelta pedía su
-    propio localhost (8 encendidos de un solo PM, 73 de 92 entregas sueltas en 3 días); con la
-    línea, el PM muestra todo en un solo preview, el de su worktree de línea."""
+    """Una línea por PM: reutiliza su línea activa en ese proyecto o abre una."""
+    import inbox
     project = os.path.realpath(project)
-    mine = []
-    for path in sorted((Path(root) / ".lineas").glob("*.json")):
-        try:
-            data = json.loads(path.read_text())
-        except (OSError, ValueError):
-            continue
-        if data.get("status") == "open" and data.get("pm") == pm and os.path.realpath(data.get("project", "")) == project:
-            mine.append(data["linea"])
+    mine = [ln["linea"] for ln in inbox._lineas_abiertas(root)
+            if ln.get("pm") == pm and os.path.realpath(ln.get("project", "")) == project]
     if len(mine) > 1:
         raise ValueError(f"{pm} tiene varias líneas abiertas ({', '.join(mine)}); indica --linea")
     if mine:
@@ -222,11 +171,12 @@ def open_line(root: str, name: str, pm: str, project: str) -> dict:
     base = _main_fresco(project)
     with inbox.launch_lock(root):
         path = _line_path(root, name)
-        if path.is_file() and json.loads(path.read_text()).get("status") == "open":
+        if path.is_file():
             current = json.loads(path.read_text())
-            if current["pm"] != pm or current["project"] != project:
-                raise ValueError(f"la línea {name} ya es de {current['pm']}")
-            return current
+            if inbox._linea_activa(current):
+                if current["pm"] != pm or current["project"] != project:
+                    raise ValueError(f"la línea {name} ya es de {current['pm']}")
+                return current
         # 2026-11-18: el PO creyó que «solo puede adoptar sesiones» y le pidió al dueño abrir un PM.
         # Toda línea nueva pasa por aquí (también la que abre lanzar sin --linea): un PM sin sesión
         # registrada se frena con el comando que la crea, en el momento en que hace falta.
@@ -252,8 +202,8 @@ def open_line(root: str, name: str, pm: str, project: str) -> dict:
         (gd / MARKER).write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n")
         _link_modules(project, directory)
         path.parent.mkdir(exist_ok=True)
-        escribir_estado(str(path), dict(data, status="open"))
-        return dict(data, status="open")
+        escribir_estado(str(path), data)
+        return data
 
 
 
@@ -353,13 +303,7 @@ class _ConflictoRevert(ValueError):
 
 
 def _aplicado_en_linea(line_dir: str, request_id: str) -> tuple[str | None, str]:
-    """Estado del pedido en la historia de la línea, desde la cabeza hacia atrás.
-
-    El primer commit propio manda: `Integra`/`Reintegra` ⇒ "sacar" (devuelve ese SHA
-    para revertirlo); `Revierte integra` ⇒ "restaurar" (devuelve ese SHA para revertir
-    el revierte al retomar); nada propio ⇒ (None, "fuera"). El `(pedido)` entre
-    paréntesis desambigua (T-1 no es T-10).
-    """
+    """(SHA, acción) del primer commit propio del pedido, desde la cabeza."""
     for row in git(line_dir, "log", "--format=%H %s", "HEAD").splitlines():
         sha, _, subject = row.partition(" ")
         if f"({request_id})" not in subject:
@@ -373,12 +317,7 @@ def _aplicado_en_linea(line_dir: str, request_id: str) -> tuple[str | None, str]
 
 
 def _revertir_commit(line_dir: str, objetivo: str, subject: str) -> str:
-    """`git revert` del commit con el mensaje dado; devuelve el SHA nuevo.
-
-    Sin reset ni --force: el revert crea un commit nuevo (`--no-edit` + amend solo
-    renombra ese commit recién creado). Conflicto ⇒ aborta, verifica la cabeza
-    intacta y lanza `_ConflictoRevert`; nunca resuelve a mano.
-    """
+    """`git revert` del commit; conflicto ⇒ aborta y lanza `_ConflictoRevert`."""
     head = git(line_dir, "rev-parse", "HEAD")
     partes = git(line_dir, "rev-list", "--parents", "-n", "1", objetivo).split()
     args = ["revert", "--no-edit", objetivo] if len(partes) == 2 else ["revert", "-m", "1", "--no-edit", objetivo]
@@ -406,18 +345,15 @@ def _bloqueo_revert(root: str, entry: dict, ln: dict, archivos: list[str], opera
 
 
 def _revertir_integra(root: str, entry: dict, motivo: str) -> str | None:
-    """Chokepoint LINEA-REVERT: saca al pedido de su línea revirtiendo su integra.
+    """Chokepoint LINEA-REVERT: revierte la `Integra` del pedido en su línea.
 
-    Solo si el pedido tiene línea abierta y su `Integra` está aplicada: `git revert -m 1`
-    en el worktree de la línea con mensaje `Revierte integra <ticket> (<pedido>): <motivo>`.
-    Si ya estaba revertido (pausa anterior) no toca nada y devuelve ese revierte:
-    idempotente. Sin línea, sin línea abierta o sin integra propia ⇒ None, sin tocar nada.
-    También es el camino de pausar un pedido en línea (no hay otro); retomar es `integrate`.
+    Idempotente; sin línea activa o sin integra propia ⇒ None.
     """
+    import inbox
     if not entry.get("linea"):
         return None
     path = _line_path(root, entry["linea"])
-    if not path.is_file() or json.loads(path.read_text()).get("status") != "open":
+    if not path.is_file() or not inbox._linea_activa(json.loads(path.read_text())):
         return None
     ln = line(root, entry["linea"])
     directory = ln["directory"]
@@ -440,14 +376,7 @@ def _revertir_integra(root: str, entry: dict, motivo: str) -> str | None:
 
 
 def sync_line(root: str, name: str, *, abort_on_conflict: bool = False) -> dict:
-    """Trae origin/main a la línea con merge: nunca reescribe los SHA ya integrados.
-
-    Con `abort_on_conflict=True` (lanzamiento automático) el merge conflictivo que
-    ESTA sincronización inició se aborta bajo el mismo `launch_lock` en que se
-    inició. El manual (`linea sincronizar`) conserva su conducta: deja el merge
-    para resolver a mano. Un merge ajeno lo rechaza `_on_line` antes de iniciar
-    ningún merge, así que nunca se aborta por el texto de un error.
-    """
+    """Trae origin/main a la línea con merge, sin reescribir SHA integrados."""
     import inbox
     proyecto = line(root, name)["project"]
     # GATE-FUERA-CANDADO: la red (fetch) corre fuera del candado; dentro se
@@ -481,21 +410,9 @@ def sync_line(root: str, name: str, *, abort_on_conflict: bool = False) -> dict:
 
 def _retirar_linea(root: str, ln: dict, estado: dict, *, forzado: bool,
                    head: str | None = None) -> dict:
-    """Retiro común de líneas (LINEA-CIERRE-LIMPIO puntos 1 y 5): worktree con
-    unlock + remove, rama local, rama remota si existe y estado del registro.
+    """Retiro físico común: worktree, rama local y remota; tip en `sha_final`.
 
-    Lo usan `cerrar` (tras el merge) y `descartar` con los mismos pasos; solo
-    cambian `estado` (closed vs discarded) y `forzado` (el cierre ya está
-    integrado; el descarte no). Idempotente: el worktree o la rama ausentes se
-    saltan (retiro a medias o a mano), y el siguiente `descartar` lo completa.
-    Con `head`, la rama local debe seguir en ese tip (detecta avances
-    concurrentes); sin `head` se retira lo que haya (registro closed con
-    restos: el merge ya quedó registrado). Asume `launch_lock` tomado.
-
-    Borra, no archiva: guarda el tip local en `sha_final` (y el remoto en
-    `sha_remoto` si difería), que basta para recuperar la rama. No crea ningún
-    ref `archive/*`. No falla si la rama remota ya no existe (GitHub la borra
-    al mergear con `delete_branch_on_merge`).
+    Idempotente; con `head` detecta avances concurrentes. Asume `launch_lock`.
     """
     import inbox
     project, directory, branch = ln["project"], ln["directory"], ln["branch"]
@@ -534,13 +451,7 @@ def _retirar_linea(root: str, ln: dict, estado: dict, *, forzado: bool,
 
 
 def _vivos_tras_head(root: str, name: str, project: str, pr_head: str | None) -> list[str]:
-    """Pedidos vivos de `name` cuyo trabajo NO está en el head de la PR mergeada.
-
-    Lo que la PR integró tiene `linea_integrada` ancestro de `pr_head`; un pedido
-    lanzado después sigue vivo (sesión del dev, sin integrar) y no aparece en ese
-    head. Esos pedidos no se cierran con el merge: la línea queda abierta para su
-    entrega (decisión del dueño 2026-11-26: «mergear respeta pedidos vivos»).
-    """
+    """Pedidos vivos cuyo trabajo no está en el head de la PR mergeada."""
     if not pr_head:
         return []
     import pr_watch
@@ -563,17 +474,10 @@ def _vivos_tras_head(root: str, name: str, project: str, pr_head: str | None) ->
 
 def close_line(root: str, name: str, integrated_sha: str, db_path: str, synchronize: bool = False,
                *, pr_head: str | None = None) -> dict:
-    """Tras el merge del PR de la línea: cierra cada pedido integrado y retira la línea.
+    """Tras el merge: cierra los pedidos de la PR y retira físicamente la línea.
 
-    El head de la PR se toma del recibo cuando no se pasa: `mergear --pr` y
-    `cerrar --linea` deciden con el mismo dato. Cierra SOLO lo que la PR integró;
-    si hay vivos posteriores al head, o la punta avanzó por syncs, deja la línea
-    abierta con `cerrados` y `sin_integrar` en vez de retirarla.
-
-    M-154: sin suites (el gate único corrió en registrar-pr). Todas las
-    validaciones baratas (SHA, estado) van antes de cualquier trabajo
-    (sincronizar, retirar). --integrado acepta cualquier SHA de main que
-    contenga el merge, no solo el tip exacto.
+    Con `pr_head`, solo lo que la PR integró; los pedidos vivos posteriores
+    quedan para su entrega. M-154: sin suites, validaciones antes del retiro.
     """
     import inbox
     from . import cierre as _cierre  # tardío: rompe el ciclo lineas<->cierre
@@ -581,22 +485,14 @@ def close_line(root: str, name: str, integrated_sha: str, db_path: str, synchron
     if not path.is_file():
         raise ValueError(f"la línea {name} no existe")
     ln = json.loads(path.read_text())
-    if ln.get("status") == "closed":
-        return ln
     project = ln["project"]
-    if pr_head is None:
-        pr_head = _pr_head_de_linea(root, name)
     sha = _commit(project, integrated_sha)
     branch_ref = f"refs/heads/{ln['branch']}"
     local = subprocess.run(["git", "-C", project, "rev-parse", "--verify", branch_ref], capture_output=True, text=True)
     head = local.stdout.strip() if local.returncode == 0 else None
-    # Criterio de integración: el head de la PR, no la punta (que el sync mueve).
-    # Sin PR registrada, la punta es la única cabeza conocida.
-    cabeza = pr_head or head
-    if cabeza and not _ancestor(project, cabeza, sha):
-        raise ValueError(f"el head de la PR {cabeza[:12]} no está en {sha[:12]}: "
-                         "mergea con merge commit (no squash ni rebase) y repite")
-    punta_contenida = pr_head is None or not head or _ancestor(project, head, sha)
+    if head and not _ancestor(project, head, sha):
+        raise ValueError(f"{ln['branch']} no está contenida en {sha[:12]} por ascendencia: mergea su PR con "
+                         "merge commit (no squash ni rebase) y repite")
     if synchronize:
         _traer_main(project)
     if not _ancestor(project, sha, git(project, "rev-parse", "refs/heads/main")):
@@ -615,41 +511,32 @@ def close_line(root: str, name: str, integrated_sha: str, db_path: str, synchron
     closed = [_cierre.close(root, d["id"], sha, db_path)["id"]
               for d in pending if en_pr(d) and d.get("id") not in vivos_tras]
     left = [d["id"] for d in pending if not en_pr(d) or d.get("id") in vivos_tras]
-    if vivos_tras or not punta_contenida:
-        # Cierre parcial: vivos posteriores al head, o una punta que el merge no
-        # contiene (syncs posteriores). Retirar aquí borraría trabajo.
+    if vivos_tras:
+        # LINEA-PEDIDOS-VIVOS: el merge respeta los pedidos lanzados después del
+        # head de la PR. La línea sigue activa en git: no se retira ni se escribe
+        # estado alguno; el barrido la recogerá cuando se fusionen esos pedidos.
         with inbox.launch_lock(root):
             actual = json.loads(path.read_text())
-            if actual.get("status") != "open":
-                raise ValueError("la línea cambió durante el cierre parcial")
-            actual.update(cerrados=closed, sin_integrar=left)
-            if vivos_tras:
-                actual["vivos"] = vivos_tras
+            actual.update(cerrados=closed, sin_integrar=left, vivos=vivos_tras)
             escribir_estado(str(path), actual)
-        resultado = dict(actual, status="open", cerrados=closed, sin_integrar=left)
-        if vivos_tras:
-            resultado["vivos"] = vivos_tras
-        return resultado
+        return dict(actual, cerrados=closed, sin_integrar=left, vivos=vivos_tras)
     with inbox.launch_lock(root):
         directory = ln["directory"]
         if Path(directory).exists():
             if _on_line(ln) != head:
                 raise ValueError("la línea avanzó durante el cierre")
         return _retirar_linea(
-            root, ln, {"status": "closed", "closed": sha,
-                       "cerrados": closed, "sin_integrar": left},
+            root, ln, {"closed": sha, "cerrados": closed, "sin_integrar": left},
             forzado=False, head=head)
 
 
 def prune_closed_remote_branches(root: str, linea: str | None = None) -> dict:
-    """Borra ramas remotas integradas de líneas closed; con `linea`, solo la suya."""
+    """Borra ramas remotas integradas; `_borrar_rama_remota` decide por git."""
     borradas, conservadas = [], []
     for path in sorted((Path(root) / ".lineas").glob(f"{linea or '*'}.json")):
         try:
             ln = json.loads(path.read_text())
         except (OSError, ValueError):
-            continue
-        if ln.get("status") != "closed":
             continue
         motivo = _borrar_rama_remota(ln["project"], ln["branch"])
         if motivo:
@@ -665,12 +552,11 @@ def prune_closed_remote_branches(root: str, linea: str | None = None) -> dict:
 def discard_line(root: str, name: str, reason: str) -> dict:
     """Retira una línea sin merge: borra su rama, cierra su PR y libera su nombre.
 
-    Un solo retiro con `cerrar` (LINEA-CIERRE-LIMPIO puntos 1 y 5): si el
-    registro ya está en `closed` pero quedan rama o worktree vivos, completa
-    el retiro en vez de rechazar; si un retiro anterior quedó a medias (rama
-    o worktree ausentes), lo que falte se salta y el registro se completa
-    igual. Borra, no archiva: el tip queda en `sha_final` del registro (y el
-    remoto en `sha_remoto` si difería).
+    Un solo retiro (LINEA-CIERRE-LIMPIO puntos 1 y 5): con rama o worktree
+    vivos los retira; si un retiro anterior quedó a medias, lo que falte se
+    salta. Borra, no archiva: el tip queda en `sha_final` del registro (y el
+    remoto en `sha_remoto` si difería). El lado abierto/inactivo lo decide
+    git; aquí no se escribe estado de línea.
     """
     import inbox
     import pr_watch
@@ -681,16 +567,6 @@ def discard_line(root: str, name: str, reason: str) -> dict:
     if not path.is_file():
         raise ValueError(f"la línea {name} no existe")
     ln = json.loads(path.read_text())
-    if ln.get("status") == "discarded":
-        return ln
-    if ln.get("status") == "closed":
-        # El cierre dejó rama o worktree vivos: completar el retiro, no rechazar.
-        with inbox.launch_lock(root):
-            if Path(ln["directory"]).exists():
-                _on_line(ln)  # identidad (rama) y limpieza; la base no se compara
-            return _retirar_linea(root, ln, {"status": "closed"}, forzado=True)
-    if ln.get("status") != "open":
-        raise ValueError(f"la línea {name} no está abierta")
     pending = _line_requests(root, name)
     integrated = [d for d in pending if d.get("linea_integrada")]
     if Path(ln["directory"]).exists():
@@ -707,9 +583,7 @@ def discard_line(root: str, name: str, reason: str) -> dict:
         if details.get("state") == "open" and details.get("merged") is not True:
             pr_watch._gh(project, "pr", "close", str(pr))
     with inbox.launch_lock(root):
-        current = json.loads(path.read_text())
-        if current.get("status") != "open":
-            raise ValueError("la línea cambió durante el descarte; no se retiró localmente")
+        current = json.loads(path.read_text())  # relectura bajo candado
         if head is not None:
             actual = subprocess.run(["git", "-C", project, "rev-parse", "--verify", f"refs/heads/{branch}"],
                                     capture_output=True, text=True)
@@ -719,7 +593,7 @@ def discard_line(root: str, name: str, reason: str) -> dict:
         # candado, así que llamarlo aquí lo anidaría.
         devueltos = [d["id"] for d in integrated]
         resultado = _retirar_linea(
-            root, ln, {"status": "discarded", "motivo": reason.strip(),
+            root, ln, {"motivo": reason.strip(),
                        "fecha": datetime.now().astimezone().isoformat(timespec="seconds"),
                        "devueltos": devueltos},
             forzado=True, head=head)

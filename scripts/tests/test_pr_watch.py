@@ -457,10 +457,7 @@ class ClosureWatchTest(unittest.TestCase):
         self.closed['merge_commit_sha']='b'*40
         with patch.object(dw_cierre,'close',side_effect=AssertionError('no debe cerrar por pedido')):
             self.scan()
-        self.assertEqual(len(self.messages()),1)
-        mensaje=self.messages()[0].text
-        self.assertIn(f'cerrar --linea urgencias-x --integrado {"b"*40} --sincronizar',mensaje)
-        self.assertIn('--linea urgencias-x',mensaje)
+        self.assertEqual(self.messages(),[])  # el fondo recoge la línea, sin aviso manual
         self.assertEqual(json.loads(self.path.read_text())['status'],'delivered')
         self.assertEqual(self.abiertas(),[self.delivery['id']])
 
@@ -470,7 +467,7 @@ class ClosureWatchTest(unittest.TestCase):
         self.delivery['linea']='urgencias-x';self.save()
         (self.root/'.lineas').mkdir(exist_ok=True)
         (self.root/'.lineas'/'urgencias-x.json').write_text(json.dumps({
-            'linea':'urgencias-x','pm':'PM-urgencias','branch':'pm/urgencias-x','status':'open'}))
+            'linea':'urgencias-x','pm':'PM-urgencias','branch':'pm/urgencias-x'}))
         hace=time.time()-minutos*umbrales.SEG_POR_MIN
         os.utime(self.path,(hace,hace))
 

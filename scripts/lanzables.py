@@ -111,22 +111,16 @@ def _alertas_margen(repo: str, topes: dict[str, int], archivos: set[str]) -> lis
 
 
 def _integrados_en_linea(root: str, tickets, lineas, indice=None) -> set[str]:
-    """Tickets con recibo `linea_integrada` en alguna de `lineas`, si sigue open.
-
-    La fila del predecesor llega a closed recién al merge a main: mientras tanto
-    un recibo integrado en la misma línea abierta ya lo pone dentro del
-    lanzamiento. Sin `linea_integrada`, con la línea cerrada o en otra línea no
-    aplica: rige la regla de hoy. El lector único ya excluye los recibos sin
-    entrega, así que no se filtran aquí.
-    """
+    """Tickets integrados en alguna línea activa de `lineas`."""
     from dw.nucleo import _line_path  # perezoso: dw.entrega importa lanzables
+    from inbox import _linea_activa  # perezoso: inbox importa lanzables
     from status import recibos  # perezoso: status importa dw.entrega
     integrados = set()
     for linea in lineas:
         if not linea:
             continue
         try:
-            if json.loads(_line_path(root, linea).read_text()).get("status", "open") != "open":
+            if not _linea_activa(json.loads(_line_path(root, linea).read_text())):
                 continue
         except (OSError, ValueError):
             continue
@@ -341,6 +335,7 @@ def _entregas_abiertas(root: str) -> list[tuple[str, str, dict, str | None, str 
     except (OSError, ValueError):
         registros = {}
     from dw.nucleo import FINAL, recibos as leer_recibos
+    from inbox import _linea_activa
 
     duenas: dict[str, str] = {}
     try:
@@ -353,7 +348,7 @@ def _entregas_abiertas(root: str) -> list[tuple[str, str, dict, str | None, str 
                 datos = json.load(f)
         except (OSError, ValueError):
             continue
-        if (isinstance(datos, dict) and datos.get("status", "open") == "open"
+        if (isinstance(datos, dict) and _linea_activa(datos)
                 and datos.get("linea") and datos.get("pm")):
             duenas[datos["linea"]] = datos["pm"]
     abiertas = []

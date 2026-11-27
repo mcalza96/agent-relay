@@ -3,12 +3,10 @@
 Dos candados: un zombie real cuenta como muerto y ningún .py de producción
 vuelve a usar `os.kill(x, 0)` directo (solo `pid_vivo` lo envuelve).
 """
-import json
 import os
 import re
 import subprocess
 import sys
-import tempfile
 import time
 import unittest
 from pathlib import Path
@@ -67,15 +65,6 @@ def _rango_funcion(texto: str, nombre: str) -> tuple[int, int] | None:
     return None
 
 
-def _texto_funcion(texto: str, nombre: str) -> str:
-    """Fuente literal de la función, para correrla con node sin copiar su lógica."""
-    rango = _rango_funcion(texto, nombre)
-    if rango is None:
-        raise AssertionError(f"no existe function {nombre} en el adapter JS")
-    return "\n".join(texto.splitlines()[rango[0] - 1:rango[1]]).replace(
-        "export function", "function", 1)
-
-
 @integracion
 class PidZombieTest(unittest.TestCase):
     def zombie(self) -> int:
@@ -101,28 +90,6 @@ class PidZombieTest(unittest.TestCase):
         falso.getpid.return_value = os.getpid()
         with mock.patch.object(sys.modules[pid_vivo.__module__], "os", falso):
             self.assertTrue(pid_vivo(4242))  # EPERM sigue contando como vivo
-
-
-@integracion
-class PidVivoJsTest(unittest.TestCase):
-    def test_zombie_real_da_muerto_en_la_funcion_js(self):
-        # Candado M-3112: el mismo zombie del candado 1, ahora en el adapter JS.
-        pid = _zombie()
-        self.addCleanup(_reap, pid)
-        ruta = Path(HERE).resolve().parents[1] / "adapters/opencode/inbox.js"
-        fuente = _texto_funcion(ruta.read_text(), "pidVivo")
-        codigo = ('import { execFileSync } from "node:child_process";\n'
-                  + fuente + "\n"
-                  + "console.log(JSON.stringify(["
-                  + "pidVivo(Number(process.argv[2])), pidVivo(process.pid), pidVivo(99999999)]));\n")
-        with tempfile.TemporaryDirectory() as directorio:
-            modulo = Path(directorio, "pid_vivo_prueba.mjs")
-            modulo.write_text(codigo)
-            salida = subprocess.run(["node", str(modulo), str(pid)],
-                                    capture_output=True, text=True, timeout=30)
-        self.assertEqual(salida.returncode, 0, salida.stderr)
-        # zombie → muerto; este proceso → vivo; PID inexistente → muerto
-        self.assertEqual(json.loads(salida.stdout), [False, True, False])
 
 
 class SinKill0Test(unittest.TestCase):

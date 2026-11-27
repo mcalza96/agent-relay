@@ -7,6 +7,7 @@ import contextlib
 import io
 import json
 import os
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -186,6 +187,65 @@ class TurnoTest(Base):
         self.assertEqual(self.capturado[gate_cola.TURNO_HIJO_ENV], "1")
         self.assertEqual(gate_cola.reclamar_turno(COMPLETA, entorno=self.capturado),
                          ("heredado", 0.0))
+
+
+class HijoScriptTest(Base):
+    """Candado 1: el hijo corre como script (`__main__`), no como `import gate_cola`."""
+
+    def _correr(self, con_turno):
+        # Los dobles viven aquí, como en `TurnoTest._correr`; el test solo mide.
+        limpio = {k: v for k, v in os.environ.items()
+                  if k not in (gate_cola.TURNO_HIJO_ENV, gate_cola.TURNOS_DIR_ENV)}
+        limpio[gate_cola.TURNOS_DIR_ENV] = str(self.gestion / "turnos-script")
+        capturado = {}
+
+        def capture(args, cwd, env, tope):
+            capturado.update(env)
+            return 0, ""
+
+        with patch.dict(os.environ, limpio, clear=True), \
+             con_turno(), \
+             patch.object(dw_gate, "git", return_value=""), \
+             patch.object(dw_gate, "_link_modules", lambda *a: None), \
+             patch.object(dw_gate.subprocess, "run",
+                          return_value=subprocess.CompletedProcess([], 0)), \
+             patch.object(dw_gate, "_correr_con_tope", side_effect=capture):
+            self.assertEqual(dw_gate._correr_en_temporal(
+                str(self.project), self.sha, " ".join(COMPLETA[1:])), (0, ""))
+        return capturado
+
+    def test_hijo_como_script_hereda_la_marca_por_ambiente(self):
+        ruta = Path(__file__).resolve().parents[1] / "gate_cola.py"
+        principal = runpy.run_path(str(ruta), run_name="__gate_main__")
+        capturado = self._correr(principal["con_turno"])
+        self.assertEqual(capturado[gate_cola.TURNO_HIJO_ENV], "1")
+        self.assertEqual(gate_cola.reclamar_turno(COMPLETA, entorno=capturado),
+                         ("heredado", 0.0))
+
+
+class RestauracionTest(Base):
+    """Candado 2: `con_turno()` deja el ambiente tal como lo encontró."""
+
+    def _limpio(self, **extra):
+        limpio = {k: v for k, v in os.environ.items()
+                  if k not in (gate_cola.TURNO_HIJO_ENV, gate_cola.TURNOS_DIR_ENV)}
+        limpio[gate_cola.TURNOS_DIR_ENV] = str(self.gestion / "turnos-restaura")
+        limpio.update(extra)
+        return limpio
+
+    def test_sin_marca_previa_la_deja_ausente_al_salir(self):
+        with patch.dict(os.environ, self._limpio(), clear=True):
+            self.assertNotIn(gate_cola.TURNO_HIJO_ENV, os.environ)
+            with gate_cola.con_turno():
+                self.assertEqual(os.environ[gate_cola.TURNO_HIJO_ENV], "1")
+            self.assertNotIn(gate_cola.TURNO_HIJO_ENV, os.environ)
+
+    def test_con_marca_previa_restaura_el_valor_al_salir(self):
+        with patch.dict(os.environ,
+                        self._limpio(**{gate_cola.TURNO_HIJO_ENV: "0"}), clear=True):
+            with gate_cola.con_turno():
+                self.assertEqual(os.environ[gate_cola.TURNO_HIJO_ENV], "1")
+            self.assertEqual(os.environ[gate_cola.TURNO_HIJO_ENV], "0")
 
 
 class PrioridadTest(Base):
