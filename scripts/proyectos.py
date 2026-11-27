@@ -522,7 +522,7 @@ def suelto(modulo: str, *args: str, lanzar=None) -> None:
     (sesión nueva) y vuelve; sin marca ni fondo. Lo usan el envío (`despertar`)
     y los cierres y el fin de un dev (`lanzar`). La suite nunca lanza procesos."""
     import gestion
-    if os.environ.get(gestion.TEST_REPO_ENV):
+    if gestion.en_suite():
         return
     import relay  # el mismo relay (checkout o .pyz) que corre este evento
     with contextlib.suppress(OSError):

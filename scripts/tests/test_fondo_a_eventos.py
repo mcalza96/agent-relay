@@ -83,9 +83,9 @@ class Base(unittest.TestCase):
 
 
 class SendLanzaElDespertarTest(Base):
-    def enviar(self, entorno):
+    def enviar(self, *, en_suite):
         lanzados = []
-        with mock.patch.dict(os.environ, entorno, clear=True), \
+        with mock.patch.object(gestion, "en_suite", return_value=en_suite), \
              mock.patch.object(proyectos.subprocess, "Popen",
                                side_effect=lambda argv, **kw: lanzados.append((argv, kw))), \
              mock.patch.object(inbox.al_dueno, "asistente", return_value="claude"):
@@ -93,14 +93,13 @@ class SendLanzaElDespertarTest(Base):
         return lanzados
 
     def test_send_lanza_el_despertar_de_ese_buzon(self):
-        entorno = {k: v for k, v in os.environ.items() if k != gestion.TEST_REPO_ENV}
-        lanzados = self.enviar(entorno)
+        lanzados = self.enviar(en_suite=False)
         self.assertEqual([a for a, _ in lanzados], [relay.invoca("despertar", self.root, "PM-a")])
         self.assertTrue(lanzados[0][1]["start_new_session"])
         self.assertEqual([n for n in os.listdir(self.root) if n.startswith(".correo-")], [])
 
     def test_la_suite_no_lanza(self):
-        self.assertEqual(self.enviar({**os.environ, gestion.TEST_REPO_ENV: "/repo"}), [])
+        self.assertEqual(self.enviar(en_suite=True), [])
 
 
 class EsperaYSaleTest(Base):
@@ -166,15 +165,14 @@ class _SalidaNieto(Exception):
 class LanzarPorEventoTest(Base):
     def test_suelto_lanza_relay_en_sesion_propia_y_la_suite_no(self):
         lanzados = []
-        sin_suite = {k: v for k, v in os.environ.items() if k != gestion.TEST_REPO_ENV}
-        with mock.patch.dict(os.environ, sin_suite, clear=True):
+        with mock.patch.object(gestion, "en_suite", return_value=False):
             proyectos.suelto("lanzar", self.root, lanzar=lambda a, **kw: lanzados.append((a, kw)))
         (argv, kw), = lanzados
         self.assertEqual(argv, relay.invoca("lanzar", self.root))
         self.assertTrue(kw["start_new_session"])
-        # La segunda llamada debe callarse dentro de la suite: fijamos la marca
-        # aunque la sesión que lanza los tests no la traiga (entorno hermético).
-        with mock.patch.dict(os.environ, {gestion.TEST_REPO_ENV: "/repo"}):
+        # La segunda llamada debe callarse dentro de la suite: se parchea el
+        # predicado, que ahora también corta sin la variable de aislamiento.
+        with mock.patch.object(gestion, "en_suite", return_value=True):
             proyectos.suelto("lanzar", self.root, lanzar=lambda a, **kw: lanzados.append(a))
         self.assertEqual(len(lanzados), 1)
 
