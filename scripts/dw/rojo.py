@@ -250,36 +250,36 @@ def _mensaje_carga(salida: str) -> str:
     return utiles[-1] if utiles else "el test no carga"
 
 
-def _archivos_del_pr(project: str, base: str, head: str) -> list:
-    """Nombres de archivo (sin directorio) que el PR agrega o modifica."""
+def _carga_legitima(project: str, base: str, head: str, mensajes) -> list:
+    """Cada error debe citar un nombre que el diff agrega (archivo nuevo o
+    identificador nuevo en producción, no test); si uno no, fail-closed."""
+    from . import contrato
     _g = _puerta()
+    pal = lambda s: set("".join(c if c.isalnum() or c == "_" else " " for c in s).split())
+    if isinstance(mensajes, str): mensajes = [mensajes]
     try:
-        diff = _g.git(project, "diff", "--name-only", "--no-renames",
-                      "--diff-filter=AM", f"{base}...{head}").splitlines()
+        diff = _g.git(project, "diff", "--name-status", "--no-renames", f"{base}...{head}").splitlines()
     except ValueError:
         return []
-    return [Path(l.strip()).name for l in diff if l.strip()]
-
-
-def _error_del_pr(project: str, base: str, head: str, mensaje: str) -> list:
-    """Archivos que el mensaje nombra y el PR agrega: rojo legítimo sin el fix.
-
-    Compara nombres de archivo, sin mirar el lenguaje: ni regex de módulos ni
-    extensiones privativas. Solo cuentan los nombres entre comillas del mensaje
-    (lo que el runner nombra), para que una palabra común no calce con un test.
-    """
-    citados = set(re.findall(r"['\"]([^'\"]+)['\"]", mensaje or ""))
-    nombrados = {Path(c).name for c in citados} | {Path(c).stem for c in citados}
-    return sorted(n for n in _archivos_del_pr(project, base, head)
-                  if n in nombrados or Path(n).stem in nombrados)
-
-
-def _carga_legitima(project: str, base: str, head: str, mensaje: str) -> list:
-    propios = _error_del_pr(project, base, head, mensaje)
-    if propios:
-        sys.stdout.write(f"[rojo-sin-fix] el test importa {', '.join(repr(m) for m in propios)}, "
+    agregados, codigo = set(), []
+    for estado, sep, ruta in (l.partition("\t") for l in diff):
+        ruta, estado = (ruta or estado), (estado if sep else "A")  # doble viejo: línea plana
+        if estado == "A": agregados |= {Path(ruta).name, Path(ruta).stem}
+        if estado in ("A", "M") and not contrato.es_test(project, ruta): codigo.append(ruta)
+    vistos = [(pal(_g.git(project, "show", f"{base}:{p}")), pal(_g.git(project, "show", f"{head}:{p}")))
+              for p in codigo]
+    buenos = set()
+    for mensaje in mensajes:
+        n = next((x for c in set(re.findall(r"['\"]([^'\"]+)['\"]", mensaje or ""))
+                  for x in dict.fromkeys((Path(c).name, Path(c).stem))
+                  if x in agregados or any(x not in b and x in h for b, h in vistos)), None)
+        if not n: return []
+        buenos.add(n)
+    buenos = sorted(buenos)
+    if buenos:
+        sys.stdout.write(f"[rojo-sin-fix] el test importa {', '.join(repr(m) for m in buenos)}, "
                          "que agrega el PR: sin el fix no carga (rojo legítimo)\n")
-    return propios
+    return buenos
 
 
 def _correr_rojo_sin_fix(project: str, base: str, head: str, *, ticket: str | None = None,

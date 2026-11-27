@@ -1,12 +1,14 @@
-"""ROJO-IMPORT-NOMBRE: la regla de carga compara nombres de archivo, sin lenguaje.
+"""ROJO-IMPORT-NOMBRE: la regla de carga compara nombres, sin lenguaje.
 
 Antes `_carga_del_pr` miraba regex de módulos Python (`No module named`,
-`cannot import name`) y solo el grupo del paquete. Ahora `_error_del_pr` toma
-tokens del mensaje y los compara con nombres de archivo del diff: un test que
-no carga por un archivo que el PR agrega es rojo legítimo, y lo dice.
+`cannot import name`) y solo el grupo del paquete. Ahora el clasificador único
+de ROJO-CARGA-LEGITIMA toma los nombres entre comillas del mensaje y exige que
+el diff los agregue: archivo nuevo o identificador nuevo en producción.
 
-Unitario: no lanza procesos; el diff se dobla con `patch.object(dw_gate, 'git')`.
+Unitario: dobla `dw_gate.git` con `diff --name-status` y `show`, sin procesos.
 """
+import contextlib
+import io
 import os
 import sys
 import unittest
@@ -21,22 +23,29 @@ from dw import rojo as dw_rojo  # noqa: E402
 
 class RojoImportNombreTest(unittest.TestCase):
     def _por_el_pr(self, mensaje, diff):
-        with patch.object(dw_gate, "git", return_value=diff):
-            return dw_rojo._error_del_pr("proj", "base", "head", mensaje)
+        def git(project, *args):
+            if args[:2] == ("diff", "--name-status"):
+                return diff
+            if args[0] == "show":
+                return ""
+            raise AssertionError(f"git inesperado: {args}")
+        buf = io.StringIO()
+        with patch.object(dw_gate, "git", side_effect=git), contextlib.redirect_stdout(buf):
+            return dw_rojo._carga_legitima("proj", "base", "head", mensaje)
 
     def test_archivo_agregado_por_el_pr_cuenta_como_ausente(self):
         mensaje = "ModuleNotFoundError: No module named 'nuevo'"
-        diff = "scripts/dw/nuevo.py\nscripts/dw/test_nuevo.py\n"
-        self.assertEqual(self._por_el_pr(mensaje, diff), ["nuevo.py"])
+        diff = "A\tscripts/dw/nuevo.py\nA\tscripts/dw/test_nuevo.py\n"
+        self.assertEqual(self._por_el_pr(mensaje, diff), ["nuevo"])
 
     def test_archivo_sin_archivo_agregado_sigue_siendo_test_roto(self):
         mensaje = "ModuleNotFoundError: No module named 'x'"
-        diff = "scripts/dw/test_x.py\n"
+        diff = "A\tscripts/dw/test_x.py\n"
         self.assertEqual(self._por_el_pr(mensaje, diff), [])
 
     def test_otro_lenguaje_tambien_cuenta(self):
         mensaje = "Cannot find module './modulo-que-no-existe.js'"
-        diff = "tests/modulo-que-no-existe.js\ntests/x.spec.ts\n"
+        diff = "A\ttests/modulo-que-no-existe.js\nA\ttests/x.spec.ts\n"
         self.assertEqual(self._por_el_pr(mensaje, diff), ["modulo-que-no-existe.js"])
 
 
