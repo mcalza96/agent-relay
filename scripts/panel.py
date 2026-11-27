@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import datetime
-import glob
 import json
 import os
 import sys
@@ -18,6 +17,7 @@ import pulso
 import roles
 import teclado as teclado_mod
 import umbrales
+from dw.nucleo import recibos as leer_recibos
 
 REFRESCO = 2.0       # D2
 MIN_REFRESCO = 1.0
@@ -182,17 +182,9 @@ class PanelMaquina:
         return self.ultima
 
 def _prs_en_espera(gestion: str) -> int:
-    """Recibos `inbox/.lanzar/*.delivery`; `closed` ya se integró."""
+    """Recibos del lector único; `closed` ya se integró."""
     total = 0
-    patron = os.path.join(gestion, "inbox", ".lanzar", "*.delivery")
-    for path in glob.glob(patron):
-        try:
-            with open(path, encoding="utf-8") as f:
-                datos = json.load(f)
-        except (OSError, ValueError):
-            continue
-        if not isinstance(datos, dict):
-            continue
+    for _pid, datos, _path in leer_recibos(os.path.join(gestion, "inbox")):
         pr = datos.get("pr")
         if (isinstance(pr, int) and not isinstance(pr, bool)
                 and datos.get("status") == "delivered"):

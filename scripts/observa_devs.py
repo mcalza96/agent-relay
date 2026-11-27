@@ -17,6 +17,7 @@ import re
 import statistics
 
 import firmas
+from dw.nucleo import recibos as leer_recibos
 
 # DREAM-PODA: punto único en `firmas` (igual que en `observa.py`).
 _parse_iso = firmas._parse_iso
@@ -63,7 +64,7 @@ def _dev_tool(nombre: str) -> str:
 
 
 def _dev_resultado(status) -> str:
-    """Resultado del pedido desde el estado del recibo `.delivery`."""
+    """Resultado del pedido desde el estado del recibo (lector único)."""
     if status in _DEV_ENTREGADO:
         return "entregado"
     if status in _DEV_DEVUELTO:
@@ -94,14 +95,9 @@ def _dev_pedidos(root: str, desde=None) -> list[dict]:
 
 
 def _dev_recibo(root: str, pid: str):
-    """Estado del recibo `.delivery` del pedido, o None sin recibo."""
-    try:
-        with open(os.path.join(root, ".lanzar", pid + ".delivery"),
-                  encoding="utf-8") as f:
-            datos = json.load(f)
-    except (OSError, ValueError):
-        return None
-    return datos.get("status") if isinstance(datos, dict) else None
+    """Estado del recibo del pedido, o None sin recibo legible (lector único)."""
+    return next((datos.get("status") for rid, datos, _ in leer_recibos(root)
+                 if rid == pid), None)
 
 
 def _dev_lector_puerto(nombre: str, root: str):
