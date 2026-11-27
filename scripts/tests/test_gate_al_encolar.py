@@ -32,8 +32,7 @@ SCRIPTS = Path(__file__).resolve().parents[1]
 
 
 def _sin_suite():
-    return mock.patch.dict(os.environ, {k: v for k, v in os.environ.items()
-                                        if k != gestion.TEST_REPO_ENV}, clear=True)
+    return mock.patch.object(gestion, "en_suite", return_value=False)
 
 
 class DespertarTest(unittest.TestCase):
@@ -58,7 +57,7 @@ class DespertarTest(unittest.TestCase):
 
     def test_la_suite_no_lanza_el_drenador_real(self):
         llamadas = []
-        with mock.patch.dict(os.environ, {gestion.TEST_REPO_ENV: "/repo"}):
+        with mock.patch.object(gestion, "en_suite", return_value=True):
             drenaje_fondo.lanzar(self.ses, popen=lambda *a, **kw: llamadas.append(a))
         self.assertEqual(llamadas, [])
 

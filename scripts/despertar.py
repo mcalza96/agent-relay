@@ -261,21 +261,9 @@ def _identidad_turno(buzon: str, linea: str | None):
     El despertar común la fija; ningún adapter pone un buzón a mano. Se
     restaura al salir para no filtrar identidad entre buzones del watcher.
     """
-    claves = ("AGENT_RELAY_BUZON", "PM_LINE")
-    previos = {clave: os.environ.get(clave) for clave in claves}
-    try:
-        os.environ["AGENT_RELAY_BUZON"] = buzon
-        if linea:
-            os.environ["PM_LINE"] = str(linea)
-        else:
-            os.environ.pop("PM_LINE", None)
+    # Un solo punto que fija la identidad del turno: relay (FOCO-UNA-ENTRADA).
+    with relay.identidad_turno(buzon, linea):
         yield
-    finally:
-        for clave, valor in previos.items():
-            if valor is None:
-                os.environ.pop(clave, None)
-            else:
-                os.environ[clave] = valor
 
 
 def _raiz_ancla(root: str) -> str:
