@@ -1,12 +1,4 @@
-"""Aislamiento del candado global para toda la suite (QTEST-6 paso 1).
-
-Fija VERIFICAR_COMMIT_LOCK_DIR a un tempdir propio de este proceso para que
-ningun test vea el candado global de maquina (/private/tmp/verificar-commit.lock,
-GATE_LOCK en scripts/dw/gate.py). Sin esto, un test que corre gate() duerme
-de a 5 s en _tomar_candado() si otro gate o suite en la misma maquina tiene el
-candado tomado (asi salio el outlier de 397 s de la medicion de claude).
-
-Igual aislamiento para el turno unico (SUITE-UNA-VEZ, dueño M-121/M-122):
+"""Aislamiento del turno unico para toda la suite (SUITE-UNA-VEZ, dueño M-121/M-122):
 la suite completa la corre solo el gate, una vez por arbol. Sin la marca de
 hija (`TURNO_HIJO_ENV`) la suite no corre: `reclamar_turno` sale con codigo
 distinto de cero y el mensaje que enseña, antes de aislar nada. Con filtro
@@ -15,8 +7,8 @@ corre DENTRO de los tests usa el temporal y nunca espera un turno de la
 maquina.
 
 Comportamiento identico salvo el aislamiento: los tests que fijan su propio
-`VERIFICAR_COMMIT_LOCK_DIR` / `GATE_COLA_TURNOS_DIR` con patch.dict lo siguen
-haciendo despues del import y no se ven afectados.
+`GATE_COLA_TURNOS_DIR` con patch.dict lo siguen haciendo despues del import y
+no se ven afectados.
 """
 import atexit
 import os
@@ -39,10 +31,6 @@ if os.environ.get("SCRUM_TEST_FUENTE_CRONOMETRO"):
         os.environ.pop("PYTHONPATH", None)
 for _variable in _PUENTE:
     os.environ.pop(_variable, None)
-
-_LOCK_DIR = tempfile.mkdtemp(prefix="verificar-commit-tests-")
-open(os.path.join(_LOCK_DIR, "pid"), "w", encoding="utf-8").write(str(os.getpid()))
-os.environ["VERIFICAR_COMMIT_LOCK_DIR"] = _LOCK_DIR
 
 # SUITE-SIN-GESTION-REAL: un solo chokepoint para la gestion que ven los
 # tests. `roles.po()` sin `base` ancla en `gestion.raiz_gestion(repo)` del
@@ -126,7 +114,6 @@ _sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 def _limpiar() -> None:
     os.environ.pop(_gestion.TEST_REPO_ENV, None)
     os.environ.pop(_gestion.TEST_GESTION_ENV, None)
-    shutil.rmtree(_LOCK_DIR, ignore_errors=True)
     shutil.rmtree(_GESTION_TESTS, ignore_errors=True)
     shutil.rmtree(_HOME_TESTS, ignore_errors=True)
 
