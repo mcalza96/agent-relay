@@ -16,6 +16,7 @@ import install
 import json
 import os
 import signal
+import skill_al_dia
 import subprocess
 import sys
 import tempfile
@@ -334,7 +335,8 @@ def reclamar_huerfanos(gestion: str) -> list:
             if p.get("estado") != "corriendo" or any(x and pid_vivo(x) for x in (p.get("dueno"), p.get("drenador"))):
                 continue
             if (v := _veredicto_hijo(gestion, p)): cosechados.append((dict(p), *v)); continue
-            p.update(estado="interrumpido", fin=_ahora_iso(), motivo="worker muerto a mitad de corrida")
+            p.update(estado="interrumpido", fin=_ahora_iso(), motivo="worker muerto a mitad de corrida",
+                     **skill_al_dia.huerfano(p))  # P0: quién detectó y si el wt seguía
             muertos.append(p.get("id"))
         if muertos: _escribir(gestion, pedidos)
     hechos = [(pid, "interrumpido") for pid in muertos]
@@ -760,11 +762,14 @@ _HEAD_SKILL_IMPORT = _head_skill_instalada()
 
 def _correr_hijo(gestion: str, pedido: dict) -> tuple:
     """Lanza `ejecutar <gestion> <id>` y cosecha (estado, detalle); nunca corre la suite."""
-    proc = subprocess.Popen([sys.executable, os.path.abspath(__file__),
-                             "ejecutar", gestion, pedido["id"]],
-                            start_new_session=True)  # GATE-COLA-REEMPLAZO: su grupo es matable sin tocar el drenador
-    proc.wait()
-    return _veredicto_hijo(gestion, pedido) or ("error", f"hijo {proc.pid}: sin veredicto")
+    ruta, motivo, usar = skill_al_dia.instantanea(_HEAD_SKILL_IMPORT)
+    script = os.path.join(ruta, "scripts", os.path.basename(__file__)) if ruta else os.path.abspath(__file__)
+    with usar:  # la instantánea no se poda mientras este hijo la usa
+        proc = subprocess.Popen([sys.executable, script, "ejecutar", gestion, pedido["id"]],
+                                start_new_session=True, cwd=gestion)  # sesión matable sin tocar el drenador; cwd neutro, no el del dev
+        rc = proc.wait()
+    v = _veredicto_hijo(gestion, pedido) or ("error", f"hijo {proc.pid}: sin veredicto" + (f" [{motivo}]" if motivo else ""))
+    return v if rc >= 0 else (v[0], (v[1] + f" señal {-rc}").strip())  # P0: returncode negativo
 
 
 def _veredicto_hijo(gestion: str, pedido: dict) -> tuple | None:
@@ -804,6 +809,7 @@ def drenar(gestiones: list[str], *, fondo: bool = True) -> list:
     from drenaje_fondo import rechazar, relevar
     if not rechazar(fondo):
         return []
+    fin = skill_al_dia.senales(os.path.join(_sesiones(gestiones[0]), "gate-senales.log"), "drenador")
     import barrido
     import consumidor
     import umbrales
@@ -867,7 +873,7 @@ def drenar(gestiones: list[str], *, fondo: bool = True) -> list:
             with contextlib.suppress(OSError):
                 with open(ruta, "w", encoding="utf-8") as f:
                     json.dump({"vuelta": inicio + 1}, f)
-            return hechos
+            fin(); return hechos
         corrido = consumidor.correr(
             "gate-drenador", gestiones[0], trabajar,
             relanzar=lambda: _despertar(gestiones[0]),
@@ -884,6 +890,7 @@ def avanzar(gestion: str, *, fondo: bool = True) -> list:
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     if len(argv) == 3 and argv[0] == "ejecutar":
+        skill_al_dia.senales(os.path.join(_sesiones(argv[1]), "gate-senales.log"), argv[2])
         _ejecutar_hijo(argv[1], argv[2])
         return 0
     from drenaje_fondo import es_fondo, rechazar
