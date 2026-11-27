@@ -69,6 +69,24 @@ def ids_anunciados(root: str, pm: str, sid: str) -> set[str]:
     return ids
 
 
+def no_despertable_anunciado(root: str, pm: str, sid: str) -> bool:
+    """La marca `skipped: <sid> no despertable` ya está en el log de ese buzón.
+
+    Mismo patrón que `ids_anunciados`: solo el log, sin archivo de estado nuevo
+    y sin volver a leer el transcript del harness.
+    """
+    try:
+        with open(ruta_log(root), encoding="utf-8") as f:
+            for line in f:
+                parts = line.split()
+                if (len(parts) > 6 and parts[3] == pm and parts[4] == "skipped:"
+                        and parts[5] == sid and parts[6] == "no"):
+                    return True
+    except FileNotFoundError:
+        pass
+    return False
+
+
 @contextlib.contextmanager
 def candado_buzon(root: str, pm: str):
     """Un despertador por buzon a la vez. Produce False si otro ya lo tiene."""
@@ -85,7 +103,8 @@ def bucle_despertar(root: str, pm: str, *,
                     no_leidos, anunciados, encontrar_sesion, ocupada,
                     construir_aviso, entregar, registrar_decision,
                     mensaje_sin_sesion, observar_ronda=None,
-                    avisar_sin_sesion=None, tras_entregar=None) -> str:
+                    avisar_sin_sesion=None, tras_entregar=None,
+                    despertable=None) -> str:
     """Despierta la sesion del buzon mientras lleguen ids no leidos nuevos.
 
     `no_leidos()` lista mensajes con `.id`; `anunciados(sid)` los ya
@@ -125,6 +144,13 @@ def bucle_despertar(root: str, pm: str, *,
             what = mensaje_sin_sesion()
             registrar_decision(what)
             return what
+        if despertable is not None:
+            what = f"skipped: {sid} no despertable por CLI (sesión interactiva)"
+            if no_despertable_anunciado(root, pm, sid):
+                return what  # ya decidido: ni registra ni lee el transcript
+            if not despertable(sid):
+                registrar_decision(what)
+                return what
         nuevos = [m for m in msgs if m.id not in anunciados(sid)]
         if not nuevos:
             return "nothing new unread"
