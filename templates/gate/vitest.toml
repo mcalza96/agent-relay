@@ -1,0 +1,36 @@
+# GATE-TS · ejemplo del contrato del gate para un proyecto TypeScript + vitest.
+# Enmienda 2 + 19:4x: GATE-TS es el dueño único de esta plantilla y GATE-PRESETS
+# la consume. Costos declara las mismas claves en su configuración. Cero código
+# en agent-relay: solo claves que lee `scripts/dw/contrato.py`.
+
+# `completa`: una fase cronometrada por comando (typegen, tsc, build, vitest).
+# La lista va en UNA línea: `gestion.gate()` la reconoce con un regex por línea.
+gate = ["npx typegen", "npx tsc --noEmit --incremental", "npm run build", "npx vitest run --reporter=junit --outputFile=reports/junit.xml"]
+
+# `resultados`: el JUnit de vitest, con un `testcase` por archivo. La fila del
+# gate cuenta `corridos/fallidos/errores` leyendo esta MISMA ruta.
+junit = "reports/junit.xml"
+
+# `afectados`: `vitest related` sobre el diff GATE_BASE..GATE_HEAD más la lista
+# «corre siempre» (aquí `tests/siempre/*.test.ts`; costos declara la suya). Si
+# no cabe en una línea, el comando se mueve a scripts/gate-entrega.sh.
+gate_entrega = "npx vitest related $(git diff --name-only --diff-filter=ACMR GATE_BASE..GATE_HEAD -- '*.ts' '*.tsx') --reporter=junit --outputFile=reports/junit.xml tests/siempre/*.test.ts"
+
+# `compartidos`: si el diff toca uno de estos, corre la suite completa y regatea.
+compartidos = [
+  "package.json",
+  "package-lock.json",
+  "tsconfig*.json",
+  "vitest*.config.*",
+  "tests/setup.ts",
+]
+
+# `rojo`: `{tests}` se sustituye por los tests del PR; escribe el MISMO junit
+# para que el conteo no quede null. `tests_glob` decide qué cuenta como test.
+rojo = "npx vitest run {tests} --reporter=junit --outputFile=reports/junit.xml"
+tests_glob = "*.test.ts,*.test.tsx,*.spec.ts,*.spec.tsx,**/*.test.ts,**/*.test.tsx,**/*.spec.ts,**/*.spec.tsx"
+
+# Lo que no se pueda declarar se renuncia aquí con motivo; nada queda sin decir.
+# En este ejemplo las cinco capacidades quedan declaradas y la tabla va vacía.
+# p. ej.: resultados = "costos corre su runner"  (NO activar: quita el conteo)
+[gate_sin]
