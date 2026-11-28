@@ -378,7 +378,7 @@ lanzar_auto_por_tick = 1
 tick_plazo_s = 180
 
 # TICK-PLAZO (alcance 1): tope de una lectura JSON del tick, tanto por línea
-# individual como por la cola en bytes del `.lanzar/log` que lee `_reap_failed`.
+# individual como por el total de bytes del log de la cola que lee `_reap_failed`.
 # El log real crece sin cota (673 KB / 775 líneas el 2026-11-26) y cada línea se
 # parseaba con `json.loads` en un bucle (`_json.scanner_call`). Solo importan las
 # entradas recientes, así que se lee la cola y se descarta cualquier línea mayor

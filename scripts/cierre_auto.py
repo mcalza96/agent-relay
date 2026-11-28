@@ -11,7 +11,7 @@ CELDA = re.compile(r"(?<!\\)\|")  # la fila puede traer \| escapados
 
 
 def ticket_de_pedido(pedido_id: str) -> str | None:
-    """El ticket es el prefijo del id de `inbox/.lanzar` antes del primer `--`."""
+    """El ticket es el prefijo del id en la cola de `inbox` antes del primer `--`."""
     ticket = (pedido_id or "").split("--", 1)[0]
     return ticket if TICKET_RE.fullmatch(ticket) else None
 

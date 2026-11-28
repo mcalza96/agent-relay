@@ -13,7 +13,7 @@ mismo `commitear`. `sincronizar` es el único escritor de los derivados: lo
 llama el fondo en cada vuelta, sobre el mismo recorrido de `migrar`.
 
 `pending`, `in progress`, `reported` y `closed` los decide `estado_derivado`
-con los recibos `inbox/.lanzar/*.delivery` y el predicado de vida de
+con los recibos de la cola de `inbox` (`*.delivery`) y el predicado de vida de
 ESTADO-PEDIDO (`wake_nucleo.vivo_para`); el fondo los escribe con `sincronizar`,
 y en su pasada `check` y `lanzables` leen esa celda sin derivar de nuevo.
 A mano quedan `deferred`, `dropped` (con nota) y `returned`: caduca con pedido

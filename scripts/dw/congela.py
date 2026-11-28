@@ -3,7 +3,7 @@
 
 Una decisión con estado vigente o temporal puede declarar
 `congela: <rutas o globs>` (y `congela-para:` / `congela-dueño:` con los
-exentos). `inbox.lanzar` rechaza el pedido y `dw.registro.register_pr`
+exentos). El lanzador de `inbox` rechaza el pedido y `dw.registro.register_pr`
 rechaza la PR cuando tocan una ruta congelada, citando la decisión.
 
 Este módulo no importa `inbox`: la dependencia va hacia acá (solo stdlib),
@@ -84,7 +84,7 @@ def exigir_descongelado(root: str, project: str, ticket: str,
                         archivos_ticket, gestion_mod=None) -> None:
     """Lanza ValueError si `ticket` toca una ruta congelada (punto 2 CONGELA).
 
-    Llamada fina para `inbox.lanzar`, dentro del candado: resuelve la gestión,
+    Llamada fina para el lanzador de `inbox`, dentro del candado: resuelve la gestión,
     lee los `## Files` del ticket con `archivos_ticket(gestion, ticket)` y
     rechaza citando la decisión. `gestion_mod` es el módulo `gestion` o None.
     """

@@ -21,7 +21,7 @@ import time
 from .gate import _candados_borrados, _carga_1m, _clasificar_total, _comando_incremental, _correr_en_temporal, _forma_descubrimiento, _gate_base_de, _modulos_afectados, _previa_fusion, _registrar_gate, _registrar_total, _resumen_junit, _tres, _rojo_sin_fix, _stems_globales, _suite_vacia, _traer_revision, _via_sin_regate, GATES, SOLO_TESTS, gate
 from .aprobaciones import exigir as _exigir_aprobacion, _registrar_candados_ok, _sesion_firma, MSJ_SIN_ROJO_CON_PEDIDO
 from .lineas import _borrar_rama_remota, _line_requests, _line_path, _revertir_integra, close_line, discard_line
-from .nucleo import SOLO_LECTURA, CheckoutConCambios, _ancestor, _binding, _clean, _commit, _detener, _entry, _gitdir, _id, _idle, _integrated, _location, _manual, _retirar_worktree, _traer_main, close_command, git, lane, metadata, receipt, sync_main
+from .nucleo import LANZAR_DIR, SOLO_LECTURA, CheckoutConCambios, _ancestor, _binding, _clean, _commit, _detener, _entry, _gitdir, _id, _idle, _integrated, _location, _manual, _retirar_worktree, _traer_main, close_command, git, lane, metadata, receipt, sync_main
 from . import contrato as _contrato
 from . import pr_mergeada
 from .registro import _exigir_frontera, _pedido_de_pr, _pedidos_de_pr, _preview_pr
@@ -750,12 +750,12 @@ def mergear(root: str, request_id: str | None, pr: int | None, db_path: str,
             candados_ok: str | None = None, *, sin_rojo: str | None = None,
             head: str | None = None, merge_auto: bool = False,
             _pedido: dict | None = None) -> dict:
-    """Merge del head revisado + cierre + aviso al PM (--match-head-commit, bajo `.lanzar/.merge.lock`).
+    """Merge del head revisado + cierre + aviso al PM (--match-head-commit, bajo el candado `.merge.lock` de la cola).
 
     La completa corre en `_merge_pr` sobre el head revisado; con solape el regate
     se encola (GATE-COLA) y el worker completa aqui mismo; si ya está mergeado, retoma el cierre."""
-    os.makedirs(os.path.join(root, ".lanzar"), exist_ok=True)
-    with open(os.path.join(root, ".lanzar", ".merge.lock"), "a+") as _candado_merge:
+    os.makedirs(os.path.join(root, LANZAR_DIR), exist_ok=True)
+    with open(os.path.join(root, LANZAR_DIR, ".merge.lock"), "a+") as _candado_merge:
         fcntl.flock(_candado_merge, fcntl.LOCK_EX)
         try:
             if request_id is None:
@@ -846,7 +846,7 @@ def _descartar_pendiente(root: str, request_id: str, motivo: str) -> dict:
     """
     from datetime import datetime
     request_id = _id(request_id)
-    base = os.path.join(root, ".lanzar", f"{request_id}.json")
+    base = os.path.join(root, LANZAR_DIR, f"{request_id}.json")
     actual = next((c for c in (base, base + ".blocked") if os.path.isfile(c)), None)
     if actual is None:
         hecho = base + ".discarded"

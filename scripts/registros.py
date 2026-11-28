@@ -18,6 +18,8 @@ import json
 import os
 from typing import NamedTuple
 
+from dw.nucleo import LANZAR_DIR  # única definición del directorio de la cola
+
 SES = ".sesiones"
 INBOX = "inbox"
 FIRMA = 64        # bytes de la cola que se recuerdan como firma del ancla
@@ -43,7 +45,7 @@ REGISTROS = {
     "reap":          Especificacion(f"{SES}/reap.jsonl", "jsonl", "ts", "append"),
     "aprobaciones":  Especificacion(f"{SES}/aprobaciones.jsonl", "jsonl", "fecha", "append"),
     "wakes":         Especificacion(f"{INBOX}/.wakes.log", "linea", "", "recorte"),
-    "ticks":         Especificacion(f"{INBOX}/.lanzar/tick.log", "linea", "", "recorte"),
+    "ticks":         Especificacion(f"{INBOX}/{LANZAR_DIR}/tick.log", "linea", "", "recorte"),
     "bloqueos":      Especificacion(f"{INBOX}/.bloqueos.log", "linea", "", "append"),
     "wake-bloqueos": Especificacion(f"{INBOX}/.wake-bloqueos.log", "linea", "", "append"),
     "zombis":        Especificacion(f"{INBOX}/.zombis-pty.log", "linea", "", "append"),
