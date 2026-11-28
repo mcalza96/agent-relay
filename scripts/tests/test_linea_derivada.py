@@ -17,9 +17,9 @@ sys.path.insert(0, str(SCRIPTS))
 import barrido  # noqa: E402
 import inbox  # noqa: E402
 import lanzables  # noqa: E402
-import pr_watch  # noqa: E402
+import motor  # noqa: E402
 import preview_process  # noqa: E402
-from dw import lineas as dw_lineas  # noqa: E402
+from dw import lineas as dw_lineas, nucleo  # noqa: E402
 
 
 class LineaDerivadaTest(unittest.TestCase):
@@ -46,8 +46,8 @@ class LineaDerivadaTest(unittest.TestCase):
             f.write(json.dumps({"id": "ped", "pm": "PM-a", "ticket": "QQ-B",
                                 "session": "s-b", "status": "pending", "linea": "x"}) + "\n")
         (self.root / ".lanzar" / "ped.delivery").write_text(json.dumps(
-            {"id": "ped", "status": "delivered", "linea": "x",
-             "preview": {"pid": 1, "port": 3000}}))
+            {"id": "ped", "project": "/fake", "status": "delivered", "linea": "x",
+             "commit": "a" * 40, "preview": {"pid": 1, "port": 3000}}))
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -77,25 +77,31 @@ class LineaDerivadaTest(unittest.TestCase):
             texto = (SCRIPTS / modulo).read_text(encoding="utf-8")
             self.assertIsNone(re.search(patron, texto), f"{modulo} vuelve a escribir status de línea")
 
-    def test_recoger_no_limpia_con_sesion_o_preview_vivo(self):
-        def recoger(vivos, preview):
-            with patch.object(inbox, "_linea_en_main", return_value="a" * 40), \
-                 patch.object(barrido, "_git", return_value="c" * 40), \
-                 patch.object(pr_watch, "pedidos_vivos_por_linea", return_value=vivos), \
-                 patch.object(preview_process, "alive", return_value=preview), \
-                 patch.object(dw_lineas, "close_line") as cerrar:
-                out = barrido.recoger_lineas(str(self.root), str(self.root))
-            return out, cerrar
+    def test_reconciliar_no_tiene_recoleccion_paralela(self):
+        """Mismo caso del recolector viejo: una sola delegación al chokepoint.
 
-        salida, cerrar = recoger({"x": [{"id": "ped"}]}, False)
-        self.assertEqual(salida, [])
-        cerrar.assert_not_called()
-        salida, cerrar = recoger({}, True)
-        self.assertEqual(salida, [])
-        cerrar.assert_not_called()
-        salida, cerrar = recoger({}, False)
-        self.assertEqual(salida, ["x"])
-        cerrar.assert_called_once()
+        La decisión sobre sesión/preview vivos vive en el primitivo, no en una
+        segunda pasada del reconciliador: aquí solo se comprueba que la regla
+        delega una vez y no limpia por su cuenta.
+        """
+        def reconciliar(vivos, preview):
+            with patch.object(inbox, "_linea_en_main", return_value="a" * 40), \
+                 patch.object(preview_process, "alive", return_value=preview), \
+                 patch.object(nucleo, "_entry", return_value={
+                     "id": "ped", "project": "/fake", "linea": "x", "pm": "PM-a"}), \
+                 patch.object(nucleo, "_commit", side_effect=lambda p, v: v), \
+                 patch.object(nucleo, "_ancestor", return_value=True), \
+                 patch("dw.motor_integrar.aplica", return_value=False), \
+                 patch.object(dw_lineas, "close_line") as cerrar:
+                motor.avanzar(str(self.root))
+            return cerrar
+
+        cerrar = reconciliar({"x": [{"id": "ped"}]}, False)
+        cerrar.assert_called_once_with(str(self.root), "x", "a" * 40, "")
+        cerrar = reconciliar({}, True)
+        cerrar.assert_called_once_with(str(self.root), "x", "a" * 40, "")
+        cerrar = reconciliar({}, False)
+        cerrar.assert_called_once_with(str(self.root), "x", "a" * 40, "")
 
 
 if __name__ == "__main__":

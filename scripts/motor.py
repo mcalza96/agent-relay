@@ -88,8 +88,7 @@ def avanzar(root: str, directorio: str | None = None) -> bool:
         proyecto = data.get("project")
         if data.get("status") in nucleo.FINAL or not proyecto or data.get("retenido"):
             continue
-        if vistos.setdefault(proyecto, encendido(proyecto)) is False:
-            continue
+        enc = vistos.setdefault(proyecto, encendido(proyecto))
         try:
             entry = nucleo._entry(root, data["id"])
         except ValueError:
@@ -99,6 +98,10 @@ def avanzar(root: str, directorio: str | None = None) -> bool:
             data = transicionar(root, data["id"], None, _quitar=("excepcion",))
             avance = True
         for regla in activas:
+            # Las reglas SIEMPRE reconcilian un hecho ya ocurrido en git, con
+            # el motor apagado; las que crean trabajo siguen exigiendo el interruptor.
+            if not getattr(regla, "SIEMPRE", False) and not enc:
+                continue
             if not regla.aplica(root, entry, data):
                 continue
             try:
