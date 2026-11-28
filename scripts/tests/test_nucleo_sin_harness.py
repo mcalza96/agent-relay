@@ -40,7 +40,11 @@ class NucleoSinHarnessTest(unittest.TestCase):
         for op in ("encontrar_sesion", "sesion_ocupada", "entregar_aviso"):
             self.assertTrue(callable(getattr(wake, op, None)), f"driver sin {op}")
         self.assertTrue(callable(nucleo.bucle_despertar))
-        self.assertIs(wake.TEXT, nucleo.AVISO)
+        # DESPERTAR-CON-MENSAJES: un solo constructor, en inbox; ni TEXT ni AVISO.
+        import inbox
+        self.assertTrue(callable(inbox.aviso_wake))
+        self.assertFalse(hasattr(wake, "TEXT"))
+        self.assertFalse(hasattr(nucleo, "AVISO"))
 
     def test_bucle_con_driver_falso(self):
         """El bucle decide sin base de harness: respeta al ocupado, despierta

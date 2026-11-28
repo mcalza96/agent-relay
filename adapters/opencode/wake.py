@@ -133,8 +133,8 @@ NUDGE = (NUDGE_MARK + ": {pm} lleva {minutes} min sin actividad. Relee tu STATUS
          "reportes por verificar, o cupo de devs libre y tickets pending sin dependencia abierta, "
          "avanza ahora. Si todo lo que queda espera al dueño o a otro PM, dilo en una línea: qué "
          "esperas y de quién.")
-# El texto del aviso lo pone el nucleo agnostico; el driver opencode lo reusa sin cambios.
-TEXT = nucleo.AVISO
+# DESPERTAR-CON-MENSAJES: el texto lo construye `inbox.aviso_wake`; aquí no
+# queda ni `TEXT` ni formato propio.
 # Cada cuánto corre el barrido instalado (BARRIDO-SIN-CHECK, alcance 3): 300 s,
 # igual que el job operativo cl.jitdata.<repo>.sweep.
 
@@ -840,7 +840,8 @@ def run(root: str, pm: str, send=None) -> str:
             return "another waker is on it"
         # COSTO-FONDO: sin nada que entregar no se abre la base: el bucle
         # diría lo mismo ("nothing new unread") tras el scan de sesiones.
-        if not any(m.unread for m in inbox.messages(root, pm)):
+        if not any(m.unread and inbox.despierta(m.text)
+                   for m in inbox.messages(root, pm)):
             return "nothing new unread"
         db = _db()
         try:
@@ -849,23 +850,26 @@ def run(root: str, pm: str, send=None) -> str:
             db.close()
 
 def _loop(db, root, pm, send) -> str:
-    script = os.path.abspath(inbox.__file__)
+    vista = {"sid": None}
 
     def tras(sid: str) -> str | None:
         if alert_failed(db, root, pm, sid):
             return "the turn failed, the PO was told"
         return None
 
+    def _encontrar():
+        vista["sid"] = encontrar_sesion(db, root, pm)
+        return vista["sid"]
+
     return nucleo.bucle_despertar(
         root, pm,
-        no_leidos=lambda: [m for m in inbox.messages(root, pm) if m.unread],
+        no_leidos=lambda: [m for m in inbox.messages(root, pm)
+                           if m.unread and inbox.despierta(m.text)],
         anunciados=lambda sid: wake_nucleo.woken_ids(root, pm, sid),
-        encontrar_sesion=lambda: encontrar_sesion(db, root, pm),
+        encontrar_sesion=_encontrar,
         ocupada=lambda sid: sesion_ocupada(db, sid),
-        # M-629 (R4, fix 3): pasado el tope de reenvios sin ack el aviso es
-        # el resumen, no el cuerpo (resumen_wake; None = entrega normal).
-        construir_aviso=lambda ids: inbox.resumen_wake(root, pm) or TEXT.format(
-            pm=pm, ids=", ".join(ids), script=script, root=root),
+        # El único constructor del aviso vive en inbox; el adapter solo lo llama.
+        construir_aviso=lambda ids: inbox.aviso_wake(root, pm, vista["sid"]),
         entregar=lambda sid, texto: entregar_aviso(db, root, pm, sid, texto, send),
         registrar_decision=lambda what: wake_nucleo.log(root, pm, what),
         mensaje_sin_sesion=lambda: ("skipped: no opencode session registered for this mailbox"

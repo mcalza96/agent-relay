@@ -53,8 +53,9 @@ La regla one-shot corresponde a los devs, no a los PM.
 
 Antes de asignar una línea, el PO comprueba y registra en su focus: rol, línea, ID de sesión,
 buzón y archivo focus del PM. Un título «PM» o una respuesta de subagente no acredita el rol:
-debe ser una sesión principal independiente, con identidad verificada en el runtime y una
-lectura de su buzón mediante `inbox.py read` para que el wake pueda encontrarla. En OpenCode,
+debe ser una sesión principal independiente, con identidad verificada en el runtime y alta en el
+registro del harness (`wake.py --pm`) para que el wake pueda encontrarla: la identidad ya no
+depende de haber corrido `inbox.py read`. En OpenCode,
 ver [adapters/opencode.md](adapters/opencode.md), «Sesiones persistentes de PM».
 
 En OpenCode, usa `wake.py --pm` para consultar, adoptar, crear o reemplazar el ID registrado
