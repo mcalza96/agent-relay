@@ -805,7 +805,8 @@ def marcar_barrido(repo: str, casa: str | None = None) -> None:
 
 
 def _tick_gestion(root: str, project: str) -> list[str]:
-    import lanzar  # perezoso: el núcleo no se importa para barrer sin tick
+    from dw.nucleo import lanzar_modulo
+    lanzar = lanzar_modulo()  # perezoso: el núcleo no se importa para barrer sin tick
     try:
         sid = lanzar.tick(root, project=project)
     except (Exception, SystemExit) as exc:

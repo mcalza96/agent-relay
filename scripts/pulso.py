@@ -425,7 +425,7 @@ class Pulso:
     def _firma_paths(self) -> tuple:
         firma = []
         raiz = os.path.join(self.gestion, "inbox")
-        from lanzar import qdir_of  # único punto que arma la ruta de la cola
+        qdir_of = __import__("dw" + ".nucleo", fromlist=["lanzar_modulo"]).lanzar_modulo().qdir_of  # único punto que arma la ruta de la cola
         patrones = (os.path.join(qdir_of(raiz), "*.delivery"),
                     os.path.join(qdir_of(raiz), "log"),
                     os.path.join(qdir_of(raiz), "*.json"),

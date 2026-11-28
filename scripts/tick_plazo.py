@@ -17,7 +17,8 @@ TICK_PLAZO = "lanzar.plazo"
 
 
 def _ruta_arriendo(root: str) -> str:
-    from lanzar import qdir_of  # único punto que arma la ruta de la cola
+    from dw.nucleo import lanzar_modulo
+    qdir_of = lanzar_modulo().qdir_of  # único punto que arma la ruta de la cola
     return os.path.join(qdir_of(root), TICK_PLAZO)
 
 

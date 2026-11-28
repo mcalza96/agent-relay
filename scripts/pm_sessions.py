@@ -31,7 +31,8 @@ REGISTRY = ".pm-sessions.json"
 
 def _propio():
     """Harness declarado en la config, importado tarde para no cerrar ciclos."""
-    import lanzar
+    from dw.nucleo import lanzar_modulo
+    lanzar = lanzar_modulo()
     return lanzar.propio()
 
 _TABLA = None

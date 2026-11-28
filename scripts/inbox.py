@@ -616,7 +616,10 @@ def write_request(path: str, data: dict) -> None:
 def devs_procesados(root: str) -> set[str]:
     """Devs que reap_finished ya procesó (el `.aviso-dev` de la cola): el registro que evita avisar
     dos veces y el único que autoriza borrar su sesión, así que también dice que ya no corren."""
-    from lanzar import qdir_of  # perezoso: lanzar importa inbox; único punto de la cola
+    from dw.nucleo import lanzar_modulo
+    import importlib
+    lanzar_modulo()  # registra la copia canónica en sys.modules["lanzar"]
+    qdir_of = importlib.import_module("lanzar").qdir_of  # perezoso: lanzar importa inbox; único punto de la cola
     try:
         with open(os.path.join(qdir_of(root), ".aviso-dev"), encoding="utf-8") as f:
             return {line.strip() for line in f if line.strip()}
@@ -638,7 +641,10 @@ def pedido_abierto(root: str, ticket: str, *, retry: bool = False,
     no final, como siempre. `registros` es la lectura ya hecha del log.
     """
     from dw import estado as motor  # perezoso: dw.estado no importa inbox al cargar
-    from lanzar import qdir_of  # perezoso: lanzar importa inbox; único lector de la cola
+    from dw.nucleo import lanzar_modulo
+    import importlib
+    lanzar_modulo()  # registra la copia canónica en sys.modules["lanzar"]
+    qdir_of = importlib.import_module("lanzar").qdir_of  # perezoso: lanzar importa inbox; único lector de la cola
     qdir = qdir_of(root)
     for patron in ("*.json", "*.json.claim", "*.json.blocked"):
         for p in sorted(glob.glob(os.path.join(qdir, patron))):
@@ -717,7 +723,10 @@ def lanzar(root: str, pm: str, ticket: str, prompt: str, sender: str | None = No
         ln = leer_linea(root, linea)
         if ln["pm"] != pm or os.path.realpath(ln["project"]) != project:
             raise ValueError(f"la línea {linea} es de {ln['pm']} en {ln['project']}")
-    from lanzar import qdir_of  # perezoso: lanzar importa inbox; único punto de la cola
+    from dw.nucleo import lanzar_modulo
+    import importlib
+    lanzar_modulo()  # registra la copia canónica en sys.modules["lanzar"]
+    qdir_of = importlib.import_module("lanzar").qdir_of  # perezoso: lanzar importa inbox; único punto de la cola
     qdir = qdir_of(root)
     os.makedirs(qdir, exist_ok=True)
     # Un ticket no se encola dos veces: un solo predicado decide el pedido abierto.
