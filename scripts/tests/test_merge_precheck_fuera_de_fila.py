@@ -16,9 +16,15 @@ import roles  # noqa: E402
 import ruteo  # noqa: E402
 from dw import aprobaciones, frontera_pr, gate, merge_previo, pr_mergeada  # noqa: E402
 from test_merge_en_cola import PID, PR, Base  # noqa: E402
+from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 SCRIPTS = Path(__file__).resolve().parents[1]
 MAIN = "m" * 40
+
+
+# Recorre scripts/ con AST: el gate incremental lo corre siempre.
+CANDADO_GLOBAL = True
 
 
 class _Pre(Base):
@@ -51,7 +57,7 @@ class _Pre(Base):
             self.entry, root=str(self.root), candados_ok=candados_ok,
             head=head or self.sha, pr=pr, request_id=PID)
 
-    def _rechaza(self, texto, **kw):
+    def assertRechaza(self, texto, **kw):
         res = self._encolar(**kw)
         self.assertEqual(res["estado"], "merge-rechazado")
         self.assertIn(texto, res["motivo"])
@@ -62,30 +68,30 @@ class _Pre(Base):
 class NoEncolaTest(_Pre):
     def test_candados_borrados_sin_ok_no_encola(self):
         self.d["candados"].side_effect = ValueError("candados: el PR borra 3 aserciones sin justificación")
-        self._rechaza("candados: el PR borra")
+        self.assertRechaza("candados: el PR borra")
 
     def test_falta_firma_no_encola(self):
         self.d["firmas"].return_value = "faltan aprobaciones tecnica para PR #7"
-        self._rechaza("faltan aprobaciones")
+        self.assertRechaza("faltan aprobaciones")
 
     def test_head_distinto_al_de_la_pr_no_encola(self):
         self.vista = {"state": "OPEN", "headRefOid": "b" * 40}
-        self._rechaza("el head fue modificado")
+        self.assertRechaza("el head fue modificado")
 
     def test_config_invalida_no_encola(self):
         self.d["config"].side_effect = ValueError("[roles.po] acción desconocida 'x'")
-        self._rechaza("acción desconocida")
+        self.assertRechaza("acción desconocida")
 
     def test_linea_sin_pedidos_no_encola(self):
-        self._rechaza("sin pedido", pr=PR + 1)
+        self.assertRechaza("sin pedido", pr=PR + 1)
 
     def test_conflicto_de_texto_no_encola(self):
         self.d["fusion"].return_value = (False, 0.1, ["a.py"])
-        self._rechaza("conflictos de texto")
+        self.assertRechaza("conflictos de texto")
 
     def test_frontera_excedida_no_encola(self):
         self.d["frontera"].side_effect = ValueError("frontera: la deuda crece sin OK del dueño")
-        self._rechaza("frontera: la deuda crece")
+        self.assertRechaza("frontera: la deuda crece")
 
     def test_rechazo_avisa_una_vez(self):
         self.d["candados"].side_effect = ValueError("candados: el PR borra 3 aserciones")
@@ -97,6 +103,8 @@ class NoEncolaTest(_Pre):
 
 
 class EncolaTest(_Pre):
+    @integracion
+    @lento("repo git temporal: encolar_merge recorre el camino real de la cola")
     def test_candados_ok_autorizado_encola(self):
         def validador(project, head, candados_ok=None):
             if not (candados_ok or "").strip():
@@ -108,11 +116,15 @@ class EncolaTest(_Pre):
         self.assertEqual(res["estado"], "merge-encolado")
         self.assertEqual(len(self._pedidos()), 1)
 
+    @integracion
+    @lento("repo git temporal: encolar_merge recorre el camino real de la cola")
     def test_pr_ya_mergeada_no_es_rechazo(self):
         self.vista = {"state": "MERGED", "headRefOid": "b" * 40}
         self.d["firmas"].return_value = "faltan firmas"  # no se mira: ya entró
         self.assertEqual(self._encolar()["estado"], "merge-encolado")
 
+    @integracion
+    @lento("repo git temporal: encolar_merge recorre el camino real de la cola")
     def test_merge_que_cumple_se_encola_igual_que_antes(self):
         res = self._encolar()
         self.assertEqual(res["estado"], "merge-encolado")

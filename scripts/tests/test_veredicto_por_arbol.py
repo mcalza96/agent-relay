@@ -22,6 +22,8 @@ import gate_cola  # noqa: E402
 from dw import aprobaciones, entrega, veredicto  # noqa: E402
 from dw import gate as dw_gate  # noqa: E402
 from dw import registro as dw_registro  # noqa: E402
+from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 TREE = "a" * 40
 OTRO = "b" * 40
@@ -30,6 +32,10 @@ HEAD = "d" * 40
 MAIN = "e" * 40
 CONTEO = {"corridos": 10, "fallidos": 0, "errores": 0, "saltados": 0}
 CONTEO_ROJO = {"corridos": 10, "fallidos": 1, "errores": 0, "saltados": 0}
+
+
+# Recorre scripts/ con AST: el gate incremental lo corre siempre.
+CANDADO_GLOBAL = True
 
 
 class Base(unittest.TestCase):
@@ -280,6 +286,8 @@ class AntesDeEncolarTest(Base):
         enc.assert_not_called()
 
 
+@integracion
+@lento("repo git temporal: el árbol del registro sale de git rev-parse y de la fusión real")
 class ArbolDelRegistroTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
