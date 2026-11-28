@@ -606,8 +606,21 @@ def _despertar(root: str, buzon: str, t0: float, crear=None) -> tuple[int, str |
                     # (inicio de sesión, compactación o cambio de huella), no
                     # en cada despertar. Mismo bloque acotado que `relay ancla`.
                     bloque = relay.pendientes_bloque(proyecto, buzon, root=root)
-                    return AvisoWake(f"{ancla}\n\n{bloque}\n\n{base}", base.ids)
-                return base
+                    aviso = f"{ancla}\n\n{bloque}\n\n{base}"
+                else:
+                    aviso = str(base)
+                # ESTADO-NO-ES-MENSAJE: la salud encabeza el aviso que ya se
+                # envía a po/técnica (una línea dentro del mismo mensaje, no
+                # un mensaje nuevo). Va en el constructor único, no en un adapter.
+                if _roles.roles_de_buzon(buzon, root) & {"po", "tecnica"}:
+                    try:
+                        import estado
+                        gestion = inbox._gestion_de(root) or os.path.dirname(
+                            os.path.abspath(root))
+                        aviso = f"{estado.linea_salud(root, gestion)}\n{aviso}"
+                    except Exception:
+                        pass  # un aviso de salud roto nunca impide despertar
+                return AvisoWake(aviso, base.ids)
 
             # CONFIRMACION-ARRANQUE: decide por CAPACIDAD DECLARADA, no por
             # identidad de clase. `isinstance(h, puerto.Harness)` se rompe

@@ -15,6 +15,7 @@ import os
 import re
 import sys
 
+import estado_avisos
 import inbox
 import lanzables
 import pendientes
@@ -189,6 +190,11 @@ def main(argv: list[str] | None = None) -> int:
     root, gestion = resuelto
     today = datetime.datetime.now().astimezone()
     lineas = [linea_salud(root, gestion, today), ""]
+    activos = estado_avisos.activos(root, today)
+    if activos:
+        lineas.append("Avisos de estado activos:")
+        lineas.extend(estado_avisos.linea(fila, today) for fila in activos)
+        lineas.append("")
     if args.rol == "pm":
         estado = inbox._cargar_estado(root)
         lineas.extend(pendientes._pm(root, gestion, args.buzon, today, estado))

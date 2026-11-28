@@ -16,7 +16,7 @@ TABLA = {
     "al-dueno": ("al-dueno", "buzon-despierta"),
     "tecnico": ("pm", "buzon-despierta"),
     "resultado": ("pm", "buzon-silencioso"),
-    "estado": ("po", "buzon-silencioso"),
+    "estado": ("po", "consultable"),
 }
 CLASES = frozenset(TABLA)
 MODOS = frozenset({"buzon-despierta", "buzon-silencioso", "consultable"})
@@ -90,6 +90,11 @@ def enviar(root: str, clase: str, remitente: str, texto: str, *,
     lo dice. Un hecho que toca dos roles en el mismo buzón escribe una sola fila.
     """
     validar_clase(clase)
+    if modo_de(clase) == "consultable":
+        # ESTADO-NO-ES-MENSAJE: ni buzón ni despertar; una fila por clave.
+        import estado_avisos
+        estado_avisos.anotar(root, remitente, texto, ticket=ticket, pr=pr)
+        return None
     destinos = _destinos(root, clase, ticket=ticket, pr=pr, pm=pm)
     sin_destino = not destinos
     if sin_destino:

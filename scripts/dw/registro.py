@@ -136,7 +136,8 @@ def _avisar_pr_al_po(root: str, entry: dict, data: dict) -> str | None:
             ruteo.enviar(root, "estado", "registrar-pr",
                          f"[aviso] PR #{data['pr']} registrado sin UI {alcance} "
                          f"head {data['pr_head'][:12]}): sin preview, el encargo fue a la "
-                         f"firma tecnica; sin acción requerida. {token}")
+                         f"firma tecnica; sin acción requerida. {token}",
+                         pr=data["pr"])
     return mid
 
 
