@@ -250,38 +250,26 @@ def _minutos_iso(texto: str, today: datetime.datetime) -> float | None:
 
 
 def pedidos_vivos_por_linea(root: str) -> dict[str, list[dict]]:
-    """Única unión `launch_records` × nombre de línea, con pedidos vivos.
+    """Única unión `launch_records` × línea; el motor decide si el pedido vive.
 
-    Un registro cuenta solo si su pedido sigue vivo. Con recibo, basta que su
-    `status` no sea final (`FINAL`). Sin recibo, rige UN SOLO criterio,
-    la MISMA fuente del cupo (`wake_nucleo.vivos_en`):
-    `vivo_para(estado_pedido(entry, root), cupo=True)`. Ese predicado ya cubre
-    el arranque (pedido lanzado, sin fila de sesión aún: `activas` lo cuenta)
-    y retira al pedido muerto sin entregar (PEDIDO-SIN-RECIBO). La existencia
-    del worktree (`directory`) NO da vida: se retiene tras el cierre y dejaría
-    110 pedidos terminales bloqueando líneas y solapando Files (regresión de
-    la PR 365, PEDIDO-VIVO-UNICO). La comparten `lanzables` (solape de Files)
-    y `lineas_quietas` (actividad de la línea), para que un nombre reabierto
-    no herede pedidos muertos (SOLAPE-SIN-HISTORIA).
+    La comparten `lanzables` (solape de Files) y `lineas_quietas`: un nombre
+    reabierto no hereda pedidos muertos (SOLAPE-SIN-HISTORIA). La existencia
+    del worktree NO da vida (PEDIDO-VIVO-UNICO).
     """
-    from wake_nucleo import estado_pedido, vivo_para  # perezoso: wake_nucleo importa inbox
+    from dw import estado as motor  # perezoso: dw.estado no importa pr_watch
+    from wake_nucleo import estado_pedido, vivo_para  # perezoso: ya preguntan al motor
     por_linea: dict[str, list[dict]] = {}
-    recibos_por_id = {pid: datos for pid, datos, _ in leer_recibos(root)}
     for entry in inbox.launch_records(root):
         nombre = entry.get("linea")
         if not nombre:
             continue
-        pid = entry.get("id")
-        recibo = recibos_por_id.get(pid) if pid else None
-        if recibo is not None:
-            if recibo.get("status") in FINAL:
-                continue
-        # Sin recibo, «el dev corre» lo decide UN solo predicado: el cupo.
-        # `estado_pedido` ya mira la sesión/claim del arranque; el worktree no
-        # se consulta (PEDIDO-VIVO-UNICO: su existencia no prueba vida).
-        elif not vivo_para(estado_pedido(entry, root), cupo=True):
+        maquina = motor.estado(root, entry)
+        if maquina in motor.TERMINALES:
             continue
-        por_linea.setdefault(nombre, []).append(entry)
+        # El recibo lo decide el motor; sin recibo rige el mismo predicado del
+        # cupo de siempre: vivo_para(estado_pedido(entry, root), cupo=True).
+        if maquina in motor.CON_RECIBO or vivo_para(estado_pedido(entry, root), cupo=True):
+            por_linea.setdefault(nombre, []).append(entry)
     return por_linea
 
 

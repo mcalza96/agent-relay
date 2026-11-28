@@ -407,24 +407,15 @@ def _evaluar_con_indice(gestion: str, indice) -> list[dict]:
     # registros ya leídos con el MISMO predicado de `pedidos_vivos_por_linea`:
     # un pedido con línea ya está en `solape`, y uno con recibo final o dev
     # muerto no bloquea. Así no se cuenta dos veces ni se reabren los recibos.
-    from dw.nucleo import FINAL  # perezoso: dw.nucleo no importa lanzables
-    from wake_nucleo import estado_pedido, vivo_para  # perezoso: wake_nucleo importa inbox
-    recibos_idx = {pid: datos for entradas in indice.por_ticket.values()
-                   for pid, datos, _ in entradas}
+    from dw import estado as motor  # perezoso: dw.estado no importa lanzables
     sin_linea: dict[str, set[str]] = {}
     for entry in registros:
-        if entry.get("linea"):
+        if entry.get("linea") or not entry.get("id"):
             continue
-        pid = entry.get("id")
-        if not pid:
-            continue  # sin id no hay pedido que identificar como bloqueante
-        recibo = recibos_idx.get(pid)
-        if recibo is not None:
-            # Con PR abierta el trabajo ya salió del vuelo: la integra `mergear`,
-            # no frena al candidato (PR-SIN-LINEA-ABIERTA-YA-NO-FRENA).
-            if recibo.get("status") in FINAL or recibo.get("pr"):
-                continue
-        elif not vivo_para(estado_pedido(entry, root), cupo=True):
+        # El motor decide: terminales y con PR (PR-SIN-LINEA-ABIERTA-YA-NO-FRENA)
+        # no bloquean; el resto de pedidos abiertos sí.
+        maquina = motor.estado(root, entry)
+        if maquina in motor.TERMINALES | motor.CON_PR or not motor.abierto(maquina):
             continue
         otro = entry.get("ticket")
         if otro:

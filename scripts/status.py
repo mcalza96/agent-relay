@@ -13,9 +13,8 @@ mismo `commitear`. `sincronizar` es el único escritor de los derivados: lo
 llama el fondo en cada vuelta, sobre el mismo recorrido de `migrar`.
 
 `pending`, `in progress`, `reported` y `closed` los decide `estado_derivado`
-con los recibos de la cola de `inbox` (`*.delivery`) y el predicado de vida de
-ESTADO-PEDIDO (`wake_nucleo.vivo_para`); el fondo los escribe con `sincronizar`,
-y en su pasada `check` y `lanzables` leen esa celda sin derivar de nuevo.
+con los recibos y la vida que `dw.estado` deriva para los cinco lectores; el
+fondo los escribe con `sincronizar`, y `check`/`lanzables` leen la celda.
 A mano quedan `deferred`, `dropped` (con nota) y `returned`: caduca con pedido
 posterior o entrega en main; `dw.revision` la deriva. También las notas de la celda.
 
@@ -36,6 +35,7 @@ import cierre_auto as _parseo  # noqa: E402 (parser puro, sin IO ni glob)
 import cierre_pr, cierra_trailer  # noqa: E401,E402
 import gestion as gmod  # noqa: E402
 from dw.entrega import _EXCEPCION_RE  # noqa: E402 (un solo regex: no se copia)
+from dw.estado import vivo as _vivo  # noqa: E402 (única vida, también para la celda)
 
 cierre_auto = sys.modules[__name__]  # punto de parcheo histórico (`_filas`)
 
@@ -388,7 +388,7 @@ def estado_derivado(ticket: str, gr: str, root: str | None = None, indice=None,
     for entry in lanzamientos:
         if entry.get("ticket") != ticket or entry.get("id") in ids:
             continue
-        if wake_nucleo.vivo_para(wake_nucleo.estado_pedido(entry, root), cupo=False):
+        if _vivo(wake_nucleo.estado_pedido(entry, root)):
             vivos.append(entry)
     if vivos:
         return "in progress"
