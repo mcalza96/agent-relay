@@ -4,7 +4,7 @@
 # siguen siendo dato de instalación (M-1511) y la ruta de la gestión vive en
 # `.scrum.toml`. `.agent-relay/config.toml` ya no se crea ni se lee.
 
-gate = "python3 adapters/gate/python_unittest.py correr --junit reports/junit.xml -- discover -s scripts/tests"
+gate = "python3 adapters/gate/python_unittest.py correr --junit reports/junit.xml --workers auto -- discover -s scripts/tests"
 # Versión mínima de la skill que sabe leer esta carpeta (SKILL.md metadata).
 skill_min = "0.10.0"
 junit = "reports/junit.xml"

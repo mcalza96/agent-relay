@@ -161,15 +161,15 @@ def _nucleos_rendimiento() -> int:
     return os.cpu_count() or 1
 
 
-def workers(root: str | None = None, *, nucleos=None, carga=None, suites=None) -> int:
-    """N de intérpretes para la suite: `min(4, P-cores libres)`, 1 si hay gate.
+def workers(root: str | None = None, *, nucleos=None, carga=None) -> int:
+    """N de intérpretes para la suite: `min(4, P-cores libres)`.
 
     Decisión del dueño (2026-11-27): un gate a la vez con paralelismo interno.
     La carga 1m se mide sobre TODOS los núcleos, así que los núcleos de
-    rendimiento libres son `P-cores - floor(carga)`. Con otro gate corriendo
-    (_suites > 0) N es 1: dos gates con N alto reparten los mismos P-cores y
-    empeoran (SUITE-CUELLOS §1.2). Los tres insumos son inyectables para que
-    la regla sea probada sin procesos ni sesión.
+    rendimiento libres son `P-cores - floor(carga)`. La fila del gate es en
+    serie (GATE-SIMPLE): el único trabajo corriendo es el que pregunta, así
+    que no hay otro gate con quien repartir. Los insumos son inyectables
+    para probar la regla sin procesos ni sesión.
     """
     perf = nucleos if nucleos is not None else _nucleos_rendimiento()
     try:
@@ -181,9 +181,6 @@ def workers(root: str | None = None, *, nucleos=None, carga=None, suites=None) -
         ocupados = max(0, int(float((carga_1m or {}).get("carga_1m", 0))))
     except (TypeError, ValueError):
         ocupados = 0
-    corriendo = suites if suites is not None else _seccion(_suites, root)
-    if corriendo:
-        return 1
     return max(1, min(4, perf - ocupados))
 
 
