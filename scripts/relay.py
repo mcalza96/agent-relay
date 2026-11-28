@@ -62,7 +62,7 @@ if _ERROR_PYTHON is not None:
     sys.exit(2)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from core.bridge import es_puente  # puentes también despachan (ESTRUCTURA-BASE)
+from core.bridge import destino_de, es_puente  # puentes despachan si su destino tiene main (R2)
 from install import install as instalar
 from dw import contrato
 import archivo_sesiones
@@ -448,9 +448,22 @@ def _declara_main(texto):
                and nodo.name == "main" for nodo in arbol.body)
 
 
-def _despachable(texto):
-    """Un módulo se despacha si declara `main` o es un puente por alias."""
-    return _declara_main(texto) or es_puente(texto)
+def _despachable(texto, nombre=None):
+    """Declara main, o es puente cuyo destino declara main (R2, M-4926).
+
+    El puente no tiene semántica propia: la hereda del destino. Se juzga el
+    fuente del destino, no el texto del archivo viejo. Sin entrada en la tabla
+    (puente sintético de candado) se conserva el criterio anterior.
+    """
+    if _declara_main(texto):
+        return True
+    if not es_puente(texto):
+        return False
+    try:
+        fuente = _lee_modulo(destino_de(nombre))
+    except (KeyError, TypeError):
+        return True
+    return fuente is not None and _declara_main(fuente)
 
 
 def _fuentes():
@@ -486,35 +499,40 @@ def _fuentes():
 def modulos() -> dict:
     """Nombre -> módulo de `scripts/` con `main()`, sin `relay`."""
     return {nombre: nombre for nombre, texto in _fuentes()
-            if nombre != "relay" and _despachable(texto)}
+            if nombre != "relay" and _despachable(texto, nombre)}
 
 
-def _lee_fuente(nombre):
-    """Texto de un solo `.py` junto a este relay, o None si no se lee.
-
-    Atajo del despacho: con un subcomando dado solo se lee y parsea el
-    módulo pedido, no todos los vecinos. Vale en el checkout y dentro
-    del zipapp. La lista completa (`_fuentes`) queda para `--help` y
-    para el error de módulo inexistente.
-    """
-    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", nombre or ""):
-        return None
-    if nombre == Path(__file__).stem:
-        return None
+def _lee_modulo(nombre):
+    """Texto de un módulo por su nombre importable, en checkout o zipapp."""
+    relativo = nombre.replace(".", "/") + ".py"
     base = ruta().parent
     if base.is_dir():
         try:
-            return (base / (nombre + ".py")).read_text(encoding="utf-8")
+            return (base / relativo).read_text(encoding="utf-8")
         except OSError:
             return None
     pyz = _pyz()
     if pyz is not None:
         try:
             with zipfile.ZipFile(str(pyz)) as z:
-                return z.read(nombre + ".py").decode("utf-8")
+                return z.read(relativo).decode("utf-8")
         except (KeyError, UnicodeDecodeError, zipfile.BadZipFile):
             return None
     return None
+
+
+def _lee_fuente(nombre):
+    """Texto de un solo `.py` junto a este relay, o None si no se lee.
+
+    Atajo del despacho: con un subcomando dado solo se lee y parsea el
+    módulo pedido, no todos los vecinos. La lista completa (`_fuentes`)
+    queda para `--help` y el error de módulo inexistente.
+    """
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", nombre or ""):
+        return None
+    if nombre == Path(__file__).stem:
+        return None
+    return _lee_modulo(nombre)
 
 
 def linea_turno() -> str | None:
@@ -745,7 +763,7 @@ def main(argv=None) -> int:
     pedido = None
     if rest[:1] and rest[0] not in PROPIOS and not rest[0].startswith("-"):
         texto = _lee_fuente(rest[0])
-        if texto is not None and _despachable(texto):
+        if texto is not None and _despachable(texto, rest[0]):
             # Importar el puente ejecuta `alias`: sys.modules[pedido] pasa a ser
             # el módulo nuevo, cuyo `main()` es el que se llama abajo.
             pedido = rest[0]

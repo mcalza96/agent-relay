@@ -26,6 +26,7 @@ import tempfile
 import unittest
 from unittest import mock
 from integracion import salta_en_rapido
+from worktree_fixture import lento
 from pathlib import Path
 
 TESTS = Path(__file__).resolve().parent
@@ -34,6 +35,7 @@ RAIZ = SCRIPTS.parent
 
 sys.path.insert(0, str(SCRIPTS))
 import relay  # noqa: E402
+from core.bridge import destino_de, es_puente  # noqa: E402
 
 # Candado global: mira toda la suite o todo el árbol; el gate incremental lo corre siempre.
 CANDADO_GLOBAL = True
@@ -64,13 +66,32 @@ PUNTOS += sorted(str(p.relative_to(RAIZ)) for p in RAIZ.glob("templates/*.md"))
 DIRECTA = re.compile(r"python3\s+(?!\S*relay\.py)(\S*scripts/\S+\.py)")
 
 
-def con_main(path: Path) -> bool:
+def _declara_main(texto: str) -> bool:
     try:
-        arbol = ast.parse(path.read_text(encoding="utf-8"))
-    except (OSError, SyntaxError):
+        arbol = ast.parse(texto)
+    except (SyntaxError, ValueError):
         return False
     return any(isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
                and n.name == "main" for n in arbol.body)
+
+
+def con_main(path: Path) -> bool:
+    try:
+        return _declara_main(path.read_text(encoding="utf-8"))
+    except OSError:
+        return False
+
+
+def con_main_resuelto(path: Path) -> bool:
+    """Declara main, o es puente cuyo destino lo declara (R2, M-4926)."""
+    try:
+        texto = path.read_text(encoding="utf-8")
+        if es_puente(texto):
+            destino = destino_de(path.stem).replace(".", "/")
+            texto = (SCRIPTS / (destino + ".py")).read_text(encoding="utf-8")
+    except (OSError, KeyError):
+        return False
+    return _declara_main(texto)
 
 
 def sale(*argv: str, timeout: int = 120) -> tuple:
@@ -179,7 +200,7 @@ class EntradaUnicaTest(unittest.TestCase):
         # delegación al main() del módulo, idéntica en ambos caminos.
         import skill_al_dia
         mods = sorted(p.stem for p in SCRIPTS.glob("*.py")
-                      if p.name != "relay.py" and con_main(p))
+                      if p.name != "relay.py" and con_main_resuelto(p))
         self.assertIn("inbox", mods)
         original = skill_al_dia.verificar
         skill_al_dia.verificar = lambda *a, **k: None
@@ -199,7 +220,7 @@ class EntradaUnicaTest(unittest.TestCase):
         # RELAY-UNA-LECTURA: `build_parser` → `modulos` → `_fuentes` releía
         # todo scripts/*.py por librería; se calcula una vez y se comparte.
         libs = sorted(p.stem for p in SCRIPTS.glob("*.py")
-                      if p.name not in ("relay.py",) and not con_main(p))
+                      if p.name not in ("relay.py",) and not con_main_resuelto(p))
         self.assertIn("firmas", libs)
         fuentes = relay._fuentes
         llamadas = []
@@ -246,6 +267,33 @@ class EntradaUnicaTest(unittest.TestCase):
             por_relay = sale(str(SCRIPTS / "relay.py"), "dream", "umbrales",
                              ausente)
         self.assertEqual(por_relay, directo, "salida relay dream umbrales")
+
+    @lento('hereda salta_en_rapido de la clase; sin git ni subprocess reales')
+    def test_puente_despachable_solo_si_destino_con_main(self):
+        """Rojo sin el fix en cualquier base: juzga el destino, no el puente (R3).
+
+        Dos puentes sintéticos con entrada en la tabla: el destino del primero
+        declara `main` y el del segundo no. Con `_despachable(texto)` viejo
+        bastaba `es_puente` y el segundo daba True (rojo); con el fix que
+        resuelve el destino, da False (verde). No depende de los puentes que
+        haya —o no haya— en la base.
+        """
+        import core.layout
+
+        puente = "from core.bridge import alias; alias(__name__)\n"
+        tabla = {
+            "tte_viejo_con": ("dist", "tte_nuevo_con"),
+            "tte_viejo_sin": ("dist", "tte_nuevo_sin"),
+        }
+        fuentes = {
+            "dist.tte_nuevo_con": "def main(argv=None):\n    return 0\n",
+            "dist.tte_nuevo_sin": "X = 1\n",
+        }
+        with mock.patch.dict(core.layout.MODULES, tabla):
+            with mock.patch.object(relay, "_lee_modulo",
+                                   side_effect=lambda nombre: fuentes[nombre]):
+                self.assertTrue(relay._despachable(puente, "tte_viejo_con"))
+                self.assertFalse(relay._despachable(puente, "tte_viejo_sin"))
 
 
 if __name__ == "__main__":
