@@ -53,6 +53,7 @@ MODULES: dict[str, tuple[str, str]] = {
     "focus": ("board", "focus"),
     "archivar": ("board", "archive"),
     "cierre_pr": ("board", "pr_close"),
+    "freno_estado": ("board", "no_regress"),
     # mailbox (1)
     "inbox": ("mailbox", "mailbox"),
     "al_dueno": ("mailbox", "to_owner"),

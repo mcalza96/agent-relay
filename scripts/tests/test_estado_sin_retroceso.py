@@ -117,9 +117,14 @@ def _copiar_scripts(destino: str, viejo: bool = False) -> None:
                               encoding="utf-8")
 
 
-@integracion
-@lento('git real y dos subprocesos de Python: deriva con el código de cada ref')
-class EstadoSinRetrocesoTest(unittest.TestCase):
+class FrenoFixture(unittest.TestCase):
+    """Montaje común del freno: dos árboles, gestión temporal y dobles por lado.
+
+    Lo reusa `test_registro_freno_con_salida.py`; ningún test de aquí hereda los
+    métodos de otro archivo. Los subprocesos reales son solo el `git` del fixture;
+    la derivación se parcha siempre, sin reloj.
+    """
+
     @classmethod
     def setUpClass(cls):
         cls.tmp_codigo = tempfile.TemporaryDirectory()
@@ -208,6 +213,10 @@ class EstadoSinRetrocesoTest(unittest.TestCase):
         (self.root / ".lanzar" / f"{pid}.delivery").write_text(json.dumps(datos),
                                                                encoding="utf-8")
 
+
+@integracion
+@lento('git real y dos subprocesos de Python: deriva con el código de cada ref')
+class EstadoSinRetrocesoTest(FrenoFixture):
     def test_rojo_con_estado_viejo_y_verde_con_el_de_main(self):
         self.tablero()
         self.recibo("FRONTERA-UNICA", self.sha, "closed")

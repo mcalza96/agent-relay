@@ -878,52 +878,21 @@ def _nota_revision(r: dict) -> str:
 
 def sin_retroceso(project: str, head: str, root: str, *,
                   main_ref: str = "origin/main", estado_ok: str | None = None) -> dict:
-    """Compara las dos derivaciones sobre la misma foto y devuelve la fila del gate.
+    """Compara las dos derivaciones sobre la misma foto; delega en el núcleo.
 
-    Los tickets con pedido vivo y los estados a mano quedan fuera: un pedido que
-    cambia entre corridas no da falso rojo. Sin tickets, verde con 0 comparados;
-    sin comando en main (primera vez), `omitido`. `rojo` solo con retroceso sin ack.
+    El literal de esta firma y el del subcomando viven aquí: `_tiene_comando`
+    los busca en `main` para no omitir el freno en silencio (candado 5).
     """
-    gr, root = _gestion_de_root(root)
-    tickets = _tickets_sin_pedido_vivo(gr, root)
-    r = {"comparados": len(tickets), "retrocedidos": [], "omitido": None,
-         "estado_ok": (estado_ok or "").strip()}
-    if not tickets:
-        r["nota"], r["rojo"] = _nota_revision(r), False
-        return r
-    if not os.path.exists(os.path.join(project, ".git")):
-        # Sin repo no hay dos refs que comparar (fixtures con dobles, o un
-        # project ya retirado). Se omite con constancia, sin lanzar git.
-        r["comparados"], r["omitido"] = 0, f"{project} no es repo git; se omite"
-        r["nota"], r["rojo"] = _nota_revision(r), False
-        return r
-    with tempfile.TemporaryDirectory(prefix="status-sin-retroceso-") as tmp:
-        codigo_main = _codigo_ref(project, main_ref, os.path.join(tmp, "main"))
-        if not _tiene_comando(codigo_main):
-            r["comparados"], r["omitido"] = 0, (f"{main_ref} no trae status.py "
-                                               "sin-retroceso (primera vez)")
-            r["nota"], r["rojo"] = _nota_revision(r), False
-            return r
-        codigo_head = _codigo_ref(project, head, os.path.join(tmp, "head"))
-        estados_main = _derivar_en(codigo_main, gr, root, tickets)
-        estados_head = _derivar_en(codigo_head, gr, root, tickets)
-    r["retrocedidos"] = [t for t in tickets if estados_main.get(t) == "closed"
-                         and estados_head.get(t) != "closed"]
-    r["nota"] = _nota_revision(r)
-    r["rojo"] = bool(r["retrocedidos"]) and not r["estado_ok"]
-    return r
+    import freno_estado
+    return freno_estado.sin_retroceso(
+        project, head, root, main_ref=main_ref, estado_ok=estado_ok)
 
 
 def frenar(project: str, head: str, root: str, main_ref: str,
            estado_ok: str | None) -> tuple[str, str]:
     """`(ok|rojo|error, nota)` para la fila del gate; concentra el freno y su ack."""
-    try:
-        r = sin_retroceso(project, head, root, main_ref=main_ref, estado_ok=estado_ok)
-    except Exception as exc:
-        return "error", f"ESTADO-SIN-RETROCESO-ERROR (infraestructura): {exc}"
-    if r["rojo"]:
-        return "rojo", r["nota"] + ": repite con --estado-ok del PO"
-    return "ok", r["nota"]
+    import freno_estado
+    return freno_estado.frenar(project, head, root, main_ref, estado_ok)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -978,7 +947,9 @@ def main(argv: list[str] | None = None) -> int:
         print(resultado["nota"])
         for ticket in resultado["retrocedidos"]:
             print(f"RETROCESO {ticket}")
-        return 1 if resultado["retrocedidos"] else 0
+        if resultado["estado"] == "error":
+            return 2
+        return 1 if resultado["estado"] == "rojo" else 0
     try:
         print(alta(args.raiz, args.ticket, args.titulo, args.pm, args.depende) if args.cmd == "alta"
               else depende(args.raiz, args.ticket, args.deps) if args.cmd == "depende"
