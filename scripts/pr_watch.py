@@ -94,7 +94,11 @@ def pull_identity(repo: str, number: int, *, require_open: bool = False) -> dict
             or url.scheme != 'https' or not url.netloc
             or url.path.rstrip('/') != f'/{name}/pull/{number}'):
         raise ValueError('PR no corresponde al número/repositorio/main o carece de head verificable')
-    return dict(pr=number, pr_repo=name, pr_branch=head['ref'], pr_head=head['sha'])
+    titulo = pr.get('title')
+    if not isinstance(titulo, str) or not titulo.strip():
+        raise ValueError('PR sin título verificable')
+    return dict(pr=number, pr_repo=name, pr_branch=head['ref'], pr_head=head['sha'],
+                pr_title=titulo)
 
 
 def _pulls(repo: str, expected: str) -> tuple[str, list[dict]]:
