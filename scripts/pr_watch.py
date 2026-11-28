@@ -475,66 +475,6 @@ def comando_cierre(repo: str, root: Path, request: str, sha: str, linea: str | N
                            '--integrado', sha, '--sincronizar')
 
 
-def _pending_closures(repo: str, root: Path, name: str, gracia_min: float | None = None,
-                      done: list[str] | None = None):
-    """Cierra por el chokepoint o deja el aviso; nunca escribe el status a mano."""
-    if done is None:
-        done = []
-    if gracia_min is None:
-        gracia_min = umbrales.leer(repo)["gracia_cierre_min"]
-    ilegibles: list = []
-    for _pid, data, path in leer_recibos(str(root), ilegibles):
-        try:
-            request = path.stem
-            if (data.get('id') != request
-                    or Path(data.get('project', '')).resolve() != Path(repo).resolve()
-                    or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]*', request)):
-                raise ValueError('identidad de entrega inválida')
-            if data.get('status') == 'closed':
-                preview = data.get('preview')
-                if not preview:
-                    continue
-                import preview_process
-                if not preview_process.alive(preview):
-                    continue
-            estado_recibo = data.get('status')
-            cerrados = _pulls_de_entrega(repo, name, data)
-            pr = cerrados[0] if cerrados else None
-            cerrado = pr is not None and pr.get('state') == 'closed'
-            mergeado = cerrado and bool(pr.get('merged_at'))
-            reciente = mergeado and _reciente(pr.get('merged_at'), gracia_min)
-            sha = _merge_sha(repo, pr) if pr is not None else ''
-            # Un merge en la gracia lo está cerrando `mergear`/el PO: no se
-            # adelanta. El resto de PRs terminales pasan por el cierre real.
-            if (cerrado and not reciente and estado_recibo == 'delivered'
-                    and 'pr' in data):
-                if mergeado:
-                    if data.get('linea'):
-                        continue  # la recoge el barrido: ni aviso manual ni status escrito
-                    exito, detalle = _cerrar_por_chokepoint(root, data, pr, sha)
-                    done.append(detalle)
-                    if exito:
-                        continue
-                    # Falló el cierre real: cae al aviso para que el PO lo cierre.
-                else:
-                    exito, detalle = _descartar_por_chokepoint(root, data, pr)
-                    done.append(detalle)
-                    continue
-            if not mergeado or reciente:
-                continue
-            command = comando_cierre(repo, root, request, sha)
-            token = f"[cierre:{name}#{pr['number']}@{request}]"
-            text = (f"Cierre pendiente tras merge: {pr['html_url']}; pedido {request}, "
-                    f"recibo {estado_recibo}. El PO debe verificar y cerrar preview/worktree "
-                    f"por el flujo único: {command}. Si falla, conserva la entrega y registra el bloqueo; "
-                    f"no uses unlock/remove/branch manuales. {token}")
-            yield token, text, None
-        except (OSError, ValueError, KeyError, TypeError, AttributeError, ImportError) as exc:
-            yield None, None, f'Cierre {path.name}: no verificable; se conserva: {exc}'
-    for path in ilegibles:
-        yield None, None, f'Cierre {path.name}: no verificable; se conserva: JSON ilegible'
-
-
 def scan(repo: str) -> list[str]:
     """No crea buzones. Un fallo se informa y queda reintentable en el próximo barrido."""
     root = Path(gestion.inbox_root(repo))
@@ -577,19 +517,6 @@ def scan(repo: str) -> list[str]:
                     f"HEAD {sha}. Revisa checks y evidencia, prepara localhost y explica los cambios "
                     f"si es revisable en navegador. Este aviso no autoriza el merge. {token}")
                 done.append(f"PR #{pr['number']} {sha}: PO avisado ({mid})")
-                seen.add(token)
-                escribir_estado(str(path), {'notified': sorted(seen)})
-            for token, message, error in _pending_closures(repo, root, name, done=done):
-                if error:
-                    done.append(error)
-                    continue
-                if token in seen:
-                    continue
-                if not _already_delivered(root, token):
-                    mid = inbox.send(str(root), roles.po(str(root)), 'pr-watch', '[encargo] ' + message)
-                    done.append(f'Cierre pendiente: PO avisado ({mid}) {token}')
-                else:
-                    done.append(f'Cierre pendiente: aviso previo recuperado {token}')
                 seen.add(token)
                 escribir_estado(str(path), {'notified': sorted(seen)})
             return done
