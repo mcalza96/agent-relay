@@ -524,13 +524,15 @@ def _ejecutar_entrega(pedido: dict) -> tuple:
     """Entrega + recibo; el rojo que el destino ya traía no bloquea el recibo."""
     from dw import gate as dw_gate
     from dw import entrega as dw_entrega
-    from dw import veredicto
+    from dw import repite, veredicto
     project, sha = pedido["project"], pedido["sha"]
     destino = dw_gate._destino_entrega(pedido["root"], dw_entrega.pedido_vivo(pedido["root"], pedido["request_id"]))  # GATE-PEDIDO-VIVO
-    try:
-        tree = dw_gate.git(project, "rev-parse", f"{sha}^{{tree}}")
-    except (ValueError, OSError):
-        tree = None
+    tree = None
+    if any(repite.rojo_real(f) for f in dw_gate._filas_gate(project)):  # sin rojo real no se consulta git
+        try:
+            tree = dw_gate.git(project, "rev-parse", f"{sha}^{{tree}}")
+        except (ValueError, OSError):
+            pass
     v = veredicto.vigente(project, tree, "seleccion") if tree else None  # VEREDICTO-POR-ARBOL
     if v and v["resultado"] == "rojo":
         mismo, detalle, fallos = dw_gate.registrar_rojo_conocido(

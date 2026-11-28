@@ -55,7 +55,8 @@ def prechequear(project: str, root: str, pr: int, head: str | None, *,
     try:
         main = gate.git(project, "rev-parse", "refs/remotes/origin/main")
         gate._commit(project, head)
-        if not gate._ancestor(project, main, head):
+        al_dia = gate._ancestor(project, main, head)
+        if not al_dia:
             limpia, _, archivos = gate._previa_fusion(project, main, head)
             if not limpia:
                 return (f"el PR #{pr} atrasa origin/main con conflictos de texto "
@@ -68,7 +69,7 @@ def prechequear(project: str, root: str, pr: int, head: str | None, *,
         return m
     # VEREDICTO-POR-ARBOL: último paso. Un rojo vigente del árbol fusionado no se encola.
     # El verde `completa` se encola igual: el worker lo reutiliza por árbol sin suite.
-    arbol = registro.arbol_a_registrar(project, main, head)
+    arbol = registro.arbol_a_registrar(project, main, head, al_dia)
     v = veredicto.vigente(project, arbol, "completa") if arbol else None
     if v is not None and v["resultado"] == "rojo":
         return (f"el árbol del PR #{pr} ya tiene gate en rojo ({', '.join(map(str, v['fallos'])) or 'sin detalle'}); "
