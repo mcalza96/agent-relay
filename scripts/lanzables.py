@@ -22,6 +22,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 
 import pm_sessions
 from linea_roja import linea_roja  # LINEA-ROJA-BLOQUEA: única consulta de rojo del head
@@ -58,30 +59,9 @@ def _sin_campos(texto: str) -> str:
     return re.sub(r"(?:^|;)\s*(?:espera|al-cumplirse)\s*:\s*[^;]*", "", texto or "")
 
 
-def _hora_local() -> str:
-    return datetime.datetime.now().astimezone().strftime("%H:%M")
-
-
-def _linea_roja(gestion: str, linea: str):
-    """La consulta de LINEA-ROJA-BLOQUEA; si no existe, la del gate sobre el head."""
-    try:
-        from linea_roja import linea_roja  # ticket hermano, cuando ya esté
-        return linea_roja(gestion, linea)
-    except (ImportError, AttributeError):
-        pass
-    import proyectos
-    from dw.repite import rojo_en_arbol
-    repo = next((e["repo"] for e in proyectos.leer().values()
-                 if os.path.realpath(e.get("gestion", "")) == os.path.realpath(gestion)), None)
-    if not repo:
-        return None
-    try:
-        r = subprocess.run(["git", "-C", repo, "rev-parse", "--verify",
-                            f"refs/heads/pm/{linea}^{{tree}}"],
-                           capture_output=True, text=True, timeout=20)
-        return rojo_en_arbol(repo, r.stdout.strip()) if r.returncode == 0 else None
-    except (OSError, subprocess.SubprocessError):
-        return None
+def _hora_local() -> datetime.datetime:
+    """Ahora local con fecha: `hora:HH:MM` se ancla al día de la pasada."""
+    return datetime.datetime.now().astimezone()
 
 
 def _decision_tomada(gestion: str, id: str) -> bool:
@@ -113,9 +93,15 @@ def _estado_cond(gestion: str, cond: str, por_ticket: dict, cerrados: set,
         if nombre == "decision":
             return _decision_tomada(gestion, valor)
         if nombre == "linea-verde":
-            return _linea_roja(gestion, valor) is None
+            from linea_roja import linea_roja as consultar_rojo  # perezoso, igual que hoy
+            return consultar_rojo(gestion, valor) is None
         if nombre == "hora":
-            return _hora_local() >= valor
+            # Anclada a la fecha del día: `hora:HH:MM` es del MISMO día. Si el
+            # día cambia, la condición vuelve a pendiente en la próxima pasada.
+            ahora = _hora_local()
+            objetivo = ahora.replace(hour=int(valor[:2]), minute=int(valor[3:]),
+                                     second=0, microsecond=0)
+            return ahora >= objetivo
         from archivar import _tickets_de_status
         afectados = {t for t in set(por_ticket) | _tickets_de_status(gestion)[0]
                      if fnmatch.fnmatchcase(t, valor)}
@@ -471,8 +457,8 @@ def lanzables(gestion: str, *, avisar: bool = False) -> list[dict]:
         for fila in resultado:
             try:
                 _avisar_cumplidas(os.path.join(gestion, "inbox"), fila)
-            except Exception:
-                pass
+            except Exception as exc:  # un aviso roto no corta la lista
+                print(f"aviso {fila['ticket']}: {exc}", file=sys.stderr)
     return resultado
 
 
