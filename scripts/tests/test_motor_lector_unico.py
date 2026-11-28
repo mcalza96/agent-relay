@@ -7,6 +7,8 @@ prueba, antes de migrar los lectores.
 """
 from __future__ import annotations
 
+CANDADO_GLOBAL = True  # recorre el árbol de scripts/ en los candados de grep
+
 import ast
 import json
 import os

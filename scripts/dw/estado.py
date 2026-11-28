@@ -38,20 +38,24 @@ _LEGADO = frozenset({"vivo", "desconocido"})
 
 _SUFIJOS = (".json", ".json.claim", ".json.blocked", ".json.discarded")
 
-# Una evaluación lee cada recibo una sola vez: el sello de los directorios
-# cambia cuando el writer escribe, así que la caché nunca retiene un recibo
-# nuevo. `dw.nucleo.recibos` sigue siendo el único que abre los archivos.
+# Una evaluación lee cada recibo una sola vez. El sello es de CADA archivo:
+# el mtime del directorio no cambia al SOBRESCRIBIR un recibo y eso ocultaba
+# señales nuevas como `linea_integrada`. `dw.nucleo.recibos` sigue siendo el
+# único que abre los archivos; aquí solo se hace stat.
 _recibos_por_sello: dict = {}
 
 
 def _recibos_de(root: str) -> dict:
     base = os.path.join(root, nucleo.LANZAR_DIR)
     sellos = []
-    for ruta in (base, os.path.join(base, "archivo")):
+    rutas = glob.glob(os.path.join(base, "*.delivery")) + \
+        glob.glob(os.path.join(base, "archivo", "**", "*.delivery"), recursive=True)
+    for ruta in sorted(rutas):
         try:
-            sellos.append(os.stat(ruta).st_mtime_ns)
+            sello = os.stat(ruta)
+            sellos.append((ruta, sello.st_mtime_ns, sello.st_size))
         except OSError:
-            sellos.append(0)
+            sellos.append((ruta, 0, 0))
     clave = (os.path.realpath(root), tuple(sellos))
     if clave not in _recibos_por_sello:
         _recibos_por_sello[clave] = {pid: (datos, str(path))
@@ -149,7 +153,8 @@ def estado(root: str, pedido, *, recibo=None, puerto=None, pedidos=None,
     lectores: el motor decide, el lector no vuelve a mirar las fuentes.
     """
     entry = _entrada(root, pedido)
-    pid, ticket, sit = entry.get("id"), entry.get("ticket"), entry.get("status")
+    pid, ticket, sit, sid = (entry.get("id"), entry.get("ticket"),
+                             entry.get("status"), entry.get("session"))
     en_cola = _en_cola(root, pid, ticket)
     if en_cola:
         return en_cola
@@ -184,7 +189,7 @@ def estado(root: str, pedido, *, recibo=None, puerto=None, pedidos=None,
             desconocidos.append(pid or "")
         return "lanzado"  # fail-closed para el cupo; sin id no hay observación
 
-    if _procesado(root, pid):
+    if _procesado(root, sid):
         return "sin_entrega"
     try:
         if puerto is None:
@@ -198,10 +203,13 @@ def estado(root: str, pedido, *, recibo=None, puerto=None, pedidos=None,
     return "lanzado" if corriendo else "sin_entrega"
 
 
-def _procesado(root: str, pid: str) -> bool:
+def _procesado(root: str, sid: str | None) -> bool:
+    """El reap ya procesó la sesión: terminal, igual que en el lector original."""
+    if not sid:
+        return False
     try:
         import inbox  # perezoso: inbox importa status, que importa dw.entrega
-        return pid in inbox.devs_procesados(root)
+        return sid in inbox.devs_procesados(root)
     except Exception:
         return False
 
