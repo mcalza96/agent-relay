@@ -22,7 +22,7 @@ MIN_PYTHON = (3, 10)
 # de `main()` en los módulos de `scripts/` (sin tabla a mano): cada módulo trae
 # su propio argparse, así que sus opciones llegan sin que este archivo las nombre.
 PROPIOS = ("init", "ancla", "generar", "registrar", "quien",
-           "verificar", "registro")
+           "verificar", "registro", "gate")
 
 # `.agent-relay/` se GENERA desde lo versionado: config vigente (contrato.leer)
 # y roles. Tres archivos versionados, sin datos privados y con hash reproducible.
@@ -705,6 +705,12 @@ def cmd_init(args) -> int:
     return 0
 
 
+def cmd_gate(args) -> int:
+    """MAIN-EVIDENCIA: `relay gate verificar-main [--desde FECHA]`, solo lectura."""
+    from dw import evidencia
+    return evidencia.main(["--desde", args.desde] if args.desde else [], args.proyecto or os.getcwd())
+
+
 def build_parser(mods=None):
     import argparse
     mods = mods if mods is not None else modulos()
@@ -738,6 +744,11 @@ def build_parser(mods=None):
     p.add_argument("proyecto", nargs="?", default=None,
                    help="raíz del proyecto (por defecto, el directorio actual)")
     p.set_defaults(func=cmd_registro)
+    p = sub.add_parser("gate", help="verificar-main: commits de origin/main sin completa verde sobre su árbol")
+    p.add_argument("accion", choices=["verificar-main"])
+    p.add_argument("--desde", default=None, help="solo commits desde esta fecha (git --since)")
+    p.add_argument("proyecto", nargs="?", default=None, help="raíz del proyecto (por defecto, el directorio actual)")
+    p.set_defaults(func=cmd_gate)
     p = sub.add_parser("quien", help="imprime {inbox, buzon} de la sesión que vive en cwd")
     p.add_argument("cwd", nargs="?", default=None,
                    help="directorio de la sesión (por defecto, el actual)")
