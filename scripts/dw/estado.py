@@ -146,7 +146,8 @@ def estado(root: str, pedido, *, recibo=None, puerto=None, pedidos=None,
     pid, ticket, sit, sid = (entry.get("id"), entry.get("ticket"),
                              entry.get("status"), entry.get("session"))
     datos = _recibo(root, pid, ticket, recibo)
-    if datos is not None:
+    # `lanzado` con sesión no dice si el dev sigue vivo: lo decide el puerto (abajo).
+    if datos is not None and not (sid and datos.get("status") == "lanzado"):
         sit = datos.get("status")
         # MOTOR-RECIBO-UNICO: nace encolado y cubre hasta cerrado, sin sufijos.
         if sit in ("encolado", "bloqueado", "lanzado", "en_gate", "sin_entrega"):
@@ -168,7 +169,7 @@ def estado(root: str, pedido, *, recibo=None, puerto=None, pedidos=None,
 
     # MIGRACIÓN (borrar 2026-12-31): sin recibo, el primer `transicionar`
     # materializa el pedido en vuelo; luego esta rama se retira.
-    en_cola = _en_cola(root, pid, ticket)
+    en_cola = _en_cola(root, pid, ticket) if datos is None else None
     if en_cola:
         if en_cola == "encolado" and any(e.get("id") == pid
                                          for e in nucleo.launch_records(root)):
