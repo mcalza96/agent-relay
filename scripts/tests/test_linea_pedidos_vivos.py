@@ -21,7 +21,7 @@ from integracion import salta_en_rapido
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_dev_worktree import DevWorktreeFixture  # noqa: E402
-from worktree_fixture import lento  # noqa: E402
+from worktree_fixture import lento, revisar_ok  # noqa: E402
 from dw import cierre as dw_cierre, entrega as dw_entrega, lineas as dw_lineas, nucleo as dw_nucleo  # noqa: E402
 import inbox  # noqa: E402
 
@@ -37,6 +37,7 @@ class LineaPedidosVivosTest(DevWorktreeFixture, unittest.TestCase):
         dw_lineas.integrate(str(self.root), e1["id"], str(self.database))
         e2 = self.launch("LECTURA-ACOTADA--PM-test--002", linea="urgencias") if con_vivo else None
         head = self.git("rev-parse", "pm/urgencias")
+        revisar_ok(str(self.root), e1['id'], head)
         self.register_pr(e1, head, pr=1, branch="pm/urgencias", linea=True)
         from dw import preview as dw_preview
         dw_preview.register_preview(str(self.root), e1["id"], 1, None, None, None, None)

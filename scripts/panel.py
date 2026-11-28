@@ -176,9 +176,9 @@ class PanelMaquina:
                        "relojes": (detalles[0]["foto"]["relojes"] if detalles else []),
                        "proyectos": [_resumen(d, tope) for d in detalles],
                        "roles": [_roles(d) for d in detalles],
-                       "lineas": [f for d in detalles for f in d["lineas"]["hoy"]],
-                       "costo": {"cpu_ms": cpu, "bytes": self.contador.bytes - bytes_antes,
-                                 "refresco": self.n, "cada_s": self.cada, "arranque_ms": self.arranque_ms, "rss_mb": _rss_mb()}}
+                       "lineas": {"hoy": [f for d in detalles for f in d["lineas"]["hoy"]]},
+                       "costo": {"cpu_ms": cpu, "bytes": self.contador.bytes - bytes_antes, "refresco": self.n,
+                                 "cada_s": self.cada, "arranque_ms": self.arranque_ms, "rss_mb": _rss_mb()}}
         return self.ultima
 
 def _prs_en_espera(gestion: str) -> int:

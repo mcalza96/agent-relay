@@ -15,10 +15,12 @@ from unittest.mock import patch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, ".."))
+sys.path.insert(0, HERE)
 import cierre_auto  # noqa: E402
 import inbox  # noqa: E402
 import lanzables  # noqa: E402
 import status  # noqa: E402
+import worktree_fixture  # noqa: E402
 
 CABECERA = ("| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n"
             "|---|---|---|---|---|---|---|\n")
@@ -85,6 +87,8 @@ class EstadoDerivadoTest(unittest.TestCase):
         with open(os.path.join(self.root, ".lanzar", pid + ".delivery"),
                   "w", encoding="utf-8") as f:
             json.dump(datos, f)
+        if pr:
+            worktree_fixture.revisar_ok(self.root, pid, commit)
         return pid
 
     def celda(self, ticket):

@@ -104,6 +104,8 @@ Cada PM trabaja en su línea (`pm/<línea>`, tope 5, un solo PR y un solo localh
    once in `mergear` over the reviewed head (reused by tree). The PM still re-runs every
    other pasted command and compares the output, and
    checks the dev's session log. A report is a claim, not evidence.
+   Cierra con `revisar <id> ok|devuelve`: sin ese comando el merge no pasa, aunque estén todas
+   las firmas. Lo escribe el PM dueño del pedido o el PO, nunca el dev que entregó.
 3. **Verdict rule.** Any false or unverifiable data means **returned**, even if the code is right.
    If only the form is wrong and no data is false, the verdict is **closed with notes**.
 4. **Gates don't overfit.** A change to a gate or threshold needs three things:
@@ -185,7 +187,9 @@ Cada PM trabaja en su línea (`pm/<línea>`, tope 5, un solo PR y un solo localh
     PR ya resuelto por línea. Luego hace push de la rama, abre el
     PR y registra su identidad/head real con `registrar-pr`: corre la selección de la entrega sobre
     el head exacto y en rojo no registra; `mergear` corre la completa una vez sobre el head revisado
-    (reuso por árbol) y en rojo devuelve la PR. `registrar-pr` avisa al PO (el PM no escribe ese aviso);
+    (reuso por árbol) y en rojo devuelve la PR. El PM cierra su verificación con
+    `revisar <id> ok|devuelve`; con el motor encendido, el `revisar ok` encola el merge y lo
+    integra el motor, no el PM. `registrar-pr` avisa al PO (el PM no escribe ese aviso);
     el PO firma con la firma única del rol y `mergear` ejecuta el merge a main.
     El PO levanta la vista previa localhost del SHA del PR con un comando,
     `dev_worktree.py preview <gestion/inbox> --pr <N>`: reutiliza la registrada o arranca, espera y
@@ -233,7 +237,8 @@ A ticket is not closed without all of these. The PM checks them one by one, not 
 5. No test of the form «the real output of case X passes».
 6. The report is a pointer plus a short summary. The payload stays in the repo.
 7. A verifier other than the dev approved the work. If the criterion is fully mechanical, a
-   deterministic gate can replace the verifier.
+   deterministic gate can replace the verifier. El verificador deja su veredicto con
+   `revisar <id> ok|devuelve` sobre el commit entregado; el texto libre «revisado» no cuenta.
 8. The report ends with the logbook, the runtime's records show the session was one-shot, and the
    verdict (with the cause of any return) is recorded in the review and the ticket's row.
 9. Whatever the ticket created outside the repo's tracked files is gone: worktrees, dev servers,

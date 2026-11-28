@@ -228,7 +228,7 @@ class DevWorktreeFixture:
                            if p.get("id") == resultado["gate_pedido"]), None)
             if (pedido or {}).get("estado") != "ok":
                 raise ValueError((pedido or {}).get("detalle") or "gate en rojo")
-            return json.loads(dw_nucleo.receipt(str(self.root), entry['id']).read_text())
+            resultado = json.loads(dw_nucleo.receipt(str(self.root), entry['id']).read_text())
         return resultado
 
     def approve_head(self, pr, sha):
@@ -265,8 +265,16 @@ class DevWorktreeFixture:
         self.git('commit','-qm','Entrega del fixture',repo=entry['directory'])
         return self.git('rev-parse','HEAD',repo=entry['directory'])
 
+    def avanzar_worktree(self, entry):
+        # R4 (M-1043): mueve el HEAD del worktree del commit entregado; el git
+        # vive en el fixture, no en el cuerpo del test (regla T1 de frontera).
+        (Path(entry['directory'])/'avance.txt').write_text('sigue trabajando\n')
+        self.git('add','avance.txt',repo=entry['directory'])
+        self.git('commit','-qm','avance',repo=entry['directory'])
+
     def deliver(self, entry, sha):
         data = dw_entrega.deliver(str(self.root),entry['id'],sha,entry['directory'])
+        worktree_fixture.revisar_ok(str(self.root), entry['id'], sha)
         self.register_pr(entry, sha)
         dw_preview.register_preview(str(self.root),entry['id'],1,None,None,None,None)
         return json.loads(dw_nucleo.receipt(str(self.root),entry['id']).read_text())
@@ -366,8 +374,12 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         # bloqueando el retiro.
         e=self.launch();sha=self.commit(e);self.deliver(e,sha);self.integrate(e)
         (self.base/'gate-red').touch()  # marca roja: el cierre ya no la mira
+        # R4 (M-1043): el bloqueo por sesión ocupada se prueba con el HEAD del
+        # worktree movido del commit entregado, donde la regla global no aplica.
+        self.avanzar_worktree(e)
         self.harness_estado.estados[e['session']] = 'ocupada'
         with self.assertRaisesRegex(ValueError,'idle'):self.close(e)
+        self.git('reset','--hard',sha,repo=e['directory'])  # vuelve al commit entregado
         self.harness_estado.estados[e['session']] = 'inactiva'
         (Path(e['directory'])/'resultado.txt').write_text('edición posterior')
         with self.assertRaisesRegex(ValueError,'sin commit'):self.close(e)
@@ -406,6 +418,11 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
 
     def test_runtime_desconocido_o_timestamps_iguales_no_autorizan_retiro(self):
         e=self.launch();sha=self.commit(e);self.deliver(e,sha);self.integrate(e)
+        # R4 (M-1043): sesión borrada SIN recibo `delivered`; la regla global no aplica.
+        recibo=dw_nucleo.receipt(str(self.root),e['id'])
+        datos=json.loads(recibo.read_text())
+        datos['status']='lanzado'
+        recibo.write_text(json.dumps(datos)+'\n')
         self.harness_estado.estados.pop(e['session'])
         with self.assertRaisesRegex(ValueError,'idle'):self.close(e)
         with self.assertRaisesRegex(ValueError,'idle'):self.close(e)
@@ -481,6 +498,8 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
 
     def test_reubicar_exige_dev_terminado(self):
         a=self.launch();sha=self.commit(a);dw_entrega.deliver(str(self.root),a['id'],sha,a['directory'])
+        # R4 (M-1043): HEAD movido del commit entregado; la regla global no aplica.
+        self.avanzar_worktree(a)
         self.harness_estado.estados[a['session']] = 'ocupada'
         with self.assertRaisesRegex(ValueError,'idle'):self.reubicar(a)
 
@@ -654,6 +673,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
     def test_mergear_mergea_el_head_revisado_cierra_y_avisa_al_pm_una_vez(self):
         e = self.launch(); sha = self.commit(e)
         dw_entrega.deliver(str(self.root), e['id'], sha, e['directory'])
+        worktree_fixture.revisar_ok(str(self.root), e['id'], sha)
         self.register_pr(e, sha)
         merges = []
         def gh_extra(*args):
@@ -692,6 +712,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         # «unknown revision»: el merge commit nace en el remoto y mergear lo buscaba sin traerlo.
         e = self.launch(); sha = self.commit(e)
         dw_entrega.deliver(str(self.root), e['id'], sha, e['directory'])
+        worktree_fixture.revisar_ok(str(self.root), e['id'], sha)
         self.register_pr(e, sha)
         dw_preview.register_preview(str(self.root), e['id'], 1, None, None, None, None)
         self.git('push', '-q', 'origin', e['branch'])
@@ -718,6 +739,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         # mergear-total con total_s 0.
         e = self.launch(); sha = self.commit(e)
         dw_entrega.deliver(str(self.root), e['id'], sha, e['directory'])
+        worktree_fixture.revisar_ok(str(self.root), e['id'], sha)
         self.register_pr(e, sha)
         dw_preview.register_preview(str(self.root), e['id'], 1, None, None, None, None)
         self.assertEqual((self.base / 'gate.log').read_text().split(), [sha])
@@ -788,6 +810,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         # día (espiado aquí, no corrido).
         e = self.launch(); sha = self.commit(e)
         dw_entrega.deliver(str(self.root), e['id'], sha, e['directory'])
+        worktree_fixture.revisar_ok(str(self.root), e['id'], sha)
         self.register_pr(e, sha)
         dw_preview.register_preview(str(self.root), e['id'], 1, None, None, None, None)
         g = self.git('rev-parse', 'refs/remotes/origin/main')
@@ -844,6 +867,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         # de MERGE-SIN-REGATE verifican el re-registro atrasado, no el rojo
         # (cubierto en test_rojo_en_registro.py): el doble lo deja pasar.
         with patch.object(dw_registro, '_rojo_sin_fix', return_value=None):
+            worktree_fixture.revisar_ok(str(self.root), e['id'], sha)
             self.register_pr(e, sha)
         dw_preview.register_preview(str(self.root), e['id'], 1, None, None, None, None)
         cambiar_main(self.project)
@@ -973,6 +997,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         # `scripts/frontera.txt` (renombrarlo dejaría entradas muertas).
         e = self.launch(); sha = self.commit(e)
         dw_entrega.deliver(str(self.root), e['id'], sha, e['directory'])
+        worktree_fixture.revisar_ok(str(self.root), e['id'], sha)
         self.register_pr(e, sha)
         dw_preview.register_preview(str(self.root), e['id'], 1, None, None, None, None)
         sesiones = self.root.parent / '.sesiones' / 'gates.jsonl'
@@ -1021,6 +1046,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         # segundos, sin suites y sin tocar main ni la rama.
         e = self.launch(); sha = self.commit(e)
         dw_entrega.deliver(str(self.root), e['id'], sha, e['directory'])
+        worktree_fixture.revisar_ok(str(self.root), e['id'], sha)
         self.register_pr(e, sha)
         dw_preview.register_preview(str(self.root), e['id'], 1, None, None, None, None)
         (self.project / 'resultado.txt').write_text('main\n')
@@ -1469,6 +1495,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         # nada), así que el registro exige la excepción declarada; el candado
         # de este test (el --candados-ok de mergear) queda intacto.
         dw_entrega.deliver(str(self.root), e['id'], sha, e['directory'])
+        worktree_fixture.revisar_ok(str(self.root), e['id'], sha)
         self.register_pr(e, sha, sin_rojo='el PR solo debilita un test sin tocar producción; lo cubre --candados-ok')
         dw_preview.register_preview(str(self.root), e['id'], 1, None, None, None, None)
         merges = []
@@ -1995,6 +2022,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         # Un solo PR: su head es la línea y contiene ambas entregas.
         head = self.git('rev-parse', 'pm/repost')
         for e in (e1, e2):
+            worktree_fixture.revisar_ok(str(self.root), e['id'], head)
             self.register_pr(e, head, branch='pm/repost', linea=True)
             dw_preview.register_preview(str(self.root), e['id'], 1, None, None, None, None)
         # Dueño 2026-11-16: el PR de la línea entra por mergear, como todo lo demás (gh pr merge

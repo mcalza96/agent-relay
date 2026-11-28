@@ -157,6 +157,29 @@ def registrar_pms(root, *pms):
     (Path(root)/'.pm-sessions.json').write_text(json.dumps({pm: {'id': f'ses_fixture_{pm}'} for pm in pms}))
 
 
+def revisar_ok(root, pedido, commit=None):
+    """Deja `revision` ok vigente en el recibo de una entrega de fixture.
+
+    MOTOR-REVISAR: los flujos de merge/aprobar dan por hecha la revisión del PM.
+    Escribe el mismo campo que `dw.revision.revisar`, sin identidad ni merge,
+    sobre el commit entregado del recibo (o el que pase el llamador).
+    """
+    from dw import nucleo as dw_nucleo
+    ruta = dw_nucleo.receipt(str(root), pedido)
+    datos = json.loads(ruta.read_text(encoding='utf-8'))
+    sha = datos.get('commit') or commit or datos.get('pr_head')
+    if not sha:
+        raise ValueError(f'{pedido}: el recibo del fixture no tiene commit; no se puede revisar')
+    if not datos.get('commit'):
+        datos['commit'] = sha
+    # Fecha fija: los fixtures comparan recibos byte a byte; un reloj vivo
+    # haría que dos entregas del mismo pedido difieran solo por este campo.
+    datos['revision'] = {'veredicto': 'ok', 'commit': sha, 'por': 'PM-fixture',
+                         'motivo': '', 'fecha': '2026-01-01T00:00:00+00:00'}
+    ruta.write_text(json.dumps(datos), encoding='utf-8')
+    return datos
+
+
 # --- TESTS-TRINQUETE: marcador único, reloj simulado y duración por test. ---
 # El fixture común de arriba (plantilla creada una vez y clonada) se reusa tal
 # cual: aquí solo se agregan las herramientas que el test debe usar en vez de
