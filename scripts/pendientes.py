@@ -46,6 +46,37 @@ def _corte(estado: dict, today: datetime.datetime) -> datetime.datetime:
     return today
 
 
+def firmas_pendientes(root: str, today: datetime.datetime, umbral: float | None = None,
+                      abiertas: list | None = None) -> list[dict]:
+    """PRs registradas quietas más del umbral: única fuente para el aviso y `estado`.
+
+    Cada fila trae `pid`, `path`, `datos`, `ticket`, `minutos`, `texto`,
+    `etiqueta` y `mergeada`. No envía ni escribe: solo lee recibos y consulta el
+    estado de cada PR una vez por pasada (mismo caché que `_aviso_pr`).
+    """
+    umbral = umbrales.leer(root)["po_espera_min"] if umbral is None else umbral
+    abiertas = _entregas_abiertas(root) if abiertas is None else abiertas
+    ahora = today.timestamp()
+    mergeadas: dict = {}  # una sola consulta gh por PR durante la pasada
+    from dw.pr_mergeada import _propuesta_mergeada  # import diferido: comparte caché
+    filas: list[dict] = []
+    for pid, path, datos, _pm, ticket in abiertas:
+        if "pr" not in datos:
+            continue
+        try:
+            quieto = (ahora - os.path.getmtime(path)) / umbrales.SEG_POR_MIN
+        except OSError:
+            continue
+        if quieto <= umbral:
+            continue
+        ya_mergeada = _propuesta_mergeada(root, pid, datos, ticket, mergeadas) is not None
+        texto, etiqueta = _aviso_pr(root, pid, datos, ticket, quieto, mergeadas)
+        filas.append({"pid": pid, "path": path, "datos": datos, "ticket": ticket,
+                      "minutos": quieto, "texto": texto, "etiqueta": etiqueta,
+                      "mergeada": ya_mergeada})
+    return filas
+
+
 def oportunidades_items(root: str, gestion: str, today: datetime.datetime,
                         filas: list, previo: dict | None = None,
                         lanz: list[dict] | None = None,
@@ -86,17 +117,8 @@ def oportunidades_items(root: str, gestion: str, today: datetime.datetime,
                           f"Accion: declara sus archivos en epic-*/tickets/{t}.md o muevelo a dropped: "
                           f"{_orden_drop(gestion, t)}", t))
 
-    ahora = today.timestamp()
-    mergeadas: dict = {}  # una sola consulta gh por PR durante la pasada
-    for pid, path, datos, _pm, ticket in abiertas:
-        if "pr" not in datos:
-            continue
-        try:
-            quieto = (ahora - os.path.getmtime(path)) / umbrales.SEG_POR_MIN
-        except OSError:
-            continue
-        if quieto <= umbral_espera: continue
-        items.append(_aviso_pr(root, pid, datos, ticket, quieto, mergeadas))
+    for firma in firmas_pendientes(root, today, umbral=umbral_espera, abiertas=abiertas):
+        items.append((firma["texto"], firma["etiqueta"]))
 
     vistos = estado.get("vigilancia")
     if isinstance(vistos, dict):
