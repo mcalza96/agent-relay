@@ -46,6 +46,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 
+
 def _clase_resultado():
     """TextTestResult que acumula casos para JUnit. Perezoso: importar el adapter
     (lo hace `dw.gate` para la selección) no carga unittest, y `gestion.en_suite()`
@@ -176,11 +177,18 @@ def _suite(resto: list) -> tuple:
 def _correr(argv: list, suite=None) -> int:
     parser = argparse.ArgumentParser(prog="python_unittest correr")
     parser.add_argument("--junit", required=True, help="ruta del XML a escribir")
+    parser.add_argument("--workers", default="1",
+                        help="N de intérpretes: entero >= 1 o `auto` (núcleo de carga)")
     parser.add_argument("resto", nargs=argparse.REMAINDER)
     args = parser.parse_args(argv)
     import unittest
     sys.path.insert(0, os.getcwd())  # igual que `python3 -m unittest`: el cwd es raíz de imports
     resto = args.resto[1:] if args.resto and args.resto[0] == "--" else args.resto
+    workers = _resolver_workers(args.workers)
+    if workers > 1 and suite is None:
+        # Los módulos (no los casos del proceso padre) se reparten en intérpretes
+        # nuevos. `--workers 1` conserva la corrida histórica, sin subprocess.
+        return _correr_paralelo(resto, args.junit, workers)
     suite, banderas = (suite, []) if suite is not None else _suite(resto)
     verbosidad = 2 if "-v" in banderas else (0 if "-q" in banderas else 1)
     resultado = unittest.TextTestRunner(stream=sys.stdout, verbosity=verbosidad, buffer=True,
@@ -189,6 +197,39 @@ def _correr(argv: list, suite=None) -> int:
     if resultado.testsRun == 0:
         return 5  # el mismo código que `python3 -m unittest` con suite vacía
     return 0 if resultado.wasSuccessful() else 1
+
+
+# El reparto y el JUnit son del núcleo (scripts/suite_paralela.py): el adapter
+# solo resuelve el N y delega el lanzamiento de intérpretes.
+def _ruta_nucleo() -> str:
+    raiz = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    return os.path.join(raiz, "scripts", "suite_paralela.py")
+
+
+def _resolver_workers(valor: str) -> int:
+    """`auto` lo decide el núcleo de carga; un entero, él mismo. Nunca < 1."""
+    if valor == "auto":
+        try:
+            hecho = subprocess.run([sys.executable, _ruta_nucleo(), "--auto"],
+                                   cwd=os.getcwd(), capture_output=True, text=True, timeout=15)
+            numero = int(hecho.stdout.strip())
+        except (OSError, ValueError, subprocess.SubprocessError):
+            numero = min(4, os.cpu_count() or 1)
+    else:
+        try:
+            numero = int(valor)
+        except (TypeError, ValueError):
+            numero = 1
+    # Un gate anidado ya corre en un intérprete hijo: no re-arranca N.
+    if ("dw-paralelo-activo" in os.environ.get("PATH", "").split(os.pathsep)
+            or os.environ.get("DW_PARALELO_ACTIVO") == "1"):
+        return 1
+    return max(1, numero)
+
+
+def _correr_paralelo(resto: list, junit: str, n: int) -> int:
+    return subprocess.run([sys.executable, _ruta_nucleo(), "--junit", junit,
+                           "--workers", str(n), "--", *resto], cwd=os.getcwd()).returncode
 
 
 def _junit_de_config(raiz: str) -> str | None:
@@ -476,10 +517,11 @@ def _afectados(argv: list) -> int:
     return _correr(["--junit", args.junit, "--", *rutas])
 
 
+
 def _main(argv=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     if not argv:
-        print("uso: python_unittest.py correr --junit RUTA -- discover -s DIR | "
+        print("uso: python_unittest.py correr --junit RUTA [--workers 1|3|auto] -- discover -s DIR | "
               "afectados --junit RUTA | rojo {tests}", file=sys.stderr)
         return 2
     modo, resto = argv[0], argv[1:]
