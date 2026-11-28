@@ -20,6 +20,7 @@ from unittest.mock import patch
 from dw import cierre as dw_cierre, gate as dw_gate  # noqa: E402
 import dev_worktree as dw  # noqa: E402
 import repo_base  # noqa: E402
+from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 
 TEST_QUE_DETECTA = "import unittest, src\nclass T(unittest.TestCase):\n    def test_f(self): self.assertEqual(src.f(), 2)\n"
 TEST_TAUTOLOGICO = "import unittest, src\nclass T(unittest.TestCase):\n    def test_f(self): self.assertEqual(src.f(), src.f())\n"
@@ -296,7 +297,7 @@ class FlagsCitadosExistenEnArgparseTest(unittest.TestCase):
 
     def test_toda_flag_citada_en_un_error_existe_en_argparse(self):
         raiz = Path(__file__).resolve().parent.parent
-        fuentes = sorted((raiz / "dw").glob("*.py")) + [raiz / "dev_worktree.py"]
+        fuentes = sorted((raiz / "dw").glob("*.py")) + [script("dev_worktree")]
         self.assertTrue(all(r.is_file() for r in fuentes), [str(r) for r in fuentes])
         definidos, citados = set(), {}
         for ruta in fuentes:

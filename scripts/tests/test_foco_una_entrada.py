@@ -24,6 +24,7 @@ sys.path.insert(0, SCRIPTS)
 
 import tests  # noqa: F401, E402 -- aísla la gestión de la máquina en los tests
 import relay  # noqa: E402
+from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 
 
 def modulo_repo(nombre, ruta, alias):
@@ -54,7 +55,7 @@ PROYECTO = """# Objetivo del proyecto
 
 class FocoUnaEntradaTest(unittest.TestCase):
     def test_deteccion_del_modulo_no_exige_hook(self):
-        texto = fuente(os.path.join(SCRIPTS, "relay.py"))
+        texto = fuente(str(script("relay")))
         arbol = ast.parse(texto)
         fn = next(n for n in ast.walk(arbol)
                   if isinstance(n, ast.FunctionDef) and n.name == "_modulo_anclas")

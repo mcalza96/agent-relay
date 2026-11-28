@@ -70,8 +70,9 @@ from dw import cierre as dw_cierre  # noqa: E402
 
 sys.path.insert(0, os.path.join(HERE, "../../adapters/opencode"))
 import importlib.util  # noqa: E402
+from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 # P10: el reap que se prueba es el del nucleo; el adapter solo es un stub.
-_spec_wake = importlib.util.spec_from_file_location("wake_nucleo_cli", os.path.join(HERE, "..", "wake.py"))
+_spec_wake = importlib.util.spec_from_file_location("wake_nucleo_cli", str(script("wake")))
 wake = importlib.util.module_from_spec(_spec_wake)
 sys.modules["wake_nucleo_cli"] = wake
 _spec_wake.loader.exec_module(wake)
