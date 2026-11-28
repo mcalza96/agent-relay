@@ -34,7 +34,7 @@ lines of work; `references/focus-log.md`).
 - `dropped` abandons a ticket without delivery: it is final like `closed`, is reached from `pending`,
   `in progress`, `deferred` or `reported`, and requires `--nota` with the reason. Rows that say
   `superseded` or `descartado` are corrected by hand to `dropped`.
-- `closed` se deriva de TRES fuentes que se suman: recibo integrado en `origin/main`, trailer `Cierra: <TICKET>` en main, o PR mergeada a main con `<TICKET>:` / `<TICKET> ` en el título (solo la última parte de `(parte k/n)` y con su merge commit en `origin/main`); sin forja rigen las dos primeras.
+- `closed` se deriva de TRES fuentes que se suman: recibo integrado en `origin/main`, trailer `Cierra: <TICKET>` en main, o PR mergeada a main con `<TICKET>:` / `<TICKET> ` en el título (con su merge commit en `origin/main`); con `## Partes` declarando n ≥ 2 el título cierra solo con `(parte n/n)` del mismo n, y sin forja rigen las dos primeras.
 - Only the PM writes `closed`, `closed (with notes)`, `returned`, `deferred`, or `dropped`. Excepción
   (dueño 2026-11-11): el barrido escribe `closed (auto: <sha8> en origin/main <fecha>)` en la fila
   `reported` cuyo commit entregado ya es ancestro de `origin/main`; el retiro de worktree/rama
@@ -136,8 +136,8 @@ El dev entrega el SHA y reporte en su worktree; no hace push, abre PR ni integra
 El recibo `.delivery` no cambia el estado a closed *escrito*: `status.estado_derivado` lo lee y
 el tablero sale `closed` cuando la entrega está en `origin/main`, sin `status.py marcar`.
 Solo `deferred`, `dropped` (con nota) y `returned` se escriben a mano en la celda; los tickets
-con partes las declaran en `## Partes` y la parte siguiente se vuelve lanzable cuando la anterior
-está en main y sus dependencias están cerradas.
+con partes las declaran en `## Partes`; una enmienda que parte el trabajo declara `## Partes` antes de registrar la PR, porque con n ≥ 2 el título cierra solo con `(parte n/n)`.
+La parte siguiente se vuelve lanzable cuando la anterior está en main y sus dependencias están cerradas.
 
 ### PM: verificación, push de rama y PR (pedidos sin línea)
 

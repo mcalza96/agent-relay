@@ -5,7 +5,7 @@ Tercera fuente de `closed`, además de los recibos y del trailer `Cierra:`.
 Este módulo no conoce la forja: recibe una lista de PRs ya consultada por un
 puerto inyectado (`con_forja` para un ámbito, `instalar` para el adapter).
 Sin puerto, sin red o con fallo, no cierra nada y no lanza excepción: queda la
-regla de siempre. Una lectura por repo y pasada, con TTL corto en `.sesiones/`.
+regla de siempre. Una lectura por repo y por ticket y pasada, con TTL corto en `.sesiones/`.
 """
 from __future__ import annotations
 
@@ -95,8 +95,23 @@ def _sha(pr):
     return sha if isinstance(sha, str) and SHA_RE.fullmatch(sha) else None
 
 
-def _ultima_parte(titulo):
+def _partes(gr, ticket, ambito):
+    """Partes declaradas del ticket: una lectura por ticket, memo de la pasada."""
+    import status  # perezoso: reusa el lector único de `## Partes`
+    if ambito is None:
+        return status.partes(gr, ticket)
+    memo = ambito.__dict__.setdefault("cierres_partes", {})
+    clave = (os.path.realpath(gr), ticket)
+    if clave not in memo:
+        memo[clave] = status.partes(gr, ticket)
+    return memo[clave]
+
+
+def _cierra_titulo(titulo, declaradas):
+    """Con n ≥ 2 declaradas cierra solo `(parte n/n)`; si no, rige la regla de hoy."""
     m = PARTE_RE.search(titulo)
+    if declaradas >= 2:
+        return bool(m) and int(m.group(1)) == declaradas and int(m.group(2)) == declaradas
     return not m or int(m.group(1)) >= int(m.group(2))
 
 
@@ -108,6 +123,7 @@ def ganador(ticket, gr, ambito=None, consultar=None):
     repo = cierra_trailer.repo_de(gr)
     if not repo:
         return None
+    declaradas = len(_partes(gr, ticket, ambito))
     # Coincidencia exacta del ID: `MOTOR-XY` no cierra `MOTOR-X`.
     id_re = re.compile(re.escape(ticket) + r"(?=:|\s)")
     for pr in _prs(gr, repo, puesto, ambito):
@@ -115,7 +131,7 @@ def ganador(ticket, gr, ambito=None, consultar=None):
             continue
         titulo, sha = pr.get("title"), _sha(pr)
         if (not isinstance(titulo, str) or not id_re.match(titulo)
-                or not _ultima_parte(titulo) or not sha):
+                or not _cierra_titulo(titulo, declaradas) or not sha):
             continue
         import status  # perezoso: reusa el conjunto de `origin/main` de la pasada
         if status._sha_en_main(sha, repo):
