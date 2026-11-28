@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import importlib
 import importlib.util
-import os
 import pkgutil
 import sys
 
@@ -118,7 +117,12 @@ def main(argv: list[str]) -> int:
     if len(argv) != 1:
         print("uso: motor.py <buzon>", file=sys.stderr)
         return 2
-    root = os.path.abspath(argv[0])
+    try:
+        import gestion
+        root = gestion.buzon(argv[0])
+    except ValueError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
     consumidor.correr("motor", root, lambda: avanzar(root),
                       relanzar=lambda: despertar(root))
     return 0

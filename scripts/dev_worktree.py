@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import sys  # guarda __main__: sys.exit
+import gestion as _gestion
 from dw import cierre as _cierre
 from dw import entrega as _entrega
 from dw import aprobaciones as _aprobaciones
@@ -149,6 +150,12 @@ def main(argv: list[str] | None = None) -> int:
     if len(argv) >= 4 and argv[0] == "revisar" and argv[3] in ("ok", "devuelve"):
         argv = ["revisar", argv[2], argv[3], "--root", argv[1], *argv[4:]]
     args = ap.parse_args(argv)
+    if getattr(args, "root", None):  # entrada única: la raíz del buzón se resuelve al parsear
+        try:
+            _gestion.buzon(args.root)  # valida; conserva la ruta que entregó el CLI
+        except ValueError as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 2
     # ROLES-CONFIG: `--sin-rojo` y `--candados-ok` son del dueño. Cada uno exige
     # una decisión registrada que lo cite; sin permiso declarado rige el
     # comportamiento histórico (proyectos sin migrar).

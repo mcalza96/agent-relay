@@ -223,6 +223,49 @@ def _es_repo(raiz: str) -> bool:
     return os.path.isdir(gitdir) or os.path.isfile(gitdir)
 
 
+# BUZON-ANIDADO-TRAS-MERGE: una sola definición de qué es un buzón. La usa
+# todo lo que persiste o consume una raíz de buzón; ningún llamador fabrica
+# `<buzón>/inbox` ni decide por su cuenta qué hacer con una ruta relativa.
+def es_gestion(ruta: str) -> bool:
+    """¿`ruta` es una carpeta de gestión, no un buzón? Usa las marcas de `raiz_gestion`."""
+    r = os.path.realpath(ruta)
+    if not os.path.isdir(r) or os.path.basename(r) == "inbox":
+        return False
+    return (os.path.isdir(os.path.join(r, "inbox"))
+            or os.path.isfile(os.path.join(r, ".scrum.toml"))
+            or _es_repo(r)
+            or (_from_env() is not None and os.path.realpath(raiz_gestion(r)) == r))
+
+
+def _bajo_buzon(r: str) -> bool:
+    """¿Algún ancestro de `r` es un buzón? Aunque el ancestro no exista."""
+    padre = os.path.dirname(r)
+    while padre != os.path.dirname(padre):
+        if os.path.basename(padre) == "inbox":
+            return True
+        padre = os.path.dirname(padre)
+    return False
+
+
+def buzon(ruta: str) -> str:
+    """Raíz del buzón resuelta una sola vez: realpath o ValueError.
+
+    Una gestión o un repo derivan `inbox_root`; cualquier otra ruta es el
+    buzón que se nombra. La relativa se resuelve contra este cwd, una vez.
+    Nunca crea directorios y rechaza lo que ya esté bajo un buzón.
+    """
+    if not isinstance(ruta, str) or not ruta.strip():
+        raise ValueError(f"ruta de buzón inválida: {ruta!r}")
+    r = os.path.realpath(os.path.abspath(ruta))
+    if _bajo_buzon(r):
+        raise ValueError(f"{ruta} está bajo un buzón: usa la raíz del buzón")
+    if es_gestion(r) or _es_repo(r):
+        r = os.path.realpath(inbox_root(r))
+        if _bajo_buzon(r):
+            raise ValueError(f"{ruta} está bajo un buzón: usa la raíz del buzón")
+    return r
+
+
 def _corre_git(raiz: str, *args: str) -> tuple[int, str, str]:
     """(código, stdout, stderr) de `git -C raiz ...`; errores de proceso como fallo."""
     try:

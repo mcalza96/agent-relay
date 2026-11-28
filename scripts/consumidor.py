@@ -25,6 +25,23 @@ def raiz_absoluta(raiz):
     return absoluta if os.path.isabs(raiz) else os.path.realpath(absoluta)
 
 
+def _raiz_validada(raiz):
+    """BUZON-ANIDADO-TRAS-MERGE: la raíz del evento pasa por la primitiva.
+
+    `raiz_absoluta` sigue siendo la regla del drenador (`<gestión>/.sesiones`);
+    `gestion.buzon` decide si la raíz es un buzón y rechaza la anidada.
+    """
+    abs_raiz = raiz_absoluta(raiz)
+    if abs_raiz is None:
+        return None
+    import gestion
+    try:
+        gestion.buzon(abs_raiz)  # valida; el argv conserva el nombre que entregó el llamador
+        return abs_raiz
+    except ValueError:
+        return None
+
+
 def _crear_hoja(path):
     """Crea solo la hoja si su padre existe; nunca fabrica ancestros."""
     if os.path.isdir(os.path.dirname(path)):
@@ -182,7 +199,7 @@ def candado(raiz, nombre, *, ruta_candado=None, mensaje=None):
 def asegurar(nombre, raiz, argv, *, log=None, env=None, popen=None, ruta_candado=None,
              ahora=None, es_vivo=pid_vivo, matar=_matar):
     """El evento: sube la generación y lanza salvo que haya un dueño vigente."""
-    abs_raiz = raiz_absoluta(raiz)
+    abs_raiz = _raiz_validada(raiz)
     if abs_raiz is None:
         print(f"consumidor {nombre}: raíz inválida {raiz}", file=sys.stderr)
         return
@@ -194,7 +211,7 @@ def asegurar(nombre, raiz, argv, *, log=None, env=None, popen=None, ruta_candado
     if nombre != "despertar":  # DESPERTAR-PENDIENTE: el evento retoma, best-effort
         with contextlib.suppress(Exception, SystemExit):
             import despertar
-            despertar.retomar_pendientes(despertar.raiz_buzon(raiz))
+            despertar.retomar_pendientes(raiz)  # ya validada por la primitiva
     ahora = time.time() if ahora is None else ahora
     decision, causa, _ = _relevo(raiz, nombre, ahora=ahora, es_vivo=es_vivo,
                                  matar=matar, ruta_candado=ruta_candado)
@@ -216,7 +233,7 @@ def asegurar(nombre, raiz, argv, *, log=None, env=None, popen=None, ruta_candado
 def correr(nombre, raiz, trabajar, *, relanzar, tope=TOPE, ruta_candado=None,
            log=None, soltar=None, ocupado=None):
     """Trabaja bajo el flock, SUELTA y recién después relee la generación."""
-    raiz = raiz_absoluta(raiz)
+    raiz = _raiz_validada(raiz)
     if raiz is None:
         return None
     log = log or ruta(raiz, nombre, "log")
