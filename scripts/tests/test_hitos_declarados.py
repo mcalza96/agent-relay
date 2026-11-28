@@ -4,6 +4,7 @@
 Un ticket espera condiciones declaradas en la celda de `depende:`; el único
 punto de evaluación sigue siendo `lanzables`. Sin reloj ni proceso nuevo.
 """
+import datetime
 import json
 import os
 import sys
@@ -16,6 +17,7 @@ sys.path.insert(0, os.path.join(HERE, ".."))
 import consumidor  # noqa: E402
 import inbox  # noqa: E402
 import lanzables  # noqa: E402
+import linea_roja  # noqa: E402
 import proyectos  # noqa: E402
 import relay  # noqa: E402
 
@@ -126,18 +128,30 @@ class CondicionesTest(Base):
     def test_linea_verde_con_la_consulta_de_linea_roja(self):
         self.filas([self.fila("QQ-A", dep="espera: linea-verde:l-b")])
         self.ticket("QQ-A")
-        with mock.patch.object(lanzables, "_linea_roja", return_value={"fallos": ["x"]}):
+        with mock.patch.object(linea_roja, "linea_roja", return_value="línea l-b roja"):
             self.assertEqual(self.motivo("QQ-A"), "espera: linea-verde:l-b")
-        with mock.patch.object(lanzables, "_linea_roja", return_value=None):
+        with mock.patch.object(linea_roja, "linea_roja", return_value=None):
             self.assertIsNone(self.motivo("QQ-A"))
 
     def test_hora_con_la_proxima_pasada_del_lanzador(self):
         self.filas([self.fila("QQ-A", dep="espera: hora:11:30")])
         self.ticket("QQ-A")
-        with mock.patch.object(lanzables, "_hora_local", return_value="11:00"):
+        with mock.patch.object(lanzables, "_hora_local",
+                               return_value=datetime.datetime(2026, 11, 28, 11, 0)):
             self.assertEqual(self.motivo("QQ-A"), "espera: hora:11:30")
-        with mock.patch.object(lanzables, "_hora_local", return_value="11:30"):
+        with mock.patch.object(lanzables, "_hora_local",
+                               return_value=datetime.datetime(2026, 11, 28, 11, 30)):
             self.assertIsNone(self.motivo("QQ-A"))
+
+    def test_hora_se_ancla_al_dia_y_tras_medianoche_vuelve_a_pendiente(self):
+        self.filas([self.fila("QQ-A", dep="espera: hora:23:00")])
+        self.ticket("QQ-A")
+        with mock.patch.object(lanzables, "_hora_local",
+                               return_value=datetime.datetime(2026, 11, 28, 23, 0)):
+            self.assertIsNone(self.motivo("QQ-A"))
+        with mock.patch.object(lanzables, "_hora_local",
+                               return_value=datetime.datetime(2026, 11, 29, 0, 30)):
+            self.assertEqual(self.motivo("QQ-A"), "espera: hora:23:00")
 
     def test_lanzador_pide_el_aviso_y_la_reevaluacion_no_lo_duplica(self):
         self.filas([self.fila("QQ-A", dep="espera: decision:M-123; "
