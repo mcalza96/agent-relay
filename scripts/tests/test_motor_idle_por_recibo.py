@@ -129,7 +129,10 @@ class MotorIdlePorReciboTest(unittest.TestCase):
 
     def test_ocupada_con_recibo_sobre_el_commit_se_detiene_y_pasa(self):
         self.recibo()
-        dw_nucleo._idle(self.root, self.entry, "db")
+        try:
+            dw_nucleo._idle(self.root, self.entry, "db")
+        except ValueError as exc:
+            self.fail(f"sin detener al dev con recibo entregado: {exc}")
         self.assertEqual(self.interrupciones, ["ses_x"])
         self.assertEqual(self.estados["ses_x"], "inactiva")
 
@@ -137,11 +140,17 @@ class MotorIdlePorReciboTest(unittest.TestCase):
         self.recibo()
         self.assertNotIn("ses_x", inbox.devs_procesados(self.root))
         self.puerto.desconocida = True
-        dw_nucleo._idle(self.root, self.entry, "db")
+        try:
+            dw_nucleo._idle(self.root, self.entry, "db")
+        except ValueError as exc:
+            self.fail(f"sin detener al dev con recibo entregado: {exc}")
 
         self.puerto.desconocida = False
         self.puerto.no_observable = True
-        dw_nucleo._idle(self.root, self.entry, "db")
+        try:
+            dw_nucleo._idle(self.root, self.entry, "db")
+        except ValueError as exc:
+            self.fail(f"sin detener al dev con recibo entregado: {exc}")
         self.assertEqual(self.interrupciones, [])
 
     def avanzar_worktree(self):
