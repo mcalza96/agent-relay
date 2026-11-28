@@ -8,7 +8,7 @@ import os
 import re
 import subprocess
 from urllib.parse import quote
-from . import integrable
+from . import integrable, nucleo
 from .nucleo import FINAL, MARKER, _ancestor, _binding, _clean, _commit, _entry, _gitdir, _idle, _estado, _line_path, _main_fresco, _traer_main, git, line, metadata, receipt, recibos as leer_recibos
 from .transicion import escribir_estado, transicionar
 
@@ -119,7 +119,7 @@ def _estado_fila(entry: dict) -> str:
     if len(filas) != 1:
         return ""
     celda = filas[0][2][3].strip()
-    return status.estado_de(celda) or (celda.split()[0] if celda.startswith("superseded") else "")
+    return status.estado_de(celda) or (w if (w := celda.split()[0]) in nucleo.SIN_ENTREGA else "")
 
 
 def _corrige_devuelto(entry: dict) -> bool:
@@ -129,7 +129,7 @@ def _corrige_devuelto(entry: dict) -> bool:
 
 def terminal_ticket(entry: dict) -> bool:
     """La verdad del ticket manda: una fila terminal nunca se integra sola."""
-    return _estado_fila(entry) in ("closed", "dropped", "superseded")
+    return _estado_fila(entry) in nucleo.FINAL
 
 
 def _on_line(ln: dict) -> str:
