@@ -23,6 +23,7 @@ import re
 import sys
 
 import gestion
+import harness as puerto  # CIERRE: el puerto es la única fuente de la ruta de adapters
 from dw import contrato
 
 PO_POR_DEFECTO = "PO"
@@ -38,16 +39,12 @@ ACCIONES = frozenset({
     "aprobar:tecnica", "aprobar:po", "mergear", "cerrar",
     "asignar", "sin-rojo", "candados-ok",
 })
-# Un harness es conocido si su puerto existe en el directorio de adapters: la
-# lista la descubre el filesystem, no un literal que haya que editar. Sin
-# puertos instalados no se valida (comportamiento histórico).
-_ADAPTERS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "adapters")
-try:
-    HARNESS_CONOCIDOS = frozenset(
-        nombre for nombre in os.listdir(_ADAPTERS)
-        if os.path.isfile(os.path.join(_ADAPTERS, nombre, "wake.py")))
-except OSError:
-    HARNESS_CONOCIDOS = frozenset()
+# CIERRE: un harness se declara con harness.py; lo descubre el puerto, no wake.py.
+def harnesses_conocidos(dir_adapters=None) -> frozenset[str]:
+    return frozenset(puerto.adaptadores(dir_adapters or puerto._dir_adapters()))
+
+
+HARNESS_CONOCIDOS = harnesses_conocidos()
 
 _ROLES_BASE = {"po": PO_POR_DEFECTO, "tecnica": TECNICA_POR_DEFECTO}
 

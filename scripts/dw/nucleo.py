@@ -13,6 +13,8 @@ import subprocess
 import sys
 import time
 
+import harness as puerto  # CIERRE: única fuente de la ruta de adapters
+
 
 NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
@@ -445,7 +447,7 @@ def _reporte(entry: dict) -> Path | None:
     return tk.parent.parent / "reports" / tk.name if tk is not None else None
 
 
-ADAPTERS = Path(__file__).resolve().parents[2] / "adapters"
+ADAPTERS = Path(puerto._dir_adapters())
 
 
 def es_de_adapter(ruta: str) -> bool:

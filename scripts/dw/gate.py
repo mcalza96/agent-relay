@@ -350,7 +350,8 @@ def _conteo_con_fallos(conteo: dict | None) -> bool:
 # no aquí. Se re-exporta para los llamadores del núcleo; el núcleo ya no trae
 # `ast` ni el descubrimiento, y el módulo baja neto (~130 líneas menos).
 import importlib.util as _ilu
-_ADAPTER = Path(__file__).resolve().parents[2] / "adapters" / "gate" / _contrato.ADAPTER
+import harness as puerto  # CIERRE: única fuente de la ruta de adapters
+_ADAPTER = Path(puerto._dir_adapters(), "gate", _contrato.ADAPTER)
 _seleccion = None
 if _ADAPTER.is_file():  # DIST-BIN: el relay.pyz no trae adapters/ al lado de scripts/
     _esp = _ilu.spec_from_file_location("gate_adapter", _ADAPTER)

@@ -103,9 +103,7 @@ def _dev_recibo(root: str, pid: str):
 def _dev_lector_puerto(nombre: str, root: str):
     """El adapter del harness por el puerto (el nombre viene de los datos)."""
     import harness as puerto
-    base = os.path.normpath(os.path.join(os.path.dirname(
-        os.path.abspath(__file__)), "..", "adapters"))
-    return puerto.cargar(base, nombre).crear(root)
+    return puerto.cargar(puerto._dir_adapters(), nombre).crear(root)
 
 
 def _dev_fila(pedido: dict, detalle: dict, resultado: str) -> dict:

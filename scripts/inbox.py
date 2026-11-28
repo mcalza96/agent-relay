@@ -436,10 +436,8 @@ def plain(name: str) -> str:
 
 
 # --- Puerto de harness: el núcleo descubre los adapters por los datos del
-# directorio, nunca por un nombre escrito aquí. Ante error de un puerto se
-# sigue con los demás (el diagnóstico nunca rompe el buzón por un harness).
-_ADAPTERS = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                                          "..", "adapters"))
+# directorio que conoce el puerto, nunca por un nombre escrito aquí. Ante error
+# de un puerto se sigue con los demás (el diagnóstico nunca rompe el buzón).
 _PUERTOS: list | None = None
 
 
@@ -447,10 +445,11 @@ def _puertos() -> list:
     global _PUERTOS
     if _PUERTOS is None:
         import harness as puerto
+        base = puerto._dir_adapters()
         cargados = []
-        for nombre in puerto.registrados(_ADAPTERS):
+        for nombre in puerto.registrados(base):
             try:
-                cargados.append(puerto.cargar(_ADAPTERS, nombre))
+                cargados.append(puerto.cargar(base, nombre))
             except Exception:
                 continue
         _PUERTOS = cargados
@@ -694,7 +693,7 @@ def lanzar(root: str, pm: str, ticket: str, prompt: str, sender: str | None = No
         raise ValueError(f"prompt not found: {prompt}")
     if harness is not None:  # misma regla del despacho: ruta o nombre sin adapter se rechazan al encolar
         import harness as _puerto
-        try: _puerto.cargar(os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "adapters")), harness)
+        try: _puerto.cargar(_puerto._dir_adapters(), harness)
         except (ValueError, LookupError) as exc: raise ValueError(f"harness invalido {harness!r}: usa el nombre de un adapter registrado o nada para el del servicio ({exc})") from exc
     # Solo <buzón>/.lanzar/ se observa: en otra carpeta el pedido queda varado sin error (2026-11-04).
     # Una gestión o un repo derivan inbox_root; la primitiva decide cuál es el buzón.

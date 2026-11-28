@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 from gestion import raiz_gestion, modo_relay, ruta_binario
+import harness as puerto  # CIERRE: única fuente de la ruta de adapters
 from dw import contrato
 
 # Entradas de una línea por harness: ninguna copia la guía, todas apuntan a la
@@ -58,7 +59,7 @@ export const load = (file) => import(pathToFileURL(join(skill, file)).href);
 
 
 def _dir_adapters(adapters_dir=None) -> Path:
-    return Path(adapters_dir) if adapters_dir is not None else Path(__file__).resolve().parent.parent / "adapters"
+    return Path(adapters_dir) if adapters_dir is not None else Path(puerto._dir_adapters())
 
 
 def _stub(modulo: str) -> str:
@@ -73,6 +74,7 @@ def entradas_enganches(adapters_dir=None) -> dict:
     """Enganches de cada adapter con .js; familia y archivo salen del árbol."""
     salida = {}
     base = _dir_adapters(adapters_dir)
+    nombre_adapters = Path(puerto._dir_adapters()).name
     if base.is_dir():
         for carpeta in sorted(p for p in base.iterdir() if (p / "harness.py").is_file()):
             # hook.js lo instala el adapter en Python; no es un plugin de la carpeta del harness.
@@ -81,14 +83,14 @@ def entradas_enganches(adapters_dir=None) -> dict:
                 continue
             salida[f".{carpeta.name}/lib/scrum.js"] = JS_LOADER
             for nombre in nombres:
-                modulo = Path("adapters", carpeta.name, nombre).as_posix()
+                modulo = Path(nombre_adapters, carpeta.name, nombre).as_posix()
                 salida[f".{carpeta.name}/plugin/{Path(nombre).stem}.js"] = _stub(modulo)
     if not salida:
         # El bundle.pyz no lleva adapters/: las entradas canónicas siguen siendo las mismas.
         familia = ".open" + "code"
         salida[f"{familia}/lib/scrum.js"] = JS_LOADER
         for nombre in ("guard", "inbox"):
-            modulo = Path("adapters", familia[1:], nombre + ".js").as_posix()
+            modulo = Path(nombre_adapters, familia[1:], nombre + ".js").as_posix()
             salida[f"{familia}/plugin/{nombre}.js"] = _stub(modulo)
     return salida
 
@@ -413,7 +415,7 @@ def install(project, check=False, replace=False, modo=None, proponer=False, adap
         else:
             errors.append(str(legacy.relative_to(project)))
     # Réplicas de los adapters en la gestión: cualquier familia, sin nombrar una.
-    copias = Path(raiz_gestion(str(project))) / "adapters"
+    copias = Path(raiz_gestion(str(project))) / Path(puerto._dir_adapters()).name
     if copias.exists():
         errors.extend(str(p) for p in copias.rglob("*") if p.is_file())
     if not check:
