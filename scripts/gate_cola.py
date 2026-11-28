@@ -533,13 +533,17 @@ def _ejecutar_entrega(pedido: dict) -> tuple:
         fallos = list(roja.get("fallos") or [])
         detalle = (f"árbol rojo conocido sobre {(gb or '?')[:12]}: "
                    + (", ".join(map(str, fallos)) or str(roja.get("detalle") or "rojo previo")))
+        mismo = destino != dw_gate.MAIN and tree == dw_gate.git(project, "rev-parse", f"{destino}^{{tree}}")  # LINEA-ROJA-BLOQUEA
         dw_gate._registrar_gate(project, {"inicio": _ahora_iso(),
             "proyecto": os.path.basename(os.path.abspath(project)),
             "ticket": pedido.get("ticket"), "pr": pedido.get("pr"), "sha": sha,
-            "tree": tree, "gate_base": gb, "etapa": "entrega", "resultado": ROJO_CACHE,
+            "tree": tree, "gate_base": gb, "etapa": "entrega", "resultado": "sin-cambios" if mismo else ROJO_CACHE,
             "fallos": fallos, "rojo_cache_de": roja.get("sha") or roja.get("tree"),
-            "motivo": detalle, "espera_s": pedido.get("espera_s", 0.0),
+            "motivo": ("sin cambios sobre línea roja: " if mismo else "") + detalle, "espera_s": pedido.get("espera_s", 0.0),
             "duracion_s": 0, "salida_por_hilo": True})
+        if mismo:
+            dw_entrega.completar(pedido["root"], pedido["request_id"], sha, rojo_heredado=fallos)
+            return "ok", "sin cambios sobre línea roja: " + detalle
         return ROJO_CACHE, detalle
     probado = (dw_gate.con_main(project, sha, destino) if destino != dw_gate.MAIN else dw_gate.con_main(project, sha))
     try:
