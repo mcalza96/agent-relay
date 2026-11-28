@@ -863,7 +863,7 @@ def drenar(gestiones: list[str], *, fondo: bool = True) -> list:
             relanzar=lambda: _despertar(gestiones[0]),
             ruta_candado=_ruta_drenador(gestiones[0]),
             log=os.path.join(_sesiones(gestiones[0]), "gate-drenador.log"),
-            soltar=candados.close, plazo=umbrales.gate_drenador_plazo_s)
+            soltar=candados.close)
         return hechos if corrido is None else corrido
 
 

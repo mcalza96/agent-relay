@@ -1,7 +1,8 @@
 """El evento despierta a su consumidor aunque llegue mientras trabaja.
 
-El arriendo (plazo duro) vive aquí: un dueño vivo y colgado se releva en el
-siguiente `asegurar`; los consumidores solo pasan su umbral.
+El arriendo (plazo duro) vive aquí y hoy solo lo usa el lanzador: un dueño vivo
+y colgado se releva en el siguiente `asegurar`. El drenador y el despertador no
+tienen plazo (su turno puede durar más que cualquier reloj).
 """
 from __future__ import annotations
 import contextlib, fcntl, json, os, subprocess, tempfile, time
@@ -110,19 +111,6 @@ def adquirir_plazo(nombre, raiz, *, avisar, tomar_flock=None, ahora=None, yo=Non
     return fin, guard
 
 
-@contextlib.contextmanager
-def con_plazo(nombre, raiz, segundos, *, ruta_candado=None, ahora=None):
-    """Arrienda el consumidor mientras dura el bloque; lo suelta al salir."""
-    ahora = time.time() if ahora is None else ahora
-    fin = ahora + segundos
-    with contextlib.suppress(OSError):
-        _escribir_plazo(ruta_plazo(raiz, nombre, ruta_candado), os.getpid(), ahora, fin)
-    try:
-        yield fin
-    finally:
-        borrar_plazo(raiz, nombre, os.getpid(), fin, ruta_candado=ruta_candado)
-
-
 def _numero(path, subir=0, fijar=None):
     try:  # flock corto: contador atómico y portable, sin mtime
         with os.fdopen(os.open(path, os.O_RDWR | os.O_CREAT, 0o644), "r+") as f:
@@ -204,7 +192,7 @@ def asegurar(nombre, raiz, argv, *, log=None, env=None, popen=None, ruta_candado
 
 
 def correr(nombre, raiz, trabajar, *, relanzar, tope=TOPE, ruta_candado=None,
-           log=None, soltar=None, ocupado=None, plazo=None, ahora=None):
+           log=None, soltar=None, ocupado=None):
     """Trabaja bajo el flock, SUELTA y recién después relee la generación."""
     log = log or ruta(raiz, nombre, "log")
     if soltar is None:
@@ -213,18 +201,9 @@ def correr(nombre, raiz, trabajar, *, relanzar, tope=TOPE, ruta_candado=None,
             _linea(log, ocupado or f"ocupado g={_numero(ruta(raiz, nombre, 'gen'))}")
             return None
         soltar = lambda: gestor.__exit__(None, None, None)
-    fin = None
-    if plazo:
-        ahora = time.time() if ahora is None else ahora
-        fin = ahora + plazo
-        with contextlib.suppress(OSError):
-            _escribir_plazo(ruta_plazo(raiz, nombre, ruta_candado), os.getpid(), ahora, fin)
     g0 = _numero(ruta(raiz, nombre, "gen")); _linea(log, f"tomó g={g0}")
     try: avance = trabajar()
-    finally:
-        soltar()
-        if fin is not None:
-            borrar_plazo(raiz, nombre, os.getpid(), fin, ruta_candado=ruta_candado)
+    finally: soltar()
     if avance is NO_CORRI: return None
     g1 = _numero(ruta(raiz, nombre, "gen"))
     sin_path = ruta(raiz, nombre, "sin")

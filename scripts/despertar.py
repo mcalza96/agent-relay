@@ -394,14 +394,12 @@ def despertar(root: str, buzon: str, crear=None) -> tuple[int, str | None]:
     para los dobles de los tests (igual que el `run` de cada driver).
     """
     t0 = costo_fondo.ahora_ms()
-    import consumidor  # ARRIENDO-EN-PRIMITIVA: el arriendo lo decide la primitiva
-    with consumidor.con_plazo("despertar", root, umbrales.despertar_plazo_s):
-        try:
-            return _despertar(root, buzon, t0, crear)
-        except Exception:
-            costo_fondo.anotar("despertar", root, t0, "error",
-                               buzon=inbox.plain(buzon))
-            raise
+    try:
+        return _despertar(root, buzon, t0, crear)
+    except Exception:
+        costo_fondo.anotar("despertar", root, t0, "error",
+                           buzon=inbox.plain(buzon))
+        raise
 
 
 def _despertar(root: str, buzon: str, t0: float, crear=None) -> tuple[int, str | None]:

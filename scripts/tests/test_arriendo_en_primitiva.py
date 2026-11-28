@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 """ARRIENDO-EN-PRIMITIVA: el plazo se decide en `consumidor`, una sola vez.
 
-Los tres consumidores (lanzador, drenador, despertador) pasan por la misma
-primitiva. Reloj, vida, corte y lanzamiento se inyectan: ni procesos ni dormidas.
+El plazo lo usa solo el lanzador (180 s). El drenador y el despertador no
+tienen plazo: su turno puede durar mas que eso (suites de 104 a 492 s) y un
+relevo por reloj mataria a un dueno sano. Reloj, vida, corte y lanzamiento se
+inyectan: ni procesos ni dormidas.
 """
 import contextlib
 import os
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -16,7 +19,9 @@ AQUI = Path(__file__).resolve().parent
 sys.path.insert(0, str(AQUI.parent))
 import consumidor  # noqa: E402
 import gestion  # noqa: E402
+import gate_cola  # noqa: E402
 import lanzar  # noqa: E402
+import umbrales  # noqa: E402
 
 
 class Base(unittest.TestCase):
@@ -46,8 +51,8 @@ class Base(unittest.TestCase):
 
 
 class Candados(Base):
-    def test_1_dueno_vivo_con_plazo_vencido_se_releva_en_los_tres(self):
-        for nombre, candado in self.consumidores():
+    def test_1_dueno_vivo_con_plazo_vencido_se_releva_en_el_lanzador(self):
+        for nombre, candado in self.consumidores()[:1]:
             with self.subTest(nombre=nombre):
                 Path(self.log).write_text("")
                 path = consumidor.ruta_plazo(self.raiz, nombre, candado)
@@ -86,6 +91,33 @@ class Candados(Base):
         self.assertFalse(os.path.exists(consumidor.ruta_plazo(root, "lanzar", candado)))
         self.pulso("lanzar", raiz=root, ruta_candado=candado, ahora=200.0)
         self.assertEqual(len(self.lanzados), 1)
+
+    def test_5_drenador_vivo_con_turno_largo_no_se_releva_ni_se_mata(self):
+        """Candado 3 de la enmienda 1: 200 s dentro del turno no vencen nada."""
+        gestion_dir = self.raiz
+        ses = os.path.join(gestion_dir, ".sesiones")
+        real = consumidor.correr
+        vistos = {}
+
+        def trabajar_largo():
+            with gate_cola._drenador(gestion_dir) as dueno:  # el flock, como el real
+                self.assertIsNotNone(dueno)
+                self.pulso("gate-drenador", raiz=ses, ahora=time.time() + 200.0,
+                           ruta_candado=gate_cola._ruta_drenador(gestion_dir))
+            vistos["listo"] = True
+            return consumidor.NO_CORRI
+
+        def espia(nombre, raiz, trabajar, **kw):
+            return real(nombre, raiz, trabajar_largo, **kw)
+
+        with mock.patch.object(gestion, "en_suite", return_value=False), \
+             mock.patch.object(consumidor, "correr", espia):
+            gate_cola.drenar([gestion_dir], fondo=True)
+        self.assertTrue(vistos.get("listo"))
+        self.assertEqual(self.lanzados, [])
+        self.assertEqual(self.muertos, [])
+        self.assertFalse(hasattr(umbrales, "gate_drenador_plazo_s"))
+        self.assertFalse(hasattr(umbrales, "despertar_plazo_s"))
 
     def test_4_el_arriendo_no_tiene_copia_en_los_consumidores(self):
         for nombre in ("lanzar.py", "gate_cola.py", "despertar.py", "tick_plazo.py"):
