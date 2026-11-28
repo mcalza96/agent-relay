@@ -166,6 +166,9 @@ POR_DEFECTO: dict[str, float] = _Umbrales({
     # ráfagas y por debajo obliga a `read` en ráfagas (informe §4 y rec. 4).
     "dp_aviso_max_mensajes": 10,
     "dp_aviso_max_chars": 8000,
+    # COMPACTAR-PM-ANTES (dueño 2026-11-27): contexto a partir del cual el
+    # despertar pide compactar el buzón de gestión antes de entregar el aviso.
+    "pm_compactar_tokens": 120_000,
     # ASISTENTE-DUENO (dueño 2026-11-23): `check` avisa al asistente cuando un
     # [al-dueño] lleva más de esto sin un [decisión-dueño] que cite su M-NNN.
     "al_dueno_min": 10,

@@ -56,6 +56,8 @@ class Falso(puerto.Harness):
         self._archivo: dict = {}
         self._guard_en: set = set()
         self._liberados: list = []
+        self._contextos: dict = {}
+        self._compactados: list = []
 
     # -- internas ---------------------------------------------------------
     def _sesion(self, sid: str) -> dict:
@@ -114,6 +116,17 @@ class Falso(puerto.Harness):
     def ultimo_turno(self, sid: str) -> dict:
         puerto.exigir(self._capacidades, puerto.HISTORIAL, "ultimo_turno")
         return dict(self._sesion(sid)["turno"])
+
+    # -- compactar --------------------------------------------------------
+    def contexto(self, sid: str) -> int | None:
+        puerto.exigir(self._capacidades, puerto.COMPACTAR, "contexto")
+        return self._contextos.get(sid)
+
+    def compactar(self, sid: str) -> bool:
+        puerto.exigir(self._capacidades, puerto.COMPACTAR, "compactar")
+        self._viva(sid)
+        self._compactados.append(sid)
+        return True
 
     # -- control de turno -------------------------------------------------
     def interrumpir(self, sid: str) -> bool:

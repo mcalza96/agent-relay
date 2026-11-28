@@ -347,6 +347,38 @@ def _debe_traer_ancla(h, root: str, buzon: str, sid: str, huella: str) -> bool:
     return compacto is True
 
 
+def _compactar_si_corresponde(h, root: str, buzon: str, sid: str, vista: dict) -> None:
+    """COMPACTAR-PM-ANTES: lo decide el núcleo, lo ejecuta el puerto y nunca impide despertar.
+
+    Un solo intento por despertar, solo para buzón de gestión y solo si el puerto
+    declara `COMPACTAR`. Ante fallo queda la línea en `.wakes.log` y el aviso sigue.
+    """
+    if vista.get("compactado"):
+        return
+    vista["compactado"] = True
+    if not (pm_sessions.managed(buzon)
+            and puerto.COMPACTAR in (getattr(h, "capacidades", None) or ())):
+        return
+    contexto, compactar = getattr(h, "contexto", None), getattr(h, "compactar", None)
+    if not (callable(contexto) and callable(compactar)):
+        return
+    try:
+        ctx = contexto(sid)
+    except Exception as e:
+        nucleo.registrar(root, buzon, f"compact-contexto-fallo {sid}: {e}")
+        return
+    if ctx is None or ctx <= umbrales.leer(root)["pm_compactar_tokens"]:
+        return
+    try:
+        if compactar(sid):
+            nucleo.registrar(root, buzon, f"compact {sid} {ctx}")
+            vista["forzar_ancla"] = True
+        else:
+            nucleo.registrar(root, buzon, f"compact-fallo {sid} {ctx}")
+    except Exception as e:
+        nucleo.registrar(root, buzon, f"compact-fallo {sid} {ctx}: {e}")
+
+
 # FONDO-SUB10: tope de lectura del log para decidir SIN arrancar el nucleo.
 # 128 KiB cubren ~1300 wakes (horas de actividad); si un anuncio cae antes del
 # corte la decision es "hay trabajo" y el nucleo lo descarta con el log completo
@@ -560,13 +592,15 @@ def _despertar(root: str, buzon: str, t0: float, crear=None) -> tuple[int, str |
                 return sid
 
             def _construir(ids):
+                _compactar_si_corresponde(h, root, buzon, vista["sid"], vista)
                 base = inbox.aviso_wake(root, buzon, vista["sid"])
                 vista["ids"] = base.ids
                 ancla = _texto_ancla(proyecto)
                 vista["huella"] = None
                 if (ancla and vista["sid"]
-                        and _debe_traer_ancla(h, root, buzon, vista["sid"],
-                                              _huella_ancla(ancla))):
+                        and (vista.get("forzar_ancla")
+                             or _debe_traer_ancla(h, root, buzon, vista["sid"],
+                                                  _huella_ancla(ancla)))):
                     vista["huella"] = _huella_ancla(ancla)
                     # D4: solo se calcula cuando el ancla va a entregarse
                     # (inicio de sesión, compactación o cambio de huella), no

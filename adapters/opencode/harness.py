@@ -48,6 +48,8 @@ MATRIZ[puerto.LIBERAR] = puerto.estado_verificado(
     puerto.FECHA_EVIDENCIA,
     "scripts/tests/test_mcp_huerfanos.py (opencode, dobles) + "
     "reporte MCP-HUERFANOS (runtime 2026-11-24)")
+MATRIZ[puerto.COMPACTAR] = puerto.estado_verificado(
+    "2026-11-27", "COMPACTAR-PM-ANTES §Mecanismo: OpenCode v2.3.1 session.compact (delivery queue) verificado en solo lectura")
 CAPACIDADES = puerto.verificadas(MATRIZ)
 # CIERRE: el archivo neutral lo entrega el puerto en `contexto`, sin cargar
 # módulos de `scripts/` por ruta (frontera R3).
@@ -278,10 +280,8 @@ class Opencode(puerto.Harness):
             except sqlite3.OperationalError as exc:
                 raise KeyError(f"sesion no observada por el puerto: {exc}") from exc
         finally:
-            try:
-                db.close()
-            except Exception:
-                pass
+            try: db.close()
+            except Exception: pass
 
     def _viva(self, sid: str):
         fila = self._fila(sid)
@@ -303,10 +303,8 @@ class Opencode(puerto.Harness):
         except sqlite3.OperationalError:
             return None, None
         finally:
-            try:
-                db.close()
-            except Exception:
-                pass
+            try: db.close()
+            except Exception: pass
         if not row:
             return None, None
         creado, data = row
@@ -386,10 +384,8 @@ class Opencode(puerto.Harness):
                             "padre": padre, "directorio": directorio, "titulo": titulo})
             return out
         finally:
-            try:
-                db.close()
-            except Exception:
-                pass
+            try: db.close()
+            except Exception: pass
 
     def encontrar(self, root: str, buzon: str):
         self._pide("encontrar", root)
@@ -400,10 +396,8 @@ class Opencode(puerto.Harness):
         try:
             return _wake()._find_session(db, root, buzon)
         finally:
-            try:
-                db.close()
-            except Exception:
-                pass
+            try: db.close()
+            except Exception: pass
 
     def estado(self, sid: str) -> dict:
         puerto.exigir(self._capacidades, puerto.BASICA, "estado")
@@ -452,10 +446,8 @@ class Opencode(puerto.Harness):
                         fila is None and entry.get("title") and sid not in procesados):
                     vivos.append(entry)
         finally:
-            try:
-                db.close()
-            except Exception:
-                pass
+            try: db.close()
+            except Exception: pass
         return vivos
 
     # -- historial ------------------------------------------------------
@@ -515,10 +507,8 @@ class Opencode(puerto.Harness):
                     "cuando": _iso(cuando), "primer_prompt": primer_prompt,
                     "firmantes": firmantes, "directorio": directorio, "outcome": outcome}
         finally:
-            try:
-                db.close()
-            except Exception:
-                pass
+            try: db.close()
+            except Exception: pass
 
     # -- historial ------------------------------------------------------
     def detalle_sesion(self, sid: str) -> dict:
@@ -533,10 +523,8 @@ class Opencode(puerto.Harness):
                 return _detalle_mod._detalle(_detalle_mod._db_archivada(ruta), sid)
             raise
         finally:
-            try:
-                db.close()
-            except Exception:
-                pass
+            try: db.close()
+            except Exception: pass
 
     # -- historial ------------------------------------------------------
     def commits(self, sid: str) -> list:
@@ -555,10 +543,8 @@ class Opencode(puerto.Harness):
         except Exception:
             return []
         finally:
-            try:
-                db.close()
-            except Exception:
-                pass
+            try: db.close()
+            except Exception: pass
 
     def trabajo_pendiente(self, sid: str):
         """(jobID, ultima actividad en ms) de un job sin synthetic de cierre.
@@ -609,10 +595,20 @@ class Opencode(puerto.Harness):
                     return job, ultima.get(job, primero)
             return None
         finally:
-            try:
-                db.close()
-            except Exception:
-                pass
+            try: db.close()
+            except Exception: pass
+
+    # -- compactar ---------------------------------------------------------
+    def contexto(self, sid: str) -> int | None:
+        """Tokens del último turno assistant: una consulta acotada al mensaje."""
+        puerto.exigir(self._capacidades, puerto.COMPACTAR, "contexto")
+        return _detalle_mod._contexto_db(self._db(), sid)
+
+    def compactar(self, sid: str) -> bool:
+        """Traduce la decisión del núcleo en `session.compact` (delivery queue)."""
+        puerto.exigir(self._capacidades, puerto.COMPACTAR, "compactar")
+        self._api("session.compact", sid, {"delivery": "queue"})
+        return True
 
     def compacto_desde(self, sid: str, ts) -> bool | None:
         """Si la sesión compactó después de `ts` (ms desde época).
@@ -638,10 +634,8 @@ class Opencode(puerto.Harness):
             except sqlite3.OperationalError:
                 return None
         finally:
-            try:
-                db.close()
-            except Exception:
-                pass
+            try: db.close()
+            except Exception: pass
         if not row or row[0] is None:
             return False
         try:

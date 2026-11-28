@@ -23,6 +23,8 @@ MATRIZ = puerto.matriz(
 # MCP-HUERFANOS: sin proceso que relanzar; la regla por cwd del núcleo retira.
 MATRIZ[puerto.LIBERAR] = {"estado": "no-soporta",
                           "motivo": "sin estado que relance procesos: la regla por cwd retira"}
+MATRIZ[puerto.COMPACTAR] = {"estado": "no-soporta",
+                            "motivo": "Claude Code autocompacta solo; sin API de compactación a pedido"}
 CAPACIDADES = puerto.verificadas(MATRIZ)
 
 BINARIO_HUMO = "claude"
