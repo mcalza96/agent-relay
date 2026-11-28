@@ -18,6 +18,7 @@ from dw import cierre as dw_cierre, gate as dw_gate, nucleo as dw_nucleo, previe
 from dw import entrega as dw_entrega  # noqa: E402
 from integracion import salta_en_rapido  # noqa: E402
 from test_dev_worktree import DevWorktreeFixture  # noqa: E402
+import worktree_fixture  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
 
 BASE, HEAD = "a" * 40, "b" * 40
@@ -151,6 +152,7 @@ class SoloTestsIntegracionTest(DevWorktreeFixture, unittest.TestCase):
         e = self.launch()
         sha = self._cambiar_solo_tests(e)
         dw_entrega.deliver(str(self.root), e["id"], sha, e["directory"])
+        worktree_fixture.revisar_ok(str(self.root), e['id'], sha)
         recibo = self.register_pr(e, sha)  # sin --sin-rojo
         self.assertEqual(recibo["sin_rojo"], SOLO_TESTS)
         self.assertNotIn("rojo", recibo)

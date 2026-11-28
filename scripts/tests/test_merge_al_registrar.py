@@ -13,11 +13,13 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # noqa: E402
 from dw import aprobaciones  # noqa: E402
 from dw import cierre as dw_cierre  # noqa: E402
 from dw import registro as dw_registro  # noqa: E402
 import gate_cola  # noqa: E402
 import inbox  # noqa: E402
+import worktree_fixture  # noqa: E402
 
 CANDADO_GLOBAL = True
 PR = 7
@@ -69,6 +71,7 @@ class Base(unittest.TestCase):
         """Entrega pendiente, aún sin `pr`: registrar-pr todavía no corrió."""
         path = self.root / ".lanzar" / f"{PID}.delivery"
         path.write_text(json.dumps(dict(self.entry, status="delivered")), encoding="utf-8")
+        worktree_fixture.revisar_ok(self.root, PID, HEAD)
         return path
 
     def _firmar(self, buzon):
