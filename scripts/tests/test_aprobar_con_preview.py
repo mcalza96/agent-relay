@@ -124,7 +124,7 @@ class AprobarConPreviewTest(Base):
                 patch.object(inbox, "send",
                              side_effect=lambda r, to, fr, txt: enviados.append((to, txt)) or "M-1"):
             fila = self._firmar()
-        self.assertEqual(sorted(to for to, _ in enviados), ["PO", "claude"])
+        self.assertEqual(sorted(to for to, _ in enviados), ["claude"])
         for _, txt in enviados:
             self.assertTrue(txt.startswith("[encargo]"))
             self.assertIn("registrar-preview", txt)
