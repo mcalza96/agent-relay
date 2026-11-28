@@ -650,12 +650,14 @@ def suelto(modulo: str, *args: str, lanzar=None) -> None:
     incrementa la generación y lanza solo si el consumidor está libre."""
     import consumidor
     import relay  # el mismo relay (checkout o .pyz) que corre este evento
+    raiz = consumidor.raiz_absoluta(args[0])
+    args = (raiz, *args[1:]) if raiz is not None else args
     # El lanzador conserva su candado en su directorio; el evento mira ese mismo.
     candado = None
-    if modulo == "lanzar":
+    if modulo == "lanzar" and raiz is not None:
         import lanzar as modulo_lanzar
-        candado = os.path.join(modulo_lanzar.qdir_of(args[0]), modulo_lanzar.TICK_LOCK)
-    consumidor.asegurar(modulo, args[0], relay.invoca(modulo, *args),
+        candado = os.path.join(modulo_lanzar.qdir_of(raiz), modulo_lanzar.TICK_LOCK)
+    consumidor.asegurar(modulo, raiz, relay.invoca(modulo, *args),
                         popen=lanzar, ruta_candado=candado)
 
 
