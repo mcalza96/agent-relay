@@ -50,6 +50,7 @@ class MergeFirmaHeredadaTest(unittest.TestCase):
         (root / ".lanzar").mkdir(parents=True, exist_ok=True)
         (root / ".lanzar" / "pedido-1.delivery").write_text(json.dumps(
             {"id": "pedido-1", "status": "delivered", "commit": sha,
+             "pr_head": sha,
              "project": str(self.project), "gestion": str(self.gestion)}), encoding="utf-8")
         worktree_fixture.revisar_ok(root, "pedido-1", sha)
         with patch("inbox.launch_records", return_value=[lanzamiento]), \
