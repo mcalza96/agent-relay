@@ -93,6 +93,10 @@ class LanzarAutoTest(unittest.TestCase):
         self.assertEqual(len(self._auto()), 1)
         for p in self._encolados():
             os.remove(p)
+        # MOTOR-RECIBO-UNICO: el recibo nace al encolar y es la fuente del estado;
+        # retirar el pedido es quitar también su recibo (ticket, Alcance 4).
+        for p in glob.glob(os.path.join(self.root, ".lanzar", "*.delivery")):
+            os.remove(p)
         with mock.patch.object(umbrales, "lanzar_auto_por_tick", 2):
             self.assertEqual(len(self._auto()), 2)
         self.assertEqual(len(self._encolados()), 2)
