@@ -84,8 +84,8 @@ que nadie toque la celda. Las PR abiertas salen `reported`; una entrega sin inte
 A mano solo quedan las decisiones: `deferred`, `dropped` (final, siempre con
 `status.py marcar … dropped --nota "<porqué>"`) y `returned`, además de las notas de la celda.
 `status.py marcar … in progress|reported|closed|pending` se rechaza y dice que se derivan.
-El barrido ya no cierra filas: `cierre_auto.barrido` es un no-op. El flujo Git y sus evidencias
-están en `references/file-mode.md`.
+El barrido ya no cierra filas: `status.py` deriva el estado (`estado_derivado`) y el fondo lo
+escribe con `sincronizar`. El flujo Git y sus evidencias están en `references/file-mode.md`.
 Cada PM trabaja en su línea (`pm/<línea>`, tope 5, un solo PR y un solo localhost; una línea puede cerrarse con 1 pedido): `lanzar` la usa por defecto y la abre si falta. Con PR en revisión se congela la línea, no el trabajo: el PM sigue lanzando los tickets siguientes sin choque y los integra después del merge (`scripts/inbox.py`: `_pms_libres`, `_oportunidades`). Ver `references/file-mode.md`, «Línea».
 - Each dev edits only its own row on the board.
 - A return goes to a **new dev session**, with a self-contained prompt that lists only what must be

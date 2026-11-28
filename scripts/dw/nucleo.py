@@ -335,7 +335,7 @@ class IndiceRecibos:
     """
 
     def __init__(self, root: str):
-        import cierre_auto  # perezoso: cierre_auto importa inbox, que importa dw.nucleo
+        import status  # perezoso: status importa dw.entrega, que importa dw.nucleo
 
         self.root = root
         self.lanzamientos = launch_records(root)
@@ -348,7 +348,7 @@ class IndiceRecibos:
             # `status.recibos` admitía el recibo si su ticket O el prefijo del
             # id coincidían. Indexar por ambos conserva esa doble pertenencia
             # sin duplicar el recibo cuando los dos coinciden.
-            for ticket in {datos.get("ticket"), cierre_auto.ticket_de_pedido(pid)}:
+            for ticket in {datos.get("ticket"), status.ticket_de_pedido(pid)}:
                 if ticket:
                     self.por_ticket.setdefault(ticket, []).append(triple)
 
@@ -547,8 +547,8 @@ SOLO_LECTURA = "solo lectura"
 
 def lane(gestion: str, ticket: str) -> str | None:
     """Lane normalizada de la única fila del ticket en los epic-*/STATUS.md; None si no hay una sola."""
-    import cierre_auto
-    filas = cierre_auto._filas(gestion, ticket)
+    import status
+    filas = list(status.filas(gestion, ticket))
     if len(filas) != 1 or len(filas[0][2]) < 2:
         return None
     return " ".join(filas[0][2][1].strip("* ").lower().replace("-", " ").split())

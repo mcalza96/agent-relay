@@ -115,14 +115,13 @@ def _pr_sigue_abierta(project: str, pr: int) -> bool | None:
 
 def _corrige_devuelto(entry: dict) -> bool:
     """True si el pedido corrige un ticket devuelto (fila `returned`)."""
-    import cierre_auto
     import gestion
     import status
-    ticket = entry.get("ticket") or cierre_auto.ticket_de_pedido(entry.get("id") or "")
+    ticket = entry.get("ticket") or status.ticket_de_pedido(entry.get("id") or "")
     if not entry.get("gestion") or not ticket:
         return False
     try:
-        filas = cierre_auto._filas(gestion.raiz_gestion(entry["gestion"]), ticket)
+        filas = status._filas(gestion.raiz_gestion(entry["gestion"]), ticket)
     except (OSError, ValueError):
         return False
     return len(filas) == 1 and status.estado_de(filas[0][2][3]) == "returned"
