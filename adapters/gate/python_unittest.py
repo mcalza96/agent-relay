@@ -23,13 +23,12 @@ fallido; el gate lee ahí el conteo y los nombres, no las líneas `FAIL:`/`ERROR
 del log. Un proyecto sin JUnit nativo debe usar este adapter (o emitir el mismo
 contrato XML) para que el gate pueda dar un veredicto.
 
-Selección (GATE-FAIL-FAST, enmienda 2)
---------------------------------------
+Selección (GATE-FAIL-FAST, enmienda 2; SELECCION-LEE-FUENTES)
+-------------------------------------------------------------
 `afectados --junit RUTA --base SHA --head SHA --dir DIR` es el contrato
-`gate_entrega`: corre los módulos que importan lo cambiado más los
-`CANDADO_GLOBAL` y deja el JUnit de esa selección. Lee `GATE_BASE` y
-`GATE_HEAD` del entorno cuando no se dan `--base`/`--head`. La suite completa
-la corre `gate` en mergear, como ya hacía main.
+`gate_entrega`: corre los módulos que dependen de lo cambiado (import o ruta
+de .py leída) más los `CANDADO_GLOBAL`; lee `GATE_BASE`/`GATE_HEAD` del entorno.
+La suite completa la corre `gate` en mergear, como ya hacía main.
 """
 from __future__ import annotations
 
@@ -44,7 +43,6 @@ import time
 import tomllib
 import xml.etree.ElementTree as ET
 from pathlib import Path
-
 
 
 def _clase_resultado():
@@ -413,6 +411,42 @@ def _imports_de(texto: str) -> set:
     return nombres
 
 
+SIEMPRE = "*"
+
+
+def _dependencias_de(texto: str) -> set:
+    """SELECCION-LEE-FUENTES: único lector de dependencias de la selección."""
+    try:
+        arbol = ast.parse(texto)
+    except (SyntaxError, ValueError):
+        return set()
+    deps = _imports_de(texto) | {Path(n.value).stem for n in ast.walk(arbol)
+        if isinstance(n, ast.Constant) and isinstance(n.value, str)
+        and re.fullmatch(r"[\w./-]+\.py", n.value)}
+    # Punto fijo: nombres asignados desde __file__ o desde otro ya anclado.
+    anclados, pares = set(), [(n.targets, n.value) for n in ast.walk(arbol)
+                              if isinstance(n, ast.Assign)]
+    while True:
+        antes = len(anclados)
+        for destinos, valor in pares:
+            usados = {n.id for n in ast.walk(valor) if isinstance(n, ast.Name)}
+            if "__file__" in usados or usados & anclados:
+                anclados |= {n.id for d in destinos for n in ast.walk(d)
+                             if isinstance(n, ast.Name)}
+        if len(anclados) == antes: break
+    compone = lambda n: any(
+        (isinstance(x, ast.JoinedStr) and x.values and isinstance(x.values[-1], ast.Constant)
+         and str(x.values[-1].value).endswith(".py"))
+        or (isinstance(x, ast.BinOp) and isinstance(x.op, ast.Add)
+            and isinstance(x.right, ast.Constant) and str(x.right.value).endswith(".py"))
+        for x in ast.walk(n))
+    for n in (n for n in ast.walk(arbol) if isinstance(n, ast.Call)):
+        usados = {u.id for u in ast.walk(n) if isinstance(u, ast.Name)}
+        if ("__file__" in usados or usados & anclados) and compone(n):
+            return deps | {SIEMPRE}
+    return deps
+
+
 _CANDADO_GLOBAL_RE = re.compile(r"^CANDADO_GLOBAL\s*=\s*True\b", re.MULTILINE)
 
 
@@ -483,7 +517,7 @@ def _modulos_afectados(project: str, base: str, head: str, dirdesc: str) -> tupl
     except ValueError:
         return None, "no se pudo listar el árbol al head"
     blobs = _blobs(project, head, pys)
-    importa = {ruta: _imports_de(texto) for ruta, texto in blobs.items()}
+    importa = {ruta: _dependencias_de(texto) for ruta, texto in blobs.items()}
     globales = _stems_globales(project, head, blobs=blobs, pys=pys)
     prefijo = "" if dirdesc in (".", "./") else dirdesc.rstrip("/") + "/"
 
@@ -505,6 +539,7 @@ def _modulos_afectados(project: str, base: str, head: str, dirdesc: str) -> tupl
         # incluya el módulo que importa el paquete; el chokepoint ya carga el
         # paquete por su cuenta, pero quitar esto rompe ese candado (G-898).
         elegidos |= {nombres[r] for r, imps in tests.items() if paquete in imps}
+        elegidos |= {nombres[r] for r, imps in tests.items() if SIEMPRE in imps}
         elegidos |= {nombres[r] for r in tests if Path(r).stem in globales}
     return sorted(elegidos), None
 
