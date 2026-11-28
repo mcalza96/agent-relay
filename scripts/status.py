@@ -801,15 +801,18 @@ def _tickets_sin_pedido_vivo(gr: str, root: str) -> list[str]:
 
 
 def _codigo_ref(project: str, ref: str, destino: str) -> str:
-    """Materializa `scripts/` de `ref` en `destino`; devuelve esa raíz."""
+    """Árbol COMPLETO: `lanzar.propio()` ancla la config en `__file__`."""
     with tempfile.NamedTemporaryFile(suffix=".tar") as tar:
         subprocess.run(["git", "-C", project, "archive", "--format=tar",
-                        ref, "scripts"], stdout=tar, check=True, timeout=60)
+                        ref], stdout=tar, check=True, timeout=60)
         tar.seek(0)
         with tarfile.open(fileobj=tar) as tf:
             try:
                 tf.extractall(destino, filter="data")
-            except TypeError:  # Python < 3.12
+            except TypeError:  # <3.12: sin filtro, se valida a mano
+                if any(m.name.startswith(("/", "..")) or m.issym() or m.islnk()
+                       for m in tf.getmembers()):
+                    raise ValueError("archive inseguro")
                 tf.extractall(destino)
     return os.path.join(destino, "scripts")
 
@@ -844,8 +847,8 @@ def _derivar_en(codigo: str, gr: str, root: str, tickets: list[str]) -> dict[str
                           input=json.dumps(tickets), capture_output=True,
                           text=True, env=env, cwd=os.path.dirname(codigo),
                           timeout=120)
-    if hijo.returncode:
-        raise ValueError(f"derivación falló con {codigo}: {hijo.stderr.strip()[:300]}")
+    if hijo.returncode:  # la causa va al final del traceback, no en `[:300]`
+        raise ValueError(f"derivación falló con {codigo}: {(hijo.stderr.strip().splitlines() or ['(sin stderr)'])[-1]}")
     return json.loads(hijo.stdout)
 
 
@@ -917,7 +920,7 @@ def frenar(project: str, head: str, root: str, main_ref: str,
     try:
         r = sin_retroceso(project, head, root, main_ref=main_ref, estado_ok=estado_ok)
     except Exception as exc:
-        return "error", f"ESTADO-SIN-RETROCESO: {exc}"
+        return "error", f"ESTADO-SIN-RETROCESO-ERROR (infraestructura): {exc}"
     if r["rojo"]:
         return "rojo", r["nota"] + ": repite con --estado-ok del PO"
     return "ok", r["nota"]
