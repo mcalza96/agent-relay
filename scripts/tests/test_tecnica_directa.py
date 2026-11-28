@@ -21,6 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from dw import cierre as dw_cierre  # noqa: E402
 from dw import nucleo as dw_nucleo  # noqa: E402
 from dw import registro as dw_registro  # noqa: E402
+import estado_avisos  # noqa: E402
 import inbox  # noqa: E402
 import pr_watch  # noqa: E402
 
@@ -88,12 +89,16 @@ class TecnicaDirectaTest(unittest.TestCase):
         self.assertIsNotNone(mid)
         encargos = [(to, x) for to, x in vistos if self._etiqueta(x) == "encargo"]
         self.assertEqual([to for to, _ in encargos], ["claude"])
+        # ESTADO-NO-ES-MENSAJE: la constancia informativa ya no es mensaje al
+        # PO; queda como aviso de estado consultable.
         po = [x for to, x in vistos if to == "PO"]
-        self.assertEqual(len(po), 1)
-        self.assertNotEqual(self._etiqueta(po[0]), "encargo")
+        self.assertEqual(po, [])
+        avisos = [f for f in estado_avisos.filas(str(self.root))
+                  if f.get("clave") == f"registrar-pr:PR:#{PR_SIN_UI}"]
+        self.assertEqual(len(avisos), 1)
         token = f"[pr:owner/app#{PR_SIN_UI}@{self.sha}]"
         self.assertIn(token, encargos[0][1])
-        self.assertIn(token, po[0])
+        self.assertIn(token, avisos[0]["texto"])
         # Idempotente: ya entregado no reavisa a nadie.
         mid2, vistos2 = self._avisar(PR_SIN_UI, entregado=True)
         self.assertIsNone(mid2)

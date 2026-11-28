@@ -215,7 +215,9 @@ class Candado6Test(EstadoBase):
                                side_effect=lambda r, to, src, txt: enviados.append(
                                    (r, to, src, txt)) or "M-2"):
             gate_cola._avisar(str(self.root), fin_merge, "ok", "1" * 40)
-        self.assertEqual([e[1] for e in enviados], ["PM-x", "PO"])
+        # ESTADO-NO-ES-MENSAJE: el resultado silencioso al PO pasa a aviso
+        # consultable; solo el PM de la línea recibe mensaje.
+        self.assertEqual([e[1] for e in enviados], ["PM-x"])
         self.assertEqual(len({e[3].split(" {clase:")[0] for e in enviados}), 1)
         self.assertTrue(all(e[3].startswith("[aviso] ") for e in enviados))
 

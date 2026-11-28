@@ -106,7 +106,7 @@ class AvisoSinPreviewTest(Base):
             fila = self._firmar("claude")
         mergear.assert_not_called()
         self.assertEqual(self._pedidos_merge(), [])
-        self.assertEqual(sorted(to for to, _ in enviados), ["PO", "claude"])
+        self.assertEqual(sorted(to for to, _ in enviados), ["claude"])
         for _, txt in enviados:
             self.assertIn("registrar-preview", txt)
             self.assertIn("--linea linea-x --sin-preview", txt)

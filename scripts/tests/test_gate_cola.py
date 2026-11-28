@@ -20,6 +20,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import estado_avisos  # noqa: E402
 import gate_cola  # noqa: E402
 import inbox  # noqa: E402
 import umbrales  # noqa: E402
@@ -187,7 +188,7 @@ class AvanzarTest(ColaBase):
         with mock.patch.object(inbox, "send", return_value="M-1") as enviar, \
              mock.patch.object(gate_cola, "_ejecutar", return_value=("ok", "")):
             gate_cola.avanzar(self.gest)
-        self.assertEqual([c.args[1] for c in enviar.call_args_list], ["PM-x", "PO"])
+        self.assertEqual([c.args[1] for c in enviar.call_args_list], ["PM-x"])
         self.assertIn(f"[aviso] {merge['id']} merge PR #3 (PM-x): ok",
                       enviar.call_args_list[0].args[3])
 
@@ -254,6 +255,7 @@ class CheckColaTest(ColaBase):
         hoy = datetime.datetime.now().astimezone()
         with mock.patch.object(inbox.umbrales, "leer",
                                return_value={"gate_tope_s": kw.pop("tope", 900)}), \
+             mock.patch.object(estado_avisos, "anotar", return_value=None), \
              mock.patch.object(inbox, "send", return_value="M-1") as enviar:
             lineas, flags = gate_cola.seccion_check("/root", self.gest, hoy)
         return lineas, flags, enviar
@@ -272,9 +274,7 @@ class CheckColaTest(ColaBase):
             gate_cola._escribir(self.gest, pedidos)
         lineas, flags, enviar = self._check(tope=10)
         self.assertTrue(any("lugar 1 de 1" in l for l in lineas))
-        (root, quien, _origen, texto), _ = enviar.call_args
-        self.assertEqual((root, quien), ("/root", "PO"))
-        self.assertIn(f"[aviso] gate {pedido['id']}", texto)
+        enviar.assert_not_called()
         self.assertEqual(len(flags), 1)
         self.assertTrue(flags[0].startswith(f"PO: gate {pedido['id']}"), flags)
         # Segunda corrida: ya avisado, no duplica.

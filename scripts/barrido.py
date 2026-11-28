@@ -21,6 +21,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import archivar
 import costo_fondo
+import estado_avisos
 import gestion
 import harness
 import inbox
@@ -784,6 +785,7 @@ def _barrer(repo: str, root: str, *, ahora=None, tabla=None, leer=None, send=Non
     # GESTION-COMMITEADA: al final de la pasada, después de todos los escritos.
     salidas.extend(_commitear_pendiente(repo))
     salidas.extend(check_y_archivar(repo, root))
+    salidas.extend(f"estado: alarma {cl}" for cl in estado_avisos.revisar_alarma(root))
     return salidas
 
 

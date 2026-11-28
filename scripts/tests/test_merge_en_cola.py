@@ -306,9 +306,9 @@ class FlujoCompletoTest(Base):
         recibo = json.loads((self.root / ".lanzar" / f"{PID}.delivery").read_text())
         self.assertEqual(recibo["status"], "closed")
         # El worker emite el `[encargo]` del cierre y el `[aviso]` del gate.
-        self.assertEqual([to for to, _ in enviados], ["PM-x", "PM-x", "PO"])
+        self.assertEqual([to for to, _ in enviados], ["PM-x", "PM-x"])
         self.assertEqual(sum(txt.startswith("[encargo]") for _, txt in enviados), 1)
-        self.assertEqual(sum(txt.startswith("[aviso]") for _, txt in enviados), 2)
+        self.assertEqual(sum(txt.startswith("[aviso]") for _, txt in enviados), 1)
 
 
 if __name__ == "__main__":

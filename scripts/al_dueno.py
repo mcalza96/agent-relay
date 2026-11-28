@@ -180,6 +180,11 @@ def escala(root: str, pendientes: list, today, asis: str) -> tuple[list, list]:
         if age is not None and age * 60 >= umbral and not ya_escalado(root, asis, pm, m):
             nuevos.append((pm, m, clase, hace))
     if nuevos:
+        # ESTADO-NO-ES-MENSAJE: si todos los pendientes viven en el buzón que
+        # recibe el resumen, escalar sería un mensaje a uno mismo. El dato queda
+        # en `relay estado`; no se escribe ninguna fila.
+        if {pm for pm, _ in pendientes} == {asis}:
+            return lineas, flags
         # R5 (fix 3): UN resumen por corrida hacia el asistente, con la lista.
         detalle = "; ".join(
             f"{pm} {m.id} ({clase} de {m.sender} {hace}): {m.text}"

@@ -334,6 +334,12 @@ gate_incremental_max_frac = 0.5
 # de defaults historicos y este umbral es nuevo. El mismo archivo lo lee wake.py.
 reap_alarma_s = 30
 
+# ESTADO-NO-ES-MENSAJE (decision 4 del dueno 2026-11-27): minutos que una clave
+# de estado debe permanecer activa para que el fondo emita UN [al-dueño] al
+# asistente. Fuera de POR_DEFECTO por el mismo candado literal que reap_alarma_s:
+# ese dict es la lista exacta de defaults historicos y test_umbrales la compara.
+alarma_dueno_min = 15
+
 # TICKET-PREVIO (mejora, OK dueno 2026-11-23): margen minimo (tope - lineas) para
 # que `lanzables` avise de un archivo de Files que ya casi no cabe. Fuera de
 # POR_DEFECTO por el mismo candado literal que reap_alarma_s; lo lee lanzables.
