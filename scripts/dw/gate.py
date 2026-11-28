@@ -751,15 +751,8 @@ def _rojo_heredado(project: str, destino: str, probado: str, exc: ValueError) ->
     """
     fallos = next((f.get("fallos") or [] for f in reversed(_filas_gate(project))
                    if f.get("sha") == probado and f.get("resultado") == "rojo"), [])
-    en_destino = []
-    if fallos:
-        from . import repite
-        head = git(project, "rev-parse", destino)
-        fila = repite.rojo_en_arbol(project, git(project, "rev-parse", f"{head}^{{tree}}"))
-        if fila is not None:
-            en_destino = fila.get("fallos") or []
-        else:
-            en_destino = (_fallos_en_destino(project, head, fallos) or {}).get("nombres") or []
+    from . import base_roja  # BASE-ROJA-UNA-VEZ: «en destino» vive en la primitiva
+    en_destino = base_roja.en_destino(project, destino, fallos) if fallos else []
     heredados = [f for f in fallos if f in en_destino]
     nuevos = [f for f in fallos if f not in en_destino]
     if nuevos or not heredados:

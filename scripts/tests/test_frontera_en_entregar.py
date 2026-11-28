@@ -141,7 +141,7 @@ class FronteraEnEntregarTest(unittest.TestCase):
         # Misma comprobación, mismos argumentos: sin motivo de OK del dueño.
         self.assertEqual(len(self.exigidas), 1)
         self.assertEqual(self.exigidas[0],
-                         ((str(self.project), BASE, HEAD), {}))
+                         ((str(self.project), BASE, HEAD), {"quien": None}))  # BASE-ROJA-UNA-VEZ: entrega pasa el PM
 
     def test_entrega_limpia_pasa_igual_que_hoy(self):
         datos = dw_entrega.deliver(str(self.root), self.entry["id"], HEAD, str(self.worktree))
@@ -168,7 +168,7 @@ class FronteraEnEntregarTest(unittest.TestCase):
         # Sin motivo: entregar solo concilia, nunca mide el crecimiento.
         self.assertEqual(len(self.exigidas), 1)
         self.assertEqual(self.exigidas[0],
-                         ((str(self.project), BASE, HEAD), {}))
+                         ((str(self.project), BASE, HEAD), {"quien": None}))  # BASE-ROJA-UNA-VEZ: entrega pasa el PM
         # La frontera de registrar-pr/mergear sí lo rechaza sin OK y lo acepta con él.
         with self.assertRaisesRegex(ValueError, "sin OK del dueño"):
             dw_frontera_pr._exigir_frontera(str(self.project), BASE, HEAD)
