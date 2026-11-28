@@ -275,7 +275,8 @@ def main(argv: list[str] | None = None) -> int:
                                    if auto.get(k) is not None}
         pedido = corto.get("id")
         if isinstance(pedido, str) and pedido:
-            corto["recibo"] = os.path.join(args.root, ".lanzar", pedido + ".delivery")
+            from dw.nucleo import receipt  # local: la superficie del puente no crece
+            corto["recibo"] = str(receipt(args.root, pedido))
         if "status" in corto and "estado" not in corto:
             corto["estado"] = corto["status"]
         if "pr_head" in corto and "head" not in corto:

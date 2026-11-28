@@ -3,8 +3,8 @@
 
 Solo lectura, sin red y solo stdlib. Lee fuentes ya existentes en la gestión:
 
-- ``<gestion>/inbox/.lanzar/log``: pedidos de dev (lanzamiento, id, sesión, harness).
-- ``<gestion>/inbox/.lanzar/*.delivery``: recibos, para emparejar el `reported`.
+- el log de la cola de ``<gestion>/inbox``: pedidos de dev (lanzamiento, id, sesión, harness).
+- los recibos de la cola de ``<gestion>/inbox`` (`*.delivery`), para emparejar el `reported`.
 - ``<gestion>/epic-*/STATUS.md``: estado actual de cada ticket (y su nota).
 - ``<gestion>/.sesiones/gates.jsonl``: registros del gate por ticket.
 - ``<gestion>/.sesiones/metricas.jsonl`` y ``.sesiones/*/*.jsonl.gz``: una sola

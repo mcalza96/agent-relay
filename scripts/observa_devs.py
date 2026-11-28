@@ -27,7 +27,7 @@ _p90 = firmas._p90
 
 # DEV-TOKENS (dueño 2026-11-24): por pedido del dev, dónde gasta: turnos,
 # contexto, tokens, herramientas y costo acumulado. El pedido sale del recibo
-# en `inbox/.lanzar/` (log con `session`); la sesión se lee por el puerto
+# en la cola de `inbox` (log con `session`); la sesión se lee por el puerto
 # (`detalle_sesion`, capacidad HISTORIAL). Un harness sin lector informa
 # «sin datos», nunca ceros inventados. Solo lee (base en modo ro por el
 # adapter) y escribe el detalle en `<gestion>/observabilidad/`; no toca
@@ -75,7 +75,7 @@ def _dev_resultado(status) -> str:
 
 
 def _dev_pedidos(root: str, desde=None) -> list[dict]:
-    """Pedidos con sesión del log de `.lanzar` (uno por id, el último manda),
+    """Pedidos con sesión del log de la cola (uno por id, el último manda),
     filtrados por `ts >= desde` cuando hay fecha (sin ts parseable no se
     excluye nada: no se inventa antigüedad)."""
     import inbox as inbox_mod
@@ -290,7 +290,7 @@ def observa_devs(gestion: str, desde: str | None = None,
                  crear_lector=None) -> str:
     """`observa devs <gestion> [--desde FECHA]`: gasto por pedido del dev.
 
-    Una fila por pedido con sesión en `inbox/.lanzar/log` (ticket, PM,
+    Una fila por pedido con sesión en el log de la cola de `inbox` (ticket, PM,
     resultado, turnos, duración, contexto primero/p50/máx/último, tokens,
     compactaciones, herramientas, corridas de tests, read sin rango,
     relecturas y costo acumulado bytes × turnos que quedan). La sesión se

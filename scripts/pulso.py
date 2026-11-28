@@ -425,14 +425,15 @@ class Pulso:
     def _firma_paths(self) -> tuple:
         firma = []
         raiz = os.path.join(self.gestion, "inbox")
-        patrones = (os.path.join(raiz, ".lanzar", "*.delivery"),
-                    os.path.join(raiz, ".lanzar", "log"),
-                    os.path.join(raiz, ".lanzar", "*.json"),
-                    os.path.join(raiz, ".lanzar", "*.json.claim"),
+        from lanzar import qdir_of  # único punto que arma la ruta de la cola
+        patrones = (os.path.join(qdir_of(raiz), "*.delivery"),
+                    os.path.join(qdir_of(raiz), "log"),
+                    os.path.join(qdir_of(raiz), "*.json"),
+                    os.path.join(qdir_of(raiz), "*.json.claim"),
                     os.path.join(self.gestion, ".lineas", "*.json"),
                     registros.ruta(self.gestion, "gate-cola"))
         # PULSO-EN-CURSO reutiliza estas rutas ya resueltas: no agrega
-        # patrones nuevos (R7 deja los literales congelados en este punto).
+        # patrones nuevos.
         self._rutas_estado = [sorted(glob.glob(p)) for p in patrones]
         for patron in patrones:
             for path in sorted(glob.glob(patron)):

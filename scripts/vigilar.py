@@ -331,8 +331,9 @@ def avisar_terminados(h, root: str, en_seco: bool = False,
         reportado = _reportado(ticket if ticket != "?" else None, gr)
         entregado = dijo or bool(shas) or reportado or _artefacto(ticket, sid, root, gr)
         pedido = ids.get(sid)
+        from lanzar import qdir_of  # único punto que arma la ruta de la cola
         con_recibo = bool(pedido and os.path.exists(
-            os.path.join(root, ".lanzar", pedido + ".delivery")))
+            os.path.join(qdir_of(root), pedido + ".delivery")))
         gate = ""
         if shas:
             repo = _repos.get(sid)
@@ -445,7 +446,8 @@ def _procesar_dev(h, root: str, sid: str, buzon: str, directorio: str | None) ->
 
 def _marcar_procesado(root: str, sid: str) -> None:
     """Anota el sid en `.aviso-dev` bajo lock (un aviso por sesion)."""
-    path = os.path.join(root, ".lanzar", ".aviso-dev")
+    from lanzar import qdir_of  # único punto que arma la ruta de la cola
+    path = os.path.join(qdir_of(root), ".aviso-dev")
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "a+", encoding="utf-8") as f:
         fcntl.flock(f, fcntl.LOCK_EX)
@@ -461,8 +463,9 @@ PENDIENTE_AVISO = ".aviso-pendiente"
 
 def _pendientes(root: str) -> set[str]:
     """Sids cuyo aviso se intentó pero el `send` falló: siguen pendientes."""
+    from lanzar import qdir_of  # único punto que arma la ruta de la cola
     try:
-        with open(os.path.join(root, ".lanzar", PENDIENTE_AVISO), encoding="utf-8") as f:
+        with open(os.path.join(qdir_of(root), PENDIENTE_AVISO), encoding="utf-8") as f:
             return {line.strip() for line in f if line.strip()}
     except OSError:
         return set()
@@ -470,7 +473,8 @@ def _pendientes(root: str) -> set[str]:
 
 def _marcar_pendiente(root: str, sid: str) -> None:
     """Anota el sid como pendiente de reintento (un `send` falló)."""
-    path = os.path.join(root, ".lanzar", PENDIENTE_AVISO)
+    from lanzar import qdir_of  # único punto que arma la ruta de la cola
+    path = os.path.join(qdir_of(root), PENDIENTE_AVISO)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "a+", encoding="utf-8") as f:
         fcntl.flock(f, fcntl.LOCK_EX)
@@ -482,7 +486,8 @@ def _marcar_pendiente(root: str, sid: str) -> None:
 
 def _desmarcar_pendiente(root: str, sid: str) -> None:
     """Saca el sid de pendientes (su aviso ya salió o quedó procesado)."""
-    path = os.path.join(root, ".lanzar", PENDIENTE_AVISO)
+    from lanzar import qdir_of  # único punto que arma la ruta de la cola
+    path = os.path.join(qdir_of(root), PENDIENTE_AVISO)
     try:
         with open(path, encoding="utf-8") as f:
             quedan = [line for line in f if line.strip() and line.strip() != sid]

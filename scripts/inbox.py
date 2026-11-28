@@ -25,7 +25,7 @@ import ruteo
 import umbrales
 import al_dueno
 from dw.congela import exigir_descongelado
-from dw.nucleo import FINAL, launch_records, line as leer_linea, recibos as leer_recibos
+from dw.nucleo import FINAL, LANZAR_DIR, launch_records, line as leer_linea, recibos as leer_recibos
 from dw.pr_mergeada import _aviso_pr
 from dw.transicion import launch_lock_unico as launch_lock
 from dw.lineas import quieto_en_linea
@@ -613,10 +613,11 @@ def write_request(path: str, data: dict) -> None:
 
 
 def devs_procesados(root: str) -> set[str]:
-    """Devs que reap_finished ya procesó (inbox/.lanzar/.aviso-dev): el registro que evita avisar
+    """Devs que reap_finished ya procesó (el `.aviso-dev` de la cola): el registro que evita avisar
     dos veces y el único que autoriza borrar su sesión, así que también dice que ya no corren."""
+    from lanzar import qdir_of  # perezoso: lanzar importa inbox; único punto de la cola
     try:
-        with open(os.path.join(root, ".lanzar", ".aviso-dev"), encoding="utf-8") as f:
+        with open(os.path.join(qdir_of(root), ".aviso-dev"), encoding="utf-8") as f:
             return {line.strip() for line in f if line.strip()}
     except FileNotFoundError:
         return set()
@@ -631,7 +632,7 @@ def pedido_abierto(root: str, ticket: str, *, retry: bool = False,
                    registros: list[dict] | None = None) -> str | None:
     """Id del primer pedido de `ticket` que no está en estado final (chokepoint).
 
-    Cuenta los archivos de `.lanzar/` (`.json`, `.json.claim`, `.json.blocked`) y
+    Cuenta los archivos de la cola (`.json`, `.json.claim`, `.json.blocked`) y
     los registros del log: con recibo no final basta el recibo, salvo en `--retry`
     (el PM pidió relanzar a propósito); sin recibo rige el predicado único del
     núcleo, fail-closed con `desconocido`. `FINAL` (descartado, superseded,
@@ -690,7 +691,7 @@ def read_dev_prompt(path: str, ticket: str) -> str:
 
 
 def lanzar(root: str, pm: str, ticket: str, prompt: str, sender: str | None = None, *, retry: bool = False, project: str | None = None, linea: str | None = None, harness: str | None = None) -> str:
-    """Encola un pedido en inbox/.lanzar/. Vuelve al instante con el id del pedido."""
+    """Encola un pedido en la cola de `inbox`. Vuelve al instante con el id del pedido."""
     sender = sender or pm
     if not NAME.match(pm):
         raise ValueError(f"bad pm {pm!r}")
@@ -703,7 +704,7 @@ def lanzar(root: str, pm: str, ticket: str, prompt: str, sender: str | None = No
         import harness as _puerto
         try: _puerto.cargar(_puerto._dir_adapters(), harness)
         except (ValueError, LookupError) as exc: raise ValueError(f"harness invalido {harness!r}: usa el nombre de un adapter registrado o nada para el del servicio ({exc})") from exc
-    # Solo <buzón>/.lanzar/ se observa: en otra carpeta el pedido queda varado sin error (2026-11-04).
+    # Solo la cola del buzón se observa: en otra carpeta el pedido queda varado sin error (2026-11-04).
     # Una gestión o un repo derivan inbox_root; la primitiva decide cuál es el buzón.
     buzon = gestion.buzon(root) if gestion else os.path.realpath(root)
     if buzon != os.path.realpath(root):
@@ -723,7 +724,8 @@ def lanzar(root: str, pm: str, ticket: str, prompt: str, sender: str | None = No
         ln = leer_linea(root, linea)
         if ln["pm"] != pm or os.path.realpath(ln["project"]) != project:
             raise ValueError(f"la línea {linea} es de {ln['pm']} en {ln['project']}")
-    qdir = os.path.join(root, ".lanzar")
+    from lanzar import qdir_of  # perezoso: lanzar importa inbox; único punto de la cola
+    qdir = qdir_of(root)
     os.makedirs(qdir, exist_ok=True)
     # Un ticket no se encola dos veces: un solo predicado decide qué pedido
     # está abierto (cola, claim, blocked y registro vivo del núcleo).
@@ -737,7 +739,7 @@ def lanzar(root: str, pm: str, ticket: str, prompt: str, sender: str | None = No
             estado = _estado_puerto(root, sid) if sid else None
             detalle = (f" con dev vivo {sid}" if estado == "ocupada"
                        else " no observable" if estado in (None, "muerta") else "")
-            raise ValueError(f"en cola, no reintentes, mira inbox/.lanzar/log "
+            raise ValueError(f"en cola, no reintentes, mira inbox/{LANZAR_DIR}/log "
                              f"(ticket {ticket} abierto: {abierto}{detalle})")
         records = launch_records(root)
         previous = [e for e in records if e.get("ticket") == ticket
@@ -1171,7 +1173,7 @@ def _cupo_ocioso(root: str, gestion: str, today: datetime.datetime, estado: dict
 # al PO con ella ([oportunidades], una linea por item con comando o accion),
 # solo cuando la lista cambia (firma en `.check-estado.json`, como el enjambre)
 # y nada cuando esta vacia. Sin mecanismo nuevo: reusa `_archivos_ticket`,
-# los recibos `.lanzar/*.delivery`, las lineas `.lineas/*.json` y la
+# los recibos de la cola (`*.delivery`), las lineas `.lineas/*.json` y la
 # vigilancia. Umbrales desde UMBRALES-UNICO (umbrales.leer).
 OPO_TERMINAL = ("closed", "dropped", "descartado", "fusionado")
 
