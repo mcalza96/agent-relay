@@ -126,6 +126,7 @@ MODULES: dict[str, tuple[str, str]] = {
     "archivo_sesiones": ("sweep", "session_archive"),
     "skill_al_dia": ("sweep", "skill_sync"),
     "log_fondo_rota": ("sweep", "log_rotate"),
+    "permanencia": ("sweep", "dwell"),
     # observe (3)
     "pulso": ("observe", "pulse"),
     "panel": ("observe", "panel"),

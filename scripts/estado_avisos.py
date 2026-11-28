@@ -84,14 +84,19 @@ def filas(root: str) -> list[dict]:
 
 
 def anotar(root: str, remitente: str, texto: str, *, ticket: str | None = None,
-           pr: int | None = None, ahora=None) -> str:
+           pr: int | None = None, ahora=None,
+           desde: float | None = None) -> str:
     """Anota el aviso. Una fila por clave; `desde` es del primer envío.
 
     Devuelve la clave. Reemitir dentro de la ventana actualiza `ultimo` y
     `texto` sin tocar `desde`; reemitir después de la ventana reinicia el
     episodio, para que la alarma sostenida vuelva a contar desde cero.
+    `desde` solo se usa al crear la fila o al reiniciar el episodio (en vez de
+    `ts`): el emisor puede fechar el inicio en el hecho que originó el aviso.
+    Sin `desde`, la conducta es exactamente la de siempre.
     """
     ts = _ts(ahora)
+    inicio = ts if desde is None else float(desde)
     objeto_ = objeto(texto, ticket, pr)
     cl = clave(remitente, objeto_)
     destino = ruta(root)
@@ -105,11 +110,12 @@ def anotar(root: str, remitente: str, texto: str, *, ticket: str | None = None,
                 encontrada = fila
                 break
         if encontrada is None:
-            actuales.append({"clave": cl, "desde": ts, "ultimo": ts,
+            actuales.append({"clave": cl, "desde": inicio, "ultimo": ts,
                              "texto": " ".join((texto or "").split())})
         else:
             if ts - float(encontrada.get("ultimo", ts)) > ventana_s():
-                encontrada["desde"] = ts  # episodio nuevo: la alarma cuenta de nuevo
+                # episodio nuevo: la alarma cuenta de nuevo desde el hecho
+                encontrada["desde"] = inicio
             encontrada["ultimo"] = ts
             encontrada["texto"] = " ".join((texto or "").split())
         temporal = None

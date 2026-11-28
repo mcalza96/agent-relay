@@ -206,19 +206,22 @@ def _destinos(root: str, clase: str, *, ticket: str | None,
 def enviar(root: str, clase: str, remitente: str, texto: str, *,
            ticket: str | None = None, pr: int | None = None,
            pm: str | None = None, objeto: str | None = None,
-           head: str | None = None) -> str | None:
+           head: str | None = None,
+           desde: float | None = None) -> str | None:
     """Única entrada: resuelve destino, marca la clase y envía por `inbox.send`.
 
     Sin destinatario resoluble no descarta: va al asistente del dueño y el texto
     lo dice. Un hecho que toca dos roles en el mismo buzón escribe una sola fila.
     Con `objeto` y `head`, la clave (clase, objeto, head) hace el envío idempotente
-    y un head nuevo reemplaza la fila sin leer anterior.
+    y un head nuevo reemplaza la fila sin leer anterior. `desde` solo se pasa a
+    la rama consultable para fechar el inicio del episodio de estado.
     """
     validar_clase(clase)
     if modo_de(clase) == "consultable":
         # ESTADO-NO-ES-MENSAJE: ni buzón ni despertar; una fila por clave.
         import estado_avisos
-        estado_avisos.anotar(root, remitente, texto, ticket=ticket, pr=pr)
+        estado_avisos.anotar(root, remitente, texto, ticket=ticket, pr=pr,
+                             desde=desde)
         return None
     destinos = _destinos(root, clase, ticket=ticket, pr=pr, pm=pm)
     sin_destino = not destinos

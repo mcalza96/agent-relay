@@ -26,6 +26,7 @@ import gestion
 import harness
 import inbox
 import motor
+import permanencia
 import ruteo
 import pm_sessions
 import proyectos
@@ -785,6 +786,7 @@ def _barrer(repo: str, root: str, *, ahora=None, tabla=None, leer=None, send=Non
     # GESTION-COMMITEADA: al final de la pasada, después de todos los escritos.
     salidas.extend(_commitear_pendiente(repo))
     salidas.extend(check_y_archivar(repo, root))
+    salidas.extend(f"permanencia: {l}" for l in permanencia.revisar(root))
     salidas.extend(f"estado: alarma {cl}" for cl in estado_avisos.revisar_alarma(root))
     return salidas
 

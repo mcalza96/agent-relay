@@ -352,6 +352,14 @@ reap_alarma_s = 30
 # ese dict es la lista exacta de defaults historicos y test_umbrales la compara.
 alarma_dueno_min = 15
 
+# PERMANENCIA-POR-ESTADO (dueno 2026-11-28, decisiones/registro-pr-arquitectura):
+# minutos que un gate verde sin PR puede quedar sin aviso y cuantos errores de
+# registro en pedidos distintos forman una racha de infraestructura. Fuera de
+# POR_DEFECTO por el mismo candado literal que alarma_dueno_min: ese dict es la
+# lista exacta de defaults historicos y test_umbrales la compara completa.
+gate_verde_sin_pr_min = 20
+registro_error_racha = 2
+
 # TICKET-PREVIO (mejora, OK dueno 2026-11-23): margen minimo (tope - lineas) para
 # que `lanzables` avise de un archivo de Files que ya casi no cabe. Fuera de
 # POR_DEFECTO por el mismo candado literal que reap_alarma_s; lo lee lanzables.
