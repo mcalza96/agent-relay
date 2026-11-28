@@ -17,6 +17,7 @@ HERE = Path(__file__).resolve().parent
 RAIZ = HERE.parents[1]
 sys.path.insert(0, str(HERE.parent))
 
+import arbol_real  # noqa: E402
 import frontera  # noqa: E402
 import harness as puerto  # noqa: E402
 import roles  # noqa: E402
@@ -102,7 +103,7 @@ class FronteraCeroCierreTest(unittest.TestCase):
         """Las dos reglas entraron en cero: sin entradas nuevas de deuda."""
         deuda = frontera.parse_deuda((RAIZ / "scripts" / "frontera.txt").read_text(encoding="utf-8"))
         self.assertEqual([k for k in deuda if k[0] in ("R1", "R3")], [])
-        self.assertEqual([v for v in frontera.violaciones(RAIZ)
+        self.assertEqual([v for v in arbol_real.violaciones_reales()
                           if v[0] in ("R1", "R3")], [])
 
 

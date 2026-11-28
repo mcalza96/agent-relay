@@ -17,6 +17,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 RAIZ = HERE.parents[1]
 sys.path.insert(0, str(HERE.parent))
+import arbol_real  # noqa: E402
 import frontera  # noqa: E402
 
 CANDADO_GLOBAL = True
@@ -45,7 +46,7 @@ def _arbol_minimo(raiz):
 class FronteraCeroCapaTest(unittest.TestCase):
     def test_a_todo_directorio_de_adapters_es_familia_declarada(self):
         """R0: una familia se declara por harness.py o por el adapter del gate."""
-        v = frontera.violaciones(RAIZ)
+        v = arbol_real.violaciones_reales()
         self.assertNotIn(("R0", "adapters/hermes-kanban", ""), v)
         self.assertNotIn(("R0", "adapters/gate", ""), v)
         self.assertFalse([x for x in v if x[0] == "R0" and x[1].startswith("adapters/")], v)
@@ -74,7 +75,7 @@ class FronteraCeroCapaTest(unittest.TestCase):
 
     def test_b_marca_del_doble_no_es_prosa_del_nucleo(self):
         """R2: la marca del doble no puede ser una palabra que el núcleo use."""
-        v = frontera.violaciones(RAIZ)
+        v = arbol_real.violaciones_reales()
         self.assertNotIn(("R2", "scripts/harness.py", "falso"), v)
         self.assertNotIn(("R2", "scripts/observa.py", "falso"), v)
         self.assertFalse(any(r == "R2" and d == "falso" for r, _, d in v), v)
@@ -111,7 +112,7 @@ class FronteraCeroCapaTest(unittest.TestCase):
 
     def test_c_el_adapter_de_pruebas_no_define_simuladores_publicos(self):
         """R4: los controles del doble viven en tests, no en el adapter."""
-        v = frontera.violaciones(RAIZ)
+        v = arbol_real.violaciones_reales()
         for nombre in SIMULADORES:
             with self.subTest(simulador=nombre):
                 self.assertFalse(any(r == "R4" and d == nombre for r, _, d in v), v)

@@ -22,6 +22,7 @@ import tests  # noqa: E402,F401 — aísla el candado global y el turno de suite
 import al_dueno  # noqa: E402
 import dream  # noqa: E402
 import focus  # noqa: E402
+import arbol_real  # noqa: E402
 import frontera  # noqa: E402
 import inbox  # noqa: E402
 import roles  # noqa: E402
@@ -109,7 +110,7 @@ class FronteraCeroRolTest(unittest.TestCase):
                     if clave[0] == "R2" and clave[1].startswith("scripts/")
                     and clave[2] == "claude"]
         self.assertEqual(entradas, [])
-        halladas = sorted(v for v in frontera.violaciones(RAIZ)
+        halladas = sorted(v for v in arbol_real.violaciones_reales()
                           if v[0] == "R2" and v[1].startswith("scripts/")
                           and v[2] == "claude")
         self.assertEqual(halladas, [])

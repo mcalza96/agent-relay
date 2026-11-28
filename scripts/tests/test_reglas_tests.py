@@ -24,6 +24,7 @@ Candado global: recorre todos los test_*.py; el gate incremental lo corre
 siempre.
 """
 import ast
+import functools
 import re
 import textwrap
 import unittest
@@ -74,6 +75,12 @@ EXCEPCIONES_RELOJ = {
 }
 
 
+@functools.lru_cache(maxsize=None)
+def _parse(texto):
+    """ast.parse con caché por texto: cada archivo se parsea una sola vez."""
+    return ast.parse(texto)
+
+
 def _marcas(nodo):
     """Nombres de decoradores de una clase o método."""
     nombres = set()
@@ -119,7 +126,7 @@ def _es_llamada_sleep(llamada):
 def hallar_sleeps(texto):
     """[(lineno, detalle)] de cada `sleep` con >= 1 s o duración desconocida."""
     try:
-        arbol = ast.parse(texto)
+        arbol = _parse(texto)
     except SyntaxError:
         return [(-1, "no parsea")]
     out = []
@@ -173,7 +180,7 @@ def _destino_real(llamada, resto_argv):
 def hallar_historial(texto):
     """[(lineno, caso, detalle)] de consultas al historial del checkout real."""
     try:
-        arbol = ast.parse(texto)
+        arbol = _parse(texto)
     except SyntaxError:
         return [(-1, None, "no parsea")]
     # Los `.git()` de ayudantes son del fixture (repos temporales) cuando el
@@ -236,7 +243,7 @@ def hallar_asserts_de_reloj(texto):
     marca: su segundo argumento no es constante.
     """
     try:
-        arbol = ast.parse(texto)
+        arbol = _parse(texto)
     except SyntaxError:
         return [(-1, None, "no parsea")]
     out = []
@@ -281,7 +288,7 @@ def hallar_asserts_de_reloj(texto):
 
 def violaciones_sleep(ruta, texto):
     """Líneas `archivo:lineno: detalle` sin marca ni excepción (más usadas)."""
-    arbol = ast.parse(texto)
+    arbol = _parse(texto)
     viol, usadas = [], set()
     for lineno, detalle in hallar_sleeps(texto):
         if _alcance_marcado(arbol, lineno):
@@ -295,7 +302,7 @@ def violaciones_sleep(ruta, texto):
 
 def violaciones_historial(ruta, texto):
     """Líneas `archivo:lineno: (caso) detalle` sin marca ni excepción."""
-    arbol = ast.parse(texto)
+    arbol = _parse(texto)
     viol, usadas = [], set()
     for lineno, caso, detalle in hallar_historial(texto):
         if (ruta.name, caso) in EXCEPCIONES_HISTORIAL:
@@ -340,6 +347,7 @@ def _barrido():
         v, u = violaciones_reloj(ruta, texto)
         viol_r.extend(v)
         usadas_r |= u
+    _parse.cache_clear()
     _LIBRETA["todo"] = (viol_s, viol_h, viol_r, usadas_s, usadas_h, usadas_r)
     return _LIBRETA["todo"]
 
@@ -354,7 +362,7 @@ def fuera_candado_ok(texto):
 def _segmento_metodo(texto, nombre):
     """Código del método `nombre` (o None si no existe o no parsea)."""
     try:
-        arbol = ast.parse(texto)
+        arbol = _parse(texto)
     except SyntaxError:
         return None
     for nodo in ast.walk(arbol):
