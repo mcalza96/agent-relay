@@ -106,8 +106,9 @@ def _copiar_scripts(destino: str, viejo: bool = False) -> None:
     for nombre in os.listdir(ORIGEN):
         if nombre.endswith(".py"):
             shutil.copy2(ORIGEN / nombre, os.path.join(destino, "scripts", nombre))
-    shutil.copytree(ORIGEN / "dw", os.path.join(destino, "scripts", "dw"),
-                    dirs_exist_ok=True)
+    for carpeta in ("core", "dist", "dw"):
+        shutil.copytree(ORIGEN / carpeta, os.path.join(destino, "scripts", carpeta),
+                        dirs_exist_ok=True)
     if viejo:
         ruta = os.path.join(destino, "scripts", "status.py")
         fuente = Path(ruta).read_text(encoding="utf-8")
