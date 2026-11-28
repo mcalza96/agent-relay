@@ -124,6 +124,7 @@ class MotorCandadosAlIntegrarTest(unittest.TestCase):
 
     @lento("git real: repo temporal con origin/main y CLI de integrar con doble de lineas")
     def test_cli_integrar_candados_ok_escribe_el_recibo(self):
+        integrable._gate  # el PR cablea _gate en integrable: sin el fix falla aquí
         cabeza = self.con_borrado()
         self.recibo(commit=cabeza)
         vistos = []
