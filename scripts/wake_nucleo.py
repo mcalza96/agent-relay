@@ -482,7 +482,7 @@ def estado_pedido(entry: dict, root: str, db_path: str | None = None, puerto=Non
     una sola apertura para toda la pasada, no una por lanzamiento.
     """
     pid, sid = entry.get("id"), entry.get("session")
-    recibo = os.path.join(root, ".lanzar", pid + ".delivery") if pid else ""
+    recibo = os.path.join(root, dw_nucleo.LANZAR_DIR, pid + ".delivery") if pid else ""
     # Antes del atajo terminal: el dev ya termino, pero su gate sigue esperando.
     if (pid and not os.path.exists(recibo)
             and entry.get("status") not in dw_nucleo.FINAL):
@@ -552,7 +552,7 @@ def vivos_en(root: str, *, estado_pedido=None, vivo_para=None,
         kw["puerto"] = puerto
     activos = [e for e in registros
                if vivo_para(estado_pedido(e, root, pedidos=pedidos, **kw), cupo=True)]
-    for path in glob.glob(os.path.join(root, ".lanzar", "*.json.claim")):
+    for path in glob.glob(os.path.join(root, dw_nucleo.LANZAR_DIR, "*.json.claim")):
         pid = os.path.basename(path)[:-len(".json.claim")]
         if pid in ids:
             continue
@@ -893,7 +893,7 @@ def reanudar_cuota(root: str, harness: str, ahora=None) -> list[str]:
         if hasta > ahora:
             return []
         os.remove(ruta)
-        qdir = os.path.join(root, ".lanzar")
+        qdir = os.path.join(root, dw_nucleo.LANZAR_DIR)
         stamp = ahora.strftime("%Y%m%d%H%M%S")
         # Índice acotado a las sesiones guardadas: no se vuelve a aplicar el
         # criterio de vida, solo se buscan los registros de ESA lista exacta.

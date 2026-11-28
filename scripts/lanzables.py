@@ -546,9 +546,9 @@ def _pm_de_lane(lane: str, pms: list[str]) -> str | None:
 
 
 def _entregas_abiertas(root: str) -> list[tuple[str, str, dict, str | None, str | None]]:
-    """(id, ruta, recibo, pm, ticket) de cada `.lanzar/*.delivery` no final.
+    """(id, ruta, recibo, pm, ticket) de cada recibo no final de la cola.
 
-    El pm y el ticket salen del lanzamiento en `.lanzar/log` (unica fuente).
+    El pm y el ticket salen del lanzamiento en el log de la cola (unica fuente).
     """
     from dw.nucleo import FINAL, launch_records, recibos as leer_recibos
     from inbox import _linea_activa

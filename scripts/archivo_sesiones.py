@@ -185,18 +185,10 @@ def _harness(ses: dict, rol: str, buzon: str | None, raiz_gestion: str | None,
         return None
     sid = ses.get("id")
     if rol == "dev" and sid:
-        try:
-            with open(os.path.join(raiz_gestion, "inbox", ".lanzar", "log"),
-                      encoding="utf-8") as f:
-                for line in f:
-                    try:
-                        e = json.loads(line)
-                    except ValueError:
-                        continue
-                    if e.get("session") == sid and e.get("harness"):
-                        return e["harness"]
-        except OSError:
-            pass
+        import inbox
+        for e in inbox.launch_records(os.path.join(raiz_gestion, "inbox")):
+            if e.get("session") == sid and e.get("harness"):
+                return e["harness"]
     if buzon:
         try:
             import pm_sessions

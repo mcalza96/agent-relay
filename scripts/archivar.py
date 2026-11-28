@@ -23,8 +23,8 @@ salvo la ventana de duraciones, que se descarta por decisión del dueño.
   most recently updated, which stay as context.
 - `focus/**/*.md`: directives whose status starts with `executed` or `superseded` move from the
   table above `## Archived` to the table below it, which focus.py never loads.
-- `inbox/.lanzar/*.delivery`: terminal receipts whose ticket is in `STATUS-archivo.md` and not in
-  `STATUS.md` move to `.lanzar/archivo/AAAA-MM/`, with their `.lanzar/log` line. `*.blocked` follow
+- receipts (`*.delivery`) in the `inbox` queue: terminal receipts whose ticket is in
+  `STATUS-archivo.md` and not in `STATUS.md` move to the queue's `archivo/AAAA-MM/`, with their log line. `*.blocked` follow
   the same ticket criterion or age out after BLOCKED_DAYS. The single reader (`dw.nucleo.recibos`)
   also sees the archive, and removing the log line keeps an archived request out of the cupo when
   the harness port is down. Move, never delete.
@@ -263,18 +263,19 @@ def _id_de(linea: str) -> str | None:
 
 
 def _poda_recibos(repo: str, now: datetime.datetime, dry: bool) -> list[str]:
-    """Poda `.lanzar`: recibos terminales de tickets archivados y su línea del log.
+    """Poda la cola: recibos terminales de tickets archivados y su línea del log.
 
     Mover, nunca borrar: si el destino ya existe se deja el origen (un duplicado
     es el peor caso, nunca una pérdida). La línea del log se archiva con el
     recibo porque `estado_pedido` usa su existencia como atajo a terminal: sin
     ella, con el puerto caído el pedido daría `desconocido` y subiría el cupo.
     """
-    from dw.nucleo import FINAL
+    from dw.nucleo import FINAL, LANZAR_DIR
+    from lanzar import qdir_of  # único punto que arma la ruta de la cola
     import registros
 
     root = os.path.join(gestion.raiz_gestion(repo), "inbox")
-    qdir = os.path.join(root, ".lanzar")
+    qdir = qdir_of(root)
     if not os.path.isdir(qdir):
         return []
     archivados, vivos = _tickets_de_status(repo)
@@ -338,7 +339,7 @@ def _poda_recibos(repo: str, now: datetime.datetime, dry: bool) -> list[str]:
 
     if not movidos:
         return []
-    done = [f".lanzar: {len(movidos)} registros a .lanzar/archivo/AAAA-MM/"]
+    done = [f"{LANZAR_DIR}: {len(movidos)} registros a {LANZAR_DIR}/archivo/AAAA-MM/"]
     quedan = [linea for linea in lineas_log if _id_de(linea) not in movidos]
     archivadas = [linea for linea in lineas_log if _id_de(linea) in movidos]
     for mes in sorted(set(movidos.values())):
@@ -355,7 +356,7 @@ def _poda_recibos(repo: str, now: datetime.datetime, dry: bool) -> list[str]:
                 f.truncate()
             finally:
                 fcntl.flock(f, fcntl.LOCK_UN)
-    done.append(f".lanzar/log: {len(archivadas)} líneas a .lanzar/archivo/AAAA-MM/log")
+    done.append(f"{LANZAR_DIR}/log: {len(archivadas)} líneas a {LANZAR_DIR}/archivo/AAAA-MM/log")
     return done
 
 

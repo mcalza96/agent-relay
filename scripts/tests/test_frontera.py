@@ -228,14 +228,17 @@ class FronteraTest(unittest.TestCase):
         self.assertIn("entrada nueva", frontera.crece(base, nueva)[0])
 
     def test_toda_entrada_r7_de_la_deuda_congelada_se_parsea(self):
-        """Candado del formato: `_DEUDA_RE` sigue aceptando R7 al congelar."""
-        texto = (RAIZ / "scripts" / "frontera.txt").read_text(encoding="utf-8")
-        entradas = [linea.strip() for linea in texto.splitlines()
-                    if linea.strip().startswith("R7 ")]
-        self.assertTrue(entradas, "no hay entradas R7 congeladas que candadar")
+        """Candado del formato sobre un R7 sintético (M-1319, reemplazo 1:1):
+        `_DEUDA_RE` sigue aceptando R7 aunque la deuda real ya esté en cero."""
+        entradas = ["R7 scripts/lector.py:4  # X"]
         deuda = frontera.parse_deuda("\n".join(entradas))
         self.assertEqual(len(deuda), len(entradas), "parse_deuda dejó fuera alguna R7")
         self.assertTrue(all(clave[0] == "R7" for clave in deuda))
+
+        texto = (RAIZ / "scripts" / "frontera.txt").read_text(encoding="utf-8")
+        reales = [linea.strip() for linea in texto.splitlines()
+                  if linea.strip().startswith("R7 ")]
+        self.assertEqual(reales, [], "frontera.txt no debe tener entradas R7")
 
     def test_deuda_r7_coteja_exacto_con_el_arbol_real(self):
         """R2: el gate concilia con la regla del skill, que coteja R7 por clave
