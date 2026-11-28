@@ -26,17 +26,8 @@ con un mensaje que lo dice. Sin red: la ascendencia se mira en el ref local
 """
 from __future__ import annotations
 
-import argparse
-import datetime
-import fcntl
-import glob
-import json
-import os
-import re
-import subprocess
-import sys
-import tarfile
-import tempfile
+import argparse, datetime, fcntl, glob, json, os, re
+import subprocess, sys, tarfile, tempfile
 from contextlib import contextmanager
 from contextvars import ContextVar
 
