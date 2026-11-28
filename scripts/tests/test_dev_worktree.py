@@ -211,7 +211,7 @@ class DevWorktreeFixture:
         if args == ('api', 'repos/owner/app/deployments?per_page=100'):
             return json.dumps(getattr(self, 'deployments', []))
         self.assertEqual(args, ('api', f'repos/owner/app/pulls/{self.pr_number}'))
-        return json.dumps({'number': self.pr_number, 'state': getattr(self, 'pr_state', 'open'),
+        return json.dumps({'number': self.pr_number, 'state': getattr(self, 'pr_state', 'open'), 'title': 'T-1',
             'html_url': f'https://github.com/owner/app/pull/{self.pr_number}',
             'base': {'ref': 'main', 'repo': {'full_name': 'owner/app'}},
             'head': {'ref': self.pr_branch, 'sha': self.pr_sha, 'repo': {'full_name': 'owner/app'}}})
@@ -625,7 +625,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
                 for number, info in prs.items():
                     if args[1] == f'repos/owner/app/pulls/{number}':
                         return json.dumps({'number': number, 'state': info['state'],
-                            'merged': info.get('merged', False), 'merged_at': info.get('merged_at'),
+                            'merged': info.get('merged', False), 'merged_at': info.get('merged_at'), 'title': 'T-1',
                             'html_url': f'https://github.com/owner/app/pull/{number}',
                             'base': {'ref': 'main', 'repo': {'full_name': 'owner/app'}},
                             'head': {'ref': info['branch'], 'sha': info['head'],
@@ -1301,7 +1301,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
                 n = int(args[1].rsplit('/', 1)[-1])
                 v = fijos[n]
                 sha = v['sha']() if callable(v['sha']) else v['sha']
-                return json.dumps({'number': n, 'state': v.get('state', 'open'),
+                return json.dumps({'number': n, 'state': v.get('state', 'open'), 'title': 'T-1',
                     'html_url': f'https://github.com/owner/app/pull/{n}',
                     'base': {'ref': 'main', 'repo': {'full_name': 'owner/app'}},
                     'head': {'ref': v['branch'], 'sha': sha, 'repo': {'full_name': 'owner/app'}}})
