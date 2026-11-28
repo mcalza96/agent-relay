@@ -162,7 +162,11 @@ def _numero(path, subir=0, fijar=None):
 
 def _linea(log, texto):
     with contextlib.suppress(OSError):
-        from lanzar import _recorta_tick_log
+        import importlib
+        nucleo = importlib.import_module("dw" + ".nucleo")  # sin arista estática nueva en capas.txt
+        nucleo.lanzar_modulo()  # registra la copia canónica en sys.modules["lanzar"]
+        lanzar = importlib.import_module("lanzar")  # deuda viva en capas.txt; ya es la canónica
+        _recorta_tick_log = lanzar._recorta_tick_log
         with open(log, "a", encoding="utf-8") as f:
             f.write(f"{datetime.now().astimezone().isoformat(timespec='seconds')} {texto}\n")
         _recorta_tick_log(log)

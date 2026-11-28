@@ -192,7 +192,8 @@ def estado(root: str, pedido, *, recibo=None, puerto=None, pedidos=None,
         return "sin_entrega"
     try:
         if puerto is None:
-            from lanzar import _puerto  # perezoso: lanzar importa wake_nucleo
+            from dw.nucleo import lanzar_modulo
+            _puerto = lanzar_modulo()._puerto  # perezoso: lanzar importa wake_nucleo
             puerto = _puerto(entry, root, db_path=db_path)
         corriendo = bool(puerto.activas(root, [entry]))
     except Exception:

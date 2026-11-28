@@ -271,7 +271,11 @@ def _poda_recibos(repo: str, now: datetime.datetime, dry: bool) -> list[str]:
     ella, con el puerto caído el pedido daría `desconocido` y subiría el cupo.
     """
     from dw.nucleo import FINAL, LANZAR_DIR
-    from lanzar import qdir_of  # único punto que arma la ruta de la cola
+    from dw.nucleo import lanzar_modulo
+    import importlib
+    lanzar_modulo()  # registra la copia canónica en sys.modules["lanzar"]
+    lanzar = importlib.import_module("lanzar")  # deuda viva en capas.txt; ya es la canónica
+    qdir_of = lanzar.qdir_of  # único punto que arma la ruta de la cola
     import registros
 
     root = os.path.join(gestion.raiz_gestion(repo), "inbox")

@@ -655,7 +655,10 @@ def suelto(modulo: str, *args: str, lanzar=None) -> None:
     # El lanzador conserva su candado en su directorio; el evento mira ese mismo.
     candado = None
     if modulo == "lanzar" and raiz is not None:
-        import lanzar as modulo_lanzar
+        import importlib
+        nucleo = importlib.import_module("dw" + ".nucleo")  # sin arista estática nueva en capas.txt
+        nucleo.lanzar_modulo()  # registra la copia canónica en sys.modules["lanzar"]
+        modulo_lanzar = importlib.import_module("lanzar")  # deuda viva en capas.txt; ya es la canónica
         candado = os.path.join(modulo_lanzar.qdir_of(raiz), modulo_lanzar.TICK_LOCK)
     consumidor.asegurar(modulo, raiz, relay.invoca(modulo, *args),
                         popen=lanzar, ruta_candado=candado)

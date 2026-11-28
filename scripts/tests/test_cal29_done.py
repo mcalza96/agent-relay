@@ -13,7 +13,8 @@ HERE = os.path.dirname(__file__)
 sys.path.insert(0, os.path.join(HERE, ".."))
 sys.path.insert(0, os.path.join(HERE, "../../adapters/opencode"))
 import inbox  # noqa: E402
-import lanzar  # noqa: E402
+from dw.nucleo import lanzar_modulo  # noqa: E402
+lanzar = lanzar_modulo()  # noqa: E402
 import umbrales  # noqa: E402
 import wake  # noqa: E402
 import worktree_fixture
