@@ -83,6 +83,10 @@ pendientes_tope_s = None
 # GATE-TRANSITORIO-REENCOLA: reintentos de un gate interrumpido o sin veredicto.
 gate_reintentos_max = 1
 
+# HEAD-CAMBIO-REENCOLA: reemplazos de un registro cuya foto quedó vieja
+# (recibo o head cambiaron durante el gate); cuenta la cadena `reencolado_de`.
+registro_foto_vieja_max = 2
+
 # Los lectores externos al puerto aún piden la clave con prefijo de harness;
 # una regla comun resuelve por sufijo, sin que el nucleo nombre a ninguno.
 class _Umbrales(dict):
