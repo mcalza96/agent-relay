@@ -212,7 +212,6 @@ class NoRepiteTest(unittest.TestCase):
             raise AssertionError(f"git inesperado en reúso: {args!r}")
 
         with patch.object(dw_registro, "git", side_effect=git), \
-             patch.object(dw_registro, "_verdes", return_value=False), \
              patch.object(dw_registro, "_via_sin_regate", return_value=(True, G, "")):
             return dw_registro._gate_reutilizado(str(self.proyecto), 7, HEAD, MAIN, ORIGEN)
 

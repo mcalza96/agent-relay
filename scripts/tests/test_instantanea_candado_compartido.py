@@ -41,7 +41,8 @@ class InstantaneaCandadoCompartido(unittest.TestCase):
     def test_dos_usos_concurrentes_no_se_bloquean(self):
         with self.usar:
             with open(self.uso, "a+") as f:
-                fcntl.flock(f, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                # Con LOCK_EX del otro uso, LOCK_NB lanzaría BlockingIOError.
+                self.assertIsNone(fcntl.flock(f, fcntl.LOCK_SH | fcntl.LOCK_NB))
 
     def test_podar_no_borra_en_uso(self):
         with self.usar:

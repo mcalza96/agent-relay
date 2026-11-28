@@ -524,31 +524,20 @@ def _ejecutar_entrega(pedido: dict) -> tuple:
     """Entrega + recibo; el rojo que el destino ya traía no bloquea el recibo."""
     from dw import gate as dw_gate
     from dw import entrega as dw_entrega
-    from dw import repite
+    from dw import repite, veredicto
     project, sha = pedido["project"], pedido["sha"]
     destino = dw_gate._destino_entrega(pedido["root"], dw_entrega.pedido_vivo(pedido["root"], pedido["request_id"]))  # GATE-PEDIDO-VIVO
-    filas = dw_gate._filas_gate(project)
-    roja = None
-    if any(repite.rojo_real(f) for f in filas):  # sin rojo real no se consulta git
+    tree = None
+    if any(repite.rojo_real(f) for f in dw_gate._filas_gate(project)):  # sin rojo real no se consulta git
         try:
             tree = dw_gate.git(project, "rev-parse", f"{sha}^{{tree}}")
-            gb = dw_gate.git(project, "merge-base", pedido["gate_base"], sha)
-        except (ValueError, OSError, KeyError):
-            tree, gb = None, None
-        if tree:
-            roja = repite.rojo_por_arbol(filas, tree)
-    if roja:
-        fallos = list(roja.get("fallos") or [])
-        detalle = (f"árbol rojo conocido sobre {(gb or '?')[:12]}: "
-                   + (", ".join(map(str, fallos)) or str(roja.get("detalle") or "rojo previo")))
-        mismo = destino != dw_gate.MAIN and tree == dw_gate.git(project, "rev-parse", f"{destino}^{{tree}}")  # LINEA-ROJA-BLOQUEA
-        dw_gate._registrar_gate(project, {"inicio": _ahora_iso(),
-            "proyecto": os.path.basename(os.path.abspath(project)),
-            "ticket": pedido.get("ticket"), "pr": pedido.get("pr"), "sha": sha,
-            "tree": tree, "gate_base": gb, "etapa": "entrega", "resultado": "sin-cambios" if mismo else ROJO_CACHE,
-            "fallos": fallos, "rojo_cache_de": roja.get("sha") or roja.get("tree"),
-            "motivo": ("sin cambios sobre línea roja: " if mismo else "") + detalle, "espera_s": pedido.get("espera_s", 0.0),
-            "duracion_s": 0, "salida_por_hilo": True})
+        except (ValueError, OSError):
+            pass
+    v = veredicto.vigente(project, tree, "seleccion") if tree else None  # VEREDICTO-POR-ARBOL
+    if v and v["resultado"] == "rojo":
+        mismo, detalle, fallos = dw_gate.registrar_rojo_conocido(
+            project, sha, destino, v["fila"], ticket=pedido.get("ticket"), pr=pedido.get("pr"),
+            gate_base=pedido["gate_base"], espera=pedido.get("espera_s", 0.0))
         if mismo:
             dw_entrega.completar(pedido["root"], pedido["request_id"], sha, rojo_heredado=fallos)
             return "ok", "sin cambios sobre línea roja: " + detalle
@@ -575,7 +564,7 @@ def _ejecutar_registro(pedido: dict) -> tuple:
     """
     import pr_watch, despliegue, focus, status
     from dw import gate as dw_gate
-    from dw import registro as dw_registro
+    from dw import registro as dw_registro, veredicto
     from dw.nucleo import _entry, _ruta_ticket
     project = pedido["project"]
     entry = _entry(pedido["root"], pedido["request_id"])
@@ -587,15 +576,20 @@ def _ejecutar_registro(pedido: dict) -> tuple:
     if resultado != "ok": return resultado, nota
     pr = pedido.get("pr")
     regate = pedido.get("regate")
+    arbol = None if regate else dw_registro.arbol_a_registrar(project, main, head)
+    v = veredicto.vigente(project, arbol, "seleccion") if arbol else None  # VEREDICTO-POR-ARBOL: sin veredicto, una selección
+    if v and v["resultado"] == "rojo":
+        return "rojo", f"registrar-pr no registra el PR #{pr}: árbol en rojo sobre {head[:12]} ({', '.join(map(str, v['fallos']))})"
     try:
-        sel = ("completa", f"regate: {regate}") if regate else dw_gate._seleccion_gate(project, main, head, pr)
-        dw_gate.verificar_head(pedido)  # GATE-FAIL-FAST: tras la selección
-        kw = dict(ticket=entry.get("ticket"), pr=pr, gate_base=main,
-                  clase=focus.clase_ticket(_ruta_ticket(entry)), espera=pedido.get("espera_s", 0.0))
-        if sel[0] == "incremental":
-            dw_gate._gate_incremental(project, head, sel[2], sel[1], **kw)
-        else:
-            dw_gate.gate(project, head, motivo=nota, regate=regate, **kw)
+        if v is None:
+            sel = ("completa", f"regate: {regate}") if regate else dw_gate._seleccion_gate(project, main, head, pr)
+            dw_gate.verificar_head(pedido)  # GATE-FAIL-FAST: tras la selección
+            kw = dict(ticket=entry.get("ticket"), pr=pr, gate_base=main,
+                      clase=focus.clase_ticket(_ruta_ticket(entry)), espera=pedido.get("espera_s", 0.0))
+            if sel[0] == "incremental":
+                dw_gate._gate_incremental(project, head, sel[2], sel[1], **kw)
+            else:
+                dw_gate.gate(project, head, motivo=nota, regate=regate, **kw)
     except dw_gate.TopeExcedido as exc:
         return "tope", str(exc)
     except ValueError as exc:

@@ -9,7 +9,8 @@ import sys
 from . import contrato as _contrato
 from .congela import _congelado
 from .frontera_pr import _exigir_frontera, _frontera_en  # re-export: el módulo de cierre lo importa de aquí
-from .gate import _previa_fusion, _registrar_gate, _rojo_sin_fix, _traer_revision, _verdes, _via_sin_regate
+from .gate import _filas_gate, _previa_fusion, _registrar_gate, _rojo_sin_fix, _traer_revision, _via_sin_regate
+from . import veredicto
 from .lineas import _line_requests
 from .nucleo import DECISIONES, _ancestor, _commit, _entry, _integrated, _reporte, _ruta_ticket, _seccion, es_de_adapter, git, line, receipt, recibos as leer_recibos
 from .transicion import transicionar
@@ -303,17 +304,30 @@ def _cambia_matriz_harness(project: str, base: str, head: str) -> bool:
     return any(es_de_adapter(r) for r in cambios)
 
 
+def arbol_a_registrar(project: str, main: str, head: str, al_dia: bool | None = None) -> str | None:
+    """Árbol que probará el merge: el del head si está al día; si no, el de su fusión con main.
+
+    `al_dia` es el `_ancestor(main, head)` que el llamador ya calculó; sin él se pregunta.
+    """
+    try:
+        if _ancestor(project, main, head) if al_dia is None else al_dia:
+            return git(project, "rev-parse", f"{head}^{{tree}}")
+        return git(project, "merge-tree", "--write-tree", "--no-messages", main, head).splitlines()[0].strip()
+    except ValueError:  # conflicto o ref ausente: no hay árbol, decide el worker
+        return None
+
+
 def _gate_reutilizado(project: str, pr: int, head: str, main: str,
-                      gate_sha: str | None) -> dict | None:
+                      gate_sha: str | None, verde: dict | None = None,
+                      arbol_head: str | None = None) -> dict | None:
     """Fila `cache`/`sin-regate` si el head ya tiene gate verde sin correr suite.
 
-    Las dos vías que responden antes de encolar son el caché por árbol de
-    `gate()` y `_via_sin_regate`; si ninguna responde, None y corre el gate.
+    `verde` es el veredicto vigente del árbol (VEREDICTO-POR-ARBOL: lo consulta
+    quien encola); sin él responde `_via_sin_regate`; si ninguna responde, None.
     """
     from datetime import datetime
-    import gestion
-    tree = git(project, "rev-parse", f"{head}^{{tree}}")
-    por_arbol = _verdes(project, tree, git=git)
+    tree = verde["fila"]["tree"] if verde else arbol_head or git(project, "rev-parse", f"{head}^{{tree}}")
+    por_arbol = verde is not None
     g = None
     if not por_arbol:
         pasa, g, _detalle = _via_sin_regate(project, pr, head, main, gate_sha=gate_sha)
@@ -333,19 +347,7 @@ def _gate_reutilizado(project: str, pr: int, head: str, main: str,
             return None
         if not d <= m:
             return None
-    # Cita el gate de origen: la última fila verde con ese árbol o con ese SHA.
-    try:
-        ruta = Path(gestion.raiz_gestion(project), ".sesiones", "gates.jsonl")
-        filas = [json.loads(l) for l in ruta.read_text(encoding="utf-8").splitlines() if l.strip()]
-    except OSError:
-        filas = []
-
-    def verde(fila):
-        return fila.get("resultado") in ("ok", "ok-incremental") and fila.get("sha")
-
-    origen = next((f for f in reversed(filas) if verde(f) and (
-        f.get("tree") == tree if por_arbol
-        else f.get("sha") == gate_sha and f.get("gate_base") == g)), None)
+    origen = verde["fila"] if por_arbol else None
     fila = {
         "inicio": datetime.now().astimezone().isoformat(timespec="seconds"),
         "proyecto": os.path.basename(os.path.abspath(project)),
@@ -356,7 +358,7 @@ def _gate_reutilizado(project: str, pr: int, head: str, main: str,
     }
     # GATE-NO-REPITE enmienda 1: el conteo es del ÁRBOL ACTUAL, no del head
     # viejo que originó el reúso. Sin fila para ese árbol, se declara heredado.
-    tests = next((f["tests"] for f in reversed(filas)
+    tests = next((f["tests"] for f in reversed(_filas_gate(project))
                   if f.get("tree") == tree and f.get("tests") is not None), None)
     fila["tests"] = tests
     if tests is None:
@@ -447,7 +449,8 @@ def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: boo
         data = json.loads(path.read_text())
     # FRONTERA-UNICA: rechaza antes del gate, diciendo regla, archivo y capa destino.
     _exigir_frontera(entry["project"], main, observado["pr_head"], candados_ok)
-    if not _ancestor(entry["project"], main, observado["pr_head"]):
+    al_dia = _ancestor(entry["project"], main, observado["pr_head"])
+    if not al_dia:
         limpia, _, archivos = _previa_fusion(entry["project"], main, observado["pr_head"])
         if not limpia:
             lista = ", ".join(archivos) if archivos else "sin archivos listados"
@@ -477,9 +480,14 @@ def register_pr(root: str, request_id: str, pr: int, sha: str, *, via_linea: boo
     # REGISTRO-SIN-REGATE (INTEGRAR-REGISTRA): antes de encolar, responden el
     # caché por árbol y `_via_sin_regate` sobre el gate del head registrado
     # antes (re-registro) o, si no hay, del commit entregado.
+    arbol = None if regate else arbol_a_registrar(entry["project"], main, observado["pr_head"], al_dia)
+    v = veredicto.vigente(entry["project"], arbol, "seleccion") if arbol else None
+    if v is not None and v["resultado"] == "rojo":
+        raise ValueError(f"registrar-pr no registra el PR #{pr}: el árbol ya tiene gate en rojo "
+                         f"({', '.join(map(str, v['fallos'])) or 'sin detalle'}); corrige y vuelve a entregar")
     reutilizado = None if regate else _gate_reutilizado(
         entry["project"], pr, observado["pr_head"], main,
-        data.get("pr_head") or data.get("commit"))
+        data.get("pr_head") or data.get("commit"), v, arbol if al_dia else None)
     if reutilizado is not None:
         # Entrega verde + sync limpia (o árbol ya verde): no corre suite; la
         # fila `cache` cita el gate de origen. La red de lo indirecto la cubre

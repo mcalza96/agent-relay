@@ -71,6 +71,8 @@ class RegistroSeleccionTest(unittest.TestCase):
             pila.enter_context(patch.object(dw_registro, "completar", return_value={}))
             pila.enter_context(patch.object(dw_registro, "_cambia_matriz_harness",
                                             return_value=False))
+            # VEREDICTO-POR-ARBOL: sin árbol conocido el worker sigue con la selección.
+            pila.enter_context(patch.object(dw_registro, "arbol_a_registrar", return_value=None))
             pila.enter_context(patch.object(despliegue, "cupo", return_value={"estado": "ok"}))
             estado = gate_cola._ejecutar_registro(pedido)
         return estado, sel, inc, completa

@@ -102,6 +102,8 @@ class FronteraOkRegistroTest(unittest.TestCase):
             return MAIN
         if args[:2] == ("diff", "--name-only"):  # FILES-NO-JUEZ: archivos del recibo
             return ""
+        if args[0] == "rev-parse" and args[1].endswith("^{tree}"):  # VEREDICTO-POR-ARBOL: árbol a consultar
+            return "f" * 40
         raise AssertionError(f"git inesperado en registro: {args}")
 
     def _registrar(self, motivo):

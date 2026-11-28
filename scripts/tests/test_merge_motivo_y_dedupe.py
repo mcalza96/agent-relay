@@ -17,6 +17,8 @@ from dw import merge_previo  # noqa: E402
 import gate_cola  # noqa: E402
 import worktree_fixture  # noqa: E402
 from test_merge_en_cola import PID, PR, Base  # noqa: E402
+from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 
 class _Montaje(Base):
@@ -50,6 +52,8 @@ class _Montaje(Base):
                 if p.get("pr") == pr and p["estado"] in gate_cola.VIVOS]
 
 
+@integracion
+@lento("repo git temporal: la cola y la firma leen el head real")
 class MotivoTest(_Montaje):
     def test_firma_antes_de_revision_dice_que_falta(self):
         self._sin_revision()
@@ -72,6 +76,8 @@ class MotivoTest(_Montaje):
         self.assertIsNone(aprobaciones.merge_si_cumple(str(self.root), PR + 1, self.sha))
 
 
+@integracion
+@lento("repo git temporal: la cola y la firma leen el head real")
 class DedupeTest(_Montaje):
     def test_mergear_manual_no_duplica_merge_vivo_de_la_pr(self):
         auto = self._auto()
