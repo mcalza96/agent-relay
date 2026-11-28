@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import re
+import sys
 import roles
 import ruteo
 import tomllib
@@ -220,13 +221,16 @@ def _mergear_encolado(root, request_id, pr, candados_ok, *, sin_rojo=None,
         merge_auto=merge_auto)
 
 
-def merge_si_cumple(root: str, pr: int, sha: str, *, avisar: bool = True) -> dict | None:
-    """Único punto del merge automático: política cumplida y pedidos sobre `sha`.
+def merge_si_cumple(root: str, pr: int, sha: str | None = None, *,
+                    avisar: bool = True) -> dict | None:
+    """Único punto del merge automático: política cumplida sobre el head de la PR.
 
-    Lo llaman `aprobar` (con la firma que completa la política) y
-    `registrar-pr` al completar tras el gate verde. Así firma→registro y
-    registro→firma terminan igual (MERGE-AL-REGISTRAR). Sin pedidos o sin
-    política cumplida no hace nada.
+    Lo llaman `revisar ok` y `registrar-pr`/`completar` sin sha (MERGE-HEAD-DE-LA-PR),
+    y `aprobar` con la firma que completa la política. Los tres mergean sobre el
+    mismo sha: el `pr_head` registrado, resuelto por `registro.head_de_pr`. Si
+    `aprobar` pasa otro sha, se descarta. Así firma→registro y registro→firma
+    terminan igual (MERGE-AL-REGISTRAR). Sin pedidos, sin head o sin política
+    cumplida no hace nada.
 
     MERGE-EN-COLA (opción 1 del dueño): encola el pedido `tipo="merge"` y vuelve
     al tiro con `merge-encolado`. El worker lo corre con turno y desde ahí sale
@@ -236,7 +240,17 @@ def merge_si_cumple(root: str, pr: int, sha: str, *, avisar: bool = True) -> dic
     """
     import inbox
     from .nucleo import receipt
-    from .registro import _pedidos_de_pr
+    from .registro import _pedidos_de_pr, head_de_pr
+    try:
+        head = head_de_pr(root, pr)
+    except ValueError:
+        return None
+    if head is None:
+        return None
+    if sha is not None and sha != head:
+        print(f"merge_si_cumple: PR #{pr}: el sha {sha[:12]} no es el head "
+              f"registrado {head[:12]}; no se encola", file=sys.stderr)
+        return None
     pedidos = _pedidos_de_pr(root, pr)
     if not pedidos:
         return None
@@ -248,7 +262,7 @@ def merge_si_cumple(root: str, pr: int, sha: str, *, avisar: bool = True) -> dic
         return None
     project = proyectos.pop()
     ui = _ui_de_pr(root, pr) is not False
-    if not _cumple(project, root, pr, sha, ui):
+    if not _cumple(project, root, pr, head, ui):
         return None
     candados_ok, datos = None, {}
     try:
@@ -263,7 +277,7 @@ def merge_si_cumple(root: str, pr: int, sha: str, *, avisar: bool = True) -> dic
              "pm": lanzamiento.get("pm")}
     linea = datos.get("linea")
     return encolar_merge(entry, root=root,
-                         candados_ok=candados_ok, head=sha, pr=pr,
+                         candados_ok=candados_ok, head=head, pr=pr,
                          linea=linea, request_id=None if linea else pedidos[0])
 
 
@@ -463,6 +477,14 @@ def _patch_id(project: str, sha: str) -> str | None:
 
 
 def exigir(project: str, root: str, pr: int, sha: str, ui: bool | None = None) -> list[dict]:
+    # MERGE-HEAD-DE-LA-PR: el juez solo admite el head que se va a mergear.
+    # La herencia por patch-id se aplica sobre ese head (sincronización), nunca
+    # sobre un sha distinto que un llamador quiera evaluar.
+    from .registro import head_de_pr
+    head = head_de_pr(root, pr)
+    if head is not None and sha != head:
+        raise ValueError(f"el sha {sha[:12]} no es el head registrado de la PR #{pr} "
+                         f"({head[:12]}); las firmas y el merge van sobre el head exacto")
     # MOTOR-REVISAR: la revisión del PM es otra condición del mismo juez.
     # `faltantes` solo se llama aquí; un pedido sin `revisar ok` vigente
     # bloquea el merge aunque estén todas las firmas sobre el head.

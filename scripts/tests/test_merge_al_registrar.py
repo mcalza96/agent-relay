@@ -147,6 +147,7 @@ class MergeAlRegistrarTest(Base):
         path = self.root / ".lanzar" / f"{PID}.delivery"
         datos = json.loads(path.read_text(encoding="utf-8"))
         datos["pr"] = PR
+        datos["pr_head"] = HEAD
         path.write_text(json.dumps(datos), encoding="utf-8")
         with patch.object(aprobaciones, "_aviso_merge_fallido",
                           wraps=aprobaciones._aviso_merge_fallido) as aviso:
@@ -170,6 +171,7 @@ class MergeAlRegistrarTest(Base):
         path = self.root / ".lanzar" / f"{PID}.delivery"
         datos = json.loads(path.read_text(encoding="utf-8"))
         datos["pr"] = PR
+        datos["pr_head"] = HEAD
         path.write_text(json.dumps(datos), encoding="utf-8")
         with patch.object(aprobaciones, "_aviso_merge_fallido",
                           wraps=aprobaciones._aviso_merge_fallido) as aviso:

@@ -540,7 +540,7 @@ def completar(root: str, request_id: str, *, pr: int, observado: dict, data: dic
     # `avisar=False`: el aviso «PR listo» ya se mandó arriba, un fallo del merge
     # no debe duplicarlo. El resultado queda registrado por stderr.
     from .aprobaciones import merge_si_cumple
-    merge_auto = merge_si_cumple(root, pr, observado["pr_head"], avisar=False)
+    merge_auto = merge_si_cumple(root, pr, avisar=False)
     if merge_auto:
         print(f"merge automático al registrar: {merge_auto['estado']}", file=sys.stderr)
     return vigente
@@ -559,6 +559,28 @@ def _preview_pr(entry, data, pr, pr_branch, *, require_open=False):
 def _pedidos_de_pr(root: str, pr: int) -> list:
     return [d.get("id") for _, d, _ in leer_recibos(root)
             if d.get("pr") == pr and d.get("status") == "delivered"]
+
+
+def head_de_pr(root: str, pr: int) -> str | None:
+    """Único lector de «el head a mergear de la PR N» (MERGE-HEAD-DE-LA-PR).
+
+    Lee el `pr_head` de los recibos `delivered` de la PR. Sin ninguno, devuelve
+    None (firma anterior al registro o recibo legado): la conducta de hoy se
+    mantiene. Con todos iguales, devuelve ese head. Dos heads distintos, o un
+    pedido sin `pr_head` junto a otro con él, fallan cerrado: nunca se mergea
+    sobre un sha que no sea el registrado.
+    """
+    pedidos = _pedidos_de_pr(root, pr)
+    heads = [json.loads(receipt(root, pedido).read_text(encoding="utf-8")).get("pr_head")
+             for pedido in pedidos]
+    registrados = {h for h in heads if h}
+    if not registrados:
+        return None
+    if len(registrados) != 1 or None in heads:
+        raise ValueError(
+            f"PR #{pr}: los pedidos registran heads distintos "
+            f"({', '.join(sorted(registrados))}); repite registrar-pr")
+    return registrados.pop()
 
 
 def _pedido_de_pr(root: str, pr: int) -> str:
