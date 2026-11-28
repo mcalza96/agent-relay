@@ -12,8 +12,10 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from dw import aprobaciones
 import gate_cola
+import worktree_fixture
 
 CANDADO_GLOBAL = True
 H0 = "a" * 40
@@ -44,6 +46,12 @@ class MergeFirmaHeredadaTest(unittest.TestCase):
         # firma real: el doble viejo solo traía `project`.
         lanzamiento = {"id": "pedido-1", "project": str(self.project),
                        "ticket": "MERGE-FIRMA-HEREDADA", "pm": "PM-test"}
+        root = self.base / "inbox"
+        (root / ".lanzar").mkdir(parents=True, exist_ok=True)
+        (root / ".lanzar" / "pedido-1.delivery").write_text(json.dumps(
+            {"id": "pedido-1", "status": "delivered", "commit": sha,
+             "project": str(self.project), "gestion": str(self.gestion)}), encoding="utf-8")
+        worktree_fixture.revisar_ok(root, "pedido-1", sha)
         with patch("inbox.launch_records", return_value=[lanzamiento]), \
                 patch("gestion.raiz_gestion", return_value=str(self.gestion)), \
                 patch.object(aprobaciones, "_ui_de_pr", return_value=True), \
@@ -53,7 +61,7 @@ class MergeFirmaHeredadaTest(unittest.TestCase):
                 patch.object(gate_cola, "_correr_hijo",
                              side_effect=lambda g, p: gate_cola._ejecutar(p)), \
                 patch.dict(os.environ, {"AGENT_RELAY_BUZON": buzon}):
-            fila = aprobaciones.aprobar("inbox", 7, sha)
+            fila = aprobaciones.aprobar(str(root), 7, sha)
             if worker:
                 gate_cola.avanzar(str(self.gestion))
         return fila, mergear

@@ -18,12 +18,14 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from dw import aprobaciones  # noqa: E402
 from dw import cierre as dw_cierre  # noqa: E402
 from dw import nucleo as dw_nucleo  # noqa: E402
 from integracion import salta_en_rapido  # noqa: E402
 import gate_cola  # noqa: E402
 import inbox  # noqa: E402
+import worktree_fixture  # noqa: E402
 
 CANDADO_GLOBAL = True
 PR = 7
@@ -70,6 +72,7 @@ class Base(unittest.TestCase):
             datos["linea"] = linea
         (self.root / ".lanzar" / f"{PID}.delivery").write_text(
             json.dumps(datos), encoding="utf-8")
+        worktree_fixture.revisar_ok(self.root, PID, head or self.sha)
         return datos
 
     def _firmar(self, buzon, sha=None, **kw):
@@ -323,6 +326,7 @@ class FetchConReintentoTest(unittest.TestCase):
                           preview={"pid": 1, "port": 3000, "sha": remoto,
                                    "cwd": directory})
             (root / ".lanzar" / f"{pid}.delivery").write_text(json.dumps(recibo))
+            worktree_fixture.revisar_ok(root, pid, remoto)
             real = dw_nucleo.git
             fetches = []
 
