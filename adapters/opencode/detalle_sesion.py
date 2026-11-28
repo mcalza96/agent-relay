@@ -20,6 +20,41 @@ def _entero(valor):
     return valor if isinstance(valor, int) and not isinstance(valor, bool) else None
 
 
+def _contexto(tok) -> int | None:
+    """Único punto de contexto: `total` si la versión lo da, si no la suma v2."""
+    if not isinstance(tok, dict):
+        return None
+    total = _entero(tok.get("total"))
+    if total is not None:
+        return total
+    cache = tok.get("cache")
+    if not isinstance(cache, dict):
+        return None
+    partes = (_entero(tok.get("input")), _entero(cache.get("read")),
+              _entero(cache.get("write")))
+    return sum(partes) if all(p is not None for p in partes) else None
+
+
+def _contexto_db(db, sid: str) -> int | None:
+    """Tokens del último mensaje assistant; una consulta acotada, sin recorrer la sesión."""
+    try:
+        filas = db.execute("select data from message where session_id = ?"
+                           " and json_extract(data, '$.role') = 'assistant'"
+                           " order by time_created desc limit 1", (sid,)).fetchall()
+    except sqlite3.OperationalError:
+        return None
+    finally:
+        try: db.close()
+        except Exception: pass
+    for (data,) in filas:
+        try:
+            d = json.loads(data)
+        except (ValueError, TypeError):
+            return None
+        return _contexto(d.get("tokens")) if isinstance(d, dict) else None
+    return None
+
+
 def _bytes_estado(state: dict) -> int:
     """Bytes de la salida de una tool (lo que el modelo vuelve a leer).
 
@@ -118,7 +153,7 @@ def _detalle_nuevo(db, sid: str, fila, mensajes: list) -> dict:
         t = _turno_base(len(turnos) + 1, creado, actualizado)
         tok = d.get("tokens") or {}
         cache = tok.get("cache") or {}
-        t.update(contexto=_entero(tok.get("total")),
+        t.update(contexto=_contexto(tok),
                  entrada=_entero(tok.get("input")),
                  cache=_entero(cache.get("read")),
                  salida=_entero(tok.get("output")),

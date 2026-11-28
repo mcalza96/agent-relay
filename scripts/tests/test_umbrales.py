@@ -73,6 +73,7 @@ ESPERADOS = {
     "dp_stop_min": 30, "dp_po_tecnica_min": 60, "dp_enjambre_min": 10,
     "dp_atasco_min": 15, "dp_atasco_wakes": 3, "dp_tope_reenvios": 5,
     "dp_aviso_max_mensajes": 10, "dp_aviso_max_chars": 8000,
+    "pm_compactar_tokens": 120_000,
     "al_dueno_min": 10,
     "dp_turno_sin_tokens_s": 300,
     "po_espera_min": 10,

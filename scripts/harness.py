@@ -47,13 +47,13 @@ PERMISOS_RESUME = "permisos-resume"
 MODELO_POR_ROL = "modelo-por-rol"
 CUOTA = "cuota"
 ANCLA_COMPACTACION = "ancla-compactacion"
+COMPACTAR = "compactar"
 
 CONOCIDAS = frozenset({BASICA, HISTORIAL, INTERRUMPIR, PREGUNTAS, BORRAR, LANZAR, LIBERAR, GUARD,
-                       ENTORNO, PERMISOS_RESUME, MODELO_POR_ROL, CUOTA, ANCLA_COMPACTACION})
+                       ENTORNO, PERMISOS_RESUME, MODELO_POR_ROL, CUOTA, ANCLA_COMPACTACION, COMPACTAR})
 TODAS = frozenset(CONOCIDAS)
 
-# F1 (dueño 2026-11-22 16:5x): toda capacidad sin prueba real de ESA capacidad
-# queda pendiente de HARNESS-MATRIZ-F2 (nombre literal, sin variantes).
+# F1 (dueño 2026-11-22 16:5x): capacidad sin prueba real de ESA capacidad queda pendiente de HARNESS-MATRIZ-F2 (nombre literal).
 TICKET_F2 = "HARNESS-MATRIZ-F2"
 FECHA_EVIDENCIA = "2026-11-22"
 # Raiz neutral para instalar el adapter en el candado estructural: `crear`
@@ -72,19 +72,17 @@ def contexto(root=None) -> dict:
     return wake_nucleo.contexto(root)
 
 
-# F2: la evidencia del humo por capacidad vive en la GESTION, nunca en el
-# codigo. Una fila por (fecha, harness, version, capacidad, resultado,
-# salida). Sin fila `ok` para la version actual, la capacidad no es
-# `verificado` (el estado no se declara en el adapter).
+# F2: la evidencia del humo vive en la GESTION, nunca en el codigo. Una fila por
+# (fecha, harness, version, capacidad, resultado, salida); sin fila `ok` para la
+# version actual la capacidad no es `verificado`.
 RUTA_EVIDENCIA = "harness-verificacion.jsonl"
 HUMO_CAPACIDADES = (LANZAR, BASICA, HISTORIAL, INTERRUMPIR, BORRAR)
 FRASE_HUMO = "responde ok"
 RESULTADO_OK = "ok"
 RESULTADO_FALLO = "fallo"
 
-# Candado: `verificado` exige evidencia concreta y re-ejecutable, nunca una
-# frase comodín. Estas son las genéricas que el ticket prohíbe (y las que
-# usaba la matriz anterior); cualquier adapter que las use rompe el contrato.
+# Candado: `verificado` exige evidencia concreta y re-ejecutable, nunca frase
+# comodín; estas son las que el ticket prohíbe y rompen el contrato.
 EVIDENCIA_GENERICA = (
     "contrato local", "adapter existente", "sin binario externo",
     "pruebas locales", "harness falso en memoria",
@@ -155,10 +153,8 @@ def validar_matriz(modulo, nombre="adapter"):
             raise ValueError(f"{nombre}.{capacidad}: verificado con evidencia genérica")
         if registro["estado"] == "no-soporta" and not registro.get("motivo"):
             raise ValueError(f"{nombre}.{capacidad}: no-soporta requiere motivo")
-    # Candado estructural (M-603): una capacidad `verificado` exige que la
-    # clase del adapter sobrescriba CADA primitiva que el puerto asocia a esa
-    # capacidad. Heredarla de Harness no implementa nada: declararla
-    # ejecutable seria el `verificado` falso que F1 prohibe.
+    # Candado estructural (M-603): `verificado` exige sobrescribir CADA primitiva
+    # de esa capacidad; heredarla de Harness es el `verificado` falso que F1 veta.
     crear = getattr(modulo, "crear", None)
     if callable(crear):
         clase = type(crear(_RAIZ_CANDADO))
@@ -178,12 +174,10 @@ def validar_matriz(modulo, nombre="adapter"):
 
 ESTADOS = ("ocupada", "inactiva", "muerta")
 
-# ADAPTERS-EQUILIBRIO (D-41): cada primitiva pertenece a una capacidad y lleva
-# su firma; agregarla, quitarla o cambiarla modifica la capacidad y obliga a
-# todos los adapters a redeclararla. La leen la compuerta y el test, sin copia.
+# ADAPTERS-EQUILIBRIO (D-41): cada primitiva pertenece a una capacidad y lleva su
+# firma; cambiarla obliga a redeclararla (compuerta y test, sin copia).
 PRIMITIVAS = {
-    BASICA: ("sesiones(root)", "encontrar(root, buzon)", "estado(sid)",
-             "enviar(sid, texto)", "activas(root, entradas)"),
+    BASICA: ("sesiones(root)", "encontrar(root, buzon)", "estado(sid)", "enviar(sid, texto)", "activas(root, entradas)"),
     HISTORIAL: ("ultimo_turno(sid)",),
     INTERRUMPIR: ("interrumpir(sid)",),
     PREGUNTAS: ("preguntas(sid)", "cancelar_pregunta(sid, qid)"),
@@ -192,10 +186,10 @@ PRIMITIVAS = {
     LIBERAR: ("liberar(sid, directorio)",),
     GUARD: ("instalar_guard(repo)",),
     ANCLA_COMPACTACION: ("compacto_desde(sid, ts)",),
+    COMPACTAR: ("contexto(sid)", "compactar(sid)"),
     ENTORNO: (), PERMISOS_RESUME: (), MODELO_POR_ROL: (), CUOTA: (),
 }
-# Vista inversa para el contrato; el literal inicial mantiene `compacto_desde`
-# en la blanca de `frontera`, que no ve las funciones del puerto como primitiva.
+# Vista inversa para el contrato; el literal mantiene `compacto_desde` en la blanca de `frontera`.
 _PRIMITIVA_CAPACIDAD = {"compacto_desde": ANCLA_COMPACTACION}
 _PRIMITIVA_CAPACIDAD.update({f.split("(")[0]: c for c, fs in PRIMITIVAS.items() for f in fs})
 
@@ -375,6 +369,13 @@ class Harness:
         """Engancha las reglas al harness. Devuelve como quedo instalado."""
         exigir(self._capacidades, GUARD, "instalar_guard")
         raise NoSoportado("instalar_guard")
+
+    # COMPACTAR: la base fija la forma; solo el adapter que la declara la ejecuta.
+    def _sin_compactar(self, primitiva):
+        exigir(self._capacidades, COMPACTAR, primitiva)
+        raise NoSoportado(primitiva)
+    def contexto(self, sid: str) -> int | None: return self._sin_compactar("contexto")
+    def compactar(self, sid: str) -> bool: return self._sin_compactar("compactar")
 
     # HARNESS-FRESCO: capacidad opcional; un adapter sin servicio no la declara.
     def servicio(self, tabla=None): return None
