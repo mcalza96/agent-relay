@@ -12,6 +12,7 @@ import concurrent.futures
 import contextlib
 import fcntl
 import fnmatch
+import gestion as _g
 import gate_transitorio
 from dw import base_roja, gate_estado
 import install
@@ -66,7 +67,7 @@ def _leer(gestion: str) -> list:
             filas = [json.loads(l) for l in f.read().splitlines() if l.strip()]
     except OSError:
         return []
-    return [p for p in filas if isinstance(p, dict)]
+    return [({**p, "root": _g.buzon(os.path.join(gestion, p["root"]))} if p.get("root") and not os.path.isabs(p["root"]) else p) for p in filas if isinstance(p, dict)]
 
 
 def _escribir(gestion: str, pedidos: list) -> None:
@@ -124,10 +125,10 @@ def encolar(project: str, *, sha: str, tipo: str, ticket: str | None = None,
     root/request_id/linea/db_path/observado. Una entrega nueva retira del mismo
     ticket a la anterior (aunque la pidiera otro PM): el ticket es la clave.
     """
-    import gestion
+    if carga.get("root"): abs_root = _g.buzon(carga["root"]); carga["root"] = carga["root"] if os.path.isabs(carga["root"]) else abs_root
     if tipo not in NIVEL:
         raise ValueError(f"tipo de gate desconocido: {tipo!r}")
-    gest = gestion.raiz_gestion(project)
+    gest = _g.raiz_gestion(project)
     nombre = os.path.basename(os.path.abspath(project))
     with _bloqueo(gest):
         pedidos = _leer(gest)
