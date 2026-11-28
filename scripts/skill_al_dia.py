@@ -407,7 +407,7 @@ def instantanea(sha):
         @contextlib.contextmanager
         def usar():
             with open(ruta / ".uso", "a+") as f:
-                fcntl.flock(f, fcntl.LOCK_EX)
+                fcntl.flock(f, fcntl.LOCK_SH)
                 yield
         return str(ruta), "", usar()
     except Exception as exc:
