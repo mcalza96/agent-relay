@@ -120,22 +120,20 @@ def _ticket_from_title(title: str | None) -> str | None:
     return m.group(1) if m else None
 
 def _is_reported(ticket: str | None, repo: str) -> bool:
-    if not ticket:
-        return False
-    # solo lectura, busca en epic-*/STATUS.md y STATUS*.md (gestion-aware)
-    gr = gestion.raiz_gestion(repo)
-    patterns = [os.path.join(gr, "epic-*", "STATUS.md"),
-                os.path.join(gr, "epic-*", "STATUS-*.md")]
-    for pat in patterns:
-        for path in glob.glob(pat):
-            try:
-                with open(path, encoding="utf-8") as f:
-                    for line in f:
-                        if ticket in line and "reported" in line.lower():
-                            return True
-            except Exception:
-                continue
-    return False
+    """La celda de estado del ticket dice `reported`, no una subcadena de la fila."""
+    import status  # perezoso: status importa módulos que aquí se importan arriba
+    return status.reportado(gestion.raiz_gestion(repo), ticket)
+
+def pm_de_ticket(gr: str, ticket: str | None) -> str | None:
+    """PM de la fila del ticket, por el generador único de STATUS."""
+    import status
+    for archivo in ("STATUS.md", "STATUS-*.md"):
+        for _, _, celdas in status.filas(gr, ticket, archivo=archivo):
+            m = re.search(r"PM-[\w-]+", " | ".join(celdas))
+            if m:
+                return m.group(0)
+    return None
+
 
 def _expected_exists(expected: str | None, repo: str) -> bool:
     """verifica si el artefacto esperado existe (reporte/archivo)."""

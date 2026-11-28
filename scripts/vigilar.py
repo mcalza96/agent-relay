@@ -87,20 +87,9 @@ def _registradas(root: str) -> dict:
 
 
 def _reportado(ticket: str | None, gr: str) -> bool:
-    """Fila en reported para el ticket (solo lectura, gestion-aware)."""
-    if not ticket or ticket == "?":
-        return False
-    for pat in (os.path.join(gr, "epic-*", "STATUS.md"),
-                os.path.join(gr, "epic-*", "STATUS-*.md")):
-        for path in glob.glob(pat):
-            try:
-                with open(path, encoding="utf-8") as f:
-                    for line in f:
-                        if ticket in line and "reported" in line.lower():
-                            return True
-            except OSError:
-                continue
-    return False
+    """Fila `reported` del ticket (celda de estado, nunca subcadena de la fila)."""
+    import status  # perezoso: status importa módulos que aquí se importan arriba
+    return status.reportado(gr, ticket)
 
 
 def _artefacto(ticket: str | None, sid: str, root: str, gr: str) -> bool:

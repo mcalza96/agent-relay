@@ -4,7 +4,7 @@
 Solo stdlib, sin servidor. Lee con los MISMOS parsers del flujo (los
 reutiliza, no los duplica):
 
-- `epic-*/STATUS.md`: `cierre_auto._celdas` + `status.estado_derivado` (la fila no se escribe).
+- `epic-*/STATUS.md`: `status.filas` + `status.estado_derivado` (la fila no se escribe).
 - `.sesiones/metricas.jsonl`: `dream._leer_filas` + `dream._agregar`.
 - `inbox/.wakes.log`: registro `wakes` de `registros` (mismo formato).
 - `inbox/.bloqueos.log`: `firmas._linea_bloqueo`.
@@ -21,7 +21,6 @@ from __future__ import annotations
 
 import argparse
 import datetime
-import glob
 import html
 import json
 import os
@@ -29,7 +28,6 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import cierre_auto  # noqa: E402
 import dream  # noqa: E402
 import firmas  # noqa: E402
 import pr_watch  # noqa: E402
@@ -72,36 +70,28 @@ def lineas(gestion: str) -> tuple[list[dict], list[str]]:
     Retorna (filas, rutas). Cada fila: ticket, lane, estado (crudo), flujo
     (`status.estado_de`), espera (bool), agent, report, updated, edad.
     """
-    rutas = sorted(glob.glob(os.path.join(gestion, "epic-*", "STATUS.md")))
-    if not rutas:
+    leidas = list(status.filas(gestion))
+    if not leidas:
         raise _Ausente(f"sin epic-*/STATUS.md en {gestion}")
+    rutas = sorted({r for r, _, _ in leidas})
     filas: list[dict] = []
-    for ruta in rutas:
-        try:
-            with open(ruta, encoding="utf-8") as f:
-                contenido = f.read()
-        except OSError as exc:
-            raise _Ausente(f"no se pudo leer {ruta}: {exc}")
-        for linea in contenido.split("\n"):
-            celdas = cierre_auto._celdas(linea)
-            if not celdas or len(celdas) < 4:
-                continue
-            if celdas[0].strip().lower() == "ticket":
-                continue
-            flujo = status.estado_derivado(celdas[0].split(" ", 1)[0], gestion,
-                                          celda=celdas[3])
-            actualizado = celdas[6] if len(celdas) > 6 else ""
-            filas.append({
-                "ticket": celdas[0],
-                "lane": celdas[1] if len(celdas) > 1 else "",
-                "estado": celdas[3],
-                "flujo": flujo,
-                "espera": espera_dueno(flujo),
-                "agent": celdas[4] if len(celdas) > 4 else "",
-                "report": celdas[5] if len(celdas) > 5 else "",
-                "updated": actualizado,
-                "edad": edad(actualizado),
-            })
+    for _, _, celdas in leidas:
+        if celdas[0].strip().lower() == "ticket":
+            continue
+        flujo = status.estado_derivado(celdas[0].split(" ", 1)[0], gestion,
+                                      celda=celdas[3])
+        actualizado = celdas[6] if len(celdas) > 6 else ""
+        filas.append({
+            "ticket": celdas[0],
+            "lane": celdas[1] if len(celdas) > 1 else "",
+            "estado": celdas[3],
+            "flujo": flujo,
+            "espera": espera_dueno(flujo),
+            "agent": celdas[4] if len(celdas) > 4 else "",
+            "report": celdas[5] if len(celdas) > 5 else "",
+            "updated": actualizado,
+            "edad": edad(actualizado),
+        })
     return filas, rutas
 
 
