@@ -198,7 +198,7 @@ class MotorRegistrarTest(unittest.TestCase):
         }) + "\n")
         (self.gitdir / "scrum-gate-verde").write_text(TREE + "\n")
         observado = {"pr": 17, "pr_repo": "owner/app",
-                     "pr_branch": "pm/n", "pr_head": HEAD}
+                     "pr_branch": "pm/n", "pr_head": HEAD, "pr_title": "T-1"}
         parches = (patch.object(abrir_pr, "git", side_effect=self._git),
                patch.object(pr_watch, "_gh", side_effect=self._gh),
                patch.object(registro, "_entry", return_value=self.entry),

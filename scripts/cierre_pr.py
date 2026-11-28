@@ -29,6 +29,26 @@ _SESION = ContextVar("cierre_pr_sesion", default="")
 _PUERTO = None
 
 
+def _id_re(ticket):
+    """Coincidencia exacta del ID, compartida por cierre y registro."""
+    return re.compile(re.escape(ticket) + r"(?=:|\s)")
+
+
+def declara_parte(titulo, ticket) -> str | None:
+    """Calificativo de parte declarado en el título, o None. Único parseo."""
+    if not isinstance(titulo, str):
+        return None
+    id_encontrado = _id_re(ticket).match(titulo)
+    if id_encontrado is not None:
+        calificativo = re.match(r"\s*\(([^()]*)\)", titulo[id_encontrado.end():])
+        if calificativo is not None and calificativo.group(1).strip():
+            return calificativo.group(1).strip()
+    marca = PARTE_RE.search(titulo)
+    if marca is not None:
+        return f"parte {marca.group(1)}/{marca.group(2)}"
+    return None
+
+
 def instalar(consultar):
     """El adapter instala su consulta una vez; el núcleo nunca la nombra."""
     global _PUERTO
@@ -125,7 +145,7 @@ def ganador(ticket, gr, ambito=None, consultar=None):
         return None
     declaradas = len(_partes(gr, ticket, ambito))
     # Coincidencia exacta del ID: `MOTOR-XY` no cierra `MOTOR-X`.
-    id_re = re.compile(re.escape(ticket) + r"(?=:|\s)")
+    id_re = _id_re(ticket)
     for pr in _prs(gr, repo, puesto, ambito):
         if not isinstance(pr, dict):
             continue
