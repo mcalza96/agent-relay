@@ -51,7 +51,7 @@ sys.modules["lanzar"] = sys.modules[__name__]
 
 MAX_GLOBAL = wake_nucleo.MAX_GLOBAL  # un solo tope, definido en el nucleo
 _REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-ADAPTERS = os.path.join(_REPO, "adapters")
+ADAPTERS = puerto._dir_adapters()  # CIERRE: la ruta la conoce solo el puerto
 def propio(project: str | None = None) -> str:
     """Harness por defecto: lo declara la config; sin declaración, falla cerrado."""
     nombre = roles.harness("dev", project or _REPO) or roles.harness("dev", _REPO)

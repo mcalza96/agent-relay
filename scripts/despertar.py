@@ -187,19 +187,13 @@ def resolver(root: str, buzon: str) -> tuple[str | None, str | None]:
 
 
 def driver_de(harness: str) -> str | None:
-    path = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                                         "..", "adapters", harness, "wake.py"))
+    path = os.path.join(puerto._dir_adapters(), harness, "wake.py")
     return path if os.path.isfile(path) else None
-
-
-def _dir_adapters() -> str:
-    return os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                                         "..", "adapters"))
 
 
 def _crear_puerto(harness: str, root: str):
     """El puerto del harness, cargado por ruta desde los datos (nunca un literal)."""
-    return puerto.cargar(_dir_adapters(), harness).crear(root)
+    return puerto.cargar(puerto._dir_adapters(), harness).crear(root)
 
 
 def _encontrar(h, root: str, buzon: str):

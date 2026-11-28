@@ -49,16 +49,8 @@ MATRIZ[puerto.LIBERAR] = puerto.estado_verificado(
     "scripts/tests/test_mcp_huerfanos.py (opencode, dobles) + "
     "reporte MCP-HUERFANOS (runtime 2026-11-24)")
 CAPACIDADES = puerto.verificadas(MATRIZ)
-# El núcleo se carga por ruta: el adapter no importa módulos de `scripts/`.
-def _archivo():
-    ruta = os.path.normpath(os.path.join(
-        os.path.dirname(os.path.abspath(__file__)), '../../scripts/archivo_sesiones.py'))
-    spec = _ilu.spec_from_file_location("nucleo_archivo_opencode", ruta)
-    mod = _ilu.module_from_spec(spec)
-    sys.modules[spec.name] = mod
-    spec.loader.exec_module(mod)
-    return mod
-
+# CIERRE: el archivo neutral lo entrega el puerto en `contexto`, sin cargar
+# módulos de `scripts/` por ruta (frontera R3).
 BINARIO_HUMO = "opencode"
 NOMBRE = BINARIO_HUMO
 # FRONTERA-UNICA: literales propios de este harness que R2 veta en el núcleo.
@@ -698,7 +690,7 @@ class Opencode(puerto.Harness):
     def _datos_archivo(self, db, sid: str) -> dict:
         """Traduce la base a datos neutrales: el núcleo escribe los archivos."""
         return _detalle_mod._datos_archivo(
-            db, sid, _archivo().datos_desde_tablas)
+            db, sid, _ctx()["archivo"].datos_desde_tablas)
 
     # -- archivo y borrado ----------------------------------------------
     def archivar(self, sid: str, destino: str) -> str:
@@ -712,7 +704,7 @@ class Opencode(puerto.Harness):
                 db.close()
             except Exception:
                 pass
-        _archivo().archivar(datos, gr, sid)
+        _ctx()["archivo"].archivar(datos, gr, sid)
         os.makedirs(destino, exist_ok=True)
         return destino
 

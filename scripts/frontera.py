@@ -82,6 +82,11 @@ def _posix(texto: str) -> str:
     return texto.replace("\\", "/")
 
 
+def _r1_ruta(valor: str) -> bool:
+    texto = _posix(valor)  # CIERRE: "adapters" como componente de ruta
+    return texto == "adapters" or texto.endswith("/adapters") or "adapters/" in texto or "adapters." in texto
+
+
 def _leer(path: Path) -> str:
     return path.read_text(encoding="utf-8", errors="replace")
 
@@ -357,8 +362,7 @@ def violaciones(raiz: Path | str) -> set[tuple[str, str, str]]:
                     for n in _importaciones(nodo)):
                 halladas.add(("R1", rel, "adapters"))
             if (isinstance(nodo, ast.Constant) and isinstance(nodo.value, str)
-                    and id(nodo) not in doc and re.search(r"adapters[/\\.]",
-                                                          _posix(nodo.value))):
+                    and id(nodo) not in doc and _r1_ruta(nodo.value)):
                 halladas.add(("R1", rel, "adapters"))
 
     # R2: el núcleo y adapters/lib no nombran un harness.
@@ -402,6 +406,18 @@ def violaciones(raiz: Path | str) -> set[tuple[str, str, str]]:
                         halladas.add(("R3", rel, primero))
                     if primero in familias and primero != familia:
                         halladas.add(("R6", rel, primero))
+            # R3 (CIERRE): la carga por ruta cuenta; solo el puerto se exceptúa.
+            for nodo in ast.walk(arbol):
+                if not (isinstance(nodo, ast.Call) and isinstance(nodo.func, ast.Attribute)
+                        and nodo.func.attr == "spec_from_file_location"):
+                    continue
+                for arg in (*nodo.args, *(kw.value for kw in nodo.keywords
+                                         if kw.arg == "location")):
+                    texto = (_posix(arg.value) if isinstance(arg, ast.Constant)
+                             and isinstance(arg.value, str) else "")
+                    if ((texto and ("/scripts/" in texto or texto.startswith("scripts/"))
+                         and (modulo := Path(texto).stem) != "harness")):
+                        halladas.add(("R3", rel, modulo))
             for nodo in ast.walk(arbol):
                 if isinstance(nodo, (ast.FunctionDef, ast.AsyncFunctionDef)) and (
                         not nodo.name.startswith("_") and nodo.name not in blanca):

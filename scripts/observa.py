@@ -766,8 +766,8 @@ def observa(gestion):
             import sys
             sys.path.insert(0, os.path.dirname(__file__))
             import harness as puerto
-            for nombre in puerto.adaptadores(os.path.join(os.path.dirname(__file__), "..", "adapters")):
-                m = puerto.validar_matriz(puerto.cargar(os.path.join(os.path.dirname(__file__), "..", "adapters"), nombre), nombre)
+            for nombre in puerto.adaptadores(puerto._dir_adapters()):
+                m = puerto.validar_matriz(puerto.cargar(puerto._dir_adapters(), nombre), nombre)
                 L.append(f"harness {nombre}: pendientes={sum(v['estado'] == 'pendiente' for v in m.values())} no-soporta={sum(v['estado'] == 'no-soporta' for v in m.values())}")
         except (ImportError, OSError, ValueError):
             L.append("harness: matriz no disponible")

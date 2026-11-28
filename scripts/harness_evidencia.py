@@ -185,8 +185,7 @@ def verificar(nombre, dir_adapters=None, *, gestion=None, correr=None, humo=None
     corre en el gate.
     """
     if dir_adapters is None:
-        dir_adapters = os.path.normpath(os.path.join(
-            os.path.dirname(os.path.abspath(__file__)), "..", "adapters"))
+        dir_adapters = puerto._dir_adapters()
     mod = puerto.cargar(dir_adapters, nombre)  # valida antes del binario
     binario = getattr(mod, "BINARIO_HUMO", None)
     if not binario:
@@ -236,8 +235,7 @@ def verificar_si_cambio(nombre, dir_adapters=None, *, gestion=None, correr=None,
                         humo=None, crear=None):
     """F2 (barrido): verifica SOLO si cambio la version del binario."""
     if dir_adapters is None:
-        dir_adapters = os.path.normpath(os.path.join(
-            os.path.dirname(os.path.abspath(__file__)), "..", "adapters"))
+        dir_adapters = puerto._dir_adapters()
     mod = puerto.cargar(dir_adapters, nombre)
     actual = version_actual(mod, correr=correr)
     if not actual:

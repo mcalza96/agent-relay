@@ -661,7 +661,7 @@ def verificar_harnesses(repo: str, *, correr=None, humo=None, crear=None,
         return []
     root = wake_nucleo.mailbox_root(repo)
     gestion_dir = gestion_dir or os.path.dirname(os.path.abspath(root))
-    adapters = os.path.abspath(os.path.join(os.path.dirname(__file__), "../adapters"))
+    adapters = harness._dir_adapters()
     salidas = []
     for nombre in harness.registrados(adapters):
         try:
@@ -759,7 +759,7 @@ def barrer(repo: str, **kw) -> list[str]:
 
 
 def _barrer(repo: str, root: str, *, ahora=None, tabla=None, leer=None, send=None, casa=None) -> list[str]:
-    adapters = os.path.abspath(os.path.join(os.path.dirname(__file__), "../adapters"))
+    adapters = harness._dir_adapters()
     registros = pm_sessions.registry(root)
 
     por_harness: dict[str, list[str]] = {}
