@@ -20,6 +20,7 @@ import consumidor
 import proyectos
 from dw import contrato, nucleo
 from dw.transicion import transicionar
+import roles
 
 PREFIJO = "motor_"
 CLAVE = "motor"
@@ -72,7 +73,7 @@ def _excepcion(root: str, entry: dict, data: dict, regla: str, motivo: str) -> b
     transicionar(root, data["id"], None, excepcion=nueva)
     import inbox
     import relay
-    inbox.send(root, entry.get("pm") or "PO", "motor",
+    inbox.send(root, entry.get("pm") or roles.po(root), "motor",
                f"[encargo] {entry.get('ticket') or data['id']}: el motor no pudo aplicar {regla} "
                f"a {data['id']}: {motivo}. Resuélvelo y corre "
                f"{relay.cita('dev_worktree', 'integrar', root, data['id'])}")

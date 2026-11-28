@@ -1,32 +1,52 @@
 #!/usr/bin/env python3
-"""Política de plazo duro del tick y de lectura JSON acotada (TICK-PLAZO).
+"""Lectura JSON acotada del tick (FRONTERA-CERO-RECIBOS) y alias del arriendo.
 
-Vive en el núcleo (`scripts/`), no en un adapter. `lanzar` aporta las dos
-acciones que dependen de él —avisar en tick.log y tomar el flock de siempre—
-y aquí solo se decide el relevo por vencimiento. El reloj (`ahora`), el pid
-(`yo`), la prueba de vida y la señal de corte se inyectan: el relevo se prueba
-sin esperas reales ni procesos.
+El plazo duro vive en `consumidor`; aquí solo queda lo que lee el núcleo y el
+adapter más los alias de la firma histórica de TICK-PLAZO, sin lógica propia.
 """
 from __future__ import annotations
 
 import json
 import os
-import tempfile
-import time
 
-from pid_vivo import pid_vivo
+import consumidor
 
-TICK_PLAZO = ".tick.plazo"
+# El arriendo va junto a `lanzar.lock` en `.lanzar/`; el mismo path que deriva
+# `consumidor.ruta_plazo` cuando el evento pasa ese candado.
+TICK_PLAZO = "lanzar.plazo"
+
+
+def _ruta_arriendo(root: str) -> str:
+    return os.path.join(root, ".lanzar", TICK_PLAZO)
 
 
 def _tick_plazo_s() -> float:
-    import umbrales  # noqa: E402  (perezoso: mismo patrón que en `lanzar`)
+    import umbrales
     return umbrales.tick_plazo_s
 
 
 def _tick_json_max_bytes() -> int:
-    import umbrales  # noqa: E402
+    import umbrales
     return umbrales.tick_json_max_bytes
+
+
+def adquirir_tick(root: str, *, avisar, tomar_flock=None, ahora: float | None = None,
+                  yo: int | None = None, plazo_s: float | None = None,
+                  es_vivo=None, matar=None):
+    """Alias fino: el arriendo lo decide `consumidor.adquirir_plazo`."""
+    def aviso(motivo):
+        avisar("otro tick en curso" if motivo == "ocupado" else motivo)
+
+    return consumidor.adquirir_plazo(
+        "lanzar", root, avisar=aviso, tomar_flock=tomar_flock, ahora=ahora, yo=yo,
+        plazo_s=_tick_plazo_s() if plazo_s is None else plazo_s,
+        es_vivo=consumidor.pid_vivo if es_vivo is None else es_vivo,
+        matar=consumidor._matar if matar is None else matar,
+        plazo_ruta=_ruta_arriendo(root))
+
+
+def borrar_arriendo(root: str, yo: int, fin: float) -> None:
+    consumidor.borrar_plazo("lanzar", root, yo, fin, plazo_ruta=_ruta_arriendo(root))
 
 
 def _json_acotado(texto):
@@ -68,97 +88,3 @@ def _leer_log_acotado(path: str) -> list[dict]:
         if isinstance(datos, dict):
             out.append(datos)
     return out
-
-
-def _ruta_arriendo(root: str) -> str:
-    return os.path.join(root, ".lanzar", TICK_PLAZO)
-
-
-def _leer_arriendo(root: str) -> dict | None:
-    """El arriendo actual, o None si falta, está corrupto o es de otra versión."""
-    try:
-        with open(_ruta_arriendo(root), encoding="utf-8") as f:
-            datos = json.load(f)
-    except (OSError, ValueError):
-        return None
-    if (not isinstance(datos, dict) or not isinstance(datos.get("pid"), int)
-            or not isinstance(datos.get("fin"), (int, float))):
-        return None
-    return datos
-
-
-def _escribir_arriendo(root: str, yo: int, inicio: float, fin: float) -> None:
-    """tmp + replace: el arriendo nunca queda a medias (como el estado del fondo)."""
-    path = _ruta_arriendo(root)
-    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".tick-plazo-")
-    try:
-        with os.fdopen(fd, "wb") as f:
-            f.write(json.dumps({"pid": yo, "inicio": inicio, "fin": fin}).encode())
-        os.replace(tmp, path)
-    finally:
-        try:
-            os.remove(tmp)
-        except OSError:
-            pass
-
-
-def borrar_arriendo(root: str, yo: int, fin: float) -> None:
-    """Suelta solo el arriendo propio: tras un relevo no borra el del que viene."""
-    actual = _leer_arriendo(root)
-    if actual is None or actual.get("pid") != yo or actual.get("fin") != fin:
-        return
-    try:
-        os.remove(_ruta_arriendo(root))
-    except OSError:
-        pass
-
-
-def _matar(pid: int) -> None:
-    """Corta al tick vencido (best-effort): suelta el flock que aún retiene."""
-    import signal  # noqa: E402
-    try:
-        os.kill(pid, signal.SIGTERM)
-    except (OSError, ValueError):
-        pass
-
-
-def adquirir_tick(root: str, *, avisar, tomar_flock=None, ahora: float | None = None,
-                  yo: int | None = None, plazo_s: float | None = None,
-                  es_vivo=pid_vivo, matar=_matar):
-    """Arriendo del tick: (fin, guarda) si corre, None si otro tick vigente corre.
-
-    `avisar` es el `_tick_skip` del núcleo y `tomar_flock` su `_try_flock`: la
-    política no escribe el log ni abre candados por su cuenta. Con arriendo
-    vigente se omite como siempre; con arriendo vencido (o dueño muerto) se
-    escribe la causa, se corta al dueño y ESTE tick corre aunque el proceso
-    colgado siga teniendo el flock. Sin arriendo (estado anterior al fix) se
-    respeta el flock, igual que hasta hoy.
-    """
-    ahora = time.time() if ahora is None else ahora
-    yo = os.getpid() if yo is None else yo
-    plazo = _tick_plazo_s() if plazo_s is None else plazo_s
-    os.makedirs(os.path.join(root, ".lanzar"), exist_ok=True)
-    actual = _leer_arriendo(root)
-    guard = None
-    if actual is not None:
-        vencido = ahora >= actual["fin"]
-        vivo = es_vivo(actual["pid"])
-        if not vencido and vivo:
-            avisar("otro tick en curso")
-            return None
-        causa = "plazo vencido" if vencido else "dueño muerto"
-        avisar(f"tick anterior {causa} (fin {actual['fin']:.0f}, "
-               f"pid {actual['pid']}): se corta y continúa")
-        if vivo and actual["pid"] != yo:
-            matar(actual["pid"])
-    else:
-        guard = tomar_flock() if tomar_flock is not None else None
-        if guard is None:
-            avisar("otro tick en curso")
-            return None
-    fin = ahora + plazo
-    try:
-        _escribir_arriendo(root, yo, ahora, fin)
-    except OSError:
-        pass  # disponibilidad manda: el tick corre aunque no persista el arriendo
-    return fin, guard

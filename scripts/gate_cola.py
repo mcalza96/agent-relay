@@ -859,7 +859,7 @@ def drenar(gestiones: list[str], *, fondo: bool = True) -> list:
                     json.dump({"vuelta": inicio + 1}, f)
             fin(); return hechos
         corrido = consumidor.correr(
-            "gate-drenador", gestiones[0], trabajar,
+            "gate-drenador", _sesiones(gestiones[0]), trabajar,
             relanzar=lambda: _despertar(gestiones[0]),
             ruta_candado=_ruta_drenador(gestiones[0]),
             log=os.path.join(_sesiones(gestiones[0]), "gate-drenador.log"),
