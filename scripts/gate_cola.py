@@ -542,56 +542,6 @@ def _ejecutar_entrega(pedido: dict) -> tuple:
     return "ok", ""
 
 
-def _ejecutar_registro(pedido: dict) -> tuple:
-    """Gate de registro + recibo (dw.registro); rojo no registra. La completa
-    va en mergear; el freno corre con `pedido["root"]`.
-    """
-    import pr_watch, despliegue, focus, status
-    from dw import gate as dw_gate
-    from dw import registro as dw_registro
-    from dw.nucleo import _entry, _ruta_ticket
-    project = pedido["project"]
-    entry = _entry(pedido["root"], pedido["request_id"])
-    observado = pedido["observado"]
-    head = observado["pr_head"]
-    dw_gate.git(project, "fetch", "origin", "main")
-    main = dw_gate.git(project, "rev-parse", "refs/remotes/origin/main")
-    resultado, nota = status.frenar(project, head, pedido["root"], main, pedido.get("estado_ok"))
-    if resultado != "ok": return resultado, nota
-    pr = pedido.get("pr")
-    regate = pedido.get("regate")
-    arbol = None if regate else dw_registro.arbol_a_registrar(project, main, head)
-    v = evidencia.evidencia_verde(project, arbol) if arbol else None  # sin evidencia, una selección
-    try:
-        if not v:
-            sel = ("completa", f"regate: {regate}") if regate else dw_gate._seleccion_gate(project, main, head, pr)
-            dw_gate.verificar_head(pedido)  # GATE-FAIL-FAST: tras la selección
-            kw = dict(ticket=entry.get("ticket"), pr=pr, gate_base=main,
-                      clase=focus.clase_ticket(_ruta_ticket(entry)), espera=pedido.get("espera_s", 0.0))
-            if sel[0] == "incremental":
-                dw_gate._gate_incremental(project, head, sel[2], sel[1], **kw)
-            else:
-                dw_gate.gate(project, head, motivo=nota, regate=regate, **kw)
-    except dw_gate.TopeExcedido as exc:
-        return "tope", str(exc)
-    except ValueError as exc:
-        return "rojo", (f"registrar-pr no registra el PR #{pr}: gate en rojo sobre "
-                        f"{head[:12]} ({exc}). Corrige y vuelve a registrar")
-    reciente = pr_watch.pull_identity(project, pr)
-    if reciente["pr_head"] != head:
-        with contextlib.suppress(dw_gate.HeadMovido):
-            dw_gate.verificar_head(pedido, actual=reciente["pr_head"])
-        return "error", (f"el head del PR #{pr} cambió durante el gate ({head[:12]} → "
-                         f"{reciente['pr_head'][:12]}); repite registrar-pr; no se registra")
-    dw_registro.completar(
-        pedido["root"], pedido["request_id"], pr=pr, observado=observado,
-        data=pedido["data"], reciente=reciente, base=main,
-        cupo=despliegue.cupo(project),
-        cambia_matriz=dw_registro._cambia_matriz_harness(project, main, head),
-        excepcion=pedido.get("excepcion"))
-    return "ok", ""
-
-
 def continuar_merge(pedido: dict) -> dict:
     """Completa en el worker un merge cuyo regate se encolo (GATE-COLA punto 4).
 
@@ -642,8 +592,6 @@ def _ejecutar(pedido: dict) -> tuple:
         dw_gate.verificar_head(pedido)  # antes de cada fase; el cupo se libera al volver
         if tipo == "entrega":
             return _ejecutar_entrega(pedido)
-        if tipo == "registro":
-            return _ejecutar_registro(pedido)
         if tipo == "merge":
             return _ejecutar_merge(pedido)
         return "error", f"tipo de gate desconocido: {tipo!r}"

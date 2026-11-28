@@ -1,8 +1,8 @@
 """ESTADO-SIN-RETROCESO: `registrar-pr` da rojo si la PR retrocede un cerrado.
 
 Candados: con el `estado_derivado` de 1d9e0ea sobre recibos
-[closed en main, descartado] el gate da rojo; con el de main, verde.
-`--estado-ok` deja pasar y queda en la fila; la gestión vacía registra 0
+[closed en main, descartado] el freno da rojo; con el de main, verde.
+`--estado-ok` deja pasar y queda en la nota; la gestión vacía registra 0
 comparados. Los candados históricos materializan los refs con dobles; los de la
 enmienda M-1391 usan `git` real sobre un árbol con config. Ninguno toca la
 gestión real ni corre la suite completa.
@@ -24,7 +24,6 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 import focus  # noqa: E402
-import gate_cola  # noqa: E402
 import pr_watch  # noqa: E402
 import status  # noqa: E402
 import wake_nucleo  # noqa: E402
@@ -32,7 +31,6 @@ import despliegue  # noqa: E402
 from integracion import integracion  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
 from dw import aprobaciones as dw_aprobaciones  # noqa: E402
-from dw import gate as dw_gate  # noqa: E402
 from dw import nucleo as dw_nucleo  # noqa: E402
 from dw import registro as dw_registro  # noqa: E402
 
@@ -155,11 +153,8 @@ class EstadoSinRetrocesoTest(unittest.TestCase):
                        "ticket": "FRONTERA-UNICA", "request_id": "T--PM-x--001",
                        "root": str(self.root), "observado": {"pr_head": HEAD},
                        "data": {}, "estado_ok": None, "espera_s": 0.0}
-        self.gates = []
         self.codigos = []
         parches = [
-            mock.patch.object(dw_gate, "git", side_effect=self._git_gate),
-            mock.patch.object(dw_gate, "gate", side_effect=self._gate),
             mock.patch.object(dw_nucleo, "_entry", return_value={"ticket": "FRONTERA-UNICA"}),
             mock.patch.object(dw_nucleo, "_ruta_ticket", return_value=str(self.gestion / "t.md")),
             mock.patch.object(focus, "clase_ticket", return_value="mejora"),
@@ -179,22 +174,16 @@ class EstadoSinRetrocesoTest(unittest.TestCase):
                              capture_output=True, text=True, check=True)
         return res.stdout.strip()
 
-    def _git_gate(self, repo, *args):
-        if args == ("fetch", "origin", "main"):
-            return ""
-        if args == ("rev-parse", "refs/remotes/origin/main"):
-            return self.sha
-        raise AssertionError(f"git inesperado en el gate: {args}")
-
     def _codigo_ref(self, project, ref, destino):
         self.codigos.append(ref)
         fuente = self.main_code if ref == self.sha else self.head_code
         shutil.copytree(fuente, destino)
         return os.path.join(destino, "scripts")
 
-    def _gate(self, project, sha, **kw):
-        self.gates.append(kw)
-        return sha
+    def _frenar(self):
+        """El freno que corre `registrar-pr` (sin suite): `(ok|rojo|error, nota)`."""
+        return status.frenar(str(self.proj), HEAD, str(self.root), self.sha,
+                             self.pedido["estado_ok"])
 
     def tablero(self, fila=FILA):
         (self.gestion / "epic-x" / "STATUS.md").write_text(CABECERA + fila,
@@ -213,38 +202,33 @@ class EstadoSinRetrocesoTest(unittest.TestCase):
         self.recibo("FRONTERA-UNICA", self.sha, "closed")
         self.recibo("FRONTERA-UNICA", None, "descartado")
         # El head trae el estado_derivado de 1d9e0ea: retroceso → rojo.
-        estado, detalle = gate_cola._ejecutar_registro(self.pedido)
+        estado, detalle = self._frenar()
         self.assertEqual(estado, "rojo")
         self.assertIn("comparados=1", detalle)
         self.assertIn("retrocedidos=1", detalle)
         self.assertIn("FRONTERA-UNICA", detalle)
-        self.assertEqual(self.gates, [])  # rojo no corona el gate
         # Con el código de main (sin el bug) el mismo caso pasa.
         _copiar_scripts(self.head_code)
-        estado, detalle = gate_cola._ejecutar_registro(self.pedido)
+        estado, detalle = self._frenar()
         self.assertEqual(estado, "ok", detalle)
-        self.assertEqual(len(self.gates), 1)
-        self.assertIn("comparados=1", self.gates[0]["motivo"])
-        self.assertIn("retrocedidos=0", self.gates[0]["motivo"])
+        self.assertIn("comparados=1", detalle)
+        self.assertIn("retrocedidos=0", detalle)
 
     def test_estado_ok_deja_pasar_y_queda_en_la_fila(self):
         self.tablero()
         self.recibo("FRONTERA-UNICA", self.sha, "closed")
         self.recibo("FRONTERA-UNICA", None, "descartado")
         self.pedido["estado_ok"] = "OK del PO M-1: cierre intencional"
-        estado, detalle = gate_cola._ejecutar_registro(self.pedido)
+        estado, detalle = self._frenar()
         self.assertEqual(estado, "ok", detalle)
-        self.assertEqual(len(self.gates), 1)
-        motivo = self.gates[0]["motivo"]
-        self.assertIn("retrocedidos=1", motivo)
-        self.assertIn("estado-ok=OK del PO M-1: cierre intencional", motivo)
+        self.assertIn("retrocedidos=1", detalle)
+        self.assertIn("estado-ok=OK del PO M-1: cierre intencional", detalle)
 
     def test_gestion_vacia_pasa_y_registra_cero_comparados(self):
-        estado, detalle = gate_cola._ejecutar_registro(self.pedido)
+        estado, detalle = self._frenar()
         self.assertEqual(estado, "ok", detalle)
         self.assertEqual(self.codigos, [])  # sin tickets no se materializa código
-        self.assertEqual(len(self.gates), 1)
-        self.assertIn("comparados=0 retrocedidos=0", self.gates[0]["motivo"])
+        self.assertIn("comparados=0 retrocedidos=0", detalle)
 
     def test_pedido_vivo_no_se_compara(self):
         self.tablero()
@@ -254,9 +238,9 @@ class EstadoSinRetrocesoTest(unittest.TestCase):
             json.dumps({"id": "otro", "ticket": "FRONTERA-UNICA",
                         "ts": "2026-11-26T00:00:00+00:00"}) + "\n", encoding="utf-8")
         with mock.patch.object(wake_nucleo, "vivo_para", return_value=True):
-            estado, detalle = gate_cola._ejecutar_registro(self.pedido)
+            estado, detalle = self._frenar()
         self.assertEqual(estado, "ok", detalle)
-        self.assertIn("comparados=0 retrocedidos=0", self.gates[0]["motivo"])
+        self.assertIn("comparados=0 retrocedidos=0", detalle)
 
     def test_main_sin_comando_se_omite_con_constancia(self):
         self.tablero()
@@ -276,10 +260,10 @@ class EstadoSinRetrocesoTest(unittest.TestCase):
             return os.path.join(destino, "scripts")
 
         with mock.patch.object(status, "_codigo_ref", side_effect=sin_comando):
-            estado, detalle = gate_cola._ejecutar_registro(self.pedido)
+            estado, detalle = self._frenar()
         self.assertEqual(estado, "ok", detalle)
-        self.assertIn("no trae status.py sin-retroceso", self.gates[0]["motivo"])
-        self.assertIn("comparados=0", self.gates[0]["motivo"])
+        self.assertIn("no trae status.py sin-retroceso", detalle)
+        self.assertIn("comparados=0", detalle)
 
     def test_cli_sale_rojo_con_retroceso_y_verde_sin_el(self):
         self.tablero()

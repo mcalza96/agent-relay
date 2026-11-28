@@ -285,11 +285,10 @@ class RegistroAntesDelGateTest(unittest.TestCase):
         llamadas = self._llamadas(register)
         check = [ln for ln, nombre in llamadas
                  if nombre == "_exigir_capacidades_harness"]
-        gate = [ln for ln, nombre in llamadas
-                if nombre in ("gate_cola.encolar", "_registrar_gate")]
+        registra = [ln for ln, nombre in llamadas if nombre == "completar"]
         self.assertTrue(check, "register_pr no llama a la comprobación D-41")
-        self.assertTrue(gate, "register_pr no encola el gate")
-        self.assertLess(check[0], gate[0], "la comprobación debe ir antes del gate")
+        self.assertTrue(registra, "register_pr no completa el registro")
+        self.assertLess(check[0], registra[0], "la comprobación debe ir antes de registrar")
 
     def test_ambas_vias_usan_la_misma_compuerta(self):
         registro = _fuente("scripts/dw/registro.py")

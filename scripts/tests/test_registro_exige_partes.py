@@ -152,6 +152,7 @@ class RegistroExigePartesTest(unittest.TestCase):
         datos.update(status="delivered", commit=SHA, ticket=TICKET, pm="PM-test")
         inbox.write_request(str(nucleo.receipt(self.root, PID)), datos)
         self.encolados = []
+        self.completados = []
         for parche in (patch.dict(os.environ, {"SCRUM_GESTION": str(self.gestion)}),
                        patch("proyectos.suelto")):
             parche.start()
@@ -169,6 +170,10 @@ class RegistroExigePartesTest(unittest.TestCase):
 
     def con_partes(self):
         self.ticket("## Partes\n\n- MOTOR-X-1\n- MOTOR-X-2\n")
+
+    def _completar(self, *args, **kwargs):
+        self.completados.append((args, kwargs))
+        return {"status": "delivered", "pr_head": HEAD}
 
     def _encolar(self, *args, **kwargs):
         self.encolados.append((args, kwargs))
@@ -190,8 +195,10 @@ class RegistroExigePartesTest(unittest.TestCase):
             patch.object(registro, "_ancestor", return_value=True),
             patch.object(registro, "_solapado_con_otro_pr", return_value=None),
             patch.object(registro, "_rojo_sin_fix", return_value=None),
-            patch.object(registro, "_gate_reutilizado", return_value=None),
-            patch.object(focus, "clase_ticket", return_value="mejora"),
+            patch("status.frenar", return_value=("ok", "")),
+            patch("pr_watch.pull_identity", return_value={"pr_head": HEAD}),
+            patch("despliegue.cupo", return_value=1),
+            patch.object(registro, "completar", side_effect=self._completar),
             patch("gate_cola.encolar", side_effect=self._encolar),
         ]
         with contextlib.ExitStack() as pila:
@@ -226,8 +233,9 @@ class RegistroExigePartesTest(unittest.TestCase):
         with self._parches(titulo) as observado:
             salida = registro.register_pr(self.root, PID, PR, SHA)
             self.assertNotIn("pr_title", observado)
-        self.assertEqual(salida["status"], "gate-encolado")
-        self.assertEqual(len(self.encolados), 1)
+        self.assertEqual(salida["status"], "delivered")
+        self.assertEqual(len(self.completados), 1)
+        self.assertEqual(self.encolados, [])
 
 
 if __name__ == "__main__":

@@ -1,7 +1,7 @@
 """Candados GATE-NO-REPITE: rojo real por árbol, `--regate`, head movido y conteo.
 
 Todo con dobles (protocolo-tests M-49): `git`, `_commit`, `_verificar_gate` y
-`pr_watch` son falsos; reales son `gate()`, `repite.*`, `_gate_reutilizado` y
+`pr_watch` son falsos; reales son `gate()`, `repite.*` y
 `gate_cola._ejecutar` (lectura/escritura de gates.jsonl en tempdirs). El candado
 extra usa el JUnit del ecosistema falso (`fixtures/eco_falso`), no unittest.
 """
@@ -19,7 +19,6 @@ SCRIPTS = HERE.parent
 sys.path.insert(0, str(SCRIPTS))
 from dw import fallos  # noqa: E402
 from dw import gate as dw_gate  # noqa: E402
-from dw import registro as dw_registro  # noqa: E402
 from dw import evidencia, repite as dw_repite  # noqa: E402
 import gate_cola  # noqa: E402
 import pulso  # noqa: E402
@@ -189,38 +188,11 @@ class NoRepiteTest(unittest.TestCase):
                   "observado": {"pr_head": HEAD}}
         with patch("pr_watch.pull_identity", return_value={"pr_head": ACTUAL}), \
              patch.object(dw_gate, "git", side_effect=self._git), \
-             patch.object(gate_cola, "_ejecutar_registro",
+             patch.object(gate_cola, "_ejecutar_entrega",
                           side_effect=AssertionError("no debe correr la fase")):
             estado, detalle = gate_cola._ejecutar(pedido)
         self.assertEqual(estado, "reemplazado")
         self.assertIn("cambió durante el gate", detalle)
-
-    # Candado 4 (enmienda 1): la fila `cache` no repite el conteo del head viejo.
-    def _reutilizado(self, tree):
-        self._fila(sha=ORIGEN, tree=OLD, tests=CONTEO_VIEJO, fallos=[], gate_base=G)
-
-        def git(project, *args):
-            if args[:1] == ("rev-parse",) and args[1].endswith("^{tree}"):
-                return tree
-            if args[:2] == ("diff", "--name-only"):
-                return "ajeno.txt\n"
-            raise AssertionError(f"git inesperado en reúso: {args!r}")
-
-        with patch.object(dw_registro, "git", side_effect=git), \
-             patch.object(dw_registro, "_via_sin_regate", return_value=(True, G, "")):
-            return dw_registro._gate_reutilizado(str(self.proyecto), 7, HEAD, MAIN, ORIGEN)
-
-    def test_cache_no_copia_el_conteo_del_head_viejo(self):
-        fila = self._reutilizado(TREE)
-        self.assertEqual((fila["resultado"], fila["motivo"]), ("cache", "sin-regate"))
-        self.assertIsNone(fila["tests"])
-        self.assertEqual(fila["conteo"], "heredado")
-
-    def test_cache_toma_el_conteo_del_arbol_actual(self):
-        self._fila(sha=SHA, tree=TREE, tests=CONTEO_ACTUAL, fallos=[])
-        fila = self._reutilizado(TREE)
-        self.assertEqual(fila["tests"], CONTEO_ACTUAL)
-        self.assertNotIn("conteo", fila)
 
     # Candado 1: el verde real posterior al rojo del PR 528 limpia el árbol.
     def test_verde_posterior_al_rojo_no_repite_la_suite(self):

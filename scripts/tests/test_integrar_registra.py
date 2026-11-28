@@ -1,19 +1,17 @@
 """Candado INTEGRAR-REGISTRA: integrar con PR abierta registra sobre la cabeza nueva
-y el registro no repite la suite si la entrega ya fue gateada en verde.
+y el registro no corre suite.
 
 - `integrate` detecta la PR de la línea en cualquier recibo (incluso
   cerrado/descartado) y llama al MISMO `registro.register_pr` que
   `registrar-pr --linea`; sin PR el recibo queda como hoy.
-- `registro.register_pr` reutiliza `_via_sin_regate` (generalizado con el SHA
-  cuyo gate se busca: el commit entregado) y el caché por árbol antes de
-  encolar; si responden, deja fila `cache` y no corre suite.
+- `registro.register_pr` no corre suite ni encola (REGISTRO-SIN-SUITE).
 
 Todo con dobles salvo el worktree de la línea, que sale de `worktree_fixture`
 (repo plantilla creado una vez y clonado; por eso la fixture es `@integracion`):
 `git`, `_ancestor`, `_entry`, `_idle`, `line`, `_commit`, `_pr_abierta_de_linea`,
 `_pr_sigue_abierta`, `register_pr`, `pr_watch`, `despliegue`, `inbox.launch_lock`
 y las demás funciones de registro son falsas; reales son `integrate`,
-`_pr_abierta_de_linea`, `_via_sin_regate` y `_gate_reutilizado` (lectura de
+`_pr_abierta_de_linea` y `_via_sin_regate` (lectura de
 gates.jsonl y scrum-gate-verde en archivos).
 """
 import contextlib
@@ -26,7 +24,6 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from dw import evidencia  # noqa: E402
 from dw import gate as dw_gate, lineas as dw_lineas, nucleo as dw_nucleo, registro as dw_registro  # noqa: E402
 import inbox  # noqa: E402
 import pr_watch  # noqa: E402
@@ -132,45 +129,7 @@ class ViaSinRegateTest(Fixture):
             self.assertEqual(dw_gate._via_sin_regate(self.project, 7, HEAD, MAIN)[0], False)
 
 
-class GateReutilizadoTest(Fixture):
-    def _reutilizado(self, *, m="ajeno.txt\n", p="mio.txt\n", m_base="", con_gate=True):
-        if con_gate:
-            self._fila_entrega(COMMIT)
-        with patch.object(dw_registro, "git", side_effect=self._git_gate(m, p, m_base)), \
-             patch.object(dw_gate, "git", side_effect=self._git_gate(m, p, m_base)), \
-             patch.object(dw_gate, "_ancestor", return_value=True):
-            return dw_registro._gate_reutilizado(self.project, 7, HEAD, MAIN, COMMIT)
-
-    def test_sync_limpia_no_corre_y_deja_fila_sin_regate(self):
-        fila = self._reutilizado()
-        self.assertIsNotNone(fila)
-        self.assertEqual((fila["resultado"], fila["motivo"]), ("cache", "sin-regate"))
-        self.assertEqual((fila["sha"], fila["origen"], fila["gate_base"]),
-                         (HEAD, COMMIT, MB))
-        self.assertEqual(fila["tests"],
-                         {"corridos": 10, "fallidos": 0, "errores": 0, "saltados": 0})
-
-    def test_solape_con_main_si_corre(self):
-        self.assertIsNone(self._reutilizado(m="mio.txt\n", p="mio.txt\n"))
-
-    def test_compartidos_si_corre(self):
-        self.assertIsNone(self._reutilizado(m="scripts/dev_worktree.py\n"))
-
-    def test_sin_gate_verde_de_la_entrega_si_corre(self):
-        self.assertIsNone(self._reutilizado(con_gate=False))
-
-    def test_arbol_ya_verde_no_corre_y_deja_fila_cache(self):
-        self._fila_entrega(COMMIT)
-        Path(self.gitdir, "scrum-gate-verde").write_text(TREE + "\n")
-        with patch.object(dw_registro, "git", side_effect=self._git_gate()), \
-             patch.object(dw_gate, "git", side_effect=self._git_gate()), \
-             patch.object(dw_gate, "_via_sin_regate",
-                          side_effect=AssertionError("el árbol responde antes")):
-            fila = dw_registro._gate_reutilizado(self.project, 7, HEAD, MAIN, COMMIT,
-                                                 evidencia.evidencia_verde(self.project, TREE))
-        self.assertEqual((fila["resultado"], fila["motivo"], fila["origen"]),
-                         ("cache", "cache-arbol", COMMIT))
-
+class GateBaseEntregaTest(Fixture):
     # R3 — gate_base es el merge-base que la entrega contiene, no el tip de main.
 
     def test_entrega_atrasada_guarda_merge_base_no_tip(self):
@@ -180,10 +139,6 @@ class GateReutilizadoTest(Fixture):
         self.assertEqual(entrega["gate_base"], MB)
         self.assertNotEqual(entrega["gate_base"], G)
         self.assertEqual(dw_gate._gate_base_de(self.project, 7, COMMIT), MB)
-
-    def test_main_avanza_sobre_archivo_de_la_pr_si_corre_gate(self):
-        fila = self._reutilizado(m_base="mio.txt\n")
-        self.assertIsNone(fila)
 
 
 class IntegrarRegistraTest(Fixture):
@@ -253,8 +208,8 @@ class IntegrarRegistraTest(Fixture):
         self.assertEqual(dw_lineas._pr_abierta_de_linea(self.root, "n"), 214)
 
 
-class RegistroSinRegateTest(Fixture):
-    def _registrar(self, reutilizado):
+class RegistroSinSuiteTest(Fixture):
+    def _registrar(self):
         self._recibo()
         observado = {"pr": 7, "pr_repo": "owner/app",
                      "pr_branch": "pm/n", "pr_head": HEAD}
@@ -269,7 +224,7 @@ class RegistroSinRegateTest(Fixture):
              patch.object(dw_registro, "_ancestor", return_value=True), \
              patch.object(dw_registro, "_solapado_con_otro_pr", return_value=None), \
              patch.object(dw_registro, "_rojo_sin_fix", return_value=None), \
-             patch.object(dw_registro, "_gate_reutilizado", return_value=reutilizado) as consulta, \
+             patch("status.frenar", return_value=("ok", "")), \
              patch("gate_cola.encolar", return_value={"id": "G-9"}) as encola, \
              patch("despliegue.cupo", return_value=1), \
              patch.object(pr_watch, "pull_identity", return_value={"pr_head": HEAD}), \
@@ -278,29 +233,14 @@ class RegistroSinRegateTest(Fixture):
              patch.object(dw_registro, "_avisar_pr_al_po", return_value=None):
             data = dw_registro.register_pr(self.root, self.entry["id"], 7, HEAD,
                                            via_linea=True)
-        return data, consulta, encola
+        return data, encola
 
-    def test_registro_reutiliza_y_no_encola_suite(self):
-        fila = {"resultado": "cache", "motivo": "sin-regate", "origen": COMMIT}
-        with patch.object(dw_registro, "_registrar_gate") as registrar:
-            data, consulta, encola = self._registrar(fila)
-        consulta.assert_called_once()
-        self.assertEqual(consulta.call_args[0][:3], (self.project, 7, HEAD))
-        self.assertEqual(consulta.call_args[0][4], COMMIT)  # gate del commit entregado
+    def test_registro_no_encola_ni_corre_suite(self):
+        # REGISTRO-SIN-SUITE: registrar-pr valida y registra; no encola nada.
+        data, encola = self._registrar()
         encola.assert_not_called()
-        registrar.assert_called_once()
         self.assertEqual(data["pr_head"], HEAD)
-
-    def test_registro_sin_reutilizacion_encola_el_gate(self):
-        # GATE-COLA: sin cache no corre la suite en el proceso; encola y el
-        # worker completa el registro en verde.
-        data, consulta, encola = self._registrar(None)
-        consulta.assert_called_once()
-        encola.assert_called_once()
-        _args, kw = encola.call_args
-        self.assertEqual((kw["tipo"], kw["sha"], kw["pr"]), ("registro", HEAD, 7))
-        self.assertEqual((data["status"], data["gate_pedido"], data["pr_head"]),
-                         ("gate-encolado", "G-9", HEAD))
+        self.assertNotEqual(data.get("status"), "gate-encolado")
 
 
 if __name__ == "__main__":

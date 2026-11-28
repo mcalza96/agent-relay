@@ -120,9 +120,7 @@ class FronteraOkRegistroTest(unittest.TestCase):
             mock.patch.object(dw_registro, "_ancestor", return_value=True),
             mock.patch.object(dw_registro, "_solapado_con_otro_pr", return_value=None),
             mock.patch.object(dw_registro, "_rojo_sin_fix", return_value=None),
-            mock.patch.object(dw_registro, "_gate_reutilizado", return_value={
-                "resultado": "cache", "motivo": "cache-arbol"}),
-            mock.patch.object(dw_registro, "_registrar_gate", return_value=None),
+            mock.patch("status.frenar", return_value=("ok", "")),
             mock.patch("gate_cola.encolar", return_value={"id": "G-9"}),
             mock.patch("despliegue.cupo", return_value=1),
             mock.patch("despliegue.aviso", return_value=""),

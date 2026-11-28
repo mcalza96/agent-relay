@@ -177,7 +177,8 @@ class MergearPrMergeadaTest(DevWorktreeFixture, unittest.TestCase):
             return json.dumps({"state": "MERGED",
                                "mergeCommit": {"oid": main}, "headRefOid": sha2})
         self.gh_extra = gh_extra
-        antes = (self.base / "gate.log").read_text().split()
+        log = self.base / "gate.log"
+        antes = log.read_text().split() if log.exists() else []
         with patch.object(dw_cierre, "_exigir_rojo_registrado",
                           side_effect=AssertionError("mergeada: no revisa el rojo")), \
              patch.object(dw_cierre, "_merge_pr",
@@ -187,7 +188,8 @@ class MergearPrMergeadaTest(DevWorktreeFixture, unittest.TestCase):
         self.assertFalse(Path(e["directory"]).exists())
         self.assertNotIn(e["branch"], self.git("branch", "--list"))
         # Sin suites en el atajo: las corridas del gate quedan en registrar-pr.
-        self.assertEqual((self.base / "gate.log").read_text().split(), antes)
+        despues = log.read_text().split() if log.exists() else []
+        self.assertEqual(despues, antes)
         avisos = inbox_module.messages(str(self.root), "PM-test")
         self.assertTrue(any("integrado: PR #1 mergeado" in a.text for a in avisos))
 

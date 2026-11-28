@@ -117,9 +117,9 @@ class RojoEnRegistroTest(unittest.TestCase):
         with patch.object(dw_gate, "_correr_en_temporal",
                           side_effect=AssertionError("el par cacheado no re-corre")):
             self.assertIsNone(self.rojo(ticket="T-1", pr=1))
-        # ROJO-REUSO: el cacheado no re-corre pero deja fila auditable (exacta).
+        # ROJO-UNA-VEZ: el cacheado ni re-corre ni deja otra fila.
         self.assertEqual([(f["etapa"], f["resultado"], f["cache"]) for f in self.filas],
-                         [("rojo-sin-fix", "rojo", None), ("rojo-sin-fix", "rojo", "exacta")])
+                         [("rojo-sin-fix", "rojo", None)])
 
     def test_par_distinto_invalida_la_cache(self):
         self.difflines = ["pkg/test_x.py"]
@@ -356,25 +356,16 @@ class RojoEnRegistroIntegracionTest(DevWorktreeFixture, unittest.TestCase):
             return original(project, number, **kwargs)
 
         with patch.object(inbox, "launch_lock", side_effect=espiar_lock), \
-                patch.object(pr_watch, "pull_identity", side_effect=espiar_pull):
-            # Fase 1 directa (sin el dren del fixture: este test observa el
-            # encolado y drena a mano para ver dónde corre cada llamada).
-            self.pr_number, self.pr_sha, self.pr_branch = 1, sha, e["branch"]
-            self.approve_head(1, sha)
-            resultado = dw_registro.register_pr(str(self.root), e["id"], 1, sha)
-        # GATE-COLA: registrar-pr encola; el registro observa y la
-        # revalidación corre en el worker, también fuera del candado.
-        self.assertEqual(resultado["status"], "gate-encolado")
-        self.assertEqual(resultado["pr_head"], sha)
-        self.assertEqual(estados, [0])
-        with patch.object(inbox, "launch_lock", side_effect=espiar_lock), \
                 patch.object(pr_watch, "pull_identity", side_effect=espiar_pull), \
                 patch.object(dw_aprobaciones, "encolar_merge",
                              return_value={"estado": "merge-encolado", "gate_pedido": "G-2"}):
-            # El gate verde encola el merge; se dobla para medir solo este gate.
-            hechos = gate_cola.avanzar(str(self.root.parent))
-        self.assertEqual(hechos, [(resultado["gate_pedido"], "ok")])
-        self.assertEqual(estados, [0, 0])  # registro + revalidación, ambas fuera
+            self.pr_number, self.pr_sha, self.pr_branch = 1, sha, e["branch"]
+            self.approve_head(1, sha)
+            resultado = dw_registro.register_pr(str(self.root), e["id"], 1, sha)
+        # REGISTRO-SIN-SUITE: el registro observa y revalida el head en el mismo
+        # proceso, siempre fuera del candado.
+        self.assertEqual(resultado["pr_head"], sha)
+        self.assertTrue(estados and all(n == 0 for n in estados), estados)
 
     def test_registro_sin_tests_rechaza_y_excepcion_cierra(self):
         e = self.launch()
@@ -387,14 +378,11 @@ class RojoEnRegistroIntegracionTest(DevWorktreeFixture, unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "no agrega ni modifica tests"):
             self.register_pr(e, sha)
         motivo = "refactor: movimiento puro verificado a mano"
-        pedido = dw_registro.register_pr(str(self.root), e["id"], 1, sha, sin_rojo=motivo)
-        # GATE-COLA: la excepción cierra en el worker, no en el proceso.
-        self.assertEqual(pedido["status"], "gate-encolado")
         with patch.object(dw_aprobaciones, "encolar_merge",
                           return_value={"estado": "merge-encolado", "gate_pedido": "G-2"}):
-            # El gate verde encola el merge; se dobla para medir solo este gate.
-            hechos = gate_cola.avanzar(str(self.root.parent))
-        self.assertEqual(hechos, [(pedido["gate_pedido"], "ok")])
+            # El registro verde puede encolar el merge si ya hay firmas; se dobla.
+            vigente = dw_registro.register_pr(str(self.root), e["id"], 1, sha, sin_rojo=motivo)
+        self.assertEqual(vigente["pr_head"], sha)
         recibo = json.loads(dw_nucleo.receipt(str(self.root), e["id"]).read_text())
         self.assertEqual(recibo["sin_rojo"], motivo)
         filas = [json.loads(linea) for linea in

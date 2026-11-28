@@ -17,7 +17,7 @@ from .origen import _registrar_gate  # re-export: los módulos de cierre y regis
 from .fallos import conteo, _fallos, _leer_junit  # único lector del JUnit, en el módulo de fallos
 from .rojo import (_correr_rojo_sin_fix, _cruza_completa_pre_fix, _m_p_compartidos,  # re-export: los tests usan dw_gate.*
                    _responde_cache_rojo, _soltar_candado_rojo, _tomar_candado_rojo,
-                   _veredicto_rojo_reutilizable, _cachear_rojo, _rojo_cacheado, _ruta_cache_rojo)
+                   _cachear_rojo, _ruta_cache_rojo)
 from .fases import correr_fases  # PERF-29 M-634: antes en el módulo de cierre
 from . import contrato as _contrato  # GATE-NUCLEO: nombres del ecosistema
 from .repite import HeadMovido, verificar_head  # GATE-NO-REPITE
