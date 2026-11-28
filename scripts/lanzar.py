@@ -358,7 +358,7 @@ def _ensure_close_block(text: str, pm: str, root: str, ticket: str, project: str
     return text.rstrip() + _close_block(pm, root, ticket, project)
 
 
-def _stream_run(cmd: list[str], text: str, repo: str, on_session, parse, vigia=None) -> tuple[str, str, int]:
+def _stream_run(cmd: list[str], text: str, repo: str, on_session, parse, vigia=None, env=None) -> tuple[str, str, int]:
     # LANZAR-PARALELO: leer stdout mientras corre ya registraba el ID sin
     # esperar al fin del turno; ahora además SUELTA EL TURNO al sessionID:
     # en cuanto aparece se registra vía on_session y el resto del stream lo
@@ -371,7 +371,7 @@ def _stream_run(cmd: list[str], text: str, repo: str, on_session, parse, vigia=N
     # stderr va a un archivo temporal para no bloquearse si su pipe se llena.
     with tempfile.TemporaryFile(mode="w+", encoding="utf-8") as errors:
         proc = subprocess.Popen(cmd + [text], cwd=repo, stdin=subprocess.DEVNULL,
-                                stdout=subprocess.PIPE, stderr=errors, text=True,
+                                stdout=subprocess.PIPE, stderr=errors, text=True, env=env,
                                 # Sesión propia: si el harness del lanzador mata su grupo
                                 # al cerrar la llamada, el agente sobrevive.
                                 start_new_session=True)
@@ -530,7 +530,7 @@ def _launch_entry(root: str, entry: dict, binario: str | None, runner, db_path: 
                             "el dev conserva su worktree hasta ese cierre y no crea previews duplicados. "
                             "Los stashes se comparten entre worktrees: no los uses.\n")
         harness = _puerto(entry, root)
-        _harness = entry.get("harness") or _dev_config(entry["project"])[0]
+        _harness = entry.get("harness") or _dev_config(entry["project"])[0]; _env = puerto.entorno_sin_sesiones(_harness)
         _modelo = gestion.modelo(entry["project"], _harness)
         if not entry.get("harness"):
             _modelo = _modelo or _dev_config(entry["project"])[1]
@@ -540,7 +540,7 @@ def _launch_entry(root: str, entry: dict, binario: str | None, runner, db_path: 
                    "binario": binario, "al_observar": observed,
                    "harness": _harness,
                    "ejecutar": _leyendo_salida(lambda cmd, text, repo, on, parse: _stream_run(
-                       cmd, text, repo, on, parse, vigia=drenador_dev.Vigia(root, entry, harness, lambda: sid))
+                       cmd, text, repo, on, parse, env=_env, vigia=drenador_dev.Vigia(root, entry, harness, lambda: sid))
                        if runner is None else runner(cmd, text))}
         cli_attempted = True
         try:

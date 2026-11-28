@@ -45,7 +45,7 @@ class FrescoBase(unittest.TestCase):
         self.pid = 4242
         self.puerto_mod = types.SimpleNamespace(
             servicio=lambda tabla=None: (self.pid, [self.archivo]),
-            reiniciar_servicio=lambda: self.reinicios.append("reiniciado"))
+            reiniciar_servicio=lambda **kw: self.reinicios.append("reiniciado"))
         self.h = types.SimpleNamespace(activas=lambda root, entradas: self.vivos)
         self.vivos = []
         self._viejos = {k: os.environ.get(k) for k in ("AGENT_RELAY_DIR",)}
@@ -154,7 +154,7 @@ class CapacidadOpcionalTest(FrescoBase):
         self.assertIn("reiniciado", self._pasar(None, **real)[0])
 
     def test_reinicio_fallido_no_escribe_reiniciado_ni_cierra_alarma(self):
-        self.puerto_mod.reiniciar_servicio = lambda: (_ for _ in ()).throw(RuntimeError("no mató"))
+        self.puerto_mod.reiniciar_servicio = lambda **kw: (_ for _ in ()).throw(RuntimeError("no mató"))
         salida = self._cambia()
         self.assertIn("reinicio falló", salida[0])
         self.assertIn("falló", self.lineas[0][1])

@@ -82,7 +82,8 @@ class PuertoSesionActualTest(unittest.TestCase):
             raise RuntimeError("sin puerto")
         mod_valido = SimpleNamespace(sesion_actual=lambda: ("alguno", "ses-1"))
         with patch("harness.adaptadores", return_value=["a", "b", "c"]), \
-                patch("harness.cargar", side_effect=[sin_fn, RuntimeError("roto"), mod_valido]):
+                patch("harness.cargar", side_effect=[sin_fn, RuntimeError("roto"), mod_valido]), \
+                patch("harness.proceso_sesion", lambda *a, **kw: 4242):
             self.assertEqual(puerto.sesion_actual(), ("alguno", "ses-1"))
 
     def test_sin_sesion_reconocible_devuelve_none(self):
