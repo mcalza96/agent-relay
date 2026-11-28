@@ -1,7 +1,7 @@
 """Candados FRONTERA-CERO-NUCLEO: el núcleo no nombra harness ni arma rutas.
 
 Rojos sin el fix:
-(a) el pedido sin `harness` tomaba el literal `PROPIO = "opencode"`;
+(a) el pedido sin `harness` tomaba un `PROPIO` congelado al importar;
 (b) `dev_worktree` y `pr_watch` armaban la ruta de la base desde `OPENCODE_DB`;
 (c) `dw/registro.py` armaba la ruta del adapter con una regex.
 """
@@ -44,6 +44,7 @@ class FronteraCeroNucleoTest(unittest.TestCase):
                 lanzar.propio("/proyecto")
         self.assertNotIn(NOMBRE_INVENTADO, Path(lanzar.__file__).read_text(encoding="utf-8"))
         self.assertNotIn('PROPIO = "', Path(lanzar.__file__).read_text(encoding="utf-8"))
+        self.assertNotIn("PROPIO =", Path(lanzar.__file__).read_text(encoding="utf-8"))
 
     def test_b_cierra_sin_la_variable_del_harness_en_el_entorno(self):
         with mock.patch.dict(os.environ):

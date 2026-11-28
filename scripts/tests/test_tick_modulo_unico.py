@@ -1,10 +1,10 @@
 """TICK-MODULO-UNICO (dueño, 2026-11-23): el tick ve una sola copia de la política.
 
 Al correr `adapters/opencode/lanzar.py` como script, el núcleo se carga como
-`lanzar_nucleo` y recibe PROPIO = "opencode". `wake_nucleo.estado_pedido` hace
-`from lanzar import _puerto`. Si `lanzar` no es ese mismo módulo, se carga una
-segunda copia de scripts/lanzar.py con PROPIO = None: los pedidos sin campo
-harness quedan «desconocido», cuentan para el cupo y el tick lo ve lleno
+`lanzar_nucleo` y resuelve `propio()` desde la config. `wake_nucleo.estado_pedido`
+hace `from lanzar import _puerto`. Si `lanzar` no es ese mismo módulo, se carga
+una segunda copia de scripts/lanzar.py que no ve la config: los pedidos sin
+campo harness quedan «desconocido», cuentan para el cupo y el tick lo ve lleno
 (medido el 2026-11-23: 10/10 con 3 devs vivos, despacho detenido).
 
 Desde este ticket el núcleo se registra a sí mismo en `sys.modules["lanzar"]`:
@@ -49,7 +49,7 @@ try:
 except SystemExit:
     pass
 import lanzar
-print(hasattr(lanzar, "_puerto_lecturas"), lanzar.PROPIO)
+print(hasattr(lanzar, "_puerto_lecturas"), lanzar.propio())
 """
 
 # Núcleo cargado como `lanzar_nucleo` SIN la línea del adapter. Si

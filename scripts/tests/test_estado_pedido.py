@@ -29,7 +29,7 @@ class EstadoPedidoTest(unittest.TestCase):
         self.vivos, self.sin_responder = set(), set()
         self.puerto = mock.Mock()
         self.puerto.activas.side_effect = self._activas
-        for parche in (mock.patch.object(lanzar, "PROPIO", HARNESS),
+        for parche in (mock.patch.object(lanzar, "propio", return_value=HARNESS),
                        mock.patch.object(lanzar, "_puerto", return_value=self.puerto)):
             parche.start()
             self.addCleanup(parche.stop)

@@ -25,9 +25,9 @@ sys.path.insert(0, os.path.join(HERE, "../../adapters/opencode"))
 sys.path.insert(0, HERE)
 from integracion import salta_en_rapido
 # `lanzar` antes que `carga`: con adapters/opencode al frente del path,
-# `import lanzar` trae el nucleo parcheado por el adapter (`_reconcile_claims`
-# y PROPIO); si `carga` se importara primero, su `sys.path.insert(0, scripts)`
-# haria que `lanzar` resolviera al nucleo sin parches (NameError en
+# `import lanzar` trae el nucleo con su puerto (ya no inyecta PROPIO:
+# `propio()` lee la config al usarla); si `carga` se importara primero, su
+# `sys.path.insert(0, scripts)` haria que `lanzar` resolviera al nucleo sin parches (NameError en
 # try_launch_one para los modulos que corran despues en el mismo proceso).
 import lanzar  # noqa: E402
 import carga  # noqa: E402
