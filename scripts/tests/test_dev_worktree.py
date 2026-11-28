@@ -1495,7 +1495,7 @@ class DevWorktreeTest(DevWorktreeFixture, unittest.TestCase):
         # GATE-COLA: el worker avisa el gate ok del registro y el del merge
         # (ahora también encolado), además del aviso de integrado.
         self.assertEqual(len(avisos), 3)
-        self.assertTrue(any(a.text.startswith('[aviso] gate ') and ' ok ' in a.text for a in avisos))
+        self.assertTrue(any(a.text.startswith('[encargo] gate ') and ' ok ' in a.text for a in avisos))
         self.assertTrue(any('Candados-ok: limpieza: el test no probaba nada.' in a.text for a in avisos))
 
     def test_mergear_acepta_rework_del_propio_test_sin_candados_ok(self):
