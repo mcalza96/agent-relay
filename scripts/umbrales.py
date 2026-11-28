@@ -90,6 +90,11 @@ registro_foto_vieja_max = 2
 # DRENADOR-SIN-BUCLE-ACTIVO: tope (s) de la espera del drenador entre eventos.
 drenador_espera_max_s = 1.0
 
+# LIBRO-GATE-INDEXADO (dueño 2026-11-28): tope de avisos que quedan en la fila
+# liviana del libro; el resto va al archivo de detalle. Fuera de POR_DEFECTO:
+# es la forma del registro, no un umbral que un proyecto pueda sobrescribir.
+libro_gate_avisos_k = 20
+
 # Los lectores externos al puerto aún piden la clave con prefijo de harness;
 # una regla comun resuelve por sufijo, sin que el nucleo nombre a ninguno.
 class _Umbrales(dict):

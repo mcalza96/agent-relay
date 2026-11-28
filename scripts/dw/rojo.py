@@ -437,23 +437,23 @@ def _completas(ruta: str):
 
     GATE-ROJOS-SIN-RELECTURA: `verde()` se llama por fila; releer y parsear el
     libro entero en cada llamada volvía cuadrática la clasificación de rojos
-    (horas bajo el candado de base roja). La versión es (mtime_ns, tamaño): un
-    append del gate la cambia y se relee una sola vez. None si no se puede leer.
+    (horas bajo el candado de base roja). El libro se lee por la `Memoria` común
+    de `registros` (sin cambios no abre; un append lee solo lo agregado) y los
+    intervalos se recalculan solo si esa versión cambia. None si no se puede leer.
     """
+    import registros
+    gestion_dir = os.path.dirname(os.path.dirname(ruta))
     try:
-        st = os.stat(ruta)
-    except OSError:
+        memo = registros.memoria(gestion_dir, "gates")  # la misma que `_filas_gate`
+        todas = memo.filas_jsonl()
+        os.stat(ruta)
+    except (OSError, ValueError):
         return None
-    version = (st.st_mtime_ns, st.st_size)
+    version = (memo.ino, memo.mtime_ns, memo.offset)
     hit = _COMPLETAS.get(ruta)
     if hit and hit[0] == version:
         return hit[1]
-    try:
-        with open(ruta, encoding="utf-8") as f:
-            filas = [f for f in (json.loads(l) for l in f if l.strip())
-                     if isinstance(f, dict) and f.get("modo") == "completa"]
-    except (OSError, ValueError):
-        return None
+    filas = [f for f in todas if f.get("modo") == "completa"]
     completas = []
     for otra in filas:
         iv = _intervalo_gate(otra)

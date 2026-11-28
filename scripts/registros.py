@@ -539,3 +539,75 @@ class Cursor:
         if st.st_mtime_ns == self.mtime_ns:
             return Lectura([], 0, False)        # sin cambios: 0 bytes, 0 aperturas
         return self._reanclar(st)               # reescritura en el lugar
+
+
+class Memoria:
+    """Estado completo de un jsonl memoizado por (inodo, tamaño, mtime).
+
+    Hermana de `Cursor` para lectores que necesitan la lista completa en cada
+    llamada (no solo lo nuevo): sin cambios no abre, con append lee solo los
+    bytes agregados y ante rename/recorte relee desde cero. Una línea a medio
+    escribir queda pendiente hasta que llega su `\n`.
+    """
+
+    def __init__(self, gestion: str, nombre: str, abrir=None):
+        nombre = _catalogo(nombre)
+        if not os.path.isdir(gestion):
+            raise ValueError(f"sin gestión: {gestion}")
+        self.path = ruta(gestion, nombre)
+        self._abrir = abrir  # resuelto en cada lectura: un parche posterior también cuenta
+        self.ino = self.mtime_ns = self.offset = None
+        self.filas: list[dict] = []
+        self.pendiente = b""
+
+    def _parsear(self, crudas) -> list[dict]:
+        filas = []
+        for cruda in crudas:
+            try:
+                fila = json.loads(cruda.decode("utf-8"))
+            except (ValueError, UnicodeError):
+                continue
+            if isinstance(fila, dict):
+                filas.append(fila)
+        return filas
+
+    def filas_jsonl(self) -> list[dict]:
+        try:
+            st = os.stat(self.path)
+        except OSError:
+            self.filas, self.ino, self.offset, self.pendiente = [], None, 0, b""
+            return self.filas
+        if (self.ino == st.st_ino and self.offset == st.st_size
+                and self.mtime_ns == st.st_mtime_ns):
+            return self.filas
+        if self.ino == st.st_ino and st.st_size > self.offset:
+            with (self._abrir or open)(self.path, "rb") as f:
+                f.seek(self.offset)
+                nuevos = f.read(st.st_size - self.offset)
+            partes = (self.pendiente + nuevos).split(b"\n")
+            self.pendiente = partes.pop()
+            self.filas.extend(self._parsear(partes))
+        else:
+            with (self._abrir or open)(self.path, "rb") as f:
+                datos = f.read()
+            partes = datos.split(b"\n")
+            self.pendiente = partes.pop()
+            self.filas = self._parsear(partes)
+        self.ino, self.mtime_ns, self.offset = st.st_ino, st.st_mtime_ns, st.st_size
+        return self.filas
+
+
+_MEMORIAS: dict = {}  # ruta -> Memoria: una por proceso y archivo, compartida por los lectores
+
+
+def memoria(gestion: str, nombre: str) -> Memoria:
+    """La `Memoria` compartida del registro `nombre`: un solo estado por archivo.
+
+    LIBRO-GATE-INDEXADO: `_filas_gate` y `rojo._completas` leen el mismo libro;
+    comparten esta instancia en vez de mantener cada uno su caché.
+    """
+    r = ruta(gestion, _catalogo(nombre))
+    m = _MEMORIAS.get(r)
+    if m is None:
+        m = _MEMORIAS[r] = Memoria(gestion, nombre)
+    return m
