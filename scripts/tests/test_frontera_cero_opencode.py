@@ -24,8 +24,9 @@ sys.path.insert(0, ADAPTER)
 
 import frontera  # noqa: E402
 import wake  # noqa: E402  (stub del adapter)
+from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 
-_spec = importlib.util.spec_from_file_location("wake_cli_frontera_cero", os.path.join(SCRIPTS, "wake.py"))
+_spec = importlib.util.spec_from_file_location("wake_cli_frontera_cero", str(script("wake")))
 wake_cli = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(wake_cli)
 

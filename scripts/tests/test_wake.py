@@ -24,6 +24,7 @@ import umbrales  # noqa: E402
 import inbox  # noqa: E402
 import wake  # noqa: E402
 import wake_nucleo
+from core.paths import script  # noqa: E402 -- fuente real del módulo movido
 
 # El modulo puerto opencode (R2 M-432): plist vive ahi. Se obtiene por el
 # loader cacheado de wake: un solo objeto en el proceso.
@@ -1027,7 +1028,7 @@ class BarridoInstaladoTest(unittest.TestCase):
     def test_instala_barrido_cli_deja_el_job(self):
         # La ruta pública vive en `relay wake` (P10); se prueba en proceso.
         import importlib.util
-        ruta_cli = os.path.join(HERE, "..", "wake.py")
+        ruta_cli = str(script("wake"))
         spec = importlib.util.spec_from_file_location("wake_cli_instala_test", ruta_cli)
         cli = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(cli)
