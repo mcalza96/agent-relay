@@ -94,12 +94,9 @@ def crear(root: str, capacidades=None, contexto=None, home=None, correr=None):
     return Codex(root, capacidades, contexto=contexto, home=home, correr=correr)
 
 
+VARIABLES_SESION = ("CODEX_THREAD_ID",)
 def sesion_actual():
-    """(harness, id) de la sesión que corre este proceso, o None.
-
-    Lee lo que este harness expone; sin sesión reconocible, None.
-    """
-    sid = (os.environ.get("CODEX_THREAD_ID") or "").strip()
+    sid = (os.environ.get(VARIABLES_SESION[0]) or "").strip()
     return (NOMBRE, sid) if sid else None
 
 
