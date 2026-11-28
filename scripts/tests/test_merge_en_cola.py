@@ -16,6 +16,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from dw import aprobaciones  # noqa: E402
 from dw import cierre as dw_cierre  # noqa: E402
 from dw import gate as dw_gate  # noqa: E402
@@ -23,6 +24,7 @@ from dw import registro as dw_registro  # noqa: E402
 import dev_worktree  # noqa: E402
 import gate_cola  # noqa: E402
 import inbox  # noqa: E402
+import worktree_fixture  # noqa: E402
 
 CANDADO_GLOBAL = True
 PR = 7
@@ -76,6 +78,7 @@ class Base(unittest.TestCase):
             datos["preview"] = preview
         (self.root / ".lanzar" / f"{PID}.delivery").write_text(
             json.dumps(datos), encoding="utf-8")
+        worktree_fixture.revisar_ok(self.root, PID, self.sha)
         return datos
 
     def _firmar(self, buzon):
