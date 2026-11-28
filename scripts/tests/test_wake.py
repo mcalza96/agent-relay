@@ -326,7 +326,7 @@ class WakeTest(unittest.TestCase):
         # el reintento lo hace la siguiente pasada, que lleva todo junto.
         self.assertFalse(any(hasattr(wake, a) for a in ("DEBOUNCE", "HOLD", "URGENT", "held")))
         self.session("ses_po", f"inbox.py read {self.root} PO", 1)
-        inbox.send(self.root, "PO", "PM-ui", "[listo] SIM-1")
+        inbox.send(self.root, "PO", "PM-ui", "[encargo] SIM-1")
         wake._run(self.root, "PO", send=self.send)  # idle: at once, no timer
         self.assertEqual(len(self.sent), 1)
         self.sent.clear()
