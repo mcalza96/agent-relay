@@ -8,7 +8,7 @@ gate = "python3 adapters/gate/python_unittest.py correr --junit reports/junit.xm
 gate_entrega = "python3 adapters/gate/python_unittest.py afectados --junit reports/junit.xml"
 junit = "reports/junit.xml"
 rojo = "python3 adapters/gate/python_unittest.py rojo {tests}"
-tests_glob = "scripts/tests/test_*.py"
+tests_glob = "scripts/tests/test_*.py,scripts/tests/**/test_*.py"
 compartidos = [
   "scripts/dev_worktree.py",
   "scripts/tests/__init__.py",

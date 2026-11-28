@@ -462,8 +462,14 @@ def _compartidos(project: str) -> set:
     return set(datos.get("compartidos") or ())
 
 
+def _nombre_test(ruta: str, prefijo: str) -> str:
+    """Nombre con puntos bajo `prefijo`: raíz `test_x`, sub `unit.core.test_x`."""
+    rel = ruta[len(prefijo):] if ruta.startswith(prefijo) else ruta
+    return rel[:-3].replace("/", ".") if rel.endswith(".py") else rel.replace("/", ".")
+
+
 def _modulos_afectados(project: str, base: str, head: str, dirdesc: str) -> tuple:
-    """(módulos | None, motivo). Igual que en `dw/gate.py` antes de la mudanza."""
+    """(módulos | None, motivo). Recorre subcarpetas y devuelve nombres con puntos."""
     cambiados = [l for l in _git(project, "diff", "--name-only", "--no-renames", base, head).splitlines()
                  if l.strip()]
     if any(c in _compartidos(project) for c in cambiados):
@@ -479,18 +485,27 @@ def _modulos_afectados(project: str, base: str, head: str, dirdesc: str) -> tupl
     blobs = _blobs(project, head, pys)
     importa = {ruta: _imports_de(texto) for ruta, texto in blobs.items()}
     globales = _stems_globales(project, head, blobs=blobs, pys=pys)
-    alcanzados = set(anclas) | {Path(r).stem for r, imps in importa.items() if imps & anclas}
     prefijo = "" if dirdesc in (".", "./") else dirdesc.rstrip("/") + "/"
+
+    def _nombre(ruta: str) -> str:
+        # Los tests bajo --dir se nombran con puntos; el resto conserva el stem
+        # de siempre, que es lo que comparten las anclas y CANDADO_GLOBAL.
+        if ruta.startswith(prefijo) and Path(ruta).name.startswith("test"):
+            return _nombre_test(ruta, prefijo)
+        return Path(ruta).stem
+
+    alcanzados = set(anclas) | {_nombre(r) for r, imps in importa.items() if imps & anclas}
     tests = {r: imps for r, imps in importa.items()
-             if r.startswith(prefijo) and "/" not in r[len(prefijo):] and Path(r).name.startswith("test")}
-    elegidos = {Path(r).stem for r in tests if Path(r).stem in alcanzados}
+             if r.startswith(prefijo) and Path(r).name.startswith("test")}
+    nombres = {r: _nombre_test(r, prefijo) for r in tests}
+    elegidos = {nombre for r, nombre in nombres.items() if nombre in alcanzados}
     paquete = Path(dirdesc.rstrip("/")).name
     if elegidos:
         # BOOTSTRAP-SELECCION: `test_dev_worktree.py` fija que la selección
         # incluya el módulo que importa el paquete; el chokepoint ya carga el
         # paquete por su cuenta, pero quitar esto rompe ese candado (G-898).
-        elegidos |= {Path(r).stem for r, imps in tests.items() if paquete in imps}
-        elegidos |= {Path(r).stem for r in tests if Path(r).stem in globales}
+        elegidos |= {nombres[r] for r, imps in tests.items() if paquete in imps}
+        elegidos |= {nombres[r] for r in tests if Path(r).stem in globales}
     return sorted(elegidos), None
 
 
@@ -513,7 +528,7 @@ def _afectados(argv: list) -> int:
         print(f"[afectados] {motivo or 'sin módulos afectados'}: suite completa")
         return _correr(["--junit", args.junit, "--", "discover", "-s", args.dir])
     print(f"[afectados] {' '.join(elegidos)}")
-    rutas = [os.path.join(args.dir, f"{m}.py") for m in elegidos]
+    rutas = [os.path.join(args.dir, *m.split(".")) + ".py" for m in elegidos]
     return _correr(["--junit", args.junit, "--", *rutas])
 
 
