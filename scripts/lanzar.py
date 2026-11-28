@@ -732,7 +732,7 @@ def lanzar_auto(root: str, project: str | None = None, db_path: str | None = Non
     if gestion_dir is None or not project:
         return []
     try:
-        candidatos = lanzables.lanzables(gestion_dir)
+        candidatos = lanzables.lanzables(gestion_dir, avisar=True)
     except Exception:
         return []
     total, _ = wake_nucleo.vivos_en(root, db_path=db_path)
