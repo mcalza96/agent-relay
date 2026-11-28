@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import datetime
-import glob
 import json
 import os
 import sys
@@ -18,6 +17,7 @@ import pulso
 import roles
 import teclado as teclado_mod
 import umbrales
+from dw.nucleo import recibos as leer_recibos
 
 REFRESCO = 2.0       # D2
 MIN_REFRESCO = 1.0
@@ -172,7 +172,7 @@ class PanelMaquina:
         maquina["gates"], self.detalles = g, detalles
         self.ultima = {"esquema": 1, "t": self.t, "maquina": maquina, "gates": g,
                        "relojes": (detalles[0]["foto"]["relojes"] if detalles else []),
-                       "proyectos": [_resumen(d) for d in detalles],
+                       "proyectos": [_resumen(d, tope) for d in detalles],
                        "roles": [_roles(d) for d in detalles],
                        "lineas": [f for d in detalles for f in d["lineas"]["hoy"]],
                        "costo": {"cpu_ms": cpu,
@@ -182,32 +182,26 @@ class PanelMaquina:
         return self.ultima
 
 def _prs_en_espera(gestion: str) -> int:
-    """Recibos `inbox/.lanzar/*.delivery`; `closed` ya se integró."""
+    """Recibos del lector único; `closed` ya se integró."""
     total = 0
-    patron = os.path.join(gestion, "inbox", ".lanzar", "*.delivery")
-    for path in glob.glob(patron):
-        try:
-            with open(path, encoding="utf-8") as f:
-                datos = json.load(f)
-        except (OSError, ValueError):
-            continue
-        if not isinstance(datos, dict):
-            continue
+    for _pid, datos, _path in leer_recibos(os.path.join(gestion, "inbox")):
         pr = datos.get("pr")
         if (isinstance(pr, int) and not isinstance(pr, bool)
                 and datos.get("status") == "delivered"):
             total += 1
     return total
 
-def _resumen(detalle: dict) -> dict:
+def _resumen(detalle: dict, tope=None) -> dict:
     foto, carga = detalle["foto"], detalle["foto"]["ahora"]["carga"]
+    g = carga.get("gates") or {}   # la cola que PULSO ya leyó: una sola fuente
     # El proyecto cuenta `corriendo`; AHORA muestra el `suites` de carga.
     return {"nombre": detalle["nombre"], "gestion": detalle["gestion"],
             "devs": carga["devs"], "suites": carga.get("suites_cola", carga["suites"]),
             "atascos": sum(len(v) for v in foto["ahora"]["atascos"].values()
                            if isinstance(v, list)),
             "prs_espera": _prs_en_espera(detalle["gestion"]),
-            "merges_hoy": foto["ventanas"]["hoy"]["flujo"]["merges"]}
+            "merges_hoy": foto["ventanas"]["hoy"]["flujo"]["merges"],
+            "gates": g, "tope": tope, "vivos": g.get("vivos") or [], "tickets": g.get("tickets")}
 
 def _roles(detalle: dict) -> dict:
     foto = detalle["foto"]
@@ -597,18 +591,34 @@ def _bloque_maquina(maquina: dict | None, modo=None) -> list[str]:
                                     for p in top) if top else "top CIEGO:carga")
     return filas
 
-def _bloque_proyectos(resumenes: list, ancho: int, modo=None) -> list[str]:
-    cols = (("proyecto", 16, "<"), ("devs", 5, ">"), ("suites", 6, ">"), ("atascos", 8, ">"),
-            ("PRs en espera", 14, ">"), ("mergeadas hoy", 14, ">"), ("barra devs/cupo", 9, "<"))
+def _bloque_proyectos(resumenes: list, ancho: int, modo=None, seleccion=None, abierta=None) -> list[str]:
+    con_cola = any((r.get("gates") or {}).get("encolados") or (r.get("gates") or {}).get("ciego") for r in resumenes); con_tk = any(pulso.cola_tickets.normalizar(r.get("tickets"))["celda"] for r in resumenes)
+    cols = (("proyecto", 16, "<"), ("devs", 5, ">"), ("suites", 6, ">"), *((("tickets", 8, ">"),) if con_tk else ()),
+            *((("cola", 7, ">"),) if con_cola else ()), ("atascos", 8, ">"), ("PRs en espera", 14, ">"),
+            ("mergeadas hoy", 14, ">"), ("barra devs/cupo", 9, "<"))
     filas = [{c[0]: c[0] for c in cols}]   # rótulo de la barra en la cabecera
-    for r in resumenes:
-        nombre = estilo.pintar(r["nombre"], color=estilo.ACENTO, negrita=True, modo=modo)
-        barra = estilo.barra(r["devs"], umbrales.cupo_maquina, color=estilo.ACENTO, modo=modo)
-        filas.append(dict(zip((c[0] for c in cols), (nombre + " · "
-            + os.path.basename(os.path.normpath(r["gestion"])), _n(r["devs"]),
-            _dato_carga(r["suites"]), _n(r["atascos"]), _n(r["prs_espera"]),
-            _n(r["merges_hoy"]), barra))))
-    return [""] + estilo.tabla(cols, filas, ancho, separador=" ", modo=modo)
+    for i, r in enumerate(resumenes):
+        g = r.get("gates") or {}; n = g.get("encolados") or 0; txt = f"{n}·{_n(g.get('antiguo_min'))}m"
+        c = ("CIEGO:gates" if g.get("ciego") else "0" if not n else
+             ((estilo.marca("regular", modo=modo) or "") + txt
+              if n and r.get("tope") is not None and (g.get("corriendo") or 0) < r["tope"] else txt))
+        nombre = estilo.pintar(r["nombre"], color=estilo.ACENTO, negrita=True, modo=modo); barra = estilo.barra(r["devs"], umbrales.cupo_maquina, color=estilo.ACENTO, modo=modo)
+        vals = [nombre + " · " + os.path.basename(os.path.normpath(r["gestion"])), _n(r["devs"]), _dato_carga(r["suites"])] + ([pulso.cola_tickets.normalizar(r.get("tickets"))["celda"]] if con_tk else [])
+        if con_cola: vals.append(c)
+        vals += [_n(r["atascos"]), _n(r["prs_espera"]), _n(r["merges_hoy"]), barra]
+        if i == seleccion: vals[0] = "> " + vals[0]
+        filas.append(dict(zip((k for k, _, _ in cols), vals)))
+    tabla = estilo.tabla(cols, filas, ancho, separador=" ", modo=modo)
+    salida = [tabla[0]]
+    for i, r in enumerate(resumenes):
+        salida.append(tabla[i + 1])
+        if i == abierta and (pulso.cola_tickets.normalizar(r.get("tickets"))["filas"] or not (r.get("gates") or {}).get("ciego")):
+            vivos = sorted(r.get("vivos") or [], key=lambda v: (v.get("estado") != "corriendo", -(v.get("min") or 0)))
+            for v in vivos:
+                pr = "" if v.get("pr") in (None, "") else f"#{v['pr']}"
+                salida.append("    " + f"{'corre' if v.get('estado') == 'corriendo' else 'cola':<5} {str(v.get('id') or ''):<7} " f"{str(v.get('tipo') or ''):<9} {str(v.get('ticket') or ''):<22} {pr:<6} {_n(v.get('min'))} min")
+            salida += pulso.cola_tickets.normalizar(r.get("tickets"))["filas"]
+    return [""] + [_cortar(x, ancho, modo=modo) for x in salida]
 
 def render_maquina(foto: dict, ancho: int = 120, modo=None) -> str:
     ancho = max(24, int(ancho))
@@ -656,7 +666,7 @@ def _bloque_roles(foto: dict, ancho: int, modo=None, seleccion=0,
     usd = lambda fs: _usd(sum(f["hoy"]["costo_usd"] for f in fs) if fs and all(f["hoy"].get("costo_usd") is not None for f in fs) else None)
     lineas = ["", estilo.pintar("ROLES  ↑↓ elige · Enter expande", color=estilo.ACENTO, negrita=True, modo=modo)]
     cols = (("rol", 11, "<"), ("detalle", 22, "<"), ("1h", 7, ">"), ("hoy", 7, ">"), ("barra", 7, "<"), ("caché", 6, ">"), ("USD hoy", 8, ">"))
-    i = 0
+    i = len(foto.get("proyectos", []))   # un solo cursor: proyectos y luego roles
     for proyecto in foto.get("roles", []):
         lineas.append(estilo.pintar(proyecto["nombre"], color=estilo.ACENTO, negrita=True, modo=modo))
         filas = proyecto.get("filas") or []
@@ -706,7 +716,7 @@ def render_global(foto: dict, ancho: int = 120, modo=None, *, seleccion=0,
     return "\n".join([_cortar(x, ancho, modo=modo)
          for x in _bloque_maquina_tabla(foto.get("maquina"), ancho, modo,
                                         gates=foto.get("gates"))
-         + _bloque_proyectos(foto.get("proyectos", []), ancho, modo)] +
+         + _bloque_proyectos(foto.get("proyectos", []), ancho, modo, seleccion, abierta)] +
         _bloque_roles(foto, ancho, modo, seleccion, abierta) + _bloque_lineas(foto, ancho, modo)).rstrip()
 
 def _barra_pestanas(nombres: list[str], activa: int, ancho: int, modo=None) -> str:
@@ -769,7 +779,8 @@ class PanelPestanas:
         if tecla in ("q", "Q", "\x03"):
             return "salir"
         if tecla in ("↑", "↓"):
-            total = 3 * len(self.fotos[0].get("roles", [])) if self.fotos else 0
+            f = self.fotos[0] if self.fotos else {}
+            total = len(f.get("proyectos", [])) + 3 * len(f.get("roles", []))
             self.fila = max(0, min(total - 1, self.fila + (-1 if tecla == "↑" else 1)))
         elif tecla in teclado_mod.ENTER:
             self.abierta = None if self.abierta == self.fila else self.fila
