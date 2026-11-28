@@ -58,7 +58,10 @@ class MotorRevisarTest(unittest.TestCase):
         self.tmp.cleanup()
 
     def revision(self):
-        return importlib.import_module("dw.revision")
+        try:
+            return importlib.import_module("dw.revision")
+        except ModuleNotFoundError:
+            self.fail("sin el fix no existe dw/revision.py")
 
     def _firmas(self, sha):
         ruta = self.gestion / ".sesiones/aprobaciones.jsonl"
