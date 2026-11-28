@@ -16,6 +16,7 @@ import gate_transitorio
 from dw import base_roja
 import install
 import json
+import motor
 import os
 import signal
 import skill_al_dia
@@ -504,8 +505,11 @@ def _avisar(root: str, pedido: dict, estado: str, sha: str,
     pr_txt = f" PR #{pedido['pr']}" if pedido.get("pr") is not None else ""
     ticket_txt = f" {pedido['ticket']}" if pedido.get("ticket") else ""
     etiqueta = "[aviso]" if estado == "ok" and pedido.get("tipo") == "merge" else "[encargo]"
-    texto = (f"{etiqueta} gate {pedido['id']} {estado}{pr_txt}{ticket_txt}: "
-             f"{pedido.get('tipo')} sobre {sha[:12]}" + (": integra y lanza el siguiente" if estado == "ok" and pedido.get("tipo") == "entrega" else ""))
+    entrega_ok = estado == "ok" and pedido.get("tipo") == "entrega"
+    sufijo = (": verde; el motor integra" if entrega_ok and pedido.get("project")
+              and motor.encendido(pedido["project"])
+              else ": integra y lanza el siguiente" if entrega_ok else "")
+    texto = f"{etiqueta} gate {pedido['id']} {estado}{pr_txt}{ticket_txt}: {pedido.get('tipo')} sobre {sha[:12]}" + sufijo
     if causa:
         texto += f" ({causa})"
     try:
