@@ -21,7 +21,8 @@ MIN_PYTHON = (3, 10)
 # Comandos con parser propio en este relay. El resto se delega por descubrimiento
 # de `main()` en los módulos de `scripts/` (sin tabla a mano): cada módulo trae
 # su propio argparse, así que sus opciones llegan sin que este archivo las nombre.
-PROPIOS = ("init", "ancla", "generar", "registrar", "quien")
+PROPIOS = ("init", "ancla", "generar", "registrar", "quien",
+           "verificar", "registro")
 
 # `.agent-relay/` se GENERA desde lo versionado: config vigente (contrato.leer)
 # y roles. Tres archivos versionados, sin datos privados y con hash reproducible.
@@ -63,6 +64,8 @@ if _ERROR_PYTHON is not None:
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from install import install as instalar
 from dw import contrato
+import archivo_sesiones
+import gestion
 import roles
 import skill_al_dia
 
@@ -324,6 +327,63 @@ def exigir_hash(project, declarado=None) -> str:
     return actual
 
 
+def sesion_turno():
+    """(harness, id) de quien corre el turno, o None si no hay sesión.
+
+    `AGENT_RELAY_SESION` manda (la usan los tests y los puertos sin reloj);
+    si no está, se pregunta al puerto una sola vez.
+    """
+    declarada = os.environ.get("AGENT_RELAY_SESION", "").strip()
+    if declarada:
+        return (None, declarada)
+    import harness
+    return harness.sesion_actual()
+
+
+def exigir_registro(project=None, sesion=None, buzon=None) -> str | None:
+    """Una acción exige registro con el hash vigente de `.agent-relay/`.
+
+    Sin filas todavía hay bootstrap: nadie podría registrar al primero si el
+    propio registro se exigiera para abrirlo. Con filas, la sesión debe estar
+    registrada con el hash actual (el buzón solo identifica si no hay sesión);
+    con el viejo hay que re-registrar. Devuelve el hash vigente o None.
+    """
+    proyecto = os.path.abspath(os.fspath(project or os.getcwd()))
+    actual = hash_archivos(proyecto)
+    # El relay se invoca desde subcarpetas (p. ej. scripts/tests): sube hasta
+    # la raíz que tiene la carpeta generada. Sin ella no hay versión que exigir.
+    while actual is None:
+        superior = os.path.dirname(proyecto)
+        if superior == proyecto:
+            return None
+        proyecto, actual = superior, hash_archivos(superior)
+    minimo = str(contrato.leer(proyecto).get("skill_min") or SKILL_MIN)
+    pasos = PASOS_LECTURA.format(min=minimo)
+    if actual != hash_fuente(proyecto):
+        raise ValueError("sin `.agent-relay/` vigente: " + pasos)
+    if sesion is None:
+        sesion = (sesion_turno() or (None, None))[1]
+    if buzon is None:
+        buzon = (os.environ.get("AGENT_RELAY_BUZON") or "").strip() or None
+    filas = archivo_sesiones.registrados(gestion.raiz_gestion(proyecto))
+    if not filas:
+        return None
+    # Con id de sesión, el registro es por sesión: otra sesión del mismo buzón
+    # no hereda la alta. Sin id (shell sin harness), cae al buzón declarado.
+    def corresponde(fila):
+        if sesion:
+            return fila.get("sesion") == sesion
+        return bool(buzon) and fila.get("buzon") == buzon
+
+    if any(str(f.get("hash") or "") != actual and corresponde(f) for f in filas):
+        raise ValueError("hash viejo de `.agent-relay/` (regenerado): " + pasos
+                         + "; re-regístrate para seguir actuando")
+    for fila in filas:
+        if str(fila.get("hash") or "") == actual and corresponde(fila):
+            return actual
+    raise ValueError("sesión no registrada con esta versión de `.agent-relay/`: " + pasos)
+
+
 def cmd_generar(args) -> int:
     cambios = generar(args.proyecto or os.getcwd())
     detalle = ", ".join(cambios) if cambios else "sin cambios"
@@ -332,13 +392,49 @@ def cmd_generar(args) -> int:
 
 
 def cmd_registrar(args) -> int:
+    proyecto = args.proyecto or os.getcwd()
     try:
-        actual = exigir_hash(args.proyecto or os.getcwd(), args.hash)
+        actual = exigir_hash(proyecto, args.hash)
     except ValueError as exc:
         print("relay registrar: " + str(exc), file=sys.stderr)
         return 1
+    buzon = (os.environ.get("AGENT_RELAY_BUZON") or "").strip() or None
+    permitidos = {roles.tecnica(proyecto), roles.po(proyecto)}
+    if buzon is not None and buzon not in permitidos:
+        print("relay registrar: solo el portavoz y el PO pueden registrar roles "
+              "(buzón %r)" % buzon, file=sys.stderr)
+        return 1
     rol = args.rol or "?"
+    sesion = args.sesion or sesion_turno()
+    try:
+        archivo_sesiones.registrar(
+            gestion.raiz_gestion(os.path.abspath(proyecto)),
+            rol=rol, hash=actual, buzon=buzon,
+            harness=sesion[0] if sesion else None,
+            sesion=sesion[1] if sesion else None)
+    except OSError as exc:
+        print("relay registrar: no se pudo escribir el registro: " + str(exc),
+              file=sys.stderr)
+        return 1
     print("%s registrado con hash %s" % (rol, actual))
+    return 0
+
+
+def cmd_verificar(args) -> int:
+    """Puerta que usan las acciones y el hook de git; un solo veredicto."""
+    try:
+        exigir_registro(args.proyecto or os.getcwd())
+    except ValueError as exc:
+        print("relay verificar: " + str(exc), file=sys.stderr)
+        return 1
+    print("OK: sesión registrada con `.agent-relay/` vigente")
+    return 0
+
+
+def cmd_registro(args) -> int:
+    """Quién es quién, sin datos privados (el registro completo queda en gestión)."""
+    raiz = gestion.raiz_gestion(os.path.abspath(args.proyecto or os.getcwd()))
+    print(json.dumps(archivo_sesiones.visible(raiz), ensure_ascii=False, indent=2))
     return 0
 
 
@@ -606,9 +702,18 @@ def build_parser(mods=None):
     p = sub.add_parser("registrar", help="registra un rol exigiendo el hash vigente de .agent-relay/")
     p.add_argument("--rol", default=None, help="rol que se registra")
     p.add_argument("--hash", default=None, help="hash declarado por la sesión")
+    p.add_argument("--sesion", default=None, help="id de sesión (por defecto, la del turno)")
     p.add_argument("proyecto", nargs="?", default=None,
                    help="raíz del proyecto (por defecto, el directorio actual)")
     p.set_defaults(func=cmd_registrar)
+    p = sub.add_parser("verificar", help="exige sesión registrada con el hash vigente")
+    p.add_argument("proyecto", nargs="?", default=None,
+                   help="raíz del proyecto (por defecto, el directorio actual)")
+    p.set_defaults(func=cmd_verificar)
+    p = sub.add_parser("registro", help="muestra quién es quién, sin datos privados")
+    p.add_argument("proyecto", nargs="?", default=None,
+                   help="raíz del proyecto (por defecto, el directorio actual)")
+    p.set_defaults(func=cmd_registro)
     p = sub.add_parser("quien", help="imprime {inbox, buzon} de la sesión que vive en cwd")
     p.add_argument("cwd", nargs="?", default=None,
                    help="directorio de la sesión (por defecto, el actual)")
@@ -643,6 +748,13 @@ def main(argv=None) -> int:
         rechazo = skill_al_dia.verificar()
         if rechazo is not None:
             print("relay: " + rechazo, file=sys.stderr)
+            return 1
+        # AGENT-RELAY-REGISTRO: toda acción delegada exige sesión registrada
+        # con la versión vigente. `registrar` es la puerta (PROPIO, exento).
+        try:
+            exigir_registro(os.getcwd())
+        except ValueError as exc:
+            print("relay: " + str(exc), file=sys.stderr)
             return 1
         rc = importlib.import_module(rest[0]).main(rest[1:])
         return rc if isinstance(rc, int) else 0

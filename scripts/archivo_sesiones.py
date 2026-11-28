@@ -39,6 +39,11 @@ import roles
 
 DIR = ".sesiones"
 ESQUEMA = 1
+# AGENT-RELAY-REGISTRO: alta de roles por sesión. Las filas viven en la gestión
+# (estado vivo, nunca versionado) y llevan el id de sesión; `visible` es la única
+# proyección que se muestra (sin ids, rutas ni contenido de buzones).
+REGISTRO = "registro.jsonl"
+CAMPOS_VISIBLES = ("rol", "buzon", "harness", "hash")
 
 _TO_DEV = re.compile(r"TO:\s*dev\s+([\w-]+)", re.IGNORECASE)
 _TITLE_DEV = re.compile(r"dev\s+([\w-]+)", re.IGNORECASE)
@@ -503,3 +508,59 @@ def archivar(datos: dict, raiz_gestion: str, sid: str) -> dict:
 
     _append_atomico(os.path.join(raiz_gestion, DIR, "metricas.jsonl"), fila)
     return fila
+
+
+# --- AGENT-RELAY-REGISTRO: quién es quién, sin datos privados ----------------
+# El registro privado guarda el id de sesión para poder exigirlo en cada acción;
+# la proyección `visible` lo quita. Un solo punto de lectura/escritura.
+
+def ruta_registro(raiz_gestion: str) -> str:
+    """Ruta del registro de sesiones bajo la raíz de la gestión."""
+    return os.path.join(raiz_gestion, DIR, REGISTRO)
+
+
+def registrados(raiz_gestion: str) -> list[dict]:
+    """Filas privadas del registro; una línea rota se salta, no vacía el resto."""
+    try:
+        with open(ruta_registro(raiz_gestion), encoding="utf-8") as fh:
+            lineas = fh.readlines()
+    except OSError:
+        return []
+    out = []
+    for linea in lineas:
+        try:
+            fila = json.loads(linea)
+        except ValueError:
+            continue
+        if isinstance(fila, dict):
+            out.append(fila)
+    return out
+
+
+def registrar(raiz_gestion: str, *, rol: str, hash: str, buzon=None,
+              harness=None, sesion=None) -> dict:
+    """Alta/actualización por (sesión, rol): reemplaza la fila previa.
+
+    Re-registrar con el hash vigente es la única forma de levantar el rechazo
+    tras una regeneración. Escritura atómica con fsync: nunca medio registro.
+    """
+    fila = {"rol": str(rol), "hash": str(hash), "buzon": buzon,
+            "harness": harness, "sesion": sesion}
+    otras = [f for f in registrados(raiz_gestion)
+             if not (f.get("sesion") == sesion and f.get("rol") == fila["rol"])]
+    destino = ruta_registro(raiz_gestion)
+    os.makedirs(os.path.dirname(destino), exist_ok=True)
+    tmp = destino + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        for actual in otras + [fila]:
+            fh.write(json.dumps(actual, ensure_ascii=False, sort_keys=True) + "\n")
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(tmp, destino)
+    return fila
+
+
+def visible(raiz_gestion: str) -> list[dict]:
+    """Quién es quién: rol, buzón, harness y hash. Sin ids de sesión, rutas ni contenido."""
+    return [{campo: fila.get(campo) for campo in CAMPOS_VISIBLES}
+            for fila in registrados(raiz_gestion)]

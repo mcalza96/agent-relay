@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# AGENT-RELAY-REGISTRO: rechaza el commit de una sesión no registrada con la
+# versión vigente de `.agent-relay/`. Misma puerta que `relay verificar`; el
+# mensaje trae los 3 pasos del README para que la sesión se registre y reintente.
+#
+#   git config core.hooksPath <skill>/scripts/hooks
+# El dueño humano puede saltarlo con --no-verify; los guards de los harnesses
+# bloquean ese salto a los agentes. Sin `.agent-relay/` no hay versión que exigir.
+set -euo pipefail
+raiz="$(git rev-parse --show-toplevel)"
+relay="$(cd "$(dirname "$0")/.." && pwd)/relay.py"
+if ! python3 "$relay" verificar "$raiz"; then
+  echo "pre-commit: sesión no registrada; commit rechazado." >&2
+  exit 1
+fi
