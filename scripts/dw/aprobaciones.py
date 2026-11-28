@@ -247,22 +247,6 @@ def encolar_merge(entry: dict, *, root: str, candados_ok: str | None,
     from .merge_previo import rechazo  # PRECHECK: antes de la fila, no en el worker
     if r := rechazo(entry, root, pr, head, candados_ok, merge_auto):
         return r
-    # VEREDICTO-POR-ARBOL: tras el precheck y antes de la fila. Un rojo vigente del árbol
-    # fusionado no se encola. El verde de nivel completa se encola igual: el worker lo
-    # reutiliza por árbol sin suite (duda 4 del ticket: dónde corre el merge sin fila).
-    from . import gate, veredicto
-    from .registro import arbol_a_registrar
-    try:
-        arbol = arbol_a_registrar(entry["project"], gate.git(entry["project"], "rev-parse", gate.MAIN), head)
-    except ValueError:
-        arbol = None
-    v = veredicto.vigente(entry["project"], arbol, "completa") if arbol else None
-    if v is not None and v["resultado"] == "rojo":
-        motivo = (f"el árbol del PR #{pr} ya tiene gate en rojo ({', '.join(map(str, v['fallos'])) or 'sin detalle'}); "
-                  "corrige y vuelve a registrar; no se mergeó")
-        alarma_merge_rojo(root, {"pr": pr, "head": head, "quien": entry.get("pm"),
-                                 "id": entry.get("ticket"), "merge_auto": merge_auto}, "rechazado", motivo)
-        return {"estado": "merge-rechazado", "motivo": motivo}
     pedido = gate_cola.encolar(
         entry["project"], sha=head, tipo="merge",
         ticket=entry.get("ticket"), pr=pr,

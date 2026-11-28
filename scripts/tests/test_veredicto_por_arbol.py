@@ -18,6 +18,7 @@ from unittest.mock import patch
 HERE = Path(__file__).resolve().parent
 SCRIPTS = HERE.parent
 sys.path.insert(0, str(SCRIPTS))
+sys.path.insert(0, str(HERE))
 import gate_cola  # noqa: E402
 from dw import aprobaciones, entrega, veredicto  # noqa: E402
 from dw import gate as dw_gate  # noqa: E402
@@ -144,14 +145,33 @@ def _llamadas_encolar(ruta: Path):
             yield fn.name, min(encolan), vigentes
 
 
+def _funcion(ruta: Path, nombre: str):
+    return next(f for f in ast.walk(ast.parse(ruta.read_text(encoding="utf-8")))
+                if isinstance(f, ast.FunctionDef) and f.name == nombre)
+
+
+def _llamadas_a(ruta: Path, funcion: str, atributo: str) -> bool:
+    return any(isinstance(n, ast.Call) and getattr(n.func, "attr", "") == atributo
+               for n in ast.walk(_funcion(ruta, funcion)))
+
+
 class AntesDeEncolarTest(Base):
     def test_todo_encolar_consulta_el_veredicto(self):
+        # Entrega y registro consultan `veredicto.vigente` ellos mismos; el merge lo hace por el
+        # precheck común (`rechazo` antes de encolar y `prechequear` consulta `vigente`).
         vistos = set()
         for ruta in sorted((SCRIPTS / "dw").glob("*.py")):
             for nombre, linea, vigentes in _llamadas_encolar(ruta):
                 vistos.add((ruta.name, nombre))
-                self.assertTrue(any(v < linea for v in vigentes),
-                                f"{ruta.name}:{nombre} encola sin consultar veredicto.vigente antes")
+                if nombre == "encolar_merge":
+                    llamadas = [n.lineno for n in ast.walk(_funcion(ruta, nombre)) if isinstance(n, ast.Call)
+                                and getattr(n.func, "id", "") == "rechazo"]
+                    self.assertTrue(any(c < linea for c in llamadas), "encolar_merge encola sin `rechazo` antes")
+                    self.assertTrue(_llamadas_a(SCRIPTS / "dw" / "merge_previo.py", "prechequear", "vigente"),
+                                    "prechequear no consulta veredicto.vigente")
+                else:
+                    self.assertTrue(any(v < linea for v in vigentes),
+                                    f"{ruta.name}:{nombre} encola sin consultar veredicto.vigente antes")
         self.assertEqual(vistos, {("entrega.py", "deliver"), ("registro.py", "register_pr"),
                                   ("aprobaciones.py", "encolar_merge")})
 
@@ -239,16 +259,47 @@ class AntesDeEncolarTest(Base):
         with self.assertRaisesRegex(AssertionError, "suite"):
             self._worker()  # duda 1 del ticket: sin veredicto vuelve a correr el gate (lo conservador)
 
-    # --- merge
-    def _merge(self, *, rechazo=None):
+    # --- merge: el veredicto es el último paso de `merge_previo.prechequear`
+    def _prechequear(self):
+        from dw import frontera_pr, merge_previo, pr_mergeada
+        import roles
+        ps = (patch.object(roles, "config"),
+              patch.object(dw_registro, "_pedidos_de_pr", return_value=["r1"]),
+              patch.object(pr_mergeada, "_vista_pr", return_value={"state": "OPEN", "headRefOid": HEAD}),
+              patch.object(aprobaciones, "_ui_de_pr", return_value=False),
+              patch.object(aprobaciones, "_motivo_pendiente", return_value=None),
+              patch.object(dw_gate, "git", return_value=MAIN),
+              patch.object(dw_gate, "_commit"),
+              patch.object(dw_gate, "_ancestor", return_value=True),
+              patch.object(dw_gate, "_candados_borrados"),
+              patch.object(frontera_pr, "_exigir_frontera"),
+              patch.object(dw_registro, "arbol_a_registrar", return_value=TREE))
+        for q in ps:
+            q.start()
+            self.addCleanup(q.stop)
+        return merge_previo.prechequear(self.p, str(self.gestion), 7, HEAD)
+
+    def test_merge_con_rojo_vigente_no_encola_ni_mergea(self):
+        self.fila(resultado="rojo")
+        motivo = self._prechequear()
+        self.assertIn("ya tiene gate en rojo", motivo)
+        self.assertIn("t > roto", motivo)
+
+    def test_merge_con_verde_completa_no_se_rechaza(self):
+        # Duda 4 abierta: el verde `completa` se encola igual; el worker reutiliza el árbol sin suite.
+        self.fila()
+        self.assertIsNone(self._prechequear())
+
+    def test_merge_con_verde_de_seleccion_encola_una_completa(self):
+        self.verde_seleccion()
+        self.assertIsNone(veredicto.vigente(self.p, TREE, "completa"))
+        self.assertIsNone(self._prechequear())
+
+    def _encolar(self, rechazo):
         entry = {"project": self.p, "ticket": "T-1", "pm": "pm"}
-        enc = patch.object(gate_cola, "encolar", return_value={"id": "G-1"})
-        alarma = patch.object(aprobaciones, "alarma_merge_rojo")
-        ps = (enc, alarma,
+        ps = (patch.object(gate_cola, "encolar", return_value={"id": "G-1"}),
               patch.object(aprobaciones, "candados_ok_vigente", return_value=None),
               patch("dw.merge_previo.rechazo", return_value=rechazo),
-              patch.object(dw_gate, "git", return_value=MAIN),
-              patch.object(dw_registro, "arbol_a_registrar", return_value=TREE),
               patch("focus.clase_ticket", return_value="mejora"),
               patch("dw.nucleo._ruta_ticket", return_value="x"))
         mocks = [q.start() for q in ps]
@@ -256,39 +307,20 @@ class AntesDeEncolarTest(Base):
             self.addCleanup(q.stop)
         res = aprobaciones.encolar_merge(entry, root=str(self.gestion), candados_ok=None, head=HEAD, pr=7,
                                          request_id="r1", merge_auto=False)
-        return res, mocks[0], mocks[1]
+        return res, mocks[0]
 
-    def test_merge_con_verde_completa_del_arbol_fusionado_no_va_a_suite(self):
-        # Duda 4 abierta: el merge con verde `completa` se encola igual; el worker reutiliza el árbol sin suite.
-        self.fila()
-        res, enc, _ = self._merge()
-        self.assertEqual(res["estado"], "merge-encolado")
-        self.assertEqual(enc.call_count, 1)
-
-    def test_merge_con_verde_de_seleccion_encola_una_completa(self):
-        self.verde_seleccion()
-        self.assertIsNone(veredicto.vigente(self.p, TREE, "completa"))
-        res, enc, _ = self._merge()
+    def test_merge_sin_rechazo_encola(self):
+        res, enc = self._encolar(None)
         self.assertEqual((res["estado"], enc.call_count), ("merge-encolado", 1))
 
-    def test_merge_con_rojo_vigente_no_encola_ni_mergea(self):
-        self.fila(resultado="rojo")
-        res, enc, alarma = self._merge()
-        self.assertEqual(res["estado"], "merge-rechazado")
-        self.assertIn("t > roto", res["motivo"])
-        enc.assert_not_called()
-        self.assertEqual(alarma.call_count, 1)
-
-    def test_precheck_va_antes_que_el_veredicto(self):
-        with patch.object(veredicto, "vigente", side_effect=AssertionError("consultó antes del precheck")):
-            res, enc, _ = self._merge(rechazo={"estado": "merge-rechazado", "motivo": "x"})
+    def test_precheck_va_antes_que_la_fila(self):
+        res, enc = self._encolar({"estado": "merge-rechazado", "motivo": "x"})
         self.assertEqual(res["motivo"], "x")
         enc.assert_not_called()
 
 
 @integracion
-@lento("repo git temporal: el árbol del registro sale de git rev-parse y de la fusión real")
-class ArbolDelRegistroTest(unittest.TestCase):
+class ArbolDelRegistroTest(unittest.TestCase):  # repo git temporal propio
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -312,12 +344,14 @@ class ArbolDelRegistroTest(unittest.TestCase):
         self.correr("checkout", "main")
         return head
 
+    @lento("repo temporal: el árbol sale del repo de verdad")
     def test_registro_al_dia_usa_el_arbol_del_head(self):
         head = self.preparar()
         main = self.correr("rev-parse", "main")
         self.assertEqual(dw_registro.arbol_a_registrar(self.repo, main, head),
                          self.correr("rev-parse", f"{head}^{{tree}}"))
 
+    @lento("repo temporal: el árbol sale del repo de verdad")
     def test_registro_atrasado_usa_el_arbol_de_la_fusion(self):
         head = self.preparar()
         main = self.commit("nuevo-en-main")
