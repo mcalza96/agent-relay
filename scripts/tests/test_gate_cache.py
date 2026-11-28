@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_dev_worktree import DevWorktreeFixture  # noqa: E402
+import worktree_fixture  # noqa: E402
 import _junit_falso  # noqa: E402
 from dw import cierre as dw_cierre, entrega as dw_entrega, gate as dw_gate, lineas as dw_lineas, nucleo as dw_nucleo, preview as dw_preview  # noqa: E402
 
@@ -66,6 +67,7 @@ class GateCacheTest(DevWorktreeFixture, unittest.TestCase):
         e = self.launch()
         sha = self.commit(e)
         dw_entrega.deliver(str(self.root), e["id"], sha, e["directory"])
+        worktree_fixture.revisar_ok(str(self.root), e['id'], sha)
         self.register_pr(e, sha)
         self.assertEqual(self.corridas(), [sha])
         dw_preview.register_preview(str(self.root), e["id"], 1, None, None, None, None)

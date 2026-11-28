@@ -93,6 +93,13 @@ def main(argv: list[str] | None = None) -> int:
                         help="acepta que el PR borre aserciones; el motivo queda en el recibo")
     parser.add_argument("--sin-preview", action="store_true",
                         help="registra el preview vacío del PR en el mismo aprobar; sin aviso de olvido")
+    parser = sub.add_parser("revisar", help="PM/PO: deja escrito el veredicto de la revisión")
+    parser.add_argument("--completo", action="store_true",
+                        help="imprime el objeto entero, como antes del resumen corto")
+    parser.add_argument("id", help="pedido revisado")
+    parser.add_argument("veredicto", choices=("ok", "devuelve"))
+    parser.add_argument("--root", default=None, help="directorio inbox; por defecto el de la gestión")
+    parser.add_argument("--motivo", default=None, help="obligatorio con devuelve")
     parser = sub.add_parser("mergear", help="PO: merge del head revisado, cierre y aviso al PM en un comando")
     parser.add_argument("root", help="directorio inbox, no su carpeta padre")
     parser.add_argument("--completo", action="store_true",
@@ -132,6 +139,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--pm", help="abrir: PM dueño de la línea")
     parser.add_argument("--repo", help="abrir: checkout principal de la aplicación")
     parser.add_argument("--motivo", help="descartar: por qué se abandona esta línea")
+    argv = list(sys.argv[1:] if argv is None else argv)
+    # Las dos formas son la misma acción: `revisar <root> <id> <veredicto>` y la
+    # del ticket, `revisar <id> <veredicto>` con `--root` (o la gestión del cwd).
+    if len(argv) >= 4 and argv[0] == "revisar" and argv[3] in ("ok", "devuelve"):
+        argv = ["revisar", argv[2], argv[3], "--root", argv[1], *argv[4:]]
     args = ap.parse_args(argv)
     # ROLES-CONFIG: `--sin-rojo` y `--candados-ok` son del dueño. Cada uno exige
     # una decisión registrada que lo cite; sin permiso declarado rige el
@@ -153,6 +165,11 @@ def main(argv: list[str] | None = None) -> int:
         elif args.action == "aprobar":
             result = _aprobaciones.aprobar(args.root, args.pr, args.sha, args.nota,
                                                  args.candados_ok, sin_preview=args.sin_preview)
+        elif args.action == "revisar":
+            import gestion
+            from dw import revision as _revision
+            result = _revision.revisar(args.root or gestion.inbox_root(os.getcwd()),
+                                       args.id, args.veredicto, args.motivo or "", buzon)
         elif args.action == "reubicar":
             result = _cierre.rebase(args.root, args.pedido, "",
                 "continuar" if args.continuar else "abortar" if args.abortar else None)
