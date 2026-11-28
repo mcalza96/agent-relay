@@ -13,6 +13,7 @@ import os
 import re
 import signal
 import subprocess
+import sys
 import time
 
 import despertar_nucleo as nucleo  # noqa: E402
@@ -697,14 +698,33 @@ def enviar_con_cuota(root, buzon, harness, sid, texto, enviar, detectar):
 
 
 def contexto(root=None) -> dict:
-    """Datos ya resueltos que el puerto entrega al adapter en `crear(root)`."""
+    """Datos ya resueltos que el puerto entrega al adapter en `crear(root)`.
+
+    Los seis nombres de primer nivel son el contrato del puerto. Los módulos
+    neutrales que un harness necesita viajan dentro de `numeros["_extra"]`:
+    así el contrato no crece y un adapter solo conoce `harness`.
+    """
     import archivo_sesiones
     u = umbrales.leer(root)
+    extra = {"gestion": gestion, "inbox": inbox, "pm_sessions": pm_sessions,
+             "roles": roles, "umbrales": umbrales, "nucleo": None,
+             "dw_nucleo": dw_nucleo, "archivo": archivo_sesiones,
+             "registrar": log, "enviar_con_cuota": enviar_con_cuota,
+             "pid_vivo": pid_vivo.pid_vivo}
+    for nombre in ("proyectos", "focus", "pr_watch", "stale_worktrees", "vigilar",
+                   "barrido", "despertar_nucleo", "lanzar", "tick_plazo"):
+        try:
+            extra[nombre] = __import__(nombre)
+        except (ImportError, ValueError):
+            extra[nombre] = None
+    extra["nucleo"] = sys.modules[__name__]  # este módulo ya está cargado
     return {"registro": pm_sessions, "plano": inbox.plain,
             "archivo": archivo_sesiones,
             "numeros": {"ocupada_frescura_s": u["ocupada_frescura_s"],
                         "cuota_reanudar_min": umbrales.cuota_reanudar,
-                        "ms_por_seg": umbrales.MS_POR_SEG},
+                        "ms_por_seg": umbrales.MS_POR_SEG,
+                        "seg_por_min": umbrales.SEG_POR_MIN,
+                        "_extra": extra},
             "registrar": log, "enviar_con_cuota": enviar_con_cuota}
 
 

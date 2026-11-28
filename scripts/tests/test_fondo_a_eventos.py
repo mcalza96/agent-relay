@@ -69,7 +69,12 @@ from dw import aprobaciones as dw_aprobaciones  # noqa: E402
 from dw import cierre as dw_cierre  # noqa: E402
 
 sys.path.insert(0, os.path.join(HERE, "../../adapters/opencode"))
-import wake  # noqa: E402
+import importlib.util  # noqa: E402
+# P10: el reap que se prueba es el del nucleo; el adapter solo es un stub.
+_spec_wake = importlib.util.spec_from_file_location("wake_nucleo_cli", os.path.join(HERE, "..", "wake.py"))
+wake = importlib.util.module_from_spec(_spec_wake)
+sys.modules["wake_nucleo_cli"] = wake
+_spec_wake.loader.exec_module(wake)
 
 RAIZ = os.path.dirname(os.path.dirname(HERE))
 CANDADO_GLOBAL = True  # recorre scripts/ y adapters/
@@ -426,7 +431,7 @@ class FondoUnaVezTest(Base):
         repo = os.path.join(self.root, "app")
         os.makedirs(os.path.join(repo, ".git"))
         os.makedirs(os.path.join(repo, "inbox"))
-        with mock.patch.object(wake.vigilar, "ciclo", return_value=None) as ciclo, \
+        with mock.patch.object(wake._vigilar(), "ciclo", return_value=None) as ciclo, \
              redirect_stdout(io.StringIO()):
             self.assertEqual(wake.main(["--reap", repo]), 0)
         ciclo.assert_called_once()

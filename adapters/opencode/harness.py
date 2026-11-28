@@ -22,14 +22,26 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../scripts"))
-import gestion  # noqa: E402
-import harness as puerto  # noqa: E402
-import inbox  # noqa: E402
-import pm_sessions  # noqa: E402
-import proyectos  # noqa: E402
-import roles  # noqa: E402
-import umbrales  # noqa: E402
-import wake_nucleo  # noqa: E402
+import harness as puerto  # noqa: E402  (único módulo de scripts/ permitido)
+
+# FRONTERA-CERO-OPENCODE: los modulos neutrales llegan por el puerto.
+_EXTRA = None
+
+
+def _ctx() -> dict:
+    global _EXTRA
+    if _EXTRA is None:
+        _EXTRA = puerto.contexto(None)["numeros"]["_extra"]
+    return _EXTRA
+
+
+def _gestion(): return _ctx()["gestion"]
+def _buzon(): return _ctx()["inbox"]
+def _registro(): return _ctx()["pm_sessions"]
+def _proyectos(): return _ctx()["proyectos"]
+def _roles(): return _ctx()["roles"]
+def _umbrales(): return _ctx()["umbrales"]
+def _nucleo(): return _ctx()["nucleo"]  # noqa: E402
 
 MATRIZ = puerto.matriz(
     {puerto.GUARD: "GUARD-PUERTO",
@@ -75,9 +87,25 @@ def _wake():
         _WAKE = mod
     return _WAKE
 
-def crear(root: str, capacidades=None, db_path=None, ejecutar=None, borrar_fn=None):
-    return Opencode(root, capacidades, db_path=db_path, ejecutar=ejecutar,
-                    borrar_fn=borrar_fn)
+_LANZAR = None
+
+
+def _lanzar():
+    """Las tres lecturas propias del lanzador, por ruta; nunca inyecta en el núcleo."""
+    global _LANZAR
+    if _LANZAR is None:
+        ruta = os.path.join(os.path.dirname(os.path.abspath(__file__)), "lanzar.py")
+        spec = _ilu.spec_from_file_location("puerto_opencode_lanzar", ruta)
+        mod = _ilu.module_from_spec(spec)
+        sys.modules[spec.name] = mod
+        spec.loader.exec_module(mod)
+        _LANZAR = mod
+    return _LANZAR
+
+def crear(root: str, capacidades=None, contexto=None, db_path=None, ejecutar=None,
+          borrar_fn=None):
+    return Opencode(root, capacidades, contexto=contexto, db_path=db_path,
+                    ejecutar=ejecutar, borrar_fn=borrar_fn)
 
 def sesion_actual():
     """(harness, id) de la sesión que corre este proceso, o None.
@@ -106,15 +134,15 @@ def conectar_ancla(repo: str, comando: str, **_) -> bool:
     """
     return False
 
-def propios_barrido(repo: str) -> tuple:
+def _propios_barrido(repo: str) -> tuple:
     """Pasos periódicos exclusivos de este harness, llamados por el núcleo.
 
     El despertar lo hace el núcleo una sola vez por buzón (`barrido.barrer`):
     aquí no entra `nudge-idle`/`wake.sweep`, que volvería a enviarlo. Solo reap
     y pty, lo propiamente opencode.
     """
-    return (("reap", lambda: _wake().reap(repo)),
-            ("pty", lambda: vigilar_pty(repo)))
+    return (("reap", lambda: _wake()._reap(repo)),
+            ("pty", lambda: _vigilar_pty(repo)))
 
 def _session_id(linea: str) -> str | None:
     try:
@@ -196,11 +224,11 @@ def _relevos_acreditados(root: str) -> dict:
     """
     out: dict = {}
     try:
-        with open(wake_nucleo.log_path(root), encoding="utf-8") as f:
+        with open(_nucleo().log_path(root), encoding="utf-8") as f:
             for line in f:
                 partes = line.split()
                 # `<fecha> <hora> <tz> <pm> relevo <vieja> -> <nueva>`
-                if (len(partes) >= 8 and pm_sessions.managed(partes[3])
+                if (len(partes) >= 8 and _registro().managed(partes[3])
                         and partes[4] == "relevo" and partes[6] == "->"):
                     out[partes[5]] = partes[3]
     except OSError:
@@ -221,7 +249,7 @@ class Opencode(puerto.Harness):
         if "usage limit reached" not in (salida or "").lower():
             return None
         ahora = ahora or datetime.datetime.now().astimezone()
-        return ahora + datetime.timedelta(minutes=umbrales.cuota_reanudar)
+        return ahora + datetime.timedelta(minutes=_umbrales().cuota_reanudar)
 
     def lanzar(self, pedido: dict) -> str:
         puerto.exigir(self._capacidades, puerto.LANZAR, "lanzar")
@@ -232,9 +260,11 @@ class Opencode(puerto.Harness):
         pedido["cuota_agotada"] = self.cuota_agotada
         return puerto.lanzar_proceso(pedido, cmd, _session_id)
 
-    def __init__(self, root: str, capacidades=None, db_path=None, ejecutar=None,
-                 borrar_fn=None):
+    def __init__(self, root: str, capacidades=None, contexto=None, db_path=None,
+                 ejecutar=None, borrar_fn=None):
         super().__init__(root, capacidades)
+        if contexto is not None:
+            globals()["_EXTRA"] = contexto["numeros"]["_extra"]
         self._db_path = db_path or DB
         self._ejecutar = ejecutar
         self._borrar_fn = borrar_fn
@@ -245,11 +275,21 @@ class Opencode(puerto.Harness):
         # en el driver; el puerto no abre otra conexión.
         return _wake()._db(self._db_path)
 
+    # -- lecturas del lanzador (antes inyectadas en el núcleo) ------------
+    def _is_session_failed(self, sid: str, db_path: str | None = None):
+        return _lanzar()._is_session_failed(sid, db_path or self._db_path)
+
+    def _fallback_session_id(self, db_path: str | None, entry: dict):
+        return _lanzar()._fallback_session_id(db_path, entry)
+
+    def _reconcile_claims(self, root: str, db_path: str | None = None) -> None:
+        _lanzar()._reconcile_claims(root, db_path or self._db_path)
+
     def _api(self, operacion, sid=None, datos=None, params=None):
         if self._ejecutar is not None:
             return self._ejecutar(operacion, sid, datos, params)
         try:
-            return pm_sessions.api(_bin(), operacion, sid, datos, params)
+            return _registro().api(_bin(), operacion, sid, datos, params)
         except KeyError as exc:
             # M-2445: `session.interrupt` responde éxito sin el campo `data`.
             # Es un éxito, no un error: devolver None conserva la semántica
@@ -342,17 +382,17 @@ class Opencode(puerto.Harness):
         except sqlite3.OperationalError:
             return []
         try:
-            registros_pm = pm_sessions.registry(root)
+            registros_pm = _registro().registry(root)
             pm_ids = {}
             for pm, e in registros_pm.items():
-                if (not pm_sessions.managed(pm) or not isinstance(e, dict)
+                if (not _registro().managed(pm) or not isinstance(e, dict)
                         or e.get("harness", "opencode") != NOMBRE or e.get("creating")):
                     continue
                 if e.get("id"):
                     pm_ids[str(e["id"])] = pm
                 if e.get("replaces"):
                     pm_ids[str(e["replaces"])] = pm
-            lanzamientos = {e.get("session"): e for e in inbox.launch_records(root)
+            lanzamientos = {e.get("session"): e for e in _buzon().launch_records(root)
                             if e.get("session") and e.get("harness", NOMBRE) == NOMBRE}
             vigentes_reg = {pm: e.get("id") for pm, e in registros_pm.items()
                             if isinstance(e, dict) and e.get("id")}
@@ -384,8 +424,8 @@ class Opencode(puerto.Harness):
                     if sid not in lanzar:
                         continue  # sin registro de lanzamiento en este buzon: no es de aqui
                     rol = "dev"
-                    buzon = buzones.get(sid) or lanzamientos.get(sid, {}).get("pm") or roles.po(root)
-                    ticket = (wake_nucleo._ticket_from_title(titulo)
+                    buzon = buzones.get(sid) or lanzamientos.get(sid, {}).get("pm") or _roles().po(root)
+                    ticket = (_nucleo()._ticket_from_title(titulo)
                               or lanzamientos.get(sid, {}).get("ticket"))
                 out.append({"id": sid, "rol": rol, "buzon": buzon, "ticket": ticket,
                             "padre": padre, "directorio": directorio, "titulo": titulo})
@@ -403,7 +443,7 @@ class Opencode(puerto.Harness):
         except sqlite3.OperationalError:
             return None
         try:
-            return _wake().find_session(db, root, buzon)
+            return _wake()._find_session(db, root, buzon)
         finally:
             try:
                 db.close()
@@ -424,7 +464,7 @@ class Opencode(puerto.Harness):
 
     def enviar(self, sid: str, texto: str) -> bool:
         puerto.exigir(self._capacidades, puerto.BASICA, "enviar")
-        if wake_nucleo.saltar_cuota(self._root, "", NOMBRE) is not None:
+        if _nucleo().saltar_cuota(self._root, "", NOMBRE) is not None:
             return False  # pausado: no se invoca el binario de este harness
         try:
             fila = self._viva(sid)
@@ -435,7 +475,7 @@ class Opencode(puerto.Harness):
         except Exception as e:
             reanudar = self.cuota_agotada(str(e))
             if reanudar is not None:
-                wake_nucleo.atender_cuota(self._root, NOMBRE, reanudar)
+                _nucleo().atender_cuota(self._root, NOMBRE, reanudar)
                 return False
             raise
 
@@ -445,7 +485,7 @@ class Opencode(puerto.Harness):
         self._pide("activas", root)
         if not os.path.exists(self._db_path):
             return list(entradas)
-        procesados = inbox.devs_procesados(root)
+        procesados = _buzon().devs_procesados(root)
         db = self._db()
         vivos = []
         try:
@@ -476,14 +516,14 @@ class Opencode(puerto.Harness):
                              " and type = 'user' order by time_created desc limit 1",
                              (sid,)).fetchone()
             try:
-                prompt = inbox.texto_usuario(row) if row else ""
+                prompt = _buzon().texto_usuario(row) if row else ""
             except Exception:
-                prompt = wake_nucleo.prompt_text(row) if row else ""
+                prompt = _nucleo().prompt_text(row) if row else ""
             primero = db.execute("select data from session_message where session_id = ?"
                                  " and type = 'user' order by time_created limit 1",
                                  (sid,)).fetchone()
             try:
-                primer_prompt = inbox.texto_usuario(primero) if primero else prompt
+                primer_prompt = _buzon().texto_usuario(primero) if primero else prompt
             except Exception:
                 primer_prompt = prompt
             firmantes = list(w._signers(db, sid))
@@ -531,11 +571,11 @@ class Opencode(puerto.Harness):
         puerto.exigir(self._capacidades, puerto.HISTORIAL, "detalle_sesion")
         db = self._db()
         try:
-            return _detalle_mod.detalle(db, sid)
+            return _detalle_mod._detalle(db, sid)
         except KeyError:  # liberada: se lee su archivo en <gestión>/.sesiones/<mes>/
             gr = os.path.dirname(os.path.abspath(self._root))
             for ruta in sorted(glob.glob(os.path.join(gr, ".sesiones", "*", sid + ".jsonl.gz"))):
-                return _detalle_mod.detalle(_detalle_mod._db_archivada(ruta), sid)
+                return _detalle_mod._detalle(_detalle_mod._db_archivada(ruta), sid)
             raise
         finally:
             try:
@@ -751,7 +791,7 @@ class Opencode(puerto.Harness):
 
     def barrido_instalado(self, repo: str) -> bool:
         """Si el job único de la máquina está cargado para el repo registrado."""
-        return proyectos.ETIQUETA_FONDO in set(proyectos.jobs_cargados())
+        return _proyectos().ETIQUETA_FONDO in set(_proyectos().jobs_cargados())
 
 # -- maquina del harness (pty y plist launchd) -------------------------------
 # Viven en el adapter opencode (decision estructura-scripts-2026-11-21,
@@ -890,13 +930,13 @@ def _pty_avisar_po(root: str, pid: int, texto: str, en_seco: bool) -> str:
         return ""
     if en_seco:
         return f"pty {pid}: bloquearia al PO ({texto})"
-    inbox.send(root, roles.po(root), "vigilante", f"[bloqueo] pty {pid}: {texto}. "
+    _buzon().send(root, _roles().po(root), "vigilante", f"[bloqueo] pty {pid}: {texto}. "
                "El daemon no se puede reiniciar solo: revisa la maquina.")
     with open(marca, "w", encoding="utf-8") as f:
         f.write(str(pid) + "\n")
     return f"pty {pid}: [bloqueo] al PO ({texto})"
 
-def vigilar_pty(repo: str, en_seco: bool = False, descubrir=None, contar=None,
+def _vigilar_pty(repo: str, en_seco: bool = False, descubrir=None, contar=None,
                 dormir=None, espera_s: float = 5.0,
                 tope_espera_s: float = 45.0,
                 tope_zombis: int = PTY_TOPE_ZOMBIS,
@@ -908,7 +948,7 @@ def vigilar_pty(repo: str, en_seco: bool = False, descubrir=None, contar=None,
     llega no lo toca; a >=1800 con vivos, un [bloqueo] al PO. Solo anota
     cambios de estado en .zombis-pty.log (UTC). En seco no mata, no anota
     ni avisa."""
-    root = gestion.inbox_root(repo)
+    root = _gestion().inbox_root(repo)
     if descubrir is None:
         descubrir = _pty_daemons
     if contar is None:
@@ -955,9 +995,7 @@ def vigilar_pty(repo: str, en_seco: bool = False, descubrir=None, contar=None,
                 lines.append(aviso)
     return lines
 
-def instala_barrido(repo: str, agentes: str | None = None,
+def _instala_barrido(repo: str, agentes: str | None = None,
                      ejecuta=None) -> str:
     """Registra el repo para el fondo único; dobles: `agentes`, `ejecuta`."""
-    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../scripts"))
-    import proyectos
-    return proyectos.instalar_para(repo, agentes=agentes, ejecuta=ejecuta)
+    return _proyectos().instalar_para(repo, agentes=agentes, ejecuta=ejecuta)

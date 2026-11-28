@@ -22,7 +22,12 @@ from unittest.mock import patch
 
 HERE = os.path.dirname(__file__)
 sys.path.insert(0, os.path.join(HERE, "../../adapters/opencode"))
-import wake  # noqa: E402
+import importlib.util  # noqa: E402
+# P10: se prueba el Reap del nucleo (el adapter solo delega en `relay wake`).
+_spec_wake = importlib.util.spec_from_file_location("wake_nucleo_cli", os.path.join(HERE, "..", "wake.py"))
+wake = importlib.util.module_from_spec(_spec_wake)
+sys.modules["wake_nucleo_cli"] = wake
+_spec_wake.loader.exec_module(wake)
 import wake_nucleo
 
 TIMEOUT = 10
@@ -65,10 +70,10 @@ class DobleReapTest(unittest.TestCase):
     def test_dos_reap_simultaneos_solo_uno_trabaja(self):
         salidas = [None, None]
         textos = [None, None]
-        with patch.object(wake.vigilar, "avisar_terminados", side_effect=self._lento), \
-                patch.object(wake.vigilar, "reap_borrados", return_value=[]), \
-                patch.object(wake.vigilar, "barrer_forms_colgados", return_value=[]), \
-                patch.object(wake._puerto_mod(), "vigilar_pty", return_value=[]):
+        with patch.object(wake._vigilar(), "avisar_terminados", side_effect=self._lento), \
+                patch.object(wake._vigilar(), "reap_borrados", return_value=[]), \
+                patch.object(wake._vigilar(), "barrer_forms_colgados", return_value=[]), \
+                patch.object(wake._puerto_mod(), "_vigilar_pty", return_value=[]):
             t1 = threading.Thread(target=lambda: textos.__setitem__(
                 0, self._corre(self.repo, salidas, 0)), name="primero")
             t1.start()
@@ -92,10 +97,10 @@ class DobleReapTest(unittest.TestCase):
             self.assertEqual(salidas[0], 0)
 
     def test_sin_contencion_el_reap_trabaja(self):
-        with patch.object(wake.vigilar, "avisar_terminados", return_value=["aviso x"]), \
-                patch.object(wake.vigilar, "reap_borrados", return_value=["borrada y"]), \
-                patch.object(wake.vigilar, "barrer_forms_colgados", return_value=[]), \
-                patch.object(wake._puerto_mod(), "vigilar_pty", return_value=[]), \
+        with patch.object(wake._vigilar(), "avisar_terminados", return_value=["aviso x"]), \
+                patch.object(wake._vigilar(), "reap_borrados", return_value=["borrada y"]), \
+                patch.object(wake._vigilar(), "barrer_forms_colgados", return_value=[]), \
+                patch.object(wake._puerto_mod(), "_vigilar_pty", return_value=[]), \
                 redirect_stdout(io.StringIO()) as buf:
             self.assertEqual(wake.main(["--reap", self.repo]), 0)
         self.assertIn("aviso x", buf.getvalue())
