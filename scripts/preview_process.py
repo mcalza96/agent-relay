@@ -6,6 +6,20 @@ from pathlib import Path
 import re
 import signal
 import subprocess
+import time
+
+
+# Tope del cierre: se espera a que el puerto quede libre, sin escalar a SIGKILL.
+ESPERA_CIERRE_S = 10.0
+_INTERVALO_S = 0.1
+
+
+def _grupo(pid: int) -> int | None:
+    """Grupo de procesos de un PID observable; None si ya no existe."""
+    try:
+        return os.getpgid(pid)
+    except (ProcessLookupError, PermissionError, OSError):
+        return None
 
 
 def _run(*args):
@@ -91,11 +105,34 @@ def stop(preview):
     if observed is not None and not same_identity(observed, preview):
         raise ValueError('PID reutilizado o identidad distinta; no se envió señal')
     owners = listeners(preview['port'])
-    if owners - {preview['pid']}:
-        raise ValueError('el puerto tiene un listener ajeno; no se envió señal')
+    grupo = _grupo(preview['pid']) if observed else None
+    # `next dev` arranca en su propia sesión: quien escucha el puerto puede ser un
+    # hijo del PID registrado. Se acepta solo si comparte su grupo; un listener de
+    # otro grupo sigue siendo ajeno y no recibe señal.
+    for owner in owners - {preview['pid']}:
+        if grupo is None or _grupo(owner) != grupo:
+            raise ValueError('el puerto tiene un listener ajeno; no se envió señal')
+    hijos = owners - {preview['pid']}
+    grupo_senalado = False
     if observed:
-        os.kill(preview['pid'], signal.SIGTERM)
-    # Sin espera oculta ni escalamiento a SIGKILL. Un proceso que aún termina deja
-    # el cierre pendiente y el mismo comando se puede repetir con seguridad.
-    if same_identity(identity(preview['pid']), preview) or listeners(preview['port']):
-        raise ValueError('preview aún activo; repite el cierre cuando termine')
+        if hijos:
+            try:
+                os.killpg(grupo, signal.SIGTERM)
+                grupo_senalado = True
+            except ProcessLookupError:
+                pass
+        else:
+            os.kill(preview['pid'], signal.SIGTERM)
+    # Sin escalamiento a SIGKILL. Con un solo PID se mantiene la comprobación
+    # inmediata de siempre; con un grupo (el caso de `next dev`) se espera, como
+    # máximo ESPERA_CIERRE_S, a que el hijo suelte el puerto antes de declarar
+    # «aún activo». El mismo comando se puede repetir con seguridad.
+    if not grupo_senalado:
+        if same_identity(identity(preview['pid']), preview) or listeners(preview['port']):
+            raise ValueError('preview aún activo; repite el cierre cuando termine')
+        return
+    deadline = time.monotonic() + ESPERA_CIERRE_S
+    while same_identity(identity(preview['pid']), preview) or listeners(preview['port']):
+        if time.monotonic() >= deadline:
+            raise ValueError('preview aún activo; repite el cierre cuando termine')
+        time.sleep(_INTERVALO_S)
