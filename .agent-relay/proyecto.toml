@@ -25,7 +25,9 @@ acciones = ["aprobar:po", "asignar"]
 
 [roles.tecnica]
 harness = "claude"
-acciones = ["aprobar:tecnica", "mergear", "cerrar"]
+acciones = ["aprobar:tecnica", "mergear", "cerrar",
+            "autoriza:sin-rojo", "autoriza:candados-ok",
+            "autoriza:files", "autoriza:tope"]
 
 [roles.pm]
 harness = "codex"

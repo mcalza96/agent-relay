@@ -1509,11 +1509,15 @@ def main(argv: list[str] | None = None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("send", help="write a message to another PM's mailbox")
     s.add_argument("root")
-    s.add_argument("--to", required=True)
+    s.add_argument("--to", required=False)
     s.add_argument("--from", dest="sender", required=True)
     s.add_argument("text", nargs="?")
     s.add_argument("--msg", default=None,
                    help="alias del texto posicional (error si viene con texto o sin texto)")
+    s.add_argument("--pide", default=None, help="tipo de autorización; resuelve el destino")
+    s.add_argument("--ticket", default=None)
+    s.add_argument("--head", default=None)
+    s.add_argument("--reemplazo", action="append", default=[])
     r = sub.add_parser("read", help="print a PM's unread messages")
     r.add_argument("root")
     r.add_argument("pm")
@@ -1569,6 +1573,14 @@ def main(argv: list[str] | None = None) -> int:
         elif args.cmd == "send":
             if (args.msg is None) == (args.text is None):
                 raise ValueError("send necesita el texto posicional o --msg, no ambos ni ninguno")
+            if args.pide:
+                import autorizacion
+                print(autorizacion.pedir(args.root, args.pide, args.ticket,
+                                         args.msg if args.msg is not None else args.text,
+                                         args.sender, args.head, args.reemplazo))
+                return 0
+            if not args.to:
+                raise ValueError("send necesita --to (o --pide)")
             destino_valido.validar_cli(args.root, args.to)
             print(send(args.root, args.to, args.sender,
                        args.msg if args.msg is not None else args.text))

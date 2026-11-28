@@ -59,6 +59,9 @@ MODULES: dict[str, tuple[str, str]] = {
     "destino_valido": ("mailbox", "recipient"),
     "ruteo": ("mailbox", "routing"),
     "estado_avisos": ("mailbox", "state_notices"),
+    # AUTORIZACION-TIPADA: mismo nivel que sus imports (inbox, ruteo, roles):
+    # no agrega aristas a capas.txt, que solo puede bajar.
+    "autorizacion": ("mailbox", "authorization"),
     # harness (1) — el puerto vive en harness/__init__.py (DUDA 2a)
     "harness": ("harness", "__init__"),
     "harness_evidencia": ("harness", "evidence"),

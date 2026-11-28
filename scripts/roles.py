@@ -38,7 +38,17 @@ BUZON_TECNICO_HISTORICO = "cla" + "ude"
 ACCIONES = frozenset({
     "aprobar:tecnica", "aprobar:po", "mergear", "cerrar",
     "asignar", "sin-rojo", "candados-ok",
+    "autoriza:sin-rojo", "autoriza:candados-ok",
+    "autoriza:files", "autoriza:tope",
 })
+# AUTORIZACION-TIPADA: familia fail-closed. Sin `acciones` declaradas, ninguna
+# de estas se da por permitida (antes `puede` dejaba pasar todo).
+AUTORIZABLES = frozenset({"sin-rojo", "candados-ok"})
+
+
+def es_autorizacion(accion: str) -> bool:
+    """¿Pertenece `accion` a la familia cerrada por AUTORIZACION-TIPADA?"""
+    return accion in AUTORIZABLES or accion.startswith("autoriza:")
 # CIERRE: un harness se declara con harness.py; lo descubre el puerto, no wake.py.
 def harnesses_conocidos(dir_adapters=None) -> frozenset[str]:
     return frozenset(puerto.adaptadores(dir_adapters or puerto._dir_adapters()))
@@ -150,6 +160,45 @@ def config(base: str | os.PathLike | None = None) -> dict:
     return {"roles": roles, "datos": datos, "ruta": origen, "ruta_roles": origen}
 
 
+def _declara_autoriza(cfg: dict) -> bool:
+    return any(str(a).startswith("autoriza:")
+               for entrada in cfg["roles"].values()
+               for a in (entrada.get("acciones") or ()))
+
+
+def config_autoriza(base: str | os.PathLike | None = None) -> tuple[dict, str | None]:
+    """(config, base) que manda para `autoriza:*`.
+
+    La declara el repo del proyecto, no la gestión: si la config que recibe la
+    llamada no trae `autoriza:*`, se busca el repo cuya `.scrum.toml` apunta a
+    esa gestión. Así el resultado no depende de la raíz que reciba la llamada.
+    """
+    cfg = config(base)
+    if _declara_autoriza(cfg):
+        return cfg, base
+    try:
+        import proyectos
+        gestion = _raiz(base)
+        if os.path.basename(gestion) == "inbox":
+            gestion = os.path.dirname(gestion)
+        repo = proyectos._repo_de(gestion, os.path.dirname(gestion))
+        if os.path.realpath(repo) != os.path.realpath(gestion):
+            otra = config(repo)
+            if _declara_autoriza(otra):
+                return otra, repo
+    except Exception:
+        pass
+    return cfg, base
+
+
+def roles_con_autoriza(accion: str, base: str | os.PathLike | None = None) -> list[str]:
+    """Buzones de los roles que tienen `accion` (una sola resolución)."""
+    cfg, origen = config_autoriza(base) if accion.startswith("autoriza:") else (config(base), base)
+    return [b for rol, entrada in cfg["roles"].items()
+            if accion in (entrada.get("acciones") or ())
+            if (b := buzon_de_rol(rol, origen))]
+
+
 def po(base: str | os.PathLike | None = None) -> str:
     """Buzón del rol PO (producto + técnica). Lee la configuración."""
     return (config(base)["roles"].get("po") or {}).get("buzon") or PO_POR_DEFECTO
@@ -203,12 +252,23 @@ def puede(buzon: str, accion: str, base: str | os.PathLike | None = None) -> boo
     Sin archivo de configuración vale el comportamiento histórico (todo
     permitido) para no romper proyectos consumidores que aún no migraron. Con
     configuración, una acción no listada para el rol del buzón se rechaza.
+
+    AUTORIZACION-TIPADA: `sin-rojo`, `candados-ok` y `autoriza:*` son
+    fail-closed. Una config sin `acciones` (la de la gestión hoy) significa
+    *no permitido*, aunque antes la "config heredada" lo dejaba pasar todo.
+    `autoriza:*` se resuelve con la config del repo del proyecto.
     """
     cfg = config(base)
     if cfg["ruta_roles"] is None:
         return True
     if accion not in ACCIONES:
         return False
+    if es_autorizacion(accion):
+        cfg, origen = config_autoriza(base) if accion.startswith("autoriza:") else (cfg, base)
+        if not any((entrada.get("acciones") or []) for entrada in cfg["roles"].values()
+                   if isinstance(entrada, dict)):
+            return False
+        return buzon in roles_con_autoriza(accion, origen)
     roles = cfg["roles"]
     if not roles:
         return True
@@ -248,6 +308,67 @@ def harness_modelo(rol: str, base: str | os.PathLike | None = None) -> tuple[str
 
 
 _ID_DECISION = re.compile(r"\b(?:M|D)-\d+\b")
+_MID = re.compile(r"\bM-\d+\b")
+_ROW_BUZON = re.compile(r"^\|\s*(M-\d+)\s*\|([^|]*)\|([^|]*)\|([^|]*)\|")
+_MARCA_AUTORIZACION = re.compile(
+    r"autorizacion tipo=(\S+) ticket=(\S+) head=(\S+) PM=(\S+) motivo=", re.IGNORECASE)
+
+
+def _filas_buzon(root) -> list[tuple[str, str, str, str]]:
+    """(buzón, id, remitente, texto) leídos sin importar el paquete mailbox."""
+    if not root:
+        return []
+    carpeta = os.fspath(root)
+    try:
+        nombres = sorted(os.listdir(carpeta))
+    except OSError:
+        return []
+    filas = []
+    for nombre in nombres:
+        if not nombre.endswith(".md"):
+            continue
+        try:
+            with open(os.path.join(carpeta, nombre), encoding="utf-8") as archivo:
+                for linea in archivo:
+                    fila = _ROW_BUZON.match(linea)
+                    if fila:
+                        filas.append((nombre[:-3], fila.group(1),
+                                      fila.group(2).strip(), fila.group(4).strip()))
+        except OSError:
+            continue
+    return filas
+
+
+def autorizacion_citada(root, tipo: str, ticket: str | None, motivo: str,
+                        base: str | os.PathLike | None = None) -> tuple[str, str]:
+    """(estado, mid): ok | otro-tipo | otro-ticket | sin-respuesta | sin-cita.
+
+    La regla vive aquí (punto único de permisos); `autorizacion` solo envuelve
+    esta función para la CLI. Un `M-NNN` repetido entre buzones se distingue por
+    buzón + id, no por id suelto.
+    """
+    filas = _filas_buzon(root)
+    solicitadas = {}
+    for buzon, mid, _remitente, texto in filas:
+        marca = _MARCA_AUTORIZACION.search(texto)
+        if marca:
+            solicitadas[mid] = (buzon, marca.group(1), marca.group(2))
+    autorizados = set(roles_con_autoriza(f"autoriza:{tipo}", base or root))
+    for mid in _MID.findall(motivo or ""):
+        pedido = solicitadas.get(mid)
+        if pedido is None:
+            continue
+        buzon, tipo_citado, ticket_citado = pedido
+        if tipo_citado != tipo:
+            return "otro-tipo", mid
+        if ticket is not None and ticket_citado != str(ticket):
+            return "otro-ticket", mid
+        respondida = any(
+            not (b == buzon and i == mid) and remitente in autorizados
+            and mid in _MID.findall(texto2)
+            for b, i, remitente, texto2 in filas)
+        return ("ok" if respondida else "sin-respuesta"), mid
+    return "sin-cita", ""
 
 
 def decision_citada(root: str | os.PathLike | None, accion: str, motivo: str = "") -> bool:
@@ -291,11 +412,14 @@ def decision_citada(root: str | os.PathLike | None, accion: str, motivo: str = "
 
 def exigir_decision_dueno(buzon: str, accion: str, motivo: str = "",
                           root: str | os.PathLike | None = None,
-                          base: str | os.PathLike | None = None) -> None:
+                          base: str | os.PathLike | None = None,
+                          *, tipo: str | None = None,
+                          ticket: str | None = None) -> None:
     """Una acción de `roles.dueno` exige decisión registrada que la cite.
 
-    Solo rige cuando la configuración declara la acción: sin configuración
-    (proyectos que aún no migraron) el comportamiento es el histórico.
+    AUTORIZACION-TIPADA: además acepta una autorización `--pide <tipo>` citada
+    por su `M-NNN` y respondida por un buzón con `autoriza:<tipo>`. `dev_worktree`
+    solo pasa el tipo y el ticket; la regla vive en `autorizacion`.
     """
     cfg = config(base)
     if cfg["ruta_roles"] is None:
@@ -305,9 +429,21 @@ def exigir_decision_dueno(buzon: str, accion: str, motivo: str = "",
     if not declarada:  # configuración heredada: la acción aún no está bajo [roles]
         return
     exigir(buzon, accion, base)
+    if tipo and root:
+        estado, mid = autorizacion_citada(root, tipo, ticket, motivo, base)
+        if estado == "ok":
+            return
+        if estado == "otro-tipo":
+            raise ValueError(f"{accion}: el {mid} citado es de otro tipo, no de {tipo}")
+        if estado == "otro-ticket":
+            raise ValueError(f"{accion}: el {mid} citado es de otro ticket")
+        if estado == "sin-respuesta":
+            raise ValueError(f"{accion}: el {mid} citado no fue respondido por un "
+                             f"buzón con autoriza:{tipo}")
     if not decision_citada(root, accion, motivo):
         raise ValueError(f"{accion} exige una decisión del dueño que lo cite "
-                         f"(p. ej. 'OK del dueño M-NNN: motivo')")
+                         f"(p. ej. 'OK del dueño M-NNN: motivo', o una autorización "
+                         f"--pide {tipo or accion} respondida por su rol)")
 
 
 if __name__ == "__main__":

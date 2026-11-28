@@ -152,6 +152,21 @@ def lineas_decisiones(root: str, today: datetime.datetime | None = None) -> list
     return salida
 
 
+def lineas_autorizaciones(root: str, gestion: str, rol: str,
+                          today: datetime.datetime | None = None) -> list[str]:
+    """Autorizaciones abiertas con su M-NNN; se van al responder con la cita."""
+    import autorizacion  # diferido: solo lectura de buzones
+    today = today or datetime.datetime.now().astimezone()
+    salida = []
+    for buzon, mensaje, meta in autorizacion.pendientes(root, base=gestion):
+        minutos = inbox._minutos(mensaje.sent, today)
+        cuando = f"{minutos:.0f} min" if minutos is not None else "?"
+        salida.append(f"autorizacion: {meta['tipo']} {mensaje.id} {cuando} "
+                      f"ticket={meta['ticket']} head={meta['head']} "
+                      f"PM={meta['pm']} en {buzon}")
+    return salida
+
+
 def _sin_rutas(lineas: list[str], root: str, gestion: str) -> list[str]:
     """Ninguna ruta absoluta en la salida (ni la gestión, ni el repo)."""
     conocidas = sorted({p for p in (root, gestion) if p}, key=len, reverse=True)
@@ -205,6 +220,9 @@ def main(argv: list[str] | None = None) -> int:
         lineas.extend(firmas or ["firmas: ninguna"])
         lineas.extend(["", "Autorizaciones y decisiones pendientes:"])
         lineas.extend(decisiones or ["decisiones: ninguna"])
+        lineas.extend(["", "Autorizaciones pendientes:"])
+        lineas.extend(lineas_autorizaciones(root, gestion, args.rol, today)
+                      or ["autorizaciones: ninguna"])
     sys.stdout.write("\n".join(_recorta(_sin_rutas(lineas, root, gestion))) + "\n")
     return 0
 

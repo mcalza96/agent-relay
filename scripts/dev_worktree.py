@@ -168,7 +168,8 @@ def main(argv: list[str] | None = None) -> int:
     for accion, motivo in pares:
         if (motivo or "").strip():
             _roles.exigir_decision_dueno(buzon, accion, motivo,
-                                         root=args.root, base=args.root)
+                                         root=args.root, base=args.root,
+                                         tipo=accion, ticket=getattr(args, "pedido", None))
     each = lambda fn: [fn(d["id"]) for d in _lineas._line_requests(args.root, args.linea) if d.get("linea_integrada")]
     try:
         if args.action == "entregar":
