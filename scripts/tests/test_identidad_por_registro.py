@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import inbox
 import relay
 from integracion import integracion
+from worktree_fixture import lento  # noqa: E402
 
 
 def _checkout_con_gestion(tmp):
@@ -53,11 +54,13 @@ class IdentidadPorRegistroTest(unittest.TestCase):
         rc, out, err = _corre(relay.main, ["quien", cwd or self.app, *extra])
         return rc, (json.loads(out) if out.strip() else None), err
 
+    @lento('git init y git rev-parse reales en repositorio temporal')
     def test_quien_devuelve_la_carpeta_de_la_gestion_hermana(self):
         rc, datos, _ = self._quien()
         self.assertEqual(rc, 0)
         self.assertEqual(datos, {"inbox": self.inbox, "buzon": None})
 
+    @lento('git init y git rev-parse reales en repositorio temporal')
     def test_quien_con_sesion_registrada_devuelve_su_buzon(self):
         Path(self.inbox, ".pm-sessions.json").write_text(
             json.dumps({"PM-ui": {"id": "ses_abc", "harness": "claude"}}), encoding="utf-8")
@@ -66,11 +69,13 @@ class IdentidadPorRegistroTest(unittest.TestCase):
         _, otra, _ = self._quien("--sesion", "ses_otra")
         self.assertIsNone(otra["buzon"])
 
+    @lento('git init y git rev-parse reales en repositorio temporal')
     def test_quien_con_la_variable_de_buzon_como_respaldo(self):
         with mock.patch.dict(os.environ, {"AGENT_RELAY_BUZON": "PM-env"}):
             _, datos, _ = self._quien()
         self.assertEqual(datos["buzon"], "PM-env")
 
+    @lento('git init y git rev-parse reales en repositorio temporal')
     def test_quien_sin_gestion_falla_sin_inventar_ruta(self):
         suelto = os.path.join(self.tmp, "suelto")
         os.makedirs(suelto)
@@ -79,6 +84,7 @@ class IdentidadPorRegistroTest(unittest.TestCase):
         self.assertIsNone(datos)
         self.assertIn("relay quien", err)
 
+    @lento('git init y git rev-parse reales en repositorio temporal')
     def test_hook_sin_raiz_imprime_lo_mismo_que_con_raiz_explicita(self):
         inbox.send(self.inbox, "PM-a", "PO", "[aviso] hay un mensaje nuevo")
         evento = json.dumps({"hook_event_name": "UserPromptSubmit", "session_id": "ses_x"})
@@ -90,6 +96,7 @@ class IdentidadPorRegistroTest(unittest.TestCase):
         self.assertIn("PM-a: 1 sin leer", explicito[1])
         self.assertEqual(sin_raiz[:2], explicito[:2])  # stdout y código; stderr trae avisos de config
 
+    @lento('git init y git rev-parse reales en repositorio temporal')
     def test_hook_sin_raiz_toma_el_session_id_del_stdin(self):
         Path(self.inbox, ".pm-sessions.json").write_text(
             json.dumps({"PM-a": {"id": "ses_x", "harness": "claude"}}), encoding="utf-8")

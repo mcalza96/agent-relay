@@ -60,7 +60,7 @@ BLOQUEO_RE = re.compile(r"\[bloqueo\]", re.IGNORECASE)
 # (candado en tests/test_sistema_sin_respuesta.py).
 SISTEMA = frozenset({"check", "wake", "barrido", "lanzador", "registrar-pr",
                      "vigilante", "gate-cola", "mergear", "aprobar",
-                     "dev_worktree", "pr-watch"})
+                     "dev_worktree", "pr-watch", "motor"})
 ETIQUETAS = frozenset("encargo|decisión-dueño|al-dueño|aviso|bloqueo|reporte|listo|técnica|aceptación|respuesta|oportunidades".split("|")); ETIQUETA_RE = re.compile(r"^\[([^\]]+)\](?:\s|$)")
 
 
