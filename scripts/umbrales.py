@@ -83,6 +83,9 @@ pendientes_tope_s = None
 # GATE-TRANSITORIO-REENCOLA: reintentos de un gate interrumpido o sin veredicto.
 gate_reintentos_max = 1
 
+# DRENADOR-SIN-BUCLE-ACTIVO: tope (s) de la espera del drenador entre eventos.
+drenador_espera_max_s = 1.0
+
 # Los lectores externos al puerto aún piden la clave con prefijo de harness;
 # una regla comun resuelve por sufijo, sin que el nucleo nombre a ninguno.
 class _Umbrales(dict):

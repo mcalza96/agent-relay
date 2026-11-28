@@ -804,7 +804,7 @@ def _ejecutar_hijo(gestion: str, pedido_id: str) -> None:
 
 def drenar(gestiones: list[str], *, fondo: bool = True) -> list:
     """Drena en continuo: un hijo por pedido, sin barrera entre pedidos."""
-    from drenaje_fondo import rechazar, relevar
+    from drenaje_fondo import esperar, firmas, rechazar, relevar
     if not rechazar(fondo):
         return []
     fin = skill_al_dia.senales(os.path.join(_sesiones(gestiones[0]), "gate-senales.log"), "drenador")
@@ -838,27 +838,27 @@ def drenar(gestiones: list[str], *, fondo: bool = True) -> list:
             n, vuelta, fallidas, vieja = _concurrencia(), 0, set(), False
             for g in gestiones: reclamar_huerfanos(g)
             with concurrent.futures.ThreadPoolExecutor(max_workers=n) as pool:
-                futuros = {}
+                futuros, espera, relee = {}, {}, True  # DRENADOR-SIN-BUCLE-ACTIVO
+                rutas = [os.path.join(_sesiones(g), COLA) for g in gestiones]
                 while True:
-                    colas = {g: _leer(g) for g in gestiones}
-                    vieja = vieja or relevar(candados, gestiones)
+                    if relee or espera["plazo"] >= espera["tope"]:
+                        if relee: espera["firmas"], colas = firmas(rutas), {g: _leer(g) for g in gestiones}
+                        vieja = vieja or relevar(candados, gestiones)
                     while not vieja and len(futuros) < n:
-                        pend = [g for g in gestiones if g not in fallidas
-                                and any(p["estado"] == "encolado" for p in colas[g])]
+                        pend = [g for g in gestiones if g not in fallidas and any(p["estado"] == "encolado" for p in colas[g])]
                         if not pend: break
                         g = sorted(pend, key=lambda x: (
                             any(p["estado"] == "corriendo" for p in colas[x]),
                             (gestiones.index(x) - inicio - vuelta) % len(gestiones)))[0]
                         try: pedido = _reclamar(g)
                         except Exception as exc:
-                            fallidas.add(g)
-                            print(f"aviso: no se pudo drenar la cola de {g}: {exc}", file=sys.stderr)
+                            fallidas.add(g); print(f"aviso: no se pudo drenar la cola de {g}: {exc}", file=sys.stderr)
                             continue
                         if pedido is None: break
                         futuros[pool.submit(_correr_hijo, g, pedido)] = (g, pedido)
                         vuelta += 1
                     if not futuros: break
-                    listos, _ = concurrent.futures.wait(futuros, 0.05, concurrent.futures.FIRST_COMPLETED)
+                    evento, listos = esperar(futuros, rutas, espera); relee = evento != "plazo"
                     for futuro in listos:
                         g, pedido = futuros.pop(futuro)
                         try: estado, detalle = futuro.result()
