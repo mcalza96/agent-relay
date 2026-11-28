@@ -77,9 +77,13 @@ class ExtraTest(Base):
         self.assertEqual(self.lanzados, [("despertar", self.raiz, "PM-x")])
 
     def test_retomar_que_falla_nunca_rompe_al_consumidor(self):
+        lanzados = []
         with mock.patch("gestion.en_suite", return_value=False), \
-                mock.patch.object(despertar, "retomar_pendientes", side_effect=RuntimeError):
-            consumidor.asegurar("lanzar", self.raiz, ["true"], popen=lambda *a, **k: None)
+                mock.patch.object(despertar, "retomar_pendientes", side_effect=RuntimeError) as retomar:
+            self.assertIsNone(consumidor.asegurar(
+                "lanzar", self.raiz, ["true"], popen=lambda *a, **k: lanzados.append(a)))
+        retomar.assert_called_once()
+        self.assertEqual(len(lanzados), 1)
 
     def test_busy_cuenta_como_despertar_que_no_entrega(self):
         self.assertTrue(inbox._despertar_falla("2026-11-27 14:08 -0300 PM-x busy: s1"))
