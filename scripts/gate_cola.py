@@ -12,6 +12,7 @@ import concurrent.futures
 import contextlib
 import fcntl
 import fnmatch
+import gate_transitorio
 import install
 import json
 import os
@@ -272,6 +273,7 @@ def seccion_check(root: str, gestion: str, today: datetime) -> tuple[list[str], 
     import umbrales
     lineas: list[str] = []
     flags: list[str] = []
+    gate_transitorio.recoger(gestion)
     try:
         pedidos = _leer(gestion)
     except Exception as exc:
@@ -307,23 +309,6 @@ def seccion_check(root: str, gestion: str, today: datetime) -> tuple[list[str], 
     return lineas, flags
 
 
-def _reencolar(gestion: str, pedido: dict) -> dict:
-    """Re-encola una vez un pedido interrumpido (marca el origen)."""
-    with _bloqueo(gestion):
-        pedidos = _leer(gestion)
-        seq = max([p.get("seq", 0) for p in pedidos] + [0]) + 1
-        nuevo = {k: v for k, v in pedido.items()
-                 if k not in ("id", "seq", "estado", "inicio_ts", "inicio",
-                              "dueno", "drenador", "fin", "espera_s", "avisado_tope")}
-        nuevo.update(id=f"G-{seq}", seq=seq, estado="encolado",
-                     encolado_ts=time.time(), encolado=_ahora_iso(),
-                     reintentos=pedido.get("reintentos", 0) + 1,
-                     reencolado_de=pedido.get("id"), reencolado=True)
-        pedidos.append(nuevo)
-        _escribir(gestion, pedidos)
-        return dict(nuevo)
-
-
 def reclamar_huerfanos(gestion: str) -> list:
     """Corriendo con dueno muerto: cosecha el veredicto que el hijo dejó (GATE-COSECHA:
     un gate terminado no se repite) o interrumpido + re-encola una vez. [(id, estado)]."""
@@ -347,10 +332,8 @@ def reclamar_huerfanos(gestion: str) -> list:
     for pid in muertos:
         original = next((p for p in _leer(gestion) if p.get("id") == pid), None)
         if original is None: continue
-        if original.get("reencolado"):
-            _avisar(original.get("root") or "", original, "interrumpido",
-                    original.get("sha") or "", original.get("motivo") or "muerto")
-        else: hechos.append((_reencolar(gestion, original)["id"], "encolado"))
+        if (nuevo := gate_transitorio.reintentar(gestion, original)): hechos.append((nuevo["id"], "encolado"))
+        else: _avisar(original.get("root") or "", original, "interrumpido", original.get("sha") or "", original.get("motivo") or "muerto")
     return hechos
 
 
@@ -865,9 +848,10 @@ def drenar(gestiones: list[str], *, fondo: bool = True) -> list:
                         g, pedido = futuros.pop(futuro)
                         try: estado, detalle = futuro.result()
                         except Exception as exc: estado, detalle = "error", str(exc)
+                        estado = gate_transitorio.clasificar(estado, detalle)
                         final = _terminar(g, pedido["id"], estado,
                                           {"detalle": detalle} if detalle else None)
-                        if pedido.get("root"):
+                        if pedido.get("root") and not gate_transitorio.reintentar(g, final or {}):
                             _avisar(pedido["root"], pedido, estado, pedido.get("sha") or "")
                         hechos.append((pedido["id"], (final or {}).get("estado", estado)))
             with contextlib.suppress(OSError):

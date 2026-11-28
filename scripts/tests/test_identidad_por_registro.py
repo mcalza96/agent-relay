@@ -14,6 +14,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import inbox
 import relay
+from integracion import integracion
 
 
 def _checkout_con_gestion(tmp):
@@ -34,6 +35,7 @@ def _corre(main, argv, stdin=""):
     return rc, salida.getvalue(), error.getvalue()
 
 
+@integracion  # git init y git rev-parse reales (protocolo-tests)
 class IdentidadPorRegistroTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()

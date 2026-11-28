@@ -80,6 +80,9 @@ arranque_poll_s = 2
 # es la lista exacta de defaults historicos y test_umbrales lo compara literal.
 pendientes_tope_s = None
 
+# GATE-TRANSITORIO-REENCOLA: reintentos de un gate interrumpido o sin veredicto.
+gate_reintentos_max = 1
+
 # Los lectores externos al puerto aún piden la clave con prefijo de harness;
 # una regla comun resuelve por sufijo, sin que el nucleo nombre a ninguno.
 class _Umbrales(dict):
