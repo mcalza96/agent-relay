@@ -8,7 +8,7 @@ import os
 import re
 import subprocess
 from urllib.parse import quote
-from .nucleo import FINAL, MARKER, _ancestor, _binding, _clean, _commit, _entry, _gitdir, _idle, _estado, _line_path, _main_fresco, _traer_main, git, line, metadata, receipt, recibos as leer_recibos
+from .nucleo import FINAL, MARKER, _ancestor, _binding, _clean, _commit, _detener, _entry, _gitdir, _idle, _estado, _line_path, _main_fresco, _traer_main, git, line, metadata, receipt, recibos as leer_recibos
 from .transicion import escribir_estado, transicionar
 
 
@@ -224,7 +224,15 @@ def integrate(root: str, request_id: str, db_path: str) -> dict:
             raise ValueError("solo una entrega pendiente se integra a la línea")
         if not entry.get("linea"):
             raise ValueError("el pedido no se lanzó en una línea; sigue el flujo de un PR por pedido")
-        _idle(root, entry)
+        try:
+            _idle(root, entry)
+        except ValueError:
+            _clean(entry["directory"])
+            if git(entry["directory"], "rev-parse", "HEAD") != data["commit"]:
+                raise
+            detener = True
+        else:
+            detener = False
         ln = line(root, entry["linea"])
         congelado = _pr_de_linea(root, entry["linea"])
         if congelado is not None and not _corrige_devuelto(entry):
@@ -232,6 +240,8 @@ def integrate(root: str, request_id: str, db_path: str) -> dict:
                 f"la línea {ln['linea']} está congelada por el PR #{congelado} registrado: "
                 f"no se integra hasta el merge o la cancelación del PR (ver `dev_worktree.py "
                 f"cerrar {root} --linea {ln['linea']} --integrado <SHA>` tras el merge)")
+    if detener:
+        _detener(root, entry)  # red/puerto, fuera del candado como el push
     # TRANSICION-UNICA: el merge (largo) corre fuera del candado; el único
     # escritor relee y valida al final. INTEGRAR-SIN-AUTOBLOQUEO: push y
     # registro también corren fuera del launch_lock.
