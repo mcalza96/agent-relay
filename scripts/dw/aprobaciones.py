@@ -91,14 +91,39 @@ def _identidad(base: str | os.PathLike | None = None) -> frozenset[str]:
     return ocupados
 
 
-def _cumple(project: str, root: str, pr: int, sha: str, ui: bool) -> bool:
-    """¿Están todas las firmas exigidas? Sin efectos ni salida."""
+def _motivo_pendiente(project: str, root: str, pr: int, sha: str, ui: bool) -> str | None:
+    """None si están todas las firmas exigidas; si no, la primera línea del error de `exigir`."""
     with contextlib.redirect_stdout(io.StringIO()):
         try:
             exigir(project, root, pr, sha, ui=ui)
-        except ValueError:
-            return False
-    return True
+        except ValueError as exc:
+            return (str(exc).strip().splitlines() or ["política sin cumplir"])[0]
+    return None
+
+
+def _cumple(project: str, root: str, pr: int, sha: str, ui: bool) -> bool:
+    """¿Están todas las firmas exigidas? Sin efectos ni salida."""
+    return _motivo_pendiente(project, root, pr, sha, ui) is None
+
+
+def mismo_pedido(p: dict, project: str, sha: str | None, tipo: str, pr: int | None,
+                 etapa: str | None, carga: dict) -> bool:
+    """Clave de duplicado vivo de `gate_cola.encolar` para el pedido vivo `p`.
+
+    Entrega y registro: `(sha, etapa)`. Merge: la PR (`project`, `pr`, `etapa`),
+    siempre que lo nuevo no pida algo distinto: head nulo o igual, `candados_ok`
+    nulo o igual, mismo `sin_rojo`. Así el merge automático y el `mergear`
+    manual (sin head) de una misma PR son un solo pedido, y un head nuevo sí entra.
+    """
+    if tipo != "merge":
+        return p.get("sha") == sha and p.get("etapa") == etapa
+    if (p.get("tipo"), p.get("project"), p.get("pr"), p.get("etapa")) != ("merge", project, pr, etapa):
+        return False
+    campos = ("head", "candados_ok", "sin_rojo")
+    vivo, nuevo = ({c: d.get(c) for c in campos} for d in (p, carga))
+    return ((vivo["head"] is None or nuevo["head"] in (None, vivo["head"]))
+            and nuevo["candados_ok"] in (None, vivo["candados_ok"])
+            and nuevo["sin_rojo"] == vivo["sin_rojo"])
 
 
 def alarma_merge_rojo(root: str, pedido: dict, estado: str, detalle: str | None) -> str | None:
@@ -264,6 +289,8 @@ def _mergear_encolado(root, request_id, pr, candados_ok, *, sin_rojo=None,
 
 def merge_si_cumple(root: str, pr: int, sha: str, *, avisar: bool = True) -> dict | None:
     """Único punto del merge automático: política cumplida y pedidos sobre `sha`.
+    Devuelve siempre un dict si hay pedidos de un solo proyecto: `merge-encolado`
+    o `merge-pendiente` con el `aviso` de `exigir`; si no, None.
 
     Lo llaman `aprobar` (con la firma que completa la política) y
     `registrar-pr` al completar tras el gate verde. Así firma→registro y
@@ -291,7 +318,8 @@ def merge_si_cumple(root: str, pr: int, sha: str, *, avisar: bool = True) -> dic
     project = proyectos.pop()
     ui = _ui_de_pr(root, pr) is not False
     if not _cumple(project, root, pr, sha, ui):
-        return None
+        return {"estado": "merge-pendiente",
+                "aviso": _motivo_pendiente(project, root, pr, sha, ui) or "política sin cumplir"}
     datos = {}
     try:
         datos = json.loads(receipt(root, pedidos[0]).read_text(encoding="utf-8"))
@@ -379,11 +407,11 @@ def aprobar(root: str, pr: int, sha: str, nota: str | None = None,
     # una herencia por patch-id anterior a esta firma. La guarda de entrega
     # `delivered` impide re-mergear una PR cerrada. El bloque vive en
     # `merge_si_cumple`, que también llama `registrar-pr` al completar.
-    if _cumple(project, root, pr, sha, ui):
-        merge_auto = merge_si_cumple(root, pr, sha)
-        if merge_auto is not None:
-            fila["merge_auto"] = merge_auto
-    elif ui and not sin_preview and _cumple(project, root, pr, sha, False):
+    merge_auto = merge_si_cumple(root, pr, sha)
+    if merge_auto is not None:
+        fila["merge_auto"] = merge_auto
+    if (merge_auto or {}).get("estado") == "merge-pendiente" and ui and not sin_preview \
+            and _cumple(project, root, pr, sha, False):
         # Firma completa sin UI pero con UI asumida (fail closed) no alcanza:
         # no se mergea y antes se salía en silencio. Avisa a los buzones
         # del rol con el comando exacto; la política no cambia.

@@ -30,39 +30,58 @@ def _vista_pr(project: str, number: int) -> dict:
                                    "--json", "state,mergeCommit,headRefOid"))
 
 
-def _atajo_pr_mergeada(project: str, data: dict, number: int) -> str | None:
-    """SHA de cierre si la PR ya está MERGED con el `pr_head` en origin/main.
+def ya_mergeada(project: str, number: int, heads) -> str | None:
+    """Oid del merge si la PR ya entró a main con un head conocido; si no, None.
 
-    El merge ya ocurrió, así que no se revisa política de firmas, rojo ni
-    candados: se pasa directo al cierre. Una sola consulta gh (la misma del
-    cierre); head movido o fuera de main → None y el camino normal rechaza
-    como hoy.
-
-    Solo dispara ante verificación positiva completa. Cualquier duda (sin red,
-    proyecto ausente, fetch caído) devuelve None y el camino normal decide como
-    si el atajo no existiera: él re-consulta y levanta el error autoritativo.
-    Por eso los dobles que mockean `_merge_pr` nunca ven I/O real aquí.
+    Única verificación de «PR mergeada»: MERGED, `headRefOid` entre los heads
+    conocidos y el head ancestro de `origin/main`. Cualquier duda (sin red,
+    proyecto ausente, sin heads, fetch caído) devuelve None (fail-closed).
 
     Usa los bindings de `cierre` (import diferido: `cierre` importa este módulo),
     los mismos que usaba el atajo cuando vivía allí: la suite los parcha ahí.
     """
-    from dw.cierre import _ancestor, _commit, git
-    pr_head = data.get("pr_head")
-    if not isinstance(pr_head, str) or not pr_head:
+    from dw.cierre import _ancestor, git
+    heads = {h for h in heads if isinstance(h, str) and h}
+    if not heads:
         return None
     try:
         vista = _vista_pr(project, number)
-        if vista.get("state") != "MERGED":
-            return None
-        if vista.get("headRefOid") != pr_head:
+        if vista.get("state") != "MERGED" or vista.get("headRefOid") not in heads:
             return None
         git(project, "fetch", "origin", "main")
         main = git(project, "rev-parse", "refs/remotes/origin/main")
-        if not _ancestor(project, pr_head, main):
+        if not _ancestor(project, vista["headRefOid"], main):
             return None
         return (vista.get("mergeCommit") or {}).get("oid") or None
     except Exception:
         return None
+
+
+def _atajo_pr_mergeada(project: str, data: dict, number: int) -> str | None:
+    """SHA de cierre si la PR ya está MERGED con el `pr_head` en origin/main.
+
+    El merge ya ocurrió, así que no se revisa política de firmas, rojo ni
+    candados: se pasa directo al cierre. Head movido o fuera de main (o
+    cualquier duda) → None y el camino normal decide como si el atajo no
+    existiera. La verificación es `ya_mergeada`.
+    """
+    return ya_mergeada(project, number, [data.get("pr_head")])
+
+
+def constancia_pedido(root: str, pedido: dict) -> str | None:
+    """Constancia si el pedido de merge de una PR ya mergeada es redundante.
+
+    Heads conocidos: el del pedido o, sin él (CLI), los `pr_head` de los recibos
+    de la PR en cualquier estado (el cerrado los conserva). Sin verificación
+    completa devuelve None y el pedido sigue el camino de siempre.
+    """
+    pr = pedido.get("pr")
+    heads = [pedido.get("head")]
+    if not heads[0]:
+        from dw.nucleo import recibos
+        heads = [d.get("pr_head") for _, d, _ in recibos(root) if d.get("pr") == pr]
+    oid = ya_mergeada(pedido["project"], pr, heads)
+    return f"PR #{pr} ya mergeada ({oid[:12]})" if oid else None
 
 
 def _esperados_cierre(project: str, data: dict, tip: str) -> set:
