@@ -7,6 +7,7 @@ ok, 1 flagged, 2 usage error.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import datetime
 import fcntl
 import glob
@@ -311,6 +312,23 @@ def buzon_propio(root: str, titulo: str | None = None, sesion: str | None = None
     if records is not None and pm_sessions.managed(plain(titulo)):
         return None
     return titulo if titulo in mailboxes(root) else None
+
+
+def identidad(cwd: str, sesion: str | None = None) -> tuple[str, str | None]:
+    """(carpeta de buzones, buzón propio) de una sesión que vive en `cwd`.
+
+    IDENTIDAD-POR-REGISTRO: el único punto que lo resuelve (`relay quien`, el
+    hook y el plugin lo usan). Sin gestión es un ValueError, nunca una ruta inventada.
+    """
+    r = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=cwd,
+                       capture_output=True, text=True)
+    top = r.stdout.strip()
+    if r.returncode != 0 or not top or not gestion:
+        raise ValueError(f"{cwd} no está en un repositorio con gestión")
+    root = os.path.abspath(gestion.inbox_root(top))
+    if not os.path.isdir(root):
+        raise ValueError(f"no existe la carpeta de buzones {root}")
+    return root, buzon_propio(root, sesion=sesion)
 
 
 # SESION-RELEVADA (2026-11-20): una sesión de PM reemplazada no puede seguir
@@ -860,7 +878,7 @@ def resumen_wake(root: str, pm: str) -> str | None:
 def _despertar_falla(ultimo: str | None) -> bool:
     """La última línea del buzón en `.wakes.log` es un despertar que no entregó."""
     p = (ultimo or "").split()
-    return p[4:6] == ["wake", "failed"] or p[4:5] == ["skipped:"]
+    return p[4:6] == ["wake", "failed"] or p[4:5] in (["skipped:"], ["busy:"])
 
 
 def _min_desde(enviado: str, today: datetime.datetime) -> float:
@@ -1445,6 +1463,9 @@ def diagnostico(root: str, today: datetime.datetime | None = None,
 def check(root: str, max_hours: float, today: datetime.datetime | None = None) -> list[str]:
     today = today or datetime.datetime.now().astimezone()
     flags = []
+    with contextlib.suppress(Exception):  # DESPERTAR-PENDIENTE: best-effort, nunca rompe el check
+        import despertar
+        despertar.retomar_pendientes(root)
     for pm in mailboxes(root):
         seen = set()
         for m in messages(root, pm):
@@ -1508,7 +1529,8 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--sin-barrido", action="store_true",
                    help="no dispara el barrido (lo usa `barrido.py`)")
     h = sub.add_parser("hook", help="for a harness hook: prints `pending`, never fails")
-    h.add_argument("root")
+    h.add_argument("root", nargs="?", default=None,
+                   help="carpeta de buzones; sin ella se resuelve desde el cwd")
     g = sub.add_parser("registrar", help="da de alta la sesion de este buzon en su harness")
     g.add_argument("root")
     g.add_argument("buzon")
@@ -1578,12 +1600,17 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{plain(args.buzon)}: {entry['harness']} {entry['id']}")
         else:
             try:
-                json.load(sys.stdin)
+                evento = json.load(sys.stdin)
             except ValueError:
-                pass
+                evento = None
             try:
-                buzon = buzon_propio(args.root)  # hook del harness: solo la variable de entorno
-                out = pending(mailbox_arg(args.root), buzon) if buzon else ""
+                if args.root is None:  # IDENTIDAD-POR-REGISTRO: misma primitiva que `relay quien`
+                    sid = evento.get("session_id") if isinstance(evento, dict) else None
+                    root, buzon = identidad(os.getcwd(), sid if isinstance(sid, str) else None)
+                    out = pending(root, buzon) if buzon else ""
+                else:
+                    buzon = buzon_propio(args.root)  # hook del harness: solo la variable de entorno
+                    out = pending(mailbox_arg(args.root), buzon) if buzon else ""
             except Exception as e:  # a hook must never block the session
                 out = f"[inbox] error: {e}"
             if out:
