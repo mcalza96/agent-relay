@@ -29,6 +29,8 @@ import gate_cola  # noqa: E402
 import _junit_falso  # noqa: E402
 from dw import entrega as dw_entrega  # noqa: E402
 from dw import gate as dw_gate  # noqa: E402
+from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 CANDADO_GLOBAL = True  # AST de scripts/dw
 
@@ -199,6 +201,8 @@ class WorkerTest(unittest.TestCase):
             self.assertEqual(gate_cola._ejecutar_entrega(self._pedido("entrega")), ("ok", ""))
         registro.assert_called_once()
 
+    @integracion
+    @lento("git real: el worker de registro llama a dw.nucleo._ancestor (git merge-base)")
     def test_registro_del_worker_corre_seleccion_aunque_difiera_un_modulo(self):
         # SUITE-AL-MERGEAR: el registro pasa por `_gate_registro` (selección de
         # la entrega sobre el head exacto); la completa la corre mergear.
