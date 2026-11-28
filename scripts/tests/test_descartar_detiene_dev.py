@@ -120,6 +120,13 @@ class DescartarDetieneTest(unittest.TestCase):
     def recibo(self):
         return dw_nucleo.receipt(self.root, self.ID)
 
+    def mover_head(self):
+        # M-1036: deja el recibo `delivered` pero con el HEAD del worktree movido,
+        # caso en el que MOTOR-IDLE-POR-RECIBO no aplica (el dev siguió trabajando).
+        (Path(self.workdir) / "avance.txt").write_text("sigue trabajando\n")
+        _git(self.workdir, "add", "avance.txt")
+        _git(self.workdir, "commit", "-qm", "avance")
+
     def _descartar(self, detener):
         return dw_cierre.descartar(self.root, self.ID, "ya no va", "db", detener=detener)
 
@@ -133,6 +140,7 @@ class DescartarDetieneTest(unittest.TestCase):
         self.assertEqual((guardado["status"], guardado["motivo"]), ("descartado", "ya no va"))
 
     def test_sin_detener_sigue_rechazando_no_idle(self):
+        self.mover_head()
         with self.assertRaisesRegex(ValueError, "terminada/idle"):
             self._descartar(False)
         self.assertEqual(self.interrupciones, [])
