@@ -15,6 +15,8 @@ perezoso, el mismo patron que `_filas_status` usa con `cierre_auto`.
 """
 from __future__ import annotations
 
+import datetime
+import fnmatch
 import glob
 import json
 import os
@@ -29,6 +31,142 @@ from dw.congela import _congelado
 DEP_RE = re.compile(r"\b[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+\b")  # IDs en Depends on
 DEP_CAMPO_RE = re.compile(r"\bdepende\s*:\s*(.+)", re.IGNORECASE)  # `depende: T1, T2`
 NO_LANZAR_RE = re.compile(r"\b(?:no|sin)\s+lanzar\b|\bno\s+se\s+lanza\b", re.IGNORECASE)
+
+# HITOS-DECLARADOS: campos nuevos en la celda de `depende:`, separados por `;`.
+ESPERA_RE = re.compile(r"(?:^|;)\s*espera\s*:\s*([^;]*)", re.IGNORECASE)
+AVISAR_RE = re.compile(r"(?:^|;)\s*al-cumplirse\s*:\s*(avisar:[A-Za-z0-9_-]+)\b", re.IGNORECASE)
+COND_RE = {
+    "merge": re.compile(r"merge:#(\d+)\Z", re.IGNORECASE),
+    "decision": re.compile(r"decision:([A-Za-z0-9][\w-]*)\Z", re.IGNORECASE),
+    "linea-verde": re.compile(r"linea-verde:([A-Za-z0-9][\w-]*)\Z", re.IGNORECASE),
+    "hora": re.compile(r"hora:((?:[01]\d|2[0-3]):[0-5]\d)\Z", re.IGNORECASE),
+    "cerrados": re.compile(r"cerrados:([A-Za-z0-9_*?\[\]-]+)\Z", re.IGNORECASE),
+}
+_DECISION_TOMADA_RE = re.compile(
+    r"estado\s*:\s*(?:cumplida|vigente|tomada)\b|in force|OK del dueño|\[decisión-dueño\]",
+    re.IGNORECASE)
+
+
+def _campo(celdas: list[str], rx) -> str:
+    m = rx.search(celdas[2] if len(celdas) > 2 else "")
+    return m.group(1).strip() if m else ""
+
+
+def _sin_campos(texto: str) -> str:
+    """Saca los campos nuevos: `depende:` sigue leyendo solo dependencias."""
+    return re.sub(r"(?:^|;)\s*(?:espera|al-cumplirse)\s*:\s*[^;]*", "", texto or "")
+
+
+def _hora_local() -> str:
+    return datetime.datetime.now().astimezone().strftime("%H:%M")
+
+
+def _linea_roja(gestion: str, linea: str):
+    """La consulta de LINEA-ROJA-BLOQUEA; si no existe, la del gate sobre el head."""
+    try:
+        from linea_roja import linea_roja  # ticket hermano, cuando ya esté
+        return linea_roja(gestion, linea)
+    except (ImportError, AttributeError):
+        pass
+    import proyectos
+    from dw.repite import rojo_en_arbol
+    repo = next((e["repo"] for e in proyectos.leer().values()
+                 if os.path.realpath(e.get("gestion", "")) == os.path.realpath(gestion)), None)
+    if not repo:
+        return None
+    try:
+        r = subprocess.run(["git", "-C", repo, "rev-parse", "--verify",
+                            f"refs/heads/pm/{linea}^{{tree}}"],
+                           capture_output=True, text=True, timeout=20)
+        return rojo_en_arbol(repo, r.stdout.strip()) if r.returncode == 0 else None
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def _decision_tomada(gestion: str, id: str) -> bool:
+    """Decisión tomada en `decisiones/` o directiva en `focus/` que la cite."""
+    for base in ("decisiones", "focus"):
+        for ruta in glob.glob(os.path.join(gestion, base, "**", "*.md"), recursive=True):
+            try:
+                with open(ruta, encoding="utf-8") as f:
+                    texto = f.read()
+            except OSError:
+                continue
+            if (id in os.path.basename(ruta) or re.search(rf"\b{re.escape(id)}\b", texto)) \
+                    and _DECISION_TOMADA_RE.search(texto):
+                return True
+    return False
+
+
+def _estado_cond(gestion: str, cond: str, por_ticket: dict, cerrados: set,
+                 root: str) -> bool | None:
+    """True cumplida, False pendiente, None inválida (fail-closed)."""
+    for nombre, rx in COND_RE.items():
+        m = rx.fullmatch(cond)
+        if not m:
+            continue
+        valor = m.group(1)
+        if nombre == "merge":
+            from al_dueno import prs_mergeadas  # perezoso: el root es del buzón
+            return int(valor) in prs_mergeadas(root)
+        if nombre == "decision":
+            return _decision_tomada(gestion, valor)
+        if nombre == "linea-verde":
+            return _linea_roja(gestion, valor) is None
+        if nombre == "hora":
+            return _hora_local() >= valor
+        from archivar import _tickets_de_status
+        afectados = {t for t in set(por_ticket) | _tickets_de_status(gestion)[0]
+                     if fnmatch.fnmatchcase(t, valor)}
+        return bool(afectados) and afectados <= cerrados
+    return None
+
+
+def _hitos(gestion: str, celdas: list[str], por_ticket: dict, cerrados: set,
+           root: str) -> tuple[list[str], list[str], str]:
+    """(pendientes, cumplidas, avisar), en el único punto donde se evalúa `depende:`."""
+    pendientes, cumplidas = [], []
+    for cond in _campo(celdas, ESPERA_RE).split(","):
+        cond = cond.strip()
+        if not cond:
+            continue
+        ok = _estado_cond(gestion, cond, por_ticket, cerrados, root)
+        if ok is None:
+            pendientes.append(f"espera: condición inválida {cond}")
+        elif ok:
+            cumplidas.append(cond)
+        else:
+            pendientes.append(f"espera: {cond}")
+    return pendientes, cumplidas, _campo(celdas, AVISAR_RE)
+
+
+def _avisar_cumplidas(root: str, fila: dict, enviar=None) -> bool:
+    """Un [encargo] por ticket y condición: la marca durable evita el doble aviso."""
+    cumplidas, avisar = fila.get("cumplidas") or [], fila.get("avisar")
+    if not cumplidas or not avisar:
+        return False
+    import inbox  # perezoso: inbox importa lanzables
+    from dw.nucleo import LANZAR_DIR  # único literal del directorio de cola
+    enviar = enviar or inbox.send
+    ruta = os.path.join(root, LANZAR_DIR, "hitos-avisados.json")
+    with inbox.launch_lock(root):
+        try:
+            with open(ruta, encoding="utf-8") as f:
+                marcas = set(json.load(f))  # dict: la cola glob *.json y espera objetos
+        except (OSError, ValueError):
+            marcas = set()
+        claves = [f"{fila['ticket']}:{c}" for c in cumplidas]
+        if all(c in marcas for c in claves):
+            return False
+        enviar(root, avisar.removeprefix("avisar:"), "lanzador",
+               f"[encargo] {fila['ticket']}: hitos cumplidos ({', '.join(cumplidas)})")
+        marcas.update(claves)
+        os.makedirs(os.path.dirname(ruta), exist_ok=True)
+        with open(ruta + ".tmp", "w", encoding="utf-8") as f:
+            json.dump({c: True for c in sorted(marcas)}, f)
+        os.replace(ruta + ".tmp", ruta)
+    return True
+
 
 def _archivos_ticket(gestion: str, ticket: str) -> tuple[bool, set[str]]:
     """(encontrado, rutas en backticks de la seccion Files del ticket).
@@ -172,7 +310,7 @@ def _deps_fila(celdas: list[str], ticket: str) -> list[str]:
     (`DEP_RE`) para no romper las filas que aun no se migran. Una dependencia
     esta abierta mientras su fila no este `closed` (lo decide quien llama).
     """
-    texto = celdas[2] if len(celdas) > 2 else ""
+    texto = _sin_campos(celdas[2] if len(celdas) > 2 else "")
     m = DEP_CAMPO_RE.search(texto)
     if not m:
         return sorted({d for d in DEP_RE.findall(texto) if d != ticket})
@@ -253,6 +391,7 @@ def _evaluar_con_indice(gestion: str, indice) -> list[dict]:
         pm = _pm_de_lane(celdas[1] if len(celdas) > 1 else "", pms)
         linea = next((n for n, d in sorted(duenos.items()) if d == pm), None)
         motivo = None
+        pendientes, cumplidas, aviso = [], [], None
         if NO_LANZAR_RE.search(" ".join(celdas)):
             motivo = "marca «NO lanzar»"
         else:
@@ -269,12 +408,16 @@ def _evaluar_con_indice(gestion: str, indice) -> list[dict]:
                 # línea abierta no lo vuelve lanzable aquí.
                 cerradas_aqui = cerrados | integrados.get(linea, set())
                 deps = [d for d in _deps_fila(celdas, t) + dep_parte if d not in cerradas_aqui]
+                pendientes, cumplidas, aviso = _hitos(
+                    gestion, celdas, por_ticket, cerradas_aqui, root)
                 rechazo = _congelado(gestion, archivos, t)
                 choque = sorted(archivos & set(solape))
                 if siguiente and not anterior:
                     motivo = "parte anterior sin integrar: " + siguiente
                 elif deps:
                     motivo = "dependencia abierta: " + ", ".join(deps)
+                elif pendientes:
+                    motivo = pendientes[0]
                 elif rechazo:
                     motivo = rechazo
                 elif choque:
@@ -300,12 +443,17 @@ def _evaluar_con_indice(gestion: str, indice) -> list[dict]:
                     motivo = "sin archivos declarados"
         resultado.append({"ticket": t, "pm": pm, "files": sorted(archivos),
                           "motivo": motivo, "linea": linea,
+                          "avisar": aviso if motivo is None else None,
+                          "cumplidas": cumplidas if motivo is None else [],
                           "alertas": _alertas_margen(repo, topes, archivos)})
     return resultado
 
 
-def lanzables(gestion: str) -> list[dict]:
-    """Única lista: evalúa sin cupo y aplica el cupo como último filtro."""
+def lanzables(gestion: str, *, avisar: bool = False) -> list[dict]:
+    """Única lista: evalúa sin cupo y aplica el cupo como último filtro.
+
+    `avisar=True` lo pide el lanzador: avisa los hitos cumplidos al encolar.
+    """
     from wake_nucleo import MAX_GLOBAL, puede_lanzar  # perezoso: el tope vive en el núcleo
     puede, razon = puede_lanzar(gestion, tope=MAX_GLOBAL)
     motivo = None if puede else ("sin cupo" if razon.startswith("sin cupo") else razon)
@@ -314,6 +462,13 @@ def lanzables(gestion: str) -> list[dict]:
         for fila in resultado:
             if fila["motivo"] is None:
                 fila["motivo"] = motivo
+                fila["avisar"], fila["cumplidas"] = None, []
+    if avisar:  # el lanzador: aviso durable una sola vez por ticket y condición
+        for fila in resultado:
+            try:
+                _avisar_cumplidas(os.path.join(gestion, "inbox"), fila)
+            except Exception:
+                pass
     return resultado
 
 
