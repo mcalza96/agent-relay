@@ -15,6 +15,7 @@ HERE = Path(__file__).resolve().parent
 RAIZ = HERE.parents[1]
 sys.path.insert(0, str(RAIZ / "scripts"))
 
+import arbol_real  # noqa: E402
 import frontera  # noqa: E402
 import harness as puerto  # noqa: E402
 import install  # noqa: E402
@@ -58,7 +59,7 @@ class AdapterMinimoTest(unittest.TestCase):
             self.assertNotIn("minimo", Path(install.__file__).read_text(encoding="utf-8"))
 
     def test_lib_no_nombra_harness(self):
-        marcadas = sorted(v for v in frontera.violaciones(RAIZ)
+        marcadas = sorted(v for v in arbol_real.violaciones_reales()
                           if v[0] == "R2" and v[1].startswith("adapters/lib/"))
         self.assertEqual(marcadas, [], f"adapters/lib nombra un harness: {marcadas}")
 
