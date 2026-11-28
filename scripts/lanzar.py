@@ -352,7 +352,7 @@ def _has_close_block(text: str, pm: str) -> bool:
 def _close_block(pm: str, root: str, ticket: str, project: str | None = None) -> str:
     # Punto único: relay construye la invocación (mismo argv que el JS vía relayCmdPara)
     return (
-        f'\n\n5. Tell the PM: `{relay.cita_para(project or root, "inbox", "send", "--to", pm, "--from", f"dev-{ticket}", root, f"[aviso] {ticket} reported: <report path>")}`.\n'
+        f'\n\n5. Tell the PM: `{relay.cita_para(project or root, "inbox", "send", "--to", pm, "--from", f"dev-{ticket}", root, f"[listo] {ticket} reported: <report path>")}`.\n'
     )
 
 

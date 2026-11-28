@@ -24,11 +24,16 @@ def leer(repo: str) -> set[str]:
     return set((ret.stdout or "").split()) if ret.returncode == 0 else set()
 
 
+def repo_de(gr: str) -> str | None:
+    """Repo de la aplicación de esta gestión; misma resolución para todas las fuentes."""
+    real = os.path.realpath(gmod.raiz_gestion(gr))
+    return next((e["repo"] for e in proyectos.lista() if e.get("gestion")
+                 and os.path.realpath(e["gestion"]) == real and e.get("repo")), None)
+
+
 def cerrado(ticket: str, gr: str, ambito=None) -> bool:
     """`ambito` es el `_Ascendientes` activo de status: una lectura por repo y pasada."""
-    real = os.path.realpath(gmod.raiz_gestion(gr))
-    repo = next((e["repo"] for e in proyectos.lista() if e.get("gestion")
-                 and os.path.realpath(e["gestion"]) == real and e.get("repo")), None)
+    repo = repo_de(gr)
     if repo is None:
         return False
     if ambito is None:

@@ -250,38 +250,55 @@ def _latencias_buzon(mensajes, fmt: str) -> list[float]:
     return out
 
 
-def observa_ack(gestion: str) -> dict:
-    """Latencia de envío a ack por buzón (buzón vivo + archivo).
+def lee_buzon(gestion: str, buzon: str) -> list:
+    """Mensajes de un buzón: el vivo + `inbox/archivo/<buzón>-AAAA-MM.md`.
 
-    Reutiliza `inbox.parse` y `ARCHIVED` (punto único del formato del
-    buzón). Sin buzones = {} (el mecanismo sale ciego en `observa`).
+    Punto único del recorrido (MEDIR-BUZON): lo usan `observa_ack` y `medir`.
+    Reutiliza `inbox.parse` y `ARCHIVED`, así que no hay segundo lector ni
+    segundo formato. Solo lee: ni crea ni toca archivos.
     """
     import inbox as inbox_mod
     raiz = os.path.join(gestion, "inbox")
-    if not os.path.isdir(raiz):
-        return {}
-    grupos: dict[str, list] = {}
-    for pm in inbox_mod.mailboxes(raiz):
-        grupos.setdefault(pm, []).extend(
-            inbox_mod.messages(raiz, pm))
+    mensajes = list(inbox_mod.messages(raiz, buzon))
     try:
         archivados = glob.glob(os.path.join(raiz, "archivo", "*.md"))
     except OSError:
         archivados = []
     for path in sorted(archivados):
         m = inbox_mod.ARCHIVED.match(os.path.basename(path))
-        if not m:
+        if not m or m.group("pm") != buzon:
             continue
         try:
             with open(path, encoding="utf-8") as f:
                 texto = f.read()
         except OSError:
             continue
-        grupos.setdefault(m.group("pm"), []).extend(
-            inbox_mod.parse(texto))
+        mensajes.extend(inbox_mod.parse(texto))
+    return mensajes
+
+
+def observa_ack(gestion: str) -> dict:
+    """Latencia de envío a ack por buzón (buzón vivo + archivo).
+
+    Reutiliza `lee_buzon` (punto único del recorrido) y `inbox.FMT`. Sin
+    buzones = {} (el mecanismo sale ciego en `observa`).
+    """
+    import inbox as inbox_mod
+    raiz = os.path.join(gestion, "inbox")
+    if not os.path.isdir(raiz):
+        return {}
+    buzzes = set(inbox_mod.mailboxes(raiz))
+    try:
+        archivados = glob.glob(os.path.join(raiz, "archivo", "*.md"))
+    except OSError:
+        archivados = []
+    for path in archivados:
+        m = inbox_mod.ARCHIVED.match(os.path.basename(path))
+        if m:
+            buzzes.add(m.group("pm"))
     out = {}
-    for buzon in sorted(grupos):
-        lats = sorted(_latencias_buzon(grupos[buzon], inbox_mod.FMT))
+    for buzon in sorted(buzzes):
+        lats = sorted(_latencias_buzon(lee_buzon(gestion, buzon), inbox_mod.FMT))
         if lats:
             out[buzon] = {"n": len(lats),
                           "mediana_s": statistics.median(lats),

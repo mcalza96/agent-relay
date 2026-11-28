@@ -86,7 +86,8 @@ class MotorAvanzarTest(unittest.TestCase):
         self._enciende()
         self._recibo()
         with self._integrar_doble() as integra, \
-                patch("dw.motor_integrar._espera", return_value=False):
+                patch("dw.motor_integrar._espera", return_value=False), \
+                patch("dw.motor_registrar.aplica", return_value=False):
             self.motor.avanzar(self.root)
             self.assertFalse(self.motor.avanzar(self.root))
         self.assertEqual(integra.call_count, 1)

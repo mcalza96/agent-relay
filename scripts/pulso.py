@@ -11,6 +11,7 @@ import subprocess
 import cola_tickets
 import costo_fondo
 import firmas
+import pulso_roles
 import registros
 import umbrales
 from dw import contrato
@@ -324,6 +325,7 @@ class Pulso:
         self._por_lanzar: list = []
         self._lanzamientos: dict = {}
         self._rutas_estado: list[list[str]] = []
+        self._sesiones_roles = None
     # --- ingesta ---
     def _agregar(self, fuente: str, ev: dict) -> None:
         t = ev.get("t")
@@ -598,18 +600,15 @@ class Pulso:
                         and fraccion > umbrales.pulso_tope_fraccion)
             durs = [float(ev.get("duracion_ms", 0) or 0) for _, ev in uno]
             nivel = "malo" if excedido else umbrales.nivel("atraso", razon)
+            omitidas = (sum(costo_fondo._n(ev) for _, ev in uno
+                            if str(ev.get("resultado", "")).startswith("omitido")) if uno else None)
             salida.append({
-                "reloj": PULSO_RELOJ if clave == PULSO_RELOJ
-                         else clave.removesuffix("_intervalo_s"),
+                "reloj": PULSO_RELOJ if clave == PULSO_RELOJ else clave.removesuffix("_intervalo_s"),
                 "clave": clave, "tarea": tarea, "cada": periodo,
                 "ultima": ultima, "atraso": atraso, "nivel": nivel,
                 "corridas": sum(costo_fondo._n(ev) for _, ev in uno) if uno else None,
-                "p50": _p50(durs), "p90": _p90(durs),
-                "omitidas": sum(costo_fondo._n(ev) for _, ev in uno
-                                if str(ev.get("resultado", "")).startswith("omitido"))
-                             if uno else None,
-                "cpu_ms": round(cpu_hoy, 3), "fraccion": fraccion,
-                "excedido": excedido})
+                "p50": _p50(durs), "p90": _p90(durs), "omitidas": omitidas,
+                "cpu_ms": round(cpu_hoy, 3), "fraccion": fraccion, "excedido": excedido})
         return salida
     def foto(self) -> dict:
         self._actualizar_estado()
@@ -639,6 +638,10 @@ class Pulso:
         self._aprobaciones.extend(
             (ev["t"], ev) for ev in lec_ap.eventos if ev["t"] is not None)
         self._derivar()
+        carga = self._carga()   # única evaluación de lanzables por pasada
+        self._sesiones_roles = pulso_roles.sesiones(
+            self.gestion, self.ahora_ts, listos=carga["gates"]["tickets"].get("listos") or 0,
+            mensajes={nombre: msgs for nombre, (_, msgs) in self._buzones.items()})
         cob = self._cobertura_final()
         return {
             "esquema": 1,
@@ -647,9 +650,13 @@ class Pulso:
                 "1h": self._ventana(self.un_hora_ts, self.ahora_ts, cob),
                 "hoy": self._ventana(self.hoy_ts, self.ahora_ts, cob),
             },
-            "ahora": {"carga": self._carga(), "atascos": self._atascos},
+            "ahora": {"carga": carga, "atascos": self._atascos},
             "cobertura": cob,
         }
+    def sesiones_roles(self) -> dict:
+        """Estado PO/PM del muestreo: el panel pinta, nunca consulta el puerto."""
+        return self._sesiones_roles if self._sesiones_roles is not None else pulso_roles.VACIO
+
     def tokens(self) -> dict:
         """Tokens de devs (metricas) y de PO/PM (tokens.jsonl), sin abrir archivos."""
         devs: dict = {}
@@ -939,31 +946,27 @@ class Pulso:
                for k in f.crudos if k.startswith("cpu:")}
         return {
             "flujo": {
-                "entregas": sum(1 for _ in g.vals("entregas", desde, hasta)),
-                "merges": self._merges(desde, hasta),
+                "entregas": sum(1 for _ in g.vals("entregas", desde, hasta)), "merges": self._merges(desde, hasta),
                 "devoluciones": {"total": sum(1 for _ in g.vals("devoluciones", desde, hasta)),
-                    "por_causa": {c: sum(1 for _ in g.vals("devol:" + c, desde, hasta))
-                                  for c in CAUSAS}},
+                                 "por_causa": {c: sum(1 for _ in g.vals("devol:" + c, desde, hasta)) for c in CAUSAS}},
                 "primera_pasada": {"n": len(primera), "ok": sum(primera),
-                    "tasa": round(sum(primera) / len(primera), 3) if primera else None}},
+                                   "tasa": round(sum(primera) / len(primera), 3) if primera else None}},
             "gate": {
                 "espera": {"p50": _p50(espera), "p90": _p90(espera)},
                 "duracion": {"p50": _p50(duracion), "p90": _p90(duracion)},
-                "rojos": sum(1 for _ in g.vals("rojos", desde, hasta)),
-                "flaky": sum(1 for d in arboles.values() if d["rojo"] and d["verde"]),
+                "rojos": sum(1 for _ in g.vals("rojos", desde, hasta)), "flaky": sum(1 for d in arboles.values() if d["rojo"] and d["verde"]),
                 "incremental": sum(1 for _ in g.vals("gate:incremental", desde, hasta)),
                 "completa": sum(1 for _ in g.vals("gate:completa", desde, hasta)),
                 "cache": sum(1 for _ in g.vals("gate:cache", desde, hasta))},
             "fondo": {
-                "despertares": {"total": sum(1 for _ in w.vals("despertares", desde, hasta))
-                    if cubre_wakes else None, "por_buzon": por_buzon if cubre_wakes else {},
-                    "cubierto": cubre_wakes, "registro": None if cubre_wakes else "wakes"},
-                "ticks_omitidos": {"total": sum(1 for _ in self.series["ticks"].vals(
-                    "ticks", desde, hasta)) if cubre_ticks else None,
-                    "cubierto": cubre_ticks, "registro": None if cubre_ticks else "ticks"},
+                "despertares": {"total": sum(1 for _ in w.vals("despertares", desde, hasta)) if cubre_wakes else None,
+                                "por_buzon": por_buzon if cubre_wakes else {},
+                                "cubierto": cubre_wakes, "registro": None if cubre_wakes else "wakes"},
+                "ticks_omitidos": {"total": sum(1 for _ in self.series["ticks"].vals("ticks", desde, hasta)) if cubre_ticks else None,
+                                   "cubierto": cubre_ticks, "registro": None if cubre_ticks else "ticks"},
                 "cpu": {"total": round(sum(cpu.values()), 3) if cubre_cpu else None,
-                    "por_tarea": cpu if cubre_cpu else {}, "cubierto": cubre_cpu,
-                    "registro": None if cubre_cpu else "costo-fondo"}},
+                        "por_tarea": cpu if cubre_cpu else {}, "cubierto": cubre_cpu,
+                        "registro": None if cubre_cpu else "costo-fondo"}},
             "devs": {"sesiones": sum(1 for _ in m.vals("sesion", desde, hasta)),
                 "duracion": {"p50": _p50(m.vals("sesion_dur", desde, hasta)),
                              "p90": _p90(m.vals("sesion_dur", desde, hasta))},

@@ -42,7 +42,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import cierre_auto, cierra_trailer  # noqa: E401,E402
+import cierre_auto, cierre_pr, cierra_trailer  # noqa: E401,E402
 import gestion as gmod  # noqa: E402
 from dw.entrega import _EXCEPCION_RE  # noqa: E402 (un solo regex: no se copia)
 
@@ -133,6 +133,7 @@ class _Ascendientes:
 
 
 _ASCENDIENTES = ContextVar("status_ascendientes", default=None)
+con_forja = cierre_pr.con_forja  # el adapter inyecta el puerto sin nombrarlo aquí
 
 
 @contextmanager
@@ -392,6 +393,8 @@ def estado_derivado(ticket: str, gr: str, root: str | None = None, indice=None,
         if puesto and len(entregas) >= (len(declaradas) or 1):
             return "closed"
     if cierra_trailer.cerrado(ticket, gr, _ASCENDIENTES.get()):
+        return "closed"
+    if cierre_pr.cerrado(ticket, gr, _ASCENDIENTES.get()):
         return "closed"
     # Gracia de migración: sin ningún recibo ni pedido vivo, un `closed` o
     # `reported` escrito no se deshace (sus recibos pudieron archivarse).
@@ -699,7 +702,10 @@ def _diferencias(gr: str, root: str) -> list[tuple[str, str, list[str], str, str
                 derivado = estado_derivado(ticket, gr, root, indice, celda=celdas[3])
                 if derivado == escrito:
                     continue
-                diff.append((ruta, ticket, celdas, derivado, MOTIVOS[derivado]))
+                motivo = MOTIVOS[derivado]
+                if derivado == "closed":
+                    motivo = cierre_pr.razon(ticket, gr, _ASCENDIENTES.get()) or motivo
+                diff.append((ruta, ticket, celdas, derivado, motivo))
         return diff
 
 

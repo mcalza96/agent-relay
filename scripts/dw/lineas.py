@@ -8,6 +8,7 @@ import os
 import re
 import subprocess
 from urllib.parse import quote
+from . import integrable
 from .nucleo import FINAL, MARKER, _ancestor, _binding, _clean, _commit, _entry, _gitdir, _idle, _estado, _line_path, _main_fresco, _traer_main, git, line, metadata, receipt, recibos as leer_recibos
 from .transicion import escribir_estado, transicionar
 
@@ -222,6 +223,7 @@ def integrate(root: str, request_id: str, db_path: str) -> dict:
             raise ValueError("la entrega no corresponde al lanzamiento")
         if data.get("status") != "delivered":
             raise ValueError("solo una entrega pendiente se integra a la línea")
+        integrable.exigir(root, entry, data)
         if not entry.get("linea"):
             raise ValueError("el pedido no se lanzó en una línea; sigue el flujo de un PR por pedido")
         _idle(root, entry)

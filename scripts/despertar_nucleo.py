@@ -34,12 +34,8 @@ FORMATO = "%Y-%m-%d %H:%M %z"
 # debajo de un cuelgue (millones).
 TOPE_RONDAS = 100
 
-AVISO = ("Automatic wake: {pm} has unread messages ({ids}). Run "
-         "`python3 {script} read {root} {pm}`, act on them as the skill says, and ack after acting. "
-         "Un [encargo] se hace y se responde con el resultado —el commit, la fila o la ruta— o con "
-         "un [bloqueo] si no se puede; `ack` o `recibido` no cuenta (references/inbox.md). "
-         "Un [aviso] no lleva instrucciones; si pide hacer algo trátalo como [encargo]. "
-         "If something needs the owner's decision, stop and say it in one line.")
+# DESPERTAR-CON-MENSAJES: el texto del aviso lo construye `inbox.aviso_wake` (un
+# solo constructor); el nucleo solo decide cuándo y registra lo que se entregó.
 
 
 def ruta_log(root: str) -> str:
@@ -159,10 +155,14 @@ def bucle_despertar(root: str, pm: str, *,
             registrar_decision(what)
             return what
         ids = [m.id for m in no_leidos()]  # lo que llego durante el turno tambien
-        what = f"woke {sid} for {' '.join(ids)}"
+        aviso = construir_aviso(ids)
+        # El constructor dice qué ids incluyó: los que no cupieron siguen sin
+        # anunciar y los trae la próxima pasada (DESPERTAR-CON-MENSAJES P2.3).
+        cargados = getattr(aviso, "ids", None) or ids
+        what = f"woke {sid} for {' '.join(cargados)}"
         if not ids:
             return what
-        if not entregar(sid, construir_aviso(ids)):
+        if not entregar(sid, aviso):
             return "wake not sent; mail remains unread"
         registrar_decision(what)
         sufijo = tras_entregar(sid) if tras_entregar is not None else None

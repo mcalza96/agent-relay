@@ -366,6 +366,100 @@ def _ids_anunciados_barato(root: str, buzon: str, sid: str) -> set[str]:
     return ids
 
 
+# DESPERTAR-CON-MENSAJES: único constructor del aviso. Vive aquí (y `inbox`
+# lo reexporta) para no subir el tope R5 congelado de `inbox.py` en frontera.txt.
+class AvisoWake(str):
+    """Texto del aviso + ids que cargó: la línea `woke` nombra solo ésos."""
+    def __new__(cls, texto, ids):
+        obj = super().__new__(cls, texto)
+        obj.ids = tuple(ids)
+        return obj
+
+
+REGLAS_AVISO = (
+    "Un [encargo] se hace y se responde con el resultado —el commit, la fila o la ruta— o con "
+    "un [bloqueo] si no se puede; `ack` o `recibido` no cuenta (references/inbox.md). "
+    "Un [aviso] no lleva instrucciones; si pide hacer algo trátalo como [encargo]. "
+    "If something needs the owner's decision, stop and say it in one line."
+)
+
+
+def texto_pending(root, buzon, sesion=None):
+    """Línea del hook: `read` solo para lo no entregado; lo ya anunciado pide `ack`."""
+    if buzon not in inbox.mailboxes(root): return ""
+    unread = [m for m in inbox.messages(root, buzon) if m.unread]
+    if not unread: return ""
+    sid = sesion or inbox._sesion_registrada(root, buzon)
+    anunciados = nucleo.ids_anunciados(root, buzon, sid) if sid else set()
+    nuevos, ya = [], []
+    for m in unread:
+        (ya if m.id in anunciados else nuevos).append(m)
+    partes = []
+    if nuevos:
+        aviso = next((a for a in (inbox.aviso_no_respuesta(root, m.sender) for m in nuevos) if a), "")
+        partes.append(f"[inbox] {buzon}: {len(nuevos)} sin leer "
+                      f"({', '.join(m.id for m in nuevos)}), el más antiguo {nuevos[0].sent}. "
+                      f"Léelos antes que nada: inbox.py read {root} {buzon}{aviso}")
+    if ya:
+        partes.append(f"[inbox] {buzon}: ya en tu historial: "
+                      f"{', '.join(m.id for m in ya)}; `ack` tras actuar")
+    return "\n".join(partes)
+
+
+def _paso_tope(root: str, pm: str, noleidos) -> bool:
+    """M-598: algun no leido supera el tope de reenvios sin ack."""
+    return any(n > umbrales.leer(root)["dp_tope_reenvios"] for n in
+               inbox._conteo_wakes(root, pm, [m.id for m in noleidos]).values())
+
+
+def aviso_wake(root: str, pm: str, sid: str | None) -> AvisoWake:
+    """Trae el texto de los no leídos no anunciados, del más antiguo al más nuevo.
+
+    Hasta `dp_aviso_max_mensajes` o `dp_aviso_max_chars`; los que quedan se nombran
+    con su id y el `read`. Lo ya anunciado sin ack solo se nombra. La instrucción
+    ASISTENTE-DUENO va antes; pasado el tope M-598 va solo el resumen.
+    """
+    todos = [m for m in inbox.messages(root, pm) if m.unread]
+    script = os.path.abspath(inbox.__file__)
+    if _paso_tope(root, pm, todos):
+        return AvisoWake(inbox.resumen_wake(root, pm) or f"{pm}: tienes pendientes, haz ack",
+                         [m.id for m in todos])
+    u = umbrales.leer(root)
+    tope_n, tope_chars = int(u["dp_aviso_max_mensajes"]), int(u["dp_aviso_max_chars"])
+    anunciados = nucleo.ids_anunciados(root, pm, sid) if sid else set()
+    nuevos = [m for m in todos if m.id not in anunciados]
+    viejos = [m for m in todos if m.id in anunciados]
+    cargados: list[tuple[str, str]] = []
+    quedan: list[str] = []
+    chars = 0
+    for i, m in enumerate(nuevos):
+        linea = inbox._linea_mensaje(m, root)
+        if cargados and (len(cargados) >= tope_n or chars + len(linea) + 1 > tope_chars):
+            quedan = [x.id for x in nuevos[i:]]
+            break
+        if chars + len(linea) + 1 > tope_chars:
+            hueco = max(tope_chars - chars - 1, 0)
+            cargados.append((m.id, linea[:hueco] + "… (completo con `read`)"))
+            quedan = [x.id for x in nuevos[i + 1:]]
+            break
+        cargados.append((m.id, linea))
+        chars += len(linea) + 1
+    ids = [mid for mid, _ in cargados]
+    partes = [f"{pm}: {len(ids)} mensajes; no corras `read`: están aquí."]
+    partes.extend(linea for _, linea in cargados)
+    if quedan:
+        partes.append(f"quedan {len(quedan)}: {' '.join(quedan)}; "
+                      f"para verlos corre `python3 {script} read {root} {pm}`")
+    if viejos:
+        partes.append("siguen sin ack: " + ", ".join(m.id for m in viejos))
+    if ids:
+        partes.append(f"Tras actuar: `python3 {script} ack {root} {pm} {' '.join(ids)}`")
+    partes.append(REGLAS_AVISO)
+    texto = "\n".join(partes)
+    instr = inbox.al_dueno.instruccion(root, pm, todos)
+    return AvisoWake(f"{instr}\n\n{texto}" if instr else texto, ids)
+
+
 def debe_despertar(root: str, buzon: str) -> bool:
     """Pre-chequeo barato del despertar (chokepoint FONDO-SUB10).
 
@@ -377,7 +471,8 @@ def debe_despertar(root: str, buzon: str) -> bool:
     harness, sid = resolver(root, buzon)
     if harness is None or not sid:
         return False
-    ids = [m.id for m in inbox.messages(root, buzon) if m.unread]
+    ids = [m.id for m in inbox.messages(root, buzon)
+           if m.unread and inbox.despierta(m.text)]
     if not ids:
         return False
     anunciados = _ids_anunciados_barato(root, buzon, sid)
@@ -424,7 +519,8 @@ def _despertar(root: str, buzon: str, t0: float, crear=None) -> tuple[int, str |
     # bucle diría lo mismo ("nothing new unread") tras el scan de sesiones.
     # Va tras crear el puerto para no cambiar el error "sin puerto" (lo
     # cubren test_despertar y test_despertar_puerto).
-    if not any(m.unread for m in inbox.messages(root, buzon)):
+    if not any(m.unread and inbox.despierta(m.text)
+               for m in inbox.messages(root, buzon)):
         costo_fondo.anotar("despertar", root, t0, "omitido: sin-no-leidos",
                            buzon=buzon)
         return 0, "nothing new unread"
@@ -453,10 +549,8 @@ def _despertar(root: str, buzon: str, t0: float, crear=None) -> tuple[int, str |
                 return sid
 
             def _construir(ids):
-                vista["ids"] = ids
-                base = (inbox.resumen_wake(root, buzon) or nucleo.AVISO.format(
-                    pm=buzon, ids=", ".join(ids),
-                    script=os.path.abspath(inbox.__file__), root=root))
+                base = inbox.aviso_wake(root, buzon, vista["sid"])
+                vista["ids"] = base.ids
                 ancla = _texto_ancla(proyecto)
                 vista["huella"] = None
                 if (ancla and vista["sid"]
@@ -467,7 +561,7 @@ def _despertar(root: str, buzon: str, t0: float, crear=None) -> tuple[int, str |
                     # (inicio de sesión, compactación o cambio de huella), no
                     # en cada despertar. Mismo bloque acotado que `relay ancla`.
                     bloque = relay.pendientes_bloque(proyecto, buzon, root=root)
-                    return f"{ancla}\n\n{bloque}\n\n{base}"
+                    return AvisoWake(f"{ancla}\n\n{bloque}\n\n{base}", base.ids)
                 return base
 
             # CONFIRMACION-ARRANQUE: decide por CAPACIDAD DECLARADA, no por
@@ -514,7 +608,8 @@ def _despertar(root: str, buzon: str, t0: float, crear=None) -> tuple[int, str |
 
             linea = nucleo.bucle_despertar(
                 root, buzon,
-                no_leidos=lambda: [m for m in inbox.messages(root, buzon) if m.unread],
+                no_leidos=lambda: [m for m in inbox.messages(root, buzon)
+                                   if m.unread and inbox.despierta(m.text)],
                 anunciados=lambda sid: nucleo.ids_anunciados(root, buzon, sid),
                 encontrar_sesion=_encontrar_con_sid,
                 ocupada=lambda sid: _estado(sid).get("estado") == "ocupada",

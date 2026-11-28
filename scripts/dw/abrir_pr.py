@@ -1,0 +1,76 @@
+"""MOTOR-REGISTRAR: la única primitiva que abre la PR de una línea.
+
+Empuja la rama, reutiliza la PR abierta si ya existe y, si no, la crea. No firma,
+no mergea y no cambia la base: solo deja la PR lista para que el motor la
+registre con `registro.register_pr(..., via_linea=True)`.
+"""
+from __future__ import annotations
+
+import re
+
+import pr_watch
+
+from . import lineas, nucleo
+
+_NUMERO = re.compile(r"/pull/(\d+)\s*$")
+
+
+def git(repo: str, *args: str) -> str:
+    """Único punto de los comandos git de este módulo; delega en `nucleo.git`."""
+    return nucleo.git(repo, *args)
+
+
+def _pedidos(root: str, linea: str) -> list[tuple[str, str, str]]:
+    """(pedido, ticket, commit) de los integrados vivos de la línea."""
+    return [(d.get("id") or pid, d.get("ticket") or d.get("id") or pid,
+             d.get("linea_integrada") or d.get("commit") or "")
+            for pid, d, _ in nucleo.recibos(root)
+            if d.get("linea") == linea and d.get("status") not in nucleo.FINAL
+            and d.get("linea_integrada")]
+
+
+def _registrada(root: str, linea: str, project: str):
+    """PR de la línea ya registrada en un recibo y aún abierta en GitHub."""
+    pr = lineas._pr_abierta_de_linea(root, linea)
+    if pr is None:
+        return None
+    try:
+        identidad = pr_watch.pull_identity(project, pr, require_open=True)
+    except ValueError:
+        return None
+    return pr, identidad["pr_head"]
+
+
+def _de_la_rama(project: str, branch: str):
+    """PR abierta contra main cuyo head es esta rama, aunque nadie la registró."""
+    url = git(project, "config", "--get", "remote.origin.url")
+    nombre, pulls = pr_watch._pulls(project, pr_watch._origin_name(url.strip()))
+    for pr in pulls:
+        head = pr.get("head") or {}
+        if head.get("ref") == branch:
+            return pr["number"], head["sha"]
+    return None
+
+
+def _crear(project: str, branch: str, titulo: str, cuerpo: str) -> int:
+    salida = pr_watch._gh(project, "pr", "create", "--base", "main",
+                          "--head", branch, "--title", titulo, "--body", cuerpo)
+    encontrado = _NUMERO.search(salida.strip())
+    if encontrado is None:
+        raise ValueError(f"gh no devolvió el número de la PR creada: {salida.strip()!r}")
+    return int(encontrado.group(1))
+
+
+def asegurar(root: str, linea: str) -> tuple[int, str]:
+    """(pr, sha) de la PR abierta de la línea, creándola si aún no existe."""
+    ln = nucleo.line(root, linea)
+    project, branch = ln["project"], ln["branch"]
+    sha = git(ln["directory"], "rev-parse", "HEAD")
+    git(project, "push", "origin", branch)
+    existente = _registrada(root, linea, project) or _de_la_rama(project, branch)
+    if existente is not None:
+        return existente
+    pedidos = _pedidos(root, linea)
+    titulo = ", ".join(dict.fromkeys(ticket for _id, ticket, _sha in pedidos))
+    cuerpo = "\n".join(f"- {ticket} ({pid}) {sha}" for pid, ticket, sha in pedidos)
+    return _crear(project, branch, titulo, cuerpo), sha

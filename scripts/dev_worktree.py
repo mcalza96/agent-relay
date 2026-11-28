@@ -9,6 +9,7 @@ import sys  # guarda __main__: sys.exit
 from dw import cierre as _cierre
 from dw import entrega as _entrega
 from dw import aprobaciones as _aprobaciones
+from dw import integrable as _integrable
 from dw import lineas as _lineas
 from dw import preview as _preview
 from dw import registro as _registro
@@ -26,7 +27,8 @@ import roles as _roles
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     sub = ap.add_subparsers(dest="action", required=True)
-    for action in ("entregar", "reubicar", "cerrar", "descartar", "registrar-pr", "registrar-preview", "integrar"):
+    for action in ("entregar", "reubicar", "cerrar", "descartar", "registrar-pr", "registrar-preview", "integrar",
+                   "retener", "soltar"):
         parser = sub.add_parser(action)
         parser.add_argument("root", help="directorio inbox, no su carpeta padre")
         parser.add_argument("--completo", action="store_true",
@@ -77,6 +79,9 @@ def main(argv: list[str] | None = None) -> int:
             parser.add_argument("--motivo", required=True)
             parser.add_argument("--detener", action="store_true",
                                 help="interrumpe la sesión del dev por el puerto antes de descartar")
+        elif action == "retener":
+            parser.add_argument("--motivo", required=True,
+                                help="por qué no avanza todavía el pedido")
     parser = sub.add_parser("aprobar", help="registra la firma propia sobre un HEAD exacto")
     parser.add_argument("root", help="directorio inbox, no su carpeta padre")
     parser.add_argument("--completo", action="store_true",
@@ -209,6 +214,10 @@ def main(argv: list[str] | None = None) -> int:
             result = _preview.stop_preview(args.root, args.pid, args.puerto, args.motivo, args.por)
         elif args.action == "descartar":
             result = _cierre.descartar(args.root, args.pedido, args.motivo, "", detener=args.detener)
+        elif args.action == "retener":
+            result = _integrable.retener(args.root, args.pedido, args.motivo)
+        elif args.action == "soltar":
+            result = _integrable.soltar(args.root, args.pedido)
         elif args.sin_merge:
             if not args.pedido or not args.reporte or args.integrado:
                 raise ValueError("--sin-merge exige --pedido y --reporte, y no lleva --integrado")
