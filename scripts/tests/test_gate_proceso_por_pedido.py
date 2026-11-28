@@ -197,7 +197,7 @@ class HuerfanoFinalTest(Base):
         self.assertEqual(hechos, [(pedido["id"], "interrumpido")])
         (root, quien, _origen, texto), _ = enviar.call_args
         self.assertEqual((root, quien), ("/r", "PM-x"))
-        self.assertIn(f"[aviso] gate {pedido['id']} interrumpido", texto)
+        self.assertIn(f"[encargo] gate {pedido['id']} interrumpido", texto)
         self.assertIn("worker muerto a mitad de corrida", texto)
         self.assertEqual(len(gate_cola._leer(self.gest)), 1)
 

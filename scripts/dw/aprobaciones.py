@@ -146,7 +146,7 @@ def _aviso_falta_preview(root: str, pr: int, pedidos: list) -> str | None:
     else:
         comando = (f"python3 scripts/dev_worktree.py registrar-preview {root} "
                    f"--pedido {pedidos[0]} --sin-preview")
-    texto = (f"[aviso] la firma de la PR #{pr} está completa sin UI pero no hay "
+    texto = (f"[encargo] la firma de la PR #{pr} está completa sin UI pero no hay "
              f"preview registrado: sin preview se sigue asumiendo UI y no se mergea. "
              f"Si el cambio no tiene UI, el comando es: {comando}")
     for buzon in roles.buzones_del_rol(root):

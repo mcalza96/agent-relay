@@ -144,7 +144,7 @@ class AvanzarTest(ColaBase):
             gate_cola.avanzar(self.gest)
         (root, quien, _origen, texto), _ = enviar.call_args
         self.assertEqual((root, quien), ("/r", "PM-x"))
-        self.assertIn(f"[aviso] gate {pedido['id']} rojo", texto)
+        self.assertIn(f"[encargo] gate {pedido['id']} rojo", texto)
         self.assertIn("333333333333", texto)
 
     def test_entrega_ok_despierta_al_pm(self):
@@ -156,7 +156,7 @@ class AvanzarTest(ColaBase):
             gate_cola.avanzar(self.gest)
         (root, quien, _origen, texto), _ = enviar.call_args
         self.assertEqual((root, quien), ("/r", "PM-x"))
-        self.assertIn(f"[aviso] gate {pedido['id']} ok", texto)
+        self.assertIn(f"[encargo] gate {pedido['id']} ok", texto)
         self.assertIn("integra y lanza el siguiente", texto)
 
     def test_ok_no_avisa_y_error_si(self):
@@ -174,7 +174,7 @@ class AvanzarTest(ColaBase):
              mock.patch.object(gate_cola, "_ejecutar", return_value=("ok", "")):
             gate_cola.avanzar(self.gest)
         (root, quien, _origen, texto), _ = enviar.call_args
-        self.assertIn(f"[aviso] gate {excepcion['id']} ok", texto)
+        self.assertIn(f"[encargo] gate {excepcion['id']} ok", texto)
         pedido = self.encolo("9" * 40, "registro", quien="PM-x",
                              ticket="T-9", root="/r", pr=3)
         with mock.patch.object(inbox, "send", return_value="M-1") as enviar, \
@@ -182,7 +182,7 @@ class AvanzarTest(ColaBase):
             gate_cola.avanzar(self.gest)
         (root, quien, _origen, texto), _ = enviar.call_args
         self.assertEqual((root, quien), ("/r", "PM-x"))
-        self.assertIn(f"[aviso] gate {pedido['id']} error", texto)
+        self.assertIn(f"[encargo] gate {pedido['id']} error", texto)
         merge = self.encolo("7" * 40, "merge", quien="PM-x", root="/r", pr=3)
         with mock.patch.object(inbox, "send", return_value="M-1") as enviar, \
              mock.patch.object(gate_cola, "_ejecutar", return_value=("ok", "")):

@@ -72,6 +72,7 @@ ESPERADOS = {
     "ticket_p90_s": 0, "gate_p90_s": 0, "cita_minima": 20,
     "dp_stop_min": 30, "dp_po_tecnica_min": 60, "dp_enjambre_min": 10,
     "dp_atasco_min": 15, "dp_atasco_wakes": 3, "dp_tope_reenvios": 5,
+    "dp_aviso_max_mensajes": 10, "dp_aviso_max_chars": 8000,
     "al_dueno_min": 10,
     "dp_turno_sin_tokens_s": 300,
     "po_espera_min": 10,
@@ -160,7 +161,7 @@ class UmbralesTest(unittest.TestCase):
             with open(os.path.join(gestion, "umbrales.json"), "w") as f:
                 json.dump({"dp_po_tecnica_min": 0,
                            "ocupada_frescura_s": 0}, f)
-            inbox.send(root, "PM-cc", "dev", '[aviso] hola')
+            inbox.send(root, "PM-cc", "dev", '[encargo] hola')  # DESPERTAR-CON-MENSAJES: [aviso] ya no despierta
             # El bucle ya vive en el núcleo; el driver solo aporta su puerto.
             import despertar
 
