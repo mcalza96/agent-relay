@@ -74,18 +74,21 @@ def _exigir_junit(project: str) -> None:
 
 
 def _filas_gate(project: str) -> list:
-    """Filas del proyecto en gates.jsonl; único lector (solo lectura)."""
+    """Filas del proyecto en gates.jsonl; único lector (solo lectura).
+
+    Memo por ruta con (inodo, tamaño, mtime): sin cambios no abre; con append
+    lee solo lo agregado; si se reemplaza o recorta, relee desde cero. Devuelve
+    copias: un llamador que modifica una fila no ensucia el memo.
+    """
+    import copy
     import gestion
+    import registros
     nombre = os.path.basename(os.path.abspath(project))
     raiz = gestion.raiz_gestion(project)
     ruta = os.path.join(raiz, ".sesiones", GATES)
     try:
-        with open(ruta, encoding="utf-8") as f:
-            filas = [f for f in (json.loads(l) for l in f if l.strip())
-                     if isinstance(f, dict) and f.get("proyecto") == nombre]
-        for fila in filas:
-            fila.setdefault("gestion", raiz)  # en memoria: gates.jsonl no se reescribe
-        return filas
+        return [dict(copy.deepcopy(f), gestion=raiz) for f in registros.memoria(raiz, "gates").filas_jsonl()
+                if f.get("proyecto") == nombre]
     except (OSError, ValueError):
         return []
 

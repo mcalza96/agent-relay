@@ -5,6 +5,8 @@ import json
 import os
 import xml.etree.ElementTree as ET
 
+import umbrales
+
 JUNIT_TOPE_BYTES = 20 * 1024 * 1024
 
 
@@ -140,7 +142,6 @@ def _leer_junit(temporal: str, relativo: str, project: str) -> tuple:
     El único parseo devuelve el resultado y los tiempos a la vez: el JUnit
     grande no se vuelve a abrir para tomar los tiempos (enmienda 1).
     """
-    import umbrales
     criterios = umbrales.leer(project)
     conocidos = _conocidos(temporal, project)
     resumen, aviso, corrida = _parsear(os.path.join(temporal, relativo),
@@ -174,7 +175,8 @@ def _leer_junit(temporal: str, relativo: str, project: str) -> tuple:
     return resumen, avisos
 
 
-LIBRO_AVISOS_TIEMPO = 10
+# LIBRO-GATE-INDEXADO: un solo tope (el K del ticket) para los avisos de tiempo de la fila.
+LIBRO_AVISOS_TIEMPO = umbrales.libro_gate_avisos_k
 
 
 def para_libro(avisos: list | None) -> list | None:
@@ -197,23 +199,25 @@ def para_libro(avisos: list | None) -> list | None:
 
 
 TOPE_FILA_BYTES = 64 * 1024
-_JUNIT_FUERA_DEL_LIBRO = ("nombres", "errores_mensajes")
 
 
 def fila_para_libro(fila: dict) -> dict:
     """La fila tal como se escribe en `gates.jsonl`: única puerta de tamaño del libro.
 
-    LIBRO-SIN-AVISOS-GLOBALES. Del libro solo se leen conteos y `fallos`;
-    lo demás vive en el log del gate. Sin mutar la fila del llamador:
-    - `avisos`: acotados por `para_libro`.
-    - `junit.nombres` duplica `fallos`; `junit.errores_mensajes` está en el log.
+    LIBRO-SIN-AVISOS-GLOBALES + LIBRO-GATE-INDEXADO. Del libro solo se leen
+    conteos y `fallos`; el detalle completo va aparte (`origen._separar`) o
+    vive en el log del gate. Sin mutar la fila del llamador:
+    - `avisos`: acotados por `para_libro`; `avisos_n` guarda la cantidad real.
+    - `junit`: sin las listas (`nombres` duplica `fallos`; `errores_mensajes`,
+      `lentos`, etc. van al detalle); quedan los contadores.
     """
     out = dict(fila)
     if isinstance(out.get("avisos"), list):
+        out["avisos_n"] = len(out["avisos"])
         out["avisos"] = para_libro(out["avisos"])
     junit = out.get("junit")
-    if isinstance(junit, dict) and any(k in junit for k in _JUNIT_FUERA_DEL_LIBRO):
-        out["junit"] = {k: v for k, v in junit.items() if k not in _JUNIT_FUERA_DEL_LIBRO}
+    if isinstance(junit, dict) and any(isinstance(v, list) for v in junit.values()):
+        out["junit"] = {k: v for k, v in junit.items() if not isinstance(v, list)}
     return out
 
 

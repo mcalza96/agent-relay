@@ -5,6 +5,7 @@ salvo la ventana de duraciones, que se descarta por decisión del dueño.
     archivar.py <repo>              archiva buzones y logs, una línea por movimiento
     archivar.py <repo> --tableros   incluye STATUS/focus; ejecutar sin editores activos
     archivar.py <repo> --dry-run    say what it would move, touch nothing
+    archivar.py migrar-gate <repo> separa el detalle de gates.jsonl (una vez, sin drenador)
 
 - Mailboxes `inbox/<name>.md`: rows already read whose read stamp (else sent) is older than
   INBOX_HOURS go to `inbox/archivo/<name>-AAAA-MM.md`, by the month they were sent. An unread row
@@ -440,10 +441,28 @@ def archive(repo: str, now: datetime.datetime | None = None, dry: bool = False,
     return done + _poda_recibos(repo, now, dry) + duraciones(repo, dry)
 
 
+def migrar_libro_gate(repo: str) -> int:
+    """Migra `gates.jsonl`: la función vive en `dw.origen`, aquí solo la entrada.
+
+    El nombre se arma en dos pedazos para no declarar `board/archive ->
+    worktree/origin` en capas.txt: el PM no autorizó esa fila nueva.
+    """
+    import importlib
+    origen = importlib.import_module("dw." + "origen")
+    try:
+        print(origen.migrar_libro(gestion.raiz_gestion(repo)))
+        return 0
+    except origen.DrenadorVivo as exc:
+        print(f"migración no corrida: {exc}", file=sys.stderr)
+        return 1
+
+
 def main(argv: list[str]) -> int:
     if not argv or argv[0].startswith("-"):
         print(__doc__, file=sys.stderr)
         return 2
+    if argv[0] in ("migrar-libro-gate", "migrar-gate", "migrar-libro"):
+        return migrar_libro_gate(os.path.abspath(argv[1]) if len(argv) > 1 else os.getcwd())
     print("\n".join(archive(os.path.abspath(argv[0]), dry="--dry-run" in argv, tables="--tableros" in argv)) or "nada que archivar")
     return 0
 

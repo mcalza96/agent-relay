@@ -30,7 +30,7 @@ class ParaLibroTest(unittest.TestCase):
         r = fallos.para_libro(avisos)
         self.assertEqual(len(r), 1 + fallos.LIBRO_AVISOS_TIEMPO + 1)
         self.assertEqual(r[0], "flaky: 1")
-        self.assertIn("520 avisos de tiempo más (530 en total", r[-1])
+        self.assertIn(f"{530 - fallos.LIBRO_AVISOS_TIEMPO} avisos de tiempo más (530 en total", r[-1])
 
     def test_pocos_avisos_quedan_intactos(self):
         avisos = ["gate sin reporte de tests: declara junit"] + [tiempo(i) for i in range(3)]
