@@ -158,7 +158,8 @@ def pm_line(root: str, pm: str, project: str) -> str:
     if mine:
         # LINEA-CIERRE-LIMPIO punto 4: lanzar sobre una línea vieja exige que
         # no arrastre commits de tickets dropped o closed fuera de main.
-        import lanzar as _lanzar  # tardío: lanzar importa dev_worktree
+        from dw.nucleo import lanzar_modulo
+        _lanzar = lanzar_modulo()  # tardío: lanzar importa dev_worktree
         _lanzar.exigir_linea_para_lanzar(root, mine[0])
         return mine[0]
     return open_line(root, re.sub(r"^pm-", "", pm.lower()), pm, project)["linea"]

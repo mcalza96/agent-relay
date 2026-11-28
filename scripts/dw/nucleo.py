@@ -267,6 +267,37 @@ def _binding(root: str, project: str) -> str:
 LANZAR_DIR = QUEUE_DIRNAME   # alias local del directorio de la cola (dueño: core.paths)
 
 
+# LANZAR-POR-RUTA: un solo resolutor de `scripts/lanzar.py` por ruta. Vive aquí,
+# donde ya está LANZAR_DIR, y no importa lanzar al cargar el módulo: lanzar
+# importa inbox, que a su vez importa este núcleo. Ningún sitio resuelve el
+# lanzador por nombre desnudo (adapters/opencode/lanzar.py hace sombra).
+_LANZAR_NOMBRE = "_lanzar_nucleo_por_ruta"
+
+
+def lanzar_modulo():
+    """Devuelve SIEMPRE `scripts/lanzar.py`, por ruta, sin segunda copia.
+
+    Si `sys.modules["lanzar"]` ya es ese archivo se reusa (TICK-MODULO-UNICO:
+    lanzar se registra a sí mismo al cargarse). Si no, se carga por ruta bajo
+    nombre propio y se cachea; una sombra anterior en `sys.path` no interviene.
+    """
+    objetivo = os.path.realpath(str(Path(__file__).resolve().parent.parent / "lanzar.py"))
+    for nombre in ("lanzar", _LANZAR_NOMBRE):
+        modulo = sys.modules.get(nombre)
+        if modulo is not None and os.path.realpath(getattr(modulo, "__file__", "") or "") == objetivo:
+            return modulo
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(_LANZAR_NOMBRE, objetivo)
+    modulo = importlib.util.module_from_spec(spec)
+    sys.modules[_LANZAR_NOMBRE] = modulo
+    try:
+        spec.loader.exec_module(modulo)
+    except BaseException:
+        sys.modules.pop(_LANZAR_NOMBRE, None)
+        raise
+    return modulo
+
+
 def receipt(root: str, request_id: str) -> Path:
     return Path(root) / LANZAR_DIR / f"{_id(request_id)}.delivery"
 
@@ -484,7 +515,7 @@ def _idle(root: str, entry: dict, db_path: str = "") -> None:
     bloquea si no se puede observar. Con el HEAD movido o cambios sin commit, rige la regla anterior.
     Sin `id` no hay recibo que mirar y rige también la regla anterior.
     """
-    import lanzar
+    lanzar = lanzar_modulo()
     import harness
     import inbox
     nombre, sid = entry.get("harness") or lanzar.propio(entry.get("project")), entry["session"]
@@ -531,7 +562,7 @@ def _detener(root: str, entry: dict) -> None:
     `INTERRUMPIR`, falla con un mensaje que manda repetir; nunca se señala un
     pid a mano.
     """
-    import lanzar
+    lanzar = lanzar_modulo()
     import harness
     nombre, sid = entry.get("harness") or lanzar.propio(entry.get("project")), entry["session"]
     try:

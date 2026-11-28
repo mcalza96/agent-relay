@@ -35,7 +35,8 @@ def launch_lock_unico(root: str):
     """
     if getattr(_lock_hilo, "activo", False):
         raise ValueError("launch_lock ya tomado en este hilo: no es anidable")
-    from lanzar import _candado_path  # único punto que arma la ruta de la cola
+    from dw.nucleo import lanzar_modulo
+    _candado_path = lanzar_modulo()._candado_path  # único punto que arma la ruta de la cola
     os.makedirs(os.path.dirname(_candado_path(root)), exist_ok=True)
     with open(_candado_path(root), "a+") as f:
         fcntl.flock(f, fcntl.LOCK_EX)
