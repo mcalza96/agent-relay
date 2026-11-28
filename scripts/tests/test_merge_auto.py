@@ -322,7 +322,7 @@ class MergeAutoTest(unittest.TestCase):
         self.assertEqual(json.loads(ruta)["sha"], self.otro)
 
     # 1 · bloqueo ------------------------------------------------------------
-    def test_merge_fallido_en_worker_deja_firma_y_aviso_a_po_y_claude(self):
+    def test_merge_fallido_en_worker_deja_firma_y_aviso_al_pm_de_la_linea(self):
         # MERGE-EN-COLA: el bloqueo y su aviso los produce el worker, no `aprobar`.
         enviados = []
         with patch.object(dw_cierre, "mergear", side_effect=ValueError("gh murió")), \
@@ -330,8 +330,11 @@ class MergeAutoTest(unittest.TestCase):
             fila = self._firmar("claude")
             self.assertEqual(fila["merge_auto"]["estado"], "merge-encolado")
             self.assertEqual(self._worker(), [(fila["merge_auto"]["gate_pedido"], "rojo")])
-        self.assertEqual([to for to, _ in enviados], ["PO", "claude"])
-        self.assertTrue(all("[bloqueo]" in txt for _, txt in enviados))
+        # RUTEO-POR-CLASE: el PM de la línea corrige el gate; los firmantes ya no lo reciben.
+        self.assertEqual([to for to, _ in enviados], ["claude"])
+        # Sin PM resoluble el rojo va por al-dueño (RUTEO-POR-CLASE, candado 8).
+        self.assertTrue(all(("[bloqueo]" in txt or "[al-dueño]" in txt)
+                            for _, txt in enviados))
         firmas = (self.gestion / ".sesiones" / "aprobaciones.jsonl").read_text().splitlines()
         self.assertEqual(len(firmas), 1)
 

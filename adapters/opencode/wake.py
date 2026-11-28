@@ -260,9 +260,9 @@ def _alert_failed(db: sqlite3.Connection, root: str, pm: str, sid: str) -> str |
         return mark
     unread = [m.id for m in _buzon().messages(root, pm) if m.unread]
     _buzon().send(root, _roles().po(root), "barrido",
-               f"[bloqueo] {pm} no responde: su sesión {sid} terminó su último turno con error ({failed[1]}). "
-               f"Tiene {len(unread)} sin leer. Despertarla de nuevo falla igual: relánzalo en una "
-               f"sesión registrada con wake.py --pm y --reemplazar {sid}.")
+                  f"[bloqueo] {pm} no responde: su sesión {sid} terminó su último turno con error ({failed[1]}). "
+                  f"Tiene {len(unread)} sin leer. Despertarla de nuevo falla igual: relánzalo en una "
+                  f"sesión registrada con wake.py --pm y --reemplazar {sid}.", clase="decision")
     return mark
 
 def _opencode() -> str:
@@ -608,7 +608,8 @@ def _sweep(repo: str, now: float | None = None, idle: float | None = None,
     paused = _buzon().pause(root)
     if paused and not paused["owner"] and _nucleo()._once(root, f"pausa-sin-dueno {_nucleo()._mtime(root, '.pausa')}"):
         _buzon().send(root, _roles().po(root), "barrido", "[bloqueo] inbox/.pausa no dice quién la tiene: nadie "
-                   "vigila que avance. Escribe en su primera línea `<PM> <ticket>` o quítala.")
+                      "vigila que avance. Escribe en su primera línea `<PM> <ticket>` o quítala.",
+                      clase="decision")
         done.append("pause without owner, the PO was told")
     db = _db()
     try:
@@ -637,9 +638,9 @@ def _sweep(repo: str, now: float | None = None, idle: float | None = None,
             if NUDGE_MARK in _last_prompt(db, sid):
                 if owner and idle_for >= pausa_alerta and _nucleo()._once(root, f"pausa-idle {sid} {_idle_since(db, sid)}"):
                     _buzon().send(root, _roles().po(root), "barrido",
-                               f"[bloqueo] Pausa activa ({paused['ticket']}) y su dueño {pm} lleva "
-                               f"{idle_for / _umbrales().SEG_POR_MIN:.0f} min idle tras el empujón: nadie más puede "
-                               f"trabajar. Revisa su sesión registrada {sid}.")
+                                  f"[bloqueo] Pausa activa ({paused['ticket']}) y su dueño {pm} lleva "
+                                  f"{idle_for / _umbrales().SEG_POR_MIN:.0f} min idle tras el empujón: nadie más puede "
+                                  f"trabajar. Revisa su sesión registrada {sid}.", clase="decision")
                     _nucleo().log(root, pm, f"pause owner idle {idle_for / _umbrales().SEG_POR_MIN:.0f} min, PO told")
                     done.append(f"{pm} {sid}: pause owner idle, the PO was told")
                     continue

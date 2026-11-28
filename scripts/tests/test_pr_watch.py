@@ -86,7 +86,8 @@ class PRWatchTest(unittest.TestCase):
         # AVISO-ACCIONABLE: registrar-pr avisa a las firmas (claude cuando la
         # política no incluye al PO); pr-watch no retransmite el mismo token.
         token=f'[pr:owner/app#1@{"a"*40}]'
-        inbox.send(str(self.root),'claude','registrar-pr',f'[encargo] PR listo {token}')
+        inbox.send(str(self.root),'claude','registrar-pr',f'[encargo] PR listo {token}',
+                   clase='firma')
         resultado=self.scan()
         self.assertTrue(any('sin duplicar' in linea for linea in resultado),resultado)
         self.assertEqual(self.messages(),[])

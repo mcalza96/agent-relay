@@ -36,7 +36,7 @@ import drenador_dev  # noqa: E402
 import pm_sessions  # noqa: E402
 import proyectos  # noqa: E402
 import relay  # noqa: E402
-import roles  # noqa: E402
+import roles, ruteo  # noqa: E402
 import wake_nucleo  # noqa: E402
 import tick_plazo  # noqa: E402
 from tick_plazo import _json_acotado  # noqa: E402,F401  (lo usa el adapter vía núcleo)
@@ -590,7 +590,7 @@ def _launch_entry(root: str, entry: dict, binario: str | None, runner, db_path: 
 
 def _notify_launch_error(root: str, entry: dict, msg: str) -> None:
     try:
-        inbox.send(root, (entry.get("pm") or roles.po(root)), "lanzador", f"[bloqueo] {entry.get('ticket')}: {msg}")
+        ruteo.enviar(root, "resultado", "lanzador", f"[bloqueo] {entry.get('ticket')}: {msg}", pm=entry.get("pm"), ticket=entry.get("ticket"))
     except Exception:
         pass
 
@@ -615,7 +615,7 @@ def _reap_failed(root: str, db_path: str | None = None) -> None:
                           "_is_session_failed", None)
         err = fallida(sid, db_path) if fallida is not None else None
         if err:
-            inbox.send(root, (e.get("pm") or roles.po(root)), "lanzador", f"[bloqueo] {e.get('ticket')} dev {sid} murió sin reportar: {err}")
+            ruteo.enviar(root, "resultado", "lanzador", f"[bloqueo] {e.get('ticket')} dev {sid} murió sin reportar: {err}", pm=e.get("pm"), ticket=e.get("ticket"))
             seen.add(sid)
     if seen:
         # persist marks
@@ -770,11 +770,10 @@ def lanzar_auto(root: str, project: str | None = None, db_path: str | None = Non
             pass
         motivo = f"lanzable: PM inactivo, cupo {total}/{MAX_GLOBAL}, sin solape"
         aviso = f"[aviso] {ticket} lanzamiento automático para {pm}: {motivo}"
-        for destino in (pm, roles.po(root)):
-            try:
-                inbox.send(root, destino, "lanzador", aviso)
-            except Exception:
-                pass
+        try:
+            ruteo.enviar(root, "resultado", "lanzador", aviso, pm=pm, ticket=ticket)
+        except Exception:
+            pass
         encolados.append(qid)
     return encolados
 

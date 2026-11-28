@@ -133,8 +133,9 @@ def _avisar_cumplidas(root: str, fila: dict, enviar=None) -> bool:
     if not cumplidas or not avisar:
         return False
     import inbox  # perezoso: inbox importa lanzables
+    import ruteo
     from dw.nucleo import LANZAR_DIR  # único literal del directorio de cola
-    enviar = enviar or inbox.send
+    enviar = enviar or (lambda r, to, src, txt: ruteo.enviar(r, "resultado", src, txt, pm=to))
     ruta = os.path.join(root, LANZAR_DIR, "hitos-avisados.json")
     with inbox.launch_lock(root):
         try:

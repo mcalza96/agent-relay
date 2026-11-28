@@ -547,7 +547,8 @@ class InboxTest(unittest.TestCase):
             self.assertEqual(run(["send", self.root, "--to", "dev-a", "--from", "PM-a", '[aviso] aviso']),
                              (2, ""))
         self.assertFalse(os.path.exists(inbox.path_of(self.root, "dev-a")))
-        self.assertEqual(inbox.send(self.root, "PM-a", "lanzador", '[aviso] terminó'), "M-2")
+        self.assertEqual(inbox.send(self.root, "PM-a", "lanzador", '[aviso] terminó',
+                                    clase="resultado"), "M-2")
 
     def test_concurrent_sends_keep_every_message(self):
         threads = [threading.Thread(target=inbox.send, args=(self.root, "PM-ui", f"PM-{i}", "[aviso] x"))

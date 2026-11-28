@@ -62,7 +62,8 @@ class CheckCitaTest(unittest.TestCase):
         # main los mensajes de SISTEMA se excluyen y el sistema no responde,
         # así que el bloqueo se escala y este test FALLA; con la PR PASA.
         inbox.send(self.root, "PM-a", "check",
-                   f"[respuesta] PM-a {self.bloqueo}: resuelto", "2026-11-21 11:00 -0300")
+                   f"[respuesta] PM-a {self.bloqueo}: resuelto", "2026-11-21 11:00 -0300",
+                   clase="estado")
         inbox.diagnostico(self.root, today=self.hoy)
         self.assertEqual(len(self.escaladas()), 0)
 
@@ -73,7 +74,8 @@ class CheckCitaTest(unittest.TestCase):
         # sistema no responde (sus mensajes se excluyen) y se escala: FALLA;
         # con la PR la rama de [respuesta] usa fecha estricta y PASA.
         inbox.send(self.root, "externo", "wake",
-                   f"[respuesta] PM-a {self.bloqueo}: resuelto", "2026-11-21 11:00 -0300")
+                   f"[respuesta] PM-a {self.bloqueo}: resuelto", "2026-11-21 11:00 -0300",
+                   clase="estado")
         inbox.diagnostico(self.root, today=self.hoy)
         self.assertEqual(len(self.escaladas()), 0)
 

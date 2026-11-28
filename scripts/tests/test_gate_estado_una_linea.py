@@ -205,7 +205,7 @@ class Candado6Test(EstadoBase):
             gate_cola._avisar(str(self.root), final, "rojo", SHA)
         self.assertEqual([e[1] for e in enviados], ["PM-x"])
         self.assertEqual(enviados[0][2], "gate-cola")
-        self.assertEqual(enviados[0][3],
+        self.assertEqual(enviados[0][3].removesuffix(" {clase:tecnico}"),
                          "[encargo] " + gate_cola.linea_estado(str(self.root), final))
         self.assertIn("1 fallo:", enviados[0][3])
         merge = self.encolar("1" * 40, "merge", ticket="T-6M", quien="PM-x", pr=7)
@@ -216,7 +216,7 @@ class Candado6Test(EstadoBase):
                                    (r, to, src, txt)) or "M-2"):
             gate_cola._avisar(str(self.root), fin_merge, "ok", "1" * 40)
         self.assertEqual([e[1] for e in enviados], ["PM-x", "PO"])
-        self.assertEqual(len({e[3] for e in enviados}), 1)
+        self.assertEqual(len({e[3].split(" {clase:")[0] for e in enviados}), 1)
         self.assertTrue(all(e[3].startswith("[aviso] ") for e in enviados))
 
 
@@ -231,7 +231,8 @@ class Candado7Test(EstadoBase):
                                       (r, to, src, txt)) or "M-3"):
             estado, _detalle = gate_cola._ejecutar_merge(pedido)
         self.assertEqual(estado, "rojo")
-        self.assertEqual(sorted(e[1] for e in enviados), ["PO", "claude"])
+        # RUTEO-POR-CLASE: el rojo de merge va al PM de la línea, no a los firmantes.
+        self.assertEqual([e[1] for e in enviados], ["PM-x"])
         self.assertEqual(len({e[3] for e in enviados}), 1)
         for _root, _buzon, _src, texto in enviados:
             self.assertIn("[bloqueo]", texto)

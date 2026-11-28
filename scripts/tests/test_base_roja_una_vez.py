@@ -167,7 +167,7 @@ class DeteccionTest(BaseRojaTest):
         self.main, self.main_rojos = MAIN2, []
         base_roja.revisar(self.gestion)
         base_roja.revisar(self.gestion)
-        self.assertEqual(self.a("PM-a")[-1][2],
+        self.assertEqual(self.a("PM-a")[-1][2].removesuffix(" {clase:resultado}"),
                          f"[aviso] base roja {MAIN1[:12]} resuelta en {MAIN2[:12]}: repite entregar T-1")
         self.assertEqual(len([m for m in self.a("PM-a")]), 1)
         self.assertEqual(len(self.a("PM-b")), 1)

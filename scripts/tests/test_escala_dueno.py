@@ -333,9 +333,11 @@ class EscalaDuenoTest(unittest.TestCase):
         inbox.send(self.root, "PO", "PM-a", "[bloqueo] espero la base", T0)
         inbox.send(self.root, "PO", "wake",
                    "[bloqueo] PO M-1 sin leer >10min (2026-11-19 10:00 -0300). "
-                   "Revisa su sesión o reasigna el mensaje.", T0)
-        inbox.send(self.root, "PO", "check", "[bloqueo] QQ-1 quieto hace 40 min", T0)
-        inbox.send(self.root, "PO", "barrido", "[bloqueo] pausa sin dueño", T0)
+                   "Revisa su sesión o reasigna el mensaje.", T0, clase="tecnico")
+        inbox.send(self.root, "PO", "check", "[bloqueo] QQ-1 quieto hace 40 min", T0,
+                   clase="decision")
+        inbox.send(self.root, "PO", "barrido", "[bloqueo] pausa sin dueño", T0,
+                   clase="decision")
         lineas, _ = inbox.diagnostico(self.root, today=HOY, db_path=self.db)
         # solo el escrito por el PM exige (y el aviso de wake no lo respondió)
         self.assertTrue(any("bloqueo pendiente: PO M-1 " in l for l in lineas))

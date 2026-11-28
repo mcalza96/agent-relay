@@ -149,7 +149,8 @@ class BuzonAnidadoTest(Base):
             with pm_sessions.locked(root):
                 pass
             motor.despertar(root)
-            inbox.send(root, "PM-x", "gate-cola", "[encargo] merge T integrado")
+            inbox.send(root, "PM-x", "gate-cola", "[encargo] merge T integrado",
+                       clase="estado")
         self.assertEqual(hijos, [
             ("motor", [self.raiz], self.raiz),
             ("despertar", [self.raiz, "PM-x"], self.raiz)])

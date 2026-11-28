@@ -39,6 +39,29 @@ nothing shows whether the other PM read it.
   - Los informativos no se pierden: el aviso del próximo despertar real trae **su texto** (no
     solo sus ids), y el hook dice «ya en tu historial; `ack` tras actuar» para los ya entregados.
 
+## Clases de mensaje de sistema (RUTEO-POR-CLASE)
+
+Ningún emisor elige buzón: declara una clase y `scripts/ruteo.py` decide el destino
+con `roles.buzon_de_rol` (o el recibo del pedido para el PM de la línea). Esa tabla
+es la única fuente; aquí solo se documenta. Todo mensaje así lleva al final la
+marca `{clase:<clase>}` para poder medir el buzón por clase.
+
+| Clase | Destino | Modo |
+|---|---|---|
+| `firma` | los roles que firman esa PR (`aprobaciones.politica`) | `buzon-despierta` |
+| `autorizacion` | rol `tecnica` | `buzon-despierta` |
+| `decision` | rol `po` | `buzon-despierta` |
+| `al-dueno` | asistente del dueño | `buzon-despierta` |
+| `tecnico` | PM de la línea | `buzon-despierta` |
+| `resultado` | PM de la línea | `buzon-silencioso` |
+| `estado` | rol `po` | `buzon-silencioso` |
+
+Los modos son `buzon-despierta`, `buzon-silencioso` y `consultable` (reservado:
+ESTADO-NO-ES-MENSAJE pasa `estado` a `consultable`). Sin destinatario resoluble,
+`ruteo.enviar` no descarta: envía por `al-dueno` y lo dice en el texto. Un hecho
+que toca dos roles en el mismo buzón escribe una sola fila. `inbox.send` exige
+clase cuando el remitente está en `inbox.SISTEMA`; la CLI de un agente no cambia.
+
 ## The mailbox stays short
 
 The sweep runs `scripts/archivar.py` (D-283). Read rows older than 48 hours move to

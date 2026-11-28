@@ -33,7 +33,7 @@ class Base(unittest.TestCase):
         return os.path.join(self.gestion, "inbox")
 
     def send(self, to, sender, text, when):
-        return inbox_mod.send(self.root, to, sender, text, when)
+        return inbox_mod.send(self.root, to, sender, text, when, clase="estado")
 
     def ack(self, to, when, *ids):
         return inbox_mod.ack(self.root, to, list(ids), when)

@@ -91,7 +91,7 @@ def _avisar_pr_al_po(root: str, entry: dict, data: dict) -> str | None:
     recibe constancia solo si su buzón no tuvo el encargo. Ningún buzón literal.
     Mismo token que pr_watch (idempotente) para que el barrido no lo duplique.
     """
-    import inbox
+    import ruteo
     from barrido import linea_aviso_pr
     import pr_watch
     from .aprobaciones import _ui_de_pr, politica
@@ -120,9 +120,10 @@ def _avisar_pr_al_po(root: str, entry: dict, data: dict) -> str | None:
         por_buzon.setdefault(buzones[firma], []).append(firma)
     mid = None
     for buzon, pedidas in por_buzon.items():
-        enviado = inbox.send(root, buzon, "registrar-pr", "[encargo] " + linea_aviso_pr(
+        enviado = ruteo.enviar(root, "firma", "registrar-pr", "[encargo] " + linea_aviso_pr(
             entry, data, firmas=pedidas, reporte=reporte, decisiones=decisiones,
-            atrasada=aviso_atrasada, token=token, alcance=alcance))
+            atrasada=aviso_atrasada, token=token, alcance=alcance),
+            ticket=entry["id"], pr=data["pr"], pm=buzon)
         if mid is None:
             mid = enviado
     if ui is False:
@@ -132,10 +133,10 @@ def _avisar_pr_al_po(root: str, entry: dict, data: dict) -> str | None:
         # ese buzón ya recibió el encargo y no recibe una segunda línea.
         buzon_po = roles.po(root)
         if buzon_po not in por_buzon:
-            inbox.send(root, buzon_po, "registrar-pr",
-                       f"[aviso] PR #{data['pr']} registrado sin UI {alcance} "
-                       f"head {data['pr_head'][:12]}): sin preview, el encargo fue a la "
-                       f"firma tecnica; sin acción requerida. {token}")
+            ruteo.enviar(root, "estado", "registrar-pr",
+                         f"[aviso] PR #{data['pr']} registrado sin UI {alcance} "
+                         f"head {data['pr_head'][:12]}): sin preview, el encargo fue a la "
+                         f"firma tecnica; sin acción requerida. {token}")
     return mid
 
 

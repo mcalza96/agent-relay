@@ -18,6 +18,7 @@ from dw import base_roja, gate_estado
 import install
 import json
 import motor
+import ruteo
 import os
 import signal
 import skill_al_dia
@@ -302,7 +303,7 @@ def seccion_check(root: str, gestion: str, today: datetime) -> tuple[list[str], 
             texto = (f"[aviso] gate {p.get('id')} ({que}, {p.get('quien') or 'sin-dueno'}) lleva "
                      f"{espera:.0f} s en espera sin correr (tope {tope:g} s)")
             try:
-                inbox.send(root, roles.po(root), "check", texto)
+                ruteo.enviar(root, "estado", "check", texto)
                 _marcar_avisado(gestion, p.get("id"))
                 flags.append(f"PO: gate {p.get('id')} en espera {espera:.0f} s")
             except Exception as exc:
@@ -510,8 +511,13 @@ def _avisar(root: str, pedido: dict, estado: str, sha: str,
     destinos = list(dict.fromkeys(d for d in destinos if d))
     resultado = None
     for buzon in destinos:
+        clase = ("estado" if pedido.get("tipo") == "merge" and buzon == roles.po(root)
+                 else "tecnico")
         try:
-            resultado = inbox.send(root, buzon, "gate-cola", texto)
+            enviado = ruteo.enviar(root, clase, "gate-cola", texto,
+                                   pm=pedido.get("quien") if clase == "tecnico" else None,
+                                   ticket=pedido.get("id"), pr=pedido.get("pr"))
+            resultado = resultado or enviado
         except Exception as exc:
             print(f"aviso: no se pudo avisar a {buzon} del gate {pedido['id']}: {exc}",
                   file=sys.stderr)

@@ -161,7 +161,9 @@ class MergeAlRegistrarTest(Base):
                 self._worker()
         self.assertTrue(enviados)
         self.assertEqual(len(enviados), len(set(enviados)))  # una vez por buzón
-        self.assertTrue(all("[bloqueo]" in txt for _, txt in enviados))
+        # Sin PM resoluble el rojo va por al-dueño (RUTEO-POR-CLASE, candado 8).
+        self.assertTrue(all(("[bloqueo]" in txt or "[al-dueño]" in txt)
+                            for _, txt in enviados))
 
     def test_aprobar_si_avisa_desde_el_worker_cuando_falla_el_merge(self):
         # La vía de la firma conserva su aviso: ahora sale del worker, una vez.

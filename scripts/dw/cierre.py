@@ -648,20 +648,20 @@ def _cerrar_merge_linea(root: str, name: str, entradas: list, result: dict,
                         pedidos: list, pr: int, sha: str,
                         candados_ok: str | None = None) -> dict:
     """Cierre de la linea tras el merge + aviso al PM (la llama el PM o el worker)."""
-    import inbox
+    import ruteo
     if not entradas:
         return result
     vivos = result.get("vivos") or []
     tras = (f"; queda abierta con pedidos vivos posteriores al head: {', '.join(vivos)}, su entrega entra a la línea" if vivos else "")
     aviso = f"Aviso: {result['sin-sincronizar']}. " if result.get("sin-sincronizar") else ""
     pm = entradas[0][0].get("pm") or (roles.po() if aviso else None)
-    inbox.send(root, pm, "mergear",
+    ruteo.enviar(root, "resultado", "mergear", texto=(
                f"[encargo] línea {name} integrada: PR #{pr} mergeado en main {sha[:12]}; cerrados "
                f"{', '.join(i.split('--')[0] for i in result['cerrados'])}"
                f"{'; sin integrar: ' + ', '.join(result['sin_integrar']) if result['sin_integrar'] else ''}"
                f"{tras}. "
                f"{'Candados-ok: ' + candados_ok.strip() + '. ' if (candados_ok or '').strip() else ''}"
-               f"{aviso}El tablero deriva el estado de los recibos.")
+               f"{aviso}El tablero deriva el estado de los recibos."), pm=pm)
     return result
 
 
@@ -707,7 +707,7 @@ def _cerrar_merge_pedido(root: str, request_id: str, entry: dict, data: dict,
                          number: int, sha: str, db_path: str,
                          candados_ok: str | None = None) -> dict:
     """Cierre del pedido tras el merge + aviso al PM (lo llama el PM o el worker)."""
-    import inbox
+    import ruteo
     try:
         result = close(root, request_id, sha, db_path, synchronize=True)
     except ValueError as exc:
@@ -718,11 +718,11 @@ def _cerrar_merge_pedido(root: str, request_id: str, entry: dict, data: dict,
     despliegue = (result.get("despliegue") or {}).get("estado", "desconocido")
     aviso = f"Aviso: {result['sin-sincronizar']}. " if result.get("sin-sincronizar") else ""
     pm = entry.get("pm") or (roles.po() if aviso else None)
-    inbox.send(root, pm, "mergear",
+    ruteo.enviar(root, "resultado", "mergear", texto=(
                f"[encargo] {entry['id'].split('--')[0]} integrado: PR #{number} mergeado en main {sha[:12]} "
                f"(pedido {request_id}); preview apagado, worktree y rama retirados, despliegue {despliegue}. "
                f"{'Candados-ok: ' + candados_ok.strip() + '. ' if (candados_ok or '').strip() else ''}"
-               f"{aviso}El tablero deriva el estado de los recibos.")
+               f"{aviso}El tablero deriva el estado de los recibos."), pm=pm)
     return result
 
 

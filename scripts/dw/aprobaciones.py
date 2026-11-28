@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import roles
+import ruteo
 import tomllib
 
 _SHA = re.compile(r"^[0-9a-f]{40}$")
@@ -113,18 +114,19 @@ def _texto_merge_fallido(pr: int, sha: str, error: BaseException,
 
 def _aviso_merge_fallido(root: str, pr: int, sha: str, error: BaseException, *,
                          pedido: dict | None = None, gestion: str | None = None) -> str:
-    """El merge rojo avisa una vez por buzón con la línea de estado del gate."""
-    import inbox
+    """El merge rojo avisa al PM de la línea; candados/frontera piden autorización."""
     linea = None
     if pedido is not None:
         import gate_cola
         linea = gate_cola.linea_estado(gestion or root, pedido)
     texto = _texto_merge_fallido(pr, sha, error, linea=linea)
-    for buzon in roles.buzones_del_rol(root):
-        try:
-            inbox.send(root, buzon, "mergear", texto)
-        except Exception:
-            pass
+    datos = pedido or {}
+    pm = datos.get("pm") or datos.get("quien")  # el PM de la línea, en recibo o en la cola
+    ruteo.enviar(root, "tecnico", "mergear", texto, pr=pr,
+                 pm=pm, ticket=datos.get("id"))
+    if re.search(r"candados?|frontera", str(error), re.IGNORECASE):
+        ruteo.enviar(root, "autorizacion", "mergear", texto, pr=pr,
+                     ticket=datos.get("id"))
     return texto
 
 
@@ -135,7 +137,6 @@ def _aviso_falta_preview(root: str, pr: int, pedidos: list) -> str | None:
     el aviso trae el comando exacto para registrar `--sin-preview`. Si algún
     recibo ya trae preview real, el `--sin-preview` sería falso y no se avisa.
     """
-    import inbox
     from .nucleo import receipt
     linea = None
     for pedido in pedidos:
@@ -156,11 +157,10 @@ def _aviso_falta_preview(root: str, pr: int, pedidos: list) -> str | None:
     texto = (f"[encargo] la firma de la PR #{pr} está completa sin UI pero no hay "
              f"preview registrado: sin preview se sigue asumiendo UI y no se mergea. "
              f"Si el cambio no tiene UI, el comando es: {comando}")
-    for buzon in roles.buzones_del_rol(root):
-        try:
-            inbox.send(root, buzon, "aprobar", texto)
-        except Exception:
-            pass
+    clases = (("autorizacion", "estado") if roles.po(root) != roles.tecnica(root)
+              else ("autorizacion",))
+    for clase in clases:
+        ruteo.enviar(root, clase, "aprobar", texto)
     return texto
 
 

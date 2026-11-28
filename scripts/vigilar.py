@@ -49,6 +49,7 @@ import harness as puerto  # noqa: E402
 import inbox  # noqa: E402
 import pm_sessions  # noqa: E402
 import roles  # noqa: E402
+import ruteo  # noqa: E402
 import umbrales  # noqa: E402
 import wake_nucleo  # noqa: E402
 import barrido  # noqa: E402
@@ -187,8 +188,8 @@ def barrer_forms_colgados(h, root: str, en_seco: bool = False,
                 lines.append(f"avisaría {sid} ({buzon}): form hace {mins:.0f} min sin rol, sin cancelar")
                 continue
             try:
-                inbox.send(root, roles.po(root), "barrido", texto)
-                inbox.send(root, asis, "barrido", texto)
+                ruteo.enviar(root, "decision", "barrido", texto)
+                ruteo.enviar(root, "al-dueno", "barrido", texto)
             except Exception as e:
                 lines.append(f"aviso falló {sid}: {e}")
                 continue
@@ -222,8 +223,8 @@ def barrer_forms_colgados(h, root: str, en_seco: bool = False,
         texto = (f"[bloqueo] {sid} ({buzon}): form {fid} hace"
                  f" {mins:.0f} min cancelado sin interrumpir el turno{entregado}.")
         try:
-            inbox.send(root, roles.po(root), "barrido", texto)
-            inbox.send(root, asis, "barrido", texto)
+            ruteo.enviar(root, "decision", "barrido", texto)
+            ruteo.enviar(root, "al-dueno", "barrido", texto)
         except Exception as e:
             lines.append(f"aviso falló {sid} (PO/{asis}): {e}")
             continue
@@ -372,8 +373,8 @@ def avisar_terminados(h, root: str, en_seco: bool = False,
             # aviso; si tocó candados igual le llega el candado al PM.
             if gate:
                 try:
-                    inbox.send(root, buzon, "lanzador",
-                               f"[encargo] {ticket}: session {sid}.{gate}")
+                    ruteo.enviar(root, "tecnico", "lanzador",
+                                 f"[encargo] {ticket}: session {sid}.{gate}", pm=buzon)
                 except Exception:
                     _marcar_pendiente(root, sid)
                     continue
@@ -390,7 +391,7 @@ def avisar_terminados(h, root: str, en_seco: bool = False,
         if colgado:
             texto += colgado
         try:
-            inbox.send(root, buzon, "lanzador", texto)
+            ruteo.enviar(root, "resultado", "lanzador", texto, pm=buzon)
         except Exception:
             _marcar_pendiente(root, sid)
             continue  # un envio fallido sigue pendiente: se reintenta la proxima pasada

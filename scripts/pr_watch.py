@@ -14,6 +14,7 @@ from urllib.parse import quote, urlsplit
 import gestion
 import roles
 import inbox
+import ruteo
 import relay
 import umbrales
 from dw.nucleo import FINAL, recibos as leer_recibos
@@ -512,7 +513,7 @@ def scan(repo: str) -> list[str]:
                     seen.add(token)
                     escribir_estado(str(path), {'notified': sorted(seen)})
                     continue
-                mid = inbox.send(str(root), roles.po(str(root)), 'pr-watch',
+                mid = ruteo.enviar(str(root), 'decision', 'pr-watch',
                     f"[encargo] PR listo para revisión: {pr['html_url']} — {pr['title']}. "
                     f"HEAD {sha}. Revisa checks y evidencia, prepara localhost y explica los cambios "
                     f"si es revisable en navegador. Este aviso no autoriza el merge. {token}")
