@@ -49,7 +49,7 @@ class BuzonHuerfanoTest(unittest.TestCase):
             wake_nucleo.mailbox_root(self.viejo)
         db = os.path.join(self.tmp, "opencode.db")
         sqlite3.connect(db).close()
-        self.assertEqual(wake.detectar_terminados(self.repo, db_path=db), [])  # buzón aún no creado
+        self.assertEqual(wake._detectar_terminados(self.repo, db_path=db), [])  # buzón aún no creado
         self.assertFalse(os.path.exists(self.nuevo))
         with self.assertRaises(FileNotFoundError):
             lanzar._append_log(self.viejo, {"x": 1})
@@ -139,7 +139,7 @@ class GestionEnRepoHermanoTest(unittest.TestCase):
         os.makedirs(os.path.join(root, ".lanzar"), exist_ok=True)  # lanzar.py anotó al dev
         with open(os.path.join(root, ".lanzar", "log"), "w") as f:
             f.write(json.dumps({"session": "ses_dev", "pm": "PM-calidad", "project": app}) + "\n")
-        wake.detectar_terminados(app, db_path)
+        wake._detectar_terminados(app, db_path)
         avisos = [m.text for pm in inbox.mailboxes(root) for m in inbox.messages(root, pm)
                   if m.sender == "lanzador"]
         self.assertEqual(len(avisos), 1, avisos)

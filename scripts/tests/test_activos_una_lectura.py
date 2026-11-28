@@ -6,6 +6,7 @@ el punto unico `wake_nucleo.vivos_en`, que lee la cola una vez y se la pasa al
 predicado. Se cuentan APERTURAS, no milisegundos. Tests unitarios: dobles del
 puerto y de `_leer`, sin cola real ni procesos.
 """
+import importlib.util
 import json
 import os
 import sys
@@ -14,10 +15,21 @@ import unittest
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.join(HERE, ".."))
+SCRIPTS = os.path.normpath(os.path.join(HERE, ".."))
+sys.path.insert(0, SCRIPTS)
 sys.path.insert(0, os.path.join(HERE, "../../adapters/opencode"))  # inyecta _reconcile_claims
 import gate_cola  # noqa: E402
-import lanzar  # noqa: E402
+# D-49 (M-975, núcleo primero): un `import lanzar` pelado resolvería al adapter si
+# un test antepuso `adapters/opencode` al sys.path, y el adapter ya no define
+# `_puerto`. El núcleo se carga por ruta bajo el nombre canónico, sin depender del
+# orden del sys.path ni inyectar atributos en el adapter.
+lanzar = sys.modules.get("lanzar")
+if lanzar is None or not hasattr(lanzar, "_puerto"):
+    _spec = importlib.util.spec_from_file_location("lanzar",
+                                                   os.path.join(SCRIPTS, "lanzar.py"))
+    lanzar = importlib.util.module_from_spec(_spec)
+    sys.modules["lanzar"] = lanzar
+    _spec.loader.exec_module(lanzar)
 import wake_nucleo  # noqa: E402
 
 LANZAMIENTOS = 50

@@ -618,7 +618,7 @@ class InterrumpirOpenCodeTest(unittest.TestCase):
         mod = harness.cargar(ADAPTERS, "opencode")
         with tempfile.TemporaryDirectory() as root:
             h = mod.crear(root)
-            with mock.patch.object(mod.pm_sessions, "api",
+            with mock.patch.object(mod._registro(), "api",
                                    side_effect=KeyError("data")):
                 self.assertIsNone(h._api("session.interrupt", "ses_x"))
 

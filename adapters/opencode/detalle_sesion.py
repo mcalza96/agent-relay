@@ -190,7 +190,7 @@ def _totales_fila(fila) -> dict | None:
             "razonamiento": _entero(fila.get("tokens_reasoning"))}
 
 
-def detalle(db, sid: str) -> dict:
+def _detalle(db, sid: str) -> dict:
     """Turnos, contexto, tokens y herramientas de la sesión (solo lectura).
 
     Los devs lanzados por `run` escriben el espejo viejo (`session_v2` /

@@ -83,12 +83,12 @@ class BarridoNucleoTest(unittest.TestCase):
 
     def test_ni_el_barrido_ni_el_adapter_despiertan(self):
         modulo = _opencode()
-        self.assertEqual([nombre for nombre, _ in modulo.propios_barrido("/repo")],
+        self.assertEqual([nombre for nombre, _ in modulo._propios_barrido("/repo")],
                          ["reap", "pty"])
         sweep_llamadas = []
         wake_doble = types.SimpleNamespace(
-            reap=lambda repo: ["reap"],
-            sweep=lambda repo: sweep_llamadas.append(True),
+            _reap=lambda repo: ["reap"],
+            _sweep=lambda repo: sweep_llamadas.append(True),
         )
 
         def ciclo(h, root, propios=(), **kw):
@@ -98,7 +98,7 @@ class BarridoNucleoTest(unittest.TestCase):
 
         with (mock.patch.object(modulo, "crear", return_value=object()),
               mock.patch.object(modulo, "_wake", return_value=wake_doble),
-              mock.patch.object(modulo, "vigilar_pty", lambda repo: ["pty"]),
+              mock.patch.object(modulo, "_vigilar_pty", lambda repo: ["pty"]),
               mock.patch.object(barrido.harness, "cargar", return_value=modulo),
               mock.patch.object(vigilar, "ciclo", side_effect=ciclo)):
             barrido.barrer("/repo")

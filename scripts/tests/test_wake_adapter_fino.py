@@ -146,7 +146,7 @@ class DeteccionComunTest(unittest.TestCase):
     def detectar(self):
         h = self.h()
         with mock.patch.object(puerto_opencode, "crear", return_value=h):
-            return wake.detectar_terminados(self.project, wake.DB)
+            return wake._detectar_terminados(self.project, wake.DB)
 
     def test_respaldo_plugin_apagado_avisa_con_evidencia(self):
         # Sin plugin (sin --reap corriendo): puro SQLite + log, el sweep detecta igual.
@@ -340,7 +340,7 @@ class ContratoRespaldoTest(unittest.TestCase):
         tree = ast.parse(open(ruta, encoding="utf-8").read())
         nombres = {n.name for n in ast.walk(tree)
                    if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
-        self.assertIn("detectar_terminados", nombres)
+        self.assertIn("_detectar_terminados", nombres)
         # Retirada la detección antigua del adapter.
         self.assertNotIn("reap_finished", nombres)
         # Ningún adapter encadena pasos del núcleo: el respaldo entra por el puente.
@@ -356,11 +356,11 @@ class ContratoRespaldoTest(unittest.TestCase):
                                  f"{nombre}/{archivo}: el sweep respalda por wake_nucleo")
         # El sweep llama ese paso y conserva sus tareas (barrido de PMs).
         sweep = next(n for n in ast.walk(tree)
-                     if isinstance(n, ast.FunctionDef) and n.name == "sweep")
+                     if isinstance(n, ast.FunctionDef) and n.name == "_sweep")
         llamadas = ({n.attr for n in ast.walk(sweep) if isinstance(n, ast.Attribute)}
                     | {n.id for n in ast.walk(sweep) if isinstance(n, ast.Name)})
-        self.assertIn("detectar_terminados", llamadas)
-        self.assertIn("dispatch", llamadas)
+        self.assertIn("_detectar_terminados", llamadas)
+        self.assertIn("_dispatch", llamadas)
 
     def test_frontera_sin_excepcion_muerta(self):
         # FRONTERA-UNICA: la lista de excepciones pasó a frontera.txt; la
