@@ -273,7 +273,7 @@ def _validar_entrega(root: str, request_id: str, commit: str, cwd: str) -> tuple
     _reporte_cita(entry, sha)
     # FRONTERA-EN-ENTREGAR: solo conciliar (violación sin deuda, entrada muerta)
     # sobre el commit y su base; crecer se mide en registrar-pr, no aquí.
-    _conciliar_frontera(entry["project"], entry["base"], sha)
+    _conciliar_frontera(entry["project"], entry["base"], sha, quien=entry.get("pm"))
     return entry, sha
 
 
