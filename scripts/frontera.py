@@ -238,26 +238,33 @@ def _marcas(raiz: Path, familias: dict[str, bool]) -> set[str]:
 
 
 def _blanca(raiz: Path) -> set[str]:
-    """Primitivas permitidas, leídas del puerto (harness.py)."""
-    puerto = raiz / "scripts" / "harness.py"
+    """Primitivas permitidas, leídas del puerto en cualquiera de sus rutas.
+
+    R3 (M-1503): el código pasa a `scripts/harness/__init__.py` y la raíz
+    `scripts/harness.py` queda como puente sin semántica. Se leen las dos
+    rutas (la que exista en cada árbol), igual que en R1: la blanca no puede
+    depender de dónde viva el cuerpo del puerto.
+    """
     out = {"crear"}
-    try:
-        arbol = ast.parse(_leer(puerto), filename=str(puerto))
-    except (OSError, SyntaxError):
-        return out
-    for nodo in ast.walk(arbol):
-        if isinstance(nodo, ast.FunctionDef) and not nodo.name.startswith("_"):
-            out.add(nodo.name)
-        if isinstance(nodo, ast.Attribute) and nodo.attr == "getattr":
-            for arg in nodo.args[1:2]:
-                if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
-                    out.add(arg.value)
-        if (isinstance(nodo, ast.Assign) and any(
-                isinstance(t, ast.Name) and t.id == "_PRIMITIVA_CAPACIDAD"
-                for t in nodo.targets) and isinstance(nodo.value, ast.Dict)):
-            for clave in nodo.value.keys:
-                if isinstance(clave, ast.Constant) and isinstance(clave.value, str):
-                    out.add(clave.value)
+    for rel in ("scripts/harness.py", _ruta_nueva("harness")):
+        puerto = raiz / rel
+        try:
+            arbol = ast.parse(_leer(puerto), filename=str(puerto))
+        except (OSError, SyntaxError):
+            continue
+        for nodo in ast.walk(arbol):
+            if isinstance(nodo, ast.FunctionDef) and not nodo.name.startswith("_"):
+                out.add(nodo.name)
+            if isinstance(nodo, ast.Attribute) and nodo.attr == "getattr":
+                for arg in nodo.args[1:2]:
+                    if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+                        out.add(arg.value)
+            if (isinstance(nodo, ast.Assign) and any(
+                    isinstance(t, ast.Name) and t.id == "_PRIMITIVA_CAPACIDAD"
+                    for t in nodo.targets) and isinstance(nodo.value, ast.Dict)):
+                for clave in nodo.value.keys:
+                    if isinstance(clave, ast.Constant) and isinstance(clave.value, str):
+                        out.add(clave.value)
     return out
 
 

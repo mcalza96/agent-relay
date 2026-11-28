@@ -20,6 +20,7 @@ sys.path.insert(0, SCRIPTS)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import frontera  # noqa: E402
 import harness  # noqa: E402
+from core import paths as _paths  # noqa: E402
 from dw import cierre as dw_cierre  # noqa: E402
 from integracion import integracion  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
@@ -92,7 +93,7 @@ class TablaPrimitivasTest(unittest.TestCase):
         self.assertEqual(harness._PRIMITIVA_CAPACIDAD, esperada)
 
     def test_se_lee_de_la_fuente_del_puerto(self):
-        fuente = _fuente("scripts/harness.py")
+        fuente = _fuente(str(_paths.script("harness")))
         leidas = _nombres_primitivas(fuente)
         self.assertTrue(leidas)
         self.assertEqual(leidas, {f.split("(", 1)[0]
@@ -103,7 +104,7 @@ class SuperficieAdapterTest(unittest.TestCase):
     """Punto 1: el adapter solo ejecuta; la política no se esconde ahí."""
 
     def test_adapters_no_exponen_politica_nueva(self):
-        permitidas = _permitidas(_fuente("scripts/harness.py"))
+        permitidas = _permitidas(_fuente(str(_paths.script("harness"))))
         deuda = _deuda_r4()
         for nombre in sorted(os.listdir(ADAPTERS)):
             carpeta = os.path.join(ADAPTERS, nombre)
@@ -119,7 +120,7 @@ class SuperficieAdapterTest(unittest.TestCase):
                 self.assertEqual(extras, set(), f"{relativo} expone {sorted(extras)}")
 
     def test_funcion_publica_nueva_rechaza(self):
-        permitidas = _permitidas(_fuente("scripts/harness.py"))
+        permitidas = _permitidas(_fuente(str(_paths.script("harness"))))
         arbol = ast.parse("def politica_nueva(): pass\n"
                           "def crear(): pass\n")
         self.assertEqual(_publicas_modulo(arbol) - permitidas - set(), {"politica_nueva"})
@@ -171,7 +172,7 @@ def _repo_con_renombrado(repo):
     git("config", "user.email", "d41@prueba.local")
     git("config", "user.name", "D41")
     os.makedirs(os.path.join(repo, "scripts"))
-    shutil.copyfile(os.path.join(SCRIPTS, "harness.py"),
+    shutil.copyfile(str(_paths.script("harness")),
                     os.path.join(repo, "scripts", "harness.py"))
     for nombre in ("falso", "claude"):
         os.makedirs(os.path.join(repo, "adapters", nombre))

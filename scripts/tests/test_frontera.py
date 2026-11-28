@@ -97,6 +97,29 @@ class FronteraTest(unittest.TestCase):
             self.assertIn(("R4", "adapters/x/wake.py", "nueva_capacidad"), v)
             self.assertIn(("R2", "scripts/nucleo.py", "x"), v)  # nombre de dir = marca
 
+    def test_puerto_en_paquete_blanquea_igual_que_en_harness_py(self):
+        """R3 (M-1503): el cuerpo en `scripts/harness/` no cuenta como R4.
+
+        Rojo sin el fix: la blanca solo lee `harness.py`, que tras el
+        movimiento es un puente sin funciones, y `activas` sale como R4.
+        Verde con el fix: lee también `harness/__init__.py`. El control
+        `inventada` evita que pase por haber desactivado R4 por completo.
+        """
+        temp, raiz, _ = _arbol()
+        with temp:
+            (raiz / "scripts" / "harness.py").write_text(
+                "from core.bridge import alias; alias(__name__)\n", encoding="utf-8")
+            paquete = raiz / "scripts" / "harness"
+            paquete.mkdir()
+            (paquete / "__init__.py").write_text(
+                "def activas(): pass\n", encoding="utf-8")
+            (raiz / "adapters" / "claude" / "harness.py").write_text(
+                "MARCAS = ()\ndef activas(): pass\ndef inventada(): pass\n",
+                encoding="utf-8")
+            v = frontera.violaciones(raiz)
+            self.assertNotIn(("R4", "adapters/claude/harness.py", "activas"), v)
+            self.assertIn(("R4", "adapters/claude/harness.py", "inventada"), v)
+
     def test_rojo_en_verde_marca_que_la_lista_vieja_no_veia(self):
         """Captura el hueco viejo: `OPENCODE` en un identificador pasaba el
         candado de marcas fijas (sensible a mayúsculas y solo cadenas); R2 lo ve.

@@ -63,6 +63,7 @@ if _ERROR_PYTHON is not None:
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from core.bridge import destino_de, es_puente  # puentes despachan si su destino tiene main (R2)
+from core.layout import MODULES  # destino `__init__` = paquete, no archivo plano (R3)
 from install import install as instalar
 from dw import contrato
 import archivo_sesiones
@@ -503,21 +504,33 @@ def modulos() -> dict:
 
 
 def _lee_modulo(nombre):
-    """Texto de un módulo por su nombre importable, en checkout o zipapp."""
+    """Texto de un módulo por su nombre importable, en checkout o zipapp.
+
+    R3 (M-1503): si el destino es el `__init__` de un paquete, su código
+    vive en `<paquete>/__init__.py` y el `.py` plano es solo el puente. Se
+    prueba la ruta del paquete primero y se cae a la plana para los árboles
+    anteriores al movimiento.
+    """
     relativo = nombre.replace(".", "/") + ".py"
+    destino = MODULES.get(nombre)
+    rutas = ([f"{destino[0]}/__init__.py", relativo]
+             if destino is not None and destino[1] == "__init__" else [relativo])
     base = ruta().parent
     if base.is_dir():
-        try:
-            return (base / relativo).read_text(encoding="utf-8")
-        except OSError:
-            return None
+        for rel in rutas:
+            try:
+                return (base / rel).read_text(encoding="utf-8")
+            except OSError:
+                continue
+        return None
     pyz = _pyz()
     if pyz is not None:
-        try:
-            with zipfile.ZipFile(str(pyz)) as z:
-                return z.read(relativo).decode("utf-8")
-        except (KeyError, UnicodeDecodeError, zipfile.BadZipFile):
-            return None
+        with zipfile.ZipFile(str(pyz)) as z:
+            for rel in rutas:
+                try:
+                    return z.read(rel).decode("utf-8")
+                except (KeyError, UnicodeDecodeError, zipfile.BadZipFile):
+                    continue
     return None
 
 
